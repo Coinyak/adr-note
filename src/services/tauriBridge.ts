@@ -1,4 +1,5 @@
 import type {
+  ChatThread,
   DocStyle,
   LiteratureItem,
   LlmConfig,
@@ -15,6 +16,7 @@ export interface PersistedSettings {
   llmConfig?: LlmConfig;
   reportConfig?: ReportConfig;
   docStyle?: DocStyle;
+  chatThreads?: ChatThread[];
 }
 
 export interface ClinicalFactsPayload {
@@ -90,9 +92,37 @@ export async function detectProvidersSafe(config: LlmConfig): Promise<ProviderSt
   return tauriInvoke<ProviderStatus[]>('detect_providers_cmd', { config });
 }
 
+const WEB_SECRETS_FLAG_KEY = 'adr_note_web_secrets_v1';
+
+function readWebSecretsFlags(): Record<string, boolean> {
+  try {
+    const raw = window.localStorage?.getItem(WEB_SECRETS_FLAG_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
+  } catch {
+    return {};
+  }
+}
+
 export async function saveSecretSafe(secretName: string, value: string): Promise<void> {
-  if (!isTauriEnv()) return;
+  if (!isTauriEnv()) {
+    const flags = readWebSecretsFlags();
+    if (value.trim()) flags[secretName] = true;
+    else delete flags[secretName];
+    try {
+      window.localStorage?.setItem(WEB_SECRETS_FLAG_KEY, JSON.stringify(flags));
+    } catch {
+      // ignore storage quota errors
+    }
+    return;
+  }
   await tauriInvoke<void>('save_secret_cmd', { secretName, value });
+}
+
+export async function hasSecretSafe(secretName: string): Promise<boolean> {
+  if (!isTauriEnv()) {
+    return Boolean(readWebSecretsFlags()[secretName]);
+  }
+  return tauriInvoke<boolean>('has_secret_cmd', { secretName });
 }
 
 export async function sendLlmChatSafe(params: {

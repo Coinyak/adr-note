@@ -4,6 +4,21 @@ export type PolicyMode = 'clinical' | 'strict' | 'academic';
 export type ChatScope = 'write' | 'edit' | 'review';
 
 export type DocFont = 'gothic' | 'myeongjo' | 'nanum' | 'mono';
+export type ReasoningEffort = 'auto' | 'low' | 'medium' | 'high';
+
+export interface ChatMessage {
+  id: string;
+  sender: 'user' | 'ai';
+  text: string;
+  meta: string;
+}
+
+export interface ChatThread {
+  id: string;
+  title: string;
+  updatedAt: string;
+  messages: ChatMessage[];
+}
 
 export interface DocStyle {
   font: DocFont;
@@ -34,6 +49,7 @@ export interface LlmConfig {
   maskPhiForCloud: boolean;
   enabledProviders?: string[];
   visibleModels?: Record<string, string[]>;
+  reasoningEffort?: ReasoningEffort;
 }
 
 export interface ProviderStatus {

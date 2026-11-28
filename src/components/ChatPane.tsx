@@ -1,14 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { ChatScope, LlmConfig, ProviderKind, ProviderStatus } from '../types/adr';
+import type {
+  ChatMessage,
+  ChatScope,
+  ChatThread,
+  LlmConfig,
+  ProviderKind,
+  ProviderStatus,
+  ReasoningEffort,
+} from '../types/adr';
 import { getVisibleModelsForProvider, PROVIDER_GROUP_META } from '../utils/llmModels';
 import { ChatMarkdown } from './ChatMarkdown';
-
-interface ChatMessage {
-  id: string;
-  sender: 'user' | 'ai';
-  text: string;
-  meta: string;
-}
 
 export interface ChatAttachment {
   label: string;
@@ -18,53 +19,76 @@ export interface ChatAttachment {
 
 interface ChatPaneProps {
   messages: ChatMessage[];
+  threads: ChatThread[];
+  activeThreadId: string;
   chatScope: ChatScope;
   setChatScope: (s: ChatScope) => void;
   llmConfig: LlmConfig;
   providerStatuses: ProviderStatus[];
   onSelectLlm: (provider: ProviderKind, model: string) => void;
+  onChangeReasoningEffort: (effort: ReasoningEffort) => void;
   onRefreshProviders: () => Promise<void>;
   workspacePath: string;
   composerRef: React.RefObject<HTMLDivElement | null>;
   onSend: (text: string, attachments: string[], imagesBase64?: string[], attachedTexts?: string[]) => void;
-  onReset: () => void;
+  onNewThread: () => void;
+  onSelectThread: (id: string) => void;
+  onDeleteThread: (id: string) => void;
   onClose: () => void;
   onOpenWiki: () => void;
   onOpenLlmSettings: () => void;
 }
 
+const EFFORT_OPTIONS: Array<{ id: ReasoningEffort; short: string; label: string; desc: string }> = [
+  { id: 'auto', short: '자동', label: '자동 (기본)', desc: '질문에 맞춰 조절' },
+  { id: 'low', short: '낮음', label: '낮음 (빠르게)', desc: '핵심만 신속 응답' },
+  { id: 'medium', short: '보통', label: '보통', desc: '근거와 속도 균형' },
+  { id: 'high', short: '높음', label: '높음 (깊게 분석)', desc: '단계별 임상 검토' },
+];
+
 export const ChatPane: React.FC<ChatPaneProps> = ({
   messages,
+  threads,
+  activeThreadId,
   chatScope,
   setChatScope,
   llmConfig,
   providerStatuses,
   onSelectLlm,
+  onChangeReasoningEffort,
   onRefreshProviders,
   workspacePath,
   composerRef,
   onSend,
-  onReset,
+  onNewThread,
+  onSelectThread,
+  onDeleteThread,
   onClose,
   onOpenWiki,
   onOpenLlmSettings,
 }) => {
-  const [pop, setPop] = useState<'model' | 'folder' | null>(null);
+  const [pop, setPop] = useState<'model' | 'effort' | 'folder' | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const chatHeadRef = useRef<HTMLDivElement | null>(null);
   const composerWrapRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (!pop) return;
+    if (!pop && !historyOpen) return;
     const onMouseDown = (e: MouseEvent) => {
-      if (composerWrapRef.current && !composerWrapRef.current.contains(e.target as Node)) {
+      if (pop && composerWrapRef.current && !composerWrapRef.current.contains(e.target as Node)) {
         setPop(null);
+      }
+      if (historyOpen && chatHeadRef.current && !chatHeadRef.current.contains(e.target as Node)) {
+        setHistoryOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setPop(null);
+        setHistoryOpen(false);
       }
     };
     document.addEventListener('mousedown', onMouseDown);
@@ -73,7 +97,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       document.removeEventListener('mousedown', onMouseDown);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [pop]);
+  }, [pop, historyOpen]);
 
   const connectedProviders = providerStatuses.filter((p) => p.available);
   const firstConnected = connectedProviders[0];
@@ -110,18 +134,94 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     setAttachments([]);
   };
 
+  const curEffort = llmConfig.reasoningEffort || 'auto';
+  const curEffortMeta = EFFORT_OPTIONS.find((e) => e.id === curEffort) || EFFORT_OPTIONS[0];
+  const pastThreads = threads.filter((t) => t.messages.length > 0);
+
   return (
     <aside className="chat-pane">
-      <div className="chat-head">
+      <div className="chat-head" ref={chatHeadRef}>
         <div className="chat-head-title">
           <svg className="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
           AI 도우미
         </div>
         <div className="chat-head-btns">
-          <button type="button" className="btn-xs" title="AI 연결 · API 키 설정" onClick={onOpenLlmSettings}>AI 연결</button>
-          <button type="button" className="icon-xs" title="새 대화" onClick={onReset}>+</button>
-          <button type="button" className="icon-xs" title="AI 도우미 접기" onClick={onClose}>✕</button>
+          <button
+            type="button"
+            className="icon-xs"
+            aria-label="새 대화"
+            title="새 대화"
+            onClick={() => {
+              setHistoryOpen(false);
+              onNewThread();
+            }}
+          >
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M12 20h9" />
+              <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className={`icon-xs ${historyOpen ? 'active' : ''}`}
+            aria-label="이전 대화"
+            title="이전 대화"
+            onClick={() => setHistoryOpen((v) => !v)}
+          >
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2">
+              <circle cx="12" cy="12" r="9" />
+              <polyline points="12 7 12 12 15 14" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="icon-xs"
+            aria-label="AI 도우미 접기"
+            title="접기"
+            onClick={onClose}
+          >
+            ✕
+          </button>
         </div>
+
+        {historyOpen && (
+          <div className="chat-history-pop" data-testid="chat-history-popover">
+            <div className="chat-history-head">
+              <span>이전 대화</span>
+              <button type="button" className="icon-xs" aria-label="이전 대화 닫기" onClick={() => setHistoryOpen(false)}>✕</button>
+            </div>
+            {pastThreads.length === 0 ? (
+              <div className="llm-empty" style={{ padding: '12px 8px' }}>이전 대화가 없습니다.</div>
+            ) : (
+              <div className="chat-history-list">
+                {pastThreads.map((t) => (
+                  <div key={t.id} className={`history-row ${t.id === activeThreadId ? 'active' : ''}`}>
+                    <button
+                      type="button"
+                      className="history-row-open"
+                      onClick={() => {
+                        onSelectThread(t.id);
+                        setHistoryOpen(false);
+                      }}
+                    >
+                      <span className="history-row-title">{t.title}</span>
+                      <span className="history-row-meta">{t.updatedAt} · {t.messages.length}건</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="doc-card-del"
+                      aria-label={`${t.title} 삭제`}
+                      title="대화 삭제"
+                      onClick={() => onDeleteThread(t.id)}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="chat-messages">
@@ -255,6 +355,35 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           </div>
         )}
 
+        {pop === 'effort' && (
+          <div className="mini-pop llm-pop open" data-testid="effort-popover">
+            <div className="llm-pop-scroll">
+              <div className="llm-group-head">추론 강도</div>
+              {EFFORT_OPTIONS.map((opt) => {
+                const active = curEffort === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`llm-model-row ${active ? 'active' : ''}`}
+                    style={{ paddingLeft: 10 }}
+                    onClick={() => {
+                      onChangeReasoningEffort(opt.id);
+                      setPop(null);
+                    }}
+                  >
+                    <span>
+                      <b>{opt.label}</b>{' '}
+                      <span style={{ color: 'var(--ink-muted)', fontSize: 10.5 }}>· {opt.desc}</span>
+                    </span>
+                    <span>{active ? '✓' : ''}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {pop === 'folder' && (
           <div className="mini-pop open">
             <h5>작업 폴더</h5>
@@ -366,6 +495,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                 type="button"
                 className="cmp-btn llm-trigger"
                 aria-label="모델 선택 열기"
+                title={triggerLabel}
                 onClick={() => {
                   const next = pop === 'model' ? null : 'model';
                   setPop(next);
@@ -375,17 +505,63 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                 <span>{triggerLabel}</span>
                 <span>▾</span>
               </button>
-              <button type="button" className="cmp-btn" onClick={() => fileInputRef.current?.click()}>
-                파일
+              <button
+                type="button"
+                className="cmp-btn effort-trigger"
+                aria-label="추론 강도 선택"
+                title={`추론 강도: ${curEffortMeta.label}`}
+                onClick={() => setPop(pop === 'effort' ? null : 'effort')}
+              >
+                <svg className="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <line x1="4" y1="21" x2="4" y2="14" />
+                  <line x1="4" y1="10" x2="4" y2="3" />
+                  <line x1="12" y1="21" x2="12" y2="12" />
+                  <line x1="12" y1="8" x2="12" y2="3" />
+                  <line x1="20" y1="21" x2="20" y2="16" />
+                  <line x1="20" y1="12" x2="20" y2="3" />
+                  <line x1="1" y1="14" x2="7" y2="14" />
+                  <line x1="9" y1="8" x2="15" y2="8" />
+                  <line x1="17" y1="16" x2="23" y2="16" />
+                </svg>
+                <span>{curEffortMeta.short}</span>
               </button>
-              <button type="button" className="cmp-btn" onClick={() => imageInputRef.current?.click()}>
-                이미지
+              <button
+                type="button"
+                className="cmp-icon-btn"
+                aria-label="파일 첨부"
+                title="파일 첨부"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <svg className="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+                </svg>
               </button>
-              <button type="button" className="cmp-btn" onClick={() => setPop(pop === 'folder' ? null : 'folder')}>
-                폴더
+              <button
+                type="button"
+                className="cmp-icon-btn"
+                aria-label="이미지 첨부"
+                title="이미지 첨부"
+                onClick={() => imageInputRef.current?.click()}
+              >
+                <svg className="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <rect x="3" y="3" width="18" height="18" rx="2" />
+                  <circle cx="8.5" cy="8.5" r="1.5" />
+                  <polyline points="21 15 16 10 5 21" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className={`cmp-icon-btn ${pop === 'folder' ? 'active' : ''}`}
+                aria-label="작업 폴더"
+                title="작업 폴더"
+                onClick={() => setPop(pop === 'folder' ? null : 'folder')}
+              >
+                <svg className="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+                </svg>
               </button>
             </div>
-            <button type="button" className="send-btn" onClick={submit} title="보내기">↑</button>
+            <button type="button" className="send-btn" onClick={submit} aria-label="보내기" title="보내기">↑</button>
           </div>
         </div>
       </div>

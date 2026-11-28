@@ -23,6 +23,9 @@ const ALLOWED_SECRETS: &[&str] = &[
     "gemini_api_key",
     "openrouter_api_key",
     "custom_api_key",
+    "data_go_kr_api_key",
+    "openfda_api_key",
+    "ncbi_pubmed_api_key",
 ];
 
 fn validate_secret_name(name: &str) -> Result<(), String> {

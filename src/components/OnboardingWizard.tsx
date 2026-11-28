@@ -14,6 +14,7 @@ interface OnboardingWizardProps {
   onClose: () => void;
   onFinish: () => void;
   onSkipAll: () => void;
+  onSwitchToDetailed?: () => void;
   llmConfig: LlmConfig;
   setLlmConfig: (next: LlmConfig) => void;
   providerStatuses: ProviderStatus[];
@@ -113,6 +114,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   onClose,
   onFinish,
   onSkipAll,
+  onSwitchToDetailed,
   llmConfig,
   setLlmConfig,
   providerStatuses,
@@ -190,6 +192,11 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
           </button>
         )}
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          {onSwitchToDetailed && (
+            <button type="button" className="btn-xs" onClick={onSwitchToDetailed}>
+              자세한 설정
+            </button>
+          )}
           <button type="button" className="util-link-btn" onClick={onSkipAll}>
             건너뛰기
           </button>

@@ -48,6 +48,8 @@ pub struct LlmConfig {
     pub enabled_providers: Vec<String>,
     #[serde(default)]
     pub visible_models: HashMap<String, Vec<String>>,
+    #[serde(default)]
+    pub reasoning_effort: String,
 }
 
 impl Default for LlmConfig {
@@ -61,6 +63,7 @@ impl Default for LlmConfig {
             mask_phi_for_cloud: true,
             enabled_providers: Vec::new(),
             visible_models: HashMap::new(),
+            reasoning_effort: String::new(),
         }
     }
 }
@@ -87,7 +90,7 @@ const SECRETS_APP_DIR: &str = "com.coinyak.adrnote";
 const SECRETS_FILE_NAME: &str = "secrets.json";
 
 pub fn build_cli_args(kind: &ProviderKind, prompt: &str) -> Option<(String, Vec<String>)> {
-    build_cli_args_with_model(kind, prompt, "")
+    build_cli_args_with_options(kind, prompt, "", "")
 }
 
 pub fn build_cli_args_with_model(
@@ -95,7 +98,17 @@ pub fn build_cli_args_with_model(
     prompt: &str,
     model: &str,
 ) -> Option<(String, Vec<String>)> {
+    build_cli_args_with_options(kind, prompt, model, "")
+}
+
+pub fn build_cli_args_with_options(
+    kind: &ProviderKind,
+    prompt: &str,
+    model: &str,
+    reasoning_effort: &str,
+) -> Option<(String, Vec<String>)> {
     let m = model.trim();
+    let effort = reasoning_effort.trim();
     match kind {
         ProviderKind::CodexCli => {
             let mut args = vec![
@@ -107,6 +120,10 @@ pub fn build_cli_args_with_model(
             if !m.is_empty() {
                 args.push("-m".into());
                 args.push(m.into());
+            }
+            if matches!(effort, "low" | "medium" | "high") {
+                args.push("-c".into());
+                args.push(format!("model_reasoning_effort={effort}"));
             }
             args.push("--".into());
             args.push(prompt.into());
@@ -731,7 +748,12 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
     let full_prompt = format!("{masked_system}\n\n[사용자 요청]\n{masked_user}");
 
     // Subscription CLI path
-    if let Some((bin_name, args)) = build_cli_args_with_model(&effective, &full_prompt, &req.config.model) {
+    if let Some((bin_name, args)) = build_cli_args_with_options(
+        &effective,
+        &full_prompt,
+        &req.config.model,
+        &req.config.reasoning_effort,
+    ) {
         let bin = resolve_binary(&bin_name)
             .ok_or_else(|| format!("'{bin_name}' 구독 CLI가 설치되어 있지 않습니다. 터미널에서 로그인하거나 API/Ollama를 선택하세요."))?;
         let fut = Command::new(bin)
@@ -800,14 +822,28 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
                 let imgs: Vec<String> = req.images_base64.iter().map(|s| strip_data_url_prefix(s)).collect();
                 serde_json::json!({ "role": "user", "content": masked_user, "images": imgs })
             };
-            let mut builder = client.post(&endpoint).json(&serde_json::json!({
-                "model": model,
-                "stream": false,
-                "messages": [
+            let mut body_map = serde_json::Map::new();
+            body_map.insert("model".into(), serde_json::json!(model));
+            body_map.insert("stream".into(), serde_json::json!(false));
+            body_map.insert(
+                "messages".into(),
+                serde_json::json!([
                     { "role": "system", "content": masked_system },
                     user_msg
-                ]
-            }));
+                ]),
+            );
+            match req.config.reasoning_effort.trim() {
+                "high" | "medium" => {
+                    body_map.insert("think".into(), serde_json::json!(true));
+                }
+                "low" => {
+                    body_map.insert("think".into(), serde_json::json!(false));
+                }
+                _ => {}
+            }
+            let mut builder = client
+                .post(&endpoint)
+                .json(&serde_json::Value::Object(body_map));
             if effective == ProviderKind::OllamaCloud {
                 let key = load_secret("ollama_cloud_key")?
                     .ok_or("Ollama Cloud API 키가 설정되지 않았습니다. LLM·구독 설정에서 키를 입력하세요.")?;
@@ -845,16 +881,28 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
                 }
                 serde_json::Value::Array(parts)
             };
+            let mut body_map = serde_json::Map::new();
+            body_map.insert("model".into(), serde_json::json!(model));
+            body_map.insert(
+                "messages".into(),
+                serde_json::json!([
+                    { "role": "system", "content": masked_system },
+                    { "role": "user", "content": user_content }
+                ]),
+            );
+            let effort = req.config.reasoning_effort.trim();
+            if matches!(effort, "low" | "medium" | "high")
+                && (model.starts_with("o1")
+                    || model.starts_with("o3")
+                    || model.starts_with("o4")
+                    || model.starts_with("gpt-5"))
+            {
+                body_map.insert("reasoning_effort".into(), serde_json::json!(effort));
+            }
             let resp = client
                 .post(&url)
                 .bearer_auth(key)
-                .json(&serde_json::json!({
-                    "model": model,
-                    "messages": [
-                        { "role": "system", "content": masked_system },
-                        { "role": "user", "content": user_content }
-                    ]
-                }))
+                .json(&serde_json::Value::Object(body_map))
                 .send()
                 .await
                 .map_err(|e| format!("API 호출 실패: {e}"))?;
@@ -983,6 +1031,13 @@ mod tests {
         assert!(gemini_args
             .windows(3)
             .any(|w| w[0] == "-m" && w[1] == "gemini-2.5-pro" && w[2] == "--"));
+
+        let (_, effort_args) =
+            build_cli_args_with_options(&ProviderKind::CodexCli, "prompt", "gpt-5.4", "high")
+                .unwrap();
+        assert!(effort_args
+            .windows(3)
+            .any(|w| w[0] == "-c" && w[1] == "model_reasoning_effort=high" && w[2] == "--"));
     }
 
     #[test]

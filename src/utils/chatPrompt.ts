@@ -1,4 +1,13 @@
-import type { AdrCase, ChatScope, PathBCase, ReportConfig, UserRefItem } from '../types/adr';
+import type { AdrCase, ChatScope, PathBCase, ReasoningEffort, ReportConfig, UserRefItem } from '../types/adr';
+
+export function reasoningEffortNote(effort?: ReasoningEffort): string {
+  if (effort === 'low') return '[추론 강도: 낮음]\n핵심 결론만 간결하고 빠르게 답한다.';
+  if (effort === 'medium') return '[추론 강도: 보통]\n주요 근거를 확인해 균형 있게 답한다.';
+  if (effort === 'high') {
+    return '[추론 강도: 높음]\n시간적 선후관계, 병용약 감별, 문헌 근거를 단계별로 충분히 검토한 뒤 답한다.';
+  }
+  return '';
+}
 
 export type ChatIntent = 'casual' | 'question' | 'report';
 

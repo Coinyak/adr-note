@@ -142,7 +142,7 @@ describe('ADR Note workspace & home library integration', () => {
     // 2. Open LLM Settings via footer "모델 관리…" and connect ONLY Ollama Local
     fireEvent.click(trigger);
     fireEvent.click(within(screen.getByTestId('llm-model-popover')).getByRole('button', { name: '모델 관리…' }));
-    expect(screen.getByText('AI 연결 설정')).toBeInTheDocument();
+    expect(screen.getByTestId('detailed-settings-modal')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Ollama 로컬 연결 토글' }));
     await waitFor(() => {
@@ -154,7 +154,7 @@ describe('ADR Note workspace & home library integration', () => {
     // 3. Uncheck gemma4:12b so ONLY qwen3.5:4b appears in ChatPane
     const visibilityCard = screen.getByTestId('model-visibility-card');
     fireEvent.click(within(visibilityCard).getByLabelText('gemma4:12b'));
-    fireEvent.click(within(document.querySelector('.modal') as HTMLElement).getByRole('button', { name: '✕' }));
+    fireEvent.click(screen.getByRole('button', { name: '설정 닫기' }));
 
     fireEvent.click(trigger);
     const pop = screen.getByTestId('llm-model-popover');
@@ -253,5 +253,69 @@ describe('ADR Note workspace & home library integration', () => {
     expect(within(rightPane).getByText(/한국형 v2\.0 체크/)).toBeInTheDocument();
     expect(within(rightPane).getByText(/나란조 \(Naranjo\)/)).toBeInTheDocument();
     expect(within(rightPane).getByText(/CTCAE \/ 법정 SAE/)).toBeInTheDocument();
+  });
+
+  test('removes duplicate AI 도우미 button, supports chat history, reasoning effort, and unified Settings with Public Medical APIs', async () => {
+    const { container } = render(<App />);
+    openNewBlankInEditor();
+
+    // No duplicate TopHeader AI 도우미 button while ChatPane is open
+    const topShell = container.querySelector('.top-shell') as HTMLElement;
+    expect(within(topShell).queryByRole('button', { name: 'AI 도우미' })).not.toBeInTheDocument();
+
+    // Closing ChatPane reveals reopen button in TopHeader
+    fireEvent.click(screen.getByRole('button', { name: 'AI 도우미 접기' }));
+    const reopenBtn = within(topShell).getByRole('button', { name: 'AI 도우미' });
+    expect(reopenBtn).toBeInTheDocument();
+    fireEvent.click(reopenBtn);
+    expect(within(topShell).queryByRole('button', { name: 'AI 도우미' })).not.toBeInTheDocument();
+
+    // Reasoning effort selector updates trigger label
+    const effortBtn = screen.getByRole('button', { name: '추론 강도 선택' });
+    fireEvent.click(effortBtn);
+    const effortPop = screen.getByTestId('effort-popover');
+    fireEvent.click(within(effortPop).getByRole('button', { name: /높음/ }));
+    expect(effortBtn.textContent).toContain('높음');
+
+    // Icon composer buttons exist
+    expect(screen.getByRole('button', { name: '파일 첨부' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '이미지 첨부' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '작업 폴더' })).toBeInTheDocument();
+
+    // Chat history: send message -> start new thread -> restore previous thread
+    const chatInput = container.querySelector('#chatInput') as HTMLDivElement;
+    chatInput.textContent = '와파린 출혈 확인';
+    fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+    await waitFor(() => {
+      expect(screen.getByText('와파린 출혈 확인')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '새 대화' }));
+    expect(screen.queryByText('와파린 출혈 확인')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '이전 대화' }));
+    const historyPop = screen.getByTestId('chat-history-popover');
+    fireEvent.click(historyPop.querySelector('.history-row-open') as HTMLButtonElement);
+    expect(screen.getByText('와파린 출혈 확인')).toBeInTheDocument();
+
+    // Unified Settings: switch Card <-> Detailed and save 식약처 공공데이터 API key
+    fireEvent.click(within(topShell).getByRole('button', { name: '설정' }));
+    expect(screen.getByTestId('detailed-settings-modal')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '간편 설정 (카드형)' }));
+    expect(screen.getByTestId('onboarding-wizard')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '자세한 설정' }));
+    expect(screen.getByTestId('detailed-settings-modal')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '공공데이터 · 의학 API' }));
+    const mfdsInput = screen.getByLabelText('식약처 공공데이터 API 키') as HTMLInputElement;
+    expect(screen.getByLabelText('FDA openFDA API 키')).toBeInTheDocument();
+    expect(screen.getByLabelText('NCBI PubMed API 키')).toBeInTheDocument();
+
+    fireEvent.change(mfdsInput, { target: { value: 'test-data-go-kr-key' } });
+    fireEvent.click(mfdsInput.parentElement!.querySelector('button')!);
+    await waitFor(() => {
+      expect(screen.getByText('연결됨')).toBeInTheDocument();
+    });
   });
 });

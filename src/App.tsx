@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { A4Workspace } from './components/A4Workspace';
 import { ChatPane } from './components/ChatPane';
 import { HomeLibrary } from './components/HomeLibrary';
-import { Modals } from './components/Modals';
+import { Modals, type SettingsMode, type SettingsTab } from './components/Modals';
 import { RightPanel } from './components/RightPanel';
 import { TopHeader } from './components/TopHeader';
 import {
@@ -36,7 +36,9 @@ import {
 import './styles/app.css';
 import type {
   AdrCase,
+  ChatMessage,
   ChatScope,
+  ChatThread,
   CustomRule,
   DeskTheme,
   DocStyle,
@@ -44,6 +46,7 @@ import type {
   PathBCase,
   PolicyMode,
   ProviderStatus,
+  ReasoningEffort,
   ReportConfig,
   UserRefItem,
   WorkflowStep,
@@ -53,6 +56,7 @@ import {
   buildQuestionSystemPrompt,
   buildReportSystemPrompt,
   classifyChatIntent,
+  reasoningEffortNote,
 } from './utils/chatPrompt';
 import {
   applySafeAbbrText,
@@ -200,10 +204,15 @@ export const App: React.FC = () => {
     maskPhiForCloud: true,
     enabledProviders: [],
     visibleModels: {},
+    reasoningEffort: 'auto',
   });
   const [providerStatuses, setProviderStatuses] = useState<ProviderStatus[]>([]);
-  const [messages, setMessages] = useState<Array<{ id: string; sender: 'user' | 'ai'; text: string; meta: string }>>([]);
+  const [chatThreads, setChatThreads] = useState<ChatThread[]>([]);
+  const [activeThreadId, setActiveThreadId] = useState<string>(() => `thread_${Date.now()}`);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [activeModal, setActiveModal] = useState<string | null>(null);
+  const [settingsMode, setSettingsMode] = useState<SettingsMode>('detailed');
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('ai');
   const [modalSubTab, setModalSubTab] = useState<string>('wiki');
   const [toastMsg, setToastMsg] = useState<string>('');
   const [selectionQuote, setSelectionQuote] = useState<{ text: string; left: number; top: number } | null>(null);
@@ -264,10 +273,14 @@ export const App: React.FC = () => {
         if (savedSettings?.docStyle) {
           setDocStyle({ ...DEFAULT_DOC_STYLE, ...savedSettings.docStyle });
         }
+        if (savedSettings?.chatThreads && Array.isArray(savedSettings.chatThreads)) {
+          setChatThreads(savedSettings.chatThreads);
+        }
         if (savedSettings?.onboardingDone) {
           onboardingDoneRef.current = true;
         } else {
-          setActiveModal((prev) => prev ?? 'quiz');
+          setSettingsMode('card');
+          setActiveModal((prev) => prev ?? 'settings');
         }
 
         if (savedRulesMd) {
@@ -415,8 +428,67 @@ export const App: React.FC = () => {
       llmConfig,
       reportConfig,
       docStyle,
+      chatThreads,
       ...patch,
     }).catch(() => {});
+  };
+
+  const openUnifiedModal = (m: string, sub?: string) => {
+    if (m === 'settings') {
+      setSettingsMode(sub === 'card' ? 'card' : 'detailed');
+      setActiveModal('settings');
+      return;
+    }
+    if (m === 'quiz') {
+      setSettingsMode('card');
+      setActiveModal('settings');
+      return;
+    }
+    if (m === 'llm') {
+      setSettingsMode('detailed');
+      setSettingsTab('ai');
+      setActiveModal('settings');
+      return;
+    }
+    if (sub) setModalSubTab(sub);
+    setActiveModal(m);
+  };
+
+  const commitMessagesToThread = (threadId: string, nextMessages: ChatMessage[]) => {
+    setMessages(nextMessages);
+    if (nextMessages.length === 0) return;
+    const firstUser = nextMessages.find((m) => m.sender === 'user');
+    const title = (firstUser?.text || '대화').replace(/^\[[^\]]+\]\s*/, '').slice(0, 34) || '대화';
+    const updatedAt = new Date().toISOString().slice(0, 10);
+    setChatThreads((prev) => {
+      const rest = prev.filter((t) => t.id !== threadId);
+      const next = [{ id: threadId, title, updatedAt, messages: nextMessages }, ...rest].slice(0, 20);
+      persistSettings({ chatThreads: next });
+      return next;
+    });
+  };
+
+  const handleNewThread = () => {
+    setActiveThreadId(`thread_${Date.now()}`);
+    setMessages([]);
+  };
+
+  const handleSelectThread = (id: string) => {
+    const found = chatThreads.find((t) => t.id === id);
+    if (!found) return;
+    setActiveThreadId(found.id);
+    setMessages(found.messages);
+  };
+
+  const handleDeleteThread = (id: string) => {
+    setChatThreads((prev) => {
+      const next = prev.filter((t) => t.id !== id);
+      persistSettings({ chatThreads: next });
+      return next;
+    });
+    if (activeThreadId === id) {
+      handleNewThread();
+    }
   };
 
   const updateReportConfig = (nextCfg: ReportConfig) => {
@@ -547,7 +619,7 @@ export const App: React.FC = () => {
     onboardingDoneRef.current = true;
     setActiveModal(null);
     persistSettings({ onboardingDone: true });
-    showToast(skipped ? '설정은 상단 [초기 세팅]에서 언제든 바꿀 수 있습니다.' : '설정을 저장했습니다.');
+    showToast(skipped ? '설정은 상단 [설정]에서 언제든 바꿀 수 있습니다.' : '설정을 저장했습니다.');
   };
 
   const handleSendChat = async (
@@ -558,13 +630,15 @@ export const App: React.FC = () => {
   ) => {
     const targetCaseId = curCase.id;
     const targetCaseSnap = curCase;
-    const userMsg = {
+    const threadId = activeThreadId;
+    const userMsg: ChatMessage = {
       id: `m_${Date.now()}`,
-      sender: 'user' as const,
+      sender: 'user',
       text: attachments.length ? `[${attachments.join(', ')}] ${text}` : text,
       meta: '나 · 방금',
     };
-    setMessages((m) => [...m, userMsg]);
+    const afterUser = [...messages, userMsg];
+    commitMessagesToThread(threadId, afterUser);
 
     if (/(규칙|앞으로|언급하지|존댓말|하지\s*마|하지마|빼고\s*작성|생략해)/.test(text)) {
       const nextCfg: ReportConfig = {
@@ -572,8 +646,8 @@ export const App: React.FC = () => {
         customRules: [{ id: `cr_${Date.now()}`, text, enabled: true }, ...reportConfig.customRules],
       };
       updateReportConfig(nextCfg);
-      setMessages((m) => [
-        ...m,
+      commitMessagesToThread(threadId, [
+        ...afterUser,
         { id: `a_${Date.now()}`, sender: 'ai', text: `작성 규칙에 추가했습니다.\n> ${text}`, meta: '규칙' },
       ]);
       return;
@@ -588,7 +662,7 @@ export const App: React.FC = () => {
     const clinicalRequest = intent === 'report';
     const activeRules = reportConfig.customRules.filter((r) => r.enabled).map((r) => `- ${r.text}`).join('\n');
 
-    const systemPrompt =
+    const basePrompt =
       intent === 'casual'
         ? buildCasualSystemPrompt(historyBlock)
         : intent === 'question'
@@ -601,6 +675,8 @@ export const App: React.FC = () => {
               pathBCases,
               curCase: targetCaseSnap,
             });
+    const effortNote = reasoningEffortNote(llmConfig.reasoningEffort);
+    const systemPrompt = effortNote ? `${basePrompt}\n\n${effortNote}` : basePrompt;
 
     const live = await sendLlmChatSafe({
       config: llmConfig,
@@ -643,8 +719,8 @@ export const App: React.FC = () => {
           showToast(`AI 결과를 A4 보고서(${appliedFields.join(', ')})에 반영했습니다.`);
         }
       }
-      setMessages((m) => [
-        ...m,
+      commitMessagesToThread(threadId, [
+        ...afterUser,
         {
           id: `a_${Date.now()}`,
           sender: 'ai',
@@ -656,12 +732,12 @@ export const App: React.FC = () => {
     }
 
     if (!live.offlinePreview) {
-      setMessages((m) => [
-        ...m,
+      commitMessagesToThread(threadId, [
+        ...afterUser,
         {
           id: `a_${Date.now()}`,
           sender: 'ai',
-          text: `AI 호출에 실패했습니다: ${live.error}\n상단 [AI 연결]에서 키나 모델 설정을 확인하세요.`,
+          text: `AI 호출에 실패했습니다: ${live.error}\n하단 모델 선택 → [모델 관리…]에서 AI 연결을 확인하세요.`,
           meta: 'AI 연결 오류',
         },
       ]);
@@ -670,8 +746,8 @@ export const App: React.FC = () => {
     }
 
     if (intent === 'casual') {
-      setMessages((m) => [
-        ...m,
+      commitMessagesToThread(threadId, [
+        ...afterUser,
         {
           id: `a_${Date.now()}`,
           sender: 'ai',
@@ -683,8 +759,8 @@ export const App: React.FC = () => {
     }
 
     if (intent === 'question') {
-      setMessages((m) => [
-        ...m,
+      commitMessagesToThread(threadId, [
+        ...afterUser,
         {
           id: `a_${Date.now()}`,
           sender: 'ai',
@@ -707,8 +783,8 @@ export const App: React.FC = () => {
       reply = '리뷰 단계로 전환했습니다.';
     }
 
-    setMessages((m) => [
-      ...m,
+    commitMessagesToThread(threadId, [
+      ...afterUser,
       {
         id: `a_${Date.now()}`,
         sender: 'ai',
@@ -737,10 +813,7 @@ export const App: React.FC = () => {
           onOpenCase={handleOpenDoc}
           onDeleteCase={handleDeleteDoc}
           onLoadSamples={loadSampleCases}
-          onOpenModal={(m, sub) => {
-            if (sub) setModalSubTab(sub);
-            setActiveModal(m);
-          }}
+          onOpenModal={openUnifiedModal}
         />
       ) : (
         <>
@@ -762,12 +835,9 @@ export const App: React.FC = () => {
               showToast('새 보고서를 열었습니다.');
             }}
             onGoHome={handleGoHome}
-        policy={policy}
-        onChangePolicy={(p) => { void handleChangePolicy(p); }}
-        onOpenModal={(m, sub) => {
-          if (sub) setModalSubTab(sub);
-          setActiveModal(m);
-        }}
+            policy={policy}
+            onChangePolicy={(p) => { void handleChangePolicy(p); }}
+            onOpenModal={openUnifiedModal}
         onUndo={() => {
           const targetId = curCase.id;
           const stack = undoByCase[targetId] || [];
@@ -811,19 +881,26 @@ export const App: React.FC = () => {
       <main className={wsClass} id="workspaceGrid">
         <ChatPane
           messages={messages}
+          threads={chatThreads}
+          activeThreadId={activeThreadId}
           chatScope={chatScope}
           setChatScope={setChatScope}
           llmConfig={llmConfig}
           providerStatuses={providerStatuses}
           onSelectLlm={(provider, model) => updateLlmConfig({ ...llmConfig, provider, model })}
+          onChangeReasoningEffort={(effort: ReasoningEffort) =>
+            updateLlmConfig({ ...llmConfig, reasoningEffort: effort })
+          }
           onRefreshProviders={refreshProviders}
           workspacePath={workspacePath}
           composerRef={composerRef}
           onSend={handleSendChat}
-          onReset={() => setMessages([])}
+          onNewThread={handleNewThread}
+          onSelectThread={handleSelectThread}
+          onDeleteThread={handleDeleteThread}
           onClose={() => setChatOpen(false)}
           onOpenWiki={() => { setModalSubTab('wiki'); setActiveModal('ref'); }}
-          onOpenLlmSettings={() => setActiveModal('llm')}
+          onOpenLlmSettings={() => openUnifiedModal('llm')}
         />
 
         <A4Workspace
@@ -977,10 +1054,14 @@ export const App: React.FC = () => {
 
       <Modals
         activeModal={activeModal}
+        settingsMode={settingsMode}
+        setSettingsMode={setSettingsMode}
+        settingsTab={settingsTab}
+        setSettingsTab={setSettingsTab}
         subTab={modalSubTab}
         setSubTab={setModalSubTab}
         closeModal={() => {
-          if (activeModal === 'quiz' && !onboardingDoneRef.current) {
+          if (activeModal === 'settings' && !onboardingDoneRef.current) {
             completeOnboarding(true);
             return;
           }

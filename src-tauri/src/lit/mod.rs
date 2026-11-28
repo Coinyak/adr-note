@@ -98,6 +98,34 @@ pub fn build_kpic_item_from_body(drug_name: &str, url: &str, body: &str) -> Lite
     }
 }
 
+pub fn parse_data_go_kr_adverse(json: &serde_json::Value) -> Option<String> {
+    let items = json["body"]["items"].as_array()?;
+    let first = items.first()?;
+    if let Some(nb) = first["NB_DOC_DATA"].as_str() {
+        if let Some(snippet) = slice_adverse_reactions_from_doc(nb, 500) {
+            return Some(snippet);
+        }
+    }
+    if let Some(se) = first["seQesitm"].as_str() {
+        let re_tags = Regex::new(r"<[^>]+>").unwrap();
+        let plain = re_tags.replace_all(se, " ");
+        let normalized = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !normalized.is_empty() {
+            return Some(normalized.chars().take(500).collect());
+        }
+    }
+    None
+}
+
+fn encode_data_go_kr_service_key(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.contains('%') {
+        trimmed.to_string()
+    } else {
+        urlencoding::encode(trimmed).into_owned()
+    }
+}
+
 pub async fn fetch_live_literature(drug_name: &str, generic_en: Option<&str>) -> Vec<LiteratureItem> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(8))
@@ -108,6 +136,48 @@ pub async fn fetch_live_literature(drug_name: &str, generic_en: Option<&str>) ->
     let mut out = Vec::new();
     let kpic = kpic_direct_url(drug_name);
 
+    // 1. 식약처 공공데이터포털 API (허가상세 → e약은요) — 키 등록 시
+    if let Ok(Some(data_key)) = crate::llm::load_secret("data_go_kr_api_key") {
+        let svc_key = encode_data_go_kr_service_key(&data_key);
+        let clean_name = strip_korean_salts(drug_name);
+        let q = clean_name.split_whitespace().next().unwrap_or(drug_name).trim();
+        let perm_url = format!(
+            "https://apis.data.go.kr/1471000/DrugPrdtPrmsnInfoService06/getDrugPrdtPrmsnDtlInq05?serviceKey={svc_key}&item_name={}&type=json&numOfRows=1",
+            urlencoding::encode(q)
+        );
+        let mut found_mfds: Option<String> = None;
+        if let Ok(resp) = client.get(&perm_url).send().await {
+            if resp.status().is_success() {
+                if let Ok(json) = resp.json::<serde_json::Value>().await {
+                    found_mfds = parse_data_go_kr_adverse(&json);
+                }
+            }
+        }
+        if found_mfds.is_none() {
+            let easy_url = format!(
+                "https://apis.data.go.kr/1471000/DrbEasyDrugInfoService/getDrbEasyDrugList?serviceKey={svc_key}&itemName={}&type=json&numOfRows=1",
+                urlencoding::encode(q)
+            );
+            if let Ok(resp) = client.get(&easy_url).send().await {
+                if resp.status().is_success() {
+                    if let Ok(json) = resp.json::<serde_json::Value>().await {
+                        found_mfds = parse_data_go_kr_adverse(&json);
+                    }
+                }
+            }
+        }
+        if let Some(snippet) = found_mfds {
+            out.push(LiteratureItem {
+                drug: drug_name.to_string(),
+                role: "1순위 · 식약처 공공데이터 API".into(),
+                status: "실시간 확인됨 ✓".into(),
+                quote: snippet,
+                source_label: "의약품안전나라 (식약처 API) ↗".into(),
+                url: format!("https://nedrug.mfds.go.kr/searchDrug?itemName={}", urlencoding::encode(q)),
+            });
+        }
+    }
+
     if let Ok(resp) = client.get(&kpic).send().await {
         if resp.status().is_success() {
             if let Ok(body) = resp.text().await {
@@ -117,9 +187,15 @@ pub async fn fetch_live_literature(drug_name: &str, generic_en: Option<&str>) ->
     }
 
     if let Some(en) = generic_en.filter(|s| !s.trim().is_empty()) {
+        let fda_key_param = crate::llm::load_secret("openfda_api_key")
+            .ok()
+            .flatten()
+            .map(|k| format!("&api_key={}", urlencoding::encode(k.trim())))
+            .unwrap_or_default();
         let query_url = format!(
-            "https://api.fda.gov/drug/label.json?search=openfda.generic_name:{}&limit=1",
-            urlencoding::encode(en.trim())
+            "https://api.fda.gov/drug/label.json?search=openfda.generic_name:{}&limit=1{}",
+            urlencoding::encode(en.trim()),
+            fda_key_param
         );
         if let Ok(resp) = client.get(&query_url).send().await {
             if resp.status().is_success() {
@@ -136,6 +212,50 @@ pub async fn fetch_live_literature(drug_name: &str, generic_en: Option<&str>) ->
                                 url: format!("https://dailymed.nlm.nih.gov/dailymed/search.cfm?query={}", urlencoding::encode(en)),
                             });
                         }
+                    }
+                }
+            }
+        }
+
+        let ncbi_key_param = crate::llm::load_secret("ncbi_pubmed_api_key")
+            .ok()
+            .flatten()
+            .map(|k| format!("&api_key={}", urlencoding::encode(k.trim())))
+            .unwrap_or_default();
+        let esearch_url = format!(
+            "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&term={}+adverse+reaction&retmax=2&retmode=json{}",
+            urlencoding::encode(en.trim()),
+            ncbi_key_param
+        );
+        if let Ok(resp) = client.get(&esearch_url).send().await {
+            if resp.status().is_success() {
+                if let Ok(json) = resp.json::<serde_json::Value>().await {
+                    if let Some(pmid) = json["esearchresult"]["idlist"]
+                        .as_array()
+                        .and_then(|arr| arr.first())
+                        .and_then(|v| v.as_str())
+                    {
+                        let esum_url = format!(
+                            "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&id={}&retmode=json{}",
+                            pmid,
+                            ncbi_key_param
+                        );
+                        let mut title = format!("{en} adverse drug reaction reference (PMID {pmid})");
+                        if let Ok(sresp) = client.get(&esum_url).send().await {
+                            if let Ok(sjson) = sresp.json::<serde_json::Value>().await {
+                                if let Some(t) = sjson["result"][pmid]["title"].as_str() {
+                                    title = t.to_string();
+                                }
+                            }
+                        }
+                        out.push(LiteratureItem {
+                            drug: format!("{en} (PubMed)"),
+                            role: "3순위 · PubMed (NCBI)".into(),
+                            status: "학술 문헌 ✓".into(),
+                            quote: title,
+                            source_label: format!("PubMed {pmid} ↗"),
+                            url: format!("https://pubmed.ncbi.nlm.nih.gov/{pmid}/"),
+                        });
                     }
                 }
             }
@@ -182,5 +302,32 @@ mod tests {
         let excerpt = slice_adverse_reactions_from_doc(doc, 1500).unwrap();
         assert!(excerpt.contains("37%"));
         assert!(!excerpt.contains("<ARTICLE"));
+    }
+
+    #[test]
+    fn parses_data_go_kr_permission_and_easy_drug_responses() {
+        let perm = serde_json::json!({
+            "body": {
+                "items": [{
+                    "NB_DOC_DATA": "<ARTICLE title='이상반응'><P>발진·소양감이 나타날 수 있음.</P></ARTICLE>"
+                }]
+            }
+        });
+        assert_eq!(
+            parse_data_go_kr_adverse(&perm).as_deref(),
+            Some("발진·소양감이 나타날 수 있음.")
+        );
+
+        let easy = serde_json::json!({
+            "body": {
+                "items": [{
+                    "seQesitm": "<p>구역, 구토, <b>발열</b> 등이 나타날 수 있습니다.</p>"
+                }]
+            }
+        });
+        assert_eq!(
+            parse_data_go_kr_adverse(&easy).as_deref(),
+            Some("구역, 구토, 발열 등이 나타날 수 있습니다.")
+        );
     }
 }
