@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { ChatScope, LlmConfig, ProviderKind, ProviderStatus } from '../types/adr';
 import { ChatMarkdown } from './ChatMarkdown';
 
@@ -21,8 +21,8 @@ interface ChatPaneProps {
   setChatScope: (s: ChatScope) => void;
   llmConfig: LlmConfig;
   providerStatuses: ProviderStatus[];
-  onChangeProvider: (p: ProviderKind) => void;
-  onChangeModel: (model: string) => void;
+  onSelectLlm: (provider: ProviderKind, model: string) => void;
+  onRefreshProviders: () => Promise<void>;
   workspacePath: string;
   composerRef: React.RefObject<HTMLDivElement | null>;
   onSend: (text: string, attachments: string[], imagesBase64?: string[], attachedTexts?: string[]) => void;
@@ -32,18 +32,17 @@ interface ChatPaneProps {
   onOpenLlmSettings: () => void;
 }
 
-const PROVIDER_SHORT_LABELS: Record<ProviderKind, string> = {
-  auto: '자동',
-  codexCli: 'Codex',
-  claudeCli: 'Claude CLI',
-  geminiCli: 'Gemini CLI',
-  ollamaLocal: 'Ollama 로컬',
-  ollamaCloud: 'Ollama 클라우드',
-  openAiApi: 'OpenAI API',
-  anthropicApi: 'Claude API',
-  geminiApi: 'Gemini API',
-  openRouterApi: 'OpenRouter',
-  customOpenAi: '사내 API',
+const PROVIDER_GROUP_META: Record<Exclude<ProviderKind, 'auto'>, { company: string; badge: string }> = {
+  codexCli: { company: 'Codex', badge: '구독' },
+  claudeCli: { company: 'Claude', badge: '구독' },
+  geminiCli: { company: 'Gemini', badge: '구독' },
+  ollamaLocal: { company: 'Ollama', badge: '로컬' },
+  ollamaCloud: { company: 'Ollama Cloud', badge: '클라우드' },
+  openAiApi: { company: 'OpenAI', badge: 'API' },
+  anthropicApi: { company: 'Anthropic', badge: 'API' },
+  geminiApi: { company: 'Google Gemini', badge: 'API' },
+  openRouterApi: { company: 'OpenRouter', badge: 'API' },
+  customOpenAi: { company: '사내 API', badge: '커스텀' },
 };
 
 export const ChatPane: React.FC<ChatPaneProps> = ({
@@ -52,8 +51,8 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   setChatScope,
   llmConfig,
   providerStatuses,
-  onChangeProvider,
-  onChangeModel,
+  onSelectLlm,
+  onRefreshProviders,
   workspacePath,
   composerRef,
   onSend,
@@ -64,8 +63,44 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 }) => {
   const [pop, setPop] = useState<'model' | 'folder' | null>(null);
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const composerWrapRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!pop) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (composerWrapRef.current && !composerWrapRef.current.contains(e.target as Node)) {
+        setPop(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPop(null);
+      }
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [pop]);
+
+  const connectedProviders = providerStatuses.filter((p) => p.available);
+  const firstConnected = connectedProviders[0];
+  const firstCompany = firstConnected
+    ? PROVIDER_GROUP_META[firstConnected.id as Exclude<ProviderKind, 'auto'>]?.company ?? firstConnected.label
+    : '';
+  const autoDefaultLabel = firstConnected
+    ? `자동 · ${firstCompany}${firstConnected.models[0] ? ` · ${firstConnected.models[0]}` : ''}`
+    : '자동';
+  const triggerLabel =
+    llmConfig.provider === 'auto'
+      ? connectedProviders.length > 0
+        ? autoDefaultLabel
+        : 'AI 연결 필요'
+      : `${PROVIDER_GROUP_META[llmConfig.provider].company}${llmConfig.model ? ` · ${llmConfig.model}` : ''}`;
 
   const readFileAsDataUrl = (file: File): Promise<string> =>
     new Promise((resolve, reject) => {
@@ -129,62 +164,99 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         ))}
       </div>
 
-      <div className="chat-composer-wrap">
+      <div className="chat-composer-wrap" ref={composerWrapRef}>
         {pop === 'model' && (
-          <div className="mini-pop open" style={{ maxHeight: 330, overflowY: 'auto' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-              <h5 style={{ margin: 0 }}>AI 연결 · 모델 선택</h5>
-              <button type="button" className="btn-xs" onClick={() => { setPop(null); onOpenLlmSettings(); }}>상세 키·구독 설정</button>
-            </div>
-            {(() => {
-              const curModels =
-                providerStatuses.find((p) => p.id === llmConfig.provider)?.models ||
-                providerStatuses.flatMap((p) => (p.available ? p.models : []));
-              return (
-                <div style={{ marginBottom: 8 }}>
-                  <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 3 }}>사용할 모델 (LLM)</div>
-                  <select
-                    aria-label="채팅 모델 선택"
-                    className="policy-select"
-                    style={{ width: '100%' }}
-                    value={llmConfig.model}
-                    onChange={(e) => onChangeModel(e.target.value)}
+          <div className="mini-pop llm-pop open" data-testid="llm-model-popover">
+            <div className="llm-pop-scroll">
+              {connectedProviders.length > 0 ? (
+                <>
+                  <button
+                    type="button"
+                    className={`llm-auto-row ${llmConfig.provider === 'auto' ? 'active' : ''}`}
+                    onClick={() => {
+                      onSelectLlm('auto', '');
+                      setPop(null);
+                    }}
                   >
-                    <option value="">기본 모델 (자동)</option>
-                    {Array.from(new Set(curModels)).map((m) => (
-                      <option key={m} value={m}>{m}</option>
-                    ))}
-                  </select>
+                    <span>{autoDefaultLabel}</span>
+                    <span>{llmConfig.provider === 'auto' ? '✓' : ''}</span>
+                  </button>
+                  <div className="llm-divider" />
+                  {connectedProviders.map((p) => {
+                    const meta = PROVIDER_GROUP_META[p.id as Exclude<ProviderKind, 'auto'>];
+                    const models = Array.from(new Set(p.models));
+                    const isDefaultActive = llmConfig.provider === p.id && !llmConfig.model;
+                    return (
+                      <div key={p.id} className="llm-group">
+                        <div className="llm-group-head">
+                          <span>{meta?.company ?? p.label}</span>
+                          {meta?.badge && <span className="llm-group-badge">{meta.badge}</span>}
+                        </div>
+                        <button
+                          type="button"
+                          className={`llm-model-row ${isDefaultActive ? 'active' : ''}`}
+                          onClick={() => {
+                            onSelectLlm(p.id as ProviderKind, '');
+                            setPop(null);
+                          }}
+                        >
+                          <span>기본 모델{models[0] ? ` · ${models[0]}` : ''}</span>
+                          <span>{isDefaultActive ? '✓' : ''}</span>
+                        </button>
+                        {models.map((m) => {
+                          const isActive = llmConfig.provider === p.id && llmConfig.model === m;
+                          return (
+                            <button
+                              key={m}
+                              type="button"
+                              className={`llm-model-row ${isActive ? 'active' : ''}`}
+                              onClick={() => {
+                                onSelectLlm(p.id as ProviderKind, m);
+                                setPop(null);
+                              }}
+                            >
+                              <span>{m}</span>
+                              <span>{isActive ? '✓' : ''}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </>
+              ) : (
+                <div className="llm-empty">
+                  연결된 AI가 없습니다.
+                  <br />
+                  아래 모델 관리에서 구독 CLI, Ollama 또는 API 키를 연결하세요.
                 </div>
-              );
-            })()}
-            {(
-              [
-                ['auto', '자동 (구독 CLI / Ollama / API)'],
-                ['codexCli', 'ChatGPT · Codex 구독 CLI'],
-                ['claudeCli', 'Claude Code 구독 CLI'],
-                ['geminiCli', 'Google Gemini 구독 CLI'],
-                ['ollamaLocal', 'Ollama 로컬 (127.0.0.1)'],
-                ['ollamaCloud', 'Ollama Cloud 구독 (ollama.com)'],
-                ['openAiApi', 'OpenAI API 키'],
-                ['anthropicApi', 'Anthropic Claude API 키'],
-                ['geminiApi', 'Google Gemini API 키'],
-                ['openRouterApi', 'OpenRouter API 키'],
-                ['customOpenAi', '사내 지정 OpenAI 호환 API'],
-              ] as const
-            ).map(([k, lbl]) => (
+              )}
+            </div>
+            <div className="llm-pop-footer">
               <button
-                key={k}
                 type="button"
-                className={`mini-opt ${llmConfig.provider === k ? 'active' : ''}`}
+                className="llm-manage-btn"
                 onClick={() => {
-                  onChangeProvider(k);
+                  setPop(null);
+                  onOpenLlmSettings();
                 }}
               >
-                <span>{lbl}</span>
-                <span>{llmConfig.provider === k ? '✓' : ''}</span>
+                <svg className="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <circle cx="12" cy="12" r="3" />
+                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                </svg>
+                <span>모델 관리…</span>
               </button>
-            ))}
+              <button
+                type="button"
+                className="icon-xs"
+                aria-label="모델 선택 닫기"
+                title="닫기"
+                onClick={() => setPop(null)}
+              >
+                ✕
+              </button>
+            </div>
           </div>
         )}
 
@@ -295,8 +367,18 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 
           <div className="composer-bar">
             <div className="composer-tools">
-              <button type="button" className="cmp-btn" onClick={() => setPop(pop === 'model' ? null : 'model')}>
-                {PROVIDER_SHORT_LABELS[llmConfig.provider]}{llmConfig.model ? ` · ${llmConfig.model}` : ''} ▾
+              <button
+                type="button"
+                className="cmp-btn llm-trigger"
+                aria-label="모델 선택 열기"
+                onClick={() => {
+                  const next = pop === 'model' ? null : 'model';
+                  setPop(next);
+                  if (next === 'model') onRefreshProviders().catch(() => {});
+                }}
+              >
+                <span>{triggerLabel}</span>
+                <span>▾</span>
               </button>
               <button type="button" className="cmp-btn" onClick={() => fileInputRef.current?.click()}>
                 파일

@@ -105,10 +105,14 @@ export const Modals: React.FC<ModalsProps> = ({
 
   if (!activeModal) return null;
 
+  const connectedProviders = providerStatuses.filter((p) => p.available);
+  const selectableProviders = providerStatuses.filter(
+    (p) => p.available || p.id === llmConfig.provider
+  );
   const activeProviderModels = Array.from(
     new Set(
       providerStatuses.find((p) => p.id === llmConfig.provider)?.models ||
-        providerStatuses.flatMap((p) => (p.available ? p.models : []))
+        connectedProviders.flatMap((p) => p.models)
     )
   );
 
@@ -372,16 +376,12 @@ export const Modals: React.FC<ModalsProps> = ({
                     onChange={(e) => setLlmConfig({ ...llmConfig, provider: e.target.value as ProviderKind, model: '' })}
                   >
                     <option value="auto">자동 선택</option>
-                    <option value="codexCli">Codex 구독 CLI</option>
-                    <option value="claudeCli">Claude 구독 CLI</option>
-                    <option value="geminiCli">Google Gemini 구독 CLI</option>
-                    <option value="ollamaLocal">Ollama 로컬</option>
-                    <option value="ollamaCloud">Ollama Cloud 구독</option>
-                    <option value="openAiApi">OpenAI API</option>
-                    <option value="anthropicApi">Anthropic Claude API</option>
-                    <option value="geminiApi">Google Gemini API</option>
-                    <option value="openRouterApi">OpenRouter API</option>
-                    <option value="customOpenAi">사내 지정 OpenAI 호환 API</option>
+                    {selectableProviders.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label.split('(')[0].trim()}
+                        {p.available ? '' : ' (미연결)'}
+                      </option>
+                    ))}
                   </select>
                   <select
                     aria-label="모델 선택"

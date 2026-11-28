@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { AdrCase, DeskTheme, PolicyMode } from '../types/adr';
 
 interface TopHeaderProps {
@@ -51,6 +51,27 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   const [popOpen, setPopOpen] = useState(false);
   const [searchQ, setSearchQ] = useState('');
   const [sortMode, setSortMode] = useState<'date' | 'patient' | 'drug' | 'severity'>('date');
+  const headerRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!popOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (headerRef.current && !headerRef.current.contains(e.target as Node)) {
+        setPopOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPopOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [popOpen]);
 
   const filtered = cases
     .filter((c) => {
@@ -67,7 +88,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     });
 
   return (
-    <header className="top-shell">
+    <header className="top-shell" ref={headerRef}>
       <div className="row-util">
         <div className="util-left">
           <div className="brand">

@@ -400,6 +400,9 @@
   }
   .send-btn:hover { background: var(--accent-hover); }
 
+  .cmp-btn.llm-trigger { max-width: 175px; }
+  .cmp-btn.llm-trigger > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
   .mini-pop {
     position: absolute; bottom: 118px; left: 10px; right: 10px;
     background: var(--panel); border: 1px solid var(--border-strong);
@@ -414,6 +417,49 @@
   }
   .mini-opt:hover { background: var(--surface-sub); }
   .mini-opt.active { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+
+  .llm-pop { padding: 0; overflow: hidden; }
+  .llm-pop-scroll { max-height: 310px; overflow-y: auto; padding: 6px; }
+  .llm-auto-row {
+    width: 100%; text-align: left; padding: 7px 10px; border-radius: 7px;
+    font-size: 12px; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    color: var(--ink);
+  }
+  .llm-auto-row:hover { background: var(--surface-sub); }
+  .llm-auto-row.active { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+  .llm-divider { height: 1px; background: var(--border); margin: 6px 0; }
+  .llm-group { margin-bottom: 6px; }
+  .llm-group:last-child { margin-bottom: 0; }
+  .llm-group-head {
+    display: flex; align-items: center; gap: 6px; padding: 5px 8px 3px;
+    font-size: 11.5px; font-weight: 700; color: var(--ink);
+  }
+  .llm-group-badge {
+    font-size: 10px; font-weight: 600; color: var(--ink-muted);
+    border: 1px solid var(--border); border-radius: 99px;
+    padding: 1px 6px; background: var(--surface);
+  }
+  .llm-model-row {
+    width: 100%; text-align: left; padding: 5px 10px 5px 20px; border-radius: 6px;
+    font-size: 11.5px; color: var(--ink-soft);
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  }
+  .llm-model-row:hover { background: var(--surface-sub); color: var(--ink); }
+  .llm-model-row.active { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+  .llm-pop-footer {
+    border-top: 1px solid var(--border); padding: 6px; background: var(--surface);
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  }
+  .llm-manage-btn {
+    flex: 1; text-align: left; padding: 6px 8px; border-radius: 6px;
+    font-size: 11.5px; font-weight: 600; color: var(--ink-soft);
+    display: flex; align-items: center; gap: 6px;
+  }
+  .llm-manage-btn:hover { background: var(--surface-sub); color: var(--ink); }
+  .llm-empty {
+    padding: 14px 10px; font-size: 11.5px; color: var(--ink-muted);
+    text-align: center; line-height: 1.5;
+  }
 
   /* ================= CENTER A4 DOCUMENT PANE ================= */
   .doc-pane {

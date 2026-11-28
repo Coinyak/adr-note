@@ -92,7 +92,7 @@ describe('ADR Note 3-pane workspace integration', () => {
     expect(screen.getByText('규칙 2')).toBeInTheDocument();
   });
 
-  test('opens LLM settings showing Subscription CLIs, Direct API Keys, and Ollama Local/Cloud with model selector', async () => {
+  test('opens LLM settings showing only connected active providers while keeping key registration forms', async () => {
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: /LLM · API/ }));
     await waitFor(() => {
@@ -104,9 +104,59 @@ describe('ADR Note 3-pane workspace integration', () => {
     expect(screen.getByLabelText('모델 선택')).toBeInTheDocument();
     expect(screen.getByLabelText('모델명')).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText('기본 프로바이더 선택'), { target: { value: 'ollamaCloud' } });
+    const providerSelect = screen.getByLabelText('기본 프로바이더 선택') as HTMLSelectElement;
+    expect(within(providerSelect).getByRole('option', { name: 'Claude Code 구독 CLI' })).toBeInTheDocument();
+    expect(within(providerSelect).queryByRole('option', { name: /OpenAI API/ })).not.toBeInTheDocument();
+
+    fireEvent.change(providerSelect, { target: { value: 'claudeCli' } });
     const modelSelect = screen.getByLabelText('모델 선택') as HTMLSelectElement;
-    expect(within(modelSelect).getByRole('option', { name: 'gemma4:31b' })).toBeInTheDocument();
+    expect(within(modelSelect).getByRole('option', { name: 'claude-sonnet-4-5' })).toBeInTheDocument();
+  });
+
+  test('shows connected-only grouped LLM picker in ChatPane and closes cleanly on Escape, outside click, close button, and selection', async () => {
+    render(<App />);
+    const trigger = await screen.findByRole('button', { name: '모델 선택 열기' });
+    await waitFor(() => {
+      expect(trigger.textContent).toContain('자동 · Codex');
+    });
+
+    // Open popover and verify only connected providers appear grouped with their models
+    fireEvent.click(trigger);
+    const pop = screen.getByTestId('llm-model-popover');
+    expect(within(pop).getByText('Codex')).toBeInTheDocument();
+    expect(within(pop).getByText('Claude')).toBeInTheDocument();
+    expect(within(pop).getByText('Gemini')).toBeInTheDocument();
+    expect(within(pop).getByText('claude-sonnet-4-5')).toBeInTheDocument();
+    expect(within(pop).queryByText('OpenAI')).not.toBeInTheDocument();
+    expect(within(pop).queryByText('Anthropic')).not.toBeInTheDocument();
+    expect(within(pop).queryByText('Ollama Cloud')).not.toBeInTheDocument();
+
+    // Escape closes popover
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByTestId('llm-model-popover')).not.toBeInTheDocument();
+
+    // Outside mousedown closes popover
+    fireEvent.click(trigger);
+    expect(screen.getByTestId('llm-model-popover')).toBeInTheDocument();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByTestId('llm-model-popover')).not.toBeInTheDocument();
+
+    // Explicit close button closes popover
+    fireEvent.click(trigger);
+    fireEvent.click(within(screen.getByTestId('llm-model-popover')).getByRole('button', { name: '모델 선택 닫기' }));
+    expect(screen.queryByTestId('llm-model-popover')).not.toBeInTheDocument();
+
+    // Selecting a model closes popover and updates trigger label
+    fireEvent.click(trigger);
+    fireEvent.click(within(screen.getByTestId('llm-model-popover')).getByRole('button', { name: 'claude-sonnet-4-5' }));
+    expect(screen.queryByTestId('llm-model-popover')).not.toBeInTheDocument();
+    expect(trigger.textContent).toContain('Claude · claude-sonnet-4-5');
+
+    // Footer "모델 관리…" opens AI 연결 설정 modal
+    fireEvent.click(trigger);
+    fireEvent.click(within(screen.getByTestId('llm-model-popover')).getByRole('button', { name: '모델 관리…' }));
+    expect(screen.queryByTestId('llm-model-popover')).not.toBeInTheDocument();
+    expect(screen.getByText('AI 연결 설정')).toBeInTheDocument();
   });
 
   test('isolates undo stack per case and guards Korean IME Enter in chat composer', () => {

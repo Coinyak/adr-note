@@ -79,33 +79,56 @@ const SECRETS_APP_DIR: &str = "com.coinyak.adrnote";
 const SECRETS_FILE_NAME: &str = "secrets.json";
 
 pub fn build_cli_args(kind: &ProviderKind, prompt: &str) -> Option<(String, Vec<String>)> {
+    build_cli_args_with_model(kind, prompt, "")
+}
+
+pub fn build_cli_args_with_model(
+    kind: &ProviderKind,
+    prompt: &str,
+    model: &str,
+) -> Option<(String, Vec<String>)> {
+    let m = model.trim();
     match kind {
-        ProviderKind::CodexCli => Some((
-            "codex".into(),
-            vec![
+        ProviderKind::CodexCli => {
+            let mut args = vec![
                 "exec".into(),
                 "--sandbox".into(),
                 "read-only".into(),
                 "--skip-git-repo-check".into(),
-                "--".into(),
-                prompt.into(),
-            ],
-        )),
-        ProviderKind::ClaudeCli => Some((
-            "claude".into(),
-            vec![
+            ];
+            if !m.is_empty() {
+                args.push("-m".into());
+                args.push(m.into());
+            }
+            args.push("--".into());
+            args.push(prompt.into());
+            Some(("codex".into(), args))
+        }
+        ProviderKind::ClaudeCli => {
+            let mut args = vec![
                 "-p".into(),
                 "--tools".into(),
                 "".into(),
                 "--strict-mcp-config".into(),
-                "--".into(),
-                prompt.into(),
-            ],
-        )),
-        ProviderKind::GeminiCli => Some((
-            "gemini".into(),
-            vec!["-p".into(), "--".into(), prompt.into()],
-        )),
+            ];
+            if !m.is_empty() {
+                args.push("--model".into());
+                args.push(m.into());
+            }
+            args.push("--".into());
+            args.push(prompt.into());
+            Some(("claude".into(), args))
+        }
+        ProviderKind::GeminiCli => {
+            let mut args = vec!["-p".into()];
+            if !m.is_empty() {
+                args.push("-m".into());
+                args.push(m.into());
+            }
+            args.push("--".into());
+            args.push(prompt.into());
+            Some(("gemini".into(), args))
+        }
         _ => None,
     }
 }
@@ -346,7 +369,7 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
         models: local_models,
     });
 
-    // Live model list from Ollama Cloud (/api/tags) with curated fallback
+    // Live model list from Ollama Cloud (/api/tags) only when a cloud key is saved
     let mut ollama_cloud_models = vec![
         "gemma4:31b".to_string(),
         "qwen3:32b".to_string(),
@@ -354,25 +377,24 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
         "deepseek-v3.2".to_string(),
         "nemotron-3-super".to_string(),
     ];
-    let cloud_tags_url = format!("{}/api/tags", cfg.ollama_cloud_url.trim_end_matches('/'));
-    let mut cloud_req = client.get(&cloud_tags_url);
-    if let Ok(Some(key)) = load_secret("ollama_cloud_key") {
-        cloud_req = cloud_req.bearer_auth(key);
-    }
-    if let Ok(resp) = cloud_req.send().await {
-        if resp.status().is_success() {
-            if let Ok(json) = resp.json::<serde_json::Value>().await {
-                let live_models: Vec<String> = json["models"]
-                    .as_array()
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(|m| m["name"].as_str().map(String::from))
-                            .take(25)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                if !live_models.is_empty() {
-                    ollama_cloud_models = live_models;
+    let ollama_cloud_key = load_secret("ollama_cloud_key").ok().flatten();
+    if let Some(ref key) = ollama_cloud_key {
+        let cloud_tags_url = format!("{}/api/tags", cfg.ollama_cloud_url.trim_end_matches('/'));
+        if let Ok(resp) = client.get(&cloud_tags_url).bearer_auth(key).send().await {
+            if resp.status().is_success() {
+                if let Ok(json) = resp.json::<serde_json::Value>().await {
+                    let live_models: Vec<String> = json["models"]
+                        .as_array()
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|m| m["name"].as_str().map(String::from))
+                                .take(25)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if !live_models.is_empty() {
+                        ollama_cloud_models = live_models;
+                    }
                 }
             }
         }
@@ -387,14 +409,25 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
         ("openRouterApi", "openrouter_api_key", "OpenRouter API", "api_key", vec!["anthropic/claude-sonnet-4".into(), "openai/gpt-4o".into()]),
         ("customOpenAi", "custom_api_key", "사내 · 사용자 지정 OpenAI 호환 API", "api_key", vec![]),
     ] {
-        let has_key = load_secret(secret_key).ok().flatten().is_some();
+        let has_key = if id == "ollamaCloud" {
+            ollama_cloud_key.is_some()
+        } else {
+            load_secret(secret_key).ok().flatten().is_some()
+        };
+        let available = if id == "customOpenAi" {
+            has_key || !cfg.custom_base_url.trim().is_empty()
+        } else {
+            has_key
+        };
         list.push(ProviderStatus {
             id: id.into(),
             label: label.into(),
             category: category.into(),
-            available: has_key,
+            available,
             detail: if has_key {
                 "로컬 보안 설정에 키 저장됨 ✓".into()
+            } else if available {
+                "사용자 지정 URL 설정됨 ✓".into()
             } else {
                 "키 미입력".into()
             },
@@ -474,7 +507,7 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
     let full_prompt = format!("{masked_system}\n\n[사용자 요청]\n{masked_user}");
 
     // Subscription CLI path
-    if let Some((bin_name, args)) = build_cli_args(&effective, &full_prompt) {
+    if let Some((bin_name, args)) = build_cli_args_with_model(&effective, &full_prompt, &req.config.model) {
         let bin = resolve_binary(&bin_name)
             .ok_or_else(|| format!("'{bin_name}' 구독 CLI가 설치되어 있지 않습니다. 터미널에서 로그인하거나 API/Ollama를 선택하세요."))?;
         let fut = Command::new(bin)
@@ -512,14 +545,30 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
     let raw_reply = match &effective {
         ProviderKind::OllamaLocal | ProviderKind::OllamaCloud => {
             let endpoint = build_ollama_chat_endpoint(&effective, &req.config);
-            let model = if req.config.model.is_empty() {
-                if effective == ProviderKind::OllamaCloud {
-                    "gemma4:31b".into()
-                } else {
-                    "qwen2.5:14b".into()
-                }
-            } else {
+            let model = if !req.config.model.is_empty() {
                 req.config.model.clone()
+            } else if effective == ProviderKind::OllamaCloud {
+                "gemma4:31b".into()
+            } else {
+                let tags_url = format!("{}/api/tags", req.config.ollama_local_url.trim_end_matches('/'));
+                let mut first_local = None;
+                if let Ok(probe) = reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_millis(2000))
+                    .build()
+                {
+                    if let Ok(resp) = probe.get(&tags_url).send().await {
+                        if resp.status().is_success() {
+                            if let Ok(json) = resp.json::<serde_json::Value>().await {
+                                first_local = json["models"]
+                                    .as_array()
+                                    .and_then(|arr| arr.first())
+                                    .and_then(|m| m["name"].as_str())
+                                    .map(String::from);
+                            }
+                        }
+                    }
+                }
+                first_local.unwrap_or_else(|| "qwen2.5:14b".into())
             };
             let user_msg = if req.images_base64.is_empty() {
                 serde_json::json!({ "role": "user", "content": masked_user })
@@ -687,6 +736,29 @@ mod tests {
         assert_eq!(bin, "claude");
         assert!(args.iter().any(|a| a == "-p" || a == "--print"));
         assert!(args.iter().any(|a| a.contains("tools")));
+    }
+
+    #[test]
+    fn passes_selected_model_before_terminator_for_cli_providers() {
+        let (_, codex_args) =
+            build_cli_args_with_model(&ProviderKind::CodexCli, "prompt", "gpt-5.4").unwrap();
+        assert!(codex_args
+            .windows(3)
+            .any(|w| w[0] == "-m" && w[1] == "gpt-5.4" && w[2] == "--"));
+
+        let (_, claude_args) =
+            build_cli_args_with_model(&ProviderKind::ClaudeCli, "prompt", "claude-sonnet-4-5")
+                .unwrap();
+        assert!(claude_args
+            .windows(3)
+            .any(|w| w[0] == "--model" && w[1] == "claude-sonnet-4-5" && w[2] == "--"));
+
+        let (_, gemini_args) =
+            build_cli_args_with_model(&ProviderKind::GeminiCli, "prompt", "gemini-2.5-pro")
+                .unwrap();
+        assert!(gemini_args
+            .windows(3)
+            .any(|w| w[0] == "-m" && w[1] == "gemini-2.5-pro" && w[2] == "--"));
     }
 
     #[test]

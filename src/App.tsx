@@ -248,7 +248,9 @@ export const App: React.FC = () => {
           setReportConfig(loadedCfg);
         }
         if (savedSettings?.llmConfig) {
-          setLlmConfig((prev) => ({ ...prev, ...savedSettings.llmConfig }));
+          const mergedLlm = { ...llmConfig, ...savedSettings.llmConfig };
+          setLlmConfig(mergedLlm);
+          detectProvidersSafe(mergedLlm).then((list) => { if (!cancelled) setProviderStatuses(list); }).catch(() => {});
         }
         if (savedSettings?.policy) {
           setPolicy(savedSettings.policy);
@@ -738,8 +740,11 @@ export const App: React.FC = () => {
           setChatScope={setChatScope}
           llmConfig={llmConfig}
           providerStatuses={providerStatuses}
-          onChangeProvider={(provider) => updateLlmConfig({ ...llmConfig, provider, model: '' })}
-          onChangeModel={(model) => updateLlmConfig({ ...llmConfig, model })}
+          onSelectLlm={(provider, model) => updateLlmConfig({ ...llmConfig, provider, model })}
+          onRefreshProviders={async () => {
+            const next = await detectProvidersSafe(llmConfig).catch(() => providerStatuses);
+            setProviderStatuses(next);
+          }}
           workspacePath={workspacePath}
           composerRef={composerRef}
           onSend={handleSendChat}
