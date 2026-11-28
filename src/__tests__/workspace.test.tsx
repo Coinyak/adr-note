@@ -1,0 +1,60 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, test } from 'vitest';
+import { App } from '../App';
+
+describe('ADR Note 3-pane workspace integration', () => {
+  test('renders 7-section KAERS A4 workspace with 한글(숫자) MedDRA and official KAERS dropdowns', () => {
+    render(<App />);
+    expect(screen.getByText('1. 환자 정보')).toBeInTheDocument();
+    expect(screen.getByText('2. 이상반응')).toBeInTheDocument();
+    expect(screen.getByText('5. 의심의약품')).toBeInTheDocument();
+    expect(screen.getByText('6. 병용의약품')).toBeInTheDocument();
+
+    expect(screen.getAllByText('주입관련반응(10051792)').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText('다발성골수종(10028228)').length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText(/MedDRA 10051792/i)).not.toBeInTheDocument();
+
+    const suspectSection = screen.getByTestId('sec-suspect');
+    const actionSelect = within(suspectSection).getByLabelText('의심약 투여 조치 0') as HTMLSelectElement;
+    const rechallengeSelect = within(suspectSection).getByLabelText('의심약 재투여 여부 0') as HTMLSelectElement;
+    expect(actionSelect.value).toBe('용량변경없음');
+    expect(rechallengeSelect.value).toBe('재투여함 - 재발 안됨');
+  });
+
+  test('toggles right analysis panel cleanly', () => {
+    const { container } = render(<App />);
+    const ws = container.querySelector('#workspaceGrid')!;
+    expect(ws.className).not.toContain('right-hidden');
+
+    fireEvent.click(screen.getByRole('button', { name: /분석 패널/ }));
+    expect(ws.className).toContain('right-hidden');
+
+    fireEvent.click(screen.getByRole('button', { name: /분석 패널/ }));
+    expect(ws.className).not.toContain('right-hidden');
+  });
+
+  test('applies custom natural-language rules live in report config modal', () => {
+    render(<App />);
+    const opinionEditor = screen.getByTestId('opinion-editor');
+    expect(opinionEditor.textContent).toContain('WHO-UMC');
+
+    fireEvent.click(screen.getByRole('button', { name: /평가도구 · 의견 · 자유 규칙/ }));
+    fireEvent.click(screen.getByRole('button', { name: /\+ WHO-UMC로 평가하되/ }));
+    fireEvent.click(screen.getByRole('button', { name: /\+ 검토의견은 존댓말로 작성해라/ }));
+
+    expect(opinionEditor.textContent).not.toContain('WHO-UMC');
+    expect(opinionEditor.textContent).toContain('타당합니다.');
+    expect(screen.getByText('자유 규칙 2개 적용중')).toBeInTheDocument();
+  });
+
+  test('opens LLM settings showing Subscription CLIs, Direct API Keys, and Ollama Local/Cloud', async () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /LLM · 구독 · API/ }));
+    await waitFor(() => {
+      expect(screen.getAllByText(/Ollama Cloud 구독/).length).toBeGreaterThanOrEqual(1);
+    });
+    expect(screen.getAllByText(/Ollama 로컬/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByLabelText('OpenAI API 키')).toBeInTheDocument();
+    expect(screen.getByLabelText('Ollama Cloud API 키')).toBeInTheDocument();
+  });
+});
