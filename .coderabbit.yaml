@@ -1,0 +1,23 @@
+language: "ko-KR"
+early_access: false
+reviews:
+  profile: "assertive"
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: false
+  auto_review:
+    enabled: true
+    drafts: false
+  path_instructions:
+    - path: "src-tauri/**/*.rs"
+      instructions: |
+        임상 안전성(인과성 계산 환각 방지, KOPS 금지약어 검출), PHI 마스킹, OS Keyring 키 보호,
+        SQLite SQL 인젝션 방지 및 에러 처리를 중점적으로 검토하세요.
+    - path: "src/**/*.{ts,tsx}"
+      instructions: |
+        한글 IME 조합 안전성, KAERS/E2B(R3) 공식 코드 선택지 무결성,
+        Tauri invoke 오류 처리 및 UI 내 이모지·내부 시스템 용어 노출 여부를 검토하세요.
+chat:
+  auto_reply: true
