@@ -72,17 +72,19 @@ export type LlmChatSafeResult =
 
 export async function detectProvidersSafe(config: LlmConfig): Promise<ProviderStatus[]> {
   if (!isTauriEnv()) {
+    const enabled = config.enabledProviders ?? [];
+    const isEnabled = (id: string) => enabled.includes(id);
     return [
-      { id: 'codexCli', label: 'ChatGPT / Codex 구독 CLI', category: 'subscription_cli', available: true, detail: '웹 미리보기 모드', models: ['gpt-5.3-codex', 'gpt-5.4'] },
-      { id: 'claudeCli', label: 'Claude Code 구독 CLI', category: 'subscription_cli', available: true, detail: '웹 미리보기 모드', models: ['claude-sonnet-4-5', 'claude-opus-4-1'] },
-      { id: 'geminiCli', label: 'Google Gemini 구독 CLI', category: 'subscription_cli', available: true, detail: '웹 미리보기 모드', models: ['gemini-2.5-pro', 'gemini-2.5-flash'] },
-      { id: 'ollamaLocal', label: 'Ollama 로컬 (127.0.0.1:11434)', category: 'ollama', available: false, detail: '데스크톱 앱 실행 시 자동 감지', models: [] },
-      { id: 'ollamaCloud', label: 'Ollama Cloud 구독 (ollama.com/api)', category: 'ollama', available: false, detail: '키 미입력', models: ['gemma4:31b', 'qwen3:32b', 'gpt-oss:120b', 'deepseek-v3.2'] },
-      { id: 'openAiApi', label: 'OpenAI API', category: 'api_key', available: false, detail: '키 미입력', models: ['gpt-4o', 'gpt-4.1', 'o3-mini'] },
-      { id: 'anthropicApi', label: 'Anthropic Claude API', category: 'api_key', available: false, detail: '키 미입력', models: ['claude-sonnet-4-20250514', 'claude-3-7-sonnet-latest'] },
-      { id: 'geminiApi', label: 'Google Gemini API', category: 'api_key', available: false, detail: '키 미입력', models: ['gemini-2.5-pro', 'gemini-2.5-flash'] },
-      { id: 'openRouterApi', label: 'OpenRouter API', category: 'api_key', available: false, detail: '키 미입력', models: ['anthropic/claude-sonnet-4', 'openai/gpt-4o'] },
-      { id: 'customOpenAi', label: '사내 · 사용자 지정 OpenAI 호환 API', category: 'api_key', available: false, detail: '키 미입력', models: [] },
+      { id: 'codexCli', label: 'ChatGPT / Codex 구독 CLI', category: 'subscription_cli', installed: true, available: isEnabled('codexCli'), detail: isEnabled('codexCli') ? '연결됨' : 'PC에 설치됨 (미연결)', models: isEnabled('codexCli') ? ['gpt-5.4'] : [] },
+      { id: 'claudeCli', label: 'Claude Code 구독 CLI', category: 'subscription_cli', installed: true, available: isEnabled('claudeCli'), detail: isEnabled('claudeCli') ? '연결됨' : 'PC에 설치됨 (미연결)', models: isEnabled('claudeCli') ? ['claude-sonnet-4-6'] : [] },
+      { id: 'geminiCli', label: 'Google Gemini 구독 CLI', category: 'subscription_cli', installed: true, available: isEnabled('geminiCli'), detail: isEnabled('geminiCli') ? '연결됨' : 'PC에 설치됨 (미연결)', models: isEnabled('geminiCli') ? ['gemini-2.5-pro'] : [] },
+      { id: 'ollamaLocal', label: 'Ollama 로컬 (127.0.0.1:11434)', category: 'ollama', installed: true, available: isEnabled('ollamaLocal'), detail: isEnabled('ollamaLocal') ? '연결됨 (2개 모델)' : '실행중 · 2개 모델 (미연결)', models: isEnabled('ollamaLocal') ? ['qwen3.5:4b', 'gemma4:12b'] : [] },
+      { id: 'ollamaCloud', label: 'Ollama Cloud 구독 (ollama.com/api)', category: 'ollama', installed: isEnabled('ollamaCloud'), available: isEnabled('ollamaCloud'), detail: isEnabled('ollamaCloud') ? '연결됨 (키 저장됨)' : '키 미입력', models: isEnabled('ollamaCloud') ? ['gemma4:31b', 'qwen3:32b', 'deepseek-v3.2'] : [] },
+      { id: 'openAiApi', label: 'OpenAI API', category: 'api_key', installed: false, available: false, detail: '키 미입력', models: [] },
+      { id: 'anthropicApi', label: 'Anthropic Claude API', category: 'api_key', installed: false, available: false, detail: '키 미입력', models: [] },
+      { id: 'geminiApi', label: 'Google Gemini API', category: 'api_key', installed: false, available: false, detail: '키 미입력', models: [] },
+      { id: 'openRouterApi', label: 'OpenRouter API', category: 'api_key', installed: false, available: false, detail: '키 미입력', models: [] },
+      { id: 'customOpenAi', label: '사내 · 사용자 지정 OpenAI 호환 API', category: 'api_key', installed: Boolean(config.customBaseUrl.trim()), available: Boolean(config.customBaseUrl.trim()), detail: config.customBaseUrl.trim() ? '연결됨 (사용자 지정 URL)' : '키 미입력', models: [] },
     ];
   }
   return tauriInvoke<ProviderStatus[]>('detect_providers_cmd', { config });
@@ -140,6 +142,11 @@ export async function importMeddraTextSafe(content: string, lang: string): Promi
 export async function saveCaseSafe(id: string, title: string, updatedAt: string, payloadJson: string): Promise<void> {
   if (!isTauriEnv()) return;
   await tauriInvoke('save_case_cmd', { id, title, updatedAt, payloadJson });
+}
+
+export async function deleteCaseSafe(id: string): Promise<void> {
+  if (!isTauriEnv()) return;
+  await tauriInvoke('delete_case_cmd', { id });
 }
 
 export async function searchMeddraSafe(query: string): Promise<MeddraSearchHit[] | null> {

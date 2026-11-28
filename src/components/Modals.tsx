@@ -23,6 +23,11 @@ import type {
   UserRefItem,
 } from '../types/adr';
 import { OnboardingWizard } from './OnboardingWizard';
+import {
+  getAllCandidateModelsForProvider,
+  getVisibleModelsForProvider,
+  PROVIDER_GROUP_META,
+} from '../utils/llmModels';
 
 interface ModalsProps {
   activeModal: string | null;
@@ -39,7 +44,7 @@ interface ModalsProps {
   llmConfig: LlmConfig;
   setLlmConfig: (next: LlmConfig) => void;
   providerStatuses: ProviderStatus[];
-  onRefreshProviders: () => Promise<void>;
+  onRefreshProviders: (overrideCfg?: LlmConfig) => Promise<void>;
   customDict: string[];
   setCustomDict: (next: string[]) => void;
   userRefs: UserRefItem[];
@@ -86,6 +91,8 @@ export const Modals: React.FC<ModalsProps> = ({
   const [openRouterKey, setOpenRouterKey] = useState('');
   const [ollamaCloudKey, setOllamaCloudKey] = useState('');
   const [customApiKey, setCustomApiKey] = useState('');
+  const [modelFilterQ, setModelFilterQ] = useState('');
+  const [customModelDrafts, setCustomModelDrafts] = useState<Record<string, string>>({});
   const [newDictWord, setNewDictWord] = useState('');
   const [newRefName, setNewRefName] = useState('');
   const [newRefRole, setNewRefRole] = useState('원내 기준(SOP)');
@@ -109,12 +116,42 @@ export const Modals: React.FC<ModalsProps> = ({
   const selectableProviders = providerStatuses.filter(
     (p) => p.available || p.id === llmConfig.provider
   );
+  const selectedProviderStatus = providerStatuses.find((p) => p.id === llmConfig.provider);
   const activeProviderModels = Array.from(
     new Set(
-      providerStatuses.find((p) => p.id === llmConfig.provider)?.models ||
-        connectedProviders.flatMap((p) => p.models)
+      selectedProviderStatus
+        ? getVisibleModelsForProvider(selectedProviderStatus, llmConfig)
+        : connectedProviders.flatMap((p) => getVisibleModelsForProvider(p, llmConfig))
     )
   );
+
+  const toggleEnabledProvider = async (id: string, enable: boolean) => {
+    const cur = llmConfig.enabledProviders || [];
+    const nextEnabled = enable
+      ? Array.from(new Set([...cur, id]))
+      : cur.filter((x) => x !== id);
+    const resetActive = !enable && llmConfig.provider === id;
+    const nextCfg: LlmConfig = {
+      ...llmConfig,
+      enabledProviders: nextEnabled,
+      ...(resetActive ? { provider: 'auto', model: '' } : {}),
+    };
+    setLlmConfig(nextCfg);
+    await onRefreshProviders(nextCfg);
+  };
+
+  const setProviderVisibleModels = (providerId: string, nextModels: string[]) => {
+    const resetModel =
+      llmConfig.provider === providerId && llmConfig.model && !nextModels.includes(llmConfig.model);
+    setLlmConfig({
+      ...llmConfig,
+      ...(resetModel ? { model: '' } : {}),
+      visibleModels: {
+        ...(llmConfig.visibleModels || {}),
+        [providerId]: Array.from(new Set(nextModels)),
+      },
+    });
+  };
 
   const addCustomRule = (txt: string) => {
     const clean = txt.trim();
@@ -301,35 +338,56 @@ export const Modals: React.FC<ModalsProps> = ({
             <div className="two-col">
               <div className="card">
                 <div className="card-head">
-                  <strong>1) 기존 구독 CLI 자동 연동</strong>
+                  <strong>1) 구독 CLI 연결 (선택)</strong>
                   <button type="button" className="btn-xs" onClick={() => { void onRefreshProviders(); }}>상태 재점검</button>
                 </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
                   {providerStatuses
                     .filter((p) => p.category === 'subscription_cli')
-                    .map((p) => (
-                      <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11.5 }}>
-                        <span><b>{p.label}</b><br /><span style={{ color: 'var(--ink-muted)', fontSize: 10.5 }}>{p.detail}</span></span>
-                        <span className={`provider-badge ${p.available ? 'ok' : 'off'}`}>{p.available ? '연결됨 ✓' : '미연결'}</span>
-                      </div>
-                    ))}
+                    .map((p) => {
+                      const canConnect = Boolean(p.installed) || p.available;
+                      return (
+                        <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11.5, gap: 6 }}>
+                          <span><b>{p.label}</b><br /><span style={{ color: 'var(--ink-muted)', fontSize: 10.5 }}>{p.detail}</span></span>
+                          <button
+                            type="button"
+                            className={`btn-xs ${p.available ? '' : 'primary'}`}
+                            disabled={!canConnect}
+                            onClick={() => { void toggleEnabledProvider(p.id, !p.available); }}
+                          >
+                            {p.available ? '연결 해제' : '연결'}
+                          </button>
+                        </div>
+                      );
+                    })}
                 </div>
               </div>
 
               <div className="card">
                 <div className="card-head">
-                  <strong>2) Ollama 로컬 · Ollama Cloud 구독</strong>
-                  <button
-                    type="button"
-                    className="btn-xs"
-                    onClick={() => setLlmConfig({ ...llmConfig, provider: 'ollamaCloud' })}
-                  >
-                    클라우드 사용
-                  </button>
+                  <strong>2) Ollama 로컬 · Ollama Cloud</strong>
+                  {(() => {
+                    const localStatus = providerStatuses.find((p) => p.id === 'ollamaLocal');
+                    const isLocalOn = Boolean(localStatus?.available);
+                    const canLocal = Boolean(localStatus?.installed) || isLocalOn;
+                    return (
+                      <button
+                        type="button"
+                        className={`btn-xs ${isLocalOn ? '' : 'primary'}`}
+                        disabled={!canLocal}
+                        aria-label="Ollama 로컬 연결 토글"
+                        onClick={() => { void toggleEnabledProvider('ollamaLocal', !isLocalOn); }}
+                      >
+                        {isLocalOn ? '로컬 해제' : '로컬 연결'}
+                      </button>
+                    );
+                  })()}
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div>
-                    <div style={{ fontSize: 11, fontWeight: 700, marginBottom: 3 }}>Ollama 로컬 URL (오프라인 · 완전 로컬)</div>
+                    <div style={{ fontSize: 11, fontWeight: 700, marginBottom: 3 }}>
+                      Ollama 로컬 URL ({providerStatuses.find((p) => p.id === 'ollamaLocal')?.detail || '127.0.0.1:11434'})
+                    </div>
                     <input
                       className="field-inp"
                       value={llmConfig.ollamaLocalUrl}
@@ -353,12 +411,25 @@ export const Modals: React.FC<ModalsProps> = ({
                         onClick={async () => {
                           await saveSecretSafe('ollama_cloud_key', ollamaCloudKey);
                           setOllamaCloudKey('');
-                          await onRefreshProviders();
+                          await toggleEnabledProvider('ollamaCloud', true);
                           onToast('Ollama Cloud API 키를 저장했습니다.');
                         }}
                       >
                         저장
                       </button>
+                      {providerStatuses.find((p) => p.id === 'ollamaCloud')?.available && (
+                        <button
+                          type="button"
+                          className="btn-xs"
+                          onClick={async () => {
+                            await saveSecretSafe('ollama_cloud_key', '');
+                            await toggleEnabledProvider('ollamaCloud', false);
+                            onToast('Ollama Cloud 연결을 해제했습니다.');
+                          }}
+                        >
+                          연결 해제
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -367,7 +438,7 @@ export const Modals: React.FC<ModalsProps> = ({
 
             <div className="card">
               <div className="card-head" style={{ flexWrap: 'wrap' }}>
-                <strong>3) 직접 API 키 · 모델 선택</strong>
+                <strong>3) 직접 API 키</strong>
                 <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                   <select
                     aria-label="기본 프로바이더 선택"
@@ -417,6 +488,17 @@ export const Modals: React.FC<ModalsProps> = ({
                       onToast('OpenAI 키 저장 완료');
                     }}
                   >저장</button>
+                  {providerStatuses.find((p) => p.id === 'openAiApi')?.available && (
+                    <button
+                      type="button"
+                      className="btn-xs"
+                      onClick={async () => {
+                        await saveSecretSafe('openai_api_key', '');
+                        await onRefreshProviders();
+                        onToast('OpenAI 연결 해제');
+                      }}
+                    >해제</button>
+                  )}
                 </div>
                 <div className="key-row">
                   <input aria-label="Anthropic API 키" type="password" className="field-inp" placeholder="Anthropic API Key (sk-ant-...)" value={anthropicKey} onChange={(e) => setAnthropicKey(e.target.value)} />
@@ -430,6 +512,17 @@ export const Modals: React.FC<ModalsProps> = ({
                       onToast('Anthropic 키 저장 완료');
                     }}
                   >저장</button>
+                  {providerStatuses.find((p) => p.id === 'anthropicApi')?.available && (
+                    <button
+                      type="button"
+                      className="btn-xs"
+                      onClick={async () => {
+                        await saveSecretSafe('anthropic_api_key', '');
+                        await onRefreshProviders();
+                        onToast('Anthropic 연결 해제');
+                      }}
+                    >해제</button>
+                  )}
                 </div>
                 <div className="key-row">
                   <input aria-label="Google Gemini API 키" type="password" className="field-inp" placeholder="Google Gemini API Key" value={geminiKey} onChange={(e) => setGeminiKey(e.target.value)} />
@@ -443,6 +536,17 @@ export const Modals: React.FC<ModalsProps> = ({
                       onToast('Gemini 키 저장 완료');
                     }}
                   >저장</button>
+                  {providerStatuses.find((p) => p.id === 'geminiApi')?.available && (
+                    <button
+                      type="button"
+                      className="btn-xs"
+                      onClick={async () => {
+                        await saveSecretSafe('gemini_api_key', '');
+                        await onRefreshProviders();
+                        onToast('Gemini 연결 해제');
+                      }}
+                    >해제</button>
+                  )}
                 </div>
                 <div className="key-row">
                   <input aria-label="OpenRouter API 키" type="password" className="field-inp" placeholder="OpenRouter API Key" value={openRouterKey} onChange={(e) => setOpenRouterKey(e.target.value)} />
@@ -456,6 +560,17 @@ export const Modals: React.FC<ModalsProps> = ({
                       onToast('OpenRouter 키 저장 완료');
                     }}
                   >저장</button>
+                  {providerStatuses.find((p) => p.id === 'openRouterApi')?.available && (
+                    <button
+                      type="button"
+                      className="btn-xs"
+                      onClick={async () => {
+                        await saveSecretSafe('openrouter_api_key', '');
+                        await onRefreshProviders();
+                        onToast('OpenRouter 연결 해제');
+                      }}
+                    >해제</button>
+                  )}
                 </div>
                 <input
                   className="field-inp"
@@ -488,6 +603,112 @@ export const Modals: React.FC<ModalsProps> = ({
                   <li><b>Ollama Cloud 구독</b>: ollama.com/settings/keys → 키 발급 후 Ollama Cloud 칸에 저장 (로컬 Ollama는 키 불필요)</li>
                 </ul>
               </details>
+            </div>
+
+            <div className="card" data-testid="model-visibility-card">
+              <div className="card-head" style={{ flexWrap: 'wrap' }}>
+                <strong>4) 사용할 모델(LLM) 선택 (체크한 모델만 채팅창에 표시)</strong>
+                {connectedProviders.some((p) => getAllCandidateModelsForProvider(p, llmConfig).length > 8) && (
+                  <input
+                    className="field-inp"
+                    style={{ width: 170, height: 26 }}
+                    placeholder="모델명 검색…"
+                    value={modelFilterQ}
+                    onChange={(e) => setModelFilterQ(e.target.value)}
+                  />
+                )}
+              </div>
+              {connectedProviders.length === 0 ? (
+                <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                  먼저 위에서 사용할 AI를 연결하세요.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {connectedProviders.map((p) => {
+                    const meta = PROVIDER_GROUP_META[p.id as Exclude<ProviderKind, 'auto'>];
+                    const allModels = getAllCandidateModelsForProvider(p, llmConfig);
+                    const selected = getVisibleModelsForProvider(p, llmConfig);
+                    const filteredModels = modelFilterQ.trim()
+                      ? allModels.filter((m) => m.toLowerCase().includes(modelFilterQ.trim().toLowerCase()))
+                      : allModels;
+                    const draft = customModelDrafts[p.id] || '';
+                    return (
+                      <div key={p.id} className="model-filter-group">
+                        <div className="model-filter-head">
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <strong style={{ fontSize: 12 }}>{meta?.company ?? p.label}</strong>
+                            {meta?.badge && <span className="llm-group-badge">{meta.badge}</span>}
+                            <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>선택 {selected.length}개</span>
+                          </div>
+                          <div style={{ display: 'flex', gap: 4 }}>
+                            <button
+                              type="button"
+                              className="btn-xs"
+                              onClick={() => setProviderVisibleModels(p.id, allModels)}
+                            >
+                              전체 선택
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-xs"
+                              onClick={() => setProviderVisibleModels(p.id, [])}
+                            >
+                              전체 해제
+                            </button>
+                          </div>
+                        </div>
+                        <div className="model-picker-list">
+                          {filteredModels.map((m) => {
+                            const checked = selected.includes(m);
+                            return (
+                              <label key={m} className={`model-check-chip ${checked ? 'checked' : ''}`}>
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={(e) => {
+                                    const next = e.target.checked
+                                      ? [...selected, m]
+                                      : selected.filter((x) => x !== m);
+                                    setProviderVisibleModels(p.id, next);
+                                  }}
+                                />
+                                <span>{m}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <input
+                            className="field-inp"
+                            style={{ height: 28, fontSize: 11.5 }}
+                            placeholder="직접 모델명 추가 (예: gpt-5.4, claude-sonnet-4-6)"
+                            value={draft}
+                            onChange={(e) => setCustomModelDrafts({ ...customModelDrafts, [p.id]: e.target.value })}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && draft.trim()) {
+                                e.preventDefault();
+                                setProviderVisibleModels(p.id, [...selected, draft.trim()]);
+                                setCustomModelDrafts({ ...customModelDrafts, [p.id]: '' });
+                              }
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="btn-xs"
+                            onClick={() => {
+                              if (!draft.trim()) return;
+                              setProviderVisibleModels(p.id, [...selected, draft.trim()]);
+                              setCustomModelDrafts({ ...customModelDrafts, [p.id]: '' });
+                            }}
+                          >
+                            + 추가
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         </div>

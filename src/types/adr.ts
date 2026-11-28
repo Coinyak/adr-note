@@ -32,12 +32,15 @@ export interface LlmConfig {
   ollamaCloudUrl: string;
   customBaseUrl: string;
   maskPhiForCloud: boolean;
+  enabledProviders?: string[];
+  visibleModels?: Record<string, string[]>;
 }
 
 export interface ProviderStatus {
   id: string;
   label: string;
   category: string;
+  installed?: boolean;
   available: boolean;
   detail: string;
   models: string[];

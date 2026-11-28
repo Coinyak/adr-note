@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { ChatScope, LlmConfig, ProviderKind, ProviderStatus } from '../types/adr';
+import { getVisibleModelsForProvider, PROVIDER_GROUP_META } from '../utils/llmModels';
 import { ChatMarkdown } from './ChatMarkdown';
 
 interface ChatMessage {
@@ -31,19 +32,6 @@ interface ChatPaneProps {
   onOpenWiki: () => void;
   onOpenLlmSettings: () => void;
 }
-
-const PROVIDER_GROUP_META: Record<Exclude<ProviderKind, 'auto'>, { company: string; badge: string }> = {
-  codexCli: { company: 'Codex', badge: '구독' },
-  claudeCli: { company: 'Claude', badge: '구독' },
-  geminiCli: { company: 'Gemini', badge: '구독' },
-  ollamaLocal: { company: 'Ollama', badge: '로컬' },
-  ollamaCloud: { company: 'Ollama Cloud', badge: '클라우드' },
-  openAiApi: { company: 'OpenAI', badge: 'API' },
-  anthropicApi: { company: 'Anthropic', badge: 'API' },
-  geminiApi: { company: 'Google Gemini', badge: 'API' },
-  openRouterApi: { company: 'OpenRouter', badge: 'API' },
-  customOpenAi: { company: '사내 API', badge: '커스텀' },
-};
 
 export const ChatPane: React.FC<ChatPaneProps> = ({
   messages,
@@ -92,8 +80,9 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   const firstCompany = firstConnected
     ? PROVIDER_GROUP_META[firstConnected.id as Exclude<ProviderKind, 'auto'>]?.company ?? firstConnected.label
     : '';
+  const firstVisibleModel = firstConnected ? getVisibleModelsForProvider(firstConnected, llmConfig)[0] : undefined;
   const autoDefaultLabel = firstConnected
-    ? `자동 · ${firstCompany}${firstConnected.models[0] ? ` · ${firstConnected.models[0]}` : ''}`
+    ? `자동 · ${firstCompany}${firstVisibleModel ? ` · ${firstVisibleModel}` : ''}`
     : '자동';
   const triggerLabel =
     llmConfig.provider === 'auto'
@@ -184,7 +173,11 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                   <div className="llm-divider" />
                   {connectedProviders.map((p) => {
                     const meta = PROVIDER_GROUP_META[p.id as Exclude<ProviderKind, 'auto'>];
-                    const models = Array.from(new Set(p.models));
+                    const models = getVisibleModelsForProvider(p, llmConfig);
+                    const hasExplicitFilter = Boolean(
+                      llmConfig.visibleModels &&
+                        Object.prototype.hasOwnProperty.call(llmConfig.visibleModels, p.id)
+                    );
                     const isDefaultActive = llmConfig.provider === p.id && !llmConfig.model;
                     return (
                       <div key={p.id} className="llm-group">
@@ -192,17 +185,19 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                           <span>{meta?.company ?? p.label}</span>
                           {meta?.badge && <span className="llm-group-badge">{meta.badge}</span>}
                         </div>
-                        <button
-                          type="button"
-                          className={`llm-model-row ${isDefaultActive ? 'active' : ''}`}
-                          onClick={() => {
-                            onSelectLlm(p.id as ProviderKind, '');
-                            setPop(null);
-                          }}
-                        >
-                          <span>기본 모델{models[0] ? ` · ${models[0]}` : ''}</span>
-                          <span>{isDefaultActive ? '✓' : ''}</span>
-                        </button>
+                        {(!hasExplicitFilter || models.length === 0) && (
+                          <button
+                            type="button"
+                            className={`llm-model-row ${isDefaultActive ? 'active' : ''}`}
+                            onClick={() => {
+                              onSelectLlm(p.id as ProviderKind, '');
+                              setPop(null);
+                            }}
+                          >
+                            <span>기본 모델{models[0] ? ` · ${models[0]}` : ''}</span>
+                            <span>{isDefaultActive ? '✓' : ''}</span>
+                          </button>
+                        )}
                         {models.map((m) => {
                           const isActive = llmConfig.provider === p.id && llmConfig.model === m;
                           return (

@@ -3,20 +3,47 @@ import { beforeEach, describe, expect, test } from 'vitest';
 import { App } from '../App';
 import { ChatMarkdown } from '../components/ChatMarkdown';
 
-function loadOptInSampleCases() {
-  fireEvent.click(screen.getByRole('button', { name: /새 보고서.*▾/ }));
-  fireEvent.click(screen.getByRole('button', { name: '예시 사례 불러오기' }));
+function openNewBlankInEditor() {
+  fireEvent.click(screen.getByTestId('home-new-doc'));
 }
 
-describe('ADR Note 3-pane workspace integration', () => {
+function loadSamplesAndOpenFirstFromHome() {
+  fireEvent.click(screen.getByRole('button', { name: '예시 사례 불러오기' }));
+  const openBtn = screen.getByTestId('doc-card-c1').querySelector('.doc-card-open') as HTMLButtonElement;
+  fireEvent.click(openBtn);
+}
+
+describe('ADR Note workspace & home library integration', () => {
   beforeEach(() => {
     window.localStorage.setItem('adr_note_settings_v1', JSON.stringify({ onboardingDone: true }));
   });
 
-  test('starts clean without lecture-case contamination and supports Ieum-style document toolbar', () => {
+  test('starts on Home Document Library with 새 문서 tile, zero lecture contamination, and navigates cleanly to/from editor', () => {
     render(<App />);
-    expect(screen.getByRole('button', { name: /새 보고서.*▾/ })).toBeInTheDocument();
+    const home = screen.getByTestId('home-library');
+    expect(home).toBeInTheDocument();
+    expect(screen.getByTestId('home-new-doc')).toHaveTextContent('새 문서');
+    expect(document.getElementById('workspaceGrid')).toBeNull();
     expect(screen.queryByText(/다잘렉스|Daratumumab|박OO/)).not.toBeInTheDocument();
+
+    // Load sample cases onto Home Library and open Daratumumab card
+    fireEvent.click(screen.getByRole('button', { name: '예시 사례 불러오기' }));
+    expect(screen.getByTestId('doc-card-c1')).toBeInTheDocument();
+    expect(screen.getByTestId('doc-card-c2')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('doc-card-c1').querySelector('.doc-card-open') as HTMLButtonElement);
+    expect(document.getElementById('workspaceGrid')).toBeInTheDocument();
+    expect(screen.getByText('1. 환자 정보')).toBeInTheDocument();
+
+    // Return to Document Library
+    fireEvent.click(screen.getByRole('button', { name: '문서 목록' }));
+    expect(screen.getByTestId('home-library')).toBeInTheDocument();
+    expect(document.getElementById('workspaceGrid')).toBeNull();
+  });
+
+  test('opens blank document from 새 문서 and supports Ieum-style typography toolbar', () => {
+    render(<App />);
+    openNewBlankInEditor();
 
     const sheet = document.getElementById('a4Sheet') as HTMLElement;
     expect(sheet.style.getPropertyValue('--doc-font')).toContain('Pretendard');
@@ -44,9 +71,9 @@ describe('ADR Note 3-pane workspace integration', () => {
     expect(container.textContent).not.toContain('**');
   });
 
-  test('renders 7-section KAERS A4 workspace with 한글(숫자) MedDRA and official KAERS dropdowns when sample cases are loaded', () => {
+  test('renders 7-section KAERS A4 workspace with 한글(숫자) MedDRA and official KAERS dropdowns', () => {
     render(<App />);
-    loadOptInSampleCases();
+    loadSamplesAndOpenFirstFromHome();
 
     expect(screen.getByText('1. 환자 정보')).toBeInTheDocument();
     expect(screen.getByText('2. 이상반응')).toBeInTheDocument();
@@ -66,6 +93,7 @@ describe('ADR Note 3-pane workspace integration', () => {
 
   test('toggles right analysis panel cleanly', () => {
     const { container } = render(<App />);
+    openNewBlankInEditor();
     const ws = container.querySelector('#workspaceGrid')!;
     expect(ws.className).not.toContain('right-hidden');
 
@@ -78,7 +106,7 @@ describe('ADR Note 3-pane workspace integration', () => {
 
   test('applies custom natural-language rules live in report config modal', () => {
     render(<App />);
-    loadOptInSampleCases();
+    loadSamplesAndOpenFirstFromHome();
 
     const opinionEditor = screen.getByTestId('opinion-editor');
     expect(opinionEditor.textContent).toContain('WHO-UMC');
@@ -92,76 +120,68 @@ describe('ADR Note 3-pane workspace integration', () => {
     expect(screen.getByText('규칙 2')).toBeInTheDocument();
   });
 
-  test('opens LLM settings showing only connected active providers while keeping key registration forms', async () => {
+  test('does not auto-enable CLIs on fresh start, lets user opt-in & filter visible LLM models, and closes picker cleanly', async () => {
     render(<App />);
-    fireEvent.click(screen.getByRole('button', { name: /LLM · API/ }));
-    await waitFor(() => {
-      expect(screen.getAllByText(/Ollama Cloud 구독/).length).toBeGreaterThanOrEqual(1);
-    });
-    expect(screen.getAllByText(/Ollama 로컬/).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByLabelText('OpenAI API 키')).toBeInTheDocument();
-    expect(screen.getByLabelText('Ollama Cloud API 키')).toBeInTheDocument();
-    expect(screen.getByLabelText('모델 선택')).toBeInTheDocument();
-    expect(screen.getByLabelText('모델명')).toBeInTheDocument();
+    openNewBlankInEditor();
 
-    const providerSelect = screen.getByLabelText('기본 프로바이더 선택') as HTMLSelectElement;
-    expect(within(providerSelect).getByRole('option', { name: 'Claude Code 구독 CLI' })).toBeInTheDocument();
-    expect(within(providerSelect).queryByRole('option', { name: /OpenAI API/ })).not.toBeInTheDocument();
-
-    fireEvent.change(providerSelect, { target: { value: 'claudeCli' } });
-    const modelSelect = screen.getByLabelText('모델 선택') as HTMLSelectElement;
-    expect(within(modelSelect).getByRole('option', { name: 'claude-sonnet-4-5' })).toBeInTheDocument();
-  });
-
-  test('shows connected-only grouped LLM picker in ChatPane and closes cleanly on Escape, outside click, close button, and selection', async () => {
-    render(<App />);
+    // 1. Fresh start: Codex/Claude must NOT be connected automatically
     const trigger = await screen.findByRole('button', { name: '모델 선택 열기' });
     await waitFor(() => {
-      expect(trigger.textContent).toContain('자동 · Codex');
+      expect(trigger.textContent).toContain('AI 연결 필요');
+    });
+    fireEvent.click(trigger);
+    const emptyPop = screen.getByTestId('llm-model-popover');
+    expect(within(emptyPop).getByText(/연결된 AI가 없습니다/)).toBeInTheDocument();
+    expect(within(emptyPop).queryByText('Codex')).not.toBeInTheDocument();
+    expect(within(emptyPop).queryByText('Claude')).not.toBeInTheDocument();
+
+    // Dismiss via footer close button (✕)
+    fireEvent.click(within(emptyPop).getByRole('button', { name: '모델 선택 닫기' }));
+    expect(screen.queryByTestId('llm-model-popover')).not.toBeInTheDocument();
+
+    // 2. Open LLM Settings via footer "모델 관리…" and connect ONLY Ollama Local
+    fireEvent.click(trigger);
+    fireEvent.click(within(screen.getByTestId('llm-model-popover')).getByRole('button', { name: '모델 관리…' }));
+    expect(screen.getByText('AI 연결 설정')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ollama 로컬 연결 토글' }));
+    await waitFor(() => {
+      const visibilityCard = screen.getByTestId('model-visibility-card');
+      expect(within(visibilityCard).getByText('qwen3.5:4b')).toBeInTheDocument();
+      expect(within(visibilityCard).getByText('gemma4:12b')).toBeInTheDocument();
     });
 
-    // Open popover and verify only connected providers appear grouped with their models
+    // 3. Uncheck gemma4:12b so ONLY qwen3.5:4b appears in ChatPane
+    const visibilityCard = screen.getByTestId('model-visibility-card');
+    fireEvent.click(within(visibilityCard).getByLabelText('gemma4:12b'));
+    fireEvent.click(within(document.querySelector('.modal') as HTMLElement).getByRole('button', { name: '✕' }));
+
     fireEvent.click(trigger);
     const pop = screen.getByTestId('llm-model-popover');
-    expect(within(pop).getByText('Codex')).toBeInTheDocument();
-    expect(within(pop).getByText('Claude')).toBeInTheDocument();
-    expect(within(pop).getByText('Gemini')).toBeInTheDocument();
-    expect(within(pop).getByText('claude-sonnet-4-5')).toBeInTheDocument();
-    expect(within(pop).queryByText('OpenAI')).not.toBeInTheDocument();
-    expect(within(pop).queryByText('Anthropic')).not.toBeInTheDocument();
-    expect(within(pop).queryByText('Ollama Cloud')).not.toBeInTheDocument();
+    expect(within(pop).getByText('Ollama')).toBeInTheDocument();
+    expect(within(pop).getByText('qwen3.5:4b')).toBeInTheDocument();
+    expect(within(pop).queryByText('gemma4:12b')).not.toBeInTheDocument();
+    expect(within(pop).queryByText('Codex')).not.toBeInTheDocument();
 
-    // Escape closes popover
+    // 4. Dismissal via Escape and outside mousedown
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByTestId('llm-model-popover')).not.toBeInTheDocument();
 
-    // Outside mousedown closes popover
     fireEvent.click(trigger);
     expect(screen.getByTestId('llm-model-popover')).toBeInTheDocument();
     fireEvent.mouseDown(document.body);
     expect(screen.queryByTestId('llm-model-popover')).not.toBeInTheDocument();
 
-    // Explicit close button closes popover
+    // 5. Selecting qwen3.5:4b closes popover and updates trigger label
     fireEvent.click(trigger);
-    fireEvent.click(within(screen.getByTestId('llm-model-popover')).getByRole('button', { name: '모델 선택 닫기' }));
+    fireEvent.click(within(screen.getByTestId('llm-model-popover')).getByRole('button', { name: 'qwen3.5:4b' }));
     expect(screen.queryByTestId('llm-model-popover')).not.toBeInTheDocument();
-
-    // Selecting a model closes popover and updates trigger label
-    fireEvent.click(trigger);
-    fireEvent.click(within(screen.getByTestId('llm-model-popover')).getByRole('button', { name: 'claude-sonnet-4-5' }));
-    expect(screen.queryByTestId('llm-model-popover')).not.toBeInTheDocument();
-    expect(trigger.textContent).toContain('Claude · claude-sonnet-4-5');
-
-    // Footer "모델 관리…" opens AI 연결 설정 modal
-    fireEvent.click(trigger);
-    fireEvent.click(within(screen.getByTestId('llm-model-popover')).getByRole('button', { name: '모델 관리…' }));
-    expect(screen.queryByTestId('llm-model-popover')).not.toBeInTheDocument();
-    expect(screen.getByText('AI 연결 설정')).toBeInTheDocument();
+    expect(trigger.textContent).toContain('Ollama · qwen3.5:4b');
   });
 
   test('isolates undo stack per case and guards Korean IME Enter in chat composer', () => {
     const { container } = render(<App />);
-    loadOptInSampleCases();
+    loadSamplesAndOpenFirstFromHome();
 
     const opinionEditor = screen.getByTestId('opinion-editor');
     opinionEditor.textContent = '수정된 검토의견 1';
@@ -183,7 +203,7 @@ describe('ADR Note 3-pane workspace integration', () => {
 
   test('does not assign Probable score to blank case on policy change and preserves manual opinion on config toggle', () => {
     render(<App />);
-    loadOptInSampleCases();
+    loadSamplesAndOpenFirstFromHome();
 
     const opinionEditor = screen.getByTestId('opinion-editor');
     opinionEditor.textContent = '사용자가 직접 수정한 검토의견';
@@ -226,6 +246,7 @@ describe('ADR Note 3-pane workspace integration', () => {
     expect(screen.queryByTestId('onboarding-wizard')).not.toBeInTheDocument();
     expect(JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}').onboardingDone).toBe(true);
 
+    openNewBlankInEditor();
     fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
     const rightPane = document.getElementById('rightPane')!;
     expect(within(rightPane).getByText(/WHO-UMC 등급/)).toBeInTheDocument();

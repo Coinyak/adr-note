@@ -96,6 +96,13 @@ pub fn save_case_cmd(
 }
 
 #[tauri::command]
+pub fn delete_case_cmd(state: State<AppState>, id: String) -> Result<(), String> {
+    let root = lock_workspace(&state)?;
+    let store = AdrStorage::open(&root)?;
+    store.delete_case(&id)
+}
+
+#[tauri::command]
 pub fn evaluate_causality_cmd(
     facts: ClinicalFacts,
     policy: String,

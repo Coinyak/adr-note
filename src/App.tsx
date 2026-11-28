@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { A4Workspace } from './components/A4Workspace';
 import { ChatPane } from './components/ChatPane';
+import { HomeLibrary } from './components/HomeLibrary';
 import { Modals } from './components/Modals';
 import { RightPanel } from './components/RightPanel';
 import { TopHeader } from './components/TopHeader';
@@ -11,6 +12,7 @@ import {
   SAMPLE_CASES,
 } from './data/seedCases';
 import {
+  deleteCaseSafe,
   detectProvidersSafe,
   evaluateCausalitySafe,
   fetchLiteratureSafe,
@@ -169,6 +171,7 @@ function evaluateFactsLocalFallback(facts: ClinicalFactsPayload, p: PolicyMode):
 }
 
 export const App: React.FC = () => {
+  const [view, setView] = useState<'home' | 'editor'>('home');
   const [theme, setTheme] = useState<DeskTheme>('clean');
   const [autosaveOn, setAutosaveOn] = useState(true);
   const [chatOpen, setChatOpen] = useState(() => (typeof window !== 'undefined' ? window.innerWidth > 820 : true));
@@ -179,7 +182,7 @@ export const App: React.FC = () => {
   const [chatScope, setChatScope] = useState<ChatScope>('write');
   const [reportConfig, setReportConfig] = useState<ReportConfig>(DEFAULT_REPORT_CONFIG);
   const [docStyle, setDocStyle] = useState<DocStyle>(DEFAULT_DOC_STYLE);
-  const [cases, setCases] = useState<AdrCase[]>(() => [createBlankCase()]);
+  const [cases, setCases] = useState<AdrCase[]>([]);
   const [curCaseId, setCurCaseId] = useState<string>('');
   const [undoByCase, setUndoByCase] = useState<Record<string, AdrCase[]>>({});
   const [redoByCase, setRedoByCase] = useState<Record<string, AdrCase[]>>({});
@@ -195,6 +198,8 @@ export const App: React.FC = () => {
     ollamaCloudUrl: 'https://ollama.com',
     customBaseUrl: '',
     maskPhiForCloud: true,
+    enabledProviders: [],
+    visibleModels: {},
   });
   const [providerStatuses, setProviderStatuses] = useState<ProviderStatus[]>([]);
   const [messages, setMessages] = useState<Array<{ id: string; sender: 'user' | 'ai'; text: string; meta: string }>>([]);
@@ -206,7 +211,8 @@ export const App: React.FC = () => {
   const composerRef = useRef<HTMLDivElement | null>(null);
   const pendingSaveIdsRef = useRef<Set<string>>(new Set());
   const onboardingDoneRef = useRef(false);
-  const curCase = cases.find((c) => c.id === curCaseId) || cases[0];
+  const fallbackBlankCase = useMemo(() => createBlankCase(), []);
+  const curCase = cases.find((c) => c.id === curCaseId) || cases[0] || fallbackBlankCase;
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -421,9 +427,23 @@ export const App: React.FC = () => {
     persistSettings({ reportConfig: nextCfg });
   };
 
+  const refreshProviders = async (overrideCfg?: LlmConfig) => {
+    const target = overrideCfg ?? llmConfig;
+    const next = await detectProvidersSafe(target).catch(() => providerStatuses);
+    setProviderStatuses(next);
+  };
+
   const updateLlmConfig = (nextLlm: LlmConfig) => {
+    const shouldRedetect =
+      JSON.stringify(nextLlm.enabledProviders || []) !== JSON.stringify(llmConfig.enabledProviders || []) ||
+      nextLlm.ollamaLocalUrl !== llmConfig.ollamaLocalUrl ||
+      nextLlm.ollamaCloudUrl !== llmConfig.ollamaCloudUrl ||
+      nextLlm.customBaseUrl !== llmConfig.customBaseUrl;
     setLlmConfig(nextLlm);
     persistSettings({ llmConfig: nextLlm });
+    if (shouldRedetect) {
+      detectProvidersSafe(nextLlm).then(setProviderStatuses).catch(() => {});
+    }
   };
 
   const updateDocStyle = (next: DocStyle) => {
@@ -431,14 +451,55 @@ export const App: React.FC = () => {
     persistSettings({ docStyle: next });
   };
 
+  const handleCreateNewDoc = () => {
+    const blank = createBlankCase();
+    setCases((prev) => [blank, ...prev]);
+    setCurCaseId(blank.id);
+    setCurStep(1);
+    setView('editor');
+  };
+
+  const handleOpenDoc = (id: string) => {
+    const target = cases.find((c) => c.id === id);
+    if (!target) return;
+    setCurCaseId(target.id);
+    setCurStep(target.isBlank ? 1 : 3);
+    setView('editor');
+  };
+
+  const handleGoHome = () => {
+    setCases((prev) =>
+      prev.filter(
+        (c) =>
+          !(
+            c.isBlank &&
+            !c.title.trim() &&
+            !c.detail.trim() &&
+            c.adrRows.length === 0 &&
+            c.suspectRows.length === 0
+          )
+      )
+    );
+    setView('home');
+  };
+
+  const handleDeleteDoc = (id: string) => {
+    deleteCaseSafe(id).catch(() => {});
+    setCases((prev) => prev.filter((c) => c.id !== id));
+    if (curCaseId === id) setCurCaseId('');
+    showToast('문서를 삭제했습니다.');
+  };
+
   const loadSampleCases = () => {
     const existing = new Set(cases.map((c) => c.id));
     const samples = SAMPLE_CASES.filter((s) => !existing.has(s.id)).map((s) => rebuildCaseTexts(s, reportConfig, true));
     const nextCases = [...samples, ...cases.filter((c) => !(c.isBlank && !c.detail.trim() && !c.title.trim()))];
     setCases(nextCases.length ? nextCases : cases);
-    const first = samples[0] || SAMPLE_CASES.find((s) => existing.has(s.id));
-    if (first) setCurCaseId(first.id);
-    setCurStep(3);
+    if (view === 'editor') {
+      const first = samples[0] || SAMPLE_CASES.find((s) => existing.has(s.id));
+      if (first) setCurCaseId(first.id);
+      setCurStep(3);
+    }
     showToast('예시 사례 3건을 불러왔습니다.');
   };
 
@@ -667,26 +728,40 @@ export const App: React.FC = () => {
 
   return (
     <>
-      <TopHeader
-        theme={theme}
-        setTheme={setTheme}
-        autosaveOn={autosaveOn}
-        setAutosaveOn={(v) => { setAutosaveOn(v); showToast(v ? '자동 저장 켜짐' : '자동 저장 꺼짐'); }}
-        chatOpen={chatOpen}
-        toggleChat={() => setChatOpen(!chatOpen)}
-        rightOpen={rightOpen}
-        toggleRight={() => setRightOpen(!rightOpen)}
-        cases={cases}
-        curCase={curCase}
-        onSelectCase={setCurCaseId}
-        onLoadSamples={loadSampleCases}
-        onNewBlank={() => {
-          const blank = createBlankCase();
-          setCases([blank, ...cases]);
-          setCurCaseId(blank.id);
-          setCurStep(1);
-          showToast('새 보고서를 열었습니다.');
-        }}
+      {view === 'home' ? (
+        <HomeLibrary
+          cases={cases}
+          theme={theme}
+          setTheme={setTheme}
+          onCreateNew={handleCreateNewDoc}
+          onOpenCase={handleOpenDoc}
+          onDeleteCase={handleDeleteDoc}
+          onLoadSamples={loadSampleCases}
+          onOpenModal={(m, sub) => {
+            if (sub) setModalSubTab(sub);
+            setActiveModal(m);
+          }}
+        />
+      ) : (
+        <>
+          <TopHeader
+            theme={theme}
+            setTheme={setTheme}
+            autosaveOn={autosaveOn}
+            setAutosaveOn={(v) => { setAutosaveOn(v); showToast(v ? '자동 저장 켜짐' : '자동 저장 꺼짐'); }}
+            chatOpen={chatOpen}
+            toggleChat={() => setChatOpen(!chatOpen)}
+            rightOpen={rightOpen}
+            toggleRight={() => setRightOpen(!rightOpen)}
+            cases={cases}
+            curCase={curCase}
+            onSelectCase={handleOpenDoc}
+            onLoadSamples={loadSampleCases}
+            onNewBlank={() => {
+              handleCreateNewDoc();
+              showToast('새 보고서를 열었습니다.');
+            }}
+            onGoHome={handleGoHome}
         policy={policy}
         onChangePolicy={(p) => { void handleChangePolicy(p); }}
         onOpenModal={(m, sub) => {
@@ -741,10 +816,7 @@ export const App: React.FC = () => {
           llmConfig={llmConfig}
           providerStatuses={providerStatuses}
           onSelectLlm={(provider, model) => updateLlmConfig({ ...llmConfig, provider, model })}
-          onRefreshProviders={async () => {
-            const next = await detectProvidersSafe(llmConfig).catch(() => providerStatuses);
-            setProviderStatuses(next);
-          }}
+          onRefreshProviders={refreshProviders}
           workspacePath={workspacePath}
           composerRef={composerRef}
           onSend={handleSendChat}
@@ -900,6 +972,9 @@ export const App: React.FC = () => {
         </button>
       )}
 
+        </>
+      )}
+
       <Modals
         activeModal={activeModal}
         subTab={modalSubTab}
@@ -921,10 +996,7 @@ export const App: React.FC = () => {
         llmConfig={llmConfig}
         setLlmConfig={updateLlmConfig}
         providerStatuses={providerStatuses}
-        onRefreshProviders={async () => {
-          const next = await detectProvidersSafe(llmConfig).catch(() => providerStatuses);
-          setProviderStatuses(next);
-        }}
+        onRefreshProviders={refreshProviders}
         customDict={customDict}
         setCustomDict={updateCustomDict}
         userRefs={userRefs}

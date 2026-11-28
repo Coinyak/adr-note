@@ -28,6 +28,8 @@ pub struct ProviderStatus {
     pub id: String,
     pub label: String,
     pub category: String,
+    #[serde(default)]
+    pub installed: bool,
     pub available: bool,
     pub detail: String,
     pub models: Vec<String>,
@@ -42,6 +44,10 @@ pub struct LlmConfig {
     pub ollama_cloud_url: String,
     pub custom_base_url: String,
     pub mask_phi_for_cloud: bool,
+    #[serde(default)]
+    pub enabled_providers: Vec<String>,
+    #[serde(default)]
+    pub visible_models: HashMap<String, Vec<String>>,
 }
 
 impl Default for LlmConfig {
@@ -53,6 +59,8 @@ impl Default for LlmConfig {
             ollama_cloud_url: "https://ollama.com".into(),
             custom_base_url: String::new(),
             mask_phi_for_cloud: true,
+            enabled_providers: Vec::new(),
+            visible_models: HashMap::new(),
         }
     }
 }
@@ -314,33 +322,266 @@ fn resolve_binary(bin: &str) -> Option<PathBuf> {
     None
 }
 
+fn read_cli_configured_model(id: &str) -> Vec<String> {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return Vec::new();
+    };
+    match id {
+        "codexCli" => {
+            if let Ok(raw) = fs::read_to_string(home.join(".codex/config.toml")) {
+                for line in raw.lines() {
+                    let trimmed = line.trim();
+                    if let Some(rest) = trimmed.strip_prefix("model") {
+                        let rest = rest.trim_start();
+                        if let Some(val) = rest.strip_prefix('=') {
+                            let clean = val.trim().trim_matches('"').trim_matches('\'');
+                            if !clean.is_empty() {
+                                return vec![clean.to_string()];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        "claudeCli" => {
+            if let Ok(raw) = fs::read_to_string(home.join(".claude/settings.json")) {
+                if let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw) {
+                    if let Some(m) = json["model"].as_str().filter(|s| !s.trim().is_empty()) {
+                        return vec![m.trim().to_string()];
+                    }
+                }
+            }
+        }
+        "geminiCli" => {
+            if let Ok(raw) = fs::read_to_string(home.join(".gemini/settings.json")) {
+                if let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw) {
+                    if let Some(m) = json["model"].as_str().filter(|s| !s.trim().is_empty()) {
+                        return vec![m.trim().to_string()];
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    Vec::new()
+}
+
+async fn fetch_live_api_models(
+    client: &reqwest::Client,
+    id: &str,
+    cfg: &LlmConfig,
+    key: Option<&str>,
+) -> Vec<String> {
+    match id {
+        "ollamaCloud" => {
+            let Some(k) = key else { return Vec::new(); };
+            let url = format!("{}/api/tags", cfg.ollama_cloud_url.trim_end_matches('/'));
+            if let Ok(resp) = client.get(&url).bearer_auth(k).send().await {
+                if resp.status().is_success() {
+                    if let Ok(json) = resp.json::<serde_json::Value>().await {
+                        return json["models"]
+                            .as_array()
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|m| m["name"].as_str().map(String::from))
+                                    .take(60)
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                    }
+                }
+            }
+        }
+        "openAiApi" => {
+            let Some(k) = key else { return Vec::new(); };
+            if let Ok(resp) = client
+                .get("https://api.openai.com/v1/models")
+                .bearer_auth(k)
+                .send()
+                .await
+            {
+                if resp.status().is_success() {
+                    if let Ok(json) = resp.json::<serde_json::Value>().await {
+                        let mut models: Vec<String> = json["data"]
+                            .as_array()
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|m| m["id"].as_str())
+                                    .filter(|id| {
+                                        (id.starts_with("gpt-")
+                                            || id.starts_with("o1")
+                                            || id.starts_with("o3")
+                                            || id.starts_with("o4")
+                                            || id.starts_with("chatgpt-"))
+                                            && !id.contains("audio")
+                                            && !id.contains("tts")
+                                            && !id.contains("whisper")
+                                            && !id.contains("embedding")
+                                            && !id.contains("dall-e")
+                                            && !id.contains("moderation")
+                                            && !id.contains("transcribe")
+                                            && !id.contains("realtime")
+                                            && !id.contains("image")
+                                    })
+                                    .map(String::from)
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        models.sort_by(|a, b| b.cmp(a));
+                        models.truncate(40);
+                        return models;
+                    }
+                }
+            }
+        }
+        "anthropicApi" => {
+            let Some(k) = key else { return Vec::new(); };
+            if let Ok(resp) = client
+                .get("https://api.anthropic.com/v1/models")
+                .header("x-api-key", k)
+                .header("anthropic-version", "2023-06-01")
+                .send()
+                .await
+            {
+                if resp.status().is_success() {
+                    if let Ok(json) = resp.json::<serde_json::Value>().await {
+                        return json["data"]
+                            .as_array()
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|m| m["id"].as_str().map(String::from))
+                                    .take(30)
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                    }
+                }
+            }
+        }
+        "geminiApi" => {
+            let Some(k) = key else { return Vec::new(); };
+            let url = format!(
+                "https://generativelanguage.googleapis.com/v1beta/models?key={k}"
+            );
+            if let Ok(resp) = client.get(&url).send().await {
+                if resp.status().is_success() {
+                    if let Ok(json) = resp.json::<serde_json::Value>().await {
+                        return json["models"]
+                            .as_array()
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter(|m| {
+                                        m["supportedGenerationMethods"]
+                                            .as_array()
+                                            .map(|ms| {
+                                                ms.iter().any(|v| v.as_str() == Some("generateContent"))
+                                            })
+                                            .unwrap_or(false)
+                                    })
+                                    .filter_map(|m| m["name"].as_str())
+                                    .map(|name| name.strip_prefix("models/").unwrap_or(name).to_string())
+                                    .take(30)
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                    }
+                }
+            }
+        }
+        "openRouterApi" => {
+            let Some(k) = key else { return Vec::new(); };
+            if let Ok(resp) = client
+                .get("https://openrouter.ai/api/v1/models")
+                .bearer_auth(k)
+                .send()
+                .await
+            {
+                if resp.status().is_success() {
+                    if let Ok(json) = resp.json::<serde_json::Value>().await {
+                        return json["data"]
+                            .as_array()
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|m| m["id"].as_str().map(String::from))
+                                    .take(50)
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                    }
+                }
+            }
+        }
+        "customOpenAi" => {
+            let base = cfg.custom_base_url.trim_end_matches('/');
+            if base.is_empty() {
+                return Vec::new();
+            }
+            let url = format!("{base}/models");
+            let mut req = client.get(&url);
+            if let Some(k) = key {
+                req = req.bearer_auth(k);
+            }
+            if let Ok(resp) = req.send().await {
+                if resp.status().is_success() {
+                    if let Ok(json) = resp.json::<serde_json::Value>().await {
+                        return json["data"]
+                            .as_array()
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|m| m["id"].as_str().map(String::from))
+                                    .take(40)
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    Vec::new()
+}
+
 pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
     let mut list = Vec::new();
-    for (id, bin, label, cli_models) in [
-        ("codexCli", "codex", "ChatGPT / Codex 구독 CLI", vec!["gpt-5.3-codex", "gpt-5.4", "o3"]),
-        ("claudeCli", "claude", "Claude Code 구독 CLI", vec!["claude-sonnet-4-5", "claude-opus-4-1"]),
-        ("geminiCli", "gemini", "Google Gemini 구독 CLI", vec!["gemini-2.5-pro", "gemini-2.5-flash"]),
+    for (id, bin, label) in [
+        ("codexCli", "codex", "ChatGPT / Codex 구독 CLI"),
+        ("claudeCli", "claude", "Claude Code 구독 CLI"),
+        ("geminiCli", "gemini", "Google Gemini 구독 CLI"),
     ] {
-        let path = resolve_binary(bin);
+        let installed = resolve_binary(bin).is_some();
+        let enabled = cfg.enabled_providers.iter().any(|p| p == id);
+        let available = installed && enabled;
+        let detail = if available {
+            "연결됨".into()
+        } else if installed {
+            "PC에 설치됨 (미연결)".into()
+        } else {
+            "미설치".into()
+        };
+        let models = if available {
+            read_cli_configured_model(id)
+        } else {
+            Vec::new()
+        };
         list.push(ProviderStatus {
             id: id.into(),
             label: label.into(),
             category: "subscription_cli".into(),
-            available: path.is_some(),
-            detail: path
-                .map(|p| format!("감지됨 ({})", p.display()))
-                .unwrap_or_else(|| "미설치 (터미널에서 CLI 로그인 시 자동 연동)".into()),
-            models: cli_models.into_iter().map(String::from).collect(),
+            installed,
+            available,
+            detail,
+            models,
         });
     }
 
-    // Ollama Local
+    // Ollama Local (opt-in via enabled_providers)
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_millis(2000))
+        .timeout(std::time::Duration::from_millis(2500))
         .build()
         .unwrap_or_else(|_| reqwest::Client::new());
     let tags_url = format!("{}/api/tags", cfg.ollama_local_url.trim_end_matches('/'));
-    let (local_ok, local_models, local_detail) = match client.get(&tags_url).send().await {
+    let (local_ok, local_models) = match client.get(&tags_url).send().await {
         Ok(resp) if resp.status().is_success() => {
             let json: serde_json::Value = resp.json().await.unwrap_or_default();
             let models: Vec<String> = json["models"]
@@ -351,94 +592,75 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
                         .collect()
                 })
                 .unwrap_or_default();
-            let detail = if models.is_empty() {
-                "로컬 Ollama 실행중 (설치된 모델 없음)".into()
-            } else {
-                format!("로컬 Ollama 연결됨 ({}개 모델)", models.len())
-            };
-            (true, models, detail)
+            (true, models)
         }
-        _ => (false, vec![], "로컬 Ollama 서버 미실행 (127.0.0.1:11434)".into()),
+        _ => (false, Vec::new()),
+    };
+    let local_enabled = cfg.enabled_providers.iter().any(|p| p == "ollamaLocal");
+    let local_available = local_ok && local_enabled;
+    let local_detail = if local_available {
+        if local_models.is_empty() {
+            "연결됨 (설치된 모델 없음)".into()
+        } else {
+            format!("연결됨 ({}개 모델)", local_models.len())
+        }
+    } else if local_ok {
+        format!("실행중 · {}개 모델 (미연결)", local_models.len())
+    } else {
+        "로컬 서버 미실행".into()
     };
     list.push(ProviderStatus {
         id: "ollamaLocal".into(),
         label: "Ollama 로컬 (완전 오프라인 · PHI 무마스킹)".into(),
         category: "ollama".into(),
-        available: local_ok,
+        installed: local_ok,
+        available: local_available,
         detail: local_detail,
-        models: local_models,
+        models: if local_available { local_models } else { Vec::new() },
     });
 
-    // Live model list from Ollama Cloud (/api/tags) only when a cloud key is saved
-    let mut ollama_cloud_models = vec![
-        "gemma4:31b".to_string(),
-        "qwen3:32b".to_string(),
-        "gpt-oss:120b".to_string(),
-        "deepseek-v3.2".to_string(),
-        "nemotron-3-super".to_string(),
-    ];
-    let ollama_cloud_key = load_secret("ollama_cloud_key").ok().flatten();
-    if let Some(ref key) = ollama_cloud_key {
-        let cloud_tags_url = format!("{}/api/tags", cfg.ollama_cloud_url.trim_end_matches('/'));
-        if let Ok(resp) = client.get(&cloud_tags_url).bearer_auth(key).send().await {
-            if resp.status().is_success() {
-                if let Ok(json) = resp.json::<serde_json::Value>().await {
-                    let live_models: Vec<String> = json["models"]
-                        .as_array()
-                        .map(|arr| {
-                            arr.iter()
-                                .filter_map(|m| m["name"].as_str().map(String::from))
-                                .take(25)
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    if !live_models.is_empty() {
-                        ollama_cloud_models = live_models;
-                    }
-                }
-            }
-        }
-    }
-
-    // Locally-stored API keys & Ollama Cloud Subscription
-    for (id, secret_key, label, category, default_models) in [
-        ("ollamaCloud", "ollama_cloud_key", "Ollama Cloud 구독 (https://ollama.com/api)", "ollama", ollama_cloud_models),
-        ("openAiApi", "openai_api_key", "OpenAI API", "api_key", vec!["gpt-4o".into(), "gpt-4.1".into(), "o3-mini".into()]),
-        ("anthropicApi", "anthropic_api_key", "Anthropic Claude API", "api_key", vec!["claude-sonnet-4-20250514".into(), "claude-3-7-sonnet-latest".into()]),
-        ("geminiApi", "gemini_api_key", "Google Gemini API", "api_key", vec!["gemini-2.5-pro".into(), "gemini-2.5-flash".into()]),
-        ("openRouterApi", "openrouter_api_key", "OpenRouter API", "api_key", vec!["anthropic/claude-sonnet-4".into(), "openai/gpt-4o".into()]),
-        ("customOpenAi", "custom_api_key", "사내 · 사용자 지정 OpenAI 호환 API", "api_key", vec![]),
+    // Locally-stored API keys & Ollama Cloud Subscription (explicit key save / URL = opt-in connected)
+    for (id, secret_key, label, category) in [
+        ("ollamaCloud", "ollama_cloud_key", "Ollama Cloud 구독 (https://ollama.com/api)", "ollama"),
+        ("openAiApi", "openai_api_key", "OpenAI API", "api_key"),
+        ("anthropicApi", "anthropic_api_key", "Anthropic Claude API", "api_key"),
+        ("geminiApi", "gemini_api_key", "Google Gemini API", "api_key"),
+        ("openRouterApi", "openrouter_api_key", "OpenRouter API", "api_key"),
+        ("customOpenAi", "custom_api_key", "사내 · 사용자 지정 OpenAI 호환 API", "api_key"),
     ] {
-        let has_key = if id == "ollamaCloud" {
-            ollama_cloud_key.is_some()
-        } else {
-            load_secret(secret_key).ok().flatten().is_some()
-        };
+        let saved_key = load_secret(secret_key).ok().flatten();
+        let has_key = saved_key.is_some();
         let available = if id == "customOpenAi" {
             has_key || !cfg.custom_base_url.trim().is_empty()
         } else {
             has_key
         };
+        let models = if available {
+            fetch_live_api_models(&client, id, cfg, saved_key.as_deref()).await
+        } else {
+            Vec::new()
+        };
         list.push(ProviderStatus {
             id: id.into(),
             label: label.into(),
             category: category.into(),
+            installed: available,
             available,
             detail: if has_key {
-                "로컬 보안 설정에 키 저장됨 ✓".into()
+                "연결됨 (키 저장됨)".into()
             } else if available {
-                "사용자 지정 URL 설정됨 ✓".into()
+                "연결됨 (사용자 지정 URL)".into()
             } else {
                 "키 미입력".into()
             },
-            models: default_models,
+            models,
         });
     }
 
     list
 }
 
-fn choose_auto_provider(statuses: &[ProviderStatus], has_images: bool) -> ProviderKind {
+fn choose_auto_provider(statuses: &[ProviderStatus], has_images: bool) -> Option<ProviderKind> {
     let is_avail = |id: &str| statuses.iter().any(|s| s.id == id && s.available);
     if has_images {
         for (id, kind) in [
@@ -450,7 +672,7 @@ fn choose_auto_provider(statuses: &[ProviderStatus], has_images: bool) -> Provid
             ("customOpenAi", ProviderKind::CustomOpenAi),
         ] {
             if is_avail(id) {
-                return kind;
+                return Some(kind);
             }
         }
     }
@@ -467,16 +689,18 @@ fn choose_auto_provider(statuses: &[ProviderStatus], has_images: bool) -> Provid
         ("ollamaLocal", ProviderKind::OllamaLocal),
     ] {
         if is_avail(id) {
-            return kind;
+            return Some(kind);
         }
     }
-    ProviderKind::CodexCli
+    None
 }
 
 pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, String> {
     let effective = if req.config.provider == ProviderKind::Auto {
         let statuses = detect_providers(&req.config).await;
-        choose_auto_provider(&statuses, !req.images_base64.is_empty())
+        choose_auto_provider(&statuses, !req.images_base64.is_empty()).ok_or_else(|| {
+            "연결된 AI가 없습니다. 상단 [LLM · API]에서 사용할 AI를 연결하세요.".to_string()
+        })?
     } else {
         req.config.provider.clone()
     };
@@ -812,11 +1036,23 @@ mod tests {
             id: "geminiCli".into(),
             label: "Gemini CLI".into(),
             category: "subscription_cli".into(),
+            installed: true,
             available: true,
             detail: "".into(),
             models: vec![],
         }];
-        assert_eq!(choose_auto_provider(&statuses, false), ProviderKind::GeminiCli);
+        assert_eq!(choose_auto_provider(&statuses, false), Some(ProviderKind::GeminiCli));
+
+        let unconfigured = vec![ProviderStatus {
+            id: "codexCli".into(),
+            label: "Codex CLI".into(),
+            category: "subscription_cli".into(),
+            installed: true,
+            available: false,
+            detail: "".into(),
+            models: vec![],
+        }];
+        assert_eq!(choose_auto_provider(&unconfigured, false), None);
 
         let rt = tokio::runtime::Runtime::new().unwrap();
         let req = LlmChatRequest {

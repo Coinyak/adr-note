@@ -147,7 +147,12 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   const guideModels = providerStatuses.find((p) => p.id === activeGuide.id)?.models || [];
 
   const selectAiMode = (provider: ProviderKind, nextGuide?: (typeof API_GUIDES)[number]['id']) => {
-    setLlmConfig({ ...llmConfig, provider });
+    const enabled = llmConfig.enabledProviders || [];
+    const nextEnabled =
+      provider === 'ollamaLocal'
+        ? Array.from(new Set([...enabled, 'ollamaLocal']))
+        : enabled;
+    setLlmConfig({ ...llmConfig, provider, enabledProviders: nextEnabled });
     if (nextGuide) setGuideTab(nextGuide);
     onToast('AI 연결 방식을 선택했습니다.');
   };
@@ -304,7 +309,15 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                               }
                               await saveSecretSafe(activeGuide.secretKey!, keyDraft);
                               setKeyDraft('');
-                              setLlmConfig({ ...llmConfig, provider: activeGuide.id as ProviderKind, model: '' });
+                              const nextEnabled = Array.from(
+                                new Set([...(llmConfig.enabledProviders || []), activeGuide.id])
+                              );
+                              setLlmConfig({
+                                ...llmConfig,
+                                provider: activeGuide.id as ProviderKind,
+                                model: '',
+                                enabledProviders: nextEnabled,
+                              });
                               await onRefreshProviders();
                               onToast(`${activeGuide.tabLabel} 키를 저장하고 기본 연결로 지정했습니다.`);
                             }}

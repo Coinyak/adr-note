@@ -18,6 +18,7 @@ pub fn run() {
             commands::set_workspace_path,
             commands::load_cases_cmd,
             commands::save_case_cmd,
+            commands::delete_case_cmd,
             commands::evaluate_causality_cmd,
             commands::detect_kops_cmd,
             commands::import_meddra_file_cmd,

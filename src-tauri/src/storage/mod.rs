@@ -132,6 +132,16 @@ impl AdrStorage {
         Ok(out)
     }
 
+    pub fn delete_case(&self, id: &str) -> Result<(), String> {
+        self.conn
+            .execute("DELETE FROM causality_pairs WHERE case_id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        self.conn
+            .execute("DELETE FROM cases WHERE id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     pub fn import_meddra_entries(&mut self, entries: &[MeddraLltEntry]) -> Result<usize, String> {
         let mut langs: Vec<String> = Vec::new();
         for e in entries {
@@ -381,5 +391,8 @@ mod tests {
 
         store.save_settings_json("{\"onboardingDone\":true}").unwrap();
         assert_eq!(store.read_settings_json().unwrap(), "{\"onboardingDone\":true}");
+
+        store.delete_case("c1").unwrap();
+        assert!(store.list_cases_json().unwrap().is_empty());
     }
 }

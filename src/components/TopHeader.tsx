@@ -15,6 +15,7 @@ interface TopHeaderProps {
   onSelectCase: (id: string) => void;
   onLoadSamples: () => void;
   onNewBlank: () => void;
+  onGoHome: () => void;
   policy: PolicyMode;
   onChangePolicy: (p: PolicyMode) => void;
   onOpenModal: (modal: string, subTab?: string) => void;
@@ -39,6 +40,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onSelectCase,
   onLoadSamples,
   onNewBlank,
+  onGoHome,
   policy,
   onChangePolicy,
   onOpenModal,
@@ -91,6 +93,18 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     <header className="top-shell" ref={headerRef}>
       <div className="row-util">
         <div className="util-left">
+          <button
+            type="button"
+            className="util-link-btn"
+            onClick={onGoHome}
+            title="문서 목록으로 돌아가기"
+          >
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: 4, verticalAlign: -2 }}>
+              <polyline points="15 18 9 12 15 6" />
+            </svg>
+            문서 목록
+          </button>
+          <span className="sep-v" />
           <div className="brand">
             <span className="brand-mark">Rx</span>
             <span>ADR Note</span>
