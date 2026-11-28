@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import type { ChatScope, LlmConfig, ProviderKind } from '../types/adr';
 
 interface ChatMessage {
@@ -6,6 +6,12 @@ interface ChatMessage {
   sender: 'user' | 'ai';
   text: string;
   meta: string;
+}
+
+export interface ChatAttachment {
+  label: string;
+  textContent?: string;
+  imageBase64?: string;
 }
 
 interface ChatPaneProps {
@@ -16,7 +22,7 @@ interface ChatPaneProps {
   onChangeProvider: (p: ProviderKind) => void;
   workspacePath: string;
   composerRef: React.RefObject<HTMLDivElement | null>;
-  onSend: (text: string, attachments: string[]) => void;
+  onSend: (text: string, attachments: string[], imagesBase64?: string[], attachedTexts?: string[]) => void;
   onReset: () => void;
   onClose: () => void;
   onOpenWiki: () => void;
@@ -52,12 +58,25 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   onOpenLlmSettings,
 }) => {
   const [pop, setPop] = useState<'model' | 'folder' | null>(null);
-  const [attachments, setAttachments] = useState<string[]>([]);
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+
+  const readFileAsDataUrl = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('파일 읽기 실패'));
+      reader.readAsDataURL(file);
+    });
 
   const submit = () => {
-    const raw = (composerRef.current?.innerText || '').trim();
+    const raw = (composerRef.current?.innerText ?? composerRef.current?.textContent ?? '').trim();
     if (!raw && attachments.length === 0) return;
-    onSend(raw, attachments);
+    const labels = attachments.map((a) => a.label);
+    const images = attachments.map((a) => a.imageBase64).filter((x): x is string => Boolean(x));
+    const texts = attachments.map((a) => a.textContent).filter((x): x is string => Boolean(x));
+    onSend(raw, labels, images, texts);
     if (composerRef.current) composerRef.current.innerHTML = '';
     setAttachments([]);
   };
@@ -155,7 +174,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           <div className="chat-attachments">
             {attachments.map((att, idx) => (
               <span key={idx} className="att-chip">
-                <span>{att}</span>
+                <span>{att.label}</span>
                 <button type="button" onClick={() => setAttachments(attachments.filter((_, i) => i !== idx))}>×</button>
               </span>
             ))}
@@ -171,11 +190,62 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             suppressContentEditableWarning
             spellCheck={false}
             data-placeholder="EMR 원문, 환자 정보, 이미지(Ctrl+V)를 붙여넣거나 요청을 입력하세요…"
+            onPaste={async (e) => {
+              const items = e.clipboardData?.items;
+              if (!items) return;
+              for (const item of Array.from(items)) {
+                if (item.type.startsWith('image/')) {
+                  e.preventDefault();
+                  const file = item.getAsFile();
+                  if (file) {
+                    const dataUrl = await readFileAsDataUrl(file);
+                    setAttachments((prev) => [
+                      ...prev,
+                      { label: `이미지: ${file.name || 'clipboard.png'}`, imageBase64: dataUrl },
+                    ]);
+                  }
+                }
+              }
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                 e.preventDefault();
                 submit();
               }
+            }}
+          />
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".txt,.md,.csv,.json,.xml,.asc,.pdf"
+            style={{ display: 'none' }}
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              const isText = /\.(txt|md|csv|json|xml|asc)$/i.test(file.name);
+              const textContent = isText ? (await file.text()).slice(0, 12000) : undefined;
+              setAttachments((prev) => [
+                ...prev,
+                {
+                  label: `파일: ${file.name}`,
+                  textContent: textContent ? `[첨부 파일: ${file.name}]\n${textContent}` : undefined,
+                },
+              ]);
+              e.target.value = '';
+            }}
+          />
+          <input
+            ref={imageInputRef}
+            type="file"
+            accept="image/*"
+            style={{ display: 'none' }}
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              const dataUrl = await readFileAsDataUrl(file);
+              setAttachments((prev) => [...prev, { label: `이미지: ${file.name}`, imageBase64: dataUrl }]);
+              e.target.value = '';
             }}
           />
 
@@ -198,10 +268,10 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               <button type="button" className="cmp-btn" onClick={() => setPop(pop === 'model' ? null : 'model')}>
                 {PROVIDER_SHORT_LABELS[llmConfig.provider]} ▾
               </button>
-              <button type="button" className="cmp-btn" onClick={() => setAttachments([...attachments, '파일: 처방내역.pdf'])}>
+              <button type="button" className="cmp-btn" onClick={() => fileInputRef.current?.click()}>
                 파일
               </button>
-              <button type="button" className="cmp-btn" onClick={() => setAttachments([...attachments, '이미지: 경과기록.png'])}>
+              <button type="button" className="cmp-btn" onClick={() => imageInputRef.current?.click()}>
                 이미지
               </button>
               <button type="button" className="cmp-btn" onClick={() => setPop(pop === 'folder' ? null : 'folder')}>

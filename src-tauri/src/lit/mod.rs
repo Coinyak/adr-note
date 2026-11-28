@@ -18,7 +18,7 @@ const KPIC_MAP: &[(&[&str], &str)] = &[
     (&["덱사메타손", "dexamethasone"], "https://www.health.kr/drug-info/ingredient/I000829"),
     (&["노바스크", "암로디핀", "amlodipine"], "https://www.health.kr/drug/A11ABBBBB0949"),
     (&["피라진아미드", "pyrazinamide"], "https://www.health.kr/drug/A11A0450A0294"),
-    (&["리팜핀", "리팜피신", "rifampin", "rifampicin", "이소니아지드"], "https://www.health.kr/drug/A11A0450A0276"),
+    (&["리팜핀", "리팜피신", "rifampin", "rifampicin"], "https://www.health.kr/drug/A11A0450A0276"),
     (&["마이암부톨", "에탐부톨", "ethambutol"], "https://www.health.kr/drug/A11A0450A0151"),
     (&["페치딘", "페티딘", "pethidine", "meperidine"], "https://www.health.kr/drug/A11ADDDDD0156"),
     (&["나로핀", "로피바카인", "ropivacaine", "naropin"], "https://www.health.kr/drug/A11ACCCCC0543"),
@@ -74,6 +74,30 @@ pub fn slice_adverse_reactions_from_doc(xml_or_html: &str, max_chars: usize) -> 
     Some(normalized.chars().take(max_chars).collect())
 }
 
+pub fn build_kpic_item_from_body(drug_name: &str, url: &str, body: &str) -> LiteratureItem {
+    let is_search_fallback = url.contains("nedrug.mfds.go.kr/searchDrug");
+    if !is_search_fallback {
+        if let Some(snippet) = slice_adverse_reactions_from_doc(body, 500) {
+            return LiteratureItem {
+                drug: drug_name.to_string(),
+                role: "1순위 · 약학정보원 / 식약처".into(),
+                status: "실시간 확인됨 ✓".into(),
+                quote: snippet,
+                source_label: format!("{drug_name} 상세 ↗"),
+                url: url.to_string(),
+            };
+        }
+    }
+    LiteratureItem {
+        drug: drug_name.to_string(),
+        role: "1순위 · 약학정보원 / 식약처".into(),
+        status: "직접 링크 연결됨 (본문 미추출)".into(),
+        quote: "공식 상세·검색 페이지가 연결되었습니다. 최신 허가사항 원문에서 이상반응 항목을 직접 확인하세요.".into(),
+        source_label: format!("{drug_name} 상세 ↗"),
+        url: url.to_string(),
+    }
+}
+
 pub async fn fetch_live_literature(drug_name: &str, generic_en: Option<&str>) -> Vec<LiteratureItem> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(8))
@@ -87,16 +111,7 @@ pub async fn fetch_live_literature(drug_name: &str, generic_en: Option<&str>) ->
     if let Ok(resp) = client.get(&kpic).send().await {
         if resp.status().is_success() {
             if let Ok(body) = resp.text().await {
-                let snippet = slice_adverse_reactions_from_doc(&body, 500)
-                    .unwrap_or_else(|| "약학정보원/의약품안전나라 상세 허가사항 페이지가 확인되었습니다.".into());
-                out.push(LiteratureItem {
-                    drug: drug_name.to_string(),
-                    role: "1순위 · 약학정보원 / 식약처".into(),
-                    status: "실시간 확인됨 ✓".into(),
-                    quote: snippet,
-                    source_label: format!("{} 상세 ↗", drug_name),
-                    url: kpic.clone(),
-                });
+                out.push(build_kpic_item_from_body(drug_name, &kpic, &body));
             }
         }
     }
@@ -148,8 +163,17 @@ mod tests {
     fn resolves_direct_health_kr_urls_and_strips_salts() {
         assert_eq!(kpic_direct_url("다잘렉스주"), "https://www.health.kr/drug/2017110300001");
         assert_eq!(kpic_direct_url("노바스크정 5mg"), "https://www.health.kr/drug/A11ABBBBB0949");
+        assert!(kpic_direct_url("이소니아지드").starts_with("https://nedrug.mfds.go.kr/searchDrug?itemName="));
         assert!(kpic_direct_url("신규약물테스트").starts_with("https://nedrug.mfds.go.kr/searchDrug?itemName="));
         assert_eq!(strip_korean_salts("페티딘염산염 수화물"), "페티딘");
+    }
+
+    #[test]
+    fn does_not_mark_navigation_fallback_as_verified_live_evidence() {
+        let item = build_kpic_item_from_body("이소니아지드", "https://nedrug.mfds.go.kr/searchDrug?itemName=이소니아지드", "<html>이상반응 검색 결과</html>");
+        assert!(!item.status.contains("실시간 확인됨"));
+        let empty = build_kpic_item_from_body("다잘렉스주", "https://www.health.kr/drug/2017110300001", "<html><body>안내</body></html>");
+        assert!(!empty.status.contains("실시간 확인됨"));
     }
 
     #[test]

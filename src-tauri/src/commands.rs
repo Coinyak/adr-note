@@ -119,7 +119,7 @@ pub fn import_meddra_file_cmd(
     let entries = parse_meddra_llt_asc(&raw, &lang);
     let root = lock_workspace(&state)?;
     let mut store = AdrStorage::open(&root)?;
-    store.import_meddra_entries(&entries)
+    store.replace_meddra_for_lang(&lang, &entries)
 }
 
 #[tauri::command]
@@ -131,7 +131,7 @@ pub fn import_meddra_text_cmd(
     let entries = parse_meddra_llt_asc(&content, &lang);
     let root = lock_workspace(&state)?;
     let mut store = AdrStorage::open(&root)?;
-    store.import_meddra_entries(&entries)
+    store.replace_meddra_for_lang(&lang, &entries)
 }
 
 #[tauri::command]
@@ -139,6 +139,16 @@ pub fn search_meddra_cmd(state: State<AppState>, query: String) -> Result<Vec<Me
     let root = lock_workspace(&state)?;
     let store = AdrStorage::open(&root)?;
     store.search_meddra(&query, 20)
+}
+
+pub fn is_cache_entry_fresh(fetched_at: &str, max_age_days: i64) -> bool {
+    match chrono::DateTime::parse_from_rfc3339(fetched_at) {
+        Ok(dt) => chrono::Utc::now()
+            .signed_duration_since(dt.with_timezone(&chrono::Utc))
+            .num_days()
+            <= max_age_days,
+        Err(_) => false,
+    }
 }
 
 #[tauri::command]
@@ -150,24 +160,25 @@ pub async fn fetch_literature_cmd(
     let mut items = fetch_live_literature(&drug_name, generic_en.as_deref()).await;
     let root = lock_workspace(&state)?;
     if let Ok(store) = AdrStorage::open(&root) {
-        let has_verified_live = items
+        let verified_item = items
             .iter()
-            .any(|it| it.status.contains("실시간") || it.status.contains("공신력"));
-        if has_verified_live {
-            if let Some(first) = items.first() {
-                let now = chrono::Utc::now().to_rfc3339();
-                let _ = store.upsert_literature_cache(&drug_name, &first.url, &first.quote, &now);
-            }
+            .find(|it| it.status.contains("실시간 확인됨") || it.status.contains("공신력"))
+            .cloned();
+        if let Some(first) = verified_item {
+            let now = chrono::Utc::now().to_rfc3339();
+            let _ = store.upsert_literature_cache(&drug_name, &first.url, &first.quote, &now);
         } else if let Ok(Some((cached_url, cached_quote, fetched_at))) = store.get_literature_cache(&drug_name) {
-            let date_label = fetched_at.get(..10).unwrap_or(&fetched_at);
-            items = vec![LiteratureItem {
-                drug: drug_name.clone(),
-                role: "1순위 · 로컬 캐시 근거".into(),
-                status: format!("캐시 조회 ({date_label})"),
-                quote: cached_quote,
-                source_label: format!("{drug_name} 상세 ↗"),
-                url: cached_url,
-            }];
+            if is_cache_entry_fresh(&fetched_at, 30) {
+                let date_label = fetched_at.get(..10).unwrap_or(&fetched_at);
+                items = vec![LiteratureItem {
+                    drug: drug_name.clone(),
+                    role: "1순위 · 로컬 캐시 근거".into(),
+                    status: format!("캐시 조회 ({date_label})"),
+                    quote: cached_quote,
+                    source_label: format!("{drug_name} 상세 ↗"),
+                    url: cached_url,
+                }];
+            }
         }
     }
     Ok(items)
@@ -210,6 +221,56 @@ pub fn read_style_rules_cmd(state: State<AppState>) -> Result<String, String> {
 }
 
 #[tauri::command]
+pub fn save_dictionary_cmd(state: State<AppState>, content: String) -> Result<(), String> {
+    let root = lock_workspace(&state)?;
+    AdrStorage::open(&root)?.save_dictionary_json(&content)
+}
+
+#[tauri::command]
+pub fn read_dictionary_cmd(state: State<AppState>) -> Result<String, String> {
+    let root = lock_workspace(&state)?;
+    AdrStorage::open(&root)?.read_dictionary_json()
+}
+
+#[tauri::command]
+pub fn save_path_b_cmd(state: State<AppState>, content: String) -> Result<(), String> {
+    let root = lock_workspace(&state)?;
+    AdrStorage::open(&root)?.save_path_b_json(&content)
+}
+
+#[tauri::command]
+pub fn read_path_b_cmd(state: State<AppState>) -> Result<String, String> {
+    let root = lock_workspace(&state)?;
+    AdrStorage::open(&root)?.read_path_b_json()
+}
+
+#[tauri::command]
+pub fn save_wiki_refs_cmd(state: State<AppState>, content: String) -> Result<(), String> {
+    let root = lock_workspace(&state)?;
+    AdrStorage::open(&root)?.save_wiki_refs_json(&content)
+}
+
+#[tauri::command]
+pub fn read_wiki_refs_cmd(state: State<AppState>) -> Result<String, String> {
+    let root = lock_workspace(&state)?;
+    AdrStorage::open(&root)?.read_wiki_refs_json()
+}
+
+#[tauri::command]
 pub fn register_mcp_client_cmd(client: String) -> Result<McpRegisterResult, String> {
     register_client_mcp(&client)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_cache_entry_fresh;
+
+    #[test]
+    fn enforces_30_day_literature_cache_ttl() {
+        let fresh = (chrono::Utc::now() - chrono::Duration::days(5)).to_rfc3339();
+        let stale = (chrono::Utc::now() - chrono::Duration::days(45)).to_rfc3339();
+        assert!(is_cache_entry_fresh(&fresh, 30));
+        assert!(!is_cache_entry_fresh(&stale, 30));
+        assert!(!is_cache_entry_fresh("not-a-timestamp", 30));
+    }
 }

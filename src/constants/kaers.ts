@@ -47,7 +47,7 @@ const KPIC_DIRECT_URLS: Array<{ keys: string[]; url: string }> = [
   { keys: ['덱사메타손', 'dexamethasone'], url: 'https://www.health.kr/drug-info/ingredient/I000829' },
   { keys: ['노바스크', '암로디핀', 'amlodipine'], url: 'https://www.health.kr/drug/A11ABBBBB0949' },
   { keys: ['피라진아미드', 'pyrazinamide'], url: 'https://www.health.kr/drug/A11A0450A0294' },
-  { keys: ['리팜핀', '리팜피신', 'rifampin', 'rifampicin', '이소니아지드'], url: 'https://www.health.kr/drug/A11A0450A0276' },
+  { keys: ['리팜핀', '리팜피신', 'rifampin', 'rifampicin'], url: 'https://www.health.kr/drug/A11A0450A0276' },
   { keys: ['마이암부톨', '에탐부톨', 'ethambutol'], url: 'https://www.health.kr/drug/A11A0450A0151' },
   { keys: ['페치딘', '페티딘', 'pethidine', 'meperidine'], url: 'https://www.health.kr/drug/A11ADDDDD0156' },
   { keys: ['나로핀', '로피바카인', 'ropivacaine', 'naropin'], url: 'https://www.health.kr/drug/A11ACCCCC0543' },

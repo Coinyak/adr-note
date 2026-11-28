@@ -83,4 +83,24 @@ describe('ADR Note 3-pane workspace integration', () => {
     expect(container.querySelector('.msg.user')).toBeNull();
     expect(chatInput.textContent).toBe('한글 조합중');
   });
+
+  test('does not assign Probable score to blank case on policy change and preserves manual opinion on config toggle', () => {
+    render(<App />);
+    const opinionEditor = screen.getByTestId('opinion-editor');
+    opinionEditor.textContent = '사용자가 직접 수정한 검토의견';
+    fireEvent.blur(opinionEditor);
+
+    // Toggling a section in report config must NOT overwrite manual edits
+    fireEvent.click(screen.getByRole('button', { name: /평가도구 · 의견 · 자유 규칙/ }));
+    const reportModal = document.getElementById('modalReportConfig')!;
+    fireEvent.click(within(reportModal).getByLabelText('6. 병용의약품 (KAERS 표)'));
+    expect(opinionEditor.textContent).toBe('사용자가 직접 수정한 검토의견');
+    fireEvent.click(within(reportModal).getByRole('button', { name: '✕' }));
+
+    // New blank case stays unevaluated on policy change
+    fireEvent.click(screen.getByRole('button', { name: /\+ 새 보고서/ }));
+    fireEvent.change(screen.getByDisplayValue('정책: 임상 실무형 (WHO-UMC)'), { target: { value: 'strict' } });
+    fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+    expect(screen.getByText('평가 전 (의심약·이상반응 미입력)')).toBeInTheDocument();
+  });
 });

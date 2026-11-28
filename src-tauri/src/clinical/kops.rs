@@ -27,13 +27,13 @@ pub fn detect_forbidden_abbrs(text: &str) -> Vec<KopsWarning> {
     let mut warns = Vec::new();
     let mut seen = HashSet::new();
 
-    let re_u = Regex::new(r"(\d+)\s+U").unwrap();
+    let re_u = Regex::new(r"(?:\d+(?:\.\d+)?|\.\d+)\s+U").unwrap();
     for m in re_u.find_iter(text) {
         let before_ok = m.start() == 0
             || !text[..m.start()]
                 .chars()
                 .next_back()
-                .map(|c| c.is_ascii_alphanumeric())
+                .map(|c| c.is_ascii_alphanumeric() || c == '.')
                 .unwrap_or(false);
         let after_ok = m.end() == text.len()
             || !text[m.end()..]
@@ -42,13 +42,18 @@ pub fn detect_forbidden_abbrs(text: &str) -> Vec<KopsWarning> {
                 .map(|c| c.is_ascii_alphanumeric() || c == '/')
                 .unwrap_or(false);
         if before_ok && after_ok {
-            let caps = re_u.captures(m.as_str()).unwrap();
-            let num = &caps[1];
+            let full = m.as_str();
+            let qty = full.split_whitespace().next().unwrap_or("");
+            let normalized = if qty.starts_with('.') {
+                format!("0{qty} Unit")
+            } else {
+                format!("{qty} Unit")
+            };
             push_unique(
                 &mut warns,
                 &mut seen,
-                m.as_str().to_string(),
-                format!("{num} Unit"),
+                full.to_string(),
+                normalized,
                 "KOPS·ISMP 금지약어 \"U\" → \"0\"이나 \"4\"로 오인 위험",
             );
         }
@@ -111,10 +116,14 @@ mod tests {
 
     #[test]
     fn detects_kops_forbidden_abbreviations() {
-        let text = "Insulin 10 U SC QD 및 MSO4 5.0mg, Digoxin .25mg 투여";
+        let text = "Insulin 10 U SC, .5 U, 2.5 U QD 및 MSO4 5.0mg, Digoxin .25mg 투여";
         let warns = detect_forbidden_abbrs(text);
         let origs: Vec<&str> = warns.iter().map(|w| w.orig.as_str()).collect();
         assert!(origs.contains(&"10 U"));
+        assert!(origs.contains(&".5 U"));
+        assert!(origs.contains(&"2.5 U"));
+        assert_eq!(warns.iter().find(|w| w.orig == ".5 U").unwrap().safe, "0.5 Unit");
+        assert_eq!(warns.iter().find(|w| w.orig == "2.5 U").unwrap().safe, "2.5 Unit");
         assert!(origs.contains(&"QD"));
         assert!(origs.contains(&"MSO4"));
         assert!(origs.contains(&"5.0mg"));

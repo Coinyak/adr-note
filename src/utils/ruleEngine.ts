@@ -128,7 +128,7 @@ export function applySafeAbbrText(text: string, orig: string, safe: string): str
   }
   const startsWord = /^[A-Za-z0-9]/.test(orig);
   const endsWord = /[A-Za-z0-9]$/.test(orig);
-  const prefix = startsWord ? '(?<![A-Za-z0-9])' : '';
+  const prefix = startsWord ? '(?<![A-Za-z0-9.])' : '';
   const suffix = endsWord ? '(?![/A-Za-z0-9])' : '';
   const re = new RegExp(`${prefix}${escaped}${suffix}`, 'g');
   return text.replace(re, safe);
@@ -142,8 +142,12 @@ export function detectForbiddenAbbrsLocal(text: string): KopsWarning[] {
   };
   const rules: Array<{ re: RegExp; fn: (m: RegExpExecArray) => void }> = [
     {
-      re: /(^|[^A-Za-z0-9])(\d+)\s+U(?![/A-Za-z0-9])/g,
-      fn: (m) => addWarn(m[0].trim(), `${m[2]} Unit`, 'KOPS·ISMP 금지약어 "U" → "0"이나 "4"로 오인 위험'),
+      re: /(^|[^A-Za-z0-9.])((?:\d+(?:\.\d+)?|\.\d+))\s+U(?![/A-Za-z0-9])/g,
+      fn: (m) => {
+        const qty = m[2];
+        const normalizedQty = qty.startsWith('.') ? `0${qty}` : qty;
+        addWarn(`${qty} U`, `${normalizedQty} Unit`, 'KOPS·ISMP 금지약어 "U" → "0"이나 "4"로 오인 위험');
+      },
     },
     { re: /\bIU\b/g, fn: () => addWarn('IU', 'International Unit', 'KOPS·ISMP 주의약어 "IU" → "IV" 또는 "10"으로 오인 위험') },
     { re: /\bQD\b/g, fn: () => addWarn('QD', '1일 1회(매일)', 'KOPS·ISMP 금지약어 "QD" → QOD(격일)와 혼동 위험') },

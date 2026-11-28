@@ -1,4 +1,50 @@
-import type { LiteratureItem, LlmConfig, ProviderStatus } from '../types/adr';
+import type {
+  LiteratureItem,
+  LlmConfig,
+  PathBCase,
+  PolicyMode,
+  ProviderStatus,
+  UserRefItem,
+} from '../types/adr';
+
+export interface ClinicalFactsPayload {
+  temporalOk: boolean | null;
+  dechallengeImproved: boolean | null;
+  priorExposureAdr: boolean | null;
+  concomCanExplain: boolean | null;
+  nonDrugExplain: boolean | null;
+  labelStatus: string;
+  rechallengeRecurred: boolean | null;
+  specificTestPositive: boolean | null;
+  placeboRecurred: boolean | null;
+  toxicLevelDetected: boolean | null;
+  doseDependent: boolean | null;
+  objectiveEvidence: boolean;
+  delayedAfterStop: boolean;
+  firstDoseIrr: boolean;
+  ctcaeGrade: number;
+  saeHospitalization: boolean;
+  saeMedicallyImportant: boolean;
+}
+
+export interface CausalityEvaluationResult {
+  policy: string;
+  whoGrade: string;
+  korScore: number;
+  korGrade: string;
+  naranjoScore: number;
+  naranjoGrade: string;
+  ctcaeSummary: string;
+  emrLabelAdvice: string;
+}
+
+export interface MeddraSearchHit {
+  code: string;
+  term: string;
+  ptCode: string;
+  currency: string;
+  lang: string;
+}
 
 function isTauriEnv(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -82,6 +128,73 @@ export async function importMeddraTextSafe(content: string, lang: string): Promi
 export async function saveCaseSafe(id: string, title: string, updatedAt: string, payloadJson: string): Promise<void> {
   if (!isTauriEnv()) return;
   await tauriInvoke('save_case_cmd', { id, title, updatedAt, payloadJson });
+}
+
+export async function searchMeddraSafe(query: string): Promise<MeddraSearchHit[] | null> {
+  if (!isTauriEnv()) return null;
+  return tauriInvoke<MeddraSearchHit[]>('search_meddra_cmd', { query });
+}
+
+export async function evaluateCausalitySafe(
+  facts: ClinicalFactsPayload,
+  policy: PolicyMode
+): Promise<CausalityEvaluationResult | null> {
+  if (!isTauriEnv()) return null;
+  return tauriInvoke<CausalityEvaluationResult>('evaluate_causality_cmd', {
+    facts,
+    policy,
+    existingLocked: null,
+  });
+}
+
+export async function saveDictionarySafe(words: string[]): Promise<void> {
+  if (!isTauriEnv()) return;
+  await tauriInvoke('save_dictionary_cmd', { content: JSON.stringify(words) });
+}
+
+export async function readDictionarySafe(): Promise<string[] | null> {
+  if (!isTauriEnv()) return null;
+  const raw = await tauriInvoke<string>('read_dictionary_cmd');
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function savePathBCasesSafe(items: PathBCase[]): Promise<void> {
+  if (!isTauriEnv()) return;
+  await tauriInvoke('save_path_b_cmd', { content: JSON.stringify(items) });
+}
+
+export async function readPathBCasesSafe(): Promise<PathBCase[] | null> {
+  if (!isTauriEnv()) return null;
+  const raw = await tauriInvoke<string>('read_path_b_cmd');
+  if (!raw.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveWikiRefsSafe(items: UserRefItem[]): Promise<void> {
+  if (!isTauriEnv()) return;
+  await tauriInvoke('save_wiki_refs_cmd', { content: JSON.stringify(items) });
+}
+
+export async function readWikiRefsSafe(): Promise<UserRefItem[] | null> {
+  if (!isTauriEnv()) return null;
+  const raw = await tauriInvoke<string>('read_wiki_refs_cmd');
+  if (!raw.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function getWorkspacePathSafe(): Promise<string> {

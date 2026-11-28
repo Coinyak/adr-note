@@ -12,13 +12,21 @@ import {
   SEED_CASES,
 } from './data/seedCases';
 import {
+  evaluateCausalitySafe,
   fetchLiteratureSafe,
   getWorkspacePathSafe,
   loadCasesSafe,
+  readDictionarySafe,
+  readPathBCasesSafe,
   readStyleRulesSafe,
+  readWikiRefsSafe,
   saveCaseSafe,
+  saveDictionarySafe,
+  savePathBCasesSafe,
   saveStyleRulesSafe,
+  saveWikiRefsSafe,
   sendLlmChatSafe,
+  type ClinicalFactsPayload,
 } from './services/tauriBridge';
 import './styles/app.css';
 import type {
@@ -48,6 +56,101 @@ function parseStyleRulesMd(md: string): CustomRule[] {
     }
   }
   return rules;
+}
+
+function collectPatientNames(c: AdrCase, extraText: string): string[] {
+  const names = new Set<string>();
+  if (c.patientName.trim()) names.add(c.patientName.trim());
+  for (const m of c.meta) {
+    if ((m.k.includes('성명') || m.k.includes('환자')) && m.v.trim()) {
+      names.add(m.v.trim());
+    }
+  }
+  const combined = `${c.rawEmr}\n${c.detail}\n${extraText}`;
+  const reLabel = /(?:성명|환자(?:명)?)\s*[:：]\s*([가-힣A-Za-z*○]{2,12})/g;
+  let match: RegExpExecArray | null;
+  while ((match = reLabel.exec(combined)) !== null) {
+    names.add(match[1].trim());
+  }
+  const reMask = /([가-힣][OO○*]{2})/g;
+  while ((match = reMask.exec(combined)) !== null) {
+    names.add(match[1].trim());
+  }
+  return Array.from(names);
+}
+
+function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
+  if (c.isBlank && c.suspectRows.length === 0 && c.adrRows.length === 0) {
+    return null;
+  }
+  const firstSuspect = c.suspectRows[0];
+  const hasStopped =
+    firstSuspect?.action === '투여중지' ||
+    firstSuspect?.action === '용량감소' ||
+    /중단|중지|감량/.test(c.detail);
+  const rechallengeRecurred =
+    firstSuspect?.rechallenge === '재투여함 - 이상사례 재발'
+      ? true
+      : firstSuspect?.rechallenge === '재투여함 - 재발 안됨'
+        ? false
+        : null;
+  const saeText = c.adrRows.map((a) => a.sae).join(' ');
+  const saeHosp = /입원/.test(saeText);
+  const saeMedImp = /중대/.test(saeText) && !/비중대/.test(saeText);
+  return {
+    temporalOk: c.suspectRows.length > 0 && c.adrRows.length > 0 ? true : null,
+    dechallengeImproved: hasStopped ? true : null,
+    priorExposureAdr: null,
+    concomCanExplain: c.concomRows.length > 0 ? null : false,
+    nonDrugExplain: false,
+    labelStatus: c.evidence.length > 0 ? 'labeled' : 'unknown',
+    rechallengeRecurred,
+    specificTestPositive: null,
+    placeboRecurred: null,
+    toxicLevelDetected: null,
+    doseDependent: null,
+    objectiveEvidence: c.detail.length > 30,
+    delayedAfterStop: /퇴원|지연|수일/.test(c.detail),
+    firstDoseIrr: /1차|첫|주입관련반응|IRR/.test(`${c.title} ${c.detail}`),
+    ctcaeGrade: c.severityRank || 2,
+    saeHospitalization: saeHosp,
+    saeMedicallyImportant: saeMedImp,
+  };
+}
+
+function evaluateFactsLocalFallback(facts: ClinicalFactsPayload, p: PolicyMode): { who: string; kor: string; naranjo: string } {
+  const strictDowngrade = p === 'strict' && (facts.delayedAfterStop || facts.concomCanExplain === null);
+  const who =
+    facts.temporalOk === false
+      ? 'Unlikely (가능성 적음)'
+      : facts.temporalOk && facts.dechallengeImproved && facts.concomCanExplain === false && facts.nonDrugExplain === false && facts.rechallengeRecurred
+        ? 'Certain (확실함)'
+        : facts.temporalOk && facts.dechallengeImproved && !strictDowngrade && facts.concomCanExplain !== true && facts.nonDrugExplain !== true
+          ? 'Probable (상당히 확실함)'
+          : facts.temporalOk
+            ? 'Possible (가능함)'
+            : 'Unassessable (평가불가)';
+  const korScore =
+    (facts.temporalOk ? 3 : 0) +
+    (facts.dechallengeImproved ? 3 : 0) +
+    (facts.concomCanExplain === false ? 2 : 0) +
+    (facts.nonDrugExplain === false ? 1 : 0) +
+    (facts.labelStatus === 'labeled' ? 3 : 0) +
+    (facts.rechallengeRecurred === true ? 3 : facts.rechallengeRecurred === false ? -2 : 0);
+  const korBand = korScore >= 12 ? 'Certain' : korScore >= 6 ? 'Probable' : korScore >= 2 ? 'Possible' : 'Unlikely';
+  const narScore =
+    (facts.labelStatus === 'labeled' ? 1 : 0) +
+    (facts.temporalOk ? 2 : 0) +
+    (facts.dechallengeImproved ? 1 : 0) +
+    (facts.rechallengeRecurred === true ? 2 : facts.rechallengeRecurred === false ? -1 : 0) +
+    (facts.concomCanExplain === false && facts.nonDrugExplain === false ? 2 : 0) +
+    (facts.objectiveEvidence ? 1 : 0);
+  const narBand = narScore >= 9 ? 'Definite' : narScore >= 5 ? 'Probable' : narScore >= 1 ? 'Possible' : 'Doubtful';
+  return {
+    who,
+    kor: `${korScore}점 (${korBand})`,
+    naranjo: `${narScore}점 (${narBand})`,
+  };
 }
 
 export const App: React.FC = () => {
@@ -86,6 +189,7 @@ export const App: React.FC = () => {
   const [selectionQuote, setSelectionQuote] = useState<{ text: string; left: number; top: number } | null>(null);
 
   const composerRef = useRef<HTMLDivElement | null>(null);
+  const pendingSaveIdsRef = useRef<Set<string>>(new Set());
   const curCase = cases.find((c) => c.id === curCaseId) || cases[0];
 
   useEffect(() => {
@@ -93,9 +197,33 @@ export const App: React.FC = () => {
   }, [theme]);
 
   useEffect(() => {
-    getWorkspacePathSafe().then(setWorkspacePath).catch(() => {});
-    Promise.all([loadCasesSafe(), readStyleRulesSafe()])
-      .then(([savedJsons, savedRulesMd]) => {
+    if (!autosaveOn || pendingSaveIdsRef.current.size === 0) return;
+    const ids = Array.from(pendingSaveIdsRef.current);
+    pendingSaveIdsRef.current.clear();
+    for (const id of ids) {
+      const target = cases.find((c) => c.id === id);
+      if (target) {
+        saveCaseSafe(target.id, target.title, target.dateSort, JSON.stringify(target)).catch(() => {});
+      }
+    }
+  }, [cases, autosaveOn]);
+
+  useEffect(() => {
+    let cancelled = false;
+    getWorkspacePathSafe().then((p) => { if (!cancelled) setWorkspacePath(p); }).catch(() => {});
+    Promise.all([
+      loadCasesSafe(),
+      readStyleRulesSafe(),
+      readDictionarySafe(),
+      readPathBCasesSafe(),
+      readWikiRefsSafe(),
+    ])
+      .then(([savedJsons, savedRulesMd, savedDict, savedPathB, savedRefs]) => {
+        if (cancelled) return;
+        if (savedDict && savedDict.length > 0) setCustomDict(savedDict);
+        if (savedPathB && savedPathB.length > 0) setPathBCases(savedPathB);
+        if (savedRefs && savedRefs.length > 0) setUserRefs(savedRefs);
+
         let loadedCfg = reportConfig;
         if (savedRulesMd) {
           const parsedRules = parseStyleRulesMd(savedRulesMd);
@@ -128,17 +256,18 @@ export const App: React.FC = () => {
           if (parsedCases.length > 0) {
             const seen = new Set(parsedCases.map((c) => c.id));
             const restSeeds = SEED_CASES.filter((s) => !seen.has(s.id)).map((s) =>
-              rebuildCaseTexts(s, loadedCfg, true)
+              rebuildCaseTexts(s, loadedCfg, false)
             );
             const merged = [...parsedCases, ...restSeeds];
             setCases(merged);
             setCurCaseId(merged[0].id);
           }
         } else if (loadedCfg !== reportConfig) {
-          setCases((prev) => prev.map((c) => rebuildCaseTexts(c, loadedCfg, true)));
+          setCases((prev) => prev.map((c) => rebuildCaseTexts(c, loadedCfg, false)));
         }
       })
       .catch(() => {});
+    return () => { cancelled = true; };
     // Startup initialization only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -175,20 +304,44 @@ export const App: React.FC = () => {
     setTimeout(() => setToastMsg((prev) => (prev === msg ? '' : prev)), 2600);
   };
 
+  const updateCaseById = (
+    targetId: string,
+    updater: (prev: AdrCase) => AdrCase,
+    pushUndo = false
+  ) => {
+    pendingSaveIdsRef.current.add(targetId);
+    setCases((prev) =>
+      prev.map((c) => {
+        if (c.id !== targetId) return c;
+        if (pushUndo) {
+          setUndoByCase((u) => ({
+            ...u,
+            [targetId]: [...(u[targetId] || []).slice(-29), c],
+          }));
+          setRedoByCase((r) => ({ ...r, [targetId]: [] }));
+        }
+        return updater(c);
+      })
+    );
+  };
+
   const updateCurCase = (updater: (prev: AdrCase) => AdrCase, pushUndo = false) => {
-    const targetCase = curCase;
-    const nextCase = updater(targetCase);
-    if (pushUndo) {
-      setUndoByCase((prev) => ({
-        ...prev,
-        [targetCase.id]: [...(prev[targetCase.id] || []).slice(-29), targetCase],
-      }));
-      setRedoByCase((prev) => ({ ...prev, [targetCase.id]: [] }));
-    }
-    setCases((prev) => prev.map((c) => (c.id === targetCase.id ? nextCase : c)));
-    if (autosaveOn) {
-      saveCaseSafe(nextCase.id, nextCase.title, nextCase.dateSort, JSON.stringify(nextCase)).catch(() => {});
-    }
+    updateCaseById(curCase.id, updater, pushUndo);
+  };
+
+  const updateCustomDict = (next: string[]) => {
+    setCustomDict(next);
+    saveDictionarySafe(next).catch(() => {});
+  };
+
+  const updateUserRefs = (next: UserRefItem[]) => {
+    setUserRefs(next);
+    saveWikiRefsSafe(next).catch(() => {});
+  };
+
+  const updatePathBCases = (next: PathBCase[]) => {
+    setPathBCases(next);
+    savePathBCasesSafe(next).catch(() => {});
   };
 
   const saveCurrentCase = async () => {
@@ -216,12 +369,19 @@ export const App: React.FC = () => {
 
   const updateReportConfig = (nextCfg: ReportConfig) => {
     setReportConfig(nextCfg);
-    setCases((prev) => prev.map((c) => rebuildCaseTexts(c, nextCfg, true)));
+    setCases((prev) => prev.map((c) => rebuildCaseTexts(c, nextCfg, false)));
     const md = nextCfg.customRules.map((r) => `- [${r.enabled ? 'x' : ' '}] ${r.text}`).join('\n');
     saveStyleRulesSafe(`# ADR Note 자유 작성 규칙\n${md}`).catch(() => {});
   };
 
-  const handleSendChat = async (text: string, attachments: string[]) => {
+  const handleSendChat = async (
+    text: string,
+    attachments: string[],
+    imagesBase64: string[] = [],
+    attachedTexts: string[] = []
+  ) => {
+    const targetCaseId = curCase.id;
+    const targetCaseSnap = curCase;
     const userMsg = {
       id: `m_${Date.now()}`,
       sender: 'user' as const,
@@ -243,23 +403,78 @@ export const App: React.FC = () => {
       return;
     }
 
+    const scopeLabel = chatScope === 'write' ? '1단계(쓰기 초안 작성)' : chatScope === 'edit' ? '2단계(맞춤법·임상표현 첨삭)' : '3단계(인과성·문헌 전체 리뷰)';
     const rulesPrompt = reportConfig.customRules.filter((r) => r.enabled).map((r) => `- ${r.text}`).join('\n');
-    const wikiPrompt = userRefs.map((r) => `- [${r.role}] ${r.name}: ${r.summary}`).join('\n');
+    const wikiPrompt = userRefs.map((r) => `- [${r.role}] ${r.name}: ${r.summary.slice(0, 400)}`).join('\n');
+    const pathBPrompt = pathBCases
+      .slice(0, 3)
+      .map((pb) => `- [${pb.title}] EMR:${pb.emr.slice(0, 220)} | 상세:${pb.detail.slice(0, 220)} | 평가:${pb.evalText.slice(0, 220)}`)
+      .join('\n');
+    const caseContext = [
+      `제목: ${targetCaseSnap.title}`,
+      `성명: ${targetCaseSnap.patientName || '(미상)'}, 성별/연령: ${targetCaseSnap.sexAge || '-'}`,
+      `의심약: ${targetCaseSnap.suspectRows.map((s) => s.drug).join(', ') || targetCaseSnap.suspectedDrug}`,
+      `이상반응: ${targetCaseSnap.adrRows.map((a) => `${a.term}(${a.meddra})`).join(', ')}`,
+      `현재 상세내용:\n${targetCaseSnap.detail.slice(0, 1800)}`,
+      `현재 검토의견:\n${targetCaseSnap.opinion.slice(0, 1000)}`,
+    ].join('\n');
+    const attachedBlock = attachedTexts.length ? `\n\n${attachedTexts.join('\n\n')}` : '';
+
+    const systemPrompt = [
+      '임상 약물유해반응(ADR) 전문 어시스턴트.',
+      `[요청 실행 범위] ${scopeLabel}`,
+      `[활성 자유 규칙]\n${rulesPrompt || '(없음)'}`,
+      `[참고자료(LLM Wiki)]\n${wikiPrompt || '(없음)'}`,
+      `[경로 B 학습 사례(스타일 기준)]\n${pathBPrompt || '(없음)'}`,
+      `[현재 A4 보고서 상태]\n${caseContext}`,
+      '보고서 본문을 수정해야 하면 응답 마지막에 ```adr-update\\n{"title":"...","detail":"...","opinion":"..."}\\n``` 형식으로 수정할 필드만 JSON으로 출력하세요.',
+    ].join('\n\n');
+
     const live = await sendLlmChatSafe({
       config: llmConfig,
-      systemPrompt: `임상 약물유해반응 전문 어시스턴트.\n[활성 자유 규칙]\n${rulesPrompt}\n[참고자료 요약]\n${wikiPrompt}`,
-      userPrompt: text,
-      patientNames: curCase.patientName ? [curCase.patientName] : [],
-      imagesBase64: [],
+      systemPrompt,
+      userPrompt: `${text}${attachedBlock}`,
+      patientNames: collectPatientNames(targetCaseSnap, `${text}${attachedBlock}`),
+      imagesBase64,
     });
 
     if (live.ok) {
+      let cleanReply = live.data.reply;
+      const updateMatch = live.data.reply.match(/```adr-update\s*([\s\S]*?)```/);
+      let appliedFields: string[] = [];
+      if (updateMatch) {
+        try {
+          const parsed = JSON.parse(updateMatch[1]) as Partial<Pick<AdrCase, 'title' | 'detail' | 'opinion'>>;
+          updateCaseById(
+            targetCaseId,
+            (prev) => ({
+              ...prev,
+              title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title.trim() : prev.title,
+              detail: typeof parsed.detail === 'string' ? parsed.detail : prev.detail,
+              opinion: typeof parsed.opinion === 'string' ? parsed.opinion : prev.opinion,
+              customDetailEdited: typeof parsed.detail === 'string' ? true : prev.customDetailEdited,
+              customOpinionEdited: typeof parsed.opinion === 'string' ? true : prev.customOpinionEdited,
+            }),
+            true
+          );
+          if (typeof parsed.title === 'string' && parsed.title.trim()) appliedFields.push('제목');
+          if (typeof parsed.detail === 'string') appliedFields.push('상세내용');
+          if (typeof parsed.opinion === 'string') appliedFields.push('검토의견');
+          cleanReply = live.data.reply.replace(/```adr-update[\s\S]*?```/, '').trim();
+        } catch {
+          // keep plain text reply if JSON fence is malformed
+        }
+      }
+      setCurStep(chatScope === 'write' ? 1 : chatScope === 'edit' ? 2 : 3);
+      if (appliedFields.length > 0) {
+        showToast(`AI 결과를 A4 보고서(${appliedFields.join(', ')})에 반영했습니다.`);
+      }
       setMessages((m) => [
         ...m,
         {
           id: `a_${Date.now()}`,
           sender: 'ai',
-          text: live.data.reply,
+          text: cleanReply || `A4 보고서(${appliedFields.join(', ')})에 반영 완료했습니다.`,
           meta: `${live.data.providerUsed}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`,
         },
       ]);
@@ -333,48 +548,79 @@ export const App: React.FC = () => {
           showToast('완전한 빈 A4 페이지를 열었습니다.');
         }}
         policy={policy}
-        onChangePolicy={(p) => {
+        onChangePolicy={async (p) => {
           setPolicy(p);
-          updateCurCase((prev) => ({
-            ...prev,
-            evalSummary: {
-              ...prev.evalSummary,
-              who: p === 'strict' ? 'Possible (가능함 · 엄격 기준)' : 'Probable (상당히 확실함)',
-              kor: p === 'strict' ? '5점 (Possible)' : '9점 (Probable)',
-            },
-          }));
+          const targetId = curCase.id;
+          const facts = deriveClinicalFacts(curCase);
+          if (!facts) {
+            updateCaseById(targetId, (prev) => ({
+              ...prev,
+              evalSummary: {
+                ...prev.evalSummary,
+                who: '평가 전 (의심약·이상반응 미입력)',
+                kor: '미평가',
+                naranjo: '미평가',
+              },
+            }));
+            return;
+          }
+          const remoteEval = await evaluateCausalitySafe(facts, p).catch(() => null);
+          const computed = remoteEval
+            ? {
+                who: remoteEval.whoGrade,
+                kor: `${remoteEval.korScore}점 (${remoteEval.korGrade})`,
+                naranjo: `${remoteEval.naranjoScore}점 (${remoteEval.naranjoGrade})`,
+              }
+            : evaluateFactsLocalFallback(facts, p);
+          updateCaseById(targetId, (prev) =>
+            rebuildCaseTexts(
+              {
+                ...prev,
+                evalSummary: {
+                  ...prev.evalSummary,
+                  ...computed,
+                },
+              },
+              reportConfig,
+              false
+            )
+          );
         }}
         onOpenModal={(m, sub) => {
           if (sub) setModalSubTab(sub);
           setActiveModal(m);
         }}
         onUndo={() => {
-          const stack = undoByCase[curCase.id] || [];
+          const targetId = curCase.id;
+          const stack = undoByCase[targetId] || [];
           if (!stack.length) { showToast('되돌릴 기록이 없습니다.'); return; }
           const last = stack[stack.length - 1];
           setRedoByCase((prev) => ({
             ...prev,
-            [curCase.id]: [...(prev[curCase.id] || []), curCase],
+            [targetId]: [...(prev[targetId] || []), curCase],
           }));
           setUndoByCase((prev) => ({
             ...prev,
-            [curCase.id]: stack.slice(0, -1),
+            [targetId]: stack.slice(0, -1),
           }));
-          setCases((prev) => prev.map((c) => (c.id === curCase.id ? last : c)));
+          pendingSaveIdsRef.current.add(targetId);
+          setCases((prev) => prev.map((c) => (c.id === targetId ? last : c)));
         }}
         onRedo={() => {
-          const stack = redoByCase[curCase.id] || [];
+          const targetId = curCase.id;
+          const stack = redoByCase[targetId] || [];
           if (!stack.length) { showToast('다시 실행할 항목이 없습니다.'); return; }
           const next = stack[stack.length - 1];
           setUndoByCase((prev) => ({
             ...prev,
-            [curCase.id]: [...(prev[curCase.id] || []), curCase],
+            [targetId]: [...(prev[targetId] || []), curCase],
           }));
           setRedoByCase((prev) => ({
             ...prev,
-            [curCase.id]: stack.slice(0, -1),
+            [targetId]: stack.slice(0, -1),
           }));
-          setCases((prev) => prev.map((c) => (c.id === curCase.id ? next : c)));
+          pendingSaveIdsRef.current.add(targetId);
+          setCases((prev) => prev.map((c) => (c.id === targetId ? next : c)));
         }}
         onRestore={() => {
           updateCurCase((prev) => rebuildCaseTexts({ ...prev, customDetailEdited: false, customOpinionEdited: false }, reportConfig, true), true);
@@ -420,11 +666,12 @@ export const App: React.FC = () => {
             showToast('본문에서 환자 정보를 정리했습니다.');
           }}
           onFetchLiveLiterature={async () => {
+            const targetId = curCase.id;
             const firstDrug = curCase.suspectRows[0]?.drug || curCase.suspectedDrug;
             const singleGeneric = curCase.suspectedDrug.split(/[+(,]/)[0].trim();
             const live = await fetchLiteratureSafe(firstDrug, singleGeneric);
             if (live?.length) {
-              updateCurCase((p) => ({ ...p, evidence: live }));
+              updateCaseById(targetId, (p) => ({ ...p, evidence: live }));
               showToast('약학정보원 · FDA 실시간 문헌 근거를 갱신했습니다.');
             } else {
               showToast('문헌 링크와 인용 근거를 확인했습니다.');
@@ -472,7 +719,7 @@ export const App: React.FC = () => {
             updateCurCase((p) => {
               const fx = p.fixes.find((x) => x.id === id);
               if (!fx) return p;
-              if (!customDict.includes(fx.orig)) setCustomDict([...customDict, fx.orig]);
+              if (!customDict.includes(fx.orig)) updateCustomDict([...customDict, fx.orig]);
               return { ...p, fixes: p.fixes.map((x) => (x.id === id ? { ...x, dictAdded: true } : x)) };
             })
           }
@@ -500,6 +747,18 @@ export const App: React.FC = () => {
               },
             }))
           }
+          onApplyMeddraTerm={(term, code) => {
+            updateCurCase((p) => {
+              const hasMeddra = p.meddra.some((m) => m.code === code);
+              const nextMeddra = hasMeddra ? p.meddra : [{ ko: term, en: term, code }, ...p.meddra];
+              const nextAdrRows =
+                p.adrRows.length > 0
+                  ? p.adrRows.map((row, idx) => (idx === 0 ? { ...row, term, meddra: code } : row))
+                  : [{ term, meddra: code, startDate: '', endDate: '', timeNote: '', outcome: '회복되지 않음', sae: '비중대', action: '' }];
+              return { ...p, meddra: nextMeddra, adrRows: nextAdrRows };
+            }, true);
+            showToast(`MedDRA "${term}(${code})"을(를) 이상반응 표에 적용했습니다.`);
+          }}
           onCopyText={(txt, msg) => {
             navigator.clipboard?.writeText(txt).catch(() => {});
             showToast(msg);
@@ -542,12 +801,24 @@ export const App: React.FC = () => {
         llmConfig={llmConfig}
         setLlmConfig={setLlmConfig}
         customDict={customDict}
-        setCustomDict={setCustomDict}
+        setCustomDict={updateCustomDict}
         userRefs={userRefs}
-        setUserRefs={setUserRefs}
+        setUserRefs={updateUserRefs}
         pathBCases={pathBCases}
-        setPathBCases={setPathBCases}
+        setPathBCases={updatePathBCases}
         onImportMeddra={setMeddraCount}
+        onApplyMeddraTerm={(term, code) => {
+          updateCurCase((p) => {
+            const hasMeddra = p.meddra.some((m) => m.code === code);
+            const nextMeddra = hasMeddra ? p.meddra : [{ ko: term, en: term, code }, ...p.meddra];
+            const nextAdrRows =
+              p.adrRows.length > 0
+                ? p.adrRows.map((row, idx) => (idx === 0 ? { ...row, term, meddra: code } : row))
+                : [{ term, meddra: code, startDate: '', endDate: '', timeNote: '', outcome: '회복되지 않음', sae: '비중대', action: '' }];
+            return { ...p, meddra: nextMeddra, adrRows: nextAdrRows };
+          }, true);
+          showToast(`MedDRA "${term}(${code})"을(를) 이상반응 표에 적용했습니다.`);
+        }}
         onCopyText={(txt, msg) => {
           navigator.clipboard?.writeText(txt).catch(() => {});
           showToast(msg);

@@ -10,6 +10,8 @@ import {
   importMeddraTextSafe,
   registerMcpClientSafe,
   saveSecretSafe,
+  searchMeddraSafe,
+  type MeddraSearchHit,
 } from '../services/tauriBridge';
 import type {
   AdrCase,
@@ -38,6 +40,7 @@ interface ModalsProps {
   pathBCases: PathBCase[];
   setPathBCases: (next: PathBCase[]) => void;
   onImportMeddra: (count: number) => void;
+  onApplyMeddraTerm: (term: string, code: string) => void;
   onCopyText: (txt: string, msg: string) => void;
   onToast: (msg: string) => void;
 }
@@ -59,6 +62,7 @@ export const Modals: React.FC<ModalsProps> = ({
   pathBCases,
   setPathBCases,
   onImportMeddra,
+  onApplyMeddraTerm,
   onCopyText,
   onToast,
 }) => {
@@ -73,6 +77,10 @@ export const Modals: React.FC<ModalsProps> = ({
   const [newDictWord, setNewDictWord] = useState('');
   const [newRefName, setNewRefName] = useState('');
   const [newRefRole, setNewRefRole] = useState('원내 기준(SOP)');
+  const [newRefSummary, setNewRefSummary] = useState('');
+  const [meddraLang, setMeddraLang] = useState<'ko' | 'en'>('ko');
+  const [meddraQuery, setMeddraQuery] = useState('');
+  const [meddraHits, setMeddraHits] = useState<MeddraSearchHit[]>([]);
   const [pbTitle, setPbTitle] = useState('');
   const [pbEmr, setPbEmr] = useState('');
   const [pbDetail, setPbDetail] = useState('');
@@ -469,25 +477,51 @@ export const Modals: React.FC<ModalsProps> = ({
           <div className="modal-body">
             {subTab === 'wiki' && (
               <>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <input className="field-inp" placeholder="새 참고자료 이름 또는 URL" value={newRefName} onChange={(e) => setNewRefName(e.target.value)} />
-                  <select className="policy-select" value={newRefRole} onChange={(e) => setNewRefRole(e.target.value)}>
-                    <option>원내 기준(SOP)</option>
-                    <option>임상 가이드라인</option>
-                    <option>보조 참고 (기준 아님)</option>
-                  </select>
-                  <button
-                    type="button"
-                    className="btn-primary-sm"
-                    onClick={() => {
-                      if (!newRefName.trim()) return;
-                      setUserRefs([{ id: `r_${Date.now()}`, name: newRefName.trim(), role: newRefRole, summary: 'LLM Wiki 요약 인덱스 반영 완료' }, ...userRefs]);
-                      setNewRefName('');
-                      onToast('참고자료를 LLM Wiki에 등록했습니다.');
-                    }}
-                  >
-                    + 등록
-                  </button>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <input className="field-inp" placeholder="새 참고자료 이름 또는 문서 제목" value={newRefName} onChange={(e) => setNewRefName(e.target.value)} />
+                    <select className="policy-select" value={newRefRole} onChange={(e) => setNewRefRole(e.target.value)}>
+                      <option>원내 기준(SOP)</option>
+                      <option>임상 가이드라인</option>
+                      <option>보조 참고 (기준 아님)</option>
+                    </select>
+                    <label className="btn-xs" style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}>
+                      텍스트 파일 불러오기
+                      <input
+                        type="file"
+                        accept=".txt,.md"
+                        style={{ display: 'none' }}
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          const txt = await file.text();
+                          if (!newRefName.trim()) setNewRefName(file.name);
+                          setNewRefSummary(txt.slice(0, 1500));
+                        }}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className="btn-primary-sm"
+                      onClick={() => {
+                        if (!newRefName.trim()) return;
+                        const summary = newRefSummary.trim() || '메타데이터 등록 (요약/원문 미입력)';
+                        setUserRefs([{ id: `r_${Date.now()}`, name: newRefName.trim(), role: newRefRole, summary }, ...userRefs]);
+                        setNewRefName('');
+                        setNewRefSummary('');
+                        onToast('참고자료를 LLM Wiki에 저장했습니다.');
+                      }}
+                    >
+                      + 등록
+                    </button>
+                  </div>
+                  <textarea
+                    className="field-inp"
+                    rows={2}
+                    placeholder="원내 SOP 핵심 기준이나 요약 텍스트를 입력하면 AI 프롬프트 컨텍스트에 반영됩니다 (선택)."
+                    value={newRefSummary}
+                    onChange={(e) => setNewRefSummary(e.target.value)}
+                  />
                 </div>
                 {userRefs.map((r) => (
                   <div key={r.id} className="card">
@@ -555,9 +589,20 @@ export const Modals: React.FC<ModalsProps> = ({
 
             {subTab === 'meddra' && (
               <div className="card">
-                <div className="card-head"><strong>공식 MedDRA `llt.asc` ($ 구분자 · Current 전용) 임포트</strong></div>
+                <div className="card-head">
+                  <strong>공식 MedDRA `llt.asc` ($ 구분자 · Current 전용) 임포트 및 검색</strong>
+                  <select
+                    aria-label="MedDRA 언어"
+                    className="policy-select"
+                    value={meddraLang}
+                    onChange={(e) => setMeddraLang(e.target.value as 'ko' | 'en')}
+                  >
+                    <option value="ko">한국어 (ko)</option>
+                    <option value="en">영문 (en)</option>
+                  </select>
+                </div>
                 <p style={{ fontSize: 12, color: 'var(--ink-soft)', marginBottom: 10 }}>
-                  기관에서 보유한 공식 MedDRA 한국어/영문 <code>llt.asc</code> 파일을 선택하면 유효 용어(<code>llt_currency='Y'</code>)만 로컬 SQLite FTS5로 인덱싱해 <code>한글(숫자)</code> 자동 매핑에 사용합니다.
+                  언어를 선택한 뒤 공식 MedDRA <code>llt.asc</code> 파일을 업로드하면 유효 용어(<code>llt_currency='Y'</code>)만 해당 언어 데이터셋으로 로컬 SQLite FTS5에 안전 교체 인덱싱합니다.
                 </p>
                 <input
                   type="file"
@@ -566,7 +611,7 @@ export const Modals: React.FC<ModalsProps> = ({
                     const file = e.target.files?.[0];
                     if (!file) return;
                     const txt = await file.text();
-                    const imported = await importMeddraTextSafe(txt, 'ko');
+                    const imported = await importMeddraTextSafe(txt, meddraLang);
                     const count =
                       imported !== null
                         ? imported
@@ -579,11 +624,56 @@ export const Modals: React.FC<ModalsProps> = ({
                     onImportMeddra(count);
                     onToast(
                       count > 0
-                        ? `MedDRA LLT(Current) ${count.toLocaleString()}건을 로컬 FTS5에 인덱싱했습니다.`
+                        ? `MedDRA ${meddraLang.toUpperCase()} LLT(Current) ${count.toLocaleString()}건을 로컬 FTS5에 인덱싱했습니다.`
                         : '유효한 MedDRA Current($Y) 행을 찾지 못했습니다. 파일을 확인하세요.'
                     );
                   }}
                 />
+                <div style={{ display: 'flex', gap: 6, marginTop: 12 }}>
+                  <input
+                    aria-label="MedDRA 용어 검색"
+                    className="field-inp"
+                    placeholder="임포트된 MedDRA 용어 또는 숫자 코드 검색 (예: 주입, 10051792)"
+                    value={meddraQuery}
+                    onChange={(e) => setMeddraQuery(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn-xs primary"
+                    onClick={async () => {
+                      const hits = await searchMeddraSafe(meddraQuery);
+                      if (hits) {
+                        setMeddraHits(hits);
+                      } else {
+                        const fallback = curCase.meddra
+                          .filter((m) => m.ko.includes(meddraQuery) || m.code.includes(meddraQuery))
+                          .map((m) => ({ code: m.code, term: m.ko, ptCode: m.code, currency: 'Y', lang: meddraLang }));
+                        setMeddraHits(fallback);
+                      }
+                    }}
+                  >
+                    검색
+                  </button>
+                </div>
+                {meddraHits.length > 0 && (
+                  <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    {meddraHits.slice(0, 8).map((h) => (
+                      <div key={`${h.lang}-${h.code}`} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
+                        <span><b>{h.term}({h.code})</b> <span style={{ color: 'var(--ink-muted)' }}>[{h.lang}]</span></span>
+                        <button
+                          type="button"
+                          className="btn-xs"
+                          onClick={() => {
+                            onApplyMeddraTerm(h.term, h.code);
+                            closeModal();
+                          }}
+                        >
+                          사례 적용
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>

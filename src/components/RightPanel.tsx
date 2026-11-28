@@ -19,6 +19,7 @@ interface RightPanelProps {
   onApplySafeAbbr: (orig: string, safe: string) => void;
   onAskDoubt: (txt: string) => void;
   onToggleDoubt: (id: string) => void;
+  onApplyMeddraTerm: (term: string, code: string) => void;
   onCopyText: (txt: string, msg: string) => void;
 }
 
@@ -38,6 +39,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   onApplySafeAbbr,
   onAskDoubt,
   onToggleDoubt,
+  onApplyMeddraTerm,
   onCopyText,
 }) => {
   const fullText = `${curCase.detail} ${curCase.opinion}`;
@@ -233,14 +235,24 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               {curCase.meddra.map((m) => (
                 <div key={m.code} className="meddra-item">
                   <span><b>{formatMeddraKoCode(m.ko, m.code)}</b></span>
-                  <button
-                    type="button"
-                    className="ico-btn"
-                    onClick={() => onCopyText(formatMeddraKoCode(m.ko, m.code), 'MedDRA 용어를 복사했습니다.')}
-                    title="복사"
-                  >
-                    <svg className="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
-                  </button>
+                  <div style={{ display: 'flex', gap: 4 }}>
+                    <button
+                      type="button"
+                      className="btn-xs"
+                      onClick={() => onApplyMeddraTerm(m.ko, m.code)}
+                      title="2. 이상반응 표에 적용"
+                    >
+                      표에 적용
+                    </button>
+                    <button
+                      type="button"
+                      className="ico-btn"
+                      onClick={() => onCopyText(formatMeddraKoCode(m.ko, m.code), 'MedDRA 용어를 복사했습니다.')}
+                      title="복사"
+                    >
+                      <svg className="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>

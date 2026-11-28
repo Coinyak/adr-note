@@ -125,9 +125,17 @@ describe('KAERS constants & rule engine', () => {
     expect(meta.find((m) => m.k === '등록번호')?.v).toBe('2405-8831');
   });
 
-  test('detects KOPS forbidden abbreviations cleanly', () => {
+  test('detects KOPS forbidden abbreviations cleanly including decimal doses', () => {
     const warns = detectForbiddenAbbrsLocal('Insulin 10 U QD, 5.0mg, .25mg');
     expect(warns.map((w) => w.orig)).toEqual(expect.arrayContaining(['10 U', 'QD', '5.0mg', '.25mg']));
+
+    const leadDec = detectForbiddenAbbrsLocal('Insulin .5 U SC');
+    expect(leadDec.find((w) => w.orig === '.5 U')?.safe).toBe('0.5 Unit');
+    expect(applySafeAbbrText('Insulin .5 U SC', '.5 U', '0.5 Unit')).toBe('Insulin 0.5 Unit SC');
+
+    const midDec = detectForbiddenAbbrsLocal('Insulin 2.5 U SC');
+    expect(midDec.find((w) => w.orig === '2.5 U')?.safe).toBe('2.5 Unit');
+    expect(applySafeAbbrText('Insulin 2.5 U SC', '2.5 U', '2.5 Unit')).toBe('Insulin 2.5 Unit SC');
   });
 
   test('applies safe word-boundary KOPS replacement without corrupting CALCIUM or 10 Unit', () => {

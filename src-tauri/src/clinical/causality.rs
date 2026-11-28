@@ -237,6 +237,7 @@ pub fn evaluate_causality(
         && facts.dechallenge_improved == Some(true)
         && !(is_strict && (facts.delayed_after_stop || facts.concom_can_explain.is_none()))
         && facts.concom_can_explain != Some(true)
+        && facts.non_drug_explain != Some(true)
     {
         "Probable (상당히 확실함)"
     } else if facts.temporal_ok == Some(true) {
@@ -342,6 +343,14 @@ mod tests {
         assert_eq!(eval.kor_items[0].note, "사용자 직접 수정 메모");
         assert_eq!(eval.kor_items[0].score, -3);
         assert_eq!(eval.kor_score, 5);
+    }
+
+    #[test]
+    fn non_drug_explanation_downgrades_probable_to_possible() {
+        let mut facts = sample_irr_facts();
+        facts.non_drug_explain = Some(true);
+        let eval = evaluate_causality(&facts, "clinical", None);
+        assert_eq!(eval.who_grade, "Possible (가능함)");
     }
 
     #[test]

@@ -107,25 +107,46 @@ pub fn build_cli_args(kind: &ProviderKind, prompt: &str) -> Option<(String, Vec<
     }
 }
 
+fn is_loopback_url(parsed: &url::Url) -> bool {
+    match parsed.host() {
+        Some(url::Host::Domain(host)) => host.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
 pub fn validate_provider_url(kind: &ProviderKind, cfg: &LlmConfig) -> Result<(), String> {
     match kind {
+        ProviderKind::OllamaLocal => {
+            let raw = cfg.ollama_local_url.trim();
+            let parsed = url::Url::parse(raw)
+                .map_err(|_| "Ollama 로컬 URL 형식이 올바르지 않습니다.".to_string())?;
+            if !matches!(parsed.scheme(), "http" | "https") || !is_loopback_url(&parsed) {
+                return Err(
+                    "Ollama 로컬 모드는 루프백(127.0.0.1 / localhost / ::1) 주소만 허용됩니다. 원격 서버는 Ollama Cloud 또는 사내 HTTPS API를 사용하세요.".into(),
+                );
+            }
+        }
         ProviderKind::OllamaCloud => {
-            let url = cfg.ollama_cloud_url.trim();
-            if !url.starts_with("https://") {
+            let raw = cfg.ollama_cloud_url.trim();
+            let parsed = url::Url::parse(raw)
+                .map_err(|_| "Ollama Cloud URL 형식이 올바르지 않습니다.".to_string())?;
+            if parsed.scheme() != "https" || parsed.host_str().is_none() {
                 return Err("Ollama Cloud URL은 보안을 위해 반드시 https:// 로 시작해야 합니다.".into());
             }
         }
         ProviderKind::CustomOpenAi => {
-            let url = cfg.custom_base_url.trim();
-            if url.is_empty() {
+            let raw = cfg.custom_base_url.trim();
+            if raw.is_empty() {
                 return Err("사내 · 사용자 지정 OpenAI 호환 API의 Base URL을 입력하세요.".into());
             }
-            if !(url.starts_with("https://")
-                || url.starts_with("http://127.0.0.1")
-                || url.starts_with("http://localhost"))
-            {
+            let parsed = url::Url::parse(raw)
+                .map_err(|_| "사내 · 사용자 지정 API URL 형식이 올바르지 않습니다.".to_string())?;
+            let allowed_http = parsed.scheme() == "http" && is_loopback_url(&parsed);
+            if !(parsed.scheme() == "https" || allowed_http) || parsed.host_str().is_none() {
                 return Err(
-                    "사용자 지정 API URL은 https:// 또는 로컬 루프백(http://127.0.0.1 / localhost)만 허용됩니다.".into(),
+                    "사용자 지정 API URL은 https:// 또는 실제 루프백(localhost / 127.0.0.1 / ::1)만 허용됩니다.".into(),
                 );
             }
         }
@@ -297,33 +318,36 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
 fn choose_auto_provider(statuses: &[ProviderStatus], has_images: bool) -> ProviderKind {
     let is_avail = |id: &str| statuses.iter().any(|s| s.id == id && s.available);
     if has_images {
-        if is_avail("openAiApi") {
-            return ProviderKind::OpenAiApi;
-        }
-        if is_avail("geminiApi") {
-            return ProviderKind::GeminiApi;
-        }
-        if is_avail("anthropicApi") {
-            return ProviderKind::AnthropicApi;
+        for (id, kind) in [
+            ("ollamaLocal", ProviderKind::OllamaLocal),
+            ("openAiApi", ProviderKind::OpenAiApi),
+            ("geminiApi", ProviderKind::GeminiApi),
+            ("anthropicApi", ProviderKind::AnthropicApi),
+            ("openRouterApi", ProviderKind::OpenRouterApi),
+            ("customOpenAi", ProviderKind::CustomOpenAi),
+        ] {
+            if is_avail(id) {
+                return kind;
+            }
         }
     }
-    if is_avail("claudeCli") {
-        ProviderKind::ClaudeCli
-    } else if is_avail("codexCli") {
-        ProviderKind::CodexCli
-    } else if is_avail("ollamaCloud") {
-        ProviderKind::OllamaCloud
-    } else if is_avail("openAiApi") {
-        ProviderKind::OpenAiApi
-    } else if is_avail("anthropicApi") {
-        ProviderKind::AnthropicApi
-    } else if is_avail("geminiApi") {
-        ProviderKind::GeminiApi
-    } else if is_avail("ollamaLocal") {
-        ProviderKind::OllamaLocal
-    } else {
-        ProviderKind::CodexCli
+    for (id, kind) in [
+        ("claudeCli", ProviderKind::ClaudeCli),
+        ("codexCli", ProviderKind::CodexCli),
+        ("geminiCli", ProviderKind::GeminiCli),
+        ("ollamaCloud", ProviderKind::OllamaCloud),
+        ("openAiApi", ProviderKind::OpenAiApi),
+        ("anthropicApi", ProviderKind::AnthropicApi),
+        ("geminiApi", ProviderKind::GeminiApi),
+        ("openRouterApi", ProviderKind::OpenRouterApi),
+        ("customOpenAi", ProviderKind::CustomOpenAi),
+        ("ollamaLocal", ProviderKind::OllamaLocal),
+    ] {
+        if is_avail(id) {
+            return kind;
+        }
     }
+    ProviderKind::CodexCli
 }
 
 pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, String> {
@@ -338,6 +362,11 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
 
     let is_local = effective == ProviderKind::OllamaLocal;
     let phi_active = !is_local && req.config.mask_phi_for_cloud;
+    if phi_active && !req.images_base64.is_empty() {
+        return Err(
+            "클라우드 PHI 마스킹이 켜져 있어 첨부 이미지는 외부로 전송할 수 없습니다. 이미지 분석은 완전 오프라인 Ollama 로컬을 사용하거나 이미지를 제외해 주세요.".into(),
+        );
+    }
     let names_ref: Vec<&str> = req.patient_names.iter().map(String::as_str).collect();
     const PROMPT_SPLIT: &str = "\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n";
     let (masked_system, masked_user, mask_tokens) = if phi_active {
@@ -384,10 +413,11 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
         });
     }
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(45))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let mut client_builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(45));
+    if is_local {
+        client_builder = client_builder.redirect(reqwest::redirect::Policy::none());
+    }
+    let client = client_builder.build().map_err(|e| e.to_string())?;
 
     let raw_reply = match &effective {
         ProviderKind::OllamaLocal | ProviderKind::OllamaCloud => {
@@ -596,12 +626,49 @@ mod tests {
     fn validates_provider_urls_for_cloud_and_custom_endpoints() {
         let mut cfg = LlmConfig::default();
         assert!(validate_provider_url(&ProviderKind::OllamaCloud, &cfg).is_ok());
+        assert!(validate_provider_url(&ProviderKind::OllamaLocal, &cfg).is_ok());
 
         cfg.ollama_cloud_url = "http://ollama.com".into();
         assert!(validate_provider_url(&ProviderKind::OllamaCloud, &cfg).is_err());
 
+        // Remote OllamaLocal must be rejected to prevent unmasked PHI leakage
+        cfg.ollama_local_url = "https://remote.ollama.example.com".into();
+        assert!(validate_provider_url(&ProviderKind::OllamaLocal, &cfg).is_err());
+
+        // Lookalike loopback host over HTTP must be rejected
+        cfg.custom_base_url = "http://localhost.example.com/v1".into();
+        assert!(validate_provider_url(&ProviderKind::CustomOpenAi, &cfg).is_err());
+        cfg.custom_base_url = "http://127.0.0.1.example.com/v1".into();
         assert!(validate_provider_url(&ProviderKind::CustomOpenAi, &cfg).is_err());
         cfg.custom_base_url = "http://127.0.0.1:8080/v1".into();
         assert!(validate_provider_url(&ProviderKind::CustomOpenAi, &cfg).is_ok());
+    }
+
+    #[test]
+    fn auto_provider_supports_gemini_openrouter_custom_and_blocks_cloud_images_with_masking() {
+        let statuses = vec![ProviderStatus {
+            id: "geminiCli".into(),
+            label: "Gemini CLI".into(),
+            category: "subscription_cli".into(),
+            available: true,
+            detail: "".into(),
+            models: vec![],
+        }];
+        assert_eq!(choose_auto_provider(&statuses, false), ProviderKind::GeminiCli);
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let req = LlmChatRequest {
+            config: LlmConfig {
+                provider: ProviderKind::OpenAiApi,
+                mask_phi_for_cloud: true,
+                ..Default::default()
+            },
+            system_prompt: "sys".into(),
+            user_prompt: "usr".into(),
+            patient_names: vec![],
+            images_base64: vec!["iVBORw0KGgo=".into()],
+        };
+        let err = rt.block_on(send_llm_chat(req)).unwrap_err();
+        assert!(err.contains("이미지"));
     }
 }

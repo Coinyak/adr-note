@@ -133,17 +133,48 @@ impl AdrStorage {
     }
 
     pub fn import_meddra_entries(&mut self, entries: &[MeddraLltEntry]) -> Result<usize, String> {
+        let mut langs: Vec<String> = Vec::new();
+        for e in entries {
+            if !langs.contains(&e.lang) {
+                langs.push(e.lang.clone());
+            }
+        }
         let tx = self.conn.transaction().map_err(|e| e.to_string())?;
+        for lang in &langs {
+            tx.execute("DELETE FROM meddra_llt WHERE lang = ?1", params![lang])
+                .map_err(|err| err.to_string())?;
+            tx.execute("DELETE FROM meddra_fts WHERE lang = ?1", params![lang])
+                .map_err(|err| err.to_string())?;
+        }
         let mut count = 0usize;
         for e in entries {
             tx.execute(
-                "INSERT OR REPLACE INTO meddra_llt (code, term, pt_code, lang) VALUES (?1, ?2, ?3, ?4)",
+                "INSERT INTO meddra_llt (code, term, pt_code, lang) VALUES (?1, ?2, ?3, ?4)",
                 params![e.code, e.term, e.pt_code, e.lang],
             )
             .map_err(|err| err.to_string())?;
             tx.execute(
-                "DELETE FROM meddra_fts WHERE code = ?1 AND lang = ?2",
-                params![e.code, e.lang],
+                "INSERT INTO meddra_fts (code, term, pt_code, lang) VALUES (?1, ?2, ?3, ?4)",
+                params![e.code, e.term, e.pt_code, e.lang],
+            )
+            .map_err(|err| err.to_string())?;
+            count += 1;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(count)
+    }
+
+    pub fn replace_meddra_for_lang(&mut self, lang: &str, entries: &[MeddraLltEntry]) -> Result<usize, String> {
+        let tx = self.conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM meddra_llt WHERE lang = ?1", params![lang])
+            .map_err(|err| err.to_string())?;
+        tx.execute("DELETE FROM meddra_fts WHERE lang = ?1", params![lang])
+            .map_err(|err| err.to_string())?;
+        let mut count = 0usize;
+        for e in entries {
+            tx.execute(
+                "INSERT INTO meddra_llt (code, term, pt_code, lang) VALUES (?1, ?2, ?3, ?4)",
+                params![e.code, e.term, e.pt_code, e.lang],
             )
             .map_err(|err| err.to_string())?;
             tx.execute(
@@ -200,6 +231,46 @@ impl AdrStorage {
 
     pub fn read_style_rules_md(&self) -> Result<String, String> {
         fs::read_to_string(&self.paths.style_rules_path).map_err(|e| e.to_string())
+    }
+
+    pub fn save_dictionary_json(&self, content: &str) -> Result<(), String> {
+        fs::write(&self.paths.dict_path, content).map_err(|e| e.to_string())
+    }
+
+    pub fn read_dictionary_json(&self) -> Result<String, String> {
+        fs::read_to_string(&self.paths.dict_path).map_err(|e| e.to_string())
+    }
+
+    pub fn save_path_b_json(&self, content: &str) -> Result<(), String> {
+        fs::write(&self.paths.path_b_path, content).map_err(|e| e.to_string())
+    }
+
+    pub fn read_path_b_json(&self) -> Result<String, String> {
+        fs::read_to_string(&self.paths.path_b_path).map_err(|e| e.to_string())
+    }
+
+    pub fn save_wiki_refs_json(&self, content: &str) -> Result<(), String> {
+        let refs_path = self.paths.dot_dir.join("wiki").join("refs.json");
+        fs::write(&refs_path, content).map_err(|e| e.to_string())?;
+        if let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(content) {
+            let mut idx = String::from("# ADR Note LLM Wiki 인덱스\n\n");
+            for it in items {
+                let name = it["name"].as_str().unwrap_or("");
+                let role = it["role"].as_str().unwrap_or("");
+                let summary = it["summary"].as_str().unwrap_or("");
+                idx.push_str(&format!("- **[{role}] {name}**: {summary}\n"));
+            }
+            fs::write(&self.paths.wiki_index_path, idx).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub fn read_wiki_refs_json(&self) -> Result<String, String> {
+        let refs_path = self.paths.dot_dir.join("wiki").join("refs.json");
+        if !refs_path.exists() {
+            return Ok(String::new());
+        }
+        fs::read_to_string(&refs_path).map_err(|e| e.to_string())
     }
 
     pub fn upsert_literature_cache(&self, key: &str, url: &str, excerpt: &str, fetched_at: &str) -> Result<(), String> {
@@ -282,5 +353,17 @@ mod tests {
         store.import_meddra_entries(&entries).unwrap();
         let hits2 = store.search_meddra("100%", 10).unwrap();
         assert!(hits2.is_empty());
+
+        // Replacement import removing a previously Y term (now N) deletes it cleanly
+        let replacement = vec![MeddraLltEntry {
+            code: "10028228".into(),
+            term: "다발성골수종".into(),
+            pt_code: "10028228".into(),
+            currency: "Y".into(),
+            lang: "ko".into(),
+        }];
+        store.replace_meddra_for_lang("ko", &replacement).unwrap();
+        assert!(store.search_meddra("주입", 10).unwrap().is_empty());
+        assert_eq!(store.search_meddra("다발성", 10).unwrap().len(), 1);
     }
 }

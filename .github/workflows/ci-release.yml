@@ -3,6 +3,7 @@ name: CI & Cross-Platform Release
 on:
   push:
     branches: [main, feat/*]
+    tags: ['v*']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -48,6 +49,7 @@ jobs:
           node-version: 22
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
