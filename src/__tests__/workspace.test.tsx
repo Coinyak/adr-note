@@ -108,25 +108,26 @@ describe('ADR Note 3-pane workspace integration', () => {
     expect(screen.getByText('평가 전 (의심약·이상반응 미입력)')).toBeInTheDocument();
   });
 
-  test('auto-opens animated card-quiz onboarding on first launch with API guides and skip controls', async () => {
+  test('auto-opens single-card deck onboarding on first launch without noisy unconfigured pills', async () => {
     window.localStorage.removeItem('adr_note_settings_v1');
     render(<App />);
 
     const wizard = await screen.findByTestId('onboarding-wizard');
     expect(wizard).toBeInTheDocument();
-    expect(within(wizard).getByText(/1\. 어떤 AI 연결 방식을 주로 사용하실까요/)).toBeInTheDocument();
+    expect(within(wizard).getByText('어떤 방식으로 AI를 연결할까요?')).toBeInTheDocument();
+    expect(within(wizard).queryByText(/미설정/)).not.toBeInTheDocument();
 
     // Advance to Card 2: API key guide
     fireEvent.click(within(wizard).getByRole('button', { name: '다음 →' }));
-    expect(within(wizard).getByText(/2\. API 키 발급 위치/)).toBeInTheDocument();
+    expect(within(wizard).getByText('API 키 발급 방법과 입력')).toBeInTheDocument();
     expect(within(wizard).getByText(/platform\.openai\.com\/api-keys/)).toBeInTheDocument();
 
-    // Switch to Ollama guide tab
-    fireEvent.click(within(wizard).getByRole('button', { name: 'Ollama 로컬 · Cloud 구독' }));
+    // Switch to Ollama Cloud guide tab
+    fireEvent.click(within(wizard).getByRole('button', { name: 'Ollama Cloud' }));
     expect(within(wizard).getByText(/ollama\.com\/settings\/keys/)).toBeInTheDocument();
 
-    // Skip all closes and persists onboardingDone so next render doesn't auto-open
-    fireEvent.click(within(wizard).getByRole('button', { name: '전체 건너뛰기' }));
+    // Skip closes and persists onboardingDone so next render doesn't auto-open
+    fireEvent.click(within(wizard).getByRole('button', { name: '건너뛰기' }));
     expect(screen.queryByTestId('onboarding-wizard')).not.toBeInTheDocument();
     expect(JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}').onboardingDone).toBe(true);
   });

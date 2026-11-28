@@ -116,7 +116,10 @@ export const Modals: React.FC<ModalsProps> = ({
   };
 
   return (
-    <div className="modal-backdrop open" onClick={(e) => { if (e.target === e.currentTarget) closeModal(); }}>
+    <div
+      className={`modal-backdrop open ${activeModal === 'quiz' ? 'onboarding-backdrop' : ''}`}
+      onClick={(e) => { if (e.target === e.currentTarget) closeModal(); }}
+    >
       {/* 1. 양식 · 의견 · 자유 규칙 설정 */}
       {activeModal === 'reportConfig' && (
         <div className="modal wide" id="modalReportConfig">
