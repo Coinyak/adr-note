@@ -9,11 +9,17 @@ async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Prom
   return invoke<T>(cmd, args);
 }
 
+export type LlmChatSafeResult =
+  | { ok: true; data: { reply: string; providerUsed: string; phiMasked: boolean } }
+  | { ok: false; offlinePreview: true }
+  | { ok: false; offlinePreview: false; error: string };
+
 export async function detectProvidersSafe(config: LlmConfig): Promise<ProviderStatus[]> {
   if (!isTauriEnv()) {
     return [
       { id: 'codexCli', label: 'ChatGPT / Codex 구독 CLI', category: 'subscription_cli', available: true, detail: '웹 미리보기 모드', models: [] },
       { id: 'claudeCli', label: 'Claude Code 구독 CLI', category: 'subscription_cli', available: true, detail: '웹 미리보기 모드', models: [] },
+      { id: 'geminiCli', label: 'Google Gemini 구독 CLI', category: 'subscription_cli', available: true, detail: '웹 미리보기 모드', models: [] },
       { id: 'ollamaLocal', label: 'Ollama 로컬 (127.0.0.1:11434)', category: 'ollama', available: false, detail: '데스크톱 앱 실행 시 자동 감지', models: [] },
       { id: 'ollamaCloud', label: 'Ollama Cloud 구독 (ollama.com/api)', category: 'ollama', available: false, detail: '키 미설정', models: ['gemma4:31b', 'qwen3:32b'] },
       { id: 'openAiApi', label: 'OpenAI API', category: 'api_key', available: false, detail: '키 미설정', models: ['gpt-4o'] },
@@ -35,9 +41,17 @@ export async function sendLlmChatSafe(params: {
   userPrompt: string;
   patientNames: string[];
   imagesBase64: string[];
-}): Promise<{ reply: string; providerUsed: string; phiMasked: boolean } | null> {
-  if (!isTauriEnv()) return null;
-  return tauriInvoke('send_llm_chat_cmd', { request: params });
+}): Promise<LlmChatSafeResult> {
+  if (!isTauriEnv()) return { ok: false, offlinePreview: true };
+  try {
+    const data = await tauriInvoke<{ reply: string; providerUsed: string; phiMasked: boolean }>('send_llm_chat_cmd', {
+      request: params,
+    });
+    return { ok: true, data };
+  } catch (err) {
+    const message = typeof err === 'string' ? err : err instanceof Error ? err.message : '알 수 없는 LLM 연결 오류';
+    return { ok: false, offlinePreview: false, error: message };
+  }
 }
 
 export async function fetchLiteratureSafe(drugName: string, genericEn?: string): Promise<LiteratureItem[] | null> {
@@ -48,6 +62,21 @@ export async function fetchLiteratureSafe(drugName: string, genericEn?: string):
 export async function saveStyleRulesSafe(content: string): Promise<void> {
   if (!isTauriEnv()) return;
   await tauriInvoke('save_style_rules_cmd', { content });
+}
+
+export async function readStyleRulesSafe(): Promise<string | null> {
+  if (!isTauriEnv()) return null;
+  return tauriInvoke<string>('read_style_rules_cmd');
+}
+
+export async function loadCasesSafe(): Promise<string[] | null> {
+  if (!isTauriEnv()) return null;
+  return tauriInvoke<string[]>('load_cases_cmd');
+}
+
+export async function importMeddraTextSafe(content: string, lang: string): Promise<number | null> {
+  if (!isTauriEnv()) return null;
+  return tauriInvoke<number>('import_meddra_text_cmd', { content, lang });
 }
 
 export async function saveCaseSafe(id: string, title: string, updatedAt: string, payloadJson: string): Promise<void> {

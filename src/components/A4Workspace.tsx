@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   KAERS_DRUG_ACTIONS,
   KAERS_OUTCOMES,
@@ -44,6 +44,41 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const [customKey, setCustomKey] = useState('');
   const [customVal, setCustomVal] = useState('');
   const composingRef = useRef(false);
+  const titleRef = useRef<HTMLDivElement | null>(null);
+  const detailRef = useRef<HTMLDivElement | null>(null);
+  const opinionRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (titleRef.current && document.activeElement !== titleRef.current) {
+      if (titleRef.current.textContent !== curCase.title) {
+        titleRef.current.textContent = curCase.title;
+      }
+    }
+  }, [curCase.id, curCase.title]);
+
+  useEffect(() => {
+    if (detailRef.current && document.activeElement !== detailRef.current) {
+      if (detailRef.current.textContent !== curCase.detail) {
+        detailRef.current.textContent = curCase.detail;
+      }
+    }
+  }, [curCase.id, curCase.detail]);
+
+  useEffect(() => {
+    if (opinionRef.current && document.activeElement !== opinionRef.current) {
+      if (opinionRef.current.textContent !== curCase.opinion) {
+        opinionRef.current.textContent = curCase.opinion;
+      }
+    }
+  }, [curCase.id, curCase.opinion]);
+
+  useEffect(() => {
+    if (titleRef.current) titleRef.current.textContent = curCase.title;
+    if (detailRef.current) detailRef.current.textContent = curCase.detail;
+    if (opinionRef.current) opinionRef.current.textContent = curCase.opinion;
+    // Reset DOM text unconditionally when switching cases.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [curCase.id]);
 
   const visibleMeta = curCase.meta
     .map((m, idx) => ({ ...m, idx }))
@@ -63,10 +98,10 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
 
   const addMetaField = (k: string, v: string) => {
     onUpdateCase((prev) => {
-      const nextMeta = [...prev.meta];
-      const existing = nextMeta.find((m) => m.k === k);
-      if (existing) existing.v = v;
-      else nextMeta.push({ k, v });
+      const has = prev.meta.some((m) => m.k === k);
+      const nextMeta = has
+        ? prev.meta.map((m) => (m.k === k ? { ...m, v } : m))
+        : [...prev.meta, { k, v }];
       return { ...prev, showMeta: true, meta: nextMeta };
     });
     setMetaPopOpen(false);
@@ -126,18 +161,17 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         <div className="a4-doc-head">
           <div style={{ flex: 1, minWidth: 0 }}>
             <div
+              ref={titleRef}
               className="a4-doc-title"
               contentEditable
               suppressContentEditableWarning
               spellCheck={false}
               data-placeholder="제목 없음 (바로 본문만 자유롭게 작성해도 됩니다)"
               onBlur={(e) => {
-                const txt = e.currentTarget.innerText;
-                onUpdateCase((p) => ({ ...p, title: txt }));
+                const txt = e.currentTarget.innerText ?? e.currentTarget.textContent ?? '';
+                if (txt !== curCase.title) onUpdateCase((p) => ({ ...p, title: txt }));
               }}
-            >
-              {curCase.title}
-            </div>
+            />
             <div className="a4-doc-sub">의약품안전나라(KAERS) 보고 연계 · 핵심 요약 표 &amp; 직접 편집 워크시트</div>
           </div>
           <div className="a4-doc-date">작성일 {curCase.dateSort}</div>
@@ -414,6 +448,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
               </div>
             </div>
             <div
+              ref={detailRef}
               className={`a4-editor ${curStep >= 2 && showRuby && curCase.fixes.length > 0 ? 'ruby-active' : ''}`}
               contentEditable
               suppressContentEditableWarning
@@ -422,17 +457,21 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
               onCompositionStart={() => { composingRef.current = true; }}
               onCompositionEnd={(e) => {
                 composingRef.current = false;
-                const txt = e.currentTarget.innerText;
-                onUpdateCase((p) => ({ ...p, detail: txt, customDetailEdited: true }), true);
+                const txt = e.currentTarget.innerText ?? e.currentTarget.textContent ?? '';
+                onUpdateCase((p) => ({ ...p, detail: txt, customDetailEdited: true }));
               }}
               onInput={(e) => {
                 if (composingRef.current) return;
-                const txt = e.currentTarget.innerText;
+                const txt = e.currentTarget.innerText ?? e.currentTarget.textContent ?? '';
                 onUpdateCase((p) => ({ ...p, detail: txt, customDetailEdited: true }));
               }}
-            >
-              {curCase.detail}
-            </div>
+              onBlur={(e) => {
+                const txt = e.currentTarget.innerText ?? e.currentTarget.textContent ?? '';
+                if (txt !== curCase.detail) {
+                  onUpdateCase((p) => ({ ...p, detail: txt, customDetailEdited: true }), true);
+                }
+              }}
+            />
           </div>
         )}
 
@@ -456,6 +495,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
               </div>
             </div>
             <div
+              ref={opinionRef}
               data-testid="opinion-editor"
               className="a4-editor opinion-box"
               contentEditable
@@ -463,12 +503,12 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
               spellCheck={false}
               data-placeholder="리뷰 실행 후 선택한 평가 도구 및 항목에 맞춰 검토의견이 생성됩니다."
               onBlur={(e) => {
-                const txt = e.currentTarget.innerText;
-                onUpdateCase((p) => ({ ...p, opinion: txt, customOpinionEdited: true }), true);
+                const txt = e.currentTarget.innerText ?? e.currentTarget.textContent ?? '';
+                if (txt !== curCase.opinion) {
+                  onUpdateCase((p) => ({ ...p, opinion: txt, customOpinionEdited: true }), true);
+                }
               }}
-            >
-              {curCase.opinion}
-            </div>
+            />
           </div>
         )}
 

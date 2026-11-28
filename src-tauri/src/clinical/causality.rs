@@ -64,10 +64,15 @@ fn merge_locked(generated: Vec<CausalityItem>, prev: Option<&Vec<CausalityItem>>
     generated
         .into_iter()
         .map(|item| {
-            let prefix = item.label.split('.').next().unwrap_or(&item.label);
+            let prefix = item
+                .label
+                .split('.')
+                .next()
+                .map(|p| format!("{p}."))
+                .unwrap_or_else(|| item.label.clone());
             if let Some(locked_match) = old_items
                 .iter()
-                .find(|o| o.locked && (o.label == item.label || o.label.starts_with(prefix)))
+                .find(|o| o.locked && (o.label == item.label || o.label.starts_with(&prefix)))
             {
                 locked_match.clone()
             } else {
@@ -337,5 +342,18 @@ mod tests {
         assert_eq!(eval.kor_items[0].note, "사용자 직접 수정 메모");
         assert_eq!(eval.kor_items[0].score, -3);
         assert_eq!(eval.kor_score, 5);
+    }
+
+    #[test]
+    fn locking_naranjo_item_10_does_not_overwrite_item_1() {
+        let eval_base = evaluate_causality(&sample_irr_facts(), "clinical", None);
+        let mut prev = eval_base.clone();
+        prev.naranjo_items[9].locked = true;
+        prev.naranjo_items[9].note = "객관적 증거 10번 잠금".into();
+        let eval_after = evaluate_causality(&sample_irr_facts(), "clinical", Some(&prev));
+        assert_eq!(eval_after.naranjo_items[0].label, "1. 기존 보고 여부");
+        assert!(!eval_after.naranjo_items[0].locked);
+        assert_eq!(eval_after.naranjo_items[9].label, "10. 객관적 증거");
+        assert_eq!(eval_after.naranjo_items[9].note, "객관적 증거 10번 잠금");
     }
 }

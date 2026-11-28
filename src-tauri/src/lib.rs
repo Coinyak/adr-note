@@ -21,6 +21,7 @@ pub fn run() {
             commands::evaluate_causality_cmd,
             commands::detect_kops_cmd,
             commands::import_meddra_file_cmd,
+            commands::import_meddra_text_cmd,
             commands::search_meddra_cmd,
             commands::fetch_literature_cmd,
             commands::detect_providers_cmd,

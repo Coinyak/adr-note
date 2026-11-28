@@ -14,6 +14,8 @@ import {
 import {
   fetchLiteratureSafe,
   getWorkspacePathSafe,
+  loadCasesSafe,
+  readStyleRulesSafe,
   saveCaseSafe,
   saveStyleRulesSafe,
   sendLlmChatSafe,
@@ -22,6 +24,7 @@ import './styles/app.css';
 import type {
   AdrCase,
   ChatScope,
+  CustomRule,
   DeskTheme,
   LlmConfig,
   PathBCase,
@@ -30,7 +33,22 @@ import type {
   UserRefItem,
   WorkflowStep,
 } from './types/adr';
-import { parsePatientMetaFromText, rebuildCaseTexts } from './utils/ruleEngine';
+import { applySafeAbbrText, parsePatientMetaFromText, rebuildCaseTexts } from './utils/ruleEngine';
+
+function parseStyleRulesMd(md: string): CustomRule[] {
+  const rules: CustomRule[] = [];
+  for (const line of md.split(/\r?\n/)) {
+    const m = line.match(/^\s*-\s*\[( |x|X)\]\s+(.+?)\s*$/);
+    if (m) {
+      rules.push({
+        id: `cr_disk_${rules.length}`,
+        enabled: m[1].toLowerCase() === 'x',
+        text: m[2],
+      });
+    }
+  }
+  return rules;
+}
 
 export const App: React.FC = () => {
   const [theme, setTheme] = useState<DeskTheme>('clean');
@@ -46,8 +64,8 @@ export const App: React.FC = () => {
     SEED_CASES.map((c) => rebuildCaseTexts(c, DEFAULT_REPORT_CONFIG, true))
   );
   const [curCaseId, setCurCaseId] = useState<string>('c1');
-  const [undoStack, setUndoStack] = useState<AdrCase[]>([]);
-  const [redoStack, setRedoStack] = useState<AdrCase[]>([]);
+  const [undoByCase, setUndoByCase] = useState<Record<string, AdrCase[]>>({});
+  const [redoByCase, setRedoByCase] = useState<Record<string, AdrCase[]>>({});
   const [customDict, setCustomDict] = useState<string[]>(['추적보고', '재투여', '전처치', '탈감작']);
   const [userRefs, setUserRefs] = useState<UserRefItem[]>(INITIAL_USER_REFS);
   const [pathBCases, setPathBCases] = useState<PathBCase[]>(INITIAL_PATH_B_CASES);
@@ -55,7 +73,7 @@ export const App: React.FC = () => {
   const [workspacePath, setWorkspacePath] = useState('~/Documents/ADR_Workspace');
   const [llmConfig, setLlmConfig] = useState<LlmConfig>({
     provider: 'auto',
-    model: 'gpt-5.3-codex',
+    model: '',
     ollamaLocalUrl: 'http://127.0.0.1:11434',
     ollamaCloudUrl: 'https://ollama.com',
     customBaseUrl: '',
@@ -76,6 +94,53 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     getWorkspacePathSafe().then(setWorkspacePath).catch(() => {});
+    Promise.all([loadCasesSafe(), readStyleRulesSafe()])
+      .then(([savedJsons, savedRulesMd]) => {
+        let loadedCfg = reportConfig;
+        if (savedRulesMd) {
+          const parsedRules = parseStyleRulesMd(savedRulesMd);
+          if (parsedRules.length > 0) {
+            loadedCfg = { ...reportConfig, customRules: parsedRules };
+            setReportConfig(loadedCfg);
+          }
+        }
+        if (savedJsons && savedJsons.length > 0) {
+          const parsedCases: AdrCase[] = [];
+          for (const raw of savedJsons) {
+            try {
+              const parsed = JSON.parse(raw) as AdrCase;
+              const seedMatch = SEED_CASES.find((s) => s.id === parsed.id);
+              parsedCases.push(
+                rebuildCaseTexts(
+                  {
+                    ...parsed,
+                    detailTimeline: seedMatch?.detailTimeline,
+                    detailProse: seedMatch?.detailProse,
+                  },
+                  loadedCfg,
+                  false
+                )
+              );
+            } catch {
+              // ignore corrupted record
+            }
+          }
+          if (parsedCases.length > 0) {
+            const seen = new Set(parsedCases.map((c) => c.id));
+            const restSeeds = SEED_CASES.filter((s) => !seen.has(s.id)).map((s) =>
+              rebuildCaseTexts(s, loadedCfg, true)
+            );
+            const merged = [...parsedCases, ...restSeeds];
+            setCases(merged);
+            setCurCaseId(merged[0].id);
+          }
+        } else if (loadedCfg !== reportConfig) {
+          setCases((prev) => prev.map((c) => rebuildCaseTexts(c, loadedCfg, true)));
+        }
+      })
+      .catch(() => {});
+    // Startup initialization only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -111,21 +176,43 @@ export const App: React.FC = () => {
   };
 
   const updateCurCase = (updater: (prev: AdrCase) => AdrCase, pushUndo = false) => {
+    const targetCase = curCase;
+    const nextCase = updater(targetCase);
     if (pushUndo) {
-      setUndoStack((s) => [...s.slice(-29), curCase]);
-      setRedoStack([]);
+      setUndoByCase((prev) => ({
+        ...prev,
+        [targetCase.id]: [...(prev[targetCase.id] || []).slice(-29), targetCase],
+      }));
+      setRedoByCase((prev) => ({ ...prev, [targetCase.id]: [] }));
     }
-    setCases((prev) =>
-      prev.map((c) => {
-        if (c.id !== curCase.id) return c;
-        const next = updater(c);
-        if (autosaveOn) {
-          saveCaseSafe(next.id, next.title, next.dateSort, JSON.stringify(next)).catch(() => {});
-        }
-        return next;
-      })
-    );
+    setCases((prev) => prev.map((c) => (c.id === targetCase.id ? nextCase : c)));
+    if (autosaveOn) {
+      saveCaseSafe(nextCase.id, nextCase.title, nextCase.dateSort, JSON.stringify(nextCase)).catch(() => {});
+    }
   };
+
+  const saveCurrentCase = async () => {
+    try {
+      await saveCaseSafe(curCase.id, curCase.title, curCase.dateSort, JSON.stringify(curCase));
+      showToast('로컬 .adr-note/ 저장소에 저장했습니다.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast(`저장 실패: ${msg}`);
+    }
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        saveCaseSafe(curCase.id, curCase.title, curCase.dateSort, JSON.stringify(curCase))
+          .then(() => showToast('로컬 .adr-note/ 저장소에 저장했습니다.'))
+          .catch((err) => showToast(`저장 실패: ${err instanceof Error ? err.message : String(err)}`));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [curCase]);
 
   const updateReportConfig = (nextCfg: ReportConfig) => {
     setReportConfig(nextCfg);
@@ -164,20 +251,45 @@ export const App: React.FC = () => {
       userPrompt: text,
       patientNames: curCase.patientName ? [curCase.patientName] : [],
       imagesBase64: [],
-    }).catch(() => null);
+    });
 
-    let reply = live?.reply || '';
-    if (!reply) {
-      if (chatScope === 'write') {
-        setCurStep(1);
-        reply = '① 쓰기 단계 기준으로 A4 초안을 정리했습니다. 확인 후 [② 첨삭 실행]을 누르세요.';
-      } else if (chatScope === 'edit') {
-        setCurStep(2);
-        reply = '② 맞춤법 · 임상 표현 첨삭까지 완료했습니다. 오른쪽 카드를 확인하세요.';
-      } else {
-        setCurStep(3);
-        reply = '① 쓰기 → ② 첨삭 → ③ 인과성 · 문헌 리뷰까지 한 번에 완료했습니다.';
-      }
+    if (live.ok) {
+      setMessages((m) => [
+        ...m,
+        {
+          id: `a_${Date.now()}`,
+          sender: 'ai',
+          text: live.data.reply,
+          meta: `${live.data.providerUsed}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`,
+        },
+      ]);
+      return;
+    }
+
+    if (!live.offlinePreview) {
+      setMessages((m) => [
+        ...m,
+        {
+          id: `a_${Date.now()}`,
+          sender: 'ai',
+          text: `연결된 AI 호출에 실패했습니다: ${live.error}\n[LLM · 구독 · API] 설정에서 키·URL·CLI 로그인 상태를 확인하세요.`,
+          meta: 'AI 연결 오류',
+        },
+      ]);
+      showToast(`AI 호출 실패: ${live.error}`);
+      return;
+    }
+
+    let reply = '';
+    if (chatScope === 'write') {
+      setCurStep(1);
+      reply = '① 쓰기 단계 기준으로 A4 초안을 정리했습니다. 확인 후 [② 첨삭 실행]을 누르세요.';
+    } else if (chatScope === 'edit') {
+      setCurStep(2);
+      reply = '② 맞춤법 · 임상 표현 첨삭까지 완료했습니다. 오른쪽 카드를 확인하세요.';
+    } else {
+      setCurStep(3);
+      reply = '① 쓰기 → ② 첨삭 → ③ 인과성 · 문헌 리뷰까지 한 번에 완료했습니다.';
     }
 
     setMessages((m) => [
@@ -186,7 +298,7 @@ export const App: React.FC = () => {
         id: `a_${Date.now()}`,
         sender: 'ai',
         text: reply,
-        meta: live ? `${live.providerUsed}${live.phiMasked ? ' · PHI 보호됨' : ''}` : 'AI 도우미 (로컬 워크스페이스)',
+        meta: 'AI 도우미 (웹 미리보기)',
       },
     ]);
   };
@@ -237,24 +349,38 @@ export const App: React.FC = () => {
           setActiveModal(m);
         }}
         onUndo={() => {
-          if (!undoStack.length) { showToast('되돌릴 기록이 없습니다.'); return; }
-          const last = undoStack[undoStack.length - 1];
-          setRedoStack((r) => [...r, curCase]);
-          setUndoStack((s) => s.slice(0, -1));
+          const stack = undoByCase[curCase.id] || [];
+          if (!stack.length) { showToast('되돌릴 기록이 없습니다.'); return; }
+          const last = stack[stack.length - 1];
+          setRedoByCase((prev) => ({
+            ...prev,
+            [curCase.id]: [...(prev[curCase.id] || []), curCase],
+          }));
+          setUndoByCase((prev) => ({
+            ...prev,
+            [curCase.id]: stack.slice(0, -1),
+          }));
           setCases((prev) => prev.map((c) => (c.id === curCase.id ? last : c)));
         }}
         onRedo={() => {
-          if (!redoStack.length) { showToast('다시 실행할 항목이 없습니다.'); return; }
-          const next = redoStack[redoStack.length - 1];
-          setUndoStack((s) => [...s, curCase]);
-          setRedoStack((r) => r.slice(0, -1));
+          const stack = redoByCase[curCase.id] || [];
+          if (!stack.length) { showToast('다시 실행할 항목이 없습니다.'); return; }
+          const next = stack[stack.length - 1];
+          setUndoByCase((prev) => ({
+            ...prev,
+            [curCase.id]: [...(prev[curCase.id] || []), curCase],
+          }));
+          setRedoByCase((prev) => ({
+            ...prev,
+            [curCase.id]: stack.slice(0, -1),
+          }));
           setCases((prev) => prev.map((c) => (c.id === curCase.id ? next : c)));
         }}
         onRestore={() => {
           updateCurCase((prev) => rebuildCaseTexts({ ...prev, customDetailEdited: false, customOpinionEdited: false }, reportConfig, true), true);
           showToast('문서를 복원했습니다.');
         }}
-        onSaveToast={() => showToast('로컬 .adr-note/ 저장소에 저장했습니다.')}
+        onSaveToast={() => { void saveCurrentCase(); }}
         meddraCount={meddraCount}
       />
 
@@ -295,7 +421,8 @@ export const App: React.FC = () => {
           }}
           onFetchLiveLiterature={async () => {
             const firstDrug = curCase.suspectRows[0]?.drug || curCase.suspectedDrug;
-            const live = await fetchLiteratureSafe(firstDrug, curCase.suspectedDrug);
+            const singleGeneric = curCase.suspectedDrug.split(/[+(,]/)[0].trim();
+            const live = await fetchLiteratureSafe(firstDrug, singleGeneric);
             if (live?.length) {
               updateCurCase((p) => ({ ...p, evidence: live }));
               showToast('약학정보원 · FDA 실시간 문헌 근거를 갱신했습니다.');
@@ -352,8 +479,8 @@ export const App: React.FC = () => {
           onApplySafeAbbr={(orig, safe) => {
             updateCurCase((p) => ({
               ...p,
-              detail: p.detail.split(orig).join(safe),
-              opinion: p.opinion.split(orig).join(safe),
+              detail: applySafeAbbrText(p.detail, orig, safe),
+              opinion: applySafeAbbrText(p.opinion, orig, safe),
             }), true);
             showToast(`"${orig}" → "${safe}" 안전 치환 완료`);
           }}

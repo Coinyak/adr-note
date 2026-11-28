@@ -56,5 +56,31 @@ describe('ADR Note 3-pane workspace integration', () => {
     expect(screen.getAllByText(/Ollama 로컬/).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByLabelText('OpenAI API 키')).toBeInTheDocument();
     expect(screen.getByLabelText('Ollama Cloud API 키')).toBeInTheDocument();
+    expect(screen.getByLabelText('모델명')).toBeInTheDocument();
+  });
+
+  test('isolates undo stack per case and guards Korean IME Enter in chat composer', () => {
+    const { container } = render(<App />);
+
+    // Trigger an undoable edit on case 1 via safe abbreviation button or custom opinion blur
+    const opinionEditor = screen.getByTestId('opinion-editor');
+    opinionEditor.textContent = '수정된 검토의견 1';
+    fireEvent.blur(opinionEditor);
+
+    // Switch to blank new case (case 2)
+    fireEvent.click(screen.getByRole('button', { name: /\+ 새 보고서/ }));
+    expect(opinionEditor.textContent).toBe('');
+
+    // Undo on blank case should NOT overwrite case 2 with case 1's state
+    fireEvent.click(screen.getByTitle('실행 취소'));
+    expect(screen.getByText('되돌릴 기록이 없습니다.')).toBeInTheDocument();
+    expect(opinionEditor.textContent).toBe('');
+
+    // Korean IME Enter must not submit
+    const chatInput = container.querySelector('#chatInput') as HTMLDivElement;
+    chatInput.textContent = '한글 조합중';
+    fireEvent.keyDown(chatInput, { key: 'Enter', keyCode: 229, nativeEvent: { isComposing: true } });
+    expect(container.querySelector('.msg.user')).toBeNull();
+    expect(chatInput.textContent).toBe('한글 조합중');
   });
 });

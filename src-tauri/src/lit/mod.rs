@@ -25,7 +25,8 @@ const KPIC_MAP: &[(&[&str], &str)] = &[
 ];
 
 pub fn kpic_direct_url(query: &str) -> String {
-    let low = query.to_lowercase();
+    let stripped = strip_korean_salts(query);
+    let low = stripped.to_lowercase();
     for (keys, url) in KPIC_MAP {
         if keys.iter().any(|k| low.contains(k)) {
             return (*url).to_string();
@@ -33,7 +34,7 @@ pub fn kpic_direct_url(query: &str) -> String {
     }
     let clean = Regex::new(r"\(.*?\)")
         .unwrap()
-        .replace_all(query, "")
+        .replace_all(&stripped, "")
         .split_whitespace()
         .next()
         .unwrap_or("")
@@ -106,18 +107,20 @@ pub async fn fetch_live_literature(drug_name: &str, generic_en: Option<&str>) ->
             urlencoding::encode(en.trim())
         );
         if let Ok(resp) = client.get(&query_url).send().await {
-            if let Ok(json) = resp.json::<serde_json::Value>().await {
-                if let Some(ar_arr) = json["results"][0]["adverse_reactions"].as_array() {
-                    if let Some(first) = ar_arr.first().and_then(|v| v.as_str()) {
-                        let clean: String = first.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(420).collect();
-                        out.push(LiteratureItem {
-                            drug: format!("{} (OpenFDA)", en),
-                            role: "2순위 · FDA 라벨".into(),
-                            status: "외부 공신력 문헌 ✓".into(),
-                            quote: format!("“{}”", clean),
-                            source_label: format!("FDA DailyMed ({}) ↗", en),
-                            url: format!("https://dailymed.nlm.nih.gov/dailymed/search.cfm?query={}", urlencoding::encode(en)),
-                        });
+            if resp.status().is_success() {
+                if let Ok(json) = resp.json::<serde_json::Value>().await {
+                    if let Some(ar_arr) = json["results"][0]["adverse_reactions"].as_array() {
+                        if let Some(first) = ar_arr.first().and_then(|v| v.as_str()) {
+                            let clean: String = first.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(420).collect();
+                            out.push(LiteratureItem {
+                                drug: format!("{} (OpenFDA)", en),
+                                role: "2순위 · FDA 라벨".into(),
+                                status: "외부 공신력 문헌 ✓".into(),
+                                quote: format!("“{}”", clean),
+                                source_label: format!("FDA DailyMed ({}) ↗", en),
+                                url: format!("https://dailymed.nlm.nih.gov/dailymed/search.cfm?query={}", urlencoding::encode(en)),
+                            });
+                        }
                     }
                 }
             }

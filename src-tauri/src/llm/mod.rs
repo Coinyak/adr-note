@@ -46,7 +46,7 @@ impl Default for LlmConfig {
     fn default() -> Self {
         Self {
             provider: ProviderKind::Auto,
-            model: "gpt-5.3-codex".into(),
+            model: String::new(),
             ollama_local_url: "http://127.0.0.1:11434".into(),
             ollama_cloud_url: "https://ollama.com".into(),
             custom_base_url: String::new(),
@@ -84,6 +84,7 @@ pub fn build_cli_args(kind: &ProviderKind, prompt: &str) -> Option<(String, Vec<
                 "--sandbox".into(),
                 "read-only".into(),
                 "--skip-git-repo-check".into(),
+                "--".into(),
                 prompt.into(),
             ],
         )),
@@ -91,15 +92,63 @@ pub fn build_cli_args(kind: &ProviderKind, prompt: &str) -> Option<(String, Vec<
             "claude".into(),
             vec![
                 "-p".into(),
-                prompt.into(),
                 "--tools".into(),
                 "".into(),
-                "--permission-mode".into(),
-                "bypassPermissions".into(),
+                "--strict-mcp-config".into(),
+                "--".into(),
+                prompt.into(),
             ],
         )),
-        ProviderKind::GeminiCli => Some(("gemini".into(), vec!["-p".into(), prompt.into()])),
+        ProviderKind::GeminiCli => Some((
+            "gemini".into(),
+            vec!["-p".into(), "--".into(), prompt.into()],
+        )),
         _ => None,
+    }
+}
+
+pub fn validate_provider_url(kind: &ProviderKind, cfg: &LlmConfig) -> Result<(), String> {
+    match kind {
+        ProviderKind::OllamaCloud => {
+            let url = cfg.ollama_cloud_url.trim();
+            if !url.starts_with("https://") {
+                return Err("Ollama Cloud URL은 보안을 위해 반드시 https:// 로 시작해야 합니다.".into());
+            }
+        }
+        ProviderKind::CustomOpenAi => {
+            let url = cfg.custom_base_url.trim();
+            if url.is_empty() {
+                return Err("사내 · 사용자 지정 OpenAI 호환 API의 Base URL을 입력하세요.".into());
+            }
+            if !(url.starts_with("https://")
+                || url.starts_with("http://127.0.0.1")
+                || url.starts_with("http://localhost"))
+            {
+                return Err(
+                    "사용자 지정 API URL은 https:// 또는 로컬 루프백(http://127.0.0.1 / localhost)만 허용됩니다.".into(),
+                );
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn strip_data_url_prefix(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some((_, rest)) = trimmed.split_once(";base64,") {
+        rest.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn ensure_data_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.starts_with("data:") {
+        trimmed.to_string()
+    } else {
+        format!("data:image/png;base64,{trimmed}")
     }
 }
 
@@ -285,29 +334,38 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
         req.config.provider.clone()
     };
 
+    validate_provider_url(&effective, &req.config)?;
+
     let is_local = effective == ProviderKind::OllamaLocal;
     let phi_active = !is_local && req.config.mask_phi_for_cloud;
     let names_ref: Vec<&str> = req.patient_names.iter().map(String::as_str).collect();
-    let masked = if phi_active {
-        mask_phi(&req.user_prompt, &names_ref)
+    const PROMPT_SPLIT: &str = "\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n";
+    let (masked_system, masked_user, mask_tokens) = if phi_active {
+        let combined = format!("{}{PROMPT_SPLIT}{}", req.system_prompt, req.user_prompt);
+        let masked = mask_phi(&combined, &names_ref);
+        let (sys_part, usr_part) = masked
+            .masked_text
+            .split_once(PROMPT_SPLIT)
+            .unwrap_or(("", masked.masked_text.as_str()));
+        (sys_part.to_string(), usr_part.to_string(), masked.tokens)
     } else {
-        crate::clinical::phi::PhiMaskResult {
-            masked_text: req.user_prompt.clone(),
-            tokens: Default::default(),
-        }
+        (req.system_prompt.clone(), req.user_prompt.clone(), Default::default())
     };
 
-    let full_prompt = format!("{}\n\n[사용자 요청]\n{}", req.system_prompt, masked.masked_text);
+    let full_prompt = format!("{masked_system}\n\n[사용자 요청]\n{masked_user}");
 
     // Subscription CLI path
     if let Some((bin_name, args)) = build_cli_args(&effective, &full_prompt) {
         let bin = resolve_binary(&bin_name)
             .ok_or_else(|| format!("'{bin_name}' 구독 CLI가 설치되어 있지 않습니다. 터미널에서 로그인하거나 API/Ollama를 선택하세요."))?;
-        let output = Command::new(bin)
+        let fut = Command::new(bin)
             .args(&args)
             .stdin(Stdio::null())
-            .output()
+            .kill_on_drop(true)
+            .output();
+        let output = tokio::time::timeout(std::time::Duration::from_secs(90), fut)
             .await
+            .map_err(|_| format!("'{bin_name}' 구독 CLI 응답 시간이 90초를 초과했습니다."))?
             .map_err(|e| format!("CLI 실행 오류: {e}"))?;
         if !output.status.success() {
             let err = String::from_utf8_lossy(&output.stderr);
@@ -315,7 +373,7 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
         }
         let raw_reply = String::from_utf8_lossy(&output.stdout).trim().to_string();
         let reply = if phi_active {
-            unmask_phi(&raw_reply, &masked.tokens)
+            unmask_phi(&raw_reply, &mask_tokens)
         } else {
             raw_reply
         };
@@ -343,12 +401,18 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
             } else {
                 req.config.model.clone()
             };
+            let user_msg = if req.images_base64.is_empty() {
+                serde_json::json!({ "role": "user", "content": masked_user })
+            } else {
+                let imgs: Vec<String> = req.images_base64.iter().map(|s| strip_data_url_prefix(s)).collect();
+                serde_json::json!({ "role": "user", "content": masked_user, "images": imgs })
+            };
             let mut builder = client.post(&endpoint).json(&serde_json::json!({
                 "model": model,
                 "stream": false,
                 "messages": [
-                    { "role": "system", "content": req.system_prompt },
-                    { "role": "user", "content": masked.masked_text }
+                    { "role": "system", "content": masked_system },
+                    user_msg
                 ]
             }));
             if effective == ProviderKind::OllamaCloud {
@@ -376,14 +440,26 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
             let key = load_secret(secret_name)?
                 .ok_or("선택한 API 키가 설정되지 않았습니다. LLM·구독 설정에서 키를 입력하세요.")?;
             let model = if req.config.model.is_empty() { default_model.into() } else { req.config.model.clone() };
+            let user_content = if req.images_base64.is_empty() {
+                serde_json::Value::String(masked_user.clone())
+            } else {
+                let mut parts = vec![serde_json::json!({ "type": "text", "text": masked_user })];
+                for img in &req.images_base64 {
+                    parts.push(serde_json::json!({
+                        "type": "image_url",
+                        "image_url": { "url": ensure_data_url(img) }
+                    }));
+                }
+                serde_json::Value::Array(parts)
+            };
             let resp = client
                 .post(&url)
                 .bearer_auth(key)
                 .json(&serde_json::json!({
                     "model": model,
                     "messages": [
-                        { "role": "system", "content": req.system_prompt },
-                        { "role": "user", "content": masked.masked_text }
+                        { "role": "system", "content": masked_system },
+                        { "role": "user", "content": user_content }
                     ]
                 }))
                 .send()
@@ -399,6 +475,23 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
             let key = load_secret("anthropic_api_key")?
                 .ok_or("Anthropic API 키가 설정되지 않았습니다.")?;
             let model = if req.config.model.is_empty() { "claude-sonnet-4-20250514".into() } else { req.config.model.clone() };
+            let user_content = if req.images_base64.is_empty() {
+                serde_json::Value::String(masked_user.clone())
+            } else {
+                let mut parts = Vec::new();
+                for img in &req.images_base64 {
+                    parts.push(serde_json::json!({
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": "image/png",
+                            "data": strip_data_url_prefix(img)
+                        }
+                    }));
+                }
+                parts.push(serde_json::json!({ "type": "text", "text": masked_user }));
+                serde_json::Value::Array(parts)
+            };
             let resp = client
                 .post("https://api.anthropic.com/v1/messages")
                 .header("x-api-key", key)
@@ -406,8 +499,8 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
                 .json(&serde_json::json!({
                     "model": model,
                     "max_tokens": 2048,
-                    "system": req.system_prompt,
-                    "messages": [{ "role": "user", "content": masked.masked_text }]
+                    "system": masked_system,
+                    "messages": [{ "role": "user", "content": user_content }]
                 }))
                 .send()
                 .await
@@ -423,12 +516,21 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
                 .ok_or("Gemini API 키가 설정되지 않았습니다.")?;
             let model = if req.config.model.is_empty() { "gemini-2.5-flash".into() } else { req.config.model.clone() };
             let url = format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent");
+            let mut parts = vec![serde_json::json!({ "text": masked_user })];
+            for img in &req.images_base64 {
+                parts.push(serde_json::json!({
+                    "inline_data": {
+                        "mime_type": "image/png",
+                        "data": strip_data_url_prefix(img)
+                    }
+                }));
+            }
             let resp = client
                 .post(&url)
                 .header("x-goog-api-key", key)
                 .json(&serde_json::json!({
-                    "systemInstruction": { "parts": [{ "text": req.system_prompt }] },
-                    "contents": [{ "role": "user", "parts": [{ "text": masked.masked_text }] }]
+                    "systemInstruction": { "parts": [{ "text": masked_system }] },
+                    "contents": [{ "role": "user", "parts": parts }]
                 }))
                 .send()
                 .await
@@ -443,7 +545,7 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
     };
 
     let reply = if phi_active {
-        unmask_phi(&raw_reply, &masked.tokens)
+        unmask_phi(&raw_reply, &mask_tokens)
     } else {
         raw_reply
     };
@@ -478,5 +580,28 @@ mod tests {
             build_ollama_chat_endpoint(&ProviderKind::OllamaCloud, &cfg),
             "https://ollama.com/api/chat"
         );
+    }
+
+    #[test]
+    fn default_config_leaves_model_empty_and_cli_disables_unsafe_flags() {
+        let cfg = LlmConfig::default();
+        assert_eq!(cfg.model, "");
+        let (_, claude_args) = build_cli_args(&ProviderKind::ClaudeCli, "- bullet EMR").unwrap();
+        assert!(!claude_args.iter().any(|a| a == "bypassPermissions"));
+        assert!(claude_args.iter().any(|a| a == "--strict-mcp-config"));
+        assert!(claude_args.windows(2).any(|w| w[0] == "--" && w[1] == "- bullet EMR"));
+    }
+
+    #[test]
+    fn validates_provider_urls_for_cloud_and_custom_endpoints() {
+        let mut cfg = LlmConfig::default();
+        assert!(validate_provider_url(&ProviderKind::OllamaCloud, &cfg).is_ok());
+
+        cfg.ollama_cloud_url = "http://ollama.com".into();
+        assert!(validate_provider_url(&ProviderKind::OllamaCloud, &cfg).is_err());
+
+        assert!(validate_provider_url(&ProviderKind::CustomOpenAi, &cfg).is_err());
+        cfg.custom_base_url = "http://127.0.0.1:8080/v1".into();
+        assert!(validate_provider_url(&ProviderKind::CustomOpenAi, &cfg).is_ok());
     }
 }

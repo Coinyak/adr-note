@@ -59,6 +59,8 @@ impl AdrStorage {
         }
 
         let conn = Connection::open(&paths.db_path).map_err(|e| e.to_string())?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))
+            .map_err(|e| e.to_string())?;
         conn.execute_batch(
             "
             PRAGMA journal_mode=WAL;
@@ -140,6 +142,11 @@ impl AdrStorage {
             )
             .map_err(|err| err.to_string())?;
             tx.execute(
+                "DELETE FROM meddra_fts WHERE code = ?1 AND lang = ?2",
+                params![e.code, e.lang],
+            )
+            .map_err(|err| err.to_string())?;
+            tx.execute(
                 "INSERT INTO meddra_fts (code, term, pt_code, lang) VALUES (?1, ?2, ?3, ?4)",
                 params![e.code, e.term, e.pt_code, e.lang],
             )
@@ -155,12 +162,16 @@ impl AdrStorage {
         if q.is_empty() {
             return Ok(Vec::new());
         }
-        let like_pattern = format!("%{q}%");
+        let escaped = q
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let like_pattern = format!("%{escaped}%");
         let mut stmt = self
             .conn
             .prepare(
                 "SELECT code, term, pt_code, lang FROM meddra_llt
-                 WHERE term LIKE ?1 OR code LIKE ?1
+                 WHERE term LIKE ?1 ESCAPE '\\' OR code LIKE ?1 ESCAPE '\\'
                  ORDER BY length(term) ASC
                  LIMIT ?2",
             )
@@ -266,5 +277,10 @@ mod tests {
         assert_eq!(inserted, 1);
         let hits = store.search_meddra("주입", 10).unwrap();
         assert_eq!(hits[0].code, "10051792");
+
+        // Re-importing same entries should not duplicate rows or break search
+        store.import_meddra_entries(&entries).unwrap();
+        let hits2 = store.search_meddra("100%", 10).unwrap();
+        assert!(hits2.is_empty());
     }
 }

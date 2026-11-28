@@ -16,13 +16,38 @@ pub struct AppState {
     pub workspace_root: Mutex<PathBuf>,
 }
 
-fn default_workspace() -> PathBuf {
+const ALLOWED_SECRETS: &[&str] = &[
+    "ollama_cloud_key",
+    "openai_api_key",
+    "anthropic_api_key",
+    "gemini_api_key",
+    "openrouter_api_key",
+    "custom_api_key",
+];
+
+fn validate_secret_name(name: &str) -> Result<(), String> {
+    if ALLOWED_SECRETS.contains(&name) {
+        Ok(())
+    } else {
+        Err(format!("허용되지 않은 시크릿 키 이름입니다: {name}"))
+    }
+}
+
+pub fn default_workspace() -> PathBuf {
     std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
         .join("Documents")
         .join("ADR_Workspace")
+}
+
+fn lock_workspace(state: &State<'_, AppState>) -> Result<PathBuf, String> {
+    state
+        .workspace_root
+        .lock()
+        .map(|g| g.clone())
+        .map_err(|_| "워크스페이스 경로 잠금에 실패했습니다.".to_string())
 }
 
 impl Default for AppState {
@@ -34,21 +59,25 @@ impl Default for AppState {
 }
 
 #[tauri::command]
-pub fn get_workspace_path(state: State<AppState>) -> String {
-    state.workspace_root.lock().unwrap().display().to_string()
+pub fn get_workspace_path(state: State<AppState>) -> Result<String, String> {
+    Ok(lock_workspace(&state)?.display().to_string())
 }
 
 #[tauri::command]
 pub fn set_workspace_path(state: State<AppState>, path: String) -> Result<String, String> {
     let pb = PathBuf::from(path);
     AdrStorage::open(&pb)?;
-    *state.workspace_root.lock().unwrap() = pb.clone();
+    let mut guard = state
+        .workspace_root
+        .lock()
+        .map_err(|_| "워크스페이스 경로 잠금에 실패했습니다.".to_string())?;
+    *guard = pb.clone();
     Ok(pb.display().to_string())
 }
 
 #[tauri::command]
 pub fn load_cases_cmd(state: State<AppState>) -> Result<Vec<String>, String> {
-    let root = state.workspace_root.lock().unwrap().clone();
+    let root = lock_workspace(&state)?;
     let store = AdrStorage::open(&root)?;
     store.list_cases_json()
 }
@@ -61,7 +90,7 @@ pub fn save_case_cmd(
     updated_at: String,
     payload_json: String,
 ) -> Result<(), String> {
-    let root = state.workspace_root.lock().unwrap().clone();
+    let root = lock_workspace(&state)?;
     let store = AdrStorage::open(&root)?;
     store.save_case_json(&id, &title, &updated_at, &payload_json)
 }
@@ -88,14 +117,26 @@ pub fn import_meddra_file_cmd(
 ) -> Result<usize, String> {
     let raw = std::fs::read_to_string(&file_path).map_err(|e| e.to_string())?;
     let entries = parse_meddra_llt_asc(&raw, &lang);
-    let root = state.workspace_root.lock().unwrap().clone();
+    let root = lock_workspace(&state)?;
+    let mut store = AdrStorage::open(&root)?;
+    store.import_meddra_entries(&entries)
+}
+
+#[tauri::command]
+pub fn import_meddra_text_cmd(
+    state: State<AppState>,
+    content: String,
+    lang: String,
+) -> Result<usize, String> {
+    let entries = parse_meddra_llt_asc(&content, &lang);
+    let root = lock_workspace(&state)?;
     let mut store = AdrStorage::open(&root)?;
     store.import_meddra_entries(&entries)
 }
 
 #[tauri::command]
 pub fn search_meddra_cmd(state: State<AppState>, query: String) -> Result<Vec<MeddraLltEntry>, String> {
-    let root = state.workspace_root.lock().unwrap().clone();
+    let root = lock_workspace(&state)?;
     let store = AdrStorage::open(&root)?;
     store.search_meddra(&query, 20)
 }
@@ -106,12 +147,27 @@ pub async fn fetch_literature_cmd(
     drug_name: String,
     generic_en: Option<String>,
 ) -> Result<Vec<LiteratureItem>, String> {
-    let items = fetch_live_literature(&drug_name, generic_en.as_deref()).await;
-    if let Some(first) = items.first() {
-        let root = state.workspace_root.lock().unwrap().clone();
-        if let Ok(store) = AdrStorage::open(&root) {
-            let now = chrono::Utc::now().to_rfc3339();
-            let _ = store.upsert_literature_cache(&drug_name, &first.url, &first.quote, &now);
+    let mut items = fetch_live_literature(&drug_name, generic_en.as_deref()).await;
+    let root = lock_workspace(&state)?;
+    if let Ok(store) = AdrStorage::open(&root) {
+        let has_verified_live = items
+            .iter()
+            .any(|it| it.status.contains("실시간") || it.status.contains("공신력"));
+        if has_verified_live {
+            if let Some(first) = items.first() {
+                let now = chrono::Utc::now().to_rfc3339();
+                let _ = store.upsert_literature_cache(&drug_name, &first.url, &first.quote, &now);
+            }
+        } else if let Ok(Some((cached_url, cached_quote, fetched_at))) = store.get_literature_cache(&drug_name) {
+            let date_label = fetched_at.get(..10).unwrap_or(&fetched_at);
+            items = vec![LiteratureItem {
+                drug: drug_name.clone(),
+                role: "1순위 · 로컬 캐시 근거".into(),
+                status: format!("캐시 조회 ({date_label})"),
+                quote: cached_quote,
+                source_label: format!("{drug_name} 상세 ↗"),
+                url: cached_url,
+            }];
         }
     }
     Ok(items)
@@ -124,11 +180,13 @@ pub async fn detect_providers_cmd(config: LlmConfig) -> Vec<ProviderStatus> {
 
 #[tauri::command]
 pub fn save_secret_cmd(secret_name: String, value: String) -> Result<(), String> {
+    validate_secret_name(&secret_name)?;
     store_secret(&secret_name, &value)
 }
 
 #[tauri::command]
 pub fn has_secret_cmd(secret_name: String) -> Result<bool, String> {
+    validate_secret_name(&secret_name)?;
     Ok(load_secret(&secret_name)?.is_some())
 }
 
@@ -139,14 +197,14 @@ pub async fn send_llm_chat_cmd(request: LlmChatRequest) -> Result<LlmChatRespons
 
 #[tauri::command]
 pub fn save_style_rules_cmd(state: State<AppState>, content: String) -> Result<(), String> {
-    let root = state.workspace_root.lock().unwrap().clone();
+    let root = lock_workspace(&state)?;
     let store = AdrStorage::open(&root)?;
     store.save_style_rules_md(&content)
 }
 
 #[tauri::command]
 pub fn read_style_rules_cmd(state: State<AppState>) -> Result<String, String> {
-    let root = state.workspace_root.lock().unwrap().clone();
+    let root = lock_workspace(&state)?;
     let store = AdrStorage::open(&root)?;
     store.read_style_rules_md()
 }

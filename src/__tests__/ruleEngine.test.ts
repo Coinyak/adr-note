@@ -7,6 +7,7 @@ import {
   kpicUrl,
 } from '../constants/kaers';
 import {
+  applySafeAbbrText,
   detectForbiddenAbbrsLocal,
   formatDateDigits,
   formatMeddraKoCode,
@@ -127,6 +128,12 @@ describe('KAERS constants & rule engine', () => {
   test('detects KOPS forbidden abbreviations cleanly', () => {
     const warns = detectForbiddenAbbrsLocal('Insulin 10 U QD, 5.0mg, .25mg');
     expect(warns.map((w) => w.orig)).toEqual(expect.arrayContaining(['10 U', 'QD', '5.0mg', '.25mg']));
+  });
+
+  test('applies safe word-boundary KOPS replacement without corrupting CALCIUM or 10 Unit', () => {
+    const text = 'CALCIUM 500mg IU 및 10 U 10 Unit';
+    expect(applySafeAbbrText(text, 'IU', 'International Unit')).toBe('CALCIUM 500mg International Unit 및 10 U 10 Unit');
+    expect(applySafeAbbrText(text, '10 U', '10 Unit')).toBe('CALCIUM 500mg IU 및 10 Unit 10 Unit');
   });
 
   test('applies WHO-UMC hiding, polite style, and English removal idempotently', () => {

@@ -7,6 +7,7 @@ import {
 } from '../constants/kaers';
 import {
   detectProvidersSafe,
+  importMeddraTextSafe,
   registerMcpClientSafe,
   saveSecretSafe,
 } from '../services/tauriBridge';
@@ -82,7 +83,9 @@ export const Modals: React.FC<ModalsProps> = ({
     if (activeModal === 'llm') {
       detectProvidersSafe(llmConfig).then(setProviderStatuses).catch(() => {});
     }
-  }, [activeModal, llmConfig]);
+    // Only run initial probe when the modal opens; URL changes are checked explicitly via [상태 재점검].
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeModal]);
 
   if (!activeModal) return null;
 
@@ -244,7 +247,7 @@ export const Modals: React.FC<ModalsProps> = ({
       {activeModal === 'llm' && (
         <div className="modal wide">
           <div className="modal-head">
-            <h3>AI 연결 · 구독(이음형) · 직접 API · Ollama (로컬 &amp; 클라우드)</h3>
+            <h3>AI 연결 · 구독 CLI · 직접 API · Ollama (로컬 &amp; 클라우드)</h3>
             <button type="button" className="icon-xs" onClick={closeModal}>✕</button>
           </div>
           <div className="modal-body">
@@ -268,7 +271,7 @@ export const Modals: React.FC<ModalsProps> = ({
             <div className="two-col">
               <div className="card">
                 <div className="card-head">
-                  <strong>1) 기존 구독 CLI 연동 (이음형)</strong>
+                  <strong>1) 기존 구독 CLI 자동 연동</strong>
                   <button type="button" className="btn-xs" onClick={() => detectProvidersSafe(llmConfig).then(setProviderStatuses)}>상태 재점검</button>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -319,6 +322,8 @@ export const Modals: React.FC<ModalsProps> = ({
                         className="btn-xs primary"
                         onClick={async () => {
                           await saveSecretSafe('ollama_cloud_key', ollamaCloudKey);
+                          setOllamaCloudKey('');
+                          detectProvidersSafe(llmConfig).then(setProviderStatuses).catch(() => {});
                           onToast('Ollama Cloud API 키를 OS 안전 저장소에 저장했습니다.');
                         }}
                       >
@@ -333,39 +338,87 @@ export const Modals: React.FC<ModalsProps> = ({
             <div className="card">
               <div className="card-head">
                 <strong>3) 직접 API 키 연결 (OpenAI · Anthropic · Gemini · OpenRouter · 사내 API)</strong>
-                <select
-                  className="policy-select"
-                  value={llmConfig.provider}
-                  onChange={(e) => setLlmConfig({ ...llmConfig, provider: e.target.value as ProviderKind })}
-                >
-                  <option value="auto">자동 선택</option>
-                  <option value="codexCli">Codex 구독 CLI</option>
-                  <option value="claudeCli">Claude 구독 CLI</option>
-                  <option value="ollamaLocal">Ollama 로컬</option>
-                  <option value="ollamaCloud">Ollama Cloud 구독</option>
-                  <option value="openAiApi">OpenAI API</option>
-                  <option value="anthropicApi">Anthropic Claude API</option>
-                  <option value="geminiApi">Google Gemini API</option>
-                  <option value="openRouterApi">OpenRouter API</option>
-                  <option value="customOpenAi">사내 지정 OpenAI 호환 API</option>
-                </select>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <select
+                    aria-label="기본 프로바이더 선택"
+                    className="policy-select"
+                    value={llmConfig.provider}
+                    onChange={(e) => setLlmConfig({ ...llmConfig, provider: e.target.value as ProviderKind })}
+                  >
+                    <option value="auto">자동 선택</option>
+                    <option value="codexCli">Codex 구독 CLI</option>
+                    <option value="claudeCli">Claude 구독 CLI</option>
+                    <option value="geminiCli">Google Gemini 구독 CLI</option>
+                    <option value="ollamaLocal">Ollama 로컬</option>
+                    <option value="ollamaCloud">Ollama Cloud 구독</option>
+                    <option value="openAiApi">OpenAI API</option>
+                    <option value="anthropicApi">Anthropic Claude API</option>
+                    <option value="geminiApi">Google Gemini API</option>
+                    <option value="openRouterApi">OpenRouter API</option>
+                    <option value="customOpenAi">사내 지정 OpenAI 호환 API</option>
+                  </select>
+                  <input
+                    aria-label="모델명"
+                    className="field-inp"
+                    style={{ width: 190 }}
+                    placeholder="모델명 (비워두면 기본 모델)"
+                    value={llmConfig.model}
+                    onChange={(e) => setLlmConfig({ ...llmConfig, model: e.target.value })}
+                  />
+                </div>
               </div>
               <div className="two-col">
                 <div className="key-row">
                   <input aria-label="OpenAI API 키" type="password" className="field-inp" placeholder="OpenAI API Key (sk-...)" value={openAiKey} onChange={(e) => setOpenAiKey(e.target.value)} />
-                  <button type="button" className="btn-xs primary" onClick={() => saveSecretSafe('openai_api_key', openAiKey).then(() => onToast('OpenAI 키 저장 완료'))}>저장</button>
+                  <button
+                    type="button"
+                    className="btn-xs primary"
+                    onClick={async () => {
+                      await saveSecretSafe('openai_api_key', openAiKey);
+                      setOpenAiKey('');
+                      detectProvidersSafe(llmConfig).then(setProviderStatuses).catch(() => {});
+                      onToast('OpenAI 키 저장 완료');
+                    }}
+                  >저장</button>
                 </div>
                 <div className="key-row">
                   <input aria-label="Anthropic API 키" type="password" className="field-inp" placeholder="Anthropic API Key (sk-ant-...)" value={anthropicKey} onChange={(e) => setAnthropicKey(e.target.value)} />
-                  <button type="button" className="btn-xs primary" onClick={() => saveSecretSafe('anthropic_api_key', anthropicKey).then(() => onToast('Anthropic 키 저장 완료'))}>저장</button>
+                  <button
+                    type="button"
+                    className="btn-xs primary"
+                    onClick={async () => {
+                      await saveSecretSafe('anthropic_api_key', anthropicKey);
+                      setAnthropicKey('');
+                      detectProvidersSafe(llmConfig).then(setProviderStatuses).catch(() => {});
+                      onToast('Anthropic 키 저장 완료');
+                    }}
+                  >저장</button>
                 </div>
                 <div className="key-row">
                   <input aria-label="Google Gemini API 키" type="password" className="field-inp" placeholder="Google Gemini API Key" value={geminiKey} onChange={(e) => setGeminiKey(e.target.value)} />
-                  <button type="button" className="btn-xs primary" onClick={() => saveSecretSafe('gemini_api_key', geminiKey).then(() => onToast('Gemini 키 저장 완료'))}>저장</button>
+                  <button
+                    type="button"
+                    className="btn-xs primary"
+                    onClick={async () => {
+                      await saveSecretSafe('gemini_api_key', geminiKey);
+                      setGeminiKey('');
+                      detectProvidersSafe(llmConfig).then(setProviderStatuses).catch(() => {});
+                      onToast('Gemini 키 저장 완료');
+                    }}
+                  >저장</button>
                 </div>
                 <div className="key-row">
                   <input aria-label="OpenRouter API 키" type="password" className="field-inp" placeholder="OpenRouter API Key" value={openRouterKey} onChange={(e) => setOpenRouterKey(e.target.value)} />
-                  <button type="button" className="btn-xs primary" onClick={() => saveSecretSafe('openrouter_api_key', openRouterKey).then(() => onToast('OpenRouter 키 저장 완료'))}>저장</button>
+                  <button
+                    type="button"
+                    className="btn-xs primary"
+                    onClick={async () => {
+                      await saveSecretSafe('openrouter_api_key', openRouterKey);
+                      setOpenRouterKey('');
+                      detectProvidersSafe(llmConfig).then(setProviderStatuses).catch(() => {});
+                      onToast('OpenRouter 키 저장 완료');
+                    }}
+                  >저장</button>
                 </div>
                 <input
                   className="field-inp"
@@ -375,7 +428,16 @@ export const Modals: React.FC<ModalsProps> = ({
                 />
                 <div className="key-row">
                   <input aria-label="사내 API 키" type="password" className="field-inp" placeholder="사내 API Key (선택)" value={customApiKey} onChange={(e) => setCustomApiKey(e.target.value)} />
-                  <button type="button" className="btn-xs" onClick={() => saveSecretSafe('custom_api_key', customApiKey).then(() => onToast('커스텀 키 저장 완료'))}>저장</button>
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    onClick={async () => {
+                      await saveSecretSafe('custom_api_key', customApiKey);
+                      setCustomApiKey('');
+                      detectProvidersSafe(llmConfig).then(setProviderStatuses).catch(() => {});
+                      onToast('커스텀 키 저장 완료');
+                    }}
+                  >저장</button>
                 </div>
               </div>
             </div>
@@ -504,9 +566,22 @@ export const Modals: React.FC<ModalsProps> = ({
                     const file = e.target.files?.[0];
                     if (!file) return;
                     const txt = await file.text();
-                    const lines = txt.split(/\r?\n/).filter((l) => l.includes('$') && l.includes('$Y'));
-                    onImportMeddra(lines.length || 1200);
-                    onToast(`MedDRA LLT ${lines.length || 1200}건을 로컬 FTS5에 인덱싱했습니다.`);
+                    const imported = await importMeddraTextSafe(txt, 'ko');
+                    const count =
+                      imported !== null
+                        ? imported
+                        : txt
+                            .split(/\r?\n/)
+                            .filter((line) => {
+                              const cols = line.split('$');
+                              return cols.length >= 10 && cols[0].trim().length > 0 && cols[9].trim() === 'Y';
+                            }).length;
+                    onImportMeddra(count);
+                    onToast(
+                      count > 0
+                        ? `MedDRA LLT(Current) ${count.toLocaleString()}건을 로컬 FTS5에 인덱싱했습니다.`
+                        : '유효한 MedDRA Current($Y) 행을 찾지 못했습니다. 파일을 확인하세요.'
+                    );
                   }}
                 />
               </div>

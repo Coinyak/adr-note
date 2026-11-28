@@ -110,13 +110,28 @@ export function rebuildCaseTexts(
         result = result.replace(re, ko);
       });
       result = result
-        .replace(/\([A-Za-z0-9\s\-.,/%]+\)/g, '')
+        .replace(/\((?!\d{6,10}\))[A-Za-z0-9\s\-.,/%]+\)/g, '')
         .replace(/[A-Za-z]+/g, '')
         .replace(/\s*-\s*'/g, " '");
     }
     next.opinion = result.replace(/\s{2,}/g, ' ').replace(/\s+\./g, '.').trim();
   }
   return next;
+}
+
+export function applySafeAbbrText(text: string, orig: string, safe: string): string {
+  if (!text || !orig) return text;
+  const escaped = orig.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (orig.startsWith('.')) {
+    const re = new RegExp(`(^|[^\\d.])${escaped}(?![/A-Za-z0-9])`, 'g');
+    return text.replace(re, `$1${safe}`);
+  }
+  const startsWord = /^[A-Za-z0-9]/.test(orig);
+  const endsWord = /[A-Za-z0-9]$/.test(orig);
+  const prefix = startsWord ? '(?<![A-Za-z0-9])' : '';
+  const suffix = endsWord ? '(?![/A-Za-z0-9])' : '';
+  const re = new RegExp(`${prefix}${escaped}${suffix}`, 'g');
+  return text.replace(re, safe);
 }
 
 export function detectForbiddenAbbrsLocal(text: string): KopsWarning[] {

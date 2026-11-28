@@ -114,6 +114,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                 ['auto', '자동 (구독 CLI / Ollama / API)'],
                 ['codexCli', 'ChatGPT · Codex 구독 CLI'],
                 ['claudeCli', 'Claude Code 구독 CLI'],
+                ['geminiCli', 'Google Gemini 구독 CLI'],
                 ['ollamaLocal', 'Ollama 로컬 (127.0.0.1)'],
                 ['ollamaCloud', 'Ollama Cloud 구독 (ollama.com)'],
                 ['openAiApi', 'OpenAI API 키'],
@@ -171,7 +172,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             spellCheck={false}
             data-placeholder="EMR 원문, 환자 정보, 이미지(Ctrl+V)를 붙여넣거나 요청을 입력하세요…"
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                 e.preventDefault();
                 submit();
               }
