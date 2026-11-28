@@ -1,0 +1,243 @@
+export type WorkflowStep = 1 | 2 | 3;
+export type DeskTheme = 'clean' | 'warm' | 'sage';
+export type PolicyMode = 'clinical' | 'strict' | 'academic';
+export type ChatScope = 'write' | 'edit' | 'review';
+
+export type ProviderKind =
+  | 'auto'
+  | 'codexCli'
+  | 'claudeCli'
+  | 'geminiCli'
+  | 'ollamaLocal'
+  | 'ollamaCloud'
+  | 'openAiApi'
+  | 'anthropicApi'
+  | 'geminiApi'
+  | 'openRouterApi'
+  | 'customOpenAi';
+
+export interface LlmConfig {
+  provider: ProviderKind;
+  model: string;
+  ollamaLocalUrl: string;
+  ollamaCloudUrl: string;
+  customBaseUrl: string;
+  maskPhiForCloud: boolean;
+}
+
+export interface ProviderStatus {
+  id: string;
+  label: string;
+  category: string;
+  available: boolean;
+  detail: string;
+  models: string[];
+}
+
+export interface MetaField {
+  k: string;
+  v: string;
+}
+
+export interface AdrRow {
+  term: string;
+  meddra: string;
+  startDate: string;
+  endDate: string;
+  timeNote: string;
+  outcome: string;
+  sae: string;
+  action: string;
+}
+
+export interface SuspectRow {
+  drug: string;
+  kpicQuery: string;
+  dose: string;
+  doseNote: string;
+  freq: string;
+  interval: string;
+  startDate: string;
+  endDate: string;
+  indication: string;
+  meddraCode: string;
+  action: string;
+  rechallenge: string;
+  lot: string;
+}
+
+export interface ConcomRow {
+  drug: string;
+  kpicQuery: string;
+  dose: string;
+  doseNote: string;
+  freq: string;
+  interval: string;
+  startDate: string;
+  endDate: string;
+  indication: string;
+  meddraCode: string;
+  action: string;
+  note: string;
+}
+
+export interface FixSuggestion {
+  id: string;
+  type: 'spell' | 'clinical';
+  typeLabel: string;
+  orig: string;
+  sugg: string;
+  desc: string;
+  applied: boolean;
+  dictAdded: boolean;
+  appliedTo: string | null;
+}
+
+export interface ConditionShift {
+  term: string;
+  tip: string;
+  result: string;
+}
+
+export interface DoubtItem {
+  id: string;
+  text: string;
+  resolved: boolean;
+}
+
+export interface EvalSummary {
+  who: string;
+  kor: string;
+  naranjo: string;
+  ctcae: string;
+  conditions: ConditionShift[];
+  kaersBox: string;
+  emrBox: string;
+  doubts: DoubtItem[];
+}
+
+export interface LiteratureItem {
+  drug: string;
+  role: string;
+  status: string;
+  quote: string;
+  sourceLabel: string;
+  url: string;
+}
+
+export interface MeddraTag {
+  ko: string;
+  en: string;
+  code: string;
+}
+
+export interface TimelineEvent {
+  time: string;
+  label: string;
+  tag: string;
+  pct: number;
+  endPct?: number;
+  single: boolean;
+  adr: boolean;
+  detail: string;
+}
+
+export interface OpinionParts {
+  clinical: string;
+  concomDiff: string;
+  literature: string;
+  severity: string;
+  rechallenge: string;
+}
+
+export interface AdrCase {
+  id: string;
+  dateSort: string;
+  dateBadge: string;
+  shortLabel: string;
+  patientName: string;
+  regNo: string;
+  sexAge: string;
+  dept: string;
+  dx: string;
+  isBlank: boolean;
+  showMeta: boolean;
+  showOpinion: boolean;
+  meta: MetaField[];
+  suspectedDrug: string;
+  severityRank: number;
+  title: string;
+  rawEmr: string;
+  adrRows: AdrRow[];
+  suspectRows: SuspectRow[];
+  concomRows: ConcomRow[];
+  detailTimeline?: (withReg: boolean) => string;
+  detailProse?: (withReg: boolean) => string;
+  opinionPartsText?: OpinionParts;
+  detail: string;
+  opinion: string;
+  customDetailEdited?: boolean;
+  customOpinionEdited?: boolean;
+  fixes: FixSuggestion[];
+  evalSummary: EvalSummary;
+  timeline: TimelineEvent[];
+  evidence: LiteratureItem[];
+  meddra: MeddraTag[];
+}
+
+export interface CustomRule {
+  id: string;
+  text: string;
+  enabled: boolean;
+}
+
+export interface ReportConfig {
+  sections: {
+    patient: boolean;
+    adr: boolean;
+    detail: boolean;
+    opinion: boolean;
+    suspect: boolean;
+    concom: boolean;
+    refs: boolean;
+  };
+  showRegNo: boolean;
+  detailStyle: 'timeline' | 'prose';
+  evalTools: {
+    who: boolean;
+    kor: boolean;
+    naranjo: boolean;
+    ctcae: boolean;
+  };
+  opinionParts: {
+    clinical: boolean;
+    concomDiff: boolean;
+    literature: boolean;
+    causality: boolean;
+    severity: boolean;
+    rechallenge: boolean;
+  };
+  ending: 'concise' | 'polite';
+  customRules: CustomRule[];
+}
+
+export interface KopsWarning {
+  orig: string;
+  safe: string;
+  reason: string;
+}
+
+export interface PathBCase {
+  id: string;
+  title: string;
+  emr: string;
+  detail: string;
+  evalText: string;
+}
+
+export interface UserRefItem {
+  id: string;
+  name: string;
+  role: string;
+  summary: string;
+}

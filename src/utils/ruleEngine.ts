@@ -1,0 +1,175 @@
+import type { AdrCase, KopsWarning, MetaField, ReportConfig } from '../types/adr';
+
+export function formatDateDigits(raw: string): string {
+  const digits = (raw || '').replace(/\D/g, '').slice(0, 8);
+  if (digits.length > 6) return `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6)}`;
+  if (digits.length > 4) return `${digits.slice(0, 4)}-${digits.slice(4)}`;
+  return digits;
+}
+
+export function formatMeddraKoCode(term: string, code?: string): string {
+  const t = (term || '').trim();
+  const c = (code || '').trim();
+  if (!c || t.includes(c)) return t;
+  return `${t}(${c})`;
+}
+
+export function toPoliteSentence(s: string): string {
+  const t = String(s || '').trim().replace(/\.$/, '');
+  return t
+    .replace(/임$/, '입니다.')
+    .replace(/함$/, '합니다.')
+    .replace(/됨$/, '됩니다.')
+    .replace(/음$/, '습니다.');
+}
+
+const EN_TO_KO_MAP: Array<[RegExp, string]> = [
+  [/약학정보원\s*\(KPIC\)/gi, '약학정보원'],
+  [/Daratumumab/gi, '다라투무맙'],
+  [/Bortezomib/gi, '보르테조밉'],
+  [/Pyrazinamide/gi, '피라진아미드'],
+  [/Isoniazid/gi, '이소니아지드'],
+  [/Rifampin/gi, '리팜핀'],
+  [/Ropivacaine/gi, '로피바카인'],
+  [/Pethidine/gi, '페치딘'],
+  [/Meperidine/gi, '메페리딘'],
+  [/FDA\s*DailyMed/gi, '미국 식약처 허가사항'],
+  [/NIH\s*LiverTox/gi, '미국 간독성 데이터베이스'],
+  [/\bIRR\b/g, '주입관련반응'],
+  [/\bKPIC\b/g, '약학정보원'],
+  [/\bEMR\b/g, '전자의무기록'],
+  [/\bCTCAE\b/g, '표준 중증도'],
+  [/Probable\s*\(상당히 확실함\)/gi, '상당히 확실함'],
+  [/\bProbable\b/gi, '상당히 확실함'],
+  [/\bCertain\b/gi, '확실함'],
+  [/\bPossible\b/gi, '가능함'],
+  [/\bNaranjo\b/gi, '나란조'],
+  [/\bALT\b/g, '간수치'],
+  [/\bULN\b/g, '정상상한'],
+];
+
+export function rebuildCaseTexts(
+  c: AdrCase,
+  reportConfig: ReportConfig,
+  forceEvenIfEdited = false
+): AdrCase {
+  const next = { ...c };
+  if (next.isBlank && !next.detailTimeline) return next;
+
+  const activeRules = (reportConfig.customRules || []).filter((r) => r.enabled).map((r) => r.text);
+  const rulesText = activeRules.join(' ');
+  const hideWhoWord = /who-umc/i.test(rulesText) && /(언급|빼|제외|쓰지|숨겨|생략|말라|마라|마)/.test(rulesText);
+  const forcePolite = /(존댓말|정중|높임|습니다|됩니다)/.test(rulesText);
+  const forceConcise = !forcePolite && /(간결체|보고체|반말|개조식)/.test(rulesText);
+  const shortSummary = /(2문장|짧게|간결하게\s*요약|핵심만)/.test(rulesText);
+  const hideEnglish = /영문/.test(rulesText) && /(제외|빼|말고|한글만)/.test(rulesText);
+
+  if (!next.customDetailEdited || forceEvenIfEdited) {
+    if (next.detailTimeline && next.detailProse) {
+      next.detail =
+        reportConfig.detailStyle === 'timeline'
+          ? next.detailTimeline(reportConfig.showRegNo)
+          : next.detailProse(reportConfig.showRegNo);
+    }
+  }
+
+  if ((!next.customOpinionEdited || forceEvenIfEdited) && next.opinionPartsText) {
+    const p = next.opinionPartsText;
+    const ev = next.evalSummary;
+    const segs: string[] = [];
+    if (reportConfig.opinionParts.clinical && p.clinical) segs.push(p.clinical);
+    if (reportConfig.opinionParts.concomDiff && p.concomDiff) segs.push(p.concomDiff);
+    if (reportConfig.opinionParts.literature && p.literature) segs.push(p.literature);
+    if (reportConfig.opinionParts.causality) {
+      const parts: string[] = [];
+      if (reportConfig.evalTools.who) {
+        parts.push(hideWhoWord ? `인과관계 기준상 '${ev.who}'` : `WHO-UMC '${ev.who.split(' ')[0]}'`);
+      }
+      if (reportConfig.evalTools.kor) parts.push(`한국형 v2.0 ${ev.kor}`);
+      if (reportConfig.evalTools.naranjo) parts.push(`Naranjo ${ev.naranjo}`);
+      if (parts.length) {
+        segs.push(hideWhoWord ? `${parts.join(', ')}으로 평가함` : `인과성은 ${parts.join(', ')}으로 평가함`);
+      }
+    }
+    if (reportConfig.opinionParts.severity && p.severity) segs.push(p.severity);
+    if (reportConfig.opinionParts.rechallenge && p.rechallenge) segs.push(p.rechallenge);
+
+    const usedSegs = shortSummary ? segs.slice(0, 2) : segs;
+    const usePolite = forcePolite || (!forceConcise && reportConfig.ending === 'polite');
+    let result = usedSegs
+      .map((s) => {
+        const clean = s.trim();
+        const formatted = usePolite ? toPoliteSentence(clean) : clean.endsWith('.') ? clean : `${clean}.`;
+        return formatted.endsWith('.') ? formatted : `${formatted}.`;
+      })
+      .join(' ');
+
+    if (hideWhoWord) result = result.replace(/WHO-UMC\s*/gi, '');
+    if (hideEnglish) {
+      EN_TO_KO_MAP.forEach(([re, ko]) => {
+        result = result.replace(re, ko);
+      });
+      result = result
+        .replace(/\([A-Za-z0-9\s\-.,/%]+\)/g, '')
+        .replace(/[A-Za-z]+/g, '')
+        .replace(/\s*-\s*'/g, " '");
+    }
+    next.opinion = result.replace(/\s{2,}/g, ' ').replace(/\s+\./g, '.').trim();
+  }
+  return next;
+}
+
+export function detectForbiddenAbbrsLocal(text: string): KopsWarning[] {
+  if (!text.trim()) return [];
+  const warns: KopsWarning[] = [];
+  const addWarn = (orig: string, safe: string, reason: string) => {
+    if (!warns.some((w) => w.orig === orig)) warns.push({ orig, safe, reason });
+  };
+  const rules: Array<{ re: RegExp; fn: (m: RegExpExecArray) => void }> = [
+    {
+      re: /(^|[^A-Za-z0-9])(\d+)\s+U(?![/A-Za-z0-9])/g,
+      fn: (m) => addWarn(m[0].trim(), `${m[2]} Unit`, 'KOPS·ISMP 금지약어 "U" → "0"이나 "4"로 오인 위험'),
+    },
+    { re: /\bIU\b/g, fn: () => addWarn('IU', 'International Unit', 'KOPS·ISMP 주의약어 "IU" → "IV" 또는 "10"으로 오인 위험') },
+    { re: /\bQD\b/g, fn: () => addWarn('QD', '1일 1회(매일)', 'KOPS·ISMP 금지약어 "QD" → QOD(격일)와 혼동 위험') },
+    { re: /\bQOD\b/g, fn: () => addWarn('QOD', '격일(2일 1회)', 'KOPS·ISMP 금지약어 "QOD" → QD(매일)와 혼동 위험') },
+    { re: /\bMSO4\b/g, fn: () => addWarn('MSO4', 'Morphine sulfate', 'KOPS·ISMP 혼동약어 "MSO4" → MgSO4와 오인 위험') },
+    { re: /\bMgSO4\b/g, fn: () => addWarn('MgSO4', 'Magnesium sulfate', 'KOPS·ISMP 혼동약어 "MgSO4" → MSO4와 오인 위험') },
+    {
+      re: /\b(\d+)\.0\s*(mg|g|mL|mcg|µg)\b/gi,
+      fn: (m) => addWarn(m[0], `${m[1]}${m[2]}`, '소수점 뒤 불필요한 영(.0) → 소수점 미인지 시 10배 과량 오인'),
+    },
+    {
+      re: /(^|[^\d.])\.(\d+\s*(?:mg|g|mL|mcg|µg))\b/gi,
+      fn: (m) => addWarn(`.${m[2]}`, `0.${m[2]}`, '선행 영 누락(.5 등) → 소수점 미인지 시 10배 과량 오인'),
+    },
+  ];
+  rules.forEach((r) => {
+    let m: RegExpExecArray | null;
+    while ((m = r.re.exec(text)) !== null) r.fn(m);
+  });
+  return warns;
+}
+
+export function parsePatientMetaFromText(text: string, existing: MetaField[]): MetaField[] {
+  const next = existing.map((m) => ({ ...m }));
+  const upsert = (k: string, v: string) => {
+    const f = next.find((x) => x.k === k);
+    if (f) f.v = v;
+    else next.push({ k, v });
+  };
+  const nameM = text.match(/([가-힣]{1}[OO○*]{2}|환자\s*[:：]\s*([가-힣]+))/);
+  const regM = text.match(/(\d{4}-\d{4})/);
+  const ageM = text.match(/(\d{2,3})\s*세/);
+  const sexM = text.match(/(남성|여성|남|여)/);
+  const dateM = text.match(/(\d{4}년\s*\d{1,2}월\s*\d{1,2}일)/);
+  if (nameM) upsert('성명', nameM[2] || nameM[1]);
+  if (regM) upsert('등록번호', regM[1]);
+  if (ageM || sexM) {
+    const s = sexM ? (sexM[1].startsWith('여') ? '여' : '남') : '여';
+    const a = ageM ? `${ageM[1]}세` : '';
+    upsert('성별/연령', `${s}/${a}`.replace(/\/$/, ''));
+  }
+  if (dateM) upsert('증상발현일', dateM[1]);
+  return next;
+}
