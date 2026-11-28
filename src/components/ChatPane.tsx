@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import type { ChatScope, LlmConfig, ProviderKind } from '../types/adr';
+import type { ChatScope, LlmConfig, ProviderKind, ProviderStatus } from '../types/adr';
 
 interface ChatMessage {
   id: string;
@@ -19,7 +19,9 @@ interface ChatPaneProps {
   chatScope: ChatScope;
   setChatScope: (s: ChatScope) => void;
   llmConfig: LlmConfig;
+  providerStatuses: ProviderStatus[];
   onChangeProvider: (p: ProviderKind) => void;
+  onChangeModel: (model: string) => void;
   workspacePath: string;
   composerRef: React.RefObject<HTMLDivElement | null>;
   onSend: (text: string, attachments: string[], imagesBase64?: string[], attachedTexts?: string[]) => void;
@@ -48,7 +50,9 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   chatScope,
   setChatScope,
   llmConfig,
+  providerStatuses,
   onChangeProvider,
+  onChangeModel,
   workspacePath,
   composerRef,
   onSend,
@@ -124,11 +128,33 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 
       <div className="chat-composer-wrap">
         {pop === 'model' && (
-          <div className="mini-pop open">
+          <div className="mini-pop open" style={{ maxHeight: 330, overflowY: 'auto' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
               <h5 style={{ margin: 0 }}>AI 연결 · 모델 선택</h5>
               <button type="button" className="btn-xs" onClick={() => { setPop(null); onOpenLlmSettings(); }}>상세 키·구독 설정</button>
             </div>
+            {(() => {
+              const curModels =
+                providerStatuses.find((p) => p.id === llmConfig.provider)?.models ||
+                providerStatuses.flatMap((p) => (p.available ? p.models : []));
+              return (
+                <div style={{ marginBottom: 8 }}>
+                  <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 3 }}>사용할 모델 (LLM)</div>
+                  <select
+                    aria-label="채팅 모델 선택"
+                    className="policy-select"
+                    style={{ width: '100%' }}
+                    value={llmConfig.model}
+                    onChange={(e) => onChangeModel(e.target.value)}
+                  >
+                    <option value="">기본 모델 (자동)</option>
+                    {Array.from(new Set(curModels)).map((m) => (
+                      <option key={m} value={m}>{m}</option>
+                    ))}
+                  </select>
+                </div>
+              );
+            })()}
             {(
               [
                 ['auto', '자동 (구독 CLI / Ollama / API)'],
@@ -140,6 +166,8 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                 ['openAiApi', 'OpenAI API 키'],
                 ['anthropicApi', 'Anthropic Claude API 키'],
                 ['geminiApi', 'Google Gemini API 키'],
+                ['openRouterApi', 'OpenRouter API 키'],
+                ['customOpenAi', '사내 지정 OpenAI 호환 API'],
               ] as const
             ).map(([k, lbl]) => (
               <button
@@ -148,7 +176,6 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                 className={`mini-opt ${llmConfig.provider === k ? 'active' : ''}`}
                 onClick={() => {
                   onChangeProvider(k);
-                  setPop(null);
                 }}
               >
                 <span>{lbl}</span>
@@ -267,7 +294,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           <div className="composer-bar">
             <div className="composer-tools">
               <button type="button" className="cmp-btn" onClick={() => setPop(pop === 'model' ? null : 'model')}>
-                {PROVIDER_SHORT_LABELS[llmConfig.provider]} ▾
+                {PROVIDER_SHORT_LABELS[llmConfig.provider]}{llmConfig.model ? ` · ${llmConfig.model}` : ''} ▾
               </button>
               <button type="button" className="cmp-btn" onClick={() => fileInputRef.current?.click()}>
                 파일

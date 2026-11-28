@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { QUICK_RULE_CHIPS } from '../constants/kaers';
-import { detectProvidersSafe, saveSecretSafe } from '../services/tauriBridge';
+import { saveSecretSafe } from '../services/tauriBridge';
 import type {
   LlmConfig,
   PathBCase,
@@ -16,6 +16,8 @@ interface OnboardingWizardProps {
   onSkipAll: () => void;
   llmConfig: LlmConfig;
   setLlmConfig: (next: LlmConfig) => void;
+  providerStatuses: ProviderStatus[];
+  onRefreshProviders: () => Promise<void>;
   policy: PolicyMode;
   onChangePolicy: (p: PolicyMode) => void;
   reportConfig: ReportConfig;
@@ -54,7 +56,7 @@ const API_GUIDES: Array<{
     steps: [
       'platform.openai.com/api-keys 로그인 후 [+ Create new secret key]를 누릅니다.',
       '생성된 키(sk-로 시작)를 복사해 아래 칸에 붙여넣습니다.',
-      '[안전 저장]을 누르면 macOS 키체인 / Windows 자격 증명에 암호화 보관됩니다.',
+      '[안전 저장]을 누르면 로컬 보안 설정 폴더(소유자 전용 권한)에 안전하게 저장됩니다.',
     ],
   },
   {
@@ -67,7 +69,7 @@ const API_GUIDES: Array<{
     steps: [
       'console.anthropic.com/settings/keys 에서 [+ Create Key]를 클릭합니다.',
       '발급된 키(sk-ant-로 시작)를 복사해 아래에 붙여넣습니다.',
-      '[안전 저장]을 누르면 OS 보안 저장소에 안전하게 보관됩니다.',
+      '[안전 저장]을 누르면 로컬 보안 설정 폴더에 안전하게 보관됩니다.',
     ],
   },
   {
@@ -113,6 +115,8 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   onSkipAll,
   llmConfig,
   setLlmConfig,
+  providerStatuses,
+  onRefreshProviders,
   policy,
   onChangePolicy,
   reportConfig,
@@ -126,7 +130,6 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   const [dir, setDir] = useState<'next' | 'prev'>('next');
   const [guideTab, setGuideTab] = useState<(typeof API_GUIDES)[number]['id']>('openAiApi');
   const [keyDraft, setKeyDraft] = useState('');
-  const [providers, setProviders] = useState<ProviderStatus[]>([]);
   const [ruleInput, setRuleInput] = useState('');
 
   const [pbTitle, setPbTitle] = useState('');
@@ -134,19 +137,14 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   const [pbDetail, setPbDetail] = useState('');
   const [pbEval, setPbEval] = useState('');
 
-  useEffect(() => {
-    detectProvidersSafe(llmConfig).then(setProviders).catch(() => {});
-    // Probe available tools on this PC once when onboarding opens.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   const goStep = (next: number) => {
     setDir(next >= step ? 'next' : 'prev');
     setStep(Math.max(0, Math.min(STEP_KICKERS.length - 1, next)));
   };
 
   const activeGuide = API_GUIDES.find((g) => g.id === guideTab) || API_GUIDES[0];
-  const readyProviders = providers.filter((p) => p.available);
+  const readyProviders = providerStatuses.filter((p) => p.available);
+  const guideModels = providerStatuses.find((p) => p.id === activeGuide.id)?.models || [];
 
   const selectAiMode = (provider: ProviderKind, nextGuide?: (typeof API_GUIDES)[number]['id']) => {
     setLlmConfig({ ...llmConfig, provider });
@@ -286,33 +284,54 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                       ))}
                     </ol>
                     {activeGuide.secretKey && (
-                      <div className="key-row" style={{ marginTop: 4 }}>
-                        <input
-                          aria-label={`${activeGuide.tabLabel} 키 입력`}
-                          type="password"
-                          className="field-inp"
-                          placeholder={activeGuide.placeholder}
-                          value={keyDraft}
-                          onChange={(e) => setKeyDraft(e.target.value)}
-                        />
-                        <button
-                          type="button"
-                          className="btn-primary-sm"
-                          onClick={async () => {
-                            if (!keyDraft.trim()) {
-                              onToast('발급받은 API 키를 먼저 붙여넣어 주세요.');
-                              return;
-                            }
-                            await saveSecretSafe(activeGuide.secretKey!, keyDraft);
-                            setKeyDraft('');
-                            setLlmConfig({ ...llmConfig, provider: activeGuide.id as ProviderKind });
-                            detectProvidersSafe(llmConfig).then(setProviders).catch(() => {});
-                            onToast(`${activeGuide.tabLabel} 키를 OS 안전 저장소에 저장했습니다.`);
-                          }}
-                        >
-                          안전 저장
-                        </button>
-                      </div>
+                      <>
+                        <div className="key-row" style={{ marginTop: 4 }}>
+                          <input
+                            aria-label={`${activeGuide.tabLabel} 키 입력`}
+                            type="password"
+                            className="field-inp"
+                            placeholder={activeGuide.placeholder}
+                            value={keyDraft}
+                            onChange={(e) => setKeyDraft(e.target.value)}
+                          />
+                          <button
+                            type="button"
+                            className="btn-primary-sm"
+                            onClick={async () => {
+                              if (!keyDraft.trim()) {
+                                onToast('발급받은 API 키를 먼저 붙여넣어 주세요.');
+                                return;
+                              }
+                              await saveSecretSafe(activeGuide.secretKey!, keyDraft);
+                              setKeyDraft('');
+                              setLlmConfig({ ...llmConfig, provider: activeGuide.id as ProviderKind, model: '' });
+                              await onRefreshProviders();
+                              onToast(`${activeGuide.tabLabel} 키를 저장하고 기본 연결로 지정했습니다.`);
+                            }}
+                          >
+                            안전 저장
+                          </button>
+                        </div>
+                        {guideModels.length > 0 && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
+                            <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--ink-soft)', whiteSpace: 'nowrap' }}>사용할 모델:</span>
+                            <select
+                              aria-label="온보딩 모델 선택"
+                              className="policy-select"
+                              style={{ flex: 1 }}
+                              value={guideModels.includes(llmConfig.model) ? llmConfig.model : ''}
+                              onChange={(e) =>
+                                setLlmConfig({ ...llmConfig, provider: activeGuide.id as ProviderKind, model: e.target.value })
+                              }
+                            >
+                              <option value="">기본 모델 (자동)</option>
+                              {guideModels.map((m) => (
+                                <option key={m} value={m}>{m}</option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
                 </>

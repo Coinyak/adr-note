@@ -11,6 +11,7 @@ import {
   detectForbiddenAbbrsLocal,
   formatDateDigits,
   formatMeddraKoCode,
+  isClinicalWorkRequest,
   parsePatientMetaFromText,
   rebuildCaseTexts,
 } from '../utils/ruleEngine';
@@ -168,5 +169,12 @@ describe('KAERS constants & rule engine', () => {
     expect(out2.opinion).not.toContain('WHO-UMC');
     expect(out2.opinion).toContain('Daratumumab');
     expect(out2.opinion).toContain('타당합니다.');
+  });
+
+  test('distinguishes casual greetings from clinical report requests', () => {
+    expect(isClinicalWorkRequest('하이', [])).toBe(false);
+    expect(isClinicalWorkRequest('안녕하세요', [])).toBe(false);
+    expect(isClinicalWorkRequest('Daratumumab 이상반응 검토해줘', [])).toBe(true);
+    expect(isClinicalWorkRequest('정리해줘', ['파일: emr.txt'])).toBe(true);
   });
 });

@@ -51,7 +51,7 @@ describe('ADR Note 3-pane workspace integration', () => {
     expect(screen.getByText('자유 규칙 2개 적용중')).toBeInTheDocument();
   });
 
-  test('opens LLM settings showing Subscription CLIs, Direct API Keys, and Ollama Local/Cloud', async () => {
+  test('opens LLM settings showing Subscription CLIs, Direct API Keys, and Ollama Local/Cloud with model selector', async () => {
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: /LLM · 구독 · API/ }));
     await waitFor(() => {
@@ -60,7 +60,13 @@ describe('ADR Note 3-pane workspace integration', () => {
     expect(screen.getAllByText(/Ollama 로컬/).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByLabelText('OpenAI API 키')).toBeInTheDocument();
     expect(screen.getByLabelText('Ollama Cloud API 키')).toBeInTheDocument();
+    expect(screen.getByLabelText('모델 선택')).toBeInTheDocument();
     expect(screen.getByLabelText('모델명')).toBeInTheDocument();
+
+    // Selecting Ollama Cloud populates live/curated Ollama models in the dropdown
+    fireEvent.change(screen.getByLabelText('기본 프로바이더 선택'), { target: { value: 'ollamaCloud' } });
+    const modelSelect = screen.getByLabelText('모델 선택') as HTMLSelectElement;
+    expect(within(modelSelect).getByRole('option', { name: 'gemma4:31b' })).toBeInTheDocument();
   });
 
   test('isolates undo stack per case and guards Korean IME Enter in chat composer', () => {

@@ -12,6 +12,7 @@ import {
   SEED_CASES,
 } from './data/seedCases';
 import {
+  detectProvidersSafe,
   evaluateCausalitySafe,
   fetchLiteratureSafe,
   getWorkspacePathSafe,
@@ -39,11 +40,17 @@ import type {
   LlmConfig,
   PathBCase,
   PolicyMode,
+  ProviderStatus,
   ReportConfig,
   UserRefItem,
   WorkflowStep,
 } from './types/adr';
-import { applySafeAbbrText, parsePatientMetaFromText, rebuildCaseTexts } from './utils/ruleEngine';
+import {
+  applySafeAbbrText,
+  isClinicalWorkRequest,
+  parsePatientMetaFromText,
+  rebuildCaseTexts,
+} from './utils/ruleEngine';
 
 function parseStyleRulesMd(md: string): CustomRule[] {
   const rules: CustomRule[] = [];
@@ -184,6 +191,7 @@ export const App: React.FC = () => {
     customBaseUrl: '',
     maskPhiForCloud: true,
   });
+  const [providerStatuses, setProviderStatuses] = useState<ProviderStatus[]>([]);
   const [messages, setMessages] = useState<Array<{ id: string; sender: 'user' | 'ai'; text: string; meta: string }>>([]);
   const [activeModal, setActiveModal] = useState<string | null>(null);
   const [modalSubTab, setModalSubTab] = useState<string>('wiki');
@@ -214,6 +222,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     let cancelled = false;
     getWorkspacePathSafe().then((p) => { if (!cancelled) setWorkspacePath(p); }).catch(() => {});
+    detectProvidersSafe(llmConfig).then((list) => { if (!cancelled) setProviderStatuses(list); }).catch(() => {});
     Promise.all([
       loadCasesSafe(),
       readStyleRulesSafe(),
@@ -500,32 +509,52 @@ export const App: React.FC = () => {
       return;
     }
 
-    const scopeLabel = chatScope === 'write' ? '1단계(쓰기 초안 작성)' : chatScope === 'edit' ? '2단계(맞춤법·임상표현 첨삭)' : '3단계(인과성·문헌 전체 리뷰)';
-    const rulesPrompt = reportConfig.customRules.filter((r) => r.enabled).map((r) => `- ${r.text}`).join('\n');
-    const wikiPrompt = userRefs.map((r) => `- [${r.role}] ${r.name}: ${r.summary.slice(0, 400)}`).join('\n');
-    const pathBPrompt = pathBCases
-      .slice(0, 3)
-      .map((pb) => `- [${pb.title}] EMR:${pb.emr.slice(0, 220)} | 상세:${pb.detail.slice(0, 220)} | 평가:${pb.evalText.slice(0, 220)}`)
+    const historyBlock = messages
+      .slice(-4)
+      .map((m) => `${m.sender === 'user' ? '사용자' : 'AI'}: ${m.text}`)
       .join('\n');
-    const caseContext = [
-      `제목: ${targetCaseSnap.title}`,
-      `성명: ${targetCaseSnap.patientName || '(미상)'}, 성별/연령: ${targetCaseSnap.sexAge || '-'}`,
-      `의심약: ${targetCaseSnap.suspectRows.map((s) => s.drug).join(', ') || targetCaseSnap.suspectedDrug}`,
-      `이상반응: ${targetCaseSnap.adrRows.map((a) => `${a.term}(${a.meddra})`).join(', ')}`,
-      `현재 상세내용:\n${targetCaseSnap.detail.slice(0, 1800)}`,
-      `현재 검토의견:\n${targetCaseSnap.opinion.slice(0, 1000)}`,
-    ].join('\n');
     const attachedBlock = attachedTexts.length ? `\n\n${attachedTexts.join('\n\n')}` : '';
+    const clinicalRequest = isClinicalWorkRequest(text, attachments);
 
-    const systemPrompt = [
-      '임상 약물유해반응(ADR) 전문 어시스턴트.',
-      `[요청 실행 범위] ${scopeLabel}`,
-      `[활성 자유 규칙]\n${rulesPrompt || '(없음)'}`,
-      `[참고자료(LLM Wiki)]\n${wikiPrompt || '(없음)'}`,
-      `[경로 B 학습 사례(스타일 기준)]\n${pathBPrompt || '(없음)'}`,
-      `[현재 A4 보고서 상태]\n${caseContext}`,
-      '보고서 본문을 수정해야 하면 응답 마지막에 ```adr-update\\n{"title":"...","detail":"...","opinion":"..."}\\n``` 형식으로 수정할 필드만 JSON으로 출력하세요.',
-    ].join('\n\n');
+    let systemPrompt = '';
+    if (!clinicalRequest) {
+      systemPrompt = [
+        '당신은 ADR Note의 임상 약물유해반응 전문 AI 어시스턴트입니다.',
+        '사용자가 인사("하이", "안녕")나 짧은 일반 대화를 건넬 때는 현재 화면에 열린 보고서를 임의로 분석하거나 요약하지 말고, 자연스럽고 간결하게 한국어로 답하세요.',
+        historyBlock ? `[최근 대화]\n${historyBlock}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+    } else {
+      const scopeLabel = chatScope === 'write' ? '1단계(쓰기 초안 작성)' : chatScope === 'edit' ? '2단계(맞춤법·임상표현 첨삭)' : '3단계(인과성·문헌 전체 리뷰)';
+      const rulesPrompt = reportConfig.customRules.filter((r) => r.enabled).map((r) => `- ${r.text}`).join('\n');
+      const wikiPrompt = userRefs.map((r) => `- [${r.role}] ${r.name}: ${r.summary.slice(0, 400)}`).join('\n');
+      const pathBPrompt = pathBCases
+        .slice(0, 3)
+        .map((pb) => `- [${pb.title}] EMR:${pb.emr.slice(0, 220)} | 상세:${pb.detail.slice(0, 220)} | 평가:${pb.evalText.slice(0, 220)}`)
+        .join('\n');
+      const caseContext = [
+        `제목: ${targetCaseSnap.title}`,
+        `성명: ${targetCaseSnap.patientName || '(미상)'}, 성별/연령: ${targetCaseSnap.sexAge || '-'}`,
+        `의심약: ${targetCaseSnap.suspectRows.map((s) => s.drug).join(', ') || targetCaseSnap.suspectedDrug}`,
+        `이상반응: ${targetCaseSnap.adrRows.map((a) => `${a.term}(${a.meddra})`).join(', ')}`,
+        `현재 상세내용:\n${targetCaseSnap.detail.slice(0, 1800)}`,
+        `현재 검토의견:\n${targetCaseSnap.opinion.slice(0, 1000)}`,
+      ].join('\n');
+
+      systemPrompt = [
+        '임상 약물유해반응(ADR) 전문 어시스턴트.',
+        `[요청 실행 범위] ${scopeLabel}`,
+        `[활성 자유 규칙]\n${rulesPrompt || '(없음)'}`,
+        `[참고자료(LLM Wiki)]\n${wikiPrompt || '(없음)'}`,
+        `[경로 B 학습 사례(스타일 기준)]\n${pathBPrompt || '(없음)'}`,
+        `[현재 A4 보고서 상태]\n${caseContext}`,
+        historyBlock ? `[최근 대화]\n${historyBlock}` : '',
+        '보고서 본문을 수정해야 하면 응답 마지막에 ```adr-update\\n{"title":"...","detail":"...","opinion":"..."}\\n``` 형식으로 수정할 필드만 JSON으로 출력하세요.',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+    }
 
     const live = await sendLlmChatSafe({
       config: llmConfig,
@@ -537,34 +566,36 @@ export const App: React.FC = () => {
 
     if (live.ok) {
       let cleanReply = live.data.reply;
-      const updateMatch = live.data.reply.match(/```adr-update\s*([\s\S]*?)```/);
       let appliedFields: string[] = [];
-      if (updateMatch) {
-        try {
-          const parsed = JSON.parse(updateMatch[1]) as Partial<Pick<AdrCase, 'title' | 'detail' | 'opinion'>>;
-          updateCaseById(
-            targetCaseId,
-            (prev) => ({
-              ...prev,
-              title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title.trim() : prev.title,
-              detail: typeof parsed.detail === 'string' ? parsed.detail : prev.detail,
-              opinion: typeof parsed.opinion === 'string' ? parsed.opinion : prev.opinion,
-              customDetailEdited: typeof parsed.detail === 'string' ? true : prev.customDetailEdited,
-              customOpinionEdited: typeof parsed.opinion === 'string' ? true : prev.customOpinionEdited,
-            }),
-            true
-          );
-          if (typeof parsed.title === 'string' && parsed.title.trim()) appliedFields.push('제목');
-          if (typeof parsed.detail === 'string') appliedFields.push('상세내용');
-          if (typeof parsed.opinion === 'string') appliedFields.push('검토의견');
-          cleanReply = live.data.reply.replace(/```adr-update[\s\S]*?```/, '').trim();
-        } catch {
-          // keep plain text reply if JSON fence is malformed
+      if (clinicalRequest) {
+        const updateMatch = live.data.reply.match(/```adr-update\s*([\s\S]*?)```/);
+        if (updateMatch) {
+          try {
+            const parsed = JSON.parse(updateMatch[1]) as Partial<Pick<AdrCase, 'title' | 'detail' | 'opinion'>>;
+            updateCaseById(
+              targetCaseId,
+              (prev) => ({
+                ...prev,
+                title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title.trim() : prev.title,
+                detail: typeof parsed.detail === 'string' ? parsed.detail : prev.detail,
+                opinion: typeof parsed.opinion === 'string' ? parsed.opinion : prev.opinion,
+                customDetailEdited: typeof parsed.detail === 'string' ? true : prev.customDetailEdited,
+                customOpinionEdited: typeof parsed.opinion === 'string' ? true : prev.customOpinionEdited,
+              }),
+              true
+            );
+            if (typeof parsed.title === 'string' && parsed.title.trim()) appliedFields.push('제목');
+            if (typeof parsed.detail === 'string') appliedFields.push('상세내용');
+            if (typeof parsed.opinion === 'string') appliedFields.push('검토의견');
+            cleanReply = live.data.reply.replace(/```adr-update[\s\S]*?```/, '').trim();
+          } catch {
+            // keep plain text reply if JSON fence is malformed
+          }
         }
-      }
-      setCurStep(chatScope === 'write' ? 1 : chatScope === 'edit' ? 2 : 3);
-      if (appliedFields.length > 0) {
-        showToast(`AI 결과를 A4 보고서(${appliedFields.join(', ')})에 반영했습니다.`);
+        setCurStep(chatScope === 'write' ? 1 : chatScope === 'edit' ? 2 : 3);
+        if (appliedFields.length > 0) {
+          showToast(`AI 결과를 A4 보고서(${appliedFields.join(', ')})에 반영했습니다.`);
+        }
       }
       setMessages((m) => [
         ...m,
@@ -572,7 +603,7 @@ export const App: React.FC = () => {
           id: `a_${Date.now()}`,
           sender: 'ai',
           text: cleanReply || `A4 보고서(${appliedFields.join(', ')})에 반영 완료했습니다.`,
-          meta: `${live.data.providerUsed}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`,
+          meta: `${live.data.providerUsed}${llmConfig.model ? ` (${llmConfig.model})` : ''}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`,
         },
       ]);
       return;
@@ -589,6 +620,19 @@ export const App: React.FC = () => {
         },
       ]);
       showToast(`AI 호출 실패: ${live.error}`);
+      return;
+    }
+
+    if (!clinicalRequest) {
+      setMessages((m) => [
+        ...m,
+        {
+          id: `a_${Date.now()}`,
+          sender: 'ai',
+          text: '안녕하세요! ADR Note AI 도우미입니다. EMR 경과기록이나 의심약물, 보고서 수정 요청을 입력하시면 바로 도와드릴게요.',
+          meta: 'AI 도우미 (웹 미리보기)',
+        },
+      ]);
       return;
     }
 
@@ -696,7 +740,9 @@ export const App: React.FC = () => {
           chatScope={chatScope}
           setChatScope={setChatScope}
           llmConfig={llmConfig}
-          onChangeProvider={(provider) => setLlmConfig({ ...llmConfig, provider })}
+          providerStatuses={providerStatuses}
+          onChangeProvider={(provider) => updateLlmConfig({ ...llmConfig, provider, model: '' })}
+          onChangeModel={(model) => updateLlmConfig({ ...llmConfig, model })}
           workspacePath={workspacePath}
           composerRef={composerRef}
           onSend={handleSendChat}
@@ -870,6 +916,11 @@ export const App: React.FC = () => {
         setReportConfig={updateReportConfig}
         llmConfig={llmConfig}
         setLlmConfig={updateLlmConfig}
+        providerStatuses={providerStatuses}
+        onRefreshProviders={async () => {
+          const next = await detectProvidersSafe(llmConfig).catch(() => providerStatuses);
+          setProviderStatuses(next);
+        }}
         customDict={customDict}
         setCustomDict={updateCustomDict}
         userRefs={userRefs}

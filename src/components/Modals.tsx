@@ -6,7 +6,6 @@ import {
   WHO_OFFICIAL_CATS,
 } from '../constants/kaers';
 import {
-  detectProvidersSafe,
   importMeddraTextSafe,
   registerMcpClientSafe,
   saveSecretSafe,
@@ -39,6 +38,8 @@ interface ModalsProps {
   setReportConfig: (next: ReportConfig) => void;
   llmConfig: LlmConfig;
   setLlmConfig: (next: LlmConfig) => void;
+  providerStatuses: ProviderStatus[];
+  onRefreshProviders: () => Promise<void>;
   customDict: string[];
   setCustomDict: (next: string[]) => void;
   userRefs: UserRefItem[];
@@ -65,6 +66,8 @@ export const Modals: React.FC<ModalsProps> = ({
   setReportConfig,
   llmConfig,
   setLlmConfig,
+  providerStatuses,
+  onRefreshProviders,
   customDict,
   setCustomDict,
   userRefs,
@@ -77,7 +80,6 @@ export const Modals: React.FC<ModalsProps> = ({
   onToast,
 }) => {
   const [ruleInput, setRuleInput] = useState('');
-  const [providerStatuses, setProviderStatuses] = useState<ProviderStatus[]>([]);
   const [openAiKey, setOpenAiKey] = useState('');
   const [anthropicKey, setAnthropicKey] = useState('');
   const [geminiKey, setGeminiKey] = useState('');
@@ -95,13 +97,20 @@ export const Modals: React.FC<ModalsProps> = ({
 
   useEffect(() => {
     if (activeModal === 'llm') {
-      detectProvidersSafe(llmConfig).then(setProviderStatuses).catch(() => {});
+      onRefreshProviders().catch(() => {});
     }
     // Only run initial probe when the modal opens; URL changes are checked explicitly via [상태 재점검].
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeModal]);
 
   if (!activeModal) return null;
+
+  const activeProviderModels = Array.from(
+    new Set(
+      providerStatuses.find((p) => p.id === llmConfig.provider)?.models ||
+        providerStatuses.flatMap((p) => (p.available ? p.models : []))
+    )
+  );
 
   const addCustomRule = (txt: string) => {
     const clean = txt.trim();
@@ -281,7 +290,7 @@ export const Modals: React.FC<ModalsProps> = ({
                 </label>
               </div>
               <div style={{ fontSize: 11.5, color: 'var(--ink-soft)' }}>
-                모든 API 키는 평문이 아닌 OS 안전 저장소(macOS Keychain / Windows Credential Manager)에 암호화 보관됩니다.
+                모든 API 키는 임상 작업 폴더와 분리된 로컬 보안 설정 폴더(소유자 전용 읽기·쓰기 권한)에 저장되며, 키체인 암호 팝업을 띄우지 않습니다.
               </div>
             </div>
 
@@ -289,7 +298,7 @@ export const Modals: React.FC<ModalsProps> = ({
               <div className="card">
                 <div className="card-head">
                   <strong>1) 기존 구독 CLI 자동 연동</strong>
-                  <button type="button" className="btn-xs" onClick={() => detectProvidersSafe(llmConfig).then(setProviderStatuses)}>상태 재점검</button>
+                  <button type="button" className="btn-xs" onClick={() => { void onRefreshProviders(); }}>상태 재점검</button>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   {providerStatuses
@@ -340,8 +349,8 @@ export const Modals: React.FC<ModalsProps> = ({
                         onClick={async () => {
                           await saveSecretSafe('ollama_cloud_key', ollamaCloudKey);
                           setOllamaCloudKey('');
-                          detectProvidersSafe(llmConfig).then(setProviderStatuses).catch(() => {});
-                          onToast('Ollama Cloud API 키를 OS 안전 저장소에 저장했습니다.');
+                          await onRefreshProviders();
+                          onToast('Ollama Cloud API 키를 저장했습니다.');
                         }}
                       >
                         저장
@@ -353,14 +362,14 @@ export const Modals: React.FC<ModalsProps> = ({
             </div>
 
             <div className="card">
-              <div className="card-head">
-                <strong>3) 직접 API 키 연결 (OpenAI · Anthropic · Gemini · OpenRouter · 사내 API)</strong>
-                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <div className="card-head" style={{ flexWrap: 'wrap' }}>
+                <strong>3) 직접 API 키 · 모델 선택</strong>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                   <select
                     aria-label="기본 프로바이더 선택"
                     className="policy-select"
                     value={llmConfig.provider}
-                    onChange={(e) => setLlmConfig({ ...llmConfig, provider: e.target.value as ProviderKind })}
+                    onChange={(e) => setLlmConfig({ ...llmConfig, provider: e.target.value as ProviderKind, model: '' })}
                   >
                     <option value="auto">자동 선택</option>
                     <option value="codexCli">Codex 구독 CLI</option>
@@ -374,11 +383,22 @@ export const Modals: React.FC<ModalsProps> = ({
                     <option value="openRouterApi">OpenRouter API</option>
                     <option value="customOpenAi">사내 지정 OpenAI 호환 API</option>
                   </select>
+                  <select
+                    aria-label="모델 선택"
+                    className="policy-select"
+                    value={activeProviderModels.includes(llmConfig.model) ? llmConfig.model : ''}
+                    onChange={(e) => setLlmConfig({ ...llmConfig, model: e.target.value })}
+                  >
+                    <option value="">기본 모델 (자동)</option>
+                    {activeProviderModels.map((m) => (
+                      <option key={m} value={m}>{m}</option>
+                    ))}
+                  </select>
                   <input
                     aria-label="모델명"
                     className="field-inp"
-                    style={{ width: 190 }}
-                    placeholder="모델명 (비워두면 기본 모델)"
+                    style={{ width: 165 }}
+                    placeholder="직접 입력 (선택)"
                     value={llmConfig.model}
                     onChange={(e) => setLlmConfig({ ...llmConfig, model: e.target.value })}
                   />
@@ -393,7 +413,7 @@ export const Modals: React.FC<ModalsProps> = ({
                     onClick={async () => {
                       await saveSecretSafe('openai_api_key', openAiKey);
                       setOpenAiKey('');
-                      detectProvidersSafe(llmConfig).then(setProviderStatuses).catch(() => {});
+                      await onRefreshProviders();
                       onToast('OpenAI 키 저장 완료');
                     }}
                   >저장</button>
@@ -406,7 +426,7 @@ export const Modals: React.FC<ModalsProps> = ({
                     onClick={async () => {
                       await saveSecretSafe('anthropic_api_key', anthropicKey);
                       setAnthropicKey('');
-                      detectProvidersSafe(llmConfig).then(setProviderStatuses).catch(() => {});
+                      await onRefreshProviders();
                       onToast('Anthropic 키 저장 완료');
                     }}
                   >저장</button>
@@ -419,7 +439,7 @@ export const Modals: React.FC<ModalsProps> = ({
                     onClick={async () => {
                       await saveSecretSafe('gemini_api_key', geminiKey);
                       setGeminiKey('');
-                      detectProvidersSafe(llmConfig).then(setProviderStatuses).catch(() => {});
+                      await onRefreshProviders();
                       onToast('Gemini 키 저장 완료');
                     }}
                   >저장</button>
@@ -432,7 +452,7 @@ export const Modals: React.FC<ModalsProps> = ({
                     onClick={async () => {
                       await saveSecretSafe('openrouter_api_key', openRouterKey);
                       setOpenRouterKey('');
-                      detectProvidersSafe(llmConfig).then(setProviderStatuses).catch(() => {});
+                      await onRefreshProviders();
                       onToast('OpenRouter 키 저장 완료');
                     }}
                   >저장</button>
@@ -451,7 +471,7 @@ export const Modals: React.FC<ModalsProps> = ({
                     onClick={async () => {
                       await saveSecretSafe('custom_api_key', customApiKey);
                       setCustomApiKey('');
-                      detectProvidersSafe(llmConfig).then(setProviderStatuses).catch(() => {});
+                      await onRefreshProviders();
                       onToast('커스텀 키 저장 완료');
                     }}
                   >저장</button>
@@ -798,6 +818,8 @@ export const Modals: React.FC<ModalsProps> = ({
           onSkipAll={onSkipOnboarding}
           llmConfig={llmConfig}
           setLlmConfig={setLlmConfig}
+          providerStatuses={providerStatuses}
+          onRefreshProviders={onRefreshProviders}
           policy={policy}
           onChangePolicy={onChangePolicy}
           reportConfig={reportConfig}

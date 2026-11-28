@@ -1,6 +1,8 @@
 use crate::clinical::phi::{mask_phi, unmask_phi};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use tokio::process::Command;
 
@@ -73,7 +75,8 @@ pub struct LlmChatResponse {
     pub phi_masked: bool,
 }
 
-const KEYRING_SERVICE: &str = "com.coinyak.adrnote";
+const SECRETS_APP_DIR: &str = "com.coinyak.adrnote";
+const SECRETS_FILE_NAME: &str = "secrets.json";
 
 pub fn build_cli_args(kind: &ProviderKind, prompt: &str) -> Option<(String, Vec<String>)> {
     match kind {
@@ -181,23 +184,78 @@ pub fn build_ollama_chat_endpoint(kind: &ProviderKind, cfg: &LlmConfig) -> Strin
     format!("{base}/api/chat")
 }
 
-pub fn store_secret(secret_name: &str, value: &str) -> Result<(), String> {
-    let entry = keyring::Entry::new(KEYRING_SERVICE, secret_name).map_err(|e| e.to_string())?;
-    if value.trim().is_empty() {
-        let _ = entry.delete_credential();
-        Ok(())
-    } else {
-        entry.set_password(value.trim()).map_err(|e| e.to_string())
+fn secrets_file_path() -> Result<PathBuf, String> {
+    #[cfg(target_os = "macos")]
+    let base = std::env::var_os("HOME")
+        .map(|h| PathBuf::from(h).join("Library/Application Support"))
+        .ok_or_else(|| "홈 디렉터리를 찾을 수 없습니다.".to_string())?;
+    #[cfg(target_os = "windows")]
+    let base = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("AppData/Roaming")))
+        .ok_or_else(|| "사용자 설정 폴더를 찾을 수 없습니다.".to_string())?;
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .ok_or_else(|| "사용자 설정 폴더를 찾을 수 없습니다.".to_string())?;
+
+    Ok(base.join(SECRETS_APP_DIR).join(SECRETS_FILE_NAME))
+}
+
+pub fn store_secret_at(path: &Path, secret_name: &str, value: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+        }
     }
+
+    let mut map: HashMap<String, String> = if path.exists() {
+        let raw = fs::read_to_string(path).unwrap_or_default();
+        serde_json::from_str(&raw).unwrap_or_default()
+    } else {
+        HashMap::new()
+    };
+
+    if value.trim().is_empty() {
+        map.remove(secret_name);
+    } else {
+        map.insert(secret_name.to_string(), value.trim().to_string());
+    }
+
+    let serialized = serde_json::to_string_pretty(&map).map_err(|e| e.to_string())?;
+    fs::write(path, serialized).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+pub fn load_secret_at(path: &Path, secret_name: &str) -> Result<Option<String>, String> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    if raw.trim().is_empty() {
+        return Ok(None);
+    }
+    let map: HashMap<String, String> = serde_json::from_str(&raw).unwrap_or_default();
+    Ok(map.get(secret_name).filter(|s| !s.is_empty()).cloned())
+}
+
+pub fn store_secret(secret_name: &str, value: &str) -> Result<(), String> {
+    let path = secrets_file_path()?;
+    store_secret_at(&path, secret_name, value)
 }
 
 pub fn load_secret(secret_name: &str) -> Result<Option<String>, String> {
-    let entry = keyring::Entry::new(KEYRING_SERVICE, secret_name).map_err(|e| e.to_string())?;
-    match entry.get_password() {
-        Ok(pw) if !pw.is_empty() => Ok(Some(pw)),
-        Ok(_) | Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(e.to_string()),
-    }
+    let path = secrets_file_path()?;
+    load_secret_at(&path, secret_name)
 }
 
 fn resolve_binary(bin: &str) -> Option<PathBuf> {
@@ -235,10 +293,10 @@ fn resolve_binary(bin: &str) -> Option<PathBuf> {
 
 pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
     let mut list = Vec::new();
-    for (id, bin, label) in [
-        ("codexCli", "codex", "ChatGPT / Codex 구독 CLI"),
-        ("claudeCli", "claude", "Claude Code 구독 CLI"),
-        ("geminiCli", "gemini", "Google Gemini 구독 CLI"),
+    for (id, bin, label, cli_models) in [
+        ("codexCli", "codex", "ChatGPT / Codex 구독 CLI", vec!["gpt-5.3-codex", "gpt-5.4", "o3"]),
+        ("claudeCli", "claude", "Claude Code 구독 CLI", vec!["claude-sonnet-4-5", "claude-opus-4-1"]),
+        ("geminiCli", "gemini", "Google Gemini 구독 CLI", vec!["gemini-2.5-pro", "gemini-2.5-flash"]),
     ] {
         let path = resolve_binary(bin);
         list.push(ProviderStatus {
@@ -249,13 +307,13 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
             detail: path
                 .map(|p| format!("감지됨 ({})", p.display()))
                 .unwrap_or_else(|| "미설치 (터미널에서 CLI 로그인 시 자동 연동)".into()),
-            models: vec![],
+            models: cli_models.into_iter().map(String::from).collect(),
         });
     }
 
     // Ollama Local
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_millis(1200))
+        .timeout(std::time::Duration::from_millis(2000))
         .build()
         .unwrap_or_else(|_| reqwest::Client::new());
     let tags_url = format!("{}/api/tags", cfg.ollama_local_url.trim_end_matches('/'));
@@ -288,13 +346,45 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
         models: local_models,
     });
 
-    // Keyring-backed APIs & Ollama Cloud Subscription
+    // Live model list from Ollama Cloud (/api/tags) with curated fallback
+    let mut ollama_cloud_models = vec![
+        "gemma4:31b".to_string(),
+        "qwen3:32b".to_string(),
+        "gpt-oss:120b".to_string(),
+        "deepseek-v3.2".to_string(),
+        "nemotron-3-super".to_string(),
+    ];
+    let cloud_tags_url = format!("{}/api/tags", cfg.ollama_cloud_url.trim_end_matches('/'));
+    let mut cloud_req = client.get(&cloud_tags_url);
+    if let Ok(Some(key)) = load_secret("ollama_cloud_key") {
+        cloud_req = cloud_req.bearer_auth(key);
+    }
+    if let Ok(resp) = cloud_req.send().await {
+        if resp.status().is_success() {
+            if let Ok(json) = resp.json::<serde_json::Value>().await {
+                let live_models: Vec<String> = json["models"]
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|m| m["name"].as_str().map(String::from))
+                            .take(25)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !live_models.is_empty() {
+                    ollama_cloud_models = live_models;
+                }
+            }
+        }
+    }
+
+    // Locally-stored API keys & Ollama Cloud Subscription
     for (id, secret_key, label, category, default_models) in [
-        ("ollamaCloud", "ollama_cloud_key", "Ollama Cloud 구독 (https://ollama.com/api)", "ollama", vec!["gemma4:31b", "qwen3:32b", "gpt-oss:120b"]),
-        ("openAiApi", "openai_api_key", "OpenAI API", "api_key", vec!["gpt-4o", "gpt-4.1", "o3-mini"]),
-        ("anthropicApi", "anthropic_api_key", "Anthropic Claude API", "api_key", vec!["claude-sonnet-4-20250514", "claude-3-7-sonnet-latest"]),
-        ("geminiApi", "gemini_api_key", "Google Gemini API", "api_key", vec!["gemini-2.5-pro", "gemini-2.5-flash"]),
-        ("openRouterApi", "openrouter_api_key", "OpenRouter API", "api_key", vec!["anthropic/claude-sonnet-4", "openai/gpt-4o"]),
+        ("ollamaCloud", "ollama_cloud_key", "Ollama Cloud 구독 (https://ollama.com/api)", "ollama", ollama_cloud_models),
+        ("openAiApi", "openai_api_key", "OpenAI API", "api_key", vec!["gpt-4o".into(), "gpt-4.1".into(), "o3-mini".into()]),
+        ("anthropicApi", "anthropic_api_key", "Anthropic Claude API", "api_key", vec!["claude-sonnet-4-20250514".into(), "claude-3-7-sonnet-latest".into()]),
+        ("geminiApi", "gemini_api_key", "Google Gemini API", "api_key", vec!["gemini-2.5-pro".into(), "gemini-2.5-flash".into()]),
+        ("openRouterApi", "openrouter_api_key", "OpenRouter API", "api_key", vec!["anthropic/claude-sonnet-4".into(), "openai/gpt-4o".into()]),
         ("customOpenAi", "custom_api_key", "사내 · 사용자 지정 OpenAI 호환 API", "api_key", vec![]),
     ] {
         let has_key = load_secret(secret_key).ok().flatten().is_some();
@@ -304,11 +394,11 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
             category: category.into(),
             available: has_key,
             detail: if has_key {
-                "OS 안전 저장소에 키 보관됨 ✓".into()
+                "로컬 보안 설정에 키 저장됨 ✓".into()
             } else {
-                "키 미설정".into()
+                "키 미입력".into()
             },
-            models: default_models.into_iter().map(String::from).collect(),
+            models: default_models,
         });
     }
 
@@ -670,5 +760,23 @@ mod tests {
         };
         let err = rt.block_on(send_llm_chat(req)).unwrap_err();
         assert!(err.contains("이미지"));
+    }
+
+    #[test]
+    fn stores_and_loads_secrets_without_os_keychain_prompts() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("nested").join("secrets.json");
+        store_secret_at(&file, "ollama_cloud_key", "test-key-123").unwrap();
+        assert_eq!(load_secret_at(&file, "ollama_cloud_key").unwrap().as_deref(), Some("test-key-123"));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        store_secret_at(&file, "ollama_cloud_key", "").unwrap();
+        assert_eq!(load_secret_at(&file, "ollama_cloud_key").unwrap(), None);
     }
 }

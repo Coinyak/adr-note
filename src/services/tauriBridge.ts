@@ -71,14 +71,16 @@ export type LlmChatSafeResult =
 export async function detectProvidersSafe(config: LlmConfig): Promise<ProviderStatus[]> {
   if (!isTauriEnv()) {
     return [
-      { id: 'codexCli', label: 'ChatGPT / Codex 구독 CLI', category: 'subscription_cli', available: true, detail: '웹 미리보기 모드', models: [] },
-      { id: 'claudeCli', label: 'Claude Code 구독 CLI', category: 'subscription_cli', available: true, detail: '웹 미리보기 모드', models: [] },
-      { id: 'geminiCli', label: 'Google Gemini 구독 CLI', category: 'subscription_cli', available: true, detail: '웹 미리보기 모드', models: [] },
+      { id: 'codexCli', label: 'ChatGPT / Codex 구독 CLI', category: 'subscription_cli', available: true, detail: '웹 미리보기 모드', models: ['gpt-5.3-codex', 'gpt-5.4'] },
+      { id: 'claudeCli', label: 'Claude Code 구독 CLI', category: 'subscription_cli', available: true, detail: '웹 미리보기 모드', models: ['claude-sonnet-4-5', 'claude-opus-4-1'] },
+      { id: 'geminiCli', label: 'Google Gemini 구독 CLI', category: 'subscription_cli', available: true, detail: '웹 미리보기 모드', models: ['gemini-2.5-pro', 'gemini-2.5-flash'] },
       { id: 'ollamaLocal', label: 'Ollama 로컬 (127.0.0.1:11434)', category: 'ollama', available: false, detail: '데스크톱 앱 실행 시 자동 감지', models: [] },
-      { id: 'ollamaCloud', label: 'Ollama Cloud 구독 (ollama.com/api)', category: 'ollama', available: false, detail: '키 미설정', models: ['gemma4:31b', 'qwen3:32b'] },
-      { id: 'openAiApi', label: 'OpenAI API', category: 'api_key', available: false, detail: '키 미설정', models: ['gpt-4o'] },
-      { id: 'anthropicApi', label: 'Anthropic Claude API', category: 'api_key', available: false, detail: '키 미설정', models: ['claude-sonnet-4-20250514'] },
-      { id: 'geminiApi', label: 'Google Gemini API', category: 'api_key', available: false, detail: '키 미설정', models: ['gemini-2.5-flash'] },
+      { id: 'ollamaCloud', label: 'Ollama Cloud 구독 (ollama.com/api)', category: 'ollama', available: false, detail: '키 미입력', models: ['gemma4:31b', 'qwen3:32b', 'gpt-oss:120b', 'deepseek-v3.2'] },
+      { id: 'openAiApi', label: 'OpenAI API', category: 'api_key', available: false, detail: '키 미입력', models: ['gpt-4o', 'gpt-4.1', 'o3-mini'] },
+      { id: 'anthropicApi', label: 'Anthropic Claude API', category: 'api_key', available: false, detail: '키 미입력', models: ['claude-sonnet-4-20250514', 'claude-3-7-sonnet-latest'] },
+      { id: 'geminiApi', label: 'Google Gemini API', category: 'api_key', available: false, detail: '키 미입력', models: ['gemini-2.5-pro', 'gemini-2.5-flash'] },
+      { id: 'openRouterApi', label: 'OpenRouter API', category: 'api_key', available: false, detail: '키 미입력', models: ['anthropic/claude-sonnet-4', 'openai/gpt-4o'] },
+      { id: 'customOpenAi', label: '사내 · 사용자 지정 OpenAI 호환 API', category: 'api_key', available: false, detail: '키 미입력', models: [] },
     ];
   }
   return tauriInvoke<ProviderStatus[]>('detect_providers_cmd', { config });
