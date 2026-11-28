@@ -17,18 +17,24 @@ import type {
   AdrCase,
   LlmConfig,
   PathBCase,
+  PolicyMode,
   ProviderKind,
   ProviderStatus,
   ReportConfig,
   UserRefItem,
 } from '../types/adr';
+import { OnboardingWizard } from './OnboardingWizard';
 
 interface ModalsProps {
   activeModal: string | null;
   subTab: string;
   setSubTab: (t: string) => void;
   closeModal: () => void;
+  onFinishOnboarding: () => void;
+  onSkipOnboarding: () => void;
   curCase: AdrCase;
+  policy: PolicyMode;
+  onChangePolicy: (p: PolicyMode) => void;
   reportConfig: ReportConfig;
   setReportConfig: (next: ReportConfig) => void;
   llmConfig: LlmConfig;
@@ -50,7 +56,11 @@ export const Modals: React.FC<ModalsProps> = ({
   subTab,
   setSubTab,
   closeModal,
+  onFinishOnboarding,
+  onSkipOnboarding,
   curCase,
+  policy,
+  onChangePolicy,
   reportConfig,
   setReportConfig,
   llmConfig,
@@ -81,10 +91,6 @@ export const Modals: React.FC<ModalsProps> = ({
   const [meddraLang, setMeddraLang] = useState<'ko' | 'en'>('ko');
   const [meddraQuery, setMeddraQuery] = useState('');
   const [meddraHits, setMeddraHits] = useState<MeddraSearchHit[]>([]);
-  const [pbTitle, setPbTitle] = useState('');
-  const [pbEmr, setPbEmr] = useState('');
-  const [pbDetail, setPbDetail] = useState('');
-  const [pbEval, setPbEval] = useState('');
   const [mcpLog, setMcpLog] = useState('마지막 검증: KAERS 검증 · 문헌 조회 · 인과성 · LLM Wiki 도구 준비됨');
 
   useEffect(() => {
@@ -448,6 +454,17 @@ export const Modals: React.FC<ModalsProps> = ({
                   >저장</button>
                 </div>
               </div>
+              <details style={{ marginTop: 10, fontSize: 11.5, color: 'var(--ink-soft)' }}>
+                <summary style={{ cursor: 'pointer', fontWeight: 700, color: 'var(--accent)' }}>
+                  API 키 발급 · 입력 방법 안내 (OpenAI · Anthropic · Gemini · Ollama Cloud)
+                </summary>
+                <ul style={{ marginTop: 6, paddingLeft: 18, lineHeight: 1.65 }}>
+                  <li><b>OpenAI</b>: platform.openai.com/api-keys → [+ Create new secret key] → <code>sk-...</code> 복사 후 위 칸에 저장</li>
+                  <li><b>Anthropic Claude</b>: console.anthropic.com/settings/keys → [+ Create Key] → <code>sk-ant-...</code> 저장</li>
+                  <li><b>Google Gemini</b>: aistudio.google.com/apikey → [API 키 만들기] → <code>AIza...</code> 저장</li>
+                  <li><b>Ollama Cloud 구독</b>: ollama.com/settings/keys → 키 발급 후 Ollama Cloud 칸에 저장 (로컬 Ollama는 키 불필요)</li>
+                </ul>
+              </details>
             </div>
           </div>
         </div>
@@ -770,47 +787,22 @@ export const Modals: React.FC<ModalsProps> = ({
         </div>
       )}
 
-      {/* 8. 초기 세팅 (경로 A/B) */}
+      {/* 8. 초기 세팅 (카드 퀴즈 · API 가이드 · 경로 B) */}
       {activeModal === 'quiz' && (
-        <div className="modal wide">
-          <div className="modal-head"><h3>초기 세팅 — 내 임상 보고서 기준 맞추기</h3><button type="button" className="icon-xs" onClick={closeModal}>✕</button></div>
-          <div className="modal-body">
-            <div className="card">
-              <div className="card-head"><strong>경로 B · 내 사례 다건 학습 (EMR 원문 → 상세내용 → 평가)</strong></div>
-              <input className="field-inp" placeholder="사례 제목" value={pbTitle} onChange={(e) => setPbTitle(e.target.value)} style={{ marginBottom: 8 }} />
-              <div className="three-col" style={{ marginBottom: 8 }}>
-                <textarea className="field-inp" rows={3} placeholder="① EMR 원문" value={pbEmr} onChange={(e) => setPbEmr(e.target.value)} />
-                <textarea className="field-inp" rows={3} placeholder="② 내 상세내용" value={pbDetail} onChange={(e) => setPbDetail(e.target.value)} />
-                <textarea className="field-inp" rows={3} placeholder="③ 내 평가·검토의견" value={pbEval} onChange={(e) => setPbEval(e.target.value)} />
-              </div>
-              <button
-                type="button"
-                className="btn-primary-sm"
-                onClick={() => {
-                  if (!pbTitle.trim() || !pbEmr.trim()) return;
-                  setPathBCases([...pathBCases, { id: `pb_${Date.now()}`, title: pbTitle, emr: pbEmr, detail: pbDetail, evalText: pbEval }]);
-                  setPbTitle(''); setPbEmr(''); setPbDetail(''); setPbEval('');
-                  onToast('3단 학습 사례를 추가했습니다.');
-                }}
-              >
-                + 3단 사례 추가
-              </button>
-            </div>
-            {pathBCases.map((p) => (
-              <div key={p.id} className="card">
-                <div className="card-head">
-                  <strong>{p.title}</strong>
-                  <button type="button" className="btn-xs" onClick={() => setPathBCases(pathBCases.filter((x) => x.id !== p.id))}>삭제</button>
-                </div>
-                <div className="three-col" style={{ fontSize: 11 }}>
-                  <div className="pb-step-card"><span className="pb-step-lbl">① EMR</span>{p.emr}</div>
-                  <div className="pb-step-card"><span className="pb-step-lbl">② 상세</span>{p.detail}</div>
-                  <div className="pb-step-card"><span className="pb-step-lbl">③ 평가</span>{p.evalText}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
+        <OnboardingWizard
+          onClose={closeModal}
+          onFinish={onFinishOnboarding}
+          onSkipAll={onSkipOnboarding}
+          llmConfig={llmConfig}
+          setLlmConfig={setLlmConfig}
+          policy={policy}
+          onChangePolicy={onChangePolicy}
+          reportConfig={reportConfig}
+          setReportConfig={setReportConfig}
+          pathBCases={pathBCases}
+          setPathBCases={setPathBCases}
+          onToast={onToast}
+        />
       )}
     </div>
   );

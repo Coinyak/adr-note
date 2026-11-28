@@ -13,8 +13,9 @@
     "windows": [
       {
         "title": "ADR Note — 임상 약물유해반응 작성 · 첨삭 · 리뷰",
-        "width": 1440,
-        "height": 900,
+        "width": 1240,
+        "height": 780,
+        "center": true,
         "minWidth": 820,
         "minHeight": 640
       }

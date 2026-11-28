@@ -89,6 +89,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           AI 도우미
         </div>
         <div className="chat-head-btns">
+          <button type="button" className="btn-xs" title="AI 연결 · API 키 설정" onClick={onOpenLlmSettings}>AI 연결</button>
           <button type="button" className="icon-xs" title="새 대화" onClick={onReset}>+</button>
           <button type="button" className="icon-xs" title="AI 도우미 접기" onClick={onClose}>✕</button>
         </div>

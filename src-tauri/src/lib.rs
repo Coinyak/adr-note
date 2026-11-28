@@ -36,6 +36,8 @@ pub fn run() {
             commands::read_path_b_cmd,
             commands::save_wiki_refs_cmd,
             commands::read_wiki_refs_cmd,
+            commands::save_settings_cmd,
+            commands::read_settings_cmd,
             commands::register_mcp_client_cmd,
         ])
         .run(tauri::generate_context!())

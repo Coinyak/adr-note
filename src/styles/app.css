@@ -53,6 +53,15 @@
 
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; overflow: hidden; }
+  #root {
+    flex: 1;
+    height: 100%;
+    width: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
   body {
     font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', sans-serif;
     background: var(--desk);
@@ -967,3 +976,81 @@
 .provider-badge { font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 99px; white-space: nowrap; }
 .provider-badge.ok { background: var(--green-bg); color: var(--green); }
 .provider-badge.off { background: var(--surface-sub); color: var(--ink-muted); border: 1px solid var(--border); }
+
+/* ================= ONBOARDING CARD-QUIZ WIZARD ================= */
+.onb-progress-wrap {
+  display: flex; align-items: center; gap: 10px;
+}
+.onb-progress-track {
+  flex: 1; height: 6px; border-radius: 99px;
+  background: var(--surface-sub); border: 1px solid var(--border); overflow: hidden;
+}
+.onb-progress-fill {
+  height: 100%; border-radius: 99px; background: var(--accent);
+  transition: width .32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.onb-step-pills {
+  display: flex; gap: 4px; flex-wrap: wrap;
+}
+.onb-step-dot {
+  padding: 2px 8px; border-radius: 99px; font-size: 11px; font-weight: 600;
+  background: var(--surface-sub); border: 1px solid var(--border); color: var(--ink-muted);
+  transition: all .15s ease;
+}
+.onb-step-dot.active {
+  background: var(--accent); color: #fff; border-color: var(--accent);
+}
+.onb-step-dot.done {
+  background: var(--green-bg); color: var(--green); border-color: transparent;
+}
+@keyframes cardSlideNext {
+  from { opacity: 0; transform: translateX(26px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes cardSlidePrev {
+  from { opacity: 0; transform: translateX(-26px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.onb-card-stage {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 12px; padding: 16px 18px;
+  display: flex; flex-direction: column; gap: 12px;
+}
+.onb-card-stage.anim-next {
+  animation: cardSlideNext .26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.onb-card-stage.anim-prev {
+  animation: cardSlidePrev .26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.onb-card-title { font-size: 15px; font-weight: 800; color: var(--ink); }
+.onb-card-desc { font-size: 12px; color: var(--ink-soft); line-height: 1.55; }
+.onb-choice-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px;
+}
+.onb-choice-card {
+  text-align: left; padding: 11px 12px; border-radius: 10px;
+  border: 1.5px solid var(--border); background: var(--surface-sub);
+  display: flex; flex-direction: column; gap: 4px;
+  transition: transform .14s ease, border-color .14s ease, background .14s ease, box-shadow .14s ease;
+}
+.onb-choice-card:hover {
+  transform: translateY(-1px); border-color: var(--border-strong); background: var(--surface);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, .06);
+}
+.onb-choice-card.active {
+  border-color: var(--accent); background: var(--accent-soft);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.onb-choice-title { font-size: 12.5px; font-weight: 800; color: var(--ink); }
+.onb-choice-sub { font-size: 11.5px; color: var(--ink-soft); line-height: 1.45; }
+.onb-guide-box {
+  background: var(--surface-sub); border: 1px solid var(--border);
+  border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px;
+}
+.onb-guide-steps {
+  padding-left: 18px; font-size: 12px; color: var(--ink-soft); line-height: 1.65;
+}
+.onb-footer {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding-top: 10px; border-top: 1px solid var(--border);
+}

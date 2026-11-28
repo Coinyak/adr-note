@@ -273,6 +273,19 @@ impl AdrStorage {
         fs::read_to_string(&refs_path).map_err(|e| e.to_string())
     }
 
+    pub fn save_settings_json(&self, content: &str) -> Result<(), String> {
+        let settings_path = self.paths.dot_dir.join("settings.json");
+        fs::write(&settings_path, content).map_err(|e| e.to_string())
+    }
+
+    pub fn read_settings_json(&self) -> Result<String, String> {
+        let settings_path = self.paths.dot_dir.join("settings.json");
+        if !settings_path.exists() {
+            return Ok(String::new());
+        }
+        fs::read_to_string(&settings_path).map_err(|e| e.to_string())
+    }
+
     pub fn upsert_literature_cache(&self, key: &str, url: &str, excerpt: &str, fetched_at: &str) -> Result<(), String> {
         self.conn
             .execute(
@@ -365,5 +378,8 @@ mod tests {
         store.replace_meddra_for_lang("ko", &replacement).unwrap();
         assert!(store.search_meddra("주입", 10).unwrap().is_empty());
         assert_eq!(store.search_meddra("다발성", 10).unwrap().len(), 1);
+
+        store.save_settings_json("{\"onboardingDone\":true}").unwrap();
+        assert_eq!(store.read_settings_json().unwrap(), "{\"onboardingDone\":true}");
     }
 }

@@ -257,6 +257,18 @@ pub fn read_wiki_refs_cmd(state: State<AppState>) -> Result<String, String> {
 }
 
 #[tauri::command]
+pub fn save_settings_cmd(state: State<AppState>, content: String) -> Result<(), String> {
+    let root = lock_workspace(&state)?;
+    AdrStorage::open(&root)?.save_settings_json(&content)
+}
+
+#[tauri::command]
+pub fn read_settings_cmd(state: State<AppState>) -> Result<String, String> {
+    let root = lock_workspace(&state)?;
+    AdrStorage::open(&root)?.read_settings_json()
+}
+
+#[tauri::command]
 pub fn register_mcp_client_cmd(client: String) -> Result<McpRegisterResult, String> {
     register_client_mcp(&client)
 }

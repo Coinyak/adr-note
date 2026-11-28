@@ -4,8 +4,16 @@ import type {
   PathBCase,
   PolicyMode,
   ProviderStatus,
+  ReportConfig,
   UserRefItem,
 } from '../types/adr';
+
+export interface PersistedSettings {
+  onboardingDone?: boolean;
+  policy?: PolicyMode;
+  llmConfig?: LlmConfig;
+  reportConfig?: ReportConfig;
+}
 
 export interface ClinicalFactsPayload {
   temporalOk: boolean | null;
@@ -192,6 +200,40 @@ export async function readWikiRefsSafe(): Promise<UserRefItem[] | null> {
   try {
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+const LOCAL_SETTINGS_KEY = 'adr_note_settings_v1';
+
+export async function saveSettingsSafe(settings: PersistedSettings): Promise<void> {
+  const payload = JSON.stringify(settings);
+  if (!isTauriEnv()) {
+    try {
+      window.localStorage?.setItem(LOCAL_SETTINGS_KEY, payload);
+    } catch {
+      // ignore storage quota errors
+    }
+    return;
+  }
+  await tauriInvoke('save_settings_cmd', { content: payload });
+}
+
+export async function readSettingsSafe(): Promise<PersistedSettings | null> {
+  if (!isTauriEnv()) {
+    try {
+      const raw = window.localStorage?.getItem(LOCAL_SETTINGS_KEY);
+      if (!raw) return null;
+      return JSON.parse(raw) as PersistedSettings;
+    } catch {
+      return null;
+    }
+  }
+  const raw = await tauriInvoke<string>('read_settings_cmd');
+  if (!raw.trim()) return null;
+  try {
+    return JSON.parse(raw) as PersistedSettings;
   } catch {
     return null;
   }

@@ -1,8 +1,12 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, test } from 'vitest';
+import { beforeEach, describe, expect, test } from 'vitest';
 import { App } from '../App';
 
 describe('ADR Note 3-pane workspace integration', () => {
+  beforeEach(() => {
+    window.localStorage.setItem('adr_note_settings_v1', JSON.stringify({ onboardingDone: true }));
+  });
+
   test('renders 7-section KAERS A4 workspace with 한글(숫자) MedDRA and official KAERS dropdowns', () => {
     render(<App />);
     expect(screen.getByText('1. 환자 정보')).toBeInTheDocument();
@@ -102,5 +106,28 @@ describe('ADR Note 3-pane workspace integration', () => {
     fireEvent.change(screen.getByDisplayValue('정책: 임상 실무형 (WHO-UMC)'), { target: { value: 'strict' } });
     fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
     expect(screen.getByText('평가 전 (의심약·이상반응 미입력)')).toBeInTheDocument();
+  });
+
+  test('auto-opens animated card-quiz onboarding on first launch with API guides and skip controls', async () => {
+    window.localStorage.removeItem('adr_note_settings_v1');
+    render(<App />);
+
+    const wizard = await screen.findByTestId('onboarding-wizard');
+    expect(wizard).toBeInTheDocument();
+    expect(within(wizard).getByText(/1\. 어떤 AI 연결 방식을 주로 사용하실까요/)).toBeInTheDocument();
+
+    // Advance to Card 2: API key guide
+    fireEvent.click(within(wizard).getByRole('button', { name: '다음 →' }));
+    expect(within(wizard).getByText(/2\. API 키 발급 위치/)).toBeInTheDocument();
+    expect(within(wizard).getByText(/platform\.openai\.com\/api-keys/)).toBeInTheDocument();
+
+    // Switch to Ollama guide tab
+    fireEvent.click(within(wizard).getByRole('button', { name: 'Ollama 로컬 · Cloud 구독' }));
+    expect(within(wizard).getByText(/ollama\.com\/settings\/keys/)).toBeInTheDocument();
+
+    // Skip all closes and persists onboardingDone so next render doesn't auto-open
+    fireEvent.click(within(wizard).getByRole('button', { name: '전체 건너뛰기' }));
+    expect(screen.queryByTestId('onboarding-wizard')).not.toBeInTheDocument();
+    expect(JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}').onboardingDone).toBe(true);
   });
 });

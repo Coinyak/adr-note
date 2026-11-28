@@ -18,11 +18,13 @@ import {
   loadCasesSafe,
   readDictionarySafe,
   readPathBCasesSafe,
+  readSettingsSafe,
   readStyleRulesSafe,
   readWikiRefsSafe,
   saveCaseSafe,
   saveDictionarySafe,
   savePathBCasesSafe,
+  saveSettingsSafe,
   saveStyleRulesSafe,
   saveWikiRefsSafe,
   sendLlmChatSafe,
@@ -156,7 +158,7 @@ function evaluateFactsLocalFallback(facts: ClinicalFactsPayload, p: PolicyMode):
 export const App: React.FC = () => {
   const [theme, setTheme] = useState<DeskTheme>('clean');
   const [autosaveOn, setAutosaveOn] = useState(true);
-  const [chatOpen, setChatOpen] = useState(() => (typeof window !== 'undefined' ? window.innerWidth > 1080 : true));
+  const [chatOpen, setChatOpen] = useState(() => (typeof window !== 'undefined' ? window.innerWidth > 820 : true));
   const [rightOpen, setRightOpen] = useState(true);
   const [curStep, setCurStep] = useState<WorkflowStep>(3);
   const [showRuby, setShowRuby] = useState(true);
@@ -190,6 +192,7 @@ export const App: React.FC = () => {
 
   const composerRef = useRef<HTMLDivElement | null>(null);
   const pendingSaveIdsRef = useRef<Set<string>>(new Set());
+  const onboardingDoneRef = useRef(false);
   const curCase = cases.find((c) => c.id === curCaseId) || cases[0];
 
   useEffect(() => {
@@ -217,18 +220,35 @@ export const App: React.FC = () => {
       readDictionarySafe(),
       readPathBCasesSafe(),
       readWikiRefsSafe(),
+      readSettingsSafe(),
     ])
-      .then(([savedJsons, savedRulesMd, savedDict, savedPathB, savedRefs]) => {
+      .then(([savedJsons, savedRulesMd, savedDict, savedPathB, savedRefs, savedSettings]) => {
         if (cancelled) return;
         if (savedDict && savedDict.length > 0) setCustomDict(savedDict);
         if (savedPathB && savedPathB.length > 0) setPathBCases(savedPathB);
         if (savedRefs && savedRefs.length > 0) setUserRefs(savedRefs);
 
         let loadedCfg = reportConfig;
+        if (savedSettings?.reportConfig) {
+          loadedCfg = { ...reportConfig, ...savedSettings.reportConfig };
+          setReportConfig(loadedCfg);
+        }
+        if (savedSettings?.llmConfig) {
+          setLlmConfig((prev) => ({ ...prev, ...savedSettings.llmConfig }));
+        }
+        if (savedSettings?.policy) {
+          setPolicy(savedSettings.policy);
+        }
+        if (savedSettings?.onboardingDone) {
+          onboardingDoneRef.current = true;
+        } else {
+          setActiveModal((prev) => prev ?? 'quiz');
+        }
+
         if (savedRulesMd) {
           const parsedRules = parseStyleRulesMd(savedRulesMd);
           if (parsedRules.length > 0) {
-            loadedCfg = { ...reportConfig, customRules: parsedRules };
+            loadedCfg = { ...loadedCfg, customRules: parsedRules };
             setReportConfig(loadedCfg);
           }
         }
@@ -372,6 +392,83 @@ export const App: React.FC = () => {
     setCases((prev) => prev.map((c) => rebuildCaseTexts(c, nextCfg, false)));
     const md = nextCfg.customRules.map((r) => `- [${r.enabled ? 'x' : ' '}] ${r.text}`).join('\n');
     saveStyleRulesSafe(`# ADR Note 자유 작성 규칙\n${md}`).catch(() => {});
+    saveSettingsSafe({
+      onboardingDone: onboardingDoneRef.current,
+      policy,
+      llmConfig,
+      reportConfig: nextCfg,
+    }).catch(() => {});
+  };
+
+  const updateLlmConfig = (nextLlm: LlmConfig) => {
+    setLlmConfig(nextLlm);
+    saveSettingsSafe({
+      onboardingDone: onboardingDoneRef.current,
+      policy,
+      llmConfig: nextLlm,
+      reportConfig,
+    }).catch(() => {});
+  };
+
+  const handleChangePolicy = async (p: PolicyMode) => {
+    setPolicy(p);
+    saveSettingsSafe({
+      onboardingDone: onboardingDoneRef.current,
+      policy: p,
+      llmConfig,
+      reportConfig,
+    }).catch(() => {});
+    const targetId = curCase.id;
+    const facts = deriveClinicalFacts(curCase);
+    if (!facts) {
+      updateCaseById(targetId, (prev) => ({
+        ...prev,
+        evalSummary: {
+          ...prev.evalSummary,
+          who: '평가 전 (의심약·이상반응 미입력)',
+          kor: '미평가',
+          naranjo: '미평가',
+        },
+      }));
+      return;
+    }
+    const remoteEval = await evaluateCausalitySafe(facts, p).catch(() => null);
+    const computed = remoteEval
+      ? {
+          who: remoteEval.whoGrade,
+          kor: `${remoteEval.korScore}점 (${remoteEval.korGrade})`,
+          naranjo: `${remoteEval.naranjoScore}점 (${remoteEval.naranjoGrade})`,
+        }
+      : evaluateFactsLocalFallback(facts, p);
+    updateCaseById(targetId, (prev) =>
+      rebuildCaseTexts(
+        {
+          ...prev,
+          evalSummary: {
+            ...prev.evalSummary,
+            ...computed,
+          },
+        },
+        reportConfig,
+        false
+      )
+    );
+  };
+
+  const completeOnboarding = (skipped: boolean) => {
+    onboardingDoneRef.current = true;
+    setActiveModal(null);
+    saveSettingsSafe({
+      onboardingDone: true,
+      policy,
+      llmConfig,
+      reportConfig,
+    }).catch(() => {});
+    showToast(
+      skipped
+        ? '초기 세팅을 건너뛰었습니다. 상단 [초기 세팅]이나 [LLM · 구독 · API]에서 언제든 다시 설정할 수 있습니다.'
+        : '초기 세팅을 저장했습니다. 바로 보고서 작성·검토를 시작하세요!'
+    );
   };
 
   const handleSendChat = async (
@@ -548,44 +645,7 @@ export const App: React.FC = () => {
           showToast('완전한 빈 A4 페이지를 열었습니다.');
         }}
         policy={policy}
-        onChangePolicy={async (p) => {
-          setPolicy(p);
-          const targetId = curCase.id;
-          const facts = deriveClinicalFacts(curCase);
-          if (!facts) {
-            updateCaseById(targetId, (prev) => ({
-              ...prev,
-              evalSummary: {
-                ...prev.evalSummary,
-                who: '평가 전 (의심약·이상반응 미입력)',
-                kor: '미평가',
-                naranjo: '미평가',
-              },
-            }));
-            return;
-          }
-          const remoteEval = await evaluateCausalitySafe(facts, p).catch(() => null);
-          const computed = remoteEval
-            ? {
-                who: remoteEval.whoGrade,
-                kor: `${remoteEval.korScore}점 (${remoteEval.korGrade})`,
-                naranjo: `${remoteEval.naranjoScore}점 (${remoteEval.naranjoGrade})`,
-              }
-            : evaluateFactsLocalFallback(facts, p);
-          updateCaseById(targetId, (prev) =>
-            rebuildCaseTexts(
-              {
-                ...prev,
-                evalSummary: {
-                  ...prev.evalSummary,
-                  ...computed,
-                },
-              },
-              reportConfig,
-              false
-            )
-          );
-        }}
+        onChangePolicy={(p) => { void handleChangePolicy(p); }}
         onOpenModal={(m, sub) => {
           if (sub) setModalSubTab(sub);
           setActiveModal(m);
@@ -794,12 +854,22 @@ export const App: React.FC = () => {
         activeModal={activeModal}
         subTab={modalSubTab}
         setSubTab={setModalSubTab}
-        closeModal={() => setActiveModal(null)}
+        closeModal={() => {
+          if (activeModal === 'quiz' && !onboardingDoneRef.current) {
+            completeOnboarding(true);
+            return;
+          }
+          setActiveModal(null);
+        }}
+        onFinishOnboarding={() => completeOnboarding(false)}
+        onSkipOnboarding={() => completeOnboarding(true)}
         curCase={curCase}
+        policy={policy}
+        onChangePolicy={(p) => { void handleChangePolicy(p); }}
         reportConfig={reportConfig}
         setReportConfig={updateReportConfig}
         llmConfig={llmConfig}
-        setLlmConfig={setLlmConfig}
+        setLlmConfig={updateLlmConfig}
         customDict={customDict}
         setCustomDict={updateCustomDict}
         userRefs={userRefs}
