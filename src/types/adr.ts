@@ -3,6 +3,15 @@ export type DeskTheme = 'clean' | 'warm' | 'sage';
 export type PolicyMode = 'clinical' | 'strict' | 'academic';
 export type ChatScope = 'write' | 'edit' | 'review';
 
+export type DocFont = 'gothic' | 'myeongjo' | 'nanum' | 'mono';
+
+export interface DocStyle {
+  font: DocFont;
+  size: number;
+  lineHeight: number;
+  align: 'left' | 'justify';
+}
+
 export type ProviderKind =
   | 'auto'
   | 'codexCli'

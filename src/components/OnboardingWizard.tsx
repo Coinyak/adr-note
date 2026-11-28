@@ -206,7 +206,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                 <>
                   <h2 className="onb-card-title">어떤 방식으로 AI를 연결할까요?</h2>
                   <p className="onb-card-desc">
-                    보유한 구독 CLI, 직접 API 키, Ollama 중 편한 방식을 고르세요. 나중에 언제든 바꿀 수 있습니다.
+                    사용할 연결 방식을 고르세요. 나중에 언제든 바꿀 수 있습니다.
                   </p>
                   <div className="onb-option-stack">
                     <button
@@ -215,8 +215,8 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                       onClick={() => selectAiMode('auto', 'cli')}
                     >
                       <div>
-                        <span className="onb-choice-title">자동 연동 (내 PC에 설치된 AI 바로 사용)</span>
-                        <span className="onb-choice-sub">현재 PC의 Codex·Claude·Gemini CLI 또는 저장된 키를 자동으로 연결합니다.</span>
+                        <span className="onb-choice-title">자동 연동</span>
+                        <span className="onb-choice-sub">이 PC의 구독 CLI 또는 저장된 키를 자동으로 연결합니다.</span>
                       </div>
                       <span className="onb-check-circle">✓</span>
                     </button>
@@ -227,7 +227,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                     >
                       <div>
                         <span className="onb-choice-title">직접 API 키 연결 (OpenAI · Claude · Gemini)</span>
-                        <span className="onb-choice-sub">다음 카드의 발급 가이드에 따라 API 키를 안전하게 등록합니다.</span>
+                        <span className="onb-choice-sub">다음 카드에서 API 키를 입력합니다.</span>
                       </div>
                       <span className="onb-check-circle">✓</span>
                     </button>
@@ -237,8 +237,8 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                       onClick={() => selectAiMode('ollamaLocal', 'ollamaCloud')}
                     >
                       <div>
-                        <span className="onb-choice-title">Ollama 로컬(오프라인) · Ollama Cloud 구독</span>
-                        <span className="onb-choice-sub">개인정보 외부 전송 없는 로컬 Ollama 또는 ollama.com 구독을 사용합니다.</span>
+                        <span className="onb-choice-title">Ollama 로컬 · Ollama Cloud</span>
+                        <span className="onb-choice-sub">로컬 Ollama 또는 ollama.com 계정을 사용합니다.</span>
                       </div>
                       <span className="onb-check-circle">✓</span>
                     </button>
@@ -255,7 +255,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                 <>
                   <h2 className="onb-card-title">API 키 발급 방법과 입력</h2>
                   <p className="onb-card-desc">
-                    필요한 제공자를 눌러 발급 링크를 열고 키를 붙여넣으세요. 아직 키가 없다면 건너뛰어도 됩니다.
+                    제공자를 선택해 키를 입력하세요. 아직 없다면 건너뛸 수 있습니다.
                   </p>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
                     {API_GUIDES.map((g) => (
@@ -339,9 +339,9 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
 
               {step === 2 && (
                 <>
-                  <h2 className="onb-card-title">병용약이 겹칠 때 인과성은 어떻게 해석할까요?</h2>
+                  <h2 className="onb-card-title">인과성 평가 기준</h2>
                   <p className="onb-card-desc">
-                    병용약제와 시간이 겹치거나 지연 발현된 사례에서 기본 적용할 임상 기준을 고르세요.
+                    병용약제나 지연 발현 사례에 적용할 기본 기준을 고르세요.
                   </p>
                   <div className="onb-option-stack">
                     <button
@@ -440,7 +440,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                 <>
                   <h2 className="onb-card-title">어떤 평가 도구를 사용할까요?</h2>
                   <p className="onb-card-desc">
-                    선택한 도구만 A4 검토의견 문장에 반영됩니다. 오른쪽 분석 패널에는 참고용으로 4가지 평가 결과가 모두 표시됩니다.
+                    선택한 도구가 검토의견에 반영되며, 분석 패널에서는 4가지를 모두 볼 수 있습니다.
                   </p>
                   <div className="onb-choice-grid">
                     {(
@@ -477,7 +477,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                 <>
                   <h2 className="onb-card-title">개인정보(PHI) 보호 설정</h2>
                   <p className="onb-card-desc">
-                    클라우드 AI 전송 시 환자 개인정보 가명화 여부와 A4 보고서 내 등록번호 표시 여부를 설정합니다.
+                    외부 전송 시 가명화 여부와 보고서 등록번호 표시를 설정합니다.
                   </p>
                   <div className="onb-option-stack">
                     <button
@@ -508,9 +508,9 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
 
               {step === 6 && (
                 <>
-                  <h2 className="onb-card-title">나만의 AI 자유 규칙 &amp; 준비 완료</h2>
+                  <h2 className="onb-card-title">작성 규칙</h2>
                   <p className="onb-card-desc">
-                    원하는 규칙을 추가하면 AI가 검토의견과 첨삭에 즉시 반영합니다. 바로 시작할까요?
+                    원하는 문체나 작성 기준을 추가하세요.
                   </p>
                   <div style={{ display: 'flex', gap: 6 }}>
                     <input
@@ -616,6 +616,9 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
               + 3단 사례 추가
             </button>
           </div>
+          {pathBCases.length === 0 && (
+            <div style={{ fontSize: 12, color: 'var(--ink-muted)', padding: '6px 2px' }}>등록된 학습 사례가 없습니다.</div>
+          )}
           {pathBCases.map((p) => (
             <div key={p.id} className="card">
               <div className="card-head">

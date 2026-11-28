@@ -6,8 +6,15 @@ import {
   KAERS_SAE_OPTS,
   kpicUrl,
 } from '../constants/kaers';
-import type { AdrCase, ReportConfig, WorkflowStep } from '../types/adr';
+import type { AdrCase, DocFont, DocStyle, ReportConfig, WorkflowStep } from '../types/adr';
 import { formatDateDigits, formatMeddraKoCode } from '../utils/ruleEngine';
+
+export const DOC_FONT_STACKS: Record<DocFont, { label: string; stack: string }> = {
+  gothic: { label: '고딕', stack: "'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" },
+  nanum: { label: '나눔고딕', stack: "'NanumGothic', 'Nanum Gothic', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" },
+  myeongjo: { label: '명조', stack: "'AppleMyungjo', 'Nanum Myeongjo', 'NanumMyeongjo', 'Batang', serif" },
+  mono: { label: '고정폭', stack: "'D2Coding', 'SF Mono', Menlo, Consolas, monospace" },
+};
 
 interface A4WorkspaceProps {
   curCase: AdrCase;
@@ -16,6 +23,8 @@ interface A4WorkspaceProps {
   showRuby: boolean;
   setShowRuby: (v: boolean) => void;
   reportConfig: ReportConfig;
+  docStyle: DocStyle;
+  onChangeDocStyle: (next: DocStyle) => void;
   onUpdateCase: (updater: (prev: AdrCase) => AdrCase, pushUndo?: boolean) => void;
   onOpenReportConfig: () => void;
   onOpenEvidence: () => void;
@@ -32,6 +41,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   showRuby,
   setShowRuby,
   reportConfig,
+  docStyle,
+  onChangeDocStyle,
   onUpdateCase,
   onOpenReportConfig,
   onOpenEvidence,
@@ -127,7 +138,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
 
         <div className="step-cta-group">
           <button type="button" className="btn-ghost-sm" onClick={onOpenReportConfig}>
-            양식 · 의견 설정
+            양식 설정
           </button>
           {curStep >= 2 && (
             <button
@@ -147,12 +158,82 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
               else setStep(3);
             }}
           >
-            {curStep === 1 ? '② 첨삭 실행 →' : curStep === 2 ? '③ 리뷰 실행 →' : '재검토 실행 ↻'}
+            {curStep === 1 ? '첨삭으로 →' : curStep === 2 ? '리뷰로 →' : '다시 리뷰'}
           </button>
         </div>
       </div>
 
-      <article className={sheetClasses} id="a4Sheet">
+      <div className="doc-toolbar" role="toolbar" aria-label="문서 서식">
+        <select
+          aria-label="글꼴"
+          className="tb-select"
+          value={docStyle.font}
+          onChange={(e) => onChangeDocStyle({ ...docStyle, font: e.target.value as DocFont })}
+        >
+          {(Object.keys(DOC_FONT_STACKS) as DocFont[]).map((f) => (
+            <option key={f} value={f}>{DOC_FONT_STACKS[f].label}</option>
+          ))}
+        </select>
+        <span className="tb-sep" />
+        <button
+          type="button"
+          className="tb-btn"
+          aria-label="글자 작게"
+          onClick={() => onChangeDocStyle({ ...docStyle, size: Math.max(11, docStyle.size - 0.5) })}
+        >
+          가<sub>−</sub>
+        </button>
+        <span className="tb-value">{docStyle.size}</span>
+        <button
+          type="button"
+          className="tb-btn"
+          aria-label="글자 크게"
+          onClick={() => onChangeDocStyle({ ...docStyle, size: Math.min(18, docStyle.size + 0.5) })}
+        >
+          가<sup>+</sup>
+        </button>
+        <span className="tb-sep" />
+        <select
+          aria-label="줄 간격"
+          className="tb-select"
+          value={String(docStyle.lineHeight)}
+          onChange={(e) => onChangeDocStyle({ ...docStyle, lineHeight: Number(e.target.value) })}
+        >
+          {[1.5, 1.7, 1.85, 2.1].map((lh) => (
+            <option key={lh} value={String(lh)}>줄 간격 {lh}</option>
+          ))}
+        </select>
+        <span className="tb-sep" />
+        <button
+          type="button"
+          className={`tb-btn ${docStyle.align === 'left' ? 'active' : ''}`}
+          aria-label="왼쪽 정렬"
+          onClick={() => onChangeDocStyle({ ...docStyle, align: 'left' })}
+        >
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2"><line x1="3" y1="6" x2="21" y2="6" /><line x1="3" y1="12" x2="15" y2="12" /><line x1="3" y1="18" x2="18" y2="18" /></svg>
+        </button>
+        <button
+          type="button"
+          className={`tb-btn ${docStyle.align === 'justify' ? 'active' : ''}`}
+          aria-label="양쪽 정렬"
+          onClick={() => onChangeDocStyle({ ...docStyle, align: 'justify' })}
+        >
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2"><line x1="3" y1="6" x2="21" y2="6" /><line x1="3" y1="12" x2="21" y2="12" /><line x1="3" y1="18" x2="21" y2="18" /></svg>
+        </button>
+      </div>
+
+      <article
+        className={sheetClasses}
+        id="a4Sheet"
+        style={
+          {
+            '--doc-font': DOC_FONT_STACKS[docStyle.font].stack,
+            '--doc-size': `${docStyle.size}px`,
+            '--doc-lh': String(docStyle.lineHeight),
+            '--doc-align': docStyle.align,
+          } as React.CSSProperties
+        }
+      >
         <div className="blank-helper-bar">
           <button type="button" className="btn-xs" onClick={() => onUpdateCase((p) => ({ ...p, showMeta: !p.showMeta }))}>+ 환자 정보</button>
           <button type="button" className="btn-xs" onClick={() => onUpdateCase((p) => ({ ...p, showOpinion: !p.showOpinion }))}>+ 검토의견</button>
@@ -166,15 +247,14 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
               contentEditable
               suppressContentEditableWarning
               spellCheck={false}
-              data-placeholder="제목 없음 (바로 본문만 자유롭게 작성해도 됩니다)"
+              data-placeholder="제목"
               onBlur={(e) => {
                 const txt = e.currentTarget.innerText ?? e.currentTarget.textContent ?? '';
                 if (txt !== curCase.title) onUpdateCase((p) => ({ ...p, title: txt }));
               }}
             />
-            <div className="a4-doc-sub">의약품안전나라(KAERS) 보고 연계 · 핵심 요약 표 &amp; 직접 편집 워크시트</div>
           </div>
-          <div className="a4-doc-date">작성일 {curCase.dateSort}</div>
+          <div className="a4-doc-date">{curCase.dateSort}</div>
         </div>
 
         {/* 1. 환자 정보 */}
@@ -227,7 +307,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
               <table className="a4-tight-tbl">
                 <tbody>
                   {visibleMeta.length === 0 ? (
-                    <tr><td style={{ color: 'var(--ink-muted)', textAlign: 'center' }}>등록된 항목 없음 — 상단 [+ 항목 추가] 또는 [본문 정리]를 누르세요.</td></tr>
+                    <tr><td style={{ color: 'var(--ink-muted)', textAlign: 'center' }}>항목 없음</td></tr>
                   ) : (
                     Array.from({ length: Math.ceil(visibleMeta.length / 2) }, (_, ri) => {
                       const a = visibleMeta[ri * 2];
@@ -439,9 +519,6 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
             <div className="a4-sec-head">
               <div className="a4-sec-title">3. 상세내용</div>
               <div className="a4-sec-tools">
-                <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                  {reportConfig.detailStyle === 'timeline' ? '시간대별 정리형' : '일반 서술형'} · {reportConfig.showRegNo ? '등록번호 포함' : '등록번호 제외'}
-                </span>
                 <button type="button" className="ico-btn" onClick={() => onCopyText(curCase.detail, '상세내용을 복사했습니다.')} title="상세내용 복사">
                   <svg className="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
                 </button>
@@ -453,7 +530,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
               contentEditable
               suppressContentEditableWarning
               spellCheck={false}
-              data-placeholder="빈 A4 용지입니다. 환자 경과·투약 시각·증상 등을 자유롭게 바로 쓰거나 왼쪽 AI 도우미에게 작성을 맡기세요."
+              data-placeholder="경과를 입력하거나 AI 도우미에 EMR을 붙여넣으세요."
               onCompositionStart={() => { composingRef.current = true; }}
               onCompositionEnd={(e) => {
                 composingRef.current = false;
@@ -483,12 +560,12 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                 <div className="a4-sec-title">4. 검토의견</div>
                 {activeRuleCount > 0 && (
                   <button type="button" className="rule-badge-pill" onClick={onOpenReportConfig}>
-                    자유 규칙 {activeRuleCount}개 적용중
+                    규칙 {activeRuleCount}
                   </button>
                 )}
               </div>
               <div className="a4-sec-tools">
-                <button type="button" className="btn-xs" onClick={onOpenReportConfig}>평가도구 · 의견 · 자유 규칙</button>
+                <button type="button" className="btn-xs" onClick={onOpenReportConfig}>의견 설정</button>
                 <button type="button" className="ico-btn" onClick={() => onCopyText(curCase.opinion, '검토의견을 복사했습니다.')} title="검토의견 복사">
                   <svg className="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
                 </button>
@@ -501,7 +578,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
               contentEditable
               suppressContentEditableWarning
               spellCheck={false}
-              data-placeholder="리뷰 실행 후 선택한 평가 도구 및 항목에 맞춰 검토의견이 생성됩니다."
+              data-placeholder="리뷰를 실행하면 채워집니다."
               onBlur={(e) => {
                 const txt = e.currentTarget.innerText ?? e.currentTarget.textContent ?? '';
                 if (txt !== curCase.opinion) {
@@ -516,9 +593,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         {reportConfig.sections.suspect && (
           <div className="a4-sec a4-sec-kaers" data-asec="suspect" data-testid="sec-suspect">
             <div className="a4-sec-head">
-              <div className="a4-sec-title">
-                5. 의심의약품 <span style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--ink-muted)' }}>(KAERS 수치: 20mg정 40mg 1일 2회 → 용량 2 · 횟수 2 · 간격 0.5)</span>
-              </div>
+              <div className="a4-sec-title">5. 의심의약품</div>
               <div className="a4-sec-tools">
                 <button
                   type="button"
@@ -542,9 +617,9 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                 <thead>
                   <tr>
                     <th style={{ width: '17%' }}>의심의약품 (함량·경로)</th>
-                    <th style={{ width: 42, textAlign: 'center' }}>용량</th>
-                    <th style={{ width: 32, textAlign: 'center' }}>횟수</th>
-                    <th style={{ width: 46, textAlign: 'center' }}>투여간격</th>
+                    <th style={{ width: 42, textAlign: 'center' }} title="함량 대비 배수 (예: 20mg정으로 40mg 투여 → 2)">용량</th>
+                    <th style={{ width: 32, textAlign: 'center' }} title="1일 투여 횟수">횟수</th>
+                    <th style={{ width: 46, textAlign: 'center' }} title="일 단위 간격 (1일 2회 → 0.5)">투여간격</th>
                     <th style={{ width: 82 }}>시작일</th>
                     <th style={{ width: 82 }}>종료일</th>
                     <th style={{ width: '13%' }}>투여 목적</th>
@@ -559,7 +634,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                       <td>
                         <div style={{ fontWeight: 700 }}>{r.drug}</div>
                         <a className="drug-kpic-link" href={kpicUrl(r.kpicQuery || r.drug)} target="_blank" rel="noopener noreferrer">
-                          약학정보원 상세 ↗
+                          약학정보원 ↗
                         </a>
                       </td>
                       <td>
@@ -660,9 +735,9 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                 <thead>
                   <tr>
                     <th style={{ width: '17%' }}>병용의약품 (함량·경로)</th>
-                    <th style={{ width: 42, textAlign: 'center' }}>용량</th>
-                    <th style={{ width: 32, textAlign: 'center' }}>횟수</th>
-                    <th style={{ width: 46, textAlign: 'center' }}>투여간격</th>
+                    <th style={{ width: 42, textAlign: 'center' }} title="함량 대비 배수 (예: 20mg정으로 40mg 투여 → 2)">용량</th>
+                    <th style={{ width: 32, textAlign: 'center' }} title="1일 투여 횟수">횟수</th>
+                    <th style={{ width: 46, textAlign: 'center' }} title="일 단위 간격 (1일 2회 → 0.5)">투여간격</th>
                     <th style={{ width: 82 }}>시작일</th>
                     <th style={{ width: 82 }}>종료일</th>
                     <th style={{ width: '13%' }}>투여 목적</th>
@@ -673,14 +748,14 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                 </thead>
                 <tbody>
                   {curCase.concomRows.length === 0 ? (
-                    <tr><td colSpan={10} style={{ color: 'var(--ink-muted)', textAlign: 'center' }}>병용의약품 없음 (+ 병용약 추가)</td></tr>
+                    <tr><td colSpan={10} style={{ color: 'var(--ink-muted)', textAlign: 'center' }}>없음</td></tr>
                   ) : (
                     curCase.concomRows.map((r, i) => (
                       <tr key={i}>
                         <td>
                           <div style={{ fontWeight: 700 }}>{r.drug}</div>
                           <a className="drug-kpic-link" href={kpicUrl(r.kpicQuery || r.drug)} target="_blank" rel="noopener noreferrer">
-                            약학정보원 상세 ↗
+                            약학정보원 ↗
                           </a>
                         </td>
                         <td>
@@ -745,24 +820,25 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         {reportConfig.sections.refs && (
           <div className="a4-sec a4-sec-kaers" data-asec="refs">
             <div className="a4-sec-head">
-              <div className="a4-sec-title">
-                7. 참고 문헌 <span style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--ink-muted)' }}>(1순위: 약학정보원 → 2순위: FDA · LiverTox)</span>
-              </div>
+              <div className="a4-sec-title">7. 참고 문헌</div>
               <div className="a4-sec-tools">
-                <button type="button" className="btn-xs" onClick={onFetchLiveLiterature}>실시간 문헌 조회 ↻</button>
-                <button type="button" className="btn-xs" onClick={onOpenEvidence}>상세 근거표</button>
+                <button type="button" className="btn-xs" onClick={onFetchLiveLiterature}>문헌 조회</button>
+                <button type="button" className="btn-xs" onClick={onOpenEvidence}>근거표</button>
               </div>
             </div>
             <div className="tbl-scroll">
               <table className="a4-tight-tbl">
                 <thead>
                   <tr>
-                    <th style={{ width: '23%' }}>성분 · 출처 우선순위</th>
-                    <th style={{ width: '19%' }}>공식 문헌 링크</th>
-                    <th>근거 요약 및 인용문</th>
+                    <th style={{ width: '23%' }}>성분</th>
+                    <th style={{ width: '19%' }}>출처</th>
+                    <th>근거</th>
                   </tr>
                 </thead>
                 <tbody>
+                  {curCase.evidence.length === 0 && (
+                    <tr><td colSpan={3} style={{ color: 'var(--ink-muted)', textAlign: 'center' }}>없음</td></tr>
+                  )}
                   {curCase.evidence.map((r, i) => (
                     <tr key={i}>
                       <td><b>{r.drug}</b><br /><span style={{ fontSize: 10, color: 'var(--ink-muted)' }}>{r.role}</span></td>

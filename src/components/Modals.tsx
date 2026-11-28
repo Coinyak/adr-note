@@ -133,13 +133,13 @@ export const Modals: React.FC<ModalsProps> = ({
       {activeModal === 'reportConfig' && (
         <div className="modal wide" id="modalReportConfig">
           <div className="modal-head">
-            <h3>양식 · 평가도구 · 검토의견 구성 설정</h3>
+            <h3>양식 · 의견 설정</h3>
             <button type="button" className="icon-xs" onClick={closeModal}>✕</button>
           </div>
           <div className="modal-body">
             <div className="cfg-grid">
               <div className="cfg-box">
-                <h4>① A4 표시 표 · 항목 선택</h4>
+                <h4>표시 항목</h4>
                 {(
                   [
                     ['patient', '1. 환자 정보'],
@@ -171,7 +171,7 @@ export const Modals: React.FC<ModalsProps> = ({
               </div>
 
               <div className="cfg-box">
-                <h4>② 검토의견에 반영할 평가 도구 (분석 패널에는 모두 표시)</h4>
+                <h4>검토의견 평가 도구</h4>
                 {(
                   [
                     ['who', 'WHO-UMC'],
@@ -192,7 +192,7 @@ export const Modals: React.FC<ModalsProps> = ({
               </div>
 
               <div className="cfg-box">
-                <h4>③ 검토의견 문장 구성 &amp; 문체</h4>
+                <h4>검토의견 구성</h4>
                 {(
                   [
                     ['clinical', '시간적 선후관계 · 임상 경과'],
@@ -216,7 +216,7 @@ export const Modals: React.FC<ModalsProps> = ({
             </div>
 
             <div className="cfg-box" style={{ background: 'var(--accent-soft)' }}>
-              <h4>④ AI 자유 규칙 추가 (자연어로 직접 지시)</h4>
+              <h4>작성 규칙</h4>
               <div style={{ display: 'flex', gap: 6 }}>
                 <input
                   className="field-inp"
@@ -273,24 +273,24 @@ export const Modals: React.FC<ModalsProps> = ({
       {activeModal === 'llm' && (
         <div className="modal wide">
           <div className="modal-head">
-            <h3>AI 연결 · 구독 CLI · 직접 API · Ollama (로컬 &amp; 클라우드)</h3>
+            <h3>AI 연결 설정</h3>
             <button type="button" className="icon-xs" onClick={closeModal}>✕</button>
           </div>
           <div className="modal-body">
             <div className="card" style={{ background: 'var(--accent-soft)' }}>
               <div className="card-head" style={{ marginBottom: 4 }}>
-                <strong>개인정보(PHI) 보호 · 가명화 프록시</strong>
+                <strong>개인정보(PHI) 보호</strong>
                 <label className="cfg-opt">
                   <input
                     type="checkbox"
                     checked={llmConfig.maskPhiForCloud}
                     onChange={(e) => setLlmConfig({ ...llmConfig, maskPhiForCloud: e.target.checked })}
                   />
-                  <span>클라우드 전송 시 성명·등록번호 자동 마스킹 (로컬 Ollama는 생략)</span>
+                  <span>클라우드 전송 시 성명·등록번호 자동 마스킹</span>
                 </label>
               </div>
               <div style={{ fontSize: 11.5, color: 'var(--ink-soft)' }}>
-                모든 API 키는 임상 작업 폴더와 분리된 로컬 보안 설정 폴더(소유자 전용 읽기·쓰기 권한)에 저장되며, 키체인 암호 팝업을 띄우지 않습니다.
+                API 키는 작업 폴더와 분리된 로컬 보안 폴더에 저장됩니다.
               </div>
             </div>
 
@@ -493,11 +493,11 @@ export const Modals: React.FC<ModalsProps> = ({
         </div>
       )}
 
-      {/* 3. 참고자료(LLM Wiki) · 의학사전 · MedDRA */}
+      {/* 3. 참고자료 · 사전 · MedDRA */}
       {activeModal === 'ref' && (
         <div className="modal wide">
           <div className="modal-head">
-            <h3>참고자료 (LLM Wiki) · 한국 의학용어 · MedDRA 관리</h3>
+            <h3>참고자료 · 사전 · MedDRA</h3>
             <button type="button" className="icon-xs" onClick={closeModal}>✕</button>
           </div>
           <div className="modal-tabs">
@@ -563,6 +563,9 @@ export const Modals: React.FC<ModalsProps> = ({
                     onChange={(e) => setNewRefSummary(e.target.value)}
                   />
                 </div>
+                {userRefs.length === 0 && (
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)', padding: '6px 2px' }}>등록된 참고자료가 없습니다.</div>
+                )}
                 {userRefs.map((r) => (
                   <div key={r.id} className="card">
                     <div className="card-head">
@@ -617,6 +620,9 @@ export const Modals: React.FC<ModalsProps> = ({
                   </button>
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {customDict.length === 0 && (
+                    <div style={{ fontSize: 12, color: 'var(--ink-muted)', padding: '6px 2px' }}>등록된 예외 단어가 없습니다.</div>
+                  )}
                   {customDict.map((w) => (
                     <span key={w} className="att-chip">
                       <span>{w}</span>
@@ -746,7 +752,7 @@ export const Modals: React.FC<ModalsProps> = ({
       {/* 5. MCP 연결 */}
       {activeModal === 'mcp' && (
         <div className="modal">
-          <div className="modal-head"><h3>외부 AI 클라이언트 연결 (MCP)</h3><button type="button" className="icon-xs" onClick={closeModal}>✕</button></div>
+          <div className="modal-head"><h3>MCP 연결</h3><button type="button" className="icon-xs" onClick={closeModal}>✕</button></div>
           <div className="modal-body">
             <div className="two-col">
               {['ChatGPT Desktop (Codex)', 'Claude Desktop', 'Antigravity / Cursor'].map((cli) => (
@@ -757,11 +763,11 @@ export const Modals: React.FC<ModalsProps> = ({
                     className="btn-xs primary"
                     onClick={async () => {
                       const res = await registerMcpClientSafe(cli);
-                      setMcpLog(`${cli} 등록 및 검증 완료${res ? ` (${res.configPath})` : ''}`);
-                      onToast(`${cli} MCP 설정을 .bak 백업 후 등록했습니다.`);
+                      setMcpLog(`${cli} 등록 완료${res ? ` (${res.configPath})` : ''}`);
+                      onToast(`${cli} MCP 설정을 등록했습니다.`);
                     }}
                   >
-                    원클릭 등록 및 자동 검증
+                    등록 및 검증
                   </button>
                 </div>
               ))}

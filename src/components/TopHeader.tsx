@@ -13,6 +13,7 @@ interface TopHeaderProps {
   cases: AdrCase[];
   curCase: AdrCase;
   onSelectCase: (id: string) => void;
+  onLoadSamples: () => void;
   onNewBlank: () => void;
   policy: PolicyMode;
   onChangePolicy: (p: PolicyMode) => void;
@@ -36,6 +37,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   cases,
   curCase,
   onSelectCase,
+  onLoadSamples,
   onNewBlank,
   policy,
   onChangePolicy,
@@ -101,7 +103,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             MCP 연결
           </button>
           <button type="button" className="util-link-btn" onClick={() => onOpenModal('llm')}>
-            LLM · 구독 · API
+            LLM · API
           </button>
           <span className="sep-v" />
           <div className="theme-sw" title="배경 톤">
@@ -155,9 +157,9 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             value={policy}
             onChange={(e) => onChangePolicy(e.target.value as PolicyMode)}
           >
-            <option value="clinical">정책: 임상 실무형 (WHO-UMC)</option>
-            <option value="strict">정책: 규제 감사형 (엄격 기준)</option>
-            <option value="academic">정책: 교육·연구형 (병용 비교)</option>
+            <option value="clinical">정책: 임상 실무형</option>
+            <option value="strict">정책: 규제 감사형</option>
+            <option value="academic">정책: 교육·연구형</option>
           </select>
 
           <button
@@ -166,7 +168,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             onClick={() => onOpenModal('ref', 'meddra')}
             title="MedDRA 임포트 · 관리"
           >
-            MedDRA {meddraCount > 0 ? `${meddraCount.toLocaleString()}건` : '기본팩'} · 한/영 ✓
+            {meddraCount > 0 ? `MedDRA ${meddraCount.toLocaleString()}건` : 'MedDRA'}
           </button>
 
           <button
@@ -231,6 +233,19 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 </div>
               </button>
             ))}
+          </div>
+          <div style={{ borderTop: '1px solid var(--line)', marginTop: 8, paddingTop: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{cases.length}건</span>
+            <button
+              type="button"
+              className="btn-xs"
+              onClick={() => {
+                onLoadSamples();
+                setPopOpen(false);
+              }}
+            >
+              예시 사례 불러오기
+            </button>
           </div>
         </div>
       )}

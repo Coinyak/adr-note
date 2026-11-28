@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import type { ChatScope, LlmConfig, ProviderKind, ProviderStatus } from '../types/adr';
+import { ChatMarkdown } from './ChatMarkdown';
 
 interface ChatMessage {
   id: string;
@@ -100,27 +101,29 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       </div>
 
       <div className="chat-messages">
-        <div className="chat-welcome">
-          <h4>초안 작성 · 첨삭 · 리뷰를 대화로 지시하세요</h4>
-          <p>
-            EMR 경과기록, PDF/이미지(Ctrl+V)를 넣고 실행 범위(<b>쓰기만</b> / <b>첨삭까지</b> / <b>리뷰까지</b>)를 고르세요.
-          </p>
-          <div className="quick-prompts">
-            <button type="button" className="quick-pill" onClick={() => { setChatScope('write'); onSend('원문 EMR 정리해서 A4에 작성해줘 (환자정보 포함)', []); }}>
-              원문 EMR 정리해서 A4에 작성 (환자정보 포함)
-            </button>
-            <button type="button" className="quick-pill" onClick={() => { setChatScope('edit'); onSend('맞춤법·의학용어 첨삭까지만 바로 반영해줘', []); }}>
-              맞춤법·의학용어 첨삭까지만 실행
-            </button>
-            <button type="button" className="quick-pill" onClick={() => { setChatScope('review'); onSend('쓰기부터 인과성·문헌 리뷰까지 한 번에 완료해줘', []); }}>
-              쓰기 → 첨삭 → 리뷰 한 번에 실행
-            </button>
+        {messages.length === 0 && (
+          <div className="chat-welcome">
+            <h4>무엇을 도와드릴까요?</h4>
+            <p>질문하거나 EMR 기록·이미지(Ctrl+V)를 붙여넣으세요.</p>
+            <div className="quick-prompts">
+              <button type="button" className="quick-pill" onClick={() => { setChatScope('write'); onSend('EMR 정리해 초안 작성', []); }}>
+                EMR 정리해 초안 작성
+              </button>
+              <button type="button" className="quick-pill" onClick={() => { setChatScope('edit'); onSend('맞춤법·의학용어 첨삭', []); }}>
+                맞춤법·의학용어 첨삭
+              </button>
+              <button type="button" className="quick-pill" onClick={() => { setChatScope('review'); onSend('인과성·문헌 리뷰까지', []); }}>
+                인과성·문헌 리뷰까지
+              </button>
+            </div>
           </div>
-        </div>
+        )}
 
         {messages.map((m) => (
           <div key={m.id} className={`msg ${m.sender}`}>
-            <div className="msg-bubble">{m.text}</div>
+            <div className="msg-bubble">
+              {m.sender === 'ai' ? <ChatMarkdown text={m.text} /> : m.text}
+            </div>
             <div className="msg-meta">{m.meta}</div>
           </div>
         ))}
@@ -187,13 +190,12 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 
         {pop === 'folder' && (
           <div className="mini-pop open">
-            <h5>작업 폴더 · LLM Wiki 연결</h5>
+            <h5>작업 폴더</h5>
             <div style={{ fontSize: 11, color: 'var(--ink-soft)', marginBottom: 6 }}>
-              경로: <code>{workspacePath}</code><br />
-              컴파일된 요약(<code>.adr-note/wiki/index.md</code>)만 읽어 토큰 소모를 줄입니다.
+              경로: <code>{workspacePath}</code>
             </div>
             <button type="button" className="btn-xs primary" onClick={() => { setPop(null); onOpenWiki(); }}>
-              지식 요약 · 참고자료 관리
+              참고자료 관리
             </button>
           </div>
         )}
@@ -217,7 +219,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             contentEditable
             suppressContentEditableWarning
             spellCheck={false}
-            data-placeholder="EMR 원문, 환자 정보, 이미지(Ctrl+V)를 붙여넣거나 요청을 입력하세요…"
+            data-placeholder="메시지나 EMR 내용을 입력하세요…"
             onPaste={async (e) => {
               const items = e.clipboardData?.items;
               if (!items) return;

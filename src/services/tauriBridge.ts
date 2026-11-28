@@ -1,4 +1,5 @@
 import type {
+  DocStyle,
   LiteratureItem,
   LlmConfig,
   PathBCase,
@@ -13,6 +14,7 @@ export interface PersistedSettings {
   policy?: PolicyMode;
   llmConfig?: LlmConfig;
   reportConfig?: ReportConfig;
+  docStyle?: DocStyle;
 }
 
 export interface ClinicalFactsPayload {

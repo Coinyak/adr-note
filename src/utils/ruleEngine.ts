@@ -1,4 +1,5 @@
 import type { AdrCase, KopsWarning, MetaField, ReportConfig } from '../types/adr';
+import { classifyChatIntent } from './chatPrompt';
 
 export function formatDateDigits(raw: string): string {
   const digits = (raw || '').replace(/\D/g, '').slice(0, 8);
@@ -194,10 +195,5 @@ export function parsePatientMetaFromText(text: string, existing: MetaField[]): M
 }
 
 export function isClinicalWorkRequest(text: string, attachments: string[]): boolean {
-  if (attachments.length > 0) return true;
-  const trimmed = (text || '').trim();
-  if (trimmed.length > 40) return true;
-  return /(EMR|보고서|작성|첨삭|리뷰|검토|상세|의견|인과성|WHO|Naranjo|한국형|MedDRA|KAERS|약물|의심약|병용약|증상|이상반응|발현|투여|용량|문헌|요약|수정|정리|분석|평가|환자|처방|부작용)/i.test(
-    trimmed
-  );
+  return classifyChatIntent(text, attachments) !== 'casual';
 }

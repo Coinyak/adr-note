@@ -1,5 +1,12 @@
 import { kpicUrl } from '../constants/kaers';
-import type { AdrCase, PathBCase, ReportConfig, UserRefItem } from '../types/adr';
+import type { AdrCase, DocStyle, ReportConfig } from '../types/adr';
+
+export const DEFAULT_DOC_STYLE: DocStyle = {
+  font: 'gothic',
+  size: 13.5,
+  lineHeight: 1.85,
+  align: 'left',
+};
 
 export const DEFAULT_REPORT_CONFIG: ReportConfig = {
   sections: {
@@ -23,36 +30,10 @@ export const DEFAULT_REPORT_CONFIG: ReportConfig = {
     rechallenge: false,
   },
   ending: 'concise',
-  customRules: [
-    { id: 'cr1', text: "WHO-UMC로 평가하되 'WHO-UMC'라는 단어는 검토의견에 언급하지 마라", enabled: false },
-    { id: 'cr2', text: '검토의견은 존댓말로 작성해라', enabled: false },
-  ],
+  customRules: [],
 };
 
-export const INITIAL_USER_REFS: UserRefItem[] = [
-  { id: 'ref1', name: '원내_항암제_IRR_SOP_2025.pdf', role: '원내 기준(SOP)', summary: '1차 주입 IRR은 전처치·속도조절 후 재투여 가능 시 영구 금기 지양' },
-  { id: 'ref2', name: '결핵진료지침_5판(2024)_간독성.pdf', role: '임상 가이드라인', summary: '유증상 ALT >= 3xULN 또는 무증상 ALT >= 5xULN 시 즉시 중단' },
-  { id: 'ref3', name: '개인_ADR_공부정리.md', role: '보조 참고 (기준 아님)', summary: '개인 학습 노트 (참고용 · 인과성 판정 근거 아님)' },
-];
-
-export const INITIAL_PATH_B_CASES: PathBCase[] = [
-  {
-    id: 'pb1',
-    title: 'Daratumumab 1차 주입관련반응 (혈액내과)',
-    emr: '15:30 Velcade 1.94 SC / 15:45 Dexa 20 IV / 16:20 Darzalex IV start / 18:25 BT 37.9 오한 → Tramadol 50 IV / 23:30 종료 / 00:15 BP 80/35 N/S loading',
-    detail: '59세 여성(다발성골수종, 고혈압 5년) 1차 항암 중 발생한 사례.\n• 15:30 Velcade SC, 15:45 Dexa IV 전처치\n• 16:20 Darzalex IV 시작 → 18:25 발열(37.9℃)·오한\n• 23:30 종료 → 00:15 저혈압(BP 80/35) 수액 부하로 회복',
-    evalText: 'WHO-UMC Probable. 시간적 선후성 및 1차 IRR 라벨(37%) 부합, Velcade 저혈압 가능성 대비 주 의심약물 다잘렉스주 판단.',
-  },
-  {
-    id: 'pb2',
-    title: '항결핵제 HREZ 약인성 간손상 (호흡기내과)',
-    emr: '4/27 HREZ 시작, 5/18 AST 412 / ALT 538 / T.Bil 2.4 → 전약물 중단, 5/25 AST 68 / ALT 84',
-    detail: '• 4/27 HREZ 4제 요법 시작\n• 5/18(복용 3주) AST 412 / ALT 538 상승 → 전 약물 중단\n• 5/25(중단 7일) AST 68 / ALT 84 회복중',
-    evalText: 'WHO-UMC Probable. Pyrazinamide 주 기여 약물 판단, 중단 7일 내 간수치 하강 확인.',
-  },
-];
-
-export const SEED_CASES: AdrCase[] = [
+export const SAMPLE_CASES: AdrCase[] = [
   {
     id: 'c1',
     dateSort: '2026-05-22',
@@ -283,7 +264,7 @@ export function createBlankCase(): AdrCase {
     id: `blank_${Date.now()}`,
     dateSort: new Date().toISOString().slice(0, 10),
     dateBadge: new Date().toISOString().slice(5, 10).replace('-', '/'),
-    shortLabel: '새 보고서 · 빈 문서',
+    shortLabel: '새 보고서',
     patientName: '',
     regNo: '',
     sexAge: '',
@@ -293,7 +274,7 @@ export function createBlankCase(): AdrCase {
     showMeta: false,
     showOpinion: false,
     meta: [],
-    suspectedDrug: '미입력',
+    suspectedDrug: '',
     severityRank: 1,
     title: '',
     rawEmr: '',
@@ -304,13 +285,13 @@ export function createBlankCase(): AdrCase {
     opinion: '',
     fixes: [],
     evalSummary: {
-      who: '미평가 (쓰기 후 리뷰 실행)',
+      who: '미평가',
       kor: '미평가',
       naranjo: '미평가',
       ctcae: '미평가',
       conditions: [],
-      kaersBox: '작성 후 자동 산출',
-      emrBox: '작성 후 자동 산출',
+      kaersBox: '-',
+      emrBox: '-',
       doubts: [],
     },
     timeline: [],

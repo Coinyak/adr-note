@@ -62,14 +62,13 @@ export const RightPanel: React.FC<RightPanelProps> = ({
         {curStep === 1 && (
           <div className="card">
             <div className="card-head">
-              <div className="card-title"><span className="dot-ind blue" />① 쓰기 단계 가이드</div>
-              <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>자유 작성 중</span>
+              <div className="card-title"><span className="dot-ind blue" />① 쓰기</div>
             </div>
             <p style={{ fontSize: 12, color: 'var(--ink-soft)', lineHeight: 1.55, marginBottom: 10 }}>
-              중앙 <b>A4 용지</b>에 경과 내용을 직접 쓰거나, <b>AI 도우미</b>에 EMR 원문·이미지(Ctrl+V)를 넣어 초안을 생성하세요.
+              본문을 작성하거나 AI 도우미에 EMR을 붙여넣으세요.
             </p>
             <button type="button" className="btn-primary-sm" style={{ width: '100%', justifyContent: 'center' }} onClick={() => setStep(2)}>
-              ② 맞춤법 · 임상 표현 첨삭하기 →
+              ② 첨삭으로 →
             </button>
           </div>
         )}
@@ -78,10 +77,12 @@ export const RightPanel: React.FC<RightPanelProps> = ({
           <>
             <div className="card">
               <div className="card-head">
-                <div className="card-title"><span className="dot-ind blue" />② 맞춤법 · 의학 표현 첨삭</div>
-                <button type="button" className="btn-xs" onClick={() => onOpenRefModal('dict')}>내 예외 단어 ({customDict.length})</button>
+                <div className="card-title"><span className="dot-ind blue" />② 첨삭</div>
+                <button type="button" className="btn-xs" onClick={() => onOpenRefModal('dict')}>예외 단어 ({customDict.length})</button>
               </div>
-              <p style={{ fontSize: 11.5, color: 'var(--ink-soft)' }}>클릭해 A4에 반영하거나 되돌리기·의학사전 예외 등록을 바로 할 수 있습니다.</p>
+              {kopsWarns.length === 0 && curCase.fixes.length === 0 && (
+                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>검토할 첨삭 제안이 없습니다.</div>
+              )}
             </div>
 
             {kopsWarns.map((w) => (
@@ -123,16 +124,20 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
             <div className="card">
               <div className="card-head">
-                <div className="card-title"><span className="dot-ind green" />기본 탑재 의학용어 · 약어 ({stdTerms.length})</div>
-                <button type="button" className="btn-xs" onClick={() => onOpenRefModal('builtin')}>사전 보기</button>
+                <div className="card-title"><span className="dot-ind green" />표준 의학용어 ({stdTerms.length})</div>
+                <button type="button" className="btn-xs" onClick={() => onOpenRefModal('builtin')}>사전</button>
               </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                {stdTerms.map((t) => <span key={t.term} className="att-chip" style={{ fontSize: 11 }}>{t.term}</span>)}
-              </div>
+              {stdTerms.length > 0 ? (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                  {stdTerms.map((t) => <span key={t.term} className="att-chip" style={{ fontSize: 11 }}>{t.term}</span>)}
+                </div>
+              ) : (
+                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>감지된 용어 없음</div>
+              )}
             </div>
 
             <button type="button" className="btn-primary-sm" style={{ width: '100%', justifyContent: 'center' }} onClick={() => setStep(3)}>
-              ③ 인과성 · 문헌 리뷰 실행 →
+              ③ 리뷰로 →
             </button>
           </>
         )}
@@ -191,70 +196,79 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               </div>
             </div>
 
-            <div className="doubt-card">
-              <div className="speech-head">
-                <div className="speech-avatar">AI</div>
-                <div className="speech-bubble">선생님, 아래 항목을 한 번 확인해 보세요</div>
-              </div>
-              <div className="doubt-items">
-                {curCase.evalSummary.doubts.map((d) => (
-                  <div key={d.id} className={`doubt-item ${d.resolved ? 'resolved' : ''}`}>
-                    <div>{d.text}</div>
-                    <div className="doubt-item-btns">
-                      <button type="button" className="btn-xs primary" onClick={() => onAskDoubt(d.text)}>챗봇에 질문</button>
-                      <button type="button" className="btn-xs" onClick={() => onToggleDoubt(d.id)}>{d.resolved ? '다시 열기' : '✓ 확인 완료'}</button>
+            {curCase.evalSummary.doubts.length > 0 && (
+              <div className="card">
+                <div className="card-head">
+                  <div className="card-title"><span className="dot-ind amber" />확인 필요</div>
+                </div>
+                <div className="doubt-items">
+                  {curCase.evalSummary.doubts.map((d) => (
+                    <div key={d.id} className={`doubt-item ${d.resolved ? 'resolved' : ''}`}>
+                      <div>{d.text}</div>
+                      <div className="doubt-item-btns">
+                        <button type="button" className="btn-xs primary" onClick={() => onAskDoubt(d.text)}>챗봇에 질문</button>
+                        <button type="button" className="btn-xs" onClick={() => onToggleDoubt(d.id)}>{d.resolved ? '다시 열기' : '확인 완료'}</button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
 
             <div className="card">
               <div className="card-head">
                 <div className="card-title"><span className="dot-ind blue" />투약 · 증상 타임라인</div>
               </div>
-              <div className="tl-vert">
-                {curCase.timeline.map((t, i) => (
-                  <div key={i} className="tl-node">
-                    <div className="tl-time">{t.time}</div>
-                    <div className={`tl-dot ${t.adr ? 'adr' : ''} ${t.single ? 'single' : ''}`} />
-                    <div className="tl-body">
-                      <b>{t.label}</b><span className={`tl-badge ${t.adr ? 'adr' : ''}`}>{t.tag}</span>
-                      <div style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>{t.detail}</div>
+              {curCase.timeline.length > 0 ? (
+                <div className="tl-vert">
+                  {curCase.timeline.map((t, i) => (
+                    <div key={i} className="tl-node">
+                      <div className="tl-time">{t.time}</div>
+                      <div className={`tl-dot ${t.adr ? 'adr' : ''} ${t.single ? 'single' : ''}`} />
+                      <div className="tl-body">
+                        <b>{t.label}</b><span className={`tl-badge ${t.adr ? 'adr' : ''}`}>{t.tag}</span>
+                        <div style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>{t.detail}</div>
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              ) : (
+                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>기록 없음</div>
+              )}
             </div>
 
             <div className="card">
               <div className="card-head">
-                <div className="card-title"><span className="dot-ind green" />추천 MedDRA LLT</div>
+                <div className="card-title"><span className="dot-ind green" />MedDRA LLT</div>
                 <button type="button" className="btn-xs" onClick={() => onOpenRefModal('meddra')}>사전 임포트</button>
               </div>
-              {curCase.meddra.map((m) => (
-                <div key={m.code} className="meddra-item">
-                  <span><b>{formatMeddraKoCode(m.ko, m.code)}</b></span>
-                  <div style={{ display: 'flex', gap: 4 }}>
-                    <button
-                      type="button"
-                      className="btn-xs"
-                      onClick={() => onApplyMeddraTerm(m.ko, m.code)}
-                      title="2. 이상반응 표에 적용"
-                    >
-                      표에 적용
-                    </button>
-                    <button
-                      type="button"
-                      className="ico-btn"
-                      onClick={() => onCopyText(formatMeddraKoCode(m.ko, m.code), 'MedDRA 용어를 복사했습니다.')}
-                      title="복사"
-                    >
-                      <svg className="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
-                    </button>
+              {curCase.meddra.length > 0 ? (
+                curCase.meddra.map((m) => (
+                  <div key={m.code} className="meddra-item">
+                    <span><b>{formatMeddraKoCode(m.ko, m.code)}</b></span>
+                    <div style={{ display: 'flex', gap: 4 }}>
+                      <button
+                        type="button"
+                        className="btn-xs"
+                        onClick={() => onApplyMeddraTerm(m.ko, m.code)}
+                        title="2. 이상반응 표에 적용"
+                      >
+                        표에 적용
+                      </button>
+                      <button
+                        type="button"
+                        className="ico-btn"
+                        onClick={() => onCopyText(formatMeddraKoCode(m.ko, m.code), 'MedDRA 용어를 복사했습니다.')}
+                        title="복사"
+                      >
+                        <svg className="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))
+              ) : (
+                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>감지된 용어 없음</div>
+              )}
             </div>
           </>
         )}

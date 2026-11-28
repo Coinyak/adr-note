@@ -15,6 +15,7 @@ import {
   parsePatientMetaFromText,
   rebuildCaseTexts,
 } from '../utils/ruleEngine';
+import { classifyChatIntent } from '../utils/chatPrompt';
 import type { AdrCase, ReportConfig } from '../types/adr';
 
 const baseConfig: ReportConfig = {
@@ -171,10 +172,16 @@ describe('KAERS constants & rule engine', () => {
     expect(out2.opinion).toContain('타당합니다.');
   });
 
-  test('distinguishes casual greetings from clinical report requests', () => {
+  test('distinguishes casual greetings, clinical questions, and report work requests', () => {
     expect(isClinicalWorkRequest('하이', [])).toBe(false);
     expect(isClinicalWorkRequest('안녕하세요', [])).toBe(false);
     expect(isClinicalWorkRequest('Daratumumab 이상반응 검토해줘', [])).toBe(true);
     expect(isClinicalWorkRequest('정리해줘', ['파일: emr.txt'])).toBe(true);
+
+    expect(classifyChatIntent('안녕', [])).toBe('casual');
+    expect(classifyChatIntent('하이', [])).toBe('casual');
+    expect(classifyChatIntent('와파린 출혈 부작용 빈도 알려줘', [])).toBe('question');
+    expect(classifyChatIntent('EMR 정리해서 보고서 작성해줘', [])).toBe('report');
+    expect(classifyChatIntent('정리해줘', ['파일: emr.txt'])).toBe('report');
   });
 });

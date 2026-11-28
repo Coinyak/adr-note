@@ -6,10 +6,9 @@ import { RightPanel } from './components/RightPanel';
 import { TopHeader } from './components/TopHeader';
 import {
   createBlankCase,
+  DEFAULT_DOC_STYLE,
   DEFAULT_REPORT_CONFIG,
-  INITIAL_PATH_B_CASES,
-  INITIAL_USER_REFS,
-  SEED_CASES,
+  SAMPLE_CASES,
 } from './data/seedCases';
 import {
   detectProvidersSafe,
@@ -30,6 +29,7 @@ import {
   saveWikiRefsSafe,
   sendLlmChatSafe,
   type ClinicalFactsPayload,
+  type PersistedSettings,
 } from './services/tauriBridge';
 import './styles/app.css';
 import type {
@@ -37,6 +37,7 @@ import type {
   ChatScope,
   CustomRule,
   DeskTheme,
+  DocStyle,
   LlmConfig,
   PathBCase,
   PolicyMode,
@@ -46,8 +47,13 @@ import type {
   WorkflowStep,
 } from './types/adr';
 import {
+  buildCasualSystemPrompt,
+  buildQuestionSystemPrompt,
+  buildReportSystemPrompt,
+  classifyChatIntent,
+} from './utils/chatPrompt';
+import {
   applySafeAbbrText,
-  isClinicalWorkRequest,
   parsePatientMetaFromText,
   rebuildCaseTexts,
 } from './utils/ruleEngine';
@@ -120,7 +126,7 @@ function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
     doseDependent: null,
     objectiveEvidence: c.detail.length > 30,
     delayedAfterStop: /퇴원|지연|수일/.test(c.detail),
-    firstDoseIrr: /1차|첫|주입관련반응|IRR/.test(`${c.title} ${c.detail}`),
+    firstDoseIrr: /주입관련반응|\bIRR\b|infusion[- ]related/i.test(`${c.title} ${c.detail}`),
     ctcaeGrade: c.severityRank || 2,
     saeHospitalization: saeHosp,
     saeMedicallyImportant: saeMedImp,
@@ -167,20 +173,19 @@ export const App: React.FC = () => {
   const [autosaveOn, setAutosaveOn] = useState(true);
   const [chatOpen, setChatOpen] = useState(() => (typeof window !== 'undefined' ? window.innerWidth > 820 : true));
   const [rightOpen, setRightOpen] = useState(true);
-  const [curStep, setCurStep] = useState<WorkflowStep>(3);
+  const [curStep, setCurStep] = useState<WorkflowStep>(1);
   const [showRuby, setShowRuby] = useState(true);
   const [policy, setPolicy] = useState<PolicyMode>('clinical');
   const [chatScope, setChatScope] = useState<ChatScope>('write');
   const [reportConfig, setReportConfig] = useState<ReportConfig>(DEFAULT_REPORT_CONFIG);
-  const [cases, setCases] = useState<AdrCase[]>(() =>
-    SEED_CASES.map((c) => rebuildCaseTexts(c, DEFAULT_REPORT_CONFIG, true))
-  );
-  const [curCaseId, setCurCaseId] = useState<string>('c1');
+  const [docStyle, setDocStyle] = useState<DocStyle>(DEFAULT_DOC_STYLE);
+  const [cases, setCases] = useState<AdrCase[]>(() => [createBlankCase()]);
+  const [curCaseId, setCurCaseId] = useState<string>('');
   const [undoByCase, setUndoByCase] = useState<Record<string, AdrCase[]>>({});
   const [redoByCase, setRedoByCase] = useState<Record<string, AdrCase[]>>({});
-  const [customDict, setCustomDict] = useState<string[]>(['추적보고', '재투여', '전처치', '탈감작']);
-  const [userRefs, setUserRefs] = useState<UserRefItem[]>(INITIAL_USER_REFS);
-  const [pathBCases, setPathBCases] = useState<PathBCase[]>(INITIAL_PATH_B_CASES);
+  const [customDict, setCustomDict] = useState<string[]>([]);
+  const [userRefs, setUserRefs] = useState<UserRefItem[]>([]);
+  const [pathBCases, setPathBCases] = useState<PathBCase[]>([]);
   const [meddraCount, setMeddraCount] = useState(0);
   const [workspacePath, setWorkspacePath] = useState('~/Documents/ADR_Workspace');
   const [llmConfig, setLlmConfig] = useState<LlmConfig>({
@@ -248,6 +253,9 @@ export const App: React.FC = () => {
         if (savedSettings?.policy) {
           setPolicy(savedSettings.policy);
         }
+        if (savedSettings?.docStyle) {
+          setDocStyle({ ...DEFAULT_DOC_STYLE, ...savedSettings.docStyle });
+        }
         if (savedSettings?.onboardingDone) {
           onboardingDoneRef.current = true;
         } else {
@@ -266,13 +274,13 @@ export const App: React.FC = () => {
           for (const raw of savedJsons) {
             try {
               const parsed = JSON.parse(raw) as AdrCase;
-              const seedMatch = SEED_CASES.find((s) => s.id === parsed.id);
+              const sampleMatch = SAMPLE_CASES.find((s) => s.id === parsed.id);
               parsedCases.push(
                 rebuildCaseTexts(
                   {
                     ...parsed,
-                    detailTimeline: seedMatch?.detailTimeline,
-                    detailProse: seedMatch?.detailProse,
+                    detailTimeline: sampleMatch?.detailTimeline,
+                    detailProse: sampleMatch?.detailProse,
                   },
                   loadedCfg,
                   false
@@ -283,13 +291,9 @@ export const App: React.FC = () => {
             }
           }
           if (parsedCases.length > 0) {
-            const seen = new Set(parsedCases.map((c) => c.id));
-            const restSeeds = SEED_CASES.filter((s) => !seen.has(s.id)).map((s) =>
-              rebuildCaseTexts(s, loadedCfg, false)
-            );
-            const merged = [...parsedCases, ...restSeeds];
-            setCases(merged);
-            setCurCaseId(merged[0].id);
+            setCases(parsedCases);
+            setCurCaseId(parsedCases[0].id);
+            setCurStep(parsedCases[0].isBlank ? 1 : 3);
           }
         } else if (loadedCfg !== reportConfig) {
           setCases((prev) => prev.map((c) => rebuildCaseTexts(c, loadedCfg, false)));
@@ -303,7 +307,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const onResize = () => {
-      if (window.innerWidth <= 1080) setChatOpen(false);
+      if (window.innerWidth <= 820) setChatOpen(false);
     };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
@@ -376,7 +380,7 @@ export const App: React.FC = () => {
   const saveCurrentCase = async () => {
     try {
       await saveCaseSafe(curCase.id, curCase.title, curCase.dateSort, JSON.stringify(curCase));
-      showToast('로컬 .adr-note/ 저장소에 저장했습니다.');
+      showToast('저장했습니다.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       showToast(`저장 실패: ${msg}`);
@@ -388,7 +392,7 @@ export const App: React.FC = () => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         saveCaseSafe(curCase.id, curCase.title, curCase.dateSort, JSON.stringify(curCase))
-          .then(() => showToast('로컬 .adr-note/ 저장소에 저장했습니다.'))
+          .then(() => showToast('저장했습니다.'))
           .catch((err) => showToast(`저장 실패: ${err instanceof Error ? err.message : String(err)}`));
       }
     };
@@ -396,37 +400,49 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [curCase]);
 
+  const persistSettings = (patch: Partial<PersistedSettings> = {}) => {
+    saveSettingsSafe({
+      onboardingDone: onboardingDoneRef.current,
+      policy,
+      llmConfig,
+      reportConfig,
+      docStyle,
+      ...patch,
+    }).catch(() => {});
+  };
+
   const updateReportConfig = (nextCfg: ReportConfig) => {
     setReportConfig(nextCfg);
     setCases((prev) => prev.map((c) => rebuildCaseTexts(c, nextCfg, false)));
     const md = nextCfg.customRules.map((r) => `- [${r.enabled ? 'x' : ' '}] ${r.text}`).join('\n');
     saveStyleRulesSafe(`# ADR Note 자유 작성 규칙\n${md}`).catch(() => {});
-    saveSettingsSafe({
-      onboardingDone: onboardingDoneRef.current,
-      policy,
-      llmConfig,
-      reportConfig: nextCfg,
-    }).catch(() => {});
+    persistSettings({ reportConfig: nextCfg });
   };
 
   const updateLlmConfig = (nextLlm: LlmConfig) => {
     setLlmConfig(nextLlm);
-    saveSettingsSafe({
-      onboardingDone: onboardingDoneRef.current,
-      policy,
-      llmConfig: nextLlm,
-      reportConfig,
-    }).catch(() => {});
+    persistSettings({ llmConfig: nextLlm });
+  };
+
+  const updateDocStyle = (next: DocStyle) => {
+    setDocStyle(next);
+    persistSettings({ docStyle: next });
+  };
+
+  const loadSampleCases = () => {
+    const existing = new Set(cases.map((c) => c.id));
+    const samples = SAMPLE_CASES.filter((s) => !existing.has(s.id)).map((s) => rebuildCaseTexts(s, reportConfig, true));
+    const nextCases = [...samples, ...cases.filter((c) => !(c.isBlank && !c.detail.trim() && !c.title.trim()))];
+    setCases(nextCases.length ? nextCases : cases);
+    const first = samples[0] || SAMPLE_CASES.find((s) => existing.has(s.id));
+    if (first) setCurCaseId(first.id);
+    setCurStep(3);
+    showToast('예시 사례 3건을 불러왔습니다.');
   };
 
   const handleChangePolicy = async (p: PolicyMode) => {
     setPolicy(p);
-    saveSettingsSafe({
-      onboardingDone: onboardingDoneRef.current,
-      policy: p,
-      llmConfig,
-      reportConfig,
-    }).catch(() => {});
+    persistSettings({ policy: p });
     const targetId = curCase.id;
     const facts = deriveClinicalFacts(curCase);
     if (!facts) {
@@ -434,7 +450,7 @@ export const App: React.FC = () => {
         ...prev,
         evalSummary: {
           ...prev.evalSummary,
-          who: '평가 전 (의심약·이상반응 미입력)',
+          who: '미평가',
           kor: '미평가',
           naranjo: '미평가',
         },
@@ -467,17 +483,8 @@ export const App: React.FC = () => {
   const completeOnboarding = (skipped: boolean) => {
     onboardingDoneRef.current = true;
     setActiveModal(null);
-    saveSettingsSafe({
-      onboardingDone: true,
-      policy,
-      llmConfig,
-      reportConfig,
-    }).catch(() => {});
-    showToast(
-      skipped
-        ? '초기 세팅을 건너뛰었습니다. 상단 [초기 세팅]이나 [LLM · 구독 · API]에서 언제든 다시 설정할 수 있습니다.'
-        : '초기 세팅을 저장했습니다. 바로 보고서 작성·검토를 시작하세요!'
-    );
+    persistSettings({ onboardingDone: true });
+    showToast(skipped ? '설정은 상단 [초기 세팅]에서 언제든 바꿀 수 있습니다.' : '설정을 저장했습니다.');
   };
 
   const handleSendChat = async (
@@ -504,57 +511,33 @@ export const App: React.FC = () => {
       updateReportConfig(nextCfg);
       setMessages((m) => [
         ...m,
-        { id: `a_${Date.now()}`, sender: 'ai', text: `자유 규칙에 추가하고 검토의견에 즉시 반영했습니다: "${text}"`, meta: 'AI 도우미' },
+        { id: `a_${Date.now()}`, sender: 'ai', text: `작성 규칙에 추가했습니다.\n> ${text}`, meta: '규칙' },
       ]);
       return;
     }
 
     const historyBlock = messages
-      .slice(-4)
-      .map((m) => `${m.sender === 'user' ? '사용자' : 'AI'}: ${m.text}`)
+      .slice(-6)
+      .map((m) => `${m.sender === 'user' ? '사용자' : 'AI'}: ${m.text.slice(0, 600)}`)
       .join('\n');
     const attachedBlock = attachedTexts.length ? `\n\n${attachedTexts.join('\n\n')}` : '';
-    const clinicalRequest = isClinicalWorkRequest(text, attachments);
+    const intent = classifyChatIntent(text, attachments);
+    const clinicalRequest = intent === 'report';
+    const activeRules = reportConfig.customRules.filter((r) => r.enabled).map((r) => `- ${r.text}`).join('\n');
 
-    let systemPrompt = '';
-    if (!clinicalRequest) {
-      systemPrompt = [
-        '당신은 ADR Note의 임상 약물유해반응 전문 AI 어시스턴트입니다.',
-        '사용자가 인사("하이", "안녕")나 짧은 일반 대화를 건넬 때는 현재 화면에 열린 보고서를 임의로 분석하거나 요약하지 말고, 자연스럽고 간결하게 한국어로 답하세요.',
-        historyBlock ? `[최근 대화]\n${historyBlock}` : '',
-      ]
-        .filter(Boolean)
-        .join('\n\n');
-    } else {
-      const scopeLabel = chatScope === 'write' ? '1단계(쓰기 초안 작성)' : chatScope === 'edit' ? '2단계(맞춤법·임상표현 첨삭)' : '3단계(인과성·문헌 전체 리뷰)';
-      const rulesPrompt = reportConfig.customRules.filter((r) => r.enabled).map((r) => `- ${r.text}`).join('\n');
-      const wikiPrompt = userRefs.map((r) => `- [${r.role}] ${r.name}: ${r.summary.slice(0, 400)}`).join('\n');
-      const pathBPrompt = pathBCases
-        .slice(0, 3)
-        .map((pb) => `- [${pb.title}] EMR:${pb.emr.slice(0, 220)} | 상세:${pb.detail.slice(0, 220)} | 평가:${pb.evalText.slice(0, 220)}`)
-        .join('\n');
-      const caseContext = [
-        `제목: ${targetCaseSnap.title}`,
-        `성명: ${targetCaseSnap.patientName || '(미상)'}, 성별/연령: ${targetCaseSnap.sexAge || '-'}`,
-        `의심약: ${targetCaseSnap.suspectRows.map((s) => s.drug).join(', ') || targetCaseSnap.suspectedDrug}`,
-        `이상반응: ${targetCaseSnap.adrRows.map((a) => `${a.term}(${a.meddra})`).join(', ')}`,
-        `현재 상세내용:\n${targetCaseSnap.detail.slice(0, 1800)}`,
-        `현재 검토의견:\n${targetCaseSnap.opinion.slice(0, 1000)}`,
-      ].join('\n');
-
-      systemPrompt = [
-        '임상 약물유해반응(ADR) 전문 어시스턴트.',
-        `[요청 실행 범위] ${scopeLabel}`,
-        `[활성 자유 규칙]\n${rulesPrompt || '(없음)'}`,
-        `[참고자료(LLM Wiki)]\n${wikiPrompt || '(없음)'}`,
-        `[경로 B 학습 사례(스타일 기준)]\n${pathBPrompt || '(없음)'}`,
-        `[현재 A4 보고서 상태]\n${caseContext}`,
-        historyBlock ? `[최근 대화]\n${historyBlock}` : '',
-        '보고서 본문을 수정해야 하면 응답 마지막에 ```adr-update\\n{"title":"...","detail":"...","opinion":"..."}\\n``` 형식으로 수정할 필드만 JSON으로 출력하세요.',
-      ]
-        .filter(Boolean)
-        .join('\n\n');
-    }
+    const systemPrompt =
+      intent === 'casual'
+        ? buildCasualSystemPrompt(historyBlock)
+        : intent === 'question'
+          ? buildQuestionSystemPrompt(historyBlock, activeRules)
+          : buildReportSystemPrompt({
+              history: historyBlock,
+              scope: chatScope,
+              reportConfig,
+              userRefs,
+              pathBCases,
+              curCase: targetCaseSnap,
+            });
 
     const live = await sendLlmChatSafe({
       config: llmConfig,
@@ -615,7 +598,7 @@ export const App: React.FC = () => {
         {
           id: `a_${Date.now()}`,
           sender: 'ai',
-          text: `연결된 AI 호출에 실패했습니다: ${live.error}\n[LLM · 구독 · API] 설정에서 키·URL·CLI 로그인 상태를 확인하세요.`,
+          text: `AI 호출에 실패했습니다: ${live.error}\n상단 [AI 연결]에서 키나 모델 설정을 확인하세요.`,
           meta: 'AI 연결 오류',
         },
       ]);
@@ -623,14 +606,27 @@ export const App: React.FC = () => {
       return;
     }
 
-    if (!clinicalRequest) {
+    if (intent === 'casual') {
       setMessages((m) => [
         ...m,
         {
           id: `a_${Date.now()}`,
           sender: 'ai',
-          text: '안녕하세요! ADR Note AI 도우미입니다. EMR 경과기록이나 의심약물, 보고서 수정 요청을 입력하시면 바로 도와드릴게요.',
-          meta: 'AI 도우미 (웹 미리보기)',
+          text: '안녕하세요. 무엇을 도와드릴까요?',
+          meta: 'AI 도우미',
+        },
+      ]);
+      return;
+    }
+
+    if (intent === 'question') {
+      setMessages((m) => [
+        ...m,
+        {
+          id: `a_${Date.now()}`,
+          sender: 'ai',
+          text: '웹 미리보기 모드입니다. 데스크톱 앱에서 AI를 연결하면 답변합니다.',
+          meta: 'AI 도우미',
         },
       ]);
       return;
@@ -639,13 +635,13 @@ export const App: React.FC = () => {
     let reply = '';
     if (chatScope === 'write') {
       setCurStep(1);
-      reply = '① 쓰기 단계 기준으로 A4 초안을 정리했습니다. 확인 후 [② 첨삭 실행]을 누르세요.';
+      reply = '초안 단계로 전환했습니다.';
     } else if (chatScope === 'edit') {
       setCurStep(2);
-      reply = '② 맞춤법 · 임상 표현 첨삭까지 완료했습니다. 오른쪽 카드를 확인하세요.';
+      reply = '첨삭 단계로 전환했습니다.';
     } else {
       setCurStep(3);
-      reply = '① 쓰기 → ② 첨삭 → ③ 인과성 · 문헌 리뷰까지 한 번에 완료했습니다.';
+      reply = '리뷰 단계로 전환했습니다.';
     }
 
     setMessages((m) => [
@@ -654,7 +650,7 @@ export const App: React.FC = () => {
         id: `a_${Date.now()}`,
         sender: 'ai',
         text: reply,
-        meta: 'AI 도우미 (웹 미리보기)',
+        meta: 'AI 도우미',
       },
     ]);
   };
@@ -681,12 +677,13 @@ export const App: React.FC = () => {
         cases={cases}
         curCase={curCase}
         onSelectCase={setCurCaseId}
+        onLoadSamples={loadSampleCases}
         onNewBlank={() => {
           const blank = createBlankCase();
           setCases([blank, ...cases]);
           setCurCaseId(blank.id);
           setCurStep(1);
-          showToast('완전한 빈 A4 페이지를 열었습니다.');
+          showToast('새 보고서를 열었습니다.');
         }}
         policy={policy}
         onChangePolicy={(p) => { void handleChangePolicy(p); }}
@@ -759,6 +756,8 @@ export const App: React.FC = () => {
           showRuby={showRuby}
           setShowRuby={setShowRuby}
           reportConfig={reportConfig}
+          docStyle={docStyle}
+          onChangeDocStyle={updateDocStyle}
           onUpdateCase={updateCurCase}
           onOpenReportConfig={() => setActiveModal('reportConfig')}
           onOpenEvidence={() => setActiveModal('evidence')}
