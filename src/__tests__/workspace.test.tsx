@@ -126,9 +126,21 @@ describe('ADR Note 3-pane workspace integration', () => {
     fireEvent.click(within(wizard).getByRole('button', { name: 'Ollama Cloud' }));
     expect(within(wizard).getByText(/ollama\.com\/settings\/keys/)).toBeInTheDocument();
 
+    // Card 6 must not contain case-specific 1차 IRR onboarding toggle
+    fireEvent.click(within(wizard).getByRole('button', { name: '개인정보 보호' }));
+    expect(within(wizard).getByText('개인정보(PHI) 보호 설정')).toBeInTheDocument();
+    expect(within(wizard).queryByText(/1차 IRR/)).not.toBeInTheDocument();
+
     // Skip closes and persists onboardingDone so next render doesn't auto-open
     fireEvent.click(within(wizard).getByRole('button', { name: '건너뛰기' }));
     expect(screen.queryByTestId('onboarding-wizard')).not.toBeInTheDocument();
     expect(JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}').onboardingDone).toBe(true);
+
+    // Right analysis panel always displays all 4 causality/severity tools for reference
+    const rightPane = document.getElementById('rightPane')!;
+    expect(within(rightPane).getByText(/WHO-UMC 등급/)).toBeInTheDocument();
+    expect(within(rightPane).getByText(/한국형 v2\.0 체크/)).toBeInTheDocument();
+    expect(within(rightPane).getByText(/나란조 \(Naranjo\)/)).toBeInTheDocument();
+    expect(within(rightPane).getByText(/CTCAE \/ 법정 SAE/)).toBeInTheDocument();
   });
 });

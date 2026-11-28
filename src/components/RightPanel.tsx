@@ -145,30 +145,30 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 <button type="button" className="btn-xs" onClick={onOpenReportConfig}>도구 선택</button>
               </div>
               <div className="eval-rows">
-                {reportConfig.evalTools.who && (
-                  <button type="button" className="eval-row" onClick={() => onOpenEvalModal('who')}>
-                    <span className="eval-row-name">WHO-UMC 등급</span>
-                    <span className="eval-row-val">{curCase.evalSummary.who}</span>
-                  </button>
-                )}
-                {reportConfig.evalTools.kor && (
-                  <button type="button" className="eval-row" onClick={() => onOpenEvalModal('kor')}>
-                    <span className="eval-row-name">한국형 v2.0 체크</span>
-                    <span className="eval-row-val">{curCase.evalSummary.kor}</span>
-                  </button>
-                )}
-                {reportConfig.evalTools.naranjo && (
-                  <button type="button" className="eval-row" onClick={() => onOpenEvalModal('naranjo')}>
-                    <span className="eval-row-name">나란조 (Naranjo)</span>
-                    <span className="eval-row-val">{curCase.evalSummary.naranjo}</span>
-                  </button>
-                )}
-                {reportConfig.evalTools.ctcae && (
-                  <button type="button" className="eval-row" onClick={() => onOpenEvalModal('ctcae')}>
-                    <span className="eval-row-name">CTCAE / 법정 SAE</span>
-                    <span className="eval-row-val">{curCase.evalSummary.ctcae}</span>
-                  </button>
-                )}
+                <button type="button" className="eval-row" onClick={() => onOpenEvalModal('who')}>
+                  <span className="eval-row-name">
+                    WHO-UMC 등급 {reportConfig.evalTools.who && <span className="lit-role-tag" style={{ marginLeft: 4 }}>의견 반영</span>}
+                  </span>
+                  <span className="eval-row-val">{curCase.evalSummary.who}</span>
+                </button>
+                <button type="button" className="eval-row" onClick={() => onOpenEvalModal('kor')}>
+                  <span className="eval-row-name">
+                    한국형 v2.0 체크 {reportConfig.evalTools.kor && <span className="lit-role-tag" style={{ marginLeft: 4 }}>의견 반영</span>}
+                  </span>
+                  <span className="eval-row-val">{curCase.evalSummary.kor}</span>
+                </button>
+                <button type="button" className="eval-row" onClick={() => onOpenEvalModal('naranjo')}>
+                  <span className="eval-row-name">
+                    나란조 (Naranjo) {reportConfig.evalTools.naranjo && <span className="lit-role-tag" style={{ marginLeft: 4 }}>의견 반영</span>}
+                  </span>
+                  <span className="eval-row-val">{curCase.evalSummary.naranjo}</span>
+                </button>
+                <button type="button" className="eval-row" onClick={() => onOpenEvalModal('ctcae')}>
+                  <span className="eval-row-name">
+                    CTCAE / 법정 SAE {reportConfig.evalTools.ctcae && <span className="lit-role-tag" style={{ marginLeft: 4 }}>의견 반영</span>}
+                  </span>
+                  <span className="eval-row-val">{curCase.evalSummary.ctcae}</span>
+                </button>
               </div>
 
               {curCase.evalSummary.conditions.length > 0 && (

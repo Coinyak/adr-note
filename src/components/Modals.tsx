@@ -162,7 +162,7 @@ export const Modals: React.FC<ModalsProps> = ({
               </div>
 
               <div className="cfg-box">
-                <h4>② 사용할 평가 도구 (선택한 것만 표시)</h4>
+                <h4>② 검토의견에 반영할 평가 도구 (분석 패널에는 모두 표시)</h4>
                 {(
                   [
                     ['who', 'WHO-UMC'],

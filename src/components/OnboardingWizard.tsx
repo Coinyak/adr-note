@@ -31,7 +31,7 @@ const STEP_KICKERS = [
   '인과성 기준',
   '보고서 문체',
   '평가 도구',
-  '보안 · 라벨링',
+  '개인정보 보호',
   '자유 규칙',
 ];
 
@@ -127,7 +127,6 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   const [guideTab, setGuideTab] = useState<(typeof API_GUIDES)[number]['id']>('openAiApi');
   const [keyDraft, setKeyDraft] = useState('');
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
-  const [irrPrinciple, setIrrPrinciple] = useState<'avoidPerm' | 'caution'>('avoidPerm');
   const [ruleInput, setRuleInput] = useState('');
 
   const [pbTitle, setPbTitle] = useState('');
@@ -422,7 +421,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                 <>
                   <h2 className="onb-card-title">어떤 평가 도구를 사용할까요?</h2>
                   <p className="onb-card-desc">
-                    선택한 도구만 검토의견 문장과 오른쪽 분석 패널에 표시됩니다. (복수 선택)
+                    선택한 도구만 A4 검토의견 문장에 반영됩니다. 오른쪽 분석 패널에는 참고용으로 4가지 평가 결과가 모두 표시됩니다.
                   </p>
                   <div className="onb-choice-grid">
                     {(
@@ -457,9 +456,9 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
 
               {step === 5 && (
                 <>
-                  <h2 className="onb-card-title">개인정보(PHI) 보호 및 1차 IRR 라벨링</h2>
+                  <h2 className="onb-card-title">개인정보(PHI) 보호 설정</h2>
                   <p className="onb-card-desc">
-                    클라우드 AI 전송 시 가명화 정책과 EMR 알레르기 라벨링 원칙을 확인하세요.
+                    클라우드 AI 전송 시 환자 개인정보 가명화 여부와 A4 보고서 내 등록번호 표시 여부를 설정합니다.
                   </p>
                   <div className="onb-option-stack">
                     <button
@@ -481,19 +480,6 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                       <div>
                         <span className="onb-choice-title">A4 본문·표에 등록번호 포함</span>
                         <span className="onb-choice-sub">끄면(기본값) 환자 등록번호가 보고서 본문에서 자동 제외됩니다.</span>
-                      </div>
-                      <span className="onb-check-circle">✓</span>
-                    </button>
-                    <button
-                      type="button"
-                      className={`onb-choice-card ${irrPrinciple === 'avoidPerm' ? 'active' : ''}`}
-                      onClick={() => setIrrPrinciple(irrPrinciple === 'avoidPerm' ? 'caution' : 'avoidPerm')}
-                    >
-                      <div>
-                        <span className="onb-choice-title">
-                          {irrPrinciple === 'avoidPerm' ? '1차 IRR: 전처치 가능 시 영구 금기 지양' : '1차 IRR: 보수적 주의 라벨 권고'}
-                        </span>
-                        <span className="onb-choice-sub">후속 투여 무증상 사례의 EMR 라벨링 기준입니다. (클릭해 전환)</span>
                       </div>
                       <span className="onb-check-circle">✓</span>
                     </button>
