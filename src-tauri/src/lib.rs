@@ -1,8 +1,36 @@
+pub mod clinical;
+pub mod commands;
+pub mod lit;
+pub mod llm;
+pub mod mcp;
+pub mod storage;
+
+use commands::AppState;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(AppState::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .invoke_handler(tauri::generate_handler![
+            commands::get_workspace_path,
+            commands::set_workspace_path,
+            commands::load_cases_cmd,
+            commands::save_case_cmd,
+            commands::evaluate_causality_cmd,
+            commands::detect_kops_cmd,
+            commands::import_meddra_file_cmd,
+            commands::search_meddra_cmd,
+            commands::fetch_literature_cmd,
+            commands::detect_providers_cmd,
+            commands::save_secret_cmd,
+            commands::has_secret_cmd,
+            commands::send_llm_chat_cmd,
+            commands::save_style_rules_cmd,
+            commands::read_style_rules_cmd,
+            commands::register_mcp_client_cmd,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

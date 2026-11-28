@@ -1,0 +1,482 @@
+use crate::clinical::phi::{mask_phi, unmask_phi};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::process::Stdio;
+use tokio::process::Command;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderKind {
+    Auto,
+    CodexCli,
+    ClaudeCli,
+    GeminiCli,
+    OllamaLocal,
+    OllamaCloud,
+    OpenAiApi,
+    AnthropicApi,
+    GeminiApi,
+    OpenRouterApi,
+    CustomOpenAi,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderStatus {
+    pub id: String,
+    pub label: String,
+    pub category: String,
+    pub available: bool,
+    pub detail: String,
+    pub models: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LlmConfig {
+    pub provider: ProviderKind,
+    pub model: String,
+    pub ollama_local_url: String,
+    pub ollama_cloud_url: String,
+    pub custom_base_url: String,
+    pub mask_phi_for_cloud: bool,
+}
+
+impl Default for LlmConfig {
+    fn default() -> Self {
+        Self {
+            provider: ProviderKind::Auto,
+            model: "gpt-5.3-codex".into(),
+            ollama_local_url: "http://127.0.0.1:11434".into(),
+            ollama_cloud_url: "https://ollama.com".into(),
+            custom_base_url: String::new(),
+            mask_phi_for_cloud: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LlmChatRequest {
+    pub config: LlmConfig,
+    pub system_prompt: String,
+    pub user_prompt: String,
+    pub patient_names: Vec<String>,
+    pub images_base64: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LlmChatResponse {
+    pub reply: String,
+    pub provider_used: String,
+    pub phi_masked: bool,
+}
+
+const KEYRING_SERVICE: &str = "com.coinyak.adrnote";
+
+pub fn build_cli_args(kind: &ProviderKind, prompt: &str) -> Option<(String, Vec<String>)> {
+    match kind {
+        ProviderKind::CodexCli => Some((
+            "codex".into(),
+            vec![
+                "exec".into(),
+                "--sandbox".into(),
+                "read-only".into(),
+                "--skip-git-repo-check".into(),
+                prompt.into(),
+            ],
+        )),
+        ProviderKind::ClaudeCli => Some((
+            "claude".into(),
+            vec![
+                "-p".into(),
+                prompt.into(),
+                "--tools".into(),
+                "".into(),
+                "--permission-mode".into(),
+                "bypassPermissions".into(),
+            ],
+        )),
+        ProviderKind::GeminiCli => Some(("gemini".into(), vec!["-p".into(), prompt.into()])),
+        _ => None,
+    }
+}
+
+pub fn build_ollama_chat_endpoint(kind: &ProviderKind, cfg: &LlmConfig) -> String {
+    let base = match kind {
+        ProviderKind::OllamaCloud => cfg.ollama_cloud_url.trim_end_matches('/'),
+        _ => cfg.ollama_local_url.trim_end_matches('/'),
+    };
+    format!("{base}/api/chat")
+}
+
+pub fn store_secret(secret_name: &str, value: &str) -> Result<(), String> {
+    let entry = keyring::Entry::new(KEYRING_SERVICE, secret_name).map_err(|e| e.to_string())?;
+    if value.trim().is_empty() {
+        let _ = entry.delete_credential();
+        Ok(())
+    } else {
+        entry.set_password(value.trim()).map_err(|e| e.to_string())
+    }
+}
+
+pub fn load_secret(secret_name: &str) -> Result<Option<String>, String> {
+    let entry = keyring::Entry::new(KEYRING_SERVICE, secret_name).map_err(|e| e.to_string())?;
+    match entry.get_password() {
+        Ok(pw) if !pw.is_empty() => Ok(Some(pw)),
+        Ok(_) | Err(keyring::Error::NoEntry) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn resolve_binary(bin: &str) -> Option<PathBuf> {
+    let candidates = [
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/bin").join(bin)),
+        Some(PathBuf::from("/opt/homebrew/bin").join(bin)),
+        Some(PathBuf::from("/usr/local/bin").join(bin)),
+    ];
+    for c in candidates.into_iter().flatten() {
+        if c.exists() {
+            return Some(c);
+        }
+    }
+    if let Ok(path_var) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let p = dir.join(bin);
+            if p.exists() {
+                return Some(p);
+            }
+            #[cfg(windows)]
+            {
+                let p_exe = dir.join(format!("{bin}.exe"));
+                if p_exe.exists() {
+                    return Some(p_exe);
+                }
+                let p_cmd = dir.join(format!("{bin}.cmd"));
+                if p_cmd.exists() {
+                    return Some(p_cmd);
+                }
+            }
+        }
+    }
+    None
+}
+
+pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
+    let mut list = Vec::new();
+    for (id, bin, label) in [
+        ("codexCli", "codex", "ChatGPT / Codex 구독 CLI"),
+        ("claudeCli", "claude", "Claude Code 구독 CLI"),
+        ("geminiCli", "gemini", "Google Gemini 구독 CLI"),
+    ] {
+        let path = resolve_binary(bin);
+        list.push(ProviderStatus {
+            id: id.into(),
+            label: label.into(),
+            category: "subscription_cli".into(),
+            available: path.is_some(),
+            detail: path
+                .map(|p| format!("감지됨 ({})", p.display()))
+                .unwrap_or_else(|| "미설치 (터미널에서 CLI 로그인 시 자동 연동)".into()),
+            models: vec![],
+        });
+    }
+
+    // Ollama Local
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_millis(1200))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
+    let tags_url = format!("{}/api/tags", cfg.ollama_local_url.trim_end_matches('/'));
+    let (local_ok, local_models, local_detail) = match client.get(&tags_url).send().await {
+        Ok(resp) if resp.status().is_success() => {
+            let json: serde_json::Value = resp.json().await.unwrap_or_default();
+            let models: Vec<String> = json["models"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|m| m["name"].as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let detail = if models.is_empty() {
+                "로컬 Ollama 실행중 (설치된 모델 없음)".into()
+            } else {
+                format!("로컬 Ollama 연결됨 ({}개 모델)", models.len())
+            };
+            (true, models, detail)
+        }
+        _ => (false, vec![], "로컬 Ollama 서버 미실행 (127.0.0.1:11434)".into()),
+    };
+    list.push(ProviderStatus {
+        id: "ollamaLocal".into(),
+        label: "Ollama 로컬 (완전 오프라인 · PHI 무마스킹)".into(),
+        category: "ollama".into(),
+        available: local_ok,
+        detail: local_detail,
+        models: local_models,
+    });
+
+    // Keyring-backed APIs & Ollama Cloud Subscription
+    for (id, secret_key, label, category, default_models) in [
+        ("ollamaCloud", "ollama_cloud_key", "Ollama Cloud 구독 (https://ollama.com/api)", "ollama", vec!["gemma4:31b", "qwen3:32b", "gpt-oss:120b"]),
+        ("openAiApi", "openai_api_key", "OpenAI API", "api_key", vec!["gpt-4o", "gpt-4.1", "o3-mini"]),
+        ("anthropicApi", "anthropic_api_key", "Anthropic Claude API", "api_key", vec!["claude-sonnet-4-20250514", "claude-3-7-sonnet-latest"]),
+        ("geminiApi", "gemini_api_key", "Google Gemini API", "api_key", vec!["gemini-2.5-pro", "gemini-2.5-flash"]),
+        ("openRouterApi", "openrouter_api_key", "OpenRouter API", "api_key", vec!["anthropic/claude-sonnet-4", "openai/gpt-4o"]),
+        ("customOpenAi", "custom_api_key", "사내 · 사용자 지정 OpenAI 호환 API", "api_key", vec![]),
+    ] {
+        let has_key = load_secret(secret_key).ok().flatten().is_some();
+        list.push(ProviderStatus {
+            id: id.into(),
+            label: label.into(),
+            category: category.into(),
+            available: has_key,
+            detail: if has_key {
+                "OS 안전 저장소에 키 보관됨 ✓".into()
+            } else {
+                "키 미설정".into()
+            },
+            models: default_models.into_iter().map(String::from).collect(),
+        });
+    }
+
+    list
+}
+
+fn choose_auto_provider(statuses: &[ProviderStatus], has_images: bool) -> ProviderKind {
+    let is_avail = |id: &str| statuses.iter().any(|s| s.id == id && s.available);
+    if has_images {
+        if is_avail("openAiApi") {
+            return ProviderKind::OpenAiApi;
+        }
+        if is_avail("geminiApi") {
+            return ProviderKind::GeminiApi;
+        }
+        if is_avail("anthropicApi") {
+            return ProviderKind::AnthropicApi;
+        }
+    }
+    if is_avail("claudeCli") {
+        ProviderKind::ClaudeCli
+    } else if is_avail("codexCli") {
+        ProviderKind::CodexCli
+    } else if is_avail("ollamaCloud") {
+        ProviderKind::OllamaCloud
+    } else if is_avail("openAiApi") {
+        ProviderKind::OpenAiApi
+    } else if is_avail("anthropicApi") {
+        ProviderKind::AnthropicApi
+    } else if is_avail("geminiApi") {
+        ProviderKind::GeminiApi
+    } else if is_avail("ollamaLocal") {
+        ProviderKind::OllamaLocal
+    } else {
+        ProviderKind::CodexCli
+    }
+}
+
+pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, String> {
+    let effective = if req.config.provider == ProviderKind::Auto {
+        let statuses = detect_providers(&req.config).await;
+        choose_auto_provider(&statuses, !req.images_base64.is_empty())
+    } else {
+        req.config.provider.clone()
+    };
+
+    let is_local = effective == ProviderKind::OllamaLocal;
+    let phi_active = !is_local && req.config.mask_phi_for_cloud;
+    let names_ref: Vec<&str> = req.patient_names.iter().map(String::as_str).collect();
+    let masked = if phi_active {
+        mask_phi(&req.user_prompt, &names_ref)
+    } else {
+        crate::clinical::phi::PhiMaskResult {
+            masked_text: req.user_prompt.clone(),
+            tokens: Default::default(),
+        }
+    };
+
+    let full_prompt = format!("{}\n\n[사용자 요청]\n{}", req.system_prompt, masked.masked_text);
+
+    // Subscription CLI path
+    if let Some((bin_name, args)) = build_cli_args(&effective, &full_prompt) {
+        let bin = resolve_binary(&bin_name)
+            .ok_or_else(|| format!("'{bin_name}' 구독 CLI가 설치되어 있지 않습니다. 터미널에서 로그인하거나 API/Ollama를 선택하세요."))?;
+        let output = Command::new(bin)
+            .args(&args)
+            .stdin(Stdio::null())
+            .output()
+            .await
+            .map_err(|e| format!("CLI 실행 오류: {e}"))?;
+        if !output.status.success() {
+            let err = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("구독 CLI 오류: {err}"));
+        }
+        let raw_reply = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let reply = if phi_active {
+            unmask_phi(&raw_reply, &masked.tokens)
+        } else {
+            raw_reply
+        };
+        return Ok(LlmChatResponse {
+            reply,
+            provider_used: format!("{effective:?}"),
+            phi_masked: phi_active,
+        });
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(45))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let raw_reply = match &effective {
+        ProviderKind::OllamaLocal | ProviderKind::OllamaCloud => {
+            let endpoint = build_ollama_chat_endpoint(&effective, &req.config);
+            let model = if req.config.model.is_empty() {
+                if effective == ProviderKind::OllamaCloud {
+                    "gemma4:31b".into()
+                } else {
+                    "qwen2.5:14b".into()
+                }
+            } else {
+                req.config.model.clone()
+            };
+            let mut builder = client.post(&endpoint).json(&serde_json::json!({
+                "model": model,
+                "stream": false,
+                "messages": [
+                    { "role": "system", "content": req.system_prompt },
+                    { "role": "user", "content": masked.masked_text }
+                ]
+            }));
+            if effective == ProviderKind::OllamaCloud {
+                let key = load_secret("ollama_cloud_key")?
+                    .ok_or("Ollama Cloud API 키가 설정되지 않았습니다. LLM·구독 설정에서 키를 입력하세요.")?;
+                builder = builder.bearer_auth(key);
+            }
+            let resp = builder.send().await.map_err(|e| format!("Ollama 호출 실패: {e}"))?;
+            if !resp.status().is_success() {
+                return Err(format!("Ollama 오류 ({}): {}", resp.status(), resp.text().await.unwrap_or_default()));
+            }
+            let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+            json["message"]["content"].as_str().unwrap_or_default().to_string()
+        }
+        ProviderKind::OpenAiApi | ProviderKind::OpenRouterApi | ProviderKind::CustomOpenAi => {
+            let (url, secret_name, default_model) = match effective {
+                ProviderKind::OpenRouterApi => ("https://openrouter.ai/api/v1/chat/completions".to_string(), "openrouter_api_key", "openai/gpt-4o"),
+                ProviderKind::CustomOpenAi => (
+                    format!("{}/chat/completions", req.config.custom_base_url.trim_end_matches('/')),
+                    "custom_api_key",
+                    "gpt-4o",
+                ),
+                _ => ("https://api.openai.com/v1/chat/completions".to_string(), "openai_api_key", "gpt-4o"),
+            };
+            let key = load_secret(secret_name)?
+                .ok_or("선택한 API 키가 설정되지 않았습니다. LLM·구독 설정에서 키를 입력하세요.")?;
+            let model = if req.config.model.is_empty() { default_model.into() } else { req.config.model.clone() };
+            let resp = client
+                .post(&url)
+                .bearer_auth(key)
+                .json(&serde_json::json!({
+                    "model": model,
+                    "messages": [
+                        { "role": "system", "content": req.system_prompt },
+                        { "role": "user", "content": masked.masked_text }
+                    ]
+                }))
+                .send()
+                .await
+                .map_err(|e| format!("API 호출 실패: {e}"))?;
+            if !resp.status().is_success() {
+                return Err(format!("API 오류 ({}): {}", resp.status(), resp.text().await.unwrap_or_default()));
+            }
+            let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+            json["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_string()
+        }
+        ProviderKind::AnthropicApi => {
+            let key = load_secret("anthropic_api_key")?
+                .ok_or("Anthropic API 키가 설정되지 않았습니다.")?;
+            let model = if req.config.model.is_empty() { "claude-sonnet-4-20250514".into() } else { req.config.model.clone() };
+            let resp = client
+                .post("https://api.anthropic.com/v1/messages")
+                .header("x-api-key", key)
+                .header("anthropic-version", "2023-06-01")
+                .json(&serde_json::json!({
+                    "model": model,
+                    "max_tokens": 2048,
+                    "system": req.system_prompt,
+                    "messages": [{ "role": "user", "content": masked.masked_text }]
+                }))
+                .send()
+                .await
+                .map_err(|e| format!("Anthropic 호출 실패: {e}"))?;
+            if !resp.status().is_success() {
+                return Err(format!("Anthropic 오류 ({}): {}", resp.status(), resp.text().await.unwrap_or_default()));
+            }
+            let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+            json["content"][0]["text"].as_str().unwrap_or_default().to_string()
+        }
+        ProviderKind::GeminiApi => {
+            let key = load_secret("gemini_api_key")?
+                .ok_or("Gemini API 키가 설정되지 않았습니다.")?;
+            let model = if req.config.model.is_empty() { "gemini-2.5-flash".into() } else { req.config.model.clone() };
+            let url = format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent");
+            let resp = client
+                .post(&url)
+                .header("x-goog-api-key", key)
+                .json(&serde_json::json!({
+                    "systemInstruction": { "parts": [{ "text": req.system_prompt }] },
+                    "contents": [{ "role": "user", "parts": [{ "text": masked.masked_text }] }]
+                }))
+                .send()
+                .await
+                .map_err(|e| format!("Gemini 호출 실패: {e}"))?;
+            if !resp.status().is_success() {
+                return Err(format!("Gemini 오류 ({}): {}", resp.status(), resp.text().await.unwrap_or_default()));
+            }
+            let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+            json["candidates"][0]["content"]["parts"][0]["text"].as_str().unwrap_or_default().to_string()
+        }
+        _ => return Err("지원되지 않는 프로바이더입니다.".into()),
+    };
+
+    let reply = if phi_active {
+        unmask_phi(&raw_reply, &masked.tokens)
+    } else {
+        raw_reply
+    };
+
+    Ok(LlmChatResponse {
+        reply,
+        provider_used: format!("{effective:?}"),
+        phi_masked: phi_active,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_stateless_sandboxed_cli_args() {
+        let (bin, args) = build_cli_args(&ProviderKind::ClaudeCli, "hello").unwrap();
+        assert_eq!(bin, "claude");
+        assert!(args.iter().any(|a| a == "-p" || a == "--print"));
+        assert!(args.iter().any(|a| a.contains("tools")));
+    }
+
+    #[test]
+    fn distinguishes_ollama_local_and_ollama_cloud_endpoints() {
+        let cfg = LlmConfig::default();
+        assert_eq!(
+            build_ollama_chat_endpoint(&ProviderKind::OllamaLocal, &cfg),
+            "http://127.0.0.1:11434/api/chat"
+        );
+        assert_eq!(
+            build_ollama_chat_endpoint(&ProviderKind::OllamaCloud, &cfg),
+            "https://ollama.com/api/chat"
+        );
+    }
+}
