@@ -8,6 +8,8 @@ use tauri_plugin_updater::UpdaterExt;
 
 const REPO_API: &str = "https://api.github.com/repos/Coinyak/adr-note";
 const TOKEN_NAME: &str = "github_update_token";
+const RELEASES_PER_PAGE: usize = 100;
+const MAX_RELEASE_PAGES: u32 = 20;
 const MAX_METADATA: u64 = 2 * 1024 * 1024;
 const MAX_INSTALLER: u64 = 512 * 1024 * 1024;
 
@@ -157,16 +159,26 @@ async fn get_bytes(
     Ok(bytes)
 }
 async fn latest(token: &str, current: &Version) -> Result<Option<(Version, Release)>, String> {
-    let body = get_bytes(
-        &client()?,
-        &format!("{REPO_API}/releases?per_page=100"),
-        token,
-        false,
-        MAX_METADATA,
-    )
-    .await?;
-    let releases: Vec<Release> =
-        serde_json::from_slice(&body).map_err(|_| "GitHub 릴리스 정보를 읽지 못했습니다.")?;
+    let client = client()?;
+    let mut releases = Vec::new();
+    // GitHub caps per_page at 100, so walk the pages until a short one arrives.
+    for page in 1..=MAX_RELEASE_PAGES {
+        let body = get_bytes(
+            &client,
+            &format!("{REPO_API}/releases?per_page={RELEASES_PER_PAGE}&page={page}"),
+            token,
+            false,
+            MAX_METADATA,
+        )
+        .await?;
+        let batch: Vec<Release> =
+            serde_json::from_slice(&body).map_err(|_| "GitHub 릴리스 정보를 읽지 못했습니다.")?;
+        let last = batch.len() < RELEASES_PER_PAGE;
+        releases.extend(batch);
+        if last {
+            break;
+        }
+    }
     Ok(select_release(releases, current))
 }
 fn info(version: &Version, release: &Release) -> UpdateInfo {
