@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   KAERS_DRUG_ACTIONS,
   KAERS_OUTCOMES,
@@ -76,6 +76,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const titleRef = useRef<HTMLDivElement | null>(null);
   const detailRef = useRef<HTMLDivElement | null>(null);
   const opinionRef = useRef<HTMLDivElement | null>(null);
+  const rubyContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (titleRef.current && document.activeElement !== titleRef.current) {
@@ -121,6 +122,79 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const visibleFixes = curCase.fixes.filter((fx) => !fx.dictAdded);
   const rubyMode = curStep >= 2 && showRuby && visibleFixes.length > 0 && !editingDetailRaw;
   const todayIso = getTodayIsoLocal();
+
+  useLayoutEffect(() => {
+    if (!rubyMode) return;
+    const container = rubyContainerRef.current;
+    if (!container) return;
+
+    const layoutRubyLabels = () => {
+      const containerRect = container.getBoundingClientRect();
+      if (containerRect.width <= 0) return;
+
+      const issueEls = Array.from(container.querySelectorAll('.hl-issue')) as HTMLElement[];
+      if (issueEls.length === 0) return;
+
+      const items = issueEls
+        .map((el) => {
+          const baseEl = el.querySelector('.hl-base') as HTMLElement | null;
+          const rtEl = el.querySelector('.hl-rt') as HTMLElement | null;
+          if (!baseEl || !rtEl) return null;
+          rtEl.style.left = '0px';
+          rtEl.style.maxWidth = '';
+          return { el, baseEl, rtEl };
+        })
+        .filter((x): x is { el: HTMLElement; baseEl: HTMLElement; rtEl: HTMLElement } => x !== null)
+        .map((item) => ({
+          ...item,
+          baseRect: item.baseEl.getBoundingClientRect(),
+          natWidth: Math.max(item.rtEl.scrollWidth, item.rtEl.getBoundingClientRect().width),
+        }));
+
+      // Group labels by visual line, left to right
+      const lines: Array<typeof items> = [];
+      for (const item of items) {
+        const line = lines.find((ln) => Math.abs(ln[0].baseRect.top - item.baseRect.top) < 12);
+        if (line) line.push(item);
+        else lines.push([item]);
+      }
+
+      for (const line of lines) {
+        line.sort((a, b) => a.baseRect.left - b.baseRect.left);
+        let prevRightEdge = containerRect.left + 4;
+
+        for (let idx = 0; idx < line.length; idx += 1) {
+          const cur = line[idx];
+          const next = line[idx + 1];
+          const hardRight = next ? next.baseRect.left - 10 : containerRect.right - 8;
+          let placedLeft = cur.baseRect.left;
+
+          if (placedLeft + cur.natWidth > hardRight) {
+            const overflow = placedLeft + cur.natWidth - hardRight;
+            const freeLeft = Math.max(0, placedLeft - prevRightEdge);
+            const shift = Math.min(overflow, freeLeft, 120);
+            placedLeft -= shift;
+          }
+
+          const availWidth = Math.max(36, hardRight - placedLeft);
+          cur.rtEl.style.left = `${Math.round(placedLeft - cur.baseRect.left)}px`;
+          if (cur.natWidth > availWidth) {
+            cur.rtEl.style.maxWidth = `${Math.floor(availWidth)}px`;
+          } else {
+            cur.rtEl.style.maxWidth = '';
+          }
+
+          prevRightEdge = placedLeft + Math.min(cur.natWidth, availWidth) + 10;
+        }
+      }
+    };
+
+    layoutRubyLabels();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => layoutRubyLabels());
+    ro.observe(container);
+    return () => ro.disconnect();
+  }, [rubyMode, curCase.detail, curCase.fixes, docStyle]);
 
   type RubySegment =
     | { kind: 'text'; text: string }
@@ -691,6 +765,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
             />
             {rubyMode && (
               <div
+                ref={rubyContainerRef}
                 className="a4-editor ruby-active"
                 data-testid="ruby-inline-editor"
                 style={{ whiteSpace: 'pre-wrap' }}
@@ -732,7 +807,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                     <span
                       key={fx.id}
                       className={`hl-issue ${fx.type}`}
-                      title={fx.desc}
+                      title={`${fx.sugg}${fx.desc ? ` — ${fx.desc}` : ''}`}
                       onClick={(e) => {
                         e.stopPropagation();
                         onApplyFix?.(fx.id);
