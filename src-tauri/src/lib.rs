@@ -1,3 +1,4 @@
+mod app_update;
 pub mod clinical;
 pub mod commands;
 pub mod lit;
@@ -15,7 +16,11 @@ pub fn run() {
         .setup(|app| { managed_codex::set_app_handle(app.handle().clone()); Ok(()) })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
+            app_update::save_update_token_cmd,
+            app_update::check_app_update_cmd,
+            app_update::install_app_update_cmd,
             commands::get_workspace_path,
             commands::set_workspace_path,
             commands::load_cases_cmd,
