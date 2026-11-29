@@ -147,9 +147,19 @@ export async function sendLlmChatSafe(params: {
   }
 }
 
-export async function fetchLiteratureSafe(drugName: string, genericEn?: string, partner?: string): Promise<LiteratureItem[] | null> {
+export async function fetchLiteratureSafe(
+  drugName: string,
+  genericEn?: string,
+  partner?: string,
+  reactionHint?: string
+): Promise<LiteratureItem[] | null> {
   if (!isTauriEnv()) return null;
-  return tauriInvoke('fetch_literature_cmd', { drugName, genericEn: genericEn ?? null, partner: partner ?? null });
+  return tauriInvoke('fetch_literature_cmd', {
+    drugName,
+    genericEn: genericEn ?? null,
+    partner: partner ?? null,
+    reactionHint: reactionHint ?? null,
+  });
 }
 
 export async function saveStyleRulesSafe(content: string): Promise<void> {

@@ -173,8 +173,15 @@ pub async fn fetch_literature_cmd(
     drug_name: String,
     generic_en: Option<String>,
     partner: Option<String>,
+    reaction_hint: Option<String>,
 ) -> Result<Vec<LiteratureItem>, String> {
-    let mut items = fetch_live_literature(&drug_name, generic_en.as_deref(), partner.as_deref()).await;
+    let mut items = fetch_live_literature(
+        &drug_name,
+        generic_en.as_deref(),
+        partner.as_deref(),
+        reaction_hint.as_deref(),
+    )
+    .await;
     let root = lock_workspace(&state)?;
     if let Ok(store) = AdrStorage::open(&root) {
         let cache_key = format!("label-v2:{drug_name}");

@@ -1,0 +1,140 @@
+import { describe, expect, test } from 'vitest';
+import { createBlankCase } from '../data/seedCases';
+import type { AdrCase, AdrRow, ConcomRow, SuspectRow } from '../types/adr';
+import {
+  deriveClinicalFactsForPair,
+  shortCtcaeLabel,
+  shortNaranjoScore,
+  shortWhoLabel,
+} from '../utils/evalChecklist';
+
+function adrRow(over: Partial<AdrRow>): AdrRow {
+  return {
+    term: '',
+    meddra: '',
+    startDate: '',
+    endDate: '',
+    timeNote: '',
+    outcome: '',
+    sae: '',
+    action: '',
+    ...over,
+  };
+}
+
+function suspectRow(over: Partial<SuspectRow>): SuspectRow {
+  return {
+    drug: '',
+    kpicQuery: '',
+    dose: '',
+    doseNote: '',
+    freq: '',
+    interval: '',
+    startDate: '',
+    endDate: '',
+    indication: '',
+    meddraCode: '',
+    action: '',
+    rechallenge: '',
+    lot: '',
+    ...over,
+  };
+}
+
+function concomRow(over: Partial<ConcomRow>): ConcomRow {
+  return {
+    drug: '',
+    kpicQuery: '',
+    dose: '',
+    doseNote: '',
+    freq: '',
+    interval: '',
+    startDate: '',
+    endDate: '',
+    indication: '',
+    meddraCode: '',
+    action: '',
+    note: '',
+    ...over,
+  };
+}
+
+function caseWith(over: Partial<AdrCase>): AdrCase {
+  return {
+    ...createBlankCase(),
+    detail: 'ceftriaxone 투여 직후 저혈압이 발생하였고 투여 중단 후 혈압이 회복되었다.',
+    ...over,
+  };
+}
+
+describe('pair (의심약 × 이상반응) 단위 팩트 도출', () => {
+  test('ADR 행의 중대성·결과 값을 기준으로 CTCAE/SAE 팩트를 만든다', () => {
+    const c = caseWith({
+      adrRows: [
+        adrRow({ term: 'ceftriaxone 즉시형 과민반응', startDate: '2026-11-01', outcome: '회복됨', sae: '중대 (의학적으로 중요)', action: '투여중지' }),
+        adrRow({ term: 'C. difficile 감염', startDate: '2026-11-15', outcome: '회복중', sae: '중대 (입원/연장)', action: '경구 반코마이신 시작' }),
+      ],
+      suspectRows: [suspectRow({ drug: 'ceftriaxone 2g IV', startDate: '2026-11-01', action: '투여중지', rechallenge: '재투여하지 않음' })],
+      concomRows: [concomRow({ drug: 'norepinephrine ICU' })],
+    });
+
+    const ir = deriveClinicalFactsForPair(c, c.adrRows[0], c.suspectRows[0]);
+    expect(ir.temporalOk).toBe(true);
+    expect(ir.dechallengeImproved).toBe(true);
+    expect(ir.ctcaeGrade).toBe(3);
+    expect(ir.saeMedicallyImportant).toBe(true);
+    expect(ir.saeHospitalization).toBe(false);
+
+    const cdi = deriveClinicalFactsForPair(c, c.adrRows[1], c.suspectRows[0]);
+    expect(cdi.ctcaeGrade).toBe(3);
+    expect(cdi.saeHospitalization).toBe(true);
+    expect(cdi.temporalOk).toBe(true); // 11-01 투여 → 11-15 발현
+
+    const severe = deriveClinicalFactsForPair(c, { ...c.adrRows[0], sae: '중대 (생명을 위협함)' }, null);
+    expect(severe.ctcaeGrade).toBe(4);
+    const mild = deriveClinicalFactsForPair(c, { ...c.adrRows[0], sae: '비중대' }, null);
+    expect(mild.ctcaeGrade).toBe(2);
+  });
+
+  test('의심약이 이상반응보다 늦게 시작했으면 시간적 선후관계를 위반으로 본다', () => {
+    const c = caseWith({
+      adrRows: [adrRow({ term: '발진', startDate: '2026-11-01', outcome: '호전됨', sae: '비중대' })],
+      suspectRows: [suspectRow({ drug: '약 A', startDate: '2026-11-05', action: '투여중지', rechallenge: '' })],
+    });
+    expect(deriveClinicalFactsForPair(c, c.adrRows[0], c.suspectRows[0]).temporalOk).toBe(false);
+    expect(deriveClinicalFactsForPair(c, c.adrRows[0], null).temporalOk).toBe(true);
+  });
+
+  test('라벨 문헌이 쌍의 의심약과 일치하면 labelStatus를 labeled로 계산한다', () => {
+    const c = caseWith({
+      adrRows: [adrRow({ term: '과민반응', startDate: '2026-11-01', sae: '중대 (의학적으로 중요)' })],
+      suspectRows: [suspectRow({ drug: 'ceftriaxone 2g IV', startDate: '2026-11-01' })],
+      evidence: [
+        { drug: 'ceftriaxone', role: '의심약', status: '라벨', quote: 'anaphylaxis', sourceLabel: 'OpenFDA', url: '' },
+      ],
+    });
+    expect(deriveClinicalFactsForPair(c, c.adrRows[0], c.suspectRows[0]).labelStatus).toBe('labeled');
+    const noHit = caseWith({
+      adrRows: [adrRow({ term: '과민반응', startDate: '2026-11-01', sae: '비중대' })],
+      suspectRows: [suspectRow({ drug: 'vancomycin', startDate: '2026-11-01' })],
+      evidence: [
+        { drug: 'ceftriaxone', role: '의심약', status: '라벨', quote: 'anaphylaxis', sourceLabel: 'OpenFDA', url: '' },
+      ],
+    });
+    expect(deriveClinicalFactsForPair(noHit, noHit.adrRows[0], noHit.suspectRows[0]).labelStatus).toBe('unknown');
+  });
+});
+
+describe('등급 표기 축약 헬퍼', () => {
+  test('WHO/CTCAE/Naranjo 표기를 결합 표시용 짧은 값으로 줄인다', () => {
+    expect(shortWhoLabel('Possible (가능함)')).toBe('Possible');
+    expect(shortWhoLabel('Certain (확실함)')).toBe('Certain');
+    expect(shortWhoLabel('미평가')).toBe('미평가');
+    expect(shortCtcaeLabel('CTCAE G3 · 중대성(SAE) 해당')).toBe('G3');
+    expect(shortCtcaeLabel('G4')).toBe('G4');
+    expect(shortCtcaeLabel('')).toBe('미평가');
+    expect(shortNaranjoScore('4점 (Possible)')).toBe('4점');
+    expect(shortNaranjoScore('10점 (Definite)')).toBe('10점');
+    expect(shortNaranjoScore('미평가')).toBe('미평가');
+  });
+});

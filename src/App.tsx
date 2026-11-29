@@ -44,7 +44,9 @@ import type {
   DeskTheme,
   DocStyle,
   EvalTab,
+  LiteratureItem,
   LlmConfig,
+  PairEval,
   PathBCase,
   PolicyMode,
   ProviderStatus,
@@ -86,7 +88,10 @@ import {
   buildDefaultNaranjoItems,
   buildDynamicConditions,
   deriveClinicalFacts,
+  deriveClinicalFactsForPair,
   enrichChecklistItems,
+  shortNaranjoScore,
+  shortWhoLabel,
 } from './utils/evalChecklist';
 
 function parseStyleRulesMd(md: string): CustomRule[] {
@@ -171,6 +176,65 @@ function evaluateFactsLocalFallback(
     korItems: buildDefaultKorItems(facts, curCase),
     naranjoItems: buildDefaultNaranjoItems(facts, curCase),
   };
+}
+
+/**
+ * 이상반응 각 행을 대응 의심약과 짝지어 쌍별 등급을 계산한다.
+ * AI가 준 등급이 있으면 그 값으로 덮되, 중대성·결과는 항상 adrRows의 값을 써서
+ * 표·타임라인·채팅·검토의견이 한 값으로 일치하게 한다.
+ */
+async function buildPairEvalsForCase(
+  c: AdrCase,
+  policy: PolicyMode,
+  prevPairs?: PairEval[]
+): Promise<PairEval[]> {
+  const rows = c.adrRows.filter((r) => !isPlaceholderText(r.term));
+  if (rows.length === 0) return [];
+  const suspects = c.suspectRows.filter((s) => !isPlaceholderText(s.drug));
+  const prevList = prevPairs || [];
+  const out: PairEval[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const adr = rows[i];
+    const suspect = suspects[i] ?? suspects[0] ?? null;
+    const aiPair =
+      prevList.find((p) => p.term.trim() === adr.term.trim()) ??
+      (prevList.length === rows.length ? prevList[i] : undefined);
+    const facts = deriveClinicalFactsForPair(c, adr, suspect);
+    const sliceCase: AdrCase = {
+      ...c,
+      suspectRows: suspect ? [suspect] : [],
+      adrRows: [adr],
+    };
+    const remoteEval = await evaluateCausalitySafe(facts, policy).catch(() => null);
+    const computed = remoteEval
+      ? {
+          who: remoteEval.whoGrade,
+          kor: `${remoteEval.korScore}점 (${remoteEval.korGrade})`,
+          naranjo: `${remoteEval.naranjoScore}점 (${remoteEval.naranjoGrade})`,
+          ctcae: remoteEval.ctcaeSummary,
+          korItems: remoteEval.korItems?.length
+            ? enrichChecklistItems(remoteEval.korItems, 'kor')
+            : buildDefaultKorItems(facts, sliceCase),
+          naranjoItems: remoteEval.naranjoItems?.length
+            ? enrichChecklistItems(remoteEval.naranjoItems, 'naranjo')
+            : buildDefaultNaranjoItems(facts, sliceCase),
+        }
+      : evaluateFactsLocalFallback(facts, policy, sliceCase);
+    out.push({
+      id: `pair_${i}_${adr.term}`,
+      term: adr.term,
+      drug: (suspect?.drug || '').split('(')[0].trim(),
+      who: aiPair?.who || computed.who,
+      kor: aiPair?.kor || computed.kor,
+      naranjo: aiPair?.naranjo || computed.naranjo,
+      ctcae: aiPair?.ctcae || computed.ctcae,
+      sae: adr.sae,
+      outcome: adr.outcome,
+      korItems: aiPair?.korItems?.length ? aiPair.korItems : computed.korItems,
+      naranjoItems: aiPair?.naranjoItems?.length ? aiPair.naranjoItems : computed.naranjoItems,
+    });
+  }
+  return out;
 }
 
 export const App: React.FC = () => {
@@ -751,7 +815,8 @@ export const App: React.FC = () => {
   const applyCaseCausalityFromFacts = async (
     targetCase: AdrCase,
     targetPolicy: PolicyMode,
-    extraPatch?: Partial<AdrCase>
+    extraPatch?: Partial<AdrCase>,
+    opts?: { recomputePairs?: boolean }
   ): Promise<AdrCase> => {
     const merged: AdrCase = { ...targetCase, ...extraPatch };
     const facts = deriveClinicalFacts(merged);
@@ -763,6 +828,7 @@ export const App: React.FC = () => {
           who: '미평가',
           kor: '미평가',
           naranjo: '미평가',
+          pairEvals: [],
         },
       };
     }
@@ -786,6 +852,11 @@ export const App: React.FC = () => {
       merged.evalSummary.conditions.length > 0
         ? merged.evalSummary.conditions
         : buildDynamicConditions(merged, facts);
+    const nextPairEvals = await buildPairEvalsForCase(
+      merged,
+      targetPolicy,
+      opts?.recomputePairs ? undefined : merged.evalSummary.pairEvals
+    );
     return rebuildCaseTexts(
       {
         ...merged,
@@ -793,6 +864,7 @@ export const App: React.FC = () => {
           ...merged.evalSummary,
           ...computed,
           conditions: nextConditions,
+          pairEvals: nextPairEvals,
           whoChecks: undefined,
           ctcaeGrades: undefined,
           saeItems: undefined,
@@ -807,8 +879,34 @@ export const App: React.FC = () => {
     setPolicy(p);
     persistSettings({ policy: p });
     const targetId = curCase.id;
-    const nextCase = await applyCaseCausalityFromFacts(curCase, p);
+    const nextCase = await applyCaseCausalityFromFacts(curCase, p, undefined, { recomputePairs: true });
     updateCaseById(targetId, () => ({ ...nextCase, aiCausalityNote: undefined }));
+  };
+
+  /** 의심약 각각(최대 4종)에 대해 문헌을 조회하고, 대응 이상반응을 반응 힌트로 넘긴다. */
+  const fetchEvidenceForCase = async (target: AdrCase): Promise<LiteratureItem[]> => {
+    const drugs = Array.from(
+      new Set(
+        target.suspectRows
+          .filter((s) => !isPlaceholderText(s.drug))
+          .map((s) => s.drug.split(/[+(,]/)[0].trim())
+          .filter(Boolean)
+      )
+    ).slice(0, 4);
+    const fallbackDrug = getDerivedDrug(target);
+    const list = drugs.length > 0 ? drugs : fallbackDrug ? [fallbackDrug] : [];
+    const collected: LiteratureItem[] = [];
+    for (let idx = 0; idx < list.length; idx += 1) {
+      const drug = list[idx];
+      const reactionHint = target.adrRows[idx]?.term || target.adrRows[0]?.term || '';
+      const partner =
+        idx === 0
+          ? target.concomRows.find((r) => /상호작용|interact/i.test(r.note))?.drug
+          : undefined;
+      const lit = await fetchLiteratureSafe(drug, drug.split(/[(\s]/)[0].trim(), partner, reactionHint).catch(() => null);
+      if (lit?.length) collected.push(...lit);
+    }
+    return collected;
   };
 
   const runEditProofread = async (userPrompt?: string): Promise<{
@@ -1011,6 +1109,18 @@ export const App: React.FC = () => {
                 },
               };
             }
+            if (parsed.data.causality?.pairs?.length) {
+              working = {
+                ...working,
+                evalSummary: {
+                  ...working.evalSummary,
+                  pairEvals: parsed.data.causality.pairs.map((p, idx) => ({
+                    ...p,
+                    id: `ai_pair_${idx}_${p.term}`,
+                  })),
+                },
+              };
+            }
           } else {
             aiFormatError = true;
             setReviewError('AI 응답에 올바른 보고서 JSON 형식이 없어 규칙 엔진으로만 판정했습니다.');
@@ -1019,19 +1129,17 @@ export const App: React.FC = () => {
           aiOfflinePreview = true;
         } else {
           aiConnError = live.error;
-          setReviewError(`AI 리뷰 실패(${live.error}) — 규칙 엔진과 문헌 조회로 판정했습니다.`);
+          setReviewError(
+            `AI 리뷰가 일시적으로 실패했습니다(${live.error}) — 규칙 평가와 문헌 조회만 반영했습니다. 연결이 끊긴 것이 아니라 요청 오류일 수 있으니 아래 [다시 시도]로 재실행할 수 있습니다.`
+          );
         }
       }
 
-      // Live literature fetch if a real drug is available
-      const firstDrug = getDerivedDrug(working);
-      if (firstDrug) {
-        const partner = working.concomRows.find(r => /상호작용|interact/i.test(r.note))?.drug;
-        const lit = await fetchLiteratureSafe(firstDrug, firstDrug.split(/[+(,]/)[0].trim(), partner).catch(() => null);
-        if (lit?.length) {
-          working = { ...working, evidence: lit };
-          changedCount += 1;
-        }
+      // Live literature for every suspect drug (reaction-matched paragraphs when available)
+      const collectedLit = await fetchEvidenceForCase(working).catch(() => [] as LiteratureItem[]);
+      if (collectedLit.length > 0) {
+        working = { ...working, evidence: collectedLit };
+        changedCount += 1;
       }
 
       // Quantitative causality via Rust engine (or local fallback)
@@ -1065,11 +1173,17 @@ export const App: React.FC = () => {
       finalCase.reviewedHash = computeReviewHash(finalCase);
       updateCaseById(snap.id, () => finalCase);
 
+      const pairEvals = finalCase.evalSummary.pairEvals || [];
+      const pairLines = pairEvals.map((p, i) =>
+        `(${i + 1}) ${[p.drug, p.term].filter(Boolean).join(' — ')}: WHO-UMC ${shortWhoLabel(p.who)}, 한국형 ${p.kor}, Naranjo ${shortNaranjoScore(p.naranjo)}, ${p.sae}${p.outcome ? ` · ${p.outcome}` : ''}`
+      );
       const summary =
         changedCount > 0 || finalCase.evalSummary.who !== '미평가'
-          ? `리뷰 완료: WHO-UMC ${finalCase.evalSummary.who}, 한국형 ${finalCase.evalSummary.kor} (총 ${Math.max(1, changedCount)}개 항목 반영)`
+          ? pairEvals.length > 1
+            ? `리뷰 완료: 이상반응 ${pairEvals.length}건 쌍별 등급 ${pairEvals.map((p) => shortWhoLabel(p.who)).join(' / ')} (총 ${Math.max(1, changedCount)}개 항목 반영)`
+            : `리뷰 완료: WHO-UMC ${finalCase.evalSummary.who}, 한국형 ${finalCase.evalSummary.kor} (총 ${Math.max(1, changedCount)}개 항목 반영)`
           : '리뷰 완료 (변경 사항 없음 — 의심약 또는 이상반응 행을 입력하면 정량 인과성이 계산됩니다)';
-      const reviewSummary = [summary, finalCase.opinion].filter(Boolean).join('\n\n');
+      const reviewSummary = [summary, ...pairLines, finalCase.opinion].filter(Boolean).join('\n\n');
       if (!opts?.userPrompt) {
         const messages = chatThreadsRef.current.find(t => t.id === reviewThread)?.messages || [];
         commitMessagesToThread(reviewThread, [...messages, { id: `review_${Date.now()}`, sender: 'ai', text: reviewSummary, meta: aiMeta }]);
@@ -1115,7 +1229,14 @@ export const App: React.FC = () => {
     const afterUser = [...messages, userMsg];
     commitMessagesToThread(threadId, afterUser);
 
-    if (/(규칙|앞으로|언급하지|존댓말|하지\s*마|하지마|빼고\s*작성|생략해)/.test(text)) {
+    // EMR 원문 붙여넣기처럼 긴 문서는 규칙으로 오인하지 않는다.
+    const looksLikeDocument = text.length > 600 || (text.match(/\n/g)?.length ?? 0) > 5;
+    const ruleIntent =
+      !looksLikeDocument &&
+      (/(규칙|지침|스타일|가이드)/.test(text) ||
+        /(앞으로|이제\s*부터|다음\s*부터|이후로는|앞으론|항상|무조건|절대)[^\n]{0,80}(하지\s*마|하지마|쓰지|말고|말라|금지|제외|빼|생략|언급|사용|표기|작성|간결|요약|존댓|문체|반영|적용|추가|넣어|고쳐|바꿔|해줘|해주세요)/.test(text) ||
+        /(존댓말|하지\s*마|하지마|빼고\s*작성|생략해|언급하지)/.test(text));
+    if (ruleIntent) {
       const nextCfg: ReportConfig = {
         ...reportConfig,
         customRules: [{ id: `cr_${Date.now()}`, text, enabled: true }, ...reportConfig.customRules],
@@ -1123,8 +1244,14 @@ export const App: React.FC = () => {
       updateReportConfig(nextCfg);
       commitMessagesToThread(threadId, [
         ...afterUser,
-        { id: `a_${Date.now()}`, sender: 'ai', text: `작성 규칙에 추가했습니다.\n> ${text}`, meta: '규칙' },
+        {
+          id: `a_${Date.now()}`,
+          sender: 'ai',
+          text: `작성 규칙에 추가했습니다. 저장된 규칙은 총 ${nextCfg.customRules.filter((r) => r.enabled).length}건이고, 아래 [규칙] 버튼으로 확인·수정할 수 있습니다.\n> ${text}`,
+          meta: '규칙',
+        },
       ]);
+      showToast('작성 규칙에 추가했습니다.');
       return;
     }
 
@@ -1151,7 +1278,7 @@ export const App: React.FC = () => {
         : res.formatError
           ? 'AI가 보고서 형식(JSON)으로 응답하지 않아 규칙 엔진으로만 판정했습니다. 다시 시도를 눌러 재실행할 수 있습니다.'
           : res.error
-            ? `AI 리뷰 실패(${res.error})로 규칙 엔진만 반영했습니다.`
+            ? `AI 리뷰가 일시적으로 실패해(${res.error}) 규칙 엔진 평가와 문헌 조회만 반영했습니다. 연결이 끊긴 것이 아니라 일시적 요청 오류일 수 있으니 [다시 리뷰]로 재시도해 보세요. 긴 사례는 40초 가까이 걸릴 수 있습니다.`
             : res.summary;
       commitMessagesToThread(threadId, [
         ...latestMsgs,
@@ -1261,6 +1388,18 @@ export const App: React.FC = () => {
             ...workingCase,
             showMeta: true,
             meta: parsePatientMetaFromText(workingCase.detail, workingCase.meta),
+          };
+        }
+        if (parsed.data.causality?.pairs?.length) {
+          workingCase = {
+            ...workingCase,
+            evalSummary: {
+              ...workingCase.evalSummary,
+              pairEvals: parsed.data.causality.pairs.map((p, idx) => ({
+                ...p,
+                id: `ai_pair_${idx}_${p.term}`,
+              })),
+            },
           };
         }
         workingCase = await applyCaseCausalityFromFacts(workingCase, policy);
@@ -1517,12 +1656,10 @@ export const App: React.FC = () => {
           }}
           onFetchLiveLiterature={() => {
             const targetId = curCase.id;
-            const firstDrug = getDerivedDrug(curCase);
-            const partner = curCase.concomRows.find((r) => /상호작용|interact/i.test(r.note))?.drug;
-            void fetchLiteratureSafe(firstDrug, firstDrug.split(/[+(,]/)[0].trim(), partner).then((live) => {
-              if (live?.length) {
+            void fetchEvidenceForCase(curCase).then((live) => {
+              if (live.length) {
                 updateCaseById(targetId, (p) => ({ ...p, evidence: live }));
-                showToast('약학정보원 · FDA 실시간 문헌 근거를 갱신했습니다.');
+                showToast('의심약별 문헌 근거를 갱신했습니다.');
               } else {
                 showToast('문헌 링크와 인용 근거를 확인했습니다.');
               }
@@ -1559,12 +1696,10 @@ export const App: React.FC = () => {
           onOpenEvidenceModal={() => setActiveModal('evidence')}
           onFetchLiveLiterature={() => {
             const targetId = curCase.id;
-            const firstDrug = getDerivedDrug(curCase);
-            const partner = curCase.concomRows.find((r) => /상호작용|interact/i.test(r.note))?.drug;
-            void fetchLiteratureSafe(firstDrug, firstDrug.split(/[+(,]/)[0].trim(), partner).then((live) => {
-              if (live?.length) {
+            void fetchEvidenceForCase(curCase).then((live) => {
+              if (live.length) {
                 updateCaseById(targetId, (p) => ({ ...p, evidence: live }));
-                showToast('약학정보원 · FDA 실시간 문헌 근거를 갱신했습니다.');
+                showToast('의심약별 문헌 근거를 갱신했습니다.');
               } else {
                 showToast('문헌 링크와 인용 근거를 확인했습니다.');
               }

@@ -120,6 +120,12 @@ export const BUILTIN_MEDICAL_TERMS = [
   { term: 'DILI', full: 'Drug-Induced Liver Injury', ko: '약인성 간손상(10072268)', cat: '임상·ADR', source: 'KCD-9 · KIDS' },
   { term: 'SAE', full: 'Serious Adverse Event', ko: '중대한 이상사례', cat: '임상·ADR', source: '식약처 의약품안전용어' },
   { term: 'KAERS', full: 'Korea Adverse Event Reporting System', ko: '의약품이상사례보고시스템', cat: '임상·ADR', source: 'KIDS 공식' },
+  { term: 'CTX', full: 'Ceftriaxone', ko: '세프트리악손 (3세대 세팔로스포린)', cat: '임상·ADR', source: '병원약학 · EMR 약어' },
+  { term: 'NKDA', full: 'No Known Drug Allergies', ko: '알려진 약물 알레르기 없음', cat: '임상·ADR', source: 'EMR 표준 약어' },
+  { term: 'CDI', full: 'Clostridioides difficile Infection', ko: '클로스트리디오이데스 디피실레 감염', cat: '임상·ADR', source: 'KCD-9 · KIDS' },
+  { term: 'MICU', full: 'Medical Intensive Care Unit', ko: '내과 중환자실', cat: '기관·부서', source: 'EMR 표준 약어' },
+  { term: 'AKI', full: 'Acute Kidney Injury', ko: '급성 신손상', cat: '임상·ADR', source: 'KDIGO · KOSTOM' },
+  { term: 'HSR', full: 'Hypersensitivity Reaction', ko: '과민반응', cat: '임상·ADR', source: '식약처 · MedDRA' },
 ];
 
 export const WHO_OFFICIAL_CATS = [

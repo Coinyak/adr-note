@@ -79,6 +79,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const chatHeadRef = useRef<HTMLDivElement | null>(null);
+  const chatMessagesRef = useRef<HTMLDivElement | null>(null);
   const composerWrapRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
@@ -86,6 +87,12 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   useEffect(() => {
     setAttachments([]);
   }, [activeThreadId]);
+
+  // 새 메시지가 오면 대화 끝까지 스크롤해 입력창에 가려 보이지 않게 한다.
+  useEffect(() => {
+    const el = chatMessagesRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [messages]);
 
   useEffect(() => {
     if (!pop && !historyOpen) return;
@@ -236,7 +243,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         )}
       </div>
 
-      <div className="chat-messages">
+      <div className="chat-messages" ref={chatMessagesRef}>
         {messages.length === 0 && (
           <div className="chat-welcome">
             <h4>무엇을 도와드릴까요?</h4>
@@ -419,7 +426,20 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           </div>
         )}
 
-        <div className="composer-box">
+        <div
+          className="composer-box"
+          title="입력창 — 여백을 눌러도 입력 위치로 이동합니다"
+          onMouseDown={(e) => {
+            const target = e.target as HTMLElement;
+            if (
+              !target.closest('button, input, select, textarea, .composer-ed') &&
+              !target.isContentEditable
+            ) {
+              e.preventDefault();
+              composerRef.current?.focus();
+            }
+          }}
+        >
           <div
             ref={composerRef}
             id="chatInput"

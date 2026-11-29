@@ -7,6 +7,7 @@ import {
 import type {
   AdrCase,
   AdrRow,
+  CausalityChecklistItem,
   ConcomRow,
   FixSuggestion,
   MetaField,
@@ -140,6 +141,21 @@ export interface ParsedPatientPatch {
   sexAge?: string;
   dept?: string;
   dx?: string;
+  height?: string;
+  reporter?: string;
+}
+
+export interface ParsedPairCausality {
+  term: string;
+  drug: string;
+  who: string;
+  kor: string;
+  naranjo: string;
+  ctcae: string;
+  sae: string;
+  outcome: string;
+  naranjoItems?: CausalityChecklistItem[];
+  korItems?: CausalityChecklistItem[];
 }
 
 export interface ParsedAdrUpdate {
@@ -160,6 +176,7 @@ export interface ParsedAdrUpdate {
     ctcae?: string;
     kaersBox?: string;
     emrBox?: string;
+    pairs?: ParsedPairCausality[];
   };
 }
 
@@ -237,9 +254,9 @@ function normalizeSae(raw: unknown, warnings: string[], label: string): string {
   if ((KAERS_SAE_OPTS as readonly string[]).includes(s)) return s;
   if (/비중대|경미/.test(s)) return '비중대';
   if (/사망/.test(s)) return '중대 (사망)';
-  if (/생명/.test(s)) return '중대 (생명 위협)';
-  if (/입원/.test(s)) return '중대 (입원·입원기간 연장)';
-  if (/장애/.test(s)) return '중대 (영구적 장애)';
+  if (/생명/.test(s)) return '중대 (생명위협)';
+  if (/입원/.test(s)) return '중대 (입원/연장)';
+  if (/장애/.test(s)) return '중대 (장애/기능저하)';
   if (/기형/.test(s)) return '중대 (선천성 기형)';
   if (/중대|의학적/.test(s)) return '중대 (의학적으로 중요)';
   warnings.push(`이상반응 "${label}" 중대성("${s}") 확인 필요`);
@@ -275,6 +292,27 @@ function normalizeRechallenge(raw: unknown, warnings: string[], label: string): 
 
 function asTrimmedString(val: unknown): string {
   return typeof val === 'string' ? val.trim() : '';
+}
+
+/** AI가 반환한 한국형/Naranjo 문항 배열({label,state,score,note})을 느슨하게 파싱한다. */
+function parseChecklistItems(raw: unknown): CausalityChecklistItem[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const items: CausalityChecklistItem[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const it = entry as Record<string, unknown>;
+    const label = asTrimmedString(it.label);
+    if (!label) continue;
+    const stateRaw = asTrimmedString(it.state).toLowerCase();
+    const scoreRaw = Number(it.score);
+    items.push({
+      label,
+      state: stateRaw === 'ok' || stateRaw === 'no' || stateRaw === 'na' ? stateRaw : 'na',
+      score: Number.isFinite(scoreRaw) ? scoreRaw : 0,
+      note: asTrimmedString(it.note) || asTrimmedString(it.reason),
+    });
+  }
+  return items.length > 0 ? items : undefined;
 }
 
 export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
@@ -354,6 +392,8 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
       sexAge: asTrimmedString(p.sexAge) || undefined,
       dept: asTrimmedString(p.dept) || undefined,
       dx: asTrimmedString(p.dx) || undefined,
+      height: asTrimmedString(p.height) || undefined,
+      reporter: asTrimmedString(p.reporter) || undefined,
     };
     if (Object.values(patient).some(Boolean)) data.patient = patient;
   }
@@ -432,7 +472,7 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
 
   if (obj.causality && typeof obj.causality === 'object' && !Array.isArray(obj.causality)) {
     const c = obj.causality as Record<string, unknown>;
-    const causality = {
+    const causality: NonNullable<ParsedAdrUpdate['causality']> = {
       who: asTrimmedString(c.who) || undefined,
       kor: asTrimmedString(c.kor) || undefined,
       naranjo: asTrimmedString(c.naranjo) || undefined,
@@ -440,6 +480,28 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
       kaersBox: asTrimmedString(c.kaersBox) || undefined,
       emrBox: asTrimmedString(c.emrBox) || undefined,
     };
+    if (Array.isArray(c.pairs)) {
+      const pairs: ParsedPairCausality[] = [];
+      for (const item of c.pairs) {
+        if (!item || typeof item !== 'object') continue;
+        const pr = item as Record<string, unknown>;
+        const term = asTrimmedString(pr.term) || asTrimmedString(pr.reaction) || asTrimmedString(pr.adr);
+        if (!term) continue;
+        pairs.push({
+          term,
+          drug: asTrimmedString(pr.drug) || asTrimmedString(pr.suspect),
+          who: asTrimmedString(pr.who) || '미평가',
+          kor: asTrimmedString(pr.kor) || '미평가',
+          naranjo: asTrimmedString(pr.naranjo) || '미평가',
+          ctcae: asTrimmedString(pr.ctcae) || '미평가',
+          sae: normalizeSae(pr.sae, warnings, term),
+          outcome: normalizeOutcome(pr.outcome, warnings, term),
+          naranjoItems: parseChecklistItems(pr.naranjoItems),
+          korItems: parseChecklistItems(pr.korItems),
+        });
+      }
+      if (pairs.length > 0) causality.pairs = pairs;
+    }
     if (Object.values(causality).some(Boolean)) data.causality = causality;
   }
 
@@ -728,9 +790,13 @@ export function buildStructuredProposals(
   const reportYear = curCase.meta.find(m => m.k === '보고일')?.v.match(/^\d{4}/)?.[0] || curCase.dateSort.slice(0, 4);
   const source = [curCase.rawEmr, curCase.detail].join('\n');
   const normalizeDate = (value: string) => {
-    if (/^(알\s*수\s*없|미상|모름|불명|unknown)/i.test(value)) return '';
-    const match = value.match(/^(?:(\d{4})[-/.])?(\d{1,2})[-/.](\d{1,2})$/);
-    if (!match) return value;
+    const raw = value.trim();
+    // "YYYY-MM-DD" 등을 문자 그대로 채워 넣은 자리표시는 빈 값으로 둔다.
+    if (/^[YMD]+[-/.][YMD]+[-/.][YMD]+$/i.test(raw)) return '';
+    if (/^0{2,4}[-/.]0{1,2}[-/.]0{1,2}$/.test(raw)) return '';
+    if (/^(알\s*수\s*없|미상|모름|불명|unknown)/i.test(raw)) return '';
+    const match = raw.match(/^(?:(\d{4})[-/.])?(\d{1,2})[-/.](\d{1,2})$/);
+    if (!match) return raw;
     const [, year, month, day] = match;
     const md = new RegExp(`(?<![\\d./-])0?${Number(month)}[-/.]0?${Number(day)}(?!\\d)`);
     const inferred = !year || (!source.includes(year) && md.test(source));
@@ -752,7 +818,7 @@ export function buildStructuredProposals(
   }
   if (data.patient) {
     const p = data.patient;
-    const summary = [p.name, p.regNo, p.sexAge, p.dept, p.dx, p.weight, p.ward, p.reportDate].filter(Boolean).join(' · ');
+    const summary = [p.name, p.regNo, p.sexAge, p.dept, p.dx, p.weight, p.height, p.ward, p.reportDate, p.reporter].filter(Boolean).join(' · ');
     proposals.push({
       id: `sp_patient_${Date.now()}`,
       kind: 'patient',
@@ -819,8 +885,10 @@ function upsertMetaList(existing: MetaField[], patch: ParsedPatientPatch): MetaF
     else next.push({ k, v: clean });
   };
   upsert('체중', patch.weight);
+  upsert('키', patch.height);
   upsert('병동', patch.ward);
   upsert('보고일', patch.reportDate);
+  upsert('보고자', patch.reporter);
   upsert('성명', patch.name);
   upsert('등록번호', patch.regNo);
   upsert('성별/연령', patch.sexAge);

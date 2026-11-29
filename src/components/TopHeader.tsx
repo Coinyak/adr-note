@@ -184,9 +184,14 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
         </div>
 
         <div className="actions-right">
-          <button type="button" className="case-picker-btn" onClick={() => setPopOpen(!popOpen)}>
+          <button
+            type="button"
+            className="case-picker-btn"
+            onClick={() => setPopOpen(!popOpen)}
+            title={curCase.title.trim() || curCase.shortLabel}
+          >
             <span className="case-date-chip">{curCase.dateBadge}</span>
-            <span>{curCase.shortLabel}</span>
+            <span className="case-chip-title">{curCase.title.trim() || curCase.shortLabel}</span>
             <span>▾</span>
           </button>
 
@@ -261,7 +266,9 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 }}
               >
                 <div className="case-item-top">
-                  <span className="case-item-title">{c.shortLabel}</span>
+                  <span className="case-item-title" title={c.title.trim() || c.shortLabel}>
+                    {c.title.trim() || c.shortLabel}
+                  </span>
                   <span className="case-date-chip">{c.dateSort}</span>
                 </div>
                 <div className="case-item-meta">

@@ -195,6 +195,62 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
   };
 }
 
+/**
+ * 이상반응 행 1건과 그에 짝지은 의심약 1건에 대한 인과성 팩트를 뽑는다.
+ * 중대성·결과는 항상 adrRows의 값을 따라 표·타임라인·채팅이 한 값으로 일치하게 한다.
+ */
+export function deriveClinicalFactsForPair(
+  c: AdrCase,
+  adr: { term: string; startDate: string; sae: string; outcome: string },
+  suspect?: { drug: string; startDate: string; action: string; rechallenge: string } | null
+): ClinicalFactsPayload {
+  const hasStopped =
+    suspect?.action === '투여중지' ||
+    suspect?.action === '용량감소' ||
+    /중단|중지|감량/.test(c.detail);
+  const rechallengeRecurred =
+    suspect?.rechallenge === '재투여함 - 이상사례 재발'
+      ? true
+      : suspect?.rechallenge === '재투여함 - 재발 안됨'
+        ? false
+        : null;
+  const startS = suspect?.startDate?.trim();
+  const startA = adr.startDate?.trim();
+  const temporalOk =
+    startS && startA
+      ? startS <= startA
+      : true;
+  const drugBase = (suspect?.drug || '').split(/[+(,\s]/)[0].trim().toLowerCase();
+  const labelHit = drugBase
+    ? c.evidence.some((e) => `${e.drug} ${e.role}`.toLowerCase().includes(drugBase))
+    : false;
+  const sae = adr.sae || '';
+  const saeHosp = /입원/.test(sae);
+  const saeMedImp = /중대/.test(sae) && !/비중대/.test(sae);
+  const deathLike = /사망/.test(sae) || /사망/.test(adr.outcome || '');
+  const lifeThreat = /생명/.test(sae);
+  const derivedRank = deathLike ? 5 : lifeThreat ? 4 : saeHosp || saeMedImp ? 3 : 2;
+  return {
+    temporalOk,
+    dechallengeImproved: hasStopped ? true : null,
+    priorExposureAdr: null,
+    concomCanExplain: c.concomRows.filter((x) => !isPlaceholderText(x.drug)).length > 0 ? null : false,
+    nonDrugExplain: false,
+    labelStatus: labelHit ? 'labeled' : 'unknown',
+    rechallengeRecurred,
+    specificTestPositive: null,
+    placeboRecurred: null,
+    toxicLevelDetected: null,
+    doseDependent: null,
+    objectiveEvidence: c.detail.length > 30,
+    delayedAfterStop: /퇴원|지연|수일/.test(c.detail),
+    firstDoseIrr: /주입관련반응|infusion[- ]related|주입\s*반응/i.test(`${adr.term} ${c.title} ${c.detail}`),
+    ctcaeGrade: derivedRank,
+    saeHospitalization: saeHosp,
+    saeMedicallyImportant: saeMedImp,
+  };
+}
+
 export function enrichChecklistItems(
   items: CausalityChecklistItem[],
   kind: 'kor' | 'naranjo'
@@ -745,4 +801,22 @@ export function formatNaranjoSummary(items: CausalityChecklistItem[]): string {
   const total = items.reduce((sum, item) => sum + (item.score || 0), 0);
   const grade = total >= 9 ? 'Definite' : total >= 5 ? 'Probable' : total >= 1 ? 'Possible' : 'Doubtful';
   return `${total}점 (${grade})`;
+}
+
+/** "Possible (가능함)" → "Possible" 처럼 등급 표기를 짧게 줄인다. */
+export function shortWhoLabel(whoText: string): string {
+  const key = extractWhoKey(whoText);
+  return key || (whoText || '미평가').trim();
+}
+
+/** "CTCAE G3 · 중대성(SAE) 해당" → "G3" */
+export function shortCtcaeLabel(ctcaeText: string): string {
+  const m = (ctcaeText || '').match(/G([1-5])/i);
+  return m ? `G${m[1]}` : (ctcaeText || '').trim() || '미평가';
+}
+
+/** "4점 (Possible)" → "4점" */
+export function shortNaranjoScore(naranjoText: string): string {
+  const m = (naranjoText || '').match(/(-?\d+)\s*점/);
+  return m ? `${m[1]}점` : (naranjoText || '미평가').trim();
 }

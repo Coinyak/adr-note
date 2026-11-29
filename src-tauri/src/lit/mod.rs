@@ -117,6 +117,45 @@ pub fn parse_data_go_kr_adverse(json: &serde_json::Value) -> Option<String> {
     None
 }
 
+/// OpenFDA 라벨 문단들 가운데 반응 힌트(이상반응명)와 가장 관련 높은 문단을 고른다.
+/// 힌트가 없거나 모두 0점이면 첫 문단을 반환한다.
+pub fn select_reaction_paragraph(label: &serde_json::Value, reaction_hint: Option<&str>) -> Option<String> {
+    let mut candidates: Vec<&str> = Vec::new();
+    for key in ["adverse_reactions", "warnings_and_cautions", "boxed_warning"] {
+        if let Some(arr) = label[key].as_array() {
+            for part in arr.iter().filter_map(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+                candidates.push(part);
+            }
+        }
+    }
+    let first = *candidates.first()?;
+    let hint_raw = reaction_hint.unwrap_or("").to_lowercase();
+    let hint_tokens: Vec<String> = hint_raw
+        .split(|c: char| !c.is_alphanumeric())
+        .map(|t| t.trim().to_string())
+        .filter(|t| t.len() >= 2)
+        .collect();
+    if hint_tokens.is_empty() {
+        return Some(first.to_string());
+    }
+    let mut best: Option<(usize, &str)> = None;
+    for part in &candidates {
+        let low = part.to_lowercase();
+        let score = hint_tokens.iter().filter(|t| low.contains(t.as_str())).count();
+        if score > 0 && best.map(|(s, _)| score > s).unwrap_or(true) {
+            best = Some((score, part));
+        }
+    }
+    let chosen = best.map(|(_, p)| p).unwrap_or(first);
+    let clean: String = chosen.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed = clean.trim().to_string();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed)
+    }
+}
+
 fn encode_data_go_kr_service_key(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.contains('%') && !trimmed.chars().any(|c| c.is_whitespace() || matches!(c, '&' | '?' | '#')) {
@@ -126,7 +165,12 @@ fn encode_data_go_kr_service_key(raw: &str) -> String {
     }
 }
 
-pub async fn fetch_live_literature(drug_name: &str, generic_en: Option<&str>, partner: Option<&str>) -> Vec<LiteratureItem> {
+pub async fn fetch_live_literature(
+    drug_name: &str,
+    generic_en: Option<&str>,
+    partner: Option<&str>,
+    reaction_hint: Option<&str>,
+) -> Vec<LiteratureItem> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(8))
         .user_agent("ADR-Note/0.1")
@@ -206,9 +250,9 @@ pub async fn fetch_live_literature(drug_name: &str, generic_en: Option<&str>, pa
                     let matches = label["openfda"]["generic_name"].as_array().is_some_and(|names| names.iter().filter_map(|n| n.as_str()).any(|name| {
                         name.eq_ignore_ascii_case(&en) || [" sodium", " hydrochloride", " hemihydrate"].iter().any(|salt| name.eq_ignore_ascii_case(&format!("{en}{salt}")))
                     }));
-                    if let Some(ar_arr) = json["results"][0]["adverse_reactions"].as_array().filter(|_| matches && label["id"].is_string()) {
-                        if let Some(first) = ar_arr.first().and_then(|v| v.as_str()) {
-                            let clean: String = first.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(420).collect();
+                    if matches && label["id"].is_string() {
+                        if let Some(paragraph) = select_reaction_paragraph(label, reaction_hint) {
+                            let clean: String = paragraph.chars().take(420).collect();
                             out.push(LiteratureItem {
                                 drug: format!("{} (OpenFDA)", en),
                                 role: "2순위 · FDA 라벨".into(),
@@ -338,5 +382,29 @@ mod tests {
             parse_data_go_kr_adverse(&easy).as_deref(),
             Some("구역, 구토, 발열 등이 나타날 수 있습니다.")
         );
+    }
+
+    #[test]
+    fn picks_reaction_matching_openfda_paragraph_over_generic_intro() {
+        let label = serde_json::json!({
+            "adverse_reactions": [
+                "Adverse reactions in clinical trials were generally well tolerated.",
+                "Hypersensitivity reactions including rash, pruritus and anaphylaxis have been reported."
+            ],
+            "warnings_and_cautions": [
+                "Serious and occasionally fatal hypersensitivity (anaphylactic) reactions can occur."
+            ]
+        });
+        let picked = select_reaction_paragraph(&label, Some("즉시형 과민반응 hypersensitivity")).unwrap();
+        assert!(picked.to_lowercase().contains("hypersensitivity"));
+        assert!(!picked.contains("generally well tolerated"));
+
+        // 힌트가 없으면 첫 문단으로 돌아간다.
+        let fallback = select_reaction_paragraph(&label, None).unwrap();
+        assert!(fallback.contains("generally well tolerated"));
+
+        // 힌트가 있어도 모두 0점이면 첫 문단을 유지한다.
+        let no_hit = select_reaction_paragraph(&label, Some("설사")).unwrap();
+        assert!(no_hit.contains("generally well tolerated"));
     }
 }

@@ -177,9 +177,10 @@
     background: var(--surface-sub); border: 1px solid var(--border);
     display: inline-flex; align-items: center; gap: 7px;
     font-size: 12px; font-weight: 600; color: var(--ink);
-    white-space: nowrap; flex-shrink: 0;
+    white-space: nowrap; flex-shrink: 0; min-width: 0; overflow: hidden; max-width: 300px;
   }
   .case-picker-btn:hover { border-color: var(--border-strong); background: var(--surface); }
+  .case-chip-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .case-date-chip {
     font-size: 10.5px; font-weight: 600; color: var(--ink-muted);
     background: var(--panel); border: 1px solid var(--border);
@@ -228,8 +229,11 @@
   }
   .case-item:hover { border-color: var(--accent); background: var(--accent-soft); }
   .case-item.active { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
-  .case-item-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-  .case-item-title { font-size: 12.5px; font-weight: 700; color: var(--ink); }
+  .case-item-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+  .case-item-title {
+    font-size: 12.5px; font-weight: 700; color: var(--ink);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+  }
   .case-item-meta { font-size: 11px; color: var(--ink-muted); display: flex; gap: 8px; flex-wrap: wrap; }
 
   /* ================= 3-COLUMN WORKSPACE ================= */
@@ -349,8 +353,8 @@
   }
   .composer-ed {
     width: 100%; border: none; outline: none; background: transparent;
-    font-size: 12px; line-height: 1.55; min-height: 56px; max-height: 130px;
-    overflow-y: auto; white-space: pre-wrap; word-break: break-word;
+    font-size: 12px; line-height: 1.55; min-height: 72px; max-height: 220px;
+    overflow-y: auto; white-space: pre-wrap; word-break: break-word; cursor: text;
   }
   .composer-ed[data-placeholder]:empty::before { content: attr(data-placeholder); color: var(--ink-muted); }
   .chat-inline-quote {
@@ -410,7 +414,7 @@
   }
   .send-btn:hover { background: var(--accent-hover); }
 
-  .cmp-btn.llm-trigger { max-width: 145px; min-width: 0; flex-shrink: 1; }
+  .cmp-btn.llm-trigger { max-width: 172px; min-width: 0; flex-shrink: 1; }
   .cmp-btn.llm-trigger > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   .chat-head { position: relative; }
@@ -688,7 +692,8 @@
   .cell-select-wrap select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
   .cell-select-wrap:focus-within .cell-select-text { outline: 2px solid var(--accent); outline-offset: 1px; }
   .drug-table-container { container-type: inline-size; }
-  @container (max-width: 760px) {
+  /* A4 본문 폭(~640px 이상)에서는 표가 기본. 진짜 좁은 화면에서만 행을 카드로 펼친다. */
+  @container (max-width: 600px) {
     .drug-table { min-width: 0 !important; display: block; border: 0; overflow: visible; }
     .drug-table thead { display: none; }
     .drug-table tbody { display: block; }
@@ -712,9 +717,9 @@
   .date-mask-inp {
     font-variant-numeric: tabular-nums;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 10px; font-weight: 600; width: 78px; max-width: 100%; padding: 2px 2px;
+    font-size: 10px; font-weight: 600; width: 100%; max-width: 96px; padding: 2px 2px;
     border: 1px solid var(--border); border-radius: 4px; background: var(--surface);
-    color: var(--ink); text-align: center; outline: none;
+    color: var(--ink); text-align: center; outline: none; box-sizing: border-box;
   }
   .date-mask-inp:focus { border-color: var(--accent); background: var(--accent-soft); }
   .date-mask-inp::placeholder { color: var(--ink-muted); letter-spacing: .04em; }
@@ -1104,7 +1109,7 @@
   .tl-dot.adr { background: var(--red); box-shadow: 0 0 0 1px var(--red); }
   .tl-dot.recovered { background: var(--green); box-shadow: 0 0 0 1px var(--green); }
   .tl-dot.single { border-radius: 2px; transform: rotate(45deg); width: 8px; height: 8px; }
-  .tl-body { line-height: 1.4; }
+  .tl-body { line-height: 1.4; overflow-wrap: anywhere; min-width: 0; }
   .tl-badge {
     display: inline-block; padding: 0 5px; border-radius: 4px; font-size: 10px; font-weight: 700;
     margin-left: 4px; background: var(--surface-sub); color: var(--ink-soft); border: 1px solid var(--border);
@@ -1446,6 +1451,7 @@
 .doc-card-title {
   font-size: 13px; font-weight: 700; color: var(--ink); line-height: 1.38;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  word-break: keep-all; overflow-wrap: anywhere;
 }
 .doc-card-excerpt {
   font-size: 11.5px; color: var(--ink-soft); line-height: 1.5;
@@ -1496,3 +1502,81 @@
   border-color: var(--accent); background: var(--accent-soft); color: var(--accent);
 }
 .model-check-chip input { margin: 0; accent-color: var(--accent); }
+
+/* ================= PAIR (의심약-이상반응 쌍별) 인과성 평가 ================= */
+.pair-eval-list { display: flex; flex-direction: column; gap: 5px; margin: 8px 0; }
+.pair-eval-list-title { font-size: 11px; font-weight: 800; color: var(--ink-soft); }
+.pair-eval-item {
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
+  overflow: hidden;
+}
+.pair-eval-item.open { border-color: color-mix(in srgb, var(--accent) 32%, transparent); }
+.pair-eval-toggle {
+  width: 100%; display: flex; align-items: center; gap: 6px; text-align: left;
+  padding: 7px 9px; font-size: 11.5px; background: transparent;
+}
+.pair-eval-toggle:hover { background: var(--accent-soft); }
+.pair-eval-title {
+  flex: 1; min-width: 0; font-weight: 700; color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.pair-eval-grades {
+  color: var(--ink-soft); font-weight: 600; font-size: 11px;
+  white-space: nowrap; flex-shrink: 0; max-width: 55%;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.pair-eval-chevron { color: var(--ink-muted); flex-shrink: 0; font-size: 10px; }
+.pair-eval-body { padding: 8px 9px 9px; border-top: 1px solid var(--border); }
+.pair-eval-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px;
+}
+.pair-eval-cell {
+  background: var(--surface-sub); border: 1px solid var(--border); border-radius: 7px;
+  padding: 5px 8px; display: flex; flex-direction: column; gap: 1px; min-width: 0;
+}
+.pair-eval-lbl { font-size: 10px; font-weight: 800; color: var(--ink-muted); }
+.pair-eval-cell b { font-size: 11.5px; color: var(--ink); overflow-wrap: anywhere; }
+.pair-naranjo { margin-top: 7px; }
+.pair-naranjo summary {
+  cursor: pointer; font-size: 11px; font-weight: 700; color: var(--accent);
+  padding: 3px 2px;
+}
+.naranjo-item-list { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; }
+.naranjo-item-list li {
+  display: grid; grid-template-columns: 20px minmax(0, 42%) 1fr 34px;
+  align-items: start; gap: 5px; padding: 3px 0; border-bottom: 1px dashed var(--border);
+  font-size: 11px;
+}
+.naranjo-item-list li:last-child { border-bottom: none; }
+.naranjo-item-label { font-weight: 700; color: var(--ink); }
+.naranjo-item-note { color: var(--ink-muted); overflow-wrap: anywhere; }
+.naranjo-item-score { text-align: right; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.naranjo-item-score.pos { color: var(--green); }
+.naranjo-item-score.neg { color: var(--red); }
+
+/* ADR 표 행 안의 쌍별 인과성 요약 칩 + 펼침 행 */
+.adr-pair-eval-btn {
+  display: inline-flex; align-items: center; gap: 4px; margin-top: 3px;
+  padding: 1px 6px; border-radius: 5px; border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  background: var(--accent-soft); color: var(--accent);
+  font-size: 10px; font-weight: 700; max-width: 100%;
+}
+.adr-pair-eval-btn span:first-child {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+}
+.adr-pair-eval-btn:hover { background: var(--accent); color: #fff; }
+.adr-pair-eval-row td { background: var(--surface-sub); }
+.adr-pair-eval-body { padding: 6px 2px; }
+
+/* 첨삭 카드: 건수와 [모두 적용]을 카드 상단에 고정 */
+.edit-card { padding: 11px 12px 12px; }
+.edit-card-sticky {
+  position: sticky; top: -12px; z-index: 5;
+  margin: -11px -12px 8px; padding: 11px 12px 8px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  border-radius: 10px 10px 0 0;
+}
+
+/* 채팅 메시지 영역이 입력창 뒤에 묻히지 않게 */
+.chat-messages { overscroll-behavior: contain; }
