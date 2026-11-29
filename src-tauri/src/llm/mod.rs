@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Mutex;
+#[cfg(windows)]
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
@@ -824,39 +825,6 @@ fn preferred_visible_model(cfg: &LlmConfig, provider: &ProviderKind) -> Option<S
 }
 
 
-#[cfg(windows)]
-fn attach_cli_job(child: &mut tokio::process::Child) -> std::io::Result<std::os::windows::io::OwnedHandle> {
-    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-    use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    };
-
-    let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
-    if handle.is_null() {
-        return Err(std::io::Error::last_os_error());
-    }
-    let job = unsafe { OwnedHandle::from_raw_handle(handle) };
-    let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    let configured = unsafe {
-        SetInformationJobObject(
-            job.as_raw_handle(),
-            JobObjectExtendedLimitInformation,
-            (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
-            std::mem::size_of_val(&limits) as u32,
-        )
-    };
-    if configured == 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    let process = child.raw_handle().ok_or_else(|| std::io::Error::other("CLI process already exited"))?;
-    if unsafe { AssignProcessToJobObject(job.as_raw_handle(), process) } == 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(job)
-}
-
 pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, String> {
     let effective = if req.config.provider == ProviderKind::Auto {
         let statuses = detect_providers(&req.config).await;
@@ -930,28 +898,30 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
         command.args(&args).stdin(Stdio::null()).kill_on_drop(true);
         let run = async {
             #[cfg(not(windows))]
-            if !is_windows_batch {
-                return command.output().await;
+            {
+                command.output().await
             }
-
-            let mut child = command
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()?;
             #[cfg(windows)]
-            let _job = attach_cli_job(&mut child)?;
-            let mut stdin = child.stdin.take().expect("piped CLI stdin");
-            let prompt = if is_windows_batch { full_prompt.as_bytes() } else { b"" };
-            let (write_result, output) = tokio::join!(
-                async move { stdin.write_all(prompt).await },
-                child.wait_with_output(),
-            );
-            let output = output?;
-            if output.status.success() {
-                write_result?;
+            {
+                use process_wrap::tokio::{CommandWrap, JobObject, KillOnDrop};
+
+                command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+                let mut wrapped = CommandWrap::from(command);
+                wrapped.wrap(JobObject);
+                wrapped.wrap(KillOnDrop);
+                let mut child = wrapped.spawn()?;
+                let mut stdin = child.stdin().take().expect("piped CLI stdin");
+                let prompt = if is_windows_batch { full_prompt.as_bytes() } else { b"" };
+                let (write_result, output) = tokio::join!(
+                    async move { stdin.write_all(prompt).await },
+                    child.wait_with_output(),
+                );
+                let output = output?;
+                if output.status.success() {
+                    write_result?;
+                }
+                Ok(output)
             }
-            Ok(output)
         };
         let output = tokio::time::timeout(std::time::Duration::from_secs(90), run)
             .await
@@ -1379,21 +1349,22 @@ mod tests {
     #[cfg(windows)]
     #[tokio::test]
     async fn closing_cli_job_terminates_its_process_tree() {
+        use process_wrap::tokio::{CommandWrap, JobObject, KillOnDrop};
         use windows_sys::Win32::Foundation::CloseHandle;
         use windows_sys::Win32::System::Threading::{
             OpenProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
         };
 
-        let mut child = Command::new("cmd.exe")
-            .args(["/C", "ping -n 30 127.0.0.1 >nul"])
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
-        let job = attach_cli_job(&mut child).unwrap();
+        let mut command = Command::new("cmd.exe");
+        command.args(["/C", "ping -n 30 127.0.0.1 >nul"]);
+        let mut wrapped = CommandWrap::from(command);
+        wrapped.wrap(JobObject);
+        wrapped.wrap(KillOnDrop);
+        let child = wrapped.spawn().unwrap();
         let pid = child.id().unwrap();
         let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, 0, pid) };
         assert!(!process.is_null());
-        drop(job);
+        drop(child);
         let result = unsafe { WaitForSingleObject(process, 5000) };
         unsafe { CloseHandle(process); }
         assert_eq!(result, 0, "job process must terminate when the job is closed");
