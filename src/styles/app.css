@@ -866,6 +866,11 @@
   }
   .crit-note[contenteditable="true"]:hover { border-color: var(--border); background: var(--surface-sub); }
   .crit-note[contenteditable="true"]:focus { border-color: var(--accent); background: var(--surface); color: var(--ink); }
+  input.crit-note {
+    width: 100%; background: transparent; font-family: inherit; box-sizing: border-box;
+  }
+  input.crit-note:hover { border-color: var(--border); background: var(--surface-sub); }
+  input.crit-note:focus { border-color: var(--accent); background: var(--surface); color: var(--ink); }
 
   .a4-footer {
     width: 100%; max-width: 760px;

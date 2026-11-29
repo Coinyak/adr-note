@@ -1,4 +1,5 @@
 import type {
+  CausalityChecklistItem,
   ChatThread,
   DocStyle,
   LiteratureItem,
@@ -44,8 +45,10 @@ export interface CausalityEvaluationResult {
   whoGrade: string;
   korScore: number;
   korGrade: string;
+  korItems?: CausalityChecklistItem[];
   naranjoScore: number;
   naranjoGrade: string;
+  naranjoItems?: CausalityChecklistItem[];
   ctcaeSummary: string;
   emrLabelAdvice: string;
 }

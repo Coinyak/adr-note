@@ -145,6 +145,39 @@ export interface DoubtItem {
   resolved: boolean;
 }
 
+export type EvalCheckState = 'ok' | 'no' | 'na';
+
+export type EvalTab = 'who' | 'kor' | 'naranjo' | 'ctcae';
+
+export interface WhoCheckItem {
+  state: EvalCheckState;
+  note: string;
+}
+
+export interface CausalityChecklistItem {
+  label: string;
+  state: EvalCheckState;
+  score: number;
+  note: string;
+  locked?: boolean;
+  okScore?: number;
+  noScore?: number;
+}
+
+export interface CtcaeGradeCheck {
+  grade: number;
+  label: string;
+  definition: string;
+  state: EvalCheckState;
+  note: string;
+}
+
+export interface SaeCriterionCheck {
+  label: string;
+  state: EvalCheckState;
+  note: string;
+}
+
 export interface EvalSummary {
   who: string;
   kor: string;
@@ -154,6 +187,11 @@ export interface EvalSummary {
   kaersBox: string;
   emrBox: string;
   doubts: DoubtItem[];
+  whoChecks?: Record<string, WhoCheckItem[]>;
+  korItems?: CausalityChecklistItem[];
+  naranjoItems?: CausalityChecklistItem[];
+  ctcaeGrades?: CtcaeGradeCheck[];
+  saeItems?: SaeCriterionCheck[];
 }
 
 export interface LiteratureItem {

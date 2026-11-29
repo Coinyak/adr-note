@@ -42,6 +42,7 @@ import type {
   CustomRule,
   DeskTheme,
   DocStyle,
+  EvalTab,
   LlmConfig,
   PathBCase,
   PolicyMode,
@@ -79,6 +80,12 @@ import {
   parsePatientMetaFromText,
   rebuildCaseTexts,
 } from './utils/ruleEngine';
+import {
+  buildDefaultKorItems,
+  buildDefaultNaranjoItems,
+  deriveClinicalFacts,
+  enrichChecklistItems,
+} from './utils/evalChecklist';
 
 function parseStyleRulesMd(md: string): CustomRule[] {
   const rules: CustomRule[] = [];
@@ -116,53 +123,10 @@ function collectPatientNames(c: AdrCase, extraText: string): string[] {
   return Array.from(names);
 }
 
-function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
-  const realSuspects = c.suspectRows.filter((s) => !isPlaceholderText(s.drug));
-  const realAdrs = c.adrRows.filter((a) => !isPlaceholderText(a.term));
-  if (realSuspects.length === 0 && realAdrs.length === 0) {
-    return null;
-  }
-  const firstSuspect = realSuspects[0] || c.suspectRows[0];
-  const hasStopped =
-    firstSuspect?.action === '투여중지' ||
-    firstSuspect?.action === '용량감소' ||
-    /중단|중지|감량/.test(c.detail);
-  const rechallengeRecurred =
-    firstSuspect?.rechallenge === '재투여함 - 이상사례 재발'
-      ? true
-      : firstSuspect?.rechallenge === '재투여함 - 재발 안됨'
-        ? false
-        : null;
-  const saeText = c.adrRows.map((a) => a.sae).join(' ');
-  const saeHosp = /입원/.test(saeText);
-  const saeMedImp = /중대/.test(saeText) && !/비중대/.test(saeText);
-  const saeDeath = /사망|생명/.test(saeText);
-  const derivedRank = saeDeath ? 4 : saeHosp || saeMedImp ? 3 : 2;
-  return {
-    temporalOk: realSuspects.length > 0 || realAdrs.length > 0 ? true : null,
-    dechallengeImproved: hasStopped ? true : null,
-    priorExposureAdr: null,
-    concomCanExplain: c.concomRows.filter((x) => !isPlaceholderText(x.drug)).length > 0 ? null : false,
-    nonDrugExplain: false,
-    labelStatus: c.evidence.length > 0 ? 'labeled' : 'unknown',
-    rechallengeRecurred,
-    specificTestPositive: null,
-    placeboRecurred: null,
-    toxicLevelDetected: null,
-    doseDependent: null,
-    objectiveEvidence: c.detail.length > 30,
-    delayedAfterStop: /퇴원|지연|수일/.test(c.detail),
-    firstDoseIrr: /주입관련반응|\bIRR\b|infusion[- ]related/i.test(`${c.title} ${c.detail}`),
-    ctcaeGrade: c.severityRank > 1 ? c.severityRank : derivedRank,
-    saeHospitalization: saeHosp,
-    saeMedicallyImportant: saeMedImp,
-  };
-}
-
 function evaluateFactsLocalFallback(
   facts: ClinicalFactsPayload,
   p: PolicyMode
-): { who: string; kor: string; naranjo: string; ctcae: string; emrBox: string } {
+) {
   const strictDowngrade = p === 'strict' && (facts.delayedAfterStop || facts.concomCanExplain === null);
   const who =
     facts.temporalOk === false
@@ -201,6 +165,8 @@ function evaluateFactsLocalFallback(
     naranjo: `${narScore}점 (${narBand})`,
     ctcae: `CTCAE G${facts.ctcaeGrade} · ${saeText}`,
     emrBox,
+    korItems: buildDefaultKorItems(facts),
+    naranjoItems: buildDefaultNaranjoItems(facts),
   };
 }
 
@@ -241,6 +207,7 @@ export const App: React.FC = () => {
   const [activeThreadId, setActiveThreadId] = useState<string>(() => `thread_${Date.now()}`);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [activeModal, setActiveModal] = useState<string | null>(null);
+  const [evalTab, setEvalTab] = useState<EvalTab>('who');
   const [settingsMode, setSettingsMode] = useState<SettingsMode>('card');
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('ai');
   const [modalSubTab, setModalSubTab] = useState<string>('wiki');
@@ -803,6 +770,12 @@ export const App: React.FC = () => {
           naranjo: `${remoteEval.naranjoScore}점 (${remoteEval.naranjoGrade})`,
           ctcae: remoteEval.ctcaeSummary || merged.evalSummary.ctcae,
           emrBox: remoteEval.emrLabelAdvice || merged.evalSummary.emrBox,
+          korItems: remoteEval.korItems?.length
+            ? enrichChecklistItems(remoteEval.korItems, 'kor')
+            : buildDefaultKorItems(facts),
+          naranjoItems: remoteEval.naranjoItems?.length
+            ? enrichChecklistItems(remoteEval.naranjoItems, 'naranjo')
+            : buildDefaultNaranjoItems(facts),
         }
       : evaluateFactsLocalFallback(facts, targetPolicy);
     return rebuildCaseTexts(
@@ -811,6 +784,9 @@ export const App: React.FC = () => {
         evalSummary: {
           ...merged.evalSummary,
           ...computed,
+          whoChecks: undefined,
+          ctcaeGrades: undefined,
+          saeItems: undefined,
         },
       },
       reportConfig,
@@ -1563,7 +1539,7 @@ export const App: React.FC = () => {
           onRunEdit={() => { void runEditProofread(); }}
           onRunReview={() => { void runReview(); }}
           onOpenReportConfig={() => setActiveModal('reportConfig')}
-          onOpenEvalModal={() => setActiveModal('eval')}
+          onOpenEvalModal={(tab) => { setEvalTab(tab); setActiveModal('eval'); }}
           onOpenRefModal={(t) => { setModalSubTab(t); setActiveModal('ref'); }}
           onApplyFix={(id) => {
             const fx = curCase.fixes.find((x) => x.id === id);
@@ -1730,6 +1706,8 @@ export const App: React.FC = () => {
 
       <Modals
         activeModal={activeModal}
+        evalTab={evalTab}
+        setEvalTab={setEvalTab}
         settingsMode={settingsMode}
         setSettingsMode={setSettingsMode}
         settingsTab={settingsTab}
@@ -1777,12 +1755,12 @@ export const App: React.FC = () => {
           navigator.clipboard?.writeText(txt).catch(() => {});
           showToast(msg);
         }}
-        onUpdateEvalSummary={(patch) => {
+        onUpdateEvalSummary={(patch, silent) => {
           updateCurCase((p) => ({
             ...p,
             evalSummary: { ...p.evalSummary, ...patch },
-          }), true);
-          showToast('인과성 · 중증도 판정을 반영했습니다.');
+          }), !silent);
+          if (!silent) showToast('인과성 · 중증도 판정을 반영했습니다.');
         }}
         onToast={showToast}
       />

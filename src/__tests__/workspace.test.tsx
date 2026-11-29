@@ -422,4 +422,73 @@ describe('ADR Note workspace & home library integration', () => {
       expect(screen.getByText('Vancomycin 1g IV')).toBeInTheDocument();
     });
   });
+
+  it('renders interactive 4-tab causality checklist badges and syncs WHO-UMC select with row selection', async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: '예시 사례 불러오기' }));
+    const cardC1 = await screen.findByTestId('doc-card-c1');
+    fireEvent.click(within(cardC1).getByText(/다잘렉스주/));
+
+    // Sample case opens at step 3 (review) with 4 eval rows in RightPanel
+    const rightPane = document.getElementById('rightPane')!;
+
+    // 1. Clicking "한국형 v2.0 체크" opens the modal directly on the kor tab with 8 items & chk-badges
+    fireEvent.click(within(rightPane).getByRole('button', { name: /한국형 v2.0 체크/ }));
+    const evalModal = screen.getByTestId('eval-checklist-modal');
+    expect(within(evalModal).getByRole('tab', { name: '한국형 v2.0 (8항목)' })).toHaveAttribute('aria-selected', 'true');
+    const korBadge = within(evalModal).getByRole('button', { name: '1. 시간적 선후관계 판정' });
+    expect(korBadge).toHaveClass('chk-badge', 'ok');
+    expect(korBadge).toHaveTextContent('✓');
+
+    // Toggle 1. 시간적 선후관계 (ok -> no: +3 becomes -3, total shifts by -6)
+    const beforeKorVal = within(rightPane).getByRole('button', { name: /한국형 v2.0 체크/ }).textContent || '';
+    fireEvent.click(korBadge);
+    expect(korBadge).toHaveClass('chk-badge', 'no');
+    expect(korBadge).toHaveTextContent('✕');
+    expect(within(evalModal).getByText('-3점')).toBeInTheDocument();
+    const afterKorVal = within(rightPane).getByRole('button', { name: /한국형 v2.0 체크/ }).textContent || '';
+    expect(afterKorVal).not.toBe(beforeKorVal);
+
+    // 2. Switch to 나란조 (10항목) tab & toggle a badge
+    fireEvent.click(within(evalModal).getByRole('tab', { name: '나란조 (10항목)' }));
+    const narBadge = within(evalModal).getByRole('button', { name: '2. 의심약 투여 후 발생 판정' });
+    expect(narBadge).toHaveClass('chk-badge', 'ok');
+    fireEvent.click(narBadge);
+    expect(narBadge).toHaveClass('chk-badge', 'no');
+    expect(narBadge).toHaveTextContent('✕');
+
+    // Close and verify clicking WHO-UMC opens the who tab
+    fireEvent.click(within(evalModal).getByRole('button', { name: '✕' }));
+    fireEvent.click(within(rightPane).getByRole('button', { name: /WHO-UMC 등급/ }));
+    const whoModal = screen.getByTestId('eval-checklist-modal');
+    expect(within(whoModal).getByRole('tab', { name: 'WHO-UMC' })).toHaveAttribute('aria-selected', 'true');
+
+    const whoSelect = within(whoModal).getByLabelText('WHO-UMC 수동 등급') as HTMLSelectElement;
+    expect(whoSelect.value).toBe('Probable (상당히 확실함)');
+
+    // Click "이 범주로 판정" on Certain row -> select syncs to 'Certain (확실함)' (never '미평가')
+    const chooseBtns = within(whoModal).getAllByRole('button', { name: '이 범주로 판정' });
+    fireEvent.click(chooseBtns[0]);
+    expect(whoSelect.value).toBe('Certain (확실함)');
+
+    // Toggle a WHO criterion badge: ok -> no -> na -> ok
+    const whoCritBadge = within(whoModal).getByRole('button', { name: 'Certain 기준 1 판정' });
+    expect(whoCritBadge).toHaveTextContent('✓');
+    fireEvent.click(whoCritBadge);
+    expect(whoCritBadge).toHaveTextContent('✕');
+    fireEvent.click(whoCritBadge);
+    expect(whoCritBadge).toHaveTextContent('—');
+    fireEvent.click(whoCritBadge);
+    expect(whoCritBadge).toHaveTextContent('✓');
+
+    // Close and verify clicking CTCAE / 법정 SAE opens ctcae tab & updates summary
+    fireEvent.click(within(whoModal).getByRole('button', { name: '✕' }));
+    fireEvent.click(within(rightPane).getByRole('button', { name: /CTCAE \/ 법정 SAE/ }));
+    const ctcaeModal = screen.getByTestId('eval-checklist-modal');
+    expect(within(ctcaeModal).getByRole('tab', { name: 'CTCAE / 법정 SAE' })).toHaveAttribute('aria-selected', 'true');
+    const grade4Btn = within(ctcaeModal).getByRole('button', { name: 'Grade 4 (생명 위협) 선택' });
+    fireEvent.click(grade4Btn);
+    expect(grade4Btn).toHaveClass('chk-badge', 'ok');
+    expect(within(rightPane).getByRole('button', { name: /CTCAE \/ 법정 SAE/ })).toHaveTextContent('CTCAE G4');
+  });
 });
