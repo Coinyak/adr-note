@@ -431,11 +431,13 @@ pub fn store_secret(secret_name: &str, value: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         let _guard = SECRETS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let mut map = read_keychain_or_legacy(&MacKeychain, &path)?;
+        let using_legacy = path.exists();
+        let mut map = if using_legacy { read_secrets_unlocked(&path)? } else { read_keychain_or_legacy(&MacKeychain, &path)? };
         if value.trim().is_empty() { map.remove(secret_name); } else { map.insert(secret_name.to_string(), value.trim().to_string()); }
-        if path.exists() {
+        if using_legacy {
             write_secrets_unlocked(&path, &map)
         } else {
+            if path.exists() { return Err("기존 API 키 파일이 생성되어 저장을 중단했습니다. 다시 시도해 주세요.".into()); }
             let bytes = serde_json::to_vec(&map).map_err(|e| e.to_string())?;
             MacKeychain.write(&bytes)
         }
