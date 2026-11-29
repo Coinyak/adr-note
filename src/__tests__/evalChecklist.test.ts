@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { createBlankCase } from '../data/seedCases';
 import type { AdrCase, AdrRow, ConcomRow, SuspectRow } from '../types/adr';
 import {
+  deriveClinicalFacts,
   deriveClinicalFactsForPair,
   shortCtcaeLabel,
   shortNaranjoScore,
@@ -122,6 +123,33 @@ describe('pair (의심약 × 이상반응) 단위 팩트 도출', () => {
       ],
     });
     expect(deriveClinicalFactsForPair(noHit, noHit.adrRows[0], noHit.suspectRows[0]).labelStatus).toBe('unknown');
+  });
+});
+
+describe('보고서 전체 중대 보고 표시', () => {
+  test('한 사건이라도 중대면 사례 단위 팩트가 중대로 계산된다 (비중대 사건과 섞여도)', () => {
+    const c = caseWith({
+      adrRows: [
+        adrRow({ term: '발열', startDate: '2026-11-02', outcome: '회복됨', sae: '비중대' }),
+        adrRow({ term: '저혈압', startDate: '2026-11-02', outcome: '회복됨', sae: '중대 (의학적으로 중요)' }),
+      ],
+      suspectRows: [suspectRow({ drug: 'ceftriaxone 2g IV', startDate: '2026-11-01', action: '투여중지' })],
+    });
+    const facts = deriveClinicalFacts(c);
+    expect(facts).not.toBeNull();
+    expect(facts?.saeMedicallyImportant).toBe(true);
+    expect(facts?.ctcaeGrade).toBe(3);
+  });
+
+  test('모든 사건이 비중대면 사례 단위 중대성은 거짓이다', () => {
+    const c = caseWith({
+      adrRows: [adrRow({ term: '발열', startDate: '2026-11-02', outcome: '회복됨', sae: '비중대' })],
+      suspectRows: [suspectRow({ drug: 'ceftriaxone 2g IV', startDate: '2026-11-01' })],
+    });
+    const facts = deriveClinicalFacts(c);
+    expect(facts?.saeMedicallyImportant).toBe(false);
+    expect(facts?.saeHospitalization).toBe(false);
+    expect(facts?.ctcaeGrade).toBe(2);
   });
 });
 

@@ -70,6 +70,10 @@ export function isEndBeforeStart(start: string, end: string): boolean {
 
 export function collectCaseDateAndFieldWarnings(c: AdrCase): string[] {
   const warns: string[] = [];
+  const weights = Array.from((c.detail || '').matchAll(/(?:체중|몸무게|weight)\s*[:：]?\s*(\d{1,3}(?:\.\d+)?)\s*kg/gi), (match) => Number(match[1]));
+  const savedWeight = c.meta.find((field) => field.k === '체중')?.v.match(/\d{1,3}(?:\.\d+)?/);
+  if (savedWeight) weights.push(Number(savedWeight[0]));
+  if (new Set(weights).size > 1) warns.push('체중 값이 서로 달라 확인이 필요합니다.');
   c.adrRows.forEach((r, idx) => {
     const label = !isPlaceholderText(r.term) ? r.term : `이상반응 ${idx + 1}행`;
     if (r.startDate.trim() && !isValidIsoDate(r.startDate)) {
@@ -119,9 +123,16 @@ export function getDerivedDrug(c: AdrCase): string {
 }
 
 export function getDerivedSeverityRank(c: AdrCase): number {
-  const saeText = c.adrRows.map((a) => a.sae).join(' ');
-  if (/사망|생명/.test(saeText)) return 4;
-  if (/입원|중대/.test(saeText) && !/비중대/.test(saeText)) return Math.max(3, c.severityRank || 0);
+  // 중대성은 사건(행)마다 판단하고, 하나라도 중대하면 보고서 전체를 중대 보고로 표시한다.
+  const rowRank = (sae: string): number => {
+    const s = sae.trim();
+    if (!s) return 0;
+    if (/사망|생명/.test(s)) return 4;
+    if (/중대/.test(s) && !/비중대/.test(s)) return 3;
+    return 0;
+  };
+  const maxRowRank = c.adrRows.reduce((m, r) => Math.max(m, rowRank(r.sae)), 0);
+  if (maxRowRank >= 3) return Math.max(maxRowRank, c.severityRank > 3 ? c.severityRank : 3);
   if (c.severityRank > 1) return c.severityRank;
   return 1;
 }
@@ -165,6 +176,19 @@ export interface ParsedPairCausality {
   korItems?: CausalityChecklistItem[];
 }
 
+/** 진단이 다른 이상반응이 한 보고서에 여러 건 있을 때의 분리 제안 (자동 실행하지 않는다). */
+export interface ParsedReportSplit {
+  reason: string;
+  events: Array<{ term: string; drug?: string }>;
+}
+
+/** 하나의 진단이 여러 증상·징후를 설명할 때의 진단명 묶음 제안 (자동 반영하지 않는다). */
+export interface ParsedSymptomGroup {
+  symptoms: string[];
+  diagnosis: string;
+  reason?: string;
+}
+
 export interface ParsedAdrUpdate {
   questions?: string[];
   title?: string;
@@ -176,6 +200,8 @@ export interface ParsedAdrUpdate {
   adrRows?: AdrRow[];
   suspectRows?: SuspectRow[];
   concomRows?: ConcomRow[];
+  reportSplit?: ParsedReportSplit;
+  symptomGroups?: ParsedSymptomGroup[];
   causality?: {
     who?: string;
     kor?: string;
@@ -512,6 +538,41 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
     if (Object.values(causality).some(Boolean)) data.causality = causality;
   }
 
+  // 진단이 다른 이상반응이 여러 건이면 분리를 "제안"만 한다. 자동 분리는 하지 않는다.
+  if (obj.reportSplit && typeof obj.reportSplit === 'object' && !Array.isArray(obj.reportSplit)) {
+    const rs = obj.reportSplit as Record<string, unknown>;
+    const reason = asTrimmedString(rs.reason);
+    const rawEvents = Array.isArray(rs.events) ? rs.events : [];
+    const events: ParsedReportSplit['events'] = [];
+    for (const item of rawEvents) {
+      if (!item || typeof item !== 'object') continue;
+      const ev = item as Record<string, unknown>;
+      const term = asTrimmedString(ev.term) || asTrimmedString(ev.reaction);
+      if (!term || isPlaceholderText(term)) continue;
+      const drug = asTrimmedString(ev.drug) || asTrimmedString(ev.suspect);
+      if (events.some((e) => e.term === term)) continue;
+      events.push(drug ? { term, drug } : { term });
+    }
+    if (events.length >= 2) data.reportSplit = { reason: reason || '서로 다른 진단의 이상반응이 함께 보고되어 있습니다.', events };
+  }
+
+  // 하나의 진단이 여러 증상·징후를 설명하면 묶음을 "제안"만 한다. 자동 반영은 하지 않는다.
+  if (Array.isArray(obj.symptomGroups)) {
+    const groups: ParsedSymptomGroup[] = [];
+    for (const item of obj.symptomGroups) {
+      if (!item || typeof item !== 'object') continue;
+      const g = item as Record<string, unknown>;
+      const diagnosis = asTrimmedString(g.diagnosis) || asTrimmedString(g.term);
+      const symptoms = (Array.isArray(g.symptoms) ? g.symptoms : [])
+        .map((s) => asTrimmedString(s))
+        .filter((s) => s && !isPlaceholderText(s));
+      if (!diagnosis || isPlaceholderText(diagnosis) || symptoms.length < 2) continue;
+      if (symptoms.includes(diagnosis)) continue;
+      groups.push({ symptoms: Array.from(new Set(symptoms)), diagnosis, reason: asTrimmedString(g.reason) || undefined });
+    }
+    if (groups.length > 0) data.symptomGroups = groups;
+  }
+
   return { ok: true, data, cleanReply, warnings };
 }
 
@@ -838,6 +899,9 @@ export function buildStructuredProposals(
   if (data.patient) {
     const p = data.patient;
     const summary = [p.name, p.regNo, p.sexAge, p.dept, p.dx, p.weight, p.height, p.ward, p.reportDate, p.reporter].filter(Boolean).join(' · ');
+    const existingWeight = curCase.meta.find((field) => field.k === '체중')?.v.match(/\d{1,3}(?:\.\d+)?/);
+    const proposedWeight = p.weight?.match(/\d{1,3}(?:\.\d+)?/);
+    const weightConflict = existingWeight && proposedWeight && Number(existingWeight[0]) !== Number(proposedWeight[0]);
     proposals.push({
       id: `sp_patient_${Date.now()}`,
       kind: 'patient',
@@ -845,6 +909,7 @@ export function buildStructuredProposals(
       summary: summary || '환자 정보 반영',
       payload: { patient: p },
       applied: false,
+      warning: weightConflict ? '체중 값이 기존 입력과 달라 확인이 필요합니다.' : undefined,
     });
   }
   if (data.adrRows && data.adrRows.length > 0) {
@@ -891,7 +956,38 @@ export function buildStructuredProposals(
       applied: false,
     });
   }
+  // 보고서 분리 제안: 진단이 다른 이상반응이 여러 건 감지되면 나누자고 "제안"만 한다.
+  if (data.reportSplit && data.reportSplit.events.length >= 2) {
+    proposals.push({
+      id: `sp_split_${Date.now()}`,
+      kind: 'split',
+      label: '보고서 분리 제안',
+      summary: `${data.reportSplit.events.map((e) => e.term).join(' · ')} — ${data.reportSplit.reason}`,
+      payload: { events: data.reportSplit.events, reason: data.reportSplit.reason },
+      applied: false,
+    });
+  }
+  // 증상 묶기 제안: 하나의 진단이 여러 증상·징후를 설명하면 진단명 묶음을 "제안"만 한다.
+  for (const [gi, group] of (data.symptomGroups || []).entries()) {
+    proposals.push({
+      id: `sp_symgroup_${Date.now()}_${gi}`,
+      kind: 'symptomGroup',
+      label: '증상 묶기 제안 (진단명으로 보고)',
+      summary: `${group.symptoms.join(' · ')} → ${group.diagnosis}`,
+      payload: { symptoms: group.symptoms, diagnosis: group.diagnosis, reason: group.reason || '' },
+      applied: false,
+    });
+  }
   return proposals;
+}
+
+/**
+ * 수락(적용) 클릭 없이는 절대 반영되지 않는 제안 종류.
+ * 보고서 분리는 문서를 새로 만들고, 증상 묶기는 이상반응 표를 바꾸므로
+ * "모두 적용" 같은 일괄 반경로도 타지 않게 한다.
+ */
+export function isConfirmOnlyProposal(kind: StructuredProposal['kind']): boolean {
+  return kind === 'split' || kind === 'symptomGroup';
 }
 
 function upsertMetaList(existing: MetaField[], patch: ParsedPatientPatch): MetaField[] {
@@ -900,6 +996,7 @@ function upsertMetaList(existing: MetaField[], patch: ParsedPatientPatch): MetaF
     const clean = (v || '').trim();
     if (!clean) return;
     const hit = next.find((m) => m.k === k);
+    if (hit && k === '체중' && hit.v.trim() && Number(hit.v.match(/\d+(?:\.\d+)?/)?.[0]) !== Number(clean.match(/\d+(?:\.\d+)?/)?.[0])) return;
     if (hit) hit.v = clean;
     else next.push({ k, v: clean });
   };
@@ -1053,6 +1150,8 @@ export function buildTimelineFromCase(c: AdrCase): TimelineEvent[] {
 }
 
 export function applyStructuredProposal(prev: AdrCase, proposal: StructuredProposal): AdrCase {
+  // 보고서 분리는 문서를 새로 만드는 동작이라 App(화면) 단계에서만 실행한다.
+  if (proposal.kind === 'split') return prev;
   let next: AdrCase = { ...prev };
   if (proposal.kind === 'title' && typeof proposal.payload.title === 'string') {
     next.title = proposal.payload.title;
@@ -1080,6 +1179,57 @@ export function applyStructuredProposal(prev: AdrCase, proposal: StructuredPropo
   } else if (proposal.kind === 'concom' && Array.isArray(proposal.payload.concomRows)) {
     next.concomRows = proposal.payload.concomRows as ConcomRow[];
     next.isBlank = false;
+  } else if (proposal.kind === 'symptomGroup') {
+    // 사용자가 적용을 눌렀을 때만 증상 행을 하나의 진단명 행으로 묶는다.
+    const symptoms = ((proposal.payload.symptoms as string[]) || [])
+      .map((s) => String(s || '').trim())
+      .filter(Boolean);
+    const diagnosis = String(proposal.payload.diagnosis || '').trim();
+    const matchedIdx: number[] = [];
+    next.adrRows.forEach((r, idx) => {
+      if (symptoms.includes(r.term.trim())) matchedIdx.push(idx);
+    });
+    if (diagnosis && matchedIdx.length >= 2) {
+      const matched = matchedIdx.map((i) => next.adrRows[i]);
+      const firstNonEmpty = (pick: (r: AdrRow) => string) =>
+        matched.map((r) => pick(r).trim()).find(Boolean) || '';
+      // 묶은 진단의 중대성은 증상들 중 가장 무거운 값을 따른다.
+      const saeRank = (sae: string) => {
+        const s = sae.trim();
+        if (!s) return 0;
+        if (/사망/.test(s)) return 5;
+        if (/생명위협/.test(s)) return 4;
+        if (/장애|기형/.test(s)) return 3;
+        if (/중대/.test(s) && !/비중대/.test(s)) return 2;
+        return 1;
+      };
+      const merged: AdrRow = {
+        ...matched[0],
+        term: diagnosis,
+        meddra: '',
+        timeNote: Array.from(new Set(matched.map((r) => r.timeNote.trim()).filter(Boolean))).join(' · '),
+        outcome: firstNonEmpty((r) => r.outcome),
+        sae: matched.map((r) => r.sae).reduce((worst, cur) => (saeRank(cur) > saeRank(worst) ? cur : worst), ''),
+        action: firstNonEmpty((r) => r.action),
+      };
+      const drop = new Set(matchedIdx);
+      next.adrRows = next.adrRows
+        .map((r, idx) => (idx === matchedIdx[0] ? merged : r))
+        .filter((_, idx) => idx === matchedIdx[0] || !drop.has(idx));
+      next.isBlank = false;
+      // 묶인 증상의 쌍별 평가 항목은 더 이상 대응 행이 없으므로 정리한다.
+      const keptTerms = new Set(next.adrRows.map((r) => r.term.trim()));
+      const keptPairs = (next.evalSummary.pairEvals || []).filter((p) => keptTerms.has(p.term.trim()));
+      next.evalSummary = { ...next.evalSummary, pairEvals: keptPairs };
+    } else {
+      // 표에 묶을 증상 행이 없으면 반영하지 않고 이유만 카드에 표시한다.
+      next.pendingProposals = (next.pendingProposals || []).map((p) =>
+        p.id === proposal.id
+          ? { ...p, warning: '이상반응 표에서 해당 증상 행을 찾지 못했습니다. 표 제안을 먼저 적용했는지 확인해 주세요.' }
+          : p
+      );
+      return next;
+    }
   } else if (proposal.kind === 'opinion' && typeof proposal.payload.opinion === 'string') {
     next.opinion = proposal.payload.opinion;
     next.showOpinion = true;
@@ -1106,6 +1256,8 @@ export function applyStructuredProposal(prev: AdrCase, proposal: StructuredPropo
 export function applyAllStructuredProposals(prev: AdrCase): AdrCase {
   let next = prev;
   for (const prop of prev.pendingProposals || []) {
+    // 분리·증상 묶기는 사용자가 카드에서 직접 수락할 때만 반영한다.
+    if (isConfirmOnlyProposal(prop.kind)) continue;
     if (!prop.applied && !prop.rejected) {
       next = applyStructuredProposal(next, prop);
     }

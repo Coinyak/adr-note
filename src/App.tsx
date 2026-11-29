@@ -52,6 +52,7 @@ import type {
   PatientInfoSet,
   PathBCase,
   PolicyMode,
+  StructuredProposal,
   ProviderStatus,
   ReasoningEffort,
   ReportConfig,
@@ -77,6 +78,7 @@ import {
   detectLocalStyleAndTypoFixes,
   getDerivedDrug,
   getDerivedSeverityRank,
+  isConfirmOnlyProposal,
   isPlaceholderText,
   parseAdrUpdateResponse,
   undoFixAtOffset,
@@ -187,7 +189,7 @@ function evaluateFactsLocalFallback(
  * AI가 준 등급이 있으면 그 값으로 덮되, 중대성·결과는 항상 adrRows의 값을 써서
  * 표·타임라인·채팅·검토의견이 한 값으로 일치하게 한다.
  */
-async function buildPairEvalsForCase(
+export async function buildPairEvalsForCase(
   c: AdrCase,
   policy: PolicyMode,
   prevPairs?: PairEval[]
@@ -199,54 +201,56 @@ async function buildPairEvalsForCase(
   const out: PairEval[] = [];
   for (let i = 0; i < rows.length; i += 1) {
     const adr = rows[i];
-    const candidate = prevList.find((p) => p.term.trim() === adr.term.trim());
-    const pairDrug = candidate?.drug.trim().toLowerCase();
-    const matchedSuspect = pairDrug
-      ? suspects.find((s) => {
-          const name = s.drug.toLowerCase();
-          const index = name.indexOf(pairDrug);
-          if (index < 0) return false;
-          const before = name[index - 1] || '';
-          const after = name[index + pairDrug.length] || '';
-          return !/[a-z0-9]/.test(before) && !/[a-z0-9]/.test(after);
-        })
-      : undefined;
-    const aiPair = pairDrug && !matchedSuspect ? undefined : candidate;
-    const suspect = matchedSuspect ?? suspects[i] ?? suspects[0] ?? null;
-    const facts = deriveClinicalFactsForPair(c, adr, suspect);
-    const sliceCase: AdrCase = {
-      ...c,
-      suspectRows: suspect ? [suspect] : [],
-      adrRows: [adr],
-    };
-    const remoteEval = await evaluateCausalitySafe(facts, policy).catch(() => null);
-    const computed = remoteEval
-      ? {
-          who: remoteEval.whoGrade,
-          kor: `${remoteEval.korScore}점 (${remoteEval.korGrade})`,
-          naranjo: `${remoteEval.naranjoScore}점 (${remoteEval.naranjoGrade})`,
-          ctcae: remoteEval.ctcaeSummary,
-          korItems: remoteEval.korItems?.length
-            ? enrichChecklistItems(remoteEval.korItems, 'kor')
-            : buildDefaultKorItems(facts, sliceCase),
-          naranjoItems: remoteEval.naranjoItems?.length
-            ? enrichChecklistItems(remoteEval.naranjoItems, 'naranjo')
-            : buildDefaultNaranjoItems(facts, sliceCase),
-        }
-      : evaluateFactsLocalFallback(facts, policy, sliceCase);
-    out.push({
-      id: `pair_${i}_${adr.term}`,
-      term: adr.term,
-      drug: (suspect?.drug || '').split('(')[0].trim(),
-      who: aiPair?.who || computed.who,
-      kor: aiPair?.kor || computed.kor,
-      naranjo: aiPair?.naranjo || computed.naranjo,
-      ctcae: aiPair?.ctcae || computed.ctcae,
-      sae: adr.sae,
-      outcome: adr.outcome,
-      korItems: aiPair?.korItems?.length ? aiPair.korItems : aiPair?.kor ? undefined : computed.korItems,
-      naranjoItems: aiPair?.naranjoItems?.length ? aiPair.naranjoItems : aiPair?.naranjo ? undefined : computed.naranjoItems,
-    });
+    const termPairs = prevList.filter((p) => p.term.trim() === adr.term.trim());
+    for (const candidate of termPairs.length ? termPairs : [undefined]) {
+      const pairDrug = candidate?.drug.trim().toLowerCase();
+      const matchedSuspect = pairDrug
+        ? [...suspects, ...c.concomRows.map((row) => ({ ...row, meddraCode: '', rechallenge: '', lot: '' }))].find((s) => {
+            const name = s.drug.toLowerCase();
+            const index = name.indexOf(pairDrug);
+            if (index < 0) return false;
+            const before = name[index - 1] || '';
+            const after = name[index + pairDrug.length] || '';
+            return !/[a-z0-9]/.test(before) && !/[a-z0-9]/.test(after);
+          })
+        : undefined;
+      const aiPair = pairDrug && !matchedSuspect ? undefined : candidate;
+      const suspect = matchedSuspect ?? (!pairDrug && suspects.length === 1 ? suspects[0] : null);
+      const facts = deriveClinicalFactsForPair(c, adr, suspect);
+      const sliceCase: AdrCase = {
+        ...c,
+        suspectRows: suspect ? [suspect] : [],
+        adrRows: [adr],
+      };
+      const remoteEval = await evaluateCausalitySafe(facts, policy).catch(() => null);
+      const computed = remoteEval
+        ? {
+            who: remoteEval.whoGrade,
+            kor: `${remoteEval.korScore}점 (${remoteEval.korGrade})`,
+            naranjo: `${remoteEval.naranjoScore}점 (${remoteEval.naranjoGrade})`,
+            ctcae: remoteEval.ctcaeSummary,
+            korItems: remoteEval.korItems?.length
+              ? enrichChecklistItems(remoteEval.korItems, 'kor')
+              : buildDefaultKorItems(facts, sliceCase),
+            naranjoItems: remoteEval.naranjoItems?.length
+              ? enrichChecklistItems(remoteEval.naranjoItems, 'naranjo')
+              : buildDefaultNaranjoItems(facts, sliceCase),
+          }
+        : evaluateFactsLocalFallback(facts, policy, sliceCase);
+      out.push({
+        id: `pair_${i}_${out.length}_${adr.term}`,
+        term: adr.term,
+        drug: (suspect?.drug || '').split('(')[0].trim(),
+        who: suspect ? (aiPair?.who || computed.who) : '미평가',
+        kor: suspect ? (aiPair?.kor || computed.kor) : '미평가',
+        naranjo: suspect ? (aiPair?.naranjo || computed.naranjo) : '미평가',
+        ctcae: aiPair?.ctcae || computed.ctcae,
+        sae: adr.sae,
+        outcome: adr.outcome,
+        korItems: aiPair?.korItems?.length ? aiPair.korItems : aiPair?.kor || !suspect ? undefined : computed.korItems,
+        naranjoItems: aiPair?.naranjoItems?.length ? aiPair.naranjoItems : aiPair?.naranjo || !suspect ? undefined : computed.naranjoItems,
+      });
+    }
   }
   return out;
 }
@@ -702,6 +706,11 @@ export const App: React.FC = () => {
     }
   };
 
+  useEffect(() => {
+    const timer = window.setInterval(() => { void refreshProviders(llmConfig); }, 24 * 60 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [llmConfig]);
+
   const updateLlmConfig = (nextLlm: LlmConfig) => {
     const enabledChanged =
       JSON.stringify(nextLlm.enabledProviders || []) !== JSON.stringify(llmConfig.enabledProviders || []);
@@ -761,6 +770,105 @@ export const App: React.FC = () => {
     setEditStatusMsg('');
     setReviewError('');
     setView('editor');
+  };
+
+  /**
+   * 보고서 분리 제안을 수락하면 사건(진단)마다 새 문서를 만든다.
+   * 공통 환자 정보·병용의약품·본문은 복사하고, 그 사건의 의심약과 쌍별 평가만 따로 둔다.
+   * 원본 문서는 지우거나 바꾸지 않는다.
+   */
+  const handleApplyReportSplit = (proposalId: string) => {
+    const target = casesRef.current.find((c) => c.id === curCase.id) || curCase;
+    const proposal = (target.pendingProposals || []).find((p) => p.id === proposalId);
+    if (!proposal || proposal.kind !== 'split') return;
+    const events = (proposal.payload.events as Array<{ term: string; drug?: string }>) || [];
+    if (events.length === 0) return;
+
+    const realSuspects = target.suspectRows.filter((s) => !isPlaceholderText(s.drug));
+    const pairEvals = target.evalSummary.pairEvals || [];
+    const matchSuspectByDrug = (drugQuery: string) => {
+      const q = drugQuery.trim().toLowerCase();
+      if (!q) return [];
+      return realSuspects.filter((s) => {
+        const name = s.drug.toLowerCase();
+        const index = name.indexOf(q);
+        if (index < 0) return false;
+        const before = name[index - 1] || '';
+        const after = name[index + q.length] || '';
+        return !/[a-z0-9]/.test(before) && !/[a-z0-9]/.test(after);
+      });
+    };
+
+    const newCases: AdrCase[] = events.map((ev, i) => {
+      const term = ev.term.trim();
+      const adrRow = target.adrRows.find((r) => r.term.trim() === term);
+      const eventPairs = pairEvals.filter((p) => p.term.trim() === term);
+      const pair = eventPairs[0];
+      const matchedSuspects = eventPairs.flatMap((p) => matchSuspectByDrug(p.drug));
+      if (matchedSuspects.length === 0) matchedSuspects.push(...matchSuspectByDrug(ev.drug || ''));
+      const suspects = matchedSuspects.length > 0 ? matchedSuspects : realSuspects;
+      const drugLabel = suspects[0]?.drug.split('(')[0].trim() || target.suspectedDrug;
+      const caseEval = pair
+        ? {
+            ...target.evalSummary,
+            who: pair.who,
+            kor: pair.kor,
+            naranjo: pair.naranjo,
+            ctcae: pair.ctcae,
+            pairEvals: eventPairs,
+          }
+        : { ...target.evalSummary, pairEvals: [] };
+      const splitCase: AdrCase = {
+        ...createBlankCase(),
+        id: `split_${target.id}_${Date.now()}_${i}`,
+        dateSort: target.dateSort,
+        dateBadge: target.dateBadge,
+        shortLabel: [target.patientName || '환자', drugLabel, term].filter(Boolean).join(' · '),
+        patientName: target.patientName,
+        regNo: target.regNo,
+        sexAge: target.sexAge,
+        dept: target.dept,
+        dx: target.dx,
+        isBlank: false,
+        showMeta: target.showMeta,
+        showOpinion: true,
+        meta: target.meta,
+        suspectedDrug: drugLabel,
+        title: `${target.title} — ${term}`,
+        rawEmr: target.rawEmr,
+        adrRows: adrRow ? [adrRow] : [],
+        suspectRows: suspects,
+        concomRows: target.concomRows,
+        detail: target.detail,
+        opinion: target.opinion,
+        customDetailEdited: true,
+        customOpinionEdited: true,
+        severityRank: 1,
+        evalSummary: caseEval,
+        evidence: target.evidence,
+        meddra: target.meddra,
+        fixes: [],
+        pendingProposals: [],
+        lastStep: 3,
+      };
+      return {
+        ...splitCase,
+        severityRank: getDerivedSeverityRank(splitCase),
+        timeline: buildTimelineFromCase(splitCase),
+      };
+    });
+
+    setCases((prev) => [...newCases, ...prev]);
+    for (const c of newCases) pendingSaveIdsRef.current.add(c.id);
+    updateCaseById(target.id, (p) => ({
+      ...p,
+      pendingProposals: (p.pendingProposals || []).map((x) =>
+        x.id === proposalId ? { ...x, applied: true, rejected: false } : x
+      ),
+    }));
+    showToast(
+      `사건 ${newCases.length}건으로 보고서를 분리했습니다. 원본 문서는 그대로 유지됩니다.`
+    );
   };
 
   const handleGoHome = () => {
@@ -894,7 +1002,11 @@ export const App: React.FC = () => {
     const nextPairEvals = await buildPairEvalsForCase(
       merged,
       targetPolicy,
-      opts?.recomputePairs ? undefined : merged.evalSummary.pairEvals
+      opts?.recomputePairs
+        ? merged.evalSummary.pairEvals?.map((pair) => ({
+            ...pair, who: '', kor: '', naranjo: '', ctcae: '', korItems: undefined, naranjoItems: undefined,
+          }))
+        : merged.evalSummary.pairEvals
     );
     return rebuildCaseTexts(
       {
@@ -1081,7 +1193,7 @@ export const App: React.FC = () => {
         fixCount: aiFixes.length,
         proposalCount: proposals.length,
         cleanReply: summary,
-        meta: `${live.data.providerUsed}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`,
+        meta: `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`,
       };
     } finally {
       stopMascotWork?.();
@@ -1111,6 +1223,8 @@ export const App: React.FC = () => {
       let aiOfflinePreview = false;
       let aiConnError = '';
       let changedCount = 0;
+      // 분리·증상 묶기 제안은 사용자가 카드에서 수락할 때까지 반영하지 않는다.
+      let confirmProposals: StructuredProposal[] = [];
 
       if (!opts?.skipAi) {
         const promptText =
@@ -1132,13 +1246,14 @@ export const App: React.FC = () => {
         });
 
         if (live.ok) {
-          aiMeta = `${live.data.providerUsed}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`;
+          aiMeta = `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`;
           if (parsed && parsed.ok) {
             const proposals = buildStructuredProposals(parsed.data, working, parsed.warnings);
-            for (const prop of proposals) {
+            for (const prop of proposals.filter((p) => !isConfirmOnlyProposal(p.kind))) {
               working = applyStructuredProposal(working, prop);
               changedCount += 1;
             }
+            confirmProposals = proposals.filter((p) => isConfirmOnlyProposal(p.kind));
             if (!parsed.data.patient && parsed.data.detail) {
               const extracted = parsePatientMetaFromText(parsed.data.detail, working.meta);
               const filledTemplateField = extracted.some((field, index) => {
@@ -1179,8 +1294,11 @@ export const App: React.FC = () => {
           aiOfflinePreview = true;
         } else {
           aiConnError = live.error;
+          const limitHint = /\b429\b/.test(live.error)
+            ? ' 제공자의 사용량 또는 요청 빈도 제한을 확인해 주세요.'
+            : '';
           setReviewError(
-            `AI 리뷰가 일시적으로 실패했습니다(${live.error}) — 규칙 평가와 문헌 조회만 반영했습니다. 연결이 끊긴 것이 아니라 요청 오류일 수 있으니 아래 [다시 시도]로 재실행할 수 있습니다.`
+            `AI 리뷰에 실패했습니다(${live.error}). 규칙 평가와 문헌 조회만 반영했습니다.${limitHint}`
           );
         }
       }
@@ -1208,6 +1326,12 @@ export const App: React.FC = () => {
       const preservedDoubts = working.evalSummary.doubts.filter((d) => !d.id.startsWith('val_'));
       const valDoubts = fieldWarns.map((w, idx) => ({ id: `val_${idx}`, text: w, resolved: false }));
 
+      // 같은 제안이 중복해서 쌓이지 않게, 이미 대기 중이거나 거부된 확인 카드와 요약이 같은 것은 제외한다.
+      const existingPending = working.pendingProposals || [];
+      const newConfirmProposals = confirmProposals.filter(
+        (np) => !existingPending.some((ep) => ep.kind === np.kind && ep.summary === np.summary)
+      );
+
       const finalCase: AdrCase = {
         ...working,
         showOpinion: true,
@@ -1215,6 +1339,7 @@ export const App: React.FC = () => {
         timeline: nextTimeline,
         aiCausalityNote: undefined,
         reviewedAt: new Date().toISOString(),
+        pendingProposals: [...existingPending, ...newConfirmProposals],
         evalSummary: {
           ...working.evalSummary,
           doubts: [...preservedDoubts, ...valDoubts],
@@ -1276,7 +1401,8 @@ export const App: React.FC = () => {
       text: attachments.length ? `[${attachments.join(', ')}] ${text}` : text,
       meta: '나 · 방금',
     };
-    const afterUser = [...messages, userMsg];
+    const currentMessages = chatThreadsRef.current.find((thread) => thread.id === threadId)?.messages ?? messages;
+    const afterUser = [...currentMessages, userMsg];
     commitMessagesToThread(threadId, afterUser);
 
     // EMR 원문 붙여넣기처럼 긴 문서는 규칙으로 오인하지 않는다.
@@ -1331,7 +1457,7 @@ export const App: React.FC = () => {
           : res.formatError
             ? 'AI가 보고서 형식(JSON)으로 응답하지 않아 규칙 엔진으로만 판정했습니다. 다시 시도를 눌러 재실행할 수 있습니다.'
             : res.error
-              ? `AI 리뷰가 일시적으로 실패해(${res.error}) 규칙 엔진 평가와 문헌 조회만 반영했습니다. 연결이 끊긴 것이 아니라 일시적 요청 오류일 수 있으니 [다시 리뷰]로 재시도해 보세요. 긴 사례는 40초 가까이 걸릴 수 있습니다.`
+              ? `AI 리뷰에 실패해(${res.error}) 규칙 엔진 평가와 문헌 조회만 반영했습니다.${/\b429\b/.test(res.error) ? ' 제공자의 사용량 또는 요청 빈도 제한을 확인해 주세요.' : ' 원인을 확인한 후 [다시 리뷰]로 재시도해 주세요.'}`
               : res.summary;
         commitMessagesToThread(threadId, [
           ...latestMsgs,
@@ -1472,7 +1598,7 @@ export const App: React.FC = () => {
               appliedFields.length > 0
                 ? `${appliedFields.join(', ')} 항목을 보고서에 반영했습니다.${cleanReply ? `\n\n${cleanReply}` : ''}`
                 : cleanReply || '응답을 확인했습니다.',
-            meta: `${live.data.providerUsed}${llmConfig.model ? ` (${llmConfig.model})` : ''}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`,
+            meta: `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`,
           },
         ]);
         return;
@@ -1861,13 +1987,18 @@ export const App: React.FC = () => {
             }), true);
             showToast('적용한 첨삭 제안을 모두 되돌렸습니다.');
           }}
-          onApplyProposal={(id) =>
+          onApplyProposal={(id) => {
+            const targetProposal = (curCase.pendingProposals || []).find((x) => x.id === id);
+            if (targetProposal?.kind === 'split') {
+              handleApplyReportSplit(id);
+              return;
+            }
             updateCurCase((p) => {
               const target = (p.pendingProposals || []).find((x) => x.id === id);
               if (!target) return p;
               return applyStructuredProposal(p, target);
-            }, true)
-          }
+            }, true);
+          }}
           onRejectProposal={(id) =>
             updateCurCase((p) => ({
               ...p,

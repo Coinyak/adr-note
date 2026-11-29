@@ -49,6 +49,7 @@ export interface LlmConfig {
   maskPhiForCloud: boolean;
   enabledProviders?: string[];
   visibleModels?: Record<string, string[]>;
+  fallbackOrder?: string[];
   reasoningEffort?: ReasoningEffort;
 }
 
@@ -131,7 +132,7 @@ export interface FixSuggestion {
 
 export interface StructuredProposal {
   id: string;
-  kind: 'title' | 'patient' | 'adr' | 'suspect' | 'concom' | 'causality' | 'opinion';
+  kind: 'title' | 'patient' | 'adr' | 'suspect' | 'concom' | 'causality' | 'opinion' | 'split' | 'symptomGroup';
   label: string;
   summary: string;
   payload: Record<string, unknown>;

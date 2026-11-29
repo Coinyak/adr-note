@@ -202,6 +202,8 @@ export function parsePatientMetaFromText(text: string, existing: MetaField[]): M
       /[-–—]\s*([가-힣]{2,8}(?:내과|외과|소아청소년과|신경과|정신건강의학과|피부과|비뇨의학과|안과|이비인후과|산부인과|재활의학과|응급의학과|가정의학과|종양내과|혈액내과|신장내과|호흡기내과|소화기내과|순환기내과|감염내과|류마티스내과))/
     );
   const dxM = text.match(/(?:주진단|진단명?)\s*[:：]\s*([^\n\r]{2,80})/);
+  const weights = Array.from(text.matchAll(/(?:체중|몸무게|weight)\s*[:：]?\s*(\d{1,3}(?:\.\d+)?)\s*kg/gi), (match) => `${match[1]} kg`);
+  const distinctWeights = Array.from(new Set(weights));
   const dateM =
     text.match(/(\d{4}년\s*\d{1,2}월\s*\d{1,2}일)/) ||
     text.match(/(\d{4}-\d{2}-\d{2})[^\n\r]{0,20}(?:발생|발현)/) ||
@@ -219,6 +221,7 @@ export function parsePatientMetaFromText(text: string, existing: MetaField[]): M
   }
   if (deptM?.[1]) upsert('진료과', deptM[1]);
   if (dxM?.[1]) upsert('주진단', dxM[1]);
+  if (distinctWeights.length === 1 && !next.some((field) => field.k === '체중' && field.v.trim())) upsert('체중', distinctWeights[0]);
   if (dateM?.[1]) upsert('증상발현일', dateM[1]);
   return next;
 }

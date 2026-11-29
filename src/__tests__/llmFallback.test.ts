@@ -1,0 +1,54 @@
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import type { LlmConfig } from '../types/adr';
+
+const mockInvoke = vi.hoisted(() => vi.fn());
+vi.mock('@tauri-apps/api/core', () => ({ invoke: mockInvoke }));
+import { sendLlmChatSafe } from '../services/tauriBridge';
+
+const config: LlmConfig = {
+  provider: 'ollamaCloud', model: 'old-model', ollamaLocalUrl: 'http://127.0.0.1:11434',
+  ollamaCloudUrl: 'https://ollama.com', customBaseUrl: '', maskPhiForCloud: true,
+};
+const request = { config, systemPrompt: '합성 시스템', userPrompt: '합성 요청', patientNames: [], imagesBase64: [] };
+const openai = { id: 'openAiApi', label: 'OpenAI', category: 'api_key', available: true, models: ['gpt-6.2-sol'] };
+
+describe('AI 자동 전환', () => {
+  afterEach(() => { mockInvoke.mockReset(); delete (window as any).__TAURI_INTERNALS__; });
+
+  test('429를 재시도한 뒤 연결된 다른 제공자로 같은 요청을 보낸다', async () => {
+    (window as any).__TAURI_INTERNALS__ = {};
+    mockInvoke.mockImplementation(async (cmd, args) => {
+      if (cmd === 'detect_providers_cmd') return [
+        { id: 'ollamaCloud', label: 'Ollama', category: 'ollama', available: true, models: ['old-model', 'another-model'] },
+        openai,
+      ];
+      if (args.request.config.provider === 'ollamaCloud') throw 'Ollama 오류 (429): usage limit reached';
+      expect(args.request.userPrompt).toBe('합성 요청');
+      expect(args.request.config.maskPhiForCloud).toBe(true);
+      return { reply: '응답', providerUsed: 'OpenAiApi', phiMasked: true };
+    });
+    const result = await sendLlmChatSafe(request);
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.data).toMatchObject({ providerUsed: 'OpenAiApi', modelUsed: 'gpt-6.2-sol' });
+    expect(mockInvoke.mock.calls.filter(([cmd]) => cmd === 'send_llm_chat_cmd')).toHaveLength(3);
+  });
+
+  test('Codex의 이전 기본 모델이 현재 목록에 없으면 검색된 모델을 사용한다', async () => {
+    (window as any).__TAURI_INTERNALS__ = {};
+    mockInvoke.mockImplementation(async (cmd, args) => {
+      if (cmd === 'detect_providers_cmd') return [{ id: 'codexCli', available: true, models: ['gpt-6-astra'] }];
+      expect(args.request.config.model).toBe('gpt-6-astra');
+      return { reply: '응답', providerUsed: 'CodexCli', phiMasked: true };
+    });
+    const result = await sendLlmChatSafe({ ...request, config: { ...config, provider: 'codexCli', model: '', visibleModels: { codexCli: ['gpt-6.2-sol'] } } });
+    expect(result.ok).toBe(true);
+  });
+
+  test.each([400, 401])('%i 응답은 재시도와 전환을 하지 않는다', async (status) => {
+    (window as any).__TAURI_INTERNALS__ = {};
+    mockInvoke.mockRejectedValue(`API 오류 (${status})`);
+    const result = await sendLlmChatSafe(request);
+    expect(result.ok).toBe(false);
+    expect(mockInvoke).toHaveBeenCalledTimes(1);
+  });
+});

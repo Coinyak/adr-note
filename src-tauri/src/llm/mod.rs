@@ -5,8 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Mutex;
-#[cfg(windows)]
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
 static SECRETS_LOCK: Mutex<()> = Mutex::new(());
@@ -88,6 +87,7 @@ pub struct LlmChatRequest {
 pub struct LlmChatResponse {
     pub reply: String,
     pub provider_used: String,
+    pub model_used: Option<String>,
     pub phi_masked: bool,
 }
 
@@ -241,6 +241,19 @@ pub fn build_ollama_chat_endpoint(kind: &ProviderKind, cfg: &LlmConfig) -> Strin
         _ => cfg.ollama_local_url.trim_end_matches('/'),
     };
     format!("{base}/api/chat")
+}
+
+/// reqwest 전송 오류의 최상위 문구는 타임아웃·네트워크·서버 오류를 구분해 주지
+/// 못하므로 원인(source) 체인을 붙여 표시한다.
+fn error_with_sources(err: &(dyn std::error::Error + 'static)) -> String {
+    let mut out = err.to_string();
+    let mut source = err.source();
+    while let Some(s) = source {
+        out.push_str(" ← ");
+        out.push_str(&s.to_string());
+        source = s.source();
+    }
+    out
 }
 
 fn secrets_file_path() -> Result<PathBuf, String> {
@@ -412,6 +425,40 @@ fn resolve_binary(bin: &str) -> Option<PathBuf> {
     None
 }
 
+pub async fn login_codex() -> Result<(), String> {
+    let binary = resolve_binary("codex").ok_or("Codex CLI가 설치되어 있지 않습니다.")?;
+    let mut command = Command::new(binary);
+    command.arg("login").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
+    let status = tokio::time::timeout(std::time::Duration::from_secs(180), command.status())
+        .await.map_err(|_| "ChatGPT 로그인 시간이 초과되었습니다.".to_string())?
+        .map_err(|error| format!("Codex 로그인 실행 실패: {error}"))?;
+    if status.success() { Ok(()) } else { Err("ChatGPT 로그인에 실패했습니다. Codex 로그인 상태를 확인해 주세요.".into()) }
+}
+
+async fn fetch_codex_models(binary: &Path) -> Vec<String> {
+    let run = async {
+        let mut child = Command::new(binary).arg("app-server")
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
+            .kill_on_drop(true).spawn()?;
+        let mut input = child.stdin.take().ok_or_else(|| std::io::Error::other("Codex 입력 없음"))?;
+        let output = child.stdout.take().ok_or_else(|| std::io::Error::other("Codex 출력 없음"))?;
+        input.write_all(b"{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"adr_note\",\"version\":\"0.1.0\"}}}\n{\"method\":\"initialized\",\"params\":{}}\n{\"id\":2,\"method\":\"model/list\",\"params\":{}}\n").await?;
+        input.flush().await?;
+        let mut lines = BufReader::new(output).lines();
+        while let Some(line) = lines.next_line().await? {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) {
+                if value["id"] == 2 {
+                    let models = value["result"]["data"].as_array().into_iter().flatten()
+                        .filter_map(|item| item["model"].as_str().map(String::from));
+                    return Ok::<_, std::io::Error>(filter_openai_models(models));
+                }
+            }
+        }
+        Ok(Vec::new())
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(8), run).await.ok().and_then(Result::ok).unwrap_or_default()
+}
+
 fn read_cli_configured_model(id: &str) -> Vec<String> {
     let Some(home) = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
@@ -458,6 +505,36 @@ fn read_cli_configured_model(id: &str) -> Vec<String> {
     Vec::new()
 }
 
+const OPENAI_FALLBACK_MODELS: &[&str] = &[
+    "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna",
+    "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-5.6-sol",
+    "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4",
+    "gpt-5.4-mini", "gpt-5.2",
+];
+
+fn filter_openai_models(ids: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut models: Vec<String> = ids.into_iter().filter(|id| {
+        (id.starts_with("gpt-6") || id.starts_with("gpt-5.6")
+            || id == "gpt-5.5" || id == "gpt-5.4" || id == "gpt-5.4-mini" || id == "gpt-5.2")
+            && !["audio", "tts", "embedding", "realtime", "image", "transcribe",
+                "moderation", "pro", "nano", "search", "instruct", "codex", "cyber"]
+                .iter().any(|excluded| id.contains(excluded))
+            && !id.chars().filter(|c| *c == '-').count().gt(&3)
+            && !id.split('-').any(|part| part.len() == 8 && part.chars().all(|c| c.is_ascii_digit()))
+    }).collect();
+    models.sort_by_key(|id| (OPENAI_FALLBACK_MODELS.iter().position(|item| *item == id).unwrap_or(usize::MAX), id.clone()));
+    models.dedup();
+    models
+}
+
+async fn fetch_openai_models(client: &reqwest::Client, key: &str) -> Option<Vec<String>> {
+    let response = client.get("https://api.openai.com/v1/models")
+        .bearer_auth(key).send().await.ok()?.error_for_status().ok()?;
+    let json = response.json::<serde_json::Value>().await.ok()?;
+    let models = json["data"].as_array()?;
+    Some(filter_openai_models(models.iter().filter_map(|model| model["id"].as_str().map(String::from))))
+}
+
 async fn fetch_live_api_models(
     client: &reqwest::Client,
     id: &str,
@@ -483,48 +560,6 @@ async fn fetch_live_api_models(
                                     .collect()
                             })
                             .unwrap_or_default();
-                    }
-                }
-            }
-        }
-        "openAiApi" => {
-            let Some(k) = key else { return Vec::new(); };
-            if let Ok(resp) = client
-                .get("https://api.openai.com/v1/models")
-                .bearer_auth(k)
-                .send()
-                .await
-            {
-                if resp.status().is_success() {
-                    if let Ok(json) = resp.json::<serde_json::Value>().await {
-                        let mut models: Vec<String> = json["data"]
-                            .as_array()
-                            .map(|arr| {
-                                arr.iter()
-                                    .filter_map(|m| m["id"].as_str())
-                                    .filter(|id| {
-                                        (id.starts_with("gpt-")
-                                            || id.starts_with("o1")
-                                            || id.starts_with("o3")
-                                            || id.starts_with("o4")
-                                            || id.starts_with("chatgpt-"))
-                                            && !id.contains("audio")
-                                            && !id.contains("tts")
-                                            && !id.contains("whisper")
-                                            && !id.contains("embedding")
-                                            && !id.contains("dall-e")
-                                            && !id.contains("moderation")
-                                            && !id.contains("transcribe")
-                                            && !id.contains("realtime")
-                                            && !id.contains("image")
-                                    })
-                                    .map(String::from)
-                                    .collect()
-                            })
-                            .unwrap_or_default();
-                        models.sort_by(|a, b| b.cmp(a));
-                        models.truncate(40);
-                        return models;
                     }
                 }
             }
@@ -645,17 +680,30 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
         ("claudeCli", "claude", "Claude Code 구독 CLI"),
         ("geminiCli", "gemini", "Google Gemini 구독 CLI"),
     ] {
-        let installed = resolve_binary(bin).is_some();
+        let binary = resolve_binary(bin);
+        let installed = binary.is_some();
         let enabled = cfg.enabled_providers.iter().any(|p| p == id);
-        let available = installed && enabled;
+        let logged_in = if id == "codexCli" && installed {
+            let mut command = Command::new(binary.as_ref().expect("installed binary"));
+            command.args(["login", "status"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
+            matches!(tokio::time::timeout(std::time::Duration::from_secs(5), command.status()).await, Ok(Ok(status)) if status.success())
+        } else {
+            installed
+        };
+        let available = installed && enabled && logged_in;
         let detail = if available {
             "연결됨".into()
+        } else if installed && !logged_in {
+            "로그인 필요".into()
         } else if installed {
             "PC에 설치됨 (미연결)".into()
         } else {
             "미설치".into()
         };
-        let models = if available {
+        let models = if available && id == "codexCli" {
+            let live = fetch_codex_models(binary.as_deref().expect("installed binary")).await;
+            if live.is_empty() { read_cli_configured_model(id) } else { live }
+        } else if available {
             read_cli_configured_model(id)
         } else {
             Vec::new()
@@ -723,7 +771,7 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
         installed: local_ok,
         available: local_available,
         detail: local_detail,
-        models: if local_available { local_models } else { Vec::new() },
+        models: local_models,
     });
 
     // Locally-stored API keys & Ollama Cloud Subscription (explicit key save / URL = opt-in connected)
@@ -742,10 +790,24 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
         } else {
             has_key
         };
-        let models = if available {
+        let openai_models = if id == "openAiApi" {
+            match saved_key.as_deref() {
+                Some(key) => fetch_openai_models(&client, key).await,
+                None => None,
+            }
+        } else { None };
+        let fallback_models = id == "openAiApi" && has_key && openai_models.is_none();
+        let models = if id == "openAiApi" {
+            openai_models.unwrap_or_default()
+        } else if available {
             fetch_live_api_models(&client, id, cfg, saved_key.as_deref()).await
         } else {
             Vec::new()
+        };
+        let models = if fallback_models {
+            OPENAI_FALLBACK_MODELS.iter().map(|id| (*id).to_string()).collect()
+        } else {
+            models
         };
         list.push(ProviderStatus {
             id: id.into(),
@@ -753,7 +815,9 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
             category: category.into(),
             installed: available,
             available,
-            detail: if has_key {
+            detail: if fallback_models {
+                "모델 목록 조회 실패 · 기본 목록".into()
+            } else if has_key {
                 "연결됨 (키 저장됨)".into()
             } else if available {
                 "연결됨 (사용자 지정 URL)".into()
@@ -940,11 +1004,17 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
         return Ok(LlmChatResponse {
             reply,
             provider_used: format!("{effective:?}"),
+            model_used: (!resolved_model.is_empty()).then_some(resolved_model.clone()),
             phi_masked: phi_active,
         });
     }
 
-    let mut client_builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(45));
+    // 채팅은 stream:false로 응답 전체가 한 번에 오기 때문에 모델이 생성을 마칠 때까지
+    // 기다려야 한다. 리뷰 프롬프트처럼 긴 요청에서 45초면 타임아웃이 나므로
+    // 전체 제한시간은 넉넉히, 연결 실패는 빠르게 드러나도록 잡는다.
+    let mut client_builder = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(180));
     if is_local {
         client_builder = client_builder
             .redirect(reqwest::redirect::Policy::none())
@@ -952,10 +1022,11 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
     }
     let client = client_builder.build().map_err(|e| e.to_string())?;
 
+    let mut model_used = String::new();
     let raw_reply = match &effective {
         ProviderKind::OllamaLocal | ProviderKind::OllamaCloud => {
             let endpoint = build_ollama_chat_endpoint(&effective, &req.config);
-            let model = if !resolved_model.is_empty() {
+            let model: String = if !resolved_model.is_empty() {
                 resolved_model.clone()
             } else if effective == ProviderKind::OllamaCloud {
                 "gemma4:31b".into()
@@ -982,6 +1053,7 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
                 }
                 first_local.unwrap_or_else(|| "qwen2.5:14b".into())
             };
+            model_used.clone_from(&model);
             let user_msg = if req.images_base64.is_empty() {
                 serde_json::json!({ "role": "user", "content": masked_user })
             } else {
@@ -1015,7 +1087,7 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
                     .ok_or("Ollama Cloud API 키가 설정되지 않았습니다. LLM·구독 설정에서 키를 입력하세요.")?;
                 builder = builder.bearer_auth(key);
             }
-            let resp = builder.send().await.map_err(|e| format!("Ollama 호출 실패: {e}"))?;
+            let resp = builder.send().await.map_err(|e| format!("Ollama 호출 실패: {}", error_with_sources(&e)))?;
             if !resp.status().is_success() {
                 return Err(format!("Ollama 오류 ({}): {}", resp.status(), resp.text().await.unwrap_or_default()));
             }
@@ -1030,7 +1102,7 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
                     "custom_api_key",
                     "gpt-4o",
                 ),
-                _ => ("https://api.openai.com/v1/chat/completions".to_string(), "openai_api_key", "gpt-4o"),
+                _ => ("https://api.openai.com/v1/chat/completions".to_string(), "openai_api_key", "gpt-6.2-sol"),
             };
             let optional_key = if effective == ProviderKind::CustomOpenAi {
                 load_secret(secret_name)?
@@ -1040,7 +1112,8 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
                         .ok_or("선택한 API 키가 설정되지 않았습니다. [설정 → AI · 모델]에서 키를 입력하세요.")?,
                 )
             };
-            let model = if resolved_model.is_empty() { default_model.into() } else { resolved_model.clone() };
+            let model: String = if resolved_model.is_empty() { default_model.into() } else { resolved_model.clone() };
+            model_used.clone_from(&model);
             let user_content = if req.images_base64.is_empty() {
                 serde_json::Value::String(masked_user.clone())
             } else {
@@ -1062,9 +1135,15 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
                     { "role": "user", "content": user_content }
                 ]),
             );
-            let effort = req.config.reasoning_effort.trim();
+            let configured_effort = req.config.reasoning_effort.trim();
+            let effort = if model.starts_with("gpt-6") && !matches!(configured_effort, "low" | "medium" | "high") {
+                "medium"
+            } else {
+                configured_effort
+            };
             if matches!(effort, "low" | "medium" | "high")
-                && (model.starts_with("o1")
+                && (model.starts_with("gpt-6")
+                    || model.starts_with("o1")
                     || model.starts_with("o3")
                     || model.starts_with("o4")
                     || model.starts_with("gpt-5"))
@@ -1079,7 +1158,7 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
                 .json(&serde_json::Value::Object(body_map))
                 .send()
                 .await
-                .map_err(|e| format!("API 호출 실패: {e}"))?;
+                .map_err(|e| format!("API 호출 실패: {}", error_with_sources(&e)))?;
             if !resp.status().is_success() {
                 return Err(format!("API 오류 ({}): {}", resp.status(), resp.text().await.unwrap_or_default()));
             }
@@ -1089,7 +1168,8 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
         ProviderKind::AnthropicApi => {
             let key = load_secret("anthropic_api_key")?
                 .ok_or("Anthropic API 키가 설정되지 않았습니다.")?;
-            let model = if resolved_model.is_empty() { "claude-sonnet-4-20250514".into() } else { resolved_model.clone() };
+            let model: String = if resolved_model.is_empty() { "claude-sonnet-4-20250514".into() } else { resolved_model.clone() };
+            model_used.clone_from(&model);
             let user_content = if req.images_base64.is_empty() {
                 serde_json::Value::String(masked_user.clone())
             } else {
@@ -1120,7 +1200,7 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
                 }))
                 .send()
                 .await
-                .map_err(|e| format!("Anthropic 호출 실패: {e}"))?;
+                .map_err(|e| format!("Anthropic 호출 실패: {}", error_with_sources(&e)))?;
             if !resp.status().is_success() {
                 return Err(format!("Anthropic 오류 ({}): {}", resp.status(), resp.text().await.unwrap_or_default()));
             }
@@ -1130,7 +1210,8 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
         ProviderKind::GeminiApi => {
             let key = load_secret("gemini_api_key")?
                 .ok_or("Gemini API 키가 설정되지 않았습니다.")?;
-            let model = if resolved_model.is_empty() { "gemini-2.5-flash".into() } else { resolved_model.clone() };
+            let model: String = if resolved_model.is_empty() { "gemini-2.5-flash".into() } else { resolved_model.clone() };
+            model_used.clone_from(&model);
             if !model.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')) {
                 return Err("올바르지 않은 Gemini 모델명입니다.".into());
             }
@@ -1154,7 +1235,7 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
                 }))
                 .send()
                 .await
-                .map_err(|e| format!("Gemini 호출 실패: {e}"))?;
+                .map_err(|e| format!("Gemini 호출 실패: {}", error_with_sources(&e)))?;
             if !resp.status().is_success() {
                 return Err(format!("Gemini 오류 ({}): {}", resp.status(), resp.text().await.unwrap_or_default()));
             }
@@ -1177,6 +1258,7 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
     Ok(LlmChatResponse {
         reply,
         provider_used: format!("{effective:?}"),
+        model_used: (!model_used.is_empty()).then_some(model_used),
         phi_masked: phi_active,
     })
 }
@@ -1235,6 +1317,12 @@ mod tests {
             build_ollama_chat_endpoint(&ProviderKind::OllamaCloud, &cfg),
             "https://ollama.com/api/chat"
         );
+    }
+
+    #[test]
+    fn openai_model_discovery_filters_specialized_models_and_snapshots() {
+        let ids = ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.2-pro", "gpt-6.2-sol-2026-11-01", "gpt-5.4-nano", "gpt-4o", "gpt-6.1-terra-audio"];
+        assert_eq!(filter_openai_models(ids.into_iter().map(String::from)), vec!["gpt-6.2-astra", "gpt-6.2-sol"]);
     }
 
     #[test]
@@ -1386,5 +1474,38 @@ mod tests {
             Some("deepseek-v4.1-flash")
         );
         assert_eq!(preferred_visible_model(&cfg, &ProviderKind::OpenAiApi), None);
+    }
+
+    #[test]
+    fn error_with_sources_appends_cause_chain() {
+        #[derive(Debug)]
+        struct ChainError {
+            msg: &'static str,
+            next: Option<Box<ChainError>>,
+        }
+        impl std::fmt::Display for ChainError {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(f, "{}", self.msg)
+            }
+        }
+        impl std::error::Error for ChainError {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                self.next
+                    .as_deref()
+                    .map(|e| e as &(dyn std::error::Error + 'static))
+            }
+        }
+
+        let solo = ChainError { msg: "단독 오류", next: None };
+        assert_eq!(error_with_sources(&solo), "단독 오류");
+
+        let nested = ChainError {
+            msg: "error sending request for url (https://ollama.com/api/chat)",
+            next: Some(Box::new(ChainError { msg: "operation timed out", next: None })),
+        };
+        assert_eq!(
+            error_with_sources(&nested),
+            "error sending request for url (https://ollama.com/api/chat) ← operation timed out"
+        );
     }
 }

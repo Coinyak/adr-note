@@ -8,6 +8,7 @@ import {
 import {
   hasSecretSafe,
   importMeddraTextSafe,
+  loginCodexSafe,
   registerMcpClientSafe,
   saveSecretSafe,
   searchMeddraSafe,
@@ -449,6 +450,34 @@ export const Modals: React.FC<ModalsProps> = ({
         </div>
       </div>
 
+      <div className="card">
+        <div className="card-head"><strong>자동 전환 순서</strong></div>
+        {(() => {
+          const available = providerStatuses.filter((provider) => provider.available);
+          const saved = llmConfig.fallbackOrder || ['ollamaLocal', 'ollamaCloud', 'openAiApi', 'codexCli', 'anthropicApi', 'claudeCli', 'geminiApi', 'geminiCli', 'openRouterApi', 'customOpenAi'];
+          const ordered = [...available].sort((a, b) => {
+            const left = saved.indexOf(a.id);
+            const right = saved.indexOf(b.id);
+            return (left < 0 ? 999 : left) - (right < 0 ? 999 : right);
+          });
+          return ordered.map((provider, index) => (
+            <div key={provider.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ flex: 1 }}>{provider.label}</span>
+              <button type="button" className="btn-xs" aria-label={`${provider.label} 순서 올리기`} disabled={index === 0} onClick={() => {
+                const ids = ordered.map((item) => item.id);
+                [ids[index - 1], ids[index]] = [ids[index], ids[index - 1]];
+                setLlmConfig({ ...llmConfig, fallbackOrder: ids });
+              }}>↑</button>
+              <button type="button" className="btn-xs" aria-label={`${provider.label} 순서 내리기`} disabled={index === ordered.length - 1} onClick={() => {
+                const ids = ordered.map((item) => item.id);
+                [ids[index], ids[index + 1]] = [ids[index + 1], ids[index]];
+                setLlmConfig({ ...llmConfig, fallbackOrder: ids });
+              }}>↓</button>
+            </div>
+          ));
+        })()}
+      </div>
+
       <div className="two-col">
         <div className="card">
           <div className="card-head">
@@ -463,6 +492,18 @@ export const Modals: React.FC<ModalsProps> = ({
                 return (
                   <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11.5, gap: 6 }}>
                     <span><b>{p.label}</b><br /><span style={{ color: 'var(--ink-muted)', fontSize: 10.5 }}>{p.detail}</span></span>
+                    {p.id === 'codexCli' && (
+                      <span style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+                      <button type="button" className="btn-xs" disabled={!p.installed} onClick={() => {
+                        onToast('브라우저에서 ChatGPT 로그인을 완료해 주세요.');
+                        void loginCodexSafe().then(async () => {
+                          await toggleEnabledProvider(p.id, true);
+                          onToast('ChatGPT 로그인을 완료했습니다.');
+                        }).catch((error) => onToast(`로그인 실패: ${String(error)}`));
+                      }}>ChatGPT 로그인</button>
+                      {!p.installed && <a href="https://developers.openai.com/codex/cli" target="_blank" rel="noopener noreferrer">Codex 설치 안내 ↗</a>}
+                      </span>
+                    )}
                     <button
                       type="button"
                       className={`btn-xs ${p.available ? '' : 'primary'}`}

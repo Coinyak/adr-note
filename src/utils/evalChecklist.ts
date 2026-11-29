@@ -169,10 +169,11 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
       : firstSuspect?.rechallenge === '재투여함 - 재발 안됨'
         ? false
         : null;
-  const saeText = c.adrRows.map((a) => a.sae).join(' ');
-  const saeHosp = /입원/.test(saeText);
-  const saeMedImp = /중대/.test(saeText) && !/비중대/.test(saeText);
-  const saeDeath = /사망|생명/.test(saeText);
+  // 중대성은 사건(행)마다 판단하고, 하나라도 중대하면 보고서 전체를 중대 보고로 표시한다.
+  const saeFlags = c.adrRows.map((a) => a.sae.trim()).filter(Boolean);
+  const saeHosp = saeFlags.some((s) => /입원/.test(s));
+  const saeMedImp = saeFlags.some((s) => /중대/.test(s) && !/비중대/.test(s));
+  const saeDeath = saeFlags.some((s) => /사망|생명/.test(s));
   const derivedRank = saeDeath ? 4 : saeHosp || saeMedImp ? 3 : 2;
   return {
     temporalOk: realSuspects.length > 0 || realAdrs.length > 0 ? true : null,

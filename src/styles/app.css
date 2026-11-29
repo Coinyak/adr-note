@@ -715,12 +715,12 @@
     .drug-table tbody td:last-child { grid-column: 1 / -1; text-align: right !important; }
     .drug-table .date-mask-inp { width: 100%; max-width: 130px; text-align: left; }
     .drug-table .cell-inp-num, .drug-table .cell-wrap:has(.cell-inp-num)::after { text-align: left; }
-    .concom-table { display: table; min-width: 640px !important; border-collapse: collapse; }
-    .concom-table thead { display: table-header-group; }
-    .concom-table tbody { display: table-row-group; }
-    .concom-table tbody tr { display: table-row; }
-    .concom-table tbody td { display: table-cell; padding: 4px; }
-    .concom-table tbody td[data-label]::before { content: none; }
+    .drug-table { display: table; min-width: 640px !important; border-collapse: collapse; }
+    .drug-table thead { display: table-header-group; }
+    .drug-table tbody { display: table-row-group; }
+    .drug-table tbody tr { display: table-row; }
+    .drug-table tbody td { display: table-cell; padding: 4px; }
+    .drug-table tbody td[data-label]::before { content: none; }
   }
   .meddra-sub-code { font-size: 10px; color: var(--ink-muted); margin-top: 2px; padding-left: 4px; }
   .tbl-del-btn { font-size: 11px; color: var(--ink-muted); padding: 0 3px; }

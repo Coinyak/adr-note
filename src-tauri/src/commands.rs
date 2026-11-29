@@ -215,6 +215,11 @@ pub async fn detect_providers_cmd(config: LlmConfig) -> Vec<ProviderStatus> {
 }
 
 #[tauri::command]
+pub async fn login_codex_cmd() -> Result<(), String> {
+    crate::llm::login_codex().await
+}
+
+#[tauri::command]
 pub fn save_secret_cmd(secret_name: String, value: String) -> Result<(), String> {
     validate_secret_name(&secret_name)?;
     store_secret(&secret_name, &value)

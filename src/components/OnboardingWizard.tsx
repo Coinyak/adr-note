@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { QUICK_RULE_CHIPS } from '../constants/kaers';
-import { saveSecretSafe } from '../services/tauriBridge';
+import { loginCodexSafe, saveSecretSafe } from '../services/tauriBridge';
 import type {
   LlmConfig,
   PathBCase,
@@ -18,7 +18,7 @@ interface OnboardingWizardProps {
   llmConfig: LlmConfig;
   setLlmConfig: (next: LlmConfig) => void;
   providerStatuses: ProviderStatus[];
-  onRefreshProviders: () => Promise<void>;
+  onRefreshProviders: (overrideCfg?: LlmConfig) => Promise<void>;
   policy: PolicyMode;
   onChangePolicy: (p: PolicyMode) => void;
   reportConfig: ReportConfig;
@@ -134,6 +134,8 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   const [guideTab, setGuideTab] = useState<(typeof API_GUIDES)[number]['id']>('openAiApi');
   const [keyDraft, setKeyDraft] = useState('');
   const [ruleInput, setRuleInput] = useState('');
+  const [loggingIn, setLoggingIn] = useState(false);
+  const codexStatus = providerStatuses.find((provider) => provider.id === 'codexCli');
 
   const [pbTitle, setPbTitle] = useState('');
   const [pbEmr, setPbEmr] = useState('');
@@ -221,6 +223,35 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                     사용할 연결 방식을 고르세요. 나중에 언제든 바꿀 수 있습니다.
                   </p>
                   <div className="onb-option-stack">
+                    <div className="onb-choice-card" style={{ display: 'block' }}>
+                      <div className="onb-choice-title">ChatGPT로 로그인</div>
+                      <div className="onb-choice-sub">API 키 없이 ChatGPT 계정을 연결합니다. 이 PC에 Codex CLI가 필요합니다.</div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+                        <button type="button" className="btn-primary-sm" disabled={loggingIn || !codexStatus?.installed} onClick={async () => {
+                          setLoggingIn(true);
+                          onToast('브라우저에서 ChatGPT 로그인을 완료해 주세요.');
+                          try {
+                            await loginCodexSafe();
+                            const nextConfig: LlmConfig = {
+                              ...llmConfig,
+                              provider: 'codexCli',
+                              model: '',
+                              enabledProviders: Array.from(new Set([...(llmConfig.enabledProviders || []), 'codexCli'])),
+                            };
+                            setLlmConfig(nextConfig);
+                            await onRefreshProviders(nextConfig);
+                            onToast('ChatGPT 연결을 완료했습니다.');
+                          } catch (error) {
+                            onToast(`ChatGPT 로그인 실패: ${String(error)}`);
+                          } finally {
+                            setLoggingIn(false);
+                          }
+                        }}>{loggingIn ? '로그인 진행 중…' : 'ChatGPT 로그인'}</button>
+                        <span style={{ fontSize: 11 }}>{codexStatus?.detail || '설치 상태 확인 중'}</span>
+                        <a href="https://developers.openai.com/codex/cli" target="_blank" rel="noopener noreferrer">Codex 설치 안내 ↗</a>
+                        <button type="button" className="btn-xs" onClick={() => { void onRefreshProviders(); }}>설치 상태 다시 확인</button>
+                      </div>
+                    </div>
                     <button
                       type="button"
                       className={`onb-choice-card ${llmConfig.provider === 'auto' ? 'active' : ''}`}
