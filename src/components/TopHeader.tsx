@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { AdrCase, DeskTheme, PolicyMode } from '../types/adr';
+import { Mascot } from './Mascot';
 
 interface TopHeaderProps {
   theme: DeskTheme;
@@ -93,6 +94,11 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     <header className="top-shell" ref={headerRef}>
       <div className="row-util">
         <div className="util-left">
+          <div className="brand">
+            <Mascot className="brand-mark" />
+            <span>ADR Note</span>
+          </div>
+          <span className="sep-v" />
           <button
             type="button"
             className="util-link-btn"
@@ -105,10 +111,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             문서 목록
           </button>
           <span className="sep-v" />
-          <div className="brand">
-            <span className="brand-mark">Rx</span>
-            <span>ADR Note</span>
-          </div>
           <button type="button" className="util-icon-btn" title="저장 (Ctrl+S)" onClick={onSaveToast}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" /><polyline points="17 21 17 13 7 13 7 21" /><polyline points="7 3 7 8 15 8" /></svg>
           </button>
@@ -165,7 +167,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
         <div className="actions-left">
           {!chatOpen && (
             <button type="button" className="ribbon-btn" onClick={toggleChat}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
+              <Mascot className="chat-heading-mascot" />
               AI 도우미
             </button>
           )}
@@ -184,9 +186,14 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
         </div>
 
         <div className="actions-right">
-          <button type="button" className="case-picker-btn" onClick={() => setPopOpen(!popOpen)}>
+          <button
+            type="button"
+            className="case-picker-btn"
+            onClick={() => setPopOpen(!popOpen)}
+            title={curCase.title.trim() || curCase.shortLabel}
+          >
             <span className="case-date-chip">{curCase.dateBadge}</span>
-            <span>{curCase.shortLabel}</span>
+            <span className="case-chip-title">{curCase.title.trim() || curCase.shortLabel}</span>
             <span>▾</span>
           </button>
 
@@ -261,7 +268,9 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 }}
               >
                 <div className="case-item-top">
-                  <span className="case-item-title">{c.shortLabel}</span>
+                  <span className="case-item-title" title={c.title.trim() || c.shortLabel}>
+                    {c.title.trim() || c.shortLabel}
+                  </span>
                   <span className="case-date-chip">{c.dateSort}</span>
                 </div>
                 <div className="case-item-meta">

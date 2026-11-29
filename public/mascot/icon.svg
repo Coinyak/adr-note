@@ -1,0 +1,56 @@
+<svg id="adr-icon" xmlns="http://www.w3.org/2000/svg"
+     width="376" height="376" viewBox="-20 5 376 376" role="img"
+     aria-labelledby="adr-icon-title adr-icon-desc" lang="ko">
+  <title id="adr-icon-title">ADR Note AI 로봇 · 앱 아이콘</title>
+  <desc id="adr-icon-desc">오른쪽을 바라보는 보라색 캡슐 로봇.</desc>
+
+  <defs>
+    <path id="adr-icon-shell" d="M216.5 98 C262.5 97.5 301.5 139 298.8 192.7 C297.6 216.8 294.7 242.5 291.4 269 C285.5 317 251.6 353.3 207.5 355.3 C163.8 357.3 127 324.8 122.7 284.6 C120.4 263.3 124.2 223.1 129.1 180 C134.4 134.8 170.3 98.5 216.5 98 Z"/>
+    <clipPath id="adr-icon-inside">
+      <use href="#adr-icon-shell"/>
+    </clipPath>
+    <linearGradient id="adr-icon-face" x1="0" x2="1" y1="0" y2="1">
+      <stop stop-color="#faf8fd"/>
+      <stop offset="1" stop-color="#f2eff9"/>
+    </linearGradient>
+    <linearGradient id="adr-icon-lavender" x1="0" x2="1" y1="0" y2="1">
+      <stop stop-color="#d5c5ff"/>
+      <stop offset=".65" stop-color="#ccbbfa"/>
+      <stop offset="1" stop-color="#bfaaf3"/>
+    </linearGradient>
+  </defs>
+
+  <g transform="translate(-39 -18)">
+    <g class="body-float">
+      <g transform="rotate(-14 210 220)">
+      <g class="body-tilt">
+        <g class="antenna" stroke="#211d2a" stroke-width="11.4" stroke-linecap="round">
+          <path d="M183.5 107 L164.8 85.4" fill="none"/>
+          <circle cx="150" cy="71" r="24.6" fill="url(#adr-icon-lavender)"/>
+        </g>
+
+        <use href="#adr-icon-shell" fill="url(#adr-icon-face)"/>
+        <g clip-path="url(#adr-icon-inside)">
+          <path d="M119 225 C151 242.8 197 249.1 238.7 249.7
+                   C265.5 250.1 286.7 246.7 300 239.8 L303 362 L111 362 Z"
+                fill="url(#adr-icon-lavender)"/>
+          <g fill="none" stroke="#fff" stroke-linecap="round">
+            <path d="M270 148 Q260.5 132 242 124" stroke-width="13.5" opacity=".81"/>
+            <path d="M268.3 260.5 Q271.6 275 269.7 289.3" stroke-width="14" opacity=".9"/>
+          </g>
+        </g>
+        <use href="#adr-icon-shell" fill="none" stroke="#211d2a" stroke-width="11.6"/>
+
+        <g class="gaze" fill="#211d2a">
+          <g transform="translate(203 186) rotate(6)">
+            <rect class="eye-blink" x="-9.1" y="-21.1" width="18.2" height="42.2" rx="9.1"/>
+          </g>
+          <g transform="translate(252 189) rotate(6)">
+            <rect class="eye-blink" x="-8.45" y="-20.8" width="16.9" height="41.6" rx="8.45"/>
+          </g>
+        </g>
+      </g>
+      </g>
+    </g>
+  </g>
+</svg>

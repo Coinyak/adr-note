@@ -14,8 +14,11 @@ import {
   isEndBeforeStart,
   isPlaceholderText,
   isValidIsoDate,
+  isValidDrugDate,
 } from '../utils/adrUpdate';
+import { shortNaranjoScore, shortWhoLabel } from '../utils/evalChecklist';
 import { formatDateDigits, formatMeddraKoCode } from '../utils/ruleEngine';
+import { NaranjoItemList, PairEvalGrid } from './PairEvalDetail';
 
 export const DOC_FONT_STACKS: Record<DocFont, { label: string; stack: string }> = {
   gothic: { label: '고딕', stack: "'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" },
@@ -94,6 +97,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const [customKey, setCustomKey] = useState('');
   const [customVal, setCustomVal] = useState('');
   const [editingDetailRaw, setEditingDetailRaw] = useState(false);
+  const [expandedAdrEval, setExpandedAdrEval] = useState<number | null>(null);
   const composingRef = useRef(false);
   const titleRef = useRef<HTMLDivElement | null>(null);
   const detailRef = useRef<HTMLDivElement | null>(null);
@@ -133,9 +137,12 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [curCase.id]);
 
+  // 등록번호는 값이 있으면 항목 설정과 무관하게 보여 준다. 제안값이 칸에 들어와야 하기 때문이다.
   const visibleMeta = curCase.meta
     .map((m, idx) => ({ ...m, idx }))
-    .filter((m) => reportConfig.showRegNo || m.k !== '등록번호');
+    .filter((m) => reportConfig.showRegNo || m.k !== '등록번호' || m.v.trim() !== '');
+
+  const pairEvals = curCase.evalSummary.pairEvals || [];
 
   const activeRuleCount = (reportConfig.customRules || []).filter((r) => r.enabled).length;
   const blankMode = curCase.isBlank && curStep < 3;
@@ -199,7 +206,12 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
             placedLeft -= shift;
           }
 
-          const availWidth = Math.max(36, hardRight - placedLeft);
+          // 같은 줄의 앞 제안 칩과 겹치면 오른쪽으로 밀고 너비를 줄인다(한 위치에 칩이 겹쳐 보이지 않게).
+          if (placedLeft < prevRightEdge) {
+            placedLeft = prevRightEdge;
+          }
+
+          const availWidth = Math.max(30, hardRight - placedLeft);
           cur.rtEl.style.left = `${Math.round(placedLeft - cur.baseRect.left)}px`;
           if (cur.natWidth > availWidth) {
             cur.rtEl.style.maxWidth = `${Math.floor(availWidth)}px`;
@@ -628,10 +640,10 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                 <thead>
                   <tr>
                     <th style={{ width: '22%' }}>이상반응명</th>
-                    <th style={{ width: 92 }}>발현일</th>
-                    <th style={{ width: 92 }}>종료일</th>
+                    <th style={{ width: 100 }}>발현일</th>
+                    <th style={{ width: 100 }}>종료일</th>
                     <th style={{ width: '15%' }}>회복여부(결과)</th>
-                    <th style={{ width: '16%' }}>중대성</th>
+                    <th style={{ width: '17%' }}>중대성</th>
                     <th>조치 · 처치</th>
                     <th style={{ width: 22 }} />
                   </tr>
@@ -644,11 +656,15 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                     const startInvalid = r.startDate.trim().length > 0 && !isValidIsoDate(r.startDate);
                     const endInvalid = r.endDate.trim().length > 0 && !isValidIsoDate(r.endDate);
                     const rangeInvalid = isEndBeforeStart(r.startDate, r.endDate);
+                    const rowPairEval = !isPlaceholderText(r.term)
+                      ? pairEvals.find((pe) => pe.term.trim() === r.term.trim())
+                      : undefined;
+                    const rowEvalOpen = expandedAdrEval === i && rowPairEval;
                     return (
-                    <tr key={i}>
-                      <td>
-                        <input
-                          type="text"
+                    <React.Fragment key={i}>
+                    <tr>
+                      <td data-label="이상반응명">
+                        <WrappedCellInput
                           aria-label={`이상반응명 ${i + 1}`}
                           className="cell-inp cell-inp-bold"
                           placeholder="이상반응명 입력"
@@ -664,8 +680,20 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                         {r.timeNote && (
                           <div style={{ fontSize: 10, color: 'var(--ink-muted)' }}>{r.timeNote}</div>
                         )}
+                        {rowPairEval && (
+                          <button
+                            type="button"
+                            className="adr-pair-eval-btn"
+                            aria-expanded={Boolean(rowEvalOpen)}
+                            title="이 반응의 쌍별 인과성 평가(WHO-UMC · 한국형 · Naranjo · CTCAE)를 펼칩니다"
+                            onClick={() => setExpandedAdrEval(expandedAdrEval === i ? null : i)}
+                          >
+                            <span>인과성 {shortWhoLabel(rowPairEval.who)} · Naranjo {shortNaranjoScore(rowPairEval.naranjo)} · {rowPairEval.sae}</span>
+                            <span aria-hidden="true">{rowEvalOpen ? '▴' : '▾'}</span>
+                          </button>
+                        )}
                       </td>
-                      <td>
+                      <td data-label="발현일">
                         <input
                           aria-label={`이상반응 발현일 ${i + 1}`}
                           className={`date-mask-inp ${startInvalid ? 'date-invalid' : ''}`}
@@ -680,13 +708,13 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                         />
                         {startInvalid && <div className="date-err-msg">날짜 오류</div>}
                       </td>
-                      <td>
+                      <td data-label="종료일">
                         <input
                           aria-label={`이상반응 종료일 ${i + 1}`}
                           className={`date-mask-inp ${endInvalid || rangeInvalid ? 'date-invalid' : ''}`}
                           inputMode="numeric"
                           maxLength={10}
-                          placeholder="YYYY-MM-DD"
+                          placeholder=""
                           value={r.endDate}
                           onChange={(e) => {
                             const v = formatDateDigits(e.target.value);
@@ -699,8 +727,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                           <div className="date-err-msg">발현일 이전</div>
                         ) : null}
                       </td>
-                      <td>
-                        <select
+                      <td data-label="회복여부(결과)">
+                        <WrappedCellSelect
                           aria-label={`이상반응 회복여부 ${i + 1}`}
                           className="cell-sel"
                           value={r.outcome}
@@ -711,10 +739,10 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                         >
                           <option value="">선택 안 함</option>
                           {KAERS_OUTCOMES.map((o) => <option key={o} value={o}>{o}</option>)}
-                        </select>
+                        </WrappedCellSelect>
                       </td>
-                      <td>
-                        <select
+                      <td data-label="중대성">
+                        <WrappedCellSelect
                           aria-label={`이상반응 중대성 ${i + 1}`}
                           className="cell-sel"
                           value={r.sae}
@@ -724,11 +752,10 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                           }}
                         >
                           {KAERS_SAE_OPTS.map((o) => <option key={o} value={o}>{o}</option>)}
-                        </select>
+                        </WrappedCellSelect>
                       </td>
-                      <td>
-                        <input
-                          type="text"
+                      <td data-label="조치 · 처치">
+                        <WrappedCellInput
                           aria-label={`이상반응 조치 ${i + 1}`}
                           className="cell-inp"
                           placeholder="조치 · 처치 입력"
@@ -750,6 +777,17 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                         </button>
                       </td>
                     </tr>
+                    {rowEvalOpen && rowPairEval && (
+                      <tr className="adr-pair-eval-row">
+                        <td colSpan={7}>
+                          <div className="adr-pair-eval-body">
+                            <PairEvalGrid pe={rowPairEval} />
+                            <NaranjoItemList items={rowPairEval.naranjoItems} />
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                    </React.Fragment>
                     );
                   })}
                 </tbody>
@@ -917,7 +955,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
               </div>
             </div>
             <div className="tbl-scroll drug-table-container">
-              <table className="a4-tight-tbl drug-table" style={{ minWidth: 670 }}>
+              <table className="a4-tight-tbl drug-table" style={{ minWidth: 640 }}>
                 <thead>
                   <tr>
                     <th style={{ width: '17%' }}>의심의약품 (함량·경로)</th>
@@ -937,8 +975,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                     <tr><td colSpan={10} style={{ color: 'var(--ink-muted)', textAlign: 'center' }}>없음</td></tr>
                   )}
                   {curCase.suspectRows.map((r, i) => {
-                    const startInvalid = r.startDate.trim().length > 0 && !isValidIsoDate(r.startDate);
-                    const endInvalid = r.endDate.trim().length > 0 && !isValidIsoDate(r.endDate);
+                    const startInvalid = r.startDate.trim().length > 0 && !isValidDrugDate(r.startDate);
+                    const endInvalid = r.endDate.trim().length > 0 && !isValidDrugDate(r.endDate);
                     const rangeInvalid = isEndBeforeStart(r.startDate, r.endDate);
                     const kpicTarget = !isPlaceholderText(r.kpicQuery || r.drug) ? (r.kpicQuery || r.drug).trim() : '';
                     return (
@@ -1025,7 +1063,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                           className={`date-mask-inp ${endInvalid || rangeInvalid ? 'date-invalid' : ''}`}
                           inputMode="numeric"
                           maxLength={10}
-                          placeholder="YYYY-MM-DD"
+                          placeholder=""
                           value={r.endDate}
                           onChange={(e) => {
                             const v = formatDateDigits(e.target.value);
@@ -1116,7 +1154,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
               </div>
             </div>
             <div className="tbl-scroll drug-table-container">
-              <table className="a4-tight-tbl drug-table" style={{ minWidth: 670 }}>
+              <table className="a4-tight-tbl drug-table concom-table" style={{ minWidth: 640 }}>
                 <thead>
                   <tr>
                     <th style={{ width: '17%' }}>병용의약품 (함량·경로)</th>
@@ -1136,8 +1174,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                     <tr><td colSpan={10} style={{ color: 'var(--ink-muted)', textAlign: 'center' }}>없음</td></tr>
                   ) : (
                     curCase.concomRows.map((r, i) => {
-                      const startInvalid = r.startDate.trim().length > 0 && !isValidIsoDate(r.startDate);
-                      const endInvalid = r.endDate.trim().length > 0 && !isValidIsoDate(r.endDate);
+                      const startInvalid = r.startDate.trim().length > 0 && !isValidDrugDate(r.startDate);
+                      const endInvalid = r.endDate.trim().length > 0 && !isValidDrugDate(r.endDate);
                       const rangeInvalid = isEndBeforeStart(r.startDate, r.endDate);
                       const kpicTarget = !isPlaceholderText(r.kpicQuery || r.drug) ? (r.kpicQuery || r.drug).trim() : '';
                       return (
@@ -1224,7 +1262,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                             className={`date-mask-inp ${endInvalid || rangeInvalid ? 'date-invalid' : ''}`}
                             inputMode="numeric"
                             maxLength={10}
-                            placeholder="YYYY-MM-DD"
+                            placeholder=""
                             value={r.endDate}
                             onChange={(e) => {
                               const v = formatDateDigits(e.target.value);

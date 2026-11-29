@@ -1,7 +1,10 @@
 import React from 'react';
 import { BUILTIN_MEDICAL_TERMS } from '../constants/kaers';
 import type { AdrCase, PolicyMode, WorkflowStep } from '../types/adr';
+import { shortCtcaeLabel, shortNaranjoScore, shortWhoLabel } from '../utils/evalChecklist';
 import { detectForbiddenAbbrsLocal, formatMeddraKoCode } from '../utils/ruleEngine';
+import { Mascot } from './Mascot';
+import { NaranjoItemList, PairEvalGrid } from './PairEvalDetail';
 
 interface RightPanelProps {
   curCase: AdrCase;
@@ -83,9 +86,22 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const totalUnresolved = unresolvedFixCount + unresolvedPropCount + kopsWarns.length;
   const hasAnyApplied =
     curCase.fixes.some((f) => f.applied) || proposals.some((p) => p.applied);
+  const pairEvals = curCase.evalSummary.pairEvals || [];
+  const [expandedPair, setExpandedPair] = React.useState<number | null>(null);
 
   const titleLabel =
     curStep === 1 ? '① 작성 가이드' : curStep === 2 ? '② 첨삭 · 표준 용어' : '③ 인과성 · 문헌 리뷰';
+
+  // 이상반응이 여러 건이면 대표 등급 하나로 덮지 않고 쌍별 등급을 나란히 보여 준다.
+  const pairCountLabel = (list: string[]) =>
+    pairEvals.length > 1 ? `${pairEvals.length}건: ${list.join(' / ')}` : undefined;
+  const whoVal = pairCountLabel(pairEvals.map((p) => shortWhoLabel(p.who))) || curCase.evalSummary.who;
+  const korVal =
+    pairCountLabel(pairEvals.map((p) => (p.kor.match(/\(([^)]+)\)/)?.[1] || p.kor))) || curCase.evalSummary.kor;
+  const naranjoVal =
+    pairCountLabel(pairEvals.map((p) => shortNaranjoScore(p.naranjo))) || curCase.evalSummary.naranjo;
+  const ctcaeVal =
+    pairCountLabel(pairEvals.map((p) => shortCtcaeLabel(p.ctcae))) || curCase.evalSummary.ctcae;
 
   return (
     <aside className="right-pane" id="rightPane">
@@ -146,39 +162,41 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
         {curStep === 2 && (
           <>
-            <div className="card">
-              <div className="card-head">
-                <div className="card-title">
-                  <span className="dot-ind blue" />
-                  ② 첨삭 ({curCase.fixes.length + proposals.length}건)
+            <div className="card edit-card">
+              <div className="edit-card-sticky">
+                <div className="card-head" style={{ marginBottom: 0 }}>
+                  <div className="card-title">
+                    <span className="dot-ind blue" />
+                    ② 첨삭 ({curCase.fixes.length + proposals.length}건)
+                  </div>
+                  <div style={{ display: 'flex', gap: 4 }}>
+                    <button type="button" className="btn-xs" onClick={() => onOpenRefModal('dict')}>
+                      예외 단어 ({customDict.length})
+                    </button>
+                  </div>
                 </div>
-                <div style={{ display: 'flex', gap: 4 }}>
-                  <button type="button" className="btn-xs" onClick={() => onOpenRefModal('dict')}>
-                    예외 단어 ({customDict.length})
-                  </button>
-                </div>
-              </div>
 
-              {(curCase.fixes.length > 0 || proposals.length > 0) && (
-                <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
-                  <button
-                    type="button"
-                    className="btn-xs primary"
-                    disabled={unresolvedFixCount + unresolvedPropCount === 0}
-                    onClick={onApplyAllFixes}
-                  >
-                    모두 적용 ({unresolvedFixCount + unresolvedPropCount})
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-xs"
-                    disabled={!hasAnyApplied}
-                    onClick={onUndoAllFixes}
-                  >
-                    모두 되돌리기
-                  </button>
-                </div>
-              )}
+                {(curCase.fixes.length > 0 || proposals.length > 0) && (
+                  <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                    <button
+                      type="button"
+                      className="btn-xs primary"
+                      disabled={unresolvedFixCount + unresolvedPropCount === 0}
+                      onClick={onApplyAllFixes}
+                    >
+                      모두 적용 ({unresolvedFixCount + unresolvedPropCount})
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-xs"
+                      disabled={!hasAnyApplied}
+                      onClick={onUndoAllFixes}
+                    >
+                      모두 되돌리기
+                    </button>
+                  </div>
+                )}
+              </div>
 
               {editStatusMsg ? (
                 <div style={{ fontSize: 11.5, color: 'var(--ink-soft)', lineHeight: 1.45 }}>
@@ -341,27 +359,59 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   <span className="eval-row-name">
                     WHO-UMC 등급
                   </span>
-                  <span className="eval-row-val">{curCase.evalSummary.who}</span>
+                  <span className="eval-row-val">{whoVal}</span>
                 </button>
                 <button type="button" className="eval-row" onClick={() => onOpenEvalModal('kor')}>
                   <span className="eval-row-name">
                     한국형 v2.0 체크
                   </span>
-                  <span className="eval-row-val">{curCase.evalSummary.kor}</span>
+                  <span className="eval-row-val">{korVal}</span>
                 </button>
                 <button type="button" className="eval-row" onClick={() => onOpenEvalModal('naranjo')}>
                   <span className="eval-row-name">
                     나란조 (Naranjo)
                   </span>
-                  <span className="eval-row-val">{curCase.evalSummary.naranjo}</span>
+                  <span className="eval-row-val">{naranjoVal}</span>
                 </button>
                 <button type="button" className="eval-row" onClick={() => onOpenEvalModal('ctcae')}>
                   <span className="eval-row-name">
                     CTCAE / 법정 SAE
                   </span>
-                  <span className="eval-row-val">{curCase.evalSummary.ctcae}</span>
+                  <span className="eval-row-val">{ctcaeVal}</span>
                 </button>
               </div>
+
+              {pairEvals.length > 0 && (
+                <div className="pair-eval-list">
+                  <div className="pair-eval-list-title">
+                    의심약–이상반응 쌍별 평가 ({pairEvals.length}건)
+                  </div>
+                  {pairEvals.map((pe, i) => (
+                    <div key={pe.id || i} className={`pair-eval-item ${expandedPair === i ? 'open' : ''}`}>
+                      <button
+                        type="button"
+                        className="pair-eval-toggle"
+                        onClick={() => setExpandedPair(expandedPair === i ? null : i)}
+                        aria-expanded={expandedPair === i}
+                      >
+                        <span className="pair-eval-title">
+                          {[pe.drug, pe.term].filter(Boolean).join(' — ')}
+                        </span>
+                        <span className="pair-eval-grades">
+                          {shortWhoLabel(pe.who)} · Naranjo {shortNaranjoScore(pe.naranjo)} · {pe.sae}
+                        </span>
+                        <span className="pair-eval-chevron" aria-hidden="true">▾</span>
+                      </button>
+                      {expandedPair === i && (
+                        <div className="pair-eval-body">
+                          <PairEvalGrid pe={pe} />
+                          <NaranjoItemList items={pe.naranjoItems} />
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
 
               {curCase.evalSummary.conditions.length > 0 && (
                 <div className="cond-box">
@@ -388,7 +438,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
             <div className="doubt-card">
               <div className="speech-head">
-                <div className="speech-avatar">AI</div>
+                <Mascot className="speech-mascot" />
                 <div className="speech-bubble">선생님, 아래 항목을 한 번 확인해 보세요</div>
               </div>
               <div className="doubt-items">

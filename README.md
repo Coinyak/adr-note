@@ -12,6 +12,10 @@
   - **Ollama**: 로컬(`127.0.0.1:11434`) 및 Ollama Cloud 구독(`https://ollama.com/api`)
 - **자유 규칙 · 3단 사례 학습 · LLM Wiki**: 자연어 작성 규칙과 로컬 `.adr-note/` 저장으로 환자정보 외부 DB 저장 0건 & AI 토큰 절감
 
+## 개발 위키
+
+작업을 이어받을 때는 [개발 위키](docs/development-wiki/index.md)에서 현재 동작, 회귀 확인 절차, 인수인계 방법을 확인합니다.
+
 ## 개발 실행
 ```bash
 npm install

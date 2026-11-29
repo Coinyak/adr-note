@@ -12,6 +12,7 @@ import {
   isEndBeforeStart,
   isPlaceholderText,
   isValidIsoDate,
+  isValidDrugDate,
   parseAdrUpdateResponse,
   undoFixAtOffset,
 } from '../utils/adrUpdate';
@@ -27,6 +28,26 @@ describe('adrUpdate structured parser, diff generator, date validation & backwar
     expect(isEndBeforeStart('2026-11-15', '2026-11-22')).toBe(false);
   });
 
+  test('accepts year-month drug dates without inventing a day', () => {
+    expect(isValidDrugDate('2022-04')).toBe(true);
+    expect(isValidDrugDate('2022-13')).toBe(false);
+    expect(isValidIsoDate('2022-04')).toBe(false);
+    expect(isEndBeforeStart('2022-04', '2022-03-31')).toBe(true);
+    expect(isEndBeforeStart('2022-04-20', '2022-04')).toBe(false);
+    expect(isEndBeforeStart('2022-04', '2022-04-01')).toBe(false);
+  });
+
+  test('suggests each occurrence of a repeated spelling correction', () => {
+    const source = 'linezolide 투여 후 linezolide 중단';
+    const fixes = buildFixSuggestionsFromDiff(source, undefined, [
+      { orig: 'linezolide', sugg: 'linezolid', type: 'spell', desc: '' },
+    ]);
+    expect(fixes.map((fix) => fix.offset)).toEqual([0, 16]);
+    let updated = source;
+    for (const fix of [...fixes].reverse()) updated = applyFixAtOffset(updated, fix).nextDetail;
+    expect(updated).toBe('linezolid 투여 후 linezolid 중단');
+  });
+
   test('anchors month/day rows to the report year and leaves an unknown start empty', () => {
     const report = { ...createBlankCase(), dateSort: '2026-11-29', detail: '11/23 출혈, 11/24 호전' };
     const parsed = parseAdrUpdateResponse('```adr-update\n' + JSON.stringify({
@@ -37,6 +58,14 @@ describe('adrUpdate structured parser, diff generator, date validation & backwar
     const result = buildStructuredProposals(parsed.data, report).reduce(applyStructuredProposal, report as AdrCase);
     expect(result.adrRows[0]).toMatchObject({ startDate: '2026-11-23', endDate: '2026-11-24' });
     expect(result.suspectRows[0].startDate).toBe('');
+  });
+
+  test('does not turn an unchanged dose into drug discontinuation', () => {
+    const result = parseAdrUpdateResponse('\x60\x60\x60adr-update\n' + JSON.stringify({
+      suspectRows: [{ drug: '약 A', action: '용량 변경 없음' }],
+    }) + '\n\x60\x60\x60');
+    if (!result.ok) throw Error('parse failed');
+    expect(result.data.suspectRows?.[0].action).toBe('용량변경없음');
   });
 
   test('parses adr-update JSON with unescaped newlines and normalizes KAERS enums', () => {
@@ -127,5 +156,71 @@ describe('adrUpdate structured parser, diff generator, date validation & backwar
     expect(computeReviewHash(updated).length).toBeGreaterThan(10);
     expect(isPlaceholderText('이상반응 입력')).toBe(true);
     expect(isPlaceholderText('전신 발진')).toBe(false);
+  });
+
+  test('parses per-ADR causality pairs, height/reporter, and strips literal date placeholders', () => {
+    const raw = '```adr-update\n' + JSON.stringify({
+      patient: { height: '154cm', reporter: '박소연·김태훈' },
+      adrRows: [
+        { term: 'ceftriaxone 즉시형 과민반응', startDate: '2026-11-01', endDate: 'YYYY-MM-DD', outcome: '회복됨', sae: '중대 (의학적으로 중요)' },
+        { term: 'C. difficile 감염', startDate: '11-15', endDate: '', outcome: '호전 중', sae: '중대 (입원·입원기간 연장)' },
+      ],
+      causality: {
+        pairs: [
+          {
+            term: 'ceftriaxone 즉시형 과민반응',
+            drug: 'ceftriaxone',
+            who: 'Possible (가능함)',
+            kor: '5점 (Possible)',
+            naranjo: '4점 (Possible)',
+            ctcae: 'CTCAE G3',
+            sae: '중대 (의학적으로 중요)',
+            outcome: '회복됨',
+            naranjoItems: [{ label: '1. 기존 보고 여부', state: 'ok', score: 1, note: '라벨에 보고됨' }],
+          },
+          {
+            term: 'C. difficile 감염',
+            drug: 'piperacillin/tazobactam',
+            who: 'Certain (확실함)',
+            naranjo: '10점 (Definite)',
+            sae: '중대 (입원·입원기간 연장)',
+            outcome: '호전 중',
+          },
+        ],
+      },
+    }) + '\n```';
+    const parsed = parseAdrUpdateResponse(raw);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.data.patient?.height).toBe('154cm');
+    expect(parsed.data.patient?.reporter).toBe('박소연·김태훈');
+    expect(parsed.data.causality?.pairs?.length).toBe(2);
+    expect(parsed.data.causality?.pairs?.[0].naranjoItems?.[0]).toMatchObject({
+      label: '1. 기존 보고 여부',
+      state: 'ok',
+      score: 1,
+    });
+    // AI가 쓴 긴 중대성 문구도 표 선택값과 같은 값으로 정규화된다.
+    expect(parsed.data.causality?.pairs?.[1].sae).toBe('중대 (입원/연장)');
+    expect(parsed.data.causality?.pairs?.[1].outcome).toBe('회복중');
+
+    // "YYYY-MM-DD" 자리표시는 빈 값으로, 월/일만 있으면 보고 연도를 채운다.
+    const report = { ...createBlankCase(), dateSort: '2026-11-29', detail: '11-15 검사 시행' };
+    const proposals = buildStructuredProposals(parsed.data, report);
+    const adrProposal = proposals.find((p) => p.kind === 'adr');
+    const rows = adrProposal?.payload.adrRows as Array<{ startDate: string; endDate: string; sae: string }>;
+    expect(rows[0].endDate).toBe('');
+    expect(rows[1].startDate).toBe('2026-11-15');
+    expect(rows[1].sae).toBe('중대 (입원/연장)');
+
+    // 환자 제안에 키·보고자가 요약에 포함되고, 적용하면 메타에 들어간다.
+    const patientSummary = proposals.find((p) => p.kind === 'patient')?.summary ?? '';
+    expect(patientSummary).toContain('154cm');
+    expect(patientSummary).toContain('박소연·김태훈');
+    const applied = proposals
+      .filter((p) => p.kind === 'patient' || p.kind === 'adr')
+      .reduce(applyStructuredProposal, report as AdrCase);
+    expect(applied.meta.some((m) => m.k === '키' && m.v === '154cm')).toBe(true);
+    expect(applied.meta.some((m) => m.k === '보고자' && m.v === '박소연·김태훈')).toBe(true);
   });
 });

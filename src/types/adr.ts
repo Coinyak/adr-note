@@ -178,6 +178,21 @@ export interface SaeCriterionCheck {
   note: string;
 }
 
+export interface PairEval {
+  id: string;
+  /** adrRows의 이상반응명과 같은 문자열로 연결된다. */
+  term: string;
+  drug: string;
+  who: string;
+  kor: string;
+  naranjo: string;
+  ctcae: string;
+  sae: string;
+  outcome: string;
+  korItems?: CausalityChecklistItem[];
+  naranjoItems?: CausalityChecklistItem[];
+}
+
 export interface EvalSummary {
   who: string;
   kor: string;
@@ -187,6 +202,8 @@ export interface EvalSummary {
   kaersBox: string;
   emrBox: string;
   doubts: DoubtItem[];
+  /** 이상반응 행(또는 의심약-이상반응 쌍)별 등급. 여러 건을 한 값으로 덮지 않기 위해 쓴다. */
+  pairEvals?: PairEval[];
   whoChecks?: Record<string, WhoCheckItem[]>;
   korItems?: CausalityChecklistItem[];
   naranjoItems?: CausalityChecklistItem[];
