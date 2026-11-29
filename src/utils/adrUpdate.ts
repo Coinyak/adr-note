@@ -1210,6 +1210,10 @@ export function applyStructuredProposal(prev: AdrCase, proposal: StructuredPropo
       }
       const firstNonEmpty = (pick: (r: AdrRow) => string) =>
         matched.map((r) => pick(r).trim()).find(Boolean) || '';
+      if (isEndBeforeStart(firstNonEmpty((r) => r.startDate), firstNonEmpty((r) => r.endDate))) {
+        next.pendingProposals = (next.pendingProposals || []).map((p) => p.id === proposal.id ? { ...p, warning: '묶은 날짜의 종료일이 발현일보다 빠릅니다. 표를 확인해 주세요.' } : p);
+        return next;
+      }
       // 묶은 진단의 중대성은 증상들 중 가장 무거운 값을 따른다.
       const saeRank = (sae: string) => {
         const s = sae.trim();
@@ -1239,7 +1243,7 @@ export function applyStructuredProposal(prev: AdrCase, proposal: StructuredPropo
       // 묶인 증상의 쌍별 평가 항목은 더 이상 대응 행이 없으므로 정리한다.
       const keptTerms = new Set(next.adrRows.map((r) => r.term.trim()));
       const keptPairs = (next.evalSummary.pairEvals || []).filter((p) => keptTerms.has(p.term.trim()));
-      next.evalSummary = { ...next.evalSummary, who: '미평가', kor: '미평가', naranjo: '미평가', ctcae: '미평가', pairEvals: keptPairs, whoChecks: undefined, korItems: undefined, naranjoItems: undefined, ctcaeGrades: undefined, saeItems: undefined };
+      next.evalSummary = { ...next.evalSummary, who: '미평가', kor: '미평가', naranjo: '미평가', ctcae: '미평가', kaersBox: '', emrBox: '', conditions: [], doubts: [], pairEvals: keptPairs, whoChecks: undefined, korItems: undefined, naranjoItems: undefined, ctcaeGrades: undefined, saeItems: undefined };
     } else {
       // 표에 묶을 증상 행이 없으면 반영하지 않고 이유만 카드에 표시한다.
       next.pendingProposals = (next.pendingProposals || []).map((p) =>

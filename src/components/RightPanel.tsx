@@ -466,7 +466,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                           {[pe.drug, pe.term].filter(Boolean).join(' — ')}
                         </span>
                         <span className="pair-eval-grades">
-                          {shortWhoLabel(pe.who)} · Naranjo {shortNaranjoScore(pe.naranjo)} · {pe.sae}
+                          {shortWhoLabel(pe.who)} · Naranjo {shortNaranjoScore(pe.naranjo)} · {pe.sae}{pe.source === 'ai' ? ' · AI 추정, 확인 필요' : ''}
                         </span>
                         <span className="pair-eval-chevron" aria-hidden="true">▾</span>
                       </button>

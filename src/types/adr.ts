@@ -197,6 +197,7 @@ export interface PairEval {
   ctcae: string;
   sae: string;
   outcome: string;
+  source?: 'ai' | 'rule';
   korItems?: CausalityChecklistItem[];
   naranjoItems?: CausalityChecklistItem[];
 }

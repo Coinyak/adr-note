@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { createBlankCase } from '../data/seedCases';
+import { preserveProposedSymptoms } from '../App';
 import type { AdrCase, AdrRow, StructuredProposal } from '../types/adr';
 import {
   applyAllStructuredProposals,
@@ -137,6 +138,26 @@ describe('보고서 분리 · 증상 묶기 제안 파싱', () => {
 });
 
 describe('확인 카드 제안 생성과 적용', () => {
+  test('증상 묶음을 보류하면서 별도 사건의 수정은 보존한다', () => {
+    const current = symptomCase();
+    const group: StructuredProposal = { id: 'group', kind: 'symptomGroup', label: '', summary: '', payload: { symptoms: ['발열', '오한'], diagnosis: '주입관련반응' }, applied: false };
+    const independent = { ...current.adrRows[3], action: '별도 조치' };
+    const adr: StructuredProposal = { id: 'adr', kind: 'adr', label: '', summary: '', payload: { adrRows: [adrRow({ term: '주입관련반응' }), independent] }, applied: false };
+    const safe = preserveProposedSymptoms(adr, [adr, group], current);
+    const rows = safe.payload.adrRows as AdrRow[];
+    expect(rows.map((row) => row.term)).toEqual(current.adrRows.map((row) => row.term));
+    expect(rows[3].action).toBe('별도 조치');
+  });
+
+  test('서로 다른 행에서 가져온 시작일과 종료일이 역전되면 묶지 않는다', () => {
+    const proposal: StructuredProposal = { id: 'dates', kind: 'symptomGroup', label: '', summary: '', payload: { symptoms: ['발열', '오한'], diagnosis: '주입관련반응' }, applied: false };
+    const c = symptomCase();
+    c.adrRows[0] = { ...c.adrRows[0], startDate: '2026-11-10' };
+    c.adrRows[1] = { ...c.adrRows[1], startDate: '', endDate: '2026-11-01' };
+    const result = applyStructuredProposal({ ...c, pendingProposals: [proposal] }, proposal);
+    expect(result.adrRows).toEqual(c.adrRows);
+    expect(result.pendingProposals?.[0].warning).toContain('종료일');
+  });
   test('증상 날짜나 회복 결과가 다르면 원래 행을 보존하고 확인을 요청한다', () => {
     const proposal: StructuredProposal = { id: 'conflict', kind: 'symptomGroup', label: '증상 묶기', summary: '', payload: { symptoms: ['발열', '오한'], diagnosis: '주입관련반응' }, applied: false };
     const c = symptomCase();

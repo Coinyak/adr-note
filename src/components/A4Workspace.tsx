@@ -622,7 +622,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                             title="이 반응의 쌍별 인과성 평가(WHO-UMC · 한국형 · Naranjo · CTCAE)를 펼칩니다"
                             onClick={() => setExpandedAdrEval(expandedAdrEval === i ? null : i)}
                           >
-                            <span>인과성 {shortWhoLabel(rowPairEval.who)} · Naranjo {shortNaranjoScore(rowPairEval.naranjo)} · {rowPairEval.sae}</span>
+                            <span>인과성 {shortWhoLabel(rowPairEval.who)} · Naranjo {shortNaranjoScore(rowPairEval.naranjo)} · {rowPairEval.sae}{rowPairEval.source === 'ai' ? ' · AI 추정, 확인 필요' : ''}</span>
                             <span aria-hidden="true">{rowEvalOpen ? '▴' : '▾'}</span>
                           </button>
                         )}

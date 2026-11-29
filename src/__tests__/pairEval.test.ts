@@ -155,6 +155,7 @@ describe('쌍별(의심약 × 이상반응) 인과성 계산', () => {
       ['세로토닌 증후군', 'linezolid', 'Probable', '5점', 'G3'],
       ['세로토닌 증후군', 'escitalopram', 'Probable', '5점', 'G3'],
     ]);
+    expect(results.every((pair) => pair.source === 'ai')).toBe(true);
   });
   test('하나의 이상반응과 연결된 의심약·병용약을 각각 유지한다', async () => {
     const c = twoPairCase();
