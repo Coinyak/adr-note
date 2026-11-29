@@ -1,7 +1,7 @@
-export type MascotActivity = 'thinking' | 'writing';
+export type MascotActivity = 'answer' | 'draft' | 'edit' | 'review';
 
 interface MascotProps {
-  pose?: 'icon' | 'idle' | MascotActivity;
+  pose?: 'icon' | 'idle' | 'thinking' | 'writing';
   className: string;
 }
 

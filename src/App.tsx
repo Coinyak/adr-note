@@ -4,6 +4,7 @@ import { ChatPane } from './components/ChatPane';
 import { HomeLibrary } from './components/HomeLibrary';
 import type { MascotActivity } from './components/Mascot';
 import { Modals, type SettingsMode, type SettingsTab } from './components/Modals';
+import { PatientInfoSets } from './components/PatientInfoSets';
 import { RightPanel } from './components/RightPanel';
 import { TopHeader } from './components/TopHeader';
 import {
@@ -48,6 +49,7 @@ import type {
   LiteratureItem,
   LlmConfig,
   PairEval,
+  PatientInfoSet,
   PathBCase,
   PolicyMode,
   ProviderStatus,
@@ -79,6 +81,7 @@ import {
   parseAdrUpdateResponse,
   undoFixAtOffset,
 } from './utils/adrUpdate';
+import { applyPatientInfoSet } from './utils/patientInfo';
 import {
   applySafeAbbrText,
   parsePatientMetaFromText,
@@ -248,6 +251,8 @@ async function buildPairEvalsForCase(
   return out;
 }
 
+type PendingMascotWork = { activity: MascotActivity } & ({ threadId: string } | { caseId: string });
+
 export const App: React.FC = () => {
   const [view, setView] = useState<'home' | 'editor'>('home');
   const [theme, setTheme] = useState<DeskTheme>('clean');
@@ -261,6 +266,8 @@ export const App: React.FC = () => {
   const [policy, setPolicy] = useState<PolicyMode>('clinical');
   const [chatScope, setChatScope] = useState<ChatScope>('write');
   const [reportConfig, setReportConfig] = useState<ReportConfig>(DEFAULT_REPORT_CONFIG);
+  const [patientInfoSets, setPatientInfoSets] = useState<PatientInfoSet[]>([]);
+  const [patientSetTrigger, setPatientSetTrigger] = useState<HTMLButtonElement | null>(null);
   const [docStyle, setDocStyle] = useState<DocStyle>(DEFAULT_DOC_STYLE);
   const [cases, setCases] = useState<AdrCase[]>([]);
   const [curCaseId, setCurCaseId] = useState<string>('');
@@ -286,7 +293,7 @@ export const App: React.FC = () => {
   const [chatThreads, setChatThreads] = useState<ChatThread[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string>(() => `thread_${Date.now()}`);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [pendingChatWork, setPendingChatWork] = useState<Array<{ threadId: string; activity: MascotActivity }>>([]);
+  const [pendingMascotWork, setPendingMascotWork] = useState<PendingMascotWork[]>([]);
   const [activeModal, setActiveModal] = useState<string | null>(null);
   const [evalTab, setEvalTab] = useState<EvalTab>('who');
   const [settingsMode, setSettingsMode] = useState<SettingsMode>('card');
@@ -302,6 +309,8 @@ export const App: React.FC = () => {
   const [selectionQuote, setSelectionQuote] = useState<{ text: string; left: number; top: number } | null>(null);
 
   const composerRef = useRef<HTMLDivElement | null>(null);
+  const patientTableRef = useRef<HTMLTableElement>(null);
+  const patientSetPanelRef = useRef<HTMLElement>(null);
   const pendingSaveIdsRef = useRef<Set<string>>(new Set());
   const onboardingDoneRef = useRef(false);
   const casesRef = useRef<AdrCase[]>(cases);
@@ -322,6 +331,14 @@ export const App: React.FC = () => {
   const urlProbeTimerRef = useRef<number | null>(null);
   const fallbackBlankCase = useMemo(() => createBlankCase(), []);
   const curCase = cases.find((c) => c.id === curCaseId) || cases[0] || fallbackBlankCase;
+  const mascotActivity = pendingMascotWork.reduce<MascotActivity | undefined>((current, work) => {
+    const visible = 'threadId' in work ? work.threadId === activeThreadId : work.caseId === curCase.id;
+    return visible ? work.activity : current;
+  }, undefined);
+
+  useEffect(() => {
+    setPatientSetTrigger(null);
+  }, [curCase.id, reportConfig.sections.patient, view]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -400,7 +417,10 @@ export const App: React.FC = () => {
           setSettingsMode('card');
           setActiveModal((prev) => prev ?? 'settings');
         }
+        const loadedPatientInfoSets = Array.isArray(savedSettings?.patientInfoSets) ? savedSettings.patientInfoSets : [];
+        setPatientInfoSets(loadedPatientInfoSets);
         latestSettingsRef.current = {
+          patientInfoSets: loadedPatientInfoSets,
           onboardingDone: onboardingDoneRef.current,
           policy: loadedPolicy,
           llmConfig: loadedLlm,
@@ -547,6 +567,11 @@ export const App: React.FC = () => {
 
   const updateCurCase = (updater: (prev: AdrCase) => AdrCase, pushUndo = false) => {
     updateCaseById(curCase.id, updater, pushUndo);
+  };
+
+  const startMascotWork = (work: PendingMascotWork) => {
+    setPendingMascotWork((pending) => [...pending, work]);
+    return () => setPendingMascotWork((pending) => pending.filter((item) => item !== work));
   };
 
   const updateCustomDict = (next: string[]) => {
@@ -744,6 +769,7 @@ export const App: React.FC = () => {
       !c.title.trim() &&
       !c.detail.trim() &&
       !c.opinion.trim() &&
+      c.meta.length === 0 &&
       c.adrRows.length === 0 &&
       c.suspectRows.length === 0;
     const discarded = casesRef.current.filter(isDiscardedBlank);
@@ -940,6 +966,9 @@ export const App: React.FC = () => {
       return { ok: false, fixCount: 0, proposalCount: 0, cleanReply: msg, meta: '첨삭 안내', error: msg };
     }
 
+    const stopMascotWork = userPrompt === undefined
+      ? startMascotWork({ caseId: snap.id, activity: 'edit' })
+      : undefined;
     setEditBusy(true);
     setEditStatusMsg('맞춤법·임상 표현 첨삭 제안을 생성하는 중입니다…');
     try {
@@ -1055,6 +1084,7 @@ export const App: React.FC = () => {
         meta: `${live.data.providerUsed}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`,
       };
     } finally {
+      stopMascotWork?.();
       setEditBusy(false);
     }
   };
@@ -1069,6 +1099,9 @@ export const App: React.FC = () => {
   }> => {
     const snap = casesRef.current.find((c) => c.id === curCase.id) || curCase;
     const reviewThread = activeThreadIdRef.current;
+    const stopMascotWork = opts?.userPrompt === undefined
+      ? startMascotWork({ caseId: snap.id, activity: 'review' })
+      : undefined;
     setReviewBusy(true);
     setReviewError('');
     try {
@@ -1108,7 +1141,11 @@ export const App: React.FC = () => {
             }
             if (!parsed.data.patient && parsed.data.detail) {
               const extracted = parsePatientMetaFromText(parsed.data.detail, working.meta);
-              if (extracted.length > working.meta.length) {
+              const filledTemplateField = extracted.some((field, index) => {
+                const previous = working.meta[index];
+                return previous?.manual && !previous.v.trim() && field.v.trim() !== '';
+              });
+              if (extracted.length > working.meta.length || filledTemplateField) {
                 working = { ...working, showMeta: true, meta: extracted };
               }
             }
@@ -1211,6 +1248,7 @@ export const App: React.FC = () => {
         offlinePreview: aiOfflinePreview,
       };
     } finally {
+      stopMascotWork?.();
       setReviewBusy(false);
     }
   };
@@ -1269,11 +1307,8 @@ export const App: React.FC = () => {
 
     const attachedBlock = attachedTexts.length ? `\n\n${attachedTexts.join('\n\n')}` : '';
     const intent = classifyChatIntent(text, attachments);
-    const request = {
-      threadId,
-      activity: intent === 'report' && effectiveScope !== 'review' ? 'writing' : 'thinking',
-    } satisfies { threadId: string; activity: MascotActivity };
-    setPendingChatWork((requests) => [...requests, request]);
+    const activity = intent !== 'report' ? 'answer' : effectiveScope === 'write' ? 'draft' : effectiveScope;
+    const stopMascotWork = startMascotWork({ threadId, activity });
     try {
       const fullUserPrompt = `${text}${attachedBlock}`;
 
@@ -1498,7 +1533,7 @@ export const App: React.FC = () => {
         },
       ]);
     } finally {
-      setPendingChatWork((requests) => requests.filter((item) => item !== request));
+      stopMascotWork();
     }
   };
 
@@ -1595,7 +1630,7 @@ export const App: React.FC = () => {
         <ChatPane
           messages={messages}
           onResize={chatOpen ? setChatWidth : undefined}
-          activity={pendingChatWork.find((request) => request.threadId === activeThreadId)?.activity}
+          activity={mascotActivity}
           threads={chatThreads}
           activeThreadId={activeThreadId}
           chatScope={chatScope}
@@ -1627,6 +1662,12 @@ export const App: React.FC = () => {
           showRuby={showRuby}
           setShowRuby={setShowRuby}
           reportConfig={reportConfig}
+          patientTableRef={patientTableRef}
+          onOpenPatientInfoSets={(trigger) => {
+            setPatientSetTrigger(trigger);
+            setRightOpen(true);
+            requestAnimationFrame(() => patientSetPanelRef.current?.focus());
+          }}
           docStyle={docStyle}
           onChangeDocStyle={updateDocStyle}
           onUpdateCase={updateCurCase}
@@ -1701,6 +1742,25 @@ export const App: React.FC = () => {
         <RightPanel
           curCase={curCase}
           curStep={curStep}
+          patientInfoTools={patientSetTrigger && (
+            <PatientInfoSets
+              panelRef={patientSetPanelRef}
+              customSets={patientInfoSets}
+              onChangeSets={(sets) => {
+                setPatientInfoSets(sets);
+                persistSettings({ patientInfoSets: sets });
+              }}
+              onApply={(fields) => {
+                updateCurCase((current) => applyPatientInfoSet(current, fields), true);
+                setPatientSetTrigger(null);
+                requestAnimationFrame(() => patientTableRef.current?.querySelector('textarea')?.focus());
+              }}
+              onClose={() => {
+                setPatientSetTrigger(null);
+                patientSetTrigger.focus({ preventScroll: true });
+              }}
+            />
+          )}
           policy={policy}
           onChangePolicy={(p) => { void handleChangePolicy(p); }}
           customDict={customDict}

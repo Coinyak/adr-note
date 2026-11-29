@@ -65,6 +65,13 @@ export interface ProviderStatus {
 export interface MetaField {
   k: string;
   v: string;
+  manual?: true;
+}
+
+export interface PatientInfoSet {
+  id: string;
+  name: string;
+  fields: string[];
 }
 
 export interface AdrRow {

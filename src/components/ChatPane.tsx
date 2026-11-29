@@ -49,6 +49,13 @@ interface ChatPaneProps {
   onOpenLlmSettings: () => void;
 }
 
+const MASCOT_ACTIVITIES = {
+  answer: { pose: 'thinking', label: '답변 준비 중…' },
+  draft: { pose: 'writing', label: '보고서 작업 중…' },
+  edit: { pose: 'writing', label: '첨삭 중…' },
+  review: { pose: 'thinking', label: '리뷰 중…' },
+} as const satisfies Record<MascotActivity, { pose: 'thinking' | 'writing'; label: string }>;
+
 const EFFORT_OPTIONS: Array<{ id: ReasoningEffort; short: string; label: string; desc: string }> = [
   { id: 'auto', short: '자동', label: '자동 (기본)', desc: '질문에 맞춰 조절' },
   { id: 'low', short: '낮음', label: '낮음 (빠르게)', desc: '핵심만 신속 응답' },
@@ -161,6 +168,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   const curEffort = llmConfig.reasoningEffort || 'auto';
   const curEffortMeta = EFFORT_OPTIONS.find((e) => e.id === curEffort) || EFFORT_OPTIONS[0];
   const pastThreads = threads.filter((t) => t.messages.length > 0);
+  const mascot = activity ? MASCOT_ACTIVITIES[activity] : undefined;
 
   return (
     <aside className="chat-pane" id="chatPane" aria-label="AI 도우미">
@@ -256,10 +264,8 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       </div>
 
       <div className="chat-mascot-dock">
-        <Mascot pose={activity ?? 'idle'} className="chat-state-mascot" />
-        <div className="chat-mascot-status" role="status">
-          {activity && (activity === 'writing' ? '보고서 작업 중…' : '답변 준비 중…')}
-        </div>
+        <Mascot pose={mascot?.pose ?? 'idle'} className="chat-state-mascot" />
+        <div className="chat-mascot-status" role="status">{mascot?.label}</div>
       </div>
 
       <div className="chat-composer-wrap" ref={composerWrapRef}>

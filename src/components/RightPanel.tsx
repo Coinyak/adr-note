@@ -9,6 +9,7 @@ import { NaranjoItemList, PairEvalGrid } from './PairEvalDetail';
 interface RightPanelProps {
   curCase: AdrCase;
   curStep: WorkflowStep;
+  patientInfoTools?: React.ReactNode;
   policy: PolicyMode;
   onChangePolicy: (policy: PolicyMode) => void;
   customDict: string[];
@@ -45,6 +46,7 @@ interface RightPanelProps {
 export const RightPanel: React.FC<RightPanelProps> = ({
   curCase,
   curStep,
+  patientInfoTools,
   policy,
   onChangePolicy,
   customDict,
@@ -113,6 +115,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
       </div>
 
       <div className="right-pane-body" id="rightPaneBody">
+        {patientInfoTools}
         {pendingStepConfirm && (
           <div className="card" style={{ borderColor: 'var(--accent)', background: 'var(--accent-soft)' }}>
             <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
