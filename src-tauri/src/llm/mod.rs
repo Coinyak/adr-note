@@ -959,10 +959,11 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
             available,
             detail: if let Some(err) = secret_error {
                 format!("API 키 보관 오류: {err}")
+            } else if has_key && legacy_plaintext_exists() {
+                let fallback = if fallback_models { " 모델 목록 조회 실패 · 기본 목록 사용." } else { "" };
+                format!("API 키 보관 안내: 기존 키가 평문 파일에 남아 있습니다. 안전한 키체인 이전이 필요합니다.{fallback}")
             } else if fallback_models {
                 "모델 목록 조회 실패 · 기본 목록".into()
-            } else if has_key && legacy_plaintext_exists() {
-                "API 키 보관 안내: 기존 키가 평문 파일에 남아 있습니다. 안전한 키체인 이전이 필요합니다.".into()
             } else if has_key {
                 "연결됨 (키 저장됨)".into()
             } else if available {

@@ -5,8 +5,13 @@ on:
     branches: [main, feat/*]
     tags: ['v*']
   pull_request:
-    branches: [main]
+    branches: [main, codex/distribution-hardening]
   workflow_dispatch:
+    inputs:
+      personal_release:
+        description: 'Publish a signed personal Windows update (private repository)'
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -53,6 +58,8 @@ jobs:
             artifact_path: |
               src-tauri/target/release/bundle/nsis/*.exe
               src-tauri/target/release/bundle/msi/*.msi
+              src-tauri/target/release/bundle/nsis/*.exe.sig
+              src-tauri/target/release/bundle/msi/*.msi.sig
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
@@ -110,8 +117,32 @@ jobs:
           Set-Content -Path $path -Value $config -Encoding utf8
           "ADR_SIGNING_CONFIG=$path" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Build unsigned verification installers
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') && !(github.event_name == 'workflow_dispatch' && inputs.personal_release && matrix.platform == 'windows-latest') }}
+        env:
+          ADR_UPDATER_PUBLIC_KEY: ${{ vars.ADR_UPDATER_PUBLIC_KEY }}
         run: npm run tauri build -- ${{ matrix.args }}
+      - name: Build personal Windows update with updater signatures
+        if: github.event_name == 'workflow_dispatch' && inputs.personal_release && matrix.platform == 'windows-latest'
+        shell: pwsh
+        env:
+          ADR_UPDATER_PUBLIC_KEY: ${{ vars.ADR_UPDATER_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if ($env:GITHUB_REF -ne 'refs/heads/main') { throw 'Personal release must be built from main' }
+          if (!$env:ADR_UPDATER_PUBLIC_KEY -or !$env:TAURI_SIGNING_PRIVATE_KEY) { throw 'Missing updater public or private signing key' }
+          $config = Join-Path $env:RUNNER_TEMP 'adr-updater-config.json'
+          $options = @{ bundle = @{ createUpdaterArtifacts = $true }; plugins = @{ updater = @{ pubkey = $env:ADR_UPDATER_PUBLIC_KEY } } } | ConvertTo-Json -Depth 8 -Compress
+          Set-Content -Path $config -Value $options -Encoding utf8
+          npm run tauri build -- ${{ matrix.args }} --config "$config"
+          if ($LASTEXITCODE -ne 0) { throw 'Personal update build failed' }
+          $files = @(Get-ChildItem 'src-tauri/target/release/bundle/nsis/*.exe') + @(Get-ChildItem 'src-tauri/target/release/bundle/msi/*.msi')
+          if ($files.Count -ne 2) { throw 'Expected both Windows installers' }
+          foreach ($file in $files) {
+            $env:ADR_TEST_UPDATE_ARTIFACT = $file.FullName
+            cargo test --release --manifest-path src-tauri/Cargo.toml --lib verifies_release_artifact_and_version -- --ignored
+            if ($LASTEXITCODE -ne 0) { throw 'Updater signature, public key, or version verification failed' }
+          }
       - name: Build signed macOS release
         if: startsWith(github.ref, 'refs/tags/v') && matrix.platform == 'macos-latest'
         env:
@@ -174,7 +205,7 @@ jobs:
           if-no-files-found: error
 
   publish-installers:
-    needs: [test-and-lint, build-installers, windows-installed-app, windows-official-runtime]
+    needs: [test-and-lint, build-installers, windows-installed-app]
     if: ${{ startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -199,30 +230,46 @@ jobs:
           if [ "${#assets[@]}" -ne 3 ]; then echo '::error::Expected exactly one DMG, EXE and MSI'; exit 1; fi
           gh release create "$GITHUB_REF_NAME" "${assets[@]}" --verify-tag --draft --title "ADR Note $GITHUB_REF_NAME" --notes '검증된 설치 파일입니다.'
 
-  windows-official-runtime:
-    runs-on: windows-latest
-    timeout-minutes: 30
+  publish-personal-update:
+    needs: [test-and-lint, build-installers, windows-installed-app]
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.personal_release && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/download-artifact@v4
         with:
-          node-version: 22
-          cache: npm
-      - uses: dtolnay/rust-toolchain@stable
-      - run: npm ci
-      - run: npm run build
-      - name: Verify official Codex runtime with an isolated cache
-        shell: pwsh
+          name: adr-note-windows-latest-installers
+          path: release-artifacts
+      - name: Publish private personal update
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
         run: |
-          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'adr-codex-isolated-test'
-          Remove-Item Env:ADR_TEST_WINDOWS_CLI -ErrorAction SilentlyContinue
-          # Keep unrelated runner software's DLLs out of the Windows loader search path.
-          $env:Path = "$env:USERPROFILE\.cargo\bin;$env:SystemRoot\system32;$env:SystemRoot;$env:SystemRoot\System32\Wbem"
-          cargo test --release --manifest-path src-tauri/Cargo.toml --lib managed_codex::tests::installs_official_runtime -- --ignored --nocapture
-          if ($LASTEXITCODE -ne 0) {
-            Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-5)} -MaxEvents 30 -ErrorAction SilentlyContinue | Where-Object { $_.ProviderName -match 'Application Error|Windows Error Reporting' } | Format-List TimeCreated,ProviderName,Message
-            throw 'Official Codex runtime test process failed'
-          }
+          set -euo pipefail
+          export GH_REPO="$GITHUB_REPOSITORY"
+          version=$(node -p 'require("./package.json").version')
+          tag="personal-v$version"
+          node .github/check-release-version.mjs "v$version"
+          # An interrupted run must not wedge the version: clean up its draft release or
+          # leftover tag, and refuse only when a published release already exists.
+          if gh release view "$tag" --json isDraft --jq '.isDraft' 2>/dev/null | grep -qx true; then
+            echo "Removing unfinished draft release $tag"
+            gh release delete "$tag" --yes --cleanup-tag
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo '::error::Release already exists; refusing to overwrite.'; exit 1
+          fi
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo "Removing leftover tag $tag from an interrupted run"
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" >/dev/null
+          fi
+          mapfile -d '' assets < <(find release-artifacts -type f \( -name '*.exe' -o -name '*.msi' -o -name '*.exe.sig' -o -name '*.msi.sig' \) -print0)
+          if [ "${#assets[@]}" -ne 4 ]; then echo '::error::Expected both installers and both signatures'; exit 1; fi
+          gh release create "$tag" "${assets[@]}" --target "$GITHUB_SHA" --draft --prerelease --title "ADR Note $version (개인용)" --notes 'Windows 개인용 업데이트입니다.'
+          gh release edit "$tag" --draft=false
 
   windows-installed-app:
     needs: build-installers
@@ -230,7 +277,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 25
     permissions:
-      contents: read
+      # Downloading the checksum-pinned baseline from a draft release requires write access.
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -238,6 +286,8 @@ jobs:
         scenario: [fresh, upgrade]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -321,6 +371,22 @@ jobs:
           try {
             node .github/adr-windows-smoke.mjs $exe (Join-Path $nodeTools 'node_modules')
             if ($LASTEXITCODE -ne 0) { throw 'Installed app smoke test failed' }
+          } finally {
+            Remove-ItemProperty -Path $policy -Name 'adr-note.exe' -ErrorAction SilentlyContinue
+          }
+
+      - name: Verify official Codex installation in the installed app
+        if: matrix.format == 'exe' && matrix.scenario == 'fresh'
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:RUNNER_TEMP 'adr-note-installed\adr-note.exe'
+          if (!(Test-Path $exe)) { throw 'Installed application not found' }
+          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Path $policy -Force | Out-Null
+          New-ItemProperty -Path $policy -Name 'adr-note.exe' -Value '--remote-debugging-port=19222 --remote-debugging-address=127.0.0.1' -PropertyType String -Force | Out-Null
+          try {
+            node .github/adr-windows-official-runtime.mjs $exe (Join-Path $env:RUNNER_TEMP 'adr-browser-tools\node_modules') (Join-Path $env:RUNNER_TEMP 'adr-official-local')
+            if ($LASTEXITCODE -ne 0) { throw 'Official Codex installation or execution failed' }
           } finally {
             Remove-ItemProperty -Path $policy -Name 'adr-note.exe' -ErrorAction SilentlyContinue
           }

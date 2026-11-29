@@ -340,7 +340,11 @@ pub fn read_settings_cmd(state: State<AppState>) -> Result<String, String> {
 
 #[tauri::command]
 pub fn register_mcp_client_cmd(state: State<AppState>, client: String) -> Result<McpRegisterResult, String> {
-    register_client_mcp(&client, &lock_workspace(&state)?)
+    let root = lock_workspace(&state)?;
+    let root = if root.is_absolute() { root } else {
+        std::env::current_dir().map_err(|err| format!("현재 폴더를 확인할 수 없습니다: {err}"))?.join(root)
+    };
+    register_client_mcp(&client, &root)
 }
 
 #[cfg(test)]

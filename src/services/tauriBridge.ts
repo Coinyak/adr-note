@@ -281,14 +281,22 @@ export async function importMeddraTextSafe(content: string, lang: string): Promi
   return tauriInvoke<number>('import_meddra_text_cmd', { content, lang });
 }
 
+const caseSaveQueues = new Map<string, Promise<void>>();
+const failedCaseSaves = new Set<string>();
+export function getUnsavedCaseIds(): string[] { return [...new Set([...caseSaveQueues.keys(), ...failedCaseSaves])]; }
+let settingsSaveQueue: Promise<void> = Promise.resolve();
 export async function saveCaseSafe(id: string, title: string, updatedAt: string, payloadJson: string): Promise<void> {
   if (!isTauriEnv()) return;
-  await tauriInvoke('save_case_cmd', { id, title, updatedAt, payloadJson });
+  const next = (caseSaveQueues.get(id) ?? Promise.resolve()).catch(() => {}).then(() => tauriInvoke<void>('save_case_cmd', { id, title, updatedAt, payloadJson }));
+  caseSaveQueues.set(id, next);
+  try { await next; failedCaseSaves.delete(id); } catch (error) { failedCaseSaves.add(id); throw error; } finally { if (caseSaveQueues.get(id) === next) caseSaveQueues.delete(id); }
 }
 
 export async function deleteCaseSafe(id: string): Promise<void> {
   if (!isTauriEnv()) return;
+  await (caseSaveQueues.get(id) ?? Promise.resolve()).catch(() => {});
   await tauriInvoke('delete_case_cmd', { id });
+  failedCaseSaves.delete(id);
 }
 
 export async function searchMeddraSafe(query: string): Promise<MeddraSearchHit[] | null> {
@@ -370,7 +378,9 @@ export async function saveSettingsSafe(settings: PersistedSettings): Promise<voi
     }
     return;
   }
-  await tauriInvoke('save_settings_cmd', { content: payload });
+  const next = settingsSaveQueue.catch(() => {}).then(() => tauriInvoke<void>('save_settings_cmd', { content: payload }));
+  settingsSaveQueue = next;
+  await next;
 }
 
 export async function readSettingsSafe(): Promise<PersistedSettings | null> {
@@ -400,4 +410,19 @@ export async function getWorkspacePathSafe(): Promise<string> {
 export async function registerMcpClientSafe(client: string): Promise<{ verified: boolean; configPath: string } | null> {
   if (!isTauriEnv()) return null;
   return tauriInvoke('register_mcp_client_cmd', { client });
+}
+
+export interface AppUpdateInfo { version: string; notes: string }
+export interface AppUpdateStatus { supported: boolean; configured: boolean; tokenSaved: boolean; available: AppUpdateInfo | null; error?: string | null }
+export async function checkAppUpdateSafe(): Promise<AppUpdateStatus> {
+  if (!isTauriEnv()) return { supported: false, configured: false, tokenSaved: false, available: null };
+  return tauriInvoke<AppUpdateStatus>('check_app_update_cmd');
+}
+export async function saveUpdateTokenSafe(token: string): Promise<void> {
+  if (!isTauriEnv()) throw new Error('데스크톱 앱에서 설정해 주세요.');
+  await tauriInvoke('save_update_token_cmd', { token });
+}
+export async function installAppUpdateSafe(expectedVersion: string): Promise<void> {
+  if (!isTauriEnv()) throw new Error('데스크톱 앱에서 업데이트해 주세요.');
+  await tauriInvoke('install_app_update_cmd', { expectedVersion });
 }
