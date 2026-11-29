@@ -174,7 +174,7 @@ pub fn register_client_mcp(client: &str, workspace: &Path) -> Result<McpRegister
                 verified: false,
             })
         }
-        _ => {
+        "ChatGPT Desktop (Codex)" => {
             // Codex CLI / ChatGPT Desktop config.toml
             let p = home.join(".codex/config.toml");
             let mut backup = None;
@@ -196,6 +196,7 @@ pub fn register_client_mcp(client: &str, workspace: &Path) -> Result<McpRegister
                 verified: false,
             })
         }
+        _ => Err("지원하지 않는 MCP 클라이언트입니다.".into()),
     }
 }
 
@@ -368,12 +369,14 @@ mod tests {
         assert!(patch_json_with_workspace(&cfg, "adr-note", Some(dir.path())).is_err());
         assert_eq!(fs::read_to_string(&cfg).unwrap(), r#"{"mcpServers":"keep me"}"#);
         fs::write(&cfg, "{}").unwrap();
-        patch_json_with_workspace(&cfg, "adr-note", Some(dir.path())).unwrap();
+        let workspace = dir.path().join("한글 문서 폴더");
+        patch_json_with_workspace(&cfg, "adr-note", Some(&workspace)).unwrap();
         let json: serde_json::Value = serde_json::from_slice(&fs::read(&cfg).unwrap()).unwrap();
         assert_eq!(json["mcpServers"]["adr-note"]["args"][1], "--workspace");
-        assert_eq!(json["mcpServers"]["adr-note"]["args"][2], dir.path().to_string_lossy().as_ref());
-        let toml = patch_codex_with_workspace("", "adr-note", Some(dir.path()));
+        assert_eq!(json["mcpServers"]["adr-note"]["args"][2], workspace.to_string_lossy().as_ref());
+        let toml = patch_codex_with_workspace("", "adr-note", Some(&workspace));
         assert!(toml.contains("--workspace"));
+        assert!(toml.contains("한글 문서 폴더"));
         let ping = serde_json::json!({"jsonrpc":"2.0", "id":42, "method":"ping"});
         assert_eq!(handle_mcp_request(&ping, dir.path()).unwrap()["result"], serde_json::json!({}));
     }

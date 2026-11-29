@@ -150,7 +150,7 @@ export const Modals: React.FC<ModalsProps> = ({
   const [meddraLang, setMeddraLang] = useState<'ko' | 'en'>('ko');
   const [meddraQuery, setMeddraQuery] = useState('');
   const [meddraHits, setMeddraHits] = useState<MeddraSearchHit[]>([]);
-  const [mcpLog, setMcpLog] = useState('KAERS 검증 · 문헌 조회 · 인과성 · 참고자료 도구 준비됨');
+  const [mcpLog, setMcpLog] = useState('설정을 등록한 뒤 해당 앱에서 연결을 확인하세요.');
   const [selectedTimelineIdx, setSelectedTimelineIdx] = useState<number | null>(null);
 
   useEffect(() => {
@@ -474,7 +474,7 @@ export const Modals: React.FC<ModalsProps> = ({
           </div>
         </div>
         <div style={{ fontSize: 11.5, color: 'var(--ink-soft)' }}>
-          API 키는 작업 폴더와 분리된 로컬 보안 폴더에 저장됩니다.
+          API 키는 작업 폴더와 분리해 보관됩니다.
         </div>
       </div>
 
@@ -1318,7 +1318,7 @@ export const Modals: React.FC<ModalsProps> = ({
       <div className="two-col">
         {['ChatGPT Desktop (Codex)', 'Claude Desktop', 'Antigravity / Cursor'].map((cli) => (
           <div key={cli} className="card">
-            <div className="card-head"><strong>{cli}</strong><span className="status-dot-sm" /></div>
+            <div className="card-head"><strong>{cli}</strong></div>
             <button
               type="button"
               className="btn-xs primary"
