@@ -920,7 +920,7 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
                 if output.status.success() {
                     write_result?;
                 }
-                Ok(output)
+                Ok::<_, std::io::Error>(output)
             }
         };
         let output = tokio::time::timeout(std::time::Duration::from_secs(90), run)
