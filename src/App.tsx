@@ -1069,7 +1069,7 @@ export const App: React.FC = () => {
   };
 
   /** 의심약 각각(최대 4종)에 대해 문헌을 조회하고, 대응 이상반응을 반응 힌트로 넘긴다. */
-  const fetchEvidenceForCase = async (target: AdrCase): Promise<LiteratureItem[]> => {
+  const fetchEvidenceForCase = async (target: AdrCase, signal?: AbortSignal): Promise<LiteratureItem[]> => {
     const drugs = Array.from(
       new Set(
         target.suspectRows
@@ -1082,6 +1082,7 @@ export const App: React.FC = () => {
     const list = drugs.length > 0 ? drugs : fallbackDrug ? [fallbackDrug] : [];
     const collected: LiteratureItem[] = [];
     for (let idx = 0; idx < list.length; idx += 1) {
+      if (signal?.aborted) break;
       const drug = list[idx];
       const reactionHint = target.adrRows[idx]?.term || target.adrRows[0]?.term || '';
       const partner =
@@ -1353,7 +1354,14 @@ export const App: React.FC = () => {
       }
 
       // Live literature for every suspect drug (reaction-matched paragraphs when available)
-      const collectedLit = await fetchEvidenceForCase(working).catch(() => [] as LiteratureItem[]);
+      const collectedLit = await new Promise<LiteratureItem[]>((resolve) => {
+        const done = (items: LiteratureItem[]) => { signal.removeEventListener('abort', abort); resolve(items); };
+        const abort = () => done([]);
+        signal.addEventListener('abort', abort, { once: true });
+        void fetchEvidenceForCase(working, signal).then(done, () => done([]));
+        if (signal.aborted) abort();
+      });
+      if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
       if (collectedLit.length > 0) {
         working = { ...working, evidence: collectedLit };
         changedCount += 1;

@@ -227,7 +227,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                   <div className="onb-option-stack">
                     <div className="onb-choice-card" style={{ display: 'block' }}>
                       <div className="onb-choice-title">ChatGPT로 로그인</div>
-                      <div className="onb-choice-sub">API 키 없이 ChatGPT 계정을 연결합니다. 이 PC에 Codex CLI가 필요합니다.</div>
+                      <div className="onb-choice-sub">API 키 없이 ChatGPT 계정을 연결합니다. 필요한 공식 구성요소는 자동으로 준비합니다.</div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
                         {codexStatus?.authenticated ? <strong>ChatGPT 로그인됨 ✓</strong> : <button type="button" className="btn-primary-sm" disabled={loggingIn || !codexStatus} onClick={async () => {
                           setLoggingIn(true);
