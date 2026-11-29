@@ -101,9 +101,15 @@ export function buildReportSystemPrompt(params: {
     ? '(비어 있는 새 보고서)'
     : [
         curCase.title ? `제목: ${curCase.title}` : '',
-        curCase.sexAge ? `환자: ${curCase.sexAge}${curCase.dx ? `, ${curCase.dx}` : ''}` : '',
-        curCase.suspectRows.length ? `의심약: ${curCase.suspectRows.map((s) => s.drug).join(', ')}` : '',
-        curCase.adrRows.length ? `이상반응: ${curCase.adrRows.map((a) => `${a.term}${a.meddra ? `(${a.meddra})` : ''}`).join(', ')}` : '',
+        `환자 성명: ${curCase.patientName.trim() || curCase.meta.some(m => /성명|환자명/.test(m.k) && m.v.trim()) ? '보고서에 기록됨' : '확인되지 않음'}`,
+        `등록번호: ${curCase.regNo.trim() || curCase.meta.some(m => /등록번호/.test(m.k) && m.v.trim()) ? '보고서에 기록됨' : '확인되지 않음'}`,
+        ...curCase.meta.filter(m => !/성명|환자명|등록번호/.test(m.k) && m.v.trim()).map(m => `${m.k}: ${m.v}`),
+        curCase.sexAge ? `성별/연령: ${curCase.sexAge}` : '',
+        curCase.dx ? `진단: ${curCase.dx}` : '',
+        curCase.suspectRows.length ? `의심약 표: ${JSON.stringify(curCase.suspectRows)}` : '',
+        curCase.concomRows.length ? `병용약 표: ${JSON.stringify(curCase.concomRows)}` : '',
+        curCase.adrRows.length ? `이상반응 표: ${JSON.stringify(curCase.adrRows)}` : '',
+        scope === 'edit' && curCase.rawEmr.trim() && curCase.rawEmr.trim() !== curCase.detail.trim() ? `EMR 원문:\n${curCase.rawEmr}` : '',
         curCase.detail.trim() ? `상세내용:\n${curCase.detail.slice(0, 1800)}` : '',
         curCase.opinion.trim() ? `검토의견:\n${curCase.opinion.slice(0, 1000)}` : '',
       ]
@@ -113,7 +119,7 @@ export function buildReportSystemPrompt(params: {
   const scopeRule =
     scope === 'edit'
       ? [
-          '- 명백한 오타만 edits로 제안한다. 약어·영어·문체·단순 띄어쓰기를 유지하고 revisedDetail, opinion, causality는 생략한다. 복용 여부 등 확인할 핵심 정보는 questions 문자열 배열로 반환한다.',
+          '- 명백한 오타만 edits로 제안한다. 약어·영어·문체·단순 띄어쓰기를 유지하고 revisedDetail, opinion, causality는 생략한다. 환자 정보, 약물 표, 상세내용과 EMR 원문을 대조한 뒤 실제로 빠졌거나 서로 상충하며 판정에 필요한 사항만 questions 문자열 배열로 간결하게 반환한다. 이미 보고서에 기재된 값을 없다고 말하지 않는다. 정보가 부족하더라도 임상적으로 확인할 필요가 없는 질문은 생략한다.',
         ]
       : scope === 'write'
         ? ['- 보고서에 들어갈 문장은 그대로 붙여넣을 수 있는 완성된 문장으로 쓴다.']

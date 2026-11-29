@@ -181,6 +181,7 @@ export const App: React.FC = () => {
   const [rightOpen, setRightOpen] = useState(true);
   const [curStep, setCurStep] = useState<WorkflowStep>(1);
   const [showRuby, setShowRuby] = useState(true);
+  const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
   const [policy, setPolicy] = useState<PolicyMode>('clinical');
   const [chatScope, setChatScope] = useState<ChatScope>('write');
   const [reportConfig, setReportConfig] = useState<ReportConfig>(DEFAULT_REPORT_CONFIG);
@@ -1425,6 +1426,7 @@ export const App: React.FC = () => {
         meddraCount={meddraCount}
       />
 
+      <div ref={setToolbarHost} className="workspace-toolbar" />
       <main className={wsClass} id="workspaceGrid">
         <ChatPane
           messages={messages}
@@ -1452,6 +1454,7 @@ export const App: React.FC = () => {
         />
 
         <A4Workspace
+          toolbarHost={toolbarHost}
           curCase={curCase}
           curStep={curStep}
           setStep={changeStep}
@@ -1463,6 +1466,7 @@ export const App: React.FC = () => {
           onUpdateCase={updateCurCase}
           onRunEdit={() => { void runEditProofread(); }}
           onRunReview={() => { void runReview(); }}
+          editBusy={editBusy}
           reviewBusy={reviewBusy}
           onApplyFix={(id) =>
             updateCurCase((p) => {
@@ -1535,9 +1539,7 @@ export const App: React.FC = () => {
           curStep={curStep}
           policy={policy}
           onChangePolicy={(p) => { void handleChangePolicy(p); }}
-          reportConfig={reportConfig}
           customDict={customDict}
-          editBusy={editBusy}
           editStatusMsg={editStatusMsg}
           reviewBusy={reviewBusy}
           reviewError={reviewError}

@@ -1,15 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Button } from '@astryxdesign/core/Button';
-import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
-import { TextInput } from '@astryxdesign/core/TextInput';
 import type { AdrCase, DeskTheme, PolicyMode } from '../types/adr';
-
-const caseSortOptions = [
-  { value: 'date', label: '날짜순' },
-  { value: 'patient', label: '환자별' },
-  { value: 'drug', label: '의심약별' },
-  { value: 'severity', label: '심각도순' },
-] as const;
 
 interface TopHeaderProps {
   theme: DeskTheme;
@@ -62,9 +52,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 }) => {
   const [popOpen, setPopOpen] = useState(false);
   const [searchQ, setSearchQ] = useState('');
-  const [sortMode, setSortMode] = useState<string>('date');
+  const [sortMode, setSortMode] = useState<'date' | 'patient' | 'drug' | 'severity'>('date');
   const headerRef = useRef<HTMLElement | null>(null);
-  const casePickerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!popOpen) return;
@@ -76,7 +65,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setPopOpen(false);
-        casePickerRef.current?.focus();
       }
     };
     document.addEventListener('mousedown', onMouseDown);
@@ -102,7 +90,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     });
 
   return (
-    <header className="top-shell" ref={headerRef} data-astryx-theme="neutral">
+    <header className="top-shell" ref={headerRef}>
       <div className="row-util">
         <div className="util-left">
           <button
@@ -137,7 +125,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           <button
             type="button"
             className={`autosave-pill ${autosaveOn ? '' : 'off'}`}
-            aria-pressed={autosaveOn}
             onClick={() => setAutosaveOn(!autosaveOn)}
           >
             <span className="autosave-dot" />
@@ -165,7 +152,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 key={t}
                 type="button"
                 aria-label={`테마 ${t}`}
-                aria-pressed={theme === t}
                 className={`theme-dot ${theme === t ? 'active' : ''}`}
                 data-t={t}
                 onClick={() => setTheme(t)}
@@ -183,45 +169,29 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               AI 도우미
             </button>
           )}
-          <Button
-            label="+ 새 보고서"
-            variant="primary"
-            onClick={onNewBlank}
-            icon={<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>}
-          >
-            새 보고서
-          </Button>
-          <Button
-            label="KAERS 8탭"
-            variant="ghost"
-            onClick={() => onOpenModal('kaers')}
-            icon={<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18M9 9v12" /></svg>}
-          />
-          <Button
-            label="참고자료 · 사전"
-            variant="ghost"
-            onClick={() => onOpenModal('ref', 'wiki')}
-            icon={<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" /></svg>}
-          />
+          <button type="button" className="ribbon-btn" onClick={onNewBlank}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><line x1="12" y1="18" x2="12" y2="12" /><line x1="9" y1="15" x2="15" y2="15" /></svg>
+            + 새 보고서
+          </button>
+          <button type="button" className="ribbon-btn" onClick={() => onOpenModal('kaers')}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="18" height="18" rx="2" /><line x1="3" y1="9" x2="21" y2="9" /><line x1="9" y1="21" x2="9" y2="9" /></svg>
+            KAERS 8탭
+          </button>
+          <button type="button" className="ribbon-btn" onClick={() => onOpenModal('ref', 'wiki')}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" /><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" /></svg>
+            참고자료 · 사전
+          </button>
         </div>
 
         <div className="actions-right">
-          <button
-            ref={casePickerRef}
-            type="button"
-            className="case-picker-btn"
-            aria-expanded={popOpen}
-            aria-controls={popOpen ? 'popCases' : undefined}
-            onClick={() => setPopOpen(!popOpen)}
-          >
+          <button type="button" className="case-picker-btn" onClick={() => setPopOpen(!popOpen)}>
             <span className="case-date-chip">{curCase.dateBadge}</span>
-            <span className="case-picker-label">{curCase.shortLabel}</span>
-            <span aria-hidden="true">▾</span>
+            <span>{curCase.shortLabel}</span>
+            <span>▾</span>
           </button>
 
           <select
             className="policy-select"
-            aria-label="인과성 평가 정책"
             value={policy}
             onChange={(e) => onChangePolicy(e.target.value as PolicyMode)}
           >
@@ -243,7 +213,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             type="button"
             id="btnToggleRight"
             className={`ribbon-btn ${rightOpen ? 'active' : ''}`}
-            aria-pressed={rightOpen}
             onClick={toggleRight}
             title="오른쪽 분석·검토 패널 접기/펼치기"
           >
@@ -255,29 +224,32 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
       {popOpen && (
         <div className="case-popover open" id="popCases">
-          <TextInput
-            type="search"
-            label="사례 검색"
-            isLabelHidden
-            hasAutoFocus
-            containerClassName="case-search-field"
+          <input
+            className="case-pop-search"
             placeholder="환자명, 등록번호, 의심약물, 증상으로 검색…"
             value={searchQ}
-            onChange={setSearchQ}
+            onChange={(e) => setSearchQ(e.target.value)}
           />
-          <SegmentedControl
-            className="case-sort-control"
-            value={sortMode}
-            onChange={setSortMode}
-            label="사례 정렬"
-            size="sm"
-          >
-            {caseSortOptions.map(({ value, label }) => (
-              <SegmentedControlItem key={value} value={value} label={label} />
+          <div className="case-sort-pills">
+            {(
+              [
+                ['date', '날짜순'],
+                ['patient', '환자별'],
+                ['drug', '의심약별'],
+                ['severity', '심각도순'],
+              ] as const
+            ).map(([k, lbl]) => (
+              <button
+                key={k}
+                type="button"
+                className={`sort-pill ${sortMode === k ? 'active' : ''}`}
+                onClick={() => setSortMode(k)}
+              >
+                {lbl}
+              </button>
             ))}
-          </SegmentedControl>
+          </div>
           <div className="case-list">
-            {filtered.length === 0 && <p className="case-list-empty">일치하는 사례가 없습니다.</p>}
             {filtered.map((c) => (
               <button
                 key={c.id}
@@ -286,7 +258,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 onClick={() => {
                   onSelectCase(c.id);
                   setPopOpen(false);
-                  casePickerRef.current?.focus();
                 }}
               >
                 <div className="case-item-top">
@@ -301,17 +272,18 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               </button>
             ))}
           </div>
-          <div className="case-pop-footer">
-            <span>{filtered.length}건</span>
-            <Button
-              label="예시 사례 불러오기"
-              size="sm"
+          <div style={{ borderTop: '1px solid var(--line)', marginTop: 8, paddingTop: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{cases.length}건</span>
+            <button
+              type="button"
+              className="btn-xs"
               onClick={() => {
                 onLoadSamples();
                 setPopOpen(false);
-                casePickerRef.current?.focus();
               }}
-            />
+            >
+              예시 사례 불러오기
+            </button>
           </div>
         </div>
       )}

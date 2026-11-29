@@ -1661,8 +1661,9 @@ export const Modals: React.FC<ModalsProps> = ({
                                         `${cat.key} 기준 ${idx + 1} 판정`
                                       )}
                                       <span className="crit-text">{txt}</span>
-                                      <input
-                                        type="text"
+                                      <div className="crit-note-wrap" data-value={ch.note}>
+                                      <textarea
+                                        rows={1}
                                         className="crit-note crit-note-side"
                                         aria-label={`${cat.key} 기준 ${idx + 1} 근거`}
                                         value={ch.note}
@@ -1670,6 +1671,7 @@ export const Modals: React.FC<ModalsProps> = ({
                                         title="클릭해 판정 사유를 직접 수정할 수 있습니다"
                                         onChange={(e) => updateWhoNote(cat.key, idx, e.target.value)}
                                       />
+                                      </div>
                                     </div>
                                   );
                                 })}
@@ -1927,15 +1929,38 @@ export const Modals: React.FC<ModalsProps> = ({
                 ? 0
                 : -1;
         const activeEvent = activeIdx >= 0 ? events[activeIdx] : null;
-        const uniqueTimes = Array.from(new Set(events.map((e) => e.time).filter(Boolean)));
-        const ticks =
-          uniqueTimes.length >= 2
-            ? [
-                uniqueTimes[0],
-                ...(uniqueTimes.length >= 3 ? [uniqueTimes[Math.floor(uniqueTimes.length / 2)]] : []),
-                uniqueTimes[uniqueTimes.length - 1],
-              ]
-            : ['투여 전처치', '투여 개시', '발현 시점', '처치 / 종료', '추적 회복'];
+        const datedEvents = events.map((event) => {
+          const match = event.time.trim().match(/^(\d{4}-\d{2}-\d{2})/);
+          const timestamp = match ? Date.parse(`${match[1]}T00:00:00Z`) : NaN;
+          return Number.isFinite(timestamp) ? timestamp : null;
+        });
+        const validDates = datedEvents.filter((date): date is number => date !== null);
+        const firstDate = validDates.length ? Math.min(...validDates) : null;
+        const lastDate = validDates.length ? Math.max(...validDates) : null;
+        const span = firstDate !== null && lastDate !== null ? lastDate - firstDate : 0;
+        const positionForDate = (date: number) => span > 0 && firstDate !== null
+          ? 6 + ((date - firstDate) / span) * 88
+          : 50;
+        const ticks = firstDate === null || lastDate === null ? [] : span === 0
+          ? [firstDate]
+          : [firstDate, firstDate + Math.floor(span / 172800000) * 86400000, lastDate]
+              .filter((date, index, values) => values.indexOf(date) === index);
+        const formatDate = (date: number) => new Date(date).toISOString().slice(0, 10);
+        const eventDetails = (event: typeof events[number]) => {
+          const sameName = (name: string) => name.trim() === event.label.trim() || name.split('(')[0].trim() === event.label.trim();
+          const adr = event.adr ? curCase.adrRows.find((row) => sameName(row.term)) : undefined;
+          const drug = !event.adr ? [...curCase.suspectRows, ...curCase.concomRows].find((row) => sameName(row.drug)) : undefined;
+          return [
+            event.detail,
+            drug && drug.drug !== event.label ? drug.drug : '',
+            drug?.doseNote ? `용량 ${drug.doseNote}` : '',
+            drug?.indication ? `투여 목적 ${drug.indication}` : '',
+            adr?.timeNote ? `경과 ${adr.timeNote}` : '',
+            adr?.sae ? `중대성 ${adr.sae}` : '',
+            adr?.action ? `조치 ${adr.action}` : '',
+            adr?.outcome ? `결과 ${adr.outcome}` : '',
+          ].filter(Boolean).filter((text, index, all) => all.indexOf(text) === index);
+        };
         return (
           <div className="modal wide" data-testid="timeline-horizontal-modal">
             <div className="modal-head">
@@ -1953,13 +1978,15 @@ export const Modals: React.FC<ModalsProps> = ({
                     <div className="htl-axis">
                       <span>약물 / 이상반응</span>
                       <div className="htl-ticks">
-                        {ticks.map((tk, i) => (
-                          <span key={`${tk}_${i}`}>{tk}</span>
+                        {ticks.map((tick) => (
+                          <span key={tick} style={{ left: `${positionForDate(tick)}%` }}>{formatDate(tick)}</span>
                         ))}
                       </div>
                     </div>
                     {events.map((t, idx) => {
-                      const hasBar = typeof t.endPct === 'number' && t.endPct > t.pct;
+                      const eventDate = datedEvents[idx];
+                      const position = eventDate === null ? null : positionForDate(eventDate);
+                      const details = eventDetails(t);
                       const isSelected = idx === activeIdx;
                       return (
                         <div
@@ -1970,33 +1997,28 @@ export const Modals: React.FC<ModalsProps> = ({
                           <div>
                             <div className="htl-lbl">{t.label}</div>
                             <div className="htl-sub">{t.time} · {t.tag}</div>
+                            {details.map((detail, detailIndex) => <div key={detailIndex} className="htl-detail">{detail}</div>)}
                           </div>
                           <div className="htl-track">
-                            {hasBar && (
-                              <div
-                                className={`htl-bar ${t.adr ? 'adr' : ''}`}
-                                style={{ left: `${t.pct}%`, width: `${(t.endPct as number) - t.pct}%` }}
-                              />
-                            )}
-                            <button
+                            {position !== null && <button
                               type="button"
-                              className={`tl-pin ${t.adr ? '' : 'drug'}`}
-                              style={{ left: `${t.pct}%` }}
+                              className={`tl-pin ${t.tag === '회복됨' ? 'recovered' : t.adr ? '' : 'drug'}`}
+                              style={{ left: `${position}%` }}
                               aria-label={`${t.label} ${t.time} 시점 상세`}
                               title={`${t.time} ${t.detail}`}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setSelectedTimelineIdx(idx);
-                                onToast(`${t.time} · ${t.label}: ${t.detail}`);
                               }}
-                            />
+                            />}
+                            {position === null && <button type="button" className="btn-xs htl-undated" aria-label={`${t.label} ${t.time} 시점 상세`} onClick={() => setSelectedTimelineIdx(idx)}>날짜 확인 필요</button>}
                           </div>
                         </div>
                       );
                     })}
                   </div>
                   <p style={{ fontSize: 11.5, color: 'var(--ink-muted)', margin: 0 }}>
-                    ● 원형 점: 이상반응 시점 · ◆ 마름모 점: 투여/전처치 시점 · 막대: 지속 구간 (행 또는 점을 클릭해 상세 내용 확인)
+                    ● 이상반응 · ◆ 의약품 · 초록색은 회복됨
                   </p>
                   {activeEvent && (
                     <div className="card" data-testid="timeline-selected-detail" style={{ background: 'var(--surface-sub)' }}>

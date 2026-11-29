@@ -1,6 +1,6 @@
 import React from 'react';
 import { BUILTIN_MEDICAL_TERMS } from '../constants/kaers';
-import type { AdrCase, PolicyMode, ReportConfig, WorkflowStep } from '../types/adr';
+import type { AdrCase, PolicyMode, WorkflowStep } from '../types/adr';
 import { detectForbiddenAbbrsLocal, formatMeddraKoCode } from '../utils/ruleEngine';
 
 interface RightPanelProps {
@@ -8,9 +8,7 @@ interface RightPanelProps {
   curStep: WorkflowStep;
   policy: PolicyMode;
   onChangePolicy: (policy: PolicyMode) => void;
-  reportConfig?: ReportConfig;
   customDict: string[];
-  editBusy?: boolean;
   editStatusMsg?: string;
   reviewBusy?: boolean;
   reviewError?: string;
@@ -46,9 +44,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   curStep,
   policy,
   onChangePolicy,
-  reportConfig,
   customDict,
-  editBusy = false,
   editStatusMsg = '',
   reviewBusy = false,
   reviewError = '',
@@ -150,7 +146,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
         {curStep === 2 && (
           <>
-            {!!curCase.editQuestions?.length && <section className="card"><strong>확인 필요</strong><ul>{curCase.editQuestions.map((q, i) => <li key={i}>{q}</li>)}</ul></section>}
             <div className="card">
               <div className="card-head">
                 <div className="card-title">
@@ -158,14 +153,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   ② 첨삭 ({curCase.fixes.length + proposals.length}건)
                 </div>
                 <div style={{ display: 'flex', gap: 4 }}>
-                  <button
-                    type="button"
-                    className="btn-xs primary"
-                    disabled={editBusy}
-                    onClick={onRunEdit}
-                  >
-                    {editBusy ? '첨삭 중…' : '첨삭 실행'}
-                  </button>
                   <button type="button" className="btn-xs" onClick={() => onOpenRefModal('dict')}>
                     예외 단어 ({customDict.length})
                   </button>
@@ -202,11 +189,18 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 curCase.fixes.length === 0 &&
                 proposals.length === 0 && (
                   <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                    검토할 첨삭 제안이 없습니다. 상단 [첨삭 실행]으로 오타·임상 표현을 검사하세요.
+                    검토할 첨삭 제안이 없습니다. 상단 [다시 첨삭]으로 본문을 검사하세요.
                   </div>
                 )
               )}
             </div>
+
+            {!!curCase.editQuestions?.length && (
+              <details className="card edit-questions">
+                <summary>확인할 내용 ({curCase.editQuestions.length})</summary>
+                <ul>{curCase.editQuestions.map((question, index) => <li key={index}>{question}</li>)}</ul>
+              </details>
+            )}
 
             {kopsWarns.map((w) => (
               <div key={w.orig} className="fix-card" style={{ borderColor: 'var(--red)', background: 'var(--red-bg)' }}>
@@ -345,25 +339,25 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               <div className="eval-rows">
                 <button type="button" className="eval-row" onClick={() => onOpenEvalModal('who')}>
                   <span className="eval-row-name">
-                    WHO-UMC 등급 {reportConfig?.evalTools.who && <span className="lit-role-tag" style={{ marginLeft: 4 }}>의견 반영</span>}
+                    WHO-UMC 등급
                   </span>
                   <span className="eval-row-val">{curCase.evalSummary.who}</span>
                 </button>
                 <button type="button" className="eval-row" onClick={() => onOpenEvalModal('kor')}>
                   <span className="eval-row-name">
-                    한국형 v2.0 체크 {reportConfig?.evalTools.kor && <span className="lit-role-tag" style={{ marginLeft: 4 }}>의견 반영</span>}
+                    한국형 v2.0 체크
                   </span>
                   <span className="eval-row-val">{curCase.evalSummary.kor}</span>
                 </button>
                 <button type="button" className="eval-row" onClick={() => onOpenEvalModal('naranjo')}>
                   <span className="eval-row-name">
-                    나란조 (Naranjo) {reportConfig?.evalTools.naranjo && <span className="lit-role-tag" style={{ marginLeft: 4 }}>의견 반영</span>}
+                    나란조 (Naranjo)
                   </span>
                   <span className="eval-row-val">{curCase.evalSummary.naranjo}</span>
                 </button>
                 <button type="button" className="eval-row" onClick={() => onOpenEvalModal('ctcae')}>
                   <span className="eval-row-name">
-                    CTCAE / 법정 SAE {reportConfig?.evalTools.ctcae && <span className="lit-role-tag" style={{ marginLeft: 4 }}>의견 반영</span>}
+                    CTCAE / 법정 SAE
                   </span>
                   <span className="eval-row-val">{curCase.evalSummary.ctcae}</span>
                 </button>

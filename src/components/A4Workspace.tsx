@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   KAERS_DRUG_ACTIONS,
   KAERS_OUTCOMES,
@@ -23,7 +24,25 @@ export const DOC_FONT_STACKS: Record<DocFont, { label: string; stack: string }> 
   mono: { label: '고정폭', stack: "'D2Coding', 'SF Mono', Menlo, Consolas, monospace" },
 };
 
+function WrappedCellInput(props: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { value: string }) {
+  return (
+    <span className="cell-wrap" data-value={props.value || props.placeholder || ''}>
+      <textarea {...props} rows={1} />
+    </span>
+  );
+}
+
+function WrappedCellSelect(props: React.SelectHTMLAttributes<HTMLSelectElement> & { value: string }) {
+  return (
+    <span className="cell-select-wrap">
+      <span className="cell-select-text" aria-hidden="true">{props.value}</span>
+      <select {...props} />
+    </span>
+  );
+}
+
 interface A4WorkspaceProps {
+  toolbarHost: HTMLElement | null;
   curCase: AdrCase;
   curStep: WorkflowStep;
   setStep: (s: WorkflowStep) => void;
@@ -36,6 +55,7 @@ interface A4WorkspaceProps {
   onRunEdit: () => void;
   onRunReview: () => void;
   reviewBusy?: boolean;
+  editBusy?: boolean;
   onApplyFix?: (id: string) => void;
   onUndoFix?: (id: string) => void;
   onOpenReportConfig: () => void;
@@ -47,6 +67,7 @@ interface A4WorkspaceProps {
 }
 
 export const A4Workspace: React.FC<A4WorkspaceProps> = ({
+  toolbarHost,
   curCase,
   curStep,
   setStep,
@@ -59,6 +80,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   onRunEdit,
   onRunReview,
   reviewBusy = false,
+  editBusy = false,
   onApplyFix,
   onUndoFix,
   onOpenReportConfig,
@@ -106,6 +128,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
     if (titleRef.current) titleRef.current.textContent = curCase.title;
     if (detailRef.current) detailRef.current.textContent = curCase.detail;
     if (opinionRef.current) opinionRef.current.textContent = curCase.opinion;
+    setEditingDetailRaw(false);
     // Reset DOM text unconditionally when switching cases.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [curCase.id]);
@@ -252,6 +275,9 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
     return segments;
   };
 
+  const inlineFixCount = buildRubySegments(curCase.detail, visibleFixes)
+    .filter((segment) => segment.kind === 'fix' && !segment.fix.applied).length;
+
   const sheetClasses = [
     'a4-sheet',
     blankMode ? 'blank-mode' : '',
@@ -274,6 +300,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
 
   return (
     <section className="doc-pane" id="docPane">
+      {toolbarHost && createPortal(<>
       <div className="step-bar-card">
         <div className="step-pills">
           {([1, 2, 3] as WorkflowStep[]).map((st, i) => (
@@ -308,16 +335,21 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
             <button
               type="button"
               className={`ruby-switch ${showRuby ? 'on' : ''}`}
-              onClick={() => setShowRuby(!showRuby)}
+              onClick={() => { setEditingDetailRaw(false); setShowRuby(!showRuby); }}
             >
               <span className="sw-track"><span className="sw-knob" /></span>
-              <span>글 위 제안</span>
+              <span>글 위 제안 {inlineFixCount}건</span>
+            </button>
+          )}
+          {curStep === 2 && (
+            <button type="button" className="btn-ghost-sm" disabled={editBusy} onClick={onRunEdit}>
+              {editBusy ? '첨삭 중…' : '다시 첨삭'}
             </button>
           )}
           <button
             type="button"
             className="btn-primary-sm"
-            disabled={curStep === 3 && reviewBusy}
+            disabled={(curStep === 3 && reviewBusy) || (curStep === 2 && editBusy)}
             onClick={() => {
               if (curStep === 1) {
                 setStep(2);
@@ -400,6 +432,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         </button>
       </div>
 
+      </>, toolbarHost)}
       <article
         className={sheetClasses}
         id="a4Sheet"
@@ -883,8 +916,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                 </button>
               </div>
             </div>
-            <div className="tbl-scroll">
-              <table className="a4-tight-tbl" style={{ minWidth: 670 }}>
+            <div className="tbl-scroll drug-table-container">
+              <table className="a4-tight-tbl drug-table" style={{ minWidth: 670 }}>
                 <thead>
                   <tr>
                     <th style={{ width: '17%' }}>의심의약품 (함량·경로)</th>
@@ -910,9 +943,9 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                     const kpicTarget = !isPlaceholderText(r.kpicQuery || r.drug) ? (r.kpicQuery || r.drug).trim() : '';
                     return (
                     <tr key={i}>
-                      <td>
-                        <input
-                          type="text"
+                      <td data-label="의심의약품 (함량·경로)">
+                        <WrappedCellInput
+
                           aria-label={`의심약명 ${i + 1}`}
                           className="cell-inp cell-inp-bold"
                           placeholder="의심약명 입력"
@@ -933,9 +966,9 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                           </a>
                         )}
                       </td>
-                      <td>
-                        <input
-                          type="text"
+                      <td data-label="용량">
+                        <WrappedCellInput
+
                           aria-label={`의심약 용량 ${i + 1}`}
                           className="cell-inp cell-inp-num"
                           placeholder="용량"
@@ -947,9 +980,9 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                         />
                         {r.doseNote && <div className="dose-sub">({r.doseNote})</div>}
                       </td>
-                      <td>
-                        <input
-                          type="text"
+                      <td data-label="횟수">
+                        <WrappedCellInput
+
                           aria-label={`의심약 횟수 ${i + 1}`}
                           className="cell-inp cell-inp-num"
                           value={r.freq}
@@ -959,9 +992,9 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                           }}
                         />
                       </td>
-                      <td>
-                        <input
-                          type="text"
+                      <td data-label="투여간격">
+                        <WrappedCellInput
+
                           aria-label={`의심약 투여간격 ${i + 1}`}
                           className="cell-inp cell-inp-num"
                           value={r.interval}
@@ -971,7 +1004,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                           }}
                         />
                       </td>
-                      <td>
+                      <td data-label="시작일">
                         <input
                           aria-label={`의심약 시작일 ${i + 1}`}
                           className={`date-mask-inp ${startInvalid ? 'date-invalid' : ''}`}
@@ -986,7 +1019,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                         />
                         {startInvalid && <div className="date-err-msg">날짜 오류</div>}
                       </td>
-                      <td>
+                      <td data-label="종료일">
                         <input
                           aria-label={`의심약 종료일 ${i + 1}`}
                           className={`date-mask-inp ${endInvalid || rangeInvalid ? 'date-invalid' : ''}`}
@@ -1005,9 +1038,9 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                           <div className="date-err-msg">시작일 이전</div>
                         ) : null}
                       </td>
-                      <td>
-                        <input
-                          type="text"
+                      <td data-label="투여 목적">
+                        <WrappedCellInput
+
                           aria-label={`의심약 투여 목적 ${i + 1}`}
                           className="cell-inp cell-inp-bold"
                           placeholder="투여 목적 입력"
@@ -1021,8 +1054,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                           <div className="meddra-sub-code">{formatMeddraKoCode(r.indication, r.meddraCode)}</div>
                         )}
                       </td>
-                      <td>
-                        <select
+                      <td data-label="투여 조치">
+                        <WrappedCellSelect
                           aria-label={`의심약 투여 조치 ${i}`}
                           className="cell-sel"
                           value={r.action}
@@ -1032,10 +1065,10 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                           }}
                         >
                           {KAERS_DRUG_ACTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
-                        </select>
+                        </WrappedCellSelect>
                       </td>
-                      <td>
-                        <select
+                      <td data-label="재투여 여부">
+                        <WrappedCellSelect
                           aria-label={`의심약 재투여 여부 ${i}`}
                           className="cell-sel"
                           value={r.rechallenge}
@@ -1045,7 +1078,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                           }}
                         >
                           {KAERS_RECHALLENGE_OPTS.map((o) => <option key={o} value={o}>{o}</option>)}
-                        </select>
+                        </WrappedCellSelect>
                       </td>
                       <td style={{ textAlign: 'center' }}>
                         <button type="button" className="tbl-del-btn" aria-label={`의심약 행 삭제 ${i + 1}`} onClick={() => onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.filter((_, idx) => idx !== i) }))}>×</button>
@@ -1082,8 +1115,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                 </button>
               </div>
             </div>
-            <div className="tbl-scroll">
-              <table className="a4-tight-tbl" style={{ minWidth: 670 }}>
+            <div className="tbl-scroll drug-table-container">
+              <table className="a4-tight-tbl drug-table" style={{ minWidth: 670 }}>
                 <thead>
                   <tr>
                     <th style={{ width: '17%' }}>병용의약품 (함량·경로)</th>
@@ -1109,9 +1142,9 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                       const kpicTarget = !isPlaceholderText(r.kpicQuery || r.drug) ? (r.kpicQuery || r.drug).trim() : '';
                       return (
                       <tr key={i}>
-                        <td>
-                          <input
-                            type="text"
+                        <td data-label="병용의약품 (함량·경로)">
+                          <WrappedCellInput
+
                             aria-label={`병용약명 ${i + 1}`}
                             className="cell-inp cell-inp-bold"
                             placeholder="병용약명 입력"
@@ -1132,9 +1165,9 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                             </a>
                           )}
                         </td>
-                        <td>
-                          <input
-                            type="text"
+                        <td data-label="용량">
+                          <WrappedCellInput
+
                             aria-label={`병용약 용량 ${i + 1}`}
                             className="cell-inp cell-inp-num"
                             placeholder="용량"
@@ -1146,9 +1179,9 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                           />
                           {r.doseNote && <div className="dose-sub">({r.doseNote})</div>}
                         </td>
-                        <td>
-                          <input
-                            type="text"
+                        <td data-label="횟수">
+                          <WrappedCellInput
+
                             aria-label={`병용약 횟수 ${i + 1}`}
                             className="cell-inp cell-inp-num"
                             value={r.freq}
@@ -1158,9 +1191,9 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                             }}
                           />
                         </td>
-                        <td>
-                          <input
-                            type="text"
+                        <td data-label="투여간격">
+                          <WrappedCellInput
+
                             aria-label={`병용약 투여간격 ${i + 1}`}
                             className="cell-inp cell-inp-num"
                             value={r.interval}
@@ -1170,7 +1203,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                             }}
                           />
                         </td>
-                        <td>
+                        <td data-label="시작일">
                           <input
                             aria-label={`병용약 시작일 ${i + 1}`}
                             className={`date-mask-inp ${startInvalid ? 'date-invalid' : ''}`}
@@ -1185,7 +1218,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                           />
                           {startInvalid && <div className="date-err-msg">날짜 오류</div>}
                         </td>
-                        <td>
+                        <td data-label="종료일">
                           <input
                             aria-label={`병용약 종료일 ${i + 1}`}
                             className={`date-mask-inp ${endInvalid || rangeInvalid ? 'date-invalid' : ''}`}
@@ -1204,9 +1237,9 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                             <div className="date-err-msg">시작일 이전</div>
                           ) : null}
                         </td>
-                        <td>
-                          <input
-                            type="text"
+                        <td data-label="투여 목적">
+                          <WrappedCellInput
+
                             aria-label={`병용약 투여 목적 ${i + 1}`}
                             className="cell-inp cell-inp-bold"
                             placeholder="투여 목적 입력"
@@ -1220,8 +1253,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                             <div className="meddra-sub-code">{formatMeddraKoCode(r.indication, r.meddraCode)}</div>
                           )}
                         </td>
-                        <td>
-                          <select
+                        <td data-label="투여 조치">
+                          <WrappedCellSelect
                             aria-label={`병용약 투여 조치 ${i + 1}`}
                             className="cell-sel"
                             value={r.action}
@@ -1231,11 +1264,11 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                             }}
                           >
                             {KAERS_DRUG_ACTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
-                          </select>
+                          </WrappedCellSelect>
                         </td>
-                        <td>
-                          <input
-                            type="text"
+                        <td data-label="비고 (감별 사유)">
+                          <WrappedCellInput
+
                             aria-label={`병용약 비고 ${i + 1}`}
                             className="cell-inp"
                             placeholder="감별 사유 입력"
