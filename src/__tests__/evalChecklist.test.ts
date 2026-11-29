@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { createBlankCase } from '../data/seedCases';
 import type { AdrCase, AdrRow, ConcomRow, SuspectRow } from '../types/adr';
 import {
+  deriveClinicalFacts,
   deriveClinicalFactsForPair,
   shortCtcaeLabel,
   shortNaranjoScore,
@@ -81,19 +82,21 @@ describe('pair (의심약 × 이상반응) 단위 팩트 도출', () => {
     const ir = deriveClinicalFactsForPair(c, c.adrRows[0], c.suspectRows[0]);
     expect(ir.temporalOk).toBe(true);
     expect(ir.dechallengeImproved).toBe(true);
-    expect(ir.ctcaeGrade).toBe(3);
+    expect(ir.ctcaeGrade).toBe(0); // SAE만으로 CTCAE 등급을 확정하지 않는다.
     expect(ir.saeMedicallyImportant).toBe(true);
     expect(ir.saeHospitalization).toBe(false);
 
     const cdi = deriveClinicalFactsForPair(c, c.adrRows[1], c.suspectRows[0]);
-    expect(cdi.ctcaeGrade).toBe(3);
+    expect(cdi.ctcaeGrade).toBe(0);
     expect(cdi.saeHospitalization).toBe(true);
     expect(cdi.temporalOk).toBe(true); // 11-01 투여 → 11-15 발현
 
     const severe = deriveClinicalFactsForPair(c, { ...c.adrRows[0], sae: '중대 (생명을 위협함)' }, null);
-    expect(severe.ctcaeGrade).toBe(4);
+    expect(severe.ctcaeGrade).toBe(0);
+    expect(deriveClinicalFactsForPair(c, { ...c.adrRows[0], sae: '사망' }, null).saeMedicallyImportant).toBe(true);
+    expect(deriveClinicalFactsForPair(c, { ...c.adrRows[0], sae: '생명 위협' }, null).saeMedicallyImportant).toBe(true);
     const mild = deriveClinicalFactsForPair(c, { ...c.adrRows[0], sae: '비중대' }, null);
-    expect(mild.ctcaeGrade).toBe(2);
+    expect(mild.ctcaeGrade).toBe(0);
   });
 
   test('의심약이 이상반응보다 늦게 시작했으면 시간적 선후관계를 위반으로 본다', () => {
@@ -122,6 +125,33 @@ describe('pair (의심약 × 이상반응) 단위 팩트 도출', () => {
       ],
     });
     expect(deriveClinicalFactsForPair(noHit, noHit.adrRows[0], noHit.suspectRows[0]).labelStatus).toBe('unknown');
+  });
+});
+
+describe('보고서 전체 중대 보고 표시', () => {
+  test('한 사건이라도 중대면 사례 단위 팩트가 중대로 계산된다 (비중대 사건과 섞여도)', () => {
+    const c = caseWith({
+      adrRows: [
+        adrRow({ term: '발열', startDate: '2026-11-02', outcome: '회복됨', sae: '비중대' }),
+        adrRow({ term: '저혈압', startDate: '2026-11-02', outcome: '회복됨', sae: '중대 (의학적으로 중요)' }),
+      ],
+      suspectRows: [suspectRow({ drug: 'ceftriaxone 2g IV', startDate: '2026-11-01', action: '투여중지' })],
+    });
+    const facts = deriveClinicalFacts(c);
+    expect(facts).not.toBeNull();
+    expect(facts?.saeMedicallyImportant).toBe(true);
+    expect(facts?.ctcaeGrade).toBe(0);
+  });
+
+  test('모든 사건이 비중대면 사례 단위 중대성은 거짓이다', () => {
+    const c = caseWith({
+      adrRows: [adrRow({ term: '발열', startDate: '2026-11-02', outcome: '회복됨', sae: '비중대' })],
+      suspectRows: [suspectRow({ drug: 'ceftriaxone 2g IV', startDate: '2026-11-01' })],
+    });
+    const facts = deriveClinicalFacts(c);
+    expect(facts?.saeMedicallyImportant).toBe(false);
+    expect(facts?.saeHospitalization).toBe(false);
+    expect(facts?.ctcaeGrade).toBe(0);
   });
 });
 

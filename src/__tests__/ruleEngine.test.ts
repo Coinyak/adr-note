@@ -18,6 +18,13 @@ import {
 import { classifyChatIntent } from '../utils/chatPrompt';
 import type { AdrCase, ReportConfig } from '../types/adr';
 
+test('본문의 체중은 단일 값일 때 빈 환자 정보에 채운다', () => {
+  expect(parsePatientMetaFromText('체중 68 kg', [])).toContainEqual({ k: '체중', v: '68 kg' });
+  expect(parsePatientMetaFromText('체중 60 kg, weight 60.0 kg', [])).toContainEqual({ k: '체중', v: '60 kg' });
+  expect(parsePatientMetaFromText('체중 68 kg, 이후 체중 70 kg', [])).not.toContainEqual({ k: '체중', v: '68 kg' });
+  expect(parsePatientMetaFromText('체중 68 kg', [{ k: '체중', v: '70 kg' }])).toContainEqual({ k: '체중', v: '70 kg' });
+});
+
 const baseConfig: ReportConfig = {
   sections: {
     patient: true,

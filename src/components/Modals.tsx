@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BUILTIN_MEDICAL_TERMS,
   BUILTIN_TERM_PACKS,
@@ -8,6 +8,7 @@ import {
 import {
   hasSecretSafe,
   importMeddraTextSafe,
+  loginCodexSafe,
   registerMcpClientSafe,
   saveSecretSafe,
   searchMeddraSafe,
@@ -119,6 +120,10 @@ export const Modals: React.FC<ModalsProps> = ({
   onUpdateEvalSummary,
   onToast,
 }) => {
+  const llmConfigRef = useRef(llmConfig);
+  llmConfigRef.current = llmConfig;
+  const setLlmConfigRef = useRef(setLlmConfig);
+  setLlmConfigRef.current = setLlmConfig;
   const [ruleInput, setRuleInput] = useState('');
   const [openAiKey, setOpenAiKey] = useState('');
   const [anthropicKey, setAnthropicKey] = useState('');
@@ -228,18 +233,33 @@ export const Modals: React.FC<ModalsProps> = ({
   );
 
   const toggleEnabledProvider = async (id: string, enable: boolean) => {
-    const cur = llmConfig.enabledProviders || [];
+    const current = llmConfigRef.current;
+    const cur = current.enabledProviders || [];
     const nextEnabled = enable
       ? Array.from(new Set([...cur, id]))
       : cur.filter((x) => x !== id);
-    const resetActive = !enable && llmConfig.provider === id;
+    const resetActive = !enable && current.provider === id;
     const nextCfg: LlmConfig = {
-      ...llmConfig,
+      ...current,
       enabledProviders: nextEnabled,
       ...(resetActive ? { provider: 'auto', model: '' } : {}),
     };
     setLlmConfig(nextCfg);
     await onRefreshProviders(nextCfg);
+  };
+
+  const connectCodex = async () => {
+    onToast('브라우저에서 ChatGPT 로그인을 완료해 주세요.');
+    try {
+      await loginCodexSafe();
+      const current = llmConfigRef.current;
+      const next: LlmConfig = { ...current, provider: 'codexCli', model: '', enabledProviders: Array.from(new Set([...(current.enabledProviders || []), 'codexCli'])) };
+      setLlmConfigRef.current(next);
+      await onRefreshProviders(next);
+      onToast('ChatGPT 연결을 완료했습니다.');
+    } catch (error) {
+      onToast(`ChatGPT 로그인 실패: ${String(error)}`);
+    }
   };
 
   const setProviderVisibleModels = (providerId: string, nextModels: string[]) => {
@@ -449,6 +469,38 @@ export const Modals: React.FC<ModalsProps> = ({
         </div>
       </div>
 
+      <div className="card">
+        <div className="card-head"><strong>자동 전환 순서</strong></div>
+        {(() => {
+          const available = providerStatuses.filter((provider) => provider.available);
+          const saved = llmConfig.fallbackOrder || ['ollamaLocal', 'ollamaCloud', 'openAiApi', 'codexCli', 'anthropicApi', 'claudeCli', 'geminiApi', 'geminiCli', 'openRouterApi', 'customOpenAi'];
+          const ordered = [...available].sort((a, b) => {
+            const left = saved.indexOf(a.id);
+            const right = saved.indexOf(b.id);
+            return (left < 0 ? 999 : left) - (right < 0 ? 999 : right);
+          });
+          return ordered.map((provider, index) => (
+            <div key={provider.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ flex: 1 }}>{provider.label}</span>
+              <button type="button" className="btn-xs" aria-label={`${provider.label} 순서 올리기`} disabled={index === 0} onClick={() => {
+                const ids = Array.from(new Set([...saved, ...ordered.map((item) => item.id)]));
+                const a = ids.indexOf(ordered[index - 1].id);
+                const b = ids.indexOf(provider.id);
+                [ids[a], ids[b]] = [ids[b], ids[a]];
+                setLlmConfig({ ...llmConfig, fallbackOrder: ids });
+              }}>↑</button>
+              <button type="button" className="btn-xs" aria-label={`${provider.label} 순서 내리기`} disabled={index === ordered.length - 1} onClick={() => {
+                const ids = Array.from(new Set([...saved, ...ordered.map((item) => item.id)]));
+                const a = ids.indexOf(provider.id);
+                const b = ids.indexOf(ordered[index + 1].id);
+                [ids[a], ids[b]] = [ids[b], ids[a]];
+                setLlmConfig({ ...llmConfig, fallbackOrder: ids });
+              }}>↓</button>
+            </div>
+          ));
+        })()}
+      </div>
+
       <div className="two-col">
         <div className="card">
           <div className="card-head">
@@ -463,6 +515,12 @@ export const Modals: React.FC<ModalsProps> = ({
                 return (
                   <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11.5, gap: 6 }}>
                     <span><b>{p.label}</b><br /><span style={{ color: 'var(--ink-muted)', fontSize: 10.5 }}>{p.detail}</span></span>
+                    {p.id === 'codexCli' && (
+                      <span style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+                      <button type="button" className="btn-xs" disabled={!p.installed} onClick={() => { void connectCodex(); }}>ChatGPT 로그인</button>
+                      {!p.installed && <a href="https://developers.openai.com/codex/cli" target="_blank" rel="noopener noreferrer">Codex 설치 안내 ↗</a>}
+                      </span>
+                    )}
                     <button
                       type="button"
                       className={`btn-xs ${p.available ? '' : 'primary'}`}
@@ -1277,6 +1335,7 @@ export const Modals: React.FC<ModalsProps> = ({
           setLlmConfig={setLlmConfig}
           providerStatuses={providerStatuses}
           onRefreshProviders={onRefreshProviders}
+          onLoginCodex={connectCodex}
           policy={policy}
           onChangePolicy={onChangePolicy}
           reportConfig={reportConfig}

@@ -26,6 +26,7 @@ pub fn run() {
             commands::search_meddra_cmd,
             commands::fetch_literature_cmd,
             commands::detect_providers_cmd,
+            commands::login_codex_cmd,
             commands::save_secret_cmd,
             commands::has_secret_cmd,
             commands::send_llm_chat_cmd,

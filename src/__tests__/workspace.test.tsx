@@ -253,6 +253,27 @@ describe('ADR Note workspace & home library integration', () => {
     }
   });
 
+  test('explains provider rate limits when an AI review receives HTTP 429', async () => {
+    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: false,
+      offlinePreview: false,
+      error: 'Ollama 오류 (429 Too Many Requests)',
+    });
+    try {
+      const { container } = render(<App />);
+      openNewBlankInEditor();
+      const editor = container.querySelector<HTMLDivElement>('[data-asec="detail"] .a4-editor')!;
+      editor.textContent = '합성 사례입니다.';
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      expect(await screen.findByText(/제공자의 사용량 또는 요청 빈도 제한을 확인해 주세요/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
+    } finally {
+      chat.mockRestore();
+    }
+  });
+
   test('renders 7-section KAERS A4 workspace with 한글(숫자) MedDRA and official KAERS dropdowns', () => {
     render(<App />);
     loadSamplesAndOpenFirstFromHome();
@@ -417,6 +438,8 @@ describe('ADR Note workspace & home library integration', () => {
     fireEvent.click(screen.getByRole('button', { name: '설정' }));
     const wizard = screen.getByTestId('onboarding-wizard');
     expect(within(wizard).getByRole('heading', { name: '어떤 방식으로 AI를 연결할까요?' })).toBeInTheDocument();
+    expect(within(wizard).getByRole('button', { name: 'ChatGPT 로그인' })).toBeInTheDocument();
+    expect(within(wizard).getByRole('link', { name: /Codex 설치 안내/ })).toHaveAttribute('href', 'https://developers.openai.com/codex/cli');
     expect(await within(wizard).findByText(/바로 연결 가능 감지됨/)).toBeInTheDocument();
     fireEvent.click(within(wizard).getByRole('button', { name: '인과성 기준' }));
     expect(within(wizard).getByRole('heading', { name: '인과성 평가 기준' })).toBeInTheDocument();
@@ -430,6 +453,32 @@ describe('ADR Note workspace & home library integration', () => {
     fireEvent.click(screen.getByRole('button', { name: '문서 목록' }));
     fireEvent.click(screen.getByRole('button', { name: '설정' }));
     expect(screen.getByRole('heading', { name: '어떤 방식으로 AI를 연결할까요?' })).toBeInTheDocument();
+  });
+
+  test('로그인 도중 자세한 설정으로 전환해도 개인정보 보호 설정을 보존한다', async () => {
+    let finishLogin!: () => void;
+    const login = vi.spyOn(tauriBridge, 'loginCodexSafe').mockImplementation(() => new Promise<void>((resolve) => { finishLogin = resolve; }));
+    const detect = vi.spyOn(tauriBridge, 'detectProvidersSafe').mockResolvedValue([
+      { id: 'codexCli', label: 'ChatGPT / Codex', category: 'subscription_cli', installed: true, available: false, detail: '로그인 필요', models: [] },
+    ]);
+    try {
+      window.localStorage.setItem('adr_note_settings_v1', JSON.stringify({ onboardingDone: true, llmConfig: { provider: 'auto', maskPhiForCloud: false, enabledProviders: [] } }));
+      render(<App />);
+      fireEvent.click(screen.getByRole('button', { name: '설정' }));
+      const wizard = screen.getByTestId('onboarding-wizard');
+      const loginButton = within(wizard).getByRole('button', { name: 'ChatGPT 로그인' });
+      await waitFor(() => expect(loginButton).toBeEnabled());
+      fireEvent.click(loginButton);
+      fireEvent.click(within(wizard).getByRole('button', { name: '자세한 설정' }));
+      const masking = screen.getByRole('checkbox', { name: '클라우드 전송 시 성명·등록번호 자동 마스킹' });
+      fireEvent.click(masking);
+      await act(async () => { finishLogin(); });
+      expect(masking).toBeChecked();
+      await waitFor(() => expect(JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}').llmConfig).toMatchObject({ provider: 'codexCli', maskPhiForCloud: true }));
+    } finally {
+      login.mockRestore();
+      detect.mockRestore();
+    }
   });
 
   test('auto-opens single-card deck onboarding on first launch without noisy unconfigured pills', async () => {
@@ -753,5 +802,238 @@ describe('ADR Note workspace & home library integration', () => {
     // Open 전체 근거표 from RightPanel evidence card
     fireEvent.click(within(rightPane).getByRole('button', { name: '전체 근거표' }));
     expect(screen.getByTestId('evidence-modal')).toBeInTheDocument();
+  });
+
+  test('review proposes splitting distinct-diagnosis events only on acceptance and eval cards keep one value each', async () => {
+    const reviewReply =
+      '```adr-update\n' +
+      JSON.stringify({
+        title: '합성 다중 사례 보고서',
+        patient: { name: '김OO', regNo: '2405-0001', sexAge: '여/70세', dept: '내과' },
+        adrRows: [
+          { term: '저혈당', startDate: '2026-11-02', outcome: '회복됨', sae: '중대 (의학적으로 중요)', action: '포도당 정맥주사' },
+          { term: '횡문근융해', startDate: '2026-11-05', outcome: '회복중', sae: '중대 (입원/연장)', action: '수액 요법' },
+          { term: '세로토닌 증후군', startDate: '2026-11-08', outcome: '회복됨', sae: '중대 (생명위협)', action: '약물 중단' },
+        ],
+        suspectRows: [
+          { drug: '합성의심약A 500mg PO', startDate: '2026-11-01', endDate: '2026-11-02', action: '투여중지', rechallenge: '재투여하지 않음' },
+          { drug: '합성의심약B 20mg PO', startDate: '2026-11-01', endDate: '2026-11-08', action: '투여중지', rechallenge: '재투여하지 않음' },
+        ],
+        concomRows: [{ drug: '합성병용약 5mg PO', startDate: '2026-11-01', action: '용량변경없음', note: '기저 복용약' }],
+        reportSplit: {
+          reason: '저혈당·횡문근융해·세로토닌 증후군은 서로 다른 진단이라 사건별 보고서가 필요함',
+          events: [
+            { term: '저혈당', drug: '합성의심약A 500mg PO' },
+            { term: '횡문근융해', drug: '합성의심약B 20mg PO' },
+            { term: '세로토닌 증후군', drug: '합성의심약B 20mg PO' },
+          ],
+        },
+        causality: {
+          pairs: [
+            { term: '저혈당', drug: '합성의심약A 500mg PO', who: 'Certain (확실함)', kor: '13점 (Certain)', naranjo: '9점 (Definite)', ctcae: 'CTCAE G3', sae: '중대 (의학적으로 중요)', outcome: '회복됨' },
+            { term: '횡문근융해', drug: '합성의심약B 20mg PO', who: 'Probable (상당히 확실함)', kor: '9점 (Probable)', naranjo: '6점 (Probable)', ctcae: 'CTCAE G3', sae: '중대 (입원/연장)', outcome: '회복중' },
+            { term: '세로토닌 증후군', drug: '합성의심약B 20mg PO', who: 'Possible (가능함)', kor: '5점 (Possible)', naranjo: '4점 (Possible)', ctcae: 'CTCAE G4', sae: '중대 (생명위협)', outcome: '회복됨' },
+          ],
+        },
+      }) +
+      '\n```';
+    const chat = vi
+      .spyOn(tauriBridge, 'sendLlmChatSafe')
+      .mockResolvedValue({ ok: true, data: { reply: reviewReply, providerUsed: 'test', phiMasked: false } });
+    try {
+      render(<App />);
+      openNewBlankInEditor();
+      const detailEditor = document.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      detailEditor.textContent = '합성의심약 투여 후 저혈당, 횡문근융해, 세로토닌 증후군이 각각 발생하였다.';
+      fireEvent.blur(detailEditor);
+
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      fireEvent.click(await screen.findByRole('button', { name: '자동 판정' }));
+
+      const rightPane = document.getElementById('rightPane')!;
+      // 리뷰가 끝나면 분리 제안 카드가 뜬다 (자동으로 나누지 않는다)
+      await waitFor(() => {
+        expect(within(rightPane).getByText('보고서 분리 제안')).toBeInTheDocument();
+      });
+      expect(within(rightPane).getByRole('button', { name: /사건별 문서로 분리 \(적용\)/ })).toBeInTheDocument();
+      expect(within(rightPane).getByRole('button', { name: '거부' })).toBeInTheDocument();
+
+      // 평가 카드는 카드마다 값 하나만 보여준다 (쌍별 나열 없음), 쌍별 목록은 유지된다
+      const whoCard = within(rightPane).getByRole('button', { name: /WHO-UMC 등급/ });
+      expect(whoCard).toHaveTextContent('Probable');
+      expect(whoCard.textContent).not.toContain('건:');
+      expect(within(rightPane).getByText(/쌍별 평가 \(3건\)/)).toBeInTheDocument();
+
+      // 수락 전에는 여전히 한 문서에 이상반응 3행이 있다
+      expect((screen.getByLabelText('이상반응명 1') as HTMLInputElement).value).toBe('저혈당');
+      expect(screen.getByLabelText('이상반응명 3')).toBeInTheDocument();
+
+      // 수락하면 사건마다 새 문서가 생긴다
+      fireEvent.click(within(rightPane).getByRole('button', { name: /사건별 문서로 분리 \(적용\)/ }));
+      await waitFor(() => {
+        expect(screen.getByText(/사건 3건으로 보고서를 분리했습니다/)).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: '문서 목록' }));
+      expect(screen.getByTestId('home-doc-count')).toHaveTextContent('4건');
+      expect(screen.getByText('합성 다중 사례 보고서 — 저혈당')).toBeInTheDocument();
+
+      // 저혈당 문서는 그 사건의 의심약·평가만 따로 갖고 공통 정보는 복사된다
+      const hypoglycemiaCard = screen.getByText('합성 다중 사례 보고서 — 저혈당').closest('article')!;
+      fireEvent.click(hypoglycemiaCard.querySelector('.doc-card-open') as HTMLButtonElement);
+      expect((screen.getByLabelText('이상반응명 1') as HTMLInputElement).value).toBe('저혈당');
+      expect(screen.queryByLabelText('이상반응명 2')).not.toBeInTheDocument();
+      expect((screen.getByLabelText('병용약명 1') as HTMLInputElement).value).toContain('합성병용약');
+      const splitRightPane = document.getElementById('rightPane')!;
+      expect(within(splitRightPane).getByRole('button', { name: /WHO-UMC 등급/ })).toHaveTextContent('Certain');
+
+      // 원본 문서는 그대로 3행을 유지한다
+      fireEvent.click(screen.getByRole('button', { name: '문서 목록' }));
+      const originalCard = screen.getByText('합성 다중 사례 보고서', { exact: true }).closest('article')!;
+      fireEvent.click(originalCard.querySelector('.doc-card-open') as HTMLButtonElement);
+      expect((screen.getByLabelText('이상반응명 1') as HTMLInputElement).value).toBe('저혈당');
+      expect((screen.getByLabelText('이상반응명 2') as HTMLInputElement).value).toBe('횡문근융해');
+      expect((screen.getByLabelText('이상반응명 3') as HTMLInputElement).value).toBe('세로토닌 증후군');
+    } finally {
+      chat.mockRestore();
+    }
+  });
+
+  test('symptom grouping stays a from→to card and only merges ADR rows on apply', async () => {
+    const reviewReply =
+      '```adr-update\n' +
+      JSON.stringify({
+        title: '합성 주입 사례 보고서',
+        adrRows: [
+          { term: '발열', startDate: '2026-11-02', outcome: '회복됨', sae: '비중대' },
+          { term: '오한', startDate: '2026-11-02', outcome: '회복됨', sae: '비중대' },
+          { term: '저혈압', startDate: '2026-11-02', outcome: '회복됨', sae: '중대 (의학적으로 중요)' },
+        ],
+        suspectRows: [
+          { drug: '합성주입제 100mg IV', startDate: '2026-11-01', endDate: '2026-11-02', action: '투여중지', rechallenge: '재투여하지 않음' },
+        ],
+        symptomGroups: [
+          { symptoms: ['발열', '오한', '저혈압'], diagnosis: '주입관련반응', reason: '주입 중 하나의 반응으로 설명됨' },
+        ],
+      }) +
+      '\n```';
+    const chat = vi
+      .spyOn(tauriBridge, 'sendLlmChatSafe')
+      .mockResolvedValue({ ok: true, data: { reply: reviewReply, providerUsed: 'test', phiMasked: false } });
+    try {
+      render(<App />);
+      openNewBlankInEditor();
+      const detailEditor = document.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      detailEditor.textContent = '주입 시작 1시간 뒤 발열 오한 저혈압이 함께 나타나 수액 부하 후 회복되었다.';
+      fireEvent.blur(detailEditor);
+
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      fireEvent.click(await screen.findByRole('button', { name: '자동 판정' }));
+
+      const rightPane = document.getElementById('rightPane')!;
+      await waitFor(() => {
+        expect(within(rightPane).getByText('증상 묶기 제안 (진단명으로 보고)')).toBeInTheDocument();
+      });
+      // from→to 카드 형태: 증상 나열 → 진단명 (적용)
+      expect(within(rightPane).getByText(/증상 행: "발열 · 오한 · 저혈압"/)).toBeInTheDocument();
+      expect(within(rightPane).getByRole('button', { name: '주입관련반응 (적용)' })).toBeInTheDocument();
+
+      // 적용 전에는 자동 묶음 없이 증상 3행이 그대로다
+      expect((screen.getByLabelText('이상반응명 1') as HTMLInputElement).value).toBe('발열');
+      expect((screen.getByLabelText('이상반응명 2') as HTMLInputElement).value).toBe('오한');
+      expect((screen.getByLabelText('이상반응명 3') as HTMLInputElement).value).toBe('저혈압');
+
+      // 적용을 눌렀을 때만 증상 행이 진단명 한 행으로 묶인다
+      fireEvent.click(within(rightPane).getByRole('button', { name: '주입관련반응 (적용)' }));
+      await waitFor(() => {
+        expect((screen.getByLabelText('이상반응명 1') as HTMLInputElement).value).toBe('주입관련반응');
+      });
+      expect(screen.queryByLabelText('이상반응명 2')).not.toBeInTheDocument();
+      expect(within(rightPane).getByText('표 반영됨 ✓')).toBeInTheDocument();
+    } finally {
+      chat.mockRestore();
+    }
+  });
+
+  test('rejecting the split keeps multiple events in one report as a normal flow with per-pair grades', async () => {
+    const reviewReply =
+      '```adr-update\n' +
+      JSON.stringify({
+        title: '합성 다중 사례 (미분리 흐름)',
+        adrRows: [
+          { term: '저혈당', startDate: '2026-11-02', outcome: '회복됨', sae: '중대 (의학적으로 중요)' },
+          { term: '횡문근융해', startDate: '2026-11-05', outcome: '회복중', sae: '비중대' },
+        ],
+        suspectRows: [
+          { drug: '합성의심약C 10mg PO', startDate: '2026-11-01', endDate: '2026-11-02', action: '투여중지', rechallenge: '재투여하지 않음' },
+          { drug: '합성의심약D 40mg PO', startDate: '2026-11-01', endDate: '2026-11-05', action: '투여중지', rechallenge: '재투여하지 않음' },
+        ],
+        reportSplit: {
+          reason: '서로 다른 진단의 이상반응이라 사건별 보고서를 제안함',
+          events: [
+            { term: '저혈당', drug: '합성의심약C 10mg PO' },
+            { term: '횡문근융해', drug: '합성의심약D 40mg PO' },
+          ],
+        },
+        causality: {
+          pairs: [
+            { term: '저혈당', drug: '합성의심약C 10mg PO', who: 'Certain (확실함)', kor: '13점 (Certain)', naranjo: '9점 (Definite)', ctcae: 'CTCAE G3', sae: '중대 (의학적으로 중요)', outcome: '회복됨' },
+            { term: '횡문근융해', drug: '합성의심약D 40mg PO', who: 'Possible (가능함)', kor: '3점 (Possible)', naranjo: '2점 (Possible)', ctcae: 'CTCAE G2', sae: '비중대', outcome: '회복중' },
+          ],
+        },
+      }) +
+      '\n```';
+    const chat = vi
+      .spyOn(tauriBridge, 'sendLlmChatSafe')
+      .mockResolvedValue({ ok: true, data: { reply: reviewReply, providerUsed: 'test', phiMasked: false } });
+    try {
+      render(<App />);
+      openNewBlankInEditor();
+      const detailEditor = document.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      detailEditor.textContent = '합성의심약 투여 후 저혈당과 횡문근융해가 각각 발생하였다.';
+      fireEvent.blur(detailEditor);
+
+      // ③ 리뷰 탭을 누르면 미평가 문서는 리뷰가 자동으로 시작된다
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      fireEvent.click(await screen.findByRole('button', { name: '자동 판정' }));
+
+      const rightPane = document.getElementById('rightPane')!;
+      await waitFor(() => {
+        expect(within(rightPane).getByText('보고서 분리 제안')).toBeInTheDocument();
+      });
+      // 카드 안내 문구가 강제가 아니라 선택임을 설명한다
+      expect(within(rightPane).getByText(/나누지 않고 한 보고서에 여러 사건을 그대로 두어도 정상 흐름/)).toBeInTheDocument();
+
+      // 거부하면 카드가 사라지고 두 사건은 한 보고서에 그대로 남는다
+      fireEvent.click(within(rightPane).getAllByRole('button', { name: '거부' })[0]);
+      await waitFor(() => {
+        expect(within(rightPane).queryByText('보고서 분리 제안')).not.toBeInTheDocument();
+      });
+      expect((screen.getByLabelText('이상반응명 1') as HTMLInputElement).value).toBe('저혈당');
+      expect((screen.getByLabelText('이상반응명 2') as HTMLInputElement).value).toBe('횡문근융해');
+
+      // 쌍별 평가는 합치지 않고 각자의 등급과 중대성을 보여 준다
+      expect(within(rightPane).getByText(/쌍별 평가 \(2건\)/)).toBeInTheDocument();
+      const pairList = rightPane.querySelector('.pair-eval-list')!;
+      expect(pairList.textContent).toContain('Certain');
+      expect(pairList.textContent).toContain('Possible');
+      expect(pairList.textContent).toContain('중대 (의학적으로 중요)');
+      expect(pairList.textContent).toContain('비중대');
+
+      // 재리뷰를 돌려도 거부한 제안은 같은 요약으로 다시 쌓이지 않는다
+      const callsBeforeReReview = chat.mock.calls.length;
+      fireEvent.click(within(rightPane).getByRole('button', { name: '자동 판정' }));
+      await waitFor(() => {
+        expect(chat.mock.calls.length).toBe(callsBeforeReReview + 1);
+      });
+      // 리뷰가 완전히 끝난 뒤에도 카드는 다시 나타나지 않는다
+      await waitFor(() => {
+        expect(within(rightPane).getByRole('button', { name: '자동 판정' })).toBeEnabled();
+      });
+      expect(within(rightPane).queryByText('보고서 분리 제안')).not.toBeInTheDocument();
+      expect((screen.getByLabelText('이상반응명 2') as HTMLInputElement).value).toBe('횡문근융해');
+    } finally {
+      chat.mockRestore();
+    }
   });
 });

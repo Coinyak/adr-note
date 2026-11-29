@@ -73,7 +73,7 @@ async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Prom
 }
 
 export type LlmChatSafeResult =
-  | { ok: true; data: { reply: string; providerUsed: string; phiMasked: boolean } }
+  | { ok: true; data: { reply: string; providerUsed: string; phiMasked: boolean; modelUsed?: string } }
   | { ok: false; offlinePreview: true }
   | { ok: false; offlinePreview: false; error: string };
 
@@ -130,6 +130,11 @@ export async function hasSecretSafe(secretName: string): Promise<boolean> {
   return tauriInvoke<boolean>('has_secret_cmd', { secretName });
 }
 
+export async function loginCodexSafe(): Promise<void> {
+  if (!isTauriEnv()) throw new Error('데스크톱 앱에서 로그인해 주세요.');
+  await tauriInvoke<void>('login_codex_cmd');
+}
+
 export async function sendLlmChatSafe(params: {
   config: LlmConfig;
   systemPrompt: string;
@@ -138,15 +143,68 @@ export async function sendLlmChatSafe(params: {
   imagesBase64: string[];
 }): Promise<LlmChatSafeResult> {
   if (!isTauriEnv()) return { ok: false, offlinePreview: true };
-  try {
-    const data = await tauriInvoke<{ reply: string; providerUsed: string; phiMasked: boolean }>('send_llm_chat_cmd', {
-      request: params,
-    });
-    return { ok: true, data };
-  } catch (err) {
-    const message = typeof err === 'string' ? err : err instanceof Error ? err.message : '알 수 없는 LLM 연결 오류';
-    return { ok: false, offlinePreview: false, error: message };
+  const call = async (config: LlmConfig): Promise<LlmChatSafeResult> => {
+    try {
+      const data = await tauriInvoke<{ reply: string; providerUsed: string; phiMasked: boolean; modelUsed?: string }>('send_llm_chat_cmd', {
+        request: { ...params, config },
+      });
+      return { ok: true, data: { ...data, modelUsed: data.modelUsed || config.model || undefined } };
+    } catch (err) {
+      const error = typeof err === 'string' ? err : err instanceof Error ? err.message : '알 수 없는 LLM 연결 오류';
+      return { ok: false, offlinePreview: false, error };
+    }
+  };
+
+  const isRetryable = (result: LlmChatSafeResult) => !result.ok && !result.offlinePreview &&
+    !/\b(?:400|401)\b/.test(result.error) &&
+    (/\b(?:429|5\d\d)\b/.test(result.error) || /호출 실패|CLI 실행 오류|구독 CLI 오류.*(?:connection|network|timeout|timed out|연결)/i.test(result.error));
+  const defaults = ['ollamaLocal', 'ollamaCloud', 'openAiApi', 'codexCli', 'anthropicApi', 'claudeCli', 'geminiApi', 'geminiCli', 'openRouterApi', 'customOpenAi'];
+  const order = Array.from(new Set([...(params.config.fallbackOrder || []), ...defaults]));
+  let initialConfig = params.config;
+  if (params.config.provider === 'auto') {
+    const detected = await detectProvidersSafe(params.config).catch(() => []);
+    const provider = order.map((id) => detected.find((item) => item.id === id && item.available &&
+      (params.imagesBase64.length === 0 || (!id.endsWith('Cli') && (!params.config.maskPhiForCloud || id === 'ollamaLocal'))))).find(Boolean);
+    if (provider) {
+      const model = provider.id === 'openAiApi' && provider.models.includes('gpt-6.2-sol')
+        ? 'gpt-6.2-sol'
+        : provider.models[0] || '';
+      initialConfig = { ...params.config, provider: provider.id as LlmConfig['provider'], model: provider.models.includes(params.config.model) ? params.config.model : model };
+    }
+  } else if (params.config.provider === 'codexCli' && !params.config.model) {
+    const detected = await detectProvidersSafe(params.config).catch(() => []);
+    const models = detected.find((provider) => provider.id === 'codexCli' && provider.available)?.models || [];
+    const preferred = params.config.visibleModels?.codexCli?.find((model) => models.includes(model));
+    if (preferred || models[0]) initialConfig = { ...params.config, model: preferred || models[0] };
   }
+  let result = await call(initialConfig);
+  if (!isRetryable(result)) return result;
+  await new Promise((resolve) => window.setTimeout(resolve, 700));
+  result = await call(initialConfig);
+  if (!isRetryable(result)) return result;
+  const quotaExhausted = (value: LlmChatSafeResult) => !value.ok && !value.offlinePreview &&
+    /\b429\b/.test(value.error) && /quota|usage[ _-]?limit|usage.+exceed|limit.+reached/i.test(value.error);
+  const initialQuotaExhausted = quotaExhausted(result);
+
+  const statuses = await detectProvidersSafe(params.config).catch(() => []);
+  for (const id of order) {
+    const provider = statuses.find((status) => status.id === id && status.available);
+    if (!provider) continue;
+    if (id === initialConfig.provider && initialQuotaExhausted) continue;
+    if (params.imagesBase64.length > 0 && (id.endsWith('Cli') || (params.config.maskPhiForCloud && id !== 'ollamaLocal'))) continue;
+    const models = provider.models.length ? provider.models : [''];
+    for (const model of models) {
+      if (id === initialConfig.provider && model === initialConfig.model) continue;
+      const config = { ...params.config, provider: provider.id as LlmConfig['provider'], model };
+      result = await call(config);
+      if (!isRetryable(result)) return result;
+      await new Promise((resolve) => window.setTimeout(resolve, 700));
+      result = await call(config);
+      if (!isRetryable(result)) return result;
+      if (quotaExhausted(result)) break;
+    }
+  }
+  return result;
 }
 
 export async function fetchLiteratureSafe(

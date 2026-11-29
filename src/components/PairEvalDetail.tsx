@@ -4,6 +4,7 @@ import type { CausalityChecklistItem, PairEval } from '../types/adr';
 /** 쌍(의심약-이상반응)의 4개 척도 + 중대성 + 결과를 나란히 보여 준다. */
 export const PairEvalGrid: React.FC<{ pe: PairEval }> = ({ pe }) => (
   <div className="pair-eval-grid">
+    {pe.source === 'ai' && <div className="pair-eval-cell">AI 추정 · 근거 확인 필요</div>}
     <div className="pair-eval-cell"><span className="pair-eval-lbl">WHO-UMC</span><b>{pe.who}</b></div>
     <div className="pair-eval-cell"><span className="pair-eval-lbl">한국형 v2.0</span><b>{pe.kor}</b></div>
     <div className="pair-eval-cell"><span className="pair-eval-lbl">Naranjo</span><b>{pe.naranjo}</b></div>

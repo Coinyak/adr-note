@@ -1,10 +1,74 @@
 import React from 'react';
 import { BUILTIN_MEDICAL_TERMS } from '../constants/kaers';
-import type { AdrCase, PolicyMode, WorkflowStep } from '../types/adr';
-import { shortCtcaeLabel, shortNaranjoScore, shortWhoLabel } from '../utils/evalChecklist';
+import type { AdrCase, PolicyMode, StructuredProposal, WorkflowStep } from '../types/adr';
+import { shortNaranjoScore, shortWhoLabel } from '../utils/evalChecklist';
 import { detectForbiddenAbbrsLocal, formatMeddraKoCode } from '../utils/ruleEngine';
+import { isConfirmOnlyProposal } from '../utils/adrUpdate';
 import { Mascot } from './Mascot';
 import { NaranjoItemList, PairEvalGrid } from './PairEvalDetail';
+
+/**
+ * 사용자 수락 전에는 아무 것도 바꾸지 않는 확인 카드 (보고서 분리 · 증상 묶기).
+ * 기존 from→to 첨삭 카드(fix-card) 모양을 그대로 쓴다.
+ */
+const ConfirmProposalCard: React.FC<{
+  proposal: StructuredProposal;
+  onApplyProposal: (id: string) => void;
+  onRejectProposal: (id: string) => void;
+}> = ({ proposal, onApplyProposal, onRejectProposal }) => {
+  const applied = proposal.applied;
+  if (proposal.kind === 'symptomGroup') {
+    const symptoms = Array.isArray(proposal.payload.symptoms) ? proposal.payload.symptoms : [];
+    const diagnosis = String(proposal.payload.diagnosis || '');
+    const reason = String(proposal.payload.reason || '');
+    return (
+      <div className={`fix-card ${applied ? 'done' : ''}`}>
+        <div className="fix-head">
+          <div className="fix-title"><span className="dot-ind amber" /><span>증상 묶기 제안 (진단명으로 보고)</span></div>
+          <span className="fix-state">{applied ? '표 반영됨 ✓' : '확인 필요'}</span>
+        </div>
+        <div className="fix-orig">증상 행: "{symptoms.join(' · ')}"</div>
+        {!applied ? (
+          <div className="fix-btns">
+            <button type="button" className="fix-sugg" onClick={() => onApplyProposal(proposal.id)}>{diagnosis} (적용)</button>
+            <button type="button" className="btn-xs" onClick={() => onRejectProposal(proposal.id)}>거부</button>
+          </div>
+        ) : null}
+        {proposal.warning && (
+          <div style={{ fontSize: 11, color: 'var(--red)', fontWeight: 600 }}>확인 필요: {proposal.warning}</div>
+        )}
+        <div style={{ fontSize: 11, color: 'var(--ink-soft)' }}>
+          {reason || '하나의 진단이 여러 증상·징후를 설명하면 진단명으로 보고하는 것이 맞습니다(MedDRA PtC). 적용을 누르면 이상반응 표에서 증상 행을 진단명 한 행으로 묶습니다.'}
+        </div>
+      </div>
+    );
+  }
+  const events = Array.isArray(proposal.payload.events) ? proposal.payload.events.filter((event): event is { term: string; drug?: string } => Boolean(event && typeof event === 'object' && typeof event.term === 'string')) : [];
+  const reason = String(proposal.payload.reason || '');
+  return (
+    <div className={`fix-card ${applied ? 'done' : ''}`}>
+      <div className="fix-head">
+        <div className="fix-title"><span className="dot-ind amber" /><span>보고서 분리 제안</span></div>
+        <span className="fix-state">{applied ? '분리 완료 ✓' : '확인 필요'}</span>
+      </div>
+      <div style={{ fontSize: 11.5, color: 'var(--ink)' }}>
+        한 문서에 진단이 다른 이상반응 {events.length}건이 함께 있습니다: {events.map((e) => [e.drug, e.term].filter(Boolean).join(' — ')).join(' / ')}
+      </div>
+      {!applied ? (
+        <div className="fix-btns">
+          <button type="button" className="fix-sugg" onClick={() => onApplyProposal(proposal.id)}>사건별 문서로 분리 (적용)</button>
+          <button type="button" className="btn-xs" onClick={() => onRejectProposal(proposal.id)}>거부</button>
+        </div>
+      ) : null}
+      {proposal.warning && (
+        <div style={{ fontSize: 11, color: 'var(--red)', fontWeight: 600 }}>확인 필요: {proposal.warning}</div>
+      )}
+      <div style={{ fontSize: 11, color: 'var(--ink-soft)' }}>
+        {reason} 사건마다 문서로 나눌 수 있습니다(선택). 나누지 않고 한 보고서에 여러 사건을 그대로 두어도 정상 흐름이며, 그때도 인과성·중대성은 의심약–이상반응 쌍별로 평가됩니다. 적용하면 사건마다 새 문서를 만들고 환자 정보·병용의약품·본문을 복사합니다. 원본 문서는 그대로 유지됩니다.
+      </div>
+    </div>
+  );
+};
 
 interface RightPanelProps {
   curCase: AdrCase;
@@ -83,9 +147,12 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const kopsWarns = detectForbiddenAbbrsLocal(fullText);
   const stdTerms = BUILTIN_MEDICAL_TERMS.filter((t) => fullText.includes(t.term));
   const proposals = (curCase.pendingProposals || []).filter((p) => !p.rejected);
+  // 분리·증상 묶기 제안은 개별 카드에서만 수락할 수 있다 (모두 적용에 포함하지 않음).
+  const bulkProposals = proposals.filter((p) => !isConfirmOnlyProposal(p.kind));
+  const confirmPendingProposals = proposals.filter((p) => isConfirmOnlyProposal(p.kind));
   const unresolvedFixCount = curCase.fixes.filter((f) => !f.applied && !f.dictAdded).length;
-  const unresolvedPropCount = proposals.filter((p) => !p.applied).length;
-  const totalUnresolved = unresolvedFixCount + unresolvedPropCount + kopsWarns.length;
+  const unresolvedPropCount = bulkProposals.filter((p) => !p.applied).length;
+  const totalUnresolved = unresolvedFixCount + unresolvedPropCount + kopsWarns.length + confirmPendingProposals.filter((p) => !p.applied).length;
   const hasAnyApplied =
     curCase.fixes.some((f) => f.applied) || proposals.some((p) => p.applied);
   const pairEvals = curCase.evalSummary.pairEvals || [];
@@ -93,17 +160,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
   const titleLabel =
     curStep === 1 ? '① 작성 가이드' : curStep === 2 ? '② 첨삭 · 표준 용어' : '③ 인과성 · 문헌 리뷰';
-
-  // 이상반응이 여러 건이면 대표 등급 하나로 덮지 않고 쌍별 등급을 나란히 보여 준다.
-  const pairCountLabel = (list: string[]) =>
-    pairEvals.length > 1 ? `${pairEvals.length}건: ${list.join(' / ')}` : undefined;
-  const whoVal = pairCountLabel(pairEvals.map((p) => shortWhoLabel(p.who))) || curCase.evalSummary.who;
-  const korVal =
-    pairCountLabel(pairEvals.map((p) => (p.kor.match(/\(([^)]+)\)/)?.[1] || p.kor))) || curCase.evalSummary.kor;
-  const naranjoVal =
-    pairCountLabel(pairEvals.map((p) => shortNaranjoScore(p.naranjo))) || curCase.evalSummary.naranjo;
-  const ctcaeVal =
-    pairCountLabel(pairEvals.map((p) => shortCtcaeLabel(p.ctcae))) || curCase.evalSummary.ctcae;
 
   return (
     <aside className="right-pane" id="rightPane">
@@ -170,7 +226,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 <div className="card-head" style={{ marginBottom: 0 }}>
                   <div className="card-title">
                     <span className="dot-ind blue" />
-                    ② 첨삭 ({curCase.fixes.length + proposals.length}건)
+                    ② 첨삭 (첨삭 {curCase.fixes.length}건 · 구조화 {bulkProposals.length}건{confirmPendingProposals.length ? ` · 확인 ${confirmPendingProposals.length}건` : ''})
                   </div>
                   <div style={{ display: 'flex', gap: 4 }}>
                     <button type="button" className="btn-xs" onClick={() => onOpenRefModal('dict')}>
@@ -260,24 +316,29 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               );
             })}
 
-            {proposals.map((sp) => (
-              <div key={sp.id} className={`fix-card ${sp.applied ? 'done' : ''}`}>
-                <div className="fix-head">
-                  <div className="fix-title"><span className="dot-ind green" /><span>{sp.label}</span></div>
-                  <span className="fix-state">{sp.applied ? '표 반영됨 ✓' : '구조화 제안'}</span>
-                </div>
-                <div style={{ fontSize: 11.5, color: 'var(--ink)' }}>{sp.summary}</div>
-                {sp.warning && (
-                  <div style={{ fontSize: 11, color: 'var(--red)', fontWeight: 600 }}>확인 필요: {sp.warning}</div>
-                )}
-                {!sp.applied && (
-                  <div className="fix-btns">
-                    <button type="button" className="fix-sugg" onClick={() => onApplyProposal(sp.id)}>적용</button>
-                    <button type="button" className="btn-xs" onClick={() => onRejectProposal(sp.id)}>거부</button>
+            {proposals.map((sp) => {
+              if (isConfirmOnlyProposal(sp.kind)) {
+                return <ConfirmProposalCard key={sp.id} proposal={sp} onApplyProposal={onApplyProposal} onRejectProposal={onRejectProposal} />;
+              }
+              return (
+                <div key={sp.id} className={`fix-card ${sp.applied ? 'done' : ''}`}>
+                  <div className="fix-head">
+                    <div className="fix-title"><span className="dot-ind green" /><span>{sp.label}</span></div>
+                    <span className="fix-state">{sp.applied ? '표 반영됨 ✓' : '구조화 제안'}</span>
                   </div>
-                )}
-              </div>
-            ))}
+                  <div style={{ fontSize: 11.5, color: 'var(--ink)' }}>{sp.summary}</div>
+                  {sp.warning && (
+                    <div style={{ fontSize: 11, color: 'var(--red)', fontWeight: 600 }}>확인 필요: {sp.warning}</div>
+                  )}
+                  {!sp.applied && (
+                    <div className="fix-btns">
+                      <button type="button" className="fix-sugg" onClick={() => onApplyProposal(sp.id)}>적용</button>
+                      <button type="button" className="btn-xs" onClick={() => onRejectProposal(sp.id)}>거부</button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
 
             <div className="card">
               <div className="card-head">
@@ -339,6 +400,10 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               </div>
             )}
 
+            {confirmPendingProposals.map((sp) => (
+              <ConfirmProposalCard key={sp.id} proposal={sp} onApplyProposal={onApplyProposal} onRejectProposal={onRejectProposal} />
+            ))}
+
             <div className="card">
               <div className="card-head">
                 <div className="card-title"><span className="dot-ind amber" />인과성 · 중증도 판정</div>
@@ -362,25 +427,25 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   <span className="eval-row-name">
                     WHO-UMC 등급
                   </span>
-                  <span className="eval-row-val">{whoVal}</span>
+                  <span className="eval-row-val">{curCase.evalSummary.who}</span>
                 </button>
                 <button type="button" className="eval-row" onClick={() => onOpenEvalModal('kor')}>
                   <span className="eval-row-name">
                     한국형 v2.0 체크
                   </span>
-                  <span className="eval-row-val">{korVal}</span>
+                  <span className="eval-row-val">{curCase.evalSummary.kor}</span>
                 </button>
                 <button type="button" className="eval-row" onClick={() => onOpenEvalModal('naranjo')}>
                   <span className="eval-row-name">
                     나란조 (Naranjo)
                   </span>
-                  <span className="eval-row-val">{naranjoVal}</span>
+                  <span className="eval-row-val">{curCase.evalSummary.naranjo}</span>
                 </button>
                 <button type="button" className="eval-row" onClick={() => onOpenEvalModal('ctcae')}>
                   <span className="eval-row-name">
                     CTCAE / 법정 SAE
                   </span>
-                  <span className="eval-row-val">{ctcaeVal}</span>
+                  <span className="eval-row-val">{curCase.evalSummary.ctcae}</span>
                 </button>
               </div>
 
@@ -401,7 +466,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                           {[pe.drug, pe.term].filter(Boolean).join(' — ')}
                         </span>
                         <span className="pair-eval-grades">
-                          {shortWhoLabel(pe.who)} · Naranjo {shortNaranjoScore(pe.naranjo)} · {pe.sae}
+                          {shortWhoLabel(pe.who)} · Naranjo {shortNaranjoScore(pe.naranjo)} · {pe.sae}{pe.source === 'ai' ? ' · AI 추정, 확인 필요' : ''}
                         </span>
                         <span className="pair-eval-chevron" aria-hidden="true">▾</span>
                       </button>

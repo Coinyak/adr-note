@@ -7,8 +7,10 @@ import {
   buildFixSuggestionsFromDiff,
   buildStructuredProposals,
   buildTimelineFromCase,
+  collectCaseDateAndFieldWarnings,
   computeReviewHash,
   detectLocalStyleAndTypoFixes,
+  getDerivedSeverityRank,
   isEndBeforeStart,
   isPlaceholderText,
   isValidIsoDate,
@@ -16,6 +18,54 @@ import {
   parseAdrUpdateResponse,
   undoFixAtOffset,
 } from '../utils/adrUpdate';
+
+test('서로 다른 체중은 확인을 요청하고 기존 값을 유지한다', () => {
+  const c = { ...createBlankCase(), detail: '체중 68 kg', meta: [{ k: '체중', v: '70 kg' }] };
+  expect(collectCaseDateAndFieldWarnings(c)).toContain('체중 값이 서로 달라 확인이 필요합니다.');
+  const proposal = buildStructuredProposals({ patient: { weight: '68 kg' } }, c).find((item) => item.kind === 'patient')!;
+  expect(proposal.warning).toContain('확인');
+  const held = applyStructuredProposal(c, proposal);
+  expect(held.meta.find((field) => field.k === '체중')?.v).toBe('70 kg');
+  expect(held.pendingProposals?.find((item) => item.id === proposal.id)?.applied).toBe(false);
+});
+
+test('미상 체중은 숫자 체중으로 보완한다', () => {
+  const c = { ...createBlankCase(), meta: [{ k: '체중', v: '미상' }] };
+  const proposal = buildStructuredProposals({ patient: { weight: '60 kg' } }, c).find((item) => item.kind === 'patient')!;
+  expect(applyStructuredProposal(c, proposal).meta.find((field) => field.k === '체중')?.v).toBe('60 kg');
+});
+
+describe('보고서 전체 중대 등급 (사건마다 중대성, 하나라도 중대면 전체 중대)', () => {
+  const row = (sae: string) => ({ term: `합성 이상반응 ${sae}`, meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '회복됨', sae, action: '' });
+
+  test('한 사건이라도 중대면 보고서 등급이 중대(3 이상)로 올라간다', () => {
+    const c: AdrCase = {
+      ...createBlankCase(),
+      adrRows: [row('비중대'), row('중대 (의학적으로 중요)')],
+    };
+    expect(getDerivedSeverityRank(c)).toBeGreaterThanOrEqual(3);
+
+    const hosp: AdrCase = {
+      ...createBlankCase(),
+      adrRows: [row('비중대'), row('중대 (입원/연장)')],
+    };
+    expect(getDerivedSeverityRank(hosp)).toBeGreaterThanOrEqual(3);
+
+    const death: AdrCase = {
+      ...createBlankCase(),
+      adrRows: [row('중대 (사망)')],
+    };
+    expect(getDerivedSeverityRank(death)).toBe(4);
+  });
+
+  test('모든 사건이 비중대면 보고서를 중대로 표시하지 않는다', () => {
+    const c: AdrCase = {
+      ...createBlankCase(),
+      adrRows: [row('비중대'), row('비중대')],
+    };
+    expect(getDerivedSeverityRank(c)).toBe(1);
+  });
+});
 
 describe('adrUpdate structured parser, diff generator, date validation & backward compat', () => {
   test('validates ISO dates and chronological ranges strictly', () => {

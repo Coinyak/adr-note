@@ -169,11 +169,10 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
       : firstSuspect?.rechallenge === '재투여함 - 재발 안됨'
         ? false
         : null;
-  const saeText = c.adrRows.map((a) => a.sae).join(' ');
-  const saeHosp = /입원/.test(saeText);
-  const saeMedImp = /중대/.test(saeText) && !/비중대/.test(saeText);
-  const saeDeath = /사망|생명/.test(saeText);
-  const derivedRank = saeDeath ? 4 : saeHosp || saeMedImp ? 3 : 2;
+  // 중대성은 사건(행)마다 판단하고, 하나라도 중대하면 보고서 전체를 중대 보고로 표시한다.
+  const saeFlags = c.adrRows.map((a) => a.sae.trim()).filter(Boolean);
+  const saeHosp = saeFlags.some((s) => /입원/.test(s));
+  const saeMedImp = saeFlags.some((s) => !/비중대/.test(s) && /중대|사망|생명|장애|기형|입원/.test(s));
   return {
     temporalOk: realSuspects.length > 0 || realAdrs.length > 0 ? true : null,
     dechallengeImproved: hasStopped ? true : null,
@@ -189,7 +188,7 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
     objectiveEvidence: c.detail.length > 30,
     delayedAfterStop: /퇴원|지연|수일/.test(c.detail),
     firstDoseIrr: /주입관련반응|\bIRR\b|infusion[- ]related/i.test(`${c.title} ${c.detail}`),
-    ctcaeGrade: c.severityRank > 1 ? c.severityRank : derivedRank,
+    ctcaeGrade: 0,
     saeHospitalization: saeHosp,
     saeMedicallyImportant: saeMedImp,
   };
@@ -226,10 +225,7 @@ export function deriveClinicalFactsForPair(
     : false;
   const sae = adr.sae || '';
   const saeHosp = /입원/.test(sae);
-  const saeMedImp = /중대/.test(sae) && !/비중대/.test(sae);
-  const deathLike = /사망/.test(sae) || /사망/.test(adr.outcome || '');
-  const lifeThreat = /생명/.test(sae);
-  const derivedRank = deathLike ? 5 : lifeThreat ? 4 : saeHosp || saeMedImp ? 3 : 2;
+  const saeMedImp = !/비중대/.test(sae) && /중대|사망|생명|장애|기형|입원/.test(sae);
   return {
     temporalOk,
     dechallengeImproved: hasStopped ? true : null,
@@ -245,7 +241,7 @@ export function deriveClinicalFactsForPair(
     objectiveEvidence: c.detail.length > 30,
     delayedAfterStop: /퇴원|지연|수일/.test(c.detail),
     firstDoseIrr: /주입관련반응|infusion[- ]related|주입\s*반응/i.test(`${adr.term} ${c.title} ${c.detail}`),
-    ctcaeGrade: derivedRank,
+    ctcaeGrade: 0,
     saeHospitalization: saeHosp,
     saeMedicallyImportant: saeMedImp,
   };

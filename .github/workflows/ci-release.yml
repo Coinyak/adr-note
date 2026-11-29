@@ -31,8 +31,40 @@ jobs:
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
   build-installers:
+    if: ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && !startsWith(github.ref, 'refs/tags/v') }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            args: '--bundles dmg,app'
+            artifact_path: src-tauri/target/release/bundle/dmg/*.dmg
+          - platform: windows-latest
+            args: '--bundles nsis,msi'
+            artifact_path: |
+              src-tauri/target/release/bundle/nsis/*.exe
+              src-tauri/target/release/bundle/msi/*.msi
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - name: Build installers for verification
+        run: npm run tauri build -- ${{ matrix.args }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: adr-note-${{ matrix.platform }}-installers
+          path: ${{ matrix.artifact_path }}
+          if-no-files-found: error
+  publish-installers:
     needs: test-and-lint
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
     permissions:
       contents: write
     strategy:
@@ -61,3 +93,63 @@ jobs:
           releaseName: ADR Note ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v0.1.0' }}
           releaseDraft: true
           prerelease: true
+
+  windows-installed-app:
+    needs: build-installers
+    if: ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && !startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        format: [exe, msi]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: adr-note-windows-latest-installers
+          path: installer
+      - name: Install and verify native app and LLM connections
+        shell: pwsh
+        env:
+          INSTALLER_FORMAT: ${{ matrix.format }}
+        run: |
+          $installDir = Join-Path $env:RUNNER_TEMP 'adr-note-installed'
+          $pattern = if ($env:INSTALLER_FORMAT -eq 'exe') { '*-setup.exe' } else { '*.msi' }
+          $installer = Get-ChildItem installer -Filter $pattern -File -Recurse | Select-Object -First 1
+          if (!$installer) { throw 'Installer not found' }
+          if ($env:INSTALLER_FORMAT -eq 'exe') {
+            $install = Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$installDir" -Wait -PassThru
+          } else {
+            $log = Join-Path $env:RUNNER_TEMP 'adr-note-msi.log'
+            $install = Start-Process -FilePath msiexec.exe -ArgumentList '/i', ('"' + $installer.FullName + '"'), '/qn', '/norestart', ('INSTALLDIR="' + $installDir + '"'), '/l*v', ('"' + $log + '"') -Wait -PassThru
+            if ($install.ExitCode -notin 0, 3010) { Get-Content $log -Tail 80 }
+          }
+          if ($install.ExitCode -notin 0, 3010) { throw "Installation failed with $($install.ExitCode)" }
+          $locations = @($installDir, (Join-Path $env:LOCALAPPDATA 'ADR Note'), (Join-Path $env:ProgramFiles 'ADR Note'))
+          $exe = $locations | ForEach-Object { Join-Path $_ 'adr-note.exe' } | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (!$exe) { throw "Installed application not found: $locations" }
+          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Path $policy -Force | Out-Null
+          New-ItemProperty -Path $policy -Name 'adr-note.exe' -Value '--remote-debugging-port=19222 --remote-debugging-address=127.0.0.1' -PropertyType String -Force | Out-Null
+          $nodeTools = Join-Path $env:RUNNER_TEMP 'adr-browser-tools'
+          npm install --prefix $nodeTools --no-save --package-lock=false playwright-core@1.55.0
+          if ($LASTEXITCODE -ne 0) { throw 'Installing WebView2 test client failed' }
+          $cliPath = Join-Path $env:RUNNER_TEMP 'adr cli fixture'
+          New-Item -ItemType Directory -Path $cliPath -Force | Out-Null
+          Copy-Item .github/check-cli-stdin.mjs $cliPath
+          foreach ($provider in @('codex', 'claude', 'gemini')) {
+            $wrapper = '@node "%~dp0check-cli-stdin.mjs" ' + $provider + ' %*'
+            Set-Content -Path (Join-Path $cliPath "$provider.cmd") -Value $wrapper -Encoding ascii
+          }
+          $env:Path = "$cliPath;$env:Path"
+          $env:ADR_TEST_WINDOWS_CLI = '1'
+          try {
+            node .github/adr-windows-smoke.mjs $exe (Join-Path $nodeTools 'node_modules')
+            if ($LASTEXITCODE -ne 0) { throw 'Installed app smoke test failed' }
+          } finally {
+            Remove-ItemProperty -Path $policy -Name 'adr-note.exe' -ErrorAction SilentlyContinue
+          }
