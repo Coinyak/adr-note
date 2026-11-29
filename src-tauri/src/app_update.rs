@@ -76,6 +76,18 @@ fn client() -> Result<reqwest::Client, String> {
         .build()
         .map_err(|e| format!("업데이트 연결 준비 실패: {e}"))
 }
+/// Installer assets are large (the NSIS bundle embeds the WebView2 runtime), so downloads
+/// must not inherit the metadata client's total timeout. A read timeout still aborts stalled
+/// connections, and `MAX_INSTALLER` bounds the transfer.
+fn download_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .user_agent("ADR-Note-Updater")
+        .connect_timeout(Duration::from_secs(10))
+        .read_timeout(Duration::from_secs(60))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| format!("업데이트 연결 준비 실패: {e}"))
+}
 fn valid_download_redirect(url: &url::Url) -> bool {
     url.scheme() == "https"
         && url.port().is_none()
@@ -333,7 +345,7 @@ pub async fn install_app_update_cmd(
         .ok_or("새 업데이트를 찾을 수 없습니다.")?;
     // The URL was constructed from a release asset ID, never from the remote manifest.
     let bytes = get_bytes(
-        &client,
+        &download_client()?,
         update.download_url.as_str(),
         &token,
         true,

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { checkAppUpdate, installAppUpdate, saveUpdateToken, type AppUpdateInfo, type AppUpdateStatus } from '../services/tauriBridge';
+import { checkAppUpdateSafe, installAppUpdateSafe, saveUpdateTokenSafe, type AppUpdateInfo, type AppUpdateStatus } from '../services/tauriBridge';
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -9,20 +9,20 @@ export function UpdateSettings({ onAvailable }: { onAvailable: (update: AppUpdat
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const refresh = async (showResult = false) => {
-    const result = await checkAppUpdate();
+    const result = await checkAppUpdateSafe();
     setStatus(result);
     if (result.error) setMessage(result.error);
-    else if (result.available) onAvailable(result.available);
+    else if (result.available) { setMessage(''); onAvailable(result.available); }
     else if (showResult) setMessage(result.configured && result.tokenSaved ? '최신 버전입니다.' : '업데이트 연결 설정을 확인해 주세요.');
   };
   useEffect(() => { void refresh().catch((e) => setMessage(errorMessage(e))); }, []);
   const save = async (value: string) => {
     setBusy(true); setMessage('');
     try {
-      await saveUpdateToken(value);
+      await saveUpdateTokenSafe(value);
       setToken('');
-      await refresh();
       setMessage(value ? 'GitHub 업데이트 연결을 저장했습니다.' : '업데이트 연결을 해제했습니다.');
+      await refresh();
     } catch (error) { setMessage(errorMessage(error)); }
     finally { setBusy(false); }
   };
@@ -49,7 +49,7 @@ export function UpdatePrompt({ update, ready, workInProgress, onClose, beforeIns
   const [error, setError] = useState('');
   const install = async () => {
     setBusy(true); setError('');
-    try { await beforeInstall(); await installAppUpdate(update.version); }
+    try { await beforeInstall(); await installAppUpdateSafe(update.version); }
     catch (e) { setError(errorMessage(e)); setBusy(false); }
   };
   return <div className="modal-backdrop open" style={{ zIndex: 10000 }}>

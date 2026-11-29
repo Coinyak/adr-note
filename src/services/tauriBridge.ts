@@ -414,15 +414,15 @@ export async function registerMcpClientSafe(client: string): Promise<{ verified:
 
 export interface AppUpdateInfo { version: string; notes: string }
 export interface AppUpdateStatus { supported: boolean; configured: boolean; tokenSaved: boolean; available: AppUpdateInfo | null; error?: string | null }
-export async function checkAppUpdate(): Promise<AppUpdateStatus> {
+export async function checkAppUpdateSafe(): Promise<AppUpdateStatus> {
   if (!isTauriEnv()) return { supported: false, configured: false, tokenSaved: false, available: null };
   return tauriInvoke<AppUpdateStatus>('check_app_update_cmd');
 }
-export async function saveUpdateToken(token: string): Promise<void> {
+export async function saveUpdateTokenSafe(token: string): Promise<void> {
   if (!isTauriEnv()) throw new Error('데스크톱 앱에서 설정해 주세요.');
   await tauriInvoke('save_update_token_cmd', { token });
 }
-export async function installAppUpdate(expectedVersion: string): Promise<void> {
+export async function installAppUpdateSafe(expectedVersion: string): Promise<void> {
   if (!isTauriEnv()) throw new Error('데스크톱 앱에서 업데이트해 주세요.');
   await tauriInvoke('install_app_update_cmd', { expectedVersion });
 }

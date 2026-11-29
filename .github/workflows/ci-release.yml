@@ -261,13 +261,22 @@ jobs:
           version=$(node -p 'require("./package.json").version')
           tag="personal-v$version"
           node .github/check-release-version.mjs "v$version"
+          # An interrupted run must not wedge the version: clean up its draft release or
+          # leftover tag, and refuse only when a published release already exists.
+          if gh release view "$tag" --json isDraft --jq '.isDraft' 2>/dev/null | grep -qx true; then
+            echo "Removing unfinished draft release $tag"
+            gh release delete "$tag" --yes --cleanup-tag
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo '::error::Release already exists; refusing to overwrite.'; exit 1
+          fi
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
-            echo '::error::Tag already exists; refusing to overwrite.'; exit 1
+            echo "Removing leftover tag $tag from an interrupted run"
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" >/dev/null
           fi
           mapfile -d '' assets < <(find release-artifacts -type f \( -name '*.exe' -o -name '*.msi' -o -name '*.exe.sig' -o -name '*.msi.sig' \) -print0)
           if [ "${#assets[@]}" -ne 4 ]; then echo '::error::Expected both installers and both signatures'; exit 1; fi
-          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA" >/dev/null
-          gh release create "$tag" "${assets[@]}" --verify-tag --draft --prerelease --title "ADR Note $version (개인용)" --notes 'Windows 개인용 업데이트입니다.'
+          gh release create "$tag" "${assets[@]}" --target "$GITHUB_SHA" --draft --prerelease --title "ADR Note $version (개인용)" --notes 'Windows 개인용 업데이트입니다.'
           gh release edit "$tag" --draft=false
 
   windows-installed-app:
