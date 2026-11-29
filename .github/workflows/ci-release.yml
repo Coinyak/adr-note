@@ -29,6 +29,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
       - run: npm ci
+      - name: Check bundled version consistency
+        run: node .github/check-release-version.mjs "v$(node -p 'require("./package.json").version')"
       - run: npm test
       - run: npm run build
       - run: cargo test --manifest-path src-tauri/Cargo.toml
@@ -209,11 +211,14 @@ jobs:
     needs: build-installers
     if: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
         format: [exe, msi]
+        scenario: [fresh, upgrade]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -227,12 +232,38 @@ jobs:
         shell: pwsh
         env:
           INSTALLER_FORMAT: ${{ matrix.format }}
+          INSTALL_SCENARIO: ${{ matrix.scenario }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_BUILD: ${{ startsWith(github.ref, 'refs/tags/v') }}
         run: |
           $installDir = Join-Path $env:RUNNER_TEMP 'adr-note-installed'
           $pattern = if ($env:INSTALLER_FORMAT -eq 'exe') { '*-setup.exe' } else { '*.msi' }
           $installer = Get-ChildItem installer -Filter $pattern -File -Recurse | Select-Object -First 1
           if (!$installer) { throw 'Installer not found' }
+          if ($env:INSTALL_SCENARIO -eq 'upgrade') {
+            # Immutable, checksum-pinned 0.1.0 baseline from the previous verified draft.
+            if ($env:INSTALLER_FORMAT -eq 'exe') {
+              $assetId = '808920849'; $expectedHash = '18a2016550cf63a48880aa046ab6486bb407242f859533de606e524de6a645d6'; $extension = 'exe'
+            } else {
+              $assetId = '808920853'; $expectedHash = '6cf169aa29cd5449445d18db068bdcc300edd2538ebc1939baf7063fa6cc8a1e'; $extension = 'msi'
+            }
+            $baseline = Join-Path $env:RUNNER_TEMP "adr-note-baseline.$extension"
+            $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream'; 'X-GitHub-Api-Version' = '2022-11-28' }
+            Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/assets/$assetId" -Headers $headers -OutFile $baseline
+            if ((Get-FileHash $baseline -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedHash) { throw 'Previous installer checksum mismatch' }
+            if ($env:INSTALLER_FORMAT -eq 'exe') {
+              $old = Start-Process -FilePath $baseline -ArgumentList '/S', "/D=$installDir" -Wait -PassThru
+            } else {
+              $old = Start-Process -FilePath msiexec.exe -ArgumentList '/i', ('"' + $baseline + '"'), '/qn', '/norestart', ('INSTALLDIR="' + $installDir + '"') -Wait -PassThru
+            }
+            if ($old.ExitCode -notin 0, 3010) { throw "Baseline install failed with $($old.ExitCode)" }
+            $legacyHome = if ($env:HOME) { $env:HOME } else { $env:USERPROFILE }
+            $sentinelDir = Join-Path $legacyHome 'Documents\ADR_Workspace\.adr-note'
+            New-Item -ItemType Directory -Path $sentinelDir -Force | Out-Null
+            $sentinel = Join-Path $sentinelDir 'upgrade-sentinel.txt'
+            Set-Content -Path $sentinel -Value 'synthetic user data' -Encoding utf8
+          }
+          Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
           if ($env:INSTALLER_FORMAT -eq 'exe') {
             $install = Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$installDir" -Wait -PassThru
           } else {
@@ -244,6 +275,10 @@ jobs:
           $locations = @($installDir, (Join-Path $env:LOCALAPPDATA 'ADR Note'), (Join-Path $env:ProgramFiles 'ADR Note'))
           $exe = $locations | ForEach-Object { Join-Path $_ 'adr-note.exe' } | Where-Object { Test-Path $_ } | Select-Object -First 1
           if (!$exe) { throw "Installed application not found: $locations" }
+          $expectedVersion = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $actualVersion = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
+          if (!$actualVersion -or !$actualVersion.StartsWith($expectedVersion)) { throw "Installed executable is not version $expectedVersion (actual: $actualVersion)" }
+          if ($env:INSTALL_SCENARIO -eq 'upgrade' -and (!(Test-Path $sentinel) -or (Get-Content $sentinel -Raw).Trim() -ne 'synthetic user data')) { throw 'Workspace data was not preserved during upgrade' }
           if ($env:RELEASE_BUILD -eq 'true') {
             $signature = Get-AuthenticodeSignature $exe
             if ($signature.Status -ne 'Valid') { throw "Invalid installed application signature: $($signature.Status)" }
