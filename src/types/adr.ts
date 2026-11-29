@@ -49,6 +49,7 @@ export interface LlmConfig {
   maskPhiForCloud: boolean;
   enabledProviders?: string[];
   visibleModels?: Record<string, string[]>;
+  visibleModelModes?: Record<string, 'auto' | 'manual'>;
   fallbackOrder?: string[];
   reasoningEffort?: ReasoningEffort;
 }
@@ -58,6 +59,7 @@ export interface ProviderStatus {
   label: string;
   category: string;
   installed?: boolean;
+  authenticated?: boolean;
   available: boolean;
   detail: string;
   models: string[];

@@ -227,16 +227,21 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                   <div className="onb-option-stack">
                     <div className="onb-choice-card" style={{ display: 'block' }}>
                       <div className="onb-choice-title">ChatGPT로 로그인</div>
-                      <div className="onb-choice-sub">API 키 없이 ChatGPT 계정을 연결합니다. 이 PC에 Codex CLI가 필요합니다.</div>
+                      <div className="onb-choice-sub">API 키 없이 ChatGPT 계정을 연결합니다. 필요한 공식 구성요소는 자동으로 준비합니다.</div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
-                        <button type="button" className="btn-primary-sm" disabled={loggingIn || !codexStatus?.installed} onClick={async () => {
+                        {codexStatus?.authenticated ? <strong>ChatGPT 로그인됨 ✓</strong> : <button type="button" className="btn-primary-sm" disabled={loggingIn || !codexStatus} onClick={async () => {
                           setLoggingIn(true);
                           try {
                             await onLoginCodex();
                           } finally {
                             setLoggingIn(false);
                           }
-                        }}>{loggingIn ? '로그인 진행 중…' : 'ChatGPT 로그인'}</button>
+                        }}>{loggingIn ? '로그인 진행 중…' : 'ChatGPT 로그인'}</button>}
+                        {codexStatus?.authenticated && !codexStatus.available && <button type="button" className="btn-primary-sm" onClick={() => {
+                          const next = { ...llmConfig, provider: 'codexCli' as const, model: '', enabledProviders: Array.from(new Set([...(llmConfig.enabledProviders || []), 'codexCli'])) };
+                          setLlmConfig(next);
+                          onToast('ChatGPT를 앱에 연결했습니다.');
+                        }}>앱에 연결</button>}
                         <span style={{ fontSize: 11 }}>{codexStatus?.detail || '설치 상태 확인 중'}</span>
                         <a href="https://developers.openai.com/codex/cli" target="_blank" rel="noopener noreferrer">Codex 설치 안내 ↗</a>
                         <button type="button" className="btn-xs" onClick={() => { void onRefreshProviders(); }}>설치 상태 다시 확인</button>

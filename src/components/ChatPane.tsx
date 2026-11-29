@@ -22,6 +22,7 @@ export interface ChatAttachment {
 interface ChatPaneProps {
   messages: ChatMessage[];
   activity?: MascotActivity;
+  onCancel?: () => void;
   onResize?: (width: number) => void;
   threads: ChatThread[];
   activeThreadId: string;
@@ -66,6 +67,7 @@ const EFFORT_OPTIONS: Array<{ id: ReasoningEffort; short: string; label: string;
 export const ChatPane: React.FC<ChatPaneProps> = ({
   messages,
   activity,
+  onCancel,
   onResize,
   threads,
   activeThreadId,
@@ -155,6 +157,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     });
 
   const submit = () => {
+    if (activity) return;
     const raw = (composerRef.current?.innerText || composerRef.current?.textContent || '').trim();
     if (!raw && attachments.length === 0) return;
     const labels = attachments.map((a) => a.label);
@@ -592,7 +595,11 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                 </svg>
               </button>
             </div>
-            <button type="button" className="send-btn" onClick={submit} aria-label="보내기" title="보내기">↑</button>
+            {activity ? (
+              <button type="button" className="send-btn stop-btn" onClick={onCancel} aria-label="작업 중단" title="작업 중단"><span aria-hidden="true">■</span></button>
+            ) : (
+              <button type="button" className="send-btn" onClick={submit} aria-label="보내기" title="보내기">↑</button>
+            )}
           </div>
         </div>
       </div>

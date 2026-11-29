@@ -3,6 +3,7 @@ pub mod commands;
 pub mod lit;
 pub mod llm;
 pub mod mcp;
+mod managed_codex;
 pub mod storage;
 
 use commands::AppState;
@@ -11,6 +12,7 @@ use commands::AppState;
 pub fn run() {
     tauri::Builder::default()
         .manage(AppState::default())
+        .setup(|app| { managed_codex::set_app_handle(app.handle().clone()); Ok(()) })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
@@ -30,6 +32,9 @@ pub fn run() {
             commands::save_secret_cmd,
             commands::has_secret_cmd,
             commands::send_llm_chat_cmd,
+            commands::register_llm_work_cmd,
+            commands::cancel_llm_work_cmd,
+            commands::finish_llm_work_cmd,
             commands::save_style_rules_cmd,
             commands::read_style_rules_cmd,
             commands::save_dictionary_cmd,

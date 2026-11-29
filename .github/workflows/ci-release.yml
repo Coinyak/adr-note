@@ -147,6 +147,8 @@ jobs:
           }
           $env:Path = "$cliPath;$env:Path"
           $env:ADR_TEST_WINDOWS_CLI = '1'
+          $env:ADR_TEST_LOGIN_STATE = Join-Path $env:RUNNER_TEMP 'adr-test-login-state'
+          $env:ADR_TEST_CLI_PID = Join-Path $env:RUNNER_TEMP 'adr-test-cli-pid'
           try {
             node .github/adr-windows-smoke.mjs $exe (Join-Path $nodeTools 'node_modules')
             if ($LASTEXITCODE -ne 0) { throw 'Installed app smoke test failed' }

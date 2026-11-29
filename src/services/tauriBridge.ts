@@ -77,12 +77,18 @@ export type LlmChatSafeResult =
   | { ok: false; offlinePreview: true }
   | { ok: false; offlinePreview: false; error: string };
 
+export async function listenCodexRuntimeUpdated(callback: () => void): Promise<() => void> {
+  if (!isTauriEnv()) return () => {};
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen('codex-runtime-updated', callback);
+}
+
 export async function detectProvidersSafe(config: LlmConfig): Promise<ProviderStatus[]> {
   if (!isTauriEnv()) {
     const enabled = config.enabledProviders ?? [];
     const isEnabled = (id: string) => enabled.includes(id);
     return [
-      { id: 'codexCli', label: 'ChatGPT / Codex 구독 CLI', category: 'subscription_cli', installed: true, available: isEnabled('codexCli'), detail: isEnabled('codexCli') ? '연결됨' : 'PC에 설치됨 (미연결)', models: isEnabled('codexCli') ? ['gpt-5.4'] : [] },
+      { id: 'codexCli', label: 'ChatGPT / Codex 구독 CLI', category: 'subscription_cli', installed: true, authenticated: isEnabled('codexCli'), available: isEnabled('codexCli'), detail: isEnabled('codexCli') ? 'ChatGPT 로그인됨 · 연결됨' : 'PC에 설치됨 (미연결)', models: isEnabled('codexCli') ? ['gpt-6.2-sol'] : [] },
       { id: 'claudeCli', label: 'Claude Code 구독 CLI', category: 'subscription_cli', installed: true, available: isEnabled('claudeCli'), detail: isEnabled('claudeCli') ? '연결됨' : 'PC에 설치됨 (미연결)', models: isEnabled('claudeCli') ? ['claude-sonnet-4-6'] : [] },
       { id: 'geminiCli', label: 'Google Gemini 구독 CLI', category: 'subscription_cli', installed: true, available: isEnabled('geminiCli'), detail: isEnabled('geminiCli') ? '연결됨' : 'PC에 설치됨 (미연결)', models: isEnabled('geminiCli') ? ['gemini-2.5-pro'] : [] },
       { id: 'ollamaLocal', label: 'Ollama 로컬 (127.0.0.1:11434)', category: 'ollama', installed: true, available: isEnabled('ollamaLocal'), detail: isEnabled('ollamaLocal') ? '연결됨 (2개 모델)' : '실행중 · 2개 모델 (미연결)', models: isEnabled('ollamaLocal') ? ['qwen3.5:4b', 'gemma4:12b'] : [] },
@@ -141,18 +147,49 @@ export async function sendLlmChatSafe(params: {
   userPrompt: string;
   patientNames: string[];
   imagesBase64: string[];
+  signal?: AbortSignal;
 }): Promise<LlmChatSafeResult> {
   if (!isTauriEnv()) return { ok: false, offlinePreview: true };
+  const cancelled = (): LlmChatSafeResult => ({ ok: false, offlinePreview: false, error: '사용자가 작업을 중단했습니다.' });
   const call = async (config: LlmConfig): Promise<LlmChatSafeResult> => {
+    if (params.signal?.aborted) return cancelled();
+    const workId = crypto.randomUUID();
+    let registered = false;
+    const cancel = () => { void tauriInvoke('cancel_llm_work_cmd', { id: workId }).catch(() => {}); };
     try {
+      if (params.signal) {
+        await tauriInvoke('register_llm_work_cmd', { id: workId });
+        registered = true;
+        params.signal.addEventListener('abort', cancel, { once: true });
+      }
+      if (params.signal?.aborted) { cancel(); return cancelled(); }
+      const { signal: _signal, ...request } = params;
       const data = await tauriInvoke<{ reply: string; providerUsed: string; phiMasked: boolean; modelUsed?: string }>('send_llm_chat_cmd', {
-        request: { ...params, config },
+        request: { ...request, config }, workId: registered ? workId : undefined,
       });
+      if (params.signal?.aborted) return cancelled();
       return { ok: true, data: { ...data, modelUsed: data.modelUsed || config.model || undefined } };
     } catch (err) {
+      if (params.signal?.aborted) return cancelled();
       const error = typeof err === 'string' ? err : err instanceof Error ? err.message : '알 수 없는 LLM 연결 오류';
       return { ok: false, offlinePreview: false, error };
+    } finally {
+      params.signal?.removeEventListener('abort', cancel);
+      if (registered) await tauriInvoke('finish_llm_work_cmd', { id: workId }).catch(() => {});
     }
+  };
+
+  const detect = async (): Promise<ProviderStatus[]> => {
+    if (!params.signal) return detectProvidersSafe(params.config).catch(() => []);
+    if (params.signal.aborted) return [];
+    return new Promise((resolve) => {
+      const signal = params.signal!;
+      const done = (items: ProviderStatus[]) => { signal.removeEventListener('abort', abort); resolve(items); };
+      const abort = () => done([]);
+      signal.addEventListener('abort', abort, { once: true });
+      void detectProvidersSafe(params.config).then(done, () => done([]));
+      if (signal.aborted) abort();
+    });
   };
 
   const isRetryable = (result: LlmChatSafeResult) => !result.ok && !result.offlinePreview &&
@@ -162,7 +199,7 @@ export async function sendLlmChatSafe(params: {
   const order = Array.from(new Set([...(params.config.fallbackOrder || []), ...defaults]));
   let initialConfig = params.config;
   if (params.config.provider === 'auto') {
-    const detected = await detectProvidersSafe(params.config).catch(() => []);
+    const detected = await detect();
     const provider = order.map((id) => detected.find((item) => item.id === id && item.available &&
       (params.imagesBase64.length === 0 || (!id.endsWith('Cli') && (!params.config.maskPhiForCloud || id === 'ollamaLocal'))))).find(Boolean);
     if (provider) {
@@ -172,11 +209,12 @@ export async function sendLlmChatSafe(params: {
       initialConfig = { ...params.config, provider: provider.id as LlmConfig['provider'], model: provider.models.includes(params.config.model) ? params.config.model : model };
     }
   } else if (params.config.provider === 'codexCli' && !params.config.model) {
-    const detected = await detectProvidersSafe(params.config).catch(() => []);
+    const detected = await detect();
     const models = detected.find((provider) => provider.id === 'codexCli' && provider.available)?.models || [];
     const preferred = params.config.visibleModels?.codexCli?.find((model) => models.includes(model));
     if (preferred || models[0]) initialConfig = { ...params.config, model: preferred || models[0] };
   }
+  if (params.signal?.aborted) return cancelled();
   let result = await call(initialConfig);
   if (!isRetryable(result)) return result;
   await new Promise((resolve) => window.setTimeout(resolve, 700));
@@ -186,8 +224,9 @@ export async function sendLlmChatSafe(params: {
     /\b429\b/.test(value.error) && /quota|usage[ _-]?limit|usage.+exceed|limit.+reached/i.test(value.error);
   const initialQuotaExhausted = quotaExhausted(result);
 
-  const statuses = await detectProvidersSafe(params.config).catch(() => []);
+  const statuses = await detect();
   for (const id of order) {
+    if (params.signal?.aborted) return cancelled();
     const provider = statuses.find((status) => status.id === id && status.available);
     if (!provider) continue;
     if (id === initialConfig.provider && initialQuotaExhausted) continue;

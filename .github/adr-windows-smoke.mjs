@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
+import { existsSync, readFileSync } from 'node:fs';
 import { setTimeout } from 'node:timers/promises';
 
 const [exe, modules] = process.argv.slice(2);
@@ -16,6 +17,12 @@ const server = createServer(async (req, res) => {
   const body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : undefined;
   received.push({ path: req.url, auth: req.headers.authorization, body });
   res.setHeader('Content-Type', 'application/json');
+  if (body?.messages?.some(({ content }) => typeof content === 'string' && content.includes('지연 요청 취소 테스트'))) {
+    const timer = globalThis.setTimeout(() => res.end(JSON.stringify({ choices: [{ message: { content: '늦은 응답' } }] })), 60000);
+    timer.unref();
+    res.on('close', () => clearTimeout(timer));
+    return;
+  }
   const responses = {
     '/v1/models': { data: [{ id: 'adr-openai-test' }] },
     '/v1/chat/completions': { choices: [{ message: { content: 'Windows API 응답 확인' } }] },
@@ -67,6 +74,8 @@ try {
   await chatgptLogin.waitFor();
   await chatgptLogin.click({ timeout: 30000 });
   await page.getByText('ChatGPT 연결을 완료했습니다.', { exact: true }).waitFor();
+  await wizard.getByText('ChatGPT 로그인됨 ✓', { exact: true }).waitFor();
+  assert.equal(await chatgptLogin.count(), 0);
   await wizard.getByRole('button', { name: '자세한 설정' }).click();
   await page.getByRole('button', { name: 'AI · 모델', exact: true }).click();
   await page.getByRole('checkbox', { name: 'gpt-6-astra', exact: true }).waitFor();
@@ -90,6 +99,17 @@ try {
     body.model === 'adr-openai-test' && body.messages.some(({ content }) => content.includes(sample))
   ));
   console.log('OpenAI-compatible UI flow saved the key, listed the model, posted the chat, and rendered the reply');
+  await page.locator('#chatInput').fill('지연 요청 취소 테스트');
+  await page.getByRole('button', { name: '보내기', exact: true }).click();
+  const stop = page.getByRole('button', { name: '작업 중단', exact: true });
+  await stop.waitFor();
+  for (let n = 0; n < 100 && !received.some(({ body }) => body?.messages?.some(({ content }) => typeof content === 'string' && content.includes('지연 요청 취소 테스트'))); n++) await setTimeout(100);
+  assert(received.some(({ body }) => body?.messages?.some(({ content }) => typeof content === 'string' && content.includes('지연 요청 취소 테스트'))));
+  await stop.click();
+  await page.getByRole('button', { name: '보내기', exact: true }).waitFor();
+  assert.equal(await page.getByText('늦은 응답', { exact: true }).count(), 0);
+  console.log('In-flight chat can be stopped from the installed app');
+
 
   const config = {
     provider: 'ollamaLocal',
@@ -136,6 +156,29 @@ try {
       assert.equal(cli.chats[id].reply, 'adr-' + name + '-cli-ok');
     }
     console.log('Codex, Claude and Gemini .cmd wrappers received the full Korean multiline prompt via stdin');
+    const workId = 'windows-cancel-smoke';
+    await page.evaluate((id) => window.__TAURI_INTERNALS__.invoke('register_llm_work_cmd', { id }), workId);
+    const pendingCli = page.evaluate(async ({ baseConfig, id }) => {
+      try {
+        await window.__TAURI_INTERNALS__.invoke('send_llm_chat_cmd', {
+          workId: id,
+          request: { config: { ...baseConfig, provider: 'codexCli' }, systemPrompt: 'test', userPrompt: 'CLI cancel smoke', patientNames: [], imagesBase64: [] },
+        });
+        return 'unexpected success';
+      } catch (error) { return String(error); }
+    }, { baseConfig: config, id: workId });
+    for (let n = 0; n < 100 && !existsSync(process.env.ADR_TEST_CLI_PID); n++) await setTimeout(100);
+    assert(existsSync(process.env.ADR_TEST_CLI_PID), 'CLI test process did not start');
+    const pid = Number(readFileSync(process.env.ADR_TEST_CLI_PID, 'utf8'));
+    await page.evaluate((id) => window.__TAURI_INTERNALS__.invoke('cancel_llm_work_cmd', { id }), workId);
+    assert.match(await pendingCli, /중단/);
+    await page.evaluate((id) => window.__TAURI_INTERNALS__.invoke('finish_llm_work_cmd', { id }), workId);
+    for (let n = 0; n < 50; n++) {
+      try { process.kill(pid, 0); await setTimeout(100); } catch { break; }
+      if (n === 49) assert.fail('Cancelled CLI child process is still running');
+    }
+    console.log('Cancelling a native request terminated the CLI process tree');
+
   }
 } finally {
   await browser?.close();
