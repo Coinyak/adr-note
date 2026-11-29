@@ -409,55 +409,36 @@ impl SecretKeychain for MacKeychain {
 }
 
 #[cfg(target_os = "macos")]
-fn read_or_migrate_keychain(store: &impl SecretKeychain, legacy: &Path) -> Result<HashMap<String, String>, String> {
-    let stored = store.read()?;
-    let existing: Option<HashMap<String, String>> = stored.as_deref().map(serde_json::from_slice).transpose()
-        .map_err(|e| format!("키체인 API 키 데이터 오류: {e}"))?;
-    if !legacy.exists() { return Ok(existing.unwrap_or_default()); }
-    let old = read_secrets_unlocked(legacy)?;
-    if let Some(ref values) = existing {
-        if values != &old {
-            return Err("기존 API 키 파일과 키체인의 내용이 달라 자동 이전을 중단했습니다. 기존 파일은 보존됩니다.".into());
-        }
-    } else {
-        let bytes = serde_json::to_vec(&old).map_err(|e| e.to_string())?;
-        store.write(&bytes)?;
-        let verified = store.read()?.ok_or("키체인 저장 확인에 실패했습니다.")?;
-        let verified: HashMap<String, String> = serde_json::from_slice(&verified).map_err(|e| e.to_string())?;
-        if verified != old { return Err("키체인 저장 확인에 실패했습니다. 기존 파일은 보존됩니다.".into()); }
-    }
-    // Move the exact file aside before removing it. An older app may still be writing
-    // a new secrets.json; never unlink a replacement that appeared during migration.
-    let staged = legacy.with_extension(format!("json.migrating-{}", uuid::Uuid::new_v4()));
-    fs::rename(legacy, &staged).map_err(|e| format!("기존 API 키 파일 이전 실패: {e}"))?;
-    let staged_values = read_secrets_unlocked(&staged);
-    if !matches!(&staged_values, Ok(values) if values == &old) {
-        // A concurrent writer changed the file. create a link only if the original
-        // path is still free; otherwise retain the staged copy for recovery.
-        let preserved = if fs::hard_link(&staged, legacy).is_ok() {
-            let _ = fs::remove_file(&staged);
-            legacy
-        } else {
-            staged.as_path()
-        };
-        return Err(format!("이전 중 API 키 파일이 변경되어 중단했습니다. 기존 파일 보존 위치: {}", preserved.display()));
-    }
-    fs::remove_file(&staged).map_err(|e| format!("기존 API 키 파일 정리 실패 (키체인에는 저장됨): {e}"))?;
-    if legacy.exists() {
-        return Err("이전 중 다른 앱이 API 키 파일을 다시 저장했습니다. 해당 파일은 보존됩니다.".into());
-    }
-    Ok(old)
+fn read_keychain_or_legacy(store: &impl SecretKeychain, legacy: &Path) -> Result<HashMap<String, String>, String> {
+    // Old app versions do not use cross-process locks. Keep their file untouched
+    // until a coordinated migration can be performed without losing updates.
+    if legacy.exists() { return read_secrets_unlocked(legacy); }
+    store.read()?.as_deref().map(serde_json::from_slice).transpose()
+        .map(|values: Option<HashMap<String, String>>| values.unwrap_or_default())
+        .map_err(|e| format!("키체인 API 키 데이터 오류: {e}"))
 }
+
+#[cfg(target_os = "macos")]
+fn legacy_plaintext_exists() -> bool {
+    secrets_file_path().is_ok_and(|path| path.exists())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn legacy_plaintext_exists() -> bool { false }
 
 pub fn store_secret(secret_name: &str, value: &str) -> Result<(), String> {
     let path = secrets_file_path()?;
     #[cfg(target_os = "macos")]
     {
         let _guard = SECRETS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let mut map = read_or_migrate_keychain(&MacKeychain, &path)?;
+        let mut map = read_keychain_or_legacy(&MacKeychain, &path)?;
         if value.trim().is_empty() { map.remove(secret_name); } else { map.insert(secret_name.to_string(), value.trim().to_string()); }
-        let bytes = serde_json::to_vec(&map).map_err(|e| e.to_string())?;
-        MacKeychain.write(&bytes)
+        if path.exists() {
+            write_secrets_unlocked(&path, &map)
+        } else {
+            let bytes = serde_json::to_vec(&map).map_err(|e| e.to_string())?;
+            MacKeychain.write(&bytes)
+        }
     }
     #[cfg(not(target_os = "macos"))]
     { store_secret_at(&path, secret_name, value) }
@@ -468,7 +449,7 @@ pub fn load_secret(secret_name: &str) -> Result<Option<String>, String> {
     #[cfg(target_os = "macos")]
     {
         let _guard = SECRETS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let map = read_or_migrate_keychain(&MacKeychain, &path)?;
+        let map = read_keychain_or_legacy(&MacKeychain, &path)?;
         Ok(map.get(secret_name).filter(|s| !s.is_empty()).cloned())
     }
     #[cfg(not(target_os = "macos"))]
@@ -967,6 +948,8 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
                 format!("API 키 보관 오류: {err}")
             } else if fallback_models {
                 "모델 목록 조회 실패 · 기본 목록".into()
+            } else if has_key && legacy_plaintext_exists() {
+                "API 키 보관 안내: 기존 키가 평문 파일에 남아 있습니다. 안전한 키체인 이전이 필요합니다.".into()
             } else if has_key {
                 "연결됨 (키 저장됨)".into()
             } else if available {
@@ -1548,53 +1531,25 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn keychain_migration_preserves_legacy_on_failure_and_conflict() {
-        use std::cell::RefCell;
-        struct Fake { data: RefCell<Option<Vec<u8>>>, fail: bool }
+    fn keychain_storage_preserves_legacy_and_uses_keychain_for_new_install() {
+        struct Fake { data: Option<Vec<u8>>, fail: bool }
         impl SecretKeychain for Fake {
-            fn read(&self) -> Result<Option<Vec<u8>>, String> { Ok(self.data.borrow().clone()) }
-            fn write(&self, value: &[u8]) -> Result<(), String> {
-                if self.fail { return Err("simulated keychain failure".into()); }
-                *self.data.borrow_mut() = Some(value.to_vec()); Ok(())
+            fn read(&self) -> Result<Option<Vec<u8>>, String> {
+                if self.fail { Err("simulated keychain failure".into()) } else { Ok(self.data.clone()) }
             }
-        }
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("secrets.json");
-        let legacy = br#"{"openai_api_key":"synthetic"}"#;
-        fs::write(&file, legacy).unwrap();
-        let failed = Fake { data: RefCell::new(None), fail: true };
-        assert!(read_or_migrate_keychain(&failed, &file).is_err());
-        assert_eq!(fs::read(&file).unwrap(), legacy);
-        let conflict = Fake { data: RefCell::new(Some(br#"{"openai_api_key":"different"}"#.to_vec())), fail: false };
-        assert!(read_or_migrate_keychain(&conflict, &file).is_err());
-        assert_eq!(fs::read(&file).unwrap(), legacy);
-        let good = Fake { data: RefCell::new(None), fail: false };
-        let values = read_or_migrate_keychain(&good, &file).unwrap();
-        assert_eq!(values.get("openai_api_key").unwrap(), "synthetic");
-        assert!(!file.exists());
-        assert_eq!(read_or_migrate_keychain(&good, &file).unwrap(), values);
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn keychain_migration_does_not_delete_concurrent_legacy_update() {
-        use std::cell::RefCell;
-        struct ConcurrentStore { data: RefCell<Option<Vec<u8>>>, path: PathBuf }
-        impl SecretKeychain for ConcurrentStore {
-            fn read(&self) -> Result<Option<Vec<u8>>, String> { Ok(self.data.borrow().clone()) }
-            fn write(&self, data: &[u8]) -> Result<(), String> {
-                *self.data.borrow_mut() = Some(data.to_vec());
-                fs::write(&self.path, br#"{"openai_api_key":"newer"}"#).unwrap();
-                Ok(())
-            }
+            fn write(&self, _data: &[u8]) -> Result<(), String> { unreachable!() }
         }
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("secrets.json");
-        fs::write(&path, br#"{"openai_api_key":"original"}"#).unwrap();
-        let store = ConcurrentStore { data: RefCell::new(None), path: path.clone() };
-        assert!(read_or_migrate_keychain(&store, &path).is_err());
-        assert_eq!(fs::read_to_string(&path).unwrap(), r#"{"openai_api_key":"newer"}"#);
-        assert!(String::from_utf8(store.read().unwrap().unwrap()).unwrap().contains("original"));
+        let legacy = br#"{"openai_api_key":"synthetic"}"#;
+        fs::write(&path, legacy).unwrap();
+        let inaccessible = Fake { data: None, fail: true };
+        assert_eq!(read_keychain_or_legacy(&inaccessible, &path).unwrap()["openai_api_key"], "synthetic");
+        assert_eq!(fs::read(&path).unwrap(), legacy);
+        fs::remove_file(&path).unwrap(); // Test-owned fixture only.
+        let available = Fake { data: Some(br#"{"openai_api_key":"new-key"}"#.to_vec()), fail: false };
+        assert_eq!(read_keychain_or_legacy(&available, &path).unwrap()["openai_api_key"], "new-key");
+        assert!(read_keychain_or_legacy(&inaccessible, &path).is_err());
     }
 
     #[test]

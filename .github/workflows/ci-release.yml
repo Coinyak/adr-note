@@ -134,10 +134,10 @@ jobs:
           Remove-Item Env:ADR_TEST_WINDOWS_CLI -ErrorAction SilentlyContinue
           cargo test --release --manifest-path src-tauri/Cargo.toml --lib managed_codex::tests::installs_official_runtime -- --ignored --nocapture
           if ($LASTEXITCODE -ne 0) { throw 'Official Codex runtime download or execution failed' }
-      - name: Test Keychain migration without user credentials
+      - name: Test Keychain compatibility without user credentials
         if: matrix.platform == 'macos-latest'
         shell: bash
-        run: cargo test --release --target aarch64-apple-darwin --manifest-path src-tauri/Cargo.toml --lib keychain_migration
+        run: cargo test --release --target aarch64-apple-darwin --manifest-path src-tauri/Cargo.toml --lib keychain_storage
       - name: Check Apple Silicon macOS architecture
         if: matrix.platform == 'macos-latest'
         shell: bash

@@ -510,9 +510,9 @@ export const Modals: React.FC<ModalsProps> = ({
         })()}
       </div>
 
-      {providerStatuses.find((p) => p.detail.startsWith('API 키 보관 오류:')) && (
+      {providerStatuses.find((p) => p.detail.startsWith('API 키 보관')) && (
         <div role="alert" className="card" style={{ color: 'var(--ink)' }}>
-          {providerStatuses.find((p) => p.detail.startsWith('API 키 보관 오류:'))?.detail}
+          {providerStatuses.find((p) => p.detail.startsWith('API 키 보관'))?.detail}
         </div>
       )}
       <div className="two-col">
