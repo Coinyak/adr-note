@@ -22,6 +22,7 @@ export interface ChatAttachment {
 interface ChatPaneProps {
   messages: ChatMessage[];
   activity?: MascotActivity;
+  activityLines?: string[];
   onCancel?: () => void;
   onResize?: (width: number) => void;
   threads: ChatThread[];
@@ -67,6 +68,7 @@ const EFFORT_OPTIONS: Array<{ id: ReasoningEffort; short: string; label: string;
 export const ChatPane: React.FC<ChatPaneProps> = ({
   messages,
   activity,
+  activityLines,
   onCancel,
   onResize,
   threads,
@@ -268,7 +270,15 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 
       <div className="chat-mascot-dock">
         <Mascot pose={mascot?.pose ?? 'idle'} className="chat-state-mascot" />
-        <div className="chat-mascot-status" role="status">{mascot?.label}</div>
+        <div className={activityLines?.length ? 'chat-mascot-status chat-progress' : 'chat-mascot-status'} role="status">
+          {activityLines?.length ? activityLines.map((line, index) => (
+            <div
+              className={index === activityLines.length - 1 ? 'chat-progress-line current' : 'chat-progress-line'}
+              key={index}
+              title={line}
+            >{line}</div>
+          )) : mascot?.label}
+        </div>
       </div>
 
       <div className="chat-composer-wrap" ref={composerWrapRef}>

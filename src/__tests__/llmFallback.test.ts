@@ -37,9 +37,16 @@ describe('AI 자동 전환', () => {
       expect(args.request.config.maskPhiForCloud).toBe(true);
       return { reply: '응답', providerUsed: 'OpenAiApi', phiMasked: true };
     });
-    const result = await sendLlmChatSafe(request);
+    const onProgress = vi.fn();
+    const result = await sendLlmChatSafe({ ...request, onProgress });
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.data).toMatchObject({ providerUsed: 'OpenAiApi', modelUsed: 'gpt-6.2-sol' });
+    expect(onProgress.mock.calls.flat()).toEqual([
+      'AI 응답 대기 중 · Ollama Cloud · old-model',
+      'AI 재시도 · Ollama Cloud · old-model',
+      '연결된 AI와 모델 확인 중',
+      'AI 재시도 · OpenAI · gpt-6.2-sol',
+    ]);
     expect(mockInvoke.mock.calls.filter(([cmd]) => cmd === 'send_llm_chat_cmd')).toHaveLength(3);
   });
 

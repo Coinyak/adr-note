@@ -271,6 +271,7 @@ export function createBlankCase(): AdrCase {
     dept: '',
     dx: '',
     isBlank: true,
+    lastStep: 1,
     showMeta: false,
     showOpinion: false,
     meta: [],

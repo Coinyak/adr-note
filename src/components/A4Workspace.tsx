@@ -150,7 +150,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const pairEvals = curCase.evalSummary.pairEvals || [];
 
   const activeRuleCount = (reportConfig.customRules || []).filter((r) => r.enabled).length;
-  const blankMode = curCase.isBlank && curStep < 3;
+  const blankMode = curStep < 3 && !curCase.reviewedAt &&
+    curCase.adrRows.length === 0 && curCase.suspectRows.length === 0 && curCase.concomRows.length === 0;
   const reviewStale = Boolean(
     curCase.reviewedHash && computeReviewHash(curCase) !== curCase.reviewedHash
   );

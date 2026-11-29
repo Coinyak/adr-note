@@ -282,7 +282,12 @@ export async function buildPairEvalsForCase(
   return out;
 }
 
-type PendingMascotWork = { activity: MascotActivity; controller: AbortController } & ({ threadId: string } | { caseId: string });
+type PendingMascotWork = { activity: MascotActivity; controller: AbortController; lines?: string[] } &
+  ({ threadId: string } | { caseId: string });
+
+function getSavedWorkflowStep(c: AdrCase): WorkflowStep {
+  return c.lastStep ?? (c.isBlank || (c.id.startsWith('blank_') && !c.reviewedAt) ? 1 : 3);
+}
 
 export const App: React.FC = () => {
   const [view, setView] = useState<'home' | 'editor'>('home');
@@ -362,10 +367,9 @@ export const App: React.FC = () => {
   const urlProbeTimerRef = useRef<number | null>(null);
   const fallbackBlankCase = useMemo(() => createBlankCase(), []);
   const curCase = cases.find((c) => c.id === curCaseId) || cases[0] || fallbackBlankCase;
-  const mascotActivity = pendingMascotWork.reduce<MascotActivity | undefined>((current, work) => {
-    const visible = 'threadId' in work ? work.threadId === activeThreadId : work.caseId === curCase.id;
-    return visible ? work.activity : current;
-  }, undefined);
+  const visibleMascotWork = [...pendingMascotWork].reverse().find((work) =>
+    'threadId' in work ? work.threadId === activeThreadId : work.caseId === curCase.id
+  );
 
   useEffect(() => {
     setPatientSetTrigger(null);
@@ -492,7 +496,7 @@ export const App: React.FC = () => {
           if (parsedCases.length > 0) {
             setCases(parsedCases);
             setCurCaseId(parsedCases[0].id);
-            setCurStep(parsedCases[0].isBlank ? 1 : 3);
+            setCurStep(getSavedWorkflowStep(parsedCases[0]));
           }
         } else if (loadedCfg !== reportConfig) {
           setCases((prev) => prev.map((c) => rebuildCaseTexts(c, loadedCfg, false)));
@@ -602,7 +606,17 @@ export const App: React.FC = () => {
 
   const startMascotWork = (work: PendingMascotWork) => {
     setPendingMascotWork((pending) => [...pending, work]);
-    return () => setPendingMascotWork((pending) => pending.filter((item) => item !== work));
+    return () => setPendingMascotWork((pending) => pending.filter((item) => item.controller !== work.controller));
+  };
+
+  const showReviewProgress = (controller: AbortController, message: string) => {
+    if (controller.signal.aborted) return;
+    setPendingMascotWork((pending) => pending.map((work) => {
+      if (work.controller !== controller) return work;
+      const lines = work.lines || [];
+      if (lines[lines.length - 1] === message) return work;
+      return { ...work, lines: [...lines.slice(-3), message] };
+    }));
   };
 
   const updateCustomDict = (next: string[]) => {
@@ -799,7 +813,7 @@ export const App: React.FC = () => {
   const handleOpenDoc = (id: string) => {
     const target = cases.find((c) => c.id === id);
     if (!target) return;
-    const restoredStep = target.lastStep ?? (target.isBlank ? 1 : 3);
+    const restoredStep = getSavedWorkflowStep(target);
     setCurCaseId(target.id);
     setCurStep(restoredStep);
     setChatScope(restoredStep === 1 ? 'write' : restoredStep === 2 ? 'edit' : 'review');
@@ -974,6 +988,7 @@ export const App: React.FC = () => {
     patientNames: string[];
     imagesBase64?: string[];
     signal?: AbortSignal;
+    onProgress?: (message: string) => void;
   }) => {
     const first = await sendLlmChatSafe({
       config: llmConfig,
@@ -982,11 +997,13 @@ export const App: React.FC = () => {
       patientNames: opts.patientNames,
       imagesBase64: opts.imagesBase64 || [],
       signal: opts.signal,
+      onProgress: opts.onProgress,
     });
-    if (!first.ok) return { live: first, parsed: null };
+    if (!first.ok || opts.signal?.aborted) return { live: first, parsed: null };
     const p1 = parseAdrUpdateResponse(first.data.reply);
     if (p1.ok) return { live: first, parsed: p1 };
 
+    opts.onProgress?.('보고서 응답 형식을 다시 요청하는 중');
     const retry = await sendLlmChatSafe({
       config: llmConfig,
       systemPrompt: `${opts.systemPrompt}\n\n[형식 재요청]\n직전 응답에 올바른 \`\`\`adr-update JSON 블록이 누락되었거나 파싱에 실패했습니다. 반드시 유효한 JSON만 \`\`\`adr-update 코드블록으로 포함하세요.`,
@@ -994,6 +1011,7 @@ export const App: React.FC = () => {
       patientNames: opts.patientNames,
       imagesBase64: [],
       signal: opts.signal,
+      onProgress: opts.onProgress,
     });
     if (opts.signal?.aborted) return { live: retry, parsed: null };
     if (retry.ok) {
@@ -1007,7 +1025,7 @@ export const App: React.FC = () => {
     targetCase: AdrCase,
     targetPolicy: PolicyMode,
     extraPatch?: Partial<AdrCase>,
-    opts?: { recomputePairs?: boolean }
+    opts?: { recomputePairs?: boolean; onProgress?: (message: string) => void }
   ): Promise<AdrCase> => {
     const merged: AdrCase = { ...targetCase, ...extraPatch };
     const facts = deriveClinicalFacts(merged);
@@ -1022,6 +1040,15 @@ export const App: React.FC = () => {
           pairEvals: [],
         },
       };
+    }
+    if (opts?.onProgress) {
+      const describe = (value: boolean | null) => value === null ? '미상' : value ? '있음' : '없음';
+      const checks = [
+        `시간관계 ${describe(facts.temporalOk)}`,
+        `중단 후 호전 ${describe(facts.dechallengeImproved)}`,
+        `대체 원인 ${describe(facts.nonDrugExplain)}`,
+      ];
+      opts.onProgress(`규칙 평가 · ${checks.join(' / ')}`);
     }
     const remoteEval = await evaluateCausalitySafe(facts, targetPolicy).catch(() => null);
     const computed = remoteEval
@@ -1079,7 +1106,11 @@ export const App: React.FC = () => {
   };
 
   /** 의심약 각각(최대 4종)에 대해 문헌을 조회하고, 대응 이상반응을 반응 힌트로 넘긴다. */
-  const fetchEvidenceForCase = async (target: AdrCase, signal?: AbortSignal): Promise<LiteratureItem[]> => {
+  const fetchEvidenceForCase = async (
+    target: AdrCase,
+    signal?: AbortSignal,
+    onProgress?: (message: string) => void
+  ): Promise<LiteratureItem[]> => {
     const drugs = Array.from(
       new Set(
         target.suspectRows
@@ -1095,11 +1126,16 @@ export const App: React.FC = () => {
       if (signal?.aborted) break;
       const drug = list[idx];
       const reactionHint = target.adrRows[idx]?.term || target.adrRows[0]?.term || '';
+      onProgress?.(`문헌 조회 (${idx + 1}/${list.length}) · ${[drug, reactionHint].filter(Boolean).join(' · ')}`);
       const partner =
         idx === 0
           ? target.concomRows.find((r) => /상호작용|interact/i.test(r.note))?.drug
           : undefined;
-      const lit = await fetchLiteratureSafe(drug, drug.split(/[(\s]/)[0].trim(), partner, reactionHint).catch(() => null);
+      const lit = await fetchLiteratureSafe(
+        drug, drug.split(/[(\s]/)[0].trim(), partner, reactionHint, onProgress
+      ).catch(() => null);
+      if (signal?.aborted) break;
+      onProgress?.(lit ? `조회 완료 · ${drug} · 결과 ${lit.length}건` : `문헌 응답 없음 · ${drug}`);
       if (lit?.length) collected.push(...lit);
     }
     return collected;
@@ -1254,7 +1290,7 @@ export const App: React.FC = () => {
     }
   };
 
-  const runReview = async (opts?: { userPrompt?: string; skipAi?: boolean; signal?: AbortSignal }): Promise<{
+  const runReview = async (opts?: { userPrompt?: string; skipAi?: boolean; controller?: AbortController }): Promise<{
     ok: boolean;
     summary: string;
     meta: string;
@@ -1264,11 +1300,12 @@ export const App: React.FC = () => {
   }> => {
     const snap = casesRef.current.find((c) => c.id === curCase.id) || curCase;
     const reviewThread = activeThreadIdRef.current;
-    const controller = new AbortController();
-    const signal = opts?.signal || controller.signal;
-    const stopMascotWork = opts?.userPrompt === undefined
-      ? startMascotWork({ caseId: snap.id, activity: 'review', controller })
-      : undefined;
+    const controller = opts?.controller ?? new AbortController();
+    const signal = controller.signal;
+    const stopMascotWork = opts?.controller
+      ? undefined
+      : startMascotWork({ caseId: snap.id, activity: 'review', controller });
+    const reportProgress = (message: string) => showReviewProgress(controller, message);
     setReviewBusy(true);
     setReviewError('');
     try {
@@ -1283,6 +1320,7 @@ export const App: React.FC = () => {
       let confirmProposals: StructuredProposal[] = [];
 
       if (!opts?.skipAi) {
+        reportProgress('보고서를 준비하고 AI에 검토 요청 중');
         const promptText =
           opts?.userPrompt ||
           `현재 보고서 내용을 바탕으로 의심약/이상반응 표, 인과성(WHO-UMC), 검토의견을 최종 리뷰해 주세요.\n\n${snap.detail || snap.rawEmr}`;
@@ -1300,12 +1338,15 @@ export const App: React.FC = () => {
           userPrompt: promptText,
           patientNames: collectPatientNames(snap, promptText),
           signal,
+          onProgress: reportProgress,
         });
         if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
 
         if (live.ok) {
           aiMeta = `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`;
           if (parsed && parsed.ok) {
+            const opinionLine = parsed.data.opinion?.trim().split(/\r?\n/, 1)[0];
+            if (opinionLine) reportProgress(`AI 검토의견 수신 · ${opinionLine}`);
             const proposals = buildStructuredProposals(parsed.data, working, parsed.warnings);
             for (const item of proposals.filter((p) => !isConfirmOnlyProposal(p.kind))) {
               const prop = preserveProposedSymptoms(item, proposals, working);
@@ -1368,7 +1409,7 @@ export const App: React.FC = () => {
         const done = (items: LiteratureItem[]) => { signal.removeEventListener('abort', abort); resolve(items); };
         const abort = () => done([]);
         signal.addEventListener('abort', abort, { once: true });
-        void fetchEvidenceForCase(working, signal).then(done, () => done([]));
+        void fetchEvidenceForCase(working, signal, reportProgress).then(done, () => done([]));
         if (signal.aborted) abort();
       });
       if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
@@ -1377,9 +1418,13 @@ export const App: React.FC = () => {
         changedCount += 1;
       }
 
+      reportProgress('규칙으로 인과성 평가 중');
       // Quantitative causality via Rust engine (or local fallback)
       const prevWho = working.evalSummary.who;
-      working = await applyCaseCausalityFromFacts(working, policy, undefined, { recomputePairs: !hasNewAiPairs });
+      working = await applyCaseCausalityFromFacts(working, policy, undefined, {
+        recomputePairs: !hasNewAiPairs,
+        onProgress: reportProgress,
+      });
       if (working.evalSummary.who !== prevWho && working.evalSummary.who !== '미평가') {
         changedCount += 1;
       }
@@ -1520,7 +1565,7 @@ export const App: React.FC = () => {
       }
 
       if (intent === 'report' && effectiveScope === 'review') {
-        const res = await runReview({ userPrompt: fullUserPrompt, signal: controller.signal });
+        const res = await runReview({ userPrompt: fullUserPrompt, controller });
         if (controller.signal.aborted) return;
         const latestMsgs = chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
         const replyText = res.offlinePreview
@@ -1833,11 +1878,10 @@ export const App: React.FC = () => {
         <ChatPane
           messages={messages}
           onResize={chatOpen ? setChatWidth : undefined}
-          activity={mascotActivity}
+          activity={visibleMascotWork?.activity}
+          activityLines={visibleMascotWork?.lines}
           onCancel={() => {
-            const work = [...pendingMascotWork].reverse().find((item) =>
-              'threadId' in item ? item.threadId === activeThreadId : item.caseId === curCase.id);
-            work?.controller.abort();
+            visibleMascotWork?.controller.abort();
             showToast('작업을 중단하고 있습니다.');
           }}
           threads={chatThreads}

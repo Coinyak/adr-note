@@ -11,7 +11,7 @@ use crate::storage::AdrStorage;
 use std::path::PathBuf;
 use std::collections::HashMap;
 use std::sync::Mutex;
-use tauri::State;
+use tauri::{ipc::JavaScriptChannelId, State, Webview};
 
 pub struct AppState {
     pub workspace_root: Mutex<PathBuf>,
@@ -173,16 +173,24 @@ pub fn is_cache_entry_fresh(fetched_at: &str, max_age_days: i64) -> bool {
 #[tauri::command]
 pub async fn fetch_literature_cmd(
     state: State<'_, AppState>,
+    webview: Webview,
     drug_name: String,
     generic_en: Option<String>,
     partner: Option<String>,
     reaction_hint: Option<String>,
+    progress: Option<JavaScriptChannelId>,
 ) -> Result<Vec<LiteratureItem>, String> {
+    let progress = progress.map(|id| id.channel_on::<_, String>(webview));
     let mut items = fetch_live_literature(
         &drug_name,
         generic_en.as_deref(),
         partner.as_deref(),
         reaction_hint.as_deref(),
+        |message| {
+            if let Some(channel) = &progress {
+                let _ = channel.send(message);
+            }
+        },
     )
     .await;
     let root = lock_workspace(&state)?;
@@ -257,15 +265,22 @@ pub fn finish_llm_work_cmd(state: State<AppState>, id: String) -> Result<(), Str
 }
 
 #[tauri::command]
-pub async fn send_llm_chat_cmd(state: State<'_, AppState>, request: LlmChatRequest, work_id: Option<String>) -> Result<LlmChatResponse, String> {
-    let Some(id) = work_id else { return send_llm_chat(request).await; };
+pub async fn send_llm_chat_cmd(
+    state: State<'_, AppState>,
+    webview: Webview,
+    request: LlmChatRequest,
+    work_id: Option<String>,
+    progress: Option<JavaScriptChannelId>,
+) -> Result<LlmChatResponse, String> {
+    let progress = progress.map(|id| id.channel_on(webview));
+    let Some(id) = work_id else { return send_llm_chat(request, progress).await; };
     let mut cancelled = state.llm_cancellations.lock().map_err(|e| e.to_string())?
         .get(&id).ok_or("작업이 종료되었습니다.")?.subscribe();
     if *cancelled.borrow() { return Err("사용자가 작업을 중단했습니다.".into()); }
     tokio::select! {
         biased;
         _ = cancelled.changed() => Err("사용자가 작업을 중단했습니다.".into()),
-        result = send_llm_chat(request) => result,
+        result = send_llm_chat(request, progress) => result,
     }
 }
 

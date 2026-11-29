@@ -1,3 +1,5 @@
+mod codex_progress;
+
 use crate::clinical::phi::{mask_phi, unmask_phi};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -953,7 +955,10 @@ fn preferred_visible_model(cfg: &LlmConfig, provider: &ProviderKind) -> Option<S
 }
 
 
-pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, String> {
+pub async fn send_llm_chat(
+    req: LlmChatRequest,
+    progress: Option<tauri::ipc::Channel<String>>,
+) -> Result<LlmChatResponse, String> {
     let effective = if req.config.provider == ProviderKind::Auto {
         let statuses = detect_providers(&req.config).await;
         choose_auto_provider(&statuses, !req.images_base64.is_empty()).ok_or_else(|| {
@@ -1025,41 +1030,51 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
         }
 
         let mut command = Command::new(bin);
-        command.args(&args).stdin(Stdio::null()).kill_on_drop(true);
-        let run = async {
-            #[cfg(not(windows))]
-            {
-                command.output().await
-            }
-            #[cfg(windows)]
-            {
-                use process_wrap::tokio::{CommandWrap, JobObject, KillOnDrop};
-
-                command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-                let mut wrapped = CommandWrap::from(command);
-                wrapped.wrap(JobObject);
-                wrapped.wrap(KillOnDrop);
-                let mut child = wrapped.spawn()?;
-                let mut stdin = child.stdin().take().expect("piped CLI stdin");
-                let prompt = if is_windows_batch { full_prompt.as_bytes() } else { b"" };
-                let (write_result, output) = tokio::join!(
-                    async move { stdin.write_all(prompt).await },
-                    Box::into_pin(child.wait_with_output()),
-                );
-                let output = output?;
-                if output.status.success() {
-                    write_result?;
+        command.stdin(Stdio::null()).kill_on_drop(true);
+        let codex_stream = progress.filter(|_| effective == ProviderKind::CodexCli);
+        let raw_reply = if let Some(channel) = codex_stream {
+            command.arg("exec").args(["--json", "-c", r#"model_reasoning_summary="auto""#]).args(&args[1..]);
+            codex_progress::run(command, is_windows_batch.then_some(full_prompt.as_str()), |message| {
+                let message = if phi_active { mask_phi(&message, &names_ref).masked_text } else { message };
+                let _ = channel.send(message);
+            }).await?
+        } else {
+            command.args(&args);
+            let run = async {
+                #[cfg(not(windows))]
+                {
+                    command.output().await
                 }
-                Ok::<_, std::io::Error>(output)
+                #[cfg(windows)]
+                {
+                    use process_wrap::tokio::{CommandWrap, JobObject, KillOnDrop};
+
+                    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+                    let mut wrapped = CommandWrap::from(command);
+                    wrapped.wrap(JobObject);
+                    wrapped.wrap(KillOnDrop);
+                    let mut child = wrapped.spawn()?;
+                    let mut stdin = child.stdin().take().expect("piped CLI stdin");
+                    let prompt = if is_windows_batch { full_prompt.as_bytes() } else { b"" };
+                    let (write_result, output) = tokio::join!(
+                        async move { stdin.write_all(prompt).await },
+                        Box::into_pin(child.wait_with_output()),
+                    );
+                    let output = output?;
+                    if output.status.success() {
+                        write_result?;
+                    }
+                    Ok::<_, std::io::Error>(output)
+                }
+            };
+            let output = run.await
+                .map_err(|e| format!("CLI 실행 오류: {e}"))?;
+            if !output.status.success() {
+                let err = String::from_utf8_lossy(&output.stderr);
+                return Err(format!("구독 CLI 오류: {err}"));
             }
+            String::from_utf8_lossy(&output.stdout).trim().to_string()
         };
-        let output = run.await
-            .map_err(|e| format!("CLI 실행 오류: {e}"))?;
-        if !output.status.success() {
-            let err = String::from_utf8_lossy(&output.stderr);
-            return Err(format!("구독 CLI 오류: {err}"));
-        }
-        let raw_reply = String::from_utf8_lossy(&output.stdout).trim().to_string();
         let reply = if phi_active {
             unmask_phi(&raw_reply, &mask_tokens)
         } else {
@@ -1456,7 +1471,7 @@ mod tests {
             patient_names: vec![],
             images_base64: vec!["iVBORw0KGgo=".into()],
         };
-        let err = rt.block_on(send_llm_chat(req)).unwrap_err();
+        let err = rt.block_on(send_llm_chat(req, None)).unwrap_err();
         assert!(err.contains("이미지"));
     }
 
