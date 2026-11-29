@@ -281,7 +281,7 @@ export async function buildPairEvalsForCase(
   return out;
 }
 
-type PendingMascotWork = { activity: MascotActivity } & ({ threadId: string } | { caseId: string });
+type PendingMascotWork = { activity: MascotActivity; controller: AbortController } & ({ threadId: string } | { caseId: string });
 
 export const App: React.FC = () => {
   const [view, setView] = useState<'home' | 'editor'>('home');
@@ -963,6 +963,7 @@ export const App: React.FC = () => {
     userPrompt: string;
     patientNames: string[];
     imagesBase64?: string[];
+    signal?: AbortSignal;
   }) => {
     const first = await sendLlmChatSafe({
       config: llmConfig,
@@ -970,6 +971,7 @@ export const App: React.FC = () => {
       userPrompt: opts.userPrompt,
       patientNames: opts.patientNames,
       imagesBase64: opts.imagesBase64 || [],
+      signal: opts.signal,
     });
     if (!first.ok) return { live: first, parsed: null };
     const p1 = parseAdrUpdateResponse(first.data.reply);
@@ -981,7 +983,9 @@ export const App: React.FC = () => {
       userPrompt: opts.userPrompt,
       patientNames: opts.patientNames,
       imagesBase64: [],
+      signal: opts.signal,
     });
+    if (opts.signal?.aborted) return { live: retry, parsed: null };
     if (retry.ok) {
       const p2 = parseAdrUpdateResponse(retry.data.reply);
       return { live: retry, parsed: p2 };
@@ -1090,7 +1094,7 @@ export const App: React.FC = () => {
     return collected;
   };
 
-  const runEditProofread = async (userPrompt?: string): Promise<{
+  const runEditProofread = async (userPrompt?: string, parentSignal?: AbortSignal): Promise<{
     ok: boolean;
     fixCount: number;
     proposalCount: number;
@@ -1108,8 +1112,10 @@ export const App: React.FC = () => {
       return { ok: false, fixCount: 0, proposalCount: 0, cleanReply: msg, meta: '첨삭 안내', error: msg };
     }
 
+    const controller = new AbortController();
+    const signal = parentSignal || controller.signal;
     const stopMascotWork = userPrompt === undefined
-      ? startMascotWork({ caseId: snap.id, activity: 'edit' })
+      ? startMascotWork({ caseId: snap.id, activity: 'edit', controller })
       : undefined;
     setEditBusy(true);
     setEditStatusMsg('맞춤법·임상 표현 첨삭 제안을 생성하는 중입니다…');
@@ -1130,7 +1136,13 @@ export const App: React.FC = () => {
         systemPrompt: effortNote ? `${sys}\n\n${effortNote}` : sys,
         userPrompt: promptText,
         patientNames: collectPatientNames(snap, promptText),
+        signal,
       });
+      if (signal.aborted) {
+        const msg = '작업을 중단했습니다.';
+        setEditStatusMsg(msg);
+        return { ok: false, fixCount: 0, proposalCount: 0, cleanReply: msg, meta: '중단됨', error: msg };
+      }
 
       const keepTypo = (f: FixSuggestion) => f.type === 'spell' && f.orig.replace(/\s/g, '') !== f.sugg.replace(/\s/g, '');
       const localFixes = detectLocalStyleAndTypoFixes(sourceText, customDict).filter(keepTypo);
@@ -1231,7 +1243,7 @@ export const App: React.FC = () => {
     }
   };
 
-  const runReview = async (opts?: { userPrompt?: string; skipAi?: boolean }): Promise<{
+  const runReview = async (opts?: { userPrompt?: string; skipAi?: boolean; signal?: AbortSignal }): Promise<{
     ok: boolean;
     summary: string;
     meta: string;
@@ -1241,8 +1253,10 @@ export const App: React.FC = () => {
   }> => {
     const snap = casesRef.current.find((c) => c.id === curCase.id) || curCase;
     const reviewThread = activeThreadIdRef.current;
+    const controller = new AbortController();
+    const signal = opts?.signal || controller.signal;
     const stopMascotWork = opts?.userPrompt === undefined
-      ? startMascotWork({ caseId: snap.id, activity: 'review' })
+      ? startMascotWork({ caseId: snap.id, activity: 'review', controller })
       : undefined;
     setReviewBusy(true);
     setReviewError('');
@@ -1274,7 +1288,9 @@ export const App: React.FC = () => {
           systemPrompt: effortNote ? `${sys}\n\n${effortNote}` : sys,
           userPrompt: promptText,
           patientNames: collectPatientNames(snap, promptText),
+          signal,
         });
+        if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
 
         if (live.ok) {
           aiMeta = `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`;
@@ -1365,6 +1381,7 @@ export const App: React.FC = () => {
         (np) => !existingPending.some((ep) => ep.kind === np.kind && ep.summary === np.summary)
       );
 
+      if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
       const finalCase: AdrCase = {
         ...working,
         showOpinion: true,
@@ -1467,12 +1484,14 @@ export const App: React.FC = () => {
     const attachedBlock = attachedTexts.length ? `\n\n${attachedTexts.join('\n\n')}` : '';
     const intent = classifyChatIntent(text, attachments);
     const activity = intent !== 'report' ? 'answer' : effectiveScope === 'write' ? 'draft' : effectiveScope;
-    const stopMascotWork = startMascotWork({ threadId, activity });
+    const controller = new AbortController();
+    const stopMascotWork = startMascotWork({ threadId, activity, controller });
     try {
       const fullUserPrompt = `${text}${attachedBlock}`;
 
       if (intent === 'report' && effectiveScope === 'edit') {
-        const res = await runEditProofread(fullUserPrompt);
+        const res = await runEditProofread(fullUserPrompt, controller.signal);
+        if (controller.signal.aborted) return;
         const latestMsgs = chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
         commitMessagesToThread(threadId, [
           ...latestMsgs,
@@ -1483,7 +1502,8 @@ export const App: React.FC = () => {
       }
 
       if (intent === 'report' && effectiveScope === 'review') {
-        const res = await runReview({ userPrompt: fullUserPrompt });
+        const res = await runReview({ userPrompt: fullUserPrompt, signal: controller.signal });
+        if (controller.signal.aborted) return;
         const latestMsgs = chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
         const replyText = res.offlinePreview
           ? '웹 미리보기 모드에서는 규칙 엔진으로 인과성을 판정했습니다. AI 검토의견은 데스크톱 앱에서 연결 후 생성됩니다.'
@@ -1529,6 +1549,7 @@ export const App: React.FC = () => {
             userPrompt: fullUserPrompt,
             patientNames: collectPatientNames(targetCaseSnap, fullUserPrompt),
             imagesBase64,
+            signal: controller.signal,
           })
         : {
             live: await sendLlmChatSafe({
@@ -1537,10 +1558,12 @@ export const App: React.FC = () => {
               userPrompt: fullUserPrompt,
               patientNames: collectPatientNames(targetCaseSnap, fullUserPrompt),
               imagesBase64,
+              signal: controller.signal,
             }),
             parsed: null,
           };
 
+      if (controller.signal.aborted) { showToast('작업을 중단했습니다.'); return; }
       const latestThreadMsgs =
         chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
 
@@ -1793,6 +1816,12 @@ export const App: React.FC = () => {
           messages={messages}
           onResize={chatOpen ? setChatWidth : undefined}
           activity={mascotActivity}
+          onCancel={() => {
+            const work = [...pendingMascotWork].reverse().find((item) =>
+              'threadId' in item ? item.threadId === activeThreadId : item.caseId === curCase.id);
+            work?.controller.abort();
+            showToast('작업을 중단하고 있습니다.');
+          }}
           threads={chatThreads}
           activeThreadId={activeThreadId}
           chatScope={chatScope}

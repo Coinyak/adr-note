@@ -54,6 +54,26 @@ describe('AI 자동 전환', () => {
     expect(result.ok).toBe(true);
   });
 
+  test('중단하면 백엔드에 해당 작업 취소를 전달하고 재시도하지 않는다', async () => {
+    (window as any).__TAURI_INTERNALS__ = {};
+    const controller = new AbortController();
+    let rejectRequest: (error: string) => void = () => {};
+    mockInvoke.mockImplementation(async (cmd) => {
+      if (cmd === 'send_llm_chat_cmd') return new Promise((_, reject) => { rejectRequest = reject; });
+      if (cmd === 'cancel_llm_work_cmd') rejectRequest('사용자가 작업을 중단했습니다.');
+      return undefined;
+    });
+    const pending = sendLlmChatSafe({ ...request, signal: controller.signal });
+    await vi.waitFor(() => expect(mockInvoke.mock.calls.some(([cmd]) => cmd === 'send_llm_chat_cmd')).toBe(true));
+    controller.abort();
+    const result = await pending;
+    expect(result.ok).toBe(false);
+    const sent = mockInvoke.mock.calls.find(([cmd]) => cmd === 'send_llm_chat_cmd')![1].workId;
+    expect(mockInvoke.mock.calls.find(([cmd]) => cmd === 'cancel_llm_work_cmd')![1].id).toBe(sent);
+    expect(mockInvoke.mock.calls.filter(([cmd]) => cmd === 'send_llm_chat_cmd')).toHaveLength(1);
+    expect(mockInvoke.mock.calls.find(([cmd]) => cmd === 'finish_llm_work_cmd')![1].id).toBe(sent);
+  });
+
   test.each([400, 401])('%i 응답은 재시도와 전환을 하지 않는다', async (status) => {
     (window as any).__TAURI_INTERNALS__ = {};
     mockInvoke.mockRejectedValue(`API 오류 (${status})`);

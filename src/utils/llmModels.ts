@@ -16,6 +16,10 @@ export const PROVIDER_GROUP_META: Record<Exclude<ProviderKind, 'auto'>, { compan
 /** Returns user-selected visible models for a provider, or all detected models if not explicitly filtered yet. */
 export function getVisibleModelsForProvider(p: ProviderStatus, llmConfig: LlmConfig): string[] {
   const vm = llmConfig.visibleModels;
+  const mode = llmConfig.visibleModelModes?.[p.id];
+  if (mode === 'auto' || (!mode && p.id === 'codexCli' && (!vm || !vm[p.id]?.length))) {
+    return Array.from(new Set(p.models || []));
+  }
   if (vm && Object.prototype.hasOwnProperty.call(vm, p.id)) {
     const selected = Array.from(new Set(vm[p.id] || []));
     if (selected.length && p.models?.length) {

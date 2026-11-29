@@ -125,6 +125,8 @@ export const Modals: React.FC<ModalsProps> = ({
   const setLlmConfigRef = useRef(setLlmConfig);
   setLlmConfigRef.current = setLlmConfig;
   const [ruleInput, setRuleInput] = useState('');
+  const [codexLoginBusy, setCodexLoginBusy] = useState(false);
+  const codexLoginBusyRef = useRef(false);
   const [openAiKey, setOpenAiKey] = useState('');
   const [anthropicKey, setAnthropicKey] = useState('');
   const [geminiKey, setGeminiKey] = useState('');
@@ -249,7 +251,10 @@ export const Modals: React.FC<ModalsProps> = ({
   };
 
   const connectCodex = async () => {
-    onToast('브라우저에서 ChatGPT 로그인을 완료해 주세요.');
+    if (codexLoginBusyRef.current) return;
+    codexLoginBusyRef.current = true;
+    setCodexLoginBusy(true);
+    onToast('ChatGPT 로그인 준비 중입니다. 브라우저가 열리면 로그인을 완료해 주세요.');
     try {
       await loginCodexSafe();
       const current = llmConfigRef.current;
@@ -259,6 +264,9 @@ export const Modals: React.FC<ModalsProps> = ({
       onToast('ChatGPT 연결을 완료했습니다.');
     } catch (error) {
       onToast(`ChatGPT 로그인 실패: ${String(error)}`);
+    } finally {
+      codexLoginBusyRef.current = false;
+      setCodexLoginBusy(false);
     }
   };
 
@@ -272,6 +280,7 @@ export const Modals: React.FC<ModalsProps> = ({
         ...(llmConfig.visibleModels || {}),
         [providerId]: Array.from(new Set(nextModels)),
       },
+      visibleModelModes: { ...(llmConfig.visibleModelModes || {}), [providerId]: 'manual' },
     });
   };
 
@@ -517,9 +526,12 @@ export const Modals: React.FC<ModalsProps> = ({
                     <span><b>{p.label}</b><br /><span style={{ color: 'var(--ink-muted)', fontSize: 10.5 }}>{p.detail}</span></span>
                     {p.id === 'codexCli' && (
                       <span style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-                      <button type="button" className="btn-xs" disabled={!p.installed} onClick={() => { void connectCodex(); }}>ChatGPT 로그인</button>
-                      {!p.installed && <a href="https://developers.openai.com/codex/cli" target="_blank" rel="noopener noreferrer">Codex 설치 안내 ↗</a>}
+                      {p.authenticated ? <span>ChatGPT 로그인됨 ✓</span> : <button type="button" className="btn-xs" disabled={codexLoginBusy} onClick={() => { void connectCodex(); }}>{codexLoginBusy ? '로그인 준비 중…' : 'ChatGPT 로그인'}</button>}
+                      {!p.installed && <span>첫 로그인 시 공식 구성요소를 다운로드합니다.</span>}
                       </span>
+                    )}
+                    {!p.installed && p.id !== 'codexCli' && (
+                      <a className="btn-xs" href={p.id === 'claudeCli' ? 'https://code.claude.com/docs/en/setup' : 'https://geminicli.com/docs/get-started/installation/'} target="_blank" rel="noopener noreferrer">설치 안내 ↗</a>
                     )}
                     <button
                       type="button"
@@ -527,7 +539,7 @@ export const Modals: React.FC<ModalsProps> = ({
                       disabled={!canConnect}
                       onClick={() => { void toggleEnabledProvider(p.id, !p.available); }}
                     >
-                      {p.available ? '연결 해제' : '연결'}
+                      {p.available ? (p.id === 'codexCli' ? '앱 연결 해제' : '연결 해제') : '연결'}
                     </button>
                   </div>
                 );
@@ -834,6 +846,7 @@ export const Modals: React.FC<ModalsProps> = ({
                       <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>선택 {selected.length}개</span>
                     </div>
                     <div style={{ display: 'flex', gap: 4 }}>
+                      {p.id === 'codexCli' && <button type="button" className="btn-xs" onClick={() => setLlmConfig({ ...llmConfig, visibleModelModes: { ...(llmConfig.visibleModelModes || {}), [p.id]: 'auto' } })}>자동 선택</button>}
                       <button
                         type="button"
                         className="btn-xs"

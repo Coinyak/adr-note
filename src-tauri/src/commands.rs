@@ -9,11 +9,13 @@ use crate::llm::{
 use crate::mcp::{register_client_mcp, McpRegisterResult};
 use crate::storage::AdrStorage;
 use std::path::PathBuf;
+use std::collections::HashMap;
 use std::sync::Mutex;
 use tauri::State;
 
 pub struct AppState {
     pub workspace_root: Mutex<PathBuf>,
+    pub llm_cancellations: Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
 }
 
 const ALLOWED_SECRETS: &[&str] = &[
@@ -57,6 +59,7 @@ impl Default for AppState {
     fn default() -> Self {
         Self {
             workspace_root: Mutex::new(default_workspace()),
+            llm_cancellations: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -232,8 +235,38 @@ pub fn has_secret_cmd(secret_name: String) -> Result<bool, String> {
 }
 
 #[tauri::command]
-pub async fn send_llm_chat_cmd(request: LlmChatRequest) -> Result<LlmChatResponse, String> {
-    send_llm_chat(request).await
+pub fn register_llm_work_cmd(state: State<AppState>, id: String) -> Result<(), String> {
+    if id.len() > 100 || id.is_empty() { return Err("잘못된 작업 ID입니다.".into()); }
+    let mut jobs = state.llm_cancellations.lock().map_err(|e| e.to_string())?;
+    if jobs.contains_key(&id) { return Err("이미 실행 중인 작업입니다.".into()); }
+    jobs.insert(id, tokio::sync::watch::channel(false).0);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cancel_llm_work_cmd(state: State<AppState>, id: String) -> Result<(), String> {
+    let jobs = state.llm_cancellations.lock().map_err(|e| e.to_string())?;
+    if let Some(sender) = jobs.get(&id) { sender.send_replace(true); }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn finish_llm_work_cmd(state: State<AppState>, id: String) -> Result<(), String> {
+    state.llm_cancellations.lock().map_err(|e| e.to_string())?.remove(&id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn send_llm_chat_cmd(state: State<'_, AppState>, request: LlmChatRequest, work_id: Option<String>) -> Result<LlmChatResponse, String> {
+    let Some(id) = work_id else { return send_llm_chat(request).await; };
+    let mut cancelled = state.llm_cancellations.lock().map_err(|e| e.to_string())?
+        .get(&id).ok_or("작업이 종료되었습니다.")?.subscribe();
+    if *cancelled.borrow() { return Err("사용자가 작업을 중단했습니다.".into()); }
+    tokio::select! {
+        biased;
+        _ = cancelled.changed() => Err("사용자가 작업을 중단했습니다.".into()),
+        result = send_llm_chat(request) => result,
+    }
 }
 
 #[tauri::command]

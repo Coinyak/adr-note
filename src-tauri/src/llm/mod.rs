@@ -34,6 +34,8 @@ pub struct ProviderStatus {
     pub category: String,
     #[serde(default)]
     pub installed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub authenticated: Option<bool>,
     pub available: bool,
     pub detail: String,
     pub models: Vec<String>,
@@ -426,7 +428,8 @@ fn resolve_binary(bin: &str) -> Option<PathBuf> {
 }
 
 pub async fn login_codex() -> Result<(), String> {
-    let binary = resolve_binary("codex").ok_or("Codex CLI가 설치되어 있지 않습니다.")?;
+    let (binary, _) = crate::managed_codex::select(resolve_binary("codex"), true).await;
+    let binary = binary.ok_or("Codex CLI를 준비하지 못했습니다. 인터넷 연결을 확인해 주세요.")?;
     let mut command = Command::new(binary);
     command.arg("login").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
     let run = async {
@@ -458,18 +461,32 @@ async fn fetch_codex_models(binary: &Path) -> Vec<String> {
         input.write_all(b"{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"adr_note\",\"version\":\"0.1.0\"}}}\n{\"method\":\"initialized\",\"params\":{}}\n{\"id\":2,\"method\":\"model/list\",\"params\":{}}\n").await?;
         input.flush().await?;
         let mut lines = BufReader::new(output).lines();
+        let mut request_id = 2;
+        let mut collected = Vec::new();
+        let mut seen_cursors = std::collections::HashSet::new();
         while let Some(line) = lines.next_line().await? {
             if let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) {
-                if value["id"] == 2 {
+                if value["id"] == request_id {
                     let models = value["result"]["data"].as_array().into_iter().flatten()
+                        .filter(|item| !item["hidden"].as_bool().unwrap_or(false))
+                        .filter(|item| item["inputModalities"].as_array().is_none_or(|values| values.iter().any(|value| value.as_str() == Some("text"))))
                         .filter_map(|item| item["model"].as_str().map(String::from));
-                    return Ok::<_, std::io::Error>(filter_openai_models(models));
+                    collected.extend(models);
+                    let cursor = value["result"]["nextCursor"].as_str().filter(|c| !c.is_empty());
+                    if let Some(cursor) = cursor.filter(|c| seen_cursors.insert((*c).to_string())).filter(|_| seen_cursors.len() <= 20) {
+                        request_id += 1;
+                        let request = serde_json::json!({"id":request_id,"method":"model/list","params":{"cursor":cursor}});
+                        input.write_all(format!("{request}\n").as_bytes()).await?;
+                        input.flush().await?;
+                    } else {
+                        return Ok::<_, std::io::Error>(filter_codex_models(collected));
+                    }
                 }
             }
         }
         Ok(Vec::new())
     };
-    tokio::time::timeout(std::time::Duration::from_secs(8), run).await.ok().and_then(Result::ok).unwrap_or_default()
+    tokio::time::timeout(std::time::Duration::from_secs(20), run).await.ok().and_then(Result::ok).unwrap_or_default()
 }
 
 fn read_cli_configured_model(id: &str) -> Vec<String> {
@@ -527,17 +544,32 @@ const OPENAI_FALLBACK_MODELS: &[&str] = &[
 
 fn filter_openai_models(ids: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut models: Vec<String> = ids.into_iter().filter(|id| {
-        (id.starts_with("gpt-6") || id.starts_with("gpt-5.6")
-            || id == "gpt-5.5" || id == "gpt-5.4" || id == "gpt-5.4-mini" || id == "gpt-5.2")
-            && !["audio", "tts", "embedding", "realtime", "image", "transcribe",
-                "moderation", "pro", "nano", "search", "instruct", "codex", "cyber"]
-                .iter().any(|excluded| id.contains(excluded))
-            && !id.chars().filter(|c| *c == '-').count().gt(&3)
-            && !id.split('-').any(|part| part.len() == 8 && part.chars().all(|c| c.is_ascii_digit()))
+        let version = id.strip_prefix("gpt-").and_then(|value| value.split('-').next()).and_then(|value| {
+            let mut numbers = value.split('.');
+            Some((numbers.next()?.parse::<u32>().ok()?, numbers.next().unwrap_or("0").parse::<u32>().ok()?))
+        });
+        version.is_some_and(|(major, minor)| major > 5 || (major == 5 && minor >= 2))
+            && is_text_model_id(id) && !id.split('-').any(|part| matches!(part, "pro" | "nano" | "codex"))
     }).collect();
     models.sort_by_key(|id| (OPENAI_FALLBACK_MODELS.iter().position(|item| *item == id).unwrap_or(usize::MAX), id.clone()));
     models.dedup();
     models
+}
+
+fn is_text_model_id(id: &str) -> bool {
+    let id = id.to_ascii_lowercase();
+    static SNAPSHOT: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    !["audio", "tts", "embedding", "realtime", "image", "transcribe", "moderation", "search", "instruct", "cyber", "classif"].iter().any(|part| id.contains(part))
+        && !id.split('-').any(|part| part.len() == 8 && part.chars().all(|c| c.is_ascii_digit()))
+        && !SNAPSHOT.get_or_init(|| regex::Regex::new(r"-\d{4}-\d{2}-\d{2}$").expect("static regex")).is_match(&id)
+}
+
+fn filter_codex_models(ids: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut out = Vec::new();
+    for id in ids {
+        if is_text_model_id(&id) && !out.contains(&id) { out.push(id); }
+    }
+    out
 }
 
 async fn fetch_openai_models(client: &reqwest::Client, key: &str) -> Option<Vec<String>> {
@@ -693,19 +725,32 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
         ("claudeCli", "claude", "Claude Code 구독 CLI"),
         ("geminiCli", "gemini", "Google Gemini 구독 CLI"),
     ] {
-        let binary = resolve_binary(bin);
-        let installed = binary.is_some();
         let enabled = cfg.enabled_providers.iter().any(|p| p == id);
-        let logged_in = if id == "codexCli" && installed {
+        let system = resolve_binary(bin);
+        let (binary, update_failed) = if id == "codexCli" && (system.is_some() || enabled) {
+            crate::managed_codex::select(system, true).await
+        } else { (system, false) };
+        let installed = binary.is_some();
+        let (logged_in, authenticated) = if id == "codexCli" && installed {
             let mut command = Command::new(binary.as_ref().expect("installed binary"));
-            command.args(["login", "status"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
-            matches!(tokio::time::timeout(std::time::Duration::from_secs(5), command.status()).await, Ok(Ok(status)) if status.success())
+            command.args(["login", "status"]).stdin(Stdio::null()).kill_on_drop(true);
+            match tokio::time::timeout(std::time::Duration::from_secs(5), command.output()).await {
+                Ok(Ok(output)) if output.status.success() => {
+                    let status = format!("{} {}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+                    (true, Some(status.to_ascii_lowercase().contains("chatgpt")))
+                }
+                _ => (false, Some(false)),
+            }
         } else {
-            installed
+            (installed, if id == "codexCli" { Some(false) } else { None })
         };
         let available = installed && enabled && logged_in;
-        let detail = if available {
+        let detail = if available && authenticated == Some(true) {
+            if update_failed { "ChatGPT 로그인됨 · 최신 버전 확인 실패".into() } else { "ChatGPT 로그인됨 · 연결됨".into() }
+        } else if available {
             "연결됨".into()
+        } else if authenticated == Some(true) {
+            "ChatGPT 로그인됨 · 앱에서 미연결".into()
         } else if installed && !logged_in {
             "로그인 필요".into()
         } else if installed {
@@ -726,6 +771,7 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
             label: label.into(),
             category: "subscription_cli".into(),
             installed,
+            authenticated,
             available,
             detail,
             models,
@@ -782,6 +828,7 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
         label: "Ollama 로컬 (완전 오프라인 · PHI 무마스킹)".into(),
         category: "ollama".into(),
         installed: local_ok,
+        authenticated: None,
         available: local_available,
         detail: local_detail,
         models: local_models,
@@ -827,6 +874,7 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
             label: label.into(),
             category: category.into(),
             installed: available,
+            authenticated: None,
             available,
             detail: if fallback_models {
                 "모델 목록 조회 실패 · 기본 목록".into()
@@ -953,7 +1001,9 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
         if !req.images_base64.is_empty() {
             return Err("구독 CLI 경로는 이미지 첨부를 지원하지 않습니다. API 키 또는 로컬 Ollama 멀티모달 모델을 선택해 주세요.".into());
         }
-        let bin = resolve_binary(&bin_name)
+        let bin = if effective == ProviderKind::CodexCli {
+            crate::managed_codex::select(resolve_binary(&bin_name), true).await.0
+        } else { resolve_binary(&bin_name) }
             .ok_or_else(|| format!("'{bin_name}' 구독 CLI가 설치되어 있지 않습니다. 터미널에서 로그인하거나 API/Ollama를 선택하세요."))?;
         let is_windows_batch = cfg!(windows)
             && bin.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
@@ -1000,9 +1050,7 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
                 Ok::<_, std::io::Error>(output)
             }
         };
-        let output = tokio::time::timeout(std::time::Duration::from_secs(90), run)
-            .await
-            .map_err(|_| format!("'{bin_name}' 구독 CLI 응답 시간이 90초를 초과했습니다."))?
+        let output = run.await
             .map_err(|e| format!("CLI 실행 오류: {e}"))?;
         if !output.status.success() {
             let err = String::from_utf8_lossy(&output.stderr);
@@ -1022,12 +1070,9 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
         });
     }
 
-    // 채팅은 stream:false로 응답 전체가 한 번에 오기 때문에 모델이 생성을 마칠 때까지
-    // 기다려야 한다. 리뷰 프롬프트처럼 긴 요청에서 45초면 타임아웃이 나므로
-    // 전체 제한시간은 넉넉히, 연결 실패는 빠르게 드러나도록 잡는다.
+    // 생성 시간은 제한하지 않고 연결 실패만 빠르게 감지한다.
     let mut client_builder = reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .timeout(std::time::Duration::from_secs(180));
+        .connect_timeout(std::time::Duration::from_secs(10));
     if is_local {
         client_builder = client_builder
             .redirect(reqwest::redirect::Policy::none())
@@ -1377,6 +1422,7 @@ mod tests {
             label: "Gemini CLI".into(),
             category: "subscription_cli".into(),
             installed: true,
+            authenticated: None,
             available: true,
             detail: "".into(),
             models: vec![],
@@ -1388,6 +1434,7 @@ mod tests {
             label: "Codex CLI".into(),
             category: "subscription_cli".into(),
             installed: true,
+            authenticated: None,
             available: false,
             detail: "".into(),
             models: vec![],

@@ -161,6 +161,25 @@ describe('ADR Note workspace & home library integration', () => {
     expect(screen.getByRole('textbox', { name: '내부 양식' })).toHaveValue('');
   });
 
+  test('작업 중 중단 버튼이 요청을 취소하고 미완성 응답을 반영하지 않는다', async () => {
+    const reply = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementation(({ signal }) =>
+      new Promise((resolve) => signal?.addEventListener('abort', () => resolve({ ok: false, offlinePreview: false, error: '중단' }), { once: true }))
+    );
+    try {
+      const { container } = render(<App />);
+      openNewBlankInEditor();
+      const composer = container.querySelector('#chatInput')!;
+      composer.textContent = '합성 질문';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      const stop = screen.getByRole('button', { name: '작업 중단' });
+      expect(stop).toHaveTextContent('■');
+      fireEvent.click(stop);
+      await waitFor(() => expect(screen.getByRole('button', { name: '보내기' })).toBeInTheDocument());
+      expect(reply.mock.calls[0][0].signal?.aborted).toBe(true);
+      expect(screen.queryByText(/AI 호출에 실패했습니다/)).not.toBeInTheDocument();
+    } finally { reply.mockRestore(); }
+  });
+
   test('shows chatbot activity only in the conversation whose request is pending', async () => {
     const finishReplies: Array<(reply: tauriBridge.LlmChatSafeResult) => void> = [];
     const reply = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementation(
@@ -438,7 +457,8 @@ describe('ADR Note workspace & home library integration', () => {
     fireEvent.click(screen.getByRole('button', { name: '설정' }));
     const wizard = screen.getByTestId('onboarding-wizard');
     expect(within(wizard).getByRole('heading', { name: '어떤 방식으로 AI를 연결할까요?' })).toBeInTheDocument();
-    expect(within(wizard).getByRole('button', { name: 'ChatGPT 로그인' })).toBeInTheDocument();
+    expect(within(wizard).getByText('ChatGPT 로그인됨 ✓')).toBeInTheDocument();
+    expect(within(wizard).queryByRole('button', { name: 'ChatGPT 로그인' })).not.toBeInTheDocument();
     expect(within(wizard).getByRole('link', { name: /Codex 설치 안내/ })).toHaveAttribute('href', 'https://developers.openai.com/codex/cli');
     expect(await within(wizard).findByText(/바로 연결 가능 감지됨/)).toBeInTheDocument();
     fireEvent.click(within(wizard).getByRole('button', { name: '인과성 기준' }));

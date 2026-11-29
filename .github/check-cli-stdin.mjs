@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import { existsSync, writeFileSync } from 'node:fs';
 
 const [, , provider, ...args] = process.argv;
 if (provider === 'codex' && args[0] === 'login') {
+  const state = process.env.ADR_TEST_LOGIN_STATE;
+  if (args[1] === 'status' && state && !existsSync(state)) process.exit(1);
+  if (args[1] !== 'status' && state) writeFileSync(state, 'logged in');
   console.log('Logged in with ChatGPT (test fixture)');
   process.exit(0);
 }
