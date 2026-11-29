@@ -1381,7 +1381,7 @@ mod tests {
     async fn closing_cli_job_terminates_its_process_tree() {
         use windows_sys::Win32::Foundation::CloseHandle;
         use windows_sys::Win32::System::Threading::{
-            OpenProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, SYNCHRONIZE,
+            OpenProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
         };
 
         let mut child = Command::new("cmd.exe")
@@ -1391,7 +1391,7 @@ mod tests {
             .unwrap();
         let job = attach_cli_job(&mut child).unwrap();
         let pid = child.id().unwrap();
-        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, 0, pid) };
+        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, 0, pid) };
         assert!(!process.is_null());
         drop(job);
         let result = unsafe { WaitForSingleObject(process, 5000) };
