@@ -87,11 +87,11 @@ pub fn patch_codex_toml_content(content: &str, server_cmd: &str) -> String {
 }
 
 fn patch_codex_with_workspace(content: &str, server_cmd: &str, workspace: Option<&Path>) -> String {
-    let escaped = server_cmd.replace('\\', "\\\\").replace('"', "\\\"");
+    let escaped = serde_json::to_string(server_cmd).expect("command string serializes");
     let mut args = vec!["--mcp-stdio".to_string()];
     if let Some(path) = workspace { args.extend(["--workspace".to_string(), path.to_string_lossy().to_string()]); }
     let args = serde_json::to_string(&args).expect("string arguments serialize");
-    let block = format!("[mcp_servers.adr-note]\ncommand = \"{escaped}\"\nargs = {args}\n");
+    let block = format!("[mcp_servers.adr-note]\ncommand = {escaped}\nargs = {args}\n");
 
     let mut out_lines: Vec<String> = Vec::new();
     let mut in_target = false;
@@ -139,7 +139,8 @@ pub fn register_client_mcp(client: &str, workspace: &Path) -> Result<McpRegister
     if exe.to_string_lossy().contains("/AppTranslocation/") {
         return Err("앱을 응용 프로그램 폴더로 옮겨 다시 실행한 뒤 MCP를 등록해 주세요.".into());
     }
-    let exe = exe.to_string_lossy().to_string();
+    let exe = exe.to_str().ok_or("앱 실행 경로를 MCP 설정에 저장할 수 없습니다.")?.to_string();
+    if workspace.to_str().is_none() { return Err("작업 폴더 경로를 MCP 설정에 저장할 수 없습니다.".into()); }
 
     match client {
         "Claude Desktop" => {
