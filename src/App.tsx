@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { UpdatePrompt } from './components/AppUpdate';
 import { A4Workspace } from './components/A4Workspace';
 import { ChatPane } from './components/ChatPane';
 import { HomeLibrary } from './components/HomeLibrary';
@@ -14,10 +15,13 @@ import {
   SAMPLE_CASES,
 } from './data/seedCases';
 import {
+  checkAppUpdateSafe,
+  type AppUpdateInfo,
   deleteCaseSafe,
   detectProvidersSafe,
   evaluateCausalitySafe,
   fetchLiteratureSafe,
+  getUnsavedCaseIds,
   getWorkspacePathSafe,
   loadCasesSafe,
   listenCodexRuntimeUpdated,
@@ -325,6 +329,9 @@ export const App: React.FC = () => {
   const [activeThreadId, setActiveThreadId] = useState<string>(() => `thread_${Date.now()}`);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [pendingMascotWork, setPendingMascotWork] = useState<PendingMascotWork[]>([]);
+  const [workspaceLoaded, setWorkspaceLoaded] = useState(false);
+  const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
+  const [backgroundWork, setBackgroundWork] = useState(0);
   const [activeModal, setActiveModal] = useState<string | null>(null);
   const [evalTab, setEvalTab] = useState<EvalTab>('who');
   const [settingsMode, setSettingsMode] = useState<SettingsMode>('card');
@@ -366,6 +373,12 @@ export const App: React.FC = () => {
     const visible = 'threadId' in work ? work.threadId === activeThreadId : work.caseId === curCase.id;
     return visible ? work.activity : current;
   }, undefined);
+
+  useEffect(() => {
+    let cancelled = false;
+    void checkAppUpdateSafe().then((status) => { if (!cancelled && status.available) setAvailableUpdate(status.available); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     setPatientSetTrigger(null);
@@ -497,6 +510,7 @@ export const App: React.FC = () => {
         } else if (loadedCfg !== reportConfig) {
           setCases((prev) => prev.map((c) => rebuildCaseTexts(c, loadedCfg, false)));
         }
+        setWorkspaceLoaded(true);
       })
       .catch(() => {});
     return () => {
@@ -603,6 +617,16 @@ export const App: React.FC = () => {
   const startMascotWork = (work: PendingMascotWork) => {
     setPendingMascotWork((pending) => [...pending, work]);
     return () => setPendingMascotWork((pending) => pending.filter((item) => item !== work));
+  };
+
+  /** AI·백엔드 작업 중에는 마스코트 작업을 만들지 않는 경로가 있어 업데이트 설치 게이트와 따로 센다. */
+  const trackBackgroundWork = async <T,>(work: () => Promise<T>): Promise<T> => {
+    setBackgroundWork((count) => count + 1);
+    try {
+      return await work();
+    } finally {
+      setBackgroundWork((count) => count - 1);
+    }
   };
 
   const updateCustomDict = (next: string[]) => {
@@ -1074,7 +1098,7 @@ export const App: React.FC = () => {
     setPolicy(p);
     persistSettings({ policy: p });
     const targetId = curCase.id;
-    const nextCase = await applyCaseCausalityFromFacts(curCase, p, undefined, { recomputePairs: true });
+    const nextCase = await trackBackgroundWork(() => applyCaseCausalityFromFacts(curCase, p, undefined, { recomputePairs: true }));
     updateCaseById(targetId, () => ({ ...nextCase, aiCausalityNote: undefined }));
   };
 
@@ -1933,7 +1957,7 @@ export const App: React.FC = () => {
           }}
           onFetchLiveLiterature={() => {
             const targetId = curCase.id;
-            void fetchEvidenceForCase(curCase).then((live) => {
+            void trackBackgroundWork(() => fetchEvidenceForCase(curCase)).then((live) => {
               if (live.length) {
                 updateCaseById(targetId, (p) => ({ ...p, evidence: live }));
                 showToast('의심약별 문헌 근거를 갱신했습니다.');
@@ -1992,7 +2016,7 @@ export const App: React.FC = () => {
           onOpenEvidenceModal={() => setActiveModal('evidence')}
           onFetchLiveLiterature={() => {
             const targetId = curCase.id;
-            void fetchEvidenceForCase(curCase).then((live) => {
+            void trackBackgroundWork(() => fetchEvidenceForCase(curCase)).then((live) => {
               if (live.length) {
                 updateCaseById(targetId, (p) => ({ ...p, evidence: live }));
                 showToast('의심약별 문헌 근거를 갱신했습니다.');
@@ -2169,7 +2193,24 @@ export const App: React.FC = () => {
         </>
       )}
 
+      {availableUpdate && <UpdatePrompt update={availableUpdate} ready={workspaceLoaded} workInProgress={pendingMascotWork.length > 0 || backgroundWork > 0}
+        onClose={() => setAvailableUpdate(null)} beforeInstall={async () => {
+          // Saves can be enqueued while this loop awaits (background literature/policy work),
+          // so re-read the unsaved set instead of snapshotting it once.
+          for (let pass = 0; pass < 3; pass += 1) {
+            const ids = new Set([...pendingSaveIdsRef.current, ...getUnsavedCaseIds()]);
+            if (view === 'editor' && casesRef.current.some((item) => item.id === curCase.id)) ids.add(curCase.id);
+            if (ids.size === 0) break;
+            for (const id of ids) {
+              const item = casesRef.current.find((candidate) => candidate.id === id);
+              if (item) await saveCaseSafe(item.id, item.title, item.dateSort, JSON.stringify(item));
+              pendingSaveIdsRef.current.delete(id);
+            }
+          }
+          await saveSettingsSafe({ ...latestSettingsRef.current, onboardingDone: onboardingDoneRef.current });
+        }} />}
       <Modals
+        onUpdateAvailable={setAvailableUpdate}
         activeModal={activeModal}
         evalTab={evalTab}
         setEvalTab={setEvalTab}
