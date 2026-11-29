@@ -200,6 +200,7 @@ pub fn set_app_handle(app: tauri::AppHandle) { let _ = APP.set(app); }
 
 /// Return an installed runtime without waiting for registry access or downloads.
 pub async fn select_local(system: Option<PathBuf>) -> Option<PathBuf> {
+    if std::env::var_os("ADR_TEST_WINDOWS_CLI").is_some() { return system; }
     let Some((_, triple)) = platform() else { return system; };
     let cached = root_dir().and_then(|root| latest_cached_binary(&root, triple));
     match (system, cached) {

@@ -240,7 +240,6 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                         {codexStatus?.authenticated && !codexStatus.available && <button type="button" className="btn-primary-sm" onClick={() => {
                           const next = { ...llmConfig, provider: 'codexCli' as const, model: '', enabledProviders: Array.from(new Set([...(llmConfig.enabledProviders || []), 'codexCli'])) };
                           setLlmConfig(next);
-                          void onRefreshProviders(next);
                           onToast('ChatGPT를 앱에 연결했습니다.');
                         }}>앱에 연결</button>}
                         <span style={{ fontSize: 11 }}>{codexStatus?.detail || '설치 상태 확인 중'}</span>
