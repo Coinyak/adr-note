@@ -596,7 +596,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               </button>
             </div>
             {activity ? (
-              <button type="button" className="send-btn" onClick={onCancel} aria-label="작업 중단" title="작업 중단"><span aria-hidden="true">■</span></button>
+              <button type="button" className="send-btn stop-btn" onClick={onCancel} aria-label="작업 중단" title="작업 중단"><span aria-hidden="true">■</span></button>
             ) : (
               <button type="button" className="send-btn" onClick={submit} aria-label="보내기" title="보내기">↑</button>
             )}

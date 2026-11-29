@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
+import { existsSync, readFileSync } from 'node:fs';
 import { setTimeout } from 'node:timers/promises';
 
 const [exe, modules] = process.argv.slice(2);
@@ -155,6 +156,29 @@ try {
       assert.equal(cli.chats[id].reply, 'adr-' + name + '-cli-ok');
     }
     console.log('Codex, Claude and Gemini .cmd wrappers received the full Korean multiline prompt via stdin');
+    const workId = 'windows-cancel-smoke';
+    await page.evaluate((id) => window.__TAURI_INTERNALS__.invoke('register_llm_work_cmd', { id }), workId);
+    const pendingCli = page.evaluate(async ({ baseConfig, id }) => {
+      try {
+        await window.__TAURI_INTERNALS__.invoke('send_llm_chat_cmd', {
+          workId: id,
+          request: { config: { ...baseConfig, provider: 'codexCli' }, systemPrompt: 'test', userPrompt: 'CLI cancel smoke', patientNames: [], imagesBase64: [] },
+        });
+        return 'unexpected success';
+      } catch (error) { return String(error); }
+    }, { baseConfig: config, id: workId });
+    for (let n = 0; n < 100 && !existsSync(process.env.ADR_TEST_CLI_PID); n++) await setTimeout(100);
+    assert(existsSync(process.env.ADR_TEST_CLI_PID), 'CLI test process did not start');
+    const pid = Number(readFileSync(process.env.ADR_TEST_CLI_PID, 'utf8'));
+    await page.evaluate((id) => window.__TAURI_INTERNALS__.invoke('cancel_llm_work_cmd', { id }), workId);
+    assert.match(await pendingCli, /중단/);
+    await page.evaluate((id) => window.__TAURI_INTERNALS__.invoke('finish_llm_work_cmd', { id }), workId);
+    for (let n = 0; n < 50; n++) {
+      try { process.kill(pid, 0); await setTimeout(100); } catch { break; }
+      if (n === 49) assert.fail('Cancelled CLI child process is still running');
+    }
+    console.log('Cancelling a native request terminated the CLI process tree');
+
   }
 } finally {
   await browser?.close();

@@ -300,6 +300,7 @@
     padding: 0 10px 2px 4px;
   }
   .chat-state-mascot { display: block; width: 76px; aspect-ratio: 10 / 9; flex: none; }
+  .stop-btn { border-radius: 50%; }
   .chat-mascot-status { line-height: 16px; font-size: 11.5px; color: var(--ink-soft); }
 
   .msg { display: flex; flex-direction: column; gap: 3px; max-width: 94%; }
