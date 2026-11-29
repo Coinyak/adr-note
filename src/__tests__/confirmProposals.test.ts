@@ -149,6 +149,13 @@ describe('확인 카드 제안 생성과 적용', () => {
     expect(rows[3].action).toBe('별도 조치');
   });
 
+  test('빈 표에서도 AI가 별도로 제안한 증상 행은 진단에 자동으로 묶지 않는다', () => {
+    const group: StructuredProposal = { id: 'group', kind: 'symptomGroup', label: '', summary: '', payload: { symptoms: ['발열', '오한'], diagnosis: '주입관련반응' }, applied: false };
+    const adr: StructuredProposal = { id: 'adr', kind: 'adr', label: '', summary: '', payload: { adrRows: [adrRow({ term: '주입관련반응' }), adrRow({ term: '발열' }), adrRow({ term: '오한' })] }, applied: false };
+    const safe = preserveProposedSymptoms(adr, [adr, group], createBlankCase());
+    expect((safe.payload.adrRows as AdrRow[]).map((row) => row.term)).toEqual(['발열', '오한']);
+  });
+
   test('서로 다른 행에서 가져온 시작일과 종료일이 역전되면 묶지 않는다', () => {
     const proposal: StructuredProposal = { id: 'dates', kind: 'symptomGroup', label: '', summary: '', payload: { symptoms: ['발열', '오한'], diagnosis: '주입관련반응' }, applied: false };
     const c = symptomCase();

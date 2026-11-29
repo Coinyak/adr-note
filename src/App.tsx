@@ -215,6 +215,7 @@ export function preserveProposedSymptoms(proposal: StructuredProposal, proposals
   if (!replaces) return proposal;
   const kept = proposed.filter((row) => !diagnoses.has(row.term.trim()) && !symptoms.has(row.term.trim()));
   const rows = current.adrRows.filter((row) => !isPlaceholderText(row.term)).map((row) => symptoms.has(row.term.trim()) ? row : kept.find((candidate) => candidate.term.trim() === row.term.trim()) || row);
+  for (const row of proposed.filter((item) => symptoms.has(item.term.trim()))) if (!rows.some((existing) => existing.term.trim() === row.term.trim())) rows.push(row);
   for (const row of kept) if (!rows.some((existing) => existing.term.trim() === row.term.trim())) rows.push(row);
   return { ...proposal, payload: { ...proposal.payload, adrRows: rows } };
 }
@@ -1382,7 +1383,7 @@ export const App: React.FC = () => {
 
       const pairEvals = finalCase.evalSummary.pairEvals || [];
       const pairLines = pairEvals.map((p, i) =>
-        `(${i + 1}) ${[p.drug, p.term].filter(Boolean).join(' — ')}: WHO-UMC ${shortWhoLabel(p.who)}, 한국형 ${p.kor}, Naranjo ${shortNaranjoScore(p.naranjo)}, ${p.sae}${p.outcome ? ` · ${p.outcome}` : ''}`
+        `(${i + 1}) ${[p.drug, p.term].filter(Boolean).join(' — ')}: WHO-UMC ${shortWhoLabel(p.who)}, 한국형 ${p.kor}, Naranjo ${shortNaranjoScore(p.naranjo)}, ${p.sae}${p.outcome ? ` · ${p.outcome}` : ''}${p.source === 'ai' ? ' · AI 추정, 확인 필요' : ''}`
       );
       const summary =
         changedCount > 0 || finalCase.evalSummary.who !== '미평가'
