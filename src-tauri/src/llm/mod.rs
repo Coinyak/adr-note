@@ -261,8 +261,64 @@ fn secrets_file_path() -> Result<PathBuf, String> {
     Ok(base.join(SECRETS_APP_DIR).join(SECRETS_FILE_NAME))
 }
 
-pub fn store_secret_at(path: &Path, secret_name: &str, value: &str) -> Result<(), String> {
-    let _guard = SECRETS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+#[cfg(windows)]
+const WINDOWS_SECRET_MAGIC: &[u8] = b"ADR-DPAPI-1\0";
+
+#[cfg(windows)]
+fn crypt_secret_bytes(data: &[u8], protect: bool) -> Result<Vec<u8>, String> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Cryptography::{
+        CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+    };
+
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: u32::try_from(data.len()).map_err(|e| e.to_string())?,
+        pbData: data.as_ptr() as *mut u8,
+    };
+    let mut output = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+    // DPAPI allocates the output buffer and ties encryption to the current Windows user.
+    let ok = unsafe {
+        if protect {
+            CryptProtectData(&input, std::ptr::null(), std::ptr::null(), std::ptr::null(),
+                std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut output)
+        } else {
+            CryptUnprotectData(&input, std::ptr::null_mut(), std::ptr::null(), std::ptr::null(),
+                std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut output)
+        }
+    };
+    if ok == 0 {
+        return Err(format!("Windows API 키 보호 오류: {}", std::io::Error::last_os_error()));
+    }
+    let result = unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec() };
+    unsafe { LocalFree(output.pbData.cast()); }
+    Ok(result)
+}
+
+fn read_secrets_unlocked(path: &Path) -> Result<HashMap<String, String>, String> {
+    if !path.exists() {
+        return Ok(HashMap::new());
+    }
+    let raw = fs::read(path).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    let (raw, migrate) = if let Some(encrypted) = raw.strip_prefix(WINDOWS_SECRET_MAGIC) {
+        (crypt_secret_bytes(encrypted, false)?, false)
+    } else {
+        (raw, true)
+    };
+    let map = if raw.iter().all(u8::is_ascii_whitespace) {
+        HashMap::new()
+    } else {
+        serde_json::from_slice(&raw).map_err(|e| format!("secrets.json 파싱 실패: {e}"))?
+    };
+    #[cfg(windows)]
+    if migrate {
+        write_secrets_unlocked(path, &map)?;
+    }
+    Ok(map)
+}
+
+fn write_secrets_unlocked(path: &Path, map: &HashMap<String, String>) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         #[cfg(unix)]
@@ -271,59 +327,44 @@ pub fn store_secret_at(path: &Path, secret_name: &str, value: &str) -> Result<()
             let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
         }
     }
-
-    let mut map: HashMap<String, String> = if path.exists() {
-        let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
-        if raw.trim().is_empty() {
-            HashMap::new()
-        } else {
-            serde_json::from_str(&raw).map_err(|e| format!("secrets.json 파싱 실패: {e}"))?
-        }
-    } else {
-        HashMap::new()
+    let serialized = serde_json::to_vec(map).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    let serialized = {
+        let encrypted = crypt_secret_bytes(&serialized, true)?;
+        let mut result = WINDOWS_SECRET_MAGIC.to_vec();
+        result.extend(encrypted);
+        result
     };
-
-    if value.trim().is_empty() {
-        map.remove(secret_name);
-    } else {
-        map.insert(secret_name.to_string(), value.trim().to_string());
-    }
-
-    let serialized = serde_json::to_string_pretty(&map).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("json.tmp");
     #[cfg(unix)]
     {
         use std::io::Write;
         use std::os::unix::fs::OpenOptionsExt;
         let _ = fs::remove_file(&tmp);
-        let mut f = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)
-            .map_err(|e| e.to_string())?;
-        f.write_all(serialized.as_bytes()).map_err(|e| e.to_string())?;
-        f.sync_all().map_err(|e| e.to_string())?;
+        let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o600)
+            .open(&tmp).map_err(|e| e.to_string())?;
+        file.write_all(&serialized).map_err(|e| e.to_string())?;
+        file.sync_all().map_err(|e| e.to_string())?;
     }
     #[cfg(not(unix))]
-    {
-        fs::write(&tmp, serialized.as_bytes()).map_err(|e| e.to_string())?;
+    fs::write(&tmp, &serialized).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+pub fn store_secret_at(path: &Path, secret_name: &str, value: &str) -> Result<(), String> {
+    let _guard = SECRETS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut map = read_secrets_unlocked(path)?;
+    if value.trim().is_empty() {
+        map.remove(secret_name);
+    } else {
+        map.insert(secret_name.to_string(), value.trim().to_string());
     }
-    fs::rename(&tmp, path).map_err(|e| e.to_string())?;
-    Ok(())
+    write_secrets_unlocked(path, &map)
 }
 
 pub fn load_secret_at(path: &Path, secret_name: &str) -> Result<Option<String>, String> {
     let _guard = SECRETS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if !path.exists() {
-        return Ok(None);
-    }
-    let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
-    if raw.trim().is_empty() {
-        return Ok(None);
-    }
-    let map: HashMap<String, String> =
-        serde_json::from_str(&raw).map_err(|e| format!("secrets.json 파싱 실패: {e}"))?;
+    let map = read_secrets_unlocked(path)?;
     Ok(map.get(secret_name).filter(|s| !s.is_empty()).cloned())
 }
 
@@ -371,7 +412,9 @@ fn resolve_binary(bin: &str) -> Option<PathBuf> {
 }
 
 fn read_cli_configured_model(id: &str) -> Vec<String> {
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+    let Some(home) = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from) else {
         return Vec::new();
     };
     match id {
@@ -780,6 +823,40 @@ fn preferred_visible_model(cfg: &LlmConfig, provider: &ProviderKind) -> Option<S
         }))
 }
 
+
+#[cfg(windows)]
+fn attach_cli_job(child: &mut tokio::process::Child) -> std::io::Result<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+
+    let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+    if handle.is_null() {
+        return Err(std::io::Error::last_os_error());
+    }
+    let job = unsafe { OwnedHandle::from_raw_handle(handle) };
+    let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    let configured = unsafe {
+        SetInformationJobObject(
+            job.as_raw_handle(),
+            JobObjectExtendedLimitInformation,
+            (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+            std::mem::size_of_val(&limits) as u32,
+        )
+    };
+    if configured == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let process = child.raw_handle().ok_or_else(|| std::io::Error::other("CLI process already exited"))?;
+    if unsafe { AssignProcessToJobObject(job.as_raw_handle(), process) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(job)
+}
+
 pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, String> {
     let effective = if req.config.provider == ProviderKind::Auto {
         let statuses = detect_providers(&req.config).await;
@@ -852,6 +929,7 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
         let mut command = Command::new(bin);
         command.args(&args).stdin(Stdio::null()).kill_on_drop(true);
         let run = async {
+            #[cfg(not(windows))]
             if !is_windows_batch {
                 return command.output().await;
             }
@@ -861,8 +939,10 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()?;
+            #[cfg(windows)]
+            let _job = attach_cli_job(&mut child)?;
             let mut stdin = child.stdin.take().expect("piped CLI stdin");
-            let prompt = full_prompt.as_bytes();
+            let prompt = if is_windows_batch { full_prompt.as_bytes() } else { b"" };
             let (write_result, output) = tokio::join!(
                 async move { stdin.write_all(prompt).await },
                 child.wait_with_output(),
@@ -1275,6 +1355,48 @@ mod tests {
 
         store_secret_at(&file, "ollama_cloud_key", "").unwrap();
         assert_eq!(load_secret_at(&file, "ollama_cloud_key").unwrap(), None);
+    }
+
+
+    #[cfg(windows)]
+    #[test]
+    fn migrates_plaintext_secrets_to_windows_user_protection() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("secrets.json");
+        fs::write(&file, br#"{"openai_api_key":"legacy-secret","custom_api_key":"second-secret"}"#).unwrap();
+        assert_eq!(load_secret_at(&file, "openai_api_key").unwrap().as_deref(), Some("legacy-secret"));
+        let protected = fs::read(&file).unwrap();
+        assert!(protected.starts_with(WINDOWS_SECRET_MAGIC));
+        assert!(!protected.windows(b"legacy-secret".len()).any(|part| part == b"legacy-secret"));
+        assert_eq!(load_secret_at(&file, "custom_api_key").unwrap().as_deref(), Some("second-secret"));
+        store_secret_at(&file, "openai_api_key", "new-secret").unwrap();
+        assert_eq!(load_secret_at(&file, "openai_api_key").unwrap().as_deref(), Some("new-secret"));
+        assert_eq!(load_secret_at(&file, "custom_api_key").unwrap().as_deref(), Some("second-secret"));
+        store_secret_at(&file, "openai_api_key", "").unwrap();
+        assert_eq!(load_secret_at(&file, "openai_api_key").unwrap(), None);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn closing_cli_job_terminates_its_process_tree() {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, SYNCHRONIZE,
+        };
+
+        let mut child = Command::new("cmd.exe")
+            .args(["/C", "ping -n 30 127.0.0.1 >nul"])
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let job = attach_cli_job(&mut child).unwrap();
+        let pid = child.id().unwrap();
+        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, 0, pid) };
+        assert!(!process.is_null());
+        drop(job);
+        let result = unsafe { WaitForSingleObject(process, 5000) };
+        unsafe { CloseHandle(process); }
+        assert_eq!(result, 0, "job process must terminate when the job is closed");
     }
 
     #[test]
