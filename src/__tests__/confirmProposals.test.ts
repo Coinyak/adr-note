@@ -137,6 +137,15 @@ describe('보고서 분리 · 증상 묶기 제안 파싱', () => {
 });
 
 describe('확인 카드 제안 생성과 적용', () => {
+  test('증상 날짜나 회복 결과가 다르면 원래 행을 보존하고 확인을 요청한다', () => {
+    const proposal: StructuredProposal = { id: 'conflict', kind: 'symptomGroup', label: '증상 묶기', summary: '', payload: { symptoms: ['발열', '오한'], diagnosis: '주입관련반응' }, applied: false };
+    const c = symptomCase();
+    c.adrRows[1] = { ...c.adrRows[1], endDate: '2026-11-05', outcome: '사망' };
+    const result = applyStructuredProposal({ ...c, pendingProposals: [proposal] }, proposal);
+    expect(result.adrRows).toEqual(c.adrRows);
+    expect(result.pendingProposals?.[0].applied).toBe(false);
+    expect(result.pendingProposals?.[0].warning).toContain('확인');
+  });
   test('분리·증상 묶기 제안은 확인 전용 카드로 만들어진다', () => {
     const parsed = parseAdrUpdateResponse(
       '```adr-update\n' +

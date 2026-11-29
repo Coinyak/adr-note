@@ -177,7 +177,7 @@ function evaluateFactsLocalFallback(
     who,
     kor: `${korScore}점 (${korBand})`,
     naranjo: `${narScore}점 (${narBand})`,
-    ctcae: `CTCAE G${facts.ctcaeGrade} · ${saeText}`,
+    ctcae: `CTCAE ${facts.ctcaeGrade ? `G${facts.ctcaeGrade}` : '미평가'} · ${saeText}`,
     emrBox,
     korItems: buildDefaultKorItems(facts, curCase),
     naranjoItems: buildDefaultNaranjoItems(facts, curCase),
@@ -189,6 +189,20 @@ function evaluateFactsLocalFallback(
  * AI가 준 등급이 있으면 그 값으로 덮되, 중대성·결과는 항상 adrRows의 값을 써서
  * 표·타임라인·채팅·검토의견이 한 값으로 일치하게 한다.
  */
+function drugNameMatches(name: string, query: string): boolean {
+  const value = name.toLowerCase();
+  const needle = query.trim().toLowerCase();
+  if (!needle) return false;
+  let index = value.indexOf(needle);
+  while (index >= 0) {
+    const before = value[index - 1] || '';
+    const after = value[index + needle.length] || '';
+    if (!/[\p{L}\p{N}]/u.test(before) && !/[\p{L}\p{N}]/u.test(after)) return true;
+    index = value.indexOf(needle, index + 1);
+  }
+  return false;
+}
+
 export async function buildPairEvalsForCase(
   c: AdrCase,
   policy: PolicyMode,
@@ -206,12 +220,7 @@ export async function buildPairEvalsForCase(
       const pairDrug = candidate?.drug.trim().toLowerCase();
       const matchedSuspect = pairDrug
         ? [...suspects, ...c.concomRows.map((row) => ({ ...row, meddraCode: '', rechallenge: '', lot: '' }))].find((s) => {
-            const name = s.drug.toLowerCase();
-            const index = name.indexOf(pairDrug);
-            if (index < 0) return false;
-            const before = name[index - 1] || '';
-            const after = name[index + pairDrug.length] || '';
-            return !/[a-z0-9]/.test(before) && !/[a-z0-9]/.test(after);
+            return drugNameMatches(s.drug, pairDrug);
           })
         : undefined;
       const aiPair = pairDrug && !matchedSuspect ? undefined : candidate;
@@ -781,7 +790,9 @@ export const App: React.FC = () => {
     const target = casesRef.current.find((c) => c.id === curCase.id) || curCase;
     const proposal = (target.pendingProposals || []).find((p) => p.id === proposalId);
     if (!proposal || proposal.kind !== 'split') return;
-    const events = (proposal.payload.events as Array<{ term: string; drug?: string }>) || [];
+    const events = Array.isArray(proposal.payload.events)
+      ? proposal.payload.events.filter((event): event is { term: string; drug?: string } => Boolean(event && typeof event === 'object' && typeof event.term === 'string'))
+      : [];
     if (events.length === 0) return;
 
     const realSuspects = target.suspectRows.filter((s) => !isPlaceholderText(s.drug));
@@ -790,12 +801,7 @@ export const App: React.FC = () => {
       const q = drugQuery.trim().toLowerCase();
       if (!q) return [];
       return realSuspects.filter((s) => {
-        const name = s.drug.toLowerCase();
-        const index = name.indexOf(q);
-        if (index < 0) return false;
-        const before = name[index - 1] || '';
-        const after = name[index + q.length] || '';
-        return !/[a-z0-9]/.test(before) && !/[a-z0-9]/.test(after);
+        return drugNameMatches(s.drug, q);
       });
     };
 
@@ -817,7 +823,7 @@ export const App: React.FC = () => {
             ctcae: pair.ctcae,
             pairEvals: eventPairs,
           }
-        : { ...target.evalSummary, pairEvals: [] };
+        : { ...createBlankCase().evalSummary, pairEvals: [] };
       const splitCase: AdrCase = {
         ...createBlankCase(),
         id: `split_${target.id}_${Date.now()}_${i}`,
@@ -1223,6 +1229,7 @@ export const App: React.FC = () => {
       let aiOfflinePreview = false;
       let aiConnError = '';
       let changedCount = 0;
+      let hasNewAiPairs = false;
       // 분리·증상 묶기 제안은 사용자가 카드에서 수락할 때까지 반영하지 않는다.
       let confirmProposals: StructuredProposal[] = [];
 
@@ -1275,6 +1282,7 @@ export const App: React.FC = () => {
               };
             }
             if (parsed.data.causality?.pairs?.length) {
+              hasNewAiPairs = true;
               working = {
                 ...working,
                 evalSummary: {
@@ -1312,7 +1320,7 @@ export const App: React.FC = () => {
 
       // Quantitative causality via Rust engine (or local fallback)
       const prevWho = working.evalSummary.who;
-      working = await applyCaseCausalityFromFacts(working, policy);
+      working = await applyCaseCausalityFromFacts(working, policy, undefined, { recomputePairs: !hasNewAiPairs });
       if (working.evalSummary.who !== prevWho && working.evalSummary.who !== '미평가') {
         changedCount += 1;
       }
@@ -1558,10 +1566,12 @@ export const App: React.FC = () => {
             workingCase,
             parsed.warnings
           );
-          for (const prop of proposals) {
+          for (const prop of proposals.filter((item) => !isConfirmOnlyProposal(item.kind))) {
             workingCase = applyStructuredProposal(workingCase, prop);
             appliedFields.push(prop.label);
           }
+          const pendingConfirmations = proposals.filter((item) => isConfirmOnlyProposal(item.kind));
+          workingCase = { ...workingCase, pendingProposals: [...(workingCase.pendingProposals || []), ...pendingConfirmations] };
           if (!parsed.data.patient && workingCase.detail) {
             workingCase = {
               ...workingCase,
@@ -1581,7 +1591,7 @@ export const App: React.FC = () => {
               },
             };
           }
-          workingCase = await applyCaseCausalityFromFacts(workingCase, policy);
+          workingCase = await applyCaseCausalityFromFacts(workingCase, policy, undefined, { recomputePairs: !parsed.data.causality?.pairs?.length });
           workingCase.timeline = buildTimelineFromCase(workingCase);
           updateCaseById(targetCaseId, () => workingCase, true);
 

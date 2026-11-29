@@ -252,7 +252,8 @@ pub fn evaluate_causality(
     } else {
         "비중대"
     };
-    let ctcae_summary = format!("CTCAE G{} · {}", facts.ctcae_grade.max(1), sae_label);
+    let grade = if facts.ctcae_grade == 0 { "미평가".to_string() } else { format!("G{}", facts.ctcae_grade) };
+    let ctcae_summary = format!("CTCAE {grade} · {sae_label}");
 
     let emr_label_advice = if is_strict || (!facts.first_dose_irr && facts.rechallenge_recurred == Some(true)) {
         "주의 경고 라벨 등록 검토 (보수적 규제 기준)".to_string()
@@ -300,6 +301,14 @@ mod tests {
             sae_hospitalization: false,
             sae_medically_important: true,
         }
+    }
+
+    #[test]
+    fn unknown_ctcae_grade_is_not_inferred_from_seriousness() {
+        let mut facts = sample_irr_facts();
+        facts.ctcae_grade = 0;
+        let eval = evaluate_causality(&facts, "clinical", None);
+        assert_eq!(eval.ctcae_summary, "CTCAE 미평가 · 중대성(SAE) 검토");
     }
 
     #[test]

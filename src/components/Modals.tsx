@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BUILTIN_MEDICAL_TERMS,
   BUILTIN_TERM_PACKS,
@@ -120,6 +120,8 @@ export const Modals: React.FC<ModalsProps> = ({
   onUpdateEvalSummary,
   onToast,
 }) => {
+  const llmConfigRef = useRef(llmConfig);
+  llmConfigRef.current = llmConfig;
   const [ruleInput, setRuleInput] = useState('');
   const [openAiKey, setOpenAiKey] = useState('');
   const [anthropicKey, setAnthropicKey] = useState('');
@@ -229,13 +231,14 @@ export const Modals: React.FC<ModalsProps> = ({
   );
 
   const toggleEnabledProvider = async (id: string, enable: boolean) => {
-    const cur = llmConfig.enabledProviders || [];
+    const current = llmConfigRef.current;
+    const cur = current.enabledProviders || [];
     const nextEnabled = enable
       ? Array.from(new Set([...cur, id]))
       : cur.filter((x) => x !== id);
-    const resetActive = !enable && llmConfig.provider === id;
+    const resetActive = !enable && current.provider === id;
     const nextCfg: LlmConfig = {
-      ...llmConfig,
+      ...current,
       enabledProviders: nextEnabled,
       ...(resetActive ? { provider: 'auto', model: '' } : {}),
     };
@@ -464,13 +467,17 @@ export const Modals: React.FC<ModalsProps> = ({
             <div key={provider.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <span style={{ flex: 1 }}>{provider.label}</span>
               <button type="button" className="btn-xs" aria-label={`${provider.label} 순서 올리기`} disabled={index === 0} onClick={() => {
-                const ids = ordered.map((item) => item.id);
-                [ids[index - 1], ids[index]] = [ids[index], ids[index - 1]];
+                const ids = Array.from(new Set([...saved, ...ordered.map((item) => item.id)]));
+                const a = ids.indexOf(ordered[index - 1].id);
+                const b = ids.indexOf(provider.id);
+                [ids[a], ids[b]] = [ids[b], ids[a]];
                 setLlmConfig({ ...llmConfig, fallbackOrder: ids });
               }}>↑</button>
               <button type="button" className="btn-xs" aria-label={`${provider.label} 순서 내리기`} disabled={index === ordered.length - 1} onClick={() => {
-                const ids = ordered.map((item) => item.id);
-                [ids[index], ids[index + 1]] = [ids[index + 1], ids[index]];
+                const ids = Array.from(new Set([...saved, ...ordered.map((item) => item.id)]));
+                const a = ids.indexOf(provider.id);
+                const b = ids.indexOf(ordered[index + 1].id);
+                [ids[a], ids[b]] = [ids[b], ids[a]];
                 setLlmConfig({ ...llmConfig, fallbackOrder: ids });
               }}>↓</button>
             </div>

@@ -18,7 +18,7 @@ const ConfirmProposalCard: React.FC<{
 }> = ({ proposal, onApplyProposal, onRejectProposal }) => {
   const applied = proposal.applied;
   if (proposal.kind === 'symptomGroup') {
-    const symptoms = (proposal.payload.symptoms as string[]) || [];
+    const symptoms = Array.isArray(proposal.payload.symptoms) ? proposal.payload.symptoms : [];
     const diagnosis = String(proposal.payload.diagnosis || '');
     const reason = String(proposal.payload.reason || '');
     return (
@@ -43,7 +43,7 @@ const ConfirmProposalCard: React.FC<{
       </div>
     );
   }
-  const events = (proposal.payload.events as Array<{ term: string; drug?: string }>) || [];
+  const events = Array.isArray(proposal.payload.events) ? proposal.payload.events.filter((event): event is { term: string; drug?: string } => Boolean(event && typeof event === 'object' && typeof event.term === 'string')) : [];
   const reason = String(proposal.payload.reason || '');
   return (
     <div className={`fix-card ${applied ? 'done' : ''}`}>

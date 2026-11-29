@@ -173,8 +173,6 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
   const saeFlags = c.adrRows.map((a) => a.sae.trim()).filter(Boolean);
   const saeHosp = saeFlags.some((s) => /입원/.test(s));
   const saeMedImp = saeFlags.some((s) => /중대/.test(s) && !/비중대/.test(s));
-  const saeDeath = saeFlags.some((s) => /사망|생명/.test(s));
-  const derivedRank = saeDeath ? 4 : saeHosp || saeMedImp ? 3 : 2;
   return {
     temporalOk: realSuspects.length > 0 || realAdrs.length > 0 ? true : null,
     dechallengeImproved: hasStopped ? true : null,
@@ -190,7 +188,7 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
     objectiveEvidence: c.detail.length > 30,
     delayedAfterStop: /퇴원|지연|수일/.test(c.detail),
     firstDoseIrr: /주입관련반응|\bIRR\b|infusion[- ]related/i.test(`${c.title} ${c.detail}`),
-    ctcaeGrade: c.severityRank > 1 ? c.severityRank : derivedRank,
+    ctcaeGrade: 0,
     saeHospitalization: saeHosp,
     saeMedicallyImportant: saeMedImp,
   };
@@ -228,9 +226,6 @@ export function deriveClinicalFactsForPair(
   const sae = adr.sae || '';
   const saeHosp = /입원/.test(sae);
   const saeMedImp = /중대/.test(sae) && !/비중대/.test(sae);
-  const deathLike = /사망/.test(sae) || /사망/.test(adr.outcome || '');
-  const lifeThreat = /생명/.test(sae);
-  const derivedRank = deathLike ? 5 : lifeThreat ? 4 : saeHosp || saeMedImp ? 3 : 2;
   return {
     temporalOk,
     dechallengeImproved: hasStopped ? true : null,
@@ -246,7 +241,7 @@ export function deriveClinicalFactsForPair(
     objectiveEvidence: c.detail.length > 30,
     delayedAfterStop: /퇴원|지연|수일/.test(c.detail),
     firstDoseIrr: /주입관련반응|infusion[- ]related|주입\s*반응/i.test(`${adr.term} ${c.title} ${c.detail}`),
-    ctcaeGrade: derivedRank,
+    ctcaeGrade: 0,
     saeHospitalization: saeHosp,
     saeMedicallyImportant: saeMedImp,
   };

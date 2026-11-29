@@ -996,7 +996,9 @@ function upsertMetaList(existing: MetaField[], patch: ParsedPatientPatch): MetaF
     const clean = (v || '').trim();
     if (!clean) return;
     const hit = next.find((m) => m.k === k);
-    if (hit && k === '체중' && hit.v.trim() && Number(hit.v.match(/\d+(?:\.\d+)?/)?.[0]) !== Number(clean.match(/\d+(?:\.\d+)?/)?.[0])) return;
+    const oldWeight = hit?.v.match(/\d+(?:\.\d+)?/)?.[0];
+    const newWeight = clean.match(/\d+(?:\.\d+)?/)?.[0];
+    if (hit && k === '체중' && oldWeight && newWeight && Number(oldWeight) !== Number(newWeight)) return;
     if (hit) hit.v = clean;
     else next.push({ k, v: clean });
   };
@@ -1181,7 +1183,7 @@ export function applyStructuredProposal(prev: AdrCase, proposal: StructuredPropo
     next.isBlank = false;
   } else if (proposal.kind === 'symptomGroup') {
     // 사용자가 적용을 눌렀을 때만 증상 행을 하나의 진단명 행으로 묶는다.
-    const symptoms = ((proposal.payload.symptoms as string[]) || [])
+    const symptoms = (Array.isArray(proposal.payload.symptoms) ? proposal.payload.symptoms : [])
       .map((s) => String(s || '').trim())
       .filter(Boolean);
     const diagnosis = String(proposal.payload.diagnosis || '').trim();
@@ -1191,6 +1193,12 @@ export function applyStructuredProposal(prev: AdrCase, proposal: StructuredPropo
     });
     if (diagnosis && matchedIdx.length >= 2) {
       const matched = matchedIdx.map((i) => next.adrRows[i]);
+      const differs = (pick: (r: AdrRow) => string) => new Set(matched.map((row) => pick(row).trim()).filter(Boolean)).size > 1;
+      if (differs((r) => r.startDate) || differs((r) => r.endDate) || differs((r) => r.outcome)) {
+        next.pendingProposals = (next.pendingProposals || []).map((p) => p.id === proposal.id
+          ? { ...p, warning: '증상별 날짜 또는 회복 결과가 다릅니다. 표에서 확인한 뒤 다시 적용해 주세요.' } : p);
+        return next;
+      }
       const firstNonEmpty = (pick: (r: AdrRow) => string) =>
         matched.map((r) => pick(r).trim()).find(Boolean) || '';
       // 묶은 진단의 중대성은 증상들 중 가장 무거운 값을 따른다.
@@ -1207,6 +1215,8 @@ export function applyStructuredProposal(prev: AdrCase, proposal: StructuredPropo
         ...matched[0],
         term: diagnosis,
         meddra: '',
+        startDate: firstNonEmpty((r) => r.startDate),
+        endDate: firstNonEmpty((r) => r.endDate),
         timeNote: Array.from(new Set(matched.map((r) => r.timeNote.trim()).filter(Boolean))).join(' · '),
         outcome: firstNonEmpty((r) => r.outcome),
         sae: matched.map((r) => r.sae).reduce((worst, cur) => (saeRank(cur) > saeRank(worst) ? cur : worst), ''),

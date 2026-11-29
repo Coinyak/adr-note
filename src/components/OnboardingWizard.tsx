@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { QUICK_RULE_CHIPS } from '../constants/kaers';
 import { loginCodexSafe, saveSecretSafe } from '../services/tauriBridge';
 import type {
@@ -135,6 +135,8 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   const [keyDraft, setKeyDraft] = useState('');
   const [ruleInput, setRuleInput] = useState('');
   const [loggingIn, setLoggingIn] = useState(false);
+  const llmConfigRef = useRef(llmConfig);
+  llmConfigRef.current = llmConfig;
   const codexStatus = providerStatuses.find((provider) => provider.id === 'codexCli');
 
   const [pbTitle, setPbTitle] = useState('');
@@ -232,11 +234,12 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                           onToast('브라우저에서 ChatGPT 로그인을 완료해 주세요.');
                           try {
                             await loginCodexSafe();
+                            const current = llmConfigRef.current;
                             const nextConfig: LlmConfig = {
-                              ...llmConfig,
+                              ...current,
                               provider: 'codexCli',
                               model: '',
-                              enabledProviders: Array.from(new Set([...(llmConfig.enabledProviders || []), 'codexCli'])),
+                              enabledProviders: Array.from(new Set([...(current.enabledProviders || []), 'codexCli'])),
                             };
                             setLlmConfig(nextConfig);
                             await onRefreshProviders(nextConfig);

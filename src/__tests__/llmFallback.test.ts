@@ -15,6 +15,16 @@ const openai = { id: 'openAiApi', label: 'OpenAI', category: 'api_key', availabl
 describe('AI 자동 전환', () => {
   afterEach(() => { mockInvoke.mockReset(); delete (window as any).__TAURI_INTERNALS__; });
 
+  test('자동 선택 시 이전 제공자의 모델 대신 감지된 모델을 사용한다', async () => {
+    (window as any).__TAURI_INTERNALS__ = {};
+    mockInvoke.mockImplementation(async (cmd, args) => {
+      if (cmd === 'detect_providers_cmd') return [{ id: 'ollamaLocal', available: true, models: ['local-model'] }];
+      expect(args.request.config.model).toBe('local-model');
+      return { reply: '응답', providerUsed: 'OllamaLocal', phiMasked: false };
+    });
+    expect((await sendLlmChatSafe({ ...request, config: { ...config, provider: 'auto', model: 'old-api-model' } })).ok).toBe(true);
+  });
+
   test('429를 재시도한 뒤 연결된 다른 제공자로 같은 요청을 보낸다', async () => {
     (window as any).__TAURI_INTERNALS__ = {};
     mockInvoke.mockImplementation(async (cmd, args) => {

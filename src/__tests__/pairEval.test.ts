@@ -113,6 +113,15 @@ function twoPairCase(): AdrCase {
 }
 
 describe('쌍별(의심약 × 이상반응) 인과성 계산', () => {
+  test('한글 약물명 내부의 일부분을 다른 약물로 연결하지 않는다', async () => {
+    const c = twoPairCase();
+    c.adrRows = [adrRow({ term: '저혈압' })];
+    c.suspectRows = [suspectRow({ drug: '레미펜타닐 주사' })];
+    c.concomRows = [];
+    const result = await buildPairEvalsForCase(c, 'clinical', [{ id: 'p', term: '저혈압', drug: '펜타닐', who: 'Certain', kor: '9점', naranjo: '9점', ctcae: 'G4', sae: '', outcome: '' }]);
+    expect(result[0].drug).toBe('');
+    expect(result[0].who).toBe('미평가');
+  });
   test('서로 다른 사건과 병용약의 독립 평가를 유지한다', async () => {
     const c = twoPairCase();
     c.adrRows = ['저혈당', '횡문근융해', '세로토닌 증후군'].map((term) => adrRow({ term, sae: '중대 (의학적으로 중요)', outcome: '회복됨' }));

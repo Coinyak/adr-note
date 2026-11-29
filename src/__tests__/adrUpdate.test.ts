@@ -27,6 +27,12 @@ test('서로 다른 체중은 확인을 요청하고 기존 값을 유지한다'
   expect(applyStructuredProposal(c, proposal).meta.find((field) => field.k === '체중')?.v).toBe('70 kg');
 });
 
+test('미상 체중은 숫자 체중으로 보완한다', () => {
+  const c = { ...createBlankCase(), meta: [{ k: '체중', v: '미상' }] };
+  const proposal = buildStructuredProposals({ patient: { weight: '60 kg' } }, c).find((item) => item.kind === 'patient')!;
+  expect(applyStructuredProposal(c, proposal).meta.find((field) => field.k === '체중')?.v).toBe('60 kg');
+});
+
 describe('보고서 전체 중대 등급 (사건마다 중대성, 하나라도 중대면 전체 중대)', () => {
   const row = (sae: string) => ({ term: `합성 이상반응 ${sae}`, meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '회복됨', sae, action: '' });
 

@@ -169,7 +169,7 @@ export async function sendLlmChatSafe(params: {
       const model = provider.id === 'openAiApi' && provider.models.includes('gpt-6.2-sol')
         ? 'gpt-6.2-sol'
         : provider.models[0] || '';
-      initialConfig = { ...params.config, provider: provider.id as LlmConfig['provider'], model: params.config.model || model };
+      initialConfig = { ...params.config, provider: provider.id as LlmConfig['provider'], model: provider.models.includes(params.config.model) ? params.config.model : model };
     }
   } else if (params.config.provider === 'codexCli' && !params.config.model) {
     const detected = await detectProvidersSafe(params.config).catch(() => []);
