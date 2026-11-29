@@ -83,9 +83,10 @@ try {
   assert.equal(await chatgptLogin.count(), 0);
   await wizard.getByRole('button', { name: '자세한 설정' }).click();
   await page.getByRole('button', { name: 'AI · 모델', exact: true }).click();
-  await page.getByRole('checkbox', { name: 'gpt-6-astra', exact: true }).waitFor();
+  await page.getByRole('checkbox', { name: 'gpt-6.2-sol', exact: true }).waitFor();
+  await page.getByRole('checkbox', { name: 'gpt-6.2-astra', exact: true }).waitFor();
   await screenshot(page, 'settings.png');
-  await page.getByRole('checkbox', { name: 'gpt-6-astra', exact: true }).scrollIntoViewIfNeeded();
+  await page.getByRole('checkbox', { name: 'gpt-6.2-sol', exact: true }).scrollIntoViewIfNeeded();
   await screenshot(page, 'models.png');
   console.log('ChatGPT login button and detected Codex model work with a synthetic CLI');
   await page.getByPlaceholder('사내/커스텀 Base URL', { exact: false }).fill(baseUrl + '/v1');
