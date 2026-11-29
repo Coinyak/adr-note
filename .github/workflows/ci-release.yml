@@ -204,7 +204,13 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
       - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - run: npm run build
       - name: Verify official Codex runtime with an isolated cache
         shell: pwsh
         run: |
