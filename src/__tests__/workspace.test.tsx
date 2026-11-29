@@ -338,7 +338,7 @@ describe('ADR Note workspace & home library integration', () => {
     // Original detail must remain intact before applying, and inline above-text ruby renders in-place
     expect(detailEditor.textContent).toContain('중단햇고');
     const rubyInline = screen.getByTestId('ruby-inline-editor');
-    expect(within(rubyInline).getByText('중단하였고').tagName).toBe('RT');
+    expect(within(rubyInline).getByText('중단하였고')).toHaveClass('hl-rt');
     expect(screen.queryByTestId('ruby-inline-diff')).not.toBeInTheDocument();
 
     // Clicking inline ruby applies it in-place and shows ↶ undo on <rt>

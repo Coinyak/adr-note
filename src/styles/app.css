@@ -775,31 +775,28 @@
   .tb-btn.active { background: var(--accent-soft); color: var(--accent); }
   .tb-value { min-width: 28px; text-align: center; font-size: 11.5px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
   .tb-sep { width: 1px; height: 14px; background: var(--border); margin: 0 4px; }
-  .a4-editor.ruby-active { line-height: 2.5; }
+  .a4-editor.ruby-active { line-height: 2.65; padding-top: 18px; }
   .a4-editor:focus { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 12%, transparent); }
   .a4-editor.opinion-box { min-height: 145px; }
   .a4-editor[data-placeholder]:empty::before {
     content: attr(data-placeholder); color: var(--ink-muted);
   }
 
-  /* SPELLCHECK & ABOVE-TEXT RUBY SPANS (TIGHT BASE HIGHLIGHT + PLAIN DARK BOLD SUGGESTION TEXT) */
+  /* SPELLCHECK & ABOVE-TEXT SUGGESTIONS (TIGHT BASE HIGHLIGHT + PLAIN DARK BOLD TEXT ABOVE) */
   @keyframes applySmooth {
     0% { opacity: .45; background: rgba(43, 122, 75, .28); }
     100% { opacity: 1; background: rgba(43, 122, 75, .12); }
   }
   .hl-issue {
     position: relative;
-    display: inline;
-  }
-  .hl-issue ruby {
-    display: inline;
+    display: inline-block;
+    vertical-align: baseline;
+    line-height: 1.25;
   }
   .hl-issue .hl-base {
     cursor: text;
     border-radius: 2px;
     padding: 0 2px;
-    box-decoration-break: clone;
-    -webkit-box-decoration-break: clone;
     transition: background .2s ease, border-color .2s ease;
   }
   .hl-issue.spell .hl-base, .hl-issue.clinical .hl-base { cursor: pointer; }
@@ -817,11 +814,11 @@
     animation: applySmooth .28s ease-out;
   }
   .hl-issue.focused .hl-base { box-shadow: 0 0 0 2px var(--accent); }
-  .hl-issue rt {
+  .hl-issue .hl-rt {
     position: absolute;
     left: 0;
-    bottom: calc(100% + 1px);
-    display: inline;
+    bottom: calc(100% + 2px);
+    display: block;
     white-space: nowrap;
     max-width: 320px;
     overflow: hidden;
@@ -829,22 +826,21 @@
     z-index: 2;
     font-size: 10.5px;
     font-weight: 700;
-    line-height: 1.2;
+    line-height: 1.15;
     background: transparent;
     border: none;
     padding: 0;
-    border-radius: 0;
     cursor: pointer;
     user-select: none;
   }
-  .hl-issue:hover rt {
+  .hl-issue:hover .hl-rt {
     max-width: none;
     z-index: 10;
     text-decoration: underline;
   }
-  .hl-issue.spell rt { color: #1d4ed8; }
-  .hl-issue.clinical rt { color: #92400e; }
-  .hl-issue.applied rt { color: #15803d; }
+  .hl-issue.spell .hl-rt { color: #1d4ed8; }
+  .hl-issue.clinical .hl-rt { color: #92400e; }
+  .hl-issue.applied .hl-rt { color: #15803d; }
 
   /* EVALUATION CHECKLIST BADGES (CLICKABLE GREEN ✓ / RED ✕ + EDITABLE NOTES) */
   .chk-badge {

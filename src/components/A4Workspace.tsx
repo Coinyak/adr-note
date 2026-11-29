@@ -713,19 +713,18 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                         className="hl-issue applied"
                         title="반영됨 — 위 ↶ 아이콘을 누르면 되돌립니다"
                       >
-                        <ruby>
-                          <span className="hl-base">{seg.text}</span>
-                          <rt
-                            role="button"
-                            aria-label={`${fx.orig} 되돌리기`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onUndoFix?.(fx.id);
-                            }}
-                          >
-                            ↶
-                          </rt>
-                        </ruby>
+                        <span
+                          className="hl-rt"
+                          role="button"
+                          aria-label={`${fx.orig} 되돌리기`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onUndoFix?.(fx.id);
+                          }}
+                        >
+                          ↶
+                        </span>
+                        <span className="hl-base">{seg.text}</span>
                       </span>
                     );
                   }
@@ -739,10 +738,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                         onApplyFix?.(fx.id);
                       }}
                     >
-                      <ruby>
-                        <span className="hl-base">{seg.text}</span>
-                        <rt>{fx.sugg}</rt>
-                      </ruby>
+                      <span className="hl-rt">{fx.sugg}</span>
+                      <span className="hl-base">{seg.text}</span>
                     </span>
                   );
                 })}
