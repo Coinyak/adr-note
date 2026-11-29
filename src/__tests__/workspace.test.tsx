@@ -222,6 +222,34 @@ describe('ADR Note workspace & home library integration', () => {
     expect(within(rightPane).getAllByText('미평가').length).toBeGreaterThanOrEqual(4);
   });
 
+  test('opens the settings cards when an AI provider is already connected', async () => {
+    window.localStorage.setItem('adr_note_settings_v1', JSON.stringify({
+      onboardingDone: true,
+      llmConfig: { provider: 'codexCli', enabledProviders: ['codexCli'] },
+    }));
+    render(<App />);
+
+    // Wait for the saved provider to be detected through the normal settings flow.
+    openNewBlankInEditor();
+    await waitFor(() => expect(screen.getByRole('button', { name: '모델 선택 열기' })).toHaveTextContent(/Codex/));
+    fireEvent.click(screen.getByRole('button', { name: '설정' }));
+    const wizard = screen.getByTestId('onboarding-wizard');
+    expect(within(wizard).getByRole('heading', { name: '어떤 방식으로 AI를 연결할까요?' })).toBeInTheDocument();
+    expect(await within(wizard).findByText(/바로 연결 가능 감지됨/)).toBeInTheDocument();
+    fireEvent.click(within(wizard).getByRole('button', { name: '인과성 기준' }));
+    expect(within(wizard).getByRole('heading', { name: '인과성 평가 기준' })).toBeInTheDocument();
+
+    fireEvent.click(within(wizard).getByRole('button', { name: '자세한 설정' }));
+    const detailed = screen.getByTestId('detailed-settings-modal');
+    fireEvent.click(within(detailed).getByRole('button', { name: '간편 설정 (카드형)' }));
+    expect(screen.getByRole('heading', { name: '어떤 방식으로 AI를 연결할까요?' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '초기 세팅 닫기' }));
+    fireEvent.click(screen.getByRole('button', { name: '문서 목록' }));
+    fireEvent.click(screen.getByRole('button', { name: '설정' }));
+    expect(screen.getByRole('heading', { name: '어떤 방식으로 AI를 연결할까요?' })).toBeInTheDocument();
+  });
+
   test('auto-opens single-card deck onboarding on first launch without noisy unconfigured pills', async () => {
     window.localStorage.removeItem('adr_note_settings_v1');
     render(<App />);

@@ -4,6 +4,7 @@
 
 | 영역 | 유지할 동작 | 코드와 확인 진입점 |
 | --- | --- | --- |
+| 간편 설정 | 문서 목록과 편집 화면의 ‘설정’은 AI 연결 여부와 관계없이 첫 설정 카드를 연다. ‘자세한 설정’에서 ‘간편 설정 (카드형)’을 선택해도 카드로 돌아온다. 연결 상태는 카드 안에 표시한다. | [설정 카드](../../src/components/OnboardingWizard.tsx), [Modals](../../src/components/Modals.tsx), [workspace 테스트](../../src/__tests__/workspace.test.tsx). 연결된 AI가 있는 상태로 두 화면에서 설정을 연다. |
 | 상단 도구 | 단계, 글꼴·줄 간격, 양식 설정, 글 위 제안 및 다시 실행은 앱 상단에 둔다. ‘다시 첨삭’과 ‘다시 리뷰’는 각각 해당 단계에서 문서 상단에 나온다. 분석 패널을 닫아도 쓸 수 있다. | [App](../../src/App.tsx), [A4Workspace](../../src/components/A4Workspace.tsx), [workspace 테스트](../../src/__tests__/workspace.test.tsx). 쓰기에서 첨삭과 리뷰로 이동하고 양쪽 패널을 닫아 확인한다. |
 | 첨삭과 글 위 표시 | 기본 첨삭은 명백한 오타를 제안한다. 임상 약어 풀기, 문체 변경, 단순 띄어쓰기를 기본 교정에 넣지 않는다. 원문과 일치하는 본문 제안만 글 위에서 적용·되돌리기 할 수 있다. 구조화 제안은 분석 패널에서 보고, 확인 질문은 ‘확인할 내용’에서 펼친다. 다시 첨삭은 현재 본문으로 새 제안을 만든다. | [App](../../src/App.tsx)의 `runEditProofread`, [프롬프트](../../src/utils/chatPrompt.ts), [A4Workspace](../../src/components/A4Workspace.tsx), [RightPanel](../../src/components/RightPanel.tsx). 본문을 수정하지 않은 채 제안이 보이는지, 적용·되돌리기와 스위치가 동작하는지 확인한다. |
 | 평가 기준과 근거 | 오른쪽의 ‘인과성 평가 기준’에서 임상 실무형·규제 감사형·교육·연구형을 고른다. 판정 행에서 세부 평가 항목을 연다. ‘의견 반영’ 배지와 AI·규칙 불일치 알림은 표시하지 않는다. WHO-UMC의 사례별 근거는 여러 줄로 읽고 편집할 수 있어야 한다. | [RightPanel](../../src/components/RightPanel.tsx), [Modals](../../src/components/Modals.tsx), [평가 항목](../../src/utils/evalChecklist.ts), [workspace 테스트](../../src/__tests__/workspace.test.tsx). |
