@@ -72,6 +72,95 @@ describe('ADR Note workspace & home library integration', () => {
     expect(container.textContent).not.toContain('**');
   });
 
+  test('inserts editable patient information sets and preserves values when switching sets', async () => {
+    const saveCase = vi.spyOn(tauriBridge, 'saveCaseSafe').mockResolvedValue(undefined);
+    try {
+      render(<App />);
+      openNewBlankInEditor();
+
+      fireEvent.click(screen.getByRole('button', { name: '분석 패널' }));
+      const workspace = document.getElementById('workspaceGrid')!;
+      expect(workspace).toHaveClass('right-hidden');
+      fireEvent.click(screen.getByRole('button', { name: '+ 환자 정보' }));
+      expect(workspace).not.toHaveClass('right-hidden');
+      const analysisPane = document.getElementById('rightPane')!;
+      const setsPanel = within(analysisPane).getByRole('region', { name: '환자 정보 세트' });
+      expect(within(analysisPane).getByText('① 쓰기 단계 가이드')).toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: '환자 정보 세트' })).not.toBeInTheDocument();
+      fireEvent.click(within(setsPanel).getByRole('button', { name: '표 넣기' }));
+      expect(within(analysisPane).queryByRole('region', { name: '환자 정보 세트' })).not.toBeInTheDocument();
+      const table = screen.getByRole('table', { name: '환자 정보 표' });
+      expect(within(table).getByRole('textbox', { name: '진료과' })).toHaveValue('');
+      fireEvent.change(within(table).getByRole('textbox', { name: '진료과' }), { target: { value: '합성 진료과' } });
+
+      fireEvent.click(screen.getByRole('button', { name: '세트 선택' }));
+      const reporting = screen.getByRole('region', { name: '환자 정보 세트' });
+      fireEvent.change(within(reporting).getByRole('combobox', { name: '사용할 세트' }), { target: { value: 'reporting' } });
+      fireEvent.click(within(reporting).getByRole('button', { name: '표 넣기' }));
+      expect(within(table).getByRole('textbox', { name: '등록번호' })).toHaveValue('');
+      expect(within(table).getByRole('textbox', { name: '증상발현일' })).toHaveValue('');
+      expect(within(table).queryByRole('textbox', { name: '주진단' })).not.toBeInTheDocument();
+      expect(within(table).getByRole('textbox', { name: '진료과' })).toHaveValue('합성 진료과');
+
+      fireEvent.click(screen.getByRole('button', { name: '+ 항목 추가' }));
+      fireEvent.change(screen.getByRole('textbox', { name: '새 환자 정보 항목명' }), { target: { value: '추가 메모' } });
+      fireEvent.click(screen.getByRole('button', { name: '추가' }));
+      expect(within(table).getByRole('textbox', { name: '추가 메모' })).toHaveValue('');
+
+      await waitFor(() => {
+        const saved = JSON.parse(saveCase.mock.calls[saveCase.mock.calls.length - 1]?.[3] || '{}');
+        expect(saved.dept).toBe('합성 진료과');
+        expect(saved.meta.find((field: { k: string }) => field.k === '추가 메모')?.v).toBe('');
+      });
+      fireEvent.click(screen.getByRole('button', { name: '문서 목록' }));
+      fireEvent.click(screen.getByText('새 보고서', { exact: true }));
+      expect(screen.getByRole('textbox', { name: '진료과' })).toHaveValue('합성 진료과');
+    } finally {
+      saveCase.mockRestore();
+    }
+  });
+
+  test('saves, edits and reloads custom patient information sets without storing patient values', async () => {
+    const { unmount } = render(<App />);
+    await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+    openNewBlankInEditor();
+    fireEvent.click(screen.getByRole('button', { name: '+ 환자 정보' }));
+    const setsPanel = screen.getByRole('region', { name: '환자 정보 세트' });
+    fireEvent.click(within(setsPanel).getByRole('button', { name: '새 세트' }));
+    const nameInput = within(setsPanel).getByRole('textbox', { name: '세트 이름' });
+    const fieldsInput = within(setsPanel).getByRole('textbox', { name: '항목 이름' });
+    expect(nameInput).toHaveAttribute('placeholder', '예: 외래 이상반응 보고');
+    expect(fieldsInput.getAttribute('placeholder')?.split('\n')).toEqual(['예:', '성명', '진료과', '증상발현일', '보고자']);
+    expect(nameInput).toHaveValue('');
+    expect(fieldsInput).toHaveValue('');
+    expect(within(setsPanel).getByRole('button', { name: '세트 저장' })).toBeDisabled();
+    fireEvent.change(nameInput, { target: { value: '내 보고 세트' } });
+    fireEvent.change(within(setsPanel).getByRole('textbox', { name: '항목 이름' }), { target: { value: '진료과\n내부 양식\n진료과' } });
+    fireEvent.click(within(setsPanel).getByRole('button', { name: '세트 저장' }));
+    fireEvent.click(within(setsPanel).getByRole('button', { name: '세트 편집' }));
+    fireEvent.change(within(setsPanel).getByRole('textbox', { name: '항목 이름' }), { target: { value: '내부 양식\n진료과' } });
+    fireEvent.click(within(setsPanel).getByRole('button', { name: '세트 저장' }));
+    const select = within(setsPanel).getByRole('combobox', { name: '사용할 세트' }) as HTMLSelectElement;
+    const setId = select.value;
+    expect(select.selectedOptions[0]).toHaveTextContent('내 보고 세트');
+    fireEvent.click(within(setsPanel).getByRole('button', { name: '표 넣기' }));
+    const table = screen.getByRole('table', { name: '환자 정보 표' });
+    expect(within(table).getAllByRole('rowheader').map((item) => item.textContent)).toEqual(['내부 양식', '진료과']);
+    fireEvent.change(within(table).getByRole('textbox', { name: '내부 양식' }), { target: { value: '합성 입력값' } });
+    const settings = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
+    expect(settings.patientInfoSets).toEqual([{ id: setId, name: '내 보고 세트', fields: ['내부 양식', '진료과'] }]);
+
+    unmount();
+    render(<App />);
+    openNewBlankInEditor();
+    fireEvent.click(screen.getByRole('button', { name: '+ 환자 정보' }));
+    const reopened = screen.getByRole('region', { name: '환자 정보 세트' });
+    expect(await within(reopened).findByRole('option', { name: '내 보고 세트' })).toBeInTheDocument();
+    fireEvent.change(within(reopened).getByRole('combobox', { name: '사용할 세트' }), { target: { value: setId } });
+    fireEvent.click(within(reopened).getByRole('button', { name: '표 넣기' }));
+    expect(screen.getByRole('textbox', { name: '내부 양식' })).toHaveValue('');
+  });
+
   test('shows chatbot activity only in the conversation whose request is pending', async () => {
     const finishReplies: Array<(reply: tauriBridge.LlmChatSafeResult) => void> = [];
     const reply = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementation(
@@ -127,6 +216,40 @@ describe('ADR Note workspace & home library integration', () => {
       expect(mascot).toHaveAttribute('src', '/mascot/idle.svg');
     } finally {
       reply.mockRestore();
+    }
+  });
+
+  test('animates the chatbot for document reviews and proofreading begun outside the chat', async () => {
+    const finishReplies: Array<(reply: tauriBridge.LlmChatSafeResult) => void> = [];
+    const request = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementation(
+      () => new Promise((resolve) => { finishReplies.push(resolve); })
+    );
+
+    try {
+      const { container } = render(<App />);
+      openNewBlankInEditor();
+      const documentBody = container.querySelector<HTMLDivElement>('[data-asec="detail"] .a4-editor')!;
+      documentBody.textContent = '합성 본문입니다.';
+      fireEvent.input(documentBody);
+      fireEvent.blur(documentBody);
+
+      const mascot = container.querySelector('.chat-mascot-dock img')!;
+      const status = within(screen.getByRole('complementary', { name: 'AI 도우미' })).getByRole('status');
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      expect(status).toHaveTextContent('리뷰 중…');
+      expect(mascot).toHaveAttribute('src', '/mascot/thinking.svg');
+
+      fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+      expect(status).toHaveTextContent('첨삭 중…');
+      expect(mascot).toHaveAttribute('src', '/mascot/writing.svg');
+
+      await act(async () => { finishReplies[0]({ ok: false, offlinePreview: false, error: '합성 연결 오류' }); });
+      expect(status).toHaveTextContent('첨삭 중…');
+      await act(async () => { finishReplies[1]({ ok: false, offlinePreview: true }); });
+      expect(status).toBeEmptyDOMElement();
+      expect(mascot).toHaveAttribute('src', '/mascot/idle.svg');
+    } finally {
+      request.mockRestore();
     }
   });
 

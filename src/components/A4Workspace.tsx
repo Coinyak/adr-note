@@ -10,7 +10,6 @@ import {
 import type { AdrCase, DocFont, DocStyle, FixSuggestion, ReportConfig, WorkflowStep } from '../types/adr';
 import {
   computeReviewHash,
-  getTodayIsoLocal,
   isEndBeforeStart,
   isPlaceholderText,
   isValidIsoDate,
@@ -18,6 +17,7 @@ import {
 } from '../utils/adrUpdate';
 import { shortNaranjoScore, shortWhoLabel } from '../utils/evalChecklist';
 import { formatDateDigits, formatMeddraKoCode } from '../utils/ruleEngine';
+import { updatePatientInfoValue } from '../utils/patientInfo';
 import { NaranjoItemList, PairEvalGrid } from './PairEvalDetail';
 
 export const DOC_FONT_STACKS: Record<DocFont, { label: string; stack: string }> = {
@@ -52,6 +52,8 @@ interface A4WorkspaceProps {
   showRuby: boolean;
   setShowRuby: (v: boolean) => void;
   reportConfig: ReportConfig;
+  patientTableRef: React.Ref<HTMLTableElement>;
+  onOpenPatientInfoSets: (trigger: HTMLButtonElement) => void;
   docStyle: DocStyle;
   onChangeDocStyle: (next: DocStyle) => void;
   onUpdateCase: (updater: (prev: AdrCase) => AdrCase, pushUndo?: boolean) => void;
@@ -77,6 +79,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   showRuby,
   setShowRuby,
   reportConfig,
+  patientTableRef,
+  onOpenPatientInfoSets,
   docStyle,
   onChangeDocStyle,
   onUpdateCase,
@@ -93,9 +97,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   onFetchLiveLiterature,
   onCopyText,
 }) => {
-  const [metaPopOpen, setMetaPopOpen] = useState(false);
-  const [customKey, setCustomKey] = useState('');
-  const [customVal, setCustomVal] = useState('');
+  const [addingPatientField, setAddingPatientField] = useState(false);
+  const [patientFieldName, setPatientFieldName] = useState('');
   const [editingDetailRaw, setEditingDetailRaw] = useState(false);
   const [expandedAdrEval, setExpandedAdrEval] = useState<number | null>(null);
   const composingRef = useRef(false);
@@ -133,6 +136,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
     if (detailRef.current) detailRef.current.textContent = curCase.detail;
     if (opinionRef.current) opinionRef.current.textContent = curCase.opinion;
     setEditingDetailRaw(false);
+    setAddingPatientField(false);
+    setPatientFieldName('');
     // Reset DOM text unconditionally when switching cases.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [curCase.id]);
@@ -140,7 +145,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   // 등록번호는 값이 있으면 항목 설정과 무관하게 보여 준다. 제안값이 칸에 들어와야 하기 때문이다.
   const visibleMeta = curCase.meta
     .map((m, idx) => ({ ...m, idx }))
-    .filter((m) => reportConfig.showRegNo || m.k !== '등록번호' || m.v.trim() !== '');
+    .filter((m) => reportConfig.showRegNo || m.k !== '등록번호' || m.manual || m.v.trim() !== '');
 
   const pairEvals = curCase.evalSummary.pairEvals || [];
 
@@ -151,7 +156,6 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   );
   const visibleFixes = curCase.fixes.filter((fx) => !fx.dictAdded);
   const rubyMode = curStep >= 2 && showRuby && visibleFixes.length > 0 && !editingDetailRaw;
-  const todayIso = getTodayIsoLocal();
 
   useLayoutEffect(() => {
     if (!rubyMode) return;
@@ -299,15 +303,17 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
     .filter(Boolean)
     .join(' ');
 
-  const addMetaField = (k: string, v: string) => {
-    onUpdateCase((prev) => {
-      const has = prev.meta.some((m) => m.k === k);
-      const nextMeta = has
-        ? prev.meta.map((m) => (m.k === k ? { ...m, v } : m))
-        : [...prev.meta, { k, v }];
-      return { ...prev, showMeta: true, meta: nextMeta };
-    });
-    setMetaPopOpen(false);
+  const addPatientField = () => {
+    const name = patientFieldName.trim();
+    if (!name) return;
+    onUpdateCase((current) => ({
+      ...current,
+      meta: current.meta.some((field) => field.k === name)
+        ? current.meta.map((field) => field.k === name ? { ...field, manual: true } : field)
+        : [...current.meta, { k: name, v: '', manual: true }],
+    }), true);
+    setAddingPatientField(false);
+    setPatientFieldName('');
   };
 
   return (
@@ -458,7 +464,9 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         }
       >
         <div className="blank-helper-bar">
-          <button type="button" className="btn-xs" onClick={() => onUpdateCase((p) => ({ ...p, showMeta: !p.showMeta }))}>+ 환자 정보</button>
+          {reportConfig.sections.patient && (
+            <button type="button" className="btn-xs" onClick={(event) => onOpenPatientInfoSets(event.currentTarget)}>+ 환자 정보</button>
+          )}
           <button type="button" className="btn-xs" onClick={() => onUpdateCase((p) => ({ ...p, showOpinion: !p.showOpinion }))}>+ 검토의견</button>
         </div>
 
@@ -480,136 +488,62 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
           <div className="a4-doc-date">{curCase.dateSort}</div>
         </div>
 
-        {/* 1. 환자 정보 */}
         {reportConfig.sections.patient && (
-          <div className="a4-sec" data-asec="patient">
-            <div className="a4-sec-head">
+          <section className="a4-sec" data-asec="patient" aria-label="환자 정보">
+            <div className="a4-sec-head patient-info-head">
               <div className="a4-sec-title">1. 환자 정보</div>
               <div className="a4-sec-tools">
-                <div className="meta-add-wrap">
-                  <button type="button" className="btn-xs" onClick={() => setMetaPopOpen(!metaPopOpen)}>+ 항목 추가</button>
-                  {metaPopOpen && (
-                    <div className="meta-add-pop open">
-                      <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 5 }}>자주 쓰는 항목</div>
-                      <div className="meta-preset-grid">
-                        {[
-                          ['진료과', ''],
-                          ['주진단', ''],
-                          ['최초보고일', todayIso],
-                          ['증상발현일', todayIso],
-                          ['과거력', ''],
-                          ['알레르기력', '없음'],
-                          ['등록번호', ''],
-                        ].map(([k, v]) => (
-                          <button key={k} type="button" className="btn-xs" onClick={() => addMetaField(k, v || '입력')}>{k}</button>
-                        ))}
-                      </div>
-                      <div style={{ display: 'flex', gap: 4 }}>
-                        <input className="field-inp" placeholder="항목명" value={customKey} onChange={(e) => setCustomKey(e.target.value)} style={{ width: 80, padding: '4px 6px', fontSize: 11 }} />
-                        <input className="field-inp" placeholder="내용" value={customVal} onChange={(e) => setCustomVal(e.target.value)} style={{ flex: 1, padding: '4px 6px', fontSize: 11 }} />
-                        <button
-                          type="button"
-                          className="btn-xs primary"
-                          onClick={() => {
-                            if (customKey.trim()) {
-                              addMetaField(customKey.trim(), customVal.trim() || '입력');
-                              setCustomKey('');
-                              setCustomVal('');
-                            }
-                          }}
-                        >
-                          추가
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
+                <button type="button" className="btn-xs" onClick={(event) => onOpenPatientInfoSets(event.currentTarget)}>세트 선택</button>
+                <button type="button" className="btn-xs" onClick={() => setAddingPatientField(!addingPatientField)}>+ 항목 추가</button>
                 <button type="button" className="btn-xs" onClick={onParsePatientInfo}>자동 추출</button>
-                <button type="button" className="btn-xs" onClick={onOpenReportConfig}>항목 선택</button>
+                {blankMode && (
+                  <button type="button" className="btn-xs" onClick={() => onUpdateCase((current) => ({ ...current, showMeta: false }))}>표 숨기기</button>
+                )}
               </div>
             </div>
-            <div className="tbl-scroll">
-              <table className="a4-tight-tbl">
-                <tbody>
-                  {visibleMeta.length === 0 ? (
-                    <tr><td style={{ color: 'var(--ink-muted)', textAlign: 'center' }}>항목 없음</td></tr>
-                  ) : (
-                    Array.from({ length: Math.ceil(visibleMeta.length / 2) }, (_, ri) => {
-                      const a = visibleMeta[ri * 2];
-                      const b = visibleMeta[ri * 2 + 1];
-                      return (
-                        <tr key={ri}>
-                          <th style={{ width: '15%' }}>{a.k}</th>
-                          <td style={{ width: '35%' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
-                              <span
-                                contentEditable
-                                suppressContentEditableWarning
-                                spellCheck={false}
-                                style={{ flex: 1, outline: 'none', fontWeight: 700 }}
-                                onBlur={(e) => {
-                                  const v = e.currentTarget.innerText.trim();
-                                  onUpdateCase((p) => ({
-                                    ...p,
-                                    meta: p.meta.map((m, idx) => (idx === a.idx ? { ...m, v } : m)),
-                                  }));
-                                }}
-                              >
-                                {a.v}
-                              </span>
-                              <button
-                                type="button"
-                                className="tbl-del-btn"
-                                onClick={() => onUpdateCase((p) => ({ ...p, meta: p.meta.filter((_, idx) => idx !== a.idx) }))}
-                              >
-                                ×
-                              </button>
-                            </div>
-                          </td>
-                          {b ? (
-                            <>
-                              <th style={{ width: '15%' }}>{b.k}</th>
-                              <td style={{ width: '35%' }}>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
-                                  <span
-                                    contentEditable
-                                    suppressContentEditableWarning
-                                    spellCheck={false}
-                                    style={{ flex: 1, outline: 'none', fontWeight: 700 }}
-                                    onBlur={(e) => {
-                                      const v = e.currentTarget.innerText.trim();
-                                      onUpdateCase((p) => ({
-                                        ...p,
-                                        meta: p.meta.map((m, idx) => (idx === b.idx ? { ...m, v } : m)),
-                                      }));
-                                    }}
-                                  >
-                                    {b.v}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    className="tbl-del-btn"
-                                    onClick={() => onUpdateCase((p) => ({ ...p, meta: p.meta.filter((_, idx) => idx !== b.idx) }))}
-                                  >
-                                    ×
-                                  </button>
-                                </div>
-                              </td>
-                            </>
-                          ) : (
-                            <>
-                              <th style={{ width: '15%' }} />
-                              <td style={{ width: '35%' }} />
-                            </>
-                          )}
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
+            {addingPatientField && (
+              <form className="patient-field-form" onSubmit={(event) => { event.preventDefault(); addPatientField(); }}>
+                <input className="field-inp" aria-label="새 환자 정보 항목명" placeholder="항목 이름" value={patientFieldName} onChange={(event) => setPatientFieldName(event.target.value)} autoFocus />
+                <button type="submit" className="btn-xs primary" disabled={!patientFieldName.trim()}>추가</button>
+              </form>
+            )}
+            {visibleMeta.length > 0 ? (
+              <div className="tbl-scroll">
+                <table className="a4-tight-tbl patient-info-table" aria-label="환자 정보 표" ref={patientTableRef}>
+                  <tbody>
+                    {visibleMeta.map((field) => (
+                      <tr key={`${field.k}-${field.idx}`}>
+                        <th scope="row">{field.k}</th>
+                        <td>
+                          <div className="patient-value">
+                            <WrappedCellInput
+                              className="cell-inp"
+                              value={field.v}
+                              aria-label={field.k}
+                              placeholder="값 입력"
+                              onChange={(event) => {
+                                const value = event.target.value;
+                                onUpdateCase((current) => updatePatientInfoValue(current, field.idx, value));
+                              }}
+                            />
+                            <button
+                              type="button"
+                              className="tbl-del-btn"
+                              aria-label={`${field.k} 항목 삭제`}
+                              onClick={() => onUpdateCase((current) => ({
+                                ...current,
+                                meta: current.meta.filter((_, index) => index !== field.idx),
+                              }), true)}
+                            >×</button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : <p className="patient-set-note">세트를 선택하거나 항목을 추가하세요.</p>}
+          </section>
         )}
 
         {/* 2. 이상반응 */}

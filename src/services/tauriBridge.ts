@@ -4,6 +4,7 @@ import type {
   DocStyle,
   LiteratureItem,
   LlmConfig,
+  PatientInfoSet,
   PathBCase,
   PolicyMode,
   ProviderStatus,
@@ -18,6 +19,7 @@ export interface PersistedSettings {
   reportConfig?: ReportConfig;
   docStyle?: DocStyle;
   chatThreads?: ChatThread[];
+  patientInfoSets?: PatientInfoSet[];
 }
 
 export interface ClinicalFactsPayload {
