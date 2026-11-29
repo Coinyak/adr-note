@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Mutex;
+use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
 static SECRETS_LOCK: Mutex<()> = Mutex::new(());
@@ -821,7 +822,7 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
     };
 
     // Subscription CLI path (text-only; reject images explicitly)
-    if let Some((bin_name, args)) = build_cli_args_with_options(
+    if let Some((bin_name, mut args)) = build_cli_args_with_options(
         &effective,
         &full_prompt,
         &resolved_model,
@@ -832,12 +833,47 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
         }
         let bin = resolve_binary(&bin_name)
             .ok_or_else(|| format!("'{bin_name}' 구독 CLI가 설치되어 있지 않습니다. 터미널에서 로그인하거나 API/Ollama를 선택하세요."))?;
-        let fut = Command::new(bin)
-            .args(&args)
-            .stdin(Stdio::null())
-            .kill_on_drop(true)
-            .output();
-        let output = tokio::time::timeout(std::time::Duration::from_secs(90), fut)
+        let is_windows_batch = cfg!(windows)
+            && bin.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat")
+            });
+        if is_windows_batch {
+            // Windows batch launchers reject multiline arguments, so pass the prompt on stdin.
+            match effective {
+                ProviderKind::CodexCli => *args.last_mut().unwrap() = "-".into(),
+                ProviderKind::ClaudeCli => args.truncate(args.len() - 2),
+                ProviderKind::GeminiCli => {
+                    *args.last_mut().unwrap() = "Follow the request supplied on standard input.".into();
+                }
+                _ => unreachable!("only subscription CLI providers have command arguments"),
+            }
+        }
+
+        let mut command = Command::new(bin);
+        command.args(&args).stdin(Stdio::null()).kill_on_drop(true);
+        let run = async {
+            if !is_windows_batch {
+                return command.output().await;
+            }
+
+            let mut child = command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()?;
+            let mut stdin = child.stdin.take().expect("piped CLI stdin");
+            let prompt = full_prompt.as_bytes();
+            let (write_result, output) = tokio::join!(
+                async move { stdin.write_all(prompt).await },
+                child.wait_with_output(),
+            );
+            let output = output?;
+            if output.status.success() {
+                write_result?;
+            }
+            Ok(output)
+        };
+        let output = tokio::time::timeout(std::time::Duration::from_secs(90), run)
             .await
             .map_err(|_| format!("'{bin_name}' 구독 CLI 응답 시간이 90초를 초과했습니다."))?
             .map_err(|e| format!("CLI 실행 오류: {e}"))?;
