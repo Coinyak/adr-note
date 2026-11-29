@@ -4,7 +4,10 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Mutex;
 use tokio::process::Command;
+
+static SECRETS_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -145,12 +148,12 @@ pub fn build_cli_args_with_options(
             Some(("claude".into(), args))
         }
         ProviderKind::GeminiCli => {
-            let mut args = vec!["-p".into()];
+            let mut args = Vec::new();
             if !m.is_empty() {
                 args.push("-m".into());
                 args.push(m.into());
             }
-            args.push("--".into());
+            args.push("-p".into());
             args.push(prompt.into());
             Some(("gemini".into(), args))
         }
@@ -206,13 +209,19 @@ pub fn validate_provider_url(kind: &ProviderKind, cfg: &LlmConfig) -> Result<(),
     Ok(())
 }
 
-fn strip_data_url_prefix(raw: &str) -> String {
+fn parse_data_url_image(raw: &str) -> (&str, String) {
     let trimmed = raw.trim();
-    if let Some((_, rest)) = trimmed.split_once(";base64,") {
-        rest.to_string()
+    if let Some((header, rest)) = trimmed.split_once(";base64,") {
+        let mime = header.strip_prefix("data:").unwrap_or("image/png");
+        let safe_mime = if mime.starts_with("image/") { mime } else { "image/png" };
+        (safe_mime, rest.to_string())
     } else {
-        trimmed.to_string()
+        ("image/png", trimmed.to_string())
     }
+}
+
+fn strip_data_url_prefix(raw: &str) -> String {
+    parse_data_url_image(raw).1
 }
 
 fn ensure_data_url(raw: &str) -> String {
@@ -252,6 +261,7 @@ fn secrets_file_path() -> Result<PathBuf, String> {
 }
 
 pub fn store_secret_at(path: &Path, secret_name: &str, value: &str) -> Result<(), String> {
+    let _guard = SECRETS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         #[cfg(unix)]
@@ -262,8 +272,12 @@ pub fn store_secret_at(path: &Path, secret_name: &str, value: &str) -> Result<()
     }
 
     let mut map: HashMap<String, String> = if path.exists() {
-        let raw = fs::read_to_string(path).unwrap_or_default();
-        serde_json::from_str(&raw).unwrap_or_default()
+        let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
+        if raw.trim().is_empty() {
+            HashMap::new()
+        } else {
+            serde_json::from_str(&raw).map_err(|e| format!("secrets.json 파싱 실패: {e}"))?
+        }
     } else {
         HashMap::new()
     };
@@ -275,16 +289,31 @@ pub fn store_secret_at(path: &Path, secret_name: &str, value: &str) -> Result<()
     }
 
     let serialized = serde_json::to_string_pretty(&map).map_err(|e| e.to_string())?;
-    fs::write(path, serialized).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("json.tmp");
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let _ = fs::remove_file(&tmp);
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)
+            .map_err(|e| e.to_string())?;
+        f.write_all(serialized.as_bytes()).map_err(|e| e.to_string())?;
+        f.sync_all().map_err(|e| e.to_string())?;
     }
+    #[cfg(not(unix))]
+    {
+        fs::write(&tmp, serialized.as_bytes()).map_err(|e| e.to_string())?;
+    }
+    fs::rename(&tmp, path).map_err(|e| e.to_string())?;
     Ok(())
 }
 
 pub fn load_secret_at(path: &Path, secret_name: &str) -> Result<Option<String>, String> {
+    let _guard = SECRETS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if !path.exists() {
         return Ok(None);
     }
@@ -292,7 +321,8 @@ pub fn load_secret_at(path: &Path, secret_name: &str) -> Result<Option<String>, 
     if raw.trim().is_empty() {
         return Ok(None);
     }
-    let map: HashMap<String, String> = serde_json::from_str(&raw).unwrap_or_default();
+    let map: HashMap<String, String> =
+        serde_json::from_str(&raw).map_err(|e| format!("secrets.json 파싱 실패: {e}"))?;
     Ok(map.get(secret_name).filter(|s| !s.is_empty()).cloned())
 }
 
@@ -391,6 +421,9 @@ async fn fetch_live_api_models(
 ) -> Vec<String> {
     match id {
         "ollamaCloud" => {
+            if validate_provider_url(&ProviderKind::OllamaCloud, cfg).is_err() {
+                return Vec::new();
+            }
             let Some(k) = key else { return Vec::new(); };
             let url = format!("{}/api/tags", cfg.ollama_cloud_url.trim_end_matches('/'));
             if let Ok(resp) = client.get(&url).bearer_auth(k).send().await {
@@ -477,10 +510,8 @@ async fn fetch_live_api_models(
         }
         "geminiApi" => {
             let Some(k) = key else { return Vec::new(); };
-            let url = format!(
-                "https://generativelanguage.googleapis.com/v1beta/models?key={k}"
-            );
-            if let Ok(resp) = client.get(&url).send().await {
+            let url = "https://generativelanguage.googleapis.com/v1beta/models";
+            if let Ok(resp) = client.get(url).header("x-goog-api-key", k).send().await {
                 if resp.status().is_success() {
                     if let Ok(json) = resp.json::<serde_json::Value>().await {
                         return json["models"]
@@ -529,6 +560,9 @@ async fn fetch_live_api_models(
             }
         }
         "customOpenAi" => {
+            if validate_provider_url(&ProviderKind::CustomOpenAi, cfg).is_err() {
+                return Vec::new();
+            }
             let base = cfg.custom_base_url.trim_end_matches('/');
             if base.is_empty() {
                 return Vec::new();
@@ -592,26 +626,37 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
         });
     }
 
-    // Ollama Local (opt-in via enabled_providers)
+    // Ollama Local (opt-in via enabled_providers; loopback + no_proxy + no redirects)
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_millis(2500))
         .build()
         .unwrap_or_else(|_| reqwest::Client::new());
+    let local_client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_millis(2500))
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
+    let local_url_valid = validate_provider_url(&ProviderKind::OllamaLocal, cfg).is_ok();
     let tags_url = format!("{}/api/tags", cfg.ollama_local_url.trim_end_matches('/'));
-    let (local_ok, local_models) = match client.get(&tags_url).send().await {
-        Ok(resp) if resp.status().is_success() => {
-            let json: serde_json::Value = resp.json().await.unwrap_or_default();
-            let models: Vec<String> = json["models"]
-                .as_array()
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|m| m["name"].as_str().map(String::from))
-                        .collect()
-                })
-                .unwrap_or_default();
-            (true, models)
+    let (local_ok, local_models) = if local_url_valid {
+        match local_client.get(&tags_url).send().await {
+            Ok(resp) if resp.status().is_success() => {
+                let json: serde_json::Value = resp.json().await.unwrap_or_default();
+                let models: Vec<String> = json["models"]
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|m| m["name"].as_str().map(String::from))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                (true, models)
+            }
+            _ => (false, Vec::new()),
         }
-        _ => (false, Vec::new()),
+    } else {
+        (false, Vec::new())
     };
     let local_enabled = cfg.enabled_providers.iter().any(|p| p == "ollamaLocal");
     let local_available = local_ok && local_enabled;
@@ -747,13 +792,16 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
 
     let full_prompt = format!("{masked_system}\n\n[사용자 요청]\n{masked_user}");
 
-    // Subscription CLI path
+    // Subscription CLI path (text-only; reject images explicitly)
     if let Some((bin_name, args)) = build_cli_args_with_options(
         &effective,
         &full_prompt,
         &req.config.model,
         &req.config.reasoning_effort,
     ) {
+        if !req.images_base64.is_empty() {
+            return Err("구독 CLI 경로는 이미지 첨부를 지원하지 않습니다. API 키 또는 로컬 Ollama 멀티모달 모델을 선택해 주세요.".into());
+        }
         let bin = resolve_binary(&bin_name)
             .ok_or_else(|| format!("'{bin_name}' 구독 CLI가 설치되어 있지 않습니다. 터미널에서 로그인하거나 API/Ollama를 선택하세요."))?;
         let fut = Command::new(bin)
@@ -784,7 +832,9 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
 
     let mut client_builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(45));
     if is_local {
-        client_builder = client_builder.redirect(reqwest::redirect::Policy::none());
+        client_builder = client_builder
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy();
     }
     let client = client_builder.build().map_err(|e| e.to_string())?;
 
@@ -800,6 +850,8 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
                 let mut first_local = None;
                 if let Ok(probe) = reqwest::Client::builder()
                     .timeout(std::time::Duration::from_millis(2000))
+                    .redirect(reqwest::redirect::Policy::none())
+                    .no_proxy()
                     .build()
                 {
                     if let Ok(resp) = probe.get(&tags_url).send().await {
@@ -866,8 +918,14 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
                 ),
                 _ => ("https://api.openai.com/v1/chat/completions".to_string(), "openai_api_key", "gpt-4o"),
             };
-            let key = load_secret(secret_name)?
-                .ok_or("선택한 API 키가 설정되지 않았습니다. LLM·구독 설정에서 키를 입력하세요.")?;
+            let optional_key = if effective == ProviderKind::CustomOpenAi {
+                load_secret(secret_name)?
+            } else {
+                Some(
+                    load_secret(secret_name)?
+                        .ok_or("선택한 API 키가 설정되지 않았습니다. [설정 → AI · 모델]에서 키를 입력하세요.")?,
+                )
+            };
             let model = if req.config.model.is_empty() { default_model.into() } else { req.config.model.clone() };
             let user_content = if req.images_base64.is_empty() {
                 serde_json::Value::String(masked_user.clone())
@@ -899,9 +957,11 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
             {
                 body_map.insert("reasoning_effort".into(), serde_json::json!(effort));
             }
-            let resp = client
-                .post(&url)
-                .bearer_auth(key)
+            let mut req_builder = client.post(&url);
+            if let Some(key) = optional_key {
+                req_builder = req_builder.bearer_auth(key);
+            }
+            let resp = req_builder
                 .json(&serde_json::Value::Object(body_map))
                 .send()
                 .await
@@ -921,12 +981,13 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
             } else {
                 let mut parts = Vec::new();
                 for img in &req.images_base64 {
+                    let (mime, b64) = parse_data_url_image(img);
                     parts.push(serde_json::json!({
                         "type": "image",
                         "source": {
                             "type": "base64",
-                            "media_type": "image/png",
-                            "data": strip_data_url_prefix(img)
+                            "media_type": mime,
+                            "data": b64
                         }
                     }));
                 }
@@ -956,13 +1017,17 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
             let key = load_secret("gemini_api_key")?
                 .ok_or("Gemini API 키가 설정되지 않았습니다.")?;
             let model = if req.config.model.is_empty() { "gemini-2.5-flash".into() } else { req.config.model.clone() };
+            if !model.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')) {
+                return Err("올바르지 않은 Gemini 모델명입니다.".into());
+            }
             let url = format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent");
             let mut parts = vec![serde_json::json!({ "text": masked_user })];
             for img in &req.images_base64 {
+                let (mime, b64) = parse_data_url_image(img);
                 parts.push(serde_json::json!({
                     "inline_data": {
-                        "mime_type": "image/png",
-                        "data": strip_data_url_prefix(img)
+                        "mime_type": mime,
+                        "data": b64
                     }
                 }));
             }
@@ -990,6 +1055,10 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
     } else {
         raw_reply
     };
+
+    if reply.trim().is_empty() {
+        return Err("AI 응답이 비어 있습니다. 모델명이나 연결 상태를 확인하세요.".into());
+    }
 
     Ok(LlmChatResponse {
         reply,
@@ -1028,9 +1097,10 @@ mod tests {
         let (_, gemini_args) =
             build_cli_args_with_model(&ProviderKind::GeminiCli, "prompt", "gemini-2.5-pro")
                 .unwrap();
-        assert!(gemini_args
-            .windows(3)
-            .any(|w| w[0] == "-m" && w[1] == "gemini-2.5-pro" && w[2] == "--"));
+        assert_eq!(
+            gemini_args,
+            vec!["-m", "gemini-2.5-pro", "-p", "prompt"]
+        );
 
         let (_, effort_args) =
             build_cli_args_with_options(&ProviderKind::CodexCli, "prompt", "gpt-5.4", "high")

@@ -27,7 +27,7 @@ pub fn detect_forbidden_abbrs(text: &str) -> Vec<KopsWarning> {
     let mut warns = Vec::new();
     let mut seen = HashSet::new();
 
-    let re_u = Regex::new(r"(?:\d+(?:\.\d+)?|\.\d+)\s+U").unwrap();
+    let re_u = Regex::new(r"(?i)(?:\d+(?:\.\d+)?|\.\d+)\s*u").unwrap();
     for m in re_u.find_iter(text) {
         let before_ok = m.start() == 0
             || !text[..m.start()]
@@ -43,7 +43,7 @@ pub fn detect_forbidden_abbrs(text: &str) -> Vec<KopsWarning> {
                 .unwrap_or(false);
         if before_ok && after_ok {
             let full = m.as_str();
-            let qty = full.split_whitespace().next().unwrap_or("");
+            let qty: String = full.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
             let normalized = if qty.starts_with('.') {
                 format!("0{qty} Unit")
             } else {
@@ -61,8 +61,8 @@ pub fn detect_forbidden_abbrs(text: &str) -> Vec<KopsWarning> {
 
     let simple_rules = [
         (r"\bIU\b", "IU", "International Unit", "KOPS·ISMP 주의약어 \"IU\" → \"IV\" 또는 \"10\"으로 오인 위험"),
-        (r"\bQD\b", "QD", "1일 1회(매일)", "KOPS·ISMP 금지약어 \"QD\" → QOD(격일)와 혼동 위험"),
-        (r"\bQOD\b", "QOD", "격일(2일 1회)", "KOPS·ISMP 금지약어 \"QOD\" → QD(매일)와 혼동 위험"),
+        (r"(?i)\bq\.?d\.?\b", "QD", "1일 1회(매일)", "KOPS·ISMP 금지약어 \"QD\" → QOD(격일)와 혼동 위험"),
+        (r"(?i)\bq\.?o\.?d\.?\b", "QOD", "격일(2일 1회)", "KOPS·ISMP 금지약어 \"QOD\" → QD(매일)와 혼동 위험"),
         (r"\bMSO4\b", "MSO4", "Morphine sulfate", "KOPS·ISMP 혼동약어 \"MSO4\" → MgSO4와 오인 위험"),
         (r"\bMgSO4\b", "MgSO4", "Magnesium sulfate", "KOPS·ISMP 혼동약어 \"MgSO4\" → MSO4와 오인 위험"),
     ];

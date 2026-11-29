@@ -125,6 +125,10 @@ describe('KAERS constants & rule engine', () => {
     const meta = parsePatientMetaFromText('박OO (2405-8831) 59세 여성 2026년 5월 21일', []);
     expect(meta.find((m) => m.k === '성명')?.v).toBe('박OO');
     expect(meta.find((m) => m.k === '등록번호')?.v).toBe('2405-8831');
+    expect(meta.find((m) => m.k === '성별/연령')?.v).toBe('여/59세');
+
+    const unknownSex = parsePatientMetaFromText('김OO 44세 재투여 여부 확인 필요', []);
+    expect(unknownSex.find((m) => m.k === '성별/연령')?.v).toBe('44세');
   });
 
   test('detects KOPS forbidden abbreviations cleanly including decimal doses', () => {
@@ -170,6 +174,20 @@ describe('KAERS constants & rule engine', () => {
     expect(out2.opinion).not.toContain('WHO-UMC');
     expect(out2.opinion).toContain('Daratumumab');
     expect(out2.opinion).toContain('타당합니다.');
+
+    // Preserves clinical doses/units & percentages when hideEnglish is enabled
+    const doseCase: AdrCase = {
+      ...sampleCase,
+      opinionPartsText: {
+        ...sampleCase.opinionPartsText!,
+        clinical: '초회 5 mg 및 유지 (5 mg) 투여 후 발생률 37% 확인 (Probable)',
+      },
+    };
+    const outDose = rebuildCaseTexts(doseCase, cfg, true);
+    expect(outDose.opinion).toContain('5 mg');
+    expect(outDose.opinion).toContain('(5 mg)');
+    expect(outDose.opinion).toContain('37%');
+    expect(outDose.opinion).not.toContain('Probable');
   });
 
   test('distinguishes casual greetings, clinical questions, and report work requests', () => {

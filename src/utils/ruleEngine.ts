@@ -110,9 +110,20 @@ export function rebuildCaseTexts(
       EN_TO_KO_MAP.forEach(([re, ko]) => {
         result = result.replace(re, ko);
       });
+      const preservedUnits: string[] = [];
+      result = result.replace(
+        /\b\d+(?:\.\d+)?\s*(?:mg|mcg|ug|kg|mL|ml|dL|dl|IU|mmHg|bpm|g|L)(?:\/(?:kg|m2|dL|L|hr|day|min))?(?![A-Za-z])/g,
+        (m) => {
+          const token = `\uE000${preservedUnits.length}\uE001`;
+          preservedUnits.push(m);
+          return token;
+        }
+      );
       result = result
-        .replace(/\((?!\d{6,10}\))[A-Za-z0-9\s\-.,/%]+\)/g, '')
+        .replace(/\((?=[^)]*[A-Za-z])[A-Za-z\s\-.,/']+\)/g, '')
         .replace(/[A-Za-z]+/g, '')
+        .replace(/\uE000(\d+)\uE001/g, (_, idx) => preservedUnits[Number(idx)] ?? '')
+        .replace(/\(\s*\)/g, '')
         .replace(/\s*-\s*'/g, " '");
     }
     next.opinion = result.replace(/\s{2,}/g, ' ').replace(/\s+\./g, '.').trim();
@@ -181,14 +192,16 @@ export function parsePatientMetaFromText(text: string, existing: MetaField[]): M
   const nameM = text.match(/([가-힣]{1}[OO○*]{2}|환자\s*[:：]\s*([가-힣]+))/);
   const regM = text.match(/(\d{4}-\d{4})/);
   const ageM = text.match(/(\d{2,3})\s*세/);
-  const sexM = text.match(/(남성|여성|남|여)/);
+  const sexM = text.match(/(남성|여성|남자|여자|성별\s*[:：]\s*(남|여)|(?<![가-힣])[남여](?![가-힣]))/);
   const dateM = text.match(/(\d{4}년\s*\d{1,2}월\s*\d{1,2}일)/);
   if (nameM) upsert('성명', nameM[2] || nameM[1]);
   if (regM) upsert('등록번호', regM[1]);
   if (ageM || sexM) {
-    const s = sexM ? (sexM[1].startsWith('여') ? '여' : '남') : '여';
+    const rawSex = sexM ? sexM[2] || sexM[1] : '';
+    const s = rawSex ? (rawSex.startsWith('여') ? '여' : '남') : '';
     const a = ageM ? `${ageM[1]}세` : '';
-    upsert('성별/연령', `${s}/${a}`.replace(/\/$/, ''));
+    const val = [s, a].filter(Boolean).join('/');
+    if (val) upsert('성별/연령', val);
   }
   if (dateM) upsert('증상발현일', dateM[1]);
   return next;

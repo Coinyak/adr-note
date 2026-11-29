@@ -68,7 +68,9 @@ pub fn patch_json_mcp_config(path: &Path, server_cmd: &str) -> Result<Option<Str
     }
 
     let pretty = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
-    fs::write(path, pretty).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, &pretty).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, path).map_err(|e| e.to_string())?;
     Ok(backup)
 }
 
@@ -145,6 +147,10 @@ pub fn register_client_mcp(client: &str) -> Result<McpRegisterResult, String> {
         "Antigravity / Cursor" => {
             let p = home.join(".gemini/antigravity/mcp_config.json");
             let backup = patch_json_mcp_config(&p, &exe)?;
+            let cursor_path = home.join(".cursor/mcp.json");
+            if cursor_path.parent().map(|d| d.exists()).unwrap_or(false) {
+                let _ = patch_json_mcp_config(&cursor_path, &exe);
+            }
             Ok(McpRegisterResult {
                 client: client.into(),
                 config_path: p.display().to_string(),
@@ -231,29 +237,33 @@ pub fn handle_mcp_request(req: &serde_json::Value, workspace_root: &Path) -> Opt
             let name = req["params"]["name"].as_str().unwrap_or("");
             let args = &req["params"]["arguments"];
             match name {
-                "detect_kops" => {
-                    let text = args["text"].as_str().unwrap_or("");
-                    let warns = detect_forbidden_abbrs(text);
-                    Ok(serde_json::json!({
-                        "content": [{ "type": "text", "text": serde_json::to_string(&warns).unwrap_or_default() }]
-                    }))
-                }
-                "kpic_direct_url" => {
-                    let query = args["query"].as_str().unwrap_or("");
-                    let url = kpic_direct_url(query);
-                    Ok(serde_json::json!({
-                        "content": [{ "type": "text", "text": url }]
-                    }))
-                }
-                "search_meddra" => {
-                    let query = args["query"].as_str().unwrap_or("");
-                    match AdrStorage::open(workspace_root).and_then(|s| s.search_meddra(query, 20)) {
+                "detect_kops" => match args["text"].as_str() {
+                    Some(text) => {
+                        let warns = detect_forbidden_abbrs(text);
+                        Ok(serde_json::json!({
+                            "content": [{ "type": "text", "text": serde_json::to_string(&warns).unwrap_or_default() }]
+                        }))
+                    }
+                    None => Err((-32602, "필수 파라미터 'text'가 필요합니다.".into())),
+                },
+                "kpic_direct_url" => match args["query"].as_str() {
+                    Some(query) => {
+                        let url = kpic_direct_url(query);
+                        Ok(serde_json::json!({
+                            "content": [{ "type": "text", "text": url }]
+                        }))
+                    }
+                    None => Err((-32602, "필수 파라미터 'query'가 필요합니다.".into())),
+                },
+                "search_meddra" => match args["query"].as_str() {
+                    Some(query) => match AdrStorage::open(workspace_root).and_then(|s| s.search_meddra(query, 20)) {
                         Ok(hits) => Ok(serde_json::json!({
                             "content": [{ "type": "text", "text": serde_json::to_string(&hits).unwrap_or_default() }]
                         })),
                         Err(err) => Err((-32000, err)),
-                    }
-                }
+                    },
+                    None => Err((-32602, "필수 파라미터 'query'가 필요합니다.".into())),
+                },
                 _ => Err((-32601, format!("알 수 없는 도구입니다: {name}"))),
             }
         }

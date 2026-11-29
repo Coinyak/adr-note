@@ -73,10 +73,10 @@ pub fn mask_phi(text: &str, patient_names: &[&str]) -> PhiMaskResult {
     }
 
     // Order matters: mask 13-digit RRNs & phone numbers BEFORE 4-4 reg numbers
-    let re_rrn = Regex::new(r"\d{6}-[1-4]\d{6}").unwrap();
+    let re_rrn = Regex::new(r"\d{6}-?[1-4]\d{6}").unwrap();
     mask_pattern(&mut masked, &mut tokens, &re_rrn, "RRN", true);
 
-    let re_phone = Regex::new(r"01[016789]-\d{3,4}-\d{4}").unwrap();
+    let re_phone = Regex::new(r"01[016789](?:-\d{3,4}-\d{4}|\d{7,8})").unwrap();
     mask_pattern(&mut masked, &mut tokens, &re_phone, "PHONE", true);
 
     let re_reg = Regex::new(r"\d{4}-\d{4}").unwrap();
@@ -116,11 +116,13 @@ mod tests {
 
     #[test]
     fn masks_hangul_adjacent_reg_numbers_rrn_and_phone() {
-        let raw = "등록번호2405-8831번 환자 670101-2123456 연락처 010-1234-5678";
+        let raw = "등록번호2405-8831번 환자 670101-2123456 무하이픈 6701012123456 연락처 010-1234-5678 / 01012345678";
         let res = mask_phi(raw, &[]);
         assert!(!res.masked_text.contains("2405-8831"));
         assert!(!res.masked_text.contains("670101-2123456"));
+        assert!(!res.masked_text.contains("6701012123456"));
         assert!(!res.masked_text.contains("010-1234-5678"));
+        assert!(!res.masked_text.contains("01012345678"));
         assert_eq!(unmask_phi(&res.masked_text, &res.tokens), raw);
     }
 }

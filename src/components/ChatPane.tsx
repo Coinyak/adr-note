@@ -30,7 +30,13 @@ interface ChatPaneProps {
   onRefreshProviders: () => Promise<void>;
   workspacePath: string;
   composerRef: React.RefObject<HTMLDivElement | null>;
-  onSend: (text: string, attachments: string[], imagesBase64?: string[], attachedTexts?: string[]) => void;
+  onSend: (
+    text: string,
+    attachments: string[],
+    imagesBase64?: string[],
+    attachedTexts?: string[],
+    scopeOverride?: ChatScope
+  ) => void;
   onNewThread: () => void;
   onSelectThread: (id: string) => void;
   onDeleteThread: (id: string) => void;
@@ -76,6 +82,10 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   const imageInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
+    setAttachments([]);
+  }, [activeThreadId]);
+
+  useEffect(() => {
     if (!pop && !historyOpen) return;
     const onMouseDown = (e: MouseEvent) => {
       if (pop && composerWrapRef.current && !composerWrapRef.current.contains(e.target as Node)) {
@@ -113,7 +123,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       ? connectedProviders.length > 0
         ? autoDefaultLabel
         : 'AI 연결 필요'
-      : `${PROVIDER_GROUP_META[llmConfig.provider].company}${llmConfig.model ? ` · ${llmConfig.model}` : ''}`;
+      : `${PROVIDER_GROUP_META[llmConfig.provider as Exclude<ProviderKind, 'auto'>]?.company ?? llmConfig.provider}${llmConfig.model ? ` · ${llmConfig.model}` : ''}`;
 
   const readFileAsDataUrl = (file: File): Promise<string> =>
     new Promise((resolve, reject) => {
@@ -230,13 +240,13 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             <h4>무엇을 도와드릴까요?</h4>
             <p>질문하거나 EMR 기록·이미지(Ctrl+V)를 붙여넣으세요.</p>
             <div className="quick-prompts">
-              <button type="button" className="quick-pill" onClick={() => { setChatScope('write'); onSend('EMR 정리해 초안 작성', []); }}>
+              <button type="button" className="quick-pill" onClick={() => { setChatScope('write'); onSend('EMR 정리해 초안 작성', [], undefined, undefined, 'write'); }}>
                 EMR 정리해 초안 작성
               </button>
-              <button type="button" className="quick-pill" onClick={() => { setChatScope('edit'); onSend('맞춤법·의학용어 첨삭', []); }}>
+              <button type="button" className="quick-pill" onClick={() => { setChatScope('edit'); onSend('맞춤법·의학용어 첨삭', [], undefined, undefined, 'edit'); }}>
                 맞춤법·의학용어 첨삭
               </button>
-              <button type="button" className="quick-pill" onClick={() => { setChatScope('review'); onSend('인과성·문헌 리뷰까지', []); }}>
+              <button type="button" className="quick-pill" onClick={() => { setChatScope('review'); onSend('인과성·문헌 리뷰까지', [], undefined, undefined, 'review'); }}>
                 인과성·문헌 리뷰까지
               </button>
             </div>
@@ -419,19 +429,22 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             onPaste={async (e) => {
               const items = e.clipboardData?.items;
               if (!items) return;
+              const files: File[] = [];
               for (const item of Array.from(items)) {
                 if (item.type.startsWith('image/')) {
-                  e.preventDefault();
                   const file = item.getAsFile();
-                  if (file) {
-                    const dataUrl = await readFileAsDataUrl(file);
-                    setAttachments((prev) => [
-                      ...prev,
-                      { label: `이미지: ${file.name || 'clipboard.png'}`, imageBase64: dataUrl },
-                    ]);
-                  }
+                  if (file) files.push(file);
                 }
               }
+              if (files.length === 0) return;
+              e.preventDefault();
+              const encoded = await Promise.all(
+                files.map(async (file) => ({
+                  label: `이미지: ${file.name || 'clipboard.png'}`,
+                  imageBase64: await readFileAsDataUrl(file),
+                }))
+              );
+              setAttachments((prev) => [...prev, ...encoded]);
             }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
@@ -444,7 +457,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           <input
             ref={fileInputRef}
             type="file"
-            accept=".txt,.md,.csv,.json,.xml,.asc,.pdf"
+            accept=".txt,.md,.csv,.json,.xml,.asc"
             style={{ display: 'none' }}
             onChange={async (e) => {
               const file = e.target.files?.[0];

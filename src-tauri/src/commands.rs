@@ -127,6 +127,9 @@ pub fn import_meddra_file_cmd(
 ) -> Result<usize, String> {
     let raw = std::fs::read_to_string(&file_path).map_err(|e| e.to_string())?;
     let entries = parse_meddra_llt_asc(&raw, &lang);
+    if entries.is_empty() {
+        return Err("유효한 MedDRA Current(Y) 행을 찾지 못했습니다. 파일을 확인하세요.".into());
+    }
     let root = lock_workspace(&state)?;
     let mut store = AdrStorage::open(&root)?;
     store.replace_meddra_for_lang(&lang, &entries)
@@ -139,6 +142,9 @@ pub fn import_meddra_text_cmd(
     lang: String,
 ) -> Result<usize, String> {
     let entries = parse_meddra_llt_asc(&content, &lang);
+    if entries.is_empty() {
+        return Err("유효한 MedDRA Current(Y) 행을 찾지 못했습니다. 파일을 확인하세요.".into());
+    }
     let root = lock_workspace(&state)?;
     let mut store = AdrStorage::open(&root)?;
     store.replace_meddra_for_lang(&lang, &entries)

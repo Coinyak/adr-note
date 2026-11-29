@@ -133,12 +133,12 @@ impl AdrStorage {
     }
 
     pub fn delete_case(&self, id: &str) -> Result<(), String> {
-        self.conn
-            .execute("DELETE FROM causality_pairs WHERE case_id = ?1", params![id])
+        let tx = self.conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM causality_pairs WHERE case_id = ?1", params![id])
             .map_err(|e| e.to_string())?;
-        self.conn
-            .execute("DELETE FROM cases WHERE id = ?1", params![id])
+        tx.execute("DELETE FROM cases WHERE id = ?1", params![id])
             .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
         Ok(())
     }
 

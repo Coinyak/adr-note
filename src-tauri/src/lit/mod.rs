@@ -119,7 +119,7 @@ pub fn parse_data_go_kr_adverse(json: &serde_json::Value) -> Option<String> {
 
 fn encode_data_go_kr_service_key(raw: &str) -> String {
     let trimmed = raw.trim();
-    if trimmed.contains('%') {
+    if trimmed.contains('%') && !trimmed.chars().any(|c| c.is_whitespace() || matches!(c, '&' | '?' | '#')) {
         trimmed.to_string()
     } else {
         urlencoding::encode(trimmed).into_owned()
@@ -234,6 +234,7 @@ pub async fn fetch_live_literature(drug_name: &str, generic_en: Option<&str>) ->
                         .as_array()
                         .and_then(|arr| arr.first())
                         .and_then(|v| v.as_str())
+                        .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()))
                     {
                         let esum_url = format!(
                             "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&id={}&retmode=json{}",

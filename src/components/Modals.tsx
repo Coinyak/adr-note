@@ -136,6 +136,42 @@ export const Modals: React.FC<ModalsProps> = ({
     setMedApiStatus({ dataGoKr: d, openFda: f, ncbi: n });
   };
 
+  const saveKeyWithToast = async (
+    secretName: string,
+    rawValue: string,
+    clearDraft: () => void,
+    successMsg: string,
+    afterSave: () => Promise<void>
+  ) => {
+    const trimmed = rawValue.trim();
+    if (!trimmed) {
+      onToast('API 키를 먼저 입력하세요.');
+      return;
+    }
+    try {
+      await saveSecretSafe(secretName, trimmed);
+      clearDraft();
+      await afterSave();
+      onToast(successMsg);
+    } catch (err) {
+      onToast(`저장 실패: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const removeKeyWithToast = async (
+    secretName: string,
+    successMsg: string,
+    afterRemove: () => Promise<void>
+  ) => {
+    try {
+      await saveSecretSafe(secretName, '');
+      await afterRemove();
+      onToast(successMsg);
+    } catch (err) {
+      onToast(`해제 실패: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
   useEffect(() => {
     if (isSettingsOpen && effectiveSettingsMode === 'detailed') {
       if (settingsTab === 'ai' || activeModal === 'llm') {
@@ -459,12 +495,15 @@ export const Modals: React.FC<ModalsProps> = ({
                 <button
                   type="button"
                   className="btn-xs primary"
-                  onClick={async () => {
-                    await saveSecretSafe('ollama_cloud_key', ollamaCloudKey);
-                    setOllamaCloudKey('');
-                    await toggleEnabledProvider('ollamaCloud', true);
-                    onToast('Ollama Cloud API 키를 저장했습니다.');
-                  }}
+                  onClick={() =>
+                    void saveKeyWithToast(
+                      'ollama_cloud_key',
+                      ollamaCloudKey,
+                      () => setOllamaCloudKey(''),
+                      'Ollama Cloud API 키를 저장했습니다.',
+                      () => toggleEnabledProvider('ollamaCloud', true)
+                    )
+                  }
                 >
                   저장
                 </button>
@@ -472,11 +511,13 @@ export const Modals: React.FC<ModalsProps> = ({
                   <button
                     type="button"
                     className="btn-xs"
-                    onClick={async () => {
-                      await saveSecretSafe('ollama_cloud_key', '');
-                      await toggleEnabledProvider('ollamaCloud', false);
-                      onToast('Ollama Cloud 연결을 해제했습니다.');
-                    }}
+                    onClick={() =>
+                      void removeKeyWithToast(
+                        'ollama_cloud_key',
+                        'Ollama Cloud 연결을 해제했습니다.',
+                        () => toggleEnabledProvider('ollamaCloud', false)
+                      )
+                    }
                   >
                     연결 해제
                   </button>
@@ -532,22 +573,23 @@ export const Modals: React.FC<ModalsProps> = ({
             <button
               type="button"
               className="btn-xs primary"
-              onClick={async () => {
-                await saveSecretSafe('openai_api_key', openAiKey);
-                setOpenAiKey('');
-                await onRefreshProviders();
-                onToast('OpenAI 키 저장 완료');
-              }}
+              onClick={() =>
+                void saveKeyWithToast(
+                  'openai_api_key',
+                  openAiKey,
+                  () => setOpenAiKey(''),
+                  'OpenAI 키 저장 완료',
+                  () => onRefreshProviders()
+                )
+              }
             >저장</button>
             {providerStatuses.find((p) => p.id === 'openAiApi')?.available && (
               <button
                 type="button"
                 className="btn-xs"
-                onClick={async () => {
-                  await saveSecretSafe('openai_api_key', '');
-                  await onRefreshProviders();
-                  onToast('OpenAI 연결 해제');
-                }}
+                onClick={() =>
+                  void removeKeyWithToast('openai_api_key', 'OpenAI 연결 해제', () => onRefreshProviders())
+                }
               >해제</button>
             )}
           </div>
@@ -556,22 +598,23 @@ export const Modals: React.FC<ModalsProps> = ({
             <button
               type="button"
               className="btn-xs primary"
-              onClick={async () => {
-                await saveSecretSafe('anthropic_api_key', anthropicKey);
-                setAnthropicKey('');
-                await onRefreshProviders();
-                onToast('Anthropic 키 저장 완료');
-              }}
+              onClick={() =>
+                void saveKeyWithToast(
+                  'anthropic_api_key',
+                  anthropicKey,
+                  () => setAnthropicKey(''),
+                  'Anthropic 키 저장 완료',
+                  () => onRefreshProviders()
+                )
+              }
             >저장</button>
             {providerStatuses.find((p) => p.id === 'anthropicApi')?.available && (
               <button
                 type="button"
                 className="btn-xs"
-                onClick={async () => {
-                  await saveSecretSafe('anthropic_api_key', '');
-                  await onRefreshProviders();
-                  onToast('Anthropic 연결 해제');
-                }}
+                onClick={() =>
+                  void removeKeyWithToast('anthropic_api_key', 'Anthropic 연결 해제', () => onRefreshProviders())
+                }
               >해제</button>
             )}
           </div>
@@ -580,22 +623,23 @@ export const Modals: React.FC<ModalsProps> = ({
             <button
               type="button"
               className="btn-xs primary"
-              onClick={async () => {
-                await saveSecretSafe('gemini_api_key', geminiKey);
-                setGeminiKey('');
-                await onRefreshProviders();
-                onToast('Gemini 키 저장 완료');
-              }}
+              onClick={() =>
+                void saveKeyWithToast(
+                  'gemini_api_key',
+                  geminiKey,
+                  () => setGeminiKey(''),
+                  'Gemini 키 저장 완료',
+                  () => onRefreshProviders()
+                )
+              }
             >저장</button>
             {providerStatuses.find((p) => p.id === 'geminiApi')?.available && (
               <button
                 type="button"
                 className="btn-xs"
-                onClick={async () => {
-                  await saveSecretSafe('gemini_api_key', '');
-                  await onRefreshProviders();
-                  onToast('Gemini 연결 해제');
-                }}
+                onClick={() =>
+                  void removeKeyWithToast('gemini_api_key', 'Gemini 연결 해제', () => onRefreshProviders())
+                }
               >해제</button>
             )}
           </div>
@@ -604,22 +648,23 @@ export const Modals: React.FC<ModalsProps> = ({
             <button
               type="button"
               className="btn-xs primary"
-              onClick={async () => {
-                await saveSecretSafe('openrouter_api_key', openRouterKey);
-                setOpenRouterKey('');
-                await onRefreshProviders();
-                onToast('OpenRouter 키 저장 완료');
-              }}
+              onClick={() =>
+                void saveKeyWithToast(
+                  'openrouter_api_key',
+                  openRouterKey,
+                  () => setOpenRouterKey(''),
+                  'OpenRouter 키 저장 완료',
+                  () => onRefreshProviders()
+                )
+              }
             >저장</button>
             {providerStatuses.find((p) => p.id === 'openRouterApi')?.available && (
               <button
                 type="button"
                 className="btn-xs"
-                onClick={async () => {
-                  await saveSecretSafe('openrouter_api_key', '');
-                  await onRefreshProviders();
-                  onToast('OpenRouter 연결 해제');
-                }}
+                onClick={() =>
+                  void removeKeyWithToast('openrouter_api_key', 'OpenRouter 연결 해제', () => onRefreshProviders())
+                }
               >해제</button>
             )}
           </div>
@@ -634,13 +679,25 @@ export const Modals: React.FC<ModalsProps> = ({
             <button
               type="button"
               className="btn-xs"
-              onClick={async () => {
-                await saveSecretSafe('custom_api_key', customApiKey);
-                setCustomApiKey('');
-                await onRefreshProviders();
-                onToast('커스텀 키 저장 완료');
-              }}
+              onClick={() =>
+                void saveKeyWithToast(
+                  'custom_api_key',
+                  customApiKey,
+                  () => setCustomApiKey(''),
+                  '커스텀 키 저장 완료',
+                  () => onRefreshProviders()
+                )
+              }
             >저장</button>
+            {providerStatuses.find((p) => p.id === 'customOpenAi')?.available && (
+              <button
+                type="button"
+                className="btn-xs"
+                onClick={() =>
+                  void removeKeyWithToast('custom_api_key', '커스텀 키 연결 해제', () => onRefreshProviders())
+                }
+              >해제</button>
+            )}
           </div>
         </div>
         <details style={{ marginTop: 10, fontSize: 11.5, color: 'var(--ink-soft)' }}>
@@ -790,12 +847,15 @@ export const Modals: React.FC<ModalsProps> = ({
           <button
             type="button"
             className="btn-xs primary"
-            onClick={async () => {
-              await saveSecretSafe('data_go_kr_api_key', dataGoKrKey);
-              setDataGoKrKey('');
-              await refreshMedApiStatus();
-              onToast('식약처 공공데이터 API 키를 저장했습니다.');
-            }}
+            onClick={() =>
+              void saveKeyWithToast(
+                'data_go_kr_api_key',
+                dataGoKrKey,
+                () => setDataGoKrKey(''),
+                '식약처 공공데이터 API 키를 저장했습니다.',
+                () => refreshMedApiStatus()
+              )
+            }
           >
             저장
           </button>
@@ -803,11 +863,9 @@ export const Modals: React.FC<ModalsProps> = ({
             <button
               type="button"
               className="btn-xs"
-              onClick={async () => {
-                await saveSecretSafe('data_go_kr_api_key', '');
-                await refreshMedApiStatus();
-                onToast('식약처 API 키를 삭제했습니다.');
-              }}
+              onClick={() =>
+                void removeKeyWithToast('data_go_kr_api_key', '식약처 API 키를 삭제했습니다.', () => refreshMedApiStatus())
+              }
             >
               해제
             </button>
@@ -844,12 +902,15 @@ export const Modals: React.FC<ModalsProps> = ({
             <button
               type="button"
               className="btn-xs primary"
-              onClick={async () => {
-                await saveSecretSafe('openfda_api_key', openFdaKey);
-                setOpenFdaKey('');
-                await refreshMedApiStatus();
-                onToast('openFDA API 키를 저장했습니다.');
-              }}
+              onClick={() =>
+                void saveKeyWithToast(
+                  'openfda_api_key',
+                  openFdaKey,
+                  () => setOpenFdaKey(''),
+                  'openFDA API 키를 저장했습니다.',
+                  () => refreshMedApiStatus()
+                )
+              }
             >
               저장
             </button>
@@ -857,11 +918,9 @@ export const Modals: React.FC<ModalsProps> = ({
               <button
                 type="button"
                 className="btn-xs"
-                onClick={async () => {
-                  await saveSecretSafe('openfda_api_key', '');
-                  await refreshMedApiStatus();
-                  onToast('openFDA 키를 해제했습니다.');
-                }}
+                onClick={() =>
+                  void removeKeyWithToast('openfda_api_key', 'openFDA 키를 해제했습니다.', () => refreshMedApiStatus())
+                }
               >
                 해제
               </button>
@@ -896,12 +955,15 @@ export const Modals: React.FC<ModalsProps> = ({
             <button
               type="button"
               className="btn-xs primary"
-              onClick={async () => {
-                await saveSecretSafe('ncbi_pubmed_api_key', ncbiKey);
-                setNcbiKey('');
-                await refreshMedApiStatus();
-                onToast('NCBI PubMed API 키를 저장했습니다.');
-              }}
+              onClick={() =>
+                void saveKeyWithToast(
+                  'ncbi_pubmed_api_key',
+                  ncbiKey,
+                  () => setNcbiKey(''),
+                  'NCBI PubMed API 키를 저장했습니다.',
+                  () => refreshMedApiStatus()
+                )
+              }
             >
               저장
             </button>
@@ -909,11 +971,9 @@ export const Modals: React.FC<ModalsProps> = ({
               <button
                 type="button"
                 className="btn-xs"
-                onClick={async () => {
-                  await saveSecretSafe('ncbi_pubmed_api_key', '');
-                  await refreshMedApiStatus();
-                  onToast('NCBI API 키를 해제했습니다.');
-                }}
+                onClick={() =>
+                  void removeKeyWithToast('ncbi_pubmed_api_key', 'NCBI API 키를 해제했습니다.', () => refreshMedApiStatus())
+                }
               >
                 해제
               </button>
@@ -1074,25 +1134,30 @@ export const Modals: React.FC<ModalsProps> = ({
             type="file"
             accept=".asc,.csv,.txt"
             onChange={async (e) => {
-              const file = e.target.files?.[0];
+              const inputEl = e.currentTarget;
+              const file = inputEl.files?.[0];
               if (!file) return;
-              const txt = await file.text();
-              const imported = await importMeddraTextSafe(txt, meddraLang);
-              const count =
-                imported !== null
-                  ? imported
-                  : txt
-                      .split(/\r?\n/)
-                      .filter((line) => {
-                        const cols = line.split('$');
-                        return cols.length >= 10 && cols[0].trim().length > 0 && cols[9].trim() === 'Y';
-                      }).length;
-              onImportMeddra(count);
-              onToast(
-                count > 0
-                  ? `MedDRA ${meddraLang.toUpperCase()} ${count.toLocaleString()}건을 인덱싱했습니다.`
-                  : '유효한 MedDRA 행을 찾지 못했습니다.'
-              );
+              try {
+                const txt = await file.text();
+                const imported = await importMeddraTextSafe(txt, meddraLang);
+                const count =
+                  imported !== null
+                    ? imported
+                    : txt
+                        .split(/\r?\n/)
+                        .filter((line) => {
+                          const cols = line.split('$');
+                          return cols.length >= 10 && cols[0].trim().length > 0 && cols[9].trim() === 'Y';
+                        }).length;
+                onImportMeddra(count);
+                onToast(
+                  count > 0
+                    ? `MedDRA ${meddraLang.toUpperCase()} ${count.toLocaleString()}건을 인덱싱했습니다.`
+                    : '유효한 MedDRA 행을 찾지 못했습니다.'
+                );
+              } finally {
+                inputEl.value = '';
+              }
             }}
           />
           <div style={{ display: 'flex', gap: 6, marginTop: 12 }}>

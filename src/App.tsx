@@ -220,6 +220,22 @@ export const App: React.FC = () => {
   const composerRef = useRef<HTMLDivElement | null>(null);
   const pendingSaveIdsRef = useRef<Set<string>>(new Set());
   const onboardingDoneRef = useRef(false);
+  const casesRef = useRef<AdrCase[]>(cases);
+  casesRef.current = cases;
+  const activeThreadIdRef = useRef<string>(activeThreadId);
+  activeThreadIdRef.current = activeThreadId;
+  const chatThreadsRef = useRef<ChatThread[]>(chatThreads);
+  chatThreadsRef.current = chatThreads;
+  const latestSettingsRef = useRef<PersistedSettings>({
+    onboardingDone: false,
+    policy,
+    llmConfig,
+    reportConfig,
+    docStyle,
+    chatThreads,
+  });
+  const providerProbeSeqRef = useRef(0);
+  const urlProbeTimerRef = useRef<number | null>(null);
   const fallbackBlankCase = useMemo(() => createBlankCase(), []);
   const curCase = cases.find((c) => c.id === curCaseId) || cases[0] || fallbackBlankCase;
 
@@ -242,7 +258,12 @@ export const App: React.FC = () => {
   useEffect(() => {
     let cancelled = false;
     getWorkspacePathSafe().then((p) => { if (!cancelled) setWorkspacePath(p); }).catch(() => {});
-    detectProvidersSafe(llmConfig).then((list) => { if (!cancelled) setProviderStatuses(list); }).catch(() => {});
+    const initProbeSeq = ++providerProbeSeqRef.current;
+    detectProvidersSafe(llmConfig)
+      .then((list) => {
+        if (!cancelled && initProbeSeq === providerProbeSeqRef.current) setProviderStatuses(list);
+      })
+      .catch(() => {});
     Promise.all([
       loadCasesSafe(),
       readStyleRulesSafe(),
@@ -262,18 +283,31 @@ export const App: React.FC = () => {
           loadedCfg = { ...reportConfig, ...savedSettings.reportConfig };
           setReportConfig(loadedCfg);
         }
+        let loadedLlm = llmConfig;
         if (savedSettings?.llmConfig) {
-          const mergedLlm = { ...llmConfig, ...savedSettings.llmConfig };
-          setLlmConfig(mergedLlm);
-          detectProvidersSafe(mergedLlm).then((list) => { if (!cancelled) setProviderStatuses(list); }).catch(() => {});
+          loadedLlm = { ...llmConfig, ...savedSettings.llmConfig };
+          setLlmConfig(loadedLlm);
+          const seq = ++providerProbeSeqRef.current;
+          detectProvidersSafe(loadedLlm)
+            .then((list) => {
+              if (!cancelled && seq === providerProbeSeqRef.current) setProviderStatuses(list);
+            })
+            .catch(() => {});
         }
+        const loadedPolicy = savedSettings?.policy ?? policy;
         if (savedSettings?.policy) {
           setPolicy(savedSettings.policy);
         }
+        const loadedDocStyle = savedSettings?.docStyle ? { ...DEFAULT_DOC_STYLE, ...savedSettings.docStyle } : docStyle;
         if (savedSettings?.docStyle) {
-          setDocStyle({ ...DEFAULT_DOC_STYLE, ...savedSettings.docStyle });
+          setDocStyle(loadedDocStyle);
         }
+        const loadedThreads =
+          savedSettings?.chatThreads && Array.isArray(savedSettings.chatThreads)
+            ? savedSettings.chatThreads
+            : chatThreads;
         if (savedSettings?.chatThreads && Array.isArray(savedSettings.chatThreads)) {
+          chatThreadsRef.current = savedSettings.chatThreads;
           setChatThreads(savedSettings.chatThreads);
         }
         if (savedSettings?.onboardingDone) {
@@ -282,11 +316,20 @@ export const App: React.FC = () => {
           setSettingsMode('card');
           setActiveModal((prev) => prev ?? 'settings');
         }
+        latestSettingsRef.current = {
+          onboardingDone: onboardingDoneRef.current,
+          policy: loadedPolicy,
+          llmConfig: loadedLlm,
+          reportConfig: loadedCfg,
+          docStyle: loadedDocStyle,
+          chatThreads: loadedThreads,
+        };
 
         if (savedRulesMd) {
           const parsedRules = parseStyleRulesMd(savedRulesMd);
           if (parsedRules.length > 0) {
             loadedCfg = { ...loadedCfg, customRules: parsedRules };
+            latestSettingsRef.current = { ...latestSettingsRef.current, reportConfig: loadedCfg };
             setReportConfig(loadedCfg);
           }
         }
@@ -321,7 +364,13 @@ export const App: React.FC = () => {
         }
       })
       .catch(() => {});
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      if (urlProbeTimerRef.current) {
+        window.clearTimeout(urlProbeTimerRef.current);
+        urlProbeTimerRef.current = null;
+      }
+    };
     // Startup initialization only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -363,20 +412,18 @@ export const App: React.FC = () => {
     updater: (prev: AdrCase) => AdrCase,
     pushUndo = false
   ) => {
+    if (pushUndo) {
+      const currentTarget = casesRef.current.find((c) => c.id === targetId);
+      if (currentTarget) {
+        setUndoByCase((u) => ({
+          ...u,
+          [targetId]: [...(u[targetId] || []).slice(-29), currentTarget],
+        }));
+        setRedoByCase((r) => ({ ...r, [targetId]: [] }));
+      }
+    }
     pendingSaveIdsRef.current.add(targetId);
-    setCases((prev) =>
-      prev.map((c) => {
-        if (c.id !== targetId) return c;
-        if (pushUndo) {
-          setUndoByCase((u) => ({
-            ...u,
-            [targetId]: [...(u[targetId] || []).slice(-29), c],
-          }));
-          setRedoByCase((r) => ({ ...r, [targetId]: [] }));
-        }
-        return updater(c);
-      })
-    );
+    setCases((prev) => prev.map((c) => (c.id === targetId ? updater(c) : c)));
   };
 
   const updateCurCase = (updater: (prev: AdrCase) => AdrCase, pushUndo = false) => {
@@ -399,6 +446,7 @@ export const App: React.FC = () => {
   };
 
   const saveCurrentCase = async () => {
+    if (view !== 'editor' || casesRef.current.length === 0) return;
     try {
       await saveCaseSafe(curCase.id, curCase.title, curCase.dateSort, JSON.stringify(curCase));
       showToast('저장했습니다.');
@@ -412,6 +460,7 @@ export const App: React.FC = () => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
+        if (view !== 'editor' || casesRef.current.length === 0) return;
         saveCaseSafe(curCase.id, curCase.title, curCase.dateSort, JSON.stringify(curCase))
           .then(() => showToast('저장했습니다.'))
           .catch((err) => showToast(`저장 실패: ${err instanceof Error ? err.message : String(err)}`));
@@ -419,18 +468,16 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [curCase]);
+  }, [curCase, view]);
 
   const persistSettings = (patch: Partial<PersistedSettings> = {}) => {
-    saveSettingsSafe({
+    const next: PersistedSettings = {
+      ...latestSettingsRef.current,
       onboardingDone: onboardingDoneRef.current,
-      policy,
-      llmConfig,
-      reportConfig,
-      docStyle,
-      chatThreads,
       ...patch,
-    }).catch(() => {});
+    };
+    latestSettingsRef.current = next;
+    saveSettingsSafe(next).catch(() => {});
   };
 
   const openUnifiedModal = (m: string, sub?: string) => {
@@ -455,38 +502,41 @@ export const App: React.FC = () => {
   };
 
   const commitMessagesToThread = (threadId: string, nextMessages: ChatMessage[]) => {
-    setMessages(nextMessages);
+    if (activeThreadIdRef.current === threadId) {
+      setMessages(nextMessages);
+    }
     if (nextMessages.length === 0) return;
     const firstUser = nextMessages.find((m) => m.sender === 'user');
     const title = (firstUser?.text || '대화').replace(/^\[[^\]]+\]\s*/, '').slice(0, 34) || '대화';
     const updatedAt = new Date().toISOString().slice(0, 10);
-    setChatThreads((prev) => {
-      const rest = prev.filter((t) => t.id !== threadId);
-      const next = [{ id: threadId, title, updatedAt, messages: nextMessages }, ...rest].slice(0, 20);
-      persistSettings({ chatThreads: next });
-      return next;
-    });
+    const rest = chatThreadsRef.current.filter((t) => t.id !== threadId);
+    const next = [{ id: threadId, title, updatedAt, messages: nextMessages }, ...rest].slice(0, 20);
+    chatThreadsRef.current = next;
+    setChatThreads(next);
+    persistSettings({ chatThreads: next });
   };
 
   const handleNewThread = () => {
-    setActiveThreadId(`thread_${Date.now()}`);
+    const nextId = `thread_${Date.now()}`;
+    activeThreadIdRef.current = nextId;
+    setActiveThreadId(nextId);
     setMessages([]);
   };
 
   const handleSelectThread = (id: string) => {
-    const found = chatThreads.find((t) => t.id === id);
+    const found = chatThreadsRef.current.find((t) => t.id === id);
     if (!found) return;
+    activeThreadIdRef.current = found.id;
     setActiveThreadId(found.id);
     setMessages(found.messages);
   };
 
   const handleDeleteThread = (id: string) => {
-    setChatThreads((prev) => {
-      const next = prev.filter((t) => t.id !== id);
-      persistSettings({ chatThreads: next });
-      return next;
-    });
-    if (activeThreadId === id) {
+    const next = chatThreadsRef.current.filter((t) => t.id !== id);
+    chatThreadsRef.current = next;
+    setChatThreads(next);
+    persistSettings({ chatThreads: next });
+    if (activeThreadIdRef.current === id) {
       handleNewThread();
     }
   };
@@ -501,20 +551,34 @@ export const App: React.FC = () => {
 
   const refreshProviders = async (overrideCfg?: LlmConfig) => {
     const target = overrideCfg ?? llmConfig;
+    const seq = ++providerProbeSeqRef.current;
     const next = await detectProvidersSafe(target).catch(() => providerStatuses);
-    setProviderStatuses(next);
+    if (seq === providerProbeSeqRef.current) {
+      setProviderStatuses(next);
+    }
   };
 
   const updateLlmConfig = (nextLlm: LlmConfig) => {
-    const shouldRedetect =
-      JSON.stringify(nextLlm.enabledProviders || []) !== JSON.stringify(llmConfig.enabledProviders || []) ||
+    const enabledChanged =
+      JSON.stringify(nextLlm.enabledProviders || []) !== JSON.stringify(llmConfig.enabledProviders || []);
+    const urlChanged =
       nextLlm.ollamaLocalUrl !== llmConfig.ollamaLocalUrl ||
       nextLlm.ollamaCloudUrl !== llmConfig.ollamaCloudUrl ||
       nextLlm.customBaseUrl !== llmConfig.customBaseUrl;
     setLlmConfig(nextLlm);
     persistSettings({ llmConfig: nextLlm });
-    if (shouldRedetect) {
-      detectProvidersSafe(nextLlm).then(setProviderStatuses).catch(() => {});
+    if (enabledChanged) {
+      if (urlProbeTimerRef.current) {
+        window.clearTimeout(urlProbeTimerRef.current);
+        urlProbeTimerRef.current = null;
+      }
+      void refreshProviders(nextLlm);
+    } else if (urlChanged) {
+      if (urlProbeTimerRef.current) window.clearTimeout(urlProbeTimerRef.current);
+      urlProbeTimerRef.current = window.setTimeout(() => {
+        urlProbeTimerRef.current = null;
+        void refreshProviders(nextLlm);
+      }, 450);
     }
   };
 
@@ -540,26 +604,29 @@ export const App: React.FC = () => {
   };
 
   const handleGoHome = () => {
-    setCases((prev) =>
-      prev.filter(
-        (c) =>
-          !(
-            c.isBlank &&
-            !c.title.trim() &&
-            !c.detail.trim() &&
-            c.adrRows.length === 0 &&
-            c.suspectRows.length === 0
-          )
-      )
-    );
+    const isDiscardedBlank = (c: AdrCase) =>
+      c.isBlank &&
+      !c.title.trim() &&
+      !c.detail.trim() &&
+      c.adrRows.length === 0 &&
+      c.suspectRows.length === 0;
+    const discarded = casesRef.current.filter(isDiscardedBlank);
+    for (const d of discarded) {
+      deleteCaseSafe(d.id).catch(() => {});
+    }
+    setCases((prev) => prev.filter((c) => !isDiscardedBlank(c)));
     setView('home');
   };
 
-  const handleDeleteDoc = (id: string) => {
-    deleteCaseSafe(id).catch(() => {});
-    setCases((prev) => prev.filter((c) => c.id !== id));
-    if (curCaseId === id) setCurCaseId('');
-    showToast('문서를 삭제했습니다.');
+  const handleDeleteDoc = async (id: string) => {
+    try {
+      await deleteCaseSafe(id);
+      setCases((prev) => prev.filter((c) => c.id !== id));
+      if (curCaseId === id) setCurCaseId('');
+      showToast('문서를 삭제했습니다.');
+    } catch (err) {
+      showToast(`삭제 실패: ${err instanceof Error ? err.message : String(err)}`);
+    }
   };
 
   const loadSampleCases = () => {
@@ -626,11 +693,13 @@ export const App: React.FC = () => {
     text: string,
     attachments: string[],
     imagesBase64: string[] = [],
-    attachedTexts: string[] = []
+    attachedTexts: string[] = [],
+    scopeOverride?: ChatScope
   ) => {
+    const effectiveScope = scopeOverride ?? chatScope;
     const targetCaseId = curCase.id;
     const targetCaseSnap = curCase;
-    const threadId = activeThreadId;
+    const threadId = activeThreadIdRef.current;
     const userMsg: ChatMessage = {
       id: `m_${Date.now()}`,
       sender: 'user',
@@ -669,7 +738,7 @@ export const App: React.FC = () => {
           ? buildQuestionSystemPrompt(historyBlock, activeRules)
           : buildReportSystemPrompt({
               history: historyBlock,
-              scope: chatScope,
+              scope: effectiveScope,
               reportConfig,
               userRefs,
               pathBCases,
@@ -685,6 +754,9 @@ export const App: React.FC = () => {
       patientNames: collectPatientNames(targetCaseSnap, `${text}${attachedBlock}`),
       imagesBase64,
     });
+
+    const latestThreadMsgs =
+      chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
 
     if (live.ok) {
       let cleanReply = live.data.reply;
@@ -714,13 +786,13 @@ export const App: React.FC = () => {
             // keep plain text reply if JSON fence is malformed
           }
         }
-        setCurStep(chatScope === 'write' ? 1 : chatScope === 'edit' ? 2 : 3);
+        setCurStep(effectiveScope === 'write' ? 1 : effectiveScope === 'edit' ? 2 : 3);
         if (appliedFields.length > 0) {
           showToast(`AI 결과를 A4 보고서(${appliedFields.join(', ')})에 반영했습니다.`);
         }
       }
       commitMessagesToThread(threadId, [
-        ...afterUser,
+        ...latestThreadMsgs,
         {
           id: `a_${Date.now()}`,
           sender: 'ai',
@@ -733,7 +805,7 @@ export const App: React.FC = () => {
 
     if (!live.offlinePreview) {
       commitMessagesToThread(threadId, [
-        ...afterUser,
+        ...latestThreadMsgs,
         {
           id: `a_${Date.now()}`,
           sender: 'ai',
@@ -747,7 +819,7 @@ export const App: React.FC = () => {
 
     if (intent === 'casual') {
       commitMessagesToThread(threadId, [
-        ...afterUser,
+        ...latestThreadMsgs,
         {
           id: `a_${Date.now()}`,
           sender: 'ai',
@@ -760,7 +832,7 @@ export const App: React.FC = () => {
 
     if (intent === 'question') {
       commitMessagesToThread(threadId, [
-        ...afterUser,
+        ...latestThreadMsgs,
         {
           id: `a_${Date.now()}`,
           sender: 'ai',
@@ -772,10 +844,10 @@ export const App: React.FC = () => {
     }
 
     let reply = '';
-    if (chatScope === 'write') {
+    if (effectiveScope === 'write') {
       setCurStep(1);
       reply = '초안 단계로 전환했습니다.';
-    } else if (chatScope === 'edit') {
+    } else if (effectiveScope === 'edit') {
       setCurStep(2);
       reply = '첨삭 단계로 전환했습니다.';
     } else {
@@ -784,7 +856,7 @@ export const App: React.FC = () => {
     }
 
     commitMessagesToThread(threadId, [
-      ...afterUser,
+      ...latestThreadMsgs,
       {
         id: `a_${Date.now()}`,
         sender: 'ai',
@@ -974,14 +1046,15 @@ export const App: React.FC = () => {
               };
             }, true)
           }
-          onAddDictWord={(id) =>
-            updateCurCase((p) => {
-              const fx = p.fixes.find((x) => x.id === id);
-              if (!fx) return p;
-              if (!customDict.includes(fx.orig)) updateCustomDict([...customDict, fx.orig]);
-              return { ...p, fixes: p.fixes.map((x) => (x.id === id ? { ...x, dictAdded: true } : x)) };
-            })
-          }
+          onAddDictWord={(id) => {
+            const fx = curCase.fixes.find((x) => x.id === id);
+            if (!fx) return;
+            if (!customDict.includes(fx.orig)) updateCustomDict([...customDict, fx.orig]);
+            updateCurCase((p) => ({
+              ...p,
+              fixes: p.fixes.map((x) => (x.id === id ? { ...x, dictAdded: true } : x)),
+            }));
+          }}
           onApplySafeAbbr={(orig, safe) => {
             updateCurCase((p) => ({
               ...p,
