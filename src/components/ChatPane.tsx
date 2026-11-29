@@ -143,7 +143,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     });
 
   const submit = () => {
-    const raw = (composerRef.current?.innerText ?? composerRef.current?.textContent ?? '').trim();
+    const raw = (composerRef.current?.innerText || composerRef.current?.textContent || '').trim();
     if (!raw && attachments.length === 0) return;
     const labels = attachments.map((a) => a.label);
     const images = attachments.map((a) => a.imageBase64).filter((x): x is string => Boolean(x));

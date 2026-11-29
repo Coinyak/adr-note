@@ -14,6 +14,7 @@ import {
   isEndBeforeStart,
   isPlaceholderText,
   isValidIsoDate,
+  isValidDrugDate,
 } from '../utils/adrUpdate';
 import { shortNaranjoScore, shortWhoLabel } from '../utils/evalChecklist';
 import { formatDateDigits, formatMeddraKoCode } from '../utils/ruleEngine';
@@ -713,7 +714,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                           className={`date-mask-inp ${endInvalid || rangeInvalid ? 'date-invalid' : ''}`}
                           inputMode="numeric"
                           maxLength={10}
-                          placeholder="YYYY-MM-DD"
+                          placeholder=""
                           value={r.endDate}
                           onChange={(e) => {
                             const v = formatDateDigits(e.target.value);
@@ -974,8 +975,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                     <tr><td colSpan={10} style={{ color: 'var(--ink-muted)', textAlign: 'center' }}>없음</td></tr>
                   )}
                   {curCase.suspectRows.map((r, i) => {
-                    const startInvalid = r.startDate.trim().length > 0 && !isValidIsoDate(r.startDate);
-                    const endInvalid = r.endDate.trim().length > 0 && !isValidIsoDate(r.endDate);
+                    const startInvalid = r.startDate.trim().length > 0 && !isValidDrugDate(r.startDate);
+                    const endInvalid = r.endDate.trim().length > 0 && !isValidDrugDate(r.endDate);
                     const rangeInvalid = isEndBeforeStart(r.startDate, r.endDate);
                     const kpicTarget = !isPlaceholderText(r.kpicQuery || r.drug) ? (r.kpicQuery || r.drug).trim() : '';
                     return (
@@ -1062,7 +1063,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                           className={`date-mask-inp ${endInvalid || rangeInvalid ? 'date-invalid' : ''}`}
                           inputMode="numeric"
                           maxLength={10}
-                          placeholder="YYYY-MM-DD"
+                          placeholder=""
                           value={r.endDate}
                           onChange={(e) => {
                             const v = formatDateDigits(e.target.value);
@@ -1153,7 +1154,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
               </div>
             </div>
             <div className="tbl-scroll drug-table-container">
-              <table className="a4-tight-tbl drug-table" style={{ minWidth: 640 }}>
+              <table className="a4-tight-tbl drug-table concom-table" style={{ minWidth: 640 }}>
                 <thead>
                   <tr>
                     <th style={{ width: '17%' }}>병용의약품 (함량·경로)</th>
@@ -1173,8 +1174,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                     <tr><td colSpan={10} style={{ color: 'var(--ink-muted)', textAlign: 'center' }}>없음</td></tr>
                   ) : (
                     curCase.concomRows.map((r, i) => {
-                      const startInvalid = r.startDate.trim().length > 0 && !isValidIsoDate(r.startDate);
-                      const endInvalid = r.endDate.trim().length > 0 && !isValidIsoDate(r.endDate);
+                      const startInvalid = r.startDate.trim().length > 0 && !isValidDrugDate(r.startDate);
+                      const endInvalid = r.endDate.trim().length > 0 && !isValidDrugDate(r.endDate);
                       const rangeInvalid = isEndBeforeStart(r.startDate, r.endDate);
                       const kpicTarget = !isPlaceholderText(r.kpicQuery || r.drug) ? (r.kpicQuery || r.drug).trim() : '';
                       return (
@@ -1261,7 +1262,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                             className={`date-mask-inp ${endInvalid || rangeInvalid ? 'date-invalid' : ''}`}
                             inputMode="numeric"
                             maxLength={10}
-                            placeholder="YYYY-MM-DD"
+                            placeholder=""
                             value={r.endDate}
                             onChange={(e) => {
                               const v = formatDateDigits(e.target.value);

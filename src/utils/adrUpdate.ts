@@ -53,12 +53,19 @@ export function isValidIsoDate(val: string): boolean {
   );
 }
 
+export function isValidDrugDate(val: string): boolean {
+  const trimmed = val.trim();
+  const month = trimmed.match(/^(\d{4})-(\d{2})$/);
+  if (month) return Number(month[2]) >= 1 && Number(month[2]) <= 12;
+  return isValidIsoDate(trimmed);
+}
+
 export function isEndBeforeStart(start: string, end: string): boolean {
   const s = start.trim();
   const e = end.trim();
   if (!s || !e) return false;
-  if (!isValidIsoDate(s) || !isValidIsoDate(e)) return false;
-  return e < s;
+  if (!isValidDrugDate(s) || !isValidDrugDate(e)) return false;
+  return e.slice(0, 7) < s.slice(0, 7) || (s.length === 10 && e.length === 10 && e < s);
 }
 
 export function collectCaseDateAndFieldWarnings(c: AdrCase): string[] {
@@ -80,10 +87,10 @@ export function collectCaseDateAndFieldWarnings(c: AdrCase): string[] {
   });
   c.suspectRows.forEach((r, idx) => {
     const label = !isPlaceholderText(r.drug) ? r.drug : `의심약 ${idx + 1}행`;
-    if (r.startDate.trim() && !isValidIsoDate(r.startDate)) {
+    if (r.startDate.trim() && !isValidDrugDate(r.startDate)) {
       warns.push(`${label} 시작일("${r.startDate}") 형식이 유효하지 않습니다.`);
     }
-    if (r.endDate.trim() && !isValidIsoDate(r.endDate)) {
+    if (r.endDate.trim() && !isValidDrugDate(r.endDate)) {
       warns.push(`${label} 종료일("${r.endDate}") 형식이 유효하지 않습니다.`);
     }
     if (isEndBeforeStart(r.startDate, r.endDate)) {
@@ -92,10 +99,10 @@ export function collectCaseDateAndFieldWarnings(c: AdrCase): string[] {
   });
   c.concomRows.forEach((r, idx) => {
     const label = !isPlaceholderText(r.drug) ? r.drug : `병용약 ${idx + 1}행`;
-    if (r.startDate.trim() && !isValidIsoDate(r.startDate)) {
+    if (r.startDate.trim() && !isValidDrugDate(r.startDate)) {
       warns.push(`${label} 시작일("${r.startDate}") 형식이 유효하지 않습니다.`);
     }
-    if (r.endDate.trim() && !isValidIsoDate(r.endDate)) {
+    if (r.endDate.trim() && !isValidDrugDate(r.endDate)) {
       warns.push(`${label} 종료일("${r.endDate}") 형식이 유효하지 않습니다.`);
     }
     if (isEndBeforeStart(r.startDate, r.endDate)) {
@@ -267,10 +274,10 @@ function normalizeDrugAction(raw: unknown, warnings: string[], label: string): s
   const s = typeof raw === 'string' ? raw.trim() : '';
   if (!s) return '알 수 없음';
   if ((KAERS_DRUG_ACTIONS as readonly string[]).includes(s)) return s;
-  if (/중단|중지|변경/.test(s)) return '투여중지';
+  if (/유지|동일|변경\s*없/.test(s)) return '용량변경없음';
+  if (/중단|중지/.test(s)) return '투여중지';
   if (/감량|감소/.test(s)) return '용량감소';
   if (/증량|증가/.test(s)) return '용량증가';
-  if (/유지|동일|변경없음/.test(s)) return '용량변경없음';
   if (/해당/.test(s)) return '해당사항 없음';
   if (/모름|미상|알 수 없음/.test(s)) return '알 수 없음';
   warnings.push(`약물 "${label}" 투여 조치("${s}") 확인 필요`);
@@ -739,6 +746,18 @@ export function buildFixSuggestionsFromDiff(
     }
   }
 
+  // 같은 오타가 여러 번 나오면 각 위치마다 제안해 개별 적용과 되돌리기를 유지한다.
+  for (const fix of [...result]) {
+    if (fix.type !== 'spell' || !fix.orig) continue;
+    let index = originalDetail.indexOf(fix.orig);
+    while (index >= 0) {
+      if (!overlaps(index, fix.orig.length)) {
+        claim(index, fix.orig.length);
+        result.push({ ...fix, id: `fx_repeat_${index}_${result.length}`, offset: index });
+      }
+      index = originalDetail.indexOf(fix.orig, index + fix.orig.length);
+    }
+  }
   return result.sort((a, b) => (a.offset ?? 0) - (b.offset ?? 0));
 }
 

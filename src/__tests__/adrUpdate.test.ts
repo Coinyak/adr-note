@@ -12,6 +12,7 @@ import {
   isEndBeforeStart,
   isPlaceholderText,
   isValidIsoDate,
+  isValidDrugDate,
   parseAdrUpdateResponse,
   undoFixAtOffset,
 } from '../utils/adrUpdate';
@@ -27,6 +28,26 @@ describe('adrUpdate structured parser, diff generator, date validation & backwar
     expect(isEndBeforeStart('2026-11-15', '2026-11-22')).toBe(false);
   });
 
+  test('accepts year-month drug dates without inventing a day', () => {
+    expect(isValidDrugDate('2022-04')).toBe(true);
+    expect(isValidDrugDate('2022-13')).toBe(false);
+    expect(isValidIsoDate('2022-04')).toBe(false);
+    expect(isEndBeforeStart('2022-04', '2022-03-31')).toBe(true);
+    expect(isEndBeforeStart('2022-04-20', '2022-04')).toBe(false);
+    expect(isEndBeforeStart('2022-04', '2022-04-01')).toBe(false);
+  });
+
+  test('suggests each occurrence of a repeated spelling correction', () => {
+    const source = 'linezolide 투여 후 linezolide 중단';
+    const fixes = buildFixSuggestionsFromDiff(source, undefined, [
+      { orig: 'linezolide', sugg: 'linezolid', type: 'spell', desc: '' },
+    ]);
+    expect(fixes.map((fix) => fix.offset)).toEqual([0, 16]);
+    let updated = source;
+    for (const fix of [...fixes].reverse()) updated = applyFixAtOffset(updated, fix).nextDetail;
+    expect(updated).toBe('linezolid 투여 후 linezolid 중단');
+  });
+
   test('anchors month/day rows to the report year and leaves an unknown start empty', () => {
     const report = { ...createBlankCase(), dateSort: '2026-11-29', detail: '11/23 출혈, 11/24 호전' };
     const parsed = parseAdrUpdateResponse('```adr-update\n' + JSON.stringify({
@@ -37,6 +58,14 @@ describe('adrUpdate structured parser, diff generator, date validation & backwar
     const result = buildStructuredProposals(parsed.data, report).reduce(applyStructuredProposal, report as AdrCase);
     expect(result.adrRows[0]).toMatchObject({ startDate: '2026-11-23', endDate: '2026-11-24' });
     expect(result.suspectRows[0].startDate).toBe('');
+  });
+
+  test('does not turn an unchanged dose into drug discontinuation', () => {
+    const result = parseAdrUpdateResponse('\x60\x60\x60adr-update\n' + JSON.stringify({
+      suspectRows: [{ drug: '약 A', action: '용량 변경 없음' }],
+    }) + '\n\x60\x60\x60');
+    if (!result.ok) throw Error('parse failed');
+    expect(result.data.suspectRows?.[0].action).toBe('용량변경없음');
   });
 
   test('parses adr-update JSON with unescaped newlines and normalizes KAERS enums', () => {

@@ -195,10 +195,20 @@ async function buildPairEvalsForCase(
   const out: PairEval[] = [];
   for (let i = 0; i < rows.length; i += 1) {
     const adr = rows[i];
-    const suspect = suspects[i] ?? suspects[0] ?? null;
-    const aiPair =
-      prevList.find((p) => p.term.trim() === adr.term.trim()) ??
-      (prevList.length === rows.length ? prevList[i] : undefined);
+    const candidate = prevList.find((p) => p.term.trim() === adr.term.trim());
+    const pairDrug = candidate?.drug.trim().toLowerCase();
+    const matchedSuspect = pairDrug
+      ? suspects.find((s) => {
+          const name = s.drug.toLowerCase();
+          const index = name.indexOf(pairDrug);
+          if (index < 0) return false;
+          const before = name[index - 1] || '';
+          const after = name[index + pairDrug.length] || '';
+          return !/[a-z0-9]/.test(before) && !/[a-z0-9]/.test(after);
+        })
+      : undefined;
+    const aiPair = pairDrug && !matchedSuspect ? undefined : candidate;
+    const suspect = matchedSuspect ?? suspects[i] ?? suspects[0] ?? null;
     const facts = deriveClinicalFactsForPair(c, adr, suspect);
     const sliceCase: AdrCase = {
       ...c,
@@ -230,8 +240,8 @@ async function buildPairEvalsForCase(
       ctcae: aiPair?.ctcae || computed.ctcae,
       sae: adr.sae,
       outcome: adr.outcome,
-      korItems: aiPair?.korItems?.length ? aiPair.korItems : computed.korItems,
-      naranjoItems: aiPair?.naranjoItems?.length ? aiPair.naranjoItems : computed.naranjoItems,
+      korItems: aiPair?.korItems?.length ? aiPair.korItems : aiPair?.kor ? undefined : computed.korItems,
+      naranjoItems: aiPair?.naranjoItems?.length ? aiPair.naranjoItems : aiPair?.naranjo ? undefined : computed.naranjoItems,
     });
   }
   return out;
