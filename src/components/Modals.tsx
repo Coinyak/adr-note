@@ -27,6 +27,8 @@ import type {
   ReportConfig,
   UserRefItem,
 } from '../types/adr';
+import { UpdateSettings } from './AppUpdate';
+import type { AppUpdateInfo } from '../services/tauriBridge';
 import { OnboardingWizard } from './OnboardingWizard';
 import {
   getAllCandidateModelsForProvider,
@@ -49,9 +51,10 @@ import {
 } from '../utils/evalChecklist';
 
 export type SettingsMode = 'card' | 'detailed';
-export type SettingsTab = 'ai' | 'medicalApi' | 'report' | 'ref' | 'mcp';
+export type SettingsTab = 'ai' | 'medicalApi' | 'report' | 'ref' | 'mcp' | 'update';
 
 interface ModalsProps {
+  onUpdateAvailable: (update: AppUpdateInfo) => void;
   activeModal: string | null;
   evalTab: EvalTab;
   setEvalTab: (t: EvalTab) => void;
@@ -87,6 +90,7 @@ interface ModalsProps {
 }
 
 export const Modals: React.FC<ModalsProps> = ({
+  onUpdateAvailable,
   activeModal,
   evalTab,
   setEvalTab,
@@ -1404,6 +1408,7 @@ export const Modals: React.FC<ModalsProps> = ({
                 ['report', '보고서 · 기준'],
                 ['ref', '참고자료 · MedDRA'],
                 ['mcp', 'MCP 연결'],
+                ['update', '업데이트'],
               ] as const
             ).map(([k, lbl]) => (
               <button
@@ -1440,6 +1445,7 @@ export const Modals: React.FC<ModalsProps> = ({
             {settingsTab === 'report' && renderReportPanel(true)}
             {settingsTab === 'ref' && renderRefBody()}
             {settingsTab === 'mcp' && renderMcpPanel()}
+            {settingsTab === 'update' && <UpdateSettings onAvailable={onUpdateAvailable} />}
           </div>
         </div>
       )}

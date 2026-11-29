@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { UpdatePrompt } from './components/AppUpdate';
 import { A4Workspace } from './components/A4Workspace';
 import { ChatPane } from './components/ChatPane';
 import { HomeLibrary } from './components/HomeLibrary';
@@ -14,10 +15,13 @@ import {
   SAMPLE_CASES,
 } from './data/seedCases';
 import {
+  checkAppUpdate,
+  type AppUpdateInfo,
   deleteCaseSafe,
   detectProvidersSafe,
   evaluateCausalitySafe,
   fetchLiteratureSafe,
+  getUnsavedCaseIds,
   getWorkspacePathSafe,
   loadCasesSafe,
   listenCodexRuntimeUpdated,
@@ -325,6 +329,8 @@ export const App: React.FC = () => {
   const [activeThreadId, setActiveThreadId] = useState<string>(() => `thread_${Date.now()}`);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [pendingMascotWork, setPendingMascotWork] = useState<PendingMascotWork[]>([]);
+  const [workspaceLoaded, setWorkspaceLoaded] = useState(false);
+  const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
   const [activeModal, setActiveModal] = useState<string | null>(null);
   const [evalTab, setEvalTab] = useState<EvalTab>('who');
   const [settingsMode, setSettingsMode] = useState<SettingsMode>('card');
@@ -366,6 +372,12 @@ export const App: React.FC = () => {
     const visible = 'threadId' in work ? work.threadId === activeThreadId : work.caseId === curCase.id;
     return visible ? work.activity : current;
   }, undefined);
+
+  useEffect(() => {
+    let cancelled = false;
+    void checkAppUpdate().then((status) => { if (!cancelled && status.available) setAvailableUpdate(status.available); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     setPatientSetTrigger(null);
@@ -497,6 +509,7 @@ export const App: React.FC = () => {
         } else if (loadedCfg !== reportConfig) {
           setCases((prev) => prev.map((c) => rebuildCaseTexts(c, loadedCfg, false)));
         }
+        setWorkspaceLoaded(true);
       })
       .catch(() => {});
     return () => {
@@ -2169,7 +2182,18 @@ export const App: React.FC = () => {
         </>
       )}
 
+      {availableUpdate && <UpdatePrompt update={availableUpdate} ready={workspaceLoaded} workInProgress={pendingMascotWork.length > 0}
+        onClose={() => setAvailableUpdate(null)} beforeInstall={async () => {
+          const ids = new Set([...pendingSaveIdsRef.current, ...getUnsavedCaseIds()]);
+          if (view === 'editor' && casesRef.current.some((item) => item.id === curCase.id)) ids.add(curCase.id);
+          for (const id of ids) {
+            const item = casesRef.current.find((candidate) => candidate.id === id);
+            if (item) await saveCaseSafe(item.id, item.title, item.dateSort, JSON.stringify(item));
+          }
+          await saveSettingsSafe({ ...latestSettingsRef.current, onboardingDone: onboardingDoneRef.current });
+        }} />}
       <Modals
+        onUpdateAvailable={setAvailableUpdate}
         activeModal={activeModal}
         evalTab={evalTab}
         setEvalTab={setEvalTab}
