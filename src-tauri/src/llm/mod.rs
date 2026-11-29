@@ -727,9 +727,12 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
     ] {
         let enabled = cfg.enabled_providers.iter().any(|p| p == id);
         let system = resolve_binary(bin);
-        let (binary, update_failed) = if id == "codexCli" && (system.is_some() || enabled) {
-            crate::managed_codex::select(system, true).await
-        } else { (system, false) };
+        let binary = if id == "codexCli" {
+            let local = crate::managed_codex::select_local(system.clone()).await;
+            if local.is_some() || enabled { crate::managed_codex::start_background_update(system); }
+            local
+        } else { system };
+        let (update_running, update_failed) = if id == "codexCli" { crate::managed_codex::background_status() } else { (false, false) };
         let installed = binary.is_some();
         let (logged_in, authenticated) = if id == "codexCli" && installed {
             let mut command = Command::new(binary.as_ref().expect("installed binary"));
@@ -746,7 +749,7 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
         };
         let available = installed && enabled && logged_in;
         let detail = if available && authenticated == Some(true) {
-            if update_failed { "ChatGPT 로그인됨 · 최신 버전 확인 실패".into() } else { "ChatGPT 로그인됨 · 연결됨".into() }
+            if update_failed { "ChatGPT 로그인됨 · 최신 버전 확인 실패".into() } else if update_running { "ChatGPT 로그인됨 · 최신 버전 확인 중".into() } else { "ChatGPT 로그인됨 · 연결됨".into() }
         } else if available {
             "연결됨".into()
         } else if authenticated == Some(true) {
@@ -1002,7 +1005,7 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
             return Err("구독 CLI 경로는 이미지 첨부를 지원하지 않습니다. API 키 또는 로컬 Ollama 멀티모달 모델을 선택해 주세요.".into());
         }
         let bin = if effective == ProviderKind::CodexCli {
-            crate::managed_codex::select(resolve_binary(&bin_name), true).await.0
+            crate::managed_codex::select_local(resolve_binary(&bin_name)).await
         } else { resolve_binary(&bin_name) }
             .ok_or_else(|| format!("'{bin_name}' 구독 CLI가 설치되어 있지 않습니다. 터미널에서 로그인하거나 API/Ollama를 선택하세요."))?;
         let is_windows_batch = cfg!(windows)

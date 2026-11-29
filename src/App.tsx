@@ -20,6 +20,7 @@ import {
   fetchLiteratureSafe,
   getWorkspacePathSafe,
   loadCasesSafe,
+  listenCodexRuntimeUpdated,
   readDictionarySafe,
   readPathBCasesSafe,
   readSettingsSafe,
@@ -731,6 +732,15 @@ export const App: React.FC = () => {
       setProviderStatuses(next);
     }
   };
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listenCodexRuntimeUpdated(() => { void refreshProviders(llmConfig); }).then((cleanup) => {
+      if (disposed) cleanup(); else unlisten = cleanup;
+    }).catch(() => {});
+    return () => { disposed = true; unlisten?.(); };
+  }, [llmConfig]);
 
   useEffect(() => {
     const timer = window.setInterval(() => { void refreshProviders(llmConfig); }, 24 * 60 * 60 * 1000);

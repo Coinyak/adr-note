@@ -12,6 +12,7 @@ use commands::AppState;
 pub fn run() {
     tauri::Builder::default()
         .manage(AppState::default())
+        .setup(|app| { managed_codex::set_app_handle(app.handle().clone()); Ok(()) })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![

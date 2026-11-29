@@ -77,6 +77,12 @@ export type LlmChatSafeResult =
   | { ok: false; offlinePreview: true }
   | { ok: false; offlinePreview: false; error: string };
 
+export async function listenCodexRuntimeUpdated(callback: () => void): Promise<() => void> {
+  if (!isTauriEnv()) return () => {};
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen('codex-runtime-updated', callback);
+}
+
 export async function detectProvidersSafe(config: LlmConfig): Promise<ProviderStatus[]> {
   if (!isTauriEnv()) {
     const enabled = config.enabledProviders ?? [];

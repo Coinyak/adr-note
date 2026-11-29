@@ -7,7 +7,8 @@ use sha2::{Digest, Sha512};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
+use tauri::Emitter;
 use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
@@ -67,7 +68,7 @@ fn cached_binary(root: &Path, triple: &str) -> Option<(Version, PathBuf)> {
 }
 
 async fn binary_version(path: &Path) -> Option<Version> {
-    let output = tokio::time::timeout(Duration::from_secs(5), Command::new(path).arg("--version").output()).await.ok()?.ok()?;
+    let output = tokio::time::timeout(Duration::from_secs(5), Command::new(path).arg("--version").kill_on_drop(true).output()).await.ok()?.ok()?;
     if !output.status.success() { return None; }
     let output = String::from_utf8_lossy(&output.stdout);
     output.split_whitespace().find_map(|part| Version::parse(part).ok())
@@ -113,6 +114,11 @@ fn unpack_selected(archive: &Path, stage: &Path, triple: &str) -> Result<(), Str
     Ok(())
 }
 
+struct StagingDir(PathBuf);
+impl Drop for StagingDir {
+    fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+}
+
 async fn install_latest(root: &Path, version: &Version, package: &str, triple: &str, client: &reqwest::Client) -> Result<PathBuf, String> {
     let metadata_url = format!("https://registry.npmjs.org/@openai%2Fcodex/{version}-{package}");
     let metadata: serde_json::Value = client.get(metadata_url).timeout(Duration::from_secs(15)).send().await.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
@@ -126,6 +132,7 @@ async fn install_latest(root: &Path, version: &Version, package: &str, triple: &
     { use std::os::unix::fs::PermissionsExt; fs::set_permissions(root, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?; }
     let stage = root.join(format!(".download-{}", uuid::Uuid::new_v4()));
     fs::create_dir(&stage).map_err(|e| e.to_string())?;
+    let cleanup = Arc::new(StagingDir(stage.clone()));
     let result = async {
         let archive = stage.join("package.tgz");
         let mut response = client.get(tarball).send().await.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?;
@@ -145,7 +152,8 @@ async fn install_latest(root: &Path, version: &Version, package: &str, triple: &
         let archive_clone = archive.clone();
         let stage_clone = stage.clone();
         let triple_owned = triple.to_string();
-        tokio::task::spawn_blocking(move || unpack_selected(&archive_clone, &stage_clone, &triple_owned)).await.map_err(|e| e.to_string())??;
+        let cleanup_in_worker = Arc::clone(&cleanup);
+        tokio::task::spawn_blocking(move || { let _cleanup = cleanup_in_worker; unpack_selected(&archive_clone, &stage_clone, &triple_owned) }).await.map_err(|e| e.to_string())??;
         let binary = stage.join("vendor").join(triple).join("bin").join(executable_name());
         if binary_version(&binary).await.as_ref() != Some(version) { return Err("설치된 실행 파일의 버전을 확인하지 못했습니다.".into()); }
         fs::remove_file(&archive).map_err(|e| e.to_string())?;
@@ -164,7 +172,7 @@ async fn install_latest(root: &Path, version: &Version, package: &str, triple: &
         if !stable.exists() { fs::rename(&manifest_path, &stable).map_err(|e| e.to_string())?; } else { fs::remove_file(&manifest_path).map_err(|e| e.to_string())?; }
         Ok(binary_for(root, &version.to_string(), triple))
     }.await;
-    if stage.exists() { let _ = fs::remove_dir_all(&stage); }
+    drop(cleanup);
     result
 }
 
@@ -181,6 +189,46 @@ fn latest_cached_binary(root: &Path, triple: &str) -> Option<(Version, PathBuf)>
         if binary.is_file() { candidates.push((version, binary)); }
     }
     candidates.into_iter().max_by(|a, b| a.0.cmp(&b.0))
+}
+
+static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+#[derive(Default)]
+struct BackgroundState { running: bool, last_check: Option<Instant>, failed: bool }
+static BACKGROUND: OnceLock<std::sync::Mutex<BackgroundState>> = OnceLock::new();
+
+pub fn set_app_handle(app: tauri::AppHandle) { let _ = APP.set(app); }
+
+/// Return an installed runtime without waiting for registry access or downloads.
+pub async fn select_local(system: Option<PathBuf>) -> Option<PathBuf> {
+    let Some((_, triple)) = platform() else { return system; };
+    let cached = root_dir().and_then(|root| latest_cached_binary(&root, triple));
+    match (system, cached) {
+        (None, Some((_, path))) => Some(path),
+        (Some(system), Some((version, path))) => {
+            if binary_version(&system).await.is_none_or(|installed| version > installed) { Some(path) } else { Some(system) }
+        }
+        (system, None) => system,
+    }
+}
+
+/// Update independently so other providers remain usable during a download.
+pub fn start_background_update(system: Option<PathBuf>) {
+    if std::env::var_os("ADR_TEST_WINDOWS_CLI").is_some() { return; }
+    let lock = BACKGROUND.get_or_init(|| std::sync::Mutex::new(BackgroundState::default()));
+    let Ok(mut state) = lock.lock() else { return; };
+    let interval = if state.failed { Duration::from_secs(300) } else { Duration::from_secs(86400) };
+    if state.running || state.last_check.is_some_and(|last| last.elapsed() < interval) { return; }
+    state.running = true;
+    drop(state);
+    tauri::async_runtime::spawn(async move {
+        let (_, failed) = select(system, true).await;
+        if let Ok(mut state) = lock.lock() { state.running = false; state.failed = failed; state.last_check = Some(Instant::now()); }
+        if let Some(app) = APP.get() { let _ = app.emit("codex-runtime-updated", ()); }
+    });
+}
+
+pub fn background_status() -> (bool, bool) {
+    BACKGROUND.get().and_then(|lock| lock.lock().ok()).map(|state| (state.running, state.failed)).unwrap_or((false, false))
 }
 
 /// Check at startup and once per day; failures preserve the installed/current runtime.
@@ -229,6 +277,33 @@ mod tests {
         let path = path.expect("no runtime installed");
         assert!(binary_version(&path).await.is_some());
     }
+    #[test]
+    fn staging_cleanup_waits_for_last_owner() {
+        let parent = tempfile::tempdir().unwrap();
+        let path = parent.path().join("stage");
+        fs::create_dir(&path).unwrap();
+        let owner = Arc::new(StagingDir(path.clone()));
+        let worker = Arc::clone(&owner);
+        drop(owner);
+        assert!(path.exists());
+        drop(worker);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn ignores_invalid_cached_manifest() {
+        let root = tempfile::tempdir().unwrap();
+        let version = "9.1.0";
+        let triple = "test-target";
+        let bin = binary_for(root.path(), version, triple);
+        fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        fs::write(bin, b"fixture").unwrap();
+        fs::write(root.path().join("active-9.1.0.json"), br#"{"version":"2.0.0"}"#).unwrap();
+        assert!(latest_cached_binary(root.path(), triple).is_none());
+        fs::write(root.path().join("active-9.1.0.json"), br#"{"version":"9.1.0"}"#).unwrap();
+        assert_eq!(latest_cached_binary(root.path(), triple).unwrap().0.to_string(), version);
+    }
+
     #[test]
     fn only_accepts_expected_official_tarball() {
         let v = Version::parse("0.172.0").unwrap();

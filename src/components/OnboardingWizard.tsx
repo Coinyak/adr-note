@@ -237,6 +237,12 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                             setLoggingIn(false);
                           }
                         }}>{loggingIn ? '로그인 진행 중…' : 'ChatGPT 로그인'}</button>}
+                        {codexStatus?.authenticated && !codexStatus.available && <button type="button" className="btn-primary-sm" onClick={() => {
+                          const next = { ...llmConfig, provider: 'codexCli' as const, model: '', enabledProviders: Array.from(new Set([...(llmConfig.enabledProviders || []), 'codexCli'])) };
+                          setLlmConfig(next);
+                          void onRefreshProviders(next);
+                          onToast('ChatGPT를 앱에 연결했습니다.');
+                        }}>앱에 연결</button>}
                         <span style={{ fontSize: 11 }}>{codexStatus?.detail || '설치 상태 확인 중'}</span>
                         <a href="https://developers.openai.com/codex/cli" target="_blank" rel="noopener noreferrer">Codex 설치 안내 ↗</a>
                         <button type="button" className="btn-xs" onClick={() => { void onRefreshProviders(); }}>설치 상태 다시 확인</button>

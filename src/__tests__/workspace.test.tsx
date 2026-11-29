@@ -444,6 +444,23 @@ describe('ADR Note workspace & home library integration', () => {
     expect(within(rightPane).getAllByText('미평가').length).toBeGreaterThanOrEqual(4);
   });
 
+  test('이미 ChatGPT에 로그인했어도 앱 연결을 다시 켤 수 있다', async () => {
+    const probe = vi.spyOn(tauriBridge, 'detectProvidersSafe').mockImplementation(async (config) => [{
+      id: 'codexCli', label: 'ChatGPT / Codex 구독 CLI', category: 'subscription_cli', installed: true,
+      authenticated: true, available: (config.enabledProviders || []).includes('codexCli'), detail: 'ChatGPT 로그인됨', models: ['gpt-6.2-sol'],
+    }]);
+    try {
+      render(<App />);
+      fireEvent.click(screen.getByRole('button', { name: '설정' }));
+      const wizard = screen.getByTestId('onboarding-wizard');
+      const connect = await within(wizard).findByRole('button', { name: '앱에 연결' });
+      expect(within(wizard).queryByRole('button', { name: 'ChatGPT 로그인' })).not.toBeInTheDocument();
+      fireEvent.click(connect);
+      await waitFor(() => expect(within(wizard).queryByRole('button', { name: '앱에 연결' })).not.toBeInTheDocument());
+      expect(probe.mock.calls.some(([config]) => config.enabledProviders?.includes('codexCli'))).toBe(true);
+    } finally { probe.mockRestore(); }
+  });
+
   test('opens the settings cards when an AI provider is already connected', async () => {
     window.localStorage.setItem('adr_note_settings_v1', JSON.stringify({
       onboardingDone: true,
