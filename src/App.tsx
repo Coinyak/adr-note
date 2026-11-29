@@ -271,7 +271,7 @@ export async function buildPairEvalsForCase(
         ctcae: aiPair?.ctcae || computed.ctcae,
         sae: adr.sae,
         outcome: adr.outcome,
-        source: aiPair ? 'ai' : 'rule',
+        source: aiPair && Boolean(aiPair.who || aiPair.kor || aiPair.naranjo || aiPair.ctcae) ? 'ai' : 'rule',
         korItems: aiPair?.korItems?.length ? aiPair.korItems : aiPair?.kor || !suspect ? undefined : computed.korItems,
         naranjoItems: aiPair?.naranjoItems?.length ? aiPair.naranjoItems : aiPair?.naranjo || !suspect ? undefined : computed.naranjoItems,
       });
