@@ -455,6 +455,32 @@ describe('ADR Note workspace & home library integration', () => {
     expect(screen.getByRole('heading', { name: '어떤 방식으로 AI를 연결할까요?' })).toBeInTheDocument();
   });
 
+  test('로그인 도중 자세한 설정으로 전환해도 개인정보 보호 설정을 보존한다', async () => {
+    let finishLogin!: () => void;
+    const login = vi.spyOn(tauriBridge, 'loginCodexSafe').mockImplementation(() => new Promise<void>((resolve) => { finishLogin = resolve; }));
+    const detect = vi.spyOn(tauriBridge, 'detectProvidersSafe').mockResolvedValue([
+      { id: 'codexCli', label: 'ChatGPT / Codex', category: 'subscription_cli', installed: true, available: false, detail: '로그인 필요', models: [] },
+    ]);
+    try {
+      window.localStorage.setItem('adr_note_settings_v1', JSON.stringify({ onboardingDone: true, llmConfig: { provider: 'auto', maskPhiForCloud: false, enabledProviders: [] } }));
+      render(<App />);
+      fireEvent.click(screen.getByRole('button', { name: '설정' }));
+      const wizard = screen.getByTestId('onboarding-wizard');
+      const loginButton = within(wizard).getByRole('button', { name: 'ChatGPT 로그인' });
+      await waitFor(() => expect(loginButton).toBeEnabled());
+      fireEvent.click(loginButton);
+      fireEvent.click(within(wizard).getByRole('button', { name: '자세한 설정' }));
+      const masking = screen.getByRole('checkbox', { name: '클라우드 전송 시 성명·등록번호 자동 마스킹' });
+      fireEvent.click(masking);
+      await act(async () => { finishLogin(); });
+      expect(masking).toBeChecked();
+      await waitFor(() => expect(JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}').llmConfig).toMatchObject({ provider: 'codexCli', maskPhiForCloud: true }));
+    } finally {
+      login.mockRestore();
+      detect.mockRestore();
+    }
+  });
+
   test('auto-opens single-card deck onboarding on first launch without noisy unconfigured pills', async () => {
     window.localStorage.removeItem('adr_note_settings_v1');
     render(<App />);

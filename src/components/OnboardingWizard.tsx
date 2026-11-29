@@ -1,6 +1,6 @@
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { QUICK_RULE_CHIPS } from '../constants/kaers';
-import { loginCodexSafe, saveSecretSafe } from '../services/tauriBridge';
+import { saveSecretSafe } from '../services/tauriBridge';
 import type {
   LlmConfig,
   PathBCase,
@@ -19,6 +19,7 @@ interface OnboardingWizardProps {
   setLlmConfig: (next: LlmConfig) => void;
   providerStatuses: ProviderStatus[];
   onRefreshProviders: (overrideCfg?: LlmConfig) => Promise<void>;
+  onLoginCodex: () => Promise<void>;
   policy: PolicyMode;
   onChangePolicy: (p: PolicyMode) => void;
   reportConfig: ReportConfig;
@@ -119,6 +120,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   setLlmConfig,
   providerStatuses,
   onRefreshProviders,
+  onLoginCodex,
   policy,
   onChangePolicy,
   reportConfig,
@@ -135,8 +137,6 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   const [keyDraft, setKeyDraft] = useState('');
   const [ruleInput, setRuleInput] = useState('');
   const [loggingIn, setLoggingIn] = useState(false);
-  const llmConfigRef = useRef(llmConfig);
-  llmConfigRef.current = llmConfig;
   const codexStatus = providerStatuses.find((provider) => provider.id === 'codexCli');
 
   const [pbTitle, setPbTitle] = useState('');
@@ -231,21 +231,8 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
                         <button type="button" className="btn-primary-sm" disabled={loggingIn || !codexStatus?.installed} onClick={async () => {
                           setLoggingIn(true);
-                          onToast('브라우저에서 ChatGPT 로그인을 완료해 주세요.');
                           try {
-                            await loginCodexSafe();
-                            const current = llmConfigRef.current;
-                            const nextConfig: LlmConfig = {
-                              ...current,
-                              provider: 'codexCli',
-                              model: '',
-                              enabledProviders: Array.from(new Set([...(current.enabledProviders || []), 'codexCli'])),
-                            };
-                            setLlmConfig(nextConfig);
-                            await onRefreshProviders(nextConfig);
-                            onToast('ChatGPT 연결을 완료했습니다.');
-                          } catch (error) {
-                            onToast(`ChatGPT 로그인 실패: ${String(error)}`);
+                            await onLoginCodex();
                           } finally {
                             setLoggingIn(false);
                           }

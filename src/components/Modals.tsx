@@ -122,6 +122,8 @@ export const Modals: React.FC<ModalsProps> = ({
 }) => {
   const llmConfigRef = useRef(llmConfig);
   llmConfigRef.current = llmConfig;
+  const setLlmConfigRef = useRef(setLlmConfig);
+  setLlmConfigRef.current = setLlmConfig;
   const [ruleInput, setRuleInput] = useState('');
   const [openAiKey, setOpenAiKey] = useState('');
   const [anthropicKey, setAnthropicKey] = useState('');
@@ -244,6 +246,20 @@ export const Modals: React.FC<ModalsProps> = ({
     };
     setLlmConfig(nextCfg);
     await onRefreshProviders(nextCfg);
+  };
+
+  const connectCodex = async () => {
+    onToast('브라우저에서 ChatGPT 로그인을 완료해 주세요.');
+    try {
+      await loginCodexSafe();
+      const current = llmConfigRef.current;
+      const next: LlmConfig = { ...current, provider: 'codexCli', model: '', enabledProviders: Array.from(new Set([...(current.enabledProviders || []), 'codexCli'])) };
+      setLlmConfigRef.current(next);
+      await onRefreshProviders(next);
+      onToast('ChatGPT 연결을 완료했습니다.');
+    } catch (error) {
+      onToast(`ChatGPT 로그인 실패: ${String(error)}`);
+    }
   };
 
   const setProviderVisibleModels = (providerId: string, nextModels: string[]) => {
@@ -501,13 +517,7 @@ export const Modals: React.FC<ModalsProps> = ({
                     <span><b>{p.label}</b><br /><span style={{ color: 'var(--ink-muted)', fontSize: 10.5 }}>{p.detail}</span></span>
                     {p.id === 'codexCli' && (
                       <span style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-                      <button type="button" className="btn-xs" disabled={!p.installed} onClick={() => {
-                        onToast('브라우저에서 ChatGPT 로그인을 완료해 주세요.');
-                        void loginCodexSafe().then(async () => {
-                          await toggleEnabledProvider(p.id, true);
-                          onToast('ChatGPT 로그인을 완료했습니다.');
-                        }).catch((error) => onToast(`로그인 실패: ${String(error)}`));
-                      }}>ChatGPT 로그인</button>
+                      <button type="button" className="btn-xs" disabled={!p.installed} onClick={() => { void connectCodex(); }}>ChatGPT 로그인</button>
                       {!p.installed && <a href="https://developers.openai.com/codex/cli" target="_blank" rel="noopener noreferrer">Codex 설치 안내 ↗</a>}
                       </span>
                     )}
@@ -1325,6 +1335,7 @@ export const Modals: React.FC<ModalsProps> = ({
           setLlmConfig={setLlmConfig}
           providerStatuses={providerStatuses}
           onRefreshProviders={onRefreshProviders}
+          onLoginCodex={connectCodex}
           policy={policy}
           onChangePolicy={onChangePolicy}
           reportConfig={reportConfig}

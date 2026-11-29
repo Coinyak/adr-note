@@ -122,6 +122,17 @@ describe('쌍별(의심약 × 이상반응) 인과성 계산', () => {
     expect(result[0].drug).toBe('');
     expect(result[0].who).toBe('미평가');
   });
+  test('용량이 다른 동일 성분 약물을 각각 보존하고 다시 식별한다', async () => {
+    const c = twoPairCase();
+    c.adrRows = [adrRow({ term: '발진' })];
+    c.suspectRows = [suspectRow({ drug: 'ceftriaxone (1g IV)' }), suspectRow({ drug: 'ceftriaxone (2g IV)' })];
+    c.concomRows = [];
+    const pairs = c.suspectRows.map((row, index): PairEval => ({ id: String(index), term: '발진', drug: row.drug, who: 'Possible', kor: '', naranjo: '', ctcae: '', sae: '', outcome: '' }));
+    const result = await buildPairEvalsForCase(c, 'clinical', pairs);
+    expect(result.map((pair) => pair.drug)).toEqual(['ceftriaxone (1g IV)', 'ceftriaxone (2g IV)']);
+    const ambiguous = await buildPairEvalsForCase(c, 'clinical', [{ ...pairs[0], drug: 'ceftriaxone' }]);
+    expect(ambiguous[0].who).toBe('미평가');
+  });
   test('서로 다른 사건과 병용약의 독립 평가를 유지한다', async () => {
     const c = twoPairCase();
     c.adrRows = ['저혈당', '횡문근융해', '세로토닌 증후군'].map((term) => adrRow({ term, sae: '중대 (의학적으로 중요)', outcome: '회복됨' }));

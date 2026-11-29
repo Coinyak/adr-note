@@ -429,7 +429,20 @@ pub async fn login_codex() -> Result<(), String> {
     let binary = resolve_binary("codex").ok_or("Codex CLI가 설치되어 있지 않습니다.")?;
     let mut command = Command::new(binary);
     command.arg("login").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
-    let status = tokio::time::timeout(std::time::Duration::from_secs(180), command.status())
+    let run = async {
+        #[cfg(not(windows))]
+        { command.status().await }
+        #[cfg(windows)]
+        {
+            use process_wrap::tokio::{CommandWrap, JobObject, KillOnDrop};
+            let mut wrapped = CommandWrap::from(command);
+            wrapped.wrap(JobObject);
+            wrapped.wrap(KillOnDrop);
+            let child = wrapped.spawn()?;
+            Ok::<_, std::io::Error>(Box::into_pin(child.wait_with_output()).await?.status)
+        }
+    };
+    let status = tokio::time::timeout(std::time::Duration::from_secs(180), run)
         .await.map_err(|_| "ChatGPT 로그인 시간이 초과되었습니다.".to_string())?
         .map_err(|error| format!("Codex 로그인 실행 실패: {error}"))?;
     if status.success() { Ok(()) } else { Err("ChatGPT 로그인에 실패했습니다. Codex 로그인 상태를 확인해 주세요.".into()) }

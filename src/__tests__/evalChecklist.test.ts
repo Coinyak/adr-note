@@ -93,6 +93,8 @@ describe('pair (의심약 × 이상반응) 단위 팩트 도출', () => {
 
     const severe = deriveClinicalFactsForPair(c, { ...c.adrRows[0], sae: '중대 (생명을 위협함)' }, null);
     expect(severe.ctcaeGrade).toBe(0);
+    expect(deriveClinicalFactsForPair(c, { ...c.adrRows[0], sae: '사망' }, null).saeMedicallyImportant).toBe(true);
+    expect(deriveClinicalFactsForPair(c, { ...c.adrRows[0], sae: '생명 위협' }, null).saeMedicallyImportant).toBe(true);
     const mild = deriveClinicalFactsForPair(c, { ...c.adrRows[0], sae: '비중대' }, null);
     expect(mild.ctcaeGrade).toBe(0);
   });

@@ -24,7 +24,9 @@ test('서로 다른 체중은 확인을 요청하고 기존 값을 유지한다'
   expect(collectCaseDateAndFieldWarnings(c)).toContain('체중 값이 서로 달라 확인이 필요합니다.');
   const proposal = buildStructuredProposals({ patient: { weight: '68 kg' } }, c).find((item) => item.kind === 'patient')!;
   expect(proposal.warning).toContain('확인');
-  expect(applyStructuredProposal(c, proposal).meta.find((field) => field.k === '체중')?.v).toBe('70 kg');
+  const held = applyStructuredProposal(c, proposal);
+  expect(held.meta.find((field) => field.k === '체중')?.v).toBe('70 kg');
+  expect(held.pendingProposals?.find((item) => item.id === proposal.id)?.applied).toBe(false);
 });
 
 test('미상 체중은 숫자 체중으로 보완한다', () => {

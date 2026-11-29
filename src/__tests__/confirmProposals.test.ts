@@ -146,6 +146,14 @@ describe('확인 카드 제안 생성과 적용', () => {
     expect(result.pendingProposals?.[0].applied).toBe(false);
     expect(result.pendingProposals?.[0].warning).toContain('확인');
   });
+
+  test('제안된 증상이 일부 누락되면 묶지 않는다', () => {
+    const proposal: StructuredProposal = { id: 'partial', kind: 'symptomGroup', label: '증상 묶기', summary: '', payload: { symptoms: ['발열', '오한', '호흡곤란'], diagnosis: '주입관련반응' }, applied: false };
+    const c = symptomCase();
+    const result = applyStructuredProposal({ ...c, pendingProposals: [proposal] }, proposal);
+    expect(result.adrRows).toEqual(c.adrRows);
+    expect(result.pendingProposals?.[0].warning).toContain('찾지 못했습니다');
+  });
   test('분리·증상 묶기 제안은 확인 전용 카드로 만들어진다', () => {
     const parsed = parseAdrUpdateResponse(
       '```adr-update\n' +
@@ -195,6 +203,8 @@ describe('확인 카드 제안 생성과 적용', () => {
     expect(merged.timeNote).toContain('BP 80/35');
     expect(merged.sae).toBe('중대 (의학적으로 중요)');
     expect(merged.outcome).toBe('회복됨');
+    expect(merged.action).toContain('해열제');
+    expect(applied.evalSummary.who).toBe('미평가');
     expect(applied.pendingProposals?.[0].applied).toBe(true);
     // 묶여 사라진 증상 행의 쌍별 평가만 정리되고 남은 행은 유지된다
     expect(applied.evalSummary.pairEvals?.map((p) => p.term)).toEqual([]);

@@ -203,6 +203,16 @@ function drugNameMatches(name: string, query: string): boolean {
   return false;
 }
 
+function replacesProposedSymptoms(proposal: StructuredProposal, proposals: StructuredProposal[], current: AdrCase): boolean {
+  if (proposal.kind !== 'adr' || !Array.isArray(proposal.payload.adrRows)) return false;
+  const terms = new Set(proposal.payload.adrRows.map((row) => String(row?.term || '').trim()));
+  return proposals.filter((item) => item.kind === 'symptomGroup').some((group) => {
+    const symptoms = Array.isArray(group.payload.symptoms) ? group.payload.symptoms.map((s) => String(s).trim()) : [];
+    const diagnosis = String(group.payload.diagnosis || '').trim();
+    return Boolean(diagnosis && terms.has(diagnosis)) || current.adrRows.some((row) => symptoms.includes(row.term.trim()) && !terms.has(row.term.trim()));
+  });
+}
+
 export async function buildPairEvalsForCase(
   c: AdrCase,
   policy: PolicyMode,
@@ -218,11 +228,10 @@ export async function buildPairEvalsForCase(
     const termPairs = prevList.filter((p) => p.term.trim() === adr.term.trim());
     for (const candidate of termPairs.length ? termPairs : [undefined]) {
       const pairDrug = candidate?.drug.trim().toLowerCase();
-      const matchedSuspect = pairDrug
-        ? [...suspects, ...c.concomRows.map((row) => ({ ...row, meddraCode: '', rechallenge: '', lot: '' }))].find((s) => {
-            return drugNameMatches(s.drug, pairDrug);
-          })
-        : undefined;
+      const drugs = [...suspects, ...c.concomRows.map((row) => ({ ...row, meddraCode: '', rechallenge: '', lot: '' }))];
+      const exact = pairDrug ? drugs.filter((s) => s.drug.trim().toLowerCase() === pairDrug) : [];
+      const matches = pairDrug && exact.length === 0 ? drugs.filter((s) => drugNameMatches(s.drug, pairDrug)) : exact;
+      const matchedSuspect = matches.length === 1 ? matches[0] : undefined;
       const aiPair = pairDrug && !matchedSuspect ? undefined : candidate;
       const suspect = matchedSuspect ?? (!pairDrug && suspects.length === 1 ? suspects[0] : null);
       const facts = deriveClinicalFactsForPair(c, adr, suspect);
@@ -249,7 +258,7 @@ export async function buildPairEvalsForCase(
       out.push({
         id: `pair_${i}_${out.length}_${adr.term}`,
         term: adr.term,
-        drug: (suspect?.drug || '').split('(')[0].trim(),
+        drug: suspect?.drug.trim() || '',
         who: suspect ? (aiPair?.who || computed.who) : '미평가',
         kor: suspect ? (aiPair?.kor || computed.kor) : '미평가',
         naranjo: suspect ? (aiPair?.naranjo || computed.naranjo) : '미평가',
@@ -794,6 +803,11 @@ export const App: React.FC = () => {
       ? proposal.payload.events.filter((event): event is { term: string; drug?: string } => Boolean(event && typeof event === 'object' && typeof event.term === 'string'))
       : [];
     if (events.length === 0) return;
+    if (events.some((ev) => !target.adrRows.some((row) => row.term.trim() === ev.term.trim()))) {
+      updateCaseById(target.id, (c) => ({ ...c, pendingProposals: (c.pendingProposals || []).map((p) => p.id === proposalId ? { ...p, warning: '이상반응명이 변경되어 분리할 사건을 찾지 못했습니다. 표를 확인하고 다시 리뷰해 주세요.' } : p) }));
+      showToast('분리할 사건이 현재 표와 달라 적용하지 않았습니다.');
+      return;
+    }
 
     const realSuspects = target.suspectRows.filter((s) => !isPlaceholderText(s.drug));
     const pairEvals = target.evalSummary.pairEvals || [];
@@ -1256,7 +1270,7 @@ export const App: React.FC = () => {
           aiMeta = `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`;
           if (parsed && parsed.ok) {
             const proposals = buildStructuredProposals(parsed.data, working, parsed.warnings);
-            for (const prop of proposals.filter((p) => !isConfirmOnlyProposal(p.kind))) {
+            for (const prop of proposals.filter((p) => !isConfirmOnlyProposal(p.kind) && !replacesProposedSymptoms(p, proposals, working))) {
               working = applyStructuredProposal(working, prop);
               changedCount += 1;
             }
@@ -1566,7 +1580,7 @@ export const App: React.FC = () => {
             workingCase,
             parsed.warnings
           );
-          for (const prop of proposals.filter((item) => !isConfirmOnlyProposal(item.kind))) {
+          for (const prop of proposals.filter((item) => !isConfirmOnlyProposal(item.kind) && !replacesProposedSymptoms(item, proposals, workingCase))) {
             workingCase = applyStructuredProposal(workingCase, prop);
             appliedFields.push(prop.label);
           }

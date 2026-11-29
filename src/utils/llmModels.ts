@@ -19,8 +19,7 @@ export function getVisibleModelsForProvider(p: ProviderStatus, llmConfig: LlmCon
   if (vm && Object.prototype.hasOwnProperty.call(vm, p.id)) {
     const selected = Array.from(new Set(vm[p.id] || []));
     if (selected.length && p.models?.length) {
-      const detected = selected.filter((model) => p.models.includes(model));
-      return detected.length ? detected : Array.from(new Set(p.models));
+      return selected.some((model) => p.models.includes(model)) ? selected : Array.from(new Set([...selected, ...p.models]));
     }
     return selected;
   }

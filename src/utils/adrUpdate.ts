@@ -1154,6 +1154,15 @@ export function buildTimelineFromCase(c: AdrCase): TimelineEvent[] {
 export function applyStructuredProposal(prev: AdrCase, proposal: StructuredProposal): AdrCase {
   // 보고서 분리는 문서를 새로 만드는 동작이라 App(화면) 단계에서만 실행한다.
   if (proposal.kind === 'split') return prev;
+  if (proposal.kind === 'patient' && proposal.payload.patient) {
+    const incoming = String((proposal.payload.patient as ParsedPatientPatch).weight || '').match(/\d+(?:\.\d+)?/)?.[0];
+    const existing = prev.meta.find((field) => field.k === '체중')?.v.match(/\d+(?:\.\d+)?/)?.[0];
+    if (incoming && existing && Number(incoming) !== Number(existing)) {
+      const pending = prev.pendingProposals || [];
+      const held = { ...proposal, applied: false, warning: '기존 체중과 제안 체중이 다릅니다. 환자 정보를 확인한 뒤 다시 적용해 주세요.' };
+      return { ...prev, pendingProposals: pending.some((item) => item.id === proposal.id) ? pending.map((item) => item.id === proposal.id ? held : item) : [...pending, held] };
+    }
+  }
   let next: AdrCase = { ...prev };
   if (proposal.kind === 'title' && typeof proposal.payload.title === 'string') {
     next.title = proposal.payload.title;
@@ -1183,15 +1192,15 @@ export function applyStructuredProposal(prev: AdrCase, proposal: StructuredPropo
     next.isBlank = false;
   } else if (proposal.kind === 'symptomGroup') {
     // 사용자가 적용을 눌렀을 때만 증상 행을 하나의 진단명 행으로 묶는다.
-    const symptoms = (Array.isArray(proposal.payload.symptoms) ? proposal.payload.symptoms : [])
+    const symptoms = Array.from(new Set((Array.isArray(proposal.payload.symptoms) ? proposal.payload.symptoms : [])
       .map((s) => String(s || '').trim())
-      .filter(Boolean);
+      .filter(Boolean)));
     const diagnosis = String(proposal.payload.diagnosis || '').trim();
     const matchedIdx: number[] = [];
     next.adrRows.forEach((r, idx) => {
       if (symptoms.includes(r.term.trim())) matchedIdx.push(idx);
     });
-    if (diagnosis && matchedIdx.length >= 2) {
+    if (diagnosis && symptoms.length >= 2 && symptoms.every((symptom) => next.adrRows.some((row) => row.term.trim() === symptom))) {
       const matched = matchedIdx.map((i) => next.adrRows[i]);
       const differs = (pick: (r: AdrRow) => string) => new Set(matched.map((row) => pick(row).trim()).filter(Boolean)).size > 1;
       if (differs((r) => r.startDate) || differs((r) => r.endDate) || differs((r) => r.outcome)) {
@@ -1220,7 +1229,7 @@ export function applyStructuredProposal(prev: AdrCase, proposal: StructuredPropo
         timeNote: Array.from(new Set(matched.map((r) => r.timeNote.trim()).filter(Boolean))).join(' · '),
         outcome: firstNonEmpty((r) => r.outcome),
         sae: matched.map((r) => r.sae).reduce((worst, cur) => (saeRank(cur) > saeRank(worst) ? cur : worst), ''),
-        action: firstNonEmpty((r) => r.action),
+        action: Array.from(new Set(matched.map((r) => r.action.trim()).filter(Boolean))).join(' · '),
       };
       const drop = new Set(matchedIdx);
       next.adrRows = next.adrRows
@@ -1230,7 +1239,7 @@ export function applyStructuredProposal(prev: AdrCase, proposal: StructuredPropo
       // 묶인 증상의 쌍별 평가 항목은 더 이상 대응 행이 없으므로 정리한다.
       const keptTerms = new Set(next.adrRows.map((r) => r.term.trim()));
       const keptPairs = (next.evalSummary.pairEvals || []).filter((p) => keptTerms.has(p.term.trim()));
-      next.evalSummary = { ...next.evalSummary, pairEvals: keptPairs };
+      next.evalSummary = { ...next.evalSummary, who: '미평가', kor: '미평가', naranjo: '미평가', ctcae: '미평가', pairEvals: keptPairs, whoChecks: undefined, korItems: undefined, naranjoItems: undefined, ctcaeGrades: undefined, saeItems: undefined };
     } else {
       // 표에 묶을 증상 행이 없으면 반영하지 않고 이유만 카드에 표시한다.
       next.pendingProposals = (next.pendingProposals || []).map((p) =>

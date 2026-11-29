@@ -172,7 +172,7 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
   // 중대성은 사건(행)마다 판단하고, 하나라도 중대하면 보고서 전체를 중대 보고로 표시한다.
   const saeFlags = c.adrRows.map((a) => a.sae.trim()).filter(Boolean);
   const saeHosp = saeFlags.some((s) => /입원/.test(s));
-  const saeMedImp = saeFlags.some((s) => /중대/.test(s) && !/비중대/.test(s));
+  const saeMedImp = saeFlags.some((s) => !/비중대/.test(s) && /중대|사망|생명|장애|기형|입원/.test(s));
   return {
     temporalOk: realSuspects.length > 0 || realAdrs.length > 0 ? true : null,
     dechallengeImproved: hasStopped ? true : null,
@@ -225,7 +225,7 @@ export function deriveClinicalFactsForPair(
     : false;
   const sae = adr.sae || '';
   const saeHosp = /입원/.test(sae);
-  const saeMedImp = /중대/.test(sae) && !/비중대/.test(sae);
+  const saeMedImp = !/비중대/.test(sae) && /중대|사망|생명|장애|기형|입원/.test(sae);
   return {
     temporalOk,
     dechallengeImproved: hasStopped ? true : null,
