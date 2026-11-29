@@ -141,7 +141,7 @@ jobs:
       - name: Check Apple Silicon macOS architecture
         if: matrix.platform == 'macos-latest'
         shell: bash
-        run: lipo -verify_arch arm64 "src-tauri/target/aarch64-apple-darwin/release/bundle/macos/ADR Note.app/Contents/MacOS/adr-note"
+        run: lipo "src-tauri/target/aarch64-apple-darwin/release/bundle/macos/ADR Note.app/Contents/MacOS/adr-note" -verify_arch arm64
       - name: Verify and notarize macOS release
         if: startsWith(github.ref, 'refs/tags/v') && matrix.platform == 'macos-latest'
         shell: bash
