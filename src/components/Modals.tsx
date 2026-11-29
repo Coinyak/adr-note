@@ -150,7 +150,7 @@ export const Modals: React.FC<ModalsProps> = ({
   const [meddraLang, setMeddraLang] = useState<'ko' | 'en'>('ko');
   const [meddraQuery, setMeddraQuery] = useState('');
   const [meddraHits, setMeddraHits] = useState<MeddraSearchHit[]>([]);
-  const [mcpLog, setMcpLog] = useState('설정을 등록한 뒤 해당 앱에서 연결을 확인하세요.');
+  const [mcpLog, setMcpLog] = useState('등록 상태는 이 화면에서 확인할 수 없습니다.');
   const [selectedTimelineIdx, setSelectedTimelineIdx] = useState<number | null>(null);
 
   useEffect(() => {
@@ -1315,27 +1315,37 @@ export const Modals: React.FC<ModalsProps> = ({
 
   const renderMcpPanel = () => (
     <>
+      <div className="card">
+        <div className="card-head"><strong>다른 앱에서 ADR Note 도구 사용하기</strong></div>
+        <p>Codex·Claude 등에서 ADR Note 도구를 사용할 수 있습니다.</p>
+        <ul style={{ margin: '6px 0 0', paddingLeft: 20 }}>
+          <li>주의해야 할 의학 약어 검사</li>
+          <li>약물 정보 사이트 링크 생성</li>
+          <li>로컬 MedDRA 용어 검색</li>
+        </ul>
+      </div>
+      <p style={{ color: 'var(--ink-soft)' }}>설정 저장 후 해당 앱에서 연결을 확인하세요.</p>
       <div className="two-col">
         {['ChatGPT Desktop (Codex)', 'Claude Desktop', 'Antigravity / Cursor'].map((cli) => (
           <div key={cli} className="card">
-            <div className="card-head"><strong>{cli}</strong></div>
+            <div className="card-head"><strong>{cli === 'ChatGPT Desktop (Codex)' ? 'Codex' : cli}</strong></div>
             <button
               type="button"
               className="btn-xs primary"
               onClick={async () => {
                 try {
                   const res = await registerMcpClientSafe(cli);
-                  const msg = res ? `${cli} 설정을 저장했습니다 (${res.configPath}). 클라이언트에서 연결을 확인해 주세요.` : '데스크톱 앱에서 등록해 주세요.';
+                  const msg = res ? `${cli === 'ChatGPT Desktop (Codex)' ? 'Codex' : cli}에 ADR Note 도구 설정을 저장했습니다 (${res.configPath}). 해당 앱에서 실제 연결을 확인해 주세요.` : '데스크톱 앱에서 등록해 주세요.';
                   setMcpLog(msg);
                   onToast(msg);
                 } catch (error) {
-                  const msg = `MCP 설정 등록 실패: ${String(error)}`;
+                  const msg = `다른 앱에 도구 설정 저장 실패: ${String(error)}`;
                   setMcpLog(msg);
                   onToast(msg);
                 }
               }}
             >
-              설정 등록
+              사용 설정 저장
             </button>
           </div>
         ))}
@@ -1403,7 +1413,7 @@ export const Modals: React.FC<ModalsProps> = ({
                 ['medicalApi', '공공데이터 · 의학 API'],
                 ['report', '보고서 · 기준'],
                 ['ref', '참고자료 · MedDRA'],
-                ['mcp', 'MCP 연결'],
+                ['mcp', '다른 앱에서 사용 (MCP)'],
               ] as const
             ).map(([k, lbl]) => (
               <button
@@ -1931,7 +1941,7 @@ export const Modals: React.FC<ModalsProps> = ({
       {/* MCP 연결 */}
       {activeModal === 'mcp' && (
         <div className="modal">
-          <div className="modal-head"><h3>MCP 연결</h3><button type="button" className="icon-xs" onClick={closeModal}>✕</button></div>
+          <div className="modal-head"><h3>다른 앱에서 ADR Note 도구 사용 (MCP)</h3><button type="button" className="icon-xs" onClick={closeModal}>✕</button></div>
           <div className="modal-body">{renderMcpPanel()}</div>
         </div>
       )}
