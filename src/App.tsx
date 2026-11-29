@@ -211,7 +211,7 @@ export const App: React.FC = () => {
   const [activeThreadId, setActiveThreadId] = useState<string>(() => `thread_${Date.now()}`);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [activeModal, setActiveModal] = useState<string | null>(null);
-  const [settingsMode, setSettingsMode] = useState<SettingsMode>('detailed');
+  const [settingsMode, setSettingsMode] = useState<SettingsMode>('card');
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('ai');
   const [modalSubTab, setModalSubTab] = useState<string>('wiki');
   const [toastMsg, setToastMsg] = useState<string>('');
@@ -482,7 +482,7 @@ export const App: React.FC = () => {
 
   const openUnifiedModal = (m: string, sub?: string) => {
     if (m === 'settings') {
-      setSettingsMode(sub === 'card' ? 'card' : 'detailed');
+      setSettingsMode(sub === 'detailed' ? 'detailed' : 'card');
       setActiveModal('settings');
       return;
     }

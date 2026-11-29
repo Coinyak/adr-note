@@ -298,8 +298,11 @@ describe('ADR Note workspace & home library integration', () => {
     fireEvent.click(historyPop.querySelector('.history-row-open') as HTMLButtonElement);
     expect(screen.getByText('와파린 출혈 확인')).toBeInTheDocument();
 
-    // Unified Settings: switch Card <-> Detailed and save 식약처 공공데이터 API key
+    // Unified Settings: defaults to Card view first -> switch Detailed <-> Card and save 식약처 공공데이터 API key
     fireEvent.click(within(topShell).getByRole('button', { name: '설정' }));
+    expect(screen.getByTestId('onboarding-wizard')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '자세한 설정' }));
     expect(screen.getByTestId('detailed-settings-modal')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '간편 설정 (카드형)' }));

@@ -136,7 +136,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           <button
             type="button"
             className="util-link-btn"
-            onClick={() => onOpenModal('settings', 'detailed')}
+            onClick={() => onOpenModal('settings', 'card')}
             title="설정"
           >
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: 4, verticalAlign: -2 }}>
