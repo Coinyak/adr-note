@@ -137,7 +137,7 @@ jobs:
       - name: Test Keychain migration without user credentials
         if: matrix.platform == 'macos-latest'
         shell: bash
-        run: cargo test --release --target aarch64-apple-darwin --manifest-path src-tauri/Cargo.toml --lib keychain_migration_preserves_legacy_on_failure_and_conflict
+        run: cargo test --release --target aarch64-apple-darwin --manifest-path src-tauri/Cargo.toml --lib keychain_migration
       - name: Check Apple Silicon macOS architecture
         if: matrix.platform == 'macos-latest'
         shell: bash

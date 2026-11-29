@@ -426,7 +426,26 @@ fn read_or_migrate_keychain(store: &impl SecretKeychain, legacy: &Path) -> Resul
         let verified: HashMap<String, String> = serde_json::from_slice(&verified).map_err(|e| e.to_string())?;
         if verified != old { return Err("키체인 저장 확인에 실패했습니다. 기존 파일은 보존됩니다.".into()); }
     }
-    fs::remove_file(legacy).map_err(|e| format!("기존 API 키 파일 정리 실패 (키체인에는 저장됨): {e}"))?;
+    // Move the exact file aside before removing it. An older app may still be writing
+    // a new secrets.json; never unlink a replacement that appeared during migration.
+    let staged = legacy.with_extension(format!("json.migrating-{}", uuid::Uuid::new_v4()));
+    fs::rename(legacy, &staged).map_err(|e| format!("기존 API 키 파일 이전 실패: {e}"))?;
+    let staged_values = read_secrets_unlocked(&staged);
+    if !matches!(&staged_values, Ok(values) if values == &old) {
+        // A concurrent writer changed the file. create a link only if the original
+        // path is still free; otherwise retain the staged copy for recovery.
+        let preserved = if fs::hard_link(&staged, legacy).is_ok() {
+            let _ = fs::remove_file(&staged);
+            legacy
+        } else {
+            staged.as_path()
+        };
+        return Err(format!("이전 중 API 키 파일이 변경되어 중단했습니다. 기존 파일 보존 위치: {}", preserved.display()));
+    }
+    fs::remove_file(&staged).map_err(|e| format!("기존 API 키 파일 정리 실패 (키체인에는 저장됨): {e}"))?;
+    if legacy.exists() {
+        return Err("이전 중 다른 앱이 API 키 파일을 다시 저장했습니다. 해당 파일은 보존됩니다.".into());
+    }
     Ok(old)
 }
 
@@ -1554,6 +1573,28 @@ mod tests {
         assert_eq!(values.get("openai_api_key").unwrap(), "synthetic");
         assert!(!file.exists());
         assert_eq!(read_or_migrate_keychain(&good, &file).unwrap(), values);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn keychain_migration_does_not_delete_concurrent_legacy_update() {
+        use std::cell::RefCell;
+        struct ConcurrentStore { data: RefCell<Option<Vec<u8>>>, path: PathBuf }
+        impl SecretKeychain for ConcurrentStore {
+            fn read(&self) -> Result<Option<Vec<u8>>, String> { Ok(self.data.borrow().clone()) }
+            fn write(&self, data: &[u8]) -> Result<(), String> {
+                *self.data.borrow_mut() = Some(data.to_vec());
+                fs::write(&self.path, br#"{"openai_api_key":"newer"}"#).unwrap();
+                Ok(())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("secrets.json");
+        fs::write(&path, br#"{"openai_api_key":"original"}"#).unwrap();
+        let store = ConcurrentStore { data: RefCell::new(None), path: path.clone() };
+        assert!(read_or_migrate_keychain(&store, &path).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), r#"{"openai_api_key":"newer"}"#);
+        assert!(String::from_utf8(store.read().unwrap().unwrap()).unwrap().contains("original"));
     }
 
     #[test]
