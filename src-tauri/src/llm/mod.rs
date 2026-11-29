@@ -914,7 +914,7 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
                 let prompt = if is_windows_batch { full_prompt.as_bytes() } else { b"" };
                 let (write_result, output) = tokio::join!(
                     async move { stdin.write_all(prompt).await },
-                    child.wait_with_output(),
+                    Box::into_pin(child.wait_with_output()),
                 );
                 let output = output?;
                 if output.status.success() {
