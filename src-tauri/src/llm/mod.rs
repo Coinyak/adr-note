@@ -165,6 +165,17 @@ pub fn build_cli_args_with_options(
     }
 }
 
+fn prepare_windows_cli_stdin(kind: &ProviderKind, args: &mut Vec<String>, windows: bool, batch: bool) -> bool {
+    if !windows || (!batch && *kind != ProviderKind::CodexCli) { return false; }
+    match kind {
+        ProviderKind::CodexCli => *args.last_mut().expect("Codex prompt argument") = "-".into(),
+        ProviderKind::ClaudeCli => args.truncate(args.len() - 2),
+        ProviderKind::GeminiCli => *args.last_mut().expect("Gemini prompt argument") = "Follow the request supplied on standard input.".into(),
+        _ => return false,
+    }
+    true
+}
+
 fn is_loopback_url(parsed: &url::Url) -> bool {
     match parsed.host() {
         Some(url::Host::Domain(host)) => host.eq_ignore_ascii_case("localhost"),
@@ -1083,17 +1094,7 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
             && bin.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
                 ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat")
             });
-        if is_windows_batch {
-            // Windows batch launchers reject multiline arguments, so pass the prompt on stdin.
-            match effective {
-                ProviderKind::CodexCli => *args.last_mut().unwrap() = "-".into(),
-                ProviderKind::ClaudeCli => args.truncate(args.len() - 2),
-                ProviderKind::GeminiCli => {
-                    *args.last_mut().unwrap() = "Follow the request supplied on standard input.".into();
-                }
-                _ => unreachable!("only subscription CLI providers have command arguments"),
-            }
-        }
+        let _use_stdin = prepare_windows_cli_stdin(&effective, &mut args, cfg!(windows), is_windows_batch);
 
         let mut command = Command::new(bin);
         command.args(&args).stdin(Stdio::null()).kill_on_drop(true);
@@ -1112,7 +1113,7 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
                 wrapped.wrap(KillOnDrop);
                 let mut child = wrapped.spawn()?;
                 let mut stdin = child.stdin().take().expect("piped CLI stdin");
-                let prompt = if is_windows_batch { full_prompt.as_bytes() } else { b"" };
+                let prompt = if _use_stdin { full_prompt.as_bytes() } else { b"" };
                 let (write_result, output) = tokio::join!(
                     async move { stdin.write_all(prompt).await },
                     Box::into_pin(child.wait_with_output()),
@@ -1405,6 +1406,18 @@ mod tests {
         assert_eq!(bin, "claude");
         assert!(args.iter().any(|a| a == "-p" || a == "--print"));
         assert!(args.iter().any(|a| a.contains("tools")));
+    }
+
+    #[test]
+    fn windows_managed_codex_sends_long_prompts_via_stdin() {
+        let prompt = "가".repeat(34_000);
+        let (_, mut args) = build_cli_args(&ProviderKind::CodexCli, &prompt).unwrap();
+        assert!(prepare_windows_cli_stdin(&ProviderKind::CodexCli, &mut args, true, false));
+        assert_eq!(args.last().map(String::as_str), Some("-"));
+        assert!(!args.iter().any(|arg| arg == &prompt));
+        let (_, mut native_args) = build_cli_args(&ProviderKind::ClaudeCli, &prompt).unwrap();
+        assert!(!prepare_windows_cli_stdin(&ProviderKind::ClaudeCli, &mut native_args, true, false));
+        assert_eq!(native_args.last(), Some(&prompt));
     }
 
     #[test]
