@@ -366,10 +366,16 @@ describe('ADR Note workspace & home library integration', () => {
     expect(within(rightPane).queryByRole('button', { name: '다시 첨삭' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /분석 패널/ }));
     expect(document.getElementById('workspaceGrid')).toHaveClass('right-hidden');
+    const revisedBody = 'vancomycin 1g 투여 후 발진 발생해 중단햇음. 숨 안참.';
+    fireEvent.click(screen.getByTestId('ruby-inline-editor'));
+    detailEditor.textContent = revisedBody;
+    fireEvent.input(detailEditor);
+    fireEvent.blur(detailEditor);
     fireEvent.click(rerunEdit);
-    await waitFor(() => expect(rerunEdit).toBeEnabled());
-    expect(screen.getByTestId('ruby-inline-editor')).toHaveTextContent('중단하였고');
-    expect(detailEditor.textContent).toContain('중단햇고');
+    await waitFor(() => {
+      expect(within(screen.getByTestId('ruby-inline-editor')).getByText('중단하였음')).toHaveClass('hl-rt');
+    });
+    expect(detailEditor.textContent).toBe(revisedBody);
     fireEvent.click(screen.getByRole('button', { name: /분석 패널/ }));
 
     // 2. Editable KAERS tables with clean empty defaults & invalid date warning
