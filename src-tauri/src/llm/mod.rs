@@ -384,14 +384,76 @@ pub fn load_secret_at(path: &Path, secret_name: &str) -> Result<Option<String>, 
     Ok(map.get(secret_name).filter(|s| !s.is_empty()).cloned())
 }
 
+#[cfg(target_os = "macos")]
+trait SecretKeychain {
+    fn read(&self) -> Result<Option<Vec<u8>>, String>;
+    fn write(&self, data: &[u8]) -> Result<(), String>;
+}
+
+#[cfg(target_os = "macos")]
+struct MacKeychain;
+
+#[cfg(target_os = "macos")]
+impl SecretKeychain for MacKeychain {
+    fn read(&self) -> Result<Option<Vec<u8>>, String> {
+        match security_framework::passwords::get_generic_password(SECRETS_APP_DIR, "api-keys-v1") {
+            Ok(data) => Ok(Some(data)),
+            Err(err) if err.code() == -25300 => Ok(None), // errSecItemNotFound
+            Err(err) => Err(format!("macOS 키체인 읽기 실패: {err}")),
+        }
+    }
+    fn write(&self, data: &[u8]) -> Result<(), String> {
+        security_framework::passwords::set_generic_password(SECRETS_APP_DIR, "api-keys-v1", data)
+            .map_err(|err| format!("macOS 키체인 저장 실패: {err}"))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn read_or_migrate_keychain(store: &impl SecretKeychain, legacy: &Path) -> Result<HashMap<String, String>, String> {
+    let stored = store.read()?;
+    let existing: Option<HashMap<String, String>> = stored.as_deref().map(serde_json::from_slice).transpose()
+        .map_err(|e| format!("키체인 API 키 데이터 오류: {e}"))?;
+    if !legacy.exists() { return Ok(existing.unwrap_or_default()); }
+    let old = read_secrets_unlocked(legacy)?;
+    if let Some(ref values) = existing {
+        if values != &old {
+            return Err("기존 API 키 파일과 키체인의 내용이 달라 자동 이전을 중단했습니다. 기존 파일은 보존됩니다.".into());
+        }
+    } else {
+        let bytes = serde_json::to_vec(&old).map_err(|e| e.to_string())?;
+        store.write(&bytes)?;
+        let verified = store.read()?.ok_or("키체인 저장 확인에 실패했습니다.")?;
+        let verified: HashMap<String, String> = serde_json::from_slice(&verified).map_err(|e| e.to_string())?;
+        if verified != old { return Err("키체인 저장 확인에 실패했습니다. 기존 파일은 보존됩니다.".into()); }
+    }
+    fs::remove_file(legacy).map_err(|e| format!("기존 API 키 파일 정리 실패 (키체인에는 저장됨): {e}"))?;
+    Ok(old)
+}
+
 pub fn store_secret(secret_name: &str, value: &str) -> Result<(), String> {
     let path = secrets_file_path()?;
-    store_secret_at(&path, secret_name, value)
+    #[cfg(target_os = "macos")]
+    {
+        let _guard = SECRETS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = read_or_migrate_keychain(&MacKeychain, &path)?;
+        if value.trim().is_empty() { map.remove(secret_name); } else { map.insert(secret_name.to_string(), value.trim().to_string()); }
+        let bytes = serde_json::to_vec(&map).map_err(|e| e.to_string())?;
+        MacKeychain.write(&bytes)
+    }
+    #[cfg(not(target_os = "macos"))]
+    { store_secret_at(&path, secret_name, value) }
 }
 
 pub fn load_secret(secret_name: &str) -> Result<Option<String>, String> {
     let path = secrets_file_path()?;
-    load_secret_at(&path, secret_name)
+    #[cfg(target_os = "macos")]
+    {
+        let _guard = SECRETS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let map = read_or_migrate_keychain(&MacKeychain, &path)?;
+        Ok(map.get(secret_name).filter(|s| !s.is_empty()).cloned())
+    }
+    #[cfg(not(target_os = "macos"))]
+    { load_secret_at(&path, secret_name) }
 }
 
 fn resolve_binary(bin: &str) -> Option<PathBuf> {
@@ -846,9 +908,12 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
         ("openRouterApi", "openrouter_api_key", "OpenRouter API", "api_key"),
         ("customOpenAi", "custom_api_key", "사내 · 사용자 지정 OpenAI 호환 API", "api_key"),
     ] {
-        let saved_key = load_secret(secret_key).ok().flatten();
+        let (saved_key, secret_error) = match load_secret(secret_key) {
+            Ok(key) => (key, None),
+            Err(err) => (None, Some(err)),
+        };
         let has_key = saved_key.is_some();
-        let available = if id == "customOpenAi" {
+        let available = if secret_error.is_some() { false } else if id == "customOpenAi" {
             has_key || !cfg.custom_base_url.trim().is_empty()
         } else {
             has_key
@@ -879,7 +944,9 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
             installed: available,
             authenticated: None,
             available,
-            detail: if fallback_models {
+            detail: if let Some(err) = secret_error {
+                format!("API 키 보관 오류: {err}")
+            } else if fallback_models {
                 "모델 목록 조회 실패 · 기본 목록".into()
             } else if has_key {
                 "연결됨 (키 저장됨)".into()
@@ -1458,6 +1525,35 @@ mod tests {
         };
         let err = rt.block_on(send_llm_chat(req)).unwrap_err();
         assert!(err.contains("이미지"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn keychain_migration_preserves_legacy_on_failure_and_conflict() {
+        use std::cell::RefCell;
+        struct Fake { data: RefCell<Option<Vec<u8>>>, fail: bool }
+        impl SecretKeychain for Fake {
+            fn read(&self) -> Result<Option<Vec<u8>>, String> { Ok(self.data.borrow().clone()) }
+            fn write(&self, value: &[u8]) -> Result<(), String> {
+                if self.fail { return Err("simulated keychain failure".into()); }
+                *self.data.borrow_mut() = Some(value.to_vec()); Ok(())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("secrets.json");
+        let legacy = br#"{"openai_api_key":"synthetic"}"#;
+        fs::write(&file, legacy).unwrap();
+        let failed = Fake { data: RefCell::new(None), fail: true };
+        assert!(read_or_migrate_keychain(&failed, &file).is_err());
+        assert_eq!(fs::read(&file).unwrap(), legacy);
+        let conflict = Fake { data: RefCell::new(Some(br#"{"openai_api_key":"different"}"#.to_vec())), fail: false };
+        assert!(read_or_migrate_keychain(&conflict, &file).is_err());
+        assert_eq!(fs::read(&file).unwrap(), legacy);
+        let good = Fake { data: RefCell::new(None), fail: false };
+        let values = read_or_migrate_keychain(&good, &file).unwrap();
+        assert_eq!(values.get("openai_api_key").unwrap(), "synthetic");
+        assert!(!file.exists());
+        assert_eq!(read_or_migrate_keychain(&good, &file).unwrap(), values);
     }
 
     #[test]

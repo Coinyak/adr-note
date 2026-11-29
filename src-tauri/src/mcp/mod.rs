@@ -26,7 +26,12 @@ fn create_timestamped_backup(path: &Path) -> Result<String, String> {
     Ok(bak_path.display().to_string())
 }
 
+#[cfg(test)]
 pub fn patch_json_mcp_config(path: &Path, server_cmd: &str) -> Result<Option<String>, String> {
+    patch_json_with_workspace(path, server_cmd, None)
+}
+
+fn patch_json_with_workspace(path: &Path, server_cmd: &str, workspace: Option<&Path>) -> Result<Option<String>, String> {
     let mut root = if path.exists() {
         let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
         let parsed: serde_json::Value = serde_json::from_str(&raw)
@@ -55,14 +60,16 @@ pub fn patch_json_mcp_config(path: &Path, server_cmd: &str) -> Result<Option<Str
         .entry("mcpServers")
         .or_insert_with(|| serde_json::json!({}));
     if !servers.is_object() {
-        *servers = serde_json::json!({});
+        return Err("기존 MCP 서버 설정이 객체 형식이 아니어서 변경을 중단했습니다.".into());
     }
     if let Some(servers_obj) = servers.as_object_mut() {
+        let mut args = vec!["--mcp-stdio".to_string()];
+        if let Some(path) = workspace { args.extend(["--workspace".to_string(), path.to_string_lossy().to_string()]); }
         servers_obj.insert(
             "adr-note".into(),
             serde_json::json!({
                 "command": server_cmd,
-                "args": ["--mcp-stdio"]
+                "args": args
             }),
         );
     }
@@ -74,11 +81,17 @@ pub fn patch_json_mcp_config(path: &Path, server_cmd: &str) -> Result<Option<Str
     Ok(backup)
 }
 
+#[cfg(test)]
 pub fn patch_codex_toml_content(content: &str, server_cmd: &str) -> String {
+    patch_codex_with_workspace(content, server_cmd, None)
+}
+
+fn patch_codex_with_workspace(content: &str, server_cmd: &str, workspace: Option<&Path>) -> String {
     let escaped = server_cmd.replace('\\', "\\\\").replace('"', "\\\"");
-    let block = format!(
-        "[mcp_servers.adr-note]\ncommand = \"{escaped}\"\nargs = [\"--mcp-stdio\"]\n"
-    );
+    let mut args = vec!["--mcp-stdio".to_string()];
+    if let Some(path) = workspace { args.extend(["--workspace".to_string(), path.to_string_lossy().to_string()]); }
+    let args = serde_json::to_string(&args).expect("string arguments serialize");
+    let block = format!("[mcp_servers.adr-note]\ncommand = \"{escaped}\"\nargs = {args}\n");
 
     let mut out_lines: Vec<String> = Vec::new();
     let mut in_target = false;
@@ -116,15 +129,17 @@ pub fn patch_codex_toml_content(content: &str, server_cmd: &str) -> String {
     joined
 }
 
-pub fn register_client_mcp(client: &str) -> Result<McpRegisterResult, String> {
+pub fn register_client_mcp(client: &str, workspace: &Path) -> Result<McpRegisterResult, String> {
     let home = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
         .map(PathBuf::from)
         .map_err(|_| "홈 디렉터리를 찾을 수 없습니다.".to_string())?;
 
-    let exe = std::env::current_exe()
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|_| "adr-note".into());
+    let exe = std::env::current_exe().map_err(|e| format!("앱 실행 경로 확인 실패: {e}"))?;
+    if exe.to_string_lossy().contains("/AppTranslocation/") {
+        return Err("앱을 응용 프로그램 폴더로 옮겨 다시 실행한 뒤 MCP를 등록해 주세요.".into());
+    }
+    let exe = exe.to_string_lossy().to_string();
 
     match client {
         "Claude Desktop" => {
@@ -136,26 +151,27 @@ pub fn register_client_mcp(client: &str) -> Result<McpRegisterResult, String> {
                 .unwrap_or_else(|_| home.clone())
                 .join("Claude/claude_desktop_config.json");
 
-            let backup = patch_json_mcp_config(&p, &exe)?;
+            let backup = patch_json_with_workspace(&p, &exe, Some(workspace))?;
             Ok(McpRegisterResult {
                 client: client.into(),
                 config_path: p.display().to_string(),
                 backup_path: backup,
-                verified: true,
+                verified: false,
             })
         }
         "Antigravity / Cursor" => {
             let p = home.join(".gemini/antigravity/mcp_config.json");
-            let backup = patch_json_mcp_config(&p, &exe)?;
+            let backup = patch_json_with_workspace(&p, &exe, Some(workspace))?;
             let cursor_path = home.join(".cursor/mcp.json");
             if cursor_path.parent().map(|d| d.exists()).unwrap_or(false) {
-                let _ = patch_json_mcp_config(&cursor_path, &exe);
+                patch_json_with_workspace(&cursor_path, &exe, Some(workspace))
+                    .map_err(|e| format!("Antigravity 설정은 저장됐지만 Cursor 설정은 실패했습니다: {e}"))?;
             }
             Ok(McpRegisterResult {
                 client: client.into(),
                 config_path: p.display().to_string(),
                 backup_path: backup,
-                verified: true,
+                verified: false,
             })
         }
         _ => {
@@ -171,13 +187,13 @@ pub fn register_client_mcp(client: &str) -> Result<McpRegisterResult, String> {
                 }
                 String::new()
             };
-            let updated = patch_codex_toml_content(&content, &exe);
+            let updated = patch_codex_with_workspace(&content, &exe, Some(workspace));
             fs::write(&p, updated).map_err(|e| e.to_string())?;
             Ok(McpRegisterResult {
                 client: client.into(),
                 config_path: p.display().to_string(),
                 backup_path: backup,
-                verified: true,
+                verified: false,
             })
         }
     }
@@ -194,6 +210,7 @@ pub fn handle_mcp_request(req: &serde_json::Value, workspace_root: &Path) -> Opt
 
     let resp_id = id.unwrap();
     let result = match method {
+        "ping" => Ok(serde_json::json!({})),
         "initialize" => Ok(serde_json::json!({
             "protocolVersion": "2024-11-05",
             "capabilities": { "tools": {} },
@@ -341,6 +358,24 @@ mod tests {
         let res = patch_json_mcp_config(&cfg, "/usr/local/bin/adr-note");
         assert!(res.is_err());
         assert_eq!(std::fs::read_to_string(&cfg).unwrap(), "{ malformed json");
+    }
+
+    #[test]
+    fn preserves_invalid_server_config_and_passes_workspace() {
+        let dir = tempdir().unwrap();
+        let cfg = dir.path().join("mcp.json");
+        fs::write(&cfg, r#"{"mcpServers":"keep me"}"#).unwrap();
+        assert!(patch_json_with_workspace(&cfg, "adr-note", Some(dir.path())).is_err());
+        assert_eq!(fs::read_to_string(&cfg).unwrap(), r#"{"mcpServers":"keep me"}"#);
+        fs::write(&cfg, "{}").unwrap();
+        patch_json_with_workspace(&cfg, "adr-note", Some(dir.path())).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&fs::read(&cfg).unwrap()).unwrap();
+        assert_eq!(json["mcpServers"]["adr-note"]["args"][1], "--workspace");
+        assert_eq!(json["mcpServers"]["adr-note"]["args"][2], dir.path().to_string_lossy().as_ref());
+        let toml = patch_codex_with_workspace("", "adr-note", Some(dir.path()));
+        assert!(toml.contains("--workspace"));
+        let ping = serde_json::json!({"jsonrpc":"2.0", "id":42, "method":"ping"});
+        assert_eq!(handle_mcp_request(&ping, dir.path()).unwrap()["result"], serde_json::json!({}));
     }
 
     #[test]

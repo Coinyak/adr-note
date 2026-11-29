@@ -38,13 +38,20 @@ fn validate_secret_name(name: &str) -> Result<(), String> {
     }
 }
 
+fn choose_workspace(legacy: PathBuf, documents: Option<PathBuf>) -> PathBuf {
+    // Never abandon an existing workspace when Documents is redirected to OneDrive.
+    if legacy.join(".adr-note").exists() { return legacy; }
+    documents.map(|path| path.join("ADR_Workspace")).unwrap_or(legacy)
+}
+
 pub fn default_workspace() -> PathBuf {
-    std::env::var_os("HOME")
+    let legacy = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
         .join("Documents")
-        .join("ADR_Workspace")
+        .join("ADR_Workspace");
+    choose_workspace(legacy, dirs::document_dir())
 }
 
 fn lock_workspace(state: &State<'_, AppState>) -> Result<PathBuf, String> {
@@ -332,13 +339,23 @@ pub fn read_settings_cmd(state: State<AppState>) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn register_mcp_client_cmd(client: String) -> Result<McpRegisterResult, String> {
-    register_client_mcp(&client)
+pub fn register_mcp_client_cmd(state: State<AppState>, client: String) -> Result<McpRegisterResult, String> {
+    register_client_mcp(&client, &lock_workspace(&state)?)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::is_cache_entry_fresh;
+    use super::{choose_workspace, is_cache_entry_fresh};
+
+    #[test]
+    fn preserves_legacy_workspace_when_documents_is_redirected() {
+        let root = tempfile::tempdir().unwrap();
+        let legacy = root.path().join("old").join("ADR_Workspace");
+        let documents = root.path().join("redirected");
+        assert_eq!(choose_workspace(legacy.clone(), Some(documents.clone())), documents.join("ADR_Workspace"));
+        std::fs::create_dir_all(legacy.join(".adr-note")).unwrap();
+        assert_eq!(choose_workspace(legacy.clone(), Some(documents)), legacy);
+    }
 
     #[test]
     fn enforces_30_day_literature_cache_ttl() {

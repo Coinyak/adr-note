@@ -8,6 +8,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
   test-and-lint:
     runs-on: ubuntu-latest
@@ -31,16 +35,17 @@ jobs:
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
   build-installers:
-    if: ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && !startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}
     permissions:
       contents: read
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
           - platform: macos-latest
-            args: '--bundles dmg,app'
-            artifact_path: src-tauri/target/release/bundle/dmg/*.dmg
+            args: '--target aarch64-apple-darwin --bundles dmg,app'
+            artifact_path: src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
           - platform: windows-latest
             args: '--bundles nsis,msi'
             artifact_path: |
@@ -54,49 +59,142 @@ jobs:
           node-version: 22
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
+      - name: Add Apple Silicon macOS target
+        if: matrix.platform == 'macos-latest'
+        run: rustup target add aarch64-apple-darwin
       - run: npm ci
-      - name: Build installers for verification
+      - name: Validate tag and bundled versions
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: node .github/check-release-version.mjs "$GITHUB_REF_NAME"
+      - name: Check Apple release credentials
+        if: startsWith(github.ref, 'refs/tags/v') && matrix.platform == 'macos-latest'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            if [ -z "${!name}" ]; then echo "::error::Missing release secret: $name"; exit 1; fi
+          done
+          case "$APPLE_SIGNING_IDENTITY" in 'Developer ID Application:'*) ;; *) echo '::error::Developer ID Application identity required'; exit 1;; esac
+      - name: Import Apple signing certificate
+        if: startsWith(github.ref, 'refs/tags/v') && matrix.platform == 'macos-latest'
+        uses: apple-actions/import-codesign-certs@v3
+        with:
+          p12-file-base64: ${{ secrets.APPLE_CERTIFICATE }}
+          p12-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      - name: Import Windows release certificate
+        if: startsWith(github.ref, 'refs/tags/v') && matrix.platform == 'windows-latest'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          if (!$env:WINDOWS_CERTIFICATE -or !$env:WINDOWS_CERTIFICATE_PASSWORD) { throw 'Missing WINDOWS_CERTIFICATE or WINDOWS_CERTIFICATE_PASSWORD' }
+          $pfx = Join-Path $env:RUNNER_TEMP 'adr-signing.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          $password = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+          $certificate = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password
+          Remove-Item $pfx -Force
+          if (!$certificate.HasPrivateKey) { throw 'Signing certificate has no private key' }
+          $config = @{bundle=@{windows=@{certificateThumbprint=$certificate.Thumbprint; digestAlgorithm='sha256'; timestampUrl='http://timestamp.digicert.com'}}} | ConvertTo-Json -Depth 8 -Compress
+          $path = Join-Path $env:RUNNER_TEMP 'adr-signing-config.json'
+          Set-Content -Path $path -Value $config -Encoding utf8
+          "ADR_SIGNING_CONFIG=$path" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Build unsigned verification installers
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         run: npm run tauri build -- ${{ matrix.args }}
+      - name: Build signed macOS release
+        if: startsWith(github.ref, 'refs/tags/v') && matrix.platform == 'macos-latest'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: npm run tauri build -- ${{ matrix.args }}
+      - name: Build signed Windows release
+        if: startsWith(github.ref, 'refs/tags/v') && matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: |
+          npm run tauri build -- ${{ matrix.args }} --config "$env:ADR_SIGNING_CONFIG"
+          if ($LASTEXITCODE -ne 0) { throw 'Signed Windows build failed' }
+      - name: Check Apple Silicon macOS architecture
+        if: matrix.platform == 'macos-latest'
+        shell: bash
+        run: lipo -verify_arch arm64 "src-tauri/target/aarch64-apple-darwin/release/bundle/macos/ADR Note.app/Contents/MacOS/adr-note"
+      - name: Verify and notarize macOS release
+        if: startsWith(github.ref, 'refs/tags/v') && matrix.platform == 'macos-latest'
+        shell: bash
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          app="src-tauri/target/aarch64-apple-darwin/release/bundle/macos/ADR Note.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          spctl --assess --type execute --verbose=2 "$app"
+          xcrun stapler validate "$app"
+          for dmg in src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg; do
+            codesign --force --sign "$APPLE_SIGNING_IDENTITY" --timestamp "$dmg"
+            xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait --timeout 30m
+            xcrun stapler staple "$dmg"
+            xcrun stapler validate "$dmg"
+            spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+          done
+      - name: Verify Windows signatures
+        if: startsWith(github.ref, 'refs/tags/v') && matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem 'src-tauri/target/release/bundle/nsis/*.exe') + @(Get-ChildItem 'src-tauri/target/release/bundle/msi/*.msi')
+          if ($files.Count -ne 2) { throw 'Expected both Windows installers' }
+          foreach ($file in $files) {
+            $signature = Get-AuthenticodeSignature $file.FullName
+            if ($signature.Status -ne 'Valid') { throw "Invalid installer signature for $($file.Name): $($signature.Status)" }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: adr-note-${{ matrix.platform }}-installers
           path: ${{ matrix.artifact_path }}
           if-no-files-found: error
+
   publish-installers:
-    needs: test-and-lint
+    needs: [test-and-lint, build-installers, windows-installed-app]
     if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: macos-latest
-            args: '--bundles dmg,app'
-          - platform: windows-latest
-            args: '--bundles nsis,msi'
-    runs-on: ${{ matrix.platform }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/download-artifact@v4
         with:
-          node-version: 22
-          cache: npm
-      - uses: dtolnay/rust-toolchain@stable
-      - run: npm ci
-      - uses: tauri-apps/tauri-action@v0
+          path: release-artifacts
+      - name: Create release draft from verified artifacts
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          args: ${{ matrix.args }}
-          tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v0.1.0' }}
-          releaseName: ADR Note ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v0.1.0' }}
-          releaseDraft: true
-          prerelease: true
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GH_REPO="$GITHUB_REPOSITORY"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo '::error::Release already exists; refusing to overwrite assets.'
+            exit 1
+          fi
+          mapfile -d '' assets < <(find release-artifacts -type f \( -name '*.dmg' -o -name '*.exe' -o -name '*.msi' \) -print0)
+          if [ "${#assets[@]}" -ne 3 ]; then echo '::error::Expected exactly one DMG, EXE and MSI'; exit 1; fi
+          gh release create "$GITHUB_REF_NAME" "${assets[@]}" --verify-tag --draft --title "ADR Note $GITHUB_REF_NAME" --notes '검증된 설치 파일입니다.'
 
   windows-installed-app:
     needs: build-installers
-    if: ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && !startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}
     runs-on: windows-latest
     timeout-minutes: 20
     strategy:

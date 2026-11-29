@@ -510,6 +510,11 @@ export const Modals: React.FC<ModalsProps> = ({
         })()}
       </div>
 
+      {providerStatuses.find((p) => p.detail.startsWith('API 키 보관 오류:')) && (
+        <div role="alert" className="card" style={{ color: 'var(--ink)' }}>
+          {providerStatuses.find((p) => p.detail.startsWith('API 키 보관 오류:'))?.detail}
+        </div>
+      )}
       <div className="two-col">
         <div className="card">
           <div className="card-head">
@@ -1318,12 +1323,19 @@ export const Modals: React.FC<ModalsProps> = ({
               type="button"
               className="btn-xs primary"
               onClick={async () => {
-                const res = await registerMcpClientSafe(cli);
-                setMcpLog(`${cli} 등록 완료${res ? ` (${res.configPath})` : ''}`);
-                onToast(`${cli} MCP 설정을 등록했습니다.`);
+                try {
+                  const res = await registerMcpClientSafe(cli);
+                  const msg = res ? `${cli} 설정을 저장했습니다 (${res.configPath}). 클라이언트에서 연결을 확인해 주세요.` : '데스크톱 앱에서 등록해 주세요.';
+                  setMcpLog(msg);
+                  onToast(msg);
+                } catch (error) {
+                  const msg = `MCP 설정 등록 실패: ${String(error)}`;
+                  setMcpLog(msg);
+                  onToast(msg);
+                }
               }}
             >
-              등록 및 검증
+              설정 등록
             </button>
           </div>
         ))}
