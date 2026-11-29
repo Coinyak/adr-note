@@ -14,7 +14,7 @@ if (provider === 'codex' && args[0] === 'app-server') {
   for await (const chunk of process.stdin) {
     buffer += chunk.toString('utf8');
     if (buffer.includes('"method":"model/list"')) {
-      console.log(JSON.stringify({ id: 2, result: { data: [{ model: 'gpt-6-astra' }] } }));
+      console.log(JSON.stringify({ id: 2, result: { data: [{ model: 'gpt-6.2-sol' }, { model: 'gpt-6.2-astra' }] } }));
       break;
     }
   }

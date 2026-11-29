@@ -165,6 +165,17 @@ pub fn build_cli_args_with_options(
     }
 }
 
+fn prepare_windows_cli_stdin(kind: &ProviderKind, args: &mut Vec<String>, windows: bool, batch: bool) -> bool {
+    if !windows || (!batch && *kind != ProviderKind::CodexCli) { return false; }
+    match kind {
+        ProviderKind::CodexCli => *args.last_mut().expect("Codex prompt argument") = "-".into(),
+        ProviderKind::ClaudeCli => args.truncate(args.len() - 2),
+        ProviderKind::GeminiCli => *args.last_mut().expect("Gemini prompt argument") = "Follow the request supplied on standard input.".into(),
+        _ => return false,
+    }
+    true
+}
+
 fn is_loopback_url(parsed: &url::Url) -> bool {
     match parsed.host() {
         Some(url::Host::Domain(host)) => host.eq_ignore_ascii_case("localhost"),
@@ -384,14 +395,78 @@ pub fn load_secret_at(path: &Path, secret_name: &str) -> Result<Option<String>, 
     Ok(map.get(secret_name).filter(|s| !s.is_empty()).cloned())
 }
 
+#[cfg(target_os = "macos")]
+trait SecretKeychain {
+    fn read(&self) -> Result<Option<Vec<u8>>, String>;
+    fn write(&self, data: &[u8]) -> Result<(), String>;
+}
+
+#[cfg(target_os = "macos")]
+struct MacKeychain;
+
+#[cfg(target_os = "macos")]
+impl SecretKeychain for MacKeychain {
+    fn read(&self) -> Result<Option<Vec<u8>>, String> {
+        match security_framework::passwords::get_generic_password(SECRETS_APP_DIR, "api-keys-v1") {
+            Ok(data) => Ok(Some(data)),
+            Err(err) if err.code() == -25300 => Ok(None), // errSecItemNotFound
+            Err(err) => Err(format!("macOS 키체인 읽기 실패: {err}")),
+        }
+    }
+    fn write(&self, data: &[u8]) -> Result<(), String> {
+        security_framework::passwords::set_generic_password(SECRETS_APP_DIR, "api-keys-v1", data)
+            .map_err(|err| format!("macOS 키체인 저장 실패: {err}"))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn read_keychain_or_legacy(store: &impl SecretKeychain, legacy: &Path) -> Result<HashMap<String, String>, String> {
+    // Old app versions do not use cross-process locks. Keep their file untouched
+    // until a coordinated migration can be performed without losing updates.
+    if legacy.exists() { return read_secrets_unlocked(legacy); }
+    store.read()?.as_deref().map(serde_json::from_slice).transpose()
+        .map(|values: Option<HashMap<String, String>>| values.unwrap_or_default())
+        .map_err(|e| format!("키체인 API 키 데이터 오류: {e}"))
+}
+
+#[cfg(target_os = "macos")]
+fn legacy_plaintext_exists() -> bool {
+    secrets_file_path().is_ok_and(|path| path.exists())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn legacy_plaintext_exists() -> bool { false }
+
 pub fn store_secret(secret_name: &str, value: &str) -> Result<(), String> {
     let path = secrets_file_path()?;
-    store_secret_at(&path, secret_name, value)
+    #[cfg(target_os = "macos")]
+    {
+        let _guard = SECRETS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let using_legacy = path.exists();
+        let mut map = if using_legacy { read_secrets_unlocked(&path)? } else { read_keychain_or_legacy(&MacKeychain, &path)? };
+        if value.trim().is_empty() { map.remove(secret_name); } else { map.insert(secret_name.to_string(), value.trim().to_string()); }
+        if using_legacy {
+            write_secrets_unlocked(&path, &map)
+        } else {
+            if path.exists() { return Err("기존 API 키 파일이 생성되어 저장을 중단했습니다. 다시 시도해 주세요.".into()); }
+            let bytes = serde_json::to_vec(&map).map_err(|e| e.to_string())?;
+            MacKeychain.write(&bytes)
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    { store_secret_at(&path, secret_name, value) }
 }
 
 pub fn load_secret(secret_name: &str) -> Result<Option<String>, String> {
     let path = secrets_file_path()?;
-    load_secret_at(&path, secret_name)
+    #[cfg(target_os = "macos")]
+    {
+        let _guard = SECRETS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let map = read_keychain_or_legacy(&MacKeychain, &path)?;
+        Ok(map.get(secret_name).filter(|s| !s.is_empty()).cloned())
+    }
+    #[cfg(not(target_os = "macos"))]
+    { load_secret_at(&path, secret_name) }
 }
 
 fn resolve_binary(bin: &str) -> Option<PathBuf> {
@@ -846,9 +921,12 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
         ("openRouterApi", "openrouter_api_key", "OpenRouter API", "api_key"),
         ("customOpenAi", "custom_api_key", "사내 · 사용자 지정 OpenAI 호환 API", "api_key"),
     ] {
-        let saved_key = load_secret(secret_key).ok().flatten();
+        let (saved_key, secret_error) = match load_secret(secret_key) {
+            Ok(key) => (key, None),
+            Err(err) => (None, Some(err)),
+        };
         let has_key = saved_key.is_some();
-        let available = if id == "customOpenAi" {
+        let available = if secret_error.is_some() { false } else if id == "customOpenAi" {
             has_key || !cfg.custom_base_url.trim().is_empty()
         } else {
             has_key
@@ -879,7 +957,12 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
             installed: available,
             authenticated: None,
             available,
-            detail: if fallback_models {
+            detail: if let Some(err) = secret_error {
+                format!("API 키 보관 오류: {err}")
+            } else if has_key && legacy_plaintext_exists() {
+                let fallback = if fallback_models { " 모델 목록 조회 실패 · 기본 목록 사용." } else { "" };
+                format!("API 키 보관 안내: 기존 키가 평문 파일에 남아 있습니다. 안전한 키체인 이전이 필요합니다.{fallback}")
+            } else if fallback_models {
                 "모델 목록 조회 실패 · 기본 목록".into()
             } else if has_key {
                 "연결됨 (키 저장됨)".into()
@@ -1012,17 +1095,7 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
             && bin.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
                 ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat")
             });
-        if is_windows_batch {
-            // Windows batch launchers reject multiline arguments, so pass the prompt on stdin.
-            match effective {
-                ProviderKind::CodexCli => *args.last_mut().unwrap() = "-".into(),
-                ProviderKind::ClaudeCli => args.truncate(args.len() - 2),
-                ProviderKind::GeminiCli => {
-                    *args.last_mut().unwrap() = "Follow the request supplied on standard input.".into();
-                }
-                _ => unreachable!("only subscription CLI providers have command arguments"),
-            }
-        }
+        let _use_stdin = prepare_windows_cli_stdin(&effective, &mut args, cfg!(windows), is_windows_batch);
 
         let mut command = Command::new(bin);
         command.args(&args).stdin(Stdio::null()).kill_on_drop(true);
@@ -1041,7 +1114,7 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
                 wrapped.wrap(KillOnDrop);
                 let mut child = wrapped.spawn()?;
                 let mut stdin = child.stdin().take().expect("piped CLI stdin");
-                let prompt = if is_windows_batch { full_prompt.as_bytes() } else { b"" };
+                let prompt = if _use_stdin { full_prompt.as_bytes() } else { b"" };
                 let (write_result, output) = tokio::join!(
                     async move { stdin.write_all(prompt).await },
                     Box::into_pin(child.wait_with_output()),
@@ -1337,6 +1410,18 @@ mod tests {
     }
 
     #[test]
+    fn windows_managed_codex_sends_long_prompts_via_stdin() {
+        let prompt = "가".repeat(34_000);
+        let (_, mut args) = build_cli_args(&ProviderKind::CodexCli, &prompt).unwrap();
+        assert!(prepare_windows_cli_stdin(&ProviderKind::CodexCli, &mut args, true, false));
+        assert_eq!(args.last().map(String::as_str), Some("-"));
+        assert!(!args.iter().any(|arg| arg == &prompt));
+        let (_, mut native_args) = build_cli_args(&ProviderKind::ClaudeCli, &prompt).unwrap();
+        assert!(!prepare_windows_cli_stdin(&ProviderKind::ClaudeCli, &mut native_args, true, false));
+        assert_eq!(native_args.last(), Some(&prompt));
+    }
+
+    #[test]
     fn passes_selected_model_before_terminator_for_cli_providers() {
         let (_, codex_args) =
             build_cli_args_with_model(&ProviderKind::CodexCli, "prompt", "gpt-5.4").unwrap();
@@ -1458,6 +1543,29 @@ mod tests {
         };
         let err = rt.block_on(send_llm_chat(req)).unwrap_err();
         assert!(err.contains("이미지"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn keychain_storage_preserves_legacy_and_uses_keychain_for_new_install() {
+        struct Fake { data: Option<Vec<u8>>, fail: bool }
+        impl SecretKeychain for Fake {
+            fn read(&self) -> Result<Option<Vec<u8>>, String> {
+                if self.fail { Err("simulated keychain failure".into()) } else { Ok(self.data.clone()) }
+            }
+            fn write(&self, _data: &[u8]) -> Result<(), String> { unreachable!() }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("secrets.json");
+        let legacy = br#"{"openai_api_key":"synthetic"}"#;
+        fs::write(&path, legacy).unwrap();
+        let inaccessible = Fake { data: None, fail: true };
+        assert_eq!(read_keychain_or_legacy(&inaccessible, &path).unwrap()["openai_api_key"], "synthetic");
+        assert_eq!(fs::read(&path).unwrap(), legacy);
+        fs::remove_file(&path).unwrap(); // Test-owned fixture only.
+        let available = Fake { data: Some(br#"{"openai_api_key":"new-key"}"#.to_vec()), fail: false };
+        assert_eq!(read_keychain_or_legacy(&available, &path).unwrap()["openai_api_key"], "new-key");
+        assert!(read_keychain_or_legacy(&inaccessible, &path).is_err());
     }
 
     #[test]

@@ -150,7 +150,7 @@ export const Modals: React.FC<ModalsProps> = ({
   const [meddraLang, setMeddraLang] = useState<'ko' | 'en'>('ko');
   const [meddraQuery, setMeddraQuery] = useState('');
   const [meddraHits, setMeddraHits] = useState<MeddraSearchHit[]>([]);
-  const [mcpLog, setMcpLog] = useState('KAERS 검증 · 문헌 조회 · 인과성 · 참고자료 도구 준비됨');
+  const [mcpLog, setMcpLog] = useState('설정을 등록한 뒤 해당 앱에서 연결을 확인하세요.');
   const [selectedTimelineIdx, setSelectedTimelineIdx] = useState<number | null>(null);
 
   useEffect(() => {
@@ -474,7 +474,7 @@ export const Modals: React.FC<ModalsProps> = ({
           </div>
         </div>
         <div style={{ fontSize: 11.5, color: 'var(--ink-soft)' }}>
-          API 키는 작업 폴더와 분리된 로컬 보안 폴더에 저장됩니다.
+          API 키는 작업 폴더와 분리해 보관됩니다.
         </div>
       </div>
 
@@ -510,6 +510,11 @@ export const Modals: React.FC<ModalsProps> = ({
         })()}
       </div>
 
+      {providerStatuses.find((p) => p.detail.startsWith('API 키 보관')) && (
+        <div role="alert" className="card" style={{ color: 'var(--ink)' }}>
+          {providerStatuses.find((p) => p.detail.startsWith('API 키 보관'))?.detail}
+        </div>
+      )}
       <div className="two-col">
         <div className="card">
           <div className="card-head">
@@ -1313,17 +1318,24 @@ export const Modals: React.FC<ModalsProps> = ({
       <div className="two-col">
         {['ChatGPT Desktop (Codex)', 'Claude Desktop', 'Antigravity / Cursor'].map((cli) => (
           <div key={cli} className="card">
-            <div className="card-head"><strong>{cli}</strong><span className="status-dot-sm" /></div>
+            <div className="card-head"><strong>{cli}</strong></div>
             <button
               type="button"
               className="btn-xs primary"
               onClick={async () => {
-                const res = await registerMcpClientSafe(cli);
-                setMcpLog(`${cli} 등록 완료${res ? ` (${res.configPath})` : ''}`);
-                onToast(`${cli} MCP 설정을 등록했습니다.`);
+                try {
+                  const res = await registerMcpClientSafe(cli);
+                  const msg = res ? `${cli} 설정을 저장했습니다 (${res.configPath}). 클라이언트에서 연결을 확인해 주세요.` : '데스크톱 앱에서 등록해 주세요.';
+                  setMcpLog(msg);
+                  onToast(msg);
+                } catch (error) {
+                  const msg = `MCP 설정 등록 실패: ${String(error)}`;
+                  setMcpLog(msg);
+                  onToast(msg);
+                }
               }}
             >
-              등록 및 검증
+              설정 등록
             </button>
           </div>
         ))}

@@ -444,6 +444,21 @@ describe('ADR Note workspace & home library integration', () => {
     expect(within(rightPane).getAllByText('미평가').length).toBeGreaterThanOrEqual(4);
   });
 
+  test.each([
+    'API 키 보관 안내: 기존 키가 평문 파일에 남아 있습니다.',
+    'API 키 보관 오류: 키체인 접근이 거부됐습니다.',
+  ])('키 보관 상태를 자세한 설정에서 표시한다: %s', async (detail) => {
+    const probe = vi.spyOn(tauriBridge, 'detectProvidersSafe').mockResolvedValue([{
+      id: 'openAiApi', label: 'OpenAI', category: 'api_key', available: false, detail, models: [],
+    }]);
+    try {
+      render(<App />);
+      fireEvent.click(screen.getByRole('button', { name: '설정' }));
+      fireEvent.click(screen.getByRole('button', { name: '자세한 설정' }));
+      expect(await within(screen.getByTestId('detailed-settings-modal')).findByRole('alert')).toHaveTextContent(detail);
+    } finally { probe.mockRestore(); }
+  });
+
   test('이미 ChatGPT에 로그인했어도 앱 연결을 다시 켤 수 있다', async () => {
     const probe = vi.spyOn(tauriBridge, 'detectProvidersSafe').mockImplementation(async (config) => [{
       id: 'codexCli', label: 'ChatGPT / Codex 구독 CLI', category: 'subscription_cli', installed: true,

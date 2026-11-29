@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { setTimeout } from 'node:timers/promises';
 
 const [exe, modules] = process.argv.slice(2);
 const { chromium } = await import(pathToFileURL(resolve(modules, 'playwright-core', 'index.mjs')));
+const screenshotDir = process.env.ADR_TEST_SCREENSHOT_DIR;
+if (screenshotDir) mkdirSync(screenshotDir, { recursive: true });
+const screenshot = async (page, name) => {
+  if (screenshotDir) await page.screenshot({ path: join(screenshotDir, name) });
+};
 const syntheticKey = 'adr-smoke-key';
 const received = [];
 const server = createServer(async (req, res) => {
@@ -78,7 +83,11 @@ try {
   assert.equal(await chatgptLogin.count(), 0);
   await wizard.getByRole('button', { name: '자세한 설정' }).click();
   await page.getByRole('button', { name: 'AI · 모델', exact: true }).click();
-  await page.getByRole('checkbox', { name: 'gpt-6-astra', exact: true }).waitFor();
+  await page.getByRole('checkbox', { name: 'gpt-6.2-sol', exact: true }).waitFor();
+  await page.getByRole('checkbox', { name: 'gpt-6.2-astra', exact: true }).waitFor();
+  await screenshot(page, 'settings.png');
+  await page.getByRole('checkbox', { name: 'gpt-6.2-sol', exact: true }).scrollIntoViewIfNeeded();
+  await screenshot(page, 'models.png');
   console.log('ChatGPT login button and detected Codex model work with a synthetic CLI');
   await page.getByPlaceholder('사내/커스텀 Base URL', { exact: false }).fill(baseUrl + '/v1');
   const keyField = page.getByLabel('사내 API 키', { exact: true });
@@ -98,6 +107,7 @@ try {
     path === '/v1/chat/completions' && auth === 'Bearer ' + syntheticKey &&
     body.model === 'adr-openai-test' && body.messages.some(({ content }) => content.includes(sample))
   ));
+  await screenshot(page, 'chat.png');
   console.log('OpenAI-compatible UI flow saved the key, listed the model, posted the chat, and rendered the reply');
   await page.locator('#chatInput').fill('지연 요청 취소 테스트');
   await page.getByRole('button', { name: '보내기', exact: true }).click();
@@ -183,5 +193,6 @@ try {
 } finally {
   await browser?.close();
   app.kill();
+  if (app.exitCode === null) await once(app, 'exit');
   server.close();
 }
