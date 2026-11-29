@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, test } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { App } from '../App';
 import { ChatMarkdown } from '../components/ChatMarkdown';
+import * as tauriBridge from '../services/tauriBridge';
 
 function openNewBlankInEditor() {
   fireEvent.click(screen.getByTestId('home-new-doc'));
@@ -69,6 +70,64 @@ describe('ADR Note workspace & home library integration', () => {
     expect(container.querySelector('strong')?.textContent).toBe('굵은 텍스트');
     expect(container.querySelectorAll('ul > li').length).toBe(2);
     expect(container.textContent).not.toContain('**');
+  });
+
+  test('shows chatbot activity only in the conversation whose request is pending', async () => {
+    const finishReplies: Array<(reply: tauriBridge.LlmChatSafeResult) => void> = [];
+    const reply = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementation(
+      () => new Promise((finish) => { finishReplies.push(finish); })
+    );
+
+    try {
+      const { container } = render(<App />);
+      openNewBlankInEditor();
+
+      const header = container.querySelector('.util-left')!;
+      expect(header.firstElementChild).toHaveTextContent('ADR Note');
+      expect(header.firstElementChild?.querySelector('img')).toHaveAttribute('src', '/mascot/icon.svg');
+      const chatPane = screen.getByRole('complementary', { name: 'AI 도우미' });
+      expect(chatPane.querySelector('.chat-head-title, .chat-head img')).not.toBeInTheDocument();
+      const mascot = chatPane.querySelector('.chat-mascot-dock img')!;
+      expect(mascot).toHaveAttribute('src', '/mascot/idle.svg');
+      expect(mascot.parentElement?.nextElementSibling).toHaveClass('chat-composer-wrap');
+      expect(screen.queryByRole('heading', { name: '무엇을 도와드릴까요?' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'EMR 정리해 초안 작성' })).not.toBeInTheDocument();
+
+      const composer = container.querySelector('#chatInput')!;
+      composer.textContent = '안녕하세요';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      expect(screen.getByRole('status')).toHaveTextContent('답변 준비 중…');
+      expect(mascot).toHaveAttribute('src', '/mascot/thinking.svg');
+
+      fireEvent.click(screen.getByRole('button', { name: '새 대화' }));
+      expect(screen.getByRole('status')).toBeEmptyDOMElement();
+      expect(mascot).toHaveAttribute('src', '/mascot/idle.svg');
+      composer.textContent = 'EMR 정리해 초안 작성';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      expect(screen.getByRole('status')).toHaveTextContent('보고서 작업 중…');
+      expect(mascot).toHaveAttribute('src', '/mascot/writing.svg');
+
+      await act(async () => {
+        finishReplies[0]({ ok: true, data: { reply: '테스트 응답', providerUsed: 'test', phiMasked: false } });
+      });
+      expect(screen.queryByText('테스트 응답')).not.toBeInTheDocument();
+      expect(screen.getByRole('status')).toHaveTextContent('보고서 작업 중…');
+
+      await act(async () => {
+        finishReplies[1]({ ok: false, offlinePreview: false, error: '테스트 연결 오류' });
+      });
+      expect(screen.getByText(/AI 호출에 실패했습니다/)).toBeInTheDocument();
+      expect(screen.getByRole('status')).toBeEmptyDOMElement();
+      expect(mascot).toHaveAttribute('src', '/mascot/idle.svg');
+
+      fireEvent.click(screen.getByRole('button', { name: '이전 대화' }));
+      fireEvent.click(within(screen.getByTestId('chat-history-popover')).getByText('안녕하세요'));
+      expect(screen.getByText('테스트 응답')).toBeInTheDocument();
+      expect(screen.getByRole('status')).toBeEmptyDOMElement();
+      expect(mascot).toHaveAttribute('src', '/mascot/idle.svg');
+    } finally {
+      reply.mockRestore();
+    }
   });
 
   test('renders 7-section KAERS A4 workspace with 한글(숫자) MedDRA and official KAERS dropdowns', () => {
@@ -291,12 +350,17 @@ describe('ADR Note workspace & home library integration', () => {
     const topShell = container.querySelector('.top-shell') as HTMLElement;
     expect(within(topShell).queryByRole('button', { name: 'AI 도우미' })).not.toBeInTheDocument();
 
+    const resizeName = 'AI 도우미 창 너비 조절';
+    expect(screen.getByRole('separator', { name: resizeName })).toHaveAttribute('aria-controls', 'chatPane');
+
     // Closing ChatPane reveals reopen button in TopHeader
     fireEvent.click(screen.getByRole('button', { name: 'AI 도우미 접기' }));
+    expect(screen.queryByRole('separator', { name: resizeName })).not.toBeInTheDocument();
     const reopenBtn = within(topShell).getByRole('button', { name: 'AI 도우미' });
     expect(reopenBtn).toBeInTheDocument();
     fireEvent.click(reopenBtn);
     expect(within(topShell).queryByRole('button', { name: 'AI 도우미' })).not.toBeInTheDocument();
+    expect(screen.getByRole('separator', { name: resizeName })).toBeInTheDocument();
 
     // Reasoning effort selector updates trigger label
     const effortBtn = screen.getByRole('button', { name: '추론 강도 선택' });
@@ -548,7 +612,9 @@ describe('ADR Note workspace & home library integration', () => {
 
     // Close and verify RightPanel restored mockup cards (speech-bubble doubt-card, horizontal timeline, evidence cards)
     fireEvent.click(within(ctcaeModal).getByRole('button', { name: '✕' }));
-    expect(within(rightPane).getByText('선생님, 아래 항목을 한 번 확인해 보세요')).toBeInTheDocument();
+    const doubtHeader = within(rightPane).getByText('선생님, 아래 항목을 한 번 확인해 보세요').parentElement!;
+    expect(doubtHeader.querySelector('img')).toHaveAttribute('src', '/mascot/icon.svg');
+    expect(within(doubtHeader).queryByText('AI', { exact: true })).not.toBeInTheDocument();
     expect(within(rightPane).getByText('의심약 · 병용약 문헌 근거')).toBeInTheDocument();
 
     // Open 가로 차트 horizontal timeline modal & inspect pin details

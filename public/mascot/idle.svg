@@ -1,0 +1,90 @@
+<svg id="adr-idle" xmlns="http://www.w3.org/2000/svg"
+     width="400" height="360" viewBox="0 0 400 360" role="img"
+     aria-labelledby="adr-idle-title adr-idle-desc" lang="ko">
+  <title id="adr-idle-title">ADR Note AI 로봇 · 대기 중</title>
+  <desc id="adr-idle-desc">오른쪽을 바라보며 천천히 떠오르고 가끔 눈을 깜빡이는 보라색 캡슐 로봇.</desc>
+  <style>
+    #adr-idle .body-tilt, #adr-idle .antenna { transform-box: view-box; }
+    #adr-idle .body-tilt { transform-origin: 210px 278px; }
+    #adr-idle .antenna { transform-origin: 183px 103px; }
+    #adr-idle .eye-blink, #adr-idle .thought-dot { transform-box: fill-box; transform-origin: center; }
+
+    #adr-idle .body-float { animation: adr-idle-hover 4.8s ease-in-out infinite; }
+    #adr-idle .body-tilt { animation: adr-idle-balance 4.8s ease-in-out infinite; }
+    #adr-idle .antenna { animation: adr-idle-antenna 4.8s ease-in-out infinite; }
+    #adr-idle .eye-blink { animation: adr-idle-blink 6.6s cubic-bezier(.45, 0, .25, 1) infinite; }
+
+    @keyframes adr-idle-hover {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-6px); }
+    }
+    @keyframes adr-idle-balance {
+      0%, 100% { transform: rotate(0deg); }
+      50% { transform: rotate(1.2deg); }
+    }
+    @keyframes adr-idle-antenna {
+      0%, 100% { transform: rotate(0deg); }
+      33% { transform: rotate(-3deg); }
+      75% { transform: rotate(2deg); }
+    }
+    @keyframes adr-idle-blink {
+      0%, 35%, 39%, 83%, 87%, 100% { transform: scaleY(1); }
+      37%, 85% { transform: scaleY(.13); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      #adr-idle * { animation: none !important; }
+    }
+  </style>
+
+
+  <defs>
+    <path id="adr-idle-shell" d="M216.5 98 C262.5 97.5 301.5 139 298.8 192.7 C297.6 216.8 294.7 242.5 291.4 269 C285.5 317 251.6 353.3 207.5 355.3 C163.8 357.3 127 324.8 122.7 284.6 C120.4 263.3 124.2 223.1 129.1 180 C134.4 134.8 170.3 98.5 216.5 98 Z"/>
+    <clipPath id="adr-idle-inside">
+      <use href="#adr-idle-shell"/>
+    </clipPath>
+    <linearGradient id="adr-idle-face" x1="0" x2="1" y1="0" y2="1">
+      <stop stop-color="#faf8fd"/>
+      <stop offset="1" stop-color="#f2eff9"/>
+    </linearGradient>
+    <linearGradient id="adr-idle-lavender" x1="0" x2="1" y1="0" y2="1">
+      <stop stop-color="#d5c5ff"/>
+      <stop offset=".65" stop-color="#ccbbfa"/>
+      <stop offset="1" stop-color="#bfaaf3"/>
+    </linearGradient>
+  </defs>
+
+  <g transform="translate(-39 -18)">
+    <g class="body-float">
+      <g transform="rotate(-14 210 220)">
+      <g class="body-tilt">
+        <g class="antenna" stroke="#211d2a" stroke-width="11.4" stroke-linecap="round">
+          <path d="M183.5 107 L164.8 85.4" fill="none"/>
+          <circle cx="150" cy="71" r="24.6" fill="url(#adr-idle-lavender)"/>
+        </g>
+
+        <use href="#adr-idle-shell" fill="url(#adr-idle-face)"/>
+        <g clip-path="url(#adr-idle-inside)">
+          <path d="M119 225 C151 242.8 197 249.1 238.7 249.7
+                   C265.5 250.1 286.7 246.7 300 239.8 L303 362 L111 362 Z"
+                fill="url(#adr-idle-lavender)"/>
+          <g fill="none" stroke="#fff" stroke-linecap="round">
+            <path d="M270 148 Q260.5 132 242 124" stroke-width="13.5" opacity=".81"/>
+            <path d="M268.3 260.5 Q271.6 275 269.7 289.3" stroke-width="14" opacity=".9"/>
+          </g>
+        </g>
+        <use href="#adr-idle-shell" fill="none" stroke="#211d2a" stroke-width="11.6"/>
+
+        <g class="gaze" fill="#211d2a">
+          <g transform="translate(203 186) rotate(6)">
+            <rect class="eye-blink" x="-9.1" y="-21.1" width="18.2" height="42.2" rx="9.1"/>
+          </g>
+          <g transform="translate(252 189) rotate(6)">
+            <rect class="eye-blink" x="-8.45" y="-20.8" width="16.9" height="41.6" rx="8.45"/>
+          </g>
+        </g>
+      </g>
+      </g>
+    </g>
+  </g>
+</svg>

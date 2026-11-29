@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import type { AdrCase, DeskTheme } from '../types/adr';
+import { Mascot } from './Mascot';
 import {
   getCaseStepLabel,
   getDerivedDrug,
@@ -67,7 +68,7 @@ export const HomeLibrary: React.FC<HomeLibraryProps> = ({
       <header className="home-header">
         <div className="home-head-left">
           <div className="brand">
-            <span className="brand-mark">Rx</span>
+            <Mascot className="brand-mark" />
             <span>ADR Note</span>
           </div>
           <input

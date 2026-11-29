@@ -3,6 +3,7 @@ import { BUILTIN_MEDICAL_TERMS } from '../constants/kaers';
 import type { AdrCase, PolicyMode, WorkflowStep } from '../types/adr';
 import { shortCtcaeLabel, shortNaranjoScore, shortWhoLabel } from '../utils/evalChecklist';
 import { detectForbiddenAbbrsLocal, formatMeddraKoCode } from '../utils/ruleEngine';
+import { Mascot } from './Mascot';
 import { NaranjoItemList, PairEvalGrid } from './PairEvalDetail';
 
 interface RightPanelProps {
@@ -437,7 +438,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
             <div className="doubt-card">
               <div className="speech-head">
-                <div className="speech-avatar">AI</div>
+                <Mascot className="speech-mascot" />
                 <div className="speech-bubble">선생님, 아래 항목을 한 번 확인해 보세요</div>
               </div>
               <div className="doubt-items">

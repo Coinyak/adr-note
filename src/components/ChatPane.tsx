@@ -10,6 +10,8 @@ import type {
 } from '../types/adr';
 import { getVisibleModelsForProvider, PROVIDER_GROUP_META } from '../utils/llmModels';
 import { ChatMarkdown } from './ChatMarkdown';
+import { ChatResizeHandle } from './ChatResizeHandle';
+import { Mascot, type MascotActivity } from './Mascot';
 
 export interface ChatAttachment {
   label: string;
@@ -19,6 +21,8 @@ export interface ChatAttachment {
 
 interface ChatPaneProps {
   messages: ChatMessage[];
+  activity?: MascotActivity;
+  onResize?: (width: number) => void;
   threads: ChatThread[];
   activeThreadId: string;
   chatScope: ChatScope;
@@ -34,8 +38,7 @@ interface ChatPaneProps {
     text: string,
     attachments: string[],
     imagesBase64?: string[],
-    attachedTexts?: string[],
-    scopeOverride?: ChatScope
+    attachedTexts?: string[]
   ) => void;
   onNewThread: () => void;
   onSelectThread: (id: string) => void;
@@ -55,6 +58,8 @@ const EFFORT_OPTIONS: Array<{ id: ReasoningEffort; short: string; label: string;
 
 export const ChatPane: React.FC<ChatPaneProps> = ({
   messages,
+  activity,
+  onResize,
   threads,
   activeThreadId,
   chatScope,
@@ -158,12 +163,8 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   const pastThreads = threads.filter((t) => t.messages.length > 0);
 
   return (
-    <aside className="chat-pane">
+    <aside className="chat-pane" id="chatPane" aria-label="AI 도우미">
       <div className="chat-head" ref={chatHeadRef}>
-        <div className="chat-head-title">
-          <svg className="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
-          AI 도우미
-        </div>
         <div className="chat-head-btns">
           <button
             type="button"
@@ -244,24 +245,6 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       </div>
 
       <div className="chat-messages" ref={chatMessagesRef}>
-        {messages.length === 0 && (
-          <div className="chat-welcome">
-            <h4>무엇을 도와드릴까요?</h4>
-            <p>질문하거나 EMR 기록·이미지(Ctrl+V)를 붙여넣으세요.</p>
-            <div className="quick-prompts">
-              <button type="button" className="quick-pill" onClick={() => { setChatScope('write'); onSend('EMR 정리해 초안 작성', [], undefined, undefined, 'write'); }}>
-                EMR 정리해 초안 작성
-              </button>
-              <button type="button" className="quick-pill" onClick={() => { setChatScope('edit'); onSend('맞춤법·의학용어 첨삭', [], undefined, undefined, 'edit'); }}>
-                맞춤법·의학용어 첨삭
-              </button>
-              <button type="button" className="quick-pill" onClick={() => { setChatScope('review'); onSend('인과성·문헌 리뷰까지', [], undefined, undefined, 'review'); }}>
-                인과성·문헌 리뷰까지
-              </button>
-            </div>
-          </div>
-        )}
-
         {messages.map((m) => (
           <div key={m.id} className={`msg ${m.sender}`}>
             <div className="msg-bubble">
@@ -270,6 +253,13 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             <div className="msg-meta">{m.meta === '규칙' ? <button type="button" className="btn-xs" onClick={onOpenRules}>규칙</button> : m.meta}</div>
           </div>
         ))}
+      </div>
+
+      <div className="chat-mascot-dock">
+        <Mascot pose={activity ?? 'idle'} className="chat-state-mascot" />
+        <div className="chat-mascot-status" role="status">
+          {activity && (activity === 'writing' ? '보고서 작업 중…' : '답변 준비 중…')}
+        </div>
       </div>
 
       <div className="chat-composer-wrap" ref={composerWrapRef}>
@@ -600,6 +590,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           </div>
         </div>
       </div>
+      {onResize && <ChatResizeHandle onResize={onResize} />}
     </aside>
   );
 };

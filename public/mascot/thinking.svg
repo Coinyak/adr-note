@@ -1,0 +1,123 @@
+<svg id="adr-thinking" xmlns="http://www.w3.org/2000/svg"
+     width="400" height="360" viewBox="0 0 400 360" role="img"
+     aria-labelledby="adr-thinking-title adr-thinking-desc" lang="ko">
+  <title id="adr-thinking-title">ADR Note AI 로봇 · 고민 중</title>
+  <desc id="adr-thinking-desc">보라색 캡슐 로봇이 오른쪽 위를 바라보고, 생각 말풍선의 세 점이 차례로 움직입니다.</desc>
+  <style>
+    #adr-thinking .body-tilt, #adr-thinking .antenna { transform-box: view-box; }
+    #adr-thinking .body-tilt { transform-origin: 210px 278px; }
+    #adr-thinking .antenna { transform-origin: 183px 103px; }
+    #adr-thinking .eye-blink, #adr-thinking .thought-dot { transform-box: fill-box; transform-origin: center; }
+
+    #adr-thinking .body-float { animation: adr-thinking-hover 5.4s ease-in-out infinite; }
+    #adr-thinking .body-tilt { transform: rotate(1deg); animation: adr-thinking-consider 5.4s cubic-bezier(.45, 0, .25, 1) infinite; }
+    #adr-thinking .antenna { animation: adr-thinking-antenna 5.4s ease-in-out infinite; }
+    #adr-thinking .gaze { transform: translate(5px, -7px); animation: adr-thinking-look 5.4s cubic-bezier(.45, 0, .25, 1) infinite; }
+    #adr-thinking .eye-blink { animation: adr-thinking-blink 5.4s cubic-bezier(.45, 0, .25, 1) infinite; }
+    #adr-thinking .thought { animation: adr-thinking-thought 5.4s ease-in-out infinite; }
+    #adr-thinking .thought-dot { animation: adr-thinking-pulse 1.8s ease-in-out infinite; }
+    #adr-thinking .thought-dot:nth-child(2) { animation-delay: -.3s; }
+    #adr-thinking .thought-dot:nth-child(1) { animation-delay: -.6s; }
+
+    @keyframes adr-thinking-hover {
+      0%, 100% { transform: translateY(0); }
+      48%, 68% { transform: translateY(-4px); }
+    }
+    @keyframes adr-thinking-consider {
+      0%, 100% { transform: rotate(1deg); }
+      38%, 66% { transform: rotate(3.2deg); }
+    }
+    @keyframes adr-thinking-antenna {
+      0%, 100% { transform: rotate(0deg); }
+      26% { transform: rotate(-3.5deg); }
+      62% { transform: rotate(1.8deg); }
+    }
+    @keyframes adr-thinking-look {
+      0%, 100% { transform: translate(5px, -7px); }
+      30%, 70% { transform: translate(12px, -18px); }
+    }
+    @keyframes adr-thinking-blink {
+      0%, 74%, 79%, 100% { transform: scaleY(1); }
+      76.5% { transform: scaleY(.13); }
+    }
+    @keyframes adr-thinking-thought {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-3px); }
+    }
+    @keyframes adr-thinking-pulse {
+      0%, 19%, 100% { transform: translateY(0); opacity: .65; }
+      42% { transform: translateY(-3px); opacity: 1; }
+      69% { transform: translateY(0); opacity: .65; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      #adr-thinking * { animation: none !important; }
+    }
+  </style>
+
+
+  <defs>
+    <path id="adr-thinking-shell" d="M216.5 98 C262.5 97.5 301.5 139 298.8 192.7 C297.6 216.8 294.7 242.5 291.4 269 C285.5 317 251.6 353.3 207.5 355.3 C163.8 357.3 127 324.8 122.7 284.6 C120.4 263.3 124.2 223.1 129.1 180 C134.4 134.8 170.3 98.5 216.5 98 Z"/>
+    <clipPath id="adr-thinking-inside">
+      <use href="#adr-thinking-shell"/>
+    </clipPath>
+    <linearGradient id="adr-thinking-face" x1="0" x2="1" y1="0" y2="1">
+      <stop stop-color="#faf8fd"/>
+      <stop offset="1" stop-color="#f2eff9"/>
+    </linearGradient>
+    <linearGradient id="adr-thinking-lavender" x1="0" x2="1" y1="0" y2="1">
+      <stop stop-color="#d5c5ff"/>
+      <stop offset=".65" stop-color="#ccbbfa"/>
+      <stop offset="1" stop-color="#bfaaf3"/>
+    </linearGradient>
+  </defs>
+
+  <g transform="translate(-39 -18)">
+    <g class="body-float">
+      <g transform="rotate(-14 210 220)">
+      <g class="body-tilt">
+        <g class="antenna" stroke="#211d2a" stroke-width="11.4" stroke-linecap="round">
+          <path d="M183.5 107 L164.8 85.4" fill="none"/>
+          <circle cx="150" cy="71" r="24.6" fill="url(#adr-thinking-lavender)"/>
+        </g>
+
+        <use href="#adr-thinking-shell" fill="url(#adr-thinking-face)"/>
+        <g clip-path="url(#adr-thinking-inside)">
+          <path d="M119 225 C151 242.8 197 249.1 238.7 249.7
+                   C265.5 250.1 286.7 246.7 300 239.8 L303 362 L111 362 Z"
+                fill="url(#adr-thinking-lavender)"/>
+          <g fill="none" stroke="#fff" stroke-linecap="round">
+            <path d="M270 148 Q260.5 132 242 124" stroke-width="13.5" opacity=".81"/>
+            <path d="M268.3 260.5 Q271.6 275 269.7 289.3" stroke-width="14" opacity=".9"/>
+          </g>
+        </g>
+        <use href="#adr-thinking-shell" fill="none" stroke="#211d2a" stroke-width="11.6"/>
+
+        <g class="gaze" fill="#211d2a">
+          <g transform="translate(203 186) rotate(6)">
+            <rect class="eye-blink" x="-9.1" y="-21.1" width="18.2" height="42.2" rx="9.1"/>
+          </g>
+          <g transform="translate(252 189) rotate(6)">
+            <rect class="eye-blink" x="-8.45" y="-20.8" width="16.9" height="41.6" rx="8.45"/>
+          </g>
+        </g>
+      </g>
+      </g>
+    </g>
+  </g>
+  <g transform="translate(-15 2)">
+  <g class="thought">
+    <g stroke="#211d2a" fill="#f8f5ff">
+      <circle cx="276" cy="129" r="4" stroke-width="3.4"/>
+      <circle cx="289" cy="118" r="6.2" stroke-width="3.8"/>
+      <path d="M281 87 C281 72.6 297.3 61 320.4 61 C343.8 61 362 72.3 362 87
+               C362 102 344.5 113 321 113 C297.8 113 281 101.5 281 87 Z" stroke-width="5.4"/>
+    </g>
+    <g fill="#614c93">
+      <circle class="thought-dot" cx="306.5" cy="87" r="3.9"/>
+      <circle class="thought-dot" cx="321.5" cy="87" r="3.9"/>
+      <circle class="thought-dot" cx="336.5" cy="87" r="3.9"/>
+    </g>
+  </g>
+  </g>
+</svg>

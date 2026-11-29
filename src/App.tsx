@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { A4Workspace } from './components/A4Workspace';
 import { ChatPane } from './components/ChatPane';
 import { HomeLibrary } from './components/HomeLibrary';
+import type { MascotActivity } from './components/Mascot';
 import { Modals, type SettingsMode, type SettingsTab } from './components/Modals';
 import { RightPanel } from './components/RightPanel';
 import { TopHeader } from './components/TopHeader';
@@ -252,6 +253,7 @@ export const App: React.FC = () => {
   const [theme, setTheme] = useState<DeskTheme>('clean');
   const [autosaveOn, setAutosaveOn] = useState(true);
   const [chatOpen, setChatOpen] = useState(() => (typeof window !== 'undefined' ? window.innerWidth > 820 : true));
+  const [chatWidth, setChatWidth] = useState<number>();
   const [rightOpen, setRightOpen] = useState(true);
   const [curStep, setCurStep] = useState<WorkflowStep>(1);
   const [showRuby, setShowRuby] = useState(true);
@@ -284,6 +286,7 @@ export const App: React.FC = () => {
   const [chatThreads, setChatThreads] = useState<ChatThread[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string>(() => `thread_${Date.now()}`);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [pendingChatWork, setPendingChatWork] = useState<Array<{ threadId: string; activity: MascotActivity }>>([]);
   const [activeModal, setActiveModal] = useState<string | null>(null);
   const [evalTab, setEvalTab] = useState<EvalTab>('who');
   const [settingsMode, setSettingsMode] = useState<SettingsMode>('card');
@@ -1223,10 +1226,9 @@ export const App: React.FC = () => {
     text: string,
     attachments: string[],
     imagesBase64: string[] = [],
-    attachedTexts: string[] = [],
-    scopeOverride?: ChatScope
+    attachedTexts: string[] = []
   ) => {
-    const effectiveScope = scopeOverride ?? chatScope;
+    const effectiveScope = chatScope;
     const targetCaseId = curCase.id;
     const targetCaseSnap = curCase;
     const threadId = activeThreadIdRef.current;
@@ -1267,228 +1269,237 @@ export const App: React.FC = () => {
 
     const attachedBlock = attachedTexts.length ? `\n\n${attachedTexts.join('\n\n')}` : '';
     const intent = classifyChatIntent(text, attachments);
-    const fullUserPrompt = `${text}${attachedBlock}`;
+    const request = {
+      threadId,
+      activity: intent === 'report' && effectiveScope !== 'review' ? 'writing' : 'thinking',
+    } satisfies { threadId: string; activity: MascotActivity };
+    setPendingChatWork((requests) => [...requests, request]);
+    try {
+      const fullUserPrompt = `${text}${attachedBlock}`;
 
-    if (intent === 'report' && effectiveScope === 'edit') {
-      const res = await runEditProofread(fullUserPrompt);
-      const latestMsgs = chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
-      commitMessagesToThread(threadId, [
-        ...latestMsgs,
-        { id: `a_${Date.now()}`, sender: 'ai', text: res.cleanReply, meta: res.meta },
-      ]);
-      if (curStep !== 2) setPendingStepConfirm({ targetStep: 2, label: '첨삭' });
-      return;
-    }
+      if (intent === 'report' && effectiveScope === 'edit') {
+        const res = await runEditProofread(fullUserPrompt);
+        const latestMsgs = chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
+        commitMessagesToThread(threadId, [
+          ...latestMsgs,
+          { id: `a_${Date.now()}`, sender: 'ai', text: res.cleanReply, meta: res.meta },
+        ]);
+        if (curStep !== 2) setPendingStepConfirm({ targetStep: 2, label: '첨삭' });
+        return;
+      }
 
-    if (intent === 'report' && effectiveScope === 'review') {
-      const res = await runReview({ userPrompt: fullUserPrompt });
-      const latestMsgs = chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
-      const replyText = res.offlinePreview
-        ? '웹 미리보기 모드에서는 규칙 엔진으로 인과성을 판정했습니다. AI 검토의견은 데스크톱 앱에서 연결 후 생성됩니다.'
-        : res.formatError
-          ? 'AI가 보고서 형식(JSON)으로 응답하지 않아 규칙 엔진으로만 판정했습니다. 다시 시도를 눌러 재실행할 수 있습니다.'
-          : res.error
-            ? `AI 리뷰가 일시적으로 실패해(${res.error}) 규칙 엔진 평가와 문헌 조회만 반영했습니다. 연결이 끊긴 것이 아니라 일시적 요청 오류일 수 있으니 [다시 리뷰]로 재시도해 보세요. 긴 사례는 40초 가까이 걸릴 수 있습니다.`
-            : res.summary;
-      commitMessagesToThread(threadId, [
-        ...latestMsgs,
-        { id: `a_${Date.now()}`, sender: 'ai', text: replyText, meta: res.meta },
-      ]);
-      if (curStep !== 3) setPendingStepConfirm({ targetStep: 3, label: '리뷰' });
-      return;
-    }
+      if (intent === 'report' && effectiveScope === 'review') {
+        const res = await runReview({ userPrompt: fullUserPrompt });
+        const latestMsgs = chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
+        const replyText = res.offlinePreview
+          ? '웹 미리보기 모드에서는 규칙 엔진으로 인과성을 판정했습니다. AI 검토의견은 데스크톱 앱에서 연결 후 생성됩니다.'
+          : res.formatError
+            ? 'AI가 보고서 형식(JSON)으로 응답하지 않아 규칙 엔진으로만 판정했습니다. 다시 시도를 눌러 재실행할 수 있습니다.'
+            : res.error
+              ? `AI 리뷰가 일시적으로 실패해(${res.error}) 규칙 엔진 평가와 문헌 조회만 반영했습니다. 연결이 끊긴 것이 아니라 일시적 요청 오류일 수 있으니 [다시 리뷰]로 재시도해 보세요. 긴 사례는 40초 가까이 걸릴 수 있습니다.`
+              : res.summary;
+        commitMessagesToThread(threadId, [
+          ...latestMsgs,
+          { id: `a_${Date.now()}`, sender: 'ai', text: replyText, meta: res.meta },
+        ]);
+        if (curStep !== 3) setPendingStepConfirm({ targetStep: 3, label: '리뷰' });
+        return;
+      }
 
-    const historyBlock = messages
-      .slice(-6)
-      .map((m) => `${m.sender === 'user' ? '사용자' : 'AI'}: ${m.text.slice(0, 600)}`)
-      .join('\n');
-    const clinicalRequest = intent === 'report';
-    const activeRules = reportConfig.customRules.filter((r) => r.enabled).map((r) => `- ${r.text}`).join('\n');
+      const historyBlock = messages
+        .slice(-6)
+        .map((m) => `${m.sender === 'user' ? '사용자' : 'AI'}: ${m.text.slice(0, 600)}`)
+        .join('\n');
+      const clinicalRequest = intent === 'report';
+      const activeRules = reportConfig.customRules.filter((r) => r.enabled).map((r) => `- ${r.text}`).join('\n');
 
-    const basePrompt =
-      intent === 'casual'
-        ? buildCasualSystemPrompt(historyBlock)
-        : intent === 'question'
-          ? buildQuestionSystemPrompt(historyBlock, activeRules)
-          : buildReportSystemPrompt({
-              history: historyBlock,
-              scope: effectiveScope,
-              reportConfig,
-              userRefs,
-              pathBCases,
-              curCase: targetCaseSnap,
-            });
-    const effortNote = reasoningEffortNote(llmConfig.reasoningEffort);
-    const systemPrompt = effortNote ? `${basePrompt}\n\n${effortNote}` : basePrompt;
+      const basePrompt =
+        intent === 'casual'
+          ? buildCasualSystemPrompt(historyBlock)
+          : intent === 'question'
+            ? buildQuestionSystemPrompt(historyBlock, activeRules)
+            : buildReportSystemPrompt({
+                history: historyBlock,
+                scope: effectiveScope,
+                reportConfig,
+                userRefs,
+                pathBCases,
+                curCase: targetCaseSnap,
+              });
+      const effortNote = reasoningEffortNote(llmConfig.reasoningEffort);
+      const systemPrompt = effortNote ? `${basePrompt}\n\n${effortNote}` : basePrompt;
 
-    const { live, parsed } = clinicalRequest
-      ? await callAiWithAdrJsonRetry({
-          systemPrompt,
-          userPrompt: fullUserPrompt,
-          patientNames: collectPatientNames(targetCaseSnap, fullUserPrompt),
-          imagesBase64,
-        })
-      : {
-          live: await sendLlmChatSafe({
-            config: llmConfig,
+      const { live, parsed } = clinicalRequest
+        ? await callAiWithAdrJsonRetry({
             systemPrompt,
             userPrompt: fullUserPrompt,
             patientNames: collectPatientNames(targetCaseSnap, fullUserPrompt),
             imagesBase64,
-          }),
-          parsed: null,
-        };
+          })
+        : {
+            live: await sendLlmChatSafe({
+              config: llmConfig,
+              systemPrompt,
+              userPrompt: fullUserPrompt,
+              patientNames: collectPatientNames(targetCaseSnap, fullUserPrompt),
+              imagesBase64,
+            }),
+            parsed: null,
+          };
 
-    const latestThreadMsgs =
-      chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
+      const latestThreadMsgs =
+        chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
 
-    if (live.ok) {
-      let cleanReply = live.data.reply;
-      const appliedFields: string[] = [];
-      if (clinicalRequest) {
-        if (!parsed || !parsed.ok) {
-          commitMessagesToThread(threadId, [
-            ...latestThreadMsgs,
-            {
-              id: `a_${Date.now()}`,
-              sender: 'ai',
-              text: 'AI가 문서에 반영할 변경을 만들지 못했습니다(형식 오류). 아래 내용을 확인하거나 다시 시도해 주세요.',
-              meta: `${live.data.providerUsed} · 형식 오류`,
-            },
-          ]);
-          showToast('AI 응답 형식 오류로 문서에 반영되지 않았습니다.');
-          return;
-        }
-        cleanReply = parsed.cleanReply;
-        let workingCase = casesRef.current.find((c) => c.id === targetCaseId) || targetCaseSnap;
-        if (parsed.data.title) {
-          workingCase = { ...workingCase, title: parsed.data.title, isBlank: false };
-          appliedFields.push('제목');
-        }
-        if (parsed.data.detail) {
-          workingCase = {
-            ...workingCase,
-            detail: parsed.data.detail,
-            customDetailEdited: true,
-            isBlank: false,
-          };
-          appliedFields.push('상세내용');
-        }
-        if (parsed.data.opinion) {
-          workingCase = {
-            ...workingCase,
-            opinion: parsed.data.opinion,
-            showOpinion: true,
-            customOpinionEdited: true,
-            isBlank: false,
-          };
-          appliedFields.push('검토의견');
-        }
-        const proposals = buildStructuredProposals(
-          { ...parsed.data, title: undefined, opinion: undefined },
-          workingCase,
-          parsed.warnings
-        );
-        for (const prop of proposals) {
-          workingCase = applyStructuredProposal(workingCase, prop);
-          appliedFields.push(prop.label);
-        }
-        if (!parsed.data.patient && workingCase.detail) {
-          workingCase = {
-            ...workingCase,
-            showMeta: true,
-            meta: parsePatientMetaFromText(workingCase.detail, workingCase.meta),
-          };
-        }
-        if (parsed.data.causality?.pairs?.length) {
-          workingCase = {
-            ...workingCase,
-            evalSummary: {
-              ...workingCase.evalSummary,
-              pairEvals: parsed.data.causality.pairs.map((p, idx) => ({
-                ...p,
-                id: `ai_pair_${idx}_${p.term}`,
-              })),
-            },
-          };
-        }
-        workingCase = await applyCaseCausalityFromFacts(workingCase, policy);
-        workingCase.timeline = buildTimelineFromCase(workingCase);
-        updateCaseById(targetCaseId, () => workingCase, true);
+      if (live.ok) {
+        let cleanReply = live.data.reply;
+        const appliedFields: string[] = [];
+        if (clinicalRequest) {
+          if (!parsed || !parsed.ok) {
+            commitMessagesToThread(threadId, [
+              ...latestThreadMsgs,
+              {
+                id: `a_${Date.now()}`,
+                sender: 'ai',
+                text: 'AI가 문서에 반영할 변경을 만들지 못했습니다(형식 오류). 아래 내용을 확인하거나 다시 시도해 주세요.',
+                meta: `${live.data.providerUsed} · 형식 오류`,
+              },
+            ]);
+            showToast('AI 응답 형식 오류로 문서에 반영되지 않았습니다.');
+            return;
+          }
+          cleanReply = parsed.cleanReply;
+          let workingCase = casesRef.current.find((c) => c.id === targetCaseId) || targetCaseSnap;
+          if (parsed.data.title) {
+            workingCase = { ...workingCase, title: parsed.data.title, isBlank: false };
+            appliedFields.push('제목');
+          }
+          if (parsed.data.detail) {
+            workingCase = {
+              ...workingCase,
+              detail: parsed.data.detail,
+              customDetailEdited: true,
+              isBlank: false,
+            };
+            appliedFields.push('상세내용');
+          }
+          if (parsed.data.opinion) {
+            workingCase = {
+              ...workingCase,
+              opinion: parsed.data.opinion,
+              showOpinion: true,
+              customOpinionEdited: true,
+              isBlank: false,
+            };
+            appliedFields.push('검토의견');
+          }
+          const proposals = buildStructuredProposals(
+            { ...parsed.data, title: undefined, opinion: undefined },
+            workingCase,
+            parsed.warnings
+          );
+          for (const prop of proposals) {
+            workingCase = applyStructuredProposal(workingCase, prop);
+            appliedFields.push(prop.label);
+          }
+          if (!parsed.data.patient && workingCase.detail) {
+            workingCase = {
+              ...workingCase,
+              showMeta: true,
+              meta: parsePatientMetaFromText(workingCase.detail, workingCase.meta),
+            };
+          }
+          if (parsed.data.causality?.pairs?.length) {
+            workingCase = {
+              ...workingCase,
+              evalSummary: {
+                ...workingCase.evalSummary,
+                pairEvals: parsed.data.causality.pairs.map((p, idx) => ({
+                  ...p,
+                  id: `ai_pair_${idx}_${p.term}`,
+                })),
+              },
+            };
+          }
+          workingCase = await applyCaseCausalityFromFacts(workingCase, policy);
+          workingCase.timeline = buildTimelineFromCase(workingCase);
+          updateCaseById(targetCaseId, () => workingCase, true);
 
-        if (appliedFields.length > 0) {
-          showToast(`A4 보고서(${appliedFields.join(', ')})에 반영했습니다.`);
+          if (appliedFields.length > 0) {
+            showToast(`A4 보고서(${appliedFields.join(', ')})에 반영했습니다.`);
+          }
         }
+        commitMessagesToThread(threadId, [
+          ...latestThreadMsgs,
+          {
+            id: `a_${Date.now()}`,
+            sender: 'ai',
+            text:
+              appliedFields.length > 0
+                ? `${appliedFields.join(', ')} 항목을 보고서에 반영했습니다.${cleanReply ? `\n\n${cleanReply}` : ''}`
+                : cleanReply || '응답을 확인했습니다.',
+            meta: `${live.data.providerUsed}${llmConfig.model ? ` (${llmConfig.model})` : ''}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`,
+          },
+        ]);
+        return;
       }
+
+      if (!live.offlinePreview) {
+        commitMessagesToThread(threadId, [
+          ...latestThreadMsgs,
+          {
+            id: `a_${Date.now()}`,
+            sender: 'ai',
+            text: `AI 호출에 실패했습니다: ${live.error}\n하단 모델 선택 → [모델 관리…]에서 AI 연결을 확인하세요.`,
+            meta: 'AI 연결 오류',
+          },
+        ]);
+        showToast(`AI 호출 실패: ${live.error}`);
+        return;
+      }
+
+      if (intent === 'casual') {
+        commitMessagesToThread(threadId, [
+          ...latestThreadMsgs,
+          {
+            id: `a_${Date.now()}`,
+            sender: 'ai',
+            text: '안녕하세요. 무엇을 도와드릴까요?',
+            meta: 'AI 도우미',
+          },
+        ]);
+        return;
+      }
+
+      if (intent === 'question') {
+        commitMessagesToThread(threadId, [
+          ...latestThreadMsgs,
+          {
+            id: `a_${Date.now()}`,
+            sender: 'ai',
+            text: '웹 미리보기 모드입니다. 데스크톱 앱에서 AI를 연결하면 답변합니다.',
+            meta: 'AI 도우미',
+          },
+        ]);
+        return;
+      }
+
+      const offlineReply =
+        effectiveScope === 'write'
+          ? '웹 미리보기 모드여서 AI 초안 생성은 실행되지 않습니다. 데스크톱 앱에서 AI를 연결해 사용해 주세요.'
+          : '리뷰 단계로 전환하려면 아래 [리뷰로 이동]을 누르거나 데스크톱 앱에서 AI를 연결해 주세요.';
+      if (curStep !== 1) setPendingStepConfirm({ targetStep: 1, label: '쓰기' });
       commitMessagesToThread(threadId, [
         ...latestThreadMsgs,
         {
           id: `a_${Date.now()}`,
           sender: 'ai',
-          text:
-            appliedFields.length > 0
-              ? `${appliedFields.join(', ')} 항목을 보고서에 반영했습니다.${cleanReply ? `\n\n${cleanReply}` : ''}`
-              : cleanReply || '응답을 확인했습니다.',
-          meta: `${live.data.providerUsed}${llmConfig.model ? ` (${llmConfig.model})` : ''}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`,
+          text: offlineReply,
+          meta: '웹 미리보기 안내',
         },
       ]);
-      return;
+    } finally {
+      setPendingChatWork((requests) => requests.filter((item) => item !== request));
     }
-
-    if (!live.offlinePreview) {
-      commitMessagesToThread(threadId, [
-        ...latestThreadMsgs,
-        {
-          id: `a_${Date.now()}`,
-          sender: 'ai',
-          text: `AI 호출에 실패했습니다: ${live.error}\n하단 모델 선택 → [모델 관리…]에서 AI 연결을 확인하세요.`,
-          meta: 'AI 연결 오류',
-        },
-      ]);
-      showToast(`AI 호출 실패: ${live.error}`);
-      return;
-    }
-
-    if (intent === 'casual') {
-      commitMessagesToThread(threadId, [
-        ...latestThreadMsgs,
-        {
-          id: `a_${Date.now()}`,
-          sender: 'ai',
-          text: '안녕하세요. 무엇을 도와드릴까요?',
-          meta: 'AI 도우미',
-        },
-      ]);
-      return;
-    }
-
-    if (intent === 'question') {
-      commitMessagesToThread(threadId, [
-        ...latestThreadMsgs,
-        {
-          id: `a_${Date.now()}`,
-          sender: 'ai',
-          text: '웹 미리보기 모드입니다. 데스크톱 앱에서 AI를 연결하면 답변합니다.',
-          meta: 'AI 도우미',
-        },
-      ]);
-      return;
-    }
-
-    const offlineReply =
-      effectiveScope === 'write'
-        ? '웹 미리보기 모드여서 AI 초안 생성은 실행되지 않습니다. 데스크톱 앱에서 AI를 연결해 사용해 주세요.'
-        : '리뷰 단계로 전환하려면 아래 [리뷰로 이동]을 누르거나 데스크톱 앱에서 AI를 연결해 주세요.';
-    if (curStep !== 1) setPendingStepConfirm({ targetStep: 1, label: '쓰기' });
-    commitMessagesToThread(threadId, [
-      ...latestThreadMsgs,
-      {
-        id: `a_${Date.now()}`,
-        sender: 'ai',
-        text: offlineReply,
-        meta: '웹 미리보기 안내',
-      },
-    ]);
   };
 
   const wsClass = [
@@ -1576,9 +1587,15 @@ export const App: React.FC = () => {
       />
 
       <div ref={setToolbarHost} className="workspace-toolbar" />
-      <main className={wsClass} id="workspaceGrid">
+      <main
+        className={wsClass}
+        id="workspaceGrid"
+        style={chatWidth === undefined ? undefined : { '--chat-width': `${chatWidth}px` } as React.CSSProperties}
+      >
         <ChatPane
           messages={messages}
+          onResize={chatOpen ? setChatWidth : undefined}
+          activity={pendingChatWork.find((request) => request.threadId === activeThreadId)?.activity}
           threads={chatThreads}
           activeThreadId={activeThreadId}
           chatScope={chatScope}
