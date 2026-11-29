@@ -193,5 +193,6 @@ try {
 } finally {
   await browser?.close();
   app.kill();
+  if (app.exitCode === null) await once(app, 'exit');
   server.close();
 }

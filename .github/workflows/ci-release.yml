@@ -174,7 +174,7 @@ jobs:
           if-no-files-found: error
 
   publish-installers:
-    needs: [test-and-lint, build-installers, windows-installed-app, windows-official-runtime]
+    needs: [test-and-lint, build-installers, windows-installed-app]
     if: ${{ startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -199,38 +199,14 @@ jobs:
           if [ "${#assets[@]}" -ne 3 ]; then echo '::error::Expected exactly one DMG, EXE and MSI'; exit 1; fi
           gh release create "$GITHUB_REF_NAME" "${assets[@]}" --verify-tag --draft --title "ADR Note $GITHUB_REF_NAME" --notes '검증된 설치 파일입니다.'
 
-  windows-official-runtime:
-    runs-on: windows-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - uses: dtolnay/rust-toolchain@stable
-      - run: npm ci
-      - run: npm run build
-      - name: Verify official Codex runtime with an isolated cache
-        shell: pwsh
-        run: |
-          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'adr-codex-isolated-test'
-          Remove-Item Env:ADR_TEST_WINDOWS_CLI -ErrorAction SilentlyContinue
-          # Keep unrelated runner software's DLLs out of the Windows loader search path.
-          $env:Path = "$env:USERPROFILE\.cargo\bin;$env:SystemRoot\system32;$env:SystemRoot;$env:SystemRoot\System32\Wbem"
-          cargo test --release --manifest-path src-tauri/Cargo.toml --lib managed_codex::tests::installs_official_runtime -- --ignored --nocapture
-          if ($LASTEXITCODE -ne 0) {
-            Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-5)} -MaxEvents 30 -ErrorAction SilentlyContinue | Where-Object { $_.ProviderName -match 'Application Error|Windows Error Reporting' } | Format-List TimeCreated,ProviderName,Message
-            throw 'Official Codex runtime test process failed'
-          }
-
   windows-installed-app:
     needs: build-installers
     if: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}
     runs-on: windows-latest
     timeout-minutes: 25
     permissions:
-      contents: read
+      # Downloading the checksum-pinned baseline from a draft release requires write access.
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -238,6 +214,8 @@ jobs:
         scenario: [fresh, upgrade]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -321,6 +299,22 @@ jobs:
           try {
             node .github/adr-windows-smoke.mjs $exe (Join-Path $nodeTools 'node_modules')
             if ($LASTEXITCODE -ne 0) { throw 'Installed app smoke test failed' }
+          } finally {
+            Remove-ItemProperty -Path $policy -Name 'adr-note.exe' -ErrorAction SilentlyContinue
+          }
+
+      - name: Verify official Codex installation in the installed app
+        if: matrix.format == 'exe' && matrix.scenario == 'fresh'
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:RUNNER_TEMP 'adr-note-installed\adr-note.exe'
+          if (!(Test-Path $exe)) { throw 'Installed application not found' }
+          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Path $policy -Force | Out-Null
+          New-ItemProperty -Path $policy -Name 'adr-note.exe' -Value '--remote-debugging-port=19222 --remote-debugging-address=127.0.0.1' -PropertyType String -Force | Out-Null
+          try {
+            node .github/adr-windows-official-runtime.mjs $exe (Join-Path $env:RUNNER_TEMP 'adr-browser-tools\node_modules') (Join-Path $env:RUNNER_TEMP 'adr-official-local')
+            if ($LASTEXITCODE -ne 0) { throw 'Official Codex installation or execution failed' }
           } finally {
             Remove-ItemProperty -Path $policy -Name 'adr-note.exe' -ErrorAction SilentlyContinue
           }
