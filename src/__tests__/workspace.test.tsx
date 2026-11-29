@@ -335,7 +335,16 @@ describe('ADR Note workspace & home library integration', () => {
     await waitFor(() => {
       expect(screen.getByText('중단하였고 (적용)')).toBeInTheDocument();
     });
-    // Original detail must remain intact before applying
+    // Original detail must remain intact before applying, and inline above-text ruby renders in-place
+    expect(detailEditor.textContent).toContain('중단햇고');
+    const rubyInline = screen.getByTestId('ruby-inline-editor');
+    expect(within(rubyInline).getByText('중단하였고').tagName).toBe('RT');
+    expect(screen.queryByTestId('ruby-inline-diff')).not.toBeInTheDocument();
+
+    // Clicking inline ruby applies it in-place and shows ↶ undo on <rt>
+    fireEvent.click(within(rubyInline).getByText('중단하였고').closest('.hl-issue') as HTMLElement);
+    expect(detailEditor.textContent).toContain('중단하였고');
+    fireEvent.click(within(rubyInline).getByRole('button', { name: '중단햇고 되돌리기' }));
     expect(detailEditor.textContent).toContain('중단햇고');
 
     fireEvent.click(screen.getByRole('button', { name: /모두 적용/ }));

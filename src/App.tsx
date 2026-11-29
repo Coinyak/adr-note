@@ -1494,6 +1494,18 @@ export const App: React.FC = () => {
               };
             }, true)
           }
+          onUndoFix={(id) =>
+            updateCurCase((p) => {
+              const fx = p.fixes.find((x) => x.id === id);
+              if (!fx || !fx.applied) return p;
+              return {
+                ...p,
+                detail: undoFixAtOffset(p.detail, fx),
+                customDetailEdited: true,
+                fixes: p.fixes.map((x) => (x.id === id ? { ...x, applied: false, dictAdded: false, appliedTo: null } : x)),
+              };
+            }, true)
+          }
           onOpenReportConfig={() => setActiveModal('reportConfig')}
           onOpenEvidence={() => setActiveModal('evidence')}
           onOpenKaers={() => setActiveModal('kaers')}

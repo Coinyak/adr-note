@@ -6,7 +6,7 @@ import {
   KAERS_SAE_OPTS,
   kpicUrl,
 } from '../constants/kaers';
-import type { AdrCase, DocFont, DocStyle, ReportConfig, WorkflowStep } from '../types/adr';
+import type { AdrCase, DocFont, DocStyle, FixSuggestion, ReportConfig, WorkflowStep } from '../types/adr';
 import {
   computeReviewHash,
   getTodayIsoLocal,
@@ -37,6 +37,7 @@ interface A4WorkspaceProps {
   onRunReview: () => void;
   reviewBusy?: boolean;
   onApplyFix?: (id: string) => void;
+  onUndoFix?: (id: string) => void;
   onOpenReportConfig: () => void;
   onOpenEvidence: () => void;
   onOpenKaers: () => void;
@@ -59,6 +60,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   onRunReview,
   reviewBusy = false,
   onApplyFix,
+  onUndoFix,
   onOpenReportConfig,
   onOpenEvidence,
   onOpenKaers,
@@ -69,6 +71,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const [metaPopOpen, setMetaPopOpen] = useState(false);
   const [customKey, setCustomKey] = useState('');
   const [customVal, setCustomVal] = useState('');
+  const [editingDetailRaw, setEditingDetailRaw] = useState(false);
   const composingRef = useRef(false);
   const titleRef = useRef<HTMLDivElement | null>(null);
   const detailRef = useRef<HTMLDivElement | null>(null);
@@ -115,8 +118,65 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const reviewStale = Boolean(
     curCase.reviewedHash && computeReviewHash(curCase) !== curCase.reviewedHash
   );
-  const unappliedFixes = curCase.fixes.filter((fx) => !fx.applied && !fx.dictAdded);
+  const visibleFixes = curCase.fixes.filter((fx) => !fx.dictAdded);
+  const rubyMode = curStep >= 2 && showRuby && visibleFixes.length > 0 && !editingDetailRaw;
   const todayIso = getTodayIsoLocal();
+
+  type RubySegment =
+    | { kind: 'text'; text: string }
+    | { kind: 'fix'; text: string; fix: FixSuggestion };
+
+  const buildRubySegments = (detail: string, fixes: FixSuggestion[]): RubySegment[] => {
+    const matched: Array<{ start: number; end: number; text: string; fix: FixSuggestion }> = [];
+    const overlaps = (s: number, e: number) => matched.some((m) => s < m.end && e > m.start);
+    const ordered = [...fixes].sort((a, b) => (a.offset ?? 0) - (b.offset ?? 0));
+    let cursor = 0;
+
+    for (const fx of ordered) {
+      const needle = fx.applied ? fx.appliedTo || fx.sugg : fx.orig;
+      if (!needle) continue;
+      let idx = -1;
+      if (
+        typeof fx.offset === 'number' &&
+        fx.offset >= 0 &&
+        detail.slice(fx.offset, fx.offset + needle.length) === needle &&
+        !overlaps(fx.offset, fx.offset + needle.length)
+      ) {
+        idx = fx.offset;
+      } else {
+        let probe = detail.indexOf(needle, cursor);
+        while (probe >= 0 && overlaps(probe, probe + needle.length)) {
+          probe = detail.indexOf(needle, probe + 1);
+        }
+        if (probe < 0) {
+          probe = detail.indexOf(needle);
+          while (probe >= 0 && overlaps(probe, probe + needle.length)) {
+            probe = detail.indexOf(needle, probe + 1);
+          }
+        }
+        idx = probe;
+      }
+      if (idx >= 0) {
+        matched.push({ start: idx, end: idx + needle.length, text: needle, fix: fx });
+        cursor = Math.max(cursor, idx + needle.length);
+      }
+    }
+
+    matched.sort((a, b) => a.start - b.start);
+    const segments: RubySegment[] = [];
+    let pos = 0;
+    for (const m of matched) {
+      if (m.start > pos) {
+        segments.push({ kind: 'text', text: detail.slice(pos, m.start) });
+      }
+      segments.push({ kind: 'fix', text: m.text, fix: m.fix });
+      pos = m.end;
+    }
+    if (pos < detail.length) {
+      segments.push({ kind: 'text', text: detail.slice(pos) });
+    }
+    return segments;
+  };
 
   const sheetClasses = [
     'a4-sheet',
@@ -604,7 +664,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
             </div>
             <div
               ref={detailRef}
-              className={`a4-editor ${curStep >= 2 && showRuby && curCase.fixes.length > 0 ? 'ruby-active' : ''}`}
+              className="a4-editor"
+              style={rubyMode ? { display: 'none' } : undefined}
               contentEditable
               suppressContentEditableWarning
               spellCheck={false}
@@ -625,26 +686,66 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                 if (txt !== curCase.detail) {
                   onUpdateCase((p) => ({ ...p, detail: txt, customDetailEdited: true }), true);
                 }
+                setEditingDetailRaw(false);
               }}
             />
-            {curStep >= 2 && showRuby && unappliedFixes.length > 0 && (
-              <div className="ruby-preview-box" data-testid="ruby-inline-diff">
-                <div className="ruby-preview-head">글 위 제안 (클릭 시 바로 적용)</div>
-                <div className="ruby-preview-chips">
-                  {unappliedFixes.map((fx) => (
-                    <button
+            {rubyMode && (
+              <div
+                className="a4-editor ruby-active"
+                data-testid="ruby-inline-editor"
+                style={{ whiteSpace: 'pre-wrap' }}
+                onClick={(e) => {
+                  if ((e.target as HTMLElement).closest('.hl-issue')) return;
+                  setEditingDetailRaw(true);
+                  requestAnimationFrame(() => detailRef.current?.focus());
+                }}
+                title="본문을 직접 편집하려면 여백이나 일반 문장을 클릭하세요"
+              >
+                {buildRubySegments(curCase.detail, visibleFixes).map((seg, idx) => {
+                  if (seg.kind === 'text') {
+                    return <React.Fragment key={idx}>{seg.text}</React.Fragment>;
+                  }
+                  const fx = seg.fix;
+                  if (fx.applied) {
+                    return (
+                      <span
+                        key={fx.id}
+                        className="hl-issue applied"
+                        title="반영됨 — 위 ↶ 아이콘을 누르면 되돌립니다"
+                      >
+                        <ruby>
+                          <span className="hl-base">{seg.text}</span>
+                          <rt
+                            role="button"
+                            aria-label={`${fx.orig} 되돌리기`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onUndoFix?.(fx.id);
+                            }}
+                          >
+                            ↶
+                          </rt>
+                        </ruby>
+                      </span>
+                    );
+                  }
+                  return (
+                    <span
                       key={fx.id}
-                      type="button"
-                      className="ruby-chip-btn"
-                      onClick={() => onApplyFix?.(fx.id)}
+                      className={`hl-issue ${fx.type}`}
                       title={fx.desc}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onApplyFix?.(fx.id);
+                      }}
                     >
-                      <mark className="ruby-del">{fx.orig}</mark>
-                      <span> → </span>
-                      <span className="ruby-ins">{fx.sugg}</span>
-                    </button>
-                  ))}
-                </div>
+                      <ruby>
+                        <span className="hl-base">{seg.text}</span>
+                        <rt>{fx.sugg}</rt>
+                      </ruby>
+                    </span>
+                  );
+                })}
               </div>
             )}
           </div>

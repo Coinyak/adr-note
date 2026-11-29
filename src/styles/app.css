@@ -671,19 +671,6 @@
     font-size: 10.5px; font-weight: 700; color: var(--amber); background: var(--amber-bg);
     border: 1px solid var(--amber); border-radius: 99px; padding: 2px 8px;
   }
-  .ruby-preview-box {
-    margin-top: 8px; padding: 8px 10px; border-radius: 8px;
-    border: 1px dashed var(--accent); background: var(--accent-soft);
-  }
-  .ruby-preview-head { font-size: 10.5px; font-weight: 700; color: var(--accent); margin-bottom: 6px; }
-  .ruby-preview-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  .ruby-chip-btn {
-    padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border);
-    background: var(--surface); font-size: 11.5px; cursor: pointer;
-  }
-  .ruby-chip-btn:hover { border-color: var(--accent); }
-  .ruby-del { background: var(--red-bg); color: var(--red); text-decoration: line-through; padding: 0 3px; border-radius: 3px; }
-  .ruby-ins { color: var(--green); font-weight: 700; }
   .toast-undo-btn {
     margin-left: 10px; padding: 2px 8px; border-radius: 5px;
     background: #fff; color: #111; font-size: 11px; font-weight: 700; border: none; cursor: pointer;
