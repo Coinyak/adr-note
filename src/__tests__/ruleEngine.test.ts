@@ -129,6 +129,17 @@ describe('KAERS constants & rule engine', () => {
 
     const unknownSex = parsePatientMetaFromText('김OO 44세 재투여 여부 확인 필요', []);
     expect(unknownSex.find((m) => m.k === '성별/연령')?.v).toBe('44세');
+
+    const fullEmrMeta = parsePatientMetaFromText(
+      '[입원/외래 경과기록 - 신장내과]\n환자: 이OO (등록번호 2611-4420), 남/72세\n주진단: 만성신장질환 3기, 통풍\n2026-11-15 발진 발생',
+      []
+    );
+    expect(fullEmrMeta.find((m) => m.k === '성명')?.v).toBe('이OO');
+    expect(fullEmrMeta.find((m) => m.k === '등록번호')?.v).toBe('2611-4420');
+    expect(fullEmrMeta.find((m) => m.k === '성별/연령')?.v).toBe('남/72세');
+    expect(fullEmrMeta.find((m) => m.k === '진료과')?.v).toBe('신장내과');
+    expect(fullEmrMeta.find((m) => m.k === '주진단')?.v).toContain('만성신장질환');
+    expect(fullEmrMeta.find((m) => m.k === '증상발현일')?.v).toBe('2026-11-15');
   });
 
   test('detects KOPS forbidden abbreviations cleanly including decimal doses', () => {

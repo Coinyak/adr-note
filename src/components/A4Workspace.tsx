@@ -7,6 +7,13 @@ import {
   kpicUrl,
 } from '../constants/kaers';
 import type { AdrCase, DocFont, DocStyle, ReportConfig, WorkflowStep } from '../types/adr';
+import {
+  computeReviewHash,
+  getTodayIsoLocal,
+  isEndBeforeStart,
+  isPlaceholderText,
+  isValidIsoDate,
+} from '../utils/adrUpdate';
 import { formatDateDigits, formatMeddraKoCode } from '../utils/ruleEngine';
 
 export const DOC_FONT_STACKS: Record<DocFont, { label: string; stack: string }> = {
@@ -26,6 +33,10 @@ interface A4WorkspaceProps {
   docStyle: DocStyle;
   onChangeDocStyle: (next: DocStyle) => void;
   onUpdateCase: (updater: (prev: AdrCase) => AdrCase, pushUndo?: boolean) => void;
+  onRunEdit: () => void;
+  onRunReview: () => void;
+  reviewBusy?: boolean;
+  onApplyFix?: (id: string) => void;
   onOpenReportConfig: () => void;
   onOpenEvidence: () => void;
   onOpenKaers: () => void;
@@ -44,6 +55,10 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   docStyle,
   onChangeDocStyle,
   onUpdateCase,
+  onRunEdit,
+  onRunReview,
+  reviewBusy = false,
+  onApplyFix,
   onOpenReportConfig,
   onOpenEvidence,
   onOpenKaers,
@@ -97,6 +112,11 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
 
   const activeRuleCount = (reportConfig.customRules || []).filter((r) => r.enabled).length;
   const blankMode = curCase.isBlank && curStep < 3;
+  const reviewStale = Boolean(
+    curCase.reviewedHash && computeReviewHash(curCase) !== curCase.reviewedHash
+  );
+  const unappliedFixes = curCase.fixes.filter((fx) => !fx.applied && !fx.dictAdded);
+  const todayIso = getTodayIsoLocal();
 
   const sheetClasses = [
     'a4-sheet',
@@ -128,7 +148,14 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
               <button
                 type="button"
                 className={`step-pill ${curStep === st ? 'active' : curStep > st ? 'done' : ''}`}
-                onClick={() => setStep(st)}
+                onClick={() => {
+                  setStep(st);
+                  if (st === 2 && curCase.detail.trim() && curCase.fixes.length === 0) {
+                    onRunEdit();
+                  } else if (st === 3 && curCase.evalSummary.who === '미평가') {
+                    onRunReview();
+                  }
+                }}
               >
                 {st === 1 ? '① 쓰기' : st === 2 ? '② 첨삭' : '③ 리뷰'}
               </button>
@@ -137,6 +164,9 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         </div>
 
         <div className="step-cta-group">
+          {reviewStale && (
+            <span className="review-stale-badge">리뷰 이후 변경됨</span>
+          )}
           <button type="button" className="btn-ghost-sm" onClick={onOpenReportConfig}>
             양식 설정
           </button>
@@ -153,12 +183,26 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
           <button
             type="button"
             className="btn-primary-sm"
+            disabled={curStep === 3 && reviewBusy}
             onClick={() => {
-              if (curStep < 3) setStep((curStep + 1) as WorkflowStep);
-              else setStep(3);
+              if (curStep === 1) {
+                setStep(2);
+                if (curCase.detail.trim() && curCase.fixes.length === 0) onRunEdit();
+              } else if (curStep === 2) {
+                setStep(3);
+                onRunReview();
+              } else {
+                onRunReview();
+              }
             }}
           >
-            {curStep === 1 ? '첨삭으로 →' : curStep === 2 ? '리뷰로 →' : '다시 리뷰'}
+            {curStep === 1
+              ? '첨삭으로 →'
+              : curStep === 2
+                ? '리뷰로 →'
+                : reviewBusy
+                  ? '리뷰 중…'
+                  : '다시 리뷰'}
           </button>
         </div>
       </div>
@@ -270,13 +314,15 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                       <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 5 }}>자주 쓰는 항목</div>
                       <div className="meta-preset-grid">
                         {[
-                          ['최초보고일', '2026-05-22'],
-                          ['증상발현일', '2026-05-21'],
-                          ['과거력', '특이사항 입력'],
+                          ['진료과', ''],
+                          ['주진단', ''],
+                          ['최초보고일', todayIso],
+                          ['증상발현일', todayIso],
+                          ['과거력', ''],
                           ['알레르기력', '없음'],
-                          ['등록번호', '2405-8831'],
+                          ['등록번호', ''],
                         ].map(([k, v]) => (
-                          <button key={k} type="button" className="btn-xs" onClick={() => addMetaField(k, v)}>{k}</button>
+                          <button key={k} type="button" className="btn-xs" onClick={() => addMetaField(k, v || '입력')}>{k}</button>
                         ))}
                       </div>
                       <div style={{ display: 'flex', gap: 4 }}>
@@ -299,7 +345,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                     </div>
                   )}
                 </div>
-                <button type="button" className="btn-xs" onClick={onParsePatientInfo}>본문 정리</button>
+                <button type="button" className="btn-xs" onClick={onParsePatientInfo}>자동 추출</button>
                 <button type="button" className="btn-xs" onClick={onOpenReportConfig}>항목 선택</button>
               </div>
             </div>
@@ -401,7 +447,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                       ...p,
                       adrRows: [
                         ...p.adrRows,
-                        { term: '이상반응 입력', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '회복되지 않음', sae: '비중대', action: '' },
+                        { term: '', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '', sae: '비중대', action: '' },
                       ],
                     }))
                   }
@@ -424,45 +470,71 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {curCase.adrRows.map((r, i) => (
+                  {curCase.adrRows.length === 0 && (
+                    <tr><td colSpan={7} style={{ color: 'var(--ink-muted)', textAlign: 'center' }}>없음</td></tr>
+                  )}
+                  {curCase.adrRows.map((r, i) => {
+                    const startInvalid = r.startDate.trim().length > 0 && !isValidIsoDate(r.startDate);
+                    const endInvalid = r.endDate.trim().length > 0 && !isValidIsoDate(r.endDate);
+                    const rangeInvalid = isEndBeforeStart(r.startDate, r.endDate);
+                    return (
                     <tr key={i}>
                       <td>
-                        <b>{formatMeddraKoCode(r.term, r.meddra)}</b>
+                        <input
+                          type="text"
+                          aria-label={`이상반응명 ${i + 1}`}
+                          className="cell-inp cell-inp-bold"
+                          placeholder="이상반응명 입력"
+                          value={isPlaceholderText(r.term) ? '' : r.term}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            onUpdateCase((p) => ({ ...p, adrRows: p.adrRows.map((x, idx) => (idx === i ? { ...x, term: v } : x)) }));
+                          }}
+                        />
+                        {r.meddra && (
+                          <div className="meddra-sub-code">{formatMeddraKoCode(r.term, r.meddra)}</div>
+                        )}
                         {r.timeNote && (
-                          <>
-                            <br />
-                            <span style={{ fontSize: 10, color: 'var(--ink-muted)' }}>{r.timeNote}</span>
-                          </>
+                          <div style={{ fontSize: 10, color: 'var(--ink-muted)' }}>{r.timeNote}</div>
                         )}
                       </td>
                       <td>
                         <input
-                          className="date-mask-inp"
+                          aria-label={`이상반응 발현일 ${i + 1}`}
+                          className={`date-mask-inp ${startInvalid ? 'date-invalid' : ''}`}
                           inputMode="numeric"
                           maxLength={10}
-                          placeholder="____-__-__"
+                          placeholder="YYYY-MM-DD"
                           value={r.startDate}
                           onChange={(e) => {
                             const v = formatDateDigits(e.target.value);
                             onUpdateCase((p) => ({ ...p, adrRows: p.adrRows.map((x, idx) => (idx === i ? { ...x, startDate: v } : x)) }));
                           }}
                         />
+                        {startInvalid && <div className="date-err-msg">날짜 오류</div>}
                       </td>
                       <td>
                         <input
-                          className="date-mask-inp"
+                          aria-label={`이상반응 종료일 ${i + 1}`}
+                          className={`date-mask-inp ${endInvalid || rangeInvalid ? 'date-invalid' : ''}`}
                           inputMode="numeric"
                           maxLength={10}
-                          placeholder="____-__-__"
+                          placeholder="YYYY-MM-DD"
                           value={r.endDate}
                           onChange={(e) => {
                             const v = formatDateDigits(e.target.value);
                             onUpdateCase((p) => ({ ...p, adrRows: p.adrRows.map((x, idx) => (idx === i ? { ...x, endDate: v } : x)) }));
                           }}
                         />
+                        {endInvalid ? (
+                          <div className="date-err-msg">날짜 오류</div>
+                        ) : rangeInvalid ? (
+                          <div className="date-err-msg">발현일 이전</div>
+                        ) : null}
                       </td>
                       <td>
                         <select
+                          aria-label={`이상반응 회복여부 ${i + 1}`}
                           className="cell-sel"
                           value={r.outcome}
                           onChange={(e) => {
@@ -470,11 +542,13 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                             onUpdateCase((p) => ({ ...p, adrRows: p.adrRows.map((x, idx) => (idx === i ? { ...x, outcome: v } : x)) }));
                           }}
                         >
+                          <option value="">선택 안 함</option>
                           {KAERS_OUTCOMES.map((o) => <option key={o} value={o}>{o}</option>)}
                         </select>
                       </td>
                       <td>
                         <select
+                          aria-label={`이상반응 중대성 ${i + 1}`}
                           className="cell-sel"
                           value={r.sae}
                           onChange={(e) => {
@@ -485,28 +559,32 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                           {KAERS_SAE_OPTS.map((o) => <option key={o} value={o}>{o}</option>)}
                         </select>
                       </td>
-                      <td
-                        contentEditable
-                        suppressContentEditableWarning
-                        spellCheck={false}
-                        onBlur={(e) => {
-                          const v = e.currentTarget.innerText.trim();
-                          onUpdateCase((p) => ({ ...p, adrRows: p.adrRows.map((x, idx) => (idx === i ? { ...x, action: v } : x)) }));
-                        }}
-                      >
-                        {r.action}
+                      <td>
+                        <input
+                          type="text"
+                          aria-label={`이상반응 조치 ${i + 1}`}
+                          className="cell-inp"
+                          placeholder="조치 · 처치 입력"
+                          value={r.action}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            onUpdateCase((p) => ({ ...p, adrRows: p.adrRows.map((x, idx) => (idx === i ? { ...x, action: v } : x)) }));
+                          }}
+                        />
                       </td>
                       <td style={{ textAlign: 'center' }}>
                         <button
                           type="button"
                           className="tbl-del-btn"
+                          aria-label={`이상반응 행 삭제 ${i + 1}`}
                           onClick={() => onUpdateCase((p) => ({ ...p, adrRows: p.adrRows.filter((_, idx) => idx !== i) }))}
                         >
                           ×
                         </button>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -549,6 +627,26 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                 }
               }}
             />
+            {curStep >= 2 && showRuby && unappliedFixes.length > 0 && (
+              <div className="ruby-preview-box" data-testid="ruby-inline-diff">
+                <div className="ruby-preview-head">글 위 제안 (클릭 시 바로 적용)</div>
+                <div className="ruby-preview-chips">
+                  {unappliedFixes.map((fx) => (
+                    <button
+                      key={fx.id}
+                      type="button"
+                      className="ruby-chip-btn"
+                      onClick={() => onApplyFix?.(fx.id)}
+                      title={fx.desc}
+                    >
+                      <mark className="ruby-del">{fx.orig}</mark>
+                      <span> → </span>
+                      <span className="ruby-ins">{fx.sugg}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -603,7 +701,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                       ...p,
                       suspectRows: [
                         ...p.suspectRows,
-                        { drug: '의심약명', kpicQuery: '', dose: '1', doseNote: '', freq: '1', interval: '1', startDate: '', endDate: '', indication: '투여 목적 입력', meddraCode: '', action: '투여중지', rechallenge: '재투여하지 않음', lot: '' },
+                        { drug: '', kpicQuery: '', dose: '', doseNote: '', freq: '1', interval: '1', startDate: '', endDate: '', indication: '', meddraCode: '', action: '투여중지', rechallenge: '재투여하지 않음', lot: '' },
                       ],
                     }))
                   }
@@ -613,63 +711,143 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
               </div>
             </div>
             <div className="tbl-scroll">
-              <table className="a4-tight-tbl" style={{ minWidth: 650 }}>
+              <table className="a4-tight-tbl" style={{ minWidth: 670 }}>
                 <thead>
                   <tr>
                     <th style={{ width: '17%' }}>의심의약품 (함량·경로)</th>
-                    <th style={{ width: 42, textAlign: 'center' }} title="함량 대비 배수 (예: 20mg정으로 40mg 투여 → 2)">용량</th>
-                    <th style={{ width: 32, textAlign: 'center' }} title="1일 투여 횟수">횟수</th>
+                    <th style={{ width: 52, textAlign: 'center' }} title="함량 또는 1회 투여량">용량</th>
+                    <th style={{ width: 38, textAlign: 'center' }} title="1일 투여 횟수">횟수</th>
                     <th style={{ width: 46, textAlign: 'center' }} title="일 단위 간격 (1일 2회 → 0.5)">투여간격</th>
-                    <th style={{ width: 82 }}>시작일</th>
-                    <th style={{ width: 82 }}>종료일</th>
+                    <th style={{ width: 86 }}>시작일</th>
+                    <th style={{ width: 86 }}>종료일</th>
                     <th style={{ width: '13%' }}>투여 목적</th>
-                    <th style={{ width: '12%' }}>투여 조치</th>
+                    <th style={{ width: '16%', minWidth: 108 }}>투여 조치</th>
                     <th style={{ width: '15%' }}>재투여 여부</th>
                     <th style={{ width: 20 }} />
                   </tr>
                 </thead>
                 <tbody>
-                  {curCase.suspectRows.map((r, i) => (
+                  {curCase.suspectRows.length === 0 && (
+                    <tr><td colSpan={10} style={{ color: 'var(--ink-muted)', textAlign: 'center' }}>없음</td></tr>
+                  )}
+                  {curCase.suspectRows.map((r, i) => {
+                    const startInvalid = r.startDate.trim().length > 0 && !isValidIsoDate(r.startDate);
+                    const endInvalid = r.endDate.trim().length > 0 && !isValidIsoDate(r.endDate);
+                    const rangeInvalid = isEndBeforeStart(r.startDate, r.endDate);
+                    const kpicTarget = !isPlaceholderText(r.kpicQuery || r.drug) ? (r.kpicQuery || r.drug).trim() : '';
+                    return (
                     <tr key={i}>
                       <td>
-                        <div style={{ fontWeight: 700 }}>{r.drug}</div>
-                        <a className="drug-kpic-link" href={kpicUrl(r.kpicQuery || r.drug)} target="_blank" rel="noopener noreferrer">
-                          약학정보원 ↗
-                        </a>
+                        <input
+                          type="text"
+                          aria-label={`의심약명 ${i + 1}`}
+                          className="cell-inp cell-inp-bold"
+                          placeholder="의심약명 입력"
+                          value={isPlaceholderText(r.drug) ? '' : r.drug}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            onUpdateCase((p) => ({
+                              ...p,
+                              suspectRows: p.suspectRows.map((x, idx) =>
+                                idx === i ? { ...x, drug: v, kpicQuery: v.split(/[(\s]/)[0] } : x
+                              ),
+                            }));
+                          }}
+                        />
+                        {kpicTarget && (
+                          <a className="drug-kpic-link" href={kpicUrl(kpicTarget)} target="_blank" rel="noopener noreferrer">
+                            약학정보원 ↗
+                          </a>
+                        )}
                       </td>
-                      <td>
-                        <div className="dose-num">{r.dose}</div>
-                        {r.doseNote && <div className="dose-sub">({r.doseNote})</div>}
-                      </td>
-                      <td className="dose-num">{r.freq}</td>
-                      <td className="dose-num">{r.interval}</td>
                       <td>
                         <input
-                          className="date-mask-inp"
+                          type="text"
+                          aria-label={`의심약 용량 ${i + 1}`}
+                          className="cell-inp cell-inp-num"
+                          placeholder="용량"
+                          value={r.dose}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.map((x, idx) => (idx === i ? { ...x, dose: v } : x)) }));
+                          }}
+                        />
+                        {r.doseNote && <div className="dose-sub">({r.doseNote})</div>}
+                      </td>
+                      <td>
+                        <input
+                          type="text"
+                          aria-label={`의심약 횟수 ${i + 1}`}
+                          className="cell-inp cell-inp-num"
+                          value={r.freq}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.map((x, idx) => (idx === i ? { ...x, freq: v } : x)) }));
+                          }}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="text"
+                          aria-label={`의심약 투여간격 ${i + 1}`}
+                          className="cell-inp cell-inp-num"
+                          value={r.interval}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.map((x, idx) => (idx === i ? { ...x, interval: v } : x)) }));
+                          }}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          aria-label={`의심약 시작일 ${i + 1}`}
+                          className={`date-mask-inp ${startInvalid ? 'date-invalid' : ''}`}
                           inputMode="numeric"
                           maxLength={10}
-                          placeholder="____-__-__"
+                          placeholder="YYYY-MM-DD"
                           value={r.startDate}
                           onChange={(e) => {
                             const v = formatDateDigits(e.target.value);
                             onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.map((x, idx) => (idx === i ? { ...x, startDate: v } : x)) }));
                           }}
                         />
+                        {startInvalid && <div className="date-err-msg">날짜 오류</div>}
                       </td>
                       <td>
                         <input
-                          className="date-mask-inp"
+                          aria-label={`의심약 종료일 ${i + 1}`}
+                          className={`date-mask-inp ${endInvalid || rangeInvalid ? 'date-invalid' : ''}`}
                           inputMode="numeric"
                           maxLength={10}
-                          placeholder="____-__-__"
+                          placeholder="YYYY-MM-DD"
                           value={r.endDate}
                           onChange={(e) => {
                             const v = formatDateDigits(e.target.value);
                             onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.map((x, idx) => (idx === i ? { ...x, endDate: v } : x)) }));
                           }}
                         />
+                        {endInvalid ? (
+                          <div className="date-err-msg">날짜 오류</div>
+                        ) : rangeInvalid ? (
+                          <div className="date-err-msg">시작일 이전</div>
+                        ) : null}
                       </td>
-                      <td><b>{formatMeddraKoCode(r.indication, r.meddraCode)}</b></td>
+                      <td>
+                        <input
+                          type="text"
+                          aria-label={`의심약 투여 목적 ${i + 1}`}
+                          className="cell-inp cell-inp-bold"
+                          placeholder="투여 목적 입력"
+                          value={isPlaceholderText(r.indication) ? '' : r.indication}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.map((x, idx) => (idx === i ? { ...x, indication: v } : x)) }));
+                          }}
+                        />
+                        {r.meddraCode && (
+                          <div className="meddra-sub-code">{formatMeddraKoCode(r.indication, r.meddraCode)}</div>
+                        )}
+                      </td>
                       <td>
                         <select
                           aria-label={`의심약 투여 조치 ${i}`}
@@ -697,10 +875,11 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                         </select>
                       </td>
                       <td style={{ textAlign: 'center' }}>
-                        <button type="button" className="tbl-del-btn" onClick={() => onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.filter((_, idx) => idx !== i) }))}>×</button>
+                        <button type="button" className="tbl-del-btn" aria-label={`의심약 행 삭제 ${i + 1}`} onClick={() => onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.filter((_, idx) => idx !== i) }))}>×</button>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -721,7 +900,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                       ...p,
                       concomRows: [
                         ...p.concomRows,
-                        { drug: '병용약명', kpicQuery: '', dose: '1', doseNote: '', freq: '1', interval: '1', startDate: '', endDate: '', indication: '투여 목적 입력', meddraCode: '', action: '해당사항 없음', note: '' },
+                        { drug: '', kpicQuery: '', dose: '', doseNote: '', freq: '1', interval: '1', startDate: '', endDate: '', indication: '', meddraCode: '', action: '용량변경없음', note: '' },
                       ],
                     }))
                   }
@@ -731,17 +910,17 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
               </div>
             </div>
             <div className="tbl-scroll">
-              <table className="a4-tight-tbl" style={{ minWidth: 650 }}>
+              <table className="a4-tight-tbl" style={{ minWidth: 670 }}>
                 <thead>
                   <tr>
                     <th style={{ width: '17%' }}>병용의약품 (함량·경로)</th>
-                    <th style={{ width: 42, textAlign: 'center' }} title="함량 대비 배수 (예: 20mg정으로 40mg 투여 → 2)">용량</th>
-                    <th style={{ width: 32, textAlign: 'center' }} title="1일 투여 횟수">횟수</th>
+                    <th style={{ width: 52, textAlign: 'center' }} title="함량 또는 1회 투여량">용량</th>
+                    <th style={{ width: 38, textAlign: 'center' }} title="1일 투여 횟수">횟수</th>
                     <th style={{ width: 46, textAlign: 'center' }} title="일 단위 간격 (1일 2회 → 0.5)">투여간격</th>
-                    <th style={{ width: 82 }}>시작일</th>
-                    <th style={{ width: 82 }}>종료일</th>
+                    <th style={{ width: 86 }}>시작일</th>
+                    <th style={{ width: 86 }}>종료일</th>
                     <th style={{ width: '13%' }}>투여 목적</th>
-                    <th style={{ width: '12%' }}>투여 조치</th>
+                    <th style={{ width: '16%', minWidth: 108 }}>투여 조치</th>
                     <th>비고 (감별 사유)</th>
                     <th style={{ width: 20 }} />
                   </tr>
@@ -750,49 +929,127 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                   {curCase.concomRows.length === 0 ? (
                     <tr><td colSpan={10} style={{ color: 'var(--ink-muted)', textAlign: 'center' }}>없음</td></tr>
                   ) : (
-                    curCase.concomRows.map((r, i) => (
+                    curCase.concomRows.map((r, i) => {
+                      const startInvalid = r.startDate.trim().length > 0 && !isValidIsoDate(r.startDate);
+                      const endInvalid = r.endDate.trim().length > 0 && !isValidIsoDate(r.endDate);
+                      const rangeInvalid = isEndBeforeStart(r.startDate, r.endDate);
+                      const kpicTarget = !isPlaceholderText(r.kpicQuery || r.drug) ? (r.kpicQuery || r.drug).trim() : '';
+                      return (
                       <tr key={i}>
                         <td>
-                          <div style={{ fontWeight: 700 }}>{r.drug}</div>
-                          <a className="drug-kpic-link" href={kpicUrl(r.kpicQuery || r.drug)} target="_blank" rel="noopener noreferrer">
-                            약학정보원 ↗
-                          </a>
+                          <input
+                            type="text"
+                            aria-label={`병용약명 ${i + 1}`}
+                            className="cell-inp cell-inp-bold"
+                            placeholder="병용약명 입력"
+                            value={isPlaceholderText(r.drug) ? '' : r.drug}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              onUpdateCase((p) => ({
+                                ...p,
+                                concomRows: p.concomRows.map((x, idx) =>
+                                  idx === i ? { ...x, drug: v, kpicQuery: v.split(/[(\s]/)[0] } : x
+                                ),
+                              }));
+                            }}
+                          />
+                          {kpicTarget && (
+                            <a className="drug-kpic-link" href={kpicUrl(kpicTarget)} target="_blank" rel="noopener noreferrer">
+                              약학정보원 ↗
+                            </a>
+                          )}
                         </td>
-                        <td>
-                          <div className="dose-num">{r.dose}</div>
-                          {r.doseNote && <div className="dose-sub">({r.doseNote})</div>}
-                        </td>
-                        <td className="dose-num">{r.freq}</td>
-                        <td className="dose-num">{r.interval}</td>
                         <td>
                           <input
-                            className="date-mask-inp"
+                            type="text"
+                            aria-label={`병용약 용량 ${i + 1}`}
+                            className="cell-inp cell-inp-num"
+                            placeholder="용량"
+                            value={r.dose}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              onUpdateCase((p) => ({ ...p, concomRows: p.concomRows.map((x, idx) => (idx === i ? { ...x, dose: v } : x)) }));
+                            }}
+                          />
+                          {r.doseNote && <div className="dose-sub">({r.doseNote})</div>}
+                        </td>
+                        <td>
+                          <input
+                            type="text"
+                            aria-label={`병용약 횟수 ${i + 1}`}
+                            className="cell-inp cell-inp-num"
+                            value={r.freq}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              onUpdateCase((p) => ({ ...p, concomRows: p.concomRows.map((x, idx) => (idx === i ? { ...x, freq: v } : x)) }));
+                            }}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="text"
+                            aria-label={`병용약 투여간격 ${i + 1}`}
+                            className="cell-inp cell-inp-num"
+                            value={r.interval}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              onUpdateCase((p) => ({ ...p, concomRows: p.concomRows.map((x, idx) => (idx === i ? { ...x, interval: v } : x)) }));
+                            }}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            aria-label={`병용약 시작일 ${i + 1}`}
+                            className={`date-mask-inp ${startInvalid ? 'date-invalid' : ''}`}
                             inputMode="numeric"
                             maxLength={10}
-                            placeholder="____-__-__"
+                            placeholder="YYYY-MM-DD"
                             value={r.startDate}
                             onChange={(e) => {
                               const v = formatDateDigits(e.target.value);
                               onUpdateCase((p) => ({ ...p, concomRows: p.concomRows.map((x, idx) => (idx === i ? { ...x, startDate: v } : x)) }));
                             }}
                           />
+                          {startInvalid && <div className="date-err-msg">날짜 오류</div>}
                         </td>
                         <td>
                           <input
-                            className="date-mask-inp"
+                            aria-label={`병용약 종료일 ${i + 1}`}
+                            className={`date-mask-inp ${endInvalid || rangeInvalid ? 'date-invalid' : ''}`}
                             inputMode="numeric"
                             maxLength={10}
-                            placeholder="____-__-__"
+                            placeholder="YYYY-MM-DD"
                             value={r.endDate}
                             onChange={(e) => {
                               const v = formatDateDigits(e.target.value);
                               onUpdateCase((p) => ({ ...p, concomRows: p.concomRows.map((x, idx) => (idx === i ? { ...x, endDate: v } : x)) }));
                             }}
                           />
+                          {endInvalid ? (
+                            <div className="date-err-msg">날짜 오류</div>
+                          ) : rangeInvalid ? (
+                            <div className="date-err-msg">시작일 이전</div>
+                          ) : null}
                         </td>
-                        <td><b>{formatMeddraKoCode(r.indication, r.meddraCode)}</b></td>
+                        <td>
+                          <input
+                            type="text"
+                            aria-label={`병용약 투여 목적 ${i + 1}`}
+                            className="cell-inp cell-inp-bold"
+                            placeholder="투여 목적 입력"
+                            value={isPlaceholderText(r.indication) ? '' : r.indication}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              onUpdateCase((p) => ({ ...p, concomRows: p.concomRows.map((x, idx) => (idx === i ? { ...x, indication: v } : x)) }));
+                            }}
+                          />
+                          {r.meddraCode && (
+                            <div className="meddra-sub-code">{formatMeddraKoCode(r.indication, r.meddraCode)}</div>
+                          )}
+                        </td>
                         <td>
                           <select
+                            aria-label={`병용약 투여 조치 ${i + 1}`}
                             className="cell-sel"
                             value={r.action}
                             onChange={(e) => {
@@ -803,12 +1060,25 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                             {KAERS_DRUG_ACTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
                           </select>
                         </td>
-                        <td>{r.note}</td>
+                        <td>
+                          <input
+                            type="text"
+                            aria-label={`병용약 비고 ${i + 1}`}
+                            className="cell-inp"
+                            placeholder="감별 사유 입력"
+                            value={r.note}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              onUpdateCase((p) => ({ ...p, concomRows: p.concomRows.map((x, idx) => (idx === i ? { ...x, note: v } : x)) }));
+                            }}
+                          />
+                        </td>
                         <td style={{ textAlign: 'center' }}>
-                          <button type="button" className="tbl-del-btn" onClick={() => onUpdateCase((p) => ({ ...p, concomRows: p.concomRows.filter((_, idx) => idx !== i) }))}>×</button>
+                          <button type="button" className="tbl-del-btn" aria-label={`병용약 행 삭제 ${i + 1}`} onClick={() => onUpdateCase((p) => ({ ...p, concomRows: p.concomRows.filter((_, idx) => idx !== i) }))}>×</button>
                         </td>
                       </tr>
-                    ))
+                      );
+                    })
                   )}
                 </tbody>
               </table>

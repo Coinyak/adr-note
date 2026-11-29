@@ -1,5 +1,11 @@
 import React, { useState } from 'react';
 import type { AdrCase, DeskTheme } from '../types/adr';
+import {
+  getCaseStepLabel,
+  getDerivedDrug,
+  getDerivedSeverityRank,
+  isPlaceholderText,
+} from '../utils/adrUpdate';
 
 interface HomeLibraryProps {
   cases: AdrCase[];
@@ -24,6 +30,7 @@ export const HomeLibrary: React.FC<HomeLibraryProps> = ({
 }) => {
   const [searchQ, setSearchQ] = useState('');
   const [sortMode, setSortMode] = useState<'date' | 'drug' | 'severity'>('date');
+  const [confirmDelete, setConfirmDelete] = useState<{ id: string; title: string } | null>(null);
 
   const visibleCases = cases
     .filter((c) => {
@@ -32,7 +39,8 @@ export const HomeLibrary: React.FC<HomeLibraryProps> = ({
         c.title,
         c.shortLabel,
         c.patientName,
-        c.suspectedDrug,
+        getDerivedDrug(c),
+        c.adrRows.map((a) => a.term).join(' '),
         c.dept,
         c.detail,
       ]
@@ -43,9 +51,16 @@ export const HomeLibrary: React.FC<HomeLibraryProps> = ({
     .slice()
     .sort((a, b) => {
       if (sortMode === 'date') return b.dateSort.localeCompare(a.dateSort);
-      if (sortMode === 'drug') return a.suspectedDrug.localeCompare(b.suspectedDrug);
-      return b.severityRank - a.severityRank;
+      if (sortMode === 'drug') {
+        const da = getDerivedDrug(a) || 'ㅎ';
+        const db = getDerivedDrug(b) || 'ㅎ';
+        return da.localeCompare(db, 'ko');
+      }
+      return getDerivedSeverityRank(b) - getDerivedSeverityRank(a);
     });
+
+  const isSearching = searchQ.trim().length > 0;
+  let lastGroupKey = '';
 
   return (
     <div className="home-shell" data-testid="home-library">
@@ -94,7 +109,9 @@ export const HomeLibrary: React.FC<HomeLibraryProps> = ({
         <div className="home-toolbar">
           <div className="home-title-row">
             <h2>문서</h2>
-            <span className="home-count">{cases.length}건</span>
+            <span className="home-count" data-testid="home-doc-count">
+              {isSearching ? `검색결과 ${visibleCases.length} / 전체 ${cases.length}건` : `${cases.length}건`}
+            </span>
           </div>
           <div className="home-toolbar-actions">
             <div className="case-sort-pills" style={{ marginBottom: 0 }}>
@@ -140,57 +157,128 @@ export const HomeLibrary: React.FC<HomeLibraryProps> = ({
           {visibleCases.map((c) => {
             const docTitle = c.title || c.shortLabel || '제목 없는 보고서';
             const excerpt = c.detail.trim();
+            const drugTag = getDerivedDrug(c);
+            const adrTag = c.adrRows.find((a) => !isPlaceholderText(a.term))?.term || '';
+            const stepLabel = getCaseStepLabel(c);
+            const rank = getDerivedSeverityRank(c);
+            const groupKey =
+              sortMode === 'drug'
+                ? drugTag || '약물 미지정'
+                : sortMode === 'severity'
+                  ? `중증도 G${rank}`
+                  : '';
+            const showGroup = Boolean(groupKey && groupKey !== lastGroupKey);
+            if (groupKey) lastGroupKey = groupKey;
+
             return (
-              <article key={c.id} className="doc-card" data-testid={`doc-card-${c.id}`}>
-                <button
-                  type="button"
-                  className="doc-card-open"
-                  onClick={() => onOpenCase(c.id)}
-                >
-                  <div className="doc-card-preview">
-                    <div className="doc-card-title">{docTitle}</div>
-                    <p className="doc-card-excerpt">
-                      {excerpt || '작성된 본문이 없습니다.'}
-                    </p>
-                    {(c.suspectedDrug || c.adrRows[0]?.term) && (
-                      <div className="doc-card-tags">
-                        {c.suspectedDrug && <span className="doc-card-tag">{c.suspectedDrug}</span>}
-                        {c.adrRows[0]?.term && <span className="doc-card-tag">{c.adrRows[0].term}</span>}
-                      </div>
-                    )}
+              <React.Fragment key={c.id}>
+                {showGroup && (
+                  <div className="home-group-chip" title={`정렬 기준: ${groupKey}`}>
+                    {groupKey}
                   </div>
-                </button>
-                <div className="doc-card-foot">
-                  <span className="doc-card-meta">
-                    {c.dateSort}
-                    {c.dept ? ` · ${c.dept}` : ''}
-                  </span>
+                )}
+                <article className="doc-card" data-testid={`doc-card-${c.id}`}>
                   <button
                     type="button"
-                    className="doc-card-del"
-                    aria-label={`${docTitle} 삭제`}
-                    title="문서 삭제"
-                    onClick={() => onDeleteCase(c.id)}
+                    className="doc-card-open"
+                    onClick={() => onOpenCase(c.id)}
                   >
-                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2">
-                      <polyline points="3 6 5 6 21 6" />
-                      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-                      <path d="M10 11v6" />
-                      <path d="M14 11v6" />
-                    </svg>
+                    <div className="doc-card-preview">
+                      <div className="doc-card-title">{docTitle}</div>
+                      <p className="doc-card-excerpt">
+                        {excerpt || '작성된 본문이 없습니다.'}
+                      </p>
+                      <div className="doc-card-tags">
+                        <span className="doc-card-step">{stepLabel}</span>
+                        {drugTag && <span className="doc-card-tag">{drugTag}</span>}
+                        {adrTag && <span className="doc-card-tag">{adrTag}</span>}
+                      </div>
+                    </div>
                   </button>
-                </div>
-              </article>
+                  <div className="doc-card-foot">
+                    <span className="doc-card-meta">
+                      {c.dateSort}
+                      {c.dept ? ` · ${c.dept}` : ''}
+                    </span>
+                    <button
+                      type="button"
+                      className="doc-card-del"
+                      aria-label={`${docTitle} 삭제`}
+                      title="문서 삭제"
+                      onClick={() => setConfirmDelete({ id: c.id, title: docTitle })}
+                    >
+                      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2">
+                        <polyline points="3 6 5 6 21 6" />
+                        <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                        <path d="M10 11v6" />
+                        <path d="M14 11v6" />
+                      </svg>
+                    </button>
+                  </div>
+                </article>
+              </React.Fragment>
             );
           })}
         </div>
 
-        {cases.length === 0 && (
+        {isSearching && visibleCases.length === 0 && (
+          <div className="home-empty-hint" data-testid="home-search-empty">
+            <div>'{searchQ.trim()}'와 일치하는 문서가 없습니다. (0건)</div>
+            <button
+              type="button"
+              className="btn-xs primary"
+              style={{ marginTop: 8 }}
+              onClick={() => setSearchQ('')}
+            >
+              검색어 지우기
+            </button>
+          </div>
+        )}
+
+        {cases.length === 0 && !isSearching && (
           <div className="home-empty-hint">
             저장된 문서가 없습니다. 왼쪽 위 <b>새 문서</b>를 눌러 보고서를 시작하거나 예시 사례를 불러오세요.
           </div>
         )}
       </main>
+
+      {confirmDelete && (
+        <div
+          className="modal-backdrop open"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setConfirmDelete(null);
+          }}
+        >
+          <div className="modal confirm-dialog" role="dialog" aria-modal="true" aria-label="문서 삭제 확인">
+            <div className="modal-head">
+              <h3>문서 삭제 확인</h3>
+              <button type="button" className="icon-xs" onClick={() => setConfirmDelete(null)}>✕</button>
+            </div>
+            <div className="modal-body">
+              <p style={{ fontSize: 13, lineHeight: 1.55, marginBottom: 14 }}>
+                <b>{confirmDelete.title}</b> 문서를 삭제할까요? 삭제 후 8초 이내에 하단에서 실행 취소할 수 있습니다.
+              </p>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button type="button" className="btn-xs" onClick={() => setConfirmDelete(null)}>
+                  취소
+                </button>
+                <button
+                  type="button"
+                  className="btn-xs primary"
+                  style={{ background: 'var(--red)', borderColor: 'var(--red)' }}
+                  onClick={() => {
+                    const targetId = confirmDelete.id;
+                    setConfirmDelete(null);
+                    onDeleteCase(targetId);
+                  }}
+                >
+                  삭제
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

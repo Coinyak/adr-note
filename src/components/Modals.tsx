@@ -63,6 +63,7 @@ interface ModalsProps {
   onImportMeddra: (count: number) => void;
   onApplyMeddraTerm: (term: string, code: string) => void;
   onCopyText: (txt: string, msg: string) => void;
+  onUpdateEvalSummary?: (patch: Partial<AdrCase['evalSummary']>) => void;
   onToast: (msg: string) => void;
 }
 
@@ -95,6 +96,7 @@ export const Modals: React.FC<ModalsProps> = ({
   onImportMeddra,
   onApplyMeddraTerm,
   onCopyText,
+  onUpdateEvalSummary,
   onToast,
 }) => {
   const [ruleInput, setRuleInput] = useState('');
@@ -1369,19 +1371,66 @@ export const Modals: React.FC<ModalsProps> = ({
         </div>
       )}
 
-      {/* 평가 상세 체크리스트 */}
+      {/* 평가 상세 체크리스트 & 수동 조정 */}
       {activeModal === 'eval' && (
         <div className="modal wide">
           <div className="modal-head">
-            <h3>인과성 · 중증도 상세 기준</h3>
+            <h3>인과성 · 중증도 판정</h3>
             <button type="button" className="icon-xs" onClick={closeModal}>✕</button>
           </div>
           <div className="modal-body">
+            {onUpdateEvalSummary && (
+              <div className="card" style={{ marginBottom: 12 }}>
+                <div className="card-head">
+                  <strong>수동 판정 조정</strong>
+                  <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>아래 표의 범주를 클릭해도 바로 반영됩니다</span>
+                </div>
+                <div className="two-col">
+                  <label style={{ fontSize: 12 }}>
+                    WHO-UMC 등급
+                    <select
+                      aria-label="WHO-UMC 수동 등급"
+                      className="policy-select"
+                      style={{ width: '100%', marginTop: 4 }}
+                      value={curCase.evalSummary.who}
+                      onChange={(e) => onUpdateEvalSummary({ who: e.target.value })}
+                    >
+                      {[
+                        '미평가',
+                        'Certain (확실함)',
+                        'Probable (상당히 확실함)',
+                        'Possible (가능함)',
+                        'Unlikely (가능성 적음)',
+                        'Conditional (조건부)',
+                        'Unassessable (평가불가)',
+                      ].map((opt) => (
+                        <option key={opt} value={opt}>{opt}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label style={{ fontSize: 12 }}>
+                    CTCAE / 중대성(SAE)
+                    <input
+                      aria-label="CTCAE 수동 입력"
+                      className="field-inp"
+                      style={{ width: '100%', marginTop: 4 }}
+                      value={curCase.evalSummary.ctcae}
+                      onChange={(e) => onUpdateEvalSummary({ ctcae: e.target.value })}
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
             <table className="wide-tbl">
               <thead><tr><th style={{ width: '28%' }}>WHO-UMC 범주</th><th>공식 평가 기준</th></tr></thead>
               <tbody>
                 {WHO_OFFICIAL_CATS.map((cat) => (
-                  <tr key={cat.key} className={curCase.evalSummary.who.includes(cat.key) ? 'eval-cat-row matched' : ''}>
+                  <tr
+                    key={cat.key}
+                    className={curCase.evalSummary.who.includes(cat.key) ? 'eval-cat-row matched' : 'eval-cat-row'}
+                    style={onUpdateEvalSummary ? { cursor: 'pointer' } : undefined}
+                    onClick={() => onUpdateEvalSummary?.({ who: cat.title })}
+                  >
                     <td><b>{cat.title}</b></td>
                     <td>{cat.items.map((it) => <div key={it}>• {it}</div>)}</td>
                   </tr>
@@ -1400,22 +1449,69 @@ export const Modals: React.FC<ModalsProps> = ({
         </div>
       )}
 
-      {/* KAERS 8탭 도우미 */}
-      {activeModal === 'kaers' && (
-        <div className="modal wide">
-          <div className="modal-head"><h3>KAERS 8탭 작성 · 복사용 도우미</h3><button type="button" className="icon-xs" onClick={closeModal}>✕</button></div>
-          <div className="modal-body">
-            <div className="card">
-              <div className="card-head"><strong>탭 5 · 상세내용</strong><button type="button" className="btn-xs primary" onClick={() => onCopyText(curCase.detail, '상세내용 복사됨')}>복사</button></div>
-              <div style={{ fontSize: 12, whiteSpace: 'pre-wrap' }}>{curCase.detail}</div>
+      {/* KAERS 8탭 도우미 (1~8탭 전체) */}
+      {activeModal === 'kaers' && (() => {
+        const patientTxt = curCase.meta.map((m) => `${m.k}: ${m.v}`).join(' / ') || `${curCase.patientName || '-'} / ${curCase.sexAge || '-'}`;
+        const drugTxt =
+          [
+            ...curCase.suspectRows.map((s) => `[의심약] ${s.drug} | 용량:${s.dose} 횟수:${s.freq} 간격:${s.interval} | ${s.startDate}~${s.endDate} | 조치:${s.action} | 재투여:${s.rechallenge}`),
+            ...curCase.concomRows.map((c) => `[병용약] ${c.drug} | ${c.startDate}~${c.endDate} | 조치:${c.action}`),
+          ].join('\n') || '입력된 의약품 없음';
+        const adrTxt =
+          curCase.adrRows
+            .map((a) => `${a.term}${a.meddra ? `(${a.meddra})` : ''} | 발현:${a.startDate} 종료:${a.endDate} | 결과:${a.outcome || '미선택'} | 중대성:${a.sae} | 조치:${a.action}`)
+            .join('\n') || '입력된 이상반응 없음';
+        const evalOpinionTxt = `WHO-UMC: ${curCase.evalSummary.who} / 한국형: ${curCase.evalSummary.kor} / Naranjo: ${curCase.evalSummary.naranjo}\n\n${curCase.opinion}`;
+        const refsTxt = curCase.evidence.map((e) => `[${e.drug}] ${e.sourceLabel}: ${e.quote}`).join('\n') || '없음';
+        const allText = [
+          `[탭 1 · 기본정보] 제목: ${curCase.title || '-'} / 보고일: ${curCase.dateSort}`,
+          `[탭 2 · 환자정보] ${patientTxt}`,
+          `[탭 3 · 의약품]\n${drugTxt}`,
+          `[탭 4 · 이상사례]\n${adrTxt}`,
+          `[탭 5 · 상세내용]\n${curCase.detail}`,
+          `[탭 6~8 · 인과성 및 검토의견]\n${evalOpinionTxt}`,
+          `[참고문헌]\n${refsTxt}`,
+        ].join('\n\n');
+        return (
+          <div className="modal wide" data-testid="kaers-8tab-modal">
+            <div className="modal-head">
+              <h3>KAERS 8탭 작성 · 복사용 도우미</h3>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <button type="button" className="btn-xs primary" onClick={() => onCopyText(allText, 'KAERS 1~8탭 전체를 복사했습니다.')}>
+                  전체 복사
+                </button>
+                <button type="button" className="icon-xs" onClick={closeModal}>✕</button>
+              </div>
             </div>
-            <div className="card">
-              <div className="card-head"><strong>탭 6~8 · 인과성 &amp; 검토의견</strong><button type="button" className="btn-xs primary" onClick={() => onCopyText(curCase.opinion, '검토의견 복사됨')}>복사</button></div>
-              <div style={{ fontSize: 12 }}>{curCase.opinion}</div>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div className="card">
+                <div className="card-head"><strong>탭 1 · 기본 · 보고 정보</strong><button type="button" className="btn-xs" onClick={() => onCopyText(`제목: ${curCase.title}\n보고일: ${curCase.dateSort}`, '탭 1 복사됨')}>복사</button></div>
+                <div style={{ fontSize: 12 }}>제목: {curCase.title || '-'} · 기준일: {curCase.dateSort}</div>
+              </div>
+              <div className="card">
+                <div className="card-head"><strong>탭 2 · 환자 정보</strong><button type="button" className="btn-xs" onClick={() => onCopyText(patientTxt, '탭 2 복사됨')}>복사</button></div>
+                <div style={{ fontSize: 12 }}>{patientTxt}</div>
+              </div>
+              <div className="card">
+                <div className="card-head"><strong>탭 3 · 의약품 정보 (의심약 · 병용약)</strong><button type="button" className="btn-xs" onClick={() => onCopyText(drugTxt, '탭 3 복사됨')}>복사</button></div>
+                <div style={{ fontSize: 12, whiteSpace: 'pre-wrap' }}>{drugTxt}</div>
+              </div>
+              <div className="card">
+                <div className="card-head"><strong>탭 4 · 이상사례 정보</strong><button type="button" className="btn-xs" onClick={() => onCopyText(adrTxt, '탭 4 복사됨')}>복사</button></div>
+                <div style={{ fontSize: 12, whiteSpace: 'pre-wrap' }}>{adrTxt}</div>
+              </div>
+              <div className="card">
+                <div className="card-head"><strong>탭 5 · 상세내용</strong><button type="button" className="btn-xs primary" onClick={() => onCopyText(curCase.detail, '상세내용 복사됨')}>복사</button></div>
+                <div style={{ fontSize: 12, whiteSpace: 'pre-wrap' }}>{curCase.detail || '-'}</div>
+              </div>
+              <div className="card">
+                <div className="card-head"><strong>탭 6~8 · 인과성 · 검토의견 · 참고문헌</strong><button type="button" className="btn-xs primary" onClick={() => onCopyText(evalOpinionTxt, '검토의견 복사됨')}>복사</button></div>
+                <div style={{ fontSize: 12, whiteSpace: 'pre-wrap' }}>{evalOpinionTxt}</div>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* 상세 근거표 */}
       {activeModal === 'evidence' && (

@@ -1,0 +1,119 @@
+import { describe, expect, test } from 'vitest';
+import { createBlankCase } from '../data/seedCases';
+import type { AdrCase } from '../types/adr';
+import {
+  applyFixAtOffset,
+  applyStructuredProposal,
+  buildFixSuggestionsFromDiff,
+  buildStructuredProposals,
+  buildTimelineFromCase,
+  computeReviewHash,
+  detectLocalStyleAndTypoFixes,
+  isEndBeforeStart,
+  isPlaceholderText,
+  isValidIsoDate,
+  parseAdrUpdateResponse,
+  undoFixAtOffset,
+} from '../utils/adrUpdate';
+
+describe('adrUpdate structured parser, diff generator, date validation & backward compat', () => {
+  test('validates ISO dates and chronological ranges strictly', () => {
+    expect(isValidIsoDate('2026-11-15')).toBe(true);
+    expect(isValidIsoDate('2024-02-29')).toBe(true);
+    expect(isValidIsoDate('2026-02-29')).toBe(false);
+    expect(isValidIsoDate('2026-02-30')).toBe(false);
+    expect(isValidIsoDate('2026-13-45')).toBe(false);
+    expect(isEndBeforeStart('2026-11-15', '2026-11-10')).toBe(true);
+    expect(isEndBeforeStart('2026-11-15', '2026-11-22')).toBe(false);
+  });
+
+  test('parses adr-update JSON with unescaped newlines and normalizes KAERS enums', () => {
+    const raw = `검토를 마쳤습니다.
+\`\`\`adr-update
+{
+  "title": "Vancomycin 유발 발진",
+  "detail": "첫째 줄
+둘째 줄",
+  "patient": { "name": "김OO", "sexAge": "여/68세", "dept": "감염내과" },
+  "adrRows": [{ "term": "전신 발진", "startDate": "2026-11-10", "endDate": "2026-11-14", "outcome": "호전됨", "sae": "경미" }],
+  "suspectRows": [{ "drug": "Vancomycin 1g IV", "startDate": "2026-11-05", "endDate": "2026-11-10", "action": "약물 중단", "rechallenge": "미시행" }],
+  "causality": { "who": "Probable (상당히 확실함)" }
+}
+\`\`\``;
+    const parsed = parseAdrUpdateResponse(raw);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.data.title).toBe('Vancomycin 유발 발진');
+    expect(parsed.data.detail).toContain('첫째 줄\n둘째 줄');
+    expect(parsed.data.adrRows?.[0]?.outcome).toBe('회복됨');
+    expect(parsed.data.adrRows?.[0]?.sae).toBe('비중대');
+    expect(parsed.data.suspectRows?.[0]?.action).toBe('투여중지');
+    expect(parsed.data.suspectRows?.[0]?.rechallenge).toBe('재투여하지 않음');
+
+    const missing = parseAdrUpdateResponse('일반 텍스트 응답입니다.');
+    expect(missing.ok).toBe(false);
+    if (!missing.ok) expect(missing.reason).toBe('missing_block');
+
+    const broken = parseAdrUpdateResponse('```adr-update\n{not-json\n```');
+    expect(broken.ok).toBe(false);
+    if (!broken.ok) expect(broken.reason).toBe('parse_error');
+
+    const unknownEnum = parseAdrUpdateResponse('```adr-update\n{"adrRows":[{"term":"발진","outcome":"이상한값"}]}\n```');
+    expect(unknownEnum.ok).toBe(true);
+    if (unknownEnum.ok) expect(unknownEnum.warnings.some((w) => w.includes('확인 필요'))).toBe(true);
+  });
+
+  test('generates Korean typo & diff suggestions with offset-safe apply and undo', () => {
+    const rawDetail = '반코마이신 중단햇고 숨 안참, BP 괜찮음, 입술혀 붓기 x, 두번째 중단햇고 확인.';
+    const fixes = detectLocalStyleAndTypoFixes(rawDetail);
+    expect(fixes.map((f) => f.orig)).toEqual(
+      expect.arrayContaining(['중단햇고', '숨 안참', 'BP 괜찮음', '입술혀 붓기 x'])
+    );
+
+    const dupFixes = fixes.filter((f) => f.orig === '중단햇고');
+    expect(dupFixes.length).toBe(2);
+    const second = dupFixes[1];
+    const applied = applyFixAtOffset(rawDetail, second);
+    expect(applied.applied).toBe(true);
+    expect(applied.nextDetail).toBe('반코마이신 중단햇고 숨 안참, BP 괜찮음, 입술혀 붓기 x, 두번째 중단하였고 확인.');
+    const undone = undoFixAtOffset(applied.nextDetail, { ...second, applied: true, appliedTo: second.sugg });
+    expect(undone).toBe(rawDetail);
+
+    const diffFixes = buildFixSuggestionsFromDiff(
+      '환자 투여 후 발진이 발생함.',
+      '환자 약물 투여 후 전신 발진이 발생하였음.',
+      [],
+      []
+    );
+    expect(diffFixes.length).toBeGreaterThan(0);
+  });
+
+  test('builds structured proposals, generates chronological timeline, and handles legacy AdrCase safely', () => {
+    const legacy = createBlankCase();
+    const rawParsed = parseAdrUpdateResponse(`\`\`\`adr-update
+{
+  "title": "Vancomycin 발진",
+  "patient": { "name": "김OO", "sexAge": "여/68세", "dept": "신장내과" },
+  "adrRows": [{ "term": "전신 발진", "startDate": "2026-11-10", "endDate": "2026-11-14", "outcome": "회복됨", "sae": "비중대" }],
+  "suspectRows": [{ "drug": "Vancomycin 1g IV", "startDate": "2026-11-05", "endDate": "2026-11-10", "action": "투여중지", "rechallenge": "재투여하지 않음" }]
+}
+\`\`\``);
+    expect(rawParsed.ok).toBe(true);
+    if (!rawParsed.ok) return;
+
+    const proposals = buildStructuredProposals(rawParsed.data, legacy, rawParsed.warnings);
+    let updated: AdrCase = { ...legacy, pendingProposals: proposals };
+    for (const p of proposals) {
+      updated = applyStructuredProposal(updated, p);
+    }
+
+    expect(updated.isBlank).toBe(false);
+    expect(updated.suspectedDrug).toBe('Vancomycin 1g IV');
+    expect(updated.dept).toBe('신장내과');
+    const tl = buildTimelineFromCase(updated);
+    expect(tl.map((t) => t.time)).toEqual(['2026-11-05', '2026-11-10', '2026-11-10', '2026-11-14']);
+    expect(computeReviewHash(updated).length).toBeGreaterThan(10);
+    expect(isPlaceholderText('이상반응 입력')).toBe(true);
+    expect(isPlaceholderText('전신 발진')).toBe(false);
+  });
+});

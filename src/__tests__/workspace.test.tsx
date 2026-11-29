@@ -187,7 +187,7 @@ describe('ADR Note workspace & home library integration', () => {
     opinionEditor.textContent = '수정된 검토의견 1';
     fireEvent.blur(opinionEditor);
 
-    fireEvent.click(screen.getByRole('button', { name: /\+ 새 보고서/ }));
+    fireEvent.click(screen.getByRole('button', { name: /새 보고서/ }));
     expect(opinionEditor.textContent).toBe('');
 
     fireEvent.click(screen.getByTitle('실행 취소'));
@@ -215,7 +215,7 @@ describe('ADR Note workspace & home library integration', () => {
     expect(opinionEditor.textContent).toBe('사용자가 직접 수정한 검토의견');
     fireEvent.click(within(reportModal).getByRole('button', { name: '✕' }));
 
-    fireEvent.click(screen.getByRole('button', { name: /\+ 새 보고서/ }));
+    fireEvent.click(screen.getByRole('button', { name: /새 보고서/ }));
     fireEvent.change(screen.getByDisplayValue('정책: 임상 실무형'), { target: { value: 'strict' } });
     fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
     const rightPane = document.getElementById('rightPane')!;
@@ -319,6 +319,98 @@ describe('ADR Note workspace & home library integration', () => {
     fireEvent.click(mfdsInput.parentElement!.querySelector('button')!);
     await waitFor(() => {
       expect(screen.getByText('연결됨')).toBeInTheDocument();
+    });
+  });
+
+  test('supports full pharmacist workflow: editable KAERS tables, date validation, diff proofread + undo, review calculation, 8-tab helper, and confirm+undo delete', async () => {
+    render(<App />);
+    openNewBlankInEditor();
+
+    // 1. Write free text with typos & colloquialisms -> run proofread -> apply & undo without premature overwrite
+    const detailEditor = document.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+    detailEditor.textContent = 'vancomycin 1g 투여 후 발진 발생해 중단햇고 숨 안참, BP 괜찮, 입술혀 붓기 x.';
+    fireEvent.blur(detailEditor);
+
+    fireEvent.click(screen.getByRole('button', { name: '첨삭으로 →' }));
+    await waitFor(() => {
+      expect(screen.getByText('중단하였고 (적용)')).toBeInTheDocument();
+    });
+    // Original detail must remain intact before applying
+    expect(detailEditor.textContent).toContain('중단햇고');
+
+    fireEvent.click(screen.getByRole('button', { name: /모두 적용/ }));
+    expect(detailEditor.textContent).toContain('중단하였고');
+    expect(detailEditor.textContent).toContain('호흡곤란 없음');
+
+    fireEvent.click(screen.getByRole('button', { name: '모두 되돌리기' }));
+    expect(detailEditor.textContent).toContain('중단햇고');
+
+    // Cmd+Z / Undo button also restores after 모두 적용
+    fireEvent.click(screen.getByRole('button', { name: /모두 적용/ }));
+    expect(detailEditor.textContent).toContain('중단하였고');
+    fireEvent.click(screen.getByTitle('실행 취소'));
+    expect(detailEditor.textContent).toContain('중단햇고');
+
+    // 2. Editable KAERS tables with clean empty defaults & invalid date warning
+    fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+    await screen.findByRole('button', { name: '자동 판정' });
+    fireEvent.click(screen.getByRole('button', { name: '+ 이상반응 행 추가' }));
+    fireEvent.click(screen.getByRole('button', { name: '+ 의심약 추가' }));
+
+    const adrTermInp = screen.getByLabelText('이상반응명 1') as HTMLInputElement;
+    expect(adrTermInp.value).toBe('');
+    fireEvent.change(adrTermInp, { target: { value: '전신 발진' } });
+
+    const adrEndInp = screen.getByLabelText('이상반응 종료일 1') as HTMLInputElement;
+    fireEvent.change(adrEndInp, { target: { value: '20261345' } });
+    expect(screen.getByText('날짜 오류')).toBeInTheDocument();
+    fireEvent.change(adrEndInp, { target: { value: '20261122' } });
+    fireEvent.change(screen.getByLabelText('이상반응 발현일 1'), { target: { value: '20261115' } });
+    fireEvent.change(screen.getByLabelText('이상반응 회복여부 1'), { target: { value: '회복됨' } });
+
+    const suspDrugInp = screen.getByLabelText('의심약명 1') as HTMLInputElement;
+    expect(suspDrugInp.value).toBe('');
+    fireEvent.change(suspDrugInp, { target: { value: 'Vancomycin 1g IV' } });
+    fireEvent.change(screen.getByLabelText('의심약 용량 1'), { target: { value: '1g' } });
+    fireEvent.change(screen.getByLabelText('의심약 시작일 1'), { target: { value: '20261105' } });
+    fireEvent.change(screen.getByLabelText('의심약 종료일 1'), { target: { value: '20261115' } });
+
+    // 3. Review calculation populates WHO-UMC, timeline, and KAERS 8-tab helper
+    fireEvent.click(await screen.findByRole('button', { name: '자동 판정' }));
+    await waitFor(() => {
+      const rightPane = document.getElementById('rightPane')!;
+      expect(within(rightPane).queryAllByText('미평가').length).toBe(0);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'KAERS 8탭 도우미' }));
+    const kaersModal = screen.getByTestId('kaers-8tab-modal');
+    expect(within(kaersModal).getByText(/탭 1 · 기본/)).toBeInTheDocument();
+    expect(within(kaersModal).getByText(/탭 4 · 이상사례/)).toBeInTheDocument();
+    expect(within(kaersModal).getByText(/Vancomycin 1g IV/)).toBeInTheDocument();
+    fireEvent.click(within(kaersModal).getByRole('button', { name: '✕' }));
+
+    // 4. Return Home -> verifies no placeholder tag, search empty state + count, confirm + undo delete
+    fireEvent.click(screen.getByRole('button', { name: '문서 목록' }));
+    expect(screen.queryByText('이상반응 입력')).not.toBeInTheDocument();
+    expect(screen.getByText('Vancomycin 1g IV')).toBeInTheDocument();
+
+    const searchInp = screen.getByLabelText('문서 검색') as HTMLInputElement;
+    fireEvent.change(searchInp, { target: { value: '존재하지않는단어XYZ' } });
+    expect(screen.getByTestId('home-search-empty')).toBeInTheDocument();
+    expect(screen.getByTestId('home-doc-count')).toHaveTextContent('검색결과 0 / 전체 1건');
+    fireEvent.click(screen.getByRole('button', { name: '검색어 지우기' }));
+    expect(screen.getByTestId('home-doc-count')).toHaveTextContent('1건');
+
+    fireEvent.click(screen.getByRole('button', { name: /삭제$/ }));
+    expect(screen.getByRole('dialog', { name: '문서 삭제 확인' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '삭제' }));
+    await waitFor(() => {
+      expect(screen.queryByText('Vancomycin 1g IV')).not.toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '실행 취소' }));
+    await waitFor(() => {
+      expect(screen.getByText('Vancomycin 1g IV')).toBeInTheDocument();
     });
   });
 });

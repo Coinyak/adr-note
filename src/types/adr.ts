@@ -119,6 +119,18 @@ export interface FixSuggestion {
   applied: boolean;
   dictAdded: boolean;
   appliedTo: string | null;
+  offset?: number;
+}
+
+export interface StructuredProposal {
+  id: string;
+  kind: 'title' | 'patient' | 'adr' | 'suspect' | 'concom' | 'causality' | 'opinion';
+  label: string;
+  summary: string;
+  payload: Record<string, unknown>;
+  applied: boolean;
+  rejected?: boolean;
+  warning?: string;
 }
 
 export interface ConditionShift {
@@ -211,6 +223,12 @@ export interface AdrCase {
   timeline: TimelineEvent[];
   evidence: LiteratureItem[];
   meddra: MeddraTag[];
+  originalDetail?: string;
+  lastStep?: WorkflowStep;
+  reviewedAt?: string;
+  reviewedHash?: string;
+  pendingProposals?: StructuredProposal[];
+  aiCausalityNote?: string;
 }
 
 export interface CustomRule {

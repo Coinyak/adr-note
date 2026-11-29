@@ -757,6 +757,28 @@ fn choose_auto_provider(statuses: &[ProviderStatus], has_images: bool) -> Option
     None
 }
 
+fn preferred_visible_model(cfg: &LlmConfig, provider: &ProviderKind) -> Option<String> {
+    let key = match provider {
+        ProviderKind::OllamaCloud => "ollamaCloud",
+        ProviderKind::OllamaLocal => "ollamaLocal",
+        ProviderKind::OpenAiApi => "openAiApi",
+        ProviderKind::AnthropicApi => "anthropicApi",
+        ProviderKind::GeminiApi => "geminiApi",
+        ProviderKind::OpenRouterApi => "openRouterApi",
+        ProviderKind::CustomOpenAi => "customOpenAi",
+        ProviderKind::CodexCli => "codexCli",
+        ProviderKind::ClaudeCli => "claudeCli",
+        ProviderKind::GeminiCli => "geminiCli",
+        ProviderKind::Auto => return None,
+    };
+    cfg.visible_models
+        .get(key)
+        .and_then(|models| models.iter().find_map(|m| {
+            let trimmed = m.trim();
+            if trimmed.is_empty() { None } else { Some(trimmed.to_string()) }
+        }))
+}
+
 pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, String> {
     let effective = if req.config.provider == ProviderKind::Auto {
         let statuses = detect_providers(&req.config).await;
@@ -792,11 +814,17 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
 
     let full_prompt = format!("{masked_system}\n\n[사용자 요청]\n{masked_user}");
 
+    let resolved_model = if !req.config.model.trim().is_empty() {
+        req.config.model.trim().to_string()
+    } else {
+        preferred_visible_model(&req.config, &effective).unwrap_or_default()
+    };
+
     // Subscription CLI path (text-only; reject images explicitly)
     if let Some((bin_name, args)) = build_cli_args_with_options(
         &effective,
         &full_prompt,
-        &req.config.model,
+        &resolved_model,
         &req.config.reasoning_effort,
     ) {
         if !req.images_base64.is_empty() {
@@ -841,8 +869,8 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
     let raw_reply = match &effective {
         ProviderKind::OllamaLocal | ProviderKind::OllamaCloud => {
             let endpoint = build_ollama_chat_endpoint(&effective, &req.config);
-            let model = if !req.config.model.is_empty() {
-                req.config.model.clone()
+            let model = if !resolved_model.is_empty() {
+                resolved_model.clone()
             } else if effective == ProviderKind::OllamaCloud {
                 "gemma4:31b".into()
             } else {
@@ -926,7 +954,7 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
                         .ok_or("선택한 API 키가 설정되지 않았습니다. [설정 → AI · 모델]에서 키를 입력하세요.")?,
                 )
             };
-            let model = if req.config.model.is_empty() { default_model.into() } else { req.config.model.clone() };
+            let model = if resolved_model.is_empty() { default_model.into() } else { resolved_model.clone() };
             let user_content = if req.images_base64.is_empty() {
                 serde_json::Value::String(masked_user.clone())
             } else {
@@ -975,7 +1003,7 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
         ProviderKind::AnthropicApi => {
             let key = load_secret("anthropic_api_key")?
                 .ok_or("Anthropic API 키가 설정되지 않았습니다.")?;
-            let model = if req.config.model.is_empty() { "claude-sonnet-4-20250514".into() } else { req.config.model.clone() };
+            let model = if resolved_model.is_empty() { "claude-sonnet-4-20250514".into() } else { resolved_model.clone() };
             let user_content = if req.images_base64.is_empty() {
                 serde_json::Value::String(masked_user.clone())
             } else {
@@ -1016,7 +1044,7 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
         ProviderKind::GeminiApi => {
             let key = load_secret("gemini_api_key")?
                 .ok_or("Gemini API 키가 설정되지 않았습니다.")?;
-            let model = if req.config.model.is_empty() { "gemini-2.5-flash".into() } else { req.config.model.clone() };
+            let model = if resolved_model.is_empty() { "gemini-2.5-flash".into() } else { resolved_model.clone() };
             if !model.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')) {
                 return Err("올바르지 않은 Gemini 모델명입니다.".into());
             }
@@ -1211,5 +1239,23 @@ mod tests {
 
         store_secret_at(&file, "ollama_cloud_key", "").unwrap();
         assert_eq!(load_secret_at(&file, "ollama_cloud_key").unwrap(), None);
+    }
+
+    #[test]
+    fn prefers_first_visible_model_when_config_model_is_empty() {
+        let mut cfg = LlmConfig {
+            provider: ProviderKind::OllamaCloud,
+            model: String::new(),
+            ..Default::default()
+        };
+        cfg.visible_models.insert(
+            "ollamaCloud".into(),
+            vec!["deepseek-v4.1-flash".into(), "gemma4:31b".into()],
+        );
+        assert_eq!(
+            preferred_visible_model(&cfg, &ProviderKind::OllamaCloud).as_deref(),
+            Some("deepseek-v4.1-flash")
+        );
+        assert_eq!(preferred_visible_model(&cfg, &ProviderKind::OpenAiApi), None);
     }
 }

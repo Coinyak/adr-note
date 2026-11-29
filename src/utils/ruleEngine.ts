@@ -185,16 +185,30 @@ export function detectForbiddenAbbrsLocal(text: string): KopsWarning[] {
 export function parsePatientMetaFromText(text: string, existing: MetaField[]): MetaField[] {
   const next = existing.map((m) => ({ ...m }));
   const upsert = (k: string, v: string) => {
+    const clean = v.trim();
+    if (!clean) return;
     const f = next.find((x) => x.k === k);
-    if (f) f.v = v;
-    else next.push({ k, v });
+    if (f) f.v = clean;
+    else next.push({ k, v: clean });
   };
-  const nameM = text.match(/([가-힣]{1}[OO○*]{2}|환자\s*[:：]\s*([가-힣]+))/);
+  const labelNameM = text.match(/(?:성명|환자(?:명)?)\s*[:：]\s*([가-힣][가-힣OO○*]{1,5})/);
+  const maskNameM = text.match(/([가-힣][OO○*]{2})/);
   const regM = text.match(/(\d{4}-\d{4})/);
   const ageM = text.match(/(\d{2,3})\s*세/);
   const sexM = text.match(/(남성|여성|남자|여자|성별\s*[:：]\s*(남|여)|(?<![가-힣])[남여](?![가-힣]))/);
-  const dateM = text.match(/(\d{4}년\s*\d{1,2}월\s*\d{1,2}일)/);
-  if (nameM) upsert('성명', nameM[2] || nameM[1]);
+  const deptM =
+    text.match(/진료과\s*[:：]\s*([가-힣A-Za-z·]{2,20})/) ||
+    text.match(
+      /[-–—]\s*([가-힣]{2,8}(?:내과|외과|소아청소년과|신경과|정신건강의학과|피부과|비뇨의학과|안과|이비인후과|산부인과|재활의학과|응급의학과|가정의학과|종양내과|혈액내과|신장내과|호흡기내과|소화기내과|순환기내과|감염내과|류마티스내과))/
+    );
+  const dxM = text.match(/(?:주진단|진단명?)\s*[:：]\s*([^\n\r]{2,80})/);
+  const dateM =
+    text.match(/(\d{4}년\s*\d{1,2}월\s*\d{1,2}일)/) ||
+    text.match(/(\d{4}-\d{2}-\d{2})[^\n\r]{0,20}(?:발생|발현)/) ||
+    text.match(/(?:발생|발현|내원)[^\n\r]{0,12}(\d{4}-\d{2}-\d{2})/);
+
+  const patientName = labelNameM?.[1] || maskNameM?.[1];
+  if (patientName) upsert('성명', patientName);
   if (regM) upsert('등록번호', regM[1]);
   if (ageM || sexM) {
     const rawSex = sexM ? sexM[2] || sexM[1] : '';
@@ -203,7 +217,9 @@ export function parsePatientMetaFromText(text: string, existing: MetaField[]): M
     const val = [s, a].filter(Boolean).join('/');
     if (val) upsert('성별/연령', val);
   }
-  if (dateM) upsert('증상발현일', dateM[1]);
+  if (deptM?.[1]) upsert('진료과', deptM[1]);
+  if (dxM?.[1]) upsert('주진단', dxM[1]);
+  if (dateM?.[1]) upsert('증상발현일', dateM[1]);
   return next;
 }
 

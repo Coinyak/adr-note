@@ -8,13 +8,26 @@ interface RightPanelProps {
   curStep: WorkflowStep;
   reportConfig: ReportConfig;
   customDict: string[];
+  editBusy?: boolean;
+  editStatusMsg?: string;
+  reviewBusy?: boolean;
+  reviewError?: string;
+  pendingStepConfirm?: { targetStep: WorkflowStep; label: string } | null;
+  onConfirmStepJump?: () => void;
+  onDismissStepJump?: () => void;
   setStep: (s: WorkflowStep) => void;
   onClose: () => void;
+  onRunEdit: () => void;
+  onRunReview: () => void;
   onOpenReportConfig: () => void;
   onOpenEvalModal: (tab: 'who' | 'kor' | 'naranjo' | 'ctcae') => void;
   onOpenRefModal: (tab: string) => void;
   onApplyFix: (id: string) => void;
   onUndoFix: (id: string) => void;
+  onApplyAllFixes: () => void;
+  onUndoAllFixes: () => void;
+  onApplyProposal: (id: string) => void;
+  onRejectProposal: (id: string) => void;
   onAddDictWord: (id: string) => void;
   onApplySafeAbbr: (orig: string, safe: string) => void;
   onAskDoubt: (txt: string) => void;
@@ -28,13 +41,26 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   curStep,
   reportConfig,
   customDict,
+  editBusy = false,
+  editStatusMsg = '',
+  reviewBusy = false,
+  reviewError = '',
+  pendingStepConfirm = null,
+  onConfirmStepJump,
+  onDismissStepJump,
   setStep,
   onClose,
+  onRunEdit,
+  onRunReview,
   onOpenReportConfig,
   onOpenEvalModal,
   onOpenRefModal,
   onApplyFix,
   onUndoFix,
+  onApplyAllFixes,
+  onUndoAllFixes,
+  onApplyProposal,
+  onRejectProposal,
   onAddDictWord,
   onApplySafeAbbr,
   onAskDoubt,
@@ -45,6 +71,12 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const fullText = `${curCase.detail} ${curCase.opinion}`;
   const kopsWarns = detectForbiddenAbbrsLocal(fullText);
   const stdTerms = BUILTIN_MEDICAL_TERMS.filter((t) => fullText.includes(t.term));
+  const proposals = (curCase.pendingProposals || []).filter((p) => !p.rejected);
+  const unresolvedFixCount = curCase.fixes.filter((f) => !f.applied && !f.dictAdded).length;
+  const unresolvedPropCount = proposals.filter((p) => !p.applied).length;
+  const totalUnresolved = unresolvedFixCount + unresolvedPropCount + kopsWarns.length;
+  const hasAnyApplied =
+    curCase.fixes.some((f) => f.applied) || proposals.some((p) => p.applied);
 
   const titleLabel =
     curStep === 1 ? '① 작성 가이드' : curStep === 2 ? '② 첨삭 · 표준 용어' : '③ 인과성 · 문헌 리뷰';
@@ -59,6 +91,22 @@ export const RightPanel: React.FC<RightPanelProps> = ({
       </div>
 
       <div className="right-pane-body" id="rightPaneBody">
+        {pendingStepConfirm && (
+          <div className="card" style={{ borderColor: 'var(--accent)', background: 'var(--accent-soft)' }}>
+            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>
+              {pendingStepConfirm.label} 단계로 이동할까요?
+            </div>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button type="button" className="btn-xs primary" onClick={onConfirmStepJump}>
+                {pendingStepConfirm.label}(으)로 이동
+              </button>
+              <button type="button" className="btn-xs" onClick={onDismissStepJump}>
+                유지
+              </button>
+            </div>
+          </div>
+        )}
+
         {curStep === 1 && (
           <div className="card">
             <div className="card-head">
@@ -67,7 +115,15 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             <p style={{ fontSize: 12, color: 'var(--ink-soft)', lineHeight: 1.55, marginBottom: 10 }}>
               본문을 작성하거나 AI 도우미에 EMR을 붙여넣으세요.
             </p>
-            <button type="button" className="btn-primary-sm" style={{ width: '100%', justifyContent: 'center' }} onClick={() => setStep(2)}>
+            <button
+              type="button"
+              className="btn-primary-sm"
+              style={{ width: '100%', justifyContent: 'center' }}
+              onClick={() => {
+                setStep(2);
+                if (curCase.detail.trim() && curCase.fixes.length === 0) onRunEdit();
+              }}
+            >
               ② 첨삭으로 →
             </button>
           </div>
@@ -77,11 +133,58 @@ export const RightPanel: React.FC<RightPanelProps> = ({
           <>
             <div className="card">
               <div className="card-head">
-                <div className="card-title"><span className="dot-ind blue" />② 첨삭</div>
-                <button type="button" className="btn-xs" onClick={() => onOpenRefModal('dict')}>예외 단어 ({customDict.length})</button>
+                <div className="card-title">
+                  <span className="dot-ind blue" />
+                  ② 첨삭 ({curCase.fixes.length + proposals.length}건)
+                </div>
+                <div style={{ display: 'flex', gap: 4 }}>
+                  <button
+                    type="button"
+                    className="btn-xs primary"
+                    disabled={editBusy}
+                    onClick={onRunEdit}
+                  >
+                    {editBusy ? '첨삭 중…' : '첨삭 실행'}
+                  </button>
+                  <button type="button" className="btn-xs" onClick={() => onOpenRefModal('dict')}>
+                    예외 단어 ({customDict.length})
+                  </button>
+                </div>
               </div>
-              {kopsWarns.length === 0 && curCase.fixes.length === 0 && (
-                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>검토할 첨삭 제안이 없습니다.</div>
+
+              {(curCase.fixes.length > 0 || proposals.length > 0) && (
+                <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
+                  <button
+                    type="button"
+                    className="btn-xs primary"
+                    disabled={unresolvedFixCount + unresolvedPropCount === 0}
+                    onClick={onApplyAllFixes}
+                  >
+                    모두 적용 ({unresolvedFixCount + unresolvedPropCount})
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    disabled={!hasAnyApplied}
+                    onClick={onUndoAllFixes}
+                  >
+                    모두 되돌리기
+                  </button>
+                </div>
+              )}
+
+              {editStatusMsg ? (
+                <div style={{ fontSize: 11.5, color: 'var(--ink-soft)', lineHeight: 1.45 }}>
+                  {editStatusMsg}
+                </div>
+              ) : (
+                kopsWarns.length === 0 &&
+                curCase.fixes.length === 0 &&
+                proposals.length === 0 && (
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                    검토할 첨삭 제안이 없습니다. 상단 [첨삭 실행]으로 오타·임상 표현을 검사하세요.
+                  </div>
+                )
               )}
             </div>
 
@@ -110,7 +213,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   <div className="fix-btns">
                     {!done ? (
                       <>
-                        <button type="button" className="fix-sugg" onClick={() => onApplyFix(fx.id)}>{fx.sugg} (반영)</button>
+                        <button type="button" className="fix-sugg" onClick={() => onApplyFix(fx.id)}>{fx.sugg} (적용)</button>
                         {fx.type === 'spell' && <button type="button" className="btn-xs" onClick={() => onAddDictWord(fx.id)}>의학사전 추가</button>}
                       </>
                     ) : (
@@ -122,21 +225,67 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               );
             })}
 
+            {proposals.map((sp) => (
+              <div key={sp.id} className={`fix-card ${sp.applied ? 'done' : ''}`}>
+                <div className="fix-head">
+                  <div className="fix-title"><span className="dot-ind green" /><span>{sp.label}</span></div>
+                  <span className="fix-state">{sp.applied ? '표 반영됨 ✓' : '구조화 제안'}</span>
+                </div>
+                <div style={{ fontSize: 11.5, color: 'var(--ink)' }}>{sp.summary}</div>
+                {sp.warning && (
+                  <div style={{ fontSize: 11, color: 'var(--red)', fontWeight: 600 }}>확인 필요: {sp.warning}</div>
+                )}
+                {!sp.applied && (
+                  <div className="fix-btns">
+                    <button type="button" className="fix-sugg" onClick={() => onApplyProposal(sp.id)}>적용</button>
+                    <button type="button" className="btn-xs" onClick={() => onRejectProposal(sp.id)}>거부</button>
+                  </div>
+                )}
+              </div>
+            ))}
+
             <div className="card">
               <div className="card-head">
-                <div className="card-title"><span className="dot-ind green" />표준 의학용어 ({stdTerms.length})</div>
+                <div>
+                  <div className="card-title"><span className="dot-ind green" />표준 의학용어 ({stdTerms.length})</div>
+                  <div style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>본문에서 감지된 표준 용어 (클릭 시 사전 열기)</div>
+                </div>
                 <button type="button" className="btn-xs" onClick={() => onOpenRefModal('builtin')}>사전</button>
               </div>
               {stdTerms.length > 0 ? (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                  {stdTerms.map((t) => <span key={t.term} className="att-chip" style={{ fontSize: 11 }}>{t.term}</span>)}
+                  {stdTerms.map((t) => (
+                    <button
+                      key={t.term}
+                      type="button"
+                      className="att-chip"
+                      style={{ fontSize: 11, cursor: 'pointer' }}
+                      onClick={() => onOpenRefModal('builtin')}
+                      title={`${t.term}: 표준 의학용어 사전 보기`}
+                    >
+                      {t.term}
+                    </button>
+                  ))}
                 </div>
               ) : (
                 <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>감지된 용어 없음</div>
               )}
             </div>
 
-            <button type="button" className="btn-primary-sm" style={{ width: '100%', justifyContent: 'center' }} onClick={() => setStep(3)}>
+            {totalUnresolved > 0 && (
+              <div style={{ fontSize: 11.5, color: 'var(--amber)', fontWeight: 600, textAlign: 'center' }}>
+                남은 제안 {totalUnresolved}건 (적용하지 않아도 리뷰로 이동할 수 있습니다)
+              </div>
+            )}
+            <button
+              type="button"
+              className="btn-primary-sm"
+              style={{ width: '100%', justifyContent: 'center' }}
+              onClick={() => {
+                setStep(3);
+                onRunReview();
+              }}
+            >
               ③ 리뷰로 →
             </button>
           </>
@@ -144,10 +293,34 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
         {curStep === 3 && (
           <>
+            {reviewError && (
+              <div className="card" style={{ borderColor: 'var(--red)', background: 'var(--red-bg)' }}>
+                <div style={{ fontSize: 11.5, color: 'var(--red)', fontWeight: 600, marginBottom: 6 }}>
+                  {reviewError}
+                </div>
+                <button type="button" className="btn-xs primary" disabled={reviewBusy} onClick={onRunReview}>
+                  다시 시도
+                </button>
+              </div>
+            )}
+
+            {curCase.aiCausalityNote && (
+              <div className="card" style={{ borderColor: 'var(--amber)', background: 'var(--amber-bg)' }}>
+                <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--ink)' }}>
+                  {curCase.aiCausalityNote}
+                </div>
+              </div>
+            )}
+
             <div className="card">
               <div className="card-head">
                 <div className="card-title"><span className="dot-ind amber" />인과성 · 중증도 판정</div>
-                <button type="button" className="btn-xs" onClick={onOpenReportConfig}>도구 선택</button>
+                <div style={{ display: 'flex', gap: 4 }}>
+                  <button type="button" className="btn-xs primary" disabled={reviewBusy} onClick={onRunReview}>
+                    {reviewBusy ? '리뷰 중…' : '자동 판정'}
+                  </button>
+                  <button type="button" className="btn-xs" onClick={onOpenReportConfig}>도구 선택</button>
+                </div>
               </div>
               <div className="eval-rows">
                 <button type="button" className="eval-row" onClick={() => onOpenEvalModal('who')}>

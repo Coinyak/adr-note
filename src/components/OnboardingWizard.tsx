@@ -128,6 +128,8 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   onToast,
 }) => {
   const [tab, setTab] = useState<'quiz' | 'pathB'>('quiz');
+  const readyProviders = providerStatuses.filter((p) => p.available);
+  const [showSummary, setShowSummary] = useState(() => readyProviders.length > 0);
   const [step, setStep] = useState(0);
   const [dir, setDir] = useState<'next' | 'prev'>('next');
   const [guideTab, setGuideTab] = useState<(typeof API_GUIDES)[number]['id']>('openAiApi');
@@ -145,7 +147,6 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   };
 
   const activeGuide = API_GUIDES.find((g) => g.id === guideTab) || API_GUIDES[0];
-  const readyProviders = providerStatuses.filter((p) => p.available);
   const guideModels = providerStatuses.find((p) => p.id === activeGuide.id)?.models || [];
 
   const selectAiMode = (provider: ProviderKind, nextGuide?: (typeof API_GUIDES)[number]['id']) => {
@@ -174,7 +175,45 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   return (
     <div className="onb-shell" id="modalQuiz" data-testid="onboarding-wizard">
       <div className="onb-top">
-        {tab === 'quiz' ? (
+        {showSummary ? (
+        <div className="onb-deck-body" data-testid="connected-summary-view">
+          <div className="onb-card-stage">
+            <div className="onb-kicker">연결된 설정 요약</div>
+            <h2 className="onb-card-title">AI · 보고서 설정이 준비되어 있습니다</h2>
+            <p className="onb-card-desc">
+              현재 연결된 AI와 보고서 기준 요약입니다. 필요 시 마법사를 다시 실행하거나 자세한 설정으로 이동할 수 있습니다.
+            </p>
+            <div className="card" style={{ marginBottom: 12 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>연결된 AI</div>
+              {readyProviders.length > 0 ? (
+                readyProviders.map((p) => (
+                  <div key={p.id} style={{ fontSize: 12, marginBottom: 4 }}>
+                    • <b>{p.label}</b> ({p.models.length > 0 ? p.models.slice(0, 3).join(', ') : p.detail})
+                  </div>
+                ))
+              ) : (
+                <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>연결된 AI 없음</div>
+              )}
+              <div style={{ fontSize: 12, marginTop: 8, color: 'var(--ink-soft)' }}>
+                인과성 기준: <b>{policy === 'clinical' ? '임상 실무형 (WHO-UMC)' : policy === 'strict' ? '규제 감사형' : '교육·연구형'}</b> · 문체: <b>{reportConfig.ending === 'polite' ? '존댓말' : '함/임체'}</b>
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="btn-xs" onClick={() => setShowSummary(false)}>
+                다시 연결 (마법사)
+              </button>
+              {onSwitchToDetailed && (
+                <button type="button" className="btn-xs primary" onClick={onSwitchToDetailed}>
+                  자세한 설정
+                </button>
+              )}
+              <button type="button" className="btn-xs" onClick={onClose}>
+                닫기
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : tab === 'quiz' ? (
           <div className="onb-dots" role="tablist" aria-label="초기 세팅 단계">
             {STEP_KICKERS.map((lbl, idx) => (
               <button
@@ -206,7 +245,45 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
         </div>
       </div>
 
-      {tab === 'quiz' ? (
+      {showSummary ? (
+        <div className="onb-deck-body" data-testid="connected-summary-view">
+          <div className="onb-card-stage">
+            <div className="onb-kicker">연결된 설정 요약</div>
+            <h2 className="onb-card-title">AI · 보고서 설정이 준비되어 있습니다</h2>
+            <p className="onb-card-desc">
+              현재 연결된 AI와 보고서 기준 요약입니다. 필요 시 마법사를 다시 실행하거나 자세한 설정으로 이동할 수 있습니다.
+            </p>
+            <div className="card" style={{ marginBottom: 12 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>연결된 AI</div>
+              {readyProviders.length > 0 ? (
+                readyProviders.map((p) => (
+                  <div key={p.id} style={{ fontSize: 12, marginBottom: 4 }}>
+                    • <b>{p.label}</b> ({p.models.length > 0 ? p.models.slice(0, 3).join(', ') : p.detail})
+                  </div>
+                ))
+              ) : (
+                <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>연결된 AI 없음</div>
+              )}
+              <div style={{ fontSize: 12, marginTop: 8, color: 'var(--ink-soft)' }}>
+                인과성 기준: <b>{policy === 'clinical' ? '임상 실무형 (WHO-UMC)' : policy === 'strict' ? '규제 감사형' : '교육·연구형'}</b> · 문체: <b>{reportConfig.ending === 'polite' ? '존댓말' : '함/임체'}</b>
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="btn-xs" onClick={() => setShowSummary(false)}>
+                다시 연결 (마법사)
+              </button>
+              {onSwitchToDetailed && (
+                <button type="button" className="btn-xs primary" onClick={onSwitchToDetailed}>
+                  자세한 설정
+                </button>
+              )}
+              <button type="button" className="btn-xs" onClick={onClose}>
+                닫기
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : tab === 'quiz' ? (
         <>
           <div className="onb-deck-body">
             <div key={step} className={`onb-card-stage ${dir === 'prev' ? 'anim-prev' : 'anim-next'}`}>
