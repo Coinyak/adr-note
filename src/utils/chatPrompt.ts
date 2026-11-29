@@ -1,0 +1,129 @@
+import type { AdrCase, ChatScope, PathBCase, ReasoningEffort, ReportConfig, UserRefItem } from '../types/adr';
+
+export function reasoningEffortNote(effort?: ReasoningEffort): string {
+  if (effort === 'low') return '[추론 강도: 낮음]\n핵심 결론만 간결하고 빠르게 답한다.';
+  if (effort === 'medium') return '[추론 강도: 보통]\n주요 근거를 확인해 균형 있게 답한다.';
+  if (effort === 'high') {
+    return '[추론 강도: 높음]\n시간적 선후관계, 병용약 감별, 문헌 근거를 단계별로 충분히 검토한 뒤 답한다.';
+  }
+  return '';
+}
+
+export type ChatIntent = 'casual' | 'question' | 'report';
+
+const CASUAL_RE =
+  /^(안녕|하이|헬로|hi|hello|hey|ㅎㅇ|ㅎㅎ|ㅋㅋ|고마워|고맙|감사|ㄱㅅ|수고|굿|좋아|좋네|오케이|ok|okay|ㅇㅋ|넵|네|응|테스트|test|뭐해|누구야|너 누구|반가워)/i;
+
+const REPORT_ACTION_RE =
+  /(보고서|상세내용|검토의견|초안|첨삭|리뷰|검토해|교정|다듬|고쳐|수정|반영|작성|정리|요약|평가해|판정|인과성\s*평가|이\s*(사례|케이스|환자|보고서)|EMR|경과기록)/i;
+
+const CLINICAL_TOPIC_RE =
+  /(약|약물|의약품|부작용|이상반응|이상사례|ADR|용량|투여|상호작용|금기|MedDRA|KAERS|WHO|UMC|Naranjo|나란조|한국형|CTCAE|SAE|중대성|인과성|허가사항|문헌|증상|발현|간독성|아나필락시스|발진)/i;
+
+/** Decides how much report context the assistant should receive. */
+export function classifyChatIntent(text: string, attachments: string[] = []): ChatIntent {
+  const t = (text || '').trim();
+  if (attachments.length > 0) return 'report';
+  if (!t) return 'casual';
+  if (t.length > 160) return 'report';
+  if (REPORT_ACTION_RE.test(t)) return 'report';
+  if (CLINICAL_TOPIC_RE.test(t)) return 'question';
+  if (t.length <= 20 && CASUAL_RE.test(t)) return 'casual';
+  return t.length <= 30 ? 'casual' : 'question';
+}
+
+/**
+ * House style for chat replies. Adapted from the publicly documented formatting guidance in
+ * Anthropic's Claude system prompts (prose over bullets in conversation, no lists unless asked)
+ * and the OpenAI Model Spec (no filler preambles, match length to the request).
+ */
+export const CHAT_STYLE_RULES = [
+  '[답변 방식]',
+  '- 한국어로, 옆자리 동료 약사에게 말하듯 담백하고 정중하게 쓴다.',
+  '- 첫 문장부터 바로 본론을 말한다. "물론입니다", "좋은 질문입니다" 같은 서두, 끝맺음 요약, "더 필요하시면 말씀해 주세요" 같은 마무리는 쓰지 않는다.',
+  '- 길이는 질문 크기에 맞춘다. 짧은 질문에는 짧게 답한다.',
+  '- 기본은 2~3문장짜리 짧은 문단이다. 목록은 순서가 중요하거나 비교할 항목이 3개 이상일 때만 쓴다.',
+  '- 굵게(**)는 꼭 필요한 한두 곳에만 쓴다. 제목(#), 표, 이모지는 쓰지 않는다.',
+  '- 확실하지 않은 임상 정보는 추측하지 말고 확인이 필요하다고 말한다.',
+].join('\n');
+
+export function buildCasualSystemPrompt(history: string): string {
+  return [
+    '너는 약물이상반응(ADR) 보고서 작성 도구 "ADR Note"에 들어 있는 AI 도우미다.',
+    CHAT_STYLE_RULES,
+    '[이번 메시지]',
+    '- 인사나 가벼운 대화다. 1~2문장으로 자연스럽게 답한다.',
+    '- 할 수 있는 기능을 나열하거나 사례를 달라고 요구하지 않는다.',
+    '- 화면에 열린 보고서나 참고자료는 언급하지 않는다.',
+    history ? `[최근 대화]\n${history}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+export function buildQuestionSystemPrompt(history: string, rules: string): string {
+  return [
+    '너는 약물이상반응(ADR) 보고서 작성 도구 "ADR Note"에 들어 있는 임상약학 AI 도우미다.',
+    CHAT_STYLE_RULES,
+    '[이번 메시지]',
+    '- 약물·이상반응에 관한 일반 질문이다. 핵심 답을 먼저 쓰고, 필요한 근거만 짧게 덧붙인다.',
+    '- 근거로 삼은 허가사항이나 문헌이 있으면 출처 이름만 괄호로 짧게 적는다.',
+    '- 사용자가 요청하지 않았다면 화면의 보고서를 분석하거나 수정하지 않는다.',
+    rules ? `[사용자 작성 규칙]\n${rules}` : '',
+    history ? `[최근 대화]\n${history}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+export function buildReportSystemPrompt(params: {
+  history: string;
+  scope: ChatScope;
+  reportConfig: ReportConfig;
+  userRefs: UserRefItem[];
+  pathBCases: PathBCase[];
+  curCase: AdrCase;
+}): string {
+  const { history, scope, reportConfig, userRefs, pathBCases, curCase } = params;
+  const scopeLabel =
+    scope === 'write' ? '쓰기 (초안 작성)' : scope === 'edit' ? '첨삭 (맞춤법·임상 표현)' : '리뷰 (인과성·문헌 검토)';
+  const rules = reportConfig.customRules.filter((r) => r.enabled).map((r) => `- ${r.text}`).join('\n');
+  const refs = userRefs
+    .filter((r) => r.summary.trim())
+    .map((r) => `- [${r.role}] ${r.name}: ${r.summary.slice(0, 400)}`)
+    .join('\n');
+  const examples = pathBCases
+    .slice(0, 3)
+    .map((pb) => `- ${pb.title}\n  EMR: ${pb.emr.slice(0, 220)}\n  상세: ${pb.detail.slice(0, 220)}\n  평가: ${pb.evalText.slice(0, 220)}`)
+    .join('\n');
+  const isEmpty = curCase.isBlank && !curCase.detail.trim() && curCase.suspectRows.length === 0;
+  const caseBlock = isEmpty
+    ? '(비어 있는 새 보고서)'
+    : [
+        curCase.title ? `제목: ${curCase.title}` : '',
+        curCase.sexAge ? `환자: ${curCase.sexAge}${curCase.dx ? `, ${curCase.dx}` : ''}` : '',
+        curCase.suspectRows.length ? `의심약: ${curCase.suspectRows.map((s) => s.drug).join(', ')}` : '',
+        curCase.adrRows.length ? `이상반응: ${curCase.adrRows.map((a) => `${a.term}${a.meddra ? `(${a.meddra})` : ''}`).join(', ')}` : '',
+        curCase.detail.trim() ? `상세내용:\n${curCase.detail.slice(0, 1800)}` : '',
+        curCase.opinion.trim() ? `검토의견:\n${curCase.opinion.slice(0, 1000)}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+  return [
+    '너는 약물이상반응(ADR) 보고서 작성 도구 "ADR Note"에 들어 있는 임상약학 AI 도우미다.',
+    CHAT_STYLE_RULES,
+    '[이번 메시지]',
+    `- 보고서 작업 요청이다. 실행 범위: ${scopeLabel}. 요청받은 범위만 수행한다.`,
+    '- 보고서에 들어갈 문장은 그대로 붙여넣을 수 있는 완성된 문장으로 쓴다.',
+    '- 채팅 답변에는 무엇을 바꿨는지 1~3문장으로만 설명하고, 본문 전체를 채팅에 반복하지 않는다.',
+    '- 보고서 본문을 바꿔야 하면 답변 맨 끝에 아래 형식으로 바꿀 필드만 JSON으로 붙인다.\n```adr-update\n{"title":"...","detail":"...","opinion":"..."}\n```',
+    rules ? `[사용자 작성 규칙]\n${rules}` : '',
+    refs ? `[참고자료]\n${refs}` : '',
+    examples ? `[사용자의 과거 작성 예시 — 문체와 정리 방식만 참고]\n${examples}` : '',
+    `[현재 보고서]\n${caseBlock}`,
+    history ? `[최근 대화]\n${history}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}

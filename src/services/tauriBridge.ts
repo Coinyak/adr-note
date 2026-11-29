@@ -1,0 +1,291 @@
+import type {
+  ChatThread,
+  DocStyle,
+  LiteratureItem,
+  LlmConfig,
+  PathBCase,
+  PolicyMode,
+  ProviderStatus,
+  ReportConfig,
+  UserRefItem,
+} from '../types/adr';
+
+export interface PersistedSettings {
+  onboardingDone?: boolean;
+  policy?: PolicyMode;
+  llmConfig?: LlmConfig;
+  reportConfig?: ReportConfig;
+  docStyle?: DocStyle;
+  chatThreads?: ChatThread[];
+}
+
+export interface ClinicalFactsPayload {
+  temporalOk: boolean | null;
+  dechallengeImproved: boolean | null;
+  priorExposureAdr: boolean | null;
+  concomCanExplain: boolean | null;
+  nonDrugExplain: boolean | null;
+  labelStatus: string;
+  rechallengeRecurred: boolean | null;
+  specificTestPositive: boolean | null;
+  placeboRecurred: boolean | null;
+  toxicLevelDetected: boolean | null;
+  doseDependent: boolean | null;
+  objectiveEvidence: boolean;
+  delayedAfterStop: boolean;
+  firstDoseIrr: boolean;
+  ctcaeGrade: number;
+  saeHospitalization: boolean;
+  saeMedicallyImportant: boolean;
+}
+
+export interface CausalityEvaluationResult {
+  policy: string;
+  whoGrade: string;
+  korScore: number;
+  korGrade: string;
+  naranjoScore: number;
+  naranjoGrade: string;
+  ctcaeSummary: string;
+  emrLabelAdvice: string;
+}
+
+export interface MeddraSearchHit {
+  code: string;
+  term: string;
+  ptCode: string;
+  currency: string;
+  lang: string;
+}
+
+function isTauriEnv(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<T>(cmd, args);
+}
+
+export type LlmChatSafeResult =
+  | { ok: true; data: { reply: string; providerUsed: string; phiMasked: boolean } }
+  | { ok: false; offlinePreview: true }
+  | { ok: false; offlinePreview: false; error: string };
+
+export async function detectProvidersSafe(config: LlmConfig): Promise<ProviderStatus[]> {
+  if (!isTauriEnv()) {
+    const enabled = config.enabledProviders ?? [];
+    const isEnabled = (id: string) => enabled.includes(id);
+    return [
+      { id: 'codexCli', label: 'ChatGPT / Codex 구독 CLI', category: 'subscription_cli', installed: true, available: isEnabled('codexCli'), detail: isEnabled('codexCli') ? '연결됨' : 'PC에 설치됨 (미연결)', models: isEnabled('codexCli') ? ['gpt-5.4'] : [] },
+      { id: 'claudeCli', label: 'Claude Code 구독 CLI', category: 'subscription_cli', installed: true, available: isEnabled('claudeCli'), detail: isEnabled('claudeCli') ? '연결됨' : 'PC에 설치됨 (미연결)', models: isEnabled('claudeCli') ? ['claude-sonnet-4-6'] : [] },
+      { id: 'geminiCli', label: 'Google Gemini 구독 CLI', category: 'subscription_cli', installed: true, available: isEnabled('geminiCli'), detail: isEnabled('geminiCli') ? '연결됨' : 'PC에 설치됨 (미연결)', models: isEnabled('geminiCli') ? ['gemini-2.5-pro'] : [] },
+      { id: 'ollamaLocal', label: 'Ollama 로컬 (127.0.0.1:11434)', category: 'ollama', installed: true, available: isEnabled('ollamaLocal'), detail: isEnabled('ollamaLocal') ? '연결됨 (2개 모델)' : '실행중 · 2개 모델 (미연결)', models: isEnabled('ollamaLocal') ? ['qwen3.5:4b', 'gemma4:12b'] : [] },
+      { id: 'ollamaCloud', label: 'Ollama Cloud 구독 (ollama.com/api)', category: 'ollama', installed: isEnabled('ollamaCloud'), available: isEnabled('ollamaCloud'), detail: isEnabled('ollamaCloud') ? '연결됨 (키 저장됨)' : '키 미입력', models: isEnabled('ollamaCloud') ? ['gemma4:31b', 'qwen3:32b', 'deepseek-v3.2'] : [] },
+      { id: 'openAiApi', label: 'OpenAI API', category: 'api_key', installed: false, available: false, detail: '키 미입력', models: [] },
+      { id: 'anthropicApi', label: 'Anthropic Claude API', category: 'api_key', installed: false, available: false, detail: '키 미입력', models: [] },
+      { id: 'geminiApi', label: 'Google Gemini API', category: 'api_key', installed: false, available: false, detail: '키 미입력', models: [] },
+      { id: 'openRouterApi', label: 'OpenRouter API', category: 'api_key', installed: false, available: false, detail: '키 미입력', models: [] },
+      { id: 'customOpenAi', label: '사내 · 사용자 지정 OpenAI 호환 API', category: 'api_key', installed: Boolean(config.customBaseUrl.trim()), available: Boolean(config.customBaseUrl.trim()), detail: config.customBaseUrl.trim() ? '연결됨 (사용자 지정 URL)' : '키 미입력', models: [] },
+    ];
+  }
+  return tauriInvoke<ProviderStatus[]>('detect_providers_cmd', { config });
+}
+
+const WEB_SECRETS_FLAG_KEY = 'adr_note_web_secrets_v1';
+
+function readWebSecretsFlags(): Record<string, boolean> {
+  try {
+    const raw = window.localStorage?.getItem(WEB_SECRETS_FLAG_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function saveSecretSafe(secretName: string, value: string): Promise<void> {
+  if (!isTauriEnv()) {
+    const flags = readWebSecretsFlags();
+    if (value.trim()) flags[secretName] = true;
+    else delete flags[secretName];
+    try {
+      window.localStorage?.setItem(WEB_SECRETS_FLAG_KEY, JSON.stringify(flags));
+    } catch {
+      // ignore storage quota errors
+    }
+    return;
+  }
+  await tauriInvoke<void>('save_secret_cmd', { secretName, value });
+}
+
+export async function hasSecretSafe(secretName: string): Promise<boolean> {
+  if (!isTauriEnv()) {
+    return Boolean(readWebSecretsFlags()[secretName]);
+  }
+  return tauriInvoke<boolean>('has_secret_cmd', { secretName });
+}
+
+export async function sendLlmChatSafe(params: {
+  config: LlmConfig;
+  systemPrompt: string;
+  userPrompt: string;
+  patientNames: string[];
+  imagesBase64: string[];
+}): Promise<LlmChatSafeResult> {
+  if (!isTauriEnv()) return { ok: false, offlinePreview: true };
+  try {
+    const data = await tauriInvoke<{ reply: string; providerUsed: string; phiMasked: boolean }>('send_llm_chat_cmd', {
+      request: params,
+    });
+    return { ok: true, data };
+  } catch (err) {
+    const message = typeof err === 'string' ? err : err instanceof Error ? err.message : '알 수 없는 LLM 연결 오류';
+    return { ok: false, offlinePreview: false, error: message };
+  }
+}
+
+export async function fetchLiteratureSafe(drugName: string, genericEn?: string): Promise<LiteratureItem[] | null> {
+  if (!isTauriEnv()) return null;
+  return tauriInvoke('fetch_literature_cmd', { drugName, genericEn: genericEn ?? null });
+}
+
+export async function saveStyleRulesSafe(content: string): Promise<void> {
+  if (!isTauriEnv()) return;
+  await tauriInvoke('save_style_rules_cmd', { content });
+}
+
+export async function readStyleRulesSafe(): Promise<string | null> {
+  if (!isTauriEnv()) return null;
+  return tauriInvoke<string>('read_style_rules_cmd');
+}
+
+export async function loadCasesSafe(): Promise<string[] | null> {
+  if (!isTauriEnv()) return null;
+  return tauriInvoke<string[]>('load_cases_cmd');
+}
+
+export async function importMeddraTextSafe(content: string, lang: string): Promise<number | null> {
+  if (!isTauriEnv()) return null;
+  return tauriInvoke<number>('import_meddra_text_cmd', { content, lang });
+}
+
+export async function saveCaseSafe(id: string, title: string, updatedAt: string, payloadJson: string): Promise<void> {
+  if (!isTauriEnv()) return;
+  await tauriInvoke('save_case_cmd', { id, title, updatedAt, payloadJson });
+}
+
+export async function deleteCaseSafe(id: string): Promise<void> {
+  if (!isTauriEnv()) return;
+  await tauriInvoke('delete_case_cmd', { id });
+}
+
+export async function searchMeddraSafe(query: string): Promise<MeddraSearchHit[] | null> {
+  if (!isTauriEnv()) return null;
+  return tauriInvoke<MeddraSearchHit[]>('search_meddra_cmd', { query });
+}
+
+export async function evaluateCausalitySafe(
+  facts: ClinicalFactsPayload,
+  policy: PolicyMode
+): Promise<CausalityEvaluationResult | null> {
+  if (!isTauriEnv()) return null;
+  return tauriInvoke<CausalityEvaluationResult>('evaluate_causality_cmd', {
+    facts,
+    policy,
+    existingLocked: null,
+  });
+}
+
+export async function saveDictionarySafe(words: string[]): Promise<void> {
+  if (!isTauriEnv()) return;
+  await tauriInvoke('save_dictionary_cmd', { content: JSON.stringify(words) });
+}
+
+export async function readDictionarySafe(): Promise<string[] | null> {
+  if (!isTauriEnv()) return null;
+  const raw = await tauriInvoke<string>('read_dictionary_cmd');
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function savePathBCasesSafe(items: PathBCase[]): Promise<void> {
+  if (!isTauriEnv()) return;
+  await tauriInvoke('save_path_b_cmd', { content: JSON.stringify(items) });
+}
+
+export async function readPathBCasesSafe(): Promise<PathBCase[] | null> {
+  if (!isTauriEnv()) return null;
+  const raw = await tauriInvoke<string>('read_path_b_cmd');
+  if (!raw.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveWikiRefsSafe(items: UserRefItem[]): Promise<void> {
+  if (!isTauriEnv()) return;
+  await tauriInvoke('save_wiki_refs_cmd', { content: JSON.stringify(items) });
+}
+
+export async function readWikiRefsSafe(): Promise<UserRefItem[] | null> {
+  if (!isTauriEnv()) return null;
+  const raw = await tauriInvoke<string>('read_wiki_refs_cmd');
+  if (!raw.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+const LOCAL_SETTINGS_KEY = 'adr_note_settings_v1';
+
+export async function saveSettingsSafe(settings: PersistedSettings): Promise<void> {
+  const payload = JSON.stringify(settings);
+  if (!isTauriEnv()) {
+    try {
+      window.localStorage?.setItem(LOCAL_SETTINGS_KEY, payload);
+    } catch {
+      // ignore storage quota errors
+    }
+    return;
+  }
+  await tauriInvoke('save_settings_cmd', { content: payload });
+}
+
+export async function readSettingsSafe(): Promise<PersistedSettings | null> {
+  if (!isTauriEnv()) {
+    try {
+      const raw = window.localStorage?.getItem(LOCAL_SETTINGS_KEY);
+      if (!raw) return null;
+      return JSON.parse(raw) as PersistedSettings;
+    } catch {
+      return null;
+    }
+  }
+  const raw = await tauriInvoke<string>('read_settings_cmd');
+  if (!raw.trim()) return null;
+  try {
+    return JSON.parse(raw) as PersistedSettings;
+  } catch {
+    return null;
+  }
+}
+
+export async function getWorkspacePathSafe(): Promise<string> {
+  if (!isTauriEnv()) return '~/Documents/ADR_Workspace';
+  return tauriInvoke<string>('get_workspace_path');
+}
+
+export async function registerMcpClientSafe(client: string): Promise<{ verified: boolean; configPath: string } | null> {
+  if (!isTauriEnv()) return null;
+  return tauriInvoke('register_mcp_client_cmd', { client });
+}

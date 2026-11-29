@@ -1,0 +1,29 @@
+import type { LlmConfig, ProviderKind, ProviderStatus } from '../types/adr';
+
+export const PROVIDER_GROUP_META: Record<Exclude<ProviderKind, 'auto'>, { company: string; badge: string }> = {
+  codexCli: { company: 'Codex', badge: '구독' },
+  claudeCli: { company: 'Claude', badge: '구독' },
+  geminiCli: { company: 'Gemini', badge: '구독' },
+  ollamaLocal: { company: 'Ollama', badge: '로컬' },
+  ollamaCloud: { company: 'Ollama Cloud', badge: '클라우드' },
+  openAiApi: { company: 'OpenAI', badge: 'API' },
+  anthropicApi: { company: 'Anthropic', badge: 'API' },
+  geminiApi: { company: 'Google Gemini', badge: 'API' },
+  openRouterApi: { company: 'OpenRouter', badge: 'API' },
+  customOpenAi: { company: '사내 API', badge: '커스텀' },
+};
+
+/** Returns user-selected visible models for a provider, or all detected models if not explicitly filtered yet. */
+export function getVisibleModelsForProvider(p: ProviderStatus, llmConfig: LlmConfig): string[] {
+  const vm = llmConfig.visibleModels;
+  if (vm && Object.prototype.hasOwnProperty.call(vm, p.id)) {
+    return Array.from(new Set(vm[p.id] || []));
+  }
+  return Array.from(new Set(p.models || []));
+}
+
+/** Returns all selectable/filterable model candidates for the provider in settings. */
+export function getAllCandidateModelsForProvider(p: ProviderStatus, llmConfig: LlmConfig): string[] {
+  const saved = llmConfig.visibleModels?.[p.id] || [];
+  return Array.from(new Set([...(p.models || []), ...saved]));
+}

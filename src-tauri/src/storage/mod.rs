@@ -1,0 +1,398 @@
+use crate::clinical::meddra::MeddraLltEntry;
+use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspacePaths {
+    pub root: PathBuf,
+    pub dot_dir: PathBuf,
+    pub db_path: PathBuf,
+    pub style_rules_path: PathBuf,
+    pub path_b_path: PathBuf,
+    pub dict_path: PathBuf,
+    pub wiki_index_path: PathBuf,
+}
+
+pub struct AdrStorage {
+    pub paths: WorkspacePaths,
+    conn: Connection,
+}
+
+impl AdrStorage {
+    pub fn open(workspace_root: &Path) -> Result<Self, String> {
+        let dot_dir = workspace_root.join(".adr-note");
+        let wiki_dir = dot_dir.join("wiki");
+        let pages_dir = wiki_dir.join("pages");
+        let sources_dir = wiki_dir.join("sources");
+        fs::create_dir_all(&pages_dir).map_err(|e| e.to_string())?;
+        fs::create_dir_all(&sources_dir).map_err(|e| e.to_string())?;
+
+        let paths = WorkspacePaths {
+            root: workspace_root.to_path_buf(),
+            dot_dir: dot_dir.clone(),
+            db_path: dot_dir.join("adr-note.sqlite"),
+            style_rules_path: dot_dir.join("style_rules.md"),
+            path_b_path: dot_dir.join("path_b_cases.json"),
+            dict_path: dot_dir.join("dictionary.json"),
+            wiki_index_path: wiki_dir.join("index.md"),
+        };
+
+        if !paths.style_rules_path.exists() {
+            fs::write(&paths.style_rules_path, "# ADR Note 자유 작성 규칙\n").map_err(|e| e.to_string())?;
+        }
+        if !paths.path_b_path.exists() {
+            fs::write(&paths.path_b_path, "[]").map_err(|e| e.to_string())?;
+        }
+        if !paths.dict_path.exists() {
+            fs::write(&paths.dict_path, "[\"추적보고\",\"재투여\",\"전처치\",\"탈감작\"]")
+                .map_err(|e| e.to_string())?;
+        }
+        if !paths.wiki_index_path.exists() {
+            fs::write(
+                &paths.wiki_index_path,
+                "# ADR Note LLM Wiki 인덱스\n\n등록된 원내 SOP · 임상지침 요약 목차입니다.\n",
+            )
+            .map_err(|e| e.to_string())?;
+        }
+
+        let conn = Connection::open(&paths.db_path).map_err(|e| e.to_string())?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))
+            .map_err(|e| e.to_string())?;
+        conn.execute_batch(
+            "
+            PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS cases (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                payload_json TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS causality_pairs (
+                case_id TEXT NOT NULL,
+                drug_name TEXT NOT NULL,
+                adr_term TEXT NOT NULL,
+                who_grade TEXT NOT NULL,
+                kor_score INTEGER NOT NULL,
+                naranjo_score INTEGER NOT NULL,
+                PRIMARY KEY (case_id, drug_name, adr_term)
+            );
+            CREATE TABLE IF NOT EXISTS literature_cache (
+                cache_key TEXT PRIMARY KEY,
+                url TEXT NOT NULL,
+                excerpt TEXT NOT NULL,
+                fetched_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS meddra_llt (
+                code TEXT NOT NULL,
+                term TEXT NOT NULL,
+                pt_code TEXT NOT NULL,
+                lang TEXT NOT NULL,
+                PRIMARY KEY (code, lang)
+            );
+            CREATE VIRTUAL TABLE IF NOT EXISTS meddra_fts USING fts5(
+                code UNINDEXED,
+                term,
+                pt_code UNINDEXED,
+                lang UNINDEXED
+            );
+            ",
+        )
+        .map_err(|e| e.to_string())?;
+
+        Ok(Self { paths, conn })
+    }
+
+    pub fn save_case_json(&self, id: &str, title: &str, updated_at: &str, payload_json: &str) -> Result<(), String> {
+        self.conn
+            .execute(
+                "INSERT INTO cases (id, title, updated_at, payload_json)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(id) DO UPDATE SET title=excluded.title, updated_at=excluded.updated_at, payload_json=excluded.payload_json",
+                params![id, title, updated_at, payload_json],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn list_cases_json(&self) -> Result<Vec<String>, String> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT payload_json FROM cases ORDER BY updated_at DESC")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn delete_case(&self, id: &str) -> Result<(), String> {
+        let tx = self.conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM causality_pairs WHERE case_id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM cases WHERE id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn import_meddra_entries(&mut self, entries: &[MeddraLltEntry]) -> Result<usize, String> {
+        let mut langs: Vec<String> = Vec::new();
+        for e in entries {
+            if !langs.contains(&e.lang) {
+                langs.push(e.lang.clone());
+            }
+        }
+        let tx = self.conn.transaction().map_err(|e| e.to_string())?;
+        for lang in &langs {
+            tx.execute("DELETE FROM meddra_llt WHERE lang = ?1", params![lang])
+                .map_err(|err| err.to_string())?;
+            tx.execute("DELETE FROM meddra_fts WHERE lang = ?1", params![lang])
+                .map_err(|err| err.to_string())?;
+        }
+        let mut count = 0usize;
+        for e in entries {
+            tx.execute(
+                "INSERT INTO meddra_llt (code, term, pt_code, lang) VALUES (?1, ?2, ?3, ?4)",
+                params![e.code, e.term, e.pt_code, e.lang],
+            )
+            .map_err(|err| err.to_string())?;
+            tx.execute(
+                "INSERT INTO meddra_fts (code, term, pt_code, lang) VALUES (?1, ?2, ?3, ?4)",
+                params![e.code, e.term, e.pt_code, e.lang],
+            )
+            .map_err(|err| err.to_string())?;
+            count += 1;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(count)
+    }
+
+    pub fn replace_meddra_for_lang(&mut self, lang: &str, entries: &[MeddraLltEntry]) -> Result<usize, String> {
+        let tx = self.conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM meddra_llt WHERE lang = ?1", params![lang])
+            .map_err(|err| err.to_string())?;
+        tx.execute("DELETE FROM meddra_fts WHERE lang = ?1", params![lang])
+            .map_err(|err| err.to_string())?;
+        let mut count = 0usize;
+        for e in entries {
+            tx.execute(
+                "INSERT INTO meddra_llt (code, term, pt_code, lang) VALUES (?1, ?2, ?3, ?4)",
+                params![e.code, e.term, e.pt_code, e.lang],
+            )
+            .map_err(|err| err.to_string())?;
+            tx.execute(
+                "INSERT INTO meddra_fts (code, term, pt_code, lang) VALUES (?1, ?2, ?3, ?4)",
+                params![e.code, e.term, e.pt_code, e.lang],
+            )
+            .map_err(|err| err.to_string())?;
+            count += 1;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(count)
+    }
+
+    pub fn search_meddra(&self, query: &str, limit: usize) -> Result<Vec<MeddraLltEntry>, String> {
+        let q = query.trim();
+        if q.is_empty() {
+            return Ok(Vec::new());
+        }
+        let escaped = q
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let like_pattern = format!("%{escaped}%");
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT code, term, pt_code, lang FROM meddra_llt
+                 WHERE term LIKE ?1 ESCAPE '\\' OR code LIKE ?1 ESCAPE '\\'
+                 ORDER BY length(term) ASC
+                 LIMIT ?2",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![like_pattern, limit as i64], |r| {
+                Ok(MeddraLltEntry {
+                    code: r.get(0)?,
+                    term: r.get(1)?,
+                    pt_code: r.get(2)?,
+                    currency: "Y".into(),
+                    lang: r.get(3)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn save_style_rules_md(&self, content: &str) -> Result<(), String> {
+        fs::write(&self.paths.style_rules_path, content).map_err(|e| e.to_string())
+    }
+
+    pub fn read_style_rules_md(&self) -> Result<String, String> {
+        fs::read_to_string(&self.paths.style_rules_path).map_err(|e| e.to_string())
+    }
+
+    pub fn save_dictionary_json(&self, content: &str) -> Result<(), String> {
+        fs::write(&self.paths.dict_path, content).map_err(|e| e.to_string())
+    }
+
+    pub fn read_dictionary_json(&self) -> Result<String, String> {
+        fs::read_to_string(&self.paths.dict_path).map_err(|e| e.to_string())
+    }
+
+    pub fn save_path_b_json(&self, content: &str) -> Result<(), String> {
+        fs::write(&self.paths.path_b_path, content).map_err(|e| e.to_string())
+    }
+
+    pub fn read_path_b_json(&self) -> Result<String, String> {
+        fs::read_to_string(&self.paths.path_b_path).map_err(|e| e.to_string())
+    }
+
+    pub fn save_wiki_refs_json(&self, content: &str) -> Result<(), String> {
+        let refs_path = self.paths.dot_dir.join("wiki").join("refs.json");
+        fs::write(&refs_path, content).map_err(|e| e.to_string())?;
+        if let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(content) {
+            let mut idx = String::from("# ADR Note LLM Wiki 인덱스\n\n");
+            for it in items {
+                let name = it["name"].as_str().unwrap_or("");
+                let role = it["role"].as_str().unwrap_or("");
+                let summary = it["summary"].as_str().unwrap_or("");
+                idx.push_str(&format!("- **[{role}] {name}**: {summary}\n"));
+            }
+            fs::write(&self.paths.wiki_index_path, idx).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub fn read_wiki_refs_json(&self) -> Result<String, String> {
+        let refs_path = self.paths.dot_dir.join("wiki").join("refs.json");
+        if !refs_path.exists() {
+            return Ok(String::new());
+        }
+        fs::read_to_string(&refs_path).map_err(|e| e.to_string())
+    }
+
+    pub fn save_settings_json(&self, content: &str) -> Result<(), String> {
+        let settings_path = self.paths.dot_dir.join("settings.json");
+        fs::write(&settings_path, content).map_err(|e| e.to_string())
+    }
+
+    pub fn read_settings_json(&self) -> Result<String, String> {
+        let settings_path = self.paths.dot_dir.join("settings.json");
+        if !settings_path.exists() {
+            return Ok(String::new());
+        }
+        fs::read_to_string(&settings_path).map_err(|e| e.to_string())
+    }
+
+    pub fn upsert_literature_cache(&self, key: &str, url: &str, excerpt: &str, fetched_at: &str) -> Result<(), String> {
+        self.conn
+            .execute(
+                "INSERT INTO literature_cache (cache_key, url, excerpt, fetched_at)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(cache_key) DO UPDATE SET url=excluded.url, excerpt=excluded.excerpt, fetched_at=excluded.fetched_at",
+                params![key, url, excerpt, fetched_at],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn get_literature_cache(&self, key: &str) -> Result<Option<(String, String, String)>, String> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT url, excerpt, fetched_at FROM literature_cache WHERE cache_key = ?1")
+            .map_err(|e| e.to_string())?;
+        let mut rows = stmt.query(params![key]).map_err(|e| e.to_string())?;
+        if let Some(r) = rows.next().map_err(|e| e.to_string())? {
+            Ok(Some((
+                r.get(0).map_err(|e| e.to_string())?,
+                r.get(1).map_err(|e| e.to_string())?,
+                r.get(2).map_err(|e| e.to_string())?,
+            )))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn save_causality_pair(
+        &self,
+        case_id: &str,
+        drug_name: &str,
+        adr_term: &str,
+        who: &str,
+        kor_score: i32,
+        naranjo_score: i32,
+    ) -> Result<(), String> {
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO causality_pairs (case_id, drug_name, adr_term, who_grade, kor_score, naranjo_score)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![case_id, drug_name, adr_term, who, kor_score, naranjo_score],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn initializes_adr_note_dir_and_roundtrips_case_and_meddra() {
+        let dir = tempdir().unwrap();
+        let mut store = AdrStorage::open(dir.path()).unwrap();
+        assert!(store.paths.dot_dir.exists());
+
+        store.save_case_json("c1", "박OO IRR", "2026-05-22", "{\"id\":\"c1\"}").unwrap();
+        let list = store.list_cases_json().unwrap();
+        assert_eq!(list.len(), 1);
+
+        let entries = vec![MeddraLltEntry {
+            code: "10051792".into(),
+            term: "주입관련반응".into(),
+            pt_code: "10051792".into(),
+            currency: "Y".into(),
+            lang: "ko".into(),
+        }];
+        let inserted = store.import_meddra_entries(&entries).unwrap();
+        assert_eq!(inserted, 1);
+        let hits = store.search_meddra("주입", 10).unwrap();
+        assert_eq!(hits[0].code, "10051792");
+
+        // Re-importing same entries should not duplicate rows or break search
+        store.import_meddra_entries(&entries).unwrap();
+        let hits2 = store.search_meddra("100%", 10).unwrap();
+        assert!(hits2.is_empty());
+
+        // Replacement import removing a previously Y term (now N) deletes it cleanly
+        let replacement = vec![MeddraLltEntry {
+            code: "10028228".into(),
+            term: "다발성골수종".into(),
+            pt_code: "10028228".into(),
+            currency: "Y".into(),
+            lang: "ko".into(),
+        }];
+        store.replace_meddra_for_lang("ko", &replacement).unwrap();
+        assert!(store.search_meddra("주입", 10).unwrap().is_empty());
+        assert_eq!(store.search_meddra("다발성", 10).unwrap().len(), 1);
+
+        store.save_settings_json("{\"onboardingDone\":true}").unwrap();
+        assert_eq!(store.read_settings_json().unwrap(), "{\"onboardingDone\":true}");
+
+        store.delete_case("c1").unwrap();
+        assert!(store.list_cases_json().unwrap().is_empty());
+    }
+}
