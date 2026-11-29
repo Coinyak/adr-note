@@ -35,6 +35,7 @@ import {
 } from './services/tauriBridge';
 import './styles/app.css';
 import type {
+  FixSuggestion,
   AdrCase,
   ChatMessage,
   ChatScope,
@@ -83,6 +84,7 @@ import {
 import {
   buildDefaultKorItems,
   buildDefaultNaranjoItems,
+  buildDynamicConditions,
   deriveClinicalFacts,
   enrichChecklistItems,
 } from './utils/evalChecklist';
@@ -125,7 +127,8 @@ function collectPatientNames(c: AdrCase, extraText: string): string[] {
 
 function evaluateFactsLocalFallback(
   facts: ClinicalFactsPayload,
-  p: PolicyMode
+  p: PolicyMode,
+  curCase?: AdrCase
 ) {
   const strictDowngrade = p === 'strict' && (facts.delayedAfterStop || facts.concomCanExplain === null);
   const who =
@@ -165,8 +168,8 @@ function evaluateFactsLocalFallback(
     naranjo: `${narScore}점 (${narBand})`,
     ctcae: `CTCAE G${facts.ctcaeGrade} · ${saeText}`,
     emrBox,
-    korItems: buildDefaultKorItems(facts),
-    naranjoItems: buildDefaultNaranjoItems(facts),
+    korItems: buildDefaultKorItems(facts, curCase),
+    naranjoItems: buildDefaultNaranjoItems(facts, curCase),
   };
 }
 
@@ -772,18 +775,23 @@ export const App: React.FC = () => {
           emrBox: remoteEval.emrLabelAdvice || merged.evalSummary.emrBox,
           korItems: remoteEval.korItems?.length
             ? enrichChecklistItems(remoteEval.korItems, 'kor')
-            : buildDefaultKorItems(facts),
+            : buildDefaultKorItems(facts, merged),
           naranjoItems: remoteEval.naranjoItems?.length
             ? enrichChecklistItems(remoteEval.naranjoItems, 'naranjo')
-            : buildDefaultNaranjoItems(facts),
+            : buildDefaultNaranjoItems(facts, merged),
         }
-      : evaluateFactsLocalFallback(facts, targetPolicy);
+      : evaluateFactsLocalFallback(facts, targetPolicy, merged);
+    const nextConditions =
+      merged.evalSummary.conditions.length > 0
+        ? merged.evalSummary.conditions
+        : buildDynamicConditions(merged, facts);
     return rebuildCaseTexts(
       {
         ...merged,
         evalSummary: {
           ...merged.evalSummary,
           ...computed,
+          conditions: nextConditions,
           whoChecks: undefined,
           ctcaeGrades: undefined,
           saeItems: undefined,
@@ -799,7 +807,7 @@ export const App: React.FC = () => {
     persistSettings({ policy: p });
     const targetId = curCase.id;
     const nextCase = await applyCaseCausalityFromFacts(curCase, p);
-    updateCaseById(targetId, () => nextCase);
+    updateCaseById(targetId, () => ({ ...nextCase, aiCausalityNote: undefined }));
   };
 
   const runEditProofread = async (userPrompt?: string): Promise<{
@@ -825,7 +833,7 @@ export const App: React.FC = () => {
     try {
       const promptText =
         userPrompt ||
-        `다음 상세내용의 맞춤법·구어체·임상 표현을 첨삭하고 구조화 가능한 정보(환자·이상반응·의심약·병용약)를 제안해 주세요.\n\n${sourceText}`;
+        `다음 상세내용의 명백한 오타와 확인할 정보를 찾고 구조화 가능한 정보(환자·이상반응·의심약·병용약)를 제안해 주세요.\n\n${sourceText}`;
       const sys = buildReportSystemPrompt({
         history: '',
         scope: 'edit',
@@ -841,12 +849,15 @@ export const App: React.FC = () => {
         patientNames: collectPatientNames(snap, promptText),
       });
 
-      const localFixes = detectLocalStyleAndTypoFixes(sourceText, customDict);
+      const keepTypo = (f: FixSuggestion) => f.type === 'spell' && f.orig.replace(/\s/g, '') !== f.sugg.replace(/\s/g, '');
+      const localFixes = detectLocalStyleAndTypoFixes(sourceText, customDict).filter(keepTypo);
       if (!live.ok) {
         updateCaseById(snap.id, (prev) => ({
           ...prev,
           originalDetail: prev.originalDetail ?? prev.detail,
-          fixes: localFixes.length > 0 ? localFixes : prev.fixes,
+          fixes: localFixes,
+          editQuestions: [],
+          pendingProposals: [],
           lastStep: 2,
         }));
         if (live.offlinePreview) {
@@ -883,7 +894,9 @@ export const App: React.FC = () => {
         updateCaseById(snap.id, (prev) => ({
           ...prev,
           originalDetail: prev.originalDetail ?? prev.detail,
-          fixes: localFixes.length > 0 ? localFixes : prev.fixes,
+          fixes: localFixes,
+          editQuestions: [],
+          pendingProposals: [],
           lastStep: 2,
         }));
         const msg =
@@ -903,15 +916,16 @@ export const App: React.FC = () => {
 
       const aiFixes = buildFixSuggestionsFromDiff(
         sourceText,
-        parsed.data.revisedDetail || parsed.data.detail,
+        undefined,
         parsed.data.edits || [],
         customDict
-      );
-      const proposals = buildStructuredProposals(parsed.data, snap, parsed.warnings);
+      ).filter(keepTypo);
+      const proposals = buildStructuredProposals({ ...parsed.data, opinion: undefined }, snap, parsed.warnings);
       updateCaseById(snap.id, (prev) => ({
         ...prev,
         originalDetail: prev.originalDetail ?? prev.detail,
         fixes: aiFixes,
+        editQuestions: parsed.data.questions || [],
         pendingProposals: proposals,
         lastStep: 2,
       }));
@@ -942,6 +956,7 @@ export const App: React.FC = () => {
     offlinePreview?: boolean;
   }> => {
     const snap = casesRef.current.find((c) => c.id === curCase.id) || curCase;
+    const reviewThread = activeThreadIdRef.current;
     setReviewBusy(true);
     setReviewError('');
     try {
@@ -950,7 +965,6 @@ export const App: React.FC = () => {
       let aiFormatError = false;
       let aiOfflinePreview = false;
       let aiConnError = '';
-      let aiWhoOpinion = '';
       let changedCount = 0;
 
       if (!opts?.skipAi) {
@@ -987,7 +1001,6 @@ export const App: React.FC = () => {
               }
             }
             if (parsed.data.causality?.who) {
-              aiWhoOpinion = parsed.data.causality.who;
               working = {
                 ...working,
                 evalSummary: {
@@ -1012,8 +1025,8 @@ export const App: React.FC = () => {
       // Live literature fetch if a real drug is available
       const firstDrug = getDerivedDrug(working);
       if (firstDrug) {
-        const singleGeneric = firstDrug.split(/[+(,]/)[0].trim();
-        const lit = await fetchLiteratureSafe(firstDrug, singleGeneric).catch(() => null);
+        const partner = working.concomRows.find(r => /상호작용|interact/i.test(r.note))?.drug;
+        const lit = await fetchLiteratureSafe(firstDrug, firstDrug.split(/[+(,]/)[0].trim(), partner).catch(() => null);
         if (lit?.length) {
           working = { ...working, evidence: lit };
           changedCount += 1;
@@ -1036,22 +1049,12 @@ export const App: React.FC = () => {
       const preservedDoubts = working.evalSummary.doubts.filter((d) => !d.id.startsWith('val_'));
       const valDoubts = fieldWarns.map((w, idx) => ({ id: `val_${idx}`, text: w, resolved: false }));
 
-      // Compare AI grade vs rule grade
-      let mismatchNote: string | undefined;
-      if (aiWhoOpinion && working.evalSummary.who !== '미평가') {
-        const aiWord = aiWhoOpinion.split(/[\s(/]/)[0].toLowerCase();
-        const ruleWord = working.evalSummary.who.split(/[\s(/]/)[0].toLowerCase();
-        if (aiWord && ruleWord && aiWord !== ruleWord) {
-          mismatchNote = `AI 의견과 규칙 평가가 다릅니다 (AI: ${aiWhoOpinion} / 규칙: ${working.evalSummary.who})`;
-        }
-      }
-
       const finalCase: AdrCase = {
         ...working,
         showOpinion: true,
         lastStep: 3,
         timeline: nextTimeline,
-        aiCausalityNote: mismatchNote,
+        aiCausalityNote: undefined,
         reviewedAt: new Date().toISOString(),
         evalSummary: {
           ...working.evalSummary,
@@ -1065,10 +1068,15 @@ export const App: React.FC = () => {
         changedCount > 0 || finalCase.evalSummary.who !== '미평가'
           ? `리뷰 완료: WHO-UMC ${finalCase.evalSummary.who}, 한국형 ${finalCase.evalSummary.kor} (총 ${Math.max(1, changedCount)}개 항목 반영)`
           : '리뷰 완료 (변경 사항 없음 — 의심약 또는 이상반응 행을 입력하면 정량 인과성이 계산됩니다)';
+      const reviewSummary = [summary, finalCase.opinion].filter(Boolean).join('\n\n');
+      if (!opts?.userPrompt) {
+        const messages = chatThreadsRef.current.find(t => t.id === reviewThread)?.messages || [];
+        commitMessagesToThread(reviewThread, [...messages, { id: `review_${Date.now()}`, sender: 'ai', text: reviewSummary, meta: aiMeta }]);
+      }
       showToast(summary);
       return {
         ok: !aiConnError && !aiFormatError,
-        summary,
+        summary: reviewSummary,
         meta: aiMeta,
         formatError: aiFormatError,
         error: aiConnError || undefined,
@@ -1439,6 +1447,7 @@ export const App: React.FC = () => {
           onDeleteThread={handleDeleteThread}
           onClose={() => setChatOpen(false)}
           onOpenWiki={() => { setModalSubTab('wiki'); setActiveModal('ref'); }}
+          onOpenRules={() => openUnifiedModal('reportConfig')}
           onOpenLlmSettings={() => openUnifiedModal('llm')}
         />
 
@@ -1502,17 +1511,18 @@ export const App: React.FC = () => {
             });
             showToast('본문에서 환자 정보를 추출했습니다.');
           }}
-          onFetchLiveLiterature={async () => {
+          onFetchLiveLiterature={() => {
             const targetId = curCase.id;
             const firstDrug = getDerivedDrug(curCase);
-            const singleGeneric = firstDrug.split(/[+(,]/)[0].trim();
-            const live = await fetchLiteratureSafe(firstDrug, singleGeneric);
-            if (live?.length) {
-              updateCaseById(targetId, (p) => ({ ...p, evidence: live }));
-              showToast('약학정보원 · FDA 실시간 문헌 근거를 갱신했습니다.');
-            } else {
-              showToast('문헌 링크와 인용 근거를 확인했습니다.');
-            }
+            const partner = curCase.concomRows.find((r) => /상호작용|interact/i.test(r.note))?.drug;
+            void fetchLiteratureSafe(firstDrug, firstDrug.split(/[+(,]/)[0].trim(), partner).then((live) => {
+              if (live?.length) {
+                updateCaseById(targetId, (p) => ({ ...p, evidence: live }));
+                showToast('약학정보원 · FDA 실시간 문헌 근거를 갱신했습니다.');
+              } else {
+                showToast('문헌 링크와 인용 근거를 확인했습니다.');
+              }
+            });
           }}
           onCopyText={(txt, msg) => {
             navigator.clipboard?.writeText(txt).catch(() => {});
@@ -1523,6 +1533,8 @@ export const App: React.FC = () => {
         <RightPanel
           curCase={curCase}
           curStep={curStep}
+          policy={policy}
+          onChangePolicy={(p) => { void handleChangePolicy(p); }}
           reportConfig={reportConfig}
           customDict={customDict}
           editBusy={editBusy}
@@ -1541,6 +1553,21 @@ export const App: React.FC = () => {
           onOpenReportConfig={() => setActiveModal('reportConfig')}
           onOpenEvalModal={(tab) => { setEvalTab(tab); setActiveModal('eval'); }}
           onOpenRefModal={(t) => { setModalSubTab(t); setActiveModal('ref'); }}
+          onOpenTimelineModal={() => setActiveModal('timeline')}
+          onOpenEvidenceModal={() => setActiveModal('evidence')}
+          onFetchLiveLiterature={() => {
+            const targetId = curCase.id;
+            const firstDrug = getDerivedDrug(curCase);
+            const partner = curCase.concomRows.find((r) => /상호작용|interact/i.test(r.note))?.drug;
+            void fetchLiteratureSafe(firstDrug, firstDrug.split(/[+(,]/)[0].trim(), partner).then((live) => {
+              if (live?.length) {
+                updateCaseById(targetId, (p) => ({ ...p, evidence: live }));
+                showToast('약학정보원 · FDA 실시간 문헌 근거를 갱신했습니다.');
+              } else {
+                showToast('문헌 링크와 인용 근거를 확인했습니다.');
+              }
+            });
+          }}
           onApplyFix={(id) => {
             const fx = curCase.fixes.find((x) => x.id === id);
             if (!fx || fx.applied) return;

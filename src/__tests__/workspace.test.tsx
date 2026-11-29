@@ -349,7 +349,7 @@ describe('ADR Note workspace & home library integration', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /모두 적용/ }));
     expect(detailEditor.textContent).toContain('중단하였고');
-    expect(detailEditor.textContent).toContain('호흡곤란 없음');
+    expect(detailEditor.textContent).toContain('숨 안참');
 
     fireEvent.click(screen.getByRole('button', { name: '모두 되돌리기' }));
     expect(detailEditor.textContent).toContain('중단햇고');
@@ -463,6 +463,10 @@ describe('ADR Note workspace & home library integration', () => {
     const whoModal = screen.getByTestId('eval-checklist-modal');
     expect(within(whoModal).getByRole('tab', { name: 'WHO-UMC' })).toHaveAttribute('aria-selected', 'true');
 
+    // Every category (even Unlikely) renders a non-empty case-specific reason right beside its badge
+    const unlikelyReason = within(whoModal).getByLabelText('Unlikely 기준 1 근거') as HTMLInputElement;
+    expect(unlikelyReason.value.trim().length).toBeGreaterThan(0);
+
     const whoSelect = within(whoModal).getByLabelText('WHO-UMC 수동 등급') as HTMLSelectElement;
     expect(whoSelect.value).toBe('Probable (상당히 확실함)');
 
@@ -470,6 +474,7 @@ describe('ADR Note workspace & home library integration', () => {
     const chooseBtns = within(whoModal).getAllByRole('button', { name: '이 범주로 판정' });
     fireEvent.click(chooseBtns[0]);
     expect(whoSelect.value).toBe('Certain (확실함)');
+    expect((within(whoModal).getByLabelText('Unlikely 기준 1 근거') as HTMLInputElement).value.trim().length).toBeGreaterThan(0);
 
     // Toggle a WHO criterion badge: ok -> no -> na -> ok
     const whoCritBadge = within(whoModal).getByRole('button', { name: 'Certain 기준 1 판정' });
@@ -490,5 +495,24 @@ describe('ADR Note workspace & home library integration', () => {
     fireEvent.click(grade4Btn);
     expect(grade4Btn).toHaveClass('chk-badge', 'ok');
     expect(within(rightPane).getByRole('button', { name: /CTCAE \/ 법정 SAE/ })).toHaveTextContent('CTCAE G4');
+
+    // Close and verify RightPanel restored mockup cards (speech-bubble doubt-card, horizontal timeline, evidence cards)
+    fireEvent.click(within(ctcaeModal).getByRole('button', { name: '✕' }));
+    expect(within(rightPane).getByText('선생님, 아래 항목을 한 번 확인해 보세요')).toBeInTheDocument();
+    expect(within(rightPane).getByText('의심약 · 병용약 문헌 근거')).toBeInTheDocument();
+
+    // Open 가로 차트 horizontal timeline modal & inspect pin details
+    fireEvent.click(within(rightPane).getByRole('button', { name: '가로 차트' }));
+    const tlModal = screen.getByTestId('timeline-horizontal-modal');
+    expect(within(tlModal).getByText(/투약 · 증상 타임라인/)).toBeInTheDocument();
+    expect(within(tlModal).getByTestId('timeline-selected-detail')).toBeInTheDocument();
+    const firstPin = within(tlModal).getAllByRole('button', { name: /시점 상세/ })[0];
+    fireEvent.click(firstPin);
+    expect(within(tlModal).getByTestId('timeline-selected-detail')).toHaveTextContent(/Bortezomib|Daratumumab/);
+    fireEvent.click(within(tlModal).getByRole('button', { name: '✕' }));
+
+    // Open 전체 근거표 from RightPanel evidence card
+    fireEvent.click(within(rightPane).getByRole('button', { name: '전체 근거표' }));
+    expect(screen.getByTestId('evidence-modal')).toBeInTheDocument();
   });
 });

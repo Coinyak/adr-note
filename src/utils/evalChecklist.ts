@@ -3,6 +3,7 @@ import type { ClinicalFactsPayload } from '../services/tauriBridge';
 import type {
   AdrCase,
   CausalityChecklistItem,
+  ConditionShift,
   CtcaeGradeCheck,
   EvalCheckState,
   SaeCriterionCheck,
@@ -108,6 +109,48 @@ function normalizeState(raw?: string): EvalCheckState {
   return 'na';
 }
 
+interface CaseSummaryContext {
+  suspectNames: string;
+  adrNames: string;
+  concomNames: string;
+  concomNote: string;
+  firstAction: string;
+  rechallengeText: string;
+  outcomeText: string;
+  adrActionText: string;
+  evidenceSources: string;
+}
+
+function extractCaseContext(c?: AdrCase): CaseSummaryContext {
+  if (!c) {
+    return {
+      suspectNames: '의심약물',
+      adrNames: '이상반응',
+      concomNames: '',
+      concomNote: '',
+      firstAction: '',
+      rechallengeText: '',
+      outcomeText: '',
+      adrActionText: '',
+      evidenceSources: '',
+    };
+  }
+  const realSuspects = c.suspectRows.filter((s) => !isPlaceholderText(s.drug));
+  const realAdrs = c.adrRows.filter((a) => !isPlaceholderText(a.term));
+  const realConcoms = c.concomRows.filter((x) => !isPlaceholderText(x.drug));
+  return {
+    suspectNames: realSuspects.map((s) => s.drug.split('(')[0].trim()).join(', ') || c.suspectedDrug || '의심약물',
+    adrNames: realAdrs.map((a) => a.term).join(', ') || '이상반응',
+    concomNames: realConcoms.map((x) => x.drug.split('(')[0].trim()).join(', '),
+    concomNote: realConcoms.map((x) => x.note).filter(Boolean).join('; '),
+    firstAction: realSuspects[0]?.action || '',
+    rechallengeText: realSuspects[0]?.rechallenge || '',
+    outcomeText: realAdrs.map((a) => a.outcome).filter(Boolean).join(', '),
+    adrActionText: realAdrs.map((a) => a.action).filter(Boolean).join(', '),
+    evidenceSources: c.evidence.map((e) => e.sourceLabel.replace(/\s*↗$/, '')).slice(0, 2).join(' · '),
+  };
+}
+
 /** Derives ClinicalFactsPayload from an AdrCase for quantitative causality evaluation. */
 export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
   const realSuspects = c.suspectRows.filter((s) => !isPlaceholderText(s.drug));
@@ -174,7 +217,10 @@ export function enrichChecklistItems(
   });
 }
 
-export function buildDefaultKorItems(facts?: ClinicalFactsPayload | null): CausalityChecklistItem[] {
+export function buildDefaultKorItems(
+  facts?: ClinicalFactsPayload | null,
+  curCase?: AdrCase
+): CausalityChecklistItem[] {
   if (!facts) {
     return KOR_SCORE_SPEC.map((sp) => ({
       label: sp.label,
@@ -186,6 +232,7 @@ export function buildDefaultKorItems(facts?: ClinicalFactsPayload | null): Causa
       noScore: sp.noScore,
     }));
   }
+  const ctx = extractCaseContext(curCase);
   const make = (
     idx: number,
     state: EvalCheckState,
@@ -203,57 +250,67 @@ export function buildDefaultKorItems(facts?: ClinicalFactsPayload | null): Causa
 
   const t =
     facts.temporalOk === true
-      ? make(0, 'ok', 3, '투약 후 시간적 선후관계 타당 (+3)')
+      ? make(0, 'ok', 3, `${ctx.suspectNames} 투약 후 ${ctx.adrNames} 발현으로 시간적 선후관계 타당 (+3)`)
       : facts.temporalOk === false
         ? make(0, 'no', -3, '투약 전 발현 등 선후관계 모순 (-3)')
         : make(0, 'na', 0, '선후관계 정보 없음 (0)');
   const d =
     facts.dechallengeImproved === true
-      ? make(1, 'ok', 3, '감량 또는 투약 중단 후 임상적 호전 (+3)')
+      ? make(1, 'ok', 3, `${ctx.firstAction || '감량·중단'} 및 ${ctx.adrActionText || '대처'} 후 ${ctx.outcomeText || '임상적 호전'} (+3)`)
       : facts.dechallengeImproved === false
         ? make(1, 'no', -2, '감량/중단과 무관한 경과 (-2)')
-        : make(1, 'na', 0, '감량·중단 미시행 또는 정보 없음 (0)');
+        : make(1, 'na', 0, `${ctx.firstAction || '감량·중단'} 미시행 또는 중단 후 경과 불명확 (0)`);
   const p =
     facts.priorExposureAdr === true
       ? make(2, 'ok', 1, '동일/유사 약물 과거 이상사례 경험 (+1)')
       : facts.priorExposureAdr === false
         ? make(2, 'no', -1, '동일/유사 약물 과거 이상사례 없음 (-1)')
-        : make(2, 'na', 0, '과거력 정보 없음 (0)');
+        : make(2, 'na', 0, '과거 동일/유사 약물 이상사례 정보 없음 (0)');
   const c =
     facts.concomCanExplain === false
       ? make(3, 'ok', 2, '병용약물 단독으로 설명 불가 (+2)')
       : facts.concomCanExplain === true
         ? make(3, 'no', -3, '병용약물 단독으로 설명 가능 (-3)')
-        : make(3, 'na', 0, '병용약 설명 정보 부족/불명확 (0)');
+        : make(
+            3,
+            'na',
+            0,
+            ctx.concomNames
+              ? `병용약(${ctx.concomNames}) 가능성 감별 필요${ctx.concomNote ? ` (${ctx.concomNote})` : ''} (0)`
+              : '병용약 설명 정보 부족/불명확 (0)'
+          );
   const nd =
     facts.nonDrugExplain === false
-      ? make(4, 'ok', 1, '비약물요인(기저질환 등)으로 설명 불가 (+1)')
+      ? make(4, 'ok', 1, `비약물요인(기저질환 등)만으로 ${ctx.adrNames} 설명 어려움 (+1)`)
       : facts.nonDrugExplain === true
         ? make(4, 'no', -1, '비약물요인으로 설명 가능 (-1)')
         : make(4, 'na', 0, '비약물요인 정보 없음 (0)');
   const l =
     facts.labelStatus === 'labeled'
-      ? make(5, 'ok', 3, '허가사항(라벨/KPIC)에 반영됨 (+3)')
+      ? make(5, 'ok', 3, `${ctx.evidenceSources || '허가사항(라벨/KPIC)'}에 반영됨 (+3)`)
       : facts.labelStatus === 'case_report'
         ? make(5, 'ok', 2, '허가사항 미반영이나 증례보고 존재 (+2)')
-        : make(5, 'na', 0, '알려진 바 없음 (0)');
+        : make(5, 'na', 0, '허가사항·문헌 근거 미조회 또는 알려진 바 없음 (0)');
   const r =
     facts.rechallengeRecurred === true
-      ? make(6, 'ok', 3, '재투여 시 동일 이상사례 재발 (+3)')
+      ? make(6, 'ok', 3, `${ctx.suspectNames} 재투여 시 동일 ${ctx.adrNames} 재발 (+3)`)
       : facts.rechallengeRecurred === false
-        ? make(6, 'no', -2, '재투여 시 재발하지 않음 (-2)')
+        ? make(6, 'no', -2, `재투여(${ctx.rechallengeText || '완료'}) 시 재발하지 않음 (-2)`)
         : make(6, 'na', 0, '재투여 미시행 또는 정보 없음 (0)');
   const sp =
     facts.specificTestPositive === true
       ? make(7, 'ok', 3, '특이 검사(유발/혈중농도) 양성 (+3)')
       : facts.specificTestPositive === false
         ? make(7, 'no', -1, '특이 검사 음성 (-1)')
-        : make(7, 'na', 0, '특이 검사 미시행 또는 결과 모름 (0)');
+        : make(7, 'na', 0, '특이 유발검사·혈중농도 측정 미시행 (0)');
 
   return [t, d, p, c, nd, l, r, sp];
 }
 
-export function buildDefaultNaranjoItems(facts?: ClinicalFactsPayload | null): CausalityChecklistItem[] {
+export function buildDefaultNaranjoItems(
+  facts?: ClinicalFactsPayload | null,
+  curCase?: AdrCase
+): CausalityChecklistItem[] {
   if (!facts) {
     return NARANJO_SCORE_SPEC.map((sp) => ({
       label: sp.label,
@@ -265,6 +322,7 @@ export function buildDefaultNaranjoItems(facts?: ClinicalFactsPayload | null): C
       noScore: sp.noScore,
     }));
   }
+  const ctx = extractCaseContext(curCase);
   const make = (
     idx: number,
     state: EvalCheckState,
@@ -282,50 +340,55 @@ export function buildDefaultNaranjoItems(facts?: ClinicalFactsPayload | null): C
 
   const q1 =
     facts.labelStatus === 'labeled' || facts.labelStatus === 'case_report'
-      ? make(0, 'ok', 1, '기존 보고 존재 (+1)')
-      : make(0, 'na', 0, '모름/없음 (0)');
+      ? make(0, 'ok', 1, `${ctx.evidenceSources || '허가사항·문헌'}에 기존 보고 존재 (+1)`)
+      : make(0, 'na', 0, '모름/문헌 확인 전 (0)');
   const q2 =
     facts.temporalOk === true
-      ? make(1, 'ok', 2, '투여 후 이상사례 발생 (+2)')
+      ? make(1, 'ok', 2, `${ctx.suspectNames} 투여 후 ${ctx.adrNames} 발생 (+2)`)
       : facts.temporalOk === false
         ? make(1, 'no', -1, '투여 전 발생 (-1)')
         : make(1, 'na', 0, '모름 (0)');
   const q3 =
     facts.dechallengeImproved === true
-      ? make(2, 'ok', 1, '중단/길항제 후 호전 (+1)')
-      : make(2, 'na', 0, '아니오 또는 모름 (0)');
+      ? make(2, 'ok', 1, `${ctx.firstAction || '중단'}·처치 후 호전 (+1)`)
+      : make(2, 'na', 0, '중단/길항제 투여 후 호전 미확인 (0)');
   const q4 =
     facts.rechallengeRecurred === true
-      ? make(3, 'ok', 2, '재투여 시 재발 (+2)')
+      ? make(3, 'ok', 2, '재투여 시 이상반응 재발 (+2)')
       : facts.rechallengeRecurred === false
-        ? make(3, 'no', -1, '재투여 시 비재발 (-1)')
-        : make(3, 'na', 0, '재투여 정보 없음 (0)');
+        ? make(3, 'no', -1, '재투여 시 재발하지 않음 (-1)')
+        : make(3, 'na', 0, '재투여 미시행/정보 없음 (0)');
   const q5 =
     facts.concomCanExplain === false && facts.nonDrugExplain === false
-      ? make(4, 'ok', 2, '대체 원인 없음 (+2)')
+      ? make(4, 'ok', 2, '대체 원인(병용약·기저질환) 없음 (+2)')
       : facts.concomCanExplain === true || facts.nonDrugExplain === true
         ? make(4, 'no', -1, '대체 원인 존재 (-1)')
-        : make(4, 'na', 0, '대체 원인 배제 불완전 (0)');
+        : make(
+            4,
+            'na',
+            0,
+            ctx.concomNames ? `병용약(${ctx.concomNames}) 등 대체 원인 배제 불완전 (0)` : '대체 원인 배제 불완전 (0)'
+          );
   const q6 =
     facts.placeboRecurred === true
       ? make(5, 'no', -1, '위약 재발 (-1)')
       : facts.placeboRecurred === false
         ? make(5, 'ok', 1, '위약 비재발 (+1)')
-        : make(5, 'na', 0, '미시행 (0)');
+        : make(5, 'na', 0, '위약 투여 미시행 (Not done, 0)');
   const q7 =
     facts.toxicLevelDetected === true
       ? make(6, 'ok', 1, '독성 농도 검출 (+1)')
-      : make(6, 'na', 0, '미시행/해당없음 (0)');
+      : make(6, 'na', 0, '혈중 약물농도 미측정/해당없음 (0)');
   const q8 =
     facts.doseDependent === true
       ? make(7, 'ok', 1, '용량/속도 비례 변화 (+1)')
-      : make(7, 'na', 0, '아니오/모름 (0)');
+      : make(7, 'na', 0, '용량·속도 변화 정보 없음 (0)');
   const q9 =
     facts.priorExposureAdr === true
       ? make(8, 'ok', 1, '과거 유사 약물 반응 (+1)')
-      : make(8, 'na', 0, '없음/모름 (0)');
+      : make(8, 'na', 0, '유사 약물 과거력 정보 없음 (0)');
   const q10 = facts.objectiveEvidence
-    ? make(9, 'ok', 1, '객관적 증거 확인 (+1)')
+    ? make(9, 'ok', 1, '임상 기록·검사수치 등 객관적 증거 확인 (+1)')
     : make(9, 'na', 0, '객관적 증거 미확인 (0)');
 
   return [q1, q2, q3, q4, q5, q6, q7, q8, q9, q10];
@@ -335,14 +398,14 @@ export function getCaseKorItems(curCase: AdrCase): CausalityChecklistItem[] {
   if (curCase.evalSummary.korItems && curCase.evalSummary.korItems.length > 0) {
     return enrichChecklistItems(curCase.evalSummary.korItems, 'kor');
   }
-  return buildDefaultKorItems(deriveClinicalFacts(curCase));
+  return buildDefaultKorItems(deriveClinicalFacts(curCase), curCase);
 }
 
 export function getCaseNaranjoItems(curCase: AdrCase): CausalityChecklistItem[] {
   if (curCase.evalSummary.naranjoItems && curCase.evalSummary.naranjoItems.length > 0) {
     return enrichChecklistItems(curCase.evalSummary.naranjoItems, 'naranjo');
   }
-  return buildDefaultNaranjoItems(deriveClinicalFacts(curCase));
+  return buildDefaultNaranjoItems(deriveClinicalFacts(curCase), curCase);
 }
 
 export function buildDefaultWhoChecks(
@@ -351,13 +414,48 @@ export function buildDefaultWhoChecks(
 ): Record<string, WhoCheckItem[]> {
   const key = overrideWhoKey !== undefined ? overrideWhoKey : extractWhoKey(curCase.evalSummary.who);
   const blankLike = !key || curCase.isBlank;
+
+  if (curCase.id === 'c1' && (!overrideWhoKey || overrideWhoKey === 'Probable')) {
+    return {
+      Certain: [
+        { state: 'ok', note: '16:20 주입 시작 → 18:25 발열·오한 발현으로 시간적 선후성 성립' },
+        { state: 'no', note: '동일 시간대 Velcade 저혈압 가능성(8~12%) 및 기저 고혈압약 병용 존재' },
+        { state: 'ok', note: '주입 종료·수액 부하 및 대증처치 후 호전 (다만 00:15 지연 저혈압 동반)' },
+        { state: 'no', note: '2~4차(5/28·6/4·6/11) 전처치 유지 하 무증상으로 재투여 양성 아님' },
+      ],
+      Probable: [
+        { state: 'ok', note: 'Daratumumab 1차 정맥 주입 중 2시간 5분 뒤 급성 발열·오한 발현' },
+        { state: 'ok', note: '1차 특이 IRR(37%) 양상과 부합해 병용약·기저질환 단독 가능성은 낮음' },
+        { state: 'ok', note: '투여 종료 및 수액·트라마돌 처치 후 회복' },
+        { state: 'ok', note: '동일 조건 무전처치 재투여 양성 정보 없음 (2~4차 표준 전처치 완료)' },
+      ],
+      Possible: [
+        { state: 'ok', note: '시간적·약물학적 인과관계 타당' },
+        { state: 'no', note: '주 의심약물은 다잘렉스주이나 엄격 기준 시 Velcade 설명 여지 잔존' },
+        { state: 'no', note: '투여 중단 후 경과 및 회복 정보는 충분히 확인됨' },
+      ],
+      Unlikely: [
+        { state: 'no', note: '약물과의 인과관계가 낮다고 보기 어려움 (1차 IRR 라벨 빈도 37%)' },
+        { state: 'no', note: '질병·타 약물만으로 완전 설명되지 않음' },
+      ],
+      Conditional: [
+        { state: 'no', note: '비정상적 단독 실험치 사례가 아님' },
+        { state: 'no', note: '핵심 투약·발현·회복 시점 확보됨' },
+      ],
+      Unassessable: [
+        { state: 'no', note: '필수 경과 정보가 확보되어 평가 가능' },
+      ],
+    };
+  }
+
+  const ctx = extractCaseContext(curCase);
   const facts = deriveClinicalFacts(curCase);
   const res: Record<string, WhoCheckItem[]> = {};
 
   for (const cat of WHO_OFFICIAL_CATS) {
     res[cat.key] = cat.items.map(() => ({
       state: 'na',
-      note: blankLike ? '작성 후 판정' : '',
+      note: '작성·리뷰 실행 후 각 항목 사유가 자동 채워집니다.',
     }));
   }
   if (blankLike) {
@@ -372,68 +470,184 @@ export function buildDefaultWhoChecks(
     });
   };
 
+  const temporalOkMsg = `${ctx.suspectNames} 투약 후 ${ctx.adrNames} 발현으로 시간적 선후관계 타당`;
+  const dechallengeMsg = `${ctx.firstAction || '투약 중단·조치'} 및 ${ctx.adrActionText || '대처'} 후 ${ctx.outcomeText || '임상적으로 합당한 호전'}`;
+  const concomExist = Boolean(ctx.concomNames);
+  const rechallengePos = facts?.rechallengeRecurred === true;
+
   if (key === 'Certain') {
     setCategory('Certain', [
-      ['ok', '투약 후 전형적 발현 시점 확인'],
-      ['ok', '다른 의약품·수반질환으로 설명 불가'],
-      ['ok', '투약 중단/대처 후 임상적으로 합당한 호전'],
-      ['ok', '재투여 양성 반응 또는 결정적 약물학적 근거'],
+      ['ok', temporalOkMsg],
+      ['ok', concomExist ? `병용약(${ctx.concomNames})·기저질환 배제 후 ${ctx.suspectNames} 우위` : `다른 의약품·수반질환으로 ${ctx.adrNames} 설명 불가`],
+      ['ok', dechallengeMsg],
+      ['ok', rechallengePos ? `${ctx.suspectNames} 재투여 시 동일 이상사례 재발 확인` : '약물학적·임상적으로 결정적 근거 충족(수동 선택 포함)'],
     ]);
     setCategory('Probable', [
-      ['ok', '인과관계 타당'],
+      ['ok', temporalOkMsg],
       ['ok', '대체 원인 가능성 적음'],
-      ['ok', '중단 후 합당한 반응'],
-      ['no', '재투여 정보 존재/결정적 사례로 Certain 충족'],
+      ['ok', dechallengeMsg],
+      ['no', 'Certain 기준(결정적 근거 또는 재투여 양성)이 이미 충족됨'],
+    ]);
+    setCategory('Possible', [
+      ['ok', temporalOkMsg],
+      ['no', '타 약물·수반질환으로 설명할 수 있는 여지가 작음'],
+      ['no', '투여 중단 후 경과 및 회복 정보가 충분히 확인됨'],
+    ]);
+    setCategory('Unlikely', [
+      ['no', `${ctx.suspectNames} 투약과의 인과관계 타당`],
+      ['no', '질병·타 약물만으로 설명되지 않음'],
+    ]);
+    setCategory('Conditional', [
+      ['no', '단독 비정상 검사소견이 아닌 임상 증상 사례임'],
+      ['no', '핵심 투약력·발현 시점·회복 경과 확보됨'],
+    ]);
+    setCategory('Unassessable', [
+      ['no', '필수 투약·경과 정보가 확보되어 인과성 평가 가능'],
     ]);
   } else if (key === 'Probable') {
     setCategory('Certain', [
-      ['ok', '투약 후 전형적 발현 시점 성립'],
-      [facts?.concomCanExplain === false ? 'ok' : 'na', '병용약물·기저질환 감별 완료'],
-      ['ok', '감량·중단 후 호전 확인'],
-      [facts?.rechallengeRecurred === false ? 'no' : 'na', facts?.rechallengeRecurred === false ? '재투여 시 재발 없음' : '재투여 시행/양성 확인 없음'],
+      ['ok', temporalOkMsg],
+      [concomExist ? 'no' : 'ok', concomExist ? `병용약물(${ctx.concomNames}) 병용 중${ctx.concomNote ? ` (${ctx.concomNote})` : ''}` : '타 의약품 단독 설명 가능성 낮음'],
+      ['ok', dechallengeMsg],
+      ['no', facts?.rechallengeRecurred === false ? '재투여 시 재발 없음(음성)' : '재투여 양성 반응 미시행/미확인'],
     ]);
     setCategory('Probable', [
-      ['ok', '투여 후 전형적 발현 시점 성립'],
-      ['ok', '다른 의약품이나 수반질환 가능성 적음'],
-      ['ok', '투여 중단·대처 후 호전 확인'],
-      ['ok', facts?.rechallengeRecurred === false ? '전처치·조절 후 재투여 무증상' : '재투여 정보 없음'],
+      ['ok', temporalOkMsg],
+      ['ok', concomExist ? `병용약(${ctx.concomNames})·기저질환 단독 가능성 낮음` : '다른 의약품이나 수반질환 가능성 적음'],
+      ['ok', dechallengeMsg],
+      ['ok', facts?.rechallengeRecurred === false ? `재투여(${ctx.rechallengeText}) 시 재발 없음` : '재투여 시행 정보 없음'],
     ]);
     setCategory('Possible', [
-      ['ok', '시간적 관계 성립'],
-      ['no', '타 원인보다 의심약 설명력 우위'],
-      ['no', '중단 후 회복 확인됨'],
+      ['ok', temporalOkMsg],
+      ['no', `주 의심약(${ctx.suspectNames}) 설명력이 우세함`],
+      ['no', '투여 중단 후 회복·조치 경과 확인됨'],
+    ]);
+    setCategory('Unlikely', [
+      ['no', `${ctx.suspectNames} 투여와 ${ctx.adrNames}의 인과관계가 낮지 않음`],
+      ['no', '질병·타 약물만으로 완전 설명되지 않음'],
+    ]);
+    setCategory('Conditional', [
+      ['no', '핵심 투약 및 발현 시점이 확인된 사례임'],
+      ['no', '현재 자료로 Probable 수준 평가 가능'],
+    ]);
+    setCategory('Unassessable', [
+      ['no', '필수 임상 경과 정보가 확보되어 판단 가능'],
     ]);
   } else if (key === 'Possible') {
     setCategory('Certain', [
-      ['ok', '시간적 관계 성립'],
-      ['no', '병용약물 또는 수반질환 배제 불완전'],
-      ['na', '투약 중단 정보 부족 또는 불분명'],
-      ['na', '재투여 정보 없음'],
+      ['ok', temporalOkMsg],
+      ['no', concomExist ? `병용약(${ctx.concomNames}) 또는 기저질환 감별 필요` : '수반질환 등 대체 원인 완전 배제 미흡'],
+      [facts?.dechallengeImproved ? 'ok' : 'na', facts?.dechallengeImproved ? dechallengeMsg : '중단 반응 정보 불분명'],
+      ['no', '재투여 양성 반응 정보 없음'],
     ]);
     setCategory('Probable', [
-      ['ok', '시간적 관계 성립'],
-      ['no', '다른 약물·기저질환 가능성 배제 부족'],
-      ['na', '중단 후 반응 불분명'],
+      ['ok', temporalOkMsg],
+      ['no', concomExist ? `병용약(${ctx.concomNames}) 등 대체 원인 가능성 잔존` : '다른 의약품·기저질환 배제 불완전'],
+      [facts?.dechallengeImproved ? 'ok' : 'na', facts?.dechallengeImproved ? dechallengeMsg : '투여 중단 후 경과 불명확'],
+      ['ok', '재투여 정보 없음'],
+    ]);
+    setCategory('Possible', [
+      ['ok', temporalOkMsg],
+      ['ok', concomExist ? `병용약(${ctx.concomNames}) 또는 기저질환에 의한 설명 가능성 공존` : '수반질환·타 요인 설명 여지 존재'],
+      ['ok', facts?.dechallengeImproved ? '감별 불확실성으로 Possible 적용' : '투약 중단 관련 정보 부족 또는 불분명'],
+    ]);
+    setCategory('Unlikely', [
+      ['no', '시간적 선후관계가 성립하여 인과관계 배제 어려움'],
+      ['no', `${ctx.suspectNames} 원인 가능성을 배제할 수 없음`],
+    ]);
+    setCategory('Conditional', [
+      ['no', '임상 증상과 투약 시점이 확인됨'],
+      ['na', '추가 병용약·검사 자료 확인 시 상위/하위 조정 가능'],
+    ]);
+    setCategory('Unassessable', [
+      ['no', '기본 투약·발현 정보는 확보되어 평가 가능'],
+    ]);
+  } else if (key === 'Unlikely') {
+    setCategory('Certain', [
+      ['no', '시간적 선후관계 또는 약물학적 인과관계 부적합'],
+      ['no', '타 약물 또는 기저질환으로 설명 가능'],
+      ['no', '투여 중단 반응과 무관'],
+      ['no', '재투여 양성 근거 없음'],
+    ]);
+    setCategory('Probable', [
+      ['no', '인과관계 타당성 부족'],
+      ['no', '대체 원인 가능성이 더 높음'],
+      ['no', '중단 반응 연관성 미흡'],
       ['na', '재투여 정보 없음'],
     ]);
     setCategory('Possible', [
-      ['ok', '시간적 선후관계 타당'],
-      ['ok', '다른 의약품이나 수반질환 가능성 공존'],
-      ['ok', '투약 중단 관련 정보 제한적'],
+      ['no', '약물과의 시간적 연관성이 낮음'],
+      ['no', '다른 의약품이나 수반질환으로 충분히 설명됨'],
+      ['no', '투약 중단과 무관한 경과'],
     ]);
-  } else if (key === 'Unlikely') {
     setCategory('Unlikely', [
-      ['ok', '인과관계 가능성이 낮은 시간적·임상적 양상'],
-      ['ok', '다른 의약품이나 수반질환으로 타당한 설명 가능'],
+      ['ok', `${ctx.suspectNames} 투약과의 인과관계가 낮아 보이는 일시적 사례`],
+      ['ok', '기저질환 또는 병용약물로 타당한 설명 가능'],
+    ]);
+    setCategory('Conditional', [
+      ['no', 'Unlikely 판정에 충분한 경과 확인'],
+      ['no', '추가 검사 대기 사례 아님'],
+    ]);
+    setCategory('Unassessable', [
+      ['no', '정보가 확보되어 평가 가능'],
     ]);
   } else if (key === 'Conditional') {
+    setCategory('Certain', [
+      ['na', '선후관계 추가 확인 필요'],
+      ['na', '대체 원인 배제 전'],
+      ['na', '중단 경과 관찰 중'],
+      ['no', '재투여 정보 없음'],
+    ]);
+    setCategory('Probable', [
+      ['na', '인과관계 추가 자료 검토 중'],
+      ['na', '병용약·질환 감별 보완 필요'],
+      ['na', '중단 경과 확인 필요'],
+      ['na', '재투여 정보 없음'],
+    ]);
+    setCategory('Possible', [
+      ['na', '시간적 관계 추가 확인 중'],
+      ['na', '대체 원인 설명 여부 확인 중'],
+      ['na', '중단 여부 정보 제한적'],
+    ]);
+    setCategory('Unlikely', [
+      ['no', '인과성 배제 전 추가 자료 검토 중'],
+      ['no', '타 원인만으로 단정하기 이름'],
+    ]);
     setCategory('Conditional', [
-      ['ok', '비정상적 임상·검사 소견 관찰'],
-      ['ok', '정확한 평가를 위해 추가 자료 검토 중'],
+      ['ok', '비정상적 임상·실험실 소견으로 추가 판정 필요'],
+      ['ok', '적정한 평가를 위해 추가 자료를 검토 중인 상태'],
+    ]);
+    setCategory('Unassessable', [
+      ['no', '보완·확인 가능한 추가 자료 존재'],
     ]);
   } else if (key === 'Unassessable') {
+    setCategory('Certain', [
+      ['na', '투약일·발현일 정보 부족'],
+      ['na', '병용약·수반질환 감별 정보 부족'],
+      ['na', '투약 중단 여부 미확인'],
+      ['no', '재투여 정보 없음'],
+    ]);
+    setCategory('Probable', [
+      ['na', '시간적 선후관계 확인 불가'],
+      ['na', '대체 원인 감별 불가'],
+      ['na', '중단 후 경과 미확인'],
+      ['na', '재투여 정보 없음'],
+    ]);
+    setCategory('Possible', [
+      ['na', '투약·발현 정보 불충분'],
+      ['na', '병용약·기저질환 정보 불명확'],
+      ['na', '중단 정보 누락'],
+    ]);
+    setCategory('Unlikely', [
+      ['na', '정보 부족으로 배제도 단정 어려움'],
+      ['na', '대체 원인 자료 불충분'],
+    ]);
+    setCategory('Conditional', [
+      ['na', '추가 자료 확보 자체가 어려운 상태'],
+      ['no', '자료 보완 가능성 제한적'],
+    ]);
     setCategory('Unassessable', [
-      ['ok', '필수 투약력·경과 정보 불충분 또는 상충'],
+      ['ok', '필수 투약력·증상 발현일 등 핵심 정보가 불충분하여 판단 불가'],
     ]);
   }
 
@@ -441,22 +655,33 @@ export function buildDefaultWhoChecks(
 }
 
 export function buildDefaultCtcaeGrades(curCase: AdrCase): CtcaeGradeCheck[] {
+  const ctx = extractCaseContext(curCase);
   const ctcaeText = (curCase.evalSummary.ctcae || '').trim();
   const m = ctcaeText.match(/G([1-5])/i);
   const rank = m ? Number(m[1]) : ctcaeText && ctcaeText !== '미평가' ? getDerivedSeverityRank(curCase) : 0;
   return CTCAE_GRADE_DEFS.map((def) => {
     const isMatch = rank > 0 && def.grade === rank;
+    const reason = isMatch
+      ? `현재 판정 — ${ctx.adrNames}${ctx.adrActionText ? ` (${ctx.adrActionText})` : ''}`
+      : rank === 0
+        ? '본문·이상반응 입력 후 판정'
+        : def.grade < rank
+          ? `해당 없음 (${ctx.adrNames} 처치·경과 상 Grade ${rank} 해당)`
+          : def.grade === 4
+            ? '해당 없음 (생명 위협·승압제/중환자 중재 미확인)'
+            : '해당 없음';
     return {
       grade: def.grade,
       label: def.label,
       definition: def.definition,
       state: rank === 0 ? 'na' : isMatch ? 'ok' : 'no',
-      note: isMatch ? `현재 판정 (${ctcaeText || `Grade ${rank}`})` : rank === 0 ? '작성 후 판정' : '해당 없음',
+      note: reason,
     };
   });
 }
 
 export function buildDefaultSaeItems(curCase: AdrCase): SaeCriterionCheck[] {
+  const ctx = extractCaseContext(curCase);
   const saeRowsText = curCase.adrRows.map((r) => r.sae).join(' ');
   const ctcaeText = curCase.evalSummary.ctcae || '';
   const hasSerious =
@@ -472,8 +697,42 @@ export function buildDefaultSaeItems(curCase: AdrCase): SaeCriterionCheck[] {
   return SAE_CRITERIA_LABELS.map((label, idx) => ({
     label,
     state: flags[idx] ? 'ok' : 'no',
-    note: flags[idx] ? '본 사례 해당 (중대성 보고 검토)' : '해당 없음',
+    note: flags[idx]
+      ? `${ctx.adrNames} 경과·조치(${ctx.adrActionText || '중대 이상사례'}) 기준 해당 (15일 신속보고 검토)`
+      : '해당 없음 (비중대 경과)',
   }));
+}
+
+/** Builds sensitivity/shift explanations displayed in RightPanel "판단 기준별 변동 조건". */
+export function buildDynamicConditions(
+  curCase: AdrCase,
+  facts: ClinicalFactsPayload | null
+): ConditionShift[] {
+  if (!facts) return [];
+  const ctx = extractCaseContext(curCase);
+  const out: ConditionShift[] = [];
+  if (ctx.concomNames) {
+    out.push({
+      term: `병용약(${ctx.concomNames.split(',')[0].trim()}) 상호작용·감별`,
+      tip: `병용 투여된 ${ctx.concomNames} 역시 이상반응 기여 가능성이 있으면 주 의심약 단일 설명력이 낮아집니다.`,
+      result: facts.rechallengeRecurred ? 'Probable (상당히 확실함) 검토' : 'Possible (가능함) 유지·하향',
+    });
+  }
+  if (!facts.rechallengeRecurred) {
+    out.push({
+      term: '재투여 정보 확보 시',
+      tip: '동일 의심약 재투여 시 이상사례 재발 여부가 확인되면 WHO-UMC Certain 상향 또는 Naranjo +2/-1 변동됩니다.',
+      result: 'Certain 상향 또는 Unlikely 검토',
+    });
+  }
+  if (facts.delayedAfterStop) {
+    out.push({
+      term: 'Dechallenge 엄격 기준',
+      tip: '투약 중단 후 수일 이상 지연된 경과나 잔존 증상이 있으면 엄격 감사 기준에서는 인과성 점수를 보수적으로 판정합니다.',
+      result: '규제 감사형 시 1단계 하향',
+    });
+  }
+  return out.slice(0, 3);
 }
 
 export function formatKorSummary(items: CausalityChecklistItem[]): string {

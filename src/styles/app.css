@@ -521,6 +521,7 @@
     position: relative;
   }
   .step-bar-card {
+    position: sticky; top: 0; z-index: 3;
     width: 100%; max-width: 760px;
     background: var(--panel); border: 1px solid var(--border);
     border-radius: 10px; padding: 6px 10px;
@@ -858,8 +859,12 @@
   .chk-badge.no { background: var(--red-bg); color: var(--red); border: 1px solid color-mix(in srgb, var(--red) 35%, transparent); }
   .chk-badge.na { background: var(--surface-sub); color: var(--ink-muted); border: 1px solid var(--border); }
   .eval-cat-row.matched { background: color-mix(in srgb, var(--green-bg) 52%, var(--surface)); }
-  .crit-list { display: flex; flex-direction: column; gap: 6px; }
-  .crit-item { display: flex; align-items: flex-start; gap: 7px; font-size: 12px; line-height: 1.45; }
+  .crit-list { display: flex; flex-direction: column; gap: 7px; }
+  .crit-item {
+    display: grid; grid-template-columns: 20px minmax(0, 1.05fr) minmax(0, 1fr);
+    align-items: start; gap: 8px; font-size: 12px; line-height: 1.45;
+  }
+  .crit-text { color: var(--ink); word-break: keep-all; }
   .crit-note {
     display: block; font-size: 11px; color: var(--ink-muted); margin-top: 2px;
     padding: 1px 4px; border-radius: 4px; outline: none; border: 1px dashed transparent;
@@ -869,8 +874,16 @@
   input.crit-note {
     width: 100%; background: transparent; font-family: inherit; box-sizing: border-box;
   }
-  input.crit-note:hover { border-color: var(--border); background: var(--surface-sub); }
+  input.crit-note.crit-note-side {
+    margin-top: 0; font-size: 11.5px; color: var(--ink-soft);
+    background: var(--surface-sub); border: 1px dashed var(--border); padding: 3px 7px;
+  }
+  input.crit-note:hover { border-color: var(--border-strong); background: var(--surface-sub); }
   input.crit-note:focus { border-color: var(--accent); background: var(--surface); color: var(--ink); }
+  @media (max-width: 680px) {
+    .crit-item { grid-template-columns: 20px minmax(0, 1fr); }
+    input.crit-note.crit-note-side { grid-column: 2; }
+  }
 
   .a4-footer {
     width: 100%; max-width: 760px;
@@ -1024,6 +1037,7 @@
     z-index: 1;
   }
   .tl-dot.adr { background: var(--red); box-shadow: 0 0 0 1px var(--red); }
+  .tl-dot.recovered { background: var(--green); box-shadow: 0 0 0 1px var(--green); }
   .tl-dot.single { border-radius: 2px; transform: rotate(45deg); width: 8px; height: 8px; }
   .tl-body { line-height: 1.4; }
   .tl-badge {
@@ -1031,6 +1045,7 @@
     margin-left: 4px; background: var(--surface-sub); color: var(--ink-soft); border: 1px solid var(--border);
   }
   .tl-badge.adr { background: var(--red-bg); color: var(--red); border-color: transparent; }
+  .tl-badge.recovered { background: var(--green-bg); color: var(--green); border-color: transparent; }
 
   /* STACKED LITERATURE CARDS (NO NARROW TABLE WRAPPING) */
   .lit-stack { display: flex; flex-direction: column; gap: 8px; }
@@ -1112,8 +1127,11 @@
   }
   .htl-ticks { display: flex; justify-content: space-between; }
   .htl-row {
-    display: grid; grid-template-columns: 160px 1fr; gap: 10px; align-items: center; padding: 6px 0;
+    display: grid; grid-template-columns: 160px 1fr; gap: 10px; align-items: center; padding: 6px 6px;
+    border-radius: 7px; cursor: pointer; transition: background .12s ease;
   }
+  .htl-row:hover { background: color-mix(in srgb, var(--accent-soft) 55%, transparent); }
+  .htl-row.selected { background: var(--accent-soft); }
   .htl-lbl { font-size: 12px; font-weight: 700; color: var(--ink); }
   .htl-sub { font-size: 10.5px; color: var(--ink-muted); }
   .htl-track {

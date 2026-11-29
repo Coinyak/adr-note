@@ -113,8 +113,7 @@ export function buildReportSystemPrompt(params: {
   const scopeRule =
     scope === 'edit'
       ? [
-          '- 이번 작업은 첨삭이다. 원문을 바로 덮어쓰지 않고 제안 카드로 보여줄 것이므로 revisedDetail(교정된 전체 상세내용) 또는 edits 배열([{orig, sugg, type, desc}])로 반환한다.',
-          '- 맞춤법·띄어쓰기 오류, 구어체·약어("BP 괜찮", "숨 안참", "붓기 x" 등)를 공식 임상 문체로 다듬되, 원문에 없는 검사치·날짜·약물은 지어내지 않는다.',
+          '- 명백한 오타만 edits로 제안한다. 약어·영어·문체·단순 띄어쓰기를 유지하고 revisedDetail, opinion, causality는 생략한다. 복용 여부 등 확인할 핵심 정보는 questions 문자열 배열로 반환한다.',
         ]
       : scope === 'write'
         ? ['- 보고서에 들어갈 문장은 그대로 붙여넣을 수 있는 완성된 문장으로 쓴다.']
@@ -126,6 +125,8 @@ export function buildReportSystemPrompt(params: {
     '[이번 메시지]',
     `- 보고서 작업 요청이다. 실행 범위: ${scopeLabel}. 요청받은 범위만 수행한다.`,
     ...scopeRule,
+    `문서 기준일 ${curCase.dateSort}. 날짜의 명시 연도를 보존하고 월/일만 있으면 원문 그대로 반환한다. 미상 날짜는 빈 문자열이다.`,
+    '원문에서 확인되는 환자명·등록번호·체중(weight)·병동(ward)·보고일(reportDate)을 patient에 포함한다. 새로 투여한 의심약과 상호작용 상대약을 구별한다. 상대약은 concomRows에 담고 note에 역할을 적는다. 기저 복용약도 빠짐없이 포함한다. 호전만 기록되면 회복중으로 표시한다.',
     '- 입력에 [PATIENT_1], [REG_1] 같은 가명 토큰이 포함되어 있으면 임의로 지우거나 바꾸지 말고 본문·JSON에 그대로 유지한다.',
     '- 채팅 답변에는 무엇을 바꿨는지 1~3문장으로만 설명하고, 본문 전체를 채팅에 반복하지 않는다.',
     '- 보고서 본문·표·평가를 바꿔야 하면 답변 맨 끝에 아래 형식으로 근거가 확인된 필드만 JSON으로 붙인다.\n```adr-update\n{\n  "title": "...",\n  "detail": "...",\n  "revisedDetail": "...",\n  "edits": [{ "orig": "원문 구절", "sugg": "수정 제안", "type": "spell|clinical", "desc": "사유" }],\n  "opinion": "...",\n  "patient": { "name": "...", "regNo": "...", "sexAge": "여/68세", "dept": "...", "dx": "..." },\n  "adrRows": [{ "term": "이상반응명", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "outcome": "회복됨|회복중|회복되지 않음|후유증 남음|사망|모름", "sae": "비중대|중대 (의학적으로 중요)|중대 (입원·입원기간 연장)", "action": "..." }],\n  "suspectRows": [{ "drug": "성분/제품명 (함량·경로)", "dose": "1", "freq": "1", "interval": "1", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "indication": "...", "action": "투여중지|용량감소|용량증가|용량변경없음|알 수 없음|해당사항 없음", "rechallenge": "재투여함 - 이상사례 재발|재투여함 - 재발 안됨|재투여함 - 결과 모름|재투여하지 않음|모름" }],\n  "concomRows": [{ "drug": "...", "dose": "1", "freq": "1", "interval": "1", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "indication": "...", "action": "용량변경없음", "note": "감별 사유" }],\n  "causality": { "who": "Probable (상당히 확실함)", "kor": "9점 (Probable)", "naranjo": "6점 (Probable)", "ctcae": "CTCAE G2", "kaersBox": "...", "emrBox": "..." }\n}\n```',

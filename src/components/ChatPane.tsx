@@ -42,6 +42,7 @@ interface ChatPaneProps {
   onDeleteThread: (id: string) => void;
   onClose: () => void;
   onOpenWiki: () => void;
+  onOpenRules: () => void;
   onOpenLlmSettings: () => void;
 }
 
@@ -71,6 +72,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   onDeleteThread,
   onClose,
   onOpenWiki,
+  onOpenRules,
   onOpenLlmSettings,
 }) => {
   const [pop, setPop] = useState<'model' | 'effort' | 'folder' | null>(null);
@@ -258,7 +260,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             <div className="msg-bubble">
               {m.sender === 'ai' ? <ChatMarkdown text={m.text} /> : m.text}
             </div>
-            <div className="msg-meta">{m.meta}</div>
+            <div className="msg-meta">{m.meta === '규칙' ? <button type="button" className="btn-xs" onClick={onOpenRules}>규칙</button> : m.meta}</div>
           </div>
         ))}
       </div>

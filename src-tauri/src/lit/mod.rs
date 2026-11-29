@@ -126,7 +126,7 @@ fn encode_data_go_kr_service_key(raw: &str) -> String {
     }
 }
 
-pub async fn fetch_live_literature(drug_name: &str, generic_en: Option<&str>) -> Vec<LiteratureItem> {
+pub async fn fetch_live_literature(drug_name: &str, generic_en: Option<&str>, partner: Option<&str>) -> Vec<LiteratureItem> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(8))
         .user_agent("ADR-Note/0.1")
@@ -186,21 +186,27 @@ pub async fn fetch_live_literature(drug_name: &str, generic_en: Option<&str>) ->
         }
     }
 
-    if let Some(en) = generic_en.filter(|s| !s.trim().is_empty()) {
+    let ingredient = Regex::new(r"(?i)^\s*([a-z]+(?:[ -][a-z]+)*)(?:\s*[0-9(]|\s*$)").unwrap();
+    let extract = |raw: &str| ingredient.captures(raw).map(|m| m[1].trim().to_lowercase());
+    if let Some(en) = generic_en.and_then(extract) {
         let fda_key_param = crate::llm::load_secret("openfda_api_key")
             .ok()
             .flatten()
             .map(|k| format!("&api_key={}", urlencoding::encode(k.trim())))
             .unwrap_or_default();
         let query_url = format!(
-            "https://api.fda.gov/drug/label.json?search=openfda.generic_name:{}&limit=1{}",
+            "https://api.fda.gov/drug/label.json?search=openfda.generic_name:%22{}%22&limit=1{}",
             urlencoding::encode(en.trim()),
             fda_key_param
         );
         if let Ok(resp) = client.get(&query_url).send().await {
             if resp.status().is_success() {
                 if let Ok(json) = resp.json::<serde_json::Value>().await {
-                    if let Some(ar_arr) = json["results"][0]["adverse_reactions"].as_array() {
+                    let label = &json["results"][0];
+                    let matches = label["openfda"]["generic_name"].as_array().is_some_and(|names| names.iter().filter_map(|n| n.as_str()).any(|name| {
+                        name.eq_ignore_ascii_case(&en) || [" sodium", " hydrochloride", " hemihydrate"].iter().any(|salt| name.eq_ignore_ascii_case(&format!("{en}{salt}")))
+                    }));
+                    if let Some(ar_arr) = json["results"][0]["adverse_reactions"].as_array().filter(|_| matches && label["id"].is_string()) {
                         if let Some(first) = ar_arr.first().and_then(|v| v.as_str()) {
                             let clean: String = first.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(420).collect();
                             out.push(LiteratureItem {
@@ -208,8 +214,8 @@ pub async fn fetch_live_literature(drug_name: &str, generic_en: Option<&str>) ->
                                 role: "2순위 · FDA 라벨".into(),
                                 status: "외부 공신력 문헌 ✓".into(),
                                 quote: format!("“{}”", clean),
-                                source_label: format!("FDA DailyMed ({}) ↗", en),
-                                url: format!("https://dailymed.nlm.nih.gov/dailymed/search.cfm?query={}", urlencoding::encode(en)),
+                                source_label: format!("OpenFDA ({}) ↗", en),
+                                url: format!("https://api.fda.gov/drug/label.json?search=id:%22{}%22", urlencoding::encode(label["id"].as_str().unwrap_or_default())),
                             });
                         }
                     }
@@ -222,9 +228,13 @@ pub async fn fetch_live_literature(drug_name: &str, generic_en: Option<&str>) ->
             .flatten()
             .map(|k| format!("&api_key={}", urlencoding::encode(k.trim())))
             .unwrap_or_default();
+        let term = match partner.and_then(extract) {
+            Some(other) => format!("({en}[Title/Abstract]) AND ({other}[Title/Abstract]) AND interaction"),
+            None => format!("({en}[Title/Abstract]) AND adverse reaction"),
+        };
         let esearch_url = format!(
-            "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&term={}+adverse+reaction&retmax=2&retmode=json{}",
-            urlencoding::encode(en.trim()),
+            "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&term={}&retmax=2&retmode=json{}",
+            urlencoding::encode(&term),
             ncbi_key_param
         );
         if let Ok(resp) = client.get(&esearch_url).send().await {
@@ -241,22 +251,20 @@ pub async fn fetch_live_literature(drug_name: &str, generic_en: Option<&str>) ->
                             pmid,
                             ncbi_key_param
                         );
-                        let mut title = format!("{en} adverse drug reaction reference (PMID {pmid})");
-                        if let Ok(sresp) = client.get(&esum_url).send().await {
-                            if let Ok(sjson) = sresp.json::<serde_json::Value>().await {
-                                if let Some(t) = sjson["result"][pmid]["title"].as_str() {
-                                    title = t.to_string();
+                        if let Ok(response) = client.get(&esum_url).send().await {
+                            if let Ok(summary) = response.json::<serde_json::Value>().await {
+                                if let Some(title) = summary["result"][pmid]["title"].as_str() {
+                                    out.push(LiteratureItem {
+                                        drug: format!("{en} (PubMed)"),
+                                        role: "3순위 · PubMed (NCBI)".into(),
+                                        status: "학술 문헌".into(),
+                                        quote: title.to_owned(),
+                                        source_label: format!("PubMed {pmid} ↗"),
+                                        url: format!("https://pubmed.ncbi.nlm.nih.gov/{pmid}/"),
+                                    });
                                 }
                             }
                         }
-                        out.push(LiteratureItem {
-                            drug: format!("{en} (PubMed)"),
-                            role: "3순위 · PubMed (NCBI)".into(),
-                            status: "학술 문헌 ✓".into(),
-                            quote: title,
-                            source_label: format!("PubMed {pmid} ↗"),
-                            url: format!("https://pubmed.ncbi.nlm.nih.gov/{pmid}/"),
-                        });
                     }
                 }
             }

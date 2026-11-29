@@ -172,18 +172,20 @@ pub async fn fetch_literature_cmd(
     state: State<'_, AppState>,
     drug_name: String,
     generic_en: Option<String>,
+    partner: Option<String>,
 ) -> Result<Vec<LiteratureItem>, String> {
-    let mut items = fetch_live_literature(&drug_name, generic_en.as_deref()).await;
+    let mut items = fetch_live_literature(&drug_name, generic_en.as_deref(), partner.as_deref()).await;
     let root = lock_workspace(&state)?;
     if let Ok(store) = AdrStorage::open(&root) {
+        let cache_key = format!("label-v2:{drug_name}");
         let verified_item = items
             .iter()
             .find(|it| it.status.contains("실시간 확인됨") || it.status.contains("공신력"))
             .cloned();
         if let Some(first) = verified_item {
             let now = chrono::Utc::now().to_rfc3339();
-            let _ = store.upsert_literature_cache(&drug_name, &first.url, &first.quote, &now);
-        } else if let Ok(Some((cached_url, cached_quote, fetched_at))) = store.get_literature_cache(&drug_name) {
+            let _ = store.upsert_literature_cache(&cache_key, &first.url, &first.quote, &now);
+        } else if let Ok(Some((cached_url, cached_quote, fetched_at))) = store.get_literature_cache(&cache_key) {
             if is_cache_entry_fresh(&fetched_at, 30) {
                 let date_label = fetched_at.get(..10).unwrap_or(&fetched_at);
                 items = vec![LiteratureItem {

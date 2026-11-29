@@ -27,6 +27,18 @@ describe('adrUpdate structured parser, diff generator, date validation & backwar
     expect(isEndBeforeStart('2026-11-15', '2026-11-22')).toBe(false);
   });
 
+  test('anchors month/day rows to the report year and leaves an unknown start empty', () => {
+    const report = { ...createBlankCase(), dateSort: '2026-11-29', detail: '11/23 출혈, 11/24 호전' };
+    const parsed = parseAdrUpdateResponse('```adr-update\n' + JSON.stringify({
+      adrRows: [{ term: '출혈', startDate: '2024-11-23', endDate: '11/24' }],
+      suspectRows: [{ drug: '약 A', startDate: '알 수 없음(내원 전부터 복용)' }]
+    }) + '\n```');
+    if (!parsed.ok) throw Error('parse failed');
+    const result = buildStructuredProposals(parsed.data, report).reduce(applyStructuredProposal, report as AdrCase);
+    expect(result.adrRows[0]).toMatchObject({ startDate: '2026-11-23', endDate: '2026-11-24' });
+    expect(result.suspectRows[0].startDate).toBe('');
+  });
+
   test('parses adr-update JSON with unescaped newlines and normalizes KAERS enums', () => {
     const raw = `검토를 마쳤습니다.
 \`\`\`adr-update
@@ -45,7 +57,7 @@ describe('adrUpdate structured parser, diff generator, date validation & backwar
     if (!parsed.ok) return;
     expect(parsed.data.title).toBe('Vancomycin 유발 발진');
     expect(parsed.data.detail).toContain('첫째 줄\n둘째 줄');
-    expect(parsed.data.adrRows?.[0]?.outcome).toBe('회복됨');
+    expect(parsed.data.adrRows?.[0]?.outcome).toBe('회복중');
     expect(parsed.data.adrRows?.[0]?.sae).toBe('비중대');
     expect(parsed.data.suspectRows?.[0]?.action).toBe('투여중지');
     expect(parsed.data.suspectRows?.[0]?.rechallenge).toBe('재투여하지 않음');

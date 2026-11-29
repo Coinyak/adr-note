@@ -265,6 +265,7 @@ export interface AdrCase {
   lastStep?: WorkflowStep;
   reviewedAt?: string;
   reviewedHash?: string;
+  editQuestions?: string[];
   pendingProposals?: StructuredProposal[];
   aiCausalityNote?: string;
 }

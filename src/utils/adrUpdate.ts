@@ -132,6 +132,9 @@ export interface ParsedAdrEdit {
 }
 
 export interface ParsedPatientPatch {
+  weight?: string;
+  ward?: string;
+  reportDate?: string;
   name?: string;
   regNo?: string;
   sexAge?: string;
@@ -140,6 +143,7 @@ export interface ParsedPatientPatch {
 }
 
 export interface ParsedAdrUpdate {
+  questions?: string[];
   title?: string;
   detail?: string;
   revisedDetail?: string;
@@ -218,10 +222,10 @@ function normalizeOutcome(raw: unknown, warnings: string[], label: string): stri
   if (!s) return '';
   if ((KAERS_OUTCOMES as readonly string[]).includes(s)) return s;
   if (/회복되지|미회복/.test(s)) return '회복되지 않음';
-  if (/회복중|호전중/.test(s)) return '회복중';
+  if (/회복\s*중|호전/.test(s)) return '회복중';
   if (/후유/.test(s)) return '후유증 남음';
   if (/사망/.test(s)) return '사망';
-  if (/회복|소실|완치|호전/.test(s)) return '회복됨';
+  if (/회복|소실|완치/.test(s)) return '회복됨';
   if (/모름|미상/.test(s)) return '모름';
   warnings.push(`이상반응 "${label}" 회복여부("${s}") 확인 필요`);
   return '';
@@ -312,6 +316,7 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
 
   const warnings: string[] = [];
   const data: ParsedAdrUpdate = {};
+  if (Array.isArray(obj.questions)) data.questions = obj.questions.filter((q): q is string => typeof q === "string" && !!q.trim());
 
   if (typeof obj.title === 'string' && obj.title.trim()) data.title = obj.title.trim();
   if (typeof obj.detail === 'string' && obj.detail.trim()) data.detail = obj.detail.trim();
@@ -341,6 +346,9 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
   if (obj.patient && typeof obj.patient === 'object' && !Array.isArray(obj.patient)) {
     const p = obj.patient as Record<string, unknown>;
     const patient: ParsedPatientPatch = {
+      weight: asTrimmedString(p.weight),
+      ward: asTrimmedString(p.ward),
+      reportDate: asTrimmedString(p.reportDate),
       name: asTrimmedString(p.name) || undefined,
       regNo: asTrimmedString(p.regNo) || undefined,
       sexAge: asTrimmedString(p.sexAge) || undefined,
@@ -714,9 +722,23 @@ export function undoFixAtOffset(detail: string, fx: FixSuggestion): string {
 
 export function buildStructuredProposals(
   data: ParsedAdrUpdate,
-  _curCase: AdrCase,
+  curCase: AdrCase,
   warnings: string[] = []
 ): StructuredProposal[] {
+  const reportYear = curCase.meta.find(m => m.k === '보고일')?.v.match(/^\d{4}/)?.[0] || curCase.dateSort.slice(0, 4);
+  const source = [curCase.rawEmr, curCase.detail].join('\n');
+  const normalizeDate = (value: string) => {
+    if (/^(알\s*수\s*없|미상|모름|불명|unknown)/i.test(value)) return '';
+    const match = value.match(/^(?:(\d{4})[-/.])?(\d{1,2})[-/.](\d{1,2})$/);
+    if (!match) return value;
+    const [, year, month, day] = match;
+    const md = new RegExp(`(?<![\\d./-])0?${Number(month)}[-/.]0?${Number(day)}(?!\\d)`);
+    const inferred = !year || (!source.includes(year) && md.test(source));
+    return `${inferred ? reportYear : year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+  };
+  const normalizeRows = <T extends {startDate: string; endDate: string}>(rows?: T[]) =>
+    rows?.map(r => ({ ...r, startDate: normalizeDate(r.startDate), endDate: normalizeDate(r.endDate) }));
+  data = { ...data, adrRows: normalizeRows(data.adrRows), suspectRows: normalizeRows(data.suspectRows), concomRows: normalizeRows(data.concomRows) };
   const proposals: StructuredProposal[] = [];
   if (data.title) {
     proposals.push({
@@ -730,7 +752,7 @@ export function buildStructuredProposals(
   }
   if (data.patient) {
     const p = data.patient;
-    const summary = [p.name, p.regNo, p.sexAge, p.dept, p.dx].filter(Boolean).join(' · ');
+    const summary = [p.name, p.regNo, p.sexAge, p.dept, p.dx, p.weight, p.ward, p.reportDate].filter(Boolean).join(' · ');
     proposals.push({
       id: `sp_patient_${Date.now()}`,
       kind: 'patient',
@@ -796,6 +818,9 @@ function upsertMetaList(existing: MetaField[], patch: ParsedPatientPatch): MetaF
     if (hit) hit.v = clean;
     else next.push({ k, v: clean });
   };
+  upsert('체중', patch.weight);
+  upsert('병동', patch.ward);
+  upsert('보고일', patch.reportDate);
   upsert('성명', patch.name);
   upsert('등록번호', patch.regNo);
   upsert('성별/연령', patch.sexAge);
@@ -804,43 +829,94 @@ function upsertMetaList(existing: MetaField[], patch: ParsedPatientPatch): MetaF
   return next;
 }
 
+function parseIsoTimestamp(raw: string): number | null {
+  const clean = (raw || '').trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return null;
+  const ts = Date.parse(`${clean}T00:00:00Z`);
+  return Number.isFinite(ts) ? ts : null;
+}
+
 export function buildTimelineFromCase(c: AdrCase): TimelineEvent[] {
-  const raw: Array<{ sortKey: string; label: string; tag: string; adr: boolean; detail: string }> = [];
+  interface RawNode {
+    sortKey: string;
+    time: string;
+    endTime?: string;
+    label: string;
+    tag: string;
+    adr: boolean;
+    detail: string;
+  }
+  const raw: RawNode[] = [];
+
   for (const s of c.suspectRows) {
     if (isPlaceholderText(s.drug)) continue;
-    if (s.startDate.trim()) {
+    const drugLabel = s.drug.split('(')[0].trim() || s.drug;
+    const start = s.startDate.trim();
+    const end = s.endDate.trim();
+    if (start) {
       raw.push({
-        sortKey: `${s.startDate}_1`,
-        label: s.drug,
+        sortKey: `${start}_1`,
+        time: start,
+        endTime: end && end !== start ? end : undefined,
+        label: drugLabel,
         tag: '투약 개시',
         adr: false,
-        detail: [s.dose ? `용량 ${s.dose}` : '', s.indication].filter(Boolean).join(' · ') || '의심약 투여 시작',
+        detail: [end ? `${start} ~ ${end}` : '', s.dose ? `용량 ${s.dose}` : '', s.indication]
+          .filter(Boolean)
+          .join(' · ') || '의심약 투여 시작',
       });
     }
-    if (s.endDate.trim()) {
+    if (end) {
       raw.push({
-        sortKey: `${s.endDate}_3`,
-        label: s.drug,
+        sortKey: `${end}_3`,
+        time: end,
+        label: drugLabel,
         tag: s.action && s.action !== '알 수 없음' ? s.action : '투여 종료',
         adr: false,
         detail: s.rechallenge || '투약 종료/조치',
       });
     }
   }
+
+  for (const cm of c.concomRows) {
+    if (isPlaceholderText(cm.drug)) continue;
+    const drugLabel = cm.drug.split('(')[0].trim() || cm.drug;
+    const start = cm.startDate.trim();
+    const end = cm.endDate.trim();
+    if (start) {
+      raw.push({
+        sortKey: `${start}_0`,
+        time: start,
+        endTime: end && end !== start ? end : undefined,
+        label: drugLabel,
+        tag: '병용',
+        adr: false,
+        detail: [end ? `${start} ~ ${end}` : '', cm.doseNote || cm.dose, cm.note || cm.action]
+          .filter(Boolean)
+          .join(' · ') || '병용약 투여',
+      });
+    }
+  }
+
   for (const a of c.adrRows) {
     if (isPlaceholderText(a.term)) continue;
-    if (a.startDate.trim()) {
+    const start = a.startDate.trim();
+    const end = a.endDate.trim();
+    if (start) {
       raw.push({
-        sortKey: `${a.startDate}_2`,
+        sortKey: `${start}_2`,
+        time: start,
+        endTime: end && end !== start ? end : undefined,
         label: a.term,
         tag: '이상반응 발현',
         adr: true,
-        detail: [a.sae, a.action].filter(Boolean).join(' · ') || '이상반응 발생',
+        detail: [end ? `${start} ~ ${end}` : '', a.sae, a.action].filter(Boolean).join(' · ') || '이상반응 발생',
       });
     }
-    if (a.endDate.trim()) {
+    if (end) {
       raw.push({
-        sortKey: `${a.endDate}_4`,
+        sortKey: `${end}_4`,
+        time: end,
         label: a.term,
         tag: a.outcome || '경과 추적',
         adr: true,
@@ -848,18 +924,45 @@ export function buildTimelineFromCase(c: AdrCase): TimelineEvent[] {
       });
     }
   }
+
   raw.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
   if (raw.length === 0) return c.timeline;
-  const total = Math.max(1, raw.length - 1);
-  return raw.map((ev, idx) => ({
-    time: ev.sortKey.slice(0, 10),
-    label: ev.label,
-    tag: ev.tag,
-    pct: raw.length === 1 ? 50 : Math.round((idx / total) * 100),
-    single: true,
-    adr: ev.adr,
-    detail: ev.detail,
-  }));
+
+  const timestamps = raw
+    .flatMap((ev) => [parseIsoTimestamp(ev.time), ev.endTime ? parseIsoTimestamp(ev.endTime) : null])
+    .filter((v): v is number => v !== null);
+  const minTs = timestamps.length > 0 ? Math.min(...timestamps) : null;
+  const maxTs = timestamps.length > 0 ? Math.max(...timestamps) : null;
+  const spanTs = minTs !== null && maxTs !== null && maxTs > minTs ? maxTs - minTs : 0;
+
+  return raw.map((ev, idx) => {
+    const startTs = parseIsoTimestamp(ev.time);
+    const endTs = ev.endTime ? parseIsoTimestamp(ev.endTime) : null;
+    const pct =
+      spanTs > 0 && startTs !== null
+        ? Math.round(6 + ((startTs - (minTs as number)) / spanTs) * 84)
+        : raw.length === 1
+          ? 45
+          : Math.round(8 + (idx / Math.max(1, raw.length - 1)) * 82);
+    let endPct: number | undefined;
+    if (ev.endTime) {
+      if (spanTs > 0 && endTs !== null && endTs > (startTs ?? -1)) {
+        endPct = Math.min(95, Math.max(pct + 8, Math.round(6 + ((endTs - (minTs as number)) / spanTs) * 84)));
+      } else {
+        endPct = Math.min(95, pct + 18);
+      }
+    }
+    return {
+      time: ev.time.slice(0, 10),
+      label: ev.label,
+      tag: ev.tag,
+      pct,
+      endPct,
+      single: !endPct,
+      adr: ev.adr,
+      detail: ev.detail,
+    };
+  });
 }
 
 export function applyStructuredProposal(prev: AdrCase, proposal: StructuredProposal): AdrCase {

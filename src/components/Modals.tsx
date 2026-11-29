@@ -144,6 +144,11 @@ export const Modals: React.FC<ModalsProps> = ({
   const [meddraQuery, setMeddraQuery] = useState('');
   const [meddraHits, setMeddraHits] = useState<MeddraSearchHit[]>([]);
   const [mcpLog, setMcpLog] = useState('KAERS 검증 · 문헌 조회 · 인과성 · 참고자료 도구 준비됨');
+  const [selectedTimelineIdx, setSelectedTimelineIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    setSelectedTimelineIdx(null);
+  }, [activeModal, curCase.id]);
 
   const isSettingsOpen = activeModal === 'settings' || activeModal === 'llm' || activeModal === 'quiz';
   const effectiveSettingsMode: SettingsMode =
@@ -1609,8 +1614,8 @@ export const Modals: React.FC<ModalsProps> = ({
                   <table className="wide-tbl">
                     <thead>
                       <tr>
-                        <th style={{ width: '28%' }}>인과성 용어</th>
-                        <th>공식 평가 기준 및 본 사례 판정 근거</th>
+                        <th style={{ width: '24%' }}>인과성 용어</th>
+                        <th>공식 평가 기준 (✓/✕) · 본 사례 판정 사유 (옆 칸에서 바로 수정)</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1655,17 +1660,16 @@ export const Modals: React.FC<ModalsProps> = ({
                                         () => toggleWhoCheck(cat.key, idx),
                                         `${cat.key} 기준 ${idx + 1} 판정`
                                       )}
-                                      <div style={{ flex: 1 }}>
-                                        <span>{txt}</span>
-                                        <input
-                                          type="text"
-                                          className="crit-note"
-                                          aria-label={`${cat.key} 기준 ${idx + 1} 근거`}
-                                          value={ch.note}
-                                          placeholder="근거 메모 직접 입력…"
-                                          onChange={(e) => updateWhoNote(cat.key, idx, e.target.value)}
-                                        />
-                                      </div>
+                                      <span className="crit-text">{txt}</span>
+                                      <input
+                                        type="text"
+                                        className="crit-note crit-note-side"
+                                        aria-label={`${cat.key} 기준 ${idx + 1} 근거`}
+                                        value={ch.note}
+                                        placeholder="판정 사유 직접 입력…"
+                                        title="클릭해 판정 사유를 직접 수정할 수 있습니다"
+                                        onChange={(e) => updateWhoNote(cat.key, idx, e.target.value)}
+                                      />
                                     </div>
                                   );
                                 })}
@@ -1910,9 +1914,109 @@ export const Modals: React.FC<ModalsProps> = ({
         );
       })()}
 
+      {/* 투약 · 증상 타임라인 (가로 차트) */}
+      {activeModal === 'timeline' && (() => {
+        const events = curCase.timeline || [];
+        const defaultIdx = events.findIndex((t) => t.adr);
+        const activeIdx =
+          selectedTimelineIdx !== null && events[selectedTimelineIdx]
+            ? selectedTimelineIdx
+            : defaultIdx >= 0
+              ? defaultIdx
+              : events.length > 0
+                ? 0
+                : -1;
+        const activeEvent = activeIdx >= 0 ? events[activeIdx] : null;
+        const uniqueTimes = Array.from(new Set(events.map((e) => e.time).filter(Boolean)));
+        const ticks =
+          uniqueTimes.length >= 2
+            ? [
+                uniqueTimes[0],
+                ...(uniqueTimes.length >= 3 ? [uniqueTimes[Math.floor(uniqueTimes.length / 2)]] : []),
+                uniqueTimes[uniqueTimes.length - 1],
+              ]
+            : ['투여 전처치', '투여 개시', '발현 시점', '처치 / 종료', '추적 회복'];
+        return (
+          <div className="modal wide" data-testid="timeline-horizontal-modal">
+            <div className="modal-head">
+              <h3>투약 · 증상 타임라인 (가로 차트)</h3>
+              <button type="button" className="icon-xs" onClick={closeModal}>✕</button>
+            </div>
+            <div className="modal-body">
+              {events.length === 0 ? (
+                <div className="card" style={{ color: 'var(--ink-muted)', fontSize: 12.5 }}>
+                  투약 시작/종료일 또는 이상반응 발현/종료일이 입력되면 가로 타임라인이 생성됩니다.
+                </div>
+              ) : (
+                <>
+                  <div className="htl-wrap">
+                    <div className="htl-axis">
+                      <span>약물 / 이상반응</span>
+                      <div className="htl-ticks">
+                        {ticks.map((tk, i) => (
+                          <span key={`${tk}_${i}`}>{tk}</span>
+                        ))}
+                      </div>
+                    </div>
+                    {events.map((t, idx) => {
+                      const hasBar = typeof t.endPct === 'number' && t.endPct > t.pct;
+                      const isSelected = idx === activeIdx;
+                      return (
+                        <div
+                          key={`${t.time}_${t.label}_${idx}`}
+                          className={`htl-row ${isSelected ? 'selected' : ''}`}
+                          onClick={() => setSelectedTimelineIdx(idx)}
+                        >
+                          <div>
+                            <div className="htl-lbl">{t.label}</div>
+                            <div className="htl-sub">{t.time} · {t.tag}</div>
+                          </div>
+                          <div className="htl-track">
+                            {hasBar && (
+                              <div
+                                className={`htl-bar ${t.adr ? 'adr' : ''}`}
+                                style={{ left: `${t.pct}%`, width: `${(t.endPct as number) - t.pct}%` }}
+                              />
+                            )}
+                            <button
+                              type="button"
+                              className={`tl-pin ${t.adr ? '' : 'drug'}`}
+                              style={{ left: `${t.pct}%` }}
+                              aria-label={`${t.label} ${t.time} 시점 상세`}
+                              title={`${t.time} ${t.detail}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedTimelineIdx(idx);
+                                onToast(`${t.time} · ${t.label}: ${t.detail}`);
+                              }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <p style={{ fontSize: 11.5, color: 'var(--ink-muted)', margin: 0 }}>
+                    ● 원형 점: 이상반응 시점 · ◆ 마름모 점: 투여/전처치 시점 · 막대: 지속 구간 (행 또는 점을 클릭해 상세 내용 확인)
+                  </p>
+                  {activeEvent && (
+                    <div className="card" data-testid="timeline-selected-detail" style={{ background: 'var(--surface-sub)' }}>
+                      <div className="card-head" style={{ marginBottom: 4 }}>
+                        <strong>{activeEvent.label}</strong>
+                        <span className={`tl-badge ${activeEvent.tag === '회복됨' ? 'recovered' : activeEvent.adr ? 'adr' : ''}`}>{activeEvent.time} · {activeEvent.tag}</span>
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--ink-soft)' }}>{activeEvent.detail}</div>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
       {/* 상세 근거표 */}
       {activeModal === 'evidence' && (
-        <div className="modal wide">
+        <div className="modal wide" data-testid="evidence-modal">
           <div className="modal-head"><h3>의심약 · 병용약 허가사항 및 문헌 근거 전체 표</h3><button type="button" className="icon-xs" onClick={closeModal}>✕</button></div>
           <div className="modal-body">
             <table className="wide-tbl">

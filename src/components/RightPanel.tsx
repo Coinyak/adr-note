@@ -1,12 +1,14 @@
 import React from 'react';
 import { BUILTIN_MEDICAL_TERMS } from '../constants/kaers';
-import type { AdrCase, ReportConfig, WorkflowStep } from '../types/adr';
+import type { AdrCase, PolicyMode, ReportConfig, WorkflowStep } from '../types/adr';
 import { detectForbiddenAbbrsLocal, formatMeddraKoCode } from '../utils/ruleEngine';
 
 interface RightPanelProps {
   curCase: AdrCase;
   curStep: WorkflowStep;
-  reportConfig: ReportConfig;
+  policy: PolicyMode;
+  onChangePolicy: (policy: PolicyMode) => void;
+  reportConfig?: ReportConfig;
   customDict: string[];
   editBusy?: boolean;
   editStatusMsg?: string;
@@ -22,6 +24,9 @@ interface RightPanelProps {
   onOpenReportConfig: () => void;
   onOpenEvalModal: (tab: 'who' | 'kor' | 'naranjo' | 'ctcae') => void;
   onOpenRefModal: (tab: string) => void;
+  onOpenTimelineModal?: () => void;
+  onOpenEvidenceModal?: () => void;
+  onFetchLiveLiterature?: () => void;
   onApplyFix: (id: string) => void;
   onUndoFix: (id: string) => void;
   onApplyAllFixes: () => void;
@@ -39,6 +44,8 @@ interface RightPanelProps {
 export const RightPanel: React.FC<RightPanelProps> = ({
   curCase,
   curStep,
+  policy,
+  onChangePolicy,
   reportConfig,
   customDict,
   editBusy = false,
@@ -55,6 +62,9 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   onOpenReportConfig,
   onOpenEvalModal,
   onOpenRefModal,
+  onOpenTimelineModal,
+  onOpenEvidenceModal,
+  onFetchLiveLiterature,
   onApplyFix,
   onUndoFix,
   onApplyAllFixes,
@@ -110,11 +120,20 @@ export const RightPanel: React.FC<RightPanelProps> = ({
         {curStep === 1 && (
           <div className="card">
             <div className="card-head">
-              <div className="card-title"><span className="dot-ind blue" />① 쓰기</div>
+              <div className="card-title"><span className="dot-ind blue" />① 쓰기 단계 가이드</div>
+              <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>자유 작성 중</span>
             </div>
             <p style={{ fontSize: 12, color: 'var(--ink-soft)', lineHeight: 1.55, marginBottom: 10 }}>
-              본문을 작성하거나 AI 도우미에 EMR을 붙여넣으세요.
+              왼쪽 <b>A4 용지</b>에 경과 내용을 직접 쓰거나, <b>AI 도우미</b>에 EMR 원문·이미지를 넣어 초안을 생성하세요.
             </p>
+            <div className="cond-box" style={{ background: 'var(--surface-sub)', borderColor: 'var(--border)' }}>
+              <div className="cond-title" style={{ color: 'var(--accent)' }}>작성 확인 체크리스트</div>
+              <div className="cond-list">
+                <div className="cond-item">• 환자 성명/등록번호/기저질환 기입 또는 [자동 추출]</div>
+                <div className="cond-item">• 의심약물 및 병용약물의 정확한 투여 일자·용법</div>
+                <div className="cond-item">• 증상 발현 시점, 대증 처치, 회복(중단) 경과</div>
+              </div>
+            </div>
             <button
               type="button"
               className="btn-primary-sm"
@@ -131,6 +150,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
         {curStep === 2 && (
           <>
+            {!!curCase.editQuestions?.length && <section className="card"><strong>확인 필요</strong><ul>{curCase.editQuestions.map((q, i) => <li key={i}>{q}</li>)}</ul></section>}
             <div className="card">
               <div className="card-head">
                 <div className="card-title">
@@ -261,7 +281,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                       className="att-chip"
                       style={{ fontSize: 11, cursor: 'pointer' }}
                       onClick={() => onOpenRefModal('builtin')}
-                      title={`${t.term}: 표준 의학용어 사전 보기`}
+                      title={`${t.full} — ${t.ko} (${t.source})`}
                     >
                       {t.term}
                     </button>
@@ -304,14 +324,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               </div>
             )}
 
-            {curCase.aiCausalityNote && (
-              <div className="card" style={{ borderColor: 'var(--amber)', background: 'var(--amber-bg)' }}>
-                <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--ink)' }}>
-                  {curCase.aiCausalityNote}
-                </div>
-              </div>
-            )}
-
             <div className="card">
               <div className="card-head">
                 <div className="card-title"><span className="dot-ind amber" />인과성 · 중증도 판정</div>
@@ -322,28 +334,36 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   <button type="button" className="btn-xs" onClick={onOpenReportConfig}>도구 선택</button>
                 </div>
               </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+                <span>인과성 평가 기준</span>
+                <select aria-label="인과성 평가 기준" className="policy-select" value={policy} onChange={(e) => onChangePolicy(e.target.value as PolicyMode)} disabled={reviewBusy}>
+                  <option value="clinical">임상 실무형</option>
+                  <option value="strict">규제 감사형</option>
+                  <option value="academic">교육·연구형</option>
+                </select>
+              </label>
               <div className="eval-rows">
                 <button type="button" className="eval-row" onClick={() => onOpenEvalModal('who')}>
                   <span className="eval-row-name">
-                    WHO-UMC 등급 {reportConfig.evalTools.who && <span className="lit-role-tag" style={{ marginLeft: 4 }}>의견 반영</span>}
+                    WHO-UMC 등급 {reportConfig?.evalTools.who && <span className="lit-role-tag" style={{ marginLeft: 4 }}>의견 반영</span>}
                   </span>
                   <span className="eval-row-val">{curCase.evalSummary.who}</span>
                 </button>
                 <button type="button" className="eval-row" onClick={() => onOpenEvalModal('kor')}>
                   <span className="eval-row-name">
-                    한국형 v2.0 체크 {reportConfig.evalTools.kor && <span className="lit-role-tag" style={{ marginLeft: 4 }}>의견 반영</span>}
+                    한국형 v2.0 체크 {reportConfig?.evalTools.kor && <span className="lit-role-tag" style={{ marginLeft: 4 }}>의견 반영</span>}
                   </span>
                   <span className="eval-row-val">{curCase.evalSummary.kor}</span>
                 </button>
                 <button type="button" className="eval-row" onClick={() => onOpenEvalModal('naranjo')}>
                   <span className="eval-row-name">
-                    나란조 (Naranjo) {reportConfig.evalTools.naranjo && <span className="lit-role-tag" style={{ marginLeft: 4 }}>의견 반영</span>}
+                    나란조 (Naranjo) {reportConfig?.evalTools.naranjo && <span className="lit-role-tag" style={{ marginLeft: 4 }}>의견 반영</span>}
                   </span>
                   <span className="eval-row-val">{curCase.evalSummary.naranjo}</span>
                 </button>
                 <button type="button" className="eval-row" onClick={() => onOpenEvalModal('ctcae')}>
                   <span className="eval-row-name">
-                    CTCAE / 법정 SAE {reportConfig.evalTools.ctcae && <span className="lit-role-tag" style={{ marginLeft: 4 }}>의견 반영</span>}
+                    CTCAE / 법정 SAE {reportConfig?.evalTools.ctcae && <span className="lit-role-tag" style={{ marginLeft: 4 }}>의견 반영</span>}
                   </span>
                   <span className="eval-row-val">{curCase.evalSummary.ctcae}</span>
                 </button>
@@ -356,7 +376,10 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                     {curCase.evalSummary.conditions.map((cd) => (
                       <div key={cd.term} className="cond-item">
                         <span>•</span>
-                        <div><span className="term-tip" title={cd.tip}>{cd.term}</span> 적용 시 → <b>{cd.result}</b></div>
+                        <div>
+                          <div><span className="term-tip" title={cd.tip}>{cd.term}</span> 적용 시 → <b>{cd.result}</b></div>
+                          {cd.tip && <div style={{ fontSize: 10.5, color: 'var(--ink-soft)', marginTop: 1 }}>{cd.tip}</div>}
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -369,37 +392,43 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               </div>
             </div>
 
-            {curCase.evalSummary.doubts.length > 0 && (
-              <div className="card">
-                <div className="card-head">
-                  <div className="card-title"><span className="dot-ind amber" />확인 필요</div>
-                </div>
-                <div className="doubt-items">
-                  {curCase.evalSummary.doubts.map((d) => (
+            <div className="doubt-card">
+              <div className="speech-head">
+                <div className="speech-avatar">AI</div>
+                <div className="speech-bubble">선생님, 아래 항목을 한 번 확인해 보세요</div>
+              </div>
+              <div className="doubt-items">
+                {curCase.evalSummary.doubts.length > 0 ? (
+                  curCase.evalSummary.doubts.map((d) => (
                     <div key={d.id} className={`doubt-item ${d.resolved ? 'resolved' : ''}`}>
                       <div>{d.text}</div>
                       <div className="doubt-item-btns">
                         <button type="button" className="btn-xs primary" onClick={() => onAskDoubt(d.text)}>챗봇에 질문</button>
-                        <button type="button" className="btn-xs" onClick={() => onToggleDoubt(d.id)}>{d.resolved ? '다시 열기' : '확인 완료'}</button>
+                        <button type="button" className="btn-xs" onClick={() => onToggleDoubt(d.id)}>{d.resolved ? '다시 열기' : '✓ 확인 완료'}</button>
                       </div>
                     </div>
-                  ))}
-                </div>
+                  ))
+                ) : (
+                  <div className="doubt-item">추가 확인이 필요한 누락 사항이 없습니다.</div>
+                )}
               </div>
-            )}
+            </div>
 
             <div className="card">
               <div className="card-head">
                 <div className="card-title"><span className="dot-ind blue" />투약 · 증상 타임라인</div>
+                {onOpenTimelineModal && (
+                  <button type="button" className="btn-xs" onClick={onOpenTimelineModal}>가로 차트</button>
+                )}
               </div>
               {curCase.timeline.length > 0 ? (
                 <div className="tl-vert">
                   {curCase.timeline.map((t, i) => (
                     <div key={i} className="tl-node">
                       <div className="tl-time">{t.time}</div>
-                      <div className={`tl-dot ${t.adr ? 'adr' : ''} ${t.single ? 'single' : ''}`} />
+                      <div className={`tl-dot ${t.tag === '회복됨' ? 'recovered' : t.adr ? 'adr' : ''} ${t.single ? 'single' : ''}`} />
                       <div className="tl-body">
-                        <b>{t.label}</b><span className={`tl-badge ${t.adr ? 'adr' : ''}`}>{t.tag}</span>
+                        <b>{t.label}</b><span className={`tl-badge ${t.tag === '회복됨' ? 'recovered' : t.adr ? 'adr' : ''}`}>{t.tag}</span>
                         <div style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>{t.detail}</div>
                       </div>
                     </div>
@@ -407,6 +436,49 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 </div>
               ) : (
                 <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>기록 없음</div>
+              )}
+            </div>
+
+            <div className="card">
+              <div className="card-head">
+                <div className="card-title"><span className="dot-ind green" />의심약 · 병용약 문헌 근거</div>
+                <div style={{ display: 'flex', gap: 4 }}>
+                  {onFetchLiveLiterature && (
+                    <button type="button" className="btn-xs" onClick={onFetchLiveLiterature}>문헌 조회</button>
+                  )}
+                  {onOpenEvidenceModal && (
+                    <button type="button" className="btn-xs" onClick={onOpenEvidenceModal}>전체 근거표</button>
+                  )}
+                </div>
+              </div>
+              {curCase.evidence.length > 0 ? (
+                <div className="lit-stack">
+                  {curCase.evidence.map((item, idx) => (
+                    <div key={`${item.drug}_${idx}`} className="lit-card">
+                      <div className="lit-card-top">
+                        <span className="lit-drug">{item.drug}</span>
+                        <span className={`lit-role-tag ${item.role.includes('1순위') ? '' : 'concom'}`}>{item.role}</span>
+                      </div>
+                      <div className="lit-status">{item.status}</div>
+                      <div className="lit-quote">{item.quote}</div>
+                      <div className="lit-foot">
+                        <a href={item.url} target="_blank" rel="noopener noreferrer">{item.sourceLabel}</a>
+                        <button
+                          type="button"
+                          className="ico-btn"
+                          title="문헌 인용 복사"
+                          onClick={() => onCopyText(item.quote, '문헌 인용문을 복사했습니다.')}
+                        >
+                          <svg className="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                  약물명이 식별되면 약학정보원·허가사항 근거를 표시합니다.
+                </div>
               )}
             </div>
 
