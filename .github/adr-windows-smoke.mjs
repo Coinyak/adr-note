@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -43,9 +43,13 @@ try {
   const cdp = 'http://127.0.0.1:' + port;
   for (let attempts = 0; ; attempts++) {
     if (app.exitCode !== null) throw new Error('Installed app exited with ' + app.exitCode);
-    const ready = await fetch(cdp + '/json/version').then((response) => response.ok).catch(() => false);
+    const ready = await fetch(cdp + '/json/version', { signal: AbortSignal.timeout(2000) }).then((response) => response.ok).catch(() => false);
     if (ready) break;
-    if (attempts >= 60) throw new Error('Installed app did not open WebView2');
+    if (attempts >= 25) {
+      const diagnostic = "Get-Process -Name adr-note,msedgewebview2 -ErrorAction SilentlyContinue | Select-Object Id,ProcessName,MainWindowHandle,MainWindowTitle | Format-Table -AutoSize";
+      console.log(execFileSync('powershell.exe', ['-NoProfile', '-Command', diagnostic], { encoding: 'utf8' }));
+      throw new Error('The installed app WebView2 debugger did not respond');
+    }
     await setTimeout(1000);
   }
   browser = await chromium.connectOverCDP(cdp);
@@ -58,7 +62,7 @@ try {
   console.log('Installed app loaded ADR Note in native WebView2');
 
   const wizard = page.getByTestId('onboarding-wizard');
-  if (!(await wizard.isVisible())) await page.getByRole('button', { name: '설정', exact: true }).click();
+  await wizard.waitFor();
   await wizard.getByRole('button', { name: '자세한 설정' }).click();
   await page.getByRole('button', { name: 'AI · 모델', exact: true }).click();
   await page.getByPlaceholder('사내/커스텀 Base URL', { exact: false }).fill(baseUrl + '/v1');
