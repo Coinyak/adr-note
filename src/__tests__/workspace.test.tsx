@@ -349,6 +349,7 @@ describe('ADR Note workspace & home library integration', () => {
       expect(status.lastElementChild).toHaveTextContent(/규칙 평가 · 시간관계 .*중단 후 호전 .*대체 원인/);
       await act(async () => { finishEvaluation(null); });
       expect(status).toBeEmptyDOMElement();
+      expect(screen.getByText(/AI (?:<)?[\d.]+초 · 문헌 조회 (?:<)?[\d.]+초 · 규칙 판정 (?:<)?[\d.]+초/)).toBeInTheDocument();
     } finally {
       request.mockRestore();
       lookup.mockRestore();

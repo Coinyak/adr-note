@@ -1,3 +1,7 @@
+use super::{
+    stream_progress::{anthropic_event, ReviewReply},
+    ProviderKind,
+};
 use serde_json::Value;
 use std::process::Stdio;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -6,7 +10,8 @@ use tokio::process::Command;
 pub(super) async fn run(
     mut command: Command,
     stdin_prompt: Option<&str>,
-    report: impl Fn(String),
+    provider: &ProviderKind,
+    report: impl Fn(String) + Sync,
 ) -> Result<String, String> {
     command
         .stdin(if stdin_prompt.is_some() {
@@ -37,12 +42,12 @@ pub(super) async fn run(
         child.stdout().take(),
         child.stderr().take(),
     );
-    let stdout = stdout.expect("piped Codex stdout");
-    let mut stderr = stderr.expect("piped Codex stderr");
+    let stdout = stdout.expect("piped CLI stdout");
+    let mut stderr = stderr.expect("piped CLI stderr");
     let mut errors = Vec::new();
     let (status, output, _, write_result) = tokio::try_join!(
         child.wait(),
-        read_events(BufReader::new(stdout), report),
+        read_events(BufReader::new(stdout), provider, report),
         stderr.read_to_end(&mut errors),
         async {
             Ok(match (stdin, stdin_prompt) {
@@ -61,7 +66,7 @@ pub(super) async fn run(
     write_result.map_err(cli_io_error)?;
     output
         .reply
-        .ok_or_else(|| "구독 CLI 오류: Codex 응답이 없습니다.".to_owned())
+        .ok_or_else(|| "구독 CLI 오류: 모델 응답이 없습니다.".to_owned())
 }
 
 fn cli_io_error(error: std::io::Error) -> String {
@@ -69,21 +74,76 @@ fn cli_io_error(error: std::io::Error) -> String {
 }
 
 #[derive(Default)]
-struct CodexOutput {
+struct CliOutput {
     reply: Option<String>,
     turn_error: Option<String>,
 }
 
 async fn read_events(
     source: impl AsyncBufRead + Unpin,
-    report: impl Fn(String),
-) -> std::io::Result<CodexOutput> {
-    let mut output = CodexOutput::default();
+    provider: &ProviderKind,
+    report: impl Fn(String) + Sync,
+) -> std::io::Result<CliOutput> {
+    let mut output = CliOutput::default();
+    let mut partial = ReviewReply::new(&report);
+    let mut gemini_finished = false;
     let mut lines = source.lines();
     while let Some(line) = lines.next_line().await? {
         let Ok(event) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
+        if *provider != ProviderKind::CodexCli {
+            match (provider, event["type"].as_str()) {
+                (ProviderKind::ClaudeCli, Some("stream_event"))
+                    if event["parent_tool_use_id"].is_null() =>
+                {
+                    anthropic_event(&event["event"], &mut partial);
+                }
+                (ProviderKind::ClaudeCli, Some("result")) => {
+                    if event["is_error"] == true {
+                        output.turn_error = Some(
+                            event["result"]
+                                .as_str()
+                                .unwrap_or("Claude 작업 실패")
+                                .to_owned(),
+                        );
+                    } else {
+                        output.reply = event["result"].as_str().map(str::to_owned);
+                    }
+                }
+                (ProviderKind::GeminiCli, Some("message")) if event["role"] == "assistant" => {
+                    if let Some(content) = event["content"].as_str() {
+                        partial.text(content);
+                    }
+                }
+                (ProviderKind::GeminiCli, Some("tool_use")) => {
+                    partial.tool("실행", &event["tool_name"])
+                }
+                (ProviderKind::GeminiCli, Some("tool_result")) => {
+                    report(
+                        if event["status"] == "error" {
+                            "AI 도구 오류"
+                        } else {
+                            "AI 도구 완료"
+                        }
+                        .into(),
+                    );
+                }
+                (ProviderKind::GeminiCli, Some("result")) if event["status"] == "success" => {
+                    gemini_finished = true;
+                }
+                (ProviderKind::GeminiCli, Some("result")) if event["status"] == "error" => {
+                    output.turn_error = Some(
+                        event["error"]["message"]
+                            .as_str()
+                            .unwrap_or("Gemini 작업 실패")
+                            .to_owned(),
+                    );
+                }
+                _ => {}
+            }
+            continue;
+        }
         let item = &event["item"];
         let item_type = item["type"].as_str();
         match event["type"].as_str() {
@@ -100,6 +160,10 @@ async fn read_events(
             }
             _ => {}
         }
+    }
+    if gemini_finished && output.reply.is_none() && !partial.reply.trim().is_empty() {
+        partial.check_brief();
+        output.reply = Some(partial.reply);
     }
     Ok(output)
 }
@@ -169,9 +233,13 @@ mod tests {
     async fn delivers_search_and_exported_summary_before_final_reply() {
         let (input, mut writer) = tokio::io::duplex(4096);
         let (send, mut received) = tokio::sync::mpsc::unbounded_channel();
-        let read = tokio::spawn(read_events(BufReader::new(input), move |line| {
-            let _ = send.send(line);
-        }));
+        let read = tokio::spawn(read_events(
+            BufReader::new(input),
+            &ProviderKind::CodexCli,
+            move |line| {
+                let _ = send.send(line);
+            },
+        ));
         writer.write_all(concat!(
             "{\"type\":\"item.started\",\"item\":{\"type\":\"web_search\",\"query\":\"synthetic label\"}}\n",
             "{\"type\":\"item.completed\",\"item\":{\"type\":\"reasoning\",\"text\":\"**합성** 판단 요약\",\"content\":[\"raw text\"]}}\n",
@@ -195,6 +263,34 @@ mod tests {
         assert_eq!(
             read.await.unwrap().unwrap().reply.as_deref(),
             Some("final report")
+        );
+    }
+
+    #[tokio::test]
+    async fn collects_claude_and_gemini_visible_messages() {
+        let claude = concat!(
+            "{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"private\"}}}\n",
+            "{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"visible\"}}}\n",
+            "{\"type\":\"result\",\"is_error\":false,\"result\":\"final Claude reply\"}\n",
+        );
+        let gemini = concat!(
+            "{\"type\":\"message\",\"role\":\"user\",\"content\":\"ignored\"}\n",
+            "{\"type\":\"message\",\"role\":\"assistant\",\"content\":\"final Gemini reply\",\"delta\":true}\n",
+            "{\"type\":\"result\",\"status\":\"success\"}\n",
+        );
+        let reports = std::sync::Mutex::new(Vec::new());
+        let report = |line| reports.lock().unwrap().push(line);
+        let first = read_events(claude.as_bytes(), &ProviderKind::ClaudeCli, report)
+            .await
+            .unwrap();
+        let second = read_events(gemini.as_bytes(), &ProviderKind::GeminiCli, report)
+            .await
+            .unwrap();
+        assert_eq!(first.reply.as_deref(), Some("final Claude reply"));
+        assert_eq!(second.reply.as_deref(), Some("final Gemini reply"));
+        assert_eq!(
+            *reports.lock().unwrap(),
+            ["AI 추론 중", "AI 검토의견 작성 중", "AI 검토의견 작성 중"]
         );
     }
 }

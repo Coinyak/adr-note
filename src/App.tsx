@@ -1306,6 +1306,11 @@ export const App: React.FC = () => {
       ? undefined
       : startMascotWork({ caseId: snap.id, activity: 'review', controller });
     const reportProgress = (message: string) => showReviewProgress(controller, message);
+    const timings: string[] = [];
+    const recordTime = (stage: string, start: number) => {
+      const elapsed = (performance.now() - start) / 1000;
+      timings.push(`${stage} ${elapsed < 0.01 ? '<0.01' : elapsed.toFixed(2)}초`);
+    };
     setReviewBusy(true);
     setReviewError('');
     try {
@@ -1320,6 +1325,7 @@ export const App: React.FC = () => {
       let confirmProposals: StructuredProposal[] = [];
 
       if (!opts?.skipAi) {
+        const aiStarted = performance.now();
         reportProgress('보고서를 준비하고 AI에 검토 요청 중');
         const promptText =
           opts?.userPrompt ||
@@ -1340,6 +1346,7 @@ export const App: React.FC = () => {
           signal,
           onProgress: reportProgress,
         });
+        if (live.ok || !live.offlinePreview) recordTime('AI', aiStarted);
         if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
 
         if (live.ok) {
@@ -1405,6 +1412,7 @@ export const App: React.FC = () => {
       }
 
       // Live literature for every suspect drug (reaction-matched paragraphs when available)
+      const literatureStarted = performance.now();
       const collectedLit = await new Promise<LiteratureItem[]>((resolve) => {
         const done = (items: LiteratureItem[]) => { signal.removeEventListener('abort', abort); resolve(items); };
         const abort = () => done([]);
@@ -1412,6 +1420,7 @@ export const App: React.FC = () => {
         void fetchEvidenceForCase(working, signal, reportProgress).then(done, () => done([]));
         if (signal.aborted) abort();
       });
+      recordTime('문헌 조회', literatureStarted);
       if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
       if (collectedLit.length > 0) {
         working = { ...working, evidence: collectedLit };
@@ -1421,10 +1430,12 @@ export const App: React.FC = () => {
       reportProgress('규칙으로 인과성 평가 중');
       // Quantitative causality via Rust engine (or local fallback)
       const prevWho = working.evalSummary.who;
+      const ruleStarted = performance.now();
       working = await applyCaseCausalityFromFacts(working, policy, undefined, {
         recomputePairs: !hasNewAiPairs,
         onProgress: reportProgress,
       });
+      recordTime('규칙 판정', ruleStarted);
       if (working.evalSummary.who !== prevWho && working.evalSummary.who !== '미평가') {
         changedCount += 1;
       }
@@ -1472,15 +1483,16 @@ export const App: React.FC = () => {
             : `리뷰 완료: WHO-UMC ${finalCase.evalSummary.who}, 한국형 ${finalCase.evalSummary.kor} (총 ${Math.max(1, changedCount)}개 항목 반영)`
           : '리뷰 완료 (변경 사항 없음 — 의심약 또는 이상반응 행을 입력하면 정량 인과성이 계산됩니다)';
       const reviewSummary = [summary, ...pairLines, finalCase.opinion].filter(Boolean).join('\n\n');
+      const reviewMeta = [aiMeta, ...timings].join(' · ');
       if (!opts?.userPrompt) {
         const messages = chatThreadsRef.current.find(t => t.id === reviewThread)?.messages || [];
-        commitMessagesToThread(reviewThread, [...messages, { id: `review_${Date.now()}`, sender: 'ai', text: reviewSummary, meta: aiMeta }]);
+        commitMessagesToThread(reviewThread, [...messages, { id: `review_${Date.now()}`, sender: 'ai', text: reviewSummary, meta: reviewMeta }]);
       }
       showToast(summary);
       return {
         ok: !aiConnError && !aiFormatError,
         summary: reviewSummary,
-        meta: aiMeta,
+        meta: reviewMeta,
         formatError: aiFormatError,
         error: aiConnError || undefined,
         offlinePreview: aiOfflinePreview,

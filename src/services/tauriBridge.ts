@@ -174,7 +174,7 @@ export async function sendLlmChatSafe(params: {
       const provider = config.provider === 'auto' ? '자동 선택' : (PROVIDER_GROUP_META[config.provider]?.company ?? config.provider);
       const model = config.model ? ` · ${config.model}` : '';
       onProgress?.(`${retrying ? 'AI 재시도' : 'AI 응답 대기 중'} · ${provider}${model}`);
-      const progress = onProgress && (config.provider === 'codexCli' || config.provider === 'auto')
+      const progress = onProgress
         ? await createProgressChannel((message) => {
             if (!params.signal?.aborted) onProgress(message);
           })

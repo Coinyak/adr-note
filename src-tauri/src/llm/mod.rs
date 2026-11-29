@@ -1,4 +1,7 @@
-mod codex_progress;
+mod cli_progress;
+mod stream_progress;
+
+use stream_progress::ApiFormat;
 
 use crate::clinical::phi::{mask_phi, unmask_phi};
 use serde::{Deserialize, Serialize};
@@ -979,7 +982,7 @@ pub async fn send_llm_chat(
     }
     let names_ref: Vec<&str> = req.patient_names.iter().map(String::as_str).collect();
     const PROMPT_SPLIT: &str = "\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n";
-    let (masked_system, masked_user, mask_tokens) = if phi_active {
+    let (mut masked_system, masked_user, mask_tokens) = if phi_active {
         let combined = format!("{}{PROMPT_SPLIT}{}", req.system_prompt, req.user_prompt);
         let masked = mask_phi(&combined, &names_ref);
         let (sys_part, usr_part) = masked
@@ -991,6 +994,16 @@ pub async fn send_llm_chat(
         (req.system_prompt.clone(), req.user_prompt.clone(), Default::default())
     };
 
+    let streaming = progress.is_some();
+    if streaming && effective != ProviderKind::CodexCli {
+        masked_system.push_str("\n공개 답변의 첫 줄은 '검토 요지: '로 시작하고, 판정에 사용한 핵심 근거를 한 문장으로 적으세요. 다음 줄부터 요청받은 JSON 블록 형식을 따르세요.");
+    }
+    let report = |message: String| {
+        if let Some(channel) = &progress {
+            let message = if phi_active { mask_phi(&message, &names_ref).masked_text } else { message };
+            let _ = channel.send(message);
+        }
+    };
     let full_prompt = format!("{masked_system}\n\n[사용자 요청]\n{masked_user}");
 
     let resolved_model = if !req.config.model.trim().is_empty() {
@@ -1031,13 +1044,20 @@ pub async fn send_llm_chat(
 
         let mut command = Command::new(bin);
         command.stdin(Stdio::null()).kill_on_drop(true);
-        let codex_stream = progress.filter(|_| effective == ProviderKind::CodexCli);
-        let raw_reply = if let Some(channel) = codex_stream {
-            command.arg("exec").args(["--json", "-c", r#"model_reasoning_summary="auto""#]).args(&args[1..]);
-            codex_progress::run(command, is_windows_batch.then_some(full_prompt.as_str()), |message| {
-                let message = if phi_active { mask_phi(&message, &names_ref).masked_text } else { message };
-                let _ = channel.send(message);
-            }).await?
+        let raw_reply = if streaming {
+            match effective {
+                ProviderKind::CodexCli => {
+                    command.arg("exec").args(["--json", "-c", r#"model_reasoning_summary="auto""#]).args(&args[1..]);
+                }
+                ProviderKind::ClaudeCli => {
+                    command.args(["--output-format", "stream-json", "--verbose", "--include-partial-messages"]).args(&args);
+                }
+                ProviderKind::GeminiCli => {
+                    command.args(["--output-format", "stream-json"]).args(&args);
+                }
+                _ => unreachable!("only subscription CLI providers build command arguments"),
+            }
+            cli_progress::run(command, is_windows_batch.then_some(full_prompt.as_str()), &effective, report).await?
         } else {
             command.args(&args);
             let run = async {
@@ -1138,7 +1158,7 @@ pub async fn send_llm_chat(
             };
             let mut body_map = serde_json::Map::new();
             body_map.insert("model".into(), serde_json::json!(model));
-            body_map.insert("stream".into(), serde_json::json!(false));
+            body_map.insert("stream".into(), serde_json::json!(streaming));
             body_map.insert(
                 "messages".into(),
                 serde_json::json!([
@@ -1167,8 +1187,7 @@ pub async fn send_llm_chat(
             if !resp.status().is_success() {
                 return Err(format!("Ollama 오류 ({}): {}", resp.status(), resp.text().await.unwrap_or_default()));
             }
-            let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-            json["message"]["content"].as_str().unwrap_or_default().to_string()
+            stream_progress::read_http(resp, ApiFormat::Ollama, streaming, &report).await?
         }
         ProviderKind::OpenAiApi | ProviderKind::OpenRouterApi | ProviderKind::CustomOpenAi => {
             let (url, secret_name, default_model) = match effective {
@@ -1226,20 +1245,39 @@ pub async fn send_llm_chat(
             {
                 body_map.insert("reasoning_effort".into(), serde_json::json!(effort));
             }
-            let mut req_builder = client.post(&url);
-            if let Some(key) = optional_key {
-                req_builder = req_builder.bearer_auth(key);
+            if streaming {
+                body_map.insert("stream".into(), serde_json::json!(true));
             }
-            let resp = req_builder
-                .json(&serde_json::Value::Object(body_map))
-                .send()
-                .await
+            let post = |body: &serde_json::Map<String, serde_json::Value>| {
+                let mut builder = client.post(&url);
+                if let Some(key) = &optional_key {
+                    builder = builder.bearer_auth(key);
+                }
+                builder.json(body).send()
+            };
+            let mut resp = post(&body_map).await
                 .map_err(|e| format!("API 호출 실패: {}", error_with_sources(&e)))?;
+            let mut read_stream = streaming;
+            if !resp.status().is_success() && streaming && effective == ProviderKind::CustomOpenAi {
+                let status = resp.status();
+                let error = resp.text().await.unwrap_or_default();
+                let message = error.to_ascii_lowercase();
+                if matches!(status.as_u16(), 400 | 422) && message.contains("stream")
+                    && ["not support", "unsupported", "not allowed", "unexpected"].iter().any(|text| message.contains(text))
+                {
+                    report("AI 연결 · 전체 응답 방식으로 전환".into());
+                    body_map.remove("stream");
+                    resp = post(&body_map).await
+                        .map_err(|e| format!("API 호출 실패: {}", error_with_sources(&e)))?;
+                    read_stream = false;
+                } else {
+                    return Err(format!("API 오류 ({status}): {error}"));
+                }
+            }
             if !resp.status().is_success() {
                 return Err(format!("API 오류 ({}): {}", resp.status(), resp.text().await.unwrap_or_default()));
             }
-            let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-            json["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_string()
+            stream_progress::read_http(resp, ApiFormat::OpenAi, read_stream, &report).await?
         }
         ProviderKind::AnthropicApi => {
             let key = load_secret("anthropic_api_key")?
@@ -1271,6 +1309,7 @@ pub async fn send_llm_chat(
                 .json(&serde_json::json!({
                     "model": model,
                     "max_tokens": 2048,
+                    "stream": streaming,
                     "system": masked_system,
                     "messages": [{ "role": "user", "content": user_content }]
                 }))
@@ -1280,8 +1319,7 @@ pub async fn send_llm_chat(
             if !resp.status().is_success() {
                 return Err(format!("Anthropic 오류 ({}): {}", resp.status(), resp.text().await.unwrap_or_default()));
             }
-            let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-            json["content"][0]["text"].as_str().unwrap_or_default().to_string()
+            stream_progress::read_http(resp, ApiFormat::Anthropic, streaming, &report).await?
         }
         ProviderKind::GeminiApi => {
             let key = load_secret("gemini_api_key")?
@@ -1291,7 +1329,8 @@ pub async fn send_llm_chat(
             if !model.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')) {
                 return Err("올바르지 않은 Gemini 모델명입니다.".into());
             }
-            let url = format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent");
+            let method = if streaming { "streamGenerateContent?alt=sse" } else { "generateContent" };
+            let url = format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:{method}");
             let mut parts = vec![serde_json::json!({ "text": masked_user })];
             for img in &req.images_base64 {
                 let (mime, b64) = parse_data_url_image(img);
@@ -1315,8 +1354,7 @@ pub async fn send_llm_chat(
             if !resp.status().is_success() {
                 return Err(format!("Gemini 오류 ({}): {}", resp.status(), resp.text().await.unwrap_or_default()));
             }
-            let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-            json["candidates"][0]["content"]["parts"][0]["text"].as_str().unwrap_or_default().to_string()
+            stream_progress::read_http(resp, ApiFormat::Gemini, streaming, &report).await?
         }
         _ => return Err("지원되지 않는 프로바이더입니다.".into()),
     };

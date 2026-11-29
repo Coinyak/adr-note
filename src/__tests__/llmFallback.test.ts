@@ -2,7 +2,12 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { LlmConfig } from '../types/adr';
 
 const mockInvoke = vi.hoisted(() => vi.fn());
-vi.mock('@tauri-apps/api/core', () => ({ invoke: mockInvoke }));
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: mockInvoke,
+  Channel: class {
+    constructor(readonly onmessage: (message: string) => void) {}
+  },
+}));
 import { sendLlmChatSafe } from '../services/tauriBridge';
 
 const config: LlmConfig = {
