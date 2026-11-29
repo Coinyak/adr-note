@@ -9,6 +9,9 @@ describe('자동 모델 표시', () => {
   test('이전 빈 선택에서 새로 발견한 모델을 자동 표시한다', () => {
     expect(getVisibleModelsForProvider(provider, { ...config, visibleModels: { codexCli: [] } })).toEqual(provider.models);
   });
+  test('이전 설정에서 일부 모델을 선택했어도 새로 발견된 모델을 표시한다', () => {
+    expect(getVisibleModelsForProvider(provider, { ...config, visibleModels: { codexCli: ['gpt-6.2-sol'] } })).toEqual(provider.models);
+  });
   test('사용자가 명시적으로 전체 해제한 경우는 유지한다', () => {
     expect(getVisibleModelsForProvider(provider, { ...config, visibleModels: { codexCli: [] }, visibleModelModes: { codexCli: 'manual' } })).toEqual([]);
   });

@@ -17,7 +17,7 @@ export const PROVIDER_GROUP_META: Record<Exclude<ProviderKind, 'auto'>, { compan
 export function getVisibleModelsForProvider(p: ProviderStatus, llmConfig: LlmConfig): string[] {
   const vm = llmConfig.visibleModels;
   const mode = llmConfig.visibleModelModes?.[p.id];
-  if (mode === 'auto' || (!mode && p.id === 'codexCli' && (!vm || !vm[p.id]?.length))) {
+  if (mode === 'auto' || (!mode && p.id === 'codexCli')) {
     return Array.from(new Set(p.models || []));
   }
   if (vm && Object.prototype.hasOwnProperty.call(vm, p.id)) {
