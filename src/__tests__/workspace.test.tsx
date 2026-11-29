@@ -360,9 +360,22 @@ describe('ADR Note workspace & home library integration', () => {
     fireEvent.click(screen.getByTitle('실행 취소'));
     expect(detailEditor.textContent).toContain('중단햇고');
 
+    const workspaceToolbar = screen.getByRole('toolbar', { name: '문서 서식' }).parentElement!;
+    const rightPane = document.getElementById('rightPane')!;
+    const rerunEdit = within(workspaceToolbar).getByRole('button', { name: '다시 첨삭' });
+    expect(within(rightPane).queryByRole('button', { name: '다시 첨삭' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /분석 패널/ }));
+    expect(document.getElementById('workspaceGrid')).toHaveClass('right-hidden');
+    fireEvent.click(rerunEdit);
+    await waitFor(() => expect(rerunEdit).toBeEnabled());
+    expect(screen.getByTestId('ruby-inline-editor')).toHaveTextContent('중단하였고');
+    expect(detailEditor.textContent).toContain('중단햇고');
+    fireEvent.click(screen.getByRole('button', { name: /분석 패널/ }));
+
     // 2. Editable KAERS tables with clean empty defaults & invalid date warning
     fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
     await screen.findByRole('button', { name: '자동 판정' });
+    await waitFor(() => expect(within(workspaceToolbar).getByRole('button', { name: '다시 리뷰' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: '+ 이상반응 행 추가' }));
     fireEvent.click(screen.getByRole('button', { name: '+ 의심약 추가' }));
 
@@ -377,7 +390,7 @@ describe('ADR Note workspace & home library integration', () => {
     fireEvent.change(screen.getByLabelText('이상반응 발현일 1'), { target: { value: '20261115' } });
     fireEvent.change(screen.getByLabelText('이상반응 회복여부 1'), { target: { value: '회복됨' } });
 
-    const suspDrugInp = screen.getByLabelText('의심약명 1') as HTMLInputElement;
+    const suspDrugInp = screen.getByLabelText('의심약명 1') as HTMLTextAreaElement;
     expect(suspDrugInp.value).toBe('');
     fireEvent.change(suspDrugInp, { target: { value: 'Vancomycin 1g IV' } });
     fireEvent.change(screen.getByLabelText('의심약 용량 1'), { target: { value: '1g' } });
@@ -431,6 +444,9 @@ describe('ADR Note workspace & home library integration', () => {
 
     // Sample case opens at step 3 (review) with 4 eval rows in RightPanel
     const rightPane = document.getElementById('rightPane')!;
+
+    expect(within(rightPane).queryByText('의견 반영')).not.toBeInTheDocument();
+    expect(within(rightPane).getByRole('combobox', { name: '인과성 평가 기준' })).toHaveValue('clinical');
 
     // 1. Clicking "한국형 v2.0 체크" opens the modal directly on the kor tab with 8 items & chk-badges
     fireEvent.click(within(rightPane).getByRole('button', { name: /한국형 v2.0 체크/ }));

@@ -19,5 +19,6 @@ reviews:
       instructions: |
         한글 IME 조합 안전성, KAERS/E2B(R3) 공식 코드 선택지 무결성,
         Tauri invoke 오류 처리 및 UI 내 이모지·내부 시스템 용어 노출 여부를 검토하세요.
+        docs/development-wiki/workspace.md에 기록된 사용자 동작과 비교해 관련 UI 회귀도 확인하세요.
 chat:
   auto_reply: true
