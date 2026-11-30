@@ -76,12 +76,11 @@ jobs:
             gh api --method DELETE "repos/$env:GITHUB_REPOSITORY/git/refs/tags/$tag" | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "Failed to remove leftover tag $tag" }
           }
-          $assets = @(
-            @(Get-ChildItem 'src-tauri/target/release/bundle/nsis/*.exe').FullName
-            @(Get-ChildItem 'src-tauri/target/release/bundle/msi/*.msi').FullName
-            @(Get-ChildItem 'src-tauri/target/release/bundle/nsis/*.exe.sig').FullName
-            @(Get-ChildItem 'src-tauri/target/release/bundle/msi/*.msi.sig').FullName
-          )
+          $assets = @()
+          $assets += @(Get-ChildItem 'src-tauri/target/release/bundle/nsis/*.exe').FullName
+          $assets += @(Get-ChildItem 'src-tauri/target/release/bundle/msi/*.msi').FullName
+          $assets += @(Get-ChildItem 'src-tauri/target/release/bundle/nsis/*.exe.sig').FullName
+          $assets += @(Get-ChildItem 'src-tauri/target/release/bundle/msi/*.msi.sig').FullName
           if ($assets.Count -ne 4) { throw 'Expected both installers and both signatures' }
           gh release create $tag $assets --target $env:GITHUB_SHA --draft --prerelease --title "ADR Note $version (개인용)" --notes 'Windows 개인용 업데이트입니다.'
           if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
