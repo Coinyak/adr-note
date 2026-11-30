@@ -42,11 +42,12 @@ import {
 } from './services/tauriBridge';
 import './styles/app.css';
 import type {
-  FixSuggestion,
   AdrCase,
   AdrRow,
+  ChatChoiceId,
   ChatMessage,
   ChatScope,
+  ChatSendOptions,
   ChatThread,
   CustomRule,
   DeskTheme,
@@ -72,6 +73,13 @@ import {
   classifyChatIntent,
   reasoningEffortNote,
 } from './utils/chatPrompt';
+import {
+  buildAmbiguousChatChoice,
+  isChatOnlyRequest,
+  messagesBeforeEditedRequest,
+  parseProposalFollowup,
+  resolveLocalChatAction,
+} from './utils/chatActions';
 import {
   applyAllStructuredProposals,
   applyFixAtOffset,
@@ -289,6 +297,36 @@ export async function buildPairEvalsForCase(
 type MascotWork = { activity: MascotActivity; controller: AbortController } & ({ threadId: string } | { caseId: string });
 type PendingMascotWork = MascotWork & { startedAt: number };
 
+type ChatProposalUndo = {
+  caseId: string;
+  label: string;
+  before: Partial<AdrCase>;
+  expected: Partial<AdrCase>;
+};
+
+type ChatThreadCommitMeta = {
+  parentThreadId?: string;
+  sourceMessageId?: string;
+  title?: string;
+};
+
+const CHAT_FIX_UNDO_FIELDS: readonly (keyof AdrCase)[] = ['detail', 'fixes', 'originalDetail'];
+const CHAT_STRUCTURED_UNDO_FIELDS: Record<StructuredProposal['kind'], readonly (keyof AdrCase)[]> = {
+  title: ['title', 'isBlank', 'pendingProposals'],
+  patient: ['showMeta', 'meta', 'patientName', 'regNo', 'sexAge', 'dept', 'dx', 'isBlank', 'pendingProposals'],
+  adr: ['adrRows', 'suspectedDrug', 'shortLabel', 'severityRank', 'timeline', 'isBlank', 'pendingProposals'],
+  suspect: ['suspectRows', 'suspectedDrug', 'shortLabel', 'severityRank', 'timeline', 'isBlank', 'pendingProposals'],
+  concom: ['concomRows', 'suspectedDrug', 'shortLabel', 'severityRank', 'timeline', 'isBlank', 'pendingProposals'],
+  causality: ['evalSummary', 'pendingProposals'],
+  opinion: ['opinion', 'showOpinion', 'customOpinionEdited', 'isBlank', 'pendingProposals'],
+  split: [],
+  symptomGroup: ['adrRows', 'evalSummary', 'suspectedDrug', 'shortLabel', 'severityRank', 'timeline', 'isBlank', 'pendingProposals'],
+};
+
+function snapshotCaseFields(target: AdrCase, fields: readonly (keyof AdrCase)[]): Partial<AdrCase> {
+  return Object.fromEntries(fields.map((field) => [field, target[field]])) as Partial<AdrCase>;
+}
+
 export const App: React.FC = () => {
   const [view, setView] = useState<'home' | 'editor'>('home');
   const [theme, setTheme] = useState<DeskTheme>('clean');
@@ -339,6 +377,8 @@ export const App: React.FC = () => {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('ai');
   const [modalSubTab, setModalSubTab] = useState<string>('wiki');
   const [toastMsg, setToastMsg] = useState<string>('');
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => { if (toastTimerRef.current) clearTimeout(toastTimerRef.current); }, []);
   const [editBusy, setEditBusy] = useState(false);
   const [editStatusMsg, setEditStatusMsg] = useState<string>('');
   const [reviewBusy, setReviewBusy] = useState(false);
@@ -358,6 +398,14 @@ export const App: React.FC = () => {
   activeThreadIdRef.current = activeThreadId;
   const chatThreadsRef = useRef<ChatThread[]>(chatThreads);
   chatThreadsRef.current = chatThreads;
+  const pendingMascotWorkRef = useRef<PendingMascotWork[]>(pendingMascotWork);
+  pendingMascotWorkRef.current = pendingMascotWork;
+  const pendingChoicePayloadsRef = useRef(new Map<string, {
+    attachmentLabels: string[];
+    imagesBase64: string[];
+    attachedTexts: string[];
+  }>());
+  const lastChatProposalUndoRef = useRef<ChatProposalUndo | null>(null);
   const latestSettingsRef = useRef<PersistedSettings>({
     onboardingDone: false,
     policy,
@@ -569,7 +617,8 @@ export const App: React.FC = () => {
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
-    setTimeout(() => setToastMsg((prev) => (prev === msg ? '' : prev)), 2600);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToastMsg((prev) => (prev === msg ? '' : prev)), 2600);
   };
 
   const updateCaseById = (
@@ -702,17 +751,33 @@ export const App: React.FC = () => {
     setActiveModal(m);
   };
 
-  const commitMessagesToThread = (threadId: string, nextMessages: ChatMessage[]) => {
+  const commitMessagesToThread = (
+    threadId: string,
+    nextMessages: ChatMessage[],
+    meta: ChatThreadCommitMeta = {},
+  ) => {
     if (activeThreadIdRef.current === threadId) {
       setMessages(nextMessages);
     }
     if (nextMessages.length === 0) return;
     const firstUser = nextMessages.find((m) => m.sender === 'user');
-    const title = (firstUser?.text || '대화').replace(/^\[[^\]]+\]\s*/, '').slice(0, 34) || '대화';
-    const updatedAt = new Date().toISOString().slice(0, 10);
     const previous = chatThreadsRef.current.find((t) => t.id === threadId);
+    const derivedTitle = (firstUser?.text || '대화').replace(/^\[[^\]]+\]\s*/, '').slice(0, 34) || '대화';
+    const title = meta.title || (previous?.parentThreadId ? previous.title : derivedTitle);
+    const updatedAt = new Date().toISOString().slice(0, 10);
     const rest = chatThreadsRef.current.filter((t) => t.id !== threadId);
-    const next = [{ id: threadId, caseId: previous ? previous.caseId : curCase.id, title, updatedAt, messages: nextMessages }, ...rest].slice(0, 20);
+    const nextThread: ChatThread = {
+      id: threadId,
+      caseId: previous ? previous.caseId : curCase.id,
+      ...(previous?.parentThreadId ? { parentThreadId: previous.parentThreadId } : {}),
+      ...(previous?.sourceMessageId ? { sourceMessageId: previous.sourceMessageId } : {}),
+      ...(meta.parentThreadId ? { parentThreadId: meta.parentThreadId } : {}),
+      ...(meta.sourceMessageId ? { sourceMessageId: meta.sourceMessageId } : {}),
+      title,
+      updatedAt,
+      messages: nextMessages,
+    };
+    const next = [nextThread, ...rest].slice(0, 20);
     chatThreadsRef.current = next;
     setChatThreads(next);
     persistSettings({ chatThreads: next });
@@ -734,6 +799,8 @@ export const App: React.FC = () => {
   };
 
   const handleDeleteThread = (id: string) => {
+    const deletedThread = chatThreadsRef.current.find((thread) => thread.id === id);
+    deletedThread?.messages.forEach((message) => pendingChoicePayloadsRef.current.delete(message.id));
     const next = chatThreadsRef.current.filter((t) => t.id !== id);
     chatThreadsRef.current = next;
     setChatThreads(next);
@@ -808,10 +875,15 @@ export const App: React.FC = () => {
     setChatScope(nextStep === 1 ? 'write' : nextStep === 2 ? 'edit' : 'review');
     setPendingStepConfirm(null);
     if (casesRef.current.some((c) => c.id === curCase.id)) {
-      updateCaseById(curCase.id, (p) => ({ ...p, lastStep: nextStep }));
+      updateCaseById(curCase.id, (p) => {
+        return {
+          ...p,
+          originalDetail: nextStep >= 2 ? p.originalDetail ?? p.detail : p.originalDetail,
+          lastStep: nextStep,
+        };
+      });
     }
   };
-
   const handleCreateNewDoc = () => {
     const blank = createBlankCase();
     handleNewThread();
@@ -829,6 +901,9 @@ export const App: React.FC = () => {
     if (!target) return;
     handleNewThread();
     const restoredStep = target.lastStep ?? (target.isBlank ? 1 : 3);
+    if (restoredStep >= 2 && target.originalDetail === undefined) {
+      updateCaseById(target.id, (p) => ({ ...p, originalDetail: p.detail }));
+    }
     setCurCaseId(target.id);
     setCurStep(restoredStep);
     setChatScope(restoredStep === 1 ? 'write' : restoredStep === 2 ? 'edit' : 'review');
@@ -1002,6 +1077,7 @@ export const App: React.FC = () => {
     userPrompt: string;
     patientNames: string[];
     imagesBase64?: string[];
+    proofread?: boolean;
     signal?: AbortSignal;
   }) => {
     const first = await sendLlmChatSafe({
@@ -1010,6 +1086,7 @@ export const App: React.FC = () => {
       userPrompt: opts.userPrompt,
       patientNames: opts.patientNames,
       imagesBase64: opts.imagesBase64 || [],
+      proofread: opts.proofread,
       signal: opts.signal,
     });
     if (!first.ok) return { live: first, parsed: null };
@@ -1022,6 +1099,7 @@ export const App: React.FC = () => {
       userPrompt: opts.userPrompt,
       patientNames: opts.patientNames,
       imagesBase64: [],
+      proofread: opts.proofread,
       signal: opts.signal,
     });
     if (opts.signal?.aborted) return { live: retry, parsed: null };
@@ -1176,6 +1254,7 @@ export const App: React.FC = () => {
         systemPrompt: effortNote ? `${sys}\n\n${effortNote}` : sys,
         userPrompt: promptText,
         patientNames: collectPatientNames(snap, promptText),
+        proofread: true,
         signal,
       });
       if (signal.aborted) {
@@ -1184,8 +1263,9 @@ export const App: React.FC = () => {
         return { ok: false, fixCount: 0, proposalCount: 0, cleanReply: msg, meta: '중단됨', error: msg };
       }
 
-      const keepTypo = (f: FixSuggestion) => f.type === 'spell' && f.orig.replace(/\s/g, '') !== f.sugg.replace(/\s/g, '');
-      const localFixes = detectLocalStyleAndTypoFixes(sourceText, customDict).filter(keepTypo);
+      // Local fallback stays spelling-only; clinical changes require an explicit
+      // AI proposal against the exact source and remain subject to user review.
+      const localFixes = detectLocalStyleAndTypoFixes(sourceText, customDict).filter((f) => f.type === 'spell' && f.orig !== f.sugg);
       if (!live.ok) {
         updateCaseById(snap.id, (prev) => ({
           ...prev,
@@ -1254,7 +1334,10 @@ export const App: React.FC = () => {
         undefined,
         parsed.data.edits || [],
         customDict
-      ).filter(keepTypo);
+      ).filter((f) => f.orig !== f.sugg && (f.type === 'spell' || f.id.startsWith('fx_ai_')))
+        .map((f) => f.type === 'clinical'
+          ? { ...f, typeLabel: '임상 맥락 · 근거 확인', desc: `${f.desc} 원문과 표의 근거를 확인한 후 적용해 주세요.` }
+          : f);
       const proposals = buildStructuredProposals({ ...parsed.data, opinion: undefined }, snap, parsed.warnings);
       updateCaseById(snap.id, (prev) => ({
         ...prev,
@@ -1265,9 +1348,10 @@ export const App: React.FC = () => {
         lastStep: 2,
       }));
       const total = aiFixes.length + proposals.length;
+      const tableProposalCount = proposals.filter((proposal) => ['adr', 'suspect', 'concom'].includes(proposal.kind)).length;
       const summary =
         total > 0
-          ? `첨삭 제안 ${aiFixes.length}건${proposals.length > 0 ? ` 및 구조화 제안 ${proposals.length}건` : ''}을 준비했습니다. 적용 전까지 본문은 변경되지 않습니다.`
+          ? `첨삭 제안 ${aiFixes.length}건${proposals.length > 0 ? ` 및 구조화 제안 ${proposals.length}건` : ''}을 준비했습니다.${tableProposalCount > 0 ? ` 표 제안 ${tableProposalCount}건은 오른쪽에서 확인한 뒤 [모두 적용]을 눌러 주세요.` : ''} 적용 전까지 본문은 변경되지 않습니다.`
           : 'AI가 수정할 부분을 찾지 못했습니다.';
       setEditStatusMsg(summary);
       return {
@@ -1431,6 +1515,7 @@ export const App: React.FC = () => {
       if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
       const finalCase: AdrCase = {
         ...working,
+        originalDetail: working.originalDetail ?? working.detail,
         showOpinion: true,
         lastStep: 3,
         timeline: nextTimeline,
@@ -1482,35 +1567,237 @@ export const App: React.FC = () => {
     showToast(skipped ? '설정은 상단 [설정]에서 언제든 바꿀 수 있습니다.' : '설정을 저장했습니다.');
   };
 
+  const handleProposalFollowup = (
+    targetCase: AdrCase,
+    threadId: string,
+    afterUser: ChatMessage[],
+    text: string,
+  ): boolean => {
+    const action = parseProposalFollowup(text);
+    if (!action) return false;
+
+    const reply = (message: string, meta = '제안 조작') => {
+      commitMessagesToThread(threadId, [
+        ...afterUser,
+        { id: `a_${Date.now()}`, sender: 'ai', text: message, meta },
+      ]);
+    };
+
+    if (action.kind === 'undo') {
+      const undo = lastChatProposalUndoRef.current;
+      if (!undo || undo.caseId !== targetCase.id) {
+        reply('되돌릴 대화형 제안 적용 기록이 없어요. 오른쪽 제안 카드의 되돌리기 버튼을 사용해 주세요.');
+        return true;
+      }
+      const changedAfterApply = Object.entries(undo.expected).some(([field, expected]) =>
+        JSON.stringify(targetCase[field as keyof AdrCase]) !== JSON.stringify(expected)
+      );
+      if (changedAfterApply) {
+        lastChatProposalUndoRef.current = null;
+        reply('적용 뒤 해당 항목이 바뀌어 자동으로 되돌리지 않았어요. 현재 값을 확인하고 오른쪽 제안 카드에서 직접 되돌려 주세요.');
+        return true;
+      }
+      updateCaseById(targetCase.id, (prev) => ({ ...prev, ...undo.before }), true);
+      lastChatProposalUndoRef.current = null;
+      reply(`방금 적용한 ‘${undo.label}’ 한 건을 되돌렸어요.`, '제안 되돌리기');
+      showToast('방금 적용한 제안 한 건을 되돌렸습니다.');
+      return true;
+    }
+
+    type Candidate =
+      | { kind: 'fix'; id: string; label: string }
+      | { kind: 'proposal'; proposal: StructuredProposal; label: string };
+    const fixes = targetCase.fixes.filter((fix) => !fix.applied && !fix.dictAdded);
+    const proposals = (targetCase.pendingProposals || []).filter((proposal) => !proposal.applied && !proposal.rejected);
+    const candidates: Candidate[] = [
+      ...fixes.map((fix) => ({ kind: 'fix' as const, id: fix.id, label: `${fix.orig} → ${fix.sugg}` })),
+      ...proposals.map((proposal) => ({ kind: 'proposal' as const, proposal, label: proposal.label })),
+    ];
+    const candidate = candidates[action.index];
+    if (!candidate) {
+      reply(`현재 적용할 수 있는 제안은 ${candidates.length}건이에요. 번호를 다시 확인해 주세요.`);
+      return true;
+    }
+
+    if (candidate.kind === 'fix') {
+      const fix = fixes.find((item) => item.id === candidate.id);
+      if (!fix) {
+        reply('해당 제안을 찾지 못했어요. 현재 제안 목록을 확인해 주세요.');
+        return true;
+      }
+      const { nextDetail, applied } = applyFixAtOffset(targetCase.detail, fix);
+      if (!applied) {
+        reply(`원문에서 ‘${fix.orig}’를 찾지 못해 적용하지 않았어요. 본문을 확인해 주세요.`);
+        return true;
+      }
+      const next: AdrCase = {
+        ...targetCase,
+        originalDetail: targetCase.originalDetail ?? targetCase.detail,
+        detail: nextDetail,
+        customDetailEdited: true,
+        fixes: targetCase.fixes.map((item) => item.id === fix.id
+          ? { ...item, applied: true, appliedTo: fix.sugg }
+          : item),
+      };
+      lastChatProposalUndoRef.current = {
+        caseId: targetCase.id,
+        label: candidate.label,
+        before: snapshotCaseFields(targetCase, CHAT_FIX_UNDO_FIELDS),
+        expected: snapshotCaseFields(next, CHAT_FIX_UNDO_FIELDS),
+      };
+      updateCaseById(targetCase.id, () => next, true);
+      reply(`‘${candidate.label}’ 한 건을 적용했어요. 방금 바꾼 항목은 “아까 건 다시 되돌려”로 취소할 수 있어요.`, '제안 적용');
+      showToast('대화에서 선택한 제안 한 건을 적용했습니다.');
+      return true;
+    }
+
+    const { proposal } = candidate;
+    if (isConfirmOnlyProposal(proposal.kind)) {
+      reply(`‘${proposal.label}’은 문서 구조를 바꾸는 확인 제안이라 오른쪽 카드에서 직접 적용해 주세요.`);
+      return true;
+    }
+    const next = applyStructuredProposal(targetCase, proposal);
+    const appliedProposal = (next.pendingProposals || []).find((item) => item.id === proposal.id);
+    if (!appliedProposal?.applied) {
+      reply(appliedProposal?.warning || `‘${proposal.label}’을 적용하지 못했어요. 현재 표를 확인해 주세요.`);
+      return true;
+    }
+    const fields = CHAT_STRUCTURED_UNDO_FIELDS[proposal.kind];
+    if (fields.length === 0) {
+      reply('이 제안은 표나 본문에 직접 반영할 수 없어 오른쪽 카드에서 확인해 주세요.');
+      return true;
+    }
+    lastChatProposalUndoRef.current = {
+      caseId: targetCase.id,
+      label: proposal.label,
+      before: snapshotCaseFields(targetCase, fields),
+      expected: snapshotCaseFields(next, fields),
+    };
+    updateCaseById(targetCase.id, () => next, true);
+    reply(`‘${candidate.label}’ 한 건을 적용했어요. 방금 바꾼 항목은 “아까 건 다시 되돌려”로 취소할 수 있어요.`, '제안 적용');
+    showToast('대화에서 선택한 구조화 제안 한 건을 적용했습니다.');
+    return true;
+  };
+
   const handleSendChat = async (
     text: string,
     attachments: string[],
     imagesBase64: string[] = [],
-    attachedTexts: string[] = []
+    attachedTexts: string[] = [],
+    options?: ChatSendOptions,
   ) => {
-    const effectiveScope = chatScope;
+    const effectiveScope: ChatScope = options?.choiceId === 'draft' ? 'write' : chatScope;
+    const readOnlyRequest =
+      options?.choiceId === 'summary' || options?.choiceId === 'draft' || isChatOnlyRequest(text);
     const targetCaseId = curCase.id;
     const targetCaseSnap = curCase;
     let threadId = activeThreadIdRef.current;
     const selectedThread = chatThreadsRef.current.find((thread) => thread.id === threadId);
+    const editedPrefix = options?.editedMessageId && selectedThread
+      ? messagesBeforeEditedRequest(selectedThread.messages, options.editedMessageId)
+      : null;
+
+    if (options?.editedMessageId) {
+      const previousWork = pendingMascotWorkRef.current.filter((work) =>
+        'threadId' in work ? work.threadId === selectedThread?.id : work.caseId === targetCaseId);
+      if (previousWork.length > 0) {
+        previousWork.forEach((work) => work.controller.abort());
+        const remainingWork = pendingMascotWorkRef.current.filter((work) => !previousWork.includes(work));
+        pendingMascotWorkRef.current = remainingWork;
+        setPendingMascotWork(remainingWork);
+        showToast('이전 작업을 중단하고 수정한 요청으로 새로 시작합니다.');
+      }
+      if (!selectedThread || selectedThread.caseId !== targetCaseId || editedPrefix === null) {
+        showToast('편집할 원래 메시지를 찾지 못했습니다.');
+        return;
+      }
+    }
+
     // Old conversations have no reliable document association. Keep them in history,
     // but never carry their contents into a request for another or unknown document.
     const canUseHistory = !selectedThread || selectedThread.caseId === targetCaseId;
-    if (!canUseHistory) {
+    let currentMessages: ChatMessage[];
+    let commitMeta: ChatThreadCommitMeta = {};
+    if (options?.editedMessageId) {
       threadId = `thread_${crypto.randomUUID()}`;
+      currentMessages = editedPrefix ?? [];
+      commitMeta = {
+        parentThreadId: selectedThread!.id,
+        sourceMessageId: options.editedMessageId,
+        title: `수정본 · ${text.slice(0, 34) || '첨부 요청'}`,
+      };
+      activeThreadIdRef.current = threadId;
+      setActiveThreadId(threadId);
+      setMessages(currentMessages);
+    } else if (!canUseHistory) {
+      threadId = `thread_${crypto.randomUUID()}`;
+      currentMessages = [];
       activeThreadIdRef.current = threadId;
       setActiveThreadId(threadId);
       setMessages([]);
+    } else {
+      currentMessages = selectedThread?.messages ?? [];
     }
+
     const userMsg: ChatMessage = {
-      id: `m_${Date.now()}`,
+      id: `m_${crypto.randomUUID()}`,
       sender: 'user',
-      text: attachments.length ? `[${attachments.join(', ')}] ${text}` : text,
+      text,
       meta: '나 · 방금',
+      ...(attachments.length > 0 ? { attachmentLabels: [...attachments] } : {}),
     };
-    const currentMessages = canUseHistory ? (selectedThread?.messages ?? []) : [];
     const afterUser = [...currentMessages, userMsg];
-    commitMessagesToThread(threadId, afterUser);
+    commitMessagesToThread(threadId, afterUser, commitMeta);
+
+    if (!options?.choiceMessageId) {
+      const choicePrompt = buildAmbiguousChatChoice(text, attachments);
+      if (choicePrompt) {
+        const choiceMessageId = `choice_${crypto.randomUUID()}`;
+        pendingChoicePayloadsRef.current.set(choiceMessageId, {
+          attachmentLabels: [...attachments],
+          imagesBase64: [...imagesBase64],
+          attachedTexts: [...attachedTexts],
+        });
+        commitMessagesToThread(threadId, [
+          ...afterUser,
+          {
+            id: choiceMessageId,
+            sender: 'ai',
+            text: choicePrompt.question,
+            meta: '선택 필요',
+            choicePrompt,
+          },
+        ], commitMeta);
+        return;
+      }
+    }
+
+    if (
+      attachments.length === 0 &&
+      imagesBase64.length === 0 &&
+      handleProposalFollowup(targetCaseSnap, threadId, afterUser, text)
+    ) {
+      return;
+    }
+
+    // Questions about app-owned data are answered before rule-save or AI
+    // routing. They must not change settings or send the report to a model.
+    const localAction =
+      attachments.length === 0 && imagesBase64.length === 0
+        ? resolveLocalChatAction(text, reportConfig.customRules, targetCaseSnap)
+        : null;
+    if (localAction) {
+      commitMessagesToThread(threadId, [
+        ...afterUser,
+        {
+          id: 'read_' + Date.now(),
+          sender: 'ai',
+          text: localAction.reply,
+          meta: localAction.meta,
+        },
+      ]);
+      return;
+    }
 
     // EMR 원문 붙여넣기처럼 긴 문서는 규칙으로 오인하지 않는다.
     const looksLikeDocument = text.length > 600 || (text.match(/\n/g)?.length ?? 0) > 5;
@@ -1519,7 +1806,7 @@ export const App: React.FC = () => {
       (/(규칙|지침|스타일|가이드)/.test(text) ||
         /(앞으로|이제\s*부터|다음\s*부터|이후로는|앞으론|항상|무조건|절대)[^\n]{0,80}(하지\s*마|하지마|쓰지|말고|말라|금지|제외|빼|생략|언급|사용|표기|작성|간결|요약|존댓|문체|반영|적용|추가|넣어|고쳐|바꿔|해줘|해주세요)/.test(text) ||
         /(존댓말|하지\s*마|하지마|빼고\s*작성|생략해|언급하지)/.test(text));
-    if (ruleIntent) {
+    if (ruleIntent && !options?.choiceMessageId) {
       const nextCfg: ReportConfig = {
         ...reportConfig,
         customRules: [{ id: `cr_${Date.now()}`, text, enabled: true }, ...reportConfig.customRules],
@@ -1539,14 +1826,14 @@ export const App: React.FC = () => {
     }
 
     const attachedBlock = attachedTexts.length ? `\n\n${attachedTexts.join('\n\n')}` : '';
-    const intent = classifyChatIntent(text, attachments);
+    const intent = readOnlyRequest ? 'report' : classifyChatIntent(text, attachments);
     const activity = intent !== 'report' ? 'answer' : effectiveScope === 'write' ? 'draft' : effectiveScope;
     const controller = new AbortController();
     const stopMascotWork = startMascotWork({ threadId, activity, controller });
     try {
       const fullUserPrompt = `${text}${attachedBlock}`;
 
-      if (intent === 'report' && effectiveScope === 'edit') {
+      if (intent === 'report' && effectiveScope === 'edit' && !readOnlyRequest) {
         const res = await runEditProofread(fullUserPrompt, controller.signal);
         if (controller.signal.aborted) return;
         const latestMsgs = chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
@@ -1558,7 +1845,7 @@ export const App: React.FC = () => {
         return;
       }
 
-      if (intent === 'report' && effectiveScope === 'review') {
+      if (intent === 'report' && effectiveScope === 'review' && !readOnlyRequest) {
         const res = await runReview({ userPrompt: fullUserPrompt, signal: controller.signal });
         if (controller.signal.aborted) return;
         const latestMsgs = chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
@@ -1581,7 +1868,7 @@ export const App: React.FC = () => {
         .slice(-6)
         .map((m) => `${m.sender === 'user' ? '사용자' : 'AI'}: ${m.text.slice(0, 600)}`)
         .join('\n');
-      const clinicalRequest = intent === 'report';
+      const clinicalRequest = intent === 'report' && !readOnlyRequest;
       const activeRules = reportConfig.customRules.filter((r) => r.enabled).map((r) => `- ${r.text}`).join('\n');
 
       const basePrompt =
@@ -1596,6 +1883,7 @@ export const App: React.FC = () => {
                 userRefs,
                 pathBCases,
                 curCase: targetCaseSnap,
+                readOnly: readOnlyRequest,
               });
       const effortNote = reasoningEffortNote(llmConfig.reasoningEffort);
       const systemPrompt = effortNote ? `${basePrompt}\n\n${effortNote}` : basePrompt;
@@ -1625,6 +1913,19 @@ export const App: React.FC = () => {
         chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
 
       if (live.ok) {
+        if (readOnlyRequest) {
+          const readOnlyReply = parseAdrUpdateResponse(live.data.reply).cleanReply || '응답을 확인했습니다.';
+          commitMessagesToThread(threadId, [
+            ...latestThreadMsgs,
+            {
+              id: `a_${crypto.randomUUID()}`,
+              sender: 'ai',
+              text: readOnlyReply,
+              meta: `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''} · 채팅에만 표시`,
+            },
+          ]);
+          return;
+        }
         let cleanReply = live.data.reply;
         const appliedFields: string[] = [];
         if (clinicalRequest) {
@@ -1651,12 +1952,21 @@ export const App: React.FC = () => {
             workingCase = {
               ...workingCase,
               detail: parsed.data.detail,
+              ...(effectiveScope === 'write' ? {
+                originalDetail: parsed.data.detail,
+                fixes: [],
+                editQuestions: [],
+                pendingProposals: [],
+                reviewedAt: undefined,
+                reviewedHash: undefined,
+                aiCausalityNote: undefined,
+              } : {}),
               customDetailEdited: true,
               isBlank: false,
             };
             appliedFields.push('상세내용');
           }
-          if (parsed.data.opinion) {
+          if (parsed.data.opinion && effectiveScope !== 'write') {
             workingCase = {
               ...workingCase,
               opinion: parsed.data.opinion,
@@ -1671,21 +1981,21 @@ export const App: React.FC = () => {
             workingCase,
             parsed.warnings
           );
-          for (const item of proposals.filter((entry) => !isConfirmOnlyProposal(entry.kind))) {
+          for (const item of proposals.filter((entry) => effectiveScope !== 'write' && !isConfirmOnlyProposal(entry.kind))) {
             const prop = preserveProposedSymptoms(item, proposals, workingCase);
             workingCase = applyStructuredProposal(workingCase, prop);
             appliedFields.push(prop.label);
           }
-          const pendingConfirmations = proposals.filter((item) => isConfirmOnlyProposal(item.kind));
+          const pendingConfirmations = proposals.filter((item) => effectiveScope !== 'write' && isConfirmOnlyProposal(item.kind));
           workingCase = { ...workingCase, pendingProposals: [...(workingCase.pendingProposals || []), ...pendingConfirmations] };
-          if (!parsed.data.patient && workingCase.detail) {
+          if (effectiveScope !== 'write' && !parsed.data.patient && workingCase.detail) {
             workingCase = {
               ...workingCase,
               showMeta: true,
               meta: parsePatientMetaFromText(workingCase.detail, workingCase.meta),
             };
           }
-          if (parsed.data.causality?.pairs?.length) {
+          if (effectiveScope !== 'write' && parsed.data.causality?.pairs?.length) {
             workingCase = {
               ...workingCase,
               evalSummary: {
@@ -1697,8 +2007,10 @@ export const App: React.FC = () => {
               },
             };
           }
-          workingCase = await applyCaseCausalityFromFacts(workingCase, policy, undefined, { recomputePairs: !parsed.data.causality?.pairs?.length });
-          workingCase.timeline = buildTimelineFromCase(workingCase);
+          if (effectiveScope !== 'write') {
+            workingCase = await applyCaseCausalityFromFacts(workingCase, policy, undefined, { recomputePairs: !parsed.data.causality?.pairs?.length });
+            workingCase.timeline = buildTimelineFromCase(workingCase);
+          }
           updateCaseById(targetCaseId, () => workingCase, true);
 
           if (appliedFields.length > 0) {
@@ -1777,6 +2089,37 @@ export const App: React.FC = () => {
     } finally {
       stopMascotWork();
     }
+  };
+
+  const handleResolveChatChoice = (messageId: string, optionId: ChatChoiceId, request: string) => {
+    const owner = chatThreadsRef.current.find((thread) =>
+      thread.messages.some((message) => message.id === messageId));
+    const choiceMessage = owner?.messages.find((message) => message.id === messageId);
+    if (!owner || !choiceMessage?.choicePrompt || choiceMessage.choicePrompt.resolvedOptionId) return;
+
+    const nextMessages = owner.messages.map((message) =>
+      message.id === messageId
+        ? {
+            ...message,
+            choicePrompt: {
+              ...choiceMessage.choicePrompt!,
+              resolvedOptionId: optionId,
+              resolvedRequest: request,
+            },
+          }
+        : message);
+    commitMessagesToThread(owner.id, nextMessages);
+
+    const payload = pendingChoicePayloadsRef.current.get(messageId);
+    pendingChoicePayloadsRef.current.delete(messageId);
+    const attachmentLabels = payload?.attachmentLabels ?? choiceMessage.choicePrompt.attachmentLabels;
+    void handleSendChat(
+      request,
+      attachmentLabels,
+      payload?.imagesBase64 ?? [],
+      payload?.attachedTexts ?? [],
+      { choiceMessageId: messageId, choiceId: optionId },
+    );
   };
 
   const wsClass = [
@@ -1894,6 +2237,7 @@ export const App: React.FC = () => {
           workspacePath={workspacePath}
           composerRef={composerRef}
           onSend={handleSendChat}
+          onResolveChoice={handleResolveChatChoice}
           onNewThread={handleNewThread}
           onSelectThread={handleSelectThread}
           onDeleteThread={handleDeleteThread}

@@ -6,19 +6,46 @@ export type ChatScope = 'write' | 'edit' | 'review';
 export type DocFont = 'gothic' | 'myeongjo' | 'nanum' | 'mono';
 export type ReasoningEffort = 'auto' | 'low' | 'medium' | 'high';
 
+export type ChatChoiceId = 'summary' | 'draft' | 'custom';
+
+export interface ChatChoiceOption {
+  id: ChatChoiceId;
+  label: string;
+  request?: string;
+}
+
+export interface ChatChoicePrompt {
+  question: string;
+  originalRequest: string;
+  attachmentLabels: string[];
+  options: ChatChoiceOption[];
+  resolvedOptionId?: ChatChoiceId;
+  resolvedRequest?: string;
+}
+
 export interface ChatMessage {
   id: string;
   sender: 'user' | 'ai';
   text: string;
   meta: string;
+  attachmentLabels?: string[];
+  choicePrompt?: ChatChoicePrompt;
 }
 
 export interface ChatThread {
   id: string;
   caseId?: string;
+  parentThreadId?: string;
+  sourceMessageId?: string;
   title: string;
   updatedAt: string;
   messages: ChatMessage[];
+}
+
+export interface ChatSendOptions {
+  editedMessageId?: string;
+  choiceMessageId?: string;
+  choiceId?: ChatChoiceId;
 }
 
 export interface DocStyle {
@@ -268,6 +295,9 @@ export interface AdrCase {
   dept: string;
   dx: string;
   isBlank: boolean;
+  simpleWrite?: boolean;
+  writeShowMeta?: boolean;
+  writeShowOpinion?: boolean;
   showMeta: boolean;
   showOpinion: boolean;
   meta: MetaField[];

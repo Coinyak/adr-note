@@ -283,7 +283,7 @@ function normalizeOutcome(raw: unknown, warnings: string[], label: string): stri
 
 function normalizeSae(raw: unknown, warnings: string[], label: string): string {
   const s = typeof raw === 'string' ? raw.trim() : '';
-  if (!s) return '비중대';
+  if (!s) return '';
   if ((KAERS_SAE_OPTS as readonly string[]).includes(s)) return s;
   if (/비중대|경미/.test(s)) return '비중대';
   if (/사망/.test(s)) return '중대 (사망)';
@@ -293,7 +293,7 @@ function normalizeSae(raw: unknown, warnings: string[], label: string): string {
   if (/기형/.test(s)) return '중대 (선천성 기형)';
   if (/중대|의학적/.test(s)) return '중대 (의학적으로 중요)';
   warnings.push(`이상반응 "${label}" 중대성("${s}") 확인 필요`);
-  return '비중대';
+  return '';
 }
 
 function normalizeDrugAction(raw: unknown, warnings: string[], label: string): string {
@@ -312,7 +312,7 @@ function normalizeDrugAction(raw: unknown, warnings: string[], label: string): s
 
 function normalizeRechallenge(raw: unknown, warnings: string[], label: string): string {
   const s = typeof raw === 'string' ? raw.trim() : '';
-  if (!s) return '재투여하지 않음';
+  if (!s) return '모름';
   if ((KAERS_RECHALLENGE_OPTS as readonly string[]).includes(s)) return s;
   if (/재발\s*안|재발\s*없|음성/.test(s)) return '재투여함 - 재발 안됨';
   if (/재발|양성/.test(s)) return '재투여함 - 이상사례 재발';
@@ -416,17 +416,21 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
 
   if (obj.patient && typeof obj.patient === 'object' && !Array.isArray(obj.patient)) {
     const p = obj.patient as Record<string, unknown>;
+    const knownPatientValue = (value: unknown) => {
+      const text = asTrimmedString(value);
+      return /^(확인되지\s*않음|확인\s*불가|미상|불명|모름|알\s*수\s*없음|unknown|not\s*(known|available))$/i.test(text) ? '' : text;
+    };
     const patient: ParsedPatientPatch = {
-      weight: asTrimmedString(p.weight),
-      ward: asTrimmedString(p.ward),
-      reportDate: asTrimmedString(p.reportDate),
-      name: asTrimmedString(p.name) || undefined,
-      regNo: asTrimmedString(p.regNo) || undefined,
-      sexAge: asTrimmedString(p.sexAge) || undefined,
-      dept: asTrimmedString(p.dept) || undefined,
-      dx: asTrimmedString(p.dx) || undefined,
-      height: asTrimmedString(p.height) || undefined,
-      reporter: asTrimmedString(p.reporter) || undefined,
+      weight: knownPatientValue(p.weight),
+      ward: knownPatientValue(p.ward),
+      reportDate: knownPatientValue(p.reportDate),
+      name: knownPatientValue(p.name) || undefined,
+      regNo: knownPatientValue(p.regNo) || undefined,
+      sexAge: knownPatientValue(p.sexAge) || undefined,
+      dept: knownPatientValue(p.dept) || undefined,
+      dx: knownPatientValue(p.dx) || undefined,
+      height: knownPatientValue(p.height) || undefined,
+      reporter: knownPatientValue(p.reporter) || undefined,
     };
     if (Object.values(patient).some(Boolean)) data.patient = patient;
   }
@@ -462,10 +466,10 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
       rows.push({
         drug,
         kpicQuery: asTrimmedString(r.kpicQuery) || drug.split(/[(\s]/)[0],
-        dose: asTrimmedString(r.dose) || '1',
+        dose: asTrimmedString(r.dose),
         doseNote: asTrimmedString(r.doseNote),
-        freq: asTrimmedString(r.freq) || '1',
-        interval: asTrimmedString(r.interval) || '1',
+        freq: asTrimmedString(r.freq),
+        interval: asTrimmedString(r.interval),
         startDate: asTrimmedString(r.startDate),
         endDate: asTrimmedString(r.endDate),
         indication: asTrimmedString(r.indication),
@@ -488,10 +492,10 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
       rows.push({
         drug,
         kpicQuery: asTrimmedString(r.kpicQuery) || drug.split(/[(\s]/)[0],
-        dose: asTrimmedString(r.dose) || '1',
+        dose: asTrimmedString(r.dose),
         doseNote: asTrimmedString(r.doseNote),
-        freq: asTrimmedString(r.freq) || '1',
-        interval: asTrimmedString(r.interval) || '1',
+        freq: asTrimmedString(r.freq),
+        interval: asTrimmedString(r.interval),
         startDate: asTrimmedString(r.startDate),
         endDate: asTrimmedString(r.endDate),
         indication: asTrimmedString(r.indication),

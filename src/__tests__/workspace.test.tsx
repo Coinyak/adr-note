@@ -63,6 +63,41 @@ describe('ADR Note workspace & home library integration', () => {
     expect(sheet.style.getPropertyValue('--doc-align')).toBe('justify');
   });
 
+  test('쓰기 본문과 AI 초안을 갱신해도 선택하지 않은 표가 생기지 않는다', async () => {
+    const reply = '```adr-update\n' + JSON.stringify({
+      title: '합성 보고서', detail: '합성 기록을 정리한 초안',
+      patient: { name: '합성 환자' }, opinion: '자동 의견',
+      adrRows: [{ term: '어지러움' }], suspectRows: [{ drug: '가상약 A' }],
+      concomRows: [{ drug: '가상약 B' }],
+    }) + '\n```';
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true, data: { reply, providerUsed: 'test', phiMasked: true },
+    });
+    try {
+      const { container } = render(<App />);
+      openNewBlankInEditor();
+      const sheet = document.getElementById('a4Sheet')!;
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      editor.textContent = '직접 쓴 합성 기록';
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+      expect(sheet).toHaveClass('blank-mode', 'hide-meta', 'hide-opinion');
+      const composer = container.querySelector('#chatInput')!;
+      composer.textContent = 'EMR 정리해 초안 작성';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      await waitFor(() => expect(editor).toHaveTextContent('합성 기록을 정리한 초안'));
+      expect(sheet).toHaveClass('blank-mode', 'hide-meta', 'hide-opinion');
+      fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+      expect(screen.queryByDisplayValue('합성 환자')).not.toBeInTheDocument();
+      expect(screen.queryByDisplayValue('어지러움')).not.toBeInTheDocument();
+      expect(screen.queryByDisplayValue('가상약 A')).not.toBeInTheDocument();
+      expect(screen.queryByDisplayValue('가상약 B')).not.toBeInTheDocument();
+      expect(container.querySelector('[data-asec="opinion"]')).not.toHaveTextContent('자동 의견');
+      fireEvent.click(screen.getByRole('button', { name: '① 쓰기' }));
+      expect(sheet).toHaveClass('blank-mode', 'hide-meta', 'hide-opinion');
+    } finally { send.mockRestore(); }
+  });
+
   test('renders clean formatted Markdown in ChatMarkdown without raw asterisks', () => {
     const { container } = render(
       <ChatMarkdown text={'핵심 요약입니다.\n\n**굵은 텍스트** 확인\n- 첫 번째 항목\n- 두 번째 항목'} />
@@ -180,6 +215,193 @@ describe('ADR Note workspace & home library integration', () => {
     } finally { reply.mockRestore(); }
   });
 
+  test('첨삭에서 띄어쓰기와 근거가 있는 임상 표현을 선택 가능한 글 위 제안으로 표시한다', async () => {
+    const response = '```adr-update\n' + JSON.stringify({ edits: [
+      { orig: '추적보고', sugg: '추적 보고', type: 'spell', desc: '띄어쓰기' },
+      { orig: '약물 보류', sugg: '가상약 A 일시 보류', type: 'clinical', desc: '본문에 기재된 약물명' },
+      { orig: '본문에 없는 구절', sugg: '임의 수정', type: 'clinical' },
+    ] }) + '\n```';
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true, data: { reply: response, providerUsed: 'test', phiMasked: true },
+    });
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      const original = '합성 사례: 가상약 A 투여 후 약물 보류. 추적보고 확인.';
+      editor.textContent = original;
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+      fireEvent.click(screen.getByRole('button', { name: '첨삭으로 →' }));
+      await waitFor(() => expect(screen.getByRole('button', { name: '추적 보고 (적용)' })).toBeInTheDocument());
+      expect(screen.getByRole('button', { name: '가상약 A 일시 보류 (적용)' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: '임의 수정 (적용)' })).not.toBeInTheDocument();
+      expect(editor.textContent).toBe(original);
+      expect(send.mock.calls[0][0].proofread).toBe(true);
+      expect(send.mock.calls[0][0].systemPrompt).toContain('원문이나 표에 없는 진단');
+      const inline = screen.getByTestId('ruby-inline-editor');
+      expect(screen.getByText('현재 첨삭본')).toBeInTheDocument();
+      fireEvent.click(within(inline).getByRole('button', { name: '추적 보고 적용' }));
+      expect(editor.textContent).toContain('추적 보고');
+      fireEvent.click(within(inline).getByRole('button', { name: '추적보고 되돌리기' }));
+
+      // 제안 문구는 적용 버튼이고, 강조된 본문 자체를 누르면 첨삭 단계에서 직접 편집한다.
+      fireEvent.click(within(inline).getByRole('button', { name: '추적 보고 적용' }));
+      fireEvent.click(within(inline).getByText('추적 보고'));
+      await waitFor(() => expect(screen.queryByTestId('ruby-inline-editor')).not.toBeInTheDocument());
+      expect(document.activeElement).toBe(editor);
+      const manuallyEdited = '합성 수정본: 가상약 A 투여 후 약물 보류. 추적 보고 확인.';
+      editor.textContent = manuallyEdited;
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+
+      // 첨삭본을 고친 뒤 쓰기로 돌아가면 첨삭 전 원문을, 다시 첨삭으로 오면 수정본을 본다.
+      fireEvent.click(screen.getByRole('button', { name: '① 쓰기' }));
+      await waitFor(() => expect(editor.textContent).toBe(original));
+      expect(screen.getByText('쓰기 원문')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+      await waitFor(() => expect(editor.textContent).toBe(manuallyEdited));
+      expect(screen.getByText('현재 첨삭본')).toBeInTheDocument();
+      expect(editor.textContent).toBe(manuallyEdited);
+    } finally { send.mockRestore(); }
+  });
+
+  test('첨삭 구조화 제안을 모두 적용하면 이상반응·의심약·병용약 표를 채운다', async () => {
+    const response = '```adr-update\n' + JSON.stringify({
+      edits: [],
+      title: '가상약 A 발진',
+      patient: { name: '합성 환자', regNo: 'SYN-001', sexAge: '합성/00세', dept: '합성과', dx: '합성 기저질환' },
+      adrRows: [{
+        term: '전신 발진', startDate: '2026-11-25', endDate: '', outcome: '회복됨', sae: '비중대', action: '의심약 중단',
+      }],
+      suspectRows: [{
+        drug: '가상약 A 10mg IV', dose: '10mg', freq: '1', interval: '1일', startDate: '2026-11-25', endDate: '2026-11-25', indication: '합성 적응증', action: '투여중지', rechallenge: '재투여하지 않음',
+      }],
+      concomRows: [{
+        drug: '가상약 B 5mg PO', dose: '5mg', freq: '1', interval: '1일', startDate: '2026-11-24', endDate: '', indication: '합성 기저질환', action: '용량변경없음', note: '기저 복용약',
+      }],
+    }) + '\n```';
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true, data: { reply: response, providerUsed: 'test', phiMasked: true },
+    });
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      editor.textContent = '2026-11-25 합성 사례: 가상약 A 10mg IV 투여 후 전신 발진. 가상약 B 5mg PO는 기저 복용 중.';
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+      fireEvent.click(screen.getByRole('button', { name: '첨삭으로 →' }));
+
+      expect(send.mock.calls[0][0].systemPrompt).toContain('"title"');
+      expect(send.mock.calls[0][0].systemPrompt).toContain('"patient"');
+      expect(send.mock.calls[0][0].systemPrompt).toContain('"adrRows"');
+      expect(send.mock.calls[0][0].systemPrompt).toContain('"suspectRows"');
+      expect(send.mock.calls[0][0].systemPrompt).toContain('"concomRows"');
+      await waitFor(() => expect(screen.getByText('보고서 제목 제안')).toBeInTheDocument());
+      expect(screen.getByText('1. 환자 정보 구조화')).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByText('2. 이상반응 표 (1건)')).toBeInTheDocument());
+      expect(screen.getByText('5. 의심의약품 표 (1건)')).toBeInTheDocument();
+      expect(screen.getByText('6. 병용의약품 표 (1건)')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: /모두 적용/ }));
+      expect(screen.getByLabelText('이상반응명 1')).toHaveValue('전신 발진');
+      expect(screen.getByLabelText('의심약명 1')).toHaveValue('가상약 A 10mg IV');
+      expect(screen.getByLabelText('병용약명 1')).toHaveValue('가상약 B 5mg PO');
+      expect(container.querySelector('.a4-doc-title')).toHaveTextContent('가상약 A 발진');
+      expect(screen.getByRole('textbox', { name: '성명' })).toHaveValue('합성 환자');
+    } finally { send.mockRestore(); }
+  });
+  test('명시된 의심약과 동시 투여약·처치약을 각각 제안하고 쓰기 원문을 보존한다', async () => {
+    const original = '보고된 의심의약품: 가상진정제 A\n이상반응: 어지러움\n2026-10-10 검사 시 09:30 가상진정제 A 5mg IV, 가상진통제 B 50mg IV, 가상약 C 5mg IV 투여.\n09:45 어지러움 발생 후 가상처치약 D 0.3mg IV 투여, 회복 더딤. 이후 귀가함.';
+    const response = '```adr-update\n' + JSON.stringify({
+      edits: [{ orig: '회복 더딤', sugg: '회복이 지연됨', type: 'clinical', desc: '표현 정리' }],
+      adrRows: [{ term: '어지러움', startDate: '2026-10-10', outcome: '모름' }],
+      suspectRows: [{ drug: '가상진정제 A', dose: '5mg' }],
+      concomRows: [{ drug: '가상진통제 B', dose: '50mg' }, { drug: '가상약 C', dose: '5mg' }, { drug: '가상처치약 D', dose: '0.3mg' }],
+    }) + '\n```';
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({ ok: true, data: { reply: response, providerUsed: 'test', phiMasked: true } });
+    try {
+      const { container } = render(<App />);
+      openNewBlankInEditor();
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      editor.textContent = original;
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+      fireEvent.click(screen.getByRole('button', { name: '첨삭으로 →' }));
+      expect(send.mock.calls[0][0].systemPrompt).toContain('보고된 의심의약품이 명시되면');
+      expect(await screen.findByText('6. 병용의약품 표 (3건)')).toBeInTheDocument();
+      expect(screen.queryByDisplayValue('가상진정제 A')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: /모두 적용/ }));
+      expect(screen.getByLabelText('이상반응명 1')).toHaveValue('어지러움');
+      expect(screen.getByLabelText('의심약명 1')).toHaveValue('가상진정제 A');
+      expect(screen.getByLabelText('병용약명 1')).toHaveValue('가상진통제 B');
+      expect(screen.getByLabelText('병용약명 2')).toHaveValue('가상약 C');
+      expect(screen.getByLabelText('병용약명 3')).toHaveValue('가상처치약 D');
+      fireEvent.click(screen.getByRole('button', { name: '① 쓰기' }));
+      expect(editor.textContent).toBe(original);
+      expect(document.getElementById('a4Sheet')).toHaveClass('blank-mode', 'hide-meta');
+    } finally { send.mockRestore(); }
+  });
+  test('AI가 쓰기 단계에서 만든 초안도 첨삭 뒤 쓰기 원문으로 유지한다', async () => {
+    const draft = 'AI 합성 초안입니다. 추적보고 확인.';
+    const writeResponse = '```adr-update\n' + JSON.stringify({ title: 'AI 합성 초안', detail: draft }) + '\n```';
+    const proofreadResponse = '```adr-update\n' + JSON.stringify({
+      edits: [{ orig: '추적보고', sugg: '추적 보고', type: 'spell', desc: '띄어쓰기' }],
+    }) + '\n```';
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe')
+      .mockResolvedValueOnce({ ok: true, data: { reply: writeResponse, providerUsed: 'test', phiMasked: true } })
+      .mockResolvedValueOnce({ ok: true, data: { reply: proofreadResponse, providerUsed: 'test', phiMasked: true } });
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+      const composer = container.querySelector('#chatInput')!;
+      composer.textContent = 'EMR 정리해 초안 작성';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      await waitFor(() => expect(editor.textContent).toBe(draft));
+
+      fireEvent.click(screen.getByRole('button', { name: '첨삭으로 →' }));
+      const inline = await screen.findByTestId('ruby-inline-editor');
+      fireEvent.click(within(inline).getByRole('button', { name: '추적 보고 적용' }));
+      fireEvent.click(screen.getByRole('button', { name: '① 쓰기' }));
+      await waitFor(() => expect(editor.textContent).toBe(draft));
+      expect(screen.getByText('쓰기 원문')).toBeInTheDocument();
+    } finally { send.mockRestore(); }
+  });
+  test('리뷰 응답이 상세내용을 다시 작성해도 쓰기 원문은 바뀌지 않는다', async () => {
+    const reviewResponse = '```adr-update\n' + JSON.stringify({
+      detail: 'AI가 리뷰에서 바꾼 본문',
+      opinion: '합성 검토의견',
+      patient: { name: '합성 환자' },
+    }) + '\n```';
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true, data: { reply: reviewResponse, providerUsed: 'test', phiMasked: true },
+    });
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      const original = '합성 리뷰 원문: 가상약 A 투여 후 발진이 발생했다.';
+      editor.textContent = original;
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      const toolbar = screen.getByRole('toolbar', { name: '문서 서식' }).parentElement!;
+      await waitFor(() => expect(within(toolbar).getByRole('button', { name: '다시 리뷰' })).toBeEnabled());
+      expect(editor.textContent).toBe(original);
+
+      fireEvent.click(screen.getByRole('button', { name: '① 쓰기' }));
+      await waitFor(() => expect(editor.textContent).toBe(original));
+      expect(screen.getByText('쓰기 원문')).toBeInTheDocument();
+      expect(document.getElementById('a4Sheet')).toHaveClass('hide-meta', 'hide-opinion');
+    } finally { send.mockRestore(); }
+  });
   test('새 보고서와 다른 보고서의 이전 대화는 AI 요청에 섞이지 않는다', async () => {
     const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
       ok: true, data: { reply: '합성 응답', providerUsed: 'test', phiMasked: false },
@@ -448,6 +670,151 @@ describe('ADR Note workspace & home library integration', () => {
     expect(opinionEditor.textContent).not.toContain('WHO-UMC');
     expect(opinionEditor.textContent).toContain('타당합니다.');
     expect(screen.getByText('규칙 2')).toBeInTheDocument();
+  });
+
+  test('작성 규칙 조회는 저장 없이 활성 규칙을 답하고 AI를 호출하지 않는다', async () => {
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe');
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+      const composer = container.querySelector('#chatInput')!;
+      composer.textContent = '앞으로 모든 보고서에서 검토의견은 존댓말로 작성해줘.';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      await screen.findByText(/작성 규칙에 추가했습니다\. 저장된 규칙은 총 1건/);
+      const countBeforeQuery = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}')
+        .reportConfig.customRules.length;
+
+      composer.textContent = '현재 작성 규칙이 뭐야?';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      expect(await screen.findByText(/현재 활성 작성 규칙은 1건이에요\./)).toBeInTheDocument();
+      expect(screen.getAllByText(/검토의견은 존댓말로 작성해줘\./).length).toBeGreaterThan(0);
+      const countAfterQuery = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}')
+        .reportConfig.customRules.length;
+      expect(countAfterQuery).toBe(countBeforeQuery);
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      send.mockRestore();
+    }
+  });
+
+  test('빈칸 조회는 현재 표를 읽어 답하고 문서와 규칙을 바꾸지 않는다', async () => {
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe');
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-library')).toBeInTheDocument());
+      loadSamplesAndOpenFirstFromHome();
+      const adrStart = screen.getByLabelText('이상반응 발현일 1') as HTMLInputElement;
+      const suspectEnd = screen.getByLabelText('의심약 종료일 1') as HTMLInputElement;
+      const before = [adrStart.value, suspectEnd.value];
+      const rulesBefore = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}')
+        .reportConfig?.customRules?.length ?? 0;
+
+      const composer = container.querySelector('#chatInput')!;
+      composer.textContent = '이 보고서에서 빈칸만 알려줘.';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      expect(await screen.findByText(/현재 표에서 확인된 빈칸은 1개예요\./)).toBeInTheDocument();
+      expect(screen.getByText(/병용약 3 .*투여 종료일/)).toBeInTheDocument();
+      expect([adrStart.value, suspectEnd.value]).toEqual(before);
+      const rulesAfter = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}')
+        .reportConfig?.customRules?.length ?? 0;
+      expect(rulesAfter).toBe(rulesBefore);
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      send.mockRestore();
+    }
+  });
+
+  test('대화형 후속 조작은 두 번째 글 위 제안만 적용하고 같은 항목을 되돌린다', async () => {
+    const response = '```adr-update\n' + JSON.stringify({
+      edits: [
+        { orig: '추적보고', sugg: '추적 보고', type: 'spell', desc: '띄어쓰기' },
+        { orig: '확인후', sugg: '확인 후', type: 'spell', desc: '띄어쓰기' },
+      ],
+    }) + '\n```';
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe')
+      .mockResolvedValueOnce({ ok: true, data: { reply: response, providerUsed: 'test', phiMasked: true } })
+      .mockResolvedValue({ ok: false, offlinePreview: false, error: '후속 조작은 AI를 호출하면 안 됩니다' });
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      const original = '합성 기록: 추적보고 및 확인후.';
+      editor.textContent = original;
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+      fireEvent.click(screen.getByRole('button', { name: '첨삭으로 →' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      await screen.findByRole('button', { name: '확인 후 적용' });
+
+      const composer = container.querySelector('#chatInput')!;
+      composer.textContent = '두 번째 것만 적용해줘.';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      await waitFor(() => expect(editor.textContent).toContain('확인 후'));
+      expect(editor.textContent).toContain('추적보고');
+      expect(editor.textContent).not.toContain('추적 보고');
+      expect(send).toHaveBeenCalledTimes(1);
+
+      composer.textContent = '아까 건 다시 되돌려.';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      await waitFor(() => expect(editor.textContent).toBe(original));
+      expect(send).toHaveBeenCalledTimes(1);
+
+      composer.textContent = '두 번째 것만 적용해줘.';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      await waitFor(() => expect(editor.textContent).toContain('확인 후'));
+      const manuallyEdited = `${editor.textContent}\n사용자 직접 수정`;
+      editor.textContent = manuallyEdited;
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+      composer.textContent = '아까 건 다시 되돌려.';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      expect(await screen.findByText(/적용 뒤 해당 항목이 바뀌어 자동으로 되돌리지 않았어요/)).toBeInTheDocument();
+      expect(editor.textContent).toBe(manuallyEdited);
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally {
+      send.mockRestore();
+    }
+  });
+
+  test('대화형 후속 조작은 두 번째 표 제안만 적용하고 해당 표만 되돌린다', async () => {
+    const response = '```adr-update\n' + JSON.stringify({
+      edits: [],
+      adrRows: [{ term: '합성 발진', startDate: '2026-11-30', outcome: '회복중', sae: '비중대', action: '모니터링' }],
+      suspectRows: [{ drug: '가상약 A', dose: '10mg', freq: '1', interval: '1일', startDate: '2026-11-30', indication: '합성 적응증', action: '투여중지', rechallenge: '모름' }],
+    }) + '\n```';
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe')
+      .mockResolvedValueOnce({ ok: true, data: { reply: response, providerUsed: 'test', phiMasked: true } })
+      .mockResolvedValue({ ok: false, offlinePreview: false, error: '후속 조작은 AI를 호출하면 안 됩니다' });
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      editor.textContent = '합성 사례: 가상약 A 투여 후 발진.';
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+      fireEvent.click(screen.getByRole('button', { name: '첨삭으로 →' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      await screen.findByText('5. 의심의약품 표 (1건)');
+
+      const composer = container.querySelector('#chatInput')!;
+      composer.textContent = '두 번째 것만 적용해줘.';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      await waitFor(() => expect(screen.getByLabelText('의심약명 1')).toHaveValue('가상약 A'));
+      expect(screen.queryByDisplayValue('합성 발진')).not.toBeInTheDocument();
+      expect(send).toHaveBeenCalledTimes(1);
+
+      composer.textContent = '아까 건 다시 되돌려.';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      await waitFor(() => expect(screen.queryByLabelText('의심약명 1')).not.toBeInTheDocument());
+      expect(screen.queryByDisplayValue('가상약 A')).not.toBeInTheDocument();
+      expect(screen.queryByDisplayValue('합성 발진')).not.toBeInTheDocument();
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally {
+      send.mockRestore();
+    }
   });
 
   test('does not auto-enable CLIs on fresh start, lets user opt-in & filter visible LLM models, and closes picker cleanly', async () => {
@@ -766,7 +1133,7 @@ describe('ADR Note workspace & home library integration', () => {
     expect(screen.queryByTestId('ruby-inline-diff')).not.toBeInTheDocument();
 
     // Clicking inline ruby applies it in-place and shows ↶ undo on <rt>
-    fireEvent.click(within(rubyInline).getByText('중단하였고').closest('.hl-issue') as HTMLElement);
+    fireEvent.click(within(rubyInline).getByRole('button', { name: '중단하였고 적용' }));
     expect(detailEditor.textContent).toContain('중단하였고');
     fireEvent.click(within(rubyInline).getByRole('button', { name: '중단햇고 되돌리기' }));
     expect(detailEditor.textContent).toContain('중단햇고');
@@ -1194,6 +1561,275 @@ describe('ADR Note workspace & home library integration', () => {
       expect((screen.getByLabelText('이상반응명 2') as HTMLInputElement).value).toBe('횡문근융해');
     } finally {
       chat.mockRestore();
+    }
+  });
+
+  test('모호한 정리 요청은 모델 호출 없이 선택 카드를 만들고 확정한 읽기 전용 요청만 전송한다', async () => {
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: { reply: '채팅에만 세 줄로 정리했습니다.', providerUsed: 'test', phiMasked: false },
+    });
+    try {
+      const { container } = render(<App />);
+      openNewBlankInEditor();
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      editor.textContent = '수정되면 안 되는 합성 본문';
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+
+      const composer = container.querySelector('#chatInput') as HTMLDivElement;
+      composer.textContent = '이거 정리해줘.';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+
+      const card = await screen.findByTestId('chat-choice-card');
+      expect(send).not.toHaveBeenCalled();
+      const choices = within(card).getAllByRole('radio');
+      expect(choices[0]).toHaveAccessibleName('채팅에서 세 줄로 요약');
+      expect(choices[1]).toHaveAccessibleName('현재 보고서의 본문 초안 제안');
+      expect(choices[choices.length - 1]).toHaveAccessibleName('직접 입력');
+      expect(choices[0]).toBeChecked();
+
+      fireEvent.click(within(card).getByRole('button', { name: '선택한 요청 보내기' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      expect(send.mock.calls[0][0].userPrompt).toBe(
+        '현재 보고서 내용을 채팅에서 세 줄로 요약해줘. 보고서와 규칙은 수정하지 마.'
+      );
+      expect(await screen.findByText('채팅에만 세 줄로 정리했습니다.')).toBeInTheDocument();
+      expect(editor.textContent).toBe('수정되면 안 되는 합성 본문');
+    } finally {
+      send.mockRestore();
+    }
+  });
+
+  test('직접 입력은 빈 값과 한글 조합 중 Enter를 무시하고 작성 문장을 그대로 전송한다', async () => {
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: { reply: '직접 요청만 반영한 답변', providerUsed: 'test', phiMasked: false },
+    });
+    try {
+      const { container } = render(<App />);
+      openNewBlankInEditor();
+      const composer = container.querySelector('#chatInput') as HTMLDivElement;
+      composer.textContent = '이거 정리해줘.';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      const card = await screen.findByTestId('chat-choice-card');
+
+      fireEvent.click(within(card).getByRole('radio', { name: '직접 입력' }));
+      const customInput = within(card).getByRole('textbox', { name: '직접 입력 문장' }) as HTMLTextAreaElement;
+      await waitFor(() => expect(customInput).toHaveFocus());
+      fireEvent.click(within(card).getByRole('button', { name: '선택한 요청 보내기' }));
+      expect(send).not.toHaveBeenCalled();
+
+      const customRequest = '규칙은 그대로 두고 시간순으로 정리해서 채팅에만 보여줘.';
+      fireEvent.change(customInput, { target: { value: customRequest } });
+      fireEvent.click(within(card).getByRole('radio', { name: '채팅에서 세 줄로 요약' }));
+      fireEvent.click(within(card).getByRole('radio', { name: '직접 입력' }));
+      expect(within(card).getByRole('textbox', { name: '직접 입력 문장' })).toHaveValue(
+        customRequest
+      );
+      fireEvent.keyDown(within(card).getByRole('textbox', { name: '직접 입력 문장' }), {
+        key: 'Enter',
+        keyCode: 229,
+        nativeEvent: { isComposing: true },
+      });
+      expect(send).not.toHaveBeenCalled();
+
+      fireEvent.click(within(card).getByRole('button', { name: '선택한 요청 보내기' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      expect(send.mock.calls[0][0].userPrompt).toBe(customRequest);
+      const savedRules = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}')
+        .reportConfig.customRules as unknown[];
+      expect(savedRules).toEqual([]);
+    } finally {
+      send.mockRestore();
+    }
+  });
+
+  test('본문 초안 선택은 채팅에 초안을 제안하고 현재 문서를 수정하지 않는다', async () => {
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: { reply: '제안 초안: 합성 본문입니다.', providerUsed: 'test', phiMasked: false },
+    });
+    try {
+      const { container } = render(<App />);
+      openNewBlankInEditor();
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      editor.textContent = '기존 합성 본문';
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+      const composer = container.querySelector('#chatInput') as HTMLDivElement;
+      composer.textContent = '이거 정리해줘.';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      const card = await screen.findByTestId('chat-choice-card');
+
+      fireEvent.click(within(card).getByRole('radio', { name: '현재 보고서의 본문 초안 제안' }));
+      fireEvent.click(within(card).getByRole('button', { name: '선택한 요청 보내기' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      expect(send.mock.calls[0][0].userPrompt).toBe(
+        '현재 보고서를 바탕으로 본문 초안을 채팅에 제안해줘. 보고서는 수정하지 마.'
+      );
+      expect(await screen.findByText('제안 초안: 합성 본문입니다.')).toBeInTheDocument();
+      expect(editor.textContent).toBe('기존 합성 본문');
+    } finally {
+      send.mockRestore();
+    }
+  });
+
+  test('과거 요청을 편집하면 원본 대화와 적용된 문서를 남기고 직전 기록만 쓴 새 버전을 만든다', async () => {
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementation(async ({ userPrompt }) => {
+      if (userPrompt === '첫 번째 요청') {
+        return { ok: true, data: { reply: '첫 응답 OLD_RESPONSE', providerUsed: 'test', phiMasked: false } };
+      }
+      if (userPrompt === '두 번째 요청') {
+        return { ok: true, data: { reply: '둘째 응답 LATER_RESPONSE', providerUsed: 'test', phiMasked: false } };
+      }
+      return { ok: true, data: { reply: '수정 응답 NEW_RESPONSE', providerUsed: 'test', phiMasked: false } };
+    });
+    try {
+      const { container } = render(<App />);
+      openNewBlankInEditor();
+      const composer = container.querySelector('#chatInput') as HTMLDivElement;
+      composer.textContent = '첫 번째 요청';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      expect(await screen.findByText('첫 응답 OLD_RESPONSE')).toBeInTheDocument();
+      composer.textContent = '두 번째 요청';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      expect(await screen.findByText('둘째 응답 LATER_RESPONSE')).toBeInTheDocument();
+
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      editor.textContent = '현재 적용된 수정';
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+
+      composer.textContent = '작성 중이던 메시지';
+      fireEvent.click(screen.getByRole('button', { name: '첫 번째 요청 수정해서 다시 요청' }));
+      expect(composer.textContent).toBe('첫 번째 요청');
+      fireEvent.click(screen.getByRole('button', { name: '편집 취소' }));
+      expect(composer.textContent).toBe('작성 중이던 메시지');
+      expect(screen.getByText('첫 응답 OLD_RESPONSE')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: '첫 번째 요청 수정해서 다시 요청' }));
+      composer.textContent = '바뀐 첫 번째 질문';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
+      expect(send.mock.calls[2][0].userPrompt).toBe('바뀐 첫 번째 질문');
+      expect(send.mock.calls[2][0].systemPrompt).not.toContain('OLD_RESPONSE');
+      expect(send.mock.calls[2][0].systemPrompt).not.toContain('두 번째 요청');
+      expect(send.mock.calls[2][0].systemPrompt).not.toContain('LATER_RESPONSE');
+      expect(await screen.findByText('수정 응답 NEW_RESPONSE')).toBeInTheDocument();
+      expect(screen.queryByText('첫 응답 OLD_RESPONSE')).not.toBeInTheDocument();
+      expect(editor.textContent).toBe('현재 적용된 수정');
+
+      const savedThreads = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}').chatThreads as Array<{
+        title: string;
+        parentThreadId?: string;
+        messages: Array<{ text: string }>;
+      }>;
+      expect(savedThreads).toHaveLength(2);
+      expect(savedThreads.some((thread) => thread.title === '첫 번째 요청')).toBe(true);
+      expect(savedThreads.some((thread) => thread.parentThreadId && thread.title === '수정본 · 바뀐 첫 번째 질문')).toBe(true);
+      expect(savedThreads.find((thread) => thread.title === '첫 번째 요청')?.messages.map((message) => message.text)).toEqual([
+        '첫 번째 요청',
+        '첫 응답 OLD_RESPONSE',
+        '두 번째 요청',
+        '둘째 응답 LATER_RESPONSE',
+      ]);
+    } finally {
+      send.mockRestore();
+    }
+  });
+
+  test('실행 중에 과거 요청을 편집해 다시 보내면 이전 작업을 취소하고 늦은 문서 반영을 막는다', async () => {
+    let finishOld!: (result: tauriBridge.LlmChatSafeResult) => void;
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementation(({ userPrompt }) => {
+      if (userPrompt === '과거 명확한 질문') {
+        return Promise.resolve({
+          ok: true,
+          data: { reply: '첫 응답', providerUsed: 'test', phiMasked: false },
+        });
+      }
+      if (userPrompt === '보고서 본문을 새로 작성해줘') {
+        return new Promise((resolve) => {
+          finishOld = resolve;
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        data: { reply: '새 질문 응답', providerUsed: 'test', phiMasked: false },
+      });
+    });
+    try {
+      const { container } = render(<App />);
+      openNewBlankInEditor();
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      editor.textContent = '기존 적용 본문';
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+      const composer = container.querySelector('#chatInput') as HTMLDivElement;
+      composer.textContent = '과거 명확한 질문';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      expect(await screen.findByText('첫 응답')).toBeInTheDocument();
+      composer.textContent = '보고서 본문을 새로 작성해줘';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+      expect(screen.getByRole('button', { name: '작업 중단' })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: '과거 명확한 질문 수정해서 다시 요청' }));
+      composer.textContent = '바뀐 빠른 질문';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
+      expect(send.mock.calls[1][0].signal?.aborted).toBe(true);
+      expect(await screen.findByText('새 질문 응답')).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByRole('button', { name: '보내기' })).toBeInTheDocument());
+
+      await act(async () => {
+        finishOld({
+          ok: true,
+          data: {
+            reply: '```adr-update\n{"detail":"늦게 도착한 응답이 적용되면 안 됨"}\n```',
+            providerUsed: 'test',
+            phiMasked: false,
+          },
+        });
+      });
+      expect(editor.textContent).toBe('기존 적용 본문');
+      expect(screen.queryByText(/늦게 도착한 응답이 적용되면 안 됨/)).not.toBeInTheDocument();
+    } finally {
+      send.mockRestore();
+    }
+  });
+
+  test('첨부가 있던 과거 메시지를 편집할 때 파일 내용이 저장되지 않았음을 알린다', async () => {
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: {
+        reply: '```adr-update\n{"detail":"첨부 기반 합성 본문"}\n```',
+        providerUsed: 'test',
+        phiMasked: false,
+      },
+    });
+    try {
+      const { container } = render(<App />);
+      openNewBlankInEditor();
+      const fileInput = container.querySelector('input[type="file"][accept*=".txt"]') as HTMLInputElement;
+      const file = new File(['합성 첨부 내용'], 'synthetic-note.txt', { type: 'text/plain' });
+      Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue('합성 첨부 내용') });
+      fireEvent.change(fileInput, { target: { files: [file] } });
+      await screen.findByText('파일: synthetic-note.txt');
+
+      const composer = container.querySelector('#chatInput') as HTMLDivElement;
+      composer.textContent = '첨부와 함께 확인';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      fireEvent.click(screen.getByRole('button', { name: '첨부와 함께 확인 수정해서 다시 요청' }));
+
+      const notice = screen.getByRole('region', { name: '메시지 편집' });
+      expect(notice).toHaveTextContent('파일: synthetic-note.txt');
+      expect(notice).toHaveTextContent('파일 내용은 저장되지 않았어요');
+      expect(notice).toHaveTextContent('다시 첨부하거나 첨부 없이 요청');
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally {
+      send.mockRestore();
     }
   });
 });

@@ -83,8 +83,9 @@ export function buildReportSystemPrompt(params: {
   userRefs: UserRefItem[];
   pathBCases: PathBCase[];
   curCase: AdrCase;
+  readOnly?: boolean;
 }): string {
-  const { history, scope, reportConfig, userRefs, pathBCases, curCase } = params;
+  const { history, scope, reportConfig, userRefs, pathBCases, curCase, readOnly = false } = params;
   const scopeLabel =
     scope === 'write' ? '쓰기 (초안 작성)' : scope === 'edit' ? '첨삭 (맞춤법·임상 표현)' : '리뷰 (인과성·문헌 검토)';
   const rules = reportConfig.customRules.filter((r) => r.enabled).map((r) => `- ${r.text}`).join('\n');
@@ -116,15 +117,39 @@ export function buildReportSystemPrompt(params: {
         .filter(Boolean)
         .join('\n');
 
-  const scopeRule =
-    scope === 'edit'
-      ? [
-          '- 명백한 오타만 edits로 제안한다. 약어·영어·문체·단순 띄어쓰기를 유지하고 revisedDetail, opinion, causality는 생략한다. 환자 정보, 약물 표, 상세내용과 EMR 원문을 대조한 뒤 실제로 빠졌거나 서로 상충하며 판정에 필요한 사항만 questions 문자열 배열로 간결하게 반환한다. 본문·표·수치 간 상충(연령, 검사 수치, 횟수), 코딩 판단(예: anaphylaxis로 분류할지), 추가 이상반응 후보(예: AKI)도 확인이 임상적으로 필요할 때만 questions에 넣는다. 이미 보고서에 기재된 값을 없다고 말하지 않는다. 정보가 부족하더라도 임상적으로 확인할 필요가 없는 질문은 생략한다. 서로 다른 진단의 이상반응이 여러 건이거나 하나의 진단이 여러 증상을 설명하면 reportSplit·symptomGroups로 제안할 수 있다(본문은 건드리지 않는다).',
-        ]
-      : scope === 'write'
-        ? ['- 보고서에 들어갈 문장은 그대로 붙여넣을 수 있는 완성된 문장으로 쓴다.']
-        : ['- 보고서에 들어갈 문장은 그대로 붙여넣을 수 있는 완성된 문장으로 쓰고, 인과성 근거(시간적 선후관계, 탈중단/재투여, 대체원인, 문헌)를 명확히 정리한다.'];
-
+  if (scope === 'edit') {
+    return [
+      '너는 약물이상반응(ADR) 보고서의 한국어 임상 첨삭기다.',
+      '[이번 메시지] 첨삭만 수행한다. 보고서 본문이나 표를 직접 재작성하지 않는다.',
+      '- 외부 검색, 파일 열기, 명령 실행, 도구 호출 없이 제공된 본문과 표만 사용한다.',
+      '- 맞춤법·띄어쓰기는 type=spell, 원문에 이미 있는 사실을 더 분명하게 쓰는 표현은 type=clinical로 제안한다.',
+      '- 각 orig는 상세내용에서 정확히 한 번 일치하는 짧은 구절이어야 한다. sugg는 약물·용량·시각·부정 여부·인과관계와 의미를 보존한다.',
+      '- 원문이나 표에 없는 진단·처치·효과·인과관계를 추정하지 않는다. 근거가 불명확하면 수정하지 말고 questions에 확인할 내용을 쓴다.',
+      '- 상세내용과 EMR 원문에서 확인되는 사실로 이상반응·의심약·병용약 표를 구조화한다. 기존 표가 있으면 기존 값을 유지한 전체 표를 반환하고, 새로 확인되는 행만 더한다. 날짜·용량·횟수·투여간격·중재·재투여·회복 결과는 명시된 범위에서만 쓴다. 확인되지 않은 값은 빈 문자열로 둔다.',
+      '- 원문에 보고된 의심의약품이 명시되면 이를 suspectRows에 우선 반영한다. 그 외 함께 투여·복용된 약물과 이상반응에 대한 처치약은 concomRows에 빠짐없이 기록하되, 다른 약도 의심약으로 명시되었으면 suspectRows에 넣는다. 단순한 시간적 선후관계만으로 의심약을 추가하지 않는다. 같은 약물을 양쪽 표에 중복하지 않고, 역할이 불명확하면 questions에 확인할 내용을 쓴다.',
+      '- 투여 목적은 원문에 명시된 경우에만 indication에 쓴다. 증상 발생 뒤 약물을 투여했다는 사실만으로 그 증상의 치료 목적이었다고 추정하지 않는다. 확인되지 않은 환자 항목은 설명 문구를 넣지 말고 빈 문자열로 둔다.',
+      '- 제목과 환자 정보도 상세내용·EMR에서 확인되는 값만 title/patient로 구조화한다. patient.dx는 기저질환이나 주진단만 넣고, 확인되지 않은 값은 빈 문자열로 둔다.',
+      '- 이미 기재된 값을 없다고 말하지 않는다. 환자명·등록번호·가명 토큰은 그대로 둔다.',
+      '- 수정할 것이 없으면 edits를 빈 배열로 둔다. 답변은 짧은 설명 뒤에 JSON 블록 하나만 붙인다.',
+      '```adr-update',
+      '{"title":"보고서 제목","patient":{"name":"","regNo":"","sexAge":"","dept":"","dx":"","height":"","reporter":""},"edits":[{"orig":"원문 구절","sugg":"수정 제안","type":"spell|clinical","desc":"간단한 사유"}],"questions":["확인이 필요한 경우만"],"adrRows":[{"term":"이상반응명","startDate":"YYYY-MM-DD 또는 YYYY-MM 또는 빈 문자열","endDate":"","outcome":"회복됨|회복중|회복되지 않음|후유증 남음|사망|모름","sae":"비중대|중대 (입원/연장)|중대 (의학적으로 중요)|중대 (생명위협)|중대 (사망)|중대 (장애/기능저하)|중대 (선천적 기형)","action":"..."}],"suspectRows":[{"drug":"성분/제품명 (함량·경로)","dose":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"투여중지|용량감소|용량증가|용량변경없음|알 수 없음|해당사항 없음","rechallenge":"재투여함 - 이상사례 재발|재투여함 - 재발 안됨|재투여함 - 결과 모름|재투여하지 않음|모름"}],"concomRows":[{"drug":"병용약명","dose":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"용량변경없음","note":""}],"reportSplit":{"reason":"...","events":[{"term":"...","drug":"..."}]},"symptomGroups":[{"symptoms":["..."],"diagnosis":"...","reason":"..."}]}',
+      '```',
+      `문서 기준일 ${curCase.dateSort}. 날짜의 명시 연도를 보존하고 월/일만 있으면 원문 표기를 유지한다.`,
+      rules ? `[사용자 작성 규칙]\n${rules}` : '',
+      refs ? `[참고자료]\n${refs}` : '',
+      examples ? `[과거 작성 예시 — 문체만 참고]\n${examples}` : '',
+      `[현재 보고서]\n${caseBlock}`,
+      history ? `[최근 대화]\n${history}` : '',
+    ].filter(Boolean).join('\n\n');
+  }
+  const scopeRule = readOnly
+    ? [
+        '- 이번 요청은 읽기 전용이다. 현재 보고서를 참고해 요약 또는 본문 초안을 채팅에 보여 주기만 한다.',
+        '- 문서·표·환자 정보·검토의견·평가·규칙을 수정하거나 적용할 JSON을 만들지 않는다.',
+      ]
+    : scope === 'write'
+      ? ['- 보고서에 들어갈 문장은 그대로 붙여넣을 수 있는 완성된 문장으로 쓴다. 쓰기 단계에서는 제목과 상세내용만 작성하고 환자 정보·표·검토의견을 만들거나 변경하지 않는다.']
+      : ['- 보고서에 들어갈 문장은 그대로 붙여넣을 수 있는 완성된 문장으로 쓰고, 인과성 근거(시간적 선후관계, 탈중단/재투여, 대체원인, 문헌)를 명확히 정리한다.'];
   return [
     '너는 약물이상반응(ADR) 보고서 작성 도구 "ADR Note"에 들어 있는 임상약학 AI 도우미다.',
     CHAT_STYLE_RULES,
@@ -139,7 +164,9 @@ export function buildReportSystemPrompt(params: {
     '- 반대로 하나의 진단이 여러 증상·징후를 설명하면(MedDRA Points to Consider, 예: 발열·오한·저혈압 → 주입관련반응, 두드러기·호흡곤란 → 아나필락시스) 진단명으로 묶어 보고하는 것이 맞으므로 symptomGroups로 묶음을 제안한다. reportSplit과 symptomGroups는 어느 쪽이든 제안일 뿐, 스스로 분리·병합하지 않고 앱이 사용자 수락 후에만 반영한다. 한쪽을 제안하면 다른 쪽은 제안하지 않는다.',
     '- 입력에 [PATIENT_1], [REG_1] 같은 가명 토큰이 포함되어 있으면 임의로 지우거나 바꾸지 말고 본문·JSON에 그대로 유지한다.',
     '- 채팅 답변에는 무엇을 바꿨는지 1~3문장으로만 설명하고, 본문 전체를 채팅에 반복하지 않는다.',
-    '- 보고서 본문·표·평가를 바꿔야 하면 답변 맨 끝에 아래 형식으로 근거가 확인된 필드만 JSON으로 붙인다. reportSplit과 symptomGroups는 제안할 사항이 있을 때만 포함하고, 둘 다 해당하지 않으면 생략한다.\n```adr-update\n{\n  "title": "...",\n  "detail": "...",\n  "revisedDetail": "...",\n  "edits": [{ "orig": "원문 구절", "sugg": "수정 제안", "type": "spell|clinical", "desc": "사유" }],\n  "opinion": "...",\n  "patient": { "name": "...", "regNo": "...", "sexAge": "여/68세", "dept": "...", "dx": "주진단", "height": "154cm", "reporter": "박소연·김태훈" },\n  "adrRows": [{ "term": "이상반응명", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "outcome": "회복됨|회복중|회복되지 않음|후유증 남음|사망|모름", "sae": "비중대|중대 (입원/연장)|중대 (의학적으로 중요)|중대 (생명위협)|중대 (사망)|중대 (장애/기능저하)|중대 (선천적 기형)", "action": "..." }],\n  "suspectRows": [{ "drug": "성분/제품명 (함량·경로)", "dose": "1", "freq": "1", "interval": "1", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "indication": "...", "action": "투여중지|용량감소|용량증가|용량변경없음|알 수 없음|해당사항 없음", "rechallenge": "재투여함 - 이상사례 재발|재투여함 - 재발 안됨|재투여함 - 결과 모름|재투여하지 않음|모름" }],\n  "concomRows": [{ "drug": "...", "dose": "1", "freq": "1", "interval": "1", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "indication": "...", "action": "용량변경없음", "note": "감별 사유" }],\n  "reportSplit": { "reason": "서로 다른 진단의 이상반응이라 사건별 보고서가 필요함", "events": [{ "term": "저혈당", "drug": "해당 의심약" }, { "term": "횡문근융해", "drug": "해당 의심약" }] },\n  "symptomGroups": [{ "symptoms": ["발열", "오한", "저혈압"], "diagnosis": "주입관련반응", "reason": "하나의 진단이 증상들을 설명함" }],\n  "causality": { "who": "Probable (상당히 확실함)", "kor": "9점 (Probable)", "naranjo": "6점 (Probable)", "ctcae": "CTCAE G2", "kaersBox": "...", "emrBox": "...", "pairs": [{ "term": "adrRows의 이상반응명과 동일한 문자열", "drug": "대응 의심약", "who": "Possible (가능함)", "kor": "5점 (Possible)", "naranjo": "4점 (Possible)", "ctcae": "CTCAE G2", "sae": "adrRows의 sae와 같은 값", "outcome": "adrRows의 outcome과 같은 값", "naranjoItems": [{ "label": "1. 기존 보고 여부", "state": "ok|no|na", "score": 1, "note": "근거" }] }] }\n}\n```',
+    readOnly
+      ? '- 응답은 사용자가 바로 읽을 수 있는 요약 또는 초안만 쓴다. 수정용 JSON 코드 블록이나 적용 안내를 붙이지 않는다.'
+      : '- 보고서 본문·표·평가를 바꿔야 하면 답변 맨 끝에 아래 형식으로 근거가 확인된 필드만 JSON으로 붙인다. reportSplit과 symptomGroups는 제안할 사항이 있을 때만 포함하고, 둘 다 해당하지 않으면 생략한다.\n```adr-update\n{\n  "title": "...",\n  "detail": "...",\n  "revisedDetail": "...",\n  "edits": [{ "orig": "원문 구절", "sugg": "수정 제안", "type": "spell|clinical", "desc": "사유" }],\n  "opinion": "...",\n  "patient": { "name": "...", "regNo": "...", "sexAge": "여/68세", "dept": "...", "dx": "주진단", "height": "154cm", "reporter": "박소연·김태훈" },\n  "adrRows": [{ "term": "이상반응명", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "outcome": "회복됨|회복중|회복되지 않음|후유증 남음|사망|모름", "sae": "비중대|중대 (입원/연장)|중대 (의학적으로 중요)|중대 (생명위협)|중대 (사망)|중대 (장애/기능저하)|중대 (선천적 기형)", "action": "..." }],\n  "suspectRows": [{ "drug": "성분/제품명 (함량·경로)", "dose": "1", "freq": "1", "interval": "1", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "indication": "...", "action": "투여중지|용량감소|용량증가|용량변경없음|알 수 없음|해당사항 없음", "rechallenge": "재투여함 - 이상사례 재발|재투여함 - 재발 안됨|재투여함 - 결과 모름|재투여하지 않음|모름" }],\n  "concomRows": [{ "drug": "...", "dose": "1", "freq": "1", "interval": "1", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "indication": "...", "action": "용량변경없음", "note": "감별 사유" }],\n  "reportSplit": { "reason": "서로 다른 진단의 이상반응이라 사건별 보고서가 필요함", "events": [{ "term": "저혈당", "drug": "해당 의심약" }, { "term": "횡문근융해", "drug": "해당 의심약" }] },\n  "symptomGroups": [{ "symptoms": ["발열", "오한", "저혈압"], "diagnosis": "주입관련반응", "reason": "하나의 진단이 증상들을 설명함" }],\n  "causality": { "who": "Probable (상당히 확실함)", "kor": "9점 (Probable)", "naranjo": "6점 (Probable)", "ctcae": "CTCAE G2", "kaersBox": "...", "emrBox": "...", "pairs": [{ "term": "adrRows의 이상반응명과 동일한 문자열", "drug": "대응 의심약", "who": "Possible (가능함)", "kor": "5점 (Possible)", "naranjo": "4점 (Possible)", "ctcae": "CTCAE G2", "sae": "adrRows의 sae와 같은 값", "outcome": "adrRows의 outcome과 같은 값", "naranjoItems": [{ "label": "1. 기존 보고 여부", "state": "ok|no|na", "score": 1, "note": "근거" }] }] }\n}\n```',
     rules ? `[사용자 작성 규칙]\n${rules}` : '',
     refs ? `[참고자료]\n${refs}` : '',
     examples ? `[사용자의 과거 작성 예시 — 문체와 정리 방식만 참고]\n${examples}` : '',

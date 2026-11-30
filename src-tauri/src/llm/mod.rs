@@ -81,6 +81,8 @@ pub struct LlmChatRequest {
     pub user_prompt: String,
     pub patient_names: Vec<String>,
     pub images_base64: Vec<String>,
+    #[serde(default)]
+    pub proofread: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -562,6 +564,23 @@ async fn fetch_codex_models(binary: &Path) -> Vec<String> {
         Ok(Vec::new())
     };
     tokio::time::timeout(std::time::Duration::from_secs(20), run).await.ok().and_then(Result::ok).unwrap_or_default()
+}
+
+#[cfg(windows)]
+async fn proofread_mcp_names(binary: &Path) -> Result<Vec<String>, String> {
+    let mut command = crate::background_process::command(binary);
+    command.args(["--disable", "plugins", "--disable", "apps", "mcp", "list", "--json"])
+        .stdin(Stdio::null()).kill_on_drop(true);
+    let output = tokio::time::timeout(std::time::Duration::from_secs(10), command.output()).await
+        .map_err(|_| "Codex 도구 설정 확인 시간이 초과되어 첨삭을 시작하지 않았습니다.".to_string())?
+        .map_err(|_| "Codex 도구 설정을 확인하지 못해 첨삭을 시작하지 않았습니다.".to_string())?;
+    if !output.status.success() {
+        return Err("Codex 도구 설정을 확인하지 못해 첨삭을 시작하지 않았습니다.".into());
+    }
+    let servers: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout)
+        .map_err(|_| "Codex 도구 목록을 읽지 못해 첨삭을 시작하지 않았습니다.".to_string())?;
+    servers.into_iter().map(|server| server.get("name").and_then(|name| name.as_str())
+        .map(str::to_owned).ok_or_else(|| "Codex 도구 이름을 확인하지 못해 첨삭을 시작하지 않았습니다.".to_string())).collect()
 }
 
 fn read_cli_configured_model(id: &str) -> Vec<String> {
@@ -1091,6 +1110,12 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
             crate::managed_codex::select_local(resolve_binary(&bin_name)).await
         } else { resolve_binary(&bin_name) }
             .ok_or_else(|| format!("'{bin_name}' 구독 CLI가 설치되어 있지 않습니다. 터미널에서 로그인하거나 API/Ollama를 선택하세요."))?;
+        #[cfg(windows)]
+        if effective == ProviderKind::CodexCli && req.proofread {
+            let names = proofread_mcp_names(&bin).await?;
+            crate::codex_proofread::configure(&mut args, &req.config.reasoning_effort, &names)
+                .map_err(str::to_owned)?;
+        }
         let is_windows_batch = cfg!(windows)
             && bin.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
                 ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat")
@@ -1541,6 +1566,7 @@ mod tests {
             user_prompt: "usr".into(),
             patient_names: vec![],
             images_base64: vec!["iVBORw0KGgo=".into()],
+            proofread: false,
         };
         let err = rt.block_on(send_llm_chat(req)).unwrap_err();
         assert!(err.contains("이미지"));

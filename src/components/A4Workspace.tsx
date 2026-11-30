@@ -106,6 +106,14 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const detailRef = useRef<HTMLDivElement | null>(null);
   const opinionRef = useRef<HTMLDivElement | null>(null);
   const rubyContainerRef = useRef<HTMLDivElement | null>(null);
+  const pendingCaretOffsetRef = useRef<number | null>(null);
+  const editingDetailModeRef = useRef<'write' | 'proofread'>('write');
+
+  // 첨삭을 시작한 시점의 쓰기 본문은 originalDetail에 보존한다. 1단계로
+  // 돌아오면 현재 첨삭본이 아니라 이 원문을 보여 주어 변경 전후를 비교한다.
+  const displayedDetail = curStep === 1
+    ? curCase.originalDetail ?? curCase.detail
+    : curCase.detail;
 
   useEffect(() => {
     if (titleRef.current && document.activeElement !== titleRef.current) {
@@ -116,12 +124,12 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   }, [curCase.id, curCase.title]);
 
   useEffect(() => {
-    if (detailRef.current && document.activeElement !== detailRef.current) {
-      if (detailRef.current.textContent !== curCase.detail) {
-        detailRef.current.textContent = curCase.detail;
+    if (detailRef.current) {
+      if (detailRef.current.textContent !== displayedDetail) {
+        detailRef.current.textContent = displayedDetail;
       }
     }
-  }, [curCase.id, curCase.detail]);
+  }, [curCase.id, displayedDetail]);
 
   useEffect(() => {
     if (opinionRef.current && document.activeElement !== opinionRef.current) {
@@ -133,7 +141,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
 
   useEffect(() => {
     if (titleRef.current) titleRef.current.textContent = curCase.title;
-    if (detailRef.current) detailRef.current.textContent = curCase.detail;
+    if (detailRef.current) detailRef.current.textContent = displayedDetail;
     if (opinionRef.current) opinionRef.current.textContent = curCase.opinion;
     setEditingDetailRaw(false);
     setAddingPatientField(false);
@@ -150,11 +158,78 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const pairEvals = curCase.evalSummary.pairEvals || [];
 
   const activeRuleCount = (reportConfig.customRules || []).filter((r) => r.enabled).length;
-  const blankMode = curCase.isBlank && curStep < 3;
+  // Keep a new document's writing layout even after text makes it non-empty.
+  // Older documents created by the blank-document flow have the same ID prefix.
+  const simpleWrite = curCase.simpleWrite ?? curCase.id.startsWith('blank_');
+  const blankMode = curStep === 1 && simpleWrite;
   const reviewStale = Boolean(
     curCase.reviewedHash && computeReviewHash(curCase) !== curCase.reviewedHash
   );
   const visibleFixes = curCase.fixes.filter((fx) => !fx.dictAdded);
+  const fixEditOffset = (fx: FixSuggestion) => {
+    const needle = fx.applied ? fx.appliedTo || fx.sugg : fx.orig;
+    const currentOffset = needle ? displayedDetail.indexOf(needle) : -1;
+    return currentOffset >= 0 ? currentOffset : fx.offset;
+  };
+
+  const focusDetailAtOffset = (offset: number) => {
+    const editor = detailRef.current;
+    if (!editor) return;
+    const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+    let remaining = Math.max(0, offset);
+    let node = walker.nextNode();
+    while (node) {
+      const length = node.textContent?.length ?? 0;
+      if (remaining <= length) {
+        const range = document.createRange();
+        range.setStart(node, remaining);
+        range.collapse(true);
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        return;
+      }
+      remaining -= length;
+      node = walker.nextNode();
+    }
+  };
+
+  useLayoutEffect(() => {
+    if (!editingDetailRaw) return;
+    const editor = detailRef.current;
+    if (!editor) return;
+    editor.focus({ preventScroll: true });
+    const caret = pendingCaretOffsetRef.current;
+    pendingCaretOffsetRef.current = null;
+    if (caret !== null) focusDetailAtOffset(caret);
+  }, [editingDetailRaw]);
+
+  const beginDetailEdit = (offset?: number) => {
+    editingDetailModeRef.current = curStep === 1 ? 'write' : 'proofread';
+    pendingCaretOffsetRef.current = typeof offset === 'number' ? offset : null;
+    setEditingDetailRaw(true);
+  };
+
+  const commitDisplayedDetail = (text: string, pushUndo = false) => {
+    const isWriteEdit = editingDetailModeRef.current === 'write';
+    onUpdateCase((p) => {
+      if (isWriteEdit && p.originalDetail !== undefined) {
+        return {
+          ...p,
+          originalDetail: text,
+          detail: text,
+          customDetailEdited: true,
+          fixes: [],
+          editQuestions: [],
+          pendingProposals: [],
+          reviewedAt: undefined,
+          reviewedHash: undefined,
+          aiCausalityNote: undefined,
+        };
+      }
+      return { ...p, detail: text, customDetailEdited: true };
+    }, pushUndo);
+  };
   const rubyMode = curStep >= 2 && showRuby && visibleFixes.length > 0 && !editingDetailRaw;
 
   useLayoutEffect(() => {
@@ -297,8 +372,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const sheetClasses = [
     'a4-sheet',
     blankMode ? 'blank-mode' : '',
-    blankMode && !curCase.showMeta ? 'hide-meta' : '',
-    blankMode && !curCase.showOpinion ? 'hide-opinion' : '',
+    blankMode && !(curCase.writeShowMeta ?? (curCase.showMeta && curCase.meta.some((field) => field.manual))) ? 'hide-meta' : '',
+    blankMode && !(curCase.writeShowOpinion ?? curCase.showOpinion) ? 'hide-opinion' : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -467,7 +542,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
           {reportConfig.sections.patient && (
             <button type="button" className="btn-xs" onClick={(event) => onOpenPatientInfoSets(event.currentTarget)}>+ 환자 정보</button>
           )}
-          <button type="button" className="btn-xs" onClick={() => onUpdateCase((p) => ({ ...p, showOpinion: !p.showOpinion }))}>+ 검토의견</button>
+          <button type="button" className="btn-xs" onClick={() => onUpdateCase((p) => ({ ...p, showOpinion: !(p.writeShowOpinion ?? p.showOpinion), writeShowOpinion: !(p.writeShowOpinion ?? p.showOpinion) }))}>+ 검토의견</button>
         </div>
 
         <div className="a4-doc-head">
@@ -497,7 +572,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                 <button type="button" className="btn-xs" onClick={() => setAddingPatientField(!addingPatientField)}>+ 항목 추가</button>
                 <button type="button" className="btn-xs" onClick={onParsePatientInfo}>자동 추출</button>
                 {blankMode && (
-                  <button type="button" className="btn-xs" onClick={() => onUpdateCase((current) => ({ ...current, showMeta: false }))}>표 숨기기</button>
+                  <button type="button" className="btn-xs" onClick={() => onUpdateCase((current) => ({ ...current, showMeta: false, writeShowMeta: false }))}>표 숨기기</button>
                 )}
               </div>
             </div>
@@ -685,6 +760,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                             onUpdateCase((p) => ({ ...p, adrRows: p.adrRows.map((x, idx) => (idx === i ? { ...x, sae: v } : x)) }));
                           }}
                         >
+                          <option value="">선택 안 함</option>
                           {KAERS_SAE_OPTS.map((o) => <option key={o} value={o}>{o}</option>)}
                         </WrappedCellSelect>
                       </td>
@@ -734,37 +810,53 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         {reportConfig.sections.detail && (
           <div className="a4-sec" data-asec="detail">
             <div className="a4-sec-head">
-              <div className="a4-sec-title">3. 상세내용</div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <div className="a4-sec-title">3. 상세내용</div>
+                {curCase.originalDetail !== undefined && (
+                  <span className={`detail-version-badge ${curStep === 1 ? 'original' : 'current'}`}>
+                    {curStep === 1 ? '쓰기 원문' : '현재 첨삭본'}
+                  </span>
+                )}
+              </div>
               <div className="a4-sec-tools">
-                <button type="button" className="ico-btn" onClick={() => onCopyText(curCase.detail, '상세내용을 복사했습니다.')} title="상세내용 복사">
+                {curStep >= 2 && visibleFixes.length > 0 && (
+                  <button
+                    type="button"
+                    className={`btn-xs ${editingDetailRaw ? 'active' : ''}`}
+                    onClick={() => editingDetailRaw ? setEditingDetailRaw(false) : beginDetailEdit()}
+                  >
+                    {editingDetailRaw ? '제안 보기' : '본문 수정'}
+                  </button>
+                )}
+                <button type="button" className="ico-btn" onClick={() => onCopyText(displayedDetail, '상세내용을 복사했습니다.')} title="상세내용 복사">
                   <svg className="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
                 </button>
               </div>
             </div>
             <div
               ref={detailRef}
-              className="a4-editor"
+              className={`a4-editor${curStep >= 2 && visibleFixes.length > 0 ? ' ruby-active' : ''}`}
               style={rubyMode ? { display: 'none' } : undefined}
               contentEditable
               suppressContentEditableWarning
               spellCheck={false}
               data-placeholder="경과를 입력하거나 AI 도우미에 EMR을 붙여넣으세요."
+              aria-label={curStep === 1 ? '쓰기 원문' : '상세내용'}
               onCompositionStart={() => { composingRef.current = true; }}
               onCompositionEnd={(e) => {
                 composingRef.current = false;
                 const txt = e.currentTarget.innerText ?? e.currentTarget.textContent ?? '';
-                onUpdateCase((p) => ({ ...p, detail: txt, customDetailEdited: true }));
+                commitDisplayedDetail(txt);
               }}
               onInput={(e) => {
                 if (composingRef.current) return;
                 const txt = e.currentTarget.innerText ?? e.currentTarget.textContent ?? '';
-                onUpdateCase((p) => ({ ...p, detail: txt, customDetailEdited: true }));
+                commitDisplayedDetail(txt);
               }}
+              onFocus={() => { editingDetailModeRef.current = curStep === 1 ? 'write' : 'proofread'; }}
               onBlur={(e) => {
                 const txt = e.currentTarget.innerText ?? e.currentTarget.textContent ?? '';
-                if (txt !== curCase.detail) {
-                  onUpdateCase((p) => ({ ...p, detail: txt, customDetailEdited: true }), true);
-                }
+                if (txt !== displayedDetail) commitDisplayedDetail(txt, true);
                 setEditingDetailRaw(false);
               }}
             />
@@ -776,12 +868,11 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                 style={{ whiteSpace: 'pre-wrap' }}
                 onClick={(e) => {
                   if ((e.target as HTMLElement).closest('.hl-issue')) return;
-                  setEditingDetailRaw(true);
-                  requestAnimationFrame(() => detailRef.current?.focus());
+                  beginDetailEdit();
                 }}
-                title="본문을 직접 편집하려면 여백이나 일반 문장을 클릭하세요"
+                title="본문을 누르면 바로 수정할 수 있습니다"
               >
-                {buildRubySegments(curCase.detail, visibleFixes).map((seg, idx) => {
+                {buildRubySegments(displayedDetail, visibleFixes).map((seg, idx) => {
                   if (seg.kind === 'text') {
                     return <React.Fragment key={idx}>{seg.text}</React.Fragment>;
                   }
@@ -804,7 +895,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                         >
                           ↶
                         </span>
-                        <span className="hl-base">{seg.text}</span>
+                        <span className="hl-base" title="클릭해서 직접 수정" onClick={(e) => { e.stopPropagation(); beginDetailEdit(fixEditOffset(fx)); }}>{seg.text}</span>
                       </span>
                     );
                   }
@@ -813,13 +904,35 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                       key={fx.id}
                       className={`hl-issue ${fx.type}`}
                       title={`${fx.sugg}${fx.desc ? ` — ${fx.desc}` : ''}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onApplyFix?.(fx.id);
-                      }}
                     >
-                      <span className="hl-rt">{fx.sugg}</span>
-                      <span className="hl-base">{seg.text}</span>
+                      <span
+                        className="hl-rt"
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`${fx.sugg} 적용`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onApplyFix?.(fx.id);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key !== 'Enter' && e.key !== ' ') return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onApplyFix?.(fx.id);
+                        }}
+                      >
+                        {fx.sugg}
+                      </span>
+                      <span
+                        className="hl-base"
+                        title="클릭해서 직접 수정"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          beginDetailEdit(fixEditOffset(fx));
+                        }}
+                      >
+                        {seg.text}
+                      </span>
                     </span>
                   );
                 })}
