@@ -807,10 +807,15 @@ export const App: React.FC = () => {
     setChatScope(nextStep === 1 ? 'write' : nextStep === 2 ? 'edit' : 'review');
     setPendingStepConfirm(null);
     if (casesRef.current.some((c) => c.id === curCase.id)) {
-      updateCaseById(curCase.id, (p) => ({ ...p, lastStep: nextStep }));
+      updateCaseById(curCase.id, (p) => {
+        return {
+          ...p,
+          originalDetail: nextStep >= 2 ? p.originalDetail ?? p.detail : p.originalDetail,
+          lastStep: nextStep,
+        };
+      });
     }
   };
-
   const handleCreateNewDoc = () => {
     const blank = createBlankCase();
     handleNewThread();
@@ -828,6 +833,9 @@ export const App: React.FC = () => {
     if (!target) return;
     handleNewThread();
     const restoredStep = target.lastStep ?? (target.isBlank ? 1 : 3);
+    if (restoredStep >= 2 && target.originalDetail === undefined) {
+      updateCaseById(target.id, (p) => ({ ...p, originalDetail: p.detail }));
+    }
     setCurCaseId(target.id);
     setCurStep(restoredStep);
     setChatScope(restoredStep === 1 ? 'write' : restoredStep === 2 ? 'edit' : 'review');
@@ -1438,6 +1446,7 @@ export const App: React.FC = () => {
       if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
       const finalCase: AdrCase = {
         ...working,
+        originalDetail: working.originalDetail ?? working.detail,
         showOpinion: true,
         lastStep: 3,
         timeline: nextTimeline,
@@ -1658,6 +1667,15 @@ export const App: React.FC = () => {
             workingCase = {
               ...workingCase,
               detail: parsed.data.detail,
+              ...(effectiveScope === 'write' ? {
+                originalDetail: parsed.data.detail,
+                fixes: [],
+                editQuestions: [],
+                pendingProposals: [],
+                reviewedAt: undefined,
+                reviewedHash: undefined,
+                aiCausalityNote: undefined,
+              } : {}),
               customDetailEdited: true,
               isBlank: false,
             };

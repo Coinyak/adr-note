@@ -206,13 +206,88 @@ describe('ADR Note workspace & home library integration', () => {
       expect(send.mock.calls[0][0].proofread).toBe(true);
       expect(send.mock.calls[0][0].systemPrompt).toContain('원문이나 표에 없는 진단');
       const inline = screen.getByTestId('ruby-inline-editor');
-      fireEvent.click(within(inline).getByText('추적 보고').closest('.hl-issue') as HTMLElement);
+      expect(screen.getByText('현재 첨삭본')).toBeInTheDocument();
+      fireEvent.click(within(inline).getByRole('button', { name: '추적 보고 적용' }));
       expect(editor.textContent).toContain('추적 보고');
       fireEvent.click(within(inline).getByRole('button', { name: '추적보고 되돌리기' }));
-      expect(editor.textContent).toBe(original);
+
+      // 제안 문구는 적용 버튼이고, 강조된 본문 자체를 누르면 첨삭 단계에서 직접 편집한다.
+      fireEvent.click(within(inline).getByRole('button', { name: '추적 보고 적용' }));
+      fireEvent.click(within(inline).getByText('추적 보고'));
+      await waitFor(() => expect(screen.queryByTestId('ruby-inline-editor')).not.toBeInTheDocument());
+      expect(document.activeElement).toBe(editor);
+      const manuallyEdited = '합성 수정본: 가상약 A 투여 후 약물 보류. 추적 보고 확인.';
+      editor.textContent = manuallyEdited;
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+
+      // 첨삭본을 고친 뒤 쓰기로 돌아가면 첨삭 전 원문을, 다시 첨삭으로 오면 수정본을 본다.
+      fireEvent.click(screen.getByRole('button', { name: '① 쓰기' }));
+      await waitFor(() => expect(editor.textContent).toBe(original));
+      expect(screen.getByText('쓰기 원문')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+      await waitFor(() => expect(editor.textContent).toBe(manuallyEdited));
+      expect(screen.getByText('현재 첨삭본')).toBeInTheDocument();
+      expect(editor.textContent).toBe(manuallyEdited);
     } finally { send.mockRestore(); }
   });
 
+  test('AI가 쓰기 단계에서 만든 초안도 첨삭 뒤 쓰기 원문으로 유지한다', async () => {
+    const draft = 'AI 합성 초안입니다. 추적보고 확인.';
+    const writeResponse = '```adr-update\n' + JSON.stringify({ title: 'AI 합성 초안', detail: draft }) + '\n```';
+    const proofreadResponse = '```adr-update\n' + JSON.stringify({
+      edits: [{ orig: '추적보고', sugg: '추적 보고', type: 'spell', desc: '띄어쓰기' }],
+    }) + '\n```';
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe')
+      .mockResolvedValueOnce({ ok: true, data: { reply: writeResponse, providerUsed: 'test', phiMasked: true } })
+      .mockResolvedValueOnce({ ok: true, data: { reply: proofreadResponse, providerUsed: 'test', phiMasked: true } });
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+      const composer = container.querySelector('#chatInput')!;
+      composer.textContent = 'EMR 정리해 초안 작성';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      await waitFor(() => expect(editor.textContent).toBe(draft));
+
+      fireEvent.click(screen.getByRole('button', { name: '첨삭으로 →' }));
+      const inline = await screen.findByTestId('ruby-inline-editor');
+      fireEvent.click(within(inline).getByRole('button', { name: '추적 보고 적용' }));
+      fireEvent.click(screen.getByRole('button', { name: '① 쓰기' }));
+      await waitFor(() => expect(editor.textContent).toBe(draft));
+      expect(screen.getByText('쓰기 원문')).toBeInTheDocument();
+    } finally { send.mockRestore(); }
+  });
+  test('리뷰 응답이 상세내용을 다시 작성해도 쓰기 원문은 바뀌지 않는다', async () => {
+    const reviewResponse = '```adr-update\n' + JSON.stringify({
+      detail: 'AI가 리뷰에서 바꾼 본문',
+      opinion: '합성 검토의견',
+    }) + '\n```';
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true, data: { reply: reviewResponse, providerUsed: 'test', phiMasked: true },
+    });
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      const original = '합성 리뷰 원문: 가상약 A 투여 후 발진이 발생했다.';
+      editor.textContent = original;
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      const toolbar = screen.getByRole('toolbar', { name: '문서 서식' }).parentElement!;
+      await waitFor(() => expect(within(toolbar).getByRole('button', { name: '다시 리뷰' })).toBeEnabled());
+      expect(editor.textContent).toBe(original);
+
+      fireEvent.click(screen.getByRole('button', { name: '① 쓰기' }));
+      await waitFor(() => expect(editor.textContent).toBe(original));
+      expect(screen.getByText('쓰기 원문')).toBeInTheDocument();
+    } finally { send.mockRestore(); }
+  });
   test('새 보고서와 다른 보고서의 이전 대화는 AI 요청에 섞이지 않는다', async () => {
     const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
       ok: true, data: { reply: '합성 응답', providerUsed: 'test', phiMasked: false },
@@ -799,7 +874,7 @@ describe('ADR Note workspace & home library integration', () => {
     expect(screen.queryByTestId('ruby-inline-diff')).not.toBeInTheDocument();
 
     // Clicking inline ruby applies it in-place and shows ↶ undo on <rt>
-    fireEvent.click(within(rubyInline).getByText('중단하였고').closest('.hl-issue') as HTMLElement);
+    fireEvent.click(within(rubyInline).getByRole('button', { name: '중단하였고 적용' }));
     expect(detailEditor.textContent).toContain('중단하였고');
     fireEvent.click(within(rubyInline).getByRole('button', { name: '중단햇고 되돌리기' }));
     expect(detailEditor.textContent).toContain('중단햇고');
