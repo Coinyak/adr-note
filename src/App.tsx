@@ -286,7 +286,8 @@ export async function buildPairEvalsForCase(
   return out;
 }
 
-type PendingMascotWork = { activity: MascotActivity; controller: AbortController } & ({ threadId: string } | { caseId: string });
+type MascotWork = { activity: MascotActivity; controller: AbortController } & ({ threadId: string } | { caseId: string });
+type PendingMascotWork = MascotWork & { startedAt: number };
 
 export const App: React.FC = () => {
   const [view, setView] = useState<'home' | 'editor'>('home');
@@ -369,9 +370,9 @@ export const App: React.FC = () => {
   const urlProbeTimerRef = useRef<number | null>(null);
   const fallbackBlankCase = useMemo(() => createBlankCase(), []);
   const curCase = cases.find((c) => c.id === curCaseId) || cases[0] || fallbackBlankCase;
-  const mascotActivity = pendingMascotWork.reduce<MascotActivity | undefined>((current, work) => {
+  const visibleMascotWork = pendingMascotWork.reduce<PendingMascotWork | undefined>((current, work) => {
     const visible = 'threadId' in work ? work.threadId === activeThreadId : work.caseId === curCase.id;
-    return visible ? work.activity : current;
+    return visible ? work : current;
   }, undefined);
 
   useEffect(() => {
@@ -614,9 +615,10 @@ export const App: React.FC = () => {
     updateCaseById(curCase.id, updater, pushUndo);
   };
 
-  const startMascotWork = (work: PendingMascotWork) => {
-    setPendingMascotWork((pending) => [...pending, work]);
-    return () => setPendingMascotWork((pending) => pending.filter((item) => item !== work));
+  const startMascotWork = (work: MascotWork) => {
+    const startedWork: PendingMascotWork = { ...work, startedAt: Date.now() };
+    setPendingMascotWork((pending) => [...pending, startedWork]);
+    return () => setPendingMascotWork((pending) => pending.filter((item) => item !== startedWork));
   };
 
   /** AI·백엔드 작업 중에는 마스코트 작업을 만들지 않는 경로가 있어 업데이트 설치 게이트와 따로 센다. */
@@ -708,15 +710,16 @@ export const App: React.FC = () => {
     const firstUser = nextMessages.find((m) => m.sender === 'user');
     const title = (firstUser?.text || '대화').replace(/^\[[^\]]+\]\s*/, '').slice(0, 34) || '대화';
     const updatedAt = new Date().toISOString().slice(0, 10);
+    const previous = chatThreadsRef.current.find((t) => t.id === threadId);
     const rest = chatThreadsRef.current.filter((t) => t.id !== threadId);
-    const next = [{ id: threadId, title, updatedAt, messages: nextMessages }, ...rest].slice(0, 20);
+    const next = [{ id: threadId, caseId: previous ? previous.caseId : curCase.id, title, updatedAt, messages: nextMessages }, ...rest].slice(0, 20);
     chatThreadsRef.current = next;
     setChatThreads(next);
     persistSettings({ chatThreads: next });
   };
 
   const handleNewThread = () => {
-    const nextId = `thread_${Date.now()}`;
+    const nextId = `thread_${crypto.randomUUID()}`;
     activeThreadIdRef.current = nextId;
     setActiveThreadId(nextId);
     setMessages([]);
@@ -811,6 +814,7 @@ export const App: React.FC = () => {
 
   const handleCreateNewDoc = () => {
     const blank = createBlankCase();
+    handleNewThread();
     setCases((prev) => [blank, ...prev]);
     setCurCaseId(blank.id);
     setCurStep(1);
@@ -823,6 +827,7 @@ export const App: React.FC = () => {
   const handleOpenDoc = (id: string) => {
     const target = cases.find((c) => c.id === id);
     if (!target) return;
+    handleNewThread();
     const restoredStep = target.lastStep ?? (target.isBlank ? 1 : 3);
     setCurCaseId(target.id);
     setCurStep(restoredStep);
@@ -1486,14 +1491,24 @@ export const App: React.FC = () => {
     const effectiveScope = chatScope;
     const targetCaseId = curCase.id;
     const targetCaseSnap = curCase;
-    const threadId = activeThreadIdRef.current;
+    let threadId = activeThreadIdRef.current;
+    const selectedThread = chatThreadsRef.current.find((thread) => thread.id === threadId);
+    // Old conversations have no reliable document association. Keep them in history,
+    // but never carry their contents into a request for another or unknown document.
+    const canUseHistory = !selectedThread || selectedThread.caseId === targetCaseId;
+    if (!canUseHistory) {
+      threadId = `thread_${crypto.randomUUID()}`;
+      activeThreadIdRef.current = threadId;
+      setActiveThreadId(threadId);
+      setMessages([]);
+    }
     const userMsg: ChatMessage = {
       id: `m_${Date.now()}`,
       sender: 'user',
       text: attachments.length ? `[${attachments.join(', ')}] ${text}` : text,
       meta: '나 · 방금',
     };
-    const currentMessages = chatThreadsRef.current.find((thread) => thread.id === threadId)?.messages ?? messages;
+    const currentMessages = canUseHistory ? (selectedThread?.messages ?? []) : [];
     const afterUser = [...currentMessages, userMsg];
     commitMessagesToThread(threadId, afterUser);
 
@@ -1562,7 +1577,7 @@ export const App: React.FC = () => {
         return;
       }
 
-      const historyBlock = messages
+      const historyBlock = currentMessages
         .slice(-6)
         .map((m) => `${m.sender === 'user' ? '사용자' : 'AI'}: ${m.text.slice(0, 600)}`)
         .join('\n');
@@ -1857,7 +1872,8 @@ export const App: React.FC = () => {
         <ChatPane
           messages={messages}
           onResize={chatOpen ? setChatWidth : undefined}
-          activity={mascotActivity}
+          activity={visibleMascotWork?.activity}
+          activityStartedAt={visibleMascotWork?.startedAt}
           onCancel={() => {
             const work = [...pendingMascotWork].reverse().find((item) =>
               'threadId' in item ? item.threadId === activeThreadId : item.caseId === curCase.id);

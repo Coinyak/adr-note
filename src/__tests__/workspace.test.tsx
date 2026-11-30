@@ -180,6 +180,114 @@ describe('ADR Note workspace & home library integration', () => {
     } finally { reply.mockRestore(); }
   });
 
+  test('새 보고서와 다른 보고서의 이전 대화는 AI 요청에 섞이지 않는다', async () => {
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true, data: { reply: '합성 응답', providerUsed: 'test', phiMasked: false },
+    });
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+      const submit = async (message: string, expectedCalls: number) => {
+        const composer = container.querySelector('#chatInput')!;
+        composer.textContent = message;
+        fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+        await waitFor(() => expect(send).toHaveBeenCalledTimes(expectedCalls));
+        await waitFor(() => expect(screen.getByRole('button', { name: '보내기' })).toBeInTheDocument());
+      };
+      await submit('첫 문서 비밀표식 ALPHA', 1);
+      await submit('같은 문서 후속 질문', 2);
+      expect(send.mock.calls[1][0].systemPrompt).toContain('첫 문서 비밀표식 ALPHA');
+
+      fireEvent.click(screen.getByRole('button', { name: '+ 새 보고서' }));
+      expect(screen.queryByText('첫 문서 비밀표식 ALPHA')).not.toBeInTheDocument();
+      await submit('두 번째 문서 질문', 3);
+      expect(send.mock.calls[2][0].systemPrompt).not.toContain('첫 문서 비밀표식 ALPHA');
+      expect(send.mock.calls[2][0].userPrompt).not.toContain('첫 문서 비밀표식 ALPHA');
+
+      fireEvent.click(screen.getByRole('button', { name: '이전 대화' }));
+      fireEvent.click(within(screen.getByTestId('chat-history-popover')).getByText('첫 문서 비밀표식 ALPHA'));
+      expect(screen.getByText('첫 문서 비밀표식 ALPHA')).toBeInTheDocument();
+      await submit('다른 문서에서 보낸 질문', 4);
+      expect(send.mock.calls[3][0].systemPrompt).not.toContain('첫 문서 비밀표식 ALPHA');
+      expect(send.mock.calls[3][0].userPrompt).not.toContain('첫 문서 비밀표식 ALPHA');
+      expect(screen.queryByText('첫 문서 비밀표식 ALPHA')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: '이전 대화' }));
+      expect(within(screen.getByTestId('chat-history-popover')).getByText('첫 문서 비밀표식 ALPHA')).toBeInTheDocument();
+    } finally { send.mockRestore(); }
+  });
+
+  test('기존에 저장된 문서로 이동해도 이전 문서의 대화가 전송되지 않는다', async () => {
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true, data: { reply: '합성 응답', providerUsed: 'test', phiMasked: false },
+    });
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      loadSamplesAndOpenFirstFromHome();
+      const composer = container.querySelector('#chatInput')!;
+      composer.textContent = '첫 사례 대화 ALPHA';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      await waitFor(() => expect(screen.getByRole('button', { name: '보내기' })).toBeInTheDocument());
+      fireEvent.click(screen.getByRole('button', { name: '문서 목록' }));
+      fireEvent.click(screen.getByTestId('doc-card-c2').querySelector('.doc-card-open') as HTMLButtonElement);
+      expect(screen.queryByText('첫 사례 대화 ALPHA')).not.toBeInTheDocument();
+      (container.querySelector('#chatInput') as HTMLDivElement).textContent = '둘째 사례의 질문';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+      expect(send.mock.calls[1][0].systemPrompt).not.toContain('첫 사례 대화 ALPHA');
+    } finally { send.mockRestore(); }
+  });
+
+  test('문서 연결 정보가 없는 기존 대화는 보존하되 새로운 요청에 포함하지 않는다', async () => {
+    window.localStorage.setItem('adr_note_settings_v1', JSON.stringify({
+      onboardingDone: true,
+      chatThreads: [{ id: 'legacy-thread', title: '기존 대화', updatedAt: '2026-01-01', messages: [
+        { id: 'legacy-message', sender: 'user', text: '오래된 비밀표식 LEGACY', meta: '' },
+      ] }],
+    }));
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true, data: { reply: '합성 응답', providerUsed: 'test', phiMasked: false },
+    });
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+      fireEvent.click(screen.getByRole('button', { name: '이전 대화' }));
+      const history = await screen.findByTestId('chat-history-popover');
+      await waitFor(() => expect(within(history).getByText('기존 대화')).toBeInTheDocument());
+      fireEvent.click(within(history).getByText('기존 대화'));
+      expect(screen.getByText('오래된 비밀표식 LEGACY')).toBeInTheDocument();
+      (container.querySelector('#chatInput') as HTMLDivElement).textContent = '새 문서 합성 질문';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      expect(send.mock.calls[0][0].systemPrompt).not.toContain('오래된 비밀표식 LEGACY');
+      expect(screen.queryByText('오래된 비밀표식 LEGACY')).not.toBeInTheDocument();
+      await waitFor(() => expect(screen.getByRole('button', { name: '보내기' })).toBeInTheDocument());
+      fireEvent.click(screen.getByRole('button', { name: '이전 대화' }));
+      expect(within(screen.getByTestId('chat-history-popover')).getByText('기존 대화')).toBeInTheDocument();
+    } finally { send.mockRestore(); }
+  });
+
+  test('오래 걸리는 AI 요청의 경과 시간과 중단 안내를 표시한다', async () => {
+    let finish!: (value: tauriBridge.LlmChatSafeResult) => void;
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+      vi.useFakeTimers();
+      (container.querySelector('#chatInput') as HTMLDivElement).textContent = '합성 질문';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      expect(screen.getByRole('status')).toHaveTextContent('0분 0초');
+      act(() => { vi.advanceTimersByTime(31_000); });
+      expect(screen.getByRole('status')).toHaveTextContent('0분 31초');
+      expect(screen.getByRole('status')).toHaveTextContent('필요하면 작업을 중단할 수 있습니다');
+      await act(async () => { finish({ ok: true, data: { reply: '완료', providerUsed: 'test', phiMasked: false } }); });
+      expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    } finally { vi.useRealTimers(); send.mockRestore(); }
+  });
+
   test('shows chatbot activity only in the conversation whose request is pending', async () => {
     const finishReplies: Array<(reply: tauriBridge.LlmChatSafeResult) => void> = [];
     const reply = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementation(
