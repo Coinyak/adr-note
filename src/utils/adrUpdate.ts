@@ -416,17 +416,21 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
 
   if (obj.patient && typeof obj.patient === 'object' && !Array.isArray(obj.patient)) {
     const p = obj.patient as Record<string, unknown>;
+    const knownPatientValue = (value: unknown) => {
+      const text = asTrimmedString(value);
+      return /^(확인되지\s*않음|확인\s*불가|미상|불명|모름|알\s*수\s*없음|unknown|not\s*(known|available))$/i.test(text) ? '' : text;
+    };
     const patient: ParsedPatientPatch = {
-      weight: asTrimmedString(p.weight),
-      ward: asTrimmedString(p.ward),
-      reportDate: asTrimmedString(p.reportDate),
-      name: asTrimmedString(p.name) || undefined,
-      regNo: asTrimmedString(p.regNo) || undefined,
-      sexAge: asTrimmedString(p.sexAge) || undefined,
-      dept: asTrimmedString(p.dept) || undefined,
-      dx: asTrimmedString(p.dx) || undefined,
-      height: asTrimmedString(p.height) || undefined,
-      reporter: asTrimmedString(p.reporter) || undefined,
+      weight: knownPatientValue(p.weight),
+      ward: knownPatientValue(p.ward),
+      reportDate: knownPatientValue(p.reportDate),
+      name: knownPatientValue(p.name) || undefined,
+      regNo: knownPatientValue(p.regNo) || undefined,
+      sexAge: knownPatientValue(p.sexAge) || undefined,
+      dept: knownPatientValue(p.dept) || undefined,
+      dx: knownPatientValue(p.dx) || undefined,
+      height: knownPatientValue(p.height) || undefined,
+      reporter: knownPatientValue(p.reporter) || undefined,
     };
     if (Object.values(patient).some(Boolean)) data.patient = patient;
   }
@@ -462,10 +466,10 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
       rows.push({
         drug,
         kpicQuery: asTrimmedString(r.kpicQuery) || drug.split(/[(\s]/)[0],
-        dose: asTrimmedString(r.dose) || '1',
+        dose: asTrimmedString(r.dose),
         doseNote: asTrimmedString(r.doseNote),
-        freq: asTrimmedString(r.freq) || '1',
-        interval: asTrimmedString(r.interval) || '1',
+        freq: asTrimmedString(r.freq),
+        interval: asTrimmedString(r.interval),
         startDate: asTrimmedString(r.startDate),
         endDate: asTrimmedString(r.endDate),
         indication: asTrimmedString(r.indication),
@@ -488,10 +492,10 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
       rows.push({
         drug,
         kpicQuery: asTrimmedString(r.kpicQuery) || drug.split(/[(\s]/)[0],
-        dose: asTrimmedString(r.dose) || '1',
+        dose: asTrimmedString(r.dose),
         doseNote: asTrimmedString(r.doseNote),
-        freq: asTrimmedString(r.freq) || '1',
-        interval: asTrimmedString(r.interval) || '1',
+        freq: asTrimmedString(r.freq),
+        interval: asTrimmedString(r.interval),
         startDate: asTrimmedString(r.startDate),
         endDate: asTrimmedString(r.endDate),
         indication: asTrimmedString(r.indication),

@@ -22,7 +22,7 @@ export function applyPatientInfoSet(current: AdrCase, fields: string[]): AdrCase
       : [{ k, v: '', manual: true }];
   });
   const filled = current.meta.filter((field) => !names.has(field.k) && field.v.trim());
-  return { ...current, showMeta: true, meta: [...selected, ...filled] };
+  return { ...current, showMeta: true, writeShowMeta: true, meta: [...selected, ...filled] };
 }
 
 export function updatePatientInfoValue(current: AdrCase, index: number, value: string): AdrCase {

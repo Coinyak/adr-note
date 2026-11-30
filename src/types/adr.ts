@@ -268,6 +268,9 @@ export interface AdrCase {
   dept: string;
   dx: string;
   isBlank: boolean;
+  simpleWrite?: boolean;
+  writeShowMeta?: boolean;
+  writeShowOpinion?: boolean;
   showMeta: boolean;
   showOpinion: boolean;
   meta: MetaField[];

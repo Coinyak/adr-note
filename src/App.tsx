@@ -338,6 +338,8 @@ export const App: React.FC = () => {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('ai');
   const [modalSubTab, setModalSubTab] = useState<string>('wiki');
   const [toastMsg, setToastMsg] = useState<string>('');
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => { if (toastTimerRef.current) clearTimeout(toastTimerRef.current); }, []);
   const [editBusy, setEditBusy] = useState(false);
   const [editStatusMsg, setEditStatusMsg] = useState<string>('');
   const [reviewBusy, setReviewBusy] = useState(false);
@@ -568,7 +570,8 @@ export const App: React.FC = () => {
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
-    setTimeout(() => setToastMsg((prev) => (prev === msg ? '' : prev)), 2600);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToastMsg((prev) => (prev === msg ? '' : prev)), 2600);
   };
 
   const updateCaseById = (
@@ -1682,7 +1685,7 @@ export const App: React.FC = () => {
             };
             appliedFields.push('상세내용');
           }
-          if (parsed.data.opinion) {
+          if (parsed.data.opinion && effectiveScope !== 'write') {
             workingCase = {
               ...workingCase,
               opinion: parsed.data.opinion,
@@ -1697,21 +1700,21 @@ export const App: React.FC = () => {
             workingCase,
             parsed.warnings
           );
-          for (const item of proposals.filter((entry) => !isConfirmOnlyProposal(entry.kind))) {
+          for (const item of proposals.filter((entry) => effectiveScope !== 'write' && !isConfirmOnlyProposal(entry.kind))) {
             const prop = preserveProposedSymptoms(item, proposals, workingCase);
             workingCase = applyStructuredProposal(workingCase, prop);
             appliedFields.push(prop.label);
           }
-          const pendingConfirmations = proposals.filter((item) => isConfirmOnlyProposal(item.kind));
+          const pendingConfirmations = proposals.filter((item) => effectiveScope !== 'write' && isConfirmOnlyProposal(item.kind));
           workingCase = { ...workingCase, pendingProposals: [...(workingCase.pendingProposals || []), ...pendingConfirmations] };
-          if (!parsed.data.patient && workingCase.detail) {
+          if (effectiveScope !== 'write' && !parsed.data.patient && workingCase.detail) {
             workingCase = {
               ...workingCase,
               showMeta: true,
               meta: parsePatientMetaFromText(workingCase.detail, workingCase.meta),
             };
           }
-          if (parsed.data.causality?.pairs?.length) {
+          if (effectiveScope !== 'write' && parsed.data.causality?.pairs?.length) {
             workingCase = {
               ...workingCase,
               evalSummary: {
@@ -1723,8 +1726,10 @@ export const App: React.FC = () => {
               },
             };
           }
-          workingCase = await applyCaseCausalityFromFacts(workingCase, policy, undefined, { recomputePairs: !parsed.data.causality?.pairs?.length });
-          workingCase.timeline = buildTimelineFromCase(workingCase);
+          if (effectiveScope !== 'write') {
+            workingCase = await applyCaseCausalityFromFacts(workingCase, policy, undefined, { recomputePairs: !parsed.data.causality?.pairs?.length });
+            workingCase.timeline = buildTimelineFromCase(workingCase);
+          }
           updateCaseById(targetCaseId, () => workingCase, true);
 
           if (appliedFields.length > 0) {

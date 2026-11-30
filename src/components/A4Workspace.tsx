@@ -158,7 +158,10 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const pairEvals = curCase.evalSummary.pairEvals || [];
 
   const activeRuleCount = (reportConfig.customRules || []).filter((r) => r.enabled).length;
-  const blankMode = curCase.isBlank && curStep < 3;
+  // Keep a new document's writing layout even after text makes it non-empty.
+  // Older documents created by the blank-document flow have the same ID prefix.
+  const simpleWrite = curCase.simpleWrite ?? curCase.id.startsWith('blank_');
+  const blankMode = curStep === 1 && simpleWrite;
   const reviewStale = Boolean(
     curCase.reviewedHash && computeReviewHash(curCase) !== curCase.reviewedHash
   );
@@ -369,8 +372,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const sheetClasses = [
     'a4-sheet',
     blankMode ? 'blank-mode' : '',
-    blankMode && !curCase.showMeta ? 'hide-meta' : '',
-    blankMode && !curCase.showOpinion ? 'hide-opinion' : '',
+    blankMode && !(curCase.writeShowMeta ?? (curCase.showMeta && curCase.meta.some((field) => field.manual))) ? 'hide-meta' : '',
+    blankMode && !(curCase.writeShowOpinion ?? curCase.showOpinion) ? 'hide-opinion' : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -539,7 +542,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
           {reportConfig.sections.patient && (
             <button type="button" className="btn-xs" onClick={(event) => onOpenPatientInfoSets(event.currentTarget)}>+ 환자 정보</button>
           )}
-          <button type="button" className="btn-xs" onClick={() => onUpdateCase((p) => ({ ...p, showOpinion: !p.showOpinion }))}>+ 검토의견</button>
+          <button type="button" className="btn-xs" onClick={() => onUpdateCase((p) => ({ ...p, showOpinion: !(p.writeShowOpinion ?? p.showOpinion), writeShowOpinion: !(p.writeShowOpinion ?? p.showOpinion) }))}>+ 검토의견</button>
         </div>
 
         <div className="a4-doc-head">
@@ -569,7 +572,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                 <button type="button" className="btn-xs" onClick={() => setAddingPatientField(!addingPatientField)}>+ 항목 추가</button>
                 <button type="button" className="btn-xs" onClick={onParsePatientInfo}>자동 추출</button>
                 {blankMode && (
-                  <button type="button" className="btn-xs" onClick={() => onUpdateCase((current) => ({ ...current, showMeta: false }))}>표 숨기기</button>
+                  <button type="button" className="btn-xs" onClick={() => onUpdateCase((current) => ({ ...current, showMeta: false, writeShowMeta: false }))}>표 숨기기</button>
                 )}
               </div>
             </div>

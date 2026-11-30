@@ -63,6 +63,41 @@ describe('ADR Note workspace & home library integration', () => {
     expect(sheet.style.getPropertyValue('--doc-align')).toBe('justify');
   });
 
+  test('쓰기 본문과 AI 초안을 갱신해도 선택하지 않은 표가 생기지 않는다', async () => {
+    const reply = '```adr-update\n' + JSON.stringify({
+      title: '합성 보고서', detail: '합성 기록을 정리한 초안',
+      patient: { name: '합성 환자' }, opinion: '자동 의견',
+      adrRows: [{ term: '어지러움' }], suspectRows: [{ drug: '가상약 A' }],
+      concomRows: [{ drug: '가상약 B' }],
+    }) + '\n```';
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true, data: { reply, providerUsed: 'test', phiMasked: true },
+    });
+    try {
+      const { container } = render(<App />);
+      openNewBlankInEditor();
+      const sheet = document.getElementById('a4Sheet')!;
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      editor.textContent = '직접 쓴 합성 기록';
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+      expect(sheet).toHaveClass('blank-mode', 'hide-meta', 'hide-opinion');
+      const composer = container.querySelector('#chatInput')!;
+      composer.textContent = 'EMR 정리해 초안 작성';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      await waitFor(() => expect(editor).toHaveTextContent('합성 기록을 정리한 초안'));
+      expect(sheet).toHaveClass('blank-mode', 'hide-meta', 'hide-opinion');
+      fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+      expect(screen.queryByDisplayValue('합성 환자')).not.toBeInTheDocument();
+      expect(screen.queryByDisplayValue('어지러움')).not.toBeInTheDocument();
+      expect(screen.queryByDisplayValue('가상약 A')).not.toBeInTheDocument();
+      expect(screen.queryByDisplayValue('가상약 B')).not.toBeInTheDocument();
+      expect(container.querySelector('[data-asec="opinion"]')).not.toHaveTextContent('자동 의견');
+      fireEvent.click(screen.getByRole('button', { name: '① 쓰기' }));
+      expect(sheet).toHaveClass('blank-mode', 'hide-meta', 'hide-opinion');
+    } finally { send.mockRestore(); }
+  });
+
   test('renders clean formatted Markdown in ChatMarkdown without raw asterisks', () => {
     const { container } = render(
       <ChatMarkdown text={'핵심 요약입니다.\n\n**굵은 텍스트** 확인\n- 첫 번째 항목\n- 두 번째 항목'} />
@@ -278,6 +313,37 @@ describe('ADR Note workspace & home library integration', () => {
       expect(screen.getByRole('textbox', { name: '성명' })).toHaveValue('합성 환자');
     } finally { send.mockRestore(); }
   });
+  test('명시된 의심약과 동시 투여약·처치약을 각각 제안하고 쓰기 원문을 보존한다', async () => {
+    const original = '보고된 의심의약품: 가상진정제 A\n이상반응: 어지러움\n2026-10-10 검사 시 09:30 가상진정제 A 5mg IV, 가상진통제 B 50mg IV, 가상약 C 5mg IV 투여.\n09:45 어지러움 발생 후 가상처치약 D 0.3mg IV 투여, 회복 더딤. 이후 귀가함.';
+    const response = '```adr-update\n' + JSON.stringify({
+      edits: [{ orig: '회복 더딤', sugg: '회복이 지연됨', type: 'clinical', desc: '표현 정리' }],
+      adrRows: [{ term: '어지러움', startDate: '2026-10-10', outcome: '모름' }],
+      suspectRows: [{ drug: '가상진정제 A', dose: '5mg' }],
+      concomRows: [{ drug: '가상진통제 B', dose: '50mg' }, { drug: '가상약 C', dose: '5mg' }, { drug: '가상처치약 D', dose: '0.3mg' }],
+    }) + '\n```';
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({ ok: true, data: { reply: response, providerUsed: 'test', phiMasked: true } });
+    try {
+      const { container } = render(<App />);
+      openNewBlankInEditor();
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      editor.textContent = original;
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+      fireEvent.click(screen.getByRole('button', { name: '첨삭으로 →' }));
+      expect(send.mock.calls[0][0].systemPrompt).toContain('보고된 의심의약품이 명시되면');
+      expect(await screen.findByText('6. 병용의약품 표 (3건)')).toBeInTheDocument();
+      expect(screen.queryByDisplayValue('가상진정제 A')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: /모두 적용/ }));
+      expect(screen.getByLabelText('이상반응명 1')).toHaveValue('어지러움');
+      expect(screen.getByLabelText('의심약명 1')).toHaveValue('가상진정제 A');
+      expect(screen.getByLabelText('병용약명 1')).toHaveValue('가상진통제 B');
+      expect(screen.getByLabelText('병용약명 2')).toHaveValue('가상약 C');
+      expect(screen.getByLabelText('병용약명 3')).toHaveValue('가상처치약 D');
+      fireEvent.click(screen.getByRole('button', { name: '① 쓰기' }));
+      expect(editor.textContent).toBe(original);
+      expect(document.getElementById('a4Sheet')).toHaveClass('blank-mode', 'hide-meta');
+    } finally { send.mockRestore(); }
+  });
   test('AI가 쓰기 단계에서 만든 초안도 첨삭 뒤 쓰기 원문으로 유지한다', async () => {
     const draft = 'AI 합성 초안입니다. 추적보고 확인.';
     const writeResponse = '```adr-update\n' + JSON.stringify({ title: 'AI 합성 초안', detail: draft }) + '\n```';
@@ -309,6 +375,7 @@ describe('ADR Note workspace & home library integration', () => {
     const reviewResponse = '```adr-update\n' + JSON.stringify({
       detail: 'AI가 리뷰에서 바꾼 본문',
       opinion: '합성 검토의견',
+      patient: { name: '합성 환자' },
     }) + '\n```';
     const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
       ok: true, data: { reply: reviewResponse, providerUsed: 'test', phiMasked: true },
@@ -332,6 +399,7 @@ describe('ADR Note workspace & home library integration', () => {
       fireEvent.click(screen.getByRole('button', { name: '① 쓰기' }));
       await waitFor(() => expect(editor.textContent).toBe(original));
       expect(screen.getByText('쓰기 원문')).toBeInTheDocument();
+      expect(document.getElementById('a4Sheet')).toHaveClass('hide-meta', 'hide-opinion');
     } finally { send.mockRestore(); }
   });
   test('새 보고서와 다른 보고서의 이전 대화는 AI 요청에 섞이지 않는다', async () => {
