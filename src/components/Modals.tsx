@@ -131,6 +131,9 @@ export const Modals: React.FC<ModalsProps> = ({
   const setLlmConfigRef = useRef(setLlmConfig);
   setLlmConfigRef.current = setLlmConfig;
   const [ruleInput, setRuleInput] = useState('');
+  const ruleInputRef = useRef<HTMLInputElement | null>(null);
+  const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
+  const [editingRuleText, setEditingRuleText] = useState('');
   const [codexLoginBusy, setCodexLoginBusy] = useState(false);
   const codexLoginBusyRef = useRef(false);
   const [openAiKey, setOpenAiKey] = useState('');
@@ -164,6 +167,15 @@ export const Modals: React.FC<ModalsProps> = ({
   useEffect(() => {
     setSelectedTimelineIdx(null);
   }, [activeModal, curCase.id]);
+
+  useEffect(() => {
+    setEditingRuleId(null);
+    setEditingRuleText('');
+  }, [activeModal]);
+
+  useEffect(() => {
+    if (activeModal === 'rules') ruleInputRef.current?.focus();
+  }, [activeModal]);
 
   const isSettingsOpen = activeModal === 'settings' || activeModal === 'llm' || activeModal === 'quiz';
   const effectiveSettingsMode: SettingsMode =
@@ -635,6 +647,7 @@ export const Modals: React.FC<ModalsProps> = ({
         <h4>작성 규칙</h4>
         <div style={{ display: 'flex', gap: 6 }}>
           <input
+            ref={ruleInputRef}
             className="field-inp"
             placeholder="예: 검토의견에 WHO-UMC로 평가하되 'WHO-UMC' 단어는 언급하지 마라"
             value={ruleInput}
@@ -663,7 +676,23 @@ export const Modals: React.FC<ModalsProps> = ({
                   })
                 }
               />
-              <span className="custom-rule-text">{r.text}</span>
+              {editingRuleId === r.id ? (
+                <>
+                  <input className="field-inp custom-rule-text" aria-label="작성 규칙 수정" value={editingRuleText} onChange={(e) => setEditingRuleText(e.target.value)} />
+                  <button type="button" className="btn-xs primary" aria-label="규칙 수정 저장" disabled={!editingRuleText.trim()} onClick={() => {
+                    setReportConfig({ ...reportConfig, customRules: reportConfig.customRules.map((item) => item.id === r.id ? { ...item, text: editingRuleText.trim() } : item) });
+                    setEditingRuleId(null);
+                    setEditingRuleText('');
+                    onToast('작성 규칙을 수정했습니다.');
+                  }}>저장</button>
+                  <button type="button" className="btn-xs" aria-label="규칙 수정 취소" onClick={() => { setEditingRuleId(null); setEditingRuleText(''); }}>취소</button>
+                </>
+              ) : (
+                <>
+                  <span className="custom-rule-text">{r.text}</span>
+                  <button type="button" className="btn-xs" aria-label={`${r.text} 수정`} onClick={() => { setEditingRuleId(r.id); setEditingRuleText(r.text); }}>수정</button>
+                </>
+              )}
               <span className={`lit-role-tag ${r.enabled ? '' : 'concom'}`}>{r.enabled ? '적용중' : '대기'}</span>
               <button
                 type="button"
@@ -1695,7 +1724,7 @@ export const Modals: React.FC<ModalsProps> = ({
       )}
 
       {/* A4 양식 · 의견 빠른 설정 */}
-      {activeModal === 'reportConfig' && (
+      {(activeModal === 'reportConfig' || activeModal === 'rules') && (
         <div className="modal wide" id="modalReportConfig">
           <div className="modal-head">
             <h3>양식 · 의견 설정</h3>

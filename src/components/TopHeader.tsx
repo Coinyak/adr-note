@@ -180,7 +180,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" /><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" /></svg>
             참고자료 · 사전
           </button>
-          <button type="button" className="ribbon-btn" onClick={() => onOpenModal('reportConfig')}>
+          <button type="button" className="ribbon-btn" onClick={() => onOpenModal('rules')}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 4h16v16H4z" /><path d="M8 8h8M8 12h8M8 16h5" /></svg>
             규칙
           </button>

@@ -75,6 +75,7 @@ describe('ADR Note workspace & home library integration', () => {
 
     fireEvent.click(rulesButton);
     expect(document.getElementById('modalReportConfig')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/검토의견에 WHO-UMC/)).toHaveFocus();
   });
 
   test('상단과 A4 하단의 KAERS 8탭 진입을 제거한다', () => {
@@ -144,7 +145,7 @@ describe('ADR Note workspace & home library integration', () => {
     fireEvent.click(zoomButton());
     expect(zoomButton()).toHaveTextContent('100%');
 
-    fireEvent.wheel(article, { ctrlKey: true, deltaY: -120 });
+    expect(fireEvent.wheel(article, { ctrlKey: true, deltaY: -120, cancelable: true })).toBe(false);
     expect(zoomButton()).toHaveTextContent('110%');
     fireEvent.wheel(article, { deltaY: -120 });
     expect(zoomButton()).toHaveTextContent('110%');
@@ -898,6 +899,30 @@ describe('ADR Note workspace & home library integration', () => {
     expect(opinionEditor.textContent).not.toContain('WHO-UMC');
     expect(opinionEditor.textContent).toContain('타당합니다.');
     expect(screen.getByText('규칙 2')).toBeInTheDocument();
+  });
+
+  test('규칙 버튼에서 기존 작성 규칙을 수정하고 취소하거나 저장한다', async () => {
+    render(<App />);
+    await act(async () => { await Promise.resolve(); });
+    openNewBlankInEditor();
+    fireEvent.click(screen.getByRole('button', { name: '규칙' }));
+    const modal = document.getElementById('modalReportConfig') as HTMLElement;
+    const input = within(modal).getByPlaceholderText(/검토의견에 WHO-UMC/);
+    fireEvent.change(input, { target: { value: '합성 기존 규칙' } });
+    fireEvent.click(within(modal).getByRole('button', { name: '+ 규칙 추가' }));
+    fireEvent.click(within(modal).getByRole('button', { name: '합성 기존 규칙 수정' }));
+    fireEvent.change(within(modal).getByRole('textbox', { name: '작성 규칙 수정' }), { target: { value: '취소할 내용' } });
+    fireEvent.click(within(modal).getByRole('button', { name: '규칙 수정 취소' }));
+    expect(within(modal).getByText('합성 기존 규칙')).toBeInTheDocument();
+    fireEvent.click(within(modal).getByRole('button', { name: '합성 기존 규칙 수정' }));
+    fireEvent.change(within(modal).getByRole('textbox', { name: '작성 규칙 수정' }), { target: { value: '합성 수정 규칙' } });
+    fireEvent.click(within(modal).getByRole('button', { name: '규칙 수정 저장' }));
+    expect(within(modal).getByText('합성 수정 규칙')).toBeInTheDocument();
+    await waitFor(() => {
+      const rules = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}').reportConfig.customRules;
+      expect(rules).toHaveLength(1);
+      expect(rules[0]).toMatchObject({ text: '합성 수정 규칙', enabled: true });
+    });
   });
 
   test('작성 규칙 조회는 저장 없이 활성 규칙을 답하고 AI를 호출하지 않는다', async () => {

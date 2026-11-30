@@ -100,6 +100,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const [editingDetailRaw, setEditingDetailRaw] = useState(false);
   const [expandedAdrEval, setExpandedAdrEval] = useState<number | null>(null);
   const [zoom, setZoom] = useState(100);
+  const sheetRef = useRef<HTMLElement | null>(null);
   const composingRef = useRef(false);
   const titleRef = useRef<HTMLDivElement | null>(null);
   const detailRef = useRef<HTMLDivElement | null>(null);
@@ -107,6 +108,18 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const rubyContainerRef = useRef<HTMLDivElement | null>(null);
   const pendingCaretOffsetRef = useRef<number | null>(null);
   const editingDetailModeRef = useRef<'write' | 'proofread'>('write');
+
+  useEffect(() => {
+    const sheet = sheetRef.current;
+    if (!sheet) return;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey || event.deltaY === 0) return;
+      event.preventDefault();
+      setZoom((current) => Math.max(70, Math.min(200, current + (event.deltaY > 0 ? -10 : 10))));
+    };
+    sheet.addEventListener('wheel', onWheel, { passive: false });
+    return () => sheet.removeEventListener('wheel', onWheel);
+  }, []);
 
   // 첨삭을 시작한 시점의 쓰기 본문은 originalDetail에 보존한다. 1단계로
   // 돌아오면 현재 첨삭본이 아니라 이 원문을 보여 주어 변경 전후를 비교한다.
@@ -563,6 +576,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
 
       </>, toolbarHost)}
       <article
+        ref={sheetRef}
         className={sheetClasses}
         id="a4Sheet"
         style={
@@ -575,11 +589,6 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
           } as React.CSSProperties
         }
         data-zoom={zoom}
-        onWheel={(event) => {
-          if (!event.ctrlKey) return;
-          event.preventDefault();
-          adjustZoom(event.deltaY > 0 ? -10 : 10);
-        }}
       >
         <div className="blank-helper-bar">
           {reportConfig.sections.patient && (
