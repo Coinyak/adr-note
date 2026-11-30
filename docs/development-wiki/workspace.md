@@ -69,3 +69,5 @@ Windows 개인용 업데이트 (2026-11-30) — 저장소를 비공개로 유지
 MCP 안내 문구 (2026-11-30) — 설정 화면에서 ADR Note의 도구를 다른 앱에서 사용하도록 설정하는 방향과 약어 검사·약물 정보 링크·로컬 MedDRA 검색 세 도구를 간단히 표시한다. 설정 저장은 실제 연결 확인이 아님을 안내한다. 브라우저 개발 미리보기에서 화면을 확인했고 프런트엔드 테스트 82건과 빌드가 통과했다. 앱별 등록 상태 조회와 연결 해제는 아직 제공하지 않으며 실제 MCP 연결이나 Windows 설치 앱은 이 변경에서 검증하지 않았다.
 
 Windows 배포 경로 (2026-11-30) — README에 GitHub Releases에서 Windows 설치 파일을 내려받아 설치하는 절차와 SmartScreen 경고, 업데이트 토큰 연결 안내를 추가했다. 호스팅 Actions 무료 사용량이 소진된 경우를 위해 Windows PC를 self-hosted 러너로 등록하고 `personal-release-selfhosted.yml`로 같은 서명 빌드를 실행하는 경로를 추가했다. 이 경로는 저장소의 updater secrets/variable을 그대로 사용하고, 서명·버전 검증을 통과한 뒤 `personal-v<버전>` 릴리스를 게시한다. self-hosted 러너 실행과 Windows 실기기 설치는 아직 검증하지 않았다.
+
+Windows CLI 콘솔 창 (2026-11-30) — 앱이 Codex 버전·로그인 상태·모델을 확인하거나 로그인과 AI 요청을 실행할 때 콘솔 창이 반복해 나타나지 않도록 백그라운드 프로세스에 `CREATE_NO_WINDOW`를 설정한다. 작업 중단에 쓰는 Job Object 경로에도 같은 플래그를 전달한다. Windows에서 일반 실행과 Job Object 실행이 콘솔 없이 동작하고 표준 출력을 돌려주는지 별도 테스트 하네스로 확인했다. 프런트엔드 테스트 87건과 빌드는 통과했다. 전체 Rust 테스트 실행 파일은 Windows에서 시작 오류 `STATUS_ENTRYPOINT_NOT_FOUND`로 종료되어 전체 테스트와 변경된 설치 앱의 화면·실제 로그인·AI 응답은 확인하지 못했다.
