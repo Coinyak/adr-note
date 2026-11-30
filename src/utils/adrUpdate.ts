@@ -283,7 +283,7 @@ function normalizeOutcome(raw: unknown, warnings: string[], label: string): stri
 
 function normalizeSae(raw: unknown, warnings: string[], label: string): string {
   const s = typeof raw === 'string' ? raw.trim() : '';
-  if (!s) return '비중대';
+  if (!s) return '';
   if ((KAERS_SAE_OPTS as readonly string[]).includes(s)) return s;
   if (/비중대|경미/.test(s)) return '비중대';
   if (/사망/.test(s)) return '중대 (사망)';
@@ -293,7 +293,7 @@ function normalizeSae(raw: unknown, warnings: string[], label: string): string {
   if (/기형/.test(s)) return '중대 (선천성 기형)';
   if (/중대|의학적/.test(s)) return '중대 (의학적으로 중요)';
   warnings.push(`이상반응 "${label}" 중대성("${s}") 확인 필요`);
-  return '비중대';
+  return '';
 }
 
 function normalizeDrugAction(raw: unknown, warnings: string[], label: string): string {
@@ -312,7 +312,7 @@ function normalizeDrugAction(raw: unknown, warnings: string[], label: string): s
 
 function normalizeRechallenge(raw: unknown, warnings: string[], label: string): string {
   const s = typeof raw === 'string' ? raw.trim() : '';
-  if (!s) return '재투여하지 않음';
+  if (!s) return '모름';
   if ((KAERS_RECHALLENGE_OPTS as readonly string[]).includes(s)) return s;
   if (/재발\s*안|재발\s*없|음성/.test(s)) return '재투여함 - 재발 안됨';
   if (/재발|양성/.test(s)) return '재투여함 - 이상사례 재발';

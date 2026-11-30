@@ -760,6 +760,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                             onUpdateCase((p) => ({ ...p, adrRows: p.adrRows.map((x, idx) => (idx === i ? { ...x, sae: v } : x)) }));
                           }}
                         >
+                          <option value="">선택 안 함</option>
                           {KAERS_SAE_OPTS.map((o) => <option key={o} value={o}>{o}</option>)}
                         </WrappedCellSelect>
                       </td>

@@ -38,13 +38,16 @@ test('미상 체중은 숫자 체중으로 보완한다', () => {
 test('AI의 미확인 환자 정보와 빈 투여 수치는 임의 값으로 채우지 않는다', () => {
   const parsed = parseAdrUpdateResponse('```adr-update\n' + JSON.stringify({
     patient: { name: '확인되지 않음', regNo: '미상' },
+    adrRows: [{ term: '합성 반응', sae: '' }],
     suspectRows: [{ drug: '가상약 A', dose: '', freq: '', interval: '' }],
     concomRows: [{ drug: '가상약 B', dose: '', freq: '', interval: '' }],
   }) + '\n```');
   expect(parsed.ok).toBe(true);
   if (!parsed.ok) throw new Error('구조화 응답 파싱 실패');
   expect(parsed.data.patient).toBeUndefined();
+  expect(parsed.data.adrRows?.[0].sae).toBe('');
   expect(parsed.data.suspectRows?.[0]).toMatchObject({ dose: '', freq: '', interval: '' });
+  expect(parsed.data.suspectRows?.[0].rechallenge).toBe('모름');
   expect(parsed.data.concomRows?.[0]).toMatchObject({ dose: '', freq: '', interval: '' });
 });
 
