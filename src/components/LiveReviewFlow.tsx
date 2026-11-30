@@ -1,0 +1,273 @@
+import React, { useEffect, useRef, useState } from 'react';
+import type { ChatMessage } from '../types/adr';
+import type { MascotActivity } from './Mascot';
+import './LiveReviewFlow.css';
+
+type FlowTone = 'running' | 'success' | 'error';
+
+interface FlowEntry {
+  id: number;
+  at: number;
+  stage: string;
+  summary: string;
+  tone: FlowTone;
+}
+
+interface LiveReviewFlowProps {
+  activity?: MascotActivity;
+  activityLines?: string[];
+  activityStartedAt?: number;
+  label?: string;
+  cancelledActivity?: MascotActivity;
+  cancellationSerial?: number;
+  latestMessage?: Pick<ChatMessage, 'sender' | 'text' | 'meta'>;
+  errorMessage?: string;
+  contextKey: string;
+}
+
+const MAX_ENTRIES = 6;
+
+const ACTIVITY_LABELS: Record<MascotActivity, string> = {
+  answer: 'AI 요청',
+  draft: 'AI 작성',
+  edit: 'AI 첨삭',
+  review: 'AI 요청',
+};
+
+function formatTime(timestamp: number): string {
+  const date = new Date(timestamp);
+  return [date.getHours(), date.getMinutes(), date.getSeconds()]
+    .map((part) => String(part).padStart(2, '0'))
+    .join(':');
+}
+
+function stageFor(message: string, activity: MascotActivity): string {
+  if (/(실패|오류)/.test(message)) return '오류';
+  if (/(문헌|조회|약학정보원|OpenFDA|FDA)/i.test(message)) return '문헌 조회';
+  if (/(규칙|인과성 평가|평가 완료)/.test(message)) return '로컬 규칙';
+  if (/(AI|모델|검토의견|응답)/i.test(message)) return 'AI 요청';
+  return ACTIVITY_LABELS[activity];
+}
+
+function toneFor(message: string): FlowTone {
+  if (/(실패|오류)/.test(message)) return 'error';
+  if (/(완료|수신|결과|0건)/.test(message)) return 'success';
+  return 'running';
+}
+
+function isFailedMessage(message?: Pick<ChatMessage, 'sender' | 'text' | 'meta'>): boolean {
+  if (!message || message.sender !== 'ai') return false;
+  return /(AI 연결 오류|AI 호출에 실패했습니다|AI 리뷰에 실패했습니다|형식 오류|작업을 중단했습니다)/.test(
+    `${message.meta} ${message.text}`,
+  );
+}
+
+function lastEntry(entries: FlowEntry[]): FlowEntry | undefined {
+  return entries[entries.length - 1];
+}
+
+function elapsedSecondsSince(startedAt?: number): number {
+  if (startedAt === undefined) return 0;
+  return Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+}
+
+function formatElapsed(totalSeconds: number): string {
+  return `${Math.floor(totalSeconds / 60)}분 ${totalSeconds % 60}초`;
+}
+
+function newMessagesSince(previous: string[], current: string[]): string[] {
+  const overlapLimit = Math.min(previous.length, current.length);
+  for (let overlap = overlapLimit; overlap > 0; overlap -= 1) {
+    const previousTail = previous.slice(-overlap);
+    const currentHead = current.slice(0, overlap);
+    if (previousTail.every((message, index) => message === currentHead[index])) {
+      return current.slice(overlap);
+    }
+  }
+  return current;
+}
+
+export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
+  activity,
+  activityLines,
+  activityStartedAt,
+  label,
+  cancelledActivity,
+  cancellationSerial = 0,
+  latestMessage,
+  errorMessage,
+  contextKey,
+}) => {
+  const [entries, setEntries] = useState<FlowEntry[]>([]);
+  const [elapsedSeconds, setElapsedSeconds] = useState(() => elapsedSecondsSince(activityStartedAt));
+
+  useEffect(() => {
+    setElapsedSeconds(elapsedSecondsSince(activityStartedAt));
+    if (activityStartedAt === undefined) return;
+    const timer = window.setInterval(() => setElapsedSeconds(elapsedSecondsSince(activityStartedAt)), 1000);
+    return () => window.clearInterval(timer);
+  }, [activityStartedAt]);
+  const previousActivityRef = useRef<MascotActivity | undefined>(activity);
+  const previousLinesRef = useRef<string[]>([]);
+  const nextIdRef = useRef(0);
+  const startCancellationSerialRef = useRef(cancellationSerial);
+  const previousContextRef = useRef(contextKey);
+  const lastActivityRef = useRef<MascotActivity | undefined>(activity);
+  const listRef = useRef<HTMLOListElement | null>(null);
+
+  const append = (newEntries: FlowEntry[]) => {
+    if (newEntries.length === 0) return;
+    setEntries((previous) => [...previous, ...newEntries].slice(-MAX_ENTRIES));
+  };
+
+  const makeEntries = (messages: string[], workActivity: MascotActivity): FlowEntry[] => {
+    const now = Date.now();
+    return messages.map((message) => ({
+      id: nextIdRef.current++,
+      at: now,
+      stage: stageFor(message, workActivity),
+      summary: message,
+      tone: toneFor(message),
+    }));
+  };
+
+  useEffect(() => {
+    if (previousContextRef.current === contextKey) return;
+    previousContextRef.current = contextKey;
+    previousActivityRef.current = undefined;
+    lastActivityRef.current = undefined;
+    previousLinesRef.current = [];
+    setEntries([]);
+  }, [contextKey]);
+
+  useEffect(() => {
+    const previous = previousActivityRef.current;
+    if (activity && activity !== previous) {
+      previousLinesRef.current = [];
+      lastActivityRef.current = activity;
+      startCancellationSerialRef.current = cancellationSerial;
+      const startMessage = label || ACTIVITY_LABELS[activity];
+      setEntries(makeEntries([startMessage], activity));
+    } else if (!activity && previous) {
+      setEntries((current) => {
+        const cancelled =
+          cancelledActivity === previous && cancellationSerial > startCancellationSerialRef.current;
+        const failed =
+          (previous === 'review' && Boolean(errorMessage?.trim())) || isFailedMessage(latestMessage);
+        const localRuleRan = current.some((entry) => entry.stage === '로컬 규칙');
+        const finished: FlowEntry = {
+          id: nextIdRef.current++,
+          at: Date.now(),
+          stage: cancelled ? '취소' : failed ? '실패' : localRuleRan ? '로컬 규칙' : ACTIVITY_LABELS[previous],
+          summary: cancelled
+            ? '사용자가 작업을 중단했습니다.'
+            : failed
+              ? '요청을 완료하지 못했습니다.'
+              : localRuleRan
+                ? '규칙 평가를 완료했습니다.'
+                : '작업을 완료했습니다.',
+          tone: cancelled || failed ? 'error' : 'success',
+        };
+        return [...current, finished].slice(-MAX_ENTRIES);
+      });
+    }
+    previousActivityRef.current = activity;
+  }, [activity, cancellationSerial, cancelledActivity, errorMessage, label, latestMessage]);
+
+  useEffect(() => {
+    const incoming = activityLines || [];
+    if (!activity) {
+      previousLinesRef.current = incoming;
+      return;
+    }
+    const fresh = newMessagesSince(previousLinesRef.current, incoming);
+    append(makeEntries(fresh, activity));
+    previousLinesRef.current = incoming;
+  }, [activity, activityLines]);
+
+  useEffect(() => {
+    if (
+      activity ||
+      !cancelledActivity ||
+      cancellationSerial <= startCancellationSerialRef.current
+    ) return;
+    setEntries((current) => {
+      if (lastEntry(current)?.stage === '취소') return current;
+      const withoutCompletion = lastEntry(current)?.tone === 'success' ? current.slice(0, -1) : current;
+      const cancelled: FlowEntry = {
+        id: nextIdRef.current++,
+        at: Date.now(),
+        stage: '취소',
+        summary: '사용자가 작업을 중단했습니다.',
+        tone: 'error',
+      };
+      return [...withoutCompletion, cancelled].slice(-MAX_ENTRIES);
+    });
+  }, [activity, cancellationSerial, cancelledActivity]);
+
+  useEffect(() => {
+    const reviewFailed = lastActivityRef.current === 'review' && Boolean(errorMessage?.trim());
+    if (activity || (!reviewFailed && !isFailedMessage(latestMessage))) return;
+    setEntries((current) => {
+      if (lastEntry(current)?.stage === '실패') return current;
+      const withoutCompletion = lastEntry(current)?.tone === 'success' ? current.slice(0, -1) : current;
+      const failed: FlowEntry = {
+        id: nextIdRef.current++,
+        at: Date.now(),
+        stage: '실패',
+        summary: '요청을 완료하지 못했습니다.',
+        tone: 'error',
+      };
+      return [...withoutCompletion, failed].slice(-MAX_ENTRIES);
+    });
+  }, [activity, errorMessage, latestMessage]);
+
+  useEffect(() => {
+    const list = listRef.current;
+    if (list) list.scrollTop = list.scrollHeight;
+  }, [entries]);
+
+  const flowBody = (recent: boolean) => (
+    <>
+      <div className="live-review-flow__head">
+        <span className="live-review-flow__pulse" aria-hidden="true" />
+        <span>{recent ? '최근 흐름' : '실시간 흐름'}</span>
+        <span className="live-review-flow__count">
+          {!recent && activityStartedAt !== undefined ? `${formatElapsed(elapsedSeconds)} · ` : ''}{entries.length}/6
+          {!recent && elapsedSeconds >= 30 ? ' · 필요하면 작업을 중단할 수 있습니다.' : ''}
+        </span>
+      </div>
+      <ol className="live-review-flow__entries" ref={listRef}>
+        {entries.map((entry) => (
+          <li className={`live-review-flow__entry is-${entry.tone}`} key={entry.id}>
+            <time dateTime={new Date(entry.at).toISOString()}>{formatTime(entry.at)}</time>
+            <span className="live-review-flow__stage">{entry.stage}</span>
+            <span className="live-review-flow__summary" title={entry.summary}>{entry.summary}</span>
+          </li>
+        ))}
+      </ol>
+    </>
+  );
+
+  if (!activity) {
+    return (
+      <>
+        <div className="chat-mascot-status" role="status" />
+        {entries.length > 0 && (
+          <section
+            className="live-review-flow live-review-flow--recent"
+            aria-label="최근 리뷰 흐름"
+          >
+            {flowBody(true)}
+          </section>
+        )}
+      </>
+    );
+  }
+
+  return (
+    <div className="chat-mascot-status live-review-flow" role="status" aria-label="실시간 리뷰 흐름">
+      {flowBody(false)}
+    </div>
+  );
+};

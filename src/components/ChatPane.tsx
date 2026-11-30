@@ -14,6 +14,7 @@ import type {
 import { getVisibleModelsForProvider, PROVIDER_GROUP_META } from '../utils/llmModels';
 import { ChatMarkdown } from './ChatMarkdown';
 import { ChatResizeHandle } from './ChatResizeHandle';
+import { LiveReviewFlow } from './LiveReviewFlow';
 import { Mascot, type MascotActivity } from './Mascot';
 
 export interface ChatAttachment {
@@ -26,6 +27,8 @@ interface ChatPaneProps {
   messages: ChatMessage[];
   activity?: MascotActivity;
   activityStartedAt?: number;
+  activityLines?: string[];
+  activityError?: string;
   onCancel?: () => void;
   onResize?: (width: number) => void;
   threads: ChatThread[];
@@ -185,6 +188,8 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   messages,
   activity,
   activityStartedAt,
+  activityLines,
+  activityError,
   onCancel,
   onResize,
   threads,
@@ -210,7 +215,9 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 }) => {
   const [pop, setPop] = useState<'model' | 'effort' | 'folder' | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [cancelledActivity, setCancelledActivity] = useState<MascotActivity>();
+  const [cancellationSerial, setCancellationSerial] = useState(0);
+  const cancellationSerialRef = useRef(0);
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const chatHeadRef = useRef<HTMLDivElement | null>(null);
@@ -219,14 +226,6 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const draftBeforeEditRef = useRef('');
-
-  useEffect(() => {
-    if (activityStartedAt === undefined) return;
-    const update = () => setElapsedSeconds(Math.max(0, Math.floor((Date.now() - activityStartedAt) / 1000)));
-    update();
-    const timer = window.setInterval(update, 1000);
-    return () => window.clearInterval(timer);
-  }, [activityStartedAt]);
 
   useEffect(() => {
     setAttachments([]);
@@ -313,6 +312,15 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       composerRef.current.innerHTML = draftBeforeEditRef.current;
       composerRef.current.focus();
     }
+  };
+
+  const cancelCurrentWork = () => {
+    if (activity) {
+      cancellationSerialRef.current += 1;
+      setCancelledActivity(activity);
+      setCancellationSerial(cancellationSerialRef.current);
+    }
+    onCancel?.();
   };
 
   const submit = () => {
@@ -452,9 +460,17 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 
       <div className="chat-mascot-dock">
         <Mascot pose={mascot?.pose ?? 'idle'} className="chat-state-mascot" />
-        <div className="chat-mascot-status" role="status">
-          {mascot && <>{mascot.label} <span>({Math.floor(elapsedSeconds / 60)}분 {elapsedSeconds % 60}초)</span>{elapsedSeconds >= 30 && <div>응답을 기다리고 있습니다. 필요하면 작업을 중단할 수 있습니다.</div>}</>}
-        </div>
+        <LiveReviewFlow
+          activity={activity}
+          activityLines={activityLines}
+          activityStartedAt={activityStartedAt}
+          label={mascot?.label}
+          cancelledActivity={cancelledActivity}
+          cancellationSerial={cancellationSerial}
+          latestMessage={messages[messages.length - 1]}
+          errorMessage={activityError}
+          contextKey={activeThreadId}
+        />
       </div>
 
       <div className="chat-composer-wrap" ref={composerWrapRef}>
@@ -796,7 +812,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               </button>
             </div>
             {activity && !editingMessageId ? (
-              <button type="button" className="send-btn stop-btn" onClick={onCancel} aria-label="작업 중단" title="작업 중단"><span aria-hidden="true">■</span></button>
+              <button type="button" className="send-btn stop-btn" onClick={cancelCurrentWork} aria-label="작업 중단" title="작업 중단"><span aria-hidden="true">■</span></button>
             ) : (
               <button type="button" className="send-btn" onClick={submit} aria-label="보내기" title="보내기">↑</button>
             )}

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { App } from '../App';
 import { ChatMarkdown } from '../components/ChatMarkdown';
+import { createBlankCase } from '../data/seedCases';
 import * as tauriBridge from '../services/tauriBridge';
 
 function openNewBlankInEditor() {
@@ -96,6 +97,35 @@ describe('ADR Note workspace & home library integration', () => {
       fireEvent.click(screen.getByRole('button', { name: '① 쓰기' }));
       expect(sheet).toHaveClass('blank-mode', 'hide-meta', 'hide-opinion');
     } finally { send.mockRestore(); }
+  });
+
+  test('keeps a written draft compact and reopens a text-only draft saved before lastStep', async () => {
+    const legacy = { ...createBlankCase(), id: 'blank_legacy', isBlank: false, lastStep: undefined, detail: '이전 초안' };
+    const load = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([JSON.stringify(legacy)]);
+    try {
+      const { container } = render(<App />);
+      await screen.findByTestId('doc-card-blank_legacy');
+      openNewBlankInEditor();
+      const sheet = container.querySelector('#a4Sheet')!;
+      const body = sheet.querySelector('[data-asec="detail"] .a4-editor')!;
+      body.textContent = '가';
+      fireEvent.compositionStart(body);
+      fireEvent.input(body);
+      fireEvent.compositionEnd(body);
+      expect(sheet).toHaveClass('blank-mode', 'hide-meta', 'hide-opinion');
+
+      fireEvent.click(screen.getByRole('button', { name: '+ 검토의견' }));
+      expect(sheet).not.toHaveClass('hide-opinion');
+      expect(body).toHaveTextContent('가');
+
+      fireEvent.click(screen.getByRole('button', { name: '문서 목록' }));
+      expect(screen.getByText('가')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('doc-card-blank_legacy').querySelector('.doc-card-open')!);
+      expect(container.querySelector('#a4Sheet')).toHaveClass('blank-mode', 'hide-meta', 'hide-opinion');
+      expect(container.querySelector('[data-asec="detail"] .a4-editor')).toHaveTextContent('이전 초안');
+    } finally {
+      load.mockRestore();
+    }
   });
 
   test('renders clean formatted Markdown in ChatMarkdown without raw asterisks', () => {
@@ -212,6 +242,13 @@ describe('ADR Note workspace & home library integration', () => {
       await waitFor(() => expect(screen.getByRole('button', { name: '보내기' })).toBeInTheDocument());
       expect(reply.mock.calls[0][0].signal?.aborted).toBe(true);
       expect(screen.queryByText(/AI 호출에 실패했습니다/)).not.toBeInTheDocument();
+      await waitFor(() =>
+        expect(screen.getByRole('region', { name: '최근 리뷰 흐름' })).toHaveTextContent('취소'),
+      );
+      const recentFlow = screen.getByRole('region', { name: '최근 리뷰 흐름' });
+      const recentEntries = within(recentFlow).getAllByRole('listitem');
+      expect(recentEntries[recentEntries.length - 1]).toHaveTextContent(/^\d{2}:\d{2}:\d{2}/);
+      expect(recentEntries[recentEntries.length - 1]).toHaveTextContent('취소');
     } finally { reply.mockRestore(); }
   });
 
@@ -557,11 +594,20 @@ describe('ADR Note workspace & home library integration', () => {
       expect(screen.getByText(/AI 호출에 실패했습니다/)).toBeInTheDocument();
       expect(screen.getByRole('status')).toBeEmptyDOMElement();
       expect(mascot).toHaveAttribute('src', '/mascot/idle.svg');
+      await waitFor(() =>
+        expect(screen.getByRole('region', { name: '최근 리뷰 흐름' })).toHaveTextContent('실패'),
+      );
+      const failedEntries = within(screen.getByRole('region', { name: '최근 리뷰 흐름' }))
+        .getAllByRole('listitem');
+      const failedEntry = failedEntries[failedEntries.length - 1];
+      expect(failedEntry).toHaveTextContent(/^\d{2}:\d{2}:\d{2}/);
+      expect(failedEntry).toHaveTextContent('실패');
 
       fireEvent.click(screen.getByRole('button', { name: '이전 대화' }));
       fireEvent.click(within(screen.getByTestId('chat-history-popover')).getByText('안녕하세요'));
       expect(screen.getByText('테스트 응답')).toBeInTheDocument();
       expect(screen.getByRole('status')).toBeEmptyDOMElement();
+      expect(screen.queryByRole('region', { name: '최근 리뷰 흐름' })).not.toBeInTheDocument();
       expect(mascot).toHaveAttribute('src', '/mascot/idle.svg');
     } finally {
       reply.mockRestore();
@@ -585,7 +631,7 @@ describe('ADR Note workspace & home library integration', () => {
       const mascot = container.querySelector('.chat-mascot-dock img')!;
       const status = within(screen.getByRole('complementary', { name: 'AI 도우미' })).getByRole('status');
       fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
-      expect(status).toHaveTextContent('리뷰 중…');
+      expect(status).toHaveTextContent('보고서를 준비하고 AI에 검토 요청 중');
       expect(mascot).toHaveAttribute('src', '/mascot/thinking.svg');
 
       fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
@@ -599,6 +645,75 @@ describe('ADR Note workspace & home library integration', () => {
       expect(mascot).toHaveAttribute('src', '/mascot/idle.svg');
     } finally {
       request.mockRestore();
+    }
+  });
+
+  test('renders the latest six timestamped review stages and keeps the finished flow visible', async () => {
+    const finishReplies: Array<(reply: tauriBridge.LlmChatSafeResult) => void> = [];
+    const request = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementation(({ onProgress }) => {
+      onProgress?.('연결된 AI와 모델 확인 중');
+      onProgress?.('AI 응답 대기 중 · 합성 모델');
+      onProgress?.('AI 검토 항목 확인 중 1');
+      onProgress?.('AI 검토 항목 확인 중 2');
+      onProgress?.('AI 검토 항목 확인 중 3');
+      return new Promise((resolve) => { finishReplies.push(resolve); });
+    });
+    let finishLookup: (items: []) => void = () => {};
+    let reportLookup: ((message: string) => void) | undefined;
+    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockImplementation((_, __, ___, ____, onProgress) => {
+      reportLookup = onProgress;
+      return new Promise((resolve) => { finishLookup = resolve; });
+    });
+    let finishEvaluation: (result: null) => void = () => {};
+    const evaluation = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockImplementationOnce(() =>
+      new Promise((resolve) => { finishEvaluation = resolve; }),
+    ).mockResolvedValue(null);
+
+    try {
+      render(<App />);
+      loadSamplesAndOpenFirstFromHome();
+      const status = within(screen.getByRole('complementary', { name: 'AI 도우미' })).getByRole('status');
+      const flowEntries = () => within(status).getAllByRole('listitem');
+      const aiResult = (reply: string): tauriBridge.LlmChatSafeResult => ({
+        ok: true, data: { reply, providerUsed: 'test', phiMasked: false },
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
+      expect(status).toHaveTextContent('AI 응답 대기 중 · 합성 모델');
+      expect(flowEntries()).toHaveLength(6);
+      expect(flowEntries()[0]).toHaveTextContent(/^\d{2}:\d{2}:\d{2}/);
+      expect(flowEntries()[0]).toHaveTextContent('AI 요청');
+      await act(async () => { finishReplies[0](aiResult('형식이 빠진 합성 답변')); });
+      expect(status).toHaveTextContent('보고서 응답 형식을 다시 요청하는 중');
+      expect(flowEntries().length).toBeLessThanOrEqual(6);
+
+      await act(async () => { finishReplies[1](aiResult('```adr-update\n{"opinion":"합성 검토의견"}\n```')); });
+      expect(status.lastElementChild).toHaveTextContent('문헌 조회 (1/1) · 다잘렉스주 100mg/5mL · 주입관련반응');
+      expect(lookup).toHaveBeenCalledOnce();
+      expect(status).toHaveTextContent('AI 검토의견 수신 · 합성 검토의견');
+
+      act(() => { reportLookup?.('약학정보원 조회 · 다잘렉스주 100mg/5mL · https://www.health.kr/drug/2017110300001'); });
+      expect(status.lastElementChild).toHaveTextContent('약학정보원 조회 · 다잘렉스주 100mg/5mL · https://www.health.kr/drug/2017110300001');
+      expect(flowEntries().length).toBeLessThanOrEqual(6);
+
+      await act(async () => { finishLookup([]); });
+      expect(status).toHaveTextContent('조회 완료 · 다잘렉스주 100mg/5mL · 결과 0건');
+      expect(status.lastElementChild).toHaveTextContent(/규칙 평가 · 시간관계 .*중단 후 호전 .*대체 원인/);
+      const ruleEvaluationEntry = flowEntries().find((entry) =>
+        entry.textContent?.includes('규칙 평가 · 시간관계'),
+      );
+      expect(ruleEvaluationEntry).toHaveTextContent('로컬 규칙');
+      await act(async () => { finishEvaluation(null); });
+      expect(status).toBeEmptyDOMElement();
+      const recentFlow = screen.getByRole('region', { name: '최근 리뷰 흐름' });
+      expect(within(recentFlow).getAllByRole('listitem')).toHaveLength(6);
+      expect(recentFlow).toHaveTextContent(/로컬 규칙/);
+      expect(recentFlow).toHaveTextContent(/완료/);
+      expect(screen.getByText(/AI (?:<)?[\d.]+초 · 문헌 조회 (?:<)?[\d.]+초 · 규칙 판정 (?:<)?[\d.]+초/)).toBeInTheDocument();
+    } finally {
+      request.mockRestore();
+      lookup.mockRestore();
+      evaluation.mockRestore();
     }
   });
 
@@ -618,6 +733,24 @@ describe('ADR Note workspace & home library integration', () => {
       fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
       expect(await screen.findByText(/제공자의 사용량 또는 요청 빈도 제한을 확인해 주세요/)).toBeInTheDocument();
       expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
+      await waitFor(() =>
+        expect(screen.getByRole('region', { name: '최근 리뷰 흐름' })).toHaveTextContent('실패'),
+      );
+      const failedFlowEntry = within(screen.getByRole('region', { name: '최근 리뷰 흐름' }))
+        .getAllByRole('listitem')
+        .find((entry) => entry.textContent?.includes('실패'));
+      expect(failedFlowEntry).toHaveTextContent(/^\d{2}:\d{2}:\d{2}/);
+
+      chat.mockResolvedValue({
+        ok: true,
+        data: { reply: '새 질문 답변', providerUsed: 'test', phiMasked: false },
+      });
+      const composer = container.querySelector('#chatInput')!;
+      composer.textContent = '새 질문';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      expect(await screen.findByText('새 질문 답변')).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByRole('status')).toBeEmptyDOMElement());
+      expect(screen.getByRole('region', { name: '최근 리뷰 흐름' })).not.toHaveTextContent('실패');
     } finally {
       chat.mockRestore();
     }
