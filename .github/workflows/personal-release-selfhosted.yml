@@ -1,0 +1,89 @@
+name: Personal release (self-hosted Windows)
+
+# Builds the same signed Windows personal update as `ci-release.yml`, but on a
+# self-hosted Windows machine so it does not consume hosted runner minutes.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: personal-release-selfhosted-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: [self-hosted, Windows]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check build tools
+        shell: pwsh
+        run: |
+          node --version
+          cargo --version
+          gh --version
+      - run: npm ci
+      - name: Build signed personal update
+        shell: pwsh
+        env:
+          ADR_UPDATER_PUBLIC_KEY: ${{ vars.ADR_UPDATER_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if ($env:GITHUB_REF -ne 'refs/heads/main') { throw 'Personal release must be built from main' }
+          if (!$env:ADR_UPDATER_PUBLIC_KEY -or !$env:TAURI_SIGNING_PRIVATE_KEY) { throw 'Missing updater public or private signing key' }
+          $config = Join-Path $env:RUNNER_TEMP 'adr-updater-config.json'
+          $options = @{ bundle = @{ createUpdaterArtifacts = $true }; plugins = @{ updater = @{ pubkey = $env:ADR_UPDATER_PUBLIC_KEY } } } | ConvertTo-Json -Depth 8 -Compress
+          Set-Content -Path $config -Value $options -Encoding utf8
+          npm run tauri build -- --bundles nsis,msi --config "$config"
+          if ($LASTEXITCODE -ne 0) { throw 'Personal update build failed' }
+          $installers = @(Get-ChildItem 'src-tauri/target/release/bundle/nsis/*.exe') + @(Get-ChildItem 'src-tauri/target/release/bundle/msi/*.msi')
+          if ($installers.Count -ne 2) { throw 'Expected both Windows installers' }
+          $signatures = @(Get-ChildItem 'src-tauri/target/release/bundle/nsis/*.exe.sig') + @(Get-ChildItem 'src-tauri/target/release/bundle/msi/*.msi.sig')
+          if ($signatures.Count -ne 2) { throw 'Expected both updater signatures' }
+      - name: Verify updater signatures and signed versions
+        shell: pwsh
+        env:
+          ADR_UPDATER_PUBLIC_KEY: ${{ vars.ADR_UPDATER_PUBLIC_KEY }}
+        run: |
+          $installers = @(Get-ChildItem 'src-tauri/target/release/bundle/nsis/*.exe') + @(Get-ChildItem 'src-tauri/target/release/bundle/msi/*.msi')
+          foreach ($installer in $installers) {
+            $env:ADR_TEST_UPDATE_ARTIFACT = $installer.FullName
+            cargo test --release --manifest-path src-tauri/Cargo.toml --lib verifies_release_artifact_and_version -- --ignored
+            if ($LASTEXITCODE -ne 0) { throw 'Updater signature, public key, or version verification failed' }
+          }
+      - name: Publish personal release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = node -p 'require("./package.json").version'
+          node .github/check-release-version.mjs "v$version"
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled versions are inconsistent' }
+          $tag = "personal-v$version"
+          # An interrupted run must not wedge the version: drop its draft release or
+          # leftover tag, and refuse only when a published release already exists.
+          $draft = gh release view $tag --json isDraft --jq '.isDraft' 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            if ($draft -ne 'true') { throw "Release $tag already exists" }
+            gh release delete $tag --yes --cleanup-tag
+            if ($LASTEXITCODE -ne 0) { throw "Failed to remove unfinished draft $tag" }
+          }
+          gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$tag" 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            gh api --method DELETE "repos/$env:GITHUB_REPOSITORY/git/refs/tags/$tag" | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Failed to remove leftover tag $tag" }
+          }
+          $assets = @(
+            @(Get-ChildItem 'src-tauri/target/release/bundle/nsis/*.exe').FullName
+            @(Get-ChildItem 'src-tauri/target/release/bundle/msi/*.msi').FullName
+            @(Get-ChildItem 'src-tauri/target/release/bundle/nsis/*.exe.sig').FullName
+            @(Get-ChildItem 'src-tauri/target/release/bundle/msi/*.msi.sig').FullName
+          )
+          if ($assets.Count -ne 4) { throw 'Expected both installers and both signatures' }
+          gh release create $tag $assets --target $env:GITHUB_SHA --draft --prerelease --title "ADR Note $version (개인용)" --notes 'Windows 개인용 업데이트입니다.'
+          if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
+          gh release edit $tag --draft=false
+          if ($LASTEXITCODE -ne 0) { throw 'Publishing the release failed' }
