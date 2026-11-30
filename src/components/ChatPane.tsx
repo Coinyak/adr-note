@@ -1,7 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type {
+  ChatChoiceId,
+  ChatChoicePrompt,
   ChatMessage,
   ChatScope,
+  ChatSendOptions,
   ChatThread,
   LlmConfig,
   ProviderKind,
@@ -40,8 +43,10 @@ interface ChatPaneProps {
     text: string,
     attachments: string[],
     imagesBase64?: string[],
-    attachedTexts?: string[]
+    attachedTexts?: string[],
+    options?: ChatSendOptions
   ) => void;
+  onResolveChoice: (messageId: string, optionId: ChatChoiceId, request: string) => void;
   onNewThread: () => void;
   onSelectThread: (id: string) => void;
   onDeleteThread: (id: string) => void;
@@ -65,6 +70,117 @@ const EFFORT_OPTIONS: Array<{ id: ReasoningEffort; short: string; label: string;
   { id: 'high', short: '높음', label: '높음 (깊게 분석)', desc: '단계별 임상 검토' },
 ];
 
+interface ChatChoiceCardProps {
+  messageId: string;
+  prompt: ChatChoicePrompt;
+  onResolve: (messageId: string, optionId: ChatChoiceId, request: string) => void;
+}
+
+const ChatChoiceCard: React.FC<ChatChoiceCardProps> = ({ messageId, prompt, onResolve }) => {
+  const firstChoice = prompt.options.find((option) => option.id !== 'custom')?.id ?? 'summary';
+  const [selectedId, setSelectedId] = useState<ChatChoiceId>(firstChoice);
+  const [customDraft, setCustomDraft] = useState('');
+  const [error, setError] = useState('');
+  const customInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const resolved = Boolean(prompt.resolvedOptionId);
+
+  useEffect(() => {
+    if (selectedId === 'custom' && !resolved) customInputRef.current?.focus();
+  }, [resolved, selectedId]);
+
+  const confirm = () => {
+    if (resolved) return;
+    const option = prompt.options.find((item) => item.id === selectedId);
+    if (!option) return;
+    const request = selectedId === 'custom' ? customDraft.trim() : option.request?.trim() || '';
+    if (!request) {
+      setError(selectedId === 'custom' ? '직접 입력할 요청을 먼저 적어 주세요.' : '선택한 요청을 확인해 주세요.');
+      if (selectedId === 'custom') customInputRef.current?.focus();
+      return;
+    }
+    setError('');
+    onResolve(messageId, selectedId, request);
+  };
+
+  return (
+    <fieldset
+      className={`chat-choice-card ${resolved ? 'resolved' : ''}`}
+      aria-label={prompt.question}
+      data-testid="chat-choice-card"
+      disabled={resolved}
+    >
+      <div className="chat-choice-list">
+        {prompt.options.map((option) => (
+          <div key={option.id} className="chat-choice-option-wrap">
+            <label className="chat-choice-option">
+              <input
+                type="radio"
+                name={`chat-choice-${messageId}`}
+                value={option.id}
+                checked={selectedId === option.id}
+                onChange={() => {
+                  setSelectedId(option.id);
+                  setError('');
+                }}
+                disabled={resolved}
+              />
+              <span>{option.label}</span>
+            </label>
+            {option.id === 'custom' && selectedId === 'custom' && !resolved && (
+              <textarea
+                ref={customInputRef}
+                className="chat-choice-custom"
+                aria-label="직접 입력 문장"
+                value={customDraft}
+                rows={3}
+                placeholder="예: 시간순으로 정리해서 채팅에만 보여줘."
+                onChange={(event) => {
+                  setCustomDraft(event.target.value);
+                  setError('');
+                }}
+                onKeyDown={(event) => {
+                  if (
+                    event.key === 'Enter' &&
+                    !event.shiftKey &&
+                    !event.nativeEvent.isComposing &&
+                    event.keyCode !== 229
+                  ) {
+                    event.preventDefault();
+                    confirm();
+                  }
+                }}
+              />
+            )}
+          </div>
+        ))}
+      </div>
+      {error && <div className="chat-choice-error" role="alert">{error}</div>}
+      <div className="chat-choice-footer">
+        {resolved ? (
+          <span className="chat-choice-resolved">선택됨 · {prompt.options.find((item) => item.id === prompt.resolvedOptionId)?.label}</span>
+        ) : (
+          <button type="button" className="btn-xs primary" aria-label="선택한 요청 보내기" onClick={confirm}>
+            보내기
+          </button>
+        )}
+      </div>
+      {resolved && prompt.resolvedRequest && <div className="chat-choice-resolved-request">{prompt.resolvedRequest}</div>}
+    </fieldset>
+  );
+};
+
+function editableMessageContent(message: ChatMessage): { text: string; attachmentLabels: string[] } {
+  if (message.attachmentLabels) {
+    return { text: message.text, attachmentLabels: message.attachmentLabels };
+  }
+  const legacy = message.text.match(/^\[((?:파일:|이미지:)[\s\S]+?)\]\s*/);
+  if (!legacy) return { text: message.text, attachmentLabels: [] };
+  return {
+    text: message.text.slice(legacy[0].length),
+    attachmentLabels: legacy[1].split(/,\s*(?=(?:파일:|이미지:))/).filter(Boolean),
+  };
+}
+
 export const ChatPane: React.FC<ChatPaneProps> = ({
   messages,
   activity,
@@ -83,6 +199,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   workspacePath,
   composerRef,
   onSend,
+  onResolveChoice,
   onNewThread,
   onSelectThread,
   onDeleteThread,
@@ -95,11 +212,13 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const chatHeadRef = useRef<HTMLDivElement | null>(null);
   const chatMessagesRef = useRef<HTMLDivElement | null>(null);
   const composerWrapRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const draftBeforeEditRef = useRef('');
 
   useEffect(() => {
     if (activityStartedAt === undefined) return;
@@ -111,6 +230,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 
   useEffect(() => {
     setAttachments([]);
+    setEditingMessageId(null);
   }, [activeThreadId]);
 
   // 새 메시지가 오면 대화 끝까지 스크롤해 입력창에 가려 보이지 않게 한다.
@@ -167,22 +287,53 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       reader.readAsDataURL(file);
     });
 
+  const beginEditing = (message: ChatMessage) => {
+    if (message.sender !== 'user' || editingMessageId) return;
+    const content = editableMessageContent(message);
+    draftBeforeEditRef.current = composerRef.current?.innerHTML ?? '';
+    setEditingMessageId(message.id);
+    setAttachments([]);
+    if (composerRef.current) {
+      composerRef.current.textContent = content.text;
+      composerRef.current.focus();
+      const range = document.createRange();
+      range.selectNodeContents(composerRef.current);
+      range.collapse(false);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    }
+  };
+
+  const cancelEditing = () => {
+    if (!editingMessageId) return;
+    setEditingMessageId(null);
+    setAttachments([]);
+    if (composerRef.current) {
+      composerRef.current.innerHTML = draftBeforeEditRef.current;
+      composerRef.current.focus();
+    }
+  };
+
   const submit = () => {
-    if (activity) return;
+    if (activity && !editingMessageId) return;
     const raw = (composerRef.current?.innerText || composerRef.current?.textContent || '').trim();
     if (!raw && attachments.length === 0) return;
     const labels = attachments.map((a) => a.label);
     const images = attachments.map((a) => a.imageBase64).filter((x): x is string => Boolean(x));
     const texts = attachments.map((a) => a.textContent).filter((x): x is string => Boolean(x));
-    onSend(raw, labels, images, texts);
+    onSend(raw, labels, images, texts, editingMessageId ? { editedMessageId: editingMessageId } : undefined);
     if (composerRef.current) composerRef.current.innerHTML = '';
     setAttachments([]);
+    setEditingMessageId(null);
   };
 
   const curEffort = llmConfig.reasoningEffort || 'auto';
   const curEffortMeta = EFFORT_OPTIONS.find((e) => e.id === curEffort) || EFFORT_OPTIONS[0];
   const pastThreads = threads.filter((t) => t.messages.length > 0);
   const mascot = activity ? MASCOT_ACTIVITIES[activity] : undefined;
+  const editingMessage = editingMessageId ? messages.find((message) => message.id === editingMessageId) : undefined;
+  const editingAttachments = editingMessage ? editableMessageContent(editingMessage).attachmentLabels : [];
 
   return (
     <aside className="chat-pane" id="chatPane" aria-label="AI 도우미">
@@ -267,14 +418,36 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       </div>
 
       <div className="chat-messages" ref={chatMessagesRef}>
-        {messages.map((m) => (
-          <div key={m.id} className={`msg ${m.sender}`}>
-            <div className="msg-bubble">
-              {m.sender === 'ai' ? <ChatMarkdown text={m.text} /> : m.text}
+        {messages.map((m) => {
+          const content = m.sender === 'user' ? editableMessageContent(m) : null;
+          return (
+            <div key={m.id} className={`msg ${m.sender}`}>
+              <div className="msg-bubble">
+                {content && content.attachmentLabels.length > 0 && (
+                  <div className="msg-attachments">
+                    {content.attachmentLabels.map((label) => <span key={label}>{label}</span>)}
+                  </div>
+                )}
+                {m.sender === 'ai' ? <ChatMarkdown text={m.text} /> : content?.text}
+                {m.choicePrompt && (
+                  <ChatChoiceCard messageId={m.id} prompt={m.choicePrompt} onResolve={onResolveChoice} />
+                )}
+              </div>
+              <div className="msg-meta">{m.meta === '규칙' ? <button type="button" className="btn-xs" onClick={onOpenRules}>규칙</button> : m.meta}</div>
+              {m.sender === 'user' && (
+                <button
+                  type="button"
+                  className="msg-edit-btn"
+                  aria-label={`${m.text || '첨부 메시지'} 수정해서 다시 요청`}
+                  disabled={Boolean(editingMessageId)}
+                  onClick={() => beginEditing(m)}
+                >
+                  수정해서 다시 요청
+                </button>
+              )}
             </div>
-            <div className="msg-meta">{m.meta === '규칙' ? <button type="button" className="btn-xs" onClick={onOpenRules}>규칙</button> : m.meta}</div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       <div className="chat-mascot-dock">
@@ -424,6 +597,20 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             <button type="button" className="btn-xs primary" onClick={() => { setPop(null); onOpenWiki(); }}>
               참고자료 관리
             </button>
+          </div>
+        )}
+
+        {editingMessageId && (
+          <div className="chat-edit-banner" role="region" aria-label="메시지 편집">
+            <div>
+              <strong>메시지를 수정해 새 대화 버전으로 보냅니다.</strong>
+              {editingAttachments.length > 0 && (
+                <p>
+                  첨부 이름: {editingAttachments.join(', ')}. 파일 내용은 저장되지 않았어요. 다시 첨부하거나 첨부 없이 요청해 주세요.
+                </p>
+              )}
+            </div>
+            <button type="button" className="btn-xs" aria-label="편집 취소" onClick={cancelEditing}>취소</button>
           </div>
         )}
 
@@ -608,7 +795,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                 </svg>
               </button>
             </div>
-            {activity ? (
+            {activity && !editingMessageId ? (
               <button type="button" className="send-btn stop-btn" onClick={onCancel} aria-label="작업 중단" title="작업 중단"><span aria-hidden="true">■</span></button>
             ) : (
               <button type="button" className="send-btn" onClick={submit} aria-label="보내기" title="보내기">↑</button>
