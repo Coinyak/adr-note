@@ -1,8 +1,51 @@
-import type { AdrCase, CustomRule } from '../types/adr';
+import type { AdrCase, ChatChoicePrompt, ChatMessage, CustomRule } from '../types/adr';
 
 export interface LocalChatAction {
   reply: string;
   meta: string;
+}
+
+const VAGUE_CLEANUP_TARGET = /(?:이거|이걸|이\s*건|이\s*내용|이\s*자료|이\s*사례|이\s*문서|이\s*보고서)/;
+const CLEANUP_ACTION = /(?:정리|요약|초안|다듬|작성)/;
+const EXPLICIT_CHAT_OR_DOCUMENT_TARGET =
+  /(?:채팅(?:에서|에만|으로)|대화(?:에서|에만|로)|세\s*줄|두\s*줄|한\s*줄|시간\s*순|목록으로|표로|본문(?:으로|에)|보고서\s*본문|첨삭|리뷰|빈칸|규칙)/;
+
+/** Creates one local clarification card when a short cleanup request has no clear destination. */
+export function buildAmbiguousChatChoice(text: string, attachmentLabels: string[] = []): ChatChoicePrompt | null {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (!normalized || normalized.length > 80) return null;
+  if (!VAGUE_CLEANUP_TARGET.test(normalized) || !CLEANUP_ACTION.test(normalized)) return null;
+  if (EXPLICIT_CHAT_OR_DOCUMENT_TARGET.test(normalized)) return null;
+
+  const reference = attachmentLabels.length > 0 ? '현재 보고서와 첨부 내용' : '현재 보고서 내용';
+  return {
+    question: '어디에 쓸 내용으로 정리할까요?',
+    originalRequest: normalized,
+    attachmentLabels: [...attachmentLabels],
+    options: [
+      {
+        id: 'summary',
+        label: '채팅에서 세 줄로 요약',
+        request: `${reference}을 채팅에서 세 줄로 요약해줘. 보고서와 규칙은 수정하지 마.`,
+      },
+      {
+        id: 'draft',
+        label: '현재 보고서의 본문 초안 제안',
+        request: '현재 보고서를 바탕으로 본문 초안을 채팅에 제안해줘. 보고서는 수정하지 마.',
+      },
+      { id: 'custom', label: '직접 입력' },
+    ],
+  };
+}
+
+/** Returns the exact conversation prefix a re-request is allowed to see. */
+export function messagesBeforeEditedRequest(messages: ChatMessage[], messageId: string): ChatMessage[] | null {
+  const index = messages.findIndex((message) => message.id === messageId && message.sender === 'user');
+  return index < 0 ? null : messages.slice(0, index);
+}
+
+export function isChatOnlyRequest(text: string): boolean {
+  return /(?:채팅(?:에서|에만|으로)|대화(?:에서|에만)|문서(?:와|와?\s*규칙|는|를)[^.\n]{0,20}수정하지\s*마)/.test(text);
 }
 
 function isBlank(value: string | undefined): boolean {

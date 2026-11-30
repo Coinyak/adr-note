@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'vitest';
 import { SAMPLE_CASES } from '../data/seedCases';
-import type { CustomRule } from '../types/adr';
-import { parseProposalFollowup, resolveLocalChatAction } from '../utils/chatActions';
+import type { ChatMessage, CustomRule } from '../types/adr';
+import {
+  buildAmbiguousChatChoice,
+  messagesBeforeEditedRequest,
+  parseProposalFollowup,
+  resolveLocalChatAction,
+} from '../utils/chatActions';
 
 const rules: CustomRule[] = [
   { id: 'active-1', text: '검토의견은 존댓말로 쓴다.', enabled: true },
@@ -10,6 +15,40 @@ const rules: CustomRule[] = [
 ];
 
 describe('local chat actions', () => {
+  test('offers concrete local choices only when a cleanup request has no clear destination', () => {
+    const prompt = buildAmbiguousChatChoice('이거 정리해줘.', ['파일: synthetic.txt']);
+
+    expect(prompt?.question).toBe('어디에 쓸 내용으로 정리할까요?');
+    expect(prompt?.attachmentLabels).toEqual(['파일: synthetic.txt']);
+    expect(prompt?.options.map((option) => option.label)).toEqual([
+      '채팅에서 세 줄로 요약',
+      '현재 보고서의 본문 초안 제안',
+      '직접 입력',
+    ]);
+    expect(prompt?.options[0].request).toBe(
+      '현재 보고서와 첨부 내용을 채팅에서 세 줄로 요약해줘. 보고서와 규칙은 수정하지 마.'
+    );
+    expect(prompt?.options[1].request).toBe(
+      '현재 보고서를 바탕으로 본문 초안을 채팅에 제안해줘. 보고서는 수정하지 마.'
+    );
+    expect(prompt?.options[2]).toMatchObject({ id: 'custom', label: '직접 입력' });
+    expect(prompt?.options[2].request).toBeUndefined();
+
+    expect(buildAmbiguousChatChoice('빈칸만 알려줘.')).toBeNull();
+    expect(buildAmbiguousChatChoice('현재 보고서를 세 줄로 요약해줘.')).toBeNull();
+  });
+
+  test('builds an edited conversation copy from messages before the edited request only', () => {
+    const messages: ChatMessage[] = [
+      { id: 'u1', sender: 'user', text: '첫 요청', meta: '' },
+      { id: 'u2', sender: 'user', text: '수정할 요청', meta: '' },
+      { id: 'a2', sender: 'ai', text: '이후 응답은 제외해야 함', meta: '' },
+    ];
+
+    expect(messagesBeforeEditedRequest(messages, 'u2')?.map((message) => message.id)).toEqual(['u1']);
+    expect(messagesBeforeEditedRequest(messages, 'missing')).toBeNull();
+  });
+
   test('lists active rules without treating a question as a change request', () => {
     const action = resolveLocalChatAction('현재 작성 규칙이 뭐야?', rules, SAMPLE_CASES[0]);
     expect(action?.meta).toBe('작성 규칙');
