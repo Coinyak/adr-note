@@ -2,6 +2,7 @@ import React from 'react';
 import { BUILTIN_MEDICAL_TERMS } from '../constants/kaers';
 import type { AdrCase, PolicyMode, StructuredProposal, WorkflowStep } from '../types/adr';
 import { shortNaranjoScore, shortWhoLabel } from '../utils/evalChecklist';
+import { POLICY_MODE_LABELS } from '../utils/reportConfig';
 import { detectForbiddenAbbrsLocal, formatMeddraKoCode } from '../utils/ruleEngine';
 import { isConfirmOnlyProposal } from '../utils/adrUpdate';
 import { Mascot } from './Mascot';
@@ -88,6 +89,7 @@ interface RightPanelProps {
   onRunEdit: () => void;
   onRunReview: () => void;
   onOpenReportConfig: () => void;
+  onOpenKaers: () => void;
   onOpenEvalModal: (tab: 'who' | 'kor' | 'naranjo' | 'ctcae') => void;
   onOpenRefModal: (tab: string) => void;
   onOpenTimelineModal?: () => void;
@@ -125,6 +127,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   onRunEdit,
   onRunReview,
   onOpenReportConfig,
+  onOpenKaers,
   onOpenEvalModal,
   onOpenRefModal,
   onOpenTimelineModal,
@@ -389,6 +392,19 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
         {curStep === 3 && (
           <>
+            <div className="card">
+              <div className="card-head">
+                <div className="card-title"><span className="dot-ind green" />KAERS 8탭 도우미</div>
+                <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>리뷰 결과 복사</span>
+              </div>
+              <p style={{ fontSize: 11.5, color: 'var(--ink-soft)', lineHeight: 1.5, marginBottom: 8 }}>
+                보고서의 환자·의약품·이상사례·평가 내용을 KAERS 8개 탭 형식으로 확인하고 복사합니다.
+              </p>
+              <button type="button" className="btn-primary-sm" style={{ width: '100%', justifyContent: 'center' }} onClick={onOpenKaers}>
+                KAERS 8탭 도우미
+              </button>
+            </div>
+
             {reviewError && (
               <div className="card" style={{ borderColor: 'var(--red)', background: 'var(--red-bg)' }}>
                 <div style={{ fontSize: 11.5, color: 'var(--red)', fontWeight: 600, marginBottom: 6 }}>
@@ -417,9 +433,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
                 <span>인과성 평가 기준</span>
                 <select aria-label="인과성 평가 기준" className="policy-select" value={policy} onChange={(e) => onChangePolicy(e.target.value as PolicyMode)} disabled={reviewBusy}>
-                  <option value="clinical">임상 실무형</option>
-                  <option value="strict">규제 감사형</option>
-                  <option value="academic">교육·연구형</option>
+                  <option value="clinical">{POLICY_MODE_LABELS.clinical}</option>
+                  <option value="strict">{POLICY_MODE_LABELS.strict}</option>
                 </select>
               </label>
               <div className="eval-rows">

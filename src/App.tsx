@@ -98,6 +98,7 @@ import {
   undoFixAtOffset,
 } from './utils/adrUpdate';
 import { applyPatientInfoSet } from './utils/patientInfo';
+import { normalizeStoredEvaluationSettings } from './utils/reportConfig';
 import {
   applySafeAbbrText,
   parsePatientMetaFromText,
@@ -477,11 +478,13 @@ export const App: React.FC = () => {
         if (savedPathB && savedPathB.length > 0) setPathBCases(savedPathB);
         if (savedRefs && savedRefs.length > 0) setUserRefs(savedRefs);
 
-        let loadedCfg = reportConfig;
-        if (savedSettings?.reportConfig) {
-          loadedCfg = { ...reportConfig, ...savedSettings.reportConfig };
-          setReportConfig(loadedCfg);
-        }
+        const normalizedEvaluation = normalizeStoredEvaluationSettings(
+          savedSettings?.policy,
+          savedSettings?.reportConfig,
+          reportConfig,
+        );
+        let loadedCfg = normalizedEvaluation.reportConfig;
+        setReportConfig(loadedCfg);
         let loadedLlm = llmConfig;
         if (savedSettings?.llmConfig) {
           loadedLlm = { ...llmConfig, ...savedSettings.llmConfig };
@@ -493,10 +496,8 @@ export const App: React.FC = () => {
             })
             .catch(() => {});
         }
-        const loadedPolicy = savedSettings?.policy ?? policy;
-        if (savedSettings?.policy) {
-          setPolicy(savedSettings.policy);
-        }
+        const loadedPolicy = normalizedEvaluation.policy;
+        setPolicy(loadedPolicy);
         const loadedDocStyle = savedSettings?.docStyle ? { ...DEFAULT_DOC_STYLE, ...savedSettings.docStyle } : docStyle;
         if (savedSettings?.docStyle) {
           setDocStyle(loadedDocStyle);
@@ -534,6 +535,15 @@ export const App: React.FC = () => {
             latestSettingsRef.current = { ...latestSettingsRef.current, reportConfig: loadedCfg };
             setReportConfig(loadedCfg);
           }
+        }
+        if (normalizedEvaluation.migratedLegacyAcademic) {
+          const normalizedSettings: PersistedSettings = {
+            ...latestSettingsRef.current,
+            policy: loadedPolicy,
+            reportConfig: loadedCfg,
+          };
+          latestSettingsRef.current = normalizedSettings;
+          saveSettingsSafe(normalizedSettings).catch(() => {});
         }
         if (savedJsons && savedJsons.length > 0) {
           const parsedCases: AdrCase[] = [];
@@ -2357,7 +2367,6 @@ export const App: React.FC = () => {
           }
           onOpenReportConfig={() => setActiveModal('reportConfig')}
           onOpenEvidence={() => setActiveModal('evidence')}
-          onOpenKaers={() => setActiveModal('kaers')}
           onParsePatientInfo={() => {
             updateCurCase((p) => {
               const nextMeta = parsePatientMetaFromText(p.detail, p.meta);
@@ -2430,6 +2439,7 @@ export const App: React.FC = () => {
           onRunEdit={() => { void runEditProofread(); }}
           onRunReview={() => { void runReview(); }}
           onOpenReportConfig={() => setActiveModal('reportConfig')}
+          onOpenKaers={() => setActiveModal('kaers')}
           onOpenEvalModal={(tab) => { setEvalTab(tab); setActiveModal('eval'); }}
           onOpenRefModal={(t) => { setModalSubTab(t); setActiveModal('ref'); }}
           onOpenTimelineModal={() => setActiveModal('timeline')}

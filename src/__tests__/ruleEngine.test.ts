@@ -48,6 +48,7 @@ const baseConfig: ReportConfig = {
   },
   ending: 'concise',
   customRules: [],
+  evaluationProfiles: [],
 };
 
 const sampleCase: AdrCase = {

@@ -64,6 +64,100 @@ describe('ADR Note workspace & home library integration', () => {
     expect(sheet.style.getPropertyValue('--doc-align')).toBe('justify');
   });
 
+  test('편집기 왼쪽 action의 규칙 버튼이 기존 양식 설정 모달을 연다', () => {
+    const { container } = render(<App />);
+    openNewBlankInEditor();
+
+    const actionsLeft = container.querySelector('.actions-left') as HTMLElement;
+    const referenceButton = within(actionsLeft).getByRole('button', { name: '참고자료 · 사전' });
+    const rulesButton = within(actionsLeft).getByRole('button', { name: '규칙' });
+    expect(rulesButton.parentElement).toContainElement(referenceButton);
+
+    fireEvent.click(rulesButton);
+    expect(document.getElementById('modalReportConfig')).toBeInTheDocument();
+  });
+
+  test('상단과 A4 하단의 KAERS 8탭 진입을 제거한다', () => {
+    const { container } = render(<App />);
+    openNewBlankInEditor();
+
+    const topShell = container.querySelector('.top-shell') as HTMLElement;
+    expect(within(topShell).queryByRole('button', { name: 'KAERS 8탭' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'KAERS 8탭 도우미' })).not.toBeInTheDocument();
+  });
+
+  test('리뷰 분석 패널의 KAERS 8탭 도우미 카드가 기존 KAERS 모달을 연다', async () => {
+    render(<App />);
+    openNewBlankInEditor();
+    fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+
+    const rightPane = document.getElementById('rightPane') as HTMLElement;
+    const openKaers = await within(rightPane).findByRole('button', { name: 'KAERS 8탭 도우미' });
+    expect(screen.getAllByRole('button', { name: 'KAERS 8탭 도우미' })).toHaveLength(1);
+    fireEvent.click(openKaers);
+    expect(screen.getByTestId('kaers-8tab-modal')).toBeInTheDocument();
+  });
+
+  test('평가 방식 선택은 표준 보고와 엄격 규제만 노출하고 academic을 숨긴다', () => {
+    render(<App />);
+    openNewBlankInEditor();
+
+    const topSelect = screen.getByRole('combobox', { name: '평가 방식' }) as HTMLSelectElement;
+    expect(Array.from(topSelect.options).map((option) => [option.value, option.textContent])).toEqual([
+      ['clinical', '평가 방식: 표준 보고'],
+      ['strict', '평가 방식: 엄격 규제'],
+    ]);
+
+    fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+    const rightPane = document.getElementById('rightPane') as HTMLElement;
+    const rightSelect = within(rightPane).getByRole('combobox', { name: '인과성 평가 기준' }) as HTMLSelectElement;
+    expect(Array.from(rightSelect.options).map((option) => [option.value, option.textContent])).toEqual([
+      ['clinical', '표준 보고'],
+      ['strict', '엄격 규제'],
+    ]);
+
+    fireEvent.click(screen.getByRole('button', { name: '설정' }));
+    fireEvent.click(screen.getByRole('button', { name: '자세한 설정' }));
+    fireEvent.click(screen.getByRole('button', { name: '보고서 · 기준' }));
+    const settingsSelect = screen.getByRole('combobox', { name: '인과성 평가 방식' }) as HTMLSelectElement;
+    expect(Array.from(settingsSelect.options).map((option) => [option.value, option.textContent])).toEqual([
+      ['clinical', '표준 보고'],
+      ['strict', '엄격 규제'],
+    ]);
+    expect(document.body).not.toHaveTextContent('정책');
+  });
+
+  test('문서 배율은 70~200%에서 10%씩 조절되고 Ctrl+휠을 따르며 저장하지 않는다', () => {
+    render(<App />);
+    openNewBlankInEditor();
+
+    const article = document.getElementById('a4Sheet') as HTMLElement;
+    const zoomButton = () => screen.getByRole('button', { name: /^현재 배율 / });
+    expect(zoomButton()).toHaveTextContent('100%');
+    expect(article.style.getPropertyValue('--doc-zoom')).toBe('1');
+
+    fireEvent.click(screen.getByRole('button', { name: '문서 축소' }));
+    expect(zoomButton()).toHaveTextContent('90%');
+    expect(article.style.getPropertyValue('--doc-zoom')).toBe('0.9');
+
+    fireEvent.click(zoomButton());
+    expect(zoomButton()).toHaveTextContent('100%');
+
+    fireEvent.wheel(article, { ctrlKey: true, deltaY: -120 });
+    expect(zoomButton()).toHaveTextContent('110%');
+    fireEvent.wheel(article, { deltaY: -120 });
+    expect(zoomButton()).toHaveTextContent('110%');
+
+    for (let i = 0; i < 12; i += 1) fireEvent.click(screen.getByRole('button', { name: '문서 확대' }));
+    expect(zoomButton()).toHaveTextContent('200%');
+    expect(article.style.getPropertyValue('--doc-zoom')).toBe('2');
+
+    for (let i = 0; i < 14; i += 1) fireEvent.click(screen.getByRole('button', { name: '문서 축소' }));
+    expect(zoomButton()).toHaveTextContent('70%');
+    expect(article.style.getPropertyValue('--doc-zoom')).toBe('0.7');
+    expect(window.localStorage.getItem('adr_note_settings_v1') || '').not.toContain('zoom');
+  });
+
   test('쓰기 본문과 AI 초안을 갱신해도 선택하지 않은 표가 생기지 않는다', async () => {
     const reply = '```adr-update\n' + JSON.stringify({
       title: '합성 보고서', detail: '합성 기록을 정리한 초안',
@@ -1046,10 +1140,32 @@ describe('ADR Note workspace & home library integration', () => {
     fireEvent.click(within(reportModal).getByRole('button', { name: '✕' }));
 
     fireEvent.click(screen.getByRole('button', { name: /새 보고서/ }));
-    fireEvent.change(screen.getByDisplayValue('정책: 임상 실무형'), { target: { value: 'strict' } });
+    fireEvent.change(screen.getByRole('combobox', { name: '평가 방식' }), { target: { value: 'strict' } });
     fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
     const rightPane = document.getElementById('rightPane')!;
     expect(within(rightPane).getAllByText('미평가').length).toBeGreaterThanOrEqual(4);
+  });
+
+  test('기존 academic 설정은 열 때 표준 보고와 병용약·기저질환 감별 표시로 변환한다', async () => {
+    window.localStorage.setItem('adr_note_settings_v1', JSON.stringify({
+      onboardingDone: true,
+      policy: 'academic',
+      reportConfig: { opinionParts: { concomDiff: false } },
+    }));
+
+    render(<App />);
+    await waitFor(() => {
+      const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
+      expect(saved.policy).toBe('clinical');
+      expect(saved.reportConfig.opinionParts.concomDiff).toBe(true);
+      expect(JSON.stringify(saved)).not.toContain('academic');
+    });
+
+    openNewBlankInEditor();
+    expect(screen.getByRole('combobox', { name: '평가 방식' })).toHaveValue('clinical');
+    fireEvent.click(screen.getByRole('button', { name: '규칙' }));
+    const reportModal = document.getElementById('modalReportConfig') as HTMLElement;
+    expect(within(reportModal).getByLabelText('병용약물 · 기저질환 감별 근거')).toBeChecked();
   });
 
   test.each([
@@ -1102,7 +1218,9 @@ describe('ADR Note workspace & home library integration', () => {
     expect(within(wizard).getByRole('link', { name: /Codex 설치 안내/ })).toHaveAttribute('href', 'https://developers.openai.com/codex/cli');
     expect(await within(wizard).findByText(/바로 연결 가능 감지됨/)).toBeInTheDocument();
     fireEvent.click(within(wizard).getByRole('button', { name: '인과성 기준' }));
-    expect(within(wizard).getByRole('heading', { name: '인과성 평가 기준' })).toBeInTheDocument();
+    expect(within(wizard).getByRole('heading', { name: '평가 방식' })).toBeInTheDocument();
+    expect(within(wizard).getByRole('button', { name: /표준 보고/ })).toBeInTheDocument();
+    expect(within(wizard).getByRole('button', { name: /엄격 규제/ })).toBeInTheDocument();
 
     fireEvent.click(within(wizard).getByRole('button', { name: '자세한 설정' }));
     const detailed = screen.getByTestId('detailed-settings-modal');
@@ -1156,6 +1274,11 @@ describe('ADR Note workspace & home library integration', () => {
 
     fireEvent.click(within(wizard).getByRole('button', { name: 'Ollama Cloud' }));
     expect(within(wizard).getByText(/ollama\.com\/settings\/keys/)).toBeInTheDocument();
+
+    fireEvent.click(within(wizard).getByRole('button', { name: '인과성 기준' }));
+    expect(within(wizard).getByRole('button', { name: /표준 보고/ })).toBeInTheDocument();
+    expect(within(wizard).getByRole('button', { name: /엄격 규제/ })).toBeInTheDocument();
+    expect(within(wizard).queryByRole('button', { name: /교육 · 연구형/ })).not.toBeInTheDocument();
 
     fireEvent.click(within(wizard).getByRole('button', { name: '개인정보 보호' }));
     expect(within(wizard).getByText('개인정보(PHI) 보호 설정')).toBeInTheDocument();
@@ -1243,6 +1366,61 @@ describe('ADR Note workspace & home library integration', () => {
     fireEvent.click(mfdsInput.parentElement!.querySelector('button')!);
     await waitFor(() => {
       expect(screen.getByText('연결됨')).toBeInTheDocument();
+    });
+  });
+
+  test('평가 방식 프로필을 이름으로 저장하고 적용, 편집, 삭제한다', async () => {
+    render(<App />);
+    await act(async () => { await Promise.resolve(); });
+    openNewBlankInEditor();
+    fireEvent.click(screen.getByRole('button', { name: '설정' }));
+    fireEvent.click(screen.getByRole('button', { name: '자세한 설정' }));
+    fireEvent.click(screen.getByRole('button', { name: '보고서 · 기준' }));
+
+    const profileCard = screen.getByRole('region', { name: '평가 방식 만들기' });
+    const baseSelect = within(profileCard).getByRole('combobox', { name: '평가 방식 기본 방식' }) as HTMLSelectElement;
+    expect(Array.from(baseSelect.options).map((option) => [option.value, option.textContent])).toEqual([
+      ['clinical', '표준 보고'],
+      ['strict', '엄격 규제'],
+    ]);
+
+    fireEvent.change(baseSelect, { target: { value: 'strict' } });
+    fireEvent.click(within(profileCard).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' }));
+    fireEvent.click(within(profileCard).getByRole('checkbox', { name: '검토의견 표현 중증도 (CTCAE/SAE)' }));
+    fireEvent.change(within(profileCard).getByRole('combobox', { name: '검토의견 문장 어미' }), { target: { value: 'polite' } });
+    fireEvent.change(within(profileCard).getByRole('textbox', { name: '평가 방식 이름' }), { target: { value: '합성 평가 방식' } });
+    fireEvent.click(within(profileCard).getByRole('button', { name: '현재 선택 저장' }));
+
+    expect(within(profileCard).getByRole('listitem', { name: '평가 방식 합성 평가 방식' })).toHaveTextContent('엄격 규제');
+    await waitFor(() => {
+      const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
+      expect(saved.reportConfig.evaluationProfiles).toHaveLength(1);
+      expect(saved.reportConfig.evaluationProfiles[0]).toMatchObject({
+        name: '합성 평가 방식',
+        policy: 'strict',
+        evalTools: { kor: true },
+        opinionParts: { severity: true },
+        ending: 'polite',
+      });
+    });
+
+    fireEvent.change(baseSelect, { target: { value: 'clinical' } });
+    fireEvent.click(within(screen.getByRole('region', { name: '평가 방식 만들기' }))
+      .getByRole('button', { name: '평가 방식 적용 합성 평가 방식' }));
+    expect(baseSelect).toHaveValue('strict');
+    expect(within(profileCard).getByRole('combobox', { name: '검토의견 문장 어미' })).toHaveValue('polite');
+
+    fireEvent.click(within(profileCard).getByRole('button', { name: '평가 방식 편집 합성 평가 방식' }));
+    fireEvent.change(within(profileCard).getByRole('textbox', { name: '평가 방식 이름' }), { target: { value: '합성 수정 방식' } });
+    fireEvent.click(within(profileCard).getByRole('button', { name: '수정 저장' }));
+    expect(within(profileCard).getByRole('listitem', { name: '평가 방식 합성 수정 방식' })).toBeInTheDocument();
+    expect(within(profileCard).queryByRole('listitem', { name: '평가 방식 합성 평가 방식' })).not.toBeInTheDocument();
+
+    fireEvent.click(within(profileCard).getByRole('button', { name: '평가 방식 삭제 합성 수정 방식' }));
+    expect(within(profileCard).queryByRole('listitem', { name: '평가 방식 합성 수정 방식' })).not.toBeInTheDocument();
+    await waitFor(() => {
+      const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
+      expect(saved.reportConfig.evaluationProfiles).toEqual([]);
     });
   });
 

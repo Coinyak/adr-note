@@ -65,7 +65,6 @@ interface A4WorkspaceProps {
   onUndoFix?: (id: string) => void;
   onOpenReportConfig: () => void;
   onOpenEvidence: () => void;
-  onOpenKaers: () => void;
   onParsePatientInfo: () => void;
   onFetchLiveLiterature: () => void;
   onCopyText: (txt: string, msg: string) => void;
@@ -92,7 +91,6 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   onUndoFix,
   onOpenReportConfig,
   onOpenEvidence,
-  onOpenKaers,
   onParsePatientInfo,
   onFetchLiveLiterature,
   onCopyText,
@@ -101,6 +99,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const [patientFieldName, setPatientFieldName] = useState('');
   const [editingDetailRaw, setEditingDetailRaw] = useState(false);
   const [expandedAdrEval, setExpandedAdrEval] = useState<number | null>(null);
+  const [zoom, setZoom] = useState(100);
   const composingRef = useRef(false);
   const titleRef = useRef<HTMLDivElement | null>(null);
   const detailRef = useRef<HTMLDivElement | null>(null);
@@ -381,6 +380,10 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
     .filter(Boolean)
     .join(' ');
 
+  const adjustZoom = (delta: number) => {
+    setZoom((current) => Math.max(70, Math.min(200, current + delta)));
+  };
+
   const addPatientField = () => {
     const name = patientFieldName.trim();
     if (!name) return;
@@ -526,6 +529,36 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         >
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2"><line x1="3" y1="6" x2="21" y2="6" /><line x1="3" y1="12" x2="21" y2="12" /><line x1="3" y1="18" x2="21" y2="18" /></svg>
         </button>
+        <span className="tb-sep" />
+        <button
+          type="button"
+          className="tb-btn"
+          aria-label="문서 축소"
+          title="문서 축소 (Ctrl+휠)"
+          disabled={zoom === 70}
+          onClick={() => adjustZoom(-10)}
+        >
+          −
+        </button>
+        <button
+          type="button"
+          className="tb-btn tb-zoom-value"
+          aria-label={`현재 배율 ${zoom}%`}
+          title="100%로 초기화"
+          onClick={() => setZoom(100)}
+        >
+          {zoom}%
+        </button>
+        <button
+          type="button"
+          className="tb-btn"
+          aria-label="문서 확대"
+          title="문서 확대 (Ctrl+휠)"
+          disabled={zoom === 200}
+          onClick={() => adjustZoom(10)}
+        >
+          +
+        </button>
       </div>
 
       </>, toolbarHost)}
@@ -538,8 +571,15 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
             '--doc-size': `${docStyle.size}px`,
             '--doc-lh': String(docStyle.lineHeight),
             '--doc-align': docStyle.align,
+            '--doc-zoom': String(zoom / 100),
           } as React.CSSProperties
         }
+        data-zoom={zoom}
+        onWheel={(event) => {
+          if (!event.ctrlKey) return;
+          event.preventDefault();
+          adjustZoom(event.deltaY > 0 ? -10 : 10);
+        }}
       >
         <div className="blank-helper-bar">
           {reportConfig.sections.patient && (
@@ -1420,9 +1460,6 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         )}
       </article>
 
-      <div className="a4-footer" style={{ justifyContent: 'flex-end' }}>
-        <button type="button" className="btn-primary-sm" onClick={onOpenKaers}>KAERS 8탭 도우미</button>
-      </div>
     </section>
   );
 };

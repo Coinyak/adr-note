@@ -31,6 +31,7 @@ export const DEFAULT_REPORT_CONFIG: ReportConfig = {
   },
   ending: 'concise',
   customRules: [],
+  evaluationProfiles: [],
 };
 
 export const SAMPLE_CASES: AdrCase[] = [
