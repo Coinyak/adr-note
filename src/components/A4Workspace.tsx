@@ -161,7 +161,10 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   // Keep a new document's writing layout even after text makes it non-empty.
   // Older documents created by the blank-document flow have the same ID prefix.
   const simpleWrite = curCase.simpleWrite ?? curCase.id.startsWith('blank_');
-  const blankMode = curStep === 1 && simpleWrite;
+  const hasStructuredRows =
+    curCase.adrRows.length > 0 || curCase.suspectRows.length > 0 || curCase.concomRows.length > 0;
+  const compactDraft = !curCase.reviewedAt && !hasStructuredRows;
+  const blankMode = simpleWrite && (curStep === 1 || (curStep < 3 && compactDraft));
   const reviewStale = Boolean(
     curCase.reviewedHash && computeReviewHash(curCase) !== curCase.reviewedHash
   );

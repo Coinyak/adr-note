@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { App } from '../App';
 import { ChatMarkdown } from '../components/ChatMarkdown';
+import { createBlankCase } from '../data/seedCases';
 import * as tauriBridge from '../services/tauriBridge';
 
 function openNewBlankInEditor() {
@@ -96,6 +97,35 @@ describe('ADR Note workspace & home library integration', () => {
       fireEvent.click(screen.getByRole('button', { name: '① 쓰기' }));
       expect(sheet).toHaveClass('blank-mode', 'hide-meta', 'hide-opinion');
     } finally { send.mockRestore(); }
+  });
+
+  test('keeps a written draft compact and reopens a text-only draft saved before lastStep', async () => {
+    const legacy = { ...createBlankCase(), id: 'blank_legacy', isBlank: false, lastStep: undefined, detail: '이전 초안' };
+    const load = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([JSON.stringify(legacy)]);
+    try {
+      const { container } = render(<App />);
+      await screen.findByTestId('doc-card-blank_legacy');
+      openNewBlankInEditor();
+      const sheet = container.querySelector('#a4Sheet')!;
+      const body = sheet.querySelector('[data-asec="detail"] .a4-editor')!;
+      body.textContent = '가';
+      fireEvent.compositionStart(body);
+      fireEvent.input(body);
+      fireEvent.compositionEnd(body);
+      expect(sheet).toHaveClass('blank-mode', 'hide-meta', 'hide-opinion');
+
+      fireEvent.click(screen.getByRole('button', { name: '+ 검토의견' }));
+      expect(sheet).not.toHaveClass('hide-opinion');
+      expect(body).toHaveTextContent('가');
+
+      fireEvent.click(screen.getByRole('button', { name: '문서 목록' }));
+      expect(screen.getByText('가')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('doc-card-blank_legacy').querySelector('.doc-card-open')!);
+      expect(container.querySelector('#a4Sheet')).toHaveClass('blank-mode', 'hide-meta', 'hide-opinion');
+      expect(container.querySelector('[data-asec="detail"] .a4-editor')).toHaveTextContent('이전 초안');
+    } finally {
+      load.mockRestore();
+    }
   });
 
   test('renders clean formatted Markdown in ChatMarkdown without raw asterisks', () => {
@@ -585,7 +615,7 @@ describe('ADR Note workspace & home library integration', () => {
       const mascot = container.querySelector('.chat-mascot-dock img')!;
       const status = within(screen.getByRole('complementary', { name: 'AI 도우미' })).getByRole('status');
       fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
-      expect(status).toHaveTextContent('리뷰 중…');
+      expect(status).toHaveTextContent('보고서를 준비하고 AI에 검토 요청 중');
       expect(mascot).toHaveAttribute('src', '/mascot/thinking.svg');
 
       fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
@@ -599,6 +629,61 @@ describe('ADR Note workspace & home library integration', () => {
       expect(mascot).toHaveAttribute('src', '/mascot/idle.svg');
     } finally {
       request.mockRestore();
+    }
+  });
+
+  test('keeps the latest four review updates and shows the live query and evaluation before completion', async () => {
+    const finishReplies: Array<(reply: tauriBridge.LlmChatSafeResult) => void> = [];
+    const request = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementation(({ onProgress }) => {
+      onProgress?.('연결된 AI와 모델 확인 중');
+      onProgress?.('AI 응답 대기 중 · 합성 모델');
+      return new Promise((resolve) => { finishReplies.push(resolve); });
+    });
+    let finishLookup: (items: []) => void = () => {};
+    let reportLookup: ((message: string) => void) | undefined;
+    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockImplementation((_, __, ___, ____, onProgress) => {
+      reportLookup = onProgress;
+      return new Promise((resolve) => { finishLookup = resolve; });
+    });
+    let finishEvaluation: (result: null) => void = () => {};
+    const evaluation = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockImplementationOnce(() =>
+      new Promise((resolve) => { finishEvaluation = resolve; }),
+    ).mockResolvedValue(null);
+
+    try {
+      render(<App />);
+      loadSamplesAndOpenFirstFromHome();
+      const status = within(screen.getByRole('complementary', { name: 'AI 도우미' })).getByRole('status');
+      const aiResult = (reply: string): tauriBridge.LlmChatSafeResult => ({
+        ok: true, data: { reply, providerUsed: 'test', phiMasked: false },
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
+      expect(status).toHaveTextContent('AI 응답 대기 중 · 합성 모델');
+      await act(async () => { finishReplies[0](aiResult('형식이 빠진 합성 답변')); });
+      expect(status).toHaveTextContent('보고서 응답 형식을 다시 요청하는 중');
+      expect(status.children).toHaveLength(4);
+      expect(status).not.toHaveTextContent('보고서를 준비하고 AI에 검토 요청 중');
+
+      await act(async () => { finishReplies[1](aiResult('```adr-update\n{"opinion":"합성 검토의견"}\n```')); });
+      expect(status.lastElementChild).toHaveTextContent('문헌 조회 (1/1) · 다잘렉스주 100mg/5mL · 주입관련반응');
+      expect(lookup).toHaveBeenCalledOnce();
+      expect(status).toHaveTextContent('AI 검토의견 수신 · 합성 검토의견');
+
+      act(() => { reportLookup?.('약학정보원 조회 · 다잘렉스주 100mg/5mL · https://www.health.kr/drug/2017110300001'); });
+      expect(status.lastElementChild).toHaveTextContent('약학정보원 조회 · 다잘렉스주 100mg/5mL · https://www.health.kr/drug/2017110300001');
+      expect(status.children).toHaveLength(4);
+
+      await act(async () => { finishLookup([]); });
+      expect(status).toHaveTextContent('조회 완료 · 다잘렉스주 100mg/5mL · 결과 0건');
+      expect(status.lastElementChild).toHaveTextContent(/규칙 평가 · 시간관계 .*중단 후 호전 .*대체 원인/);
+      await act(async () => { finishEvaluation(null); });
+      expect(status).toBeEmptyDOMElement();
+      expect(screen.getByText(/AI (?:<)?[\d.]+초 · 문헌 조회 (?:<)?[\d.]+초 · 규칙 판정 (?:<)?[\d.]+초/)).toBeInTheDocument();
+    } finally {
+      request.mockRestore();
+      lookup.mockRestore();
+      evaluation.mockRestore();
     }
   });
 

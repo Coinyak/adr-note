@@ -170,6 +170,7 @@ pub async fn fetch_live_literature(
     generic_en: Option<&str>,
     partner: Option<&str>,
     reaction_hint: Option<&str>,
+    report: impl Fn(String),
 ) -> Vec<LiteratureItem> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(8))
@@ -177,11 +178,13 @@ pub async fn fetch_live_literature(
         .build()
         .unwrap_or_else(|_| reqwest::Client::new());
 
-    let mut out = Vec::new();
     let kpic = kpic_direct_url(drug_name);
 
     // 1. 식약처 공공데이터포털 API (허가상세 → e약은요) — 키 등록 시
-    if let Ok(Some(data_key)) = crate::llm::load_secret("data_go_kr_api_key") {
+    let mfds = async {
+        let Ok(Some(data_key)) = crate::llm::load_secret("data_go_kr_api_key") else {
+            return None;
+        };
         let svc_key = encode_data_go_kr_service_key(&data_key);
         let clean_name = strip_korean_salts(drug_name);
         let q = clean_name.split_whitespace().next().unwrap_or(drug_name).trim();
@@ -190,6 +193,7 @@ pub async fn fetch_live_literature(
             urlencoding::encode(q)
         );
         let mut found_mfds: Option<String> = None;
+        report(format!("식약처 허가정보 조회 · {q}"));
         if let Ok(resp) = client.get(&perm_url).send().await {
             if resp.status().is_success() {
                 if let Ok(json) = resp.json::<serde_json::Value>().await {
@@ -202,6 +206,7 @@ pub async fn fetch_live_literature(
                 "https://apis.data.go.kr/1471000/DrbEasyDrugInfoService/getDrbEasyDrugList?serviceKey={svc_key}&itemName={}&type=json&numOfRows=1",
                 urlencoding::encode(q)
             );
+            report(format!("식약처 e약은요 조회 · {q}"));
             if let Ok(resp) = client.get(&easy_url).send().await {
                 if resp.status().is_success() {
                     if let Ok(json) = resp.json::<serde_json::Value>().await {
@@ -210,29 +215,36 @@ pub async fn fetch_live_literature(
                 }
             }
         }
-        if let Some(snippet) = found_mfds {
-            out.push(LiteratureItem {
-                drug: drug_name.to_string(),
-                role: "1순위 · 식약처 공공데이터 API".into(),
-                status: "실시간 확인됨 ✓".into(),
-                quote: snippet,
-                source_label: "의약품안전나라 (식약처 API) ↗".into(),
-                url: format!("https://nedrug.mfds.go.kr/searchDrug?itemName={}", urlencoding::encode(q)),
-            });
-        }
-    }
+        found_mfds.map(|snippet| LiteratureItem {
+            drug: drug_name.to_string(),
+            role: "1순위 · 식약처 공공데이터 API".into(),
+            status: "실시간 확인됨 ✓".into(),
+            quote: snippet,
+            source_label: "의약품안전나라 (식약처 API) ↗".into(),
+            url: format!("https://nedrug.mfds.go.kr/searchDrug?itemName={}", urlencoding::encode(q)),
+        })
+    };
 
-    if let Ok(resp) = client.get(&kpic).send().await {
-        if resp.status().is_success() {
-            if let Ok(body) = resp.text().await {
-                out.push(build_kpic_item_from_body(drug_name, &kpic, &body));
-            }
+    let domestic_label = async {
+        if let Some(query) = kpic.strip_prefix("https://nedrug.mfds.go.kr/searchDrug?itemName=") {
+            let query = urlencoding::decode(query).unwrap_or(query.into());
+            report(format!("의약품안전나라 검색 · {query}"));
+        } else {
+            report(format!("약학정보원 조회 · {drug_name} · {kpic}"));
         }
-    }
+        let response = client.get(&kpic).send().await.ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        let body = response.text().await.ok()?;
+        Some(build_kpic_item_from_body(drug_name, &kpic, &body))
+    };
 
     let ingredient = Regex::new(r"(?i)^\s*([a-z]+(?:[ -][a-z]+)*)(?:\s*[0-9(]|\s*$)").unwrap();
     let extract = |raw: &str| ingredient.captures(raw).map(|m| m[1].trim().to_lowercase());
-    if let Some(en) = generic_en.and_then(extract) {
+    let english_name = generic_en.and_then(extract);
+    let fda = async {
+        let en = english_name.as_deref()?;
         let fda_key_param = crate::llm::load_secret("openfda_api_key")
             .ok()
             .flatten()
@@ -240,20 +252,21 @@ pub async fn fetch_live_literature(
             .unwrap_or_default();
         let query_url = format!(
             "https://api.fda.gov/drug/label.json?search=openfda.generic_name:%22{}%22&limit=1{}",
-            urlencoding::encode(en.trim()),
+            urlencoding::encode(en),
             fda_key_param
         );
+        report(format!("OpenFDA 성분 라벨 조회 · {en}"));
         if let Ok(resp) = client.get(&query_url).send().await {
             if resp.status().is_success() {
                 if let Ok(json) = resp.json::<serde_json::Value>().await {
                     let label = &json["results"][0];
                     let matches = label["openfda"]["generic_name"].as_array().is_some_and(|names| names.iter().filter_map(|n| n.as_str()).any(|name| {
-                        name.eq_ignore_ascii_case(&en) || [" sodium", " hydrochloride", " hemihydrate"].iter().any(|salt| name.eq_ignore_ascii_case(&format!("{en}{salt}")))
+                        name.eq_ignore_ascii_case(en) || [" sodium", " hydrochloride", " hemihydrate"].iter().any(|salt| name.eq_ignore_ascii_case(&format!("{en}{salt}")))
                     }));
                     if matches && label["id"].is_string() {
                         if let Some(paragraph) = select_reaction_paragraph(label, reaction_hint) {
                             let clean: String = paragraph.chars().take(420).collect();
-                            out.push(LiteratureItem {
+                            return Some(LiteratureItem {
                                 drug: format!("{} (OpenFDA)", en),
                                 role: "2순위 · FDA 라벨".into(),
                                 status: "외부 공신력 문헌 ✓".into(),
@@ -266,7 +279,11 @@ pub async fn fetch_live_literature(
                 }
             }
         }
+        None
+    };
 
+    let pubmed = async {
+        let en = english_name.as_deref()?;
         let ncbi_key_param = crate::llm::load_secret("ncbi_pubmed_api_key")
             .ok()
             .flatten()
@@ -281,6 +298,7 @@ pub async fn fetch_live_literature(
             urlencoding::encode(&term),
             ncbi_key_param
         );
+        report(format!("PubMed 검색 · {term}"));
         if let Ok(resp) = client.get(&esearch_url).send().await {
             if resp.status().is_success() {
                 if let Ok(json) = resp.json::<serde_json::Value>().await {
@@ -295,10 +313,11 @@ pub async fn fetch_live_literature(
                             pmid,
                             ncbi_key_param
                         );
+                        report(format!("PubMed 문헌 정보 조회 · PMID {pmid}"));
                         if let Ok(response) = client.get(&esum_url).send().await {
                             if let Ok(summary) = response.json::<serde_json::Value>().await {
                                 if let Some(title) = summary["result"][pmid]["title"].as_str() {
-                                    out.push(LiteratureItem {
+                                    return Some(LiteratureItem {
                                         drug: format!("{en} (PubMed)"),
                                         role: "3순위 · PubMed (NCBI)".into(),
                                         status: "학술 문헌".into(),
@@ -313,7 +332,12 @@ pub async fn fetch_live_literature(
                 }
             }
         }
-    }
+        None
+    };
+
+    // Independent sources run together, while results keep their original priority.
+    let (mfds, domestic_label, fda, pubmed) = tokio::join!(mfds, domestic_label, fda, pubmed);
+    let mut out: Vec<_> = [mfds, domestic_label, fda, pubmed].into_iter().flatten().collect();
 
     if out.is_empty() {
         out.push(LiteratureItem {

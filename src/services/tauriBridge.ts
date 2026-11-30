@@ -11,6 +11,7 @@ import type {
   ReportConfig,
   UserRefItem,
 } from '../types/adr';
+import { PROVIDER_GROUP_META } from '../utils/llmModels';
 
 export interface PersistedSettings {
   onboardingDone?: boolean;
@@ -70,6 +71,11 @@ function isTauriEnv(): boolean {
 async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import('@tauri-apps/api/core');
   return invoke<T>(cmd, args);
+}
+
+async function createProgressChannel(onProgress: (message: string) => void) {
+  const { Channel } = await import('@tauri-apps/api/core');
+  return new Channel<string>(onProgress);
 }
 
 export type LlmChatSafeResult =
@@ -149,10 +155,11 @@ export async function sendLlmChatSafe(params: {
   imagesBase64: string[];
   proofread?: boolean;
   signal?: AbortSignal;
+  onProgress?: (message: string) => void;
 }): Promise<LlmChatSafeResult> {
   if (!isTauriEnv()) return { ok: false, offlinePreview: true };
   const cancelled = (): LlmChatSafeResult => ({ ok: false, offlinePreview: false, error: '사용자가 작업을 중단했습니다.' });
-  const call = async (config: LlmConfig): Promise<LlmChatSafeResult> => {
+  const call = async (config: LlmConfig, retrying = false): Promise<LlmChatSafeResult> => {
     if (params.signal?.aborted) return cancelled();
     const workId = crypto.randomUUID();
     let registered = false;
@@ -164,9 +171,17 @@ export async function sendLlmChatSafe(params: {
         params.signal.addEventListener('abort', cancel, { once: true });
       }
       if (params.signal?.aborted) { cancel(); return cancelled(); }
-      const { signal: _signal, ...request } = params;
+      const { signal: _signal, onProgress, ...request } = params;
+      const provider = config.provider === 'auto' ? '자동 선택' : (PROVIDER_GROUP_META[config.provider]?.company ?? config.provider);
+      const model = config.model ? ` · ${config.model}` : '';
+      onProgress?.(`${retrying ? 'AI 재시도' : 'AI 응답 대기 중'} · ${provider}${model}`);
+      const progress = onProgress
+        ? await createProgressChannel((message) => {
+            if (!params.signal?.aborted) onProgress(message);
+          })
+        : undefined;
       const data = await tauriInvoke<{ reply: string; providerUsed: string; phiMasked: boolean; modelUsed?: string }>('send_llm_chat_cmd', {
-        request: { ...request, config }, workId: registered ? workId : undefined,
+        request: { ...request, config }, workId: registered ? workId : undefined, progress,
       });
       if (params.signal?.aborted) return cancelled();
       return { ok: true, data: { ...data, modelUsed: data.modelUsed || config.model || undefined } };
@@ -181,8 +196,9 @@ export async function sendLlmChatSafe(params: {
   };
 
   const detect = async (): Promise<ProviderStatus[]> => {
+    if (params.signal?.aborted) return [];
+    params.onProgress?.('연결된 AI와 모델 확인 중');
     if (!params.signal) return detectProvidersSafe(params.config).catch(() => []);
-    if (params.signal.aborted) return [];
     return new Promise((resolve) => {
       const signal = params.signal!;
       const done = (items: ProviderStatus[]) => { signal.removeEventListener('abort', abort); resolve(items); };
@@ -219,7 +235,7 @@ export async function sendLlmChatSafe(params: {
   let result = await call(initialConfig);
   if (!isRetryable(result)) return result;
   await new Promise((resolve) => window.setTimeout(resolve, 700));
-  result = await call(initialConfig);
+  result = await call(initialConfig, true);
   if (!isRetryable(result)) return result;
   const quotaExhausted = (value: LlmChatSafeResult) => !value.ok && !value.offlinePreview &&
     /\b429\b/.test(value.error) && /quota|usage[ _-]?limit|usage.+exceed|limit.+reached/i.test(value.error);
@@ -236,10 +252,10 @@ export async function sendLlmChatSafe(params: {
     for (const model of models) {
       if (id === initialConfig.provider && model === initialConfig.model) continue;
       const config = { ...params.config, provider: provider.id as LlmConfig['provider'], model };
-      result = await call(config);
+      result = await call(config, true);
       if (!isRetryable(result)) return result;
       await new Promise((resolve) => window.setTimeout(resolve, 700));
-      result = await call(config);
+      result = await call(config, true);
       if (!isRetryable(result)) return result;
       if (quotaExhausted(result)) break;
     }
@@ -251,14 +267,17 @@ export async function fetchLiteratureSafe(
   drugName: string,
   genericEn?: string,
   partner?: string,
-  reactionHint?: string
+  reactionHint?: string,
+  onProgress?: (message: string) => void
 ): Promise<LiteratureItem[] | null> {
   if (!isTauriEnv()) return null;
+  const progress = onProgress ? await createProgressChannel(onProgress) : undefined;
   return tauriInvoke('fetch_literature_cmd', {
     drugName,
     genericEn: genericEn ?? null,
     partner: partner ?? null,
     reactionHint: reactionHint ?? null,
+    progress,
   });
 }
 
