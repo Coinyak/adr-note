@@ -15,6 +15,7 @@ export interface ChatMessage {
 
 export interface ChatThread {
   id: string;
+  caseId?: string;
   title: string;
   updatedAt: string;
   messages: ChatMessage[];

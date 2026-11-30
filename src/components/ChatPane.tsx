@@ -22,6 +22,7 @@ export interface ChatAttachment {
 interface ChatPaneProps {
   messages: ChatMessage[];
   activity?: MascotActivity;
+  activityStartedAt?: number;
   onCancel?: () => void;
   onResize?: (width: number) => void;
   threads: ChatThread[];
@@ -67,6 +68,7 @@ const EFFORT_OPTIONS: Array<{ id: ReasoningEffort; short: string; label: string;
 export const ChatPane: React.FC<ChatPaneProps> = ({
   messages,
   activity,
+  activityStartedAt,
   onCancel,
   onResize,
   threads,
@@ -91,12 +93,21 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 }) => {
   const [pop, setPop] = useState<'model' | 'effort' | 'folder' | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const chatHeadRef = useRef<HTMLDivElement | null>(null);
   const chatMessagesRef = useRef<HTMLDivElement | null>(null);
   const composerWrapRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (activityStartedAt === undefined) return;
+    const update = () => setElapsedSeconds(Math.max(0, Math.floor((Date.now() - activityStartedAt) / 1000)));
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [activityStartedAt]);
 
   useEffect(() => {
     setAttachments([]);
@@ -268,7 +279,9 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 
       <div className="chat-mascot-dock">
         <Mascot pose={mascot?.pose ?? 'idle'} className="chat-state-mascot" />
-        <div className="chat-mascot-status" role="status">{mascot?.label}</div>
+        <div className="chat-mascot-status" role="status">
+          {mascot && <>{mascot.label} <span>({Math.floor(elapsedSeconds / 60)}분 {elapsedSeconds % 60}초)</span>{elapsedSeconds >= 30 && <div>응답을 기다리고 있습니다. 필요하면 작업을 중단할 수 있습니다.</div>}</>}
+        </div>
       </div>
 
       <div className="chat-composer-wrap" ref={composerWrapRef}>
