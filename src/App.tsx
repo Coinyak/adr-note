@@ -615,7 +615,7 @@ export const App: React.FC = () => {
       if (work.controller !== controller) return work;
       const lines = work.lines || [];
       if (lines[lines.length - 1] === message) return work;
-      return { ...work, lines: [...lines.slice(-3), message] };
+      return { ...work, lines: [...lines.slice(-5), message] };
     }));
   };
 
@@ -1396,12 +1396,14 @@ export const App: React.FC = () => {
             }
           } else {
             aiFormatError = true;
+            reportProgress('AI 응답 형식 오류 · 규칙 평가로 계속');
             setReviewError('AI 응답에 올바른 보고서 JSON 형식이 없어 규칙 엔진으로만 판정했습니다.');
           }
         } else if (live.offlinePreview) {
           aiOfflinePreview = true;
         } else {
           aiConnError = live.error;
+          reportProgress(`AI 리뷰 실패 · ${live.error}`);
           const limitHint = /\b429\b/.test(live.error)
             ? ' 제공자의 사용량 또는 요청 빈도 제한을 확인해 주세요.'
             : '';
@@ -1892,6 +1894,7 @@ export const App: React.FC = () => {
           onResize={chatOpen ? setChatWidth : undefined}
           activity={visibleMascotWork?.activity}
           activityLines={visibleMascotWork?.lines}
+          activityError={reviewError}
           onCancel={() => {
             visibleMascotWork?.controller.abort();
             showToast('작업을 중단하고 있습니다.');

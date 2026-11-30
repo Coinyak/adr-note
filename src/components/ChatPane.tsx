@@ -11,6 +11,7 @@ import type {
 import { getVisibleModelsForProvider, PROVIDER_GROUP_META } from '../utils/llmModels';
 import { ChatMarkdown } from './ChatMarkdown';
 import { ChatResizeHandle } from './ChatResizeHandle';
+import { LiveReviewFlow } from './LiveReviewFlow';
 import { Mascot, type MascotActivity } from './Mascot';
 
 export interface ChatAttachment {
@@ -23,6 +24,7 @@ interface ChatPaneProps {
   messages: ChatMessage[];
   activity?: MascotActivity;
   activityLines?: string[];
+  activityError?: string;
   onCancel?: () => void;
   onResize?: (width: number) => void;
   threads: ChatThread[];
@@ -69,6 +71,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   messages,
   activity,
   activityLines,
+  activityError,
   onCancel,
   onResize,
   threads,
@@ -93,6 +96,9 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 }) => {
   const [pop, setPop] = useState<'model' | 'effort' | 'folder' | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [cancelledActivity, setCancelledActivity] = useState<MascotActivity>();
+  const [cancellationSerial, setCancellationSerial] = useState(0);
+  const cancellationSerialRef = useRef(0);
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const chatHeadRef = useRef<HTMLDivElement | null>(null);
   const chatMessagesRef = useRef<HTMLDivElement | null>(null);
@@ -157,6 +163,15 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       reader.onerror = () => reject(new Error('파일 읽기 실패'));
       reader.readAsDataURL(file);
     });
+
+  const cancelCurrentWork = () => {
+    if (activity) {
+      cancellationSerialRef.current += 1;
+      setCancelledActivity(activity);
+      setCancellationSerial(cancellationSerialRef.current);
+    }
+    onCancel?.();
+  };
 
   const submit = () => {
     if (activity) return;
@@ -270,15 +285,16 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 
       <div className="chat-mascot-dock">
         <Mascot pose={mascot?.pose ?? 'idle'} className="chat-state-mascot" />
-        <div className={activityLines?.length ? 'chat-mascot-status chat-progress' : 'chat-mascot-status'} role="status">
-          {activityLines?.length ? activityLines.map((line, index) => (
-            <div
-              className={index === activityLines.length - 1 ? 'chat-progress-line current' : 'chat-progress-line'}
-              key={index}
-              title={line}
-            >{line}</div>
-          )) : mascot?.label}
-        </div>
+        <LiveReviewFlow
+          activity={activity}
+          activityLines={activityLines}
+          label={mascot?.label}
+          cancelledActivity={cancelledActivity}
+          cancellationSerial={cancellationSerial}
+          latestMessage={messages[messages.length - 1]}
+          errorMessage={activityError}
+          contextKey={activeThreadId}
+        />
       </div>
 
       <div className="chat-composer-wrap" ref={composerWrapRef}>
@@ -606,7 +622,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               </button>
             </div>
             {activity ? (
-              <button type="button" className="send-btn stop-btn" onClick={onCancel} aria-label="작업 중단" title="작업 중단"><span aria-hidden="true">■</span></button>
+              <button type="button" className="send-btn stop-btn" onClick={cancelCurrentWork} aria-label="작업 중단" title="작업 중단"><span aria-hidden="true">■</span></button>
             ) : (
               <button type="button" className="send-btn" onClick={submit} aria-label="보내기" title="보내기">↑</button>
             )}
