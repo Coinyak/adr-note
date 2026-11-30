@@ -1280,9 +1280,10 @@ export const App: React.FC = () => {
         lastStep: 2,
       }));
       const total = aiFixes.length + proposals.length;
+      const tableProposalCount = proposals.filter((proposal) => ['adr', 'suspect', 'concom'].includes(proposal.kind)).length;
       const summary =
         total > 0
-          ? `첨삭 제안 ${aiFixes.length}건${proposals.length > 0 ? ` 및 구조화 제안 ${proposals.length}건` : ''}을 준비했습니다. 적용 전까지 본문은 변경되지 않습니다.`
+          ? `첨삭 제안 ${aiFixes.length}건${proposals.length > 0 ? ` 및 구조화 제안 ${proposals.length}건` : ''}을 준비했습니다.${tableProposalCount > 0 ? ` 표 제안 ${tableProposalCount}건은 오른쪽에서 확인한 뒤 [모두 적용]을 눌러 주세요.` : ''} 적용 전까지 본문은 변경되지 않습니다.`
           : 'AI가 수정할 부분을 찾지 못했습니다.';
       setEditStatusMsg(summary);
       return {

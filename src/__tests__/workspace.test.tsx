@@ -232,6 +232,52 @@ describe('ADR Note workspace & home library integration', () => {
     } finally { send.mockRestore(); }
   });
 
+  test('첨삭 구조화 제안을 모두 적용하면 이상반응·의심약·병용약 표를 채운다', async () => {
+    const response = '```adr-update\n' + JSON.stringify({
+      edits: [],
+      title: '가상약 A 발진',
+      patient: { name: '합성 환자', regNo: 'SYN-001', sexAge: '합성/00세', dept: '합성과', dx: '합성 기저질환' },
+      adrRows: [{
+        term: '전신 발진', startDate: '2026-11-25', endDate: '', outcome: '회복됨', sae: '비중대', action: '의심약 중단',
+      }],
+      suspectRows: [{
+        drug: '가상약 A 10mg IV', dose: '10mg', freq: '1', interval: '1일', startDate: '2026-11-25', endDate: '2026-11-25', indication: '합성 적응증', action: '투여중지', rechallenge: '재투여하지 않음',
+      }],
+      concomRows: [{
+        drug: '가상약 B 5mg PO', dose: '5mg', freq: '1', interval: '1일', startDate: '2026-11-24', endDate: '', indication: '합성 기저질환', action: '용량변경없음', note: '기저 복용약',
+      }],
+    }) + '\n```';
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true, data: { reply: response, providerUsed: 'test', phiMasked: true },
+    });
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      editor.textContent = '2026-11-25 합성 사례: 가상약 A 10mg IV 투여 후 전신 발진. 가상약 B 5mg PO는 기저 복용 중.';
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+      fireEvent.click(screen.getByRole('button', { name: '첨삭으로 →' }));
+
+      expect(send.mock.calls[0][0].systemPrompt).toContain('"title"');
+      expect(send.mock.calls[0][0].systemPrompt).toContain('"patient"');
+      expect(send.mock.calls[0][0].systemPrompt).toContain('"adrRows"');
+      expect(send.mock.calls[0][0].systemPrompt).toContain('"suspectRows"');
+      expect(send.mock.calls[0][0].systemPrompt).toContain('"concomRows"');
+      await waitFor(() => expect(screen.getByText('보고서 제목 제안')).toBeInTheDocument());
+      expect(screen.getByText('1. 환자 정보 구조화')).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByText('2. 이상반응 표 (1건)')).toBeInTheDocument());
+      expect(screen.getByText('5. 의심의약품 표 (1건)')).toBeInTheDocument();
+      expect(screen.getByText('6. 병용의약품 표 (1건)')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: /모두 적용/ }));
+      expect(screen.getByLabelText('이상반응명 1')).toHaveValue('전신 발진');
+      expect(screen.getByLabelText('의심약명 1')).toHaveValue('가상약 A 10mg IV');
+      expect(screen.getByLabelText('병용약명 1')).toHaveValue('가상약 B 5mg PO');
+      expect(container.querySelector('.a4-doc-title')).toHaveTextContent('가상약 A 발진');
+      expect(screen.getByRole('textbox', { name: '성명' })).toHaveValue('합성 환자');
+    } finally { send.mockRestore(); }
+  });
   test('AI가 쓰기 단계에서 만든 초안도 첨삭 뒤 쓰기 원문으로 유지한다', async () => {
     const draft = 'AI 합성 초안입니다. 추적보고 확인.';
     const writeResponse = '```adr-update\n' + JSON.stringify({ title: 'AI 합성 초안', detail: draft }) + '\n```';
