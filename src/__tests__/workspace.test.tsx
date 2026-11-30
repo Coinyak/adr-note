@@ -4,6 +4,7 @@ import { App } from '../App';
 import { ChatMarkdown } from '../components/ChatMarkdown';
 import { createBlankCase } from '../data/seedCases';
 import * as tauriBridge from '../services/tauriBridge';
+import type { EvaluationProfile } from '../types/adr';
 
 function openNewBlankInEditor() {
   fireEvent.click(screen.getByTestId('home-new-doc'));
@@ -13,6 +14,51 @@ function loadSamplesAndOpenFirstFromHome() {
   fireEvent.click(screen.getByRole('button', { name: '예시 사례 불러오기' }));
   const openBtn = screen.getByTestId('doc-card-c1').querySelector('.doc-card-open') as HTMLButtonElement;
   fireEvent.click(openBtn);
+}
+
+function openDetailedReportSettings() {
+  fireEvent.click(screen.getByRole('button', { name: '설정' }));
+  fireEvent.click(screen.getByRole('button', { name: '자세한 설정' }));
+  fireEvent.click(screen.getByRole('button', { name: '보고서 · 기준' }));
+}
+
+function syntheticProfile(overrides: Partial<EvaluationProfile> = {}): EvaluationProfile {
+  return {
+    id: 'profile_default',
+    name: '합성 프로필',
+    policy: 'clinical',
+    evalTools: { who: true, kor: false, naranjo: false, ctcae: false },
+    opinionParts: {
+      clinical: true,
+      concomDiff: false,
+      literature: false,
+      causality: true,
+      severity: false,
+      rechallenge: false,
+    },
+    ending: 'concise',
+    ...overrides,
+  };
+}
+
+function seedEvaluationProfileSettings(profiles: EvaluationProfile[]) {
+  window.localStorage.setItem('adr_note_settings_v1', JSON.stringify({
+    onboardingDone: true,
+    policy: 'clinical',
+    reportConfig: {
+      evalTools: { who: true, kor: false, naranjo: false, ctcae: false },
+      opinionParts: {
+        clinical: true,
+        concomDiff: false,
+        literature: false,
+        causality: true,
+        severity: false,
+        rechallenge: false,
+      },
+      ending: 'concise',
+      evaluationProfiles: profiles,
+    },
+  }));
 }
 
 describe('ADR Note workspace & home library integration', () => {
@@ -158,6 +204,34 @@ describe('ADR Note workspace & home library integration', () => {
     expect(zoomButton()).toHaveTextContent('70%');
     expect(article.style.getPropertyValue('--doc-zoom')).toBe('0.7');
     expect(window.localStorage.getItem('adr_note_settings_v1') || '').not.toContain('zoom');
+  });
+
+  test('문서 배율이 바뀌면 글 위 제안 레이아웃을 다시 계산한다', async () => {
+    render(<App />);
+    openNewBlankInEditor();
+    const editor = document.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+    editor.textContent = '가상약 A 투여 후 중단햇고 추적보고 확인.';
+    fireEvent.input(editor);
+    fireEvent.blur(editor);
+    fireEvent.click(screen.getByRole('button', { name: '첨삭으로 →' }));
+
+    const container = await screen.findByTestId('ruby-inline-editor');
+    const base = container.querySelector('.hl-base') as HTMLElement;
+    const rt = container.querySelector('.hl-rt') as HTMLElement;
+    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({
+      left: 0, right: 400, top: 0, bottom: 300, width: 400, height: 300, x: 0, y: 0, toJSON: () => ({}),
+    });
+    const baseRect = vi.spyOn(base, 'getBoundingClientRect').mockReturnValue({
+      left: 120, right: 150, top: 20, bottom: 40, width: 30, height: 20, x: 120, y: 20, toJSON: () => ({}),
+    });
+    Object.defineProperty(rt, 'scrollWidth', { configurable: true, value: 220 });
+    vi.spyOn(rt, 'getBoundingClientRect').mockReturnValue({
+      left: 120, right: 340, top: 0, bottom: 16, width: 220, height: 16, x: 120, y: 0, toJSON: () => ({}),
+    });
+
+    baseRect.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: '문서 확대' }));
+    await waitFor(() => expect(baseRect).toHaveBeenCalled());
   });
 
   test('쓰기 본문과 AI 초안을 갱신해도 선택하지 않은 표가 생기지 않는다', async () => {
@@ -911,18 +985,42 @@ describe('ADR Note workspace & home library integration', () => {
     fireEvent.change(input, { target: { value: '합성 기존 규칙' } });
     fireEvent.click(within(modal).getByRole('button', { name: '+ 규칙 추가' }));
     fireEvent.click(within(modal).getByRole('button', { name: '합성 기존 규칙 수정' }));
-    fireEvent.change(within(modal).getByRole('textbox', { name: '작성 규칙 수정' }), { target: { value: '취소할 내용' } });
+    const editInput = within(modal).getByRole('textbox', { name: '작성 규칙 수정' });
+    expect(editInput).toHaveFocus();
+    fireEvent.change(editInput, { target: { value: '취소할 내용' } });
     fireEvent.click(within(modal).getByRole('button', { name: '규칙 수정 취소' }));
     expect(within(modal).getByText('합성 기존 규칙')).toBeInTheDocument();
-    fireEvent.click(within(modal).getByRole('button', { name: '합성 기존 규칙 수정' }));
+    const originalEditButton = within(modal).getByRole('button', { name: '합성 기존 규칙 수정' });
+    expect(originalEditButton).toHaveFocus();
+    fireEvent.click(originalEditButton);
     fireEvent.change(within(modal).getByRole('textbox', { name: '작성 규칙 수정' }), { target: { value: '합성 수정 규칙' } });
     fireEvent.click(within(modal).getByRole('button', { name: '규칙 수정 저장' }));
     expect(within(modal).getByText('합성 수정 규칙')).toBeInTheDocument();
+    expect(within(modal).getByRole('button', { name: '합성 수정 규칙 수정' })).toHaveFocus();
     await waitFor(() => {
       const rules = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}').reportConfig.customRules;
       expect(rules).toHaveLength(1);
       expect(rules[0]).toMatchObject({ text: '합성 수정 규칙', enabled: true });
     });
+  });
+
+  test('규칙 모달을 닫으면 수정 상태를 초기화한다', async () => {
+    render(<App />);
+    await act(async () => { await Promise.resolve(); });
+    openNewBlankInEditor();
+    fireEvent.click(screen.getByRole('button', { name: '규칙' }));
+    let modal = document.getElementById('modalReportConfig') as HTMLElement;
+    const input = within(modal).getByPlaceholderText(/검토의견에 WHO-UMC/);
+    fireEvent.change(input, { target: { value: '닫기 전 합성 규칙' } });
+    fireEvent.click(within(modal).getByRole('button', { name: '+ 규칙 추가' }));
+    fireEvent.click(within(modal).getByRole('button', { name: '닫기 전 합성 규칙 수정' }));
+    fireEvent.change(within(modal).getByRole('textbox', { name: '작성 규칙 수정' }), { target: { value: '저장하지 않은 수정' } });
+    fireEvent.click(within(modal).getByRole('button', { name: '✕' }));
+
+    fireEvent.click(screen.getByRole('button', { name: '규칙' }));
+    modal = document.getElementById('modalReportConfig') as HTMLElement;
+    expect(within(modal).queryByRole('textbox', { name: '작성 규칙 수정' })).not.toBeInTheDocument();
+    expect(within(modal).getByText('닫기 전 합성 규칙')).toBeInTheDocument();
   });
 
   test('작성 규칙 조회는 저장 없이 활성 규칙을 답하고 AI를 호출하지 않는다', async () => {
@@ -1194,6 +1292,62 @@ describe('ADR Note workspace & home library integration', () => {
     expect(within(reportModal).getByLabelText('병용약물 · 기저질환 감별 근거')).toBeChecked();
   });
 
+  test('최상위 policy가 clinical이어도 저장 프로필의 academic을 정규화해 다시 저장한다', async () => {
+    window.localStorage.setItem('adr_note_settings_v1', JSON.stringify({
+      onboardingDone: true,
+      policy: 'clinical',
+      reportConfig: {
+        sections: { patient: true, opinion: true },
+        customRules: [{ id: 'rule_keep', text: '보존할 합성 규칙', enabled: true }],
+        evaluationProfiles: [{
+          id: 'legacy_profile',
+          name: '저장된 legacy 방식',
+          policy: 'academic',
+          evalTools: { who: true, kor: false, naranjo: true, ctcae: false },
+          opinionParts: { concomDiff: false, literature: true },
+          ending: 'polite',
+        }],
+      },
+    }));
+
+    render(<App />);
+    await waitFor(() => {
+      const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
+      expect(JSON.stringify(saved)).not.toContain('academic');
+      expect(saved.policy).toBe('clinical');
+      expect(saved.reportConfig.sections).toMatchObject({ patient: true, opinion: true });
+      expect(saved.reportConfig.customRules).toEqual([
+        { id: 'rule_keep', text: '보존할 합성 규칙', enabled: true },
+      ]);
+      expect(saved.reportConfig.evaluationProfiles[0]).toMatchObject({
+        id: 'legacy_profile',
+        name: '저장된 legacy 방식',
+        policy: 'clinical',
+        evalTools: { who: true, kor: false, naranjo: true, ctcae: false },
+        opinionParts: { concomDiff: true, literature: true },
+        ending: 'polite',
+      });
+    });
+  });
+
+  test('strict 로컬 폴백도 backend와 같은 EMR 주의 경고 안내를 표시한다', async () => {
+    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
+    try {
+      render(<App />);
+      await act(async () => { await Promise.resolve(); });
+      loadSamplesAndOpenFirstFromHome();
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      fireEvent.change(screen.getByRole('combobox', { name: '평가 방식' }), { target: { value: 'strict' } });
+
+      const rightPane = document.getElementById('rightPane') as HTMLElement;
+      await waitFor(() => {
+        expect(within(rightPane).getByText('주의 경고 라벨 등록 검토 (보수적 규제 기준)')).toBeInTheDocument();
+      });
+    } finally {
+      evaluate.mockRestore();
+    }
+  });
+
   test.each([
     'API 키 보관 안내: 기존 키가 평문 파일에 남아 있습니다.',
     'API 키 보관 오류: 키체인 접근이 거부됐습니다.',
@@ -1431,10 +1585,25 @@ describe('ADR Note workspace & home library integration', () => {
     });
 
     fireEvent.change(baseSelect, { target: { value: 'clinical' } });
+    fireEvent.click(within(profileCard).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' }));
+    fireEvent.click(within(profileCard).getByRole('checkbox', { name: '검토의견 표현 중증도 (CTCAE/SAE)' }));
+    fireEvent.change(within(profileCard).getByRole('combobox', { name: '검토의견 문장 어미' }), { target: { value: 'concise' } });
+    expect(within(profileCard).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' })).not.toBeChecked();
+    expect(within(profileCard).getByRole('checkbox', { name: '검토의견 표현 중증도 (CTCAE/SAE)' })).not.toBeChecked();
+    expect(within(profileCard).getByRole('combobox', { name: '검토의견 문장 어미' })).toHaveValue('concise');
     fireEvent.click(within(screen.getByRole('region', { name: '평가 방식 만들기' }))
       .getByRole('button', { name: '평가 방식 적용 합성 평가 방식' }));
     expect(baseSelect).toHaveValue('strict');
+    expect(within(profileCard).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' })).toBeChecked();
+    expect(within(profileCard).getByRole('checkbox', { name: '검토의견 표현 중증도 (CTCAE/SAE)' })).toBeChecked();
     expect(within(profileCard).getByRole('combobox', { name: '검토의견 문장 어미' })).toHaveValue('polite');
+    await waitFor(() => {
+      const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
+      expect(saved.policy).toBe('strict');
+      expect(saved.reportConfig.evalTools.kor).toBe(true);
+      expect(saved.reportConfig.opinionParts.severity).toBe(true);
+      expect(saved.reportConfig.ending).toBe('polite');
+    });
 
     fireEvent.click(within(profileCard).getByRole('button', { name: '평가 방식 편집 합성 평가 방식' }));
     fireEvent.change(within(profileCard).getByRole('textbox', { name: '평가 방식 이름' }), { target: { value: '합성 수정 방식' } });
@@ -1448,6 +1617,157 @@ describe('ADR Note workspace & home library integration', () => {
       const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
       expect(saved.reportConfig.evaluationProfiles).toEqual([]);
     });
+  });
+
+  test('프로필 편집과 취소는 로컬 draft만 바꾸고 현재 설정·문서·저장값을 유지한다', async () => {
+    seedEvaluationProfileSettings([syntheticProfile({
+      id: 'strict_profile',
+      name: '엄격 합성',
+      policy: 'strict',
+      evalTools: { who: true, kor: true, naranjo: true, ctcae: true },
+      opinionParts: {
+        clinical: true,
+        concomDiff: true,
+        literature: true,
+        causality: true,
+        severity: true,
+        rechallenge: true,
+      },
+      ending: 'polite',
+    })]);
+    render(<App />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    loadSamplesAndOpenFirstFromHome();
+    const opinionEditor = screen.getByTestId('opinion-editor');
+    const originalOpinion = opinionEditor.textContent;
+    openDetailedReportSettings();
+
+    const currentPolicy = screen.getByRole('combobox', { name: '인과성 평가 방식' });
+    let profileCard = screen.getByRole('region', { name: '평가 방식 만들기' });
+    expect(within(profileCard).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' })).not.toBeChecked();
+    fireEvent.click(within(profileCard).getByRole('button', { name: '평가 방식 편집 엄격 합성' }));
+
+    expect(currentPolicy).toHaveValue('clinical');
+    expect(within(profileCard).getByRole('combobox', { name: '평가 방식 기본 방식' })).toHaveValue('strict');
+    expect(within(profileCard).getByRole('combobox', { name: '검토의견 문장 어미' })).toHaveValue('polite');
+    expect(opinionEditor.textContent).toBe(originalOpinion);
+    let saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
+    expect(saved.policy).toBe('clinical');
+    expect(saved.reportConfig.evalTools).toMatchObject({ who: true, kor: false, naranjo: false, ctcae: false });
+    expect(saved.reportConfig.ending).toBe('concise');
+
+    const ending = within(profileCard).getByRole('combobox', { name: '검토의견 문장 어미' });
+    fireEvent.change(ending, { target: { value: 'concise' } });
+    fireEvent.change(ending, { target: { value: 'polite' } });
+    saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
+    expect(saved.reportConfig.ending).toBe('concise');
+
+    fireEvent.click(within(profileCard).getByRole('button', { name: '취소' }));
+    profileCard = screen.getByRole('region', { name: '평가 방식 만들기' });
+    expect(screen.getByRole('combobox', { name: '인과성 평가 방식' })).toHaveValue('clinical');
+    expect(within(profileCard).getByRole('combobox', { name: '검토의견 문장 어미' })).toHaveValue('concise');
+    expect(within(profileCard).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' })).not.toBeChecked();
+    expect(opinionEditor.textContent).toBe(originalOpinion);
+  });
+
+  test('프로필 저장은 이름과 내용만 고치고 현재 설정에 자동 적용하지 않으며 닫기에서 draft를 버린다', async () => {
+    seedEvaluationProfileSettings([syntheticProfile({
+      id: 'strict_profile',
+      name: '엄격 합성',
+      policy: 'strict',
+      evalTools: { who: true, kor: true, naranjo: true, ctcae: true },
+      opinionParts: {
+        clinical: true,
+        concomDiff: true,
+        literature: true,
+        causality: true,
+        severity: true,
+        rechallenge: true,
+      },
+      ending: 'polite',
+    })]);
+    render(<App />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    loadSamplesAndOpenFirstFromHome();
+    const opinionEditor = screen.getByTestId('opinion-editor');
+    const originalOpinion = opinionEditor.textContent;
+    openDetailedReportSettings();
+
+    let profileCard = screen.getByRole('region', { name: '평가 방식 만들기' });
+    fireEvent.click(within(profileCard).getByRole('button', { name: '평가 방식 편집 엄격 합성' }));
+    fireEvent.change(within(profileCard).getByRole('textbox', { name: '평가 방식 이름' }), { target: { value: '수정된 엄격 합성' } });
+    fireEvent.click(within(profileCard).getByRole('button', { name: '수정 저장' }));
+
+    expect(screen.getByRole('combobox', { name: '인과성 평가 방식' })).toHaveValue('clinical');
+    profileCard = screen.getByRole('region', { name: '평가 방식 만들기' });
+    expect(within(profileCard).getByRole('combobox', { name: '평가 방식 기본 방식' })).toHaveValue('clinical');
+    expect(within(profileCard).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' })).not.toBeChecked();
+    expect(within(profileCard).getByRole('combobox', { name: '검토의견 문장 어미' })).toHaveValue('concise');
+    expect(opinionEditor.textContent).toBe(originalOpinion);
+    await waitFor(() => {
+      const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
+      expect(saved.policy).toBe('clinical');
+      expect(saved.reportConfig.ending).toBe('concise');
+      expect(saved.reportConfig.evalTools).toMatchObject({ who: true, kor: false, naranjo: false, ctcae: false });
+      expect(saved.reportConfig.evaluationProfiles[0]).toMatchObject({
+        id: 'strict_profile',
+        name: '수정된 엄격 합성',
+        policy: 'strict',
+        evalTools: { who: true, kor: true, naranjo: true, ctcae: true },
+        ending: 'polite',
+      });
+    });
+
+    fireEvent.click(within(profileCard).getByRole('button', { name: '평가 방식 편집 수정된 엄격 합성' }));
+    fireEvent.change(within(profileCard).getByRole('textbox', { name: '평가 방식 이름' }), { target: { value: '닫기 후 남으면 안 됨' } });
+    fireEvent.click(screen.getByRole('button', { name: '설정 닫기' }));
+    openDetailedReportSettings();
+
+    profileCard = screen.getByRole('region', { name: '평가 방식 만들기' });
+    expect(within(profileCard).getByRole('textbox', { name: '평가 방식 이름' })).toHaveValue('');
+    expect(within(profileCard).getByRole('button', { name: '현재 선택 저장' })).toBeInTheDocument();
+    expect(within(profileCard).queryByRole('button', { name: '수정 저장' })).not.toBeInTheDocument();
+    expect(within(profileCard).getByRole('listitem', { name: '평가 방식 수정된 엄격 합성' })).toBeInTheDocument();
+  });
+
+  test('평가 방식 이름 충돌은 trim 후 대소문자 무시로 막고 [B,A]에서 A를 B로 덮어쓰지 않는다', async () => {
+    const beta = syntheticProfile({
+      id: 'profile_beta',
+      name: 'Beta',
+      policy: 'strict',
+      ending: 'polite',
+    });
+    const alpha = syntheticProfile({
+      id: 'profile_alpha',
+      name: 'Alpha',
+      policy: 'clinical',
+      evalTools: { who: false, kor: true, naranjo: false, ctcae: true },
+    });
+    seedEvaluationProfileSettings([beta, alpha]);
+    render(<App />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    openNewBlankInEditor();
+    openDetailedReportSettings();
+
+    let profileCard = screen.getByRole('region', { name: '평가 방식 만들기' });
+    fireEvent.click(within(profileCard).getByRole('button', { name: '평가 방식 편집 Alpha' }));
+    fireEvent.change(within(profileCard).getByRole('textbox', { name: '평가 방식 이름' }), { target: { value: ' beta ' } });
+    fireEvent.click(within(profileCard).getByRole('button', { name: '수정 저장' }));
+
+    expect(screen.getByText(/같은 이름의 평가 방식이 이미 있습니다/)).toBeInTheDocument();
+    expect(within(profileCard).getByRole('listitem', { name: '평가 방식 Beta' })).toBeInTheDocument();
+    expect(within(profileCard).getByRole('listitem', { name: '평가 방식 Alpha' })).toBeInTheDocument();
+    let saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
+    expect(saved.reportConfig.evaluationProfiles.map((profile: EvaluationProfile) => profile.name)).toEqual(['Beta', 'Alpha']);
+    expect(saved.reportConfig.evaluationProfiles[0]).toEqual(beta);
+    expect(saved.reportConfig.evaluationProfiles[1]).toEqual(alpha);
+
+    fireEvent.click(within(profileCard).getByRole('button', { name: '취소' }));
+    profileCard = screen.getByRole('region', { name: '평가 방식 만들기' });
+    fireEvent.change(within(profileCard).getByRole('textbox', { name: '평가 방식 이름' }), { target: { value: 'BETA' } });
+    fireEvent.click(within(profileCard).getByRole('button', { name: '현재 선택 저장' }));
+    saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
+    expect(saved.reportConfig.evaluationProfiles.map((profile: EvaluationProfile) => profile.name)).toEqual(['Beta', 'Alpha']);
   });
 
   test('평가 방식 재계산 중 수정한 제목을 늦게 도착한 계산 결과가 덮어쓰지 않는다', async () => {
@@ -1465,6 +1785,105 @@ describe('ADR Note workspace & home library integration', () => {
       await act(async () => { finish(null); await new Promise((resolve) => setTimeout(resolve, 0)); });
       await waitFor(() => expect(title.textContent).toBe('수정한 합성 제목'));
     } finally { evaluate.mockRestore(); }
+  });
+
+  test('평가 방식 재계산 중 evidence만 바뀌어도 늦은 결과를 버리고 다시 리뷰를 안내한다', async () => {
+    let finishEvaluation: ((value: tauriBridge.CausalityEvaluationResult | null) => void) | undefined;
+    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe')
+      .mockImplementationOnce(() => new Promise((resolve) => { finishEvaluation = resolve; }))
+      .mockResolvedValue(null);
+    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([{
+      drug: '가상약 A',
+      role: '의심약 1순위',
+      status: '허가사항 확인',
+      quote: '새로 갱신된 합성 문헌 근거',
+      sourceLabel: '합성 허가사항',
+      url: 'https://example.test/synthetic-label',
+    }]);
+    try {
+      render(<App />);
+      await act(async () => { await Promise.resolve(); });
+      loadSamplesAndOpenFirstFromHome();
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      fireEvent.change(screen.getByRole('combobox', { name: '평가 방식' }), { target: { value: 'strict' } });
+      const rightPane = document.getElementById('rightPane') as HTMLElement;
+      fireEvent.click(within(rightPane).getByRole('button', { name: '문헌 조회' }));
+      expect(await within(rightPane).findByText('새로 갱신된 합성 문헌 근거')).toBeInTheDocument();
+
+      await act(async () => {
+        finishEvaluation?.({
+          policy: 'strict',
+          whoGrade: 'Strict stale',
+          korScore: 99,
+          korGrade: 'Stale',
+          naranjoScore: 99,
+          naranjoGrade: 'Stale',
+          ctcaeSummary: 'stale',
+          emrLabelAdvice: 'stale',
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect(await screen.findByText('평가 중 문서가 변경되어 결과를 반영하지 않았습니다. 다시 리뷰해 주세요.')).toBeInTheDocument();
+      expect(within(rightPane).queryByText('Strict stale')).not.toBeInTheDocument();
+      expect(within(rightPane).getByText('새로 갱신된 합성 문헌 근거')).toBeInTheDocument();
+    } finally {
+      evaluate.mockRestore();
+      lookup.mockRestore();
+    }
+  });
+
+  test('평가 방식 요청이 역순으로 완료되면 최신 요청 결과만 반영한다', async () => {
+    let finishStrict: ((value: tauriBridge.CausalityEvaluationResult | null) => void) | undefined;
+    let finishClinical: ((value: tauriBridge.CausalityEvaluationResult | null) => void) | undefined;
+    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe')
+      .mockImplementationOnce(() => new Promise((resolve) => { finishStrict = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { finishClinical = resolve; }))
+      .mockResolvedValue(null);
+    try {
+      render(<App />);
+      await act(async () => { await Promise.resolve(); });
+      loadSamplesAndOpenFirstFromHome();
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      fireEvent.change(screen.getByRole('combobox', { name: '평가 방식' }), { target: { value: 'strict' } });
+      await waitFor(() => expect(evaluate.mock.calls.length).toBe(1));
+      fireEvent.change(screen.getByRole('combobox', { name: '평가 방식' }), { target: { value: 'clinical' } });
+      await waitFor(() => expect(evaluate.mock.calls.length).toBeGreaterThanOrEqual(2));
+
+      await act(async () => {
+        finishClinical?.({
+          policy: 'clinical',
+          whoGrade: 'Clinical latest',
+          korScore: 2,
+          korGrade: 'Possible',
+          naranjoScore: 1,
+          naranjoGrade: 'Possible',
+          ctcaeSummary: 'latest',
+          emrLabelAdvice: 'latest',
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      const rightPane = document.getElementById('rightPane') as HTMLElement;
+      await waitFor(() => expect(within(rightPane).getByText('Clinical latest')).toBeInTheDocument());
+
+      await act(async () => {
+        finishStrict?.({
+          policy: 'strict',
+          whoGrade: 'Strict stale',
+          korScore: 99,
+          korGrade: 'Stale',
+          naranjoScore: 99,
+          naranjoGrade: 'Stale',
+          ctcaeSummary: 'stale',
+          emrLabelAdvice: 'stale',
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(within(rightPane).queryByText('Strict stale')).not.toBeInTheDocument();
+      expect(within(rightPane).getByText('Clinical latest')).toBeInTheDocument();
+    } finally {
+      evaluate.mockRestore();
+    }
   });
 
   test('supports full pharmacist workflow: editable KAERS tables, date validation, diff proofread + undo, review calculation, 8-tab helper, and confirm+undo delete', async () => {

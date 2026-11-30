@@ -97,9 +97,13 @@ export function normalizeStoredEvaluationSettings(
   configValue: unknown,
   fallback: ReportConfig,
 ): { policy: PolicyMode; reportConfig: ReportConfig; migratedLegacyAcademic: boolean } {
-  const migratedLegacyAcademic = policyValue === 'academic';
+  const migratedPolicyAcademic = policyValue === 'academic';
+  const storedConfig = asRecord(configValue);
+  const migratedProfileAcademic = Array.isArray(storedConfig?.evaluationProfiles)
+    && storedConfig.evaluationProfiles.some((profile) => asRecord(profile)?.policy === 'academic');
+  const migratedLegacyAcademic = migratedPolicyAcademic || migratedProfileAcademic;
   const reportConfig = normalizeReportConfig(configValue, fallback);
-  if (migratedLegacyAcademic) {
+  if (migratedPolicyAcademic) {
     reportConfig.opinionParts = { ...reportConfig.opinionParts, concomDiff: true };
   }
   return {

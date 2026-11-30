@@ -184,8 +184,9 @@ function evaluateFactsLocalFallback(
     (facts.objectiveEvidence ? 1 : 0);
   const narBand = narScore >= 9 ? 'Definite' : narScore >= 5 ? 'Probable' : narScore >= 1 ? 'Possible' : 'Doubtful';
   const saeText = facts.saeHospitalization || facts.saeMedicallyImportant ? '중대성(SAE) 해당' : '비중대';
-  const emrBox =
-    who.startsWith('Certain') || who.startsWith('Probable')
+  const emrBox = p === 'strict'
+    ? '주의 경고 라벨 등록 검토 (보수적 규제 기준)'
+    : who.startsWith('Certain') || who.startsWith('Probable')
       ? 'EMR 이상반응 알레르기 등록 권고'
       : '경과 관찰 및 재노출 주의';
   return {
@@ -1223,16 +1224,25 @@ export const App: React.FC = () => {
     const requestSeq = ++policyRequestSeq.current;
     const snapshotHash = computeReviewHash(curCase);
     const snapshotEval = JSON.stringify(curCase.evalSummary);
+    const snapshotEvidence = JSON.stringify(curCase.evidence);
     const nextCase = await trackBackgroundWork(() => applyCaseCausalityFromFacts(curCase, p, undefined, { recomputePairs: true }));
     if (requestSeq !== policyRequestSeq.current) return;
     const latestCase = casesRef.current.find((item) => item.id === targetId);
     if (!latestCase) return;
-    if (computeReviewHash(latestCase) !== snapshotHash || JSON.stringify(latestCase.evalSummary) !== snapshotEval) {
+    if (
+      computeReviewHash(latestCase) !== snapshotHash ||
+      JSON.stringify(latestCase.evalSummary) !== snapshotEval ||
+      JSON.stringify(latestCase.evidence) !== snapshotEvidence
+    ) {
       showToast('평가 중 문서가 변경되어 결과를 반영하지 않았습니다. 다시 리뷰해 주세요.');
       return;
     }
     updateCaseById(targetId, (current) => {
-      if (computeReviewHash(current) !== snapshotHash || JSON.stringify(current.evalSummary) !== snapshotEval) return current;
+      if (
+        computeReviewHash(current) !== snapshotHash ||
+        JSON.stringify(current.evalSummary) !== snapshotEval ||
+        JSON.stringify(current.evidence) !== snapshotEvidence
+      ) return current;
       return rebuildCaseTexts({ ...current, evalSummary: nextCase.evalSummary, aiCausalityNote: undefined }, latestSettingsRef.current.reportConfig ?? reportConfig, false);
     });
   };

@@ -18,6 +18,7 @@ import {
 import { shortNaranjoScore, shortWhoLabel } from '../utils/evalChecklist';
 import { formatDateDigits, formatMeddraKoCode } from '../utils/ruleEngine';
 import { updatePatientInfoValue } from '../utils/patientInfo';
+import { calculateRubyLabelLayout, getRubyNaturalWidth, toRubyCssPixels } from '../utils/rubyLayout';
 import { NaranjoItemList, PairEvalGrid } from './PairEvalDetail';
 
 export const DOC_FONT_STACKS: Record<DocFont, { label: string; stack: string }> = {
@@ -253,6 +254,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
     if (!container) return;
 
     const layoutRubyLabels = () => {
+      const zoomScale = zoom / 100;
       const containerRect = container.getBoundingClientRect();
       if (containerRect.width <= 0) return;
 
@@ -272,48 +274,43 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         .map((item) => ({
           ...item,
           baseRect: item.baseEl.getBoundingClientRect(),
-          natWidth: Math.max(item.rtEl.scrollWidth, item.rtEl.getBoundingClientRect().width),
+          natWidth: getRubyNaturalWidth(
+            item.rtEl.scrollWidth,
+            item.rtEl.getBoundingClientRect().width,
+            zoomScale,
+          ),
         }));
 
       // Group labels by visual line, left to right
       const lines: Array<typeof items> = [];
       for (const item of items) {
-        const line = lines.find((ln) => Math.abs(ln[0].baseRect.top - item.baseRect.top) < 12);
+        const itemTop = toRubyCssPixels(item.baseRect.top - containerRect.top, zoomScale);
+        const line = lines.find((ln) => {
+          const lineTop = toRubyCssPixels(ln[0].baseRect.top - containerRect.top, zoomScale);
+          return Math.abs(lineTop - itemTop) < 12;
+        });
         if (line) line.push(item);
         else lines.push([item]);
       }
 
       for (const line of lines) {
         line.sort((a, b) => a.baseRect.left - b.baseRect.left);
-        let prevRightEdge = containerRect.left + 4;
+        let prevRightEdge = 4;
 
         for (let idx = 0; idx < line.length; idx += 1) {
           const cur = line[idx];
           const next = line[idx + 1];
-          const hardRight = next ? next.baseRect.left - 10 : containerRect.right - 8;
-          let placedLeft = cur.baseRect.left;
-
-          if (placedLeft + cur.natWidth > hardRight) {
-            const overflow = placedLeft + cur.natWidth - hardRight;
-            const freeLeft = Math.max(0, placedLeft - prevRightEdge);
-            const shift = Math.min(overflow, freeLeft, 120);
-            placedLeft -= shift;
-          }
-
-          // 같은 줄의 앞 제안 칩과 겹치면 오른쪽으로 밀고 너비를 줄인다(한 위치에 칩이 겹쳐 보이지 않게).
-          if (placedLeft < prevRightEdge) {
-            placedLeft = prevRightEdge;
-          }
-
-          const availWidth = Math.max(30, hardRight - placedLeft);
-          cur.rtEl.style.left = `${Math.round(placedLeft - cur.baseRect.left)}px`;
-          if (cur.natWidth > availWidth) {
-            cur.rtEl.style.maxWidth = `${Math.floor(availWidth)}px`;
-          } else {
-            cur.rtEl.style.maxWidth = '';
-          }
-
-          prevRightEdge = placedLeft + Math.min(cur.natWidth, availWidth) + 10;
+          const layout = calculateRubyLabelLayout({
+            containerRect,
+            baseRect: cur.baseRect,
+            nextBaseLeft: next?.baseRect.left,
+            naturalWidth: cur.natWidth,
+            zoom: zoomScale,
+            previousRightEdge: prevRightEdge,
+          });
+          cur.rtEl.style.left = `${layout.left}px`;
+          cur.rtEl.style.maxWidth = layout.maxWidth === null ? '' : `${layout.maxWidth}px`;
+          prevRightEdge = layout.rightEdge;
         }
       }
     };
@@ -323,7 +320,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
     const ro = new ResizeObserver(() => layoutRubyLabels());
     ro.observe(container);
     return () => ro.disconnect();
-  }, [rubyMode, curCase.detail, curCase.fixes, docStyle]);
+  }, [rubyMode, curCase.detail, curCase.fixes, docStyle, zoom]);
 
   type RubySegment =
     | { kind: 'text'; text: string }

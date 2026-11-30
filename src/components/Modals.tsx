@@ -55,6 +55,8 @@ import {
 export type SettingsMode = 'card' | 'detailed';
 export type SettingsTab = 'ai' | 'medicalApi' | 'report' | 'ref' | 'mcp' | 'update';
 
+type EvaluationProfileDraft = Pick<EvaluationProfile, 'policy' | 'evalTools' | 'opinionParts' | 'ending'>;
+
 interface ModalsProps {
   onUpdateAvailable: (update: AppUpdateInfo) => void;
   activeModal: string | null;
@@ -132,6 +134,9 @@ export const Modals: React.FC<ModalsProps> = ({
   setLlmConfigRef.current = setLlmConfig;
   const [ruleInput, setRuleInput] = useState('');
   const ruleInputRef = useRef<HTMLInputElement | null>(null);
+  const ruleEditInputRef = useRef<HTMLInputElement | null>(null);
+  const ruleEditButtonRefs = useRef(new Map<string, HTMLButtonElement | null>());
+  const ruleEditReturnFocusRef = useRef<string | null>(null);
   const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
   const [editingRuleText, setEditingRuleText] = useState('');
   const [codexLoginBusy, setCodexLoginBusy] = useState(false);
@@ -163,19 +168,38 @@ export const Modals: React.FC<ModalsProps> = ({
   const [selectedTimelineIdx, setSelectedTimelineIdx] = useState<number | null>(null);
   const [evaluationProfileName, setEvaluationProfileName] = useState('');
   const [editingEvaluationProfileId, setEditingEvaluationProfileId] = useState<string | null>(null);
+  const [evaluationProfileDraft, setEvaluationProfileDraft] = useState<EvaluationProfileDraft | null>(null);
 
   useEffect(() => {
     setSelectedTimelineIdx(null);
+    setEvaluationProfileName('');
+    setEditingEvaluationProfileId(null);
+    setEvaluationProfileDraft(null);
   }, [activeModal, curCase.id]);
 
   useEffect(() => {
     setEditingRuleId(null);
     setEditingRuleText('');
+    if (activeModal !== 'rules' && activeModal !== 'reportConfig') {
+      ruleEditReturnFocusRef.current = null;
+    }
   }, [activeModal]);
 
   useEffect(() => {
     if (activeModal === 'rules') ruleInputRef.current?.focus();
   }, [activeModal]);
+
+  useEffect(() => {
+    if (activeModal !== 'rules' && activeModal !== 'reportConfig') return;
+    if (editingRuleId) {
+      ruleEditInputRef.current?.focus();
+      return;
+    }
+    const returnFocusId = ruleEditReturnFocusRef.current;
+    if (!returnFocusId) return;
+    ruleEditReturnFocusRef.current = null;
+    ruleEditButtonRefs.current.get(returnFocusId)?.focus();
+  }, [activeModal, editingRuleId]);
 
   const isSettingsOpen = activeModal === 'settings' || activeModal === 'llm' || activeModal === 'quiz';
   const effectiveSettingsMode: SettingsMode =
@@ -331,14 +355,31 @@ export const Modals: React.FC<ModalsProps> = ({
   const saveEvaluationProfile = () => {
     const name = evaluationProfileName.trim();
     if (!name) return;
-    const existing = evaluationProfiles.find((profile) => profile.id === editingEvaluationProfileId || profile.name === name);
+    const nameKey = name.toLowerCase();
+    const duplicate = evaluationProfiles.find((profile) => (
+      profile.id !== editingEvaluationProfileId &&
+      profile.name.trim().toLowerCase() === nameKey
+    ));
+    if (duplicate) {
+      onToast('같은 이름의 평가 방식이 이미 있습니다. 다른 이름을 입력하세요.');
+      return;
+    }
+    const existing = editingEvaluationProfileId
+      ? evaluationProfiles.find((profile) => profile.id === editingEvaluationProfileId)
+      : undefined;
+    const source = evaluationProfileDraft ?? {
+      policy,
+      evalTools: reportConfig.evalTools,
+      opinionParts: reportConfig.opinionParts,
+      ending: reportConfig.ending,
+    };
     const profile: EvaluationProfile = {
       id: editingEvaluationProfileId || existing?.id || `evaluation_profile_${Date.now()}`,
       name,
-      policy,
-      evalTools: { ...reportConfig.evalTools },
-      opinionParts: { ...reportConfig.opinionParts },
-      ending: reportConfig.ending,
+      policy: source.policy,
+      evalTools: { ...source.evalTools },
+      opinionParts: { ...source.opinionParts },
+      ending: source.ending,
     };
     const nextProfiles = existing
       ? evaluationProfiles.map((item) => item.id === existing.id ? profile : item)
@@ -346,6 +387,7 @@ export const Modals: React.FC<ModalsProps> = ({
     setReportConfig({ ...reportConfig, evaluationProfiles: nextProfiles });
     setEvaluationProfileName('');
     setEditingEvaluationProfileId(null);
+    setEvaluationProfileDraft(null);
     onToast(existing ? '평가 방식을 수정했습니다.' : '현재 평가 방식을 저장했습니다.');
   };
 
@@ -357,6 +399,7 @@ export const Modals: React.FC<ModalsProps> = ({
     if (editingEvaluationProfileId === id) {
       setEditingEvaluationProfileId(null);
       setEvaluationProfileName('');
+      setEvaluationProfileDraft(null);
     }
     onToast('평가 방식을 삭제했습니다.');
   };
@@ -376,6 +419,42 @@ export const Modals: React.FC<ModalsProps> = ({
       ['severity', '중증도 (CTCAE/SAE)'],
       ['rechallenge', '재투여·알레르기 라벨'],
     ] as const;
+    const profilePolicy = evaluationProfileDraft?.policy ?? policy;
+    const profileEvalTools = evaluationProfileDraft?.evalTools ?? reportConfig.evalTools;
+    const profileOpinionParts = evaluationProfileDraft?.opinionParts ?? reportConfig.opinionParts;
+    const profileEnding = evaluationProfileDraft?.ending ?? reportConfig.ending;
+    const updateProfilePolicy = (nextPolicy: PolicyMode) => {
+      if (!evaluationProfileDraft) {
+        onChangePolicy(nextPolicy);
+        return;
+      }
+      setEvaluationProfileDraft((current) => current ? { ...current, policy: nextPolicy } : current);
+    };
+    const updateProfileEvalTool = (key: keyof ReportConfig['evalTools'], checked: boolean) => {
+      if (!evaluationProfileDraft) {
+        setReportConfig({ ...reportConfig, evalTools: { ...reportConfig.evalTools, [key]: checked } });
+        return;
+      }
+      setEvaluationProfileDraft((current) => current
+        ? { ...current, evalTools: { ...current.evalTools, [key]: checked } }
+        : current);
+    };
+    const updateProfileOpinionPart = (key: keyof ReportConfig['opinionParts'], checked: boolean) => {
+      if (!evaluationProfileDraft) {
+        setReportConfig({ ...reportConfig, opinionParts: { ...reportConfig.opinionParts, [key]: checked } });
+        return;
+      }
+      setEvaluationProfileDraft((current) => current
+        ? { ...current, opinionParts: { ...current.opinionParts, [key]: checked } }
+        : current);
+    };
+    const updateProfileEnding = (ending: ReportConfig['ending']) => {
+      if (!evaluationProfileDraft) {
+        setReportConfig({ ...reportConfig, ending });
+        return;
+      }
+      setEvaluationProfileDraft((current) => current ? { ...current, ending } : current);
+    };
     return (
       <section className="card" aria-label="평가 방식 만들기">
         <div className="card-head">
@@ -388,8 +467,8 @@ export const Modals: React.FC<ModalsProps> = ({
             <select
               aria-label="평가 방식 기본 방식"
               className="policy-select"
-              value={policy}
-              onChange={(e) => onChangePolicy(e.target.value as PolicyMode)}
+              value={profilePolicy}
+              onChange={(e) => updateProfilePolicy(e.target.value as PolicyMode)}
             >
               <option value="clinical">{POLICY_MODE_LABELS.clinical}</option>
               <option value="strict">{POLICY_MODE_LABELS.strict}</option>
@@ -402,11 +481,8 @@ export const Modals: React.FC<ModalsProps> = ({
                 <input
                   type="checkbox"
                   aria-label={`평가 도구 ${label}`}
-                  checked={reportConfig.evalTools[key]}
-                  onChange={(e) => setReportConfig({
-                    ...reportConfig,
-                    evalTools: { ...reportConfig.evalTools, [key]: e.target.checked },
-                  })}
+                  checked={profileEvalTools[key]}
+                  onChange={(e) => updateProfileEvalTool(key, e.target.checked)}
                 />
                 <span>{label}</span>
               </label>
@@ -419,11 +495,8 @@ export const Modals: React.FC<ModalsProps> = ({
                 <input
                   type="checkbox"
                   aria-label={`검토의견 표현 ${label}`}
-                  checked={reportConfig.opinionParts[key]}
-                  onChange={(e) => setReportConfig({
-                    ...reportConfig,
-                    opinionParts: { ...reportConfig.opinionParts, [key]: e.target.checked },
-                  })}
+                  checked={profileOpinionParts[key]}
+                  onChange={(e) => updateProfileOpinionPart(key, e.target.checked)}
                 />
                 <span>{label}</span>
               </label>
@@ -433,8 +506,8 @@ export const Modals: React.FC<ModalsProps> = ({
               <select
                 aria-label="검토의견 문장 어미"
                 className="policy-select"
-                value={reportConfig.ending}
-                onChange={(e) => setReportConfig({ ...reportConfig, ending: e.target.value as ReportConfig['ending'] })}
+                value={profileEnding}
+                onChange={(e) => updateProfileEnding(e.target.value as ReportConfig['ending'])}
               >
                 <option value="concise">간결 보고체</option>
                 <option value="polite">정중한 존댓말</option>
@@ -466,6 +539,7 @@ export const Modals: React.FC<ModalsProps> = ({
               onClick={() => {
                 setEditingEvaluationProfileId(null);
                 setEvaluationProfileName('');
+                setEvaluationProfileDraft(null);
               }}
             >
               취소
@@ -503,6 +577,7 @@ export const Modals: React.FC<ModalsProps> = ({
                       applyEvaluationProfile(profile);
                       setEditingEvaluationProfileId(null);
                       setEvaluationProfileName('');
+                      setEvaluationProfileDraft(null);
                       onToast('평가 방식을 적용했습니다.');
                     }}
                   >
@@ -513,7 +588,12 @@ export const Modals: React.FC<ModalsProps> = ({
                     className="btn-xs"
                     aria-label={`평가 방식 편집 ${profile.name}`}
                     onClick={() => {
-                      applyEvaluationProfile(profile);
+                      setEvaluationProfileDraft({
+                        policy: profile.policy,
+                        evalTools: { ...profile.evalTools },
+                        opinionParts: { ...profile.opinionParts },
+                        ending: profile.ending,
+                      });
                       setEvaluationProfileName(profile.name);
                       setEditingEvaluationProfileId(profile.id);
                       onToast('평가 방식을 편집 상태로 불러왔습니다.');
@@ -678,7 +758,7 @@ export const Modals: React.FC<ModalsProps> = ({
               />
               {editingRuleId === r.id ? (
                 <>
-                  <input className="field-inp custom-rule-text" aria-label="작성 규칙 수정" value={editingRuleText} onChange={(e) => setEditingRuleText(e.target.value)} />
+                  <input ref={ruleEditInputRef} className="field-inp custom-rule-text" aria-label="작성 규칙 수정" value={editingRuleText} onChange={(e) => setEditingRuleText(e.target.value)} />
                   <button type="button" className="btn-xs primary" aria-label="규칙 수정 저장" disabled={!editingRuleText.trim()} onClick={() => {
                     setReportConfig({ ...reportConfig, customRules: reportConfig.customRules.map((item) => item.id === r.id ? { ...item, text: editingRuleText.trim() } : item) });
                     setEditingRuleId(null);
@@ -690,7 +770,17 @@ export const Modals: React.FC<ModalsProps> = ({
               ) : (
                 <>
                   <span className="custom-rule-text">{r.text}</span>
-                  <button type="button" className="btn-xs" aria-label={`${r.text} 수정`} onClick={() => { setEditingRuleId(r.id); setEditingRuleText(r.text); }}>수정</button>
+                  <button
+                    ref={(element) => { ruleEditButtonRefs.current.set(r.id, element); }}
+                    type="button"
+                    className="btn-xs"
+                    aria-label={`${r.text} 수정`}
+                    onClick={() => {
+                      ruleEditReturnFocusRef.current = r.id;
+                      setEditingRuleId(r.id);
+                      setEditingRuleText(r.text);
+                    }}
+                  >수정</button>
                 </>
               )}
               <span className={`lit-role-tag ${r.enabled ? '' : 'concom'}`}>{r.enabled ? '적용중' : '대기'}</span>
