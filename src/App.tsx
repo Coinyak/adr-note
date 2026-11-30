@@ -344,6 +344,7 @@ export const App: React.FC = () => {
   const [showRuby, setShowRuby] = useState(true);
   const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
   const [policy, setPolicy] = useState<PolicyMode>('clinical');
+  const policyRequestSeq = useRef(0);
   const [chatScope, setChatScope] = useState<ChatScope>('write');
   const [reportConfig, setReportConfig] = useState<ReportConfig>(DEFAULT_REPORT_CONFIG);
   const [patientInfoSets, setPatientInfoSets] = useState<PatientInfoSet[]>([]);
@@ -1219,8 +1220,21 @@ export const App: React.FC = () => {
     setPolicy(p);
     persistSettings({ policy: p });
     const targetId = curCase.id;
+    const requestSeq = ++policyRequestSeq.current;
+    const snapshotHash = computeReviewHash(curCase);
+    const snapshotEval = JSON.stringify(curCase.evalSummary);
     const nextCase = await trackBackgroundWork(() => applyCaseCausalityFromFacts(curCase, p, undefined, { recomputePairs: true }));
-    updateCaseById(targetId, () => ({ ...nextCase, aiCausalityNote: undefined }));
+    if (requestSeq !== policyRequestSeq.current) return;
+    const latestCase = casesRef.current.find((item) => item.id === targetId);
+    if (!latestCase) return;
+    if (computeReviewHash(latestCase) !== snapshotHash || JSON.stringify(latestCase.evalSummary) !== snapshotEval) {
+      showToast('평가 중 문서가 변경되어 결과를 반영하지 않았습니다. 다시 리뷰해 주세요.');
+      return;
+    }
+    updateCaseById(targetId, (current) => {
+      if (computeReviewHash(current) !== snapshotHash || JSON.stringify(current.evalSummary) !== snapshotEval) return current;
+      return rebuildCaseTexts({ ...current, evalSummary: nextCase.evalSummary, aiCausalityNote: undefined }, latestSettingsRef.current.reportConfig ?? reportConfig, false);
+    });
   };
 
   /** 의심약 각각(최대 4종)에 대해 문헌을 조회하고, 대응 이상반응을 반응 힌트로 넘긴다. */

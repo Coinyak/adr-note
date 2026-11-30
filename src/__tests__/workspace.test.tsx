@@ -120,6 +120,7 @@ describe('ADR Note workspace & home library integration', () => {
     fireEvent.click(screen.getByRole('button', { name: '자세한 설정' }));
     fireEvent.click(screen.getByRole('button', { name: '보고서 · 기준' }));
     const settingsSelect = screen.getByRole('combobox', { name: '인과성 평가 방식' }) as HTMLSelectElement;
+    expect(screen.getByText(/병용약의 대체 원인이 불명확하거나 중단 후 호전이 지연된 경우/)).toBeInTheDocument();
     expect(Array.from(settingsSelect.options).map((option) => [option.value, option.textContent])).toEqual([
       ['clinical', '표준 보고'],
       ['strict', '엄격 규제'],
@@ -1422,6 +1423,23 @@ describe('ADR Note workspace & home library integration', () => {
       const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
       expect(saved.reportConfig.evaluationProfiles).toEqual([]);
     });
+  });
+
+  test('평가 방식 재계산 중 수정한 제목을 늦게 도착한 계산 결과가 덮어쓰지 않는다', async () => {
+    let finish!: (value: null) => void;
+    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null)
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    try {
+      render(<App />);
+      await act(async () => { await Promise.resolve(); });
+      loadSamplesAndOpenFirstFromHome();
+      fireEvent.change(screen.getByRole('combobox', { name: '평가 방식' }), { target: { value: 'strict' } });
+      const title = document.querySelector('.a4-doc-title') as HTMLDivElement;
+      title.textContent = '수정한 합성 제목';
+      fireEvent.blur(title);
+      await act(async () => { finish(null); await new Promise((resolve) => setTimeout(resolve, 0)); });
+      await waitFor(() => expect(title.textContent).toBe('수정한 합성 제목'));
+    } finally { evaluate.mockRestore(); }
   });
 
   test('supports full pharmacist workflow: editable KAERS tables, date validation, diff proofread + undo, review calculation, 8-tab helper, and confirm+undo delete', async () => {

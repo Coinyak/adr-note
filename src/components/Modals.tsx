@@ -543,6 +543,12 @@ export const Modals: React.FC<ModalsProps> = ({
                 <option value="strict">엄격 규제</option>
               </select>
             </div>
+            <p style={{ fontSize: 11.5, color: 'var(--ink-soft)', lineHeight: 1.5 }}>
+              표준 보고는 입력된 시간 관계와 중단 후 경과, 대체 원인 등을 바탕으로 WHO-UMC 등급을 계산합니다.
+              엄격 규제는 병용약의 대체 원인이 불명확하거나 중단 후 호전이 지연된 경우, 다른 조건이 Probable에 해당해도 Possible로 판정합니다.
+              엄격 규제에서는 EMR 주의 경고 등록도 검토하도록 안내합니다. 두 방식은 한국형·Naranjo 점수의 계산식은 바꾸지 않습니다.
+              앱의 자동 평가는 검토를 돕는 제안이며 최종 판단은 사용자가 확인합니다.
+            </p>
           </div>
           {renderEvaluationProfileCard()}
         </>

@@ -397,7 +397,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                     >
                       <div>
                         <span className="onb-choice-title">표준 보고</span>
-                        <span className="onb-choice-sub">발현 빈도와 시간적 선후관계가 가장 뚜렷한 주 의심약을 우선 판정합니다.</span>
+                        <span className="onb-choice-sub">시간 관계, 중단 후 경과와 대체 원인 등 입력된 근거로 WHO-UMC 등급을 계산합니다.</span>
                       </div>
                       <span className="onb-check-circle">✓</span>
                     </button>
@@ -408,7 +408,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                     >
                       <div>
                         <span className="onb-choice-title">엄격 규제</span>
-                        <span className="onb-choice-sub">병용약 배제가 불확실하거나 지연 발현이면 Possible로 보수적 하향 평가합니다.</span>
+                        <span className="onb-choice-sub">병용약의 대체 원인이 불명확하거나 중단 후 호전이 지연되면, 다른 조건이 Probable이어도 Possible로 판정하고 EMR 주의 경고 등록을 검토하도록 안내합니다.</span>
                       </div>
                       <span className="onb-check-circle">✓</span>
                     </button>
