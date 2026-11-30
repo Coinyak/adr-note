@@ -423,7 +423,8 @@ mod tests {
         r.assets[1].size = 9000;
         assert!(matching_assets(&r).is_err());
     }
-    // Invoked explicitly in the Windows release workflow, never with real patient data.
+    // Local check of the signature format; CI uses `.github/verify-update-signature.mjs`.
+    // Never run it against real patient data.
     #[test]
     #[ignore]
     fn verifies_release_artifact_and_version() {

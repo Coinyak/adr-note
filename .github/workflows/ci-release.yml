@@ -229,7 +229,7 @@ jobs:
     needs: [test-and-lint, build-installers, windows-installed-app]
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.personal_release && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
@@ -237,30 +237,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Install Linux Tauri system deps
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
-      - run: npm ci
-      - run: npm run build
       - uses: actions/download-artifact@v4
         with:
           name: adr-note-windows-latest-installers
           path: release-artifacts
-      # The Windows rust test harness fails to start on the hosted runner
-      # (STATUS_ENTRYPOINT_NOT_FOUND), so the shared verification runs here instead.
       - name: Verify updater signatures and signed versions
         env:
           ADR_UPDATER_PUBLIC_KEY: ${{ vars.ADR_UPDATER_PUBLIC_KEY }}
         shell: bash
         run: |
           set -euo pipefail
+          version=$(node -p 'require("./package.json").version')
           mapfile -d '' artifacts < <(find release-artifacts -type f \( -name '*.exe' -o -name '*.msi' \) -print0)
           if [ "${#artifacts[@]}" -ne 2 ]; then echo '::error::Expected both installers'; exit 1; fi
           for artifact in "${artifacts[@]}"; do
-            ADR_TEST_UPDATE_ARTIFACT="$artifact" cargo test --release --manifest-path src-tauri/Cargo.toml --lib verifies_release_artifact_and_version -- --ignored
+            node .github/verify-update-signature.mjs "$artifact" "$version"
           done
       - name: Publish private personal update
         env:
