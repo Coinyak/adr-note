@@ -672,6 +672,59 @@ describe('ADR Note workspace & home library integration', () => {
     expect(screen.getByText('규칙 2')).toBeInTheDocument();
   });
 
+  test('작성 규칙 조회는 저장 없이 활성 규칙을 답하고 AI를 호출하지 않는다', async () => {
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe');
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+      const composer = container.querySelector('#chatInput')!;
+      composer.textContent = '앞으로 모든 보고서에서 검토의견은 존댓말로 작성해줘.';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      await screen.findByText(/작성 규칙에 추가했습니다\. 저장된 규칙은 총 1건/);
+      const countBeforeQuery = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}')
+        .reportConfig.customRules.length;
+
+      composer.textContent = '현재 작성 규칙이 뭐야?';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      expect(await screen.findByText(/현재 활성 작성 규칙은 1건이에요\./)).toBeInTheDocument();
+      expect(screen.getAllByText(/검토의견은 존댓말로 작성해줘\./).length).toBeGreaterThan(0);
+      const countAfterQuery = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}')
+        .reportConfig.customRules.length;
+      expect(countAfterQuery).toBe(countBeforeQuery);
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      send.mockRestore();
+    }
+  });
+
+  test('빈칸 조회는 현재 표를 읽어 답하고 문서와 규칙을 바꾸지 않는다', async () => {
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe');
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-library')).toBeInTheDocument());
+      loadSamplesAndOpenFirstFromHome();
+      const adrStart = screen.getByLabelText('이상반응 발현일 1') as HTMLInputElement;
+      const suspectEnd = screen.getByLabelText('의심약 종료일 1') as HTMLInputElement;
+      const before = [adrStart.value, suspectEnd.value];
+      const rulesBefore = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}')
+        .reportConfig?.customRules?.length ?? 0;
+
+      const composer = container.querySelector('#chatInput')!;
+      composer.textContent = '이 보고서에서 빈칸만 알려줘.';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      expect(await screen.findByText(/현재 표에서 확인된 빈칸은 1개예요\./)).toBeInTheDocument();
+      expect(screen.getByText(/병용약 3 .*투여 종료일/)).toBeInTheDocument();
+      expect([adrStart.value, suspectEnd.value]).toEqual(before);
+      const rulesAfter = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}')
+        .reportConfig?.customRules?.length ?? 0;
+      expect(rulesAfter).toBe(rulesBefore);
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      send.mockRestore();
+    }
+  });
+
   test('does not auto-enable CLIs on fresh start, lets user opt-in & filter visible LLM models, and closes picker cleanly', async () => {
     render(<App />);
     openNewBlankInEditor();

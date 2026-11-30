@@ -71,6 +71,7 @@ import {
   classifyChatIntent,
   reasoningEffortNote,
 } from './utils/chatPrompt';
+import { resolveLocalChatAction } from './utils/chatActions';
 import {
   applyAllStructuredProposals,
   applyFixAtOffset,
@@ -1531,6 +1532,25 @@ export const App: React.FC = () => {
     const currentMessages = canUseHistory ? (selectedThread?.messages ?? []) : [];
     const afterUser = [...currentMessages, userMsg];
     commitMessagesToThread(threadId, afterUser);
+
+    // Questions about app-owned data are answered before rule-save or AI
+    // routing. They must not change settings or send the report to a model.
+    const localAction =
+      attachments.length === 0 && imagesBase64.length === 0
+        ? resolveLocalChatAction(text, reportConfig.customRules, targetCaseSnap)
+        : null;
+    if (localAction) {
+      commitMessagesToThread(threadId, [
+        ...afterUser,
+        {
+          id: 'read_' + Date.now(),
+          sender: 'ai',
+          text: localAction.reply,
+          meta: localAction.meta,
+        },
+      ]);
+      return;
+    }
 
     // EMR 원문 붙여넣기처럼 긴 문서는 규칙으로 오인하지 않는다.
     const looksLikeDocument = text.length > 600 || (text.match(/\n/g)?.length ?? 0) > 5;
