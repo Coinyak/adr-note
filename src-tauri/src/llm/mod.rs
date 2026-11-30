@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Mutex;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
 
 static SECRETS_LOCK: Mutex<()> = Mutex::new(());
 
@@ -505,15 +504,16 @@ fn resolve_binary(bin: &str) -> Option<PathBuf> {
 pub async fn login_codex() -> Result<(), String> {
     let (binary, _) = crate::managed_codex::select(resolve_binary("codex"), true).await;
     let binary = binary.ok_or("Codex CLI를 준비하지 못했습니다. 인터넷 연결을 확인해 주세요.")?;
-    let mut command = Command::new(binary);
+    let mut command = crate::background_process::command(binary);
     command.arg("login").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
     let run = async {
         #[cfg(not(windows))]
         { command.status().await }
         #[cfg(windows)]
         {
-            use process_wrap::tokio::{CommandWrap, JobObject, KillOnDrop};
+            use process_wrap::tokio::{CommandWrap, CreationFlags, JobObject, KillOnDrop};
             let mut wrapped = CommandWrap::from(command);
+            wrapped.wrap(CreationFlags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW));
             wrapped.wrap(JobObject);
             wrapped.wrap(KillOnDrop);
             let child = wrapped.spawn()?;
@@ -528,7 +528,7 @@ pub async fn login_codex() -> Result<(), String> {
 
 async fn fetch_codex_models(binary: &Path) -> Vec<String> {
     let run = async {
-        let mut child = Command::new(binary).arg("app-server")
+        let mut child = crate::background_process::command(binary).arg("app-server")
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
             .kill_on_drop(true).spawn()?;
         let mut input = child.stdin.take().ok_or_else(|| std::io::Error::other("Codex 입력 없음"))?;
@@ -810,7 +810,7 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
         let (update_running, update_failed) = if id == "codexCli" { crate::managed_codex::background_status() } else { (false, false) };
         let installed = binary.is_some();
         let (logged_in, authenticated) = if id == "codexCli" && installed {
-            let mut command = Command::new(binary.as_ref().expect("installed binary"));
+            let mut command = crate::background_process::command(binary.as_ref().expect("installed binary"));
             command.args(["login", "status"]).stdin(Stdio::null()).kill_on_drop(true);
             match tokio::time::timeout(std::time::Duration::from_secs(5), command.output()).await {
                 Ok(Ok(output)) if output.status.success() => {
@@ -1097,7 +1097,7 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
             });
         let _use_stdin = prepare_windows_cli_stdin(&effective, &mut args, cfg!(windows), is_windows_batch);
 
-        let mut command = Command::new(bin);
+        let mut command = crate::background_process::command(bin);
         command.args(&args).stdin(Stdio::null()).kill_on_drop(true);
         let run = async {
             #[cfg(not(windows))]
@@ -1106,10 +1106,11 @@ pub async fn send_llm_chat(req: LlmChatRequest) -> Result<LlmChatResponse, Strin
             }
             #[cfg(windows)]
             {
-                use process_wrap::tokio::{CommandWrap, JobObject, KillOnDrop};
+                use process_wrap::tokio::{CommandWrap, CreationFlags, JobObject, KillOnDrop};
 
                 command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
                 let mut wrapped = CommandWrap::from(command);
+                wrapped.wrap(CreationFlags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW));
                 wrapped.wrap(JobObject);
                 wrapped.wrap(KillOnDrop);
                 let mut child = wrapped.spawn()?;
@@ -1608,15 +1609,16 @@ mod tests {
     #[cfg(windows)]
     #[tokio::test]
     async fn closing_cli_job_terminates_its_process_tree() {
-        use process_wrap::tokio::{CommandWrap, JobObject, KillOnDrop};
+        use process_wrap::tokio::{CommandWrap, CreationFlags, JobObject, KillOnDrop};
         use windows_sys::Win32::Foundation::CloseHandle;
         use windows_sys::Win32::System::Threading::{
             OpenProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
         };
 
-        let mut command = Command::new("cmd.exe");
+        let mut command = crate::background_process::command("cmd.exe");
         command.args(["/C", "ping -n 30 127.0.0.1 >nul"]);
         let mut wrapped = CommandWrap::from(command);
+        wrapped.wrap(CreationFlags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW));
         wrapped.wrap(JobObject);
         wrapped.wrap(KillOnDrop);
         let child = wrapped.spawn().unwrap();

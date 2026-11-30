@@ -11,7 +11,6 @@ use std::sync::{Arc, OnceLock};
 use tauri::Emitter;
 use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
-use tokio::process::Command;
 use tokio::sync::Mutex;
 
 const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
@@ -68,7 +67,7 @@ fn cached_binary(root: &Path, triple: &str) -> Option<(Version, PathBuf)> {
 }
 
 async fn binary_version(path: &Path) -> Option<Version> {
-    let output = tokio::time::timeout(Duration::from_secs(5), Command::new(path).arg("--version").kill_on_drop(true).output()).await.ok()?.ok()?;
+    let output = tokio::time::timeout(Duration::from_secs(5), crate::background_process::command(path).arg("--version").kill_on_drop(true).output()).await.ok()?.ok()?;
     if !output.status.success() { return None; }
     let output = String::from_utf8_lossy(&output.stdout);
     output.split_whitespace().find_map(|part| Version::parse(part).ok())

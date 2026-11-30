@@ -1,5 +1,7 @@
 # ADR Note 작업 지침
 
+Windows에서는 이 폴더를 ADR Note 작업 저장소로 사용하고, 변경 사항을 GitHub와 동기화한다. 기존 작업과 내려받은 설치 파일은 보존한다.
+
 작업을 시작할 때 [개발 위키](docs/development-wiki/index.md)에서 관련 페이지를 찾는다. UI, 첨삭, 리뷰, 저장 흐름을 건드릴 때는 [현재 동작과 유지할 조건](docs/development-wiki/workspace.md)을 읽고 해당 구현과 테스트를 먼저 확인한다.
 
 - `git status --short --branch`와 작업 대상 커밋을 확인한다. 채팅 요약과 예전 설계 문서는 배경 자료다. 실제 화면과 현재 코드가 다르면 실행 중인 앱과 소스의 빌드가 일치하는지부터 확인한다.

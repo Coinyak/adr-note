@@ -1,6 +1,6 @@
 [package]
 name = "adr-note"
-version = "0.1.2"
+version = "0.1.3"
 description = "ADR Note — Clinical Pharmacovigilance Desktop Workspace"
 authors = ["LEE HOYEON"]
 edition = "2021"
@@ -40,8 +40,8 @@ minisign-verify = "0.3"
 tempfile = "3"
 
 [target."cfg(windows)".dependencies]
-process-wrap = { version = "11", default-features = false, features = ["tokio1", "job-object", "kill-on-drop"] }
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_System_JobObjects", "Win32_Security", "Win32_System_Threading"] }
+process-wrap = { version = "11", default-features = false, features = ["tokio1", "job-object", "kill-on-drop", "creation-flags"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_System_JobObjects", "Win32_Security", "Win32_System_Threading", "Win32_System_Console"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"

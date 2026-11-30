@@ -5,6 +5,7 @@ pub mod lit;
 pub mod llm;
 pub mod mcp;
 mod managed_codex;
+mod background_process;
 pub mod storage;
 
 use commands::AppState;
