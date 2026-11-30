@@ -180,6 +180,39 @@ describe('ADR Note workspace & home library integration', () => {
     } finally { reply.mockRestore(); }
   });
 
+  test('첨삭에서 띄어쓰기와 근거가 있는 임상 표현을 선택 가능한 글 위 제안으로 표시한다', async () => {
+    const response = '```adr-update\n' + JSON.stringify({ edits: [
+      { orig: '추적보고', sugg: '추적 보고', type: 'spell', desc: '띄어쓰기' },
+      { orig: '약물 보류', sugg: '가상약 A 일시 보류', type: 'clinical', desc: '본문에 기재된 약물명' },
+      { orig: '본문에 없는 구절', sugg: '임의 수정', type: 'clinical' },
+    ] }) + '\n```';
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true, data: { reply: response, providerUsed: 'test', phiMasked: true },
+    });
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      const original = '합성 사례: 가상약 A 투여 후 약물 보류. 추적보고 확인.';
+      editor.textContent = original;
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+      fireEvent.click(screen.getByRole('button', { name: '첨삭으로 →' }));
+      await waitFor(() => expect(screen.getByRole('button', { name: '추적 보고 (적용)' })).toBeInTheDocument());
+      expect(screen.getByRole('button', { name: '가상약 A 일시 보류 (적용)' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: '임의 수정 (적용)' })).not.toBeInTheDocument();
+      expect(editor.textContent).toBe(original);
+      expect(send.mock.calls[0][0].proofread).toBe(true);
+      expect(send.mock.calls[0][0].systemPrompt).toContain('원문이나 표에 없는 진단');
+      const inline = screen.getByTestId('ruby-inline-editor');
+      fireEvent.click(within(inline).getByText('추적 보고').closest('.hl-issue') as HTMLElement);
+      expect(editor.textContent).toContain('추적 보고');
+      fireEvent.click(within(inline).getByRole('button', { name: '추적보고 되돌리기' }));
+      expect(editor.textContent).toBe(original);
+    } finally { send.mockRestore(); }
+  });
+
   test('새 보고서와 다른 보고서의 이전 대화는 AI 요청에 섞이지 않는다', async () => {
     const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
       ok: true, data: { reply: '합성 응답', providerUsed: 'test', phiMasked: false },

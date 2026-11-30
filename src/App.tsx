@@ -42,7 +42,6 @@ import {
 } from './services/tauriBridge';
 import './styles/app.css';
 import type {
-  FixSuggestion,
   AdrCase,
   AdrRow,
   ChatMessage,
@@ -1002,6 +1001,7 @@ export const App: React.FC = () => {
     userPrompt: string;
     patientNames: string[];
     imagesBase64?: string[];
+    proofread?: boolean;
     signal?: AbortSignal;
   }) => {
     const first = await sendLlmChatSafe({
@@ -1010,6 +1010,7 @@ export const App: React.FC = () => {
       userPrompt: opts.userPrompt,
       patientNames: opts.patientNames,
       imagesBase64: opts.imagesBase64 || [],
+      proofread: opts.proofread,
       signal: opts.signal,
     });
     if (!first.ok) return { live: first, parsed: null };
@@ -1022,6 +1023,7 @@ export const App: React.FC = () => {
       userPrompt: opts.userPrompt,
       patientNames: opts.patientNames,
       imagesBase64: [],
+      proofread: opts.proofread,
       signal: opts.signal,
     });
     if (opts.signal?.aborted) return { live: retry, parsed: null };
@@ -1176,6 +1178,7 @@ export const App: React.FC = () => {
         systemPrompt: effortNote ? `${sys}\n\n${effortNote}` : sys,
         userPrompt: promptText,
         patientNames: collectPatientNames(snap, promptText),
+        proofread: true,
         signal,
       });
       if (signal.aborted) {
@@ -1184,8 +1187,9 @@ export const App: React.FC = () => {
         return { ok: false, fixCount: 0, proposalCount: 0, cleanReply: msg, meta: '중단됨', error: msg };
       }
 
-      const keepTypo = (f: FixSuggestion) => f.type === 'spell' && f.orig.replace(/\s/g, '') !== f.sugg.replace(/\s/g, '');
-      const localFixes = detectLocalStyleAndTypoFixes(sourceText, customDict).filter(keepTypo);
+      // Local fallback stays spelling-only; clinical changes require an explicit
+      // AI proposal against the exact source and remain subject to user review.
+      const localFixes = detectLocalStyleAndTypoFixes(sourceText, customDict).filter((f) => f.type === 'spell' && f.orig !== f.sugg);
       if (!live.ok) {
         updateCaseById(snap.id, (prev) => ({
           ...prev,
@@ -1254,7 +1258,10 @@ export const App: React.FC = () => {
         undefined,
         parsed.data.edits || [],
         customDict
-      ).filter(keepTypo);
+      ).filter((f) => f.orig !== f.sugg && (f.type === 'spell' || f.id.startsWith('fx_ai_')))
+        .map((f) => f.type === 'clinical'
+          ? { ...f, typeLabel: '임상 맥락 · 근거 확인', desc: `${f.desc} 원문과 표의 근거를 확인한 후 적용해 주세요.` }
+          : f);
       const proposals = buildStructuredProposals({ ...parsed.data, opinion: undefined }, snap, parsed.warnings);
       updateCaseById(snap.id, (prev) => ({
         ...prev,

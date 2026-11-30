@@ -147,6 +147,7 @@ export async function sendLlmChatSafe(params: {
   userPrompt: string;
   patientNames: string[];
   imagesBase64: string[];
+  proofread?: boolean;
   signal?: AbortSignal;
 }): Promise<LlmChatSafeResult> {
   if (!isTauriEnv()) return { ok: false, offlinePreview: true };
