@@ -17,8 +17,11 @@
 작업을 이어받을 때는 [개발 위키](docs/development-wiki/index.md)에서 현재 동작, 회귀 확인 절차, 인수인계 방법을 확인합니다.
 
 ## 개발 실행
+
+CI와 같은 환경을 재현할 때는 Node.js 22와 Rust stable을 사용합니다. 저장소 루트에서 잠금 파일에 기록된 프런트엔드 의존성을 설치합니다.
+
 ```bash
-npm install
+npm ci
 npm test
 cargo test --manifest-path src-tauri/Cargo.toml
 npm run tauri dev
@@ -55,7 +58,7 @@ winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --quiet
 ```
 2. GitHub 저장소의 **Settings → Actions → Runners → New self-hosted runner**에서 Windows를 선택하고, 화면에 표시되는 명령으로 러너를 내려받아 등록합니다. 등록 토큰은 화면에만 표시되므로 저장소에 커밋하지 않습니다.
 3. 서비스로 등록해 두면 로그인 여부와 무관하게 실행됩니다. 관리자 PowerShell에서 러너 폴더로 이동해 `.\svc.cmd install` 후 `.\svc.cmd start`를 실행합니다.
-4. Actions 탭에서 **Personal release (self-hosted Windows)** 워크플로를 `main` 브랜치로 실행합니다. 빌드, 서명·버전 검증, 게시가 차례로 진행됩니다.
+4. Actions 탭에서 **Personal release (self-hosted Windows)** 워크플로를 `main` 브랜치로 실행합니다. 빌드, 서명·버전 검증, 게시가 차례로 진행됩니다. 이 경로의 신규 설치와 업그레이드는 게시 파일로 별도 확인합니다. [설치본 검증 절차](docs/development-wiki/desktop-verification.md)
 5. 완료되면 `personal-v<버전>` 릴리스에 설치 파일 2개와 서명 2개가 게시됩니다. 이전 실행이 중단됐다면 남은 초안이나 태그를 정리하고 다시 실행합니다.
 
 self-hosted 러너는 저장소의 워크플로 코드를 그 PC에서 실행합니다. 이 비공개 저장소 전용으로만 등록하고 공개 저장소에는 연결하지 않습니다.
