@@ -431,8 +431,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 </div>
               </div>
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
-                <span>인과성 평가 기준</span>
-                <select aria-label="인과성 평가 기준" className="policy-select" value={policy} onChange={(e) => onChangePolicy(e.target.value as PolicyMode)} disabled={reviewBusy}>
+                <span>평가 방식</span>
+                <select aria-label="평가 방식" className="policy-select" value={policy} onChange={(e) => onChangePolicy(e.target.value as PolicyMode)} disabled={reviewBusy}>
                   <option value="clinical">{POLICY_MODE_LABELS.clinical}</option>
                   <option value="strict">{POLICY_MODE_LABELS.strict}</option>
                 </select>

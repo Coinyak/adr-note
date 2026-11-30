@@ -4,7 +4,7 @@ import { A4Workspace } from './components/A4Workspace';
 import { ChatPane } from './components/ChatPane';
 import { HomeLibrary } from './components/HomeLibrary';
 import type { MascotActivity } from './components/Mascot';
-import { Modals, type SettingsMode, type SettingsTab } from './components/Modals';
+import { Modals, type EvaluationProfileDraft, type SettingsMode, type SettingsTab } from './components/Modals';
 import { PatientInfoSets } from './components/PatientInfoSets';
 import { RightPanel } from './components/RightPanel';
 import { TopHeader } from './components/TopHeader';
@@ -307,6 +307,12 @@ type ChatProposalUndo = {
   expected: Partial<AdrCase>;
 };
 
+type EvidenceFetchResult = {
+  items: LiteratureItem[];
+  caseId: string;
+  requestId: number;
+};
+
 type ChatThreadCommitMeta = {
   parentThreadId?: string;
   sourceMessageId?: string;
@@ -346,6 +352,9 @@ export const App: React.FC = () => {
   const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
   const [policy, setPolicy] = useState<PolicyMode>('clinical');
   const policyRequestSeq = useRef(0);
+  const evidenceRequestSeq = useRef(0);
+  const latestEvidenceRequestByCase = useRef(new Map<string, number>());
+  const curCaseIdRef = useRef('');
   const [chatScope, setChatScope] = useState<ChatScope>('write');
   const [reportConfig, setReportConfig] = useState<ReportConfig>(DEFAULT_REPORT_CONFIG);
   const [patientInfoSets, setPatientInfoSets] = useState<PatientInfoSet[]>([]);
@@ -426,6 +435,7 @@ export const App: React.FC = () => {
   const urlProbeTimerRef = useRef<number | null>(null);
   const fallbackBlankCase = useMemo(() => createBlankCase(), []);
   const curCase = cases.find((c) => c.id === curCaseId) || cases[0] || fallbackBlankCase;
+  curCaseIdRef.current = curCase.id;
   const visibleMascotWork = pendingMascotWork.reduce<PendingMascotWork | undefined>((current, work) => {
     const visible = 'threadId' in work ? work.threadId === activeThreadId : work.caseId === curCase.id;
     return visible ? work : current;
@@ -637,6 +647,17 @@ export const App: React.FC = () => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => setToastMsg((prev) => (prev === msg ? '' : prev)), 2600);
   };
+
+  const invalidateEvidenceRequests = () => {
+    evidenceRequestSeq.current += 1;
+    latestEvidenceRequestByCase.current.clear();
+  };
+
+  const isLatestEvidenceRequest = (result: EvidenceFetchResult) => (
+    result.requestId === evidenceRequestSeq.current &&
+    latestEvidenceRequestByCase.current.get(result.caseId) === result.requestId &&
+    curCaseIdRef.current === result.caseId
+  );
 
   const updateCaseById = (
     targetId: string,
@@ -912,6 +933,7 @@ export const App: React.FC = () => {
     }
   };
   const handleCreateNewDoc = () => {
+    invalidateEvidenceRequests();
     const blank = createBlankCase();
     handleNewThread();
     setCases((prev) => [blank, ...prev]);
@@ -924,6 +946,7 @@ export const App: React.FC = () => {
   };
 
   const handleOpenDoc = (id: string) => {
+    invalidateEvidenceRequests();
     const target = cases.find((c) => c.id === id);
     if (!target) return;
     handleNewThread();
@@ -1043,6 +1066,7 @@ export const App: React.FC = () => {
   };
 
   const handleGoHome = () => {
+    invalidateEvidenceRequests();
     const isDiscardedBlank = (c: AdrCase) =>
       c.isBlank &&
       !c.title.trim() &&
@@ -1217,6 +1241,54 @@ export const App: React.FC = () => {
     );
   };
 
+  const handleApplyEvaluationConfig = async (draft: EvaluationProfileDraft) => {
+    const targetId = curCase.id;
+    const targetCase = casesRef.current.find((item) => item.id === targetId) || curCase;
+    const nextConfig: ReportConfig = {
+      ...(latestSettingsRef.current.reportConfig ?? reportConfig),
+      evalTools: { ...draft.evalTools },
+      opinionParts: { ...draft.opinionParts },
+      ending: draft.ending,
+    };
+    const rewrittenTarget = rebuildCaseTexts(targetCase, nextConfig, false);
+
+    setPolicy(draft.policy);
+    setReportConfig(nextConfig);
+    setCases((prev) => prev.map((item) => rebuildCaseTexts(item, nextConfig, false)));
+    persistSettings({ policy: draft.policy, reportConfig: nextConfig });
+
+    const requestSeq = ++policyRequestSeq.current;
+    const snapshotHash = computeReviewHash(rewrittenTarget);
+    const snapshotEval = JSON.stringify(rewrittenTarget.evalSummary);
+    const snapshotEvidence = JSON.stringify(rewrittenTarget.evidence);
+    const nextCase = await trackBackgroundWork(() => applyCaseCausalityFromFacts(
+      rewrittenTarget,
+      draft.policy,
+      undefined,
+      { recomputePairs: true },
+    ));
+    if (requestSeq !== policyRequestSeq.current) return;
+
+    const latestCase = casesRef.current.find((item) => item.id === targetId);
+    if (!latestCase) return;
+    if (
+      computeReviewHash(latestCase) !== snapshotHash ||
+      JSON.stringify(latestCase.evalSummary) !== snapshotEval ||
+      JSON.stringify(latestCase.evidence) !== snapshotEvidence
+    ) {
+      showToast('평가 중 문서가 변경되어 결과를 반영하지 않았습니다. 다시 리뷰해 주세요.');
+      return;
+    }
+    updateCaseById(targetId, (current) => {
+      if (
+        computeReviewHash(current) !== snapshotHash ||
+        JSON.stringify(current.evalSummary) !== snapshotEval ||
+        JSON.stringify(current.evidence) !== snapshotEvidence
+      ) return current;
+      return rebuildCaseTexts({ ...current, evalSummary: nextCase.evalSummary, aiCausalityNote: undefined }, nextConfig, false);
+    });
+  };
+
   const handleChangePolicy = async (p: PolicyMode) => {
     setPolicy(p);
     persistSettings({ policy: p });
@@ -1252,7 +1324,9 @@ export const App: React.FC = () => {
     target: AdrCase,
     signal?: AbortSignal,
     onProgress?: (message: string) => void
-  ): Promise<LiteratureItem[]> => {
+  ): Promise<EvidenceFetchResult> => {
+    const requestId = ++evidenceRequestSeq.current;
+    latestEvidenceRequestByCase.current.set(target.id, requestId);
     const drugs = Array.from(
       new Set(
         target.suspectRows
@@ -1276,11 +1350,11 @@ export const App: React.FC = () => {
       const lit = await fetchLiteratureSafe(
         drug, drug.split(/[(\s]/)[0].trim(), partner, reactionHint, onProgress
       ).catch(() => null);
-      if (signal?.aborted) break;
+      if (signal?.aborted || requestId !== evidenceRequestSeq.current) break;
       onProgress?.(lit ? `조회 완료 · ${drug} · 결과 ${lit.length}건` : `문헌 응답 없음 · ${drug}`);
       if (lit?.length) collected.push(...lit);
     }
-    return collected;
+    return { items: collected, caseId: target.id, requestId };
   };
 
   const runEditProofread = async (userPrompt?: string, parentSignal?: AbortSignal): Promise<{
@@ -1563,17 +1637,18 @@ export const App: React.FC = () => {
 
       // Live literature for every suspect drug (reaction-matched paragraphs when available)
       const literatureStarted = performance.now();
-      const collectedLit = await new Promise<LiteratureItem[]>((resolve) => {
-        const done = (items: LiteratureItem[]) => { signal.removeEventListener('abort', abort); resolve(items); };
-        const abort = () => done([]);
+      const evidenceResult = await new Promise<EvidenceFetchResult>((resolve) => {
+        const empty = (): EvidenceFetchResult => ({ items: [], caseId: working.id, requestId: -1 });
+        const done = (result: EvidenceFetchResult) => { signal.removeEventListener('abort', abort); resolve(result); };
+        const abort = () => done(empty());
         signal.addEventListener('abort', abort, { once: true });
-        void fetchEvidenceForCase(working, signal, reportProgress).then(done, () => done([]));
+        void fetchEvidenceForCase(working, signal, reportProgress).then(done, () => done(empty()));
         if (signal.aborted) abort();
       });
       recordTime('문헌 조회', literatureStarted);
       if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
-      if (collectedLit.length > 0) {
-        working = { ...working, evidence: collectedLit };
+      if (isLatestEvidenceRequest(evidenceResult) && evidenceResult.items.length > 0) {
+        working = { ...working, evidence: evidenceResult.items };
         changedCount += 1;
       }
 
@@ -2410,9 +2485,10 @@ export const App: React.FC = () => {
           }}
           onFetchLiveLiterature={() => {
             const targetId = curCase.id;
-            void trackBackgroundWork(() => fetchEvidenceForCase(curCase)).then((live) => {
-              if (live.length) {
-                updateCaseById(targetId, (p) => ({ ...p, evidence: live }));
+            void trackBackgroundWork(() => fetchEvidenceForCase(curCase)).then((result) => {
+              if (!isLatestEvidenceRequest(result)) return;
+              if (result.items.length) {
+                updateCaseById(targetId, (p) => ({ ...p, evidence: result.items }));
                 showToast('의심약별 문헌 근거를 갱신했습니다.');
               } else {
                 showToast('문헌 링크와 인용 근거를 확인했습니다.');
@@ -2470,9 +2546,10 @@ export const App: React.FC = () => {
           onOpenEvidenceModal={() => setActiveModal('evidence')}
           onFetchLiveLiterature={() => {
             const targetId = curCase.id;
-            void trackBackgroundWork(() => fetchEvidenceForCase(curCase)).then((live) => {
-              if (live.length) {
-                updateCaseById(targetId, (p) => ({ ...p, evidence: live }));
+            void trackBackgroundWork(() => fetchEvidenceForCase(curCase)).then((result) => {
+              if (!isLatestEvidenceRequest(result)) return;
+              if (result.items.length) {
+                updateCaseById(targetId, (p) => ({ ...p, evidence: result.items }));
                 showToast('의심약별 문헌 근거를 갱신했습니다.');
               } else {
                 showToast('문헌 링크와 인용 근거를 확인했습니다.');
@@ -2686,6 +2763,7 @@ export const App: React.FC = () => {
         curCase={curCase}
         policy={policy}
         onChangePolicy={(p) => { void handleChangePolicy(p); }}
+        onApplyEvaluationConfig={(draft) => { void handleApplyEvaluationConfig(draft); }}
         reportConfig={reportConfig}
         setReportConfig={updateReportConfig}
         llmConfig={llmConfig}
@@ -2733,7 +2811,7 @@ export const App: React.FC = () => {
           </button>
         </div>
       ) : (
-        toastMsg && <div className="toast show">{toastMsg}</div>
+        toastMsg && <div className="toast show" role="status" aria-live="polite">{toastMsg}</div>
       )}
     </>
   );

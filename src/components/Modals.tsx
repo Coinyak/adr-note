@@ -55,7 +55,7 @@ import {
 export type SettingsMode = 'card' | 'detailed';
 export type SettingsTab = 'ai' | 'medicalApi' | 'report' | 'ref' | 'mcp' | 'update';
 
-type EvaluationProfileDraft = Pick<EvaluationProfile, 'policy' | 'evalTools' | 'opinionParts' | 'ending'>;
+export type EvaluationProfileDraft = Pick<EvaluationProfile, 'policy' | 'evalTools' | 'opinionParts' | 'ending'>;
 
 interface ModalsProps {
   onUpdateAvailable: (update: AppUpdateInfo) => void;
@@ -74,6 +74,7 @@ interface ModalsProps {
   curCase: AdrCase;
   policy: PolicyMode;
   onChangePolicy: (p: PolicyMode) => void;
+  onApplyEvaluationConfig: (draft: EvaluationProfileDraft) => void;
   reportConfig: ReportConfig;
   setReportConfig: (next: ReportConfig) => void;
   llmConfig: LlmConfig;
@@ -110,6 +111,7 @@ export const Modals: React.FC<ModalsProps> = ({
   curCase,
   policy,
   onChangePolicy,
+  onApplyEvaluationConfig,
   reportConfig,
   setReportConfig,
   llmConfig,
@@ -362,13 +364,7 @@ export const Modals: React.FC<ModalsProps> = ({
   const evaluationProfiles = reportConfig.evaluationProfiles || [];
 
   const applyEvaluationConfigDraft = (draft: EvaluationProfileDraft) => {
-    onChangePolicy(draft.policy);
-    setReportConfig({
-      ...reportConfig,
-      evalTools: { ...draft.evalTools },
-      opinionParts: { ...draft.opinionParts },
-      ending: draft.ending,
-    });
+    onApplyEvaluationConfig(draft);
   };
 
   const applyEvaluationProfile = (profile: EvaluationProfile) => {

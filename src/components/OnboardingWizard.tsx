@@ -32,7 +32,7 @@ interface OnboardingWizardProps {
 const STEP_KICKERS = [
   'AI 연결',
   'API 키 가이드',
-  '인과성 기준',
+  '평가 방식',
   '보고서 문체',
   '평가 도구',
   '개인정보 보호',
