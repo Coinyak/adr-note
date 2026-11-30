@@ -71,7 +71,7 @@ import {
   classifyChatIntent,
   reasoningEffortNote,
 } from './utils/chatPrompt';
-import { resolveLocalChatAction } from './utils/chatActions';
+import { parseProposalFollowup, resolveLocalChatAction } from './utils/chatActions';
 import {
   applyAllStructuredProposals,
   applyFixAtOffset,
@@ -289,6 +289,30 @@ export async function buildPairEvalsForCase(
 type MascotWork = { activity: MascotActivity; controller: AbortController } & ({ threadId: string } | { caseId: string });
 type PendingMascotWork = MascotWork & { startedAt: number };
 
+type ChatProposalUndo = {
+  caseId: string;
+  label: string;
+  before: Partial<AdrCase>;
+  expected: Partial<AdrCase>;
+};
+
+const CHAT_FIX_UNDO_FIELDS: readonly (keyof AdrCase)[] = ['detail', 'fixes', 'originalDetail'];
+const CHAT_STRUCTURED_UNDO_FIELDS: Record<StructuredProposal['kind'], readonly (keyof AdrCase)[]> = {
+  title: ['title', 'isBlank', 'pendingProposals'],
+  patient: ['showMeta', 'meta', 'patientName', 'regNo', 'sexAge', 'dept', 'dx', 'isBlank', 'pendingProposals'],
+  adr: ['adrRows', 'suspectedDrug', 'shortLabel', 'severityRank', 'timeline', 'isBlank', 'pendingProposals'],
+  suspect: ['suspectRows', 'suspectedDrug', 'shortLabel', 'severityRank', 'timeline', 'isBlank', 'pendingProposals'],
+  concom: ['concomRows', 'suspectedDrug', 'shortLabel', 'severityRank', 'timeline', 'isBlank', 'pendingProposals'],
+  causality: ['evalSummary', 'pendingProposals'],
+  opinion: ['opinion', 'showOpinion', 'customOpinionEdited', 'isBlank', 'pendingProposals'],
+  split: [],
+  symptomGroup: ['adrRows', 'evalSummary', 'suspectedDrug', 'shortLabel', 'severityRank', 'timeline', 'isBlank', 'pendingProposals'],
+};
+
+function snapshotCaseFields(target: AdrCase, fields: readonly (keyof AdrCase)[]): Partial<AdrCase> {
+  return Object.fromEntries(fields.map((field) => [field, target[field]])) as Partial<AdrCase>;
+}
+
 export const App: React.FC = () => {
   const [view, setView] = useState<'home' | 'editor'>('home');
   const [theme, setTheme] = useState<DeskTheme>('clean');
@@ -360,6 +384,7 @@ export const App: React.FC = () => {
   activeThreadIdRef.current = activeThreadId;
   const chatThreadsRef = useRef<ChatThread[]>(chatThreads);
   chatThreadsRef.current = chatThreads;
+  const lastChatProposalUndoRef = useRef<ChatProposalUndo | null>(null);
   const latestSettingsRef = useRef<PersistedSettings>({
     onboardingDone: false,
     policy,
@@ -1503,6 +1528,118 @@ export const App: React.FC = () => {
     showToast(skipped ? '설정은 상단 [설정]에서 언제든 바꿀 수 있습니다.' : '설정을 저장했습니다.');
   };
 
+  const handleProposalFollowup = (
+    targetCase: AdrCase,
+    threadId: string,
+    afterUser: ChatMessage[],
+    text: string,
+  ): boolean => {
+    const action = parseProposalFollowup(text);
+    if (!action) return false;
+
+    const reply = (message: string, meta = '제안 조작') => {
+      commitMessagesToThread(threadId, [
+        ...afterUser,
+        { id: `a_${Date.now()}`, sender: 'ai', text: message, meta },
+      ]);
+    };
+
+    if (action.kind === 'undo') {
+      const undo = lastChatProposalUndoRef.current;
+      if (!undo || undo.caseId !== targetCase.id) {
+        reply('되돌릴 대화형 제안 적용 기록이 없어요. 오른쪽 제안 카드의 되돌리기 버튼을 사용해 주세요.');
+        return true;
+      }
+      const changedAfterApply = Object.entries(undo.expected).some(([field, expected]) =>
+        JSON.stringify(targetCase[field as keyof AdrCase]) !== JSON.stringify(expected)
+      );
+      if (changedAfterApply) {
+        lastChatProposalUndoRef.current = null;
+        reply('적용 뒤 해당 항목이 바뀌어 자동으로 되돌리지 않았어요. 현재 값을 확인하고 오른쪽 제안 카드에서 직접 되돌려 주세요.');
+        return true;
+      }
+      updateCaseById(targetCase.id, (prev) => ({ ...prev, ...undo.before }), true);
+      lastChatProposalUndoRef.current = null;
+      reply(`방금 적용한 ‘${undo.label}’ 한 건을 되돌렸어요.`, '제안 되돌리기');
+      showToast('방금 적용한 제안 한 건을 되돌렸습니다.');
+      return true;
+    }
+
+    type Candidate =
+      | { kind: 'fix'; id: string; label: string }
+      | { kind: 'proposal'; proposal: StructuredProposal; label: string };
+    const fixes = targetCase.fixes.filter((fix) => !fix.applied && !fix.dictAdded);
+    const proposals = (targetCase.pendingProposals || []).filter((proposal) => !proposal.applied && !proposal.rejected);
+    const candidates: Candidate[] = [
+      ...fixes.map((fix) => ({ kind: 'fix' as const, id: fix.id, label: `${fix.orig} → ${fix.sugg}` })),
+      ...proposals.map((proposal) => ({ kind: 'proposal' as const, proposal, label: proposal.label })),
+    ];
+    const candidate = candidates[action.index];
+    if (!candidate) {
+      reply(`현재 적용할 수 있는 제안은 ${candidates.length}건이에요. 번호를 다시 확인해 주세요.`);
+      return true;
+    }
+
+    if (candidate.kind === 'fix') {
+      const fix = fixes.find((item) => item.id === candidate.id);
+      if (!fix) {
+        reply('해당 제안을 찾지 못했어요. 현재 제안 목록을 확인해 주세요.');
+        return true;
+      }
+      const { nextDetail, applied } = applyFixAtOffset(targetCase.detail, fix);
+      if (!applied) {
+        reply(`원문에서 ‘${fix.orig}’를 찾지 못해 적용하지 않았어요. 본문을 확인해 주세요.`);
+        return true;
+      }
+      const next: AdrCase = {
+        ...targetCase,
+        originalDetail: targetCase.originalDetail ?? targetCase.detail,
+        detail: nextDetail,
+        customDetailEdited: true,
+        fixes: targetCase.fixes.map((item) => item.id === fix.id
+          ? { ...item, applied: true, appliedTo: fix.sugg }
+          : item),
+      };
+      lastChatProposalUndoRef.current = {
+        caseId: targetCase.id,
+        label: candidate.label,
+        before: snapshotCaseFields(targetCase, CHAT_FIX_UNDO_FIELDS),
+        expected: snapshotCaseFields(next, CHAT_FIX_UNDO_FIELDS),
+      };
+      updateCaseById(targetCase.id, () => next, true);
+      reply(`‘${candidate.label}’ 한 건을 적용했어요. 방금 바꾼 항목은 “아까 건 다시 되돌려”로 취소할 수 있어요.`, '제안 적용');
+      showToast('대화에서 선택한 제안 한 건을 적용했습니다.');
+      return true;
+    }
+
+    const { proposal } = candidate;
+    if (isConfirmOnlyProposal(proposal.kind)) {
+      reply(`‘${proposal.label}’은 문서 구조를 바꾸는 확인 제안이라 오른쪽 카드에서 직접 적용해 주세요.`);
+      return true;
+    }
+    const next = applyStructuredProposal(targetCase, proposal);
+    const appliedProposal = (next.pendingProposals || []).find((item) => item.id === proposal.id);
+    if (!appliedProposal?.applied) {
+      reply(appliedProposal?.warning || `‘${proposal.label}’을 적용하지 못했어요. 현재 표를 확인해 주세요.`);
+      return true;
+    }
+    const fields = CHAT_STRUCTURED_UNDO_FIELDS[proposal.kind];
+    if (fields.length === 0) {
+      reply('이 제안은 표나 본문에 직접 반영할 수 없어 오른쪽 카드에서 확인해 주세요.');
+      return true;
+    }
+    lastChatProposalUndoRef.current = {
+      caseId: targetCase.id,
+      label: proposal.label,
+      before: snapshotCaseFields(targetCase, fields),
+      expected: snapshotCaseFields(next, fields),
+    };
+    updateCaseById(targetCase.id, () => next, true);
+    reply(`‘${candidate.label}’ 한 건을 적용했어요. 방금 바꾼 항목은 “아까 건 다시 되돌려”로 취소할 수 있어요.`, '제안 적용');
+    showToast('대화에서 선택한 구조화 제안 한 건을 적용했습니다.');
+    return true;
+  };
+
   const handleSendChat = async (
     text: string,
     attachments: string[],
@@ -1532,6 +1669,14 @@ export const App: React.FC = () => {
     const currentMessages = canUseHistory ? (selectedThread?.messages ?? []) : [];
     const afterUser = [...currentMessages, userMsg];
     commitMessagesToThread(threadId, afterUser);
+
+    if (
+      attachments.length === 0 &&
+      imagesBase64.length === 0 &&
+      handleProposalFollowup(targetCaseSnap, threadId, afterUser, text)
+    ) {
+      return;
+    }
 
     // Questions about app-owned data are answered before rule-save or AI
     // routing. They must not change settings or send the report to a model.

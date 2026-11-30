@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { SAMPLE_CASES } from '../data/seedCases';
 import type { CustomRule } from '../types/adr';
-import { resolveLocalChatAction } from '../utils/chatActions';
+import { parseProposalFollowup, resolveLocalChatAction } from '../utils/chatActions';
 
 const rules: CustomRule[] = [
   { id: 'active-1', text: '검토의견은 존댓말로 쓴다.', enabled: true },
@@ -39,5 +39,13 @@ describe('local chat actions', () => {
     expect(resolveLocalChatAction('현재 작성 규칙 확인해줘.', rules, SAMPLE_CASES[0])?.meta).toBe('작성 규칙');
     expect(resolveLocalChatAction('이번 문서만 존댓말로 써줘.', rules, SAMPLE_CASES[0])).toBeNull();
     expect(resolveLocalChatAction('WHO-UMC 규칙이 뭐야?', rules, SAMPLE_CASES[0])).toBeNull();
+  });
+
+  test('recognizes ordinal apply and last-action undo without intercepting rewrites', () => {
+    expect(parseProposalFollowup('두 번째 것만 적용해줘.')).toEqual({ kind: 'apply', index: 1 });
+    expect(parseProposalFollowup('2번째 제안 적용')).toEqual({ kind: 'apply', index: 1 });
+    expect(parseProposalFollowup('아까 건 다시 되돌려.')).toEqual({ kind: 'undo' });
+    expect(parseProposalFollowup('두 번째 문장을 고쳐줘.')).toBeNull();
+    expect(parseProposalFollowup('모두 적용해줘.')).toBeNull();
   });
 });
