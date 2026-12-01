@@ -107,7 +107,7 @@ export function normalizeStoredEvaluationSettings(
     reportConfig.opinionParts = { ...reportConfig.opinionParts, concomDiff: true };
   }
   return {
-    policy: migratedLegacyAcademic ? 'clinical' : normalizedPolicy(policyValue),
+    policy: migratedPolicyAcademic ? 'clinical' : normalizedPolicy(policyValue),
     reportConfig,
     migratedLegacyAcademic,
   };

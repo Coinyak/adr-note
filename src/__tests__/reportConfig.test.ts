@@ -168,4 +168,23 @@ describe('report config normalization', () => {
       },
     ]);
   });
+  test('legacy academic profile preserves the current strict policy', () => {
+    const normalized = normalizeStoredEvaluationSettings('strict', {
+      evaluationProfiles: [{
+        id: 'legacy_profile',
+        name: 'legacy academic only',
+        policy: 'academic',
+        opinionParts: { concomDiff: false },
+      }],
+    }, fallback);
+
+    expect(normalized.migratedLegacyAcademic).toBe(true);
+    expect(normalized.policy).toBe('strict');
+    expect(normalized.reportConfig.opinionParts.concomDiff).toBe(false);
+    expect(normalized.reportConfig.evaluationProfiles[0]).toMatchObject({
+      id: 'legacy_profile',
+      policy: 'clinical',
+      opinionParts: { concomDiff: true },
+    });
+  });
 });

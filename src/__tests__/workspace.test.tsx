@@ -1385,10 +1385,10 @@ describe('ADR Note workspace & home library integration', () => {
     expect(within(reportModal).getByLabelText('병용약물 · 기저질환 감별 근거')).toBeChecked();
   });
 
-  test('최상위 policy가 clinical이어도 저장 프로필의 academic을 정규화해 다시 저장한다', async () => {
+  test('최상위 policy가 strict이어도 저장 프로필만 academic에서 정규화해 다시 저장한다', async () => {
     window.localStorage.setItem('adr_note_settings_v1', JSON.stringify({
       onboardingDone: true,
-      policy: 'clinical',
+      policy: 'strict',
       reportConfig: {
         sections: { patient: true, opinion: true },
         customRules: [{ id: 'rule_keep', text: '보존할 합성 규칙', enabled: true }],
@@ -1407,7 +1407,7 @@ describe('ADR Note workspace & home library integration', () => {
     await waitFor(() => {
       const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
       expect(JSON.stringify(saved)).not.toContain('academic');
-      expect(saved.policy).toBe('clinical');
+      expect(saved.policy).toBe('strict');
       expect(saved.reportConfig.sections).toMatchObject({ patient: true, opinion: true });
       expect(saved.reportConfig.customRules).toEqual([
         { id: 'rule_keep', text: '보존할 합성 규칙', enabled: true },
