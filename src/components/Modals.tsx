@@ -145,7 +145,6 @@ export const Modals: React.FC<ModalsProps> = ({
   const setLlmConfigRef = useRef(setLlmConfig);
   setLlmConfigRef.current = setLlmConfig;
   const [ruleInput, setRuleInput] = useState('');
-  const ruleInputRef = useRef<HTMLInputElement | null>(null);
   const ruleEditInputRef = useRef<HTMLInputElement | null>(null);
   const ruleEditButtonRefs = useRef(new Map<string, HTMLButtonElement | null>());
   const ruleEditReturnFocusRef = useRef<string | null>(null);
@@ -215,20 +214,24 @@ export const Modals: React.FC<ModalsProps> = ({
     }
   }, [activeModal, editingEvaluationProfileId, showEvaluationProfileForm]);
 
+  const isSettingsOpen = activeModal === 'settings' || activeModal === 'llm' || activeModal === 'quiz';
+  const effectiveSettingsMode: SettingsMode =
+    activeModal === 'quiz' ? 'card' : activeModal === 'llm' ? 'detailed' : settingsMode;
+  const isReportPanelVisible =
+    activeModal === 'rules' ||
+    activeModal === 'reportConfig' ||
+    (isSettingsOpen && effectiveSettingsMode === 'detailed' && settingsTab === 'report');
+
   useEffect(() => {
     setEditingRuleId(null);
     setEditingRuleText('');
-    if (activeModal !== 'rules' && activeModal !== 'reportConfig') {
+    if (!isReportPanelVisible) {
       ruleEditReturnFocusRef.current = null;
     }
-  }, [activeModal]);
+  }, [activeModal, isReportPanelVisible]);
 
   useEffect(() => {
-    if (activeModal === 'rules') ruleInputRef.current?.focus();
-  }, [activeModal]);
-
-  useEffect(() => {
-    if (activeModal !== 'rules' && activeModal !== 'reportConfig') return;
+    if (!isReportPanelVisible) return;
     if (editingRuleId) {
       ruleEditInputRef.current?.focus();
       return;
@@ -237,11 +240,7 @@ export const Modals: React.FC<ModalsProps> = ({
     if (!returnFocusId) return;
     ruleEditReturnFocusRef.current = null;
     ruleEditButtonRefs.current.get(returnFocusId)?.focus();
-  }, [activeModal, editingRuleId]);
-
-  const isSettingsOpen = activeModal === 'settings' || activeModal === 'llm' || activeModal === 'quiz';
-  const effectiveSettingsMode: SettingsMode =
-    activeModal === 'quiz' ? 'card' : activeModal === 'llm' ? 'detailed' : settingsMode;
+  }, [isReportPanelVisible, editingRuleId]);
 
   const refreshMedApiStatus = async () => {
     const [d, f, n] = await Promise.all([
@@ -940,9 +939,9 @@ export const Modals: React.FC<ModalsProps> = ({
     );
   };
 
-  const renderReportPanel = (withPolicy: boolean) => (
+  const renderReportPanel = () => (
     <>
-      {withPolicy && renderEvaluationProfileCard()}
+      {renderEvaluationProfileCard()}
       <div className="cfg-grid">
         <div className="cfg-box">
           <h4>공통 표시 항목</h4>
@@ -978,54 +977,6 @@ export const Modals: React.FC<ModalsProps> = ({
             <span>등록번호 표시</span>
           </label>
         </div>
-
-        {!withPolicy && (
-          <>
-            <div className="cfg-box">
-              <h4>검토의견 평가 도구</h4>
-              {(
-                [
-                  ['who', 'WHO-UMC'],
-                  ['kor', '한국형 알고리즘 v2.0'],
-                  ['naranjo', '나란조 (Naranjo)'],
-                  ['ctcae', 'CTCAE / 법정 중대성(SAE)'],
-                ] as const
-              ).map(([k, lbl]) => (
-                <label key={k} className="cfg-opt">
-                  <input
-                    type="checkbox"
-                    checked={reportConfig.evalTools[k]}
-                    onChange={(e) => setReportConfig({ ...reportConfig, evalTools: { ...reportConfig.evalTools, [k]: e.target.checked } })}
-                  />
-                  <span>{lbl}</span>
-                </label>
-              ))}
-            </div>
-
-            <div className="cfg-box">
-              <h4>검토의견 구성</h4>
-              {(
-                [
-                  ['clinical', '시간적 선후관계 · 임상 경과'],
-                  ['concomDiff', '병용약물 · 기저질환 감별 근거'],
-                  ['literature', '허가사항 · 문헌 근거'],
-                  ['causality', '선택한 인과성 평가 결과만 언급'],
-                  ['severity', '중증도 (CTCAE/SAE) 언급'],
-                  ['rechallenge', '재투여 · 알레르기 라벨링 권고'],
-                ] as const
-              ).map(([k, lbl]) => (
-                <label key={k} className="cfg-opt">
-                  <input
-                    type="checkbox"
-                    checked={reportConfig.opinionParts[k]}
-                    onChange={(e) => setReportConfig({ ...reportConfig, opinionParts: { ...reportConfig.opinionParts, [k]: e.target.checked } })}
-                  />
-                  <span>{lbl}</span>
-                </label>
-              ))}
-            </div>
-          </>
-        )}
       </div>
 
       <div className="cfg-box" style={{ background: 'var(--accent-soft)' }}>
@@ -1035,7 +986,6 @@ export const Modals: React.FC<ModalsProps> = ({
         </p>
         <div style={{ display: 'flex', gap: 6 }}>
           <input
-            ref={ruleInputRef}
             className="field-inp"
             placeholder="예: 검토의견에 WHO-UMC로 평가하되 'WHO-UMC' 단어는 언급하지 마라"
             value={ruleInput}
@@ -2081,7 +2031,7 @@ export const Modals: React.FC<ModalsProps> = ({
               [
                 ['ai', 'AI · 모델'],
                 ['medicalApi', '공공데이터 · 의학 API'],
-                ['report', '보고서 · 기준'],
+                ['report', '평가 방식 · 규칙'],
                 ['ref', '참고자료 · MedDRA'],
                 ['mcp', '다른 앱에서 사용 (MCP)'],
                 ['update', '업데이트'],
@@ -2118,7 +2068,7 @@ export const Modals: React.FC<ModalsProps> = ({
           <div className="modal-body">
             {settingsTab === 'ai' && renderAiPanel()}
             {settingsTab === 'medicalApi' && renderMedicalApiPanel()}
-            {settingsTab === 'report' && renderReportPanel(true)}
+            {settingsTab === 'report' && renderReportPanel()}
             {settingsTab === 'ref' && renderRefBody()}
             {settingsTab === 'mcp' && renderMcpPanel()}
             {settingsTab === 'update' && <UpdateSettings onAvailable={onUpdateAvailable} />}
@@ -2130,10 +2080,10 @@ export const Modals: React.FC<ModalsProps> = ({
       {(activeModal === 'reportConfig' || activeModal === 'rules') && (
         <div className="modal wide" id="modalReportConfig">
           <div className="modal-head">
-            <h3>양식 · 의견 설정</h3>
+            <h3>평가 방식 · 규칙</h3>
             <button type="button" className="icon-xs" aria-label="설정 닫기" onClick={closeModal}>✕</button>
           </div>
-          <div className="modal-body">{renderReportPanel(false)}</div>
+          <div className="modal-body">{renderReportPanel()}</div>
         </div>
       )}
 
