@@ -2074,7 +2074,7 @@ export const Modals: React.FC<ModalsProps> = ({
         <div className="modal wide" id="modalReportConfig">
           <div className="modal-head">
             <h3>양식 · 의견 설정</h3>
-            <button type="button" className="icon-xs" onClick={closeModal}>✕</button>
+            <button type="button" className="icon-xs" aria-label="설정 닫기" onClick={closeModal}>✕</button>
           </div>
           <div className="modal-body">{renderReportPanel(false)}</div>
         </div>

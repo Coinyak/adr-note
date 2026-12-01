@@ -1108,7 +1108,7 @@ describe('ADR Note workspace & home library integration', () => {
     fireEvent.click(within(modal).getByRole('button', { name: '+ 규칙 추가' }));
     fireEvent.click(within(modal).getByRole('button', { name: '닫기 전 합성 규칙 수정' }));
     fireEvent.change(within(modal).getByRole('textbox', { name: '작성 규칙 수정' }), { target: { value: '저장하지 않은 수정' } });
-    fireEvent.click(within(modal).getByRole('button', { name: '✕' }));
+    fireEvent.click(within(modal).getByRole('button', { name: '설정 닫기' }));
 
     fireEvent.click(screen.getByRole('button', { name: '규칙' }));
     modal = document.getElementById('modalReportConfig') as HTMLElement;
@@ -1354,7 +1354,7 @@ describe('ADR Note workspace & home library integration', () => {
     const reportModal = document.getElementById('modalReportConfig')!;
     fireEvent.click(within(reportModal).getByLabelText('6. 병용의약품 (KAERS 표)'));
     expect(opinionEditor.textContent).toBe('사용자가 직접 수정한 검토의견');
-    fireEvent.click(within(reportModal).getByRole('button', { name: '✕' }));
+    fireEvent.click(within(reportModal).getByRole('button', { name: '설정 닫기' }));
 
     fireEvent.click(screen.getByRole('button', { name: /새 보고서/ }));
     fireEvent.change(getTopPolicySelect(), { target: { value: 'strict' } });
