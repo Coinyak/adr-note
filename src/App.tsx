@@ -77,6 +77,7 @@ import {
   buildAmbiguousChatChoice,
   isChatOnlyRequest,
   messagesBeforeEditedRequest,
+  parseChatRuleCommand,
   parseProposalFollowup,
   resolveLocalChatAction,
 } from './utils/chatActions';
@@ -359,6 +360,9 @@ export const App: React.FC = () => {
   const curCaseIdRef = useRef('');
   const [chatScope, setChatScope] = useState<ChatScope>('write');
   const [reportConfig, setReportConfig] = useState<ReportConfig>(DEFAULT_REPORT_CONFIG);
+  const [reportScopedRulesByCase, setReportScopedRulesByCase] = useState<Record<string, string[]>>({});
+  const reportScopedRulesRef = useRef<Record<string, string[]>>({});
+  reportScopedRulesRef.current = reportScopedRulesByCase;
   const [patientInfoSets, setPatientInfoSets] = useState<PatientInfoSet[]>([]);
   const [patientSetTrigger, setPatientSetTrigger] = useState<HTMLButtonElement | null>(null);
   const [docStyle, setDocStyle] = useState<DocStyle>(DEFAULT_DOC_STYLE);
@@ -1399,6 +1403,7 @@ export const App: React.FC = () => {
         userRefs,
         pathBCases,
         curCase: snap,
+        reportRules: reportScopedRulesRef.current[snap.id] ?? [],
       });
       const effortNote = reasoningEffortNote(llmConfig.reasoningEffort);
       const { live, parsed } = await callAiWithAdrJsonRetry({
@@ -1588,6 +1593,7 @@ export const App: React.FC = () => {
           userRefs,
           pathBCases,
           curCase: snap,
+          reportRules: reportScopedRulesRef.current[snap.id] ?? [],
         });
         const effortNote = reasoningEffortNote(llmConfig.reasoningEffort);
         const { live, parsed } = await callAiWithAdrJsonRetry({
@@ -1992,9 +1998,10 @@ export const App: React.FC = () => {
 
     // Questions about app-owned data are answered before rule-save or AI
     // routing. They must not change settings or send the report to a model.
+    const caseReportRules = reportScopedRulesRef.current[targetCaseSnap.id] ?? [];
     const localAction =
       attachments.length === 0 && imagesBase64.length === 0
-        ? resolveLocalChatAction(text, reportConfig.customRules, targetCaseSnap)
+        ? resolveLocalChatAction(text, reportConfig.customRules, targetCaseSnap, caseReportRules)
         : null;
     if (localAction) {
       commitMessagesToThread(threadId, [
@@ -2010,16 +2017,37 @@ export const App: React.FC = () => {
     }
 
     // EMR 원문 붙여넣기처럼 긴 문서는 규칙으로 오인하지 않는다.
-    const looksLikeDocument = text.length > 600 || (text.match(/\n/g)?.length ?? 0) > 5;
-    const ruleIntent =
-      !looksLikeDocument &&
-      (/(규칙|지침|스타일|가이드)/.test(text) ||
-        /(앞으로|이제\s*부터|다음\s*부터|이후로는|앞으론|항상|무조건|절대)[^\n]{0,80}(하지\s*마|하지마|쓰지|말고|말라|금지|제외|빼|생략|언급|사용|표기|작성|간결|요약|존댓|문체|반영|적용|추가|넣어|고쳐|바꿔|해줘|해주세요)/.test(text) ||
-        /(존댓말|하지\s*마|하지마|빼고\s*작성|생략해|언급하지)/.test(text));
-    if (ruleIntent && !options?.choiceMessageId) {
+    const ruleCommand =
+      !options?.choiceMessageId && attachments.length === 0 && imagesBase64.length === 0
+        ? parseChatRuleCommand(text, caseReportRules[caseReportRules.length - 1])
+        : null;
+    if (ruleCommand?.scope === 'report') {
+      const nextCaseRules = caseReportRules.includes(ruleCommand.text)
+        ? caseReportRules
+        : [...caseReportRules, ruleCommand.text];
+      const nextScopedMap = { ...reportScopedRulesRef.current, [targetCaseSnap.id]: nextCaseRules };
+      reportScopedRulesRef.current = nextScopedMap;
+      setReportScopedRulesByCase(nextScopedMap);
+      commitMessagesToThread(threadId, [
+        ...afterUser,
+        {
+          id: `a_${Date.now()}`,
+          sender: 'ai',
+          text: `이 보고서에 한해 다음 작성부터 적용할게요. 공통 작성 규칙은 그대로 두었어요.\n> ${ruleCommand.text}`,
+          meta: '이번 보고서 규칙',
+        },
+      ]);
+      showToast('이 보고서에만 임시 규칙을 적용했습니다.');
+      return;
+    }
+    if (ruleCommand?.scope === 'global') {
+      const existingRule = reportConfig.customRules.find((r) => r.text.trim() === ruleCommand.text);
+      const nextCustomRules = existingRule
+        ? reportConfig.customRules.map((r) => (r.id === existingRule.id ? { ...r, enabled: true } : r))
+        : [{ id: `cr_${Date.now()}`, text: ruleCommand.text, enabled: true }, ...reportConfig.customRules];
       const nextCfg: ReportConfig = {
         ...reportConfig,
-        customRules: [{ id: `cr_${Date.now()}`, text, enabled: true }, ...reportConfig.customRules],
+        customRules: nextCustomRules,
       };
       updateReportConfig(nextCfg);
       commitMessagesToThread(threadId, [
@@ -2027,7 +2055,7 @@ export const App: React.FC = () => {
         {
           id: `a_${Date.now()}`,
           sender: 'ai',
-          text: `작성 규칙에 추가했습니다. 저장된 규칙은 총 ${nextCfg.customRules.filter((r) => r.enabled).length}건이고, 아래 [규칙] 버튼으로 확인·수정할 수 있습니다.\n> ${text}`,
+          text: `작성 규칙에 추가했습니다. 저장된 규칙은 총 ${nextCfg.customRules.filter((r) => r.enabled).length}건이고, 아래 [규칙] 버튼으로 확인·수정할 수 있습니다.\n> ${ruleCommand.text}`,
           meta: '규칙',
         },
       ]);
@@ -2080,12 +2108,13 @@ export const App: React.FC = () => {
         .join('\n');
       const clinicalRequest = intent === 'report' && !readOnlyRequest;
       const activeRules = reportConfig.customRules.filter((r) => r.enabled).map((r) => `- ${r.text}`).join('\n');
+      const activeReportRules = caseReportRules.map((r) => `- ${r}`).join('\n');
 
       const basePrompt =
         intent === 'casual'
           ? buildCasualSystemPrompt(historyBlock)
           : intent === 'question'
-            ? buildQuestionSystemPrompt(historyBlock, activeRules)
+            ? buildQuestionSystemPrompt(historyBlock, activeRules, activeReportRules)
             : buildReportSystemPrompt({
                 history: historyBlock,
                 scope: effectiveScope,
@@ -2094,6 +2123,7 @@ export const App: React.FC = () => {
                 pathBCases,
                 curCase: targetCaseSnap,
                 readOnly: readOnlyRequest,
+                reportRules: caseReportRules,
               });
       const effortNote = reasoningEffortNote(llmConfig.reasoningEffort);
       const systemPrompt = effortNote ? `${basePrompt}\n\n${effortNote}` : basePrompt;

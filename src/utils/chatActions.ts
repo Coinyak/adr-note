@@ -68,9 +68,27 @@ function asksForBlankFields(text: string): boolean {
   return /(빈\s*칸|빈칸|비어\s*있|누락|빠진\s*(값|항목|칸))/.test(text) && asksForInformation(text);
 }
 
-function ruleListReply(rules: CustomRule[]): string {
+function ruleListReply(rules: CustomRule[], reportRules: string[] = []): string {
   const active = rules.filter((rule) => rule.enabled);
+  const cleanReportRules = reportRules.map((rule) => rule.trim()).filter(Boolean);
+  const reportBlock =
+    cleanReportRules.length > 0
+      ? [
+          '',
+          `이 보고서에만 적용 중인 임시 규칙 (${cleanReportRules.length}건):`,
+          ...cleanReportRules.map((rule, index) => `- (${index + 1}) ${rule}`),
+        ]
+      : [];
+
   if (active.length === 0) {
+    if (cleanReportRules.length > 0) {
+      return [
+        '공통 활성 작성 규칙은 없고, 이 보고서에만 적용 중인 임시 규칙이 있어요.',
+        ...reportBlock,
+        '',
+        '모든 보고서에도 적용하려면 “앞으로 모든 보고서에도 그렇게 해줘”라고 말해 주세요.',
+      ].join('\n');
+    }
     return '현재 활성 작성 규칙이 없어요. 공통 규칙을 추가하려면 “앞으로 모든 보고서에서 …”라고 말해 주세요.';
   }
   const inactiveCount = rules.length - active.length;
@@ -80,6 +98,7 @@ function ruleListReply(rules: CustomRule[]): string {
     ...(inactiveCount > 0 ? [`비활성 규칙 ${inactiveCount}건은 제외했어요.`] : []),
     '',
     ...lines,
+    ...reportBlock,
   ].join('\n');
 }
 
@@ -157,6 +176,7 @@ export function resolveLocalChatAction(
   text: string,
   rules: CustomRule[],
   curCase: AdrCase,
+  reportRules: string[] = [],
 ): LocalChatAction | null {
   const normalized = text.replace(/\s+/g, ' ').trim();
   if (!normalized) return null;
@@ -165,8 +185,69 @@ export function resolveLocalChatAction(
     return { reply: blankFieldsReply(curCase), meta: '빈칸 확인' };
   }
   if (asksForActiveRules(normalized)) {
-    return { reply: ruleListReply(rules), meta: '작성 규칙' };
+    return { reply: ruleListReply(rules, reportRules), meta: '작성 규칙' };
   }
+  return null;
+}
+
+export type ChatRuleCommand =
+  | { scope: 'report'; text: string }
+  | { scope: 'global'; text: string; promotedFromReport?: boolean };
+
+const KEEP_RULES_UNCHANGED_RE =
+  /(?:규칙|지침|스타일|가이드)[^.\n]{0,20}(?:그대로|유지|수정하지\s*마|바꾸지\s*마|건드리지\s*마)/;
+const REPORT_ONLY_SCOPE_RE =
+  /(?:이번|이)\s*(?:문서|보고서|사례|건)(?:만|에만|에서만|에\s*한해|에\s*한해서)/;
+const REPORT_ONLY_PREFIX_RE =
+  /^\s*(?:이번|이)\s*(?:문서|보고서|사례|건)(?:만|에만|에서만|에\s*한해|에\s*한해서)\s*/;
+const REPORT_STYLE_CUE_RE =
+  /(?:존댓말|반말|평서체|보고체|개조식|서술형|짧게|간결|자세하게|자세히|길게|상세하게|문체|어조|말투|스타일|규칙|지침|가이드|하지\s*마|하지마|쓰지\s*마|쓰지마|말고|말라|금지|제외|빼고\s*(?:작성|써)|생략해|언급하지)/;
+const GLOBAL_SCOPE_RE =
+  /(?:앞으로|이제\s*부터|다음\s*부터|이후로는|앞으론|항상|모든\s*(?:문서|보고서))/;
+const PROMOTE_REF_RE =
+  /(?:그렇게|똑같이|동일하게|방금\s*(?:규칙|것|거|내용|설정)|이\s*(?:규칙|기준|방식)|그\s*(?:규칙|방식)|위\s*(?:규칙|내용))/;
+const PROMOTE_VERB_RE =
+  /(?:해\s*줘|해줘|해주세요|적용|반영|추가|저장|등록|써\s*줘|써줘|작성)/;
+const GLOBAL_RULE_INTENT_RE =
+  /(?:규칙|지침|스타일|가이드)|(?:앞으로|이제\s*부터|다음\s*부터|이후로는|앞으론|항상|무조건|절대)[^\n]{0,80}(?:하지\s*마|하지마|쓰지|말고|말라|금지|제외|빼|생략|언급|사용|표기|작성|간결|요약|존댓|문체|반영|적용|추가|넣어|고쳐|바꿔|해줘|해주세요)|(?:존댓말|하지\s*마|하지마|빼고\s*작성|생략해|언급하지)/;
+
+/**
+ * Classifies whether a short chat directive sets a report-only temporary rule,
+ * promotes the previous report-only rule to global rules, or adds a new global rule.
+ */
+export function parseChatRuleCommand(
+  text: string,
+  lastReportRule?: string | null,
+): ChatRuleCommand | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > 600 || (trimmed.match(/\n/g)?.length ?? 0) > 5) return null;
+
+  const normalized = trimmed.replace(/\s+/g, ' ');
+  if (KEEP_RULES_UNCHANGED_RE.test(normalized) || asksForActiveRules(normalized)) {
+    return null;
+  }
+
+  if (REPORT_ONLY_SCOPE_RE.test(normalized)) {
+    if (!REPORT_STYLE_CUE_RE.test(normalized)) return null;
+    const stripped = trimmed.replace(REPORT_ONLY_PREFIX_RE, '').trim();
+    return { scope: 'report', text: stripped.length >= 2 ? stripped : trimmed };
+  }
+
+  const cleanLastReportRule = (lastReportRule ?? '').trim();
+  if (
+    cleanLastReportRule &&
+    GLOBAL_SCOPE_RE.test(normalized) &&
+    PROMOTE_REF_RE.test(normalized) &&
+    PROMOTE_VERB_RE.test(normalized)
+  ) {
+    return { scope: 'global', text: cleanLastReportRule, promotedFromReport: true };
+  }
+
+  if (GLOBAL_RULE_INTENT_RE.test(normalized)) {
+    return { scope: 'global', text: trimmed };
+  }
+
   return null;
 }
 export type ProposalFollowupAction =

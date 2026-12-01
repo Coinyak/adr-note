@@ -61,7 +61,7 @@ export function buildCasualSystemPrompt(history: string): string {
     .join('\n\n');
 }
 
-export function buildQuestionSystemPrompt(history: string, rules: string): string {
+export function buildQuestionSystemPrompt(history: string, rules: string, reportRules = ''): string {
   return [
     '너는 약물이상반응(ADR) 보고서 작성 도구 "ADR Note"에 들어 있는 임상약학 AI 도우미다.',
     CHAT_STYLE_RULES,
@@ -70,6 +70,7 @@ export function buildQuestionSystemPrompt(history: string, rules: string): strin
     '- 근거로 삼은 허가사항이나 문헌이 있으면 출처 이름만 괄호로 짧게 적는다.',
     '- 사용자가 요청하지 않았다면 화면의 보고서를 분석하거나 수정하지 않는다.',
     rules ? `[사용자 작성 규칙]\n${rules}` : '',
+    reportRules ? `[이번 보고서 임시 규칙]\n${reportRules}` : '',
     history ? `[최근 대화]\n${history}` : '',
   ]
     .filter(Boolean)
@@ -84,11 +85,13 @@ export function buildReportSystemPrompt(params: {
   pathBCases: PathBCase[];
   curCase: AdrCase;
   readOnly?: boolean;
+  reportRules?: string[];
 }): string {
-  const { history, scope, reportConfig, userRefs, pathBCases, curCase, readOnly = false } = params;
+  const { history, scope, reportConfig, userRefs, pathBCases, curCase, readOnly = false, reportRules = [] } = params;
   const scopeLabel =
     scope === 'write' ? '쓰기 (초안 작성)' : scope === 'edit' ? '첨삭 (맞춤법·임상 표현)' : '리뷰 (인과성·문헌 검토)';
   const rules = reportConfig.customRules.filter((r) => r.enabled).map((r) => `- ${r.text}`).join('\n');
+  const tempRules = reportRules.map((r) => r.trim()).filter(Boolean).map((r) => `- ${r}`).join('\n');
   const refs = userRefs
     .filter((r) => r.summary.trim())
     .map((r) => `- [${r.role}] ${r.name}: ${r.summary.slice(0, 400)}`)
@@ -136,6 +139,7 @@ export function buildReportSystemPrompt(params: {
       '```',
       `문서 기준일 ${curCase.dateSort}. 날짜의 명시 연도를 보존하고 월/일만 있으면 원문 표기를 유지한다.`,
       rules ? `[사용자 작성 규칙]\n${rules}` : '',
+      tempRules ? `[이번 보고서 임시 규칙]\n${tempRules}` : '',
       refs ? `[참고자료]\n${refs}` : '',
       examples ? `[과거 작성 예시 — 문체만 참고]\n${examples}` : '',
       `[현재 보고서]\n${caseBlock}`,
@@ -168,6 +172,7 @@ export function buildReportSystemPrompt(params: {
       ? '- 응답은 사용자가 바로 읽을 수 있는 요약 또는 초안만 쓴다. 수정용 JSON 코드 블록이나 적용 안내를 붙이지 않는다.'
       : '- 보고서 본문·표·평가를 바꿔야 하면 답변 맨 끝에 아래 형식으로 근거가 확인된 필드만 JSON으로 붙인다. reportSplit과 symptomGroups는 제안할 사항이 있을 때만 포함하고, 둘 다 해당하지 않으면 생략한다.\n```adr-update\n{\n  "title": "...",\n  "detail": "...",\n  "revisedDetail": "...",\n  "edits": [{ "orig": "원문 구절", "sugg": "수정 제안", "type": "spell|clinical", "desc": "사유" }],\n  "opinion": "...",\n  "patient": { "name": "...", "regNo": "...", "sexAge": "여/68세", "dept": "...", "dx": "주진단", "height": "154cm", "reporter": "박소연·김태훈" },\n  "adrRows": [{ "term": "이상반응명", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "outcome": "회복됨|회복중|회복되지 않음|후유증 남음|사망|모름", "sae": "비중대|중대 (입원/연장)|중대 (의학적으로 중요)|중대 (생명위협)|중대 (사망)|중대 (장애/기능저하)|중대 (선천적 기형)", "action": "..." }],\n  "suspectRows": [{ "drug": "성분/제품명 (함량·경로)", "dose": "1", "freq": "1", "interval": "1", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "indication": "...", "action": "투여중지|용량감소|용량증가|용량변경없음|알 수 없음|해당사항 없음", "rechallenge": "재투여함 - 이상사례 재발|재투여함 - 재발 안됨|재투여함 - 결과 모름|재투여하지 않음|모름" }],\n  "concomRows": [{ "drug": "...", "dose": "1", "freq": "1", "interval": "1", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "indication": "...", "action": "용량변경없음", "note": "감별 사유" }],\n  "reportSplit": { "reason": "서로 다른 진단의 이상반응이라 사건별 보고서가 필요함", "events": [{ "term": "저혈당", "drug": "해당 의심약" }, { "term": "횡문근융해", "drug": "해당 의심약" }] },\n  "symptomGroups": [{ "symptoms": ["발열", "오한", "저혈압"], "diagnosis": "주입관련반응", "reason": "하나의 진단이 증상들을 설명함" }],\n  "causality": { "who": "Probable (상당히 확실함)", "kor": "9점 (Probable)", "naranjo": "6점 (Probable)", "ctcae": "CTCAE G2", "kaersBox": "...", "emrBox": "...", "pairs": [{ "term": "adrRows의 이상반응명과 동일한 문자열", "drug": "대응 의심약", "who": "Possible (가능함)", "kor": "5점 (Possible)", "naranjo": "4점 (Possible)", "ctcae": "CTCAE G2", "sae": "adrRows의 sae와 같은 값", "outcome": "adrRows의 outcome과 같은 값", "naranjoItems": [{ "label": "1. 기존 보고 여부", "state": "ok|no|na", "score": 1, "note": "근거" }] }] }\n}\n```',
     rules ? `[사용자 작성 규칙]\n${rules}` : '',
+    tempRules ? `[이번 보고서 임시 규칙]\n${tempRules}` : '',
     refs ? `[참고자료]\n${refs}` : '',
     examples ? `[사용자의 과거 작성 예시 — 문체와 정리 방식만 참고]\n${examples}` : '',
     `[현재 보고서]\n${caseBlock}`,

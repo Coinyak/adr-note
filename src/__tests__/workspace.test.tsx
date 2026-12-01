@@ -1142,6 +1142,87 @@ describe('ADR Note workspace & home library integration', () => {
     }
   });
 
+  test('이번 문서만 규칙은 공통 규칙을 바꾸지 않고 현재 보고서에만 적용되며 요청 시 공통 규칙으로 승격한다', async () => {
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: {
+        reply: '초안을 정리했어요.\n```adr-update\n{"detail":"합성 초안 본문입니다."}\n```',
+        providerUsed: 'ollama',
+        modelUsed: 'synthetic-model',
+        phiMasked: false,
+      },
+    });
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+
+      const composer = container.querySelector('#chatInput')!;
+      composer.textContent = '이번 문서만 존댓말로 써줘.';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      expect(
+        await screen.findByText(/이 보고서에 한해 다음 작성부터 적용할게요\. 공통 작성 규칙은 그대로 두었어요\./)
+      ).toBeInTheDocument();
+      const globalBefore =
+        JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}').reportConfig?.customRules ?? [];
+      expect(globalBefore).toHaveLength(0);
+      expect(send).not.toHaveBeenCalled();
+
+      composer.textContent = '현재 작성 규칙이 뭐야?';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      expect(await screen.findByText(/공통 활성 작성 규칙은 없고/)).toBeInTheDocument();
+      expect(screen.getAllByText(/존댓말로 써줘\./).length).toBeGreaterThan(0);
+      expect(send).not.toHaveBeenCalled();
+
+      composer.textContent = '합성 경과를 보고서 초안으로 작성해줘.';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      expect(send.mock.calls[0][0].systemPrompt).toContain('[이번 보고서 임시 규칙]');
+      expect(send.mock.calls[0][0].systemPrompt).toContain('- 존댓말로 써줘.');
+
+      // 새 보고서(문서 B)에는 문서 A의 임시 규칙이 섞이지 않는다.
+      fireEvent.click(screen.getByRole('button', { name: '+ 새 보고서' }));
+      composer.textContent = '다른 합성 경과를 보고서 초안으로 작성해줘.';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+      expect(send.mock.calls[1][0].systemPrompt).not.toContain('[이번 보고서 임시 규칙]');
+      expect(send.mock.calls[1][0].systemPrompt).not.toContain('존댓말로 써줘.');
+
+      // 문서 B에 임시 규칙을 두고 공통 규칙으로 승격하면 정확히 1건 저장되고 중복되지 않는다.
+      composer.textContent = '이번 보고서만 짧게 써줘.';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      expect(await screen.findByText(/이 보고서에 한해 다음 작성부터 적용할게요\./)).toBeInTheDocument();
+
+      composer.textContent = '앞으로 모든 보고서에도 그렇게 해줘.';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      expect(await screen.findByText(/작성 규칙에 추가했습니다\. 저장된 규칙은 총 1건/)).toBeInTheDocument();
+      await waitFor(() => {
+        const globalRules = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}')
+          .reportConfig.customRules;
+        expect(globalRules).toHaveLength(1);
+        expect(globalRules[0]).toMatchObject({ text: '짧게 써줘.', enabled: true });
+      });
+
+      composer.textContent = '앞으로 모든 보고서에 이 규칙을 추가해.';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      await waitFor(() => {
+        const globalRules = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}')
+          .reportConfig.customRules;
+        expect(globalRules).toHaveLength(1);
+      });
+
+      // 승격된 공통 규칙은 새 보고서(문서 C) 프롬프트에도 포함된다.
+      fireEvent.click(screen.getByRole('button', { name: '+ 새 보고서' }));
+      composer.textContent = '세 번째 합성 경과를 보고서 초안으로 작성해줘.';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
+      expect(send.mock.calls[2][0].systemPrompt).toContain('[사용자 작성 규칙]');
+      expect(send.mock.calls[2][0].systemPrompt).toContain('- 짧게 써줘.');
+    } finally {
+      send.mockRestore();
+    }
+  });
+
   test('빈칸 조회는 현재 표를 읽어 답하고 문서와 규칙을 바꾸지 않는다', async () => {
     const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe');
     try {

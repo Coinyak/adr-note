@@ -4,6 +4,7 @@ import type { ChatMessage, CustomRule } from '../types/adr';
 import {
   buildAmbiguousChatChoice,
   messagesBeforeEditedRequest,
+  parseChatRuleCommand,
   parseProposalFollowup,
   resolveLocalChatAction,
 } from '../utils/chatActions';
@@ -86,5 +87,61 @@ describe('local chat actions', () => {
     expect(parseProposalFollowup('아까 건 다시 되돌려.')).toEqual({ kind: 'undo' });
     expect(parseProposalFollowup('두 번째 문장을 고쳐줘.')).toBeNull();
     expect(parseProposalFollowup('모두 적용해줘.')).toBeNull();
+  });
+
+  test('distinguishes report-only rules, global promotions, and non-rule requests', () => {
+    expect(parseChatRuleCommand('이번 문서만 존댓말로 써줘.')).toEqual({
+      scope: 'report',
+      text: '존댓말로 써줘.',
+    });
+    expect(parseChatRuleCommand('이번 보고서만 짧게 써줘.')).toEqual({
+      scope: 'report',
+      text: '짧게 써줘.',
+    });
+    expect(parseChatRuleCommand('이 보고서에서만 WHO-UMC 단어는 언급하지 마.')).toEqual({
+      scope: 'report',
+      text: 'WHO-UMC 단어는 언급하지 마.',
+    });
+    expect(parseChatRuleCommand('앞으로 모든 보고서에도 그렇게 해줘.', '짧게 써줘.')).toEqual({
+      scope: 'global',
+      text: '짧게 써줘.',
+      promotedFromReport: true,
+    });
+    expect(parseChatRuleCommand('앞으로 모든 보고서에 이 규칙을 추가해.', '존댓말로 써줘.')).toEqual({
+      scope: 'global',
+      text: '존댓말로 써줘.',
+      promotedFromReport: true,
+    });
+    expect(
+      parseChatRuleCommand('앞으로 모든 보고서에서 검토의견은 존댓말로 작성해줘.', '짧게 써줘.')
+    ).toEqual({
+      scope: 'global',
+      text: '앞으로 모든 보고서에서 검토의견은 존댓말로 작성해줘.',
+    });
+    expect(parseChatRuleCommand('규칙은 그대로 두고 요약해줘.')).toBeNull();
+    expect(parseChatRuleCommand('이번 보고서만 상세내용 작성해줘.')).toBeNull();
+    expect(parseChatRuleCommand('가'.repeat(605) + ' 존댓말로 써줘.')).toBeNull();
+  });
+
+  test('lists report-scoped temporary rules separately in active rule queries', () => {
+    const action = resolveLocalChatAction(
+      '현재 작성 규칙이 뭐야?',
+      rules,
+      SAMPLE_CASES[0],
+      ['존댓말로 써줘.']
+    );
+    expect(action?.meta).toBe('작성 규칙');
+    expect(action?.reply).toContain('현재 활성 작성 규칙은 2건이에요.');
+    expect(action?.reply).toContain('이 보고서에만 적용 중인 임시 규칙 (1건)');
+    expect(action?.reply).toContain('존댓말로 써줘.');
+
+    const tempOnly = resolveLocalChatAction(
+      '현재 작성 규칙이 뭐야?',
+      [],
+      SAMPLE_CASES[0],
+      ['짧게 써줘.']
+    );
+    expect(tempOnly?.reply).toContain('공통 활성 작성 규칙은 없고');
+    expect(tempOnly?.reply).toContain('짧게 써줘.');
   });
 });
