@@ -1532,10 +1532,12 @@ export const App: React.FC = () => {
     const evaluationWorkId = ++evaluationWorkSeq.current;
     const reviewSnapshotHash = computeReviewHash(snap);
     const reviewSnapshotEval = JSON.stringify(snap.evalSummary);
+    const reviewSnapshotPendingProposals = JSON.stringify(snap.pendingProposals || []);
     const reviewSnapshotEvidence = JSON.stringify(snap.evidence);
     const hasReviewSnapshotChanged = (target: AdrCase) => (
       computeReviewHash(target) !== reviewSnapshotHash ||
       JSON.stringify(target.evalSummary) !== reviewSnapshotEval ||
+      JSON.stringify(target.pendingProposals || []) !== reviewSnapshotPendingProposals ||
       JSON.stringify(target.evidence) !== reviewSnapshotEvidence
     );
     const isLatestReviewRequest = () => (
@@ -1727,7 +1729,7 @@ export const App: React.FC = () => {
       if (!isLatestReviewRequest()) return supersededResult();
       const latestCase = casesRef.current.find((item) => item.id === snap.id);
       if (!latestCase || hasReviewSnapshotChanged(latestCase)) {
-        const message = '리뷰 중 문서·평가 또는 문헌이 변경되어 결과를 반영하지 않았습니다. 최신 상태로 다시 리뷰해 주세요.';
+        const message = '리뷰 중 문서·평가·문헌 또는 제안이 변경되어 결과를 반영하지 않았습니다. 최신 상태로 다시 리뷰해 주세요.';
         setReviewError(message);
         showToast(message);
         return { ok: false, summary: message, meta: '변경 감지로 반영 중단' };

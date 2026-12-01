@@ -2186,7 +2186,7 @@ describe('ADR Note workspace & home library integration', () => {
 
       await waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
       const raceNotice = await within(rightPane).findByText(
-        '리뷰 중 문서·평가 또는 문헌이 변경되어 결과를 반영하지 않았습니다. 최신 상태로 다시 리뷰해 주세요.',
+        '리뷰 중 문서·평가·문헌 또는 제안이 변경되어 결과를 반영하지 않았습니다. 최신 상태로 다시 리뷰해 주세요.',
       );
       expect(raceNotice).toBeInTheDocument();
       expect(title.textContent).toBe('리뷰 중 사용자가 수정한 합성 제목');
@@ -2289,7 +2289,7 @@ describe('ADR Note workspace & home library integration', () => {
 
       expect(within(rightPane).getByRole('button', { name: /WHO-UMC 등급/ })).toHaveTextContent('Certain');
       expect(screen.getByTestId('opinion-editor')).not.toHaveTextContent('늦은 리뷰의 합성 검토의견');
-      expect(await within(rightPane).findByText('리뷰 중 문서·평가 또는 문헌이 변경되어 결과를 반영하지 않았습니다. 최신 상태로 다시 리뷰해 주세요.')).toBeInTheDocument();
+      expect(await within(rightPane).findByText('리뷰 중 문서·평가·문헌 또는 제안이 변경되어 결과를 반영하지 않았습니다. 최신 상태로 다시 리뷰해 주세요.')).toBeInTheDocument();
     } finally {
       chat.mockRestore();
       lookup.mockRestore();
@@ -2911,6 +2911,69 @@ describe('ADR Note workspace & home library integration', () => {
     }
   });
 
+  test('리뷰 중 거부한 확인 제안을 늦은 리뷰 결과가 되살리지 않는다', async () => {
+    const reviewReply =
+      '```adr-update\n' +
+      JSON.stringify({
+        title: '합성 다중 사례 (리뷰 중 거부)',
+        adrRows: [
+          { term: '저혈당', startDate: '2026-11-02', outcome: '회복됨', sae: '중대 (의학적으로 중요)' },
+          { term: '횡문근융해', startDate: '2026-11-05', outcome: '회복중', sae: '비중대' },
+        ],
+        suspectRows: [
+          { drug: '합성의심약C 10mg PO', startDate: '2026-11-01', endDate: '2026-11-02', action: '투여중지', rechallenge: '재투여하지 않음' },
+          { drug: '합성의심약D 40mg PO', startDate: '2026-11-01', endDate: '2026-11-05', action: '투여중지', rechallenge: '재투여하지 않음' },
+        ],
+        reportSplit: {
+          reason: '서로 다른 진단의 이상반응이라 사건별 보고서를 제안함',
+          events: [
+            { term: '저혈당', drug: '합성의심약C 10mg PO' },
+            { term: '횡문근융해', drug: '합성의심약D 40mg PO' },
+          ],
+        },
+      }) +
+      '\n```';
+    let finishSecondReview!: (result: tauriBridge.LlmChatSafeResult) => void;
+    const chat = vi
+      .spyOn(tauriBridge, 'sendLlmChatSafe')
+      .mockResolvedValueOnce({ ok: true, data: { reply: reviewReply, providerUsed: 'test', phiMasked: false } })
+      .mockImplementationOnce(() => new Promise((resolve) => { finishSecondReview = resolve; }));
+    try {
+      render(<App />);
+      openNewBlankInEditor();
+      const detailEditor = document.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      detailEditor.textContent = '합성의심약 투여 후 저혈당과 횡문근융해가 각각 발생하였다.';
+      fireEvent.blur(detailEditor);
+
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      const rightPane = document.getElementById('rightPane')!;
+      await waitFor(() => expect(within(rightPane).getByText('보고서 분리 제안')).toBeInTheDocument());
+      await waitFor(() => expect(chat).toHaveBeenCalledOnce());
+
+      fireEvent.click(within(rightPane).getByRole('button', { name: '자동 판정' }));
+      await waitFor(() => expect(chat).toHaveBeenCalledTimes(2));
+
+      fireEvent.click(within(rightPane).getAllByRole('button', { name: '거부' })[0]);
+      await waitFor(() => {
+        expect(within(rightPane).queryByText('보고서 분리 제안')).not.toBeInTheDocument();
+      });
+
+      await act(async () => {
+        finishSecondReview({
+          ok: true,
+          data: { reply: reviewReply, providerUsed: 'test', phiMasked: false },
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      await waitFor(() => expect(within(rightPane).getByRole('button', { name: '자동 판정' })).toBeEnabled());
+
+      expect(within(rightPane).queryByText('보고서 분리 제안')).not.toBeInTheDocument();
+      expect((screen.getByLabelText('이상반응명 1') as HTMLInputElement).value).toBe('저혈당');
+      expect((screen.getByLabelText('이상반응명 2') as HTMLInputElement).value).toBe('횡문근융해');
+    } finally {
+      chat.mockRestore();
+    }
+  });
   test('모호한 정리 요청은 모델 호출 없이 선택 카드를 만들고 확정한 읽기 전용 요청만 전송한다', async () => {
     const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
