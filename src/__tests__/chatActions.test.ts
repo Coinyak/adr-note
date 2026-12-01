@@ -72,6 +72,43 @@ describe('local chat actions', () => {
     expect(action?.reply).toContain('이상반응 1 (어지럼): 발현일');
     expect(action?.reply).toContain('의심약 1 (명문염산페치딘주사 25mg (Pethidine · IV)): 투여 종료일');
     expect(action?.reply).toContain('종료일은 치료 중이라 비어 있을 수 있어요.');
+    expect(action?.fieldJumps).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ targetAriaLabel: '이상반응 발현일 1' }),
+        expect.objectContaining({ targetAriaLabel: '의심약 종료일 1' }),
+      ])
+    );
+  });
+
+  test('checks narrative and table date mismatches without modifying the report', () => {
+    const sample = SAMPLE_CASES[2];
+    const mismatched = {
+      ...sample,
+      dateSort: '2026-11-10',
+      detail: '11월 3일 오전 투약 후 발진이 발생하여 중단하였다.',
+      adrRows: [{ ...sample.adrRows[0], term: '발진', startDate: '2026-11-04', endDate: '' }],
+      suspectRows: [{ ...sample.suspectRows[0], startDate: '2026-11-03', endDate: '2026-11-03' }],
+      concomRows: [],
+    };
+    const action = resolveLocalChatAction('날짜가 맞는지도 봐줘.', [], mismatched);
+    expect(action?.meta).toBe('날짜 확인');
+    expect(action?.reply).toContain('2026-11-04');
+    expect(action?.reply).toContain('11월 3일');
+    expect(action?.reply).toContain('원기록으로 확인');
+    expect(action?.fieldJumps).toEqual(
+      expect.arrayContaining([expect.objectContaining({ targetAriaLabel: '이상반응 발현일 1' })])
+    );
+
+    const aligned = {
+      ...mismatched,
+      adrRows: [{ ...mismatched.adrRows[0], startDate: '2026-11-03' }],
+    };
+    const alignedAction = resolveLocalChatAction('본문과 표 날짜가 맞는지 확인해줘.', [], aligned);
+    expect(alignedAction?.meta).toBe('날짜 확인');
+    expect(alignedAction?.reply).toContain('불일치가 없어요');
+    expect(alignedAction?.fieldJumps ?? []).toHaveLength(0);
+
+    expect(resolveLocalChatAction('발현일을 11월 3일로 수정해줘.', [], mismatched)).toBeNull();
   });
 
   test('does not intercept requests that ask the app to fill or change something', () => {

@@ -45,6 +45,7 @@ import type {
   AdrCase,
   AdrRow,
   ChatChoiceId,
+  ChatFieldJump,
   ChatMessage,
   ChatScope,
   ChatSendOptions,
@@ -2011,6 +2012,7 @@ export const App: React.FC = () => {
           sender: 'ai',
           text: localAction.reply,
           meta: localAction.meta,
+          ...(localAction.fieldJumps?.length ? { fieldJumps: localAction.fieldJumps } : {}),
         },
       ]);
       return;
@@ -2478,6 +2480,19 @@ export const App: React.FC = () => {
           composerRef={composerRef}
           onSend={handleSendChat}
           onResolveChoice={handleResolveChatChoice}
+          onJumpToField={(jump: ChatFieldJump) => {
+            const sheet = document.getElementById('a4Sheet');
+            const controls = sheet
+              ? Array.from(sheet.querySelectorAll<HTMLElement>('input[aria-label], textarea[aria-label], select[aria-label]'))
+              : [];
+            const target = controls.find((el) => el.getAttribute('aria-label') === jump.targetAriaLabel);
+            if (!target) {
+              showToast('해당 표 입력칸이 현재 화면에 표시되어 있지 않습니다.');
+              return;
+            }
+            target.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+            target.focus();
+          }}
           onNewThread={handleNewThread}
           onSelectThread={handleSelectThread}
           onDeleteThread={handleDeleteThread}

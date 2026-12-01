@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type {
   ChatChoiceId,
   ChatChoicePrompt,
+  ChatFieldJump,
   ChatMessage,
   ChatScope,
   ChatSendOptions,
@@ -50,6 +51,7 @@ interface ChatPaneProps {
     options?: ChatSendOptions
   ) => void;
   onResolveChoice: (messageId: string, optionId: ChatChoiceId, request: string) => void;
+  onJumpToField?: (jump: ChatFieldJump) => void;
   onNewThread: () => void;
   onSelectThread: (id: string) => void;
   onDeleteThread: (id: string) => void;
@@ -205,6 +207,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   composerRef,
   onSend,
   onResolveChoice,
+  onJumpToField,
   onNewThread,
   onSelectThread,
   onDeleteThread,
@@ -439,6 +442,21 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                 {m.sender === 'ai' ? <ChatMarkdown text={m.text} /> : content?.text}
                 {m.choicePrompt && (
                   <ChatChoiceCard messageId={m.id} prompt={m.choicePrompt} onResolve={onResolveChoice} />
+                )}
+                {m.sender === 'ai' && m.fieldJumps && m.fieldJumps.length > 0 && onJumpToField && (
+                  <div className="msg-field-jumps" style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 8 }}>
+                    {m.fieldJumps.map((jump) => (
+                      <button
+                        key={`${jump.targetAriaLabel}:${jump.label}`}
+                        type="button"
+                        className="btn-xs"
+                        aria-label={`${jump.label} 칸으로 이동`}
+                        onClick={() => onJumpToField(jump)}
+                      >
+                        {jump.label}
+                      </button>
+                    ))}
+                  </div>
                 )}
               </div>
               <div className="msg-meta">{m.meta === '규칙' ? <button type="button" className="btn-xs" onClick={onOpenRules}>규칙</button> : m.meta}</div>
