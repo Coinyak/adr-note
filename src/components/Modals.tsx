@@ -57,6 +57,8 @@ export type SettingsTab = 'ai' | 'medicalApi' | 'report' | 'ref' | 'mcp' | 'upda
 
 export type EvaluationProfileDraft = Pick<EvaluationProfile, 'policy' | 'evalTools' | 'opinionParts' | 'ending'>;
 
+const isImeComposing = (e: React.KeyboardEvent): boolean => e.nativeEvent.isComposing || e.keyCode === 229;
+
 interface ModalsProps {
   onUpdateAvailable: (update: AppUpdateInfo) => void;
   activeModal: string | null;
@@ -615,7 +617,7 @@ export const Modals: React.FC<ModalsProps> = ({
                   value={evaluationProfileName}
                   onChange={(e) => setEvaluationProfileName(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
+                    if (e.key === 'Enter' && !isImeComposing(e)) {
                       e.preventDefault();
                       saveEvaluationProfile();
                     }
@@ -851,7 +853,7 @@ export const Modals: React.FC<ModalsProps> = ({
                     value={evaluationProfileName}
                     onChange={(e) => setEvaluationProfileName(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
+                      if (e.key === 'Enter' && !isImeComposing(e)) {
                         e.preventDefault();
                         saveEvaluationProfile();
                       }
@@ -988,7 +990,12 @@ export const Modals: React.FC<ModalsProps> = ({
             placeholder="예: 검토의견에 WHO-UMC로 평가하되 'WHO-UMC' 단어는 언급하지 마라"
             value={ruleInput}
             onChange={(e) => setRuleInput(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addCustomRule(ruleInput); } }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !isImeComposing(e)) {
+                e.preventDefault();
+                addCustomRule(ruleInput);
+              }
+            }}
           />
           <button type="button" className="btn-primary-sm" onClick={() => addCustomRule(ruleInput)}>+ 규칙 추가</button>
         </div>
@@ -1509,7 +1516,7 @@ export const Modals: React.FC<ModalsProps> = ({
                       value={draft}
                       onChange={(e) => setCustomModelDrafts({ ...customModelDrafts, [p.id]: e.target.value })}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter' && draft.trim()) {
+                        if (e.key === 'Enter' && !isImeComposing(e) && draft.trim()) {
                           e.preventDefault();
                           setProviderVisibleModels(p.id, [...selected, draft.trim()]);
                           setCustomModelDrafts({ ...customModelDrafts, [p.id]: '' });

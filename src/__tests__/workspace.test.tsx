@@ -268,6 +268,49 @@ describe('ADR Note workspace & home library integration', () => {
     expect(within(reopenedCreateCard).getByRole('combobox', { name: '검토의견 문장 어미' })).toHaveValue('concise');
   });
 
+  test('평가 방식 이름과 공통 작성 규칙 입력은 한글 IME 조합 중 Enter로 저장하지 않고 조합 완료 후 Enter로 저장한다', async () => {
+    render(<App />);
+    await act(async () => { await Promise.resolve(); });
+    openNewBlankInEditor();
+    openDetailedReportSettings();
+
+    const createCard = screen.getByRole('region', { name: '새 평가 방식 만들기' });
+    fireEvent.click(within(createCard).getByRole('button', { name: '새 방식 만들기' }));
+
+    const nameInput = within(createCard).getByRole('textbox', { name: '새 방식 이름' });
+    fireEvent.change(nameInput, { target: { value: '외래 검토' } });
+    fireEvent.keyDown(nameInput, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(nameInput, { key: 'Enter', keyCode: 229 });
+    expect(within(createCard).getByRole('textbox', { name: '새 방식 이름' })).toHaveValue('외래 검토');
+    expect(screen.queryByRole('listitem', { name: '저장된 평가 방식 외래 검토' })).not.toBeInTheDocument();
+
+    fireEvent.keyDown(nameInput, { key: 'Enter' });
+    const savedItem = screen.getByRole('listitem', { name: '저장된 평가 방식 외래 검토' });
+
+    fireEvent.click(within(savedItem).getByRole('button', { name: '평가 방식 편집 외래 검토' }));
+    const editSection = screen.getByRole('region', { name: '기존 방식 수정' });
+    const editNameInput = within(editSection).getByRole('textbox', { name: '평가 방식 이름' });
+    fireEvent.change(editNameInput, { target: { value: '외래 정밀 검토' } });
+    fireEvent.keyDown(editNameInput, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(editNameInput, { key: 'Enter', keyCode: 229 });
+    expect(within(editSection).getByRole('textbox', { name: '평가 방식 이름' })).toHaveValue('외래 정밀 검토');
+    expect(screen.queryByRole('listitem', { name: '저장된 평가 방식 외래 정밀 검토' })).not.toBeInTheDocument();
+
+    fireEvent.keyDown(editNameInput, { key: 'Enter' });
+    expect(screen.getByRole('listitem', { name: '저장된 평가 방식 외래 정밀 검토' })).toBeInTheDocument();
+
+    const ruleInput = screen.getByPlaceholderText(/검토의견에 WHO-UMC/);
+    fireEvent.change(ruleInput, { target: { value: '한글 조합 규칙' } });
+    fireEvent.keyDown(ruleInput, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(ruleInput, { key: 'Enter', keyCode: 229 });
+    expect(ruleInput).toHaveValue('한글 조합 규칙');
+    expect(screen.queryByText('한글 조합 규칙')).not.toBeInTheDocument();
+
+    fireEvent.keyDown(ruleInput, { key: 'Enter' });
+    expect(screen.getByText('한글 조합 규칙')).toBeInTheDocument();
+    expect(ruleInput).toHaveValue('');
+  });
+
   test('문서 배율은 70~200%에서 10%씩 조절되고 Ctrl+휠을 따르며 저장하지 않는다', () => {
     render(<App />);
     openNewBlankInEditor();
