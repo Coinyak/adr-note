@@ -18,6 +18,7 @@ import {
 import { shortNaranjoScore, shortWhoLabel } from '../utils/evalChecklist';
 import { formatDateDigits, formatMeddraKoCode } from '../utils/ruleEngine';
 import { updatePatientInfoValue } from '../utils/patientInfo';
+import { calculateRubyLabelLayout, getRubyNaturalWidth, toRubyCssPixels } from '../utils/rubyLayout';
 import { NaranjoItemList, PairEvalGrid } from './PairEvalDetail';
 
 export const DOC_FONT_STACKS: Record<DocFont, { label: string; stack: string }> = {
@@ -65,7 +66,6 @@ interface A4WorkspaceProps {
   onUndoFix?: (id: string) => void;
   onOpenReportConfig: () => void;
   onOpenEvidence: () => void;
-  onOpenKaers: () => void;
   onParsePatientInfo: () => void;
   onFetchLiveLiterature: () => void;
   onCopyText: (txt: string, msg: string) => void;
@@ -92,7 +92,6 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   onUndoFix,
   onOpenReportConfig,
   onOpenEvidence,
-  onOpenKaers,
   onParsePatientInfo,
   onFetchLiveLiterature,
   onCopyText,
@@ -101,6 +100,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const [patientFieldName, setPatientFieldName] = useState('');
   const [editingDetailRaw, setEditingDetailRaw] = useState(false);
   const [expandedAdrEval, setExpandedAdrEval] = useState<number | null>(null);
+  const [zoom, setZoom] = useState(100);
+  const sheetRef = useRef<HTMLElement | null>(null);
   const composingRef = useRef(false);
   const titleRef = useRef<HTMLDivElement | null>(null);
   const detailRef = useRef<HTMLDivElement | null>(null);
@@ -108,6 +109,18 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const rubyContainerRef = useRef<HTMLDivElement | null>(null);
   const pendingCaretOffsetRef = useRef<number | null>(null);
   const editingDetailModeRef = useRef<'write' | 'proofread'>('write');
+
+  useEffect(() => {
+    const sheet = sheetRef.current;
+    if (!sheet) return;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey || event.deltaY === 0) return;
+      event.preventDefault();
+      setZoom((current) => Math.max(70, Math.min(200, current + (event.deltaY > 0 ? -10 : 10))));
+    };
+    sheet.addEventListener('wheel', onWheel, { passive: false });
+    return () => sheet.removeEventListener('wheel', onWheel);
+  }, []);
 
   // 첨삭을 시작한 시점의 쓰기 본문은 originalDetail에 보존한다. 1단계로
   // 돌아오면 현재 첨삭본이 아니라 이 원문을 보여 주어 변경 전후를 비교한다.
@@ -241,6 +254,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
     if (!container) return;
 
     const layoutRubyLabels = () => {
+      const zoomScale = zoom / 100;
       const containerRect = container.getBoundingClientRect();
       if (containerRect.width <= 0) return;
 
@@ -260,48 +274,43 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         .map((item) => ({
           ...item,
           baseRect: item.baseEl.getBoundingClientRect(),
-          natWidth: Math.max(item.rtEl.scrollWidth, item.rtEl.getBoundingClientRect().width),
+          natWidth: getRubyNaturalWidth(
+            item.rtEl.scrollWidth,
+            item.rtEl.getBoundingClientRect().width,
+            zoomScale,
+          ),
         }));
 
       // Group labels by visual line, left to right
       const lines: Array<typeof items> = [];
       for (const item of items) {
-        const line = lines.find((ln) => Math.abs(ln[0].baseRect.top - item.baseRect.top) < 12);
+        const itemTop = toRubyCssPixels(item.baseRect.top - containerRect.top, zoomScale);
+        const line = lines.find((ln) => {
+          const lineTop = toRubyCssPixels(ln[0].baseRect.top - containerRect.top, zoomScale);
+          return Math.abs(lineTop - itemTop) < 12;
+        });
         if (line) line.push(item);
         else lines.push([item]);
       }
 
       for (const line of lines) {
         line.sort((a, b) => a.baseRect.left - b.baseRect.left);
-        let prevRightEdge = containerRect.left + 4;
+        let prevRightEdge = 4;
 
         for (let idx = 0; idx < line.length; idx += 1) {
           const cur = line[idx];
           const next = line[idx + 1];
-          const hardRight = next ? next.baseRect.left - 10 : containerRect.right - 8;
-          let placedLeft = cur.baseRect.left;
-
-          if (placedLeft + cur.natWidth > hardRight) {
-            const overflow = placedLeft + cur.natWidth - hardRight;
-            const freeLeft = Math.max(0, placedLeft - prevRightEdge);
-            const shift = Math.min(overflow, freeLeft, 120);
-            placedLeft -= shift;
-          }
-
-          // 같은 줄의 앞 제안 칩과 겹치면 오른쪽으로 밀고 너비를 줄인다(한 위치에 칩이 겹쳐 보이지 않게).
-          if (placedLeft < prevRightEdge) {
-            placedLeft = prevRightEdge;
-          }
-
-          const availWidth = Math.max(30, hardRight - placedLeft);
-          cur.rtEl.style.left = `${Math.round(placedLeft - cur.baseRect.left)}px`;
-          if (cur.natWidth > availWidth) {
-            cur.rtEl.style.maxWidth = `${Math.floor(availWidth)}px`;
-          } else {
-            cur.rtEl.style.maxWidth = '';
-          }
-
-          prevRightEdge = placedLeft + Math.min(cur.natWidth, availWidth) + 10;
+          const layout = calculateRubyLabelLayout({
+            containerRect,
+            baseRect: cur.baseRect,
+            nextBaseLeft: next?.baseRect.left,
+            naturalWidth: cur.natWidth,
+            zoom: zoomScale,
+            previousRightEdge: prevRightEdge,
+          });
+          cur.rtEl.style.left = `${layout.left}px`;
+          cur.rtEl.style.maxWidth = layout.maxWidth === null ? '' : `${layout.maxWidth}px`;
+          prevRightEdge = layout.rightEdge;
         }
       }
     };
@@ -311,7 +320,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
     const ro = new ResizeObserver(() => layoutRubyLabels());
     ro.observe(container);
     return () => ro.disconnect();
-  }, [rubyMode, curCase.detail, curCase.fixes, docStyle]);
+  }, [rubyMode, curCase.detail, curCase.fixes, docStyle, zoom]);
 
   type RubySegment =
     | { kind: 'text'; text: string }
@@ -380,6 +389,10 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   ]
     .filter(Boolean)
     .join(' ');
+
+  const adjustZoom = (delta: number) => {
+    setZoom((current) => Math.max(70, Math.min(200, current + delta)));
+  };
 
   const addPatientField = () => {
     const name = patientFieldName.trim();
@@ -526,10 +539,41 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         >
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2"><line x1="3" y1="6" x2="21" y2="6" /><line x1="3" y1="12" x2="21" y2="12" /><line x1="3" y1="18" x2="21" y2="18" /></svg>
         </button>
+        <span className="tb-sep" />
+        <button
+          type="button"
+          className="tb-btn"
+          aria-label="문서 축소"
+          title="문서 축소 (Ctrl+휠)"
+          disabled={zoom === 70}
+          onClick={() => adjustZoom(-10)}
+        >
+          −
+        </button>
+        <button
+          type="button"
+          className="tb-btn tb-zoom-value"
+          aria-label={`현재 배율 ${zoom}%`}
+          title="100%로 초기화"
+          onClick={() => setZoom(100)}
+        >
+          {zoom}%
+        </button>
+        <button
+          type="button"
+          className="tb-btn"
+          aria-label="문서 확대"
+          title="문서 확대 (Ctrl+휠)"
+          disabled={zoom === 200}
+          onClick={() => adjustZoom(10)}
+        >
+          +
+        </button>
       </div>
 
       </>, toolbarHost)}
       <article
+        ref={sheetRef}
         className={sheetClasses}
         id="a4Sheet"
         style={
@@ -538,8 +582,10 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
             '--doc-size': `${docStyle.size}px`,
             '--doc-lh': String(docStyle.lineHeight),
             '--doc-align': docStyle.align,
+            '--doc-zoom': String(zoom / 100),
           } as React.CSSProperties
         }
+        data-zoom={zoom}
       >
         <div className="blank-helper-bar">
           {reportConfig.sections.patient && (
@@ -1204,7 +1250,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
               </div>
             </div>
             <div className="tbl-scroll drug-table-container">
-              <table className="a4-tight-tbl drug-table concom-table" style={{ minWidth: 640 }}>
+              <table className="a4-tight-tbl drug-table concom-table" style={{ minWidth: 900 }}>
                 <thead>
                   <tr>
                     <th style={{ width: '17%' }}>병용의약품 (함량·경로)</th>
@@ -1215,7 +1261,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                     <th style={{ width: 86 }}>종료일</th>
                     <th style={{ width: '13%' }}>투여 목적</th>
                     <th style={{ width: '16%', minWidth: 108 }}>투여 조치</th>
-                    <th>비고 (감별 사유)</th>
+                    <th style={{ minWidth: 160 }}>비고 (감별 사유)</th>
                     <th style={{ width: 20 }} />
                   </tr>
                 </thead>
@@ -1420,9 +1466,6 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         )}
       </article>
 
-      <div className="a4-footer" style={{ justifyContent: 'flex-end' }}>
-        <button type="button" className="btn-primary-sm" onClick={onOpenKaers}>KAERS 8탭 도우미</button>
-      </div>
     </section>
   );
 };

@@ -32,7 +32,7 @@ interface OnboardingWizardProps {
 const STEP_KICKERS = [
   'AI 연결',
   'API 키 가이드',
-  '인과성 기준',
+  '평가 방식',
   '보고서 문체',
   '평가 도구',
   '개인정보 보호',
@@ -385,9 +385,9 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
 
               {step === 2 && (
                 <>
-                  <h2 className="onb-card-title">인과성 평가 기준</h2>
+                  <h2 className="onb-card-title">평가 방식</h2>
                   <p className="onb-card-desc">
-                    병용약제나 지연 발현 사례에 적용할 기본 기준을 고르세요.
+                    병용약제나 지연 발현 사례에 적용할 기본 평가 방식을 고르세요.
                   </p>
                   <div className="onb-option-stack">
                     <button
@@ -396,8 +396,8 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                       onClick={() => onChangePolicy('clinical')}
                     >
                       <div>
-                        <span className="onb-choice-title">임상 실무형 (WHO-UMC 우선)</span>
-                        <span className="onb-choice-sub">발현 빈도와 시간적 선후관계가 가장 뚜렷한 주 의심약을 우선 판정합니다.</span>
+                        <span className="onb-choice-title">표준 보고</span>
+                        <span className="onb-choice-sub">시간 관계, 중단 후 경과와 대체 원인 등 입력된 근거로 WHO-UMC 등급을 계산합니다.</span>
                       </div>
                       <span className="onb-check-circle">✓</span>
                     </button>
@@ -407,19 +407,8 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                       onClick={() => onChangePolicy('strict')}
                     >
                       <div>
-                        <span className="onb-choice-title">규제 감사형 (엄격 보수 기준)</span>
-                        <span className="onb-choice-sub">병용약 배제가 불확실하거나 지연 발현이면 Possible로 보수적 하향 평가합니다.</span>
-                      </div>
-                      <span className="onb-check-circle">✓</span>
-                    </button>
-                    <button
-                      type="button"
-                      className={`onb-choice-card ${policy === 'academic' ? 'active' : ''}`}
-                      onClick={() => onChangePolicy('academic')}
-                    >
-                      <div>
-                        <span className="onb-choice-title">교육 · 연구형 (병용 비교 병기)</span>
-                        <span className="onb-choice-sub">의심약과 잠재 병용약의 문헌 빈도·기전을 나란히 비교 기술합니다.</span>
+                        <span className="onb-choice-title">엄격 규제</span>
+                        <span className="onb-choice-sub">병용약의 대체 원인이 불명확하거나 중단 후 호전이 지연되면, 다른 조건이 Probable이어도 Possible로 판정하고 EMR 주의 경고 등록을 검토하도록 안내합니다.</span>
                       </div>
                       <span className="onb-check-circle">✓</span>
                     </button>

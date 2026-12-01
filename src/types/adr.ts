@@ -1,6 +1,7 @@
 export type WorkflowStep = 1 | 2 | 3;
 export type DeskTheme = 'clean' | 'warm' | 'sage';
-export type PolicyMode = 'clinical' | 'strict' | 'academic';
+export type PolicyMode = 'clinical' | 'strict';
+export type StoredPolicyMode = PolicyMode | 'academic';
 export type ChatScope = 'write' | 'edit' | 'review';
 
 export type DocFont = 'gothic' | 'myeongjo' | 'nanum' | 'mono';
@@ -335,6 +336,15 @@ export interface CustomRule {
   enabled: boolean;
 }
 
+export interface EvaluationProfile {
+  id: string;
+  name: string;
+  policy: PolicyMode;
+  evalTools: ReportConfig['evalTools'];
+  opinionParts: ReportConfig['opinionParts'];
+  ending: ReportConfig['ending'];
+}
+
 export interface ReportConfig {
   sections: {
     patient: boolean;
@@ -363,6 +373,7 @@ export interface ReportConfig {
   };
   ending: 'concise' | 'polite';
   customRules: CustomRule[];
+  evaluationProfiles: EvaluationProfile[];
 }
 
 export interface KopsWarning {

@@ -7,6 +7,7 @@ import type {
   PatientInfoSet,
   PathBCase,
   PolicyMode,
+  StoredPolicyMode,
   ProviderStatus,
   ReportConfig,
   UserRefItem,
@@ -15,7 +16,7 @@ import { PROVIDER_GROUP_META } from '../utils/llmModels';
 
 export interface PersistedSettings {
   onboardingDone?: boolean;
-  policy?: PolicyMode;
+  policy?: StoredPolicyMode;
   llmConfig?: LlmConfig;
   reportConfig?: ReportConfig;
   docStyle?: DocStyle;

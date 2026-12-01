@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { AdrCase, DeskTheme, PolicyMode } from '../types/adr';
+import { POLICY_MODE_LABELS } from '../utils/reportConfig';
 import { Mascot } from './Mascot';
 
 interface TopHeaderProps {
@@ -175,13 +176,13 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><line x1="12" y1="18" x2="12" y2="12" /><line x1="9" y1="15" x2="15" y2="15" /></svg>
             + 새 보고서
           </button>
-          <button type="button" className="ribbon-btn" onClick={() => onOpenModal('kaers')}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="18" height="18" rx="2" /><line x1="3" y1="9" x2="21" y2="9" /><line x1="9" y1="21" x2="9" y2="9" /></svg>
-            KAERS 8탭
-          </button>
           <button type="button" className="ribbon-btn" onClick={() => onOpenModal('ref', 'wiki')}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" /><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" /></svg>
             참고자료 · 사전
+          </button>
+          <button type="button" className="ribbon-btn" onClick={() => onOpenModal('rules')}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 4h16v16H4z" /><path d="M8 8h8M8 12h8M8 16h5" /></svg>
+            규칙
           </button>
         </div>
 
@@ -198,13 +199,13 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           </button>
 
           <select
+            aria-label="평가 방식"
             className="policy-select"
             value={policy}
             onChange={(e) => onChangePolicy(e.target.value as PolicyMode)}
           >
-            <option value="clinical">정책: 임상 실무형</option>
-            <option value="strict">정책: 규제 감사형</option>
-            <option value="academic">정책: 교육·연구형</option>
+            <option value="clinical">평가 방식: {POLICY_MODE_LABELS.clinical}</option>
+            <option value="strict">평가 방식: {POLICY_MODE_LABELS.strict}</option>
           </select>
 
           <button

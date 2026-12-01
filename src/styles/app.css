@@ -667,6 +667,7 @@
     background: var(--surface); border: 1px solid var(--border);
     border-radius: 4px; box-shadow: var(--paper-shadow);
     padding: 26px 32px 34px; display: flex; flex-direction: column; gap: 13px;
+    zoom: var(--doc-zoom, 1);
   }
   .a4-doc-head {
     display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
@@ -747,30 +748,16 @@
   .cell-select-wrap select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
   .cell-select-wrap:focus-within .cell-select-text { outline: 2px solid var(--accent); outline-offset: 1px; }
   .drug-table-container { container-type: inline-size; }
-  /* A4 본문 폭(~640px 이상)에서는 표가 기본. 진짜 좁은 화면에서만 행을 카드로 펼친다. */
+  /* 좁은 문서에서도 표 구조와 가로 스크롤을 유지한다. */
   @container (max-width: 600px) {
-    .drug-table { min-width: 0 !important; display: block; border: 0; overflow: visible; }
-    .drug-table thead { display: none; }
-    .drug-table tbody { display: block; }
-    .drug-table tbody tr {
-      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 0; border: 1px solid var(--border); border-radius: 6px; margin-bottom: 10px;
-    }
-    .drug-table tbody td { min-width: 0; border: 0; padding: 6px 8px; }
-    .drug-table tbody td[data-label]::before {
-      content: attr(data-label); display: block; margin-bottom: 3px;
-      font-size: 10px; font-weight: 700; color: var(--ink-muted); line-height: 1.4;
-    }
-    .drug-table tbody td:first-child { grid-column: 1 / -1; }
-    .drug-table tbody td:last-child { grid-column: 1 / -1; text-align: right !important; }
-    .drug-table .date-mask-inp { width: 100%; max-width: 130px; text-align: left; }
-    .drug-table .cell-inp-num, .drug-table .cell-wrap:has(.cell-inp-num)::after { text-align: left; }
-    .drug-table { display: table; min-width: 640px !important; border-collapse: collapse; }
+    .drug-table { display: table; border-collapse: collapse; }
     .drug-table thead { display: table-header-group; }
     .drug-table tbody { display: table-row-group; }
     .drug-table tbody tr { display: table-row; }
     .drug-table tbody td { display: table-cell; padding: 4px; }
     .drug-table tbody td[data-label]::before { content: none; }
+    .drug-table .date-mask-inp { width: 100%; max-width: 130px; text-align: left; }
+    .drug-table .cell-inp-num, .drug-table .cell-wrap:has(.cell-inp-num)::after { text-align: left; }
   }
   .meddra-sub-code { font-size: 10px; color: var(--ink-muted); margin-top: 2px; padding-left: 4px; }
   .tbl-del-btn { font-size: 11px; color: var(--ink-muted); padding: 0 3px; }
@@ -883,6 +870,7 @@
   .tb-btn:hover { background: var(--surface-sub); color: var(--ink); }
   .tb-btn.active { background: var(--accent-soft); color: var(--accent); }
   .tb-value { min-width: 28px; text-align: center; font-size: 11.5px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .tb-zoom-value { min-width: 48px; font-variant-numeric: tabular-nums; }
   .tb-sep { width: 1px; height: 14px; background: var(--border); margin: 0 4px; }
   .a4-editor.ruby-active { line-height: 2.65; padding-top: 18px; }
   .a4-editor:focus { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 12%, transparent); }
@@ -1038,6 +1026,18 @@
   .card {
     background: var(--surface); border: 1px solid var(--border);
     border-radius: 10px; padding: 11px 12px;
+  }
+  .evaluation-card-badges {
+    display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex-wrap: wrap;
+  }
+  .evaluation-badge-existing {
+    background: var(--surface); color: var(--ink-soft); border: 1px solid var(--border);
+  }
+  .evaluation-profile-saved-group { display: grid; gap: 6px; }
+  .evaluation-profile-edit {
+    margin-left: 8px;
+    border-color: color-mix(in srgb, var(--accent) 24%, var(--border));
+    border-left: 3px solid var(--accent);
   }
   .card-head {
     display: flex; align-items: center; justify-content: space-between;

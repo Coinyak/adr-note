@@ -4,7 +4,7 @@ import { A4Workspace } from './components/A4Workspace';
 import { ChatPane } from './components/ChatPane';
 import { HomeLibrary } from './components/HomeLibrary';
 import type { MascotActivity } from './components/Mascot';
-import { Modals, type SettingsMode, type SettingsTab } from './components/Modals';
+import { Modals, type EvaluationProfileDraft, type SettingsMode, type SettingsTab } from './components/Modals';
 import { PatientInfoSets } from './components/PatientInfoSets';
 import { RightPanel } from './components/RightPanel';
 import { TopHeader } from './components/TopHeader';
@@ -98,6 +98,7 @@ import {
   undoFixAtOffset,
 } from './utils/adrUpdate';
 import { applyPatientInfoSet } from './utils/patientInfo';
+import { normalizeStoredEvaluationSettings } from './utils/reportConfig';
 import {
   applySafeAbbrText,
   parsePatientMetaFromText,
@@ -183,8 +184,9 @@ function evaluateFactsLocalFallback(
     (facts.objectiveEvidence ? 1 : 0);
   const narBand = narScore >= 9 ? 'Definite' : narScore >= 5 ? 'Probable' : narScore >= 1 ? 'Possible' : 'Doubtful';
   const saeText = facts.saeHospitalization || facts.saeMedicallyImportant ? '중대성(SAE) 해당' : '비중대';
-  const emrBox =
-    who.startsWith('Certain') || who.startsWith('Probable')
+  const emrBox = p === 'strict'
+    ? '주의 경고 라벨 등록 검토 (보수적 규제 기준)'
+    : who.startsWith('Certain') || who.startsWith('Probable')
       ? 'EMR 이상반응 알레르기 등록 권고'
       : '경과 관찰 및 재노출 주의';
   return {
@@ -305,6 +307,12 @@ type ChatProposalUndo = {
   expected: Partial<AdrCase>;
 };
 
+type EvidenceFetchResult = {
+  items: LiteratureItem[];
+  caseId: string;
+  requestId: number;
+};
+
 type ChatThreadCommitMeta = {
   parentThreadId?: string;
   sourceMessageId?: string;
@@ -343,6 +351,12 @@ export const App: React.FC = () => {
   const [showRuby, setShowRuby] = useState(true);
   const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
   const [policy, setPolicy] = useState<PolicyMode>('clinical');
+  const policyRequestSeq = useRef(0);
+  const reviewRequestSeq = useRef(0);
+  const evaluationWorkSeq = useRef(0);
+  const evidenceRequestSeq = useRef(0);
+  const latestEvidenceRequestByCase = useRef(new Map<string, number>());
+  const curCaseIdRef = useRef('');
   const [chatScope, setChatScope] = useState<ChatScope>('write');
   const [reportConfig, setReportConfig] = useState<ReportConfig>(DEFAULT_REPORT_CONFIG);
   const [patientInfoSets, setPatientInfoSets] = useState<PatientInfoSet[]>([]);
@@ -423,6 +437,7 @@ export const App: React.FC = () => {
   const urlProbeTimerRef = useRef<number | null>(null);
   const fallbackBlankCase = useMemo(() => createBlankCase(), []);
   const curCase = cases.find((c) => c.id === curCaseId) || cases[0] || fallbackBlankCase;
+  curCaseIdRef.current = curCase.id;
   const visibleMascotWork = pendingMascotWork.reduce<PendingMascotWork | undefined>((current, work) => {
     const visible = 'threadId' in work ? work.threadId === activeThreadId : work.caseId === curCase.id;
     return visible ? work : current;
@@ -477,11 +492,13 @@ export const App: React.FC = () => {
         if (savedPathB && savedPathB.length > 0) setPathBCases(savedPathB);
         if (savedRefs && savedRefs.length > 0) setUserRefs(savedRefs);
 
-        let loadedCfg = reportConfig;
-        if (savedSettings?.reportConfig) {
-          loadedCfg = { ...reportConfig, ...savedSettings.reportConfig };
-          setReportConfig(loadedCfg);
-        }
+        const normalizedEvaluation = normalizeStoredEvaluationSettings(
+          savedSettings?.policy,
+          savedSettings?.reportConfig,
+          reportConfig,
+        );
+        let loadedCfg = normalizedEvaluation.reportConfig;
+        setReportConfig(loadedCfg);
         let loadedLlm = llmConfig;
         if (savedSettings?.llmConfig) {
           loadedLlm = { ...llmConfig, ...savedSettings.llmConfig };
@@ -493,10 +510,8 @@ export const App: React.FC = () => {
             })
             .catch(() => {});
         }
-        const loadedPolicy = savedSettings?.policy ?? policy;
-        if (savedSettings?.policy) {
-          setPolicy(savedSettings.policy);
-        }
+        const loadedPolicy = normalizedEvaluation.policy;
+        setPolicy(loadedPolicy);
         const loadedDocStyle = savedSettings?.docStyle ? { ...DEFAULT_DOC_STYLE, ...savedSettings.docStyle } : docStyle;
         if (savedSettings?.docStyle) {
           setDocStyle(loadedDocStyle);
@@ -534,6 +549,15 @@ export const App: React.FC = () => {
             latestSettingsRef.current = { ...latestSettingsRef.current, reportConfig: loadedCfg };
             setReportConfig(loadedCfg);
           }
+        }
+        if (normalizedEvaluation.migratedLegacyAcademic) {
+          const normalizedSettings: PersistedSettings = {
+            ...latestSettingsRef.current,
+            policy: loadedPolicy,
+            reportConfig: loadedCfg,
+          };
+          latestSettingsRef.current = normalizedSettings;
+          saveSettingsSafe(normalizedSettings).catch(() => {});
         }
         if (savedJsons && savedJsons.length > 0) {
           const parsedCases: AdrCase[] = [];
@@ -625,6 +649,17 @@ export const App: React.FC = () => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => setToastMsg((prev) => (prev === msg ? '' : prev)), 2600);
   };
+
+  const invalidateEvidenceRequests = () => {
+    evidenceRequestSeq.current += 1;
+    latestEvidenceRequestByCase.current.clear();
+  };
+
+  const isLatestEvidenceRequest = (result: EvidenceFetchResult) => (
+    result.requestId === evidenceRequestSeq.current &&
+    latestEvidenceRequestByCase.current.get(result.caseId) === result.requestId &&
+    curCaseIdRef.current === result.caseId
+  );
 
   const updateCaseById = (
     targetId: string,
@@ -900,6 +935,7 @@ export const App: React.FC = () => {
     }
   };
   const handleCreateNewDoc = () => {
+    invalidateEvidenceRequests();
     const blank = createBlankCase();
     handleNewThread();
     setCases((prev) => [blank, ...prev]);
@@ -912,6 +948,7 @@ export const App: React.FC = () => {
   };
 
   const handleOpenDoc = (id: string) => {
+    invalidateEvidenceRequests();
     const target = cases.find((c) => c.id === id);
     if (!target) return;
     handleNewThread();
@@ -1031,6 +1068,7 @@ export const App: React.FC = () => {
   };
 
   const handleGoHome = () => {
+    invalidateEvidenceRequests();
     const isDiscardedBlank = (c: AdrCase) =>
       c.isBlank &&
       !c.title.trim() &&
@@ -1205,12 +1243,86 @@ export const App: React.FC = () => {
     );
   };
 
+  const handleApplyEvaluationConfig = async (draft: EvaluationProfileDraft) => {
+    const targetId = curCase.id;
+    const targetCase = casesRef.current.find((item) => item.id === targetId) || curCase;
+    const nextConfig: ReportConfig = {
+      ...(latestSettingsRef.current.reportConfig ?? reportConfig),
+      evalTools: { ...draft.evalTools },
+      opinionParts: { ...draft.opinionParts },
+      ending: draft.ending,
+    };
+    const rewrittenTarget = rebuildCaseTexts(targetCase, nextConfig, false);
+
+    setPolicy(draft.policy);
+    setReportConfig(nextConfig);
+    setCases((prev) => prev.map((item) => rebuildCaseTexts(item, nextConfig, false)));
+    persistSettings({ policy: draft.policy, reportConfig: nextConfig });
+
+    const requestSeq = ++policyRequestSeq.current;
+    const evaluationWorkId = ++evaluationWorkSeq.current;
+    const snapshotHash = computeReviewHash(rewrittenTarget);
+    const snapshotEval = JSON.stringify(rewrittenTarget.evalSummary);
+    const snapshotEvidence = JSON.stringify(rewrittenTarget.evidence);
+    const nextCase = await trackBackgroundWork(() => applyCaseCausalityFromFacts(
+      rewrittenTarget,
+      draft.policy,
+      undefined,
+      { recomputePairs: true },
+    ));
+    if (requestSeq !== policyRequestSeq.current || evaluationWorkId !== evaluationWorkSeq.current) return;
+
+    const latestCase = casesRef.current.find((item) => item.id === targetId);
+    if (!latestCase) return;
+    if (
+      computeReviewHash(latestCase) !== snapshotHash ||
+      JSON.stringify(latestCase.evalSummary) !== snapshotEval ||
+      JSON.stringify(latestCase.evidence) !== snapshotEvidence
+    ) {
+      showToast('평가 중 문서가 변경되어 결과를 반영하지 않았습니다. 다시 리뷰해 주세요.');
+      return;
+    }
+    updateCaseById(targetId, (current) => {
+      if (
+        evaluationWorkId !== evaluationWorkSeq.current ||
+        computeReviewHash(current) !== snapshotHash ||
+        JSON.stringify(current.evalSummary) !== snapshotEval ||
+        JSON.stringify(current.evidence) !== snapshotEvidence
+      ) return current;
+      return rebuildCaseTexts({ ...current, evalSummary: nextCase.evalSummary, aiCausalityNote: undefined }, nextConfig, false);
+    });
+  };
+
   const handleChangePolicy = async (p: PolicyMode) => {
     setPolicy(p);
     persistSettings({ policy: p });
     const targetId = curCase.id;
+    const requestSeq = ++policyRequestSeq.current;
+    const evaluationWorkId = ++evaluationWorkSeq.current;
+    const snapshotHash = computeReviewHash(curCase);
+    const snapshotEval = JSON.stringify(curCase.evalSummary);
+    const snapshotEvidence = JSON.stringify(curCase.evidence);
     const nextCase = await trackBackgroundWork(() => applyCaseCausalityFromFacts(curCase, p, undefined, { recomputePairs: true }));
-    updateCaseById(targetId, () => ({ ...nextCase, aiCausalityNote: undefined }));
+    if (requestSeq !== policyRequestSeq.current || evaluationWorkId !== evaluationWorkSeq.current) return;
+    const latestCase = casesRef.current.find((item) => item.id === targetId);
+    if (!latestCase) return;
+    if (
+      computeReviewHash(latestCase) !== snapshotHash ||
+      JSON.stringify(latestCase.evalSummary) !== snapshotEval ||
+      JSON.stringify(latestCase.evidence) !== snapshotEvidence
+    ) {
+      showToast('평가 중 문서가 변경되어 결과를 반영하지 않았습니다. 다시 리뷰해 주세요.');
+      return;
+    }
+    updateCaseById(targetId, (current) => {
+      if (
+        evaluationWorkId !== evaluationWorkSeq.current ||
+        computeReviewHash(current) !== snapshotHash ||
+        JSON.stringify(current.evalSummary) !== snapshotEval ||
+        JSON.stringify(current.evidence) !== snapshotEvidence
+      ) return current;
+      return rebuildCaseTexts({ ...current, evalSummary: nextCase.evalSummary, aiCausalityNote: undefined }, latestSettingsRef.current.reportConfig ?? reportConfig, false);
+    });
   };
 
   /** 의심약 각각(최대 4종)에 대해 문헌을 조회하고, 대응 이상반응을 반응 힌트로 넘긴다. */
@@ -1218,7 +1330,9 @@ export const App: React.FC = () => {
     target: AdrCase,
     signal?: AbortSignal,
     onProgress?: (message: string) => void
-  ): Promise<LiteratureItem[]> => {
+  ): Promise<EvidenceFetchResult> => {
+    const requestId = ++evidenceRequestSeq.current;
+    latestEvidenceRequestByCase.current.set(target.id, requestId);
     const drugs = Array.from(
       new Set(
         target.suspectRows
@@ -1242,11 +1356,11 @@ export const App: React.FC = () => {
       const lit = await fetchLiteratureSafe(
         drug, drug.split(/[(\s]/)[0].trim(), partner, reactionHint, onProgress
       ).catch(() => null);
-      if (signal?.aborted) break;
+      if (signal?.aborted || requestId !== evidenceRequestSeq.current) break;
       onProgress?.(lit ? `조회 완료 · ${drug} · 결과 ${lit.length}건` : `문헌 응답 없음 · ${drug}`);
       if (lit?.length) collected.push(...lit);
     }
-    return collected;
+    return { items: collected, caseId: target.id, requestId };
   };
 
   const runEditProofread = async (userPrompt?: string, parentSignal?: AbortSignal): Promise<{
@@ -1411,8 +1525,31 @@ export const App: React.FC = () => {
     formatError?: boolean;
     error?: string;
     offlinePreview?: boolean;
+    superseded?: boolean;
   }> => {
     const snap = casesRef.current.find((c) => c.id === curCase.id) || curCase;
+    const reviewRequestId = ++reviewRequestSeq.current;
+    const evaluationWorkId = ++evaluationWorkSeq.current;
+    const reviewSnapshotHash = computeReviewHash(snap);
+    const reviewSnapshotEval = JSON.stringify(snap.evalSummary);
+    const reviewSnapshotPendingProposals = JSON.stringify(snap.pendingProposals || []);
+    const reviewSnapshotEvidence = JSON.stringify(snap.evidence);
+    const hasReviewSnapshotChanged = (target: AdrCase) => (
+      computeReviewHash(target) !== reviewSnapshotHash ||
+      JSON.stringify(target.evalSummary) !== reviewSnapshotEval ||
+      JSON.stringify(target.pendingProposals || []) !== reviewSnapshotPendingProposals ||
+      JSON.stringify(target.evidence) !== reviewSnapshotEvidence
+    );
+    const isLatestReviewRequest = () => (
+      reviewRequestId === reviewRequestSeq.current &&
+      evaluationWorkId === evaluationWorkSeq.current
+    );
+    const supersededResult = () => ({
+      ok: false,
+      summary: '새 평가·리뷰 요청으로 이전 결과를 반영하지 않았습니다.',
+      meta: '이전 요청 무시',
+      superseded: true,
+    });
     const reviewThread = activeThreadIdRef.current;
     const controller = opts?.controller ?? new AbortController();
     const signal = controller.signal;
@@ -1462,6 +1599,7 @@ export const App: React.FC = () => {
         });
         if (live.ok || !live.offlinePreview) recordTime('AI', aiStarted);
         if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
+        if (!isLatestReviewRequest()) return supersededResult();
 
         if (live.ok) {
           aiMeta = `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`;
@@ -1529,17 +1667,19 @@ export const App: React.FC = () => {
 
       // Live literature for every suspect drug (reaction-matched paragraphs when available)
       const literatureStarted = performance.now();
-      const collectedLit = await new Promise<LiteratureItem[]>((resolve) => {
-        const done = (items: LiteratureItem[]) => { signal.removeEventListener('abort', abort); resolve(items); };
-        const abort = () => done([]);
+      const evidenceResult = await new Promise<EvidenceFetchResult>((resolve) => {
+        const empty = (): EvidenceFetchResult => ({ items: [], caseId: working.id, requestId: -1 });
+        const done = (result: EvidenceFetchResult) => { signal.removeEventListener('abort', abort); resolve(result); };
+        const abort = () => done(empty());
         signal.addEventListener('abort', abort, { once: true });
-        void fetchEvidenceForCase(working, signal, reportProgress).then(done, () => done([]));
+        void fetchEvidenceForCase(working, signal, reportProgress).then(done, () => done(empty()));
         if (signal.aborted) abort();
       });
       recordTime('문헌 조회', literatureStarted);
       if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
-      if (collectedLit.length > 0) {
-        working = { ...working, evidence: collectedLit };
+      if (!isLatestReviewRequest()) return supersededResult();
+      if (isLatestEvidenceRequest(evidenceResult) && evidenceResult.items.length > 0) {
+        working = { ...working, evidence: evidenceResult.items };
         changedCount += 1;
       }
 
@@ -1586,8 +1726,18 @@ export const App: React.FC = () => {
           doubts: [...preservedDoubts, ...valDoubts],
         },
       };
+      if (!isLatestReviewRequest()) return supersededResult();
+      const latestCase = casesRef.current.find((item) => item.id === snap.id);
+      if (!latestCase || hasReviewSnapshotChanged(latestCase)) {
+        const message = '리뷰 중 문서·평가·문헌 또는 제안이 변경되어 결과를 반영하지 않았습니다. 최신 상태로 다시 리뷰해 주세요.';
+        setReviewError(message);
+        showToast(message);
+        return { ok: false, summary: message, meta: '변경 감지로 반영 중단' };
+      }
       finalCase.reviewedHash = computeReviewHash(finalCase);
-      updateCaseById(snap.id, () => finalCase);
+      updateCaseById(snap.id, (current) => (
+        isLatestReviewRequest() && !hasReviewSnapshotChanged(current) ? finalCase : current
+      ));
 
       const pairEvals = finalCase.evalSummary.pairEvals || [];
       const pairLines = pairEvals.map((p, i) =>
@@ -1616,7 +1766,7 @@ export const App: React.FC = () => {
       };
     } finally {
       stopMascotWork?.();
-      setReviewBusy(false);
+      if (reviewRequestId === reviewRequestSeq.current) setReviewBusy(false);
     }
   };
 
@@ -1907,7 +2057,7 @@ export const App: React.FC = () => {
 
       if (intent === 'report' && effectiveScope === 'review' && !readOnlyRequest) {
         const res = await runReview({ userPrompt: fullUserPrompt, controller });
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || res.superseded) return;
         const latestMsgs = chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
         const replyText = res.offlinePreview
           ? '웹 미리보기 모드에서는 규칙 엔진으로 인과성을 판정했습니다. AI 검토의견은 데스크톱 앱에서 연결 후 생성됩니다.'
@@ -2357,7 +2507,6 @@ export const App: React.FC = () => {
           }
           onOpenReportConfig={() => setActiveModal('reportConfig')}
           onOpenEvidence={() => setActiveModal('evidence')}
-          onOpenKaers={() => setActiveModal('kaers')}
           onParsePatientInfo={() => {
             updateCurCase((p) => {
               const nextMeta = parsePatientMetaFromText(p.detail, p.meta);
@@ -2377,9 +2526,10 @@ export const App: React.FC = () => {
           }}
           onFetchLiveLiterature={() => {
             const targetId = curCase.id;
-            void trackBackgroundWork(() => fetchEvidenceForCase(curCase)).then((live) => {
-              if (live.length) {
-                updateCaseById(targetId, (p) => ({ ...p, evidence: live }));
+            void trackBackgroundWork(() => fetchEvidenceForCase(curCase)).then((result) => {
+              if (!isLatestEvidenceRequest(result)) return;
+              if (result.items.length) {
+                updateCaseById(targetId, (p) => ({ ...p, evidence: result.items }));
                 showToast('의심약별 문헌 근거를 갱신했습니다.');
               } else {
                 showToast('문헌 링크와 인용 근거를 확인했습니다.');
@@ -2430,15 +2580,17 @@ export const App: React.FC = () => {
           onRunEdit={() => { void runEditProofread(); }}
           onRunReview={() => { void runReview(); }}
           onOpenReportConfig={() => setActiveModal('reportConfig')}
+          onOpenKaers={() => setActiveModal('kaers')}
           onOpenEvalModal={(tab) => { setEvalTab(tab); setActiveModal('eval'); }}
           onOpenRefModal={(t) => { setModalSubTab(t); setActiveModal('ref'); }}
           onOpenTimelineModal={() => setActiveModal('timeline')}
           onOpenEvidenceModal={() => setActiveModal('evidence')}
           onFetchLiveLiterature={() => {
             const targetId = curCase.id;
-            void trackBackgroundWork(() => fetchEvidenceForCase(curCase)).then((live) => {
-              if (live.length) {
-                updateCaseById(targetId, (p) => ({ ...p, evidence: live }));
+            void trackBackgroundWork(() => fetchEvidenceForCase(curCase)).then((result) => {
+              if (!isLatestEvidenceRequest(result)) return;
+              if (result.items.length) {
+                updateCaseById(targetId, (p) => ({ ...p, evidence: result.items }));
                 showToast('의심약별 문헌 근거를 갱신했습니다.');
               } else {
                 showToast('문헌 링크와 인용 근거를 확인했습니다.');
@@ -2652,6 +2804,7 @@ export const App: React.FC = () => {
         curCase={curCase}
         policy={policy}
         onChangePolicy={(p) => { void handleChangePolicy(p); }}
+        onApplyEvaluationConfig={(draft) => { void handleApplyEvaluationConfig(draft); }}
         reportConfig={reportConfig}
         setReportConfig={updateReportConfig}
         llmConfig={llmConfig}
@@ -2699,7 +2852,7 @@ export const App: React.FC = () => {
           </button>
         </div>
       ) : (
-        toastMsg && <div className="toast show">{toastMsg}</div>
+        toastMsg && <div className="toast show" role="status" aria-live="polite">{toastMsg}</div>
       )}
     </>
   );

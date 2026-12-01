@@ -781,7 +781,7 @@ export function buildDynamicConditions(
     out.push({
       term: 'Dechallenge 엄격 기준',
       tip: '투약 중단 후 수일 이상 지연된 경과나 잔존 증상이 있으면 엄격 감사 기준에서는 인과성 점수를 보수적으로 판정합니다.',
-      result: '규제 감사형 시 1단계 하향',
+      result: '엄격 규제 시 1단계 하향',
     });
   }
   return out.slice(0, 3);
