@@ -353,6 +353,7 @@ export const App: React.FC = () => {
   const [policy, setPolicy] = useState<PolicyMode>('clinical');
   const policyRequestSeq = useRef(0);
   const reviewRequestSeq = useRef(0);
+  const evaluationWorkSeq = useRef(0);
   const evidenceRequestSeq = useRef(0);
   const latestEvidenceRequestByCase = useRef(new Map<string, number>());
   const curCaseIdRef = useRef('');
@@ -1259,6 +1260,7 @@ export const App: React.FC = () => {
     persistSettings({ policy: draft.policy, reportConfig: nextConfig });
 
     const requestSeq = ++policyRequestSeq.current;
+    const evaluationWorkId = ++evaluationWorkSeq.current;
     const snapshotHash = computeReviewHash(rewrittenTarget);
     const snapshotEval = JSON.stringify(rewrittenTarget.evalSummary);
     const snapshotEvidence = JSON.stringify(rewrittenTarget.evidence);
@@ -1268,7 +1270,7 @@ export const App: React.FC = () => {
       undefined,
       { recomputePairs: true },
     ));
-    if (requestSeq !== policyRequestSeq.current) return;
+    if (requestSeq !== policyRequestSeq.current || evaluationWorkId !== evaluationWorkSeq.current) return;
 
     const latestCase = casesRef.current.find((item) => item.id === targetId);
     if (!latestCase) return;
@@ -1282,6 +1284,7 @@ export const App: React.FC = () => {
     }
     updateCaseById(targetId, (current) => {
       if (
+        evaluationWorkId !== evaluationWorkSeq.current ||
         computeReviewHash(current) !== snapshotHash ||
         JSON.stringify(current.evalSummary) !== snapshotEval ||
         JSON.stringify(current.evidence) !== snapshotEvidence
@@ -1295,11 +1298,12 @@ export const App: React.FC = () => {
     persistSettings({ policy: p });
     const targetId = curCase.id;
     const requestSeq = ++policyRequestSeq.current;
+    const evaluationWorkId = ++evaluationWorkSeq.current;
     const snapshotHash = computeReviewHash(curCase);
     const snapshotEval = JSON.stringify(curCase.evalSummary);
     const snapshotEvidence = JSON.stringify(curCase.evidence);
     const nextCase = await trackBackgroundWork(() => applyCaseCausalityFromFacts(curCase, p, undefined, { recomputePairs: true }));
-    if (requestSeq !== policyRequestSeq.current) return;
+    if (requestSeq !== policyRequestSeq.current || evaluationWorkId !== evaluationWorkSeq.current) return;
     const latestCase = casesRef.current.find((item) => item.id === targetId);
     if (!latestCase) return;
     if (
@@ -1312,6 +1316,7 @@ export const App: React.FC = () => {
     }
     updateCaseById(targetId, (current) => {
       if (
+        evaluationWorkId !== evaluationWorkSeq.current ||
         computeReviewHash(current) !== snapshotHash ||
         JSON.stringify(current.evalSummary) !== snapshotEval ||
         JSON.stringify(current.evidence) !== snapshotEvidence
@@ -1524,12 +1529,22 @@ export const App: React.FC = () => {
   }> => {
     const snap = casesRef.current.find((c) => c.id === curCase.id) || curCase;
     const reviewRequestId = ++reviewRequestSeq.current;
+    const evaluationWorkId = ++evaluationWorkSeq.current;
     const reviewSnapshotHash = computeReviewHash(snap);
+    const reviewSnapshotEval = JSON.stringify(snap.evalSummary);
     const reviewSnapshotEvidence = JSON.stringify(snap.evidence);
-    const isLatestReviewRequest = () => reviewRequestId === reviewRequestSeq.current;
+    const hasReviewSnapshotChanged = (target: AdrCase) => (
+      computeReviewHash(target) !== reviewSnapshotHash ||
+      JSON.stringify(target.evalSummary) !== reviewSnapshotEval ||
+      JSON.stringify(target.evidence) !== reviewSnapshotEvidence
+    );
+    const isLatestReviewRequest = () => (
+      reviewRequestId === reviewRequestSeq.current &&
+      evaluationWorkId === evaluationWorkSeq.current
+    );
     const supersededResult = () => ({
       ok: false,
-      summary: '새 리뷰 요청으로 이전 리뷰 결과를 반영하지 않았습니다.',
+      summary: '새 평가·리뷰 요청으로 이전 결과를 반영하지 않았습니다.',
       meta: '이전 요청 무시',
       superseded: true,
     });
@@ -1711,18 +1726,16 @@ export const App: React.FC = () => {
       };
       if (!isLatestReviewRequest()) return supersededResult();
       const latestCase = casesRef.current.find((item) => item.id === snap.id);
-      if (
-        !latestCase ||
-        computeReviewHash(latestCase) !== reviewSnapshotHash ||
-        JSON.stringify(latestCase.evidence) !== reviewSnapshotEvidence
-      ) {
-        const message = '리뷰 중 문서 또는 문헌이 변경되어 결과를 반영하지 않았습니다. 최신 문서로 다시 리뷰해 주세요.';
+      if (!latestCase || hasReviewSnapshotChanged(latestCase)) {
+        const message = '리뷰 중 문서·평가 또는 문헌이 변경되어 결과를 반영하지 않았습니다. 최신 상태로 다시 리뷰해 주세요.';
         setReviewError(message);
         showToast(message);
         return { ok: false, summary: message, meta: '변경 감지로 반영 중단' };
       }
       finalCase.reviewedHash = computeReviewHash(finalCase);
-      updateCaseById(snap.id, () => finalCase);
+      updateCaseById(snap.id, (current) => (
+        isLatestReviewRequest() && !hasReviewSnapshotChanged(current) ? finalCase : current
+      ));
 
       const pairEvals = finalCase.evalSummary.pairEvals || [];
       const pairLines = pairEvals.map((p, i) =>
@@ -1751,7 +1764,7 @@ export const App: React.FC = () => {
       };
     } finally {
       stopMascotWork?.();
-      if (isLatestReviewRequest()) setReviewBusy(false);
+      if (reviewRequestId === reviewRequestSeq.current) setReviewBusy(false);
     }
   };
 

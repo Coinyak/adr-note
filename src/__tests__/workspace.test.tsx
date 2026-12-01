@@ -2186,7 +2186,7 @@ describe('ADR Note workspace & home library integration', () => {
 
       await waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
       const raceNotice = await within(rightPane).findByText(
-        '리뷰 중 문서 또는 문헌이 변경되어 결과를 반영하지 않았습니다. 최신 문서로 다시 리뷰해 주세요.',
+        '리뷰 중 문서·평가 또는 문헌이 변경되어 결과를 반영하지 않았습니다. 최신 상태로 다시 리뷰해 주세요.',
       );
       expect(raceNotice).toBeInTheDocument();
       expect(title.textContent).toBe('리뷰 중 사용자가 수정한 합성 제목');
@@ -2251,6 +2251,162 @@ describe('ADR Note workspace & home library integration', () => {
     }
   });
 
+  test('리뷰 중 수동 평가를 바꾸면 늦은 리뷰 결과로 덮어쓰지 않는다', async () => {
+    let finishReview!: (result: tauriBridge.LlmChatSafeResult) => void;
+    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementationOnce(
+      () => new Promise((resolve) => { finishReview = resolve; }),
+    );
+    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([]);
+    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
+    try {
+      render(<App />);
+      await act(async () => { await Promise.resolve(); });
+      loadSamplesAndOpenFirstFromHome();
+      const rightPane = document.getElementById('rightPane') as HTMLElement;
+      fireEvent.click(within(rightPane).getByRole('button', { name: '자동 판정' }));
+      await waitFor(() => expect(chat).toHaveBeenCalledOnce());
+
+      fireEvent.click(within(rightPane).getByRole('button', { name: /WHO-UMC 등급/ }));
+      const evalModal = screen.getByTestId('eval-checklist-modal');
+      fireEvent.change(within(evalModal).getByLabelText('WHO-UMC 수동 등급'), {
+        target: { value: 'Certain (확실함)' },
+      });
+      await waitFor(() => {
+        expect(within(rightPane).getByRole('button', { name: /WHO-UMC 등급/ })).toHaveTextContent('Certain');
+      });
+
+      await act(async () => {
+        finishReview({
+          ok: true,
+          data: {
+            reply: '```adr-update\n{"opinion":"늦은 리뷰의 합성 검토의견"}\n```',
+            providerUsed: 'test',
+            phiMasked: false,
+          },
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect(within(rightPane).getByRole('button', { name: /WHO-UMC 등급/ })).toHaveTextContent('Certain');
+      expect(screen.getByTestId('opinion-editor')).not.toHaveTextContent('늦은 리뷰의 합성 검토의견');
+      expect(await within(rightPane).findByText('리뷰 중 문서·평가 또는 문헌이 변경되어 결과를 반영하지 않았습니다. 최신 상태로 다시 리뷰해 주세요.')).toBeInTheDocument();
+    } finally {
+      chat.mockRestore();
+      lookup.mockRestore();
+      evaluate.mockRestore();
+    }
+  });
+
+  test('리뷰보다 나중에 시작한 평가 방식 변경만 반영한다', async () => {
+    let finishReview!: (result: tauriBridge.LlmChatSafeResult) => void;
+    let finishPolicy!: (value: tauriBridge.CausalityEvaluationResult | null) => void;
+    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementationOnce(
+      () => new Promise((resolve) => { finishReview = resolve; }),
+    );
+    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe')
+      .mockImplementationOnce(() => new Promise((resolve) => { finishPolicy = resolve; }))
+      .mockResolvedValue(null);
+    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([]);
+    try {
+      render(<App />);
+      await act(async () => { await Promise.resolve(); });
+      loadSamplesAndOpenFirstFromHome();
+      const rightPane = document.getElementById('rightPane') as HTMLElement;
+      fireEvent.click(within(rightPane).getByRole('button', { name: '자동 판정' }));
+      await waitFor(() => expect(chat).toHaveBeenCalledOnce());
+      fireEvent.change(getTopPolicySelect(), { target: { value: 'strict' } });
+      await waitFor(() => expect(evaluate).toHaveBeenCalledOnce());
+
+      await act(async () => {
+        finishReview({
+          ok: true,
+          data: {
+            reply: '```adr-update\n{"title":"오래된 리뷰 합성 제목","opinion":"오래된 리뷰 합성 검토의견"}\n```',
+            providerUsed: 'test',
+            phiMasked: false,
+          },
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      await act(async () => {
+        finishPolicy({
+          policy: 'strict',
+          whoGrade: 'Strict latest',
+          korScore: 2,
+          korGrade: 'Possible',
+          naranjoScore: 1,
+          naranjoGrade: 'Possible',
+          ctcaeSummary: 'latest',
+          emrLabelAdvice: 'latest',
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      await waitFor(() => expect(within(rightPane).getByText('Strict latest')).toBeInTheDocument());
+      expect(document.querySelector('.a4-doc-title')).not.toHaveTextContent('오래된 리뷰 합성 제목');
+      expect(screen.getByTestId('opinion-editor')).not.toHaveTextContent('오래된 리뷰 합성 검토의견');
+      expect(within(rightPane).getByRole('button', { name: '자동 판정' })).toBeEnabled();
+    } finally {
+      chat.mockRestore();
+      lookup.mockRestore();
+      evaluate.mockRestore();
+    }
+  });
+
+  test('평가 방식 변경보다 나중에 시작한 리뷰만 반영한다', async () => {
+    let finishReview!: (result: tauriBridge.LlmChatSafeResult) => void;
+    let finishPolicy!: (value: tauriBridge.CausalityEvaluationResult | null) => void;
+    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe')
+      .mockImplementationOnce(() => new Promise((resolve) => { finishPolicy = resolve; }))
+      .mockResolvedValue(null);
+    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementationOnce(
+      () => new Promise((resolve) => { finishReview = resolve; }),
+    );
+    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([]);
+    try {
+      render(<App />);
+      await act(async () => { await Promise.resolve(); });
+      loadSamplesAndOpenFirstFromHome();
+      const rightPane = document.getElementById('rightPane') as HTMLElement;
+      fireEvent.change(getTopPolicySelect(), { target: { value: 'strict' } });
+      await waitFor(() => expect(evaluate).toHaveBeenCalledOnce());
+      fireEvent.click(within(rightPane).getByRole('button', { name: '자동 판정' }));
+      await waitFor(() => expect(chat).toHaveBeenCalledOnce());
+
+      await act(async () => {
+        finishPolicy({
+          policy: 'strict',
+          whoGrade: 'Strict stale',
+          korScore: 99,
+          korGrade: 'Stale',
+          naranjoScore: 99,
+          naranjoGrade: 'Stale',
+          ctcaeSummary: 'stale',
+          emrLabelAdvice: 'stale',
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      await act(async () => {
+        finishReview({
+          ok: true,
+          data: {
+            reply: '```adr-update\n{"title":"최신 리뷰 합성 제목","opinion":"최신 리뷰 합성 검토의견"}\n```',
+            providerUsed: 'test',
+            phiMasked: false,
+          },
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      await waitFor(() => expect(document.querySelector('.a4-doc-title')).toHaveTextContent('최신 리뷰 합성 제목'));
+      expect(screen.getByTestId('opinion-editor')).toHaveTextContent('최신 리뷰 합성 검토의견');
+      expect(within(rightPane).queryByText('Strict stale')).not.toBeInTheDocument();
+    } finally {
+      chat.mockRestore();
+      lookup.mockRestore();
+      evaluate.mockRestore();
+    }
+  });
   test('평가 방식 요청이 역순으로 완료되면 최신 요청 결과만 반영한다', async () => {
     let finishStrict: ((value: tauriBridge.CausalityEvaluationResult | null) => void) | undefined;
     let finishClinical: ((value: tauriBridge.CausalityEvaluationResult | null) => void) | undefined;
