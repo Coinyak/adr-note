@@ -437,9 +437,6 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
           {reviewStale && (
             <span className="review-stale-badge">리뷰 이후 변경됨</span>
           )}
-          <button type="button" className="btn-ghost-sm" onClick={onOpenReportConfig}>
-            양식 설정
-          </button>
           {curStep >= 2 && (
             <button
               type="button"

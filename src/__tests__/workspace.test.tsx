@@ -128,6 +128,7 @@ describe('ADR Note workspace & home library integration', () => {
     const referenceButton = within(actionsLeft).getByRole('button', { name: '참고자료 · 사전' });
     const rulesButton = within(actionsLeft).getByRole('button', { name: '평가 방식 · 규칙' });
     expect(within(actionsLeft).queryByRole('button', { name: '규칙' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '양식 설정' })).not.toBeInTheDocument();
     expect(rulesButton.parentElement).toContainElement(referenceButton);
 
     fireEvent.click(rulesButton);
@@ -1124,7 +1125,7 @@ describe('ADR Note workspace & home library integration', () => {
     const opinionEditor = screen.getByTestId('opinion-editor');
     expect(opinionEditor.textContent).toContain('WHO-UMC');
 
-    fireEvent.click(screen.getByRole('button', { name: '양식 설정' }));
+    fireEvent.click(screen.getByRole('button', { name: '평가 방식 · 규칙' }));
     fireEvent.click(screen.getByRole('button', { name: /\+ WHO-UMC로 평가하되/ }));
     fireEvent.click(screen.getByRole('button', { name: /\+ 검토의견은 존댓말로 작성해라/ }));
 
@@ -1516,7 +1517,7 @@ describe('ADR Note workspace & home library integration', () => {
     opinionEditor.textContent = '사용자가 직접 수정한 검토의견';
     fireEvent.blur(opinionEditor);
 
-    fireEvent.click(screen.getByRole('button', { name: '양식 설정' }));
+    fireEvent.click(screen.getByRole('button', { name: '평가 방식 · 규칙' }));
     const reportModal = document.getElementById('modalReportConfig')!;
     fireEvent.click(within(reportModal).getByLabelText('6. 병용의약품 (KAERS 표)'));
     expect(opinionEditor.textContent).toBe('사용자가 직접 수정한 검토의견');
