@@ -77,6 +77,31 @@ export function buildQuestionSystemPrompt(history: string, rules: string, report
     .join('\n\n');
 }
 
+/**
+ * 선조회된 공식 문헌 근거를 리뷰 프롬프트용 텍스트로 정리한다.
+ * 본문 미추출 링크 폴백은 인용 문구 생성을 막도록 명시적으로 구분한다.
+ */
+export function formatOfficialEvidenceBlock(evidence: AdrCase['evidence']): string {
+  if (!evidence.length) return '';
+  return evidence
+    .slice(0, 8)
+    .map((item) => {
+      const status = item.status || '';
+      const isLinkOnly =
+        status.includes('본문 미추출') ||
+        (status.includes('직접 링크 연결됨') &&
+          !/(실시간 확인됨|공신력|학술 문헌|캐시 조회|기재)/.test(status));
+      if (isLinkOnly) {
+        return `- [${item.role}] ${item.drug}: 공식 페이지 링크만 연결됨(허가사항 본문 미추출 — 인용 문구를 추정하지 말 것)`;
+      }
+      const sourceLabel = item.sourceLabel.replace(/\s*↗$/, '').trim();
+      const excerpt = item.quote.trim().slice(0, 350);
+      const urlSuffix = item.url ? ` [${item.url}]` : '';
+      return `- [${item.role}] ${item.drug} (${sourceLabel}): ${excerpt}${urlSuffix}`;
+    })
+    .join('\n');
+}
+
 export function buildReportSystemPrompt(params: {
   history: string;
   scope: ChatScope;
@@ -86,8 +111,9 @@ export function buildReportSystemPrompt(params: {
   curCase: AdrCase;
   readOnly?: boolean;
   reportRules?: string[];
+  evidence?: AdrCase['evidence'];
 }): string {
-  const { history, scope, reportConfig, userRefs, pathBCases, curCase, readOnly = false, reportRules = [] } = params;
+  const { history, scope, reportConfig, userRefs, pathBCases, curCase, readOnly = false, reportRules = [], evidence = [] } = params;
   const scopeLabel =
     scope === 'write' ? '쓰기 (초안 작성)' : scope === 'edit' ? '첨삭 (맞춤법·임상 표현)' : '리뷰 (인과성·문헌 검토)';
   const rules = reportConfig.customRules.filter((r) => r.enabled).map((r) => `- ${r.text}`).join('\n');
@@ -146,6 +172,7 @@ export function buildReportSystemPrompt(params: {
       history ? `[최근 대화]\n${history}` : '',
     ].filter(Boolean).join('\n\n');
   }
+  const officialEvidence = scope === 'review' && evidence.length > 0 ? formatOfficialEvidenceBlock(evidence) : '';
   const scopeRule = readOnly
     ? [
         '- 이번 요청은 읽기 전용이다. 현재 보고서를 참고해 요약 또는 본문 초안을 채팅에 보여 주기만 한다.',
@@ -153,7 +180,12 @@ export function buildReportSystemPrompt(params: {
       ]
     : scope === 'write'
       ? ['- 보고서에 들어갈 문장은 그대로 붙여넣을 수 있는 완성된 문장으로 쓴다. 쓰기 단계에서는 제목과 상세내용만 작성하고 환자 정보·표·검토의견을 만들거나 변경하지 않는다.']
-      : ['- 보고서에 들어갈 문장은 그대로 붙여넣을 수 있는 완성된 문장으로 쓰고, 인과성 근거(시간적 선후관계, 탈중단/재투여, 대체원인, 문헌)를 명확히 정리한다.'];
+      : [
+          '- 보고서에 들어갈 문장은 그대로 붙여넣을 수 있는 완성된 문장으로 쓰고, 인과성 근거(시간적 선후관계, 탈중단/재투여, 대체원인, 문헌)를 명확히 정리한다.',
+          officialEvidence
+            ? '- 검토의견에 문헌·허가사항·PMID·DOI를 인용할 때는 [조회된 공식 문헌 근거] 또는 [참고자료]에 실제 제공된 출처만 인용하고, 제공되지 않은 PMID·DOI·라벨 문구를 임의로 생성하지 않는다.'
+            : '- 검토의견에 문헌·허가사항·PMID·DOI를 인용할 때는 [참고자료]에 실제 제공된 출처만 인용하고, 제공되지 않은 PMID·DOI·라벨 문구를 임의로 생성하지 않는다.',
+        ];
   return [
     '너는 약물이상반응(ADR) 보고서 작성 도구 "ADR Note"에 들어 있는 임상약학 AI 도우미다.',
     CHAT_STYLE_RULES,
@@ -175,6 +207,7 @@ export function buildReportSystemPrompt(params: {
     tempRules ? `[이번 보고서 임시 규칙]\n${tempRules}` : '',
     refs ? `[참고자료]\n${refs}` : '',
     examples ? `[사용자의 과거 작성 예시 — 문체와 정리 방식만 참고]\n${examples}` : '',
+    officialEvidence ? `[조회된 공식 문헌 근거]\n${officialEvidence}` : '',
     `[현재 보고서]\n${caseBlock}`,
     history ? `[최근 대화]\n${history}` : '',
   ]

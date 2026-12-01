@@ -15,6 +15,7 @@ import {
   SAMPLE_CASES,
 } from './data/seedCases';
 import {
+  auditCitationsSafe,
   checkAppUpdateSafe,
   type AppUpdateInfo,
   deleteCaseSafe,
@@ -100,6 +101,13 @@ import {
   undoFixAtOffset,
 } from './utils/adrUpdate';
 import { applyPatientInfoSet } from './utils/patientInfo';
+import {
+  buildLiteratureTargetKey,
+  collectCaseLiteratureTargets,
+  collectCitationExpectedTerms,
+  extractEnglishGeneric,
+  hasCitationIdentifier,
+} from './utils/drugQuery';
 import { normalizeStoredEvaluationSettings } from './utils/reportConfig';
 import {
   applySafeAbbrText,
@@ -313,6 +321,7 @@ type EvidenceFetchResult = {
   items: LiteratureItem[];
   caseId: string;
   requestId: number;
+  queriedKeys: string[];
 };
 
 type ChatThreadCommitMeta = {
@@ -439,6 +448,7 @@ export const App: React.FC = () => {
     chatThreads,
   });
   const providerProbeSeqRef = useRef(0);
+  const citationAuditSeqRef = useRef(0);
   const urlProbeTimerRef = useRef<number | null>(null);
   const fallbackBlankCase = useMemo(() => createBlankCase(), []);
   const curCase = cases.find((c) => c.id === curCaseId) || cases[0] || fallbackBlankCase;
@@ -1334,38 +1344,65 @@ export const App: React.FC = () => {
   const fetchEvidenceForCase = async (
     target: AdrCase,
     signal?: AbortSignal,
-    onProgress?: (message: string) => void
+    onProgress?: (message: string) => void,
+    excludeKeys?: Set<string>
   ): Promise<EvidenceFetchResult> => {
+    const allTargets = collectCaseLiteratureTargets(target, getDerivedDrug(target));
+    const list = excludeKeys
+      ? allTargets.filter((item) => !excludeKeys.has(buildLiteratureTargetKey(item)))
+      : allTargets;
+    if (list.length === 0) {
+      return { items: [], caseId: target.id, requestId: -1, queriedKeys: [] };
+    }
     const requestId = ++evidenceRequestSeq.current;
     latestEvidenceRequestByCase.current.set(target.id, requestId);
-    const drugs = Array.from(
-      new Set(
-        target.suspectRows
-          .filter((s) => !isPlaceholderText(s.drug))
-          .map((s) => s.drug.split(/[+(,]/)[0].trim())
-          .filter(Boolean)
-      )
-    ).slice(0, 4);
-    const fallbackDrug = getDerivedDrug(target);
-    const list = drugs.length > 0 ? drugs : fallbackDrug ? [fallbackDrug] : [];
     const collected: LiteratureItem[] = [];
+    const queriedKeys: string[] = [];
     for (let idx = 0; idx < list.length; idx += 1) {
       if (signal?.aborted) break;
-      const drug = list[idx];
-      const reactionHint = target.adrRows[idx]?.term || target.adrRows[0]?.term || '';
-      onProgress?.(`문헌 조회 (${idx + 1}/${list.length}) · ${[drug, reactionHint].filter(Boolean).join(' · ')}`);
-      const partner =
-        idx === 0
-          ? target.concomRows.find((r) => /상호작용|interact/i.test(r.note))?.drug
+      const item = list[idx];
+      const origIdx = allTargets.indexOf(item);
+      const reactionHint = target.adrRows[origIdx >= 0 ? origIdx : idx]?.term || target.adrRows[0]?.term || '';
+      onProgress?.(`문헌 조회 (${idx + 1}/${list.length}) · ${[item.displayDrug, reactionHint].filter(Boolean).join(' · ')}`);
+      const partnerRow =
+        idx === 0 && !excludeKeys?.size
+          ? target.concomRows.find((r) => /상호작용|interact/i.test(r.note))
           : undefined;
+      const partner = partnerRow
+        ? extractEnglishGeneric(partnerRow.drug, partnerRow.kpicQuery) || partnerRow.drug
+        : undefined;
       const lit = await fetchLiteratureSafe(
-        drug, drug.split(/[(\s]/)[0].trim(), partner, reactionHint, onProgress
+        item.drugQuery, item.genericEn, partner, reactionHint, onProgress
       ).catch(() => null);
       if (signal?.aborted || requestId !== evidenceRequestSeq.current) break;
-      onProgress?.(lit ? `조회 완료 · ${drug} · 결과 ${lit.length}건` : `문헌 응답 없음 · ${drug}`);
+      queriedKeys.push(buildLiteratureTargetKey(item));
+      onProgress?.(lit ? `조회 완료 · ${item.displayDrug} · 결과 ${lit.length}건` : `문헌 응답 없음 · ${item.displayDrug}`);
       if (lit?.length) collected.push(...lit);
     }
-    return { items: collected, caseId: target.id, requestId };
+    return { items: collected, caseId: target.id, requestId, queriedKeys };
+  };
+
+  const handleAuditCitations = async (target: AdrCase) => {
+    const auditText = [target.opinion, target.detail].filter(Boolean).join('\n');
+    const targetId = target.id;
+    const seq = ++citationAuditSeqRef.current;
+    if (!hasCitationIdentifier(auditText)) {
+      if (target.citationAudits?.length) {
+        updateCaseById(targetId, (p) => ({ ...p, citationAudits: undefined }));
+      }
+      showToast('검토의견과 본문에 확인할 PMID·DOI 인용이 없습니다.');
+      return;
+    }
+    const audits = await trackBackgroundWork(() =>
+      auditCitationsSafe(auditText, collectCitationExpectedTerms(target))
+    ).catch(() => null);
+    if (seq !== citationAuditSeqRef.current || curCaseIdRef.current !== targetId) return;
+    if (!audits) {
+      showToast('인용 감사는 데스크톱 앱에서 외부 서지 DB와 대조해 실행됩니다.');
+      return;
+    }
+    updateCaseById(targetId, (p) => ({ ...p, citationAudits: audits }));
+    showToast('인용 감사를 완료했습니다.');
   };
 
   const runEditProofread = async (userPrompt?: string, parentSignal?: AbortSignal): Promise<{
@@ -1581,6 +1618,44 @@ export const App: React.FC = () => {
       // 분리·증상 묶기 제안은 사용자가 카드에서 수락할 때까지 반영하지 않는다.
       let confirmProposals: StructuredProposal[] = [];
 
+      const runLiteratureFetch = (targetCase: AdrCase, excludeKeys?: Set<string>) =>
+        new Promise<EvidenceFetchResult>((resolve) => {
+          const empty = (): EvidenceFetchResult => ({
+            items: [],
+            caseId: targetCase.id,
+            requestId: -1,
+            queriedKeys: [],
+          });
+          const done = (result: EvidenceFetchResult) => {
+            signal.removeEventListener('abort', abort);
+            resolve(result);
+          };
+          const abort = () => done(empty());
+          signal.addEventListener('abort', abort, { once: true });
+          void fetchEvidenceForCase(targetCase, signal, reportProgress, excludeKeys).then(done, () => done(empty()));
+          if (signal.aborted) abort();
+        });
+
+      const initialTargets = collectCaseLiteratureTargets(working, getDerivedDrug(working));
+      const queriedTargetKeys = new Set<string>();
+      let preFetchedItems: LiteratureItem[] = [];
+      let preFetchAttempted = false;
+
+      if (initialTargets.length > 0) {
+        preFetchAttempted = true;
+        const literatureStarted = performance.now();
+        const preEvidence = await runLiteratureFetch(working);
+        recordTime('문헌 조회', literatureStarted);
+        if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
+        if (!isLatestReviewRequest()) return supersededResult();
+        for (const key of preEvidence.queriedKeys) queriedTargetKeys.add(key);
+        if (isLatestEvidenceRequest(preEvidence) && preEvidence.items.length > 0) {
+          preFetchedItems = preEvidence.items;
+          working = { ...working, evidence: preEvidence.items };
+          changedCount += 1;
+        }
+      }
+
       if (!opts?.skipAi) {
         const aiStarted = performance.now();
         reportProgress('보고서를 준비하고 AI에 검토 요청 중');
@@ -1593,8 +1668,9 @@ export const App: React.FC = () => {
           reportConfig,
           userRefs,
           pathBCases,
-          curCase: snap,
+          curCase: working,
           reportRules: reportScopedRulesRef.current[snap.id] ?? [],
+          evidence: preFetchedItems,
         });
         const effortNote = reasoningEffortNote(llmConfig.reasoningEffort);
         const { live, parsed } = await callAiWithAdrJsonRetry({
@@ -1672,22 +1748,23 @@ export const App: React.FC = () => {
         }
       }
 
-      // Live literature for every suspect drug (reaction-matched paragraphs when available)
-      const literatureStarted = performance.now();
-      const evidenceResult = await new Promise<EvidenceFetchResult>((resolve) => {
-        const empty = (): EvidenceFetchResult => ({ items: [], caseId: working.id, requestId: -1 });
-        const done = (result: EvidenceFetchResult) => { signal.removeEventListener('abort', abort); resolve(result); };
-        const abort = () => done(empty());
-        signal.addEventListener('abort', abort, { once: true });
-        void fetchEvidenceForCase(working, signal, reportProgress).then(done, () => done(empty()));
-        if (signal.aborted) abort();
-      });
-      recordTime('문헌 조회', literatureStarted);
-      if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
-      if (!isLatestReviewRequest()) return supersededResult();
-      if (isLatestEvidenceRequest(evidenceResult) && evidenceResult.items.length > 0) {
-        working = { ...working, evidence: evidenceResult.items };
-        changedCount += 1;
+      // Path B (빈 표에서 AI가 의심약을 추출한 경우) 또는 Path A에서 새 의심약이 추가된 경우 차집합 조회
+      const postTargets = collectCaseLiteratureTargets(working, getDerivedDrug(working));
+      const remainingTargets = postTargets.filter((t) => !queriedTargetKeys.has(buildLiteratureTargetKey(t)));
+      if (remainingTargets.length > 0) {
+        const postLitStarted = performance.now();
+        const postEvidence = await runLiteratureFetch(working, preFetchAttempted ? queriedTargetKeys : undefined);
+        recordTime(preFetchAttempted ? '추가 문헌 조회' : '문헌 조회', postLitStarted);
+        if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
+        if (!isLatestReviewRequest()) return supersededResult();
+        if (isLatestEvidenceRequest(postEvidence) && postEvidence.items.length > 0) {
+          const mergedEvidence =
+            preFetchAttempted && preFetchedItems.length > 0
+              ? [...preFetchedItems, ...postEvidence.items]
+              : postEvidence.items;
+          working = { ...working, evidence: mergedEvidence };
+          changedCount += 1;
+        }
       }
 
       reportProgress('규칙으로 인과성 평가 중');
@@ -1701,6 +1778,18 @@ export const App: React.FC = () => {
       recordTime('규칙 판정', ruleStarted);
       if (working.evalSummary.who !== prevWho && working.evalSummary.who !== '미평가') {
         changedCount += 1;
+      }
+
+      const auditText = [working.opinion, working.detail].filter(Boolean).join('\n');
+      if (hasCitationIdentifier(auditText)) {
+        const audits = await auditCitationsSafe(auditText, collectCitationExpectedTerms(working)).catch(() => null);
+        if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
+        if (!isLatestReviewRequest()) return supersededResult();
+        if (audits) {
+          working = { ...working, citationAudits: audits };
+        }
+      } else if (working.citationAudits?.length) {
+        working = { ...working, citationAudits: undefined };
       }
 
       // Timeline generation from rows
@@ -2642,6 +2731,7 @@ export const App: React.FC = () => {
               }
             });
           }}
+          onAuditCitations={() => { void handleAuditCitations(curCase); }}
           onApplyFix={(id) => {
             const fx = curCase.fixes.find((x) => x.id === id);
             if (!fx || fx.applied) return;

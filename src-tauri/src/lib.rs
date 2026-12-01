@@ -35,6 +35,7 @@ pub fn run() {
             commands::import_meddra_text_cmd,
             commands::search_meddra_cmd,
             commands::fetch_literature_cmd,
+            commands::audit_citations_cmd,
             commands::detect_providers_cmd,
             commands::login_codex_cmd,
             commands::save_secret_cmd,

@@ -1,7 +1,7 @@
 use crate::clinical::causality::{evaluate_causality, CausalityEvaluation, ClinicalFacts};
 use crate::clinical::kops::{detect_forbidden_abbrs, KopsWarning};
 use crate::clinical::meddra::{parse_meddra_llt_asc, MeddraLltEntry};
-use crate::lit::{fetch_live_literature, LiteratureItem};
+use crate::lit::{audit_citations, fetch_live_literature, CitationAuditItem, LiteratureItem};
 use crate::llm::{
     detect_providers, load_secret, send_llm_chat, store_secret, LlmChatRequest, LlmChatResponse,
     LlmConfig, ProviderStatus,
@@ -177,6 +177,38 @@ pub fn is_cache_entry_fresh(fetched_at: &str, max_age_days: i64) -> bool {
     }
 }
 
+pub fn build_label_cache_key(drug_name: &str, reaction_hint: Option<&str>) -> String {
+    let drug = drug_name.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    let hint = reaction_hint
+        .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase())
+        .unwrap_or_default();
+    if hint.is_empty() {
+        format!("label-v2:{drug}")
+    } else {
+        format!("label-v3:{drug}:{hint}")
+    }
+}
+
+pub fn is_verified_label_item(item: &LiteratureItem) -> bool {
+    (item.role.contains("1순위") || item.role.contains("2순위"))
+        && (item.status.contains("실시간 확인됨") || item.status.contains("공신력"))
+}
+
+/// 캐시된 허가사항 라벨을 적용할 때 실시간 조회된 PubMed 문헌(`3순위`)은 유지하고
+/// 본문 미추출 링크 폴백만 대체한다.
+pub fn merge_cached_label_with_live(
+    items: Vec<LiteratureItem>,
+    cached_label: LiteratureItem,
+) -> Vec<LiteratureItem> {
+    let pubmed_items: Vec<LiteratureItem> = items
+        .into_iter()
+        .filter(|it| it.role.contains("3순위") || it.status.contains("학술 문헌"))
+        .collect();
+    let mut merged = vec![cached_label];
+    merged.extend(pubmed_items);
+    merged
+}
+
 #[tauri::command]
 pub async fn fetch_literature_cmd(
     state: State<'_, AppState>,
@@ -202,29 +234,51 @@ pub async fn fetch_literature_cmd(
     .await;
     let root = lock_workspace(&state)?;
     if let Ok(store) = AdrStorage::open(&root) {
-        let cache_key = format!("label-v2:{drug_name}");
-        let verified_item = items
-            .iter()
-            .find(|it| it.status.contains("실시간 확인됨") || it.status.contains("공신력"))
-            .cloned();
+        let base_key = format!("label-v2:{drug_name}");
+        let scoped_key = build_label_cache_key(&drug_name, reaction_hint.as_deref());
+        let verified_item = items.iter().find(|it| is_verified_label_item(it)).cloned();
         if let Some(first) = verified_item {
             let now = chrono::Utc::now().to_rfc3339();
-            let _ = store.upsert_literature_cache(&cache_key, &first.url, &first.quote, &now);
-        } else if let Ok(Some((cached_url, cached_quote, fetched_at))) = store.get_literature_cache(&cache_key) {
-            if is_cache_entry_fresh(&fetched_at, 30) {
-                let date_label = fetched_at.get(..10).unwrap_or(&fetched_at);
-                items = vec![LiteratureItem {
-                    drug: drug_name.clone(),
-                    role: "1순위 · 로컬 캐시 근거".into(),
-                    status: format!("캐시 조회 ({date_label})"),
-                    quote: cached_quote,
-                    source_label: format!("{drug_name} 상세 ↗"),
-                    url: cached_url,
-                }];
+            let write_key = if first.role.contains("2순위") {
+                &scoped_key
+            } else {
+                &base_key
+            };
+            let _ = store.upsert_literature_cache(write_key, &first.url, &first.quote, &now);
+        } else {
+            let mut lookup_keys = Vec::new();
+            if scoped_key != base_key {
+                lookup_keys.push(scoped_key.as_str());
+            }
+            lookup_keys.push(base_key.as_str());
+            for key in lookup_keys {
+                if let Ok(Some((cached_url, cached_quote, fetched_at))) = store.get_literature_cache(key) {
+                    if is_cache_entry_fresh(&fetched_at, 30) {
+                        let date_label = fetched_at.get(..10).unwrap_or(&fetched_at);
+                        let cached_item = LiteratureItem {
+                            drug: drug_name.clone(),
+                            role: "1순위 · 로컬 캐시 근거".into(),
+                            status: format!("캐시 조회 ({date_label})"),
+                            quote: cached_quote,
+                            source_label: format!("{drug_name} 상세 ↗"),
+                            url: cached_url,
+                        };
+                        items = merge_cached_label_with_live(items, cached_item);
+                        break;
+                    }
+                }
             }
         }
     }
     Ok(items)
+}
+
+#[tauri::command]
+pub async fn audit_citations_cmd(
+    text: String,
+    expected_terms: Vec<String>,
+) -> Result<Vec<CitationAuditItem>, String> {
+    Ok(audit_citations(&text, &expected_terms).await)
 }
 
 #[tauri::command]
@@ -364,7 +418,11 @@ pub fn register_mcp_client_cmd(state: State<AppState>, client: String) -> Result
 
 #[cfg(test)]
 mod tests {
-    use super::{choose_workspace, is_cache_entry_fresh};
+    use super::{
+        build_label_cache_key, choose_workspace, is_cache_entry_fresh,
+        is_verified_label_item, merge_cached_label_with_live,
+    };
+    use crate::lit::LiteratureItem;
 
     #[test]
     fn preserves_legacy_workspace_when_documents_is_redirected() {
@@ -383,5 +441,49 @@ mod tests {
         assert!(is_cache_entry_fresh(&fresh, 30));
         assert!(!is_cache_entry_fresh(&stale, 30));
         assert!(!is_cache_entry_fresh("not-a-timestamp", 30));
+    }
+
+    #[test]
+    fn separates_reaction_scoped_cache_keys_and_preserves_live_pubmed_items() {
+        assert_eq!(
+            build_label_cache_key("Daratumumab", Some("주입관련반응")),
+            "label-v3:daratumumab:주입관련반응"
+        );
+        assert_ne!(
+            build_label_cache_key("Daratumumab", Some("주입관련반응")),
+            build_label_cache_key("Daratumumab", Some("간독성"))
+        );
+        assert_eq!(build_label_cache_key("Daratumumab", None), "label-v2:daratumumab");
+
+        let pubmed_item = LiteratureItem {
+            drug: "daratumumab (PubMed)".into(),
+            role: "3순위 · PubMed (NCBI)".into(),
+            status: "학술 문헌".into(),
+            quote: "Synthetic paper (Blood, 2024)".into(),
+            source_label: "PubMed 12345678 ↗".into(),
+            url: "https://pubmed.ncbi.nlm.nih.gov/12345678/".into(),
+        };
+        assert!(!is_verified_label_item(&pubmed_item));
+
+        let nav_fallback = LiteratureItem {
+            drug: "다잘렉스주".into(),
+            role: "1순위 · 약학정보원 / 식약처".into(),
+            status: "직접 링크 연결됨".into(),
+            quote: "링크 안내".into(),
+            source_label: "다잘렉스주 ↗".into(),
+            url: "https://www.health.kr/drug/2017110300001".into(),
+        };
+        let cached_label = LiteratureItem {
+            drug: "다잘렉스주".into(),
+            role: "1순위 · 로컬 캐시 근거".into(),
+            status: "캐시 조회 (2026-11-30)".into(),
+            quote: "캐시된 허가사항".into(),
+            source_label: "다잘렉스주 상세 ↗".into(),
+            url: "https://www.health.kr/drug/2017110300001".into(),
+        };
+        let merged = merge_cached_label_with_live(vec![nav_fallback, pubmed_item], cached_label);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].role, "1순위 · 로컬 캐시 근거");
+        assert_eq!(merged[1].role, "3순위 · PubMed (NCBI)");
     }
 }
