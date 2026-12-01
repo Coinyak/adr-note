@@ -522,7 +522,19 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                     >
                       <div>
                         <span className="onb-choice-title">클라우드 전송 시 환자 개인정보 자동 마스킹 (권장)</span>
-                        <span className="onb-choice-sub">성명·등록번호·주민번호·연락처를 가명 토큰으로 자동 치환합니다.</span>
+                        <span className="onb-choice-sub">성명·보고자·등록/병록번호·주민번호·생년월일·연락처·이메일을 가명 토큰으로 자동 치환합니다.</span>
+                      </div>
+                      <span className="onb-check-circle">✓</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!llmConfig.maskPhiForCloud}
+                      className={`onb-choice-card ${llmConfig.maskPhiForCloud && llmConfig.confirmPhiBeforeSend ? 'active' : ''}`}
+                      onClick={() => setLlmConfig({ ...llmConfig, confirmPhiBeforeSend: !llmConfig.confirmPhiBeforeSend })}
+                    >
+                      <div>
+                        <span className="onb-choice-title">외부 AI 전송 전 마스킹 대상 확인창 표시</span>
+                        <span className="onb-choice-sub">켜면 클라우드 AI 전송 직전 치환될 개인정보 목록을 확인하고 추가 단어를 가릴 수 있습니다.</span>
                       </div>
                       <span className="onb-check-circle">✓</span>
                     </button>
