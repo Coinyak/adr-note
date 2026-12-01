@@ -985,6 +985,15 @@ describe('ADR Note workspace & home library integration', () => {
       });
 
       fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
+      expect(status.lastElementChild).toHaveTextContent('문헌 조회 (1/1) · 다잘렉스주 100mg/5mL · 주입관련반응');
+      expect(lookup).toHaveBeenCalledOnce();
+      expect(request).not.toHaveBeenCalled();
+
+      act(() => { reportLookup?.('약학정보원 조회 · 다잘렉스주 100mg/5mL · https://www.health.kr/drug/2017110300001'); });
+      expect(status.lastElementChild).toHaveTextContent('약학정보원 조회 · 다잘렉스주 100mg/5mL · https://www.health.kr/drug/2017110300001');
+      expect(flowEntries().length).toBeLessThanOrEqual(6);
+
+      await act(async () => { finishLookup([]); });
       expect(status).toHaveTextContent('AI 응답 대기 중 · 합성 모델');
       expect(flowEntries()).toHaveLength(6);
       expect(flowEntries()[0]).toHaveTextContent(/^\d{2}:\d{2}:\d{2}/);
@@ -994,16 +1003,7 @@ describe('ADR Note workspace & home library integration', () => {
       expect(flowEntries().length).toBeLessThanOrEqual(6);
 
       await act(async () => { finishReplies[1](aiResult('```adr-update\n{"opinion":"합성 검토의견"}\n```')); });
-      expect(status.lastElementChild).toHaveTextContent('문헌 조회 (1/1) · 다잘렉스주 100mg/5mL · 주입관련반응');
-      expect(lookup).toHaveBeenCalledOnce();
       expect(status).toHaveTextContent('AI 검토의견 수신 · 합성 검토의견');
-
-      act(() => { reportLookup?.('약학정보원 조회 · 다잘렉스주 100mg/5mL · https://www.health.kr/drug/2017110300001'); });
-      expect(status.lastElementChild).toHaveTextContent('약학정보원 조회 · 다잘렉스주 100mg/5mL · https://www.health.kr/drug/2017110300001');
-      expect(flowEntries().length).toBeLessThanOrEqual(6);
-
-      await act(async () => { finishLookup([]); });
-      expect(status).toHaveTextContent('조회 완료 · 다잘렉스주 100mg/5mL · 결과 0건');
       expect(status.lastElementChild).toHaveTextContent(/규칙 평가 · 시간관계 .*중단 후 호전 .*대체 원인/);
       const ruleEvaluationEntry = flowEntries().find((entry) =>
         entry.textContent?.includes('규칙 평가 · 시간관계'),
@@ -1015,7 +1015,7 @@ describe('ADR Note workspace & home library integration', () => {
       expect(within(recentFlow).getAllByRole('listitem')).toHaveLength(6);
       expect(recentFlow).toHaveTextContent(/로컬 규칙/);
       expect(recentFlow).toHaveTextContent(/완료/);
-      expect(screen.getByText(/AI (?:<)?[\d.]+초 · 문헌 조회 (?:<)?[\d.]+초 · 규칙 판정 (?:<)?[\d.]+초/)).toBeInTheDocument();
+      expect(screen.getByText(/문헌 조회 (?:<)?[\d.]+초 · AI (?:<)?[\d.]+초 · 규칙 판정 (?:<)?[\d.]+초/)).toBeInTheDocument();
     } finally {
       request.mockRestore();
       lookup.mockRestore();
@@ -2284,19 +2284,19 @@ describe('ADR Note workspace & home library integration', () => {
     const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe')
       .mockResolvedValueOnce([{
         drug: '합성약 A',
-        role: '사용자 재조회',
-        status: '합성 근거',
-        quote: '사용자가 리뷰 중 새로 조회한 합성 문헌 근거',
-        sourceLabel: '합성 출처 최신',
-        url: 'https://example.test/synthetic-latest',
-      }])
-      .mockResolvedValueOnce([{
-        drug: '합성약 A',
         role: '리뷰 시작 시점',
         status: '오래된 근거',
         quote: '리뷰 시작 시점의 오래된 합성 문헌 근거',
         sourceLabel: '합성 출처 이전',
         url: 'https://example.test/synthetic-stale',
+      }])
+      .mockResolvedValueOnce([{
+        drug: '합성약 A',
+        role: '사용자 재조회',
+        status: '합성 근거',
+        quote: '사용자가 리뷰 중 새로 조회한 합성 문헌 근거',
+        sourceLabel: '합성 출처 최신',
+        url: 'https://example.test/synthetic-latest',
       }]);
     const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
     try {
@@ -3384,6 +3384,275 @@ describe('ADR Note workspace & home library integration', () => {
       expect(send).toHaveBeenCalledTimes(1);
     } finally {
       send.mockRestore();
+    }
+  });
+
+  test('문헌 조회 시 괄호 안 영문 성분명과 kpicQuery를 보존해 전달한다', async () => {
+    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([{
+      drug: 'daratumumab (PubMed)',
+      role: '3순위 · PubMed (NCBI)',
+      status: '학술 문헌',
+      quote: 'Synthetic daratumumab infusion reaction study (Blood, 2024)',
+      sourceLabel: 'PubMed 12345678 ↗',
+      url: 'https://pubmed.ncbi.nlm.nih.gov/12345678/',
+    }]);
+    try {
+      render(<App />);
+      await act(async () => { await Promise.resolve(); });
+      loadSamplesAndOpenFirstFromHome();
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      const rightPane = document.getElementById('rightPane') as HTMLElement;
+      fireEvent.click(within(rightPane).getByRole('button', { name: '문헌 조회' }));
+      await waitFor(() => expect(lookup).toHaveBeenCalledTimes(1));
+      expect(lookup).toHaveBeenCalledWith(
+        '다잘렉스주',
+        'daratumumab',
+        undefined,
+        '주입관련반응',
+        undefined
+      );
+      expect(await within(rightPane).findByText('Synthetic daratumumab infusion reaction study (Blood, 2024)')).toBeInTheDocument();
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
+  test('리뷰 경로 A: 의심약이 있으면 문헌을 먼저 조회해 AI 프롬프트에 주입하고 새 의심약만 추가 조회한다', async () => {
+    const callOrder: string[] = [];
+    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe')
+      .mockImplementationOnce(async (drugName) => {
+        callOrder.push(`lit:${drugName}`);
+        return [{
+          drug: 'daratumumab (PubMed)',
+          role: '3순위 · PubMed (NCBI)',
+          status: '학술 문헌',
+          quote: 'First-dose infusion reactions occur in 37% (Blood, 2024)',
+          sourceLabel: 'PubMed 88887777 ↗',
+          url: 'https://pubmed.ncbi.nlm.nih.gov/88887777/',
+        }];
+      })
+      .mockImplementationOnce(async (drugName) => {
+        callOrder.push(`lit:${drugName}`);
+        return [{
+          drug: 'ceftriaxone (PubMed)',
+          role: '3순위 · PubMed (NCBI)',
+          status: '학술 문헌',
+          quote: 'Ceftriaxone hypersensitivity reaction (Ann Allergy, 2023)',
+          sourceLabel: 'PubMed 99990000 ↗',
+          url: 'https://pubmed.ncbi.nlm.nih.gov/99990000/',
+        }];
+      });
+    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementationOnce(async ({ systemPrompt }) => {
+      callOrder.push('ai');
+      expect(systemPrompt).toContain('[조회된 공식 문헌 근거]');
+      expect(systemPrompt).toContain('First-dose infusion reactions occur in 37% (Blood, 2024)');
+      return {
+        ok: true,
+        data: {
+          reply: '```adr-update\n{"opinion":"PubMed 88887777 근거 기반 검토의견","suspectRows":[{"drug":"다잘렉스주 100mg/5mL (Daratumumab · IV)","kpicQuery":"다잘렉스주","dose":"8.8","freq":"1","interval":"7","startDate":"2026-05-21","endDate":"2026-05-21","indication":"다발성골수종","action":"용량변경없음","rechallenge":"재투여함 - 재발 안됨"},{"drug":"세프트리악손주 (Ceftriaxone · IV)","dose":"2","freq":"1","interval":"1","startDate":"2026-05-21","endDate":"2026-05-21","indication":"감염 예방","action":"투여중지","rechallenge":"재투여하지 않음"}]}\n```',
+          providerUsed: 'test',
+          phiMasked: false,
+        },
+      };
+    });
+    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
+    try {
+      render(<App />);
+      await act(async () => { await Promise.resolve(); });
+      loadSamplesAndOpenFirstFromHome();
+      fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
+
+      await waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
+      expect(callOrder).toEqual(['lit:다잘렉스주', 'ai', 'lit:세프트리악손주']);
+      const rightPane = document.getElementById('rightPane') as HTMLElement;
+      expect(await within(rightPane).findByText('First-dose infusion reactions occur in 37% (Blood, 2024)')).toBeInTheDocument();
+      expect(await within(rightPane).findByText('Ceftriaxone hypersensitivity reaction (Ann Allergy, 2023)')).toBeInTheDocument();
+    } finally {
+      lookup.mockRestore();
+      chat.mockRestore();
+      evaluate.mockRestore();
+    }
+  });
+
+  test('리뷰 경로 B: 표가 비어 있는 새 보고서는 AI가 의심약을 먼저 추출한 뒤 문헌을 조회한다', async () => {
+    const callOrder: string[] = [];
+    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementationOnce(async ({ systemPrompt }) => {
+      callOrder.push('ai');
+      expect(systemPrompt).not.toContain('[조회된 공식 문헌 근거]');
+      return {
+        ok: true,
+        data: {
+          reply: '```adr-update\n{"opinion":"합성 빈표 리뷰 의견","adrRows":[{"term":"발진","startDate":"2026-12-01","endDate":"","outcome":"회복중","sae":"비중대","action":"투여중지"}],"suspectRows":[{"drug":"아세트아미노펜정 (Acetaminophen · PO)","dose":"1","freq":"1","interval":"1","startDate":"2026-12-01","endDate":"2026-12-01","indication":"발열","action":"투여중지","rechallenge":"재투여하지 않음"}]}\n```',
+          providerUsed: 'test',
+          phiMasked: false,
+        },
+      };
+    });
+    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockImplementationOnce(async (drugName, genericEn) => {
+      callOrder.push(`lit:${drugName}:${genericEn}`);
+      return [{
+        drug: 'acetaminophen (PubMed)',
+        role: '3순위 · PubMed (NCBI)',
+        status: '학술 문헌',
+        quote: 'Acetaminophen rash case (Clin Pharm, 2024)',
+        sourceLabel: 'PubMed 55554444 ↗',
+        url: 'https://pubmed.ncbi.nlm.nih.gov/55554444/',
+      }];
+    });
+    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
+    try {
+      render(<App />);
+      openNewBlankInEditor();
+      const detail = document.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      detail.textContent = '아세트아미노펜 복용 후 발진 발생';
+      fireEvent.blur(detail);
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      const rightPane = document.getElementById('rightPane') as HTMLElement;
+
+      await waitFor(() => expect(lookup).toHaveBeenCalledTimes(1));
+      expect(callOrder).toEqual(['ai', 'lit:아세트아미노펜정:acetaminophen']);
+      expect(await within(rightPane).findByText('Acetaminophen rash case (Clin Pharm, 2024)')).toBeInTheDocument();
+    } finally {
+      chat.mockRestore();
+      lookup.mockRestore();
+      evaluate.mockRestore();
+    }
+  });
+
+  test('문헌 선조회 단계에서 작업을 중단하면 AI 호출 없이 멈춘다', async () => {
+    let finishLookup: (items: LiteratureItem[] | null) => void = () => {};
+    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockImplementationOnce(
+      () => new Promise((resolve) => { finishLookup = resolve; }),
+    );
+    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe');
+    try {
+      render(<App />);
+      await act(async () => { await Promise.resolve(); });
+      loadSamplesAndOpenFirstFromHome();
+      fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
+
+      await waitFor(() => expect(lookup).toHaveBeenCalledTimes(1));
+      fireEvent.click(screen.getByRole('button', { name: '작업 중단' }));
+      await act(async () => {
+        finishLookup([]);
+        await Promise.resolve();
+      });
+      expect(chat).not.toHaveBeenCalled();
+    } finally {
+      lookup.mockRestore();
+      chat.mockRestore();
+    }
+  });
+
+  test('검토의견에 PMID·DOI가 있으면 인용 감사를 실행하고 원문은 수정하지 않으며 재확인 버튼으로 다시 점검한다', async () => {
+    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([]);
+    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: {
+        reply: '```adr-update\n{"opinion":"근거 문헌 PMID: 11111111, PMID: 22222222, PMID: 99999999 및 10.1056/synthetic.2024 참고"}\n```',
+        providerUsed: 'test',
+        phiMasked: false,
+      },
+    });
+    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
+    const audit = vi.spyOn(tauriBridge, 'auditCitationsSafe')
+      .mockResolvedValueOnce([
+        {
+          raw: 'PMID: 11111111',
+          kind: 'pmid',
+          normalizedId: '11111111',
+          status: 'ok',
+          resolvedTitle: 'Daratumumab infusion reaction study',
+          resolvedYear: '2024',
+          url: 'https://pubmed.ncbi.nlm.nih.gov/11111111/',
+          reason: '공식 서지 DB에서 실존 문헌과 문맥을 확인했습니다.',
+          checkedAt: '2026-12-01T00:00:00Z',
+        },
+        {
+          raw: 'PMID: 22222222',
+          kind: 'pmid',
+          normalizedId: '22222222',
+          status: 'mismatch',
+          resolvedTitle: 'Unrelated dietary study',
+          resolvedYear: '2021',
+          url: 'https://pubmed.ncbi.nlm.nih.gov/22222222/',
+          reason: '문헌 제목에서 사례의 의심약 또는 이상반응 관련 키워드가 확인되지 않습니다.',
+          checkedAt: '2026-12-01T00:00:00Z',
+        },
+        {
+          raw: 'PMID: 99999999',
+          kind: 'pmid',
+          normalizedId: '99999999',
+          status: 'fabricated',
+          url: 'https://pubmed.ncbi.nlm.nih.gov/99999999/',
+          reason: 'PubMed에서 PMID 99999999 문헌을 찾을 수 없습니다.',
+          checkedAt: '2026-12-01T00:00:00Z',
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          raw: '10.1056/synthetic.2024',
+          kind: 'doi',
+          normalizedId: '10.1056/synthetic.2024',
+          status: 'unverified',
+          url: 'https://doi.org/10.1056/synthetic.2024',
+          reason: 'CrossRef 응답을 확인할 수 없어 추후 다시 확인해야 합니다.',
+          checkedAt: '2026-12-01T00:01:00Z',
+        },
+      ]);
+    try {
+      render(<App />);
+      await act(async () => { await Promise.resolve(); });
+      loadSamplesAndOpenFirstFromHome();
+      fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
+
+      await waitFor(() => expect(audit).toHaveBeenCalledTimes(1));
+      const auditRegion = await screen.findByRole('region', { name: '검토의견 인용 확인' });
+      expect(within(auditRegion).getByText('확인됨')).toBeInTheDocument();
+      expect(within(auditRegion).getByText('불일치')).toBeInTheDocument();
+      expect(within(auditRegion).getByText('미존재 (환각 의심)')).toBeInTheDocument();
+      expect(within(auditRegion).getByText('Daratumumab infusion reaction study (2024)')).toBeInTheDocument();
+      expect(screen.getByTestId('opinion-editor')).toHaveTextContent(
+        '근거 문헌 PMID: 11111111, PMID: 22222222, PMID: 99999999 및 10.1056/synthetic.2024 참고',
+      );
+
+      fireEvent.click(within(auditRegion).getByRole('button', { name: '인용 다시 확인' }));
+      await waitFor(() => expect(audit).toHaveBeenCalledTimes(2));
+      expect(await within(auditRegion).findByText('확인 불가')).toBeInTheDocument();
+    } finally {
+      lookup.mockRestore();
+      chat.mockRestore();
+      evaluate.mockRestore();
+      audit.mockRestore();
+    }
+  });
+
+  test('검토의견과 본문에 PMID·DOI가 없으면 인용 감사를 호출하지 않고 감사 영역을 숨긴다', async () => {
+    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([]);
+    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: {
+        reply: '```adr-update\n{"opinion":"인용 식별자가 없는 일반 합성 검토의견"}\n```',
+        providerUsed: 'test',
+        phiMasked: false,
+      },
+    });
+    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
+    const audit = vi.spyOn(tauriBridge, 'auditCitationsSafe');
+    try {
+      render(<App />);
+      await act(async () => { await Promise.resolve(); });
+      loadSamplesAndOpenFirstFromHome();
+      fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
+
+      await waitFor(() => expect(screen.getByTestId('opinion-editor')).toHaveTextContent('인용 식별자가 없는 일반 합성 검토의견'));
+      expect(audit).not.toHaveBeenCalled();
+      expect(screen.queryByRole('region', { name: '검토의견 인용 확인' })).not.toBeInTheDocument();
+    } finally {
+      lookup.mockRestore();
+      chat.mockRestore();
+      evaluate.mockRestore();
+      audit.mockRestore();
     }
   });
 });

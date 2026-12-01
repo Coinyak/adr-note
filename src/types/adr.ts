@@ -266,6 +266,20 @@ export interface LiteratureItem {
   url: string;
 }
 
+export type CitationAuditStatus = 'ok' | 'mismatch' | 'unverified' | 'fabricated';
+
+export interface CitationAuditItem {
+  raw: string;
+  kind: 'pmid' | 'doi';
+  normalizedId: string;
+  status: CitationAuditStatus;
+  resolvedTitle?: string;
+  resolvedYear?: string;
+  url?: string;
+  reason: string;
+  checkedAt: string;
+}
+
 export interface MeddraTag {
   ko: string;
   en: string;
@@ -326,6 +340,7 @@ export interface AdrCase {
   evalSummary: EvalSummary;
   timeline: TimelineEvent[];
   evidence: LiteratureItem[];
+  citationAudits?: CitationAuditItem[];
   meddra: MeddraTag[];
   originalDetail?: string;
   lastStep?: WorkflowStep;

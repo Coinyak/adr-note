@@ -1,6 +1,9 @@
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+pub mod audit;
+pub use audit::{audit_citations, CitationAuditItem};
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct LiteratureItem {
@@ -165,6 +168,246 @@ fn encode_data_go_kr_service_key(raw: &str) -> String {
     }
 }
 
+const KO_EN_GENERIC_MAP: &[(&[&str], &str)] = &[
+    (&["다잘렉스", "darzalex"], "daratumumab"),
+    (&["벨케이드", "velcade"], "bortezomib"),
+    (&["덱사메타손"], "dexamethasone"),
+    (&["노바스크", "암로디핀"], "amlodipine"),
+    (&["피라진아미드"], "pyrazinamide"),
+    (&["리팜핀", "리팜피신"], "rifampin"),
+    (&["마이암부톨", "에탐부톨"], "ethambutol"),
+    (&["페치딘", "페티딘", "pethidine"], "meperidine"),
+    (&["나로핀", "로피바카인", "naropin"], "ropivacaine"),
+    (&["이소니아지드", "유한짓"], "isoniazid"),
+    (&["아세트아미노펜", "타이레놀", "paracetamol"], "acetaminophen"),
+    (&["세프트리악손"], "ceftriaxone"),
+    (&["반코마이신"], "vancomycin"),
+    (&["암포테리신"], "amphotericin b"),
+    (&["시프로플록사신"], "ciprofloxacin"),
+    (&["레보플록사신"], "levofloxacin"),
+    (&["메트포르민"], "metformin"),
+    (&["아스피린"], "aspirin"),
+    (&["이부프로펜"], "ibuprofen"),
+    (&["알로푸리놀"], "allopurinol"),
+    (&["카르바마제핀"], "carbamazepine"),
+];
+
+const DRUG_NOISE_TOKENS: &[&str] = &[
+    "mg", "mcg", "ug", "kg", "ml", "iu", "meq", "mmol", "hr", "hrs", "day", "days",
+    "iv", "sc", "sq", "im", "po", "sl", "pr", "inh", "top", "ophth", "it", "ia",
+    "tab", "tabs", "tablet", "tablets", "cap", "caps", "capsule", "capsules",
+    "inj", "injection", "sol", "solution", "susp", "suspension", "syr", "syrup",
+    "cream", "oint", "ointment", "patch", "vial", "amp", "ampoule", "prefilled", "syringe",
+    "sr", "er", "xr", "cr", "dr", "mr", "xl", "la", "od", "qd", "bid", "tid", "qid", "prn",
+    "hcl", "hydrochloride", "sodium", "potassium", "calcium", "magnesium",
+    "sulfate", "sulphate", "maleate", "besylate", "mesylate", "tartrate",
+    "citrate", "phosphate", "acetate", "succinate", "fumarate", "nitrate",
+    "chloride", "bromide", "hydrate", "monohydrate", "dihydrate", "hemihydrate",
+    "trihydrate", "anhydrous", "liposomal", "pegylated",
+];
+
+const KO_ADR_TO_EN: &[(&[&str], &str)] = &[
+    (&["주입관련반응", "주입 관련 반응", "주입반응", "irr"], "infusion reaction"),
+    (&["아나필락시스", "과민성 쇼크"], "anaphylaxis"),
+    (&["과민반응", "알레르기"], "hypersensitivity"),
+    (&["스티븐스", "sjs"], "Stevens-Johnson syndrome"),
+    (&["중독성표피괴사", "ten"], "toxic epidermal necrolysis"),
+    (&["dress", "호산구증가"], "DRESS syndrome"),
+    (&["간독성", "간손상", "간수치"], "hepatotoxicity"),
+    (&["신독성", "급성신손상", "급성 신손상"], "nephrotoxicity"),
+    (&["횡문근융해"], "rhabdomyolysis"),
+    (&["호중구감소"], "neutropenia"),
+    (&["혈소판감소"], "thrombocytopenia"),
+    (&["범혈구감소"], "pancytopenia"),
+    (&["저혈당"], "hypoglycemia"),
+    (&["저혈압"], "hypotension"),
+    (&["고혈압"], "hypertension"),
+    (&["두드러기"], "urticaria"),
+    (&["소양감", "가려움"], "pruritus"),
+    (&["발진", "홍반"], "rash"),
+    (&["호흡곤란"], "dyspnea"),
+    (&["기관지경련"], "bronchospasm"),
+    (&["부정맥", "qt 연장", "qt연장"], "arrhythmia"),
+    (&["경련", "발작"], "seizure"),
+    (&["신경병증"], "neuropathy"),
+    (&["출혈"], "hemorrhage"),
+    (&["어지럼", "현기증"], "dizziness"),
+    (&["두통"], "headache"),
+    (&["설사"], "diarrhea"),
+    (&["오심", "구역"], "nausea"),
+    (&["구토"], "vomiting"),
+    (&["발열"], "fever"),
+    (&["오한"], "chills"),
+];
+
+fn clean_english_ingredient_segment(segment: &str) -> Option<String> {
+    let mut kept: Vec<String> = Vec::new();
+    for raw in segment.split(|c: char| !c.is_ascii_alphanumeric() && c != '-') {
+        let trimmed = raw.trim_matches('-');
+        if trimmed.is_empty() || trimmed.chars().any(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let low = trimmed.to_ascii_lowercase();
+        if DRUG_NOISE_TOKENS.contains(&low.as_str()) {
+            continue;
+        }
+        let is_amph_b = low == "b" && kept.last().is_some_and(|prev| prev == "amphotericin");
+        if low.len() >= 3 || is_amph_b {
+            kept.push(low);
+        }
+    }
+    if kept.iter().any(|w| w.len() >= 3) {
+        Some(kept.join(" "))
+    } else {
+        None
+    }
+}
+
+fn extract_english_from_segments(text: &str) -> Option<String> {
+    for part in text.split(['·', ',', ';', '/', '+']) {
+        if let Some(cleaned) = clean_english_ingredient_segment(part) {
+            return Some(cleaned);
+        }
+    }
+    None
+}
+
+fn extract_english_with_parens(text: &str) -> Option<String> {
+    if text.trim().is_empty() {
+        return None;
+    }
+    let re_parens = Regex::new(r"\(([^)]*)\)").unwrap();
+    for caps in re_parens.captures_iter(text) {
+        if let Some(found) = extract_english_from_segments(&caps[1]) {
+            return Some(found);
+        }
+    }
+    let outside = re_parens.replace_all(text, " ");
+    extract_english_from_segments(&outside)
+}
+
+/// 약물명과 힌트에서 OpenFDA/PubMed 조회에 사용할 영문 성분명을 추출한다.
+pub fn resolve_english_generic(drug_name: &str, generic_en: Option<&str>) -> Option<String> {
+    if let Some(en_raw) = generic_en {
+        if let Some(found) = extract_english_with_parens(en_raw) {
+            return Some(found);
+        }
+    }
+    if let Some(found) = extract_english_with_parens(drug_name) {
+        return Some(found);
+    }
+    let combined = format!("{} {}", generic_en.unwrap_or(""), drug_name).to_lowercase();
+    for (keys, generic) in KO_EN_GENERIC_MAP {
+        if keys.iter().any(|k| combined.contains(k)) {
+            return Some((*generic).to_string());
+        }
+    }
+    None
+}
+
+/// 이상반응 힌트에서 PubMed 검색용 영문 키워드를 추출하거나 핵심 ADR 한글 용어를 영문으로 매핑한다.
+pub fn extract_reaction_pubmed_term(reaction_hint: Option<&str>) -> Option<String> {
+    let raw = reaction_hint?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let mut ascii_words: Vec<String> = Vec::new();
+    for tok in raw.split(|c: char| !c.is_ascii_alphanumeric() && c != '-') {
+        let trimmed = tok.trim_matches('-');
+        if trimmed.is_empty() || trimmed.chars().any(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let low = trimmed.to_ascii_lowercase();
+        if matches!(low.as_str(), "ctcae" | "sae" | "adr" | "grade" | "irr" | "sjs" | "ten" | "dress") {
+            continue;
+        }
+        if low.len() >= 3 {
+            ascii_words.push(trimmed.to_string());
+        }
+    }
+    if !ascii_words.is_empty() {
+        return Some(ascii_words.into_iter().take(3).collect::<Vec<_>>().join(" "));
+    }
+    let low = raw.to_lowercase();
+    for (keys, en_term) in KO_ADR_TO_EN {
+        if keys.iter().any(|k| low.contains(k)) {
+            return Some((*en_term).to_string());
+        }
+    }
+    None
+}
+
+/// 영문 성분명·상호작용 약물·이상반응 힌트로 PubMed 검색 쿼리 목록(1차 정밀 쿼리 → 폴백 쿼리)을 만든다.
+pub fn build_pubmed_queries(
+    en: &str,
+    partner_en: Option<&str>,
+    reaction_hint: Option<&str>,
+) -> Vec<String> {
+    let rx_clause = extract_reaction_pubmed_term(reaction_hint).map(|term| {
+        if term.contains(' ') {
+            format!("\"{term}\"[Title/Abstract]")
+        } else {
+            format!("{term}[Title/Abstract]")
+        }
+    });
+    match (partner_en, rx_clause) {
+        (Some(other), Some(rx)) => vec![
+            format!("({en}[Title/Abstract]) AND ({other}[Title/Abstract]) AND ({rx})"),
+            format!("({en}[Title/Abstract]) AND ({other}[Title/Abstract]) AND interaction"),
+        ],
+        (Some(other), None) => vec![format!(
+            "({en}[Title/Abstract]) AND ({other}[Title/Abstract]) AND interaction"
+        )],
+        (None, Some(rx)) => vec![
+            format!("({en}[Title/Abstract]) AND ({rx})"),
+            format!("({en}[Title/Abstract]) AND adverse reaction"),
+        ],
+        (None, None) => vec![format!("({en}[Title/Abstract]) AND adverse reaction")],
+    }
+}
+
+fn extract_year_from_pubdate(pubdate: &str) -> Option<&str> {
+    let bytes = pubdate.as_bytes();
+    for win in bytes.windows(4) {
+        if win.iter().all(|b| b.is_ascii_digit()) {
+            return std::str::from_utf8(win).ok();
+        }
+    }
+    None
+}
+
+/// PubMed esummary JSON에서 최대 3건의 문헌 항목을 추출한다.
+pub fn parse_pubmed_summaries(
+    en: &str,
+    pmids: &[String],
+    summary: &serde_json::Value,
+) -> Vec<LiteratureItem> {
+    let mut items = Vec::new();
+    for pmid in pmids.iter().take(3) {
+        let entry = &summary["result"][pmid];
+        let Some(title) = entry["title"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let source = entry["source"].as_str().map(str::trim).filter(|s| !s.is_empty());
+        let year = entry["pubdate"].as_str().and_then(extract_year_from_pubdate);
+        let quote = match (source, year) {
+            (Some(src), Some(yr)) => format!("{title} ({src}, {yr})"),
+            (Some(src), None) => format!("{title} ({src})"),
+            (None, Some(yr)) => format!("{title} ({yr})"),
+            (None, None) => title.to_string(),
+        };
+        items.push(LiteratureItem {
+            drug: format!("{en} (PubMed)"),
+            role: "3순위 · PubMed (NCBI)".into(),
+            status: "학술 문헌".into(),
+            quote,
+            source_label: format!("PubMed {pmid} ↗"),
+            url: format!("https://pubmed.ncbi.nlm.nih.gov/{pmid}/"),
+        });
+    }
+    items
+}
+
 pub async fn fetch_live_literature(
     drug_name: &str,
     generic_en: Option<&str>,
@@ -240,9 +483,8 @@ pub async fn fetch_live_literature(
         Some(build_kpic_item_from_body(drug_name, &kpic, &body))
     };
 
-    let ingredient = Regex::new(r"(?i)^\s*([a-z]+(?:[ -][a-z]+)*)(?:\s*[0-9(]|\s*$)").unwrap();
-    let extract = |raw: &str| ingredient.captures(raw).map(|m| m[1].trim().to_lowercase());
-    let english_name = generic_en.and_then(extract);
+    let english_name = resolve_english_generic(drug_name, generic_en);
+    let partner_en = partner.and_then(|p| resolve_english_generic(p, None));
     let fda = async {
         let en = english_name.as_deref()?;
         let fda_key_param = crate::llm::load_secret("openfda_api_key")
@@ -283,61 +525,65 @@ pub async fn fetch_live_literature(
     };
 
     let pubmed = async {
-        let en = english_name.as_deref()?;
+        let Some(en) = english_name.as_deref() else {
+            return Vec::new();
+        };
         let ncbi_key_param = crate::llm::load_secret("ncbi_pubmed_api_key")
             .ok()
             .flatten()
             .map(|k| format!("&api_key={}", urlencoding::encode(k.trim())))
             .unwrap_or_default();
-        let term = match partner.and_then(extract) {
-            Some(other) => format!("({en}[Title/Abstract]) AND ({other}[Title/Abstract]) AND interaction"),
-            None => format!("({en}[Title/Abstract]) AND adverse reaction"),
-        };
-        let esearch_url = format!(
-            "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&term={}&retmax=2&retmode=json{}",
-            urlencoding::encode(&term),
-            ncbi_key_param
-        );
-        report(format!("PubMed 검색 · {term}"));
-        if let Ok(resp) = client.get(&esearch_url).send().await {
-            if resp.status().is_success() {
-                if let Ok(json) = resp.json::<serde_json::Value>().await {
-                    if let Some(pmid) = json["esearchresult"]["idlist"]
-                        .as_array()
-                        .and_then(|arr| arr.first())
-                        .and_then(|v| v.as_str())
-                        .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()))
-                    {
-                        let esum_url = format!(
-                            "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&id={}&retmode=json{}",
-                            pmid,
-                            ncbi_key_param
-                        );
-                        report(format!("PubMed 문헌 정보 조회 · PMID {pmid}"));
-                        if let Ok(response) = client.get(&esum_url).send().await {
-                            if let Ok(summary) = response.json::<serde_json::Value>().await {
-                                if let Some(title) = summary["result"][pmid]["title"].as_str() {
-                                    return Some(LiteratureItem {
-                                        drug: format!("{en} (PubMed)"),
-                                        role: "3순위 · PubMed (NCBI)".into(),
-                                        status: "학술 문헌".into(),
-                                        quote: title.to_owned(),
-                                        source_label: format!("PubMed {pmid} ↗"),
-                                        url: format!("https://pubmed.ncbi.nlm.nih.gov/{pmid}/"),
-                                    });
-                                }
-                            }
+        let queries = build_pubmed_queries(en, partner_en.as_deref(), reaction_hint);
+        let mut pmids: Vec<String> = Vec::new();
+        for term in queries {
+            let esearch_url = format!(
+                "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&term={}&retmax=3&retmode=json{}",
+                urlencoding::encode(&term),
+                ncbi_key_param
+            );
+            report(format!("PubMed 검색 · {term}"));
+            if let Ok(resp) = client.get(&esearch_url).send().await {
+                if resp.status().is_success() {
+                    if let Ok(json) = resp.json::<serde_json::Value>().await {
+                        pmids = json["esearchresult"]["idlist"]
+                            .as_array()
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|v| v.as_str())
+                                    .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()))
+                                    .map(str::to_string)
+                                    .collect::<Vec<_>>()
+                            })
+                            .unwrap_or_default();
+                        if !pmids.is_empty() {
+                            break;
                         }
                     }
                 }
             }
         }
-        None
+        if pmids.is_empty() {
+            return Vec::new();
+        }
+        let ids_joined = pmids.join(",");
+        let esum_url = format!(
+            "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&id={ids_joined}&retmode=json{ncbi_key_param}"
+        );
+        report(format!("PubMed 문헌 정보 조회 · PMID {ids_joined}"));
+        if let Ok(response) = client.get(&esum_url).send().await {
+            if response.status().is_success() {
+                if let Ok(summary) = response.json::<serde_json::Value>().await {
+                    return parse_pubmed_summaries(en, &pmids, &summary);
+                }
+            }
+        }
+        Vec::new()
     };
 
     // Independent sources run together, while results keep their original priority.
-    let (mfds, domestic_label, fda, pubmed) = tokio::join!(mfds, domestic_label, fda, pubmed);
-    let mut out: Vec<_> = [mfds, domestic_label, fda, pubmed].into_iter().flatten().collect();
+    let (mfds, domestic_label, fda, pubmed_items) = tokio::join!(mfds, domestic_label, fda, pubmed);
+    let mut out: Vec<_> = [mfds, domestic_label, fda].into_iter().flatten().collect();
+    out.extend(pubmed_items);
 
     if out.is_empty() {
         out.push(LiteratureItem {
@@ -430,5 +676,67 @@ mod tests {
         // 힌트가 있어도 모두 0점이면 첫 문단을 유지한다.
         let no_hit = select_reaction_paragraph(&label, Some("설사")).unwrap();
         assert!(no_hit.contains("generally well tolerated"));
+    }
+
+    #[test]
+    fn resolves_english_generic_from_parens_salts_and_korean_fallback() {
+        assert_eq!(
+            resolve_english_generic("다잘렉스주", Some("다잘렉스주 100mg/5mL (Daratumumab · IV)")).as_deref(),
+            Some("daratumumab")
+        );
+        assert_eq!(
+            resolve_english_generic("Ceftriaxone sodium 2g IV", None).as_deref(),
+            Some("ceftriaxone")
+        );
+        assert_eq!(
+            resolve_english_generic("벨케이드주", Some("벨케이드주")).as_deref(),
+            Some("bortezomib")
+        );
+        assert_eq!(resolve_english_generic("미지의신약정 10 mg", None), None);
+    }
+
+    #[test]
+    fn builds_reaction_aware_pubmed_queries_with_fallback() {
+        assert_eq!(
+            extract_reaction_pubmed_term(Some("주입관련반응")).as_deref(),
+            Some("infusion reaction")
+        );
+        assert_eq!(
+            extract_reaction_pubmed_term(Some("CTCAE G2 발진")).as_deref(),
+            Some("rash")
+        );
+        let queries = build_pubmed_queries("daratumumab", None, Some("주입관련반응"));
+        assert_eq!(queries.len(), 2);
+        assert!(queries[0].contains("\"infusion reaction\"[Title/Abstract]"));
+        assert_eq!(queries[1], "(daratumumab[Title/Abstract]) AND adverse reaction");
+
+        let pair_queries = build_pubmed_queries("rifampin", Some("warfarin"), Some("간독성"));
+        assert_eq!(pair_queries.len(), 2);
+        assert!(pair_queries[0].contains("hepatotoxicity[Title/Abstract]"));
+        assert!(pair_queries[1].contains("interaction"));
+    }
+
+    #[test]
+    fn parses_multiple_pubmed_summaries_with_journal_and_year() {
+        let pmids = vec!["11111111".to_string(), "22222222".to_string()];
+        let summary = serde_json::json!({
+            "result": {
+                "11111111": {
+                    "title": "Daratumumab infusion reactions in practice.",
+                    "source": "Blood",
+                    "pubdate": "2024 Mar"
+                },
+                "22222222": {
+                    "title": "Management of anti-CD38 reactions.",
+                    "source": "J Clin Oncol",
+                    "pubdate": ""
+                }
+            }
+        });
+        let items = parse_pubmed_summaries("daratumumab", &pmids, &summary);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].quote, "Daratumumab infusion reactions in practice. (Blood, 2024)");
+        assert_eq!(items[0].source_label, "PubMed 11111111 ↗");
+        assert_eq!(items[1].quote, "Management of anti-CD38 reactions. (J Clin Oncol)");
     }
 }

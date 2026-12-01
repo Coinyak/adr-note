@@ -1185,6 +1185,29 @@
   }
   .lit-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10.5px; }
 
+  .citation-audit-box {
+    margin-top: 10px; padding-top: 9px; border-top: 1px dashed var(--border);
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .citation-audit-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .citation-audit-title { font-size: 11.5px; font-weight: 800; color: var(--ink); }
+  .citation-audit-list { display: flex; flex-direction: column; gap: 6px; }
+  .citation-audit-item {
+    background: var(--surface-sub); border: 1px solid var(--border);
+    border-radius: 7px; padding: 7px 9px; display: flex; flex-direction: column; gap: 4px;
+  }
+  .citation-audit-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .citation-audit-raw { font-size: 11px; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+  .citation-badge {
+    padding: 1px 6px; border-radius: 99px; font-size: 10px; font-weight: 700; white-space: nowrap;
+  }
+  .citation-badge.ok { background: var(--green-bg); color: var(--green); }
+  .citation-badge.mismatch { background: var(--amber-bg, #fef3c7); color: var(--amber, #b45309); }
+  .citation-badge.unverified { background: var(--surface); color: var(--ink-muted); border: 1px solid var(--border); }
+  .citation-badge.fabricated { background: var(--red-bg, #fee2e2); color: var(--red); }
+  .citation-audit-meta { font-size: 11px; font-weight: 600; color: var(--ink-soft); overflow-wrap: anywhere; }
+  .citation-audit-reason { font-size: 10.5px; color: var(--ink-muted); line-height: 1.4; }
+
   /* MEDDRA LIST */
   .meddra-item {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;

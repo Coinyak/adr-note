@@ -1,6 +1,7 @@
 import type {
   CausalityChecklistItem,
   ChatThread,
+  CitationAuditItem,
   DocStyle,
   LiteratureItem,
   LlmConfig,
@@ -279,6 +280,17 @@ export async function fetchLiteratureSafe(
     partner: partner ?? null,
     reactionHint: reactionHint ?? null,
     progress,
+  });
+}
+
+export async function auditCitationsSafe(
+  text: string,
+  expectedTerms: string[]
+): Promise<CitationAuditItem[] | null> {
+  if (!isTauriEnv()) return null;
+  return tauriInvoke<CitationAuditItem[]>('audit_citations_cmd', {
+    text,
+    expectedTerms,
   });
 }
 
