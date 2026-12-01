@@ -352,6 +352,7 @@ export const App: React.FC = () => {
   const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
   const [policy, setPolicy] = useState<PolicyMode>('clinical');
   const policyRequestSeq = useRef(0);
+  const reviewRequestSeq = useRef(0);
   const evidenceRequestSeq = useRef(0);
   const latestEvidenceRequestByCase = useRef(new Map<string, number>());
   const curCaseIdRef = useRef('');
@@ -1519,8 +1520,19 @@ export const App: React.FC = () => {
     formatError?: boolean;
     error?: string;
     offlinePreview?: boolean;
+    superseded?: boolean;
   }> => {
     const snap = casesRef.current.find((c) => c.id === curCase.id) || curCase;
+    const reviewRequestId = ++reviewRequestSeq.current;
+    const reviewSnapshotHash = computeReviewHash(snap);
+    const reviewSnapshotEvidence = JSON.stringify(snap.evidence);
+    const isLatestReviewRequest = () => reviewRequestId === reviewRequestSeq.current;
+    const supersededResult = () => ({
+      ok: false,
+      summary: '새 리뷰 요청으로 이전 리뷰 결과를 반영하지 않았습니다.',
+      meta: '이전 요청 무시',
+      superseded: true,
+    });
     const reviewThread = activeThreadIdRef.current;
     const controller = opts?.controller ?? new AbortController();
     const signal = controller.signal;
@@ -1570,6 +1582,7 @@ export const App: React.FC = () => {
         });
         if (live.ok || !live.offlinePreview) recordTime('AI', aiStarted);
         if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
+        if (!isLatestReviewRequest()) return supersededResult();
 
         if (live.ok) {
           aiMeta = `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`;
@@ -1647,6 +1660,7 @@ export const App: React.FC = () => {
       });
       recordTime('문헌 조회', literatureStarted);
       if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
+      if (!isLatestReviewRequest()) return supersededResult();
       if (isLatestEvidenceRequest(evidenceResult) && evidenceResult.items.length > 0) {
         working = { ...working, evidence: evidenceResult.items };
         changedCount += 1;
@@ -1695,6 +1709,18 @@ export const App: React.FC = () => {
           doubts: [...preservedDoubts, ...valDoubts],
         },
       };
+      if (!isLatestReviewRequest()) return supersededResult();
+      const latestCase = casesRef.current.find((item) => item.id === snap.id);
+      if (
+        !latestCase ||
+        computeReviewHash(latestCase) !== reviewSnapshotHash ||
+        JSON.stringify(latestCase.evidence) !== reviewSnapshotEvidence
+      ) {
+        const message = '리뷰 중 문서 또는 문헌이 변경되어 결과를 반영하지 않았습니다. 최신 문서로 다시 리뷰해 주세요.';
+        setReviewError(message);
+        showToast(message);
+        return { ok: false, summary: message, meta: '변경 감지로 반영 중단' };
+      }
       finalCase.reviewedHash = computeReviewHash(finalCase);
       updateCaseById(snap.id, () => finalCase);
 
@@ -1725,7 +1751,7 @@ export const App: React.FC = () => {
       };
     } finally {
       stopMascotWork?.();
-      setReviewBusy(false);
+      if (isLatestReviewRequest()) setReviewBusy(false);
     }
   };
 
@@ -2016,7 +2042,7 @@ export const App: React.FC = () => {
 
       if (intent === 'report' && effectiveScope === 'review' && !readOnlyRequest) {
         const res = await runReview({ userPrompt: fullUserPrompt, controller });
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || res.superseded) return;
         const latestMsgs = chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
         const replyText = res.offlinePreview
           ? '웹 미리보기 모드에서는 규칙 엔진으로 인과성을 판정했습니다. AI 검토의견은 데스크톱 앱에서 연결 후 생성됩니다.'
