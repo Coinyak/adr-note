@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BUILTIN_MEDICAL_TERMS,
   BUILTIN_TERM_PACKS,
@@ -174,9 +174,9 @@ export const Modals: React.FC<ModalsProps> = ({
   const [evaluationProfileDraft, setEvaluationProfileDraft] = useState<EvaluationProfileDraft | null>(null);
   const evaluationProfileNameInputRef = useRef<HTMLInputElement | null>(null);
   const saveEvaluationProfileButtonRef = useRef<HTMLButtonElement | null>(null);
+  const evaluationProfileEditButtonRefs = useRef(new Map<string, HTMLButtonElement | null>());
   const restoreSaveEvaluationProfileFocusRef = useRef(false);
-  const evaluationCompositionTitleId = useId();
-  const savedEvaluationProfilesTitleId = useId();
+  const restoreEvaluationProfileEditFocusRef = useRef<string | null>(null);
 
   useEffect(() => {
     setSelectedTimelineIdx(null);
@@ -185,11 +185,18 @@ export const Modals: React.FC<ModalsProps> = ({
     setEditingEvaluationProfileId(null);
     setEvaluationProfileDraft(null);
     restoreSaveEvaluationProfileFocusRef.current = false;
+    restoreEvaluationProfileEditFocusRef.current = null;
   }, [activeModal, curCase.id]);
 
   useEffect(() => {
     if (editingEvaluationProfileId || showEvaluationProfileForm) {
       evaluationProfileNameInputRef.current?.focus();
+      return;
+    }
+    const editIdToRestore = restoreEvaluationProfileEditFocusRef.current;
+    if (editIdToRestore) {
+      restoreEvaluationProfileEditFocusRef.current = null;
+      evaluationProfileEditButtonRefs.current.get(editIdToRestore)?.focus();
       return;
     }
     if (restoreSaveEvaluationProfileFocusRef.current) {
@@ -386,14 +393,16 @@ export const Modals: React.FC<ModalsProps> = ({
     const existing = editingEvaluationProfileId
       ? evaluationProfiles.find((profile) => profile.id === editingEvaluationProfileId)
       : undefined;
-    const source = evaluationProfileDraft ?? {
-      policy,
-      evalTools: reportConfig.evalTools,
-      opinionParts: reportConfig.opinionParts,
-      ending: reportConfig.ending,
-    };
+    const source = existing && evaluationProfileDraft
+      ? evaluationProfileDraft
+      : {
+          policy,
+          evalTools: reportConfig.evalTools,
+          opinionParts: reportConfig.opinionParts,
+          ending: reportConfig.ending,
+        };
     const profile: EvaluationProfile = {
-      id: editingEvaluationProfileId || existing?.id || `evaluation_profile_${Date.now()}`,
+      id: existing?.id || `evaluation_profile_${Date.now()}`,
       name,
       policy: source.policy,
       evalTools: { ...source.evalTools },
@@ -408,7 +417,11 @@ export const Modals: React.FC<ModalsProps> = ({
     setEvaluationProfileName('');
     setEditingEvaluationProfileId(null);
     setEvaluationProfileDraft(null);
-    restoreSaveEvaluationProfileFocusRef.current = true;
+    if (existing) {
+      restoreEvaluationProfileEditFocusRef.current = existing.id;
+    } else {
+      restoreSaveEvaluationProfileFocusRef.current = true;
+    }
     onToast(existing ? '저장된 평가 방식을 수정했습니다.' : '현재 구성을 평가 방식으로 저장했습니다.');
   };
 
@@ -447,38 +460,25 @@ export const Modals: React.FC<ModalsProps> = ({
     const profileOpinionParts = isEditingProfile ? evaluationProfileDraft!.opinionParts : reportConfig.opinionParts;
     const profileEnding = isEditingProfile ? evaluationProfileDraft!.ending : reportConfig.ending;
     const updateProfilePolicy = (nextPolicy: PolicyMode) => {
-      if (!isEditingProfile) {
-        onChangePolicy(nextPolicy);
-        return;
-      }
       setEvaluationProfileDraft((current) => current ? { ...current, policy: nextPolicy } : current);
     };
     const updateProfileEvalTool = (key: keyof ReportConfig['evalTools'], checked: boolean) => {
-      if (!isEditingProfile) {
-        setReportConfig({ ...reportConfig, evalTools: { ...reportConfig.evalTools, [key]: checked } });
-        return;
-      }
       setEvaluationProfileDraft((current) => current
         ? { ...current, evalTools: { ...current.evalTools, [key]: checked } }
         : current);
     };
     const updateProfileOpinionPart = (key: keyof ReportConfig['opinionParts'], checked: boolean) => {
-      if (!isEditingProfile) {
-        setReportConfig({ ...reportConfig, opinionParts: { ...reportConfig.opinionParts, [key]: checked } });
-        return;
-      }
       setEvaluationProfileDraft((current) => current
         ? { ...current, opinionParts: { ...current.opinionParts, [key]: checked } }
         : current);
     };
     const updateProfileEnding = (ending: ReportConfig['ending']) => {
-      if (!isEditingProfile) {
-        setReportConfig({ ...reportConfig, ending });
-        return;
-      }
       setEvaluationProfileDraft((current) => current ? { ...current, ending } : current);
     };
     const cancelProfileEdit = () => {
+      if (editingEvaluationProfileId) {
+        restoreEvaluationProfileEditFocusRef.current = editingEvaluationProfileId;
+      }
       setEditingEvaluationProfileId(null);
       setEvaluationProfileName('');
       setEvaluationProfileDraft(null);
@@ -496,22 +496,19 @@ export const Modals: React.FC<ModalsProps> = ({
     };
     return (
       <>
-        <section className="card" aria-labelledby={evaluationCompositionTitleId}>
+        <section className="card" aria-label="현재 적용 중인 기존 설정">
           <div className="card-head" style={{ flexWrap: 'wrap' }}>
-            <strong id={evaluationCompositionTitleId} className="card-title" style={{ whiteSpace: 'normal' }}>
-              {isEditingProfile ? '저장된 방식 편집' : '평가 구성'}
+            <strong className="card-title" style={{ whiteSpace: 'normal' }}>
+              현재 적용 중인 기존 설정
             </strong>
-            <span className="rule-badge-pill">{isEditingProfile ? '저장 전' : '현재 적용 중'}</span>
+            <div className="evaluation-card-badges">
+              <span className="rule-badge-pill evaluation-badge-existing">기존 설정</span>
+              <span className="rule-badge-pill">현재 적용 중</span>
+            </div>
           </div>
-          {isEditingProfile ? (
-            <p role="status" style={{ ...descriptionStyle, marginBottom: 8, color: 'var(--ink)' }}>
-              저장된 방식을 편집하고 있습니다. 수정 저장 전에는 현재 평가 구성에 적용되지 않습니다.
-            </p>
-          ) : (
-            <p style={{ ...descriptionStyle, marginBottom: 8 }}>
-              기본 방식은 인과성 판정 기준을, 세부 구성은 리뷰에서 사용할 도구와 검토의견을 정합니다.
-            </p>
-          )}
+          <p style={{ ...descriptionStyle, marginBottom: 8 }}>
+            기본 방식은 인과성 판정 기준을, 세부 구성은 리뷰에서 사용할 도구와 검토의견을 정합니다.
+          </p>
           <h4 style={{ color: 'var(--accent)', fontSize: 12, margin: '0 0 6px' }}>세부 구성</h4>
           <div className="cfg-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))' }}>
             <div className="cfg-box">
@@ -519,8 +516,8 @@ export const Modals: React.FC<ModalsProps> = ({
               <select
                 aria-label="기본 방식"
                 className="policy-select"
-                value={profilePolicy}
-                onChange={(e) => updateProfilePolicy(e.target.value as PolicyMode)}
+                value={policy}
+                onChange={(e) => onChangePolicy(e.target.value as PolicyMode)}
               >
                 <option value="clinical">{POLICY_MODE_LABELS.clinical}</option>
                 <option value="strict">{POLICY_MODE_LABELS.strict}</option>
@@ -542,8 +539,11 @@ export const Modals: React.FC<ModalsProps> = ({
                   <input
                     type="checkbox"
                     aria-label={`평가 도구 ${label}`}
-                    checked={profileEvalTools[key]}
-                    onChange={(e) => updateProfileEvalTool(key, e.target.checked)}
+                    checked={reportConfig.evalTools[key]}
+                    onChange={(e) => setReportConfig({
+                      ...reportConfig,
+                      evalTools: { ...reportConfig.evalTools, [key]: e.target.checked },
+                    })}
                   />
                   <span>{label}</span>
                 </label>
@@ -556,8 +556,11 @@ export const Modals: React.FC<ModalsProps> = ({
                   <input
                     type="checkbox"
                     aria-label={`검토의견 표현 ${label}`}
-                    checked={profileOpinionParts[key]}
-                    onChange={(e) => updateProfileOpinionPart(key, e.target.checked)}
+                    checked={reportConfig.opinionParts[key]}
+                    onChange={(e) => setReportConfig({
+                      ...reportConfig,
+                      opinionParts: { ...reportConfig.opinionParts, [key]: e.target.checked },
+                    })}
                   />
                   <span>{label}</span>
                 </label>
@@ -567,8 +570,8 @@ export const Modals: React.FC<ModalsProps> = ({
                 <select
                   aria-label="검토의견 문장 어미"
                   className="policy-select"
-                  value={profileEnding}
-                  onChange={(e) => updateProfileEnding(e.target.value as ReportConfig['ending'])}
+                  value={reportConfig.ending}
+                  onChange={(e) => setReportConfig({ ...reportConfig, ending: e.target.value as ReportConfig['ending'] })}
                 >
                   <option value="concise">간결 보고체</option>
                   <option value="polite">정중한 존댓말</option>
@@ -576,67 +579,33 @@ export const Modals: React.FC<ModalsProps> = ({
               </label>
             </div>
           </div>
-          {isEditingProfile && evaluationProfileDraft && (
-            <div className="cfg-box" style={{ marginTop: 10 }}>
-              <label style={{ display: 'grid', gap: 4, fontSize: 11.5 }}>
-                평가 방식 이름
-                <input
-                  ref={evaluationProfileNameInputRef}
-                  className="field-inp"
-                  aria-label="평가 방식 이름"
-                  value={evaluationProfileName}
-                  onChange={(e) => setEvaluationProfileName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      saveEvaluationProfile();
-                    }
-                  }}
-                />
-              </label>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className="btn-primary-sm"
-                  onClick={() => {
-                    applyEvaluationConfigDraft(evaluationProfileDraft);
-                    cancelProfileEdit();
-                    onToast('평가 방식을 적용했습니다.');
-                  }}
-                >
-                  적용
-                </button>
-                <button
-                  type="button"
-                  className="btn-xs"
-                  disabled={!evaluationProfileName.trim()}
-                  onClick={saveEvaluationProfile}
-                >
-                  수정 저장
-                </button>
-                <button type="button" className="btn-xs" onClick={cancelProfileEdit}>취소</button>
-              </div>
-            </div>
-          )}
         </section>
 
-        <section className="card" aria-labelledby={savedEvaluationProfilesTitleId}>
+        <section className="card" aria-label="새 평가 방식 만들기">
           <div className="card-head">
-            <strong id={savedEvaluationProfilesTitleId} className="card-title">저장된 방식</strong>
+            <strong className="card-title" style={{ whiteSpace: 'normal' }}>
+              새 평가 방식 만들기
+            </strong>
+            <span className="rule-badge-pill">새로 만들기</span>
           </div>
-          <p style={{ ...descriptionStyle, marginBottom: 8 }}>현재 구성을 이름으로 저장해 두고 필요할 때 다시 적용할 수 있습니다.</p>
+          <p style={{ ...descriptionStyle, marginBottom: 8 }}>
+            현재 적용 중인 설정을 복사해 새 이름으로 저장합니다.
+          </p>
           <button
             ref={saveEvaluationProfileButtonRef}
             type="button"
             className="btn-primary-sm"
             onClick={() => {
+              restoreEvaluationProfileEditFocusRef.current = null;
+              setEditingEvaluationProfileId(null);
+              setEvaluationProfileDraft(null);
               setEvaluationProfileName('');
               setShowEvaluationProfileForm(true);
             }}
           >
-            현재 구성을 새 방식으로 저장
+            새 방식 만들기
           </button>
-          {showEvaluationProfileForm && !isEditingProfile && (
+          {showEvaluationProfileForm && (
             <div className="cfg-box" style={{ marginTop: 8 }}>
               <label style={{ display: 'grid', gap: 4, fontSize: 11.5 }}>
                 새 방식 이름
@@ -655,7 +624,6 @@ export const Modals: React.FC<ModalsProps> = ({
                   }}
                 />
               </label>
-              <p style={descriptionStyle}>현재 적용 중인 기본 방식과 세부 구성을 저장합니다.</p>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 <button type="button" className="btn-primary-sm" disabled={!evaluationProfileName.trim()} onClick={saveEvaluationProfile}>
                   저장
@@ -664,75 +632,204 @@ export const Modals: React.FC<ModalsProps> = ({
               </div>
             </div>
           )}
-          <div role="list" aria-label="저장된 평가 방식" style={{ display: 'grid', gap: 6, marginTop: 10 }}>
-            {evaluationProfiles.length === 0 && (
-              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>아직 저장된 평가 방식이 없습니다.</div>
-            )}
-            {evaluationProfiles.map((profile) => {
-              const selectedTools = tools.filter(([key]) => profile.evalTools[key]).map(([, label]) => label);
-              const selectedOpinions = opinionParts.filter(([key]) => profile.opinionParts[key]).map(([, label]) => label);
-              return (
-                <div
-                  key={profile.id}
-                  role="listitem"
-                  aria-label={`저장된 평가 방식 ${profile.name}`}
-                  style={{ display: 'grid', gap: 6, padding: '8px 10px', border: '1px solid var(--border)', borderRadius: 8, background: 'var(--surface-sub)' }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                    <strong>{profile.name}</strong>
-                    <span className="lit-role-tag">{POLICY_MODE_LABELS[profile.policy]}</span>
-                  </div>
-                  <div style={{ fontSize: 11, color: 'var(--ink-soft)' }}>
-                    도구: {selectedTools.join(' · ') || '없음'}<br />
-                    검토의견: {selectedOpinions.join(' · ') || '없음'} · {profile.ending === 'polite' ? '정중한 존댓말' : '간결 보고체'}
-                  </div>
-                  <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      className="btn-xs primary"
-                      aria-label={`평가 방식 적용 ${profile.name}`}
-                      onClick={() => {
-                        applyEvaluationProfile(profile);
-                        cancelProfileEdit();
-                        setShowEvaluationProfileForm(false);
-                        onToast('평가 방식을 적용했습니다.');
-                      }}
-                    >
-                      적용
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-xs"
-                      aria-label={`평가 방식 편집 ${profile.name}`}
-                      onClick={() => {
-                        setShowEvaluationProfileForm(false);
-                        setEvaluationProfileDraft({
-                          policy: profile.policy,
-                          evalTools: { ...profile.evalTools },
-                          opinionParts: { ...profile.opinionParts },
-                          ending: profile.ending,
-                        });
-                        setEvaluationProfileName(profile.name);
-                        setEditingEvaluationProfileId(profile.id);
-                        onToast('평가 방식을 편집 상태로 불러왔습니다.');
-                      }}
-                    >
-                      편집
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-xs"
-                      aria-label={`평가 방식 삭제 ${profile.name}`}
-                      onClick={() => deleteEvaluationProfile(profile.id)}
-                    >
-                      삭제
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
         </section>
+
+        <div className="evaluation-profile-saved-group">
+          <section className="card evaluation-profile-saved-card" aria-label="저장된 기존 방식">
+            <div className="card-head">
+              <strong className="card-title" style={{ whiteSpace: 'normal' }}>
+                저장된 기존 방식
+              </strong>
+              <span className="rule-badge-pill evaluation-badge-existing">기존 저장 방식</span>
+            </div>
+            <p style={{ ...descriptionStyle, marginBottom: 8 }}>
+              저장된 평가 방식을 현재 설정에 적용하거나, 저장된 내용만 수정하거나 삭제할 수 있습니다.
+            </p>
+            <div role="list" aria-label="저장된 평가 방식" style={{ display: 'grid', gap: 6 }}>
+              {evaluationProfiles.length === 0 && (
+                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>아직 저장된 평가 방식이 없습니다.</div>
+              )}
+              {evaluationProfiles.map((profile) => {
+                const selectedTools = tools.filter(([key]) => profile.evalTools[key]).map(([, label]) => label);
+                const selectedOpinions = opinionParts.filter(([key]) => profile.opinionParts[key]).map(([, label]) => label);
+                return (
+                  <div
+                    key={profile.id}
+                    role="listitem"
+                    aria-label={`저장된 평가 방식 ${profile.name}`}
+                    style={{ display: 'grid', gap: 6, padding: '8px 10px', border: '1px solid var(--border)', borderRadius: 8, background: 'var(--surface-sub)' }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                      <strong>{profile.name}</strong>
+                      <div className="evaluation-card-badges">
+                        <span className="rule-badge-pill evaluation-badge-existing">기존</span>
+                        <span className="lit-role-tag">{POLICY_MODE_LABELS[profile.policy]}</span>
+                      </div>
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--ink-soft)' }}>
+                      도구: {selectedTools.join(' · ') || '없음'}<br />
+                      검토의견: {selectedOpinions.join(' · ') || '없음'} · {profile.ending === 'polite' ? '정중한 존댓말' : '간결 보고체'}
+                    </div>
+                    <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn-xs primary"
+                        aria-label={`평가 방식 적용 ${profile.name}`}
+                        onClick={() => {
+                          applyEvaluationProfile(profile);
+                          cancelProfileEdit();
+                          setShowEvaluationProfileForm(false);
+                          onToast('평가 방식을 적용했습니다.');
+                        }}
+                      >
+                        적용
+                      </button>
+                      <button
+                        ref={(element) => {
+                          if (element) evaluationProfileEditButtonRefs.current.set(profile.id, element);
+                          else evaluationProfileEditButtonRefs.current.delete(profile.id);
+                        }}
+                        type="button"
+                        className="btn-xs"
+                        aria-label={`평가 방식 편집 ${profile.name}`}
+                        onClick={() => {
+                          restoreSaveEvaluationProfileFocusRef.current = false;
+                          setShowEvaluationProfileForm(false);
+                          setEvaluationProfileDraft({
+                            policy: profile.policy,
+                            evalTools: { ...profile.evalTools },
+                            opinionParts: { ...profile.opinionParts },
+                            ending: profile.ending,
+                          });
+                          setEvaluationProfileName(profile.name);
+                          setEditingEvaluationProfileId(profile.id);
+                          onToast('평가 방식을 편집 상태로 불러왔습니다.');
+                        }}
+                      >
+                        편집
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-xs"
+                        aria-label={`평가 방식 삭제 ${profile.name}`}
+                        onClick={() => deleteEvaluationProfile(profile.id)}
+                      >
+                        삭제
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {isEditingProfile && evaluationProfileDraft && (
+            <section className="card evaluation-profile-edit" aria-label="기존 방식 수정">
+              <div className="card-head">
+                <strong className="card-title">기존 방식 수정</strong>
+                <span className="rule-badge-pill">기존 방식 수정</span>
+              </div>
+              <p role="status" style={{ ...descriptionStyle, marginBottom: 8, color: 'var(--ink)' }}>
+                저장된 방식만 수정합니다. 위의 현재 적용 중인 설정은 바뀌지 않습니다.
+              </p>
+              <h4 style={{ color: 'var(--accent)', fontSize: 12, margin: '0 0 6px' }}>수정할 세부 구성</h4>
+              <div className="cfg-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))' }}>
+                <div className="cfg-box">
+                  <h4>기본 방식</h4>
+                  <select
+                    aria-label="수정할 기본 방식"
+                    className="policy-select"
+                    value={profilePolicy}
+                    onChange={(e) => updateProfilePolicy(e.target.value as PolicyMode)}
+                  >
+                    <option value="clinical">{POLICY_MODE_LABELS.clinical}</option>
+                    <option value="strict">{POLICY_MODE_LABELS.strict}</option>
+                  </select>
+                </div>
+                <div className="cfg-box">
+                  <h4>평가 도구</h4>
+                  {tools.map(([key, label]) => (
+                    <label key={key} className="cfg-opt">
+                      <input
+                        type="checkbox"
+                        aria-label={`평가 도구 ${label}`}
+                        checked={profileEvalTools[key]}
+                        onChange={(e) => updateProfileEvalTool(key, e.target.checked)}
+                      />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
+                <div className="cfg-box">
+                  <h4>검토의견 표현</h4>
+                  {opinionParts.map(([key, label]) => (
+                    <label key={key} className="cfg-opt">
+                      <input
+                        type="checkbox"
+                        aria-label={`검토의견 표현 ${label}`}
+                        checked={profileOpinionParts[key]}
+                        onChange={(e) => updateProfileOpinionPart(key, e.target.checked)}
+                      />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                  <label style={{ display: 'grid', gap: 4, marginTop: 8, fontSize: 11.5 }}>
+                    문장 어미
+                    <select
+                      aria-label="검토의견 문장 어미"
+                      className="policy-select"
+                      value={profileEnding}
+                      onChange={(e) => updateProfileEnding(e.target.value as ReportConfig['ending'])}
+                    >
+                      <option value="concise">간결 보고체</option>
+                      <option value="polite">정중한 존댓말</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+              <div className="cfg-box" style={{ marginTop: 10 }}>
+                <label style={{ display: 'grid', gap: 4, fontSize: 11.5 }}>
+                  평가 방식 이름
+                  <input
+                    ref={evaluationProfileNameInputRef}
+                    className="field-inp"
+                    aria-label="평가 방식 이름"
+                    value={evaluationProfileName}
+                    onChange={(e) => setEvaluationProfileName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        saveEvaluationProfile();
+                      }
+                    }}
+                  />
+                </label>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn-primary-sm"
+                    onClick={() => {
+                      applyEvaluationConfigDraft(evaluationProfileDraft);
+                      cancelProfileEdit();
+                      onToast('평가 방식을 적용했습니다.');
+                    }}
+                  >
+                    적용
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    disabled={!evaluationProfileName.trim()}
+                    onClick={saveEvaluationProfile}
+                  >
+                    수정 저장
+                  </button>
+                  <button type="button" className="btn-xs" onClick={cancelProfileEdit}>취소</button>
+                </div>
+              </div>
+            </section>
+          )}
+        </div>
       </>
     );
   };

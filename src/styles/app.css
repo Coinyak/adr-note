@@ -1041,6 +1041,18 @@
     background: var(--surface); border: 1px solid var(--border);
     border-radius: 10px; padding: 11px 12px;
   }
+  .evaluation-card-badges {
+    display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex-wrap: wrap;
+  }
+  .evaluation-badge-existing {
+    background: var(--surface); color: var(--ink-soft); border: 1px solid var(--border);
+  }
+  .evaluation-profile-saved-group { display: grid; gap: 6px; }
+  .evaluation-profile-edit {
+    margin-left: 8px;
+    border-color: color-mix(in srgb, var(--accent) 24%, var(--border));
+    border-left: 3px solid var(--accent);
+  }
   .card-head {
     display: flex; align-items: center; justify-content: space-between;
     gap: 8px; margin-bottom: 8px;

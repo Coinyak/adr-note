@@ -154,7 +154,7 @@ describe('ADR Note workspace & home library integration', () => {
     expect(screen.getByTestId('kaers-8tab-modal')).toBeInTheDocument();
   });
 
-  test('평가 구성과 저장된 방식을 분리하고 표준 보고와 엄격 규제만 노출한다', () => {
+  test('현재 설정, 새 방식 만들기, 저장된 기존 방식을 고정된 세 영역으로 구분한다', () => {
     render(<App />);
     openNewBlankInEditor();
 
@@ -175,22 +175,31 @@ describe('ADR Note workspace & home library integration', () => {
     fireEvent.click(screen.getByRole('button', { name: '설정' }));
     fireEvent.click(screen.getByRole('button', { name: '자세한 설정' }));
     fireEvent.click(screen.getByRole('button', { name: '보고서 · 기준' }));
-    const compositionCard = screen.getByRole('region', { name: '평가 구성' });
-    const savedCard = screen.getByRole('region', { name: '저장된 방식' });
-    const settingsSelect = within(compositionCard).getByRole('combobox', { name: '기본 방식' }) as HTMLSelectElement;
+    const currentCard = screen.getByRole('region', { name: '현재 적용 중인 기존 설정' });
+    const createCard = screen.getByRole('region', { name: '새 평가 방식 만들기' });
+    const savedCard = screen.getByRole('region', { name: '저장된 기존 방식' });
+    const settingsSelect = within(currentCard).getByRole('combobox', { name: '기본 방식' }) as HTMLSelectElement;
 
+    expect(currentCard).toHaveAttribute('aria-label', '현재 적용 중인 기존 설정');
+    expect(createCard).toHaveAttribute('aria-label', '새 평가 방식 만들기');
+    expect(savedCard).toHaveAttribute('aria-label', '저장된 기존 방식');
     expect(screen.getAllByRole('combobox', { name: '기본 방식' })).toHaveLength(1);
     expect(screen.queryByRole('combobox', { name: '인과성 평가 방식' })).not.toBeInTheDocument();
-    expect(within(compositionCard).getByText('현재 적용 중')).toBeInTheDocument();
-    expect(within(compositionCard).getByText('기본 방식은 인과성 판정 기준을, 세부 구성은 리뷰에서 사용할 도구와 검토의견을 정합니다.')).toBeInTheDocument();
-    expect(within(compositionCard).getByText('시간 관계, 중단 후 경과, 대체 원인을 바탕으로 WHO-UMC 등급을 판정합니다.')).toBeInTheDocument();
-    expect(within(compositionCard).getByText('대체 원인이 불명확하거나 중단 후 호전이 늦으면 더 보수적으로 판정하고, EMR 주의 경고 등록을 검토하도록 안내합니다.')).toBeInTheDocument();
-    expect(within(compositionCard).getByText('한국형·Naranjo 점수 계산식은 두 방식에서 같습니다. 자동 평가는 검토를 돕는 제안이며 최종 판단은 사용자가 확인합니다.')).toBeInTheDocument();
-    expect(within(compositionCard).getByText('세부 구성')).toBeInTheDocument();
-    expect(within(savedCard).getByText('현재 구성을 이름으로 저장해 두고 필요할 때 다시 적용할 수 있습니다.')).toBeInTheDocument();
+    expect(within(currentCard).getByText('기존 설정')).toBeInTheDocument();
+    expect(within(currentCard).getByText('현재 적용 중')).toBeInTheDocument();
+    expect(within(currentCard).getByText('기본 방식은 인과성 판정 기준을, 세부 구성은 리뷰에서 사용할 도구와 검토의견을 정합니다.')).toBeInTheDocument();
+    expect(within(currentCard).getByText('시간 관계, 중단 후 경과, 대체 원인을 바탕으로 WHO-UMC 등급을 판정합니다.')).toBeInTheDocument();
+    expect(within(currentCard).getByText('대체 원인이 불명확하거나 중단 후 호전이 늦으면 더 보수적으로 판정하고, EMR 주의 경고 등록을 검토하도록 안내합니다.')).toBeInTheDocument();
+    expect(within(currentCard).getByText('한국형·Naranjo 점수 계산식은 두 방식에서 같습니다. 자동 평가는 검토를 돕는 제안이며 최종 판단은 사용자가 확인합니다.')).toBeInTheDocument();
+    expect(within(currentCard).getByText('세부 구성')).toBeInTheDocument();
+    expect(within(createCard).getByText('새로 만들기')).toBeInTheDocument();
+    expect(within(createCard).getByText('현재 적용 중인 설정을 복사해 새 이름으로 저장합니다.')).toBeInTheDocument();
+    expect(within(savedCard).getByText('기존 저장 방식')).toBeInTheDocument();
     expect(within(savedCard).getByRole('list', { name: '저장된 평가 방식' })).toBeInTheDocument();
     expect(within(savedCard).getByText('아직 저장된 평가 방식이 없습니다.')).toBeInTheDocument();
-    expect(within(savedCard).getByRole('button', { name: '현재 구성을 새 방식으로 저장' })).toBeInTheDocument();
+    expect(within(createCard).getByRole('button', { name: '새 방식 만들기' })).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: '새 방식 이름' })).not.toBeInTheDocument();
+    expect(within(savedCard).queryByRole('button', { name: '새 방식 만들기' })).not.toBeInTheDocument();
     expect(within(savedCard).queryByRole('textbox', { name: '새 방식 이름' })).not.toBeInTheDocument();
     expect(Array.from(settingsSelect.options).map((option) => [option.value, option.textContent])).toEqual([
       ['clinical', '표준 보고'],
@@ -199,29 +208,29 @@ describe('ADR Note workspace & home library integration', () => {
     expect(document.body).not.toHaveTextContent('정책');
   });
 
-  test('새 방식 저장 폼은 focus를 옮기고 빈 이름을 막으며 취소하면 시작 버튼으로 돌아간다', async () => {
+  test('새 평가 방식 만들기 폼은 focus를 옮기고 빈 이름을 막으며 취소하면 시작 버튼으로 돌아간다', async () => {
     render(<App />);
     openNewBlankInEditor();
     openDetailedReportSettings();
 
-    const savedCard = screen.getByRole('region', { name: '저장된 방식' });
-    const startButton = within(savedCard).getByRole('button', { name: '현재 구성을 새 방식으로 저장' });
-    expect(within(savedCard).queryByRole('textbox', { name: '새 방식 이름' })).not.toBeInTheDocument();
+    const createCard = screen.getByRole('region', { name: '새 평가 방식 만들기' });
+    const startButton = within(createCard).getByRole('button', { name: '새 방식 만들기' });
+    expect(within(createCard).queryByRole('textbox', { name: '새 방식 이름' })).not.toBeInTheDocument();
 
     fireEvent.click(startButton);
 
-    const nameInput = within(savedCard).getByRole('textbox', { name: '새 방식 이름' });
-    const saveButton = within(savedCard).getByRole('button', { name: '저장' });
+    const nameInput = within(createCard).getByRole('textbox', { name: '새 방식 이름' });
+    const saveButton = within(createCard).getByRole('button', { name: '저장' });
     await waitFor(() => expect(nameInput).toHaveFocus());
     expect(nameInput).toHaveAttribute('placeholder', '예: 외래 표준 검토');
-    expect(within(savedCard).getByText('현재 적용 중인 기본 방식과 세부 구성을 저장합니다.')).toBeInTheDocument();
+    expect(within(createCard).getByText('현재 적용 중인 설정을 복사해 새 이름으로 저장합니다.')).toBeInTheDocument();
     expect(saveButton).toBeDisabled();
 
     fireEvent.change(nameInput, { target: { value: '   ' } });
     expect(saveButton).toBeDisabled();
 
-    fireEvent.click(within(savedCard).getByRole('button', { name: '취소' }));
-    expect(within(savedCard).queryByRole('textbox', { name: '새 방식 이름' })).not.toBeInTheDocument();
+    fireEvent.click(within(createCard).getByRole('button', { name: '취소' }));
+    expect(within(createCard).queryByRole('textbox', { name: '새 방식 이름' })).not.toBeInTheDocument();
     await waitFor(() => expect(startButton).toHaveFocus());
   });
 
@@ -1607,24 +1616,28 @@ describe('ADR Note workspace & home library integration', () => {
     fireEvent.click(screen.getByRole('button', { name: '자세한 설정' }));
     fireEvent.click(screen.getByRole('button', { name: '보고서 · 기준' }));
 
-    const compositionCard = screen.getByRole('region', { name: '평가 구성' });
-    const savedCard = screen.getByRole('region', { name: '저장된 방식' });
-    const baseSelect = within(compositionCard).getByRole('combobox', { name: '기본 방식' }) as HTMLSelectElement;
+    const currentCard = screen.getByRole('region', { name: '현재 적용 중인 기존 설정' });
+    const createCard = screen.getByRole('region', { name: '새 평가 방식 만들기' });
+    const savedCard = screen.getByRole('region', { name: '저장된 기존 방식' });
+    const baseSelect = within(currentCard).getByRole('combobox', { name: '기본 방식' }) as HTMLSelectElement;
     expect(Array.from(baseSelect.options).map((option) => [option.value, option.textContent])).toEqual([
       ['clinical', '표준 보고'],
       ['strict', '엄격 규제'],
     ]);
 
     fireEvent.change(baseSelect, { target: { value: 'strict' } });
-    fireEvent.click(within(compositionCard).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' }));
-    fireEvent.click(within(compositionCard).getByRole('checkbox', { name: '검토의견 표현 중증도 (CTCAE/SAE)' }));
-    fireEvent.change(within(compositionCard).getByRole('combobox', { name: '검토의견 문장 어미' }), { target: { value: 'polite' } });
-    fireEvent.click(within(savedCard).getByRole('button', { name: '현재 구성을 새 방식으로 저장' }));
-    fireEvent.change(within(savedCard).getByRole('textbox', { name: '새 방식 이름' }), { target: { value: '합성 평가 방식' } });
-    fireEvent.click(within(savedCard).getByRole('button', { name: '저장' }));
+    fireEvent.click(within(currentCard).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' }));
+    fireEvent.click(within(currentCard).getByRole('checkbox', { name: '검토의견 표현 중증도 (CTCAE/SAE)' }));
+    fireEvent.change(within(currentCard).getByRole('combobox', { name: '검토의견 문장 어미' }), { target: { value: 'polite' } });
+    fireEvent.click(within(createCard).getByRole('button', { name: '새 방식 만들기' }));
+    fireEvent.change(within(createCard).getByRole('textbox', { name: '새 방식 이름' }), { target: { value: '합성 평가 방식' } });
+    fireEvent.click(within(createCard).getByRole('button', { name: '저장' }));
 
     expect(screen.getByText('현재 구성을 평가 방식으로 저장했습니다.')).toBeInTheDocument();
-    expect(within(savedCard).getByRole('listitem', { name: '저장된 평가 방식 합성 평가 방식' })).toHaveTextContent('엄격 규제');
+    await waitFor(() => expect(within(createCard).getByRole('button', { name: '새 방식 만들기' })).toHaveFocus());
+    const createdProfile = within(savedCard).getByRole('listitem', { name: '저장된 평가 방식 합성 평가 방식' });
+    expect(createdProfile).toHaveTextContent('엄격 규제');
+    expect(within(createdProfile).getByText('기존')).toBeInTheDocument();
     await waitFor(() => {
       const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
       expect(saved.reportConfig.evaluationProfiles).toHaveLength(1);
@@ -1637,19 +1650,19 @@ describe('ADR Note workspace & home library integration', () => {
       });
     });
 
-    fireEvent.change(within(compositionCard).getByRole('combobox', { name: '기본 방식' }), { target: { value: 'clinical' } });
-    fireEvent.click(within(compositionCard).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' }));
-    fireEvent.click(within(compositionCard).getByRole('checkbox', { name: '검토의견 표현 중증도 (CTCAE/SAE)' }));
-    fireEvent.change(within(compositionCard).getByRole('combobox', { name: '검토의견 문장 어미' }), { target: { value: 'concise' } });
-    expect(within(compositionCard).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' })).not.toBeChecked();
-    expect(within(compositionCard).getByRole('checkbox', { name: '검토의견 표현 중증도 (CTCAE/SAE)' })).not.toBeChecked();
-    expect(within(compositionCard).getByRole('combobox', { name: '검토의견 문장 어미' })).toHaveValue('concise');
+    fireEvent.change(within(currentCard).getByRole('combobox', { name: '기본 방식' }), { target: { value: 'clinical' } });
+    fireEvent.click(within(currentCard).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' }));
+    fireEvent.click(within(currentCard).getByRole('checkbox', { name: '검토의견 표현 중증도 (CTCAE/SAE)' }));
+    fireEvent.change(within(currentCard).getByRole('combobox', { name: '검토의견 문장 어미' }), { target: { value: 'concise' } });
+    expect(within(currentCard).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' })).not.toBeChecked();
+    expect(within(currentCard).getByRole('checkbox', { name: '검토의견 표현 중증도 (CTCAE/SAE)' })).not.toBeChecked();
+    expect(within(currentCard).getByRole('combobox', { name: '검토의견 문장 어미' })).toHaveValue('concise');
     fireEvent.click(within(savedCard)
       .getByRole('button', { name: '평가 방식 적용 합성 평가 방식' }));
-    await waitFor(() => expect(within(compositionCard).getByRole('combobox', { name: '기본 방식' })).toHaveValue('strict'));
-    expect(within(compositionCard).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' })).toBeChecked();
-    expect(within(compositionCard).getByRole('checkbox', { name: '검토의견 표현 중증도 (CTCAE/SAE)' })).toBeChecked();
-    expect(within(compositionCard).getByRole('combobox', { name: '검토의견 문장 어미' })).toHaveValue('polite');
+    await waitFor(() => expect(within(currentCard).getByRole('combobox', { name: '기본 방식' })).toHaveValue('strict'));
+    expect(within(currentCard).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' })).toBeChecked();
+    expect(within(currentCard).getByRole('checkbox', { name: '검토의견 표현 중증도 (CTCAE/SAE)' })).toBeChecked();
+    expect(within(currentCard).getByRole('combobox', { name: '검토의견 문장 어미' })).toHaveValue('polite');
     await waitFor(() => {
       const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
       expect(saved.policy).toBe('strict');
@@ -1659,9 +1672,14 @@ describe('ADR Note workspace & home library integration', () => {
     });
 
     fireEvent.click(within(savedCard).getByRole('button', { name: '평가 방식 편집 합성 평가 방식' }));
-    const editCard = screen.getByRole('region', { name: '저장된 방식 편집' });
-    fireEvent.change(within(editCard).getByRole('textbox', { name: '평가 방식 이름' }), { target: { value: '합성 수정 방식' } });
-    fireEvent.click(within(editCard).getByRole('button', { name: '수정 저장' }));
+    const editSection = screen.getByRole('region', { name: '기존 방식 수정' });
+    expect(screen.getByRole('region', { name: '현재 적용 중인 기존 설정' })).toBe(currentCard);
+    expect(screen.getAllByRole('combobox', { name: '기본 방식' })).toHaveLength(1);
+    expect(within(editSection).getByRole('combobox', { name: '수정할 기본 방식' })).toHaveValue('strict');
+    fireEvent.change(within(editSection).getByRole('textbox', { name: '평가 방식 이름' }), { target: { value: '합성 수정 방식' } });
+    fireEvent.click(within(editSection).getByRole('button', { name: '수정 저장' }));
+    expect(screen.queryByRole('region', { name: '기존 방식 수정' })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '현재 적용 중인 기존 설정' })).toBe(currentCard);
     expect(screen.getByText('저장된 평가 방식을 수정했습니다.')).toBeInTheDocument();
     expect(within(savedCard).getByRole('listitem', { name: '저장된 평가 방식 합성 수정 방식' })).toBeInTheDocument();
     expect(within(savedCard).queryByRole('listitem', { name: '저장된 평가 방식 합성 평가 방식' })).not.toBeInTheDocument();
@@ -1703,7 +1721,7 @@ describe('ADR Note workspace & home library integration', () => {
     expect(opinionEditor).not.toHaveTextContent('타당합니다.');
 
     openDetailedReportSettings();
-    const savedCard = screen.getByRole('region', { name: '저장된 방식' });
+    const savedCard = screen.getByRole('region', { name: '저장된 기존 방식' });
     fireEvent.click(within(savedCard).getByRole('button', { name: '평가 방식 적용 엄격 정중 합성' }));
 
     await waitFor(() => expect(policySelect).toHaveValue('strict'));
@@ -1734,7 +1752,7 @@ describe('ADR Note workspace & home library integration', () => {
     });
   });
 
-  test('저장된 방식 편집은 하나의 기본 방식과 로컬 draft만 사용하고 취소 시 현재 설정을 유지한다', async () => {
+  test('기존 방식 편집은 현재 설정 카드를 유지하고 별도 draft 수정 영역에서만 동작한다', async () => {
     seedEvaluationProfileSettings([syntheticProfile({
       id: 'strict_profile',
       name: '엄격 합성',
@@ -1758,32 +1776,40 @@ describe('ADR Note workspace & home library integration', () => {
     openDetailedReportSettings();
 
     const beforeEdit = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
-    let compositionCard = screen.getByRole('region', { name: '평가 구성' });
-    const savedCard = screen.getByRole('region', { name: '저장된 방식' });
-    expect(within(compositionCard).getByRole('combobox', { name: '기본 방식' })).toHaveValue('clinical');
-    expect(within(compositionCard).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' })).not.toBeChecked();
-    fireEvent.click(within(savedCard).getByRole('button', { name: '평가 방식 편집 엄격 합성' }));
+    const currentCard = screen.getByRole('region', { name: '현재 적용 중인 기존 설정' });
+    const savedCard = screen.getByRole('region', { name: '저장된 기존 방식' });
+    expect(within(currentCard).getByRole('combobox', { name: '기본 방식' })).toHaveValue('clinical');
+    expect(within(currentCard).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' })).not.toBeChecked();
+    const editButton = within(savedCard).getByRole('button', { name: '평가 방식 편집 엄격 합성' });
+    fireEvent.click(editButton);
 
-    compositionCard = screen.getByRole('region', { name: '저장된 방식 편집' });
-    expect(within(compositionCard).getByText('저장 전')).toBeInTheDocument();
-    expect(within(compositionCard).getByText('저장된 방식을 편집하고 있습니다. 수정 저장 전에는 현재 평가 구성에 적용되지 않습니다.')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '현재 적용 중인 기존 설정' })).toBe(currentCard);
+    expect(within(currentCard).getByText('기존 설정')).toBeInTheDocument();
+    expect(within(currentCard).getByText('현재 적용 중')).toBeInTheDocument();
+    const editSection = screen.getByRole('region', { name: '기존 방식 수정' });
+    expect(editSection).toHaveAttribute('aria-label', '기존 방식 수정');
+    expect(within(editSection).getAllByText('기존 방식 수정')).toHaveLength(2);
+    expect(within(editSection).getByText('저장된 방식만 수정합니다. 위의 현재 적용 중인 설정은 바뀌지 않습니다.')).toBeInTheDocument();
     expect(screen.getAllByRole('combobox', { name: '기본 방식' })).toHaveLength(1);
-    expect(within(compositionCard).getByRole('combobox', { name: '기본 방식' })).toHaveValue('strict');
-    expect(within(compositionCard).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' })).toBeChecked();
-    expect(within(compositionCard).getByRole('combobox', { name: '검토의견 문장 어미' })).toHaveValue('polite');
+    expect(within(currentCard).getByRole('combobox', { name: '기본 방식' })).toHaveValue('clinical');
+    expect(within(editSection).getByRole('combobox', { name: '수정할 기본 방식' })).toHaveValue('strict');
+    expect(within(editSection).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' })).toBeChecked();
+    expect(within(editSection).getByRole('combobox', { name: '검토의견 문장 어미' })).toHaveValue('polite');
     expect(opinionEditor.textContent).toBe(originalOpinion);
     expect(JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}')).toEqual(beforeEdit);
 
-    fireEvent.change(within(compositionCard).getByRole('combobox', { name: '기본 방식' }), { target: { value: 'clinical' } });
-    fireEvent.click(within(compositionCard).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' }));
-    fireEvent.change(within(compositionCard).getByRole('combobox', { name: '검토의견 문장 어미' }), { target: { value: 'concise' } });
+    fireEvent.change(within(editSection).getByRole('combobox', { name: '수정할 기본 방식' }), { target: { value: 'clinical' } });
+    fireEvent.click(within(editSection).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' }));
+    fireEvent.change(within(editSection).getByRole('combobox', { name: '검토의견 문장 어미' }), { target: { value: 'concise' } });
     expect(JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}')).toEqual(beforeEdit);
 
-    fireEvent.click(within(compositionCard).getByRole('button', { name: '취소' }));
-    compositionCard = screen.getByRole('region', { name: '평가 구성' });
-    expect(within(compositionCard).getByRole('combobox', { name: '기본 방식' })).toHaveValue('clinical');
-    expect(within(compositionCard).getByRole('combobox', { name: '검토의견 문장 어미' })).toHaveValue('concise');
-    expect(within(compositionCard).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' })).not.toBeChecked();
+    fireEvent.click(within(editSection).getByRole('button', { name: '취소' }));
+    expect(screen.queryByRole('region', { name: '기존 방식 수정' })).not.toBeInTheDocument();
+    await waitFor(() => expect(editButton).toHaveFocus());
+    expect(screen.getByRole('region', { name: '현재 적용 중인 기존 설정' })).toBe(currentCard);
+    expect(within(currentCard).getByRole('combobox', { name: '기본 방식' })).toHaveValue('clinical');
+    expect(within(currentCard).getByRole('combobox', { name: '검토의견 문장 어미' })).toHaveValue('concise');
+    expect(within(currentCard).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' })).not.toBeChecked();
     expect(JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}')).toEqual(beforeEdit);
     expect(opinionEditor.textContent).toBe(originalOpinion);
   });
@@ -1811,16 +1837,22 @@ describe('ADR Note workspace & home library integration', () => {
     const originalOpinion = opinionEditor.textContent;
     openDetailedReportSettings();
 
-    let savedCard = screen.getByRole('region', { name: '저장된 방식' });
-    fireEvent.click(within(savedCard).getByRole('button', { name: '평가 방식 편집 엄격 합성' }));
-    let compositionCard = screen.getByRole('region', { name: '저장된 방식 편집' });
-    fireEvent.change(within(compositionCard).getByRole('textbox', { name: '평가 방식 이름' }), { target: { value: '수정된 엄격 합성' } });
-    fireEvent.click(within(compositionCard).getByRole('button', { name: '수정 저장' }));
+    let savedCard = screen.getByRole('region', { name: '저장된 기존 방식' });
+    const currentCard = screen.getByRole('region', { name: '현재 적용 중인 기존 설정' });
+    const editButton = within(savedCard).getByRole('button', { name: '평가 방식 편집 엄격 합성' });
+    fireEvent.click(editButton);
+    let editSection = screen.getByRole('region', { name: '기존 방식 수정' });
+    fireEvent.change(within(editSection).getByRole('textbox', { name: '평가 방식 이름' }), { target: { value: '수정된 엄격 합성' } });
+    fireEvent.click(within(editSection).getByRole('button', { name: '수정 저장' }));
 
-    compositionCard = screen.getByRole('region', { name: '평가 구성' });
-    expect(within(compositionCard).getByRole('combobox', { name: '기본 방식' })).toHaveValue('clinical');
-    expect(within(compositionCard).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' })).not.toBeChecked();
-    expect(within(compositionCard).getByRole('combobox', { name: '검토의견 문장 어미' })).toHaveValue('concise');
+    expect(screen.queryByRole('region', { name: '기존 방식 수정' })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '현재 적용 중인 기존 설정' })).toBe(currentCard);
+    await waitFor(() => expect(
+      within(savedCard).getByRole('button', { name: '평가 방식 편집 수정된 엄격 합성' })
+    ).toHaveFocus());
+    expect(within(currentCard).getByRole('combobox', { name: '기본 방식' })).toHaveValue('clinical');
+    expect(within(currentCard).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' })).not.toBeChecked();
+    expect(within(currentCard).getByRole('combobox', { name: '검토의견 문장 어미' })).toHaveValue('concise');
     expect(opinionEditor.textContent).toBe(originalOpinion);
     await waitFor(() => {
       const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
@@ -1836,20 +1868,66 @@ describe('ADR Note workspace & home library integration', () => {
       });
     });
 
-    fireEvent.click(within(savedCard).getByRole('button', { name: '평가 방식 편집 수정된 엄격 합성' }));
-    compositionCard = screen.getByRole('region', { name: '저장된 방식 편집' });
-    fireEvent.change(within(compositionCard).getByRole('textbox', { name: '평가 방식 이름' }), { target: { value: '닫기 후 남으면 안 됨' } });
-    fireEvent.click(within(compositionCard).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' }));
+    const updatedEditButton = within(savedCard).getByRole('button', { name: '평가 방식 편집 수정된 엄격 합성' });
+    fireEvent.click(updatedEditButton);
+    editSection = screen.getByRole('region', { name: '기존 방식 수정' });
+    fireEvent.change(within(editSection).getByRole('textbox', { name: '평가 방식 이름' }), { target: { value: '닫기 후 남으면 안 됨' } });
+    fireEvent.click(within(editSection).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' }));
     fireEvent.click(screen.getByRole('button', { name: '설정 닫기' }));
     openDetailedReportSettings();
 
-    compositionCard = screen.getByRole('region', { name: '평가 구성' });
-    savedCard = screen.getByRole('region', { name: '저장된 방식' });
-    expect(screen.queryByRole('region', { name: '저장된 방식 편집' })).not.toBeInTheDocument();
-    expect(within(compositionCard).getByRole('combobox', { name: '기본 방식' })).toHaveValue('clinical');
+    const reopenedCurrentCard = screen.getByRole('region', { name: '현재 적용 중인 기존 설정' });
+    const createCard = screen.getByRole('region', { name: '새 평가 방식 만들기' });
+    savedCard = screen.getByRole('region', { name: '저장된 기존 방식' });
+    expect(screen.queryByRole('region', { name: '기존 방식 수정' })).not.toBeInTheDocument();
+    expect(within(reopenedCurrentCard).getByRole('combobox', { name: '기본 방식' })).toHaveValue('clinical');
     expect(within(savedCard).queryByRole('textbox', { name: '새 방식 이름' })).not.toBeInTheDocument();
-    expect(within(savedCard).getByRole('button', { name: '현재 구성을 새 방식으로 저장' })).toBeInTheDocument();
+    expect(within(savedCard).queryByRole('button', { name: '새 방식 만들기' })).not.toBeInTheDocument();
+    expect(within(createCard).getByRole('button', { name: '새 방식 만들기' })).toBeInTheDocument();
     expect(within(savedCard).getByRole('listitem', { name: '저장된 평가 방식 수정된 엄격 합성' })).toBeInTheDocument();
+  });
+
+  test('기존 방식 수정 영역의 적용은 현재 설정만 반영하고 저장된 프로필은 유지한다', async () => {
+    const profile = syntheticProfile({
+      id: 'strict_profile',
+      name: '엄격 합성',
+      policy: 'strict',
+      evalTools: { who: true, kor: true, naranjo: true, ctcae: true },
+      opinionParts: {
+        clinical: true,
+        concomDiff: true,
+        literature: true,
+        causality: true,
+        severity: true,
+        rechallenge: true,
+      },
+      ending: 'polite',
+    });
+    seedEvaluationProfileSettings([profile]);
+    render(<App />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    loadSamplesAndOpenFirstFromHome();
+    openDetailedReportSettings();
+
+    const currentCard = screen.getByRole('region', { name: '현재 적용 중인 기존 설정' });
+    const savedCard = screen.getByRole('region', { name: '저장된 기존 방식' });
+    expect(within(currentCard).getByRole('combobox', { name: '기본 방식' })).toHaveValue('clinical');
+    const editButton = within(savedCard).getByRole('button', { name: '평가 방식 편집 엄격 합성' });
+    fireEvent.click(editButton);
+
+    const editSection = screen.getByRole('region', { name: '기존 방식 수정' });
+    fireEvent.click(within(editSection).getByRole('button', { name: '적용' }));
+
+    await waitFor(() => expect(within(currentCard).getByRole('combobox', { name: '기본 방식' })).toHaveValue('strict'));
+    expect(within(currentCard).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' })).toBeChecked();
+    expect(within(currentCard).getByRole('combobox', { name: '검토의견 문장 어미' })).toHaveValue('polite');
+    expect(screen.queryByRole('region', { name: '기존 방식 수정' })).not.toBeInTheDocument();
+    await waitFor(() => expect(editButton).toHaveFocus());
+    await waitFor(() => {
+      const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
+      expect(saved.policy).toBe('strict');
+      expect(saved.reportConfig.evaluationProfiles).toEqual([profile]);
+    });
   });
 
   test('저장된 평가 방식 이름 충돌은 trim 후 대소문자를 무시하고 기존 항목을 덮어쓰지 않는다', async () => {
@@ -1871,11 +1949,11 @@ describe('ADR Note workspace & home library integration', () => {
     openNewBlankInEditor();
     openDetailedReportSettings();
 
-    let savedCard = screen.getByRole('region', { name: '저장된 방식' });
+    let savedCard = screen.getByRole('region', { name: '저장된 기존 방식' });
     fireEvent.click(within(savedCard).getByRole('button', { name: '평가 방식 편집 Alpha' }));
-    let compositionCard = screen.getByRole('region', { name: '저장된 방식 편집' });
-    fireEvent.change(within(compositionCard).getByRole('textbox', { name: '평가 방식 이름' }), { target: { value: ' beta ' } });
-    fireEvent.click(within(compositionCard).getByRole('button', { name: '수정 저장' }));
+    let editSection = screen.getByRole('region', { name: '기존 방식 수정' });
+    fireEvent.change(within(editSection).getByRole('textbox', { name: '평가 방식 이름' }), { target: { value: ' beta ' } });
+    fireEvent.click(within(editSection).getByRole('button', { name: '수정 저장' }));
 
     expect(screen.getByText('같은 이름의 평가 방식이 있습니다. 다른 이름을 입력하세요.')).toBeInTheDocument();
     expect(within(savedCard).getByRole('listitem', { name: '저장된 평가 방식 Beta' })).toBeInTheDocument();
@@ -1885,12 +1963,13 @@ describe('ADR Note workspace & home library integration', () => {
     expect(saved.reportConfig.evaluationProfiles[0]).toEqual(beta);
     expect(saved.reportConfig.evaluationProfiles[1]).toEqual(alpha);
 
-    fireEvent.click(within(compositionCard).getByRole('button', { name: '취소' }));
-    compositionCard = screen.getByRole('region', { name: '평가 구성' });
-    savedCard = screen.getByRole('region', { name: '저장된 방식' });
-    fireEvent.click(within(savedCard).getByRole('button', { name: '현재 구성을 새 방식으로 저장' }));
-    fireEvent.change(within(savedCard).getByRole('textbox', { name: '새 방식 이름' }), { target: { value: 'BETA' } });
-    fireEvent.click(within(savedCard).getByRole('button', { name: '저장' }));
+    fireEvent.click(within(editSection).getByRole('button', { name: '취소' }));
+    expect(screen.queryByRole('region', { name: '기존 방식 수정' })).not.toBeInTheDocument();
+    savedCard = screen.getByRole('region', { name: '저장된 기존 방식' });
+    const createCard = screen.getByRole('region', { name: '새 평가 방식 만들기' });
+    fireEvent.click(within(createCard).getByRole('button', { name: '새 방식 만들기' }));
+    fireEvent.change(within(createCard).getByRole('textbox', { name: '새 방식 이름' }), { target: { value: 'BETA' } });
+    fireEvent.click(within(createCard).getByRole('button', { name: '저장' }));
     expect(screen.getByText('같은 이름의 평가 방식이 있습니다. 다른 이름을 입력하세요.')).toBeInTheDocument();
     saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
     expect(saved.reportConfig.evaluationProfiles.map((profile: EvaluationProfile) => profile.name)).toEqual(['Beta', 'Alpha']);
