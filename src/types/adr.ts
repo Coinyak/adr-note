@@ -82,11 +82,36 @@ export interface LlmConfig {
   ollamaCloudUrl: string;
   customBaseUrl: string;
   maskPhiForCloud: boolean;
+  confirmPhiBeforeSend?: boolean;
   enabledProviders?: string[];
   visibleModels?: Record<string, string[]>;
   visibleModelModes?: Record<string, 'auto' | 'manual'>;
   fallbackOrder?: string[];
   reasoningEffort?: ReasoningEffort;
+}
+
+export type PhiMaskCategory =
+  | 'patient'
+  | 'reporter'
+  | 'rrn'
+  | 'reg'
+  | 'dob'
+  | 'phone'
+  | 'email'
+  | 'custom';
+
+export interface PhiMaskItem {
+  token: string;
+  category: PhiMaskCategory | string;
+  label: string;
+  original: string;
+  count: number;
+}
+
+export interface PhiMaskResult {
+  maskedText: string;
+  tokens: Record<string, string>;
+  items: PhiMaskItem[];
 }
 
 export interface ProviderStatus {

@@ -1,0 +1,352 @@
+import type { AdrCase, LlmConfig, PhiMaskItem, PhiMaskResult, ProviderStatus } from '../types/adr';
+
+const GENERIC_NON_NAMES = new Set([
+  '미상',
+  '불명',
+  '없음',
+  '환자',
+  '성명',
+  '이름',
+  '익명',
+  '해당없음',
+  '남성',
+  '여성',
+  '소아',
+  '성인',
+  '약사',
+  '의사',
+  '간호사',
+  '전문의',
+  '전공의',
+  '교수',
+  '본인',
+  '보호자',
+  '의료진',
+  '약제부',
+  '약제팀',
+  '원내',
+  '외래',
+  '병동',
+  '담당약사',
+  '담당의',
+  '주치의',
+]);
+
+export function isGenericNonName(val: string): boolean {
+  return GENERIC_NON_NAMES.has(val.trim());
+}
+
+export function collectPatientNames(c: AdrCase, extraText: string): string[] {
+  const names = new Set<string>();
+  const addIfValid = (raw: string) => {
+    const trimmed = raw.trim();
+    if (Array.from(trimmed).length >= 2 && !isGenericNonName(trimmed)) {
+      names.add(trimmed);
+    }
+  };
+  if (c.patientName.trim()) addIfValid(c.patientName);
+  for (const m of c.meta) {
+    if ((m.k.includes('성명') || m.k.includes('환자')) && m.v.trim()) {
+      addIfValid(m.v);
+    }
+  }
+  const combined = `${c.rawEmr}\n${c.detail}\n${extraText}`;
+  const reLabel = /(?:성명|환자(?:명)?)\s*[:：]\s*([가-힣A-Za-z*○]{2,12})/g;
+  for (const match of combined.matchAll(reLabel)) {
+    if (match[1]) addIfValid(match[1]);
+  }
+  const reMask = /([가-힣][OO○*]{2})/g;
+  for (const match of combined.matchAll(reMask)) {
+    if (match[1]) addIfValid(match[1]);
+  }
+  return Array.from(names);
+}
+
+function isAsciiDigit(ch: string | undefined): boolean {
+  return Boolean(ch && ch >= '0' && ch <= '9');
+}
+
+function hasDigitBoundary(text: string, start: number, end: number): boolean {
+  const prev = start > 0 ? text[start - 1] : undefined;
+  const next = end < text.length ? text[end] : undefined;
+  return !isAsciiDigit(prev) && !isAsciiDigit(next);
+}
+
+function hasHangulSuffix(text: string, end: number): boolean {
+  const next = end < text.length ? text[end] : '';
+  return next >= '가' && next <= '힣';
+}
+
+function isValidRrnYymmdd(s: string): boolean {
+  const digits = s.replace(/\D/g, '');
+  if (digits.length !== 13) return false;
+  const mm = Number(digits.slice(2, 4));
+  const dd = Number(digits.slice(4, 6));
+  return mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31;
+}
+
+function precededByIssnOrIsbn(text: string, start: number): boolean {
+  const before = text.slice(0, start).replace(/[:：\s]+$/, '');
+  return /(?:ISSN|ISBN)$/i.test(before);
+}
+
+function replaceWithDigitBoundary(
+  text: string,
+  needle: string,
+  replacement: string
+): { next: string; count: number } {
+  if (!needle) return { next: text, count: 0 };
+  let out = '';
+  let last = 0;
+  let count = 0;
+  let idx = text.indexOf(needle);
+  while (idx !== -1) {
+    const end = idx + needle.length;
+    if (hasDigitBoundary(text, idx, end)) {
+      out += text.slice(last, idx) + replacement;
+      last = end;
+      count += 1;
+    }
+    idx = text.indexOf(needle, end);
+  }
+  if (count === 0) return { next: text, count: 0 };
+  out += text.slice(last);
+  return { next: out, count };
+}
+
+function replaceExact(text: string, needle: string, replacement: string): { next: string; count: number } {
+  if (!needle) return { next: text, count: 0 };
+  const parts = text.split(needle);
+  const count = parts.length - 1;
+  if (count === 0) return { next: text, count: 0 };
+  return { next: parts.join(replacement), count };
+}
+
+/**
+ * Mirrors `src-tauri/src/clinical/phi.rs` (`mask_phi_with_extras`) for offline browser preview
+ * and local fallback testing.
+ */
+export function previewPhiMaskLocal(
+  text: string,
+  patientNames: string[],
+  extraTerms: string[] = []
+): PhiMaskResult {
+  let masked = text;
+  const tokens: Record<string, string> = {};
+  const items: PhiMaskItem[] = [];
+  const usedValues = new Set<string>();
+  const prefixCounts: Record<string, number> = {};
+
+  const recordMasked = (
+    prefix: string,
+    category: PhiMaskItem['category'],
+    label: string,
+    val: string,
+    digitBoundary: boolean
+  ) => {
+    if (!val || usedValues.has(val)) return;
+    const nextIdx = (prefixCounts[prefix] || 0) + 1;
+    const tok = `[${prefix}_${nextIdx}]`;
+    const res = digitBoundary
+      ? replaceWithDigitBoundary(masked, val, tok)
+      : replaceExact(masked, val, tok);
+    if (res.count > 0) {
+      masked = res.next;
+      prefixCounts[prefix] = nextIdx;
+      tokens[tok] = val;
+      usedValues.add(val);
+      items.push({
+        token: tok,
+        category,
+        label,
+        original: val,
+        count: res.count,
+      });
+    }
+  };
+
+  const maskRegexMatches = (
+    re: RegExp,
+    prefix: string,
+    category: PhiMaskItem['category'],
+    label: string,
+    digitBoundary: boolean,
+    filter: (snapshot: string, start: number, end: number) => boolean = () => true
+  ) => {
+    const snapshot = masked;
+    const collected: string[] = [];
+    for (const m of snapshot.matchAll(re)) {
+      const val = m[0];
+      const start = m.index ?? 0;
+      const end = start + val.length;
+      if ((!digitBoundary || hasDigitBoundary(snapshot, start, end)) && filter(snapshot, start, end)) {
+        collected.push(val);
+      }
+    }
+    for (const val of collected) {
+      recordMasked(prefix, category, label, val, digitBoundary);
+    }
+  };
+
+  const maskCaptureMatches = (
+    re: RegExp,
+    prefix: string,
+    category: PhiMaskItem['category'],
+    label: string,
+    digitBoundaryFn: (val: string) => boolean,
+    filter: (snapshot: string, start: number, end: number, val: string) => boolean
+  ) => {
+    const snapshot = masked;
+    const collected: string[] = [];
+    for (const m of snapshot.matchAll(re)) {
+      const val = m[1];
+      if (!val) continue;
+      const fullStart = m.index ?? 0;
+      const rel = m[0].lastIndexOf(val);
+      const start = fullStart + (rel >= 0 ? rel : 0);
+      const end = start + val.length;
+      if (filter(snapshot, start, end, val)) {
+        collected.push(val);
+      }
+    }
+    for (const val of collected) {
+      recordMasked(prefix, category, label, val, digitBoundaryFn(val));
+    }
+  };
+
+  // 1. Explicit patient names (longest first)
+  const names = Array.from(
+    new Set(
+      patientNames
+        .map((s) => s.trim())
+        .filter((s) => Array.from(s).length >= 2 && !isGenericNonName(s))
+    )
+  ).sort((a, b) => Array.from(b).length - Array.from(a).length);
+  for (const name of names) {
+    recordMasked('PATIENT', 'patient', '환자 성명', name, false);
+  }
+
+  // 2. Explicit extra terms (longest first)
+  const extras = Array.from(
+    new Set(extraTerms.map((s) => s.trim()).filter((s) => Array.from(s).length >= 2))
+  ).sort((a, b) => Array.from(b).length - Array.from(a).length);
+  for (const term of extras) {
+    const digitsOnly = /^\d+$/.test(term);
+    recordMasked('MASK', 'custom', '추가 마스킹', term, digitsOnly);
+  }
+
+  // 3. Korean RRN & Foreigner Registration Number
+  maskRegexMatches(
+    /\d{6}-?[1-8]\d{6}/g,
+    'RRN',
+    'rrn',
+    '주민·외국인등록번호',
+    true,
+    (snapshot, start, end) => isValidRrnYymmdd(snapshot.slice(start, end))
+  );
+
+  // 4. Email addresses
+  maskRegexMatches(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, 'EMAIL', 'email', '이메일', false);
+
+  // 5. Mobile & Landline phone numbers
+  maskRegexMatches(/01[016789](?:[-.\s]\d{3,4}[-.\s]\d{4}|\d{7,8})/g, 'PHONE', 'phone', '연락처', true);
+  maskRegexMatches(/(?:02|0[3-6][1-5]|070)[-.\s]\d{3,4}[-.\s]\d{4}/g, 'PHONE', 'phone', '연락처', true);
+
+  // 6. Labeled Dates of Birth only (never clinical event dates)
+  maskCaptureMatches(
+    /(?:생년월일|출생일|출생연월일|DOB|Birth(?:\s*Date)?|Date\s+of\s+Birth)\s*[:：=]?\s*(\d{4}[-./년]\s*\d{1,2}[-./월]\s*\d{1,2}일?|\d{6,8})/gi,
+    'DOB',
+    'dob',
+    '생년월일',
+    (val) => /^\d+$/.test(val),
+    (snapshot, start, end, val) => !/^\d+$/.test(val) || hasDigitBoundary(snapshot, start, end)
+  );
+
+  // 7a. Labeled MRN / Hospital registration / Chart number variations
+  maskCaptureMatches(
+    /(?:환자\s*등록번호|등록번호|병록번호|차트번호|환자번호|의무기록번호|MRN|Chart\s*(?:No\.?|#)|Hospital\s*(?:ID|No\.?))\s*[:：=#]?\s*([A-Za-z]?\d{2,4}-\d{4,6}|[A-Za-z]?\d{6,10})/gi,
+    'REG',
+    'reg',
+    '등록·병록번호',
+    () => true,
+    (snapshot, start, end) => hasDigitBoundary(snapshot, start, end)
+  );
+
+  // 7b. Standalone legacy 4-4 registration numbers (skipping ISSN / ISBN)
+  maskRegexMatches(
+    /\d{4}-\d{4}/g,
+    'REG',
+    'reg',
+    '등록·병록번호',
+    true,
+    (snapshot, start) => !precededByIssnOrIsbn(snapshot, start)
+  );
+
+  // 8. Labeled patient names
+  maskCaptureMatches(
+    /(?:환자성명|환자명|성명)\s*[:：=]\s*([가-힣]{2,4}|[가-힣][OO○*]{1,3})/g,
+    'PATIENT',
+    'patient',
+    '환자 성명',
+    () => false,
+    (snapshot, _start, end, val) => !isGenericNonName(val) && !hasHangulSuffix(snapshot, end)
+  );
+
+  // 9. Labeled reporter / clinician names
+  maskCaptureMatches(
+    /(?:보고자|작성자|평가자|담당자|담당의|주치의|처방의|진료의|담당약사|평가약사|보고약사|간호사)\s*(?:성명|이름)?\s*[:：=]\s*([가-힣]{2,4}|[가-힣][OO○*]{1,3})/g,
+    'REPORTER',
+    'reporter',
+    '보고자·의료진 성명',
+    () => false,
+    (snapshot, _start, end, val) => !isGenericNonName(val) && !hasHangulSuffix(snapshot, end)
+  );
+
+  return { maskedText: masked, tokens, items };
+}
+
+export function unmaskPhiLocal(text: string, tokens: Record<string, string>): string {
+  let restored = text;
+  const entries = Object.entries(tokens).sort((a, b) => b[0].length - a[0].length);
+  for (const [token, original] of entries) {
+    restored = restored.split(token).join(original);
+  }
+  return restored;
+}
+
+const DEFAULT_PROVIDER_ORDER = [
+  'ollamaLocal',
+  'ollamaCloud',
+  'openAiApi',
+  'codexCli',
+  'anthropicApi',
+  'claudeCli',
+  'geminiApi',
+  'geminiCli',
+  'openRouterApi',
+  'customOpenAi',
+];
+
+export function isCloudPhiConfirmNeeded(config: LlmConfig, statuses: ProviderStatus[]): boolean {
+  if (!config.maskPhiForCloud || !config.confirmPhiBeforeSend) return false;
+  if (config.provider === 'ollamaLocal') return false;
+  if (config.provider === 'auto') {
+    const order = Array.from(new Set([...(config.fallbackOrder || []), ...DEFAULT_PROVIDER_ORDER]));
+    const firstId = order.find((id) => statuses.some((s) => s.id === id && s.available));
+    if (firstId === 'ollamaLocal') return false;
+  }
+  return true;
+}
+
+export function buildCasePhiPreviewText(c: AdrCase): string {
+  const parts: string[] = [];
+  const metaLines = c.meta
+    .filter((m) => m.k.trim() && m.v.trim())
+    .map((m) => `${m.k.trim()}: ${m.v.trim()}`);
+  if (metaLines.length > 0) parts.push(metaLines.join('\n'));
+  const body = (c.detail || c.rawEmr || '').trim();
+  if (body) parts.push(body);
+  const opinion = (c.opinion || '').trim();
+  if (opinion) parts.push(opinion);
+  return parts.join('\n\n');
+}

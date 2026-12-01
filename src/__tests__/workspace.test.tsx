@@ -3739,4 +3739,114 @@ describe('ADR Note workspace & home library integration', () => {
       audit.mockRestore();
     }
   });
+
+  test('자세한 설정 AI 탭에서 전송 전 마스킹 확인창 토글과 현재 보고서 마스킹 미리보기·추가 단어를 지원한다', async () => {
+    render(<App />);
+    await act(async () => { await Promise.resolve(); });
+    loadSamplesAndOpenFirstFromHome();
+
+    fireEvent.click(screen.getByRole('button', { name: '설정' }));
+    fireEvent.click(screen.getByRole('button', { name: '자세한 설정' }));
+    const settingsModal = screen.getByTestId('detailed-settings-modal');
+    expect(within(settingsModal).getByRole('checkbox', { name: '외부 AI 전송 전 마스킹 대상 확인창 표시' })).toBeInTheDocument();
+
+    fireEvent.click(within(settingsModal).getByRole('button', { name: '현재 보고서 마스킹 미리보기' }));
+    const phiModal = await screen.findByTestId('phi-confirm-modal');
+    expect(within(phiModal).getByText('박OO')).toBeInTheDocument();
+    expect(within(phiModal).getByText('2405-8831')).toBeInTheDocument();
+
+    const extraInput = within(phiModal).getByLabelText('추가로 가릴 단어');
+    fireEvent.change(extraInput, { target: { value: '합성병원' } });
+    fireEvent.click(within(phiModal).getByRole('button', { name: '추가' }));
+    expect(within(phiModal).getByText('합성병원')).toBeInTheDocument();
+
+    fireEvent.click(within(phiModal).getByRole('button', { name: '닫기' }));
+    expect(screen.queryByTestId('phi-confirm-modal')).not.toBeInTheDocument();
+  });
+
+  test('전송 전 마스킹 확인이 켜진 클라우드 제공자는 취소 시 AI를 호출하지 않고 확인 시 추가 단어를 전달한다', async () => {
+    window.localStorage.setItem(
+      'adr_note_settings_v1',
+      JSON.stringify({
+        onboardingDone: true,
+        llmConfig: {
+          provider: 'openAiApi',
+          maskPhiForCloud: true,
+          confirmPhiBeforeSend: true,
+        },
+      })
+    );
+    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([]);
+    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: {
+        reply: '```adr-update\n{"opinion":"합성 확인 통과 검토의견"}\n```',
+        providerUsed: 'OpenAiApi',
+        phiMasked: true,
+      },
+    });
+    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
+    try {
+      render(<App />);
+      await act(async () => { await Promise.resolve(); });
+      loadSamplesAndOpenFirstFromHome();
+
+      fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
+      const cancelModal = await screen.findByTestId('phi-confirm-modal');
+      fireEvent.click(within(cancelModal).getByRole('button', { name: '취소' }));
+      await waitFor(() => expect(screen.queryByTestId('phi-confirm-modal')).not.toBeInTheDocument());
+      expect(chat).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
+      const confirmModal = await screen.findByTestId('phi-confirm-modal');
+      fireEvent.change(within(confirmModal).getByLabelText('추가로 가릴 단어'), { target: { value: '합성병원' } });
+      fireEvent.click(within(confirmModal).getByRole('button', { name: '추가' }));
+      fireEvent.click(within(confirmModal).getByRole('button', { name: '마스킹 적용 후 전송' }));
+
+      await waitFor(() => expect(chat).toHaveBeenCalledTimes(1));
+      expect(chat.mock.calls[0][0].extraMaskTerms).toEqual(['합성병원']);
+    } finally {
+      lookup.mockRestore();
+      chat.mockRestore();
+      evaluate.mockRestore();
+    }
+  });
+
+  test('전송 전 마스킹 확인이 켜져 있어도 Ollama 로컬 제공자는 확인창 없이 바로 전송한다', async () => {
+    window.localStorage.setItem(
+      'adr_note_settings_v1',
+      JSON.stringify({
+        onboardingDone: true,
+        llmConfig: {
+          provider: 'ollamaLocal',
+          maskPhiForCloud: true,
+          confirmPhiBeforeSend: true,
+        },
+      })
+    );
+    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([]);
+    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: {
+        reply: '```adr-update\n{"opinion":"로컬 즉시 전송 검토의견"}\n```',
+        providerUsed: 'OllamaLocal',
+        phiMasked: false,
+      },
+    });
+    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
+    try {
+      render(<App />);
+      await act(async () => { await Promise.resolve(); });
+      loadSamplesAndOpenFirstFromHome();
+
+      fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
+      await waitFor(() => expect(chat).toHaveBeenCalledTimes(1));
+      expect(screen.queryByTestId('phi-confirm-modal')).not.toBeInTheDocument();
+      expect(chat.mock.calls[0][0].extraMaskTerms).toEqual([]);
+    } finally {
+      lookup.mockRestore();
+      chat.mockRestore();
+      evaluate.mockRestore();
+    }
+  });
 });

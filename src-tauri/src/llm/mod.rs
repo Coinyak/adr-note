@@ -3,7 +3,7 @@ mod stream_progress;
 
 use stream_progress::ApiFormat;
 
-use crate::clinical::phi::{mask_phi, unmask_phi};
+use crate::clinical::phi::{mask_phi_with_extras, unmask_phi};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -55,6 +55,8 @@ pub struct LlmConfig {
     pub custom_base_url: String,
     pub mask_phi_for_cloud: bool,
     #[serde(default)]
+    pub confirm_phi_before_send: bool,
+    #[serde(default)]
     pub enabled_providers: Vec<String>,
     #[serde(default)]
     pub visible_models: HashMap<String, Vec<String>>,
@@ -71,6 +73,7 @@ impl Default for LlmConfig {
             ollama_cloud_url: "https://ollama.com".into(),
             custom_base_url: String::new(),
             mask_phi_for_cloud: true,
+            confirm_phi_before_send: false,
             enabled_providers: Vec::new(),
             visible_models: HashMap::new(),
             reasoning_effort: String::new(),
@@ -85,6 +88,8 @@ pub struct LlmChatRequest {
     pub system_prompt: String,
     pub user_prompt: String,
     pub patient_names: Vec<String>,
+    #[serde(default)]
+    pub extra_mask_terms: Vec<String>,
     pub images_base64: Vec<String>,
     #[serde(default)]
     pub proofread: bool,
@@ -1083,10 +1088,11 @@ pub async fn send_llm_chat(
         );
     }
     let names_ref: Vec<&str> = req.patient_names.iter().map(String::as_str).collect();
+    let extra_ref: Vec<&str> = req.extra_mask_terms.iter().map(String::as_str).collect();
     const PROMPT_SPLIT: &str = "\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n";
     let (mut masked_system, masked_user, mask_tokens) = if phi_active {
         let combined = format!("{}{PROMPT_SPLIT}{}", req.system_prompt, req.user_prompt);
-        let masked = mask_phi(&combined, &names_ref);
+        let masked = mask_phi_with_extras(&combined, &names_ref, &extra_ref);
         let (sys_part, usr_part) = masked
             .masked_text
             .split_once(PROMPT_SPLIT)
@@ -1102,7 +1108,11 @@ pub async fn send_llm_chat(
     }
     let report = |message: String| {
         if let Some(channel) = &progress {
-            let message = if phi_active { mask_phi(&message, &names_ref).masked_text } else { message };
+            let message = if phi_active {
+                mask_phi_with_extras(&message, &names_ref, &extra_ref).masked_text
+            } else {
+                message
+            };
             let _ = channel.send(message);
         }
     };
@@ -1617,6 +1627,7 @@ mod tests {
             system_prompt: "sys".into(),
             user_prompt: "usr".into(),
             patient_names: vec![],
+            extra_mask_terms: vec![],
             images_base64: vec!["iVBORw0KGgo=".into()],
             proofread: false,
         };

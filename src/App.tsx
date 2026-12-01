@@ -6,6 +6,7 @@ import { HomeLibrary } from './components/HomeLibrary';
 import type { MascotActivity } from './components/Mascot';
 import { Modals, type EvaluationProfileDraft, type SettingsMode, type SettingsTab } from './components/Modals';
 import { PatientInfoSets } from './components/PatientInfoSets';
+import { PhiConfirmModal } from './components/PhiConfirmModal';
 import { RightPanel } from './components/RightPanel';
 import { TopHeader } from './components/TopHeader';
 import {
@@ -109,6 +110,12 @@ import {
   hasCitationIdentifier,
 } from './utils/drugQuery';
 import { normalizeStoredEvaluationSettings } from './utils/reportConfig';
+import { PROVIDER_GROUP_META } from './utils/llmModels';
+import {
+  buildCasePhiPreviewText,
+  collectPatientNames,
+  isCloudPhiConfirmNeeded,
+} from './utils/phiMask';
 import {
   applySafeAbbrText,
   parsePatientMetaFromText,
@@ -138,27 +145,6 @@ function parseStyleRulesMd(md: string): CustomRule[] {
     }
   }
   return rules;
-}
-
-function collectPatientNames(c: AdrCase, extraText: string): string[] {
-  const names = new Set<string>();
-  if (c.patientName.trim()) names.add(c.patientName.trim());
-  for (const m of c.meta) {
-    if ((m.k.includes('성명') || m.k.includes('환자')) && m.v.trim()) {
-      names.add(m.v.trim());
-    }
-  }
-  const combined = `${c.rawEmr}\n${c.detail}\n${extraText}`;
-  const reLabel = /(?:성명|환자(?:명)?)\s*[:：]\s*([가-힣A-Za-z*○]{2,12})/g;
-  let match: RegExpExecArray | null;
-  while ((match = reLabel.exec(combined)) !== null) {
-    names.add(match[1].trim());
-  }
-  const reMask = /([가-힣][OO○*]{2})/g;
-  while ((match = reMask.exec(combined)) !== null) {
-    names.add(match[1].trim());
-  }
-  return Array.from(names);
 }
 
 function evaluateFactsLocalFallback(
@@ -392,6 +378,7 @@ export const App: React.FC = () => {
     ollamaCloudUrl: 'https://ollama.com',
     customBaseUrl: '',
     maskPhiForCloud: true,
+    confirmPhiBeforeSend: false,
     enabledProviders: [],
     visibleModels: {},
     reasoningEffort: 'auto',
@@ -418,7 +405,16 @@ export const App: React.FC = () => {
   const [reviewError, setReviewError] = useState<string>('');
   const [deleteUndo, setDeleteUndo] = useState<{ item: AdrCase; timerId: number } | null>(null);
   const [pendingStepConfirm, setPendingStepConfirm] = useState<{ targetStep: WorkflowStep; label: string } | null>(null);
+  const [pendingPhiConfirm, setPendingPhiConfirm] = useState<{
+    actionLabel: string;
+    providerLabel: string;
+    text: string;
+    patientNames: string[];
+  } | null>(null);
+  const [phiPreviewOpen, setPhiPreviewOpen] = useState(false);
   const [selectionQuote, setSelectionQuote] = useState<{ text: string; left: number; top: number } | null>(null);
+
+  const pendingPhiResolveRef = useRef<((decision: { proceed: boolean; extraMaskTerms: string[] }) => void) | null>(null);
 
   const composerRef = useRef<HTMLDivElement | null>(null);
   const patientTableRef = useRef<HTMLTableElement>(null);
@@ -1140,7 +1136,50 @@ export const App: React.FC = () => {
     showToast('예시 사례 3건을 불러왔습니다.');
   };
 
+  const requestPhiConfirmationIfNeeded = (opts: {
+    actionLabel: string;
+    previewText: string;
+    patientNames: string[];
+    signal?: AbortSignal;
+  }): Promise<{ proceed: boolean; extraMaskTerms: string[] }> => {
+    if (!isCloudPhiConfirmNeeded(llmConfig, providerStatuses)) {
+      return Promise.resolve({ proceed: true, extraMaskTerms: [] });
+    }
+    if (opts.signal?.aborted) {
+      return Promise.resolve({ proceed: false, extraMaskTerms: [] });
+    }
+    if (pendingPhiResolveRef.current) {
+      pendingPhiResolveRef.current({ proceed: false, extraMaskTerms: [] });
+      pendingPhiResolveRef.current = null;
+    }
+    const providerLabel =
+      llmConfig.provider === 'auto'
+        ? '자동 선택 AI'
+        : PROVIDER_GROUP_META[llmConfig.provider]?.company ?? llmConfig.provider;
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (decision: { proceed: boolean; extraMaskTerms: string[] }) => {
+        if (settled) return;
+        settled = true;
+        opts.signal?.removeEventListener('abort', onAbort);
+        if (pendingPhiResolveRef.current === finish) pendingPhiResolveRef.current = null;
+        setPendingPhiConfirm(null);
+        resolve(decision);
+      };
+      const onAbort = () => finish({ proceed: false, extraMaskTerms: [] });
+      pendingPhiResolveRef.current = finish;
+      opts.signal?.addEventListener('abort', onAbort, { once: true });
+      setPendingPhiConfirm({
+        actionLabel: opts.actionLabel,
+        providerLabel,
+        text: opts.previewText,
+        patientNames: opts.patientNames,
+      });
+    });
+  };
+
   const callAiWithAdrJsonRetry = async (opts: {
+    actionLabel?: string;
     systemPrompt: string;
     userPrompt: string;
     patientNames: string[];
@@ -1149,11 +1188,28 @@ export const App: React.FC = () => {
     signal?: AbortSignal;
     onProgress?: (message: string) => void;
   }) => {
+    let extraMaskTerms: string[] = [];
+    if (isCloudPhiConfirmNeeded(llmConfig, providerStatuses)) {
+      const phiDecision = await requestPhiConfirmationIfNeeded({
+        actionLabel: opts.actionLabel || '보고서 AI 요청',
+        previewText: `${opts.userPrompt}\n\n${opts.systemPrompt}`,
+        patientNames: opts.patientNames,
+        signal: opts.signal,
+      });
+      if (!phiDecision.proceed || opts.signal?.aborted) {
+        return {
+          live: { ok: false as const, offlinePreview: false as const, error: '사용자가 외부 전송을 취소했습니다.' },
+          parsed: null,
+        };
+      }
+      extraMaskTerms = phiDecision.extraMaskTerms;
+    }
     const first = await sendLlmChatSafe({
       config: llmConfig,
       systemPrompt: opts.systemPrompt,
       userPrompt: opts.userPrompt,
       patientNames: opts.patientNames,
+      extraMaskTerms,
       imagesBase64: opts.imagesBase64 || [],
       proofread: opts.proofread,
       signal: opts.signal,
@@ -1169,6 +1225,7 @@ export const App: React.FC = () => {
       systemPrompt: `${opts.systemPrompt}\n\n[형식 재요청]\n직전 응답에 올바른 \`\`\`adr-update JSON 블록이 누락되었거나 파싱에 실패했습니다. 반드시 유효한 JSON만 \`\`\`adr-update 코드블록으로 포함하세요.`,
       userPrompt: opts.userPrompt,
       patientNames: opts.patientNames,
+      extraMaskTerms,
       imagesBase64: [],
       proofread: opts.proofread,
       signal: opts.signal,
@@ -1470,6 +1527,7 @@ export const App: React.FC = () => {
       });
       const effortNote = reasoningEffortNote(llmConfig.reasoningEffort);
       const { live, parsed } = await callAiWithAdrJsonRetry({
+        actionLabel: '첨삭 요청',
         systemPrompt: effortNote ? `${sys}\n\n${effortNote}` : sys,
         userPrompt: promptText,
         patientNames: collectPatientNames(snap, promptText),
@@ -1699,6 +1757,7 @@ export const App: React.FC = () => {
         });
         const effortNote = reasoningEffortNote(llmConfig.reasoningEffort);
         const { live, parsed } = await callAiWithAdrJsonRetry({
+          actionLabel: 'AI 리뷰',
           systemPrompt: effortNote ? `${sys}\n\n${effortNote}` : sys,
           userPrompt: promptText,
           patientNames: collectPatientNames(snap, promptText),
@@ -2244,25 +2303,45 @@ export const App: React.FC = () => {
       const effortNote = reasoningEffortNote(llmConfig.reasoningEffort);
       const systemPrompt = effortNote ? `${basePrompt}\n\n${effortNote}` : basePrompt;
 
-      const { live, parsed } = clinicalRequest
-        ? await callAiWithAdrJsonRetry({
-            systemPrompt,
-            userPrompt: fullUserPrompt,
-            patientNames: collectPatientNames(targetCaseSnap, fullUserPrompt),
-            imagesBase64,
+      const chatPatientNames = collectPatientNames(targetCaseSnap, fullUserPrompt);
+      let live: Awaited<ReturnType<typeof sendLlmChatSafe>>;
+      let parsed: ReturnType<typeof parseAdrUpdateResponse> | null = null;
+      if (clinicalRequest) {
+        const res = await callAiWithAdrJsonRetry({
+          actionLabel: '채팅 요청',
+          systemPrompt,
+          userPrompt: fullUserPrompt,
+          patientNames: chatPatientNames,
+          imagesBase64,
+          signal: controller.signal,
+        });
+        live = res.live;
+        parsed = res.parsed;
+      } else {
+        let extraMaskTerms: string[] = [];
+        if (isCloudPhiConfirmNeeded(llmConfig, providerStatuses)) {
+          const phiDecision = await requestPhiConfirmationIfNeeded({
+            actionLabel: '채팅 요청',
+            previewText: `${fullUserPrompt}\n\n${systemPrompt}`,
+            patientNames: chatPatientNames,
             signal: controller.signal,
-          })
-        : {
-            live: await sendLlmChatSafe({
-              config: llmConfig,
-              systemPrompt,
-              userPrompt: fullUserPrompt,
-              patientNames: collectPatientNames(targetCaseSnap, fullUserPrompt),
-              imagesBase64,
-              signal: controller.signal,
-            }),
-            parsed: null,
-          };
+          });
+          if (!phiDecision.proceed || controller.signal.aborted) {
+            showToast(controller.signal.aborted ? '작업을 중단했습니다.' : '외부 AI 전송을 취소했습니다.');
+            return;
+          }
+          extraMaskTerms = phiDecision.extraMaskTerms;
+        }
+        live = await sendLlmChatSafe({
+          config: llmConfig,
+          systemPrompt,
+          userPrompt: fullUserPrompt,
+          patientNames: chatPatientNames,
+          extraMaskTerms,
+          imagesBase64,
+          signal: controller.signal,
+        });
+      }
 
       if (controller.signal.aborted) { showToast('작업을 중단했습니다.'); return; }
       const latestThreadMsgs =
@@ -3008,7 +3087,31 @@ export const App: React.FC = () => {
           if (!silent) showToast('인과성 · 중증도 판정을 반영했습니다.');
         }}
         onToast={showToast}
+        onOpenPhiPreview={() => setPhiPreviewOpen(true)}
       />
+
+      {pendingPhiConfirm && (
+        <PhiConfirmModal
+          mode="confirm"
+          actionLabel={pendingPhiConfirm.actionLabel}
+          providerLabel={pendingPhiConfirm.providerLabel}
+          text={pendingPhiConfirm.text}
+          patientNames={pendingPhiConfirm.patientNames}
+          onCancel={() => pendingPhiResolveRef.current?.({ proceed: false, extraMaskTerms: [] })}
+          onConfirm={(extraMaskTerms) =>
+            pendingPhiResolveRef.current?.({ proceed: true, extraMaskTerms })
+          }
+        />
+      )}
+
+      {!pendingPhiConfirm && phiPreviewOpen && (
+        <PhiConfirmModal
+          mode="preview"
+          text={buildCasePhiPreviewText(curCase)}
+          patientNames={collectPatientNames(curCase, '')}
+          onCancel={() => setPhiPreviewOpen(false)}
+        />
+      )}
 
       {deleteUndo ? (
         <div className="toast show" role="status">

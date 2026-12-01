@@ -282,6 +282,17 @@ pub async fn audit_citations_cmd(
 }
 
 #[tauri::command]
+pub fn preview_phi_mask_cmd(
+    text: String,
+    patient_names: Vec<String>,
+    extra_terms: Vec<String>,
+) -> crate::clinical::phi::PhiMaskResult {
+    let names_ref: Vec<&str> = patient_names.iter().map(String::as_str).collect();
+    let extra_ref: Vec<&str> = extra_terms.iter().map(String::as_str).collect();
+    crate::clinical::phi::mask_phi_with_extras(&text, &names_ref, &extra_ref)
+}
+
+#[tauri::command]
 pub async fn detect_providers_cmd(config: LlmConfig) -> Vec<ProviderStatus> {
     detect_providers(&config).await
 }

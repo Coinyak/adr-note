@@ -7,6 +7,7 @@ import type {
   LlmConfig,
   PatientInfoSet,
   PathBCase,
+  PhiMaskResult,
   PolicyMode,
   StoredPolicyMode,
   ProviderStatus,
@@ -14,6 +15,7 @@ import type {
   UserRefItem,
 } from '../types/adr';
 import { PROVIDER_GROUP_META } from '../utils/llmModels';
+import { previewPhiMaskLocal } from '../utils/phiMask';
 
 export interface PersistedSettings {
   onboardingDone?: boolean;
@@ -154,6 +156,7 @@ export async function sendLlmChatSafe(params: {
   systemPrompt: string;
   userPrompt: string;
   patientNames: string[];
+  extraMaskTerms?: string[];
   imagesBase64: string[];
   proofread?: boolean;
   signal?: AbortSignal;
@@ -173,7 +176,7 @@ export async function sendLlmChatSafe(params: {
         params.signal.addEventListener('abort', cancel, { once: true });
       }
       if (params.signal?.aborted) { cancel(); return cancelled(); }
-      const { signal: _signal, onProgress, ...request } = params;
+      const { signal: _signal, onProgress, extraMaskTerms, ...request } = params;
       const provider = config.provider === 'auto' ? '자동 선택' : (PROVIDER_GROUP_META[config.provider]?.company ?? config.provider);
       const model = config.model ? ` · ${config.model}` : '';
       onProgress?.(`${retrying ? 'AI 재시도' : 'AI 응답 대기 중'} · ${provider}${model}`);
@@ -183,7 +186,9 @@ export async function sendLlmChatSafe(params: {
           })
         : undefined;
       const data = await tauriInvoke<{ reply: string; providerUsed: string; phiMasked: boolean; modelUsed?: string }>('send_llm_chat_cmd', {
-        request: { ...request, config }, workId: registered ? workId : undefined, progress,
+        request: { ...request, config, extraMaskTerms: extraMaskTerms ?? [] },
+        workId: registered ? workId : undefined,
+        progress,
       });
       if (params.signal?.aborted) return cancelled();
       return { ok: true, data: { ...data, modelUsed: data.modelUsed || config.model || undefined } };
@@ -281,6 +286,26 @@ export async function fetchLiteratureSafe(
     reactionHint: reactionHint ?? null,
     progress,
   });
+}
+
+export async function previewPhiMaskSafe(params: {
+  text: string;
+  patientNames: string[];
+  extraTerms?: string[];
+}): Promise<PhiMaskResult> {
+  const extraTerms = params.extraTerms ?? [];
+  if (!isTauriEnv()) {
+    return previewPhiMaskLocal(params.text, params.patientNames, extraTerms);
+  }
+  try {
+    return await tauriInvoke<PhiMaskResult>('preview_phi_mask_cmd', {
+      text: params.text,
+      patientNames: params.patientNames,
+      extraTerms,
+    });
+  } catch {
+    return previewPhiMaskLocal(params.text, params.patientNames, extraTerms);
+  }
 }
 
 export async function auditCitationsSafe(

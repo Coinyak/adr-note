@@ -102,6 +102,7 @@ interface ModalsProps {
   onCopyText: (txt: string, msg: string) => void;
   onUpdateEvalSummary?: (patch: Partial<AdrCase['evalSummary']>, silent?: boolean) => void;
   onToast: (msg: string) => void;
+  onOpenPhiPreview?: () => void;
 }
 
 export const Modals: React.FC<ModalsProps> = ({
@@ -139,6 +140,7 @@ export const Modals: React.FC<ModalsProps> = ({
   onCopyText,
   onUpdateEvalSummary,
   onToast,
+  onOpenPhiPreview,
 }) => {
   const llmConfigRef = useRef(llmConfig);
   llmConfigRef.current = llmConfig;
@@ -1069,7 +1071,7 @@ export const Modals: React.FC<ModalsProps> = ({
   const renderAiPanel = () => (
     <>
       <div className="card" style={{ background: 'var(--accent-soft)' }}>
-        <div className="card-head" style={{ marginBottom: 4, flexWrap: 'wrap', gap: 8 }}>
+        <div className="card-head" style={{ marginBottom: 6, flexWrap: 'wrap', gap: 8 }}>
           <strong>개인정보 보호 · 추론 강도</strong>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <label className="cfg-opt">
@@ -1080,6 +1082,15 @@ export const Modals: React.FC<ModalsProps> = ({
               />
               <span>클라우드 전송 시 성명·등록번호 자동 마스킹</span>
             </label>
+            {onOpenPhiPreview && (
+              <button
+                type="button"
+                className="btn-xs"
+                onClick={onOpenPhiPreview}
+              >
+                현재 보고서 마스킹 미리보기
+              </button>
+            )}
             <select
               aria-label="기본 추론 강도"
               className="policy-select"
@@ -1093,8 +1104,19 @@ export const Modals: React.FC<ModalsProps> = ({
             </select>
           </div>
         </div>
+        <div style={{ marginBottom: 6 }}>
+          <label className="cfg-opt" style={{ opacity: llmConfig.maskPhiForCloud ? 1 : 0.55 }}>
+            <input
+              type="checkbox"
+              disabled={!llmConfig.maskPhiForCloud}
+              checked={Boolean(llmConfig.maskPhiForCloud && llmConfig.confirmPhiBeforeSend)}
+              onChange={(e) => setLlmConfig({ ...llmConfig, confirmPhiBeforeSend: e.target.checked })}
+            />
+            <span>외부 AI 전송 전 마스킹 대상 확인창 표시</span>
+          </label>
+        </div>
         <div style={{ fontSize: 11.5, color: 'var(--ink-soft)' }}>
-          API 키는 작업 폴더와 분리해 보관됩니다.
+          환자·보고자 성명, 주민·외국인등록번호, 병록번호 변형, 생년월일, 연락처, 이메일을 외부 전송 전 로컬에서 가명 처리합니다. API 키는 작업 폴더와 분리해 보관됩니다.
         </div>
       </div>
 
