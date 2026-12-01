@@ -5,6 +5,7 @@ import {
   buildAmbiguousChatChoice,
   messagesBeforeEditedRequest,
   parseChatRuleCommand,
+  parseInProgressScopeNarrow,
   parseProposalFollowup,
   resolveLocalChatAction,
 } from '../utils/chatActions';
@@ -180,5 +181,52 @@ describe('local chat actions', () => {
     );
     expect(tempOnly?.reply).toContain('공통 활성 작성 규칙은 없고');
     expect(tempOnly?.reply).toContain('짧게 써줘.');
+  });
+
+  test('recognizes mid-flight literature scope narrowing without saving as a rule', () => {
+    expect(parseInProgressScopeNarrow('잠깐, 문헌은 빼줘')).toEqual({
+      action: 'skip_literature',
+      label: '문헌 조회 제외',
+    });
+    expect(parseInProgressScopeNarrow('논문 검색은 건너뛰고 평가해줘.')).toEqual({
+      action: 'skip_literature',
+      label: '문헌 조회 제외',
+    });
+    expect(parseInProgressScopeNarrow('문헌 조회해줘.')).toBeNull();
+    expect(parseChatRuleCommand('잠깐, 문헌은 빼줘')).toBeNull();
+    expect(
+      parseChatRuleCommand('HD #3 BP 85/50 측정되어 해당 약물은 다시 복용하지 마라고 교육함.')
+    ).toBeNull();
+  });
+
+  test('handles messy EMR dates, excludes clinical ratios, and answers combined blank+date checks', () => {
+    const messyCase = {
+      ...SAMPLE_CASES[0],
+      detail: '26.11.03 내원 당시 BP 85/50, VAS 4/10, 아세트아미노펜 1/2정 투여 후 11/4 발진이 지속됨.',
+      adrRows: [
+        { ...SAMPLE_CASES[0].adrRows[0], term: '발진', startDate: '2026-11-05', endDate: '' },
+      ],
+      suspectRows: [
+        { ...SAMPLE_CASES[0].suspectRows[0], drug: '가상약 A', dose: '100mg', startDate: '2026-11-03', endDate: '2026-11-04' },
+      ],
+    };
+
+    const dateOnly = resolveLocalChatAction('본문과 표 날짜가 맞는지 확인해줘.', [], messyCase);
+    expect(dateOnly?.meta).toBe('날짜 확인');
+    expect(dateOnly?.reply).toContain('2026-11-03');
+    expect(dateOnly?.reply).toContain('11월 4일');
+    expect(dateOnly?.reply).not.toContain('4월 10일');
+    expect(dateOnly?.reply).not.toContain('1월 2일');
+
+    const combined = resolveLocalChatAction('빈칸이랑 날짜 불일치 둘 다 확인해줘.', [], messyCase);
+    expect(combined?.meta).toBe('빈칸 · 날짜 확인');
+    expect(combined?.reply).toContain('종료일');
+    expect(combined?.reply).toContain('2026-11-05');
+    expect(combined?.fieldJumps).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ targetAriaLabel: '이상반응 종료일 1' }),
+        expect.objectContaining({ targetAriaLabel: '이상반응 발현일 1' }),
+      ])
+    );
   });
 });

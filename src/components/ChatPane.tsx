@@ -4,6 +4,7 @@ import type {
   ChatChoicePrompt,
   ChatFieldJump,
   ChatMessage,
+  ChatProposalCardItem,
   ChatScope,
   ChatSendOptions,
   ChatThread,
@@ -13,6 +14,7 @@ import type {
   ReasoningEffort,
 } from '../types/adr';
 import { getVisibleModelsForProvider, PROVIDER_GROUP_META } from '../utils/llmModels';
+import { parseInProgressScopeNarrow } from '../utils/chatActions';
 import { ChatMarkdown } from './ChatMarkdown';
 import { ChatResizeHandle } from './ChatResizeHandle';
 import { LiveReviewFlow } from './LiveReviewFlow';
@@ -52,6 +54,10 @@ interface ChatPaneProps {
   ) => void;
   onResolveChoice: (messageId: string, optionId: ChatChoiceId, request: string) => void;
   onJumpToField?: (jump: ChatFieldJump) => void;
+  onRetryLiterature?: (messageId: string) => void;
+  onApplyProposalCard?: (messageId: string, card: ChatProposalCardItem) => void;
+  onUndoChatAction?: (messageId: string) => void;
+  onCopyText?: (text: string) => void;
   onNewThread: () => void;
   onSelectThread: (id: string) => void;
   onDeleteThread: (id: string) => void;
@@ -208,6 +214,10 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   onSend,
   onResolveChoice,
   onJumpToField,
+  onRetryLiterature,
+  onApplyProposalCard,
+  onUndoChatAction,
+  onCopyText,
   onNewThread,
   onSelectThread,
   onDeleteThread,
@@ -223,6 +233,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   const cancellationSerialRef = useRef(0);
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [expandedMessages, setExpandedMessages] = useState<Record<string, boolean>>({});
   const chatHeadRef = useRef<HTMLDivElement | null>(null);
   const chatMessagesRef = useRef<HTMLDivElement | null>(null);
   const composerWrapRef = useRef<HTMLDivElement | null>(null);
@@ -327,8 +338,8 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   };
 
   const submit = () => {
-    if (activity && !editingMessageId) return;
     const raw = (composerRef.current?.innerText || composerRef.current?.textContent || '').trim();
+    if (activity && !editingMessageId && !parseInProgressScopeNarrow(raw)) return;
     if (!raw && attachments.length === 0) return;
     const labels = attachments.map((a) => a.label);
     const images = attachments.map((a) => a.imageBase64).filter((x): x is string => Boolean(x));
@@ -431,6 +442,13 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       <div className="chat-messages" ref={chatMessagesRef}>
         {messages.map((m) => {
           const content = m.sender === 'user' ? editableMessageContent(m) : null;
+          const userRawText = content?.text ?? '';
+          const userLines = userRawText.split(/\r?\n/);
+          const isLongUserPaste = m.sender === 'user' && (userRawText.length > 220 || userLines.length >= 5);
+          const isExpanded = Boolean(expandedMessages[m.id]);
+          const shownUserText = isLongUserPaste && !isExpanded
+            ? `${userLines.slice(0, 3).join('\n').slice(0, 180)}…`
+            : userRawText;
           return (
             <div key={m.id} className={`msg ${m.sender}`}>
               <div className="msg-bubble">
@@ -439,9 +457,85 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                     {content.attachmentLabels.map((label) => <span key={label}>{label}</span>)}
                   </div>
                 )}
-                {m.sender === 'ai' ? <ChatMarkdown text={m.text} /> : content?.text}
+                {m.sender === 'ai' ? (
+                  <ChatMarkdown text={m.text} />
+                ) : (
+                  <>
+                    <div className="msg-user-text">{shownUserText}</div>
+                    {isLongUserPaste && (
+                      <button
+                        type="button"
+                        className="msg-collapse-btn"
+                        aria-expanded={isExpanded}
+                        onClick={() => setExpandedMessages((prev) => ({ ...prev, [m.id]: !isExpanded }))}
+                      >
+                        {isExpanded ? '접기' : '원문 전체 보기'}
+                      </button>
+                    )}
+                  </>
+                )}
                 {m.choicePrompt && (
                   <ChatChoiceCard messageId={m.id} prompt={m.choicePrompt} onResolve={onResolveChoice} />
+                )}
+                {m.sender === 'ai' && m.proposalCards && m.proposalCards.length > 0 && (
+                  <div className="chat-proposal-cards" role="region" aria-label="생성된 제안 카드">
+                    {m.proposalCards.map((card) => (
+                      <div
+                        key={card.targetId}
+                        className={`chat-proposal-card${card.applied ? ' applied' : ''}`}
+                      >
+                        <div className="chat-proposal-card-body">
+                          <div className="chat-proposal-card-title">
+                            [{card.order}] {card.title}
+                          </div>
+                          {card.detail && (
+                            <div className="chat-proposal-card-desc">{card.detail}</div>
+                          )}
+                        </div>
+                        {onApplyProposalCard && (
+                          <button
+                            type="button"
+                            className="btn-xs"
+                            disabled={Boolean(card.applied)}
+                            aria-label={`제안 ${card.order} 적용: ${card.title}`}
+                            onClick={() => onApplyProposalCard(m.id, card)}
+                          >
+                            {card.applied ? '적용됨' : '적용'}
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {m.sender === 'ai' &&
+                  m.literatureRetry &&
+                  !m.literatureRetry.resolved &&
+                  m.literatureRetry.failedTargets.length > 0 &&
+                  onRetryLiterature && (
+                  <div className="chat-retry-bar" role="region" aria-label="문헌 일부 조회 실패">
+                    <span>
+                      조회 실패: {m.literatureRetry.failedTargets.map((item) => item.displayDrug).join(', ')}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-xs"
+                      onClick={() => onRetryLiterature(m.id)}
+                    >
+                      실패한 조회만 재시도
+                    </button>
+                  </div>
+                )}
+                {m.sender === 'ai' && m.undoAction && !m.undoAction.reverted && onUndoChatAction && (
+                  <div className="chat-undo-bar">
+                    <span>‘{m.undoAction.label}’ 반영됨</span>
+                    <button
+                      type="button"
+                      className="btn-xs"
+                      onClick={() => onUndoChatAction(m.id)}
+                    >
+                      되돌리기
+                    </button>
+                  </div>
                 )}
                 {m.sender === 'ai' && m.fieldJumps && m.fieldJumps.length > 0 && onJumpToField && (
                   <div className="msg-field-jumps" style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 8 }}>
@@ -459,7 +553,19 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                   </div>
                 )}
               </div>
-              <div className="msg-meta">{m.meta === '규칙' ? <button type="button" className="btn-xs" onClick={onOpenRules}>규칙</button> : m.meta}</div>
+              <div className="msg-meta-row">
+                <div className="msg-meta">{m.meta === '규칙' ? <button type="button" className="btn-xs" onClick={onOpenRules}>규칙</button> : m.meta}</div>
+                {m.sender === 'ai' && m.text.trim() && onCopyText && (
+                  <button
+                    type="button"
+                    className="msg-copy-btn"
+                    aria-label="응답 복사"
+                    onClick={() => onCopyText(m.text)}
+                  >
+                    복사
+                  </button>
+                )}
+              </div>
               {m.sender === 'user' && (
                 <button
                   type="button"
@@ -830,7 +936,10 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               </button>
             </div>
             {activity && !editingMessageId ? (
-              <button type="button" className="send-btn stop-btn" onClick={cancelCurrentWork} aria-label="작업 중단" title="작업 중단"><span aria-hidden="true">■</span></button>
+              <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+                <button type="button" className="send-btn stop-btn" onClick={cancelCurrentWork} aria-label="작업 중단" title="작업 중단"><span aria-hidden="true">■</span></button>
+                <button type="button" className="send-btn" onClick={submit} aria-label="보내기" title="보내기">↑</button>
+              </div>
             ) : (
               <button type="button" className="send-btn" onClick={submit} aria-label="보내기" title="보내기">↑</button>
             )}

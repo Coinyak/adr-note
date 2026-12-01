@@ -48,7 +48,9 @@ import type {
   AdrRow,
   ChatChoiceId,
   ChatFieldJump,
+  ChatLiteratureRetry,
   ChatMessage,
+  ChatProposalCardItem,
   ChatScope,
   ChatSendOptions,
   ChatThread,
@@ -56,6 +58,8 @@ import type {
   DeskTheme,
   DocStyle,
   EvalTab,
+  FailedLiteratureTarget,
+  FixSuggestion,
   LiteratureItem,
   LlmConfig,
   PairEval,
@@ -81,6 +85,7 @@ import {
   isChatOnlyRequest,
   messagesBeforeEditedRequest,
   parseChatRuleCommand,
+  parseInProgressScopeNarrow,
   parseProposalFollowup,
   resolveLocalChatAction,
 } from './utils/chatActions';
@@ -299,6 +304,7 @@ type PendingMascotWork = MascotWork & { startedAt: number };
 type ChatProposalUndo = {
   caseId: string;
   label: string;
+  targetId?: string;
   before: Partial<AdrCase>;
   expected: Partial<AdrCase>;
 };
@@ -308,6 +314,7 @@ type EvidenceFetchResult = {
   caseId: string;
   requestId: number;
   queriedKeys: string[];
+  failedTargets: FailedLiteratureTarget[];
 };
 
 type ChatThreadCommitMeta = {
@@ -435,6 +442,12 @@ export const App: React.FC = () => {
     attachedTexts: string[];
   }>());
   const lastChatProposalUndoRef = useRef<ChatProposalUndo | null>(null);
+  const activeReviewScopeControlRef = useRef<{
+    caseId: string;
+    threadId: string;
+    skipLiterature: boolean;
+    abortLiterature: () => void;
+  } | null>(null);
   const latestSettingsRef = useRef<PersistedSettings>({
     onboardingDone: false,
     policy,
@@ -1427,41 +1440,86 @@ export const App: React.FC = () => {
     target: AdrCase,
     signal?: AbortSignal,
     onProgress?: (message: string) => void,
-    excludeKeys?: Set<string>
+    excludeKeys?: Set<string>,
+    explicitTargets?: FailedLiteratureTarget[]
   ): Promise<EvidenceFetchResult> => {
     const allTargets = collectCaseLiteratureTargets(target, getDerivedDrug(target));
-    const list = excludeKeys
-      ? allTargets.filter((item) => !excludeKeys.has(buildLiteratureTargetKey(item)))
-      : allTargets;
+    const list: FailedLiteratureTarget[] = explicitTargets
+      ? explicitTargets
+      : (excludeKeys
+          ? allTargets.filter((item) => !excludeKeys.has(buildLiteratureTargetKey(item)))
+          : allTargets
+        ).map((item, idx) => {
+          const origIdx = allTargets.indexOf(item);
+          const reactionHint = target.adrRows[origIdx >= 0 ? origIdx : idx]?.term || target.adrRows[0]?.term || '';
+          const partnerRow =
+            idx === 0 && !excludeKeys?.size
+              ? target.concomRows.find((r) => /상호작용|interact/i.test(r.note))
+              : undefined;
+          const partner = partnerRow
+            ? extractEnglishGeneric(partnerRow.drug, partnerRow.kpicQuery) || partnerRow.drug
+            : undefined;
+          return {
+            key: buildLiteratureTargetKey(item),
+            drugQuery: item.drugQuery,
+            genericEn: item.genericEn,
+            displayDrug: item.displayDrug,
+            reactionHint,
+            partner,
+          };
+        });
     if (list.length === 0) {
-      return { items: [], caseId: target.id, requestId: -1, queriedKeys: [] };
+      return { items: [], caseId: target.id, requestId: -1, queriedKeys: [], failedTargets: [] };
     }
     const requestId = ++evidenceRequestSeq.current;
     latestEvidenceRequestByCase.current.set(target.id, requestId);
+    const tauriRuntime = typeof window !== 'undefined' &&
+      Boolean((window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
     const collected: LiteratureItem[] = [];
     const queriedKeys: string[] = [];
+    const nullTargets: FailedLiteratureTarget[] = [];
+    let sawRejection = false;
+    let sawNonNull = false;
+
     for (let idx = 0; idx < list.length; idx += 1) {
       if (signal?.aborted) break;
       const item = list[idx];
-      const origIdx = allTargets.indexOf(item);
-      const reactionHint = target.adrRows[origIdx >= 0 ? origIdx : idx]?.term || target.adrRows[0]?.term || '';
-      onProgress?.(`문헌 조회 (${idx + 1}/${list.length}) · ${[item.displayDrug, reactionHint].filter(Boolean).join(' · ')}`);
-      const partnerRow =
-        idx === 0 && !excludeKeys?.size
-          ? target.concomRows.find((r) => /상호작용|interact/i.test(r.note))
-          : undefined;
-      const partner = partnerRow
-        ? extractEnglishGeneric(partnerRow.drug, partnerRow.kpicQuery) || partnerRow.drug
-        : undefined;
+      onProgress?.(`문헌 조회 (${idx + 1}/${list.length}) · ${[item.displayDrug, item.reactionHint].filter(Boolean).join(' · ')}`);
+      let rejected = false;
       const lit = await fetchLiteratureSafe(
-        item.drugQuery, item.genericEn, partner, reactionHint, onProgress
-      ).catch(() => null);
+        item.drugQuery,
+        item.genericEn,
+        item.partner,
+        item.reactionHint,
+        onProgress
+      ).catch(() => {
+        rejected = true;
+        return null;
+      });
       if (signal?.aborted || requestId !== evidenceRequestSeq.current) break;
-      queriedKeys.push(buildLiteratureTargetKey(item));
-      onProgress?.(lit ? `조회 완료 · ${item.displayDrug} · 결과 ${lit.length}건` : `문헌 응답 없음 · ${item.displayDrug}`);
-      if (lit?.length) collected.push(...lit);
+      queriedKeys.push(item.key);
+      if (rejected) {
+        sawRejection = true;
+        nullTargets.push(item);
+        onProgress?.(`문헌 조회 실패 · ${item.displayDrug}`);
+        continue;
+      }
+      if (lit === null) {
+        nullTargets.push(item);
+        onProgress?.(`문헌 응답 없음 · ${item.displayDrug}`);
+        continue;
+      }
+      sawNonNull = true;
+      onProgress?.(`조회 완료 · ${item.displayDrug} · 결과 ${lit.length}건`);
+      if (lit.length) collected.push(...lit);
     }
-    return { items: collected, caseId: target.id, requestId, queriedKeys };
+
+    const failedTargets = signal?.aborted
+      ? []
+      : (sawRejection || tauriRuntime || sawNonNull)
+        ? nullTargets
+        : [];
+    return { items: collected, caseId: target.id, requestId, queriedKeys, failedTargets };
   };
 
   const handleAuditCitations = async (target: AdrCase) => {
@@ -1487,12 +1545,43 @@ export const App: React.FC = () => {
     showToast('인용 감사를 완료했습니다.');
   };
 
+  const buildProposalCardItems = (
+    fixes: FixSuggestion[],
+    proposals: StructuredProposal[]
+  ): ChatProposalCardItem[] => {
+    const items: ChatProposalCardItem[] = [];
+    fixes
+      .filter((fix) => !fix.applied && !fix.dictAdded)
+      .forEach((fix) => {
+        items.push({
+          targetId: fix.id,
+          targetKind: 'fix',
+          order: items.length + 1,
+          title: `${fix.orig} → ${fix.sugg}`,
+          detail: fix.desc || fix.typeLabel || '문장 수정 제안',
+        });
+      });
+    proposals
+      .filter((proposal) => !proposal.applied && !proposal.rejected && !isConfirmOnlyProposal(proposal.kind))
+      .forEach((proposal) => {
+        items.push({
+          targetId: proposal.id,
+          targetKind: 'structured',
+          order: items.length + 1,
+          title: proposal.label,
+          detail: proposal.summary || '구조화 반영 제안',
+        });
+      });
+    return items;
+  };
+
   const runEditProofread = async (userPrompt?: string, parentSignal?: AbortSignal): Promise<{
     ok: boolean;
     fixCount: number;
     proposalCount: number;
     cleanReply: string;
     meta: string;
+    proposalCards?: ChatProposalCardItem[];
     formatError?: boolean;
     error?: string;
     offlinePreview?: boolean;
@@ -1564,6 +1653,7 @@ export const App: React.FC = () => {
             proposalCount: 0,
             cleanReply: notice,
             meta: '규칙 첨삭',
+            proposalCards: buildProposalCardItems(localFixes, []),
             offlinePreview: true,
           };
         }
@@ -1578,6 +1668,7 @@ export const App: React.FC = () => {
           proposalCount: 0,
           cleanReply: errNotice,
           meta: 'AI 연결 오류',
+          proposalCards: localFixes.length > 0 ? buildProposalCardItems(localFixes, []) : undefined,
           error: live.error,
         };
       }
@@ -1637,6 +1728,7 @@ export const App: React.FC = () => {
         proposalCount: proposals.length,
         cleanReply: summary,
         meta: `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`,
+        proposalCards: buildProposalCardItems(aiFixes, proposals),
       };
     } finally {
       stopMascotWork?.();
@@ -1648,6 +1740,7 @@ export const App: React.FC = () => {
     ok: boolean;
     summary: string;
     meta: string;
+    failedTargets?: FailedLiteratureTarget[];
     formatError?: boolean;
     error?: string;
     offlinePreview?: boolean;
@@ -1679,6 +1772,14 @@ export const App: React.FC = () => {
     const reviewThread = activeThreadIdRef.current;
     const controller = opts?.controller ?? new AbortController();
     const signal = controller.signal;
+    const litAbortController = new AbortController();
+    const scopeControl = {
+      caseId: snap.id,
+      threadId: reviewThread,
+      skipLiterature: false,
+      abortLiterature: () => litAbortController.abort(),
+    };
+    activeReviewScopeControlRef.current = scopeControl;
     const stopMascotWork = opts?.controller
       ? undefined
       : startMascotWork({ caseId: snap.id, activity: 'review', controller });
@@ -1700,6 +1801,7 @@ export const App: React.FC = () => {
       let hasNewAiPairs = false;
       // 분리·증상 묶기 제안은 사용자가 카드에서 수락할 때까지 반영하지 않는다.
       let confirmProposals: StructuredProposal[] = [];
+      const failedMap = new Map<string, FailedLiteratureTarget>();
 
       const runLiteratureFetch = (targetCase: AdrCase, excludeKeys?: Set<string>) =>
         new Promise<EvidenceFetchResult>((resolve) => {
@@ -1708,15 +1810,26 @@ export const App: React.FC = () => {
             caseId: targetCase.id,
             requestId: -1,
             queriedKeys: [],
+            failedTargets: [],
           });
+          const litFetchController = new AbortController();
+          const abort = () => {
+            litFetchController.abort();
+            done(empty());
+          };
           const done = (result: EvidenceFetchResult) => {
             signal.removeEventListener('abort', abort);
+            litAbortController.signal.removeEventListener('abort', abort);
             resolve(result);
           };
-          const abort = () => done(empty());
           signal.addEventListener('abort', abort, { once: true });
-          void fetchEvidenceForCase(targetCase, signal, reportProgress, excludeKeys).then(done, () => done(empty()));
-          if (signal.aborted) abort();
+          litAbortController.signal.addEventListener('abort', abort, { once: true });
+          if (signal.aborted || litAbortController.signal.aborted) {
+            abort();
+            return;
+          }
+          void fetchEvidenceForCase(targetCase, litFetchController.signal, reportProgress, excludeKeys)
+            .then(done, () => done(empty()));
         });
 
       const initialTargets = collectCaseLiteratureTargets(working, getDerivedDrug(working));
@@ -1724,18 +1837,25 @@ export const App: React.FC = () => {
       let preFetchedItems: LiteratureItem[] = [];
       let preFetchAttempted = false;
 
-      if (initialTargets.length > 0) {
+      if (initialTargets.length > 0 && !scopeControl.skipLiterature) {
         preFetchAttempted = true;
         const literatureStarted = performance.now();
         const preEvidence = await runLiteratureFetch(working);
-        recordTime('문헌 조회', literatureStarted);
         if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
         if (!isLatestReviewRequest()) return supersededResult();
-        for (const key of preEvidence.queriedKeys) queriedTargetKeys.add(key);
-        if (isLatestEvidenceRequest(preEvidence) && preEvidence.items.length > 0) {
-          preFetchedItems = preEvidence.items;
-          working = { ...working, evidence: preEvidence.items };
-          changedCount += 1;
+        if (scopeControl.skipLiterature || litAbortController.signal.aborted) {
+          scopeControl.skipLiterature = true;
+          timings.push('문헌 제외됨');
+          reportProgress('요청에 따라 남은 문헌 조회를 건너뛰고 검토를 계속합니다.');
+        } else {
+          recordTime('문헌 조회', literatureStarted);
+          for (const key of preEvidence.queriedKeys) queriedTargetKeys.add(key);
+          for (const failed of preEvidence.failedTargets) failedMap.set(failed.key, failed);
+          if (isLatestEvidenceRequest(preEvidence) && preEvidence.items.length > 0) {
+            preFetchedItems = preEvidence.items;
+            working = { ...working, evidence: preEvidence.items };
+            changedCount += 1;
+          }
         }
       }
 
@@ -1835,19 +1955,26 @@ export const App: React.FC = () => {
       // Path B (빈 표에서 AI가 의심약을 추출한 경우) 또는 Path A에서 새 의심약이 추가된 경우 차집합 조회
       const postTargets = collectCaseLiteratureTargets(working, getDerivedDrug(working));
       const remainingTargets = postTargets.filter((t) => !queriedTargetKeys.has(buildLiteratureTargetKey(t)));
-      if (remainingTargets.length > 0) {
+      if (!scopeControl.skipLiterature && remainingTargets.length > 0) {
         const postLitStarted = performance.now();
         const postEvidence = await runLiteratureFetch(working, preFetchAttempted ? queriedTargetKeys : undefined);
-        recordTime(preFetchAttempted ? '추가 문헌 조회' : '문헌 조회', postLitStarted);
         if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
         if (!isLatestReviewRequest()) return supersededResult();
-        if (isLatestEvidenceRequest(postEvidence) && postEvidence.items.length > 0) {
-          const mergedEvidence =
-            preFetchAttempted && preFetchedItems.length > 0
-              ? [...preFetchedItems, ...postEvidence.items]
-              : postEvidence.items;
-          working = { ...working, evidence: mergedEvidence };
-          changedCount += 1;
+        if (scopeControl.skipLiterature || litAbortController.signal.aborted) {
+          scopeControl.skipLiterature = true;
+          timings.push('추가 문헌 제외됨');
+          reportProgress('요청에 따라 남은 문헌 조회를 건너뛰고 검토를 계속합니다.');
+        } else {
+          recordTime(preFetchAttempted ? '추가 문헌 조회' : '문헌 조회', postLitStarted);
+          for (const failed of postEvidence.failedTargets) failedMap.set(failed.key, failed);
+          if (isLatestEvidenceRequest(postEvidence) && postEvidence.items.length > 0) {
+            const mergedEvidence =
+              preFetchAttempted && preFetchedItems.length > 0
+                ? [...preFetchedItems, ...postEvidence.items]
+                : postEvidence.items;
+            working = { ...working, evidence: mergedEvidence };
+            changedCount += 1;
+          }
         }
       }
 
@@ -1929,22 +2056,47 @@ export const App: React.FC = () => {
             ? `리뷰 완료: 이상반응 ${pairEvals.length}건 쌍별 등급 ${pairEvals.map((p) => shortWhoLabel(p.who)).join(' / ')} (총 ${Math.max(1, changedCount)}개 항목 반영)`
             : `리뷰 완료: WHO-UMC ${finalCase.evalSummary.who}, 한국형 ${finalCase.evalSummary.kor} (총 ${Math.max(1, changedCount)}개 항목 반영)`
           : '리뷰 완료 (변경 사항 없음 — 의심약 또는 이상반응 행을 입력하면 정량 인과성이 계산됩니다)';
-      const reviewSummary = [summary, ...pairLines, finalCase.opinion].filter(Boolean).join('\n\n');
+      const failedTargets = scopeControl.skipLiterature ? [] : Array.from(failedMap.values());
+      const partialFailureNote =
+        failedTargets.length > 0
+          ? `⚠ 문헌 일부 조회 실패 (${failedTargets.map((item) => item.displayDrug).join(', ')}). 아래 버튼으로 실패한 항목만 다시 조회할 수 있습니다.`
+          : '';
+      const scopeNarrowNote = scopeControl.skipLiterature
+        ? '사용자 요청에 따라 남은 문헌 조회를 제외하고 AI·규칙 검토를 완료했습니다.'
+        : '';
+      const reviewSummary = [summary, ...pairLines, partialFailureNote, scopeNarrowNote, finalCase.opinion]
+        .filter(Boolean)
+        .join('\n\n');
       const reviewMeta = [aiMeta, ...timings].join(' · ');
+      const literatureRetry: ChatLiteratureRetry | undefined =
+        failedTargets.length > 0 ? { caseId: finalCase.id, failedTargets } : undefined;
       if (!opts?.userPrompt) {
         const messages = chatThreadsRef.current.find(t => t.id === reviewThread)?.messages || [];
-        commitMessagesToThread(reviewThread, [...messages, { id: `review_${Date.now()}`, sender: 'ai', text: reviewSummary, meta: reviewMeta }]);
+        commitMessagesToThread(reviewThread, [
+          ...messages,
+          {
+            id: `review_${Date.now()}`,
+            sender: 'ai',
+            text: reviewSummary,
+            meta: reviewMeta,
+            ...(literatureRetry ? { literatureRetry } : {}),
+          },
+        ]);
       }
       showToast(summary);
       return {
         ok: !aiConnError && !aiFormatError,
         summary: reviewSummary,
         meta: reviewMeta,
+        failedTargets: failedTargets.length > 0 ? failedTargets : undefined,
         formatError: aiFormatError,
         error: aiConnError || undefined,
         offlinePreview: aiOfflinePreview,
       };
     } finally {
+      if (activeReviewScopeControlRef.current === scopeControl) {
+        activeReviewScopeControlRef.current = null;
+      }
       stopMascotWork?.();
       if (reviewRequestId === reviewRequestSeq.current) setReviewBusy(false);
     }
@@ -1957,6 +2109,277 @@ export const App: React.FC = () => {
     showToast(skipped ? '설정은 상단 [설정]에서 언제든 바꿀 수 있습니다.' : '설정을 저장했습니다.');
   };
 
+  const markProposalCardApplied = (
+    msgs: ChatMessage[],
+    targetId: string,
+    applied: boolean
+  ): ChatMessage[] =>
+    msgs.map((msg) => {
+      if (!msg.proposalCards?.some((card) => card.targetId === targetId)) return msg;
+      return {
+        ...msg,
+        proposalCards: msg.proposalCards.map((card) =>
+          card.targetId === targetId ? { ...card, applied } : card
+        ),
+      };
+    });
+
+  const applyProposalTarget = (
+    targetCase: AdrCase,
+    target: { kind: 'fix' | 'structured'; id: string; label?: string }
+  ):
+    | { ok: true; next: AdrCase; label: string; undo: ChatProposalUndo }
+    | { ok: false; message: string; alreadyApplied?: boolean } => {
+    if (target.kind === 'fix') {
+      const fix = targetCase.fixes.find((item) => item.id === target.id);
+      if (!fix) {
+        return { ok: false, message: '현재 문서에서 해당 제안을 찾지 못했어요. 제안 목록을 확인해 주세요.' };
+      }
+      if (fix.applied || fix.dictAdded) {
+        return {
+          ok: false,
+          alreadyApplied: true,
+          message: `‘${fix.orig} → ${fix.sugg}’ 제안은 이미 적용되었거나 사전에 추가되어 있어요.`,
+        };
+      }
+      const { nextDetail, applied } = applyFixAtOffset(targetCase.detail, fix);
+      if (!applied) {
+        return {
+          ok: false,
+          message: `원문에서 ‘${fix.orig}’를 찾지 못해 적용하지 않았어요. 본문을 확인해 주세요.`,
+        };
+      }
+      const label = target.label || `${fix.orig} → ${fix.sugg}`;
+      const next: AdrCase = {
+        ...targetCase,
+        originalDetail: targetCase.originalDetail ?? targetCase.detail,
+        detail: nextDetail,
+        customDetailEdited: true,
+        fixes: targetCase.fixes.map((item) =>
+          item.id === fix.id ? { ...item, applied: true, appliedTo: fix.sugg } : item
+        ),
+      };
+      return {
+        ok: true,
+        next,
+        label,
+        undo: {
+          caseId: targetCase.id,
+          label,
+          targetId: fix.id,
+          before: snapshotCaseFields(targetCase, CHAT_FIX_UNDO_FIELDS),
+          expected: snapshotCaseFields(next, CHAT_FIX_UNDO_FIELDS),
+        },
+      };
+    }
+
+    const proposal = (targetCase.pendingProposals || []).find((item) => item.id === target.id);
+    if (!proposal) {
+      return { ok: false, message: '현재 문서에서 해당 구조화 제안을 찾지 못했어요.' };
+    }
+    if (proposal.applied || proposal.rejected) {
+      return {
+        ok: false,
+        alreadyApplied: true,
+        message: `‘${proposal.label}’ 제안은 이미 처리되어 있어요.`,
+      };
+    }
+    if (isConfirmOnlyProposal(proposal.kind)) {
+      return {
+        ok: false,
+        message: `‘${proposal.label}’은 문서 구조를 바꾸는 확인 제안이라 오른쪽 카드에서 직접 적용해 주세요.`,
+      };
+    }
+    const next = applyStructuredProposal(targetCase, proposal);
+    const appliedProposal = (next.pendingProposals || []).find((item) => item.id === proposal.id);
+    if (!appliedProposal?.applied) {
+      return {
+        ok: false,
+        message: appliedProposal?.warning || `‘${proposal.label}’을 적용하지 못했어요. 현재 표를 확인해 주세요.`,
+      };
+    }
+    const fields = CHAT_STRUCTURED_UNDO_FIELDS[proposal.kind];
+    if (fields.length === 0) {
+      return {
+        ok: false,
+        message: '이 제안은 표나 본문에 직접 반영할 수 없어 오른쪽 카드에서 확인해 주세요.',
+      };
+    }
+    return {
+      ok: true,
+      next,
+      label: proposal.label,
+      undo: {
+        caseId: targetCase.id,
+        label: proposal.label,
+        targetId: proposal.id,
+        before: snapshotCaseFields(targetCase, fields),
+        expected: snapshotCaseFields(next, fields),
+      },
+    };
+  };
+
+  const revertLastChatProposal = (
+    threadId: string,
+    targetCase: AdrCase,
+    baseMessages: ChatMessage[],
+    undoButtonMessageId?: string
+  ) => {
+    const reply = (message: string, meta = '제안 조작', msgs = baseMessages) => {
+      commitMessagesToThread(threadId, [
+        ...msgs,
+        { id: `a_${Date.now()}`, sender: 'ai', text: message, meta },
+      ]);
+    };
+    const undo = lastChatProposalUndoRef.current;
+    if (!undo || undo.caseId !== targetCase.id) {
+      reply('되돌릴 대화형 제안 적용 기록이 없어요. 오른쪽 제안 카드의 되돌리기 버튼을 사용해 주세요.');
+      return;
+    }
+    const changedAfterApply = Object.entries(undo.expected).some(([field, expected]) =>
+      JSON.stringify(targetCase[field as keyof AdrCase]) !== JSON.stringify(expected)
+    );
+    if (changedAfterApply) {
+      lastChatProposalUndoRef.current = null;
+      reply('적용 뒤 해당 항목이 바뀌어 자동으로 되돌리지 않았어요. 현재 값을 확인하고 오른쪽 제안 카드에서 직접 되돌려 주세요.');
+      return;
+    }
+    updateCaseById(targetCase.id, (prev) => ({ ...prev, ...undo.before }), true);
+    lastChatProposalUndoRef.current = null;
+    let updatedMsgs = undo.targetId
+      ? markProposalCardApplied(baseMessages, undo.targetId, false)
+      : baseMessages;
+    updatedMsgs = updatedMsgs.map((msg) =>
+      msg.undoAction && (undoButtonMessageId ? msg.id === undoButtonMessageId : true)
+        ? { ...msg, undoAction: { ...msg.undoAction, reverted: true } }
+        : msg
+    );
+    reply(`방금 적용한 ‘${undo.label}’ 한 건을 되돌렸어요.`, '제안 되돌리기', updatedMsgs);
+    showToast('방금 적용한 제안 한 건을 되돌렸습니다.');
+  };
+
+  const handleApplyProposalCard = (messageId: string, card: ChatProposalCardItem) => {
+    const threadId = activeThreadIdRef.current;
+    const thread = chatThreadsRef.current.find((t) => t.id === threadId);
+    const currentMsgs = thread?.messages ?? messages;
+    if (!currentMsgs.some((msg) => msg.id === messageId)) return;
+    const targetCase = casesRef.current.find((c) => c.id === curCaseIdRef.current) || curCase;
+    if (thread?.caseId && thread.caseId !== targetCase.id) {
+      showToast('다른 문서가 열려 있어 해당 문서로 전환한 뒤 적용해 주세요.');
+      return;
+    }
+    const result = applyProposalTarget(targetCase, {
+      kind: card.targetKind,
+      id: card.targetId,
+      label: card.title,
+    });
+    if (!result.ok) {
+      const nextMsgs = result.alreadyApplied
+        ? markProposalCardApplied(currentMsgs, card.targetId, true)
+        : currentMsgs;
+      commitMessagesToThread(threadId, [
+        ...nextMsgs,
+        { id: `a_${Date.now()}`, sender: 'ai', text: result.message, meta: '제안 조작' },
+      ]);
+      return;
+    }
+    lastChatProposalUndoRef.current = result.undo;
+    updateCaseById(targetCase.id, () => result.next, true);
+    const updatedMsgs = markProposalCardApplied(currentMsgs, card.targetId, true);
+    commitMessagesToThread(threadId, [
+      ...updatedMsgs,
+      {
+        id: `a_${Date.now()}`,
+        sender: 'ai',
+        text: `‘${result.label}’ 한 건을 적용했어요. 방금 바꾼 항목은 [되돌리기] 또는 “아까 건 다시 되돌려”로 취소할 수 있어요.`,
+        meta: '제안 적용',
+        undoAction: { caseId: targetCase.id, label: result.label },
+      },
+    ]);
+    showToast(`제안(${result.label})을 적용했습니다.`);
+  };
+
+  const handleUndoChatProposal = (messageId: string) => {
+    const threadId = activeThreadIdRef.current;
+    const currentMsgs = chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? messages;
+    const targetCase = casesRef.current.find((c) => c.id === curCaseIdRef.current) || curCase;
+    revertLastChatProposal(threadId, targetCase, currentMsgs, messageId);
+  };
+
+  const handleRetryFailedLiterature = async (messageId: string) => {
+    const threadId = activeThreadIdRef.current;
+    const currentMsgs = chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? messages;
+    const targetMsg = currentMsgs.find((msg) => msg.id === messageId);
+    const retry = targetMsg?.literatureRetry;
+    if (!retry || retry.resolved || retry.failedTargets.length === 0) return;
+
+    const targetCase = casesRef.current.find((c) => c.id === retry.caseId);
+    if (!targetCase || targetCase.id !== curCaseIdRef.current) {
+      showToast('다른 문서가 열려 있어 해당 문서로 이동한 뒤 다시 시도해 주세요.');
+      return;
+    }
+
+    const controller = new AbortController();
+    const stopMascotWork = startMascotWork({ caseId: targetCase.id, activity: 'review', controller });
+    try {
+      const retryResult = await trackBackgroundWork(() =>
+        fetchEvidenceForCase(
+          targetCase,
+          controller.signal,
+          (line) => showReviewProgress(controller, line),
+          undefined,
+          retry.failedTargets
+        )
+      );
+      if (controller.signal.aborted) return;
+
+      if (retryResult.items.length > 0) {
+        updateCaseById(targetCase.id, (prev) => {
+          const itemKey = (ev: LiteratureItem) => `${ev.drug}::${ev.sourceLabel}::${ev.url || ev.quote}`;
+          const seen = new Set(prev.evidence.map(itemKey));
+          const additions = retryResult.items.filter((ev) => {
+            const key = itemKey(ev);
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+          });
+          return additions.length > 0 ? { ...prev, evidence: [...prev.evidence, ...additions] } : prev;
+        });
+      }
+
+      const remainingFailed = retryResult.failedTargets;
+      const latestMsgs = chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? currentMsgs;
+      const updatedMsgs = latestMsgs.map((msg) => {
+        if (msg.id !== messageId || !msg.literatureRetry) return msg;
+        return {
+          ...msg,
+          literatureRetry: {
+            ...msg.literatureRetry,
+            failedTargets: remainingFailed,
+            resolved: remainingFailed.length === 0,
+          },
+        };
+      });
+
+      const statusText =
+        remainingFailed.length === 0
+          ? `실패했던 문헌 조회(${retry.failedTargets.map((t) => t.displayDrug).join(', ')})를 다시 완료해 ${retryResult.items.length}건을 반영했습니다.`
+          : `일부 문헌(${remainingFailed.map((t) => t.displayDrug).join(', ')}) 조회가 아직 실패해 ${retryResult.items.length}건만 추가 반영했습니다.`;
+      commitMessagesToThread(threadId, [
+        ...updatedMsgs,
+        {
+          id: `a_${Date.now()}`,
+          sender: 'ai',
+          text: statusText,
+          meta: remainingFailed.length === 0 ? '문헌 재조회 완료' : '문헌 일부 재조회',
+        },
+      ]);
+      showToast(remainingFailed.length === 0 ? '실패했던 문헌 조회를 완료했습니다.' : '일부 문헌 조회가 아직 실패했습니다.');
+    } finally {
+      stopMascotWork();
+    }
+  };
+
   const handleProposalFollowup = (
     targetCase: AdrCase,
     threadId: string,
@@ -1966,106 +2389,89 @@ export const App: React.FC = () => {
     const action = parseProposalFollowup(text);
     if (!action) return false;
 
-    const reply = (message: string, meta = '제안 조작') => {
+    const reply = (
+      message: string,
+      meta = '제안 조작',
+      msgs = afterUser,
+      undoAction?: ChatMessage['undoAction']
+    ) => {
       commitMessagesToThread(threadId, [
-        ...afterUser,
-        { id: `a_${Date.now()}`, sender: 'ai', text: message, meta },
+        ...msgs,
+        { id: `a_${Date.now()}`, sender: 'ai', text: message, meta, ...(undoAction ? { undoAction } : {}) },
       ]);
     };
 
     if (action.kind === 'undo') {
-      const undo = lastChatProposalUndoRef.current;
-      if (!undo || undo.caseId !== targetCase.id) {
-        reply('되돌릴 대화형 제안 적용 기록이 없어요. 오른쪽 제안 카드의 되돌리기 버튼을 사용해 주세요.');
+      revertLastChatProposal(threadId, targetCase, afterUser);
+      return true;
+    }
+
+    const latestPinnedMsg = [...afterUser]
+      .reverse()
+      .find((msg) => msg.sender === 'ai' && (msg.proposalCards?.length ?? 0) > 0);
+    if (latestPinnedMsg?.proposalCards?.length) {
+      const pinnedCard = latestPinnedMsg.proposalCards[action.index];
+      if (!pinnedCard) {
+        reply(`생성된 제안 카드는 ${latestPinnedMsg.proposalCards.length}건이에요. 번호를 다시 확인해 주세요.`);
         return true;
       }
-      const changedAfterApply = Object.entries(undo.expected).some(([field, expected]) =>
-        JSON.stringify(targetCase[field as keyof AdrCase]) !== JSON.stringify(expected)
+      const result = applyProposalTarget(targetCase, {
+        kind: pinnedCard.targetKind,
+        id: pinnedCard.targetId,
+        label: pinnedCard.title,
+      });
+      if (!result.ok) {
+        const nextMsgs = result.alreadyApplied
+          ? markProposalCardApplied(afterUser, pinnedCard.targetId, true)
+          : afterUser;
+        reply(result.message, '제안 조작', nextMsgs);
+        return true;
+      }
+      lastChatProposalUndoRef.current = result.undo;
+      updateCaseById(targetCase.id, () => result.next, true);
+      const updatedMsgs = markProposalCardApplied(afterUser, pinnedCard.targetId, true);
+      reply(
+        `‘${result.label}’ 한 건을 적용했어요. 방금 바꾼 항목은 [되돌리기] 또는 “아까 건 다시 되돌려”로 취소할 수 있어요.`,
+        '제안 적용',
+        updatedMsgs,
+        { caseId: targetCase.id, label: result.label }
       );
-      if (changedAfterApply) {
-        lastChatProposalUndoRef.current = null;
-        reply('적용 뒤 해당 항목이 바뀌어 자동으로 되돌리지 않았어요. 현재 값을 확인하고 오른쪽 제안 카드에서 직접 되돌려 주세요.');
-        return true;
-      }
-      updateCaseById(targetCase.id, (prev) => ({ ...prev, ...undo.before }), true);
-      lastChatProposalUndoRef.current = null;
-      reply(`방금 적용한 ‘${undo.label}’ 한 건을 되돌렸어요.`, '제안 되돌리기');
-      showToast('방금 적용한 제안 한 건을 되돌렸습니다.');
+      showToast('대화에서 선택한 제안 한 건을 적용했습니다.');
       return true;
     }
 
     type Candidate =
       | { kind: 'fix'; id: string; label: string }
-      | { kind: 'proposal'; proposal: StructuredProposal; label: string };
+      | { kind: 'structured'; id: string; label: string };
     const fixes = targetCase.fixes.filter((fix) => !fix.applied && !fix.dictAdded);
     const proposals = (targetCase.pendingProposals || []).filter((proposal) => !proposal.applied && !proposal.rejected);
     const candidates: Candidate[] = [
       ...fixes.map((fix) => ({ kind: 'fix' as const, id: fix.id, label: `${fix.orig} → ${fix.sugg}` })),
-      ...proposals.map((proposal) => ({ kind: 'proposal' as const, proposal, label: proposal.label })),
+      ...proposals.map((proposal) => ({ kind: 'structured' as const, id: proposal.id, label: proposal.label })),
     ];
     const candidate = candidates[action.index];
     if (!candidate) {
       reply(`현재 적용할 수 있는 제안은 ${candidates.length}건이에요. 번호를 다시 확인해 주세요.`);
       return true;
     }
-
-    if (candidate.kind === 'fix') {
-      const fix = fixes.find((item) => item.id === candidate.id);
-      if (!fix) {
-        reply('해당 제안을 찾지 못했어요. 현재 제안 목록을 확인해 주세요.');
-        return true;
-      }
-      const { nextDetail, applied } = applyFixAtOffset(targetCase.detail, fix);
-      if (!applied) {
-        reply(`원문에서 ‘${fix.orig}’를 찾지 못해 적용하지 않았어요. 본문을 확인해 주세요.`);
-        return true;
-      }
-      const next: AdrCase = {
-        ...targetCase,
-        originalDetail: targetCase.originalDetail ?? targetCase.detail,
-        detail: nextDetail,
-        customDetailEdited: true,
-        fixes: targetCase.fixes.map((item) => item.id === fix.id
-          ? { ...item, applied: true, appliedTo: fix.sugg }
-          : item),
-      };
-      lastChatProposalUndoRef.current = {
-        caseId: targetCase.id,
-        label: candidate.label,
-        before: snapshotCaseFields(targetCase, CHAT_FIX_UNDO_FIELDS),
-        expected: snapshotCaseFields(next, CHAT_FIX_UNDO_FIELDS),
-      };
-      updateCaseById(targetCase.id, () => next, true);
-      reply(`‘${candidate.label}’ 한 건을 적용했어요. 방금 바꾼 항목은 “아까 건 다시 되돌려”로 취소할 수 있어요.`, '제안 적용');
-      showToast('대화에서 선택한 제안 한 건을 적용했습니다.');
+    const result = applyProposalTarget(targetCase, candidate);
+    if (!result.ok) {
+      reply(result.message);
       return true;
     }
-
-    const { proposal } = candidate;
-    if (isConfirmOnlyProposal(proposal.kind)) {
-      reply(`‘${proposal.label}’은 문서 구조를 바꾸는 확인 제안이라 오른쪽 카드에서 직접 적용해 주세요.`);
-      return true;
-    }
-    const next = applyStructuredProposal(targetCase, proposal);
-    const appliedProposal = (next.pendingProposals || []).find((item) => item.id === proposal.id);
-    if (!appliedProposal?.applied) {
-      reply(appliedProposal?.warning || `‘${proposal.label}’을 적용하지 못했어요. 현재 표를 확인해 주세요.`);
-      return true;
-    }
-    const fields = CHAT_STRUCTURED_UNDO_FIELDS[proposal.kind];
-    if (fields.length === 0) {
-      reply('이 제안은 표나 본문에 직접 반영할 수 없어 오른쪽 카드에서 확인해 주세요.');
-      return true;
-    }
-    lastChatProposalUndoRef.current = {
-      caseId: targetCase.id,
-      label: proposal.label,
-      before: snapshotCaseFields(targetCase, fields),
-      expected: snapshotCaseFields(next, fields),
-    };
-    updateCaseById(targetCase.id, () => next, true);
-    reply(`‘${candidate.label}’ 한 건을 적용했어요. 방금 바꾼 항목은 “아까 건 다시 되돌려”로 취소할 수 있어요.`, '제안 적용');
-    showToast('대화에서 선택한 구조화 제안 한 건을 적용했습니다.');
+    lastChatProposalUndoRef.current = result.undo;
+    updateCaseById(targetCase.id, () => result.next, true);
+    reply(
+      `‘${result.label}’ 한 건을 적용했어요. 방금 바꾼 항목은 [되돌리기] 또는 “아까 건 다시 되돌려”로 취소할 수 있어요.`,
+      '제안 적용',
+      afterUser,
+      { caseId: targetCase.id, label: result.label }
+    );
+    showToast(
+      candidate.kind === 'fix'
+        ? '대화에서 선택한 제안 한 건을 적용했습니다.'
+        : '대화에서 선택한 구조화 제안 한 건을 적용했습니다.'
+    );
     return true;
   };
 
@@ -2138,6 +2544,31 @@ export const App: React.FC = () => {
     };
     const afterUser = [...currentMessages, userMsg];
     commitMessagesToThread(threadId, afterUser, commitMeta);
+
+    const scopeNarrow =
+      !options?.choiceMessageId && attachments.length === 0 && imagesBase64.length === 0
+        ? parseInProgressScopeNarrow(text)
+        : null;
+    if (
+      scopeNarrow?.action === 'skip_literature' &&
+      activeReviewScopeControlRef.current &&
+      (activeReviewScopeControlRef.current.caseId === targetCaseId ||
+        activeReviewScopeControlRef.current.threadId === threadId)
+    ) {
+      activeReviewScopeControlRef.current.skipLiterature = true;
+      activeReviewScopeControlRef.current.abortLiterature();
+      commitMessagesToThread(threadId, [
+        ...afterUser,
+        {
+          id: `a_${Date.now()}`,
+          sender: 'ai',
+          text: '진행 중인 리뷰에서 남은 문헌 조회를 제외하고 AI·규칙 검토를 계속합니다.',
+          meta: '범위 조정',
+        },
+      ]);
+      showToast('문헌 조회를 제외하고 리뷰를 이어갑니다.');
+      return;
+    }
 
     if (!options?.choiceMessageId) {
       const choicePrompt = buildAmbiguousChatChoice(text, attachments);
@@ -2252,7 +2683,13 @@ export const App: React.FC = () => {
         const latestMsgs = chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
         commitMessagesToThread(threadId, [
           ...latestMsgs,
-          { id: `a_${Date.now()}`, sender: 'ai', text: res.cleanReply, meta: res.meta },
+          {
+            id: `a_${Date.now()}`,
+            sender: 'ai',
+            text: res.cleanReply,
+            meta: res.meta,
+            ...(res.proposalCards?.length ? { proposalCards: res.proposalCards } : {}),
+          },
         ]);
         if (curStep !== 2) setPendingStepConfirm({ targetStep: 2, label: '첨삭' });
         return;
@@ -2271,7 +2708,15 @@ export const App: React.FC = () => {
               : res.summary;
         commitMessagesToThread(threadId, [
           ...latestMsgs,
-          { id: `a_${Date.now()}`, sender: 'ai', text: replyText, meta: res.meta },
+          {
+            id: `a_${Date.now()}`,
+            sender: 'ai',
+            text: replyText,
+            meta: res.meta,
+            ...(res.failedTargets?.length
+              ? { literatureRetry: { caseId: targetCaseId, failedTargets: res.failedTargets } }
+              : {}),
+          },
         ]);
         if (curStep !== 3) setPendingStepConfirm({ targetStep: 3, label: '리뷰' });
         return;
@@ -2730,6 +3175,15 @@ export const App: React.FC = () => {
           onSend={handleSendChat}
           onResolveChoice={handleResolveChatChoice}
           onJumpToField={handleJumpToField}
+          onRetryLiterature={handleRetryFailedLiterature}
+          onApplyProposalCard={handleApplyProposalCard}
+          onUndoChatAction={handleUndoChatProposal}
+          onCopyText={(copyText) => {
+            void navigator.clipboard?.writeText(copyText).then(
+              () => showToast('응답을 복사했습니다.'),
+              () => showToast('클립보드 복사에 실패했습니다.')
+            );
+          }}
           onNewThread={handleNewThread}
           onSelectThread={handleSelectThread}
           onDeleteThread={handleDeleteThread}

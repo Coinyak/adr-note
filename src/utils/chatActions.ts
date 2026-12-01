@@ -55,7 +55,7 @@ function isBlank(value: string | undefined): boolean {
 }
 
 function asksForInformation(text: string): boolean {
-  return /(뭐|무엇|알려|보여|목록|확인|조회|찾아|있어|있나|어때)/.test(text);
+  return /(뭐|무엇|알려|보여|목록|확인|조회|찾아|있어|있나|어때|체크|짚어|훑어)/.test(text);
 }
 
 function asksForActiveRules(text: string): boolean {
@@ -66,12 +66,13 @@ function asksForActiveRules(text: string): boolean {
 }
 
 function asksForBlankFields(text: string): boolean {
-  return /(빈\s*칸|빈칸|비어\s*있|누락|빠진\s*(값|항목|칸))/.test(text) && asksForInformation(text);
+  const requestsMutation = /(바꿔|고쳐|수정해|채워|넣어|입력해|적용해|반영해|추가해|삭제해)/.test(text);
+  return /(빈\s*칸|빈칸|비어\s*있|누락|빠진\s*(값|항목|칸)|미입력)/.test(text) && asksForInformation(text) && !requestsMutation;
 }
 
 function asksForDateCheck(text: string): boolean {
-  const mentionsDate = /(날짜|일자|발현일|종료일|시작일|투여일)/.test(text);
-  const asksVerification = /(맞는지|맞아|일치|다른지|틀린|오류|확인|봐\s*줘|봐줘|점검|대조|비교)/.test(text);
+  const mentionsDate = /(날짜|일자|발현일|종료일|시작일|투여일|시점)/.test(text);
+  const asksVerification = /(맞는지|맞아|일치|불일치|안\s*맞|다른지|틀린|오류|확인|봐\s*줘|봐줘|점검|대조|비교|체크|짚어)/.test(text);
   const requestsMutation = /(바꿔|고쳐|수정해|채워|넣어|입력해|적용해|반영해|추가해|삭제해)/.test(text);
   return mentionsDate && asksVerification && !requestsMutation;
 }
@@ -245,6 +246,21 @@ function extractNarrativeDates(text: string): ParsedDayDate[] {
     }
   }
 
+  for (const m of text.matchAll(/(?<![\d./-])(\d{2})[-./](\d{1,2})[-./](\d{1,2})(?![\d./-])/g)) {
+    const start = m.index ?? 0;
+    const before = text.slice(Math.max(0, start - 12), start);
+    const after = text.slice(start + m[0].length, start + m[0].length + 12);
+    if (/(?:ver|v)\s*$/i.test(before)) continue;
+    if (/^\s*(?:mg|mcg|g|ml|mL|mmHg|%|정|캡슐)/i.test(after)) continue;
+    const year = 2000 + Number(m[1]);
+    const month = Number(m[2]);
+    const day = Number(m[3]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      const mmdd = `${pad2(month)}-${pad2(day)}`;
+      push({ year, month, day, mmdd, iso: `${year}-${mmdd}`, display: `${year}-${mmdd}` });
+    }
+  }
+
   for (const m of text.matchAll(/(?:(\d{4})\s*년\s*)?(\d{1,2})\s*월\s*(\d{1,2})\s*일/g)) {
     const year = m[1] ? Number(m[1]) : undefined;
     const month = Number(m[2]);
@@ -256,7 +272,19 @@ function extractNarrativeDates(text: string): ParsedDayDate[] {
     }
   }
 
-  for (const m of text.matchAll(/(?<![\d./-])(\d{1,2})\/(\d{1,2})(?![\d/]|(?:\s*(?:mg|mcg|g|ml|mL|mmHg|정|캡슐)))/g)) {
+  for (const m of text.matchAll(/(?<![\d./-])(\d{1,2})\/(\d{1,2})(?![\d./-])/g)) {
+    const start = m.index ?? 0;
+    const before = text.slice(Math.max(0, start - 20), start);
+    const after = text.slice(start + m[0].length, start + m[0].length + 20);
+    if (/(?:BP|SBP|DBP|혈압|VAS|NRS|MMT|GCS|ECOG|NYHA|score|점수|통증|근력|용량|처방|감량|증량)\s*[:=]?\s*$/i.test(before)) {
+      continue;
+    }
+    if (/^\s*(?:점|정|알|캡슐|포|T\b|cap\b|tab\b|mg|mcg|g|ml|mL|mmHg|%|배|회|감량|증량|복용|투여|h\b|hr\b)/i.test(after)) {
+      continue;
+    }
+    if (m[2] === '10' && /(?:VAS|NRS|통증|점수|score)/i.test(before)) {
+      continue;
+    }
     const month = Number(m[1]);
     const day = Number(m[2]);
     if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
@@ -392,6 +420,18 @@ function dateCheckAction(curCase: AdrCase): LocalChatAction {
   };
 }
 
+function dedupeFieldJumps(jumps: ChatFieldJump[]): ChatFieldJump[] {
+  const seen = new Set<string>();
+  const out: ChatFieldJump[] = [];
+  for (const jump of jumps) {
+    const key = `${jump.targetAriaLabel}::${jump.targetTestId ?? ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(jump);
+  }
+  return out;
+}
+
 /**
  * Handles read-only questions with data that already exists in the app.
  * Call this before rule-save and LLM routing so a lookup never mutates settings.
@@ -405,14 +445,47 @@ export function resolveLocalChatAction(
   const normalized = text.replace(/\s+/g, ' ').trim();
   if (!normalized) return null;
 
-  if (asksForBlankFields(normalized)) {
+  const wantsBlanks = asksForBlankFields(normalized);
+  const wantsDates = asksForDateCheck(normalized);
+  if (wantsBlanks && wantsDates) {
+    const blanks = blankFieldsAction(curCase);
+    const dates = dateCheckAction(curCase);
+    return {
+      reply: `${blanks.reply}\n\n---\n\n${dates.reply}`,
+      meta: '빈칸 · 날짜 확인',
+      fieldJumps: dedupeFieldJumps([...(blanks.fieldJumps ?? []), ...(dates.fieldJumps ?? [])]),
+    };
+  }
+  if (wantsBlanks) {
     return blankFieldsAction(curCase);
   }
-  if (asksForDateCheck(normalized)) {
+  if (wantsDates) {
     return dateCheckAction(curCase);
   }
   if (asksForActiveRules(normalized)) {
     return { reply: ruleListReply(rules, reportRules), meta: '작성 규칙' };
+  }
+  return null;
+}
+
+export type InProgressScopeNarrow = {
+  action: 'skip_literature';
+  label: string;
+};
+
+const SCOPE_NARROW_TARGET_RE = /(?:문헌|논문|pubmed|europe\s*pmc|근거\s*조회|문헌\s*조회|문헌\s*검색|레퍼런스)/i;
+const SCOPE_NARROW_EXCLUDE_RE = /(?:빼|제외|건너뛰|스킵|skip|중단|그만|없이|안\s*해도|생략|하지\s*마|하지마|말고)/i;
+const SCOPE_NARROW_QUESTION_RE = /(?:뭐야|찾아\s*줘|조회해\s*줘|검색해\s*줘|포함해)/;
+
+/**
+ * Recognizes a short mid-flight instruction that narrows active work scope (e.g., skipping literature).
+ */
+export function parseInProgressScopeNarrow(text: string): InProgressScopeNarrow | null {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (!normalized || normalized.length > 120) return null;
+  if (SCOPE_NARROW_QUESTION_RE.test(normalized)) return null;
+  if (SCOPE_NARROW_TARGET_RE.test(normalized) && SCOPE_NARROW_EXCLUDE_RE.test(normalized)) {
+    return { action: 'skip_literature', label: '문헌 조회 제외' };
   }
   return null;
 }
@@ -437,6 +510,10 @@ const PROMOTE_VERB_RE =
   /(?:해\s*줘|해줘|해주세요|적용|반영|추가|저장|등록|써\s*줘|써줘|작성)/;
 const GLOBAL_RULE_INTENT_RE =
   /(?:규칙|지침|스타일|가이드)|(?:앞으로|이제\s*부터|다음\s*부터|이후로는|앞으론|항상|무조건|절대)[^\n]{0,80}(?:하지\s*마|하지마|쓰지|말고|말라|금지|제외|빼|생략|언급|사용|표기|작성|간결|요약|존댓|문체|반영|적용|추가|넣어|고쳐|바꿔|해줘|해주세요)|(?:존댓말|하지\s*마|하지마|빼고\s*작성|생략해|언급하지)/;
+const CLINICAL_PASTE_CUE_RE =
+  /(?:BP\s*\d|HR\s*\d|BT\s*\d|VAS\s*\d|POD\s*#?\d|HD\s*#?\d|\b(?:S|O|A|P)\)|#?\d{2,4}[-./]\d{1,2}[-./]\d{1,2}|복용하지\s*말|금기|투여\s*중단)/i;
+const EXPLICIT_RULE_META_RE =
+  /(?:규칙|지침|스타일|가이드|앞으로|모든\s*(?:문서|보고서)|이번\s*(?:문서|보고서|사례|건)(?:만|에만|에서만))/;
 
 /**
  * Classifies whether a short chat directive sets a report-only temporary rule,
@@ -451,7 +528,14 @@ export function parseChatRuleCommand(
   if (trimmed.length > 600 || (trimmed.match(/\n/g)?.length ?? 0) > 5) return null;
 
   const normalized = trimmed.replace(/\s+/g, ' ');
-  if (KEEP_RULES_UNCHANGED_RE.test(normalized) || asksForActiveRules(normalized)) {
+  if (
+    KEEP_RULES_UNCHANGED_RE.test(normalized) ||
+    asksForActiveRules(normalized) ||
+    parseInProgressScopeNarrow(normalized)
+  ) {
+    return null;
+  }
+  if (CLINICAL_PASTE_CUE_RE.test(normalized) && !EXPLICIT_RULE_META_RE.test(normalized)) {
     return null;
   }
 
