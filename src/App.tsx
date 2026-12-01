@@ -1256,6 +1256,7 @@ export const App: React.FC = () => {
       evalTools: { ...draft.evalTools },
       opinionParts: { ...draft.opinionParts },
       ending: draft.ending,
+      activeEvaluationProfileId: draft.profileId ?? null,
     };
     const rewrittenTarget = rebuildCaseTexts(targetCase, nextConfig, false);
 
@@ -1298,9 +1299,33 @@ export const App: React.FC = () => {
     });
   };
 
+  const handleSelectEvaluationProfile = async (profileId: string) => {
+    const latestConfig = latestSettingsRef.current.reportConfig ?? reportConfig;
+    const profile = (latestConfig.evaluationProfiles || []).find((item) => item.id === profileId);
+    if (!profile) return;
+    await handleApplyEvaluationConfig({
+      policy: profile.policy,
+      criteria: profile.criteria || '',
+      evalTools: { ...profile.evalTools },
+      opinionParts: { ...profile.opinionParts },
+      ending: profile.ending,
+      profileId: profile.id,
+    });
+    showToast(`평가 방식 '${profile.name}'을 적용했습니다.`);
+  };
+
   const handleChangePolicy = async (p: PolicyMode) => {
+    const currentConfig = latestSettingsRef.current.reportConfig ?? reportConfig;
+    const nextConfig: ReportConfig = currentConfig.activeEvaluationProfileId
+      ? { ...currentConfig, activeEvaluationProfileId: null }
+      : currentConfig;
     setPolicy(p);
-    persistSettings({ policy: p });
+    if (nextConfig !== currentConfig) {
+      setReportConfig(nextConfig);
+      persistSettings({ policy: p, reportConfig: nextConfig });
+    } else {
+      persistSettings({ policy: p });
+    }
     const targetId = curCase.id;
     const requestSeq = ++policyRequestSeq.current;
     const evaluationWorkId = ++evaluationWorkSeq.current;
@@ -1326,7 +1351,7 @@ export const App: React.FC = () => {
         JSON.stringify(current.evalSummary) !== snapshotEval ||
         JSON.stringify(current.evidence) !== snapshotEvidence
       ) return current;
-      return rebuildCaseTexts({ ...current, evalSummary: nextCase.evalSummary, aiCausalityNote: undefined }, latestSettingsRef.current.reportConfig ?? reportConfig, false);
+      return rebuildCaseTexts({ ...current, evalSummary: nextCase.evalSummary, aiCausalityNote: undefined }, latestSettingsRef.current.reportConfig ?? nextConfig, false);
     });
   };
 
@@ -2407,6 +2432,9 @@ export const App: React.FC = () => {
             onGoHome={handleGoHome}
             policy={policy}
             onChangePolicy={(p) => { void handleChangePolicy(p); }}
+            evaluationProfiles={reportConfig.evaluationProfiles}
+            activeEvaluationProfileId={reportConfig.activeEvaluationProfileId}
+            onSelectEvaluationProfile={(profileId) => { void handleSelectEvaluationProfile(profileId); }}
             onOpenModal={openUnifiedModal}
         onUndo={() => {
           const targetId = curCase.id;
@@ -2611,6 +2639,9 @@ export const App: React.FC = () => {
           )}
           policy={policy}
           onChangePolicy={(p) => { void handleChangePolicy(p); }}
+          evaluationProfiles={reportConfig.evaluationProfiles}
+          activeEvaluationProfileId={reportConfig.activeEvaluationProfileId}
+          onSelectEvaluationProfile={(profileId) => { void handleSelectEvaluationProfile(profileId); }}
           customDict={customDict}
           editStatusMsg={editStatusMsg}
           reviewBusy={reviewBusy}

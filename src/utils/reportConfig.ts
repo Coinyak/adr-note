@@ -5,6 +5,25 @@ export const POLICY_MODE_LABELS: Record<PolicyMode, string> = {
   strict: '엄격 규제',
 };
 
+export const PROFILE_SELECT_PREFIX = 'profile:';
+
+export function getActiveEvaluationProfile(
+  profiles: EvaluationProfile[] | undefined,
+  activeId?: string | null,
+): EvaluationProfile | null {
+  if (!activeId || !Array.isArray(profiles)) return null;
+  return profiles.find((profile) => profile.id === activeId) ?? null;
+}
+
+export function getEvaluationSelectionValue(
+  policy: PolicyMode,
+  profiles: EvaluationProfile[] | undefined,
+  activeId?: string | null,
+): string {
+  const active = getActiveEvaluationProfile(profiles, activeId);
+  return active ? `${PROFILE_SELECT_PREFIX}${active.id}` : policy;
+}
+
 type UnknownRecord = Record<string, unknown>;
 
 function asRecord(value: unknown): UnknownRecord | null {
@@ -27,6 +46,7 @@ function normalizeEvaluationProfiles(value: unknown, fallback: ReportConfig): Ev
     return [{
       id: typeof raw.id === 'string' && raw.id.trim() ? raw.id : `evaluation_profile_${index}`,
       name,
+      criteria: typeof raw.criteria === 'string' ? raw.criteria.trim() : '',
       policy: legacyAcademic ? 'clinical' : normalizedPolicy(raw.policy),
       evalTools: {
         who: typeof evalTools?.who === 'boolean' ? evalTools.who : fallback.evalTools.who,
@@ -60,6 +80,12 @@ export function normalizeReportConfig(value: unknown, fallback: ReportConfig): R
       })
     : fallback.customRules;
 
+  const evaluationProfiles = normalizeEvaluationProfiles(raw?.evaluationProfiles, fallback);
+  const rawActiveId = typeof raw?.activeEvaluationProfileId === 'string' ? raw.activeEvaluationProfileId : null;
+  const activeEvaluationProfileId = rawActiveId && evaluationProfiles.some((profile) => profile.id === rawActiveId)
+    ? rawActiveId
+    : null;
+
   return {
     sections: {
       patient: typeof sections?.patient === 'boolean' ? sections.patient : fallback.sections.patient,
@@ -88,7 +114,8 @@ export function normalizeReportConfig(value: unknown, fallback: ReportConfig): R
     },
     ending: raw?.ending === 'polite' ? 'polite' : fallback.ending,
     customRules,
-    evaluationProfiles: normalizeEvaluationProfiles(raw?.evaluationProfiles, fallback),
+    evaluationProfiles,
+    activeEvaluationProfileId,
   };
 }
 

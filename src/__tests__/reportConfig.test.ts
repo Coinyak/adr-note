@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'vitest';
 import type { ReportConfig } from '../types/adr';
-import { normalizeReportConfig, normalizeStoredEvaluationSettings } from '../utils/reportConfig';
+import {
+  getEvaluationSelectionValue,
+  normalizeReportConfig,
+  normalizeStoredEvaluationSettings,
+  PROFILE_SELECT_PREFIX,
+} from '../utils/reportConfig';
 
 const fallback: ReportConfig = {
   sections: {
@@ -59,6 +64,7 @@ describe('report config normalization', () => {
       evaluationProfiles: [{
         id: 'profile_1',
         name: '합성 프로필',
+        criteria: '병용약 감별 기준 우선 적용',
         policy: 'strict',
         evalTools: { who: true, kor: true, naranjo: false, ctcae: true },
         opinionParts: {
@@ -71,6 +77,7 @@ describe('report config normalization', () => {
         },
         ending: 'polite',
       }],
+      activeEvaluationProfileId: 'profile_1',
     }, fallback);
 
     expect(normalized).toEqual({
@@ -102,6 +109,7 @@ describe('report config normalization', () => {
       evaluationProfiles: [{
         id: 'profile_1',
         name: '합성 프로필',
+        criteria: '병용약 감별 기준 우선 적용',
         policy: 'strict',
         evalTools: { who: true, kor: true, naranjo: false, ctcae: true },
         opinionParts: {
@@ -114,6 +122,7 @@ describe('report config normalization', () => {
         },
         ending: 'polite',
       }],
+      activeEvaluationProfileId: 'profile_1',
     });
   });
 
@@ -153,6 +162,7 @@ describe('report config normalization', () => {
       {
         id: 'academic_profile',
         name: '기존 academic',
+        criteria: '',
         policy: 'clinical',
         evalTools: { who: true, kor: false, naranjo: true, ctcae: false },
         opinionParts: { ...fallback.opinionParts, concomDiff: true, literature: true },
@@ -161,6 +171,7 @@ describe('report config normalization', () => {
       {
         id: 'strict_profile',
         name: '보존할 strict',
+        criteria: '',
         policy: 'strict',
         evalTools: { who: false, kor: true, naranjo: false, ctcae: true },
         opinionParts: { ...fallback.opinionParts, causality: true },
@@ -183,8 +194,25 @@ describe('report config normalization', () => {
     expect(normalized.reportConfig.opinionParts.concomDiff).toBe(false);
     expect(normalized.reportConfig.evaluationProfiles[0]).toMatchObject({
       id: 'legacy_profile',
+      criteria: '',
       policy: 'clinical',
       opinionParts: { concomDiff: true },
     });
+  });
+
+  test('drops dangling activeEvaluationProfileId and resolves selection value', () => {
+    const normalized = normalizeReportConfig({
+      activeEvaluationProfileId: 'deleted_profile',
+      evaluationProfiles: [{
+        id: 'kept_profile',
+        name: '팀 방식',
+        criteria: '팀 기준',
+        policy: 'clinical',
+      }],
+    }, fallback);
+
+    expect(normalized.activeEvaluationProfileId).toBeNull();
+    expect(getEvaluationSelectionValue('strict', normalized.evaluationProfiles, normalized.activeEvaluationProfileId)).toBe('strict');
+    expect(getEvaluationSelectionValue('clinical', normalized.evaluationProfiles, 'kept_profile')).toBe(`${PROFILE_SELECT_PREFIX}kept_profile`);
   });
 });
