@@ -1,6 +1,6 @@
 import React from 'react';
 import { BUILTIN_MEDICAL_TERMS } from '../constants/kaers';
-import type { AdrCase, EvaluationProfile, PolicyMode, StructuredProposal, WorkflowStep } from '../types/adr';
+import type { AdrCase, ChatFieldJump, EvaluationProfile, PolicyMode, StructuredProposal, WorkflowStep } from '../types/adr';
 import { shortNaranjoScore, shortWhoLabel } from '../utils/evalChecklist';
 import {
   getActiveEvaluationProfile,
@@ -12,8 +12,9 @@ import { detectForbiddenAbbrsLocal, formatMeddraKoCode } from '../utils/ruleEngi
 import { isConfirmOnlyProposal } from '../utils/adrUpdate';
 import { Mascot } from './Mascot';
 import { NaranjoItemList, PairEvalGrid } from './PairEvalDetail';
-import type { CitationAuditStatus } from '../types/adr';
+import type { CitationAuditStatus, KaersAuditStatus } from '../types/adr';
 import { hasCitationIdentifier } from '../utils/drugQuery';
+import { auditKaersCompleteness } from '../utils/kaersAudit';
 
 /**
  * 사용자 수락 전에는 아무 것도 바꾸지 않는 확인 카드 (보고서 분리 · 증상 묶기).
@@ -118,6 +119,7 @@ interface RightPanelProps {
   onToggleDoubt: (id: string) => void;
   onApplyMeddraTerm: (term: string, code: string) => void;
   onCopyText: (txt: string, msg: string) => void;
+  onJumpToField?: (jump: ChatFieldJump) => void;
 }
 
 export const RightPanel: React.FC<RightPanelProps> = ({
@@ -160,6 +162,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   onToggleDoubt,
   onApplyMeddraTerm,
   onCopyText,
+  onJumpToField,
 }) => {
   const fullText = `${curCase.detail} ${curCase.opinion}`;
   const kopsWarns = detectForbiddenAbbrsLocal(fullText);
@@ -175,6 +178,18 @@ export const RightPanel: React.FC<RightPanelProps> = ({
     curCase.fixes.some((f) => f.applied) || proposals.some((p) => p.applied);
   const pairEvals = curCase.evalSummary.pairEvals || [];
   const [expandedPair, setExpandedPair] = React.useState<number | null>(null);
+  const [kaersAuditFilter, setKaersAuditFilter] = React.useState<'gaps' | 'all'>('gaps');
+  const kaersAudit = React.useMemo(() => auditKaersCompleteness(curCase), [curCase]);
+  const kaersGapItems = React.useMemo(
+    () => kaersAudit.items.filter((item) => item.status !== 'present'),
+    [kaersAudit]
+  );
+  const visibleKaersAuditItems = kaersAuditFilter === 'all' ? kaersAudit.items : kaersGapItems;
+  const auditStatusLabels: Record<KaersAuditStatus, { text: string; badgeClass: string }> = {
+    present: { text: 'PRESENT · 충족', badgeClass: 'ok' },
+    partial: { text: 'PARTIAL · 부분', badgeClass: 'mismatch' },
+    missing: { text: 'MISSING · 누락', badgeClass: 'fabricated' },
+  };
 
   const activeProfile = getActiveEvaluationProfile(evaluationProfiles, activeEvaluationProfileId);
 
@@ -421,6 +436,84 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 KAERS 8탭 도우미
               </button>
             </div>
+
+            <section className="card kaers-audit-card" aria-label="KAERS / ICH E2B(R3) 보고 완성도 감사">
+              <div className="card-head">
+                <div className="card-title"><span className="dot-ind blue" />KAERS / ICH E2B(R3) 보고 완성도</div>
+                <span className={`citation-badge ${kaersAudit.requiredMissingCount > 0 ? 'fabricated' : kaersGapItems.length === 0 ? 'ok' : 'mismatch'}`}>
+                  완성도 {kaersAudit.scorePercent}%
+                </span>
+              </div>
+
+              <div className="kaers-audit-summary">
+                <span className="citation-badge ok">충족 {kaersAudit.presentCount}</span>
+                <span className="citation-badge mismatch">부분 {kaersAudit.partialCount}</span>
+                <span className="citation-badge fabricated">누락 {kaersAudit.missingCount}</span>
+                {kaersAudit.requiredMissingCount > 0 && (
+                  <span className="kaers-req-tag">필수 누락 {kaersAudit.requiredMissingCount}건</span>
+                )}
+              </div>
+
+              <div className="kaers-audit-filters">
+                <button
+                  type="button"
+                  className={`btn-xs ${kaersAuditFilter === 'gaps' ? 'primary' : ''}`}
+                  onClick={() => setKaersAuditFilter('gaps')}
+                >
+                  보완 필요 ({kaersGapItems.length})
+                </button>
+                <button
+                  type="button"
+                  className={`btn-xs ${kaersAuditFilter === 'all' ? 'primary' : ''}`}
+                  onClick={() => setKaersAuditFilter('all')}
+                >
+                  전체 ({kaersAudit.items.length})
+                </button>
+              </div>
+
+              {visibleKaersAuditItems.length > 0 ? (
+                <div className="kaers-audit-list">
+                  {visibleKaersAuditItems.map((item) => {
+                    const statusMeta = auditStatusLabels[item.status];
+                    return (
+                      <div key={item.id} className="kaers-audit-item">
+                        <div className="kaers-audit-top">
+                          <div className="kaers-audit-title-group">
+                            <span className="kaers-audit-code">{item.code}</span>
+                            <span className="kaers-audit-name">{item.title}</span>
+                            {item.required && <span className="kaers-req-tag">필수</span>}
+                          </div>
+                          <span className={`citation-badge ${statusMeta.badgeClass}`} data-status={item.status}>
+                            {statusMeta.text}
+                          </span>
+                        </div>
+                        <div className="kaers-audit-summary-txt">{item.summary}</div>
+                        <div className="kaers-audit-evidence">
+                          근거 위치: {item.evidenceLocation}
+                          {item.evidenceExcerpt ? ` · ${item.evidenceExcerpt}` : ''}
+                        </div>
+                        {item.status !== 'present' && item.jumpTarget && onJumpToField && (
+                          <div className="kaers-audit-foot">
+                            <button
+                              type="button"
+                              className="btn-xs"
+                              aria-label={`${item.title} 이동`}
+                              onClick={() => onJumpToField(item.jumpTarget!)}
+                            >
+                              항목 이동
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div style={{ fontSize: 11.5, color: 'var(--green)', fontWeight: 600 }}>
+                  KAERS / E2B(R3) 보고 항목이 모두 충족되었습니다.
+                </div>
+              )}
+            </section>
 
             {reviewError && (
               <div className="card" style={{ borderColor: 'var(--red)', background: 'var(--red-bg)' }}>

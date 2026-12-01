@@ -27,6 +27,38 @@ export interface ChatChoicePrompt {
 export interface ChatFieldJump {
   label: string;
   targetAriaLabel: string;
+  targetTestId?: string;
+}
+
+export type KaersAuditStatus = 'present' | 'partial' | 'missing';
+
+export interface KaersAuditItem {
+  id:
+    | 'report_meta'
+    | 'patient_id'
+    | 'suspect_drug'
+    | 'suspect_regimen'
+    | 'adr_event'
+    | 'adr_timeline_outcome'
+    | 'clinical_narrative'
+    | 'causality_opinion';
+  code: string;
+  title: string;
+  required: boolean;
+  status: KaersAuditStatus;
+  summary: string;
+  evidenceLocation: string;
+  evidenceExcerpt?: string;
+  jumpTarget?: ChatFieldJump;
+}
+
+export interface KaersCompletenessAudit {
+  items: KaersAuditItem[];
+  presentCount: number;
+  partialCount: number;
+  missingCount: number;
+  requiredMissingCount: number;
+  scorePercent: number;
 }
 
 export interface ChatMessage {
