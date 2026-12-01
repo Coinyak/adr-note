@@ -24,6 +24,11 @@ export interface ChatChoicePrompt {
   resolvedRequest?: string;
 }
 
+export interface ChatFieldJump {
+  label: string;
+  targetAriaLabel: string;
+}
+
 export interface ChatMessage {
   id: string;
   sender: 'user' | 'ai';
@@ -31,6 +36,7 @@ export interface ChatMessage {
   meta: string;
   attachmentLabels?: string[];
   choicePrompt?: ChatChoicePrompt;
+  fieldJumps?: ChatFieldJump[];
 }
 
 export interface ChatThread {

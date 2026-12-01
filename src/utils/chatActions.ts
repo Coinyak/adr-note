@@ -1,8 +1,9 @@
-import type { AdrCase, ChatChoicePrompt, ChatMessage, CustomRule } from '../types/adr';
+import type { AdrCase, ChatChoicePrompt, ChatFieldJump, ChatMessage, CustomRule } from '../types/adr';
 
 export interface LocalChatAction {
   reply: string;
   meta: string;
+  fieldJumps?: ChatFieldJump[];
 }
 
 const VAGUE_CLEANUP_TARGET = /(?:이거|이걸|이\s*건|이\s*내용|이\s*자료|이\s*사례|이\s*문서|이\s*보고서)/;
@@ -68,6 +69,13 @@ function asksForBlankFields(text: string): boolean {
   return /(빈\s*칸|빈칸|비어\s*있|누락|빠진\s*(값|항목|칸))/.test(text) && asksForInformation(text);
 }
 
+function asksForDateCheck(text: string): boolean {
+  const mentionsDate = /(날짜|일자|발현일|종료일|시작일|투여일)/.test(text);
+  const asksVerification = /(맞는지|맞아|일치|다른지|틀린|오류|확인|봐\s*줘|봐줘|점검|대조|비교)/.test(text);
+  const requestsMutation = /(바꿔|고쳐|수정해|채워|넣어|입력해|적용해|반영해|추가해|삭제해)/.test(text);
+  return mentionsDate && asksVerification && !requestsMutation;
+}
+
 function ruleListReply(rules: CustomRule[], reportRules: string[] = []): string {
   const active = rules.filter((rule) => rule.enabled);
   const cleanReportRules = reportRules.map((rule) => rule.trim()).filter(Boolean);
@@ -105,67 +113,283 @@ function ruleListReply(rules: CustomRule[], reportRules: string[] = []): string 
 type BlankField = {
   row: string;
   field: string;
+  targetAriaLabel: string;
 };
 
 function collectBlankFields(curCase: AdrCase): BlankField[] {
   const blanks: BlankField[] = [];
-  const add = (row: string, field: string, value: string | undefined) => {
-    if (isBlank(value)) blanks.push({ row, field });
+  const add = (row: string, field: string, value: string | undefined, targetAriaLabel: string) => {
+    if (isBlank(value)) blanks.push({ row, field, targetAriaLabel });
   };
 
   for (const [index, row] of curCase.adrRows.entries()) {
-    const label = `이상반응 ${index + 1} (${row.term.trim() || '이름 없음'})`;
-    add(label, '발현일', row.startDate);
-    add(label, '종료일', row.endDate);
-    add(label, '결과', row.outcome);
-    add(label, '중대성', row.sae);
-    add(label, '조치', row.action);
+    const n = index + 1;
+    const label = `이상반응 ${n} (${row.term.trim() || '이름 없음'})`;
+    add(label, '발현일', row.startDate, `이상반응 발현일 ${n}`);
+    add(label, '종료일', row.endDate, `이상반응 종료일 ${n}`);
+    add(label, '결과', row.outcome, `이상반응 회복여부 ${n}`);
+    add(label, '중대성', row.sae, `이상반응 중대성 ${n}`);
+    add(label, '조치', row.action, `이상반응 조치 ${n}`);
   }
 
   for (const [index, row] of curCase.suspectRows.entries()) {
-    const label = `의심약 ${index + 1} (${row.drug.trim() || '이름 없음'})`;
-    add(label, '용량', row.dose);
-    add(label, '횟수', row.freq);
-    add(label, '간격', row.interval);
-    add(label, '투여 시작일', row.startDate);
-    add(label, '투여 종료일', row.endDate);
-    add(label, '투여 목적', row.indication);
-    add(label, '투여 조치', row.action);
-    add(label, '재투여 여부', row.rechallenge);
+    const n = index + 1;
+    const label = `의심약 ${n} (${row.drug.trim() || '이름 없음'})`;
+    add(label, '용량', row.dose, `의심약 용량 ${n}`);
+    add(label, '횟수', row.freq, `의심약 횟수 ${n}`);
+    add(label, '간격', row.interval, `의심약 투여간격 ${n}`);
+    add(label, '투여 시작일', row.startDate, `의심약 시작일 ${n}`);
+    add(label, '투여 종료일', row.endDate, `의심약 종료일 ${n}`);
+    add(label, '투여 목적', row.indication, `의심약 투여 목적 ${n}`);
+    add(label, '투여 조치', row.action, `의심약 투여 조치 ${index}`);
+    add(label, '재투여 여부', row.rechallenge, `의심약 재투여 여부 ${index}`);
   }
 
   for (const [index, row] of curCase.concomRows.entries()) {
-    const label = `병용약 ${index + 1} (${row.drug.trim() || '이름 없음'})`;
-    add(label, '용량', row.dose);
-    add(label, '횟수', row.freq);
-    add(label, '간격', row.interval);
-    add(label, '투여 시작일', row.startDate);
-    add(label, '투여 종료일', row.endDate);
-    add(label, '투여 목적', row.indication);
-    add(label, '투여 조치', row.action);
+    const n = index + 1;
+    const label = `병용약 ${n} (${row.drug.trim() || '이름 없음'})`;
+    add(label, '용량', row.dose, `병용약 용량 ${n}`);
+    add(label, '횟수', row.freq, `병용약 횟수 ${n}`);
+    add(label, '간격', row.interval, `병용약 투여간격 ${n}`);
+    add(label, '투여 시작일', row.startDate, `병용약 시작일 ${n}`);
+    add(label, '투여 종료일', row.endDate, `병용약 종료일 ${n}`);
+    add(label, '투여 목적', row.indication, `병용약 투여 목적 ${n}`);
+    add(label, '투여 조치', row.action, `병용약 투여 조치 ${n}`);
   }
 
   return blanks;
 }
 
-function blankFieldsReply(curCase: AdrCase): string {
+function blankFieldsAction(curCase: AdrCase): LocalChatAction {
   const hasTableRows = curCase.adrRows.length > 0 || curCase.suspectRows.length > 0 || curCase.concomRows.length > 0;
   if (!hasTableRows) {
-    return '현재 보고서에는 이상반응·의심약·병용약 표 행이 없어서 확인할 빈칸이 없어요.';
+    return {
+      reply: '현재 보고서에는 이상반응·의심약·병용약 표 행이 없어서 확인할 빈칸이 없어요.',
+      meta: '빈칸 확인',
+    };
   }
 
   const blanks = collectBlankFields(curCase);
   if (blanks.length === 0) {
-    return '현재 표의 발현일·종료일·결과·중대성·용량·투여 목적·조치 등에서 빈칸을 찾지 못했어요. 기록되지 않은 선택 항목은 없을 수 있으니 원문과 대조해 주세요.';
+    return {
+      reply: '현재 표의 발현일·종료일·결과·중대성·용량·투여 목적·조치 등에서 빈칸을 찾지 못했어요. 기록되지 않은 선택 항목은 없을 수 있으니 원문과 대조해 주세요.',
+      meta: '빈칸 확인',
+    };
   }
 
-  return [
-    `현재 표에서 확인된 빈칸은 ${blanks.length}개예요.`,
-    '',
-    ...blanks.map(({ row, field }) => `- ${row}: ${field}`),
-    '',
-    '일부 종료일은 치료 중이라 비어 있을 수 있어요.',
-  ].join('\n');
+  return {
+    reply: [
+      `현재 표에서 확인된 빈칸은 ${blanks.length}개예요.`,
+      '',
+      ...blanks.map(({ row, field }) => `- ${row}: ${field}`),
+      '',
+      '아래 항목 버튼을 누르면 해당 입력칸으로 이동해요. 일부 종료일은 치료 중이라 비어 있을 수 있어요.',
+    ].join('\n'),
+    meta: '빈칸 확인',
+    fieldJumps: blanks.map(({ row, field, targetAriaLabel }) => ({
+      label: `${row.split(' (')[0]} · ${field}`,
+      targetAriaLabel,
+    })),
+  };
+}
+
+type ParsedDayDate = {
+  year?: number;
+  month: number;
+  day: number;
+  mmdd: string;
+  iso?: string;
+  display: string;
+};
+
+function pad2(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
+function parseIsoDayDate(value: string | undefined): ParsedDayDate | null {
+  const trimmed = (value ?? '').trim();
+  const match = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  return {
+    year,
+    month,
+    day,
+    mmdd: `${pad2(month)}-${pad2(day)}`,
+    iso: trimmed,
+    display: trimmed,
+  };
+}
+
+function extractNarrativeDates(text: string): ParsedDayDate[] {
+  if (!text.trim()) return [];
+  const found: ParsedDayDate[] = [];
+  const seen = new Set<string>();
+  const push = (entry: ParsedDayDate) => {
+    const key = entry.iso ?? entry.mmdd;
+    if (seen.has(key)) return;
+    seen.add(key);
+    found.push(entry);
+  };
+
+  for (const m of text.matchAll(/(?<!\d)(\d{4})[-./](\d{1,2})[-./](\d{1,2})(?!\d)/g)) {
+    const year = Number(m[1]);
+    const month = Number(m[2]);
+    const day = Number(m[3]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      const mmdd = `${pad2(month)}-${pad2(day)}`;
+      push({ year, month, day, mmdd, iso: `${year}-${mmdd}`, display: `${year}-${mmdd}` });
+    }
+  }
+
+  for (const m of text.matchAll(/(?:(\d{4})\s*년\s*)?(\d{1,2})\s*월\s*(\d{1,2})\s*일/g)) {
+    const year = m[1] ? Number(m[1]) : undefined;
+    const month = Number(m[2]);
+    const day = Number(m[3]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      const mmdd = `${pad2(month)}-${pad2(day)}`;
+      const iso = year ? `${year}-${mmdd}` : undefined;
+      push({ year, month, day, mmdd, iso, display: year ? `${year}년 ${month}월 ${day}일` : `${month}월 ${day}일` });
+    }
+  }
+
+  for (const m of text.matchAll(/(?<![\d./-])(\d{1,2})\/(\d{1,2})(?![\d/]|(?:\s*(?:mg|mcg|g|ml|mL|mmHg|정|캡슐)))/g)) {
+    const month = Number(m[1]);
+    const day = Number(m[2]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      const mmdd = `${pad2(month)}-${pad2(day)}`;
+      if (!found.some((item) => item.mmdd === mmdd)) {
+        push({ month, day, mmdd, display: `${month}월 ${day}일` });
+      }
+    }
+  }
+
+  return found;
+}
+
+function dateCheckAction(curCase: AdrCase): LocalChatAction {
+  const narrativeDates = extractNarrativeDates(curCase.detail || '');
+  const tableDates: Array<{
+    rowLabel: string;
+    fieldLabel: string;
+    parsed: ParsedDayDate;
+    targetAriaLabel: string;
+  }> = [];
+  const findings: string[] = [];
+  const jumps: ChatFieldJump[] = [];
+  const seenJump = new Set<string>();
+
+  const addJump = (label: string, targetAriaLabel: string) => {
+    if (seenJump.has(targetAriaLabel)) return;
+    seenJump.add(targetAriaLabel);
+    jumps.push({ label, targetAriaLabel });
+  };
+
+  const inspectPair = (
+    rowLabel: string,
+    startField: string,
+    endField: string,
+    startRaw: string,
+    endRaw: string,
+    startAria: string,
+    endAria: string,
+  ) => {
+    const start = parseIsoDayDate(startRaw);
+    const end = parseIsoDayDate(endRaw);
+    if (start) tableDates.push({ rowLabel, fieldLabel: startField, parsed: start, targetAriaLabel: startAria });
+    if (end) tableDates.push({ rowLabel, fieldLabel: endField, parsed: end, targetAriaLabel: endAria });
+    if (start?.iso && end?.iso && end.iso < start.iso) {
+      findings.push(`- ${rowLabel}: ${endField}(${end.iso})가 ${startField}(${start.iso})보다 앞서 있어요.`);
+      addJump(`${rowLabel.split(' (')[0]} · ${endField}`, endAria);
+    }
+  };
+
+  curCase.adrRows.forEach((row, index) => {
+    const n = index + 1;
+    inspectPair(
+      `이상반응 ${n} (${row.term.trim() || '이름 없음'})`,
+      '발현일',
+      '종료일',
+      row.startDate,
+      row.endDate,
+      `이상반응 발현일 ${n}`,
+      `이상반응 종료일 ${n}`,
+    );
+  });
+
+  curCase.suspectRows.forEach((row, index) => {
+    const n = index + 1;
+    inspectPair(
+      `의심약 ${n} (${row.drug.trim() || '이름 없음'})`,
+      '투여 시작일',
+      '투여 종료일',
+      row.startDate,
+      row.endDate,
+      `의심약 시작일 ${n}`,
+      `의심약 종료일 ${n}`,
+    );
+  });
+
+  curCase.concomRows.forEach((row, index) => {
+    const n = index + 1;
+    inspectPair(
+      `병용약 ${n} (${row.drug.trim() || '이름 없음'})`,
+      '투여 시작일',
+      '투여 종료일',
+      row.startDate,
+      row.endDate,
+      `병용약 시작일 ${n}`,
+      `병용약 종료일 ${n}`,
+    );
+  });
+
+  if (tableDates.length === 0 && narrativeDates.length === 0) {
+    return {
+      reply: '현재 보고서의 본문과 표에서 비교할 날짜를 찾지 못했어요.',
+      meta: '날짜 확인',
+    };
+  }
+
+  if (narrativeDates.length > 0) {
+    for (const item of tableDates) {
+      const matched = narrativeDates.some((nd) =>
+        nd.iso && item.parsed.iso ? nd.iso === item.parsed.iso : nd.mmdd === item.parsed.mmdd
+      );
+      if (!matched) {
+        const sameMonth = narrativeDates.filter((nd) => nd.month === item.parsed.month);
+        const candidates = (sameMonth.length > 0 ? sameMonth : narrativeDates)
+          .slice(0, 3)
+          .map((nd) => nd.display)
+          .join(', ');
+        findings.push(
+          `- ${item.rowLabel} ${item.fieldLabel}: 표에는 ${item.parsed.display}, 본문에는 ${candidates}로 적혀 있어요.`
+        );
+        addJump(`${item.rowLabel.split(' (')[0]} · ${item.fieldLabel}`, item.targetAriaLabel);
+      }
+    }
+  }
+
+  if (findings.length === 0) {
+    return {
+      reply: '표의 날짜와 본문에 적힌 날짜 사이에 확인된 불일치가 없어요. 원기록과 한 번 더 대조해 주세요.',
+      meta: '날짜 확인',
+    };
+  }
+
+  return {
+    reply: [
+      `확인이 필요한 날짜 차이 ${findings.length}건을 찾았어요.`,
+      '',
+      ...findings,
+      '',
+      '어느 날짜가 맞는지는 원기록으로 확인해 주세요.',
+    ].join('\n'),
+    meta: '날짜 확인',
+    fieldJumps: jumps,
+  };
 }
 
 /**
@@ -182,7 +406,10 @@ export function resolveLocalChatAction(
   if (!normalized) return null;
 
   if (asksForBlankFields(normalized)) {
-    return { reply: blankFieldsReply(curCase), meta: '빈칸 확인' };
+    return blankFieldsAction(curCase);
+  }
+  if (asksForDateCheck(normalized)) {
+    return dateCheckAction(curCase);
   }
   if (asksForActiveRules(normalized)) {
     return { reply: ruleListReply(rules, reportRules), meta: '작성 규칙' };

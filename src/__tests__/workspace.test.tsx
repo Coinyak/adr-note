@@ -1282,11 +1282,31 @@ describe('ADR Note workspace & home library integration', () => {
       composer.textContent = '이 보고서에서 빈칸만 알려줘.';
       fireEvent.click(screen.getByRole('button', { name: '보내기' }));
       expect(await screen.findByText(/현재 표에서 확인된 빈칸은 1개예요\./)).toBeInTheDocument();
-      expect(screen.getByText(/병용약 3 .*투여 종료일/)).toBeInTheDocument();
+      expect(screen.getByText(/병용약 3 \(.*\): 투여 종료일/)).toBeInTheDocument();
+      const jumpBtn = screen.getByRole('button', { name: '병용약 3 · 투여 종료일 칸으로 이동' });
+      fireEvent.click(jumpBtn);
+      expect(screen.getByLabelText('병용약 종료일 3')).toHaveFocus();
       expect([adrStart.value, suspectEnd.value]).toEqual(before);
       const rulesAfter = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}')
         .reportConfig?.customRules?.length ?? 0;
       expect(rulesAfter).toBe(rulesBefore);
+      expect(send).not.toHaveBeenCalled();
+
+      // 본문과 표 날짜 불일치 점검: 모델 호출·문서 수정 없이 두 날짜를 짚고 해당 칸으로 이동한다.
+      fireEvent.click(screen.getByRole('button', { name: '① 쓰기' }));
+      const detailEditor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      detailEditor.textContent = '11월 3일 오전 투약 후 이상반응이 발생하였다.';
+      fireEvent.input(detailEditor);
+      const adrStartWrite = screen.getByLabelText('이상반응 발현일 1') as HTMLInputElement;
+      fireEvent.change(adrStartWrite, { target: { value: '2026-11-04' } });
+      composer.textContent = '날짜가 맞는지도 봐줘.';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      expect(await screen.findByText(/확인이 필요한 날짜 차이/)).toBeInTheDocument();
+      expect(screen.getByText(/표에는 2026-11-04, 본문에는 11월 3일/)).toBeInTheDocument();
+      expect(screen.getByText(/어느 날짜가 맞는지는 원기록으로 확인해 주세요\./)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: '이상반응 1 · 발현일 칸으로 이동' }));
+      expect(adrStartWrite).toHaveFocus();
+      expect(adrStartWrite.value).toBe('2026-11-04');
       expect(send).not.toHaveBeenCalled();
     } finally {
       send.mockRestore();
