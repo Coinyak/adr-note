@@ -1250,7 +1250,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
               </div>
             </div>
             <div className="tbl-scroll drug-table-container">
-              <table className="a4-tight-tbl drug-table concom-table" style={{ minWidth: 640 }}>
+              <table className="a4-tight-tbl drug-table concom-table" style={{ minWidth: 900 }}>
                 <thead>
                   <tr>
                     <th style={{ width: '17%' }}>병용의약품 (함량·경로)</th>
@@ -1261,7 +1261,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                     <th style={{ width: 86 }}>종료일</th>
                     <th style={{ width: '13%' }}>투여 목적</th>
                     <th style={{ width: '16%', minWidth: 108 }}>투여 조치</th>
-                    <th>비고 (감별 사유)</th>
+                    <th style={{ minWidth: 160 }}>비고 (감별 사유)</th>
                     <th style={{ width: 20 }} />
                   </tr>
                 </thead>
