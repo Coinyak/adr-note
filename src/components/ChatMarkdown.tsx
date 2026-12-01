@@ -35,6 +35,36 @@ function renderLines(lines: string[], keyBase: string): React.ReactNode[] {
   return out;
 }
 
+function parsePipeRow(line: string): string[] | null {
+  const trimmed = line.trim();
+  if (!trimmed.includes('|')) return null;
+  let inner = trimmed;
+  if (inner.startsWith('|')) inner = inner.slice(1);
+  if (inner.endsWith('|') && !inner.endsWith('\\|')) inner = inner.slice(0, -1);
+  const cells: string[] = [];
+  let cur = '';
+  for (let idx = 0; idx < inner.length; idx += 1) {
+    if (inner[idx] === '\\' && inner[idx + 1] === '|') {
+      cur += '|';
+      idx += 1;
+      continue;
+    }
+    if (inner[idx] === '|') {
+      cells.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    cur += inner[idx];
+  }
+  cells.push(cur.trim());
+  return cells.length >= 2 ? cells : null;
+}
+
+function isTableSeparator(line: string): boolean {
+  const cells = parsePipeRow(line);
+  return Boolean(cells && cells.every((cell) => /^:?-{3,}:?$/.test(cell.replace(/\s+/g, ''))));
+}
+
 export const ChatMarkdown: React.FC<{ text: string }> = ({ text }) => {
   const lines = (text || '').replace(/\r\n/g, '\n').split('\n');
   const blocks: React.ReactNode[] = [];
@@ -69,7 +99,8 @@ export const ChatMarkdown: React.FC<{ text: string }> = ({ text }) => {
     flushQuote();
   };
 
-  for (const raw of lines) {
+  for (let i = 0; i < lines.length; i += 1) {
+    const raw = lines[i];
     const line = raw.replace(/\s+$/, '');
 
     if (code) {
@@ -94,6 +125,49 @@ export const ChatMarkdown: React.FC<{ text: string }> = ({ text }) => {
     const trimmed = line.trim();
     if (!trimmed) {
       flushAll();
+      continue;
+    }
+
+    const headerCells = parsePipeRow(trimmed);
+    if (headerCells && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
+      flushAll();
+      const bodyRows: string[][] = [];
+      i += 2;
+      while (i < lines.length) {
+        const rowTrimmed = lines[i].trim();
+        if (!rowTrimmed) break;
+        const rowCells = parsePipeRow(rowTrimmed);
+        if (!rowCells) break;
+        bodyRows.push(rowCells);
+        i += 1;
+      }
+      i -= 1;
+      const colCount = headerCells.length;
+      const tableKey = k++;
+      blocks.push(
+        <div key={`t${tableKey}`} className="md-table-wrap">
+          <table className="md-table">
+            <thead>
+              <tr>
+                {headerCells.map((cell, ci) => (
+                  <th key={ci}>{renderInline(cell, `th${tableKey}-${ci}`)}</th>
+                ))}
+              </tr>
+            </thead>
+            {bodyRows.length > 0 && (
+              <tbody>
+                {bodyRows.map((row, ri) => (
+                  <tr key={ri}>
+                    {Array.from({ length: colCount }, (_, ci) => (
+                      <td key={ci}>{renderInline(row[ci] ?? '', `td${tableKey}-${ri}-${ci}`)}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            )}
+          </table>
+        </div>
+      );
       continue;
     }
 

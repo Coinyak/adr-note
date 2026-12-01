@@ -3895,4 +3895,239 @@ describe('ADR Note workspace & home library integration', () => {
       lookup.mockRestore();
     }
   });
+
+  test('복잡한 EMR 장문 붙여넣기 접기, 마크다운 표·복사, 임상 비율 배제 및 빈칸·날짜 동시 조회가 동작한다', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const originalClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValueOnce({
+      ok: true,
+      data: {
+        reply: [
+          '핵심 요약 표입니다.',
+          '',
+          '| 항목 | 수치 | 날짜 |',
+          '| --- | --- | --- |',
+          '| BP | 85/50 | 26.11.03 |',
+          '| 통증 | VAS 4/10 | 11/4 |',
+        ].join('\n'),
+        providerUsed: 'test',
+        phiMasked: true,
+      },
+    });
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      const messyNarrative = [
+        '[합성 응급실 경과기록]',
+        '26.11.03 내원 당시 BP 85/50 mmHg, VAS 4/10 측정.',
+        '가상약 알파 1/2정 투여 후 11/4 두드러기 및 소양감 악화 소견 보임.',
+        '병용약 가상약 베타는 유지하였고 추가 경과 관찰 예정.',
+        '기타 합성 검사 수치는 안정 범위로 유지되며 재투여는 보류함.',
+      ].join('\n');
+      editor.textContent = messyNarrative;
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+
+      fireEvent.click(screen.getByRole('button', { name: '+ 이상반응 행 추가' }));
+      fireEvent.change(screen.getByLabelText('이상반응명 1'), { target: { value: '합성 두드러기' } });
+      fireEvent.change(screen.getByLabelText('이상반응 발현일 1'), { target: { value: '2026-11-05' } });
+
+      const composer = container.querySelector('#chatInput')!;
+      composer.textContent = `${messyNarrative}\n이 내용 채팅에서만 표로 요약해줘. 보고서는 수정하지 마.`;
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+
+      const toggleBtn = await screen.findByRole('button', { name: '원문 전체 보기' });
+      expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+      fireEvent.click(toggleBtn);
+      expect(screen.getByRole('button', { name: '접기' })).toHaveAttribute('aria-expanded', 'true');
+
+      const mdTable = await waitFor(() => container.querySelector('.md-table'));
+      expect(mdTable).not.toBeNull();
+      expect(within(mdTable as HTMLElement).getByText('85/50')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: '응답 복사' }));
+      expect(writeText).toHaveBeenCalledTimes(1);
+
+      composer.textContent = '빈칸이랑 날짜 불일치 둘 다 확인해줘.';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+
+      expect(await screen.findByText(/확인이 필요한 날짜 차이/)).toBeInTheDocument();
+      const chatPane = container.querySelector('.chat-pane') as HTMLElement;
+      expect(within(chatPane).getByText(/표에는 2026-11-05/)).toBeInTheDocument();
+      expect(within(chatPane).queryByText(/4월 10일/)).not.toBeInTheDocument();
+      expect(within(chatPane).queryByText(/1월 2일/)).not.toBeInTheDocument();
+      expect(within(chatPane).getByRole('button', { name: '이상반응 1 · 발현일 칸으로 이동' })).toBeInTheDocument();
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally {
+      send.mockRestore();
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: originalClipboard,
+      });
+    }
+  });
+
+  test('문헌 일부 조회 실패 시 실패한 조회만 재시도 버튼으로 누락 약물만 다시 조회한다', async () => {
+    let alphaAttempts = 0;
+    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
+    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockImplementation(async (drugName) => {
+      if (drugName.includes('알파') || drugName.includes('alpha')) {
+        alphaAttempts += 1;
+        if (alphaAttempts === 1) {
+          throw new Error('synthetic lookup timeout');
+        }
+        return [
+          {
+            drug: '알파가상약',
+            role: '의심약',
+            status: '관련 보고',
+            quote: 'Alpha excerpt recovered.',
+            sourceLabel: 'PubMed · 2025',
+            url: 'https://pubmed.ncbi.nlm.nih.gov/9990001/',
+          } satisfies LiteratureItem,
+        ];
+      }
+      return [
+        {
+          drug: '베타가상약',
+          role: '의심약',
+          status: '라벨 기재',
+          quote: 'Beta excerpt ok.',
+          sourceLabel: 'OpenFDA · 2024',
+          url: 'https://open.fda.gov/beta',
+        } satisfies LiteratureItem,
+      ];
+    });
+    try {
+      render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+
+      fireEvent.click(screen.getByRole('button', { name: '+ 이상반응 행 추가' }));
+      fireEvent.change(screen.getByLabelText('이상반응명 1'), { target: { value: '합성 두드러기' } });
+      fireEvent.change(screen.getByLabelText('이상반응 발현일 1'), { target: { value: '2026-11-04' } });
+
+      fireEvent.click(screen.getByRole('button', { name: '+ 의심약 추가' }));
+      fireEvent.change(screen.getByLabelText('의심약명 1'), { target: { value: '알파가상약' } });
+      fireEvent.click(screen.getByRole('button', { name: '+ 의심약 추가' }));
+      fireEvent.change(screen.getByLabelText('의심약명 2'), { target: { value: '베타가상약' } });
+
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+
+      await waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
+      const chatPane = document.getElementById('chatPane') as HTMLElement;
+      await waitFor(() => {
+        expect(within(chatPane).getByText(/리뷰 완료/)).toBeInTheDocument();
+      }, { timeout: 3000 });
+      const retryBtn = await within(chatPane).findByRole('button', { name: '실패한 조회만 재시도' });
+      expect(within(chatPane).getByText(/조회 실패: 알파가상약/)).toBeInTheDocument();
+      const rightPane = document.getElementById('rightPane') as HTMLElement;
+      const betaCountBefore = within(rightPane).getAllByText('Beta excerpt ok.').length;
+      expect(betaCountBefore).toBeGreaterThanOrEqual(1);
+
+      fireEvent.click(retryBtn);
+      await waitFor(() => {
+        expect(screen.queryByRole('button', { name: '실패한 조회만 재시도' })).not.toBeInTheDocument();
+      });
+      expect(lookup).toHaveBeenCalledTimes(3);
+      expect(await within(rightPane).findByText('Alpha excerpt recovered.')).toBeInTheDocument();
+      expect(within(rightPane).getAllByText('Beta excerpt ok.')).toHaveLength(betaCountBefore);
+    } finally {
+      evaluate.mockRestore();
+      lookup.mockRestore();
+    }
+  });
+
+  test('리뷰 진행 중 문헌 제외를 지시하면 규칙 저장 없이 남은 문헌 조회만 건너뛰고 검토를 완료한다', async () => {
+    const resolvers: Array<(items: LiteratureItem[] | null) => void> = [];
+    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
+    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockImplementation(
+      () => new Promise<LiteratureItem[] | null>((resolve) => { resolvers.push(resolve); })
+    );
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+
+      fireEvent.click(screen.getByRole('button', { name: '+ 이상반응 행 추가' }));
+      fireEvent.change(screen.getByLabelText('이상반응명 1'), { target: { value: '합성 두드러기' } });
+      fireEvent.click(screen.getByRole('button', { name: '+ 의심약 추가' }));
+      fireEvent.change(screen.getByLabelText('의심약명 1'), { target: { value: '가상약 알파' } });
+
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      await waitFor(() => expect(lookup).toHaveBeenCalledTimes(1));
+
+      const composer = container.querySelector('#chatInput')!;
+      composer.textContent = '잠깐, 문헌은 빼줘';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+
+      expect(
+        await screen.findByText(/진행 중인 리뷰에서 남은 문헌 조회를 제외하고 AI·규칙 검토를 계속합니다/)
+      ).toBeInTheDocument();
+      expect(
+        await screen.findByText(/사용자 요청에 따라 남은 문헌 조회를 제외하고 AI·규칙 검토를 완료했습니다/)
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/작성 규칙에 추가/)).not.toBeInTheDocument();
+    } finally {
+      resolvers.forEach((resolve) => resolve(null));
+      evaluate.mockRestore();
+      lookup.mockRestore();
+    }
+  });
+
+  test('제안 카드는 생성 시점의 제안 ID에 고정되어 앞 제안이 적용돼도 두 번째 번호가 밀리지 않고 되돌릴 수 있다', async () => {
+    const response = '```adr-update\n' + JSON.stringify({
+      edits: [
+        { orig: '추적보고', sugg: '추적 보고', type: 'spell', desc: '띄어쓰기 1' },
+        { orig: '확인후', sugg: '확인 후', type: 'spell', desc: '띄어쓰기 2' },
+        { orig: '평가안됨', sugg: '평가 안 됨', type: 'spell', desc: '띄어쓰기 3' },
+      ],
+    }) + '\n```';
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe')
+      .mockResolvedValueOnce({ ok: true, data: { reply: response, providerUsed: 'test', phiMasked: true } })
+      .mockResolvedValue({ ok: false, offlinePreview: false, error: '후속 조작은 AI를 호출하면 안 됩니다' });
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      editor.textContent = '합성 기록: 추적보고 및 확인후 평가안됨.';
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+
+      fireEvent.click(screen.getByRole('button', { name: '첨삭까지' }));
+      const composer = container.querySelector('#chatInput')!;
+      composer.textContent = '첨삭 제안 만들어줘.';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+
+      const applyCard1 = await screen.findByRole('button', { name: '제안 1 적용: 추적보고 → 추적 보고' });
+      expect(screen.getByRole('button', { name: '제안 2 적용: 확인후 → 확인 후' })).toBeInTheDocument();
+      fireEvent.click(applyCard1);
+      await waitFor(() => expect(applyCard1).toBeDisabled());
+      fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+      await waitFor(() => expect(editor.textContent).toContain('추적 보고'));
+
+      composer.textContent = '두 번째 것만 적용해줘.';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      await waitFor(() => expect(editor.textContent).toContain('확인 후'));
+      expect(editor.textContent).toContain('평가안됨');
+      expect(editor.textContent).not.toContain('평가 안 됨');
+
+      const undoButtons = screen.getAllByRole('button', { name: '되돌리기' });
+      fireEvent.click(undoButtons[undoButtons.length - 1]);
+      await waitFor(() => expect(editor.textContent).toContain('확인후'));
+      expect(editor.textContent).toContain('추적 보고');
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally {
+      send.mockRestore();
+    }
+  });
 });

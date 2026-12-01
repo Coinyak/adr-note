@@ -30,6 +30,36 @@ export interface ChatFieldJump {
   targetTestId?: string;
 }
 
+export interface FailedLiteratureTarget {
+  key: string;
+  drugQuery: string;
+  genericEn?: string;
+  displayDrug: string;
+  reactionHint?: string;
+  partner?: string;
+}
+
+export interface ChatLiteratureRetry {
+  caseId: string;
+  failedTargets: FailedLiteratureTarget[];
+  resolved?: boolean;
+}
+
+export interface ChatProposalCardItem {
+  targetId: string;
+  targetKind: 'fix' | 'structured';
+  order: number;
+  title: string;
+  detail: string;
+  applied?: boolean;
+}
+
+export interface ChatUndoAction {
+  caseId: string;
+  label: string;
+  reverted?: boolean;
+}
+
 export type KaersAuditStatus = 'present' | 'partial' | 'missing';
 
 export interface KaersAuditItem {
@@ -69,6 +99,9 @@ export interface ChatMessage {
   attachmentLabels?: string[];
   choicePrompt?: ChatChoicePrompt;
   fieldJumps?: ChatFieldJump[];
+  literatureRetry?: ChatLiteratureRetry;
+  proposalCards?: ChatProposalCardItem[];
+  undoAction?: ChatUndoAction;
 }
 
 export interface ChatThread {
