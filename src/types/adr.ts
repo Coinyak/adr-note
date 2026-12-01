@@ -360,6 +360,7 @@ export interface CustomRule {
 export interface EvaluationProfile {
   id: string;
   name: string;
+  criteria?: string;
   policy: PolicyMode;
   evalTools: ReportConfig['evalTools'];
   opinionParts: ReportConfig['opinionParts'];
@@ -395,6 +396,7 @@ export interface ReportConfig {
   ending: 'concise' | 'polite';
   customRules: CustomRule[];
   evaluationProfiles: EvaluationProfile[];
+  activeEvaluationProfileId?: string | null;
 }
 
 export interface KopsWarning {

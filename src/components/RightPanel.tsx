@@ -1,8 +1,13 @@
 import React from 'react';
 import { BUILTIN_MEDICAL_TERMS } from '../constants/kaers';
-import type { AdrCase, PolicyMode, StructuredProposal, WorkflowStep } from '../types/adr';
+import type { AdrCase, EvaluationProfile, PolicyMode, StructuredProposal, WorkflowStep } from '../types/adr';
 import { shortNaranjoScore, shortWhoLabel } from '../utils/evalChecklist';
-import { POLICY_MODE_LABELS } from '../utils/reportConfig';
+import {
+  getActiveEvaluationProfile,
+  getEvaluationSelectionValue,
+  POLICY_MODE_LABELS,
+  PROFILE_SELECT_PREFIX,
+} from '../utils/reportConfig';
 import { detectForbiddenAbbrsLocal, formatMeddraKoCode } from '../utils/ruleEngine';
 import { isConfirmOnlyProposal } from '../utils/adrUpdate';
 import { Mascot } from './Mascot';
@@ -79,6 +84,9 @@ interface RightPanelProps {
   patientInfoTools?: React.ReactNode;
   policy: PolicyMode;
   onChangePolicy: (policy: PolicyMode) => void;
+  evaluationProfiles?: EvaluationProfile[];
+  activeEvaluationProfileId?: string | null;
+  onSelectEvaluationProfile?: (profileId: string) => void;
   customDict: string[];
   editStatusMsg?: string;
   reviewBusy?: boolean;
@@ -118,6 +126,9 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   patientInfoTools,
   policy,
   onChangePolicy,
+  evaluationProfiles = [],
+  activeEvaluationProfileId = null,
+  onSelectEvaluationProfile,
   customDict,
   editStatusMsg = '',
   reviewBusy = false,
@@ -164,6 +175,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
     curCase.fixes.some((f) => f.applied) || proposals.some((p) => p.applied);
   const pairEvals = curCase.evalSummary.pairEvals || [];
   const [expandedPair, setExpandedPair] = React.useState<number | null>(null);
+
+  const activeProfile = getActiveEvaluationProfile(evaluationProfiles, activeEvaluationProfileId);
 
   const titleLabel =
     curStep === 1 ? '① 작성 가이드' : curStep === 2 ? '② 첨삭 · 표준 용어' : '③ 인과성 · 문헌 리뷰';
@@ -434,13 +447,39 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   <button type="button" className="btn-xs" onClick={onOpenReportConfig}>도구 선택</button>
                 </div>
               </div>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: activeProfile?.criteria?.trim() ? 6 : 10, flexWrap: 'wrap' }}>
                 <span>평가 방식</span>
-                <select aria-label="평가 방식" className="policy-select" value={policy} onChange={(e) => onChangePolicy(e.target.value as PolicyMode)} disabled={reviewBusy}>
+                <select
+                  aria-label="평가 방식"
+                  className="policy-select"
+                  value={getEvaluationSelectionValue(policy, evaluationProfiles, activeEvaluationProfileId)}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    if (value.startsWith(PROFILE_SELECT_PREFIX)) {
+                      onSelectEvaluationProfile?.(value.slice(PROFILE_SELECT_PREFIX.length));
+                      return;
+                    }
+                    onChangePolicy(value as PolicyMode);
+                  }}
+                  disabled={reviewBusy}
+                >
                   <option value="clinical">{POLICY_MODE_LABELS.clinical}</option>
                   <option value="strict">{POLICY_MODE_LABELS.strict}</option>
+                  {evaluationProfiles.map((profile) => (
+                    <option key={profile.id} value={`${PROFILE_SELECT_PREFIX}${profile.id}`}>
+                      {profile.name}
+                    </option>
+                  ))}
                 </select>
               </label>
+              {activeProfile?.criteria?.trim() && (
+                <div
+                  className="eval-custom-criteria"
+                  style={{ fontSize: 11, color: 'var(--ink-soft)', marginBottom: 8, lineHeight: 1.45 }}
+                >
+                  기준: {activeProfile.criteria}
+                </div>
+              )}
               <div className="eval-rows">
                 <button type="button" className="eval-row" onClick={() => onOpenEvalModal('who')}>
                   <span className="eval-row-name">

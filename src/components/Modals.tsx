@@ -36,7 +36,12 @@ import {
   getVisibleModelsForProvider,
   PROVIDER_GROUP_META,
 } from '../utils/llmModels';
-import { POLICY_MODE_LABELS } from '../utils/reportConfig';
+import {
+  getActiveEvaluationProfile,
+  getEvaluationSelectionValue,
+  POLICY_MODE_LABELS,
+  PROFILE_SELECT_PREFIX,
+} from '../utils/reportConfig';
 import {
   buildDefaultCtcaeGrades,
   buildDefaultSaeItems,
@@ -55,7 +60,10 @@ import {
 export type SettingsMode = 'card' | 'detailed';
 export type SettingsTab = 'ai' | 'medicalApi' | 'report' | 'ref' | 'mcp' | 'update';
 
-export type EvaluationProfileDraft = Pick<EvaluationProfile, 'policy' | 'evalTools' | 'opinionParts' | 'ending'>;
+export type EvaluationProfileDraft = Pick<EvaluationProfile, 'policy' | 'evalTools' | 'opinionParts' | 'ending'> & {
+  criteria: string;
+  profileId?: string | null;
+};
 
 const isImeComposing = (e: React.KeyboardEvent): boolean => e.nativeEvent.isComposing || e.keyCode === 229;
 
@@ -377,7 +385,14 @@ export const Modals: React.FC<ModalsProps> = ({
   };
 
   const applyEvaluationProfile = (profile: EvaluationProfile) => {
-    applyEvaluationConfigDraft(profile);
+    applyEvaluationConfigDraft({
+      policy: profile.policy,
+      criteria: profile.criteria || '',
+      evalTools: { ...profile.evalTools },
+      opinionParts: { ...profile.opinionParts },
+      ending: profile.ending,
+      profileId: profile.id,
+    });
   };
 
   const saveEvaluationProfile = () => {
@@ -400,7 +415,8 @@ export const Modals: React.FC<ModalsProps> = ({
     const profile: EvaluationProfile = {
       id: existing?.id || `evaluation_profile_${Date.now()}`,
       name,
-      policy: source.policy,
+      criteria: source.criteria.trim(),
+      policy: existing?.policy ?? 'clinical',
       evalTools: { ...source.evalTools },
       opinionParts: { ...source.opinionParts },
       ending: source.ending,
@@ -425,6 +441,7 @@ export const Modals: React.FC<ModalsProps> = ({
     setReportConfig({
       ...reportConfig,
       evaluationProfiles: evaluationProfiles.filter((profile) => profile.id !== id),
+      activeEvaluationProfileId: reportConfig.activeEvaluationProfileId === id ? null : reportConfig.activeEvaluationProfileId,
     });
     if (editingEvaluationProfileId === id) {
       setShowEvaluationProfileForm(false);
@@ -454,13 +471,14 @@ export const Modals: React.FC<ModalsProps> = ({
       clinical: '시간 관계, 중단 후 경과, 대체 원인을 바탕으로 WHO-UMC 등급을 판정합니다.',
       strict: '대체 원인이 불명확하거나 중단 후 호전이 늦으면 더 보수적으로 판정하고, EMR 주의 경고 등록을 검토하도록 안내합니다.',
     };
+    const activeProfile = getActiveEvaluationProfile(evaluationProfiles, reportConfig.activeEvaluationProfileId);
     const isEditingProfile = Boolean(editingEvaluationProfileId && evaluationProfileDraft);
-    const profilePolicy = evaluationProfileDraft?.policy ?? policy;
+    const profileCriteria = evaluationProfileDraft?.criteria ?? '';
     const profileEvalTools = evaluationProfileDraft?.evalTools ?? reportConfig.evalTools;
     const profileOpinionParts = evaluationProfileDraft?.opinionParts ?? reportConfig.opinionParts;
     const profileEnding = evaluationProfileDraft?.ending ?? reportConfig.ending;
-    const updateProfilePolicy = (nextPolicy: PolicyMode) => {
-      setEvaluationProfileDraft((current) => current ? { ...current, policy: nextPolicy } : current);
+    const updateProfileCriteria = (criteria: string) => {
+      setEvaluationProfileDraft((current) => current ? { ...current, criteria } : current);
     };
     const updateProfileEvalTool = (key: keyof ReportConfig['evalTools'], checked: boolean) => {
       setEvaluationProfileDraft((current) => current
@@ -516,15 +534,42 @@ export const Modals: React.FC<ModalsProps> = ({
               <select
                 aria-label="기본 방식"
                 className="policy-select"
-                value={policy}
-                onChange={(e) => onChangePolicy(e.target.value as PolicyMode)}
+                value={getEvaluationSelectionValue(policy, evaluationProfiles, reportConfig.activeEvaluationProfileId)}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  if (value.startsWith(PROFILE_SELECT_PREFIX)) {
+                    const selected = evaluationProfiles.find((profile) => profile.id === value.slice(PROFILE_SELECT_PREFIX.length));
+                    if (selected) {
+                      applyEvaluationProfile(selected);
+                      onToast('평가 방식을 적용했습니다.');
+                    }
+                    return;
+                  }
+                  onChangePolicy(value as PolicyMode);
+                }}
               >
                 <option value="clinical">{POLICY_MODE_LABELS.clinical}</option>
                 <option value="strict">{POLICY_MODE_LABELS.strict}</option>
+                {evaluationProfiles.map((profile) => (
+                  <option key={profile.id} value={`${PROFILE_SELECT_PREFIX}${profile.id}`}>
+                    {profile.name}
+                  </option>
+                ))}
               </select>
               <div style={{ display: 'grid', gap: 3, marginTop: 4 }}>
-                <strong style={{ fontSize: 11.5 }}>{POLICY_MODE_LABELS[policy]}</strong>
-                <p style={descriptionStyle}>{policyDescriptions[policy]}</p>
+                {activeProfile ? (
+                  <>
+                    <strong style={{ fontSize: 11.5 }}>{activeProfile.name}</strong>
+                    <p style={descriptionStyle}>
+                      {activeProfile.criteria?.trim() || '직접 정의한 평가 기준과 구성으로 리뷰·검토의견을 작성합니다.'}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <strong style={{ fontSize: 11.5 }}>{POLICY_MODE_LABELS[policy]}</strong>
+                    <p style={descriptionStyle}>{policyDescriptions[policy]}</p>
+                  </>
+                )}
               </div>
             </div>
             <div className="cfg-box">
@@ -584,7 +629,7 @@ export const Modals: React.FC<ModalsProps> = ({
             <span className="rule-badge-pill">새로 만들기</span>
           </div>
           <p style={{ ...descriptionStyle, marginBottom: 8 }}>
-            현재 적용 중인 설정을 복사해서 새 방식의 평가 도구, 검토의견 표현, 문장 어미를 지정합니다.
+            표준 보고나 엄격 규제에 매이지 않고 나만의 평가 기준·판정 원칙, 평가 도구, 검토의견 구성을 직접 만들어 저장합니다.
           </p>
           <button
             ref={saveEvaluationProfileButtonRef}
@@ -594,7 +639,8 @@ export const Modals: React.FC<ModalsProps> = ({
               restoreEvaluationProfileEditFocusRef.current = null;
               setEditingEvaluationProfileId(null);
               setEvaluationProfileDraft({
-                policy,
+                policy: 'clinical',
+                criteria: '',
                 evalTools: { ...reportConfig.evalTools },
                 opinionParts: { ...reportConfig.opinionParts },
                 ending: reportConfig.ending,
@@ -624,21 +670,19 @@ export const Modals: React.FC<ModalsProps> = ({
                   }}
                 />
               </label>
+              <label style={{ display: 'grid', gap: 4, fontSize: 11.5 }}>
+                평가 기준 · 판정 원칙
+                <textarea
+                  className="field-inp"
+                  aria-label="새 방식 평가 기준"
+                  rows={3}
+                  placeholder="예: 병용약이 2종 이상이면 약물별 감별 근거를 구분하고, 첫 투여 주입관련반응은 전처치 권고를 우선 서술합니다."
+                  value={profileCriteria}
+                  onChange={(e) => updateProfileCriteria(e.target.value)}
+                />
+              </label>
               <h4 style={{ color: 'var(--accent)', fontSize: 12, margin: 0 }}>세부 구성</h4>
               <div className="cfg-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))' }}>
-                <div className="cfg-box">
-                  <h4>기본 방식</h4>
-                  <select
-                    aria-label="새 방식 기본 방식"
-                    className="policy-select"
-                    value={profilePolicy}
-                    onChange={(e) => updateProfilePolicy(e.target.value as PolicyMode)}
-                  >
-                    <option value="clinical">{POLICY_MODE_LABELS.clinical}</option>
-                    <option value="strict">{POLICY_MODE_LABELS.strict}</option>
-                  </select>
-                  <p style={descriptionStyle}>{policyDescriptions[profilePolicy]}</p>
-                </div>
                 <div className="cfg-box">
                   <h4>평가 도구</h4>
                   {tools.map(([key, label]) => (
@@ -699,7 +743,7 @@ export const Modals: React.FC<ModalsProps> = ({
               <span className="rule-badge-pill evaluation-badge-existing">기존 저장 방식</span>
             </div>
             <p style={{ ...descriptionStyle, marginBottom: 8 }}>
-              사용자가 저장한 방식이 이 목록에 나타납니다. 기본 방식은 위 현재 설정 카드에서 선택합니다.
+              직접 만든 평가 방식이 여기에 저장되며, 상단과 리뷰 패널의 평가 방식 목록에서도 바로 선택할 수 있습니다.
             </p>
             <div role="list" aria-label="저장된 평가 방식" style={{ display: 'grid', gap: 6 }}>
               {evaluationProfiles.length === 0 && (
@@ -708,6 +752,7 @@ export const Modals: React.FC<ModalsProps> = ({
               {evaluationProfiles.map((profile) => {
                 const selectedTools = tools.filter(([key]) => profile.evalTools[key]).map(([, label]) => label);
                 const selectedOpinions = opinionParts.filter(([key]) => profile.opinionParts[key]).map(([, label]) => label);
+                const isActive = reportConfig.activeEvaluationProfileId === profile.id;
                 return (
                   <div
                     key={profile.id}
@@ -719,10 +764,16 @@ export const Modals: React.FC<ModalsProps> = ({
                       <strong>{profile.name}</strong>
                       <div className="evaluation-card-badges">
                         <span className="rule-badge-pill evaluation-badge-existing">기존</span>
-                        <span className="lit-role-tag">{POLICY_MODE_LABELS[profile.policy]}</span>
+                        <span className="lit-role-tag">사용자 정의</span>
+                        {isActive && <span className="rule-badge-pill">적용 중</span>}
                       </div>
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--ink-soft)' }}>
+                      {profile.criteria?.trim() && (
+                        <>
+                          기준: {profile.criteria}<br />
+                        </>
+                      )}
                       도구: {selectedTools.join(' · ') || '없음'}<br />
                       검토의견: {selectedOpinions.join(' · ') || '없음'} · {profile.ending === 'polite' ? '정중한 존댓말' : '간결 보고체'}
                     </div>
@@ -753,6 +804,7 @@ export const Modals: React.FC<ModalsProps> = ({
                           setShowEvaluationProfileForm(false);
                           setEvaluationProfileDraft({
                             policy: profile.policy,
+                            criteria: profile.criteria || '',
                             evalTools: { ...profile.evalTools },
                             opinionParts: { ...profile.opinionParts },
                             ending: profile.ending,
@@ -788,20 +840,18 @@ export const Modals: React.FC<ModalsProps> = ({
               <p role="status" style={{ ...descriptionStyle, marginBottom: 8, color: 'var(--ink)' }}>
                 저장된 방식만 수정합니다. 위의 현재 적용 중인 설정은 바뀌지 않습니다.
               </p>
+              <label style={{ display: 'grid', gap: 4, fontSize: 11.5, marginBottom: 10 }}>
+                평가 기준 · 판정 원칙
+                <textarea
+                  className="field-inp"
+                  aria-label="수정할 평가 기준"
+                  rows={3}
+                  value={profileCriteria}
+                  onChange={(e) => updateProfileCriteria(e.target.value)}
+                />
+              </label>
               <h4 style={{ color: 'var(--accent)', fontSize: 12, margin: '0 0 6px' }}>수정할 세부 구성</h4>
               <div className="cfg-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))' }}>
-                <div className="cfg-box">
-                  <h4>기본 방식</h4>
-                  <select
-                    aria-label="수정할 기본 방식"
-                    className="policy-select"
-                    value={profilePolicy}
-                    onChange={(e) => updateProfilePolicy(e.target.value as PolicyMode)}
-                  >
-                    <option value="clinical">{POLICY_MODE_LABELS.clinical}</option>
-                    <option value="strict">{POLICY_MODE_LABELS.strict}</option>
-                  </select>
-                </div>
                 <div className="cfg-box">
                   <h4>평가 도구</h4>
                   {tools.map(([key, label]) => (
@@ -865,7 +915,7 @@ export const Modals: React.FC<ModalsProps> = ({
                     type="button"
                     className="btn-primary-sm"
                     onClick={() => {
-                      applyEvaluationConfigDraft(evaluationProfileDraft);
+                      applyEvaluationConfigDraft({ ...evaluationProfileDraft, profileId: null });
                       cancelProfileEdit();
                       onToast('평가 방식을 적용했습니다.');
                     }}

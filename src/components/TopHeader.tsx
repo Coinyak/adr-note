@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { AdrCase, DeskTheme, PolicyMode } from '../types/adr';
-import { POLICY_MODE_LABELS } from '../utils/reportConfig';
+import type { AdrCase, DeskTheme, EvaluationProfile, PolicyMode } from '../types/adr';
+import { getEvaluationSelectionValue, POLICY_MODE_LABELS, PROFILE_SELECT_PREFIX } from '../utils/reportConfig';
 import { Mascot } from './Mascot';
 
 interface TopHeaderProps {
@@ -20,6 +20,9 @@ interface TopHeaderProps {
   onGoHome: () => void;
   policy: PolicyMode;
   onChangePolicy: (p: PolicyMode) => void;
+  evaluationProfiles?: EvaluationProfile[];
+  activeEvaluationProfileId?: string | null;
+  onSelectEvaluationProfile?: (profileId: string) => void;
   onOpenModal: (modal: string, subTab?: string) => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -45,6 +48,9 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onGoHome,
   policy,
   onChangePolicy,
+  evaluationProfiles = [],
+  activeEvaluationProfileId = null,
+  onSelectEvaluationProfile,
   onOpenModal,
   onUndo,
   onRedo,
@@ -201,11 +207,23 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           <select
             aria-label="평가 방식"
             className="policy-select"
-            value={policy}
-            onChange={(e) => onChangePolicy(e.target.value as PolicyMode)}
+            value={getEvaluationSelectionValue(policy, evaluationProfiles, activeEvaluationProfileId)}
+            onChange={(e) => {
+              const value = e.target.value;
+              if (value.startsWith(PROFILE_SELECT_PREFIX)) {
+                onSelectEvaluationProfile?.(value.slice(PROFILE_SELECT_PREFIX.length));
+                return;
+              }
+              onChangePolicy(value as PolicyMode);
+            }}
           >
             <option value="clinical">평가 방식: {POLICY_MODE_LABELS.clinical}</option>
             <option value="strict">평가 방식: {POLICY_MODE_LABELS.strict}</option>
+            {evaluationProfiles.map((profile) => (
+              <option key={profile.id} value={`${PROFILE_SELECT_PREFIX}${profile.id}`}>
+                평가 방식: {profile.name}
+              </option>
+            ))}
           </select>
 
           <button
