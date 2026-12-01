@@ -3850,4 +3850,49 @@ describe('ADR Note workspace & home library integration', () => {
       evaluate.mockRestore();
     }
   });
+
+  test('리뷰 패널의 KAERS / ICH E2B(R3) 보고 완성도 감사 카드가 충족·부분·누락과 원문 근거를 표시하고 도우미 버튼 수를 유지한다', async () => {
+    render(<App />);
+    await act(async () => { await Promise.resolve(); });
+    loadSamplesAndOpenFirstFromHome();
+
+    expect(screen.getAllByRole('button', { name: 'KAERS 8탭 도우미' })).toHaveLength(1);
+    const auditSection = screen.getByRole('region', { name: 'KAERS / ICH E2B(R3) 보고 완성도 감사' });
+    expect(within(auditSection).getByText(/완성도 \d+%/)).toBeInTheDocument();
+    expect(within(auditSection).getByText(/충족 \d+/)).toBeInTheDocument();
+
+    fireEvent.click(within(auditSection).getByRole('button', { name: '전체 (8)' }));
+    expect(within(auditSection).getByText('식별 가능한 환자 정보')).toBeInTheDocument();
+    expect(within(auditSection).getByText('이상사례명 · MedDRA · 중대성')).toBeInTheDocument();
+    expect(within(auditSection).getByText(/근거 위치: 1\. 환자 정보 표/)).toBeInTheDocument();
+  });
+
+  test('빈 문서 리뷰에서 KAERS 필수 누락을 표시하고 항목 이동으로 표 입력칸에 초점을 옮긴 뒤 실시간 반영한다', async () => {
+    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
+    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([]);
+    try {
+      render(<App />);
+      await act(async () => { await Promise.resolve(); });
+      openNewBlankInEditor();
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+
+      const auditSection = await screen.findByRole('region', { name: 'KAERS / ICH E2B(R3) 보고 완성도 감사' });
+      expect(within(auditSection).getByText('필수 누락 4건')).toBeInTheDocument();
+      expect(within(auditSection).getAllByText('MISSING · 누락').length).toBeGreaterThanOrEqual(4);
+
+      fireEvent.click(within(auditSection).getByRole('button', { name: '이상사례명 · MedDRA · 중대성 이동' }));
+      const addAdrBtn = screen.getByRole('button', { name: '+ 이상반응 행 추가' });
+      expect(addAdrBtn).toHaveFocus();
+
+      fireEvent.click(addAdrBtn);
+      const adrTermInput = screen.getByLabelText('이상반응명 1');
+      fireEvent.change(adrTermInput, { target: { value: '두드러기' } });
+      await waitFor(() => {
+        expect(within(auditSection).getByText('필수 누락 3건')).toBeInTheDocument();
+      });
+    } finally {
+      evaluate.mockRestore();
+      lookup.mockRestore();
+    }
+  });
 });

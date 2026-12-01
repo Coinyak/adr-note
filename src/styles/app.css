@@ -1208,6 +1208,26 @@
   .citation-audit-meta { font-size: 11px; font-weight: 600; color: var(--ink-soft); overflow-wrap: anywhere; }
   .citation-audit-reason { font-size: 10.5px; color: var(--ink-muted); line-height: 1.4; }
 
+  /* KAERS / ICH E2B(R3) COMPLETENESS AUDIT */
+  .kaers-audit-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-bottom: 8px; }
+  .kaers-audit-filters { display: flex; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+  .kaers-audit-list { display: flex; flex-direction: column; gap: 6px; }
+  .kaers-audit-item {
+    background: var(--surface-sub); border: 1px solid var(--border);
+    border-radius: 7px; padding: 7px 9px; display: flex; flex-direction: column; gap: 4px;
+  }
+  .kaers-audit-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+  .kaers-audit-title-group { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; min-width: 0; }
+  .kaers-audit-code { font-size: 10px; font-weight: 700; color: var(--ink-muted); }
+  .kaers-audit-name { font-size: 11.5px; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+  .kaers-req-tag {
+    font-size: 9.5px; font-weight: 700; padding: 1px 5px; border-radius: 99px;
+    background: var(--accent-soft); color: var(--accent);
+  }
+  .kaers-audit-summary-txt { font-size: 11px; color: var(--ink-soft); line-height: 1.4; overflow-wrap: anywhere; }
+  .kaers-audit-evidence { font-size: 10.5px; color: var(--ink-muted); line-height: 1.35; overflow-wrap: anywhere; }
+  .kaers-audit-foot { display: flex; justify-content: flex-end; margin-top: 2px; }
+
   /* MEDDRA LIST */
   .meddra-item {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;

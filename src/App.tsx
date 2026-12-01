@@ -2557,6 +2557,59 @@ export const App: React.FC = () => {
     );
   };
 
+  const handleJumpToField = (jump: ChatFieldJump) => {
+    const sheet = document.getElementById('a4Sheet');
+    if (!sheet) {
+      showToast('해당 표 입력칸이 현재 화면에 표시되어 있지 않습니다.');
+      return;
+    }
+    if (jump.targetTestId) {
+      const byTestId = sheet.querySelector<HTMLElement>(`[data-testid="${jump.targetTestId}"]`);
+      if (byTestId) {
+        byTestId.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+        byTestId.focus();
+        return;
+      }
+    }
+    const controls = Array.from(
+      sheet.querySelectorAll<HTMLElement>('input[aria-label], textarea[aria-label], select[aria-label], [contenteditable="true"][aria-label]')
+    );
+    const wantedLabels =
+      jump.targetAriaLabel === '상세내용' ? ['상세내용', '쓰기 원문'] : [jump.targetAriaLabel];
+    const target = controls.find((el) => wantedLabels.includes(el.getAttribute('aria-label') || ''));
+    if (target && target.style.display !== 'none') {
+      target.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      target.focus();
+      return;
+    }
+    if (jump.targetAriaLabel === '상세내용') {
+      const rubyEditor = sheet.querySelector<HTMLElement>('[data-testid="ruby-inline-editor"]');
+      if (rubyEditor) {
+        rubyEditor.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+    }
+    const buttons = Array.from(sheet.querySelectorAll<HTMLButtonElement>('button'));
+    const fallbackText = jump.targetAriaLabel.startsWith('이상반응')
+      ? '+ 이상반응 행 추가'
+      : jump.targetAriaLabel.startsWith('의심약')
+        ? '+ 의심약 추가'
+        : jump.targetAriaLabel === '환자 정보'
+          ? '+ 항목 추가'
+          : '';
+    if (fallbackText) {
+      const fallbackBtn =
+        buttons.find((btn) => btn.textContent?.trim() === fallbackText) ||
+        (fallbackText === '+ 항목 추가' ? buttons.find((btn) => btn.textContent?.trim() === '+ 환자 정보') : undefined);
+      if (fallbackBtn) {
+        fallbackBtn.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+        fallbackBtn.focus();
+        return;
+      }
+    }
+    showToast('해당 표 입력칸이 현재 화면에 표시되어 있지 않습니다.');
+  };
+
   const wsClass = [
     'workspace',
     !chatOpen ? 'chat-hidden' : '',
@@ -2676,19 +2729,7 @@ export const App: React.FC = () => {
           composerRef={composerRef}
           onSend={handleSendChat}
           onResolveChoice={handleResolveChatChoice}
-          onJumpToField={(jump: ChatFieldJump) => {
-            const sheet = document.getElementById('a4Sheet');
-            const controls = sheet
-              ? Array.from(sheet.querySelectorAll<HTMLElement>('input[aria-label], textarea[aria-label], select[aria-label]'))
-              : [];
-            const target = controls.find((el) => el.getAttribute('aria-label') === jump.targetAriaLabel);
-            if (!target) {
-              showToast('해당 표 입력칸이 현재 화면에 표시되어 있지 않습니다.');
-              return;
-            }
-            target.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-            target.focus();
-          }}
+          onJumpToField={handleJumpToField}
           onNewThread={handleNewThread}
           onSelectThread={handleSelectThread}
           onDeleteThread={handleDeleteThread}
@@ -2980,6 +3021,7 @@ export const App: React.FC = () => {
             navigator.clipboard?.writeText(txt).catch(() => {});
             showToast(msg);
           }}
+          onJumpToField={handleJumpToField}
         />
       </main>
 
