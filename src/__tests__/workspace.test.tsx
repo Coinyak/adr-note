@@ -28,7 +28,7 @@ function loadSamplesAndOpenFirstFromHome() {
 function openDetailedReportSettings() {
   fireEvent.click(screen.getByRole('button', { name: '설정' }));
   fireEvent.click(screen.getByRole('button', { name: '자세한 설정' }));
-  fireEvent.click(screen.getByRole('button', { name: '보고서 · 기준' }));
+  fireEvent.click(within(screen.getByTestId('detailed-settings-modal')).getByRole('button', { name: '평가 방식 · 규칙' }));
 }
 
 function syntheticProfile(overrides: Partial<EvaluationProfile> = {}): EvaluationProfile {
@@ -120,18 +120,38 @@ describe('ADR Note workspace & home library integration', () => {
     expect(sheet.style.getPropertyValue('--doc-align')).toBe('justify');
   });
 
-  test('편집기 왼쪽 action의 규칙 버튼이 기존 양식 설정 모달을 연다', () => {
+  test('편집기 왼쪽 action의 평가 방식 · 규칙 버튼이 자세한 설정과 같은 평가 방식 · 규칙 모달을 연다', () => {
     const { container } = render(<App />);
     openNewBlankInEditor();
 
     const actionsLeft = container.querySelector('.actions-left') as HTMLElement;
     const referenceButton = within(actionsLeft).getByRole('button', { name: '참고자료 · 사전' });
-    const rulesButton = within(actionsLeft).getByRole('button', { name: '규칙' });
+    const rulesButton = within(actionsLeft).getByRole('button', { name: '평가 방식 · 규칙' });
+    expect(within(actionsLeft).queryByRole('button', { name: '규칙' })).not.toBeInTheDocument();
     expect(rulesButton.parentElement).toContainElement(referenceButton);
 
     fireEvent.click(rulesButton);
-    expect(document.getElementById('modalReportConfig')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/검토의견에 WHO-UMC/)).toHaveFocus();
+    const modal = document.getElementById('modalReportConfig') as HTMLElement;
+    expect(modal).toBeInTheDocument();
+    expect(within(modal).getByRole('heading', { name: '평가 방식 · 규칙' })).toBeInTheDocument();
+    expect(within(modal).getByRole('region', { name: '현재 적용 중인 기존 설정' })).toBeInTheDocument();
+    expect(within(modal).getByRole('region', { name: '새 평가 방식 만들기' })).toBeInTheDocument();
+    expect(within(modal).getByRole('region', { name: '저장된 기존 방식' })).toBeInTheDocument();
+    expect(within(modal).getByRole('heading', { name: '공통 표시 항목' })).toBeInTheDocument();
+    expect(within(modal).getByRole('heading', { name: '공통 작성 규칙' })).toBeInTheDocument();
+    expect(within(modal).getByRole('combobox', { name: '기본 방식' })).toBeInTheDocument();
+    expect(within(modal).getByRole('button', { name: '새 방식 만들기' })).toBeInTheDocument();
+    expect(within(modal).getByPlaceholderText(/검토의견에 WHO-UMC/)).toBeInTheDocument();
+
+    fireEvent.click(within(modal).getByRole('button', { name: '새 방식 만들기' }));
+    fireEvent.change(within(modal).getByRole('textbox', { name: '새 방식 평가 기준' }), {
+      target: { value: '메뉴 모달에서도 동일하게 저장되는 기준' },
+    });
+    fireEvent.change(within(modal).getByRole('textbox', { name: '새 방식 이름' }), {
+      target: { value: '메뉴에서 만든 방식' },
+    });
+    fireEvent.click(within(modal).getByRole('button', { name: '저장' }));
+    expect(within(modal).getByRole('listitem', { name: '저장된 평가 방식 메뉴에서 만든 방식' })).toBeInTheDocument();
   });
 
   test('상단과 A4 하단의 KAERS 8탭 진입을 제거한다', () => {
@@ -175,7 +195,7 @@ describe('ADR Note workspace & home library integration', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '설정' }));
     fireEvent.click(screen.getByRole('button', { name: '자세한 설정' }));
-    fireEvent.click(screen.getByRole('button', { name: '보고서 · 기준' }));
+    fireEvent.click(within(screen.getByTestId('detailed-settings-modal')).getByRole('button', { name: '평가 방식 · 규칙' }));
     const currentCard = screen.getByRole('region', { name: '현재 적용 중인 기존 설정' });
     const createCard = screen.getByRole('region', { name: '새 평가 방식 만들기' });
     const savedCard = screen.getByRole('region', { name: '저장된 기존 방식' });
@@ -1117,7 +1137,7 @@ describe('ADR Note workspace & home library integration', () => {
     render(<App />);
     await act(async () => { await Promise.resolve(); });
     openNewBlankInEditor();
-    fireEvent.click(screen.getByRole('button', { name: '규칙' }));
+    fireEvent.click(screen.getByRole('button', { name: '평가 방식 · 규칙' }));
     const modal = document.getElementById('modalReportConfig') as HTMLElement;
     const input = within(modal).getByPlaceholderText(/검토의견에 WHO-UMC/);
     fireEvent.change(input, { target: { value: '합성 기존 규칙' } });
@@ -1146,7 +1166,7 @@ describe('ADR Note workspace & home library integration', () => {
     render(<App />);
     await act(async () => { await Promise.resolve(); });
     openNewBlankInEditor();
-    fireEvent.click(screen.getByRole('button', { name: '규칙' }));
+    fireEvent.click(screen.getByRole('button', { name: '평가 방식 · 규칙' }));
     let modal = document.getElementById('modalReportConfig') as HTMLElement;
     const input = within(modal).getByPlaceholderText(/검토의견에 WHO-UMC/);
     fireEvent.change(input, { target: { value: '닫기 전 합성 규칙' } });
@@ -1155,7 +1175,7 @@ describe('ADR Note workspace & home library integration', () => {
     fireEvent.change(within(modal).getByRole('textbox', { name: '작성 규칙 수정' }), { target: { value: '저장하지 않은 수정' } });
     fireEvent.click(within(modal).getByRole('button', { name: '설정 닫기' }));
 
-    fireEvent.click(screen.getByRole('button', { name: '규칙' }));
+    fireEvent.click(screen.getByRole('button', { name: '평가 방식 · 규칙' }));
     modal = document.getElementById('modalReportConfig') as HTMLElement;
     expect(within(modal).queryByRole('textbox', { name: '작성 규칙 수정' })).not.toBeInTheDocument();
     expect(within(modal).getByText('닫기 전 합성 규칙')).toBeInTheDocument();
@@ -1526,9 +1546,9 @@ describe('ADR Note workspace & home library integration', () => {
 
     openNewBlankInEditor();
     expect(getTopPolicySelect()).toHaveValue('clinical');
-    fireEvent.click(screen.getByRole('button', { name: '규칙' }));
+    fireEvent.click(screen.getByRole('button', { name: '평가 방식 · 규칙' }));
     const reportModal = document.getElementById('modalReportConfig') as HTMLElement;
-    expect(within(reportModal).getByLabelText('병용약물 · 기저질환 감별 근거')).toBeChecked();
+    expect(within(reportModal).getByRole('checkbox', { name: '검토의견 표현 병용약·기저질환 감별' })).toBeChecked();
   });
 
   test('최상위 policy가 strict이어도 저장 프로필만 academic에서 정규화해 다시 저장한다', async () => {
@@ -1794,7 +1814,7 @@ describe('ADR Note workspace & home library integration', () => {
     openNewBlankInEditor();
     fireEvent.click(screen.getByRole('button', { name: '설정' }));
     fireEvent.click(screen.getByRole('button', { name: '자세한 설정' }));
-    fireEvent.click(screen.getByRole('button', { name: '보고서 · 기준' }));
+    fireEvent.click(within(screen.getByTestId('detailed-settings-modal')).getByRole('button', { name: '평가 방식 · 규칙' }));
 
     const currentCard = screen.getByRole('region', { name: '현재 적용 중인 기존 설정' });
     const createCard = screen.getByRole('region', { name: '새 평가 방식 만들기' });
