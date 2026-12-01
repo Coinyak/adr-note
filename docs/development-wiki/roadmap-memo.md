@@ -31,3 +31,19 @@
    - `추출(표·사실) → 병렬 조회(허가사항·문헌·규칙 평가) → 근거 기반 검토의견 작성 → 객관적 검수(원문 없는 추론·날짜 역전·등급 불일치 점검)` 순서로 환각 감소.
 4. **KAERS / ICH E2B(R3) 보고 완성도 감사 (`medsci-skills` `check-reporting` 방식)**
    - 제출 전 누락·부분 기재 항목을 `PRESENT / PARTIAL / MISSING` 및 원문 근거 위치와 함께 점검 카드로 안내.
+   - *(참고: 위 1·3번 항목은 2026-12-01 PR #22, 2번 항목은 PR #25로 `main`에 반영되었고, 4번 항목은 PR #27로 진행 중이다.)*
+
+## 3. 참고 GitHub 저장소 및 비공개 아카이브
+
+- **비공개 자동 동기화 아카이브**: https://github.com/Coinyak/clinical-ai-references (`Coinyak` 계정, Private)
+  - GitHub Actions(`Sync Reference Repos`, 매일 06:00 KST / 수동 `workflow_dispatch`)가 공개 상태인 원본 저장소를 확인해 `repos/<폴더>`와 `sync-status.json`·`README.md`를 자동 갱신한다.
+  - 특정 원본 저장소가 비공개로 전환되거나 삭제되면 동기화 스크립트(`scripts/sync-repos.mjs`)가 기존 스냅샷을 삭제하지 않고 `preserved (upstream unavailable)` 상태로 보존한다(전환 이후의 신규 커밋은 권한이 없어 수집되지 않는다).
+- **관련 공식 사이트**: https://docgpt.ai.kr (DocGPT)
+
+| 폴더 (`repos/`) | 원본 저장소 (Star 등록) | 작성자 | 초기 동기화 커밋 (2026-12-02) | 비고 |
+| --- | --- | --- | --- | --- |
+| `harness` | https://github.com/revfactory/harness | 황민호 | `92d9f1b` | 메타 스킬 기반 멀티 에이전트 하네스 패턴 |
+| `medsci-skills` | https://github.com/Aperivue/medsci-skills | 남유진 | `b336bb8` | 의학 연구 에이전트 스킬 (`verify-refs`, `deidentify`, `check-reporting` 등) |
+| `clinical-research-harness` | https://github.com/JeonKH81/clinical-research-harness | 전기현 | `17d5219` | 임상 연구자용 Phase 0–6 AI 파이프라인 (공개 전환 확인) |
+| `MediStat-KM` | https://github.com/JeonKH81/MediStat-KM | 전기현 | `d480929` | NEJM 스타일 Kaplan-Meier 생존 분석 스킬 |
+| `MediStat-EDA` | https://github.com/JeonKH81/MediStat-EDA | 전기현 | `27b8534` | 단일 HTML 임상 데이터 EDA 대시보드 스킬 |
