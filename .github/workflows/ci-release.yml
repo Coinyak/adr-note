@@ -12,6 +12,10 @@ on:
         description: 'Publish a signed personal Windows update (private repository)'
         type: boolean
         default: false
+      build_macos:
+        description: 'Build macOS Apple Silicon installer (opt-in only)'
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -46,21 +50,7 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: macos-latest
-            args: '--target aarch64-apple-darwin --bundles dmg,app'
-            artifact_path: src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
-          - platform: windows-latest
-            args: '--bundles nsis,msi'
-            artifact_path: |
-              src-tauri/target/release/bundle/nsis/*.exe
-              src-tauri/target/release/bundle/msi/*.msi
-              src-tauri/target/release/bundle/nsis/*.exe.sig
-              src-tauri/target/release/bundle/msi/*.msi.sig
-    runs-on: ${{ matrix.platform }}
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -68,37 +58,13 @@ jobs:
           node-version: 22
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
-      - name: Add Apple Silicon macOS target
-        if: matrix.platform == 'macos-latest'
-        run: rustup target add aarch64-apple-darwin
       - run: npm ci
       - name: Validate tag and bundled versions
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         run: node .github/check-release-version.mjs "$GITHUB_REF_NAME"
-      - name: Check Apple release credentials
-        if: startsWith(github.ref, 'refs/tags/v') && matrix.platform == 'macos-latest'
-        shell: bash
-        env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
-            if [ -z "${!name}" ]; then echo "::error::Missing release secret: $name"; exit 1; fi
-          done
-          case "$APPLE_SIGNING_IDENTITY" in 'Developer ID Application:'*) ;; *) echo '::error::Developer ID Application identity required'; exit 1;; esac
-      - name: Import Apple signing certificate
-        if: startsWith(github.ref, 'refs/tags/v') && matrix.platform == 'macos-latest'
-        uses: apple-actions/import-codesign-certs@v3
-        with:
-          p12-file-base64: ${{ secrets.APPLE_CERTIFICATE }}
-          p12-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
       - name: Import Windows release certificate
-        if: startsWith(github.ref, 'refs/tags/v') && matrix.platform == 'windows-latest'
+        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
@@ -117,12 +83,12 @@ jobs:
           Set-Content -Path $path -Value $config -Encoding utf8
           "ADR_SIGNING_CONFIG=$path" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Build unsigned verification installers
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') && !(github.event_name == 'workflow_dispatch' && inputs.personal_release && matrix.platform == 'windows-latest') }}
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') && !(github.event_name == 'workflow_dispatch' && inputs.personal_release) }}
         env:
           ADR_UPDATER_PUBLIC_KEY: ${{ vars.ADR_UPDATER_PUBLIC_KEY }}
-        run: npm run tauri build -- ${{ matrix.args }}
+        run: npm run tauri build -- --bundles nsis,msi
       - name: Build personal Windows update with updater signatures
-        if: github.event_name == 'workflow_dispatch' && inputs.personal_release && matrix.platform == 'windows-latest'
+        if: github.event_name == 'workflow_dispatch' && inputs.personal_release
         shell: pwsh
         env:
           ADR_UPDATER_PUBLIC_KEY: ${{ vars.ADR_UPDATER_PUBLIC_KEY }}
@@ -134,57 +100,18 @@ jobs:
           $config = Join-Path $env:RUNNER_TEMP 'adr-updater-config.json'
           $options = @{ bundle = @{ createUpdaterArtifacts = $true }; plugins = @{ updater = @{ pubkey = $env:ADR_UPDATER_PUBLIC_KEY } } } | ConvertTo-Json -Depth 8 -Compress
           Set-Content -Path $config -Value $options -Encoding utf8
-          npm run tauri build -- ${{ matrix.args }} --config "$config"
+          npm run tauri build -- --bundles nsis,msi --config "$config"
           if ($LASTEXITCODE -ne 0) { throw 'Personal update build failed' }
           $files = @(Get-ChildItem 'src-tauri/target/release/bundle/nsis/*.exe') + @(Get-ChildItem 'src-tauri/target/release/bundle/msi/*.msi')
           if ($files.Count -ne 2) { throw 'Expected both Windows installers' }
-      - name: Build signed macOS release
-        if: startsWith(github.ref, 'refs/tags/v') && matrix.platform == 'macos-latest'
-        env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: npm run tauri build -- ${{ matrix.args }}
       - name: Build signed Windows release
-        if: startsWith(github.ref, 'refs/tags/v') && matrix.platform == 'windows-latest'
+        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
-          npm run tauri build -- ${{ matrix.args }} --config "$env:ADR_SIGNING_CONFIG"
+          npm run tauri build -- --bundles nsis,msi --config "$env:ADR_SIGNING_CONFIG"
           if ($LASTEXITCODE -ne 0) { throw 'Signed Windows build failed' }
-      - name: Test Keychain compatibility without user credentials
-        if: matrix.platform == 'macos-latest'
-        shell: bash
-        run: cargo test --release --target aarch64-apple-darwin --manifest-path src-tauri/Cargo.toml --lib keychain_storage
-      - name: Check Apple Silicon macOS architecture
-        if: matrix.platform == 'macos-latest'
-        shell: bash
-        run: lipo "src-tauri/target/aarch64-apple-darwin/release/bundle/macos/ADR Note.app/Contents/MacOS/adr-note" -verify_arch arm64
-      - name: Verify and notarize macOS release
-        if: startsWith(github.ref, 'refs/tags/v') && matrix.platform == 'macos-latest'
-        shell: bash
-        env:
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          set -euo pipefail
-          app="src-tauri/target/aarch64-apple-darwin/release/bundle/macos/ADR Note.app"
-          codesign --verify --deep --strict --verbose=2 "$app"
-          spctl --assess --type execute --verbose=2 "$app"
-          xcrun stapler validate "$app"
-          for dmg in src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg; do
-            codesign --force --sign "$APPLE_SIGNING_IDENTITY" --timestamp "$dmg"
-            xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait --timeout 30m
-            xcrun stapler staple "$dmg"
-            xcrun stapler validate "$dmg"
-            spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
-          done
       - name: Verify Windows signatures
-        if: startsWith(github.ref, 'refs/tags/v') && matrix.platform == 'windows-latest'
+        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           $files = @(Get-ChildItem 'src-tauri/target/release/bundle/nsis/*.exe') + @(Get-ChildItem 'src-tauri/target/release/bundle/msi/*.msi')
@@ -195,8 +122,44 @@ jobs:
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: adr-note-${{ matrix.platform }}-installers
-          path: ${{ matrix.artifact_path }}
+          name: adr-note-windows-latest-installers
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/msi/*.msi
+            src-tauri/target/release/bundle/nsis/*.exe.sig
+            src-tauri/target/release/bundle/msi/*.msi.sig
+          if-no-files-found: error
+
+  build-macos-installer:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_macos }}
+    permissions:
+      contents: read
+    timeout-minutes: 60
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Add Apple Silicon macOS target
+        run: rustup target add aarch64-apple-darwin
+      - run: npm ci
+      - name: Build macOS verification installer
+        env:
+          ADR_UPDATER_PUBLIC_KEY: ${{ vars.ADR_UPDATER_PUBLIC_KEY }}
+        run: npm run tauri build -- --target aarch64-apple-darwin --bundles dmg,app
+      - name: Test Keychain compatibility without user credentials
+        shell: bash
+        run: cargo test --release --target aarch64-apple-darwin --manifest-path src-tauri/Cargo.toml --lib keychain_storage
+      - name: Check Apple Silicon macOS architecture
+        shell: bash
+        run: lipo "src-tauri/target/aarch64-apple-darwin/release/bundle/macos/ADR Note.app/Contents/MacOS/adr-note" -verify_arch arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: adr-note-macos-latest-installers
+          path: src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
           if-no-files-found: error
 
   publish-installers:
@@ -209,6 +172,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
+          name: adr-note-windows-latest-installers
           path: release-artifacts
       - name: Create release draft from verified artifacts
         env:
@@ -221,9 +185,9 @@ jobs:
             echo '::error::Release already exists; refusing to overwrite assets.'
             exit 1
           fi
-          mapfile -d '' assets < <(find release-artifacts -type f \( -name '*.dmg' -o -name '*.exe' -o -name '*.msi' \) -print0)
-          if [ "${#assets[@]}" -ne 3 ]; then echo '::error::Expected exactly one DMG, EXE and MSI'; exit 1; fi
-          gh release create "$GITHUB_REF_NAME" "${assets[@]}" --verify-tag --draft --title "ADR Note $GITHUB_REF_NAME" --notes '검증된 설치 파일입니다.'
+          mapfile -d '' assets < <(find release-artifacts -type f \( -name '*.exe' -o -name '*.msi' \) -print0)
+          if [ "${#assets[@]}" -ne 2 ]; then echo '::error::Expected exactly one EXE and MSI'; exit 1; fi
+          gh release create "$GITHUB_REF_NAME" "${assets[@]}" --verify-tag --draft --title "ADR Note $GITHUB_REF_NAME" --notes '검증된 Windows 설치 파일입니다.'
 
   publish-personal-update:
     needs: [test-and-lint, build-installers, windows-installed-app]
