@@ -21,9 +21,10 @@ import { detectForbiddenAbbrsLocal, formatMeddraKoCode } from '../utils/ruleEngi
 import { isConfirmOnlyProposal } from '../utils/adrUpdate';
 import { Mascot } from './Mascot';
 import { NaranjoItemList, PairEvalGrid } from './PairEvalDetail';
-import type { CitationAuditStatus, KaersAuditStatus } from '../types/adr';
-import { groupLiteratureByDrug, hasCitationIdentifier } from '../utils/drugQuery';
+import type { CitationAuditStatus, KaersAuditStatus, TimelineEvent } from '../types/adr';
+import { groupLiteratureByDrug, hasCitationIdentifier, isLinkOnlyLiteratureItem } from '../utils/drugQuery';
 import { auditKaersCompleteness } from '../utils/kaersAudit';
+import { tokenizeKaersSummary } from '../utils/kaersHighlight';
 
 function formatShortSae(sae: string): string {
   const trimmed = (sae || '').trim();
@@ -682,7 +683,22 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               </div>
 
               <div className="split-2box" style={{ marginTop: 8 }}>
-                <div className="mini-box"><div className="mini-box-lbl">① KAERS 보고</div>{curCase.evalSummary.kaersBox}</div>
+                <div className="mini-box" data-testid="kaers-summary-box">
+                  <div className="mini-box-lbl">① KAERS 보고</div>
+                  <div className="kaers-summary-body">
+                    {curCase.evalSummary.kaersBox
+                      ? tokenizeKaersSummary(curCase.evalSummary.kaersBox, curCase).map((tok, ti) =>
+                          tok.kind === 'plain' ? (
+                            <React.Fragment key={ti}>{tok.text}</React.Fragment>
+                          ) : (
+                            <span key={ti} className={`kaers-hl kaers-hl-${tok.kind}`}>
+                              {tok.text}
+                            </span>
+                          )
+                        )
+                      : '-'}
+                  </div>
+                </div>
                 <div className="mini-box"><div className="mini-box-lbl">② EMR 라벨링</div>{curCase.evalSummary.emrBox}</div>
               </div>
 
@@ -901,20 +917,88 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   <button type="button" className="btn-xs" onClick={onOpenTimelineModal}>가로 차트</button>
                 )}
               </div>
-              {curCase.timeline.length > 0 ? (
-                <div className="tl-vert">
-                  {curCase.timeline.map((t, i) => (
-                    <div key={i} className="tl-node">
-                      <div className="tl-time">{t.time}</div>
-                      <div className={`tl-dot ${t.tag === '회복됨' ? 'recovered' : t.adr ? 'adr' : ''} ${t.single ? 'single' : ''}`} />
-                      <div className="tl-body">
-                        <b>{t.label}</b><span className={`tl-badge ${t.tag === '회복됨' ? 'recovered' : t.adr ? 'adr' : ''}`}>{t.tag}</span>
-                        <div style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>{t.detail}</div>
+              {curCase.timeline.length > 0 ? (() => {
+                const inferRole = (t: TimelineEvent): 'suspect' | 'concom' | 'adr' =>
+                  t.role || (t.adr ? 'adr' : /의심약|투약 개시|투여중지|용량/.test(t.tag) ? 'suspect' : 'concom');
+                const roleRank = (r: 'suspect' | 'concom' | 'adr') => (r === 'suspect' ? 0 : r === 'adr' ? 1 : 2);
+                const groups: Array<{ time: string; items: TimelineEvent[] }> = [];
+                for (const item of curCase.timeline) {
+                  const last = groups[groups.length - 1];
+                  if (last && last.time === item.time) {
+                    last.items.push(item);
+                  } else {
+                    groups.push({ time: item.time, items: [item] });
+                  }
+                }
+                const renderTimelineEntry = (t: TimelineEvent, key: string) => {
+                  const role = inferRole(t);
+                  const isSuspect = role === 'suspect';
+                  const isConcom = role === 'concom';
+                  const isRecovered = t.tag === '회복됨';
+                  return (
+                    <div
+                      key={key}
+                      className={`tl-entry ${isSuspect ? 'suspect' : isConcom ? 'concom' : 'adr'} ${isRecovered ? 'recovered' : ''}`}
+                    >
+                      <div className="tl-entry-head">
+                        <b className="tl-entry-lbl">{t.label}</b>
+                        <span className={`tl-badge ${isRecovered ? 'recovered' : t.adr ? 'adr' : isSuspect ? 'suspect' : 'concom'}`}>
+                          {t.tag}
+                        </span>
                       </div>
+                      {t.detail && <div className="tl-entry-detail">{t.detail}</div>}
                     </div>
-                  ))}
-                </div>
-              ) : (
+                  );
+                };
+                return (
+                  <div className="tl-vert" data-testid="vertical-timeline">
+                    {groups.map((grp, gi) => {
+                      const sortedItems = [...grp.items].sort((a, b) => roleRank(inferRole(a)) - roleRank(inferRole(b)));
+                      const [datePart, clockPart] = grp.time.split(/\s+/, 2);
+                      const drugCount = sortedItems.filter((x) => !x.adr).length;
+                      const primaryItems = sortedItems.filter((x) => inferRole(x) !== 'concom');
+                      const concomItems = sortedItems.filter((x) => inferRole(x) === 'concom');
+                      const visibleConcom = concomItems.length > 3 ? concomItems.slice(0, 2) : concomItems;
+                      const hiddenConcom = concomItems.length > 3 ? concomItems.slice(2) : [];
+                      const hasSuspect = sortedItems.some((x) => inferRole(x) === 'suspect');
+                      const hasAdr = sortedItems.some((x) => x.adr);
+                      const allRecovered = sortedItems.every((x) => x.tag === '회복됨');
+                      return (
+                        <div key={`${grp.time}_${gi}`} className="tl-node tl-group">
+                          <div className="tl-time">
+                            <span>{datePart || grp.time}</span>
+                            {clockPart && <span className="tl-clock">{clockPart}</span>}
+                          </div>
+                          <div
+                            className={`tl-dot ${
+                              allRecovered ? 'recovered' : hasAdr ? 'adr' : hasSuspect ? 'suspect' : 'concom'
+                            }`}
+                          />
+                          <div className="tl-body">
+                            {drugCount >= 2 && (
+                              <div className="tl-simultaneous-badge">
+                                동시 투여 {drugCount}건
+                              </div>
+                            )}
+                            <div className="tl-group-list">
+                              {primaryItems.map((t, pi) => renderTimelineEntry(t, `p_${gi}_${pi}`))}
+                              {visibleConcom.map((t, ci) => renderTimelineEntry(t, `c_${gi}_${ci}`))}
+                              {hiddenConcom.length > 0 && (
+                                <details className="tl-concom-more">
+                                  <summary>병용약 +{hiddenConcom.length}건 더보기</summary>
+                                  <div className="tl-group-list">
+                                    {hiddenConcom.map((t, hi) => renderTimelineEntry(t, `h_${gi}_${hi}`))}
+                                  </div>
+                                </details>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })() : (
                 <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>기록 없음</div>
               )}
             </div>
@@ -941,8 +1025,11 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 return (
                   <div className="lit-stack">
                     {groups.map((grp) => {
+                      const excerptItems = grp.items.filter(({ item }) => !isLinkOnlyLiteratureItem(item));
+                      const linkOnlyItems = grp.items.filter(({ item }) => isLinkOnlyLiteratureItem(item));
+                      const summarySource = excerptItems.length > 0 ? excerptItems : linkOnlyItems;
                       const sourcesSummary = Array.from(
-                        new Set(grp.items.map(({ item }) => item.sourceLabel?.trim()).filter(Boolean))
+                        new Set(summarySource.map(({ item }) => item.sourceLabel?.trim()).filter(Boolean))
                       )
                         .slice(0, 3)
                         .join(' · ');
@@ -958,12 +1045,14 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                               {sourcesSummary && <span className="lit-group-meta">{sourcesSummary}</span>}
                             </span>
                             <span className="lit-group-right">
-                              <span className="lit-group-count">{grp.items.length}건</span>
+                              <span className="lit-group-count">
+                                {excerptItems.length > 0 ? `${excerptItems.length}건` : '공식 링크'}
+                              </span>
                               <span className="lit-chevron" aria-hidden="true">▾</span>
                             </span>
                           </summary>
                           <div className="lit-drug-group-body">
-                            {grp.items.map(({ item, matchKind }, idx) => (
+                            {excerptItems.map(({ item, matchKind }, idx) => (
                               <div key={`${grp.key}_${idx}`} className="lit-entry">
                                 <div className="lit-entry-top">
                                   <div className="lit-status">{item.status}</div>
@@ -985,6 +1074,20 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                                 </div>
                               </div>
                             ))}
+                            {linkOnlyItems.length > 0 && (
+                              <div className="lit-ref-links">
+                                <span className="lit-ref-links-lbl">
+                                  {excerptItems.length > 0 ? '국내 허가사항 확인' : '공식 허가사항 직접 확인'}
+                                </span>
+                                <div className="lit-ref-links-list">
+                                  {linkOnlyItems.map(({ item }, idx) => (
+                                    <a key={`${grp.key}_link_${idx}`} href={item.url} target="_blank" rel="noopener noreferrer">
+                                      {item.sourceLabel || `${item.drug} ↗`}
+                                    </a>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
                           </div>
                         </details>
                       );

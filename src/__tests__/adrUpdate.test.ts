@@ -9,6 +9,7 @@ import {
   buildTimelineFromCase,
   collectCaseDateAndFieldWarnings,
   computeReviewHash,
+  detectDrugVariantMismatchQuestions,
   detectLocalStyleAndTypoFixes,
   getDerivedSeverityRank,
   isConfirmOnlyProposal,
@@ -353,5 +354,93 @@ describe('adrUpdate structured parser, diff generator, date validation & backwar
     expect(updated.originalDetail).toBe('원본 합성 EMR 기록: 합성진통약오타 투약 후 어지럼 발생');
     expect(updated.detail).toBe('정돈된 합성 경과 본문: 합성진통서방정 세미 투약 후 어지럼 및 발한이 발생함.');
     expect(updated.fixes.some((fx) => fx.id === 'fx_orphaned')).toBe(false);
+  });
+
+  test('strips unknown placeholder indications and builds time-aligned timeline with suspect role and variant disambiguation', () => {
+    const parsed = parseAdrUpdateResponse('```adr-update\n' + JSON.stringify({
+      concomRows: [
+        { drug: '합성혈압약 5mg tab (amlodipine)', startDate: '2026-11-26', indication: '확인되지 않음', action: '용량변경없음' },
+        { drug: '합성진통주 1g IV (acetaminophen)', startDate: '2026-11-26', indication: '미상', action: '용량변경없음', note: '오심 발현(10:16) 이후 투여(10:33)' },
+      ],
+    }) + '\n```');
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.data.concomRows?.[0].indication).toBe('');
+    expect(parsed.data.concomRows?.[1].indication).toBe('');
+
+    const caseWithTimes: AdrCase = {
+      ...createBlankCase(),
+      detail: [
+        '이상반응: 오심',
+        '의심의약품: 울트라셋',
+        '# 2026-11-26',
+        '07:10',
+        ' - 합성혈압약 5mg tab (amlodipine)',
+        ' - ULTRACET ER SEMI tab (acetaminophen/tramadol)',
+        '10:16 nausea 호소함',
+        '10:33',
+        ' - 합성진통주 1g IV (acetaminophen)',
+        '23:00 nausea 없음',
+      ].join('\n'),
+      suspectRows: [
+        {
+          drug: 'ULTRACET ER SEMI tab (acetaminophen/tramadol)',
+          kpicQuery: 'ULTRACET ER SEMI',
+          dose: '1',
+          doseNote: '',
+          freq: '1',
+          interval: '1',
+          startDate: '2026-11-26',
+          endDate: '',
+          indication: '진통',
+          meddraCode: '',
+          action: '용량변경없음',
+          rechallenge: '재투여하지 않음',
+          lot: '',
+        },
+      ],
+      concomRows: parsed.data.concomRows || [],
+      adrRows: [
+        {
+          term: '오심',
+          meddra: '',
+          startDate: '2026-11-26',
+          endDate: '2026-11-26',
+          timeNote: '',
+          outcome: '회복됨',
+          sae: '비중대',
+          action: '용량변경없음',
+        },
+      ],
+    };
+
+    const tl = buildTimelineFromCase(caseWithTimes);
+    const ultracet = tl.find((e) => e.label.includes('ULTRACET'));
+    const amlodipine = tl.find((e) => e.label.includes('합성혈압약'));
+    const acetphen = tl.find((e) => e.label.includes('합성진통주'));
+    const nauseaOnset = tl.find((e) => e.label === '오심' && e.tag === '이상반응 발현');
+    const nauseaEnd = tl.find((e) => e.label === '오심' && e.tag === '회복됨');
+
+    expect(ultracet?.time).toBe('2026-11-26 07:10');
+    expect(ultracet?.role).toBe('suspect');
+    expect(amlodipine?.time).toBe('2026-11-26 07:10');
+    expect(amlodipine?.role).toBe('concom');
+    expect(ultracet?.pct).toBe(amlodipine?.pct); // 동시 투여 시각은 같은 x위치
+    expect(nauseaOnset?.time).toBe('2026-11-26 10:16');
+    expect(acetphen?.time).toBe('2026-11-26 10:33');
+    expect(nauseaEnd?.time).toBe('2026-11-26 23:00');
+    expect(tl.map((e) => e.time)).toEqual([
+      '2026-11-26 07:10',
+      '2026-11-26 07:10',
+      '2026-11-26 10:16',
+      '2026-11-26 10:33',
+      '2026-11-26 23:00',
+    ]);
+
+    const variantQs = detectDrugVariantMismatchQuestions(caseWithTimes.detail, '', []);
+    expect(variantQs).toHaveLength(1);
+    expect(variantQs[0].question).toContain('울트라셋');
+    expect(variantQs[0].question).toContain('ULTRACET ER SEMI tab');
+    expect(variantQs[0].options[0].replaceOrig).toBe('울트라셋');
   });
 });

@@ -153,6 +153,23 @@ fn extract_dosage_form_tag(text: &str) -> Option<&'static str> {
     None
 }
 
+fn extract_variant_tag(text: &str) -> Option<&'static str> {
+    let low = text.to_lowercase();
+    if low.contains("세미") || Regex::new(r"\bsemi\b").ok()?.is_match(&low) {
+        return Some("semi");
+    }
+    if low.contains("주니어") || Regex::new(r"\bjr\b").ok()?.is_match(&low) {
+        return Some("jr");
+    }
+    if low.contains("포르테") || Regex::new(r"\bforte\b").ok()?.is_match(&low) {
+        return Some("forte");
+    }
+    if Regex::new(r"\bds\b").ok()?.is_match(&low) {
+        return Some("ds");
+    }
+    None
+}
+
 fn extract_company_stem(text: &str) -> Option<String> {
     let prefixes = [
         "유한", "명문", "종근당", "한미", "대웅", "삼아", "녹십자", "보령", "일동", "동아",
@@ -203,6 +220,7 @@ pub fn parse_data_go_kr_adverse_for(
         .to_string();
     let q_strength = extract_strength_token(query_drug);
     let q_form = extract_dosage_form_tag(query_drug);
+    let q_variant = extract_variant_tag(query_drug);
     let q_company = extract_company_stem(query_drug);
 
     let mut best: Option<(i32, usize, String, Option<String>)> = None;
@@ -245,6 +263,12 @@ pub fn parse_data_go_kr_adverse_for(
                     Some(_) => score -= 10,
                     None => {}
                 }
+            }
+            let c_variant = extract_variant_tag(name);
+            match (q_variant, c_variant) {
+                (Some(qv), Some(cv)) if qv == cv => score += 25,
+                (Some(_), Some(_)) | (Some(_), None) | (None, Some(_)) => score -= 15,
+                (None, None) => {}
             }
         }
         if let Some(ref qc) = q_company {
@@ -295,7 +319,11 @@ pub fn select_reaction_paragraph(label: &serde_json::Value, reaction_hint: Optio
     }
     let first = *candidates.first()?;
     let hint_raw = reaction_hint.unwrap_or("").to_lowercase();
-    let hint_tokens: Vec<String> = hint_raw
+    let translated_hint = extract_reaction_pubmed_term(reaction_hint)
+        .unwrap_or_default()
+        .to_lowercase();
+    let combined_hint = format!("{hint_raw} {translated_hint}");
+    let hint_tokens: Vec<String> = combined_hint
         .split(|c: char| !c.is_alphanumeric())
         .map(|t| t.trim().to_string())
         .filter(|t| t.len() >= 2)
@@ -335,6 +363,17 @@ const KO_EN_GENERIC_MAP: &[(&[&str], &str)] = &[
     (&["벨케이드", "velcade"], "bortezomib"),
     (&["덱사메타손"], "dexamethasone"),
     (&["노바스크", "암로디핀"], "amlodipine"),
+    (&["트리돌", "트라마돌", "tridol"], "tramadol"),
+    (&["울트라세트", "울트라셋", "울트라샛", "ultracet"], "tramadol"),
+    (&["맥페란", "메토클로프라미드", "macperan"], "metoclopramide"),
+    (&["나세아", "라모세트론", "nasea"], "ramosetron"),
+    (&["세파제돈", "cefazedone"], "cefazedone"),
+    (&["네비레트", "네비볼롤", "nebilet"], "nebivolol"),
+    (&["카나브", "피마사르탄", "kanarb"], "fimasartan"),
+    (&["플라빅스", "클로피도그렐", "plavix"], "clopidogrel"),
+    (&["판토라인", "판토프라졸", "pantoline"], "pantoprazole"),
+    (&["에페시나스", "아세클로페낙", "epesinace"], "aceclofenac"),
+    (&["아세트펜", "acetphen"], "acetaminophen"),
     (&["피라진아미드"], "pyrazinamide"),
     (&["리팜핀", "리팜피신"], "rifampin"),
     (&["마이암부톨", "에탐부톨"], "ethambutol"),
@@ -359,8 +398,9 @@ const DRUG_NOISE_TOKENS: &[&str] = &[
     "iv", "sc", "sq", "im", "po", "sl", "pr", "inh", "top", "ophth", "it", "ia",
     "tab", "tabs", "tablet", "tablets", "cap", "caps", "capsule", "capsules",
     "inj", "injection", "sol", "solution", "susp", "suspension", "syr", "syrup",
-    "cream", "oint", "ointment", "patch", "vial", "amp", "ampoule", "prefilled", "syringe",
-    "sr", "er", "xr", "cr", "dr", "mr", "xl", "la", "od", "qd", "bid", "tid", "qid", "prn",
+    "premix", "cream", "oint", "ointment", "patch", "vial", "amp", "ampoule", "prefilled", "syringe",
+    "sr", "er", "xr", "cr", "dr", "mr", "xl", "la", "semi", "jr", "forte", "ds",
+    "od", "qd", "bid", "tid", "qid", "prn",
     "hcl", "hydrochloride", "sodium", "potassium", "calcium", "magnesium",
     "sulfate", "sulphate", "maleate", "besylate", "mesylate", "tartrate",
     "citrate", "phosphate", "acetate", "succinate", "fumarate", "nitrate",
@@ -425,46 +465,102 @@ fn clean_english_ingredient_segment(segment: &str) -> Option<String> {
     }
 }
 
-fn extract_english_from_segments(text: &str) -> Option<String> {
+fn collect_english_from_segments(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
     for part in text.split(['·', ',', ';', '/', '+']) {
         if let Some(cleaned) = clean_english_ingredient_segment(part) {
-            return Some(cleaned);
+            if !out.contains(&cleaned) {
+                out.push(cleaned);
+            }
         }
     }
-    None
+    out
 }
 
-fn extract_english_with_parens(text: &str) -> Option<String> {
+fn collect_english_with_parens(text: &str) -> Vec<String> {
     if text.trim().is_empty() {
-        return None;
+        return Vec::new();
     }
     let re_parens = Regex::new(r"\(([^)]*)\)").unwrap();
     for caps in re_parens.captures_iter(text) {
-        if let Some(found) = extract_english_from_segments(&caps[1]) {
-            return Some(found);
+        let found = collect_english_from_segments(&caps[1]);
+        if !found.is_empty() {
+            return found;
         }
     }
     let outside = re_parens.replace_all(text, " ");
-    extract_english_from_segments(&outside)
+    collect_english_from_segments(&outside)
 }
 
-/// 약물명과 힌트에서 OpenFDA/PubMed 조회에 사용할 영문 성분명을 추출한다.
-pub fn resolve_english_generic(drug_name: &str, generic_en: Option<&str>) -> Option<String> {
-    if let Some(en_raw) = generic_en {
-        if let Some(found) = extract_english_with_parens(en_raw) {
-            return Some(found);
+fn push_prioritized_ingredients(mut list: Vec<String>) -> Vec<String> {
+    if list.len() > 1 {
+        if let Some(idx) = list.iter().position(|x| x != "acetaminophen" && x != "paracetamol") {
+            if idx > 0 {
+                let active = list.remove(idx);
+                list.insert(0, active);
+            }
         }
     }
-    if let Some(found) = extract_english_with_parens(drug_name) {
-        return Some(found);
+    list.truncate(2);
+    list
+}
+
+/// 복합제를 포함해 OpenFDA·PubMed 조회에 사용할 영문 성분명 목록(최대 2종, 주성분 우선)을 추출한다.
+pub fn resolve_english_ingredients(drug_name: &str, generic_en: Option<&str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if let Some(en_raw) = generic_en {
+        for cand in collect_english_with_parens(en_raw) {
+            if !out.contains(&cand) {
+                out.push(cand);
+            }
+        }
+    }
+    for cand in collect_english_with_parens(drug_name) {
+        if !out.contains(&cand) {
+            out.push(cand);
+        }
     }
     let combined = format!("{} {}", generic_en.unwrap_or(""), drug_name).to_lowercase();
     for (keys, generic) in KO_EN_GENERIC_MAP {
         if keys.iter().any(|k| combined.contains(k)) {
-            return Some((*generic).to_string());
+            let g = (*generic).to_string();
+            if !out.contains(&g) {
+                out.push(g);
+            }
         }
     }
-    None
+    if (combined.contains("울트라세트") || combined.contains("울트라셋") || combined.contains("울트라샛") || combined.contains("ultracet"))
+        && !out.iter().any(|x| x == "acetaminophen")
+    {
+        out.push("acetaminophen".to_string());
+    }
+    push_prioritized_ingredients(out)
+}
+
+/// 약물명과 힌트에서 OpenFDA/PubMed 조회에 사용할 대표 영문 성분명을 추출한다.
+pub fn resolve_english_generic(drug_name: &str, generic_en: Option<&str>) -> Option<String> {
+    resolve_english_ingredients(drug_name, generic_en).into_iter().next()
+}
+
+pub fn is_link_only_placeholder(item: &LiteratureItem) -> bool {
+    let status = item.status.trim();
+    status.contains("본문 미추출")
+        || status == "직접 링크 연결됨"
+        || status == "허가사항 직접 확인"
+}
+
+fn openfda_generic_matches_ingredient(label: &serde_json::Value, ingredient: &str) -> bool {
+    let Ok(word_re) = Regex::new(&format!(r"(?i)\b{}\b", regex::escape(ingredient.trim()))) else {
+        return false;
+    };
+    label["openfda"]["generic_name"]
+        .as_array()
+        .is_some_and(|names| {
+            names
+                .iter()
+                .filter_map(|n| n.as_str())
+                .any(|name| word_re.is_match(name))
+        })
 }
 
 /// 이상반응 힌트에서 PubMed 검색용 영문 키워드를 추출하거나 핵심 ADR 한글 용어를 영문으로 매핑한다.
@@ -651,39 +747,47 @@ pub async fn fetch_live_literature(
         Some(build_kpic_item_from_body(drug_name, &kpic, &body))
     };
 
-    let english_name = resolve_english_generic(drug_name, generic_en);
+    let english_ingredients = resolve_english_ingredients(drug_name, generic_en);
+    let english_name = english_ingredients.first().cloned();
     let partner_en = partner.and_then(|p| resolve_english_generic(p, None));
     let fda = async {
-        let en = english_name.as_deref()?;
+        if english_ingredients.is_empty() {
+            return None;
+        }
         let fda_key_param = crate::llm::load_secret("openfda_api_key")
             .ok()
             .flatten()
             .map(|k| format!("&api_key={}", urlencoding::encode(k.trim())))
             .unwrap_or_default();
-        let query_url = format!(
-            "https://api.fda.gov/drug/label.json?search=openfda.generic_name:%22{}%22&limit=1{}",
-            urlencoding::encode(en),
-            fda_key_param
-        );
-        report(format!("OpenFDA 성분 라벨 조회 · {en}"));
-        if let Ok(resp) = client.get(&query_url).send().await {
-            if resp.status().is_success() {
-                if let Ok(json) = resp.json::<serde_json::Value>().await {
-                    let label = &json["results"][0];
-                    let matches = label["openfda"]["generic_name"].as_array().is_some_and(|names| names.iter().filter_map(|n| n.as_str()).any(|name| {
-                        name.eq_ignore_ascii_case(en) || [" sodium", " hydrochloride", " hemihydrate"].iter().any(|salt| name.eq_ignore_ascii_case(&format!("{en}{salt}")))
-                    }));
-                    if matches && label["id"].is_string() {
-                        if let Some(paragraph) = select_reaction_paragraph(label, reaction_hint) {
-                            let clean: String = paragraph.chars().take(420).collect();
-                            return Some(LiteratureItem {
-                                drug: format!("{} (OpenFDA)", en),
-                                role: "2순위 · FDA 라벨".into(),
-                                status: "외부 공신력 문헌 ✓".into(),
-                                quote: format!("“{}”", clean),
-                                source_label: format!("OpenFDA ({}) ↗", en),
-                                url: format!("https://api.fda.gov/drug/label.json?search=id:%22{}%22", urlencoding::encode(label["id"].as_str().unwrap_or_default())),
-                            });
+        for en in &english_ingredients {
+            let query_url = format!(
+                "https://api.fda.gov/drug/label.json?search=openfda.generic_name:%22{}%22&limit=3{}",
+                urlencoding::encode(en),
+                fda_key_param
+            );
+            report(format!("OpenFDA 성분 라벨 조회 · {en}"));
+            if let Ok(resp) = client.get(&query_url).send().await {
+                if resp.status().is_success() {
+                    if let Ok(json) = resp.json::<serde_json::Value>().await {
+                        if let Some(results) = json["results"].as_array() {
+                            for label in results {
+                                if openfda_generic_matches_ingredient(label, en) && label["id"].is_string() {
+                                    if let Some(paragraph) = select_reaction_paragraph(label, reaction_hint) {
+                                        let clean: String = paragraph.chars().take(420).collect();
+                                        return Some(LiteratureItem {
+                                            drug: format!("{en} (OpenFDA)"),
+                                            role: "2순위 · FDA 라벨".into(),
+                                            status: "외부 공신력 문헌 ✓".into(),
+                                            quote: format!("“{clean}”"),
+                                            source_label: format!("OpenFDA ({en}) ↗"),
+                                            url: format!(
+                                                "https://api.fda.gov/drug/label.json?search=id:%22{}%22",
+                                                urlencoding::encode(label["id"].as_str().unwrap_or_default())
+                                            ),
+                                        });
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -750,16 +854,17 @@ pub async fn fetch_live_literature(
 
     // Independent sources run together, while results keep their original priority.
     let (mfds, domestic_label, fda, pubmed_items) = tokio::join!(mfds, domestic_label, fda, pubmed);
-    let mut out: Vec<_> = [mfds, domestic_label, fda].into_iter().flatten().collect();
+    let verified_domestic = domestic_label.filter(|item| !is_link_only_placeholder(item));
+    let mut out: Vec<_> = [mfds, verified_domestic, fda].into_iter().flatten().collect();
     out.extend(pubmed_items);
 
     if out.is_empty() {
         out.push(LiteratureItem {
             drug: drug_name.to_string(),
             role: "1순위 · 약학정보원 / 식약처".into(),
-            status: "직접 링크 연결됨".into(),
-            quote: "약학정보원 또는 의약품안전나라 공식 상세 페이지에서 최신 허가사항 이상반응 원문을 확인하세요.".into(),
-            source_label: format!("{} ↗", drug_name),
+            status: "허가사항 직접 확인".into(),
+            quote: "자동 본문 추출을 지원하지 않는 품목입니다. 아래 공식 링크에서 허가사항 이상반응 원문을 확인하세요.".into(),
+            source_label: format!("{drug_name} ↗"),
             url: kpic,
         });
     }
@@ -929,5 +1034,62 @@ mod tests {
         let (snippet, label) = parse_data_go_kr_adverse_for(&json, "유한아세트아미노펜정 500mg").unwrap();
         assert!(snippet.contains("두드러기"));
         assert_eq!(label.as_deref(), Some("유한아세트아미노펜정 500밀리그램 (유한양행)"));
+    }
+
+    #[test]
+    fn extracts_multi_ingredients_prioritizing_tramadol_and_matches_openfda_combination() {
+        let ingredients = resolve_english_ingredients("합성진통서방정 세미 (acetaminophen/tramadol)", None);
+        assert_eq!(ingredients, vec!["tramadol".to_string(), "acetaminophen".to_string()]);
+        assert_eq!(
+            resolve_english_generic("울트라셋 이알 세미 서방정", None).as_deref(),
+            Some("tramadol")
+        );
+
+        let combo_label = serde_json::json!({
+            "openfda": {
+                "generic_name": ["ACETAMINOPHEN AND TRAMADOL HYDROCHLORIDE"]
+            },
+            "adverse_reactions": [
+                "The most common adverse reactions were dizziness, nausea, vomiting and somnolence."
+            ]
+        });
+        assert!(openfda_generic_matches_ingredient(&combo_label, "tramadol"));
+        assert!(openfda_generic_matches_ingredient(&combo_label, "acetaminophen"));
+        let picked = select_reaction_paragraph(&combo_label, Some("오심")).unwrap();
+        assert!(picked.to_lowercase().contains("nausea"));
+
+        let link_only = LiteratureItem {
+            drug: "합성약".into(),
+            role: "1순위".into(),
+            status: "직접 링크 연결됨 (본문 미추출)".into(),
+            quote: "".into(),
+            source_label: "".into(),
+            url: "".into(),
+        };
+        assert!(is_link_only_placeholder(&link_only));
+    }
+
+    #[test]
+    fn mfds_candidate_selection_distinguishes_er_semi_variants() {
+        let json = serde_json::json!({
+            "body": {
+                "items": [
+                    {
+                        "ITEM_NAME": "합성진통정",
+                        "ENTP_NAME": "합성제약",
+                        "seQesitm": "일반 정제 이상반응"
+                    },
+                    {
+                        "ITEM_NAME": "합성진통이알세미서방정",
+                        "ENTP_NAME": "합성제약",
+                        "seQesitm": "서방 세미 정제 이상반응"
+                    }
+                ]
+            }
+        });
+        let (plain_snip, _) = parse_data_go_kr_adverse_for(&json, "합성진통정").unwrap();
+        assert!(plain_snip.contains("일반 정제"));
+        let (semi_snip, _) = parse_data_go_kr_adverse_for(&json, "합성진통 ER SEMI 서방정").unwrap();
+        assert!(semi_snip.contains("서방 세미"));
     }
 }

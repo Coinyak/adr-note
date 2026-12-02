@@ -100,6 +100,7 @@ import {
   buildTimelineFromCase,
   collectCaseDateAndFieldWarnings,
   computeReviewHash,
+  detectDrugVariantMismatchQuestions,
   detectLocalStyleAndTypoFixes,
   getDerivedDrug,
   getDerivedSeverityRank,
@@ -1678,13 +1679,14 @@ export const App: React.FC = () => {
       // Local fallback stays spelling-only; clinical changes require an explicit
       // AI proposal against the exact source and remain subject to user review.
       const localFixes = detectLocalStyleAndTypoFixes(sourceText, customDict).filter((f) => f.type === 'spell' && f.orig !== f.sugg);
+      const localVariantQuestions = detectDrugVariantMismatchQuestions(sourceText, snap.rawEmr, []);
       if (!live.ok) {
         updateCaseById(snap.id, (prev) => ({
           ...prev,
           originalDetail: prev.originalDetail ?? prev.detail,
           fixes: localFixes,
-          editQuestions: [],
-          editQuestionItems: [],
+          editQuestions: localVariantQuestions.map((q) => q.question),
+          editQuestionItems: localVariantQuestions,
           pendingProposals: [],
           lastStep: 2,
         }));
@@ -1725,8 +1727,8 @@ export const App: React.FC = () => {
           ...prev,
           originalDetail: prev.originalDetail ?? prev.detail,
           fixes: localFixes,
-          editQuestions: [],
-          editQuestionItems: [],
+          editQuestions: localVariantQuestions.map((q) => q.question),
+          editQuestionItems: localVariantQuestions,
           pendingProposals: [],
           lastStep: 2,
         }));
@@ -1760,12 +1762,16 @@ export const App: React.FC = () => {
         parsed.warnings,
         { includeDetailProposal: true }
       );
+      const mergedQuestionItems = [
+        ...(parsed.data.questionItems || []),
+        ...detectDrugVariantMismatchQuestions(sourceText, snap.rawEmr, parsed.data.questionItems || []),
+      ];
       updateCaseById(snap.id, (prev) => ({
         ...prev,
         originalDetail: prev.originalDetail ?? prev.detail,
         fixes: aiFixes,
-        editQuestions: parsed.data.questions || [],
-        editQuestionItems: parsed.data.questionItems || [],
+        editQuestions: mergedQuestionItems.map((q) => q.question),
+        editQuestionItems: mergedQuestionItems,
         pendingProposals: proposals,
         lastStep: 2,
       }));

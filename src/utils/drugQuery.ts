@@ -1,13 +1,22 @@
 import type { AdrCase, LiteratureItem } from '../types/adr';
 import { isPlaceholderText } from './adrUpdate';
 
-const BUILTIN_KO_EN_GENERIC_MAP: Array<[readonly string[], string]> = [
+export const BUILTIN_KO_EN_GENERIC_MAP: Array<[readonly string[], string]> = [
   [['다잘렉스', 'darzalex'], 'daratumumab'],
   [['벨케이드', 'velcade'], 'bortezomib'],
   [['덱사메타손'], 'dexamethasone'],
   [['노바스크', '암로디핀'], 'amlodipine'],
   [['트리돌', '트라마돌', 'tridol'], 'tramadol'],
+  [['울트라세트', '울트라셋', '울트라샛', 'ultracet'], 'tramadol'],
   [['맥페란', '메토클로프라미드', 'macperan'], 'metoclopramide'],
+  [['나세아', '라모세트론', 'nasea'], 'ramosetron'],
+  [['세파제돈', 'cefazedone'], 'cefazedone'],
+  [['네비레트', '네비볼롤', 'nebilet'], 'nebivolol'],
+  [['카나브', '피마사르탄', 'kanarb'], 'fimasartan'],
+  [['플라빅스', '클로피도그렐', 'plavix'], 'clopidogrel'],
+  [['판토라인', '판토프라졸', 'pantoline'], 'pantoprazole'],
+  [['에페시나스', '아세클로페낙', 'epesinace'], 'aceclofenac'],
+  [['아세트펜', 'acetphen'], 'acetaminophen'],
   [['피라진아미드'], 'pyrazinamide'],
   [['리팜핀', '리팜피신'], 'rifampin'],
   [['마이암부톨', '에탐부톨'], 'ethambutol'],
@@ -31,7 +40,15 @@ const BRAND_TO_GENERIC_EN: Record<string, string> = {
   darzalex: 'daratumumab',
   velcade: 'bortezomib',
   tridol: 'tramadol',
+  ultracet: 'tramadol',
   macperan: 'metoclopramide',
+  nasea: 'ramosetron',
+  nebilet: 'nebivolol',
+  kanarb: 'fimasartan',
+  plavix: 'clopidogrel',
+  pantoline: 'pantoprazole',
+  epesinace: 'aceclofenac',
+  acetphen: 'acetaminophen',
   tylenol: 'acetaminophen',
   naropin: 'ropivacaine',
   pethidine: 'meperidine',
@@ -45,8 +62,9 @@ const NOISE_TOKENS = new Set([
   'iv', 'sc', 'sq', 'im', 'po', 'sl', 'pr', 'inh', 'top', 'ophth', 'it', 'ia',
   'tab', 'tabs', 'tablet', 'tablets', 'cap', 'caps', 'capsule', 'capsules',
   'inj', 'injection', 'sol', 'solution', 'susp', 'suspension', 'syr', 'syrup',
-  'cream', 'oint', 'ointment', 'patch', 'vial', 'amp', 'ampoule', 'prefilled', 'syringe',
-  'sr', 'er', 'xr', 'cr', 'dr', 'mr', 'xl', 'la', 'od', 'qd', 'bid', 'tid', 'qid', 'prn',
+  'premix', 'cream', 'oint', 'ointment', 'patch', 'vial', 'amp', 'ampoule', 'prefilled', 'syringe',
+  'sr', 'er', 'xr', 'cr', 'dr', 'mr', 'xl', 'la', 'semi', 'jr', 'forte', 'ds',
+  'od', 'qd', 'bid', 'tid', 'qid', 'prn',
   // Literature source labels
   'openfda', 'pubmed', 'dailymed', 'kpic', 'mfds', 'fda', 'ema',
   // Common pharmaceutical salts & modifiers
@@ -79,11 +97,17 @@ function cleanEnglishIngredient(segment: string): string | undefined {
 }
 
 function extractFromSegments(text: string): string | undefined {
+  const candidates: string[] = [];
   for (const part of text.split(/[·,;/+]/)) {
     const cleaned = cleanEnglishIngredient(part);
-    if (cleaned) return cleaned;
+    if (cleaned) candidates.push(cleaned);
   }
-  return undefined;
+  if (candidates.length === 0) return undefined;
+  if (candidates.length > 1) {
+    const nonAcetaminophen = candidates.find((c) => c !== 'acetaminophen' && c !== 'paracetamol');
+    if (nonAcetaminophen) return nonAcetaminophen;
+  }
+  return candidates[0];
 }
 
 function extractFromTextPriority(text: string): string | undefined {
@@ -215,13 +239,24 @@ export function collectCitationExpectedTerms(
   return terms;
 }
 
+export function isLinkOnlyLiteratureItem(item: Pick<LiteratureItem, 'status'>): boolean {
+  const status = (item.status || '').trim();
+  return (
+    status.includes('본문 미추출') ||
+    status === '직접 링크 연결됨' ||
+    status === '허가사항 직접 확인'
+  );
+}
+
 export type DrugIdentity = {
   raw: string;
   productStem: string;
   genericEn?: string;
   strength?: string;
   form?: string;
+  variant?: string;
   company?: string;
+  isGenericRef?: boolean;
 };
 
 const COMPANY_PREFIXES = [
@@ -255,13 +290,22 @@ function extractNormalizedStrength(text: string): string | undefined {
 
 function extractNormalizedForm(text: string): string | undefined {
   const cleaned = text.replace(/\((?:OpenFDA|PubMed|DailyMed|KPIC|MFDS)\)/gi, ' ');
-  if (/(?:서방정|서방|\b이알\b|\b(?:sr|er|xr|cr)\b)/i.test(cleaned)) return 'er_tab';
+  if (/(?:서방정|서방|이알|\b(?:sr|er|xr|cr)\b)/i.test(cleaned)) return 'er_tab';
   if (/(?:필름코팅정|제피정|정제|정(?![가-힣])|\btab(?:let)?s?\b)/i.test(cleaned)) return 'tab';
   if (/(?:캡슐|캅셀|\bcap(?:sule)?s?\b)/i.test(cleaned)) return 'cap';
   if (/(?:주사액|주사제|주사|주(?:\s|$|[0-9.(])|\b(?:inj(?:ection)?|iv|sc|sq|im)\b)/i.test(cleaned)) return 'inj';
   if (/(?:현탁액|시럽|내복액|액(?:\s|$|[0-9.(])|\b(?:sol(?:ution)?|syr(?:up)?|susp(?:ension)?)\b)/i.test(cleaned)) return 'sol';
   if (/(?:패치|패취|\bpatch\b)/i.test(cleaned)) return 'patch';
   if (/(?:연고|크림|\b(?:oint(?:ment)?|cream)\b)/i.test(cleaned)) return 'oint';
+  return undefined;
+}
+
+function extractNormalizedVariant(text: string): string | undefined {
+  const cleaned = text.replace(/\((?:OpenFDA|PubMed|DailyMed|KPIC|MFDS)\)/gi, ' ');
+  if (/(?:세미|\bsemi\b)/i.test(cleaned)) return 'semi';
+  if (/(?:주니어|\bjr\b)/i.test(cleaned)) return 'jr';
+  if (/(?:포르테|\bforte\b)/i.test(cleaned)) return 'forte';
+  if (/\bds\b/i.test(cleaned)) return 'ds';
   return undefined;
 }
 
@@ -309,17 +353,20 @@ export function parseDrugIdentity(text: string, kpicQuery?: string): DrugIdentit
   const company = extractNormalizedCompany(combined);
   const strength = extractNormalizedStrength(combined);
   const form = extractNormalizedForm(combined);
+  const variant = extractNormalizedVariant(combined);
   const genericEn = extractEnglishGeneric(raw, kpicQuery);
   const stemFromRaw = buildProductStem(raw, company);
   const stemFromKpic = kpicQuery ? buildProductStem(kpicQuery, company) : '';
   const productStem = stemFromRaw || stemFromKpic || genericEn || raw.toLowerCase();
-  return { raw, productStem, genericEn, strength, form, company };
+  const isGenericRef = /\((?:OpenFDA|PubMed|DailyMed)\)\s*$/i.test(raw);
+  return { raw, productStem, genericEn, strength, form, variant, company, isGenericRef };
 }
 
 function hasIdentityConflict(a: DrugIdentity, b: DrugIdentity): boolean {
   if (a.company && b.company && a.company !== b.company) return true;
   if (a.strength && b.strength && a.strength !== b.strength) return true;
   if (a.form && b.form && a.form !== b.form) return true;
+  if (!a.isGenericRef && !b.isGenericRef && (a.variant || '') !== (b.variant || '')) return true;
   return false;
 }
 
@@ -332,6 +379,7 @@ export interface GroupedLiteratureCard {
   company?: string;
   strength?: string;
   form?: string;
+  variant?: string;
   role: string;
   items: Array<{ item: LiteratureItem; matchKind: LiteratureGroupMatchKind }>;
 }
@@ -364,6 +412,7 @@ export function groupLiteratureByDrug(
       identity.productStem,
       identity.strength || '',
       identity.form || '',
+      identity.variant || '',
     ].join('::');
     if (seenAnchorKeys.has(key)) continue;
     seenAnchorKeys.add(key);
@@ -423,14 +472,16 @@ export function groupLiteratureByDrug(
     } else {
       // 보고서 행에 없는 문헌끼리도 함량/제형/회사가 충돌하지 않는 범위에서 제품/성분 기준으로 묶는다.
       const existingCompat = groups.find((grp) => {
-        const grpId: DrugIdentity = {
-          raw: grp.displayTitle,
-          productStem: parseDrugIdentity(grp.displayTitle).productStem,
-          genericEn: grp.genericEn,
-          strength: grp.strength,
-          form: grp.form,
-          company: grp.company,
-        };
+          const identityForCard = parseDrugIdentity(grp.displayTitle);
+          const grpId: DrugIdentity = {
+            ...identityForCard,
+            raw: grp.displayTitle,
+            genericEn: grp.genericEn,
+            strength: grp.strength,
+            form: grp.form,
+            variant: grp.variant ?? identityForCard.variant,
+            company: grp.company,
+          };
         if (hasIdentityConflict(grpId, itemIdentity)) return false;
         if (grpId.productStem && itemIdentity.productStem && grpId.productStem === itemIdentity.productStem) {
           return true;
@@ -452,6 +503,7 @@ export function groupLiteratureByDrug(
         itemIdentity.productStem || item.drug.trim().toLowerCase(),
         itemIdentity.strength || '',
         itemIdentity.form || '',
+        itemIdentity.variant || '',
       ].join('::')}`;
       displayTitle = item.drug.trim() || '의심약';
       identityForGroup = itemIdentity;
@@ -471,6 +523,7 @@ export function groupLiteratureByDrug(
         company: identityForGroup.company,
         strength: identityForGroup.strength,
         form: identityForGroup.form,
+        variant: identityForGroup.variant,
         role: item.role,
         items: [{ item, matchKind }],
       };

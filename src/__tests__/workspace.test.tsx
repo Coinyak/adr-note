@@ -4454,4 +4454,32 @@ describe('ADR Note workspace & home library integration', () => {
       chat.mockRestore();
     }
   });
+
+  test('renders KAERS highlights, time-grouped suspect timeline, clean link-only literature links, and Settings version footer', async () => {
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+
+    // 홈 -> 설정 (카드형 마지막 항목 버전 표시 + 자세한 설정 전환 후 마지막 항목 버전 표시)
+    fireEvent.click(screen.getByRole('button', { name: /설정/ }));
+    expect(await screen.findByTestId('card-settings-version-footer')).toHaveTextContent(/ADR Note v\d+\.\d+\.\d+/);
+    fireEvent.click(screen.getByRole('button', { name: '자세한 설정' }));
+    const detailedFooter = await screen.findByTestId('settings-version-footer');
+    expect(detailedFooter).toHaveTextContent(/ADR Note v\d+\.\d+\.\d+/);
+    expect(detailedFooter).toHaveTextContent(/마지막 업데이트:/);
+    fireEvent.click(screen.getByRole('button', { name: '업데이트 확인' }));
+    expect(await screen.findByTestId('update-version-info')).toHaveTextContent(/현재 버전/);
+    fireEvent.click(screen.getByRole('button', { name: '설정 닫기' }));
+
+    // 합성 c1 리뷰 화면에서 KAERS 강조·타임라인 그룹·문헌 링크 필터 확인
+    loadSamplesAndOpenFirstFromHome();
+    const rightPane = document.getElementById('rightPane') as HTMLElement;
+    const step3Btn = within(rightPane).queryByRole('button', { name: '③ 리뷰' });
+    if (step3Btn) fireEvent.click(step3Btn);
+
+    const kaersBox = await within(rightPane).findByTestId('kaers-summary-box');
+    expect(kaersBox.querySelectorAll('.kaers-hl').length).toBeGreaterThan(0);
+
+    const vertTl = within(rightPane).getByTestId('vertical-timeline');
+    expect(vertTl.querySelector('.tl-entry.suspect')).toBeInTheDocument();
+  });
 });

@@ -153,6 +153,27 @@ describe('보고서 전체 중대 보고 표시', () => {
     expect(facts?.saeHospitalization).toBe(false);
     expect(facts?.ctcaeGrade).toBe(0);
   });
+  test('명시적 용량변경없음 조치는 본문의 타 약제/PCA 중단 문구로 탈중단 호전(Probable)으로 과대 판정되지 않는다', () => {
+    const c = caseWith({
+      detail: '05:40 PCA 중단함. 07:10 합성진통서방정 투약, 10:16 오심 발현.',
+      adrRows: [
+        adrRow({ term: '오심', startDate: '2026-11-26', outcome: '회복됨', sae: '비중대', action: '용량변경없음' }),
+        adrRow({ term: '발한(식은땀)', startDate: '', outcome: '모름', sae: '비중대', action: '알 수 없음' }),
+      ],
+      suspectRows: [
+        suspectRow({ drug: '합성진통서방정 1T', startDate: '2026-11-26', action: '용량변경없음', rechallenge: '재투여하지 않음' }),
+      ],
+    });
+    const wholeFacts = deriveClinicalFacts(c);
+    expect(wholeFacts?.dechallengeImproved).toBeNull();
+
+    const nauseaFacts = deriveClinicalFactsForPair(c, c.adrRows[0], c.suspectRows[0]);
+    expect(nauseaFacts.dechallengeImproved).toBeNull();
+    expect(nauseaFacts.temporalOk).toBe(true);
+
+    const unconfirmedFacts = deriveClinicalFactsForPair(c, c.adrRows[1], c.suspectRows[0]);
+    expect(unconfirmedFacts.temporalOk).toBeNull();
+  });
 });
 
 describe('등급 표기 축약 헬퍼', () => {

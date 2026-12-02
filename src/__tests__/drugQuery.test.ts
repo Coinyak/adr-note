@@ -4,6 +4,7 @@ import {
   extractEnglishGeneric,
   groupLiteratureByDrug,
   hasCitationIdentifier,
+  isLinkOnlyLiteratureItem,
   parseDrugIdentity,
   resolveLiteratureTarget,
 } from '../utils/drugQuery';
@@ -160,5 +161,40 @@ describe('drugQuery', () => {
       },
     ]);
     expect(distinctProducts).toHaveLength(3);
+  });
+
+  test('keeps plain vs ER/SEMI brand variants separate and identifies link-only literature placeholders', () => {
+    const variants = groupLiteratureByDrug([
+      {
+        drug: '울트라셋정',
+        role: '1순위 · 식약처 API',
+        status: '실시간 확인됨 ✓',
+        quote: '일반 정제 허가사항',
+        sourceLabel: 'MFDS 1 ↗',
+        url: 'https://example.com/u1',
+      },
+      {
+        drug: '울트라셋 세미정',
+        role: '1순위 · 식약처 API',
+        status: '실시간 확인됨 ✓',
+        quote: '세미 정제 허가사항',
+        sourceLabel: 'MFDS 2 ↗',
+        url: 'https://example.com/u2',
+      },
+      {
+        drug: '울트라셋 이알 세미 서방정',
+        role: '1순위 · 식약처 API',
+        status: '실시간 확인됨 ✓',
+        quote: '이알 세미 서방정 허가사항',
+        sourceLabel: 'MFDS 3 ↗',
+        url: 'https://example.com/u3',
+      },
+    ]);
+    expect(variants).toHaveLength(3);
+
+    expect(extractEnglishGeneric('ULTRACET ER SEMI tab (acetaminophen/tramadol)')).toBe('tramadol');
+    expect(isLinkOnlyLiteratureItem({ status: '직접 링크 연결됨 (본문 미추출)' })).toBe(true);
+    expect(isLinkOnlyLiteratureItem({ status: '허가사항 직접 확인' })).toBe(true);
+    expect(isLinkOnlyLiteratureItem({ status: '외부 공신력 문헌 ✓' })).toBe(false);
   });
 });
