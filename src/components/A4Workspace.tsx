@@ -1094,7 +1094,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                     표현만 다듬기
                   </button>
                 )}
-                <button type="button" className="btn-xs" onClick={onOpenReportConfig}>의견 설정</button>
+                <button type="button" className="btn-xs" onClick={onOpenReportConfig}>평가 방식 · 규칙</button>
                 <button type="button" className="ico-btn" onClick={() => onCopyText(curCase.opinion, '검토의견을 복사했습니다.')} title="검토의견 복사">
                   <svg className="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
                 </button>
