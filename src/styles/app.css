@@ -1198,6 +1198,7 @@
     display: flex; align-items: center; justify-content: space-between;
     gap: 8px; margin-bottom: 8px;
   }
+  .review-causality-card > .card-head { flex-wrap: wrap; }
   .card-title { font-size: 12.5px; font-weight: 800; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
   .rule-badge-pill {
     padding: 2px 7px; border-radius: 99px; font-size: 10.5px; font-weight: 700;
