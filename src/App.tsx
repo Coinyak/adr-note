@@ -48,6 +48,7 @@ import {
   normalizeWritingSettings,
   type WritingDraftResult,
 } from './utils/a4Writing';
+import { captureWritingAnchor } from './utils/writingNotes';
 import './styles/app.css';
 import type {
   AdrCase,
@@ -81,6 +82,7 @@ import type {
   StyleRuleScope,
   UserRefItem,
   WorkflowStep,
+  WritingNoteAnchor,
 } from './types/adr';
 import {
   applyDeterministicOpinionStyle,
@@ -415,7 +417,13 @@ export const App: React.FC = () => {
     patientNames: string[];
   } | null>(null);
   const [phiPreviewOpen, setPhiPreviewOpen] = useState(false);
-  const [selectionQuote, setSelectionQuote] = useState<{ text: string; left: number; top: number } | null>(null);
+  const [selectionQuote, setSelectionQuote] = useState<{
+    text: string;
+    left: number;
+    top: number;
+    caseId: string;
+    noteAnchor: WritingNoteAnchor | null;
+  } | null>(null);
 
   const pendingPhiResolveRef = useRef<((decision: { proceed: boolean; extraMaskTerms: string[] }) => void) | null>(null);
 
@@ -639,16 +647,22 @@ export const App: React.FC = () => {
     const syncSelectionQuote = () => {
       const sel = window.getSelection();
       const txt = sel ? sel.toString().trim() : '';
-      if (txt.length >= 2 && sel && sel.rangeCount > 0) {
-        const rect = sel.getRangeAt(0).getBoundingClientRect();
+      const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+      const writingEditor = document.querySelector<HTMLElement>('[data-a4-writing-body]');
+      const noteAnchor = writingEditor && range ? captureWritingAnchor(writingEditor, range) : null;
+      if (range && (txt.length >= 2 || noteAnchor)) {
+        const rect = range.getBoundingClientRect();
         if (rect.width === 0 && rect.height === 0) {
           setSelectionQuote(null);
           return;
         }
+        const actionWidth = noteAnchor && txt.length >= 2 ? 210 : 110;
         setSelectionQuote({
           text: txt.slice(0, 120),
-          left: Math.max(16, Math.min(window.innerWidth - 130, rect.left + rect.width / 2 - 55)),
+          left: Math.max(16, Math.min(window.innerWidth - actionWidth - 16, rect.left + rect.width / 2 - actionWidth / 2)),
           top: Math.max(54, rect.top - 36),
+          caseId: curCaseIdRef.current,
+          noteAnchor,
         });
       } else {
         setSelectionQuote(null);
@@ -730,6 +744,11 @@ export const App: React.FC = () => {
 
   const updateCurCase = (updater: (prev: AdrCase) => AdrCase, pushUndo = false) => {
     updateCaseById(curCase.id, updater, pushUndo);
+  };
+
+  const addWritingNote = (anchor?: WritingNoteAnchor) => {
+    const note = { id: crypto.randomUUID(), text: '', ...(anchor ? { anchor } : {}) };
+    updateCurCase((current) => ({ ...current, writingNotes: [...(current.writingNotes ?? []), note] }), true);
   };
 
   const startMascotWork = (work: MascotWork) => {
@@ -3808,6 +3827,7 @@ export const App: React.FC = () => {
           docStyle={docStyle}
           onChangeDocStyle={updateDocStyle}
           writingSettings={writingSettings}
+          onAddWritingNote={addWritingNote}
           onSaveWritingSettings={(draft) => {
             const next = normalizeWritingSettings(draft);
             setWritingSettings(next);
@@ -4100,27 +4120,45 @@ export const App: React.FC = () => {
       </main>
 
       {selectionQuote && (
-        <button
-          type="button"
-          className="float-quote-btn show"
-          style={{ left: selectionQuote.left, top: selectionQuote.top }}
-          onMouseDown={(e) => {
-            e.preventDefault();
-            setChatOpen(true);
-            if (composerRef.current) {
-              const span = document.createElement('span');
-              span.className = 'chat-inline-quote';
-              span.setAttribute('contenteditable', 'false');
-              span.textContent = `"${selectionQuote.text}"`;
-              composerRef.current.appendChild(span);
-              composerRef.current.appendChild(document.createTextNode(' '));
-              composerRef.current.focus();
-            }
-            setSelectionQuote(null);
-          }}
-        >
-          채팅에 추가
-        </button>
+        <div className="float-selection-actions" style={{ left: selectionQuote.left, top: selectionQuote.top }}>
+          {selectionQuote.text.length >= 2 && (
+            <button
+              type="button"
+              className="float-quote-btn"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                setChatOpen(true);
+                if (composerRef.current) {
+                  const span = document.createElement('span');
+                  span.className = 'chat-inline-quote';
+                  span.setAttribute('contenteditable', 'false');
+                  span.textContent = `"${selectionQuote.text}"`;
+                  composerRef.current.appendChild(span);
+                  composerRef.current.appendChild(document.createTextNode(' '));
+                  composerRef.current.focus();
+                }
+                setSelectionQuote(null);
+              }}
+            >
+              채팅에 추가
+            </button>
+          )}
+          {curStep === 1 && selectionQuote.caseId === curCase.id && selectionQuote.noteAnchor && (
+            <button
+              type="button"
+              className="float-quote-btn"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                if (!selectionQuote.noteAnchor) return;
+                addWritingNote(selectionQuote.noteAnchor);
+                window.getSelection()?.removeAllRanges();
+                setSelectionQuote(null);
+              }}
+            >
+              메모에 추가
+            </button>
+          )}
+        </div>
       )}
 
         </>

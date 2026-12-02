@@ -9,12 +9,13 @@ import {
 interface A4WritingToolsProps {
   body: string;
   settings: WritingSettings;
+  onAddNote: () => void;
   onSave: (settings: WritingSettings) => void;
   onGenerate: (body: string, memo: string, signal: AbortSignal) => Promise<WritingDraftResult>;
   onApply: (body: string, draft: string) => boolean;
 }
 
-export function A4WritingTools({ body, settings, onSave, onGenerate, onApply }: A4WritingToolsProps) {
+export function A4WritingTools({ body, settings, onAddNote, onSave, onGenerate, onApply }: A4WritingToolsProps) {
   const panelId = useId();
   const [panel, setPanel] = useState<'settings' | 'writing' | null>(null);
   const [settingsDraft, setSettingsDraft] = useState(settings);
@@ -73,6 +74,7 @@ export function A4WritingTools({ body, settings, onSave, onGenerate, onApply }: 
   return (
     <div className="a4-writing-tools">
       <div className="a4-writing-actions">
+        <button type="button" className="btn-xs" onClick={() => onAddNote()}>+메모</button>
         <button type="button" className="btn-xs" aria-controls={panelId}
           aria-expanded={panel === 'settings'} onClick={() => openPanel('settings')}>
           쓰기 설정

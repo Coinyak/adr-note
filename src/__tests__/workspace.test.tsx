@@ -562,6 +562,61 @@ describe('ADR Note workspace & home library integration', () => {
     }
   });
 
+  test('A4 쓰기에서만 메모를 추가하고 드래그한 구절에 연결한다', async () => {
+    const save = vi.spyOn(tauriBridge, 'saveCaseSafe').mockResolvedValue(undefined);
+    const selection = window.getSelection()!;
+    try {
+      const { container } = render(<App />);
+      await act(async () => { await Promise.resolve(); });
+      openNewBlankInEditor();
+      const sheet = document.getElementById('a4Sheet')!;
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor')!;
+      expect(within(sheet).queryByRole('complementary', { name: '본문 메모' })).not.toBeInTheDocument();
+
+      fireEvent.click(within(sheet).getByRole('button', { name: '+메모' }));
+      const notes = within(sheet).getByRole('complementary', { name: '본문 메모' });
+      fireEvent.change(within(notes).getByRole('textbox', { name: '메모 1' }), { target: { value: '일반 메모' } });
+
+      const source = '앞 문장. 연결할 합성 구절. 뒤 문장.';
+      editor.textContent = source;
+      fireEvent.input(editor);
+      const range = document.createRange();
+      const start = source.indexOf('연결할 합성 구절');
+      range.setStart(editor.firstChild!, start);
+      range.setEnd(editor.firstChild!, start + '연결할 합성 구절'.length);
+      Object.defineProperty(range, 'getBoundingClientRect', { value: () => ({
+        left: 350, top: 260, width: 100, height: 20,
+      }) });
+      selection.removeAllRanges();
+      selection.addRange(range);
+      fireEvent.mouseUp(editor);
+
+      expect(screen.getByRole('button', { name: '채팅에 추가' })).toBeVisible();
+      fireEvent.click(screen.getByRole('button', { name: '메모에 추가' }));
+      fireEvent.change(within(notes).getByRole('textbox', { name: '메모 2' }), { target: { value: '구절에 연결한 메모' } });
+      expect(within(notes).getByRole('button', { name: '본문 위치 보기' })).toBeVisible();
+      expect(within(notes).getByText('연결할 합성 구절')).toBeVisible();
+      expect(within(notes).getByRole('textbox', { name: '메모 1' })).toHaveValue('일반 메모');
+      expect(editor).toHaveTextContent(source);
+
+      await waitFor(() => {
+        const saved = save.mock.calls.map((call) => JSON.parse(call[3]));
+        expect(saved.some((doc) => doc.writingNotes?.[1]?.text === '구절에 연결한 메모'
+          && doc.writingNotes[1].anchor?.text === '연결할 합성 구절')).toBe(true);
+      }, { timeout: 2500 });
+
+      fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+      expect(within(sheet).queryByRole('complementary', { name: '본문 메모' })).not.toBeInTheDocument();
+      expect(within(sheet).queryByRole('button', { name: '+메모' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: '메모에 추가' })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: '① 쓰기' }));
+      expect(within(sheet).getByRole('textbox', { name: '메모 2' })).toHaveValue('구절에 연결한 메모');
+    } finally {
+      selection.removeAllRanges();
+      save.mockRestore();
+    }
+  });
+
   test('keeps a written draft compact and reopens a text-only draft saved before lastStep', async () => {
     const legacy = { ...createBlankCase(), id: 'blank_legacy', isBlank: false, lastStep: undefined, detail: '이전 초안' };
     const load = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([JSON.stringify(legacy)]);

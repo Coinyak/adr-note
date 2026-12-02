@@ -750,6 +750,35 @@
     background: var(--surface); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere;
   }
 
+  .a4-sec.a4-with-writing-notes { flex-flow: row wrap; align-items: flex-start; gap: 8px 12px; }
+  .a4-with-writing-notes > .a4-sec-head { flex: 0 0 100%; }
+  .a4-with-writing-notes > .a4-editor { flex: 3 1 252px; min-width: 0; }
+  .a4-writing-notes { flex: 1 1 130px; min-width: 0; display: grid; gap: 10px; }
+  .a4-sticky-note {
+    position: relative; display: grid; gap: 5px; min-width: 0; padding: 8px 9px 10px;
+    color: #4c3813; background: #fff1ab; border: 1px solid #d1aa48; border-radius: 2px 2px 9px 2px;
+    box-shadow: 0 2px 5px rgba(86, 59, 9, .18);
+  }
+  .a4-sticky-note::after {
+    content: ''; position: absolute; right: 0; bottom: 0; width: 10px; height: 10px;
+    background: linear-gradient(135deg, #cfad54 50%, transparent 51%); pointer-events: none;
+  }
+  .a4-sticky-note.active { outline: 2px solid #9f6214; }
+  .a4-sticky-note header { display: flex; justify-content: space-between; align-items: center; gap: 4px; font-size: 11px; }
+  .a4-sticky-note .icon-xs { color: inherit; }
+  .a4-sticky-note textarea {
+    width: 100%; min-width: 0; resize: vertical; padding: 4px; border: 1px solid transparent;
+    color: inherit; background: transparent; font: inherit; font-size: 12px; line-height: 1.45;
+  }
+  .a4-sticky-note textarea::placeholder { color: #685123; }
+  .a4-sticky-note textarea:focus-visible { outline: 1px solid #8b5a24; border-radius: 4px; }
+  .a4-sticky-anchor { display: grid; justify-items: start; gap: 4px; font-size: 11px; overflow-wrap: anywhere; }
+  .a4-sticky-anchor q { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .a4-sticky-anchor small { font-size: inherit; }
+  .a4-sticky-anchor .btn-xs { background: #fff8d0; border-color: #b18b39; color: #4c3813; }
+  .a4-editor::highlight(adr-writing-note) { background-color: #ffdf72; color: #33250a; }
+  .a4-editor::highlight(adr-writing-note-active) { background-color: #efa93e; color: #33250a; }
+
   /* BLANK SHEET MODE (TRULY CLEAN WHITE PAGE) */
   .blank-helper-bar { display: none; justify-content: flex-end; gap: 6px; margin-bottom: -6px; }
   .a4-sheet.blank-mode .blank-helper-bar { display: flex; }
@@ -1175,15 +1204,15 @@
   }
 
   /* FLOATING DRAG-TO-CHAT BUTTON (WORKS ABOVE MODALS TOO) */
+  .float-selection-actions { position: fixed; z-index: 110; display: flex; flex-wrap: wrap; gap: 4px; }
   .float-quote-btn {
-    position: fixed; z-index: 110; display: none;
+    display: inline-flex;
     padding: 6px 11px; border-radius: 99px;
     background: var(--ink); color: #fff;
     font-size: 11.5px; font-weight: 700;
     box-shadow: 0 6px 18px rgba(15, 23, 42, .24);
     align-items: center; gap: 5px;
   }
-  .float-quote-btn.show { display: inline-flex; }
   .float-quote-btn:hover { background: var(--accent); }
 
   /* ================= RIGHT REVIEW & EDITING PANE ================= */

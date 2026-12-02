@@ -7,7 +7,7 @@ import {
   KAERS_SAE_OPTS,
   kpicUrl,
 } from '../constants/kaers';
-import type { AdrCase, DocFont, DocStyle, FixSuggestion, ReportConfig, StyleRuleScope, WorkflowStep, WritingSettings } from '../types/adr';
+import type { AdrCase, DocFont, DocStyle, FixSuggestion, ReportConfig, StyleRuleScope, WorkflowStep, WritingNote, WritingSettings } from '../types/adr';
 import {
   computeReviewHash,
   isEndBeforeStart,
@@ -32,6 +32,7 @@ import { formatDateDigits, formatMeddraKoCode } from '../utils/ruleEngine';
 import { updatePatientInfoValue } from '../utils/patientInfo';
 import { calculateRubyLabelLayout, getRubyNaturalWidth, toRubyCssPixels } from '../utils/rubyLayout';
 import type { WritingDraftResult } from '../utils/a4Writing';
+import { A4WritingNotes } from './A4WritingNotes';
 import { A4WritingTools } from './A4WritingTools';
 import { NaranjoItemList, PairEvalGrid } from './PairEvalDetail';
 
@@ -41,6 +42,8 @@ export const DOC_FONT_STACKS: Record<DocFont, { label: string; stack: string }> 
   myeongjo: { label: '명조', stack: "'AppleMyungjo', 'Nanum Myeongjo', 'NanumMyeongjo', 'Batang', serif" },
   mono: { label: '고정폭', stack: "'D2Coding', 'SF Mono', Menlo, Consolas, monospace" },
 };
+
+const EMPTY_WRITING_NOTES: WritingNote[] = [];
 
 const OPINION_STYLE_SCOPE_DESCRIPTIONS: Record<StyleRuleScope, string> = {
   case: '앱을 열어 둔 동안 이 보고서에서만 규칙을 사용합니다.',
@@ -78,6 +81,7 @@ interface A4WorkspaceProps {
   docStyle: DocStyle;
   onChangeDocStyle: (next: DocStyle) => void;
   writingSettings: WritingSettings;
+  onAddWritingNote: () => void;
   onSaveWritingSettings: (settings: WritingSettings) => void;
   onGenerateWritingDraft: (body: string, memo: string, signal: AbortSignal) => Promise<WritingDraftResult>;
   onApplyWritingDraft: (body: string, draft: string) => boolean;
@@ -128,6 +132,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   docStyle,
   onChangeDocStyle,
   writingSettings,
+  onAddWritingNote,
   onSaveWritingSettings,
   onGenerateWritingDraft,
   onApplyWritingDraft,
@@ -195,6 +200,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const displayedDetail = curStep === 1
     ? curCase.originalDetail ?? curCase.detail
     : curCase.detail;
+  const writingNotes = curCase.writingNotes ?? EMPTY_WRITING_NOTES;
 
   useEffect(() => {
     if (titleRef.current && document.activeElement !== titleRef.current) {
@@ -692,6 +698,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
             key={curCase.id}
             body={displayedDetail}
             settings={writingSettings}
+            onAddNote={onAddWritingNote}
             onSave={onSaveWritingSettings}
             onGenerate={onGenerateWritingDraft}
             onApply={onApplyWritingDraft}
@@ -961,7 +968,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
 
         {/* 3. 상세내용 */}
         {reportConfig.sections.detail && (
-          <div className="a4-sec" data-asec="detail">
+          <div className={`a4-sec${curStep === 1 && writingNotes.length > 0 ? ' a4-with-writing-notes' : ''}`} data-asec="detail">
             <div className="a4-sec-head">
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 <div className="a4-sec-title">3. 상세내용</div>
@@ -995,6 +1002,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
               spellCheck={false}
               data-placeholder="경과를 입력하거나 AI 도우미에 EMR을 붙여넣으세요."
               aria-label={curStep === 1 ? '쓰기 원문' : '상세내용'}
+              data-a4-writing-body={curStep === 1 ? true : undefined}
               onCompositionStart={() => { composingRef.current = true; }}
               onCompositionEnd={(e) => {
                 composingRef.current = false;
@@ -1090,6 +1098,22 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                   );
                 })}
               </div>
+            )}
+            {curStep === 1 && (
+              <A4WritingNotes
+                key={curCase.id}
+                body={displayedDetail}
+                editorRef={detailRef}
+                notes={writingNotes}
+                onChange={(id, text) => onUpdateCase((current) => ({
+                  ...current,
+                  writingNotes: current.writingNotes?.map((note) => note.id === id ? { ...note, text } : note),
+                }))}
+                onRemove={(id) => onUpdateCase((current) => ({
+                  ...current,
+                  writingNotes: current.writingNotes?.filter((note) => note.id !== id),
+                }), true)}
+              />
             )}
           </div>
         )}
