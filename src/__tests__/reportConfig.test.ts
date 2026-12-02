@@ -123,6 +123,8 @@ describe('report config normalization', () => {
         ending: 'polite',
       }],
       activeEvaluationProfileId: 'profile_1',
+      activeEvaluationCriteria: '병용약 감별 기준 우선 적용',
+      activeEvaluationProfileName: '합성 프로필',
     });
   });
 
@@ -212,7 +214,24 @@ describe('report config normalization', () => {
     }, fallback);
 
     expect(normalized.activeEvaluationProfileId).toBeNull();
+    expect(normalized.activeEvaluationCriteria).toBe('');
+    expect(normalized.activeEvaluationProfileName).toBe('');
     expect(getEvaluationSelectionValue('strict', normalized.evaluationProfiles, normalized.activeEvaluationProfileId)).toBe('strict');
     expect(getEvaluationSelectionValue('clinical', normalized.evaluationProfiles, 'kept_profile')).toBe(`${PROFILE_SELECT_PREFIX}kept_profile`);
+
+    // 저장만 한 뒤 재로딩해도 적용 중이던 기존 기준 스냅샷을 유지한다.
+    const editedUnapplied = normalizeReportConfig({
+      activeEvaluationProfileId: 'kept_profile',
+      activeEvaluationCriteria: '기존 적용 기준',
+      activeEvaluationProfileName: '팀 방식',
+      evaluationProfiles: [{
+        id: 'kept_profile',
+        name: '팀 방식 수정본',
+        criteria: '아직 적용하지 않은 새 기준',
+        policy: 'clinical',
+      }],
+    }, fallback);
+    expect(editedUnapplied.activeEvaluationCriteria).toBe('기존 적용 기준');
+    expect(editedUnapplied.activeEvaluationProfileName).toBe('팀 방식');
   });
 });

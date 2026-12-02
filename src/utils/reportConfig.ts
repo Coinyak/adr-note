@@ -34,6 +34,20 @@ function normalizedPolicy(value: unknown): PolicyMode {
   return value === 'strict' ? 'strict' : 'clinical';
 }
 
+function normalizeStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item !== 'string') continue;
+    const clean = item.trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+  }
+  return out;
+}
+
 function normalizeEvaluationProfiles(value: unknown, fallback: ReportConfig): EvaluationProfile[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item, index) => {
@@ -43,10 +57,12 @@ function normalizeEvaluationProfiles(value: unknown, fallback: ReportConfig): Ev
     const legacyAcademic = raw.policy === 'academic';
     const evalTools = asRecord(raw.evalTools);
     const opinionParts = asRecord(raw.opinionParts);
+    const styleRules = normalizeStringArray(raw.styleRules);
     return [{
       id: typeof raw.id === 'string' && raw.id.trim() ? raw.id : `evaluation_profile_${index}`,
       name,
       criteria: typeof raw.criteria === 'string' ? raw.criteria.trim() : '',
+      ...(styleRules.length > 0 ? { styleRules } : {}),
       policy: legacyAcademic ? 'clinical' : normalizedPolicy(raw.policy),
       evalTools: {
         who: typeof evalTools?.who === 'boolean' ? evalTools.who : fallback.evalTools.who,
@@ -85,6 +101,22 @@ export function normalizeReportConfig(value: unknown, fallback: ReportConfig): R
   const activeEvaluationProfileId = rawActiveId && evaluationProfiles.some((profile) => profile.id === rawActiveId)
     ? rawActiveId
     : null;
+  const activeProfile = getActiveEvaluationProfile(evaluationProfiles, activeEvaluationProfileId);
+  const activeEvaluationCriteria = activeProfile
+    ? typeof raw?.activeEvaluationCriteria === 'string'
+      ? raw.activeEvaluationCriteria.trim()
+      : (activeProfile.criteria || '')
+    : '';
+  const activeEvaluationProfileName = activeProfile
+    ? typeof raw?.activeEvaluationProfileName === 'string' && raw.activeEvaluationProfileName.trim()
+      ? raw.activeEvaluationProfileName.trim()
+      : activeProfile.name
+    : '';
+  const activeEvaluationStyleRules = activeProfile
+    ? Array.isArray(raw?.activeEvaluationStyleRules)
+      ? normalizeStringArray(raw.activeEvaluationStyleRules)
+      : [...(activeProfile.styleRules ?? [])]
+    : [];
 
   return {
     sections: {
@@ -116,6 +148,9 @@ export function normalizeReportConfig(value: unknown, fallback: ReportConfig): R
     customRules,
     evaluationProfiles,
     activeEvaluationProfileId,
+    activeEvaluationCriteria,
+    activeEvaluationProfileName,
+    ...(activeEvaluationStyleRules.length > 0 ? { activeEvaluationStyleRules } : {}),
   };
 }
 

@@ -66,7 +66,10 @@ export type SettingsTab = 'ai' | 'medicalApi' | 'report' | 'ref' | 'mcp' | 'upda
 
 export type EvaluationProfileDraft = Pick<EvaluationProfile, 'policy' | 'evalTools' | 'opinionParts' | 'ending'> & {
   criteria: string;
+  styleRules?: string[];
   profileId?: string | null;
+  profileName?: string;
+  evaluationProfiles?: EvaluationProfile[];
 };
 
 const isImeComposing = (e: React.KeyboardEvent): boolean => e.nativeEvent.isComposing || e.keyCode === 229;
@@ -419,14 +422,16 @@ export const Modals: React.FC<ModalsProps> = ({
     applyEvaluationConfigDraft({
       policy: profile.policy,
       criteria: profile.criteria || '',
+      styleRules: profile.styleRules ? [...profile.styleRules] : [],
       evalTools: { ...profile.evalTools },
       opinionParts: { ...profile.opinionParts },
       ending: profile.ending,
       profileId: profile.id,
+      profileName: profile.name,
     });
   };
 
-  const saveEvaluationProfile = () => {
+  const saveEvaluationProfile = (applyAfterSave = false) => {
     const name = evaluationProfileName.trim();
     if (!name) return;
     const nameKey = name.toLowerCase();
@@ -443,10 +448,12 @@ export const Modals: React.FC<ModalsProps> = ({
       : undefined;
     const source = evaluationProfileDraft;
     if (!source) return;
+    const nextStyleRules = source.styleRules ?? existing?.styleRules ?? [];
     const profile: EvaluationProfile = {
       id: existing?.id || `evaluation_profile_${Date.now()}`,
       name,
       criteria: source.criteria.trim(),
+      ...(nextStyleRules.length > 0 ? { styleRules: [...nextStyleRules] } : {}),
       policy: existing?.policy ?? 'clinical',
       evalTools: { ...source.evalTools },
       opinionParts: { ...source.opinionParts },
@@ -455,7 +462,21 @@ export const Modals: React.FC<ModalsProps> = ({
     const nextProfiles = existing
       ? evaluationProfiles.map((item) => item.id === existing.id ? profile : item)
       : [profile, ...evaluationProfiles];
-    setReportConfig({ ...reportConfig, evaluationProfiles: nextProfiles });
+    if (applyAfterSave) {
+      applyEvaluationConfigDraft({
+        policy: profile.policy,
+        criteria: profile.criteria || '',
+        styleRules: profile.styleRules ? [...profile.styleRules] : [],
+        evalTools: { ...profile.evalTools },
+        opinionParts: { ...profile.opinionParts },
+        ending: profile.ending,
+        profileId: profile.id,
+        profileName: profile.name,
+        evaluationProfiles: nextProfiles,
+      });
+    } else {
+      setReportConfig({ ...reportConfig, evaluationProfiles: nextProfiles });
+    }
     setShowEvaluationProfileForm(false);
     setEvaluationProfileName('');
     setEditingEvaluationProfileId(null);
@@ -465,14 +486,28 @@ export const Modals: React.FC<ModalsProps> = ({
     } else {
       restoreSaveEvaluationProfileFocusRef.current = true;
     }
-    onToast(existing ? '저장된 평가 방식을 수정했습니다.' : '현재 구성을 평가 방식으로 저장했습니다.');
+    onToast(
+      applyAfterSave
+        ? '평가 방식을 저장하고 적용했습니다.'
+        : existing
+          ? '저장된 평가 방식을 수정했습니다.'
+          : '현재 구성을 평가 방식으로 저장했습니다.',
+    );
   };
 
   const deleteEvaluationProfile = (id: string) => {
+    const deletingActive = reportConfig.activeEvaluationProfileId === id;
     setReportConfig({
       ...reportConfig,
       evaluationProfiles: evaluationProfiles.filter((profile) => profile.id !== id),
-      activeEvaluationProfileId: reportConfig.activeEvaluationProfileId === id ? null : reportConfig.activeEvaluationProfileId,
+      activeEvaluationProfileId: deletingActive ? null : reportConfig.activeEvaluationProfileId,
+      ...(deletingActive
+        ? {
+            activeEvaluationCriteria: '',
+            activeEvaluationProfileName: '',
+            activeEvaluationStyleRules: undefined,
+          }
+        : {}),
     });
     if (editingEvaluationProfileId === id) {
       setShowEvaluationProfileForm(false);
@@ -590,9 +625,15 @@ export const Modals: React.FC<ModalsProps> = ({
               <div style={{ display: 'grid', gap: 3, marginTop: 4 }}>
                 {activeProfile ? (
                   <>
-                    <strong style={{ fontSize: 11.5 }}>{activeProfile.name}</strong>
+                    <strong style={{ fontSize: 11.5 }}>
+                      {reportConfig.activeEvaluationProfileName?.trim() || activeProfile.name}
+                    </strong>
                     <p style={descriptionStyle}>
-                      {activeProfile.criteria?.trim() || '직접 정의한 평가 기준과 구성으로 리뷰·검토의견을 작성합니다.'}
+                      {(
+                        reportConfig.activeEvaluationCriteria !== undefined
+                          ? reportConfig.activeEvaluationCriteria
+                          : (activeProfile.criteria || '')
+                      ).trim() || '직접 정의한 평가 기준과 구성으로 리뷰·검토의견을 작성합니다.'}
                     </p>
                   </>
                 ) : (
@@ -756,7 +797,7 @@ export const Modals: React.FC<ModalsProps> = ({
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                <button type="button" className="btn-primary-sm" disabled={!evaluationProfileName.trim()} onClick={saveEvaluationProfile}>
+                <button type="button" className="btn-primary-sm" disabled={!evaluationProfileName.trim()} onClick={() => saveEvaluationProfile(false)}>
                   저장
                 </button>
                 <button type="button" className="btn-xs" onClick={cancelNewProfile}>취소</button>
@@ -784,6 +825,18 @@ export const Modals: React.FC<ModalsProps> = ({
                 const selectedTools = tools.filter(([key]) => profile.evalTools[key]).map(([, label]) => label);
                 const selectedOpinions = opinionParts.filter(([key]) => profile.opinionParts[key]).map(([, label]) => label);
                 const isActive = reportConfig.activeEvaluationProfileId === profile.id;
+                const appliedCriteria = (
+                  reportConfig.activeEvaluationCriteria !== undefined
+                    ? reportConfig.activeEvaluationCriteria
+                    : (profile.criteria || '')
+                ).trim();
+                const hasUnappliedChanges =
+                  isActive &&
+                  (policy !== profile.policy ||
+                    reportConfig.ending !== profile.ending ||
+                    appliedCriteria !== (profile.criteria || '').trim() ||
+                    JSON.stringify(reportConfig.evalTools) !== JSON.stringify(profile.evalTools) ||
+                    JSON.stringify(reportConfig.opinionParts) !== JSON.stringify(profile.opinionParts));
                 return (
                   <div
                     key={profile.id}
@@ -797,12 +850,18 @@ export const Modals: React.FC<ModalsProps> = ({
                         <span className="rule-badge-pill evaluation-badge-existing">기존</span>
                         <span className="lit-role-tag">사용자 정의</span>
                         {isActive && <span className="rule-badge-pill">적용 중</span>}
+                        {hasUnappliedChanges && <span className="lit-role-tag">수정됨 · 미적용</span>}
                       </div>
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--ink-soft)' }}>
                       {profile.criteria?.trim() && (
                         <>
                           기준: {profile.criteria}<br />
+                        </>
+                      )}
+                      {profile.styleRules && profile.styleRules.length > 0 && (
+                        <>
+                          표현 규칙: {profile.styleRules.join(' · ')}<br />
                         </>
                       )}
                       도구: {selectedTools.join(' · ') || '없음'}<br />
@@ -836,6 +895,7 @@ export const Modals: React.FC<ModalsProps> = ({
                           setEvaluationProfileDraft({
                             policy: profile.policy,
                             criteria: profile.criteria || '',
+                            styleRules: profile.styleRules ? [...profile.styleRules] : [],
                             evalTools: { ...profile.evalTools },
                             opinionParts: { ...profile.opinionParts },
                             ending: profile.ending,
@@ -869,7 +929,7 @@ export const Modals: React.FC<ModalsProps> = ({
                 <span className="rule-badge-pill">기존 방식 수정</span>
               </div>
               <p role="status" style={{ ...descriptionStyle, marginBottom: 8, color: 'var(--ink)' }}>
-                저장된 방식만 수정합니다. 위의 현재 적용 중인 설정은 바뀌지 않습니다.
+                ‘저장만’은 저장된 방식만 고치고 현재 적용 중인 설정과 문서를 유지하며, ‘저장 후 적용’은 저장과 동시에 현재 설정에 반영합니다.
               </p>
               <label style={{ display: 'grid', gap: 4, fontSize: 11.5, marginBottom: 10 }}>
                 평가 기준 · 판정 원칙
@@ -936,7 +996,7 @@ export const Modals: React.FC<ModalsProps> = ({
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && !isImeComposing(e)) {
                         e.preventDefault();
-                        saveEvaluationProfile();
+                        saveEvaluationProfile(false);
                       }
                     }}
                   />
@@ -945,21 +1005,18 @@ export const Modals: React.FC<ModalsProps> = ({
                   <button
                     type="button"
                     className="btn-primary-sm"
-                    onClick={() => {
-                      applyEvaluationConfigDraft({ ...evaluationProfileDraft, profileId: null });
-                      cancelProfileEdit();
-                      onToast('평가 방식을 적용했습니다.');
-                    }}
+                    disabled={!evaluationProfileName.trim()}
+                    onClick={() => saveEvaluationProfile(true)}
                   >
-                    적용
+                    저장 후 적용
                   </button>
                   <button
                     type="button"
                     className="btn-xs"
                     disabled={!evaluationProfileName.trim()}
-                    onClick={saveEvaluationProfile}
+                    onClick={() => saveEvaluationProfile(false)}
                   >
-                    수정 저장
+                    저장만
                   </button>
                   <button type="button" className="btn-xs" onClick={cancelProfileEdit}>취소</button>
                 </div>

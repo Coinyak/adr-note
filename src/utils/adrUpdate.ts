@@ -351,13 +351,64 @@ function parseChecklistItems(raw: unknown): CausalityChecklistItem[] | undefined
   return items.length > 0 ? items : undefined;
 }
 
+function extractBalancedFencedJson(
+  rawReply: string,
+): { rawJson: string; fullBlock: string } | null {
+  const openMatch = rawReply.match(/```(?:adr-update|json)\s*/i);
+  if (!openMatch || openMatch.index === undefined) return null;
+  const openStart = openMatch.index;
+  const afterOpen = openStart + openMatch[0].length;
+  const jsonStart = rawReply.indexOf('{', afterOpen);
+  if (jsonStart < 0 || rawReply.slice(afterOpen, jsonStart).trim().length > 0) return null;
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  let jsonEnd = -1;
+  for (let i = jsonStart; i < rawReply.length; i += 1) {
+    const ch = rawReply[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      depth += 1;
+    } else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        jsonEnd = i + 1;
+        break;
+      }
+    }
+  }
+  if (jsonEnd < 0) return null;
+
+  const rawJson = rawReply.slice(jsonStart, jsonEnd).trim();
+  const tail = rawReply.slice(jsonEnd);
+  const trailingFence = tail.match(/^\s*`+[^\r\n]*/) ?? tail.match(/^\s*$/);
+  const blockEnd = trailingFence ? jsonEnd + trailingFence[0].length : jsonEnd;
+  return {
+    rawJson,
+    fullBlock: rawReply.slice(openStart, blockEnd),
+  };
+}
+
 export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
   const adrMatch = rawReply.match(/```adr-update\s*([\s\S]*?)```/i);
   const jsonFallback =
     !adrMatch ? rawReply.match(/```json\s*([\s\S]*?)```/i) : null;
   const blockMatch = adrMatch || jsonFallback;
+  const balancedFallback = !blockMatch ? extractBalancedFencedJson(rawReply) : null;
 
-  if (!blockMatch) {
+  if (!blockMatch && !balancedFallback) {
     return {
       ok: false,
       reason: 'missing_block',
@@ -366,8 +417,9 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
     };
   }
 
-  const rawJson = blockMatch[1].trim();
-  const cleanReply = rawReply.replace(blockMatch[0], '').trim();
+  const rawJson = blockMatch ? blockMatch[1].trim() : balancedFallback!.rawJson;
+  const fullBlock = blockMatch ? blockMatch[0] : balancedFallback!.fullBlock;
+  const cleanReply = rawReply.replace(fullBlock, '').trim();
   let obj: Record<string, unknown>;
   try {
     obj = JSON.parse(rawJson) as Record<string, unknown>;

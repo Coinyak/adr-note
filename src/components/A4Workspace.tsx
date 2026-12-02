@@ -7,7 +7,7 @@ import {
   KAERS_SAE_OPTS,
   kpicUrl,
 } from '../constants/kaers';
-import type { AdrCase, DocFont, DocStyle, FixSuggestion, ReportConfig, WorkflowStep } from '../types/adr';
+import type { AdrCase, DocFont, DocStyle, FixSuggestion, ReportConfig, StyleRuleScope, WorkflowStep } from '../types/adr';
 import {
   computeReviewHash,
   isEndBeforeStart,
@@ -16,6 +16,13 @@ import {
   isValidDrugDate,
 } from '../utils/adrUpdate';
 import { shortNaranjoScore, shortWhoLabel } from '../utils/evalChecklist';
+import {
+  suggestEndingRuleFromDiff,
+  validateStyleOnlyRewrite,
+  type OpinionStylePreviewResult,
+  type StyleInvarianceCheck,
+} from '../utils/opinionStyle';
+import { getActiveEvaluationProfile } from '../utils/reportConfig';
 import { formatDateDigits, formatMeddraKoCode } from '../utils/ruleEngine';
 import { updatePatientInfoValue } from '../utils/patientInfo';
 import { calculateRubyLabelLayout, getRubyNaturalWidth, toRubyCssPixels } from '../utils/rubyLayout';
@@ -66,6 +73,18 @@ interface A4WorkspaceProps {
   onApplyFix?: (id: string) => void;
   onUndoFix?: (id: string) => void;
   onOpenReportConfig: () => void;
+  reportScopedRules?: string[];
+  opinionStyleBusy?: boolean;
+  canUndoOpinionStyle?: boolean;
+  onPreviewOpinionStyle?: (ruleText: string, baseOpinion: string) => Promise<OpinionStylePreviewResult>;
+  onApplyOpinionStyle?: (params: {
+    nextOpinion: string;
+    prevOpinion: string;
+    ruleText: string;
+    scope: StyleRuleScope;
+    check: StyleInvarianceCheck;
+  }) => void;
+  onUndoOpinionStyle?: () => void;
   onOpenKaers?: () => void;
   onOpenEvidence: () => void;
   onParsePatientInfo: () => void;
@@ -94,6 +113,12 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   onApplyFix,
   onUndoFix,
   onOpenReportConfig,
+  reportScopedRules = [],
+  opinionStyleBusy = false,
+  canUndoOpinionStyle = false,
+  onPreviewOpinionStyle,
+  onApplyOpinionStyle,
+  onUndoOpinionStyle,
   onOpenKaers,
   onOpenEvidence,
   onParsePatientInfo,
@@ -103,6 +128,12 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const [addingPatientField, setAddingPatientField] = useState(false);
   const [patientFieldName, setPatientFieldName] = useState('');
   const [editingDetailRaw, setEditingDetailRaw] = useState(false);
+  const [styleDrawerOpen, setStyleDrawerOpen] = useState(false);
+  const [styleRuleText, setStyleRuleText] = useState('');
+  const [styleScope, setStyleScope] = useState<StyleRuleScope>('case');
+  const [stylePreview, setStylePreview] = useState<OpinionStylePreviewResult | null>(null);
+  const [manualEditDiff, setManualEditDiff] = useState<{ before: string; after: string } | null>(null);
+  const opinionFocusSnapshotRef = useRef<string>('');
   const [expandedAdrEval, setExpandedAdrEval] = useState<number | null>(null);
   const [zoom, setZoom] = useState(100);
   const sheetRef = useRef<HTMLElement | null>(null);
@@ -163,6 +194,11 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
     setEditingDetailRaw(false);
     setAddingPatientField(false);
     setPatientFieldName('');
+    setStyleDrawerOpen(false);
+    setStyleRuleText('');
+    setStylePreview(null);
+    setManualEditDiff(null);
+    opinionFocusSnapshotRef.current = curCase.opinion;
     // Reset DOM text unconditionally when switching cases.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [curCase.id]);
@@ -173,8 +209,19 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
     .filter((m) => reportConfig.showRegNo || m.k !== '등록번호' || m.manual || m.v.trim() !== '');
 
   const pairEvals = curCase.evalSummary.pairEvals || [];
-
-  const activeRuleCount = (reportConfig.customRules || []).filter((r) => r.enabled).length;
+  const activeProfile = getActiveEvaluationProfile(
+    reportConfig.evaluationProfiles,
+    reportConfig.activeEvaluationProfileId,
+  );
+  const appliedProfileStyleRules = activeProfile
+    ? (reportConfig.activeEvaluationStyleRules ?? activeProfile.styleRules ?? [])
+    : [];
+  const activeRuleCount =
+    (reportConfig.customRules || []).filter((r) => r.enabled).length +
+    reportScopedRules.length +
+    appliedProfileStyleRules.length;
+  const effectiveStyleScope: StyleRuleScope =
+    styleScope === 'profile' && !activeProfile ? 'case' : styleScope;
   // Keep a new document's writing layout even after text makes it non-empty.
   // Older documents created by the blank-document flow have the same ID prefix.
   const simpleWrite = curCase.simpleWrite ?? curCase.id.startsWith('blank_');
@@ -1010,12 +1057,210 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                 )}
               </div>
               <div className="a4-sec-tools">
+                {onPreviewOpinionStyle && (
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    onClick={() => {
+                      setStylePreview(null);
+                      setStyleDrawerOpen((prev) => !prev);
+                    }}
+                  >
+                    표현만 다듬기
+                  </button>
+                )}
                 <button type="button" className="btn-xs" onClick={onOpenReportConfig}>의견 설정</button>
                 <button type="button" className="ico-btn" onClick={() => onCopyText(curCase.opinion, '검토의견을 복사했습니다.')} title="검토의견 복사">
                   <svg className="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
                 </button>
               </div>
             </div>
+            {manualEditDiff && !styleDrawerOpen && onApplyOpinionStyle && (
+              <div className="opinion-style-bar">
+                <span style={{ fontSize: 11.5, color: 'var(--ink-soft)' }}>
+                  고친 검토의견 표현을 규칙으로 남길 수 있습니다.
+                </span>
+                <button
+                  type="button"
+                  className="btn-xs primary"
+                  onClick={() => {
+                    const suggested = suggestEndingRuleFromDiff(manualEditDiff.before, manualEditDiff.after);
+                    const check = validateStyleOnlyRewrite({
+                      beforeCase: curCase,
+                      beforeOpinion: manualEditDiff.before,
+                      afterOpinion: manualEditDiff.after,
+                      ruleText: suggested,
+                    });
+                    setStyleRuleText(suggested);
+                    setStylePreview({
+                      ok: true,
+                      beforeOpinion: manualEditDiff.before,
+                      afterOpinion: manualEditDiff.after,
+                      source: 'manual',
+                      check,
+                    });
+                    setStyleDrawerOpen(true);
+                  }}
+                >
+                  이 표현을 규칙으로 저장
+                </button>
+              </div>
+            )}
+            {canUndoOpinionStyle && onUndoOpinionStyle && (
+              <div className="opinion-style-bar">
+                <span style={{ fontSize: 11.5, color: 'var(--ink-soft)' }}>
+                  방금 적용한 표현과 규칙을 한 번에 되돌릴 수 있습니다.
+                </span>
+                <button type="button" className="btn-xs" onClick={onUndoOpinionStyle}>
+                  되돌리기
+                </button>
+              </div>
+            )}
+            {styleDrawerOpen && (
+              <section className="opinion-style-panel" aria-label="표현 규칙 · 미리보기">
+                <p className="opinion-style-note">
+                  표·약물별 등급·판정 근거를 다시 계산하지 않고 검토의견 표현만 다듬습니다.
+                </p>
+                <div className="opinion-style-row">
+                  <input
+                    type="text"
+                    className="field-inp"
+                    aria-label="표현 규칙 내용"
+                    placeholder="예: 검토의견의 마지막 문장을 '평가합니다.'로 끝냅니다."
+                    value={styleRuleText}
+                    onChange={(e) => {
+                      const nextVal = e.target.value;
+                      setStyleRuleText(nextVal);
+                      if (stylePreview?.source === 'manual') {
+                        setStylePreview({
+                          ...stylePreview,
+                          check: validateStyleOnlyRewrite({
+                            beforeCase: curCase,
+                            beforeOpinion: stylePreview.beforeOpinion,
+                            afterOpinion: stylePreview.afterOpinion,
+                            ruleText: nextVal,
+                          }),
+                        });
+                      } else if (stylePreview) {
+                        setStylePreview(null);
+                      }
+                    }}
+                  />
+                </div>
+                <div className="opinion-style-scopes" role="radiogroup" aria-label="규칙 적용 범위">
+                  {(
+                    [
+                      ['case', '이번 문서만', false],
+                      ['profile', '현재 평가 방식', !activeProfile],
+                      ['global', '모든 문서', false],
+                    ] as const
+                  ).map(([val, label, disabled]) => (
+                    <label key={val} className={`opinion-style-scope-opt${disabled ? ' disabled' : ''}`}>
+                      <input
+                        type="radio"
+                        name={`opinionStyleScope_${curCase.id}`}
+                        value={val}
+                        checked={effectiveStyleScope === val}
+                        disabled={disabled}
+                        onChange={() => setStyleScope(val)}
+                      />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
+                <div className="opinion-style-actions">
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    disabled={opinionStyleBusy || !styleRuleText.trim() || !curCase.opinion.trim() || !onPreviewOpinionStyle}
+                    onClick={async () => {
+                      if (!onPreviewOpinionStyle) return;
+                      const baseText =
+                        stylePreview?.source === 'manual' && manualEditDiff
+                          ? manualEditDiff.before
+                          : curCase.opinion;
+                      const preview = await onPreviewOpinionStyle(styleRuleText, baseText);
+                      setStylePreview(preview);
+                    }}
+                  >
+                    {opinionStyleBusy ? '미리보기 생성 중…' : '미리보기'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-xs primary"
+                    disabled={
+                      opinionStyleBusy ||
+                      !stylePreview ||
+                      !stylePreview.check.ok ||
+                      !onApplyOpinionStyle
+                    }
+                    onClick={() => {
+                      if (!stylePreview || !onApplyOpinionStyle) return;
+                      onApplyOpinionStyle({
+                        nextOpinion: stylePreview.afterOpinion,
+                        prevOpinion: stylePreview.beforeOpinion,
+                        ruleText: styleRuleText,
+                        scope: effectiveStyleScope,
+                        check: stylePreview.check,
+                      });
+                      setStyleDrawerOpen(false);
+                      setStylePreview(null);
+                      setManualEditDiff(null);
+                    }}
+                  >
+                    적용
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    onClick={() => {
+                      setStyleDrawerOpen(false);
+                      setStylePreview(null);
+                    }}
+                  >
+                    닫기
+                  </button>
+                </div>
+                {stylePreview && (
+                  <div className="opinion-style-diff">
+                    <div className="opinion-style-diff-col">
+                      <div className="opinion-style-diff-head">
+                        <strong>변경 전</strong>
+                        <span>
+                          {stylePreview.check.metrics.beforeSentences}문장 · {stylePreview.check.metrics.beforeChars}자
+                        </span>
+                      </div>
+                      <p>{stylePreview.beforeOpinion}</p>
+                    </div>
+                    <div className="opinion-style-diff-col">
+                      <div className="opinion-style-diff-head">
+                        <strong>변경 후</strong>
+                        <span>
+                          {stylePreview.check.metrics.afterSentences}문장 · {stylePreview.check.metrics.afterChars}자
+                        </span>
+                      </div>
+                      <p>{stylePreview.afterOpinion}</p>
+                    </div>
+                    <div
+                      role="status"
+                      className={`opinion-style-status ${stylePreview.check.ok ? 'ok' : 'err'}`}
+                    >
+                      {stylePreview.check.ok ? (
+                        <>
+                          사실·약물별 등급·불확실성 유지 확인됨
+                          {stylePreview.check.warnings.length > 0 && (
+                            <span> ({stylePreview.check.warnings.join(' · ')})</span>
+                          )}
+                          {stylePreview.error && <span> · {stylePreview.error}</span>}
+                        </>
+                      ) : (
+                        <>적용 차단: {stylePreview.check.violations.join(' / ')}</>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
             <div
               ref={opinionRef}
               data-testid="opinion-editor"
@@ -1024,10 +1269,18 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
               suppressContentEditableWarning
               spellCheck={false}
               data-placeholder="리뷰를 실행하면 채워집니다."
+              onFocus={(e) => {
+                opinionFocusSnapshotRef.current =
+                  e.currentTarget.innerText ?? e.currentTarget.textContent ?? curCase.opinion;
+              }}
               onBlur={(e) => {
                 const txt = e.currentTarget.innerText ?? e.currentTarget.textContent ?? '';
                 if (txt !== curCase.opinion) {
+                  const beforeText = opinionFocusSnapshotRef.current || curCase.opinion;
                   onUpdateCase((p) => ({ ...p, opinion: txt, customOpinionEdited: true }), true);
+                  if (beforeText.trim() && txt.trim()) {
+                    setManualEditDiff({ before: beforeText, after: txt });
+                  }
                 }
               }}
             />

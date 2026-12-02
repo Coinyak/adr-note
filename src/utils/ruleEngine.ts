@@ -69,7 +69,8 @@ function getRuleFlags(reportConfig: ReportConfig): RuleFlags {
 }
 
 function formatOpinionParagraph(segs: string[], flags: RuleFlags): string {
-  const usedSegs = flags.shortSummary ? segs.slice(0, 2) : segs;
+  const usedSegs =
+    flags.shortSummary && segs.length > 2 ? [segs[0], segs[segs.length - 1]] : segs;
   let result = usedSegs
     .map((s) => {
       const clean = s.trim();

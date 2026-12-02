@@ -4,6 +4,8 @@ import type { AdrCase, AdrRow, ConcomRow, SuspectRow } from '../types/adr';
 import {
   deriveClinicalFacts,
   deriveClinicalFactsForPair,
+  deriveDechallengeImproved,
+  evaluateFactsLocalFallback,
   shortCtcaeLabel,
   shortNaranjoScore,
   shortWhoLabel,
@@ -187,5 +189,91 @@ describe('등급 표기 축약 헬퍼', () => {
     expect(shortNaranjoScore('4점 (Possible)')).toBe('4점');
     expect(shortNaranjoScore('10점 (Definite)')).toBe('10점');
     expect(shortNaranjoScore('미평가')).toBe('미평가');
+  });
+});
+
+describe('중단 후 호전(dechallengeImproved) 3상태 분리 및 로컬/백엔드 점수 일치', () => {
+  test('투여중지 후 회복됨·회복되지 않음·모름(미상)을 정확히 구분하고 알 수 없음에서는 본문 중단 문구를 추론하지 않는다', () => {
+    expect(deriveDechallengeImproved(true, '회복됨', '')).toBe(true);
+    expect(deriveDechallengeImproved(true, '회복중', '')).toBe(true);
+    expect(deriveDechallengeImproved(true, '회복되지 않음', '')).toBe(false);
+    expect(deriveDechallengeImproved(true, '모름', '')).toBeNull();
+    expect(deriveDechallengeImproved(true, '', '합성약A 중단. 이후 발진의 호전 여부는 미상.')).toBeNull();
+    expect(deriveDechallengeImproved(true, '', '합성약A 중단 후에도 발진이 지속되어 호전 없음.')).toBe(false);
+    expect(deriveDechallengeImproved(false, '회복됨', '중단 후 호전')).toBeNull();
+
+    const unknownCase = caseWith({
+      detail: '10월 1일 합성약A 투여, 10월 2일 발진 발생, 10월 3일 합성약A 중단. 이후 발진의 호전 여부는 미상.',
+      adrRows: [adrRow({ term: '발진', startDate: '2026-10-02', outcome: '모름', sae: '비중대' })],
+      suspectRows: [suspectRow({ drug: '합성약A', startDate: '2026-10-01', action: '투여중지', rechallenge: '재투여하지 않음' })],
+    });
+    expect(deriveClinicalFacts(unknownCase)?.dechallengeImproved).toBeNull();
+    expect(deriveClinicalFactsForPair(unknownCase, unknownCase.adrRows[0], unknownCase.suspectRows[0]).dechallengeImproved).toBeNull();
+
+    const notImprovedCase = caseWith({
+      detail: '10월 1일 합성약A 투여, 10월 2일 발진 발생, 10월 3일 합성약A 투여중지.',
+      adrRows: [adrRow({ term: '발진', startDate: '2026-10-02', outcome: '회복되지 않음', sae: '비중대' })],
+      suspectRows: [suspectRow({ drug: '합성약A', startDate: '2026-10-01', action: '투여중지' })],
+    });
+    expect(deriveClinicalFacts(notImprovedCase)?.dechallengeImproved).toBe(false);
+    expect(deriveClinicalFactsForPair(notImprovedCase, notImprovedCase.adrRows[0], notImprovedCase.suspectRows[0]).dechallengeImproved).toBe(false);
+
+    const unknownActionCase = caseWith({
+      detail: '다른 약제 중단 후 회복됨.',
+      adrRows: [adrRow({ term: '발진', startDate: '2026-10-02', outcome: '회복됨', sae: '비중대' })],
+      suspectRows: [suspectRow({ drug: '합성약B', startDate: '2026-10-01', action: '알 수 없음' })],
+    });
+    expect(deriveClinicalFacts(unknownActionCase)?.dechallengeImproved).toBeNull();
+  });
+
+  test('evaluateFactsLocalFallback은 causality.rs와 동일하게 호전 확인(+3)·호전 없음(-2)·미상(0) 및 감점을 계산한다', () => {
+    const base = {
+      temporalOk: true,
+      dechallengeImproved: true as boolean | null,
+      priorExposureAdr: false,
+      concomCanExplain: false,
+      nonDrugExplain: false,
+      labelStatus: 'labeled' as const,
+      rechallengeRecurred: null,
+      specificTestPositive: null,
+      placeboRecurred: null,
+      toxicLevelDetected: null,
+      doseDependent: true,
+      objectiveEvidence: true,
+      delayedAfterStop: false,
+      firstDoseIrr: true,
+      ctcaeGrade: 3,
+      saeHospitalization: false,
+      saeMedicallyImportant: true,
+    };
+
+    const improved = evaluateFactsLocalFallback(base, 'clinical');
+    expect(improved.kor).toBe('11점 (Probable)');
+    expect(improved.korItems[1].score).toBe(3);
+    expect(improved.who).toBe('Probable (상당히 확실함)');
+
+    const notImproved = evaluateFactsLocalFallback({ ...base, dechallengeImproved: false }, 'clinical');
+    expect(notImproved.kor).toBe('6점 (Probable)');
+    expect(notImproved.korItems[1].score).toBe(-2);
+    expect(notImproved.korItems[1].state).toBe('no');
+    expect(notImproved.who).toBe('Possible (가능함)');
+
+    const unknown = evaluateFactsLocalFallback({ ...base, dechallengeImproved: null }, 'clinical');
+    expect(unknown.kor).toBe('8점 (Probable)');
+    expect(unknown.korItems[1].score).toBe(0);
+    expect(unknown.korItems[1].state).toBe('na');
+    expect(unknown.who).toBe('Possible (가능함)');
+
+    const contra = evaluateFactsLocalFallback({
+      ...base,
+      temporalOk: false,
+      dechallengeImproved: false,
+      concomCanExplain: true,
+      nonDrugExplain: true,
+    }, 'clinical');
+    expect(contra.korItems[0].score).toBe(-3);
+    expect(contra.korItems[3].score).toBe(-3);
+    expect(contra.korItems[4].score).toBe(-1);
+    expect(contra.who).toBe('Unlikely (가능성 적음)');
   });
 });

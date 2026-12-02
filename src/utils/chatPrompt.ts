@@ -1,6 +1,76 @@
 import type { AdrCase, ChatScope, PathBCase, ReasoningEffort, ReportConfig, UserRefItem } from '../types/adr';
 import { getActiveEvaluationProfile } from './reportConfig';
 
+export const MAX_PROMPT_DETAIL_CHARS = 12000;
+
+export function formatBoundedReportText(
+  label: string,
+  text: string,
+  limit = MAX_PROMPT_DETAIL_CHARS,
+): {
+  block: string;
+  truncated: boolean;
+  totalChars: number;
+  includedChars: number;
+  omittedChars: number;
+} {
+  const trimmed = text.trim();
+  const totalChars = trimmed.length;
+  if (!trimmed) {
+    return { block: '', truncated: false, totalChars: 0, includedChars: 0, omittedChars: 0 };
+  }
+  if (totalChars <= limit) {
+    return {
+      block: `${label}:\n${trimmed}`,
+      truncated: false,
+      totalChars,
+      includedChars: totalChars,
+      omittedChars: 0,
+    };
+  }
+  const omittedChars = totalChars - limit;
+  const startOmitted = (limit + 1).toLocaleString();
+  const endOmitted = totalChars.toLocaleString();
+  return {
+    block: `${label}:\n${trimmed.slice(0, limit)}\n[입력 길이 안내: ${label} 전체 ${totalChars.toLocaleString()}자 중 앞 ${limit.toLocaleString()}자만 전달되었고, ${startOmitted}~${endOmitted}자(${omittedChars.toLocaleString()}자)는 생략되었습니다.]`,
+    truncated: true,
+    totalChars,
+    includedChars: limit,
+    omittedChars,
+  };
+}
+
+export function getPromptTruncationNotice(
+  curCase: AdrCase,
+  scope: ChatScope,
+  limit = MAX_PROMPT_DETAIL_CHARS,
+): string | null {
+  const parts: string[] = [];
+  const detailTrimmed = curCase.detail.trim();
+  const rawTrimmed = curCase.rawEmr.trim();
+  const includeRawEmr =
+    (scope === 'edit' && Boolean(rawTrimmed) && rawTrimmed !== detailTrimmed) ||
+    (scope === 'review' && !detailTrimmed && Boolean(rawTrimmed));
+  if (includeRawEmr) {
+    const rawRes = formatBoundedReportText('EMR 원문', rawTrimmed, limit);
+    if (rawRes.truncated) {
+      parts.push(
+        `EMR 원문(${rawRes.totalChars.toLocaleString()}자 중 ${(limit + 1).toLocaleString()}~${rawRes.totalChars.toLocaleString()}자 생략)`,
+      );
+    }
+  }
+  if (detailTrimmed) {
+    const detailRes = formatBoundedReportText('상세내용', detailTrimmed, limit);
+    if (detailRes.truncated) {
+      parts.push(
+        `상세내용(${detailRes.totalChars.toLocaleString()}자 중 ${(limit + 1).toLocaleString()}~${detailRes.totalChars.toLocaleString()}자 생략)`,
+      );
+    }
+  }
+  if (parts.length === 0) return null;
+  return `⚠ 입력 길이 제한(${limit.toLocaleString()}자)으로 ${parts.join(', ')} 범위는 AI 요청에서 제외되었습니다.`;
+}
+
 export function reasoningEffortNote(effort?: ReasoningEffort): string {
   if (effort === 'low') return '[추론 강도: 낮음]\n핵심 결론만 간결하고 빠르게 답한다.';
   if (effort === 'medium') return '[추론 강도: 보통]\n주요 근거를 확인해 균형 있게 답한다.';
@@ -123,9 +193,29 @@ export function buildReportSystemPrompt(params: {
     reportConfig.evaluationProfiles,
     reportConfig.activeEvaluationProfileId,
   );
-  const customEvaluationBlock = activeProfile?.criteria?.trim()
-    ? `[선택한 평가 방식: ${activeProfile.name}]\n${activeProfile.criteria.trim()}`
+  const appliedCriteria = activeProfile
+    ? (
+        reportConfig.activeEvaluationCriteria !== undefined
+          ? reportConfig.activeEvaluationCriteria
+          : (activeProfile.criteria || '')
+      ).trim()
     : '';
+  const appliedProfileName = activeProfile
+    ? reportConfig.activeEvaluationProfileName?.trim() || activeProfile.name
+    : '';
+  const appliedStyleRules = activeProfile
+    ? (reportConfig.activeEvaluationStyleRules ?? activeProfile.styleRules ?? [])
+        .map((r) => r.trim())
+        .filter(Boolean)
+    : [];
+  const customEvaluationBlock = [
+    appliedCriteria ? `[선택한 평가 방식: ${appliedProfileName}]\n${appliedCriteria}` : '',
+    appliedStyleRules.length > 0
+      ? `[선택한 평가 방식 표현 규칙]\n${appliedStyleRules.map((r) => `- ${r}`).join('\n')}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
   const refs = userRefs
     .filter((r) => r.summary.trim())
     .map((r) => `- [${r.role}] ${r.name}: ${r.summary.slice(0, 400)}`)
@@ -147,8 +237,13 @@ export function buildReportSystemPrompt(params: {
         curCase.suspectRows.length ? `의심약 표: ${JSON.stringify(curCase.suspectRows)}` : '',
         curCase.concomRows.length ? `병용약 표: ${JSON.stringify(curCase.concomRows)}` : '',
         curCase.adrRows.length ? `이상반응 표: ${JSON.stringify(curCase.adrRows)}` : '',
-        scope === 'edit' && curCase.rawEmr.trim() && curCase.rawEmr.trim() !== curCase.detail.trim() ? `EMR 원문:\n${curCase.rawEmr.slice(0, 12000)}` : '',
-        curCase.detail.trim() ? `상세내용:\n${curCase.detail.slice(0, scope === 'edit' ? 12000 : 1800)}` : '',
+        ((scope === 'edit' && curCase.rawEmr.trim() && curCase.rawEmr.trim() !== curCase.detail.trim()) ||
+          (scope === 'review' && !curCase.detail.trim() && curCase.rawEmr.trim()))
+          ? formatBoundedReportText('EMR 원문', curCase.rawEmr, MAX_PROMPT_DETAIL_CHARS).block
+          : '',
+        curCase.detail.trim()
+          ? formatBoundedReportText('상세내용', curCase.detail, MAX_PROMPT_DETAIL_CHARS).block
+          : '',
         curCase.opinion.trim() ? `검토의견:\n${curCase.opinion.slice(0, 1000)}` : '',
       ]
         .filter(Boolean)

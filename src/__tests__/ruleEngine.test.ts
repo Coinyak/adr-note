@@ -313,5 +313,13 @@ describe('KAERS constants & rule engine', () => {
       customRules: [{ id: 'w1', text: "WHO-UMC 단어는 언급하지 마라", enabled: true }],
     });
     expect(hiddenWho).not.toContain('WHO-UMC');
+
+    const shortSummaryOpinion = buildLocalProseOpinion(syntheticReviewCase, {
+      ...baseConfig,
+      ending: 'polite',
+      customRules: [{ id: 's1', text: '검토의견은 핵심만 쓰고 마지막에 등급을 적어 주세요.', enabled: true }],
+    });
+    expect(shortSummaryOpinion).toContain("WHO-UMC 'Probable'");
+    expect(shortSummaryOpinion).toContain('평가합니다.');
   });
 });
