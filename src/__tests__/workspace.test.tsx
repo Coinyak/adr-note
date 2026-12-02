@@ -4843,4 +4843,155 @@ describe('ADR Note workspace & home library integration', () => {
       llmSpy.mockRestore();
     }
   });
+
+  it('3단계 수정 차이 기반 AI 규칙 후보 제안 시 등급 고정 규칙을 걸러내고 평가 확인 질문 저장 및 되돌리기를 지원한다', async () => {
+    const initialOpinion =
+      '오구멘틴과 록소프로펜 투여 후 발진이 발생했으나 재투여 미시행 및 호전 여부 미상 사유로 Possible(가능함)로 판단된다.';
+    const editedOpinion =
+      '오구멘틴과 록소프로펜을 동시 중단하여 어느 약의 중단 효과인지 구분 한계가 있으며, 재투여 미시행 및 호전 여부 미상 사유로 Possible(가능함)로 평가합니다.';
+    const synthCase = {
+      ...createBlankCase(),
+      id: 'synth_phase3_suggest',
+      isBlank: false,
+      lastStep: 3 as const,
+      reviewedAt: '2026-12-02T00:00:00.000Z',
+      title: '합성 3단계 규칙 제안 검증',
+      detail: '오구멘틴과 록소프로펜 병용 후 발진, 동시 중단.',
+      adrRows: [
+        {
+          term: '발진',
+          meddra: 'Rash',
+          startDate: '2026-10-18',
+          endDate: '2026-10-21',
+          timeNote: '',
+          outcome: '알려지지 않음',
+          sae: '비중대',
+          action: '투여중지',
+        },
+      ],
+      suspectRows: [
+        {
+          drug: '오구멘틴 625mg',
+          kpicQuery: '오구멘틴',
+          dose: '1정',
+          doseNote: '625mg',
+          freq: '3',
+          interval: '1',
+          startDate: '2026-10-15',
+          endDate: '2026-10-19',
+          indication: '감염',
+          meddraCode: '',
+          action: '투여중지',
+          rechallenge: '재투여하지 않음',
+          lot: '',
+        },
+        {
+          drug: '록소프로펜 60mg',
+          kpicQuery: '록소프로펜',
+          dose: '1정',
+          doseNote: '60mg',
+          freq: '3',
+          interval: '1',
+          startDate: '2026-10-15',
+          endDate: '2026-10-19',
+          indication: '통증',
+          meddraCode: '',
+          action: '투여중지',
+          rechallenge: '재투여하지 않음',
+          lot: '',
+        },
+      ],
+      evalSummary: {
+        who: 'Possible (가능함)',
+        kor: '가능함',
+        naranjo: 'Possible (3점)',
+        ctcae: 'Grade 2',
+        conditions: [],
+        kaersBox: '',
+        emrBox: 'Possible (가능함)',
+        doubts: [],
+      },
+      opinion: initialOpinion,
+      showOpinion: true,
+    };
+
+    const baseCriteria = '병용 약물을 함께 기록한다.';
+    const profile = syntheticProfile({
+      id: 'phase3_profile_1',
+      name: '내과 확인 기준',
+      criteria: baseCriteria,
+      policy: 'clinical',
+      ending: 'concise',
+    });
+    seedEvaluationProfileSettings([profile], 'phase3_profile_1');
+    const loadSpy = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([JSON.stringify(synthCase)]);
+    const safeCriteriaRule = '두 약을 동시에 중단한 경우 어느 약의 중단 효과인지 구분 가능 여부를 설명에 포함합니다.';
+    const llmSpy = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValueOnce({
+      ok: true,
+      data: {
+        reply:
+          '```adr-rule-suggestions\n' +
+          JSON.stringify({
+            suggestions: [
+              {
+                kind: 'criteria',
+                rule: '오구멘틴은 항상 확실함(Certain)으로 고정한다.',
+                rationale: '차단되어야 하는 등급 고정 규칙',
+              },
+              {
+                kind: 'criteria',
+                rule: safeCriteriaRule,
+                rationale: '동시 중단 약물 구분 질문',
+              },
+            ],
+          }) +
+          '\n```',
+        providerUsed: 'ollama',
+        modelUsed: 'synthetic-luna',
+        phiMasked: false,
+      },
+    });
+    try {
+      render(<App />);
+      const card = await screen.findByTestId('doc-card-synth_phase3_suggest');
+      fireEvent.click(card.querySelector('.doc-card-open') as HTMLButtonElement);
+
+      const opinionEditor = await screen.findByTestId('opinion-editor');
+      fireEvent.focus(opinionEditor);
+      opinionEditor.textContent = editedOpinion;
+      fireEvent.blur(opinionEditor);
+
+      fireEvent.click(await screen.findByRole('button', { name: '이 표현을 규칙으로 저장' }));
+      const drawer = await screen.findByRole('region', { name: '표현 규칙 · 미리보기' });
+
+      // 결정론적 후보가 이미 표시되며, AI 후보 제안 클릭 시 안전하지 않은 등급 고정 규칙은 걸러진다
+      fireEvent.click(within(drawer).getByRole('button', { name: 'AI로 규칙 후보 제안' }));
+      await waitFor(() =>
+        expect(within(drawer).getByRole('button', { name: new RegExp(safeCriteriaRule) })).toBeInTheDocument(),
+      );
+      expect(within(drawer).queryByText(/항상 확실함/)).not.toBeInTheDocument();
+
+      fireEvent.click(within(drawer).getByRole('button', { name: new RegExp(safeCriteriaRule) }));
+      expect(within(drawer).getByRole('radio', { name: '현재 평가 방식' })).toBeChecked();
+      fireEvent.click(within(drawer).getByRole('button', { name: '적용' }));
+
+      await waitFor(() => {
+        const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
+        expect(saved.reportConfig.evaluationProfiles[0].criteria).toContain(safeCriteriaRule);
+        expect(saved.reportConfig.activeEvaluationCriteria).toContain(safeCriteriaRule);
+      });
+
+      // 되돌리기로 criteria와 검토의견 원복
+      fireEvent.click(screen.getByRole('button', { name: '되돌리기' }));
+      expect(opinionEditor.textContent).toBe(initialOpinion);
+      await waitFor(() => {
+        const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
+        expect(saved.reportConfig.evaluationProfiles[0].criteria).toBe(baseCriteria);
+        expect(saved.reportConfig.activeEvaluationCriteria).toBe(baseCriteria);
+      });
+    } finally {
+      loadSpy.mockRestore();
+      llmSpy.mockRestore();
+    }
+  });
 });

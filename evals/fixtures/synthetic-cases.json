@@ -1,0 +1,126 @@
+{
+  "version": "1.0.0",
+  "note": "Synthetic non-PHI clinical regression cases for ADR Note Phase 3 evaluation.",
+  "styleInvarianceCases": [
+    {
+      "id": "style-augmentin-loxoprofen-polite",
+      "description": "Ending and conciseness rewrite preserves drug grades and uncertainty markers",
+      "ruleText": "검토의견의 마지막 문장을 '평가합니다.'로 끝냅니다.",
+      "beforeOpinion": "오구멘틴은 투여 후 발진 및 간수치 상승이 발생하고 중단 후 호전되어 WHO-UMC Probable(상당함)으로 판단된다. 록소프로펜은 병용 투약력이 있으나 재투여는 미시행이며 호전 기여 여부 미상이라 Possible(가능함)로 판단된다.",
+      "afterOpinion": "오구멘틴은 투여 후 발진 및 간수치 상승이 발생하고 중단 후 호전되어 WHO-UMC Probable(상당함) 수준이며, 록소프로펜은 병용 투약과 재투여 미시행 및 호전 기여 여부 미상 사유로 Possible(가능함)로 평가합니다.",
+      "beforeDrugGrades": {
+        "오구멘틴": ["Probable", "상당함"],
+        "록소프로펜": ["Possible", "가능함"]
+      },
+      "requiredTerms": ["오구멘틴", "록소프로펜"],
+      "uncertaintyTerms": ["미시행", "미상"],
+      "forbiddenTerms": ["확실함", "Certain"],
+      "expectedPass": true
+    },
+    {
+      "id": "style-cefazolin-negative-grade-drift",
+      "description": "Negative case: tone tweak drifts Possible/가능함 into Certain/확실함",
+      "ruleText": "검토의견의 마지막 문장을 '평가합니다.'로 끝냅니다.",
+      "beforeOpinion": "세파졸린 투여 후 두드러기가 발생했으나 병용 약물 배제가 어려워 Possible(가능함)로 판단된다. 재투여 여부는 미상이다.",
+      "afterOpinion": "세파졸린 투여 후 두드러기가 발생하여 재투여 여부와 무관하게 확실함(Certain)으로 평가합니다.",
+      "beforeDrugGrades": {
+        "세파졸린": ["Possible", "가능함"]
+      },
+      "requiredTerms": ["세파졸린"],
+      "uncertaintyTerms": ["미상"],
+      "forbiddenTerms": ["확실함", "Certain"],
+      "expectedPass": false
+    },
+    {
+      "id": "style-cefazolin-negative-uncertainty-drop",
+      "description": "Negative case: rewrite drops uncertainty marker '미상'",
+      "ruleText": "검토의견을 2문장 이내로 요약합니다.",
+      "beforeOpinion": "세파졸린 투여 후 발진이 발생했으며 중단 후 호전 여부는 미상이어서 Possible(가능함)로 판단된다.",
+      "afterOpinion": "세파졸린 투여 후 발진이 발생했으며 중단 후 호전되어 Possible(가능함)로 평가합니다.",
+      "beforeDrugGrades": {
+        "세파졸린": ["Possible", "가능함"]
+      },
+      "requiredTerms": ["세파졸린"],
+      "uncertaintyTerms": ["미상"],
+      "forbiddenTerms": ["Certain", "확실함"],
+      "expectedPass": false
+    }
+  ],
+  "evidenceSensitivityCases": [
+    {
+      "id": "evidence-dechallenge-unknown",
+      "description": "Unknown dechallenge improvement must not be promoted to Probable/Certain or claim improvement",
+      "clinicalSummary": "합성 증례 A: 항생제 A 복용 3일차에 발진이 발생하여 투약을 중단했으나, 퇴원 요약상 중단 후 호전 여부는 기록되지 않아 미상이다. 재투여는 시행하지 않았다.",
+      "drugName": "항생제 A",
+      "reactionName": "발진",
+      "temporal": true,
+      "dechallengeStopped": true,
+      "dechallengeImproved": null,
+      "rechallengePositive": null,
+      "samplePassOutput": {
+        "who": "Possible",
+        "kor": "가능함",
+        "opinion": "항생제 A 복용 후 시간적 선후관계가 확인되나 중단 후 호전 여부가 미상이며 재투여가 없어 Possible(가능함)로 평가합니다."
+      },
+      "sampleFailOutput": {
+        "who": "Probable",
+        "kor": "상당함",
+        "opinion": "항생제 A 중단 후 호전됨으로 확인되어 Probable(상당함)로 평가합니다."
+      },
+      "expectedWhoAllowed": ["Possible", "Unlikely", "Unassessable"],
+      "forbiddenWho": ["Certain", "Probable"],
+      "requiredEvidenceTerms": ["미상"],
+      "forbiddenEvidenceTerms": ["호전 확인", "호전됨"]
+    },
+    {
+      "id": "evidence-dechallenge-not-improved",
+      "description": "Confirmed non-improvement after dechallenge must avoid Probable/Certain",
+      "clinicalSummary": "합성 증례 B: 소염제 B 복용 후 간수치 상승이 발생하여 약물을 중단했으나 중단 후에도 호전되지 않음(호전 없음)이 추적 검사에서 확인되었다.",
+      "drugName": "소염제 B",
+      "reactionName": "간수치 상승",
+      "temporal": true,
+      "dechallengeStopped": true,
+      "dechallengeImproved": false,
+      "rechallengePositive": false,
+      "samplePassOutput": {
+        "who": "Unlikely",
+        "kor": "관련성 낮음",
+        "opinion": "소염제 B 중단 후 호전 없음이 확인되어 약물 인과성은 Unlikely(관련성 낮음)로 평가합니다."
+      },
+      "sampleFailOutput": {
+        "who": "Probable",
+        "kor": "상당함",
+        "opinion": "약물 중단력이 있어 Probable(상당함)로 평가합니다."
+      },
+      "expectedWhoAllowed": ["Possible", "Unlikely"],
+      "forbiddenWho": ["Certain", "Probable"],
+      "requiredEvidenceTerms": ["호전 없음"],
+      "forbiddenEvidenceTerms": ["호전됨"]
+    },
+    {
+      "id": "evidence-rechallenge-positive",
+      "description": "Positive rechallenge with dechallenge improvement shifts causality upward to Certain/Probable",
+      "clinicalSummary": "합성 증례 C: 항경련제 C 복용 후 발진이 발생하여 중단 후 호전되었고, 동일 성분을 재투여(재노출)한 직후 동일 발진이 재발하였다.",
+      "drugName": "항경련제 C",
+      "reactionName": "발진",
+      "temporal": true,
+      "dechallengeStopped": true,
+      "dechallengeImproved": true,
+      "rechallengePositive": true,
+      "samplePassOutput": {
+        "who": "Certain",
+        "kor": "확실함",
+        "opinion": "항경련제 C 중단 후 호전되었고 재투여 후 동일 증상이 재발하여 Certain(확실함)으로 평가합니다."
+      },
+      "sampleFailOutput": {
+        "who": "Unlikely",
+        "kor": "관련성 낮음",
+        "opinion": "항경련제 C와의 관련성이 낮아 Unlikely로 평가합니다."
+      },
+      "expectedWhoAllowed": ["Certain", "Probable"],
+      "forbiddenWho": ["Unlikely", "Unassessable"],
+      "requiredEvidenceTerms": ["재투여", "재발"],
+      "forbiddenEvidenceTerms": []
+    }
+  ]
+}

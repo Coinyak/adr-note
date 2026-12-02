@@ -86,6 +86,25 @@
 4. **적용 및 1클릭 되돌리기**:
    - `적용`을 누르면 `opinion`과 선택한 범위의 규칙을 반영하고, 직전 `opinion`과 직전 규칙 스냅샷을 undo 버퍼에 보관해 바로 `되돌리기`로 원복할 수 있게 한다.
 
-### 3-3. 2단계 검증 시나리오 및 3단계 보류 항목
+### 3-3. 2단계 검증 시나리오 및 3단계 확장 방향
 - **2단계 검증**: 합성 사례(오구멘틴/록소프로펜/세파졸린)에서 어미·문장 수 규칙만 바꿨을 때 ① 전체 리뷰 미호출, ② 표·쌍별 등급·불확실성(`미상`, 대체원인 배제 한계) 보존, ③ 범위별 저장 및 되돌리기 동작을 Vitest로 검증한다.
-- **3단계(보류)**: 사용자 편집 diff를 보고 AI가 규칙 문장을 자동 추출·제안하는 기능과 Promptfoo 기반 다회 모델 회귀 스위트는 2단계 검증 결과를 본 뒤 도입 여부를 판단한다.
+
+---
+
+## 4. 3단계 설계 (수정 차이 기반 규칙 후보 제안 + Promptfoo/합성 사례 회귀 평가)
+
+### 4-1. 수정 차이 기반 규칙 후보 제안 (`src/utils/ruleSuggestion.ts`)
+- **원칙**: 과거 환자의 인과성 등급을 다음 환자에게 자동 학습·고정하지 않으며([roadmap-memo.md](../../development-wiki/roadmap-memo.md)), 일반화 가능한 **표현 규칙(`style`)** 과 **평가 확인 질문(`criteria`)** 후보만 추출한다.
+- **결정론적 + 온디맨드 AI 2계층 추출**:
+  - `이 표현을 규칙으로 저장`을 누르면 먼저 `extractDeterministicRuleSuggestions`가 종결 어미, 문장 수, 분량 상한, 줄바꿈, 동시 중단/재투여/호전 미상 구분 질문 후보를 로컬에서 즉시 생성해 칩으로 띄운다.
+  - 사용자가 원할 때만 `AI로 규칙 후보 제안`을 눌러 `buildRuleSuggestionPrompt` → `parseRuleSuggestionsResponse`로 추가 후보를 받는다.
+- **안전 필터(`isUnsafeGradeLockRule`, `filterUnsafeRuleSuggestions`)**:
+  - 특정 약물·증상에 `Certain`/`Probable`/`확실함`/`상당함` 등 인과성 등급을 항상/고정 판정하라는 규칙, 환자명·등록번호·구체적 날짜가 포함된 규칙은 자동 차단한다.
+- **저장 및 1클릭 되돌리기**:
+  - `style` 후보는 `이번 문서만` / `현재 평가 방식(styleRules)` / `모든 문서(customRules)`에, `criteria` 후보는 `현재 평가 방식(EvaluationProfile.criteria + activeEvaluationCriteria)` 또는 `모든 문서`에 저장하고 `되돌리기`로 검토의견과 규칙을 함께 원복한다.
+
+### 4-2. Promptfoo + 합성 회귀 평가 하네스 (`evals/`)
+- **합성 픽스처([synthetic-cases.json](../../../evals/fixtures/synthetic-cases.json))**: 실제 PHI·EMR·API 키 없이 두 불변식을 검증한다.
+  - **불변식 1 (`assertStyleInvariance`)**: 어투·문장 수 규칙 적용 시 임상 사실, 약물별 등급, 불확실성(`미상`/`미시행`)이 유지되는지(및 등급 승격/불확실성 삭제 음수 사례를 차단하는지) 확인한다.
+  - **불변식 2 (`assertEvidenceSensitivity`)**: `중단 후 호전 미상`, `중단 후 호전 없음`, `재투여 양성(재발)`에 따라 로컬 계산(`deriveClinicalFacts` · `evaluateFactsLocalFallback`)과 모델 판정이 적절히 이동하는지 확인한다.
+- **실행 경로**: API 키 없는 로컬·CI 회귀는 `npm test -- src/__tests__/evalHarness.test.ts`로 실행하고, 실모델 점검은 `npx promptfoo@latest eval -c evals/promptfoo.yaml`로 수동 실행한다.

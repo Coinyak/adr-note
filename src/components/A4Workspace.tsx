@@ -22,6 +22,11 @@ import {
   type OpinionStylePreviewResult,
   type StyleInvarianceCheck,
 } from '../utils/opinionStyle';
+import {
+  extractDeterministicRuleSuggestions,
+  type RuleSuggestionCandidate,
+  type SuggestedRuleKind,
+} from '../utils/ruleSuggestion';
 import { getActiveEvaluationProfile } from '../utils/reportConfig';
 import { formatDateDigits, formatMeddraKoCode } from '../utils/ruleEngine';
 import { updatePatientInfoValue } from '../utils/patientInfo';
@@ -75,13 +80,19 @@ interface A4WorkspaceProps {
   onOpenReportConfig: () => void;
   reportScopedRules?: string[];
   opinionStyleBusy?: boolean;
+  ruleSuggestBusy?: boolean;
   canUndoOpinionStyle?: boolean;
   onPreviewOpinionStyle?: (ruleText: string, baseOpinion: string) => Promise<OpinionStylePreviewResult>;
+  onSuggestRulesFromDiff?: (
+    beforeOpinion: string,
+    afterOpinion: string,
+  ) => Promise<{ candidates: RuleSuggestionCandidate[]; error?: string }>;
   onApplyOpinionStyle?: (params: {
     nextOpinion: string;
     prevOpinion: string;
     ruleText: string;
     scope: StyleRuleScope;
+    ruleKind?: SuggestedRuleKind;
     check: StyleInvarianceCheck;
   }) => void;
   onUndoOpinionStyle?: () => void;
@@ -115,8 +126,10 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   onOpenReportConfig,
   reportScopedRules = [],
   opinionStyleBusy = false,
+  ruleSuggestBusy = false,
   canUndoOpinionStyle = false,
   onPreviewOpinionStyle,
+  onSuggestRulesFromDiff,
   onApplyOpinionStyle,
   onUndoOpinionStyle,
   onOpenKaers,
@@ -131,6 +144,9 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const [styleDrawerOpen, setStyleDrawerOpen] = useState(false);
   const [styleRuleText, setStyleRuleText] = useState('');
   const [styleScope, setStyleScope] = useState<StyleRuleScope>('case');
+  const [ruleKind, setRuleKind] = useState<SuggestedRuleKind>('style');
+  const [suggestedCandidates, setSuggestedCandidates] = useState<RuleSuggestionCandidate[]>([]);
+  const [suggestNote, setSuggestNote] = useState('');
   const [stylePreview, setStylePreview] = useState<OpinionStylePreviewResult | null>(null);
   const [manualEditDiff, setManualEditDiff] = useState<{ before: string; after: string } | null>(null);
   const opinionFocusSnapshotRef = useRef<string>('');
@@ -221,7 +237,13 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
     reportScopedRules.length +
     appliedProfileStyleRules.length;
   const effectiveStyleScope: StyleRuleScope =
-    styleScope === 'profile' && !activeProfile ? 'case' : styleScope;
+    ruleKind === 'criteria'
+      ? styleScope === 'global' || !activeProfile
+        ? 'global'
+        : 'profile'
+      : styleScope === 'profile' && !activeProfile
+        ? 'case'
+        : styleScope;
   // Keep a new document's writing layout even after text makes it non-empty.
   // Older documents created by the blank-document flow have the same ID prefix.
   const simpleWrite = curCase.simpleWrite ?? curCase.id.startsWith('blank_');
@@ -1062,6 +1084,9 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                     type="button"
                     className="btn-xs"
                     onClick={() => {
+                      setRuleKind('style');
+                      setSuggestedCandidates([]);
+                      setSuggestNote('');
                       setStylePreview(null);
                       setStyleDrawerOpen((prev) => !prev);
                     }}
@@ -1084,14 +1109,27 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                   type="button"
                   className="btn-xs primary"
                   onClick={() => {
-                    const suggested = suggestEndingRuleFromDiff(manualEditDiff.before, manualEditDiff.after);
+                    const detCandidates = extractDeterministicRuleSuggestions(
+                      manualEditDiff.before,
+                      manualEditDiff.after,
+                    );
+                    const first = detCandidates[0];
+                    const initialRule =
+                      first?.rule || suggestEndingRuleFromDiff(manualEditDiff.before, manualEditDiff.after);
+                    const initialKind: SuggestedRuleKind = first?.kind ?? 'style';
                     const check = validateStyleOnlyRewrite({
                       beforeCase: curCase,
                       beforeOpinion: manualEditDiff.before,
                       afterOpinion: manualEditDiff.after,
-                      ruleText: suggested,
+                      ruleText: initialRule,
                     });
-                    setStyleRuleText(suggested);
+                    setRuleKind(initialKind);
+                    setSuggestedCandidates(detCandidates);
+                    setSuggestNote('');
+                    if (initialKind === 'criteria' && activeProfile) {
+                      setStyleScope('profile');
+                    }
+                    setStyleRuleText(initialRule);
                     setStylePreview({
                       ok: true,
                       beforeOpinion: manualEditDiff.before,
@@ -1121,12 +1159,56 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                 <p className="opinion-style-note">
                   표·약물별 등급·판정 근거를 다시 계산하지 않고 검토의견 표현만 다듬습니다.
                 </p>
+                {suggestedCandidates.length > 0 && (
+                  <div className="rule-candidate-list" aria-label="추천 규칙 후보">
+                    {suggestedCandidates.map((cand) => (
+                      <button
+                        key={cand.id}
+                        type="button"
+                        className={`rule-candidate-chip${styleRuleText.trim() === cand.rule && ruleKind === cand.kind ? ' active' : ''}`}
+                        title={cand.rationale}
+                        onClick={() => {
+                          setRuleKind(cand.kind);
+                          setStyleRuleText(cand.rule);
+                          if (cand.kind === 'criteria' && activeProfile) {
+                            setStyleScope('profile');
+                          }
+                          if (stylePreview?.source === 'manual') {
+                            setStylePreview({
+                              ...stylePreview,
+                              check: validateStyleOnlyRewrite({
+                                beforeCase: curCase,
+                                beforeOpinion: stylePreview.beforeOpinion,
+                                afterOpinion: stylePreview.afterOpinion,
+                                ruleText: cand.rule,
+                              }),
+                            });
+                          }
+                        }}
+                      >
+                        <span className={`rule-kind-tag ${cand.kind}`}>
+                          {cand.kind === 'criteria' ? '평가 질문' : '표현'}
+                        </span>
+                        <span>{cand.rule}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {suggestNote && (
+                  <p className="opinion-style-note" style={{ color: 'var(--danger)' }}>
+                    {suggestNote}
+                  </p>
+                )}
                 <div className="opinion-style-row">
                   <input
                     type="text"
                     className="field-inp"
                     aria-label="표현 규칙 내용"
-                    placeholder="예: 검토의견의 마지막 문장을 '평가합니다.'로 끝냅니다."
+                    placeholder={
+                      ruleKind === 'criteria'
+                        ? '예: 동시 중단 약물이 있으면 구분 가능 여부를 설명에 포함합니다.'
+                        : "예: 검토의견의 마지막 문장을 '평가합니다.'로 끝냅니다."
+                    }
                     value={styleRuleText}
                     onChange={(e) => {
                       const nextVal = e.target.value;
@@ -1147,10 +1229,34 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                     }}
                   />
                 </div>
+                <div className="opinion-style-scopes" role="radiogroup" aria-label="규칙 종류">
+                  {(
+                    [
+                      ['style', '표현 규칙'],
+                      ['criteria', '평가 확인 질문'],
+                    ] as const
+                  ).map(([val, label]) => (
+                    <label key={val} className="opinion-style-scope-opt">
+                      <input
+                        type="radio"
+                        name={`opinionRuleKind_${curCase.id}`}
+                        value={val}
+                        checked={ruleKind === val}
+                        onChange={() => {
+                          setRuleKind(val);
+                          if (val === 'criteria' && styleScope === 'case') {
+                            setStyleScope(activeProfile ? 'profile' : 'global');
+                          }
+                        }}
+                      />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
                 <div className="opinion-style-scopes" role="radiogroup" aria-label="규칙 적용 범위">
                   {(
                     [
-                      ['case', '이번 문서만', false],
+                      ['case', '이번 문서만', ruleKind === 'criteria'],
                       ['profile', '현재 평가 방식', !activeProfile],
                       ['global', '모든 문서', false],
                     ] as const
@@ -1172,7 +1278,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                   <button
                     type="button"
                     className="btn-xs"
-                    disabled={opinionStyleBusy || !styleRuleText.trim() || !curCase.opinion.trim() || !onPreviewOpinionStyle}
+                    disabled={opinionStyleBusy || ruleSuggestBusy || !styleRuleText.trim() || !curCase.opinion.trim() || !onPreviewOpinionStyle}
                     onClick={async () => {
                       if (!onPreviewOpinionStyle) return;
                       const baseText =
@@ -1185,11 +1291,50 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                   >
                     {opinionStyleBusy ? '미리보기 생성 중…' : '미리보기'}
                   </button>
+                  {manualEditDiff && onSuggestRulesFromDiff && (
+                    <button
+                      type="button"
+                      className="btn-xs"
+                      disabled={opinionStyleBusy || ruleSuggestBusy}
+                      onClick={async () => {
+                        setSuggestNote('');
+                        const res = await onSuggestRulesFromDiff(
+                          manualEditDiff.before,
+                          manualEditDiff.after,
+                        );
+                        if (res.error) setSuggestNote(res.error);
+                        if (res.candidates.length > 0) {
+                          const det = extractDeterministicRuleSuggestions(
+                            manualEditDiff.before,
+                            manualEditDiff.after,
+                          );
+                          const merged = [...res.candidates, ...det];
+                          const seen = new Set<string>();
+                          const deduped = merged.filter((item) => {
+                            const key = `${item.kind}::${item.rule.toLowerCase()}`;
+                            if (seen.has(key)) return false;
+                            seen.add(key);
+                            return true;
+                          });
+                          setSuggestedCandidates(deduped);
+                          const preferred = res.candidates[0];
+                          setRuleKind(preferred.kind);
+                          setStyleRuleText(preferred.rule);
+                          if (preferred.kind === 'criteria' && activeProfile) {
+                            setStyleScope('profile');
+                          }
+                        }
+                      }}
+                    >
+                      {ruleSuggestBusy ? '후보 추출 중…' : 'AI로 규칙 후보 제안'}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn-xs primary"
                     disabled={
                       opinionStyleBusy ||
+                      ruleSuggestBusy ||
                       !stylePreview ||
                       !stylePreview.check.ok ||
                       !onApplyOpinionStyle
@@ -1201,11 +1346,15 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                         prevOpinion: stylePreview.beforeOpinion,
                         ruleText: styleRuleText,
                         scope: effectiveStyleScope,
+                        ruleKind,
                         check: stylePreview.check,
                       });
                       setStyleDrawerOpen(false);
                       setStylePreview(null);
                       setManualEditDiff(null);
+                      setSuggestedCandidates([]);
+                      setSuggestNote('');
+                      setRuleKind('style');
                     }}
                   >
                     적용
@@ -1216,6 +1365,9 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                     onClick={() => {
                       setStyleDrawerOpen(false);
                       setStylePreview(null);
+                      setSuggestedCandidates([]);
+                      setSuggestNote('');
+                      setRuleKind('style');
                     }}
                   >
                     닫기

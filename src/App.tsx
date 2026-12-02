@@ -83,6 +83,12 @@ import {
   type StyleInvarianceCheck,
 } from './utils/opinionStyle';
 import {
+  buildRuleSuggestionPrompt,
+  parseRuleSuggestionsResponse,
+  type RuleSuggestionCandidate,
+  type SuggestedRuleKind,
+} from './utils/ruleSuggestion';
+import {
   buildCasualSystemPrompt,
   buildQuestionSystemPrompt,
   buildReportSystemPrompt,
@@ -332,14 +338,18 @@ export const App: React.FC = () => {
   const reportScopedRulesRef = useRef<Record<string, string[]>>({});
   reportScopedRulesRef.current = reportScopedRulesByCase;
   const [opinionStyleBusy, setOpinionStyleBusy] = useState(false);
+  const [ruleSuggestBusy, setRuleSuggestBusy] = useState(false);
   const [styleRuleUndo, setStyleRuleUndo] = useState<{
     caseId: string;
     prevOpinion: string;
     prevCustomOpinionEdited?: boolean;
     scope: StyleRuleScope;
+    ruleKind?: SuggestedRuleKind;
     savedRuleText?: string;
     addedToScope: boolean;
     profileId?: string;
+    prevProfileCriteria?: string;
+    prevActiveCriteria?: string;
   } | null>(null);
   const [patientInfoSets, setPatientInfoSets] = useState<PatientInfoSet[]>([]);
   const [patientSetTrigger, setPatientSetTrigger] = useState<HTMLButtonElement | null>(null);
@@ -1508,12 +1518,68 @@ export const App: React.FC = () => {
     }
   };
 
+  /** 검토의견 수정 차이에서 일반화 가능한 표현/평가 확인 질문 규칙 후보를 추출한다(특정 등급 고정·개인정보 제외). */
+  const handleSuggestRulesFromDiff = async (
+    beforeOpinion: string,
+    afterOpinion: string,
+  ): Promise<{ candidates: RuleSuggestionCandidate[]; error?: string }> => {
+    const snap = casesRef.current.find((item) => item.id === curCase.id) || curCase;
+    const patientNames = collectPatientNames(snap, `${beforeOpinion}\n${afterOpinion}`);
+    setRuleSuggestBusy(true);
+    try {
+      let extraMaskTerms: string[] = [];
+      if (isCloudPhiConfirmNeeded(llmConfig, providerStatuses)) {
+        const phiDecision = await requestPhiConfirmationIfNeeded({
+          actionLabel: '규칙 후보 AI 제안',
+          previewText: `${beforeOpinion}\n${afterOpinion}`,
+          patientNames,
+        });
+        if (!phiDecision.proceed) {
+          return { candidates: [], error: '사용자가 외부 전송을 취소했습니다.' };
+        }
+        extraMaskTerms = phiDecision.extraMaskTerms;
+      }
+      const prompt = buildRuleSuggestionPrompt({
+        beforeOpinion,
+        afterOpinion,
+        drugNames: snap.suspectRows.map((r) => r.drug).filter(Boolean),
+      });
+      const live = await sendLlmChatSafe({
+        config: llmConfig,
+        systemPrompt: prompt.system,
+        userPrompt: prompt.user,
+        patientNames,
+        extraMaskTerms,
+        imagesBase64: [],
+      });
+      if (!live.ok) {
+        return {
+          candidates: [],
+          error: live.offlinePreview
+            ? '오프라인 미리보기 모드에서는 AI 규칙 제안을 호출할 수 없습니다.'
+            : live.error,
+        };
+      }
+      const candidates = parseRuleSuggestionsResponse(live.data.reply, patientNames);
+      if (candidates.length === 0) {
+        return {
+          candidates: [],
+          error: '안전하게 재사용할 수 있는 규칙 후보를 찾지 못했습니다(특정 등급 고정·개인정보 제외).',
+        };
+      }
+      return { candidates };
+    } finally {
+      setRuleSuggestBusy(false);
+    }
+  };
+
   /** 검증을 통과한 검토의견 표현만 적용하고, 선택한 범위에 규칙을 저장한다(표·등급 불변). */
   const handleApplyOpinionStyle = (params: {
     nextOpinion: string;
     prevOpinion: string;
     ruleText: string;
     scope: StyleRuleScope;
+    ruleKind?: SuggestedRuleKind;
     check: StyleInvarianceCheck;
   }) => {
     if (!params.check.ok) {
@@ -1522,6 +1588,7 @@ export const App: React.FC = () => {
     }
     const snap = casesRef.current.find((item) => item.id === curCase.id) || curCase;
     const cleanRule = params.ruleText.trim();
+    const ruleKind: SuggestedRuleKind = params.ruleKind ?? 'style';
     const nextOpinion = params.nextOpinion.trim();
     const prevOpinion = params.prevOpinion;
 
@@ -1536,10 +1603,49 @@ export const App: React.FC = () => {
 
     let addedToScope = false;
     let savedProfileId: string | undefined;
+    let prevProfileCriteria: string | undefined;
+    let prevActiveCriteria: string | undefined;
+    let savedRuleTextForUndo = cleanRule || undefined;
     const latestConfig = latestSettingsRef.current.reportConfig ?? reportConfig;
 
     if (cleanRule) {
-      if (params.scope === 'case') {
+      if (ruleKind === 'criteria' && params.scope === 'profile') {
+        const activeId = latestConfig.activeEvaluationProfileId;
+        const targetProfile = activeId
+          ? (latestConfig.evaluationProfiles || []).find((p) => p.id === activeId)
+          : undefined;
+        if (targetProfile) {
+          savedProfileId = targetProfile.id;
+          prevProfileCriteria = targetProfile.criteria ?? '';
+          prevActiveCriteria = latestConfig.activeEvaluationCriteria;
+          const line = cleanRule.startsWith('- ') ? cleanRule : `- ${cleanRule}`;
+          const alreadyInProfile = prevProfileCriteria.includes(cleanRule);
+          const nextProfileCriteria = alreadyInProfile
+            ? prevProfileCriteria
+            : prevProfileCriteria.trim()
+              ? `${prevProfileCriteria.trim()}\n${line}`
+              : line;
+          const baseActive = (latestConfig.activeEvaluationCriteria ?? prevProfileCriteria).trim();
+          const alreadyInActive = baseActive.includes(cleanRule);
+          const nextActiveCriteria = alreadyInActive
+            ? baseActive
+            : baseActive
+              ? `${baseActive}\n${line}`
+              : line;
+          addedToScope = !alreadyInProfile || !alreadyInActive;
+          const nextConfig: ReportConfig = {
+            ...latestConfig,
+            evaluationProfiles: latestConfig.evaluationProfiles.map((p) =>
+              p.id === targetProfile.id ? { ...p, criteria: nextProfileCriteria } : p,
+            ),
+            activeEvaluationCriteria: nextActiveCriteria,
+          };
+          setReportConfig(nextConfig);
+          persistSettings({ reportConfig: nextConfig });
+        } else {
+          showToast('현재 적용 중인 사용자 정의 평가 방식이 없어 평가 질문을 저장할 수 없습니다.');
+        }
+      } else if (params.scope === 'case' && ruleKind === 'style') {
         const existing = reportScopedRulesRef.current[snap.id] ?? [];
         if (!existing.includes(cleanRule)) {
           const nextScoped = [...existing, cleanRule];
@@ -1574,14 +1680,16 @@ export const App: React.FC = () => {
         } else {
           showToast('현재 적용 중인 사용자 정의 평가 방식이 없어 규칙을 평가 방식에 저장할 수 없습니다.');
         }
-      } else if (params.scope === 'global') {
-        const already = latestConfig.customRules.some((r) => r.text.trim() === cleanRule && r.enabled);
+      } else if (params.scope === 'global' || ruleKind === 'criteria') {
+        const storedText = ruleKind === 'criteria' ? `[평가 확인] ${cleanRule}` : cleanRule;
+        savedRuleTextForUndo = storedText;
+        const already = latestConfig.customRules.some((r) => r.text.trim() === storedText && r.enabled);
         if (!already) {
           const nextConfig: ReportConfig = {
             ...latestConfig,
             customRules: [
               ...latestConfig.customRules,
-              { id: `cr_${Date.now()}`, text: cleanRule, enabled: true },
+              { id: `cr_${Date.now()}`, text: storedText, enabled: true },
             ],
           };
           setReportConfig(nextConfig);
@@ -1596,11 +1704,18 @@ export const App: React.FC = () => {
       prevOpinion,
       prevCustomOpinionEdited: snap.customOpinionEdited,
       scope: params.scope,
-      savedRuleText: cleanRule || undefined,
+      ruleKind,
+      savedRuleText: savedRuleTextForUndo,
       addedToScope,
       profileId: savedProfileId,
+      prevProfileCriteria,
+      prevActiveCriteria,
     });
-    showToast('검토의견 표현과 규칙을 적용했습니다.');
+    showToast(
+      ruleKind === 'criteria'
+        ? '평가 확인 질문 규칙과 검토의견을 적용했습니다.'
+        : '검토의견 표현과 규칙을 적용했습니다.',
+    );
   };
 
   /** 방금 적용한 표현 수정과 해당 범위에 저장된 규칙을 함께 되돌린다. */
@@ -1616,7 +1731,18 @@ export const App: React.FC = () => {
     if (undo.addedToScope && undo.savedRuleText) {
       const ruleText = undo.savedRuleText;
       const latestConfig = latestSettingsRef.current.reportConfig ?? reportConfig;
-      if (undo.scope === 'case') {
+      if (undo.ruleKind === 'criteria' && undo.scope === 'profile' && undo.profileId) {
+        const nextProfiles = latestConfig.evaluationProfiles.map((p) =>
+          p.id === undo.profileId ? { ...p, criteria: undo.prevProfileCriteria ?? '' } : p,
+        );
+        const nextConfig: ReportConfig = {
+          ...latestConfig,
+          evaluationProfiles: nextProfiles,
+          activeEvaluationCriteria: undo.prevActiveCriteria,
+        };
+        setReportConfig(nextConfig);
+        persistSettings({ reportConfig: nextConfig });
+      } else if (undo.scope === 'case') {
         const existing = reportScopedRulesRef.current[undo.caseId] ?? [];
         const nextScoped = existing.filter((item) => item !== ruleText);
         const nextMap = { ...reportScopedRulesRef.current, [undo.caseId]: nextScoped };
@@ -1639,7 +1765,7 @@ export const App: React.FC = () => {
         };
         setReportConfig(nextConfig);
         persistSettings({ reportConfig: nextConfig });
-      } else if (undo.scope === 'global') {
+      } else if (undo.scope === 'global' || undo.ruleKind === 'criteria') {
         const nextConfig: ReportConfig = {
           ...latestConfig,
           customRules: latestConfig.customRules.filter((r) => r.text.trim() !== ruleText),
@@ -3687,8 +3813,10 @@ export const App: React.FC = () => {
           onOpenReportConfig={() => setActiveModal('reportConfig')}
           reportScopedRules={reportScopedRulesByCase[curCase.id] ?? []}
           opinionStyleBusy={opinionStyleBusy}
+          ruleSuggestBusy={ruleSuggestBusy}
           canUndoOpinionStyle={styleRuleUndo?.caseId === curCase.id}
           onPreviewOpinionStyle={handlePreviewOpinionStyle}
+          onSuggestRulesFromDiff={handleSuggestRulesFromDiff}
           onApplyOpinionStyle={handleApplyOpinionStyle}
           onUndoOpinionStyle={handleUndoOpinionStyle}
           onOpenKaers={() => setActiveModal('kaers')}
