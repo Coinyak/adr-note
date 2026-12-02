@@ -4709,16 +4709,19 @@ describe('ADR Note workspace & home library integration', () => {
       const savePromptBtn = await screen.findByRole('button', { name: '이 표현을 규칙으로 저장' });
       fireEvent.click(savePromptBtn);
 
-      const drawer = await screen.findByRole('region', { name: '표현 규칙 · 미리보기' });
+      const drawer = await screen.findByRole('region', { name: '문장 미리보기 · 규칙 저장' });
       const ruleInput = within(drawer).getByRole('textbox', { name: '표현 규칙 내용' }) as HTMLInputElement;
       expect(ruleInput.value).toBe("검토의견의 마지막 문장을 '평가합니다.'로 끝냅니다.");
 
-      fireEvent.click(within(drawer).getByRole('radio', { name: '이번 문서만' }));
+      expect(within(drawer).getByRole('heading', { name: '문장 미리보기 · 규칙 저장' })).toBeVisible();
+      const scope = within(drawer).getByRole('group', { name: '저장 범위' });
+      fireEvent.click(within(scope).getByRole('radio', { name: '이 보고서' }));
+      expect(scope).toHaveAccessibleDescription('앱을 열어 둔 동안 이 보고서에서만 규칙을 사용합니다.');
       expect(within(drawer).getByText('변경 전')).toBeInTheDocument();
       expect(within(drawer).getByText('변경 후')).toBeInTheDocument();
       expect(within(drawer).getByRole('status')).toHaveTextContent('사실·약물별 등급·불확실성 유지 확인됨');
 
-      fireEvent.click(within(drawer).getByRole('button', { name: '적용' }));
+      fireEvent.click(within(drawer).getByRole('button', { name: '문장 적용 및 규칙 저장' }));
       expect(llmSpy).not.toHaveBeenCalled();
       expect(screen.getByText('규칙 1')).toBeInTheDocument();
 
@@ -4738,7 +4741,7 @@ describe('ADR Note workspace & home library integration', () => {
     }
   });
 
-  test('표현만 다듬기는 등급 변경·미상 누락 응답을 차단하고, 안전한 재작성만 현재 평가 방식·모든 문서 규칙으로 저장한다', async () => {
+  test('문장 다듬기는 등급 변경·미상 누락 응답을 차단하고, 안전한 재작성만 현재 평가 방식에 저장한다', async () => {
     const initialOpinion = [
       '오구멘틴 625mg은 재복용 후 두드러기가 재발하여 WHO-UMC Certain (확실함), 록소프로펜 60mg은 동시 중단과 대체원인 배제 한계로 WHO-UMC Possible (가능함)로 판단된다.',
       '2016년 과거 항생제 병력은 약명이 미상이다.',
@@ -4814,8 +4817,8 @@ describe('ADR Note workspace & home library integration', () => {
       fireEvent.click(card.querySelector('.doc-card-open') as HTMLButtonElement);
 
       const opinionEditor = await screen.findByTestId('opinion-editor');
-      fireEvent.click(screen.getByRole('button', { name: '표현만 다듬기' }));
-      const drawer = await screen.findByRole('region', { name: '표현 규칙 · 미리보기' });
+      fireEvent.click(screen.getByRole('button', { name: '문장 다듬기' }));
+      const drawer = await screen.findByRole('region', { name: '문장 미리보기 · 규칙 저장' });
       fireEvent.change(within(drawer).getByRole('textbox', { name: '표현 규칙 내용' }), {
         target: { value: '검토의견을 1문장 존댓말로 간결하게 다듬어 주세요.' },
       });
@@ -4823,7 +4826,7 @@ describe('ADR Note workspace & home library integration', () => {
       // 1) 위험한 재작성 차단 확인
       fireEvent.click(within(drawer).getByRole('button', { name: '미리보기' }));
       await waitFor(() => expect(within(drawer).getByRole('status')).toHaveTextContent('적용 차단'));
-      expect(within(drawer).getByRole('button', { name: '적용' })).toBeDisabled();
+      expect(within(drawer).getByRole('button', { name: '문장 적용 및 규칙 저장' })).toBeDisabled();
       expect(opinionEditor.textContent).toBe(initialOpinion);
 
       // 2) 안전한 재작성 미리보기 후 '현재 평가 방식'에 저장
@@ -4831,8 +4834,12 @@ describe('ADR Note workspace & home library integration', () => {
       await waitFor(() =>
         expect(within(drawer).getByRole('status')).toHaveTextContent('사실·약물별 등급·불확실성 유지 확인됨'),
       );
-      fireEvent.click(within(drawer).getByRole('radio', { name: '현재 평가 방식' }));
-      fireEvent.click(within(drawer).getByRole('button', { name: '적용' }));
+      const scope = within(drawer).getByRole('group', { name: '저장 범위' });
+      fireEvent.click(within(scope).getByRole('radio', { name: '공통 작성 규칙' }));
+      expect(scope).toHaveAccessibleDescription('평가 방식과 관계없이 사용합니다. 평가 방식 · 규칙에서 수정할 수 있습니다.');
+      fireEvent.click(within(scope).getByRole('radio', { name: '현재 평가 방식' }));
+      expect(scope).toHaveAccessibleDescription('이 평가 방식에 규칙을 저장하고, 이 방식을 사용할 때 적용합니다.');
+      fireEvent.click(within(drawer).getByRole('button', { name: '문장 적용 및 규칙 저장' }));
 
       expect(opinionEditor.textContent).toContain('미상으로 평가합니다.');
       expect(screen.queryByDisplayValue('덮어쓰기 금지 이상반응')).not.toBeInTheDocument();
@@ -4979,7 +4986,7 @@ describe('ADR Note workspace & home library integration', () => {
       fireEvent.blur(opinionEditor);
 
       fireEvent.click(await screen.findByRole('button', { name: '이 표현을 규칙으로 저장' }));
-      const drawer = await screen.findByRole('region', { name: '표현 규칙 · 미리보기' });
+      const drawer = await screen.findByRole('region', { name: '문장 미리보기 · 규칙 저장' });
 
       // 결정론적 후보가 이미 표시되며, AI 후보 제안 클릭 시 안전하지 않은 등급 고정 규칙은 걸러진다
       fireEvent.click(within(drawer).getByRole('button', { name: 'AI로 규칙 후보 제안' }));
@@ -4989,8 +4996,12 @@ describe('ADR Note workspace & home library integration', () => {
       expect(within(drawer).queryByText(/항상 확실함/)).not.toBeInTheDocument();
 
       fireEvent.click(within(drawer).getByRole('button', { name: new RegExp(safeCriteriaRule) }));
-      expect(within(drawer).getByRole('radio', { name: '현재 평가 방식' })).toBeChecked();
-      fireEvent.click(within(drawer).getByRole('button', { name: '적용' }));
+      const scope = within(drawer).getByRole('group', { name: '저장 범위' });
+      expect(within(scope).getByRole('radio', { name: '이 보고서' })).toBeDisabled();
+      expect(within(scope).getByRole('radio', { name: '현재 평가 방식' })).toBeChecked();
+      expect(within(drawer).getByRole('textbox', { name: '평가 확인 질문 내용' })).toHaveValue(safeCriteriaRule);
+      expect(within(drawer).getByText('저장한 질문은 다음 리뷰에서 사용합니다.')).toBeVisible();
+      fireEvent.click(within(drawer).getByRole('button', { name: '문장 적용 및 규칙 저장' }));
 
       await waitFor(() => {
         const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');

@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   KAERS_DRUG_ACTIONS,
@@ -38,6 +38,12 @@ export const DOC_FONT_STACKS: Record<DocFont, { label: string; stack: string }> 
   nanum: { label: '나눔고딕', stack: "'NanumGothic', 'Nanum Gothic', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" },
   myeongjo: { label: '명조', stack: "'AppleMyungjo', 'Nanum Myeongjo', 'NanumMyeongjo', 'Batang', serif" },
   mono: { label: '고정폭', stack: "'D2Coding', 'SF Mono', Menlo, Consolas, monospace" },
+};
+
+const OPINION_STYLE_SCOPE_DESCRIPTIONS: Record<StyleRuleScope, string> = {
+  case: '앱을 열어 둔 동안 이 보고서에서만 규칙을 사용합니다.',
+  profile: '이 평가 방식에 규칙을 저장하고, 이 방식을 사용할 때 적용합니다.',
+  global: '평가 방식과 관계없이 사용합니다. 평가 방식 · 규칙에서 수정할 수 있습니다.',
 };
 
 function WrappedCellInput(props: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { value: string }) {
@@ -141,6 +147,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const [addingPatientField, setAddingPatientField] = useState(false);
   const [patientFieldName, setPatientFieldName] = useState('');
   const [editingDetailRaw, setEditingDetailRaw] = useState(false);
+  const opinionStyleId = useId();
   const [styleDrawerOpen, setStyleDrawerOpen] = useState(false);
   const [styleRuleText, setStyleRuleText] = useState('');
   const [styleScope, setStyleScope] = useState<StyleRuleScope>('case');
@@ -1091,7 +1098,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                       setStyleDrawerOpen((prev) => !prev);
                     }}
                   >
-                    표현만 다듬기
+                    문장 다듬기
                   </button>
                 )}
                 <button type="button" className="btn-xs" onClick={onOpenReportConfig}>평가 방식 · 규칙</button>
@@ -1155,9 +1162,12 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
               </div>
             )}
             {styleDrawerOpen && (
-              <section className="opinion-style-panel" aria-label="표현 규칙 · 미리보기">
+              <section className="opinion-style-panel" aria-labelledby={`${opinionStyleId}-heading`}>
+                <h4 className="opinion-style-heading" id={`${opinionStyleId}-heading`}>문장 미리보기 · 규칙 저장</h4>
                 <p className="opinion-style-note">
-                  표·약물별 등급·판정 근거를 다시 계산하지 않고 검토의견 표현만 다듬습니다.
+                  {ruleKind === 'criteria'
+                    ? '저장한 질문은 다음 리뷰에서 사용합니다.'
+                    : '검토의견의 문체, 어미, 분량을 조정합니다.'}
                 </p>
                 {suggestedCandidates.length > 0 && (
                   <div className="rule-candidate-list" aria-label="추천 규칙 후보">
@@ -1203,7 +1213,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                   <input
                     type="text"
                     className="field-inp"
-                    aria-label="표현 규칙 내용"
+                    aria-label={ruleKind === 'criteria' ? '평가 확인 질문 내용' : '표현 규칙 내용'}
                     placeholder={
                       ruleKind === 'criteria'
                         ? '예: 동시 중단 약물이 있으면 구분 가능 여부를 설명에 포함합니다.'
@@ -1253,27 +1263,37 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                     </label>
                   ))}
                 </div>
-                <div className="opinion-style-scopes" role="radiogroup" aria-label="규칙 적용 범위">
-                  {(
-                    [
-                      ['case', '이번 문서만', ruleKind === 'criteria'],
-                      ['profile', '현재 평가 방식', !activeProfile],
-                      ['global', '모든 문서', false],
-                    ] as const
-                  ).map(([val, label, disabled]) => (
-                    <label key={val} className={`opinion-style-scope-opt${disabled ? ' disabled' : ''}`}>
-                      <input
-                        type="radio"
-                        name={`opinionStyleScope_${curCase.id}`}
-                        value={val}
-                        checked={effectiveStyleScope === val}
-                        disabled={disabled}
-                        onChange={() => setStyleScope(val)}
-                      />
-                      <span>{label}</span>
-                    </label>
-                  ))}
-                </div>
+                <fieldset className="opinion-style-storage" aria-describedby={`${opinionStyleId}-scope-help`}>
+                  <legend>저장 범위</legend>
+                  <div className="opinion-style-scopes">
+                    {(
+                      [
+                        ['case', '이 보고서', ruleKind === 'criteria', '평가 확인 질문은 평가 방식이나 공통 작성 규칙에 저장할 수 있습니다.'],
+                        ['profile', '현재 평가 방식', !activeProfile, '사용자 정의 평가 방식을 선택하면 이 범위에 저장할 수 있습니다.'],
+                        ['global', '공통 작성 규칙', false, ''],
+                      ] as const
+                    ).map(([val, label, disabled, disabledReason]) => (
+                      <label
+                        key={val}
+                        className={`opinion-style-scope-opt${disabled ? ' disabled' : ''}`}
+                        title={disabled ? disabledReason : undefined}
+                      >
+                        <input
+                          type="radio"
+                          name={`opinionStyleScope_${curCase.id}`}
+                          value={val}
+                          checked={effectiveStyleScope === val}
+                          disabled={disabled}
+                          onChange={() => setStyleScope(val)}
+                        />
+                        <span>{label}</span>
+                      </label>
+                    ))}
+                  </div>
+                  <p className="opinion-style-note" id={`${opinionStyleId}-scope-help`}>
+                    {OPINION_STYLE_SCOPE_DESCRIPTIONS[effectiveStyleScope]}
+                  </p>
+                </fieldset>
                 <div className="opinion-style-actions">
                   <button
                     type="button"
@@ -1357,7 +1377,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                       setRuleKind('style');
                     }}
                   >
-                    적용
+                    {styleRuleText.trim() ? '문장 적용 및 규칙 저장' : '문장 적용'}
                   </button>
                   <button
                     type="button"
