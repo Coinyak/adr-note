@@ -8,6 +8,7 @@ import {
 } from '../constants/kaers';
 import {
   applySafeAbbrText,
+  buildLocalProseOpinion,
   detectForbiddenAbbrsLocal,
   formatDateDigits,
   formatMeddraKoCode,
@@ -220,5 +221,97 @@ describe('KAERS constants & rule engine', () => {
     expect(classifyChatIntent('와파린 출혈 부작용 빈도 알려줘', [])).toBe('question');
     expect(classifyChatIntent('EMR 정리해서 보고서 작성해줘', [])).toBe('report');
     expect(classifyChatIntent('정리해줘', ['파일: emr.txt'])).toBe('report');
+  });
+
+  test('extracts unsuffixed age after sex, 작성과 department, and A] block diagnosis without vital false positives', () => {
+    const meta = parsePatientMetaFromText(
+      [
+        '환자명 : 합성환자 남성 72',
+        '작성과: 순환기내과',
+        'Assessment & Plan',
+        'A]',
+        '#. 합성 협심증',
+        'SBP : 58, NRS : 4, Xience-sky 3.0(48)',
+      ].join('\n'),
+      [],
+    );
+    expect(meta.find((m) => m.k === '성명')?.v).toBe('합성환자');
+    expect(meta.find((m) => m.k === '성별/연령')?.v).toBe('남/72세');
+    expect(meta.find((m) => m.k === '진료과')?.v).toBe('순환기내과');
+    expect(meta.find((m) => m.k === '주진단')?.v).toBe('합성 협심증');
+  });
+
+  test('buildLocalProseOpinion writes cohesive flowing prose without bullet points and honors polite/hideWho rules', () => {
+    const syntheticReviewCase: AdrCase = {
+      ...sampleCase,
+      detailTimeline: undefined,
+      detailProse: undefined,
+      opinionPartsText: undefined,
+      opinion: '',
+      adrRows: [
+        { term: '저혈압', meddra: '', startDate: '2026-11-25', endDate: '2026-11-25', timeNote: '', outcome: '회복됨', sae: '비중대', action: '약물 중단' },
+        { term: '오심', meddra: '', startDate: '2026-11-25', endDate: '2026-11-25', timeNote: '', outcome: '회복됨', sae: '비중대', action: '처치' },
+      ],
+      suspectRows: [
+        {
+          drug: '합성진통주 50mg/1ml (SyntheticTramadol)',
+          kpicQuery: '합성진통주',
+          dose: '1',
+          doseNote: '50mg',
+          freq: '1',
+          interval: '1',
+          startDate: '2026-11-25',
+          endDate: '2026-11-25',
+          indication: '통증',
+          meddraCode: '',
+          action: '투여중지',
+          rechallenge: '재투여하지 않음',
+          lot: '',
+        },
+      ],
+      concomRows: [
+        {
+          drug: '합성항구토주 10mg/2ml (SyntheticMetoclopramide)',
+          kpicQuery: '합성항구토주',
+          dose: '1',
+          doseNote: '10mg',
+          freq: '1',
+          interval: '1',
+          startDate: '2026-11-25',
+          endDate: '2026-11-25',
+          indication: '오심',
+          meddraCode: '',
+          action: '용량변경없음',
+          note: '',
+        },
+      ],
+      evalSummary: {
+        who: 'Probable (상당히 확실함)',
+        kor: '7점 (Probable)',
+        naranjo: '4점 (Possible)',
+        ctcae: 'CTCAE 미평가 · 비중대',
+        conditions: [],
+        kaersBox: '-',
+        emrBox: 'EMR 이상반응 알레르기 등록 권고',
+        doubts: [],
+      },
+    };
+    const prose = buildLocalProseOpinion(syntheticReviewCase, {
+      ...baseConfig,
+      ending: 'polite',
+      opinionParts: { clinical: true, concomDiff: true, literature: true, causality: true, severity: true, rechallenge: true },
+    });
+    expect(prose).not.toMatch(/(?:^|\n)\s*[•-]/);
+    expect(prose).toContain('합성진통주 50mg/1ml (SyntheticTramadol)');
+    expect(prose).toContain('저혈압·오심');
+    expect(prose).toContain('합성항구토주 10mg/2ml (SyntheticMetoclopramide)');
+    expect(prose).toContain('평가합니다.');
+    expect(prose).not.toContain('\n');
+
+    const hiddenWho = buildLocalProseOpinion(syntheticReviewCase, {
+      ...baseConfig,
+      customRules: [{ id: 'w1', text: "WHO-UMC 단어는 언급하지 마라", enabled: true }],
+    });
+    expect(hiddenWho).not.toContain('WHO-UMC');
   });
 });

@@ -49,6 +49,147 @@ const EN_TO_KO_MAP: Array<[RegExp, string]> = [
   [/\bULN\b/g, '정상상한'],
 ];
 
+interface RuleFlags {
+  hideWhoWord: boolean;
+  shortSummary: boolean;
+  hideEnglish: boolean;
+  usePolite: boolean;
+}
+
+function getRuleFlags(reportConfig: ReportConfig): RuleFlags {
+  const activeRules = (reportConfig.customRules || []).filter((r) => r.enabled).map((r) => r.text);
+  const rulesText = activeRules.join(' ');
+  const hideWhoWord = /who-umc/i.test(rulesText) && /(언급|빼|제외|쓰지|숨겨|생략|말라|마라|마)/.test(rulesText);
+  const forcePolite = /(존댓말|정중|높임|습니다|됩니다)/.test(rulesText);
+  const forceConcise = !forcePolite && /(간결체|보고체|반말|개조식)/.test(rulesText);
+  const shortSummary = /(2문장|짧게|간결하게\s*요약|핵심만)/.test(rulesText);
+  const hideEnglish = /영문/.test(rulesText) && /(제외|빼|말고|한글만)/.test(rulesText);
+  const usePolite = forcePolite || (!forceConcise && reportConfig.ending === 'polite');
+  return { hideWhoWord, shortSummary, hideEnglish, usePolite };
+}
+
+function formatOpinionParagraph(segs: string[], flags: RuleFlags): string {
+  const usedSegs = flags.shortSummary ? segs.slice(0, 2) : segs;
+  let result = usedSegs
+    .map((s) => {
+      const clean = s.trim();
+      const formatted = flags.usePolite ? toPoliteSentence(clean) : clean.endsWith('.') ? clean : `${clean}.`;
+      return formatted.endsWith('.') ? formatted : `${formatted}.`;
+    })
+    .join(' ');
+
+  if (flags.hideWhoWord) result = result.replace(/WHO-UMC\s*/gi, '');
+  if (flags.hideEnglish) {
+    EN_TO_KO_MAP.forEach(([re, ko]) => {
+      result = result.replace(re, ko);
+    });
+    const preservedUnits: string[] = [];
+    result = result.replace(
+      /\b\d+(?:\.\d+)?\s*(?:mg|mcg|ug|kg|mL|ml|dL|dl|IU|mmHg|bpm|g|L)(?:\/(?:kg|m2|dL|L|hr|day|min))?(?![A-Za-z])/g,
+      (m) => {
+        const token = `\uE000${preservedUnits.length}\uE001`;
+        preservedUnits.push(m);
+        return token;
+      }
+    );
+    result = result
+      .replace(/\((?=[^)]*[A-Za-z])[A-Za-z\s\-.,/']+\)/g, '')
+      .replace(/[A-Za-z]+/g, '')
+      .replace(/\uE000(\d+)\uE001/g, (_, idx) => preservedUnits[Number(idx)] ?? '')
+      .replace(/\(\s*\)/g, '')
+      .replace(/\s*-\s*'/g, " '");
+  }
+  return result.replace(/\s{2,}/g, ' ').replace(/\s+\./g, '.').trim();
+}
+
+function buildCausalitySentence(
+  evalSummary: AdrCase['evalSummary'],
+  reportConfig: ReportConfig,
+  hideWhoWord: boolean,
+  hasLeadingContext: boolean
+): string {
+  const parts: string[] = [];
+  if (reportConfig.evalTools.who && evalSummary.who && evalSummary.who !== '미평가') {
+    parts.push(hideWhoWord ? `인과관계 기준상 '${evalSummary.who}'` : `WHO-UMC '${evalSummary.who.split(' ')[0]}'`);
+  }
+  if (reportConfig.evalTools.kor && evalSummary.kor && evalSummary.kor !== '미평가') {
+    parts.push(`한국형 v2.0 ${evalSummary.kor}`);
+  }
+  if (reportConfig.evalTools.naranjo && evalSummary.naranjo && evalSummary.naranjo !== '미평가') {
+    parts.push(`Naranjo ${evalSummary.naranjo}`);
+  }
+  if (!parts.length) return '';
+  const prefix = hasLeadingContext ? '이를 종합해 인과성은 ' : '인과성은 ';
+  return hideWhoWord
+    ? `${hasLeadingContext ? '이를 종합하면 ' : ''}${parts.join(', ')}으로 평가함`
+    : `${prefix}${parts.join(', ')}으로 평가함`;
+}
+
+/** Builds a cohesive natural Korean clinical narrative paragraph (줄글) for rule-only reviews. */
+export function buildLocalProseOpinion(c: AdrCase, reportConfig: ReportConfig): string {
+  const flags = getRuleFlags(reportConfig);
+  const suspectNames = c.suspectRows.map((r) => r.drug.trim()).filter(Boolean);
+  if (suspectNames.length === 0 && c.suspectedDrug.trim()) {
+    suspectNames.push(c.suspectedDrug.trim());
+  }
+  const reactionNames = c.adrRows.map((r) => r.term.trim()).filter(Boolean);
+  const concomNames = c.concomRows.map((r) => r.drug.trim()).filter(Boolean);
+  const ev = c.evalSummary;
+  const segs: string[] = [];
+
+  if (reportConfig.opinionParts.clinical && (suspectNames.length > 0 || reactionNames.length > 0)) {
+    const suspectText = suspectNames.length > 0 ? suspectNames.join(', ') : '의심의약품';
+    const reactionText = reactionNames.length > 0 ? reactionNames.join('·') : '이상반응';
+    const outcomes = c.adrRows.map((r) => r.outcome.trim()).filter(Boolean);
+    const hasStopped = c.suspectRows.some((r) => r.action.includes('투여중지'));
+    const allRecovered = outcomes.length > 0 && outcomes.every((o) => o === '회복됨');
+    const anyImproving = outcomes.some((o) => o === '회복됨' || o === '회복중');
+    if (allRecovered) {
+      segs.push(
+        `${suspectText} 투여 후 ${reactionText} 증상이 발현한 사례로, ${hasStopped ? '투여 중지 및 처치 후 ' : ''}회복된 경과를 보여 시간적 선후관계가 타당함`
+      );
+    } else if (anyImproving) {
+      segs.push(
+        `${suspectText} 투여 후 ${reactionText} 증상이 발현하였고 이후 호전 경과가 확인되어 시간적 선후관계가 타당함`
+      );
+    } else {
+      segs.push(
+        `${suspectText} 투여 후 ${reactionText} 증상이 발현한 사례로 투약 경과상 시간적 선후관계가 확인됨`
+      );
+    }
+  }
+
+  if (reportConfig.opinionParts.concomDiff) {
+    if (concomNames.length > 0) {
+      segs.push(`함께 투여된 ${concomNames.join(', ')} 및 기저 질환 등 대체 원인에 대한 감별 고려가 필요함`);
+    } else if (reactionNames.length > 0) {
+      segs.push('기저 질환이나 병발 요인 등 비약물성 대체 원인의 기여 여부도 함께 감별할 필요가 있음');
+    }
+  }
+
+  const hasVerifiedEvidence = c.evidence.some(
+    (e) => e.quote.trim() && !e.status.includes('본문 미추출')
+  );
+  if (reportConfig.opinionParts.literature && hasVerifiedEvidence) {
+    segs.push('조회된 공식 허가사항·문헌 근거에서도 관련 이상반응 기재가 확인됨');
+  }
+
+  if (reportConfig.opinionParts.causality) {
+    const causalitySentence = buildCausalitySentence(ev, reportConfig, flags.hideWhoWord, segs.length > 0);
+    if (causalitySentence) segs.push(causalitySentence);
+  }
+
+  if (reportConfig.opinionParts.severity && ev.ctcae && ev.ctcae !== '미평가') {
+    segs.push(`중증도 및 중대성은 ${ev.ctcae} 기준으로 판단함`);
+  }
+
+  if (reportConfig.opinionParts.rechallenge && ev.emrBox && ev.emrBox.trim() && ev.emrBox.trim() !== '-') {
+    segs.push(`추후 안전 관리를 위해 ${ev.emrBox.trim()} 권고됨`);
+  }
+
+  return formatOpinionParagraph(segs, flags);
+}
+
 export function rebuildCaseTexts(
   c: AdrCase,
   reportConfig: ReportConfig,
@@ -57,13 +198,7 @@ export function rebuildCaseTexts(
   const next = { ...c };
   if (next.isBlank && !next.detailTimeline) return next;
 
-  const activeRules = (reportConfig.customRules || []).filter((r) => r.enabled).map((r) => r.text);
-  const rulesText = activeRules.join(' ');
-  const hideWhoWord = /who-umc/i.test(rulesText) && /(언급|빼|제외|쓰지|숨겨|생략|말라|마라|마)/.test(rulesText);
-  const forcePolite = /(존댓말|정중|높임|습니다|됩니다)/.test(rulesText);
-  const forceConcise = !forcePolite && /(간결체|보고체|반말|개조식)/.test(rulesText);
-  const shortSummary = /(2문장|짧게|간결하게\s*요약|핵심만)/.test(rulesText);
-  const hideEnglish = /영문/.test(rulesText) && /(제외|빼|말고|한글만)/.test(rulesText);
+  const flags = getRuleFlags(reportConfig);
 
   if (!next.customDetailEdited || forceEvenIfEdited) {
     if (next.detailTimeline && next.detailProse) {
@@ -82,51 +217,13 @@ export function rebuildCaseTexts(
     if (reportConfig.opinionParts.concomDiff && p.concomDiff) segs.push(p.concomDiff);
     if (reportConfig.opinionParts.literature && p.literature) segs.push(p.literature);
     if (reportConfig.opinionParts.causality) {
-      const parts: string[] = [];
-      if (reportConfig.evalTools.who) {
-        parts.push(hideWhoWord ? `인과관계 기준상 '${ev.who}'` : `WHO-UMC '${ev.who.split(' ')[0]}'`);
-      }
-      if (reportConfig.evalTools.kor) parts.push(`한국형 v2.0 ${ev.kor}`);
-      if (reportConfig.evalTools.naranjo) parts.push(`Naranjo ${ev.naranjo}`);
-      if (parts.length) {
-        segs.push(hideWhoWord ? `${parts.join(', ')}으로 평가함` : `인과성은 ${parts.join(', ')}으로 평가함`);
-      }
+      const causalitySentence = buildCausalitySentence(ev, reportConfig, flags.hideWhoWord, segs.length > 0);
+      if (causalitySentence) segs.push(causalitySentence);
     }
     if (reportConfig.opinionParts.severity && p.severity) segs.push(p.severity);
     if (reportConfig.opinionParts.rechallenge && p.rechallenge) segs.push(p.rechallenge);
 
-    const usedSegs = shortSummary ? segs.slice(0, 2) : segs;
-    const usePolite = forcePolite || (!forceConcise && reportConfig.ending === 'polite');
-    let result = usedSegs
-      .map((s) => {
-        const clean = s.trim();
-        const formatted = usePolite ? toPoliteSentence(clean) : clean.endsWith('.') ? clean : `${clean}.`;
-        return formatted.endsWith('.') ? formatted : `${formatted}.`;
-      })
-      .join(' ');
-
-    if (hideWhoWord) result = result.replace(/WHO-UMC\s*/gi, '');
-    if (hideEnglish) {
-      EN_TO_KO_MAP.forEach(([re, ko]) => {
-        result = result.replace(re, ko);
-      });
-      const preservedUnits: string[] = [];
-      result = result.replace(
-        /\b\d+(?:\.\d+)?\s*(?:mg|mcg|ug|kg|mL|ml|dL|dl|IU|mmHg|bpm|g|L)(?:\/(?:kg|m2|dL|L|hr|day|min))?(?![A-Za-z])/g,
-        (m) => {
-          const token = `\uE000${preservedUnits.length}\uE001`;
-          preservedUnits.push(m);
-          return token;
-        }
-      );
-      result = result
-        .replace(/\((?=[^)]*[A-Za-z])[A-Za-z\s\-.,/']+\)/g, '')
-        .replace(/[A-Za-z]+/g, '')
-        .replace(/\uE000(\d+)\uE001/g, (_, idx) => preservedUnits[Number(idx)] ?? '')
-        .replace(/\(\s*\)/g, '')
-        .replace(/\s*-\s*'/g, " '");
-    }
-    next.opinion = result.replace(/\s{2,}/g, ' ').replace(/\s+\./g, '.').trim();
+    next.opinion = formatOpinionParagraph(segs, flags);
   }
   return next;
 }
@@ -194,14 +291,20 @@ export function parsePatientMetaFromText(text: string, existing: MetaField[]): M
   const labelNameM = text.match(/(?:성명|환자(?:명)?)\s*[:：]\s*([가-힣][가-힣OO○*]{1,5})/);
   const maskNameM = text.match(/([가-힣][OO○*]{2})/);
   const regM = text.match(/(\d{4}-\d{4})/);
-  const ageM = text.match(/(\d{2,3})\s*세/);
+  const ageM =
+    text.match(/(\d{2,3})\s*세/) ||
+    text.match(/(?:남성|여성|남자|여자)\s*[/\s]\s*(\d{1,3})(?=\s|$|[,.)])/) ||
+    text.match(/(?:^|[\s,(])(?:M|F|남|여)\s*\/\s*(\d{1,3})(?=\s|$|[,.)])/) ||
+    text.match(/(?:^|[\s,(])(\d{1,3})\s*\/\s*(?:M|F|남|여)(?=\s|$|[,.)])/);
   const sexM = text.match(/(남성|여성|남자|여자|성별\s*[:：]\s*(남|여)|(?<![가-힣])[남여](?![가-힣]))/);
   const deptM =
-    text.match(/진료과\s*[:：]\s*([가-힣A-Za-z·]{2,20})/) ||
+    text.match(/(?:진료과|작성과|담당과)\s*[:：]\s*([가-힣A-Za-z·]{2,20})/) ||
     text.match(
       /[-–—]\s*([가-힣]{2,8}(?:내과|외과|소아청소년과|신경과|정신건강의학과|피부과|비뇨의학과|안과|이비인후과|산부인과|재활의학과|응급의학과|가정의학과|종양내과|혈액내과|신장내과|호흡기내과|소화기내과|순환기내과|감염내과|류마티스내과))/
     );
-  const dxM = text.match(/(?:주진단|진단명?)\s*[:：]\s*([^\n\r]{2,80})/);
+  const dxM =
+    text.match(/(?:주진단|진단명?)\s*[:：]\s*([^\n\r]{2,80})/) ||
+    text.match(/\bA\]\s*\r?\n\s*#\.?\s*([^\n\r]{2,80})/);
   const weights = Array.from(text.matchAll(/(?:체중|몸무게|weight)\s*[:：]?\s*(\d{1,3}(?:\.\d+)?)\s*kg/gi), (match) => `${Number(match[1])} kg`);
   const distinctWeights = Array.from(new Set(weights));
   const dateM =

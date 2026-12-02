@@ -30,6 +30,15 @@ const GENERIC_NON_NAMES = new Set([
   '담당약사',
   '담당의',
   '주치의',
+  '확인되지',
+  '보고서에',
+  '기록됨',
+  '기재됨',
+  '미기재',
+  '확인중',
+  '미확인',
+  '입력됨',
+  '미입력',
 ]);
 
 export function isGenericNonName(val: string): boolean {

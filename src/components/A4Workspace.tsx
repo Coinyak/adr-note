@@ -62,9 +62,11 @@ interface A4WorkspaceProps {
   onRunReview: () => void;
   reviewBusy?: boolean;
   editBusy?: boolean;
+  litBusy?: boolean;
   onApplyFix?: (id: string) => void;
   onUndoFix?: (id: string) => void;
   onOpenReportConfig: () => void;
+  onOpenKaers?: () => void;
   onOpenEvidence: () => void;
   onParsePatientInfo: () => void;
   onFetchLiveLiterature: () => void;
@@ -88,9 +90,11 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   onRunReview,
   reviewBusy = false,
   editBusy = false,
+  litBusy = false,
   onApplyFix,
   onUndoFix,
   onOpenReportConfig,
+  onOpenKaers,
   onOpenEvidence,
   onParsePatientInfo,
   onFetchLiveLiterature,
@@ -450,6 +454,11 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
           {curStep === 2 && (
             <button type="button" className="btn-ghost-sm" disabled={editBusy} onClick={onRunEdit}>
               {editBusy ? '첨삭 중…' : '다시 첨삭'}
+            </button>
+          )}
+          {curStep === 3 && onOpenKaers && (
+            <button type="button" className="btn-kaers-crimson" onClick={onOpenKaers}>
+              KAERS 8탭 도우미
             </button>
           )}
           <button
@@ -1429,7 +1438,9 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
             <div className="a4-sec-head">
               <div className="a4-sec-title">7. 참고 문헌</div>
               <div className="a4-sec-tools">
-                <button type="button" className="btn-xs" onClick={onFetchLiveLiterature}>문헌 조회</button>
+                <button type="button" className="btn-xs" disabled={litBusy} onClick={onFetchLiveLiterature}>
+                  {litBusy ? '조회 중…' : '문헌 조회'}
+                </button>
                 <button type="button" className="btn-xs" onClick={onOpenEvidence}>근거표</button>
               </div>
             </div>

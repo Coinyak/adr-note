@@ -13,12 +13,19 @@ import { isConfirmOnlyProposal } from '../utils/adrUpdate';
 import { Mascot } from './Mascot';
 import { NaranjoItemList, PairEvalGrid } from './PairEvalDetail';
 import type { CitationAuditStatus, KaersAuditStatus } from '../types/adr';
-import { hasCitationIdentifier } from '../utils/drugQuery';
+import { groupLiteratureByDrug, hasCitationIdentifier } from '../utils/drugQuery';
 import { auditKaersCompleteness } from '../utils/kaersAudit';
 
+function formatShortSae(sae: string): string {
+  const trimmed = (sae || '').trim();
+  if (!trimmed) return '-';
+  if (/비중대|non[- ]?serious/i.test(trimmed)) return '비중대';
+  return trimmed;
+}
+
 /**
- * 사용자 수락 전에는 아무 것도 바꾸지 않는 확인 카드 (보고서 분리 · 증상 묶기).
- * 기존 from→to 첨삭 카드(fix-card) 모양을 그대로 쓴다.
+ * 사용자 수락 전에는 아무 것도 바꾸지 않는 확인 제안 영역 (보고서 분리 · 증상 묶기).
+ * 인과성·중증도 카드 하단에 인라인으로 배치한다.
  */
 const ConfirmProposalCard: React.FC<{
   proposal: StructuredProposal;
@@ -31,50 +38,61 @@ const ConfirmProposalCard: React.FC<{
     const diagnosis = String(proposal.payload.diagnosis || '');
     const reason = String(proposal.payload.reason || '');
     return (
-      <div className={`fix-card ${applied ? 'done' : ''}`}>
-        <div className="fix-head">
+      <div className={`confirm-inline-strip ${applied ? 'done' : ''}`}>
+        <div className="confirm-inline-head">
           <div className="fix-title"><span className="dot-ind amber" /><span>증상 묶기 제안 (진단명으로 보고)</span></div>
           <span className="fix-state">{applied ? '표 반영됨 ✓' : '확인 필요'}</span>
         </div>
-        <div className="fix-orig">증상 행: "{symptoms.join(' · ')}"</div>
-        {!applied ? (
+        <div className="confirm-inline-summary">증상 행: &quot;{symptoms.join(' · ')}&quot;</div>
+        {!applied && (
           <div className="fix-btns">
             <button type="button" className="fix-sugg" onClick={() => onApplyProposal(proposal.id)}>{diagnosis} (적용)</button>
             <button type="button" className="btn-xs" onClick={() => onRejectProposal(proposal.id)}>거부</button>
           </div>
-        ) : null}
-        {proposal.warning && (
-          <div style={{ fontSize: 11, color: 'var(--red)', fontWeight: 600 }}>확인 필요: {proposal.warning}</div>
         )}
-        <div style={{ fontSize: 11, color: 'var(--ink-soft)' }}>
-          {reason || '하나의 진단이 여러 증상·징후를 설명하면 진단명으로 보고하는 것이 맞습니다(MedDRA PtC). 적용을 누르면 이상반응 표에서 증상 행을 진단명 한 행으로 묶습니다.'}
-        </div>
+        {proposal.warning && (
+          <div className="confirm-inline-warn">확인 필요: {proposal.warning}</div>
+        )}
+        <details className="confirm-more-details">
+          <summary>증상 묶기 기준 · 동작 안내</summary>
+          <div>
+            {reason || '하나의 진단이 여러 증상·징후를 설명하면 진단명으로 보고하는 것이 맞습니다(MedDRA PtC). 적용을 누르면 이상반응 표에서 증상 행을 진단명 한 행으로 묶습니다.'}
+          </div>
+        </details>
       </div>
     );
   }
-  const events = Array.isArray(proposal.payload.events) ? proposal.payload.events.filter((event): event is { term: string; drug?: string } => Boolean(event && typeof event === 'object' && typeof event.term === 'string')) : [];
+  const events = Array.isArray(proposal.payload.events)
+    ? proposal.payload.events.filter(
+        (event): event is { term: string; drug?: string } =>
+          Boolean(event && typeof event === 'object' && typeof event.term === 'string')
+      )
+    : [];
   const reason = String(proposal.payload.reason || '');
   return (
-    <div className={`fix-card ${applied ? 'done' : ''}`}>
-      <div className="fix-head">
+    <div className={`confirm-inline-strip ${applied ? 'done' : ''}`}>
+      <div className="confirm-inline-head">
         <div className="fix-title"><span className="dot-ind amber" /><span>보고서 분리 제안</span></div>
         <span className="fix-state">{applied ? '분리 완료 ✓' : '확인 필요'}</span>
       </div>
-      <div style={{ fontSize: 11.5, color: 'var(--ink)' }}>
+      <div className="confirm-inline-summary">
         한 문서에 진단이 다른 이상반응 {events.length}건이 함께 있습니다: {events.map((e) => [e.drug, e.term].filter(Boolean).join(' — ')).join(' / ')}
       </div>
-      {!applied ? (
+      {!applied && (
         <div className="fix-btns">
           <button type="button" className="fix-sugg" onClick={() => onApplyProposal(proposal.id)}>사건별 문서로 분리 (적용)</button>
           <button type="button" className="btn-xs" onClick={() => onRejectProposal(proposal.id)}>거부</button>
         </div>
-      ) : null}
-      {proposal.warning && (
-        <div style={{ fontSize: 11, color: 'var(--red)', fontWeight: 600 }}>확인 필요: {proposal.warning}</div>
       )}
-      <div style={{ fontSize: 11, color: 'var(--ink-soft)' }}>
-        {reason} 사건마다 문서로 나눌 수 있습니다(선택). 나누지 않고 한 보고서에 여러 사건을 그대로 두어도 정상 흐름이며, 그때도 인과성·중대성은 의심약–이상반응 쌍별로 평가됩니다. 적용하면 사건마다 새 문서를 만들고 환자 정보·병용의약품·본문을 복사합니다. 원본 문서는 그대로 유지됩니다.
-      </div>
+      {proposal.warning && (
+        <div className="confirm-inline-warn">확인 필요: {proposal.warning}</div>
+      )}
+      <details className="confirm-more-details">
+        <summary>분리 기준 · 동작 안내</summary>
+        <div>
+          {reason ? `${reason} ` : ''}사건마다 문서로 나눌 수 있습니다(선택). 나누지 않고 한 보고서에 여러 사건을 그대로 두어도 정상 흐름이며, 그때도 인과성·중대성은 의심약–이상반응 쌍별로 평가됩니다. 적용하면 사건마다 새 문서를 만들고 환자 정보·병용의약품·본문을 복사합니다. 원본 문서는 그대로 유지됩니다.
+        </div>
+      </details>
     </div>
   );
 };
@@ -91,6 +109,8 @@ interface RightPanelProps {
   customDict: string[];
   editStatusMsg?: string;
   reviewBusy?: boolean;
+  litBusy?: boolean;
+  citationAuditBusy?: boolean;
   reviewError?: string;
   pendingStepConfirm?: { targetStep: WorkflowStep; label: string } | null;
   onConfirmStepJump?: () => void;
@@ -100,7 +120,7 @@ interface RightPanelProps {
   onRunEdit: () => void;
   onRunReview: () => void;
   onOpenReportConfig: () => void;
-  onOpenKaers: () => void;
+  onOpenKaers?: () => void;
   onOpenEvalModal: (tab: 'who' | 'kor' | 'naranjo' | 'ctcae') => void;
   onOpenRefModal: (tab: string) => void;
   onOpenTimelineModal?: () => void;
@@ -134,6 +154,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   customDict,
   editStatusMsg = '',
   reviewBusy = false,
+  litBusy = false,
+  citationAuditBusy = false,
   reviewError = '',
   pendingStepConfirm = null,
   onConfirmStepJump,
@@ -143,7 +165,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   onRunEdit,
   onRunReview,
   onOpenReportConfig,
-  onOpenKaers,
+  onOpenKaers: _onOpenKaers,
   onOpenEvalModal,
   onOpenRefModal,
   onOpenTimelineModal,
@@ -424,97 +446,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
         {curStep === 3 && (
           <>
-            <div className="card">
-              <div className="card-head">
-                <div className="card-title"><span className="dot-ind green" />KAERS 8탭 도우미</div>
-                <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>리뷰 결과 복사</span>
-              </div>
-              <p style={{ fontSize: 11.5, color: 'var(--ink-soft)', lineHeight: 1.5, marginBottom: 8 }}>
-                보고서의 환자·의약품·이상사례·평가 내용을 KAERS 8개 탭 형식으로 확인하고 복사합니다.
-              </p>
-              <button type="button" className="btn-primary-sm" style={{ width: '100%', justifyContent: 'center' }} onClick={onOpenKaers}>
-                KAERS 8탭 도우미
-              </button>
-            </div>
-
-            <section className="card kaers-audit-card" aria-label="KAERS / ICH E2B(R3) 보고 완성도 감사">
-              <div className="card-head">
-                <div className="card-title"><span className="dot-ind blue" />KAERS / ICH E2B(R3) 보고 완성도</div>
-                <span className={`citation-badge ${kaersAudit.requiredMissingCount > 0 ? 'fabricated' : kaersGapItems.length === 0 ? 'ok' : 'mismatch'}`}>
-                  완성도 {kaersAudit.scorePercent}%
-                </span>
-              </div>
-
-              <div className="kaers-audit-summary">
-                <span className="citation-badge ok">충족 {kaersAudit.presentCount}</span>
-                <span className="citation-badge mismatch">부분 {kaersAudit.partialCount}</span>
-                <span className="citation-badge fabricated">누락 {kaersAudit.missingCount}</span>
-                {kaersAudit.requiredMissingCount > 0 && (
-                  <span className="kaers-req-tag">필수 누락 {kaersAudit.requiredMissingCount}건</span>
-                )}
-              </div>
-
-              <div className="kaers-audit-filters">
-                <button
-                  type="button"
-                  className={`btn-xs ${kaersAuditFilter === 'gaps' ? 'primary' : ''}`}
-                  onClick={() => setKaersAuditFilter('gaps')}
-                >
-                  보완 필요 ({kaersGapItems.length})
-                </button>
-                <button
-                  type="button"
-                  className={`btn-xs ${kaersAuditFilter === 'all' ? 'primary' : ''}`}
-                  onClick={() => setKaersAuditFilter('all')}
-                >
-                  전체 ({kaersAudit.items.length})
-                </button>
-              </div>
-
-              {visibleKaersAuditItems.length > 0 ? (
-                <div className="kaers-audit-list">
-                  {visibleKaersAuditItems.map((item) => {
-                    const statusMeta = auditStatusLabels[item.status];
-                    return (
-                      <div key={item.id} className="kaers-audit-item">
-                        <div className="kaers-audit-top">
-                          <div className="kaers-audit-title-group">
-                            <span className="kaers-audit-code">{item.code}</span>
-                            <span className="kaers-audit-name">{item.title}</span>
-                            {item.required && <span className="kaers-req-tag">필수</span>}
-                          </div>
-                          <span className={`citation-badge ${statusMeta.badgeClass}`} data-status={item.status}>
-                            {statusMeta.text}
-                          </span>
-                        </div>
-                        <div className="kaers-audit-summary-txt">{item.summary}</div>
-                        <div className="kaers-audit-evidence">
-                          근거 위치: {item.evidenceLocation}
-                          {item.evidenceExcerpt ? ` · ${item.evidenceExcerpt}` : ''}
-                        </div>
-                        {item.status !== 'present' && item.jumpTarget && onJumpToField && (
-                          <div className="kaers-audit-foot">
-                            <button
-                              type="button"
-                              className="btn-xs"
-                              aria-label={`${item.title} 이동`}
-                              onClick={() => onJumpToField(item.jumpTarget!)}
-                            >
-                              항목 이동
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div style={{ fontSize: 11.5, color: 'var(--green)', fontWeight: 600 }}>
-                  KAERS / E2B(R3) 보고 항목이 모두 충족되었습니다.
-                </div>
-              )}
-            </section>
-
             {reviewError && (
               <div className="card" style={{ borderColor: 'var(--red)', background: 'var(--red-bg)' }}>
                 <div style={{ fontSize: 11.5, color: 'var(--red)', fontWeight: 600, marginBottom: 6 }}>
@@ -526,11 +457,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               </div>
             )}
 
-            {confirmPendingProposals.map((sp) => (
-              <ConfirmProposalCard key={sp.id} proposal={sp} onApplyProposal={onApplyProposal} onRejectProposal={onRejectProposal} />
-            ))}
-
-            <div className="card">
+            <div className="card review-causality-card">
               <div className="card-head">
                 <div className="card-title"><span className="dot-ind amber" />인과성 · 중증도 판정</div>
                 <div style={{ display: 'flex', gap: 4 }}>
@@ -600,82 +527,218 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 </button>
               </div>
 
-              {pairEvals.length > 0 && (
-                <div className="pair-eval-list">
-                  <div className="pair-eval-list-title">
-                    의심약–이상반응 쌍별 평가 ({pairEvals.length}건)
-                  </div>
-                  {pairEvals.map((pe, i) => (
-                    <div key={pe.id || i} className={`pair-eval-item ${expandedPair === i ? 'open' : ''}`}>
-                      <button
-                        type="button"
-                        className="pair-eval-toggle"
-                        onClick={() => setExpandedPair(expandedPair === i ? null : i)}
-                        aria-expanded={expandedPair === i}
-                      >
-                        <span className="pair-eval-title">
-                          {[pe.drug, pe.term].filter(Boolean).join(' — ')}
-                        </span>
-                        <span className="pair-eval-grades">
-                          {shortWhoLabel(pe.who)} · Naranjo {shortNaranjoScore(pe.naranjo)} · {pe.sae}{pe.source === 'ai' ? ' · AI 추정, 확인 필요' : ''}
-                        </span>
-                        <span className="pair-eval-chevron" aria-hidden="true">▾</span>
-                      </button>
-                      {expandedPair === i && (
-                        <div className="pair-eval-body">
-                          <PairEvalGrid pe={pe} />
-                          <NaranjoItemList items={pe.naranjoItems} />
-                        </div>
-                      )}
+              <div className="split-2box" style={{ marginTop: 8 }}>
+                <div className="mini-box"><div className="mini-box-lbl">① KAERS 보고</div>{curCase.evalSummary.kaersBox}</div>
+                <div className="mini-box"><div className="mini-box-lbl">② EMR 라벨링</div>{curCase.evalSummary.emrBox}</div>
+              </div>
+
+              {pairEvals.length > 0 && (() => {
+                const groups: Array<{ drug: string; items: Array<{ pe: (typeof pairEvals)[number]; origIdx: number }> }> = [];
+                const groupMap = new Map<string, number>();
+                pairEvals.forEach((pe, origIdx) => {
+                  const key = pe.drug?.trim() || '의심약 미지정';
+                  const existingIdx = groupMap.get(key);
+                  if (existingIdx === undefined) {
+                    groupMap.set(key, groups.length);
+                    groups.push({ drug: key, items: [{ pe, origIdx }] });
+                  } else {
+                    groups[existingIdx].items.push({ pe, origIdx });
+                  }
+                });
+                return (
+                  <div className="pair-eval-list">
+                    <div className="pair-eval-list-title">
+                      의심약–이상반응 쌍별 평가 ({pairEvals.length}건)
                     </div>
+                    {groups.map((grp) => (
+                      <div key={grp.drug} className="pair-drug-group">
+                        <div className="pair-drug-group-head">
+                          <span className="pair-drug-group-name">{grp.drug}</span>
+                          <span className="pair-drug-group-count">{grp.items.length}건</span>
+                        </div>
+                        <div className="pair-drug-group-rows">
+                          {grp.items.map(({ pe, origIdx }) => {
+                            const isOpen = expandedPair === origIdx;
+                            const isSerious = /중대|serious|입원|사망|생명/i.test(pe.sae) && !/비중대/i.test(pe.sae);
+                            return (
+                              <div key={pe.id || origIdx} className={`pair-eval-item ${isOpen ? 'open' : ''}`}>
+                                <button
+                                  type="button"
+                                  className="pair-eval-toggle"
+                                  onClick={() => setExpandedPair(isOpen ? null : origIdx)}
+                                  aria-expanded={isOpen}
+                                >
+                                  <span className="pair-eval-main">
+                                    <span className="pair-eval-title">
+                                      {pe.term?.trim() || '이상반응'}
+                                    </span>
+                                    <span className="pair-eval-grades">
+                                      <span className="pair-grade-chip">{shortWhoLabel(pe.who)}</span>
+                                      <span className="pair-grade-chip">Naranjo {shortNaranjoScore(pe.naranjo)}</span>
+                                      <span className={`pair-grade-chip ${isSerious ? 'serious' : ''}`}>{formatShortSae(pe.sae)}</span>
+                                      {pe.source === 'ai' && <span className="pair-grade-chip ai">AI 추정</span>}
+                                    </span>
+                                  </span>
+                                  <span className="pair-eval-chevron" aria-hidden="true">{isOpen ? '▴' : '▾'}</span>
+                                </button>
+                                {isOpen && (
+                                  <div className="pair-eval-body">
+                                    <PairEvalGrid pe={pe} />
+                                    <NaranjoItemList items={pe.naranjoItems} />
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
+
+              {confirmPendingProposals.length > 0 && (
+                <div className="confirm-inline-stack">
+                  {confirmPendingProposals.map((sp) => (
+                    <ConfirmProposalCard
+                      key={sp.id}
+                      proposal={sp}
+                      onApplyProposal={onApplyProposal}
+                      onRejectProposal={onRejectProposal}
+                    />
                   ))}
                 </div>
               )}
 
               {curCase.evalSummary.conditions.length > 0 && (
                 <div className="cond-box">
-                  <div className="cond-title">판단 기준별 변동 조건</div>
+                  <div className="cond-title">판단 기준별 변동 조건 ({curCase.evalSummary.conditions.length}건)</div>
                   <div className="cond-list">
                     {curCase.evalSummary.conditions.map((cd) => (
                       <div key={cd.term} className="cond-item">
-                        <span>•</span>
-                        <div>
-                          <div><span className="term-tip" title={cd.tip}>{cd.term}</span> 적용 시 → <b>{cd.result}</b></div>
-                          {cd.tip && <div style={{ fontSize: 10.5, color: 'var(--ink-soft)', marginTop: 1 }}>{cd.tip}</div>}
+                        <div className="cond-trigger">
+                          <span className="term-tip" title={cd.tip}>{cd.term}</span>
+                          <span className="cond-trigger-suffix"> 적용 시</span>
                         </div>
+                        <div className="cond-result">→ <b>{cd.result}</b></div>
+                        {cd.tip && <div className="cond-tip-text">{cd.tip}</div>}
                       </div>
                     ))}
                   </div>
                 </div>
               )}
-
-              <div className="split-2box">
-                <div className="mini-box"><div className="mini-box-lbl">① KAERS 보고</div>{curCase.evalSummary.kaersBox}</div>
-                <div className="mini-box"><div className="mini-box-lbl">② EMR 라벨링</div>{curCase.evalSummary.emrBox}</div>
-              </div>
             </div>
 
-            <div className="doubt-card">
-              <div className="speech-head">
-                <Mascot className="speech-mascot" />
-                <div className="speech-bubble">선생님, 아래 항목을 한 번 확인해 보세요</div>
+            <section className="card review-check-card" aria-label="KAERS / ICH E2B(R3) 보고 완성도 감사">
+              <div className="review-check-head">
+                <div className="review-check-hero">
+                  <Mascot className="speech-mascot" />
+                  <div className="review-check-hero-title">선생님, 아래 항목을 한 번 확인해 보세요</div>
+                </div>
+                <span className={`citation-badge ${kaersAudit.requiredMissingCount > 0 ? 'fabricated' : kaersGapItems.length === 0 ? 'ok' : 'mismatch'}`}>
+                  완성도 {kaersAudit.scorePercent}%
+                </span>
               </div>
-              <div className="doubt-items">
-                {curCase.evalSummary.doubts.length > 0 ? (
-                  curCase.evalSummary.doubts.map((d) => (
-                    <div key={d.id} className={`doubt-item ${d.resolved ? 'resolved' : ''}`}>
-                      <div>{d.text}</div>
-                      <div className="doubt-item-btns">
-                        <button type="button" className="btn-xs primary" onClick={() => onAskDoubt(d.text)}>챗봇에 질문</button>
-                        <button type="button" className="btn-xs" onClick={() => onToggleDoubt(d.id)}>{d.resolved ? '다시 열기' : '✓ 확인 완료'}</button>
-                      </div>
-                    </div>
-                  ))
-                ) : (
-                  <div className="doubt-item">추가 확인이 필요한 누락 사항이 없습니다.</div>
+              <div className="review-check-sub">KAERS / ICH E2B(R3) 보고 완성도 · 제출 전 확인</div>
+
+              <div className="kaers-progress-track" aria-hidden="true">
+                <div
+                  className={`kaers-progress-fill ${kaersAudit.requiredMissingCount > 0 ? 'danger' : kaersGapItems.length === 0 ? 'ok' : 'warn'}`}
+                  style={{ width: `${kaersAudit.scorePercent}%` }}
+                />
+              </div>
+
+              <div className="kaers-audit-summary">
+                <span className="kaers-stat"><span className="dot-ind green" />충족 {kaersAudit.presentCount}</span>
+                <span className="kaers-stat"><span className="dot-ind amber" />부분 {kaersAudit.partialCount}</span>
+                <span className="kaers-stat"><span className="dot-ind red" />누락 {kaersAudit.missingCount}</span>
+                {kaersAudit.requiredMissingCount > 0 && (
+                  <span className="kaers-req-tag">필수 누락 {kaersAudit.requiredMissingCount}건</span>
                 )}
               </div>
-            </div>
+
+              <div className="kaers-audit-filters">
+                <button
+                  type="button"
+                  className={`btn-xs ${kaersAuditFilter === 'gaps' ? 'primary' : ''}`}
+                  onClick={() => setKaersAuditFilter('gaps')}
+                >
+                  보완 필요 ({kaersGapItems.length})
+                </button>
+                <button
+                  type="button"
+                  className={`btn-xs ${kaersAuditFilter === 'all' ? 'primary' : ''}`}
+                  onClick={() => setKaersAuditFilter('all')}
+                >
+                  전체 ({kaersAudit.items.length})
+                </button>
+              </div>
+
+              {visibleKaersAuditItems.length > 0 ? (
+                <div className="kaers-audit-list">
+                  {visibleKaersAuditItems.map((item) => {
+                    const statusMeta = auditStatusLabels[item.status];
+                    return (
+                      <div key={item.id} className="kaers-audit-item">
+                        <div className="kaers-audit-top">
+                          <div className="kaers-audit-title-group">
+                            <span className={`kaers-status-dot ${item.status}`} aria-hidden="true" />
+                            <span className="kaers-audit-code">{item.code}</span>
+                            <span className="kaers-audit-name">{item.title}</span>
+                            {item.required && <span className="kaers-req-tag">필수</span>}
+                          </div>
+                          <span className={`citation-badge ${statusMeta.badgeClass}`} data-status={item.status}>
+                            {statusMeta.text}
+                          </span>
+                        </div>
+                        <div className="kaers-audit-summary-txt">{item.summary}</div>
+                        <div className="kaers-audit-foot-row">
+                          <div className="kaers-audit-evidence">
+                            근거 위치: {item.evidenceLocation}
+                            {item.evidenceExcerpt ? ` · ${item.evidenceExcerpt}` : ''}
+                          </div>
+                          {item.status !== 'present' && item.jumpTarget && onJumpToField && (
+                            <button
+                              type="button"
+                              className="btn-xs kaers-jump-btn"
+                              aria-label={`${item.title} 이동`}
+                              onClick={() => onJumpToField(item.jumpTarget!)}
+                            >
+                              항목 이동
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="review-check-empty-ok">
+                  KAERS / E2B(R3) 보고 항목이 모두 충족되었습니다.
+                </div>
+              )}
+
+              {curCase.evalSummary.doubts.length > 0 ? (
+                <div className="review-doubt-sub">
+                  <div className="review-doubt-sub-title">날짜 · 임상 확인 ({curCase.evalSummary.doubts.length}건)</div>
+                  <div className="doubt-items">
+                    {curCase.evalSummary.doubts.map((d) => (
+                      <div key={d.id} className={`doubt-item ${d.resolved ? 'resolved' : ''}`}>
+                        <div>{d.text}</div>
+                        <div className="doubt-item-btns">
+                          <button type="button" className="btn-xs primary" onClick={() => onAskDoubt(d.text)}>챗봇에 질문</button>
+                          <button type="button" className="btn-xs" onClick={() => onToggleDoubt(d.id)}>{d.resolved ? '다시 열기' : '✓ 확인 완료'}</button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : kaersGapItems.length === 0 ? (
+                <div className="review-check-empty-ok" style={{ marginTop: 6 }}>
+                  제출 전 확인할 누락·보완 사항이 없습니다.
+                </div>
+              ) : null}
+            </section>
 
             <div className="card">
               <div className="card-head">
@@ -707,38 +770,74 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 <div className="card-title"><span className="dot-ind green" />의심약 · 병용약 문헌 근거</div>
                 <div style={{ display: 'flex', gap: 4 }}>
                   {onFetchLiveLiterature && (
-                    <button type="button" className="btn-xs" onClick={onFetchLiveLiterature}>문헌 조회</button>
+                    <button type="button" className="btn-xs" disabled={litBusy} onClick={onFetchLiveLiterature}>
+                      {litBusy ? '조회 중…' : '문헌 조회'}
+                    </button>
                   )}
                   {onOpenEvidenceModal && (
                     <button type="button" className="btn-xs" onClick={onOpenEvidenceModal}>전체 근거표</button>
                   )}
                 </div>
               </div>
-              {curCase.evidence.length > 0 ? (
-                <div className="lit-stack">
-                  {curCase.evidence.map((item, idx) => (
-                    <div key={`${item.drug}_${idx}`} className="lit-card">
-                      <div className="lit-card-top">
-                        <span className="lit-drug">{item.drug}</span>
-                        <span className={`lit-role-tag ${item.role.includes('1순위') ? '' : 'concom'}`}>{item.role}</span>
-                      </div>
-                      <div className="lit-status">{item.status}</div>
-                      <div className="lit-quote">{item.quote}</div>
-                      <div className="lit-foot">
-                        <a href={item.url} target="_blank" rel="noopener noreferrer">{item.sourceLabel}</a>
-                        <button
-                          type="button"
-                          className="ico-btn"
-                          title="문헌 인용 복사"
-                          onClick={() => onCopyText(item.quote, '문헌 인용문을 복사했습니다.')}
-                        >
-                          <svg className="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : (
+              {curCase.evidence.length > 0 ? (() => {
+                const groups = groupLiteratureByDrug(curCase.evidence, [
+                  ...curCase.suspectRows.map((r) => ({ drug: r.drug, kpicQuery: r.kpicQuery, isSuspect: true })),
+                  ...curCase.concomRows.map((r) => ({ drug: r.drug, kpicQuery: r.kpicQuery, isSuspect: false })),
+                ]);
+                return (
+                  <div className="lit-stack">
+                    {groups.map((grp) => {
+                      const sourcesSummary = Array.from(
+                        new Set(grp.items.map(({ item }) => item.sourceLabel?.trim()).filter(Boolean))
+                      )
+                        .slice(0, 3)
+                        .join(' · ');
+                      const isPrimarySuspect = grp.role.includes('1순위') || grp.role.includes('의심');
+                      return (
+                        <details key={grp.key} className="lit-drug-group">
+                          <summary className="lit-drug-group-head">
+                            <span className="lit-drug-group-head-main">
+                              <span className="lit-drug-group-head-top">
+                                <span className="lit-drug">{grp.displayTitle}</span>
+                                <span className={`lit-role-tag ${isPrimarySuspect ? '' : 'concom'}`}>{grp.role}</span>
+                              </span>
+                              {sourcesSummary && <span className="lit-group-meta">{sourcesSummary}</span>}
+                            </span>
+                            <span className="lit-group-right">
+                              <span className="lit-group-count">{grp.items.length}건</span>
+                              <span className="lit-chevron" aria-hidden="true">▾</span>
+                            </span>
+                          </summary>
+                          <div className="lit-drug-group-body">
+                            {grp.items.map(({ item, matchKind }, idx) => (
+                              <div key={`${grp.key}_${idx}`} className="lit-entry">
+                                <div className="lit-entry-top">
+                                  <div className="lit-status">{item.status}</div>
+                                  <span className={`lit-match-tag ${matchKind}`}>
+                                    {matchKind === 'product' ? '동일 제품' : '성분 공통'}
+                                  </span>
+                                </div>
+                                <div className="lit-quote">{item.quote}</div>
+                                <div className="lit-foot">
+                                  <a href={item.url} target="_blank" rel="noopener noreferrer">{item.sourceLabel}</a>
+                                  <button
+                                    type="button"
+                                    className="ico-btn"
+                                    title="문헌 인용 복사"
+                                    onClick={() => onCopyText(item.quote, '문헌 인용문을 복사했습니다.')}
+                                  >
+                                    <svg className="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </details>
+                      );
+                    })}
+                  </div>
+                );
+              })() : (
                 <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
                   약물명이 식별되면 약학정보원·허가사항 근거를 표시합니다.
                 </div>
@@ -759,8 +858,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   <div className="citation-audit-head">
                     <span className="citation-audit-title">검토의견 인용 확인 (감사 전용)</span>
                     {onAuditCitations && (
-                      <button type="button" className="btn-xs" onClick={onAuditCitations}>
-                        인용 다시 확인
+                      <button type="button" className="btn-xs" disabled={citationAuditBusy} onClick={onAuditCitations}>
+                        {citationAuditBusy ? '확인 중…' : '인용 다시 확인'}
                       </button>
                     )}
                   </div>
