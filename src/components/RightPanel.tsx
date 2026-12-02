@@ -1,6 +1,15 @@
 import React from 'react';
 import { BUILTIN_MEDICAL_TERMS } from '../constants/kaers';
-import type { AdrCase, ChatFieldJump, EvaluationProfile, PolicyMode, StructuredProposal, WorkflowStep } from '../types/adr';
+import type {
+  AdrCase,
+  ChatFieldJump,
+  EditQuestionItem,
+  EditQuestionOption,
+  EvaluationProfile,
+  PolicyMode,
+  StructuredProposal,
+  WorkflowStep,
+} from '../types/adr';
 import { shortNaranjoScore, shortWhoLabel } from '../utils/evalChecklist';
 import {
   getActiveEvaluationProfile,
@@ -31,8 +40,39 @@ const ConfirmProposalCard: React.FC<{
   proposal: StructuredProposal;
   onApplyProposal: (id: string) => void;
   onRejectProposal: (id: string) => void;
-}> = ({ proposal, onApplyProposal, onRejectProposal }) => {
+  onUndoDetailProposal?: (id: string) => void;
+}> = ({ proposal, onApplyProposal, onRejectProposal, onUndoDetailProposal }) => {
   const applied = proposal.applied;
+  if (proposal.kind === 'detail') {
+    const revisedDetail = String(proposal.payload.revisedDetail || '');
+    return (
+      <div className={`fix-card detail-proposal-card ${applied ? 'done' : ''}`}>
+        <div className="fix-head">
+          <div className="fix-title"><span className="dot-ind green" /><span>{proposal.label}</span></div>
+          <span className="fix-state">{applied ? '본문 반영됨 ✓' : '선택 적용'}</span>
+        </div>
+        <details className="detail-proposal-preview" open>
+          <summary>정리된 상세내용 미리보기</summary>
+          <div className="detail-proposal-text">{revisedDetail}</div>
+        </details>
+        <div className="fix-btns">
+          {!applied ? (
+            <>
+              <button type="button" className="fix-sugg" onClick={() => onApplyProposal(proposal.id)}>정리본 적용</button>
+              <button type="button" className="btn-xs" onClick={() => onRejectProposal(proposal.id)}>거부</button>
+            </>
+          ) : (
+            onUndoDetailProposal && (
+              <button type="button" className="btn-xs" onClick={() => onUndoDetailProposal(proposal.id)}>↶ 원문으로 되돌리기</button>
+            )
+          )}
+        </div>
+        <div style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
+          원문은 ① 쓰기 탭에 그대로 보존되며 적용 후에도 되돌릴 수 있습니다.
+        </div>
+      </div>
+    );
+  }
   if (proposal.kind === 'symptomGroup') {
     const symptoms = Array.isArray(proposal.payload.symptoms) ? proposal.payload.symptoms : [];
     const diagnosis = String(proposal.payload.diagnosis || '');
@@ -97,6 +137,96 @@ const ConfirmProposalCard: React.FC<{
   );
 };
 
+const EditQuestionsCard: React.FC<{
+  items: EditQuestionItem[];
+  editBusy: boolean;
+  onAnswerEditQuestion?: (questionId: string, answerValue: string, option?: EditQuestionOption) => void;
+  onRerunEditWithAnswers?: () => void;
+}> = ({ items, editBusy, onAnswerEditQuestion, onRerunEditWithAnswers }) => {
+  const [customDrafts, setCustomDrafts] = React.useState<Record<string, string>>({});
+  if (items.length === 0) return null;
+  const unresolvedCount = items.filter((q) => !q.resolved).length;
+  const resolvedCount = items.length - unresolvedCount;
+  const countLabel =
+    unresolvedCount > 0 ? `미확인 ${unresolvedCount}/${items.length}` : `확인 완료 ${items.length}건`;
+
+  return (
+    <details className="card edit-questions" open>
+      <summary>확인할 내용 ({countLabel})</summary>
+      <div className="eq-list">
+        {items.map((item) => {
+          const draft = customDrafts[item.id] ?? '';
+          return (
+            <div key={item.id} className={`eq-item ${item.resolved ? 'is-resolved' : ''}`}>
+              <div className="eq-q-head">
+                <span className="eq-q">{item.question}</span>
+                {item.resolved && <span className="eq-done-tag">확인됨</span>}
+              </div>
+              {item.reason && <div className="eq-reason">{item.reason}</div>}
+              {item.options.length > 0 && (
+                <div className="eq-opts">
+                  {item.options.map((opt, idx) => {
+                    const selected = item.resolved && item.selectedOption === opt.value;
+                    return (
+                      <button
+                        key={`${item.id}_opt_${idx}`}
+                        type="button"
+                        className={`eq-opt-btn ${selected ? 'selected' : ''}`}
+                        onClick={() => onAnswerEditQuestion?.(item.id, opt.value, opt)}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              {onAnswerEditQuestion && (
+                <form
+                  className="eq-custom-row"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const trimmed = draft.trim();
+                    if (!trimmed) return;
+                    onAnswerEditQuestion(item.id, trimmed);
+                    setCustomDrafts((prev) => ({ ...prev, [item.id]: '' }));
+                  }}
+                >
+                  <input
+                    type="text"
+                    className="eq-custom-input"
+                    placeholder="직접 입력…"
+                    aria-label={`${item.question} 직접 입력`}
+                    value={draft}
+                    onChange={(e) => setCustomDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))}
+                  />
+                  <button type="submit" className="btn-xs" disabled={!draft.trim()}>반영</button>
+                </form>
+              )}
+              {item.resolved && item.selectedOption && (
+                <div className="eq-selected-note">
+                  선택/입력값: <b>{item.selectedOption}</b>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {resolvedCount > 0 && onRerunEditWithAnswers && (
+        <div className="eq-footer">
+          <button
+            type="button"
+            className="btn-xs primary"
+            disabled={editBusy}
+            onClick={onRerunEditWithAnswers}
+          >
+            {editBusy ? '다시 첨삭 중…' : '확인한 내용 반영해 다시 첨삭'}
+          </button>
+        </div>
+      )}
+    </details>
+  );
+};
+
 interface RightPanelProps {
   curCase: AdrCase;
   curStep: WorkflowStep;
@@ -108,6 +238,7 @@ interface RightPanelProps {
   onSelectEvaluationProfile?: (profileId: string) => void;
   customDict: string[];
   editStatusMsg?: string;
+  editBusy?: boolean;
   reviewBusy?: boolean;
   litBusy?: boolean;
   citationAuditBusy?: boolean;
@@ -133,6 +264,9 @@ interface RightPanelProps {
   onUndoAllFixes: () => void;
   onApplyProposal: (id: string) => void;
   onRejectProposal: (id: string) => void;
+  onUndoDetailProposal?: (id: string) => void;
+  onAnswerEditQuestion?: (questionId: string, answerValue: string, option?: EditQuestionOption) => void;
+  onRerunEditWithAnswers?: () => void;
   onAddDictWord: (id: string) => void;
   onApplySafeAbbr: (orig: string, safe: string) => void;
   onAskDoubt: (txt: string) => void;
@@ -153,6 +287,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   onSelectEvaluationProfile,
   customDict,
   editStatusMsg = '',
+  editBusy = false,
   reviewBusy = false,
   litBusy = false,
   citationAuditBusy = false,
@@ -178,6 +313,9 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   onUndoAllFixes,
   onApplyProposal,
   onRejectProposal,
+  onUndoDetailProposal,
+  onAnswerEditQuestion,
+  onRerunEditWithAnswers,
   onAddDictWord,
   onApplySafeAbbr,
   onAskDoubt,
@@ -190,9 +328,15 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const kopsWarns = detectForbiddenAbbrsLocal(fullText);
   const stdTerms = BUILTIN_MEDICAL_TERMS.filter((t) => fullText.includes(t.term));
   const proposals = (curCase.pendingProposals || []).filter((p) => !p.rejected);
-  // 분리·증상 묶기 제안은 개별 카드에서만 수락할 수 있다 (모두 적용에 포함하지 않음).
+  // 본문 정리·분리·증상 묶기 제안은 개별 카드에서만 수락할 수 있다 (모두 적용에 포함하지 않음).
   const bulkProposals = proposals.filter((p) => !isConfirmOnlyProposal(p.kind));
   const confirmPendingProposals = proposals.filter((p) => isConfirmOnlyProposal(p.kind));
+  const detailProposals = confirmPendingProposals.filter((p) => p.kind === 'detail');
+  const reviewConfirmProposals = confirmPendingProposals.filter((p) => p.kind === 'split' || p.kind === 'symptomGroup');
+  const normalizedEditQuestions: EditQuestionItem[] =
+    curCase.editQuestionItems?.length
+      ? curCase.editQuestionItems
+      : (curCase.editQuestions || []).map((q, idx) => ({ id: `eq_${idx}`, question: q, options: [] }));
   const unresolvedFixCount = curCase.fixes.filter((f) => !f.applied && !f.dictAdded).length;
   const unresolvedPropCount = bulkProposals.filter((p) => !p.applied).length;
   const totalUnresolved = unresolvedFixCount + unresolvedPropCount + kopsWarns.length + confirmPendingProposals.filter((p) => !p.applied).length;
@@ -329,12 +473,22 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               )}
             </div>
 
-            {!!curCase.editQuestions?.length && (
-              <details className="card edit-questions">
-                <summary>확인할 내용 ({curCase.editQuestions.length})</summary>
-                <ul>{curCase.editQuestions.map((question, index) => <li key={index}>{question}</li>)}</ul>
-              </details>
-            )}
+            <EditQuestionsCard
+              items={normalizedEditQuestions}
+              editBusy={editBusy}
+              onAnswerEditQuestion={onAnswerEditQuestion}
+              onRerunEditWithAnswers={onRerunEditWithAnswers}
+            />
+
+            {detailProposals.map((sp) => (
+              <ConfirmProposalCard
+                key={sp.id}
+                proposal={sp}
+                onApplyProposal={onApplyProposal}
+                onRejectProposal={onRejectProposal}
+                onUndoDetailProposal={onUndoDetailProposal}
+              />
+            ))}
 
             {kopsWarns.map((w) => (
               <div key={w.orig} className="fix-card" style={{ borderColor: 'var(--red)', background: 'var(--red-bg)' }}>
@@ -373,7 +527,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               );
             })}
 
-            {proposals.map((sp) => {
+            {proposals.filter((sp) => sp.kind !== 'detail').map((sp) => {
               if (isConfirmOnlyProposal(sp.kind)) {
                 return <ConfirmProposalCard key={sp.id} proposal={sp} onApplyProposal={onApplyProposal} onRejectProposal={onRejectProposal} />;
               }
@@ -597,9 +751,9 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 );
               })()}
 
-              {confirmPendingProposals.length > 0 && (
+              {reviewConfirmProposals.length > 0 && (
                 <div className="confirm-inline-stack">
-                  {confirmPendingProposals.map((sp) => (
+                  {reviewConfirmProposals.map((sp) => (
                     <ConfirmProposalCard
                       key={sp.id}
                       proposal={sp}

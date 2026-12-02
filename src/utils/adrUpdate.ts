@@ -9,6 +9,8 @@ import type {
   AdrRow,
   CausalityChecklistItem,
   ConcomRow,
+  EditQuestionItem,
+  EditQuestionOption,
   FixSuggestion,
   MetaField,
   StructuredProposal,
@@ -191,6 +193,7 @@ export interface ParsedSymptomGroup {
 
 export interface ParsedAdrUpdate {
   questions?: string[];
+  questionItems?: EditQuestionItem[];
   title?: string;
   detail?: string;
   revisedDetail?: string;
@@ -387,7 +390,66 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
 
   const warnings: string[] = [];
   const data: ParsedAdrUpdate = {};
-  if (Array.isArray(obj.questions)) data.questions = obj.questions.filter((q): q is string => typeof q === "string" && !!q.trim());
+  if (Array.isArray(obj.questions)) {
+    const questionItems: EditQuestionItem[] = [];
+    const normalizedTargets = new Set<NonNullable<EditQuestionOption['target']>>([
+      'suspect',
+      'concom',
+      'adr',
+      'patient',
+      'detail',
+    ]);
+    for (const [qi, rawItem] of obj.questions.entries()) {
+      if (typeof rawItem === 'string') {
+        const text = rawItem.trim();
+        if (!text) continue;
+        questionItems.push({
+          id: `eq_${qi}`,
+          question: text,
+          options: [],
+        });
+        continue;
+      }
+      if (!rawItem || typeof rawItem !== 'object') continue;
+      const itemObj = rawItem as Record<string, unknown>;
+      const question = asTrimmedString(itemObj.question) || asTrimmedString(itemObj.title) || asTrimmedString(itemObj.text);
+      if (!question) continue;
+      const reason = asTrimmedString(itemObj.reason) || undefined;
+      const rawOptions = Array.isArray(itemObj.options) ? itemObj.options : [];
+      const options: EditQuestionOption[] = [];
+      for (const opt of rawOptions) {
+        if (typeof opt === 'string') {
+          const val = opt.trim();
+          if (val) options.push({ label: val, value: val });
+          continue;
+        }
+        if (!opt || typeof opt !== 'object') continue;
+        const optObj = opt as Record<string, unknown>;
+        const label = asTrimmedString(optObj.label) || asTrimmedString(optObj.value);
+        const value = asTrimmedString(optObj.value) || label;
+        if (!label || !value) continue;
+        const replaceOrig = asTrimmedString(optObj.replaceOrig) || undefined;
+        const rawTarget = asTrimmedString(optObj.target) as EditQuestionOption['target'];
+        const target = rawTarget && normalizedTargets.has(rawTarget) ? rawTarget : undefined;
+        options.push({
+          label,
+          value,
+          ...(replaceOrig ? { replaceOrig } : {}),
+          ...(target ? { target } : {}),
+        });
+      }
+      questionItems.push({
+        id: `eq_${qi}`,
+        question,
+        ...(reason ? { reason } : {}),
+        options,
+      });
+    }
+    if (questionItems.length > 0) {
+      data.questionItems = questionItems;
+      data.questions = questionItems.map((q) => q.question);
+    }
+  }
 
   if (typeof obj.title === 'string' && obj.title.trim()) data.title = obj.title.trim();
   if (typeof obj.detail === 'string' && obj.detail.trim()) data.detail = obj.detail.trim();
@@ -869,7 +931,8 @@ export function undoFixAtOffset(detail: string, fx: FixSuggestion): string {
 export function buildStructuredProposals(
   data: ParsedAdrUpdate,
   curCase: AdrCase,
-  warnings: string[] = []
+  warnings: string[] = [],
+  opts?: { includeDetailProposal?: boolean }
 ): StructuredProposal[] {
   const reportYear = curCase.meta.find(m => m.k === '보고일')?.v.match(/^\d{4}/)?.[0] || curCase.dateSort.slice(0, 4);
   const source = [curCase.rawEmr, curCase.detail].join('\n');
@@ -890,6 +953,17 @@ export function buildStructuredProposals(
     rows?.map(r => ({ ...r, startDate: normalizeDate(r.startDate), endDate: normalizeDate(r.endDate) }));
   data = { ...data, adrRows: normalizeRows(data.adrRows), suspectRows: normalizeRows(data.suspectRows), concomRows: normalizeRows(data.concomRows) };
   const proposals: StructuredProposal[] = [];
+  if (opts?.includeDetailProposal && data.revisedDetail && data.revisedDetail.trim() && data.revisedDetail.trim() !== curCase.detail.trim()) {
+    const polished = data.revisedDetail.trim();
+    proposals.push({
+      id: `sp_detail_${Date.now()}`,
+      kind: 'detail',
+      label: '본문 정리 제안 (EMR → ADR 보고서)',
+      summary: polished.slice(0, 140) + (polished.length > 140 ? '…' : ''),
+      payload: { revisedDetail: polished },
+      applied: false,
+    });
+  }
   if (data.title) {
     proposals.push({
       id: `sp_title_${Date.now()}`,
@@ -987,11 +1061,11 @@ export function buildStructuredProposals(
 
 /**
  * 수락(적용) 클릭 없이는 절대 반영되지 않는 제안 종류.
- * 보고서 분리는 문서를 새로 만들고, 증상 묶기는 이상반응 표를 바꾸므로
- * "모두 적용" 같은 일괄 반경로도 타지 않게 한다.
+ * 본문 정리는 작성 본문을 바꾸고, 보고서 분리는 문서를 새로 만들며,
+ * 증상 묶기는 이상반응 표를 바꾸므로 "모두 적용" 같은 일괄 반영 경로도 타지 않게 한다.
  */
 export function isConfirmOnlyProposal(kind: StructuredProposal['kind']): boolean {
-  return kind === 'split' || kind === 'symptomGroup';
+  return kind === 'detail' || kind === 'split' || kind === 'symptomGroup';
 }
 
 function upsertMetaList(existing: MetaField[], patch: ParsedPatientPatch): MetaField[] {
@@ -1168,7 +1242,17 @@ export function applyStructuredProposal(prev: AdrCase, proposal: StructuredPropo
     }
   }
   let next: AdrCase = { ...prev };
-  if (proposal.kind === 'title' && typeof proposal.payload.title === 'string') {
+  if (proposal.kind === 'detail' && typeof proposal.payload.revisedDetail === 'string') {
+    const nextDetail = proposal.payload.revisedDetail;
+    next.originalDetail = prev.originalDetail ?? prev.detail;
+    next.detail = nextDetail;
+    next.customDetailEdited = true;
+    next.isBlank = false;
+    next.fixes = prev.fixes.filter((fx) => {
+      if (fx.applied || fx.dictAdded) return true;
+      return Boolean(fx.orig && nextDetail.includes(fx.orig));
+    });
+  } else if (proposal.kind === 'title' && typeof proposal.payload.title === 'string') {
     next.title = proposal.payload.title;
     next.isBlank = false;
   } else if (proposal.kind === 'patient' && proposal.payload.patient) {

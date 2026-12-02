@@ -11,6 +11,7 @@ import {
   computeReviewHash,
   detectLocalStyleAndTypoFixes,
   getDerivedSeverityRank,
+  isConfirmOnlyProposal,
   isEndBeforeStart,
   isPlaceholderText,
   isValidIsoDate,
@@ -288,5 +289,69 @@ describe('adrUpdate structured parser, diff generator, date validation & backwar
       .reduce(applyStructuredProposal, report as AdrCase);
     expect(applied.meta.some((m) => m.k === '키' && m.v === '154cm')).toBe(true);
     expect(applied.meta.some((m) => m.k === '보고자' && m.v === '박소연·김태훈')).toBe(true);
+  });
+
+  test('parses choice-object questions alongside legacy strings and builds confirm-only detail proposals when requested', () => {
+    const raw = '```adr-update\n' + JSON.stringify({
+      revisedDetail: '정돈된 합성 경과 본문: 합성진통서방정 세미 투약 후 어지럼 및 발한이 발생함.',
+      questions: [
+        {
+          question: '의심약 정확한 제형을 선택해 주세요.',
+          reason: '상단 약식 표기와 본문 처방이 다릅니다.',
+          options: [
+            { label: '합성진통서방정 세미', value: '합성진통서방정 세미', replaceOrig: '합성진통', target: 'suspect' },
+            '합성진통정',
+          ],
+        },
+        '발현 시각을 재확인해 주세요.',
+      ],
+    }) + '\n```';
+
+    const parsed = parseAdrUpdateResponse(raw);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+
+    expect(parsed.data.questions).toEqual([
+      '의심약 정확한 제형을 선택해 주세요.',
+      '발현 시각을 재확인해 주세요.',
+    ]);
+    expect(parsed.data.questionItems).toHaveLength(2);
+    expect(parsed.data.questionItems?.[0].reason).toBe('상단 약식 표기와 본문 처방이 다릅니다.');
+    expect(parsed.data.questionItems?.[0].options).toEqual([
+      { label: '합성진통서방정 세미', value: '합성진통서방정 세미', replaceOrig: '합성진통', target: 'suspect' },
+      { label: '합성진통정', value: '합성진통정' },
+    ]);
+
+    const baseReport: AdrCase = {
+      ...createBlankCase(),
+      detail: '원본 합성 EMR 기록: 합성진통약오타 투약 후 어지럼 발생',
+      fixes: [
+        {
+          id: 'fx_orphaned',
+          type: 'spell',
+          typeLabel: '맞춤법 교정',
+          orig: '합성진통약오타',
+          sugg: '합성진통서방정 세미',
+          desc: '제품명 확인',
+          applied: false,
+          dictAdded: false,
+          appliedTo: null,
+        },
+      ],
+    };
+
+    // Review default must NOT emit detail proposal
+    expect(buildStructuredProposals(parsed.data, baseReport).some((p) => p.kind === 'detail')).toBe(false);
+
+    // Edit step explicitly includes detail proposal as confirm-only
+    const editProposals = buildStructuredProposals(parsed.data, baseReport, [], { includeDetailProposal: true });
+    const detailProp = editProposals.find((p) => p.kind === 'detail');
+    expect(detailProp).toBeDefined();
+    expect(isConfirmOnlyProposal('detail')).toBe(true);
+
+    const updated = applyStructuredProposal(baseReport, detailProp!);
+    expect(updated.originalDetail).toBe('원본 합성 EMR 기록: 합성진통약오타 투약 후 어지럼 발생');
+    expect(updated.detail).toBe('정돈된 합성 경과 본문: 합성진통서방정 세미 투약 후 어지럼 및 발한이 발생함.');
+    expect(updated.fixes.some((fx) => fx.id === 'fx_orphaned')).toBe(false);
   });
 });

@@ -4346,4 +4346,112 @@ describe('ADR Note workspace & home library integration', () => {
       evaluate.mockRestore();
     }
   });
+
+  test('첨삭 단계는 선택지 질문으로 모호한 제품명을 반영해 재첨삭하고 본문 정리 제안을 원문 보존 하에 개별 적용·되돌리기 한다', async () => {
+    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe')
+      .mockResolvedValueOnce({
+        ok: true,
+        data: {
+          reply: '```adr-update\n' + JSON.stringify({
+            edits: [
+              { orig: '합성진통약오타', sugg: '합성진통서방정 세미', type: 'spell', desc: '하단 처방 기준 제품명 교정' },
+            ],
+            revisedDetail: '2026-11-26 합성진통서방정 세미 투약 후 어지러움 및 발한이 발생하여 투여를 중단하였다.',
+            questions: [
+              {
+                question: '상단 의심약 표기와 본문 처방 중 어떤 제품명이 맞나요?',
+                reason: '상단은 약식 표기(합성진통)이고 하단 투약기록은 합성진통서방정 세미입니다.',
+                options: [
+                  { label: '합성진통서방정 세미', value: '합성진통서방정 세미', replaceOrig: '합성진통', target: 'suspect' },
+                  { label: '합성진통정', value: '합성진통정', replaceOrig: '합성진통', target: 'suspect' },
+                ],
+              },
+            ],
+            suspectRows: [
+              {
+                drug: '합성진통',
+                dose: '1',
+                freq: '1',
+                interval: '1',
+                startDate: '2026-11-26',
+                endDate: '2026-11-26',
+                indication: '통증',
+                action: '투여중지',
+                rechallenge: '재투여하지 않음',
+              },
+            ],
+          }) + '\n```',
+          providerUsed: 'OpenAI',
+          phiMasked: true,
+        },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        data: {
+          reply: '```adr-update\n' + JSON.stringify({
+            edits: [],
+            questions: [],
+            suspectRows: [
+              {
+                drug: '합성진통서방정 세미',
+                dose: '1',
+                freq: '1',
+                interval: '1',
+                startDate: '2026-11-26',
+                endDate: '2026-11-26',
+                indication: '통증',
+                action: '투여중지',
+                rechallenge: '재투여하지 않음',
+              },
+            ],
+          }) + '\n```',
+          providerUsed: 'OpenAI',
+          phiMasked: true,
+        },
+      });
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      const originalEmr = '의심약: 합성진통 (합성진통약오타)\n# 2026-11-26 투약\n합성진통서방정 세미 1T PO 복용 후 어지럼';
+      editor.textContent = originalEmr;
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+
+      fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+
+      const rightPane = document.getElementById('rightPane') as HTMLElement;
+      const choiceBtn = await within(rightPane).findByRole('button', { name: '합성진통서방정 세미' });
+      const questionsDetails = within(rightPane).getByText(/확인할 내용/).closest('details') as HTMLDetailsElement;
+      expect(questionsDetails.open).toBe(true);
+      expect(within(rightPane).getByText('본문 정리 제안 (EMR → ADR 보고서)')).toBeInTheDocument();
+
+      // 모두 적용은 본문 정리 제안을 자동으로 덮어쓰지 않고 구절/표 제안만 적용한다
+      fireEvent.click(within(rightPane).getByRole('button', { name: /모두 적용/ }));
+      expect(within(rightPane).getByRole('button', { name: '정리본 적용' })).toBeInTheDocument();
+      const a4Sheet = container.querySelector('.a4-sheet') as HTMLElement;
+      expect(within(a4Sheet).getByText(/5\. 의심의약품/)).toBeInTheDocument();
+
+      // 선택지 클릭 시 확정 표시 + 재첨삭 버튼 활성화
+      fireEvent.click(choiceBtn);
+      expect(within(rightPane).getByText('확인됨')).toBeInTheDocument();
+
+      // 본문 정리 제안 수동 적용 -> A4 상세내용 반영, 되돌리기 시 원문 복원
+      fireEvent.click(within(rightPane).getByRole('button', { name: '정리본 적용' }));
+      expect(container.querySelector('[data-asec="detail"] .a4-editor')?.textContent).toContain('2026-11-26 합성진통서방정 세미 투약 후');
+
+      fireEvent.click(within(rightPane).getByRole('button', { name: '↶ 원문으로 되돌리기' }));
+      expect(container.querySelector('[data-asec="detail"] .a4-editor')?.textContent).toContain(originalEmr);
+
+      // 확인한 내용 반영해 다시 첨삭 -> 사용자 확인 완료 컨텍스트 포함 재호출
+      fireEvent.click(within(rightPane).getByRole('button', { name: '확인한 내용 반영해 다시 첨삭' }));
+      await waitFor(() => expect(chat).toHaveBeenCalledTimes(2));
+      expect(chat.mock.calls[1][0].userPrompt).toContain('[사용자 확인 완료]');
+      expect(chat.mock.calls[1][0].userPrompt).toContain('합성진통서방정 세미');
+    } finally {
+      chat.mockRestore();
+    }
+  });
 });

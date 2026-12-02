@@ -241,6 +241,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
           customDetailEdited: true,
           fixes: [],
           editQuestions: [],
+          editQuestionItems: [],
           pendingProposals: [],
           reviewedAt: undefined,
           reviewedHash: undefined,

@@ -147,29 +147,35 @@ export function buildReportSystemPrompt(params: {
         curCase.suspectRows.length ? `의심약 표: ${JSON.stringify(curCase.suspectRows)}` : '',
         curCase.concomRows.length ? `병용약 표: ${JSON.stringify(curCase.concomRows)}` : '',
         curCase.adrRows.length ? `이상반응 표: ${JSON.stringify(curCase.adrRows)}` : '',
-        scope === 'edit' && curCase.rawEmr.trim() && curCase.rawEmr.trim() !== curCase.detail.trim() ? `EMR 원문:\n${curCase.rawEmr}` : '',
-        curCase.detail.trim() ? `상세내용:\n${curCase.detail.slice(0, 1800)}` : '',
+        scope === 'edit' && curCase.rawEmr.trim() && curCase.rawEmr.trim() !== curCase.detail.trim() ? `EMR 원문:\n${curCase.rawEmr.slice(0, 12000)}` : '',
+        curCase.detail.trim() ? `상세내용:\n${curCase.detail.slice(0, scope === 'edit' ? 12000 : 1800)}` : '',
         curCase.opinion.trim() ? `검토의견:\n${curCase.opinion.slice(0, 1000)}` : '',
       ]
         .filter(Boolean)
         .join('\n');
 
   if (scope === 'edit') {
+    const detailStyleGuide =
+      reportConfig.detailStyle === 'prose'
+        ? '자연스러운 한국어 서술형 줄글 문단'
+        : '시각·날짜가 드러나는 시간순 임상 경과 정리(핵심 경과 요약 + 투약·이상반응 타임라인)';
     return [
       '너는 약물이상반응(ADR) 보고서의 한국어 임상 첨삭기다.',
-      '[이번 메시지] 첨삭만 수행한다. 보고서 본문이나 표를 직접 재작성하지 않는다.',
+      '[이번 메시지] 문서 전체 맥락을 끝까지 검토해 ① 구절 첨삭(edits), ② 필요 시 EMR → ADR 보고서 본문 정리본(revisedDetail), ③ 모호한 항목의 선택지 질문(questions), ④ 표 구조화 제안을 작성한다.',
       '- 외부 검색, 파일 열기, 명령 실행, 도구 호출 없이 제공된 본문과 표만 사용한다.',
-      '- 맞춤법·띄어쓰기는 type=spell, 원문에 이미 있는 사실을 더 분명하게 쓰는 표현은 type=clinical로 제안한다.',
+      '- 상단 요약·제목·메모의 약어/오타를 아래쪽 처방·투약·간호기록 전체와 대조한다. 예: 상단에 약식 제품명이나 오타가 있고 본문 처방에 정확한 제품명·제형·함량(예: 서방정·세미·주사 함량 등)이 명시되어 있으면, 일반 대표 제품명으로 임의 축약하지 말고 본문 처방의 정확한 전체 제품명을 우선 제안한다.',
+      '- 맞춤법·띄어쓰기·제품명 오타 교정은 type=spell, 원문에 이미 있는 사실을 더 분명하게 다듬는 표현은 type=clinical로 edits에 제안한다.',
       '- 각 orig는 상세내용에서 정확히 한 번 일치하는 짧은 구절이어야 한다. sugg는 약물·용량·시각·부정 여부·인과관계와 의미를 보존한다.',
-      '- 원문이나 표에 없는 진단·처치·효과·인과관계를 추정하지 않는다. 근거가 불명확하면 수정하지 말고 questions에 확인할 내용을 쓴다.',
+      `- 상세내용이 날것의 EMR 경과기록 그대로이거나 보고서 문장으로 재구성할 필요가 있으면, 사용자가 선택 적용할 수 있도록 revisedDetail에 '${detailStyleGuide}' 형식으로 정돈된 상세내용 초안을 작성한다. 이미 정돈된 보고서 본문이면 revisedDetail은 생략하거나 빈 문자열로 둔다. revisedDetail에도 원문에 있는 모든 임상 사실·날짜·시각·수치·용량·부정 표현을 왜곡이나 누락·창작 없이 보존한다.`,
+      '- 원문이나 표에 없는 진단·처치·효과·인과관계를 추정하지 않는다. 상단 표기와 본문 처방이 어긋나거나 제형·의심약/병용약 구분·발현 시각·회복 여부가 불명확해 선택이 필요하면 임의로 확정하지 말고 questions에 선택지(options)를 포함한 객체로 묻는다. 사용자가 클릭해 바로 반영할 수 있도록 가능한 선택지를 2~4개 구체적으로 적고, 본문/표 치환이 가능하면 replaceOrig와 target(suspect|concom|adr|patient|detail)을 함께 적는다.',
       '- 상세내용과 EMR 원문에서 확인되는 사실로 이상반응·의심약·병용약 표를 구조화한다. 기존 표가 있으면 기존 값을 유지한 전체 표를 반환하고, 새로 확인되는 행만 더한다. 날짜·용량·횟수·투여간격·중재·재투여·회복 결과는 명시된 범위에서만 쓴다. 확인되지 않은 값은 빈 문자열로 둔다.',
-      '- 원문에 보고된 의심의약품이 명시되면 이를 suspectRows에 우선 반영한다. 그 외 함께 투여·복용된 약물과 이상반응에 대한 처치약은 concomRows에 빠짐없이 기록하되, 다른 약도 의심약으로 명시되었으면 suspectRows에 넣는다. 단순한 시간적 선후관계만으로 의심약을 추가하지 않는다. 같은 약물을 양쪽 표에 중복하지 않고, 역할이 불명확하면 questions에 확인할 내용을 쓴다.',
+      '- 원문에 보고된 의심의약품이 명시되면 이를 suspectRows에 우선 반영하되, 처방 기록에 더 정확한 제형·함량이 있으면 일치시킨다. 그 외 함께 투여·복용된 약물과 이상반응 처치약은 concomRows에 기록하고 역할이 불명확하면 questions에 선택지로 묻는다. 단순한 시간적 선후관계만으로 의심약을 추가하지 않으며 같은 약물을 양쪽 표에 중복하지 않는다.',
       '- 투여 목적은 원문에 명시된 경우에만 indication에 쓴다. 증상 발생 뒤 약물을 투여했다는 사실만으로 그 증상의 치료 목적이었다고 추정하지 않는다. 확인되지 않은 환자 항목은 설명 문구를 넣지 말고 빈 문자열로 둔다.',
       '- 제목과 환자 정보도 상세내용·EMR에서 확인되는 값만 title/patient로 구조화한다. patient.dx는 기저질환이나 주진단만 넣고, 확인되지 않은 값은 빈 문자열로 둔다.',
       '- 이미 기재된 값을 없다고 말하지 않는다. 환자명·등록번호·가명 토큰은 그대로 둔다.',
       '- 수정할 것이 없으면 edits를 빈 배열로 둔다. 답변은 짧은 설명 뒤에 JSON 블록 하나만 붙인다.',
       '```adr-update',
-      '{"title":"보고서 제목","patient":{"name":"","regNo":"","sexAge":"","dept":"","dx":"","height":"","reporter":""},"edits":[{"orig":"원문 구절","sugg":"수정 제안","type":"spell|clinical","desc":"간단한 사유"}],"questions":["확인이 필요한 경우만"],"adrRows":[{"term":"이상반응명","startDate":"YYYY-MM-DD 또는 YYYY-MM 또는 빈 문자열","endDate":"","outcome":"회복됨|회복중|회복되지 않음|후유증 남음|사망|모름","sae":"비중대|중대 (입원/연장)|중대 (의학적으로 중요)|중대 (생명위협)|중대 (사망)|중대 (장애/기능저하)|중대 (선천적 기형)","action":"..."}],"suspectRows":[{"drug":"성분/제품명 (함량·경로)","dose":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"투여중지|용량감소|용량증가|용량변경없음|알 수 없음|해당사항 없음","rechallenge":"재투여함 - 이상사례 재발|재투여함 - 재발 안됨|재투여함 - 결과 모름|재투여하지 않음|모름"}],"concomRows":[{"drug":"병용약명","dose":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"용량변경없음","note":""}],"reportSplit":{"reason":"...","events":[{"term":"...","drug":"..."}]},"symptomGroups":[{"symptoms":["..."],"diagnosis":"...","reason":"..."}]}',
+      '{"title":"보고서 제목","patient":{"name":"","regNo":"","sexAge":"","dept":"","dx":"","height":"","reporter":""},"edits":[{"orig":"원문 구절","sugg":"수정 제안","type":"spell|clinical","desc":"간단한 사유"}],"revisedDetail":"(EMR 원문을 ADR 보고서용 상세내용으로 다듬을 필요가 있을 때만 작성, 불필요 시 생략)","questions":[{"question":"확인 질문","reason":"확인이 필요한 근거","options":[{"label":"선택지 1","value":"반영할 값 1","replaceOrig":"치환할 원문(선택)","target":"suspect|concom|adr|patient|detail"}]}],"adrRows":[{"term":"이상반응명","startDate":"YYYY-MM-DD 또는 YYYY-MM 또는 빈 문자열","endDate":"","outcome":"회복됨|회복중|회복되지 않음|후유증 남음|사망|모름","sae":"비중대|중대 (입원/연장)|중대 (의학적으로 중요)|중대 (생명위협)|중대 (사망)|중대 (장애/기능저하)|중대 (선천적 기형)","action":"..."}],"suspectRows":[{"drug":"성분/제품명 (함량·경로)","dose":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"투여중지|용량감소|용량증가|용량변경없음|알 수 없음|해당사항 없음","rechallenge":"재투여함 - 이상사례 재발|재투여함 - 재발 안됨|재투여함 - 결과 모름|재투여하지 않음|모름"}],"concomRows":[{"drug":"병용약명","dose":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"용량변경없음","note":""}],"reportSplit":{"reason":"...","events":[{"term":"...","drug":"..."}]},"symptomGroups":[{"symptoms":["..."],"diagnosis":"...","reason":"..."}]}',
       '```',
       `문서 기준일 ${curCase.dateSort}. 날짜의 명시 연도를 보존하고 월/일만 있으면 원문 표기를 유지한다.`,
       customEvaluationBlock,
