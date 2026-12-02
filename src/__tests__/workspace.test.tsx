@@ -164,13 +164,21 @@ describe('ADR Note workspace & home library integration', () => {
     expect(screen.queryByRole('button', { name: 'KAERS 8탭 도우미' })).not.toBeInTheDocument();
   });
 
-  test('리뷰 분석 패널의 KAERS 8탭 도우미 카드가 기존 KAERS 모달을 연다', async () => {
-    render(<App />);
+  test('리뷰 단계 상단 도구줄에서 글 위 제안과 다시 리뷰 사이에 KAERS 8탭 도우미 버튼이 놓이고 모달을 연다', async () => {
+    const { container } = render(<App />);
     openNewBlankInEditor();
     fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
 
     const rightPane = document.getElementById('rightPane') as HTMLElement;
-    const openKaers = await within(rightPane).findByRole('button', { name: 'KAERS 8탭 도우미' });
+    expect(within(rightPane).queryByRole('button', { name: 'KAERS 8탭 도우미' })).not.toBeInTheDocument();
+
+    const ctaGroup = container.querySelector('.step-cta-group') as HTMLElement;
+    const openKaers = await within(ctaGroup).findByRole('button', { name: 'KAERS 8탭 도우미' });
+    expect(openKaers).toHaveClass('btn-kaers-crimson');
+    const inlineToggle = within(ctaGroup).getByRole('button', { name: /글 위 제안/ });
+    const rerunReview = within(ctaGroup).getByRole('button', { name: /다시 리뷰|리뷰 중/ });
+    expect(inlineToggle.compareDocumentPosition(openKaers) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(openKaers.compareDocumentPosition(rerunReview) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getAllByRole('button', { name: 'KAERS 8탭 도우미' })).toHaveLength(1);
     fireEvent.click(openKaers);
     expect(screen.getByTestId('kaers-8tab-modal')).toBeInTheDocument();
@@ -2781,7 +2789,7 @@ describe('ADR Note workspace & home library integration', () => {
     const kaersModal = screen.getByTestId('kaers-8tab-modal');
     expect(within(kaersModal).getByText(/탭 1 · 기본/)).toBeInTheDocument();
     expect(within(kaersModal).getByText(/탭 4 · 이상사례/)).toBeInTheDocument();
-    expect(within(kaersModal).getByText(/Vancomycin 1g IV/)).toBeInTheDocument();
+    expect(within(kaersModal).getByText(/\[의심약\] Vancomycin 1g IV/)).toBeInTheDocument();
     fireEvent.click(within(kaersModal).getByRole('button', { name: '✕' }));
 
     // 4. Return Home -> verifies no placeholder tag, search empty state + count, confirm + undo delete
@@ -4128,6 +4136,214 @@ describe('ADR Note workspace & home library integration', () => {
       expect(send).toHaveBeenCalledTimes(1);
     } finally {
       send.mockRestore();
+    }
+  });
+
+  test('리뷰 패널은 인과성·중증도 판정 카드를 최상단에 두고 동일 약물 쌍별 그룹·인라인 분리 제안·상시 변동 조건·통합 점검 카드를 렌더링한다', async () => {
+    const splitResponse = '```adr-update\n' + JSON.stringify({
+      causality: { who: 'Possible (가능함)', kor: '가능함 (Possible)', kaersBox: '유해사례 보고', emrBox: 'EMR 확인 필요' },
+      reportSplit: {
+        recommended: true,
+        reason: '서로 다른 임상 발현 사건으로 분리 보고 가능',
+        events: [
+          { term: '합성 저혈압', drug: '합성약 알파 50mg' },
+          { term: '합성 오심', drug: '합성약 알파 50mg' },
+        ],
+      },
+    }) + '\n```';
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: { reply: splitResponse, providerUsed: 'test', phiMasked: true },
+    });
+    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
+    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([]);
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+
+      fireEvent.click(screen.getByRole('button', { name: '+ 이상반응 행 추가' }));
+      fireEvent.change(screen.getByLabelText('이상반응명 1'), { target: { value: '합성 저혈압' } });
+      fireEvent.click(screen.getByRole('button', { name: '+ 이상반응 행 추가' }));
+      fireEvent.change(screen.getByLabelText('이상반응명 2'), { target: { value: '합성 오심' } });
+
+      fireEvent.click(screen.getByRole('button', { name: '+ 의심약 추가' }));
+      fireEvent.change(screen.getByLabelText('의심약명 1'), { target: { value: '합성약 알파 50mg' } });
+      fireEvent.click(screen.getByRole('button', { name: '+ 병용약 추가' }));
+      fireEvent.change(screen.getByLabelText('병용약명 1'), { target: { value: '합성 병용약' } });
+      fireEvent.change(screen.getByLabelText('병용약 비고 1'), { target: { value: '상호작용·감별 주의' } });
+
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+
+      const rightPane = document.getElementById('rightPane') as HTMLElement;
+      await waitFor(() => {
+        expect(within(rightPane).getByText('보고서 분리 제안')).toBeInTheDocument();
+      });
+
+      const causalityCard = container.querySelector('.review-causality-card') as HTMLElement;
+      const checkCard = within(rightPane).getByRole('region', { name: 'KAERS / ICH E2B(R3) 보고 완성도 감사' });
+      expect(causalityCard).not.toBeNull();
+      expect(causalityCard.compareDocumentPosition(checkCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+      expect(within(causalityCard).getAllByText('합성약 알파 50mg')).toHaveLength(1);
+      expect(within(causalityCard).getByText('2건')).toBeInTheDocument();
+      expect(within(causalityCard).getByText('보고서 분리 제안')).toBeInTheDocument();
+      expect(within(causalityCard).getByText(/판단 기준별 변동 조건/)).toBeInTheDocument();
+
+      expect(within(checkCard).getByText('선생님, 아래 항목을 한 번 확인해 보세요')).toBeInTheDocument();
+      expect(within(checkCard).queryByText('추가 확인이 필요한 누락 사항이 없습니다.')).not.toBeInTheDocument();
+    } finally {
+      send.mockRestore();
+      evaluate.mockRestore();
+      lookup.mockRestore();
+    }
+  });
+
+  test('참고 문헌 근거 카드는 약품당 한 카드로 묶이고 기본 접힘 상태에서 클릭으로 펼쳐 본문·복사를 표시한다', async () => {
+    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
+    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockImplementation(async (drugName) => {
+      if (drugName.includes('알파')) {
+        return [
+          {
+            drug: '알파가상약',
+            role: '1순위 의심약',
+            status: '라벨 기재 확인',
+            quote: 'Alpha label synthetic note.',
+            sourceLabel: 'OpenFDA · 2025',
+            url: 'https://open.fda.gov/alpha',
+          },
+          {
+            drug: '알파가상약',
+            role: '1순위 의심약',
+            status: '증례 보고 확인',
+            quote: 'Alpha PubMed synthetic report.',
+            sourceLabel: 'PubMed · 2024',
+            url: 'https://pubmed.ncbi.nlm.nih.gov/9990002/',
+          },
+        ];
+      }
+      return [
+        {
+          drug: '베타가상약',
+          role: '병용약',
+          status: '보조 근거',
+          quote: 'Beta synthetic interaction note.',
+          sourceLabel: 'MFDS · 2024',
+          url: 'https://nedrug.mfds.go.kr/beta',
+        },
+      ];
+    });
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+
+      fireEvent.click(screen.getByRole('button', { name: '+ 이상반응 행 추가' }));
+      fireEvent.change(screen.getByLabelText('이상반응명 1'), { target: { value: '합성 두드러기' } });
+      fireEvent.click(screen.getByRole('button', { name: '+ 의심약 추가' }));
+      fireEvent.change(screen.getByLabelText('의심약명 1'), { target: { value: '알파가상약' } });
+      fireEvent.click(screen.getByRole('button', { name: '+ 의심약 추가' }));
+      fireEvent.change(screen.getByLabelText('의심약명 2'), { target: { value: '베타가상약' } });
+
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+
+      const rightPane = document.getElementById('rightPane') as HTMLElement;
+      await waitFor(() => {
+        expect(within(rightPane).getByText('Alpha label synthetic note.')).toBeInTheDocument();
+      });
+
+      const drugGroups = Array.from(container.querySelectorAll('#rightPane details.lit-drug-group')) as HTMLDetailsElement[];
+      expect(drugGroups).toHaveLength(2);
+      expect(within(drugGroups[0]).getByText('알파가상약')).toBeInTheDocument();
+      expect(within(drugGroups[0]).getByText('2건')).toBeInTheDocument();
+      expect(drugGroups[0].open).toBe(false);
+      expect(within(drugGroups[1]).getByText('베타가상약')).toBeInTheDocument();
+      expect(within(drugGroups[1]).getByText('1건')).toBeInTheDocument();
+      expect(drugGroups[1].open).toBe(false);
+
+      fireEvent.click(drugGroups[0].querySelector('summary') as HTMLElement);
+      expect(drugGroups[0].open).toBe(true);
+      expect(within(drugGroups[0]).getByText('Alpha PubMed synthetic report.')).toBeInTheDocument();
+      expect(within(drugGroups[0]).getAllByTitle('문헌 인용 복사')).toHaveLength(2);
+    } finally {
+      evaluate.mockRestore();
+      lookup.mockRestore();
+    }
+  });
+
+  test('예시 사례 c1에서 동일 제품·성분 문헌(KPIC + DailyMed)이 제품명 카드 1건(2건)으로 통합된다', async () => {
+    const { container } = render(<App />);
+    await waitFor(() => expect(screen.getByRole('button', { name: '예시 사례 불러오기' })).toBeInTheDocument());
+    loadSamplesAndOpenFirstFromHome();
+
+    const drugGroups = Array.from(container.querySelectorAll('#rightPane details.lit-drug-group')) as HTMLDetailsElement[];
+    expect(drugGroups).toHaveLength(2);
+    expect(within(drugGroups[0]).getByText('다잘렉스주 100mg/5mL (Daratumumab · IV)')).toBeInTheDocument();
+    expect(within(drugGroups[0]).getByText('2건')).toBeInTheDocument();
+    expect(within(drugGroups[1]).getByText('벨케이드주 3.5mg (Bortezomib · SC)')).toBeInTheDocument();
+    expect(within(drugGroups[1]).getByText('1건')).toBeInTheDocument();
+
+    fireEvent.click(drugGroups[0].querySelector('summary') as HTMLElement);
+    expect(within(drugGroups[0]).getByText('동일 제품')).toBeInTheDocument();
+    expect(within(drugGroups[0]).getByText('성분 공통')).toBeInTheDocument();
+  });
+
+  test('문헌 조회 버튼은 처리 중 비활성화(조회 중…)되고 완료 후에만 결과 토스트를 띄운다', async () => {
+    let resolveLookup!: (items: LiteratureItem[]) => void;
+    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockImplementation(
+      () => new Promise<LiteratureItem[]>((resolve) => { resolveLookup = resolve; })
+    );
+    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
+    try {
+      render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+
+      fireEvent.click(screen.getByRole('button', { name: '+ 이상반응 행 추가' }));
+      fireEvent.change(screen.getByLabelText('이상반응명 1'), { target: { value: '합성 오심' } });
+      fireEvent.click(screen.getByRole('button', { name: '+ 의심약 추가' }));
+      fireEvent.change(screen.getByLabelText('의심약명 1'), { target: { value: '합성트라마돌주 50mg/1ml (Tramadol)' } });
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+
+      await waitFor(() => expect(lookup).toHaveBeenCalledTimes(1));
+      lookup.mockClear();
+
+      await act(async () => {
+        resolveLookup([]);
+        await Promise.resolve();
+      });
+
+      const rightPane = document.getElementById('rightPane') as HTMLElement;
+      const litBtn = within(rightPane).getByRole('button', { name: '문헌 조회' });
+      fireEvent.click(litBtn);
+
+      expect(within(rightPane).getByRole('button', { name: '조회 중…' })).toBeDisabled();
+      fireEvent.click(within(rightPane).getByRole('button', { name: '조회 중…' }));
+      expect(lookup).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText(/문헌 근거 \d+건을 갱신했습니다/)).not.toBeInTheDocument();
+
+      await act(async () => {
+        resolveLookup([
+          {
+            drug: '합성트라마돌주 50mg/1ml (Tramadol)',
+            role: '1순위 의심약',
+            status: '라벨 기재 확인',
+            quote: 'Nausea synthetic label excerpt.',
+            sourceLabel: 'MFDS · 합성제약 ↗',
+            url: 'https://nedrug.mfds.go.kr/synthetic',
+          },
+        ]);
+        await Promise.resolve();
+      });
+
+      await waitFor(() => {
+        expect(within(rightPane).getByRole('button', { name: '문헌 조회' })).toBeEnabled();
+      });
+      expect(screen.getByText(/의심약별 문헌 근거 \d+건을 갱신했습니다/)).toBeInTheDocument();
+      expect(within(rightPane).getByText('Nausea synthetic label excerpt.')).toBeInTheDocument();
+    } finally {
+      lookup.mockRestore();
+      evaluate.mockRestore();
     }
   });
 });

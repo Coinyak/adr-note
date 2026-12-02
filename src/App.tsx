@@ -123,6 +123,7 @@ import {
 } from './utils/phiMask';
 import {
   applySafeAbbrText,
+  buildLocalProseOpinion,
   parsePatientMetaFromText,
   rebuildCaseTexts,
 } from './utils/ruleEngine';
@@ -409,6 +410,9 @@ export const App: React.FC = () => {
   const [editBusy, setEditBusy] = useState(false);
   const [editStatusMsg, setEditStatusMsg] = useState<string>('');
   const [reviewBusy, setReviewBusy] = useState(false);
+  const [litBusy, setLitBusy] = useState(false);
+  const litBusyTokenRef = useRef(0);
+  const [citationAuditBusy, setCitationAuditBusy] = useState(false);
   const [reviewError, setReviewError] = useState<string>('');
   const [deleteUndo, setDeleteUndo] = useState<{ item: AdrCase; timerId: number } | null>(null);
   const [pendingStepConfirm, setPendingStepConfirm] = useState<{ targetStep: WorkflowStep; label: string } | null>(null);
@@ -677,6 +681,10 @@ export const App: React.FC = () => {
   const invalidateEvidenceRequests = () => {
     evidenceRequestSeq.current += 1;
     latestEvidenceRequestByCase.current.clear();
+    litBusyTokenRef.current += 1;
+    setLitBusy(false);
+    citationAuditSeqRef.current += 1;
+    setCitationAuditBusy(false);
   };
 
   const isLatestEvidenceRequest = (result: EvidenceFetchResult) => (
@@ -1523,6 +1531,7 @@ export const App: React.FC = () => {
   };
 
   const handleAuditCitations = async (target: AdrCase) => {
+    if (citationAuditBusy) return;
     const auditText = [target.opinion, target.detail].filter(Boolean).join('\n');
     const targetId = target.id;
     const seq = ++citationAuditSeqRef.current;
@@ -1533,16 +1542,46 @@ export const App: React.FC = () => {
       showToast('검토의견과 본문에 확인할 PMID·DOI 인용이 없습니다.');
       return;
     }
-    const audits = await trackBackgroundWork(() =>
-      auditCitationsSafe(auditText, collectCitationExpectedTerms(target))
-    ).catch(() => null);
-    if (seq !== citationAuditSeqRef.current || curCaseIdRef.current !== targetId) return;
-    if (!audits) {
-      showToast('인용 감사는 데스크톱 앱에서 외부 서지 DB와 대조해 실행됩니다.');
-      return;
+    setCitationAuditBusy(true);
+    try {
+      const audits = await trackBackgroundWork(() =>
+        auditCitationsSafe(auditText, collectCitationExpectedTerms(target))
+      ).catch(() => null);
+      if (seq !== citationAuditSeqRef.current || curCaseIdRef.current !== targetId) return;
+      if (!audits) {
+        showToast('인용 감사는 데스크톱 앱에서 외부 서지 DB와 대조해 실행됩니다.');
+        return;
+      }
+      updateCaseById(targetId, (p) => ({ ...p, citationAudits: audits }));
+      showToast('인용 감사를 완료했습니다.');
+    } finally {
+      if (seq === citationAuditSeqRef.current) setCitationAuditBusy(false);
     }
-    updateCaseById(targetId, (p) => ({ ...p, citationAudits: audits }));
-    showToast('인용 감사를 완료했습니다.');
+  };
+
+  const handleFetchLiveLiterature = async (targetCase: AdrCase) => {
+    if (litBusy) return;
+    const targetId = targetCase.id;
+    const token = ++litBusyTokenRef.current;
+    setLitBusy(true);
+    try {
+      const result = await trackBackgroundWork(() => fetchEvidenceForCase(targetCase));
+      if (!isLatestEvidenceRequest(result)) return;
+      if (result.items.length > 0) {
+        updateCaseById(targetId, (p) => ({ ...p, evidence: result.items }));
+        const failedNote =
+          result.failedTargets.length > 0
+            ? ` (${result.failedTargets.map((t) => t.displayDrug).join(', ')} 일부 조회 실패)`
+            : '';
+        showToast(`의심약별 문헌 근거 ${result.items.length}건을 갱신했습니다.${failedNote}`);
+      } else if (result.failedTargets.length > 0) {
+        showToast(`문헌 조회에 실패했습니다(${result.failedTargets.map((t) => t.displayDrug).join(', ')}).`);
+      } else {
+        showToast('조회할 약물이 없거나 공식 문헌 링크를 확인했습니다.');
+      }
+    } finally {
+      if (token === litBusyTokenRef.current) setLitBusy(false);
+    }
   };
 
   const buildProposalCardItems = (
@@ -1586,6 +1625,10 @@ export const App: React.FC = () => {
     error?: string;
     offlinePreview?: boolean;
   }> => {
+    if (userPrompt === undefined && editBusy) {
+      const msg = '맞춤법·임상 표현 첨삭을 이미 진행하고 있습니다.';
+      return { ok: false, fixCount: 0, proposalCount: 0, cleanReply: msg, meta: '첨삭 진행 중', error: msg };
+    }
     const snap = casesRef.current.find((c) => c.id === curCase.id) || curCase;
     const sourceText = snap.detail.trim() || snap.rawEmr.trim();
     if (!sourceText) {
@@ -1989,6 +2032,14 @@ export const App: React.FC = () => {
       recordTime('규칙 판정', ruleStarted);
       if (working.evalSummary.who !== prevWho && working.evalSummary.who !== '미평가') {
         changedCount += 1;
+      }
+
+      if (!working.opinion.trim() && !working.customOpinionEdited && working.evalSummary.who !== '미평가') {
+        const localOpinion = buildLocalProseOpinion(working, reportConfig);
+        if (localOpinion) {
+          working = { ...working, opinion: localOpinion, showOpinion: true };
+          changedCount += 1;
+        }
       }
 
       const auditText = [working.opinion, working.detail].filter(Boolean).join('\n');
@@ -3242,10 +3293,17 @@ export const App: React.FC = () => {
             }, true)
           }
           onOpenReportConfig={() => setActiveModal('reportConfig')}
+          onOpenKaers={() => setActiveModal('kaers')}
           onOpenEvidence={() => setActiveModal('evidence')}
           onParsePatientInfo={() => {
+            const snap = casesRef.current.find((c) => c.id === curCase.id) || curCase;
+            const sourceText = [snap.detail, snap.rawEmr].filter(Boolean).join('\n');
+            const nextMeta = parsePatientMetaFromText(sourceText, snap.meta);
+            const changedCount = nextMeta.filter((field) => {
+              const prevVal = snap.meta.find((m) => m.k === field.k)?.v.trim() || '';
+              return field.v.trim() !== '' && field.v.trim() !== prevVal;
+            }).length;
             updateCurCase((p) => {
-              const nextMeta = parsePatientMetaFromText(p.detail, p.meta);
               const val = (k: string) => nextMeta.find((m) => m.k === k)?.v || '';
               return {
                 ...p,
@@ -3258,20 +3316,14 @@ export const App: React.FC = () => {
                 dx: val('주진단') || p.dx,
               };
             });
-            showToast('본문에서 환자 정보를 추출했습니다.');
+            showToast(
+              changedCount > 0
+                ? `본문에서 환자 정보 ${changedCount}개 항목을 추출했습니다.`
+                : '본문에서 새로 추출할 환자 정보를 찾지 못했습니다.'
+            );
           }}
-          onFetchLiveLiterature={() => {
-            const targetId = curCase.id;
-            void trackBackgroundWork(() => fetchEvidenceForCase(curCase)).then((result) => {
-              if (!isLatestEvidenceRequest(result)) return;
-              if (result.items.length) {
-                updateCaseById(targetId, (p) => ({ ...p, evidence: result.items }));
-                showToast('의심약별 문헌 근거를 갱신했습니다.');
-              } else {
-                showToast('문헌 링크와 인용 근거를 확인했습니다.');
-              }
-            });
-          }}
+          litBusy={litBusy}
+          onFetchLiveLiterature={() => { void handleFetchLiveLiterature(curCase); }}
           onCopyText={(txt, msg) => {
             navigator.clipboard?.writeText(txt).catch(() => {});
             showToast(msg);
@@ -3324,18 +3376,9 @@ export const App: React.FC = () => {
           onOpenRefModal={(t) => { setModalSubTab(t); setActiveModal('ref'); }}
           onOpenTimelineModal={() => setActiveModal('timeline')}
           onOpenEvidenceModal={() => setActiveModal('evidence')}
-          onFetchLiveLiterature={() => {
-            const targetId = curCase.id;
-            void trackBackgroundWork(() => fetchEvidenceForCase(curCase)).then((result) => {
-              if (!isLatestEvidenceRequest(result)) return;
-              if (result.items.length) {
-                updateCaseById(targetId, (p) => ({ ...p, evidence: result.items }));
-                showToast('의심약별 문헌 근거를 갱신했습니다.');
-              } else {
-                showToast('문헌 링크와 인용 근거를 확인했습니다.');
-              }
-            });
-          }}
+          litBusy={litBusy}
+          citationAuditBusy={citationAuditBusy}
+          onFetchLiveLiterature={() => { void handleFetchLiveLiterature(curCase); }}
           onAuditCitations={() => { void handleAuditCitations(curCase); }}
           onApplyFix={(id) => {
             const fx = curCase.fixes.find((x) => x.id === id);

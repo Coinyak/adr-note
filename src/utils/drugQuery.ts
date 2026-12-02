@@ -1,4 +1,4 @@
-import type { AdrCase } from '../types/adr';
+import type { AdrCase, LiteratureItem } from '../types/adr';
 import { isPlaceholderText } from './adrUpdate';
 
 const BUILTIN_KO_EN_GENERIC_MAP: Array<[readonly string[], string]> = [
@@ -6,13 +6,15 @@ const BUILTIN_KO_EN_GENERIC_MAP: Array<[readonly string[], string]> = [
   [['벨케이드', 'velcade'], 'bortezomib'],
   [['덱사메타손'], 'dexamethasone'],
   [['노바스크', '암로디핀'], 'amlodipine'],
+  [['트리돌', '트라마돌', 'tridol'], 'tramadol'],
+  [['맥페란', '메토클로프라미드', 'macperan'], 'metoclopramide'],
   [['피라진아미드'], 'pyrazinamide'],
   [['리팜핀', '리팜피신'], 'rifampin'],
   [['마이암부톨', '에탐부톨'], 'ethambutol'],
   [['페치딘', '페티딘', 'pethidine'], 'meperidine'],
   [['나로핀', '로피바카인', 'naropin'], 'ropivacaine'],
   [['이소니아지드', '유한짓'], 'isoniazid'],
-  [['아세트아미노펜', '타이레놀', 'paracetamol'], 'acetaminophen'],
+  [['아세트아미노펜', '타이레놀', '세토펜', 'tylenol', 'paracetamol'], 'acetaminophen'],
   [['세프트리악손'], 'ceftriaxone'],
   [['반코마이신'], 'vancomycin'],
   [['암포테리신'], 'amphotericin b'],
@@ -25,6 +27,17 @@ const BUILTIN_KO_EN_GENERIC_MAP: Array<[readonly string[], string]> = [
   [['카르바마제핀'], 'carbamazepine'],
 ];
 
+const BRAND_TO_GENERIC_EN: Record<string, string> = {
+  darzalex: 'daratumumab',
+  velcade: 'bortezomib',
+  tridol: 'tramadol',
+  macperan: 'metoclopramide',
+  tylenol: 'acetaminophen',
+  naropin: 'ropivacaine',
+  pethidine: 'meperidine',
+  paracetamol: 'acetaminophen',
+};
+
 const NOISE_TOKENS = new Set([
   // Units & strengths
   'mg', 'mcg', 'ug', 'kg', 'ml', 'iu', 'meq', 'mmol', 'hr', 'hrs', 'day', 'days',
@@ -34,6 +47,8 @@ const NOISE_TOKENS = new Set([
   'inj', 'injection', 'sol', 'solution', 'susp', 'suspension', 'syr', 'syrup',
   'cream', 'oint', 'ointment', 'patch', 'vial', 'amp', 'ampoule', 'prefilled', 'syringe',
   'sr', 'er', 'xr', 'cr', 'dr', 'mr', 'xl', 'la', 'od', 'qd', 'bid', 'tid', 'qid', 'prn',
+  // Literature source labels
+  'openfda', 'pubmed', 'dailymed', 'kpic', 'mfds', 'fda', 'ema',
   // Common pharmaceutical salts & modifiers
   'hcl', 'hydrochloride', 'sodium', 'potassium', 'calcium', 'magnesium',
   'sulfate', 'sulphate', 'maleate', 'besylate', 'mesylate', 'tartrate',
@@ -83,16 +98,21 @@ function extractFromTextPriority(text: string): string | undefined {
   return extractFromSegments(outside);
 }
 
+function canonicalGenericEn(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  return BRAND_TO_GENERIC_EN[raw] || raw;
+}
+
 /**
  * 의심약/병용약 표기에서 OpenFDA·PubMed 조회에 사용할 영문 성분명을 추출한다.
  * 괄호 내 영문 성분명 → 본문 영문명 → kpicQuery → 내장 한글↔영문 매핑 순으로 찾는다.
  */
 export function extractEnglishGeneric(drugText: string, kpicQuery?: string): string | undefined {
-  const fromDrug = extractFromTextPriority(drugText || '');
+  const fromDrug = canonicalGenericEn(extractFromTextPriority(drugText || ''));
   if (fromDrug) return fromDrug;
 
   if (kpicQuery && kpicQuery.trim()) {
-    const fromKpic = extractFromTextPriority(kpicQuery);
+    const fromKpic = canonicalGenericEn(extractFromTextPriority(kpicQuery));
     if (fromKpic) return fromKpic;
   }
 
@@ -193,4 +213,271 @@ export function collectCitationExpectedTerms(
     pushUnique(adr.term);
   }
   return terms;
+}
+
+export type DrugIdentity = {
+  raw: string;
+  productStem: string;
+  genericEn?: string;
+  strength?: string;
+  form?: string;
+  company?: string;
+};
+
+const COMPANY_PREFIXES = [
+  '유한', '명문', '종근당', '한미', '대웅', '삼아', '녹십자', '보령', '일동', '동아',
+  '제일', '화이자', '얀센', '노바티스', '사노피', '아스트라제네카', '로슈',
+  '중외', '광동', '대원', '삼진', '동화', '부광', '환인', '명인', '현대', '일양', '경동', '신풍',
+];
+
+function normalizeStrengthUnits(text: string): string {
+  return text
+    .replace(/밀리그[램람]/g, 'mg')
+    .replace(/마이크로그[램람]/g, 'mcg')
+    .replace(/밀리리터|미리리터/g, 'ml')
+    .replace(/그[램람]/g, 'g')
+    .replace(/µg|ug/gi, 'mcg');
+}
+
+function extractNormalizedStrength(text: string): string | undefined {
+  const normalized = normalizeStrengthUnits(text);
+  const ratio = normalized.match(/\b(\d+(?:\.\d+)?)\s*(mg|mcg|g|iu)\s*\/\s*(\d+(?:\.\d+)?\s*)?(ml|l)\b/i);
+  if (ratio) {
+    const vol = (ratio[3] || '').replace(/\s+/g, '');
+    return `${ratio[1]}${ratio[2].toLowerCase()}/${vol}${ratio[4].toLowerCase()}`;
+  }
+  const single = normalized.match(/\b(\d+(?:\.\d+)?)\s*(mg|mcg|g|ml|iu|%)\b/i);
+  if (single) {
+    return `${single[1]}${single[2].toLowerCase()}`;
+  }
+  return undefined;
+}
+
+function extractNormalizedForm(text: string): string | undefined {
+  const cleaned = text.replace(/\((?:OpenFDA|PubMed|DailyMed|KPIC|MFDS)\)/gi, ' ');
+  if (/(?:서방정|서방|\b이알\b|\b(?:sr|er|xr|cr)\b)/i.test(cleaned)) return 'er_tab';
+  if (/(?:필름코팅정|제피정|정제|정(?![가-힣])|\btab(?:let)?s?\b)/i.test(cleaned)) return 'tab';
+  if (/(?:캡슐|캅셀|\bcap(?:sule)?s?\b)/i.test(cleaned)) return 'cap';
+  if (/(?:주사액|주사제|주사|주(?:\s|$|[0-9.(])|\b(?:inj(?:ection)?|iv|sc|sq|im)\b)/i.test(cleaned)) return 'inj';
+  if (/(?:현탁액|시럽|내복액|액(?:\s|$|[0-9.(])|\b(?:sol(?:ution)?|syr(?:up)?|susp(?:ension)?)\b)/i.test(cleaned)) return 'sol';
+  if (/(?:패치|패취|\bpatch\b)/i.test(cleaned)) return 'patch';
+  if (/(?:연고|크림|\b(?:oint(?:ment)?|cream)\b)/i.test(cleaned)) return 'oint';
+  return undefined;
+}
+
+function extractNormalizedCompany(text: string): string | undefined {
+  const parenCorp = text.match(/\(([가-힣A-Za-z0-9]{2,12}(?:제약|약품|양행|바이오|헬스케어|파마))\)/);
+  if (parenCorp) {
+    const inner = parenCorp[1].replace(/(?:제약|약품|양행|바이오|헬스케어|파마)$/, '');
+    if (inner.length >= 2) return inner.toLowerCase();
+  }
+  const namedCorp = text.match(/([가-힣A-Za-z]{2,8})(?:제약|약품|양행|바이오)/);
+  if (namedCorp) {
+    return namedCorp[1].toLowerCase();
+  }
+  const trimmed = text.replace(/\([^)]*\)/g, ' ').trim();
+  for (const prefix of COMPANY_PREFIXES) {
+    if (trimmed.startsWith(prefix) && trimmed.length > prefix.length + 1) {
+      return prefix.toLowerCase();
+    }
+  }
+  return undefined;
+}
+
+function buildProductStem(text: string, company?: string): string {
+  let s = normalizeStrengthUnits(text)
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\b\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|l|iu|%)(?:\s*\/\s*\d*(?:\.\d+)?\s*(?:ml|l))?\b/gi, ' ')
+    .replace(/(?:염산염|황산염|베실산염|말레산염|나트륨|칼륨|수화물|일수화물|이수화물|무수물)/g, ' ')
+    .replace(/(?:제약|약품|양행|바이오|필름코팅정|서방정|제피정|정제|캡슐|캅셀|주사액|주사제|주사|현탁액|시럽|내복액)/g, ' ')
+    .replace(/(?:이알|서방|\b(?:sr|er|xr|cr|iv|sc|sq|im|po|tab|tabs|tablet|cap|caps|inj|sol|syr)\b)/gi, ' ');
+  s = s.replace(/[·,;/+\-_\s]/g, '').toLowerCase();
+  if (company && s.startsWith(company) && s.length > company.length + 1) {
+    s = s.slice(company.length);
+  }
+  s = s.replace(/(?:정|주|액)$/, '');
+  return s;
+}
+
+/**
+ * 제품명, 함량, 제형, 제조사(회사), 영문 성분명을 정규화해 추출한다.
+ * 표기 방식("500 밀리그램" vs "500mg")이 달라도 동일 제품 식별이 가능하게 한다.
+ */
+export function parseDrugIdentity(text: string, kpicQuery?: string): DrugIdentity {
+  const raw = (text || '').trim();
+  const combined = [raw, kpicQuery?.trim()].filter(Boolean).join(' ');
+  const company = extractNormalizedCompany(combined);
+  const strength = extractNormalizedStrength(combined);
+  const form = extractNormalizedForm(combined);
+  const genericEn = extractEnglishGeneric(raw, kpicQuery);
+  const stemFromRaw = buildProductStem(raw, company);
+  const stemFromKpic = kpicQuery ? buildProductStem(kpicQuery, company) : '';
+  const productStem = stemFromRaw || stemFromKpic || genericEn || raw.toLowerCase();
+  return { raw, productStem, genericEn, strength, form, company };
+}
+
+function hasIdentityConflict(a: DrugIdentity, b: DrugIdentity): boolean {
+  if (a.company && b.company && a.company !== b.company) return true;
+  if (a.strength && b.strength && a.strength !== b.strength) return true;
+  if (a.form && b.form && a.form !== b.form) return true;
+  return false;
+}
+
+export type LiteratureGroupMatchKind = 'product' | 'ingredient';
+
+export interface GroupedLiteratureCard {
+  key: string;
+  displayTitle: string;
+  genericEn?: string;
+  company?: string;
+  strength?: string;
+  form?: string;
+  role: string;
+  items: Array<{ item: LiteratureItem; matchKind: LiteratureGroupMatchKind }>;
+}
+
+/**
+ * 문헌 근거를 "동일 제품(제품명·함량·제형·회사) 우선 → 성분 공통 근거 병합" 규칙으로 약품당 한 카드로 묶는다.
+ * 함량·제형·제조사가 서로 다른 제품은 절대 하나로 합치지 않는다.
+ */
+export function groupLiteratureByDrug(
+  evidence: LiteratureItem[],
+  caseDrugs: Array<{ drug: string; kpicQuery?: string; isSuspect?: boolean }> = []
+): GroupedLiteratureCard[] {
+  type Anchor = {
+    key: string;
+    displayTitle: string;
+    identity: DrugIdentity;
+    isSuspect: boolean;
+  };
+  const anchors: Anchor[] = [];
+  const seenAnchorKeys = new Set<string>();
+  const orderedRows = [
+    ...caseDrugs.filter((r) => r.isSuspect !== false),
+    ...caseDrugs.filter((r) => r.isSuspect === false),
+  ];
+  for (const row of orderedRows) {
+    if (!row.drug || isPlaceholderText(row.drug)) continue;
+    const identity = parseDrugIdentity(row.drug, row.kpicQuery);
+    const key = [
+      identity.company || '',
+      identity.productStem,
+      identity.strength || '',
+      identity.form || '',
+    ].join('::');
+    if (seenAnchorKeys.has(key)) continue;
+    seenAnchorKeys.add(key);
+    anchors.push({
+      key,
+      displayTitle: row.drug.trim(),
+      identity,
+      isSuspect: row.isSuspect !== false,
+    });
+  }
+
+  const groups: GroupedLiteratureCard[] = [];
+  const groupByKey = new Map<string, GroupedLiteratureCard>();
+
+  for (const item of evidence) {
+    const itemIdentity = parseDrugIdentity(item.drug);
+    let matchedAnchor: Anchor | undefined;
+    let matchKind: LiteratureGroupMatchKind = 'product';
+
+    // 1. 동일 제품(제품 stem 일치 + 함량/제형/회사 비충돌) 우선
+    const rawCompact = item.drug.toLowerCase().replace(/\s+/g, '');
+    matchedAnchor = anchors.find((anchor) => {
+      if (hasIdentityConflict(anchor.identity, itemIdentity)) return false;
+      if (anchor.identity.productStem && itemIdentity.productStem) {
+        if (anchor.identity.productStem === itemIdentity.productStem) return true;
+        if (
+          anchor.identity.productStem.length >= 2 &&
+          (rawCompact.includes(anchor.identity.productStem) ||
+            (itemIdentity.productStem.length >= 2 &&
+              (anchor.identity.productStem.includes(itemIdentity.productStem) ||
+                itemIdentity.productStem.includes(anchor.identity.productStem))))
+        ) {
+          return true;
+        }
+      }
+      return false;
+    });
+
+    // 2. 동일 성분(genericEn 일치 + 함량/제형/회사 비충돌)으로 제품 카드에 편입
+    if (!matchedAnchor && itemIdentity.genericEn) {
+      matchedAnchor = anchors.find(
+        (anchor) =>
+          anchor.identity.genericEn === itemIdentity.genericEn &&
+          !hasIdentityConflict(anchor.identity, itemIdentity)
+      );
+      if (matchedAnchor) matchKind = 'ingredient';
+    }
+
+    let groupKey: string;
+    let displayTitle: string;
+    let identityForGroup: DrugIdentity;
+
+    if (matchedAnchor) {
+      groupKey = `anchor::${matchedAnchor.key}`;
+      displayTitle = matchedAnchor.displayTitle;
+      identityForGroup = matchedAnchor.identity;
+    } else {
+      // 보고서 행에 없는 문헌끼리도 함량/제형/회사가 충돌하지 않는 범위에서 제품/성분 기준으로 묶는다.
+      const existingCompat = groups.find((grp) => {
+        const grpId: DrugIdentity = {
+          raw: grp.displayTitle,
+          productStem: parseDrugIdentity(grp.displayTitle).productStem,
+          genericEn: grp.genericEn,
+          strength: grp.strength,
+          form: grp.form,
+          company: grp.company,
+        };
+        if (hasIdentityConflict(grpId, itemIdentity)) return false;
+        if (grpId.productStem && itemIdentity.productStem && grpId.productStem === itemIdentity.productStem) {
+          return true;
+        }
+        return Boolean(grp.genericEn && itemIdentity.genericEn && grp.genericEn === itemIdentity.genericEn);
+      });
+      if (existingCompat) {
+        existingCompat.items.push({
+          item,
+          matchKind: parseDrugIdentity(existingCompat.displayTitle).productStem === itemIdentity.productStem ? 'product' : 'ingredient',
+        });
+        if (/1순위|의심/.test(item.role) && !/1순위|의심/.test(existingCompat.role)) {
+          existingCompat.role = item.role;
+        }
+        continue;
+      }
+      groupKey = `lit::${[
+        itemIdentity.company || '',
+        itemIdentity.productStem || item.drug.trim().toLowerCase(),
+        itemIdentity.strength || '',
+        itemIdentity.form || '',
+      ].join('::')}`;
+      displayTitle = item.drug.trim() || '의심약';
+      identityForGroup = itemIdentity;
+    }
+
+    const existing = groupByKey.get(groupKey);
+    if (existing) {
+      existing.items.push({ item, matchKind });
+      if (/1순위|의심/.test(item.role) && !/1순위|의심/.test(existing.role)) {
+        existing.role = item.role;
+      }
+    } else {
+      const card: GroupedLiteratureCard = {
+        key: groupKey,
+        displayTitle,
+        genericEn: identityForGroup.genericEn,
+        company: identityForGroup.company,
+        strength: identityForGroup.strength,
+        form: identityForGroup.form,
+        role: item.role,
+        items: [{ item, matchKind }],
+      };
+      groupByKey.set(groupKey, card);
+      groups.push(card);
+    }
+  }
+
+  return groups;
 }

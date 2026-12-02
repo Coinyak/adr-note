@@ -109,4 +109,25 @@ describe('phiMask offline de-identification', () => {
     ).toBe(true);
     expect(isCloudPhiConfirmNeeded(baseConfig, cloudFirst)).toBe(true);
   });
+
+  test('masks labeled patient name alongside unsuffixed age while preserving vitals, dates, stent sizes, and doses', () => {
+    const sample =
+      '환자명 : 합성환자 남성 72\n2026-11-24 SBP : 58, DBP : 38, NRS : 4, Tridol 50mg/1ml inj, Xience-sky 3.0(48)';
+    const masked = previewPhiMaskLocal(sample, ['합성환자']);
+    expect(masked.maskedText).toContain('환자명 : [PATIENT_1] 남성 72');
+    expect(masked.maskedText).not.toContain('합성환자');
+    expect(masked.maskedText).toContain('2026-11-24');
+    expect(masked.maskedText).toContain('SBP : 58');
+    expect(masked.maskedText).toContain('DBP : 38');
+    expect(masked.maskedText).toContain('NRS : 4');
+    expect(masked.maskedText).toContain('50mg/1ml');
+    expect(masked.maskedText).toContain('3.0(48)');
+  });
+
+  test('ignores prompt status phrases such as 확인되지 않음 and 보고서에 기록됨', () => {
+    const promptLines = '환자 성명: 확인되지 않음\n등록번호: 확인되지 않음\n환자 성명: 보고서에 기록됨';
+    const masked = previewPhiMaskLocal(promptLines, []);
+    expect(masked.maskedText).toBe(promptLines);
+    expect(masked.items).toEqual([]);
+  });
 });

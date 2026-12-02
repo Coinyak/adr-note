@@ -694,6 +694,15 @@
     white-space: nowrap; flex-shrink: 0; line-height: 1; outline: none; transition: all .14s ease;
   }
   .btn-primary-sm:hover { background: var(--accent-hover); }
+  .btn-kaers-crimson {
+    height: 28px; padding: 0 11px; border-radius: 7px;
+    background: #8b1e2b; border: 1px solid #701521; color: #fff;
+    font-size: 12px; font-weight: 700;
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    white-space: nowrap; flex-shrink: 0; line-height: 1; outline: none; transition: all .14s ease;
+  }
+  .btn-kaers-crimson:hover { background: #701521; border-color: #580f18; }
+  .btn-kaers-crimson:focus-visible { box-shadow: 0 0 0 2px color-mix(in srgb, #8b1e2b 32%, transparent); }
   .btn-primary-sm:focus-visible, .btn-ghost-sm:focus-visible, .ruby-switch:focus-visible, .step-pill:focus-visible {
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent);
   }
@@ -1119,19 +1128,30 @@
     text-align: left; font-size: 12px; transition: all .12s;
   }
   .eval-row:hover { border-color: var(--accent); background: var(--accent-soft); }
-  .eval-row-name { color: var(--ink-soft); font-weight: 600; }
-  .eval-row-val { font-weight: 800; color: var(--ink); display: inline-flex; align-items: center; gap: 4px; }
+  .eval-row-name { color: var(--ink-soft); font-weight: 600; font-size: 12px; }
+  .eval-row-val { font-weight: 700; font-size: 12px; color: var(--ink); display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
   .eval-row-val::after { content: "›"; color: var(--ink-muted); font-weight: 600; }
 
   /* CONDITIONAL SHIFTS WITH TERM TOOLTIPS */
   .cond-box {
-    background: var(--amber-bg);
-    border: 1px solid color-mix(in srgb, var(--amber) 24%, transparent);
-    border-radius: 8px; padding: 8px 10px; margin-bottom: 8px;
+    background: color-mix(in srgb, var(--amber-bg) 48%, var(--surface));
+    border: 1px solid color-mix(in srgb, var(--amber) 24%, var(--border));
+    border-left: 3px solid var(--amber);
+    border-radius: 8px; padding: 9px 11px; margin-top: 10px; margin-bottom: 0;
   }
-  .cond-title { font-size: 11px; font-weight: 800; color: var(--amber); margin-bottom: 5px; }
-  .cond-list { display: flex; flex-direction: column; gap: 5px; font-size: 11.5px; color: var(--ink); }
-  .cond-item { display: flex; align-items: flex-start; gap: 5px; line-height: 1.45; }
+  .cond-title { font-size: 11px; font-weight: 700; color: var(--amber); margin-bottom: 6px; letter-spacing: .01em; }
+  .cond-list { display: flex; flex-direction: column; gap: 0; font-size: 11.5px; color: var(--ink); }
+  .cond-item {
+    display: flex; flex-direction: column; gap: 2px;
+    padding: 6px 0; border-top: 1px dashed color-mix(in srgb, var(--border-strong) 70%, transparent);
+    line-height: 1.45;
+  }
+  .cond-item:first-child { border-top: none; padding-top: 0; }
+  .cond-item:last-child { padding-bottom: 0; }
+  .cond-trigger { font-size: 11.5px; font-weight: 600; color: var(--ink); }
+  .cond-trigger-suffix { color: var(--ink-soft); font-weight: 500; }
+  .cond-result { font-size: 12px; color: var(--ink); padding-left: 4px; }
+  .cond-tip-text { font-size: 10.5px; color: var(--ink-soft); line-height: 1.5; padding-left: 4px; word-break: keep-all; overflow-wrap: anywhere; }
   .term-tip {
     border-bottom: 1.5px dotted var(--accent);
     color: var(--accent); font-weight: 700; cursor: help;
@@ -1209,23 +1229,50 @@
   .tl-badge.adr { background: var(--red-bg); color: var(--red); border-color: transparent; }
   .tl-badge.recovered { background: var(--green-bg); color: var(--green); border-color: transparent; }
 
-  /* STACKED LITERATURE CARDS (NO NARROW TABLE WRAPPING) */
-  .lit-stack { display: flex; flex-direction: column; gap: 8px; }
-  .lit-card {
+  /* STACKED LITERATURE CARDS (GROUPED PER DRUG, EXPANDABLE) */
+  .lit-stack { display: flex; flex-direction: column; gap: 7px; }
+  .lit-drug-group {
     background: var(--surface-sub); border: 1px solid var(--border);
-    border-radius: 8px; padding: 9px 10px; display: flex; flex-direction: column; gap: 5px;
+    border-radius: 8px; overflow: hidden;
   }
-  .lit-card-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-  .lit-drug { font-size: 12px; font-weight: 800; color: var(--ink); }
+  .lit-drug-group[open] {
+    border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
+    background: var(--surface);
+  }
+  .lit-drug-group-head {
+    list-style: none; cursor: pointer;
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
+    padding: 8px 10px; background: var(--surface-sub);
+  }
+  .lit-drug-group-head::-webkit-details-marker { display: none; }
+  .lit-drug-group-head:hover { background: color-mix(in srgb, var(--accent-soft) 50%, var(--surface-sub)); }
+  .lit-drug-group-head-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+  .lit-drug-group-head-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .lit-drug { font-size: 12px; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
   .lit-role-tag {
     padding: 1px 6px; border-radius: 99px; font-size: 10px; font-weight: 700;
     background: var(--accent-soft); color: var(--accent);
   }
   .lit-role-tag.concom { background: var(--surface); color: var(--ink-muted); border: 1px solid var(--border); }
+  .lit-group-meta { font-size: 10.5px; color: var(--ink-muted); line-height: 1.35; overflow-wrap: anywhere; }
+  .lit-group-right { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; padding-top: 2px; }
+  .lit-group-count { font-size: 10.5px; font-weight: 600; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+  .lit-chevron { color: var(--ink-muted); font-size: 10px; transition: transform .15s ease; display: inline-block; }
+  .lit-drug-group[open] .lit-chevron { transform: rotate(180deg); }
+  .lit-drug-group-body { display: flex; flex-direction: column; border-top: 1px solid var(--border); background: var(--surface); }
+  .lit-entry { padding: 8px 10px; display: flex; flex-direction: column; gap: 5px; border-top: 1px solid var(--border); }
+  .lit-entry:first-child { border-top: none; }
+  .lit-entry-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
   .lit-status { font-size: 11px; font-weight: 700; color: var(--green); }
+  .lit-match-tag {
+    padding: 1px 6px; border-radius: 99px; font-size: 9.5px; font-weight: 700;
+    border: 1px solid var(--border); color: var(--ink-muted); background: var(--surface-sub);
+    white-space: nowrap; flex-shrink: 0;
+  }
+  .lit-match-tag.product { background: var(--green-bg); color: var(--green); border-color: transparent; }
   .lit-quote {
     font-size: 11px; line-height: 1.48; color: var(--ink-soft);
-    background: var(--surface); padding: 8px; border-radius: 6px;
+    background: var(--surface-sub); padding: 8px; border-radius: 6px; border-left: none;
     overflow-wrap: anywhere; white-space: pre-wrap;
   }
   .lit-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10.5px; }
@@ -1253,25 +1300,52 @@
   .citation-audit-meta { font-size: 11px; font-weight: 600; color: var(--ink-soft); overflow-wrap: anywhere; }
   .citation-audit-reason { font-size: 10.5px; color: var(--ink-muted); line-height: 1.4; }
 
-  /* KAERS / ICH E2B(R3) COMPLETENESS AUDIT */
-  .kaers-audit-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-bottom: 8px; }
-  .kaers-audit-filters { display: flex; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
-  .kaers-audit-list { display: flex; flex-direction: column; gap: 6px; }
-  .kaers-audit-item {
-    background: var(--surface-sub); border: 1px solid var(--border);
-    border-radius: 7px; padding: 7px 9px; display: flex; flex-direction: column; gap: 4px;
+  /* UNIFIED PRE-SUBMISSION CHECK CARD (KAERS / E2B(R3) + DOUBTS) */
+  .review-check-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .review-check-hero { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .review-check-hero .speech-mascot { width: 28px; height: 28px; }
+  .review-check-hero-title { font-size: 13px; font-weight: 700; color: var(--ink); line-height: 1.3; word-break: keep-all; }
+  .review-check-sub { font-size: 10.5px; font-weight: 500; color: var(--ink-muted); margin: 3px 0 8px; }
+  .kaers-progress-track {
+    height: 4px; border-radius: 99px; background: var(--surface-sub);
+    overflow: hidden; margin-bottom: 8px;
   }
+  .kaers-progress-fill { height: 100%; border-radius: 99px; transition: width .2s ease; }
+  .kaers-progress-fill.ok { background: var(--green); }
+  .kaers-progress-fill.warn { background: var(--amber); }
+  .kaers-progress-fill.danger { background: var(--red); }
+  .kaers-audit-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 8px; }
+  .kaers-stat {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: 11px; font-weight: 600; color: var(--ink-soft); font-variant-numeric: tabular-nums;
+  }
+  .kaers-audit-filters { display: flex; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+  .kaers-audit-list { display: flex; flex-direction: column; border-top: 1px solid var(--border); }
+  .kaers-audit-item {
+    background: transparent; border: none; border-bottom: 1px solid var(--border);
+    border-radius: 0; padding: 8px 2px; display: flex; flex-direction: column; gap: 3px;
+  }
+  .kaers-audit-item:last-child { border-bottom: none; padding-bottom: 2px; }
   .kaers-audit-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
   .kaers-audit-title-group { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; min-width: 0; }
-  .kaers-audit-code { font-size: 10px; font-weight: 700; color: var(--ink-muted); }
-  .kaers-audit-name { font-size: 11.5px; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+  .kaers-status-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+  .kaers-status-dot.present { background: var(--green); }
+  .kaers-status-dot.partial { background: var(--amber); }
+  .kaers-status-dot.missing { background: var(--red); }
+  .kaers-audit-code { font-size: 10.5px; font-weight: 600; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+  .kaers-audit-name { font-size: 12px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
   .kaers-req-tag {
     font-size: 9.5px; font-weight: 700; padding: 1px 5px; border-radius: 99px;
-    background: var(--accent-soft); color: var(--accent);
+    background: var(--surface-sub); border: 1px solid var(--border); color: var(--ink-soft);
   }
-  .kaers-audit-summary-txt { font-size: 11px; color: var(--ink-soft); line-height: 1.4; overflow-wrap: anywhere; }
-  .kaers-audit-evidence { font-size: 10.5px; color: var(--ink-muted); line-height: 1.35; overflow-wrap: anywhere; }
-  .kaers-audit-foot { display: flex; justify-content: flex-end; margin-top: 2px; }
+  .kaers-audit-summary-txt { font-size: 11.5px; color: var(--ink-soft); line-height: 1.42; overflow-wrap: anywhere; }
+  .kaers-audit-foot-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; margin-top: 2px; }
+  .kaers-audit-evidence { font-size: 10.5px; font-weight: 500; color: var(--ink-muted); line-height: 1.35; overflow-wrap: anywhere; min-width: 0; }
+  .kaers-jump-btn { background: transparent; color: var(--accent); border-color: var(--border); }
+  .kaers-jump-btn:hover { background: var(--accent-soft); border-color: var(--accent); }
+  .review-doubt-sub { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+  .review-doubt-sub-title { font-size: 11.5px; font-weight: 700; color: var(--ink); margin-bottom: 6px; }
+  .review-check-empty-ok { font-size: 11.5px; color: var(--green); font-weight: 600; line-height: 1.45; }
 
   /* MEDDRA LIST */
   .meddra-item {
@@ -1639,29 +1713,68 @@
 .model-check-chip input { margin: 0; accent-color: var(--accent); }
 
 /* ================= PAIR (의심약-이상반응 쌍별) 인과성 평가 ================= */
-.pair-eval-list { display: flex; flex-direction: column; gap: 5px; margin: 8px 0; }
-.pair-eval-list-title { font-size: 11px; font-weight: 800; color: var(--ink-soft); }
-.pair-eval-item {
-  border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
+.pair-eval-list { display: flex; flex-direction: column; gap: 7px; margin: 10px 0 0; }
+.pair-eval-list-title { font-size: 11.5px; font-weight: 700; color: var(--ink-soft); }
+.pair-drug-group {
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface-sub);
   overflow: hidden;
 }
-.pair-eval-item.open { border-color: color-mix(in srgb, var(--accent) 32%, transparent); }
+.pair-drug-group-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 10px; border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-sub) 75%, var(--surface));
+}
+.pair-drug-group-name { font-size: 11.5px; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; min-width: 0; }
+.pair-drug-group-count { font-size: 10.5px; font-weight: 600; color: var(--ink-muted); flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.pair-drug-group-rows { display: flex; flex-direction: column; background: var(--surface); }
+.pair-eval-item { border: none; border-radius: 0; border-top: 1px solid var(--border); background: var(--surface); }
+.pair-eval-item:first-child { border-top: none; }
+.pair-eval-item.open { background: color-mix(in srgb, var(--accent-soft) 35%, var(--surface)); }
 .pair-eval-toggle {
-  width: 100%; display: flex; align-items: center; gap: 6px; text-align: left;
-  padding: 7px 9px; font-size: 11.5px; background: transparent;
+  width: 100%; display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
+  text-align: left; padding: 7px 10px; font-size: 12px; background: transparent;
 }
 .pair-eval-toggle:hover { background: var(--accent-soft); }
+.pair-eval-main {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px;
+}
 .pair-eval-title {
-  flex: 1; min-width: 0; font-weight: 700; color: var(--ink);
+  font-size: 12px; font-weight: 600; color: var(--ink);
   overflow-wrap: anywhere;
 }
 .pair-eval-grades {
-  color: var(--ink-soft); font-weight: 600; font-size: 11px;
-  white-space: nowrap; flex-shrink: 0; max-width: 55%;
-  overflow: hidden; text-overflow: ellipsis;
+  display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap;
 }
-.pair-eval-chevron { color: var(--ink-muted); flex-shrink: 0; font-size: 10px; }
-.pair-eval-body { padding: 8px 9px 9px; border-top: 1px solid var(--border); }
+.pair-grade-chip {
+  padding: 1px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 600;
+  color: var(--ink-soft); background: var(--surface-sub); border: 1px solid var(--border);
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.pair-grade-chip.serious { background: var(--red-bg); color: var(--red); border-color: transparent; }
+.pair-grade-chip.ai { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+.pair-eval-chevron { color: var(--ink-muted); flex-shrink: 0; font-size: 10px; padding-top: 2px; }
+.pair-eval-body { padding: 8px 10px 9px; border-top: 1px solid var(--border); background: var(--surface); }
+
+/* INLINE CONFIRM PROPOSAL STRIP (분리 · 증상 묶기) */
+.confirm-inline-stack { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.confirm-inline-strip {
+  padding: 9px 11px; border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--amber) 26%, var(--border));
+  border-left: 3px solid var(--amber);
+  background: color-mix(in srgb, var(--amber-bg) 42%, var(--surface));
+  display: flex; flex-direction: column; gap: 6px;
+}
+.confirm-inline-strip.done { opacity: .7; border-left-color: var(--green); }
+.confirm-inline-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.confirm-inline-summary { font-size: 11.5px; color: var(--ink); line-height: 1.45; word-break: keep-all; overflow-wrap: anywhere; }
+.confirm-inline-warn { font-size: 11px; color: var(--red); font-weight: 600; }
+.confirm-more-details summary {
+  cursor: pointer; font-size: 10.5px; font-weight: 600; color: var(--ink-muted);
+  user-select: none;
+}
+.confirm-more-details > div {
+  margin-top: 4px; font-size: 11px; color: var(--ink-soft); line-height: 1.48; word-break: keep-all;
+}
 .pair-eval-grid {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px;
 }

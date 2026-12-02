@@ -2,7 +2,9 @@ import { describe, expect, test } from 'vitest';
 import {
   collectCitationExpectedTerms,
   extractEnglishGeneric,
+  groupLiteratureByDrug,
   hasCitationIdentifier,
+  parseDrugIdentity,
   resolveLiteratureTarget,
 } from '../utils/drugQuery';
 
@@ -73,5 +75,90 @@ describe('drugQuery', () => {
     });
     expect(terms).toContain('daratumumab');
     expect(terms).toContain('주입관련반응');
+  });
+
+  test('normalizes product strength, dosage form, company, and ingredient from varied notations', () => {
+    expect(extractEnglishGeneric('daratumumab (OpenFDA)')).toBe('daratumumab');
+    expect(extractEnglishGeneric('Daratumumab (DARZALEX)')).toBe('daratumumab');
+
+    const a = parseDrugIdentity('타이레놀정 500밀리그램');
+    const b = parseDrugIdentity('타이레놀정 500 mg (Acetaminophen)');
+    expect(a.productStem).toBe(b.productStem);
+    expect(a.strength).toBe('500mg');
+    expect(b.strength).toBe('500mg');
+    expect(a.form).toBe('tab');
+    expect(b.form).toBe('tab');
+
+    const corp = parseDrugIdentity('유한아세트아미노펜정 500밀리그램 (유한양행)');
+    expect(corp.company).toBe('유한');
+    expect(corp.strength).toBe('500mg');
+    expect(corp.form).toBe('tab');
+  });
+
+  test('groups literature by same product first and merges ingredient evidence without conflating different companies/strengths/forms', () => {
+    const groups = groupLiteratureByDrug(
+      [
+        {
+          drug: 'Daratumumab (다잘렉스주)',
+          role: '1순위 · 약학정보원(KPIC)',
+          status: '국내 허가사항 기재 ✓',
+          quote: 'KPIC',
+          sourceLabel: 'KPIC ↗',
+          url: 'https://example.com/kpic',
+        },
+        {
+          drug: 'Daratumumab (DARZALEX)',
+          role: '2순위 · FDA DailyMed',
+          status: '외부 문헌 ✓',
+          quote: 'DailyMed',
+          sourceLabel: 'DailyMed ↗',
+          url: 'https://example.com/dm',
+        },
+        {
+          drug: 'daratumumab (OpenFDA)',
+          role: '2순위 · FDA 라벨',
+          status: '외부 문헌 ✓',
+          quote: 'OpenFDA',
+          sourceLabel: 'OpenFDA ↗',
+          url: 'https://example.com/fda',
+        },
+      ],
+      [{ drug: '다잘렉스주 100mg/5mL (Daratumumab · IV)', kpicQuery: '다잘렉스주', isSuspect: true }]
+    );
+    expect(groups).toHaveLength(1);
+    expect(groups[0].displayTitle).toBe('다잘렉스주 100mg/5mL (Daratumumab · IV)');
+    expect(groups[0].items).toHaveLength(3);
+    expect(groups[0].items[0].matchKind).toBe('product');
+    expect(groups[0].items[1].matchKind).toBe('ingredient');
+    expect(groups[0].items[2].matchKind).toBe('ingredient');
+
+    // 제조사·함량·제형이 다른 제품은 절대 같은 카드로 묶이지 않아야 한다.
+    const distinctProducts = groupLiteratureByDrug([
+      {
+        drug: '유한아세트아미노펜정 500mg (유한양행)',
+        role: '1순위 · 식약처 API',
+        status: '확인됨',
+        quote: 'Yuhan tab 500',
+        sourceLabel: 'MFDS 1 ↗',
+        url: 'https://example.com/1',
+      },
+      {
+        drug: '한미아세트아미노펜정 500mg (한미약품)',
+        role: '1순위 · 식약처 API',
+        status: '확인됨',
+        quote: 'Hanmi tab 500',
+        sourceLabel: 'MFDS 2 ↗',
+        url: 'https://example.com/2',
+      },
+      {
+        drug: '타이레놀이알서방정 650mg',
+        role: '1순위 · 식약처 API',
+        status: '확인됨',
+        quote: 'Tylenol ER 650',
+        sourceLabel: 'MFDS 3 ↗',
+        url: 'https://example.com/3',
+      },
+    ]);
+    expect(distinctProducts).toHaveLength(3);
   });
 });

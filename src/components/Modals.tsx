@@ -154,6 +154,18 @@ export const Modals: React.FC<ModalsProps> = ({
   const [editingRuleText, setEditingRuleText] = useState('');
   const [codexLoginBusy, setCodexLoginBusy] = useState(false);
   const codexLoginBusyRef = useRef(false);
+
+  useEffect(() => {
+    if (!activeModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.isComposing) {
+        e.preventDefault();
+        closeModal();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeModal, closeModal]);
   const [openAiKey, setOpenAiKey] = useState('');
   const [anthropicKey, setAnthropicKey] = useState('');
   const [geminiKey, setGeminiKey] = useState('');

@@ -105,4 +105,17 @@ describe('chatPrompt evidence injection', () => {
     expect(prompt).toContain('Rash occurred in 12% of patients.');
     expect(prompt).toContain('제공되지 않은 PMID·DOI·라벨 문구를 임의로 생성하지 않는다');
   });
+
+  test('buildReportSystemPrompt instructs natural flowing Korean prose (줄글) for review opinion', () => {
+    const prompt = buildReportSystemPrompt({
+      history: '',
+      scope: 'review',
+      reportConfig: DEFAULT_REPORT_CONFIG,
+      userRefs: [],
+      pathBCases: [],
+      curCase: syntheticCase,
+    });
+    expect(prompt).toContain('자연스러운 한국어 줄글 문단');
+    expect(prompt).toContain('딱딱한 항목 라벨 나열을 피하고');
+  });
 });
