@@ -394,6 +394,7 @@ export interface MeddraTag {
 
 export interface TimelineEvent {
   time: string;
+  role?: 'suspect' | 'concom' | 'adr';
   label: string;
   tag: string;
   pct: number;

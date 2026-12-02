@@ -470,10 +470,29 @@ export async function registerMcpClientSafe(client: string): Promise<{ verified:
   return tauriInvoke('register_mcp_client_cmd', { client });
 }
 
+export const APP_FALLBACK_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.1.10';
+
 export interface AppUpdateInfo { version: string; notes: string }
-export interface AppUpdateStatus { supported: boolean; configured: boolean; tokenSaved: boolean; available: AppUpdateInfo | null; error?: string | null }
+export interface AppUpdateStatus {
+  supported: boolean;
+  configured: boolean;
+  tokenSaved: boolean;
+  available: AppUpdateInfo | null;
+  error?: string | null;
+  currentVersion?: string;
+  installedAt?: string | null;
+}
 export async function checkAppUpdateSafe(): Promise<AppUpdateStatus> {
-  if (!isTauriEnv()) return { supported: false, configured: false, tokenSaved: false, available: null };
+  if (!isTauriEnv()) {
+    return {
+      supported: false,
+      configured: false,
+      tokenSaved: false,
+      available: null,
+      currentVersion: APP_FALLBACK_VERSION,
+      installedAt: null,
+    };
+  }
   return tauriInvoke<AppUpdateStatus>('check_app_update_cmd');
 }
 export async function saveUpdateTokenSafe(token: string): Promise<void> {

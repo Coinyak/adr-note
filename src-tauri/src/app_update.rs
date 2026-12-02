@@ -34,6 +34,15 @@ pub struct UpdateStatus {
     pub token_saved: bool,
     pub available: Option<UpdateInfo>,
     pub error: Option<String>,
+    pub current_version: String,
+    pub installed_at: Option<String>,
+}
+
+fn current_exe_installed_at() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    let modified = exe.metadata().ok()?.modified().ok()?;
+    let dt: chrono::DateTime<chrono::Local> = modified.into();
+    Some(dt.format("%Y-%m-%d %H:%M").to_string())
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -263,6 +272,8 @@ pub async fn save_update_token_cmd(token: String) -> Result<(), String> {
 }
 #[tauri::command]
 pub async fn check_app_update_cmd() -> Result<UpdateStatus, String> {
+    let current_version = env!("CARGO_PKG_VERSION").to_string();
+    let installed_at = current_exe_installed_at();
     if !cfg!(target_os = "windows") {
         return Ok(UpdateStatus {
             supported: false,
@@ -270,6 +281,8 @@ pub async fn check_app_update_cmd() -> Result<UpdateStatus, String> {
             token_saved: false,
             available: None,
             error: None,
+            current_version,
+            installed_at,
         });
     }
     let configured = key().is_some();
@@ -282,9 +295,11 @@ pub async fn check_app_update_cmd() -> Result<UpdateStatus, String> {
             token_saved,
             available: None,
             error: None,
+            current_version,
+            installed_at,
         });
     };
-    let current = Version::parse(env!("CARGO_PKG_VERSION")).map_err(|e| e.to_string())?;
+    let current = Version::parse(&current_version).map_err(|e| e.to_string())?;
     let result = match latest(&token, &current).await {
         Ok(Some((v, release))) => matching_assets(&release).map(|_| Some(info(&v, &release))),
         Ok(None) => Ok(None),
@@ -300,6 +315,8 @@ pub async fn check_app_update_cmd() -> Result<UpdateStatus, String> {
         token_saved,
         available,
         error,
+        current_version,
+        installed_at,
     })
 }
 #[tauri::command]
@@ -422,6 +439,13 @@ mod tests {
         assert_eq!(matching_assets(&r).unwrap().len(), 2);
         r.assets[1].size = 9000;
         assert!(matching_assets(&r).is_err());
+    }
+
+    #[test]
+    fn reports_current_version_and_exe_timestamp() {
+        assert!(!env!("CARGO_PKG_VERSION").is_empty());
+        let ts = current_exe_installed_at().expect("current_exe modified timestamp");
+        assert!(ts.len() >= 16 && ts.contains('-') && ts.contains(':'));
     }
     // Local check of the signature format; CI uses `.github/verify-update-signature.mjs`.
     // Never run it against real patient data.

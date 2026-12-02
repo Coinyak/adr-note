@@ -518,6 +518,15 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
     if (rows.length > 0) data.adrRows = rows;
   }
 
+function cleanOptionalField(v: unknown): string {
+  const s = asTrimmedString(v);
+  if (!s) return '';
+  if (/^(확인되지\s*않음|확인\s*불가|알\s*수\s*없음?|미상|모름|불명|없음|unknown|n\/a|-+)$/i.test(s)) {
+    return '';
+  }
+  return s;
+}
+
   if (Array.isArray(obj.suspectRows)) {
     const rows: SuspectRow[] = [];
     for (const item of obj.suspectRows) {
@@ -528,13 +537,13 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
       rows.push({
         drug,
         kpicQuery: asTrimmedString(r.kpicQuery) || drug.split(/[(\s]/)[0],
-        dose: asTrimmedString(r.dose),
-        doseNote: asTrimmedString(r.doseNote),
+        dose: cleanOptionalField(r.dose),
+        doseNote: cleanOptionalField(r.doseNote),
         freq: asTrimmedString(r.freq),
         interval: asTrimmedString(r.interval),
         startDate: asTrimmedString(r.startDate),
         endDate: asTrimmedString(r.endDate),
-        indication: asTrimmedString(r.indication),
+        indication: cleanOptionalField(r.indication),
         meddraCode: asTrimmedString(r.meddraCode),
         action: normalizeDrugAction(r.action, warnings, drug),
         rechallenge: normalizeRechallenge(r.rechallenge, warnings, drug),
@@ -554,13 +563,13 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
       rows.push({
         drug,
         kpicQuery: asTrimmedString(r.kpicQuery) || drug.split(/[(\s]/)[0],
-        dose: asTrimmedString(r.dose),
-        doseNote: asTrimmedString(r.doseNote),
+        dose: cleanOptionalField(r.dose),
+        doseNote: cleanOptionalField(r.doseNote),
         freq: asTrimmedString(r.freq),
         interval: asTrimmedString(r.interval),
         startDate: asTrimmedString(r.startDate),
         endDate: asTrimmedString(r.endDate),
-        indication: asTrimmedString(r.indication),
+        indication: cleanOptionalField(r.indication),
         meddraCode: asTrimmedString(r.meddraCode),
         action: normalizeDrugAction(r.action, warnings, drug),
         note: asTrimmedString(r.note),
@@ -795,6 +804,149 @@ function lcsTokenDiff(
   }
   flush();
   return chunks;
+}
+
+const VARIANT_BRAND_GROUPS: Array<{ canonical: string; aliases: string[] }> = [
+  { canonical: 'ultracet', aliases: ['ultracet', '울트라셋', '울트라샛', '울트라세트'] },
+  { canonical: 'tylenol', aliases: ['tylenol', '타이레놀'] },
+  { canonical: 'tridol', aliases: ['tridol', '트리돌'] },
+  { canonical: 'norvasc', aliases: ['norvasc', '노바스크'] },
+  { canonical: 'kanarb', aliases: ['kanarb', '카나브'] },
+  { canonical: 'plavix', aliases: ['plavix', '플라빅스'] },
+  { canonical: 'nexium', aliases: ['nexium', '넥시움'] },
+  { canonical: 'stilnox', aliases: ['stilnox', '스틸녹스'] },
+  { canonical: 'glimepiride', aliases: ['amaryl', '아마릴'] },
+];
+
+const VARIANT_MODIFIERS_RE = /(?:서방정?|이알|세미|주니어|포르테|\b(?:er|sr|xr|cr|dr|la|semi|jr|forte|ds)\b)/gi;
+
+function extractVariantModifiers(text: string): string[] {
+  const found = new Set<string>();
+  const matches = text.match(VARIANT_MODIFIERS_RE) || [];
+  for (const m of matches) {
+    const low = m.toLowerCase();
+    if (low === '서방' || low === '서방정' || low === '이알' || low === 'er' || low === 'sr' || low === 'xr' || low === 'cr') {
+      found.add('er');
+    } else if (low === '세미' || low === 'semi') {
+      found.add('semi');
+    } else if (low === '주니어' || low === 'jr') {
+      found.add('jr');
+    } else if (low === '포르테' || low === 'forte') {
+      found.add('forte');
+    } else {
+      found.add(low);
+    }
+  }
+  return Array.from(found).sort();
+}
+
+function resolveVariantBrandCanonical(text: string): string | undefined {
+  const low = text.toLowerCase();
+  for (const grp of VARIANT_BRAND_GROUPS) {
+    if (grp.aliases.some((a) => low.includes(a))) {
+      return grp.canonical;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * 상단 의심약 요약 표기와 본문 처방의 제형·함량 변형(예: 울트라셋 vs ULTRACET ER SEMI tab)이 다를 때
+ * 작성자의 약식 표기/실수인지 별도 일반 품목인지 확인하는 선택지 질문을 생성한다.
+ */
+export function detectDrugVariantMismatchQuestions(
+  detail: string,
+  rawEmr: string,
+  existingQuestions: EditQuestionItem[] = []
+): EditQuestionItem[] {
+  const fullText = [detail, rawEmr].filter(Boolean).join('\n');
+  if (!fullText.trim()) return [];
+  const lines = fullText.split(/\r?\n/);
+
+  let headerMention = '';
+  let headerLineIdx = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const m =
+      line.match(/^\s*(?:보고된\s*(?:약품|의심의약품|약물)|의심\s*의약품|의심약)\s*(?:[:.\-]|은|는)\s*(.+)$/) ||
+      line.match(/보고된\s*(?:약품|의심의약품|약물)(?:은|는)\s+(.+)$/);
+    if (m?.[1]) {
+      const cleaned = m[1]
+        .trim()
+        .replace(/(?:입니다|임|으로\s*보고됨)\.?$/, '')
+        .replace(/[.。,]+$/, '')
+        .trim();
+      if (cleaned) {
+        headerMention = cleaned.split(/[,/]/)[0].trim();
+        headerLineIdx = i;
+        break;
+      }
+    }
+  }
+  if (!headerMention) return [];
+
+  const brand = resolveVariantBrandCanonical(headerMention);
+  if (!brand) return [];
+  const brandAliases = VARIANT_BRAND_GROUPS.find((g) => g.canonical === brand)?.aliases || [brand];
+  const headerMods = extractVariantModifiers(headerMention);
+
+  const chartMatches: string[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    if (i === headerLineIdx) continue;
+    const line = lines[i].trim();
+    if (!line) continue;
+    const lowLine = line.toLowerCase();
+    if (!brandAliases.some((a) => lowLine.includes(a))) continue;
+    // 처방/투약 줄에서 제품명 구절 추출
+    const cleanDrugLine = line
+      .replace(/^\s*(?:[-*·]|\d{1,2}:\d{2})\s*/, '')
+      .replace(/\([^)]*\)/g, ' ')
+      .trim();
+    const matchPhrase = cleanDrugLine.match(
+      /([A-Za-z가-힣0-9-]+(?:\s+(?:er|sr|xr|cr|dr|la|semi|jr|forte|ds|이알|서방정?|세미|주니어|포르테|tab|tabs|cap|caps|inj|mg|mcg|정|서방|캡슐)){1,6})/i
+    );
+    const candidate = (matchPhrase?.[1] || cleanDrugLine).trim();
+    const candMods = extractVariantModifiers(candidate);
+    if (candMods.length === 0) continue;
+    const differs =
+      candMods.some((m) => !headerMods.includes(m)) || headerMods.some((m) => !candMods.includes(m));
+    if (differs && !chartMatches.includes(candidate)) {
+      chartMatches.push(candidate);
+    }
+  }
+
+  if (chartMatches.length === 0) return [];
+  const primaryChart = chartMatches[0];
+  const primaryMods = extractVariantModifiers(primaryChart);
+  const modRegex = /(er|sr|xr|cr|semi|이알|서방|세미|제형|함량)/i;
+  const alreadyAsked = existingQuestions.some((q) => {
+    const qAll = `${q.question} ${q.reason || ''} ${q.options.map((o) => `${o.label} ${o.value}`).join(' ')}`.toLowerCase();
+    const mentionsBrand = brandAliases.some((a) => qAll.includes(a));
+    const mentionsVariant = modRegex.test(qAll) && primaryMods.some((m) => qAll.includes(m) || (m === 'er' && /서방|이알/.test(qAll)) || (m === 'semi' && /세미/.test(qAll)));
+    return mentionsBrand && mentionsVariant;
+  });
+  if (alreadyAsked) return [];
+
+  const options: EditQuestionItem['options'] = chartMatches.map((chartProd) => ({
+    label: `본문 처방(${chartProd})으로 정정 (작성 시 약식 표기/실수)`,
+    value: chartProd,
+    replaceOrig: detail.includes(headerMention) ? headerMention : undefined,
+    target: 'suspect',
+  }));
+  options.push({
+    label: `상단 '${headerMention}' 별도 투여가 맞음 (원 표기 유지)`,
+    value: headerMention,
+    target: 'suspect',
+  });
+
+  return [
+    {
+      id: 'eq_variant_0',
+      question: `상단에 '${headerMention}'으로 적혀 있으나 본문 처방에는 '${primaryChart}'이(가) 기록되어 있습니다. 서로 다른 제형·함량 품목이므로 정확한 의심약을 확인해 주세요.`,
+      reason: `일반 품목(${headerMention})과 ${primaryChart} 같은 서방정·세미 변형 품목은 방출 형태·함량이 다른 별도 허가 의약품입니다. 작성 실수/약식 표기인지 별도 투여된 품목인지 선택해 주세요.`,
+      options,
+    },
+  ];
 }
 
 export function buildFixSuggestionsFromDiff(
@@ -1094,15 +1246,176 @@ function upsertMetaList(existing: MetaField[], patch: ParsedPatientPatch): MetaF
 }
 
 function parseIsoTimestamp(raw: string): number | null {
-  const clean = (raw || '').trim().slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return null;
-  const ts = Date.parse(`${clean}T00:00:00Z`);
+  const m = (raw || '').trim().match(/^(\d{4}-\d{2}-\d{2})(?:\s+(\d{1,2}):(\d{2}))?/);
+  if (!m) return null;
+  const date = m[1];
+  const hh = m[2] ? m[2].padStart(2, '0') : '00';
+  const mm = m[3] || '00';
+  const ts = Date.parse(`${date}T${hh}:${mm}:00Z`);
   return Number.isFinite(ts) ? ts : null;
+}
+
+const SYMPTOM_TIMELINE_ALIASES: Array<[string[], string[]]> = [
+  [['오심', '구역'], ['오심', '구역', '울렁', 'nausea']],
+  [['구토'], ['구토', 'vomit', 'emesis']],
+  [['어지러움', '어지럼'], ['어지러움', '어지럼', '현기증', 'dizziness', 'dizzy']],
+  [['발한', '식은땀'], ['발한', '식은땀', 'diaphoresis', 'sweat']],
+  [['저혈압'], ['저혈압', 'hypotension', 'sbp']],
+  [['발진'], ['발진', '홍반', 'rash', 'erythema']],
+  [['두드러기'], ['두드러기', 'urticaria']],
+  [['발열'], ['발열', '열감', 'fever']],
+  [['오한'], ['오한', 'chills', 'rigor']],
+  [['호흡곤란'], ['호흡곤란', 'dyspnea']],
+];
+
+function padClockTime(hhmm: string): string | undefined {
+  const m = hhmm.trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return undefined;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h < 0 || h > 23 || min < 0 || min > 59) return undefined;
+  return `${String(h).padStart(2, '0')}:${m[2]}`;
+}
+
+function buildDrugMatchGroups(drug: string, kpicQuery?: string): string[][] {
+  const base = drug.split('(')[0].trim();
+  const baseTokens = base
+    .split(/[\s/+,]+/)
+    .map((t) => t.trim().toLowerCase())
+    .filter((t) => t.length >= 3 && !/^(tab|tabs|inj|cap|sol|premix|semi|mg|ml|mcg)$/i.test(t));
+  const primary = [
+    base.toLowerCase(),
+    (kpicQuery || '').trim().toLowerCase(),
+    baseTokens[0] || '',
+  ].filter((t) => t.length >= 2);
+  const paren = drug.match(/\(([^)]+)\)/)?.[1] || '';
+  const secondary = paren
+    .split(/[/,;+·]/)
+    .map((t) => t.trim().toLowerCase())
+    .filter((t) => t.length >= 3);
+  return [Array.from(new Set(primary)), Array.from(new Set(secondary))].filter((g) => g.length > 0);
+}
+
+function buildSymptomKeywords(term: string): string[] {
+  const clean = term.trim().toLowerCase();
+  const out = new Set<string>();
+  if (clean.length >= 2) out.add(clean);
+  for (const part of clean.split(/[()/,·\s]+/)) {
+    if (part.length >= 2) out.add(part);
+  }
+  for (const [triggers, aliases] of SYMPTOM_TIMELINE_ALIASES) {
+    if (triggers.some((t) => clean.includes(t))) {
+      for (const a of aliases) out.add(a);
+    }
+  }
+  return Array.from(out);
+}
+
+function extractClockTimeFromCase(
+  c: AdrCase,
+  rawDate: string,
+  keywordGroups: string[][],
+  noteHint: string | undefined,
+  mode: 'drug' | 'adrOnset' | 'adrEnd'
+): { date: string; clockTime?: string } {
+  const trimmedDate = rawDate.trim();
+  const inlineMatch = trimmedDate.match(/^(\d{4}-\d{2}-\d{2})(?:\s+(\d{1,2}:\d{2}))?/);
+  const date = inlineMatch ? inlineMatch[1] : trimmedDate;
+  if (inlineMatch?.[2]) {
+    const padded = padClockTime(inlineMatch[2]);
+    if (padded) return { date, clockTime: padded };
+  }
+
+  if (noteHint) {
+    const hint = noteHint.trim();
+    const contextual =
+      mode === 'drug'
+        ? hint.match(/(?:투여|복용|주입|개시|시작)\s*(?:\(|:|\s)\s*(\d{1,2}:\d{2})/) ||
+          hint.match(/(\d{1,2}:\d{2})\s*(?:투여|복용|주입)/)
+        : mode === 'adrOnset'
+          ? hint.match(/(?:발현|발생|호소)\s*(?:\(|:|\s)\s*(\d{1,2}:\d{2})/) ||
+            hint.match(/(\d{1,2}:\d{2})\s*(?:발현|발생|호소)/)
+          : hint.match(/(?:회복|소실|종료|없음)\s*(?:\(|:|\s)\s*(\d{1,2}:\d{2})/) ||
+            hint.match(/(\d{1,2}:\d{2})\s*(?:회복|소실|종료|없음)/);
+    if (contextual?.[1]) {
+      const padded = padClockTime(contextual[1]);
+      if (padded) return { date, clockTime: padded };
+    }
+    if (mode !== 'drug' || !/발현|증상/.test(hint)) {
+      const anyTime = hint.match(/\b(\d{1,2}:\d{2})\b/);
+      if (anyTime?.[1]) {
+        const padded = padClockTime(anyTime[1]);
+        if (padded) return { date, clockTime: padded };
+      }
+    }
+  }
+
+  const lines = [c.detail, c.rawEmr].filter(Boolean).join('\n').split(/\r?\n/);
+  const hasAnyDateHeader = lines.some((l) => /(?:^#\s*|^\s*)(?:20)?\d{2}[-/.]\d{1,2}[-/.]\d{1,2}/.test(l));
+  const reportYear = date.slice(0, 4) || c.dateSort.slice(0, 4);
+  const recoveryRe = /(?:없음|소실|호전|회복|감소|완화|종료|괜찮)/;
+
+  const scanForGroup = (keywords: string[]): string | undefined => {
+    if (keywords.length === 0) return undefined;
+    let currentDate: string | undefined;
+    let currentTime: string | undefined;
+    let fallbackAfterCue: string | undefined;
+    for (const line of lines) {
+      const headerMatch = line.match(/^\s*#\s*(?:(20\d{2})|(\d{2}))[-/.](\d{1,2})[-/.](\d{1,2})\b/);
+      if (headerMatch) {
+        const y = headerMatch[1] || `${reportYear.slice(0, 2)}${headerMatch[2]}`;
+        currentDate = `${y}-${headerMatch[3].padStart(2, '0')}-${headerMatch[4].padStart(2, '0')}`;
+        currentTime = undefined;
+        continue;
+      }
+      const standaloneDate = line.match(/^\s*(\d{4}-\d{2}-\d{2})\b/);
+      if (standaloneDate) {
+        currentDate = standaloneDate[1];
+        currentTime = undefined;
+      }
+      const lineTimeMatch = line.match(/^\s*(?:[-*·]\s*)?(\d{1,2}:\d{2})(?:경)?\b/);
+      if (lineTimeMatch) {
+        currentTime = padClockTime(lineTimeMatch[1]);
+      } else if (!/^\s*[-*]/.test(line) && !/^\s+\S/.test(line) && line.trim() !== '') {
+        const inlineClock = line.match(/\b(\d{1,2}:\d{2})(?:경)?\b/);
+        if (inlineClock && !/(?:변경|체중|비율|NRS|SBP|DBP)/i.test(line)) {
+          currentTime = padClockTime(inlineClock[1]);
+        } else if (!headerMatch && !standaloneDate) {
+          // Non-indented prose paragraph without time marker resets block time
+          currentTime = undefined;
+        }
+      }
+
+      const dateMatches = !hasAnyDateHeader || !currentDate || currentDate === date;
+      if (!dateMatches || !currentTime) continue;
+
+      const lowLine = line.toLowerCase();
+      if (!keywords.some((kw) => lowLine.includes(kw))) continue;
+
+      if (mode === 'adrEnd') {
+        if (recoveryRe.test(line)) return currentTime;
+        continue;
+      }
+      if (mode === 'adrOnset' && recoveryRe.test(line)) {
+        if (!fallbackAfterCue) fallbackAfterCue = currentTime;
+        continue;
+      }
+      return currentTime;
+    }
+    return fallbackAfterCue;
+  };
+
+  for (const group of keywordGroups) {
+    const hit = scanForGroup(group);
+    if (hit) return { date, clockTime: hit };
+  }
+  return { date };
 }
 
 export function buildTimelineFromCase(c: AdrCase): TimelineEvent[] {
   interface RawNode {
     sortKey: string;
+    role: 'suspect' | 'concom' | 'adr';
     time: string;
     endTime?: string;
     label: string;
@@ -1115,27 +1428,55 @@ export function buildTimelineFromCase(c: AdrCase): TimelineEvent[] {
   for (const s of c.suspectRows) {
     if (isPlaceholderText(s.drug)) continue;
     const drugLabel = s.drug.split('(')[0].trim() || s.drug;
-    const start = s.startDate.trim();
-    const end = s.endDate.trim();
-    if (start) {
+    const rawStart = s.startDate.trim();
+    const rawEnd = s.endDate.trim();
+    if (rawStart) {
+      const startInfo = extractClockTimeFromCase(
+        c,
+        rawStart,
+        buildDrugMatchGroups(s.drug, s.kpicQuery),
+        s.doseNote,
+        'drug'
+      );
+      const endInfo = rawEnd
+        ? extractClockTimeFromCase(c, rawEnd, buildDrugMatchGroups(s.drug, s.kpicQuery), s.action, 'drug')
+        : undefined;
+      const timeDisplay = startInfo.clockTime ? `${startInfo.date} ${startInfo.clockTime}` : startInfo.date;
+      const endDisplay = endInfo
+        ? endInfo.clockTime
+          ? `${endInfo.date} ${endInfo.clockTime}`
+          : endInfo.date
+        : '';
+      const clockSort = startInfo.clockTime || '00:00';
       raw.push({
-        sortKey: `${start}_1`,
-        time: start,
-        endTime: end && end !== start ? end : undefined,
+        sortKey: `${startInfo.date}_${clockSort}_0_${drugLabel}`,
+        role: 'suspect',
+        time: timeDisplay,
+        endTime: endDisplay && endDisplay !== timeDisplay ? endDisplay : undefined,
         label: drugLabel,
-        tag: '투약 개시',
+        tag: '의심약 · 투약 개시',
         adr: false,
-        detail: [end ? `${start} ~ ${end}` : '', s.dose ? `용량 ${s.dose}` : '', s.indication]
+        detail: [rawEnd ? `${startInfo.date} ~ ${endInfo?.date || rawEnd}` : '', s.dose ? `용량 ${s.dose}` : '', s.indication]
           .filter(Boolean)
           .join(' · ') || '의심약 투여 시작',
       });
     }
-    if (end) {
+    if (rawEnd) {
+      const endInfo = extractClockTimeFromCase(
+        c,
+        rawEnd,
+        buildDrugMatchGroups(s.drug, s.kpicQuery),
+        s.action,
+        'drug'
+      );
+      const endDisplay = endInfo.clockTime ? `${endInfo.date} ${endInfo.clockTime}` : endInfo.date;
+      const clockSort = endInfo.clockTime || '23:59';
       raw.push({
-        sortKey: `${end}_3`,
-        time: end,
+        sortKey: `${endInfo.date}_${clockSort}_3_${drugLabel}`,
+        role: 'suspect',
+        time: endDisplay,
         label: drugLabel,
-        tag: s.action && s.action !== '알 수 없음' ? s.action : '투여 종료',
+        tag: s.action && s.action !== '알 수 없음' ? `의심약 · ${s.action}` : '의심약 · 투여 종료',
         adr: false,
         detail: s.rechallenge || '투약 종료/조치',
       });
@@ -1145,17 +1486,27 @@ export function buildTimelineFromCase(c: AdrCase): TimelineEvent[] {
   for (const cm of c.concomRows) {
     if (isPlaceholderText(cm.drug)) continue;
     const drugLabel = cm.drug.split('(')[0].trim() || cm.drug;
-    const start = cm.startDate.trim();
-    const end = cm.endDate.trim();
-    if (start) {
+    const rawStart = cm.startDate.trim();
+    const rawEnd = cm.endDate.trim();
+    if (rawStart) {
+      const startInfo = extractClockTimeFromCase(
+        c,
+        rawStart,
+        buildDrugMatchGroups(cm.drug, cm.kpicQuery),
+        cm.note,
+        'drug'
+      );
+      const timeDisplay = startInfo.clockTime ? `${startInfo.date} ${startInfo.clockTime}` : startInfo.date;
+      const clockSort = startInfo.clockTime || '00:00';
       raw.push({
-        sortKey: `${start}_0`,
-        time: start,
-        endTime: end && end !== start ? end : undefined,
+        sortKey: `${startInfo.date}_${clockSort}_1_${drugLabel}`,
+        role: 'concom',
+        time: timeDisplay,
+        endTime: rawEnd && rawEnd !== rawStart ? rawEnd : undefined,
         label: drugLabel,
         tag: '병용',
         adr: false,
-        detail: [end ? `${start} ~ ${end}` : '', cm.doseNote || cm.dose, cm.note || cm.action]
+        detail: [rawEnd ? `${rawStart} ~ ${rawEnd}` : '', cm.doseNote || cm.dose, cm.note || cm.action]
           .filter(Boolean)
           .join(' · ') || '병용약 투여',
       });
@@ -1164,23 +1515,38 @@ export function buildTimelineFromCase(c: AdrCase): TimelineEvent[] {
 
   for (const a of c.adrRows) {
     if (isPlaceholderText(a.term)) continue;
-    const start = a.startDate.trim();
-    const end = a.endDate.trim();
-    if (start) {
+    const rawStart = a.startDate.trim();
+    const rawEnd = a.endDate.trim();
+    const symptomKw = [buildSymptomKeywords(a.term)];
+    if (rawStart) {
+      const onsetInfo = extractClockTimeFromCase(c, rawStart, symptomKw, a.timeNote, 'adrOnset');
+      const endInfo = rawEnd ? extractClockTimeFromCase(c, rawEnd, symptomKw, a.timeNote, 'adrEnd') : undefined;
+      const timeDisplay = onsetInfo.clockTime ? `${onsetInfo.date} ${onsetInfo.clockTime}` : onsetInfo.date;
+      const endDisplay = endInfo
+        ? endInfo.clockTime
+          ? `${endInfo.date} ${endInfo.clockTime}`
+          : endInfo.date
+        : '';
+      const clockSort = onsetInfo.clockTime || '00:00';
       raw.push({
-        sortKey: `${start}_2`,
-        time: start,
-        endTime: end && end !== start ? end : undefined,
+        sortKey: `${onsetInfo.date}_${clockSort}_2_${a.term}`,
+        role: 'adr',
+        time: timeDisplay,
+        endTime: endDisplay && endDisplay !== timeDisplay ? endDisplay : undefined,
         label: a.term,
         tag: '이상반응 발현',
         adr: true,
-        detail: [end ? `${start} ~ ${end}` : '', a.sae, a.action].filter(Boolean).join(' · ') || '이상반응 발생',
+        detail: [rawEnd ? `${onsetInfo.date} ~ ${endInfo?.date || rawEnd}` : '', a.sae, a.action].filter(Boolean).join(' · ') || '이상반응 발생',
       });
     }
-    if (end) {
+    if (rawEnd) {
+      const endInfo = extractClockTimeFromCase(c, rawEnd, symptomKw, a.timeNote, 'adrEnd');
+      const endDisplay = endInfo.clockTime ? `${endInfo.date} ${endInfo.clockTime}` : endInfo.date;
+      const clockSort = endInfo.clockTime || '23:59';
       raw.push({
-        sortKey: `${end}_4`,
-        time: end,
+        sortKey: `${endInfo.date}_${clockSort}_4_${a.term}`,
+        role: 'adr',
+        time: endDisplay,
         label: a.term,
         tag: a.outcome || '경과 추적',
         adr: true,
@@ -1199,15 +1565,14 @@ export function buildTimelineFromCase(c: AdrCase): TimelineEvent[] {
   const maxTs = timestamps.length > 0 ? Math.max(...timestamps) : null;
   const spanTs = minTs !== null && maxTs !== null && maxTs > minTs ? maxTs - minTs : 0;
 
-  return raw.map((ev, idx) => {
+  return raw.map((ev) => {
     const startTs = parseIsoTimestamp(ev.time);
     const endTs = ev.endTime ? parseIsoTimestamp(ev.endTime) : null;
+    // 동일 시각(또는 날짜만 있는 단일 일자) 사건은 인위적으로 엇갈리게 퍼뜨리지 않고 같은 위치에 정렬한다.
     const pct =
       spanTs > 0 && startTs !== null
         ? Math.round(6 + ((startTs - (minTs as number)) / spanTs) * 84)
-        : raw.length === 1
-          ? 45
-          : Math.round(8 + (idx / Math.max(1, raw.length - 1)) * 82);
+        : 50;
     let endPct: number | undefined;
     if (ev.endTime) {
       if (spanTs > 0 && endTs !== null && endTs > (startTs ?? -1)) {
@@ -1217,7 +1582,8 @@ export function buildTimelineFromCase(c: AdrCase): TimelineEvent[] {
       }
     }
     return {
-      time: ev.time.slice(0, 10),
+      time: ev.time,
+      role: ev.role,
       label: ev.label,
       tag: ev.tag,
       pct,

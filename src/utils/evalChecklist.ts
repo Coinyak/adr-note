@@ -151,6 +151,11 @@ function extractCaseContext(c?: AdrCase): CaseSummaryContext {
   };
 }
 
+function isExplicitNonStopAction(action?: string): boolean {
+  const clean = (action || '').trim();
+  return clean === '용량변경없음' || clean === '용량증가' || clean === '해당사항 없음';
+}
+
 /** Derives ClinicalFactsPayload from an AdrCase for quantitative causality evaluation. */
 export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
   const realSuspects = c.suspectRows.filter((s) => !isPlaceholderText(s.drug));
@@ -162,7 +167,7 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
   const hasStopped =
     firstSuspect?.action === '투여중지' ||
     firstSuspect?.action === '용량감소' ||
-    /중단|중지|감량/.test(c.detail);
+    (!isExplicitNonStopAction(firstSuspect?.action) && /중단|중지|감량/.test(c.detail));
   const rechallengeRecurred =
     firstSuspect?.rechallenge === '재투여함 - 이상사례 재발'
       ? true
@@ -206,7 +211,7 @@ export function deriveClinicalFactsForPair(
   const hasStopped =
     suspect?.action === '투여중지' ||
     suspect?.action === '용량감소' ||
-    /중단|중지|감량/.test(c.detail);
+    (!isExplicitNonStopAction(suspect?.action) && /중단|중지|감량/.test(c.detail));
   const rechallengeRecurred =
     suspect?.rechallenge === '재투여함 - 이상사례 재발'
       ? true
@@ -218,7 +223,9 @@ export function deriveClinicalFactsForPair(
   const temporalOk =
     startS && startA
       ? startS <= startA
-      : true;
+      : startS && !startA && adr.outcome.trim() === '모름'
+        ? null
+        : true;
   const drugBase = (suspect?.drug || '').split(/[+(,\s]/)[0].trim().toLowerCase();
   const labelHit = drugBase
     ? c.evidence.some((e) => `${e.drug} ${e.role}`.toLowerCase().includes(drugBase))

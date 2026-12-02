@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { checkAppUpdateSafe, installAppUpdateSafe, saveUpdateTokenSafe, type AppUpdateInfo, type AppUpdateStatus } from '../services/tauriBridge';
+import { APP_FALLBACK_VERSION, checkAppUpdateSafe, installAppUpdateSafe, saveUpdateTokenSafe, type AppUpdateInfo, type AppUpdateStatus } from '../services/tauriBridge';
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -26,7 +26,28 @@ export function UpdateSettings({ onAvailable }: { onAvailable: (update: AppUpdat
     } catch (error) { setMessage(errorMessage(error)); }
     finally { setBusy(false); }
   };
-  if (status && !status.supported) return <p>업데이트 확인은 Windows 설치 버전에서 사용할 수 있습니다.</p>;
+  const currentVersion = status?.currentVersion || APP_FALLBACK_VERSION;
+  const versionSummary = (
+    <div className="settings-version-box" data-testid="update-version-info">
+      <div className="settings-version-row">
+        <span>현재 버전</span>
+        <strong>ADR Note v{currentVersion}</strong>
+      </div>
+      <div className="settings-version-row">
+        <span>마지막 업데이트</span>
+        <span>{status?.installedAt || '설치 버전에서 설치 일시 확인 가능'}</span>
+      </div>
+    </div>
+  );
+  if (status && !status.supported) {
+    return (
+      <section>
+        <h3>Windows 업데이트</h3>
+        <p>업데이트 확인은 Windows 설치 버전에서 사용할 수 있습니다.</p>
+        {versionSummary}
+      </section>
+    );
+  }
   return <section>
     <h3>Windows 업데이트</h3>
     <p>비공개 저장소의 새 버전을 확인합니다. 설치 전에 확인을 요청하며, Windows의 안전한 저장소에 토큰을 보관합니다.</p>
@@ -41,6 +62,7 @@ export function UpdateSettings({ onAvailable }: { onAvailable: (update: AppUpdat
     </div>
     <p>{status?.tokenSaved ? 'GitHub 연결됨' : 'GitHub 미연결'}</p>
     {message && <p role="status">{message}</p>}
+    {versionSummary}
   </section>;
 }
 

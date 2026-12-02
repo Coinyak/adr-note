@@ -1884,3 +1884,88 @@
 
 /* 채팅 메시지 영역이 입력창 뒤에 묻히지 않게 */
 .chat-messages { overscroll-behavior: contain; }
+
+/* ① KAERS 보고 박스 핵심어(이상반응·의심약제·판정) 강조 */
+.kaers-summary-body { line-height: 1.55; }
+.kaers-hl { font-weight: 800; border-radius: 3px; padding: 0 2px; }
+.kaers-hl-adr { color: var(--red); background: color-mix(in srgb, var(--red-bg) 75%, transparent); }
+.kaers-hl-drug { color: var(--accent); background: color-mix(in srgb, var(--accent-soft) 80%, transparent); }
+.kaers-hl-grade {
+  color: var(--amber, #9a3412);
+  background: color-mix(in srgb, var(--amber-bg, #fef3c7) 85%, transparent);
+  padding: 0 4px;
+}
+
+/* 타임라인: 동시각 그룹화 + 의심약 명확 강조 + 병용약 접기 */
+.tl-time { display: flex; flex-direction: column; gap: 1px; }
+.tl-clock { font-size: 11.5px; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; }
+.tl-simultaneous-badge {
+  display: inline-block; margin-bottom: 4px; padding: 1px 6px; border-radius: 99px;
+  font-size: 10px; font-weight: 700; color: var(--ink-soft);
+  background: var(--surface-sub); border: 1px solid var(--border);
+}
+.tl-group-list { display: flex; flex-direction: column; gap: 5px; }
+.tl-entry {
+  padding: 4px 7px; border-radius: 6px; border-left: 2.5px solid var(--border);
+  background: color-mix(in srgb, var(--surface-sub) 60%, transparent);
+}
+.tl-entry.suspect {
+  border-left: 3.5px solid var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 68%, var(--surface));
+}
+.tl-entry.adr {
+  border-left: 3px solid var(--red);
+  background: color-mix(in srgb, var(--red-bg) 52%, var(--surface));
+}
+.tl-entry.adr.recovered {
+  border-left: 3px solid var(--green);
+  background: color-mix(in srgb, var(--green-bg) 52%, var(--surface));
+}
+.tl-entry.concom { opacity: .88; }
+.tl-entry-head { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.tl-entry.suspect .tl-entry-lbl { font-weight: 800; color: var(--ink); }
+.tl-entry-detail { font-size: 10.5px; color: var(--ink-muted); margin-top: 2px; }
+.tl-dot.suspect { background: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); width: 10px; height: 10px; border-radius: 2px; transform: rotate(45deg); }
+.tl-dot.concom { background: var(--surface); border: 2px solid var(--ink-muted); box-shadow: none; width: 8px; height: 8px; border-radius: 2px; transform: rotate(45deg); }
+.tl-badge.suspect { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 800; }
+.tl-badge.concom { background: var(--surface); color: var(--ink-muted); border-color: var(--border); }
+.tl-concom-more summary {
+  cursor: pointer; font-size: 10.5px; font-weight: 700; color: var(--accent);
+  padding: 2px 4px; user-select: none;
+}
+.tl-concom-more .tl-group-list { margin-top: 4px; }
+
+/* 가로 차트: 의심약 vs 병용약 구분 */
+.htl-row.suspect { background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface)); }
+.htl-row.suspect .htl-lbl { font-weight: 800; color: var(--accent); }
+.htl-row.concom .htl-lbl { color: var(--ink-soft); font-weight: 600; }
+.tl-pin.drug.suspect {
+  background: var(--accent); border-color: var(--accent);
+  width: 11px; height: 11px;
+}
+.tl-pin.drug.concom {
+  background: var(--surface); border-color: var(--ink-muted); border-width: 2px;
+  width: 8px; height: 8px;
+}
+
+/* 문헌 카드 하단 공식 링크 전용 행 */
+.lit-ref-links {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding: 7px 10px; border-top: 1px dashed var(--border);
+  background: var(--surface-sub); font-size: 11px;
+}
+.lit-ref-links-lbl { font-weight: 600; color: var(--ink-muted); }
+.lit-ref-links-list { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* 설정 하단 버전 · 업데이트 일시 */
+.settings-version-box {
+  margin-top: 14px; padding: 10px 12px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--surface-sub);
+  display: flex; flex-direction: column; gap: 5px; font-size: 12px;
+}
+.settings-version-row { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.settings-version-footer {
+  padding: 9px 18px; border-top: 1px solid var(--border);
+  background: var(--surface-sub); color: var(--ink-muted);
+  font-size: 11.5px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}

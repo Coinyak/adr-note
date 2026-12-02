@@ -6,12 +6,16 @@ import {
   WHO_OFFICIAL_CATS,
 } from '../constants/kaers';
 import {
+  APP_FALLBACK_VERSION,
+  checkAppUpdateSafe,
   hasSecretSafe,
   importMeddraTextSafe,
   loginCodexSafe,
   registerMcpClientSafe,
   saveSecretSafe,
   searchMeddraSafe,
+  type AppUpdateInfo,
+  type AppUpdateStatus,
   type MeddraSearchHit,
 } from '../services/tauriBridge';
 import type {
@@ -29,8 +33,8 @@ import type {
   UserRefItem,
 } from '../types/adr';
 import { UpdateSettings } from './AppUpdate';
-import type { AppUpdateInfo } from '../services/tauriBridge';
 import { OnboardingWizard } from './OnboardingWizard';
+import { isLinkOnlyLiteratureItem } from '../utils/drugQuery';
 import {
   getAllCandidateModelsForProvider,
   getVisibleModelsForProvider,
@@ -194,6 +198,7 @@ export const Modals: React.FC<ModalsProps> = ({
   const [evaluationProfileName, setEvaluationProfileName] = useState('');
   const [showEvaluationProfileForm, setShowEvaluationProfileForm] = useState(false);
   const [editingEvaluationProfileId, setEditingEvaluationProfileId] = useState<string | null>(null);
+  const [appVersionStatus, setAppVersionStatus] = useState<AppUpdateStatus | null>(null);
   const [evaluationProfileDraft, setEvaluationProfileDraft] = useState<EvaluationProfileDraft | null>(null);
   const evaluationProfileNameInputRef = useRef<HTMLInputElement | null>(null);
   const saveEvaluationProfileButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -231,6 +236,19 @@ export const Modals: React.FC<ModalsProps> = ({
   const isSettingsOpen = activeModal === 'settings' || activeModal === 'llm' || activeModal === 'quiz';
   const effectiveSettingsMode: SettingsMode =
     activeModal === 'quiz' ? 'card' : activeModal === 'llm' ? 'detailed' : settingsMode;
+
+  useEffect(() => {
+    if (!isSettingsOpen || effectiveSettingsMode !== 'detailed') return;
+    let active = true;
+    void checkAppUpdateSafe()
+      .then((res) => {
+        if (active) setAppVersionStatus(res);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isSettingsOpen, effectiveSettingsMode]);
   const isReportPanelVisible =
     activeModal === 'rules' ||
     activeModal === 'reportConfig' ||
@@ -2107,6 +2125,18 @@ export const Modals: React.FC<ModalsProps> = ({
             {settingsTab === 'mcp' && renderMcpPanel()}
             {settingsTab === 'update' && <UpdateSettings onAvailable={onUpdateAvailable} />}
           </div>
+          <div className="settings-version-footer" data-testid="settings-version-footer">
+            <span>
+              현재 버전: <b>ADR Note v{appVersionStatus?.currentVersion || APP_FALLBACK_VERSION}</b>
+              {' · '}
+              마지막 업데이트: {appVersionStatus?.installedAt || '설치 버전에서 확인 가능'}
+            </span>
+            {settingsTab !== 'update' && (
+              <button type="button" className="btn-xs" onClick={() => setSettingsTab('update')}>
+                업데이트 확인
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -2680,22 +2710,42 @@ export const Modals: React.FC<ModalsProps> = ({
                 : -1;
         const activeEvent = activeIdx >= 0 ? events[activeIdx] : null;
         const datedEvents = events.map((event) => {
-          const match = event.time.trim().match(/^(\d{4}-\d{2}-\d{2})/);
-          const timestamp = match ? Date.parse(`${match[1]}T00:00:00Z`) : NaN;
+          const match = event.time.trim().match(/^(\d{4}-\d{2}-\d{2})(?:\s+(\d{1,2}):(\d{2}))?/);
+          if (!match) return null;
+          const hh = match[2] ? match[2].padStart(2, '0') : '00';
+          const mm = match[3] || '00';
+          const timestamp = Date.parse(`${match[1]}T${hh}:${mm}:00Z`);
           return Number.isFinite(timestamp) ? timestamp : null;
         });
         const validDates = datedEvents.filter((date): date is number => date !== null);
         const firstDate = validDates.length ? Math.min(...validDates) : null;
         const lastDate = validDates.length ? Math.max(...validDates) : null;
         const span = firstDate !== null && lastDate !== null ? lastDate - firstDate : 0;
-        const positionForDate = (date: number) => span > 0 && firstDate !== null
-          ? 6 + ((date - firstDate) / span) * 88
-          : 50;
-        const ticks = firstDate === null || lastDate === null ? [] : span === 0
-          ? [firstDate]
-          : [firstDate, firstDate + Math.floor(span / 172800000) * 86400000, lastDate]
-              .filter((date, index, values) => values.indexOf(date) === index);
-        const formatDate = (date: number) => new Date(date).toISOString().slice(0, 10);
+        const sameCalendarDay =
+          firstDate !== null &&
+          lastDate !== null &&
+          new Date(firstDate).toISOString().slice(0, 10) === new Date(lastDate).toISOString().slice(0, 10);
+        const positionForDate = (date: number) =>
+          span > 0 && firstDate !== null ? 6 + ((date - firstDate) / span) * 88 : 50;
+        const ticks =
+          firstDate === null || lastDate === null
+            ? []
+            : span === 0
+              ? [firstDate]
+              : sameCalendarDay
+                ? [firstDate, Math.round((firstDate + lastDate) / 2), lastDate].filter(
+                    (ts, idx, all) => all.indexOf(ts) === idx
+                  )
+                : [firstDate, firstDate + Math.floor(span / 172800000) * 86400000, lastDate].filter(
+                    (date, index, values) => values.indexOf(date) === index
+                  );
+        const formatTick = (date: number) =>
+          sameCalendarDay && span > 0
+            ? new Date(date).toISOString().slice(11, 16)
+            : new Date(date).toISOString().slice(0, 10);
+        const inferEventRole = (event: typeof events[number]): 'suspect' | 'concom' | 'adr' =>
+          event.role ||
+          (event.adr ? 'adr' : /의심약|투약 개시|투여중지|용량/.test(event.tag) ? 'suspect' : 'concom');
         const eventDetails = (event: typeof events[number]) => {
           const sameName = (name: string) => name.trim() === event.label.trim() || name.split('(')[0].trim() === event.label.trim();
           const adr = event.adr ? curCase.adrRows.find((row) => sameName(row.term)) : undefined;
@@ -2724,12 +2774,17 @@ export const Modals: React.FC<ModalsProps> = ({
                 </div>
               ) : (
                 <>
+                  {sameCalendarDay && firstDate !== null && (
+                    <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginBottom: 6 }}>
+                      기준일 {new Date(firstDate).toISOString().slice(0, 10)} · 시각별 정렬
+                    </div>
+                  )}
                   <div className="htl-wrap">
                     <div className="htl-axis">
                       <span>약물 / 이상반응</span>
                       <div className="htl-ticks">
                         {ticks.map((tick) => (
-                          <span key={tick} style={{ left: `${positionForDate(tick)}%` }}>{formatDate(tick)}</span>
+                          <span key={tick} style={{ left: `${positionForDate(tick)}%` }}>{formatTick(tick)}</span>
                         ))}
                       </div>
                     </div>
@@ -2738,21 +2793,33 @@ export const Modals: React.FC<ModalsProps> = ({
                       const position = eventDate === null ? null : positionForDate(eventDate);
                       const details = eventDetails(t);
                       const isSelected = idx === activeIdx;
+                      const role = inferEventRole(t);
                       return (
                         <div
                           key={`${t.time}_${t.label}_${idx}`}
-                          className={`htl-row ${isSelected ? 'selected' : ''}`}
+                          className={`htl-row ${role} ${isSelected ? 'selected' : ''}`}
                           onClick={() => setSelectedTimelineIdx(idx)}
                         >
                           <div>
-                            <div className="htl-lbl">{t.label}</div>
+                            <div className="htl-lbl">
+                              {t.label}
+                              {role === 'suspect' && <span className="tl-badge suspect">의심약</span>}
+                            </div>
                             <div className="htl-sub">{t.time} · {t.tag}</div>
                             {details.map((detail, detailIndex) => <div key={detailIndex} className="htl-detail">{detail}</div>)}
                           </div>
                           <div className="htl-track">
                             {position !== null && <button
                               type="button"
-                              className={`tl-pin ${t.tag === '회복됨' ? 'recovered' : t.adr ? '' : 'drug'}`}
+                              className={`tl-pin ${
+                                t.tag === '회복됨'
+                                  ? 'recovered'
+                                  : t.adr
+                                    ? ''
+                                    : role === 'suspect'
+                                      ? 'drug suspect'
+                                      : 'drug concom'
+                              }`}
                               style={{ left: `${position}%` }}
                               aria-label={`${t.label} ${t.time} 시점 상세`}
                               title={`${t.time} ${t.detail}`}
@@ -2768,13 +2835,13 @@ export const Modals: React.FC<ModalsProps> = ({
                     })}
                   </div>
                   <p style={{ fontSize: 11.5, color: 'var(--ink-muted)', margin: 0 }}>
-                    ● 이상반응 · ◆ 의약품 · 초록색은 회복됨
+                    ◆ 의심약 · ◇ 병용약 · ● 이상반응 · ● 회복됨 (같은 시각 투여 약물은 세로로 같은 위치에 정렬됩니다)
                   </p>
                   {activeEvent && (
                     <div className="card" data-testid="timeline-selected-detail" style={{ background: 'var(--surface-sub)' }}>
                       <div className="card-head" style={{ marginBottom: 4 }}>
                         <strong>{activeEvent.label}</strong>
-                        <span className={`tl-badge ${activeEvent.tag === '회복됨' ? 'recovered' : activeEvent.adr ? 'adr' : ''}`}>{activeEvent.time} · {activeEvent.tag}</span>
+                        <span className={`tl-badge ${activeEvent.tag === '회복됨' ? 'recovered' : activeEvent.adr ? 'adr' : inferEventRole(activeEvent) === 'suspect' ? 'suspect' : 'concom'}`}>{activeEvent.time} · {activeEvent.tag}</span>
                       </div>
                       <div style={{ fontSize: 12, color: 'var(--ink-soft)' }}>{activeEvent.detail}</div>
                     </div>
@@ -2787,26 +2854,35 @@ export const Modals: React.FC<ModalsProps> = ({
       })()}
 
       {/* 상세 근거표 */}
-      {activeModal === 'evidence' && (
+      {activeModal === 'evidence' && (() => {
+        const hasRealExcerpts = curCase.evidence.some((e) => !isLinkOnlyLiteratureItem(e));
+        const visibleEvidence = hasRealExcerpts
+          ? curCase.evidence.filter((e) => !isLinkOnlyLiteratureItem(e))
+          : curCase.evidence;
+        return (
         <div className="modal wide" data-testid="evidence-modal">
           <div className="modal-head"><h3>의심약 · 병용약 허가사항 및 문헌 근거 전체 표</h3><button type="button" className="icon-xs" onClick={closeModal}>✕</button></div>
           <div className="modal-body">
             <table className="wide-tbl">
               <thead><tr><th>약물명</th><th>기재 상태</th><th>원문 발췌</th><th>공식 링크</th></tr></thead>
               <tbody>
-                {curCase.evidence.map((e, i) => (
-                  <tr key={i}>
-                    <td><b>{e.drug}</b><br /><span style={{ fontSize: 11 }}>{e.role}</span></td>
-                    <td style={{ color: 'var(--green)', fontWeight: 700 }}>{e.status}</td>
-                    <td>{e.quote}</td>
-                    <td><a href={e.url} target="_blank" rel="noopener noreferrer">{e.sourceLabel}</a></td>
-                  </tr>
-                ))}
+                {visibleEvidence.map((e, i) => {
+                  const linkOnly = isLinkOnlyLiteratureItem(e);
+                  return (
+                    <tr key={i}>
+                      <td><b>{e.drug}</b><br /><span style={{ fontSize: 11 }}>{e.role}</span></td>
+                      <td style={{ color: linkOnly ? 'var(--ink-muted)' : 'var(--green)', fontWeight: 700 }}>{e.status}</td>
+                      <td>{e.quote}</td>
+                      <td><a href={e.url} target="_blank" rel="noopener noreferrer">{e.sourceLabel}</a></td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

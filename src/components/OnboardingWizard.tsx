@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { QUICK_RULE_CHIPS } from '../constants/kaers';
-import { saveSecretSafe } from '../services/tauriBridge';
+import { APP_FALLBACK_VERSION, checkAppUpdateSafe, saveSecretSafe, type AppUpdateStatus } from '../services/tauriBridge';
 import type {
   LlmConfig,
   PathBCase,
@@ -143,6 +143,19 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   const [pbEmr, setPbEmr] = useState('');
   const [pbDetail, setPbDetail] = useState('');
   const [pbEval, setPbEval] = useState('');
+  const [appVersionStatus, setAppVersionStatus] = useState<AppUpdateStatus | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void checkAppUpdateSafe()
+      .then((res) => {
+        if (active) setAppVersionStatus(res);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const goStep = (next: number) => {
     setDir(next >= step ? 'next' : 'prev');
@@ -681,6 +694,10 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
           ))}
         </div>
       )}
+      <div className="settings-version-footer" data-testid="card-settings-version-footer">
+        <span>현재 버전: <b>ADR Note v{appVersionStatus?.currentVersion || APP_FALLBACK_VERSION}</b></span>
+        <span>마지막 업데이트: {appVersionStatus?.installedAt || '설치 버전에서 확인 가능'}</span>
+      </div>
     </div>
   );
 };
