@@ -478,6 +478,12 @@ export interface EvaluationProfile {
   ending: ReportConfig['ending'];
 }
 
+export interface WritingSettings {
+  format: 'timeline' | 'prose';
+  length: 'short' | 'standard' | 'detailed';
+  instructions: string;
+}
+
 export interface ReportConfig {
   sections: {
     patient: boolean;

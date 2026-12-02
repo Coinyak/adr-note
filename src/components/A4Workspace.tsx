@@ -7,7 +7,7 @@ import {
   KAERS_SAE_OPTS,
   kpicUrl,
 } from '../constants/kaers';
-import type { AdrCase, DocFont, DocStyle, FixSuggestion, ReportConfig, StyleRuleScope, WorkflowStep } from '../types/adr';
+import type { AdrCase, DocFont, DocStyle, FixSuggestion, ReportConfig, StyleRuleScope, WorkflowStep, WritingSettings } from '../types/adr';
 import {
   computeReviewHash,
   isEndBeforeStart,
@@ -31,6 +31,8 @@ import { getActiveEvaluationProfile } from '../utils/reportConfig';
 import { formatDateDigits, formatMeddraKoCode } from '../utils/ruleEngine';
 import { updatePatientInfoValue } from '../utils/patientInfo';
 import { calculateRubyLabelLayout, getRubyNaturalWidth, toRubyCssPixels } from '../utils/rubyLayout';
+import type { WritingDraftResult } from '../utils/a4Writing';
+import { A4WritingTools } from './A4WritingTools';
 import { NaranjoItemList, PairEvalGrid } from './PairEvalDetail';
 
 export const DOC_FONT_STACKS: Record<DocFont, { label: string; stack: string }> = {
@@ -75,6 +77,10 @@ interface A4WorkspaceProps {
   onOpenPatientInfoSets: (trigger: HTMLButtonElement) => void;
   docStyle: DocStyle;
   onChangeDocStyle: (next: DocStyle) => void;
+  writingSettings: WritingSettings;
+  onSaveWritingSettings: (settings: WritingSettings) => void;
+  onGenerateWritingDraft: (body: string, memo: string, signal: AbortSignal) => Promise<WritingDraftResult>;
+  onApplyWritingDraft: (body: string, draft: string) => boolean;
   onUpdateCase: (updater: (prev: AdrCase) => AdrCase, pushUndo?: boolean) => void;
   onRunEdit: () => void;
   onRunReview: () => void;
@@ -121,6 +127,10 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   onOpenPatientInfoSets,
   docStyle,
   onChangeDocStyle,
+  writingSettings,
+  onSaveWritingSettings,
+  onGenerateWritingDraft,
+  onApplyWritingDraft,
   onUpdateCase,
   onRunEdit,
   onRunReview,
@@ -676,6 +686,17 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
           )}
           <button type="button" className="btn-xs" onClick={() => onUpdateCase((p) => ({ ...p, showOpinion: !(p.writeShowOpinion ?? p.showOpinion), writeShowOpinion: !(p.writeShowOpinion ?? p.showOpinion) }))}>+ 검토의견</button>
         </div>
+
+        {curStep === 1 && reportConfig.sections.detail && (
+          <A4WritingTools
+            key={curCase.id}
+            body={displayedDetail}
+            settings={writingSettings}
+            onSave={onSaveWritingSettings}
+            onGenerate={onGenerateWritingDraft}
+            onApply={onApplyWritingDraft}
+          />
+        )}
 
         <div className="a4-doc-head">
           <div style={{ flex: 1, minWidth: 0 }}>

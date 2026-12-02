@@ -13,6 +13,7 @@ import type {
   ProviderStatus,
   ReportConfig,
   UserRefItem,
+  WritingSettings,
 } from '../types/adr';
 import { PROVIDER_GROUP_META } from '../utils/llmModels';
 import { previewPhiMaskLocal } from '../utils/phiMask';
@@ -23,6 +24,7 @@ export interface PersistedSettings {
   llmConfig?: LlmConfig;
   reportConfig?: ReportConfig;
   docStyle?: DocStyle;
+  writingSettings?: WritingSettings;
   chatThreads?: ChatThread[];
   patientInfoSets?: PatientInfoSet[];
 }

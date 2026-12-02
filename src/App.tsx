@@ -41,6 +41,13 @@ import {
   sendLlmChatSafe,
   type PersistedSettings,
 } from './services/tauriBridge';
+import {
+  applyA4WritingDraft,
+  buildA4WritingSystemPrompt,
+  DEFAULT_WRITING_SETTINGS,
+  normalizeWritingSettings,
+  type WritingDraftResult,
+} from './utils/a4Writing';
 import './styles/app.css';
 import type {
   AdrCase,
@@ -354,6 +361,7 @@ export const App: React.FC = () => {
   const [patientInfoSets, setPatientInfoSets] = useState<PatientInfoSet[]>([]);
   const [patientSetTrigger, setPatientSetTrigger] = useState<HTMLButtonElement | null>(null);
   const [docStyle, setDocStyle] = useState<DocStyle>(DEFAULT_DOC_STYLE);
+  const [writingSettings, setWritingSettings] = useState(DEFAULT_WRITING_SETTINGS);
   const [cases, setCases] = useState<AdrCase[]>([]);
   const [curCaseId, setCurCaseId] = useState<string>('');
   const [undoByCase, setUndoByCase] = useState<Record<string, AdrCase[]>>({});
@@ -442,6 +450,7 @@ export const App: React.FC = () => {
     llmConfig,
     reportConfig,
     docStyle,
+    writingSettings,
     chatThreads,
   });
   const providerProbeSeqRef = useRef(0);
@@ -528,6 +537,8 @@ export const App: React.FC = () => {
         if (savedSettings?.docStyle) {
           setDocStyle(loadedDocStyle);
         }
+        const loadedWritingSettings = normalizeWritingSettings(savedSettings?.writingSettings);
+        setWritingSettings(loadedWritingSettings);
         const loadedThreads =
           savedSettings?.chatThreads && Array.isArray(savedSettings.chatThreads)
             ? savedSettings.chatThreads
@@ -551,6 +562,7 @@ export const App: React.FC = () => {
           llmConfig: loadedLlm,
           reportConfig: loadedCfg,
           docStyle: loadedDocStyle,
+          writingSettings: loadedWritingSettings,
           chatThreads: loadedThreads,
         };
 
@@ -1242,6 +1254,36 @@ export const App: React.FC = () => {
       return { live: retry, parsed: p2 };
     }
     return { live: first, parsed: p1 };
+  };
+
+  const generateA4WritingDraft = (body: string, memo: string, signal: AbortSignal): Promise<WritingDraftResult> => {
+    const userPrompt = [
+      body.trim() ? `[현재 A4 본문]\n${body.trim()}` : '',
+      memo.trim() ? `[추가 메모]\n${memo.trim()}` : '',
+    ].filter(Boolean).join('\n\n');
+    const currentSettings = latestSettingsRef.current.writingSettings ?? writingSettings;
+
+    return trackBackgroundWork(async () => {
+      const { live, parsed } = await callAiWithAdrJsonRetry({
+        actionLabel: 'A4 AI 작성',
+        systemPrompt: buildA4WritingSystemPrompt(currentSettings),
+        userPrompt,
+        patientNames: collectPatientNames(curCase, `${userPrompt}\n${currentSettings.instructions}`),
+        signal,
+      });
+      if (!live.ok) {
+        return {
+          ok: false,
+          message: live.offlinePreview
+            ? '웹 미리보기 모드입니다. 데스크톱 앱에서 AI를 연결하면 초안을 만들 수 있습니다.'
+            : live.error,
+        };
+      }
+      const text = parsed?.ok ? parsed.data.detail?.trim() : '';
+      return text
+        ? { ok: true, text }
+        : { ok: false, message: 'AI 응답에서 본문 초안을 읽지 못했습니다. 다시 만들어 주세요.' };
+    });
   };
 
   const applyCaseCausalityFromFacts = async (
@@ -3397,22 +3439,9 @@ export const App: React.FC = () => {
             appliedFields.push('제목');
           }
           if (parsed.data.detail) {
-            workingCase = {
-              ...workingCase,
-              detail: parsed.data.detail,
-              ...(effectiveScope === 'write' ? {
-                originalDetail: parsed.data.detail,
-                fixes: [],
-                editQuestions: [],
-                editQuestionItems: [],
-                pendingProposals: [],
-                reviewedAt: undefined,
-                reviewedHash: undefined,
-                aiCausalityNote: undefined,
-              } : {}),
-              customDetailEdited: true,
-              isBlank: false,
-            };
+            workingCase = effectiveScope === 'write'
+              ? applyA4WritingDraft(workingCase, parsed.data.detail)
+              : { ...workingCase, detail: parsed.data.detail, customDetailEdited: true, isBlank: false };
             appliedFields.push('상세내용');
           }
           if (parsed.data.opinion && effectiveScope !== 'write') {
@@ -3778,6 +3807,21 @@ export const App: React.FC = () => {
           }}
           docStyle={docStyle}
           onChangeDocStyle={updateDocStyle}
+          writingSettings={writingSettings}
+          onSaveWritingSettings={(draft) => {
+            const next = normalizeWritingSettings(draft);
+            setWritingSettings(next);
+            persistSettings({ writingSettings: next });
+          }}
+          onGenerateWritingDraft={generateA4WritingDraft}
+          onApplyWritingDraft={(body, draft) => {
+            const current = casesRef.current.find((item) => item.id === curCase.id);
+            if (!current || curCaseIdRef.current !== current.id || (current.originalDetail ?? current.detail) !== body) return false;
+            updateCaseById(current.id, (item) => (
+              (item.originalDetail ?? item.detail) === body ? applyA4WritingDraft(item, draft) : item
+            ), true);
+            return true;
+          }}
           onUpdateCase={updateCurCase}
           onRunEdit={() => { void runEditProofread(); }}
           onRunReview={() => { void runReview(); }}
