@@ -39,7 +39,6 @@ import {
   saveStyleRulesSafe,
   saveWikiRefsSafe,
   sendLlmChatSafe,
-  type ClinicalFactsPayload,
   type PersistedSettings,
 } from './services/tauriBridge';
 import './styles/app.css';
@@ -72,14 +71,23 @@ import type {
   ProviderStatus,
   ReasoningEffort,
   ReportConfig,
+  StyleRuleScope,
   UserRefItem,
   WorkflowStep,
 } from './types/adr';
+import {
+  applyDeterministicOpinionStyle,
+  buildOpinionStyleSystemPrompt,
+  validateStyleOnlyRewrite,
+  type OpinionStylePreviewResult,
+  type StyleInvarianceCheck,
+} from './utils/opinionStyle';
 import {
   buildCasualSystemPrompt,
   buildQuestionSystemPrompt,
   buildReportSystemPrompt,
   classifyChatIntent,
+  getPromptTruncationNotice,
   reasoningEffortNote,
 } from './utils/chatPrompt';
 import {
@@ -137,6 +145,7 @@ import {
   deriveClinicalFacts,
   deriveClinicalFactsForPair,
   enrichChecklistItems,
+  evaluateFactsLocalFallback,
   shortNaranjoScore,
   shortWhoLabel,
 } from './utils/evalChecklist';
@@ -154,55 +163,6 @@ function parseStyleRulesMd(md: string): CustomRule[] {
     }
   }
   return rules;
-}
-
-function evaluateFactsLocalFallback(
-  facts: ClinicalFactsPayload,
-  p: PolicyMode,
-  curCase?: AdrCase
-) {
-  const strictDowngrade = p === 'strict' && (facts.delayedAfterStop || facts.concomCanExplain === null);
-  const who =
-    facts.temporalOk === false
-      ? 'Unlikely (가능성 적음)'
-      : facts.temporalOk && facts.dechallengeImproved && facts.concomCanExplain === false && facts.nonDrugExplain === false && facts.rechallengeRecurred
-        ? 'Certain (확실함)'
-        : facts.temporalOk && facts.dechallengeImproved && !strictDowngrade && facts.concomCanExplain !== true && facts.nonDrugExplain !== true
-          ? 'Probable (상당히 확실함)'
-          : facts.temporalOk
-            ? 'Possible (가능함)'
-            : 'Unassessable (평가불가)';
-  const korScore =
-    (facts.temporalOk ? 3 : 0) +
-    (facts.dechallengeImproved ? 3 : 0) +
-    (facts.concomCanExplain === false ? 2 : 0) +
-    (facts.nonDrugExplain === false ? 1 : 0) +
-    (facts.labelStatus === 'labeled' ? 3 : 0) +
-    (facts.rechallengeRecurred === true ? 3 : facts.rechallengeRecurred === false ? -2 : 0);
-  const korBand = korScore >= 12 ? 'Certain' : korScore >= 6 ? 'Probable' : korScore >= 2 ? 'Possible' : 'Unlikely';
-  const narScore =
-    (facts.labelStatus === 'labeled' ? 1 : 0) +
-    (facts.temporalOk ? 2 : 0) +
-    (facts.dechallengeImproved ? 1 : 0) +
-    (facts.rechallengeRecurred === true ? 2 : facts.rechallengeRecurred === false ? -1 : 0) +
-    (facts.concomCanExplain === false && facts.nonDrugExplain === false ? 2 : 0) +
-    (facts.objectiveEvidence ? 1 : 0);
-  const narBand = narScore >= 9 ? 'Definite' : narScore >= 5 ? 'Probable' : narScore >= 1 ? 'Possible' : 'Doubtful';
-  const saeText = facts.saeHospitalization || facts.saeMedicallyImportant ? '중대성(SAE) 해당' : '비중대';
-  const emrBox = p === 'strict'
-    ? '주의 경고 라벨 등록 검토 (보수적 규제 기준)'
-    : who.startsWith('Certain') || who.startsWith('Probable')
-      ? 'EMR 이상반응 알레르기 등록 권고'
-      : '경과 관찰 및 재노출 주의';
-  return {
-    who,
-    kor: `${korScore}점 (${korBand})`,
-    naranjo: `${narScore}점 (${narBand})`,
-    ctcae: `CTCAE ${facts.ctcaeGrade ? `G${facts.ctcaeGrade}` : '미평가'} · ${saeText}`,
-    emrBox,
-    korItems: buildDefaultKorItems(facts, curCase),
-    naranjoItems: buildDefaultNaranjoItems(facts, curCase),
-  };
 }
 
 /**
@@ -371,6 +331,16 @@ export const App: React.FC = () => {
   const [reportScopedRulesByCase, setReportScopedRulesByCase] = useState<Record<string, string[]>>({});
   const reportScopedRulesRef = useRef<Record<string, string[]>>({});
   reportScopedRulesRef.current = reportScopedRulesByCase;
+  const [opinionStyleBusy, setOpinionStyleBusy] = useState(false);
+  const [styleRuleUndo, setStyleRuleUndo] = useState<{
+    caseId: string;
+    prevOpinion: string;
+    prevCustomOpinionEdited?: boolean;
+    scope: StyleRuleScope;
+    savedRuleText?: string;
+    addedToScope: boolean;
+    profileId?: string;
+  } | null>(null);
   const [patientInfoSets, setPatientInfoSets] = useState<PatientInfoSet[]>([]);
   const [patientSetTrigger, setPatientSetTrigger] = useState<HTMLButtonElement | null>(null);
   const [docStyle, setDocStyle] = useState<DocStyle>(DEFAULT_DOC_STYLE);
@@ -1343,12 +1313,17 @@ export const App: React.FC = () => {
   const handleApplyEvaluationConfig = async (draft: EvaluationProfileDraft) => {
     const targetId = curCase.id;
     const targetCase = casesRef.current.find((item) => item.id === targetId) || curCase;
+    const nextStyleRules = draft.profileId ? (draft.styleRules ?? []) : [];
     const nextConfig: ReportConfig = {
       ...(latestSettingsRef.current.reportConfig ?? reportConfig),
+      ...(draft.evaluationProfiles ? { evaluationProfiles: draft.evaluationProfiles } : {}),
       evalTools: { ...draft.evalTools },
       opinionParts: { ...draft.opinionParts },
       ending: draft.ending,
       activeEvaluationProfileId: draft.profileId ?? null,
+      activeEvaluationCriteria: draft.profileId ? draft.criteria.trim() : '',
+      activeEvaluationProfileName: draft.profileId ? (draft.profileName || '') : '',
+      activeEvaluationStyleRules: nextStyleRules.length > 0 ? [...nextStyleRules] : undefined,
     };
     const rewrittenTarget = rebuildCaseTexts(targetCase, nextConfig, false);
 
@@ -1398,10 +1373,12 @@ export const App: React.FC = () => {
     await handleApplyEvaluationConfig({
       policy: profile.policy,
       criteria: profile.criteria || '',
+      styleRules: profile.styleRules ? [...profile.styleRules] : [],
       evalTools: { ...profile.evalTools },
       opinionParts: { ...profile.opinionParts },
       ending: profile.ending,
       profileId: profile.id,
+      profileName: profile.name,
     });
     showToast(`평가 방식 '${profile.name}'을 적용했습니다.`);
   };
@@ -1409,7 +1386,13 @@ export const App: React.FC = () => {
   const handleChangePolicy = async (p: PolicyMode) => {
     const currentConfig = latestSettingsRef.current.reportConfig ?? reportConfig;
     const nextConfig: ReportConfig = currentConfig.activeEvaluationProfileId
-      ? { ...currentConfig, activeEvaluationProfileId: null }
+      ? {
+          ...currentConfig,
+          activeEvaluationProfileId: null,
+          activeEvaluationCriteria: '',
+          activeEvaluationProfileName: '',
+          activeEvaluationStyleRules: undefined,
+        }
       : currentConfig;
     setPolicy(p);
     if (nextConfig !== currentConfig) {
@@ -1445,6 +1428,229 @@ export const App: React.FC = () => {
       ) return current;
       return rebuildCaseTexts({ ...current, evalSummary: nextCase.evalSummary, aiCausalityNote: undefined }, latestSettingsRef.current.reportConfig ?? nextConfig, false);
     });
+  };
+
+  /** 표·약물별 등급·근거를 다시 계산하지 않고 검토의견 표현만 미리보기 한다. */
+  const handlePreviewOpinionStyle = async (
+    ruleText: string,
+    baseOpinion: string,
+  ): Promise<OpinionStylePreviewResult> => {
+    const snap = casesRef.current.find((item) => item.id === curCase.id) || curCase;
+    const cleanBase = baseOpinion.trim();
+    const local = applyDeterministicOpinionStyle(cleanBase, ruleText);
+    if (!local.needsAi || !cleanBase) {
+      return {
+        ok: true,
+        beforeOpinion: cleanBase,
+        afterOpinion: local.text,
+        source: 'local',
+        check: validateStyleOnlyRewrite({
+          beforeCase: snap,
+          beforeOpinion: cleanBase,
+          afterOpinion: local.text,
+          ruleText,
+        }),
+      };
+    }
+
+    setOpinionStyleBusy(true);
+    try {
+      const latestConfig = latestSettingsRef.current.reportConfig ?? reportConfig;
+      const sys = buildOpinionStyleSystemPrompt({
+        curCase: snap,
+        baseOpinion: cleanBase,
+        ruleText,
+        reportConfig: latestConfig,
+        reportRules: reportScopedRulesRef.current[snap.id] ?? [],
+      });
+      const userPrompt = `원본 검토의견의 사실·약물별 등급·미상 표현을 유지한 채 다음 표현 규칙만 적용해 주세요.\n- ${ruleText.trim()}`;
+      const { live, parsed } = await callAiWithAdrJsonRetry({
+        actionLabel: '표현 다듬기',
+        systemPrompt: sys,
+        userPrompt,
+        patientNames: collectPatientNames(snap, `${cleanBase}\n${ruleText}`),
+      });
+      if (live.ok && parsed?.ok && parsed.data.opinion?.trim()) {
+        const after = parsed.data.opinion.trim();
+        return {
+          ok: true,
+          beforeOpinion: cleanBase,
+          afterOpinion: after,
+          source: 'ai',
+          check: validateStyleOnlyRewrite({
+            beforeCase: snap,
+            beforeOpinion: cleanBase,
+            afterOpinion: after,
+            ruleText,
+          }),
+        };
+      }
+      const fallbackText = local.text || cleanBase;
+      return {
+        ok: true,
+        beforeOpinion: cleanBase,
+        afterOpinion: fallbackText,
+        source: 'local',
+        check: validateStyleOnlyRewrite({
+          beforeCase: snap,
+          beforeOpinion: cleanBase,
+          afterOpinion: fallbackText,
+          ruleText,
+        }),
+        error: live.ok
+          ? 'AI 응답 형식을 읽지 못해 로컬 표현 검사 결과를 표시합니다.'
+          : live.offlinePreview
+            ? '오프라인 미리보기 모드에서는 로컬 표현 검사 결과를 표시합니다.'
+            : live.error,
+      };
+    } finally {
+      setOpinionStyleBusy(false);
+    }
+  };
+
+  /** 검증을 통과한 검토의견 표현만 적용하고, 선택한 범위에 규칙을 저장한다(표·등급 불변). */
+  const handleApplyOpinionStyle = (params: {
+    nextOpinion: string;
+    prevOpinion: string;
+    ruleText: string;
+    scope: StyleRuleScope;
+    check: StyleInvarianceCheck;
+  }) => {
+    if (!params.check.ok) {
+      showToast(params.check.violations[0] || '사실 또는 인과성 등급이 달라져 적용할 수 없습니다.');
+      return;
+    }
+    const snap = casesRef.current.find((item) => item.id === curCase.id) || curCase;
+    const cleanRule = params.ruleText.trim();
+    const nextOpinion = params.nextOpinion.trim();
+    const prevOpinion = params.prevOpinion;
+
+    if (nextOpinion && nextOpinion !== snap.opinion) {
+      updateCaseById(snap.id, (current) => ({
+        ...current,
+        opinion: nextOpinion,
+        showOpinion: true,
+        customOpinionEdited: true,
+      }));
+    }
+
+    let addedToScope = false;
+    let savedProfileId: string | undefined;
+    const latestConfig = latestSettingsRef.current.reportConfig ?? reportConfig;
+
+    if (cleanRule) {
+      if (params.scope === 'case') {
+        const existing = reportScopedRulesRef.current[snap.id] ?? [];
+        if (!existing.includes(cleanRule)) {
+          const nextScoped = [...existing, cleanRule];
+          const nextMap = { ...reportScopedRulesRef.current, [snap.id]: nextScoped };
+          reportScopedRulesRef.current = nextMap;
+          setReportScopedRulesByCase(nextMap);
+          addedToScope = true;
+        }
+      } else if (params.scope === 'profile') {
+        const activeId = latestConfig.activeEvaluationProfileId;
+        const targetProfile = activeId
+          ? (latestConfig.evaluationProfiles || []).find((p) => p.id === activeId)
+          : undefined;
+        if (targetProfile) {
+          savedProfileId = targetProfile.id;
+          const prevRules = targetProfile.styleRules ?? [];
+          const nextProfileRules = prevRules.includes(cleanRule) ? prevRules : [...prevRules, cleanRule];
+          const prevAppliedRules = latestConfig.activeEvaluationStyleRules ?? prevRules;
+          const nextAppliedRules = prevAppliedRules.includes(cleanRule)
+            ? prevAppliedRules
+            : [...prevAppliedRules, cleanRule];
+          addedToScope = !prevRules.includes(cleanRule) || !prevAppliedRules.includes(cleanRule);
+          const nextConfig: ReportConfig = {
+            ...latestConfig,
+            evaluationProfiles: latestConfig.evaluationProfiles.map((p) =>
+              p.id === targetProfile.id ? { ...p, styleRules: nextProfileRules } : p,
+            ),
+            activeEvaluationStyleRules: nextAppliedRules,
+          };
+          setReportConfig(nextConfig);
+          persistSettings({ reportConfig: nextConfig });
+        } else {
+          showToast('현재 적용 중인 사용자 정의 평가 방식이 없어 규칙을 평가 방식에 저장할 수 없습니다.');
+        }
+      } else if (params.scope === 'global') {
+        const already = latestConfig.customRules.some((r) => r.text.trim() === cleanRule && r.enabled);
+        if (!already) {
+          const nextConfig: ReportConfig = {
+            ...latestConfig,
+            customRules: [
+              ...latestConfig.customRules,
+              { id: `cr_${Date.now()}`, text: cleanRule, enabled: true },
+            ],
+          };
+          setReportConfig(nextConfig);
+          persistSettings({ reportConfig: nextConfig });
+          addedToScope = true;
+        }
+      }
+    }
+
+    setStyleRuleUndo({
+      caseId: snap.id,
+      prevOpinion,
+      prevCustomOpinionEdited: snap.customOpinionEdited,
+      scope: params.scope,
+      savedRuleText: cleanRule || undefined,
+      addedToScope,
+      profileId: savedProfileId,
+    });
+    showToast('검토의견 표현과 규칙을 적용했습니다.');
+  };
+
+  /** 방금 적용한 표현 수정과 해당 범위에 저장된 규칙을 함께 되돌린다. */
+  const handleUndoOpinionStyle = () => {
+    if (!styleRuleUndo) return;
+    const undo = styleRuleUndo;
+    updateCaseById(undo.caseId, (current) => ({
+      ...current,
+      opinion: undo.prevOpinion,
+      customOpinionEdited: undo.prevCustomOpinionEdited,
+    }));
+
+    if (undo.addedToScope && undo.savedRuleText) {
+      const ruleText = undo.savedRuleText;
+      const latestConfig = latestSettingsRef.current.reportConfig ?? reportConfig;
+      if (undo.scope === 'case') {
+        const existing = reportScopedRulesRef.current[undo.caseId] ?? [];
+        const nextScoped = existing.filter((item) => item !== ruleText);
+        const nextMap = { ...reportScopedRulesRef.current, [undo.caseId]: nextScoped };
+        reportScopedRulesRef.current = nextMap;
+        setReportScopedRulesByCase(nextMap);
+      } else if (undo.scope === 'profile' && undo.profileId) {
+        const nextProfiles = latestConfig.evaluationProfiles.map((p) => {
+          if (p.id !== undo.profileId) return p;
+          const filtered = (p.styleRules ?? []).filter((item) => item !== ruleText);
+          return { ...p, ...(filtered.length > 0 ? { styleRules: filtered } : { styleRules: undefined }) };
+        });
+        const nextApplied =
+          latestConfig.activeEvaluationProfileId === undo.profileId
+            ? (latestConfig.activeEvaluationStyleRules ?? []).filter((item) => item !== ruleText)
+            : latestConfig.activeEvaluationStyleRules;
+        const nextConfig: ReportConfig = {
+          ...latestConfig,
+          evaluationProfiles: nextProfiles,
+          activeEvaluationStyleRules: nextApplied && nextApplied.length > 0 ? nextApplied : undefined,
+        };
+        setReportConfig(nextConfig);
+        persistSettings({ reportConfig: nextConfig });
+      } else if (undo.scope === 'global') {
+        const nextConfig: ReportConfig = {
+          ...latestConfig,
+          customRules: latestConfig.customRules.filter((r) => r.text.trim() !== ruleText),
+        };
+        setReportConfig(nextConfig);
+        persistSettings({ reportConfig: nextConfig });
+      }
+    }
+
+    setStyleRuleUndo(null);
+    showToast('적용한 표현과 규칙을 되돌렸습니다.');
   };
 
   /** 의심약 각각(최대 4종)에 대해 문헌을 조회하고, 대응 이상반응을 반응 힌트로 넘긴다. */
@@ -2085,12 +2291,14 @@ export const App: React.FC = () => {
         }
       }
 
+      const truncationNotice = !opts?.skipAi ? getPromptTruncationNotice(working, 'review') : null;
       if (!opts?.skipAi) {
         const aiStarted = performance.now();
         reportProgress('보고서를 준비하고 AI에 검토 요청 중');
+        if (truncationNotice) reportProgress(truncationNotice);
         const promptText =
           opts?.userPrompt ||
-          `현재 보고서 내용을 바탕으로 의심약/이상반응 표, 인과성(WHO-UMC), 검토의견을 최종 리뷰해 주세요.\n\n${snap.detail || snap.rawEmr}`;
+          '현재 보고서 내용을 바탕으로 의심약/이상반응 표, 인과성(WHO-UMC), 검토의견을 최종 리뷰해 주세요.';
         const sys = buildReportSystemPrompt({
           history: '',
           scope: 'review',
@@ -2106,7 +2314,7 @@ export const App: React.FC = () => {
           actionLabel: 'AI 리뷰',
           systemPrompt: effortNote ? `${sys}\n\n${effortNote}` : sys,
           userPrompt: promptText,
-          patientNames: collectPatientNames(snap, promptText),
+          patientNames: collectPatientNames(snap, `${promptText}\n${snap.detail || snap.rawEmr}`),
           signal,
           onProgress: reportProgress,
         });
@@ -2298,7 +2506,7 @@ export const App: React.FC = () => {
       const scopeNarrowNote = scopeControl.skipLiterature
         ? '사용자 요청에 따라 남은 문헌 조회를 제외하고 AI·규칙 검토를 완료했습니다.'
         : '';
-      const reviewSummary = [summary, ...pairLines, partialFailureNote, scopeNarrowNote, finalCase.opinion]
+      const reviewSummary = [summary, ...pairLines, truncationNotice, partialFailureNote, scopeNarrowNote, finalCase.opinion]
         .filter(Boolean)
         .join('\n\n');
       const reviewMeta = [aiMeta, ...timings].join(' · ');
@@ -3477,6 +3685,12 @@ export const App: React.FC = () => {
             }, true)
           }
           onOpenReportConfig={() => setActiveModal('reportConfig')}
+          reportScopedRules={reportScopedRulesByCase[curCase.id] ?? []}
+          opinionStyleBusy={opinionStyleBusy}
+          canUndoOpinionStyle={styleRuleUndo?.caseId === curCase.id}
+          onPreviewOpinionStyle={handlePreviewOpinionStyle}
+          onApplyOpinionStyle={handleApplyOpinionStyle}
+          onUndoOpinionStyle={handleUndoOpinionStyle}
           onOpenKaers={() => setActiveModal('kaers')}
           onOpenEvidence={() => setActiveModal('evidence')}
           onParsePatientInfo={() => {

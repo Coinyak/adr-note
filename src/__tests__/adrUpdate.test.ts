@@ -443,4 +443,30 @@ describe('adrUpdate structured parser, diff generator, date validation & backwar
     expect(variantQs[0].question).toContain('ULTRACET ER SEMI tab');
     expect(variantQs[0].options[0].replaceOrig).toBe('울트라셋');
   });
+
+  test('recovers adr-update JSON when closing fence is malformed or missing at EOF', () => {
+    const withTypoFence = [
+      '의견을 정리했습니다.',
+      '```adr-update',
+      '{"opinion":"합성약A {용량 유지} 기준 WHO-UMC Possible로 평가합니다.","adrRows":[{"term":"발진","outcome":"회복됨","sae":"비중대"}]}',
+      "``'",
+    ].join('\n');
+    const parsedTypo = parseAdrUpdateResponse(withTypoFence);
+    expect(parsedTypo.ok).toBe(true);
+    if (!parsedTypo.ok) return;
+    expect(parsedTypo.cleanReply).toBe('의견을 정리했습니다.');
+    expect(parsedTypo.data.opinion).toContain('WHO-UMC Possible');
+    expect(parsedTypo.data.adrRows?.[0].term).toBe('발진');
+
+    const withoutClosingFence = [
+      '검토 결과입니다.',
+      '```json',
+      '{"opinion":"닫는 펜스가 누락되어도 복구합니다."}',
+    ].join('\n');
+    const parsedMissing = parseAdrUpdateResponse(withoutClosingFence);
+    expect(parsedMissing.ok).toBe(true);
+    if (!parsedMissing.ok) return;
+    expect(parsedMissing.cleanReply).toBe('검토 결과입니다.');
+    expect(parsedMissing.data.opinion).toBe('닫는 펜스가 누락되어도 복구합니다.');
+  });
 });

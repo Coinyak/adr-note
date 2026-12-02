@@ -51,7 +51,7 @@ function syntheticProfile(overrides: Partial<EvaluationProfile> = {}): Evaluatio
   };
 }
 
-function seedEvaluationProfileSettings(profiles: EvaluationProfile[]) {
+function seedEvaluationProfileSettings(profiles: EvaluationProfile[], activeId: string | null = null) {
   window.localStorage.setItem('adr_note_settings_v1', JSON.stringify({
     onboardingDone: true,
     policy: 'clinical',
@@ -67,6 +67,7 @@ function seedEvaluationProfileSettings(profiles: EvaluationProfile[]) {
       },
       ending: 'concise',
       evaluationProfiles: profiles,
+      ...(activeId ? { activeEvaluationProfileId: activeId } : {}),
     },
   }));
 }
@@ -1888,7 +1889,7 @@ describe('ADR Note workspace & home library integration', () => {
     expect(within(editSection).queryByRole('combobox', { name: '수정할 기본 방식' })).not.toBeInTheDocument();
     expect(within(editSection).getByRole('textbox', { name: '수정할 평가 기준' })).toHaveValue('병용약 감별을 우선 확인하고 보수적으로 검토');
     fireEvent.change(within(editSection).getByRole('textbox', { name: '평가 방식 이름' }), { target: { value: '합성 수정 방식' } });
-    fireEvent.click(within(editSection).getByRole('button', { name: '수정 저장' }));
+    fireEvent.click(within(editSection).getByRole('button', { name: '저장만' }));
     expect(screen.queryByRole('region', { name: '기존 방식 수정' })).not.toBeInTheDocument();
     expect(screen.getByRole('region', { name: '현재 적용 중인 기존 설정' })).toBe(currentCard);
     expect(screen.getByText('저장된 평가 방식을 수정했습니다.')).toBeInTheDocument();
@@ -2058,7 +2059,7 @@ describe('ADR Note workspace & home library integration', () => {
     const editSection = screen.getByRole('region', { name: '기존 방식 수정' });
     expect(editSection).toHaveAttribute('aria-label', '기존 방식 수정');
     expect(within(editSection).getAllByText('기존 방식 수정')).toHaveLength(2);
-    expect(within(editSection).getByText('저장된 방식만 수정합니다. 위의 현재 적용 중인 설정은 바뀌지 않습니다.')).toBeInTheDocument();
+    expect(within(editSection).getByText('‘저장만’은 저장된 방식만 고치고 현재 적용 중인 설정과 문서를 유지하며, ‘저장 후 적용’은 저장과 동시에 현재 설정에 반영합니다.')).toBeInTheDocument();
     expect(screen.getAllByRole('combobox', { name: '기본 방식' })).toHaveLength(1);
     expect(within(currentCard).getByRole('combobox', { name: '기본 방식' })).toHaveValue('clinical');
     expect(within(editSection).queryByRole('combobox', { name: '수정할 기본 방식' })).not.toBeInTheDocument();
@@ -2113,7 +2114,7 @@ describe('ADR Note workspace & home library integration', () => {
     fireEvent.click(editButton);
     let editSection = screen.getByRole('region', { name: '기존 방식 수정' });
     fireEvent.change(within(editSection).getByRole('textbox', { name: '평가 방식 이름' }), { target: { value: '수정된 엄격 합성' } });
-    fireEvent.click(within(editSection).getByRole('button', { name: '수정 저장' }));
+    fireEvent.click(within(editSection).getByRole('button', { name: '저장만' }));
 
     expect(screen.queryByRole('region', { name: '기존 방식 수정' })).not.toBeInTheDocument();
     expect(screen.getByRole('region', { name: '현재 적용 중인 기존 설정' })).toBe(currentCard);
@@ -2157,47 +2158,200 @@ describe('ADR Note workspace & home library integration', () => {
     expect(within(savedCard).getByRole('listitem', { name: '저장된 평가 방식 수정된 엄격 합성' })).toBeInTheDocument();
   });
 
-  test('기존 방식 수정 영역의 적용은 현재 설정만 반영하고 저장된 프로필은 유지한다', async () => {
-    const profile = syntheticProfile({
-      id: 'strict_profile',
-      name: '엄격 합성',
-      policy: 'strict',
-      evalTools: { who: true, kor: true, naranjo: true, ctcae: true },
-      opinionParts: {
-        clinical: true,
-        concomDiff: true,
-        literature: true,
-        causality: true,
-        severity: true,
-        rechallenge: true,
+  test('기존 방식 수정 영역의 저장 후 적용은 프로필 연결을 유지한 채 기준·어미·구성을 함께 저장하고 적용한다', async () => {
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: {
+        reply: '검토 완료\n```adr-update\n{"opinion":"편집 적용 의견입니다."}\n```',
+        providerUsed: 'ollama',
+        modelUsed: 'synthetic-model',
+        phiMasked: false,
       },
-      ending: 'polite',
     });
-    seedEvaluationProfileSettings([profile]);
-    render(<App />);
-    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-    loadSamplesAndOpenFirstFromHome();
-    openDetailedReportSettings();
+    try {
+      const profile = syntheticProfile({
+        id: 'strict_profile',
+        name: '엄격 합성',
+        criteria: '기존 엄격 기준',
+        policy: 'strict',
+        evalTools: { who: true, kor: true, naranjo: true, ctcae: true },
+        opinionParts: {
+          clinical: true,
+          concomDiff: true,
+          literature: true,
+          causality: true,
+          severity: true,
+          rechallenge: true,
+        },
+        ending: 'polite',
+      });
+      seedEvaluationProfileSettings([profile]);
+      render(<App />);
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      loadSamplesAndOpenFirstFromHome();
+      openDetailedReportSettings();
 
-    const currentCard = screen.getByRole('region', { name: '현재 적용 중인 기존 설정' });
-    const savedCard = screen.getByRole('region', { name: '저장된 기존 방식' });
-    expect(within(currentCard).getByRole('combobox', { name: '기본 방식' })).toHaveValue('clinical');
-    const editButton = within(savedCard).getByRole('button', { name: '평가 방식 편집 엄격 합성' });
-    fireEvent.click(editButton);
+      const currentCard = screen.getByRole('region', { name: '현재 적용 중인 기존 설정' });
+      const savedCard = screen.getByRole('region', { name: '저장된 기존 방식' });
+      expect(within(currentCard).getByRole('combobox', { name: '기본 방식' })).toHaveValue('clinical');
+      const editButton = within(savedCard).getByRole('button', { name: '평가 방식 편집 엄격 합성' });
+      fireEvent.click(editButton);
 
-    const editSection = screen.getByRole('region', { name: '기존 방식 수정' });
-    fireEvent.click(within(editSection).getByRole('button', { name: '적용' }));
+      const editSection = screen.getByRole('region', { name: '기존 방식 수정' });
+      fireEvent.change(within(editSection).getByRole('textbox', { name: '수정할 평가 기준' }), {
+        target: { value: '편집창에서 바로 적용한 기준' },
+      });
+      fireEvent.click(within(editSection).getByRole('button', { name: '저장 후 적용' }));
 
-    await waitFor(() => expect(within(currentCard).getByRole('combobox', { name: '기본 방식' })).toHaveValue('strict'));
-    expect(within(currentCard).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' })).toBeChecked();
-    expect(within(currentCard).getByRole('combobox', { name: '검토의견 문장 어미' })).toHaveValue('polite');
-    expect(screen.queryByRole('region', { name: '기존 방식 수정' })).not.toBeInTheDocument();
-    await waitFor(() => expect(editButton).toHaveFocus());
-    await waitFor(() => {
-      const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
-      expect(saved.policy).toBe('strict');
-      expect(saved.reportConfig.evaluationProfiles).toEqual([profile]);
+      await waitFor(() => expect(within(currentCard).getByRole('combobox', { name: '기본 방식' })).toHaveValue('profile:strict_profile'));
+      expect(within(currentCard).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' })).toBeChecked();
+      expect(within(currentCard).getByRole('combobox', { name: '검토의견 문장 어미' })).toHaveValue('polite');
+      expect(screen.queryByRole('region', { name: '기존 방식 수정' })).not.toBeInTheDocument();
+      await waitFor(() => expect(editButton).toHaveFocus());
+      await waitFor(() => {
+        const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
+        expect(saved.policy).toBe('strict');
+        expect(saved.reportConfig.activeEvaluationProfileId).toBe('strict_profile');
+        expect(saved.reportConfig.activeEvaluationCriteria).toBe('편집창에서 바로 적용한 기준');
+        expect(saved.reportConfig.evaluationProfiles[0].criteria).toBe('편집창에서 바로 적용한 기준');
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: '설정 닫기' }));
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      expect(send.mock.calls[0][0].systemPrompt).toContain('[선택한 평가 방식: 엄격 합성]\n편집창에서 바로 적용한 기준');
+      expect(send.mock.calls[0][0].systemPrompt).toContain('정중한 임상 서술문');
+    } finally {
+      send.mockRestore();
+    }
+  });
+
+  test('활성 평가 방식에서 저장만 누르면 기존 기준과 어미를 유지하고, 목록 적용 시 함께 갱신한다', async () => {
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: {
+        reply: '검토 완료\n```adr-update\n{"opinion":"검토 결과입니다."}\n```',
+        providerUsed: 'ollama',
+        modelUsed: 'synthetic-model',
+        phiMasked: false,
+      },
     });
+    try {
+      const profile = syntheticProfile({
+        id: 'active_edit_profile',
+        name: '팀 기본 방식',
+        criteria: '기존 적용 기준 A',
+        policy: 'clinical',
+        ending: 'concise',
+      });
+      seedEvaluationProfileSettings([profile]);
+      render(<App />);
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      loadSamplesAndOpenFirstFromHome();
+
+      // 먼저 목록의 적용 버튼으로 프로필을 활성화한다.
+      openDetailedReportSettings();
+      let savedCard = screen.getByRole('region', { name: '저장된 기존 방식' });
+      fireEvent.click(within(savedCard).getByRole('button', { name: '평가 방식 적용 팀 기본 방식' }));
+      await waitFor(() => expect(getTopPolicySelect()).toHaveValue('profile:active_edit_profile'));
+
+      // 활성 프로필의 기준과 어미를 함께 고친 뒤 '저장만'을 누른다.
+      fireEvent.click(within(savedCard).getByRole('button', { name: '평가 방식 편집 팀 기본 방식' }));
+      const editSection = screen.getByRole('region', { name: '기존 방식 수정' });
+      fireEvent.change(within(editSection).getByRole('textbox', { name: '수정할 평가 기준' }), {
+        target: { value: '미적용 새 기준 B' },
+      });
+      fireEvent.change(within(editSection).getByRole('combobox', { name: '검토의견 문장 어미' }), {
+        target: { value: 'polite' },
+      });
+      fireEvent.click(within(editSection).getByRole('button', { name: '저장만' }));
+
+      savedCard = screen.getByRole('region', { name: '저장된 기존 방식' });
+      expect(within(savedCard).getByText('수정됨 · 미적용')).toBeInTheDocument();
+
+      // 저장만 상태에서는 기존 기준 A와 기존 어미(concise)가 함께 유지되어야 한다.
+      fireEvent.click(screen.getByRole('button', { name: '설정 닫기' }));
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      expect(send.mock.calls[0][0].systemPrompt).toContain('[선택한 평가 방식: 팀 기본 방식]\n기존 적용 기준 A');
+      expect(send.mock.calls[0][0].systemPrompt).not.toContain('미적용 새 기준 B');
+      expect(send.mock.calls[0][0].systemPrompt).toContain('~하였다, ~보인다, ~판단된다');
+
+      // 목록의 '적용'을 누르면 새 기준 B와 새 어미(polite)가 함께 반영된다.
+      openDetailedReportSettings();
+      savedCard = screen.getByRole('region', { name: '저장된 기존 방식' });
+      fireEvent.click(within(savedCard).getByRole('button', { name: '평가 방식 적용 팀 기본 방식' }));
+      await waitFor(() => expect(within(savedCard).queryByText('수정됨 · 미적용')).not.toBeInTheDocument());
+      fireEvent.click(screen.getByRole('button', { name: '설정 닫기' }));
+
+      fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+      expect(send.mock.calls[1][0].systemPrompt).toContain('[선택한 평가 방식: 팀 기본 방식]\n미적용 새 기준 B');
+      expect(send.mock.calls[1][0].systemPrompt).toContain('정중한 임상 서술문');
+    } finally {
+      send.mockRestore();
+    }
+  });
+
+  test('버튼 리뷰와 채팅 리뷰가 2,075자 본문을 중복 없이 한 번만 보내고 12,000자 초과 시 생략 범위를 안내한다', async () => {
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: {
+        reply: '리뷰 완료\n```adr-update\n{"opinion":"최종 검토의견입니다."}\n```',
+        providerUsed: 'ollama',
+        modelUsed: 'synthetic-model',
+        phiMasked: false,
+      },
+    });
+    try {
+      const { container } = render(<App />);
+      openNewBlankInEditor();
+      const tailMarker = 'DISCHARGE_SUMMARY_MARKER_2075';
+      const prefix = '가상 경과기록 본문. '.repeat(180); // ~2,160자 (1,800자 초과)
+      const body2075 = `${prefix.slice(0, 2075 - tailMarker.length)}${tailMarker}`;
+      expect(body2075.length).toBe(2075);
+
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      editor.textContent = body2075;
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      await screen.findByRole('button', { name: '다시 리뷰' });
+      const buttonCall = send.mock.calls[0][0];
+      expect(buttonCall.userPrompt).not.toContain(tailMarker);
+      expect(buttonCall.systemPrompt).toContain(tailMarker);
+      expect(buttonCall.systemPrompt.split(tailMarker)).toHaveLength(2);
+
+      const composer = container.querySelector('#chatInput') as HTMLElement;
+      composer.textContent = '현재 보고서를 리뷰해 주세요.';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+      await screen.findByRole('button', { name: '다시 리뷰' });
+      const chatCall = send.mock.calls[1][0];
+      expect(chatCall.userPrompt).toBe('현재 보고서를 리뷰해 주세요.');
+      expect(chatCall.systemPrompt).toContain(tailMarker);
+      expect(chatCall.systemPrompt.split(tailMarker)).toHaveLength(2);
+
+      // 12,000자 초과 시 생략된 문자 범위를 프롬프트와 응답 안내에 표시한다.
+      const overLimitBody = `${'A'.repeat(12000)}${'B'.repeat(250)}`;
+      editor.textContent = overLimitBody;
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+
+      fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
+      expect(send.mock.calls[2][0].systemPrompt).toContain('12,001~12,250자(250자)는 생략되었습니다.');
+      const chatPane = document.getElementById('chatPane') as HTMLElement;
+      await waitFor(() => {
+        expect(within(chatPane).getAllByText(/12,001~12,250자 생략/).length).toBeGreaterThanOrEqual(1);
+      });
+    } finally {
+      send.mockRestore();
+    }
   });
 
   test('저장된 평가 방식 이름 충돌은 trim 후 대소문자를 무시하고 기존 항목을 덮어쓰지 않는다', async () => {
@@ -2223,7 +2377,7 @@ describe('ADR Note workspace & home library integration', () => {
     fireEvent.click(within(savedCard).getByRole('button', { name: '평가 방식 편집 Alpha' }));
     let editSection = screen.getByRole('region', { name: '기존 방식 수정' });
     fireEvent.change(within(editSection).getByRole('textbox', { name: '평가 방식 이름' }), { target: { value: ' beta ' } });
-    fireEvent.click(within(editSection).getByRole('button', { name: '수정 저장' }));
+    fireEvent.click(within(editSection).getByRole('button', { name: '저장만' }));
 
     expect(screen.getByText('같은 이름의 평가 방식이 있습니다. 다른 이름을 입력하세요.')).toBeInTheDocument();
     expect(within(savedCard).getByRole('listitem', { name: '저장된 평가 방식 Beta' })).toBeInTheDocument();
@@ -4481,5 +4635,212 @@ describe('ADR Note workspace & home library integration', () => {
 
     const vertTl = within(rightPane).getByTestId('vertical-timeline');
     expect(vertTl.querySelector('.tl-entry.suspect')).toBeInTheDocument();
+  });
+
+  test('검토의견 직접 수정 후 이 표현을 규칙으로 저장 → 범위 선택·미리보기·적용·되돌리기가 전체 리뷰 없이 동작한다', async () => {
+    const initialOpinion = [
+      '오구멘틴 625mg 중단 뒤 10/20 재복용 후 두드러기와 혈관부종이 재발하였다.',
+      '록소프로펜 60mg은 대체 원인으로 배제할 수 없으나 동시 중단 영향이 있으며 2016년 병력은 미상이다.',
+      '오구멘틴은 WHO-UMC Certain (확실함), 록소프로펜은 WHO-UMC Possible (가능함)으로 판단된다.',
+    ].join(' ');
+    const synthCase = {
+      ...createBlankCase(),
+      id: 'synth_aug_manual',
+      isBlank: false,
+      lastStep: 3 as const,
+      reviewedAt: '2026-12-02T00:00:00.000Z',
+      title: '합성 오구멘틴·록소프로펜 사례',
+      detail: '합성 경과기록: 오구멘틴 재노출 후 재발, 록소프로펜 동시 중단, 2016년 항생제 병력 미상.',
+      opinion: initialOpinion,
+      adrRows: [
+        { term: '전신 두드러기 및 혈관부종', meddra: '', startDate: '2026-10-16', endDate: '2026-10-21', timeNote: '', outcome: '회복중', sae: '중대 (의학적으로 중요)', action: '약물 중단' },
+      ],
+      suspectRows: [
+        { drug: '오구멘틴 625mg PO', kpicQuery: '오구멘틴', dose: '1', doseNote: '625mg', freq: '3', interval: '1', startDate: '2026-10-15', endDate: '2026-10-17', indication: '감염', meddraCode: '', action: '투여중지', rechallenge: '재투여함 - 이상사례 재발', lot: '' },
+        { drug: '록소프로펜 60mg PO', kpicQuery: '록소프로펜', dose: '1', doseNote: '60mg', freq: '3', interval: '1', startDate: '2026-10-14', endDate: '2026-10-17', indication: '통증', meddraCode: '', action: '투여중지', rechallenge: '재투여하지 않음', lot: '' },
+      ],
+      evalSummary: {
+        who: 'Probable (상당히 확실함)',
+        kor: '9점 (Probable)',
+        naranjo: '6점 (Probable)',
+        ctcae: 'CTCAE 미평가 · 중대성(SAE) 해당',
+        conditions: [],
+        kaersBox: '',
+        emrBox: 'EMR 이상반응 알레르기 등록 권고',
+        doubts: [],
+        pairEvals: [
+          { id: 'p1', term: '전신 두드러기 및 혈관부종', drug: '오구멘틴 625mg PO', who: 'Certain (확실함)', kor: '12점 (Certain)', naranjo: '9점 (Definite)', ctcae: 'CTCAE 미평가 · 중대성(SAE) 해당', sae: '중대 (의학적으로 중요)', outcome: '회복중' },
+          { id: 'p2', term: '전신 두드러기 및 혈관부종', drug: '록소프로펜 60mg PO', who: 'Possible (가능함)', kor: '5점 (Possible)', naranjo: '4점 (Possible)', ctcae: 'CTCAE 미평가 · 중대성(SAE) 해당', sae: '중대 (의학적으로 중요)', outcome: '회복중' },
+        ],
+      },
+    };
+    const loadSpy = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([JSON.stringify(synthCase)]);
+    const llmSpy = vi.spyOn(tauriBridge, 'sendLlmChatSafe');
+    try {
+      render(<App />);
+      const card = await screen.findByTestId('doc-card-synth_aug_manual');
+      fireEvent.click(card.querySelector('.doc-card-open') as HTMLButtonElement);
+
+      const opinionEditor = await screen.findByTestId('opinion-editor');
+      expect(opinionEditor.textContent).toBe(initialOpinion);
+
+      const editedOpinion = initialOpinion.replace(/판단된다\.$/, '평가합니다.');
+      fireEvent.focus(opinionEditor);
+      opinionEditor.textContent = editedOpinion;
+      fireEvent.blur(opinionEditor);
+
+      const savePromptBtn = await screen.findByRole('button', { name: '이 표현을 규칙으로 저장' });
+      fireEvent.click(savePromptBtn);
+
+      const drawer = await screen.findByRole('region', { name: '표현 규칙 · 미리보기' });
+      const ruleInput = within(drawer).getByRole('textbox', { name: '표현 규칙 내용' }) as HTMLInputElement;
+      expect(ruleInput.value).toBe("검토의견의 마지막 문장을 '평가합니다.'로 끝냅니다.");
+
+      fireEvent.click(within(drawer).getByRole('radio', { name: '이번 문서만' }));
+      expect(within(drawer).getByText('변경 전')).toBeInTheDocument();
+      expect(within(drawer).getByText('변경 후')).toBeInTheDocument();
+      expect(within(drawer).getByRole('status')).toHaveTextContent('사실·약물별 등급·불확실성 유지 확인됨');
+
+      fireEvent.click(within(drawer).getByRole('button', { name: '적용' }));
+      expect(llmSpy).not.toHaveBeenCalled();
+      expect(screen.getByText('규칙 1')).toBeInTheDocument();
+
+      // 표와 쌍별 인과성 등급은 그대로 유지되어야 한다.
+      const rightPane = document.getElementById('rightPane') as HTMLElement;
+      expect(within(rightPane).getByRole('button', { name: /WHO-UMC 등급/ })).toHaveTextContent('Probable (상당히 확실함)');
+      expect(screen.getByDisplayValue('오구멘틴 625mg PO')).toBeInTheDocument();
+      expect(screen.getByDisplayValue('록소프로펜 60mg PO')).toBeInTheDocument();
+
+      // 되돌리기를 누르면 검토의견과 이번 문서 규칙이 함께 원복된다.
+      fireEvent.click(screen.getByRole('button', { name: '되돌리기' }));
+      expect(opinionEditor.textContent).toBe(initialOpinion);
+      expect(screen.queryByText('규칙 1')).not.toBeInTheDocument();
+    } finally {
+      loadSpy.mockRestore();
+      llmSpy.mockRestore();
+    }
+  });
+
+  test('표현만 다듬기는 등급 변경·미상 누락 응답을 차단하고, 안전한 재작성만 현재 평가 방식·모든 문서 규칙으로 저장한다', async () => {
+    const initialOpinion = [
+      '오구멘틴 625mg은 재복용 후 두드러기가 재발하여 WHO-UMC Certain (확실함), 록소프로펜 60mg은 동시 중단과 대체원인 배제 한계로 WHO-UMC Possible (가능함)로 판단된다.',
+      '2016년 과거 항생제 병력은 약명이 미상이다.',
+    ].join(' ');
+    const synthCase = {
+      ...createBlankCase(),
+      id: 'synth_aug_guard',
+      isBlank: false,
+      lastStep: 3 as const,
+      reviewedAt: '2026-12-02T00:00:00.000Z',
+      title: '합성 가드 사례',
+      detail: '오구멘틴 재복용 후 재발, 록소프로펜 동시 중단, 2016년 항생제 병력 미상.',
+      opinion: initialOpinion,
+      adrRows: [
+        { term: '두드러기', meddra: '', startDate: '2026-10-16', endDate: '2026-10-21', timeNote: '', outcome: '회복중', sae: '비중대', action: '중단' },
+      ],
+      suspectRows: [
+        { drug: '오구멘틴 625mg PO', kpicQuery: '오구멘틴', dose: '1', doseNote: '625mg', freq: '3', interval: '1', startDate: '2026-10-15', endDate: '2026-10-17', indication: '감염', meddraCode: '', action: '투여중지', rechallenge: '재투여함 - 이상사례 재발', lot: '' },
+        { drug: '록소프로펜 60mg PO', kpicQuery: '록소프로펜', dose: '1', doseNote: '60mg', freq: '3', interval: '1', startDate: '2026-10-14', endDate: '2026-10-17', indication: '통증', meddraCode: '', action: '투여중지', rechallenge: '재투여하지 않음', lot: '' },
+      ],
+      evalSummary: {
+        who: 'Probable (상당히 확실함)',
+        kor: '9점 (Probable)',
+        naranjo: '6점 (Probable)',
+        ctcae: 'CTCAE 미평가 · 비중대',
+        conditions: [],
+        kaersBox: '',
+        emrBox: '경과 관찰',
+        doubts: [],
+        pairEvals: [
+          { id: 'p1', term: '두드러기', drug: '오구멘틴 625mg PO', who: 'Certain (확실함)', kor: '12점', naranjo: '9점', ctcae: '미평가', sae: '비중대', outcome: '회복중' },
+          { id: 'p2', term: '두드러기', drug: '록소프로펜 60mg PO', who: 'Possible (가능함)', kor: '5점', naranjo: '4점', ctcae: '미평가', sae: '비중대', outcome: '회복중' },
+        ],
+      },
+    };
+    const profile = syntheticProfile({
+      id: 'style_profile_1',
+      name: '외래 표현 방식',
+      criteria: '동시 중단 한계를 명시한다.',
+      policy: 'clinical',
+      ending: 'concise',
+    });
+    seedEvaluationProfileSettings([profile], 'style_profile_1');
+    const loadSpy = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([JSON.stringify(synthCase)]);
+    const llmSpy = vi
+      .spyOn(tauriBridge, 'sendLlmChatSafe')
+      // 1회차: Possible 누락 및 미상 삭제 → 가드가 적용 차단해야 함
+      .mockResolvedValueOnce({
+        ok: true,
+        data: {
+          reply: '```adr-update\n{"opinion":"오구멘틴과 록소프로펜 모두 WHO-UMC Certain (확실함)으로 평가합니다."}\n```',
+          providerUsed: 'ollama',
+          modelUsed: 'synthetic-luna',
+          phiMasked: false,
+        },
+      })
+      // 2회차: 표/등급 변경 페이로드가 섞여 있어도 opinion만 채택하고 등급·미상 유지 시 통과해야 함
+      .mockResolvedValueOnce({
+        ok: true,
+        data: {
+          reply: '```adr-update\n' + JSON.stringify({
+            opinion: '오구멘틴 625mg은 재노출 재발로 WHO-UMC Certain (확실함), 록소프로펜 60mg은 동시 중단과 대체원인 배제 한계로 WHO-UMC Possible (가능함)이며 2016년 병력은 미상으로 평가합니다.',
+            adrRows: [{ term: '덮어쓰기 금지 이상반응' }],
+          }) + '\n```',
+          providerUsed: 'ollama',
+          modelUsed: 'synthetic-luna',
+          phiMasked: false,
+        },
+      });
+    try {
+      render(<App />);
+      const card = await screen.findByTestId('doc-card-synth_aug_guard');
+      fireEvent.click(card.querySelector('.doc-card-open') as HTMLButtonElement);
+
+      const opinionEditor = await screen.findByTestId('opinion-editor');
+      fireEvent.click(screen.getByRole('button', { name: '표현만 다듬기' }));
+      const drawer = await screen.findByRole('region', { name: '표현 규칙 · 미리보기' });
+      fireEvent.change(within(drawer).getByRole('textbox', { name: '표현 규칙 내용' }), {
+        target: { value: '검토의견을 1문장 존댓말로 간결하게 다듬어 주세요.' },
+      });
+
+      // 1) 위험한 재작성 차단 확인
+      fireEvent.click(within(drawer).getByRole('button', { name: '미리보기' }));
+      await waitFor(() => expect(within(drawer).getByRole('status')).toHaveTextContent('적용 차단'));
+      expect(within(drawer).getByRole('button', { name: '적용' })).toBeDisabled();
+      expect(opinionEditor.textContent).toBe(initialOpinion);
+
+      // 2) 안전한 재작성 미리보기 후 '현재 평가 방식'에 저장
+      fireEvent.click(within(drawer).getByRole('button', { name: '미리보기' }));
+      await waitFor(() =>
+        expect(within(drawer).getByRole('status')).toHaveTextContent('사실·약물별 등급·불확실성 유지 확인됨'),
+      );
+      fireEvent.click(within(drawer).getByRole('radio', { name: '현재 평가 방식' }));
+      fireEvent.click(within(drawer).getByRole('button', { name: '적용' }));
+
+      expect(opinionEditor.textContent).toContain('미상으로 평가합니다.');
+      expect(screen.queryByDisplayValue('덮어쓰기 금지 이상반응')).not.toBeInTheDocument();
+      expect(screen.getByDisplayValue('두드러기')).toBeInTheDocument();
+
+      await waitFor(() => {
+        const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
+        expect(saved.reportConfig.evaluationProfiles[0].styleRules).toEqual([
+          '검토의견을 1문장 존댓말로 간결하게 다듬어 주세요.',
+        ]);
+        expect(saved.reportConfig.activeEvaluationStyleRules).toEqual([
+          '검토의견을 1문장 존댓말로 간결하게 다듬어 주세요.',
+        ]);
+      });
+
+      // 되돌리기로 평가 방식 styleRules와 검토의견 모두 원복
+      fireEvent.click(screen.getByRole('button', { name: '되돌리기' }));
+      expect(opinionEditor.textContent).toBe(initialOpinion);
+      await waitFor(() => {
+        const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
+        expect(saved.reportConfig.evaluationProfiles[0].styleRules).toBeUndefined();
+      });
+    } finally {
+      loadSpy.mockRestore();
+      llmSpy.mockRestore();
+    }
   });
 });

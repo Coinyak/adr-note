@@ -465,10 +465,13 @@ export interface CustomRule {
   enabled: boolean;
 }
 
+export type StyleRuleScope = 'case' | 'profile' | 'global';
+
 export interface EvaluationProfile {
   id: string;
   name: string;
   criteria?: string;
+  styleRules?: string[];
   policy: PolicyMode;
   evalTools: ReportConfig['evalTools'];
   opinionParts: ReportConfig['opinionParts'];
@@ -505,6 +508,9 @@ export interface ReportConfig {
   customRules: CustomRule[];
   evaluationProfiles: EvaluationProfile[];
   activeEvaluationProfileId?: string | null;
+  activeEvaluationCriteria?: string;
+  activeEvaluationProfileName?: string;
+  activeEvaluationStyleRules?: string[];
 }
 
 export interface KopsWarning {

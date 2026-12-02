@@ -374,4 +374,29 @@ mod tests {
         assert_eq!(eval_after.naranjo_items[9].label, "10. 객관적 증거");
         assert_eq!(eval_after.naranjo_items[9].note, "객관적 증거 10번 잠금");
     }
+
+    #[test]
+    fn dechallenge_separates_improved_not_improved_and_unknown() {
+        let mut base = sample_irr_facts();
+        base.delayed_after_stop = false;
+
+        let improved = evaluate_causality(&base, "clinical", None);
+        assert_eq!(improved.kor_items[1].score, 3);
+        assert_eq!(improved.kor_items[1].state, "ok");
+        assert_eq!(improved.who_grade, "Probable (상당히 확실함)");
+
+        let mut not_improved = base.clone();
+        not_improved.dechallenge_improved = Some(false);
+        let eval_no = evaluate_causality(&not_improved, "clinical", None);
+        assert_eq!(eval_no.kor_items[1].score, -2);
+        assert_eq!(eval_no.kor_items[1].state, "no");
+        assert_eq!(eval_no.who_grade, "Possible (가능함)");
+
+        let mut unknown = base;
+        unknown.dechallenge_improved = None;
+        let eval_unknown = evaluate_causality(&unknown, "clinical", None);
+        assert_eq!(eval_unknown.kor_items[1].score, 0);
+        assert_eq!(eval_unknown.kor_items[1].state, "na");
+        assert_eq!(eval_unknown.who_grade, "Possible (가능함)");
+    }
 }

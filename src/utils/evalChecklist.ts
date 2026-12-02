@@ -6,6 +6,7 @@ import type {
   ConditionShift,
   CtcaeGradeCheck,
   EvalCheckState,
+  PolicyMode,
   SaeCriterionCheck,
   WhoCheckItem,
 } from '../types/adr';
@@ -156,6 +157,56 @@ function isExplicitNonStopAction(action?: string): boolean {
   return clean === '용량변경없음' || clean === '용량증가' || clean === '해당사항 없음';
 }
 
+function isExplicitUnknownAction(action?: string): boolean {
+  const clean = (action || '').trim();
+  return clean === '알 수 없음' || clean === '모름';
+}
+
+/**
+ * 중단/감량 여부와 이상반응 회복 결과·본문 경과를 분리해
+ * 호전 확인(true), 호전 없음 확인(false), 미상/해당 없음(null) 3상태로 도출한다.
+ */
+export function deriveDechallengeImproved(
+  hasStopped: boolean,
+  outcome?: string,
+  detail?: string,
+): boolean | null {
+  if (!hasStopped) return null;
+  const o = (outcome || '').trim();
+  if (o) {
+    if (
+      /^(?:모름|미상|불명|알\s*수\s*없음)$/i.test(o) ||
+      /미상|불명|확인\s*불가|알\s*수\s*없/.test(o)
+    ) {
+      return null;
+    }
+    if (/(?:회복되지\s*않|미회복|호전\s*없|호전되지\s*않|지속|악화)/.test(o)) {
+      return false;
+    }
+    if (/(?:회복됨|회복중|호전)/.test(o)) {
+      return true;
+    }
+    return null;
+  }
+
+  const detailText = (detail || '').trim();
+  if (!detailText) return null;
+  if (/(?:호전|회복)\s*여부\s*(?:미상|불명|모름)|경과\s*(?:미상|불명|모름)/.test(detailText)) {
+    return null;
+  }
+  if (
+    /(?:중단|중지|감량)\s*후(?:에도)?[^.\n]{0,24}(?:호전\s*없|회복\s*없|회복되지\s*않|변화\s*없|지속|악화)/.test(
+      detailText,
+    )
+  ) {
+    return false;
+  }
+  if (/(?:중단|중지|감량)\s*후[^.\n]{0,30}(?:호전|회복|소실|완화|감소)/.test(detailText)) {
+    return true;
+  }
+  return null;
+}
+
 /** Derives ClinicalFactsPayload from an AdrCase for quantitative causality evaluation. */
 export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
   const realSuspects = c.suspectRows.filter((s) => !isPlaceholderText(s.drug));
@@ -167,7 +218,20 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
   const hasStopped =
     firstSuspect?.action === '투여중지' ||
     firstSuspect?.action === '용량감소' ||
-    (!isExplicitNonStopAction(firstSuspect?.action) && /중단|중지|감량/.test(c.detail));
+    (!isExplicitNonStopAction(firstSuspect?.action) &&
+      !isExplicitUnknownAction(firstSuspect?.action) &&
+      /중단|중지|감량/.test(c.detail));
+  const dechallengeStates = realAdrs.map((a) =>
+    deriveDechallengeImproved(hasStopped, a.outcome, c.detail),
+  );
+  const dechallengeImproved =
+    realAdrs.length === 0
+      ? deriveDechallengeImproved(hasStopped, '', c.detail)
+      : dechallengeStates.some((state) => state === true)
+        ? true
+        : dechallengeStates.every((state) => state === false)
+          ? false
+          : null;
   const rechallengeRecurred =
     firstSuspect?.rechallenge === '재투여함 - 이상사례 재발'
       ? true
@@ -180,7 +244,7 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
   const saeMedImp = saeFlags.some((s) => !/비중대/.test(s) && /중대|사망|생명|장애|기형|입원/.test(s));
   return {
     temporalOk: realSuspects.length > 0 || realAdrs.length > 0 ? true : null,
-    dechallengeImproved: hasStopped ? true : null,
+    dechallengeImproved,
     priorExposureAdr: null,
     concomCanExplain: c.concomRows.filter((x) => !isPlaceholderText(x.drug)).length > 0 ? null : false,
     nonDrugExplain: false,
@@ -211,7 +275,10 @@ export function deriveClinicalFactsForPair(
   const hasStopped =
     suspect?.action === '투여중지' ||
     suspect?.action === '용량감소' ||
-    (!isExplicitNonStopAction(suspect?.action) && /중단|중지|감량/.test(c.detail));
+    (!isExplicitNonStopAction(suspect?.action) &&
+      !isExplicitUnknownAction(suspect?.action) &&
+      /중단|중지|감량/.test(c.detail));
+  const dechallengeImproved = deriveDechallengeImproved(hasStopped, adr.outcome, c.detail);
   const rechallengeRecurred =
     suspect?.rechallenge === '재투여함 - 이상사례 재발'
       ? true
@@ -235,7 +302,7 @@ export function deriveClinicalFactsForPair(
   const saeMedImp = !/비중대/.test(sae) && /중대|사망|생명|장애|기형|입원/.test(sae);
   return {
     temporalOk,
-    dechallengeImproved: hasStopped ? true : null,
+    dechallengeImproved,
     priorExposureAdr: null,
     concomCanExplain: c.concomRows.filter((x) => !isPlaceholderText(x.drug)).length > 0 ? null : false,
     nonDrugExplain: false,
@@ -593,22 +660,46 @@ export function buildDefaultWhoChecks(
       ['no', '필수 임상 경과 정보가 확보되어 판단 가능'],
     ]);
   } else if (key === 'Possible') {
+    const dechallengeState: EvalCheckState =
+      facts?.dechallengeImproved === true
+        ? 'ok'
+        : facts?.dechallengeImproved === false
+          ? 'no'
+          : 'na';
+    const dechallengeUnknownOrNo =
+      facts?.dechallengeImproved === false
+        ? '투여 중단 후 호전 없음 확인'
+        : '중단 반응 정보 불분명';
     setCategory('Certain', [
       ['ok', temporalOkMsg],
       ['no', concomExist ? `병용약(${ctx.concomNames}) 또는 기저질환 감별 필요` : '수반질환 등 대체 원인 완전 배제 미흡'],
-      [facts?.dechallengeImproved ? 'ok' : 'na', facts?.dechallengeImproved ? dechallengeMsg : '중단 반응 정보 불분명'],
+      [dechallengeState, facts?.dechallengeImproved === true ? dechallengeMsg : dechallengeUnknownOrNo],
       ['no', '재투여 양성 반응 정보 없음'],
     ]);
     setCategory('Probable', [
       ['ok', temporalOkMsg],
       ['no', concomExist ? `병용약(${ctx.concomNames}) 등 대체 원인 가능성 잔존` : '다른 의약품·기저질환 배제 불완전'],
-      [facts?.dechallengeImproved ? 'ok' : 'na', facts?.dechallengeImproved ? dechallengeMsg : '투여 중단 후 경과 불명확'],
+      [
+        dechallengeState,
+        facts?.dechallengeImproved === true
+          ? dechallengeMsg
+          : facts?.dechallengeImproved === false
+            ? '투여 중단 후 호전 없음 확인'
+            : '투여 중단 후 경과 불명확',
+      ],
       ['ok', '재투여 정보 없음'],
     ]);
     setCategory('Possible', [
       ['ok', temporalOkMsg],
       ['ok', concomExist ? `병용약(${ctx.concomNames}) 또는 기저질환에 의한 설명 가능성 공존` : '수반질환·타 요인 설명 여지 존재'],
-      ['ok', facts?.dechallengeImproved ? '감별 불확실성으로 Possible 적용' : '투약 중단 관련 정보 부족 또는 불분명'],
+      [
+        'ok',
+        facts?.dechallengeImproved === true
+          ? '감별 불확실성으로 Possible 적용'
+          : facts?.dechallengeImproved === false
+            ? '투여 중단 후 호전 없음이 확인되어 Possible 적용'
+            : '투약 중단 관련 정보 부족 또는 불분명',
+      ],
     ]);
     setCategory('Unlikely', [
       ['no', '시간적 선후관계가 성립하여 인과관계 배제 어려움'],
@@ -822,4 +913,58 @@ export function shortCtcaeLabel(ctcaeText: string): string {
 export function shortNaranjoScore(naranjoText: string): string {
   const m = (naranjoText || '').match(/(-?\d+)\s*점/);
   return m ? `${m[1]}점` : (naranjoText || '미평가').trim();
+}
+
+/**
+ * 데스크톱 백엔드(causality.rs)와 동일한 문항 가중치·WHO-UMC 기준으로 로컬 인과성을 계산한다.
+ * 비Tauri 웹 폴백이나 백엔드 호출 실패 시에도 3상태(호전/비호전/미상) 점수가 정확히 일치한다.
+ */
+export function evaluateFactsLocalFallback(
+  facts: ClinicalFactsPayload,
+  p: PolicyMode,
+  curCase?: AdrCase,
+) {
+  const korItems = buildDefaultKorItems(facts, curCase);
+  const naranjoItems = buildDefaultNaranjoItems(facts, curCase);
+  const kor = formatKorSummary(korItems);
+  const naranjo = formatNaranjoSummary(naranjoItems);
+  const strictDowngrade =
+    p === 'strict' && (facts.delayedAfterStop || facts.concomCanExplain === null);
+  const who =
+    facts.temporalOk === false
+      ? 'Unlikely (가능성 적음)'
+      : facts.temporalOk === true &&
+          facts.dechallengeImproved === true &&
+          facts.concomCanExplain === false &&
+          facts.nonDrugExplain === false &&
+          facts.rechallengeRecurred === true
+        ? 'Certain (확실함)'
+        : facts.temporalOk === true &&
+            facts.dechallengeImproved === true &&
+            !strictDowngrade &&
+            facts.concomCanExplain !== true &&
+            facts.nonDrugExplain !== true
+          ? 'Probable (상당히 확실함)'
+          : facts.temporalOk === true
+            ? 'Possible (가능함)'
+            : 'Unassessable (평가불가)';
+  const saeText =
+    facts.saeHospitalization || facts.saeMedicallyImportant
+      ? '중대성(SAE) 해당'
+      : '비중대';
+  const emrBox =
+    p === 'strict'
+      ? '주의 경고 라벨 등록 검토 (보수적 규제 기준)'
+      : who.startsWith('Certain') || who.startsWith('Probable')
+        ? 'EMR 이상반응 알레르기 등록 권고'
+        : '경과 관찰 및 재노출 주의';
+  return {
+    who,
+    kor,
+    naranjo,
+    ctcae: `CTCAE ${facts.ctcaeGrade ? `G${facts.ctcaeGrade}` : '미평가'} · ${saeText}`,
+    emrBox,
+    korItems,
+    naranjoItems,
+  };
 }
