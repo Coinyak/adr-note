@@ -998,9 +998,65 @@
   .hl-issue.applied .hl-rt { color: #15803d; }
 
   /* EVALUATION CHECKLIST BADGES (CLICKABLE GREEN ✓ / RED ✕ + EDITABLE NOTES) */
+  .edit-questions {
+    border-color: color-mix(in srgb, var(--amber) 38%, var(--border));
+    background: color-mix(in srgb, var(--amber-bg) 32%, var(--surface));
+  }
   .edit-questions summary { cursor: pointer; font-size: 12px; font-weight: 700; color: var(--ink); }
   .edit-questions ul { margin: 8px 0 0; padding-left: 19px; font-size: 11.5px; line-height: 1.55; color: var(--ink-soft); }
   .edit-questions li + li { margin-top: 6px; }
+  .eq-list { display: flex; flex-direction: column; gap: 10px; margin-top: 9px; }
+  .eq-item {
+    display: flex; flex-direction: column; gap: 6px;
+    padding: 8px 9px; border-radius: 7px;
+    border: 1px solid var(--border); background: var(--surface);
+  }
+  .eq-item.is-resolved {
+    border-color: color-mix(in srgb, var(--green) 42%, var(--border));
+    background: color-mix(in srgb, var(--green-bg) 28%, var(--surface));
+  }
+  .eq-q-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
+  .eq-q { font-size: 12px; font-weight: 600; color: var(--ink); line-height: 1.45; }
+  .eq-done-tag {
+    flex-shrink: 0; font-size: 10.5px; font-weight: 700;
+    padding: 1px 6px; border-radius: 999px;
+    background: var(--green-bg); color: var(--green);
+  }
+  .eq-reason { font-size: 11px; color: var(--ink-muted); line-height: 1.4; }
+  .eq-opts { display: flex; flex-wrap: wrap; gap: 5px; }
+  .eq-opt-btn {
+    padding: 4px 8px; border-radius: 6px; font-size: 11px; font-weight: 600;
+    border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--border));
+    background: var(--surface-sub); color: var(--ink); cursor: pointer;
+    text-align: left; word-break: keep-all;
+  }
+  .eq-opt-btn:hover { background: var(--accent-soft); border-color: var(--accent); }
+  .eq-opt-btn.selected {
+    background: var(--accent); color: #fff; border-color: var(--accent);
+  }
+  .eq-custom-row { display: flex; gap: 5px; align-items: center; }
+  .eq-custom-input {
+    flex: 1; min-width: 0; padding: 4px 7px; border-radius: 6px;
+    border: 1px solid var(--border); background: var(--surface);
+    color: var(--ink); font-size: 11px; font-family: inherit;
+  }
+  .eq-custom-input:focus { outline: none; border-color: var(--accent); }
+  .eq-selected-note { font-size: 11px; color: var(--green); }
+  .eq-footer { margin-top: 9px; display: flex; justify-content: flex-end; }
+  .detail-proposal-card {
+    border-color: color-mix(in srgb, var(--green) 42%, var(--border));
+    background: color-mix(in srgb, var(--green-bg) 22%, var(--surface));
+  }
+  .detail-proposal-preview summary {
+    cursor: pointer; font-size: 11.5px; font-weight: 600; color: var(--ink-soft);
+  }
+  .detail-proposal-text {
+    margin-top: 6px; padding: 8px 9px; border-radius: 6px;
+    border: 1px solid var(--border); background: var(--surface);
+    font-size: 11.5px; line-height: 1.55; color: var(--ink);
+    white-space: pre-wrap; overflow-wrap: anywhere;
+    max-height: 210px; overflow-y: auto;
+  }
   .chk-badge {
     display: inline-flex; align-items: center; justify-content: center;
     width: 18px; height: 18px; border-radius: 50%; padding: 0;

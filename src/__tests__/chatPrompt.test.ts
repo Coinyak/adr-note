@@ -118,4 +118,21 @@ describe('chatPrompt evidence injection', () => {
     expect(prompt).toContain('자연스러운 한국어 줄글 문단');
     expect(prompt).toContain('딱딱한 항목 라벨 나열을 피하고');
   });
+
+  test('buildReportSystemPrompt in edit scope preserves long EMR context, asks for exact formulation matching, revisedDetail, and choice questions', () => {
+    const tailOrder = '2026-11-26 처방: 합성진통서방정 세미 1정 PO';
+    const longDetail = `${'합성 경과기록 내용 '.repeat(140)}\n${tailOrder}`;
+    const prompt = buildReportSystemPrompt({
+      history: '',
+      scope: 'edit',
+      reportConfig: DEFAULT_REPORT_CONFIG,
+      userRefs: [],
+      pathBCases: [],
+      curCase: { ...syntheticCase, detail: longDetail },
+    });
+    expect(prompt).toContain(tailOrder);
+    expect(prompt).toContain('revisedDetail');
+    expect(prompt).toContain('options');
+    expect(prompt).toContain('본문 처방의 정확한 전체 제품명을 우선 제안');
+  });
 });

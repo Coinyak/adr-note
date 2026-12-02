@@ -257,9 +257,25 @@ export interface FixSuggestion {
   offset?: number;
 }
 
+export interface EditQuestionOption {
+  label: string;
+  value: string;
+  replaceOrig?: string;
+  target?: 'suspect' | 'concom' | 'adr' | 'patient' | 'detail';
+}
+
+export interface EditQuestionItem {
+  id: string;
+  question: string;
+  reason?: string;
+  options: EditQuestionOption[];
+  selectedOption?: string;
+  resolved?: boolean;
+}
+
 export interface StructuredProposal {
   id: string;
-  kind: 'title' | 'patient' | 'adr' | 'suspect' | 'concom' | 'causality' | 'opinion' | 'split' | 'symptomGroup';
+  kind: 'title' | 'detail' | 'patient' | 'adr' | 'suspect' | 'concom' | 'causality' | 'opinion' | 'split' | 'symptomGroup';
   label: string;
   summary: string;
   payload: Record<string, unknown>;
@@ -437,6 +453,7 @@ export interface AdrCase {
   reviewedAt?: string;
   reviewedHash?: string;
   editQuestions?: string[];
+  editQuestionItems?: EditQuestionItem[];
   pendingProposals?: StructuredProposal[];
   aiCausalityNote?: string;
 }

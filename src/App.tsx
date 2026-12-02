@@ -57,6 +57,8 @@ import type {
   CustomRule,
   DeskTheme,
   DocStyle,
+  EditQuestionItem,
+  EditQuestionOption,
   EvalTab,
   FailedLiteratureTarget,
   FixSuggestion,
@@ -327,6 +329,7 @@ type ChatThreadCommitMeta = {
 const CHAT_FIX_UNDO_FIELDS: readonly (keyof AdrCase)[] = ['detail', 'fixes', 'originalDetail'];
 const CHAT_STRUCTURED_UNDO_FIELDS: Record<StructuredProposal['kind'], readonly (keyof AdrCase)[]> = {
   title: ['title', 'isBlank', 'pendingProposals'],
+  detail: ['detail', 'originalDetail', 'customDetailEdited', 'fixes', 'isBlank', 'pendingProposals'],
   patient: ['showMeta', 'meta', 'patientName', 'regNo', 'sexAge', 'dept', 'dx', 'isBlank', 'pendingProposals'],
   adr: ['adrRows', 'suspectedDrug', 'shortLabel', 'severityRank', 'timeline', 'isBlank', 'pendingProposals'],
   suspect: ['suspectRows', 'suspectedDrug', 'shortLabel', 'severityRank', 'timeline', 'isBlank', 'pendingProposals'],
@@ -1625,7 +1628,7 @@ export const App: React.FC = () => {
     error?: string;
     offlinePreview?: boolean;
   }> => {
-    if (userPrompt === undefined && editBusy) {
+    if (!parentSignal && editBusy) {
       const msg = '맞춤법·임상 표현 첨삭을 이미 진행하고 있습니다.';
       return { ok: false, fixCount: 0, proposalCount: 0, cleanReply: msg, meta: '첨삭 진행 중', error: msg };
     }
@@ -1639,7 +1642,7 @@ export const App: React.FC = () => {
 
     const controller = new AbortController();
     const signal = parentSignal || controller.signal;
-    const stopMascotWork = userPrompt === undefined
+    const stopMascotWork = !parentSignal
       ? startMascotWork({ caseId: snap.id, activity: 'edit', controller })
       : undefined;
     setEditBusy(true);
@@ -1647,7 +1650,7 @@ export const App: React.FC = () => {
     try {
       const promptText =
         userPrompt ||
-        `다음 상세내용의 명백한 오타와 확인할 정보를 찾고 구조화 가능한 정보(환자·이상반응·의심약·병용약)를 제안해 주세요.\n\n${sourceText}`;
+        `다음 내용 전체(처방·투약·간호기록 포함)를 끝까지 대조해 ① 오타·정확한 제품명/제형·임상 표현 첨삭(edits), ② 날것의 EMR이라면 보고서용 상세내용 정리본(revisedDetail), ③ 애매하거나 확인이 필요한 선택지 질문(questions), ④ 표 구조화 제안(제목·환자·이상반응·의심약·병용약)을 만들어 주세요.\n\n${sourceText}`;
       const sys = buildReportSystemPrompt({
         history: '',
         scope: 'edit',
@@ -1681,6 +1684,7 @@ export const App: React.FC = () => {
           originalDetail: prev.originalDetail ?? prev.detail,
           fixes: localFixes,
           editQuestions: [],
+          editQuestionItems: [],
           pendingProposals: [],
           lastStep: 2,
         }));
@@ -1722,6 +1726,7 @@ export const App: React.FC = () => {
           originalDetail: prev.originalDetail ?? prev.detail,
           fixes: localFixes,
           editQuestions: [],
+          editQuestionItems: [],
           pendingProposals: [],
           lastStep: 2,
         }));
@@ -1749,20 +1754,27 @@ export const App: React.FC = () => {
         .map((f) => f.type === 'clinical'
           ? { ...f, typeLabel: '임상 맥락 · 근거 확인', desc: `${f.desc} 원문과 표의 근거를 확인한 후 적용해 주세요.` }
           : f);
-      const proposals = buildStructuredProposals({ ...parsed.data, opinion: undefined }, snap, parsed.warnings);
+      const proposals = buildStructuredProposals(
+        { ...parsed.data, opinion: undefined },
+        snap,
+        parsed.warnings,
+        { includeDetailProposal: true }
+      );
       updateCaseById(snap.id, (prev) => ({
         ...prev,
         originalDetail: prev.originalDetail ?? prev.detail,
         fixes: aiFixes,
         editQuestions: parsed.data.questions || [],
+        editQuestionItems: parsed.data.questionItems || [],
         pendingProposals: proposals,
         lastStep: 2,
       }));
       const total = aiFixes.length + proposals.length;
+      const hasDetailProposal = proposals.some((proposal) => proposal.kind === 'detail');
       const tableProposalCount = proposals.filter((proposal) => ['adr', 'suspect', 'concom'].includes(proposal.kind)).length;
       const summary =
         total > 0
-          ? `첨삭 제안 ${aiFixes.length}건${proposals.length > 0 ? ` 및 구조화 제안 ${proposals.length}건` : ''}을 준비했습니다.${tableProposalCount > 0 ? ` 표 제안 ${tableProposalCount}건은 오른쪽에서 확인한 뒤 [모두 적용]을 눌러 주세요.` : ''} 적용 전까지 본문은 변경되지 않습니다.`
+          ? `첨삭 제안 ${aiFixes.length}건${proposals.length > 0 ? ` 및 정리·구조화 제안 ${proposals.length}건` : ''}을 준비했습니다.${hasDetailProposal ? ' 본문 정리본은 [정리본 적용]을 눌러야 반영되며,' : ''}${tableProposalCount > 0 ? ` 표 제안 ${tableProposalCount}건은 오른쪽에서 확인한 뒤 [모두 적용]을 눌러 주세요.` : ''} 적용 전까지 본문은 변경되지 않습니다.`
           : 'AI가 수정할 부분을 찾지 못했습니다.';
       setEditStatusMsg(summary);
       return {
@@ -1777,6 +1789,171 @@ export const App: React.FC = () => {
       stopMascotWork?.();
       setEditBusy(false);
     }
+  };
+
+  const handleUndoDetailProposal = (proposalId: string) => {
+    updateCurCase((p) => {
+      const target = (p.pendingProposals || []).find((x) => x.id === proposalId && x.kind === 'detail');
+      if (!target || !target.applied) return p;
+      return {
+        ...p,
+        detail: p.originalDetail !== undefined ? p.originalDetail : p.detail,
+        pendingProposals: (p.pendingProposals || []).map((x) =>
+          x.id === proposalId ? { ...x, applied: false } : x
+        ),
+      };
+    }, true);
+    showToast('본문 정리 제안을 원문으로 되돌렸습니다.');
+  };
+
+  const handleAnswerEditQuestion = (
+    questionId: string,
+    rawAnswer: string,
+    option?: EditQuestionOption
+  ) => {
+    const answerValue = rawAnswer.trim();
+    if (!answerValue) return;
+    updateCurCase((p) => {
+      const baseItems: EditQuestionItem[] = p.editQuestionItems?.length
+        ? p.editQuestionItems
+        : (p.editQuestions || []).map((q, idx) => ({ id: `eq_${idx}`, question: q, options: [] }));
+      const targetItem = baseItems.find((item) => item.id === questionId);
+      const effectiveReplaceOrig =
+        option?.replaceOrig?.trim() ||
+        targetItem?.options.find((o) => o.replaceOrig?.trim())?.replaceOrig?.trim();
+      const effectiveTarget =
+        option?.target ||
+        targetItem?.options.find((o) => o.target)?.target;
+
+      let nextDetail = p.detail;
+      let nextOriginalDetail = p.originalDetail;
+      let customDetailEdited = p.customDetailEdited;
+      let nextFixes = p.fixes;
+
+      const replaceTextIfMatched = (text: string) => {
+        if (!effectiveReplaceOrig || !text.includes(effectiveReplaceOrig) || effectiveReplaceOrig === answerValue) {
+          return text;
+        }
+        if (answerValue.includes(effectiveReplaceOrig)) {
+          const escapedRepl = answerValue.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const escapedOrig = effectiveReplaceOrig.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const sentinel = '\uE000EDITQ_REPL\uE001';
+          return text
+            .replace(new RegExp(escapedRepl, 'g'), sentinel)
+            .replace(new RegExp(escapedOrig, 'g'), answerValue)
+            .split(sentinel)
+            .join(answerValue);
+        }
+        return text.split(effectiveReplaceOrig).join(answerValue);
+      };
+
+      if (effectiveReplaceOrig && nextDetail.includes(effectiveReplaceOrig)) {
+        const replaced = replaceTextIfMatched(nextDetail);
+        if (replaced !== nextDetail) {
+          nextOriginalDetail = p.originalDetail ?? p.detail;
+          nextDetail = replaced;
+          customDetailEdited = true;
+        }
+        nextFixes = p.fixes.map((fx) =>
+          !fx.applied && fx.orig === effectiveReplaceOrig
+            ? { ...fx, applied: true, appliedTo: answerValue }
+            : fx
+        );
+      }
+
+      const nextSuspectRows =
+        effectiveTarget === 'suspect' && effectiveReplaceOrig
+          ? p.suspectRows.map((r) => ({ ...r, drug: replaceTextIfMatched(r.drug) }))
+          : p.suspectRows;
+      const nextConcomRows =
+        effectiveTarget === 'concom' && effectiveReplaceOrig
+          ? p.concomRows.map((r) => ({ ...r, drug: replaceTextIfMatched(r.drug) }))
+          : p.concomRows;
+      const nextAdrRows =
+        effectiveTarget === 'adr' && effectiveReplaceOrig
+          ? p.adrRows.map((r) => ({ ...r, term: replaceTextIfMatched(r.term) }))
+          : p.adrRows;
+
+      const nextPendingProposals = (p.pendingProposals || []).map((sp) => {
+        if (effectiveReplaceOrig && sp.kind === 'suspect' && Array.isArray(sp.payload.suspectRows)) {
+          const rows = (sp.payload.suspectRows as AdrCase['suspectRows']).map((r) => ({
+            ...r,
+            drug: replaceTextIfMatched(r.drug),
+          }));
+          return {
+            ...sp,
+            summary: rows.map((r) => `${r.drug} [${r.action}]`).join(', '),
+            payload: { ...sp.payload, suspectRows: rows },
+          };
+        }
+        if (effectiveReplaceOrig && sp.kind === 'concom' && Array.isArray(sp.payload.concomRows)) {
+          const rows = (sp.payload.concomRows as AdrCase['concomRows']).map((r) => ({
+            ...r,
+            drug: replaceTextIfMatched(r.drug),
+          }));
+          return {
+            ...sp,
+            summary: rows.map((r) => r.drug).join(', '),
+            payload: { ...sp.payload, concomRows: rows },
+          };
+        }
+        if (effectiveReplaceOrig && sp.kind === 'adr' && Array.isArray(sp.payload.adrRows)) {
+          const rows = (sp.payload.adrRows as AdrCase['adrRows']).map((r) => ({
+            ...r,
+            term: replaceTextIfMatched(r.term),
+          }));
+          return {
+            ...sp,
+            summary: rows.map((r) => `${r.term}${r.startDate ? ` (${r.startDate})` : ''}`).join(', '),
+            payload: { ...sp.payload, adrRows: rows },
+          };
+        }
+        if (effectiveReplaceOrig && sp.kind === 'detail' && typeof sp.payload.revisedDetail === 'string') {
+          const revised = replaceTextIfMatched(sp.payload.revisedDetail);
+          return {
+            ...sp,
+            summary: revised.slice(0, 140) + (revised.length > 140 ? '…' : ''),
+            payload: { ...sp.payload, revisedDetail: revised },
+          };
+        }
+        return sp;
+      });
+
+      const nextItems = baseItems.map((item) =>
+        item.id === questionId
+          ? { ...item, selectedOption: answerValue, resolved: true }
+          : item
+      );
+      return {
+        ...p,
+        originalDetail: nextOriginalDetail,
+        detail: nextDetail,
+        customDetailEdited,
+        fixes: nextFixes,
+        suspectRows: nextSuspectRows,
+        concomRows: nextConcomRows,
+        adrRows: nextAdrRows,
+        pendingProposals: nextPendingProposals,
+        editQuestionItems: nextItems,
+      };
+    }, true);
+    showToast(`확인 내용("${answerValue}")을 반영했습니다.`);
+  };
+
+  const handleRerunEditWithAnswers = () => {
+    const snap = casesRef.current.find((c) => c.id === curCase.id) || curCase;
+    const sourceText = snap.detail.trim() || snap.rawEmr.trim();
+    if (!sourceText) return;
+    const resolved = (snap.editQuestionItems || []).filter((q) => q.resolved && q.selectedOption?.trim());
+    const confirmedBlock = resolved.map((q) => `- ${q.question}: ${q.selectedOption}`).join('\n');
+    const promptText = [
+      '다음 내용 전체와 사용자가 확정한 확인 사항을 바탕으로 구절 첨삭(edits), 본문 정리 제안(revisedDetail), 표 구조화 제안을 일관되게 다시 작성해 주세요.',
+      confirmedBlock ? `[사용자 확인 완료]\n${confirmedBlock}` : '',
+      `[현재 상세내용]\n${sourceText}`,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    void runEditProofread(promptText);
   };
 
   const runReview = async (opts?: { userPrompt?: string; skipAi?: boolean; controller?: AbortController }): Promise<{
@@ -2887,6 +3064,7 @@ export const App: React.FC = () => {
                 originalDetail: parsed.data.detail,
                 fixes: [],
                 editQuestions: [],
+                editQuestionItems: [],
                 pendingProposals: [],
                 reviewedAt: undefined,
                 reviewedHash: undefined,
@@ -3359,6 +3537,7 @@ export const App: React.FC = () => {
           onSelectEvaluationProfile={(profileId) => { void handleSelectEvaluationProfile(profileId); }}
           customDict={customDict}
           editStatusMsg={editStatusMsg}
+          editBusy={editBusy}
           reviewBusy={reviewBusy}
           reviewError={reviewError}
           pendingStepConfirm={pendingStepConfirm}
@@ -3460,7 +3639,13 @@ export const App: React.FC = () => {
               if (!target) return p;
               return applyStructuredProposal(p, target);
             }, true);
+            if (targetProposal?.kind === 'detail') {
+              showToast('정리된 상세내용을 보고서에 반영했습니다. (원문은 ① 쓰기에 보존)');
+            }
           }}
+          onUndoDetailProposal={handleUndoDetailProposal}
+          onAnswerEditQuestion={handleAnswerEditQuestion}
+          onRerunEditWithAnswers={handleRerunEditWithAnswers}
           onRejectProposal={(id) =>
             updateCurCase((p) => ({
               ...p,
