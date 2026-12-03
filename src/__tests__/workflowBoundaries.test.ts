@@ -4,6 +4,8 @@ import { DEFAULT_WRITING_SETTINGS } from '../utils/a4Writing';
 import { buildAiProofreading, buildLocalProofreading } from '../workspace/proofreading';
 import { captureReviewSnapshot } from '../workspace/reviewSnapshot';
 import { planChatHistory } from '../workspace/chatHistory';
+import { prepareChatReport } from '../workspace/chatReport';
+import { applyReviewResponse, prepareReviewedCase } from '../workspace/reviewResult';
 import { generateWritingDraft, type WritingDraftRequest } from '../workspace/writingDraft';
 
 describe('workflow boundaries', () => {
@@ -32,6 +34,35 @@ describe('workflow boundaries', () => {
     expect(changed(source)).toBe(false);
     expect(changed({ ...source, title: '사용자가 변경' })).toBe(true);
     expect(changed({ ...source, evidence: [{ id: 'new' }] as unknown as typeof source.evidence })).toBe(true);
+  });
+
+  test('review prepares the updated opinion and leaves structural proposals awaiting confirmation', () => {
+    const source = { ...createBlankCase(), detail: '첨삭 본문', originalDetail: '쓰기 원문' };
+    const response = applyReviewResponse(source, {
+      ok: true,
+      data: {
+        opinion: '합성 검토의견',
+        detail: '모델 본문',
+        reportSplit: { reason: '분리 사유', events: [{ term: '발진' }, { term: '오심' }] },
+      },
+      cleanReply: '',
+      warnings: [],
+    });
+    expect(response.confirmProposals.map(proposal => proposal.kind)).toContain('split');
+    const reviewedAt = '2026-12-03T00:00:00Z';
+    const final = prepareReviewedCase(response.working, response.confirmProposals, reviewedAt);
+    expect(final).toMatchObject({ detail: '첨삭 본문', originalDetail: '쓰기 원문', opinion: '합성 검토의견', lastStep: 3 });
+    expect(final.pendingProposals?.find(proposal => proposal.kind === 'split')?.applied).toBe(false);
+    expect(prepareReviewedCase(final, response.confirmProposals, reviewedAt).pendingProposals).toEqual(final.pendingProposals);
+  });
+
+  test('writing chat response edits the draft without applying clinical report fields', () => {
+    const source = { ...createBlankCase(), detail: '기존 본문', opinion: '기존 검토의견' };
+    const result = prepareChatReport(source, 'write', {
+      ok: true, data: { title: '새 제목', detail: '새 본문', opinion: '모델 검토의견' }, cleanReply: '', warnings: [],
+    });
+    expect(result.working).toMatchObject({ title: '새 제목', detail: '새 본문', opinion: '기존 검토의견' });
+    expect(result.appliedFields).toEqual(['제목', '상세내용']);
   });
 
   test('chat history forks before edited message and isolates different reports', () => {

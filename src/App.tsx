@@ -1,12 +1,14 @@
 import { generateWritingDraft } from './workspace/writingDraft';
 import { buildLocalProofreading, buildAiProofreading } from './workspace/proofreading';
 import { captureReviewSnapshot } from './workspace/reviewSnapshot';
+import { applyReviewResponse, prepareReviewedCase } from './workspace/reviewResult';
 import { planChatHistory } from './workspace/chatHistory';
+import { prepareChatReport } from './workspace/chatReport';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useCaseWorkspace } from './workspace/useCaseWorkspace';
 import { buildPairEvalsForCase, drugNameMatches } from './workspace/pairEvaluation';
 export { buildPairEvalsForCase } from './workspace/pairEvaluation';
-import { applyProposalTarget, markProposalCardApplied, preserveProposedSymptoms, type ChatProposalUndo } from './workspace/chatProposals';
+import { applyProposalTarget, markProposalCardApplied, type ChatProposalUndo } from './workspace/chatProposals';
 export { preserveProposedSymptoms } from './workspace/chatProposals';
 import { UpdatePrompt } from './components/AppUpdate';
 import { A4Workspace } from './components/A4Workspace';
@@ -120,9 +122,7 @@ import {
   applyAllStructuredProposals,
   applyFixAtOffset,
   applyStructuredProposal,
-  buildStructuredProposals,
   buildTimelineFromCase,
-  collectCaseDateAndFieldWarnings,
   computeReviewHash,
   getDerivedDrug,
   getDerivedSeverityRank,
@@ -2224,46 +2224,11 @@ export const App: React.FC = () => {
           if (parsed && parsed.ok) {
             const opinionLine = parsed.data.opinion?.trim().split(/\r?\n/, 1)[0];
             if (opinionLine) reportProgress(`AI 검토의견 수신 · ${opinionLine}`);
-            const proposals = buildStructuredProposals(parsed.data, working, parsed.warnings);
-            for (const item of proposals.filter((p) => !isConfirmOnlyProposal(p.kind))) {
-              const prop = preserveProposedSymptoms(item, proposals, working);
-              working = applyStructuredProposal(working, prop);
-              changedCount += 1;
-            }
-            confirmProposals = proposals.filter((p) => isConfirmOnlyProposal(p.kind));
-            if (!parsed.data.patient && parsed.data.detail) {
-              const extracted = parsePatientMetaFromText(parsed.data.detail, working.meta);
-              const filledTemplateField = extracted.some((field, index) => {
-                const previous = working.meta[index];
-                return previous?.manual && !previous.v.trim() && field.v.trim() !== '';
-              });
-              if (extracted.length > working.meta.length || filledTemplateField) {
-                working = { ...working, showMeta: true, meta: extracted };
-              }
-            }
-            if (parsed.data.causality?.who) {
-              working = {
-                ...working,
-                evalSummary: {
-                  ...working.evalSummary,
-                  kaersBox: parsed.data.causality.kaersBox || working.evalSummary.kaersBox,
-                  emrBox: parsed.data.causality.emrBox || working.evalSummary.emrBox,
-                },
-              };
-            }
-            if (parsed.data.causality?.pairs?.length) {
-              hasNewAiPairs = true;
-              working = {
-                ...working,
-                evalSummary: {
-                  ...working.evalSummary,
-                  pairEvals: parsed.data.causality.pairs.map((p, idx) => ({
-                    ...p,
-                    id: `ai_pair_${idx}_${p.term}`,
-                  })),
-                },
-              };
-            }
+            const review = applyReviewResponse(working, parsed);
+            working = review.working;
+            changedCount += review.changedCount;
+            confirmProposals = review.confirmProposals;
+            hasNewAiPairs = review.hasNewAiPairs;
           } else {
             aiFormatError = true;
             reportProgress('AI 응답 형식 오류 · 규칙 평가로 계속');
@@ -2342,36 +2307,9 @@ export const App: React.FC = () => {
         working = { ...working, citationAudits: undefined };
       }
 
-      // Timeline generation from rows
-      const nextTimeline = buildTimelineFromCase(working);
-      if (nextTimeline.length !== working.timeline.length) changedCount += 1;
-
-      // Date / outcome validation doubts
-      const fieldWarns = collectCaseDateAndFieldWarnings(working);
-      const preservedDoubts = working.evalSummary.doubts.filter((d) => !d.id.startsWith('val_'));
-      const valDoubts = fieldWarns.map((w, idx) => ({ id: `val_${idx}`, text: w, resolved: false }));
-
-      // 같은 제안이 중복해서 쌓이지 않게, 이미 대기 중이거나 거부된 확인 카드와 요약이 같은 것은 제외한다.
-      const existingPending = working.pendingProposals || [];
-      const newConfirmProposals = confirmProposals.filter(
-        (np) => !existingPending.some((ep) => ep.kind === np.kind && ep.summary === np.summary)
-      );
-
       if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
-      const finalCase: AdrCase = {
-        ...working,
-        originalDetail: working.originalDetail ?? working.detail,
-        showOpinion: true,
-        lastStep: 3,
-        timeline: nextTimeline,
-        aiCausalityNote: undefined,
-        reviewedAt: new Date().toISOString(),
-        pendingProposals: [...existingPending, ...newConfirmProposals],
-        evalSummary: {
-          ...working.evalSummary,
-          doubts: [...preservedDoubts, ...valDoubts],
-        },
-      };
+      const finalCase = prepareReviewedCase(working, confirmProposals, new Date().toISOString());
+      if (finalCase.timeline.length !== working.timeline.length) changedCount += 1;
       if (!isLatestReviewRequest()) return supersededResult();
       const latestCase = getCaseById(snap.id);
       if (!latestCase || hasReviewSnapshotChanged(latestCase)) {
@@ -3051,58 +2989,9 @@ export const App: React.FC = () => {
             return;
           }
           cleanReply = parsed.cleanReply;
-          let workingCase = getCaseById(targetCaseId) || targetCaseSnap;
-          if (parsed.data.title) {
-            workingCase = { ...workingCase, title: parsed.data.title, isBlank: false };
-            appliedFields.push('제목');
-          }
-          if (parsed.data.detail) {
-            workingCase = effectiveScope === 'write'
-              ? applyA4WritingDraft(workingCase, parsed.data.detail)
-              : { ...workingCase, detail: parsed.data.detail, customDetailEdited: true, isBlank: false };
-            appliedFields.push('상세내용');
-          }
-          if (parsed.data.opinion && effectiveScope !== 'write') {
-            workingCase = {
-              ...workingCase,
-              opinion: parsed.data.opinion,
-              showOpinion: true,
-              customOpinionEdited: true,
-              isBlank: false,
-            };
-            appliedFields.push('검토의견');
-          }
-          const proposals = buildStructuredProposals(
-            { ...parsed.data, title: undefined, opinion: undefined },
-            workingCase,
-            parsed.warnings
-          );
-          for (const item of proposals.filter((entry) => effectiveScope !== 'write' && !isConfirmOnlyProposal(entry.kind))) {
-            const prop = preserveProposedSymptoms(item, proposals, workingCase);
-            workingCase = applyStructuredProposal(workingCase, prop);
-            appliedFields.push(prop.label);
-          }
-          const pendingConfirmations = proposals.filter((item) => effectiveScope !== 'write' && isConfirmOnlyProposal(item.kind));
-          workingCase = { ...workingCase, pendingProposals: [...(workingCase.pendingProposals || []), ...pendingConfirmations] };
-          if (effectiveScope !== 'write' && !parsed.data.patient && workingCase.detail) {
-            workingCase = {
-              ...workingCase,
-              showMeta: true,
-              meta: parsePatientMetaFromText(workingCase.detail, workingCase.meta),
-            };
-          }
-          if (effectiveScope !== 'write' && parsed.data.causality?.pairs?.length) {
-            workingCase = {
-              ...workingCase,
-              evalSummary: {
-                ...workingCase.evalSummary,
-                pairEvals: parsed.data.causality.pairs.map((p, idx) => ({
-                  ...p,
-                  id: `ai_pair_${idx}_${p.term}`,
-                })),
-              },
-            };
-          }
+          const report = prepareChatReport(getCaseById(targetCaseId) || targetCaseSnap, effectiveScope, parsed);
+          let workingCase = report.working;
+          appliedFields.push(...report.appliedFields);
           if (effectiveScope !== 'write') {
             workingCase = await applyCaseCausalityFromFacts(workingCase, policy, undefined, { recomputePairs: !parsed.data.causality?.pairs?.length });
             workingCase.timeline = buildTimelineFromCase(workingCase);
