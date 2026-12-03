@@ -5,7 +5,6 @@ on:
     branches: [main, feat/*]
     tags: ['v*']
   pull_request:
-    branches: [main, codex/distribution-hardening]
   workflow_dispatch:
     inputs:
       personal_release:
@@ -38,15 +37,59 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
       - run: npm ci
-      - name: Check bundled version consistency
-        run: node .github/check-release-version.mjs "v$(node -p 'require("./package.json").version')"
-      - run: npm test
-      - run: npm run build
-      - run: cargo test --manifest-path src-tauri/Cargo.toml
-      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+      - run: node --test .github/adr-quality-gate-check.mjs
+      - run: npm run verify -- frontend
+      - run: npm run verify -- rust
+
+  browser-ui:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Ensure Korean fonts are available for screenshots
+        run: |
+          if [ -z "$(fc-list :lang=ko)" ]; then
+            sudo apt-get update
+            sudo apt-get install -y fonts-noto-cjk
+          fi
+          test -n "$(fc-list :lang=ko)"
+      - run: npm run verify -- ui
+      - name: Upload synthetic browser evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: adr-browser-evidence
+          path: .artifacts/browser/
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+  adr-quality:
+    if: ${{ always() && github.event_name == 'pull_request' }}
+    needs: [test-and-lint, browser-ui, build-installers, windows-installed-app]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require applicable quality checks
+        env:
+          BASE_BRANCH: ${{ github.base_ref }}
+          IS_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+          LINUX_RESULT: ${{ needs.test-and-lint.result }}
+          UI_RESULT: ${{ needs.browser-ui.result }}
+          BUILD_RESULT: ${{ needs.build-installers.result }}
+          WINDOWS_RESULT: ${{ needs.windows-installed-app.result }}
+        run: node .github/adr-quality-gate.mjs
 
   build-installers:
-    if: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ (github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'codex/distribution-hardening') && github.event.pull_request.head.repo.full_name == github.repository) || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}
     permissions:
       contents: read
     timeout-minutes: 60
@@ -247,7 +290,7 @@ jobs:
 
   windows-installed-app:
     needs: build-installers
-    if: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ (github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'codex/distribution-hardening') && github.event.pull_request.head.repo.full_name == github.repository) || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}
     runs-on: windows-latest
     timeout-minutes: 25
     permissions:
@@ -281,6 +324,20 @@ jobs:
           $pattern = if ($env:INSTALLER_FORMAT -eq 'exe') { '*-setup.exe' } else { '*.msi' }
           $installer = Get-ChildItem installer -Filter $pattern -File -Recurse | Select-Object -First 1
           if (!$installer) { throw 'Installer not found' }
+          $candidateHash = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash
+          Write-Host "Installer=$($installer.Name) SHA256=$candidateHash source=$env:GITHUB_SHA Windows=$([Environment]::OSVersion.Version)"
+          # Keep the token out of npm and all child processes; only the download needs it.
+          if ($env:INSTALL_SCENARIO -eq 'upgrade') { $baselineToken = $env:GH_TOKEN }
+          Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
+          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Path $policy -Force | Out-Null
+          New-ItemProperty -Path $policy -Name 'adr-note.exe' -Value '--remote-debugging-port=19222 --remote-debugging-address=127.0.0.1' -PropertyType String -Force | Out-Null
+          $nodeTools = Join-Path $env:RUNNER_TEMP 'adr-browser-tools'
+          npm install --prefix $nodeTools --no-save --package-lock=false playwright-core@1.55.0
+          if ($LASTEXITCODE -ne 0) { throw 'Installing WebView2 test client failed' }
+          # Each matrix runner has its own synthetic workspace; the baseline and candidate share it.
+          $env:HOME = Join-Path $env:RUNNER_TEMP 'adr-upgrade-persistence-home'
+          New-Item -ItemType Directory -Path (Join-Path $env:HOME 'Documents\ADR_Workspace\.adr-note') -Force | Out-Null
           if ($env:INSTALL_SCENARIO -eq 'upgrade') {
             # Immutable, checksum-pinned 0.1.0 baseline from the previous verified draft.
             if ($env:INSTALLER_FORMAT -eq 'exe') {
@@ -289,22 +346,29 @@ jobs:
               $assetId = '808920853'; $expectedHash = '6cf169aa29cd5449445d18db068bdcc300edd2538ebc1939baf7063fa6cc8a1e'; $extension = 'msi'
             }
             $baseline = Join-Path $env:RUNNER_TEMP "adr-note-baseline.$extension"
-            $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream'; 'X-GitHub-Api-Version' = '2022-11-28' }
-            Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/assets/$assetId" -Headers $headers -OutFile $baseline
-            if ((Get-FileHash $baseline -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedHash) { throw 'Previous installer checksum mismatch' }
+            $headers = @{ Authorization = "Bearer $baselineToken"; Accept = 'application/octet-stream'; 'X-GitHub-Api-Version' = '2022-11-28' }
+            try {
+              Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/assets/$assetId" -Headers $headers -OutFile $baseline
+              if ((Get-FileHash $baseline -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedHash) { throw 'Previous installer checksum mismatch' }
+            } finally {
+              Remove-Variable headers, baselineToken -ErrorAction SilentlyContinue
+            }
             if ($env:INSTALLER_FORMAT -eq 'exe') {
               $old = Start-Process -FilePath $baseline -ArgumentList '/S', "/D=$installDir" -Wait -PassThru
             } else {
               $old = Start-Process -FilePath msiexec.exe -ArgumentList '/i', ('"' + $baseline + '"'), '/qn', '/norestart', ('INSTALLDIR="' + $installDir + '"') -Wait -PassThru
             }
             if ($old.ExitCode -notin 0, 3010) { throw "Baseline install failed with $($old.ExitCode)" }
+            $baselineExe = Join-Path $installDir 'adr-note.exe'
+            if (!(Test-Path $baselineExe)) { throw 'Baseline application not found' }
+            node .github/adr-windows-upgrade-persistence.mjs $baselineExe (Join-Path $nodeTools 'node_modules') seed
+            if ($LASTEXITCODE -ne 0) { throw 'Baseline persistence seed failed' }
             $legacyHome = if ($env:HOME) { $env:HOME } else { $env:USERPROFILE }
             $sentinelDir = Join-Path $legacyHome 'Documents\ADR_Workspace\.adr-note'
             New-Item -ItemType Directory -Path $sentinelDir -Force | Out-Null
             $sentinel = Join-Path $sentinelDir 'upgrade-sentinel.txt'
             Set-Content -Path $sentinel -Value 'synthetic user data' -Encoding utf8
           }
-          Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
           if ($env:INSTALLER_FORMAT -eq 'exe') {
             $install = Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$installDir" -Wait -PassThru
           } else {
@@ -320,16 +384,16 @@ jobs:
           $actualVersion = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
           if (!$actualVersion -or !$actualVersion.StartsWith($expectedVersion)) { throw "Installed executable is not version $expectedVersion (actual: $actualVersion)" }
           if ($env:INSTALL_SCENARIO -eq 'upgrade' -and (!(Test-Path $sentinel) -or (Get-Content $sentinel -Raw).Trim() -ne 'synthetic user data')) { throw 'Workspace data was not preserved during upgrade' }
+          if ($env:INSTALL_SCENARIO -eq 'upgrade') {
+            node .github/adr-windows-upgrade-persistence.mjs $exe (Join-Path $nodeTools 'node_modules') verify
+            if ($LASTEXITCODE -ne 0) { throw 'Upgraded document or setting did not survive' }
+            node .github/adr-windows-upgrade-persistence.mjs $exe (Join-Path $nodeTools 'node_modules') reopen
+            if ($LASTEXITCODE -ne 0) { throw 'Edited upgraded document did not survive restart' }
+          }
           if ($env:RELEASE_BUILD -eq 'true') {
             $signature = Get-AuthenticodeSignature $exe
             if ($signature.Status -ne 'Valid') { throw "Invalid installed application signature: $($signature.Status)" }
           }
-          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
-          New-Item -Path $policy -Force | Out-Null
-          New-ItemProperty -Path $policy -Name 'adr-note.exe' -Value '--remote-debugging-port=19222 --remote-debugging-address=127.0.0.1' -PropertyType String -Force | Out-Null
-          $nodeTools = Join-Path $env:RUNNER_TEMP 'adr-browser-tools'
-          npm install --prefix $nodeTools --no-save --package-lock=false playwright-core@1.55.0
-          if ($LASTEXITCODE -ne 0) { throw 'Installing WebView2 test client failed' }
           $cliPath = Join-Path $env:RUNNER_TEMP 'adr cli fixture'
           New-Item -ItemType Directory -Path $cliPath -Force | Out-Null
           Copy-Item .github/check-cli-stdin.mjs $cliPath
@@ -342,12 +406,20 @@ jobs:
           $env:ADR_TEST_LOGIN_STATE = Join-Path $env:RUNNER_TEMP 'adr-test-login-state'
           $env:ADR_TEST_CLI_PID = Join-Path $env:RUNNER_TEMP 'adr-test-cli-pid'
           $env:ADR_TEST_SCREENSHOT_DIR = Join-Path $env:RUNNER_TEMP 'adr-windows-screenshots'
+          # The existing connection smoke starts with its own fresh onboarding state.
+          $env:HOME = Join-Path $env:RUNNER_TEMP 'adr-persistence-home'
+          New-Item -ItemType Directory -Path (Join-Path $env:HOME 'Documents\ADR_Workspace\.adr-note') -Force | Out-Null
           try {
             node .github/adr-windows-smoke.mjs $exe (Join-Path $nodeTools 'node_modules')
             if ($LASTEXITCODE -ne 0) { throw 'Installed app smoke test failed' }
           } finally {
             Remove-ItemProperty -Path $policy -Name 'adr-note.exe' -ErrorAction SilentlyContinue
           }
+
+      - name: Clear WebView2 debugging policy
+        if: ${{ always() }}
+        shell: pwsh
+        run: Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' -Name 'adr-note.exe' -ErrorAction SilentlyContinue
 
       - name: Verify official Codex installation in the installed app
         if: matrix.format == 'exe' && matrix.scenario == 'fresh'

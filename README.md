@@ -22,7 +22,7 @@ CI와 같은 환경을 재현할 때는 Node.js 22와 Rust stable을 사용합�
 
 ```bash
 npm ci
-npm test
+npm run verify -- frontend
 cargo test --manifest-path src-tauri/Cargo.toml
 npm run tauri dev
 ```
