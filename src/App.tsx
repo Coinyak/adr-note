@@ -1,3 +1,7 @@
+import { generateWritingDraft } from './workspace/writingDraft';
+import { buildLocalProofreading, buildAiProofreading } from './workspace/proofreading';
+import { captureReviewSnapshot } from './workspace/reviewSnapshot';
+import { planChatHistory } from './workspace/chatHistory';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useCaseWorkspace } from './workspace/useCaseWorkspace';
 import { buildPairEvalsForCase, drugNameMatches } from './workspace/pairEvaluation';
@@ -45,7 +49,6 @@ import {
 } from './services/tauriBridge';
 import {
   applyA4WritingDraft,
-  buildA4WritingSystemPrompt,
   DEFAULT_WRITING_SETTINGS,
   normalizeWritingSettings,
   type WritingDraftResult,
@@ -108,7 +111,6 @@ import {
 import {
   buildAmbiguousChatChoice,
   isChatOnlyRequest,
-  messagesBeforeEditedRequest,
   parseChatRuleCommand,
   parseInProgressScopeNarrow,
   parseProposalFollowup,
@@ -118,13 +120,10 @@ import {
   applyAllStructuredProposals,
   applyFixAtOffset,
   applyStructuredProposal,
-  buildFixSuggestionsFromDiff,
   buildStructuredProposals,
   buildTimelineFromCase,
   collectCaseDateAndFieldWarnings,
   computeReviewHash,
-  detectDrugVariantMismatchQuestions,
-  detectLocalStyleAndTypoFixes,
   getDerivedDrug,
   getDerivedSeverityRank,
   isConfirmOnlyProposal,
@@ -1040,33 +1039,8 @@ export const App: React.FC = () => {
   };
 
   const generateA4WritingDraft = (body: string, memo: string, signal: AbortSignal): Promise<WritingDraftResult> => {
-    const userPrompt = [
-      body.trim() ? `[현재 A4 본문]\n${body.trim()}` : '',
-      memo.trim() ? `[추가 메모]\n${memo.trim()}` : '',
-    ].filter(Boolean).join('\n\n');
     const currentSettings = latestSettingsRef.current.writingSettings ?? writingSettings;
-
-    return trackBackgroundWork(async () => {
-      const { live, parsed } = await callAiWithAdrJsonRetry({
-        actionLabel: 'A4 AI 작성',
-        systemPrompt: buildA4WritingSystemPrompt(currentSettings),
-        userPrompt,
-        patientNames: collectPatientNames(curCase, `${userPrompt}\n${currentSettings.instructions}`),
-        signal,
-      });
-      if (!live.ok) {
-        return {
-          ok: false,
-          message: live.offlinePreview
-            ? '웹 미리보기 모드입니다. 데스크톱 앱에서 AI를 연결하면 초안을 만들 수 있습니다.'
-            : live.error,
-        };
-      }
-      const text = parsed?.ok ? parsed.data.detail?.trim() : '';
-      return text
-        ? { ok: true, text }
-        : { ok: false, message: 'AI 응답에서 본문 초안을 읽지 못했습니다. 다시 만들어 주세요.' };
-    });
+    return trackBackgroundWork(() => generateWritingDraft(body, memo, currentSettings, curCase, signal, callAiWithAdrJsonRetry));
   };
 
   const applyCaseCausalityFromFacts = async (
@@ -1835,8 +1809,7 @@ export const App: React.FC = () => {
 
       // Local fallback stays spelling-only; clinical changes require an explicit
       // AI proposal against the exact source and remain subject to user review.
-      const localFixes = detectLocalStyleAndTypoFixes(sourceText, customDict).filter((f) => f.type === 'spell' && f.orig !== f.sugg);
-      const localVariantQuestions = detectDrugVariantMismatchQuestions(sourceText, snap.rawEmr, []);
+      const { fixes: localFixes, questions: localVariantQuestions } = buildLocalProofreading(sourceText, snap, customDict);
       if (!live.ok) {
         updateCaseById(snap.id, (prev) => ({
           ...prev,
@@ -1904,25 +1877,7 @@ export const App: React.FC = () => {
         };
       }
 
-      const aiFixes = buildFixSuggestionsFromDiff(
-        sourceText,
-        undefined,
-        parsed.data.edits || [],
-        customDict
-      ).filter((f) => f.orig !== f.sugg && (f.type === 'spell' || f.id.startsWith('fx_ai_')))
-        .map((f) => f.type === 'clinical'
-          ? { ...f, typeLabel: '임상 맥락 · 근거 확인', desc: `${f.desc} 원문과 표의 근거를 확인한 후 적용해 주세요.` }
-          : f);
-      const proposals = buildStructuredProposals(
-        { ...parsed.data, opinion: undefined },
-        snap,
-        parsed.warnings,
-        { includeDetailProposal: true }
-      );
-      const mergedQuestionItems = [
-        ...(parsed.data.questionItems || []),
-        ...detectDrugVariantMismatchQuestions(sourceText, snap.rawEmr, parsed.data.questionItems || []),
-      ];
+      const { fixes: aiFixes, proposals, questions: mergedQuestionItems } = buildAiProofreading(sourceText, snap, customDict, parsed);
       updateCaseById(snap.id, (prev) => ({
         ...prev,
         originalDetail: prev.originalDetail ?? prev.detail,
@@ -2132,16 +2087,7 @@ export const App: React.FC = () => {
     const snap = getCaseById(curCase.id) || curCase;
     const reviewRequestId = ++reviewRequestSeq.current;
     const evaluationWorkId = ++evaluationWorkSeq.current;
-    const reviewSnapshotHash = computeReviewHash(snap);
-    const reviewSnapshotEval = JSON.stringify(snap.evalSummary);
-    const reviewSnapshotPendingProposals = JSON.stringify(snap.pendingProposals || []);
-    const reviewSnapshotEvidence = JSON.stringify(snap.evidence);
-    const hasReviewSnapshotChanged = (target: AdrCase) => (
-      computeReviewHash(target) !== reviewSnapshotHash ||
-      JSON.stringify(target.evalSummary) !== reviewSnapshotEval ||
-      JSON.stringify(target.pendingProposals || []) !== reviewSnapshotPendingProposals ||
-      JSON.stringify(target.evidence) !== reviewSnapshotEvidence
-    );
+    const hasReviewSnapshotChanged = captureReviewSnapshot(snap);
     const isLatestReviewRequest = () => (
       reviewRequestId === reviewRequestSeq.current &&
       evaluationWorkId === evaluationWorkSeq.current
@@ -2774,9 +2720,7 @@ export const App: React.FC = () => {
     const targetCaseSnap = curCase;
     let threadId = activeThreadIdRef.current;
     const selectedThread = chatThreadsRef.current.find((thread) => thread.id === threadId);
-    const editedPrefix = options?.editedMessageId && selectedThread
-      ? messagesBeforeEditedRequest(selectedThread.messages, options.editedMessageId)
-      : null;
+    const historyPlan = planChatHistory(selectedThread, targetCaseId, options?.editedMessageId);
 
     if (options?.editedMessageId) {
       const previousWork = pendingMascotWorkRef.current.filter((work) =>
@@ -2788,7 +2732,7 @@ export const App: React.FC = () => {
         setPendingMascotWork(remainingWork);
         showToast('이전 작업을 중단하고 수정한 요청으로 새로 시작합니다.');
       }
-      if (!selectedThread || selectedThread.caseId !== targetCaseId || editedPrefix === null) {
+      if (historyPlan.kind === 'invalid-edit') {
         showToast('편집할 원래 메시지를 찾지 못했습니다.');
         return;
       }
@@ -2796,28 +2740,27 @@ export const App: React.FC = () => {
 
     // Old conversations have no reliable document association. Keep them in history,
     // but never carry their contents into a request for another or unknown document.
-    const canUseHistory = !selectedThread || selectedThread.caseId === targetCaseId;
     let currentMessages: ChatMessage[];
     let commitMeta: ChatThreadCommitMeta = {};
-    if (options?.editedMessageId) {
+    if (historyPlan.kind === 'edited') {
       threadId = `thread_${crypto.randomUUID()}`;
-      currentMessages = editedPrefix ?? [];
+      currentMessages = historyPlan.messages;
       commitMeta = {
-        parentThreadId: selectedThread!.id,
-        sourceMessageId: options.editedMessageId,
+        parentThreadId: historyPlan.parentThreadId,
+        sourceMessageId: options?.editedMessageId,
         title: `수정본 · ${text.slice(0, 34) || '첨부 요청'}`,
       };
       activeThreadIdRef.current = threadId;
       setActiveThreadId(threadId);
       setMessages(currentMessages);
-    } else if (!canUseHistory) {
+    } else if (historyPlan.kind === 'new') {
       threadId = `thread_${crypto.randomUUID()}`;
       currentMessages = [];
       activeThreadIdRef.current = threadId;
       setActiveThreadId(threadId);
       setMessages([]);
     } else {
-      currentMessages = selectedThread?.messages ?? [];
+      currentMessages = historyPlan.kind === 'existing' ? historyPlan.messages : [];
     }
 
     const userMsg: ChatMessage = {
