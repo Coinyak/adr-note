@@ -1103,6 +1103,28 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
     } finally { vi.useRealTimers(); send.mockRestore(); }
   });
 
+  test('deleting a conversation prevents a pending response from recreating it', async () => {
+    let finish!: (reply: tauriBridge.LlmChatSafeResult) => void;
+    const reply = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementation(
+      () => new Promise((resolve) => { finish = resolve; }),
+    );
+    try {
+      const { container } = render(<App />);
+      openNewBlankInEditor();
+      (container.querySelector('#chatInput') as HTMLDivElement).textContent = '합성 삭제 대화';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      fireEvent.click(screen.getByRole('button', { name: '이전 대화' }));
+      fireEvent.click(within(screen.getByTestId('chat-history-popover')).getByRole('button', { name: '합성 삭제 대화 삭제' }));
+      await act(async () => {
+        finish({ ok: true, data: { reply: '늦은 합성 응답', providerUsed: 'test', phiMasked: false } });
+      });
+      expect(screen.queryByText('늦은 합성 응답')).not.toBeInTheDocument();
+      expect(within(screen.getByTestId('chat-history-popover')).queryByText('합성 삭제 대화')).not.toBeInTheDocument();
+    } finally {
+      reply.mockRestore();
+    }
+  });
+
   test('shows chatbot activity only in the conversation whose request is pending', async () => {
     const finishReplies: Array<(reply: tauriBridge.LlmChatSafeResult) => void> = [];
     const reply = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementation(

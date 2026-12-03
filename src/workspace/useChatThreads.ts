@@ -16,6 +16,8 @@ export function useChatThreads(caseId: string, persist: (threads: ChatThread[]) 
   activeThreadIdRef.current = activeThreadId;
   const chatThreadsRef = useRef(chatThreads);
   chatThreadsRef.current = chatThreads;
+  // Retain deletions for this mounted session so any number of late callbacks stay inert.
+  const deletedThreadIds = useRef(new Set<string>());
   const pendingChoicePayloadsRef = useRef(new Map<string, {
     attachmentLabels: string[];
     imagesBase64: string[];
@@ -34,6 +36,7 @@ export function useChatThreads(caseId: string, persist: (threads: ChatThread[]) 
   };
 
   const commitMessagesToThread = (threadId: string, nextMessages: ChatMessage[], meta: ChatThreadCommitMeta = {}) => {
+    if (deletedThreadIds.current.has(threadId)) return;
     if (activeThreadIdRef.current === threadId) setMessages(nextMessages);
     if (nextMessages.length === 0) return;
     const firstUser = nextMessages.find((m) => m.sender === 'user');
@@ -64,6 +67,7 @@ export function useChatThreads(caseId: string, persist: (threads: ChatThread[]) 
     if (found) activateThread(found.id, found.messages);
   };
   const handleDeleteThread = (id: string) => {
+    deletedThreadIds.current.add(id);
     const deletedThread = chatThreadsRef.current.find((thread) => thread.id === id);
     deletedThread?.messages.forEach((message) => pendingChoicePayloadsRef.current.delete(message.id));
     const next = chatThreadsRef.current.filter((t) => t.id !== id);
