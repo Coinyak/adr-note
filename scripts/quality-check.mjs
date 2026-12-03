@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import { validateArea, checkBoundaries } from './quality.mjs';
 
 test('quick rejects unknown, stale, and empty targets', () => {
@@ -31,8 +32,12 @@ test('all Tauri packages are restricted to the bridge', () => {
 
 test('Vitest reports must contain a runnable test for every selected file', async () => {
   const { validateVitestReport } = await import('./vitest-report.mjs');
-  const report = { testResults: [{ name: 'C:/repo/src/one.test.ts', assertionResults: [{ status: 'passed' }] }, { name: 'C:/repo/src/two.test.ts', assertionResults: [{ status: 'pending' }] }] };
-  assert.throws(() => validateVitestReport(report, ['src/two.test.ts'], 'C:/repo'), /no runnable tests/i);
-  assert.throws(() => validateVitestReport(report, ['src/missing.test.ts'], 'C:/repo'), /missing.*report/i);
-  assert.doesNotThrow(() => validateVitestReport(report, ['src/one.test.ts'], 'C:/repo'));
+  const root = path.resolve('test-fixtures', 'adr-verify');
+  const report = { testResults: [
+    { name: path.join(root, 'src', 'one.test.ts'), assertionResults: [{ status: 'passed' }] },
+    { name: path.join(root, 'src', 'two.test.ts'), assertionResults: [{ status: 'pending' }] },
+  ] };
+  assert.throws(() => validateVitestReport(report, ['src/two.test.ts'], root), /no runnable tests/i);
+  assert.throws(() => validateVitestReport(report, ['src/missing.test.ts'], root), /missing.*report/i);
+  assert.doesNotThrow(() => validateVitestReport(report, ['src/one.test.ts'], root));
 });
