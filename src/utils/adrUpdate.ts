@@ -1364,14 +1364,14 @@ function buildSymptomKeywords(term: string): string[] {
 }
 
 function isNonAdministeredOrUncertain(text: string): boolean {
-  const denied = /미\s*(?:투여|복용|주입)|(?:투여|복용|주입)(?:\s*\([^)]*\))?\s*(?:안\s*(?:함|했|하|됨)|하지\s*않|못\s*(?:함|했|하))/;
-  const uncertain = /(?:투여|복용|주입)\s*(?:예정|여부)/;
-  const completed = /(?:투여|복용|주입)\s*(?:함|했|하였|하였습니다|완료|됨)/;
+  const denied = /미\s*(?:투여|투약|복용|주입)|(?:투여|투약|복용|주입)(?:\s*\([^)]*\))?\s*(?:안\s*(?:함|했|하|됨)|하지\s*않|못\s*(?:함|했|하))/;
+  const uncertain = /(?:투여|투약|복용|주입)\s*(?:예정|여부)/;
+  const completed = /(?:투여|투약|복용|주입)\s*(?:함|했|하였|하였습니다|완료|됨)/;
   return denied.test(text) || /거부|누락|보류|미기록|미확인|확인\s*필요|기록\s*없음/.test(text) || (uncertain.test(text) && !completed.test(text));
 }
 
 function hasPerformedAdministration(text: string): boolean {
-  return /(?:투여|복용|주입|개시|시작)(?:\s*(?:함|했|하였|완료|됨)|\s*\(\d{1,2}:\d{2}\)|\s*:\s*\d{1,2}:\d{2}|(?=\s*[.!]?\s*$))/.test(text);
+  return /(?:투여|투약|복용|주입)(?:\s*(?:함|했|하였|완료|됨|개시|시작)|\s*\(\d{1,2}:\d{2}\)|\s*:\s*\d{1,2}:\d{2}|(?=\s*[.!]?\s*$))/.test(text);
 }
 
 function extractClockTimeFromCase(
@@ -1396,8 +1396,8 @@ function extractClockTimeFromCase(
       mode === 'drugEnd'
         ? hint.match(/(?:중단|중지|종료|보류)\s*(?:\(|:|\s)\s*(\d{1,2}:\d{2})/) || hint.match(/(\d{1,2}:\d{2})\s*(?:중단|중지|종료|보류)/)
         : mode === 'drugStart'
-        ? hint.match(/(?:투여|복용|주입|개시|시작)\s*(?:\(|:|\s)\s*(\d{1,2}:\d{2})/) ||
-          hint.match(/(\d{1,2}:\d{2})\s*(?:투여|복용|주입)/)
+        ? hint.match(/(?:투여|투약|복용|주입|개시|시작)\s*(?:\(|:|\s)\s*(\d{1,2}:\d{2})/) ||
+          hint.match(/(\d{1,2}:\d{2})\s*(?:투여|투약|복용|주입)/)
         : mode === 'adrOnset'
           ? hint.match(/(?:발현|발생|호소)\s*(?:\(|:|\s)\s*(\d{1,2}:\d{2})/) ||
             hint.match(/(\d{1,2}:\d{2})\s*(?:발현|발생|호소)/)
@@ -1446,7 +1446,7 @@ function extractClockTimeFromCase(
       } else if (!/^\s*[-*]/.test(line) && !/^\s+\S/.test(line) && line.trim() !== '') {
         if (!headerMatch && !standaloneDate) {
           const inline = line.match(/\b(\d{1,2}:\d{2})(?:에|경)?\b/);
-          const phase = mode === 'drugStart' ? /투여|복용|주입|개시|시작/ : mode === 'drugEnd' ? /중단|중지|종료|보류/ : mode === 'adrEnd' ? recoveryRe : /발현|발생|호소/;
+          const phase = mode === 'drugStart' ? /투여|투약|복용|주입/ : mode === 'drugEnd' ? /중단|중지|종료|보류/ : mode === 'adrEnd' ? recoveryRe : /발현|발생|호소/;
           const matchesSubject = keywords.some((kw) => line.toLowerCase().includes(kw));
           currentTime = inline && matchesSubject && phase.test(line) && !/(?:NRS|SBP|DBP|비율|체중)/i.test(line)
             ? padClockTime(inline[1]) : undefined;
