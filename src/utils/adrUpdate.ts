@@ -790,6 +790,13 @@ function buildSymptomKeywords(term: string): string[] {
   return Array.from(out);
 }
 
+function isNonAdministeredOrUncertain(text: string): boolean {
+  const denied = /미\s*(?:투여|복용|주입)|(?:투여|복용|주입)(?:\s*\([^)]*\))?\s*(?:안\s*(?:함|했|하|됨)|하지\s*않|못\s*(?:함|했|하))/;
+  const uncertain = /(?:투여|복용|주입)\s*(?:예정|여부)/;
+  const completed = /(?:투여|복용|주입)\s*(?:함|했|하였|하였습니다|완료|됨)/;
+  return denied.test(text) || (uncertain.test(text) && !completed.test(text));
+}
+
 function extractClockTimeFromCase(
   c: AdrCase,
   rawDate: string,
@@ -819,11 +826,11 @@ function extractClockTimeFromCase(
             hint.match(/(\d{1,2}:\d{2})\s*(?:발현|발생|호소)/)
           : hint.match(/(?:회복|소실|종료|없음)\s*(?:\(|:|\s)\s*(\d{1,2}:\d{2})/) ||
             hint.match(/(\d{1,2}:\d{2})\s*(?:회복|소실|종료|없음)/);
-    if (contextual?.[1]) {
+    if (contextual?.[1] && !(mode === 'drugStart' && isNonAdministeredOrUncertain(hint))) {
       const padded = padClockTime(contextual[1]);
       if (padded) return { date, clockTime: padded };
     }
-    if (mode !== 'drugEnd' && !(mode === 'adrOnset' && /없음|소실|호전|회복|감소|완화|종료|괜찮/.test(hint)) && (mode !== 'drugStart' || /^\d{1,2}:\d{2}$/.test(hint))) {
+    if (mode !== 'drugEnd' && !(mode === 'adrOnset' && /없음|소실|호전|회복|감소|완화|종료|괜찮/.test(hint)) && (mode !== 'drugStart' || (/^\d{1,2}:\d{2}$/.test(hint) && !isNonAdministeredOrUncertain(hint)))) {
       const anyTime = hint.match(/\b(\d{1,2}:\d{2})\b/);
       if (anyTime?.[1]) {
         const padded = padClockTime(anyTime[1]);
@@ -880,7 +887,7 @@ function extractClockTimeFromCase(
         const bareItem = line.match(/^\s*[-*·]\s*(.+?)\s*$/)?.[1];
         const exactItem = !!bareItem && !!fullDrugName && normalize(bareItem) === normalize(fullDrugName);
         const name = normalize(fullDrugName?.split('(')[0] || '');
-        const positive = !!name && normalize(line).includes(name) && /투여|복용|주입|개시|시작/.test(line) && !/병력|알레르기|과거력|예정|미투여|투여하지/.test(line);
+        const positive = !!name && normalize(line).includes(name) && /투여|복용|주입|개시|시작/.test(line) && !/병력|알레르기|과거력/.test(line) && !isNonAdministeredOrUncertain(line);
         if (cessation || (!exactItem && !positive)) continue;
       }
       if (mode === 'drugEnd' && !cessation) continue;

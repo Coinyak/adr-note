@@ -7,6 +7,7 @@ import {
   buildFixSuggestionsFromDiff,
   buildStructuredProposals,
   buildTimelineFromCase,
+  groupTimelineEvents,
   timelineForDisplay,
   collectCaseDateAndFieldWarnings,
   computeReviewHash,
@@ -534,4 +535,19 @@ test('timed allergy history and recovery-only records do not imply administratio
   const differentDrug = buildTimelineFromCase({ ...c, detail: '# 2026-11-26 07:10\n - 가상약 B 투여' });
   expect(differentDrug.find((event) => event.label === '가상약 A')?.time).toBe('2026-11-26');
   expect(differentDrug.find((event) => event.label === '가상약 B')?.time).toBe('2026-11-26 07:10');
+});
+
+test('negated and uncertain administration does not supply a start time', () => {
+  const base = createBlankCase();
+  const row = { ...base.suspectRows[0], drug: '가상약 A', startDate: '2026-11-26', endDate: '', doseNote: '' };
+  const c = { ...base, suspectRows: [row] };
+  for (const phrase of ['투여 안함', '투여 안 함', '복용 안함', '투여하지 않음', '미투여', '미복용', '투여 예정', '투여 여부 확인']) {
+    expect(buildTimelineFromCase({ ...c, detail: `# 2026-11-26 07:10\n - 가상약 A ${phrase}` })[0].time, phrase).toBe('2026-11-26');
+  }
+  expect(buildTimelineFromCase({ ...c, suspectRows: [{ ...row, doseNote: '투여(07:10) 안함' }] })[0].time).toBe('2026-11-26');
+  const second = { ...base.concomRows[0], drug: '가상약 B', startDate: '2026-11-26', endDate: '', note: '' };
+  const events = buildTimelineFromCase({ ...c, concomRows: [second], detail: '# 2026-11-26 07:10\n - 가상약 A 투여 안함\n - 가상약 B 투여 안 함' });
+  expect(groupTimelineEvents(events).every((group) => group.items.length === 1)).toBe(true);
+  expect(buildTimelineFromCase({ ...c, detail: '# 2026-11-26 07:10\n - 가상약 A 투여 여부 확인 후 투여함' })[0].time).toBe('2026-11-26 07:10');
+  expect(buildTimelineFromCase({ ...c, detail: '# 2026-11-26 07:10\n - 가상약 A 투여함' })[0].time).toBe('2026-11-26 07:10');
 });
