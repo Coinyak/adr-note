@@ -1367,7 +1367,11 @@ function isNonAdministeredOrUncertain(text: string): boolean {
   const denied = /미\s*(?:투여|복용|주입)|(?:투여|복용|주입)(?:\s*\([^)]*\))?\s*(?:안\s*(?:함|했|하|됨)|하지\s*않|못\s*(?:함|했|하))/;
   const uncertain = /(?:투여|복용|주입)\s*(?:예정|여부)/;
   const completed = /(?:투여|복용|주입)\s*(?:함|했|하였|하였습니다|완료|됨)/;
-  return denied.test(text) || (uncertain.test(text) && !completed.test(text));
+  return denied.test(text) || /거부|누락|보류|미기록|미확인|확인\s*필요|기록\s*없음/.test(text) || (uncertain.test(text) && !completed.test(text));
+}
+
+function hasPerformedAdministration(text: string): boolean {
+  return /(?:투여|복용|주입|개시|시작)(?:\s*(?:함|했|하였|완료|됨)|\s*\(\d{1,2}:\d{2}\)|\s*:\s*\d{1,2}:\d{2}|(?=\s*[.!]?\s*$))/.test(text);
 }
 
 function extractClockTimeFromCase(
@@ -1399,7 +1403,7 @@ function extractClockTimeFromCase(
             hint.match(/(\d{1,2}:\d{2})\s*(?:발현|발생|호소)/)
           : hint.match(/(?:회복|소실|종료|없음)\s*(?:\(|:|\s)\s*(\d{1,2}:\d{2})/) ||
             hint.match(/(\d{1,2}:\d{2})\s*(?:회복|소실|종료|없음)/);
-    if (contextual?.[1] && !(mode === 'drugStart' && isNonAdministeredOrUncertain(hint))) {
+    if (contextual?.[1] && !(mode === 'drugStart' && (isNonAdministeredOrUncertain(hint) || !hasPerformedAdministration(hint)))) {
       const padded = padClockTime(contextual[1]);
       if (padded) return { date, clockTime: padded };
     }
@@ -1460,7 +1464,7 @@ function extractClockTimeFromCase(
         const bareItem = line.match(/^\s*[-*·]\s*(.+?)\s*$/)?.[1];
         const exactItem = !!bareItem && !!fullDrugName && normalize(bareItem) === normalize(fullDrugName);
         const name = normalize(fullDrugName?.split('(')[0] || '');
-        const positive = !!name && normalize(line).includes(name) && /투여|복용|주입|개시|시작/.test(line) && !/병력|알레르기|과거력/.test(line) && !isNonAdministeredOrUncertain(line);
+        const positive = !!name && normalize(line).includes(name) && hasPerformedAdministration(line) && !/병력|알레르기|과거력/.test(line) && !isNonAdministeredOrUncertain(line);
         if (cessation || (!exactItem && !positive)) continue;
       }
       if (mode === 'drugEnd' && !cessation) continue;
