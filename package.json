@@ -11,7 +11,8 @@
     "test:watch": "vitest",
     "tauri": "tauri",
     "verify": "node scripts/verify.mjs",
-    "test:browser": "playwright test"
+    "test:browser": "playwright test",
+    "metrics": "node scripts/pr-metrics.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "~2.12.0",

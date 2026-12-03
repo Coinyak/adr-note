@@ -8,6 +8,7 @@ import {
   buildStructuredProposals,
   buildTimelineFromCase,
   groupTimelineEvents,
+  parseTimelineTime,
   timelineForDisplay,
   collectCaseDateAndFieldWarnings,
   computeReviewHash,
@@ -575,4 +576,42 @@ test('monitoring start is not administration but explicit medication start is', 
   expect(buildTimelineFromCase({ ...c, detail: '# 2026-11-26 07:10\n - 가상약 A 부작용 모니터링 시작' })[0].time).toBe('2026-11-26');
   expect(buildTimelineFromCase({ ...c, detail: '# 2026-11-26 07:10\n - 가상약 A 투약 시작' })[0].time).toBe('2026-11-26 07:10');
   expect(buildTimelineFromCase({ ...c, suspectRows: [{ ...row, doseNote: '모니터링 시작(07:10)' }] })[0].time).toBe('2026-11-26');
+});
+
+test('합성 타임라인 그룹은 시각과 역할을 보존하고 누락이나 중복 없이 사건을 분할한다', () => {
+  // Fixed seed and case number make any counterexample reproducible without a dependency.
+  let seed = 0x5eed1234;
+  const next = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed >>> 8; };
+  const times = ['2026-11-26 07:10', '2026-11-26 7:10', '2026-11-26 08:30', '2026-11-26', '2026-11-27 07:10', 'invalid'];
+  const tags = ['의심약 · 투약 개시', '병용', '메모', '이상반응 발현'];
+  for (let sample = 0; sample < 200; sample++) {
+    const events = Array.from({ length: 1 + next() % 15 }, (_, index) => ({
+      time: times[next() % times.length], label: `합성약 ${next() % 5}`,
+      tag: tags[next() % tags.length], adr: next() % 3 === 0,
+      pct: index, single: true, detail: '',
+    }));
+    const before = structuredClone(events);
+    const groups = groupTimelineEvents(events);
+    const context = `seed=0x5eed1234 sample=${sample} input=${JSON.stringify(events)}`;
+    expect(groups.flatMap((group) => group.items).map((event) => event.pct).sort((a, b) => a - b), context)
+      .toEqual(events.map((event) => event.pct));
+    expect(events, context).toEqual(before);
+    for (const group of groups.filter((item) => item.items.length > 1)) {
+      const parsed = group.items.map((event) => parseTimelineTime(event.time));
+      expect(parsed.every((time) => time?.clock && time.date === parsed[0]?.date && time.clock === parsed[0]?.clock), context).toBe(true);
+      expect(group.items.every((event) => !event.adr && /^(?:의심약 · )?투약 개시$|^병용$/.test(event.tag)), context).toBe(true);
+      expect(new Set(group.items.map((event) => event.label.trim().toLowerCase())).size, context).toBe(group.items.length);
+    }
+  }
+});
+
+test('동일 시각의 서로 다른 약물만 묶고 시각 미기록과 중복 약물은 따로 둔다', () => {
+  const event = (time: string, label: string, tag = '병용') => ({ time, label, tag, adr: false, pct: 50, single: true, detail: '' });
+  const events = [event('2026-11-26 7:10', '합성약 A'), event('2026-11-26 07:10', '합성약 B', '의심약 · 투약 개시'),
+    event('2026-11-26 07:10', ' 합성약 a '), event('2026-11-26', '합성약 C'),
+    event('2026-11-26', '합성약 D'), event('2026-11-27 07:10', '합성약 E'),
+    event('2026-11-26 07:10', '메모', '메모')];
+  expect(groupTimelineEvents(events).map((group) => group.items.map((item) => item.label))).toEqual([
+    ['합성약 A', '합성약 B'], [' 합성약 a '], ['합성약 C'], ['합성약 D'], ['합성약 E'], ['메모'],
+  ]);
 });

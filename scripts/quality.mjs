@@ -4,15 +4,16 @@ import ts from 'typescript';
 
 const wikiPath = 'docs/development-wiki/workspace.md';
 export const areas = Object.fromEntries(Object.entries({
-  writing: ['쓰기 원문과 첨삭본', ['workspace']],
-  proofreading: ['첨삭과 글 위 표시', ['workspace', 'adrUpdate', 'confirmProposals']],
-  review: ['평가 방식과 근거', ['workspace', 'evalChecklist', 'pairEval']],
-  chat: ['채팅 입력', ['workspace', 'chatActions', 'chatPrompt']],
+  writing: ['쓰기 원문과 첨삭본', ['workspace', 'workflowBoundaries']],
+  proofreading: ['첨삭과 글 위 표시', ['workspace', 'adrUpdate', 'confirmProposals', 'proofreadingRun', 'workflowBoundaries']],
+  review: ['평가 방식과 근거', ['workspace', 'evalChecklist', 'pairEval', 'workflowBoundaries']],
+  chat: ['채팅 입력', ['workspace', 'chatActions', 'chatPrompt', 'workflowBoundaries']],
   privacy: ['오프라인 PHI 비식별화 · 전송 전 확인', ['phiMask', 'workspace']],
   settings: ['간편 설정', ['reportConfig', 'workspace']],
-  persistence: ['저장과 업데이트', ['workspace', 'reportConfig', 'persistence']],
+  persistence: ['저장과 업데이트', ['workspace', 'reportConfig', 'persistence', 'caseWorkspacePersistence']],
   clinical: ['평가 방식과 근거', ['evalChecklist', 'pairEval', 'ruleEngine']],
-}).map(([area, [evidence, names]]) => [area, { evidence, tests: names.map(n => `src/__tests__/${n}.test.${n === 'workspace' ? 'tsx' : 'ts'}`) }]));
+  timeline: ['타임라인과 문헌', ['adrUpdate']],
+}).map(([area, [evidence, names]]) => [area, { evidence, tests: names.map(n => `src/__tests__/${n}.test.${['workspace', 'caseWorkspacePersistence'].includes(n) ? 'tsx' : 'ts'}`) }]));
 
 export function validateArea(name, registry = areas, exists = fs.existsSync, wiki = fs.readFileSync(wikiPath, 'utf8')) {
   const area = registry[name];
@@ -21,6 +22,18 @@ export function validateArea(name, registry = areas, exists = fs.existsSync, wik
   for (const file of area.tests) if (!exists(file)) throw new Error(`Missing test target for ${name}: ${file}`);
   if (!area.evidence || !wiki.includes(`| ${area.evidence} |`)) throw new Error(`Evidence row missing for ${name}: ${area.evidence || '(empty)'} in ${wikiPath}`);
   return area;
+}
+
+const documentStorageFunctions = new Set(['saveCaseSafe', 'deleteCaseSafe', 'getUnsavedCaseIds']);
+
+function importsDocumentStorage(node) {
+  const bindings = ts.isImportDeclaration(node) ? node.importClause?.namedBindings
+    : ts.isExportDeclaration(node) ? node.exportClause : undefined;
+  if (bindings && (ts.isNamedImports(bindings) || ts.isNamedExports(bindings))) {
+    return bindings.elements.some(element => !element.isTypeOnly &&
+      documentStorageFunctions.has((element.propertyName ?? element.name).text));
+  }
+  return ts.isImportDeclaration(node) ? Boolean(bindings) : true;
 }
 
 export function checkBoundaries(filename, source) {
@@ -42,6 +55,9 @@ export function checkBoundaries(filename, source) {
     let reason;
     if (!bridge && target.startsWith('@tauri-apps/')) reason = 'Tauri runtime imports belong in src/services/tauriBridge.ts';
     else if (domain && (/^src\/(components|services)(\/|$)/.test(resolved) || /^src\/(App|main)(\.|$)/.test(resolved))) reason = 'Domain runtime imports must not depend on UI or services';
+    else if (file !== 'src/workspace/useCaseWorkspace.ts' && /^src\/services\/tauriBridge(?:\.[cm]?[jt]s)?$/.test(resolved) && importsDocumentStorage(node)) {
+      reason = 'Use the workspace actions for document storage, with named imports for other bridge services';
+    }
     if (reason) { const pos = ast.getLineAndCharacterOfPosition(node.getStart(ast)); errors.push(`${file}:${pos.line + 1}:${pos.character + 1}: ${reason} (${target})`); }
   }
   function visit(node) {

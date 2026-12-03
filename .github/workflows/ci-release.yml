@@ -59,6 +59,8 @@ jobs:
           fi
           test -n "$(fc-list :lang=ko)"
       - run: npm run verify -- ui
+        env:
+          ADR_VISUAL_SNAPSHOTS: '1'
       - name: Upload synthetic browser evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@v4

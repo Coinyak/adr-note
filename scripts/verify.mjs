@@ -47,6 +47,7 @@ function frontend() {
   nodeScript('.github/check-release-version.mjs', [`v${version}`]);
   staticChecks();
   nodeScript('scripts/quality-check.mjs');
+  nodeScript('scripts/pr-metrics-check.mjs');
   vitest([...new Set(Object.values(areas).flatMap(area => area.tests))]);
   nodeScript('node_modules/vite/bin/vite.js', ['build']);
 }
