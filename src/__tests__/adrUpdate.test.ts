@@ -475,7 +475,7 @@ describe('adrUpdate structured parser, diff generator, date validation & backwar
 test('dated clock headers supply explicit times without guessing from doses', () => {
   const base = createBlankCase();
   const row = { ...base.suspectRows[0], drug: '가상약 A', startDate: '2026-11-26', endDate: '', doseNote: '' };
-  const c = { ...base, suspectRows: [row], detail: '# 2026-11-26 07:10\n - 가상약 A 1mg' };
+  const c = { ...base, suspectRows: [row], detail: '# 2026-11-26 07:10\n - 가상약 A' };
   expect(buildTimelineFromCase(c)[0].time).toBe('2026-11-26 07:10');
   expect(buildTimelineFromCase({ ...c, detail: '# 2026-11-26\n - 가상약 A 1mg' })[0].time).toBe('2026-11-26');
 });
@@ -516,4 +516,22 @@ test('cessation-only source does not create a simultaneous start clock', () => {
   const events = buildTimelineFromCase(c);
   expect(events.find((event) => event.tag === '의심약 · 투약 개시')?.time).toBe('2026-11-26');
   expect(events.find((event) => event.tag === '의심약 · 투여중지')?.time).toBe('2026-11-26 07:10');
+});
+
+test('timed allergy history and recovery-only records do not imply administration or symptom onset', () => {
+  const base = createBlankCase();
+  const suspect = { ...base.suspectRows[0], drug: '가상약 A', startDate: '2026-11-26', endDate: '', doseNote: '' };
+  const concom = { ...base.concomRows[0], drug: '가상약 B', startDate: '2026-11-26', endDate: '', note: '' };
+  const symptom = { ...base.adrRows[0], term: '합성 증상', startDate: '2026-11-26', endDate: '2026-11-26', timeNote: '', outcome: '회복됨' };
+  const c = { ...base, suspectRows: [suspect], concomRows: [concom], adrRows: [symptom],
+    detail: '# 2026-11-26 07:10\n - 가상약 A 알레르기 병력\n - 가상약 B 알레르기 병력\n08:00 합성 증상 회복됨' };
+  const events = buildTimelineFromCase(c);
+  expect(events.find((event) => event.label === '가상약 A')?.time).toBe('2026-11-26');
+  expect(events.find((event) => event.label === '가상약 B')?.time).toBe('2026-11-26');
+  expect(events.find((event) => event.tag === '이상반응 발현')?.time).toBe('2026-11-26');
+  expect(events.find((event) => event.tag === '회복됨')?.time).toBe('2026-11-26 08:00');
+  expect(buildTimelineFromCase({ ...c, adrRows: [{ ...symptom, timeNote: '08:00 회복됨' }] }).find((event) => event.tag === '이상반응 발현')?.time).toBe('2026-11-26');
+  const differentDrug = buildTimelineFromCase({ ...c, detail: '# 2026-11-26 07:10\n - 가상약 B 투여' });
+  expect(differentDrug.find((event) => event.label === '가상약 A')?.time).toBe('2026-11-26');
+  expect(differentDrug.find((event) => event.label === '가상약 B')?.time).toBe('2026-11-26 07:10');
 });

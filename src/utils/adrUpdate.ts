@@ -1368,7 +1368,8 @@ function extractClockTimeFromCase(
   rawDate: string,
   keywordGroups: string[][],
   noteHint: string | undefined,
-  mode: 'drugStart' | 'drugEnd' | 'adrOnset' | 'adrEnd'
+  mode: 'drugStart' | 'drugEnd' | 'adrOnset' | 'adrEnd',
+  fullDrugName?: string
 ): { date: string; clockTime?: string } {
   const trimmedDate = rawDate.trim();
   const inlineMatch = trimmedDate.match(/^(\d{4}-\d{2}-\d{2})(?:\s+(\d{1,2}:\d{2}))?/);
@@ -1395,7 +1396,7 @@ function extractClockTimeFromCase(
       const padded = padClockTime(contextual[1]);
       if (padded) return { date, clockTime: padded };
     }
-    if (mode !== 'drugEnd' && (mode !== 'drugStart' || !/발현|증상|중단|중지|종료|보류/.test(hint))) {
+    if (mode !== 'drugEnd' && !(mode === 'adrOnset' && /없음|소실|호전|회복|감소|완화|종료|괜찮/.test(hint)) && (mode !== 'drugStart' || /^\d{1,2}:\d{2}$/.test(hint))) {
       const anyTime = hint.match(/\b(\d{1,2}:\d{2})\b/);
       if (anyTime?.[1]) {
         const padded = padClockTime(anyTime[1]);
@@ -1413,7 +1414,6 @@ function extractClockTimeFromCase(
     if (keywords.length === 0) return undefined;
     let currentDate: string | undefined;
     let currentTime: string | undefined;
-    let fallbackAfterCue: string | undefined;
     const hits = new Set<string>();
     for (const line of lines) {
       const headerMatch = line.match(/^\s*#\s*(?:(20\d{2})|(\d{2}))[-/.](\d{1,2})[-/.](\d{1,2})\b/);
@@ -1448,20 +1448,24 @@ function extractClockTimeFromCase(
       const lowLine = line.toLowerCase();
       if (!keywords.some((kw) => lowLine.includes(kw))) continue;
       const cessation = /중단|중지|종료|보류/.test(line);
-      if (mode === 'drugStart' && cessation) continue;
+      if (mode === 'drugStart') {
+        const normalize = (value: string) => value.trim().toLowerCase().replace(/\s+/g, ' ');
+        const bareItem = line.match(/^\s*[-*·]\s*(.+?)\s*$/)?.[1];
+        const exactItem = !!bareItem && !!fullDrugName && normalize(bareItem) === normalize(fullDrugName);
+        const name = normalize(fullDrugName?.split('(')[0] || '');
+        const positive = !!name && normalize(line).includes(name) && /투여|복용|주입|개시|시작/.test(line) && !/병력|알레르기|과거력|예정|미투여|투여하지/.test(line);
+        if (cessation || (!exactItem && !positive)) continue;
+      }
       if (mode === 'drugEnd' && !cessation) continue;
 
       if (mode === 'adrEnd') {
         if (recoveryRe.test(line)) hits.add(currentTime);
         continue;
       }
-      if (mode === 'adrOnset' && recoveryRe.test(line)) {
-        if (!fallbackAfterCue) fallbackAfterCue = currentTime;
-        continue;
-      }
+      if (mode === 'adrOnset' && recoveryRe.test(line)) continue;
       hits.add(currentTime);
     }
-    return hits.size === 1 ? [...hits][0] : hits.size === 0 ? fallbackAfterCue : undefined;
+    return hits.size === 1 ? [...hits][0] : undefined;
   };
 
   for (const group of keywordGroups) {
@@ -1495,7 +1499,8 @@ export function buildTimelineFromCase(c: AdrCase): TimelineEvent[] {
         rawStart,
         buildDrugMatchGroups(s.drug, s.kpicQuery),
         s.doseNote,
-        'drugStart'
+        'drugStart',
+        s.drug
       );
       const endInfo = rawEnd
         ? extractClockTimeFromCase(c, rawEnd, buildDrugMatchGroups(s.drug, s.kpicQuery), s.action, 'drugEnd')
@@ -1553,7 +1558,8 @@ export function buildTimelineFromCase(c: AdrCase): TimelineEvent[] {
         rawStart,
         buildDrugMatchGroups(cm.drug, cm.kpicQuery),
         cm.note,
-        'drugStart'
+        'drugStart',
+        cm.drug
       );
       const timeDisplay = startInfo.clockTime ? `${startInfo.date} ${startInfo.clockTime}` : startInfo.date;
       const clockSort = startInfo.clockTime || '00:00';
