@@ -727,6 +727,7 @@ export const App: React.FC = () => {
           next.title.trim() ||
             next.detail.trim() ||
             next.opinion.trim() ||
+            next.writingNotes?.length ||
             next.adrRows.some((a) => !isPlaceholderText(a.term)) ||
             next.suspectRows.some((s) => !isPlaceholderText(s.drug))
         );
@@ -1121,6 +1122,7 @@ export const App: React.FC = () => {
       !c.title.trim() &&
       !c.detail.trim() &&
       !c.opinion.trim() &&
+      !c.writingNotes?.length &&
       c.meta.length === 0 &&
       c.adrRows.length === 0 &&
       c.suspectRows.length === 0;
@@ -1162,7 +1164,10 @@ export const App: React.FC = () => {
   const loadSampleCases = () => {
     const existing = new Set(cases.map((c) => c.id));
     const samples = SAMPLE_CASES.filter((s) => !existing.has(s.id)).map((s) => rebuildCaseTexts(s, reportConfig, true));
-    const nextCases = [...samples, ...cases.filter((c) => !(c.isBlank && !c.detail.trim() && !c.title.trim()))];
+    const nextCases = [
+      ...samples,
+      ...cases.filter((c) => !(c.isBlank && !c.detail.trim() && !c.title.trim() && !c.writingNotes?.length)),
+    ];
     setCases(nextCases.length ? nextCases : cases);
     if (view === 'editor') {
       const first = samples[0] || SAMPLE_CASES.find((s) => existing.has(s.id));
@@ -2672,7 +2677,9 @@ export const App: React.FC = () => {
       }
       finalCase.reviewedHash = computeReviewHash(finalCase);
       updateCaseById(snap.id, (current) => (
-        isLatestReviewRequest() && !hasReviewSnapshotChanged(current) ? finalCase : current
+        isLatestReviewRequest() && !hasReviewSnapshotChanged(current)
+          ? { ...finalCase, writingNotes: current.writingNotes }
+          : current
       ));
 
       const pairEvals = finalCase.evalSummary.pairEvals || [];
@@ -3508,7 +3515,7 @@ export const App: React.FC = () => {
             workingCase = await applyCaseCausalityFromFacts(workingCase, policy, undefined, { recomputePairs: !parsed.data.causality?.pairs?.length });
             workingCase.timeline = buildTimelineFromCase(workingCase);
           }
-          updateCaseById(targetCaseId, () => workingCase, true);
+          updateCaseById(targetCaseId, (current) => ({ ...workingCase, writingNotes: current.writingNotes }), true);
 
           if (appliedFields.length > 0) {
             showToast(`A4 보고서(${appliedFields.join(', ')})에 반영했습니다.`);

@@ -30,31 +30,30 @@ export function captureWritingAnchor(editor: HTMLElement, range: Range): Writing
 export function findWritingAnchor(rawBody: string, anchor: WritingNoteAnchor): number | null {
   if (!anchor.text) return null;
   const body = anchorText(rawBody);
-  const contextMatches = (position: number) => {
-    const end = position + anchor.text.length;
-    const before = anchor.before ? body.endsWith(anchor.before, position) : position === 0;
-    const after = anchor.after ? body.startsWith(anchor.after, end) : end === body.length;
-    return Number(before) + Number(after);
-  };
-  if (body.startsWith(anchor.text, anchor.start) && contextMatches(anchor.start) === 2) return anchor.start;
-
   const first = body.indexOf(anchor.text);
   if (first < 0) return null;
-  const second = body.indexOf(anchor.text, first + 1);
-  if (second < 0 && anchor.unique) return first;
+  const hasOtherOccurrences = body.indexOf(anchor.text, first + 1) >= 0;
+  if (!hasOtherOccurrences && anchor.unique) return first;
 
-  let best: number | null = null;
-  let bestScore = 0;
+  const hasBefore = anchor.before.length > 0;
+  const hasAfter = anchor.after.length > 0;
+  if (!hasBefore && !hasAfter) return null;
+  // A document boundary cannot identify which repeated passage survived a deletion.
+  if (!hasOtherOccurrences && (!hasBefore || !hasAfter)) return null;
+
+  const matchesContext = (position: number) => (
+    (!hasBefore || body.endsWith(anchor.before, position)) &&
+    (!hasAfter || body.startsWith(anchor.after, position + anchor.text.length))
+  );
+  if (body.startsWith(anchor.text, anchor.start) && matchesContext(anchor.start)) return anchor.start;
+
+  let match: number | null = null;
   for (let position = first; position >= 0; position = body.indexOf(anchor.text, position + 1)) {
-    const score = contextMatches(position);
-    if (score > bestScore) {
-      best = position;
-      bestScore = score;
-    } else if (score === bestScore) {
-      best = null;
-    }
+    if (!matchesContext(position)) continue;
+    if (match !== null) return null;
+    match = position;
   }
-  return best;
+  return match;
 }
 
 export function makeWritingAnchorRange(editor: HTMLElement, start: number, length: number): Range | null {

@@ -570,11 +570,15 @@ describe('ADR Note workspace & home library integration', () => {
       await act(async () => { await Promise.resolve(); });
       openNewBlankInEditor();
       const sheet = document.getElementById('a4Sheet')!;
+      const pane = document.getElementById('docPane')!;
       const editor = container.querySelector('[data-asec="detail"] .a4-editor')!;
-      expect(within(sheet).queryByRole('complementary', { name: '본문 메모' })).not.toBeInTheDocument();
+      expect(within(pane).queryByRole('complementary', { name: '본문 메모' })).not.toBeInTheDocument();
 
-      fireEvent.click(within(sheet).getByRole('button', { name: '+메모' }));
-      const notes = within(sheet).getByRole('complementary', { name: '본문 메모' });
+      const addMemo = screen.getByRole('button', { name: '+메모' });
+      expect(sheet).not.toContainElement(addMemo);
+      fireEvent.click(addMemo);
+      const notes = within(pane).getByRole('complementary', { name: '본문 메모' });
+      expect(sheet).not.toContainElement(notes);
       fireEvent.change(within(notes).getByRole('textbox', { name: '메모 1' }), { target: { value: '일반 메모' } });
 
       const source = '앞 문장. 연결할 합성 구절. 뒤 문장.';
@@ -594,8 +598,10 @@ describe('ADR Note workspace & home library integration', () => {
       expect(screen.getByRole('button', { name: '채팅에 추가' })).toBeVisible();
       fireEvent.click(screen.getByRole('button', { name: '메모에 추가' }));
       fireEvent.change(within(notes).getByRole('textbox', { name: '메모 2' }), { target: { value: '구절에 연결한 메모' } });
-      expect(within(notes).getByRole('button', { name: '본문 위치 보기' })).toBeVisible();
-      expect(within(notes).getByText('연결할 합성 구절')).toBeVisible();
+      const mention = within(notes).getByRole('button', { name: '@연결할 합성 구절' });
+      expect(mention).toBeVisible();
+      fireEvent.click(within(notes).getByRole('region', { name: '메모 2' }));
+      expect(mention).toHaveAttribute('aria-current', 'location');
       expect(within(notes).getByRole('textbox', { name: '메모 1' })).toHaveValue('일반 메모');
       expect(editor).toHaveTextContent(source);
 
@@ -606,15 +612,30 @@ describe('ADR Note workspace & home library integration', () => {
       }, { timeout: 2500 });
 
       fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
-      expect(within(sheet).queryByRole('complementary', { name: '본문 메모' })).not.toBeInTheDocument();
-      expect(within(sheet).queryByRole('button', { name: '+메모' })).not.toBeInTheDocument();
+      expect(within(pane).queryByRole('complementary', { name: '본문 메모' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: '+메모' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: '메모에 추가' })).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: '① 쓰기' }));
-      expect(within(sheet).getByRole('textbox', { name: '메모 2' })).toHaveValue('구절에 연결한 메모');
+      expect(within(pane).getByRole('textbox', { name: '메모 2' })).toHaveValue('구절에 연결한 메모');
     } finally {
       selection.removeAllRanges();
       save.mockRestore();
     }
+  });
+
+  test('A4 메모만 있는 보고서는 목록과 예시 사례를 거쳐도 보존된다', async () => {
+    render(<App />);
+    await act(async () => { await Promise.resolve(); });
+    openNewBlankInEditor();
+
+    fireEvent.click(screen.getByRole('button', { name: '+메모' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '메모 1' }), { target: { value: '메모로 시작한 합성 보고서' } });
+    fireEvent.click(screen.getByRole('button', { name: '문서 목록' }));
+    expect(screen.getByTestId('home-doc-count')).toHaveTextContent('1건');
+
+    fireEvent.click(screen.getByRole('button', { name: '예시 사례 불러오기' }));
+    fireEvent.click(screen.getByText('새 보고서', { exact: true }));
+    expect(screen.getByRole('textbox', { name: '메모 1' })).toHaveValue('메모로 시작한 합성 보고서');
   });
 
   test('keeps a written draft compact and reopens a text-only draft saved before lastStep', async () => {
@@ -2763,6 +2784,48 @@ describe('ADR Note workspace & home library integration', () => {
       expect(title.textContent).toBe('리뷰 중 사용자가 수정한 합성 제목');
       expect(within(rightPane).getByText('사용자가 리뷰 중 새로 조회한 합성 문헌 근거')).toBeInTheDocument();
       expect(within(rightPane).queryByText('리뷰 시작 시점의 오래된 합성 문헌 근거')).not.toBeInTheDocument();
+    } finally {
+      chat.mockRestore();
+      lookup.mockRestore();
+      evaluate.mockRestore();
+    }
+  });
+
+  test('리뷰를 기다리는 동안 쓰기에서 추가한 메모가 리뷰 완료 뒤에도 남는다', async () => {
+    let finishReview!: (result: tauriBridge.LlmChatSafeResult) => void;
+    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementationOnce(
+      () => new Promise((resolve) => { finishReview = resolve; }),
+    );
+    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([]);
+    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
+
+    try {
+      render(<App />);
+      await act(async () => { await Promise.resolve(); });
+      loadSamplesAndOpenFirstFromHome();
+      const panel = document.getElementById('rightPane')!;
+      fireEvent.click(within(panel).getByRole('button', { name: '자동 판정' }));
+      await waitFor(() => expect(chat).toHaveBeenCalledOnce());
+
+      fireEvent.click(screen.getByRole('button', { name: '① 쓰기' }));
+      fireEvent.click(screen.getByRole('button', { name: '+메모' }));
+      fireEvent.change(screen.getByRole('textbox', { name: '메모 1' }), {
+        target: { value: '리뷰를 기다리며 작성한 합성 메모' },
+      });
+
+      await act(async () => {
+        finishReview({
+          ok: true,
+          data: {
+            reply: '```adr-update\n{"opinion":"리뷰에서 새로 작성한 합성 검토의견"}\n```',
+            providerUsed: 'test',
+            phiMasked: false,
+          },
+        });
+      });
+
+      await waitFor(() => expect(screen.getByTestId('opinion-editor')).toHaveTextContent('리뷰에서 새로 작성한 합성 검토의견'));
+      expect(screen.getByRole('textbox', { name: '메모 1' })).toHaveValue('리뷰를 기다리며 작성한 합성 메모');
     } finally {
       chat.mockRestore();
       lookup.mockRestore();

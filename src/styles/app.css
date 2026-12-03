@@ -750,10 +750,11 @@
     background: var(--surface); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere;
   }
 
-  .a4-sec.a4-with-writing-notes { flex-flow: row wrap; align-items: flex-start; gap: 8px 12px; }
-  .a4-with-writing-notes > .a4-sec-head { flex: 0 0 100%; }
-  .a4-with-writing-notes > .a4-editor { flex: 3 1 252px; min-width: 0; }
-  .a4-writing-notes { flex: 1 1 130px; min-width: 0; display: grid; gap: 10px; }
+  .doc-pane.a4-with-writing-notes {
+    flex-flow: row wrap; align-items: flex-start; align-content: flex-start; justify-content: center; gap: 14px;
+  }
+  .a4-with-writing-notes > .a4-sheet { flex: 1 1 min(100%, 360px); min-width: 0; }
+  .a4-writing-notes { flex: 1 1 158px; min-width: 0; max-width: 180px; display: grid; gap: 10px; }
   .a4-sticky-note {
     position: relative; display: grid; gap: 5px; min-width: 0; padding: 8px 9px 10px;
     color: #4c3813; background: #fff1ab; border: 1px solid #d1aa48; border-radius: 2px 2px 9px 2px;
@@ -773,11 +774,34 @@
   .a4-sticky-note textarea::placeholder { color: #685123; }
   .a4-sticky-note textarea:focus-visible { outline: 1px solid #8b5a24; border-radius: 4px; }
   .a4-sticky-anchor { display: grid; justify-items: start; gap: 4px; font-size: 11px; overflow-wrap: anywhere; }
-  .a4-sticky-anchor q { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .a4-sticky-note.linked { cursor: pointer; }
+  .a4-sticky-mention {
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+    max-width: 100%; padding: 0; background: transparent; border: 0;
+    color: #1744a3; font-size: inherit; font-weight: 700; text-align: left; overflow-wrap: anywhere;
+  }
+  button.a4-sticky-mention:hover { text-decoration: underline; }
   .a4-sticky-anchor small { font-size: inherit; }
-  .a4-sticky-anchor .btn-xs { background: #fff8d0; border-color: #b18b39; color: #4c3813; }
-  .a4-editor::highlight(adr-writing-note) { background-color: #ffdf72; color: #33250a; }
-  .a4-editor::highlight(adr-writing-note-active) { background-color: #efa93e; color: #33250a; }
+  .a4-editor::highlight(adr-writing-note), .a4-editor::highlight(adr-writing-note-active) {
+    background-color: #fff1af; color: #33250a;
+  }
+  .a4-editor::highlight(adr-writing-note-active) { text-decoration: underline #9b4b13; }
+  .a4-note-connectors {
+    position: fixed; z-index: 15; pointer-events: none; overflow: hidden;
+    fill: none; stroke: #a6470a; stroke-width: 1.5; stroke-dasharray: 4 4;
+  }
+  .a4-note-connectors .active { stroke-width: 2.25; }
+  .a4-note-bounce-text {
+    position: fixed; z-index: 16; pointer-events: none; white-space: pre; color: #783306;
+    animation: a4-note-text-hop 460ms ease-in-out both;
+  }
+  @keyframes a4-note-text-hop {
+    0%, 100% { transform: translateY(0); opacity: 0; }
+    15% { opacity: 1; }
+    40% { transform: translateY(-9px); opacity: 1; }
+    72% { transform: translateY(-3px); opacity: .8; }
+  }
+  @media (prefers-reduced-motion: reduce) { .a4-note-bounce-text { display: none; } }
 
   /* BLANK SHEET MODE (TRULY CLEAN WHITE PAGE) */
   .blank-helper-bar { display: none; justify-content: flex-end; gap: 6px; margin-bottom: -6px; }

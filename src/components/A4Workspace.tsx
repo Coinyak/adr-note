@@ -201,6 +201,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
     ? curCase.originalDetail ?? curCase.detail
     : curCase.detail;
   const writingNotes = curCase.writingNotes ?? EMPTY_WRITING_NOTES;
+  const writingBodyVisible = curStep === 1 && reportConfig.sections.detail;
 
   useEffect(() => {
     if (titleRef.current && document.activeElement !== titleRef.current) {
@@ -505,7 +506,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   };
 
   return (
-    <section className="doc-pane" id="docPane">
+    <section className={`doc-pane${writingBodyVisible && writingNotes.length > 0 ? ' a4-with-writing-notes' : ''}`} id="docPane">
       {toolbarHost && createPortal(<>
       <div className="step-bar-card">
         <div className="step-pills">
@@ -531,6 +532,9 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         </div>
 
         <div className="step-cta-group">
+          {writingBodyVisible && (
+            <button type="button" className="btn-ghost-sm" onClick={() => onAddWritingNote()}>+메모</button>
+          )}
           {reviewStale && (
             <span className="review-stale-badge">리뷰 이후 변경됨</span>
           )}
@@ -693,12 +697,11 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
           <button type="button" className="btn-xs" onClick={() => onUpdateCase((p) => ({ ...p, showOpinion: !(p.writeShowOpinion ?? p.showOpinion), writeShowOpinion: !(p.writeShowOpinion ?? p.showOpinion) }))}>+ 검토의견</button>
         </div>
 
-        {curStep === 1 && reportConfig.sections.detail && (
+        {writingBodyVisible && (
           <A4WritingTools
             key={curCase.id}
             body={displayedDetail}
             settings={writingSettings}
-            onAddNote={onAddWritingNote}
             onSave={onSaveWritingSettings}
             onGenerate={onGenerateWritingDraft}
             onApply={onApplyWritingDraft}
@@ -968,7 +971,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
 
         {/* 3. 상세내용 */}
         {reportConfig.sections.detail && (
-          <div className={`a4-sec${curStep === 1 && writingNotes.length > 0 ? ' a4-with-writing-notes' : ''}`} data-asec="detail">
+          <div className="a4-sec" data-asec="detail">
             <div className="a4-sec-head">
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 <div className="a4-sec-title">3. 상세내용</div>
@@ -1098,22 +1101,6 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                   );
                 })}
               </div>
-            )}
-            {curStep === 1 && (
-              <A4WritingNotes
-                key={curCase.id}
-                body={displayedDetail}
-                editorRef={detailRef}
-                notes={writingNotes}
-                onChange={(id, text) => onUpdateCase((current) => ({
-                  ...current,
-                  writingNotes: current.writingNotes?.map((note) => note.id === id ? { ...note, text } : note),
-                }))}
-                onRemove={(id) => onUpdateCase((current) => ({
-                  ...current,
-                  writingNotes: current.writingNotes?.filter((note) => note.id !== id),
-                }), true)}
-              />
             )}
           </div>
         )}
@@ -1944,6 +1931,22 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
           </div>
         )}
       </article>
+      {writingBodyVisible && (
+        <A4WritingNotes
+          key={curCase.id}
+          body={displayedDetail}
+          editorRef={detailRef}
+          notes={writingNotes}
+          onChange={(id, text) => onUpdateCase((current) => ({
+            ...current,
+            writingNotes: current.writingNotes?.map((note) => note.id === id ? { ...note, text } : note),
+          }))}
+          onRemove={(id) => onUpdateCase((current) => ({
+            ...current,
+            writingNotes: current.writingNotes?.filter((note) => note.id !== id),
+          }), true)}
+        />
+      )}
 
     </section>
   );

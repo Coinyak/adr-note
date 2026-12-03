@@ -35,6 +35,31 @@ describe('A4 본문 메모 위치', () => {
     expect(findWritingAnchor(first, anchor)).toBeNull();
   });
 
+  test('문서 경계가 같아졌다는 이유만으로 삭제한 반복 구절을 다른 문장에 연결하지 않는다', () => {
+    const editor = document.createElement('div');
+    editor.textContent = '가상약 A 발진 기록\n가상약 B 발진 기록';
+    const selection = document.createRange();
+    const start = editor.textContent.lastIndexOf('발진 기록');
+    selection.setStart(editor.firstChild!, start);
+    selection.setEnd(editor.firstChild!, start + '발진 기록'.length);
+    const anchor = captureWritingAnchor(editor, selection)!;
+
+    expect(findWritingAnchor('가상약 A 발진 기록', anchor)).toBeNull();
+  });
+
+  test('뒷부분이 같은 반복 구절도 원래의 앞부분이 사라지면 재연결하지 않는다', () => {
+    const editor = document.createElement('div');
+    const suffix = ' 같은 서식으로 추적 경과를 기록하고 추가 확인 결과를 남깁니다. 참고 문장이 더 이어집니다.';
+    editor.textContent = `가상약 A 발진 기록${suffix}\n가상약 B 발진 기록${suffix}`;
+    const selection = document.createRange();
+    const start = editor.textContent.indexOf('발진 기록');
+    selection.setStart(editor.firstChild!, start);
+    selection.setEnd(editor.firstChild!, start + '발진 기록'.length);
+    const anchor = captureWritingAnchor(editor, selection)!;
+
+    expect(findWritingAnchor(`가상약 B 발진 기록${suffix}`, anchor)).toBeNull();
+  });
+
   test('여러 줄에 걸쳐 고른 구절을 개행이 삽입된 본문에서 찾는다', () => {
     const editor = document.createElement('div');
     editor.innerHTML = '<div>여러 줄</div><div>에 걸친 구절</div>';
