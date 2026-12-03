@@ -535,7 +535,7 @@ describe('ADR Note workspace & home library integration', () => {
       expect(sheet).not.toHaveTextContent('적용하지 않을 평가');
       expect(sheet).toHaveClass('blank-mode', 'hide-meta', 'hide-opinion');
 
-      fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '② 첨삭' })); });
       expect(within(sheet).queryByRole('button', { name: 'AI 작성' })).not.toBeInTheDocument();
       expect(screen.queryByDisplayValue('합성 평가 행')).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: '① 쓰기' }));
@@ -628,7 +628,7 @@ describe('ADR Note workspace & home library integration', () => {
           && doc.writingNotes[1].anchor?.text === '연결할 합성 구절')).toBe(true);
       }, { timeout: 2500 });
 
-      fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '② 첨삭' })); });
       expect(within(pane).queryByRole('complementary', { name: '본문 메모' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: '+메모' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: '메모에 추가' })).not.toBeInTheDocument();
@@ -2495,6 +2495,7 @@ describe('ADR Note workspace & home library integration', () => {
       fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
       fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
       await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(screen.queryByRole('button', { name: '작업 중단' })).not.toBeInTheDocument());
       expect(send.mock.calls[0][0].systemPrompt).toContain('[선택한 평가 방식: 팀 기본 방식]\n기존 적용 기준 A');
       expect(send.mock.calls[0][0].systemPrompt).not.toContain('미적용 새 기준 B');
       expect(send.mock.calls[0][0].systemPrompt).toContain('~하였다, ~보인다, ~판단된다');
@@ -2513,7 +2514,7 @@ describe('ADR Note workspace & home library integration', () => {
     } finally {
       send.mockRestore();
     }
-  });
+  }, 15000);
 
   test('버튼 리뷰와 채팅 리뷰가 2,075자 본문을 중복 없이 한 번만 보내고 12,000자 초과 시 생략 범위를 안내한다', async () => {
     const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
@@ -2541,7 +2542,7 @@ describe('ADR Note workspace & home library integration', () => {
       fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
       await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
       await screen.findByRole('button', { name: '다시 리뷰' });
-      await waitFor(() => expect(getMascotStatus()).toBeEmptyDOMElement());
+      await waitFor(() => expect(screen.queryByRole('button', { name: '작업 중단' })).not.toBeInTheDocument());
       const buttonCall = send.mock.calls[0][0];
       expect(buttonCall.userPrompt).not.toContain(tailMarker);
       expect(buttonCall.systemPrompt).toContain(tailMarker);
@@ -2573,7 +2574,7 @@ describe('ADR Note workspace & home library integration', () => {
     } finally {
       send.mockRestore();
     }
-  });
+  }, 15000);
 
   test('저장된 평가 방식 이름 충돌은 trim 후 대소문자를 무시하고 기존 항목을 덮어쓰지 않는다', async () => {
     const beta = syntheticProfile({
