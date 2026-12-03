@@ -41,6 +41,14 @@ import {
   sendLlmChatSafe,
   type PersistedSettings,
 } from './services/tauriBridge';
+import {
+  applyA4WritingDraft,
+  buildA4WritingSystemPrompt,
+  DEFAULT_WRITING_SETTINGS,
+  normalizeWritingSettings,
+  type WritingDraftResult,
+} from './utils/a4Writing';
+import { captureWritingAnchor } from './utils/writingNotes';
 import './styles/app.css';
 import type {
   AdrCase,
@@ -74,6 +82,7 @@ import type {
   StyleRuleScope,
   UserRefItem,
   WorkflowStep,
+  WritingNoteAnchor,
 } from './types/adr';
 import {
   applyDeterministicOpinionStyle,
@@ -354,6 +363,7 @@ export const App: React.FC = () => {
   const [patientInfoSets, setPatientInfoSets] = useState<PatientInfoSet[]>([]);
   const [patientSetTrigger, setPatientSetTrigger] = useState<HTMLButtonElement | null>(null);
   const [docStyle, setDocStyle] = useState<DocStyle>(DEFAULT_DOC_STYLE);
+  const [writingSettings, setWritingSettings] = useState(DEFAULT_WRITING_SETTINGS);
   const [cases, setCases] = useState<AdrCase[]>([]);
   const [curCaseId, setCurCaseId] = useState<string>('');
   const [undoByCase, setUndoByCase] = useState<Record<string, AdrCase[]>>({});
@@ -407,7 +417,13 @@ export const App: React.FC = () => {
     patientNames: string[];
   } | null>(null);
   const [phiPreviewOpen, setPhiPreviewOpen] = useState(false);
-  const [selectionQuote, setSelectionQuote] = useState<{ text: string; left: number; top: number } | null>(null);
+  const [selectionQuote, setSelectionQuote] = useState<{
+    text: string;
+    left: number;
+    top: number;
+    caseId: string;
+    noteAnchor: WritingNoteAnchor | null;
+  } | null>(null);
 
   const pendingPhiResolveRef = useRef<((decision: { proceed: boolean; extraMaskTerms: string[] }) => void) | null>(null);
 
@@ -442,6 +458,7 @@ export const App: React.FC = () => {
     llmConfig,
     reportConfig,
     docStyle,
+    writingSettings,
     chatThreads,
   });
   const providerProbeSeqRef = useRef(0);
@@ -528,6 +545,8 @@ export const App: React.FC = () => {
         if (savedSettings?.docStyle) {
           setDocStyle(loadedDocStyle);
         }
+        const loadedWritingSettings = normalizeWritingSettings(savedSettings?.writingSettings);
+        setWritingSettings(loadedWritingSettings);
         const loadedThreads =
           savedSettings?.chatThreads && Array.isArray(savedSettings.chatThreads)
             ? savedSettings.chatThreads
@@ -551,6 +570,7 @@ export const App: React.FC = () => {
           llmConfig: loadedLlm,
           reportConfig: loadedCfg,
           docStyle: loadedDocStyle,
+          writingSettings: loadedWritingSettings,
           chatThreads: loadedThreads,
         };
 
@@ -627,16 +647,22 @@ export const App: React.FC = () => {
     const syncSelectionQuote = () => {
       const sel = window.getSelection();
       const txt = sel ? sel.toString().trim() : '';
-      if (txt.length >= 2 && sel && sel.rangeCount > 0) {
-        const rect = sel.getRangeAt(0).getBoundingClientRect();
+      const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+      const writingEditor = document.querySelector<HTMLElement>('[data-a4-writing-body]');
+      const noteAnchor = writingEditor && range ? captureWritingAnchor(writingEditor, range) : null;
+      if (range && (txt.length >= 2 || noteAnchor)) {
+        const rect = range.getBoundingClientRect();
         if (rect.width === 0 && rect.height === 0) {
           setSelectionQuote(null);
           return;
         }
+        const actionWidth = noteAnchor && txt.length >= 2 ? 210 : 110;
         setSelectionQuote({
           text: txt.slice(0, 120),
-          left: Math.max(16, Math.min(window.innerWidth - 130, rect.left + rect.width / 2 - 55)),
+          left: Math.max(16, Math.min(window.innerWidth - actionWidth - 16, rect.left + rect.width / 2 - actionWidth / 2)),
           top: Math.max(54, rect.top - 36),
+          caseId: curCaseIdRef.current,
+          noteAnchor,
         });
       } else {
         setSelectionQuote(null);
@@ -701,6 +727,7 @@ export const App: React.FC = () => {
           next.title.trim() ||
             next.detail.trim() ||
             next.opinion.trim() ||
+            next.writingNotes?.length ||
             next.adrRows.some((a) => !isPlaceholderText(a.term)) ||
             next.suspectRows.some((s) => !isPlaceholderText(s.drug))
         );
@@ -718,6 +745,11 @@ export const App: React.FC = () => {
 
   const updateCurCase = (updater: (prev: AdrCase) => AdrCase, pushUndo = false) => {
     updateCaseById(curCase.id, updater, pushUndo);
+  };
+
+  const addWritingNote = (anchor?: WritingNoteAnchor) => {
+    const note = { id: crypto.randomUUID(), text: '', ...(anchor ? { anchor } : {}) };
+    updateCurCase((current) => ({ ...current, writingNotes: [...(current.writingNotes ?? []), note] }), true);
   };
 
   const startMascotWork = (work: MascotWork) => {
@@ -1090,6 +1122,7 @@ export const App: React.FC = () => {
       !c.title.trim() &&
       !c.detail.trim() &&
       !c.opinion.trim() &&
+      !c.writingNotes?.length &&
       c.meta.length === 0 &&
       c.adrRows.length === 0 &&
       c.suspectRows.length === 0;
@@ -1131,7 +1164,10 @@ export const App: React.FC = () => {
   const loadSampleCases = () => {
     const existing = new Set(cases.map((c) => c.id));
     const samples = SAMPLE_CASES.filter((s) => !existing.has(s.id)).map((s) => rebuildCaseTexts(s, reportConfig, true));
-    const nextCases = [...samples, ...cases.filter((c) => !(c.isBlank && !c.detail.trim() && !c.title.trim()))];
+    const nextCases = [
+      ...samples,
+      ...cases.filter((c) => !(c.isBlank && !c.detail.trim() && !c.title.trim() && !c.writingNotes?.length)),
+    ];
     setCases(nextCases.length ? nextCases : cases);
     if (view === 'editor') {
       const first = samples[0] || SAMPLE_CASES.find((s) => existing.has(s.id));
@@ -1242,6 +1278,36 @@ export const App: React.FC = () => {
       return { live: retry, parsed: p2 };
     }
     return { live: first, parsed: p1 };
+  };
+
+  const generateA4WritingDraft = (body: string, memo: string, signal: AbortSignal): Promise<WritingDraftResult> => {
+    const userPrompt = [
+      body.trim() ? `[현재 A4 본문]\n${body.trim()}` : '',
+      memo.trim() ? `[추가 메모]\n${memo.trim()}` : '',
+    ].filter(Boolean).join('\n\n');
+    const currentSettings = latestSettingsRef.current.writingSettings ?? writingSettings;
+
+    return trackBackgroundWork(async () => {
+      const { live, parsed } = await callAiWithAdrJsonRetry({
+        actionLabel: 'A4 AI 작성',
+        systemPrompt: buildA4WritingSystemPrompt(currentSettings),
+        userPrompt,
+        patientNames: collectPatientNames(curCase, `${userPrompt}\n${currentSettings.instructions}`),
+        signal,
+      });
+      if (!live.ok) {
+        return {
+          ok: false,
+          message: live.offlinePreview
+            ? '웹 미리보기 모드입니다. 데스크톱 앱에서 AI를 연결하면 초안을 만들 수 있습니다.'
+            : live.error,
+        };
+      }
+      const text = parsed?.ok ? parsed.data.detail?.trim() : '';
+      return text
+        ? { ok: true, text }
+        : { ok: false, message: 'AI 응답에서 본문 초안을 읽지 못했습니다. 다시 만들어 주세요.' };
+    });
   };
 
   const applyCaseCausalityFromFacts = async (
@@ -2611,7 +2677,9 @@ export const App: React.FC = () => {
       }
       finalCase.reviewedHash = computeReviewHash(finalCase);
       updateCaseById(snap.id, (current) => (
-        isLatestReviewRequest() && !hasReviewSnapshotChanged(current) ? finalCase : current
+        isLatestReviewRequest() && !hasReviewSnapshotChanged(current)
+          ? { ...finalCase, writingNotes: current.writingNotes }
+          : current
       ));
 
       const pairEvals = finalCase.evalSummary.pairEvals || [];
@@ -3397,22 +3465,9 @@ export const App: React.FC = () => {
             appliedFields.push('제목');
           }
           if (parsed.data.detail) {
-            workingCase = {
-              ...workingCase,
-              detail: parsed.data.detail,
-              ...(effectiveScope === 'write' ? {
-                originalDetail: parsed.data.detail,
-                fixes: [],
-                editQuestions: [],
-                editQuestionItems: [],
-                pendingProposals: [],
-                reviewedAt: undefined,
-                reviewedHash: undefined,
-                aiCausalityNote: undefined,
-              } : {}),
-              customDetailEdited: true,
-              isBlank: false,
-            };
+            workingCase = effectiveScope === 'write'
+              ? applyA4WritingDraft(workingCase, parsed.data.detail)
+              : { ...workingCase, detail: parsed.data.detail, customDetailEdited: true, isBlank: false };
             appliedFields.push('상세내용');
           }
           if (parsed.data.opinion && effectiveScope !== 'write') {
@@ -3460,7 +3515,7 @@ export const App: React.FC = () => {
             workingCase = await applyCaseCausalityFromFacts(workingCase, policy, undefined, { recomputePairs: !parsed.data.causality?.pairs?.length });
             workingCase.timeline = buildTimelineFromCase(workingCase);
           }
-          updateCaseById(targetCaseId, () => workingCase, true);
+          updateCaseById(targetCaseId, (current) => ({ ...workingCase, writingNotes: current.writingNotes }), true);
 
           if (appliedFields.length > 0) {
             showToast(`A4 보고서(${appliedFields.join(', ')})에 반영했습니다.`);
@@ -3778,6 +3833,22 @@ export const App: React.FC = () => {
           }}
           docStyle={docStyle}
           onChangeDocStyle={updateDocStyle}
+          writingSettings={writingSettings}
+          onAddWritingNote={addWritingNote}
+          onSaveWritingSettings={(draft) => {
+            const next = normalizeWritingSettings(draft);
+            setWritingSettings(next);
+            persistSettings({ writingSettings: next });
+          }}
+          onGenerateWritingDraft={generateA4WritingDraft}
+          onApplyWritingDraft={(body, draft) => {
+            const current = casesRef.current.find((item) => item.id === curCase.id);
+            if (!current || curCaseIdRef.current !== current.id || (current.originalDetail ?? current.detail) !== body) return false;
+            updateCaseById(current.id, (item) => (
+              (item.originalDetail ?? item.detail) === body ? applyA4WritingDraft(item, draft) : item
+            ), true);
+            return true;
+          }}
           onUpdateCase={updateCurCase}
           onRunEdit={() => { void runEditProofread(); }}
           onRunReview={() => { void runReview(); }}
@@ -4056,27 +4127,45 @@ export const App: React.FC = () => {
       </main>
 
       {selectionQuote && (
-        <button
-          type="button"
-          className="float-quote-btn show"
-          style={{ left: selectionQuote.left, top: selectionQuote.top }}
-          onMouseDown={(e) => {
-            e.preventDefault();
-            setChatOpen(true);
-            if (composerRef.current) {
-              const span = document.createElement('span');
-              span.className = 'chat-inline-quote';
-              span.setAttribute('contenteditable', 'false');
-              span.textContent = `"${selectionQuote.text}"`;
-              composerRef.current.appendChild(span);
-              composerRef.current.appendChild(document.createTextNode(' '));
-              composerRef.current.focus();
-            }
-            setSelectionQuote(null);
-          }}
-        >
-          채팅에 추가
-        </button>
+        <div className="float-selection-actions" style={{ left: selectionQuote.left, top: selectionQuote.top }}>
+          {selectionQuote.text.length >= 2 && (
+            <button
+              type="button"
+              className="float-quote-btn"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                setChatOpen(true);
+                if (composerRef.current) {
+                  const span = document.createElement('span');
+                  span.className = 'chat-inline-quote';
+                  span.setAttribute('contenteditable', 'false');
+                  span.textContent = `"${selectionQuote.text}"`;
+                  composerRef.current.appendChild(span);
+                  composerRef.current.appendChild(document.createTextNode(' '));
+                  composerRef.current.focus();
+                }
+                setSelectionQuote(null);
+              }}
+            >
+              채팅에 추가
+            </button>
+          )}
+          {curStep === 1 && selectionQuote.caseId === curCase.id && selectionQuote.noteAnchor && (
+            <button
+              type="button"
+              className="float-quote-btn"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                if (!selectionQuote.noteAnchor) return;
+                addWritingNote(selectionQuote.noteAnchor);
+                window.getSelection()?.removeAllRanges();
+                setSelectionQuote(null);
+              }}
+            >
+              메모에 추가
+            </button>
+          )}
+        </div>
       )}
 
         </>

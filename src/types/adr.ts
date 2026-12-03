@@ -412,6 +412,20 @@ export interface OpinionParts {
   rechallenge: string;
 }
 
+export interface WritingNoteAnchor {
+  text: string;
+  start: number;
+  before: string;
+  after: string;
+  unique: boolean;
+}
+
+export interface WritingNote {
+  id: string;
+  text: string;
+  anchor?: WritingNoteAnchor;
+}
+
 export interface AdrCase {
   id: string;
   dateSort: string;
@@ -450,6 +464,7 @@ export interface AdrCase {
   citationAudits?: CitationAuditItem[];
   meddra: MeddraTag[];
   originalDetail?: string;
+  writingNotes?: WritingNote[];
   lastStep?: WorkflowStep;
   reviewedAt?: string;
   reviewedHash?: string;
@@ -476,6 +491,12 @@ export interface EvaluationProfile {
   evalTools: ReportConfig['evalTools'];
   opinionParts: ReportConfig['opinionParts'];
   ending: ReportConfig['ending'];
+}
+
+export interface WritingSettings {
+  format: 'timeline' | 'prose';
+  length: 'short' | 'standard' | 'detailed';
+  instructions: string;
 }
 
 export interface ReportConfig {

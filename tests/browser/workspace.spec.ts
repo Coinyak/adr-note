@@ -22,8 +22,8 @@ async function prepare(page: Page) {
       const marker = 'if (!isTauriEnv()) return { ok: false, offlinePreview: true };';
       if (!body.includes(marker)) throw new Error('Tauri bridge fallback changed; update the synthetic boundary fixture');
       const replacement = `if (!isTauriEnv()) {
-        window.__browserTestCalls = [...(window.__browserTestCalls || []), params.proofread ? 'proofread' : 'review'];
-        const update = params.proofread
+        window.__browserTestCalls = [...(window.__browserTestCalls || []), window.__browserTestWriting ? 'writing' : params.proofread ? 'proofread' : 'review'];
+        const update = window.__browserTestWriting ? { detail: '가상약 투여 후 발진을 기록했으며 추적 중이다.' } : params.proofread
           ? { edits: [{ orig: '추적보고', sugg: '추적 보고', type: 'spell', desc: '띄어쓰기' }] }
           : { detail: '리뷰가 본문을 덮어쓰면 안 됨', opinion: '합성 검토의견' };
         return { ok: true, data: { reply: '\`\`\`adr-update\\n' + JSON.stringify(update) + '\\n\`\`\`', providerUsed: 'synthetic', phiMasked: true } };
@@ -76,7 +76,6 @@ test('write, preview and apply one suggestion; review preserves both versions', 
   await expect(editor).toHaveText(original);
   expect(await page.evaluate(() => (window as any).__browserTestCalls)).toEqual(['proofread', 'review']);
   expect(unexpected).toEqual([]);
-  // Add the #35 AI-writing-to-A4 scenario here after that feature is integrated.
 });
 
 test('settings opens from library and document', async ({ page }, info) => {
@@ -121,5 +120,72 @@ test('narrow workspace keeps actions usable with long Korean content', async ({ 
   let detected = false;
   try { await insideViewport(settings); } catch { detected = true; }
   expect(detected).toBe(true);
+  expect(unexpected).toEqual([]);
+});
+
+
+test('AI writing preview requires acceptance and blocks stale drafts', async ({ page }, info) => {
+  const unexpected = await prepare(page);
+  await page.evaluate(() => { (window as any).__browserTestWriting = true; });
+  await page.getByTestId('home-new-doc').click();
+  const editor = page.locator('[data-asec="detail"] .a4-editor[contenteditable="true"]');
+  const source = '가상약을 투여한 뒤 발진을 기록했다.';
+  const draft = '가상약 투여 후 발진을 기록했으며 추적 중이다.';
+  await editor.fill(source);
+  await page.getByRole('button', { name: 'AI 작성', exact: true }).click();
+  const writing = page.getByRole('region', { name: 'AI 작성' });
+  expect(await page.evaluate(() => (window as any).__browserTestCalls ?? [])).toEqual([]);
+  await writing.getByRole('button', { name: '초안 만들기' }).click();
+  await expect(writing.getByText(draft)).toBeVisible();
+  await expect(editor).toHaveText(source);
+  await page.screenshot({ path: info.outputPath('writing-preview.png') });
+  await writing.getByRole('button', { name: '본문에 적용' }).click();
+  await expect(editor).toHaveText(draft);
+  await page.getByRole('button', { name: 'AI 작성', exact: true }).click();
+  await writing.getByRole('button', { name: '초안 만들기' }).click();
+  await expect(writing.getByText(draft)).toBeVisible();
+  await editor.fill('사용자가 새로 수정한 합성 본문');
+  await expect(writing.getByRole('button', { name: '본문에 적용' })).toBeDisabled();
+  await expect(writing.getByRole('status')).toHaveText('본문이 바뀌었습니다. 초안을 다시 만들어 주세요.');
+  await expect(editor).toHaveText('사용자가 새로 수정한 합성 본문');
+  expect(await page.evaluate(() => (window as any).__browserTestCalls)).toEqual(['writing', 'writing']);
+  expect(unexpected).toEqual([]);
+});
+
+test('linked writing note stays usable in a narrow workspace and survives step changes', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  const unexpected = await prepare(page);
+  await page.getByTestId('home-new-doc').click();
+  const editor = page.locator('[data-asec="detail"] .a4-editor[contenteditable="true"]');
+  const source = '앞 문장. 연결할 합성 구절. 뒤 문장.';
+  await editor.fill(source);
+  await editor.evaluate((el) => {
+    const text = el.firstChild!;
+    const start = text.textContent!.indexOf('연결할 합성 구절');
+    const range = document.createRange();
+    range.setStart(text, start);
+    range.setEnd(text, start + '연결할 합성 구절'.length);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+  await page.getByRole('button', { name: '메모에 추가' }).click();
+  const notes = page.getByRole('complementary', { name: '본문 메모' });
+  const note = notes.getByRole('textbox', { name: '메모 1' });
+  await note.fill('좁은 화면에서도 보이는 긴 합성 메모입니다. 연결된 구절과 내용을 확인합니다.');
+  const mention = notes.getByRole('button', { name: '@연결할 합성 구절' });
+  await expect(mention).toBeVisible();
+  await mention.scrollIntoViewIfNeeded();
+  await insideViewport(mention);
+  await insideViewport(note);
+  await mention.click();
+  await expect(mention).toHaveAttribute('aria-current', 'location');
+  await expect(editor).toHaveText(source);
+  await page.screenshot({ path: info.outputPath('linked-note-narrow.png') });
+  await page.getByRole('button', { name: '② 첨삭', exact: true }).click();
+  await expect(notes).toHaveCount(0);
+  await page.getByRole('button', { name: '① 쓰기', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: '메모 1' })).toHaveValue('좁은 화면에서도 보이는 긴 합성 메모입니다. 연결된 구절과 내용을 확인합니다.');
   expect(unexpected).toEqual([]);
 });

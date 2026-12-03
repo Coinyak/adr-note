@@ -7,7 +7,7 @@ import {
   KAERS_SAE_OPTS,
   kpicUrl,
 } from '../constants/kaers';
-import type { AdrCase, DocFont, DocStyle, FixSuggestion, ReportConfig, StyleRuleScope, WorkflowStep } from '../types/adr';
+import type { AdrCase, DocFont, DocStyle, FixSuggestion, ReportConfig, StyleRuleScope, WorkflowStep, WritingNote, WritingSettings } from '../types/adr';
 import {
   computeReviewHash,
   isEndBeforeStart,
@@ -31,6 +31,9 @@ import { getActiveEvaluationProfile } from '../utils/reportConfig';
 import { formatDateDigits, formatMeddraKoCode } from '../utils/ruleEngine';
 import { updatePatientInfoValue } from '../utils/patientInfo';
 import { calculateRubyLabelLayout, getRubyNaturalWidth, toRubyCssPixels } from '../utils/rubyLayout';
+import type { WritingDraftResult } from '../utils/a4Writing';
+import { A4WritingNotes } from './A4WritingNotes';
+import { A4WritingTools } from './A4WritingTools';
 import { NaranjoItemList, PairEvalGrid } from './PairEvalDetail';
 
 export const DOC_FONT_STACKS: Record<DocFont, { label: string; stack: string }> = {
@@ -39,6 +42,8 @@ export const DOC_FONT_STACKS: Record<DocFont, { label: string; stack: string }> 
   myeongjo: { label: '명조', stack: "'AppleMyungjo', 'Nanum Myeongjo', 'NanumMyeongjo', 'Batang', serif" },
   mono: { label: '고정폭', stack: "'D2Coding', 'SF Mono', Menlo, Consolas, monospace" },
 };
+
+const EMPTY_WRITING_NOTES: WritingNote[] = [];
 
 const OPINION_STYLE_SCOPE_DESCRIPTIONS: Record<StyleRuleScope, string> = {
   case: '앱을 열어 둔 동안 이 보고서에서만 규칙을 사용합니다.',
@@ -75,6 +80,11 @@ interface A4WorkspaceProps {
   onOpenPatientInfoSets: (trigger: HTMLButtonElement) => void;
   docStyle: DocStyle;
   onChangeDocStyle: (next: DocStyle) => void;
+  writingSettings: WritingSettings;
+  onAddWritingNote: () => void;
+  onSaveWritingSettings: (settings: WritingSettings) => void;
+  onGenerateWritingDraft: (body: string, memo: string, signal: AbortSignal) => Promise<WritingDraftResult>;
+  onApplyWritingDraft: (body: string, draft: string) => boolean;
   onUpdateCase: (updater: (prev: AdrCase) => AdrCase, pushUndo?: boolean) => void;
   onRunEdit: () => void;
   onRunReview: () => void;
@@ -121,6 +131,11 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   onOpenPatientInfoSets,
   docStyle,
   onChangeDocStyle,
+  writingSettings,
+  onAddWritingNote,
+  onSaveWritingSettings,
+  onGenerateWritingDraft,
+  onApplyWritingDraft,
   onUpdateCase,
   onRunEdit,
   onRunReview,
@@ -185,6 +200,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const displayedDetail = curStep === 1
     ? curCase.originalDetail ?? curCase.detail
     : curCase.detail;
+  const writingNotes = curCase.writingNotes ?? EMPTY_WRITING_NOTES;
+  const writingBodyVisible = curStep === 1 && reportConfig.sections.detail;
 
   useEffect(() => {
     if (titleRef.current && document.activeElement !== titleRef.current) {
@@ -489,7 +506,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   };
 
   return (
-    <section className="doc-pane" id="docPane">
+    <section className={`doc-pane${writingBodyVisible && writingNotes.length > 0 ? ' a4-with-writing-notes' : ''}`} id="docPane">
       {toolbarHost && createPortal(<>
       <div className="step-bar-card">
         <div className="step-pills">
@@ -515,6 +532,9 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         </div>
 
         <div className="step-cta-group">
+          {writingBodyVisible && (
+            <button type="button" className="btn-ghost-sm" onClick={() => onAddWritingNote()}>+메모</button>
+          )}
           {reviewStale && (
             <span className="review-stale-badge">리뷰 이후 변경됨</span>
           )}
@@ -676,6 +696,17 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
           )}
           <button type="button" className="btn-xs" onClick={() => onUpdateCase((p) => ({ ...p, showOpinion: !(p.writeShowOpinion ?? p.showOpinion), writeShowOpinion: !(p.writeShowOpinion ?? p.showOpinion) }))}>+ 검토의견</button>
         </div>
+
+        {writingBodyVisible && (
+          <A4WritingTools
+            key={curCase.id}
+            body={displayedDetail}
+            settings={writingSettings}
+            onSave={onSaveWritingSettings}
+            onGenerate={onGenerateWritingDraft}
+            onApply={onApplyWritingDraft}
+          />
+        )}
 
         <div className="a4-doc-head">
           <div style={{ flex: 1, minWidth: 0 }}>
@@ -974,6 +1005,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
               spellCheck={false}
               data-placeholder="경과를 입력하거나 AI 도우미에 EMR을 붙여넣으세요."
               aria-label={curStep === 1 ? '쓰기 원문' : '상세내용'}
+              data-a4-writing-body={curStep === 1 ? true : undefined}
               onCompositionStart={() => { composingRef.current = true; }}
               onCompositionEnd={(e) => {
                 composingRef.current = false;
@@ -1899,6 +1931,22 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
           </div>
         )}
       </article>
+      {writingBodyVisible && (
+        <A4WritingNotes
+          key={curCase.id}
+          body={displayedDetail}
+          editorRef={detailRef}
+          notes={writingNotes}
+          onChange={(id, text) => onUpdateCase((current) => ({
+            ...current,
+            writingNotes: current.writingNotes?.map((note) => note.id === id ? { ...note, text } : note),
+          }))}
+          onRemove={(id) => onUpdateCase((current) => ({
+            ...current,
+            writingNotes: current.writingNotes?.filter((note) => note.id !== id),
+          }), true)}
+        />
+      )}
 
     </section>
   );
