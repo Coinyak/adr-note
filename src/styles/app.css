@@ -2015,7 +2015,7 @@
 
 /* 타임라인: 동시각 그룹화 + 의심약 명확 강조 + 병용약 접기 */
 .tl-time { display: flex; flex-direction: column; gap: 1px; }
-.tl-clock { font-size: 11.5px; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; }
+.tl-clock { font-size: 14px; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; }
 .tl-simultaneous-badge {
   display: inline-block; margin-bottom: 4px; padding: 1px 6px; border-radius: 99px;
   font-size: 10px; font-weight: 700; color: var(--ink-soft);
@@ -2023,19 +2023,16 @@
 }
 .tl-group-list { display: flex; flex-direction: column; gap: 5px; }
 .tl-entry {
-  padding: 4px 7px; border-radius: 6px; border-left: 2.5px solid var(--border);
+  padding: 2px 5px; border-radius: 6px;
   background: color-mix(in srgb, var(--surface-sub) 60%, transparent);
 }
 .tl-entry.suspect {
-  border-left: 3.5px solid var(--accent);
   background: color-mix(in srgb, var(--accent-soft) 68%, var(--surface));
 }
 .tl-entry.adr {
-  border-left: 3px solid var(--red);
   background: color-mix(in srgb, var(--red-bg) 52%, var(--surface));
 }
 .tl-entry.adr.recovered {
-  border-left: 3px solid var(--green);
   background: color-mix(in srgb, var(--green-bg) 52%, var(--surface));
 }
 .tl-entry.concom { opacity: .88; }
@@ -2086,3 +2083,7 @@
   background: var(--surface-sub); color: var(--ink-muted);
   font-size: 11.5px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
 }
+
+.htl-clock { font-size: 14px; color: var(--ink); font-variant-numeric: tabular-nums; }
+
+.tl-pin.day-only { outline: 2px dashed var(--ink-muted); outline-offset: 3px; }

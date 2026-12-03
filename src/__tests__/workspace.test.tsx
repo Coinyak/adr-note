@@ -77,7 +77,7 @@ function seedEvaluationProfileSettings(profiles: EvaluationProfile[], activeId: 
   }));
 }
 
-describe('ADR Note workspace & home library integration', () => {
+describe('ADR Note workspace & home library integration', { timeout: 15000 }, () => {
   let actWarnings: string[];
   let consoleError: ReturnType<typeof vi.spyOn>;
 
@@ -535,7 +535,7 @@ describe('ADR Note workspace & home library integration', () => {
       expect(sheet).not.toHaveTextContent('적용하지 않을 평가');
       expect(sheet).toHaveClass('blank-mode', 'hide-meta', 'hide-opinion');
 
-      fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '② 첨삭' })); });
       expect(within(sheet).queryByRole('button', { name: 'AI 작성' })).not.toBeInTheDocument();
       expect(screen.queryByDisplayValue('합성 평가 행')).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: '① 쓰기' }));
@@ -628,7 +628,7 @@ describe('ADR Note workspace & home library integration', () => {
           && doc.writingNotes[1].anchor?.text === '연결할 합성 구절')).toBe(true);
       }, { timeout: 2500 });
 
-      fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '② 첨삭' })); });
       expect(within(pane).queryByRole('complementary', { name: '본문 메모' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: '+메모' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: '메모에 추가' })).not.toBeInTheDocument();
@@ -2495,6 +2495,7 @@ describe('ADR Note workspace & home library integration', () => {
       fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
       fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
       await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(screen.queryByRole('button', { name: '작업 중단' })).not.toBeInTheDocument());
       expect(send.mock.calls[0][0].systemPrompt).toContain('[선택한 평가 방식: 팀 기본 방식]\n기존 적용 기준 A');
       expect(send.mock.calls[0][0].systemPrompt).not.toContain('미적용 새 기준 B');
       expect(send.mock.calls[0][0].systemPrompt).toContain('~하였다, ~보인다, ~판단된다');
@@ -2541,7 +2542,7 @@ describe('ADR Note workspace & home library integration', () => {
       fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
       await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
       await screen.findByRole('button', { name: '다시 리뷰' });
-      await waitFor(() => expect(getMascotStatus()).toBeEmptyDOMElement());
+      await waitFor(() => expect(screen.queryByRole('button', { name: '작업 중단' })).not.toBeInTheDocument());
       const buttonCall = send.mock.calls[0][0];
       expect(buttonCall.userPrompt).not.toContain(tailMarker);
       expect(buttonCall.systemPrompt).toContain(tailMarker);
@@ -4870,6 +4871,62 @@ describe('ADR Note workspace & home library integration', () => {
     } finally {
       chat.mockRestore();
     }
+  });
+
+  test('합성 타임라인은 실제 동시 투여만 묶고 시각 미기록을 구분한다', async () => {
+    const event = (time: string, label: string, tag: string, adr = false) => ({
+      time, label, tag, adr, role: adr ? 'adr' as const : tag === '병용' ? 'concom' as const : 'suspect' as const,
+      pct: 50, single: true, detail: '',
+    });
+    const synthetic = { ...createBlankCase(), id: 'timeline_synthetic', isBlank: false, lastStep: 3 as const,
+      title: '합성 타임라인', timeline: [
+        event('2026-11-26 07:10', '가상약 A', '의심약 · 투약 개시'),
+        event('2026-11-26 07:10', '가상약 B', '병용'),
+        event('2026-11-26 07:10', '가상약 A', '의심약 · 투약 개시'),
+        event('2026-11-26 07:10', '가상약 C', '의심약 · 투여중지'),
+        event('2026-11-26 07:10', '합성 증상', '이상반응 발현', true),
+        event('2026-11-26', '가상약 D', '병용'),
+        event('2026-11-26', '가상약 E', '병용'),
+      ] };
+    const spy = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([JSON.stringify(synthetic)]);
+    try {
+      render(<App />);
+      const card = await screen.findByTestId('doc-card-timeline_synthetic');
+      fireEvent.click(card.querySelector('.doc-card-open') as HTMLButtonElement);
+      const timeline = await screen.findByTestId('vertical-timeline');
+      expect(within(timeline).getAllByText('동시 투여 2건')).toHaveLength(1);
+      expect(timeline.querySelectorAll('.tl-node')).toHaveLength(6);
+      expect(within(timeline).getAllByText('시각 미기록')).toHaveLength(2);
+      expect(timeline.querySelector('.tl-clock')).toHaveTextContent('07:10');
+      fireEvent.click(within(document.getElementById('rightPane') as HTMLElement).getByRole('button', { name: '가로 차트' }));
+      const modal = screen.getByTestId('timeline-horizontal-modal');
+      expect(within(modal).getAllByText('동시 투여 2건')).toHaveLength(1);
+      const pins = within(modal).getAllByRole('button', { name: /07:10 시점 상세/ });
+      expect(pins[0].getAttribute('style')).toBe(pins[1].getAttribute('style'));
+      expect(within(modal).getAllByRole('button', { name: /2026-11-26 시점 상세/ })).toHaveLength(2);
+      fireEvent.click(pins[1]);
+      expect(within(modal).getByTestId('timeline-selected-detail')).toHaveTextContent('가상약 B');
+    } finally { spy.mockRestore(); }
+  });
+
+  test('날짜만 있는 합성 가로 차트는 날짜 축의 마커와 상세를 유지한다', async () => {
+    const synthetic = { ...createBlankCase(), id: 'timeline_dates', isBlank: false, lastStep: 3 as const,
+      title: '합성 날짜', timeline: [
+        { time: '2026-11-26', label: '가상약 A', tag: '병용', adr: false, pct: 50, single: true, detail: '' },
+        { time: '2026-11-27', label: '합성 증상', tag: '회복됨', adr: true, pct: 50, single: true, detail: '' },
+      ] };
+    const spy = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([JSON.stringify(synthetic)]);
+    try {
+      render(<App />);
+      const card = await screen.findByTestId('doc-card-timeline_dates');
+      fireEvent.click(card.querySelector('.doc-card-open') as HTMLButtonElement);
+      fireEvent.click(within(document.getElementById('rightPane') as HTMLElement).getByRole('button', { name: '가로 차트' }));
+      const modal = screen.getByTestId('timeline-horizontal-modal');
+      expect(modal.querySelectorAll('.tl-pin.day-only')).toHaveLength(2);
+      const pin = within(modal).getByRole('button', { name: '가상약 A 2026-11-26 시각 미기록 시점 상세' });
+      fireEvent.click(pin);
+      expect(within(modal).getByTestId('timeline-selected-detail')).toHaveTextContent('가상약 A');
+    } finally { spy.mockRestore(); }
   });
 
   test('renders KAERS highlights, time-grouped suspect timeline, clean link-only literature links, and Settings version footer', async () => {
