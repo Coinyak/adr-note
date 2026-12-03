@@ -34,7 +34,7 @@ try {
   } else {
     const settings = JSON.parse(await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('read_settings_cmd')));
     assert.equal(settings.onboardingDone, true, 'Baseline onboarding setting did not survive upgrade');
-    await page.getByRole('button', { name: /합성 업그레이드 문서/ }).click();
+    await page.locator('button.doc-card-open').filter({ hasText: '합성 업그레이드 문서' }).click();
     assert.equal(await page.locator('[data-asec="detail"] .a4-editor').innerText(), phase === 'verify' ? '합성 업그레이드 본문입니다.' : '합성 업그레이드 후 수정했습니다.');
     if (phase === 'verify') {
       await page.locator('[data-asec="detail"] .a4-editor').fill('합성 업그레이드 후 수정했습니다.');

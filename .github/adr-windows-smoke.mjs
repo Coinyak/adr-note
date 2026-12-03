@@ -235,7 +235,7 @@ try {
     await reopened.getByTestId('home-new-doc').waitFor();
     const settings = JSON.parse(await reopened.evaluate(() => window.__TAURI_INTERNALS__.invoke('read_settings_cmd')));
     assert.equal(settings.llmConfig.customBaseUrl, baseUrl + '/v1');
-    await reopened.getByRole('button', { name: /합성 저장 확인 문서/ }).click();
+    await reopened.locator('button.doc-card-open').filter({ hasText: '합성 저장 확인 문서' }).click();
     await reopened.getByLabel('쓰기 원문').waitFor();
     assert.equal(await reopened.getByLabel('쓰기 원문').innerText(), '합성 문서 본문: 재실행 후에도 유지됩니다.');
     await screenshot(reopened, 'reopened-document.png');

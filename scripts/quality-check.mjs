@@ -28,3 +28,11 @@ test('area evidence identifies an existing workspace row', () => {
 test('all Tauri packages are restricted to the bridge', () => {
   assert.equal(checkBoundaries('src/App.tsx', "import '@tauri-apps/custom-runtime'").length, 1);
 });
+
+test('Vitest reports must contain a runnable test for every selected file', async () => {
+  const { validateVitestReport } = await import('./vitest-report.mjs');
+  const report = { testResults: [{ name: 'C:/repo/src/one.test.ts', assertionResults: [{ status: 'passed' }] }, { name: 'C:/repo/src/two.test.ts', assertionResults: [{ status: 'pending' }] }] };
+  assert.throws(() => validateVitestReport(report, ['src/two.test.ts'], 'C:/repo'), /no runnable tests/i);
+  assert.throws(() => validateVitestReport(report, ['src/missing.test.ts'], 'C:/repo'), /missing.*report/i);
+  assert.doesNotThrow(() => validateVitestReport(report, ['src/one.test.ts'], 'C:/repo'));
+});

@@ -14,6 +14,8 @@ Node.js 22와 Rust 개발 환경을 준비한다. 처음 한 번과 잠금 파�
 | `npm run verify -- rust` | Rust 테스트와 Clippy |
 | `npm run verify -- all` | 프런트엔드, 브라우저, Rust 전체 검사 |
 
+Windows x64에서 Rust 테스트는 각 실행 파일을 임시 폴더에 복사해 Common Controls v6 매니페스트와 격리된 홈을 적용한다. 실행에 실패하면 해당 임시 경로를 출력한다. 이 설정은 설치 앱 실행과 Clippy에 적용하지 않는다.
+
 브라우저 결과는 `.artifacts/browser/`에 남긴다. 스크린샷에 합성 데이터만 있는지 확인한 다음 PR에서 결과를 공유한다. 실제 AI 로그인, SQLite에 저장한 문서 재열기, 설치 및 업그레이드는 [설치본 검증](desktop-verification.md)의 해당 환경에서 확인한다.
 
 ## PR과 인수인계

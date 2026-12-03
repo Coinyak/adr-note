@@ -42,7 +42,7 @@ jobs:
       - run: npm run verify -- rust
 
   browser-ui:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -51,6 +51,13 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+      - name: Ensure Korean fonts are available for screenshots
+        run: |
+          if [ -z "$(fc-list :lang=ko)" ]; then
+            sudo apt-get update
+            sudo apt-get install -y fonts-noto-cjk
+          fi
+          test -n "$(fc-list :lang=ko)"
       - run: npm run verify -- ui
       - name: Upload synthetic browser evidence
         if: ${{ always() }}
@@ -317,6 +324,8 @@ jobs:
           $pattern = if ($env:INSTALLER_FORMAT -eq 'exe') { '*-setup.exe' } else { '*.msi' }
           $installer = Get-ChildItem installer -Filter $pattern -File -Recurse | Select-Object -First 1
           if (!$installer) { throw 'Installer not found' }
+          $candidateHash = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash
+          Write-Host "Installer=$($installer.Name) SHA256=$candidateHash source=$env:GITHUB_SHA Windows=$([Environment]::OSVersion.Version)"
           # Keep the token out of npm and all child processes; only the download needs it.
           if ($env:INSTALL_SCENARIO -eq 'upgrade') { $baselineToken = $env:GH_TOKEN }
           Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
