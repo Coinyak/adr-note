@@ -29,3 +29,20 @@ test('handles an even sample, dates outside the window, and an empty sample', ()
   assert.equal(summarizePulls(rows, '2026-12-04').rework.percent, null);
   assert.throws(() => summarizePulls(rows, '2026-02-30'), /YYYY-MM-DD/);
 });
+
+test('compares adjacent UTC cohorts without double-counting the boundary', async () => {
+  const { comparePulls } = await import('./pr-metrics.mjs');
+  const rows = [
+    { createdAt: '2026-12-01T00:00:00Z', mergedAt: '2026-12-02T23:59:59Z', labels: [] },
+    { createdAt: '2026-12-03T00:00:00Z', mergedAt: '2026-12-03T00:00:00Z', labels: [{ name: 'quality:rework' }] },
+    { createdAt: '2026-12-04T00:00:00Z', mergedAt: '2026-12-04T00:00:00Z', labels: [] },
+  ];
+  const result = comparePulls(rows, '2026-12-03', '2026-12-04');
+  assert.equal(result.previous.sinceUtc, '2026-12-02');
+  assert.equal(result.previous.merged, 1);
+  assert.equal(result.current.merged, 1);
+  assert.equal(result.current.rework.count, 1);
+  assert.equal(result.current.untilUtcExclusive, '2026-12-04');
+  assert.throws(() => comparePulls(rows, '2026-12-04', '2026-12-03'), /end date/);
+  assert.throws(() => comparePulls(rows, '2026-12-03', '2026-02-30'), /YYYY-MM-DD/);
+});
