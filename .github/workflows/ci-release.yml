@@ -137,8 +137,12 @@ jobs:
         env:
           ADR_UPDATER_PUBLIC_KEY: ${{ vars.ADR_UPDATER_PUBLIC_KEY }}
         run: npm run tauri build -- --bundles nsis,msi
+      - name: Require main for personal update signing
+        if: ${{ github.event_name == 'workflow_dispatch' && (inputs.personal_release || inputs.verify_personal_release_only) && github.ref != 'refs/heads/main' }}
+        shell: pwsh
+        run: throw 'Personal updates can only be signed from main'
       - name: Build personal Windows update with updater signatures
-        if: github.event_name == 'workflow_dispatch' && (inputs.personal_release || inputs.verify_personal_release_only)
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.personal_release || inputs.verify_personal_release_only)
         shell: pwsh
         env:
           ADR_UPDATER_PUBLIC_KEY: ${{ vars.ADR_UPDATER_PUBLIC_KEY }}
