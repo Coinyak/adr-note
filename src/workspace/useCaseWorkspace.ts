@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createBlankCase } from '../data/seedCases';
-import { deleteCaseSafe, saveCaseSafe } from '../services/tauriBridge';
+import { deleteCaseSafe, getUnsavedCaseIds, saveCaseSafe } from '../services/tauriBridge';
 import type { AdrCase } from '../types/adr';
 import { getDerivedDrug, getDerivedSeverityRank, isPlaceholderText } from '../utils/adrUpdate';
 
@@ -17,21 +17,90 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
   const [redoByCase, setRedoByCase] = useState<Record<string, AdrCase[]>>({});
   const [deleteUndo, setDeleteUndo] = useState<{ item: AdrCase; timerId: number } | null>(null);
   const pendingSaveIdsRef = useRef<Set<string>>(new Set());
+  const [saveFailures, setSaveFailures] = useState<string[]>([]);
+  const saveFailuresRef = useRef(new Set<string>());
+  const saveVersions = useRef(new Map<string, number>());
+  const deletingIds = useRef(new Set<string>());
   const casesRef = useRef<AdrCase[]>(cases);
   casesRef.current = cases;
   const fallbackBlankCase = useMemo(() => createBlankCase(), []);
   const curCase = cases.find((c) => c.id === curCaseId) || cases[0] || fallbackBlankCase;
+  const getCaseById = useCallback((id: string) => casesRef.current.find((item) => item.id === id), []);
+  const replaceCasesLocal = (items: AdrCase[]) => setCases(items);
+  const rewriteCasesLocal = (rewrite: (item: AdrCase) => AdrCase) => setCases((prev) => prev.map(rewrite));
+  const prependCases = (items: AdrCase[], persist = false) => {
+    if (persist) for (const item of items) pendingSaveIdsRef.current.add(item.id);
+    setCases((prev) => [...items, ...prev]);
+  };
+  const persistCase = useCallback(async (item: AdrCase) => {
+    if (deletingIds.current.has(item.id)) return false;
+    const version = (saveVersions.current.get(item.id) || 0) + 1;
+    saveVersions.current.set(item.id, version);
+    try {
+      await saveCaseSafe(item.id, item.title, item.dateSort, JSON.stringify(item));
+      if (saveVersions.current.get(item.id) === version) {
+        const latest = getCaseById(item.id);
+        if (latest && JSON.stringify(latest) === JSON.stringify(item)) pendingSaveIdsRef.current.delete(item.id);
+        if (latest && JSON.stringify(latest) === JSON.stringify(item) && !pendingSaveIdsRef.current.has(item.id) && saveFailuresRef.current.delete(item.id)) {
+          setSaveFailures((ids) => ids.filter((id) => id !== item.id));
+        }
+      }
+      return true;
+    } catch {
+      if (saveVersions.current.get(item.id) === version && !saveFailuresRef.current.has(item.id)) {
+        saveFailuresRef.current.add(item.id);
+        setSaveFailures((ids) => [...ids, item.id]);
+      }
+      return false;
+    }
+  }, [getCaseById]);
+  const retryFailedSaves = async () => {
+    await Promise.all(saveFailures.map(async (id) => {
+      const item = casesRef.current.find((candidate) => candidate.id === id);
+      if (item) await persistCase(item);
+    }));
+  };
+  useEffect(() => {
+    if (saveFailures.length === 0) return;
+    const warnBeforeClose = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warnBeforeClose);
+    return () => window.removeEventListener('beforeunload', warnBeforeClose);
+  }, [saveFailures]);
+  const flushPendingSaves = async () => {
+    for (let pass = 0; pass < 3; pass += 1) {
+      if (deletingIds.current.size) throw new Error('문서 삭제가 진행 중입니다. 완료 후 다시 시도해 주세요.');
+      const ids = new Set([...pendingSaveIdsRef.current, ...getUnsavedCaseIds(), ...saveFailures]);
+      if (view === 'editor' && casesRef.current.some((item) => item.id === curCase.id)) ids.add(curCase.id);
+      if (ids.size === 0) return;
+      for (const id of ids) {
+        const item = casesRef.current.find((candidate) => candidate.id === id);
+        pendingSaveIdsRef.current.delete(id);
+        if (item) {
+          if (!(await persistCase(item))) throw new Error('문서를 저장하지 못했습니다. 다시 시도해 주세요.');
+          const latest = getCaseById(id);
+          if (latest && JSON.stringify(latest) !== JSON.stringify(item)) pendingSaveIdsRef.current.add(id);
+        }
+      }
+      if (pendingSaveIdsRef.current.size === 0 && getUnsavedCaseIds().length === 0) return;
+    }
+    throw new Error('저장할 변경 사항이 남아 있습니다. 다시 시도해 주세요.');
+  };
   useEffect(() => {
     if (!autosaveOn || pendingSaveIdsRef.current.size === 0) return;
     const ids = Array.from(pendingSaveIdsRef.current);
     pendingSaveIdsRef.current.clear();
     for (const id of ids) {
       const target = cases.find((c) => c.id === id);
-      if (target) {
-        saveCaseSafe(target.id, target.title, target.dateSort, JSON.stringify(target)).catch(() => {});
+      if (target && !deletingIds.current.has(id)) {
+        void persistCase(target);
+      } else if (target) {
+        pendingSaveIdsRef.current.add(id);
       }
     }
-  }, [cases, autosaveOn]);
+  }, [cases, autosaveOn, persistCase]);
 
   const updateCaseById = (
     targetId: string,
@@ -77,45 +146,76 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
     updateCaseById(curCase.id, updater, pushUndo);
   };
 
-  const saveCurrentCase = async () => {
+  const saveCurrentCase = useCallback(async () => {
     if (view !== 'editor' || casesRef.current.length === 0) return;
-    try {
-      await saveCaseSafe(curCase.id, curCase.title, curCase.dateSort, JSON.stringify(curCase));
-      showToast('저장했습니다.');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      showToast(`저장 실패: ${msg}`);
+    const snapshot = getCaseById(curCase.id) || curCase;
+    const save = persistCase(snapshot);
+    const version = saveVersions.current.get(snapshot.id);
+    const saved = await save;
+    if (saveVersions.current.get(snapshot.id) !== version) return;
+    if (saved) {
+      if (JSON.stringify(getCaseById(snapshot.id)) === JSON.stringify(snapshot) && !pendingSaveIdsRef.current.has(snapshot.id)) {
+        showToast('저장했습니다.');
+      } else {
+        showToast('저장 중 변경된 내용이 있습니다. 최신 내용을 확인해 주세요.');
+      }
+    } else {
+      showToast('저장 실패: 다시 시도해 주세요.');
     }
-  };
+  }, [view, curCase, getCaseById, persistCase, showToast]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         if (view !== 'editor' || casesRef.current.length === 0) return;
-        saveCaseSafe(curCase.id, curCase.title, curCase.dateSort, JSON.stringify(curCase))
-          .then(() => showToast('저장했습니다.'))
-          .catch((err) => showToast(`저장 실패: ${err instanceof Error ? err.message : String(err)}`));
+        void saveCurrentCase();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [curCase, view, showToast]);
+  }, [view, saveCurrentCase]);
 
   const handleDeleteDoc = async (id: string) => {
     const target = casesRef.current.find((c) => c.id === id);
-    if (!target) return;
+    if (!target || deletingIds.current.has(id)) return;
+    deletingIds.current.add(id);
     try {
       await deleteCaseSafe(id);
+      saveVersions.current.set(id, (saveVersions.current.get(id) || 0) + 1);
+      pendingSaveIdsRef.current.delete(id);
+      if (saveFailuresRef.current.delete(id)) setSaveFailures((ids) => ids.filter((failedId) => failedId !== id));
       if (deleteUndo?.timerId) window.clearTimeout(deleteUndo.timerId);
       const timerId = window.setTimeout(() => {
         setDeleteUndo((cur) => (cur?.item.id === id ? null : cur));
       }, 8000);
-      setDeleteUndo({ item: target, timerId });
+      setDeleteUndo({ item: getCaseById(id) || target, timerId });
       setCases((prev) => prev.filter((c) => c.id !== id));
       if (curCaseId === id) setCurCaseId('');
     } catch (err) {
       showToast(`삭제 실패: ${err instanceof Error ? err.message : String(err)}`);
+      deletingIds.current.delete(id);
+      if (autosaveOn && pendingSaveIdsRef.current.delete(id)) {
+        const latest = getCaseById(id);
+        if (latest) void persistCase(latest);
+      }
+    } finally {
+      deletingIds.current.delete(id);
+    }
+  };
+
+  const discardCases = (predicate: (item: AdrCase) => boolean) => {
+    const discarded = casesRef.current.filter(predicate);
+    setCases((prev) => prev.filter((item) => !predicate(item)));
+    for (const item of discarded) {
+      deletingIds.current.add(item.id);
+      void deleteCaseSafe(item.id).then(() => {
+        pendingSaveIdsRef.current.delete(item.id);
+        if (saveFailuresRef.current.delete(item.id)) setSaveFailures((ids) => ids.filter((id) => id !== item.id));
+      }).catch(() => {
+        setCases((prev) => prev.some((candidate) => candidate.id === item.id) ? prev : [item, ...prev]);
+        showToast('빈 문서를 삭제하지 못했습니다. 다시 시도해 주세요.');
+      }).finally(() => deletingIds.current.delete(item.id));
     }
   };
 
@@ -125,8 +225,11 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
     const restored = deleteUndo.item;
     setDeleteUndo(null);
     setCases((prev) => (prev.some((c) => c.id === restored.id) ? prev : [restored, ...prev]));
-    await saveCaseSafe(restored.id, restored.title, restored.dateSort, JSON.stringify(restored)).catch(() => {});
-    showToast('삭제된 문서를 복원했습니다.');
+    const save = persistCase(restored);
+    const version = saveVersions.current.get(restored.id);
+    if (await save && saveVersions.current.get(restored.id) === version && !pendingSaveIdsRef.current.has(restored.id)) {
+      showToast('삭제된 문서를 복원했습니다.');
+    }
   };
 
   const onUndo = () => {
@@ -162,8 +265,8 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
     setCases((prev) => prev.map((c) => (c.id === targetId ? next : c)));
   };
   return {
-    cases, setCases, setCurCaseId, curCase, casesRef, pendingSaveIdsRef,
+    cases, replaceCasesLocal, rewriteCasesLocal, prependCases, discardCases, getCaseById, setCurCaseId, curCase,
     updateCaseById, updateCurCase, onUndo, onRedo, deleteUndo, handleDeleteDoc,
-    handleUndoDelete, saveCurrentCase,
+    handleUndoDelete, saveCurrentCase, saveFailures, retryFailedSaves, flushPendingSaves,
   };
 }

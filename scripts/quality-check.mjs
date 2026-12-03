@@ -30,6 +30,22 @@ test('all Tauri packages are restricted to the bridge', () => {
   assert.equal(checkBoundaries('src/App.tsx', "import '@tauri-apps/custom-runtime'").length, 1);
 });
 
+test('only the workspace may use the document storage bridge', () => {
+  assert.equal(checkBoundaries('src/workspace/useCaseWorkspace.ts', "import { saveCaseSafe } from '../services/tauriBridge'").length, 0);
+  assert.equal(checkBoundaries('src/App.tsx', "import { readSettingsSafe } from './services/tauriBridge'").length, 0);
+  for (const source of [
+    "import { saveCaseSafe as save } from './services/tauriBridge'",
+    "import { deleteCaseSafe } from './services/tauriBridge.ts'",
+    "export { getUnsavedCaseIds as pending } from '@/services/tauriBridge'",
+    "import * as storage from './services/tauriBridge'",
+    "export * from './services/tauriBridge'",
+    "import('./services/tauriBridge')",
+    "require('./services/tauriBridge')",
+  ]) {
+    assert.match(checkBoundaries('src/App.tsx', source)[0] ?? '', /document storage/i, source);
+  }
+});
+
 test('Vitest reports must contain a runnable test for every selected file', async () => {
   const { validateVitestReport } = await import('./vitest-report.mjs');
   const root = path.resolve('test-fixtures', 'adr-verify');

@@ -35,10 +35,16 @@ test('synthetic timeline remains readable in wide and narrow views', async ({ pa
       expect(await entry.evaluate((element) => getComputedStyle(element).borderLeftWidth)).toBe('0px');
     }
     await timeline.screenshot({ path: info.outputPath(`timeline-vertical-${width}.png`) });
+    if (process.env.ADR_VISUAL_SNAPSHOTS === '1') {
+      await expect(timeline).toHaveScreenshot(`timeline-vertical-${width}.png`, { maxDiffPixelRatio: 0.002 });
+    }
     await page.locator('#rightPane').getByRole('button', { name: '가로 차트' }).click();
     const modal = page.getByTestId('timeline-horizontal-modal');
     await expect(modal.getByText('동시 투여 2건')).toBeVisible();
     await expect(modal.getByRole('button', { name: /가상약 C.*시점 상세/ })).toBeVisible();
     await modal.screenshot({ path: info.outputPath(`timeline-horizontal-${width}.png`) });
+    if (process.env.ADR_VISUAL_SNAPSHOTS === '1') {
+      await expect(modal).toHaveScreenshot(`timeline-horizontal-${width}.png`, { maxDiffPixelRatio: 0.002 });
+    }
   }
 });

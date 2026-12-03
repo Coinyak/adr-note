@@ -15,6 +15,7 @@ const screenshot = async (page, name) => {
   if (screenshotDir) await page.screenshot({ path: join(screenshotDir, name) });
 };
 const syntheticKey = 'adr-smoke-key';
+const recoveredBody = '합성 문서 본문: 저장 재시도 후에도 유지됩니다.';
 const received = [];
 const server = createServer(async (req, res) => {
   const chunks = [];
@@ -110,6 +111,27 @@ try {
     await page.getByLabel('쓰기 원문').fill('합성 문서 본문: 재실행 후에도 유지됩니다.');
     await page.getByTitle('저장 (Ctrl+S)').click();
     await page.getByText('저장했습니다.', { exact: true }).waitFor();
+
+    const workspace = await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('get_workspace_path'));
+    const dbPath = join(workspace, '.adr-note', 'adr-note.sqlite');
+    assert(existsSync(dbPath), 'SQLite workspace missing');
+    const { DatabaseSync } = await import('node:sqlite');
+    // Use a real competing writer on this job's synthetic workspace.
+    const locker = new DatabaseSync(dbPath, { timeout: 5000 });
+    const failure = page.getByRole('alert').filter({ hasText: '저장하지 못했습니다' });
+    try {
+      locker.exec('BEGIN IMMEDIATE');
+      await page.getByLabel('쓰기 원문').fill(recoveredBody);
+      await page.getByTitle('저장 (Ctrl+S)').click();
+      await failure.waitFor({ timeout: 30000 });
+      assert.equal(await page.getByLabel('쓰기 원문').innerText(), recoveredBody);
+      await screenshot(page, 'document-save-failure.png');
+    } finally {
+      locker.close();
+    }
+    await failure.getByRole('button', { name: '다시 저장' }).click();
+    await failure.waitFor({ state: 'hidden' });
+    console.log('Installed app reported a locked SQLite database and recovered the current draft by retrying');
   }
   await page.getByRole('button', { name: '모델 선택 열기' }).click();
   const model = page.getByTestId('llm-model-popover').getByRole('button', { name: 'adr-openai-test', exact: true });
@@ -237,7 +259,7 @@ try {
     assert.equal(settings.llmConfig.customBaseUrl, baseUrl + '/v1');
     await reopened.locator('button.doc-card-open').filter({ hasText: '합성 저장 확인 문서' }).click();
     await reopened.getByLabel('쓰기 원문').waitFor();
-    assert.equal(await reopened.getByLabel('쓰기 원문').innerText(), '합성 문서 본문: 재실행 후에도 유지됩니다.');
+    assert.equal(await reopened.getByLabel('쓰기 원문').innerText(), recoveredBody);
     await screenshot(reopened, 'reopened-document.png');
     console.log('Fresh installed app reopened a synthetic document and setting after restart with SQLite');
   }

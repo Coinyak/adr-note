@@ -6,6 +6,8 @@ export default defineConfig({
   expect: { timeout: 5_000 },
   reporter: 'line',
   outputDir: '.artifacts/browser',
+  snapshotPathTemplate: '{testDir}/snapshots/ubuntu-24.04/{arg}{ext}',
+  updateSnapshots: 'none',
   use: {
     ...devices['Desktop Chrome'],
     baseURL: 'http://127.0.0.1:1421',

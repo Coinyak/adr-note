@@ -6,6 +6,8 @@ import {
   deriveClinicalFactsForPair,
   deriveDechallengeImproved,
   evaluateFactsLocalFallback,
+  formatKorSummary,
+  formatNaranjoSummary,
   shortCtcaeLabel,
   shortNaranjoScore,
   shortWhoLabel,
@@ -275,5 +277,46 @@ describe('중단 후 호전(dechallengeImproved) 3상태 분리 및 로컬/백�
     expect(contra.korItems[3].score).toBe(-3);
     expect(contra.korItems[4].score).toBe(-1);
     expect(contra.who).toBe('Unlikely (가능성 적음)');
+  });
+});
+
+describe('합성 점수 경계와 조합 불변식', () => {
+  const base = {
+    temporalOk: null, dechallengeImproved: null, priorExposureAdr: null,
+    concomCanExplain: null, nonDrugExplain: null, labelStatus: 'unknown' as const,
+    rechallengeRecurred: null, specificTestPositive: null, placeboRecurred: null,
+    toxicLevelDetected: null, doseDependent: null, objectiveEvidence: false,
+    delayedAfterStop: false, firstDoseIrr: false, ctcaeGrade: 0,
+    saeHospitalization: false, saeMedicallyImportant: false,
+  };
+
+  test('한국형과 Naranjo 등급은 각 경계의 양쪽에서 바뀐다', () => {
+    for (const [score, expected] of [[-1, 'Unlikely'], [1, 'Unlikely'], [2, 'Possible'], [5, 'Possible'], [6, 'Probable'], [11, 'Probable'], [12, 'Certain']] as const) {
+      expect(formatKorSummary([{ label: '', state: 'na', score, note: '' }]), `한국형 ${score}`).toBe(`${score}점 (${expected})`);
+    }
+    for (const [score, expected] of [[-1, 'Doubtful'], [0, 'Doubtful'], [1, 'Possible'], [4, 'Possible'], [5, 'Probable'], [8, 'Probable'], [9, 'Definite']] as const) {
+      expect(formatNaranjoSummary([{ label: '', state: 'na', score, note: '' }]), `Naranjo ${score}`).toBe(`${score}점 (${expected})`);
+    }
+  });
+
+  test('세 상태 입력의 모든 조합에서 문항 점수와 합계가 일치한다', () => {
+    const states = [true, false, null] as const;
+    for (const temporal of states) for (const improved of states) for (const rechallenge of states) {
+      for (const concom of states) for (const nonDrug of states) {
+        const facts = { ...base, temporalOk: temporal, dechallengeImproved: improved,
+          rechallengeRecurred: rechallenge, concomCanExplain: concom, nonDrugExplain: nonDrug };
+        const label = JSON.stringify(facts);
+        const result = evaluateFactsLocalFallback(facts, 'clinical');
+        const tri = (value: boolean | null, yes: number, no: number) => value === true ? yes : value === false ? no : 0;
+        const kor = tri(temporal, 3, -3) + tri(improved, 3, -2) + tri(rechallenge, 3, -2)
+          + tri(concom, -3, 2) + tri(nonDrug, -1, 1);
+        const alternative = concom === true || nonDrug === true ? -1 : concom === false && nonDrug === false ? 2 : 0;
+        const naranjo = tri(temporal, 2, -1) + (improved === true ? 1 : 0) + tri(rechallenge, 2, -1) + alternative;
+        expect(result.korItems.reduce((sum, item) => sum + item.score, 0), label).toBe(kor);
+        expect(result.naranjoItems.reduce((sum, item) => sum + item.score, 0), label).toBe(naranjo);
+        expect(result.kor, label).toBe(formatKorSummary(result.korItems));
+        expect(result.naranjo, label).toBe(formatNaranjoSummary(result.naranjoItems));
+      }
+    }
   });
 });
