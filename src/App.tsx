@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCaseWorkspace } from './workspace/useCaseWorkspace';
 import { UpdatePrompt } from './components/AppUpdate';
 import { A4Workspace } from './components/A4Workspace';
 import { ChatPane } from './components/ChatPane';
@@ -328,6 +329,20 @@ export const App: React.FC = () => {
   const [view, setView] = useState<'home' | 'editor'>('home');
   const [theme, setTheme] = useState<DeskTheme>('clean');
   const [autosaveOn, setAutosaveOn] = useState(true);
+  const [toastMsg, setToastMsg] = useState<string>('');
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => { if (toastTimerRef.current) clearTimeout(toastTimerRef.current); }, []);
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToastMsg((prev) => (prev === msg ? '' : prev)), 2600);
+  }, []);
+
+  const {
+    cases, setCases, setCurCaseId, curCase, casesRef, pendingSaveIdsRef,
+    updateCaseById, updateCurCase, onUndo, onRedo, deleteUndo, handleDeleteDoc,
+    handleUndoDelete, saveCurrentCase,
+  } = useCaseWorkspace({ autosaveOn, view, showToast });
   const [chatOpen, setChatOpen] = useState(() => (typeof window !== 'undefined' ? window.innerWidth > 820 : true));
   const [chatWidth, setChatWidth] = useState<number>();
   const [rightOpen, setRightOpen] = useState(true);
@@ -364,10 +379,6 @@ export const App: React.FC = () => {
   const [patientSetTrigger, setPatientSetTrigger] = useState<HTMLButtonElement | null>(null);
   const [docStyle, setDocStyle] = useState<DocStyle>(DEFAULT_DOC_STYLE);
   const [writingSettings, setWritingSettings] = useState(DEFAULT_WRITING_SETTINGS);
-  const [cases, setCases] = useState<AdrCase[]>([]);
-  const [curCaseId, setCurCaseId] = useState<string>('');
-  const [undoByCase, setUndoByCase] = useState<Record<string, AdrCase[]>>({});
-  const [redoByCase, setRedoByCase] = useState<Record<string, AdrCase[]>>({});
   const [customDict, setCustomDict] = useState<string[]>([]);
   const [userRefs, setUserRefs] = useState<UserRefItem[]>([]);
   const [pathBCases, setPathBCases] = useState<PathBCase[]>([]);
@@ -398,9 +409,6 @@ export const App: React.FC = () => {
   const [settingsMode, setSettingsMode] = useState<SettingsMode>('card');
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('ai');
   const [modalSubTab, setModalSubTab] = useState<string>('wiki');
-  const [toastMsg, setToastMsg] = useState<string>('');
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => { if (toastTimerRef.current) clearTimeout(toastTimerRef.current); }, []);
   const [editBusy, setEditBusy] = useState(false);
   const [editStatusMsg, setEditStatusMsg] = useState<string>('');
   const [reviewBusy, setReviewBusy] = useState(false);
@@ -408,7 +416,6 @@ export const App: React.FC = () => {
   const litBusyTokenRef = useRef(0);
   const [citationAuditBusy, setCitationAuditBusy] = useState(false);
   const [reviewError, setReviewError] = useState<string>('');
-  const [deleteUndo, setDeleteUndo] = useState<{ item: AdrCase; timerId: number } | null>(null);
   const [pendingStepConfirm, setPendingStepConfirm] = useState<{ targetStep: WorkflowStep; label: string } | null>(null);
   const [pendingPhiConfirm, setPendingPhiConfirm] = useState<{
     actionLabel: string;
@@ -430,10 +437,7 @@ export const App: React.FC = () => {
   const composerRef = useRef<HTMLDivElement | null>(null);
   const patientTableRef = useRef<HTMLTableElement>(null);
   const patientSetPanelRef = useRef<HTMLElement>(null);
-  const pendingSaveIdsRef = useRef<Set<string>>(new Set());
   const onboardingDoneRef = useRef(false);
-  const casesRef = useRef<AdrCase[]>(cases);
-  casesRef.current = cases;
   const activeThreadIdRef = useRef<string>(activeThreadId);
   activeThreadIdRef.current = activeThreadId;
   const chatThreadsRef = useRef<ChatThread[]>(chatThreads);
@@ -464,8 +468,6 @@ export const App: React.FC = () => {
   const providerProbeSeqRef = useRef(0);
   const citationAuditSeqRef = useRef(0);
   const urlProbeTimerRef = useRef<number | null>(null);
-  const fallbackBlankCase = useMemo(() => createBlankCase(), []);
-  const curCase = cases.find((c) => c.id === curCaseId) || cases[0] || fallbackBlankCase;
   curCaseIdRef.current = curCase.id;
   const visibleMascotWork = pendingMascotWork.reduce<PendingMascotWork | undefined>((current, work) => {
     const visible = 'threadId' in work ? work.threadId === activeThreadId : work.caseId === curCase.id;
@@ -485,18 +487,6 @@ export const App: React.FC = () => {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
-
-  useEffect(() => {
-    if (!autosaveOn || pendingSaveIdsRef.current.size === 0) return;
-    const ids = Array.from(pendingSaveIdsRef.current);
-    pendingSaveIdsRef.current.clear();
-    for (const id of ids) {
-      const target = cases.find((c) => c.id === id);
-      if (target) {
-        saveCaseSafe(target.id, target.title, target.dateSort, JSON.stringify(target)).catch(() => {});
-      }
-    }
-  }, [cases, autosaveOn]);
 
   useEffect(() => {
     let cancelled = false;
@@ -682,12 +672,6 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  const showToast = (msg: string) => {
-    setToastMsg(msg);
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToastMsg((prev) => (prev === msg ? '' : prev)), 2600);
-  };
-
   const invalidateEvidenceRequests = () => {
     evidenceRequestSeq.current += 1;
     latestEvidenceRequestByCase.current.clear();
@@ -702,50 +686,6 @@ export const App: React.FC = () => {
     latestEvidenceRequestByCase.current.get(result.caseId) === result.requestId &&
     curCaseIdRef.current === result.caseId
   );
-
-  const updateCaseById = (
-    targetId: string,
-    updater: (prev: AdrCase) => AdrCase,
-    pushUndo = false
-  ) => {
-    if (pushUndo) {
-      const currentTarget = casesRef.current.find((c) => c.id === targetId);
-      if (currentTarget) {
-        setUndoByCase((u) => ({
-          ...u,
-          [targetId]: [...(u[targetId] || []).slice(-29), currentTarget],
-        }));
-        setRedoByCase((r) => ({ ...r, [targetId]: [] }));
-      }
-    }
-    pendingSaveIdsRef.current.add(targetId);
-    setCases((prev) =>
-      prev.map((c) => {
-        if (c.id !== targetId) return c;
-        const next = updater(c);
-        const hasRealContent = Boolean(
-          next.title.trim() ||
-            next.detail.trim() ||
-            next.opinion.trim() ||
-            next.writingNotes?.length ||
-            next.adrRows.some((a) => !isPlaceholderText(a.term)) ||
-            next.suspectRows.some((s) => !isPlaceholderText(s.drug))
-        );
-        const derivedDrug = getDerivedDrug(next);
-        const derivedRank = getDerivedSeverityRank(next);
-        return {
-          ...next,
-          isBlank: hasRealContent ? false : next.isBlank,
-          suspectedDrug: derivedDrug || next.suspectedDrug,
-          severityRank: derivedRank || next.severityRank,
-        };
-      })
-    );
-  };
-
-  const updateCurCase = (updater: (prev: AdrCase) => AdrCase, pushUndo = false) => {
-    updateCaseById(curCase.id, updater, pushUndo);
-  };
 
   const addWritingNote = (anchor?: WritingNoteAnchor) => {
     const note = { id: crypto.randomUUID(), text: '', ...(anchor ? { anchor } : {}) };
@@ -792,31 +732,6 @@ export const App: React.FC = () => {
     setPathBCases(next);
     savePathBCasesSafe(next).catch(() => {});
   };
-
-  const saveCurrentCase = async () => {
-    if (view !== 'editor' || casesRef.current.length === 0) return;
-    try {
-      await saveCaseSafe(curCase.id, curCase.title, curCase.dateSort, JSON.stringify(curCase));
-      showToast('저장했습니다.');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      showToast(`저장 실패: ${msg}`);
-    }
-  };
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        if (view !== 'editor' || casesRef.current.length === 0) return;
-        saveCaseSafe(curCase.id, curCase.title, curCase.dateSort, JSON.stringify(curCase))
-          .then(() => showToast('저장했습니다.'))
-          .catch((err) => showToast(`저장 실패: ${err instanceof Error ? err.message : String(err)}`));
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [curCase, view]);
 
   const persistSettings = (patch: Partial<PersistedSettings> = {}) => {
     const next: PersistedSettings = {
@@ -1132,33 +1047,6 @@ export const App: React.FC = () => {
     }
     setCases((prev) => prev.filter((c) => !isDiscardedBlank(c)));
     setView('home');
-  };
-
-  const handleDeleteDoc = async (id: string) => {
-    const target = casesRef.current.find((c) => c.id === id);
-    if (!target) return;
-    try {
-      await deleteCaseSafe(id);
-      if (deleteUndo?.timerId) window.clearTimeout(deleteUndo.timerId);
-      const timerId = window.setTimeout(() => {
-        setDeleteUndo((cur) => (cur?.item.id === id ? null : cur));
-      }, 8000);
-      setDeleteUndo({ item: target, timerId });
-      setCases((prev) => prev.filter((c) => c.id !== id));
-      if (curCaseId === id) setCurCaseId('');
-    } catch (err) {
-      showToast(`삭제 실패: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  };
-
-  const handleUndoDelete = async () => {
-    if (!deleteUndo) return;
-    window.clearTimeout(deleteUndo.timerId);
-    const restored = deleteUndo.item;
-    setDeleteUndo(null);
-    setCases((prev) => (prev.some((c) => c.id === restored.id) ? prev : [restored, ...prev]));
-    await saveCaseSafe(restored.id, restored.title, restored.dateSort, JSON.stringify(restored)).catch(() => {});
-    showToast('삭제된 문서를 복원했습니다.');
   };
 
   const loadSampleCases = () => {
@@ -3726,38 +3614,8 @@ export const App: React.FC = () => {
             activeEvaluationProfileId={reportConfig.activeEvaluationProfileId}
             onSelectEvaluationProfile={(profileId) => { void handleSelectEvaluationProfile(profileId); }}
             onOpenModal={openUnifiedModal}
-        onUndo={() => {
-          const targetId = curCase.id;
-          const stack = undoByCase[targetId] || [];
-          if (!stack.length) { showToast('되돌릴 기록이 없습니다.'); return; }
-          const last = stack[stack.length - 1];
-          setRedoByCase((prev) => ({
-            ...prev,
-            [targetId]: [...(prev[targetId] || []), curCase],
-          }));
-          setUndoByCase((prev) => ({
-            ...prev,
-            [targetId]: stack.slice(0, -1),
-          }));
-          pendingSaveIdsRef.current.add(targetId);
-          setCases((prev) => prev.map((c) => (c.id === targetId ? last : c)));
-        }}
-        onRedo={() => {
-          const targetId = curCase.id;
-          const stack = redoByCase[targetId] || [];
-          if (!stack.length) { showToast('다시 실행할 항목이 없습니다.'); return; }
-          const next = stack[stack.length - 1];
-          setUndoByCase((prev) => ({
-            ...prev,
-            [targetId]: [...(prev[targetId] || []), curCase],
-          }));
-          setRedoByCase((prev) => ({
-            ...prev,
-            [targetId]: stack.slice(0, -1),
-          }));
-          pendingSaveIdsRef.current.add(targetId);
-          setCases((prev) => prev.map((c) => (c.id === targetId ? next : c)));
-        }}
+        onUndo={onUndo}
+        onRedo={onRedo}
         onRestore={() => {
           updateCurCase((prev) => rebuildCaseTexts({ ...prev, customDetailEdited: false, customOpinionEdited: false }, reportConfig, true), true);
           showToast('문서를 복원했습니다.');
