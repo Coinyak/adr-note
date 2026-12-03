@@ -843,6 +843,13 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   t.role || (t.adr ? 'adr' : /의심약|투약 개시|투여중지|용량/.test(t.tag) ? 'suspect' : 'concom');
                 const roleRank = (r: 'suspect' | 'concom' | 'adr') => (r === 'suspect' ? 0 : r === 'adr' ? 1 : 2);
                 const groups = groupTimelineEvents(timelineForDisplay(curCase));
+                const days = new Map<string, typeof groups>();
+                for (const group of groups) {
+                  const date = parseTimelineTime(group.time)?.date || '';
+                  const day = days.get(date) || [];
+                  day.push(group);
+                  days.set(date, day);
+                }
                 const renderTimelineEntry = (t: TimelineEvent, key: string) => {
                   const role = inferRole(t);
                   const isSuspect = role === 'suspect';
@@ -865,7 +872,10 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 };
                 return (
                   <div className="tl-vert" data-testid="vertical-timeline">
-                    {groups.map((grp, gi) => {
+                    {[...days].sort(([left], [right]) => left && right ? left.localeCompare(right) : Number(!left) - Number(!right)).map(([date, day]) => (
+                      <section className="tl-day" key={date || 'undated'}>
+                        <h4 className="tl-day-date">{date || '날짜 확인 필요'}</h4>
+                        {day.map((grp, gi) => {
                       const sortedItems = [...grp.items].sort((a, b) => roleRank(inferRole(a)) - roleRank(inferRole(b)));
                       const parsed = parseTimelineTime(grp.time);
                       const datePart = parsed?.date || grp.time;
@@ -880,9 +890,9 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                       const allRecovered = sortedItems.every((x) => x.tag === '회복됨');
                       return (
                         <div key={`${grp.time}_${gi}`} className="tl-node tl-group">
-                          <div className="tl-time">
+                          <div className="tl-time" role="group" aria-label={clockPart ? `${datePart} ${clockPart}` : `${datePart} 시각 미기록`}>
                             <span className="tl-clock">{clockPart || '시각 미기록'}</span>
-                            <span>{datePart || grp.time}</span>
+                            {!parsed && <span>{datePart}</span>}
                           </div>
                           <div
                             className={`tl-dot ${
@@ -910,7 +920,9 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                           </div>
                         </div>
                       );
-                    })}
+                        })}
+                      </section>
+                    ))}
                   </div>
                 );
               })() : (

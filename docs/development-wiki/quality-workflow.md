@@ -27,6 +27,8 @@ Windows x64에서 Rust 테스트는 각 실행 파일을 임시 폴더에 복사
 
 의도한 화면 변경이면 CI와 동일한 Ubuntu·한글 글꼴·Chromium 환경에서 `ADR_VISUAL_SNAPSHOTS=1 npx playwright test tests/browser/timeline.spec.ts --update-snapshots=changed`를 실행한다. 변경 전후 이미지를 검토하고 같은 PR에 기준 이미지를 넣는다. 평소 검사에서 기준 이미지를 자동 갱신하지 않는다.
 
+세로 차트는 날짜 제목을 하루에 한 번 표시하며 그 아래에는 개별 시각을 둔다. 가로 차트가 하루의 시각을 표시하는 경우 공통 날짜를 차트 위에 둔다. 여러 날이 섞인 합성 기록, 날짜 미상 기록과 옛 저장본의 시각 보완도 브라우저에서 확인한다.
+
 ## PR과 인수인계
 
 모든 PR은 공통 검사를 실행한다. `main` 대상 PR의 `adr-quality`는 프런트엔드·Rust·브라우저와 Windows의 EXE·MSI 신규 설치·업그레이드 작업이 모두 성공한 뒤 통과한다. 변경을 추가한 뒤에는 최신 커밋의 결과를 다시 확인한다.

@@ -2631,6 +2631,7 @@ export const Modals: React.FC<ModalsProps> = ({
           firstDate !== null &&
           lastDate !== null &&
           new Date(firstDate).toISOString().slice(0, 10) === new Date(lastDate).toISOString().slice(0, 10);
+        const chartDate = sameCalendarDay && !dayOnly && firstDate !== null ? new Date(firstDate).toISOString().slice(0, 10) : undefined;
         const positionForDate = (date: number) =>
           span > 0 && firstDate !== null ? 6 + ((date - firstDate) / span) * 88 : 50;
         const ticks =
@@ -2646,7 +2647,7 @@ export const Modals: React.FC<ModalsProps> = ({
                     (date, index, values) => values.indexOf(date) === index
                   );
         const formatTick = (date: number) =>
-          sameCalendarDay && span > 0
+          sameCalendarDay && !dayOnly
             ? new Date(date).toISOString().slice(11, 16)
             : new Date(date).toISOString().slice(0, 10);
         const inferEventRole = (event: typeof events[number]): 'suspect' | 'concom' | 'adr' =>
@@ -2680,9 +2681,9 @@ export const Modals: React.FC<ModalsProps> = ({
                 </div>
               ) : (
                 <>
-                  {sameCalendarDay && firstDate !== null && (
+                  {chartDate && (
                     <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginBottom: 6 }}>
-                      기준일 {new Date(firstDate).toISOString().slice(0, 10)} · 시각별 정렬
+                      기준일 {chartDate} · 시각별 정렬
                     </div>
                   )}
                   <div className="htl-wrap">
@@ -2700,6 +2701,8 @@ export const Modals: React.FC<ModalsProps> = ({
                       const details = eventDetails(t);
                       const isSelected = idx === activeIdx;
                       const role = inferEventRole(t);
+                      const eventTime = parseTimelineTime(t.time);
+                      const eventDateLabel = eventTime?.date || t.time;
                       return (
                         <div
                           key={`${t.time}_${t.label}_${idx}`}
@@ -2712,7 +2715,10 @@ export const Modals: React.FC<ModalsProps> = ({
                               {simultaneous.has(t) && <span className="tl-simultaneous-badge">동시 투여 {simultaneous.get(t)}건</span>}
                               {role === 'suspect' && <span className="tl-badge suspect">의심약</span>}
                             </div>
-                            <div className="htl-sub"><strong className="htl-clock">{parseTimelineTime(t.time)?.clock || '시각 미기록'}</strong> <span>{parseTimelineTime(t.time)?.date || t.time} · {t.tag}</span></div>
+                            <div className="htl-sub">
+                              <strong className="htl-clock">{eventTime?.clock || '시각 미기록'}</strong>{' '}
+                              <span>{eventDateLabel === chartDate ? t.tag : `${eventDateLabel} · ${t.tag}`}</span>
+                            </div>
                             {details.map((detail, detailIndex) => <div key={detailIndex} className="htl-detail">{detail}</div>)}
                           </div>
                           <div className="htl-track">

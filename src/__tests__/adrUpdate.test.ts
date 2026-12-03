@@ -615,3 +615,55 @@ test('동일 시각의 서로 다른 약물만 묶고 시각 미기록과 중복
     ['합성약 A', '합성약 B'], [' 합성약 a '], ['합성약 C'], ['합성약 D'], ['합성약 E'], ['메모'],
   ]);
 });
+
+test('합성 기록의 날짜 구간과 증상 부정·과거력을 발현으로 혼동하지 않는다', () => {
+  const base = createBlankCase();
+  const adr = { ...base.adrRows[0], term: '발진', startDate: '2026-11-27', endDate: '', timeNote: '' };
+  const c = { ...base, suspectRows: [], concomRows: [], adrRows: [adr] };
+  const onset = (detail: string, rawEmr = '') => buildTimelineFromCase({ ...c, detail, rawEmr }).find((event) => event.tag === '이상반응 발현')?.time;
+  expect(onset('2026.11.26\n08:10 발진 발생\n2026.11.27\n09:20 발진 발생')).toBe('2026-11-27 09:20');
+  expect(onset('# 2026-11-27 08:10\n- 발진 과거력')).toBe('2026-11-27');
+  expect(onset('# 2026-11-27 08:10\n- 발진 관찰되지 않음')).toBe('2026-11-27');
+  expect(onset('# 2026-11-27 08:10\n- 발진 부인')).toBe('2026-11-27');
+  expect(onset('# 2026-11-27 08:10\n- 발진 발생 여부 확인')).toBe('2026-11-27');
+  expect(onset('# 2026-11-27 08:10\n- 발진 발생')).toBe('2026-11-27 08:10');
+  expect(onset('# 2026-11-27 08:10\n다른 기록', '- 발진 발생')).toBe('2026-11-27');
+});
+
+test('합성 처치 기록의 시각별 투여 목록과 증상 경과를 분리한다', () => {
+  const base = createBlankCase();
+  const drug = { ...base.suspectRows[0], drug: '가상약 A', startDate: '2026-11-27', endDate: '', doseNote: '' };
+  const concom = { ...base.concomRows[0], drug: '가상약 B', startDate: '2026-11-27', endDate: '', note: '' };
+  const symptom = { ...base.adrRows[0], term: '오심', startDate: '2026-11-27', endDate: '2026-11-27', timeNote: '', outcome: '회복됨' };
+  const c = { ...base, suspectRows: [drug], concomRows: [concom], adrRows: [symptom], detail: [
+    '# 2026-11-27', '07:10', '- *가상약 A 1정 [P.O]', '- 가상약 B 1병 [MIV]',
+    '10:16 nausea 호소', '11:00 nausea 좋아졌어', '12:15 nausea 없음',
+  ].join('\n') };
+  const events = buildTimelineFromCase(c);
+  expect(events.find((event) => event.label === '가상약 A')?.time).toBe('2026-11-27 07:10');
+  expect(events.find((event) => event.label === '가상약 B')?.time).toBe('2026-11-27 07:10');
+  expect(events.find((event) => event.tag === '이상반응 발현')?.time).toBe('2026-11-27 10:16');
+  expect(events.find((event) => event.tag === '회복됨')?.time).toBe('2026-11-27 12:15');
+  const repeated = buildTimelineFromCase({ ...c, detail: `${c.detail}\n13:30\n- 가상약 A 1정 [P.O]` });
+  expect(repeated.find((event) => event.label === '가상약 A')?.time).toBe('2026-11-27');
+  for (const suffix of ['투여 거부', '투여 예정', '처방']) {
+    const refused = buildTimelineFromCase({ ...c, detail: `# 2026-11-27\n07:10\n- 가상약 A 1정 [P.O] ${suffix}` });
+    expect(refused.find((event) => event.label === '가상약 A')?.time, suffix).toBe('2026-11-27');
+  }
+  const different = buildTimelineFromCase({ ...c, detail: '# 2026-11-27\n07:10\n- 가상약 AB 1정 [P.O]' });
+  expect(different.find((event) => event.label === '가상약 A')?.time).toBe('2026-11-27');
+  const strength = buildTimelineFromCase({ ...c, suspectRows: [{ ...drug, drug: '가상약 A 500mg' }], detail: '# 2026-11-27\n07:10\n- 가상약 A 200mg 1정 [P.O]' });
+  expect(strength.find((event) => event.label === '가상약 A 500mg')?.time).toBe('2026-11-27');
+  for (const dose of ['1 amp [IV bolus]', '1000 mg [IV over 15min]', '1 via [MIV]']) {
+    const recorded = buildTimelineFromCase({ ...c, detail: `# 2026-11-27\n07:10\n- 가상약 A ${dose}` });
+    expect(recorded.find((event) => event.label === '가상약 A')?.time, dose).toBe('2026-11-27 07:10');
+  }
+  for (const dose of ['1 amp [IV planned]', '1000 mg [IV over unknown]', '1 via [other]']) {
+    const unclear = buildTimelineFromCase({ ...c, detail: `# 2026-11-27\n07:10\n- 가상약 A ${dose}` });
+    expect(unclear.find((event) => event.label === '가상약 A')?.time, dose).toBe('2026-11-27');
+  }
+  const variant = buildTimelineFromCase({ ...c, suspectRows: [{ ...drug, drug: '가상약 A (서방정)' }], detail: '# 2026-11-27\n07:10\n- 가상약 A 1정 [P.O]' });
+  expect(variant.find((event) => event.label === '가상약 A')?.time).toBe('2026-11-27');
+  const inline = buildTimelineFromCase({ ...c, detail: '# 2026-11-27\n07:10 가상약 A 1정 [P.O]' });
+  expect(inline.find((event) => event.label === '가상약 A')?.time).toBe('2026-11-27 07:10');
+});
