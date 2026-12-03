@@ -38,7 +38,7 @@ stateDiagram-v2
 - 쓰기에서 처음 첨삭 또는 리뷰로 이동할 때 쓰기 원문을 보존한다. 첨삭 제안과 본문 정리본은 사용자가 적용하기 전 본문을 바꾸지 않으며, 정리본은 별도 확인 후 적용·되돌리기 한다. 쓰기 본문을 다시 편집하면 새 원문을 기준으로 이전 첨삭 상태를 무효화한다.
 - 첨삭할 내용이 없거나 작업이 이미 진행 중이면 요청을 안내하고, AI 연결 또는 형식 실패 시 로컬 맞춤법 제안을 사용할 수 있다. 확인 질문에 답하면 그 내용을 반영해 다시 첨삭할 수 있다.
 - 리뷰는 시작 시 문서·평가·문헌·대기 제안을 확인한다. 작업 중 이 값이 바뀌거나 더 나중 작업이 시작되면 이전 결과를 그대로 덮어쓰지 않는다. 최신 상태에서 다시 리뷰한다. 리뷰 응답의 본문은 쓰기 원문을 덮어쓰지 않는다.
-- 구현: [단계 전환·첨삭·리뷰](../../src/App.tsx), [제안 처리](../../src/utils/adrUpdate.ts), [A4 작업 공간](../../src/components/A4Workspace.tsx). 검증: [작업 공간 테스트](../../src/__tests__/workspace.test.tsx), [제안 테스트](../../src/__tests__/confirmProposals.test.ts), [응답·제안 테스트](../../src/__tests__/adrUpdate.test.ts). `npm run verify -- quick writing`, `quick proofreading`, `quick review`를 변경 범위에 맞춰 실행한다.
+- [쓰기 초안](../../src/workspace/writingDraft.ts), [첨삭 실행](../../src/workspace/proofreadingRun.ts), [리뷰 응답과 최종 문서](../../src/workspace/reviewResult.ts)를 개별 모듈에서 처리한다. [작업 공간 테스트](../../src/__tests__/workspace.test.tsx)와 [작업 흐름 테스트](../../src/__tests__/workflowBoundaries.test.ts)에서 원문 보존과 결과 반영을 확인한다. `npm run verify -- quick writing`, `quick proofreading`, `quick review`를 변경 범위에 맞춰 실행한다.
 
 ## 채팅 제안 적용 · 되돌리기
 
@@ -54,4 +54,4 @@ stateDiagram-v2
 
 - 제안 카드는 생성 시점의 대상 ID를 가리킨다. 앞 제안을 처리해 표시 순서가 달라져도 다른 제안에 적용되지 않아야 한다. 원문을 찾지 못하거나 이미 처리된 제안은 적용하지 않는다. 확인 전용 제안은 오른쪽 카드에서 직접 확인한다.
 - 채팅의 마지막 적용을 되돌릴 때 적용 직후의 관련 필드와 현재 값을 비교한다. 이후 해당 필드를 수정했다면 자동 복원을 막고 현재 값을 확인하도록 안내한다. 일반 문서 undo/redo는 문서별 별도 기록이다.
-- 구현: [채팅 적용과 되돌리기](../../src/App.tsx), [채팅 제안 대상](../../src/workspace/chatProposals.ts). 검증: [작업 공간 테스트](../../src/__tests__/workspace.test.tsx), [채팅 동작 테스트](../../src/__tests__/chatActions.test.ts). `npm run verify -- quick chat`을 실행한다.
+- [채팅 이력](../../src/workspace/chatHistory.ts)은 문서별 대화와 질문을 수정하기 전의 문맥을 구분한다. [채팅 제안 적용](../../src/workspace/chatProposals.ts)과 [응답에서 보고서를 만드는 경로](../../src/workspace/chatReport.ts)는 [작업 공간 테스트](../../src/__tests__/workspace.test.tsx)와 [작업 흐름 테스트](../../src/__tests__/workflowBoundaries.test.ts)로 확인한다. `npm run verify -- quick chat`을 실행한다.
