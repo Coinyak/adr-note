@@ -46,7 +46,16 @@ server.listen(0, '127.0.0.1');
 await once(server, 'listening');
 const baseUrl = 'http://127.0.0.1:' + server.address().port;
 const port = 19222;
-const app = spawn(exe, [], {
+async function stopApp(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, 'exit');
+  child.kill();
+  const timer = new AbortController();
+  try {
+    await Promise.race([exited, setTimeout(15000, undefined, { signal: timer.signal }).then(() => { throw new Error('App did not exit'); })]);
+  } finally { timer.abort(); }
+}
+let app = spawn(exe, [], {
   env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + port },
   stdio: 'ignore',
 });
@@ -96,6 +105,12 @@ try {
   await page.getByText('커스텀 키 저장 완료', { exact: true }).waitFor();
   await page.getByRole('button', { name: '설정 닫기' }).click();
   await page.getByTestId('home-new-doc').click();
+  if (process.env.INSTALL_SCENARIO === 'fresh') {
+    await page.locator('.a4-doc-title').fill('합성 저장 확인 문서');
+    await page.getByLabel('쓰기 원문').fill('합성 문서 본문: 재실행 후에도 유지됩니다.');
+    await page.getByTitle('저장 (Ctrl+S)').click();
+    await page.getByText('저장했습니다.', { exact: true }).waitFor();
+  }
   await page.getByRole('button', { name: '모델 선택 열기' }).click();
   const model = page.getByTestId('llm-model-popover').getByRole('button', { name: 'adr-openai-test', exact: true });
   await model.click();
@@ -190,9 +205,44 @@ try {
     console.log('Cancelling a native request terminated the CLI process tree');
 
   }
+  if (process.env.INSTALL_SCENARIO === 'fresh') {
+    // Verify the UI-saved document and setting after a full process restart, backed by SQLite.
+    const workspace = await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('get_workspace_path'));
+    assert(existsSync(join(workspace, '.adr-note', 'adr-note.sqlite')), 'SQLite workspace missing');
+    await browser.close();
+    browser = undefined;
+    await stopApp(app);
+    for (let n = 0; n < 30; n++) {
+      const ready = await fetch(cdp + '/json/version', { signal: AbortSignal.timeout(1000) }).then(r => r.ok).catch(() => false);
+      if (!ready) break;
+      if (n === 29) throw new Error('WebView2 debugger did not stop after app exit');
+      await setTimeout(1000);
+    }
+    app = spawn(exe, [], {
+      env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + port },
+      stdio: 'ignore',
+    });
+    for (let n = 0; ; n++) {
+      if (app.exitCode !== null) throw new Error('Installed app exited after restart: ' + app.exitCode);
+      const ready = await fetch(cdp + '/json/version', { signal: AbortSignal.timeout(2000) }).then(r => r.ok).catch(() => false);
+      if (ready) break;
+      if (n >= 25) throw new Error('WebView2 debugger did not restart');
+      await setTimeout(1000);
+    }
+    browser = await chromium.connectOverCDP(cdp);
+    const reopened = browser.contexts()[0].pages()[0] ?? await browser.contexts()[0].waitForEvent('page', { timeout: 20000 });
+    reopened.setDefaultTimeout(15000);
+    await reopened.getByTestId('home-new-doc').waitFor();
+    const settings = JSON.parse(await reopened.evaluate(() => window.__TAURI_INTERNALS__.invoke('read_settings_cmd')));
+    assert.equal(settings.llmConfig.customBaseUrl, baseUrl + '/v1');
+    await reopened.getByRole('button', { name: /합성 저장 확인 문서/ }).click();
+    await reopened.getByLabel('쓰기 원문').waitFor();
+    assert.equal(await reopened.getByLabel('쓰기 원문').innerText(), '합성 문서 본문: 재실행 후에도 유지됩니다.');
+    await screenshot(reopened, 'reopened-document.png');
+    console.log('Fresh installed app reopened a synthetic document and setting after restart with SQLite');
+  }
 } finally {
   await browser?.close();
-  app.kill();
-  if (app.exitCode === null) await once(app, 'exit');
+  await stopApp(app);
   server.close();
 }
