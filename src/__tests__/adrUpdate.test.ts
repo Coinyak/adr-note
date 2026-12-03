@@ -541,7 +541,7 @@ test('negated and uncertain administration does not supply a start time', () => 
   const base = createBlankCase();
   const row = { ...base.suspectRows[0], drug: '가상약 A', startDate: '2026-11-26', endDate: '', doseNote: '' };
   const c = { ...base, suspectRows: [row] };
-  for (const phrase of ['투여 안함', '투여 안 함', '복용 안함', '투여하지 않음', '미투여', '미복용', '투여 예정', '투여 여부 확인']) {
+  for (const phrase of ['투여 안함', '투여 안 함', '투약 안함', '복용 안함', '투여하지 않음', '미투여', '미복용', '투여 예정', '투여 여부 확인']) {
     expect(buildTimelineFromCase({ ...c, detail: `# 2026-11-26 07:10\n - 가상약 A ${phrase}` })[0].time, phrase).toBe('2026-11-26');
   }
   expect(buildTimelineFromCase({ ...c, suspectRows: [{ ...row, doseNote: '투여(07:10) 안함' }] })[0].time).toBe('2026-11-26');
@@ -566,4 +566,13 @@ test('refused or undocumented administration never becomes a timeline start cloc
   for (const phrase of ['투여함', '투여 완료', '복용함', '투여', '투여(07:10)', '투여: 07:10']) {
     expect(buildTimelineFromCase({ ...c, detail: `# 2026-11-26 07:10\n - 가상약 A ${phrase}` })[0].time, phrase).toBe('2026-11-26 07:10');
   }
+});
+
+test('monitoring start is not administration but explicit medication start is', () => {
+  const base = createBlankCase();
+  const row = { ...base.suspectRows[0], drug: '가상약 A', startDate: '2026-11-26', endDate: '', doseNote: '' };
+  const c = { ...base, suspectRows: [row] };
+  expect(buildTimelineFromCase({ ...c, detail: '# 2026-11-26 07:10\n - 가상약 A 부작용 모니터링 시작' })[0].time).toBe('2026-11-26');
+  expect(buildTimelineFromCase({ ...c, detail: '# 2026-11-26 07:10\n - 가상약 A 투약 시작' })[0].time).toBe('2026-11-26 07:10');
+  expect(buildTimelineFromCase({ ...c, suspectRows: [{ ...row, doseNote: '모니터링 시작(07:10)' }] })[0].time).toBe('2026-11-26');
 });
