@@ -86,6 +86,30 @@ describe('AI 자동 전환', () => {
     expect(mockInvoke.mock.calls.find(([cmd]) => cmd === 'finish_llm_work_cmd')![1].id).toBe(sent);
   });
 
+  test('중단 후 늦게 성공한 응답은 취소로 반환하고 작업을 정리한다', async () => {
+    (window as any).__TAURI_INTERNALS__ = {};
+    const controller = new AbortController();
+    let finishResponse!: (value: { reply: string; providerUsed: string; phiMasked: boolean }) => void;
+    mockInvoke.mockImplementation((cmd) => {
+      if (cmd === 'send_llm_chat_cmd') return new Promise((resolve) => { finishResponse = resolve; });
+      return Promise.resolve();
+    });
+
+    const pending = sendLlmChatSafe({ ...request, signal: controller.signal });
+    await vi.waitFor(() => expect(mockInvoke.mock.calls.some(([cmd]) => cmd === 'send_llm_chat_cmd')).toBe(true));
+    const sentId = mockInvoke.mock.calls.find(([cmd]) => cmd === 'send_llm_chat_cmd')![1].workId;
+    controller.abort();
+    await vi.waitFor(() => expect(mockInvoke.mock.calls.some(([cmd]) => cmd === 'cancel_llm_work_cmd')).toBe(true));
+    finishResponse({ reply: '```adr-update\n{"detail":"늦은 합성 응답"}\n```', providerUsed: 'OllamaCloud', phiMasked: false });
+
+    expect(await pending).toEqual({ ok: false, offlinePreview: false, error: '사용자가 작업을 중단했습니다.' });
+    expect(mockInvoke.mock.calls.filter(([cmd]) => cmd === 'send_llm_chat_cmd')).toHaveLength(1);
+    expect(mockInvoke.mock.calls.filter(([cmd]) => cmd === 'detect_providers_cmd')).toHaveLength(0);
+    expect(mockInvoke.mock.calls.find(([cmd]) => cmd === 'cancel_llm_work_cmd')![1].id).toBe(sentId);
+    expect(mockInvoke.mock.calls.filter(([cmd]) => cmd === 'finish_llm_work_cmd')).toHaveLength(1);
+    expect(mockInvoke.mock.calls.find(([cmd]) => cmd === 'finish_llm_work_cmd')![1].id).toBe(sentId);
+  });
+
   test.each([400, 401])('%i 응답은 재시도와 전환을 하지 않는다', async (status) => {
     (window as any).__TAURI_INTERNALS__ = {};
     mockInvoke.mockRejectedValue(`API 오류 (${status})`);

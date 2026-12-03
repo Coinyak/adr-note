@@ -1,5 +1,5 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { App } from '../App';
 import { ChatMarkdown } from '../components/ChatMarkdown';
 import { createBlankCase } from '../data/seedCases';
@@ -25,9 +25,9 @@ function loadSamplesAndOpenFirstFromHome() {
   fireEvent.click(openBtn);
 }
 
-function openDetailedReportSettings() {
+async function openDetailedReportSettings() {
   fireEvent.click(screen.getByRole('button', { name: '설정' }));
-  fireEvent.click(screen.getByRole('button', { name: '자세한 설정' }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '자세한 설정' })); });
   fireEvent.click(within(screen.getByTestId('detailed-settings-modal')).getByRole('button', { name: '평가 방식 · 규칙' }));
 }
 
@@ -73,12 +73,27 @@ function seedEvaluationProfileSettings(profiles: EvaluationProfile[], activeId: 
 }
 
 describe('ADR Note workspace & home library integration', () => {
+  let actWarnings: string[];
+  let consoleError: ReturnType<typeof vi.spyOn>;
+
   beforeEach(() => {
+    actWarnings = [];
+    const originalError = console.error;
+    consoleError = vi.spyOn(console, 'error').mockImplementation((...args) => {
+      if (String(args[0]).includes('not wrapped in act(')) actWarnings.push(`${String(args[1])}: ${String(args[0])}`);
+      else originalError(...args);
+    });
     window.localStorage.setItem('adr_note_settings_v1', JSON.stringify({ onboardingDone: true }));
   });
 
-  test('starts on Home Document Library with 새 문서 tile, zero lecture contamination, and navigates cleanly to/from editor', () => {
-    render(<App />);
+  afterEach(() => {
+    cleanup();
+    consoleError.mockRestore();
+    expect(actWarnings).toEqual([]);
+  });
+
+  test('starts on Home Document Library with 새 문서 tile, zero lecture contamination, and navigates cleanly to/from editor', async () => {
+    await act(async () => { render(<App />); });
     const home = screen.getByTestId('home-library');
     expect(home).toBeInTheDocument();
     expect(screen.getByTestId('home-new-doc')).toHaveTextContent('새 문서');
@@ -100,8 +115,8 @@ describe('ADR Note workspace & home library integration', () => {
     expect(document.getElementById('workspaceGrid')).toBeNull();
   });
 
-  test('opens blank document from 새 문서 and supports Ieum-style typography toolbar', () => {
-    render(<App />);
+  test('opens blank document from 새 문서 and supports Ieum-style typography toolbar', async () => {
+    await act(async () => { render(<App />); });
     openNewBlankInEditor();
 
     const sheet = document.getElementById('a4Sheet') as HTMLElement;
@@ -121,8 +136,9 @@ describe('ADR Note workspace & home library integration', () => {
     expect(sheet.style.getPropertyValue('--doc-align')).toBe('justify');
   });
 
-  test('편집기 왼쪽 action의 평가 방식 · 규칙 버튼이 자세한 설정과 같은 평가 방식 · 규칙 모달을 연다', () => {
-    const { container } = render(<App />);
+  test('편집기 왼쪽 action의 평가 방식 · 규칙 버튼이 자세한 설정과 같은 평가 방식 · 규칙 모달을 연다', async () => {
+    let container!: HTMLElement;
+    await act(async () => { ({ container } = render(<App />)); });
     openNewBlankInEditor();
 
     const actionsLeft = container.querySelector('.actions-left') as HTMLElement;
@@ -156,8 +172,9 @@ describe('ADR Note workspace & home library integration', () => {
     expect(within(modal).getByRole('listitem', { name: '저장된 평가 방식 메뉴에서 만든 방식' })).toBeInTheDocument();
   });
 
-  test('상단과 A4 하단의 KAERS 8탭 진입을 제거한다', () => {
-    const { container } = render(<App />);
+  test('상단과 A4 하단의 KAERS 8탭 진입을 제거한다', async () => {
+    let container!: HTMLElement;
+    await act(async () => { ({ container } = render(<App />)); });
     openNewBlankInEditor();
 
     const topShell = container.querySelector('.top-shell') as HTMLElement;
@@ -185,8 +202,8 @@ describe('ADR Note workspace & home library integration', () => {
     expect(screen.getByTestId('kaers-8tab-modal')).toBeInTheDocument();
   });
 
-  test('현재 설정, 새 방식 만들기, 저장된 기존 방식을 고정된 세 영역으로 구분한다', () => {
-    render(<App />);
+  test('현재 설정, 새 방식 만들기, 저장된 기존 방식을 고정된 세 영역으로 구분한다', async () => {
+    await act(async () => { render(<App />); });
     openNewBlankInEditor();
 
     const topSelect = getTopPolicySelect();
@@ -195,7 +212,7 @@ describe('ADR Note workspace & home library integration', () => {
       ['strict', '평가 방식: 엄격 규제'],
     ]);
 
-    fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' })); });
     const rightPane = document.getElementById('rightPane') as HTMLElement;
     const rightSelect = within(rightPane).getByRole('combobox', { name: '평가 방식' }) as HTMLSelectElement;
     expect(Array.from(rightSelect.options).map((option) => [option.value, option.textContent])).toEqual([
@@ -243,16 +260,16 @@ describe('ADR Note workspace & home library integration', () => {
       ['clinical', '표준 보고'],
       ['strict', '엄격 규제'],
     ]);
-    fireEvent.change(settingsSelect, { target: { value: 'strict' } });
+    await act(async () => { fireEvent.change(settingsSelect, { target: { value: 'strict' } }); });
     expect(within(currentCard).queryByText(clinicalDescription)).not.toBeInTheDocument();
     expect(within(currentCard).getByText(strictDescription)).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent('정책');
   });
 
   test('새 평가 방식 만들기 폼은 focus를 옮기고 빈 이름을 막으며 취소하면 시작 버튼으로 돌아간다', async () => {
-    render(<App />);
+    await act(async () => { render(<App />); });
     openNewBlankInEditor();
-    openDetailedReportSettings();
+    await openDetailedReportSettings();
 
     const createCard = screen.getByRole('region', { name: '새 평가 방식 만들기' });
     const startButton = within(createCard).getByRole('button', { name: '새 방식 만들기' });
@@ -290,7 +307,7 @@ describe('ADR Note workspace & home library integration', () => {
     fireEvent.click(within(createCard).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' }));
     fireEvent.change(within(createCard).getByRole('combobox', { name: '검토의견 문장 어미' }), { target: { value: 'polite' } });
     fireEvent.click(screen.getByRole('button', { name: '설정 닫기' }));
-    openDetailedReportSettings();
+    await openDetailedReportSettings();
 
     const reopenedCreateCard = screen.getByRole('region', { name: '새 평가 방식 만들기' });
     fireEvent.click(within(reopenedCreateCard).getByRole('button', { name: '새 방식 만들기' }));
@@ -301,10 +318,9 @@ describe('ADR Note workspace & home library integration', () => {
   });
 
   test('평가 방식 이름과 공통 작성 규칙 입력은 한글 IME 조합 중 Enter로 저장하지 않고 조합 완료 후 Enter로 저장한다', async () => {
-    render(<App />);
-    await act(async () => { await Promise.resolve(); });
+    await act(async () => { render(<App />); });
     openNewBlankInEditor();
-    openDetailedReportSettings();
+    await openDetailedReportSettings();
 
     const createCard = screen.getByRole('region', { name: '새 평가 방식 만들기' });
     fireEvent.click(within(createCard).getByRole('button', { name: '새 방식 만들기' }));
@@ -343,8 +359,9 @@ describe('ADR Note workspace & home library integration', () => {
     expect(ruleInput).toHaveValue('');
   });
 
-  test('문서 배율은 70~200%에서 10%씩 조절되고 Ctrl+휠을 따르며 저장하지 않는다', () => {
+  test('문서 배율은 70~200%에서 10%씩 조절되고 Ctrl+휠을 따르며 저장하지 않는다', async () => {
     render(<App />);
+    await act(async () => { await Promise.resolve(); });
     openNewBlankInEditor();
 
     const article = document.getElementById('a4Sheet') as HTMLElement;
@@ -413,7 +430,8 @@ describe('ADR Note workspace & home library integration', () => {
       ok: true, data: { reply, providerUsed: 'test', phiMasked: true },
     });
     try {
-      const { container } = render(<App />);
+      let container!: HTMLElement;
+      await act(async () => { ({ container } = render(<App />)); });
       openNewBlankInEditor();
       const sheet = document.getElementById('a4Sheet')!;
       const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
@@ -426,7 +444,7 @@ describe('ADR Note workspace & home library integration', () => {
       fireEvent.click(screen.getByRole('button', { name: '보내기' }));
       await waitFor(() => expect(editor).toHaveTextContent('합성 기록을 정리한 초안'));
       expect(sheet).toHaveClass('blank-mode', 'hide-meta', 'hide-opinion');
-      fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '② 첨삭' })); });
       expect(screen.queryByDisplayValue('합성 환자')).not.toBeInTheDocument();
       expect(screen.queryByDisplayValue('어지러움')).not.toBeInTheDocument();
       expect(screen.queryByDisplayValue('가상약 A')).not.toBeInTheDocument();
@@ -1094,8 +1112,8 @@ describe('ADR Note workspace & home library integration', () => {
     }
   });
 
-  test('renders 7-section KAERS A4 workspace with 한글(숫자) MedDRA and official KAERS dropdowns', () => {
-    render(<App />);
+  test('renders 7-section KAERS A4 workspace with 한글(숫자) MedDRA and official KAERS dropdowns', async () => {
+    await act(async () => { render(<App />); });
     loadSamplesAndOpenFirstFromHome();
 
     expect(screen.getByText('1. 환자 정보')).toBeInTheDocument();
@@ -1114,8 +1132,9 @@ describe('ADR Note workspace & home library integration', () => {
     expect(rechallengeSelect.value).toBe('재투여함 - 재발 안됨');
   });
 
-  test('toggles right analysis panel cleanly', () => {
+  test('toggles right analysis panel cleanly', async () => {
     const { container } = render(<App />);
+    await act(async () => { await Promise.resolve(); });
     openNewBlankInEditor();
     const ws = container.querySelector('#workspaceGrid')!;
     expect(ws.className).not.toContain('right-hidden');
@@ -1127,8 +1146,8 @@ describe('ADR Note workspace & home library integration', () => {
     expect(ws.className).not.toContain('right-hidden');
   });
 
-  test('applies custom natural-language rules live in report config modal', () => {
-    render(<App />);
+  test('applies custom natural-language rules live in report config modal', async () => {
+    await act(async () => { render(<App />); });
     loadSamplesAndOpenFirstFromHome();
 
     const opinionEditor = screen.getByTestId('opinion-editor');
@@ -1438,7 +1457,7 @@ describe('ADR Note workspace & home library integration', () => {
   });
 
   test('does not auto-enable CLIs on fresh start, lets user opt-in & filter visible LLM models, and closes picker cleanly', async () => {
-    render(<App />);
+    await act(async () => { render(<App />); });
     openNewBlankInEditor();
 
     // 1. Fresh start: Codex/Claude must NOT be connected automatically
@@ -1458,10 +1477,10 @@ describe('ADR Note workspace & home library integration', () => {
 
     // 2. Open LLM Settings via footer "모델 관리…" and connect ONLY Ollama Local
     fireEvent.click(trigger);
-    fireEvent.click(within(screen.getByTestId('llm-model-popover')).getByRole('button', { name: '모델 관리…' }));
+    await act(async () => { fireEvent.click(within(screen.getByTestId('llm-model-popover')).getByRole('button', { name: '모델 관리…' })); });
     expect(screen.getByTestId('detailed-settings-modal')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Ollama 로컬 연결 토글' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Ollama 로컬 연결 토글' })); });
     await waitFor(() => {
       const visibilityCard = screen.getByTestId('model-visibility-card');
       expect(within(visibilityCard).getByText('qwen3.5:4b')).toBeInTheDocument();
@@ -1470,7 +1489,7 @@ describe('ADR Note workspace & home library integration', () => {
 
     // 3. Uncheck gemma4:12b so ONLY qwen3.5:4b appears in ChatPane
     const visibilityCard = screen.getByTestId('model-visibility-card');
-    fireEvent.click(within(visibilityCard).getByLabelText('gemma4:12b'));
+    await act(async () => { fireEvent.click(within(visibilityCard).getByLabelText('gemma4:12b')); });
     fireEvent.click(screen.getByRole('button', { name: '설정 닫기' }));
 
     fireEvent.click(trigger);
@@ -1491,13 +1510,14 @@ describe('ADR Note workspace & home library integration', () => {
 
     // 5. Selecting qwen3.5:4b closes popover and updates trigger label
     fireEvent.click(trigger);
-    fireEvent.click(within(screen.getByTestId('llm-model-popover')).getByRole('button', { name: 'qwen3.5:4b' }));
+    await act(async () => { fireEvent.click(within(screen.getByTestId('llm-model-popover')).getByRole('button', { name: 'qwen3.5:4b' })); });
     expect(screen.queryByTestId('llm-model-popover')).not.toBeInTheDocument();
     expect(trigger.textContent).toContain('Ollama · qwen3.5:4b');
   });
 
-  test('isolates undo stack per case and guards Korean IME Enter in chat composer', () => {
-    const { container } = render(<App />);
+  test('isolates undo stack per case and guards Korean IME Enter in chat composer', async () => {
+    let container!: HTMLElement;
+    await act(async () => { ({ container } = render(<App />)); });
     loadSamplesAndOpenFirstFromHome();
 
     const opinionEditor = screen.getByTestId('opinion-editor');
@@ -1518,8 +1538,8 @@ describe('ADR Note workspace & home library integration', () => {
     expect(chatInput.textContent).toBe('한글 조합중');
   });
 
-  test('does not assign Probable score to blank case on policy change and preserves manual opinion on config toggle', () => {
-    render(<App />);
+  test('does not assign Probable score to blank case on policy change and preserves manual opinion on config toggle', async () => {
+    await act(async () => { render(<App />); });
     loadSamplesAndOpenFirstFromHome();
 
     const opinionEditor = screen.getByTestId('opinion-editor');
@@ -1534,7 +1554,7 @@ describe('ADR Note workspace & home library integration', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /새 보고서/ }));
     fireEvent.change(getTopPolicySelect(), { target: { value: 'strict' } });
-    fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' })); });
     const rightPane = document.getElementById('rightPane')!;
     expect(within(rightPane).getAllByText('미평가').length).toBeGreaterThanOrEqual(4);
   });
@@ -1654,12 +1674,12 @@ describe('ADR Note workspace & home library integration', () => {
       onboardingDone: true,
       llmConfig: { provider: 'codexCli', enabledProviders: ['codexCli'] },
     }));
-    render(<App />);
+    await act(async () => { render(<App />); });
 
     // Wait for the saved provider to be detected through the normal settings flow.
     openNewBlankInEditor();
     await waitFor(() => expect(screen.getByRole('button', { name: '모델 선택 열기' })).toHaveTextContent(/Codex/));
-    fireEvent.click(screen.getByRole('button', { name: '설정' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '설정' })); });
     const wizard = screen.getByTestId('onboarding-wizard');
     expect(within(wizard).getByRole('heading', { name: '어떤 방식으로 AI를 연결할까요?' })).toBeInTheDocument();
     expect(within(wizard).getByText('ChatGPT 로그인됨 ✓')).toBeInTheDocument();
@@ -1671,14 +1691,14 @@ describe('ADR Note workspace & home library integration', () => {
     expect(within(wizard).getByRole('button', { name: /표준 보고/ })).toBeInTheDocument();
     expect(within(wizard).getByRole('button', { name: /엄격 규제/ })).toBeInTheDocument();
 
-    fireEvent.click(within(wizard).getByRole('button', { name: '자세한 설정' }));
+    await act(async () => { fireEvent.click(within(wizard).getByRole('button', { name: '자세한 설정' })); });
     const detailed = screen.getByTestId('detailed-settings-modal');
-    fireEvent.click(within(detailed).getByRole('button', { name: '간편 설정 (카드형)' }));
+    await act(async () => { fireEvent.click(within(detailed).getByRole('button', { name: '간편 설정 (카드형)' })); });
     expect(screen.getByRole('heading', { name: '어떤 방식으로 AI를 연결할까요?' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '초기 세팅 닫기' }));
-    fireEvent.click(screen.getByRole('button', { name: '문서 목록' }));
-    fireEvent.click(screen.getByRole('button', { name: '설정' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '초기 세팅 닫기' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '문서 목록' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '설정' })); });
     expect(screen.getByRole('heading', { name: '어떤 방식으로 AI를 연결할까요?' })).toBeInTheDocument();
   });
 
@@ -1710,7 +1730,7 @@ describe('ADR Note workspace & home library integration', () => {
 
   test('auto-opens single-card deck onboarding on first launch without noisy unconfigured pills', async () => {
     window.localStorage.removeItem('adr_note_settings_v1');
-    render(<App />);
+    await act(async () => { render(<App />); });
 
     const wizard = await screen.findByTestId('onboarding-wizard');
     expect(wizard).toBeInTheDocument();
@@ -1738,7 +1758,7 @@ describe('ADR Note workspace & home library integration', () => {
     expect(JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}').onboardingDone).toBe(true);
 
     openNewBlankInEditor();
-    fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' })); });
     const rightPane = document.getElementById('rightPane')!;
     expect(within(rightPane).getByText(/WHO-UMC 등급/)).toBeInTheDocument();
     expect(within(rightPane).getByText(/한국형 v2\.0 체크/)).toBeInTheDocument();
@@ -1921,7 +1941,7 @@ describe('ADR Note workspace & home library integration', () => {
       await act(async () => { await Promise.resolve(); });
       loadSamplesAndOpenFirstFromHome();
 
-      openDetailedReportSettings();
+      await openDetailedReportSettings();
       const createCard = screen.getByRole('region', { name: '새 평가 방식 만들기' });
       fireEvent.click(within(createCard).getByRole('button', { name: '새 방식 만들기' }));
       fireEvent.change(within(createCard).getByRole('textbox', { name: '새 방식 이름' }), { target: { value: '외래 신속 검토' } });
@@ -1991,7 +2011,7 @@ describe('ADR Note workspace & home library integration', () => {
     expect(policySelect).toHaveValue('clinical');
     expect(opinionEditor).not.toHaveTextContent('타당합니다.');
 
-    openDetailedReportSettings();
+    await openDetailedReportSettings();
     const savedCard = screen.getByRole('region', { name: '저장된 기존 방식' });
     fireEvent.click(within(savedCard).getByRole('button', { name: '평가 방식 적용 엄격 정중 합성' }));
 
@@ -2044,7 +2064,7 @@ describe('ADR Note workspace & home library integration', () => {
     loadSamplesAndOpenFirstFromHome();
     const opinionEditor = screen.getByTestId('opinion-editor');
     const originalOpinion = opinionEditor.textContent;
-    openDetailedReportSettings();
+    await openDetailedReportSettings();
 
     const beforeEdit = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
     const currentCard = screen.getByRole('region', { name: '현재 적용 중인 기존 설정' });
@@ -2101,12 +2121,12 @@ describe('ADR Note workspace & home library integration', () => {
       },
       ending: 'polite',
     })]);
-    render(<App />);
+    await act(async () => { render(<App />); });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     loadSamplesAndOpenFirstFromHome();
     const opinionEditor = screen.getByTestId('opinion-editor');
     const originalOpinion = opinionEditor.textContent;
-    openDetailedReportSettings();
+    await openDetailedReportSettings();
 
     let savedCard = screen.getByRole('region', { name: '저장된 기존 방식' });
     const currentCard = screen.getByRole('region', { name: '현재 적용 중인 기존 설정' });
@@ -2145,7 +2165,7 @@ describe('ADR Note workspace & home library integration', () => {
     fireEvent.change(within(editSection).getByRole('textbox', { name: '평가 방식 이름' }), { target: { value: '닫기 후 남으면 안 됨' } });
     fireEvent.click(within(editSection).getByRole('checkbox', { name: '평가 도구 한국형 알고리즘' }));
     fireEvent.click(screen.getByRole('button', { name: '설정 닫기' }));
-    openDetailedReportSettings();
+    await openDetailedReportSettings();
 
     const reopenedCurrentCard = screen.getByRole('region', { name: '현재 적용 중인 기존 설정' });
     const createCard = screen.getByRole('region', { name: '새 평가 방식 만들기' });
@@ -2189,7 +2209,7 @@ describe('ADR Note workspace & home library integration', () => {
       render(<App />);
       await act(async () => { await Promise.resolve(); await Promise.resolve(); });
       loadSamplesAndOpenFirstFromHome();
-      openDetailedReportSettings();
+      await openDetailedReportSettings();
 
       const currentCard = screen.getByRole('region', { name: '현재 적용 중인 기존 설정' });
       const savedCard = screen.getByRole('region', { name: '저장된 기존 방식' });
@@ -2251,7 +2271,7 @@ describe('ADR Note workspace & home library integration', () => {
       loadSamplesAndOpenFirstFromHome();
 
       // 먼저 목록의 적용 버튼으로 프로필을 활성화한다.
-      openDetailedReportSettings();
+      await openDetailedReportSettings();
       let savedCard = screen.getByRole('region', { name: '저장된 기존 방식' });
       fireEvent.click(within(savedCard).getByRole('button', { name: '평가 방식 적용 팀 기본 방식' }));
       await waitFor(() => expect(getTopPolicySelect()).toHaveValue('profile:active_edit_profile'));
@@ -2280,7 +2300,7 @@ describe('ADR Note workspace & home library integration', () => {
       expect(send.mock.calls[0][0].systemPrompt).toContain('~하였다, ~보인다, ~판단된다');
 
       // 목록의 '적용'을 누르면 새 기준 B와 새 어미(polite)가 함께 반영된다.
-      openDetailedReportSettings();
+      await openDetailedReportSettings();
       savedCard = screen.getByRole('region', { name: '저장된 기존 방식' });
       fireEvent.click(within(savedCard).getByRole('button', { name: '평가 방식 적용 팀 기본 방식' }));
       await waitFor(() => expect(within(savedCard).queryByText('수정됨 · 미적용')).not.toBeInTheDocument());
@@ -2321,6 +2341,7 @@ describe('ADR Note workspace & home library integration', () => {
       fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
       await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
       await screen.findByRole('button', { name: '다시 리뷰' });
+      await waitFor(() => expect(getMascotStatus()).toBeEmptyDOMElement());
       const buttonCall = send.mock.calls[0][0];
       expect(buttonCall.userPrompt).not.toContain(tailMarker);
       expect(buttonCall.systemPrompt).toContain(tailMarker);
@@ -2368,10 +2389,10 @@ describe('ADR Note workspace & home library integration', () => {
       evalTools: { who: false, kor: true, naranjo: false, ctcae: true },
     });
     seedEvaluationProfileSettings([beta, alpha]);
-    render(<App />);
+    await act(async () => { render(<App />); });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     openNewBlankInEditor();
-    openDetailedReportSettings();
+    await openDetailedReportSettings();
 
     let savedCard = screen.getByRole('region', { name: '저장된 기존 방식' });
     fireEvent.click(within(savedCard).getByRole('button', { name: '평가 방식 편집 Alpha' }));

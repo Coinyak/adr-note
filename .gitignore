@@ -2,6 +2,8 @@
 node_modules/
 dist/
 dist-ssr/
+.artifacts/
+.superpowers/sdd/
 *.local
 
 # Tauri / Rust
