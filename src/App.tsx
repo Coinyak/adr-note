@@ -3,6 +3,7 @@ import { runProofreading } from './workspace/proofreadingRun';
 import { captureReviewSnapshot } from './workspace/reviewSnapshot';
 import { applyReviewResponse, prepareReviewedCase } from './workspace/reviewResult';
 import { planChatHistory } from './workspace/chatHistory';
+import { useChatThreads, type ChatThreadCommitMeta } from './workspace/useChatThreads';
 import { prepareChatReport } from './workspace/chatReport';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useCaseWorkspace } from './workspace/useCaseWorkspace';
@@ -64,7 +65,6 @@ import type {
   ChatProposalCardItem,
   ChatScope,
   ChatSendOptions,
-  ChatThread,
   CustomRule,
   DeskTheme,
   DocStyle,
@@ -179,12 +179,6 @@ type MascotWork = { activity: MascotActivity; controller: AbortController; lines
   ({ threadId: string } | { caseId: string });
 type PendingMascotWork = MascotWork & { startedAt: number };
 
-type ChatThreadCommitMeta = {
-  parentThreadId?: string;
-  sourceMessageId?: string;
-  title?: string;
-};
-
 function getSavedWorkflowStep(c: AdrCase): WorkflowStep {
   return c.lastStep ?? (c.isBlank || (c.id.startsWith('blank_') && !c.reviewedAt) ? 1 : 3);
 }
@@ -261,9 +255,11 @@ export const App: React.FC = () => {
     reasoningEffort: 'auto',
   });
   const [providerStatuses, setProviderStatuses] = useState<ProviderStatus[]>([]);
-  const [chatThreads, setChatThreads] = useState<ChatThread[]>([]);
-  const [activeThreadId, setActiveThreadId] = useState<string>(() => `thread_${Date.now()}`);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const { chatThreads, activeThreadId, activeThreadIdRef, chatThreadsRef, messages,
+    pendingChoicePayloadsRef, loadThreads, activateThread, commitMessagesToThread,
+    handleNewThread, handleSelectThread, handleDeleteThread } = useChatThreads(
+      curCase.id, (threads) => persistSettings({ chatThreads: threads }),
+    );
   const [pendingMascotWork, setPendingMascotWork] = useState<PendingMascotWork[]>([]);
   const [workspaceLoaded, setWorkspaceLoaded] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
@@ -299,17 +295,8 @@ export const App: React.FC = () => {
   const patientTableRef = useRef<HTMLTableElement>(null);
   const patientSetPanelRef = useRef<HTMLElement>(null);
   const onboardingDoneRef = useRef(false);
-  const activeThreadIdRef = useRef<string>(activeThreadId);
-  activeThreadIdRef.current = activeThreadId;
-  const chatThreadsRef = useRef<ChatThread[]>(chatThreads);
-  chatThreadsRef.current = chatThreads;
   const pendingMascotWorkRef = useRef<PendingMascotWork[]>(pendingMascotWork);
   pendingMascotWorkRef.current = pendingMascotWork;
-  const pendingChoicePayloadsRef = useRef(new Map<string, {
-    attachmentLabels: string[];
-    imagesBase64: string[];
-    attachedTexts: string[];
-  }>());
   const lastChatProposalUndoRef = useRef<ChatProposalUndo | null>(null);
   const activeReviewScopeControlRef = useRef<{
     caseId: string;
@@ -402,8 +389,7 @@ export const App: React.FC = () => {
             ? savedSettings.chatThreads
             : chatThreads;
         if (savedSettings?.chatThreads && Array.isArray(savedSettings.chatThreads)) {
-          chatThreadsRef.current = savedSettings.chatThreads;
-          setChatThreads(savedSettings.chatThreads);
+          loadThreads(savedSettings.chatThreads);
         }
         if (savedSettings?.onboardingDone) {
           onboardingDoneRef.current = true;
@@ -612,65 +598,6 @@ export const App: React.FC = () => {
     }
     if (sub) setModalSubTab(sub);
     setActiveModal(m);
-  };
-
-  const commitMessagesToThread = (
-    threadId: string,
-    nextMessages: ChatMessage[],
-    meta: ChatThreadCommitMeta = {},
-  ) => {
-    if (activeThreadIdRef.current === threadId) {
-      setMessages(nextMessages);
-    }
-    if (nextMessages.length === 0) return;
-    const firstUser = nextMessages.find((m) => m.sender === 'user');
-    const previous = chatThreadsRef.current.find((t) => t.id === threadId);
-    const derivedTitle = (firstUser?.text || '대화').replace(/^\[[^\]]+\]\s*/, '').slice(0, 34) || '대화';
-    const title = meta.title || (previous?.parentThreadId ? previous.title : derivedTitle);
-    const updatedAt = new Date().toISOString().slice(0, 10);
-    const rest = chatThreadsRef.current.filter((t) => t.id !== threadId);
-    const nextThread: ChatThread = {
-      id: threadId,
-      caseId: previous ? previous.caseId : curCase.id,
-      ...(previous?.parentThreadId ? { parentThreadId: previous.parentThreadId } : {}),
-      ...(previous?.sourceMessageId ? { sourceMessageId: previous.sourceMessageId } : {}),
-      ...(meta.parentThreadId ? { parentThreadId: meta.parentThreadId } : {}),
-      ...(meta.sourceMessageId ? { sourceMessageId: meta.sourceMessageId } : {}),
-      title,
-      updatedAt,
-      messages: nextMessages,
-    };
-    const next = [nextThread, ...rest].slice(0, 20);
-    chatThreadsRef.current = next;
-    setChatThreads(next);
-    persistSettings({ chatThreads: next });
-  };
-
-  const handleNewThread = () => {
-    const nextId = `thread_${crypto.randomUUID()}`;
-    activeThreadIdRef.current = nextId;
-    setActiveThreadId(nextId);
-    setMessages([]);
-  };
-
-  const handleSelectThread = (id: string) => {
-    const found = chatThreadsRef.current.find((t) => t.id === id);
-    if (!found) return;
-    activeThreadIdRef.current = found.id;
-    setActiveThreadId(found.id);
-    setMessages(found.messages);
-  };
-
-  const handleDeleteThread = (id: string) => {
-    const deletedThread = chatThreadsRef.current.find((thread) => thread.id === id);
-    deletedThread?.messages.forEach((message) => pendingChoicePayloadsRef.current.delete(message.id));
-    const next = chatThreadsRef.current.filter((t) => t.id !== id);
-    chatThreadsRef.current = next;
-    setChatThreads(next);
-    persistSettings({ chatThreads: next });
-    if (activeThreadIdRef.current === id) {
-      handleNewThread();
-    }
   };
 
   const updateReportConfig = (nextCfg: ReportConfig) => {
@@ -2443,15 +2370,11 @@ export const App: React.FC = () => {
         sourceMessageId: options?.editedMessageId,
         title: `수정본 · ${text.slice(0, 34) || '첨부 요청'}`,
       };
-      activeThreadIdRef.current = threadId;
-      setActiveThreadId(threadId);
-      setMessages(currentMessages);
+      activateThread(threadId, currentMessages);
     } else if (historyPlan.kind === 'new') {
       threadId = `thread_${crypto.randomUUID()}`;
       currentMessages = [];
-      activeThreadIdRef.current = threadId;
-      setActiveThreadId(threadId);
-      setMessages([]);
+      activateThread(threadId, []);
     } else {
       currentMessages = historyPlan.kind === 'existing' ? historyPlan.messages : [];
     }
