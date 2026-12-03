@@ -1363,12 +1363,24 @@ function buildSymptomKeywords(term: string): string[] {
   return Array.from(out);
 }
 
+function isNonAdministeredOrUncertain(text: string): boolean {
+  const denied = /미\s*(?:투여|투약|복용|주입)|(?:투여|투약|복용|주입)(?:\s*\([^)]*\))?\s*(?:안\s*(?:함|했|하|됨)|하지\s*않|못\s*(?:함|했|하))/;
+  const uncertain = /(?:투여|투약|복용|주입)\s*(?:예정|여부)/;
+  const completed = /(?:투여|투약|복용|주입)\s*(?:함|했|하였|하였습니다|완료|됨)/;
+  return denied.test(text) || /거부|누락|보류|미기록|미확인|확인\s*필요|기록\s*없음/.test(text) || (uncertain.test(text) && !completed.test(text));
+}
+
+function hasPerformedAdministration(text: string): boolean {
+  return /(?:투여|투약|복용|주입)(?:\s*(?:함|했|하였|완료|됨|개시|시작)|\s*\(\d{1,2}:\d{2}\)|\s*:\s*\d{1,2}:\d{2}|(?=\s*[.!]?\s*$))/.test(text);
+}
+
 function extractClockTimeFromCase(
   c: AdrCase,
   rawDate: string,
   keywordGroups: string[][],
   noteHint: string | undefined,
-  mode: 'drug' | 'adrOnset' | 'adrEnd'
+  mode: 'drugStart' | 'drugEnd' | 'adrOnset' | 'adrEnd',
+  fullDrugName?: string
 ): { date: string; clockTime?: string } {
   const trimmedDate = rawDate.trim();
   const inlineMatch = trimmedDate.match(/^(\d{4}-\d{2}-\d{2})(?:\s+(\d{1,2}:\d{2}))?/);
@@ -1381,19 +1393,21 @@ function extractClockTimeFromCase(
   if (noteHint) {
     const hint = noteHint.trim();
     const contextual =
-      mode === 'drug'
-        ? hint.match(/(?:투여|복용|주입|개시|시작)\s*(?:\(|:|\s)\s*(\d{1,2}:\d{2})/) ||
-          hint.match(/(\d{1,2}:\d{2})\s*(?:투여|복용|주입)/)
+      mode === 'drugEnd'
+        ? hint.match(/(?:중단|중지|종료|보류)\s*(?:\(|:|\s)\s*(\d{1,2}:\d{2})/) || hint.match(/(\d{1,2}:\d{2})\s*(?:중단|중지|종료|보류)/)
+        : mode === 'drugStart'
+        ? hint.match(/(?:투여|투약|복용|주입|개시|시작)\s*(?:\(|:|\s)\s*(\d{1,2}:\d{2})/) ||
+          hint.match(/(\d{1,2}:\d{2})\s*(?:투여|투약|복용|주입)/)
         : mode === 'adrOnset'
           ? hint.match(/(?:발현|발생|호소)\s*(?:\(|:|\s)\s*(\d{1,2}:\d{2})/) ||
             hint.match(/(\d{1,2}:\d{2})\s*(?:발현|발생|호소)/)
           : hint.match(/(?:회복|소실|종료|없음)\s*(?:\(|:|\s)\s*(\d{1,2}:\d{2})/) ||
             hint.match(/(\d{1,2}:\d{2})\s*(?:회복|소실|종료|없음)/);
-    if (contextual?.[1]) {
+    if (contextual?.[1] && !(mode === 'drugStart' && (isNonAdministeredOrUncertain(hint) || !hasPerformedAdministration(hint)))) {
       const padded = padClockTime(contextual[1]);
       if (padded) return { date, clockTime: padded };
     }
-    if (mode !== 'drug' || !/발현|증상/.test(hint)) {
+    if (mode !== 'drugEnd' && !(mode === 'adrOnset' && /없음|소실|호전|회복|감소|완화|종료|괜찮/.test(hint)) && (mode !== 'drugStart' || (/^\d{1,2}:\d{2}$/.test(hint) && !isNonAdministeredOrUncertain(hint)))) {
       const anyTime = hint.match(/\b(\d{1,2}:\d{2})\b/);
       if (anyTime?.[1]) {
         const padded = padClockTime(anyTime[1]);
@@ -1411,30 +1425,31 @@ function extractClockTimeFromCase(
     if (keywords.length === 0) return undefined;
     let currentDate: string | undefined;
     let currentTime: string | undefined;
-    let fallbackAfterCue: string | undefined;
+    const hits = new Set<string>();
     for (const line of lines) {
       const headerMatch = line.match(/^\s*#\s*(?:(20\d{2})|(\d{2}))[-/.](\d{1,2})[-/.](\d{1,2})\b/);
       if (headerMatch) {
         const y = headerMatch[1] || `${reportYear.slice(0, 2)}${headerMatch[2]}`;
         currentDate = `${y}-${headerMatch[3].padStart(2, '0')}-${headerMatch[4].padStart(2, '0')}`;
-        currentTime = undefined;
-        continue;
+        const headerClock = line.slice(headerMatch[0].length).match(/^\s+(\d{1,2}:\d{2})\b/);
+        currentTime = headerClock ? padClockTime(headerClock[1]) : undefined;
       }
       const standaloneDate = line.match(/^\s*(\d{4}-\d{2}-\d{2})\b/);
       if (standaloneDate) {
         currentDate = standaloneDate[1];
-        currentTime = undefined;
+        const datedClock = line.slice(standaloneDate[0].length).match(/^\s+(\d{1,2}:\d{2})\b/);
+        currentTime = datedClock ? padClockTime(datedClock[1]) : undefined;
       }
       const lineTimeMatch = line.match(/^\s*(?:[-*·]\s*)?(\d{1,2}:\d{2})(?:경)?\b/);
       if (lineTimeMatch) {
         currentTime = padClockTime(lineTimeMatch[1]);
       } else if (!/^\s*[-*]/.test(line) && !/^\s+\S/.test(line) && line.trim() !== '') {
-        const inlineClock = line.match(/\b(\d{1,2}:\d{2})(?:경)?\b/);
-        if (inlineClock && !/(?:변경|체중|비율|NRS|SBP|DBP)/i.test(line)) {
-          currentTime = padClockTime(inlineClock[1]);
-        } else if (!headerMatch && !standaloneDate) {
-          // Non-indented prose paragraph without time marker resets block time
-          currentTime = undefined;
+        if (!headerMatch && !standaloneDate) {
+          const inline = line.match(/\b(\d{1,2}:\d{2})(?:에|경)?\b/);
+          const phase = mode === 'drugStart' ? /투여|투약|복용|주입/ : mode === 'drugEnd' ? /중단|중지|종료|보류/ : mode === 'adrEnd' ? recoveryRe : /발현|발생|호소/;
+          const matchesSubject = keywords.some((kw) => line.toLowerCase().includes(kw));
+          currentTime = inline && matchesSubject && phase.test(line) && !/(?:NRS|SBP|DBP|비율|체중)/i.test(line)
+            ? padClockTime(inline[1]) : undefined;
         }
       }
 
@@ -1443,18 +1458,25 @@ function extractClockTimeFromCase(
 
       const lowLine = line.toLowerCase();
       if (!keywords.some((kw) => lowLine.includes(kw))) continue;
+      const cessation = /중단|중지|종료|보류/.test(line);
+      if (mode === 'drugStart') {
+        const normalize = (value: string) => value.trim().toLowerCase().replace(/\s+/g, ' ');
+        const bareItem = line.match(/^\s*[-*·]\s*(.+?)\s*$/)?.[1];
+        const exactItem = !!bareItem && !!fullDrugName && normalize(bareItem) === normalize(fullDrugName);
+        const name = normalize(fullDrugName?.split('(')[0] || '');
+        const positive = !!name && normalize(line).includes(name) && hasPerformedAdministration(line) && !/병력|알레르기|과거력/.test(line) && !isNonAdministeredOrUncertain(line);
+        if (cessation || (!exactItem && !positive)) continue;
+      }
+      if (mode === 'drugEnd' && !cessation) continue;
 
       if (mode === 'adrEnd') {
-        if (recoveryRe.test(line)) return currentTime;
+        if (recoveryRe.test(line)) hits.add(currentTime);
         continue;
       }
-      if (mode === 'adrOnset' && recoveryRe.test(line)) {
-        if (!fallbackAfterCue) fallbackAfterCue = currentTime;
-        continue;
-      }
-      return currentTime;
+      if (mode === 'adrOnset' && recoveryRe.test(line)) continue;
+      hits.add(currentTime);
     }
-    return fallbackAfterCue;
+    return hits.size === 1 ? [...hits][0] : undefined;
   };
 
   for (const group of keywordGroups) {
@@ -1488,10 +1510,11 @@ export function buildTimelineFromCase(c: AdrCase): TimelineEvent[] {
         rawStart,
         buildDrugMatchGroups(s.drug, s.kpicQuery),
         s.doseNote,
-        'drug'
+        'drugStart',
+        s.drug
       );
       const endInfo = rawEnd
-        ? extractClockTimeFromCase(c, rawEnd, buildDrugMatchGroups(s.drug, s.kpicQuery), s.action, 'drug')
+        ? extractClockTimeFromCase(c, rawEnd, buildDrugMatchGroups(s.drug, s.kpicQuery), s.action, 'drugEnd')
         : undefined;
       const timeDisplay = startInfo.clockTime ? `${startInfo.date} ${startInfo.clockTime}` : startInfo.date;
       const endDisplay = endInfo
@@ -1519,7 +1542,7 @@ export function buildTimelineFromCase(c: AdrCase): TimelineEvent[] {
         rawEnd,
         buildDrugMatchGroups(s.drug, s.kpicQuery),
         s.action,
-        'drug'
+        'drugEnd'
       );
       const endDisplay = endInfo.clockTime ? `${endInfo.date} ${endInfo.clockTime}` : endInfo.date;
       const clockSort = endInfo.clockTime || '23:59';
@@ -1546,7 +1569,8 @@ export function buildTimelineFromCase(c: AdrCase): TimelineEvent[] {
         rawStart,
         buildDrugMatchGroups(cm.drug, cm.kpicQuery),
         cm.note,
-        'drug'
+        'drugStart',
+        cm.drug
       );
       const timeDisplay = startInfo.clockTime ? `${startInfo.date} ${startInfo.clockTime}` : startInfo.date;
       const clockSort = startInfo.clockTime || '00:00';
@@ -1645,6 +1669,53 @@ export function buildTimelineFromCase(c: AdrCase): TimelineEvent[] {
       detail: ev.detail,
     };
   });
+}
+
+export function parseTimelineTime(value: string): { date: string; clock?: string } | null {
+  const match = value.trim().match(/^(\d{4}-\d{2}-\d{2})(?:\s+(\d{1,2}:\d{2}))?$/);
+  if (!match || !isValidIsoDate(match[1])) return null;
+  const clock = match[2] ? padClockTime(match[2]) : undefined;
+  return match[2] && !clock ? null : { date: match[1], clock };
+}
+
+export function groupTimelineEvents(events: TimelineEvent[]): Array<{ time: string; items: TimelineEvent[] }> {
+  const groups: Array<{ time: string; items: TimelineEvent[] }> = [];
+  const isAdministration = (event: TimelineEvent) => !event.adr && /^(?:의심약 · )?투약 개시$|^병용$/.test(event.tag);
+  for (const item of events) {
+    const parsed = parseTimelineTime(item.time);
+    const group = parsed?.clock && isAdministration(item)
+      ? groups.find((candidate) => parseTimelineTime(candidate.time)?.date === parsed.date &&
+          parseTimelineTime(candidate.time)?.clock === parsed.clock && candidate.items.every((event) =>
+            isAdministration(event) && event.label.trim().toLowerCase() !== item.label.trim().toLowerCase()))
+      : undefined;
+    if (group) group.items.push(item);
+    else groups.push({ time: item.time, items: [item] });
+  }
+  return groups;
+}
+
+// Preserve saved and manually added events; only fill a missing clock from one matching structured event.
+export function timelineForDisplay(c: AdrCase): TimelineEvent[] {
+  const saved = c.timeline || [];
+  if (!saved.length) return saved;
+  const generated = buildTimelineFromCase(c);
+  const resolved = saved.map((event) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(event.time)) return event;
+    const candidates = generated.filter((item) => item.label === event.label && item.tag === event.tag &&
+      item.time.startsWith(`${event.time} `) && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(item.time));
+    return candidates.length === 1 ? { ...event, time: candidates[0].time } : event;
+  });
+  const dates = new Set(resolved.map((event) => parseTimelineTime(event.time)?.date).filter(Boolean));
+  for (const date of dates) {
+    const positions = resolved.flatMap((event, index) => parseTimelineTime(event.time)?.date === date ? [index] : []);
+    const ordered = positions.map((index) => resolved[index]).sort((a, b) => {
+      const left = parseTimelineTime(a.time)?.clock;
+      const right = parseTimelineTime(b.time)?.clock;
+      return left && right ? left.localeCompare(right) : left ? -1 : right ? 1 : 0;
+    });
+    positions.forEach((position, index) => { resolved[position] = ordered[index]; });
+  }
+  return resolved;
 }
 
 export function applyStructuredProposal(prev: AdrCase, proposal: StructuredProposal): AdrCase {

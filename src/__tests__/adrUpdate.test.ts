@@ -7,6 +7,8 @@ import {
   buildFixSuggestionsFromDiff,
   buildStructuredProposals,
   buildTimelineFromCase,
+  groupTimelineEvents,
+  timelineForDisplay,
   collectCaseDateAndFieldWarnings,
   computeReviewHash,
   detectDrugVariantMismatchQuestions,
@@ -469,4 +471,108 @@ describe('adrUpdate structured parser, diff generator, date validation & backwar
     expect(parsedMissing.cleanReply).toBe('검토 결과입니다.');
     expect(parsedMissing.data.opinion).toBe('닫는 펜스가 누락되어도 복구합니다.');
   });
+});
+
+test('dated clock headers supply explicit times without guessing from doses', () => {
+  const base = createBlankCase();
+  const row = { ...base.suspectRows[0], drug: '가상약 A', startDate: '2026-11-26', endDate: '', doseNote: '' };
+  const c = { ...base, suspectRows: [row], detail: '# 2026-11-26 07:10\n - 가상약 A' };
+  expect(buildTimelineFromCase(c)[0].time).toBe('2026-11-26 07:10');
+  expect(buildTimelineFromCase({ ...c, detail: '# 2026-11-26\n - 가상약 A 1mg' })[0].time).toBe('2026-11-26');
+});
+
+
+test('display fills only missing clocks and preserves manual events and saved data', () => {
+  const base = createBlankCase();
+  const row = { ...base.suspectRows[0], drug: '가상약 A', startDate: '2026-11-26', endDate: '', doseNote: '' };
+  const saved = [
+    { time: '2026-11-26', label: '가상약 A', tag: '의심약 · 투약 개시', adr: false, pct: 50, single: true, detail: '' },
+    { time: '2026-11-26', label: '수동 기록', tag: '메모', adr: false, pct: 50, single: true, detail: '' },
+  ];
+  const c = { ...base, suspectRows: [row], detail: '# 2026-11-26 07:10\n - 가상약 A', timeline: saved };
+  expect(timelineForDisplay(c).map((event) => event.time)).toEqual(['2026-11-26 07:10', '2026-11-26']);
+  expect(c.timeline).toEqual(saved);
+  expect(timelineForDisplay({ ...c, suspectRows: [] })).toEqual(saved);
+});
+
+test('explicit contextual clocks are read and saved events sort within a date without changing the source', () => {
+  const base = createBlankCase();
+  const row = { ...base.suspectRows[0], drug: '가상약 A', startDate: '2026-11-26', endDate: '', doseNote: '' };
+  const timeline = [
+    { time: '2026-11-26 16:00', label: '늦은 기록', tag: '메모', adr: false, pct: 50, single: true, detail: '' },
+    { time: '2026-11-26', label: '가상약 A', tag: '의심약 · 투약 개시', adr: false, pct: 50, single: true, detail: '' },
+    { time: '2026-11-26', label: '시각 없음', tag: '메모', adr: false, pct: 50, single: true, detail: '' },
+  ];
+  const c = { ...base, suspectRows: [row], detail: '# 2026-11-26\n가상약 A를 08:30에 투여함', timeline };
+  expect(timelineForDisplay(c).map((event) => event.time)).toEqual(['2026-11-26 08:30', '2026-11-26 16:00', '2026-11-26']);
+  expect(c.timeline[0].time).toBe('2026-11-26 16:00');
+  expect(buildTimelineFromCase({ ...c, detail: '# 2026-11-26\n가상약 A NRS 08:30' })[0].time).toBe('2026-11-26');
+  expect(buildTimelineFromCase({ ...c, detail: '# 2026-11-26 08:30\n - 가상약 A\n# 2026-11-26 16:00\n - 가상약 A' })[0].time).toBe('2026-11-26');
+});
+
+test('cessation-only source does not create a simultaneous start clock', () => {
+  const base = createBlankCase();
+  const row = { ...base.suspectRows[0], drug: '가상약 A', startDate: '2026-11-26', endDate: '2026-11-26', doseNote: '', action: '투여중지' };
+  const c = { ...base, suspectRows: [row], detail: '# 2026-11-26 07:10\n - 가상약 A 중단' };
+  const events = buildTimelineFromCase(c);
+  expect(events.find((event) => event.tag === '의심약 · 투약 개시')?.time).toBe('2026-11-26');
+  expect(events.find((event) => event.tag === '의심약 · 투여중지')?.time).toBe('2026-11-26 07:10');
+});
+
+test('timed allergy history and recovery-only records do not imply administration or symptom onset', () => {
+  const base = createBlankCase();
+  const suspect = { ...base.suspectRows[0], drug: '가상약 A', startDate: '2026-11-26', endDate: '', doseNote: '' };
+  const concom = { ...base.concomRows[0], drug: '가상약 B', startDate: '2026-11-26', endDate: '', note: '' };
+  const symptom = { ...base.adrRows[0], term: '합성 증상', startDate: '2026-11-26', endDate: '2026-11-26', timeNote: '', outcome: '회복됨' };
+  const c = { ...base, suspectRows: [suspect], concomRows: [concom], adrRows: [symptom],
+    detail: '# 2026-11-26 07:10\n - 가상약 A 알레르기 병력\n - 가상약 B 알레르기 병력\n08:00 합성 증상 회복됨' };
+  const events = buildTimelineFromCase(c);
+  expect(events.find((event) => event.label === '가상약 A')?.time).toBe('2026-11-26');
+  expect(events.find((event) => event.label === '가상약 B')?.time).toBe('2026-11-26');
+  expect(events.find((event) => event.tag === '이상반응 발현')?.time).toBe('2026-11-26');
+  expect(events.find((event) => event.tag === '회복됨')?.time).toBe('2026-11-26 08:00');
+  expect(buildTimelineFromCase({ ...c, adrRows: [{ ...symptom, timeNote: '08:00 회복됨' }] }).find((event) => event.tag === '이상반응 발현')?.time).toBe('2026-11-26');
+  const differentDrug = buildTimelineFromCase({ ...c, detail: '# 2026-11-26 07:10\n - 가상약 B 투여' });
+  expect(differentDrug.find((event) => event.label === '가상약 A')?.time).toBe('2026-11-26');
+  expect(differentDrug.find((event) => event.label === '가상약 B')?.time).toBe('2026-11-26 07:10');
+});
+
+test('negated and uncertain administration does not supply a start time', () => {
+  const base = createBlankCase();
+  const row = { ...base.suspectRows[0], drug: '가상약 A', startDate: '2026-11-26', endDate: '', doseNote: '' };
+  const c = { ...base, suspectRows: [row] };
+  for (const phrase of ['투여 안함', '투여 안 함', '투약 안함', '복용 안함', '투여하지 않음', '미투여', '미복용', '투여 예정', '투여 여부 확인']) {
+    expect(buildTimelineFromCase({ ...c, detail: `# 2026-11-26 07:10\n - 가상약 A ${phrase}` })[0].time, phrase).toBe('2026-11-26');
+  }
+  expect(buildTimelineFromCase({ ...c, suspectRows: [{ ...row, doseNote: '투여(07:10) 안함' }] })[0].time).toBe('2026-11-26');
+  const second = { ...base.concomRows[0], drug: '가상약 B', startDate: '2026-11-26', endDate: '', note: '' };
+  const events = buildTimelineFromCase({ ...c, concomRows: [second], detail: '# 2026-11-26 07:10\n - 가상약 A 투여 안함\n - 가상약 B 투여 안 함' });
+  expect(groupTimelineEvents(events).every((group) => group.items.length === 1)).toBe(true);
+  expect(buildTimelineFromCase({ ...c, detail: '# 2026-11-26 07:10\n - 가상약 A 투여 여부 확인 후 투여함' })[0].time).toBe('2026-11-26 07:10');
+  expect(buildTimelineFromCase({ ...c, detail: '# 2026-11-26 07:10\n - 가상약 A 투여함' })[0].time).toBe('2026-11-26 07:10');
+});
+
+test('refused or undocumented administration never becomes a timeline start clock', () => {
+  const base = createBlankCase();
+  const row = { ...base.suspectRows[0], drug: '가상약 A', startDate: '2026-11-26', endDate: '', doseNote: '' };
+  const c = { ...base, suspectRows: [row] };
+  for (const phrase of ['투여 거부', '복용 거부', '투여 누락', '투여 보류', '투여 미기록', '투여 기록 없음', '투여 확인 필요']) {
+    expect(buildTimelineFromCase({ ...c, detail: `# 2026-11-26 07:10\n - 가상약 A ${phrase}` })[0].time, phrase).toBe('2026-11-26');
+  }
+  for (const doseNote of ['투여(07:10) 거부', '투여(07:10) 미확인', '투여: 07:10 확인 필요']) {
+    expect(buildTimelineFromCase({ ...c, suspectRows: [{ ...row, doseNote }] })[0].time, doseNote).toBe('2026-11-26');
+  }
+  expect(buildTimelineFromCase({ ...c, suspectRows: [{ ...row, doseNote: '투여(10:33)' }] })[0].time).toBe('2026-11-26 10:33');
+  for (const phrase of ['투여함', '투여 완료', '복용함', '투여', '투여(07:10)', '투여: 07:10']) {
+    expect(buildTimelineFromCase({ ...c, detail: `# 2026-11-26 07:10\n - 가상약 A ${phrase}` })[0].time, phrase).toBe('2026-11-26 07:10');
+  }
+});
+
+test('monitoring start is not administration but explicit medication start is', () => {
+  const base = createBlankCase();
+  const row = { ...base.suspectRows[0], drug: '가상약 A', startDate: '2026-11-26', endDate: '', doseNote: '' };
+  const c = { ...base, suspectRows: [row] };
+  expect(buildTimelineFromCase({ ...c, detail: '# 2026-11-26 07:10\n - 가상약 A 부작용 모니터링 시작' })[0].time).toBe('2026-11-26');
+  expect(buildTimelineFromCase({ ...c, detail: '# 2026-11-26 07:10\n - 가상약 A 투약 시작' })[0].time).toBe('2026-11-26 07:10');
+  expect(buildTimelineFromCase({ ...c, suspectRows: [{ ...row, doseNote: '모니터링 시작(07:10)' }] })[0].time).toBe('2026-11-26');
 });
