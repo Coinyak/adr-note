@@ -33,6 +33,7 @@ import type {
   UserRefItem,
 } from '../types/adr';
 import { UpdateSettings } from './AppUpdate';
+import { MedicalApiSettings } from './MedicalApiSettings';
 import { OnboardingWizard } from './OnboardingWizard';
 import { isLinkOnlyLiteratureItem } from '../utils/drugQuery';
 import {
@@ -1653,178 +1654,6 @@ export const Modals: React.FC<ModalsProps> = ({
     </>
   );
 
-  const renderMedicalApiPanel = () => (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <div className="card">
-        <div className="card-head">
-          <div>
-            <strong>식약처 공공데이터포털 (data.go.kr)</strong>
-            <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-              의약품 제품허가 상세정보 · e약은요 이상반응 원문 조회
-            </div>
-          </div>
-          <span className={`provider-badge ${medApiStatus.dataGoKr ? 'ok' : 'off'}`}>
-            {medApiStatus.dataGoKr ? '연결됨' : '미입력'}
-          </span>
-        </div>
-        <div className="key-row">
-          <input
-            aria-label="식약처 공공데이터 API 키"
-            type="password"
-            className="field-inp"
-            placeholder="data.go.kr 일반 인증키 (Encoding / Decoding)"
-            value={dataGoKrKey}
-            onChange={(e) => setDataGoKrKey(e.target.value)}
-          />
-          <button
-            type="button"
-            className="btn-xs primary"
-            onClick={() =>
-              void saveKeyWithToast(
-                'data_go_kr_api_key',
-                dataGoKrKey,
-                () => setDataGoKrKey(''),
-                '식약처 공공데이터 API 키를 저장했습니다.',
-                () => refreshMedApiStatus()
-              )
-            }
-          >
-            저장
-          </button>
-          {medApiStatus.dataGoKr && (
-            <button
-              type="button"
-              className="btn-xs"
-              onClick={() =>
-                void removeKeyWithToast('data_go_kr_api_key', '식약처 API 키를 삭제했습니다.', () => refreshMedApiStatus())
-              }
-            >
-              해제
-            </button>
-          )}
-        </div>
-        <div style={{ fontSize: 11, color: 'var(--ink-soft)', marginTop: 6 }}>
-          <a href="https://www.data.go.kr" target="_blank" rel="noopener noreferrer">
-            data.go.kr 활용신청 페이지 ↗
-          </a>{' '}
-          (의약품개요정보 e약은요 · 의약품제품허가정보)
-        </div>
-      </div>
-
-      <div className="two-col">
-        <div className="card">
-          <div className="card-head">
-            <div>
-              <strong>FDA openFDA API</strong>
-              <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>미국 FDA 라벨 이상반응 조회 (키 선택)</div>
-            </div>
-            <span className={`provider-badge ${medApiStatus.openFda ? 'ok' : 'off'}`}>
-              {medApiStatus.openFda ? '키 연결됨' : '기본 연결'}
-            </span>
-          </div>
-          <div className="key-row">
-            <input
-              aria-label="FDA openFDA API 키"
-              type="password"
-              className="field-inp"
-              placeholder="openFDA API Key (선택)"
-              value={openFdaKey}
-              onChange={(e) => setOpenFdaKey(e.target.value)}
-            />
-            <button
-              type="button"
-              className="btn-xs primary"
-              onClick={() =>
-                void saveKeyWithToast(
-                  'openfda_api_key',
-                  openFdaKey,
-                  () => setOpenFdaKey(''),
-                  'openFDA API 키를 저장했습니다.',
-                  () => refreshMedApiStatus()
-                )
-              }
-            >
-              저장
-            </button>
-            {medApiStatus.openFda && (
-              <button
-                type="button"
-                className="btn-xs"
-                onClick={() =>
-                  void removeKeyWithToast('openfda_api_key', 'openFDA 키를 해제했습니다.', () => refreshMedApiStatus())
-                }
-              >
-                해제
-              </button>
-            )}
-          </div>
-          <div style={{ fontSize: 11, color: 'var(--ink-soft)', marginTop: 6 }}>
-            <a href="https://open.fda.gov/apis/authentication/" target="_blank" rel="noopener noreferrer">
-              open.fda.gov 키 발급 안내 ↗
-            </a>
-          </div>
-        </div>
-
-        <div className="card">
-          <div className="card-head">
-            <div>
-              <strong>NCBI PubMed API</strong>
-              <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>PubMed 문헌 검색 E-utilities (키 선택)</div>
-            </div>
-            <span className={`provider-badge ${medApiStatus.ncbi ? 'ok' : 'off'}`}>
-              {medApiStatus.ncbi ? '키 연결됨' : '기본 연결'}
-            </span>
-          </div>
-          <div className="key-row">
-            <input
-              aria-label="NCBI PubMed API 키"
-              type="password"
-              className="field-inp"
-              placeholder="NCBI API Key (선택)"
-              value={ncbiKey}
-              onChange={(e) => setNcbiKey(e.target.value)}
-            />
-            <button
-              type="button"
-              className="btn-xs primary"
-              onClick={() =>
-                void saveKeyWithToast(
-                  'ncbi_pubmed_api_key',
-                  ncbiKey,
-                  () => setNcbiKey(''),
-                  'NCBI PubMed API 키를 저장했습니다.',
-                  () => refreshMedApiStatus()
-                )
-              }
-            >
-              저장
-            </button>
-            {medApiStatus.ncbi && (
-              <button
-                type="button"
-                className="btn-xs"
-                onClick={() =>
-                  void removeKeyWithToast('ncbi_pubmed_api_key', 'NCBI API 키를 해제했습니다.', () => refreshMedApiStatus())
-                }
-              >
-                해제
-              </button>
-            )}
-          </div>
-          <div style={{ fontSize: 11, color: 'var(--ink-soft)', marginTop: 6 }}>
-            <a href="https://www.ncbi.nlm.nih.gov/account/settings/" target="_blank" rel="noopener noreferrer">
-              NCBI 계정 설정에서 발급 ↗
-            </a>
-          </div>
-        </div>
-      </div>
-
-      <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-        약학정보원(KPIC) 링크 및 openFDA · PubMed 기본 조회는 API 키 없이도 동작하며, 키를 등록하면 호출 한도와 식약처 공공데이터 API 원문 조회가 활성화됩니다.
-      </div>
-    </div>
-  );
-
   const renderRefBody = () => (
     <>
       {subTab === 'wiki' && (
@@ -2176,7 +2005,16 @@ export const Modals: React.FC<ModalsProps> = ({
 
           <div className="modal-body">
             {settingsTab === 'ai' && renderAiPanel()}
-            {settingsTab === 'medicalApi' && renderMedicalApiPanel()}
+            {settingsTab === 'medicalApi' && (
+              <MedicalApiSettings
+                dataGoKr={{ value: dataGoKrKey, setValue: setDataGoKrKey, connected: medApiStatus.dataGoKr }}
+                openFda={{ value: openFdaKey, setValue: setOpenFdaKey, connected: medApiStatus.openFda }}
+                ncbi={{ value: ncbiKey, setValue: setNcbiKey, connected: medApiStatus.ncbi }}
+                saveKey={saveKeyWithToast}
+                removeKey={removeKeyWithToast}
+                refreshStatus={refreshMedApiStatus}
+              />
+            )}
             {settingsTab === 'report' && renderReportPanel()}
             {settingsTab === 'ref' && renderRefBody()}
             {settingsTab === 'mcp' && renderMcpPanel()}
