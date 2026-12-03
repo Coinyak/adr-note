@@ -68,7 +68,8 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
 
-  adr-quality:
+  pr-quality-result:
+    name: ${{ github.event_name == 'pull_request' && 'adr-quality' || 'PR quality (not run on push)' }}
     if: ${{ always() && github.event_name == 'pull_request' }}
     needs: [test-and-lint, browser-ui, build-installers, windows-installed-app]
     runs-on: ubuntu-latest
