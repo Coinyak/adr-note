@@ -78,4 +78,3 @@ describe('workflow boundaries', () => {
     expect(planChatHistory(thread, 'c2', 'u2')).toEqual({ kind: 'invalid-edit' });
   });
 });
-

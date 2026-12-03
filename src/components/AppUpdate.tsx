@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { APP_FALLBACK_VERSION, checkAppUpdateSafe, installAppUpdateSafe, saveUpdateTokenSafe, type AppUpdateInfo, type AppUpdateStatus } from '../services/tauriBridge';
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -8,14 +8,14 @@ export function UpdateSettings({ onAvailable }: { onAvailable: (update: AppUpdat
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const refresh = async (showResult = false) => {
+  const refresh = useCallback(async (showResult = false) => {
     const result = await checkAppUpdateSafe();
     setStatus(result);
     if (result.error) setMessage(result.error);
     else if (result.available) { setMessage(''); onAvailable(result.available); }
     else if (showResult) setMessage(result.configured && result.tokenSaved ? '최신 버전입니다.' : '업데이트 연결 설정을 확인해 주세요.');
-  };
-  useEffect(() => { void refresh().catch((e) => setMessage(errorMessage(e))); }, []);
+  }, [onAvailable]);
+  useEffect(() => { void refresh().catch((e) => setMessage(errorMessage(e))); }, [refresh]);
   const save = async (value: string) => {
     setBusy(true); setMessage('');
     try {

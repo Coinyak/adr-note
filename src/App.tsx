@@ -706,28 +706,30 @@ export const App: React.FC = () => {
     persistSettings({ reportConfig: nextCfg });
   };
 
-  const refreshProviders = async (overrideCfg?: LlmConfig) => {
+  const refreshProviders = useCallback(async (overrideCfg?: LlmConfig) => {
     const target = overrideCfg ?? llmConfig;
     const seq = ++providerProbeSeqRef.current;
-    const next = await detectProvidersSafe(target).catch(() => providerStatuses);
-    if (seq === providerProbeSeqRef.current) {
-      setProviderStatuses(next);
+    try {
+      const next = await detectProvidersSafe(target);
+      if (seq === providerProbeSeqRef.current) setProviderStatuses(next);
+    } catch {
+      // Keep the last status when the provider probe fails.
     }
-  };
+  }, [llmConfig]);
 
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | undefined;
-    void listenCodexRuntimeUpdated(() => { void refreshProviders(llmConfig); }).then((cleanup) => {
+    void listenCodexRuntimeUpdated(() => { void refreshProviders(); }).then((cleanup) => {
       if (disposed) cleanup(); else unlisten = cleanup;
     }).catch(() => {});
     return () => { disposed = true; unlisten?.(); };
-  }, [llmConfig]);
+  }, [refreshProviders]);
 
   useEffect(() => {
-    const timer = window.setInterval(() => { void refreshProviders(llmConfig); }, 24 * 60 * 60 * 1000);
+    const timer = window.setInterval(() => { void refreshProviders(); }, 24 * 60 * 60 * 1000);
     return () => window.clearInterval(timer);
-  }, [llmConfig]);
+  }, [refreshProviders]);
 
   const updateLlmConfig = (nextLlm: LlmConfig) => {
     const enabledChanged =
