@@ -18,7 +18,7 @@ import {
   PROFILE_SELECT_PREFIX,
 } from '../utils/reportConfig';
 import { detectForbiddenAbbrsLocal, formatMeddraKoCode } from '../utils/ruleEngine';
-import { isConfirmOnlyProposal } from '../utils/adrUpdate';
+import { groupTimelineEvents, isConfirmOnlyProposal, parseTimelineTime, timelineForDisplay } from '../utils/adrUpdate';
 import { Mascot } from './Mascot';
 import { NaranjoItemList, PairEvalGrid } from './PairEvalDetail';
 import type { CitationAuditStatus, KaersAuditStatus, TimelineEvent } from '../types/adr';
@@ -921,15 +921,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 const inferRole = (t: TimelineEvent): 'suspect' | 'concom' | 'adr' =>
                   t.role || (t.adr ? 'adr' : /의심약|투약 개시|투여중지|용량/.test(t.tag) ? 'suspect' : 'concom');
                 const roleRank = (r: 'suspect' | 'concom' | 'adr') => (r === 'suspect' ? 0 : r === 'adr' ? 1 : 2);
-                const groups: Array<{ time: string; items: TimelineEvent[] }> = [];
-                for (const item of curCase.timeline) {
-                  const last = groups[groups.length - 1];
-                  if (last && last.time === item.time) {
-                    last.items.push(item);
-                  } else {
-                    groups.push({ time: item.time, items: [item] });
-                  }
-                }
+                const groups = groupTimelineEvents(timelineForDisplay(curCase));
                 const renderTimelineEntry = (t: TimelineEvent, key: string) => {
                   const role = inferRole(t);
                   const isSuspect = role === 'suspect';
@@ -954,8 +946,10 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   <div className="tl-vert" data-testid="vertical-timeline">
                     {groups.map((grp, gi) => {
                       const sortedItems = [...grp.items].sort((a, b) => roleRank(inferRole(a)) - roleRank(inferRole(b)));
-                      const [datePart, clockPart] = grp.time.split(/\s+/, 2);
-                      const drugCount = sortedItems.filter((x) => !x.adr).length;
+                      const parsed = parseTimelineTime(grp.time);
+                      const datePart = parsed?.date || grp.time;
+                      const clockPart = parsed?.clock;
+                      const drugCount = sortedItems.length;
                       const primaryItems = sortedItems.filter((x) => inferRole(x) !== 'concom');
                       const concomItems = sortedItems.filter((x) => inferRole(x) === 'concom');
                       const visibleConcom = concomItems.length > 3 ? concomItems.slice(0, 2) : concomItems;
@@ -966,8 +960,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                       return (
                         <div key={`${grp.time}_${gi}`} className="tl-node tl-group">
                           <div className="tl-time">
+                            <span className="tl-clock">{clockPart || '시각 미기록'}</span>
                             <span>{datePart || grp.time}</span>
-                            {clockPart && <span className="tl-clock">{clockPart}</span>}
                           </div>
                           <div
                             className={`tl-dot ${

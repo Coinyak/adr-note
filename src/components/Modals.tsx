@@ -1,3 +1,4 @@
+import { groupTimelineEvents, parseTimelineTime, timelineForDisplay } from '../utils/adrUpdate';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   BUILTIN_MEDICAL_TERMS,
@@ -2593,7 +2594,9 @@ export const Modals: React.FC<ModalsProps> = ({
 
       {/* 투약 · 증상 타임라인 (가로 차트) */}
       {activeModal === 'timeline' && (() => {
-        const events = curCase.timeline || [];
+        const events = timelineForDisplay(curCase);
+        const simultaneous = new Map(groupTimelineEvents(events).filter((group) => group.items.length > 1)
+          .map((group) => [group.items[0], group.items.length]));
         const defaultIdx = events.findIndex((t) => t.adr);
         const activeIdx =
           selectedTimelineIdx !== null && events[selectedTimelineIdx]
@@ -2605,14 +2608,22 @@ export const Modals: React.FC<ModalsProps> = ({
                 : -1;
         const activeEvent = activeIdx >= 0 ? events[activeIdx] : null;
         const datedEvents = events.map((event) => {
-          const match = event.time.trim().match(/^(\d{4}-\d{2}-\d{2})(?:\s+(\d{1,2}):(\d{2}))?/);
-          if (!match) return null;
-          const hh = match[2] ? match[2].padStart(2, '0') : '00';
-          const mm = match[3] || '00';
-          const timestamp = Date.parse(`${match[1]}T${hh}:${mm}:00Z`);
+          const parsed = parseTimelineTime(event.time);
+          if (!parsed?.clock) return null;
+          const timestamp = Date.parse(`${parsed.date}T${parsed.clock}:00Z`);
           return Number.isFinite(timestamp) ? timestamp : null;
         });
-        const validDates = datedEvents.filter((date): date is number => date !== null);
+        // When the whole chart has dates only, use a day scale (not clock positions).
+        const dayOnly = datedEvents.every((date) => date === null);
+        const dayEvents = events.map((event) => {
+          const parsed = parseTimelineTime(event.time);
+          const day = parsed && !parsed.clock ? parsed.date : undefined;
+          if (!day) return null;
+          const value = Date.parse(`${day}T00:00:00Z`);
+          return Number.isFinite(value) ? value : null;
+        });
+        const plotEvents = dayOnly ? dayEvents : datedEvents;
+        const validDates = plotEvents.filter((date): date is number => date !== null);
         const firstDate = validDates.length ? Math.min(...validDates) : null;
         const lastDate = validDates.length ? Math.max(...validDates) : null;
         const span = firstDate !== null && lastDate !== null ? lastDate - firstDate : 0;
@@ -2684,7 +2695,7 @@ export const Modals: React.FC<ModalsProps> = ({
                       </div>
                     </div>
                     {events.map((t, idx) => {
-                      const eventDate = datedEvents[idx];
+                      const eventDate = plotEvents[idx];
                       const position = eventDate === null ? null : positionForDate(eventDate);
                       const details = eventDetails(t);
                       const isSelected = idx === activeIdx;
@@ -2698,15 +2709,16 @@ export const Modals: React.FC<ModalsProps> = ({
                           <div>
                             <div className="htl-lbl">
                               {t.label}
+                              {simultaneous.has(t) && <span className="tl-simultaneous-badge">동시 투여 {simultaneous.get(t)}건</span>}
                               {role === 'suspect' && <span className="tl-badge suspect">의심약</span>}
                             </div>
-                            <div className="htl-sub">{t.time} · {t.tag}</div>
+                            <div className="htl-sub"><strong className="htl-clock">{parseTimelineTime(t.time)?.clock || '시각 미기록'}</strong> <span>{parseTimelineTime(t.time)?.date || t.time} · {t.tag}</span></div>
                             {details.map((detail, detailIndex) => <div key={detailIndex} className="htl-detail">{detail}</div>)}
                           </div>
                           <div className="htl-track">
                             {position !== null && <button
                               type="button"
-                              className={`tl-pin ${
+                              className={`tl-pin ${dayOnly ? 'day-only' : ''} ${
                                 t.tag === '회복됨'
                                   ? 'recovered'
                                   : t.adr
@@ -2716,21 +2728,21 @@ export const Modals: React.FC<ModalsProps> = ({
                                       : 'drug concom'
                               }`}
                               style={{ left: `${position}%` }}
-                              aria-label={`${t.label} ${t.time} 시점 상세`}
-                              title={`${t.time} ${t.detail}`}
+                              aria-label={`${t.label} ${t.time}${dayOnly ? ' 시각 미기록' : ''} 시점 상세`}
+                              title={`${t.time}${dayOnly ? ' · 시각 미기록' : ''} ${t.detail}`}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setSelectedTimelineIdx(idx);
                               }}
                             />}
-                            {position === null && <button type="button" className="btn-xs htl-undated" aria-label={`${t.label} ${t.time} 시점 상세`} onClick={() => setSelectedTimelineIdx(idx)}>날짜 확인 필요</button>}
+                            {position === null && <button type="button" className="btn-xs htl-undated" aria-label={`${t.label} ${t.time} 시점 상세`} onClick={() => setSelectedTimelineIdx(idx)}>{t.time.match(/^\d{4}-\d{2}-\d{2}/) ? '시각 미기록' : '날짜 확인 필요'}</button>}
                           </div>
                         </div>
                       );
                     })}
                   </div>
                   <p style={{ fontSize: 11.5, color: 'var(--ink-muted)', margin: 0 }}>
-                    ◆ 의심약 · ◇ 병용약 · ● 이상반응 · ● 회복됨 (같은 시각 투여 약물은 세로로 같은 위치에 정렬됩니다)
+                    ◆ 의심약 · ◇ 병용약 · ● 이상반응 · ● 회복됨 {dayOnly ? '(날짜별 배치 · 시각 미기록)' : '(같은 시각 사건은 세로로 같은 위치에 정렬됩니다)'}
                   </p>
                   {activeEvent && (
                     <div className="card" data-testid="timeline-selected-detail" style={{ background: 'var(--surface-sub)' }}>
