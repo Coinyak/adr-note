@@ -11,6 +11,10 @@ on:
         description: 'Publish a signed personal Windows update (private repository)'
         type: boolean
         default: false
+      verify_personal_release_only:
+        description: 'Run the signed personal update checks without creating a release (requires personal_release)'
+        type: boolean
+        default: false
       build_macos:
         description: 'Build macOS Apple Silicon installer (opt-in only)'
         type: boolean
@@ -37,7 +41,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
       - run: npm ci
-      - run: node --test .github/adr-quality-gate-check.mjs
+      - run: node --test .github/adr-quality-gate-check.mjs .github/adr-release-barrier-check.mjs
       - run: npm run verify -- frontend
       - run: npm run verify -- rust
 
@@ -235,68 +239,13 @@ jobs:
           if [ "${#assets[@]}" -ne 2 ]; then echo '::error::Expected exactly one EXE and MSI'; exit 1; fi
           gh release create "$GITHUB_REF_NAME" "${assets[@]}" --verify-tag --draft --title "ADR Note $GITHUB_REF_NAME" --notes '검증된 Windows 설치 파일입니다.'
 
-  publish-personal-update:
-    needs: [test-and-lint, build-installers, windows-installed-app]
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.personal_release && github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: actions/download-artifact@v4
-        with:
-          name: adr-note-windows-latest-installers
-          path: release-artifacts
-      - name: Verify updater signatures and signed versions
-        env:
-          ADR_UPDATER_PUBLIC_KEY: ${{ vars.ADR_UPDATER_PUBLIC_KEY }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          version=$(node -p 'require("./package.json").version')
-          mapfile -d '' artifacts < <(find release-artifacts -type f \( -name '*.exe' -o -name '*.msi' \) -print0)
-          if [ "${#artifacts[@]}" -ne 2 ]; then echo '::error::Expected both installers'; exit 1; fi
-          for artifact in "${artifacts[@]}"; do
-            node .github/verify-update-signature.mjs "$artifact" "$version"
-          done
-      - name: Publish private personal update
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          export GH_REPO="$GITHUB_REPOSITORY"
-          version=$(node -p 'require("./package.json").version')
-          tag="personal-v$version"
-          node .github/check-release-version.mjs "v$version"
-          # An interrupted run must not wedge the version: clean up its draft release or
-          # leftover tag, and refuse only when a published release already exists.
-          if gh release view "$tag" --json isDraft --jq '.isDraft' 2>/dev/null | grep -qx true; then
-            echo "Removing unfinished draft release $tag"
-            gh release delete "$tag" --yes --cleanup-tag
-          fi
-          if gh release view "$tag" >/dev/null 2>&1; then
-            echo '::error::Release already exists; refusing to overwrite.'; exit 1
-          fi
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
-            echo "Removing leftover tag $tag from an interrupted run"
-            gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" >/dev/null
-          fi
-          mapfile -d '' assets < <(find release-artifacts -type f \( -name '*.exe' -o -name '*.msi' -o -name '*.exe.sig' -o -name '*.msi.sig' \) -print0)
-          if [ "${#assets[@]}" -ne 4 ]; then echo '::error::Expected both installers and both signatures'; exit 1; fi
-          gh release create "$tag" "${assets[@]}" --target "$GITHUB_SHA" --draft --prerelease --title "ADR Note $version (개인용)" --notes 'Windows 개인용 업데이트입니다.'
-          gh release edit "$tag" --draft=false
-
   windows-installed-app:
     needs: build-installers
     if: ${{ (github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'codex/distribution-hardening') && github.event.pull_request.head.repo.full_name == github.repository) || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     permissions:
+      actions: read
       # Downloading the checksum-pinned baseline from a draft release requires write access.
       contents: write
     strategy:
@@ -447,3 +396,50 @@ jobs:
           name: adr-windows-screens-${{ matrix.format }}-${{ matrix.scenario }}
           path: ${{ runner.temp }}/adr-windows-screenshots/*.png
           if-no-files-found: ignore
+
+      - name: Wait for verified jobs in this run
+        if: ${{ success() && github.event_name == 'workflow_dispatch' && inputs.personal_release && github.ref == 'refs/heads/main' && matrix.format == 'exe' && matrix.scenario == 'fresh' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node .github/adr-release-barrier.mjs
+      - name: Verify updater signatures and signed versions
+        if: ${{ success() && github.event_name == 'workflow_dispatch' && inputs.personal_release && github.ref == 'refs/heads/main' && matrix.format == 'exe' && matrix.scenario == 'fresh' }}
+        env:
+          ADR_UPDATER_PUBLIC_KEY: ${{ vars.ADR_UPDATER_PUBLIC_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./package.json").version')
+          mapfile -d '' artifacts < <(find installer -type f \( -name '*.exe' -o -name '*.msi' \) -print0)
+          if [ "${#artifacts[@]}" -ne 2 ]; then echo '::error::Expected both installers'; exit 1; fi
+          for artifact in "${artifacts[@]}"; do
+            node .github/verify-update-signature.mjs "$artifact" "$version"
+          done
+      - name: Publish private personal update
+        if: ${{ success() && github.event_name == 'workflow_dispatch' && inputs.personal_release && !inputs.verify_personal_release_only && github.ref == 'refs/heads/main' && matrix.format == 'exe' && matrix.scenario == 'fresh' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GH_REPO="$GITHUB_REPOSITORY"
+          version=$(node -p 'require("./package.json").version')
+          tag="personal-v$version"
+          node .github/check-release-version.mjs "v$version"
+          # An interrupted run must not wedge the version: clean up its draft release or
+          # leftover tag, and refuse only when a published release already exists.
+          if gh release view "$tag" --json isDraft --jq '.isDraft' 2>/dev/null | grep -qx true; then
+            echo "Removing unfinished draft release $tag"
+            gh release delete "$tag" --yes --cleanup-tag
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo '::error::Release already exists; refusing to overwrite.'; exit 1
+          fi
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo "Removing leftover tag $tag from an interrupted run"
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" >/dev/null
+          fi
+          mapfile -d '' assets < <(find installer -type f \( -name '*.exe' -o -name '*.msi' -o -name '*.exe.sig' -o -name '*.msi.sig' \) -print0)
+          if [ "${#assets[@]}" -ne 4 ]; then echo '::error::Expected both installers and both signatures'; exit 1; fi
+          gh release create "$tag" "${assets[@]}" --target "$GITHUB_SHA" --draft --prerelease --title "ADR Note $version (개인용)" --notes 'Windows 개인용 업데이트입니다.'
+          gh release edit "$tag" --draft=false
