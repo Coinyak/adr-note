@@ -47,6 +47,15 @@ server.listen(0, '127.0.0.1');
 await once(server, 'listening');
 const baseUrl = 'http://127.0.0.1:' + server.address().port;
 const port = 19222;
+function requestNativeClose(child) {
+  assert(Number.isInteger(child.pid), 'Installed application PID missing');
+  // CloseMainWindow posts the same Windows window-close message as the title-bar X.
+  execFileSync('powershell.exe', [
+    '-NoProfile', '-NonInteractive', '-Command',
+    `$proc = Get-Process -Id ${child.pid} -ErrorAction Stop; if (!$proc.CloseMainWindow()) { exit 1 }`,
+  ], { stdio: 'ignore' });
+}
+
 async function stopApp(child) {
   if (child.exitCode !== null || child.signalCode !== null) return;
   const exited = once(child, 'exit');
@@ -54,6 +63,21 @@ async function stopApp(child) {
   const timer = new AbortController();
   try {
     await Promise.race([exited, setTimeout(15000, undefined, { signal: timer.signal }).then(() => { throw new Error('App did not exit'); })]);
+  } finally { timer.abort(); }
+}
+
+async function closeApp(child) {
+  const exited = once(child, 'exit');
+  const timer = new AbortController();
+  try {
+    requestNativeClose(child);
+    const [code] = await Promise.race([
+      exited,
+      setTimeout(15000, undefined, { signal: timer.signal }).then(() => {
+        throw new Error('App did not exit after the Windows close request');
+      }),
+    ]);
+    assert.equal(code, 0, 'App exited unsuccessfully after the Windows close request');
   } finally { timer.abort(); }
 }
 let app = spawn(exe, [], {
@@ -124,6 +148,14 @@ try {
       await page.getByLabel('쓰기 원문').fill(recoveredBody);
       await page.getByTitle('저장 (Ctrl+S)').click();
       await failure.waitFor({ timeout: 30000 });
+      requestNativeClose(app);
+      const discard = failure.getByRole('button', { name: '저장하지 않고 종료', exact: true });
+      await discard.click();
+      const confirmDiscard = failure.getByRole('button', { name: '변경 사항 버리고 종료', exact: true });
+      await confirmDiscard.waitFor();
+      await failure.getByRole('button', { name: '취소', exact: true }).click();
+      await confirmDiscard.waitFor({ state: 'hidden' });
+      assert.equal(app.exitCode, null, 'App exited before the unsaved draft could be recovered');
       assert.equal(await page.getByLabel('쓰기 원문').innerText(), recoveredBody);
       await screenshot(page, 'document-save-failure.png');
     } finally {
@@ -131,7 +163,7 @@ try {
     }
     await failure.getByRole('button', { name: '다시 저장' }).click();
     await failure.waitFor({ state: 'hidden' });
-    console.log('Installed app reported a locked SQLite database and recovered the current draft by retrying');
+    console.log('Installed app kept the draft open after a Windows close request and recovered it by retrying');
   }
   await page.getByRole('button', { name: '모델 선택 열기' }).click();
   const model = page.getByTestId('llm-model-popover').getByRole('button', { name: 'adr-openai-test', exact: true });
@@ -231,9 +263,9 @@ try {
     // Verify the UI-saved document and setting after a full process restart, backed by SQLite.
     const workspace = await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('get_workspace_path'));
     assert(existsSync(join(workspace, '.adr-note', 'adr-note.sqlite')), 'SQLite workspace missing');
+    await closeApp(app);
     await browser.close();
     browser = undefined;
-    await stopApp(app);
     for (let n = 0; n < 30; n++) {
       const ready = await fetch(cdp + '/json/version', { signal: AbortSignal.timeout(1000) }).then(r => r.ok).catch(() => false);
       if (!ready) break;

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createBlankCase } from '../data/seedCases';
-import { deleteCaseSafe, getUnsavedCaseIds, saveCaseSafe } from '../services/tauriBridge';
+import { deleteCaseSafe, destroyNativeWindowSafe, getUnsavedCaseIds, listenNativeCloseSafe, saveCaseSafe } from '../services/tauriBridge';
 import type { AdrCase } from '../types/adr';
 import { getDerivedDrug, getDerivedSeverityRank, isPlaceholderText } from '../utils/adrUpdate';
 
@@ -19,6 +19,14 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
   const pendingSaveIdsRef = useRef<Set<string>>(new Set());
   const [saveFailures, setSaveFailures] = useState<string[]>([]);
   const saveFailuresRef = useRef(new Set<string>());
+  const [closeBlocked, setCloseBlocked] = useState(false);
+  const activeWrites = useRef(new Set<Promise<void>>());
+  const closeInProgress = useRef(false);
+  const discardInProgress = useRef(false);
+  const autosaveOnRef = useRef(autosaveOn);
+  autosaveOnRef.current = autosaveOn;
+  const showToastRef = useRef(showToast);
+  showToastRef.current = showToast;
   const saveVersions = useRef(new Map<string, number>());
   const deletingIds = useRef(new Set<string>());
   const casesRef = useRef<AdrCase[]>(cases);
@@ -37,12 +45,15 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
     const version = (saveVersions.current.get(item.id) || 0) + 1;
     saveVersions.current.set(item.id, version);
     try {
-      await saveCaseSafe(item.id, item.title, item.dateSort, JSON.stringify(item));
+      const write = saveCaseSafe(item.id, item.title, item.dateSort, JSON.stringify(item));
+      activeWrites.current.add(write);
+      try { await write; } finally { activeWrites.current.delete(write); }
       if (saveVersions.current.get(item.id) === version) {
         const latest = getCaseById(item.id);
         if (latest && JSON.stringify(latest) === JSON.stringify(item)) pendingSaveIdsRef.current.delete(item.id);
         if (latest && JSON.stringify(latest) === JSON.stringify(item) && !pendingSaveIdsRef.current.has(item.id) && saveFailuresRef.current.delete(item.id)) {
           setSaveFailures((ids) => ids.filter((id) => id !== item.id));
+          if (saveFailuresRef.current.size === 0) setCloseBlocked(false);
         }
       }
       return true;
@@ -54,12 +65,59 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
       return false;
     }
   }, [getCaseById]);
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listenNativeCloseSafe(async (event) => {
+      if (closeInProgress.current) { event.preventDefault(); return; }
+      closeInProgress.current = true;
+      try {
+        // Let a queued React update commit before examining its autosave snapshot.
+        if (autosaveOnRef.current && pendingSaveIdsRef.current.size > 0) {
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+        }
+        let pass = 0;
+        while (true) {
+          await Promise.allSettled(Array.from(activeWrites.current));
+          if (activeWrites.current.size > 0) continue;
+          if (saveFailuresRef.current.size > 0) break;
+          if (!autosaveOnRef.current || pendingSaveIdsRef.current.size === 0) break;
+          if (pass++ >= 3) break;
+          const ids = Array.from(pendingSaveIdsRef.current);
+          for (const id of ids) {
+            const item = getCaseById(id);
+            if (item && !deletingIds.current.has(id)) await persistCase(item);
+          }
+        }
+        const remaining = autosaveOnRef.current ? Array.from(pendingSaveIdsRef.current) : [];
+        for (const id of remaining) saveFailuresRef.current.add(id);
+        if (remaining.length) setSaveFailures(Array.from(saveFailuresRef.current));
+        if (saveFailuresRef.current.size > 0) {
+          event.preventDefault();
+          setCloseBlocked(true);
+        }
+      } finally {
+        closeInProgress.current = false;
+      }
+    }).then((remove) => { if (disposed) remove(); else unlisten = remove; }).catch(() => {
+      if (!disposed) showToastRef.current('창 닫기 보호를 설정하지 못했습니다. 저장 상태를 확인해 주세요.');
+    });
+    return () => { disposed = true; unlisten?.(); };
+  }, [getCaseById, persistCase]);
+  const discardAndClose = async () => {
+    if (discardInProgress.current) return;
+    discardInProgress.current = true;
+    try { await destroyNativeWindowSafe(); }
+    catch { showToastRef.current('창을 닫지 못했습니다. 다시 시도해 주세요.'); }
+    finally { discardInProgress.current = false; }
+  };
   const retryFailedSaves = async () => {
     await Promise.all(saveFailures.map(async (id) => {
       const item = casesRef.current.find((candidate) => candidate.id === id);
       if (item) await persistCase(item);
     }));
   };
+  useEffect(() => { if (saveFailures.length === 0) setCloseBlocked(false); }, [saveFailures.length]);
   useEffect(() => {
     if (saveFailures.length === 0) return;
     const warnBeforeClose = (event: BeforeUnloadEvent) => {
@@ -267,6 +325,6 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
   return {
     cases, replaceCasesLocal, rewriteCasesLocal, prependCases, discardCases, getCaseById, setCurCaseId, curCase,
     updateCaseById, updateCurCase, onUndo, onRedo, deleteUndo, handleDeleteDoc,
-    handleUndoDelete, saveCurrentCase, saveFailures, retryFailedSaves, flushPendingSaves,
+    handleUndoDelete, saveCurrentCase, saveFailures, retryFailedSaves, flushPendingSaves, closeBlocked, discardAndClose,
   };
 }

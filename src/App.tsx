@@ -3,13 +3,13 @@ import { runProofreading } from './workspace/proofreadingRun';
 import { captureReviewSnapshot } from './workspace/reviewSnapshot';
 import { applyReviewResponse, prepareReviewedCase } from './workspace/reviewResult';
 import { planChatHistory } from './workspace/chatHistory';
+import { useChatThreads, type ChatThreadCommitMeta } from './workspace/useChatThreads';
 import { prepareChatReport } from './workspace/chatReport';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useCaseWorkspace } from './workspace/useCaseWorkspace';
+import { useCaseEvidence, type EvidenceFetchResult } from './workspace/useCaseEvidence';
 import { buildPairEvalsForCase, drugNameMatches } from './workspace/pairEvaluation';
-export { buildPairEvalsForCase } from './workspace/pairEvaluation';
 import { applyProposalTarget, markProposalCardApplied, type ChatProposalUndo } from './workspace/chatProposals';
-export { preserveProposedSymptoms } from './workspace/chatProposals';
 import { UpdatePrompt } from './components/AppUpdate';
 import { A4Workspace } from './components/A4Workspace';
 import { ChatPane } from './components/ChatPane';
@@ -32,7 +32,6 @@ import {
   type AppUpdateInfo,
   detectProvidersSafe,
   evaluateCausalitySafe,
-  fetchLiteratureSafe,
   getWorkspacePathSafe,
   loadCasesSafe,
   listenCodexRuntimeUpdated,
@@ -66,7 +65,6 @@ import type {
   ChatProposalCardItem,
   ChatScope,
   ChatSendOptions,
-  ChatThread,
   CustomRule,
   DeskTheme,
   DocStyle,
@@ -136,7 +134,6 @@ import {
   buildLiteratureTargetKey,
   collectCaseLiteratureTargets,
   collectCitationExpectedTerms,
-  extractEnglishGeneric,
   hasCitationIdentifier,
 } from './utils/drugQuery';
 import { normalizeStoredEvaluationSettings } from './utils/reportConfig';
@@ -182,20 +179,6 @@ type MascotWork = { activity: MascotActivity; controller: AbortController; lines
   ({ threadId: string } | { caseId: string });
 type PendingMascotWork = MascotWork & { startedAt: number };
 
-type EvidenceFetchResult = {
-  items: LiteratureItem[];
-  caseId: string;
-  requestId: number;
-  queriedKeys: string[];
-  failedTargets: FailedLiteratureTarget[];
-};
-
-type ChatThreadCommitMeta = {
-  parentThreadId?: string;
-  sourceMessageId?: string;
-  title?: string;
-};
-
 function getSavedWorkflowStep(c: AdrCase): WorkflowStep {
   return c.lastStep ?? (c.isBlank || (c.id.startsWith('blank_') && !c.reviewedAt) ? 1 : 3);
 }
@@ -216,8 +199,10 @@ export const App: React.FC = () => {
   const {
     cases, replaceCasesLocal, rewriteCasesLocal, prependCases, discardCases, getCaseById, setCurCaseId, curCase,
     updateCaseById, updateCurCase, onUndo, onRedo, deleteUndo, handleDeleteDoc,
-    handleUndoDelete, saveCurrentCase, saveFailures, retryFailedSaves, flushPendingSaves,
+    handleUndoDelete, saveCurrentCase, saveFailures, retryFailedSaves, flushPendingSaves, closeBlocked, discardAndClose,
   } = useCaseWorkspace({ autosaveOn, view, showToast });
+  const [confirmDiscardOnClose, setConfirmDiscardOnClose] = useState(false);
+  useEffect(() => { if (saveFailures.length === 0) setConfirmDiscardOnClose(false); }, [saveFailures.length]);
   const [chatOpen, setChatOpen] = useState(() => (typeof window !== 'undefined' ? window.innerWidth > 820 : true));
   const [chatWidth, setChatWidth] = useState<number>();
   const [rightOpen, setRightOpen] = useState(true);
@@ -228,8 +213,6 @@ export const App: React.FC = () => {
   const policyRequestSeq = useRef(0);
   const reviewRequestSeq = useRef(0);
   const evaluationWorkSeq = useRef(0);
-  const evidenceRequestSeq = useRef(0);
-  const latestEvidenceRequestByCase = useRef(new Map<string, number>());
   const curCaseIdRef = useRef('');
   const [chatScope, setChatScope] = useState<ChatScope>('write');
   const [reportConfig, setReportConfig] = useState<ReportConfig>(DEFAULT_REPORT_CONFIG);
@@ -272,9 +255,11 @@ export const App: React.FC = () => {
     reasoningEffort: 'auto',
   });
   const [providerStatuses, setProviderStatuses] = useState<ProviderStatus[]>([]);
-  const [chatThreads, setChatThreads] = useState<ChatThread[]>([]);
-  const [activeThreadId, setActiveThreadId] = useState<string>(() => `thread_${Date.now()}`);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const { chatThreads, activeThreadId, activeThreadIdRef, chatThreadsRef, messages,
+    pendingChoicePayloadsRef, loadThreads, activateThread, commitMessagesToThread,
+    handleNewThread, handleSelectThread, handleDeleteThread } = useChatThreads(
+      curCase.id, (threads) => persistSettings({ chatThreads: threads }),
+    );
   const [pendingMascotWork, setPendingMascotWork] = useState<PendingMascotWork[]>([]);
   const [workspaceLoaded, setWorkspaceLoaded] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
@@ -287,9 +272,6 @@ export const App: React.FC = () => {
   const [editBusy, setEditBusy] = useState(false);
   const [editStatusMsg, setEditStatusMsg] = useState<string>('');
   const [reviewBusy, setReviewBusy] = useState(false);
-  const [litBusy, setLitBusy] = useState(false);
-  const litBusyTokenRef = useRef(0);
-  const [citationAuditBusy, setCitationAuditBusy] = useState(false);
   const [reviewError, setReviewError] = useState<string>('');
   const [pendingStepConfirm, setPendingStepConfirm] = useState<{ targetStep: WorkflowStep; label: string } | null>(null);
   const [pendingPhiConfirm, setPendingPhiConfirm] = useState<{
@@ -313,17 +295,8 @@ export const App: React.FC = () => {
   const patientTableRef = useRef<HTMLTableElement>(null);
   const patientSetPanelRef = useRef<HTMLElement>(null);
   const onboardingDoneRef = useRef(false);
-  const activeThreadIdRef = useRef<string>(activeThreadId);
-  activeThreadIdRef.current = activeThreadId;
-  const chatThreadsRef = useRef<ChatThread[]>(chatThreads);
-  chatThreadsRef.current = chatThreads;
   const pendingMascotWorkRef = useRef<PendingMascotWork[]>(pendingMascotWork);
   pendingMascotWorkRef.current = pendingMascotWork;
-  const pendingChoicePayloadsRef = useRef(new Map<string, {
-    attachmentLabels: string[];
-    imagesBase64: string[];
-    attachedTexts: string[];
-  }>());
   const lastChatProposalUndoRef = useRef<ChatProposalUndo | null>(null);
   const activeReviewScopeControlRef = useRef<{
     caseId: string;
@@ -341,7 +314,6 @@ export const App: React.FC = () => {
     chatThreads,
   });
   const providerProbeSeqRef = useRef(0);
-  const citationAuditSeqRef = useRef(0);
   const urlProbeTimerRef = useRef<number | null>(null);
   curCaseIdRef.current = curCase.id;
   const visibleMascotWork = pendingMascotWork.reduce<PendingMascotWork | undefined>((current, work) => {
@@ -417,8 +389,7 @@ export const App: React.FC = () => {
             ? savedSettings.chatThreads
             : chatThreads;
         if (savedSettings?.chatThreads && Array.isArray(savedSettings.chatThreads)) {
-          chatThreadsRef.current = savedSettings.chatThreads;
-          setChatThreads(savedSettings.chatThreads);
+          loadThreads(savedSettings.chatThreads);
         }
         if (savedSettings?.onboardingDone) {
           onboardingDoneRef.current = true;
@@ -547,21 +518,6 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  const invalidateEvidenceRequests = () => {
-    evidenceRequestSeq.current += 1;
-    latestEvidenceRequestByCase.current.clear();
-    litBusyTokenRef.current += 1;
-    setLitBusy(false);
-    citationAuditSeqRef.current += 1;
-    setCitationAuditBusy(false);
-  };
-
-  const isLatestEvidenceRequest = (result: EvidenceFetchResult) => (
-    result.requestId === evidenceRequestSeq.current &&
-    latestEvidenceRequestByCase.current.get(result.caseId) === result.requestId &&
-    curCaseIdRef.current === result.caseId
-  );
-
   const addWritingNote = (anchor?: WritingNoteAnchor) => {
     const note = { id: crypto.randomUUID(), text: '', ...(anchor ? { anchor } : {}) };
     updateCurCase((current) => ({ ...current, writingNotes: [...(current.writingNotes ?? []), note] }), true);
@@ -582,6 +538,11 @@ export const App: React.FC = () => {
       setBackgroundWork((count) => count - 1);
     }
   };
+
+  const {
+    litBusy, citationAuditBusy, invalidateEvidenceRequests, isLatestEvidenceRequest,
+    fetchEvidenceForCase, handleAuditCitations, handleFetchLiveLiterature,
+  } = useCaseEvidence({ currentCaseId: curCaseIdRef, trackBackgroundWork, updateCaseById, showToast });
 
   const showReviewProgress = (controller: AbortController, message: string) => {
     if (controller.signal.aborted) return;
@@ -637,65 +598,6 @@ export const App: React.FC = () => {
     }
     if (sub) setModalSubTab(sub);
     setActiveModal(m);
-  };
-
-  const commitMessagesToThread = (
-    threadId: string,
-    nextMessages: ChatMessage[],
-    meta: ChatThreadCommitMeta = {},
-  ) => {
-    if (activeThreadIdRef.current === threadId) {
-      setMessages(nextMessages);
-    }
-    if (nextMessages.length === 0) return;
-    const firstUser = nextMessages.find((m) => m.sender === 'user');
-    const previous = chatThreadsRef.current.find((t) => t.id === threadId);
-    const derivedTitle = (firstUser?.text || '대화').replace(/^\[[^\]]+\]\s*/, '').slice(0, 34) || '대화';
-    const title = meta.title || (previous?.parentThreadId ? previous.title : derivedTitle);
-    const updatedAt = new Date().toISOString().slice(0, 10);
-    const rest = chatThreadsRef.current.filter((t) => t.id !== threadId);
-    const nextThread: ChatThread = {
-      id: threadId,
-      caseId: previous ? previous.caseId : curCase.id,
-      ...(previous?.parentThreadId ? { parentThreadId: previous.parentThreadId } : {}),
-      ...(previous?.sourceMessageId ? { sourceMessageId: previous.sourceMessageId } : {}),
-      ...(meta.parentThreadId ? { parentThreadId: meta.parentThreadId } : {}),
-      ...(meta.sourceMessageId ? { sourceMessageId: meta.sourceMessageId } : {}),
-      title,
-      updatedAt,
-      messages: nextMessages,
-    };
-    const next = [nextThread, ...rest].slice(0, 20);
-    chatThreadsRef.current = next;
-    setChatThreads(next);
-    persistSettings({ chatThreads: next });
-  };
-
-  const handleNewThread = () => {
-    const nextId = `thread_${crypto.randomUUID()}`;
-    activeThreadIdRef.current = nextId;
-    setActiveThreadId(nextId);
-    setMessages([]);
-  };
-
-  const handleSelectThread = (id: string) => {
-    const found = chatThreadsRef.current.find((t) => t.id === id);
-    if (!found) return;
-    activeThreadIdRef.current = found.id;
-    setActiveThreadId(found.id);
-    setMessages(found.messages);
-  };
-
-  const handleDeleteThread = (id: string) => {
-    const deletedThread = chatThreadsRef.current.find((thread) => thread.id === id);
-    deletedThread?.messages.forEach((message) => pendingChoicePayloadsRef.current.delete(message.id));
-    const next = chatThreadsRef.current.filter((t) => t.id !== id);
-    chatThreadsRef.current = next;
-    setChatThreads(next);
-    persistSettings({ chatThreads: next });
-    if (activeThreadIdRef.current === id) {
-      handleNewThread();
-    }
   };
 
   const updateReportConfig = (nextCfg: ReportConfig) => {
@@ -1578,147 +1480,6 @@ export const App: React.FC = () => {
 
     setStyleRuleUndo(null);
     showToast('적용한 표현과 규칙을 되돌렸습니다.');
-  };
-
-  /** 의심약 각각(최대 4종)에 대해 문헌을 조회하고, 대응 이상반응을 반응 힌트로 넘긴다. */
-  const fetchEvidenceForCase = async (
-    target: AdrCase,
-    signal?: AbortSignal,
-    onProgress?: (message: string) => void,
-    excludeKeys?: Set<string>,
-    explicitTargets?: FailedLiteratureTarget[]
-  ): Promise<EvidenceFetchResult> => {
-    const allTargets = collectCaseLiteratureTargets(target, getDerivedDrug(target));
-    const list: FailedLiteratureTarget[] = explicitTargets
-      ? explicitTargets
-      : (excludeKeys
-          ? allTargets.filter((item) => !excludeKeys.has(buildLiteratureTargetKey(item)))
-          : allTargets
-        ).map((item, idx) => {
-          const origIdx = allTargets.indexOf(item);
-          const reactionHint = target.adrRows[origIdx >= 0 ? origIdx : idx]?.term || target.adrRows[0]?.term || '';
-          const partnerRow =
-            idx === 0 && !excludeKeys?.size
-              ? target.concomRows.find((r) => /상호작용|interact/i.test(r.note))
-              : undefined;
-          const partner = partnerRow
-            ? extractEnglishGeneric(partnerRow.drug, partnerRow.kpicQuery) || partnerRow.drug
-            : undefined;
-          return {
-            key: buildLiteratureTargetKey(item),
-            drugQuery: item.drugQuery,
-            genericEn: item.genericEn,
-            displayDrug: item.displayDrug,
-            reactionHint,
-            partner,
-          };
-        });
-    if (list.length === 0) {
-      return { items: [], caseId: target.id, requestId: -1, queriedKeys: [], failedTargets: [] };
-    }
-    const requestId = ++evidenceRequestSeq.current;
-    latestEvidenceRequestByCase.current.set(target.id, requestId);
-    const tauriRuntime = typeof window !== 'undefined' &&
-      Boolean((window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
-    const collected: LiteratureItem[] = [];
-    const queriedKeys: string[] = [];
-    const nullTargets: FailedLiteratureTarget[] = [];
-    let sawRejection = false;
-    let sawNonNull = false;
-
-    for (let idx = 0; idx < list.length; idx += 1) {
-      if (signal?.aborted) break;
-      const item = list[idx];
-      onProgress?.(`문헌 조회 (${idx + 1}/${list.length}) · ${[item.displayDrug, item.reactionHint].filter(Boolean).join(' · ')}`);
-      let rejected = false;
-      const lit = await fetchLiteratureSafe(
-        item.drugQuery,
-        item.genericEn,
-        item.partner,
-        item.reactionHint,
-        onProgress
-      ).catch(() => {
-        rejected = true;
-        return null;
-      });
-      if (signal?.aborted || requestId !== evidenceRequestSeq.current) break;
-      queriedKeys.push(item.key);
-      if (rejected) {
-        sawRejection = true;
-        nullTargets.push(item);
-        onProgress?.(`문헌 조회 실패 · ${item.displayDrug}`);
-        continue;
-      }
-      if (lit === null) {
-        nullTargets.push(item);
-        onProgress?.(`문헌 응답 없음 · ${item.displayDrug}`);
-        continue;
-      }
-      sawNonNull = true;
-      onProgress?.(`조회 완료 · ${item.displayDrug} · 결과 ${lit.length}건`);
-      if (lit.length) collected.push(...lit);
-    }
-
-    const failedTargets = signal?.aborted
-      ? []
-      : (sawRejection || tauriRuntime || sawNonNull)
-        ? nullTargets
-        : [];
-    return { items: collected, caseId: target.id, requestId, queriedKeys, failedTargets };
-  };
-
-  const handleAuditCitations = async (target: AdrCase) => {
-    if (citationAuditBusy) return;
-    const auditText = [target.opinion, target.detail].filter(Boolean).join('\n');
-    const targetId = target.id;
-    const seq = ++citationAuditSeqRef.current;
-    if (!hasCitationIdentifier(auditText)) {
-      if (target.citationAudits?.length) {
-        updateCaseById(targetId, (p) => ({ ...p, citationAudits: undefined }));
-      }
-      showToast('검토의견과 본문에 확인할 PMID·DOI 인용이 없습니다.');
-      return;
-    }
-    setCitationAuditBusy(true);
-    try {
-      const audits = await trackBackgroundWork(() =>
-        auditCitationsSafe(auditText, collectCitationExpectedTerms(target))
-      ).catch(() => null);
-      if (seq !== citationAuditSeqRef.current || curCaseIdRef.current !== targetId) return;
-      if (!audits) {
-        showToast('인용 감사는 데스크톱 앱에서 외부 서지 DB와 대조해 실행됩니다.');
-        return;
-      }
-      updateCaseById(targetId, (p) => ({ ...p, citationAudits: audits }));
-      showToast('인용 감사를 완료했습니다.');
-    } finally {
-      if (seq === citationAuditSeqRef.current) setCitationAuditBusy(false);
-    }
-  };
-
-  const handleFetchLiveLiterature = async (targetCase: AdrCase) => {
-    if (litBusy) return;
-    const targetId = targetCase.id;
-    const token = ++litBusyTokenRef.current;
-    setLitBusy(true);
-    try {
-      const result = await trackBackgroundWork(() => fetchEvidenceForCase(targetCase));
-      if (!isLatestEvidenceRequest(result)) return;
-      if (result.items.length > 0) {
-        updateCaseById(targetId, (p) => ({ ...p, evidence: result.items }));
-        const failedNote =
-          result.failedTargets.length > 0
-            ? ` (${result.failedTargets.map((t) => t.displayDrug).join(', ')} 일부 조회 실패)`
-            : '';
-        showToast(`의심약별 문헌 근거 ${result.items.length}건을 갱신했습니다.${failedNote}`);
-      } else if (result.failedTargets.length > 0) {
-        showToast(`문헌 조회에 실패했습니다(${result.failedTargets.map((t) => t.displayDrug).join(', ')}).`);
-      } else {
-        showToast('조회할 약물이 없거나 공식 문헌 링크를 확인했습니다.');
-      }
-    } finally {
-      if (token === litBusyTokenRef.current) setLitBusy(false);
-    }
   };
 
   const buildProposalCardItems = (
@@ -2609,15 +2370,11 @@ export const App: React.FC = () => {
         sourceMessageId: options?.editedMessageId,
         title: `수정본 · ${text.slice(0, 34) || '첨부 요청'}`,
       };
-      activeThreadIdRef.current = threadId;
-      setActiveThreadId(threadId);
-      setMessages(currentMessages);
+      activateThread(threadId, currentMessages);
     } else if (historyPlan.kind === 'new') {
       threadId = `thread_${crypto.randomUUID()}`;
       currentMessages = [];
-      activeThreadIdRef.current = threadId;
-      setActiveThreadId(threadId);
-      setMessages([]);
+      activateThread(threadId, []);
     } else {
       currentMessages = historyPlan.kind === 'existing' ? historyPlan.messages : [];
     }
@@ -3639,6 +3396,12 @@ export const App: React.FC = () => {
         <div role="alert" className="toast show" style={{ bottom: '5rem' }}>
           <span>문서 {saveFailures.length}건을 저장하지 못했습니다. 현재 내용은 열려 있는 동안 유지됩니다.</span>
           <button type="button" className="toast-undo-btn" onClick={() => { void retryFailedSaves(); }}>다시 저장</button>
+          {closeBlocked && !confirmDiscardOnClose && <button type="button" className="toast-undo-btn" onClick={() => setConfirmDiscardOnClose(true)}>저장하지 않고 종료</button>}
+          {closeBlocked && confirmDiscardOnClose && <>
+            <span>저장되지 않은 변경 사항이 사라집니다.</span>
+            <button type="button" className="toast-undo-btn" onClick={() => setConfirmDiscardOnClose(false)}>취소</button>
+            <button type="button" className="toast-undo-btn" onClick={() => { void discardAndClose(); }}>변경 사항 버리고 종료</button>
+          </>}
         </div>
       )}
       {deleteUndo ? (
