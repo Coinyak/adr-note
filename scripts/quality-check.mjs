@@ -1,0 +1,38 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { validateArea, checkBoundaries } from './quality.mjs';
+
+test('quick rejects unknown, stale, and empty targets', () => {
+  assert.throws(() => validateArea('unknown', {}, () => true), /unknown/i);
+  assert.throws(() => validateArea('writing', { writing: { tests: ['missing.test.ts'], evidence: 'writing' } }, () => false), /missing/i);
+  assert.throws(() => validateArea('writing', { writing: { tests: [], evidence: 'writing' } }, () => true), /at least one/i);
+});
+
+test('boundary checks reject runtime static and dynamic imports but permit type-only imports', () => {
+  const errors = checkBoundaries('src/utils/example.ts', `import { invoke } from '@tauri-apps/api/core';\nimport('../components/View');\nimport type { T } from '../services/tauriBridge';`);
+  assert.equal(errors.length, 2);
+  assert.match(errors[0], /:1:/);
+  assert.match(errors[1], /:2:/);
+  assert.deepEqual(checkBoundaries('src/services/tauriBridge.ts', `import { invoke } from '@tauri-apps/api/core'`), []);
+});
+
+test('nonliteral dynamic imports cannot bypass the runtime boundary', () => {
+  assert.match(checkBoundaries('src/utils/example.ts', 'import(target)')[0], /dynamic import.*literal/i);
+});
+
+test('area evidence identifies an existing workspace row', () => {
+  const registry = { writing: { tests: ['existing.test.ts'], evidence: '없는 행' } };
+  assert.throws(() => validateArea('writing', registry, () => true, '| 쓰기 원문과 첨삭본 |'), /evidence.*missing/i);
+});
+
+test('all Tauri packages are restricted to the bridge', () => {
+  assert.equal(checkBoundaries('src/App.tsx', "import '@tauri-apps/custom-runtime'").length, 1);
+});
+
+test('Vitest reports must contain a runnable test for every selected file', async () => {
+  const { validateVitestReport } = await import('./vitest-report.mjs');
+  const report = { testResults: [{ name: 'C:/repo/src/one.test.ts', assertionResults: [{ status: 'passed' }] }, { name: 'C:/repo/src/two.test.ts', assertionResults: [{ status: 'pending' }] }] };
+  assert.throws(() => validateVitestReport(report, ['src/two.test.ts'], 'C:/repo'), /no runnable tests/i);
+  assert.throws(() => validateVitestReport(report, ['src/missing.test.ts'], 'C:/repo'), /missing.*report/i);
+  assert.doesNotThrow(() => validateVitestReport(report, ['src/one.test.ts'], 'C:/repo'));
+});
