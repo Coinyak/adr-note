@@ -25,6 +25,11 @@ function loadSamplesAndOpenFirstFromHome() {
   fireEvent.click(openBtn);
 }
 
+function openReportSettingsFromHeader() {
+  const actionsLeft = document.querySelector('.actions-left') as HTMLElement;
+  fireEvent.click(within(actionsLeft).getByRole('button', { name: '평가 방식 · 규칙' }));
+}
+
 async function openDetailedReportSettings() {
   fireEvent.click(screen.getByRole('button', { name: '설정' }));
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '자세한 설정' })); });
@@ -136,7 +141,7 @@ describe('ADR Note workspace & home library integration', () => {
     expect(sheet.style.getPropertyValue('--doc-align')).toBe('justify');
   });
 
-  test('편집기 왼쪽 action의 평가 방식 · 규칙 버튼이 자세한 설정과 같은 평가 방식 · 규칙 모달을 연다', async () => {
+  test('상단과 검토의견의 평가 방식 · 규칙 버튼이 같은 설정 모달을 연다', async () => {
     let container!: HTMLElement;
     await act(async () => { ({ container } = render(<App />)); });
     openNewBlankInEditor();
@@ -170,6 +175,17 @@ describe('ADR Note workspace & home library integration', () => {
     });
     fireEvent.click(within(modal).getByRole('button', { name: '저장' }));
     expect(within(modal).getByRole('listitem', { name: '저장된 평가 방식 메뉴에서 만든 방식' })).toBeInTheDocument();
+    fireEvent.click(within(modal).getByRole('button', { name: '설정 닫기' }));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+    });
+    const opinionSection = container.querySelector('.a4-sec-opinion') as HTMLElement;
+    fireEvent.click(within(opinionSection).getByRole('button', { name: '평가 방식 · 규칙' }));
+
+    const reopenedModal = document.getElementById('modalReportConfig') as HTMLElement;
+    expect(within(reopenedModal).getByRole('heading', { name: '평가 방식 · 규칙' })).toBeInTheDocument();
+    expect(within(reopenedModal).getByRole('listitem', { name: '저장된 평가 방식 메뉴에서 만든 방식' })).toBeInTheDocument();
   });
 
   test('상단과 A4 하단의 KAERS 8탭 진입을 제거한다', async () => {
@@ -1153,7 +1169,7 @@ describe('ADR Note workspace & home library integration', () => {
     const opinionEditor = screen.getByTestId('opinion-editor');
     expect(opinionEditor.textContent).toContain('WHO-UMC');
 
-    fireEvent.click(screen.getByRole('button', { name: '평가 방식 · 규칙' }));
+    openReportSettingsFromHeader();
     fireEvent.click(screen.getByRole('button', { name: /\+ WHO-UMC로 평가하되/ }));
     fireEvent.click(screen.getByRole('button', { name: /\+ 검토의견은 존댓말로 작성해라/ }));
 
@@ -1166,7 +1182,7 @@ describe('ADR Note workspace & home library integration', () => {
     render(<App />);
     await act(async () => { await Promise.resolve(); });
     openNewBlankInEditor();
-    fireEvent.click(screen.getByRole('button', { name: '평가 방식 · 규칙' }));
+    openReportSettingsFromHeader();
     const modal = document.getElementById('modalReportConfig') as HTMLElement;
     const input = within(modal).getByPlaceholderText(/검토의견에 WHO-UMC/);
     fireEvent.change(input, { target: { value: '합성 기존 규칙' } });
@@ -1195,7 +1211,7 @@ describe('ADR Note workspace & home library integration', () => {
     render(<App />);
     await act(async () => { await Promise.resolve(); });
     openNewBlankInEditor();
-    fireEvent.click(screen.getByRole('button', { name: '평가 방식 · 규칙' }));
+    openReportSettingsFromHeader();
     let modal = document.getElementById('modalReportConfig') as HTMLElement;
     const input = within(modal).getByPlaceholderText(/검토의견에 WHO-UMC/);
     fireEvent.change(input, { target: { value: '닫기 전 합성 규칙' } });
@@ -1204,7 +1220,7 @@ describe('ADR Note workspace & home library integration', () => {
     fireEvent.change(within(modal).getByRole('textbox', { name: '작성 규칙 수정' }), { target: { value: '저장하지 않은 수정' } });
     fireEvent.click(within(modal).getByRole('button', { name: '설정 닫기' }));
 
-    fireEvent.click(screen.getByRole('button', { name: '평가 방식 · 규칙' }));
+    openReportSettingsFromHeader();
     modal = document.getElementById('modalReportConfig') as HTMLElement;
     expect(within(modal).queryByRole('textbox', { name: '작성 규칙 수정' })).not.toBeInTheDocument();
     expect(within(modal).getByText('닫기 전 합성 규칙')).toBeInTheDocument();
@@ -1546,7 +1562,7 @@ describe('ADR Note workspace & home library integration', () => {
     opinionEditor.textContent = '사용자가 직접 수정한 검토의견';
     fireEvent.blur(opinionEditor);
 
-    fireEvent.click(screen.getByRole('button', { name: '평가 방식 · 규칙' }));
+    openReportSettingsFromHeader();
     const reportModal = document.getElementById('modalReportConfig')!;
     fireEvent.click(within(reportModal).getByLabelText('6. 병용의약품 (KAERS 표)'));
     expect(opinionEditor.textContent).toBe('사용자가 직접 수정한 검토의견');
@@ -1576,7 +1592,7 @@ describe('ADR Note workspace & home library integration', () => {
 
     openNewBlankInEditor();
     expect(getTopPolicySelect()).toHaveValue('clinical');
-    fireEvent.click(screen.getByRole('button', { name: '평가 방식 · 규칙' }));
+    openReportSettingsFromHeader();
     const reportModal = document.getElementById('modalReportConfig') as HTMLElement;
     expect(within(reportModal).getByRole('checkbox', { name: '검토의견 표현 병용약·기저질환 감별' })).toBeChecked();
   });
@@ -4713,16 +4729,19 @@ describe('ADR Note workspace & home library integration', () => {
       const savePromptBtn = await screen.findByRole('button', { name: '이 표현을 규칙으로 저장' });
       fireEvent.click(savePromptBtn);
 
-      const drawer = await screen.findByRole('region', { name: '표현 규칙 · 미리보기' });
+      const drawer = await screen.findByRole('region', { name: '문장 미리보기 · 규칙 저장' });
       const ruleInput = within(drawer).getByRole('textbox', { name: '표현 규칙 내용' }) as HTMLInputElement;
       expect(ruleInput.value).toBe("검토의견의 마지막 문장을 '평가합니다.'로 끝냅니다.");
 
-      fireEvent.click(within(drawer).getByRole('radio', { name: '이번 문서만' }));
+      expect(within(drawer).getByRole('heading', { name: '문장 미리보기 · 규칙 저장' })).toBeVisible();
+      const scope = within(drawer).getByRole('group', { name: '저장 범위' });
+      fireEvent.click(within(scope).getByRole('radio', { name: '이 보고서' }));
+      expect(scope).toHaveAccessibleDescription('앱을 열어 둔 동안 이 보고서에서만 규칙을 사용합니다.');
       expect(within(drawer).getByText('변경 전')).toBeInTheDocument();
       expect(within(drawer).getByText('변경 후')).toBeInTheDocument();
       expect(within(drawer).getByRole('status')).toHaveTextContent('사실·약물별 등급·불확실성 유지 확인됨');
 
-      fireEvent.click(within(drawer).getByRole('button', { name: '적용' }));
+      fireEvent.click(within(drawer).getByRole('button', { name: '문장 적용 및 규칙 저장' }));
       expect(llmSpy).not.toHaveBeenCalled();
       expect(screen.getByText('규칙 1')).toBeInTheDocument();
 
@@ -4742,7 +4761,7 @@ describe('ADR Note workspace & home library integration', () => {
     }
   });
 
-  test('표현만 다듬기는 등급 변경·미상 누락 응답을 차단하고, 안전한 재작성만 현재 평가 방식·모든 문서 규칙으로 저장한다', async () => {
+  test('문장 다듬기는 등급 변경·미상 누락 응답을 차단하고, 안전한 재작성만 현재 평가 방식에 저장한다', async () => {
     const initialOpinion = [
       '오구멘틴 625mg은 재복용 후 두드러기가 재발하여 WHO-UMC Certain (확실함), 록소프로펜 60mg은 동시 중단과 대체원인 배제 한계로 WHO-UMC Possible (가능함)로 판단된다.',
       '2016년 과거 항생제 병력은 약명이 미상이다.',
@@ -4818,8 +4837,8 @@ describe('ADR Note workspace & home library integration', () => {
       fireEvent.click(card.querySelector('.doc-card-open') as HTMLButtonElement);
 
       const opinionEditor = await screen.findByTestId('opinion-editor');
-      fireEvent.click(screen.getByRole('button', { name: '표현만 다듬기' }));
-      const drawer = await screen.findByRole('region', { name: '표현 규칙 · 미리보기' });
+      fireEvent.click(screen.getByRole('button', { name: '문장 다듬기' }));
+      const drawer = await screen.findByRole('region', { name: '문장 미리보기 · 규칙 저장' });
       fireEvent.change(within(drawer).getByRole('textbox', { name: '표현 규칙 내용' }), {
         target: { value: '검토의견을 1문장 존댓말로 간결하게 다듬어 주세요.' },
       });
@@ -4827,7 +4846,7 @@ describe('ADR Note workspace & home library integration', () => {
       // 1) 위험한 재작성 차단 확인
       fireEvent.click(within(drawer).getByRole('button', { name: '미리보기' }));
       await waitFor(() => expect(within(drawer).getByRole('status')).toHaveTextContent('적용 차단'));
-      expect(within(drawer).getByRole('button', { name: '적용' })).toBeDisabled();
+      expect(within(drawer).getByRole('button', { name: '문장 적용 및 규칙 저장' })).toBeDisabled();
       expect(opinionEditor.textContent).toBe(initialOpinion);
 
       // 2) 안전한 재작성 미리보기 후 '현재 평가 방식'에 저장
@@ -4835,8 +4854,12 @@ describe('ADR Note workspace & home library integration', () => {
       await waitFor(() =>
         expect(within(drawer).getByRole('status')).toHaveTextContent('사실·약물별 등급·불확실성 유지 확인됨'),
       );
-      fireEvent.click(within(drawer).getByRole('radio', { name: '현재 평가 방식' }));
-      fireEvent.click(within(drawer).getByRole('button', { name: '적용' }));
+      const scope = within(drawer).getByRole('group', { name: '저장 범위' });
+      fireEvent.click(within(scope).getByRole('radio', { name: '공통 작성 규칙' }));
+      expect(scope).toHaveAccessibleDescription('평가 방식과 관계없이 사용합니다. 평가 방식 · 규칙에서 수정할 수 있습니다.');
+      fireEvent.click(within(scope).getByRole('radio', { name: '현재 평가 방식' }));
+      expect(scope).toHaveAccessibleDescription('이 평가 방식에 규칙을 저장하고, 이 방식을 사용할 때 적용합니다.');
+      fireEvent.click(within(drawer).getByRole('button', { name: '문장 적용 및 규칙 저장' }));
 
       expect(opinionEditor.textContent).toContain('미상으로 평가합니다.');
       expect(screen.queryByDisplayValue('덮어쓰기 금지 이상반응')).not.toBeInTheDocument();
@@ -4858,6 +4881,161 @@ describe('ADR Note workspace & home library integration', () => {
       await waitFor(() => {
         const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
         expect(saved.reportConfig.evaluationProfiles[0].styleRules).toBeUndefined();
+      });
+    } finally {
+      loadSpy.mockRestore();
+      llmSpy.mockRestore();
+    }
+  });
+
+  it('3단계 수정 차이 기반 AI 규칙 후보 제안 시 등급 고정 규칙을 걸러내고 평가 확인 질문 저장 및 되돌리기를 지원한다', async () => {
+    const initialOpinion =
+      '오구멘틴과 록소프로펜 투여 후 발진이 발생했으나 재투여 미시행 및 호전 여부 미상 사유로 Possible(가능함)로 판단된다.';
+    const editedOpinion =
+      '오구멘틴과 록소프로펜을 동시 중단하여 어느 약의 중단 효과인지 구분 한계가 있으며, 재투여 미시행 및 호전 여부 미상 사유로 Possible(가능함)로 평가합니다.';
+    const synthCase = {
+      ...createBlankCase(),
+      id: 'synth_phase3_suggest',
+      isBlank: false,
+      lastStep: 3 as const,
+      reviewedAt: '2026-12-02T00:00:00.000Z',
+      title: '합성 3단계 규칙 제안 검증',
+      detail: '오구멘틴과 록소프로펜 병용 후 발진, 동시 중단.',
+      adrRows: [
+        {
+          term: '발진',
+          meddra: 'Rash',
+          startDate: '2026-10-18',
+          endDate: '2026-10-21',
+          timeNote: '',
+          outcome: '알려지지 않음',
+          sae: '비중대',
+          action: '투여중지',
+        },
+      ],
+      suspectRows: [
+        {
+          drug: '오구멘틴 625mg',
+          kpicQuery: '오구멘틴',
+          dose: '1정',
+          doseNote: '625mg',
+          freq: '3',
+          interval: '1',
+          startDate: '2026-10-15',
+          endDate: '2026-10-19',
+          indication: '감염',
+          meddraCode: '',
+          action: '투여중지',
+          rechallenge: '재투여하지 않음',
+          lot: '',
+        },
+        {
+          drug: '록소프로펜 60mg',
+          kpicQuery: '록소프로펜',
+          dose: '1정',
+          doseNote: '60mg',
+          freq: '3',
+          interval: '1',
+          startDate: '2026-10-15',
+          endDate: '2026-10-19',
+          indication: '통증',
+          meddraCode: '',
+          action: '투여중지',
+          rechallenge: '재투여하지 않음',
+          lot: '',
+        },
+      ],
+      evalSummary: {
+        who: 'Possible (가능함)',
+        kor: '가능함',
+        naranjo: 'Possible (3점)',
+        ctcae: 'Grade 2',
+        conditions: [],
+        kaersBox: '',
+        emrBox: 'Possible (가능함)',
+        doubts: [],
+      },
+      opinion: initialOpinion,
+      showOpinion: true,
+    };
+
+    const baseCriteria = '병용 약물을 함께 기록한다.';
+    const profile = syntheticProfile({
+      id: 'phase3_profile_1',
+      name: '내과 확인 기준',
+      criteria: baseCriteria,
+      policy: 'clinical',
+      ending: 'concise',
+    });
+    seedEvaluationProfileSettings([profile], 'phase3_profile_1');
+    const loadSpy = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([JSON.stringify(synthCase)]);
+    const safeCriteriaRule = '두 약을 동시에 중단한 경우 어느 약의 중단 효과인지 구분 가능 여부를 설명에 포함합니다.';
+    const llmSpy = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValueOnce({
+      ok: true,
+      data: {
+        reply:
+          '```adr-rule-suggestions\n' +
+          JSON.stringify({
+            suggestions: [
+              {
+                kind: 'criteria',
+                rule: '오구멘틴은 항상 확실함(Certain)으로 고정한다.',
+                rationale: '차단되어야 하는 등급 고정 규칙',
+              },
+              {
+                kind: 'criteria',
+                rule: safeCriteriaRule,
+                rationale: '동시 중단 약물 구분 질문',
+              },
+            ],
+          }) +
+          '\n```',
+        providerUsed: 'ollama',
+        modelUsed: 'synthetic-luna',
+        phiMasked: false,
+      },
+    });
+    try {
+      render(<App />);
+      const card = await screen.findByTestId('doc-card-synth_phase3_suggest');
+      fireEvent.click(card.querySelector('.doc-card-open') as HTMLButtonElement);
+
+      const opinionEditor = await screen.findByTestId('opinion-editor');
+      fireEvent.focus(opinionEditor);
+      opinionEditor.textContent = editedOpinion;
+      fireEvent.blur(opinionEditor);
+
+      fireEvent.click(await screen.findByRole('button', { name: '이 표현을 규칙으로 저장' }));
+      const drawer = await screen.findByRole('region', { name: '문장 미리보기 · 규칙 저장' });
+
+      // 결정론적 후보가 이미 표시되며, AI 후보 제안 클릭 시 안전하지 않은 등급 고정 규칙은 걸러진다
+      fireEvent.click(within(drawer).getByRole('button', { name: 'AI로 규칙 후보 제안' }));
+      await waitFor(() =>
+        expect(within(drawer).getByRole('button', { name: new RegExp(safeCriteriaRule) })).toBeInTheDocument(),
+      );
+      expect(within(drawer).queryByText(/항상 확실함/)).not.toBeInTheDocument();
+
+      fireEvent.click(within(drawer).getByRole('button', { name: new RegExp(safeCriteriaRule) }));
+      const scope = within(drawer).getByRole('group', { name: '저장 범위' });
+      expect(within(scope).getByRole('radio', { name: '이 보고서' })).toBeDisabled();
+      expect(within(scope).getByRole('radio', { name: '현재 평가 방식' })).toBeChecked();
+      expect(within(drawer).getByRole('textbox', { name: '평가 확인 질문 내용' })).toHaveValue(safeCriteriaRule);
+      expect(within(drawer).getByText('저장한 질문은 다음 리뷰에서 사용합니다.')).toBeVisible();
+      fireEvent.click(within(drawer).getByRole('button', { name: '문장 적용 및 규칙 저장' }));
+
+      await waitFor(() => {
+        const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
+        expect(saved.reportConfig.evaluationProfiles[0].criteria).toContain(safeCriteriaRule);
+        expect(saved.reportConfig.activeEvaluationCriteria).toContain(safeCriteriaRule);
+      });
+
+      // 되돌리기로 criteria와 검토의견 원복
+      fireEvent.click(screen.getByRole('button', { name: '되돌리기' }));
+      expect(opinionEditor.textContent).toBe(initialOpinion);
+      await waitFor(() => {
+        const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
+        expect(saved.reportConfig.evaluationProfiles[0].criteria).toBe(baseCriteria);
+        expect(saved.reportConfig.activeEvaluationCriteria).toBe(baseCriteria);
       });
     } finally {
       loadSpy.mockRestore();

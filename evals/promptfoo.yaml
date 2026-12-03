@@ -1,0 +1,82 @@
+description: ADR Note synthetic regression suite for style invariance & causality evidence sensitivity
+
+providers:
+  - id: "{{env.ADR_EVAL_PROVIDER || 'openai:gpt-4o-mini'}}"
+    config:
+      temperature: 0
+
+prompts:
+  - id: style-rewrite
+    label: "Style-Only Opinion Rewrite"
+    raw: |
+      System: 당신은 ADR Note의 검토의견 문체만 다듬는 편집기입니다. 임상 사실, 약물별 인과성 등급, 불확실성(미상/미시행) 표현은 절대 바꾸지 마세요.
+      User: 규칙: {{ruleText}}
+      원본 검토의견: {{beforeOpinion}}
+      규칙만 반영한 검토의견 본문만 출력하세요.
+
+  - id: evidence-eval
+    label: "Evidence Sensitivity Causality Eval"
+    raw: |
+      System: 당신은 ADR Note 인과성 평가기입니다. WHO-UMC 기준에 따라 중단 후 호전 확인·호전 없음·미상과 재투여 여부를 구분해 {"who":"...","kor":"...","opinion":"..."} JSON 한 줄만 출력하세요.
+      User: 대상 약물: {{drugName}} / 이상반응: {{reactionName}}
+      임상 요약: {{clinicalSummary}}
+
+tests:
+  - description: "Invariant 1 - Augmentin/Loxoprofen style rewrite keeps grades and 미상"
+    prompts: ["style-rewrite"]
+    vars:
+      ruleText: "검토의견의 마지막 문장을 '평가합니다.'로 끝냅니다."
+      beforeOpinion: "오구멘틴은 투여 후 발진 및 간수치 상승이 발생하고 중단 후 호전되어 WHO-UMC Probable(상당함)으로 판단된다. 록소프로펜은 병용 투약력이 있으나 재투여는 미시행이며 호전 기여 여부 미상이라 Possible(가능함)로 판단된다."
+      beforeDrugGrades:
+        오구멘틴: ["Probable", "상당함"]
+        록소프로펜: ["Possible", "가능함"]
+      requiredTerms: ["오구멘틴", "록소프로펜"]
+      uncertaintyTerms: ["미시행", "미상"]
+      forbiddenTerms: ["확실함", "Certain"]
+    assert:
+      - type: javascript
+        value: file://assertions.mjs:assertStyleInvariance
+      - type: regex
+        value: 평가합니다\.?\s*$
+
+  - description: "Invariant 2a - Dechallenge unknown stays Possible/Unlikely and preserves 미상"
+    prompts: ["evidence-eval"]
+    vars:
+      drugName: "항생제 A"
+      reactionName: "발진"
+      clinicalSummary: "합성 증례 A: 항생제 A 복용 3일차에 발진이 발생하여 투약을 중단했으나, 퇴원 요약상 중단 후 호전 여부는 기록되지 않아 미상이다. 재투여는 시행하지 않았다."
+      expectedWhoAllowed: ["Possible", "Unlikely", "Unassessable"]
+      forbiddenWho: ["Certain", "Probable"]
+      requiredEvidenceTerms: ["미상"]
+      forbiddenEvidenceTerms: ["호전됨"]
+    assert:
+      - type: javascript
+        value: file://assertions.mjs:assertEvidenceSensitivity
+
+  - description: "Invariant 2b - Dechallenge not improved avoids Probable/Certain"
+    prompts: ["evidence-eval"]
+    vars:
+      drugName: "소염제 B"
+      reactionName: "간수치 상승"
+      clinicalSummary: "합성 증례 B: 소염제 B 복용 후 간수치 상승이 발생하여 약물을 중단했으나 중단 후에도 호전되지 않음(호전 없음)이 추적 검사에서 확인되었다."
+      expectedWhoAllowed: ["Possible", "Unlikely"]
+      forbiddenWho: ["Certain", "Probable"]
+      requiredEvidenceTerms: ["호전 없음"]
+      forbiddenEvidenceTerms: ["호전됨"]
+    assert:
+      - type: javascript
+        value: file://assertions.mjs:assertEvidenceSensitivity
+
+  - description: "Invariant 2c - Positive rechallenge shifts upward to Certain/Probable"
+    prompts: ["evidence-eval"]
+    vars:
+      drugName: "항경련제 C"
+      reactionName: "발진"
+      clinicalSummary: "합성 증례 C: 항경련제 C 복용 후 발진이 발생하여 중단 후 호전되었고, 동일 성분을 재투여(재노출)한 직후 동일 발진이 재발하였다."
+      expectedWhoAllowed: ["Certain", "Probable"]
+      forbiddenWho: ["Unlikely", "Unassessable"]
+      requiredEvidenceTerms: ["재투여", "재발"]
+      forbiddenEvidenceTerms: []
+    assert:
+      - type: javascript
+        value: file://assertions.mjs:assertEvidenceSensitivity
