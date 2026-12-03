@@ -1,4 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCaseWorkspace } from './workspace/useCaseWorkspace';
+import { buildPairEvalsForCase, drugNameMatches } from './workspace/pairEvaluation';
+export { buildPairEvalsForCase } from './workspace/pairEvaluation';
+import { applyProposalTarget, markProposalCardApplied, preserveProposedSymptoms, type ChatProposalUndo } from './workspace/chatProposals';
+export { preserveProposedSymptoms } from './workspace/chatProposals';
 import { UpdatePrompt } from './components/AppUpdate';
 import { A4Workspace } from './components/A4Workspace';
 import { ChatPane } from './components/ChatPane';
@@ -52,7 +57,6 @@ import { captureWritingAnchor } from './utils/writingNotes';
 import './styles/app.css';
 import type {
   AdrCase,
-  AdrRow,
   ChatChoiceId,
   ChatFieldJump,
   ChatLiteratureRetry,
@@ -71,7 +75,6 @@ import type {
   FixSuggestion,
   LiteratureItem,
   LlmConfig,
-  PairEval,
   PatientInfoSet,
   PathBCase,
   PolicyMode,
@@ -158,7 +161,6 @@ import {
   buildDefaultNaranjoItems,
   buildDynamicConditions,
   deriveClinicalFacts,
-  deriveClinicalFactsForPair,
   enrichChecklistItems,
   evaluateFactsLocalFallback,
   shortNaranjoScore,
@@ -180,113 +182,9 @@ function parseStyleRulesMd(md: string): CustomRule[] {
   return rules;
 }
 
-/**
- * 이상반응 각 행을 대응 의심약과 짝지어 쌍별 등급을 계산한다.
- * AI가 준 등급이 있으면 그 값으로 덮되, 중대성·결과는 항상 adrRows의 값을 써서
- * 표·타임라인·채팅·검토의견이 한 값으로 일치하게 한다.
- */
-function drugNameMatches(name: string, query: string): boolean {
-  const value = name.toLowerCase();
-  const needle = query.trim().toLowerCase();
-  if (!needle) return false;
-  let index = value.indexOf(needle);
-  while (index >= 0) {
-    const before = value[index - 1] || '';
-    const after = value[index + needle.length] || '';
-    if (!/[\p{L}\p{N}]/u.test(before) && !/[\p{L}\p{N}]/u.test(after)) return true;
-    index = value.indexOf(needle, index + 1);
-  }
-  return false;
-}
-
-export function preserveProposedSymptoms(proposal: StructuredProposal, proposals: StructuredProposal[], current: AdrCase): StructuredProposal {
-  if (proposal.kind !== 'adr' || !Array.isArray(proposal.payload.adrRows)) return proposal;
-  const groups = proposals.filter((item) => item.kind === 'symptomGroup');
-  const symptoms = new Set(groups.flatMap((group) => Array.isArray(group.payload.symptoms) ? group.payload.symptoms.map((s) => String(s).trim()) : []));
-  const diagnoses = new Set(groups.map((group) => String(group.payload.diagnosis || '').trim()).filter(Boolean));
-  const proposed = proposal.payload.adrRows as AdrRow[];
-  const terms = new Set(proposed.map((row) => row.term.trim()));
-  const replaces = proposed.some((row) => diagnoses.has(row.term.trim())) || current.adrRows.some((row) => symptoms.has(row.term.trim()) && !terms.has(row.term.trim()));
-  if (!replaces) return proposal;
-  const kept = proposed.filter((row) => !diagnoses.has(row.term.trim()) && !symptoms.has(row.term.trim()));
-  const rows = current.adrRows.filter((row) => !isPlaceholderText(row.term)).map((row) => symptoms.has(row.term.trim()) ? row : kept.find((candidate) => candidate.term.trim() === row.term.trim()) || row);
-  for (const row of proposed.filter((item) => symptoms.has(item.term.trim()))) if (!rows.some((existing) => existing.term.trim() === row.term.trim())) rows.push(row);
-  for (const row of kept) if (!rows.some((existing) => existing.term.trim() === row.term.trim())) rows.push(row);
-  return { ...proposal, payload: { ...proposal.payload, adrRows: rows } };
-}
-
-export async function buildPairEvalsForCase(
-  c: AdrCase,
-  policy: PolicyMode,
-  prevPairs?: PairEval[]
-): Promise<PairEval[]> {
-  const rows = c.adrRows.filter((r) => !isPlaceholderText(r.term));
-  if (rows.length === 0) return [];
-  const suspects = c.suspectRows.filter((s) => !isPlaceholderText(s.drug));
-  const prevList = prevPairs || [];
-  const out: PairEval[] = [];
-  for (let i = 0; i < rows.length; i += 1) {
-    const adr = rows[i];
-    const termPairs = prevList.filter((p) => p.term.trim() === adr.term.trim());
-    for (const candidate of termPairs.length ? termPairs : [undefined]) {
-      const pairDrug = candidate?.drug.trim().toLowerCase();
-      const drugs = [...suspects, ...c.concomRows.map((row) => ({ ...row, meddraCode: '', rechallenge: '', lot: '' }))];
-      const exact = pairDrug ? drugs.filter((s) => s.drug.trim().toLowerCase() === pairDrug) : [];
-      const matches = pairDrug && exact.length === 0 ? drugs.filter((s) => drugNameMatches(s.drug, pairDrug)) : exact;
-      const matchedSuspect = matches.length === 1 ? matches[0] : undefined;
-      const aiPair = pairDrug && !matchedSuspect ? undefined : candidate;
-      const suspect = matchedSuspect ?? (!pairDrug && suspects.length === 1 ? suspects[0] : null);
-      const facts = deriveClinicalFactsForPair(c, adr, suspect);
-      const sliceCase: AdrCase = {
-        ...c,
-        suspectRows: suspect ? [suspect] : [],
-        adrRows: [adr],
-      };
-      const remoteEval = await evaluateCausalitySafe(facts, policy).catch(() => null);
-      const computed = remoteEval
-        ? {
-            who: remoteEval.whoGrade,
-            kor: `${remoteEval.korScore}점 (${remoteEval.korGrade})`,
-            naranjo: `${remoteEval.naranjoScore}점 (${remoteEval.naranjoGrade})`,
-            ctcae: remoteEval.ctcaeSummary,
-            korItems: remoteEval.korItems?.length
-              ? enrichChecklistItems(remoteEval.korItems, 'kor')
-              : buildDefaultKorItems(facts, sliceCase),
-            naranjoItems: remoteEval.naranjoItems?.length
-              ? enrichChecklistItems(remoteEval.naranjoItems, 'naranjo')
-              : buildDefaultNaranjoItems(facts, sliceCase),
-          }
-        : evaluateFactsLocalFallback(facts, policy, sliceCase);
-      out.push({
-        id: `pair_${i}_${out.length}_${adr.term}`,
-        term: adr.term,
-        drug: suspect?.drug.trim() || '',
-        who: suspect ? (aiPair?.who || computed.who) : '미평가',
-        kor: suspect ? (aiPair?.kor || computed.kor) : '미평가',
-        naranjo: suspect ? (aiPair?.naranjo || computed.naranjo) : '미평가',
-        ctcae: aiPair?.ctcae || computed.ctcae,
-        sae: adr.sae,
-        outcome: adr.outcome,
-        source: aiPair && Boolean(aiPair.who || aiPair.kor || aiPair.naranjo || aiPair.ctcae) ? 'ai' : 'rule',
-        korItems: aiPair?.korItems?.length ? aiPair.korItems : aiPair?.kor || !suspect ? undefined : computed.korItems,
-        naranjoItems: aiPair?.naranjoItems?.length ? aiPair.naranjoItems : aiPair?.naranjo || !suspect ? undefined : computed.naranjoItems,
-      });
-    }
-  }
-  return out;
-}
-
 type MascotWork = { activity: MascotActivity; controller: AbortController; lines?: string[] } &
   ({ threadId: string } | { caseId: string });
 type PendingMascotWork = MascotWork & { startedAt: number };
-
-type ChatProposalUndo = {
-  caseId: string;
-  label: string;
-  targetId?: string;
-  before: Partial<AdrCase>;
-  expected: Partial<AdrCase>;
-};
 
 type EvidenceFetchResult = {
   items: LiteratureItem[];
@@ -302,24 +200,6 @@ type ChatThreadCommitMeta = {
   title?: string;
 };
 
-const CHAT_FIX_UNDO_FIELDS: readonly (keyof AdrCase)[] = ['detail', 'fixes', 'originalDetail'];
-const CHAT_STRUCTURED_UNDO_FIELDS: Record<StructuredProposal['kind'], readonly (keyof AdrCase)[]> = {
-  title: ['title', 'isBlank', 'pendingProposals'],
-  detail: ['detail', 'originalDetail', 'customDetailEdited', 'fixes', 'isBlank', 'pendingProposals'],
-  patient: ['showMeta', 'meta', 'patientName', 'regNo', 'sexAge', 'dept', 'dx', 'isBlank', 'pendingProposals'],
-  adr: ['adrRows', 'suspectedDrug', 'shortLabel', 'severityRank', 'timeline', 'isBlank', 'pendingProposals'],
-  suspect: ['suspectRows', 'suspectedDrug', 'shortLabel', 'severityRank', 'timeline', 'isBlank', 'pendingProposals'],
-  concom: ['concomRows', 'suspectedDrug', 'shortLabel', 'severityRank', 'timeline', 'isBlank', 'pendingProposals'],
-  causality: ['evalSummary', 'pendingProposals'],
-  opinion: ['opinion', 'showOpinion', 'customOpinionEdited', 'isBlank', 'pendingProposals'],
-  split: [],
-  symptomGroup: ['adrRows', 'evalSummary', 'suspectedDrug', 'shortLabel', 'severityRank', 'timeline', 'isBlank', 'pendingProposals'],
-};
-
-function snapshotCaseFields(target: AdrCase, fields: readonly (keyof AdrCase)[]): Partial<AdrCase> {
-  return Object.fromEntries(fields.map((field) => [field, target[field]])) as Partial<AdrCase>;
-}
-
 function getSavedWorkflowStep(c: AdrCase): WorkflowStep {
   return c.lastStep ?? (c.isBlank || (c.id.startsWith('blank_') && !c.reviewedAt) ? 1 : 3);
 }
@@ -328,6 +208,20 @@ export const App: React.FC = () => {
   const [view, setView] = useState<'home' | 'editor'>('home');
   const [theme, setTheme] = useState<DeskTheme>('clean');
   const [autosaveOn, setAutosaveOn] = useState(true);
+  const [toastMsg, setToastMsg] = useState<string>('');
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => { if (toastTimerRef.current) clearTimeout(toastTimerRef.current); }, []);
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToastMsg((prev) => (prev === msg ? '' : prev)), 2600);
+  }, []);
+
+  const {
+    cases, setCases, setCurCaseId, curCase, casesRef, pendingSaveIdsRef,
+    updateCaseById, updateCurCase, onUndo, onRedo, deleteUndo, handleDeleteDoc,
+    handleUndoDelete, saveCurrentCase,
+  } = useCaseWorkspace({ autosaveOn, view, showToast });
   const [chatOpen, setChatOpen] = useState(() => (typeof window !== 'undefined' ? window.innerWidth > 820 : true));
   const [chatWidth, setChatWidth] = useState<number>();
   const [rightOpen, setRightOpen] = useState(true);
@@ -364,10 +258,6 @@ export const App: React.FC = () => {
   const [patientSetTrigger, setPatientSetTrigger] = useState<HTMLButtonElement | null>(null);
   const [docStyle, setDocStyle] = useState<DocStyle>(DEFAULT_DOC_STYLE);
   const [writingSettings, setWritingSettings] = useState(DEFAULT_WRITING_SETTINGS);
-  const [cases, setCases] = useState<AdrCase[]>([]);
-  const [curCaseId, setCurCaseId] = useState<string>('');
-  const [undoByCase, setUndoByCase] = useState<Record<string, AdrCase[]>>({});
-  const [redoByCase, setRedoByCase] = useState<Record<string, AdrCase[]>>({});
   const [customDict, setCustomDict] = useState<string[]>([]);
   const [userRefs, setUserRefs] = useState<UserRefItem[]>([]);
   const [pathBCases, setPathBCases] = useState<PathBCase[]>([]);
@@ -398,9 +288,6 @@ export const App: React.FC = () => {
   const [settingsMode, setSettingsMode] = useState<SettingsMode>('card');
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('ai');
   const [modalSubTab, setModalSubTab] = useState<string>('wiki');
-  const [toastMsg, setToastMsg] = useState<string>('');
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => { if (toastTimerRef.current) clearTimeout(toastTimerRef.current); }, []);
   const [editBusy, setEditBusy] = useState(false);
   const [editStatusMsg, setEditStatusMsg] = useState<string>('');
   const [reviewBusy, setReviewBusy] = useState(false);
@@ -408,7 +295,6 @@ export const App: React.FC = () => {
   const litBusyTokenRef = useRef(0);
   const [citationAuditBusy, setCitationAuditBusy] = useState(false);
   const [reviewError, setReviewError] = useState<string>('');
-  const [deleteUndo, setDeleteUndo] = useState<{ item: AdrCase; timerId: number } | null>(null);
   const [pendingStepConfirm, setPendingStepConfirm] = useState<{ targetStep: WorkflowStep; label: string } | null>(null);
   const [pendingPhiConfirm, setPendingPhiConfirm] = useState<{
     actionLabel: string;
@@ -430,10 +316,7 @@ export const App: React.FC = () => {
   const composerRef = useRef<HTMLDivElement | null>(null);
   const patientTableRef = useRef<HTMLTableElement>(null);
   const patientSetPanelRef = useRef<HTMLElement>(null);
-  const pendingSaveIdsRef = useRef<Set<string>>(new Set());
   const onboardingDoneRef = useRef(false);
-  const casesRef = useRef<AdrCase[]>(cases);
-  casesRef.current = cases;
   const activeThreadIdRef = useRef<string>(activeThreadId);
   activeThreadIdRef.current = activeThreadId;
   const chatThreadsRef = useRef<ChatThread[]>(chatThreads);
@@ -464,8 +347,6 @@ export const App: React.FC = () => {
   const providerProbeSeqRef = useRef(0);
   const citationAuditSeqRef = useRef(0);
   const urlProbeTimerRef = useRef<number | null>(null);
-  const fallbackBlankCase = useMemo(() => createBlankCase(), []);
-  const curCase = cases.find((c) => c.id === curCaseId) || cases[0] || fallbackBlankCase;
   curCaseIdRef.current = curCase.id;
   const visibleMascotWork = pendingMascotWork.reduce<PendingMascotWork | undefined>((current, work) => {
     const visible = 'threadId' in work ? work.threadId === activeThreadId : work.caseId === curCase.id;
@@ -485,18 +366,6 @@ export const App: React.FC = () => {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
-
-  useEffect(() => {
-    if (!autosaveOn || pendingSaveIdsRef.current.size === 0) return;
-    const ids = Array.from(pendingSaveIdsRef.current);
-    pendingSaveIdsRef.current.clear();
-    for (const id of ids) {
-      const target = cases.find((c) => c.id === id);
-      if (target) {
-        saveCaseSafe(target.id, target.title, target.dateSort, JSON.stringify(target)).catch(() => {});
-      }
-    }
-  }, [cases, autosaveOn]);
 
   useEffect(() => {
     let cancelled = false;
@@ -682,12 +551,6 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  const showToast = (msg: string) => {
-    setToastMsg(msg);
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToastMsg((prev) => (prev === msg ? '' : prev)), 2600);
-  };
-
   const invalidateEvidenceRequests = () => {
     evidenceRequestSeq.current += 1;
     latestEvidenceRequestByCase.current.clear();
@@ -702,50 +565,6 @@ export const App: React.FC = () => {
     latestEvidenceRequestByCase.current.get(result.caseId) === result.requestId &&
     curCaseIdRef.current === result.caseId
   );
-
-  const updateCaseById = (
-    targetId: string,
-    updater: (prev: AdrCase) => AdrCase,
-    pushUndo = false
-  ) => {
-    if (pushUndo) {
-      const currentTarget = casesRef.current.find((c) => c.id === targetId);
-      if (currentTarget) {
-        setUndoByCase((u) => ({
-          ...u,
-          [targetId]: [...(u[targetId] || []).slice(-29), currentTarget],
-        }));
-        setRedoByCase((r) => ({ ...r, [targetId]: [] }));
-      }
-    }
-    pendingSaveIdsRef.current.add(targetId);
-    setCases((prev) =>
-      prev.map((c) => {
-        if (c.id !== targetId) return c;
-        const next = updater(c);
-        const hasRealContent = Boolean(
-          next.title.trim() ||
-            next.detail.trim() ||
-            next.opinion.trim() ||
-            next.writingNotes?.length ||
-            next.adrRows.some((a) => !isPlaceholderText(a.term)) ||
-            next.suspectRows.some((s) => !isPlaceholderText(s.drug))
-        );
-        const derivedDrug = getDerivedDrug(next);
-        const derivedRank = getDerivedSeverityRank(next);
-        return {
-          ...next,
-          isBlank: hasRealContent ? false : next.isBlank,
-          suspectedDrug: derivedDrug || next.suspectedDrug,
-          severityRank: derivedRank || next.severityRank,
-        };
-      })
-    );
-  };
-
-  const updateCurCase = (updater: (prev: AdrCase) => AdrCase, pushUndo = false) => {
-    updateCaseById(curCase.id, updater, pushUndo);
-  };
 
   const addWritingNote = (anchor?: WritingNoteAnchor) => {
     const note = { id: crypto.randomUUID(), text: '', ...(anchor ? { anchor } : {}) };
@@ -792,31 +611,6 @@ export const App: React.FC = () => {
     setPathBCases(next);
     savePathBCasesSafe(next).catch(() => {});
   };
-
-  const saveCurrentCase = async () => {
-    if (view !== 'editor' || casesRef.current.length === 0) return;
-    try {
-      await saveCaseSafe(curCase.id, curCase.title, curCase.dateSort, JSON.stringify(curCase));
-      showToast('저장했습니다.');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      showToast(`저장 실패: ${msg}`);
-    }
-  };
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        if (view !== 'editor' || casesRef.current.length === 0) return;
-        saveCaseSafe(curCase.id, curCase.title, curCase.dateSort, JSON.stringify(curCase))
-          .then(() => showToast('저장했습니다.'))
-          .catch((err) => showToast(`저장 실패: ${err instanceof Error ? err.message : String(err)}`));
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [curCase, view]);
 
   const persistSettings = (patch: Partial<PersistedSettings> = {}) => {
     const next: PersistedSettings = {
@@ -1132,33 +926,6 @@ export const App: React.FC = () => {
     }
     setCases((prev) => prev.filter((c) => !isDiscardedBlank(c)));
     setView('home');
-  };
-
-  const handleDeleteDoc = async (id: string) => {
-    const target = casesRef.current.find((c) => c.id === id);
-    if (!target) return;
-    try {
-      await deleteCaseSafe(id);
-      if (deleteUndo?.timerId) window.clearTimeout(deleteUndo.timerId);
-      const timerId = window.setTimeout(() => {
-        setDeleteUndo((cur) => (cur?.item.id === id ? null : cur));
-      }, 8000);
-      setDeleteUndo({ item: target, timerId });
-      setCases((prev) => prev.filter((c) => c.id !== id));
-      if (curCaseId === id) setCurCaseId('');
-    } catch (err) {
-      showToast(`삭제 실패: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  };
-
-  const handleUndoDelete = async () => {
-    if (!deleteUndo) return;
-    window.clearTimeout(deleteUndo.timerId);
-    const restored = deleteUndo.item;
-    setDeleteUndo(null);
-    setCases((prev) => (prev.some((c) => c.id === restored.id) ? prev : [restored, ...prev]));
-    await saveCaseSafe(restored.id, restored.title, restored.dateSort, JSON.stringify(restored)).catch(() => {});
-    showToast('삭제된 문서를 복원했습니다.');
   };
 
   const loadSampleCases = () => {
@@ -2745,116 +2512,6 @@ export const App: React.FC = () => {
     showToast(skipped ? '설정은 상단 [설정]에서 언제든 바꿀 수 있습니다.' : '설정을 저장했습니다.');
   };
 
-  const markProposalCardApplied = (
-    msgs: ChatMessage[],
-    targetId: string,
-    applied: boolean
-  ): ChatMessage[] =>
-    msgs.map((msg) => {
-      if (!msg.proposalCards?.some((card) => card.targetId === targetId)) return msg;
-      return {
-        ...msg,
-        proposalCards: msg.proposalCards.map((card) =>
-          card.targetId === targetId ? { ...card, applied } : card
-        ),
-      };
-    });
-
-  const applyProposalTarget = (
-    targetCase: AdrCase,
-    target: { kind: 'fix' | 'structured'; id: string; label?: string }
-  ):
-    | { ok: true; next: AdrCase; label: string; undo: ChatProposalUndo }
-    | { ok: false; message: string; alreadyApplied?: boolean } => {
-    if (target.kind === 'fix') {
-      const fix = targetCase.fixes.find((item) => item.id === target.id);
-      if (!fix) {
-        return { ok: false, message: '현재 문서에서 해당 제안을 찾지 못했어요. 제안 목록을 확인해 주세요.' };
-      }
-      if (fix.applied || fix.dictAdded) {
-        return {
-          ok: false,
-          alreadyApplied: true,
-          message: `‘${fix.orig} → ${fix.sugg}’ 제안은 이미 적용되었거나 사전에 추가되어 있어요.`,
-        };
-      }
-      const { nextDetail, applied } = applyFixAtOffset(targetCase.detail, fix);
-      if (!applied) {
-        return {
-          ok: false,
-          message: `원문에서 ‘${fix.orig}’를 찾지 못해 적용하지 않았어요. 본문을 확인해 주세요.`,
-        };
-      }
-      const label = target.label || `${fix.orig} → ${fix.sugg}`;
-      const next: AdrCase = {
-        ...targetCase,
-        originalDetail: targetCase.originalDetail ?? targetCase.detail,
-        detail: nextDetail,
-        customDetailEdited: true,
-        fixes: targetCase.fixes.map((item) =>
-          item.id === fix.id ? { ...item, applied: true, appliedTo: fix.sugg } : item
-        ),
-      };
-      return {
-        ok: true,
-        next,
-        label,
-        undo: {
-          caseId: targetCase.id,
-          label,
-          targetId: fix.id,
-          before: snapshotCaseFields(targetCase, CHAT_FIX_UNDO_FIELDS),
-          expected: snapshotCaseFields(next, CHAT_FIX_UNDO_FIELDS),
-        },
-      };
-    }
-
-    const proposal = (targetCase.pendingProposals || []).find((item) => item.id === target.id);
-    if (!proposal) {
-      return { ok: false, message: '현재 문서에서 해당 구조화 제안을 찾지 못했어요.' };
-    }
-    if (proposal.applied || proposal.rejected) {
-      return {
-        ok: false,
-        alreadyApplied: true,
-        message: `‘${proposal.label}’ 제안은 이미 처리되어 있어요.`,
-      };
-    }
-    if (isConfirmOnlyProposal(proposal.kind)) {
-      return {
-        ok: false,
-        message: `‘${proposal.label}’은 문서 구조를 바꾸는 확인 제안이라 오른쪽 카드에서 직접 적용해 주세요.`,
-      };
-    }
-    const next = applyStructuredProposal(targetCase, proposal);
-    const appliedProposal = (next.pendingProposals || []).find((item) => item.id === proposal.id);
-    if (!appliedProposal?.applied) {
-      return {
-        ok: false,
-        message: appliedProposal?.warning || `‘${proposal.label}’을 적용하지 못했어요. 현재 표를 확인해 주세요.`,
-      };
-    }
-    const fields = CHAT_STRUCTURED_UNDO_FIELDS[proposal.kind];
-    if (fields.length === 0) {
-      return {
-        ok: false,
-        message: '이 제안은 표나 본문에 직접 반영할 수 없어 오른쪽 카드에서 확인해 주세요.',
-      };
-    }
-    return {
-      ok: true,
-      next,
-      label: proposal.label,
-      undo: {
-        caseId: targetCase.id,
-        label: proposal.label,
-        targetId: proposal.id,
-        before: snapshotCaseFields(targetCase, fields),
-        expected: snapshotCaseFields(next, fields),
-      },
-    };
-  };
-
   const revertLastChatProposal = (
     threadId: string,
     targetCase: AdrCase,
@@ -3726,38 +3383,8 @@ export const App: React.FC = () => {
             activeEvaluationProfileId={reportConfig.activeEvaluationProfileId}
             onSelectEvaluationProfile={(profileId) => { void handleSelectEvaluationProfile(profileId); }}
             onOpenModal={openUnifiedModal}
-        onUndo={() => {
-          const targetId = curCase.id;
-          const stack = undoByCase[targetId] || [];
-          if (!stack.length) { showToast('되돌릴 기록이 없습니다.'); return; }
-          const last = stack[stack.length - 1];
-          setRedoByCase((prev) => ({
-            ...prev,
-            [targetId]: [...(prev[targetId] || []), curCase],
-          }));
-          setUndoByCase((prev) => ({
-            ...prev,
-            [targetId]: stack.slice(0, -1),
-          }));
-          pendingSaveIdsRef.current.add(targetId);
-          setCases((prev) => prev.map((c) => (c.id === targetId ? last : c)));
-        }}
-        onRedo={() => {
-          const targetId = curCase.id;
-          const stack = redoByCase[targetId] || [];
-          if (!stack.length) { showToast('다시 실행할 항목이 없습니다.'); return; }
-          const next = stack[stack.length - 1];
-          setUndoByCase((prev) => ({
-            ...prev,
-            [targetId]: [...(prev[targetId] || []), curCase],
-          }));
-          setRedoByCase((prev) => ({
-            ...prev,
-            [targetId]: stack.slice(0, -1),
-          }));
-          pendingSaveIdsRef.current.add(targetId);
-          setCases((prev) => prev.map((c) => (c.id === targetId ? next : c)));
-        }}
+        onUndo={onUndo}
+        onRedo={onRedo}
         onRestore={() => {
           updateCurCase((prev) => rebuildCaseTexts({ ...prev, customDetailEdited: false, customOpinionEdited: false }, reportConfig, true), true);
           showToast('문서를 복원했습니다.');
