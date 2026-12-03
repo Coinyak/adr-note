@@ -664,6 +664,8 @@ test('합성 처치 기록의 시각별 투여 목록과 증상 경과를 분리
   }
   const variant = buildTimelineFromCase({ ...c, suspectRows: [{ ...drug, drug: '가상약 A (서방정)' }], detail: '# 2026-11-27\n07:10\n- 가상약 A 1정 [P.O]' });
   expect(variant.find((event) => event.label === '가상약 A')?.time).toBe('2026-11-27');
+  const variantVerb = buildTimelineFromCase({ ...c, suspectRows: [{ ...drug, drug: '가상약 A (서방정)' }], detail: '# 2026-11-27\n07:10 가상약 A 투여함' });
+  expect(variantVerb.find((event) => event.label === '가상약 A')?.time).toBe('2026-11-27');
   const inline = buildTimelineFromCase({ ...c, detail: '# 2026-11-27\n07:10 가상약 A 1정 [P.O]' });
   expect(inline.find((event) => event.label === '가상약 A')?.time).toBe('2026-11-27 07:10');
 });

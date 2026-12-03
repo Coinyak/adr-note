@@ -12,7 +12,7 @@ on:
         type: boolean
         default: false
       verify_personal_release_only:
-        description: 'Run the signed personal update checks without creating a release (requires personal_release)'
+        description: 'Build and validate a signed personal Windows update without publishing'
         type: boolean
         default: false
       build_macos:
@@ -133,12 +133,12 @@ jobs:
           Set-Content -Path $path -Value $config -Encoding utf8
           "ADR_SIGNING_CONFIG=$path" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Build unsigned verification installers
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') && !(github.event_name == 'workflow_dispatch' && inputs.personal_release) }}
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') && !(github.event_name == 'workflow_dispatch' && (inputs.personal_release || inputs.verify_personal_release_only)) }}
         env:
           ADR_UPDATER_PUBLIC_KEY: ${{ vars.ADR_UPDATER_PUBLIC_KEY }}
         run: npm run tauri build -- --bundles nsis,msi
       - name: Build personal Windows update with updater signatures
-        if: github.event_name == 'workflow_dispatch' && inputs.personal_release
+        if: github.event_name == 'workflow_dispatch' && (inputs.personal_release || inputs.verify_personal_release_only)
         shell: pwsh
         env:
           ADR_UPDATER_PUBLIC_KEY: ${{ vars.ADR_UPDATER_PUBLIC_KEY }}
@@ -398,12 +398,12 @@ jobs:
           if-no-files-found: ignore
 
       - name: Wait for verified jobs in this run
-        if: ${{ success() && github.event_name == 'workflow_dispatch' && inputs.personal_release && github.ref == 'refs/heads/main' && matrix.format == 'exe' && matrix.scenario == 'fresh' }}
+        if: ${{ success() && github.event_name == 'workflow_dispatch' && (inputs.personal_release || inputs.verify_personal_release_only) && github.ref == 'refs/heads/main' && matrix.format == 'exe' && matrix.scenario == 'fresh' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node .github/adr-release-barrier.mjs
       - name: Verify updater signatures and signed versions
-        if: ${{ success() && github.event_name == 'workflow_dispatch' && inputs.personal_release && github.ref == 'refs/heads/main' && matrix.format == 'exe' && matrix.scenario == 'fresh' }}
+        if: ${{ success() && github.event_name == 'workflow_dispatch' && (inputs.personal_release || inputs.verify_personal_release_only) && github.ref == 'refs/heads/main' && matrix.format == 'exe' && matrix.scenario == 'fresh' }}
         env:
           ADR_UPDATER_PUBLIC_KEY: ${{ vars.ADR_UPDATER_PUBLIC_KEY }}
         shell: bash

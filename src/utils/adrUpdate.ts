@@ -897,8 +897,9 @@ function extractClockTimeFromCase(
         const normalizedLine = normalize(line);
         const nameIndex = name ? normalizedLine.indexOf(name) : -1;
         const nameBoundary = nameIndex >= 0 && (nameIndex === 0 || /[\s*·-]/.test(normalizedLine[nameIndex - 1])) && /[\s을를이가은는,.:]/.test(normalizedLine[nameIndex + name.length] || '');
-        const chartDose = !/[()]/.test(fullDrugName || '') && nameBoundary && /\b\d+(?:\.\d+)?\s*(?:정|tab(?:let)?s?|t|mg|mcg|g|ml|병|vial|via|amp(?:oule)?)(?=\s|\[|$)/i.test(line) && /\[(?:p\.?o\.?|miv|iv(?:\s+(?:bolus|over\s+\d+\s*min(?:utes?)?))?|im|sc)\]/i.test(line) && !/예정|처방|지시|계획|병력|알레르기|과거력/.test(line) && !isNonAdministeredOrUncertain(line);
-        const positive = nameBoundary && hasPerformedAdministration(line) && !/병력|알레르기|과거력/.test(line) && !isNonAdministeredOrUncertain(line);
+        const fullIdentityMatches = !/[()]/.test(fullDrugName || '') || normalizedLine.includes(normalize(fullDrugName || ''));
+        const chartDose = fullIdentityMatches && nameBoundary && /\b\d+(?:\.\d+)?\s*(?:정|tab(?:let)?s?|t|mg|mcg|g|ml|병|vial|via|amp(?:oule)?)(?=\s|\[|$)/i.test(line) && /\[(?:p\.?o\.?|miv|iv(?:\s+(?:bolus|over\s+\d+\s*min(?:utes?)?))?|im|sc)\]/i.test(line) && !/예정|처방|지시|계획|병력|알레르기|과거력/.test(line) && !isNonAdministeredOrUncertain(line);
+        const positive = fullIdentityMatches && nameBoundary && hasPerformedAdministration(line) && !/병력|알레르기|과거력/.test(line) && !isNonAdministeredOrUncertain(line);
         if (cessation || (!exactItem && !positive && !chartDose)) continue;
       }
       if (mode === 'drugEnd' && !cessation) continue;
