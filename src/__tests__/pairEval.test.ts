@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { buildPairEvalsForCase } from '../App';
+import { buildPairEvalsForCase } from '../workspace/pairEvaluation';
 import { createBlankCase } from '../data/seedCases';
 import type { AdrCase, AdrRow, ConcomRow, PairEval, SuspectRow } from '../types/adr';
 

@@ -6,10 +6,9 @@ import { planChatHistory } from './workspace/chatHistory';
 import { prepareChatReport } from './workspace/chatReport';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useCaseWorkspace } from './workspace/useCaseWorkspace';
+import { useCaseEvidence, type EvidenceFetchResult } from './workspace/useCaseEvidence';
 import { buildPairEvalsForCase, drugNameMatches } from './workspace/pairEvaluation';
-export { buildPairEvalsForCase } from './workspace/pairEvaluation';
 import { applyProposalTarget, markProposalCardApplied, type ChatProposalUndo } from './workspace/chatProposals';
-export { preserveProposedSymptoms } from './workspace/chatProposals';
 import { UpdatePrompt } from './components/AppUpdate';
 import { A4Workspace } from './components/A4Workspace';
 import { ChatPane } from './components/ChatPane';
@@ -32,7 +31,6 @@ import {
   type AppUpdateInfo,
   detectProvidersSafe,
   evaluateCausalitySafe,
-  fetchLiteratureSafe,
   getWorkspacePathSafe,
   loadCasesSafe,
   listenCodexRuntimeUpdated,
@@ -136,7 +134,6 @@ import {
   buildLiteratureTargetKey,
   collectCaseLiteratureTargets,
   collectCitationExpectedTerms,
-  extractEnglishGeneric,
   hasCitationIdentifier,
 } from './utils/drugQuery';
 import { normalizeStoredEvaluationSettings } from './utils/reportConfig';
@@ -182,14 +179,6 @@ type MascotWork = { activity: MascotActivity; controller: AbortController; lines
   ({ threadId: string } | { caseId: string });
 type PendingMascotWork = MascotWork & { startedAt: number };
 
-type EvidenceFetchResult = {
-  items: LiteratureItem[];
-  caseId: string;
-  requestId: number;
-  queriedKeys: string[];
-  failedTargets: FailedLiteratureTarget[];
-};
-
 type ChatThreadCommitMeta = {
   parentThreadId?: string;
   sourceMessageId?: string;
@@ -216,8 +205,10 @@ export const App: React.FC = () => {
   const {
     cases, replaceCasesLocal, rewriteCasesLocal, prependCases, discardCases, getCaseById, setCurCaseId, curCase,
     updateCaseById, updateCurCase, onUndo, onRedo, deleteUndo, handleDeleteDoc,
-    handleUndoDelete, saveCurrentCase, saveFailures, retryFailedSaves, flushPendingSaves,
+    handleUndoDelete, saveCurrentCase, saveFailures, retryFailedSaves, flushPendingSaves, closeBlocked, discardAndClose,
   } = useCaseWorkspace({ autosaveOn, view, showToast });
+  const [confirmDiscardOnClose, setConfirmDiscardOnClose] = useState(false);
+  useEffect(() => { if (saveFailures.length === 0) setConfirmDiscardOnClose(false); }, [saveFailures.length]);
   const [chatOpen, setChatOpen] = useState(() => (typeof window !== 'undefined' ? window.innerWidth > 820 : true));
   const [chatWidth, setChatWidth] = useState<number>();
   const [rightOpen, setRightOpen] = useState(true);
@@ -228,8 +219,6 @@ export const App: React.FC = () => {
   const policyRequestSeq = useRef(0);
   const reviewRequestSeq = useRef(0);
   const evaluationWorkSeq = useRef(0);
-  const evidenceRequestSeq = useRef(0);
-  const latestEvidenceRequestByCase = useRef(new Map<string, number>());
   const curCaseIdRef = useRef('');
   const [chatScope, setChatScope] = useState<ChatScope>('write');
   const [reportConfig, setReportConfig] = useState<ReportConfig>(DEFAULT_REPORT_CONFIG);
@@ -287,9 +276,6 @@ export const App: React.FC = () => {
   const [editBusy, setEditBusy] = useState(false);
   const [editStatusMsg, setEditStatusMsg] = useState<string>('');
   const [reviewBusy, setReviewBusy] = useState(false);
-  const [litBusy, setLitBusy] = useState(false);
-  const litBusyTokenRef = useRef(0);
-  const [citationAuditBusy, setCitationAuditBusy] = useState(false);
   const [reviewError, setReviewError] = useState<string>('');
   const [pendingStepConfirm, setPendingStepConfirm] = useState<{ targetStep: WorkflowStep; label: string } | null>(null);
   const [pendingPhiConfirm, setPendingPhiConfirm] = useState<{
@@ -341,7 +327,6 @@ export const App: React.FC = () => {
     chatThreads,
   });
   const providerProbeSeqRef = useRef(0);
-  const citationAuditSeqRef = useRef(0);
   const urlProbeTimerRef = useRef<number | null>(null);
   curCaseIdRef.current = curCase.id;
   const visibleMascotWork = pendingMascotWork.reduce<PendingMascotWork | undefined>((current, work) => {
@@ -547,21 +532,6 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  const invalidateEvidenceRequests = () => {
-    evidenceRequestSeq.current += 1;
-    latestEvidenceRequestByCase.current.clear();
-    litBusyTokenRef.current += 1;
-    setLitBusy(false);
-    citationAuditSeqRef.current += 1;
-    setCitationAuditBusy(false);
-  };
-
-  const isLatestEvidenceRequest = (result: EvidenceFetchResult) => (
-    result.requestId === evidenceRequestSeq.current &&
-    latestEvidenceRequestByCase.current.get(result.caseId) === result.requestId &&
-    curCaseIdRef.current === result.caseId
-  );
-
   const addWritingNote = (anchor?: WritingNoteAnchor) => {
     const note = { id: crypto.randomUUID(), text: '', ...(anchor ? { anchor } : {}) };
     updateCurCase((current) => ({ ...current, writingNotes: [...(current.writingNotes ?? []), note] }), true);
@@ -582,6 +552,11 @@ export const App: React.FC = () => {
       setBackgroundWork((count) => count - 1);
     }
   };
+
+  const {
+    litBusy, citationAuditBusy, invalidateEvidenceRequests, isLatestEvidenceRequest,
+    fetchEvidenceForCase, handleAuditCitations, handleFetchLiveLiterature,
+  } = useCaseEvidence({ currentCaseId: curCaseIdRef, trackBackgroundWork, updateCaseById, showToast });
 
   const showReviewProgress = (controller: AbortController, message: string) => {
     if (controller.signal.aborted) return;
@@ -1578,147 +1553,6 @@ export const App: React.FC = () => {
 
     setStyleRuleUndo(null);
     showToast('적용한 표현과 규칙을 되돌렸습니다.');
-  };
-
-  /** 의심약 각각(최대 4종)에 대해 문헌을 조회하고, 대응 이상반응을 반응 힌트로 넘긴다. */
-  const fetchEvidenceForCase = async (
-    target: AdrCase,
-    signal?: AbortSignal,
-    onProgress?: (message: string) => void,
-    excludeKeys?: Set<string>,
-    explicitTargets?: FailedLiteratureTarget[]
-  ): Promise<EvidenceFetchResult> => {
-    const allTargets = collectCaseLiteratureTargets(target, getDerivedDrug(target));
-    const list: FailedLiteratureTarget[] = explicitTargets
-      ? explicitTargets
-      : (excludeKeys
-          ? allTargets.filter((item) => !excludeKeys.has(buildLiteratureTargetKey(item)))
-          : allTargets
-        ).map((item, idx) => {
-          const origIdx = allTargets.indexOf(item);
-          const reactionHint = target.adrRows[origIdx >= 0 ? origIdx : idx]?.term || target.adrRows[0]?.term || '';
-          const partnerRow =
-            idx === 0 && !excludeKeys?.size
-              ? target.concomRows.find((r) => /상호작용|interact/i.test(r.note))
-              : undefined;
-          const partner = partnerRow
-            ? extractEnglishGeneric(partnerRow.drug, partnerRow.kpicQuery) || partnerRow.drug
-            : undefined;
-          return {
-            key: buildLiteratureTargetKey(item),
-            drugQuery: item.drugQuery,
-            genericEn: item.genericEn,
-            displayDrug: item.displayDrug,
-            reactionHint,
-            partner,
-          };
-        });
-    if (list.length === 0) {
-      return { items: [], caseId: target.id, requestId: -1, queriedKeys: [], failedTargets: [] };
-    }
-    const requestId = ++evidenceRequestSeq.current;
-    latestEvidenceRequestByCase.current.set(target.id, requestId);
-    const tauriRuntime = typeof window !== 'undefined' &&
-      Boolean((window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
-    const collected: LiteratureItem[] = [];
-    const queriedKeys: string[] = [];
-    const nullTargets: FailedLiteratureTarget[] = [];
-    let sawRejection = false;
-    let sawNonNull = false;
-
-    for (let idx = 0; idx < list.length; idx += 1) {
-      if (signal?.aborted) break;
-      const item = list[idx];
-      onProgress?.(`문헌 조회 (${idx + 1}/${list.length}) · ${[item.displayDrug, item.reactionHint].filter(Boolean).join(' · ')}`);
-      let rejected = false;
-      const lit = await fetchLiteratureSafe(
-        item.drugQuery,
-        item.genericEn,
-        item.partner,
-        item.reactionHint,
-        onProgress
-      ).catch(() => {
-        rejected = true;
-        return null;
-      });
-      if (signal?.aborted || requestId !== evidenceRequestSeq.current) break;
-      queriedKeys.push(item.key);
-      if (rejected) {
-        sawRejection = true;
-        nullTargets.push(item);
-        onProgress?.(`문헌 조회 실패 · ${item.displayDrug}`);
-        continue;
-      }
-      if (lit === null) {
-        nullTargets.push(item);
-        onProgress?.(`문헌 응답 없음 · ${item.displayDrug}`);
-        continue;
-      }
-      sawNonNull = true;
-      onProgress?.(`조회 완료 · ${item.displayDrug} · 결과 ${lit.length}건`);
-      if (lit.length) collected.push(...lit);
-    }
-
-    const failedTargets = signal?.aborted
-      ? []
-      : (sawRejection || tauriRuntime || sawNonNull)
-        ? nullTargets
-        : [];
-    return { items: collected, caseId: target.id, requestId, queriedKeys, failedTargets };
-  };
-
-  const handleAuditCitations = async (target: AdrCase) => {
-    if (citationAuditBusy) return;
-    const auditText = [target.opinion, target.detail].filter(Boolean).join('\n');
-    const targetId = target.id;
-    const seq = ++citationAuditSeqRef.current;
-    if (!hasCitationIdentifier(auditText)) {
-      if (target.citationAudits?.length) {
-        updateCaseById(targetId, (p) => ({ ...p, citationAudits: undefined }));
-      }
-      showToast('검토의견과 본문에 확인할 PMID·DOI 인용이 없습니다.');
-      return;
-    }
-    setCitationAuditBusy(true);
-    try {
-      const audits = await trackBackgroundWork(() =>
-        auditCitationsSafe(auditText, collectCitationExpectedTerms(target))
-      ).catch(() => null);
-      if (seq !== citationAuditSeqRef.current || curCaseIdRef.current !== targetId) return;
-      if (!audits) {
-        showToast('인용 감사는 데스크톱 앱에서 외부 서지 DB와 대조해 실행됩니다.');
-        return;
-      }
-      updateCaseById(targetId, (p) => ({ ...p, citationAudits: audits }));
-      showToast('인용 감사를 완료했습니다.');
-    } finally {
-      if (seq === citationAuditSeqRef.current) setCitationAuditBusy(false);
-    }
-  };
-
-  const handleFetchLiveLiterature = async (targetCase: AdrCase) => {
-    if (litBusy) return;
-    const targetId = targetCase.id;
-    const token = ++litBusyTokenRef.current;
-    setLitBusy(true);
-    try {
-      const result = await trackBackgroundWork(() => fetchEvidenceForCase(targetCase));
-      if (!isLatestEvidenceRequest(result)) return;
-      if (result.items.length > 0) {
-        updateCaseById(targetId, (p) => ({ ...p, evidence: result.items }));
-        const failedNote =
-          result.failedTargets.length > 0
-            ? ` (${result.failedTargets.map((t) => t.displayDrug).join(', ')} 일부 조회 실패)`
-            : '';
-        showToast(`의심약별 문헌 근거 ${result.items.length}건을 갱신했습니다.${failedNote}`);
-      } else if (result.failedTargets.length > 0) {
-        showToast(`문헌 조회에 실패했습니다(${result.failedTargets.map((t) => t.displayDrug).join(', ')}).`);
-      } else {
-        showToast('조회할 약물이 없거나 공식 문헌 링크를 확인했습니다.');
-      }
-    } finally {
-      if (token === litBusyTokenRef.current) setLitBusy(false);
-    }
   };
 
   const buildProposalCardItems = (
@@ -3639,6 +3473,12 @@ export const App: React.FC = () => {
         <div role="alert" className="toast show" style={{ bottom: '5rem' }}>
           <span>문서 {saveFailures.length}건을 저장하지 못했습니다. 현재 내용은 열려 있는 동안 유지됩니다.</span>
           <button type="button" className="toast-undo-btn" onClick={() => { void retryFailedSaves(); }}>다시 저장</button>
+          {closeBlocked && !confirmDiscardOnClose && <button type="button" className="toast-undo-btn" onClick={() => setConfirmDiscardOnClose(true)}>저장하지 않고 종료</button>}
+          {closeBlocked && confirmDiscardOnClose && <>
+            <span>저장되지 않은 변경 사항이 사라집니다.</span>
+            <button type="button" className="toast-undo-btn" onClick={() => setConfirmDiscardOnClose(false)}>취소</button>
+            <button type="button" className="toast-undo-btn" onClick={() => { void discardAndClose(); }}>변경 사항 버리고 종료</button>
+          </>}
         </div>
       )}
       {deleteUndo ? (

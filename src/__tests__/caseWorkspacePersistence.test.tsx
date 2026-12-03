@@ -142,3 +142,121 @@ test('update flush saves a local rewrite that occurs during the first write', as
   expect(save).toHaveBeenCalledTimes(2);
   expect(JSON.parse(save.mock.calls[1][3]).detail).toBe('최신 재작성');
 });
+
+const nativeClose = vi.hoisted(() => ({ handler: undefined as undefined | ((event: { preventDefault: () => void }) => Promise<void>), destroy: vi.fn() }));
+vi.mock('../services/tauriBridge', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../services/tauriBridge')>(),
+  listenNativeCloseSafe: async (handler: typeof nativeClose.handler) => { nativeClose.handler = handler; return () => { nativeClose.handler = undefined; }; },
+  destroyNativeWindowSafe: nativeClose.destroy,
+}));
+
+test('native close waits for a failed in-flight write and offers an explicit discard', async () => {
+  let reject!: (error: Error) => void;
+  vi.spyOn(bridge, 'saveCaseSafe').mockReturnValue(new Promise<void>((_resolve, fail) => { reject = fail; }));
+  const { result } = renderHook(() => useCaseWorkspace({ autosaveOn: false, view: 'editor', showToast: vi.fn() }));
+  const item = { ...createBlankCase(), title: '합성 문서' };
+  act(() => { result.current.replaceCasesLocal([item]); result.current.setCurCaseId(item.id); });
+  act(() => { void result.current.saveCurrentCase(); });
+  await waitFor(() => expect(nativeClose.handler).toBeDefined());
+  const preventDefault = vi.fn();
+  let closing!: Promise<void>;
+  act(() => { closing = nativeClose.handler!({ preventDefault }); });
+  expect(nativeClose.destroy).not.toHaveBeenCalled();
+  await act(async () => { reject(new Error('disk')); await closing; });
+  expect(preventDefault).toHaveBeenCalled();
+  expect(result.current.saveFailures).toHaveLength(1);
+  expect(result.current.closeBlocked).toBe(true);
+  expect(nativeClose.destroy).not.toHaveBeenCalled();
+});
+
+test('native close waits for an in-flight successful write and closes normally', async () => {
+  let resolve!: () => void;
+  vi.spyOn(bridge, 'saveCaseSafe').mockReturnValue(new Promise<void>((done) => { resolve = done; }));
+  const { result } = renderHook(() => useCaseWorkspace({ autosaveOn: false, view: 'editor', showToast: vi.fn() }));
+  const item = { ...createBlankCase(), title: '합성 문서' };
+  act(() => { result.current.replaceCasesLocal([item]); result.current.setCurCaseId(item.id); });
+  act(() => { void result.current.saveCurrentCase(); });
+  await waitFor(() => expect(nativeClose.handler).toBeDefined());
+  const event = { preventDefault: vi.fn() };
+  let closing!: Promise<void>;
+  act(() => { closing = nativeClose.handler!(event); });
+  expect(nativeClose.destroy).not.toHaveBeenCalled();
+  await act(async () => { resolve(); await closing; });
+  expect(event.preventDefault).not.toHaveBeenCalled();
+  expect(result.current.closeBlocked).toBe(false);
+});
+
+test('blocked native close offers retry and requires explicit confirmation to discard', async () => {
+  const { App } = await import('../App');
+  const { render, screen, fireEvent } = await import('@testing-library/react');
+  nativeClose.destroy.mockClear();
+  window.localStorage.setItem('adr_note_settings_v1', JSON.stringify({ onboardingDone: true }));
+  vi.spyOn(bridge, 'saveCaseSafe').mockRejectedValue(new Error('disk'));
+  await act(async () => { render(<App />); });
+  fireEvent.click(screen.getByTestId('home-new-doc'));
+  await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true })); });
+  await waitFor(() => expect(nativeClose.handler).toBeDefined());
+  const event = { preventDefault: vi.fn() };
+  await act(async () => { await nativeClose.handler!(event); });
+  expect(event.preventDefault).toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: '다시 저장' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '저장하지 않고 종료' }));
+  expect(nativeClose.destroy).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '취소' }));
+  expect(screen.queryByRole('button', { name: '변경 사항 버리고 종료' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '저장하지 않고 종료' }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '변경 사항 버리고 종료' })); });
+  expect(nativeClose.destroy).toHaveBeenCalledTimes(1);
+});
+
+test('native close preserves the existing autosave-off policy', async () => {
+  const save = vi.spyOn(bridge, 'saveCaseSafe').mockResolvedValue(undefined);
+  const { result } = renderHook(() => useCaseWorkspace({ autosaveOn: false, view: 'editor', showToast: vi.fn() }));
+  const item = { ...createBlankCase(), title: '합성 문서' };
+  act(() => { result.current.replaceCasesLocal([item]); result.current.setCurCaseId(item.id); });
+  act(() => result.current.updateCurCase((c) => ({ ...c, detail: '수동 저장 전 편집' })));
+  await waitFor(() => expect(nativeClose.handler).toBeDefined());
+  const event = { preventDefault: vi.fn() };
+  await act(async () => { await nativeClose.handler!(event); });
+  expect(event.preventDefault).not.toHaveBeenCalled();
+  expect(save).not.toHaveBeenCalled();
+});
+
+test('a new close failure requires fresh discard confirmation after recovery', async () => {
+  const { App } = await import('../App');
+  const { render, screen, fireEvent } = await import('@testing-library/react');
+  window.localStorage.setItem('adr_note_settings_v1', JSON.stringify({ onboardingDone: true }));
+  vi.spyOn(bridge, 'saveCaseSafe').mockRejectedValueOnce(new Error('disk')).mockResolvedValueOnce(undefined).mockRejectedValue(new Error('disk'));
+  await act(async () => { render(<App />); });
+  fireEvent.click(screen.getByTestId('home-new-doc'));
+  await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true })); });
+  await act(async () => { await nativeClose.handler!({ preventDefault: vi.fn() }); });
+  fireEvent.click(screen.getByRole('button', { name: '저장하지 않고 종료' }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '다시 저장' })); });
+  await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true })); });
+  await act(async () => { await nativeClose.handler!({ preventDefault: vi.fn() }); });
+  expect(screen.getByRole('button', { name: '저장하지 않고 종료' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '변경 사항 버리고 종료' })).not.toBeInTheDocument();
+});
+
+test('native close attempts an autosave queued before the next render', async () => {
+  let finish!: () => void;
+  const save = vi.spyOn(bridge, 'saveCaseSafe').mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
+  const { result } = renderHook(() => useCaseWorkspace({ autosaveOn: true, view: 'editor', showToast: vi.fn() }));
+  const item = { ...createBlankCase(), title: '합성 문서' };
+  act(() => { result.current.replaceCasesLocal([item]); result.current.setCurCaseId(item.id); });
+  await waitFor(() => expect(nativeClose.handler).toBeDefined());
+  const event = { preventDefault: vi.fn() };
+  let closing!: Promise<void>;
+  let closed = false;
+  act(() => {
+    result.current.updateCurCase((c) => ({ ...c, detail: '닫기 직전 편집' }));
+    closing = nativeClose.handler!(event).then(() => { closed = true; });
+  });
+  await act(async () => { await Promise.resolve(); });
+  expect(closed).toBe(false);
+  expect(save).toHaveBeenCalled();
+  expect(JSON.parse(save.mock.calls[save.mock.calls.length - 1][3]).detail).toBe('닫기 직전 편집');
+  await act(async () => { finish(); await closing; });
+  expect(event.preventDefault).not.toHaveBeenCalled();
+});

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { createBlankCase } from '../data/seedCases';
-import { preserveProposedSymptoms } from '../App';
+import { preserveProposedSymptoms } from '../workspace/chatProposals';
 import type { AdrCase, AdrRow, StructuredProposal } from '../types/adr';
 import {
   applyAllStructuredProposals,

@@ -74,6 +74,18 @@ function isTauriEnv(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
+export async function listenNativeCloseSafe(handler: (event: { preventDefault: () => void }) => Promise<void>): Promise<() => void> {
+  if (!isTauriEnv()) return () => {};
+  const { getCurrentWindow } = await import('@tauri-apps/api/window');
+  return getCurrentWindow().onCloseRequested(handler);
+}
+
+export async function destroyNativeWindowSafe(): Promise<void> {
+  if (!isTauriEnv()) return;
+  const { getCurrentWindow } = await import('@tauri-apps/api/window');
+  await getCurrentWindow().destroy();
+}
+
 async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import('@tauri-apps/api/core');
   return invoke<T>(cmd, args);
