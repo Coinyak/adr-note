@@ -551,3 +551,19 @@ test('negated and uncertain administration does not supply a start time', () => 
   expect(buildTimelineFromCase({ ...c, detail: '# 2026-11-26 07:10\n - 가상약 A 투여 여부 확인 후 투여함' })[0].time).toBe('2026-11-26 07:10');
   expect(buildTimelineFromCase({ ...c, detail: '# 2026-11-26 07:10\n - 가상약 A 투여함' })[0].time).toBe('2026-11-26 07:10');
 });
+
+test('refused or undocumented administration never becomes a timeline start clock', () => {
+  const base = createBlankCase();
+  const row = { ...base.suspectRows[0], drug: '가상약 A', startDate: '2026-11-26', endDate: '', doseNote: '' };
+  const c = { ...base, suspectRows: [row] };
+  for (const phrase of ['투여 거부', '복용 거부', '투여 누락', '투여 보류', '투여 미기록', '투여 기록 없음', '투여 확인 필요']) {
+    expect(buildTimelineFromCase({ ...c, detail: `# 2026-11-26 07:10\n - 가상약 A ${phrase}` })[0].time, phrase).toBe('2026-11-26');
+  }
+  for (const doseNote of ['투여(07:10) 거부', '투여(07:10) 미확인', '투여: 07:10 확인 필요']) {
+    expect(buildTimelineFromCase({ ...c, suspectRows: [{ ...row, doseNote }] })[0].time, doseNote).toBe('2026-11-26');
+  }
+  expect(buildTimelineFromCase({ ...c, suspectRows: [{ ...row, doseNote: '투여(10:33)' }] })[0].time).toBe('2026-11-26 10:33');
+  for (const phrase of ['투여함', '투여 완료', '복용함', '투여', '투여(07:10)', '투여: 07:10']) {
+    expect(buildTimelineFromCase({ ...c, detail: `# 2026-11-26 07:10\n - 가상약 A ${phrase}` })[0].time, phrase).toBe('2026-11-26 07:10');
+  }
+});
