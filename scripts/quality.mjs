@@ -5,7 +5,7 @@ import ts from 'typescript';
 const wikiPath = 'docs/development-wiki/workspace.md';
 export const areas = Object.fromEntries(Object.entries({
   writing: ['쓰기 원문과 첨삭본', ['workspace']],
-  proofreading: ['첨삭과 글 위 표시', ['workspace', 'adrUpdate', 'confirmProposals']],
+  proofreading: ['첨삭과 글 위 표시', ['workspace', 'adrUpdate', 'confirmProposals', 'proofreadingRun', 'workflowBoundaries']],
   review: ['평가 방식과 근거', ['workspace', 'evalChecklist', 'pairEval']],
   chat: ['채팅 입력', ['workspace', 'chatActions', 'chatPrompt']],
   privacy: ['오프라인 PHI 비식별화 · 전송 전 확인', ['phiMask', 'workspace']],

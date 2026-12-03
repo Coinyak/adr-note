@@ -1,5 +1,5 @@
 import { generateWritingDraft } from './workspace/writingDraft';
-import { buildLocalProofreading, buildAiProofreading } from './workspace/proofreading';
+import { runProofreading } from './workspace/proofreadingRun';
 import { captureReviewSnapshot } from './workspace/reviewSnapshot';
 import { applyReviewResponse, prepareReviewedCase } from './workspace/reviewResult';
 import { planChatHistory } from './workspace/chatHistory';
@@ -1780,9 +1780,6 @@ export const App: React.FC = () => {
     setEditBusy(true);
     setEditStatusMsg('맞춤법·임상 표현 첨삭 제안을 생성하는 중입니다…');
     try {
-      const promptText =
-        userPrompt ||
-        `다음 내용 전체(처방·투약·간호기록 포함)를 끝까지 대조해 ① 오타·정확한 제품명/제형·임상 표현 첨삭(edits), ② 날것의 EMR이라면 보고서용 상세내용 정리본(revisedDetail), ③ 애매하거나 확인이 필요한 선택지 질문(questions), ④ 표 구조화 제안(제목·환자·이상반응·의심약·병용약)을 만들어 주세요.\n\n${sourceText}`;
       const sys = buildReportSystemPrompt({
         history: '',
         scope: 'edit',
@@ -1793,115 +1790,37 @@ export const App: React.FC = () => {
         reportRules: reportScopedRulesRef.current[snap.id] ?? [],
       });
       const effortNote = reasoningEffortNote(llmConfig.reasoningEffort);
-      const { live, parsed } = await callAiWithAdrJsonRetry({
-        actionLabel: '첨삭 요청',
+      const result = await runProofreading({
+        snapshot: snap,
+        dictionary: customDict,
         systemPrompt: effortNote ? `${sys}\n\n${effortNote}` : sys,
-        userPrompt: promptText,
-        patientNames: collectPatientNames(snap, promptText),
-        proofread: true,
+        userPrompt,
         signal,
-      });
-      if (signal.aborted) {
-        const msg = '작업을 중단했습니다.';
-        setEditStatusMsg(msg);
-        return { ok: false, fixCount: 0, proposalCount: 0, cleanReply: msg, meta: '중단됨', error: msg };
-      }
-
-      // Local fallback stays spelling-only; clinical changes require an explicit
-      // AI proposal against the exact source and remain subject to user review.
-      const { fixes: localFixes, questions: localVariantQuestions } = buildLocalProofreading(sourceText, snap, customDict);
-      if (!live.ok) {
+      }, callAiWithAdrJsonRetry);
+      const patch = result.patch;
+      if (patch) {
         updateCaseById(snap.id, (prev) => ({
           ...prev,
           originalDetail: prev.originalDetail ?? prev.detail,
-          fixes: localFixes,
-          editQuestions: localVariantQuestions.map((q) => q.question),
-          editQuestionItems: localVariantQuestions,
-          pendingProposals: [],
+          fixes: patch.fixes,
+          editQuestions: patch.questions.map((q) => q.question),
+          editQuestionItems: patch.questions,
+          pendingProposals: patch.proposals,
           lastStep: 2,
         }));
-        if (live.offlinePreview) {
-          const notice =
-            localFixes.length > 0
-              ? `제안 ${localFixes.length}건을 생성했습니다. (원문은 적용 전까지 유지)`
-              : 'AI가 수정할 부분을 찾지 못했습니다. (오타·구어체 규칙 검사 완료)';
-          setEditStatusMsg(notice);
-          return {
-            ok: true,
-            fixCount: localFixes.length,
-            proposalCount: 0,
-            cleanReply: notice,
-            meta: '규칙 첨삭',
-            proposalCards: buildProposalCardItems(localFixes, []),
-            offlinePreview: true,
-          };
-        }
-        const errNotice =
-          localFixes.length > 0
-            ? `규칙 제안 ${localFixes.length}건 생성 (AI 연결 오류: ${live.error})`
-            : `AI 첨삭 실패: ${live.error}`;
-        setEditStatusMsg(errNotice);
-        return {
-          ok: localFixes.length > 0,
-          fixCount: localFixes.length,
-          proposalCount: 0,
-          cleanReply: errNotice,
-          meta: 'AI 연결 오류',
-          proposalCards: localFixes.length > 0 ? buildProposalCardItems(localFixes, []) : undefined,
-          error: live.error,
-        };
       }
-
-      if (!parsed || !parsed.ok) {
-        updateCaseById(snap.id, (prev) => ({
-          ...prev,
-          originalDetail: prev.originalDetail ?? prev.detail,
-          fixes: localFixes,
-          editQuestions: localVariantQuestions.map((q) => q.question),
-          editQuestionItems: localVariantQuestions,
-          pendingProposals: [],
-          lastStep: 2,
-        }));
-        const msg =
-          localFixes.length > 0
-            ? `AI 응답 형식 오류로 규칙 제안 ${localFixes.length}건만 표시했습니다.`
-            : 'AI가 문서에 반영할 변경을 만들지 못했습니다(형식 오류). 다시 시도해 주세요.';
-        setEditStatusMsg(msg);
-        return {
-          ok: false,
-          fixCount: localFixes.length,
-          proposalCount: 0,
-          cleanReply: msg,
-          meta: `${live.data.providerUsed} · 형식 오류`,
-          formatError: true,
-        };
-      }
-
-      const { fixes: aiFixes, proposals, questions: mergedQuestionItems } = buildAiProofreading(sourceText, snap, customDict, parsed);
-      updateCaseById(snap.id, (prev) => ({
-        ...prev,
-        originalDetail: prev.originalDetail ?? prev.detail,
-        fixes: aiFixes,
-        editQuestions: mergedQuestionItems.map((q) => q.question),
-        editQuestionItems: mergedQuestionItems,
-        pendingProposals: proposals,
-        lastStep: 2,
-      }));
-      const total = aiFixes.length + proposals.length;
-      const hasDetailProposal = proposals.some((proposal) => proposal.kind === 'detail');
-      const tableProposalCount = proposals.filter((proposal) => ['adr', 'suspect', 'concom'].includes(proposal.kind)).length;
-      const summary =
-        total > 0
-          ? `첨삭 제안 ${aiFixes.length}건${proposals.length > 0 ? ` 및 정리·구조화 제안 ${proposals.length}건` : ''}을 준비했습니다.${hasDetailProposal ? ' 본문 정리본은 [정리본 적용]을 눌러야 반영되며,' : ''}${tableProposalCount > 0 ? ` 표 제안 ${tableProposalCount}건은 오른쪽에서 확인한 뒤 [모두 적용]을 눌러 주세요.` : ''} 적용 전까지 본문은 변경되지 않습니다.`
-          : 'AI가 수정할 부분을 찾지 못했습니다.';
-      setEditStatusMsg(summary);
+      setEditStatusMsg(result.cleanReply);
+      const includeCards = patch && (result.cards === 'always' || (result.cards === 'if-fixes' && patch.fixes.length > 0));
       return {
-        ok: true,
-        fixCount: aiFixes.length,
-        proposalCount: proposals.length,
-        cleanReply: summary,
-        meta: `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`,
-        proposalCards: buildProposalCardItems(aiFixes, proposals),
+        ok: result.ok,
+        fixCount: patch?.fixes.length ?? 0,
+        proposalCount: patch?.proposals.length ?? 0,
+        cleanReply: result.cleanReply,
+        meta: result.meta,
+        ...(includeCards ? { proposalCards: buildProposalCardItems(patch.fixes, patch.proposals) } : {}),
+        ...(result.error !== undefined ? { error: result.error } : {}),
+        ...(result.formatError ? { formatError: true } : {}),
+        ...(result.offlinePreview ? { offlinePreview: true } : {}),
       };
     } finally {
       stopMascotWork?.();
