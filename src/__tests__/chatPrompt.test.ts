@@ -157,3 +157,9 @@ test('review gives a complete questions JSON example the parser can consume', ()
  expect(prompt).toContain('"options": [{ "label":');
  expect(prompt).toContain('questions: []');
 });
+
+test('question metadata does not ask the model to assert an answer source', () => {
+ const prompt = buildReportSystemPrompt({ history: '', scope: 'review', reportConfig: DEFAULT_REPORT_CONFIG, userRefs: [], pathBCases: [], curCase: syntheticCase });
+ expect(prompt).not.toContain('evidenceQuote, source, supplemental');
+ expect(prompt).toContain('facts는 slot, value, source, evidence');
+});

@@ -24,7 +24,7 @@ export function mergeClarificationQuestions(previous: EditQuestionItem[], incomi
   for (const q of fresh) {
     const index = merged.findIndex(p => identity(p) === identity(q));
     if (index < 0) merged.push(q);
-    else { const p = merged[index]; merged[index] = { ...q, id: p.id, status: p.status, resolved: p.resolved, selectedOption: p.selectedOption, answerValue: p.answerValue, answerSource: p.answerSource, supplementalQuote: p.supplementalQuote, options: q.options.map(o => ({ ...o, preview: o.preview || p.options.find(old => old.value === o.value)?.preview })) }; }
+    else { const p = merged[index]; merged[index] = { ...q, id: p.id, status: p.status, resolved: p.resolved, selectedOption: p.selectedOption, answerValue: p.answerValue, answerSource: p.answerSource, supplementalQuote: p.supplementalQuote, supplemental: q.supplemental ?? p.supplemental, options: q.options.map(o => ({ ...o, preview: o.preview || p.options.find(old => old.value === o.value)?.preview })) }; }
   }
   return merged;
 }
@@ -58,15 +58,16 @@ export function reconcileClarificationsForDocumentChange(items: EditQuestionItem
     const slot = clean(q.slot);
     const markers: Record<string, RegExp> = { withdrawal: /중단|중지|끊|재개|stop|withdraw|discontinu/i, dechallenge: /중단|중지|끊|호전|회복|악화|stop|withdraw|improv|worsen/i, rechallenge: /재투여|재복용|재시작|재발|rechallenge|re-expos/i, exposure: /투여|복용|처방|expos|administ|prescri/i, alternative_cause: /원인|기저|병용|감별|cause|disease|concomit/i };
     const marker = markers[slot];
-    const adjacent = current.some((s, index) => {
+    const adjacent = [old, current].some(sequence => sequence.some((s, index) => {
       if (!changed.includes(s) || !marker?.test(s) || index === 0) return false;
-      const preceding = current[index - 1];
+      const preceding = sequence[index - 1];
       const matching = items.filter(item => {
         const itemDrug = clean(drug(item)), itemAdr = clean(adr(item)), itemQuote = clean(evidence(item));
         return (itemQuote && cosmetic(preceding).includes(cosmetic(itemQuote))) || (itemDrug && preceding.includes(itemDrug)) || (itemAdr && preceding.includes(itemAdr));
       });
+      if (matching.length > 1 && matching.includes(q)) needsReview = true;
       return matching.length === 1 && matching[0] === q;
-    });
+    }));
     const related = entities.some(s => !marker || marker.test(s)) || adjacent;
     if (entities.length && marker && !related) needsReview = true;
     const quoteLost = !!quote && clean(before).includes(quote) && !clean(after).includes(quote) && !current.some(s => cosmetic(s).includes(cosmetic(quote)));

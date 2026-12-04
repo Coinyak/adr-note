@@ -58,3 +58,19 @@ describe('review regressions', () => {
   expect(result.ok && result.data.facts).toEqual([]); expect(result.ok && result.data.questionsStatus).toBe('partial');
  });
 });
+
+describe('scoped transition review', () => {
+ it('marks adjacent entity-less changes ambiguous when multiple questions share scope', () => {
+  const other = { ...q, id: 'b', question: '호전됐나요?', slot: 'dechallenge' };
+  const result = reconcileClarificationsForDocumentChange([q, other], '약 A 투여 후 발진.', '약 A 투여 후 발진. 이후 중단함.');
+  expect(result.needsReview).toBe(true); expect(result.staleFacts).toBe(true);
+ });
+ it('reopens uniquely scoped questions when adjacent evidence is removed', () => {
+  const result = reconcileClarificationsForDocumentChange([q], '약 A 투여 후 발진. 이후 중단함.', '약 A 투여 후 발진.');
+  expect(result.questions[0].status).toBe('reopened');
+ });
+ it('preserves supplemental flag if a repeated question omits it', () => {
+  const previous = { ...q, supplemental: true };
+  expect(mergeClarificationQuestions([previous], [{ ...q }])[0].supplemental).toBe(true);
+ });
+});
