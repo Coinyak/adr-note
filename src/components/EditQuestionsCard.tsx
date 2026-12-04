@@ -60,6 +60,8 @@ export const EditQuestionsCard: React.FC<{
               </>}
               {answered && preview && <div className="eq-preview"><div>변경 전: {preview.before}</div><div>변경 후: {preview.after}</div><button type="button" className="btn-xs" onClick={() => onApplyAnswer?.(item.id)}>변경 적용</button></div>}
               <details className="eq-evidence"><summary>근거</summary>
+                {item.reason && <div className="eq-reason">{item.reason}</div>}
+                {item.whyItMatters && item.whyItMatters.trim() !== item.reason?.trim() && <div className="eq-reason">{item.whyItMatters}</div>}
                 {item.evidenceQuote && <div className="eq-reason">기록 근거: {item.evidenceQuote}</div>}
                 <label>답변 출처 <select aria-label={`${item.question} 답변 출처`} value={source} onChange={e => setSources(prev => ({ ...prev, [item.id]: e.target.value as NonNullable<EditQuestionItem['answerSource']> }))}><option value="user">직접 확인</option><option value="chart">차트</option><option value="patient">환자</option><option value="clinician">의료진</option><option value="evaluator">평가자</option></select></label>
                 <label>추가 근거 <input aria-label={`${item.question} 추가 근거`} value={quote} onChange={e => setQuotes(prev => ({ ...prev, [item.id]: e.target.value }))} /></label>

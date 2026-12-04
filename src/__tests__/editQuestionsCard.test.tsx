@@ -67,3 +67,14 @@ test('dock retains a saved custom answer and prefills it for editing', () => {
   fireEvent.click(screen.getByRole('button', { name: '직접 입력' }));
   expect(screen.getByRole('textbox', { name: '합성 질문? 직접 입력' })).toHaveValue('합성 직접 답변');
 });
+
+test('evidence disclosure shows both distinct rationale fields without duplicates', () => {
+  const item = { ...question, reason: '기록이 서로 다릅니다.', whyItMatters: '평가에 영향을 줍니다.' };
+  const { rerender } = render(<EditQuestionsCard items={[item]} editBusy={false} onAnswerEditQuestion={vi.fn()} />);
+  const evidence = screen.getByText('근거').closest('details')!;
+  fireEvent.click(within(evidence).getByText('근거'));
+  expect(within(evidence).getByText(item.reason)).toBeVisible();
+  expect(within(evidence).getByText(item.whyItMatters)).toBeVisible();
+  rerender(<EditQuestionsCard items={[{ ...item, whyItMatters: item.reason }]} editBusy={false} onAnswerEditQuestion={vi.fn()} />);
+  expect(within(evidence).getAllByText(item.reason)).toHaveLength(1);
+});
