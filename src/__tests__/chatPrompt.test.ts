@@ -163,3 +163,9 @@ test('question metadata does not ask the model to assert an answer source', () =
  expect(prompt).not.toContain('evidenceQuote, source, supplemental');
  expect(prompt).toContain('facts는 slot, value, source, evidence');
 });
+
+test('review asks safety and other separate concerns without inventing clinical facts', () => {
+ const prompt = buildReportSystemPrompt({ history: '', scope: 'review', reportConfig: DEFAULT_REPORT_CONFIG, userRefs: [], pathBCases: [], curCase: syntheticCase });
+ for (const slot of ['sae', 'attribution', 'conflict', 'history', 'onset', 'record_gap']) expect(prompt).toContain(slot);
+ expect(prompt).toContain('단회 투여 완료'); expect(prompt).toContain('활력징후'); expect(prompt).toContain('중대성은 빈 문자열'); expect(prompt).toContain('재투여는 모름');
+});

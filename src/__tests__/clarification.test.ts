@@ -74,3 +74,8 @@ describe('scoped transition review', () => {
   expect(mergeClarificationQuestions([previous], [{ ...q }])[0].supplemental).toBe(true);
  });
 });
+
+test('explicit unknown seriousness remains blank', () => {
+ const result = parse({ adrRows: [{ term: '발진', sae: '중대성 미상' }] });
+ expect(result.ok && result.data.adrRows?.[0].sae).toBe('');
+});

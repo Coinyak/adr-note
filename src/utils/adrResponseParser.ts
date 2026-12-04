@@ -162,7 +162,7 @@ function normalizeOutcome(raw: unknown, warnings: string[], label: string): stri
 
 function normalizeSae(raw: unknown, warnings: string[], label: string): string {
   const s = typeof raw === 'string' ? raw.trim() : '';
-  if (!s) return '';
+  if (!s || /미상|모름|알\s*수\s*없|확인\s*(?:안|불가|필요)|unknown/i.test(s)) return '';
   if ((KAERS_SAE_OPTS as readonly string[]).includes(s)) return s;
   if (/비중대|경미/.test(s)) return '비중대';
   if (/사망/.test(s)) return '중대 (사망)';
