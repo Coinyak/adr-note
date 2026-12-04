@@ -181,7 +181,6 @@ interface RightPanelProps {
   onUndoDetailProposal?: (id: string) => void;
   onAnswerEditQuestion?: (questionId: string, answerValue: string, option?: EditQuestionOption, source?: import('../types/adr').EditQuestionItem['answerSource'], quote?: string) => void;
   onRerunEditWithAnswers?: () => void;
-  onQuestionStatus?: (id: string, status: 'unknown' | 'deferred') => void;
   onApplyAnswer?: (id: string) => void;
   onFinishClarifications?: () => void;
   onAddDictWord: (id: string) => void;
@@ -233,7 +232,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   onUndoDetailProposal,
   onAnswerEditQuestion,
   onRerunEditWithAnswers,
-  onQuestionStatus,
   onApplyAnswer,
   onFinishClarifications,
   onAddDictWord,
@@ -395,7 +393,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               editBusy={editBusy}
               onAnswerEditQuestion={onAnswerEditQuestion}
               onRerunEditWithAnswers={onRerunEditWithAnswers}
-              onQuestionStatus={onQuestionStatus}
               onApplyAnswer={onApplyAnswer}
             />
 
@@ -816,7 +813,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               ) : null}
             </section>
 
-            <EditQuestionsCard items={normalizedEditQuestions} editBusy={editBusy} onAnswerEditQuestion={onAnswerEditQuestion} onQuestionStatus={onQuestionStatus} onApplyAnswer={onApplyAnswer} />
+            <EditQuestionsCard items={normalizedEditQuestions} editBusy={editBusy} onAnswerEditQuestion={onAnswerEditQuestion} onApplyAnswer={onApplyAnswer} />
             <div className="card">
               {curCase.clarificationEnding?.basis === clarificationBasis(curCase) ? <strong>{curCase.clarificationEnding.status === 'verified' ? '확인 완료' : '미확인 항목을 남기고 종료'}</strong> : <strong>확인 상태 검토 필요</strong>}
               {reviewClarificationGaps(curCase).length > 0 && <ul>{reviewClarificationGaps(curCase).map((gap, i) => <li key={i}>{gap}</li>)}</ul>}

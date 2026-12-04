@@ -1,8 +1,7 @@
 import { reviewOpenQuestions } from '../workspace/reviewSnapshot';
 import { EditQuestionsCard } from './EditQuestionsCard';
 import type { EditQuestionOption } from '../types/adr';
-import { orderClarificationQuestions } from '../workspace/clarification';
-import { normalizeClarificationQuestions, reconcileClarificationsForDocumentChange } from '../workspace/clarification';
+import { clarificationQueue, normalizeClarificationQuestions, reconcileClarificationsForDocumentChange } from '../workspace/clarification';
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -94,8 +93,7 @@ interface A4WorkspaceProps {
   onRunEdit: () => void;
   onRunReview: () => void;
   onAnswerEditQuestion: (id: string, answer: string, option?: EditQuestionOption, source?: import('../types/adr').EditQuestionItem['answerSource'], quote?: string) => void;
-  onQuestionStatus: (id: string, status: 'unknown' | 'deferred') => void;
-  onApplyAnswer: (id: string) => void;
+  onApplyAnswer: (id: string) => boolean;
   reviewBusy?: boolean;
   editBusy?: boolean;
   litBusy?: boolean;
@@ -148,7 +146,6 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   onRunEdit,
   onRunReview,
   onAnswerEditQuestion,
-  onQuestionStatus,
   onApplyAnswer,
   reviewBusy = false,
   editBusy = false,
@@ -329,6 +326,13 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   }, [editingDetailRaw]);
 
   const [priorityAnswerId, setPriorityAnswerId] = React.useState<string | null>(null);
+  const [questionQueue, setQuestionQueue] = React.useState<{ caseId: string; ids: string[] }>({ caseId: '', ids: [] });
+  const orderedQuestions = normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions);
+  const { ids: queueIds, active: activeQuestion, progress: questionProgress } = clarificationQueue(orderedQuestions, questionQueue.caseId === curCase.id ? questionQueue.ids : [], questionQueue.caseId === curCase.id ? priorityAnswerId : null);
+  const queueKey = JSON.stringify(queueIds);
+  React.useEffect(() => {
+    setQuestionQueue(previous => previous.caseId === curCase.id && JSON.stringify(previous.ids) === queueKey ? previous : { caseId: curCase.id, ids: JSON.parse(queueKey) as string[] });
+  }, [curCase.id, queueKey]);
   const beginDetailEdit = (offset?: number) => {
     editingDetailModeRef.current = curStep === 1 ? 'write' : 'proofread';
     pendingCaretOffsetRef.current = typeof offset === 'number' ? offset : null;
@@ -1960,8 +1964,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
       )}
 
       <div className="a4-clarification-dock">
-      {curStep >= 2 && priorityAnswerId && <button type="button" className="btn-xs" onClick={() => setPriorityAnswerId(null)}>다음 확인 항목</button>}
-      {curStep >= 2 && <EditQuestionsCard showChoicesOnAnswer remainingCount={normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions).filter(q => q.status === 'open' || q.status === 'reopened' || q.status === 'deferred').length} items={(() => { const all = orderClarificationQuestions(normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions)); const selected = all.find(q => q.id === priorityAnswerId && q.status === 'answered'); return selected ? [selected] : all.filter(q => q.status === 'open' || q.status === 'reopened').slice(0, 1); })()} editBusy={editBusy} onAnswerEditQuestion={(id, answer, option, source, quote) => { setPriorityAnswerId(id); onAnswerEditQuestion(id, answer, option, source, quote); }} onQuestionStatus={(id, status) => { setPriorityAnswerId(null); onQuestionStatus(id, status); }} onApplyAnswer={(id) => { onApplyAnswer(id); setPriorityAnswerId(null); }} />}
+      {curStep >= 2 && activeQuestion && <EditQuestionsCard showChoicesOnAnswer progress={questionProgress} onNext={priorityAnswerId && orderedQuestions.some(q => q.status === 'open' || q.status === 'reopened') ? () => setPriorityAnswerId(null) : undefined} items={[activeQuestion]} editBusy={editBusy} onAnswerEditQuestion={(id, answer, option, source, quote) => { setPriorityAnswerId(id); onAnswerEditQuestion(id, answer, option, source, quote); }} onApplyAnswer={id => { if (onApplyAnswer(id)) setPriorityAnswerId(null); }} />}
       </div>
     </section>
   );

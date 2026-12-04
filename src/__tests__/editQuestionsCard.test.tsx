@@ -41,9 +41,24 @@ test('questions without options show direct input immediately', () => {
   expect(screen.getByRole('textbox', { name: '합성 질문? 직접 입력' })).toBeInTheDocument();
 });
 
-test('dock can display the actual number of remaining questions', () => {
-  render(<EditQuestionsCard items={[question]} remainingCount={3} editBusy={false} onAnswerEditQuestion={vi.fn()} />);
-  expect(screen.getByText('확인할 내용 (미확인 3건)')).toBeInTheDocument();
+test('flat card shows queue position and direct entry as the last numbered choice', () => {
+  const item = { ...question, options: [question.options[0], { label: '둘', value: '둘' }, { label: '셋', value: '셋' }] };
+  render(<EditQuestionsCard items={[item]} progress={{ current: 1, total: 3 }} editBusy={false} onAnswerEditQuestion={vi.fn()} />);
+  expect(screen.getByText('1/3')).toBeInTheDocument();
+  expect(within(screen.getByRole('button', { name: '직접 입력' })).getByText('4')).toBeInTheDocument();
+  for (const label of ['확인할 내용', '확인됨', '모름', '보류']) expect(screen.queryByText(label)).not.toBeInTheDocument();
+});
+
+test('the next action advances progress while the selected question stays pinned', () => {
+  const answer = vi.fn(); const next = vi.fn();
+  const first = { ...question, status: 'answered' as const, resolved: true, selectedOption: '선택' };
+  const { rerender } = render(<EditQuestionsCard items={[first]} showChoicesOnAnswer progress={{ current: 1, total: 3 }} onNext={next} editBusy={false} onAnswerEditQuestion={answer} />);
+  expect(screen.getByText('1/3')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '선택', pressed: true })).toHaveClass('selected');
+  fireEvent.click(screen.getByRole('button', { name: '다음 확인 항목' }));
+  expect(next).toHaveBeenCalledOnce();
+  rerender(<EditQuestionsCard items={[{ ...question, id: 'q2', question: '다음 합성 질문?' }]} progress={{ current: 2, total: 3 }} editBusy={false} onAnswerEditQuestion={answer} />);
+  expect(screen.getByText('2/3')).toBeInTheDocument();
 });
 
 test('dock keeps all numbered choices and direct input available after answering', () => {
@@ -63,6 +78,7 @@ test('dock retains a saved custom answer and prefills it for editing', () => {
   fireEvent.submit(input.closest('form')!);
   rerender(<EditQuestionsCard items={[{ ...question, status: 'answered', resolved: true, selectedOption: '합성 직접 답변' }]} showChoicesOnAnswer editBusy={false} onAnswerEditQuestion={answer} />);
   expect(screen.getByText('합성 직접 답변')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '직접 입력', pressed: true })).toHaveClass('selected');
   expect(screen.getByRole('button', { name: '선택' })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '직접 입력' }));
   expect(screen.getByRole('textbox', { name: '합성 질문? 직접 입력' })).toHaveValue('합성 직접 답변');

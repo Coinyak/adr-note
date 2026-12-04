@@ -1,6 +1,6 @@
 import { EditQuestionsCard } from './components/EditQuestionsCard';
 import { applyClarificationPreview } from './workspace/clarificationApply';
-import { mergeClarificationQuestions, normalizeClarificationQuestions, markClarificationUnknown, deferClarificationQuestion } from './workspace/clarification';
+import { mergeClarificationQuestions, normalizeClarificationQuestions } from './workspace/clarification';
 import { generateWritingDraft, applyWritingDraftWithClarifications } from './workspace/writingDraft';
 import { runProofreading } from './workspace/proofreadingRun';
 import { captureReviewSnapshot, reviewOpenQuestions, clarificationBasis, reviewClarificationGaps } from './workspace/reviewSnapshot';
@@ -1642,19 +1642,19 @@ export const App: React.FC = () => {
     showToast('확인한 답변을 저장했습니다.');
   };
 
-  const handleQuestionStatus = (id: string, status: 'unknown' | 'deferred') => updateCurCase(p => ({ ...p, editQuestionItems: status === 'unknown' ? markClarificationUnknown(normalizeClarificationQuestions(p.editQuestionItems, p.editQuestions), id) : deferClarificationQuestion(normalizeClarificationQuestions(p.editQuestionItems, p.editQuestions), id), clarificationEnding: undefined }), true);
   const handleApplyAnswer = (id: string) => {
     const current = getCaseById(curCase.id) || curCase;
     const question = normalizeClarificationQuestions(current.editQuestionItems, current.editQuestions).find(item => item.id === id);
     const selected = question?.options.filter(item => item.value === question.selectedOption) || [];
     const option = question?.status === 'answered' && selected.length === 1 ? selected[0] : undefined;
     const preview = option?.preview || (option?.replaceOrig && (!option.target || option.target === 'detail') ? { target: 'detail' as const, field: 'detail', before: option.replaceOrig, after: option.value } : option?.replaceOrig && (option.target === 'suspect' || option.target === 'concom' || option.target === 'adr') ? { target: option.target, field: option.target === 'adr' ? 'term' : 'drug', rowKey: option.replaceOrig, before: option.replaceOrig, after: option.value } : undefined);
-    if (!preview || applyClarificationPreview(current, preview) === current) { showToast('변경할 위치가 달라졌거나 답변을 다시 확인해야 합니다.'); return; }
+    if (!preview || applyClarificationPreview(current, preview) === current) { showToast('변경할 위치가 달라졌거나 답변을 다시 확인해야 합니다.'); return false; }
     updateCurCase(p => {
     const q = normalizeClarificationQuestions(p.editQuestionItems, p.editQuestions).find(item => item.id === id);
     const matching = q?.options.filter(item => item.value === q.selectedOption) || [];
     return q?.status === 'answered' && matching.length === 1 && JSON.stringify(matching[0]) === JSON.stringify(option) ? applyClarificationPreview(p, preview) : p;
     }, true, id);
+    return true;
   };
 
   const handleRerunEditWithAnswers = () => {
@@ -2928,7 +2928,6 @@ export const App: React.FC = () => {
           onRunEdit={() => { void runEditProofread(); }}
           onRunReview={() => { void runReview(); }}
           onAnswerEditQuestion={handleAnswerEditQuestion}
-          onQuestionStatus={handleQuestionStatus}
           onApplyAnswer={handleApplyAnswer}
           editBusy={editBusy}
           reviewBusy={reviewBusy}
@@ -3142,7 +3141,6 @@ export const App: React.FC = () => {
           }}
           onUndoDetailProposal={handleUndoDetailProposal}
           onAnswerEditQuestion={handleAnswerEditQuestion}
-          onQuestionStatus={handleQuestionStatus}
           onApplyAnswer={handleApplyAnswer}
           onFinishClarifications={() => updateCurCase(p => ({ ...p, clarificationEnding: { basis: clarificationBasis(p), status: reviewClarificationGaps(p).length ? 'unconfirmed' : 'verified', gaps: reviewClarificationGaps(p) } }), true)}
           onRerunEditWithAnswers={handleRerunEditWithAnswers}
@@ -3255,10 +3253,8 @@ export const App: React.FC = () => {
       {reviewGate && reviewGate.caseId === curCase.id && (
         <div className="modal-backdrop open" role="presentation">
           <div className="modal modal-body" role="dialog" aria-modal="true" aria-label="리뷰 전 확인">
-            <h2>리뷰 전 확인할 내용</h2>
+            <EditQuestionsCard bare progress={(() => { const open = reviewOpenQuestions(normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions)); return open.length ? { current: Math.max(1, reviewGate.questions.findIndex(q => q.id === open[0].id) + 1), total: reviewGate.questions.length } : undefined; })()} items={reviewOpenQuestions(normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions)).slice(0, 1)} editBusy={editBusy} onAnswerEditQuestion={handleAnswerEditQuestion} onApplyAnswer={handleApplyAnswer} />
             <button type="button" aria-label="확인 창 닫기" onClick={cancelReviewGate}>×</button>
-            <p>열린 질문을 확인하거나 미확인 상태로 현재 근거를 사용해 진행할 수 있습니다.</p>
-            <EditQuestionsCard items={reviewOpenQuestions(normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions)).slice(0, 1)} editBusy={editBusy} onAnswerEditQuestion={handleAnswerEditQuestion} onQuestionStatus={handleQuestionStatus} onApplyAnswer={handleApplyAnswer} />
             <button type="button" onClick={() => { cancelReviewGate(); setRightOpen(true); }}>질문 확인하기</button>
             <button type="button" onClick={() => { reviewGateResolve.current?.(true); reviewGateResolve.current = null; setReviewGate(null); }}>{normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions).some(q => q.status === 'open' || q.status === 'reopened' || q.status === 'deferred') ? '미확인 상태로 리뷰' : '확인 후 리뷰'}</button>
           </div>

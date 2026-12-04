@@ -43,6 +43,14 @@ export function orderClarificationQuestions(items: EditQuestionItem[]): EditQues
   const impact = (q: EditQuestionItem) => /안전|safety/i.test(q.impact || '') ? 0 : /등급|grade/i.test(q.impact || '') ? 1 : 2;
   return [...items].sort((a, b) => impact(a) - impact(b) || ranks[a.status || 'open'] - ranks[b.status || 'open']);
 }
+export function clarificationQueue(items: EditQuestionItem[], previousIds: string[], pinnedId: string | null) {
+  const ordered = orderClarificationQuestions(items);
+  const present = new Set(ordered.map(q => q.id));
+  const ids = previousIds.filter(id => present.has(id));
+  for (const q of ordered) if ((q.status === 'open' || q.status === 'reopened') && !ids.includes(q.id)) ids.push(q.id);
+  const active = ordered.find(q => q.id === pinnedId && q.status === 'answered' && ids.includes(q.id)) || ordered.find(q => q.status === 'open' || q.status === 'reopened');
+  return { ids, active, progress: active ? { current: ids.indexOf(active.id) + 1, total: ids.length } : undefined };
+}
 const sentences = (text: string) => text.normalize('NFKC').toLowerCase().split(/(?<=[.!?。])\s+|[\r\n]+/).map(clean).filter(Boolean);
 export function reconcileClarificationsForDocumentChange(items: EditQuestionItem[], before: string, after: string): { questions: EditQuestionItem[]; staleFacts: boolean; staleEvaluation: boolean; needsReview: boolean } {
   if (clean(before) === clean(after)) return { questions: items, staleFacts: false, staleEvaluation: false, needsReview: false };

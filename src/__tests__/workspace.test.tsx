@@ -4866,12 +4866,11 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
 
       const rightPane = document.getElementById('rightPane') as HTMLElement;
-      const choiceBtn = await within(rightPane).findByRole('button', { name: '합성진통서방정 세미' });
-      const questionsDetails = within(rightPane).getByText(/확인할 내용/).closest('details') as HTMLDetailsElement;
-      expect(questionsDetails.open).toBe(true);
+      await within(rightPane).findByRole('button', { name: '합성진통서방정 세미' });
+      expect(within(rightPane).getByText('상단 의심약 표기와 본문 처방 중 어떤 제품명이 맞나요?')).toBeInTheDocument();
       const dock = container.querySelector('.a4-clarification-dock') as HTMLElement;
       expect(dock).not.toBeNull();
-      expect(within(dock).getByText(/확인할 내용/)).toBeInTheDocument();
+      expect(within(dock).getByText('1/1')).toBeInTheDocument();
       expect(within(rightPane).getByText('본문 정리 제안 (EMR → ADR 보고서)')).toBeInTheDocument();
 
       // 모두 적용은 본문 정리 제안을 자동으로 덮어쓰지 않고 구절/표 제안만 적용한다
@@ -4884,14 +4883,13 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       const reviewGate = screen.getByRole('dialog', { name: '리뷰 전 확인' });
       expect(reviewGate).toBeInTheDocument();
       expect(chat).toHaveBeenCalledTimes(1);
+      const beforeAnswer = container.querySelector('[data-asec="detail"] .a4-editor')?.textContent;
       fireEvent.click(within(reviewGate).getByRole('button', { name: '합성진통서방정 세미' }));
       expect(within(reviewGate).getByRole('button', { name: '확인 후 리뷰' })).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: '확인 창 닫기' }));
 
       // 선택지 클릭 시 확정 표시 + 재첨삭 버튼 활성화
-      const beforeAnswer = container.querySelector('[data-asec="detail"] .a4-editor')?.textContent;
-      fireEvent.click(choiceBtn);
-      expect(within(rightPane).getByText('확인됨')).toBeInTheDocument();
+      expect(within(rightPane).getByRole('button', { name: '합성진통서방정 세미', pressed: true })).toBeInTheDocument();
       expect(container.querySelector('[data-asec="detail"] .a4-editor')?.textContent).toBe(beforeAnswer);
 
       // 본문 정리 제안 수동 적용 -> A4 상세내용 반영, 되돌리기 시 원문 복원

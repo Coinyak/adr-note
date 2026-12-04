@@ -1,10 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { parseAdrUpdateResponse } from '../utils/adrResponseParser';
-import { mergeClarificationQuestions, reconcileClarificationsForDocumentChange } from '../workspace/clarification';
+import { clarificationQueue, mergeClarificationQuestions, reconcileClarificationsForDocumentChange } from '../workspace/clarification';
 import type { EditQuestionItem } from '../types/adr';
 
 const q: EditQuestionItem = { id: 'model', question: '중단했나요?', options: [], slot: 'withdrawal', targetDrug: '약 A', targetAdr: '발진', evidenceQuote: '약 A 투여 후 발진.', status: 'answered', selectedOption: '예' };
 const parse = (value: unknown) => parseAdrUpdateResponse('```adr-update\n' + JSON.stringify(value) + '\n```');
+it('keeps the answered question number pinned until advancing, then removes absent items', () => {
+ const items: EditQuestionItem[] = ['a', 'b', 'c'].map(id => ({ id, question: id, options: [], status: 'open' }));
+ const first = clarificationQueue(items, [], null);
+ expect(first.progress).toEqual({ current: 1, total: 3 });
+ const answered = [{ ...items[0], status: 'answered' as const }, ...items.slice(1)];
+ expect(clarificationQueue(answered, first.ids, 'a').progress).toEqual({ current: 1, total: 3 });
+ expect(clarificationQueue(answered, first.ids, null).progress).toEqual({ current: 2, total: 3 });
+ expect(clarificationQueue(answered.slice(1), first.ids, null).progress).toEqual({ current: 1, total: 2 });
+});
 describe('clarification domain', () => {
  it('distinguishes absent, empty, invalid and partial questions while retaining the report', () => {
   for (const [value, status] of [[{}, 'omitted'], [{ questions: [] }, 'explicit_empty'], [{ questions: null }, 'invalid'], [{ questions: ['질문', null], title: '보고서' }, 'partial']] as const) {
