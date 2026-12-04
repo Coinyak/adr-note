@@ -389,7 +389,7 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
         const target = rawTarget && normalizedTargets.has(rawTarget) ? rawTarget : undefined;
         const candidate = parseClarificationValue(optObj.structuredValue);
         const slot = asTrimmedString(itemObj.slot);
-        const expectedKind: Record<string, ClarificationValue['kind']> = { withdrawal: 'drug_action', drug_action: 'drug_action', dechallenge: 'dechallenge', rechallenge: 'rechallenge', alternative_cause: 'alternative_cause' };
+        const expectedKind: Record<string, ClarificationValue['kind']> = { withdrawal: 'drug_action', drug_action: 'drug_action', dechallenge: 'dechallenge', dechallenge_result: 'dechallenge', rechallenge: 'rechallenge', alternative_cause: 'alternative_cause' };
         const structuredValue = candidate && expectedKind[slot] === candidate.kind ? candidate : undefined;
         const preview = parsePreview(optObj.preview);
         if ((optObj.structuredValue !== undefined && !structuredValue) || (optObj.preview !== undefined && !preview)) partial = true;

@@ -1,4 +1,4 @@
-import type { AdrCase, ClarificationPreview } from '../types/adr';
+import type { AdrCase, ClarificationPreview, EditQuestionItem } from '../types/adr';
 
 /** Apply only to a single unchanged, explicitly identified field. */
 export function applyClarificationPreview(c: AdrCase, p: ClarificationPreview): AdrCase {
@@ -21,6 +21,20 @@ export function applyClarificationPreview(c: AdrCase, p: ClarificationPreview): 
   return { ...c, [collection]: rows.map(row => row === matches[0] ? { ...row, [p.field]: p.after } : row) };
 }
 
+const cleanScope = (value: string) => value.trim().normalize('NFKC').toLowerCase();
+const verifiedAnswer = (q: EditQuestionItem) => q.status === 'answered' && q.answerValue && q.options.some(o => o.value === q.selectedOption && JSON.stringify(o.structuredValue) === JSON.stringify(q.answerValue));
+export function continuedActionState(c: AdrCase, drug: string, adr: string): { continued: boolean; conflict: boolean } {
+  if (!drug || !adr || c.suspectRows.filter(r => cleanScope(r.drug) === cleanScope(drug)).length !== 1 || c.adrRows.filter(r => cleanScope(r.term) === cleanScope(adr)).length !== 1) return { continued: false, conflict: false };
+  const scoped = (c.editQuestionItems || []).filter(q => cleanScope(q.targetDrug || '') === cleanScope(drug) && cleanScope(q.targetAdr || '') === cleanScope(adr));
+  const actions = scoped.filter(q => (q.slot === 'drug_action' || q.slot === 'withdrawal') && verifiedAnswer(q) && q.answerValue?.kind === 'drug_action');
+  const continued = actions.length === 1 && actions[0].answerValue?.value === 'continued';
+  if (!continued) return { continued: false, conflict: false };
+  const row = c.suspectRows.find(r => cleanScope(r.drug) === cleanScope(drug))!;
+  const explicitConflict = scoped.some(q => q.slot === 'conflict' && q.status !== 'answered' && q.status !== 'unknown' && q.status !== 'not_applicable');
+  const positive = scoped.some(q => (q.slot === 'dechallenge' || q.slot === 'dechallenge_result') && verifiedAnswer(q) && q.answerValue?.kind === 'dechallenge' && q.answerValue.value === 'yes');
+  return { continued, conflict: row.action === '투여중지' || positive || explicitConflict };
+}
+
 /** Apply only explicit user answers whose target and typed option are unambiguous. */
 export function applyScopedAnswers<T extends { dechallengeImproved?: boolean | null; rechallengeRecurred?: boolean | null; nonDrugExplain?: boolean | null; concomCanExplain?: boolean | null }>(c: AdrCase, drug: string, adr: string, facts: T): T {
   const clean = (value: string) => value.trim().normalize('NFKC').toLowerCase();
@@ -28,14 +42,16 @@ export function applyScopedAnswers<T extends { dechallengeImproved?: boolean | n
   const scoped = (c.editQuestionItems || []).filter(q => clean(q.targetDrug || '') === clean(drug) && clean(q.targetAdr || '') === clean(adr));
   const candidates = scoped.filter(q => q.status === 'answered' && q.answerValue && q.options.some(o => o.value === q.selectedOption && JSON.stringify(o.structuredValue) === JSON.stringify(q.answerValue)));
   const next = { ...facts };
-  if (scoped.some(q => q.slot === 'dechallenge' && q.status !== 'answered')) next.dechallengeImproved = null;
+  const action = continuedActionState(c, drug, adr);
+  if (action.continued) next.dechallengeImproved = null;
+  if (scoped.some(q => (q.slot === 'dechallenge' || q.slot === 'dechallenge_result') && q.status !== 'answered')) next.dechallengeImproved = null;
   if (scoped.some(q => q.slot === 'rechallenge' && q.status !== 'answered')) next.rechallengeRecurred = null;
   if (scoped.some(q => q.slot === 'alternative_cause' && q.status !== 'answered')) { next.nonDrugExplain = null; next.concomCanExplain = null; }
   for (const slot of ['dechallenge', 'rechallenge', 'alternative_cause'] as const) {
-    const matches = candidates.filter(q => q.slot === slot && q.answerValue?.kind === slot);
+    const matches = candidates.filter(q => (q.slot === slot || (slot === 'dechallenge' && q.slot === 'dechallenge_result')) && q.answerValue?.kind === slot);
     if (matches.length !== 1 || scoped.some(q => q.slot === slot && q.status !== 'answered')) continue;
     const value = matches[0].answerValue!;
-    if (slot === 'dechallenge') next.dechallengeImproved = value.value === 'yes';
+    if (slot === 'dechallenge' && !action.continued) next.dechallengeImproved = value.value === 'yes';
     if (slot === 'rechallenge') next.rechallengeRecurred = value.value === 'yes';
     if (slot === 'alternative_cause') { next.nonDrugExplain = value.value === 'disease' || value.value === 'procedure' || value.value === 'other'; next.concomCanExplain = value.value === 'other_drug'; }
   }

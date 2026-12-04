@@ -1,3 +1,4 @@
+import { continuedActionState } from './clarificationApply';
 import { clarificationCoverageFingerprint, normalizeClarificationQuestions } from './clarification';
 import type { AdrCase, EditQuestionItem } from '../types/adr';
 import { computeReviewHash } from '../utils/adrUpdate';
@@ -30,7 +31,14 @@ export function invalidateChangedClarificationFacts(previous: AdrCase, next: Adr
   return report(previous) === report(next) ? next : { ...next, clarificationFacts: undefined };
 }
 export function reviewClarificationGaps(c: AdrCase): string[] {
-  const gaps = normalizeClarificationQuestions(c.editQuestionItems, c.editQuestions).filter(q => q.status !== 'answered' && q.status !== 'unknown' && q.status !== 'not_applicable').map(q => q.question);
+  const questions = normalizeClarificationQuestions(c.editQuestionItems, c.editQuestions);
+  const gaps = questions.filter(q => {
+    if (q.status === 'answered' || q.status === 'unknown' || q.status === 'not_applicable') return false;
+    const action = continuedActionState(c, q.targetDrug || '', q.targetAdr || '');
+    return !((q.slot === 'dechallenge' || q.slot === 'dechallenge_result') && action.continued && !action.conflict);
+  }).map(q => q.question);
+  const pairs = new Set(questions.filter(q => q.targetDrug && q.targetAdr).map(q => JSON.stringify([q.targetDrug, q.targetAdr])));
+  for (const pair of pairs) { const [drug, adr] = JSON.parse(pair) as [string, string]; if (continuedActionState(c, drug, adr).conflict) gaps.push(`${drug} / ${adr}: 투여 조치와 확인 내용이 충돌합니다.`); }
   const coverage = c.clarificationCoverage?.review;
   if (!coverage || coverage.basis !== clarificationBasis(c)) gaps.unshift('현재 보고서 기준의 리뷰가 필요합니다.');
   else if (coverage.status !== 'present' && coverage.status !== 'explicit_empty') gaps.unshift('확인 질문 검토가 완전하지 않습니다.');

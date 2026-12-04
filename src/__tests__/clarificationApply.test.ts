@@ -71,3 +71,24 @@ test('report and table edits invalidate facts while fresh review facts survive',
  const fresh = [...c.clarificationFacts];
  expect(invalidateChangedClarificationFacts(c, { ...c, detail: '새 보고서', clarificationFacts: fresh }).clarificationFacts).toBe(fresh);
 });
+
+test('continued action suppresses unresolved dependent question only for its unique pair and restores it on revision', () => {
+ const c = createBlankCase(); c.suspectRows = [{ drug: '합성약 A', action: '알 수 없음' } as typeof c.suspectRows[number]]; c.adrRows = [{ term: '발진' } as typeof c.adrRows[number]];
+ c.editQuestionItems = [{ id: 'a', question: '조치?', slot: 'drug_action', targetDrug: '합성약 A', targetAdr: '발진', status: 'answered', selectedOption: '계속', answerValue: { kind: 'drug_action', value: 'continued' }, options: [{ label: '계속', value: '계속', structuredValue: { kind: 'drug_action', value: 'continued' } }] }, { id: 'b', question: '중단 뒤 호전?', slot: 'dechallenge_result', targetDrug: '합성약 A', targetAdr: '발진', status: 'open', options: [] }];
+ c.clarificationCoverage = { review: { basis: clarificationBasis(c), status: 'present' } };
+ expect(applyScopedAnswers(c, '합성약 A', '발진', { dechallengeImproved: true }).dechallengeImproved).toBeNull();
+ expect(reviewClarificationGaps(c)).not.toContain('중단 뒤 호전?');
+ c.editQuestionItems[0].status = 'unknown'; c.clarificationCoverage.review!.basis = clarificationBasis(c);
+ expect(reviewClarificationGaps(c)).toContain('중단 뒤 호전?');
+ c.editQuestionItems[0].status = 'answered'; c.suspectRows.push({ ...c.suspectRows[0] }); c.clarificationCoverage.review!.basis = clarificationBasis(c);
+ expect(reviewClarificationGaps(c)).toContain('중단 뒤 호전?');
+});
+
+test('contradictory continued action and documented stop or positive withdrawal stay visible and unconfirmed', () => {
+ const c = createBlankCase(); c.suspectRows = [{ drug: '합성약 A', action: '투여중지' } as typeof c.suspectRows[number]]; c.adrRows = [{ term: '발진' } as typeof c.adrRows[number]];
+ const action = { id: 'a', question: '조치?', slot: 'drug_action', targetDrug: '합성약 A', targetAdr: '발진', status: 'answered' as const, selectedOption: '계속', answerValue: { kind: 'drug_action' as const, value: 'continued' as const }, options: [{ label: '계속', value: '계속', structuredValue: { kind: 'drug_action' as const, value: 'continued' as const } }] };
+ c.editQuestionItems = [action]; c.clarificationCoverage = { review: { basis: clarificationBasis(c), status: 'present' } };
+ expect(reviewClarificationGaps(c).some(g => g.includes('충돌'))).toBe(true); expect(applyScopedAnswers(c, '합성약 A', '발진', { dechallengeImproved: true }).dechallengeImproved).toBeNull();
+ c.suspectRows[0].action = '알 수 없음'; c.editQuestionItems.push({ id: 'b', question: '호전?', slot: 'dechallenge_result', targetDrug: '합성약 A', targetAdr: '발진', status: 'answered', selectedOption: '예', answerValue: { kind: 'dechallenge', value: 'yes' }, options: [{ label: '예', value: '예', structuredValue: { kind: 'dechallenge', value: 'yes' } }] });
+ c.clarificationCoverage.review!.basis = clarificationBasis(c); expect(reviewClarificationGaps(c).some(g => g.includes('충돌'))).toBe(true); expect(applyScopedAnswers(c, '합성약 A', '발진', { dechallengeImproved: true }).dechallengeImproved).toBeNull();
+});
