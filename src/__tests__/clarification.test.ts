@@ -1,0 +1,41 @@
+import { describe, expect, it } from 'vitest';
+import { parseAdrUpdateResponse } from '../utils/adrResponseParser';
+import { mergeClarificationQuestions, reconcileClarificationsForDocumentChange } from '../workspace/clarification';
+import type { EditQuestionItem } from '../types/adr';
+
+const q: EditQuestionItem = { id: 'model', question: '중단했나요?', options: [], slot: 'withdrawal', targetDrug: '약 A', targetAdr: '발진', evidenceQuote: '약 A 투여 후 발진.', status: 'answered', selectedOption: '예' };
+const parse = (value: unknown) => parseAdrUpdateResponse('```adr-update\n' + JSON.stringify(value) + '\n```');
+describe('clarification domain', () => {
+ it('distinguishes absent, empty, invalid and partial questions while retaining the report', () => {
+  for (const [value, status] of [[{}, 'omitted'], [{ questions: [] }, 'explicit_empty'], [{ questions: null }, 'invalid'], [{ questions: ['질문', null], title: '보고서' }, 'partial']] as const) {
+   const result = parse(value); expect(result.ok).toBe(true); if (result.ok) expect(result.data.questionsStatus).toBe(status);
+  }
+  const partial = parse({ questions: ['질문', null], title: '보고서' }); if (partial.ok) expect(partial.data.title).toBe('보고서');
+ });
+ it('merges by scope and evidence rather than model ID or order', () => {
+  const merged = mergeClarificationQuestions([q], [{ ...q, id: 'different', status: 'open', selectedOption: undefined }]);
+  expect(merged).toHaveLength(1); expect(merged[0].status).toBe('answered');
+  expect(mergeClarificationQuestions([q], [{ ...q, evidenceQuote: '약 A 이후 두 번째 발진.' }])).toHaveLength(2);
+ });
+ it('preserves cosmetic and unrelated changes and reopens for scoped evidence', () => {
+  const before = '약 A 투여 후 발진.';
+  expect(reconcileClarificationsForDocumentChange([q], before, '약 A  투여 후 발진.').questions[0].status).toBe('answered');
+  expect(reconcileClarificationsForDocumentChange([q], before, before + ' 식사는 양호.').questions[0].status).toBe('answered');
+  expect(reconcileClarificationsForDocumentChange([q], before, before + ' 약 A 중단 후 발진 호전.').questions[0].status).toBe('reopened');
+ });
+ it('requires evidence for recorded or inferred facts', () => {
+  const result = parse({ facts: [{ slot: 'exposure', value: '예', source: 'recorded' }, { slot: 'exposure', value: '예', source: 'recorded', evidence: '약 A 투여' }] });
+  expect(result.ok && result.data.facts).toHaveLength(1);
+ });
+});
+
+describe('safe clarification metadata', () => {
+ it('rejects typed options that do not match the question slot', () => {
+  const result = parse({ questions: [{ question: '중단?', slot: 'withdrawal', options: [{ label: '예', value: '예', structuredValue: { kind: 'rechallenge', value: 'yes' } }] }] });
+  expect(result.ok && result.data.questionItems?.[0].options[0].structuredValue).toBeUndefined();
+ });
+ it('keeps a same-drug unrelated addition for review without reopening an answer', () => {
+  const result = reconcileClarificationsForDocumentChange([q], '약 A 투여 후 발진.', '약 A 투여 후 발진. 약 A 색상은 파랑.');
+  expect(result.questions[0].status).toBe('answered'); expect(result.needsReview).toBe(true);
+ });
+});

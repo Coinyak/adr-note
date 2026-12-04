@@ -183,8 +183,17 @@ export function buildReportSystemPrompt(params: {
   readOnly?: boolean;
   reportRules?: string[];
   evidence?: AdrCase['evidence'];
+  confirmedAnswers?: import('../types/adr').EditQuestionItem[];
 }): string {
   const { history, scope, reportConfig, userRefs, pathBCases, curCase, readOnly = false, reportRules = [], evidence = [] } = params;
+  const confirmed = (params.confirmedAnswers ?? []).filter(q => (q.status === 'answered' && q.selectedOption) || q.status === 'unknown').map(q => ({ question: q.question, answer: q.status === 'unknown' ? '모름' : q.selectedOption, targetDrug: q.targetDrug, targetAdr: q.targetAdr, slot: q.slot }));
+  const clarificationInstructions = [
+    '- 먼저 제공된 원문과 표에서 사실을 추출하고, 기존 검토의견은 별도 비교 자료로만 취급한다. 처방과 실제 투여, 처치와 의심약 중단, 과거력과 현재 사건, 상충 기록을 구분한다. 추정은 추정으로 표시하고 원문에 없는 사실은 만들지 않는다.',
+    '- 의사결정에 의미 있게 영향을 주는 확인 질문만 questions에 담고 없으면 questions: []를 명시한다. 각 질문에 slot, targetDrug, targetAdr, impact, whyItMatters, evidenceQuote, source, supplemental을 가능한 범위에서 적는다. 기록 또는 추론 facts는 slot, value, source, evidence를 포함하고 tags는 선택이다.',
+    '- 선택지는 label, value와 가능한 경우 structuredValue {kind,value}를 담는다. kind는 drug_action(continued|stopped|reduced), dechallenge 또는 rechallenge(yes|no), alternative_cause(disease|other_drug|procedure|other|none)이다. 본문·의견 변경 미리보기는 preview {target,field,before,after}, 표는 정확한 rowKey와 field를 포함한다. 명확한 적용 위치가 없으면 미리보기를 생략한다.',
+  ].join('\n');
+  const answerBlock = confirmed.length ? `[현재 확인된 답변]\n${JSON.stringify(confirmed)}` : '';
+  const opinionBlock = `[기존 검토의견 비교]\n${curCase.opinion.trim() || '(없음)'}`;
   const scopeLabel =
     scope === 'write' ? '쓰기 (초안 작성)' : scope === 'edit' ? '첨삭 (맞춤법·임상 표현)' : '리뷰 (인과성·문헌 검토)';
   const rules = reportConfig.customRules.filter((r) => r.enabled).map((r) => `- ${r.text}`).join('\n');
@@ -244,7 +253,7 @@ export function buildReportSystemPrompt(params: {
         curCase.detail.trim()
           ? formatBoundedReportText('상세내용', curCase.detail, MAX_PROMPT_DETAIL_CHARS).block
           : '',
-        curCase.opinion.trim() ? `검토의견:\n${curCase.opinion.slice(0, 1000)}` : '',
+        scope === 'write' && curCase.opinion.trim() ? `검토의견:\n${curCase.opinion.slice(0, 1000)}` : '',
       ]
         .filter(Boolean)
         .join('\n');
@@ -256,6 +265,9 @@ export function buildReportSystemPrompt(params: {
         : '시각·날짜가 드러나는 시간순 임상 경과 정리(핵심 경과 요약 + 투약·이상반응 타임라인)';
     return [
       '너는 약물이상반응(ADR) 보고서의 한국어 임상 첨삭기다.',
+      clarificationInstructions,
+      answerBlock,
+      opinionBlock,
       '[이번 메시지] 문서 전체 맥락을 끝까지 검토해 ① 구절 첨삭(edits), ② 필요 시 EMR → ADR 보고서 본문 정리본(revisedDetail), ③ 모호한 항목의 선택지 질문(questions), ④ 표 구조화 제안을 작성한다.',
       '- 외부 검색, 파일 열기, 명령 실행, 도구 호출 없이 제공된 본문과 표만 사용한다.',
       '- 상단 요약·제목·메모의 약어/오타를 아래쪽 처방·투약·간호기록 전체와 대조한다. 예: 상단에 약식 제품명이나 오타가 있고 본문 처방에 정확한 제품명·제형·함량(예: 서방정·세미·주사 함량 등)이 명시되어 있으면, 일반 대표 제품명으로 임의 축약하지 말고 본문 처방의 정확한 전체 제품명을 우선 제안한다. 같은 브랜드라도 일반형(예: 울트라셋정)과 서방·저함량 변형(예: 울트라셋 세미정, 울트라셋 이알 서방정, ULTRACET ER SEMI tab)은 방출 양상·함량이 다른 별도 허가 의약품이므로 절대 동일 품목으로 합치거나 혼동하지 않는다. SEMI·ER·SR·XR·JR 같은 제품명 접미사는 품목명 자체이므로 "반정"처럼 분할 복용으로 해석하지 않는다.',
@@ -306,6 +318,7 @@ export function buildReportSystemPrompt(params: {
   return [
     '너는 약물이상반응(ADR) 보고서 작성 도구 "ADR Note"에 들어 있는 임상약학 AI 도우미다.',
     CHAT_STYLE_RULES,
+    ...(scope === 'review' && !readOnly ? [clarificationInstructions, answerBlock, opinionBlock] : []),
     '[이번 메시지]',
     `- 보고서 작업 요청이다. 실행 범위: ${scopeLabel}. 요청받은 범위만 수행한다.`,
     ...scopeRule,

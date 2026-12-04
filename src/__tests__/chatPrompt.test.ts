@@ -136,3 +136,12 @@ describe('chatPrompt evidence injection', () => {
     expect(prompt).toContain('본문 처방의 정확한 전체 제품명을 우선 제안');
   });
 });
+
+test('edit and review request decision questions and fresh confirmed answers without changing write prompts', () => {
+  const base = { history: '', reportConfig: DEFAULT_REPORT_CONFIG, userRefs: [], pathBCases: [], curCase: syntheticCase };
+  for (const scope of ['edit', 'review'] as const) {
+    const prompt = buildReportSystemPrompt({ ...base, scope, confirmedAnswers: [{ id: 'a', question: '중단?', options: [], status: 'answered', selectedOption: '예' }, { id: 'b', question: '오래된 답?', options: [], status: 'reopened', selectedOption: '아니오' }] });
+    expect(prompt).toContain('questions'); expect(prompt).toContain('targetDrug'); expect(prompt).toContain('중단?'); expect(prompt).not.toContain('오래된 답?'); expect(prompt).toContain('[기존 검토의견 비교]');
+  }
+  expect(buildReportSystemPrompt({ ...base, scope: 'write' })).not.toContain('targetDrug');
+});

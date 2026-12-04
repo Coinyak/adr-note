@@ -257,10 +257,34 @@ export interface FixSuggestion {
   offset?: number;
 }
 
+export type ClarificationStatus = 'open' | 'answered' | 'unknown' | 'deferred' | 'not_applicable' | 'reopened';
+export type QuestionsStatus = 'omitted' | 'explicit_empty' | 'present' | 'partial' | 'invalid' | 'local_only';
+export type ClarificationValue =
+  | { kind: 'drug_action'; value: 'continued' | 'stopped' | 'reduced' }
+  | { kind: 'dechallenge' | 'rechallenge'; value: 'yes' | 'no' }
+  | { kind: 'alternative_cause'; value: 'disease' | 'other_drug' | 'procedure' | 'other' | 'none' };
+export interface ClarificationPreview {
+  target: 'detail' | 'opinion' | 'suspect' | 'concom' | 'adr' | 'patient';
+  field: string;
+  before: string;
+  after: string;
+  rowKey?: string;
+}
+export interface ClarificationFact {
+  slot: string;
+  value: string;
+  source: 'recorded' | 'inferred' | 'user';
+  evidence?: string;
+  drug?: string;
+  adr?: string;
+  tags?: string[];
+}
 export interface EditQuestionOption {
   label: string;
   value: string;
   replaceOrig?: string;
+  structuredValue?: ClarificationValue;
+  preview?: ClarificationPreview;
   target?: 'suspect' | 'concom' | 'adr' | 'patient' | 'detail';
 }
 
@@ -271,6 +295,18 @@ export interface EditQuestionItem {
   options: EditQuestionOption[];
   selectedOption?: string;
   resolved?: boolean;
+  status?: ClarificationStatus;
+  slot?: string;
+  impact?: string;
+  supplemental?: boolean;
+  answerValue?: ClarificationValue;
+  targetDrug?: string;
+  targetAdr?: string;
+  evidenceQuote?: string;
+  whyItMatters?: string;
+  answerSource?: 'chart' | 'patient' | 'clinician' | 'evaluator' | 'user';
+  supplementalQuote?: string;
+  clinicalTags?: string[];
 }
 
 export interface StructuredProposal {

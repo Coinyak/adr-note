@@ -6,6 +6,10 @@ import {
 } from '../constants/kaers';
 import type {
   AdrRow,
+  ClarificationFact,
+  ClarificationValue,
+  ClarificationPreview,
+  QuestionsStatus,
   CausalityChecklistItem,
   ConcomRow,
   EditQuestionItem,
@@ -61,6 +65,9 @@ export interface ParsedSymptomGroup {
 }
 
 export interface ParsedAdrUpdate {
+  questionsStatus?: QuestionsStatus;
+  facts?: ClarificationFact[];
+  clinicalTags?: string[];
   questions?: string[];
   questionItems?: EditQuestionItem[];
   title?: string;
@@ -270,6 +277,21 @@ function extractBalancedFencedJson(
   };
 }
 
+export function parseClarificationValue(raw: unknown): ClarificationValue | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const v = raw as Record<string, unknown>;
+  const allowed: Record<string, string[]> = { drug_action: ['continued', 'stopped', 'reduced'], dechallenge: ['yes', 'no'], rechallenge: ['yes', 'no'], alternative_cause: ['disease', 'other_drug', 'procedure', 'other', 'none'] };
+  if (typeof v.kind !== 'string' || typeof v.value !== 'string' || !allowed[v.kind]?.includes(v.value)) return undefined;
+  return { kind: v.kind, value: v.value } as ClarificationValue;
+}
+function parsePreview(raw: unknown): ClarificationPreview | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const v = raw as Record<string, unknown>;
+  if (typeof v.target !== 'string' || !['detail', 'opinion', 'suspect', 'concom', 'adr', 'patient'].includes(v.target) || typeof v.field !== 'string' || !v.field.trim() || typeof v.before !== 'string' || !v.before || typeof v.after !== 'string') return undefined;
+  if (['suspect', 'concom', 'adr', 'patient'].includes(v.target) && (typeof v.rowKey !== 'string' || !v.rowKey.trim())) return undefined;
+  return { target: v.target as ClarificationPreview['target'], field: v.field, before: v.before, after: v.after, ...(typeof v.rowKey === 'string' ? { rowKey: v.rowKey } : {}) };
+}
+
 export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
   const adrMatch = rawReply.match(/```adr-update\s*([\s\S]*?)```/i);
   const jsonFallback =
@@ -310,7 +332,18 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
   }
 
   const warnings: string[] = [];
-  const data: ParsedAdrUpdate = {};
+  const data: ParsedAdrUpdate = { questionsStatus: !Object.prototype.hasOwnProperty.call(obj, 'questions') ? 'omitted' : Array.isArray(obj.questions) ? (obj.questions.length ? 'present' : 'explicit_empty') : 'invalid' };
+  if (Array.isArray(obj.clinicalTags)) data.clinicalTags = obj.clinicalTags.filter((tag): tag is string => typeof tag === 'string' && !!tag.trim()).map(tag => tag.trim());
+  if (Array.isArray(obj.facts)) {
+    data.facts = obj.facts.flatMap((raw): ClarificationFact[] => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return [];
+      const f = raw as Record<string, unknown>;
+      const slot = asTrimmedString(f.slot), value = asTrimmedString(f.value), evidence = asTrimmedString(f.evidence);
+      const source = f.source;
+      if (!slot || !value || (source !== 'recorded' && source !== 'inferred' && source !== 'user') || (source !== 'user' && !evidence)) return [];
+      return [{ slot, value, source, ...(evidence ? { evidence } : {}), ...(asTrimmedString(f.drug) ? { drug: asTrimmedString(f.drug) } : {}), ...(asTrimmedString(f.adr) ? { adr: asTrimmedString(f.adr) } : {}), ...(Array.isArray(f.tags) ? { tags: f.tags.filter((tag): tag is string => typeof tag === 'string' && !!tag.trim()).map(tag => tag.trim()) } : {}) }];
+    });
+  }
   if (Array.isArray(obj.questions)) {
     const questionItems: EditQuestionItem[] = [];
     const normalizedTargets = new Set<NonNullable<EditQuestionOption['target']>>([
@@ -352,7 +385,14 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
         const replaceOrig = asTrimmedString(optObj.replaceOrig) || undefined;
         const rawTarget = asTrimmedString(optObj.target) as EditQuestionOption['target'];
         const target = rawTarget && normalizedTargets.has(rawTarget) ? rawTarget : undefined;
+        const candidate = parseClarificationValue(optObj.structuredValue);
+        const slot = asTrimmedString(itemObj.slot);
+        const expectedKind: Record<string, ClarificationValue['kind']> = { withdrawal: 'drug_action', drug_action: 'drug_action', dechallenge: 'dechallenge', rechallenge: 'rechallenge', alternative_cause: 'alternative_cause' };
+        const structuredValue = candidate && expectedKind[slot] === candidate.kind ? candidate : undefined;
+        const preview = parsePreview(optObj.preview);
         options.push({
+          ...(structuredValue ? { structuredValue } : {}),
+          ...(preview ? { preview } : {}),
           label,
           value,
           ...(replaceOrig ? { replaceOrig } : {}),
@@ -363,9 +403,12 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
         id: `eq_${qi}`,
         question,
         ...(reason ? { reason } : {}),
+        ...Object.fromEntries(['slot', 'impact', 'targetDrug', 'targetAdr', 'evidenceQuote', 'whyItMatters'].flatMap(key => asTrimmedString(itemObj[key]) ? [[key, asTrimmedString(itemObj[key])]] : [])),
+        ...(typeof itemObj.supplemental === 'boolean' ? { supplemental: itemObj.supplemental } : {}),
         options,
       });
     }
+    if (obj.questions.length > 0 && questionItems.length !== obj.questions.length) data.questionsStatus = questionItems.length ? 'partial' : 'invalid';
     if (questionItems.length > 0) {
       data.questionItems = questionItems;
       data.questions = questionItems.map((q) => q.question);
