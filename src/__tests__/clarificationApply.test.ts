@@ -92,3 +92,11 @@ test('contradictory continued action and documented stop or positive withdrawal 
  c.suspectRows[0].action = '알 수 없음'; c.editQuestionItems.push({ id: 'b', question: '호전?', slot: 'dechallenge_result', targetDrug: '합성약 A', targetAdr: '발진', status: 'answered', selectedOption: '예', answerValue: { kind: 'dechallenge', value: 'yes' }, options: [{ label: '예', value: '예', structuredValue: { kind: 'dechallenge', value: 'yes' } }] });
  c.clarificationCoverage.review!.basis = clarificationBasis(c); expect(reviewClarificationGaps(c).some(g => g.includes('충돌'))).toBe(true); expect(applyScopedAnswers(c, '합성약 A', '발진', { dechallengeImproved: true }).dechallengeImproved).toBeNull();
 });
+
+test('opposing confirmed stop and continue answers remain a visible unresolved conflict', () => {
+ const c = createBlankCase(); c.suspectRows = [{ drug: '합성약 A', action: '알 수 없음' } as typeof c.suspectRows[number]]; c.adrRows = [{ term: '발진' } as typeof c.adrRows[number]];
+ c.editQuestionItems = (['continued', 'stopped'] as const).map(value => ({ id: value, question: value, slot: 'drug_action', targetDrug: '합성약 A', targetAdr: '발진', status: 'answered' as const, selectedOption: value, answerValue: { kind: 'drug_action' as const, value }, options: [{ label: value, value, structuredValue: { kind: 'drug_action' as const, value } }] }));
+ c.clarificationCoverage = { review: { basis: clarificationBasis(c), status: 'present' } };
+ expect(reviewClarificationGaps(c).some(g => g.includes('충돌'))).toBe(true);
+ expect(applyScopedAnswers(c, '합성약 A', '발진', { dechallengeImproved: true }).dechallengeImproved).toBeNull();
+});
