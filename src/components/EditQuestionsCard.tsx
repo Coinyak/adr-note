@@ -27,9 +27,10 @@ export const EditQuestionsCard: React.FC<{
       <summary>확인할 내용 ({countLabel})</summary>
       <div className="eq-list">
         {items.map(item => {
-          const draft = customDrafts[item.id] ?? '';
           const answered = item.status === 'answered' || (!item.status && item.resolved);
           const selected = item.options.find(o => o.value === item.selectedOption);
+          const customAnswer = answered && !selected ? item.selectedOption : undefined;
+          const draft = customDrafts[item.id] ?? customAnswer ?? '';
           const preview = selected?.preview || (selected?.replaceOrig ? { before: selected.replaceOrig, after: selected.value } : undefined);
           const source = sources[item.id] ?? item.answerSource ?? 'user';
           const quote = quotes[item.id] ?? item.supplementalQuote ?? '';
@@ -46,12 +47,13 @@ export const EditQuestionsCard: React.FC<{
               {item.status === 'deferred' && <div className="eq-reason">보류됨</div>}
               {item.status === 'unknown' && <div className="eq-reason">모름</div>}
               {answered && !choosing && <div className="eq-answer"><span>답변</span><button type="button" className="eq-opt-btn selected" aria-label={selected?.label || item.selectedOption} aria-pressed="true" onClick={() => setEditing(prev => ({ ...prev, [item.id]: true }))}>{selected && <span className="eq-number">{item.options.indexOf(selected) + 1}</span>}<span>{selected?.label || item.selectedOption}</span></button><button type="button" className="eq-text-btn" onClick={() => setEditing(prev => ({ ...prev, [item.id]: true }))}>변경</button></div>}
+              {showChoicesOnAnswer && customAnswer && <div className="eq-answer"><span>직접 입력한 답변</span><strong>{customAnswer}</strong></div>}
               {choosing && onAnswerEditQuestion && <>
                 <div className="eq-opts">
                   {item.options.map((opt, idx) => <button key={`${item.id}_opt_${idx}`} type="button" className={`eq-opt-btn ${answered && item.selectedOption === opt.value ? 'selected' : ''}`} aria-label={opt.label} aria-pressed={Boolean(answered && item.selectedOption === opt.value)} onClick={() => save(opt.value, opt)}><span className="eq-number">{idx + 1}</span><span>{opt.label}</span></button>)}
                 </div>
                 {item.options.length > 0 && !customOpen[item.id] && <button type="button" className="eq-text-btn eq-custom-trigger" onClick={() => setCustomOpen(prev => ({ ...prev, [item.id]: true }))}>직접 입력</button>}
-                {(item.options.length === 0 || customOpen[item.id]) && <form className="eq-custom-row" onSubmit={e => { e.preventDefault(); if (!draft.trim()) return; save(draft.trim()); setCustomDrafts(prev => ({ ...prev, [item.id]: '' })); }}>
+                {(item.options.length === 0 || customOpen[item.id]) && <form className="eq-custom-row" onSubmit={e => { e.preventDefault(); if (!draft.trim()) return; save(draft.trim()); setCustomDrafts(prev => { const next = { ...prev }; delete next[item.id]; return next; }); }}>
                   <input autoFocus={Boolean(customOpen[item.id])} type="text" className="eq-custom-input" placeholder="답변을 입력하세요" aria-label={`${item.question} 직접 입력`} value={draft} onChange={e => setCustomDrafts(prev => ({ ...prev, [item.id]: e.target.value }))} />
                   <button type="submit" className="btn-xs" disabled={!draft.trim()}>저장</button>
                 </form>}

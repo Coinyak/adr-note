@@ -53,3 +53,17 @@ test('dock keeps all numbered choices and direct input available after answering
   expect(screen.getByRole('button', { name: '다른 선택', pressed: false })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: '직접 입력' })).toBeInTheDocument();
 });
+
+test('dock retains a saved custom answer and prefills it for editing', () => {
+  const answer = vi.fn();
+  const { rerender } = render(<EditQuestionsCard items={[question]} showChoicesOnAnswer editBusy={false} onAnswerEditQuestion={answer} />);
+  fireEvent.click(screen.getByRole('button', { name: '직접 입력' }));
+  const input = screen.getByRole('textbox', { name: '합성 질문? 직접 입력' });
+  fireEvent.change(input, { target: { value: '합성 직접 답변' } });
+  fireEvent.submit(input.closest('form')!);
+  rerender(<EditQuestionsCard items={[{ ...question, status: 'answered', resolved: true, selectedOption: '합성 직접 답변' }]} showChoicesOnAnswer editBusy={false} onAnswerEditQuestion={answer} />);
+  expect(screen.getByText('합성 직접 답변')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '선택' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '직접 입력' }));
+  expect(screen.getByRole('textbox', { name: '합성 질문? 직접 입력' })).toHaveValue('합성 직접 답변');
+});

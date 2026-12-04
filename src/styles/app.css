@@ -1168,6 +1168,7 @@
   .eq-custom-trigger { align-self: flex-start; color: var(--ink-soft); }
   .eq-q, .eq-reason, .eq-preview, .eq-evidence { overflow-wrap: anywhere; min-width: 0; }
   .eq-answer { font-size: 11px; color: var(--ink-soft); }
+  .eq-answer strong { min-width: 0; overflow-wrap: anywhere; }
   .eq-secondary { display: flex; gap: 12px; }
   .eq-text-btn { border: 0; padding: 2px 0; background: transparent; color: var(--ink-muted); font: inherit; font-size: 11px; cursor: pointer; }
   .eq-text-btn:hover { color: var(--ink); text-decoration: underline; }
