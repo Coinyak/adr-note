@@ -1,4 +1,4 @@
-import type { AdrCase, EditQuestionItem, FixSuggestion, StructuredProposal } from '../types/adr';
+import type { AdrCase, EditQuestionItem, FixSuggestion, StructuredProposal, QuestionsStatus } from '../types/adr';
 import type { sendLlmChatSafe } from '../services/tauriBridge';
 import type { ParseAdrUpdateResult } from '../utils/adrUpdate';
 import { collectPatientNames } from '../utils/phiMask';
@@ -26,6 +26,7 @@ type ProofreadingCall = (request: ProofreadingRequest) => Promise<{
 interface ProofreadingPatch { fixes: FixSuggestion[]; questions: EditQuestionItem[]; proposals: StructuredProposal[] }
 export interface ProofreadingResult {
   ok: boolean;
+  questionsStatus?: QuestionsStatus;
   cleanReply: string;
   meta: string;
   patch?: ProofreadingPatch;
@@ -66,5 +67,5 @@ export async function runProofreading(input: ProofreadingInput, call: Proofreadi
   const message = total > 0
     ? `첨삭 제안 ${patch.fixes.length}건${patch.proposals.length > 0 ? ` 및 정리·구조화 제안 ${patch.proposals.length}건` : ''}을 준비했습니다.${hasDetail ? ' 본문 정리본은 [정리본 적용]을 눌러야 반영되며,' : ''}${tableCount > 0 ? ` 표 제안 ${tableCount}건은 오른쪽에서 확인한 뒤 [모두 적용]을 눌러 주세요.` : ''} 적용 전까지 본문은 변경되지 않습니다.`
     : 'AI가 수정할 부분을 찾지 못했습니다.';
-  return { ok: true, cleanReply: message, meta: `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`, patch, cards: 'always' };
+  return { ok: true, questionsStatus: parsed.data.questionsStatus, cleanReply: message, meta: `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`, patch, cards: 'always' };
 }

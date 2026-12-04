@@ -2,6 +2,7 @@ import { describe, expect, test, vi } from 'vitest';
 import { createBlankCase } from '../data/seedCases';
 import { DEFAULT_WRITING_SETTINGS } from '../utils/a4Writing';
 import { buildAiProofreading, buildLocalProofreading } from '../workspace/proofreading';
+import { reviewOpenQuestions } from '../workspace/reviewSnapshot';
 import { captureReviewSnapshot } from '../workspace/reviewSnapshot';
 import { planChatHistory } from '../workspace/chatHistory';
 import { prepareChatReport } from '../workspace/chatReport';
@@ -32,6 +33,7 @@ describe('workflow boundaries', () => {
     const source = createBlankCase();
     const changed = captureReviewSnapshot(source);
     expect(changed(source)).toBe(false);
+    expect(changed({ ...source, editQuestionItems: [{ id: 'q', question: '확인?', options: [], status: 'answered', selectedOption: '예' }] })).toBe(true);
     expect(changed({ ...source, title: '사용자가 변경' })).toBe(true);
     expect(changed({ ...source, evidence: [{ id: 'new' }] as unknown as typeof source.evidence })).toBe(true);
   });
@@ -77,4 +79,13 @@ describe('workflow boundaries', () => {
     expect(planChatHistory(thread, 'c2')).toEqual({ kind: 'new', messages: [] });
     expect(planChatHistory(thread, 'c2', 'u2')).toEqual({ kind: 'invalid-edit' });
   });
+});
+
+test('review gate distinguishes open questions from deferred or answered questions', () => {
+ const items = [
+  { id: 'a', question: '확인?', options: [], status: 'open' as const },
+  { id: 'b', question: '보류?', options: [], status: 'deferred' as const },
+  { id: 'c', question: '답변?', options: [], status: 'answered' as const },
+ ];
+ expect(reviewOpenQuestions(items).map(q => q.id)).toEqual(['a']);
 });

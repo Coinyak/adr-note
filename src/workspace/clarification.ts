@@ -24,7 +24,7 @@ export function mergeClarificationQuestions(previous: EditQuestionItem[], incomi
   for (const q of fresh) {
     const index = merged.findIndex(p => identity(p) === identity(q));
     if (index < 0) merged.push(q);
-    else { const p = merged[index]; merged[index] = { ...q, id: p.id, status: p.status, resolved: p.resolved, selectedOption: p.selectedOption, answerValue: p.answerValue, answerSource: p.answerSource, supplementalQuote: p.supplementalQuote, supplemental: q.supplemental ?? p.supplemental, options: q.options.map(o => ({ ...o, preview: o.preview || p.options.find(old => old.value === o.value)?.preview })) }; }
+    else { const p = merged[index]; const options = q.options.map(o => ({ ...o, preview: o.preview || p.options.find(old => old.value === o.value)?.preview })); const selected = p.options.find(o => o.value === p.selectedOption); if (selected && !options.some(o => o.value === selected.value)) options.push({ ...selected, preview: selected.preview }); merged[index] = { ...q, id: p.id, status: p.status, resolved: p.resolved, selectedOption: p.selectedOption, answerValue: p.answerValue, answerSource: p.answerSource, supplementalQuote: p.supplementalQuote, supplemental: q.supplemental ?? p.supplemental, options }; }
   }
   return merged;
 }

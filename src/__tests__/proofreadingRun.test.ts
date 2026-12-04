@@ -37,3 +37,10 @@ test('malformed response falls back to local suggestions and reports a format er
   expect(result.patch?.proposals).toEqual([]);
   expect(result.cards).toBe('none');
 });
+
+test('retains question coverage from a partial response', async () => {
+  const source = createBlankCase(); source.detail = '합성 원문';
+  const call = vi.fn(async () => ({ live: { ok: true as const, data: { reply: '', providerUsed: 'test', modelUsed: '', phiMasked: false } }, parsed: { ok: true as const, data: { questionsStatus: 'partial' as const }, warnings: [], cleanReply: '' } }));
+  const result = await runProofreading({ snapshot: source, dictionary: [], systemPrompt: '', signal: new AbortController().signal }, call);
+  expect(result.questionsStatus).toBe('partial');
+});

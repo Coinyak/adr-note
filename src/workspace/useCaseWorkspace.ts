@@ -179,7 +179,7 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
     setCases((prev) =>
       prev.map((c) => {
         if (c.id !== targetId) return c;
-        const next = updater(c);
+        const next = invalidateChangedClarificationFacts(c, updater(c));
         const hasRealContent = Boolean(
           next.title.trim() ||
             next.detail.trim() ||
@@ -328,3 +328,4 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
     handleUndoDelete, saveCurrentCase, saveFailures, retryFailedSaves, flushPendingSaves, closeBlocked, discardAndClose,
   };
 }
+import { invalidateChangedClarificationFacts } from './reviewSnapshot';

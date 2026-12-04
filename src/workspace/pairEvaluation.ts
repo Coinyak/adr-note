@@ -1,3 +1,4 @@
+import { applyScopedAnswers } from './clarificationApply';
 import { evaluateCausalitySafe } from '../services/tauriBridge';
 import type { AdrCase, PairEval, PolicyMode } from '../types/adr';
 import { isPlaceholderText } from '../utils/casePlaceholder';
@@ -47,9 +48,10 @@ export async function buildPairEvalsForCase(
       const exact = pairDrug ? drugs.filter((s) => s.drug.trim().toLowerCase() === pairDrug) : [];
       const matches = pairDrug && exact.length === 0 ? drugs.filter((s) => drugNameMatches(s.drug, pairDrug)) : exact;
       const matchedSuspect = matches.length === 1 ? matches[0] : undefined;
-      const aiPair = pairDrug && !matchedSuspect ? undefined : candidate;
       const suspect = matchedSuspect ?? (!pairDrug && suspects.length === 1 ? suspects[0] : null);
-      const facts = deriveClinicalFactsForPair(c, adr, suspect);
+      const scopedQuestions = (c.editQuestionItems || []).filter(q => q.targetDrug?.trim().toLowerCase() === suspect?.drug.trim().toLowerCase() && q.targetAdr?.trim().toLowerCase() === adr.term.trim().toLowerCase());
+      const aiPair = (pairDrug && !matchedSuspect) || scopedQuestions.length ? undefined : candidate;
+      const facts = applyScopedAnswers(c, suspect?.drug || '', adr.term, deriveClinicalFactsForPair(c, adr, suspect));
       const sliceCase: AdrCase = {
         ...c,
         suspectRows: suspect ? [suspect] : [],

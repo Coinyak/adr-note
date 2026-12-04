@@ -2542,7 +2542,7 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
     const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: {
-        reply: '리뷰 완료\n```adr-update\n{"opinion":"최종 검토의견입니다."}\n```',
+        reply: '리뷰 완료\n```adr-update\n{"opinion":"최종 검토의견입니다.","questions":[]}\n```',
         providerUsed: 'ollama',
         modelUsed: 'synthetic-model',
         phiMasked: false,
@@ -2565,6 +2565,7 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
       await screen.findByRole('button', { name: '다시 리뷰' });
       await waitFor(() => expect(screen.queryByRole('button', { name: '작업 중단' })).not.toBeInTheDocument());
+      expect(within(document.getElementById('rightPane') as HTMLElement).getByRole('button', { name: '확인 완료' })).toBeInTheDocument();
       const buttonCall = send.mock.calls[0][0];
       expect(buttonCall.userPrompt).not.toContain(tailMarker);
       expect(buttonCall.systemPrompt).toContain(tailMarker);
@@ -4874,9 +4875,16 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       const a4Sheet = container.querySelector('.a4-sheet') as HTMLElement;
       expect(within(a4Sheet).getByText(/5\. 의심의약품/)).toBeInTheDocument();
 
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      expect(screen.getByRole('dialog', { name: '리뷰 전 확인' })).toBeInTheDocument();
+      expect(chat).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByRole('button', { name: '확인 창 닫기' }));
+
       // 선택지 클릭 시 확정 표시 + 재첨삭 버튼 활성화
+      const beforeAnswer = container.querySelector('[data-asec="detail"] .a4-editor')?.textContent;
       fireEvent.click(choiceBtn);
       expect(within(rightPane).getByText('확인됨')).toBeInTheDocument();
+      expect(container.querySelector('[data-asec="detail"] .a4-editor')?.textContent).toBe(beforeAnswer);
 
       // 본문 정리 제안 수동 적용 -> A4 상세내용 반영, 되돌리기 시 원문 복원
       fireEvent.click(within(rightPane).getByRole('button', { name: '정리본 적용' }));

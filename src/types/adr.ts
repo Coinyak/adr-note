@@ -507,6 +507,9 @@ export interface AdrCase {
   reviewedHash?: string;
   editQuestions?: string[];
   editQuestionItems?: EditQuestionItem[];
+  clarificationCoverage?: { edit?: { basis: string; status: QuestionsStatus | 'offline' | 'failed' }; review?: { basis: string; requestBasis?: string; status: QuestionsStatus | 'offline' | 'failed' } };
+  clarificationFacts?: ClarificationFact[];
+  clarificationEnding?: { basis: string; status: 'verified' | 'unconfirmed'; gaps: string[] };
   pendingProposals?: StructuredProposal[];
   aiCausalityNote?: string;
 }
