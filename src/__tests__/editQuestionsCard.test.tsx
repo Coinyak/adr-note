@@ -1,0 +1,55 @@
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { expect, test, vi } from 'vitest';
+import { EditQuestionsCard } from '../components/EditQuestionsCard';
+import type { EditQuestionItem } from '../types/adr';
+
+const question: EditQuestionItem = { id: 'q', question: '합성 질문?', options: [{ label: '선택', value: '선택', preview: { target: 'detail', field: 'detail', before: '전', after: '후' } }] };
+
+test('one click saves the choice and keeps a raised selected answer with an explicit preview', () => {
+  const answer = vi.fn(); const apply = vi.fn();
+  const { rerender } = render(<EditQuestionsCard items={[question]} editBusy={false} onAnswerEditQuestion={answer} onApplyAnswer={apply} />);
+  expect(within(screen.getByRole('button', { name: '선택' })).getByText('1')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '선택' }));
+  expect(answer).toHaveBeenCalledWith('q', '선택', question.options[0], 'user', '');
+  rerender(<EditQuestionsCard items={[{ ...question, status: 'answered', resolved: true, selectedOption: '선택' }]} editBusy={false} onAnswerEditQuestion={answer} onApplyAnswer={apply} />);
+  expect(screen.getByRole('button', { name: '선택', pressed: true })).toHaveClass('selected');
+  expect(screen.getByText('변경 전: 전')).toBeInTheDocument();
+  expect(screen.getByText('변경 후: 후')).toBeInTheDocument();
+  expect(apply).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '변경 적용' }));
+  expect(apply).toHaveBeenCalledWith('q');
+});
+
+test('direct input focuses and saves on Enter with optional evidence', () => {
+  const answer = vi.fn();
+  render(<EditQuestionsCard items={[question]} editBusy={false} onAnswerEditQuestion={answer} />);
+  expect(screen.queryByRole('textbox', { name: '합성 질문? 직접 입력' })).not.toBeInTheDocument();
+  const evidence = screen.getByText('근거').closest('details')!;
+  fireEvent.click(within(evidence).getByText('근거'));
+  fireEvent.change(within(evidence).getByLabelText('합성 질문? 답변 출처'), { target: { value: 'chart' } });
+  fireEvent.change(within(evidence).getByLabelText('합성 질문? 추가 근거'), { target: { value: '합성 근거' } });
+  fireEvent.click(screen.getByRole('button', { name: '직접 입력' }));
+  const input = screen.getByRole('textbox', { name: '합성 질문? 직접 입력' });
+  expect(input).toHaveFocus();
+  fireEvent.change(input, { target: { value: '직접 답변' } });
+  fireEvent.submit(input.closest('form')!);
+  expect(answer).toHaveBeenCalledWith('q', '직접 답변', undefined, 'chart', '합성 근거');
+});
+
+test('questions without options show direct input immediately', () => {
+  render(<EditQuestionsCard items={[{ ...question, options: [] }]} editBusy={false} onAnswerEditQuestion={vi.fn()} />);
+  expect(screen.getByRole('textbox', { name: '합성 질문? 직접 입력' })).toBeInTheDocument();
+});
+
+test('dock can display the actual number of remaining questions', () => {
+  render(<EditQuestionsCard items={[question]} remainingCount={3} editBusy={false} onAnswerEditQuestion={vi.fn()} />);
+  expect(screen.getByText('확인할 내용 (미확인 3건)')).toBeInTheDocument();
+});
+
+test('dock keeps all numbered choices and direct input available after answering', () => {
+  const item = { ...question, options: [...question.options, { label: '다른 선택', value: '다른 선택' }], status: 'answered' as const, resolved: true, selectedOption: '선택' };
+  render(<EditQuestionsCard items={[item]} showChoicesOnAnswer editBusy={false} onAnswerEditQuestion={vi.fn()} />);
+  expect(screen.getByRole('button', { name: '선택', pressed: true })).toHaveClass('selected');
+  expect(screen.getByRole('button', { name: '다른 선택', pressed: false })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '직접 입력' })).toBeInTheDocument();
+});
