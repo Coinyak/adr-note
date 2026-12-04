@@ -1,4 +1,5 @@
 import type { ClarificationValue, EditQuestionItem } from '../types/adr';
+import { isDirectEntryOption } from '../utils/clarificationOptions';
 
 const clean = (s?: string) => (s ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
 const drug = (q: EditQuestionItem) => q.targetDrug;
@@ -16,7 +17,7 @@ function identity(q: EditQuestionItem): string {
 }
 export function normalizeClarificationQuestions(items: EditQuestionItem[] = [], legacyStrings: string[] = []): EditQuestionItem[] {
   const all: EditQuestionItem[] = [...items.filter(q => q && typeof q.question === 'string' && q.question.trim() && Array.isArray(q.options)), ...legacyStrings.filter(s => typeof s === 'string' && s.trim() && !items.some(q => clean(q.question) === clean(s))).map(question => ({ id: '', question, options: [] }))];
-  return all.map(q => ({ ...q, id: `cq_${identity(q)}`, status: q.status || (q.resolved ? 'answered' : 'open') }));
+  return all.map(q => ({ ...q, options: q.options.filter(option => !isDirectEntryOption(option)), id: `cq_${identity(q)}`, status: q.status || (q.resolved ? 'answered' : 'open') }));
 }
 export function mergeClarificationQuestions(previous: EditQuestionItem[], incoming: EditQuestionItem[]): EditQuestionItem[] {
   const old = normalizeClarificationQuestions(previous), fresh = normalizeClarificationQuestions(incoming);
@@ -24,20 +25,21 @@ export function mergeClarificationQuestions(previous: EditQuestionItem[], incomi
   for (const q of fresh) {
     const index = merged.findIndex(p => identity(p) === identity(q));
     if (index < 0) merged.push(q);
-    else { const p = merged[index]; const options = q.options.map(o => ({ ...o, preview: o.preview || p.options.find(old => old.value === o.value)?.preview })); const selected = p.options.find(o => o.value === p.selectedOption); if (selected && !options.some(o => o.value === selected.value)) options.push({ ...selected, preview: selected.preview }); merged[index] = { ...q, id: p.id, status: p.status, resolved: p.resolved, selectedOption: p.selectedOption, answerValue: p.answerValue, answerSource: p.answerSource, supplementalQuote: p.supplementalQuote, supplemental: q.supplemental ?? p.supplemental, options }; }
+    else { const p = merged[index]; const options = q.options.map(o => ({ ...o, preview: o.preview || p.options.find(old => old.value === o.value)?.preview })); const selected = p.options.find(o => o.value === p.selectedOption); if (selected && !options.some(o => o.value === selected.value)) options.push({ ...selected, preview: selected.preview }); for (const value of p.selectedOptions || []) { const saved = p.options.find(o => o.value === value); if (saved && !options.some(o => o.value === value)) options.push({ ...saved, preview: saved.preview }); } merged[index] = { ...q, id: p.id, status: p.status, resolved: p.resolved, selectedOption: p.selectedOption, selectedOptions: p.selectedOptions, answerValue: p.answerValue, answerSource: p.answerSource, supplementalQuote: p.supplementalQuote, supplemental: q.supplemental ?? p.supplemental, options }; }
   }
   return merged;
 }
 function update(items: EditQuestionItem[], id: string, patch: Partial<EditQuestionItem>) { return items.map(q => q.id === id ? { ...q, ...patch } : q); }
-export function setClarificationAnswer(items: EditQuestionItem[], id: string, selectedOption: string, answerValue?: ClarificationValue): EditQuestionItem[] {
+export function setClarificationAnswer(items: EditQuestionItem[], id: string, selectedOption: string, answerValue?: ClarificationValue, selectedOptions?: string[]): EditQuestionItem[] {
   return items.map(q => {
     if (q.id !== id) return q;
     const validated = q.options.find(o => o.value === selectedOption && o.structuredValue && answerValue && o.structuredValue.kind === answerValue.kind && o.structuredValue.value === answerValue.value)?.structuredValue;
-    return { ...q, status: 'answered', resolved: true, selectedOption, answerValue: validated, answerSource: 'user' };
+    const choices = q.slot === 'attribution' && q.allowMultiple && selectedOptions?.length ? [...new Set(selectedOptions.filter(value => q.options.some(option => option.value === value)))] : undefined;
+    return { ...q, status: 'answered', resolved: true, selectedOption, selectedOptions: choices?.length ? choices : undefined, answerValue: validated, answerSource: 'user' };
   });
 }
 export function deferClarificationQuestion(items: EditQuestionItem[], id: string): EditQuestionItem[] { return update(items, id, { status: 'deferred', resolved: false }); }
-export function markClarificationUnknown(items: EditQuestionItem[], id: string): EditQuestionItem[] { return update(items, id, { status: 'unknown', resolved: true, selectedOption: undefined, answerValue: undefined, answerSource: 'user' }); }
+export function markClarificationUnknown(items: EditQuestionItem[], id: string): EditQuestionItem[] { return update(items, id, { status: 'unknown', resolved: true, selectedOption: undefined, selectedOptions: undefined, answerValue: undefined, answerSource: 'user' }); }
 export function orderClarificationQuestions(items: EditQuestionItem[]): EditQuestionItem[] {
   const ranks = { reopened: 0, open: 1, deferred: 2, unknown: 3, answered: 4, not_applicable: 5 };
   const impact = (q: EditQuestionItem) => /안전|safety/i.test(q.impact || '') ? 0 : /등급|grade/i.test(q.impact || '') ? 1 : 2;

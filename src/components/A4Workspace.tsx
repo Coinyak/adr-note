@@ -92,7 +92,7 @@ interface A4WorkspaceProps {
   onUpdateCase: (updater: (prev: AdrCase) => AdrCase, pushUndo?: boolean) => void;
   onRunEdit: () => void;
   onRunReview: () => void;
-  onAnswerEditQuestion: (id: string, answer: string, option?: EditQuestionOption, source?: import('../types/adr').EditQuestionItem['answerSource'], quote?: string) => void;
+  onAnswerEditQuestion: (id: string, answer: string, option?: EditQuestionOption, source?: import('../types/adr').EditQuestionItem['answerSource'], quote?: string, selectedOptions?: string[]) => void;
   onApplyAnswer: (id: string) => boolean;
   reviewBusy?: boolean;
   editBusy?: boolean;
@@ -1964,7 +1964,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
       )}
 
       <div className="a4-clarification-dock">
-      {curStep >= 2 && activeQuestion && <EditQuestionsCard showChoicesOnAnswer progress={questionProgress} onNext={priorityAnswerId && orderedQuestions.some(q => q.status === 'open' || q.status === 'reopened') ? () => setPriorityAnswerId(null) : undefined} items={[activeQuestion]} editBusy={editBusy} onAnswerEditQuestion={(id, answer, option, source, quote) => { setPriorityAnswerId(id); onAnswerEditQuestion(id, answer, option, source, quote); }} onApplyAnswer={id => { if (onApplyAnswer(id)) setPriorityAnswerId(null); }} />}
+      {curStep >= 2 && activeQuestion && <EditQuestionsCard collapsible evidence={curCase.evidence} showChoicesOnAnswer progress={questionProgress} onNext={priorityAnswerId && orderedQuestions.some(q => q.status === 'open' || q.status === 'reopened') ? () => setPriorityAnswerId(null) : undefined} items={[activeQuestion]} editBusy={editBusy} onAnswerEditQuestion={(id, answer, option, source, quote, selectedOptions) => { setPriorityAnswerId(id); onAnswerEditQuestion(id, answer, option, source, quote, selectedOptions); }} onApplyAnswer={id => { if (onApplyAnswer(id)) setPriorityAnswerId(null); }} />}
       </div>
     </section>
   );

@@ -1,3 +1,4 @@
+import { isDirectEntryOption } from './clarificationOptions';
 import {
   KAERS_DRUG_ACTIONS,
   KAERS_OUTCOMES,
@@ -370,13 +371,16 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
       const question = asTrimmedString(itemObj.question) || asTrimmedString(itemObj.title) || asTrimmedString(itemObj.text);
       if (!question) continue;
       const reason = asTrimmedString(itemObj.reason) || undefined;
-      const rawOptions = Array.isArray(itemObj.options) ? itemObj.options : [];
+      const candidates = itemObj.slot === 'attribution' && Array.isArray(itemObj.candidates) ? [...new Set(itemObj.candidates.filter((value): value is string => typeof value === 'string' && !!value.trim() && !/(?:만$|모두|둘 다|보류|모름|직접 입력)/.test(value.trim())).map(value => value.trim()))] : [];
+      const rawOptions = candidates.length ? candidates : Array.isArray(itemObj.options) ? itemObj.options : [];
       if (itemObj.options !== undefined && !Array.isArray(itemObj.options)) partial = true;
       const options: EditQuestionOption[] = [];
+      let directEntryCount = 0;
       for (const opt of rawOptions) {
         if (typeof opt === 'string') {
           const val = opt.trim();
-          if (val) options.push({ label: val, value: val });
+          if (val && isDirectEntryOption({ label: val, value: val })) directEntryCount++;
+          else if (val) options.push({ label: val, value: val });
           continue;
         }
         if (!opt || typeof opt !== 'object') continue;
@@ -384,6 +388,7 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
         const label = asTrimmedString(optObj.label) || asTrimmedString(optObj.value);
         const value = asTrimmedString(optObj.value) || label;
         if (!label || !value) continue;
+        if (isDirectEntryOption({ label, value })) { directEntryCount++; continue; }
         const replaceOrig = asTrimmedString(optObj.replaceOrig) || undefined;
         const rawTarget = asTrimmedString(optObj.target) as EditQuestionOption['target'];
         const target = rawTarget && normalizedTargets.has(rawTarget) ? rawTarget : undefined;
@@ -402,11 +407,14 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
           ...(target ? { target } : {}),
         });
       }
-      if (options.length !== rawOptions.length) partial = true;
+      const target = asTrimmedString(itemObj.targetDrug);
+      const exactTarget = itemObj.slot === 'attribution' && !!target && options.length === 1 && options[0].label === target && options[0].value === target;
+      if (options.length + directEntryCount !== rawOptions.length) partial = true;
       questionItems.push({
         id: `eq_${qi}`,
         question,
         ...(reason ? { reason } : {}),
+        ...(candidates.length || exactTarget ? { allowMultiple: true } : {}),
         ...Object.fromEntries(['slot', 'purpose', 'impact', 'targetDrug', 'targetAdr', 'evidenceQuote', 'whyItMatters'].flatMap(key => asTrimmedString(itemObj[key]) ? [[key, asTrimmedString(itemObj[key])]] : [])),
         ...(typeof itemObj.supplemental === 'boolean' ? { supplemental: itemObj.supplemental } : {}),
         options,

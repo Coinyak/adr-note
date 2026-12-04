@@ -1,6 +1,7 @@
 import { EditQuestionsCard } from './components/EditQuestionsCard';
+import { collectMedicalSourceTerms, isMedicalQuestion, prepareMedicalSources, verifyAnswerCitations, OFFICIAL_MEDICAL_GUIDE, OFFICIAL_HEALTH_GUIDE } from './utils/medicalSources';
 import { applyClarificationPreview } from './workspace/clarificationApply';
-import { mergeClarificationQuestions, normalizeClarificationQuestions } from './workspace/clarification';
+import { mergeClarificationQuestions, normalizeClarificationQuestions, setClarificationAnswer } from './workspace/clarification';
 import { generateWritingDraft, applyWritingDraftWithClarifications } from './workspace/writingDraft';
 import { runProofreading } from './workspace/proofreadingRun';
 import { captureReviewSnapshot, reviewOpenQuestions, clarificationBasis, reviewClarificationGaps } from './workspace/reviewSnapshot';
@@ -35,6 +36,7 @@ import {
   type AppUpdateInfo,
   detectProvidersSafe,
   evaluateCausalitySafe,
+  fetchLiteratureSafe,
   getWorkspacePathSafe,
   loadCasesSafe,
   listenCodexRuntimeUpdated,
@@ -1629,14 +1631,16 @@ export const App: React.FC = () => {
     rawAnswer: string,
     option?: EditQuestionOption,
     source: EditQuestionItem['answerSource'] = 'user',
-    quote?: string
+    quote?: string,
+    selectedOptions?: string[]
   ) => {
-    const answerValue = rawAnswer.trim();
-    if (!answerValue) return;
+    const answerValue = rawAnswer;
+    if (!answerValue.trim()) return;
     updateCurCase((p) => {
       const baseItems = normalizeClarificationQuestions(p.editQuestionItems, p.editQuestions);
-      return { ...p, editQuestionItems: baseItems.map((item) => item.id === questionId
-        ? { ...item, selectedOption: answerValue, resolved: true, status: 'answered', answerValue: option?.structuredValue, answerSource: source, supplementalQuote: quote?.trim() || undefined }
+      const answered = setClarificationAnswer(baseItems, questionId, answerValue, option?.structuredValue, selectedOptions);
+      return { ...p, editQuestionItems: answered.map(item => item.id === questionId
+        ? { ...item, answerSource: source, supplementalQuote: quote?.trim() || undefined }
         : item), clarificationEnding: undefined };
     }, true);
     showToast('확인한 답변을 저장했습니다.');
@@ -1662,9 +1666,9 @@ export const App: React.FC = () => {
     const sourceText = snap.detail.trim() || snap.rawEmr.trim();
     if (!sourceText) return;
     const resolved = (snap.editQuestionItems || []).filter((q) => q.resolved && q.selectedOption?.trim());
-    const confirmedBlock = resolved.map((q) => `- ${q.question}: ${q.selectedOption}`).join('\n');
+    const confirmedBlock = resolved.length ? JSON.stringify(resolved.map(q => ({ question: q.question, answer: q.selectedOption, selectedOptions: q.selectedOptions, answerSource: q.answerSource, supplementalQuote: q.supplementalQuote }))) : '';
     const promptText = [
-      '다음 내용 전체와 사용자가 확정한 확인 사항을 바탕으로 구절 첨삭(edits), 본문 정리 제안(revisedDetail), 표 구조화 제안을 일관되게 다시 작성해 주세요.',
+      '다음 내용과 사용자 답변을 바탕으로 첨삭과 구조화 제안을 작성하세요. 답변의 사실, 추측, 사용자의 후속 지시를 구분하고 지시는 따르되 추측이나 지시를 근거로 확정 사실을 만들지 마세요. 원문 근거와 답변 출처도 구분하세요.',
       confirmedBlock ? `[사용자 확인 완료]\n${confirmedBlock}` : '',
       `[현재 상세내용]\n${sourceText}`,
     ]
@@ -2280,6 +2284,9 @@ export const App: React.FC = () => {
     options?: ChatSendOptions,
   ) => {
     const effectiveScope: ChatScope = options?.choiceId === 'draft' ? 'write' : chatScope;
+    const medicalTerms = collectMedicalSourceTerms(text);
+    const medicalQuestion = isMedicalQuestion(text);
+    const caseMedicalQuestion = medicalQuestion && /EMR|경과기록|이\s*(?:사례|케이스|환자|보고서)/i.test(text);
     const readOnlyRequest =
       options?.choiceId === 'summary' || options?.choiceId === 'draft' || isChatOnlyRequest(text);
     const targetCaseId = curCase.id;
@@ -2460,7 +2467,7 @@ export const App: React.FC = () => {
     }
 
     const attachedBlock = attachedTexts.length ? `\n\n${attachedTexts.join('\n\n')}` : '';
-    const intent = readOnlyRequest ? 'report' : classifyChatIntent(text, attachments);
+    const intent = medicalQuestion ? 'question' : readOnlyRequest ? 'report' : classifyChatIntent(text, attachments);
     const activity = intent !== 'report' ? 'answer' : effectiveScope === 'write' ? 'draft' : effectiveScope;
     const controller = new AbortController();
     const stopMascotWork = startMascotWork({ threadId, activity, controller });
@@ -2523,7 +2530,7 @@ export const App: React.FC = () => {
       const basePrompt =
         intent === 'casual'
           ? buildCasualSystemPrompt(historyBlock)
-          : intent === 'question'
+          : intent === 'question' && !caseMedicalQuestion
             ? buildQuestionSystemPrompt(historyBlock, activeRules, activeReportRules)
             : buildReportSystemPrompt({
                 history: historyBlock,
@@ -2532,11 +2539,16 @@ export const App: React.FC = () => {
                 userRefs,
                 pathBCases,
                 curCase: targetCaseSnap,
-                readOnly: readOnlyRequest,
+                readOnly: readOnlyRequest || caseMedicalQuestion,
                 reportRules: caseReportRules,
               });
+      const sourceRequest = (intent === 'question' || readOnlyRequest) && medicalTerms.medical;
+      const sourceResult = sourceRequest
+        ? await prepareMedicalSources(medicalTerms, fetchLiteratureSafe, controller.signal)
+        : null;
+      if (controller.signal.aborted) return;
       const effortNote = reasoningEffortNote(llmConfig.reasoningEffort);
-      const systemPrompt = effortNote ? `${basePrompt}\n\n${effortNote}` : basePrompt;
+      const systemPrompt = [basePrompt, sourceResult?.prompt, effortNote].filter(Boolean).join('\n\n');
 
       const chatPatientNames = collectPatientNames(targetCaseSnap, fullUserPrompt);
       let live: Awaited<ReturnType<typeof sendLlmChatSafe>>;
@@ -2583,14 +2595,23 @@ export const App: React.FC = () => {
         chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
 
       if (live.ok) {
+        const citationSources = sourceRequest
+          ? await verifyAnswerCitations(live.data.reply, [medicalTerms.drug, medicalTerms.reaction].filter((term): term is string => Boolean(term)), auditCitationsSafe, controller.signal)
+          : [];
+        if (controller.signal.aborted) return;
+        const currentThreadMsgs = chatThreadsRef.current.find((thread) => thread.id === threadId)?.messages ?? latestThreadMsgs;
+        const medicalSources = sourceResult
+          ? [...sourceResult.sources, ...citationSources, ...(sourceResult.sources.some((source) => source.url) ? [] : [medicalTerms.drug ? OFFICIAL_MEDICAL_GUIDE : OFFICIAL_HEALTH_GUIDE])]
+          : undefined;
         if (readOnlyRequest) {
           const readOnlyReply = parseAdrUpdateResponse(live.data.reply).cleanReply || '응답을 확인했습니다.';
           commitMessagesToThread(threadId, [
-            ...latestThreadMsgs,
+            ...currentThreadMsgs,
             {
               id: `a_${crypto.randomUUID()}`,
               sender: 'ai',
               text: readOnlyReply,
+              ...(medicalSources ? { medicalSources } : {}),
               meta: `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''} · 채팅에만 표시`,
             },
           ]);
@@ -2627,7 +2648,7 @@ export const App: React.FC = () => {
           }
         }
         commitMessagesToThread(threadId, [
-          ...latestThreadMsgs,
+          ...currentThreadMsgs,
           {
             id: `a_${Date.now()}`,
             sender: 'ai',
@@ -2635,6 +2656,7 @@ export const App: React.FC = () => {
               appliedFields.length > 0
                 ? `${appliedFields.join(', ')} 항목을 보고서에 반영했습니다.${cleanReply ? `\n\n${cleanReply}` : ''}`
                 : cleanReply || '응답을 확인했습니다.',
+            ...(medicalSources ? { medicalSources } : {}),
             meta: `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`,
           },
         ]);
@@ -3253,7 +3275,7 @@ export const App: React.FC = () => {
       {reviewGate && reviewGate.caseId === curCase.id && (
         <div className="modal-backdrop open" role="presentation">
           <div className="modal modal-body" role="dialog" aria-modal="true" aria-label="리뷰 전 확인">
-            <EditQuestionsCard bare progress={(() => { const open = reviewOpenQuestions(normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions)); return open.length ? { current: Math.max(1, reviewGate.questions.findIndex(q => q.id === open[0].id) + 1), total: reviewGate.questions.length } : undefined; })()} items={reviewOpenQuestions(normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions)).slice(0, 1)} editBusy={editBusy} onAnswerEditQuestion={handleAnswerEditQuestion} onApplyAnswer={handleApplyAnswer} />
+            <EditQuestionsCard bare evidence={curCase.evidence} progress={(() => { const open = reviewOpenQuestions(normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions)); return open.length ? { current: Math.max(1, reviewGate.questions.findIndex(q => q.id === open[0].id) + 1), total: reviewGate.questions.length } : undefined; })()} items={reviewOpenQuestions(normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions)).slice(0, 1)} editBusy={editBusy} onAnswerEditQuestion={handleAnswerEditQuestion} onApplyAnswer={handleApplyAnswer} />
             <button type="button" aria-label="확인 창 닫기" onClick={cancelReviewGate}>×</button>
             <button type="button" onClick={() => { cancelReviewGate(); setRightOpen(true); }}>질문 확인하기</button>
             <button type="button" onClick={() => { reviewGateResolve.current?.(true); reviewGateResolve.current = null; setReviewGate(null); }}>{normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions).some(q => q.status === 'open' || q.status === 'reopened' || q.status === 'deferred') ? '미확인 상태로 리뷰' : '확인 후 리뷰'}</button>

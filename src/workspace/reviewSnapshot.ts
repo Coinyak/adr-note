@@ -47,7 +47,7 @@ export function reviewOpenQuestions(items: EditQuestionItem[]): EditQuestionItem
 }
 
 export function clarificationBasis(c: AdrCase): string {
-  return clarificationCoverageFingerprint(JSON.stringify([c.detail, c.rawEmr, c.opinion, c.meta, c.adrRows, c.suspectRows, c.concomRows, (c.editQuestionItems || []).filter(q => q.status === 'answered' || q.status === 'unknown').map(q => [q.id, q.selectedOption, q.answerValue, q.answerSource, q.supplementalQuote, q.status])]));
+  return clarificationCoverageFingerprint(JSON.stringify([c.detail, c.rawEmr, c.opinion, c.meta, c.adrRows, c.suspectRows, c.concomRows, (c.editQuestionItems || []).filter(q => q.status === 'answered' || q.status === 'unknown').map(q => [q.id, q.selectedOption, q.selectedOptions, q.answerValue, q.answerSource, q.supplementalQuote, q.status])]));
 }
 /** Facts extracted against an earlier report must not survive edits to that report. */
 export function invalidateChangedClarificationFacts(previous: AdrCase, next: AdrCase): AdrCase {

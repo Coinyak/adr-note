@@ -20,20 +20,16 @@ test('one click saves the choice and keeps a raised selected answer with an expl
   expect(apply).toHaveBeenCalledWith('q');
 });
 
-test('direct input focuses and saves on Enter with optional evidence', () => {
+test('direct input focuses and saves on Enter as plain text', () => {
   const answer = vi.fn();
   render(<EditQuestionsCard items={[question]} editBusy={false} onAnswerEditQuestion={answer} />);
   expect(screen.queryByRole('textbox', { name: '합성 질문? 직접 입력' })).not.toBeInTheDocument();
-  const evidence = screen.getByText('근거').closest('details')!;
-  fireEvent.click(within(evidence).getByText('근거'));
-  fireEvent.change(within(evidence).getByLabelText('합성 질문? 답변 출처'), { target: { value: 'chart' } });
-  fireEvent.change(within(evidence).getByLabelText('합성 질문? 추가 근거'), { target: { value: '합성 근거' } });
   fireEvent.click(screen.getByRole('button', { name: '직접 입력' }));
   const input = screen.getByRole('textbox', { name: '합성 질문? 직접 입력' });
   expect(input).toHaveFocus();
-  fireEvent.change(input, { target: { value: '직접 답변' } });
+  fireEvent.change(input, { target: { value: '  직접 답변  ' } });
   fireEvent.submit(input.closest('form')!);
-  expect(answer).toHaveBeenCalledWith('q', '직접 답변', undefined, 'chart', '합성 근거');
+  expect(answer).toHaveBeenCalledWith('q', '  직접 답변  ', undefined, 'user', '');
 });
 
 test('questions without options show direct input immediately', () => {
@@ -84,13 +80,77 @@ test('dock retains a saved custom answer and prefills it for editing', () => {
   expect(screen.getByRole('textbox', { name: '합성 질문? 직접 입력' })).toHaveValue('합성 직접 답변');
 });
 
-test('evidence disclosure shows both distinct rationale fields without duplicates', () => {
+test('rationale appears below the question without evidence controls', () => {
   const item = { ...question, reason: '기록이 서로 다릅니다.', whyItMatters: '평가에 영향을 줍니다.' };
-  const { rerender } = render(<EditQuestionsCard items={[item]} editBusy={false} onAnswerEditQuestion={vi.fn()} />);
-  const evidence = screen.getByText('근거').closest('details')!;
-  fireEvent.click(within(evidence).getByText('근거'));
-  expect(within(evidence).getByText(item.reason)).toBeVisible();
-  expect(within(evidence).getByText(item.whyItMatters)).toBeVisible();
-  rerender(<EditQuestionsCard items={[{ ...item, whyItMatters: item.reason }]} editBusy={false} onAnswerEditQuestion={vi.fn()} />);
-  expect(within(evidence).getAllByText(item.reason)).toHaveLength(1);
+  render(<EditQuestionsCard items={[item]} editBusy={false} onAnswerEditQuestion={vi.fn()} />);
+  expect(screen.getByText(item.whyItMatters)).toBeVisible();
+  expect(screen.queryByText(/왜 묻는지/)).not.toBeInTheDocument();
+  expect(screen.queryByText('근거')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText(/답변 출처|추가 근거/)).not.toBeInTheDocument();
+});
+
+test('suspect drug options toggle independently and save together', () => {
+  const answer = vi.fn();
+  const item = { ...question, slot: 'attribution', allowMultiple: true, options: [{ label: '약 A', value: 'A' }, { label: '약 B', value: 'B' }] };
+  render(<EditQuestionsCard items={[item]} editBusy={false} onAnswerEditQuestion={answer} />);
+  fireEvent.click(screen.getByRole('button', { name: '약 A' }));
+  fireEvent.click(screen.getByRole('button', { name: '약 B' }));
+  expect(screen.getByRole('button', { name: '약 A', pressed: true })).toHaveClass('selected');
+  expect(screen.getByRole('button', { name: '약 B', pressed: true })).toHaveClass('selected');
+  expect(answer).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '선택 저장' }));
+  expect(answer).toHaveBeenCalledWith('q', 'A, B', undefined, 'user', '', ['A', 'B']);
+  expect(within(screen.getByRole('button', { name: '직접 입력' })).getByText('3')).toBeInTheDocument();
+});
+
+test('collapse and expand preserves the direct input draft', () => {
+  render(<EditQuestionsCard items={[question]} collapsible editBusy={false} onAnswerEditQuestion={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: '직접 입력' }));
+  fireEvent.change(screen.getByRole('textbox', { name: '합성 질문? 직접 입력' }), { target: { value: '아직 저장하지 않은 답변' } });
+  fireEvent.click(screen.getByRole('button', { name: '질문 접기' }));
+  expect(screen.getByRole('button', { name: '질문 펼치기' })).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '질문 펼치기' }));
+  expect(screen.getByRole('textbox', { name: '합성 질문? 직접 입력' })).toHaveValue('아직 저장하지 않은 답변');
+});
+
+test('older attribution questions remain single choice', () => {
+  const answer = vi.fn();
+  const item = { ...question, slot: 'attribution' };
+  render(<EditQuestionsCard items={[item]} editBusy={false} onAnswerEditQuestion={answer} />);
+  fireEvent.click(screen.getByRole('button', { name: '선택' }));
+  expect(answer).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('button', { name: '선택 저장' })).not.toBeInTheDocument();
+});
+
+test('saved multiple selections remain selected', () => {
+  const item = { ...question, slot: 'attribution', allowMultiple: true, options: [{ label: '약 A', value: 'A' }, { label: '약 B', value: 'B' }], selectedOption: 'A, B', selectedOptions: ['A', 'B'], status: 'answered' as const };
+  render(<EditQuestionsCard items={[item]} showChoicesOnAnswer editBusy={false} onAnswerEditQuestion={vi.fn()} />);
+  expect(screen.getByRole('button', { name: '약 A', pressed: true })).toHaveClass('selected');
+  expect(screen.getByRole('button', { name: '약 B', pressed: true })).toHaveClass('selected');
+  expect(screen.queryByText('직접 입력한 답변')).not.toBeInTheDocument();
+});
+
+test('saved multi-select follows newer answers from another view', () => {
+  const answer = vi.fn();
+  const item = { ...question, slot: 'attribution', allowMultiple: true, options: [{ label: '약 A', value: 'A' }, { label: '약 B', value: 'B' }] };
+  const { rerender } = render(<EditQuestionsCard items={[item]} showChoicesOnAnswer editBusy={false} onAnswerEditQuestion={answer} />);
+  fireEvent.click(screen.getByRole('button', { name: '약 A' }));
+  fireEvent.click(screen.getByRole('button', { name: '선택 저장' }));
+  rerender(<EditQuestionsCard items={[{ ...item, status: 'answered', selectedOptions: ['B'], selectedOption: 'B' }]} showChoicesOnAnswer editBusy={false} onAnswerEditQuestion={answer} />);
+  expect(screen.getByRole('button', { name: '약 A', pressed: false })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '약 B', pressed: true })).toBeInTheDocument();
+});
+
+test('changing a saved answer does not assign its old record source to the new answer', () => {
+  const answer = vi.fn();
+  const revised = { label: '새 답변', value: '새 답변' };
+  const saved: EditQuestionItem = {
+    ...question, status: 'answered', selectedOption: '선택', answerSource: 'chart',
+    supplementalQuote: '합성 이전 기록', options: [...question.options, revised],
+  };
+  render(<EditQuestionsCard items={[saved]} editBusy={false} onAnswerEditQuestion={answer} />);
+  fireEvent.click(screen.getByRole('button', { name: '변경' }));
+  fireEvent.click(screen.getByRole('button', { name: '새 답변' }));
+  expect(answer).toHaveBeenCalledWith('q', '새 답변', revised, 'user', '');
 });

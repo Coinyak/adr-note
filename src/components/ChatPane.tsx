@@ -1,3 +1,4 @@
+import { safeMedicalSourceUrl } from '../utils/medicalSources';
 import React, { useEffect, useRef, useState } from 'react';
 import type {
   ChatChoiceId,
@@ -473,6 +474,18 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                       </button>
                     )}
                   </>
+                )}
+                {m.sender === 'ai' && m.medicalSources && (
+                  <div role="region" aria-label="의학 출처 확인">
+                    <strong>출처 확인</strong>
+                    <div>안내 링크와 성분 문헌은 답변의 각 주장이나 제품 동일성을 확인한 근거가 아닙니다.</div>
+                    <ul>{m.medicalSources.map((source, index) => {
+                      const url = safeMedicalSourceUrl(source.url);
+                      return <li key={index}>{url
+                        ? <a href={url} target="_blank" rel="noopener noreferrer">{source.label}</a>
+                        : source.label}</li>;
+                    })}</ul>
+                  </div>
                 )}
                 {m.choicePrompt && (
                   <ChatChoiceCard messageId={m.id} prompt={m.choicePrompt} onResolve={onResolveChoice} />

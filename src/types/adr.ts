@@ -100,6 +100,7 @@ export interface ChatMessage {
   choicePrompt?: ChatChoicePrompt;
   fieldJumps?: ChatFieldJump[];
   literatureRetry?: ChatLiteratureRetry;
+  medicalSources?: Array<{ label: string; url?: string }>;
   proposalCards?: ChatProposalCardItem[];
   undoAction?: ChatUndoAction;
 }
@@ -294,6 +295,8 @@ export interface EditQuestionItem {
   reason?: string;
   options: EditQuestionOption[];
   selectedOption?: string;
+  selectedOptions?: string[];
+  allowMultiple?: boolean;
   resolved?: boolean;
   status?: ClarificationStatus;
   slot?: string;
