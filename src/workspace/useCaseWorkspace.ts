@@ -163,7 +163,8 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
   const updateCaseById = (
     targetId: string,
     updater: (prev: AdrCase) => AdrCase,
-    pushUndo = false
+    pushUndo = false,
+    appliedQuestionId?: string
   ) => {
     if (pushUndo) {
       const currentTarget = casesRef.current.find((c) => c.id === targetId);
@@ -179,7 +180,7 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
     setCases((prev) =>
       prev.map((c) => {
         if (c.id !== targetId) return c;
-        const next = invalidateChangedClarificationFacts(c, updater(c));
+        const next = reconcileCaseClarifications(c, invalidateChangedClarificationFacts(c, updater(c)), appliedQuestionId);
         const hasRealContent = Boolean(
           next.title.trim() ||
             next.detail.trim() ||
@@ -200,8 +201,8 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
     );
   };
 
-  const updateCurCase = (updater: (prev: AdrCase) => AdrCase, pushUndo = false) => {
-    updateCaseById(curCase.id, updater, pushUndo);
+  const updateCurCase = (updater: (prev: AdrCase) => AdrCase, pushUndo = false, appliedQuestionId?: string) => {
+    updateCaseById(curCase.id, updater, pushUndo, appliedQuestionId);
   };
 
   const saveCurrentCase = useCallback(async () => {
@@ -328,4 +329,4 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
     handleUndoDelete, saveCurrentCase, saveFailures, retryFailedSaves, flushPendingSaves, closeBlocked, discardAndClose,
   };
 }
-import { invalidateChangedClarificationFacts } from './reviewSnapshot';
+import { invalidateChangedClarificationFacts, reconcileCaseClarifications } from './reviewSnapshot';

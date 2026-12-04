@@ -4881,8 +4881,11 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       expect(within(a4Sheet).getByText(/5\. 의심의약품/)).toBeInTheDocument();
 
       fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
-      expect(screen.getByRole('dialog', { name: '리뷰 전 확인' })).toBeInTheDocument();
+      const reviewGate = screen.getByRole('dialog', { name: '리뷰 전 확인' });
+      expect(reviewGate).toBeInTheDocument();
       expect(chat).toHaveBeenCalledTimes(1);
+      fireEvent.click(within(reviewGate).getByRole('button', { name: '합성진통서방정 세미' }));
+      expect(within(reviewGate).getByRole('button', { name: '확인 후 리뷰' })).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: '확인 창 닫기' }));
 
       // 선택지 클릭 시 확정 표시 + 재첨삭 버튼 활성화

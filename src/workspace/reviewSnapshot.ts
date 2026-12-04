@@ -1,20 +1,45 @@
 import { continuedActionState } from './clarificationApply';
-import { clarificationCoverageFingerprint, normalizeClarificationQuestions } from './clarification';
+import { clarificationCoverageFingerprint, normalizeClarificationQuestions, reconcileClarificationsForDocumentChange } from './clarification';
 import type { AdrCase, EditQuestionItem } from '../types/adr';
 import { computeReviewHash } from '../utils/adrUpdate';
 
 /** Capture all user-editable inputs that a review may otherwise overwrite. */
 export function captureReviewSnapshot(source: AdrCase): (current: AdrCase) => boolean {
   const hash = computeReviewHash(source);
+  const rawEmr = source.rawEmr;
   const evaluation = JSON.stringify(source.evalSummary);
   const proposals = JSON.stringify(source.pendingProposals || []);
   const evidence = JSON.stringify(source.evidence);
   const questions = JSON.stringify([source.editQuestionItems || [], source.editQuestions || []]);
-  return (current) => computeReviewHash(current) !== hash ||
+  return (current) => computeReviewHash(current) !== hash || current.rawEmr !== rawEmr ||
     JSON.stringify(current.evalSummary) !== evaluation ||
     JSON.stringify(current.pendingProposals || []) !== proposals ||
     JSON.stringify(current.evidence) !== evidence ||
     JSON.stringify([current.editQuestionItems || [], current.editQuestions || []]) !== questions;
+}
+
+/** Reopen prior answers affected by edits from any document mutation path. */
+export function reconcileCaseClarifications(previous: AdrCase, next: AdrCase, appliedQuestionId?: string): AdrCase {
+  if (previous.detail === next.detail && previous.rawEmr === next.rawEmr && JSON.stringify([previous.suspectRows, previous.concomRows, previous.adrRows]) === JSON.stringify([next.suspectRows, next.concomRows, next.adrRows])) return next;
+  const before = normalizeClarificationQuestions(previous.editQuestionItems, previous.editQuestions);
+  if (!before.length) return next;
+  let questions = normalizeClarificationQuestions(next.editQuestionItems, next.editQuestions);
+  for (const field of ['detail', 'rawEmr'] as const) {
+    questions = reconcileClarificationsForDocumentChange(questions, previous[field], next[field]).questions;
+  }
+  const key = (value: string) => value.trim().normalize('NFKC').toLowerCase();
+  const matchingRows = (c: AdrCase, drug: string, adr: string) => JSON.stringify([
+    drug ? [...c.suspectRows, ...c.concomRows].filter(r => key(r.drug) === key(drug)) : [...c.suspectRows, ...c.concomRows],
+    adr ? c.adrRows.filter(r => key(r.term) === key(adr)) : c.adrRows,
+  ]);
+  questions = questions.map(q => {
+    const prior = before.find(item => item.id === q.id);
+    if (!prior || (prior.status !== 'answered' && prior.status !== 'unknown')) return q;
+    if (q.id === appliedQuestionId && prior.status === 'answered') return { ...q, status: prior.status, resolved: prior.resolved };
+    return matchingRows(previous, q.targetDrug || '', q.targetAdr || '') !== matchingRows(next, q.targetDrug || '', q.targetAdr || '')
+      ? { ...q, status: 'reopened' as const, resolved: false } : q;
+  });
+  return { ...next, editQuestionItems: questions };
 }
 
 export function reviewOpenQuestions(items: EditQuestionItem[]): EditQuestionItem[] {

@@ -668,6 +668,7 @@ export const App: React.FC = () => {
   };
 
   const changeStep = (nextStep: WorkflowStep) => {
+    if (nextStep < curStep) cancelReviewGate();
     setCurStep(nextStep);
     setChatScope(nextStep === 1 ? 'write' : nextStep === 2 ? 'edit' : 'review');
     setPendingStepConfirm(null);
@@ -817,6 +818,7 @@ export const App: React.FC = () => {
   };
 
   const handleGoHome = () => {
+    cancelReviewGate();
     invalidateEvidenceRequests();
     const isDiscardedBlank = (c: AdrCase) =>
       c.isBlank &&
@@ -1641,13 +1643,19 @@ export const App: React.FC = () => {
   };
 
   const handleQuestionStatus = (id: string, status: 'unknown' | 'deferred') => updateCurCase(p => ({ ...p, editQuestionItems: status === 'unknown' ? markClarificationUnknown(normalizeClarificationQuestions(p.editQuestionItems, p.editQuestions), id) : deferClarificationQuestion(normalizeClarificationQuestions(p.editQuestionItems, p.editQuestions), id), clarificationEnding: undefined }), true);
-  const handleApplyAnswer = (id: string) => updateCurCase(p => {
+  const handleApplyAnswer = (id: string) => {
+    const current = getCaseById(curCase.id) || curCase;
+    const question = normalizeClarificationQuestions(current.editQuestionItems, current.editQuestions).find(item => item.id === id);
+    const selected = question?.options.filter(item => item.value === question.selectedOption) || [];
+    const option = question?.status === 'answered' && selected.length === 1 ? selected[0] : undefined;
+    const preview = option?.preview || (option?.replaceOrig && (!option.target || option.target === 'detail') ? { target: 'detail' as const, field: 'detail', before: option.replaceOrig, after: option.value } : option?.replaceOrig && (option.target === 'suspect' || option.target === 'concom' || option.target === 'adr') ? { target: option.target, field: option.target === 'adr' ? 'term' : 'drug', rowKey: option.replaceOrig, before: option.replaceOrig, after: option.value } : undefined);
+    if (!preview || applyClarificationPreview(current, preview) === current) { showToast('변경할 위치가 달라졌거나 답변을 다시 확인해야 합니다.'); return; }
+    updateCurCase(p => {
     const q = normalizeClarificationQuestions(p.editQuestionItems, p.editQuestions).find(item => item.id === id);
-    const option = q?.options.find(item => item.value === q.selectedOption);
-    if (!option) return p;
-    const preview = option.preview || (option.replaceOrig && (!option.target || option.target === 'detail') ? { target: 'detail' as const, field: 'detail', before: option.replaceOrig, after: option.value } : option.replaceOrig && (option.target === 'suspect' || option.target === 'concom' || option.target === 'adr') ? { target: option.target, field: option.target === 'adr' ? 'term' : 'drug', rowKey: option.replaceOrig, before: option.replaceOrig, after: option.value } : undefined);
-    return preview ? applyClarificationPreview(p, preview) : p;
-  }, true);
+    const matching = q?.options.filter(item => item.value === q.selectedOption) || [];
+    return q?.status === 'answered' && matching.length === 1 && JSON.stringify(matching[0]) === JSON.stringify(option) ? applyClarificationPreview(p, preview) : p;
+    }, true, id);
+  };
 
   const handleRerunEditWithAnswers = () => {
     const snap = getCaseById(curCase.id) || curCase;
@@ -1681,7 +1689,12 @@ export const App: React.FC = () => {
     if (openQuestions.length) {
       cancelReviewGate();
       const proceed = await new Promise<boolean>((resolve) => {
-        reviewGateResolve.current = resolve;
+        const signal = opts?.controller?.signal;
+        const finish = (value: boolean) => { signal?.removeEventListener('abort', onAbort); resolve(value); };
+        const onAbort = () => cancelReviewGate();
+        reviewGateResolve.current = finish;
+        if (signal?.aborted) { cancelReviewGate(); return; }
+        signal?.addEventListener('abort', onAbort, { once: true });
         setReviewGate({ caseId: requestedCaseId, questions: openQuestions });
       });
       if (!proceed || curCaseIdRef.current !== requestedCaseId || opts?.controller?.signal.aborted) {
@@ -3247,7 +3260,7 @@ export const App: React.FC = () => {
             <p>열린 질문을 확인하거나 미확인 상태로 현재 근거를 사용해 진행할 수 있습니다.</p>
             <EditQuestionsCard items={reviewOpenQuestions(normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions)).slice(0, 1)} editBusy={editBusy} onAnswerEditQuestion={handleAnswerEditQuestion} onQuestionStatus={handleQuestionStatus} onApplyAnswer={handleApplyAnswer} />
             <button type="button" onClick={() => { cancelReviewGate(); setRightOpen(true); }}>질문 확인하기</button>
-            <button type="button" onClick={() => { reviewGateResolve.current?.(true); reviewGateResolve.current = null; setReviewGate(null); }}>미확인 상태로 리뷰</button>
+            <button type="button" onClick={() => { reviewGateResolve.current?.(true); reviewGateResolve.current = null; setReviewGate(null); }}>{normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions).some(q => q.status === 'open' || q.status === 'reopened' || q.status === 'deferred') ? '미확인 상태로 리뷰' : '확인 후 리뷰'}</button>
           </div>
         </div>
       )}
