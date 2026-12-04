@@ -1959,8 +1959,10 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         />
       )}
 
+      <div className="a4-clarification-dock">
       {curStep >= 2 && priorityAnswerId && <button type="button" className="btn-xs" onClick={() => setPriorityAnswerId(null)}>다음 확인 항목</button>}
       {curStep >= 2 && <EditQuestionsCard items={(() => { const all = orderClarificationQuestions(normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions)); const selected = all.find(q => q.id === priorityAnswerId && q.status === 'answered'); return selected ? [selected] : all.filter(q => q.status === 'open' || q.status === 'reopened').slice(0, 1); })()} editBusy={editBusy} onAnswerEditQuestion={(id, answer, option, source, quote) => { setPriorityAnswerId(id); onAnswerEditQuestion(id, answer, option, source, quote); }} onQuestionStatus={(id, status) => { setPriorityAnswerId(null); onQuestionStatus(id, status); }} onApplyAnswer={(id) => { onApplyAnswer(id); setPriorityAnswerId(null); }} />}
+      </div>
     </section>
   );
 };

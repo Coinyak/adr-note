@@ -518,23 +518,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
         {curStep === 3 && (
           <>
-            <EditQuestionsCard items={normalizedEditQuestions} editBusy={editBusy} onAnswerEditQuestion={onAnswerEditQuestion} onQuestionStatus={onQuestionStatus} onApplyAnswer={onApplyAnswer} />
-            <div className="card">
-              {curCase.clarificationEnding?.basis === clarificationBasis(curCase) ? <strong>{curCase.clarificationEnding.status === 'verified' ? '확인 완료' : '미확인 항목을 남기고 종료'}</strong> : <strong>확인 상태 검토 필요</strong>}
-              {reviewClarificationGaps(curCase).length > 0 && <ul>{reviewClarificationGaps(curCase).map((gap, i) => <li key={i}>{gap}</li>)}</ul>}
-              <button type="button" className="btn-xs" onClick={onFinishClarifications}>{reviewClarificationGaps(curCase).length ? '미확인 항목을 남기고 종료' : '확인 완료'}</button>
-            </div>
-            {reviewError && (
-              <div className="card" style={{ borderColor: 'var(--red)', background: 'var(--red-bg)' }}>
-                <div style={{ fontSize: 11.5, color: 'var(--red)', fontWeight: 600, marginBottom: 6 }}>
-                  {reviewError}
-                </div>
-                <button type="button" className="btn-xs primary" disabled={reviewBusy} onClick={onRunReview}>
-                  다시 시도
-                </button>
-              </div>
-            )}
-
             <div className="card review-causality-card">
               <div className="card-head">
                 <div className="card-title"><span className="dot-ind amber" />인과성 · 중증도 판정</div>
@@ -832,6 +815,23 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 </div>
               ) : null}
             </section>
+
+            <EditQuestionsCard items={normalizedEditQuestions} editBusy={editBusy} onAnswerEditQuestion={onAnswerEditQuestion} onQuestionStatus={onQuestionStatus} onApplyAnswer={onApplyAnswer} />
+            <div className="card">
+              {curCase.clarificationEnding?.basis === clarificationBasis(curCase) ? <strong>{curCase.clarificationEnding.status === 'verified' ? '확인 완료' : '미확인 항목을 남기고 종료'}</strong> : <strong>확인 상태 검토 필요</strong>}
+              {reviewClarificationGaps(curCase).length > 0 && <ul>{reviewClarificationGaps(curCase).map((gap, i) => <li key={i}>{gap}</li>)}</ul>}
+              <button type="button" className="btn-xs" onClick={onFinishClarifications}>{reviewClarificationGaps(curCase).length ? '미확인 항목을 남기고 종료' : '확인 완료'}</button>
+            </div>
+            {reviewError && (
+              <div className="card" style={{ borderColor: 'var(--red)', background: 'var(--red-bg)' }}>
+                <div style={{ fontSize: 11.5, color: 'var(--red)', fontWeight: 600, marginBottom: 6 }}>
+                  {reviewError}
+                </div>
+                <button type="button" className="btn-xs primary" disabled={reviewBusy} onClick={onRunReview}>
+                  다시 시도
+                </button>
+              </div>
+            )}
 
             <div className="card">
               <div className="card-head">

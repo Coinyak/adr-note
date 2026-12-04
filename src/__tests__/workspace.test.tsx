@@ -4625,6 +4625,8 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       const checkCard = within(rightPane).getByRole('region', { name: 'KAERS / ICH E2B(R3) 보고 완성도 감사' });
       expect(causalityCard).not.toBeNull();
       expect(causalityCard.compareDocumentPosition(checkCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      const endingCard = within(rightPane).getByText('확인 상태 검토 필요').closest('.card') as HTMLElement;
+      expect(checkCard.compareDocumentPosition(endingCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
       expect(within(causalityCard).getAllByText('합성약 알파 50mg')).toHaveLength(1);
       expect(within(causalityCard).getByText('2건')).toBeInTheDocument();
@@ -4867,6 +4869,9 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       const choiceBtn = await within(rightPane).findByRole('button', { name: '합성진통서방정 세미' });
       const questionsDetails = within(rightPane).getByText(/확인할 내용/).closest('details') as HTMLDetailsElement;
       expect(questionsDetails.open).toBe(true);
+      const dock = container.querySelector('.a4-clarification-dock') as HTMLElement;
+      expect(dock).not.toBeNull();
+      expect(within(dock).getByText(/확인할 내용/)).toBeInTheDocument();
       expect(within(rightPane).getByText('본문 정리 제안 (EMR → ADR 보고서)')).toBeInTheDocument();
 
       // 모두 적용은 본문 정리 제안을 자동으로 덮어쓰지 않고 구절/표 제안만 적용한다
