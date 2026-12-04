@@ -39,3 +39,22 @@ describe('safe clarification metadata', () => {
   expect(result.questions[0].status).toBe('answered'); expect(result.needsReview).toBe(true);
  });
 });
+
+describe('review regressions', () => {
+ it('preserves answers across punctuation changes and reopens a uniquely scoped adjacent update', () => {
+  expect(reconcileClarificationsForDocumentChange([q], '약 A 투여 후 발진.', '약 A 투여 후 발진!').questions[0].status).toBe('answered');
+  expect(reconcileClarificationsForDocumentChange([q], '약 A 투여 후 발진.', '약 A 투여 후 발진. 이후 중단함.').questions[0].status).toBe('reopened');
+ });
+ it('does not merge distinct purposes for the same scope', () => {
+  expect(mergeClarificationQuestions([q], [{ ...q, question: '언제 중단했나요?' }])).toHaveLength(2);
+ });
+ it('keeps supplemental details and preview on matched questions', () => {
+  const prior = { ...q, supplementalQuote: '추가 확인', options: [{ label: '예', value: '예', preview: { target: 'detail' as const, field: 'detail', before: '전', after: '후' } }] };
+  const merged = mergeClarificationQuestions([prior], [{ ...q, options: [{ label: '예', value: '예' }] }]);
+  expect(merged[0].supplementalQuote).toBe('추가 확인'); expect(merged[0].options[0].preview).toEqual(prior.options[0].preview);
+ });
+ it('rejects unevidenced user claims and marks malformed options partial', () => {
+  const result = parse({ facts: [{ slot: 'withdrawal', value: '예', source: 'user' }], questions: [{ question: '중단?', options: [null, { label: '예', value: '예' }] }] });
+  expect(result.ok && result.data.facts).toEqual([]); expect(result.ok && result.data.questionsStatus).toBe('partial');
+ });
+});

@@ -340,12 +340,13 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
       const f = raw as Record<string, unknown>;
       const slot = asTrimmedString(f.slot), value = asTrimmedString(f.value), evidence = asTrimmedString(f.evidence);
       const source = f.source;
-      if (!slot || !value || (source !== 'recorded' && source !== 'inferred' && source !== 'user') || (source !== 'user' && !evidence)) return [];
+      if (!slot || !value || (source !== 'recorded' && source !== 'inferred') || !evidence) return [];
       return [{ slot, value, source, ...(evidence ? { evidence } : {}), ...(asTrimmedString(f.drug) ? { drug: asTrimmedString(f.drug) } : {}), ...(asTrimmedString(f.adr) ? { adr: asTrimmedString(f.adr) } : {}), ...(Array.isArray(f.tags) ? { tags: f.tags.filter((tag): tag is string => typeof tag === 'string' && !!tag.trim()).map(tag => tag.trim()) } : {}) }];
     });
   }
   if (Array.isArray(obj.questions)) {
     const questionItems: EditQuestionItem[] = [];
+    let partial = false;
     const normalizedTargets = new Set<NonNullable<EditQuestionOption['target']>>([
       'suspect',
       'concom',
@@ -370,6 +371,7 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
       if (!question) continue;
       const reason = asTrimmedString(itemObj.reason) || undefined;
       const rawOptions = Array.isArray(itemObj.options) ? itemObj.options : [];
+      if (itemObj.options !== undefined && !Array.isArray(itemObj.options)) partial = true;
       const options: EditQuestionOption[] = [];
       for (const opt of rawOptions) {
         if (typeof opt === 'string') {
@@ -390,6 +392,7 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
         const expectedKind: Record<string, ClarificationValue['kind']> = { withdrawal: 'drug_action', drug_action: 'drug_action', dechallenge: 'dechallenge', rechallenge: 'rechallenge', alternative_cause: 'alternative_cause' };
         const structuredValue = candidate && expectedKind[slot] === candidate.kind ? candidate : undefined;
         const preview = parsePreview(optObj.preview);
+        if ((optObj.structuredValue !== undefined && !structuredValue) || (optObj.preview !== undefined && !preview)) partial = true;
         options.push({
           ...(structuredValue ? { structuredValue } : {}),
           ...(preview ? { preview } : {}),
@@ -399,16 +402,17 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
           ...(target ? { target } : {}),
         });
       }
+      if (options.length !== rawOptions.length) partial = true;
       questionItems.push({
         id: `eq_${qi}`,
         question,
         ...(reason ? { reason } : {}),
-        ...Object.fromEntries(['slot', 'impact', 'targetDrug', 'targetAdr', 'evidenceQuote', 'whyItMatters'].flatMap(key => asTrimmedString(itemObj[key]) ? [[key, asTrimmedString(itemObj[key])]] : [])),
+        ...Object.fromEntries(['slot', 'purpose', 'impact', 'targetDrug', 'targetAdr', 'evidenceQuote', 'whyItMatters'].flatMap(key => asTrimmedString(itemObj[key]) ? [[key, asTrimmedString(itemObj[key])]] : [])),
         ...(typeof itemObj.supplemental === 'boolean' ? { supplemental: itemObj.supplemental } : {}),
         options,
       });
     }
-    if (obj.questions.length > 0 && questionItems.length !== obj.questions.length) data.questionsStatus = questionItems.length ? 'partial' : 'invalid';
+    if (obj.questions.length > 0 && (questionItems.length !== obj.questions.length || partial)) data.questionsStatus = questionItems.length ? 'partial' : 'invalid';
     if (questionItems.length > 0) {
       data.questionItems = questionItems;
       data.questions = questionItems.map((q) => q.question);

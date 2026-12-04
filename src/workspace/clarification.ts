@@ -12,7 +12,7 @@ export function clarificationCoverageFingerprint(text: string): string {
 }
 function identity(q: EditQuestionItem): string {
   const scoped = q.slot && (drug(q) || adr(q)) && evidence(q);
-  return clarificationCoverageFingerprint(scoped ? [q.slot, drug(q), adr(q), evidence(q)].map(clean).join('\u0000') : [q.question, evidence(q)].map(clean).join('\u0000'));
+  return clarificationCoverageFingerprint(scoped ? [q.slot, drug(q), adr(q), evidence(q), q.purpose || q.question].map(clean).join('\u0000') : [q.question, evidence(q)].map(clean).join('\u0000'));
 }
 export function normalizeClarificationQuestions(items: EditQuestionItem[] = [], legacyStrings: string[] = []): EditQuestionItem[] {
   const all: EditQuestionItem[] = [...items.filter(q => q && typeof q.question === 'string' && q.question.trim() && Array.isArray(q.options)), ...legacyStrings.filter(s => typeof s === 'string' && s.trim() && !items.some(q => clean(q.question) === clean(s))).map(question => ({ id: '', question, options: [] }))];
@@ -24,7 +24,7 @@ export function mergeClarificationQuestions(previous: EditQuestionItem[], incomi
   for (const q of fresh) {
     const index = merged.findIndex(p => identity(p) === identity(q));
     if (index < 0) merged.push(q);
-    else { const p = merged[index]; merged[index] = { ...q, id: p.id, status: p.status, resolved: p.resolved, selectedOption: p.selectedOption, answerValue: p.answerValue, answerSource: p.answerSource }; }
+    else { const p = merged[index]; merged[index] = { ...q, id: p.id, status: p.status, resolved: p.resolved, selectedOption: p.selectedOption, answerValue: p.answerValue, answerSource: p.answerSource, supplementalQuote: p.supplementalQuote, options: q.options.map(o => ({ ...o, preview: o.preview || p.options.find(old => old.value === o.value)?.preview })) }; }
   }
   return merged;
 }
@@ -47,7 +47,10 @@ const sentences = (text: string) => text.normalize('NFKC').toLowerCase().split(/
 export function reconcileClarificationsForDocumentChange(items: EditQuestionItem[], before: string, after: string): { questions: EditQuestionItem[]; staleFacts: boolean; staleEvaluation: boolean; needsReview: boolean } {
   if (clean(before) === clean(after)) return { questions: items, staleFacts: false, staleEvaluation: false, needsReview: false };
   const old = sentences(before), current = sentences(after);
-  const changed = [...old.filter(s => !current.includes(s)), ...current.filter(s => !old.includes(s))];
+  // Compare only sentence-ending punctuation as cosmetic; retain clinical punctuation inside sentences.
+  const cosmetic = (s: string) => clean(s).replace(/[.!?。]+$/g, '').trim();
+  const changed = [...old.filter(s => !current.some(t => cosmetic(s) === cosmetic(t))), ...current.filter(s => !old.some(t => cosmetic(s) === cosmetic(t)))];
+  if (!changed.length) return { questions: items, staleFacts: false, staleEvaluation: false, needsReview: false };
   let needsReview = false, affected = false;
   const questions = items.map(q => {
     const quote = clean(evidence(q)), d = clean(drug(q)), a = clean(adr(q));
@@ -55,9 +58,18 @@ export function reconcileClarificationsForDocumentChange(items: EditQuestionItem
     const slot = clean(q.slot);
     const markers: Record<string, RegExp> = { withdrawal: /중단|중지|끊|재개|stop|withdraw|discontinu/i, dechallenge: /중단|중지|끊|호전|회복|악화|stop|withdraw|improv|worsen/i, rechallenge: /재투여|재복용|재시작|재발|rechallenge|re-expos/i, exposure: /투여|복용|처방|expos|administ|prescri/i, alternative_cause: /원인|기저|병용|감별|cause|disease|concomit/i };
     const marker = markers[slot];
-    const related = entities.some(s => !marker || marker.test(s));
+    const adjacent = current.some((s, index) => {
+      if (!changed.includes(s) || !marker?.test(s) || index === 0) return false;
+      const preceding = current[index - 1];
+      const matching = items.filter(item => {
+        const itemDrug = clean(drug(item)), itemAdr = clean(adr(item)), itemQuote = clean(evidence(item));
+        return (itemQuote && cosmetic(preceding).includes(cosmetic(itemQuote))) || (itemDrug && preceding.includes(itemDrug)) || (itemAdr && preceding.includes(itemAdr));
+      });
+      return matching.length === 1 && matching[0] === q;
+    });
+    const related = entities.some(s => !marker || marker.test(s)) || adjacent;
     if (entities.length && marker && !related) needsReview = true;
-    const quoteLost = !!quote && clean(before).includes(quote) && !clean(after).includes(quote);
+    const quoteLost = !!quote && clean(before).includes(quote) && !clean(after).includes(quote) && !current.some(s => cosmetic(s).includes(cosmetic(quote)));
     if (related || quoteLost) {
       affected = true;
       if (quoteLost || (!d && !a)) needsReview = true;

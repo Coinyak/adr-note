@@ -186,10 +186,10 @@ export function buildReportSystemPrompt(params: {
   confirmedAnswers?: import('../types/adr').EditQuestionItem[];
 }): string {
   const { history, scope, reportConfig, userRefs, pathBCases, curCase, readOnly = false, reportRules = [], evidence = [] } = params;
-  const confirmed = (params.confirmedAnswers ?? []).filter(q => (q.status === 'answered' && q.selectedOption) || q.status === 'unknown').map(q => ({ question: q.question, answer: q.status === 'unknown' ? '모름' : q.selectedOption, targetDrug: q.targetDrug, targetAdr: q.targetAdr, slot: q.slot }));
+  const confirmed = (params.confirmedAnswers ?? []).filter(q => (q.status === 'answered' && q.selectedOption) || q.status === 'unknown').map(q => ({ question: q.question, answer: q.status === 'unknown' ? '모름' : q.selectedOption, targetDrug: q.targetDrug, targetAdr: q.targetAdr, slot: q.slot, answerSource: q.answerSource, supplementalQuote: q.supplementalQuote }));
   const clarificationInstructions = [
     '- 먼저 제공된 원문과 표에서 사실을 추출하고, 기존 검토의견은 별도 비교 자료로만 취급한다. 처방과 실제 투여, 처치와 의심약 중단, 과거력과 현재 사건, 상충 기록을 구분한다. 추정은 추정으로 표시하고 원문에 없는 사실은 만들지 않는다.',
-    '- 의사결정에 의미 있게 영향을 주는 확인 질문만 questions에 담고 없으면 questions: []를 명시한다. 각 질문에 slot, targetDrug, targetAdr, impact, whyItMatters, evidenceQuote, source, supplemental을 가능한 범위에서 적는다. 기록 또는 추론 facts는 slot, value, source, evidence를 포함하고 tags는 선택이다.',
+    '- 의사결정에 의미 있게 영향을 주는 확인 질문만 questions에 담고 없으면 questions: []를 명시한다. 각 질문에 slot(withdrawal|drug_action|dechallenge|rechallenge|exposure|alternative_cause), purpose(질문 목적), targetDrug, targetAdr, impact(safety|grade|rationale), whyItMatters, evidenceQuote, source, supplemental을 가능한 범위에서 적는다. 기록 또는 추론 facts는 slot, value, source, evidence를 포함하고 tags는 선택이다.',
     '- 선택지는 label, value와 가능한 경우 structuredValue {kind,value}를 담는다. kind는 drug_action(continued|stopped|reduced), dechallenge 또는 rechallenge(yes|no), alternative_cause(disease|other_drug|procedure|other|none)이다. 본문·의견 변경 미리보기는 preview {target,field,before,after}, 표는 정확한 rowKey와 field를 포함한다. 명확한 적용 위치가 없으면 미리보기를 생략한다.',
   ].join('\n');
   const answerBlock = confirmed.length ? `[현재 확인된 답변]\n${JSON.stringify(confirmed)}` : '';

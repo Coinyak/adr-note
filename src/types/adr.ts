@@ -297,6 +297,7 @@ export interface EditQuestionItem {
   resolved?: boolean;
   status?: ClarificationStatus;
   slot?: string;
+  purpose?: string;
   impact?: string;
   supplemental?: boolean;
   answerValue?: ClarificationValue;

@@ -145,3 +145,8 @@ test('edit and review request decision questions and fresh confirmed answers wit
   }
   expect(buildReportSystemPrompt({ ...base, scope: 'write' })).not.toContain('targetDrug');
 });
+
+test('fresh confirmed answers include provenance and supplemental context', () => {
+ const prompt = buildReportSystemPrompt({ history: '', scope: 'review', reportConfig: DEFAULT_REPORT_CONFIG, userRefs: [], pathBCases: [], curCase: syntheticCase, confirmedAnswers: [{ id: 'a', question: '중단?', options: [], status: 'answered', selectedOption: '예', answerSource: 'clinician', supplementalQuote: '추가 근거' }] });
+ expect(prompt).toContain('clinician'); expect(prompt).toContain('추가 근거');
+});
