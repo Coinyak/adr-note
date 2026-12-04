@@ -60,10 +60,16 @@ describe('review regressions', () => {
 });
 
 describe('scoped transition review', () => {
- it('marks adjacent entity-less changes ambiguous when multiple questions share scope', () => {
-  const other = { ...q, id: 'b', question: '호전됐나요?', slot: 'dechallenge' };
-  const result = reconcileClarificationsForDocumentChange([q, other], '약 A 투여 후 발진.', '약 A 투여 후 발진. 이후 중단함.');
-  expect(result.needsReview).toBe(true); expect(result.staleFacts).toBe(true);
+ it('reopens only slot-relevant ambiguous adjacent candidates on additions and removals', () => {
+  const other = { ...q, id: 'b', question: '호전됐나요?', slot: 'dechallenge', selectedOption: '아니오' };
+  const unrelated = { ...q, id: 'c', question: '재투여했나요?', slot: 'rechallenge' };
+  const before = '약 A 투여 후 발진.', after = `${before} 이후 중단함.`;
+  for (const [from, to] of [[before, after], [after, before]]) {
+   const result = reconcileClarificationsForDocumentChange([q, other, unrelated], from, to);
+   expect(result.needsReview).toBe(true); expect(result.staleFacts).toBe(true);
+   expect(result.questions.map(item => item.status)).toEqual(['reopened', 'reopened', 'answered']);
+   expect(result.questions.map(item => item.selectedOption)).toEqual(['예', '아니오', '예']);
+  }
  });
  it('reopens uniquely scoped questions when adjacent evidence is removed', () => {
   const result = reconcileClarificationsForDocumentChange([q], '약 A 투여 후 발진. 이후 중단함.', '약 A 투여 후 발진.');

@@ -66,7 +66,7 @@ export function reconcileClarificationsForDocumentChange(items: EditQuestionItem
         return (itemQuote && cosmetic(preceding).includes(cosmetic(itemQuote))) || (itemDrug && preceding.includes(itemDrug)) || (itemAdr && preceding.includes(itemAdr));
       });
       if (matching.length > 1 && matching.includes(q)) needsReview = true;
-      return matching.length === 1 && matching[0] === q;
+      return matching.includes(q);
     }));
     const related = entities.some(s => !marker || marker.test(s)) || adjacent;
     if (entities.length && marker && !related) needsReview = true;
