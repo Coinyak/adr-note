@@ -50,7 +50,7 @@ export function clarificationQueue(items: EditQuestionItem[], previousIds: strin
   const present = new Set(ordered.map(q => q.id));
   const ids = previousIds.filter(id => present.has(id));
   for (const q of ordered) if ((q.status === 'open' || q.status === 'reopened') && !ids.includes(q.id)) ids.push(q.id);
-  const active = ordered.find(q => q.id === pinnedId && q.status === 'answered' && ids.includes(q.id)) || ordered.find(q => q.status === 'open' || q.status === 'reopened');
+  const active = ordered.find(q => q.id === pinnedId && ids.includes(q.id) && (q.status === 'answered' || q.status === 'unknown' || q.status === 'not_applicable')) || ordered.find(q => q.status === 'open' || q.status === 'reopened');
   return { ids, active, progress: active ? { current: ids.indexOf(active.id) + 1, total: ids.length } : undefined };
 }
 const sentences = (text: string) => text.normalize('NFKC').toLowerCase().split(/(?<=[.!?。])\s+|[\r\n]+/).map(clean).filter(Boolean);

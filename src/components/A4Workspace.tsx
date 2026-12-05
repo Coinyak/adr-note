@@ -332,6 +332,10 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const [questionQueue, setQuestionQueue] = React.useState<{ caseId: string; ids: string[] }>({ caseId: '', ids: [] });
   const orderedQuestions = normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions);
   const { ids: queueIds, active: activeQuestion, progress: questionProgress } = clarificationQueue(orderedQuestions, questionQueue.caseId === curCase.id ? questionQueue.ids : [], questionQueue.caseId === curCase.id ? priorityAnswerId : null);
+  const hasNextQuestion = Boolean(activeQuestion && orderedQuestions.some(q => (q.status === 'open' || q.status === 'reopened') && q.id !== activeQuestion.id));
+  const activeQuestionIndex = activeQuestion ? queueIds.indexOf(activeQuestion.id) : -1;
+  const previousQuestion = activeQuestionIndex > 0 ? orderedQuestions.find(q => q.id === queueIds[activeQuestionIndex - 1]) : undefined;
+  const canGoPrevious = Boolean(previousQuestion && (previousQuestion.status === 'answered' || previousQuestion.status === 'unknown' || previousQuestion.status === 'not_applicable'));
   const queueKey = JSON.stringify(queueIds);
   React.useEffect(() => {
     setQuestionQueue(previous => previous.caseId === curCase.id && JSON.stringify(previous.ids) === queueKey ? previous : { caseId: curCase.id, ids: JSON.parse(queueKey) as string[] });
@@ -1967,7 +1971,19 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
       )}
 
       <div className="a4-clarification-dock">
-      {curStep >= 2 && activeQuestion && <EditQuestionsCard collapsible evidence={curCase.evidence} showChoicesOnAnswer progress={questionProgress} onNext={priorityAnswerId && orderedQuestions.some(q => q.status === 'open' || q.status === 'reopened') ? () => setPriorityAnswerId(null) : undefined} items={[activeQuestion]} editBusy={editBusy} onAnswerEditQuestion={(id, answer, option, source, quote, selectedOptions) => { setPriorityAnswerId(id); onAnswerEditQuestion(id, answer, option, source, quote, selectedOptions); }} onApplyAnswer={id => { if (onApplyAnswer(id)) setPriorityAnswerId(null); }} />}
+      {curStep >= 2 && activeQuestion && <EditQuestionsCard
+        dock
+        collapsible
+        evidence={curCase.evidence}
+        showChoicesOnAnswer
+        progress={questionProgress}
+        onNext={hasNextQuestion ? () => setPriorityAnswerId(null) : undefined}
+        onPrevious={canGoPrevious && previousQuestion ? () => setPriorityAnswerId(previousQuestion.id) : undefined}
+        items={[activeQuestion]}
+        editBusy={editBusy}
+        onAnswerEditQuestion={(id, answer, option, source, quote, selectedOptions) => { setPriorityAnswerId(id); onAnswerEditQuestion(id, answer, option, source, quote, selectedOptions); }}
+        onApplyAnswer={id => { const applied = onApplyAnswer(id); if (applied) setPriorityAnswerId(null); return applied; }}
+      />}
       </div>
     </section>
   );

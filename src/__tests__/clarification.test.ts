@@ -14,6 +14,13 @@ it('keeps the answered question number pinned until advancing, then removes abse
  expect(clarificationQueue(answered, first.ids, null).progress).toEqual({ current: 2, total: 3 });
  expect(clarificationQueue(answered.slice(1), first.ids, null).progress).toEqual({ current: 1, total: 2 });
 });
+it('keeps resolved unknown and not-applicable questions pinned for review', () => {
+ const items: EditQuestionItem[] = ['a', 'b', 'c'].map(id => ({ id, question: id, options: [], status: 'open' }));
+ const first = clarificationQueue(items, [], null);
+ const resolved = [{ ...items[0], status: 'unknown' as const }, { ...items[1], status: 'not_applicable' as const }, items[2]];
+ expect(clarificationQueue(resolved, first.ids, 'a').active?.id).toBe('a');
+ expect(clarificationQueue(resolved, first.ids, 'b').active?.id).toBe('b');
+});
 describe('clarification domain', () => {
  it('distinguishes absent, empty, invalid and partial questions while retaining the report', () => {
   for (const [value, status] of [[{}, 'omitted'], [{ questions: [] }, 'explicit_empty'], [{ questions: null }, 'invalid'], [{ questions: ['질문', null], title: '보고서' }, 'partial']] as const) {

@@ -642,7 +642,13 @@
     overflow: visible; flex-shrink: 0; padding: 8px 12px 16px;
   }
   .a4-clarification-dock:empty { display: none; }
-  .a4-clarification-dock .edit-questions { width: 100%; max-height: 40vh; overflow: auto; margin: 0; border: 1px solid var(--ink-muted); background: var(--surface); box-shadow: 0 5px 0 color-mix(in srgb, var(--border) 85%, black), 0 12px 24px rgb(0 0 0 / 22%); }
+  .a4-clarification-dock .edit-questions { width: 100%; max-height: 46vh; overflow: hidden; display: flex; flex-direction: column; position: relative; margin: 0; border: 1px solid var(--ink-muted); background: var(--surface); box-shadow: 0 5px 0 color-mix(in srgb, var(--border) 85%, black), 0 12px 24px rgb(0 0 0 / 22%); }
+  .a4-clarification-dock .edit-questions.is-dock > .eq-collapse { position: absolute; top: 8px; right: 8px; float: none; }
+  .a4-clarification-dock .edit-questions.is-dock .eq-dock-content:not([hidden]) { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .a4-clarification-dock .edit-questions.is-dock .eq-q-head { flex-shrink: 0; }
+  .a4-clarification-dock .edit-questions.is-dock .eq-dock-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+  .a4-clarification-dock .edit-questions.is-dock .eq-footer { flex-shrink: 0; margin-top: 8px; }
+  .a4-clarification-dock .edit-questions.is-dock:has(.eq-collapse[aria-expanded="false"]) > .eq-collapse { position: static; float: none; }
   .step-bar-card {
     position: sticky; top: 0; z-index: 3;
     width: 100%; max-width: 760px;
@@ -1185,6 +1191,8 @@
   .eq-custom-input:focus { outline: 2px solid var(--ink); outline-offset: 1px; border-color: var(--ink); }
   .eq-selected-note { font-size: 11px; color: var(--green); }
   .eq-footer { margin-top: 9px; display: flex; justify-content: flex-end; }
+  .eq-dock-footer { gap: 6px; align-items: center; }
+  .eq-dock-footer .eq-previous { margin-right: auto; }
   .detail-proposal-card {
     border-color: color-mix(in srgb, var(--green) 42%, var(--border));
     background: color-mix(in srgb, var(--green-bg) 22%, var(--surface));

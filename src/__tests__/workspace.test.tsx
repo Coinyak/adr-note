@@ -4958,6 +4958,9 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       fireEvent.click(within(dock).getByRole('button', { name: '다음 확인 항목' }));
       expect(within(dock).getByText('2/2')).toBeInTheDocument();
       expect(within(dock).getByText('두 약을 다시 투여했나요?')).toBeInTheDocument();
+      fireEvent.click(within(getDock()).getByRole('button', { name: '이전' }));
+      expect(within(getDock()).getByText('1/2')).toBeInTheDocument();
+      expect(within(getDock()).getByText('어느 약을 의심약으로 확인했나요?')).toBeInTheDocument();
     } finally {
       chat.mockRestore();
     }
