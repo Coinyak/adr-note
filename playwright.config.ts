@@ -11,7 +11,7 @@ export default defineConfig({
   use: {
     ...devices['Desktop Chrome'],
     baseURL: 'http://127.0.0.1:1421',
-    trace: 'retain-on-failure',
+    trace: 'on',
     screenshot: 'only-on-failure',
   },
   webServer: {

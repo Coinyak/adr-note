@@ -17,6 +17,7 @@ import type {
 } from '../types/adr';
 import { PROVIDER_GROUP_META } from '../utils/llmModels';
 import { previewPhiMaskLocal } from '../utils/phiMask';
+import { delay } from '../utils/timing';
 
 export interface PersistedSettings {
   onboardingDone?: boolean;
@@ -255,7 +256,7 @@ export async function sendLlmChatSafe(params: {
   if (params.signal?.aborted) return cancelled();
   let result = await call(initialConfig);
   if (!isRetryable(result)) return result;
-  await new Promise((resolve) => window.setTimeout(resolve, 700));
+  await delay(700);
   result = await call(initialConfig, true);
   if (!isRetryable(result)) return result;
   const quotaExhausted = (value: LlmChatSafeResult) => !value.ok && !value.offlinePreview &&
@@ -275,7 +276,7 @@ export async function sendLlmChatSafe(params: {
       const config = { ...params.config, provider: provider.id as LlmConfig['provider'], model };
       result = await call(config, true);
       if (!isRetryable(result)) return result;
-      await new Promise((resolve) => window.setTimeout(resolve, 700));
+      await delay(700);
       result = await call(config, true);
       if (!isRetryable(result)) return result;
       if (quotaExhausted(result)) break;

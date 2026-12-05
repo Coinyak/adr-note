@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { areas, validateArea, checkBoundaries } from './quality.mjs';
+import { areas, validateArea, scanSource, checkAgentDocs } from './quality.mjs';
 import { validateVitestReport } from './vitest-report.mjs';
 
 function run(command, args) {
@@ -13,18 +13,9 @@ function run(command, args) {
   if (result.status !== 0) throw new Error(`${command} failed (exit ${result.status ?? 'unknown'})`);
 }
 function nodeScript(file, args = []) { run(process.execPath, [file, ...args]); }
-function boundaries(dir = 'src') {
-  const failures = [];
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const file = path.join(dir, entry.name);
-    if (entry.isDirectory()) failures.push(...boundaries(file));
-    else if (/\.tsx?$/.test(entry.name) && !entry.name.endsWith('.d.ts')) failures.push(...checkBoundaries(file, fs.readFileSync(file, 'utf8')));
-  }
-  return failures;
-}
 function staticChecks() {
-  const failures = boundaries();
-  if (failures.length) throw new Error(`Architecture boundaries failed:\n${failures.join('\n')}`);
+  const failures = [...scanSource(), ...checkAgentDocs()];
+  if (failures.length) throw new Error(`Static guardrails failed:\n${failures.join('\n')}`);
   nodeScript('node_modules/eslint/bin/eslint.js', ['src']);
   nodeScript('node_modules/typescript/bin/tsc');
 }

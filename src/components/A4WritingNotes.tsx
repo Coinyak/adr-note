@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import type { WritingNote } from '../types/adr';
 import { getWritingNotePoints, getWritingNoteTextLines, isVisibleInPane } from '../utils/writingNoteGeometry';
 import { findWritingAnchor, makeWritingAnchorRange } from '../utils/writingNotes';
+import { useTransientValue } from '../workspace/useTransientValue';
 
 interface A4WritingNotesProps {
   body: string;
@@ -31,7 +32,7 @@ const ACTIVE_NOTE_HIGHLIGHT = 'adr-writing-note-active';
 export function A4WritingNotes({ body, editorRef, notes, onChange, onRemove }: A4WritingNotesProps) {
   const [activeNote, setActiveNote] = useState<string | null>(null);
   const [connections, setConnections] = useState<NoteConnections | null>(null);
-  const [bounce, setBounce] = useState<NoteBounce | null>(null);
+  const [bounce, setBounce] = useTransientValue<NoteBounce>(null, 500);
   const notesRef = useRef<HTMLElement>(null);
   const noteInputs = useRef(new Map<string, HTMLTextAreaElement>());
   const previousLength = useRef(notes.length);
@@ -115,12 +116,6 @@ export function A4WritingNotes({ body, editorRef, notes, onChange, onRemove }: A
       window.removeEventListener('resize', measure);
     };
   }, [editorRef, notes, positions]);
-
-  useEffect(() => {
-    if (!bounce) return;
-    const timeout = window.setTimeout(() => setBounce(null), 500);
-    return () => window.clearTimeout(timeout);
-  }, [bounce]);
 
   const revealAnchor = (note: WritingNote, position: number) => {
     const editor = editorRef.current;

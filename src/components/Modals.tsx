@@ -1,5 +1,5 @@
 import { groupTimelineEvents, parseTimelineTime, timelineForDisplay } from '../utils/adrUpdate';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   BUILTIN_MEDICAL_TERMS,
   BUILTIN_TERM_PACKS,
@@ -152,9 +152,11 @@ export const Modals: React.FC<ModalsProps> = ({
   onOpenPhiPreview,
 }) => {
   const llmConfigRef = useRef(llmConfig);
-  llmConfigRef.current = llmConfig;
   const setLlmConfigRef = useRef(setLlmConfig);
-  setLlmConfigRef.current = setLlmConfig;
+  useLayoutEffect(() => {
+    llmConfigRef.current = llmConfig;
+    setLlmConfigRef.current = setLlmConfig;
+  }, [llmConfig, setLlmConfig]);
   const [ruleInput, setRuleInput] = useState('');
   const ruleEditInputRef = useRef<HTMLInputElement | null>(null);
   const ruleEditButtonRefs = useRef(new Map<string, HTMLButtonElement | null>());
@@ -279,14 +281,14 @@ export const Modals: React.FC<ModalsProps> = ({
     ruleEditButtonRefs.current.get(returnFocusId)?.focus();
   }, [isReportPanelVisible, editingRuleId]);
 
-  const refreshMedApiStatus = async () => {
+  const refreshMedApiStatus = useCallback(async () => {
     const [d, f, n] = await Promise.all([
       hasSecretSafe('data_go_kr_api_key').catch(() => false),
       hasSecretSafe('openfda_api_key').catch(() => false),
       hasSecretSafe('ncbi_pubmed_api_key').catch(() => false),
     ]);
     setMedApiStatus({ dataGoKr: d, openFda: f, ncbi: n });
-  };
+  }, []);
 
   const saveKeyWithToast = async (
     secretName: string,
@@ -324,18 +326,20 @@ export const Modals: React.FC<ModalsProps> = ({
     }
   };
 
+  const onRefreshProvidersRef = useRef(onRefreshProviders);
+  useEffect(() => {
+    onRefreshProvidersRef.current = onRefreshProviders;
+  });
   useEffect(() => {
     if (isSettingsOpen && effectiveSettingsMode === 'detailed') {
       if (settingsTab === 'ai' || activeModal === 'llm') {
-        onRefreshProviders().catch(() => {});
+        onRefreshProvidersRef.current().catch(() => {});
       }
       if (settingsTab === 'medicalApi') {
         refreshMedApiStatus().catch(() => {});
       }
     }
-    // Probe when modal/tab opens.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeModal, settingsMode, settingsTab]);
+  }, [activeModal, effectiveSettingsMode, isSettingsOpen, refreshMedApiStatus, settingsTab]);
 
   if (!activeModal) return null;
 

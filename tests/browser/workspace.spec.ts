@@ -18,23 +18,45 @@ async function prepare(page: Page) {
     }
     if (url.pathname.endsWith('/src/services/tauriBridge.ts')) {
       const response = await route.fetch();
-      const body = await response.text();
+      let body = await response.text();
       const marker = 'if (!isTauriEnv()) return { ok: false, offlinePreview: true };';
-      if (!body.includes(marker)) throw new Error('Tauri bridge fallback changed; update the synthetic boundary fixture');
+      const loadMarker = 'if (!isTauriEnv()) return null;\n  return tauriInvoke("load_cases_cmd");';
+      const saveMarker = 'export async function saveCaseSafe(id, title, updatedAt, payloadJson) {\n  if (!isTauriEnv()) return;';
+      if (!body.includes(marker) || !body.includes(loadMarker) || !body.includes(saveMarker)) {
+        throw new Error('Tauri bridge fallback changed; update the synthetic boundary fixture');
+      }
       const replacement = `if (!isTauriEnv()) {
         window.__browserTestCalls = [...(window.__browserTestCalls || []), window.__browserTestWriting ? 'writing' : params.proofread ? 'proofread' : 'review'];
-        const update = window.__browserTestWriting ? { detail: '가상약 투여 후 발진을 기록했으며 추적 중이다.' } : params.proofread
-          ? { edits: [{ orig: '추적보고', sugg: '추적 보고', type: 'spell', desc: '띄어쓰기' }] }
-          : { detail: '리뷰가 본문을 덮어쓰면 안 됨', opinion: '합성 검토의견' };
+        const update = window.__browserTestEdits
+          ? { edits: [
+              { orig: '추적보고', sugg: '추적 보고', type: 'spell', desc: '띄어쓰기 1' },
+              { orig: '확인후', sugg: '확인 후', type: 'spell', desc: '띄어쓰기 2' },
+              { orig: '평가안됨', sugg: '평가 안 됨', type: 'spell', desc: '띄어쓰기 3' },
+            ] }
+          : window.__browserTestWriting ? { detail: '가상약 투여 후 발진을 기록했으며 추적 중이다.' } : params.proofread
+            ? { edits: [{ orig: '추적보고', sugg: '추적 보고', type: 'spell', desc: '띄어쓰기' }] }
+            : { detail: '리뷰가 본문을 덮어쓰면 안 됨', opinion: '합성 검토의견' };
         return { ok: true, data: { reply: '\`\`\`adr-update\\n' + JSON.stringify(update) + '\\n\`\`\`', providerUsed: 'synthetic', phiMasked: true } };
       }`;
-      return route.fulfill({ response, body: body.replace(marker, replacement) });
+      const loadReplacement = `if (!isTauriEnv()) {
+        return Object.keys(window.localStorage)
+          .filter((key) => key.startsWith('adr_browser_case_'))
+          .map((key) => window.localStorage.getItem(key))
+          .filter(Boolean);
+      }
+      return tauriInvoke("load_cases_cmd");`;
+      const saveReplacement = `export async function saveCaseSafe(id, title, updatedAt, payloadJson) {
+  if (!isTauriEnv()) { window.localStorage.setItem('adr_browser_case_' + id, payloadJson); return; }`;
+      body = body.replace(marker, replacement).replace(loadMarker, loadReplacement).replace(saveMarker, saveReplacement);
+      return route.fulfill({ response, body });
     }
     return route.continue();
   });
   await page.addInitScript(() => {
+    if (sessionStorage.getItem('adr_browser_seeded')) return;
     localStorage.clear();
     localStorage.setItem('adr_note_settings_v1', JSON.stringify({ onboardingDone: true }));
+    sessionStorage.setItem('adr_browser_seeded', '1');
   });
   await page.goto('/');
   await expect(page.getByTestId('home-new-doc')).toBeVisible();
@@ -149,6 +171,53 @@ test('AI writing preview requires acceptance and blocks stale drafts', async ({ 
   await expect(writing.getByRole('status')).toHaveText('본문이 바뀌었습니다. 초안을 다시 만들어 주세요.');
   await expect(editor).toHaveText('사용자가 새로 수정한 합성 본문');
   expect(await page.evaluate(() => (window as any).__browserTestCalls)).toEqual(['writing', 'writing']);
+  expect(unexpected).toEqual([]);
+});
+
+test('saved synthetic document reopens after a reload', async ({ page }, info) => {
+  const unexpected = await prepare(page);
+  await page.getByTestId('home-new-doc').click();
+  const editor = page.locator('[data-asec="detail"] .a4-editor[contenteditable="true"]');
+  const text = '합성 저장 복구: 가상약 A 투여 후 발진 기록.';
+  await editor.fill(text);
+  await page.waitForFunction(() => Object.keys(localStorage).some((key) => key.startsWith('adr_browser_case_')));
+  await page.screenshot({ path: info.outputPath('save-before-reload.png') });
+  await page.reload();
+  await expect(page.getByTestId('home-library')).toBeVisible();
+  const card = page.locator('.doc-card').filter({ hasText: text });
+  await expect(card).toBeVisible();
+  await card.locator('.doc-card-open').click();
+  await expect(page.locator('[data-asec="detail"] .a4-editor[contenteditable="true"]')).toHaveText(text);
+  await page.screenshot({ path: info.outputPath('save-restored-after-reload.png') });
+  expect(unexpected).toEqual([]);
+});
+
+test('chat proposal cards keep their target and undo the applied edit', async ({ page }, info) => {
+  const unexpected = await prepare(page);
+  await page.evaluate(() => { (window as any).__browserTestEdits = true; });
+  await page.getByTestId('home-new-doc').click();
+  const editor = page.locator('[data-asec="detail"] .a4-editor[contenteditable="true"]');
+  const original = '합성 기록: 추적보고 및 확인후 평가안됨.';
+  const afterFirst = '합성 기록: 추적 보고 및 확인후 평가안됨.';
+  await editor.fill(original);
+  await page.getByRole('button', { name: '첨삭까지', exact: true }).click();
+  await page.locator('#chatInput').fill('합성 첨삭 제안 만들어줘.');
+  await page.getByRole('button', { name: '보내기' }).click();
+  const cards = page.getByRole('region', { name: '생성된 제안 카드' });
+  const applyFirst = cards.getByRole('button', { name: '제안 1 적용: 추적보고 → 추적 보고' });
+  await expect(applyFirst).toBeVisible();
+  await page.screenshot({ path: info.outputPath('chat-proposal-preview.png') });
+  await applyFirst.click();
+  await expect(applyFirst).toBeDisabled();
+  await page.getByRole('button', { name: '② 첨삭', exact: true }).click();
+  await expect(editor).toHaveText(afterFirst);
+  await page.screenshot({ path: info.outputPath('chat-proposal-applied.png') });
+  await page.locator('#chatInput').fill('두 번째 것만 적용해줘.');
+  await page.getByRole('button', { name: '보내기' }).click();
+  await expect(editor).toHaveText(/확인 후/);
+  await page.getByRole('button', { name: '되돌리기' }).last().click();
+  await expect(editor).toHaveText(afterFirst);
+  await page.screenshot({ path: info.outputPath('chat-proposal-undone.png') });
   expect(unexpected).toEqual([]);
 });
 
