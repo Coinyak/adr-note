@@ -1,0 +1,423 @@
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { DEFAULT_REPORT_CONFIG } from '../data/seedCases';
+import * as bridge from '../services/tauriBridge';
+import type { PersistedSettings } from '../services/tauriBridge';
+import type {
+  ChatThread,
+  DocStyle,
+  LlmConfig,
+  PatientInfoSet,
+  PathBCase,
+  ProviderStatus,
+  UserRefItem,
+  WritingSettings,
+} from '../types/adr';
+import { readSettingsBundle, useAppSettings } from '../workspace/useAppSettings';
+
+const baseLlmConfig: LlmConfig = {
+  provider: 'auto',
+  model: '',
+  ollamaLocalUrl: 'http://127.0.0.1:11434',
+  ollamaCloudUrl: 'https://ollama.com',
+  customBaseUrl: '',
+  maskPhiForCloud: true,
+  confirmPhiBeforeSend: false,
+  enabledProviders: [],
+  visibleModels: {},
+  reasoningEffort: 'auto',
+};
+
+const providerStatus: ProviderStatus = {
+  id: 'ollamaLocal',
+  label: 'Ollama 로컬',
+  category: 'ollama',
+  installed: true,
+  available: true,
+  detail: '합성 연결',
+  models: ['synthetic-model'],
+};
+
+const syntheticDocStyle: DocStyle = {
+  font: 'gothic',
+  size: 11,
+  lineHeight: 2,
+  align: 'justify',
+};
+
+const syntheticWritingSettings: WritingSettings = {
+  format: 'prose',
+  length: 'short',
+  instructions: '  합성 지시  ',
+};
+
+const syntheticThreads: ChatThread[] = [{
+  id: 'thread_synthetic',
+  caseId: 'case_synthetic',
+  title: '합성 대화',
+  updatedAt: '2026-12-05',
+  messages: [],
+}];
+
+const syntheticPatientSets: PatientInfoSet[] = [{
+  id: 'set_synthetic',
+  name: '합성 세트',
+  fields: ['성명', '등록번호'],
+}];
+
+const syntheticPathB: PathBCase[] = [{
+  id: 'pathb_synthetic',
+  title: '합성 사례',
+  emr: '합성 EMR',
+  detail: '합성 본문',
+  evalText: '합성 평가',
+}];
+
+const syntheticRefs: UserRefItem[] = [{
+  id: 'ref_synthetic',
+  name: '합성 참고자료',
+  role: '지침',
+  summary: '합성 요약',
+}];
+
+function syntheticSettings(overrides: Partial<PersistedSettings> = {}): PersistedSettings {
+  return {
+    onboardingDone: false,
+    policy: 'academic',
+    llmConfig: { ...baseLlmConfig, ollamaLocalUrl: 'http://127.0.0.1:9999' },
+    reportConfig: { ...DEFAULT_REPORT_CONFIG, ending: 'polite' },
+    docStyle: syntheticDocStyle,
+    writingSettings: syntheticWritingSettings,
+    chatThreads: syntheticThreads,
+    patientInfoSets: syntheticPatientSets,
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+  document.documentElement.removeAttribute('data-theme');
+});
+
+describe('useAppSettings', () => {
+  test('reads every persisted settings source as one bootstrap bundle', async () => {
+    const rules = vi.spyOn(bridge, 'readStyleRulesSafe').mockResolvedValue('# rules');
+    const dictionary = vi.spyOn(bridge, 'readDictionarySafe').mockResolvedValue(['합성어']);
+    const pathB = vi.spyOn(bridge, 'readPathBCasesSafe').mockResolvedValue(syntheticPathB);
+    const refs = vi.spyOn(bridge, 'readWikiRefsSafe').mockResolvedValue(syntheticRefs);
+    const settings = vi.spyOn(bridge, 'readSettingsSafe').mockResolvedValue(syntheticSettings());
+
+    await expect(readSettingsBundle()).resolves.toEqual({
+      savedRulesMd: '# rules',
+      savedDict: ['합성어'],
+      savedPathB: syntheticPathB,
+      savedRefs: syntheticRefs,
+      savedSettings: syntheticSettings(),
+    });
+    expect(rules).toHaveBeenCalledTimes(1);
+    expect(dictionary).toHaveBeenCalledTimes(1);
+    expect(pathB).toHaveBeenCalledTimes(1);
+    expect(refs).toHaveBeenCalledTimes(1);
+    expect(settings).toHaveBeenCalledTimes(1);
+  });
+
+  test('applies loaded settings in order and reports that onboarding should open', async () => {
+    const saveSettings = vi.spyOn(bridge, 'saveSettingsSafe').mockResolvedValue(undefined);
+    const detect = vi.spyOn(bridge, 'detectProvidersSafe').mockResolvedValue([providerStatus]);
+    const order: string[] = [];
+    const setReportConfig = vi.fn(() => { order.push('reportConfig'); });
+    const setPolicy = vi.fn(() => { order.push('policy'); });
+    const loadThreads = vi.fn(() => { order.push('threads'); });
+    const { result } = renderHook(() => useAppSettings({
+      initialPolicy: 'clinical',
+      initialReportConfig: DEFAULT_REPORT_CONFIG,
+    }));
+
+    let outcome!: { loadedCfg: typeof DEFAULT_REPORT_CONFIG; shouldOpenOnboarding: boolean };
+    act(() => {
+      outcome = result.current.applyLoadedSettings({
+        saved: {
+          savedRulesMd: '# ADR Note 자유 작성 규칙\n- [x] 합성 규칙',
+          savedDict: ['합성어'],
+          savedPathB: syntheticPathB,
+          savedRefs: syntheticRefs,
+          savedSettings: syntheticSettings(),
+        },
+        currentReportConfig: DEFAULT_REPORT_CONFIG,
+        currentChatThreads: [],
+        loadThreads,
+        setReportConfig,
+        setPolicy,
+        isCancelled: () => false,
+      });
+    });
+
+    expect(result.current.customDict).toEqual(['합성어']);
+    expect(result.current.pathBCases).toEqual(syntheticPathB);
+    expect(result.current.userRefs).toEqual(syntheticRefs);
+    expect(setPolicy).toHaveBeenCalledWith('clinical');
+    expect(setReportConfig).toHaveBeenCalledWith(expect.objectContaining({ ending: 'polite' }));
+    expect(setReportConfig).toHaveBeenLastCalledWith(expect.objectContaining({
+      customRules: [{ id: 'cr_disk_0', enabled: true, text: '합성 규칙' }],
+    }));
+    expect(loadThreads).toHaveBeenCalledWith(syntheticThreads);
+    expect(order).toEqual(['reportConfig', 'policy', 'threads', 'reportConfig']);
+    expect(result.current.docStyle).toEqual(syntheticDocStyle);
+    expect(result.current.writingSettings).toEqual({
+      format: 'prose',
+      length: 'short',
+      instructions: '합성 지시',
+    });
+    expect(result.current.patientInfoSets).toEqual(syntheticPatientSets);
+    expect(outcome.shouldOpenOnboarding).toBe(true);
+    expect(result.current.onboardingDoneRef.current).toBe(false);
+    expect(outcome.loadedCfg.customRules).toEqual([
+      { id: 'cr_disk_0', enabled: true, text: '합성 규칙' },
+    ]);
+    expect(result.current.latestSettingsRef.current).toEqual(expect.objectContaining({
+      onboardingDone: false,
+      policy: 'clinical',
+      chatThreads: syntheticThreads,
+      patientInfoSets: syntheticPatientSets,
+      docStyle: syntheticDocStyle,
+    }));
+    expect(saveSettings).toHaveBeenCalledWith(expect.objectContaining({
+      policy: 'clinical',
+      reportConfig: expect.objectContaining({ ending: 'polite' }),
+    }));
+    await waitFor(() => expect(result.current.providerStatuses).toEqual([providerStatus]));
+    expect(detect).toHaveBeenCalledWith(expect.objectContaining({
+      ollamaLocalUrl: 'http://127.0.0.1:9999',
+    }));
+  });
+
+  test('keeps onboarding closed when the persisted flag is set', () => {
+    vi.spyOn(bridge, 'saveSettingsSafe').mockResolvedValue(undefined);
+    vi.spyOn(bridge, 'detectProvidersSafe').mockResolvedValue([]);
+    const { result } = renderHook(() => useAppSettings({
+      initialPolicy: 'clinical',
+      initialReportConfig: DEFAULT_REPORT_CONFIG,
+    }));
+
+    let shouldOpenOnboarding = true;
+    act(() => {
+      shouldOpenOnboarding = result.current.applyLoadedSettings({
+        saved: {
+          savedRulesMd: null,
+          savedDict: null,
+          savedPathB: null,
+          savedRefs: null,
+          savedSettings: syntheticSettings({ onboardingDone: true, policy: 'clinical' }),
+        },
+        currentReportConfig: DEFAULT_REPORT_CONFIG,
+        currentChatThreads: [],
+        loadThreads: vi.fn(),
+        setReportConfig: vi.fn(),
+        setPolicy: vi.fn(),
+        isCancelled: () => false,
+      }).shouldOpenOnboarding;
+    });
+
+    expect(shouldOpenOnboarding).toBe(false);
+    expect(result.current.onboardingDoneRef.current).toBe(true);
+    expect(result.current.latestSettingsRef.current.onboardingDone).toBe(true);
+  });
+
+  test('persists local assets and the latest settings snapshot through their handlers', () => {
+    const saveSettings = vi.spyOn(bridge, 'saveSettingsSafe').mockResolvedValue(undefined);
+    const saveDictionary = vi.spyOn(bridge, 'saveDictionarySafe').mockResolvedValue(undefined);
+    const saveRefs = vi.spyOn(bridge, 'saveWikiRefsSafe').mockResolvedValue(undefined);
+    const savePathB = vi.spyOn(bridge, 'savePathBCasesSafe').mockResolvedValue(undefined);
+    const { result } = renderHook(() => useAppSettings({
+      initialPolicy: 'clinical',
+      initialReportConfig: DEFAULT_REPORT_CONFIG,
+    }));
+
+    act(() => result.current.updateCustomDict(['합성어']));
+    act(() => result.current.updateUserRefs(syntheticRefs));
+    act(() => result.current.updatePathBCases(syntheticPathB));
+    act(() => result.current.updateDocStyle(syntheticDocStyle));
+    act(() => result.current.saveWritingSettings(syntheticWritingSettings));
+    act(() => result.current.updatePatientInfoSets(syntheticPatientSets));
+
+    expect(result.current.customDict).toEqual(['합성어']);
+    expect(result.current.userRefs).toEqual(syntheticRefs);
+    expect(result.current.pathBCases).toEqual(syntheticPathB);
+    expect(result.current.docStyle).toEqual(syntheticDocStyle);
+    expect(result.current.writingSettings.instructions).toBe('합성 지시');
+    expect(result.current.patientInfoSets).toEqual(syntheticPatientSets);
+    expect(saveDictionary).toHaveBeenCalledWith(['합성어']);
+    expect(saveRefs).toHaveBeenCalledWith(syntheticRefs);
+    expect(savePathB).toHaveBeenCalledWith(syntheticPathB);
+    expect(saveSettings).toHaveBeenLastCalledWith(expect.objectContaining({
+      docStyle: syntheticDocStyle,
+      writingSettings: {
+        format: 'prose',
+        length: 'short',
+        instructions: '합성 지시',
+      },
+      patientInfoSets: syntheticPatientSets,
+    }));
+
+    act(() => { void result.current.saveSettingsSnapshot(); });
+    expect(saveSettings).toHaveBeenLastCalledWith(expect.objectContaining({
+      docStyle: syntheticDocStyle,
+      writingSettings: expect.objectContaining({ instructions: '합성 지시' }),
+      patientInfoSets: syntheticPatientSets,
+    }));
+  });
+
+  test('refreshes provider status and available update from bridge events', async () => {
+    let listener: (() => void) | undefined;
+    const update = { version: '9.9.9', notes: '합성 업데이트' };
+    vi.spyOn(bridge, 'checkAppUpdateSafe').mockResolvedValue({
+      supported: true,
+      configured: true,
+      tokenSaved: true,
+      available: update,
+    });
+    vi.spyOn(bridge, 'listenCodexRuntimeUpdated').mockImplementation(async (callback) => {
+      listener = callback;
+      return () => { listener = undefined; };
+    });
+    const detect = vi.spyOn(bridge, 'detectProvidersSafe').mockResolvedValue([providerStatus]);
+    const { result } = renderHook(() => useAppSettings({
+      initialPolicy: 'clinical',
+      initialReportConfig: DEFAULT_REPORT_CONFIG,
+    }));
+
+    await waitFor(() => expect(result.current.availableUpdate).toEqual(update));
+    await waitFor(() => expect(listener).toBeDefined());
+    act(() => result.current.probeInitialProviders(() => false));
+    await waitFor(() => expect(result.current.providerStatuses).toEqual([providerStatus]));
+    expect(detect).toHaveBeenLastCalledWith(baseLlmConfig);
+
+    await act(async () => { listener?.(); });
+    await waitFor(() => expect(detect).toHaveBeenCalledTimes(2));
+  });
+
+  test('updates the document theme attribute', () => {
+    const { result } = renderHook(() => useAppSettings({
+      initialPolicy: 'clinical',
+      initialReportConfig: DEFAULT_REPORT_CONFIG,
+    }));
+
+    act(() => result.current.setTheme('sage'));
+    expect(document.documentElement.getAttribute('data-theme')).toBe('sage');
+  });
+
+  test('debounces URL changes and probes immediately when enabled providers change', async () => {
+    vi.useFakeTimers();
+    const detect = vi.spyOn(bridge, 'detectProvidersSafe').mockResolvedValue([]);
+    const { result } = renderHook(() => useAppSettings({
+      initialPolicy: 'clinical',
+      initialReportConfig: DEFAULT_REPORT_CONFIG,
+    }));
+
+    act(() => {
+      result.current.updateLlmConfig({ ...baseLlmConfig, ollamaLocalUrl: 'http://127.0.0.1:9999' });
+    });
+    expect(detect).not.toHaveBeenCalled();
+    await act(async () => {
+      vi.advanceTimersByTime(449);
+      await Promise.resolve();
+    });
+    expect(detect).not.toHaveBeenCalled();
+    await act(async () => {
+      vi.advanceTimersByTime(1);
+      await Promise.resolve();
+    });
+    expect(detect).toHaveBeenCalledWith(expect.objectContaining({
+      ollamaLocalUrl: 'http://127.0.0.1:9999',
+    }));
+
+    detect.mockClear();
+    act(() => {
+      result.current.updateLlmConfig({ ...baseLlmConfig, enabledProviders: ['ollamaLocal'] });
+    });
+    expect(detect).toHaveBeenCalledWith(expect.objectContaining({
+      enabledProviders: ['ollamaLocal'],
+    }));
+  });
+
+  test('keeps local state and defaults when settings reads or bridge calls fail', async () => {
+    vi.spyOn(bridge, 'checkAppUpdateSafe').mockRejectedValue(new Error('offline'));
+    vi.spyOn(bridge, 'saveSettingsSafe').mockRejectedValue(new Error('disk'));
+    vi.spyOn(bridge, 'saveDictionarySafe').mockRejectedValue(new Error('disk'));
+    const detect = vi.spyOn(bridge, 'detectProvidersSafe').mockRejectedValue(new Error('offline'));
+    const workspacePath = vi.spyOn(bridge, 'getWorkspacePathSafe').mockRejectedValue(new Error('offline'));
+    const { result } = renderHook(() => useAppSettings({
+      initialPolicy: 'clinical',
+      initialReportConfig: DEFAULT_REPORT_CONFIG,
+    }));
+
+    act(() => result.current.updateCustomDict(['합성어']));
+    act(() => result.current.updateDocStyle(syntheticDocStyle));
+    expect(result.current.customDict).toEqual(['합성어']);
+    expect(result.current.docStyle).toEqual(syntheticDocStyle);
+
+    act(() => result.current.probeInitialProviders(() => false));
+    await waitFor(() => expect(detect).toHaveBeenCalled());
+    expect(result.current.providerStatuses).toEqual([]);
+
+    act(() => result.current.loadWorkspacePath(() => false));
+    await waitFor(() => expect(workspacePath).toHaveBeenCalled());
+    expect(result.current.workspacePath).toBe('~/Documents/ADR_Workspace');
+
+    let shouldOpenOnboarding = false;
+    act(() => {
+      shouldOpenOnboarding = result.current.applyLoadedSettings({
+        saved: {
+          savedRulesMd: null,
+          savedDict: null,
+          savedPathB: null,
+          savedRefs: null,
+          savedSettings: null,
+        },
+        currentReportConfig: DEFAULT_REPORT_CONFIG,
+        currentChatThreads: [],
+        loadThreads: vi.fn(),
+        setReportConfig: vi.fn(),
+        setPolicy: vi.fn(),
+        isCancelled: () => false,
+      }).shouldOpenOnboarding;
+    });
+    expect(shouldOpenOnboarding).toBe(true);
+    expect(result.current.docStyle).toEqual(syntheticDocStyle);
+    expect(result.current.writingSettings).toEqual({
+      format: 'timeline',
+      length: 'standard',
+      instructions: '',
+    });
+  });
+
+  test('ignores a provider probe that resolves after cancellation or a newer probe', async () => {
+    let resolveFirst!: (value: ProviderStatus[]) => void;
+    let resolveSecond!: (value: ProviderStatus[]) => void;
+    let resolveCancelled!: (value: ProviderStatus[]) => void;
+    const detect = vi.spyOn(bridge, 'detectProvidersSafe')
+      .mockReturnValueOnce(new Promise((resolve) => { resolveFirst = resolve; }))
+      .mockReturnValueOnce(new Promise((resolve) => { resolveSecond = resolve; }))
+      .mockReturnValueOnce(new Promise((resolve) => { resolveCancelled = resolve; }));
+    const { result } = renderHook(() => useAppSettings({
+      initialPolicy: 'clinical',
+      initialReportConfig: DEFAULT_REPORT_CONFIG,
+    }));
+
+    act(() => {
+      result.current.probeInitialProviders(() => false);
+      result.current.probeInitialProviders(() => false);
+    });
+    await act(async () => { resolveFirst([{ ...providerStatus, id: 'stale' }]); });
+    expect(result.current.providerStatuses).toEqual([]);
+    await act(async () => { resolveSecond([providerStatus]); });
+    expect(result.current.providerStatuses).toEqual([providerStatus]);
+    expect(detect).toHaveBeenCalledTimes(2);
+
+    act(() => result.current.probeInitialProviders(() => true));
+    await act(async () => { resolveCancelled([{ ...providerStatus, id: 'cancelled' }]); });
+    expect(result.current.providerStatuses).toEqual([providerStatus]);
+  });
+});

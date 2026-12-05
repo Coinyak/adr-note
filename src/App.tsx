@@ -12,6 +12,7 @@ import { prepareChatReport } from './workspace/chatReport';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useCaseWorkspace } from './workspace/useCaseWorkspace';
 import { useCaseEvidence, type EvidenceFetchResult } from './workspace/useCaseEvidence';
+import { readSettingsBundle, useAppSettings } from './workspace/useAppSettings';
 import { buildPairEvalsForCase, drugNameMatches } from './workspace/pairEvaluation';
 import { applyProposalTarget, markProposalCardApplied, type ChatProposalUndo } from './workspace/chatProposals';
 import { UpdatePrompt } from './components/AppUpdate';
@@ -26,38 +27,18 @@ import { RightPanel } from './components/RightPanel';
 import { TopHeader } from './components/TopHeader';
 import {
   createBlankCase,
-  DEFAULT_DOC_STYLE,
   DEFAULT_REPORT_CONFIG,
   SAMPLE_CASES,
 } from './data/seedCases';
 import {
   auditCitationsSafe,
-  checkAppUpdateSafe,
-  type AppUpdateInfo,
-  detectProvidersSafe,
   evaluateCausalitySafe,
   fetchLiteratureSafe,
-  getWorkspacePathSafe,
   loadCasesSafe,
-  listenCodexRuntimeUpdated,
-  readDictionarySafe,
-  readPathBCasesSafe,
-  readSettingsSafe,
-  readStyleRulesSafe,
-  readWikiRefsSafe,
-  saveDictionarySafe,
-  savePathBCasesSafe,
-  saveSettingsSafe,
   saveStyleRulesSafe,
-  saveWikiRefsSafe,
   sendLlmChatSafe,
-  type PersistedSettings,
 } from './services/tauriBridge';
-import {
-  DEFAULT_WRITING_SETTINGS,
-  normalizeWritingSettings,
-  type WritingDraftResult,
-} from './utils/a4Writing';
+import type { WritingDraftResult } from './utils/a4Writing';
 import { captureWritingAnchor } from './utils/writingNotes';
 import './styles/app.css';
 import type {
@@ -69,25 +50,17 @@ import type {
   ChatProposalCardItem,
   ChatScope,
   ChatSendOptions,
-  CustomRule,
-  DeskTheme,
-  DocStyle,
   EditQuestionItem,
   EditQuestionOption,
   EvalTab,
   FailedLiteratureTarget,
   FixSuggestion,
   LiteratureItem,
-  LlmConfig,
-  PatientInfoSet,
-  PathBCase,
   PolicyMode,
   StructuredProposal,
-  ProviderStatus,
   ReasoningEffort,
   ReportConfig,
   StyleRuleScope,
-  UserRefItem,
   WorkflowStep,
   WritingNoteAnchor,
 } from './types/adr';
@@ -140,7 +113,6 @@ import {
   collectCitationExpectedTerms,
   hasCitationIdentifier,
 } from './utils/drugQuery';
-import { normalizeStoredEvaluationSettings } from './utils/reportConfig';
 import { PROVIDER_GROUP_META } from './utils/llmModels';
 import {
   buildCasePhiPreviewText,
@@ -164,21 +136,6 @@ import {
   shortWhoLabel,
 } from './utils/evalChecklist';
 
-function parseStyleRulesMd(md: string): CustomRule[] {
-  const rules: CustomRule[] = [];
-  for (const line of md.split(/\r?\n/)) {
-    const m = line.match(/^\s*-\s*\[( |x|X)\]\s+(.+?)\s*$/);
-    if (m) {
-      rules.push({
-        id: `cr_disk_${rules.length}`,
-        enabled: m[1].toLowerCase() === 'x',
-        text: m[2],
-      });
-    }
-  }
-  return rules;
-}
-
 type MascotWork = { activity: MascotActivity; controller: AbortController; lines?: string[] } &
   ({ threadId: string } | { caseId: string });
 type PendingMascotWork = MascotWork & { startedAt: number };
@@ -189,8 +146,8 @@ function getSavedWorkflowStep(c: AdrCase): WorkflowStep {
 
 export const App: React.FC = () => {
   const [view, setView] = useState<'home' | 'editor'>('home');
-  const [theme, setTheme] = useState<DeskTheme>('clean');
-  const [autosaveOn, setAutosaveOn] = useState(true);
+  const [policy, setPolicy] = useState<PolicyMode>('clinical');
+  const [reportConfig, setReportConfig] = useState<ReportConfig>(DEFAULT_REPORT_CONFIG);
   const [toastMsg, setToastMsg] = useState<string>('');
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => { if (toastTimerRef.current) clearTimeout(toastTimerRef.current); }, []);
@@ -199,6 +156,26 @@ export const App: React.FC = () => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => setToastMsg((prev) => (prev === msg ? '' : prev)), 2600);
   }, []);
+
+  const {
+    theme, setTheme,
+    autosaveOn, setAutosaveOn,
+    patientInfoSets, updatePatientInfoSets,
+    docStyle, updateDocStyle,
+    writingSettings, saveWritingSettings,
+    customDict, updateCustomDict,
+    userRefs, updateUserRefs,
+    pathBCases, updatePathBCases,
+    meddraCount, setMeddraCount,
+    workspacePath, loadWorkspacePath,
+    llmConfig, updateLlmConfig,
+    providerStatuses, refreshProviders,
+    workspaceLoaded, setWorkspaceLoaded,
+    availableUpdate, setAvailableUpdate,
+    onboardingDoneRef, latestSettingsRef,
+    persistSettings, saveSettingsSnapshot,
+    applyLoadedSettings, probeInitialProviders, clearUrlProbeTimer,
+  } = useAppSettings({ initialPolicy: policy, initialReportConfig: reportConfig });
 
   const {
     cases, replaceCasesLocal, rewriteCasesLocal, prependCases, discardCases, getCaseById, setCurCaseId, curCase,
@@ -213,14 +190,12 @@ export const App: React.FC = () => {
   const [curStep, setCurStep] = useState<WorkflowStep>(1);
   const [showRuby, setShowRuby] = useState(true);
   const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
-  const [policy, setPolicy] = useState<PolicyMode>('clinical');
   const policyRequestSeq = useRef(0);
   const reviewRequestSeq = useRef(0);
   const editRequestSeq = useRef(0);
   const evaluationWorkSeq = useRef(0);
   const curCaseIdRef = useRef('');
   const [chatScope, setChatScope] = useState<ChatScope>('write');
-  const [reportConfig, setReportConfig] = useState<ReportConfig>(DEFAULT_REPORT_CONFIG);
   const [reportScopedRulesByCase, setReportScopedRulesByCase] = useState<Record<string, string[]>>({});
   const reportScopedRulesRef = useRef<Record<string, string[]>>({});
   reportScopedRulesRef.current = reportScopedRulesByCase;
@@ -238,36 +213,13 @@ export const App: React.FC = () => {
     prevProfileCriteria?: string;
     prevActiveCriteria?: string;
   } | null>(null);
-  const [patientInfoSets, setPatientInfoSets] = useState<PatientInfoSet[]>([]);
   const [patientSetTrigger, setPatientSetTrigger] = useState<HTMLButtonElement | null>(null);
-  const [docStyle, setDocStyle] = useState<DocStyle>(DEFAULT_DOC_STYLE);
-  const [writingSettings, setWritingSettings] = useState(DEFAULT_WRITING_SETTINGS);
-  const [customDict, setCustomDict] = useState<string[]>([]);
-  const [userRefs, setUserRefs] = useState<UserRefItem[]>([]);
-  const [pathBCases, setPathBCases] = useState<PathBCase[]>([]);
-  const [meddraCount, setMeddraCount] = useState(0);
-  const [workspacePath, setWorkspacePath] = useState('~/Documents/ADR_Workspace');
-  const [llmConfig, setLlmConfig] = useState<LlmConfig>({
-    provider: 'auto',
-    model: '',
-    ollamaLocalUrl: 'http://127.0.0.1:11434',
-    ollamaCloudUrl: 'https://ollama.com',
-    customBaseUrl: '',
-    maskPhiForCloud: true,
-    confirmPhiBeforeSend: false,
-    enabledProviders: [],
-    visibleModels: {},
-    reasoningEffort: 'auto',
-  });
-  const [providerStatuses, setProviderStatuses] = useState<ProviderStatus[]>([]);
   const { chatThreads, activeThreadId, activeThreadIdRef, chatThreadsRef, messages,
     pendingChoicePayloadsRef, loadThreads, activateThread, commitMessagesToThread,
     handleNewThread, handleSelectThread, handleDeleteThread } = useChatThreads(
       curCase.id, (threads) => persistSettings({ chatThreads: threads }),
     );
   const [pendingMascotWork, setPendingMascotWork] = useState<PendingMascotWork[]>([]);
-  const [workspaceLoaded, setWorkspaceLoaded] = useState(false);
-  const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
   const [backgroundWork, setBackgroundWork] = useState(0);
   const [activeModal, setActiveModal] = useState<string | null>(null);
   const [evalTab, setEvalTab] = useState<EvalTab>('who');
@@ -301,7 +253,6 @@ export const App: React.FC = () => {
   const composerRef = useRef<HTMLDivElement | null>(null);
   const patientTableRef = useRef<HTMLTableElement>(null);
   const patientSetPanelRef = useRef<HTMLElement>(null);
-  const onboardingDoneRef = useRef(false);
   const pendingMascotWorkRef = useRef<PendingMascotWork[]>(pendingMascotWork);
   pendingMascotWorkRef.current = pendingMascotWork;
   const lastChatProposalUndoRef = useRef<ChatProposalUndo | null>(null);
@@ -311,17 +262,6 @@ export const App: React.FC = () => {
     skipLiterature: boolean;
     abortLiterature: () => void;
   } | null>(null);
-  const latestSettingsRef = useRef<PersistedSettings>({
-    onboardingDone: false,
-    policy,
-    llmConfig,
-    reportConfig,
-    docStyle,
-    writingSettings,
-    chatThreads,
-  });
-  const providerProbeSeqRef = useRef(0);
-  const urlProbeTimerRef = useRef<number | null>(null);
   curCaseIdRef.current = curCase.id;
   const visibleMascotWork = pendingMascotWork.reduce<PendingMascotWork | undefined>((current, work) => {
     const visible = 'threadId' in work ? work.threadId === activeThreadId : work.caseId === curCase.id;
@@ -329,110 +269,28 @@ export const App: React.FC = () => {
   }, undefined);
 
   useEffect(() => {
-    let cancelled = false;
-    void checkAppUpdateSafe().then((status) => { if (!cancelled && status.available) setAvailableUpdate(status.available); }).catch(() => {});
-    return () => { cancelled = true; };
-  }, []);
-
-  useEffect(() => {
     setPatientSetTrigger(null);
   }, [curCase.id, reportConfig.sections.patient, view]);
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-  }, [theme]);
-
-  useEffect(() => {
     let cancelled = false;
-    getWorkspacePathSafe().then((p) => { if (!cancelled) setWorkspacePath(p); }).catch(() => {});
-    const initProbeSeq = ++providerProbeSeqRef.current;
-    detectProvidersSafe(llmConfig)
-      .then((list) => {
-        if (!cancelled && initProbeSeq === providerProbeSeqRef.current) setProviderStatuses(list);
-      })
-      .catch(() => {});
-    Promise.all([
-      loadCasesSafe(),
-      readStyleRulesSafe(),
-      readDictionarySafe(),
-      readPathBCasesSafe(),
-      readWikiRefsSafe(),
-      readSettingsSafe(),
-    ])
-      .then(([savedJsons, savedRulesMd, savedDict, savedPathB, savedRefs, savedSettings]) => {
+    loadWorkspacePath(() => cancelled);
+    probeInitialProviders(() => cancelled);
+    Promise.all([loadCasesSafe(), readSettingsBundle()])
+      .then(([savedJsons, saved]) => {
         if (cancelled) return;
-        if (savedDict && savedDict.length > 0) setCustomDict(savedDict);
-        if (savedPathB && savedPathB.length > 0) setPathBCases(savedPathB);
-        if (savedRefs && savedRefs.length > 0) setUserRefs(savedRefs);
-
-        const normalizedEvaluation = normalizeStoredEvaluationSettings(
-          savedSettings?.policy,
-          savedSettings?.reportConfig,
-          reportConfig,
-        );
-        let loadedCfg = normalizedEvaluation.reportConfig;
-        setReportConfig(loadedCfg);
-        let loadedLlm = llmConfig;
-        if (savedSettings?.llmConfig) {
-          loadedLlm = { ...llmConfig, ...savedSettings.llmConfig };
-          setLlmConfig(loadedLlm);
-          const seq = ++providerProbeSeqRef.current;
-          detectProvidersSafe(loadedLlm)
-            .then((list) => {
-              if (!cancelled && seq === providerProbeSeqRef.current) setProviderStatuses(list);
-            })
-            .catch(() => {});
-        }
-        const loadedPolicy = normalizedEvaluation.policy;
-        setPolicy(loadedPolicy);
-        const loadedDocStyle = savedSettings?.docStyle ? { ...DEFAULT_DOC_STYLE, ...savedSettings.docStyle } : docStyle;
-        if (savedSettings?.docStyle) {
-          setDocStyle(loadedDocStyle);
-        }
-        const loadedWritingSettings = normalizeWritingSettings(savedSettings?.writingSettings);
-        setWritingSettings(loadedWritingSettings);
-        const loadedThreads =
-          savedSettings?.chatThreads && Array.isArray(savedSettings.chatThreads)
-            ? savedSettings.chatThreads
-            : chatThreads;
-        if (savedSettings?.chatThreads && Array.isArray(savedSettings.chatThreads)) {
-          loadThreads(savedSettings.chatThreads);
-        }
-        if (savedSettings?.onboardingDone) {
-          onboardingDoneRef.current = true;
-        } else {
+        const { loadedCfg, shouldOpenOnboarding } = applyLoadedSettings({
+          saved,
+          currentReportConfig: reportConfig,
+          currentChatThreads: chatThreads,
+          loadThreads,
+          setReportConfig,
+          setPolicy,
+          isCancelled: () => cancelled,
+        });
+        if (shouldOpenOnboarding) {
           setSettingsMode('card');
           setActiveModal((prev) => prev ?? 'settings');
-        }
-        const loadedPatientInfoSets = Array.isArray(savedSettings?.patientInfoSets) ? savedSettings.patientInfoSets : [];
-        setPatientInfoSets(loadedPatientInfoSets);
-        latestSettingsRef.current = {
-          patientInfoSets: loadedPatientInfoSets,
-          onboardingDone: onboardingDoneRef.current,
-          policy: loadedPolicy,
-          llmConfig: loadedLlm,
-          reportConfig: loadedCfg,
-          docStyle: loadedDocStyle,
-          writingSettings: loadedWritingSettings,
-          chatThreads: loadedThreads,
-        };
-
-        if (savedRulesMd) {
-          const parsedRules = parseStyleRulesMd(savedRulesMd);
-          if (parsedRules.length > 0) {
-            loadedCfg = { ...loadedCfg, customRules: parsedRules };
-            latestSettingsRef.current = { ...latestSettingsRef.current, reportConfig: loadedCfg };
-            setReportConfig(loadedCfg);
-          }
-        }
-        if (normalizedEvaluation.migratedLegacyAcademic) {
-          const normalizedSettings: PersistedSettings = {
-            ...latestSettingsRef.current,
-            policy: loadedPolicy,
-            reportConfig: loadedCfg,
-          };
-          latestSettingsRef.current = normalizedSettings;
-          saveSettingsSafe(normalizedSettings).catch(() => {});
         }
         if (savedJsons && savedJsons.length > 0) {
           const parsedCases: AdrCase[] = [];
@@ -468,10 +326,7 @@ export const App: React.FC = () => {
       .catch(() => {});
     return () => {
       cancelled = true;
-      if (urlProbeTimerRef.current) {
-        window.clearTimeout(urlProbeTimerRef.current);
-        urlProbeTimerRef.current = null;
-      }
+      clearUrlProbeTimer();
     };
     // Startup initialization only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -561,31 +416,6 @@ export const App: React.FC = () => {
     }));
   };
 
-  const updateCustomDict = (next: string[]) => {
-    setCustomDict(next);
-    saveDictionarySafe(next).catch(() => {});
-  };
-
-  const updateUserRefs = (next: UserRefItem[]) => {
-    setUserRefs(next);
-    saveWikiRefsSafe(next).catch(() => {});
-  };
-
-  const updatePathBCases = (next: PathBCase[]) => {
-    setPathBCases(next);
-    savePathBCasesSafe(next).catch(() => {});
-  };
-
-  const persistSettings = (patch: Partial<PersistedSettings> = {}) => {
-    const next: PersistedSettings = {
-      ...latestSettingsRef.current,
-      onboardingDone: onboardingDoneRef.current,
-      ...patch,
-    };
-    latestSettingsRef.current = next;
-    saveSettingsSafe(next).catch(() => {});
-  };
-
   const openUnifiedModal = (m: string, sub?: string) => {
     if (m === 'settings') {
       setSettingsMode(sub === 'detailed' ? 'detailed' : 'card');
@@ -613,60 +443,6 @@ export const App: React.FC = () => {
     const md = nextCfg.customRules.map((r) => `- [${r.enabled ? 'x' : ' '}] ${r.text}`).join('\n');
     saveStyleRulesSafe(`# ADR Note 자유 작성 규칙\n${md}`).catch(() => {});
     persistSettings({ reportConfig: nextCfg });
-  };
-
-  const refreshProviders = useCallback(async (overrideCfg?: LlmConfig) => {
-    const target = overrideCfg ?? llmConfig;
-    const seq = ++providerProbeSeqRef.current;
-    try {
-      const next = await detectProvidersSafe(target);
-      if (seq === providerProbeSeqRef.current) setProviderStatuses(next);
-    } catch {
-      // Keep the last status when the provider probe fails.
-    }
-  }, [llmConfig]);
-
-  useEffect(() => {
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
-    void listenCodexRuntimeUpdated(() => { void refreshProviders(); }).then((cleanup) => {
-      if (disposed) cleanup(); else unlisten = cleanup;
-    }).catch(() => {});
-    return () => { disposed = true; unlisten?.(); };
-  }, [refreshProviders]);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => { void refreshProviders(); }, 24 * 60 * 60 * 1000);
-    return () => window.clearInterval(timer);
-  }, [refreshProviders]);
-
-  const updateLlmConfig = (nextLlm: LlmConfig) => {
-    const enabledChanged =
-      JSON.stringify(nextLlm.enabledProviders || []) !== JSON.stringify(llmConfig.enabledProviders || []);
-    const urlChanged =
-      nextLlm.ollamaLocalUrl !== llmConfig.ollamaLocalUrl ||
-      nextLlm.ollamaCloudUrl !== llmConfig.ollamaCloudUrl ||
-      nextLlm.customBaseUrl !== llmConfig.customBaseUrl;
-    setLlmConfig(nextLlm);
-    persistSettings({ llmConfig: nextLlm });
-    if (enabledChanged) {
-      if (urlProbeTimerRef.current) {
-        window.clearTimeout(urlProbeTimerRef.current);
-        urlProbeTimerRef.current = null;
-      }
-      void refreshProviders(nextLlm);
-    } else if (urlChanged) {
-      if (urlProbeTimerRef.current) window.clearTimeout(urlProbeTimerRef.current);
-      urlProbeTimerRef.current = window.setTimeout(() => {
-        urlProbeTimerRef.current = null;
-        void refreshProviders(nextLlm);
-      }, 450);
-    }
-  };
-
-  const updateDocStyle = (next: DocStyle) => {
-    setDocStyle(next);
-    persistSettings({ docStyle: next });
   };
 
   const changeStep = (nextStep: WorkflowStep) => {
@@ -2932,11 +2708,7 @@ export const App: React.FC = () => {
           onChangeDocStyle={updateDocStyle}
           writingSettings={writingSettings}
           onAddWritingNote={addWritingNote}
-          onSaveWritingSettings={(draft) => {
-            const next = normalizeWritingSettings(draft);
-            setWritingSettings(next);
-            persistSettings({ writingSettings: next });
-          }}
+          onSaveWritingSettings={saveWritingSettings}
           onGenerateWritingDraft={generateA4WritingDraft}
           onApplyWritingDraft={(body, draft) => {
             const current = getCaseById(curCase.id);
@@ -3033,10 +2805,7 @@ export const App: React.FC = () => {
             <PatientInfoSets
               panelRef={patientSetPanelRef}
               customSets={patientInfoSets}
-              onChangeSets={(sets) => {
-                setPatientInfoSets(sets);
-                persistSettings({ patientInfoSets: sets });
-              }}
+              onChangeSets={updatePatientInfoSets}
               onApply={(fields) => {
                 updateCurCase((current) => applyPatientInfoSet(current, fields), true);
                 setPatientSetTrigger(null);
@@ -3285,7 +3054,7 @@ export const App: React.FC = () => {
       {availableUpdate && <UpdatePrompt update={availableUpdate} ready={workspaceLoaded} workInProgress={pendingMascotWork.length > 0 || backgroundWork > 0}
         onClose={() => setAvailableUpdate(null)} beforeInstall={async () => {
           await flushPendingSaves();
-          await saveSettingsSafe({ ...latestSettingsRef.current, onboardingDone: onboardingDoneRef.current });
+          await saveSettingsSnapshot();
         }} />}
       <Modals
         onUpdateAvailable={setAvailableUpdate}

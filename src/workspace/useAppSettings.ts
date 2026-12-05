@@ -1,0 +1,383 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { DEFAULT_DOC_STYLE } from '../data/seedCases';
+import {
+  checkAppUpdateSafe,
+  detectProvidersSafe,
+  getWorkspacePathSafe,
+  listenCodexRuntimeUpdated,
+  readDictionarySafe,
+  readPathBCasesSafe,
+  readSettingsSafe,
+  readStyleRulesSafe,
+  readWikiRefsSafe,
+  saveDictionarySafe,
+  savePathBCasesSafe,
+  saveSettingsSafe,
+  saveWikiRefsSafe,
+  type AppUpdateInfo,
+  type PersistedSettings,
+} from '../services/tauriBridge';
+import type {
+  ChatThread,
+  CustomRule,
+  DeskTheme,
+  DocStyle,
+  LlmConfig,
+  PathBCase,
+  PatientInfoSet,
+  PolicyMode,
+  ProviderStatus,
+  ReportConfig,
+  UserRefItem,
+  WritingSettings,
+} from '../types/adr';
+import { DEFAULT_WRITING_SETTINGS, normalizeWritingSettings } from '../utils/a4Writing';
+import { normalizeStoredEvaluationSettings } from '../utils/reportConfig';
+
+export interface SettingsBundle {
+  savedRulesMd: string | null;
+  savedDict: string[] | null;
+  savedPathB: PathBCase[] | null;
+  savedRefs: UserRefItem[] | null;
+  savedSettings: PersistedSettings | null;
+}
+
+/** Reads every persisted app setting in the same order as the workspace bootstrap. */
+export async function readSettingsBundle(): Promise<SettingsBundle> {
+  const [savedRulesMd, savedDict, savedPathB, savedRefs, savedSettings] = await Promise.all([
+    readStyleRulesSafe(),
+    readDictionarySafe(),
+    readPathBCasesSafe(),
+    readWikiRefsSafe(),
+    readSettingsSafe(),
+  ]);
+  return { savedRulesMd, savedDict, savedPathB, savedRefs, savedSettings };
+}
+
+function parseStyleRulesMd(md: string): CustomRule[] {
+  const rules: CustomRule[] = [];
+  for (const line of md.split(/\r?\n/)) {
+    const m = line.match(/^\s*-\s*\[( |x|X)\]\s+(.+?)\s*$/);
+    if (m) {
+      rules.push({
+        id: `cr_disk_${rules.length}`,
+        enabled: m[1].toLowerCase() === 'x',
+        text: m[2],
+      });
+    }
+  }
+  return rules;
+}
+
+export interface ApplyLoadedSettingsArgs {
+  saved: SettingsBundle;
+  /** App-owned evaluation state, read only to normalize and migrate persisted settings. */
+  currentReportConfig: ReportConfig;
+  currentChatThreads: ChatThread[];
+  loadThreads: (threads: ChatThread[]) => void;
+  setReportConfig: (config: ReportConfig) => void;
+  setPolicy: (policy: PolicyMode) => void;
+  /** The bootstrap effect's cancellation flag, used to ignore a late provider probe. */
+  isCancelled: () => boolean;
+}
+
+export interface UseAppSettingsOptions {
+  initialPolicy: PolicyMode;
+  initialReportConfig: ReportConfig;
+}
+
+/**
+ * Owns persisted app settings, local reference assets, provider probing, and update checks.
+ * Case/document storage stays in useCaseWorkspace; evaluation policy state stays in App.
+ */
+export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSettingsOptions) {
+  const [theme, setTheme] = useState<DeskTheme>('clean');
+  const [autosaveOn, setAutosaveOn] = useState(true);
+  const [patientInfoSets, setPatientInfoSets] = useState<PatientInfoSet[]>([]);
+  const [docStyle, setDocStyle] = useState<DocStyle>(DEFAULT_DOC_STYLE);
+  const [writingSettings, setWritingSettings] = useState<WritingSettings>(DEFAULT_WRITING_SETTINGS);
+  const [customDict, setCustomDict] = useState<string[]>([]);
+  const [userRefs, setUserRefs] = useState<UserRefItem[]>([]);
+  const [pathBCases, setPathBCases] = useState<PathBCase[]>([]);
+  const [meddraCount, setMeddraCount] = useState(0);
+  const [workspacePath, setWorkspacePath] = useState('~/Documents/ADR_Workspace');
+  const [llmConfig, setLlmConfig] = useState<LlmConfig>({
+    provider: 'auto',
+    model: '',
+    ollamaLocalUrl: 'http://127.0.0.1:11434',
+    ollamaCloudUrl: 'https://ollama.com',
+    customBaseUrl: '',
+    maskPhiForCloud: true,
+    confirmPhiBeforeSend: false,
+    enabledProviders: [],
+    visibleModels: {},
+    reasoningEffort: 'auto',
+  });
+  const [providerStatuses, setProviderStatuses] = useState<ProviderStatus[]>([]);
+  const [workspaceLoaded, setWorkspaceLoaded] = useState(false);
+  const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
+
+  const onboardingDoneRef = useRef(false);
+  const latestSettingsRef = useRef<PersistedSettings>({
+    onboardingDone: false,
+    policy: initialPolicy,
+    llmConfig,
+    reportConfig: initialReportConfig,
+    docStyle,
+    writingSettings,
+    chatThreads: [],
+  });
+  const providerProbeSeqRef = useRef(0);
+  const urlProbeTimerRef = useRef<number | null>(null);
+
+  const updateCustomDict = (next: string[]) => {
+    setCustomDict(next);
+    saveDictionarySafe(next).catch(() => {});
+  };
+
+  const updateUserRefs = (next: UserRefItem[]) => {
+    setUserRefs(next);
+    saveWikiRefsSafe(next).catch(() => {});
+  };
+
+  const updatePathBCases = (next: PathBCase[]) => {
+    setPathBCases(next);
+    savePathBCasesSafe(next).catch(() => {});
+  };
+
+  const persistSettings = (patch: Partial<PersistedSettings> = {}) => {
+    const next: PersistedSettings = {
+      ...latestSettingsRef.current,
+      onboardingDone: onboardingDoneRef.current,
+      ...patch,
+    };
+    latestSettingsRef.current = next;
+    saveSettingsSafe(next).catch(() => {});
+  };
+
+  const clearUrlProbeTimer = () => {
+    if (urlProbeTimerRef.current) {
+      window.clearTimeout(urlProbeTimerRef.current);
+      urlProbeTimerRef.current = null;
+    }
+  };
+
+  const probeProviders = (config: LlmConfig, isCancelled: () => boolean) => {
+    const seq = ++providerProbeSeqRef.current;
+    detectProvidersSafe(config)
+      .then((list) => {
+        if (!isCancelled() && seq === providerProbeSeqRef.current) setProviderStatuses(list);
+      })
+      .catch(() => {});
+  };
+
+  const probeInitialProviders = (isCancelled: () => boolean) => {
+    probeProviders(llmConfig, isCancelled);
+  };
+
+  const loadWorkspacePath = (isCancelled: () => boolean) => {
+    getWorkspacePathSafe()
+      .then((p) => { if (!isCancelled()) setWorkspacePath(p); })
+      .catch(() => {});
+  };
+
+  const refreshProviders = useCallback(async (overrideCfg?: LlmConfig) => {
+    const target = overrideCfg ?? llmConfig;
+    const seq = ++providerProbeSeqRef.current;
+    try {
+      const next = await detectProvidersSafe(target);
+      if (seq === providerProbeSeqRef.current) setProviderStatuses(next);
+    } catch {
+      // Keep the last status when the provider probe fails.
+    }
+  }, [llmConfig]);
+
+  const updateLlmConfig = (nextLlm: LlmConfig) => {
+    const enabledChanged =
+      JSON.stringify(nextLlm.enabledProviders || []) !== JSON.stringify(llmConfig.enabledProviders || []);
+    const urlChanged =
+      nextLlm.ollamaLocalUrl !== llmConfig.ollamaLocalUrl ||
+      nextLlm.ollamaCloudUrl !== llmConfig.ollamaCloudUrl ||
+      nextLlm.customBaseUrl !== llmConfig.customBaseUrl;
+    setLlmConfig(nextLlm);
+    persistSettings({ llmConfig: nextLlm });
+    if (enabledChanged) {
+      clearUrlProbeTimer();
+      void refreshProviders(nextLlm);
+    } else if (urlChanged) {
+      if (urlProbeTimerRef.current) window.clearTimeout(urlProbeTimerRef.current);
+      urlProbeTimerRef.current = window.setTimeout(() => {
+        urlProbeTimerRef.current = null;
+        void refreshProviders(nextLlm);
+      }, 450);
+    }
+  };
+
+  const updateDocStyle = (next: DocStyle) => {
+    setDocStyle(next);
+    persistSettings({ docStyle: next });
+  };
+
+  const saveWritingSettings = (draft: WritingSettings) => {
+    const next = normalizeWritingSettings(draft);
+    setWritingSettings(next);
+    persistSettings({ writingSettings: next });
+  };
+
+  const updatePatientInfoSets = (next: PatientInfoSet[]) => {
+    setPatientInfoSets(next);
+    persistSettings({ patientInfoSets: next });
+  };
+
+  const saveSettingsSnapshot = () => saveSettingsSafe({
+    ...latestSettingsRef.current,
+    onboardingDone: onboardingDoneRef.current,
+  });
+
+  /**
+   * Applies the persisted settings payload at the bootstrap effect's original position.
+   * Returns whether App should open the onboarding modal; App owns that UI state.
+   */
+  const applyLoadedSettings = ({
+    saved,
+    currentReportConfig,
+    currentChatThreads,
+    loadThreads,
+    setReportConfig,
+    setPolicy,
+    isCancelled,
+  }: ApplyLoadedSettingsArgs): { loadedCfg: ReportConfig; shouldOpenOnboarding: boolean } => {
+    if (saved.savedDict && saved.savedDict.length > 0) setCustomDict(saved.savedDict);
+    if (saved.savedPathB && saved.savedPathB.length > 0) setPathBCases(saved.savedPathB);
+    if (saved.savedRefs && saved.savedRefs.length > 0) setUserRefs(saved.savedRefs);
+
+    const savedSettings = saved.savedSettings;
+    const normalizedEvaluation = normalizeStoredEvaluationSettings(
+      savedSettings?.policy,
+      savedSettings?.reportConfig,
+      currentReportConfig,
+    );
+    let loadedCfg = normalizedEvaluation.reportConfig;
+    setReportConfig(loadedCfg);
+    let loadedLlm = llmConfig;
+    if (savedSettings?.llmConfig) {
+      loadedLlm = { ...llmConfig, ...savedSettings.llmConfig };
+      setLlmConfig(loadedLlm);
+      probeProviders(loadedLlm, isCancelled);
+    }
+    const loadedPolicy = normalizedEvaluation.policy;
+    setPolicy(loadedPolicy);
+    const loadedDocStyle = savedSettings?.docStyle ? { ...DEFAULT_DOC_STYLE, ...savedSettings.docStyle } : docStyle;
+    if (savedSettings?.docStyle) {
+      setDocStyle(loadedDocStyle);
+    }
+    const loadedWritingSettings = normalizeWritingSettings(savedSettings?.writingSettings);
+    setWritingSettings(loadedWritingSettings);
+    const loadedThreads =
+      savedSettings?.chatThreads && Array.isArray(savedSettings.chatThreads)
+        ? savedSettings.chatThreads
+        : currentChatThreads;
+    if (savedSettings?.chatThreads && Array.isArray(savedSettings.chatThreads)) {
+      loadThreads(savedSettings.chatThreads);
+    }
+    let shouldOpenOnboarding = false;
+    if (savedSettings?.onboardingDone) {
+      onboardingDoneRef.current = true;
+    } else {
+      shouldOpenOnboarding = true;
+    }
+    const loadedPatientInfoSets = Array.isArray(savedSettings?.patientInfoSets) ? savedSettings.patientInfoSets : [];
+    setPatientInfoSets(loadedPatientInfoSets);
+    latestSettingsRef.current = {
+      patientInfoSets: loadedPatientInfoSets,
+      onboardingDone: onboardingDoneRef.current,
+      policy: loadedPolicy,
+      llmConfig: loadedLlm,
+      reportConfig: loadedCfg,
+      docStyle: loadedDocStyle,
+      writingSettings: loadedWritingSettings,
+      chatThreads: loadedThreads,
+    };
+
+    if (saved.savedRulesMd) {
+      const parsedRules = parseStyleRulesMd(saved.savedRulesMd);
+      if (parsedRules.length > 0) {
+        loadedCfg = { ...loadedCfg, customRules: parsedRules };
+        latestSettingsRef.current = { ...latestSettingsRef.current, reportConfig: loadedCfg };
+        setReportConfig(loadedCfg);
+      }
+    }
+    if (normalizedEvaluation.migratedLegacyAcademic) {
+      const normalizedSettings: PersistedSettings = {
+        ...latestSettingsRef.current,
+        policy: loadedPolicy,
+        reportConfig: loadedCfg,
+      };
+      latestSettingsRef.current = normalizedSettings;
+      saveSettingsSafe(normalizedSettings).catch(() => {});
+    }
+    return { loadedCfg, shouldOpenOnboarding };
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    void checkAppUpdateSafe().then((status) => { if (!cancelled && status.available) setAvailableUpdate(status.available); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+  }, [theme]);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listenCodexRuntimeUpdated(() => { void refreshProviders(); }).then((cleanup) => {
+      if (disposed) cleanup(); else unlisten = cleanup;
+    }).catch(() => {});
+    return () => { disposed = true; unlisten?.(); };
+  }, [refreshProviders]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => { void refreshProviders(); }, 24 * 60 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [refreshProviders]);
+
+  return {
+    theme,
+    setTheme,
+    autosaveOn,
+    setAutosaveOn,
+    patientInfoSets,
+    updatePatientInfoSets,
+    docStyle,
+    updateDocStyle,
+    writingSettings,
+    saveWritingSettings,
+    customDict,
+    updateCustomDict,
+    userRefs,
+    updateUserRefs,
+    pathBCases,
+    updatePathBCases,
+    meddraCount,
+    setMeddraCount,
+    workspacePath,
+    loadWorkspacePath,
+    llmConfig,
+    updateLlmConfig,
+    providerStatuses,
+    refreshProviders,
+    workspaceLoaded,
+    setWorkspaceLoaded,
+    availableUpdate,
+    setAvailableUpdate,
+    onboardingDoneRef,
+    latestSettingsRef,
+    persistSettings,
+    saveSettingsSnapshot,
+    applyLoadedSettings,
+    probeInitialProviders,
+    clearUrlProbeTimer,
+  };
+}
