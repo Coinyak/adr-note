@@ -10,6 +10,7 @@ interface ProofreadingInput {
   systemPrompt: string;
   userPrompt?: string;
   signal: AbortSignal;
+  todayIso?: string;
 }
 interface ProofreadingRequest {
   actionLabel: string;
@@ -46,7 +47,7 @@ export async function runProofreading(input: ProofreadingInput, call: Proofreadi
     const message = '작업을 중단했습니다.';
     return { ok: false, cleanReply: message, meta: '중단됨', error: message, cards: 'none' };
   }
-  const local = buildLocalProofreading(source, snapshot, dictionary);
+  const local = buildLocalProofreading(source, snapshot, dictionary, input.todayIso);
   const fallback = { fixes: local.fixes, questions: local.questions, proposals: [] };
   if (!live.ok) {
     if (live.offlinePreview) {
@@ -60,7 +61,7 @@ export async function runProofreading(input: ProofreadingInput, call: Proofreadi
     const message = local.fixes.length > 0 ? `AI 응답 형식 오류로 규칙 제안 ${local.fixes.length}건만 표시했습니다.` : 'AI가 문서에 반영할 변경을 만들지 못했습니다(형식 오류). 다시 시도해 주세요.';
     return { ok: false, cleanReply: message, meta: `${live.data.providerUsed} · 형식 오류`, patch: fallback, cards: 'none', formatError: true };
   }
-  const patch = buildAiProofreading(source, snapshot, dictionary, parsed);
+  const patch = buildAiProofreading(source, snapshot, dictionary, parsed, input.todayIso);
   const total = patch.fixes.length + patch.proposals.length;
   const hasDetail = patch.proposals.some((proposal) => proposal.kind === 'detail');
   const tableCount = patch.proposals.filter((proposal) => ['adr', 'suspect', 'concom'].includes(proposal.kind)).length;

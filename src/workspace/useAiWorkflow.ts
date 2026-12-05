@@ -27,6 +27,8 @@ import type {
 } from '../types/adr';
 import type { WritingDraftResult } from '../utils/a4Writing';
 import {
+  deriveDateGapQuestions,
+  mergeDerivedClarifications,
   mergeClarificationQuestions,
   normalizeClarificationQuestions,
 } from './clarification';
@@ -50,6 +52,7 @@ import {
   buildTimelineFromCase,
   computeReviewHash,
   getDerivedDrug,
+  getTodayIsoLocal,
   isConfirmOnlyProposal,
   parseAdrUpdateResponse,
 } from '../utils/adrUpdate';
@@ -277,6 +280,7 @@ export function useAiWorkflow({
       return { ok: false, fixCount: 0, proposalCount: 0, cleanReply: msg, meta: '첨삭 진행 중', error: msg };
     }
     const snap = getCaseById(curCase.id) || curCase;
+    const todayIso = getTodayIsoLocal();
     const sourceText = snap.detail.trim() || snap.rawEmr.trim();
     const editId = ++editRequestSeq.current;
     const changed = captureReviewSnapshot(snap);
@@ -312,6 +316,7 @@ export function useAiWorkflow({
         systemPrompt: effortNote ? `${sys}\n\n${effortNote}` : sys,
         userPrompt,
         signal,
+        todayIso,
       }, callAiWithAdrJsonRetry);
       const patch = result.patch;
       const isLatestEdit =
@@ -319,7 +324,12 @@ export function useAiWorkflow({
       if (patch && isLatestEdit) {
         updateCaseById(snap.id, (prev) => {
           if (changed(prev) || JSON.stringify(prev.fixes) !== fixesSnapshot) return prev;
-          const questions = mergeClarificationQuestions(normalizeClarificationQuestions(prev.editQuestionItems, prev.editQuestions), patch.questions);
+          const derived = deriveDateGapQuestions(prev, todayIso);
+          const questions = mergeDerivedClarifications(
+            normalizeClarificationQuestions(prev.editQuestionItems, prev.editQuestions),
+            patch.questions,
+            derived
+          );
           return {
           ...prev,
           originalDetail: prev.originalDetail ?? prev.detail,
@@ -362,6 +372,7 @@ export function useAiWorkflow({
   }> => {
     const requestedCaseId = curCase.id;
     const initial = getCaseById(requestedCaseId) || curCase;
+    const todayIso = getTodayIsoLocal();
     const openQuestions = reviewOpenQuestions(normalizeClarificationQuestions(initial.editQuestionItems, initial.editQuestions));
     if (openQuestions.length) {
       cancelReviewGate();
@@ -611,7 +622,7 @@ export function useAiWorkflow({
       }
 
       if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
-      const finalCase = prepareReviewedCase(working, confirmProposals, new Date().toISOString());
+      const finalCase = prepareReviewedCase(working, confirmProposals, new Date().toISOString(), todayIso);
       if (finalCase.timeline.length !== working.timeline.length) changedCount += 1;
       if (!isLatestReviewRequest()) return supersededResult();
       const latestCase = getCaseById(snap.id);

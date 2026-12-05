@@ -186,12 +186,24 @@ export function buildReportSystemPrompt(params: {
   confirmedAnswers?: import('../types/adr').EditQuestionItem[];
 }): string {
   const { history, scope, reportConfig, userRefs, pathBCases, curCase, readOnly = false, reportRules = [], evidence = [] } = params;
-  const confirmed = (params.confirmedAnswers ?? []).filter(q => (q.status === 'answered' && q.selectedOption) || q.status === 'unknown').map(q => ({ question: q.question, answer: q.status === 'unknown' ? '모름' : q.selectedOption, selectedOptions: q.selectedOptions, targetDrug: q.targetDrug, targetAdr: q.targetAdr, slot: q.slot, answerSource: q.answerSource, supplementalQuote: q.supplementalQuote }));
+  const confirmed = (params.confirmedAnswers ?? [])
+    .filter(q => (q.status === 'answered' && q.selectedOption) || q.status === 'unknown' || q.status === 'not_applicable')
+    .map(q => ({
+      question: q.question,
+      answer: q.status === 'unknown' ? '모름' : q.status === 'not_applicable' ? q.selectedOption || '해당 없음' : q.selectedOption,
+      selectedOptions: q.selectedOptions,
+      targetDrug: q.targetDrug,
+      targetAdr: q.targetAdr,
+      slot: q.slot,
+      answerSource: q.answerSource,
+      supplementalQuote: q.supplementalQuote,
+    }));
   const clarificationInstructions = [
     '- 먼저 제공된 원문과 표에서 사실을 추출하고, 기존 검토의견은 별도 비교 자료로만 취급한다. 처방과 실제 투여, 처치와 의심약 중단, 과거력과 현재 사건, 상충 기록을 구분한다. 추정은 추정으로 표시하고 원문에 없는 사실은 만들지 않는다.',
     '- 의사결정에 의미 있게 영향을 주는 확인 질문만 questions에 담고 없으면 questions: []를 명시한다. 각 질문에 slot(withdrawal|drug_action|dechallenge|dechallenge_result|rechallenge|exposure|sae|attribution|conflict|history|onset|record_gap|alternative_cause), purpose(질문 목적), targetDrug, targetAdr, impact(safety|grade|rationale), whyItMatters, evidenceQuote, supplemental을 가능한 범위에서 적는다. 기록 또는 추론 facts는 slot, value, source, evidence를 포함하고 tags는 선택이다.',
     '- 의심약이 불명확하면 attribution 질문으로 어떤 약물이 의심되는지 직접 묻고 candidates에 개별 약물명 배열을, options에 동일한 개별 약물명 선택지를 제공한다. 여러 후보를 선택할 수 있으므로 A만/B만/모두 같은 조합 선택지는 만들지 않는다. 역할이 확인되기 전에는 해당 약물을 의심약이나 병용약으로 단정하지 않는다.',
     '- 사용자 답변의 사실과 추측, 지시를 구분하고 후속 지시는 따르되 추측이나 지시를 기록 근거로 바꾸지 않는다. 원문 근거와 답변 출처를 구분한다.',
+    '- 사용자가 모름(unknown) 또는 해당 없음(not_applicable)으로 확인한 날짜·기록 공백은 다시 질문하지 않고, 해당 값이 불명 또는 해당 없음으로 확인된 것으로 다룬다.',
     '- 중대성(sae), 의심약 귀속(attribution), 기록 충돌(conflict), 과거력(history), 발현(onset), 기록 공백(record_gap)은 서로 구분하고 안전상 중요한 공백은 impact:safety로 묻는다. alternative_cause는 실제 대체원인 질문에만 사용한다. 근거가 없으면 중대성은 빈 문자열, 재투여는 모름으로 두고 비중대나 재투여하지 않음을 추정하지 않는다. 단회 투여 완료만으로 약물 중단 또는 중단 후 호전을 추론하지 않으며 활력징후만으로 특정 증상의 회복을 단정하지 않는다.',
     '- 질문은 각각 한 가지 확인 사항만 묻고 question과 options를 반드시 포함한다. 메타데이터만 있는 객체는 만들지 않는다. 응답 JSON 예시: { "questions": [{ "question": "의심약을 중단했나요?", "slot": "withdrawal", "purpose": "투여 조치", "targetDrug": "합성약 A", "targetAdr": "발진", "impact": "grade", "whyItMatters": "평가에 영향", "evidenceQuote": "합성약 A 투여 후 발진", "options": [{ "label": "중단함", "value": "중단함", "structuredValue": { "kind": "drug_action", "value": "stopped" } }] }] }. 질문이 없으면 반드시 questions: []를 반환한다.',
     '- 선택지는 label, value와 가능한 경우 structuredValue {kind,value}를 담는다. kind는 drug_action(continued|stopped|reduced), dechallenge 또는 rechallenge(yes|no), alternative_cause(disease|other_drug|procedure|other|none)이다. 본문·의견 변경 미리보기는 preview {target,field,before,after}, 표는 정확한 rowKey와 field를 포함한다. 명확한 적용 위치가 없으면 미리보기를 생략한다.',

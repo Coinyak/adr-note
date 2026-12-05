@@ -1,7 +1,8 @@
 import { continuedActionState } from './clarificationApply';
-import { clarificationCoverageFingerprint, normalizeClarificationQuestions, reconcileClarificationsForDocumentChange } from './clarification';
+import { clarificationCoverageFingerprint, deriveDateGapQuestions, mergeDerivedClarifications, normalizeClarificationQuestions, reconcileClarificationsForDocumentChange } from './clarification';
 import type { AdrCase, EditQuestionItem } from '../types/adr';
 import { computeReviewHash } from '../utils/adrUpdate';
+import { getTodayIsoLocal } from '../utils/dateValidation';
 
 /** Capture all user-editable inputs that a review may otherwise overwrite. */
 export function captureReviewSnapshot(source: AdrCase): (current: AdrCase) => boolean {
@@ -19,7 +20,7 @@ export function captureReviewSnapshot(source: AdrCase): (current: AdrCase) => bo
 }
 
 /** Reopen prior answers affected by edits from any document mutation path. */
-export function reconcileCaseClarifications(previous: AdrCase, next: AdrCase, appliedQuestionId?: string): AdrCase {
+export function reconcileCaseClarifications(previous: AdrCase, next: AdrCase, appliedQuestionId?: string, todayIso: string = getTodayIsoLocal()): AdrCase {
   if (previous.detail === next.detail && previous.rawEmr === next.rawEmr && JSON.stringify([previous.suspectRows, previous.concomRows, previous.adrRows]) === JSON.stringify([next.suspectRows, next.concomRows, next.adrRows])) return next;
   const before = normalizeClarificationQuestions(previous.editQuestionItems, previous.editQuestions);
   if (!before.length) return next;
@@ -34,11 +35,12 @@ export function reconcileCaseClarifications(previous: AdrCase, next: AdrCase, ap
   ]);
   questions = questions.map(q => {
     const prior = before.find(item => item.id === q.id);
-    if (!prior || (prior.status !== 'answered' && prior.status !== 'unknown')) return q;
+    if (!prior || (prior.status !== 'answered' && prior.status !== 'unknown' && prior.status !== 'not_applicable')) return q;
     if (q.id === appliedQuestionId && prior.status === 'answered') return { ...q, status: prior.status, resolved: prior.resolved };
     return matchingRows(previous, q.targetDrug || '', q.targetAdr || '') !== matchingRows(next, q.targetDrug || '', q.targetAdr || '')
       ? { ...q, status: 'reopened' as const, resolved: false } : q;
   });
+  questions = mergeDerivedClarifications(questions, [], deriveDateGapQuestions(next, todayIso), { keepReopened: true, addDerived: false });
   return { ...next, editQuestionItems: questions };
 }
 
@@ -47,7 +49,7 @@ export function reviewOpenQuestions(items: EditQuestionItem[]): EditQuestionItem
 }
 
 export function clarificationBasis(c: AdrCase): string {
-  return clarificationCoverageFingerprint(JSON.stringify([c.detail, c.rawEmr, c.opinion, c.meta, c.adrRows, c.suspectRows, c.concomRows, (c.editQuestionItems || []).filter(q => q.status === 'answered' || q.status === 'unknown').map(q => [q.id, q.selectedOption, q.selectedOptions, q.answerValue, q.answerSource, q.supplementalQuote, q.status])]));
+  return clarificationCoverageFingerprint(JSON.stringify([c.detail, c.rawEmr, c.opinion, c.meta, c.adrRows, c.suspectRows, c.concomRows, (c.editQuestionItems || []).filter(q => q.status === 'answered' || q.status === 'unknown' || q.status === 'not_applicable').map(q => [q.id, q.selectedOption, q.selectedOptions, q.answerValue, q.answerSource, q.supplementalQuote, q.status])]));
 }
 /** Facts extracted against an earlier report must not survive edits to that report. */
 export function invalidateChangedClarificationFacts(previous: AdrCase, next: AdrCase): AdrCase {

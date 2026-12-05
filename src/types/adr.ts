@@ -313,6 +313,11 @@ export interface EditQuestionItem {
   answerSource?: 'chart' | 'patient' | 'clinician' | 'evaluator' | 'user';
   supplementalQuote?: string;
   clinicalTags?: string[];
+  key?: string;
+  derived?: boolean;
+  targetRowKind?: 'suspect' | 'adr';
+  targetRowKey?: string;
+  dateField?: 'startDate' | 'endDate';
 }
 
 export interface StructuredProposal {

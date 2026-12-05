@@ -3575,6 +3575,7 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       // 재리뷰를 돌려도 거부한 제안은 같은 요약으로 다시 쌓이지 않는다
       const callsBeforeReReview = chat.mock.calls.length;
       fireEvent.click(within(rightPane).getByRole('button', { name: '자동 판정' }));
+      fireEvent.click(await screen.findByRole('button', { name: '미확인 상태로 리뷰' }));
       await waitFor(() => {
         expect(chat.mock.calls.length).toBe(callsBeforeReReview + 1);
       });
@@ -3629,6 +3630,7 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       await waitFor(() => expect(chat).toHaveBeenCalledOnce());
 
       fireEvent.click(within(rightPane).getByRole('button', { name: '자동 판정' }));
+      fireEvent.click(await screen.findByRole('button', { name: '미확인 상태로 리뷰' }));
       await waitFor(() => expect(chat).toHaveBeenCalledTimes(2));
 
       fireEvent.click(within(rightPane).getAllByRole('button', { name: '거부' })[0]);

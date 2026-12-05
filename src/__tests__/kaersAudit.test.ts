@@ -86,7 +86,7 @@ describe('auditKaersCompleteness (KAERS / ICH E2B(R3))', () => {
     expect(adrEvent.status).toBe('partial');
     expect(adrEvent.summary).toContain('MedDRA 코드');
     expect(adrOutcome.status).toBe('partial');
-    expect(adrOutcome.jumpTarget?.targetAriaLabel).toBe('이상반응 조치 1');
+    expect(adrOutcome.jumpTarget?.targetAriaLabel).toBe('이상반응 종료일 1');
   });
 
   test('uses exact A4Workspace aria-label indexing (0-based for suspect action/rechallenge)', () => {
@@ -100,7 +100,7 @@ describe('auditKaersCompleteness (KAERS / ICH E2B(R3))', () => {
         freq: '',
         interval: '',
         startDate: '2026-05-01',
-        endDate: '',
+        endDate: '2026-05-02',
         indication: '고혈압',
         meddraCode: '',
         action: '',

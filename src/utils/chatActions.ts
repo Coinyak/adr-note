@@ -1,4 +1,6 @@
 import type { AdrCase, ChatChoicePrompt, ChatFieldJump, ChatMessage, CustomRule } from '../types/adr';
+import { getTodayIsoLocal, isEndBeforeStart } from './dateValidation';
+import { isDateValueEmpty, resolveDateField, type DateField, type DateRowKind } from './dateGaps';
 
 export interface LocalChatAction {
   reply: string;
@@ -122,12 +124,25 @@ function collectBlankFields(curCase: AdrCase): BlankField[] {
   const add = (row: string, field: string, value: string | undefined, targetAriaLabel: string) => {
     if (isBlank(value)) blanks.push({ row, field, targetAriaLabel });
   };
+  const addDate = (
+    row: string,
+    field: string,
+    value: string | undefined,
+    targetAriaLabel: string,
+    rowKind: DateRowKind,
+    index: number,
+    dateField: DateField
+  ) => {
+    if (!isDateValueEmpty(value)) return;
+    if (resolveDateField(curCase, rowKind, index, dateField) !== 'open') return;
+    blanks.push({ row, field, targetAriaLabel });
+  };
 
   for (const [index, row] of curCase.adrRows.entries()) {
     const n = index + 1;
     const label = `이상반응 ${n} (${row.term.trim() || '이름 없음'})`;
-    add(label, '발현일', row.startDate, `이상반응 발현일 ${n}`);
-    add(label, '종료일', row.endDate, `이상반응 종료일 ${n}`);
+    addDate(label, '발현일', row.startDate, `이상반응 발현일 ${n}`, 'adr', index, 'startDate');
+    addDate(label, '종료일', row.endDate, `이상반응 종료일 ${n}`, 'adr', index, 'endDate');
     add(label, '결과', row.outcome, `이상반응 회복여부 ${n}`);
     add(label, '중대성', row.sae, `이상반응 중대성 ${n}`);
     add(label, '조치', row.action, `이상반응 조치 ${n}`);
@@ -139,8 +154,8 @@ function collectBlankFields(curCase: AdrCase): BlankField[] {
     add(label, '용량', row.dose, `의심약 용량 ${n}`);
     add(label, '횟수', row.freq, `의심약 횟수 ${n}`);
     add(label, '간격', row.interval, `의심약 투여간격 ${n}`);
-    add(label, '투여 시작일', row.startDate, `의심약 시작일 ${n}`);
-    add(label, '투여 종료일', row.endDate, `의심약 종료일 ${n}`);
+    addDate(label, '투여 시작일', row.startDate, `의심약 시작일 ${n}`, 'suspect', index, 'startDate');
+    addDate(label, '투여 종료일', row.endDate, `의심약 종료일 ${n}`, 'suspect', index, 'endDate');
     add(label, '투여 목적', row.indication, `의심약 투여 목적 ${n}`);
     add(label, '투여 조치', row.action, `의심약 투여 조치 ${index}`);
     add(label, '재투여 여부', row.rechallenge, `의심약 재투여 여부 ${index}`);
@@ -329,8 +344,8 @@ function dateCheckAction(curCase: AdrCase): LocalChatAction {
     const end = parseIsoDayDate(endRaw);
     if (start) tableDates.push({ rowLabel, fieldLabel: startField, parsed: start, targetAriaLabel: startAria });
     if (end) tableDates.push({ rowLabel, fieldLabel: endField, parsed: end, targetAriaLabel: endAria });
-    if (start?.iso && end?.iso && end.iso < start.iso) {
-      findings.push(`- ${rowLabel}: ${endField}(${end.iso})가 ${startField}(${start.iso})보다 앞서 있어요.`);
+    if (isEndBeforeStart(startRaw, endRaw)) {
+      findings.push(`- ${rowLabel}: ${endField}(${endRaw.trim()})가 ${startField}(${startRaw.trim()})보다 앞서 있어요.`);
       addJump(`${rowLabel.split(' (')[0]} · ${endField}`, endAria);
     }
   };
@@ -441,6 +456,7 @@ export function resolveLocalChatAction(
   rules: CustomRule[],
   curCase: AdrCase,
   reportRules: string[] = [],
+  _todayIso: string = getTodayIsoLocal(),
 ): LocalChatAction | null {
   const normalized = text.replace(/\s+/g, ' ').trim();
   if (!normalized) return null;
