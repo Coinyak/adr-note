@@ -1,127 +1,57 @@
 import { EditQuestionsCard } from './components/EditQuestionsCard';
-import { collectMedicalSourceTerms, isMedicalQuestion, prepareMedicalSources, verifyAnswerCitations, OFFICIAL_MEDICAL_GUIDE, OFFICIAL_HEALTH_GUIDE } from './utils/medicalSources';
 import { applyClarificationPreview } from './workspace/clarificationApply';
-import { mergeClarificationQuestions, normalizeClarificationQuestions, setClarificationAnswer } from './workspace/clarification';
-import { generateWritingDraft, applyWritingDraftWithClarifications } from './workspace/writingDraft';
-import { runProofreading } from './workspace/proofreadingRun';
-import { captureReviewSnapshot, reviewOpenQuestions, clarificationBasis, reviewClarificationGaps } from './workspace/reviewSnapshot';
-import { applyReviewResponse, prepareReviewedCase } from './workspace/reviewResult';
-import { planChatHistory } from './workspace/chatHistory';
-import { useChatThreads, type ChatThreadCommitMeta } from './workspace/useChatThreads';
-import { prepareChatReport } from './workspace/chatReport';
+import { normalizeClarificationQuestions, setClarificationAnswer } from './workspace/clarification';
+import { applyWritingDraftWithClarifications } from './workspace/writingDraft';
+import { reviewOpenQuestions, clarificationBasis, reviewClarificationGaps } from './workspace/reviewSnapshot';
+import { useChatThreads } from './workspace/useChatThreads';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useCaseWorkspace } from './workspace/useCaseWorkspace';
-import { useCaseEvidence, type EvidenceFetchResult } from './workspace/useCaseEvidence';
+import { useCaseEvidence } from './workspace/useCaseEvidence';
 import { readSettingsBundle, useAppSettings } from './workspace/useAppSettings';
+import { useOpinionStyleRules } from './workspace/useOpinionStyleRules';
+import { useAiWorkflow, type PendingMascotWork } from './workspace/useAiWorkflow';
+import { usePhiGate } from './workspace/usePhiGate';
 import { buildPairEvalsForCase, drugNameMatches } from './workspace/pairEvaluation';
-import { applyProposalTarget, markProposalCardApplied, type ChatProposalUndo } from './workspace/chatProposals';
 import { UpdatePrompt } from './components/AppUpdate';
 import { A4Workspace } from './components/A4Workspace';
 import { ChatPane } from './components/ChatPane';
 import { HomeLibrary } from './components/HomeLibrary';
-import type { MascotActivity } from './components/Mascot';
-import { Modals, type EvaluationProfileDraft, type SettingsMode, type SettingsTab } from './components/Modals';
+import { Modals, type SettingsMode, type SettingsTab } from './components/Modals';
 import { PatientInfoSets } from './components/PatientInfoSets';
 import { PhiConfirmModal } from './components/PhiConfirmModal';
 import { RightPanel } from './components/RightPanel';
 import { TopHeader } from './components/TopHeader';
-import {
-  createBlankCase,
-  DEFAULT_REPORT_CONFIG,
-  SAMPLE_CASES,
-} from './data/seedCases';
-import {
-  auditCitationsSafe,
-  evaluateCausalitySafe,
-  fetchLiteratureSafe,
-  loadCasesSafe,
-  saveStyleRulesSafe,
-  sendLlmChatSafe,
-} from './services/tauriBridge';
-import type { WritingDraftResult } from './utils/a4Writing';
+import { createBlankCase, DEFAULT_REPORT_CONFIG, SAMPLE_CASES } from './data/seedCases';
+import { evaluateCausalitySafe, loadCasesSafe, saveStyleRulesSafe } from './services/tauriBridge';
 import { captureWritingAnchor } from './utils/writingNotes';
 import './styles/app.css';
 import type {
   AdrCase,
-  ChatChoiceId,
   ChatFieldJump,
-  ChatLiteratureRetry,
-  ChatMessage,
-  ChatProposalCardItem,
   ChatScope,
-  ChatSendOptions,
   EditQuestionItem,
   EditQuestionOption,
   EvalTab,
-  FailedLiteratureTarget,
-  FixSuggestion,
   LiteratureItem,
   PolicyMode,
-  StructuredProposal,
   ReasoningEffort,
   ReportConfig,
-  StyleRuleScope,
   WorkflowStep,
   WritingNoteAnchor,
 } from './types/adr';
-import {
-  applyDeterministicOpinionStyle,
-  buildOpinionStyleSystemPrompt,
-  validateStyleOnlyRewrite,
-  type OpinionStylePreviewResult,
-  type StyleInvarianceCheck,
-} from './utils/opinionStyle';
-import {
-  buildRuleSuggestionPrompt,
-  parseRuleSuggestionsResponse,
-  type RuleSuggestionCandidate,
-  type SuggestedRuleKind,
-} from './utils/ruleSuggestion';
-import {
-  buildCasualSystemPrompt,
-  buildQuestionSystemPrompt,
-  buildReportSystemPrompt,
-  classifyChatIntent,
-  getPromptTruncationNotice,
-  reasoningEffortNote,
-} from './utils/chatPrompt';
-import {
-  buildAmbiguousChatChoice,
-  isChatOnlyRequest,
-  parseChatRuleCommand,
-  parseInProgressScopeNarrow,
-  parseProposalFollowup,
-  resolveLocalChatAction,
-} from './utils/chatActions';
 import {
   applyAllStructuredProposals,
   applyFixAtOffset,
   applyStructuredProposal,
   buildTimelineFromCase,
-  computeReviewHash,
-  getDerivedDrug,
   getDerivedSeverityRank,
-  isConfirmOnlyProposal,
   isPlaceholderText,
-  parseAdrUpdateResponse,
   undoFixAtOffset,
 } from './utils/adrUpdate';
 import { applyPatientInfoSet } from './utils/patientInfo';
-import {
-  buildLiteratureTargetKey,
-  collectCaseLiteratureTargets,
-  collectCitationExpectedTerms,
-  hasCitationIdentifier,
-} from './utils/drugQuery';
-import { PROVIDER_GROUP_META } from './utils/llmModels';
-import {
-  buildCasePhiPreviewText,
-  collectPatientNames,
-  isCloudPhiConfirmNeeded,
-} from './utils/phiMask';
+import { buildCasePhiPreviewText, collectPatientNames } from './utils/phiMask';
 import {
   applySafeAbbrText,
-  buildLocalProseOpinion,
   parsePatientMetaFromText,
   rebuildCaseTexts,
 } from './utils/ruleEngine';
@@ -132,13 +62,7 @@ import {
   deriveClinicalFacts,
   enrichChecklistItems,
   evaluateFactsLocalFallback,
-  shortNaranjoScore,
-  shortWhoLabel,
 } from './utils/evalChecklist';
-
-type MascotWork = { activity: MascotActivity; controller: AbortController; lines?: string[] } &
-  ({ threadId: string } | { caseId: string });
-type PendingMascotWork = MascotWork & { startedAt: number };
 
 function getSavedWorkflowStep(c: AdrCase): WorkflowStep {
   return c.lastStep ?? (c.isBlank || (c.id.startsWith('blank_') && !c.reviewedAt) ? 1 : 3);
@@ -190,55 +114,22 @@ export const App: React.FC = () => {
   const [curStep, setCurStep] = useState<WorkflowStep>(1);
   const [showRuby, setShowRuby] = useState(true);
   const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
-  const policyRequestSeq = useRef(0);
-  const reviewRequestSeq = useRef(0);
-  const editRequestSeq = useRef(0);
   const evaluationWorkSeq = useRef(0);
   const curCaseIdRef = useRef('');
   const [chatScope, setChatScope] = useState<ChatScope>('write');
-  const [reportScopedRulesByCase, setReportScopedRulesByCase] = useState<Record<string, string[]>>({});
-  const reportScopedRulesRef = useRef<Record<string, string[]>>({});
-  reportScopedRulesRef.current = reportScopedRulesByCase;
-  const [opinionStyleBusy, setOpinionStyleBusy] = useState(false);
-  const [ruleSuggestBusy, setRuleSuggestBusy] = useState(false);
-  const [styleRuleUndo, setStyleRuleUndo] = useState<{
-    caseId: string;
-    prevOpinion: string;
-    prevCustomOpinionEdited?: boolean;
-    scope: StyleRuleScope;
-    ruleKind?: SuggestedRuleKind;
-    savedRuleText?: string;
-    addedToScope: boolean;
-    profileId?: string;
-    prevProfileCriteria?: string;
-    prevActiveCriteria?: string;
-  } | null>(null);
   const [patientSetTrigger, setPatientSetTrigger] = useState<HTMLButtonElement | null>(null);
   const { chatThreads, activeThreadId, activeThreadIdRef, chatThreadsRef, messages,
     pendingChoicePayloadsRef, loadThreads, activateThread, commitMessagesToThread,
     handleNewThread, handleSelectThread, handleDeleteThread } = useChatThreads(
       curCase.id, (threads) => persistSettings({ chatThreads: threads }),
     );
-  const [pendingMascotWork, setPendingMascotWork] = useState<PendingMascotWork[]>([]);
   const [backgroundWork, setBackgroundWork] = useState(0);
   const [activeModal, setActiveModal] = useState<string | null>(null);
   const [evalTab, setEvalTab] = useState<EvalTab>('who');
   const [settingsMode, setSettingsMode] = useState<SettingsMode>('card');
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('ai');
   const [modalSubTab, setModalSubTab] = useState<string>('wiki');
-  const [reviewGate, setReviewGate] = useState<{ caseId: string; questions: EditQuestionItem[] } | null>(null);
-  const reviewGateResolve = useRef<((proceed: boolean) => void) | null>(null);
-  const [editBusy, setEditBusy] = useState(false);
-  const [editStatusMsg, setEditStatusMsg] = useState<string>('');
-  const [reviewBusy, setReviewBusy] = useState(false);
-  const [reviewError, setReviewError] = useState<string>('');
   const [pendingStepConfirm, setPendingStepConfirm] = useState<{ targetStep: WorkflowStep; label: string } | null>(null);
-  const [pendingPhiConfirm, setPendingPhiConfirm] = useState<{
-    actionLabel: string;
-    providerLabel: string;
-    text: string;
-    patientNames: string[];
-  } | null>(null);
   const [phiPreviewOpen, setPhiPreviewOpen] = useState(false);
   const [selectionQuote, setSelectionQuote] = useState<{
     text: string;
@@ -248,26 +139,10 @@ export const App: React.FC = () => {
     noteAnchor: WritingNoteAnchor | null;
   } | null>(null);
 
-  const pendingPhiResolveRef = useRef<((decision: { proceed: boolean; extraMaskTerms: string[] }) => void) | null>(null);
-
   const composerRef = useRef<HTMLDivElement | null>(null);
   const patientTableRef = useRef<HTMLTableElement>(null);
   const patientSetPanelRef = useRef<HTMLElement>(null);
-  const pendingMascotWorkRef = useRef<PendingMascotWork[]>(pendingMascotWork);
-  pendingMascotWorkRef.current = pendingMascotWork;
-  const lastChatProposalUndoRef = useRef<ChatProposalUndo | null>(null);
-  const activeReviewScopeControlRef = useRef<{
-    caseId: string;
-    threadId: string;
-    skipLiterature: boolean;
-    abortLiterature: () => void;
-  } | null>(null);
   curCaseIdRef.current = curCase.id;
-  const visibleMascotWork = pendingMascotWork.reduce<PendingMascotWork | undefined>((current, work) => {
-    const visible = 'threadId' in work ? work.threadId === activeThreadId : work.caseId === curCase.id;
-    return visible ? work : current;
-  }, undefined);
-
   useEffect(() => {
     setPatientSetTrigger(null);
   }, [curCase.id, reportConfig.sections.patient, view]);
@@ -385,12 +260,6 @@ export const App: React.FC = () => {
     updateCurCase((current) => ({ ...current, writingNotes: [...(current.writingNotes ?? []), note] }), true);
   };
 
-  const startMascotWork = (work: MascotWork) => {
-    const startedWork: PendingMascotWork = { ...work, startedAt: Date.now() };
-    setPendingMascotWork((pending) => [...pending, startedWork]);
-    return () => setPendingMascotWork((pending) => pending.filter((item) => item.controller !== work.controller));
-  };
-
   /** AI·백엔드 작업 중에는 마스코트 작업을 만들지 않는 경로가 있어 업데이트 설치 게이트와 따로 센다. */
   const trackBackgroundWork = async <T,>(work: () => Promise<T>): Promise<T> => {
     setBackgroundWork((count) => count + 1);
@@ -406,15 +275,12 @@ export const App: React.FC = () => {
     fetchEvidenceForCase, handleAuditCitations, handleFetchLiveLiterature,
   } = useCaseEvidence({ currentCaseId: curCaseIdRef, trackBackgroundWork, updateCaseById, showToast });
 
-  const showReviewProgress = (controller: AbortController, message: string) => {
-    if (controller.signal.aborted) return;
-    setPendingMascotWork((pending) => pending.map((work) => {
-      if (work.controller !== controller) return work;
-      const lines = work.lines || [];
-      if (lines[lines.length - 1] === message) return work;
-      return { ...work, lines: [...lines.slice(-5), message] };
-    }));
-  };
+  const {
+    pendingPhiConfirm,
+    requestPhiConfirmationIfNeeded,
+    callAiWithAdrJsonRetry,
+    resolvePhiConfirmation,
+  } = usePhiGate({ llmConfig, providerStatuses });
 
   const openUnifiedModal = (m: string, sub?: string) => {
     if (m === 'settings') {
@@ -460,7 +326,6 @@ export const App: React.FC = () => {
       });
     }
   };
-  const cancelReviewGate = () => { reviewGateResolve.current?.(false); reviewGateResolve.current = null; setReviewGate(null); };
   const handleCreateNewDoc = () => {
     cancelReviewGate();
     invalidateEvidenceRequests();
@@ -627,114 +492,6 @@ export const App: React.FC = () => {
     showToast('예시 사례 3건을 불러왔습니다.');
   };
 
-  const requestPhiConfirmationIfNeeded = (opts: {
-    actionLabel: string;
-    previewText: string;
-    patientNames: string[];
-    signal?: AbortSignal;
-  }): Promise<{ proceed: boolean; extraMaskTerms: string[] }> => {
-    if (!isCloudPhiConfirmNeeded(llmConfig, providerStatuses)) {
-      return Promise.resolve({ proceed: true, extraMaskTerms: [] });
-    }
-    if (opts.signal?.aborted) {
-      return Promise.resolve({ proceed: false, extraMaskTerms: [] });
-    }
-    if (pendingPhiResolveRef.current) {
-      pendingPhiResolveRef.current({ proceed: false, extraMaskTerms: [] });
-      pendingPhiResolveRef.current = null;
-    }
-    const providerLabel =
-      llmConfig.provider === 'auto'
-        ? '자동 선택 AI'
-        : PROVIDER_GROUP_META[llmConfig.provider]?.company ?? llmConfig.provider;
-    return new Promise((resolve) => {
-      let settled = false;
-      const finish = (decision: { proceed: boolean; extraMaskTerms: string[] }) => {
-        if (settled) return;
-        settled = true;
-        opts.signal?.removeEventListener('abort', onAbort);
-        if (pendingPhiResolveRef.current === finish) pendingPhiResolveRef.current = null;
-        setPendingPhiConfirm(null);
-        resolve(decision);
-      };
-      const onAbort = () => finish({ proceed: false, extraMaskTerms: [] });
-      pendingPhiResolveRef.current = finish;
-      opts.signal?.addEventListener('abort', onAbort, { once: true });
-      setPendingPhiConfirm({
-        actionLabel: opts.actionLabel,
-        providerLabel,
-        text: opts.previewText,
-        patientNames: opts.patientNames,
-      });
-    });
-  };
-
-  const callAiWithAdrJsonRetry = async (opts: {
-    actionLabel?: string;
-    systemPrompt: string;
-    userPrompt: string;
-    patientNames: string[];
-    imagesBase64?: string[];
-    proofread?: boolean;
-    signal?: AbortSignal;
-    onProgress?: (message: string) => void;
-  }) => {
-    let extraMaskTerms: string[] = [];
-    if (isCloudPhiConfirmNeeded(llmConfig, providerStatuses)) {
-      const phiDecision = await requestPhiConfirmationIfNeeded({
-        actionLabel: opts.actionLabel || '보고서 AI 요청',
-        previewText: `${opts.userPrompt}\n\n${opts.systemPrompt}`,
-        patientNames: opts.patientNames,
-        signal: opts.signal,
-      });
-      if (!phiDecision.proceed || opts.signal?.aborted) {
-        return {
-          live: { ok: false as const, offlinePreview: false as const, error: '사용자가 외부 전송을 취소했습니다.' },
-          parsed: null,
-        };
-      }
-      extraMaskTerms = phiDecision.extraMaskTerms;
-    }
-    const first = await sendLlmChatSafe({
-      config: llmConfig,
-      systemPrompt: opts.systemPrompt,
-      userPrompt: opts.userPrompt,
-      patientNames: opts.patientNames,
-      extraMaskTerms,
-      imagesBase64: opts.imagesBase64 || [],
-      proofread: opts.proofread,
-      signal: opts.signal,
-      onProgress: opts.onProgress,
-    });
-    if (!first.ok || opts.signal?.aborted) return { live: first, parsed: null };
-    const p1 = parseAdrUpdateResponse(first.data.reply);
-    if (p1.ok) return { live: first, parsed: p1 };
-
-    opts.onProgress?.('보고서 응답 형식을 다시 요청하는 중');
-    const retry = await sendLlmChatSafe({
-      config: llmConfig,
-      systemPrompt: `${opts.systemPrompt}\n\n[형식 재요청]\n직전 응답에 올바른 \`\`\`adr-update JSON 블록이 누락되었거나 파싱에 실패했습니다. 반드시 유효한 JSON만 \`\`\`adr-update 코드블록으로 포함하세요.`,
-      userPrompt: opts.userPrompt,
-      patientNames: opts.patientNames,
-      extraMaskTerms,
-      imagesBase64: [],
-      proofread: opts.proofread,
-      signal: opts.signal,
-      onProgress: opts.onProgress,
-    });
-    if (opts.signal?.aborted) return { live: retry, parsed: null };
-    if (retry.ok) {
-      const p2 = parseAdrUpdateResponse(retry.data.reply);
-      return { live: retry, parsed: p2 };
-    }
-    return { live: first, parsed: p1 };
-  };
-
-  const generateA4WritingDraft = (body: string, memo: string, signal: AbortSignal): Promise<WritingDraftResult> => {
-    const currentSettings = latestSettingsRef.current.writingSettings ?? writingSettings;
-    return trackBackgroundWork(() => generateWritingDraft(body, memo, currentSettings, curCase, signal, callAiWithAdrJsonRetry));
-  };
-
   const applyCaseCausalityFromFacts = async (
     targetCase: AdrCase,
     targetPolicy: PolicyMode,
@@ -811,581 +568,101 @@ export const App: React.FC = () => {
     );
   };
 
-  const handleApplyEvaluationConfig = async (draft: EvaluationProfileDraft) => {
-    const targetId = curCase.id;
-    const targetCase = getCaseById(targetId) || curCase;
-    const nextStyleRules = draft.profileId ? (draft.styleRules ?? []) : [];
-    const nextConfig: ReportConfig = {
-      ...(latestSettingsRef.current.reportConfig ?? reportConfig),
-      ...(draft.evaluationProfiles ? { evaluationProfiles: draft.evaluationProfiles } : {}),
-      evalTools: { ...draft.evalTools },
-      opinionParts: { ...draft.opinionParts },
-      ending: draft.ending,
-      activeEvaluationProfileId: draft.profileId ?? null,
-      activeEvaluationCriteria: draft.profileId ? draft.criteria.trim() : '',
-      activeEvaluationProfileName: draft.profileId ? (draft.profileName || '') : '',
-      activeEvaluationStyleRules: nextStyleRules.length > 0 ? [...nextStyleRules] : undefined,
-    };
-    const rewrittenTarget = rebuildCaseTexts(targetCase, nextConfig, false);
+  const {
+    reportScopedRulesByCase,
+    reportScopedRulesRef,
+    setReportScopedRules,
+    opinionStyleBusy,
+    ruleSuggestBusy,
+    styleRuleUndo,
+    handleApplyEvaluationConfig,
+    handleSelectEvaluationProfile,
+    handleChangePolicy,
+    handlePreviewOpinionStyle,
+    handleSuggestRulesFromDiff,
+    handleApplyOpinionStyle,
+    handleUndoOpinionStyle,
+  } = useOpinionStyleRules({
+    reportConfig,
+    setPolicy,
+    setReportConfig,
+    latestSettingsRef,
+    persistSettings,
+    curCase,
+    getCaseById,
+    updateCaseById,
+    rewriteCasesLocal,
+    evaluationWorkSeq,
+    trackBackgroundWork,
+    applyCaseCausalityFromFacts,
+    callAiWithAdrJsonRetry,
+    requestPhiConfirmationIfNeeded,
+    llmConfig,
+    providerStatuses,
+    showToast,
+  });
 
-    setPolicy(draft.policy);
-    setReportConfig(nextConfig);
-    rewriteCasesLocal((item) => rebuildCaseTexts(item, nextConfig, false));
-    persistSettings({ policy: draft.policy, reportConfig: nextConfig });
+  const {
+    editBusy,
+    editStatusMsg,
+    reviewBusy,
+    reviewError,
+    reviewGate,
+    cancelReviewGate,
+    resolveReviewGate,
+    pendingMascotWork,
+    startMascotWork,
+    showReviewProgress,
+    generateA4WritingDraft,
+    runEditProofread,
+    runReview,
+    handleApplyProposalCard,
+    handleUndoChatProposal,
+    handleSendChat,
+    handleResolveChatChoice,
+    setEditStatusMsg,
+    setReviewError,
+  } = useAiWorkflow({
+    curCase,
+    curCaseIdRef,
+    getCaseById,
+    updateCaseById,
+    policy,
+    reportConfig,
+    userRefs,
+    pathBCases,
+    customDict,
+    llmConfig,
+    providerStatuses,
+    latestSettingsRef,
+    writingSettings,
+    fetchEvidenceForCase,
+    isLatestEvidenceRequest,
+    chatThreadsRef,
+    activeThreadIdRef,
+    messages,
+    commitMessagesToThread,
+    activateThread,
+    pendingChoicePayloadsRef,
+    reportScopedRulesRef,
+    setReportScopedRules,
+    callAiWithAdrJsonRetry,
+    requestPhiConfirmationIfNeeded,
+    evaluationWorkSeq,
+    trackBackgroundWork,
+    applyCaseCausalityFromFacts,
+    curStep,
+    chatScope,
+    changeStep,
+    setPendingStepConfirm,
+    updateReportConfig,
+    showToast,
+  });
 
-    const requestSeq = ++policyRequestSeq.current;
-    const evaluationWorkId = ++evaluationWorkSeq.current;
-    const snapshotHash = computeReviewHash(rewrittenTarget);
-    const snapshotEval = JSON.stringify(rewrittenTarget.evalSummary);
-    const snapshotEvidence = JSON.stringify(rewrittenTarget.evidence);
-    const nextCase = await trackBackgroundWork(() => applyCaseCausalityFromFacts(
-      rewrittenTarget,
-      draft.policy,
-      undefined,
-      { recomputePairs: true },
-    ));
-    if (requestSeq !== policyRequestSeq.current || evaluationWorkId !== evaluationWorkSeq.current) return;
-
-    const latestCase = getCaseById(targetId);
-    if (!latestCase) return;
-    if (
-      computeReviewHash(latestCase) !== snapshotHash ||
-      JSON.stringify(latestCase.evalSummary) !== snapshotEval ||
-      JSON.stringify(latestCase.evidence) !== snapshotEvidence
-    ) {
-      showToast('평가 중 문서가 변경되어 결과를 반영하지 않았습니다. 다시 리뷰해 주세요.');
-      return;
-    }
-    updateCaseById(targetId, (current) => {
-      if (
-        evaluationWorkId !== evaluationWorkSeq.current ||
-        computeReviewHash(current) !== snapshotHash ||
-        JSON.stringify(current.evalSummary) !== snapshotEval ||
-        JSON.stringify(current.evidence) !== snapshotEvidence
-      ) return current;
-      return rebuildCaseTexts({ ...current, evalSummary: nextCase.evalSummary, aiCausalityNote: undefined }, nextConfig, false);
-    });
-  };
-
-  const handleSelectEvaluationProfile = async (profileId: string) => {
-    const latestConfig = latestSettingsRef.current.reportConfig ?? reportConfig;
-    const profile = (latestConfig.evaluationProfiles || []).find((item) => item.id === profileId);
-    if (!profile) return;
-    await handleApplyEvaluationConfig({
-      policy: profile.policy,
-      criteria: profile.criteria || '',
-      styleRules: profile.styleRules ? [...profile.styleRules] : [],
-      evalTools: { ...profile.evalTools },
-      opinionParts: { ...profile.opinionParts },
-      ending: profile.ending,
-      profileId: profile.id,
-      profileName: profile.name,
-    });
-    showToast(`평가 방식 '${profile.name}'을 적용했습니다.`);
-  };
-
-  const handleChangePolicy = async (p: PolicyMode) => {
-    const currentConfig = latestSettingsRef.current.reportConfig ?? reportConfig;
-    const nextConfig: ReportConfig = currentConfig.activeEvaluationProfileId
-      ? {
-          ...currentConfig,
-          activeEvaluationProfileId: null,
-          activeEvaluationCriteria: '',
-          activeEvaluationProfileName: '',
-          activeEvaluationStyleRules: undefined,
-        }
-      : currentConfig;
-    setPolicy(p);
-    if (nextConfig !== currentConfig) {
-      setReportConfig(nextConfig);
-      persistSettings({ policy: p, reportConfig: nextConfig });
-    } else {
-      persistSettings({ policy: p });
-    }
-    const targetId = curCase.id;
-    const requestSeq = ++policyRequestSeq.current;
-    const evaluationWorkId = ++evaluationWorkSeq.current;
-    const snapshotHash = computeReviewHash(curCase);
-    const snapshotEval = JSON.stringify(curCase.evalSummary);
-    const snapshotEvidence = JSON.stringify(curCase.evidence);
-    const nextCase = await trackBackgroundWork(() => applyCaseCausalityFromFacts(curCase, p, undefined, { recomputePairs: true }));
-    if (requestSeq !== policyRequestSeq.current || evaluationWorkId !== evaluationWorkSeq.current) return;
-    const latestCase = getCaseById(targetId);
-    if (!latestCase) return;
-    if (
-      computeReviewHash(latestCase) !== snapshotHash ||
-      JSON.stringify(latestCase.evalSummary) !== snapshotEval ||
-      JSON.stringify(latestCase.evidence) !== snapshotEvidence
-    ) {
-      showToast('평가 중 문서가 변경되어 결과를 반영하지 않았습니다. 다시 리뷰해 주세요.');
-      return;
-    }
-    updateCaseById(targetId, (current) => {
-      if (
-        evaluationWorkId !== evaluationWorkSeq.current ||
-        computeReviewHash(current) !== snapshotHash ||
-        JSON.stringify(current.evalSummary) !== snapshotEval ||
-        JSON.stringify(current.evidence) !== snapshotEvidence
-      ) return current;
-      return rebuildCaseTexts({ ...current, evalSummary: nextCase.evalSummary, aiCausalityNote: undefined }, latestSettingsRef.current.reportConfig ?? nextConfig, false);
-    });
-  };
-
-  /** 표·약물별 등급·근거를 다시 계산하지 않고 검토의견 표현만 미리보기 한다. */
-  const handlePreviewOpinionStyle = async (
-    ruleText: string,
-    baseOpinion: string,
-  ): Promise<OpinionStylePreviewResult> => {
-    const snap = getCaseById(curCase.id) || curCase;
-    const cleanBase = baseOpinion.trim();
-    const local = applyDeterministicOpinionStyle(cleanBase, ruleText);
-    if (!local.needsAi || !cleanBase) {
-      return {
-        ok: true,
-        beforeOpinion: cleanBase,
-        afterOpinion: local.text,
-        source: 'local',
-        check: validateStyleOnlyRewrite({
-          beforeCase: snap,
-          beforeOpinion: cleanBase,
-          afterOpinion: local.text,
-          ruleText,
-        }),
-      };
-    }
-
-    setOpinionStyleBusy(true);
-    try {
-      const latestConfig = latestSettingsRef.current.reportConfig ?? reportConfig;
-      const sys = buildOpinionStyleSystemPrompt({
-        curCase: snap,
-        baseOpinion: cleanBase,
-        ruleText,
-        reportConfig: latestConfig,
-        reportRules: reportScopedRulesRef.current[snap.id] ?? [],
-      });
-      const userPrompt = `원본 검토의견의 사실·약물별 등급·미상 표현을 유지한 채 다음 표현 규칙만 적용해 주세요.\n- ${ruleText.trim()}`;
-      const { live, parsed } = await callAiWithAdrJsonRetry({
-        actionLabel: '표현 다듬기',
-        systemPrompt: sys,
-        userPrompt,
-        patientNames: collectPatientNames(snap, `${cleanBase}\n${ruleText}`),
-      });
-      if (live.ok && parsed?.ok && parsed.data.opinion?.trim()) {
-        const after = parsed.data.opinion.trim();
-        return {
-          ok: true,
-          beforeOpinion: cleanBase,
-          afterOpinion: after,
-          source: 'ai',
-          check: validateStyleOnlyRewrite({
-            beforeCase: snap,
-            beforeOpinion: cleanBase,
-            afterOpinion: after,
-            ruleText,
-          }),
-        };
-      }
-      const fallbackText = local.text || cleanBase;
-      return {
-        ok: true,
-        beforeOpinion: cleanBase,
-        afterOpinion: fallbackText,
-        source: 'local',
-        check: validateStyleOnlyRewrite({
-          beforeCase: snap,
-          beforeOpinion: cleanBase,
-          afterOpinion: fallbackText,
-          ruleText,
-        }),
-        error: live.ok
-          ? 'AI 응답 형식을 읽지 못해 로컬 표현 검사 결과를 표시합니다.'
-          : live.offlinePreview
-            ? '오프라인 미리보기 모드에서는 로컬 표현 검사 결과를 표시합니다.'
-            : live.error,
-      };
-    } finally {
-      setOpinionStyleBusy(false);
-    }
-  };
-
-  /** 검토의견 수정 차이에서 일반화 가능한 표현/평가 확인 질문 규칙 후보를 추출한다(특정 등급 고정·개인정보 제외). */
-  const handleSuggestRulesFromDiff = async (
-    beforeOpinion: string,
-    afterOpinion: string,
-  ): Promise<{ candidates: RuleSuggestionCandidate[]; error?: string }> => {
-    const snap = getCaseById(curCase.id) || curCase;
-    const patientNames = collectPatientNames(snap, `${beforeOpinion}\n${afterOpinion}`);
-    setRuleSuggestBusy(true);
-    try {
-      let extraMaskTerms: string[] = [];
-      if (isCloudPhiConfirmNeeded(llmConfig, providerStatuses)) {
-        const phiDecision = await requestPhiConfirmationIfNeeded({
-          actionLabel: '규칙 후보 AI 제안',
-          previewText: `${beforeOpinion}\n${afterOpinion}`,
-          patientNames,
-        });
-        if (!phiDecision.proceed) {
-          return { candidates: [], error: '사용자가 외부 전송을 취소했습니다.' };
-        }
-        extraMaskTerms = phiDecision.extraMaskTerms;
-      }
-      const prompt = buildRuleSuggestionPrompt({
-        beforeOpinion,
-        afterOpinion,
-        drugNames: snap.suspectRows.map((r) => r.drug).filter(Boolean),
-      });
-      const live = await sendLlmChatSafe({
-        config: llmConfig,
-        systemPrompt: prompt.system,
-        userPrompt: prompt.user,
-        patientNames,
-        extraMaskTerms,
-        imagesBase64: [],
-      });
-      if (!live.ok) {
-        return {
-          candidates: [],
-          error: live.offlinePreview
-            ? '오프라인 미리보기 모드에서는 AI 규칙 제안을 호출할 수 없습니다.'
-            : live.error,
-        };
-      }
-      const candidates = parseRuleSuggestionsResponse(live.data.reply, patientNames);
-      if (candidates.length === 0) {
-        return {
-          candidates: [],
-          error: '안전하게 재사용할 수 있는 규칙 후보를 찾지 못했습니다(특정 등급 고정·개인정보 제외).',
-        };
-      }
-      return { candidates };
-    } finally {
-      setRuleSuggestBusy(false);
-    }
-  };
-
-  /** 검증을 통과한 검토의견 표현만 적용하고, 선택한 범위에 규칙을 저장한다(표·등급 불변). */
-  const handleApplyOpinionStyle = (params: {
-    nextOpinion: string;
-    prevOpinion: string;
-    ruleText: string;
-    scope: StyleRuleScope;
-    ruleKind?: SuggestedRuleKind;
-    check: StyleInvarianceCheck;
-  }) => {
-    if (!params.check.ok) {
-      showToast(params.check.violations[0] || '사실 또는 인과성 등급이 달라져 적용할 수 없습니다.');
-      return;
-    }
-    const snap = getCaseById(curCase.id) || curCase;
-    const cleanRule = params.ruleText.trim();
-    const ruleKind: SuggestedRuleKind = params.ruleKind ?? 'style';
-    const nextOpinion = params.nextOpinion.trim();
-    const prevOpinion = params.prevOpinion;
-
-    if (nextOpinion && nextOpinion !== snap.opinion) {
-      updateCaseById(snap.id, (current) => ({
-        ...current,
-        opinion: nextOpinion,
-        showOpinion: true,
-        customOpinionEdited: true,
-      }));
-    }
-
-    let addedToScope = false;
-    let savedProfileId: string | undefined;
-    let prevProfileCriteria: string | undefined;
-    let prevActiveCriteria: string | undefined;
-    let savedRuleTextForUndo = cleanRule || undefined;
-    const latestConfig = latestSettingsRef.current.reportConfig ?? reportConfig;
-
-    if (cleanRule) {
-      if (ruleKind === 'criteria' && params.scope === 'profile') {
-        const activeId = latestConfig.activeEvaluationProfileId;
-        const targetProfile = activeId
-          ? (latestConfig.evaluationProfiles || []).find((p) => p.id === activeId)
-          : undefined;
-        if (targetProfile) {
-          savedProfileId = targetProfile.id;
-          prevProfileCriteria = targetProfile.criteria ?? '';
-          prevActiveCriteria = latestConfig.activeEvaluationCriteria;
-          const line = cleanRule.startsWith('- ') ? cleanRule : `- ${cleanRule}`;
-          const alreadyInProfile = prevProfileCriteria.includes(cleanRule);
-          const nextProfileCriteria = alreadyInProfile
-            ? prevProfileCriteria
-            : prevProfileCriteria.trim()
-              ? `${prevProfileCriteria.trim()}\n${line}`
-              : line;
-          const baseActive = (latestConfig.activeEvaluationCriteria ?? prevProfileCriteria).trim();
-          const alreadyInActive = baseActive.includes(cleanRule);
-          const nextActiveCriteria = alreadyInActive
-            ? baseActive
-            : baseActive
-              ? `${baseActive}\n${line}`
-              : line;
-          addedToScope = !alreadyInProfile || !alreadyInActive;
-          const nextConfig: ReportConfig = {
-            ...latestConfig,
-            evaluationProfiles: latestConfig.evaluationProfiles.map((p) =>
-              p.id === targetProfile.id ? { ...p, criteria: nextProfileCriteria } : p,
-            ),
-            activeEvaluationCriteria: nextActiveCriteria,
-          };
-          setReportConfig(nextConfig);
-          persistSettings({ reportConfig: nextConfig });
-        } else {
-          showToast('현재 적용 중인 사용자 정의 평가 방식이 없어 평가 질문을 저장할 수 없습니다.');
-        }
-      } else if (params.scope === 'case' && ruleKind === 'style') {
-        const existing = reportScopedRulesRef.current[snap.id] ?? [];
-        if (!existing.includes(cleanRule)) {
-          const nextScoped = [...existing, cleanRule];
-          const nextMap = { ...reportScopedRulesRef.current, [snap.id]: nextScoped };
-          reportScopedRulesRef.current = nextMap;
-          setReportScopedRulesByCase(nextMap);
-          addedToScope = true;
-        }
-      } else if (params.scope === 'profile') {
-        const activeId = latestConfig.activeEvaluationProfileId;
-        const targetProfile = activeId
-          ? (latestConfig.evaluationProfiles || []).find((p) => p.id === activeId)
-          : undefined;
-        if (targetProfile) {
-          savedProfileId = targetProfile.id;
-          const prevRules = targetProfile.styleRules ?? [];
-          const nextProfileRules = prevRules.includes(cleanRule) ? prevRules : [...prevRules, cleanRule];
-          const prevAppliedRules = latestConfig.activeEvaluationStyleRules ?? prevRules;
-          const nextAppliedRules = prevAppliedRules.includes(cleanRule)
-            ? prevAppliedRules
-            : [...prevAppliedRules, cleanRule];
-          addedToScope = !prevRules.includes(cleanRule) || !prevAppliedRules.includes(cleanRule);
-          const nextConfig: ReportConfig = {
-            ...latestConfig,
-            evaluationProfiles: latestConfig.evaluationProfiles.map((p) =>
-              p.id === targetProfile.id ? { ...p, styleRules: nextProfileRules } : p,
-            ),
-            activeEvaluationStyleRules: nextAppliedRules,
-          };
-          setReportConfig(nextConfig);
-          persistSettings({ reportConfig: nextConfig });
-        } else {
-          showToast('현재 적용 중인 사용자 정의 평가 방식이 없어 규칙을 평가 방식에 저장할 수 없습니다.');
-        }
-      } else if (params.scope === 'global' || ruleKind === 'criteria') {
-        const storedText = ruleKind === 'criteria' ? `[평가 확인] ${cleanRule}` : cleanRule;
-        savedRuleTextForUndo = storedText;
-        const already = latestConfig.customRules.some((r) => r.text.trim() === storedText && r.enabled);
-        if (!already) {
-          const nextConfig: ReportConfig = {
-            ...latestConfig,
-            customRules: [
-              ...latestConfig.customRules,
-              { id: `cr_${Date.now()}`, text: storedText, enabled: true },
-            ],
-          };
-          setReportConfig(nextConfig);
-          persistSettings({ reportConfig: nextConfig });
-          addedToScope = true;
-        }
-      }
-    }
-
-    setStyleRuleUndo({
-      caseId: snap.id,
-      prevOpinion,
-      prevCustomOpinionEdited: snap.customOpinionEdited,
-      scope: params.scope,
-      ruleKind,
-      savedRuleText: savedRuleTextForUndo,
-      addedToScope,
-      profileId: savedProfileId,
-      prevProfileCriteria,
-      prevActiveCriteria,
-    });
-    showToast(
-      ruleKind === 'criteria'
-        ? '평가 확인 질문 규칙과 검토의견을 적용했습니다.'
-        : '검토의견 표현과 규칙을 적용했습니다.',
-    );
-  };
-
-  /** 방금 적용한 표현 수정과 해당 범위에 저장된 규칙을 함께 되돌린다. */
-  const handleUndoOpinionStyle = () => {
-    if (!styleRuleUndo) return;
-    const undo = styleRuleUndo;
-    updateCaseById(undo.caseId, (current) => ({
-      ...current,
-      opinion: undo.prevOpinion,
-      customOpinionEdited: undo.prevCustomOpinionEdited,
-    }));
-
-    if (undo.addedToScope && undo.savedRuleText) {
-      const ruleText = undo.savedRuleText;
-      const latestConfig = latestSettingsRef.current.reportConfig ?? reportConfig;
-      if (undo.ruleKind === 'criteria' && undo.scope === 'profile' && undo.profileId) {
-        const nextProfiles = latestConfig.evaluationProfiles.map((p) =>
-          p.id === undo.profileId ? { ...p, criteria: undo.prevProfileCriteria ?? '' } : p,
-        );
-        const nextConfig: ReportConfig = {
-          ...latestConfig,
-          evaluationProfiles: nextProfiles,
-          activeEvaluationCriteria: undo.prevActiveCriteria,
-        };
-        setReportConfig(nextConfig);
-        persistSettings({ reportConfig: nextConfig });
-      } else if (undo.scope === 'case') {
-        const existing = reportScopedRulesRef.current[undo.caseId] ?? [];
-        const nextScoped = existing.filter((item) => item !== ruleText);
-        const nextMap = { ...reportScopedRulesRef.current, [undo.caseId]: nextScoped };
-        reportScopedRulesRef.current = nextMap;
-        setReportScopedRulesByCase(nextMap);
-      } else if (undo.scope === 'profile' && undo.profileId) {
-        const nextProfiles = latestConfig.evaluationProfiles.map((p) => {
-          if (p.id !== undo.profileId) return p;
-          const filtered = (p.styleRules ?? []).filter((item) => item !== ruleText);
-          return { ...p, ...(filtered.length > 0 ? { styleRules: filtered } : { styleRules: undefined }) };
-        });
-        const nextApplied =
-          latestConfig.activeEvaluationProfileId === undo.profileId
-            ? (latestConfig.activeEvaluationStyleRules ?? []).filter((item) => item !== ruleText)
-            : latestConfig.activeEvaluationStyleRules;
-        const nextConfig: ReportConfig = {
-          ...latestConfig,
-          evaluationProfiles: nextProfiles,
-          activeEvaluationStyleRules: nextApplied && nextApplied.length > 0 ? nextApplied : undefined,
-        };
-        setReportConfig(nextConfig);
-        persistSettings({ reportConfig: nextConfig });
-      } else if (undo.scope === 'global' || undo.ruleKind === 'criteria') {
-        const nextConfig: ReportConfig = {
-          ...latestConfig,
-          customRules: latestConfig.customRules.filter((r) => r.text.trim() !== ruleText),
-        };
-        setReportConfig(nextConfig);
-        persistSettings({ reportConfig: nextConfig });
-      }
-    }
-
-    setStyleRuleUndo(null);
-    showToast('적용한 표현과 규칙을 되돌렸습니다.');
-  };
-
-  const buildProposalCardItems = (
-    fixes: FixSuggestion[],
-    proposals: StructuredProposal[]
-  ): ChatProposalCardItem[] => {
-    const items: ChatProposalCardItem[] = [];
-    fixes
-      .filter((fix) => !fix.applied && !fix.dictAdded)
-      .forEach((fix) => {
-        items.push({
-          targetId: fix.id,
-          targetKind: 'fix',
-          order: items.length + 1,
-          title: `${fix.orig} → ${fix.sugg}`,
-          detail: fix.desc || fix.typeLabel || '문장 수정 제안',
-        });
-      });
-    proposals
-      .filter((proposal) => !proposal.applied && !proposal.rejected && !isConfirmOnlyProposal(proposal.kind))
-      .forEach((proposal) => {
-        items.push({
-          targetId: proposal.id,
-          targetKind: 'structured',
-          order: items.length + 1,
-          title: proposal.label,
-          detail: proposal.summary || '구조화 반영 제안',
-        });
-      });
-    return items;
-  };
-
-  const runEditProofread = async (userPrompt?: string, parentSignal?: AbortSignal): Promise<{
-    ok: boolean;
-    fixCount: number;
-    proposalCount: number;
-    cleanReply: string;
-    meta: string;
-    proposalCards?: ChatProposalCardItem[];
-    formatError?: boolean;
-    error?: string;
-    offlinePreview?: boolean;
-  }> => {
-    if (!parentSignal && editBusy) {
-      const msg = '맞춤법·임상 표현 첨삭을 이미 진행하고 있습니다.';
-      return { ok: false, fixCount: 0, proposalCount: 0, cleanReply: msg, meta: '첨삭 진행 중', error: msg };
-    }
-    const snap = getCaseById(curCase.id) || curCase;
-    const sourceText = snap.detail.trim() || snap.rawEmr.trim();
-    const editId = ++editRequestSeq.current;
-    const changed = captureReviewSnapshot(snap);
-    const fixesSnapshot = JSON.stringify(snap.fixes);
-    if (!sourceText) {
-      const msg = '첨삭할 본문이나 EMR 내용이 없습니다.';
-      setEditStatusMsg(msg);
-      return { ok: false, fixCount: 0, proposalCount: 0, cleanReply: msg, meta: '첨삭 안내', error: msg };
-    }
-
-    const controller = new AbortController();
-    const signal = parentSignal || controller.signal;
-    const stopMascotWork = !parentSignal
-      ? startMascotWork({ caseId: snap.id, activity: 'edit', controller })
-      : undefined;
-    setEditBusy(true);
-    setEditStatusMsg('맞춤법·임상 표현 첨삭 제안을 생성하는 중입니다…');
-    try {
-      const sys = buildReportSystemPrompt({
-        history: '',
-        scope: 'edit',
-        reportConfig,
-        userRefs,
-        pathBCases,
-        curCase: snap,
-        reportRules: reportScopedRulesRef.current[snap.id] ?? [],
-        confirmedAnswers: normalizeClarificationQuestions(snap.editQuestionItems, snap.editQuestions),
-      });
-      const effortNote = reasoningEffortNote(llmConfig.reasoningEffort);
-      const result = await runProofreading({
-        snapshot: snap,
-        dictionary: customDict,
-        systemPrompt: effortNote ? `${sys}\n\n${effortNote}` : sys,
-        userPrompt,
-        signal,
-      }, callAiWithAdrJsonRetry);
-      const patch = result.patch;
-      if (patch && !signal.aborted && editId === editRequestSeq.current && curCaseIdRef.current === snap.id) {
-        updateCaseById(snap.id, (prev) => {
-          if (changed(prev) || JSON.stringify(prev.fixes) !== fixesSnapshot) return prev;
-          const questions = mergeClarificationQuestions(normalizeClarificationQuestions(prev.editQuestionItems, prev.editQuestions), patch.questions);
-          return {
-          ...prev,
-          originalDetail: prev.originalDetail ?? prev.detail,
-          fixes: patch.fixes,
-          editQuestions: questions.map((q) => q.question),
-          editQuestionItems: questions,
-          clarificationCoverage: { ...prev.clarificationCoverage, edit: { basis: clarificationBasis(snap), status: result.offlinePreview ? 'offline' : result.error || result.formatError ? 'failed' : result.questionsStatus || 'omitted' } },
-          pendingProposals: patch.proposals,
-          lastStep: 2,
-        }; });
-      }
-      setEditStatusMsg(result.cleanReply);
-      const includeCards = patch && (result.cards === 'always' || (result.cards === 'if-fixes' && patch.fixes.length > 0));
-      return {
-        ok: result.ok,
-        fixCount: patch?.fixes.length ?? 0,
-        proposalCount: patch?.proposals.length ?? 0,
-        cleanReply: result.cleanReply,
-        meta: result.meta,
-        ...(includeCards ? { proposalCards: buildProposalCardItems(patch.fixes, patch.proposals) } : {}),
-        ...(result.error !== undefined ? { error: result.error } : {}),
-        ...(result.formatError ? { formatError: true } : {}),
-        ...(result.offlinePreview ? { offlinePreview: true } : {}),
-      };
-    } finally {
-      stopMascotWork?.();
-      setEditBusy(false);
-    }
-  };
+  const visibleMascotWork = pendingMascotWork.reduce<PendingMascotWork | undefined>((current, work) => {
+    const visible = 'threadId' in work ? work.threadId === activeThreadId : work.caseId === curCase.id;
+    return visible ? work : current;
+  }, undefined);
 
   const handleUndoDetailProposal = (proposalId: string) => {
     updateCurCase((p) => {
@@ -1453,434 +730,11 @@ export const App: React.FC = () => {
     void runEditProofread(promptText);
   };
 
-  const runReview = async (opts?: { userPrompt?: string; skipAi?: boolean; controller?: AbortController }): Promise<{
-    ok: boolean;
-    summary: string;
-    meta: string;
-    failedTargets?: FailedLiteratureTarget[];
-    formatError?: boolean;
-    error?: string;
-    offlinePreview?: boolean;
-    superseded?: boolean;
-  }> => {
-    const requestedCaseId = curCase.id;
-    const initial = getCaseById(requestedCaseId) || curCase;
-    const openQuestions = reviewOpenQuestions(normalizeClarificationQuestions(initial.editQuestionItems, initial.editQuestions));
-    if (openQuestions.length) {
-      cancelReviewGate();
-      const proceed = await new Promise<boolean>((resolve) => {
-        const signal = opts?.controller?.signal;
-        const finish = (value: boolean) => { signal?.removeEventListener('abort', onAbort); resolve(value); };
-        const onAbort = () => cancelReviewGate();
-        reviewGateResolve.current = finish;
-        if (signal?.aborted) { cancelReviewGate(); return; }
-        signal?.addEventListener('abort', onAbort, { once: true });
-        setReviewGate({ caseId: requestedCaseId, questions: openQuestions });
-      });
-      if (!proceed || curCaseIdRef.current !== requestedCaseId || opts?.controller?.signal.aborted) {
-        return { ok: false, summary: '리뷰 요청을 중단했습니다.', meta: '중단됨', superseded: true };
-      }
-    }
-    const snap = getCaseById(requestedCaseId) || curCase;
-    if (!opts?.userPrompt) changeStep(3);
-    const reviewRequestId = ++reviewRequestSeq.current;
-    const evaluationWorkId = ++evaluationWorkSeq.current;
-    const hasReviewSnapshotChanged = captureReviewSnapshot(snap);
-    const isLatestReviewRequest = () => (
-      reviewRequestId === reviewRequestSeq.current &&
-      evaluationWorkId === evaluationWorkSeq.current &&
-      curCaseIdRef.current === snap.id
-    );
-    const supersededResult = () => ({
-      ok: false,
-      summary: '새 평가·리뷰 요청으로 이전 결과를 반영하지 않았습니다.',
-      meta: '이전 요청 무시',
-      superseded: true,
-    });
-    const reviewThread = activeThreadIdRef.current;
-    const controller = opts?.controller ?? new AbortController();
-    const signal = controller.signal;
-    const litAbortController = new AbortController();
-    const scopeControl = {
-      caseId: snap.id,
-      threadId: reviewThread,
-      skipLiterature: false,
-      abortLiterature: () => litAbortController.abort(),
-    };
-    activeReviewScopeControlRef.current = scopeControl;
-    const stopMascotWork = opts?.controller
-      ? undefined
-      : startMascotWork({ caseId: snap.id, activity: 'review', controller });
-    const reportProgress = (message: string) => showReviewProgress(controller, message);
-    const timings: string[] = [];
-    const recordTime = (stage: string, start: number) => {
-      const elapsed = (performance.now() - start) / 1000;
-      timings.push(`${stage} ${elapsed < 0.01 ? '<0.01' : elapsed.toFixed(2)}초`);
-    };
-    setReviewBusy(true);
-    setReviewError('');
-    try {
-      let working = snap;
-      let aiMeta = '규칙 엔진';
-      let aiFormatError = false;
-      let aiOfflinePreview = false;
-      let aiConnError = '';
-      let reviewQuestionsStatus: import('./types/adr').QuestionsStatus | 'offline' | 'failed' = opts?.skipAi ? 'offline' : 'failed';
-      let changedCount = 0;
-      let hasNewAiPairs = false;
-      // 분리·증상 묶기 제안은 사용자가 카드에서 수락할 때까지 반영하지 않는다.
-      let confirmProposals: StructuredProposal[] = [];
-      const failedMap = new Map<string, FailedLiteratureTarget>();
-
-      const runLiteratureFetch = (targetCase: AdrCase, excludeKeys?: Set<string>) =>
-        new Promise<EvidenceFetchResult>((resolve) => {
-          const empty = (): EvidenceFetchResult => ({
-            items: [],
-            caseId: targetCase.id,
-            requestId: -1,
-            queriedKeys: [],
-            failedTargets: [],
-          });
-          const litFetchController = new AbortController();
-          const abort = () => {
-            litFetchController.abort();
-            done(empty());
-          };
-          const done = (result: EvidenceFetchResult) => {
-            signal.removeEventListener('abort', abort);
-            litAbortController.signal.removeEventListener('abort', abort);
-            resolve(result);
-          };
-          signal.addEventListener('abort', abort, { once: true });
-          litAbortController.signal.addEventListener('abort', abort, { once: true });
-          if (signal.aborted || litAbortController.signal.aborted) {
-            abort();
-            return;
-          }
-          void fetchEvidenceForCase(targetCase, litFetchController.signal, reportProgress, excludeKeys)
-            .then(done, () => done(empty()));
-        });
-
-      const initialTargets = collectCaseLiteratureTargets(working, getDerivedDrug(working));
-      const queriedTargetKeys = new Set<string>();
-      let preFetchedItems: LiteratureItem[] = [];
-      let preFetchAttempted = false;
-
-      if (initialTargets.length > 0 && !scopeControl.skipLiterature) {
-        preFetchAttempted = true;
-        const literatureStarted = performance.now();
-        const preEvidence = await runLiteratureFetch(working);
-        if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
-        if (!isLatestReviewRequest()) return supersededResult();
-        if (scopeControl.skipLiterature || litAbortController.signal.aborted) {
-          scopeControl.skipLiterature = true;
-          timings.push('문헌 제외됨');
-          reportProgress('요청에 따라 남은 문헌 조회를 건너뛰고 검토를 계속합니다.');
-        } else {
-          recordTime('문헌 조회', literatureStarted);
-          for (const key of preEvidence.queriedKeys) queriedTargetKeys.add(key);
-          for (const failed of preEvidence.failedTargets) failedMap.set(failed.key, failed);
-          if (isLatestEvidenceRequest(preEvidence) && preEvidence.items.length > 0) {
-            preFetchedItems = preEvidence.items;
-            working = { ...working, evidence: preEvidence.items };
-            changedCount += 1;
-          }
-        }
-      }
-
-      const truncationNotice = !opts?.skipAi ? getPromptTruncationNotice(working, 'review') : null;
-      if (!opts?.skipAi) {
-        const aiStarted = performance.now();
-        reportProgress('보고서를 준비하고 AI에 검토 요청 중');
-        if (truncationNotice) reportProgress(truncationNotice);
-        const promptText =
-          opts?.userPrompt ||
-          '현재 보고서 내용을 바탕으로 의심약/이상반응 표, 인과성(WHO-UMC), 검토의견을 최종 리뷰해 주세요.';
-        const sys = buildReportSystemPrompt({
-          history: '',
-          scope: 'review',
-          reportConfig,
-          userRefs,
-          pathBCases,
-          curCase: working,
-          reportRules: reportScopedRulesRef.current[snap.id] ?? [],
-          evidence: preFetchedItems,
-          confirmedAnswers: normalizeClarificationQuestions(working.editQuestionItems, working.editQuestions),
-        });
-        const effortNote = reasoningEffortNote(llmConfig.reasoningEffort);
-        const { live, parsed } = await callAiWithAdrJsonRetry({
-          actionLabel: 'AI 리뷰',
-          systemPrompt: effortNote ? `${sys}\n\n${effortNote}` : sys,
-          userPrompt: promptText,
-          patientNames: collectPatientNames(snap, `${promptText}\n${snap.detail || snap.rawEmr}`),
-          signal,
-          onProgress: reportProgress,
-        });
-        if (live.ok || !live.offlinePreview) recordTime('AI', aiStarted);
-        if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
-        if (!isLatestReviewRequest()) return supersededResult();
-
-        if (live.ok) {
-          aiMeta = `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`;
-          if (parsed && parsed.ok) {
-            const opinionLine = parsed.data.opinion?.trim().split(/\r?\n/, 1)[0];
-            if (opinionLine) reportProgress(`AI 검토의견 수신 · ${opinionLine}`);
-            reviewQuestionsStatus = parsed.data.questionsStatus || 'omitted';
-            const questions = mergeClarificationQuestions(normalizeClarificationQuestions(working.editQuestionItems, working.editQuestions), parsed.data.questionItems || []);
-            const boundedSource = [snap.detail.slice(0, 12000), snap.rawEmr.slice(0, 12000)].join('\n');
-            working = { ...working, editQuestionItems: questions, editQuestions: questions.map(q => q.question), clarificationFacts: [...(working.clarificationFacts || []), ...(parsed.data.facts || [])].filter(f => !!f.evidence && boundedSource.includes(f.evidence)) };
-            const review = applyReviewResponse(working, parsed);
-            working = review.working;
-            changedCount += review.changedCount;
-            confirmProposals = review.confirmProposals;
-            hasNewAiPairs = review.hasNewAiPairs;
-          } else {
-            aiFormatError = true;
-            reportProgress('AI 응답 형식 오류 · 규칙 평가로 계속');
-            setReviewError('AI 응답에 올바른 보고서 JSON 형식이 없어 규칙 엔진으로만 판정했습니다.');
-          }
-        } else if (live.offlinePreview) {
-          reviewQuestionsStatus = 'offline';
-          aiOfflinePreview = true;
-        } else {
-          aiConnError = live.error;
-          reportProgress(`AI 리뷰 실패 · ${live.error}`);
-          const limitHint = /\b429\b/.test(live.error)
-            ? ' 제공자의 사용량 또는 요청 빈도 제한을 확인해 주세요.'
-            : '';
-          setReviewError(
-            `AI 리뷰에 실패했습니다(${live.error}). 규칙 평가와 문헌 조회만 반영했습니다.${limitHint}`
-          );
-        }
-      }
-
-      // Path B (빈 표에서 AI가 의심약을 추출한 경우) 또는 Path A에서 새 의심약이 추가된 경우 차집합 조회
-      const postTargets = collectCaseLiteratureTargets(working, getDerivedDrug(working));
-      const remainingTargets = postTargets.filter((t) => !queriedTargetKeys.has(buildLiteratureTargetKey(t)));
-      if (!scopeControl.skipLiterature && remainingTargets.length > 0) {
-        const postLitStarted = performance.now();
-        const postEvidence = await runLiteratureFetch(working, preFetchAttempted ? queriedTargetKeys : undefined);
-        if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
-        if (!isLatestReviewRequest()) return supersededResult();
-        if (scopeControl.skipLiterature || litAbortController.signal.aborted) {
-          scopeControl.skipLiterature = true;
-          timings.push('추가 문헌 제외됨');
-          reportProgress('요청에 따라 남은 문헌 조회를 건너뛰고 검토를 계속합니다.');
-        } else {
-          recordTime(preFetchAttempted ? '추가 문헌 조회' : '문헌 조회', postLitStarted);
-          for (const failed of postEvidence.failedTargets) failedMap.set(failed.key, failed);
-          if (isLatestEvidenceRequest(postEvidence) && postEvidence.items.length > 0) {
-            const mergedEvidence =
-              preFetchAttempted && preFetchedItems.length > 0
-                ? [...preFetchedItems, ...postEvidence.items]
-                : postEvidence.items;
-            working = { ...working, evidence: mergedEvidence };
-            changedCount += 1;
-          }
-        }
-      }
-
-      reportProgress('규칙으로 인과성 평가 중');
-      // Quantitative causality via Rust engine (or local fallback)
-      const prevWho = working.evalSummary.who;
-      const ruleStarted = performance.now();
-      working = await applyCaseCausalityFromFacts(working, policy, undefined, {
-        recomputePairs: !hasNewAiPairs,
-        onProgress: reportProgress,
-      });
-      recordTime('규칙 판정', ruleStarted);
-      if (working.evalSummary.who !== prevWho && working.evalSummary.who !== '미평가') {
-        changedCount += 1;
-      }
-
-      if (!working.opinion.trim() && !working.customOpinionEdited && working.evalSummary.who !== '미평가') {
-        const localOpinion = buildLocalProseOpinion(working, reportConfig);
-        if (localOpinion) {
-          working = { ...working, opinion: localOpinion, showOpinion: true };
-          changedCount += 1;
-        }
-      }
-
-      const auditText = [working.opinion, working.detail].filter(Boolean).join('\n');
-      if (hasCitationIdentifier(auditText)) {
-        const audits = await auditCitationsSafe(auditText, collectCitationExpectedTerms(working)).catch(() => null);
-        if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
-        if (!isLatestReviewRequest()) return supersededResult();
-        if (audits) {
-          working = { ...working, citationAudits: audits };
-        }
-      } else if (working.citationAudits?.length) {
-        working = { ...working, citationAudits: undefined };
-      }
-
-      if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
-      const finalCase = prepareReviewedCase(working, confirmProposals, new Date().toISOString());
-      if (finalCase.timeline.length !== working.timeline.length) changedCount += 1;
-      if (!isLatestReviewRequest()) return supersededResult();
-      const latestCase = getCaseById(snap.id);
-      if (!latestCase || hasReviewSnapshotChanged(latestCase)) {
-        const message = '리뷰 중 문서·평가·문헌 또는 제안이 변경되어 결과를 반영하지 않았습니다. 최신 상태로 다시 리뷰해 주세요.';
-        setReviewError(message);
-        showToast(message);
-        return { ok: false, summary: message, meta: '변경 감지로 반영 중단' };
-      }
-      finalCase.reviewedHash = computeReviewHash(finalCase);
-      finalCase.clarificationCoverage = { ...finalCase.clarificationCoverage, review: { basis: clarificationBasis(finalCase), requestBasis: clarificationBasis(snap), status: reviewQuestionsStatus } };
-      finalCase.clarificationEnding = undefined;
-      updateCaseById(snap.id, (current) => (
-        isLatestReviewRequest() && !hasReviewSnapshotChanged(current)
-          ? { ...finalCase, writingNotes: current.writingNotes }
-          : current
-      ));
-
-      const pairEvals = finalCase.evalSummary.pairEvals || [];
-      const pairLines = pairEvals.map((p, i) =>
-        `(${i + 1}) ${[p.drug, p.term].filter(Boolean).join(' — ')}: WHO-UMC ${shortWhoLabel(p.who)}, 한국형 ${p.kor}, Naranjo ${shortNaranjoScore(p.naranjo)}, ${p.sae}${p.outcome ? ` · ${p.outcome}` : ''}${p.source === 'ai' ? ' · AI 추정, 확인 필요' : ''}`
-      );
-      const summary =
-        changedCount > 0 || finalCase.evalSummary.who !== '미평가'
-          ? pairEvals.length > 1
-            ? `리뷰 완료: 이상반응 ${pairEvals.length}건 쌍별 등급 ${pairEvals.map((p) => shortWhoLabel(p.who)).join(' / ')} (총 ${Math.max(1, changedCount)}개 항목 반영)`
-            : `리뷰 완료: WHO-UMC ${finalCase.evalSummary.who}, 한국형 ${finalCase.evalSummary.kor} (총 ${Math.max(1, changedCount)}개 항목 반영)`
-          : '리뷰 완료 (변경 사항 없음 — 의심약 또는 이상반응 행을 입력하면 정량 인과성이 계산됩니다)';
-      const failedTargets = scopeControl.skipLiterature ? [] : Array.from(failedMap.values());
-      const partialFailureNote =
-        failedTargets.length > 0
-          ? `⚠ 문헌 일부 조회 실패 (${failedTargets.map((item) => item.displayDrug).join(', ')}). 아래 버튼으로 실패한 항목만 다시 조회할 수 있습니다.`
-          : '';
-      const scopeNarrowNote = scopeControl.skipLiterature
-        ? '사용자 요청에 따라 남은 문헌 조회를 제외하고 AI·규칙 검토를 완료했습니다.'
-        : '';
-      const reviewSummary = [summary, ...pairLines, truncationNotice, partialFailureNote, scopeNarrowNote, finalCase.opinion]
-        .filter(Boolean)
-        .join('\n\n');
-      const reviewMeta = [aiMeta, ...timings].join(' · ');
-      const literatureRetry: ChatLiteratureRetry | undefined =
-        failedTargets.length > 0 ? { caseId: finalCase.id, failedTargets } : undefined;
-      if (!opts?.userPrompt) {
-        const messages = chatThreadsRef.current.find(t => t.id === reviewThread)?.messages || [];
-        commitMessagesToThread(reviewThread, [
-          ...messages,
-          {
-            id: `review_${Date.now()}`,
-            sender: 'ai',
-            text: reviewSummary,
-            meta: reviewMeta,
-            ...(literatureRetry ? { literatureRetry } : {}),
-          },
-        ]);
-      }
-      showToast(summary);
-      return {
-        ok: !aiConnError && !aiFormatError,
-        summary: reviewSummary,
-        meta: reviewMeta,
-        failedTargets: failedTargets.length > 0 ? failedTargets : undefined,
-        formatError: aiFormatError,
-        error: aiConnError || undefined,
-        offlinePreview: aiOfflinePreview,
-      };
-    } finally {
-      if (activeReviewScopeControlRef.current === scopeControl) {
-        activeReviewScopeControlRef.current = null;
-      }
-      stopMascotWork?.();
-      if (reviewRequestId === reviewRequestSeq.current) setReviewBusy(false);
-    }
-  };
-
   const completeOnboarding = (skipped: boolean) => {
     onboardingDoneRef.current = true;
     setActiveModal(null);
     persistSettings({ onboardingDone: true });
     showToast(skipped ? '설정은 상단 [설정]에서 언제든 바꿀 수 있습니다.' : '설정을 저장했습니다.');
-  };
-
-  const revertLastChatProposal = (
-    threadId: string,
-    targetCase: AdrCase,
-    baseMessages: ChatMessage[],
-    undoButtonMessageId?: string
-  ) => {
-    const reply = (message: string, meta = '제안 조작', msgs = baseMessages) => {
-      commitMessagesToThread(threadId, [
-        ...msgs,
-        { id: `a_${Date.now()}`, sender: 'ai', text: message, meta },
-      ]);
-    };
-    const undo = lastChatProposalUndoRef.current;
-    if (!undo || undo.caseId !== targetCase.id) {
-      reply('되돌릴 대화형 제안 적용 기록이 없어요. 오른쪽 제안 카드의 되돌리기 버튼을 사용해 주세요.');
-      return;
-    }
-    const changedAfterApply = Object.entries(undo.expected).some(([field, expected]) =>
-      JSON.stringify(targetCase[field as keyof AdrCase]) !== JSON.stringify(expected)
-    );
-    if (changedAfterApply) {
-      lastChatProposalUndoRef.current = null;
-      reply('적용 뒤 해당 항목이 바뀌어 자동으로 되돌리지 않았어요. 현재 값을 확인하고 오른쪽 제안 카드에서 직접 되돌려 주세요.');
-      return;
-    }
-    updateCaseById(targetCase.id, (prev) => ({ ...prev, ...undo.before }), true);
-    lastChatProposalUndoRef.current = null;
-    let updatedMsgs = undo.targetId
-      ? markProposalCardApplied(baseMessages, undo.targetId, false)
-      : baseMessages;
-    updatedMsgs = updatedMsgs.map((msg) =>
-      msg.undoAction && (undoButtonMessageId ? msg.id === undoButtonMessageId : true)
-        ? { ...msg, undoAction: { ...msg.undoAction, reverted: true } }
-        : msg
-    );
-    reply(`방금 적용한 ‘${undo.label}’ 한 건을 되돌렸어요.`, '제안 되돌리기', updatedMsgs);
-    showToast('방금 적용한 제안 한 건을 되돌렸습니다.');
-  };
-
-  const handleApplyProposalCard = (messageId: string, card: ChatProposalCardItem) => {
-    const threadId = activeThreadIdRef.current;
-    const thread = chatThreadsRef.current.find((t) => t.id === threadId);
-    const currentMsgs = thread?.messages ?? messages;
-    if (!currentMsgs.some((msg) => msg.id === messageId)) return;
-    const targetCase = getCaseById(curCaseIdRef.current) || curCase;
-    if (thread?.caseId && thread.caseId !== targetCase.id) {
-      showToast('다른 문서가 열려 있어 해당 문서로 전환한 뒤 적용해 주세요.');
-      return;
-    }
-    const result = applyProposalTarget(targetCase, {
-      kind: card.targetKind,
-      id: card.targetId,
-      label: card.title,
-    });
-    if (!result.ok) {
-      const nextMsgs = result.alreadyApplied
-        ? markProposalCardApplied(currentMsgs, card.targetId, true)
-        : currentMsgs;
-      commitMessagesToThread(threadId, [
-        ...nextMsgs,
-        { id: `a_${Date.now()}`, sender: 'ai', text: result.message, meta: '제안 조작' },
-      ]);
-      return;
-    }
-    lastChatProposalUndoRef.current = result.undo;
-    updateCaseById(targetCase.id, () => result.next, true);
-    const updatedMsgs = markProposalCardApplied(currentMsgs, card.targetId, true);
-    commitMessagesToThread(threadId, [
-      ...updatedMsgs,
-      {
-        id: `a_${Date.now()}`,
-        sender: 'ai',
-        text: `‘${result.label}’ 한 건을 적용했어요. 방금 바꾼 항목은 [되돌리기] 또는 “아까 건 다시 되돌려”로 취소할 수 있어요.`,
-        meta: '제안 적용',
-        undoAction: { caseId: targetCase.id, label: result.label },
-      },
-    ]);
-    showToast(`제안(${result.label})을 적용했습니다.`);
-  };
-
-  const handleUndoChatProposal = (messageId: string) => {
-    const threadId = activeThreadIdRef.current;
-    const currentMsgs = chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? messages;
-    const targetCase = getCaseById(curCaseIdRef.current) || curCase;
-    revertLastChatProposal(threadId, targetCase, currentMsgs, messageId);
   };
 
   const handleRetryFailedLiterature = async (messageId: string) => {
@@ -1955,578 +809,6 @@ export const App: React.FC = () => {
     } finally {
       stopMascotWork();
     }
-  };
-
-  const handleProposalFollowup = (
-    targetCase: AdrCase,
-    threadId: string,
-    afterUser: ChatMessage[],
-    text: string,
-  ): boolean => {
-    const action = parseProposalFollowup(text);
-    if (!action) return false;
-
-    const reply = (
-      message: string,
-      meta = '제안 조작',
-      msgs = afterUser,
-      undoAction?: ChatMessage['undoAction']
-    ) => {
-      commitMessagesToThread(threadId, [
-        ...msgs,
-        { id: `a_${Date.now()}`, sender: 'ai', text: message, meta, ...(undoAction ? { undoAction } : {}) },
-      ]);
-    };
-
-    if (action.kind === 'undo') {
-      revertLastChatProposal(threadId, targetCase, afterUser);
-      return true;
-    }
-
-    const latestPinnedMsg = [...afterUser]
-      .reverse()
-      .find((msg) => msg.sender === 'ai' && (msg.proposalCards?.length ?? 0) > 0);
-    if (latestPinnedMsg?.proposalCards?.length) {
-      const pinnedCard = latestPinnedMsg.proposalCards[action.index];
-      if (!pinnedCard) {
-        reply(`생성된 제안 카드는 ${latestPinnedMsg.proposalCards.length}건이에요. 번호를 다시 확인해 주세요.`);
-        return true;
-      }
-      const result = applyProposalTarget(targetCase, {
-        kind: pinnedCard.targetKind,
-        id: pinnedCard.targetId,
-        label: pinnedCard.title,
-      });
-      if (!result.ok) {
-        const nextMsgs = result.alreadyApplied
-          ? markProposalCardApplied(afterUser, pinnedCard.targetId, true)
-          : afterUser;
-        reply(result.message, '제안 조작', nextMsgs);
-        return true;
-      }
-      lastChatProposalUndoRef.current = result.undo;
-      updateCaseById(targetCase.id, () => result.next, true);
-      const updatedMsgs = markProposalCardApplied(afterUser, pinnedCard.targetId, true);
-      reply(
-        `‘${result.label}’ 한 건을 적용했어요. 방금 바꾼 항목은 [되돌리기] 또는 “아까 건 다시 되돌려”로 취소할 수 있어요.`,
-        '제안 적용',
-        updatedMsgs,
-        { caseId: targetCase.id, label: result.label }
-      );
-      showToast('대화에서 선택한 제안 한 건을 적용했습니다.');
-      return true;
-    }
-
-    type Candidate =
-      | { kind: 'fix'; id: string; label: string }
-      | { kind: 'structured'; id: string; label: string };
-    const fixes = targetCase.fixes.filter((fix) => !fix.applied && !fix.dictAdded);
-    const proposals = (targetCase.pendingProposals || []).filter((proposal) => !proposal.applied && !proposal.rejected);
-    const candidates: Candidate[] = [
-      ...fixes.map((fix) => ({ kind: 'fix' as const, id: fix.id, label: `${fix.orig} → ${fix.sugg}` })),
-      ...proposals.map((proposal) => ({ kind: 'structured' as const, id: proposal.id, label: proposal.label })),
-    ];
-    const candidate = candidates[action.index];
-    if (!candidate) {
-      reply(`현재 적용할 수 있는 제안은 ${candidates.length}건이에요. 번호를 다시 확인해 주세요.`);
-      return true;
-    }
-    const result = applyProposalTarget(targetCase, candidate);
-    if (!result.ok) {
-      reply(result.message);
-      return true;
-    }
-    lastChatProposalUndoRef.current = result.undo;
-    updateCaseById(targetCase.id, () => result.next, true);
-    reply(
-      `‘${result.label}’ 한 건을 적용했어요. 방금 바꾼 항목은 [되돌리기] 또는 “아까 건 다시 되돌려”로 취소할 수 있어요.`,
-      '제안 적용',
-      afterUser,
-      { caseId: targetCase.id, label: result.label }
-    );
-    showToast(
-      candidate.kind === 'fix'
-        ? '대화에서 선택한 제안 한 건을 적용했습니다.'
-        : '대화에서 선택한 구조화 제안 한 건을 적용했습니다.'
-    );
-    return true;
-  };
-
-  const handleSendChat = async (
-    text: string,
-    attachments: string[],
-    imagesBase64: string[] = [],
-    attachedTexts: string[] = [],
-    options?: ChatSendOptions,
-  ) => {
-    const effectiveScope: ChatScope = options?.choiceId === 'draft' ? 'write' : chatScope;
-    const medicalTerms = collectMedicalSourceTerms(text);
-    const medicalQuestion = isMedicalQuestion(text);
-    const caseMedicalQuestion = medicalQuestion && /EMR|경과기록|이\s*(?:사례|케이스|환자|보고서)/i.test(text);
-    const readOnlyRequest =
-      options?.choiceId === 'summary' || options?.choiceId === 'draft' || isChatOnlyRequest(text);
-    const targetCaseId = curCase.id;
-    const targetCaseSnap = curCase;
-    let threadId = activeThreadIdRef.current;
-    const selectedThread = chatThreadsRef.current.find((thread) => thread.id === threadId);
-    const historyPlan = planChatHistory(selectedThread, targetCaseId, options?.editedMessageId);
-
-    if (options?.editedMessageId) {
-      const previousWork = pendingMascotWorkRef.current.filter((work) =>
-        'threadId' in work ? work.threadId === selectedThread?.id : work.caseId === targetCaseId);
-      if (previousWork.length > 0) {
-        previousWork.forEach((work) => work.controller.abort());
-        const remainingWork = pendingMascotWorkRef.current.filter((work) => !previousWork.includes(work));
-        pendingMascotWorkRef.current = remainingWork;
-        setPendingMascotWork(remainingWork);
-        showToast('이전 작업을 중단하고 수정한 요청으로 새로 시작합니다.');
-      }
-      if (historyPlan.kind === 'invalid-edit') {
-        showToast('편집할 원래 메시지를 찾지 못했습니다.');
-        return;
-      }
-    }
-
-    // Old conversations have no reliable document association. Keep them in history,
-    // but never carry their contents into a request for another or unknown document.
-    let currentMessages: ChatMessage[];
-    let commitMeta: ChatThreadCommitMeta = {};
-    if (historyPlan.kind === 'edited') {
-      threadId = `thread_${crypto.randomUUID()}`;
-      currentMessages = historyPlan.messages;
-      commitMeta = {
-        parentThreadId: historyPlan.parentThreadId,
-        sourceMessageId: options?.editedMessageId,
-        title: `수정본 · ${text.slice(0, 34) || '첨부 요청'}`,
-      };
-      activateThread(threadId, currentMessages);
-    } else if (historyPlan.kind === 'new') {
-      threadId = `thread_${crypto.randomUUID()}`;
-      currentMessages = [];
-      activateThread(threadId, []);
-    } else {
-      currentMessages = historyPlan.kind === 'existing' ? historyPlan.messages : [];
-    }
-
-    const userMsg: ChatMessage = {
-      id: `m_${crypto.randomUUID()}`,
-      sender: 'user',
-      text,
-      meta: '나 · 방금',
-      ...(attachments.length > 0 ? { attachmentLabels: [...attachments] } : {}),
-    };
-    const afterUser = [...currentMessages, userMsg];
-    commitMessagesToThread(threadId, afterUser, commitMeta);
-
-    const scopeNarrow =
-      !options?.choiceMessageId && attachments.length === 0 && imagesBase64.length === 0
-        ? parseInProgressScopeNarrow(text)
-        : null;
-    if (
-      scopeNarrow?.action === 'skip_literature' &&
-      activeReviewScopeControlRef.current &&
-      (activeReviewScopeControlRef.current.caseId === targetCaseId ||
-        activeReviewScopeControlRef.current.threadId === threadId)
-    ) {
-      activeReviewScopeControlRef.current.skipLiterature = true;
-      activeReviewScopeControlRef.current.abortLiterature();
-      commitMessagesToThread(threadId, [
-        ...afterUser,
-        {
-          id: `a_${Date.now()}`,
-          sender: 'ai',
-          text: '진행 중인 리뷰에서 남은 문헌 조회를 제외하고 AI·규칙 검토를 계속합니다.',
-          meta: '범위 조정',
-        },
-      ]);
-      showToast('문헌 조회를 제외하고 리뷰를 이어갑니다.');
-      return;
-    }
-
-    if (!options?.choiceMessageId) {
-      const choicePrompt = buildAmbiguousChatChoice(text, attachments);
-      if (choicePrompt) {
-        const choiceMessageId = `choice_${crypto.randomUUID()}`;
-        pendingChoicePayloadsRef.current.set(choiceMessageId, {
-          attachmentLabels: [...attachments],
-          imagesBase64: [...imagesBase64],
-          attachedTexts: [...attachedTexts],
-        });
-        commitMessagesToThread(threadId, [
-          ...afterUser,
-          {
-            id: choiceMessageId,
-            sender: 'ai',
-            text: choicePrompt.question,
-            meta: '선택 필요',
-            choicePrompt,
-          },
-        ], commitMeta);
-        return;
-      }
-    }
-
-    if (
-      attachments.length === 0 &&
-      imagesBase64.length === 0 &&
-      handleProposalFollowup(targetCaseSnap, threadId, afterUser, text)
-    ) {
-      return;
-    }
-
-    // Questions about app-owned data are answered before rule-save or AI
-    // routing. They must not change settings or send the report to a model.
-    const caseReportRules = reportScopedRulesRef.current[targetCaseSnap.id] ?? [];
-    const localAction =
-      attachments.length === 0 && imagesBase64.length === 0
-        ? resolveLocalChatAction(text, reportConfig.customRules, targetCaseSnap, caseReportRules)
-        : null;
-    if (localAction) {
-      commitMessagesToThread(threadId, [
-        ...afterUser,
-        {
-          id: 'read_' + Date.now(),
-          sender: 'ai',
-          text: localAction.reply,
-          meta: localAction.meta,
-          ...(localAction.fieldJumps?.length ? { fieldJumps: localAction.fieldJumps } : {}),
-        },
-      ]);
-      return;
-    }
-
-    // EMR 원문 붙여넣기처럼 긴 문서는 규칙으로 오인하지 않는다.
-    const ruleCommand =
-      !options?.choiceMessageId && attachments.length === 0 && imagesBase64.length === 0
-        ? parseChatRuleCommand(text, caseReportRules[caseReportRules.length - 1])
-        : null;
-    if (ruleCommand?.scope === 'report') {
-      const nextCaseRules = caseReportRules.includes(ruleCommand.text)
-        ? caseReportRules
-        : [...caseReportRules, ruleCommand.text];
-      const nextScopedMap = { ...reportScopedRulesRef.current, [targetCaseSnap.id]: nextCaseRules };
-      reportScopedRulesRef.current = nextScopedMap;
-      setReportScopedRulesByCase(nextScopedMap);
-      commitMessagesToThread(threadId, [
-        ...afterUser,
-        {
-          id: `a_${Date.now()}`,
-          sender: 'ai',
-          text: `이 보고서에 한해 다음 작성부터 적용할게요. 공통 작성 규칙은 그대로 두었어요.\n> ${ruleCommand.text}`,
-          meta: '이번 보고서 규칙',
-        },
-      ]);
-      showToast('이 보고서에만 임시 규칙을 적용했습니다.');
-      return;
-    }
-    if (ruleCommand?.scope === 'global') {
-      const existingRule = reportConfig.customRules.find((r) => r.text.trim() === ruleCommand.text);
-      const nextCustomRules = existingRule
-        ? reportConfig.customRules.map((r) => (r.id === existingRule.id ? { ...r, enabled: true } : r))
-        : [{ id: `cr_${Date.now()}`, text: ruleCommand.text, enabled: true }, ...reportConfig.customRules];
-      const nextCfg: ReportConfig = {
-        ...reportConfig,
-        customRules: nextCustomRules,
-      };
-      updateReportConfig(nextCfg);
-      commitMessagesToThread(threadId, [
-        ...afterUser,
-        {
-          id: `a_${Date.now()}`,
-          sender: 'ai',
-          text: `작성 규칙에 추가했습니다. 저장된 규칙은 총 ${nextCfg.customRules.filter((r) => r.enabled).length}건이고, 아래 [규칙] 버튼으로 확인·수정할 수 있습니다.\n> ${ruleCommand.text}`,
-          meta: '규칙',
-        },
-      ]);
-      showToast('작성 규칙에 추가했습니다.');
-      return;
-    }
-
-    const attachedBlock = attachedTexts.length ? `\n\n${attachedTexts.join('\n\n')}` : '';
-    const intent = medicalQuestion ? 'question' : readOnlyRequest ? 'report' : classifyChatIntent(text, attachments);
-    const activity = intent !== 'report' ? 'answer' : effectiveScope === 'write' ? 'draft' : effectiveScope;
-    const controller = new AbortController();
-    const stopMascotWork = startMascotWork({ threadId, activity, controller });
-    try {
-      const fullUserPrompt = `${text}${attachedBlock}`;
-
-      if (intent === 'report' && effectiveScope === 'edit' && !readOnlyRequest) {
-        const res = await runEditProofread(fullUserPrompt, controller.signal);
-        if (controller.signal.aborted) return;
-        const latestMsgs = chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
-        commitMessagesToThread(threadId, [
-          ...latestMsgs,
-          {
-            id: `a_${Date.now()}`,
-            sender: 'ai',
-            text: res.cleanReply,
-            meta: res.meta,
-            ...(res.proposalCards?.length ? { proposalCards: res.proposalCards } : {}),
-          },
-        ]);
-        if (curStep !== 2) setPendingStepConfirm({ targetStep: 2, label: '첨삭' });
-        return;
-      }
-
-      if (intent === 'report' && effectiveScope === 'review' && !readOnlyRequest) {
-        const res = await runReview({ userPrompt: fullUserPrompt, controller });
-        if (controller.signal.aborted || res.superseded) return;
-        const latestMsgs = chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
-        const replyText = res.offlinePreview
-          ? '웹 미리보기 모드에서는 규칙 엔진으로 인과성을 판정했습니다. AI 검토의견은 데스크톱 앱에서 연결 후 생성됩니다.'
-          : res.formatError
-            ? 'AI가 보고서 형식(JSON)으로 응답하지 않아 규칙 엔진으로만 판정했습니다. 다시 시도를 눌러 재실행할 수 있습니다.'
-            : res.error
-              ? `AI 리뷰에 실패해(${res.error}) 규칙 엔진 평가와 문헌 조회만 반영했습니다.${/\b429\b/.test(res.error) ? ' 제공자의 사용량 또는 요청 빈도 제한을 확인해 주세요.' : ' 원인을 확인한 후 [다시 리뷰]로 재시도해 주세요.'}`
-              : res.summary;
-        commitMessagesToThread(threadId, [
-          ...latestMsgs,
-          {
-            id: `a_${Date.now()}`,
-            sender: 'ai',
-            text: replyText,
-            meta: res.meta,
-            ...(res.failedTargets?.length
-              ? { literatureRetry: { caseId: targetCaseId, failedTargets: res.failedTargets } }
-              : {}),
-          },
-        ]);
-        if (curStep !== 3) setPendingStepConfirm({ targetStep: 3, label: '리뷰' });
-        return;
-      }
-
-      const historyBlock = currentMessages
-        .slice(-6)
-        .map((m) => `${m.sender === 'user' ? '사용자' : 'AI'}: ${m.text.slice(0, 600)}`)
-        .join('\n');
-      const clinicalRequest = intent === 'report' && !readOnlyRequest;
-      const activeRules = reportConfig.customRules.filter((r) => r.enabled).map((r) => `- ${r.text}`).join('\n');
-      const activeReportRules = caseReportRules.map((r) => `- ${r}`).join('\n');
-
-      const basePrompt =
-        intent === 'casual'
-          ? buildCasualSystemPrompt(historyBlock)
-          : intent === 'question' && !caseMedicalQuestion
-            ? buildQuestionSystemPrompt(historyBlock, activeRules, activeReportRules)
-            : buildReportSystemPrompt({
-                history: historyBlock,
-                scope: effectiveScope,
-                reportConfig,
-                userRefs,
-                pathBCases,
-                curCase: targetCaseSnap,
-                readOnly: readOnlyRequest || caseMedicalQuestion,
-                reportRules: caseReportRules,
-              });
-      const sourceRequest = (intent === 'question' || readOnlyRequest) && medicalTerms.medical;
-      const sourceResult = sourceRequest
-        ? await prepareMedicalSources(medicalTerms, fetchLiteratureSafe, controller.signal)
-        : null;
-      if (controller.signal.aborted) return;
-      const effortNote = reasoningEffortNote(llmConfig.reasoningEffort);
-      const systemPrompt = [basePrompt, sourceResult?.prompt, effortNote].filter(Boolean).join('\n\n');
-
-      const chatPatientNames = collectPatientNames(targetCaseSnap, fullUserPrompt);
-      let live: Awaited<ReturnType<typeof sendLlmChatSafe>>;
-      let parsed: ReturnType<typeof parseAdrUpdateResponse> | null = null;
-      if (clinicalRequest) {
-        const res = await callAiWithAdrJsonRetry({
-          actionLabel: '채팅 요청',
-          systemPrompt,
-          userPrompt: fullUserPrompt,
-          patientNames: chatPatientNames,
-          imagesBase64,
-          signal: controller.signal,
-        });
-        live = res.live;
-        parsed = res.parsed;
-      } else {
-        let extraMaskTerms: string[] = [];
-        if (isCloudPhiConfirmNeeded(llmConfig, providerStatuses)) {
-          const phiDecision = await requestPhiConfirmationIfNeeded({
-            actionLabel: '채팅 요청',
-            previewText: `${fullUserPrompt}\n\n${systemPrompt}`,
-            patientNames: chatPatientNames,
-            signal: controller.signal,
-          });
-          if (!phiDecision.proceed || controller.signal.aborted) {
-            showToast(controller.signal.aborted ? '작업을 중단했습니다.' : '외부 AI 전송을 취소했습니다.');
-            return;
-          }
-          extraMaskTerms = phiDecision.extraMaskTerms;
-        }
-        live = await sendLlmChatSafe({
-          config: llmConfig,
-          systemPrompt,
-          userPrompt: fullUserPrompt,
-          patientNames: chatPatientNames,
-          extraMaskTerms,
-          imagesBase64,
-          signal: controller.signal,
-        });
-      }
-
-      if (controller.signal.aborted) { showToast('작업을 중단했습니다.'); return; }
-      const latestThreadMsgs =
-        chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
-
-      if (live.ok) {
-        const citationSources = sourceRequest
-          ? await verifyAnswerCitations(live.data.reply, [medicalTerms.drug, medicalTerms.reaction].filter((term): term is string => Boolean(term)), auditCitationsSafe, controller.signal)
-          : [];
-        if (controller.signal.aborted) return;
-        const currentThreadMsgs = chatThreadsRef.current.find((thread) => thread.id === threadId)?.messages ?? latestThreadMsgs;
-        const medicalSources = sourceResult
-          ? [...sourceResult.sources, ...citationSources, ...(sourceResult.sources.some((source) => source.url) ? [] : [medicalTerms.drug ? OFFICIAL_MEDICAL_GUIDE : OFFICIAL_HEALTH_GUIDE])]
-          : undefined;
-        if (readOnlyRequest) {
-          const readOnlyReply = parseAdrUpdateResponse(live.data.reply).cleanReply || '응답을 확인했습니다.';
-          commitMessagesToThread(threadId, [
-            ...currentThreadMsgs,
-            {
-              id: `a_${crypto.randomUUID()}`,
-              sender: 'ai',
-              text: readOnlyReply,
-              ...(medicalSources ? { medicalSources } : {}),
-              meta: `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''} · 채팅에만 표시`,
-            },
-          ]);
-          return;
-        }
-        let cleanReply = live.data.reply;
-        const appliedFields: string[] = [];
-        if (clinicalRequest) {
-          if (!parsed || !parsed.ok) {
-            commitMessagesToThread(threadId, [
-              ...latestThreadMsgs,
-              {
-                id: `a_${Date.now()}`,
-                sender: 'ai',
-                text: 'AI가 문서에 반영할 변경을 만들지 못했습니다(형식 오류). 아래 내용을 확인하거나 다시 시도해 주세요.',
-                meta: `${live.data.providerUsed} · 형식 오류`,
-              },
-            ]);
-            showToast('AI 응답 형식 오류로 문서에 반영되지 않았습니다.');
-            return;
-          }
-          cleanReply = parsed.cleanReply;
-          const report = prepareChatReport(getCaseById(targetCaseId) || targetCaseSnap, effectiveScope, parsed);
-          let workingCase = report.working;
-          appliedFields.push(...report.appliedFields);
-          if (effectiveScope !== 'write') {
-            workingCase = await applyCaseCausalityFromFacts(workingCase, policy, undefined, { recomputePairs: !parsed.data.causality?.pairs?.length });
-            workingCase.timeline = buildTimelineFromCase(workingCase);
-          }
-          updateCaseById(targetCaseId, (current) => ({ ...workingCase, writingNotes: current.writingNotes }), true);
-
-          if (appliedFields.length > 0) {
-            showToast(`A4 보고서(${appliedFields.join(', ')})에 반영했습니다.`);
-          }
-        }
-        commitMessagesToThread(threadId, [
-          ...currentThreadMsgs,
-          {
-            id: `a_${Date.now()}`,
-            sender: 'ai',
-            text:
-              appliedFields.length > 0
-                ? `${appliedFields.join(', ')} 항목을 보고서에 반영했습니다.${cleanReply ? `\n\n${cleanReply}` : ''}`
-                : cleanReply || '응답을 확인했습니다.',
-            ...(medicalSources ? { medicalSources } : {}),
-            meta: `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`,
-          },
-        ]);
-        return;
-      }
-
-      if (!live.offlinePreview) {
-        commitMessagesToThread(threadId, [
-          ...latestThreadMsgs,
-          {
-            id: `a_${Date.now()}`,
-            sender: 'ai',
-            text: `AI 호출에 실패했습니다: ${live.error}\n하단 모델 선택 → [모델 관리…]에서 AI 연결을 확인하세요.`,
-            meta: 'AI 연결 오류',
-          },
-        ]);
-        showToast(`AI 호출 실패: ${live.error}`);
-        return;
-      }
-
-      if (intent === 'casual') {
-        commitMessagesToThread(threadId, [
-          ...latestThreadMsgs,
-          {
-            id: `a_${Date.now()}`,
-            sender: 'ai',
-            text: '안녕하세요. 무엇을 도와드릴까요?',
-            meta: 'AI 도우미',
-          },
-        ]);
-        return;
-      }
-
-      if (intent === 'question') {
-        commitMessagesToThread(threadId, [
-          ...latestThreadMsgs,
-          {
-            id: `a_${Date.now()}`,
-            sender: 'ai',
-            text: '웹 미리보기 모드입니다. 데스크톱 앱에서 AI를 연결하면 답변합니다.',
-            meta: 'AI 도우미',
-          },
-        ]);
-        return;
-      }
-
-      const offlineReply =
-        effectiveScope === 'write'
-          ? '웹 미리보기 모드여서 AI 초안 생성은 실행되지 않습니다. 데스크톱 앱에서 AI를 연결해 사용해 주세요.'
-          : '리뷰 단계로 전환하려면 아래 [리뷰로 이동]을 누르거나 데스크톱 앱에서 AI를 연결해 주세요.';
-      if (curStep !== 1) setPendingStepConfirm({ targetStep: 1, label: '쓰기' });
-      commitMessagesToThread(threadId, [
-        ...latestThreadMsgs,
-        {
-          id: `a_${Date.now()}`,
-          sender: 'ai',
-          text: offlineReply,
-          meta: '웹 미리보기 안내',
-        },
-      ]);
-    } finally {
-      stopMascotWork();
-    }
-  };
-
-  const handleResolveChatChoice = (messageId: string, optionId: ChatChoiceId, request: string) => {
-    const owner = chatThreadsRef.current.find((thread) =>
-      thread.messages.some((message) => message.id === messageId));
-    const choiceMessage = owner?.messages.find((message) => message.id === messageId);
-    if (!owner || !choiceMessage?.choicePrompt || choiceMessage.choicePrompt.resolvedOptionId) return;
-
-    const nextMessages = owner.messages.map((message) =>
-      message.id === messageId
-        ? {
-            ...message,
-            choicePrompt: {
-              ...choiceMessage.choicePrompt!,
-              resolvedOptionId: optionId,
-              resolvedRequest: request,
-            },
-          }
-        : message);
-    commitMessagesToThread(owner.id, nextMessages);
-
-    const payload = pendingChoicePayloadsRef.current.get(messageId);
-    pendingChoicePayloadsRef.current.delete(messageId);
-    const attachmentLabels = payload?.attachmentLabels ?? choiceMessage.choicePrompt.attachmentLabels;
-    void handleSendChat(
-      request,
-      attachmentLabels,
-      payload?.imagesBase64 ?? [],
-      payload?.attachedTexts ?? [],
-      { choiceMessageId: messageId, choiceId: optionId },
-    );
   };
 
   const handleJumpToField = (jump: ChatFieldJump) => {
@@ -3047,7 +1329,7 @@ export const App: React.FC = () => {
             <EditQuestionsCard bare evidence={curCase.evidence} progress={(() => { const open = reviewOpenQuestions(normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions)); return open.length ? { current: Math.max(1, reviewGate.questions.findIndex(q => q.id === open[0].id) + 1), total: reviewGate.questions.length } : undefined; })()} items={reviewOpenQuestions(normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions)).slice(0, 1)} editBusy={editBusy} onAnswerEditQuestion={handleAnswerEditQuestion} onApplyAnswer={handleApplyAnswer} />
             <button type="button" aria-label="확인 창 닫기" onClick={cancelReviewGate}>×</button>
             <button type="button" onClick={() => { cancelReviewGate(); setRightOpen(true); }}>질문 확인하기</button>
-            <button type="button" onClick={() => { reviewGateResolve.current?.(true); reviewGateResolve.current = null; setReviewGate(null); }}>{normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions).some(q => q.status === 'open' || q.status === 'reopened' || q.status === 'deferred') ? '미확인 상태로 리뷰' : '확인 후 리뷰'}</button>
+            <button type="button" onClick={() => { resolveReviewGate(true); }}>{normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions).some(q => q.status === 'open' || q.status === 'reopened' || q.status === 'deferred') ? '미확인 상태로 리뷰' : '확인 후 리뷰'}</button>
           </div>
         </div>
       )}
@@ -3127,9 +1409,9 @@ export const App: React.FC = () => {
           providerLabel={pendingPhiConfirm.providerLabel}
           text={pendingPhiConfirm.text}
           patientNames={pendingPhiConfirm.patientNames}
-          onCancel={() => pendingPhiResolveRef.current?.({ proceed: false, extraMaskTerms: [] })}
+          onCancel={() => resolvePhiConfirmation({ proceed: false, extraMaskTerms: [] })}
           onConfirm={(extraMaskTerms) =>
-            pendingPhiResolveRef.current?.({ proceed: true, extraMaskTerms })
+            resolvePhiConfirmation({ proceed: true, extraMaskTerms })
           }
         />
       )}

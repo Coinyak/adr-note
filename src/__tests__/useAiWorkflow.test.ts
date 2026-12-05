@@ -1,0 +1,378 @@
+import { act, cleanup, renderHook } from '@testing-library/react';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
+import * as bridge from '../services/tauriBridge';
+import type { AdrCase, ChatScope, ChatThread, LlmConfig, PolicyMode, ReportConfig } from '../types/adr';
+import { DEFAULT_WRITING_SETTINGS } from '../utils/a4Writing';
+import { useAiWorkflow, type UseAiWorkflowOptions } from '../workspace/useAiWorkflow';
+import type { AdrJsonRetryResult } from '../workspace/usePhiGate';
+
+const baseLlmConfig: LlmConfig = {
+  provider: 'auto',
+  model: '',
+  ollamaLocalUrl: 'http://127.0.0.1:11434',
+  ollamaCloudUrl: 'https://ollama.com',
+  customBaseUrl: '',
+  maskPhiForCloud: true,
+  confirmPhiBeforeSend: false,
+  enabledProviders: [],
+  visibleModels: {},
+  reasoningEffort: 'auto',
+};
+
+const cloudLlmConfig: LlmConfig = { ...baseLlmConfig, provider: 'openAiApi', confirmPhiBeforeSend: true };
+
+function makeCase(overrides: Partial<AdrCase> = {}): AdrCase {
+  return {
+    ...createBlankCase(),
+    id: 'case_synthetic',
+    patientName: '합성환자',
+    title: '합성 보고서',
+    detail: '합성 본문입니다.',
+    opinion: '합성 검토의견입니다.',
+    ...overrides,
+  };
+}
+
+function makeConfig(overrides: Partial<ReportConfig> = {}): ReportConfig {
+  return { ...DEFAULT_REPORT_CONFIG, ...overrides };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => { resolve = res; });
+  return { promise, resolve };
+}
+
+function setup(overrides: Partial<UseAiWorkflowOptions> = {}) {
+  const curCase = overrides.curCase ?? makeCase();
+  const curCaseIdRef = overrides.curCaseIdRef ?? { current: curCase.id };
+  const evaluationWorkSeq = overrides.evaluationWorkSeq ?? { current: 0 };
+  const thread: ChatThread = {
+    id: 'thread_synthetic',
+    caseId: curCase.id,
+    title: '합성 대화',
+    updatedAt: '2026-12-05',
+    messages: [],
+  };
+  const chatThreadsRef = overrides.chatThreadsRef ?? { current: [thread] };
+  const activeThreadIdRef = overrides.activeThreadIdRef ?? { current: thread.id };
+  const pendingChoicePayloadsRef = overrides.pendingChoicePayloadsRef ?? { current: new Map() };
+  const reportScopedRulesRef = overrides.reportScopedRulesRef ?? { current: {} };
+  const latestSettingsRef = overrides.latestSettingsRef ?? {
+    current: { writingSettings: DEFAULT_WRITING_SETTINGS, reportConfig: makeConfig() },
+  };
+
+  const updateCaseById = vi.fn((
+    _id: string,
+    _updater: (prev: AdrCase) => AdrCase,
+    _pushUndo?: boolean,
+  ) => {});
+  const showToast = vi.fn((_message: string) => {});
+  const fetchEvidenceForCase = vi.fn(async () => ({
+    items: [],
+    caseId: curCase.id,
+    requestId: 0,
+    queriedKeys: [],
+    failedTargets: [],
+  }));
+  const applyCaseCausalityFromFacts = vi.fn(async (target: AdrCase) => target);
+  const callAiWithAdrJsonRetry = vi.fn(async () => ({
+    live: { ok: false, offlinePreview: true },
+    parsed: null,
+  } as unknown as AdrJsonRetryResult));
+  const requestPhiConfirmationIfNeeded = vi.fn(async () => ({
+    proceed: true,
+    extraMaskTerms: [] as string[],
+  }));
+
+  const options: UseAiWorkflowOptions = {
+    curCase,
+    curCaseIdRef,
+    getCaseById: vi.fn((id: string) => (id === curCase.id ? curCase : undefined)),
+    updateCaseById,
+    policy: 'clinical' as PolicyMode,
+    reportConfig: makeConfig(),
+    userRefs: [],
+    pathBCases: [],
+    customDict: [],
+    llmConfig: baseLlmConfig,
+    providerStatuses: [],
+    latestSettingsRef,
+    writingSettings: DEFAULT_WRITING_SETTINGS,
+    fetchEvidenceForCase,
+    isLatestEvidenceRequest: () => true,
+    chatThreadsRef,
+    activeThreadIdRef,
+    messages: [],
+    commitMessagesToThread: vi.fn(),
+    activateThread: vi.fn(),
+    pendingChoicePayloadsRef,
+    reportScopedRulesRef,
+    setReportScopedRules: vi.fn(),
+    callAiWithAdrJsonRetry,
+    requestPhiConfirmationIfNeeded,
+    evaluationWorkSeq,
+    trackBackgroundWork: async <T,>(work: () => Promise<T>) => work(),
+    applyCaseCausalityFromFacts,
+    curStep: 3,
+    chatScope: 'write',
+    changeStep: vi.fn(),
+    setPendingStepConfirm: vi.fn(),
+    updateReportConfig: vi.fn(),
+    showToast,
+    ...overrides,
+  };
+
+  const view = renderHook(() => useAiWorkflow(options));
+  return {
+    ...view,
+    options,
+    curCase,
+    curCaseIdRef,
+    evaluationWorkSeq,
+    updateCaseById,
+    showToast,
+    fetchEvidenceForCase,
+    applyCaseCausalityFromFacts,
+    callAiWithAdrJsonRetry,
+    requestPhiConfirmationIfNeeded,
+  };
+}
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe('useAiWorkflow', () => {
+  test('restores editBusy after a failed proofreading request', async () => {
+    const pending = deferred<AdrJsonRetryResult>();
+    const callAi = vi.fn(() => pending.promise);
+    const { result } = setup({ callAiWithAdrJsonRetry: callAi });
+
+    let run!: ReturnType<typeof result.current.runEditProofread>;
+    act(() => { run = result.current.runEditProofread(); });
+    expect(result.current.editBusy).toBe(true);
+
+    await act(async () => {
+      pending.resolve({
+        live: { ok: false, offlinePreview: false, error: '연결 실패' } as unknown as AdrJsonRetryResult['live'],
+        parsed: null,
+      });
+      await run;
+    });
+
+    expect(result.current.editBusy).toBe(false);
+    expect(result.current.editStatusMsg).toBeTruthy();
+  });
+
+  test('returns a failure result for the writing draft without touching the case', async () => {
+    const callAi = vi.fn(async () => ({
+      live: { ok: false, offlinePreview: false, error: '연결 실패' },
+      parsed: null,
+    } as unknown as AdrJsonRetryResult));
+    const { result, updateCaseById } = setup({ callAiWithAdrJsonRetry: callAi });
+
+    const draft = await result.current.generateA4WritingDraft('기존 본문', '추가 메모', new AbortController().signal);
+
+    expect(draft).toEqual({ ok: false, message: '연결 실패' });
+    expect(updateCaseById).not.toHaveBeenCalled();
+  });
+
+  test('does not send a chat request when the user rejects the PHI confirmation', async () => {
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe');
+    const requestPhi = vi.fn(async () => ({ proceed: false, extraMaskTerms: [] as string[] }));
+    const { result, showToast } = setup({
+      llmConfig: cloudLlmConfig,
+      requestPhiConfirmationIfNeeded: requestPhi,
+    });
+
+    await act(async () => {
+      await result.current.handleSendChat('안녕하세요', []);
+    });
+
+    expect(requestPhi).toHaveBeenCalledTimes(1);
+    expect(send).not.toHaveBeenCalled();
+    expect(showToast).toHaveBeenCalledWith('외부 AI 전송을 취소했습니다.');
+  });
+
+  test('forwards extra mask terms when the chat PHI confirmation is approved', async () => {
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: false,
+      offlinePreview: true,
+    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    const requestPhi = vi.fn(async () => ({ proceed: true, extraMaskTerms: ['합성어'] }));
+    const { result } = setup({
+      llmConfig: cloudLlmConfig,
+      requestPhiConfirmationIfNeeded: requestPhi,
+    });
+
+    await act(async () => {
+      await result.current.handleSendChat('안녕하세요', []);
+    });
+
+    expect(requestPhi).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ extraMaskTerms: ['합성어'] }));
+  });
+
+  test('ignores a review result after the current case changed', async () => {
+    const pending = deferred<AdrCase>();
+    const apply = vi.fn(() => pending.promise);
+    const { result, curCase, curCaseIdRef, updateCaseById } = setup({
+      applyCaseCausalityFromFacts: apply,
+    });
+
+    let run!: ReturnType<typeof result.current.runReview>;
+    act(() => { run = result.current.runReview({ skipAi: true }); });
+    curCaseIdRef.current = 'case_other';
+
+    await act(async () => {
+      pending.resolve(curCase);
+      await run;
+    });
+
+    const resultValue = await run;
+    expect(resultValue.superseded).toBe(true);
+    expect(updateCaseById).not.toHaveBeenCalled();
+    expect(result.current.reviewBusy).toBe(false);
+  });
+
+  test('ignores a review result superseded by a newer shared evaluation work id', async () => {
+    const pending = deferred<AdrCase>();
+    const apply = vi.fn(() => pending.promise);
+    const { result, curCase, evaluationWorkSeq, updateCaseById } = setup({
+      applyCaseCausalityFromFacts: apply,
+    });
+
+    let run!: ReturnType<typeof result.current.runReview>;
+    act(() => { run = result.current.runReview({ skipAi: true }); });
+    evaluationWorkSeq.current += 1;
+
+    await act(async () => {
+      pending.resolve(curCase);
+      await run;
+    });
+
+    const resultValue = await run;
+    expect(resultValue.superseded).toBe(true);
+    expect(updateCaseById).not.toHaveBeenCalled();
+  });
+
+  test('keeps editStatusMsg and editBusy intact when an older proofreading request settles late', async () => {
+    const first = deferred<AdrJsonRetryResult>();
+    const second = deferred<AdrJsonRetryResult>();
+    const callAi = vi.fn()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const { result } = setup({ callAiWithAdrJsonRetry: callAi });
+
+    let firstRun!: ReturnType<typeof result.current.runEditProofread>;
+    let secondRun!: ReturnType<typeof result.current.runEditProofread>;
+    act(() => { firstRun = result.current.runEditProofread(undefined, new AbortController().signal); });
+    act(() => { secondRun = result.current.runEditProofread(undefined, new AbortController().signal); });
+    expect(result.current.editBusy).toBe(true);
+
+    await act(async () => {
+      first.resolve({
+        live: { ok: false, offlinePreview: false, error: 'A 실패' } as unknown as AdrJsonRetryResult['live'],
+        parsed: null,
+      });
+      await firstRun;
+    });
+    expect(result.current.editBusy).toBe(true);
+    expect(result.current.editStatusMsg).toBe('맞춤법·임상 표현 첨삭 제안을 생성하는 중입니다…');
+
+    await act(async () => {
+      second.resolve({
+        live: { ok: false, offlinePreview: false, error: 'B 실패' } as unknown as AdrJsonRetryResult['live'],
+        parsed: null,
+      });
+      await secondRun;
+    });
+    expect(result.current.editBusy).toBe(false);
+    expect(result.current.editStatusMsg).toContain('B 실패');
+  });
+
+  test('does not overwrite editStatusMsg when a proofreading request is aborted', async () => {
+    const pending = deferred<AdrJsonRetryResult>();
+    const controller = new AbortController();
+    const { result } = setup({ callAiWithAdrJsonRetry: vi.fn(() => pending.promise) });
+
+    let run!: ReturnType<typeof result.current.runEditProofread>;
+    act(() => { run = result.current.runEditProofread(undefined, controller.signal); });
+    expect(result.current.editBusy).toBe(true);
+
+    act(() => controller.abort());
+    await act(async () => {
+      pending.resolve({
+        live: { ok: false, offlinePreview: false, error: '취소' } as unknown as AdrJsonRetryResult['live'],
+        parsed: null,
+      });
+      await run;
+    });
+
+    expect(result.current.editStatusMsg).toBe('맞춤법·임상 표현 첨삭 제안을 생성하는 중입니다…');
+    expect(result.current.editBusy).toBe(false);
+  });
+
+  test('does not abort in-flight work for an invalid edited-message request', async () => {
+    const pending = deferred<AdrJsonRetryResult>();
+    const { result, showToast } = setup({ callAiWithAdrJsonRetry: vi.fn(() => pending.promise) });
+
+    let editRun!: ReturnType<typeof result.current.runEditProofread>;
+    act(() => { editRun = result.current.runEditProofread(); });
+    expect(result.current.pendingMascotWork).toHaveLength(1);
+
+    await act(async () => {
+      await result.current.handleSendChat('수정 요청', [], [], [], { editedMessageId: 'missing-message' });
+    });
+
+    expect(showToast).toHaveBeenCalledWith('편집할 원래 메시지를 찾지 못했습니다.');
+    expect(result.current.pendingMascotWork).toHaveLength(1);
+    expect(result.current.pendingMascotWork[0].controller.signal.aborted).toBe(false);
+
+    await act(async () => {
+      pending.resolve({
+        live: { ok: false, offlinePreview: false, error: '테스트 종료' } as unknown as AdrJsonRetryResult['live'],
+        parsed: null,
+      });
+      await editRun;
+    });
+  });
+
+  test('does not update the case when the chat request is aborted during causality evaluation', async () => {
+    const ai = deferred<AdrJsonRetryResult>();
+    const applied = deferred<AdrCase>();
+    const apply = vi.fn(() => applied.promise);
+    const { result, curCase, updateCaseById } = setup({
+      chatScope: 'other' as unknown as ChatScope,
+      callAiWithAdrJsonRetry: vi.fn(() => ai.promise),
+      applyCaseCausalityFromFacts: apply,
+    });
+
+    let run!: Promise<void>;
+    act(() => { run = result.current.handleSendChat('보고서를 검토해 주세요', []); });
+
+    await act(async () => {
+      ai.resolve({
+        live: { ok: true, data: { reply: '', providerUsed: 'stub', phiMasked: false } } as unknown as AdrJsonRetryResult['live'],
+        parsed: { ok: true, cleanReply: '', data: {}, warnings: [] } as unknown as AdrJsonRetryResult['parsed'],
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(apply).toHaveBeenCalled();
+
+    const work = result.current.pendingMascotWork.find((item) => 'threadId' in item);
+    expect(work).toBeDefined();
+    act(() => work!.controller.abort());
+
+    await act(async () => {
+      applied.resolve(curCase);
+      await run;
+    });
+
+    expect(updateCaseById).not.toHaveBeenCalled();
+  });
+});

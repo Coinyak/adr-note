@@ -1,0 +1,173 @@
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import * as bridge from '../services/tauriBridge';
+import type { LlmConfig } from '../types/adr';
+import { usePhiGate } from '../workspace/usePhiGate';
+
+const cloudLlmConfig: LlmConfig = {
+  provider: 'openAiApi',
+  model: '',
+  ollamaLocalUrl: 'http://127.0.0.1:11434',
+  ollamaCloudUrl: 'https://ollama.com',
+  customBaseUrl: '',
+  maskPhiForCloud: true,
+  confirmPhiBeforeSend: true,
+  enabledProviders: [],
+  visibleModels: {},
+  reasoningEffort: 'auto',
+};
+
+const okReply = {
+  ok: true as const,
+  data: { reply: '```adr-update\n{"opinion":"합성 의견"}\n```', providerUsed: 'openai', phiMasked: true },
+};
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe('usePhiGate', () => {
+  test('blocks the AI send when the user rejects the confirmation', async () => {
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe');
+    const { result } = renderHook(() => usePhiGate({ llmConfig: cloudLlmConfig, providerStatuses: [] }));
+
+    let request!: ReturnType<typeof result.current.callAiWithAdrJsonRetry>;
+    act(() => {
+      request = result.current.callAiWithAdrJsonRetry({
+        systemPrompt: '합성 시스템',
+        userPrompt: '합성 요청',
+        patientNames: ['합성환자'],
+      });
+    });
+    expect(result.current.pendingPhiConfirm).not.toBeNull();
+
+    await act(async () => {
+      result.current.resolvePhiConfirmation({ proceed: false, extraMaskTerms: [] });
+      await request;
+    });
+
+    await waitFor(() => expect(result.current.pendingPhiConfirm).toBeNull());
+    expect(send).not.toHaveBeenCalled();
+    await expect(request).resolves.toEqual({
+      live: { ok: false, offlinePreview: false, error: '사용자가 외부 전송을 취소했습니다.' },
+      parsed: null,
+    });
+  });
+
+  test('forwards extra mask terms when the modal approves the send', async () => {
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue(okReply);
+    const { result } = renderHook(() => usePhiGate({ llmConfig: cloudLlmConfig, providerStatuses: [] }));
+
+    let request!: ReturnType<typeof result.current.callAiWithAdrJsonRetry>;
+    act(() => {
+      request = result.current.callAiWithAdrJsonRetry({
+        systemPrompt: '합성 시스템',
+        userPrompt: '합성 요청',
+        patientNames: ['합성환자'],
+      });
+    });
+    await act(async () => {
+      result.current.resolvePhiConfirmation({ proceed: true, extraMaskTerms: ['합성어'] });
+      await request;
+    });
+
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ extraMaskTerms: ['합성어'] }));
+    await expect(request).resolves.toMatchObject({ live: { ok: true } });
+  });
+
+  test('resolves the previous confirmation as blocked when a second request arrives', async () => {
+    const { result } = renderHook(() => usePhiGate({ llmConfig: cloudLlmConfig, providerStatuses: [] }));
+
+    let first!: ReturnType<typeof result.current.requestPhiConfirmationIfNeeded>;
+    let second!: ReturnType<typeof result.current.requestPhiConfirmationIfNeeded>;
+    act(() => {
+      first = result.current.requestPhiConfirmationIfNeeded({
+        actionLabel: '첫 요청',
+        previewText: '첫 미리보기',
+        patientNames: [],
+      });
+    });
+    act(() => {
+      second = result.current.requestPhiConfirmationIfNeeded({
+        actionLabel: '둘째 요청',
+        previewText: '둘째 미리보기',
+        patientNames: [],
+      });
+    });
+
+    expect(result.current.pendingPhiConfirm?.actionLabel).toBe('둘째 요청');
+    await act(async () => {
+      result.current.resolvePhiConfirmation({ proceed: true, extraMaskTerms: ['둘째'] });
+    });
+
+    await expect(first).resolves.toEqual({ proceed: false, extraMaskTerms: [] });
+    await expect(second).resolves.toEqual({ proceed: true, extraMaskTerms: ['둘째'] });
+  });
+
+  test('propagates an abort to a pending confirmation', async () => {
+    const { result } = renderHook(() => usePhiGate({ llmConfig: cloudLlmConfig, providerStatuses: [] }));
+    const controller = new AbortController();
+
+    let request!: ReturnType<typeof result.current.requestPhiConfirmationIfNeeded>;
+    act(() => {
+      request = result.current.requestPhiConfirmationIfNeeded({
+        actionLabel: '중단 요청',
+        previewText: '중단 미리보기',
+        patientNames: [],
+        signal: controller.signal,
+      });
+    });
+    expect(result.current.pendingPhiConfirm).not.toBeNull();
+
+    act(() => controller.abort());
+    await expect(request).resolves.toEqual({ proceed: false, extraMaskTerms: [] });
+    await waitFor(() => expect(result.current.pendingPhiConfirm).toBeNull());
+  });
+
+  test('rejects an already-aborted request without opening the modal', async () => {
+    const { result } = renderHook(() => usePhiGate({ llmConfig: cloudLlmConfig, providerStatuses: [] }));
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(result.current.requestPhiConfirmationIfNeeded({
+      actionLabel: '중단 요청',
+      previewText: '중단 미리보기',
+      patientNames: [],
+      signal: controller.signal,
+    })).resolves.toEqual({ proceed: false, extraMaskTerms: [] });
+    expect(result.current.pendingPhiConfirm).toBeNull();
+  });
+
+  test('resolves a pending confirmation as blocked when the hook unmounts', async () => {
+    const { result, unmount } = renderHook(() => usePhiGate({ llmConfig: cloudLlmConfig, providerStatuses: [] }));
+
+    let request!: ReturnType<typeof result.current.requestPhiConfirmationIfNeeded>;
+    act(() => {
+      request = result.current.requestPhiConfirmationIfNeeded({
+        actionLabel: '언마운트 요청',
+        previewText: '언마운트 미리보기',
+        patientNames: [],
+      });
+    });
+    expect(result.current.pendingPhiConfirm).not.toBeNull();
+
+    act(() => unmount());
+
+    await expect(request).resolves.toEqual({ proceed: false, extraMaskTerms: [] });
+  });
+
+  test('skips the modal when the provider does not require cloud confirmation', async () => {
+    const { result } = renderHook(() => usePhiGate({
+      llmConfig: { ...cloudLlmConfig, provider: 'ollamaLocal' },
+      providerStatuses: [],
+    }));
+
+    await expect(result.current.requestPhiConfirmationIfNeeded({
+      actionLabel: '로컬 요청',
+      previewText: '로컬 미리보기',
+      patientNames: [],
+    })).resolves.toEqual({ proceed: true, extraMaskTerms: [] });
+    expect(result.current.pendingPhiConfirm).toBeNull();
+  });
+});
