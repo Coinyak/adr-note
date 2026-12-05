@@ -16,7 +16,7 @@ description: >-
   3. `## 검증 결과와 남은 항목` — list exact commands, commit SHA, OS/environment, CI links, and any unverified areas (synthetic data only).
 - Run `npm run verify -- all` (or the scopes the change touches) plus `node --test scripts/quality-check.mjs` before opening or updating the PR.
 - Check PR state and automated review comments via GitHub CLI (`gh pr view`, `gh pr checks`, `gh api`).
-- Verify every CodeRabbit/Copilot comment against the actual code; never mark review complete based only on an acknowledgement message. Re-run `adr-verify` after applying review fixes.
+- Verify every CodeRabbit/Copilot comment against the actual code; never mark review complete based only on an acknowledgement message. Re-run `npm run verify -- all` (or the affected scopes) after applying review fixes.
 
 ## 2. Windows Installer & Upgrade Verification
 

@@ -4,7 +4,7 @@ import { normalizeClarificationQuestions, setClarificationAnswer } from './works
 import { applyWritingDraftWithClarifications } from './workspace/writingDraft';
 import { reviewOpenQuestions, clarificationBasis, reviewClarificationGaps } from './workspace/reviewSnapshot';
 import { useChatThreads } from './workspace/useChatThreads';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useCaseWorkspace } from './workspace/useCaseWorkspace';
 import { useCaseEvidence } from './workspace/useCaseEvidence';
 import { readSettingsBundle, useAppSettings } from './workspace/useAppSettings';
@@ -24,7 +24,7 @@ import { TopHeader } from './components/TopHeader';
 import { createBlankCase, DEFAULT_REPORT_CONFIG, SAMPLE_CASES } from './data/seedCases';
 import { evaluateCausalitySafe, loadCasesSafe, saveStyleRulesSafe } from './services/tauriBridge';
 import { captureWritingAnchor } from './utils/writingNotes';
-import { scheduleFrame, scheduleTimeout } from './utils/timing';
+import { useTransientValue } from './workspace/useTransientValue';
 import './styles/app.css';
 import type {
   AdrCase,
@@ -73,14 +73,7 @@ export const App: React.FC = () => {
   const [view, setView] = useState<'home' | 'editor'>('home');
   const [policy, setPolicy] = useState<PolicyMode>('clinical');
   const [reportConfig, setReportConfig] = useState<ReportConfig>(DEFAULT_REPORT_CONFIG);
-  const [toastMsg, setToastMsg] = useState<string>('');
-  const toastTimerRef = useRef<ReturnType<typeof scheduleTimeout> | undefined>(undefined);
-  useEffect(() => () => { if (toastTimerRef.current) clearTimeout(toastTimerRef.current); }, []);
-  const showToast = useCallback((msg: string) => {
-    setToastMsg(msg);
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = scheduleTimeout(() => setToastMsg((prev) => (prev === msg ? '' : prev)), 2600);
-  }, []);
+  const [toastMsg, showToast] = useTransientValue<string>('', 2600);
 
   const {
     theme, setTheme,
@@ -119,6 +112,7 @@ export const App: React.FC = () => {
   const curCaseIdRef = useRef('');
   const [chatScope, setChatScope] = useState<ChatScope>('write');
   const [patientSetTrigger, setPatientSetTrigger] = useState<HTMLButtonElement | null>(null);
+  const [focusPatientAfterSet, setFocusPatientAfterSet] = useState(false);
   const { chatThreads, activeThreadId, activeThreadIdRef, chatThreadsRef, messages,
     pendingChoicePayloadsRef, loadThreads, activateThread, commitMessagesToThread,
     handleNewThread, handleSelectThread, handleDeleteThread } = useChatThreads(
@@ -143,13 +137,24 @@ export const App: React.FC = () => {
   const composerRef = useRef<HTMLDivElement | null>(null);
   const patientTableRef = useRef<HTMLTableElement>(null);
   const patientSetPanelRef = useRef<HTMLElement>(null);
-  curCaseIdRef.current = curCase.id;
+  useLayoutEffect(() => {
+    curCaseIdRef.current = curCase.id;
+  }, [curCase.id]);
   useEffect(() => {
     setPatientSetTrigger(null);
   }, [curCase.id, reportConfig.sections.patient, view]);
 
-  const startupRef = useRef<() => (() => void) | undefined>(() => undefined);
-  startupRef.current = () => {
+  useEffect(() => {
+    if (patientSetTrigger) patientSetPanelRef.current?.focus();
+  }, [patientSetTrigger]);
+
+  useEffect(() => {
+    if (!focusPatientAfterSet) return;
+    setFocusPatientAfterSet(false);
+    patientTableRef.current?.querySelector('textarea')?.focus();
+  }, [focusPatientAfterSet]);
+
+  const initializeWorkspace = () => {
     let cancelled = false;
     loadWorkspacePath(() => cancelled);
     probeInitialProviders(() => cancelled);
@@ -206,7 +211,11 @@ export const App: React.FC = () => {
       clearUrlProbeTimer();
     };
   };
-  useEffect(() => startupRef.current(), []);
+  const initializeWorkspaceRef = useRef(initializeWorkspace);
+  useEffect(() => {
+    initializeWorkspaceRef.current = initializeWorkspace;
+  });
+  useEffect(() => initializeWorkspaceRef.current(), []);
 
   useEffect(() => {
     const onResize = () => {
@@ -985,7 +994,6 @@ export const App: React.FC = () => {
           onOpenPatientInfoSets={(trigger) => {
             setPatientSetTrigger(trigger);
             setRightOpen(true);
-            scheduleFrame(() => patientSetPanelRef.current?.focus());
           }}
           docStyle={docStyle}
           onChangeDocStyle={updateDocStyle}
@@ -1092,7 +1100,7 @@ export const App: React.FC = () => {
               onApply={(fields) => {
                 updateCurCase((current) => applyPatientInfoSet(current, fields), true);
                 setPatientSetTrigger(null);
-                scheduleFrame(() => patientTableRef.current?.querySelector('textarea')?.focus());
+                setFocusPatientAfterSet(true);
               }}
               onClose={() => {
                 setPatientSetTrigger(null);

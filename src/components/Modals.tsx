@@ -1,5 +1,5 @@
 import { groupTimelineEvents, parseTimelineTime, timelineForDisplay } from '../utils/adrUpdate';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   BUILTIN_MEDICAL_TERMS,
   BUILTIN_TERM_PACKS,
@@ -152,9 +152,11 @@ export const Modals: React.FC<ModalsProps> = ({
   onOpenPhiPreview,
 }) => {
   const llmConfigRef = useRef(llmConfig);
-  llmConfigRef.current = llmConfig;
   const setLlmConfigRef = useRef(setLlmConfig);
-  setLlmConfigRef.current = setLlmConfig;
+  useLayoutEffect(() => {
+    llmConfigRef.current = llmConfig;
+    setLlmConfigRef.current = setLlmConfig;
+  }, [llmConfig, setLlmConfig]);
   const [ruleInput, setRuleInput] = useState('');
   const ruleEditInputRef = useRef<HTMLInputElement | null>(null);
   const ruleEditButtonRefs = useRef(new Map<string, HTMLButtonElement | null>());
@@ -325,7 +327,9 @@ export const Modals: React.FC<ModalsProps> = ({
   };
 
   const onRefreshProvidersRef = useRef(onRefreshProviders);
-  onRefreshProvidersRef.current = onRefreshProviders;
+  useEffect(() => {
+    onRefreshProvidersRef.current = onRefreshProviders;
+  });
   useEffect(() => {
     if (isSettingsOpen && effectiveSettingsMode === 'detailed') {
       if (settingsTab === 'ai' || activeModal === 'llm') {

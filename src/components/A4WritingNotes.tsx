@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import type { WritingNote } from '../types/adr';
 import { getWritingNotePoints, getWritingNoteTextLines, isVisibleInPane } from '../utils/writingNoteGeometry';
 import { findWritingAnchor, makeWritingAnchorRange } from '../utils/writingNotes';
-import { scheduleFrame, scheduleTimeout } from '../utils/timing';
+import { useTransientValue } from '../workspace/useTransientValue';
 
 interface A4WritingNotesProps {
   body: string;
@@ -32,7 +32,7 @@ const ACTIVE_NOTE_HIGHLIGHT = 'adr-writing-note-active';
 export function A4WritingNotes({ body, editorRef, notes, onChange, onRemove }: A4WritingNotesProps) {
   const [activeNote, setActiveNote] = useState<string | null>(null);
   const [connections, setConnections] = useState<NoteConnections | null>(null);
-  const [bounce, setBounce] = useState<NoteBounce | null>(null);
+  const [bounce, setBounce] = useTransientValue<NoteBounce>(null, 500);
   const notesRef = useRef<HTMLElement>(null);
   const noteInputs = useRef(new Map<string, HTMLTextAreaElement>());
   const previousLength = useRef(notes.length);
@@ -48,7 +48,7 @@ export function A4WritingNotes({ body, editorRef, notes, onChange, onRemove }: A
 
   useEffect(() => {
     if (typeof CSS === 'undefined' || !CSS.highlights || typeof Highlight === 'undefined') return;
-    const frame = scheduleFrame(() => {
+    const frame = requestAnimationFrame(() => {
       const editor = editorRef.current;
       if (!editor) return;
       const ranges: Range[] = [];
@@ -84,7 +84,7 @@ export function A4WritingNotes({ body, editorRef, notes, onChange, onRemove }: A
     let frame = 0;
     const measure = () => {
       cancelAnimationFrame(frame);
-      frame = scheduleFrame(() => {
+      frame = requestAnimationFrame(() => {
         const bounds = pane.getBoundingClientRect();
         const paperBounds = paper.getBoundingClientRect();
         const lines: NoteConnections['lines'] = [];
@@ -116,12 +116,6 @@ export function A4WritingNotes({ body, editorRef, notes, onChange, onRemove }: A
       window.removeEventListener('resize', measure);
     };
   }, [editorRef, notes, positions]);
-
-  useEffect(() => {
-    if (!bounce) return;
-    const timeout = scheduleTimeout(() => setBounce(null), 500);
-    return () => window.clearTimeout(timeout);
-  }, [bounce]);
 
   const revealAnchor = (note: WritingNote, position: number) => {
     const editor = editorRef.current;

@@ -87,20 +87,50 @@ test('skill sync rejects missing, extra, drifted, and malformed skill copies', (
     const malformed = checkSkillSync(root).join('\n');
     assert.match(malformed, /must match its skill directory/i);
     assert.match(malformed, /missing description/i);
+
+    const emptyDescription = '---\nname: adr-sample\ndescription:\nmetadata: sample\n---\n';
+    write('.agents/skills/adr-sample/SKILL.md', emptyDescription);
+    write('.claude/skills/adr-sample/SKILL.md', emptyDescription);
+    assert.match(checkSkillSync(root).join('\n'), /missing description/i);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('timer guard blocks direct scheduling outside approved utility, debounce, and autosave paths', () => {
-  assert.match(checkTimers('src/components/Example.tsx', 'setTimeout(() => {}, 1);')[0], /Direct setTimeout.*src\/utils\/timing\.ts/);
+test('skill sync requires a real SKILL.md even when auxiliary files match', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'adr-skills-aux-'));
+  try {
+    for (const base of ['.agents/skills/empty', '.claude/skills/empty']) {
+      fs.mkdirSync(path.join(root, base), { recursive: true });
+      fs.writeFileSync(path.join(root, base, 'notes.md'), 'same');
+    }
+    assert.match(checkSkillSync(root).join('\n'), /no SKILL\.md files/i);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('timer guard blocks direct scheduling and enforces the per-file ratchet', () => {
+  assert.match(checkTimers('src/components/Example.tsx', 'setTimeout(() => {}, 1);')[0], /Direct setTimeout.*state or event-driven.*delay\(\)/);
   assert.match(checkTimers('src/components/Example.tsx', 'window.requestAnimationFrame(() => {});')[0], /requestAnimationFrame/);
   assert.match(checkTimers('src/components/Example.tsx', 'globalThis.setInterval(() => {}, 1);')[0], /setInterval/);
   assert.match(checkTimers('src/services/Example.ts', 'self.setTimeout(() => {}, 1);')[0], /setTimeout/);
-  assert.deepEqual(checkTimers('src/utils/timing.ts', 'setTimeout(() => {}, 1);'), []);
-  assert.deepEqual(checkTimers('src/workspace/useCaseWorkspace.ts', 'window.setTimeout(() => {}, 1);'), []);
-  assert.deepEqual(checkTimers('src/workspace/useAppSettings.ts', 'setInterval(() => {}, 1);'), []);
+  assert.match(checkTimers('src/utils/other.ts', 'setTimeout(() => {}, 1);')[0], /Direct setTimeout/);
+  for (const file of [
+    'src/utils/timing.ts',
+    'src/utils/medicalSources.ts',
+    'src/workspace/useCaseWorkspace.ts',
+    'src/workspace/useAppSettings.ts',
+    'src/workspace/useTransientValue.ts',
+    'src/workspace/useElapsedSeconds.ts',
+  ]) {
+    assert.deepEqual(checkTimers(file, 'setTimeout(() => {}, 1);'), [], file);
+  }
   assert.deepEqual(checkTimers('src/__tests__/timer.test.ts', 'setTimeout(() => {}, 1);'), []);
+  const twoFrames = 'requestAnimationFrame(() => {});\nrequestAnimationFrame(() => {});';
+  assert.deepEqual(checkTimers('src/components/A4WritingNotes.tsx', twoFrames), []);
+  assert.match(checkTimers('src/components/A4WritingNotes.tsx', `${twoFrames}\nrequestAnimationFrame(() => {});`)[0], /exceeds.*ratchet/i);
+  assert.match(checkTimers('src/components/A4WritingNotes.tsx', 'requestAnimationFrame(() => {});')[0], /lowered from 2 to 1/i);
 });
 
 test('comment guard rejects excuse and what-comments but allows JSDoc, directives, and licenses', () => {
@@ -112,6 +142,10 @@ test('comment guard rejects excuse and what-comments but allows JSDoc, directive
   assert.deepEqual(checkComments('src/utils/example.ts', '/// <reference types="vite/client" />'), []);
   assert.deepEqual(checkComments('src/utils/example.ts', '// Copyright 2026 ADR Note\nconst x = 1;'), []);
   assert.deepEqual(checkComments('src/utils/example.ts', '// Units & strengths\nconst UNITS = [];'), []);
+  assert.match(checkComments('src/utils/example.ts', 'const x = `${1}`;\n// TODO: after template')[0], /excuse comment/i);
+  assert.deepEqual(checkComments('src/utils/example.ts', 'const x = `${1}// TODO: literal text`;'), []);
+  assert.deepEqual(checkComments('src/utils/example.ts', 'const x = `// TODO: literal text`;'), []);
+  assert.match(checkComments('src/utils/example.ts', 'function f() { // TODO: inside empty block\n}')[0], /excuse comment/i);
   assert.deepEqual(checkComments('src/__tests__/example.test.ts', '// TODO: fixture'), []);
 });
 

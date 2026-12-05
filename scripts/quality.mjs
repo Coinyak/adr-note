@@ -73,15 +73,17 @@ export function checkBoundaries(filename, source) {
 }
 
 const timerNames = new Set(['setTimeout', 'setInterval', 'requestAnimationFrame']);
-const timerAllowedPaths = [
-  ['src/utils/', 'timing utilities and network timeouts live here'],
-  ['src/workspace/useCaseWorkspace.ts', 'autosave and deferred flush'],
-  ['src/workspace/useAppSettings.ts', 'debounced probes and provider refresh'],
-];
-
-function isTimerAllowed(file) {
-  return timerAllowedPaths.some(([target]) => target.endsWith('/') ? file.startsWith(target) : file === target);
-}
+const timerAllowlist = new Set([
+  'src/utils/timing.ts',
+  'src/utils/medicalSources.ts',
+  'src/workspace/useCaseWorkspace.ts',
+  'src/workspace/useAppSettings.ts',
+  'src/workspace/useTransientValue.ts',
+  'src/workspace/useElapsedSeconds.ts',
+]);
+const timerRatchet = new Map([
+  ['src/components/A4WritingNotes.tsx', 2],
+]);
 
 function calledTimer(node) {
   if (ts.isIdentifier(node) && timerNames.has(node.text)) return node.text;
@@ -95,21 +97,31 @@ function calledTimer(node) {
 
 export function checkTimers(filename, source) {
   const file = filename.replaceAll('\\', '/');
-  if (!file.startsWith('src/') || file.startsWith('src/__tests__/') || isTimerAllowed(file)) return [];
+  if (!file.startsWith('src/') || file.startsWith('src/__tests__/') || timerAllowlist.has(file)) return [];
   const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
-  const errors = [];
+  const calls = [];
   function visit(node) {
     if (ts.isCallExpression(node)) {
       const timer = calledTimer(node.expression);
       if (timer) {
         const pos = ast.getLineAndCharacterOfPosition(node.getStart(ast));
-        errors.push(`${file}:${pos.line + 1}:${pos.character + 1}: Direct ${timer}() is blocked outside approved timing paths. Move scheduling into src/utils/timing.ts, or use the existing debounce/autosave path, instead of masking the root cause.`);
+        calls.push({ timer, line: pos.line + 1, column: pos.character + 1 });
       }
     }
     ts.forEachChild(node, visit);
   }
   visit(ast);
-  return errors;
+  const limit = timerRatchet.get(file);
+  if (limit === undefined) {
+    return calls.map(call => `${file}:${call.line}:${call.column}: Direct ${call.timer}() is blocked. Use state or event-driven rendering for UI updates; use delay() from src/utils/timing.ts only for retry or backoff waits. If a post-layout animation frame is truly required, encapsulate it in a narrow-purpose hook and add that hook file to the timer allowlist.`);
+  }
+  if (calls.length > limit) {
+    return calls.slice(limit).map(call => `${file}:${call.line}:${call.column}: Direct ${call.timer}() exceeds the timer ratchet for this file (limit ${limit}). Remove it or replace it with state/event-driven logic instead of adding another timer.`);
+  }
+  if (calls.length < limit) {
+    return [`${file}: timer ratchet can be lowered from ${limit} to ${calls.length}. Update timerRatchet in scripts/quality.mjs.`];
+  }
+  return [];
 }
 
 const directiveComment = /^(?:eslint|@ts-|prettier|c8\b|v8\b|istanbul|sourceMappingURL|@vitest-environment|@jest-environment|\/ <reference)/;
@@ -121,33 +133,41 @@ function normalizedCommentText(value) {
   return value.toLowerCase().replace(/[^a-z0-9가-힣]/g, '');
 }
 
+function collectCommentRanges(ast, source) {
+  const ranges = new Map();
+  const add = (list) => {
+    for (const range of list || []) ranges.set(`${range.pos}:${range.end}`, range);
+  };
+  function visit(node) {
+    for (const child of node.getChildren(ast)) {
+      add(ts.getLeadingCommentRanges(source, child.getFullStart()));
+      add(ts.getTrailingCommentRanges(source, child.getEnd()));
+      visit(child);
+    }
+  }
+  visit(ast);
+  return [...ranges.values()].sort((left, right) => left.pos - right.pos);
+}
+
 export function checkComments(filename, source) {
   const file = filename.replaceAll('\\', '/');
   if (!file.startsWith('src/') || file.startsWith('src/__tests__/')) return [];
   const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const lines = source.split(/\r?\n/);
-  const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, file.endsWith('x') ? ts.LanguageVariant.JSX : ts.LanguageVariant.Standard, source);
+  const firstCodePos = ast.statements[0]?.getStart(ast) ?? source.length;
   const errors = [];
-  let seenCode = false;
-  let token = scanner.scan();
-  while (token !== ts.SyntaxKind.EndOfFileToken) {
-    if (token === ts.SyntaxKind.SingleLineCommentTrivia || token === ts.SyntaxKind.MultiLineCommentTrivia) {
-      const raw = scanner.getTokenText();
-      const start = scanner.getTokenStart();
-      const lineIndex = ast.getLineAndCharacterOfPosition(start).line;
-      const jsdoc = raw.startsWith('/**');
-      const body = raw.replace(/^\/\*+|\*+\/$/g, '').replace(/^\/+|^\s*\*+/gm, '').trim();
-      if (!(licenseComment.test(body) && !seenCode) && !jsdoc && !raw.startsWith('///') && !directiveComment.test(body)) {
-        const duplicate = token === ts.SyntaxKind.SingleLineCommentTrivia && isDuplicateComment(body, lines, lineIndex);
-        if (excuseComment.test(body) || codeComment.test(body) || duplicate) {
-          const kind = codeComment.test(body) ? 'commented-out code' : duplicate ? 'comment that restates the next line' : 'excuse comment';
-          errors.push(`${file}:${lineIndex + 1}: ${kind} ("${raw.trim()}"). Delete it; put durable intent in a name, type, test, or docs instead of a comment.`);
-        }
+  for (const range of collectCommentRanges(ast, source)) {
+    const raw = source.slice(range.pos, range.end);
+    const lineIndex = ast.getLineAndCharacterOfPosition(range.pos).line;
+    const jsdoc = raw.startsWith('/**');
+    const body = raw.replace(/^\/\*+|\*+\/$/g, '').replace(/^\/+|^\s*\*+/gm, '').trim();
+    if (!(licenseComment.test(body) && range.pos < firstCodePos) && !jsdoc && !raw.startsWith('///') && !directiveComment.test(body)) {
+      const duplicate = range.kind === ts.SyntaxKind.SingleLineCommentTrivia && isDuplicateComment(body, lines, lineIndex);
+      if (excuseComment.test(body) || codeComment.test(body) || duplicate) {
+        const kind = codeComment.test(body) ? 'commented-out code' : duplicate ? 'comment that restates the next line' : 'excuse comment';
+        errors.push(`${file}:${lineIndex + 1}: ${kind} ("${raw.trim()}"). Delete it; put durable intent in a name, type, test, or docs instead of a comment.`);
       }
-    } else if (token !== ts.SyntaxKind.WhitespaceTrivia && token !== ts.SyntaxKind.NewLineTrivia) {
-      seenCode = true;
     }
-    token = scanner.scan();
   }
   return errors;
 }
@@ -178,14 +198,34 @@ function listFiles(dir, base = dir) {
   }).sort();
 }
 
+function frontmatterFields(body) {
+  const fields = {};
+  let current;
+  for (const line of body.split(/\r?\n/)) {
+    const field = line.match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
+    if (field) {
+      current = field[1];
+      fields[current] = field[2].trim();
+    } else if (current && /^\s+\S/.test(line)) {
+      fields[current] = `${fields[current]} ${line.trim()}`.trim();
+    }
+  }
+  return fields;
+}
+
+function isBlockScalar(value) {
+  return !value || /^[>|][+-]?$/.test(value);
+}
+
 function skillFrontmatterErrors(relative, source) {
   const errors = [];
   const match = source.match(/^---\r?\n([\s\S]*?)\r?\n---/);
   if (!match) return [`${relative}: SKILL.md must start with YAML frontmatter containing name and description`];
-  const name = match[1].match(/^name:\s*['"]?([^'"\r\n]+)/m)?.[1]?.trim();
-  if (!name) errors.push(`${relative}: SKILL.md frontmatter is missing name`);
+  const fields = frontmatterFields(match[1]);
+  const name = fields.name?.trim();
+  if (isBlockScalar(name)) errors.push(`${relative}: SKILL.md frontmatter is missing name`);
   else if (name !== relative.split('/')[0]) errors.push(`${relative}: frontmatter name "${name}" must match its skill directory`);
-  if (!/^description:\s*\S/m.test(match[1])) errors.push(`${relative}: SKILL.md frontmatter is missing description`);
+  if (isBlockScalar(fields.description?.trim())) errors.push(`${relative}: SKILL.md frontmatter is missing description`);
   return errors;
 }
 
@@ -194,12 +234,12 @@ export function checkSkillSync(root = process.cwd()) {
   const claudeRoot = path.join(root, '.claude', 'skills');
   const agents = listFiles(agentsRoot);
   const claude = listFiles(claudeRoot);
+  const skillFiles = agents.filter(file => file === 'SKILL.md' || file.endsWith('/SKILL.md'));
   const errors = [];
-  if (!agents.length) errors.push('.agents/skills contains no SKILL.md files; the shared project skills are missing');
+  if (!skillFiles.length) errors.push('.agents/skills contains no SKILL.md files; the shared project skills are missing');
   for (const file of agents) if (!claude.includes(file)) errors.push(`.claude/skills/${file} is missing; copy the same file from .agents/skills/${file}`);
   for (const file of claude) if (!agents.includes(file)) errors.push(`.agents/skills/${file} is missing; the .agents copy is the source of truth. Remove or sync .claude/skills/${file}`);
-  for (const file of agents) {
-    if (!file.endsWith('/SKILL.md') && file !== 'SKILL.md') continue;
+  for (const file of skillFiles) {
     errors.push(...skillFrontmatterErrors(file, fs.readFileSync(path.join(agentsRoot, file), 'utf8')));
   }
   for (const file of agents.filter(item => claude.includes(item))) {

@@ -13,11 +13,12 @@ Use when changing proofreading prompts, inline suggestions, table proposals, or 
   2026-08-12 전신 발진 및 가려움증이 발생하여 가상항생제A정 투여중지 후 항히스타민제 처치로 회복됨.
   추적보고상 재발은 없었음.
   ```
+- **Coverage note**: the Playwright web fallback in `tests/browser/workspace.spec.ts` returns inline text edits only. Table proposal display and `모두 적용` are covered by `src/__tests__/workspace.test.tsx`; confirm them in the installed app when the table-proposal UI changes. Do not treat a browser pass as table-proposal coverage.
 - **Checks**:
   1. In `① 쓰기`, document stays in compact blank form (`blank-mode`, `hide-meta`, `hide-opinion`).
-  2. In `② 첨삭`, spacing suggestion (`추적보고` → `추적 보고`) and table proposals (suspect/concom/ADR) appear without modifying body text until applied.
+  2. In `② 첨삭`, the spacing suggestion (`추적보고` → `추적 보고`) appears without modifying body text until applied. Table proposals (suspect/concom/ADR) need the unit/installed-app path above.
   3. Clicking body text enters direct edit instead of immediately applying the suggestion; clicking the suggestion apply button applies it; undo restores original text.
-  4. Clicking `모두 적용` populates the tables; returning to `① 쓰기` still shows `쓰기 원문`.
+  4. With a synthetic table-proposal response in the unit or installed-app path, clicking `모두 적용` populates the tables; returning to `① 쓰기` still shows `쓰기 원문`.
 
 ## Case 2 — Multi-Drug / Multi-ADR Pairwise Causality & Mixed Seriousness (`③ 리뷰`)
 
@@ -28,6 +29,13 @@ Use when changing `RightPanel`, `PairEvalDetail`, `evalChecklist`, or `adrUpdate
   - **ADR rows (2)**:
     - `발진` — `비중대`, `회복됨`, 2026-07-01
     - `저혈압` — `중대 (의학적으로 중요)`, `회복됨`, 2026-07-02
+  - **Required initial pair linkage** (`evalSummary.pairEvals`): without this, `buildPairEvalsForCase` cannot identify either pair and both rows render as `미평가`.
+    ```json
+    [
+      { "id": "pair-x-rash", "drug": "가상항암제X주 100mg IV", "term": "발진", "who": "가능함", "kor": "가능함", "naranjo": "5", "ctcae": "", "sae": "", "outcome": "회복됨" },
+      { "id": "pair-y-hypotension", "drug": "가상진통제Y주 50mg IV", "term": "저혈압", "who": "가능성 낮음", "kor": "가능성 낮음", "naranjo": "2", "ctcae": "3", "sae": "중대", "outcome": "회복됨" }
+    ]
+    ```
 - **Checks**:
   1. Four official evaluation cards show **one** representative value each (no multi-event list inside the top cards).
   2. `의심약–이상반응 쌍별 평가` list and ADR table expandable `인과성` rows show individual pairwise grades without merging distinct events.

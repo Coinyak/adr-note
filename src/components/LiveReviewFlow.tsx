@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { ChatMessage } from '../types/adr';
 import type { MascotActivity } from './Mascot';
-import { startInterval } from '../utils/timing';
+import { useElapsedSeconds } from '../workspace/useElapsedSeconds';
 import './LiveReviewFlow.css';
 
 type FlowTone = 'running' | 'success' | 'error';
@@ -67,11 +67,6 @@ function lastEntry(entries: FlowEntry[]): FlowEntry | undefined {
   return entries[entries.length - 1];
 }
 
-function elapsedSecondsSince(startedAt?: number): number {
-  if (startedAt === undefined) return 0;
-  return Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
-}
-
 function formatElapsed(totalSeconds: number): string {
   return `${Math.floor(totalSeconds / 60)}분 ${totalSeconds % 60}초`;
 }
@@ -100,14 +95,7 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
   contextKey,
 }) => {
   const [entries, setEntries] = useState<FlowEntry[]>([]);
-  const [elapsedSeconds, setElapsedSeconds] = useState(() => elapsedSecondsSince(activityStartedAt));
-
-  useEffect(() => {
-    setElapsedSeconds(elapsedSecondsSince(activityStartedAt));
-    if (activityStartedAt === undefined) return;
-    const timer = startInterval(() => setElapsedSeconds(elapsedSecondsSince(activityStartedAt)), 1000);
-    return () => window.clearInterval(timer);
-  }, [activityStartedAt]);
+  const elapsedSeconds = useElapsedSeconds(activityStartedAt);
   const previousActivityRef = useRef<MascotActivity | undefined>(activity);
   const previousLinesRef = useRef<string[]>([]);
   const nextIdRef = useRef(0);
