@@ -80,6 +80,25 @@ test('dock retains a saved custom answer and prefills it for editing', () => {
   expect(screen.getByRole('textbox', { name: '합성 질문? 직접 입력' })).toHaveValue('합성 직접 답변');
 });
 
+test('shows a confirmed not-applicable date answer without meta labels', () => {
+  const item: EditQuestionItem = {
+    ...question,
+    question: '합성약A의 투여 종료일을 확인해 주세요.',
+    options: [
+      { label: '날짜 입력', value: '날짜 입력', focusTargetAriaLabel: '의심약 종료일 1' },
+      { label: '현재까지 복용 중', value: '현재까지 복용 중', resolution: 'not_applicable' },
+      { label: '미상', value: '미상', resolution: 'unknown' },
+    ],
+    status: 'not_applicable',
+    resolved: true,
+    selectedOption: '현재까지 복용 중',
+  };
+  render(<EditQuestionsCard items={[item]} editBusy={false} onAnswerEditQuestion={vi.fn()} />);
+  expect(screen.getByRole('button', { name: '현재까지 복용 중' })).toHaveClass('selected');
+  expect(screen.getByRole('button', { name: '변경' })).toBeInTheDocument();
+  expect(screen.queryByText('확인됨')).not.toBeInTheDocument();
+});
+
 test('rationale appears below the question without evidence controls', () => {
   const item = { ...question, reason: '기록이 서로 다릅니다.', whyItMatters: '평가에 영향을 줍니다.' };
   render(<EditQuestionsCard items={[item]} editBusy={false} onAnswerEditQuestion={vi.fn()} />);
@@ -153,4 +172,91 @@ test('changing a saved answer does not assign its old record source to the new a
   fireEvent.click(screen.getByRole('button', { name: '변경' }));
   fireEvent.click(screen.getByRole('button', { name: '새 답변' }));
   expect(answer).toHaveBeenCalledWith('q', '새 답변', revised, 'user', '');
+});
+
+test('dock renders a fixed header, scrollable body, and footer structure', () => {
+  const { container } = render(<EditQuestionsCard dock items={[question]} editBusy={false} onAnswerEditQuestion={vi.fn()} onNext={vi.fn()} />);
+  const card = container.querySelector('.edit-questions') as HTMLElement;
+  expect(card).toHaveClass('is-dock');
+  expect(card.querySelector('.eq-dock-content > .eq-q-head')).not.toBeNull();
+  expect(card.querySelector('.eq-dock-content > .eq-dock-scroll')).not.toBeNull();
+});
+
+test('dock advances to the next question after a single choice without a preview', () => {
+  const answer = vi.fn(); const next = vi.fn();
+  const item: EditQuestionItem = { id: 'q', question: '합성 질문?', options: [{ label: '선택', value: '선택' }] };
+  render(<EditQuestionsCard dock items={[item]} editBusy={false} onAnswerEditQuestion={answer} onNext={next} />);
+  fireEvent.click(screen.getByRole('button', { name: '선택' }));
+  expect(answer).toHaveBeenCalledWith('q', '선택', item.options[0], 'user', '');
+  expect(next).toHaveBeenCalledOnce();
+});
+
+test('dock keeps a choice that moves focus in the document instead of advancing', () => {
+  const answer = vi.fn(); const next = vi.fn();
+  const item: EditQuestionItem = { id: 'q', question: '합성 질문?', options: [{ label: '날짜 입력', value: '날짜 입력', focusTargetAriaLabel: '의심약 종료일 1' }] };
+  render(<EditQuestionsCard dock items={[item]} editBusy={false} onAnswerEditQuestion={answer} onNext={next} />);
+  fireEvent.click(screen.getByRole('button', { name: '날짜 입력' }));
+  expect(answer).toHaveBeenCalledOnce();
+  expect(next).not.toHaveBeenCalled();
+});
+
+test('dock applies a preview answer before advancing', () => {
+  const answer = vi.fn(); const apply = vi.fn(() => true); const next = vi.fn();
+  const item: EditQuestionItem = { id: 'q', question: '합성 질문?', options: [{ label: '선택', value: '선택', preview: { target: 'detail', field: 'detail', before: '전', after: '후' } }] };
+  const { rerender } = render(<EditQuestionsCard dock items={[item]} editBusy={false} onAnswerEditQuestion={answer} onApplyAnswer={apply} onNext={next} />);
+  fireEvent.click(screen.getByRole('button', { name: '선택' }));
+  expect(answer).toHaveBeenCalledOnce();
+  expect(next).not.toHaveBeenCalled();
+  rerender(<EditQuestionsCard dock items={[{ ...item, status: 'answered', resolved: true, selectedOption: '선택' }]} editBusy={false} onAnswerEditQuestion={answer} onApplyAnswer={apply} onNext={next} />);
+  expect(screen.getByText('변경 전: 전')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '적용 후 다음' }));
+  expect(apply).toHaveBeenCalledWith('q');
+  expect(next).toHaveBeenCalledOnce();
+});
+
+test('dock can save a preview answer without applying it', () => {
+  const apply = vi.fn(() => true); const next = vi.fn();
+  const item = { ...question, status: 'answered' as const, resolved: true, selectedOption: '선택' };
+  render(<EditQuestionsCard dock items={[item]} editBusy={false} onAnswerEditQuestion={vi.fn()} onApplyAnswer={apply} onNext={next} />);
+  fireEvent.click(screen.getByRole('button', { name: '저장만 하고 다음' }));
+  expect(apply).not.toHaveBeenCalled();
+  expect(next).toHaveBeenCalledOnce();
+});
+
+test('dock stays on the question when applying the preview fails', () => {
+  const apply = vi.fn(() => false); const next = vi.fn();
+  const item = { ...question, status: 'answered' as const, resolved: true, selectedOption: '선택' };
+  render(<EditQuestionsCard dock items={[item]} editBusy={false} onAnswerEditQuestion={vi.fn()} onApplyAnswer={apply} onNext={next} />);
+  fireEvent.click(screen.getByRole('button', { name: '적용 후 다음' }));
+  expect(apply).toHaveBeenCalledWith('q');
+  expect(next).not.toHaveBeenCalled();
+});
+
+test('dock applies the last preview answer without a next label', () => {
+  const apply = vi.fn(() => true);
+  const item = { ...question, status: 'answered' as const, resolved: true, selectedOption: '선택' };
+  render(<EditQuestionsCard dock items={[item]} editBusy={false} onAnswerEditQuestion={vi.fn()} onApplyAnswer={apply} />);
+  fireEvent.click(screen.getByRole('button', { name: '적용' }));
+  expect(apply).toHaveBeenCalledWith('q');
+});
+
+test('dock waits for a multi selection to be saved and then offers the next action', () => {
+  const answer = vi.fn(); const next = vi.fn();
+  const item: EditQuestionItem = { id: 'q', question: '합성 질문?', slot: 'attribution', allowMultiple: true, options: [{ label: '약 A', value: 'A' }, { label: '약 B', value: 'B' }] };
+  const { rerender } = render(<EditQuestionsCard dock items={[item]} editBusy={false} onAnswerEditQuestion={answer} onNext={next} />);
+  fireEvent.click(screen.getByRole('button', { name: '약 A' }));
+  expect(next).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '선택 저장' }));
+  expect(answer).toHaveBeenCalled();
+  expect(next).not.toHaveBeenCalled();
+  rerender(<EditQuestionsCard dock items={[{ ...item, status: 'answered', selectedOption: 'A', selectedOptions: ['A'] }]} editBusy={false} onAnswerEditQuestion={answer} onNext={next} />);
+  fireEvent.click(screen.getByRole('button', { name: '다음 확인 항목' }));
+  expect(next).toHaveBeenCalledOnce();
+});
+
+test('non-dock cards keep the full list and the inline apply button', () => {
+  const item = { ...question, status: 'answered' as const, resolved: true, selectedOption: '선택' };
+  render(<EditQuestionsCard items={[{ ...item, id: 'q1' }, { ...item, id: 'q2' }]} editBusy={false} onAnswerEditQuestion={vi.fn()} onApplyAnswer={vi.fn()} />);
+  expect(screen.getAllByRole('button', { name: '변경 적용' })).toHaveLength(2);
+  expect(screen.queryByRole('button', { name: '저장만 하고 다음' })).not.toBeInTheDocument();
 });

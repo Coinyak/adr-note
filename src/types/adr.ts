@@ -287,6 +287,8 @@ export interface EditQuestionOption {
   structuredValue?: ClarificationValue;
   preview?: ClarificationPreview;
   target?: 'suspect' | 'concom' | 'adr' | 'patient' | 'detail';
+  resolution?: 'unknown' | 'not_applicable';
+  focusTargetAriaLabel?: string;
 }
 
 export interface EditQuestionItem {
