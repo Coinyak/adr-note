@@ -1,6 +1,10 @@
-import { generateWritingDraft } from './workspace/writingDraft';
+import { EditQuestionsCard } from './components/EditQuestionsCard';
+import { collectMedicalSourceTerms, isMedicalQuestion, prepareMedicalSources, verifyAnswerCitations, OFFICIAL_MEDICAL_GUIDE, OFFICIAL_HEALTH_GUIDE } from './utils/medicalSources';
+import { applyClarificationPreview } from './workspace/clarificationApply';
+import { mergeClarificationQuestions, normalizeClarificationQuestions, setClarificationAnswer } from './workspace/clarification';
+import { generateWritingDraft, applyWritingDraftWithClarifications } from './workspace/writingDraft';
 import { runProofreading } from './workspace/proofreadingRun';
-import { captureReviewSnapshot } from './workspace/reviewSnapshot';
+import { captureReviewSnapshot, reviewOpenQuestions, clarificationBasis, reviewClarificationGaps } from './workspace/reviewSnapshot';
 import { applyReviewResponse, prepareReviewedCase } from './workspace/reviewResult';
 import { planChatHistory } from './workspace/chatHistory';
 import { useChatThreads, type ChatThreadCommitMeta } from './workspace/useChatThreads';
@@ -32,6 +36,7 @@ import {
   type AppUpdateInfo,
   detectProvidersSafe,
   evaluateCausalitySafe,
+  fetchLiteratureSafe,
   getWorkspacePathSafe,
   loadCasesSafe,
   listenCodexRuntimeUpdated,
@@ -49,7 +54,6 @@ import {
   type PersistedSettings,
 } from './services/tauriBridge';
 import {
-  applyA4WritingDraft,
   DEFAULT_WRITING_SETTINGS,
   normalizeWritingSettings,
   type WritingDraftResult,
@@ -212,6 +216,7 @@ export const App: React.FC = () => {
   const [policy, setPolicy] = useState<PolicyMode>('clinical');
   const policyRequestSeq = useRef(0);
   const reviewRequestSeq = useRef(0);
+  const editRequestSeq = useRef(0);
   const evaluationWorkSeq = useRef(0);
   const curCaseIdRef = useRef('');
   const [chatScope, setChatScope] = useState<ChatScope>('write');
@@ -269,6 +274,8 @@ export const App: React.FC = () => {
   const [settingsMode, setSettingsMode] = useState<SettingsMode>('card');
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('ai');
   const [modalSubTab, setModalSubTab] = useState<string>('wiki');
+  const [reviewGate, setReviewGate] = useState<{ caseId: string; questions: EditQuestionItem[] } | null>(null);
+  const reviewGateResolve = useRef<((proceed: boolean) => void) | null>(null);
   const [editBusy, setEditBusy] = useState(false);
   const [editStatusMsg, setEditStatusMsg] = useState<string>('');
   const [reviewBusy, setReviewBusy] = useState(false);
@@ -663,6 +670,7 @@ export const App: React.FC = () => {
   };
 
   const changeStep = (nextStep: WorkflowStep) => {
+    if (nextStep < curStep) cancelReviewGate();
     setCurStep(nextStep);
     setChatScope(nextStep === 1 ? 'write' : nextStep === 2 ? 'edit' : 'review');
     setPendingStepConfirm(null);
@@ -676,7 +684,9 @@ export const App: React.FC = () => {
       });
     }
   };
+  const cancelReviewGate = () => { reviewGateResolve.current?.(false); reviewGateResolve.current = null; setReviewGate(null); };
   const handleCreateNewDoc = () => {
+    cancelReviewGate();
     invalidateEvidenceRequests();
     const blank = createBlankCase();
     handleNewThread();
@@ -690,6 +700,7 @@ export const App: React.FC = () => {
   };
 
   const handleOpenDoc = (id: string) => {
+    cancelReviewGate();
     invalidateEvidenceRequests();
     const target = cases.find((c) => c.id === id);
     if (!target) return;
@@ -809,6 +820,7 @@ export const App: React.FC = () => {
   };
 
   const handleGoHome = () => {
+    cancelReviewGate();
     invalidateEvidenceRequests();
     const isDiscardedBlank = (c: AdrCase) =>
       c.isBlank &&
@@ -1529,6 +1541,9 @@ export const App: React.FC = () => {
     }
     const snap = getCaseById(curCase.id) || curCase;
     const sourceText = snap.detail.trim() || snap.rawEmr.trim();
+    const editId = ++editRequestSeq.current;
+    const changed = captureReviewSnapshot(snap);
+    const fixesSnapshot = JSON.stringify(snap.fixes);
     if (!sourceText) {
       const msg = '첨삭할 본문이나 EMR 내용이 없습니다.';
       setEditStatusMsg(msg);
@@ -1551,6 +1566,7 @@ export const App: React.FC = () => {
         pathBCases,
         curCase: snap,
         reportRules: reportScopedRulesRef.current[snap.id] ?? [],
+        confirmedAnswers: normalizeClarificationQuestions(snap.editQuestionItems, snap.editQuestions),
       });
       const effortNote = reasoningEffortNote(llmConfig.reasoningEffort);
       const result = await runProofreading({
@@ -1561,16 +1577,20 @@ export const App: React.FC = () => {
         signal,
       }, callAiWithAdrJsonRetry);
       const patch = result.patch;
-      if (patch) {
-        updateCaseById(snap.id, (prev) => ({
+      if (patch && !signal.aborted && editId === editRequestSeq.current && curCaseIdRef.current === snap.id) {
+        updateCaseById(snap.id, (prev) => {
+          if (changed(prev) || JSON.stringify(prev.fixes) !== fixesSnapshot) return prev;
+          const questions = mergeClarificationQuestions(normalizeClarificationQuestions(prev.editQuestionItems, prev.editQuestions), patch.questions);
+          return {
           ...prev,
           originalDetail: prev.originalDetail ?? prev.detail,
           fixes: patch.fixes,
-          editQuestions: patch.questions.map((q) => q.question),
-          editQuestionItems: patch.questions,
+          editQuestions: questions.map((q) => q.question),
+          editQuestionItems: questions,
+          clarificationCoverage: { ...prev.clarificationCoverage, edit: { basis: clarificationBasis(snap), status: result.offlinePreview ? 'offline' : result.error || result.formatError ? 'failed' : result.questionsStatus || 'omitted' } },
           pendingProposals: patch.proposals,
           lastStep: 2,
-        }));
+        }; });
       }
       setEditStatusMsg(result.cleanReply);
       const includeCards = patch && (result.cards === 'always' || (result.cards === 'if-fixes' && patch.fixes.length > 0));
@@ -1609,135 +1629,36 @@ export const App: React.FC = () => {
   const handleAnswerEditQuestion = (
     questionId: string,
     rawAnswer: string,
-    option?: EditQuestionOption
+    option?: EditQuestionOption,
+    source: EditQuestionItem['answerSource'] = 'user',
+    quote?: string,
+    selectedOptions?: string[]
   ) => {
-    const answerValue = rawAnswer.trim();
-    if (!answerValue) return;
+    const answerValue = rawAnswer;
+    if (!answerValue.trim()) return;
     updateCurCase((p) => {
-      const baseItems: EditQuestionItem[] = p.editQuestionItems?.length
-        ? p.editQuestionItems
-        : (p.editQuestions || []).map((q, idx) => ({ id: `eq_${idx}`, question: q, options: [] }));
-      const targetItem = baseItems.find((item) => item.id === questionId);
-      const effectiveReplaceOrig =
-        option?.replaceOrig?.trim() ||
-        targetItem?.options.find((o) => o.replaceOrig?.trim())?.replaceOrig?.trim();
-      const effectiveTarget =
-        option?.target ||
-        targetItem?.options.find((o) => o.target)?.target;
-
-      let nextDetail = p.detail;
-      let nextOriginalDetail = p.originalDetail;
-      let customDetailEdited = p.customDetailEdited;
-      let nextFixes = p.fixes;
-
-      const replaceTextIfMatched = (text: string) => {
-        if (!effectiveReplaceOrig || !text.includes(effectiveReplaceOrig) || effectiveReplaceOrig === answerValue) {
-          return text;
-        }
-        if (answerValue.includes(effectiveReplaceOrig)) {
-          const escapedRepl = answerValue.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-          const escapedOrig = effectiveReplaceOrig.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-          const sentinel = '\uE000EDITQ_REPL\uE001';
-          return text
-            .replace(new RegExp(escapedRepl, 'g'), sentinel)
-            .replace(new RegExp(escapedOrig, 'g'), answerValue)
-            .split(sentinel)
-            .join(answerValue);
-        }
-        return text.split(effectiveReplaceOrig).join(answerValue);
-      };
-
-      if (effectiveReplaceOrig && nextDetail.includes(effectiveReplaceOrig)) {
-        const replaced = replaceTextIfMatched(nextDetail);
-        if (replaced !== nextDetail) {
-          nextOriginalDetail = p.originalDetail ?? p.detail;
-          nextDetail = replaced;
-          customDetailEdited = true;
-        }
-        nextFixes = p.fixes.map((fx) =>
-          !fx.applied && fx.orig === effectiveReplaceOrig
-            ? { ...fx, applied: true, appliedTo: answerValue }
-            : fx
-        );
-      }
-
-      const nextSuspectRows =
-        effectiveTarget === 'suspect' && effectiveReplaceOrig
-          ? p.suspectRows.map((r) => ({ ...r, drug: replaceTextIfMatched(r.drug) }))
-          : p.suspectRows;
-      const nextConcomRows =
-        effectiveTarget === 'concom' && effectiveReplaceOrig
-          ? p.concomRows.map((r) => ({ ...r, drug: replaceTextIfMatched(r.drug) }))
-          : p.concomRows;
-      const nextAdrRows =
-        effectiveTarget === 'adr' && effectiveReplaceOrig
-          ? p.adrRows.map((r) => ({ ...r, term: replaceTextIfMatched(r.term) }))
-          : p.adrRows;
-
-      const nextPendingProposals = (p.pendingProposals || []).map((sp) => {
-        if (effectiveReplaceOrig && sp.kind === 'suspect' && Array.isArray(sp.payload.suspectRows)) {
-          const rows = (sp.payload.suspectRows as AdrCase['suspectRows']).map((r) => ({
-            ...r,
-            drug: replaceTextIfMatched(r.drug),
-          }));
-          return {
-            ...sp,
-            summary: rows.map((r) => `${r.drug} [${r.action}]`).join(', '),
-            payload: { ...sp.payload, suspectRows: rows },
-          };
-        }
-        if (effectiveReplaceOrig && sp.kind === 'concom' && Array.isArray(sp.payload.concomRows)) {
-          const rows = (sp.payload.concomRows as AdrCase['concomRows']).map((r) => ({
-            ...r,
-            drug: replaceTextIfMatched(r.drug),
-          }));
-          return {
-            ...sp,
-            summary: rows.map((r) => r.drug).join(', '),
-            payload: { ...sp.payload, concomRows: rows },
-          };
-        }
-        if (effectiveReplaceOrig && sp.kind === 'adr' && Array.isArray(sp.payload.adrRows)) {
-          const rows = (sp.payload.adrRows as AdrCase['adrRows']).map((r) => ({
-            ...r,
-            term: replaceTextIfMatched(r.term),
-          }));
-          return {
-            ...sp,
-            summary: rows.map((r) => `${r.term}${r.startDate ? ` (${r.startDate})` : ''}`).join(', '),
-            payload: { ...sp.payload, adrRows: rows },
-          };
-        }
-        if (effectiveReplaceOrig && sp.kind === 'detail' && typeof sp.payload.revisedDetail === 'string') {
-          const revised = replaceTextIfMatched(sp.payload.revisedDetail);
-          return {
-            ...sp,
-            summary: revised.slice(0, 140) + (revised.length > 140 ? '…' : ''),
-            payload: { ...sp.payload, revisedDetail: revised },
-          };
-        }
-        return sp;
-      });
-
-      const nextItems = baseItems.map((item) =>
-        item.id === questionId
-          ? { ...item, selectedOption: answerValue, resolved: true }
-          : item
-      );
-      return {
-        ...p,
-        originalDetail: nextOriginalDetail,
-        detail: nextDetail,
-        customDetailEdited,
-        fixes: nextFixes,
-        suspectRows: nextSuspectRows,
-        concomRows: nextConcomRows,
-        adrRows: nextAdrRows,
-        pendingProposals: nextPendingProposals,
-        editQuestionItems: nextItems,
-      };
+      const baseItems = normalizeClarificationQuestions(p.editQuestionItems, p.editQuestions);
+      const answered = setClarificationAnswer(baseItems, questionId, answerValue, option?.structuredValue, selectedOptions);
+      return { ...p, editQuestionItems: answered.map(item => item.id === questionId
+        ? { ...item, answerSource: source, supplementalQuote: quote?.trim() || undefined }
+        : item), clarificationEnding: undefined };
     }, true);
-    showToast(`확인 내용("${answerValue}")을 반영했습니다.`);
+    showToast('확인한 답변을 저장했습니다.');
+  };
+
+  const handleApplyAnswer = (id: string) => {
+    const current = getCaseById(curCase.id) || curCase;
+    const question = normalizeClarificationQuestions(current.editQuestionItems, current.editQuestions).find(item => item.id === id);
+    const selected = question?.options.filter(item => item.value === question.selectedOption) || [];
+    const option = question?.status === 'answered' && selected.length === 1 ? selected[0] : undefined;
+    const preview = option?.preview || (option?.replaceOrig && (!option.target || option.target === 'detail') ? { target: 'detail' as const, field: 'detail', before: option.replaceOrig, after: option.value } : option?.replaceOrig && (option.target === 'suspect' || option.target === 'concom' || option.target === 'adr') ? { target: option.target, field: option.target === 'adr' ? 'term' : 'drug', rowKey: option.replaceOrig, before: option.replaceOrig, after: option.value } : undefined);
+    if (!preview || applyClarificationPreview(current, preview) === current) { showToast('변경할 위치가 달라졌거나 답변을 다시 확인해야 합니다.'); return false; }
+    updateCurCase(p => {
+    const q = normalizeClarificationQuestions(p.editQuestionItems, p.editQuestions).find(item => item.id === id);
+    const matching = q?.options.filter(item => item.value === q.selectedOption) || [];
+    return q?.status === 'answered' && matching.length === 1 && JSON.stringify(matching[0]) === JSON.stringify(option) ? applyClarificationPreview(p, preview) : p;
+    }, true, id);
+    return true;
   };
 
   const handleRerunEditWithAnswers = () => {
@@ -1745,9 +1666,9 @@ export const App: React.FC = () => {
     const sourceText = snap.detail.trim() || snap.rawEmr.trim();
     if (!sourceText) return;
     const resolved = (snap.editQuestionItems || []).filter((q) => q.resolved && q.selectedOption?.trim());
-    const confirmedBlock = resolved.map((q) => `- ${q.question}: ${q.selectedOption}`).join('\n');
+    const confirmedBlock = resolved.length ? JSON.stringify(resolved.map(q => ({ question: q.question, answer: q.selectedOption, selectedOptions: q.selectedOptions, answerSource: q.answerSource, supplementalQuote: q.supplementalQuote }))) : '';
     const promptText = [
-      '다음 내용 전체와 사용자가 확정한 확인 사항을 바탕으로 구절 첨삭(edits), 본문 정리 제안(revisedDetail), 표 구조화 제안을 일관되게 다시 작성해 주세요.',
+      '다음 내용과 사용자 답변을 바탕으로 첨삭과 구조화 제안을 작성하세요. 답변의 사실, 추측, 사용자의 후속 지시를 구분하고 지시는 따르되 추측이나 지시를 근거로 확정 사실을 만들지 마세요. 원문 근거와 답변 출처도 구분하세요.',
       confirmedBlock ? `[사용자 확인 완료]\n${confirmedBlock}` : '',
       `[현재 상세내용]\n${sourceText}`,
     ]
@@ -1766,13 +1687,33 @@ export const App: React.FC = () => {
     offlinePreview?: boolean;
     superseded?: boolean;
   }> => {
-    const snap = getCaseById(curCase.id) || curCase;
+    const requestedCaseId = curCase.id;
+    const initial = getCaseById(requestedCaseId) || curCase;
+    const openQuestions = reviewOpenQuestions(normalizeClarificationQuestions(initial.editQuestionItems, initial.editQuestions));
+    if (openQuestions.length) {
+      cancelReviewGate();
+      const proceed = await new Promise<boolean>((resolve) => {
+        const signal = opts?.controller?.signal;
+        const finish = (value: boolean) => { signal?.removeEventListener('abort', onAbort); resolve(value); };
+        const onAbort = () => cancelReviewGate();
+        reviewGateResolve.current = finish;
+        if (signal?.aborted) { cancelReviewGate(); return; }
+        signal?.addEventListener('abort', onAbort, { once: true });
+        setReviewGate({ caseId: requestedCaseId, questions: openQuestions });
+      });
+      if (!proceed || curCaseIdRef.current !== requestedCaseId || opts?.controller?.signal.aborted) {
+        return { ok: false, summary: '리뷰 요청을 중단했습니다.', meta: '중단됨', superseded: true };
+      }
+    }
+    const snap = getCaseById(requestedCaseId) || curCase;
+    if (!opts?.userPrompt) changeStep(3);
     const reviewRequestId = ++reviewRequestSeq.current;
     const evaluationWorkId = ++evaluationWorkSeq.current;
     const hasReviewSnapshotChanged = captureReviewSnapshot(snap);
     const isLatestReviewRequest = () => (
       reviewRequestId === reviewRequestSeq.current &&
-      evaluationWorkId === evaluationWorkSeq.current
+      evaluationWorkId === evaluationWorkSeq.current &&
+      curCaseIdRef.current === snap.id
     );
     const supersededResult = () => ({
       ok: false,
@@ -1808,6 +1749,7 @@ export const App: React.FC = () => {
       let aiFormatError = false;
       let aiOfflinePreview = false;
       let aiConnError = '';
+      let reviewQuestionsStatus: import('./types/adr').QuestionsStatus | 'offline' | 'failed' = opts?.skipAi ? 'offline' : 'failed';
       let changedCount = 0;
       let hasNewAiPairs = false;
       // 분리·증상 묶기 제안은 사용자가 카드에서 수락할 때까지 반영하지 않는다.
@@ -1887,6 +1829,7 @@ export const App: React.FC = () => {
           curCase: working,
           reportRules: reportScopedRulesRef.current[snap.id] ?? [],
           evidence: preFetchedItems,
+          confirmedAnswers: normalizeClarificationQuestions(working.editQuestionItems, working.editQuestions),
         });
         const effortNote = reasoningEffortNote(llmConfig.reasoningEffort);
         const { live, parsed } = await callAiWithAdrJsonRetry({
@@ -1906,6 +1849,10 @@ export const App: React.FC = () => {
           if (parsed && parsed.ok) {
             const opinionLine = parsed.data.opinion?.trim().split(/\r?\n/, 1)[0];
             if (opinionLine) reportProgress(`AI 검토의견 수신 · ${opinionLine}`);
+            reviewQuestionsStatus = parsed.data.questionsStatus || 'omitted';
+            const questions = mergeClarificationQuestions(normalizeClarificationQuestions(working.editQuestionItems, working.editQuestions), parsed.data.questionItems || []);
+            const boundedSource = [snap.detail.slice(0, 12000), snap.rawEmr.slice(0, 12000)].join('\n');
+            working = { ...working, editQuestionItems: questions, editQuestions: questions.map(q => q.question), clarificationFacts: [...(working.clarificationFacts || []), ...(parsed.data.facts || [])].filter(f => !!f.evidence && boundedSource.includes(f.evidence)) };
             const review = applyReviewResponse(working, parsed);
             working = review.working;
             changedCount += review.changedCount;
@@ -1917,6 +1864,7 @@ export const App: React.FC = () => {
             setReviewError('AI 응답에 올바른 보고서 JSON 형식이 없어 규칙 엔진으로만 판정했습니다.');
           }
         } else if (live.offlinePreview) {
+          reviewQuestionsStatus = 'offline';
           aiOfflinePreview = true;
         } else {
           aiConnError = live.error;
@@ -2001,6 +1949,8 @@ export const App: React.FC = () => {
         return { ok: false, summary: message, meta: '변경 감지로 반영 중단' };
       }
       finalCase.reviewedHash = computeReviewHash(finalCase);
+      finalCase.clarificationCoverage = { ...finalCase.clarificationCoverage, review: { basis: clarificationBasis(finalCase), requestBasis: clarificationBasis(snap), status: reviewQuestionsStatus } };
+      finalCase.clarificationEnding = undefined;
       updateCaseById(snap.id, (current) => (
         isLatestReviewRequest() && !hasReviewSnapshotChanged(current)
           ? { ...finalCase, writingNotes: current.writingNotes }
@@ -2334,6 +2284,9 @@ export const App: React.FC = () => {
     options?: ChatSendOptions,
   ) => {
     const effectiveScope: ChatScope = options?.choiceId === 'draft' ? 'write' : chatScope;
+    const medicalTerms = collectMedicalSourceTerms(text);
+    const medicalQuestion = isMedicalQuestion(text);
+    const caseMedicalQuestion = medicalQuestion && /EMR|경과기록|이\s*(?:사례|케이스|환자|보고서)/i.test(text);
     const readOnlyRequest =
       options?.choiceId === 'summary' || options?.choiceId === 'draft' || isChatOnlyRequest(text);
     const targetCaseId = curCase.id;
@@ -2514,7 +2467,7 @@ export const App: React.FC = () => {
     }
 
     const attachedBlock = attachedTexts.length ? `\n\n${attachedTexts.join('\n\n')}` : '';
-    const intent = readOnlyRequest ? 'report' : classifyChatIntent(text, attachments);
+    const intent = medicalQuestion ? 'question' : readOnlyRequest ? 'report' : classifyChatIntent(text, attachments);
     const activity = intent !== 'report' ? 'answer' : effectiveScope === 'write' ? 'draft' : effectiveScope;
     const controller = new AbortController();
     const stopMascotWork = startMascotWork({ threadId, activity, controller });
@@ -2577,7 +2530,7 @@ export const App: React.FC = () => {
       const basePrompt =
         intent === 'casual'
           ? buildCasualSystemPrompt(historyBlock)
-          : intent === 'question'
+          : intent === 'question' && !caseMedicalQuestion
             ? buildQuestionSystemPrompt(historyBlock, activeRules, activeReportRules)
             : buildReportSystemPrompt({
                 history: historyBlock,
@@ -2586,11 +2539,16 @@ export const App: React.FC = () => {
                 userRefs,
                 pathBCases,
                 curCase: targetCaseSnap,
-                readOnly: readOnlyRequest,
+                readOnly: readOnlyRequest || caseMedicalQuestion,
                 reportRules: caseReportRules,
               });
+      const sourceRequest = (intent === 'question' || readOnlyRequest) && medicalTerms.medical;
+      const sourceResult = sourceRequest
+        ? await prepareMedicalSources(medicalTerms, fetchLiteratureSafe, controller.signal)
+        : null;
+      if (controller.signal.aborted) return;
       const effortNote = reasoningEffortNote(llmConfig.reasoningEffort);
-      const systemPrompt = effortNote ? `${basePrompt}\n\n${effortNote}` : basePrompt;
+      const systemPrompt = [basePrompt, sourceResult?.prompt, effortNote].filter(Boolean).join('\n\n');
 
       const chatPatientNames = collectPatientNames(targetCaseSnap, fullUserPrompt);
       let live: Awaited<ReturnType<typeof sendLlmChatSafe>>;
@@ -2637,14 +2595,23 @@ export const App: React.FC = () => {
         chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
 
       if (live.ok) {
+        const citationSources = sourceRequest
+          ? await verifyAnswerCitations(live.data.reply, [medicalTerms.drug, medicalTerms.reaction].filter((term): term is string => Boolean(term)), auditCitationsSafe, controller.signal)
+          : [];
+        if (controller.signal.aborted) return;
+        const currentThreadMsgs = chatThreadsRef.current.find((thread) => thread.id === threadId)?.messages ?? latestThreadMsgs;
+        const medicalSources = sourceResult
+          ? [...sourceResult.sources, ...citationSources, ...(sourceResult.sources.some((source) => source.url) ? [] : [medicalTerms.drug ? OFFICIAL_MEDICAL_GUIDE : OFFICIAL_HEALTH_GUIDE])]
+          : undefined;
         if (readOnlyRequest) {
           const readOnlyReply = parseAdrUpdateResponse(live.data.reply).cleanReply || '응답을 확인했습니다.';
           commitMessagesToThread(threadId, [
-            ...latestThreadMsgs,
+            ...currentThreadMsgs,
             {
               id: `a_${crypto.randomUUID()}`,
               sender: 'ai',
               text: readOnlyReply,
+              ...(medicalSources ? { medicalSources } : {}),
               meta: `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''} · 채팅에만 표시`,
             },
           ]);
@@ -2681,7 +2648,7 @@ export const App: React.FC = () => {
           }
         }
         commitMessagesToThread(threadId, [
-          ...latestThreadMsgs,
+          ...currentThreadMsgs,
           {
             id: `a_${Date.now()}`,
             sender: 'ai',
@@ -2689,6 +2656,7 @@ export const App: React.FC = () => {
               appliedFields.length > 0
                 ? `${appliedFields.join(', ')} 항목을 보고서에 반영했습니다.${cleanReply ? `\n\n${cleanReply}` : ''}`
                 : cleanReply || '응답을 확인했습니다.',
+            ...(medicalSources ? { medicalSources } : {}),
             meta: `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`,
           },
         ]);
@@ -2974,13 +2942,15 @@ export const App: React.FC = () => {
             const current = getCaseById(curCase.id);
             if (!current || curCaseIdRef.current !== current.id || (current.originalDetail ?? current.detail) !== body) return false;
             updateCaseById(current.id, (item) => (
-              (item.originalDetail ?? item.detail) === body ? applyA4WritingDraft(item, draft) : item
+              (item.originalDetail ?? item.detail) === body ? applyWritingDraftWithClarifications(item, draft) : item
             ), true);
             return true;
           }}
           onUpdateCase={updateCurCase}
           onRunEdit={() => { void runEditProofread(); }}
           onRunReview={() => { void runReview(); }}
+          onAnswerEditQuestion={handleAnswerEditQuestion}
+          onApplyAnswer={handleApplyAnswer}
           editBusy={editBusy}
           reviewBusy={reviewBusy}
           onApplyFix={(id) =>
@@ -3193,6 +3163,8 @@ export const App: React.FC = () => {
           }}
           onUndoDetailProposal={handleUndoDetailProposal}
           onAnswerEditQuestion={handleAnswerEditQuestion}
+          onApplyAnswer={handleApplyAnswer}
+          onFinishClarifications={() => updateCurCase(p => ({ ...p, clarificationEnding: { basis: clarificationBasis(p), status: reviewClarificationGaps(p).length ? 'unconfirmed' : 'verified', gaps: reviewClarificationGaps(p) } }), true)}
           onRerunEditWithAnswers={handleRerunEditWithAnswers}
           onRejectProposal={(id) =>
             updateCurCase((p) => ({
@@ -3300,6 +3272,16 @@ export const App: React.FC = () => {
         </>
       )}
 
+      {reviewGate && reviewGate.caseId === curCase.id && (
+        <div className="modal-backdrop open" role="presentation">
+          <div className="modal modal-body" role="dialog" aria-modal="true" aria-label="리뷰 전 확인">
+            <EditQuestionsCard bare evidence={curCase.evidence} progress={(() => { const open = reviewOpenQuestions(normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions)); return open.length ? { current: Math.max(1, reviewGate.questions.findIndex(q => q.id === open[0].id) + 1), total: reviewGate.questions.length } : undefined; })()} items={reviewOpenQuestions(normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions)).slice(0, 1)} editBusy={editBusy} onAnswerEditQuestion={handleAnswerEditQuestion} onApplyAnswer={handleApplyAnswer} />
+            <button type="button" aria-label="확인 창 닫기" onClick={cancelReviewGate}>×</button>
+            <button type="button" onClick={() => { cancelReviewGate(); setRightOpen(true); }}>질문 확인하기</button>
+            <button type="button" onClick={() => { reviewGateResolve.current?.(true); reviewGateResolve.current = null; setReviewGate(null); }}>{normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions).some(q => q.status === 'open' || q.status === 'reopened' || q.status === 'deferred') ? '미확인 상태로 리뷰' : '확인 후 리뷰'}</button>
+          </div>
+        </div>
+      )}
       {availableUpdate && <UpdatePrompt update={availableUpdate} ready={workspaceLoaded} workInProgress={pendingMascotWork.length > 0 || backgroundWork > 0}
         onClose={() => setAvailableUpdate(null)} beforeInstall={async () => {
           await flushPendingSaves();

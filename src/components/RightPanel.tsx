@@ -1,9 +1,11 @@
+import { clarificationBasis, reviewClarificationGaps } from '../workspace/reviewSnapshot';
+import { normalizeClarificationQuestions, orderClarificationQuestions } from '../workspace/clarification';
+import { EditQuestionsCard } from './EditQuestionsCard';
 import React from 'react';
 import { BUILTIN_MEDICAL_TERMS } from '../constants/kaers';
 import type {
   AdrCase,
   ChatFieldJump,
-  EditQuestionItem,
   EditQuestionOption,
   EvaluationProfile,
   PolicyMode,
@@ -138,95 +140,6 @@ const ConfirmProposalCard: React.FC<{
   );
 };
 
-const EditQuestionsCard: React.FC<{
-  items: EditQuestionItem[];
-  editBusy: boolean;
-  onAnswerEditQuestion?: (questionId: string, answerValue: string, option?: EditQuestionOption) => void;
-  onRerunEditWithAnswers?: () => void;
-}> = ({ items, editBusy, onAnswerEditQuestion, onRerunEditWithAnswers }) => {
-  const [customDrafts, setCustomDrafts] = React.useState<Record<string, string>>({});
-  if (items.length === 0) return null;
-  const unresolvedCount = items.filter((q) => !q.resolved).length;
-  const resolvedCount = items.length - unresolvedCount;
-  const countLabel =
-    unresolvedCount > 0 ? `미확인 ${unresolvedCount}/${items.length}` : `확인 완료 ${items.length}건`;
-
-  return (
-    <details className="card edit-questions" open>
-      <summary>확인할 내용 ({countLabel})</summary>
-      <div className="eq-list">
-        {items.map((item) => {
-          const draft = customDrafts[item.id] ?? '';
-          return (
-            <div key={item.id} className={`eq-item ${item.resolved ? 'is-resolved' : ''}`}>
-              <div className="eq-q-head">
-                <span className="eq-q">{item.question}</span>
-                {item.resolved && <span className="eq-done-tag">확인됨</span>}
-              </div>
-              {item.reason && <div className="eq-reason">{item.reason}</div>}
-              {item.options.length > 0 && (
-                <div className="eq-opts">
-                  {item.options.map((opt, idx) => {
-                    const selected = item.resolved && item.selectedOption === opt.value;
-                    return (
-                      <button
-                        key={`${item.id}_opt_${idx}`}
-                        type="button"
-                        className={`eq-opt-btn ${selected ? 'selected' : ''}`}
-                        onClick={() => onAnswerEditQuestion?.(item.id, opt.value, opt)}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-              {onAnswerEditQuestion && (
-                <form
-                  className="eq-custom-row"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const trimmed = draft.trim();
-                    if (!trimmed) return;
-                    onAnswerEditQuestion(item.id, trimmed);
-                    setCustomDrafts((prev) => ({ ...prev, [item.id]: '' }));
-                  }}
-                >
-                  <input
-                    type="text"
-                    className="eq-custom-input"
-                    placeholder="직접 입력…"
-                    aria-label={`${item.question} 직접 입력`}
-                    value={draft}
-                    onChange={(e) => setCustomDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))}
-                  />
-                  <button type="submit" className="btn-xs" disabled={!draft.trim()}>반영</button>
-                </form>
-              )}
-              {item.resolved && item.selectedOption && (
-                <div className="eq-selected-note">
-                  선택/입력값: <b>{item.selectedOption}</b>
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-      {resolvedCount > 0 && onRerunEditWithAnswers && (
-        <div className="eq-footer">
-          <button
-            type="button"
-            className="btn-xs primary"
-            disabled={editBusy}
-            onClick={onRerunEditWithAnswers}
-          >
-            {editBusy ? '다시 첨삭 중…' : '확인한 내용 반영해 다시 첨삭'}
-          </button>
-        </div>
-      )}
-    </details>
-  );
-};
 
 interface RightPanelProps {
   curCase: AdrCase;
@@ -266,8 +179,10 @@ interface RightPanelProps {
   onApplyProposal: (id: string) => void;
   onRejectProposal: (id: string) => void;
   onUndoDetailProposal?: (id: string) => void;
-  onAnswerEditQuestion?: (questionId: string, answerValue: string, option?: EditQuestionOption) => void;
+  onAnswerEditQuestion?: (questionId: string, answerValue: string, option?: EditQuestionOption, source?: import('../types/adr').EditQuestionItem['answerSource'], quote?: string, selectedOptions?: string[]) => void;
   onRerunEditWithAnswers?: () => void;
+  onApplyAnswer?: (id: string) => void;
+  onFinishClarifications?: () => void;
   onAddDictWord: (id: string) => void;
   onApplySafeAbbr: (orig: string, safe: string) => void;
   onAskDoubt: (txt: string) => void;
@@ -317,6 +232,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   onUndoDetailProposal,
   onAnswerEditQuestion,
   onRerunEditWithAnswers,
+  onApplyAnswer,
+  onFinishClarifications,
   onAddDictWord,
   onApplySafeAbbr,
   onAskDoubt,
@@ -334,10 +251,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const confirmPendingProposals = proposals.filter((p) => isConfirmOnlyProposal(p.kind));
   const detailProposals = confirmPendingProposals.filter((p) => p.kind === 'detail');
   const reviewConfirmProposals = confirmPendingProposals.filter((p) => p.kind === 'split' || p.kind === 'symptomGroup');
-  const normalizedEditQuestions: EditQuestionItem[] =
-    curCase.editQuestionItems?.length
-      ? curCase.editQuestionItems
-      : (curCase.editQuestions || []).map((q, idx) => ({ id: `eq_${idx}`, question: q, options: [] }));
+  const normalizedEditQuestions = orderClarificationQuestions(normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions));
   const unresolvedFixCount = curCase.fixes.filter((f) => !f.applied && !f.dictAdded).length;
   const unresolvedPropCount = bulkProposals.filter((p) => !p.applied).length;
   const totalUnresolved = unresolvedFixCount + unresolvedPropCount + kopsWarns.length + confirmPendingProposals.filter((p) => !p.applied).length;
@@ -475,10 +389,12 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             </div>
 
             <EditQuestionsCard
+              evidence={curCase.evidence}
               items={normalizedEditQuestions}
               editBusy={editBusy}
               onAnswerEditQuestion={onAnswerEditQuestion}
               onRerunEditWithAnswers={onRerunEditWithAnswers}
+              onApplyAnswer={onApplyAnswer}
             />
 
             {detailProposals.map((sp) => (
@@ -590,7 +506,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               className="btn-primary-sm"
               style={{ width: '100%', justifyContent: 'center' }}
               onClick={() => {
-                setStep(3);
                 onRunReview();
               }}
             >
@@ -601,17 +516,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
         {curStep === 3 && (
           <>
-            {reviewError && (
-              <div className="card" style={{ borderColor: 'var(--red)', background: 'var(--red-bg)' }}>
-                <div style={{ fontSize: 11.5, color: 'var(--red)', fontWeight: 600, marginBottom: 6 }}>
-                  {reviewError}
-                </div>
-                <button type="button" className="btn-xs primary" disabled={reviewBusy} onClick={onRunReview}>
-                  다시 시도
-                </button>
-              </div>
-            )}
-
             <div className="card review-causality-card">
               <div className="card-head">
                 <div className="card-title"><span className="dot-ind amber" />인과성 · 중증도 판정</div>
@@ -909,6 +813,23 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 </div>
               ) : null}
             </section>
+
+            <EditQuestionsCard evidence={curCase.evidence} items={normalizedEditQuestions} editBusy={editBusy} onAnswerEditQuestion={onAnswerEditQuestion} onApplyAnswer={onApplyAnswer} />
+            <div className="card">
+              {curCase.clarificationEnding?.basis === clarificationBasis(curCase) ? <strong>{curCase.clarificationEnding.status === 'verified' ? '확인 완료' : '미확인 항목을 남기고 종료'}</strong> : <strong>확인 상태 검토 필요</strong>}
+              {reviewClarificationGaps(curCase).length > 0 && <ul>{reviewClarificationGaps(curCase).map((gap, i) => <li key={i}>{gap}</li>)}</ul>}
+              <button type="button" className="btn-xs" onClick={onFinishClarifications}>{reviewClarificationGaps(curCase).length ? '미확인 항목을 남기고 종료' : '확인 완료'}</button>
+            </div>
+            {reviewError && (
+              <div className="card" style={{ borderColor: 'var(--red)', background: 'var(--red-bg)' }}>
+                <div style={{ fontSize: 11.5, color: 'var(--red)', fontWeight: 600, marginBottom: 6 }}>
+                  {reviewError}
+                </div>
+                <button type="button" className="btn-xs primary" disabled={reviewBusy} onClick={onRunReview}>
+                  다시 시도
+                </button>
+              </div>
+            )}
 
             <div className="card">
               <div className="card-head">

@@ -2542,7 +2542,7 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
     const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: {
-        reply: '리뷰 완료\n```adr-update\n{"opinion":"최종 검토의견입니다."}\n```',
+        reply: '리뷰 완료\n```adr-update\n{"opinion":"최종 검토의견입니다.","questions":[]}\n```',
         providerUsed: 'ollama',
         modelUsed: 'synthetic-model',
         phiMasked: false,
@@ -2565,6 +2565,7 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
       await screen.findByRole('button', { name: '다시 리뷰' });
       await waitFor(() => expect(screen.queryByRole('button', { name: '작업 중단' })).not.toBeInTheDocument());
+      expect(within(document.getElementById('rightPane') as HTMLElement).getByRole('button', { name: '확인 완료' })).toBeInTheDocument();
       const buttonCall = send.mock.calls[0][0];
       expect(buttonCall.userPrompt).not.toContain(tailMarker);
       expect(buttonCall.systemPrompt).toContain(tailMarker);
@@ -4624,6 +4625,8 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       const checkCard = within(rightPane).getByRole('region', { name: 'KAERS / ICH E2B(R3) 보고 완성도 감사' });
       expect(causalityCard).not.toBeNull();
       expect(causalityCard.compareDocumentPosition(checkCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      const endingCard = within(rightPane).getByText('확인 상태 검토 필요').closest('.card') as HTMLElement;
+      expect(checkCard.compareDocumentPosition(endingCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
       expect(within(causalityCard).getAllByText('합성약 알파 50mg')).toHaveLength(1);
       expect(within(causalityCard).getByText('2건')).toBeInTheDocument();
@@ -4863,9 +4866,19 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
 
       const rightPane = document.getElementById('rightPane') as HTMLElement;
-      const choiceBtn = await within(rightPane).findByRole('button', { name: '합성진통서방정 세미' });
-      const questionsDetails = within(rightPane).getByText(/확인할 내용/).closest('details') as HTMLDetailsElement;
-      expect(questionsDetails.open).toBe(true);
+      await within(rightPane).findByRole('button', { name: '합성진통서방정 세미' });
+      expect(within(rightPane).getByText('상단 의심약 표기와 본문 처방 중 어떤 제품명이 맞나요?')).toBeInTheDocument();
+      const dock = container.querySelector('.a4-clarification-dock') as HTMLElement;
+      expect(dock).not.toBeNull();
+      expect(within(dock).getByText('1/1')).toBeInTheDocument();
+      fireEvent.click(within(dock).getByRole('button', { name: '직접 입력' }));
+      const draft = within(dock).getByRole('textbox', { name: /직접 입력/ });
+      fireEvent.change(draft, { target: { value: '합성 답변 초안' } });
+      fireEvent.click(within(dock).getByRole('button', { name: '질문 접기' }));
+      expect(within(dock).queryByRole('textbox', { name: /직접 입력/ })).not.toBeInTheDocument();
+      expect(within(dock).getByRole('button', { name: '질문 펼치기' })).toHaveAttribute('aria-expanded', 'false');
+      fireEvent.click(within(dock).getByRole('button', { name: '질문 펼치기' }));
+      expect(within(dock).getByRole('textbox', { name: /직접 입력/ })).toHaveValue('합성 답변 초안');
       expect(within(rightPane).getByText('본문 정리 제안 (EMR → ADR 보고서)')).toBeInTheDocument();
 
       // 모두 적용은 본문 정리 제안을 자동으로 덮어쓰지 않고 구절/표 제안만 적용한다
@@ -4874,9 +4887,18 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       const a4Sheet = container.querySelector('.a4-sheet') as HTMLElement;
       expect(within(a4Sheet).getByText(/5\. 의심의약품/)).toBeInTheDocument();
 
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      const reviewGate = screen.getByRole('dialog', { name: '리뷰 전 확인' });
+      expect(reviewGate).toBeInTheDocument();
+      expect(chat).toHaveBeenCalledTimes(1);
+      const beforeAnswer = container.querySelector('[data-asec="detail"] .a4-editor')?.textContent;
+      fireEvent.click(within(reviewGate).getByRole('button', { name: '합성진통서방정 세미' }));
+      expect(within(reviewGate).getByRole('button', { name: '확인 후 리뷰' })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: '확인 창 닫기' }));
+
       // 선택지 클릭 시 확정 표시 + 재첨삭 버튼 활성화
-      fireEvent.click(choiceBtn);
-      expect(within(rightPane).getByText('확인됨')).toBeInTheDocument();
+      expect(within(rightPane).getByRole('button', { name: '합성진통서방정 세미', pressed: true })).toBeInTheDocument();
+      expect(container.querySelector('[data-asec="detail"] .a4-editor')?.textContent).toBe(beforeAnswer);
 
       // 본문 정리 제안 수동 적용 -> A4 상세내용 반영, 되돌리기 시 원문 복원
       fireEvent.click(within(rightPane).getByRole('button', { name: '정리본 적용' }));
@@ -4890,6 +4912,52 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       await waitFor(() => expect(chat).toHaveBeenCalledTimes(2));
       expect(chat.mock.calls[1][0].userPrompt).toContain('[사용자 확인 완료]');
       expect(chat.mock.calls[1][0].userPrompt).toContain('합성진통서방정 세미');
+    } finally {
+      chat.mockRestore();
+    }
+  });
+
+  test('의심약 후보를 여러 개 선택해 저장하고 다음 질문으로 이동한다', async () => {
+    const reply = {
+      questions: [
+        { slot: 'attribution', question: '어느 약을 의심약으로 확인했나요?', candidates: ['합성약 A', '합성약 B'],
+          impact: 'grade', whyItMatters: '의심약을 확인해야 약물별로 평가할 수 있습니다.',
+          evidenceQuote: '합성약 A와 합성약 B 투여 중 발진이 발생했다.' },
+        { slot: 'rechallenge', question: '두 약을 다시 투여했나요?', options: ['재투여함', '재투여하지 않음'] },
+      ],
+      suspectRows: [{ drug: '합성약 A' }],
+      concomRows: [{ drug: '합성약 B' }],
+    };
+    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValueOnce({
+      ok: true, data: { reply: '```adr-update\n' + JSON.stringify(reply) + '\n```', providerUsed: '합성 제공자', phiMasked: true },
+    });
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      editor.textContent = reply.questions[0].evidenceQuote!;
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+      fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+      const getDock = () => container.querySelector('.a4-clarification-dock') as HTMLElement;
+      await waitFor(() => expect(within(getDock()).getByText('1/2')).toBeInTheDocument());
+      const dock = getDock();
+      const pane = document.getElementById('rightPane') as HTMLElement;
+      const detailBefore = container.querySelector('[data-asec="detail"] .a4-editor')?.textContent;
+
+      expect(within(dock).getByRole('link', { name: 'WHO-UMC 인과성 평가' })).toBeInTheDocument();
+      expect(within(within(dock).getByRole('button', { name: '직접 입력' })).getByText('3')).toBeInTheDocument();
+      expect(within(pane).queryByText(/5. 의심의약품 표|6. 병용의약품 표/)).not.toBeInTheDocument();
+      fireEvent.click(within(dock).getByRole('button', { name: '합성약 A' }));
+      fireEvent.click(within(dock).getByRole('button', { name: '합성약 B' }));
+      expect(within(dock).queryByRole('button', { name: '다음 확인 항목' })).not.toBeInTheDocument();
+      fireEvent.click(within(dock).getByRole('button', { name: '선택 저장' }));
+      expect(within(pane).getByRole('button', { name: '합성약 A, 합성약 B', pressed: true })).toBeInTheDocument();
+      expect(container.querySelector('[data-asec="detail"] .a4-editor')?.textContent).toBe(detailBefore);
+      fireEvent.click(within(dock).getByRole('button', { name: '다음 확인 항목' }));
+      expect(within(dock).getByText('2/2')).toBeInTheDocument();
+      expect(within(dock).getByText('두 약을 다시 투여했나요?')).toBeInTheDocument();
     } finally {
       chat.mockRestore();
     }

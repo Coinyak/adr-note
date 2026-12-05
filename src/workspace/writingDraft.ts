@@ -1,3 +1,5 @@
+import { normalizeClarificationQuestions, reconcileClarificationsForDocumentChange } from './clarification';
+import { applyA4WritingDraft } from '../utils/a4Writing';
 import type { AdrCase, WritingSettings } from '../types/adr';
 import type { sendLlmChatSafe } from '../services/tauriBridge';
 import { buildA4WritingSystemPrompt, type WritingDraftResult } from '../utils/a4Writing';
@@ -36,4 +38,9 @@ export async function generateWritingDraft(body: string, memo: string, settings:
   };
   const text = parsed?.ok ? parsed.data.detail?.trim() : '';
   return text ? { ok: true, text } : { ok: false, message: 'AI 응답에서 본문 초안을 읽지 못했습니다. 다시 만들어 주세요.' };
+}
+
+export function applyWritingDraftWithClarifications(current: import('../types/adr').AdrCase, text: string): import('../types/adr').AdrCase {
+  const questions = reconcileClarificationsForDocumentChange(normalizeClarificationQuestions(current.editQuestionItems, current.editQuestions), current.originalDetail ?? current.detail, text).questions;
+  return { ...applyA4WritingDraft(current, text), editQuestions: current.editQuestions, editQuestionItems: questions, clarificationCoverage: undefined, clarificationEnding: undefined };
 }

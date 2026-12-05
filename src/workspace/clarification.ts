@@ -1,0 +1,93 @@
+import type { ClarificationValue, EditQuestionItem } from '../types/adr';
+import { isDirectEntryOption } from '../utils/clarificationOptions';
+
+const clean = (s?: string) => (s ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
+const drug = (q: EditQuestionItem) => q.targetDrug;
+const adr = (q: EditQuestionItem) => q.targetAdr;
+const evidence = (q: EditQuestionItem) => q.evidenceQuote;
+/** Small deterministic digest; never stores source text. */
+export function clarificationCoverageFingerprint(text: string): string {
+  let a = 2166136261, b = 0x9e3779b9;
+  for (const ch of clean(text)) { a = Math.imul(a ^ ch.charCodeAt(0), 16777619); b = Math.imul(b ^ ch.charCodeAt(0), 2246822519); }
+  return `${(a >>> 0).toString(36)}-${(b >>> 0).toString(36)}`;
+}
+function identity(q: EditQuestionItem): string {
+  const scoped = q.slot && (drug(q) || adr(q)) && evidence(q);
+  return clarificationCoverageFingerprint(scoped ? [q.slot, drug(q), adr(q), evidence(q), q.purpose || q.question].map(clean).join('\u0000') : [q.question, evidence(q)].map(clean).join('\u0000'));
+}
+export function normalizeClarificationQuestions(items: EditQuestionItem[] = [], legacyStrings: string[] = []): EditQuestionItem[] {
+  const all: EditQuestionItem[] = [...items.filter(q => q && typeof q.question === 'string' && q.question.trim() && Array.isArray(q.options)), ...legacyStrings.filter(s => typeof s === 'string' && s.trim() && !items.some(q => clean(q.question) === clean(s))).map(question => ({ id: '', question, options: [] }))];
+  return all.map(q => ({ ...q, options: q.options.filter(option => !isDirectEntryOption(option)), id: `cq_${identity(q)}`, status: q.status || (q.resolved ? 'answered' : 'open') }));
+}
+export function mergeClarificationQuestions(previous: EditQuestionItem[], incoming: EditQuestionItem[]): EditQuestionItem[] {
+  const old = normalizeClarificationQuestions(previous), fresh = normalizeClarificationQuestions(incoming);
+  const merged = [...old];
+  for (const q of fresh) {
+    const index = merged.findIndex(p => identity(p) === identity(q));
+    if (index < 0) merged.push(q);
+    else { const p = merged[index]; const options = q.options.map(o => ({ ...o, preview: o.preview || p.options.find(old => old.value === o.value)?.preview })); const selected = p.options.find(o => o.value === p.selectedOption); if (selected && !options.some(o => o.value === selected.value)) options.push({ ...selected, preview: selected.preview }); for (const value of p.selectedOptions || []) { const saved = p.options.find(o => o.value === value); if (saved && !options.some(o => o.value === value)) options.push({ ...saved, preview: saved.preview }); } merged[index] = { ...q, id: p.id, status: p.status, resolved: p.resolved, selectedOption: p.selectedOption, selectedOptions: p.selectedOptions, answerValue: p.answerValue, answerSource: p.answerSource, supplementalQuote: p.supplementalQuote, supplemental: q.supplemental ?? p.supplemental, options }; }
+  }
+  return merged;
+}
+function update(items: EditQuestionItem[], id: string, patch: Partial<EditQuestionItem>) { return items.map(q => q.id === id ? { ...q, ...patch } : q); }
+export function setClarificationAnswer(items: EditQuestionItem[], id: string, selectedOption: string, answerValue?: ClarificationValue, selectedOptions?: string[]): EditQuestionItem[] {
+  return items.map(q => {
+    if (q.id !== id) return q;
+    const validated = q.options.find(o => o.value === selectedOption && o.structuredValue && answerValue && o.structuredValue.kind === answerValue.kind && o.structuredValue.value === answerValue.value)?.structuredValue;
+    const choices = q.slot === 'attribution' && q.allowMultiple && selectedOptions?.length ? [...new Set(selectedOptions.filter(value => q.options.some(option => option.value === value)))] : undefined;
+    return { ...q, status: 'answered', resolved: true, selectedOption, selectedOptions: choices?.length ? choices : undefined, answerValue: validated, answerSource: 'user' };
+  });
+}
+export function deferClarificationQuestion(items: EditQuestionItem[], id: string): EditQuestionItem[] { return update(items, id, { status: 'deferred', resolved: false }); }
+export function markClarificationUnknown(items: EditQuestionItem[], id: string): EditQuestionItem[] { return update(items, id, { status: 'unknown', resolved: true, selectedOption: undefined, selectedOptions: undefined, answerValue: undefined, answerSource: 'user' }); }
+export function orderClarificationQuestions(items: EditQuestionItem[]): EditQuestionItem[] {
+  const ranks = { reopened: 0, open: 1, deferred: 2, unknown: 3, answered: 4, not_applicable: 5 };
+  const impact = (q: EditQuestionItem) => /안전|safety/i.test(q.impact || '') ? 0 : /등급|grade/i.test(q.impact || '') ? 1 : 2;
+  return [...items].sort((a, b) => impact(a) - impact(b) || ranks[a.status || 'open'] - ranks[b.status || 'open']);
+}
+export function clarificationQueue(items: EditQuestionItem[], previousIds: string[], pinnedId: string | null) {
+  const ordered = orderClarificationQuestions(items);
+  const present = new Set(ordered.map(q => q.id));
+  const ids = previousIds.filter(id => present.has(id));
+  for (const q of ordered) if ((q.status === 'open' || q.status === 'reopened') && !ids.includes(q.id)) ids.push(q.id);
+  const active = ordered.find(q => q.id === pinnedId && q.status === 'answered' && ids.includes(q.id)) || ordered.find(q => q.status === 'open' || q.status === 'reopened');
+  return { ids, active, progress: active ? { current: ids.indexOf(active.id) + 1, total: ids.length } : undefined };
+}
+const sentences = (text: string) => text.normalize('NFKC').toLowerCase().split(/(?<=[.!?。])\s+|[\r\n]+/).map(clean).filter(Boolean);
+export function reconcileClarificationsForDocumentChange(items: EditQuestionItem[], before: string, after: string): { questions: EditQuestionItem[]; staleFacts: boolean; staleEvaluation: boolean; needsReview: boolean } {
+  if (clean(before) === clean(after)) return { questions: items, staleFacts: false, staleEvaluation: false, needsReview: false };
+  const old = sentences(before), current = sentences(after);
+  // Compare only sentence-ending punctuation as cosmetic; retain clinical punctuation inside sentences.
+  const cosmetic = (s: string) => clean(s).replace(/[.!?。]+$/g, '').trim();
+  const changed = [...old.filter(s => !current.some(t => cosmetic(s) === cosmetic(t))), ...current.filter(s => !old.some(t => cosmetic(s) === cosmetic(t)))];
+  if (!changed.length) return { questions: items, staleFacts: false, staleEvaluation: false, needsReview: false };
+  let needsReview = false, affected = false;
+  const questions = items.map(q => {
+    const quote = clean(evidence(q)), d = clean(drug(q)), a = clean(adr(q));
+    const entities = changed.filter(s => (d && s.includes(d)) || (a && s.includes(a)));
+    const slot = clean(q.slot);
+    const markers: Record<string, RegExp> = { withdrawal: /중단|중지|끊|재개|stop|withdraw|discontinu/i, dechallenge: /중단|중지|끊|호전|회복|악화|stop|withdraw|improv|worsen/i, rechallenge: /재투여|재복용|재시작|재발|rechallenge|re-expos/i, exposure: /투여|복용|처방|expos|administ|prescri/i, alternative_cause: /원인|기저|병용|감별|cause|disease|concomit/i };
+    const marker = markers[slot];
+    const adjacent = [old, current].some(sequence => sequence.some((s, index) => {
+      if (!changed.includes(s) || !marker?.test(s) || index === 0) return false;
+      const preceding = sequence[index - 1];
+      const matching = items.filter(item => {
+        const itemDrug = clean(drug(item)), itemAdr = clean(adr(item)), itemQuote = clean(evidence(item));
+        return (itemQuote && cosmetic(preceding).includes(cosmetic(itemQuote))) || (itemDrug && preceding.includes(itemDrug)) || (itemAdr && preceding.includes(itemAdr));
+      });
+      if (matching.length > 1 && matching.includes(q)) needsReview = true;
+      return matching.includes(q);
+    }));
+    const related = entities.some(s => !marker || marker.test(s)) || adjacent;
+    if (entities.length && marker && !related) needsReview = true;
+    const quoteLost = !!quote && clean(before).includes(quote) && !clean(after).includes(quote) && !current.some(s => cosmetic(s).includes(cosmetic(quote)));
+    if (related || quoteLost) {
+      affected = true;
+      if (quoteLost || (!d && !a)) needsReview = true;
+      return { ...q, status: 'reopened' as const, resolved: false };
+    }
+    if (!d && !a && !quote) needsReview = true;
+    return q;
+  });
+  return { questions, staleFacts: affected || needsReview, staleEvaluation: affected || needsReview, needsReview };
+}

@@ -136,3 +136,36 @@ describe('chatPrompt evidence injection', () => {
     expect(prompt).toContain('본문 처방의 정확한 전체 제품명을 우선 제안');
   });
 });
+
+test('edit and review request decision questions and fresh confirmed answers without changing write prompts', () => {
+  const base = { history: '', reportConfig: DEFAULT_REPORT_CONFIG, userRefs: [], pathBCases: [], curCase: syntheticCase };
+  for (const scope of ['edit', 'review'] as const) {
+    const prompt = buildReportSystemPrompt({ ...base, scope, confirmedAnswers: [{ id: 'a', question: '중단?', options: [], status: 'answered', selectedOption: '예' }, { id: 'b', question: '오래된 답?', options: [], status: 'reopened', selectedOption: '아니오' }] });
+    expect(prompt).toContain('questions'); expect(prompt).toContain('targetDrug'); expect(prompt).toContain('중단?'); expect(prompt).not.toContain('오래된 답?'); expect(prompt).toContain('[기존 검토의견 비교]');
+  }
+  expect(buildReportSystemPrompt({ ...base, scope: 'write' })).not.toContain('targetDrug');
+});
+
+test('fresh confirmed answers include provenance and supplemental context', () => {
+ const prompt = buildReportSystemPrompt({ history: '', scope: 'review', reportConfig: DEFAULT_REPORT_CONFIG, userRefs: [], pathBCases: [], curCase: syntheticCase, confirmedAnswers: [{ id: 'a', question: '중단?', options: [], status: 'answered', selectedOption: '예', answerSource: 'clinician', supplementalQuote: '추가 근거' }] });
+ expect(prompt).toContain('clinician'); expect(prompt).toContain('추가 근거');
+});
+
+test('review gives a complete questions JSON example the parser can consume', () => {
+ const prompt = buildReportSystemPrompt({ history: '', scope: 'review', reportConfig: DEFAULT_REPORT_CONFIG, userRefs: [], pathBCases: [], curCase: syntheticCase });
+ expect(prompt).toContain('"questions": [{ "question":');
+ expect(prompt).toContain('"options": [{ "label":');
+ expect(prompt).toContain('questions: []');
+});
+
+test('question metadata does not ask the model to assert an answer source', () => {
+ const prompt = buildReportSystemPrompt({ history: '', scope: 'review', reportConfig: DEFAULT_REPORT_CONFIG, userRefs: [], pathBCases: [], curCase: syntheticCase });
+ expect(prompt).not.toContain('evidenceQuote, source, supplemental');
+ expect(prompt).toContain('facts는 slot, value, source, evidence');
+});
+
+test('review asks safety and other separate concerns without inventing clinical facts', () => {
+ const prompt = buildReportSystemPrompt({ history: '', scope: 'review', reportConfig: DEFAULT_REPORT_CONFIG, userRefs: [], pathBCases: [], curCase: syntheticCase });
+ for (const slot of ['sae', 'attribution', 'conflict', 'history', 'onset', 'record_gap']) expect(prompt).toContain(slot);
+ expect(prompt).toContain('단회 투여 완료'); expect(prompt).toContain('활력징후'); expect(prompt).toContain('중대성은 빈 문자열'); expect(prompt).toContain('재투여는 모름');
+});

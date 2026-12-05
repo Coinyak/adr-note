@@ -1,3 +1,7 @@
+import { reviewOpenQuestions } from '../workspace/reviewSnapshot';
+import { EditQuestionsCard } from './EditQuestionsCard';
+import type { EditQuestionOption } from '../types/adr';
+import { clarificationQueue, normalizeClarificationQuestions, reconcileClarificationsForDocumentChange } from '../workspace/clarification';
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -88,6 +92,8 @@ interface A4WorkspaceProps {
   onUpdateCase: (updater: (prev: AdrCase) => AdrCase, pushUndo?: boolean) => void;
   onRunEdit: () => void;
   onRunReview: () => void;
+  onAnswerEditQuestion: (id: string, answer: string, option?: EditQuestionOption, source?: import('../types/adr').EditQuestionItem['answerSource'], quote?: string, selectedOptions?: string[]) => void;
+  onApplyAnswer: (id: string) => boolean;
   reviewBusy?: boolean;
   editBusy?: boolean;
   litBusy?: boolean;
@@ -139,6 +145,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   onUpdateCase,
   onRunEdit,
   onRunReview,
+  onAnswerEditQuestion,
+  onApplyAnswer,
   reviewBusy = false,
   editBusy = false,
   litBusy = false,
@@ -317,6 +325,14 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
     if (caret !== null) focusDetailAtOffset(caret);
   }, [editingDetailRaw]);
 
+  const [priorityAnswerId, setPriorityAnswerId] = React.useState<string | null>(null);
+  const [questionQueue, setQuestionQueue] = React.useState<{ caseId: string; ids: string[] }>({ caseId: '', ids: [] });
+  const orderedQuestions = normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions);
+  const { ids: queueIds, active: activeQuestion, progress: questionProgress } = clarificationQueue(orderedQuestions, questionQueue.caseId === curCase.id ? questionQueue.ids : [], questionQueue.caseId === curCase.id ? priorityAnswerId : null);
+  const queueKey = JSON.stringify(queueIds);
+  React.useEffect(() => {
+    setQuestionQueue(previous => previous.caseId === curCase.id && JSON.stringify(previous.ids) === queueKey ? previous : { caseId: curCase.id, ids: JSON.parse(queueKey) as string[] });
+  }, [curCase.id, queueKey]);
   const beginDetailEdit = (offset?: number) => {
     editingDetailModeRef.current = curStep === 1 ? 'write' : 'proofread';
     pendingCaretOffsetRef.current = typeof offset === 'number' ? offset : null;
@@ -333,15 +349,15 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
           detail: text,
           customDetailEdited: true,
           fixes: [],
-          editQuestions: [],
-          editQuestionItems: [],
+          editQuestionItems: reconcileClarificationsForDocumentChange(normalizeClarificationQuestions(p.editQuestionItems, p.editQuestions), p.originalDetail ?? p.detail, text).questions,
+          clarificationCoverage: undefined,
+          clarificationEnding: undefined,
           pendingProposals: [],
-          reviewedAt: undefined,
-          reviewedHash: undefined,
+                reviewedHash: undefined,
           aiCausalityNote: undefined,
         };
       }
-      return { ...p, detail: text, customDetailEdited: true };
+      return { ...p, detail: text, customDetailEdited: true, editQuestionItems: reconcileClarificationsForDocumentChange(normalizeClarificationQuestions(p.editQuestionItems, p.editQuestions), p.detail, text).questions, clarificationCoverage: undefined, clarificationEnding: undefined };
     }, pushUndo);
   };
   const rubyMode = curStep >= 2 && showRuby && visibleFixes.length > 0 && !editingDetailRaw;
@@ -517,10 +533,10 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                 type="button"
                 className={`step-pill ${curStep === st ? 'active' : curStep > st ? 'done' : ''}`}
                 onClick={() => {
-                  setStep(st);
+                  if (st !== 3 || (curCase.evalSummary.who !== '미평가' && reviewOpenQuestions(normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions)).length === 0)) setStep(st);
                   if (st === 2 && curCase.detail.trim() && curCase.fixes.length === 0) {
                     onRunEdit();
-                  } else if (st === 3 && curCase.evalSummary.who === '미평가') {
+                  } else if (st === 3 && (curCase.evalSummary.who === '미평가' || reviewOpenQuestions(normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions)).length > 0)) {
                     onRunReview();
                   }
                 }}
@@ -567,7 +583,6 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                 setStep(2);
                 if (curCase.detail.trim() && curCase.fixes.length === 0) onRunEdit();
               } else if (curStep === 2) {
-                setStep(3);
                 onRunReview();
               } else {
                 onRunReview();
@@ -1948,6 +1963,9 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         />
       )}
 
+      <div className="a4-clarification-dock">
+      {curStep >= 2 && activeQuestion && <EditQuestionsCard collapsible evidence={curCase.evidence} showChoicesOnAnswer progress={questionProgress} onNext={priorityAnswerId && orderedQuestions.some(q => q.status === 'open' || q.status === 'reopened') ? () => setPriorityAnswerId(null) : undefined} items={[activeQuestion]} editBusy={editBusy} onAnswerEditQuestion={(id, answer, option, source, quote, selectedOptions) => { setPriorityAnswerId(id); onAnswerEditQuestion(id, answer, option, source, quote, selectedOptions); }} onApplyAnswer={id => { if (onApplyAnswer(id)) setPriorityAnswerId(null); }} />}
+      </div>
     </section>
   );
 };

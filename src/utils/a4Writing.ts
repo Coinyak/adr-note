@@ -51,7 +51,6 @@ export function applyA4WritingDraft(current: AdrCase, text: string): AdrCase {
     editQuestions: [],
     editQuestionItems: [],
     pendingProposals: [],
-    reviewedAt: undefined,
     reviewedHash: undefined,
     aiCausalityNote: undefined,
   };

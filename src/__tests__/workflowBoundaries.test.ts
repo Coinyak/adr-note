@@ -2,7 +2,9 @@ import { describe, expect, test, vi } from 'vitest';
 import { createBlankCase } from '../data/seedCases';
 import { DEFAULT_WRITING_SETTINGS } from '../utils/a4Writing';
 import { buildAiProofreading, buildLocalProofreading } from '../workspace/proofreading';
-import { captureReviewSnapshot } from '../workspace/reviewSnapshot';
+import { reviewOpenQuestions } from '../workspace/reviewSnapshot';
+import { captureReviewSnapshot, reconcileCaseClarifications } from '../workspace/reviewSnapshot';
+import { normalizeClarificationQuestions } from '../workspace/clarification';
 import { planChatHistory } from '../workspace/chatHistory';
 import { prepareChatReport } from '../workspace/chatReport';
 import { applyReviewResponse, prepareReviewedCase } from '../workspace/reviewResult';
@@ -32,7 +34,9 @@ describe('workflow boundaries', () => {
     const source = createBlankCase();
     const changed = captureReviewSnapshot(source);
     expect(changed(source)).toBe(false);
+    expect(changed({ ...source, editQuestionItems: [{ id: 'q', question: '확인?', options: [], status: 'answered', selectedOption: '예' }] })).toBe(true);
     expect(changed({ ...source, title: '사용자가 변경' })).toBe(true);
+    expect(changed({ ...source, rawEmr: '새 원문' })).toBe(true);
     expect(changed({ ...source, evidence: [{ id: 'new' }] as unknown as typeof source.evidence })).toBe(true);
   });
 
@@ -77,4 +81,32 @@ describe('workflow boundaries', () => {
     expect(planChatHistory(thread, 'c2')).toEqual({ kind: 'new', messages: [] });
     expect(planChatHistory(thread, 'c2', 'u2')).toEqual({ kind: 'invalid-edit' });
   });
+});
+
+test('all document mutation paths reopen affected answers without disturbing unrelated changes', () => {
+ const source = createBlankCase();
+ source.detail = '약 A 투여 후 발진.'; source.rawEmr = source.detail;
+ source.suspectRows = [{ drug: '약 A', action: '미상' }, { drug: '약 B', action: '미상' }] as typeof source.suspectRows;
+ source.adrRows = [{ term: '발진' }] as typeof source.adrRows;
+ source.editQuestionItems = [{ id: 'q', question: '중단?', options: [], slot: 'withdrawal', targetDrug: '약 A', targetAdr: '발진', evidenceQuote: source.detail, status: 'answered', resolved: true }];
+ expect(reconcileCaseClarifications(source, { ...source, title: '제목' }).editQuestionItems?.[0].status).toBe('answered');
+ expect(reconcileCaseClarifications(source, { ...source, rawEmr: source.rawEmr + ' 약 A 중단함.' }).editQuestionItems?.[0].status).toBe('reopened');
+ const unrelated = { ...source, suspectRows: [source.suspectRows[0], { ...source.suspectRows[1], action: '투여중지' }] };
+ expect(reconcileCaseClarifications(source, unrelated).editQuestionItems?.[0].status).toBe('answered');
+ const related = { ...source, suspectRows: [{ ...source.suspectRows[0], action: '투여중지' }, source.suspectRows[1]] };
+ expect(reconcileCaseClarifications(source, related).editQuestionItems?.[0].status).toBe('reopened');
+ const id = normalizeClarificationQuestions(source.editQuestionItems)[0].id;
+ expect(reconcileCaseClarifications(source, related, id).editQuestionItems?.[0].status).toBe('answered');
+ source.editQuestionItems.push({ ...source.editQuestionItems[0], id: 'other', question: '중단 시점?', purpose: '시점' });
+ const withOther = reconcileCaseClarifications(source, related, id).editQuestionItems!;
+ expect(withOther.map(q => q.status)).toEqual(['answered', 'reopened']);
+});
+
+test('review gate distinguishes open questions from deferred or answered questions', () => {
+ const items = [
+  { id: 'a', question: '확인?', options: [], status: 'open' as const },
+  { id: 'b', question: '보류?', options: [], status: 'deferred' as const },
+  { id: 'c', question: '답변?', options: [], status: 'answered' as const },
+ ];
+ expect(reviewOpenQuestions(items).map(q => q.id)).toEqual(['a']);
 });

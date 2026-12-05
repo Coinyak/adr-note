@@ -1,5 +1,5 @@
 import type { AdrCase, ChatScope } from '../types/adr';
-import { applyA4WritingDraft } from '../utils/a4Writing';
+import { applyWritingDraftWithClarifications } from './writingDraft';
 import {
   applyStructuredProposal,
   buildStructuredProposals,
@@ -23,7 +23,7 @@ export function prepareChatReport(
   }
   if (data.detail) {
     working = scope === 'write'
-      ? applyA4WritingDraft(working, data.detail)
+      ? applyWritingDraftWithClarifications(working, data.detail)
       : { ...working, detail: data.detail, customDetailEdited: true, isBlank: false };
     appliedFields.push('상세내용');
   }
