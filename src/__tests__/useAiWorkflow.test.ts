@@ -2,7 +2,7 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import * as bridge from '../services/tauriBridge';
-import type { AdrCase, ChatThread, LlmConfig, PolicyMode, ReportConfig } from '../types/adr';
+import type { AdrCase, ChatScope, ChatThread, LlmConfig, PolicyMode, ReportConfig } from '../types/adr';
 import { DEFAULT_WRITING_SETTINGS } from '../utils/a4Writing';
 import { useAiWorkflow, type UseAiWorkflowOptions } from '../workspace/useAiWorkflow';
 import type { AdrJsonRetryResult } from '../workspace/usePhiGate';
@@ -256,6 +256,123 @@ describe('useAiWorkflow', () => {
 
     const resultValue = await run;
     expect(resultValue.superseded).toBe(true);
+    expect(updateCaseById).not.toHaveBeenCalled();
+  });
+
+  test('keeps editStatusMsg and editBusy intact when an older proofreading request settles late', async () => {
+    const first = deferred<AdrJsonRetryResult>();
+    const second = deferred<AdrJsonRetryResult>();
+    const callAi = vi.fn()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const { result } = setup({ callAiWithAdrJsonRetry: callAi });
+
+    let firstRun!: ReturnType<typeof result.current.runEditProofread>;
+    let secondRun!: ReturnType<typeof result.current.runEditProofread>;
+    act(() => { firstRun = result.current.runEditProofread(undefined, new AbortController().signal); });
+    act(() => { secondRun = result.current.runEditProofread(undefined, new AbortController().signal); });
+    expect(result.current.editBusy).toBe(true);
+
+    await act(async () => {
+      first.resolve({
+        live: { ok: false, offlinePreview: false, error: 'A 실패' } as unknown as AdrJsonRetryResult['live'],
+        parsed: null,
+      });
+      await firstRun;
+    });
+    expect(result.current.editBusy).toBe(true);
+    expect(result.current.editStatusMsg).toBe('맞춤법·임상 표현 첨삭 제안을 생성하는 중입니다…');
+
+    await act(async () => {
+      second.resolve({
+        live: { ok: false, offlinePreview: false, error: 'B 실패' } as unknown as AdrJsonRetryResult['live'],
+        parsed: null,
+      });
+      await secondRun;
+    });
+    expect(result.current.editBusy).toBe(false);
+    expect(result.current.editStatusMsg).toContain('B 실패');
+  });
+
+  test('does not overwrite editStatusMsg when a proofreading request is aborted', async () => {
+    const pending = deferred<AdrJsonRetryResult>();
+    const controller = new AbortController();
+    const { result } = setup({ callAiWithAdrJsonRetry: vi.fn(() => pending.promise) });
+
+    let run!: ReturnType<typeof result.current.runEditProofread>;
+    act(() => { run = result.current.runEditProofread(undefined, controller.signal); });
+    expect(result.current.editBusy).toBe(true);
+
+    act(() => controller.abort());
+    await act(async () => {
+      pending.resolve({
+        live: { ok: false, offlinePreview: false, error: '취소' } as unknown as AdrJsonRetryResult['live'],
+        parsed: null,
+      });
+      await run;
+    });
+
+    expect(result.current.editStatusMsg).toBe('맞춤법·임상 표현 첨삭 제안을 생성하는 중입니다…');
+    expect(result.current.editBusy).toBe(false);
+  });
+
+  test('does not abort in-flight work for an invalid edited-message request', async () => {
+    const pending = deferred<AdrJsonRetryResult>();
+    const { result, showToast } = setup({ callAiWithAdrJsonRetry: vi.fn(() => pending.promise) });
+
+    let editRun!: ReturnType<typeof result.current.runEditProofread>;
+    act(() => { editRun = result.current.runEditProofread(); });
+    expect(result.current.pendingMascotWork).toHaveLength(1);
+
+    await act(async () => {
+      await result.current.handleSendChat('수정 요청', [], [], [], { editedMessageId: 'missing-message' });
+    });
+
+    expect(showToast).toHaveBeenCalledWith('편집할 원래 메시지를 찾지 못했습니다.');
+    expect(result.current.pendingMascotWork).toHaveLength(1);
+    expect(result.current.pendingMascotWork[0].controller.signal.aborted).toBe(false);
+
+    await act(async () => {
+      pending.resolve({
+        live: { ok: false, offlinePreview: false, error: '테스트 종료' } as unknown as AdrJsonRetryResult['live'],
+        parsed: null,
+      });
+      await editRun;
+    });
+  });
+
+  test('does not update the case when the chat request is aborted during causality evaluation', async () => {
+    const ai = deferred<AdrJsonRetryResult>();
+    const applied = deferred<AdrCase>();
+    const apply = vi.fn(() => applied.promise);
+    const { result, curCase, updateCaseById } = setup({
+      chatScope: 'other' as unknown as ChatScope,
+      callAiWithAdrJsonRetry: vi.fn(() => ai.promise),
+      applyCaseCausalityFromFacts: apply,
+    });
+
+    let run!: Promise<void>;
+    act(() => { run = result.current.handleSendChat('보고서를 검토해 주세요', []); });
+
+    await act(async () => {
+      ai.resolve({
+        live: { ok: true, data: { reply: '', providerUsed: 'stub', phiMasked: false } } as unknown as AdrJsonRetryResult['live'],
+        parsed: { ok: true, cleanReply: '', data: {}, warnings: [] } as unknown as AdrJsonRetryResult['parsed'],
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(apply).toHaveBeenCalled();
+
+    const work = result.current.pendingMascotWork.find((item) => 'threadId' in item);
+    expect(work).toBeDefined();
+    act(() => work!.controller.abort());
+
+    await act(async () => {
+      applied.resolve(curCase);
+      await run;
+    });
+
     expect(updateCaseById).not.toHaveBeenCalled();
   });
 });

@@ -316,7 +316,9 @@ export function useAiWorkflow({
         signal,
       }, callAiWithAdrJsonRetry);
       const patch = result.patch;
-      if (patch && !signal.aborted && editId === editRequestSeq.current && curCaseIdRef.current === snap.id) {
+      const isLatestEdit =
+        !signal.aborted && editId === editRequestSeq.current && curCaseIdRef.current === snap.id;
+      if (patch && isLatestEdit) {
         updateCaseById(snap.id, (prev) => {
           if (changed(prev) || JSON.stringify(prev.fixes) !== fixesSnapshot) return prev;
           const questions = mergeClarificationQuestions(normalizeClarificationQuestions(prev.editQuestionItems, prev.editQuestions), patch.questions);
@@ -331,7 +333,7 @@ export function useAiWorkflow({
           lastStep: 2,
         }; });
       }
-      setEditStatusMsg(result.cleanReply);
+      if (isLatestEdit) setEditStatusMsg(result.cleanReply);
       const includeCards = patch && (result.cards === 'always' || (result.cards === 'if-fixes' && patch.fixes.length > 0));
       return {
         ok: result.ok,
@@ -346,7 +348,7 @@ export function useAiWorkflow({
       };
     } finally {
       stopMascotWork?.();
-      setEditBusy(false);
+      if (editId === editRequestSeq.current) setEditBusy(false);
     }
   };
 
@@ -888,6 +890,10 @@ export function useAiWorkflow({
     const historyPlan = planChatHistory(selectedThread, targetCaseId, options?.editedMessageId);
 
     if (options?.editedMessageId) {
+      if (historyPlan.kind === 'invalid-edit') {
+        showToast('편집할 원래 메시지를 찾지 못했습니다.');
+        return;
+      }
       const previousWork = pendingMascotWorkRef.current.filter((work) =>
         'threadId' in work ? work.threadId === selectedThread?.id : work.caseId === targetCaseId);
       if (previousWork.length > 0) {
@@ -896,10 +902,6 @@ export function useAiWorkflow({
         pendingMascotWorkRef.current = remainingWork;
         setPendingMascotWork(remainingWork);
         showToast('이전 작업을 중단하고 수정한 요청으로 새로 시작합니다.');
-      }
-      if (historyPlan.kind === 'invalid-edit') {
-        showToast('편집할 원래 메시지를 찾지 못했습니다.');
-        return;
       }
     }
 
@@ -1181,7 +1183,7 @@ export function useAiWorkflow({
       }
 
       if (controller.signal.aborted) { showToast('작업을 중단했습니다.'); return; }
-      const latestThreadMsgs =
+      let latestThreadMsgs =
         chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
 
       if (live.ok) {
@@ -1189,14 +1191,14 @@ export function useAiWorkflow({
           ? await verifyAnswerCitations(live.data.reply, [medicalTerms.drug, medicalTerms.reaction].filter((term): term is string => Boolean(term)), auditCitationsSafe, controller.signal)
           : [];
         if (controller.signal.aborted) return;
-        const currentThreadMsgs = chatThreadsRef.current.find((thread) => thread.id === threadId)?.messages ?? latestThreadMsgs;
+        latestThreadMsgs = chatThreadsRef.current.find((thread) => thread.id === threadId)?.messages ?? latestThreadMsgs;
         const medicalSources = sourceResult
           ? [...sourceResult.sources, ...citationSources, ...(sourceResult.sources.some((source) => source.url) ? [] : [medicalTerms.drug ? OFFICIAL_MEDICAL_GUIDE : OFFICIAL_HEALTH_GUIDE])]
           : undefined;
         if (readOnlyRequest) {
           const readOnlyReply = parseAdrUpdateResponse(live.data.reply).cleanReply || '응답을 확인했습니다.';
           commitMessagesToThread(threadId, [
-            ...currentThreadMsgs,
+            ...latestThreadMsgs,
             {
               id: `a_${crypto.randomUUID()}`,
               sender: 'ai',
@@ -1229,6 +1231,7 @@ export function useAiWorkflow({
           appliedFields.push(...report.appliedFields);
           if (effectiveScope !== 'write') {
             workingCase = await applyCaseCausalityFromFacts(workingCase, policy, undefined, { recomputePairs: !parsed.data.causality?.pairs?.length });
+            if (controller.signal.aborted) return;
             workingCase.timeline = buildTimelineFromCase(workingCase);
           }
           updateCaseById(targetCaseId, (current) => ({ ...workingCase, writingNotes: current.writingNotes }), true);
@@ -1237,8 +1240,9 @@ export function useAiWorkflow({
             showToast(`A4 보고서(${appliedFields.join(', ')})에 반영했습니다.`);
           }
         }
+        latestThreadMsgs = chatThreadsRef.current.find((thread) => thread.id === threadId)?.messages ?? latestThreadMsgs;
         commitMessagesToThread(threadId, [
-          ...currentThreadMsgs,
+          ...latestThreadMsgs,
           {
             id: `a_${Date.now()}`,
             sender: 'ai',

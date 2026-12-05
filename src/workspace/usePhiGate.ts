@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { sendLlmChatSafe } from '../services/tauriBridge';
 import type { LlmConfig, ProviderStatus } from '../types/adr';
 import { parseAdrUpdateResponse } from '../utils/adrUpdate';
@@ -55,6 +55,13 @@ export interface UsePhiGateOptions {
 export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
   const [pendingPhiConfirm, setPendingPhiConfirm] = useState<PendingPhiConfirm | null>(null);
   const pendingPhiResolveRef = useRef<((decision: PhiDecision) => void) | null>(null);
+
+  useEffect(() => () => {
+    if (pendingPhiResolveRef.current) {
+      pendingPhiResolveRef.current({ proceed: false, extraMaskTerms: [] });
+      pendingPhiResolveRef.current = null;
+    }
+  }, []);
 
   const requestPhiConfirmationIfNeeded = (opts: PhiConfirmationRequest): Promise<PhiDecision> => {
     if (!isCloudPhiConfirmNeeded(llmConfig, providerStatuses)) {

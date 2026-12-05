@@ -139,6 +139,24 @@ describe('usePhiGate', () => {
     expect(result.current.pendingPhiConfirm).toBeNull();
   });
 
+  test('resolves a pending confirmation as blocked when the hook unmounts', async () => {
+    const { result, unmount } = renderHook(() => usePhiGate({ llmConfig: cloudLlmConfig, providerStatuses: [] }));
+
+    let request!: ReturnType<typeof result.current.requestPhiConfirmationIfNeeded>;
+    act(() => {
+      request = result.current.requestPhiConfirmationIfNeeded({
+        actionLabel: '언마운트 요청',
+        previewText: '언마운트 미리보기',
+        patientNames: [],
+      });
+    });
+    expect(result.current.pendingPhiConfirm).not.toBeNull();
+
+    act(() => unmount());
+
+    await expect(request).resolves.toEqual({ proceed: false, extraMaskTerms: [] });
+  });
+
   test('skips the modal when the provider does not require cloud confirmation', async () => {
     const { result } = renderHook(() => usePhiGate({
       llmConfig: { ...cloudLlmConfig, provider: 'ollamaLocal' },
