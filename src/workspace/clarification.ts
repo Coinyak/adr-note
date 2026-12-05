@@ -1,5 +1,6 @@
 import type { ClarificationValue, EditQuestionItem } from '../types/adr';
 import { isDirectEntryOption } from '../utils/clarificationOptions';
+export { deriveDateGapQuestions } from '../utils/dateGaps';
 
 const clean = (s?: string) => (s ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
 const drug = (q: EditQuestionItem) => q.targetDrug;
@@ -12,6 +13,7 @@ export function clarificationCoverageFingerprint(text: string): string {
   return `${(a >>> 0).toString(36)}-${(b >>> 0).toString(36)}`;
 }
 function identity(q: EditQuestionItem): string {
+  if (q.key && q.key.trim()) return clarificationCoverageFingerprint(`key\u0000${clean(q.key)}`);
   const scoped = q.slot && (drug(q) || adr(q)) && evidence(q);
   return clarificationCoverageFingerprint(scoped ? [q.slot, drug(q), adr(q), evidence(q), q.purpose || q.question].map(clean).join('\u0000') : [q.question, evidence(q)].map(clean).join('\u0000'));
 }
@@ -29,6 +31,19 @@ export function mergeClarificationQuestions(previous: EditQuestionItem[], incomi
   }
   return merged;
 }
+/** Merge derived date questions and drop stale unresolved ones for rows that no longer need them. */
+export function mergeDerivedClarifications(previous: EditQuestionItem[], incoming: EditQuestionItem[], currentDerived: EditQuestionItem[], opts?: { keepReopened?: boolean; addDerived?: boolean }): EditQuestionItem[] {
+  const currentKeys = new Set(currentDerived.map(q => q.key).filter((key): key is string => !!key));
+  const kept = normalizeClarificationQuestions(previous).filter(q => {
+    if (!q.derived) return true;
+    if (q.status === 'unknown' || q.status === 'not_applicable') return true;
+    if (opts?.keepReopened && q.status === 'reopened') return true;
+    return !!q.key && currentKeys.has(q.key);
+  });
+  const filteredIncoming = incoming.filter(q => !q.derived || (!!q.key && currentKeys.has(q.key)));
+  const addedDerived = opts?.addDerived === false ? [] : currentDerived;
+  return mergeClarificationQuestions(kept, [...filteredIncoming, ...addedDerived]);
+}
 function update(items: EditQuestionItem[], id: string, patch: Partial<EditQuestionItem>) { return items.map(q => q.id === id ? { ...q, ...patch } : q); }
 export function setClarificationAnswer(items: EditQuestionItem[], id: string, selectedOption: string, answerValue?: ClarificationValue, selectedOptions?: string[]): EditQuestionItem[] {
   return items.map(q => {
@@ -39,7 +54,8 @@ export function setClarificationAnswer(items: EditQuestionItem[], id: string, se
   });
 }
 export function deferClarificationQuestion(items: EditQuestionItem[], id: string): EditQuestionItem[] { return update(items, id, { status: 'deferred', resolved: false }); }
-export function markClarificationUnknown(items: EditQuestionItem[], id: string): EditQuestionItem[] { return update(items, id, { status: 'unknown', resolved: true, selectedOption: undefined, selectedOptions: undefined, answerValue: undefined, answerSource: 'user' }); }
+export function markClarificationUnknown(items: EditQuestionItem[], id: string, label = '미상'): EditQuestionItem[] { return update(items, id, { status: 'unknown', resolved: true, selectedOption: label, selectedOptions: undefined, answerValue: undefined, answerSource: 'user' }); }
+export function markClarificationNotApplicable(items: EditQuestionItem[], id: string, label = '해당 없음'): EditQuestionItem[] { return update(items, id, { status: 'not_applicable', resolved: true, selectedOption: label, selectedOptions: undefined, answerValue: undefined, answerSource: 'user' }); }
 export function orderClarificationQuestions(items: EditQuestionItem[]): EditQuestionItem[] {
   const ranks = { reopened: 0, open: 1, deferred: 2, unknown: 3, answered: 4, not_applicable: 5 };
   const impact = (q: EditQuestionItem) => /안전|safety/i.test(q.impact || '') ? 0 : /등급|grade/i.test(q.impact || '') ? 1 : 2;
@@ -61,12 +77,14 @@ export function reconcileClarificationsForDocumentChange(items: EditQuestionItem
   const cosmetic = (s: string) => clean(s).replace(/[.!?。]+$/g, '').trim();
   const changed = [...old.filter(s => !current.some(t => cosmetic(s) === cosmetic(t))), ...current.filter(s => !old.some(t => cosmetic(s) === cosmetic(t)))];
   if (!changed.length) return { questions: items, staleFacts: false, staleEvaluation: false, needsReview: false };
+  const added = current.filter(s => !old.some(t => cosmetic(s) === cosmetic(t)));
+  const datePattern = /\d{1,4}\s*[-./년월일]|\d+\s*(?:일|주|개월|년)\s*(?:전|뒤|후|째)/;
   let needsReview = false, affected = false;
   const questions = items.map(q => {
     const quote = clean(evidence(q)), d = clean(drug(q)), a = clean(adr(q));
     const entities = changed.filter(s => (d && s.includes(d)) || (a && s.includes(a)));
     const slot = clean(q.slot);
-    const markers: Record<string, RegExp> = { withdrawal: /중단|중지|끊|재개|stop|withdraw|discontinu/i, dechallenge: /중단|중지|끊|호전|회복|악화|stop|withdraw|improv|worsen/i, rechallenge: /재투여|재복용|재시작|재발|rechallenge|re-expos/i, exposure: /투여|복용|처방|expos|administ|prescri/i, alternative_cause: /원인|기저|병용|감별|cause|disease|concomit/i };
+    const markers: Record<string, RegExp> = { withdrawal: /중단|중지|끊|재개|stop|withdraw|discontinu/i, dechallenge: /중단|중지|끊|호전|회복|악화|stop|withdraw|improv|worsen/i, rechallenge: /재투여|재복용|재시작|재발|rechallenge|re-expos/i, exposure: /투여|복용|처방|expos|administ|prescri/i, onset: /발현|발생|시작|onset/i, record_gap: /기록|누락|미상|불명|확인|종료|회복/i, sae: /중대|사망|치명|sae/i, alternative_cause: /원인|기저|병용|감별|cause|disease|concomit/i };
     const marker = markers[slot];
     const adjacent = [old, current].some(sequence => sequence.some((s, index) => {
       if (!changed.includes(s) || !marker?.test(s) || index === 0) return false;
@@ -80,8 +98,10 @@ export function reconcileClarificationsForDocumentChange(items: EditQuestionItem
     }));
     const related = entities.some(s => !marker || marker.test(s)) || adjacent;
     if (entities.length && marker && !related) needsReview = true;
+    const dateRelated = !!q.dateField && added.some(s => datePattern.test(s) && ((d && s.includes(d)) || (a && s.includes(a))));
+    if (dateRelated) needsReview = true;
     const quoteLost = !!quote && clean(before).includes(quote) && !clean(after).includes(quote) && !current.some(s => cosmetic(s).includes(cosmetic(quote)));
-    if (related || quoteLost) {
+    if (related || quoteLost || dateRelated) {
       affected = true;
       if (quoteLost || (!d && !a)) needsReview = true;
       return { ...q, status: 'reopened' as const, resolved: false };

@@ -15,47 +15,17 @@ import type {
   TimelineEvent,
 } from '../types/adr';
 
-export function getTodayIsoLocal(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
+import {
+  getTodayIsoLocal,
+  isDatePlaceholderValue,
+  isEndBeforeStart,
+  isValidDrugDate,
+  isValidIsoDate,
+} from './dateValidation';
+import { collectDateGapWarnings } from './dateGaps';
+export { getTodayIsoLocal, isEndBeforeStart, isValidDrugDate, isValidIsoDate } from './dateValidation';
 
-export function isValidIsoDate(val: string): boolean {
-  const trimmed = val.trim();
-  if (!trimmed) return true;
-  const m = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!m) return false;
-  const year = Number(m[1]);
-  const month = Number(m[2]);
-  const day = Number(m[3]);
-  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
-  const dt = new Date(Date.UTC(year, month - 1, day));
-  return (
-    dt.getUTCFullYear() === year &&
-    dt.getUTCMonth() === month - 1 &&
-    dt.getUTCDate() === day
-  );
-}
-
-export function isValidDrugDate(val: string): boolean {
-  const trimmed = val.trim();
-  const month = trimmed.match(/^(\d{4})-(\d{2})$/);
-  if (month) return Number(month[2]) >= 1 && Number(month[2]) <= 12;
-  return isValidIsoDate(trimmed);
-}
-
-export function isEndBeforeStart(start: string, end: string): boolean {
-  const s = start.trim();
-  const e = end.trim();
-  if (!s || !e) return false;
-  if (!isValidDrugDate(s) || !isValidDrugDate(e)) return false;
-  return e.slice(0, 7) < s.slice(0, 7) || (s.length === 10 && e.length === 10 && e < s);
-}
-
-export function collectCaseDateAndFieldWarnings(c: AdrCase): string[] {
+export function collectCaseDateAndFieldWarnings(c: AdrCase, todayIso: string = getTodayIsoLocal()): string[] {
   const warns: string[] = [];
   const weights = Array.from((c.detail || '').matchAll(/(?:체중|몸무게|weight)\s*[:：]?\s*(\d{1,3}(?:\.\d+)?)\s*kg/gi), (match) => Number(match[1]));
   const savedWeight = c.meta.find((field) => field.k === '체중')?.v.match(/\d{1,3}(?:\.\d+)?/);
@@ -63,10 +33,10 @@ export function collectCaseDateAndFieldWarnings(c: AdrCase): string[] {
   if (new Set(weights).size > 1) warns.push('체중 값이 서로 달라 확인이 필요합니다.');
   c.adrRows.forEach((r, idx) => {
     const label = !isPlaceholderText(r.term) ? r.term : `이상반응 ${idx + 1}행`;
-    if (r.startDate.trim() && !isValidIsoDate(r.startDate)) {
+    if (r.startDate.trim() && !isDatePlaceholderValue(r.startDate) && !isValidIsoDate(r.startDate)) {
       warns.push(`${label} 발현일("${r.startDate}") 형식이 유효하지 않습니다.`);
     }
-    if (r.endDate.trim() && !isValidIsoDate(r.endDate)) {
+    if (r.endDate.trim() && !isDatePlaceholderValue(r.endDate) && !isValidIsoDate(r.endDate)) {
       warns.push(`${label} 종료일("${r.endDate}") 형식이 유효하지 않습니다.`);
     }
     if (isEndBeforeStart(r.startDate, r.endDate)) {
@@ -78,10 +48,10 @@ export function collectCaseDateAndFieldWarnings(c: AdrCase): string[] {
   });
   c.suspectRows.forEach((r, idx) => {
     const label = !isPlaceholderText(r.drug) ? r.drug : `의심약 ${idx + 1}행`;
-    if (r.startDate.trim() && !isValidDrugDate(r.startDate)) {
+    if (r.startDate.trim() && !isDatePlaceholderValue(r.startDate) && !isValidDrugDate(r.startDate)) {
       warns.push(`${label} 시작일("${r.startDate}") 형식이 유효하지 않습니다.`);
     }
-    if (r.endDate.trim() && !isValidDrugDate(r.endDate)) {
+    if (r.endDate.trim() && !isDatePlaceholderValue(r.endDate) && !isValidDrugDate(r.endDate)) {
       warns.push(`${label} 종료일("${r.endDate}") 형식이 유효하지 않습니다.`);
     }
     if (isEndBeforeStart(r.startDate, r.endDate)) {
@@ -90,16 +60,17 @@ export function collectCaseDateAndFieldWarnings(c: AdrCase): string[] {
   });
   c.concomRows.forEach((r, idx) => {
     const label = !isPlaceholderText(r.drug) ? r.drug : `병용약 ${idx + 1}행`;
-    if (r.startDate.trim() && !isValidDrugDate(r.startDate)) {
+    if (r.startDate.trim() && !isDatePlaceholderValue(r.startDate) && !isValidDrugDate(r.startDate)) {
       warns.push(`${label} 시작일("${r.startDate}") 형식이 유효하지 않습니다.`);
     }
-    if (r.endDate.trim() && !isValidDrugDate(r.endDate)) {
+    if (r.endDate.trim() && !isDatePlaceholderValue(r.endDate) && !isValidDrugDate(r.endDate)) {
       warns.push(`${label} 종료일("${r.endDate}") 형식이 유효하지 않습니다.`);
     }
     if (isEndBeforeStart(r.startDate, r.endDate)) {
       warns.push(`${label} 종료일(${r.endDate})이 시작일(${r.startDate})보다 빠릅니다.`);
     }
   });
+  warns.push(...collectDateGapWarnings(c, todayIso));
   return warns;
 }
 
@@ -570,9 +541,10 @@ export function buildStructuredProposals(
   const normalizeDate = (value: string) => {
     const raw = value.trim();
     // "YYYY-MM-DD" 등을 문자 그대로 채워 넣은 자리표시는 빈 값으로 둔다.
-    if (/^[YMD]+[-/.][YMD]+[-/.][YMD]+$/i.test(raw)) return '';
+    if (isDatePlaceholderValue(raw)) return '';
     if (/^0{2,4}[-/.]0{1,2}[-/.]0{1,2}$/.test(raw)) return '';
     if (/^(알\s*수\s*없|미상|모름|불명|unknown)/i.test(raw)) return '';
+    if (/^\d{4}$/.test(raw)) return raw;
     const match = raw.match(/^(?:(\d{4})[-/.])?(\d{1,2})[-/.](\d{1,2})$/);
     if (!match) return raw;
     const [, year, month, day] = match;

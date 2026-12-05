@@ -1,6 +1,6 @@
 import { EditQuestionsCard } from './components/EditQuestionsCard';
 import { applyClarificationPreview } from './workspace/clarificationApply';
-import { normalizeClarificationQuestions, setClarificationAnswer } from './workspace/clarification';
+import { markClarificationNotApplicable, markClarificationUnknown, normalizeClarificationQuestions, setClarificationAnswer } from './workspace/clarification';
 import { applyWritingDraftWithClarifications } from './workspace/writingDraft';
 import { reviewOpenQuestions, clarificationBasis, reviewClarificationGaps } from './workspace/reviewSnapshot';
 import { useChatThreads } from './workspace/useChatThreads';
@@ -699,9 +699,17 @@ export const App: React.FC = () => {
   ) => {
     const answerValue = rawAnswer;
     if (!answerValue.trim()) return;
+    if (option?.focusTargetAriaLabel) {
+      handleJumpToField({ label: option.label, targetAriaLabel: option.focusTargetAriaLabel });
+      return;
+    }
     updateCurCase((p) => {
       const baseItems = normalizeClarificationQuestions(p.editQuestionItems, p.editQuestions);
-      const answered = setClarificationAnswer(baseItems, questionId, answerValue, option?.structuredValue, selectedOptions);
+      const answered = option?.resolution === 'unknown'
+        ? markClarificationUnknown(baseItems, questionId, option.label)
+        : option?.resolution === 'not_applicable'
+          ? markClarificationNotApplicable(baseItems, questionId, option.label)
+          : setClarificationAnswer(baseItems, questionId, answerValue, option?.structuredValue, selectedOptions);
       return { ...p, editQuestionItems: answered.map(item => item.id === questionId
         ? { ...item, answerSource: source, supplementalQuote: quote?.trim() || undefined }
         : item), clarificationEnding: undefined };

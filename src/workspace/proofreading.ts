@@ -1,15 +1,16 @@
 import type { AdrCase } from '../types/adr';
-import { mergeClarificationQuestions } from './clarification';
+import { deriveDateGapQuestions, mergeClarificationQuestions } from './clarification';
 import { buildFixSuggestionsFromDiff, buildStructuredProposals, detectDrugVariantMismatchQuestions, detectLocalStyleAndTypoFixes, type ParseAdrUpdateResult } from '../utils/adrUpdate';
+import { getTodayIsoLocal } from '../utils/dateValidation';
 
-export function buildLocalProofreading(source: string, snapshot: AdrCase, dictionary: string[]) {
+export function buildLocalProofreading(source: string, snapshot: AdrCase, dictionary: string[], todayIso: string = getTodayIsoLocal()) {
   return {
     fixes: detectLocalStyleAndTypoFixes(source, dictionary).filter((fix) => fix.type === 'spell' && fix.orig !== fix.sugg),
-    questions: detectDrugVariantMismatchQuestions(source, snapshot.rawEmr, []),
+    questions: [...detectDrugVariantMismatchQuestions(source, snapshot.rawEmr, []), ...deriveDateGapQuestions(snapshot, todayIso)],
   };
 }
 
-export function buildAiProofreading(source: string, snapshot: AdrCase, dictionary: string[], parsed: Extract<ParseAdrUpdateResult, { ok: true }>) {
+export function buildAiProofreading(source: string, snapshot: AdrCase, dictionary: string[], parsed: Extract<ParseAdrUpdateResult, { ok: true }>, todayIso: string = getTodayIsoLocal()) {
   const fixes = buildFixSuggestionsFromDiff(source, undefined, parsed.data.edits || [], dictionary)
     .filter((fix) => fix.orig !== fix.sugg && (fix.type === 'spell' || fix.id.startsWith('fx_ai_')))
     .map((fix) => fix.type === 'clinical'
@@ -18,6 +19,7 @@ export function buildAiProofreading(source: string, snapshot: AdrCase, dictionar
   const questions = [
     ...(parsed.data.questionItems || []),
     ...detectDrugVariantMismatchQuestions(source, snapshot.rawEmr, parsed.data.questionItems || []),
+    ...deriveDateGapQuestions(snapshot, todayIso),
   ];
   const attribution = mergeClarificationQuestions(snapshot.editQuestionItems || [], questions).filter(q => q.slot === 'attribution');
   const hasConfirmedSelection = (q: typeof attribution[number]) => q.status === 'answered' && q.allowMultiple && !!q.selectedOptions?.length && q.selectedOptions.every(value => q.options.some(option => option.value === value));

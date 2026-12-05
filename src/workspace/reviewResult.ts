@@ -8,7 +8,9 @@ import {
   type ParseAdrUpdateResult,
 } from '../utils/adrUpdate';
 import { parsePatientMetaFromText } from '../utils/ruleEngine';
+import { getTodayIsoLocal } from '../utils/dateValidation';
 import { preserveProposedSymptoms } from './chatProposals';
+import { deriveDateGapQuestions, mergeDerivedClarifications, normalizeClarificationQuestions } from './clarification';
 
 export function applyReviewResponse(source: AdrCase, parsed: Extract<ParseAdrUpdateResult, { ok: true }>) {
   let working = source;
@@ -58,14 +60,20 @@ export function applyReviewResponse(source: AdrCase, parsed: Extract<ParseAdrUpd
   };
 }
 
-export function prepareReviewedCase(working: AdrCase, confirmProposals: StructuredProposal[], reviewedAt: string): AdrCase {
+export function prepareReviewedCase(working: AdrCase, confirmProposals: StructuredProposal[], reviewedAt: string, todayIso: string = getTodayIsoLocal()): AdrCase {
   const timeline = buildTimelineFromCase(working);
   const preservedDoubts = working.evalSummary.doubts.filter(doubt => !doubt.id.startsWith('val_'));
-  const validationDoubts = collectCaseDateAndFieldWarnings(working)
+  const validationDoubts = collectCaseDateAndFieldWarnings(working, todayIso)
     .map((message, index) => ({ id: `val_${index}`, text: message, resolved: false }));
   const existing = working.pendingProposals || [];
   const added = confirmProposals.filter(proposal =>
     !existing.some(previous => previous.kind === proposal.kind && previous.summary === proposal.summary)
+  );
+  const derived = deriveDateGapQuestions(working, todayIso);
+  const questions = mergeDerivedClarifications(
+    normalizeClarificationQuestions(working.editQuestionItems, working.editQuestions),
+    derived,
+    derived
   );
   return {
     ...working,
@@ -76,6 +84,8 @@ export function prepareReviewedCase(working: AdrCase, confirmProposals: Structur
     aiCausalityNote: undefined,
     reviewedAt,
     pendingProposals: [...existing, ...added],
+    editQuestionItems: questions,
+    editQuestions: questions.map(question => question.question),
     evalSummary: {
       ...working.evalSummary,
       doubts: [...preservedDoubts, ...validationDoubts],

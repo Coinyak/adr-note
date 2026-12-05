@@ -1,8 +1,14 @@
 import type { AdrCase, ChatFieldJump, KaersAuditItem, KaersCompletenessAudit } from '../types/adr';
 import { isPlaceholderText } from './adrUpdate';
+import { isDatePlaceholderValue, isEndBeforeStart } from './dateValidation';
+import { resolveDateField, type DateField, type DateFieldResolution, type DateRowKind } from './dateGaps';
 
 function hasValue(val?: string | null): boolean {
   return Boolean(val && val.trim() && !isPlaceholderText(val));
+}
+
+function hasDateValue(val?: string | null): boolean {
+  return hasValue(val) && !isDatePlaceholderValue(val);
 }
 
 function isUnknownPlaceholder(val?: string | null): boolean {
@@ -17,11 +23,18 @@ function excerpt(text: string, maxLen = 58): string {
   return collapsed.length > maxLen ? `${collapsed.slice(0, maxLen - 1)}…` : collapsed;
 }
 
-function isIsoInverted(startRaw?: string, endRaw?: string): boolean {
-  const iso = /^\d{4}-\d{2}-\d{2}$/;
-  const start = startRaw?.trim() || '';
-  const end = endRaw?.trim() || '';
-  return iso.test(start) && iso.test(end) && end < start;
+function dateExcerpt(value: string, resolution: DateFieldResolution): string {
+  if (hasDateValue(value)) return value.trim();
+  if (resolution === 'confirmed_unknown') return '불명';
+  if (resolution === 'confirmed_not_applicable') return '해당 없음';
+  if (resolution === 'continued') return '복용 중';
+  return '미기재';
+}
+
+function hasResolvedDate(c: AdrCase, kind: DateRowKind, index: number): boolean {
+  return (['startDate', 'endDate'] as DateField[]).some(
+    (field) => resolveDateField(c, kind, index, field) !== 'filled'
+  );
 }
 
 function findMeta(c: AdrCase, keywords: string[]) {
@@ -33,7 +46,7 @@ function findMetaValue(c: AdrCase, keywords: string[]): string {
   return hit ? hit.v.trim() : '';
 }
 
-export function auditKaersCompleteness(curCase: AdrCase): KaersCompletenessAudit {
+export function auditKaersCompleteness(curCase: AdrCase, _todayIso?: string): KaersCompletenessAudit {
   const items: KaersAuditItem[] = [];
   const narrative = (curCase.detail || curCase.rawEmr || '').trim();
 
@@ -200,7 +213,7 @@ export function auditKaersCompleteness(curCase: AdrCase): KaersCompletenessAudit
   // 4. suspect_regimen (E2B G.k.4/8 · 탭 3)
   {
     let status: KaersAuditItem['status'] = 'missing';
-    let summary = '의심약 투여 시작일·조치·재투여 정보가 비어 있습니다.';
+    let summary = '의심약 투여기간·조치·재투여 정보가 비어 있습니다.';
     let evidenceLocation = validSuspects.length > 0 ? `5. 의심의약품 표 (${validSuspects.length}건)` : '5. 의심의약품 표 미기재';
     let evidenceExcerpt: string | undefined;
     let jumpTarget: ChatFieldJump | undefined;
@@ -209,17 +222,24 @@ export function auditKaersCompleteness(curCase: AdrCase): KaersCompletenessAudit
       jumpTarget = { label: '의심약 시작일 1 이동', targetAriaLabel: '의심약 시작일 1' };
     } else {
       const hasAny = validSuspects.some(
-        ({ row }) => hasValue(row.startDate) || hasValue(row.action) || hasValue(row.rechallenge)
+        ({ row }) =>
+          hasDateValue(row.startDate) || hasDateValue(row.endDate) || hasValue(row.action) || hasValue(row.rechallenge)
       );
-      const inverted = validSuspects.find(({ row }) => isIsoInverted(row.startDate, row.endDate));
-      const missingStart = validSuspects.find(({ row }) => !hasValue(row.startDate));
+      const inverted = validSuspects.find(({ row }) => isEndBeforeStart(row.startDate, row.endDate));
+      const missingStart = validSuspects.find(({ index }) => resolveDateField(curCase, 'suspect', index, 'startDate') === 'open');
+      const missingEnd = validSuspects.find(({ index }) => resolveDateField(curCase, 'suspect', index, 'endDate') === 'open');
       const missingAction = validSuspects.find(({ row }) => !hasValue(row.action));
       const missingRechallenge = validSuspects.find(({ row }) => !hasValue(row.rechallenge));
 
       evidenceExcerpt = excerpt(
         validSuspects
-          .map(({ row }) =>
-            [row.startDate || '시작일 미상', row.action || '조치 미상', row.rechallenge || '재투여 미상'].join(' / ')
+          .map(({ row, index }) =>
+            [
+              dateExcerpt(row.startDate, resolveDateField(curCase, 'suspect', index, 'startDate')),
+              dateExcerpt(row.endDate, resolveDateField(curCase, 'suspect', index, 'endDate')),
+              row.action || '조치 미상',
+              row.rechallenge || '재투여 미상',
+            ].join(' / ')
           )
           .join('; ')
       );
@@ -232,16 +252,20 @@ export function auditKaersCompleteness(curCase: AdrCase): KaersCompletenessAudit
         const rowNum = inverted.index + 1;
         summary = `의심약 ${rowNum}행의 종료일이 시작일보다 앞서 있습니다.`;
         jumpTarget = { label: `의심약 종료일 ${rowNum} 이동`, targetAriaLabel: `의심약 종료일 ${rowNum}` };
-      } else if (missingStart || missingAction || missingRechallenge) {
+      } else if (missingStart || missingEnd || missingAction || missingRechallenge) {
         status = 'partial';
         const missingFields: string[] = [];
         if (missingStart) missingFields.push('투여 시작일');
+        if (missingEnd) missingFields.push('투여 종료일');
         if (missingAction) missingFields.push('투여 조치');
         if (missingRechallenge) missingFields.push('재투여 여부');
         summary = `의심약 ${missingFields.join(', ')} 보완이 필요합니다.`;
         if (missingStart) {
           const n = missingStart.index + 1;
           jumpTarget = { label: `의심약 시작일 ${n} 이동`, targetAriaLabel: `의심약 시작일 ${n}` };
+        } else if (missingEnd) {
+          const n = missingEnd.index + 1;
+          jumpTarget = { label: `의심약 종료일 ${n} 이동`, targetAriaLabel: `의심약 종료일 ${n}` };
         } else if (missingAction) {
           jumpTarget = {
             label: `의심약 투여 조치 ${missingAction.index + 1} 이동`,
@@ -255,7 +279,9 @@ export function auditKaersCompleteness(curCase: AdrCase): KaersCompletenessAudit
         }
       } else {
         status = 'present';
-        summary = '의심약 투여 시작일·조치·재투여 여부가 모두 기재되었습니다.';
+        summary = validSuspects.some(({ index }) => hasResolvedDate(curCase, 'suspect', index))
+          ? '의심약 투여기간·조치·재투여 여부를 확인했습니다.'
+          : '의심약 투여기간·조치·재투여 여부가 모두 기재되었습니다.';
       }
     }
 
@@ -329,7 +355,7 @@ export function auditKaersCompleteness(curCase: AdrCase): KaersCompletenessAudit
   // 6. adr_timeline_outcome (E2B E.i.4/7 · 탭 4)
   {
     let status: KaersAuditItem['status'] = 'missing';
-    let summary = '이상반응 발현일·회복여부·조치 내역이 비어 있습니다.';
+    let summary = '이상반응 발현일·종료일·회복여부·조치 내역이 비어 있습니다.';
     let evidenceLocation = validAdrs.length > 0 ? `2. 이상반응 표 (${validAdrs.length}건)` : '2. 이상반응 표 미기재';
     let evidenceExcerpt: string | undefined;
     let jumpTarget: ChatFieldJump | undefined;
@@ -338,17 +364,24 @@ export function auditKaersCompleteness(curCase: AdrCase): KaersCompletenessAudit
       jumpTarget = { label: '이상반응 발현일 1 이동', targetAriaLabel: '이상반응 발현일 1' };
     } else {
       const hasAny = validAdrs.some(
-        ({ row }) => hasValue(row.startDate) || hasValue(row.outcome) || hasValue(row.action)
+        ({ row }) =>
+          hasDateValue(row.startDate) || hasDateValue(row.endDate) || hasValue(row.outcome) || hasValue(row.action)
       );
-      const inverted = validAdrs.find(({ row }) => isIsoInverted(row.startDate, row.endDate));
-      const missingStart = validAdrs.find(({ row }) => !hasValue(row.startDate));
+      const inverted = validAdrs.find(({ row }) => isEndBeforeStart(row.startDate, row.endDate));
+      const missingStart = validAdrs.find(({ index }) => resolveDateField(curCase, 'adr', index, 'startDate') === 'open');
+      const missingEnd = validAdrs.find(({ index }) => resolveDateField(curCase, 'adr', index, 'endDate') === 'open');
       const missingOutcome = validAdrs.find(({ row }) => !hasValue(row.outcome));
       const missingAction = validAdrs.find(({ row }) => !hasValue(row.action));
 
       evidenceExcerpt = excerpt(
         validAdrs
-          .map(({ row }) =>
-            [row.startDate || '발현일 미상', row.outcome || '결과 미상', row.action || '조치 미상'].join(' / ')
+          .map(({ row, index }) =>
+            [
+              dateExcerpt(row.startDate, resolveDateField(curCase, 'adr', index, 'startDate')),
+              dateExcerpt(row.endDate, resolveDateField(curCase, 'adr', index, 'endDate')),
+              row.outcome || '결과 미상',
+              row.action || '조치 미상',
+            ].join(' / ')
           )
           .join('; ')
       );
@@ -361,16 +394,20 @@ export function auditKaersCompleteness(curCase: AdrCase): KaersCompletenessAudit
         const n = inverted.index + 1;
         summary = `이상반응 ${n}행의 종료일이 발현일보다 앞서 있습니다.`;
         jumpTarget = { label: `이상반응 종료일 ${n} 이동`, targetAriaLabel: `이상반응 종료일 ${n}` };
-      } else if (missingStart || missingOutcome || missingAction) {
+      } else if (missingStart || missingEnd || missingOutcome || missingAction) {
         status = 'partial';
         const missingFields: string[] = [];
         if (missingStart) missingFields.push('발현일');
+        if (missingEnd) missingFields.push('종료일');
         if (missingOutcome) missingFields.push('회복여부');
         if (missingAction) missingFields.push('대증·조치');
         summary = `이상반응 ${missingFields.join(', ')} 보완이 필요합니다.`;
         if (missingStart) {
           const n = missingStart.index + 1;
           jumpTarget = { label: `이상반응 발현일 ${n} 이동`, targetAriaLabel: `이상반응 발현일 ${n}` };
+        } else if (missingEnd) {
+          const n = missingEnd.index + 1;
+          jumpTarget = { label: `이상반응 종료일 ${n} 이동`, targetAriaLabel: `이상반응 종료일 ${n}` };
         } else if (missingOutcome) {
           const n = missingOutcome.index + 1;
           jumpTarget = { label: `이상반응 회복여부 ${n} 이동`, targetAriaLabel: `이상반응 회복여부 ${n}` };
@@ -380,7 +417,9 @@ export function auditKaersCompleteness(curCase: AdrCase): KaersCompletenessAudit
         }
       } else {
         status = 'present';
-        summary = '이상반응 발현일·회복여부·조치 내역이 모두 기재되었습니다.';
+        summary = validAdrs.some(({ index }) => hasResolvedDate(curCase, 'adr', index))
+          ? '이상반응 발현일·종료일·회복여부·조치를 확인했습니다.'
+          : '이상반응 발현일·종료일·회복여부·조치 내역이 모두 기재되었습니다.';
       }
     }
 
