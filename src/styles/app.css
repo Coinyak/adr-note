@@ -1142,7 +1142,9 @@
   .eq-q-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
   .eq-q { font-size: 12px; font-weight: 600; color: var(--ink); line-height: 1.45; }
   .eq-source-links { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11px; }
-  .eq-source-links a { color: var(--ink-muted); text-decoration: underline; text-underline-offset: 2px; }
+  .eq-source-links a { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; font-weight: 500; }
+  .eq-source-links a:hover { color: var(--accent-hover); }
+  .eq-external-mark { margin-left: 2px; font-size: .92em; }
   .eq-reason { font-size: 11px; color: var(--ink-muted); line-height: 1.4; }
   .eq-opts { display: flex; flex-direction: column; gap: 6px; padding: 3px; min-width: 0; }
   .eq-answer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 3px; min-width: 0; }

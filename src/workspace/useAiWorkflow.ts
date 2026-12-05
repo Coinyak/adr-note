@@ -62,8 +62,6 @@ import {
 import {
   collectMedicalSourceTerms,
   isMedicalQuestion,
-  OFFICIAL_HEALTH_GUIDE,
-  OFFICIAL_MEDICAL_GUIDE,
   prepareMedicalSources,
   verifyAnswerCitations,
 } from '../utils/medicalSources';
@@ -1193,7 +1191,7 @@ export function useAiWorkflow({
         if (controller.signal.aborted) return;
         latestThreadMsgs = chatThreadsRef.current.find((thread) => thread.id === threadId)?.messages ?? latestThreadMsgs;
         const medicalSources = sourceResult
-          ? [...sourceResult.sources, ...citationSources, ...(sourceResult.sources.some((source) => source.url) ? [] : [medicalTerms.drug ? OFFICIAL_MEDICAL_GUIDE : OFFICIAL_HEALTH_GUIDE])]
+          ? [...sourceResult.sources, ...citationSources]
           : undefined;
         if (readOnlyRequest) {
           const readOnlyReply = parseAdrUpdateResponse(live.data.reply).cleanReply || '응답을 확인했습니다.';
