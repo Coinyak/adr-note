@@ -1192,6 +1192,7 @@
   .eq-selected-note { font-size: 11px; color: var(--green); }
   .eq-footer { margin-top: 9px; display: flex; justify-content: flex-end; }
   .eq-dock-footer { gap: 6px; align-items: center; }
+  .eq-dock-footer .eq-previous { margin-right: auto; }
   .detail-proposal-card {
     border-color: color-mix(in srgb, var(--green) 42%, var(--border));
     background: color-mix(in srgb, var(--green-bg) 22%, var(--surface));

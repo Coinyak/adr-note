@@ -254,6 +254,20 @@ test('dock waits for a multi selection to be saved and then offers the next acti
   expect(next).toHaveBeenCalledOnce();
 });
 
+test('dock can return to the previous question', () => {
+  const previous = vi.fn();
+  render(<EditQuestionsCard dock items={[question]} editBusy={false} onAnswerEditQuestion={vi.fn()} onPrevious={previous} />);
+  fireEvent.click(screen.getByRole('button', { name: '이전' }));
+  expect(previous).toHaveBeenCalledOnce();
+});
+
+test('dock keeps the previous action beside the preview actions', () => {
+  const item = { ...question, status: 'answered' as const, resolved: true, selectedOption: '선택' };
+  render(<EditQuestionsCard dock items={[item]} editBusy={false} onAnswerEditQuestion={vi.fn()} onPrevious={vi.fn()} onApplyAnswer={vi.fn(() => true)} onNext={vi.fn()} />);
+  expect(screen.getByRole('button', { name: '이전' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '적용 후 다음' })).toBeInTheDocument();
+});
+
 test('non-dock cards keep the full list and the inline apply button', () => {
   const item = { ...question, status: 'answered' as const, resolved: true, selectedOption: '선택' };
   render(<EditQuestionsCard items={[{ ...item, id: 'q1' }, { ...item, id: 'q2' }]} editBusy={false} onAnswerEditQuestion={vi.fn()} onApplyAnswer={vi.fn()} />);

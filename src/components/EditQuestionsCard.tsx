@@ -15,10 +15,11 @@ export const EditQuestionsCard: React.FC<{
   bare?: boolean;
   dock?: boolean;
   onNext?: () => void;
+  onPrevious?: () => void;
   showChoicesOnAnswer?: boolean;
   collapsible?: boolean;
   evidence?: AdrCase['evidence'];
-}> = ({ items, editBusy, onAnswerEditQuestion, onRerunEditWithAnswers, onApplyAnswer, progress, bare = false, dock = false, onNext, showChoicesOnAnswer = false, collapsible = false, evidence }) => {
+}> = ({ items, editBusy, onAnswerEditQuestion, onRerunEditWithAnswers, onApplyAnswer, progress, bare = false, dock = false, onNext, onPrevious, showChoicesOnAnswer = false, collapsible = false, evidence }) => {
   const [customDrafts, setCustomDrafts] = React.useState<Record<string, string>>({});
   const [multiDrafts, setMultiDrafts] = React.useState<Record<string, string[]>>({});
   const [collapsed, setCollapsed] = React.useState(false);
@@ -89,6 +90,9 @@ export const EditQuestionsCard: React.FC<{
     if (!entry) return null;
     const { item, answered, preview } = entry;
     const buttons: React.ReactNode[] = [];
+    if (onPrevious) {
+      buttons.push(<button key="previous" type="button" className="btn-xs eq-previous" onClick={onPrevious}>이전</button>);
+    }
     if (answered && preview && onApplyAnswer) {
       buttons.push(
         <button key="apply" type="button" className="btn-xs primary" onClick={() => { const applied = onApplyAnswer(item.id); if (applied !== false) onNext?.(); }}>{onNext ? '적용 후 다음' : '적용'}</button>
