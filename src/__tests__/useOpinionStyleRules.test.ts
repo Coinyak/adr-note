@@ -1,0 +1,359 @@
+import { act, cleanup, renderHook } from '@testing-library/react';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
+import * as bridge from '../services/tauriBridge';
+import type { PersistedSettings } from '../services/tauriBridge';
+import type {
+  AdrCase,
+  LlmConfig,
+  PolicyMode,
+  ProviderStatus,
+  ReportConfig,
+} from '../types/adr';
+import type { OpinionStylePreviewResult, StyleInvarianceCheck } from '../utils/opinionStyle';
+import {
+  useOpinionStyleRules,
+  type AdrJsonRetryResult,
+  type EvaluationProfileDraft,
+  type UseOpinionStyleRulesOptions,
+} from '../workspace/useOpinionStyleRules';
+
+const baseLlmConfig: LlmConfig = {
+  provider: 'auto',
+  model: '',
+  ollamaLocalUrl: 'http://127.0.0.1:11434',
+  ollamaCloudUrl: 'https://ollama.com',
+  customBaseUrl: '',
+  maskPhiForCloud: true,
+  confirmPhiBeforeSend: false,
+  enabledProviders: [],
+  visibleModels: {},
+  reasoningEffort: 'auto',
+};
+
+const providerStatus: ProviderStatus = {
+  id: 'ollamaLocal',
+  label: 'Ollama 로컬',
+  category: 'ollama',
+  installed: true,
+  available: true,
+  detail: '합성 연결',
+  models: ['synthetic-model'],
+};
+
+const passingCheck: StyleInvarianceCheck = {
+  ok: true,
+  violations: [],
+  warnings: [],
+  metrics: { beforeChars: 12, afterChars: 12, beforeSentences: 1, afterSentences: 1 },
+};
+
+function makeCase(overrides: Partial<AdrCase> = {}): AdrCase {
+  return {
+    ...createBlankCase(),
+    id: 'case_synthetic',
+    patientName: '합성환자',
+    opinion: '원래 검토의견입니다.',
+    customOpinionEdited: true,
+    showOpinion: true,
+    ...overrides,
+  };
+}
+
+function makeConfig(overrides: Partial<ReportConfig> = {}): ReportConfig {
+  return { ...DEFAULT_REPORT_CONFIG, ...overrides };
+}
+
+function makeSettings(reportConfig: ReportConfig): PersistedSettings {
+  return {
+    onboardingDone: true,
+    policy: 'clinical',
+    llmConfig: baseLlmConfig,
+    reportConfig,
+    chatThreads: [],
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => { resolve = res; });
+  return { promise, resolve };
+}
+
+function setup(overrides: Partial<UseOpinionStyleRulesOptions> = {}) {
+  const currentCase = overrides.curCase ?? makeCase();
+  const settingsRef = overrides.latestSettingsRef
+    ?? { current: makeSettings(overrides.reportConfig ?? DEFAULT_REPORT_CONFIG) };
+  const evaluationWorkSeq = overrides.evaluationWorkSeq ?? { current: 0 };
+  const setPolicy = vi.fn((_policy: PolicyMode) => {});
+  const setReportConfig = vi.fn((_next: ReportConfig) => {});
+  const persistSettings = vi.fn((patch: Partial<PersistedSettings> = {}) => {
+    settingsRef.current = { ...settingsRef.current, ...patch };
+  });
+  const updateCaseById = vi.fn((
+    _id: string,
+    _updater: (prev: AdrCase) => AdrCase,
+    _pushUndo?: boolean,
+  ) => {});
+  const rewriteCasesLocal = vi.fn((_rewrite: (item: AdrCase) => AdrCase) => {});
+  const showToast = vi.fn((_message: string) => {});
+  const applyCaseCausalityFromFacts = vi.fn(async (
+    target: AdrCase,
+    _policy: PolicyMode,
+    _extraPatch?: Partial<AdrCase>,
+    _opts?: { recomputePairs?: boolean; onProgress?: (message: string) => void },
+  ) => target);
+  const callAiWithAdrJsonRetry = vi.fn();
+  const requestPhiConfirmationIfNeeded = vi.fn(async (
+    _opts: { actionLabel: string; previewText: string; patientNames: string[]; signal?: AbortSignal },
+  ) => ({ proceed: true, extraMaskTerms: [] as string[] }));
+
+  const props: UseOpinionStyleRulesOptions = {
+    reportConfig: DEFAULT_REPORT_CONFIG,
+    setPolicy,
+    setReportConfig,
+    latestSettingsRef: settingsRef,
+    persistSettings,
+    curCase: currentCase,
+    getCaseById: vi.fn((id: string) => (id === currentCase.id ? currentCase : undefined)),
+    updateCaseById,
+    rewriteCasesLocal,
+    evaluationWorkSeq,
+    trackBackgroundWork: async <T,>(work: () => Promise<T>) => work(),
+    applyCaseCausalityFromFacts,
+    callAiWithAdrJsonRetry,
+    requestPhiConfirmationIfNeeded,
+    llmConfig: baseLlmConfig,
+    providerStatuses: [providerStatus],
+    showToast,
+    ...overrides,
+  };
+
+  const view = renderHook(() => useOpinionStyleRules(props));
+  return {
+    ...view,
+    props,
+    currentCase,
+    settingsRef,
+    evaluationWorkSeq,
+    setPolicy,
+    setReportConfig,
+    persistSettings,
+    updateCaseById,
+    rewriteCasesLocal,
+    showToast,
+  };
+}
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe('useOpinionStyleRules', () => {
+  test('applies a case-scoped style rule and undo restores the opinion and scope', () => {
+    const { result, currentCase, persistSettings, updateCaseById } = setup();
+
+    act(() => {
+      result.current.handleApplyOpinionStyle({
+        nextOpinion: '수정된 검토의견입니다.',
+        prevOpinion: currentCase.opinion,
+        ruleText: '한 문단으로 씁니다.',
+        scope: 'case',
+        check: passingCheck,
+      });
+    });
+
+    expect(updateCaseById).toHaveBeenCalledTimes(1);
+    expect(result.current.reportScopedRulesByCase[currentCase.id]).toEqual(['한 문단으로 씁니다.']);
+    expect(result.current.styleRuleUndo).toMatchObject({
+      caseId: currentCase.id,
+      scope: 'case',
+      addedToScope: true,
+    });
+    expect(persistSettings).not.toHaveBeenCalled();
+
+    act(() => {
+      result.current.handleUndoOpinionStyle();
+    });
+
+    expect(updateCaseById).toHaveBeenCalledTimes(2);
+    const restore = updateCaseById.mock.calls[1][1] as (prev: AdrCase) => AdrCase;
+    const restored = restore(makeCase());
+    expect(restored.opinion).toBe(currentCase.opinion);
+    expect(restored.customOpinionEdited).toBe(true);
+    expect(result.current.reportScopedRulesByCase[currentCase.id]).toEqual([]);
+    expect(result.current.styleRuleUndo).toBeNull();
+  });
+
+  test('persists a global rule against the latest saved report config', () => {
+    const latest = makeConfig({
+      ending: 'polite',
+      customRules: [{ id: 'cr_existing', text: '기존 규칙', enabled: true }],
+    });
+    const { result, persistSettings, setReportConfig } = setup({
+      latestSettingsRef: { current: makeSettings(latest) },
+    });
+
+    act(() => {
+      result.current.handleApplyOpinionStyle({
+        nextOpinion: '원래 검토의견입니다.',
+        prevOpinion: '원래 검토의견입니다.',
+        ruleText: '새 규칙',
+        scope: 'global',
+        check: passingCheck,
+      });
+    });
+
+    const patch = persistSettings.mock.calls[0][0] as Partial<PersistedSettings>;
+    expect(patch.reportConfig).toBeDefined();
+    expect(patch.reportConfig?.ending).toBe('polite');
+    expect(patch.reportConfig?.customRules.map((rule) => rule.text)).toEqual(['기존 규칙', '새 규칙']);
+    expect(setReportConfig).toHaveBeenCalledWith(patch.reportConfig);
+  });
+
+  test('undo removes a persisted global rule from the latest config', () => {
+    const latest = makeConfig({
+      customRules: [{ id: 'cr_existing', text: '기존 규칙', enabled: true }],
+    });
+    const { result, persistSettings } = setup({
+      latestSettingsRef: { current: makeSettings(latest) },
+    });
+
+    act(() => {
+      result.current.handleApplyOpinionStyle({
+        nextOpinion: '원래 검토의견입니다.',
+        prevOpinion: '원래 검토의견입니다.',
+        ruleText: '새 규칙',
+        scope: 'global',
+        check: passingCheck,
+      });
+    });
+    expect(
+      (persistSettings.mock.calls[0][0] as Partial<PersistedSettings>).reportConfig?.customRules
+        .map((rule) => rule.text),
+    ).toEqual(['기존 규칙', '새 규칙']);
+
+    act(() => {
+      result.current.handleUndoOpinionStyle();
+    });
+
+    expect(
+      (persistSettings.mock.calls[1][0] as Partial<PersistedSettings>).reportConfig?.customRules
+        .map((rule) => rule.text),
+    ).toEqual(['기존 규칙']);
+  });
+
+  test('falls back to the local preview when the AI reply is unusable', async () => {
+    const ai = deferred<AdrJsonRetryResult>();
+    const callAi = vi.fn(() => ai.promise);
+    const { result } = setup({ callAiWithAdrJsonRetry: callAi });
+    const base = '첫 번째 문장입니다. 두 번째 문장입니다. 세 번째 문장입니다. 네 번째 문장입니다.';
+
+    let previewPromise!: Promise<OpinionStylePreviewResult>;
+    act(() => {
+      previewPromise = result.current.handlePreviewOpinionStyle('3문장 이내로 줄입니다.', base);
+    });
+    expect(result.current.opinionStyleBusy).toBe(true);
+
+    await act(async () => {
+      ai.resolve({
+        live: { ok: false, offlinePreview: true, error: '오프라인' } as unknown as AdrJsonRetryResult['live'],
+        parsed: null,
+      });
+      await previewPromise;
+    });
+
+    const preview = await previewPromise;
+    expect(preview.source).toBe('local');
+    expect(preview.ok).toBe(true);
+    expect(preview.error).toContain('오프라인');
+    expect(result.current.opinionStyleBusy).toBe(false);
+  });
+
+  test('reports a rule-suggestion send failure and clears the busy state', async () => {
+    vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: false,
+      offlinePreview: false,
+      error: '연결 실패',
+    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    const { result } = setup();
+
+    let response: { candidates: unknown[]; error?: string } | undefined;
+    await act(async () => {
+      response = await result.current.handleSuggestRulesFromDiff('수정 전 의견입니다.', '수정 후 의견입니다.');
+    });
+
+    expect(response?.candidates).toEqual([]);
+    expect(response?.error).toContain('연결 실패');
+    expect(result.current.ruleSuggestBusy).toBe(false);
+  });
+
+  test('persists policy and reportConfig together when applying an evaluation profile draft', async () => {
+    const draft: EvaluationProfileDraft = {
+      policy: 'strict',
+      criteria: '새 평가 기준',
+      styleRules: ['새 문체 규칙'],
+      evalTools: { who: true, kor: true, naranjo: false, ctcae: true },
+      opinionParts: { ...DEFAULT_REPORT_CONFIG.opinionParts },
+      ending: 'polite',
+      profileId: null,
+    };
+    const { result, setPolicy, setReportConfig, persistSettings } = setup();
+
+    await act(async () => {
+      await result.current.handleApplyEvaluationConfig(draft);
+    });
+
+    expect(setPolicy).toHaveBeenCalledWith('strict');
+    expect(setReportConfig).toHaveBeenCalledTimes(1);
+    const patch = persistSettings.mock.calls[0][0] as Partial<PersistedSettings>;
+    expect(patch.policy).toBe('strict');
+    expect(patch.reportConfig).toBe(setReportConfig.mock.calls[0][0]);
+  });
+
+  test('ignores an out-of-order async evaluation response', async () => {
+    const first = deferred<AdrCase>();
+    const second = deferred<AdrCase>();
+    const apply = vi.fn()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const { result, currentCase, updateCaseById } = setup({ applyCaseCausalityFromFacts: apply });
+
+    let firstCall!: Promise<void>;
+    let secondCall!: Promise<void>;
+    act(() => { firstCall = result.current.handleChangePolicy('clinical'); });
+    act(() => { secondCall = result.current.handleChangePolicy('strict'); });
+
+    await act(async () => {
+      second.resolve(currentCase);
+      await secondCall;
+    });
+    expect(updateCaseById).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      first.resolve(currentCase);
+      await firstCall;
+    });
+    expect(updateCaseById).toHaveBeenCalledTimes(1);
+  });
+
+  test('ignores a policy evaluation superseded by a newer shared review work id', async () => {
+    const pending = deferred<AdrCase>();
+    const apply = vi.fn(() => pending.promise);
+    const { result, currentCase, updateCaseById, evaluationWorkSeq } = setup({
+      applyCaseCausalityFromFacts: apply,
+    });
+
+    let call!: Promise<void>;
+    act(() => { call = result.current.handleChangePolicy('strict'); });
+    act(() => { evaluationWorkSeq.current += 1; });
+
+    await act(async () => {
+      pending.resolve(currentCase);
+      await call;
+    });
+
+    expect(updateCaseById).not.toHaveBeenCalled();
+  });
+});

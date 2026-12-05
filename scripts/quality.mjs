@@ -9,7 +9,7 @@ export const areas = Object.fromEntries(Object.entries({
   review: ['평가 방식과 근거', ['workspace', 'evalChecklist', 'pairEval', 'workflowBoundaries']],
   chat: ['채팅 입력', ['workspace', 'chatActions', 'chatPrompt', 'workflowBoundaries']],
   privacy: ['오프라인 PHI 비식별화 · 전송 전 확인', ['phiMask', 'workspace']],
-  settings: ['간편 설정', ['reportConfig', 'workspace', 'useAppSettings']],
+  settings: ['간편 설정', ['reportConfig', 'workspace', 'useAppSettings', 'useOpinionStyleRules']],
   persistence: ['저장과 업데이트', ['workspace', 'reportConfig', 'persistence', 'caseWorkspacePersistence']],
   clinical: ['평가 방식과 근거', ['evalChecklist', 'pairEval', 'ruleEngine']],
   timeline: ['타임라인과 문헌', ['adrUpdate']],
