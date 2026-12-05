@@ -1,14 +1,6 @@
 import type { CitationAuditItem, LiteratureItem } from '../types/adr';
 import { BUILTIN_KO_EN_GENERIC_MAP } from './drugQuery';
 
-export const OFFICIAL_MEDICAL_GUIDE = {
-  label: '식약처 · 공식 검색 안내',
-  url: 'https://nedrug.mfds.go.kr/',
-};
-export const OFFICIAL_HEALTH_GUIDE = {
-  label: 'MedlinePlus · 공식 검색 안내',
-  url: 'https://medlineplus.gov/',
-};
 export interface MedicalSource { label: string; url?: string }
 
 type Concept = { pattern: RegExp; term: string };
@@ -46,12 +38,12 @@ export function safeMedicalSourceUrl(url?: string): string | undefined {
     if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port || parsed.hash) return undefined;
     if (parsed.hostname === 'pubmed.ncbi.nlm.nih.gov' && /^\/\d{5,9}\/?$/.test(parsed.pathname) && !parsed.search) return parsed.href;
     if (parsed.hostname === 'doi.org' && /^\/10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+$/.test(parsed.pathname) && !parsed.search) return parsed.href;
-    if (parsed.hostname === 'nedrug.mfds.go.kr' && parsed.pathname === '/' && !parsed.search) return parsed.href;
-    if (parsed.hostname === 'nedrug.mfds.go.kr' && parsed.pathname === '/searchDrug' && [...parsed.searchParams.keys()].every((key) => key === 'itemName') && DRUGS.some(([, generic]) => generic === parsed.searchParams.get('itemName'))) return parsed.href;
+    if (parsed.hostname === 'www.who.int' && parsed.pathname === '/publications/m/item/WHO-causality-assessment' && !parsed.search) return parsed.href;
+    if (parsed.hostname === 'www.fda.gov' && parsed.pathname === '/safety/reporting-serious-problems-fda/what-serious-adverse-event/' && !parsed.search) return parsed.href;
     if (parsed.hostname === 'api.fda.gov' && parsed.pathname === '/drug/label.json' && [...parsed.searchParams.keys()].every((key) => key === 'search') && /^id:"[a-f0-9-]{36}"$/i.test(parsed.searchParams.get('search') || '')) return parsed.href;
     if (parsed.hostname === 'www.health.kr' && /^\/(?:drug\/(?:\d{13}|A[0-9A-Z]{12})|drug-info\/ingredient\/I\d{6})$/.test(parsed.pathname) && !parsed.search) return parsed.href;
     if (parsed.hostname === 'dailymed.nlm.nih.gov' && parsed.pathname === '/dailymed/drugInfo.cfm' && [...parsed.searchParams.keys()].length === 1 && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(parsed.searchParams.get('setid') || '')) return parsed.href;
-    if (parsed.hostname === 'medlineplus.gov' && ['', '/', '/headache.html', '/rashes.html', '/nauseaandvomiting.html', '/anaphylaxis.html'].includes(parsed.pathname) && !parsed.search) return parsed.href;
+    if (parsed.hostname === 'medlineplus.gov' && ['/headache.html', '/rashes.html', '/nauseaandvomiting.html', '/anaphylaxis.html'].includes(parsed.pathname) && !parsed.search) return parsed.href;
     return undefined;
   } catch { return undefined; }
 }

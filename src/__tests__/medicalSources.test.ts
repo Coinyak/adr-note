@@ -19,6 +19,16 @@ describe('medical source lookup', () => {
     expect(safeMedicalSourceUrl('https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=12345678-1234-1234-1234-123456789abc')).toBeTruthy();
     expect(safeMedicalSourceUrl('https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=12345678-1234-1234-1234-123456789abc&name=patient')).toBeUndefined();
   });
+  it('rejects site roots, index pages, and generic drug search urls', () => {
+    expect(safeMedicalSourceUrl('https://nedrug.mfds.go.kr/')).toBeUndefined();
+    expect(safeMedicalSourceUrl('https://medlineplus.gov/')).toBeUndefined();
+    expect(safeMedicalSourceUrl('https://medlineplus.gov/healthtopics.html')).toBeUndefined();
+    expect(safeMedicalSourceUrl('https://nedrug.mfds.go.kr/searchDrug?itemName=vancomycin')).toBeUndefined();
+    expect(safeMedicalSourceUrl('https://www.health.kr/drug-info/ingredient')).toBeUndefined();
+    expect(safeMedicalSourceUrl('https://medlineplus.gov/headache.html')).toBe('https://medlineplus.gov/headache.html');
+    expect(safeMedicalSourceUrl('https://www.who.int/publications/m/item/WHO-causality-assessment')).toBe('https://www.who.int/publications/m/item/WHO-causality-assessment');
+    expect(safeMedicalSourceUrl('https://www.fda.gov/safety/reporting-serious-problems-fda/what-serious-adverse-event/')).toBe('https://www.fda.gov/safety/reporting-serious-problems-fda/what-serious-adverse-event/');
+  });
   it('sends only fixed medical vocabulary, never patient text', async () => {
     const lookup = vi.fn().mockResolvedValue([]);
     const terms = collectMedicalSourceTerms('환자 홍길동 123456의 acetaminophen 복용 후 발진을 설명해줘');

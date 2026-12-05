@@ -27,3 +27,26 @@ it('links a seriousness question to the actual criterion without attaching the c
   render(<QuestionSourceLinks item={{ ...question, slot: 'sae', evidenceQuote: '합성 환자 기록' }} />);
   expect(screen.getByRole('link', { name: 'FDA 중대성 기준' })).toHaveAttribute('href', 'https://www.fda.gov/safety/reporting-serious-problems-fda/what-serious-adverse-event/');
 });
+
+it('omits the link area for a drug question without verified evidence', () => {
+  const { container } = render(<QuestionSourceLinks item={{ ...question, slot: 'record_gap', targetDrug: '가상약 A' }} evidence={[]} />);
+  expect(container.querySelector('.eq-source-links')).toBeNull();
+  expect(screen.queryAllByRole('link')).toHaveLength(0);
+});
+
+it('renders only verified deep links with a hidden external mark', () => {
+  render(<QuestionSourceLinks item={{ ...question, slot: 'record_gap', targetDrug: '가상약 A' }} evidence={[article]} />);
+  const link = screen.getByRole('link', { name: '관련 문헌 · PubMed 12345678' });
+  expect(link).toHaveAttribute('href', article.url);
+  expect(link).toHaveClass('eq-source-link');
+  expect(link.querySelector('.eq-external-mark')).toHaveAttribute('aria-hidden', 'true');
+});
+
+it('skips link-only records and root urls even when the drug matches', () => {
+  const { container } = render(<QuestionSourceLinks item={{ ...question, slot: 'record_gap', targetDrug: '가상약 A' }} evidence={[
+    { ...article, status: '직접 링크 연결됨 (본문 미추출)' },
+    { ...article, sourceLabel: '식약처', url: 'https://nedrug.mfds.go.kr/' },
+  ]} />);
+  expect(container.querySelector('.eq-source-links')).toBeNull();
+  expect(screen.queryAllByRole('link')).toHaveLength(0);
+});
