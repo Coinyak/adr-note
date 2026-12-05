@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { validateArea, checkBoundaries } from './quality.mjs';
+import { validateArea, checkBoundaries, checkTimers, checkComments, checkClaudeMd, checkSkillSync } from './quality.mjs';
 
 test('quick rejects unknown, stale, and empty targets', () => {
   assert.throws(() => validateArea('unknown', {}, () => true), /unknown/i);
@@ -51,6 +53,66 @@ test('only the workspace may use the document storage bridge', () => {
   ]) {
     assert.match(checkBoundaries('src/App.tsx', source)[0] ?? '', /document storage/i, source);
   }
+});
+
+test('CLAUDE.md must be only the AGENTS import pointer', () => {
+  assert.deepEqual(checkClaudeMd('@AGENTS.md\n'), []);
+  assert.match(checkClaudeMd('').join('\n'), /only.*@AGENTS\.md/i);
+  assert.match(checkClaudeMd('# Duplicated rules\n@AGENTS.md').join('\n'), /only.*@AGENTS\.md/i);
+  assert.match(checkClaudeMd('@AGENTS.md\nuse npm run verify').join('\n'), /only.*@AGENTS\.md/i);
+});
+
+test('skill sync rejects missing, extra, drifted, and malformed skill copies', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'adr-skills-'));
+  const write = (relative, content) => {
+    const file = path.join(root, relative);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  };
+  const valid = '---\nname: adr-sample\ndescription: Sample skill.\n---\n\n# Sample\n';
+  try {
+    write('.agents/skills/adr-sample/SKILL.md', valid);
+    write('.claude/skills/adr-sample/SKILL.md', valid);
+    assert.deepEqual(checkSkillSync(root), []);
+
+    write('.claude/skills/adr-sample/SKILL.md', `${valid}drift\n`);
+    assert.match(checkSkillSync(root).join('\n'), /differs/i);
+
+    write('.claude/skills/adr-sample/SKILL.md', valid);
+    write('.claude/skills/adr-extra/SKILL.md', valid.replaceAll('adr-sample', 'adr-extra'));
+    assert.match(checkSkillSync(root).join('\n'), /\.agents\/skills\/adr-extra\/SKILL\.md is missing/i);
+    fs.rmSync(path.join(root, '.claude', 'skills', 'adr-extra'), { recursive: true, force: true });
+
+    write('.agents/skills/adr-sample/SKILL.md', '---\nname: wrong\n---\n');
+    const malformed = checkSkillSync(root).join('\n');
+    assert.match(malformed, /must match its skill directory/i);
+    assert.match(malformed, /missing description/i);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('timer guard blocks direct scheduling outside approved utility, debounce, and autosave paths', () => {
+  assert.match(checkTimers('src/components/Example.tsx', 'setTimeout(() => {}, 1);')[0], /Direct setTimeout.*src\/utils\/timing\.ts/);
+  assert.match(checkTimers('src/components/Example.tsx', 'window.requestAnimationFrame(() => {});')[0], /requestAnimationFrame/);
+  assert.match(checkTimers('src/components/Example.tsx', 'globalThis.setInterval(() => {}, 1);')[0], /setInterval/);
+  assert.match(checkTimers('src/services/Example.ts', 'self.setTimeout(() => {}, 1);')[0], /setTimeout/);
+  assert.deepEqual(checkTimers('src/utils/timing.ts', 'setTimeout(() => {}, 1);'), []);
+  assert.deepEqual(checkTimers('src/workspace/useCaseWorkspace.ts', 'window.setTimeout(() => {}, 1);'), []);
+  assert.deepEqual(checkTimers('src/workspace/useAppSettings.ts', 'setInterval(() => {}, 1);'), []);
+  assert.deepEqual(checkTimers('src/__tests__/timer.test.ts', 'setTimeout(() => {}, 1);'), []);
+});
+
+test('comment guard rejects excuse and what-comments but allows JSDoc, directives, and licenses', () => {
+  assert.match(checkComments('src/utils/example.ts', '// TODO: handle this later\nconst x = 1;')[0], /excuse comment/i);
+  assert.match(checkComments('src/utils/example.ts', '// return value\nreturn value;')[0], /commented-out code/i);
+  assert.match(checkComments('src/utils/example.ts', '// const hidden = true;\nconst x = 1;')[0], /commented-out code/i);
+  assert.deepEqual(checkComments('src/utils/example.ts', '/** Public API docs. */\nexport const x = 1;'), []);
+  assert.deepEqual(checkComments('src/utils/example.ts', '// eslint-disable-next-line no-console\nconsole.log(1);'), []);
+  assert.deepEqual(checkComments('src/utils/example.ts', '/// <reference types="vite/client" />'), []);
+  assert.deepEqual(checkComments('src/utils/example.ts', '// Copyright 2026 ADR Note\nconst x = 1;'), []);
+  assert.deepEqual(checkComments('src/utils/example.ts', '// Units & strengths\nconst UNITS = [];'), []);
+  assert.deepEqual(checkComments('src/__tests__/example.test.ts', '// TODO: fixture'), []);
 });
 
 test('Vitest reports must contain a runnable test for every selected file', async () => {

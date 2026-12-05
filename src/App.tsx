@@ -24,6 +24,7 @@ import { TopHeader } from './components/TopHeader';
 import { createBlankCase, DEFAULT_REPORT_CONFIG, SAMPLE_CASES } from './data/seedCases';
 import { evaluateCausalitySafe, loadCasesSafe, saveStyleRulesSafe } from './services/tauriBridge';
 import { captureWritingAnchor } from './utils/writingNotes';
+import { scheduleFrame, scheduleTimeout } from './utils/timing';
 import './styles/app.css';
 import type {
   AdrCase,
@@ -73,12 +74,12 @@ export const App: React.FC = () => {
   const [policy, setPolicy] = useState<PolicyMode>('clinical');
   const [reportConfig, setReportConfig] = useState<ReportConfig>(DEFAULT_REPORT_CONFIG);
   const [toastMsg, setToastMsg] = useState<string>('');
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const toastTimerRef = useRef<ReturnType<typeof scheduleTimeout> | undefined>(undefined);
   useEffect(() => () => { if (toastTimerRef.current) clearTimeout(toastTimerRef.current); }, []);
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToastMsg((prev) => (prev === msg ? '' : prev)), 2600);
+    toastTimerRef.current = scheduleTimeout(() => setToastMsg((prev) => (prev === msg ? '' : prev)), 2600);
   }, []);
 
   const {
@@ -147,7 +148,8 @@ export const App: React.FC = () => {
     setPatientSetTrigger(null);
   }, [curCase.id, reportConfig.sections.patient, view]);
 
-  useEffect(() => {
+  const startupRef = useRef<() => (() => void) | undefined>(() => undefined);
+  startupRef.current = () => {
     let cancelled = false;
     loadWorkspacePath(() => cancelled);
     probeInitialProviders(() => cancelled);
@@ -203,9 +205,8 @@ export const App: React.FC = () => {
       cancelled = true;
       clearUrlProbeTimer();
     };
-    // Startup initialization only.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  };
+  useEffect(() => startupRef.current(), []);
 
   useEffect(() => {
     const onResize = () => {
@@ -984,7 +985,7 @@ export const App: React.FC = () => {
           onOpenPatientInfoSets={(trigger) => {
             setPatientSetTrigger(trigger);
             setRightOpen(true);
-            requestAnimationFrame(() => patientSetPanelRef.current?.focus());
+            scheduleFrame(() => patientSetPanelRef.current?.focus());
           }}
           docStyle={docStyle}
           onChangeDocStyle={updateDocStyle}
@@ -1091,7 +1092,7 @@ export const App: React.FC = () => {
               onApply={(fields) => {
                 updateCurCase((current) => applyPatientInfoSet(current, fields), true);
                 setPatientSetTrigger(null);
-                requestAnimationFrame(() => patientTableRef.current?.querySelector('textarea')?.focus());
+                scheduleFrame(() => patientTableRef.current?.querySelector('textarea')?.focus());
               }}
               onClose={() => {
                 setPatientSetTrigger(null);

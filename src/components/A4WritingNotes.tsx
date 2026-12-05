@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import type { WritingNote } from '../types/adr';
 import { getWritingNotePoints, getWritingNoteTextLines, isVisibleInPane } from '../utils/writingNoteGeometry';
 import { findWritingAnchor, makeWritingAnchorRange } from '../utils/writingNotes';
+import { scheduleFrame, scheduleTimeout } from '../utils/timing';
 
 interface A4WritingNotesProps {
   body: string;
@@ -47,7 +48,7 @@ export function A4WritingNotes({ body, editorRef, notes, onChange, onRemove }: A
 
   useEffect(() => {
     if (typeof CSS === 'undefined' || !CSS.highlights || typeof Highlight === 'undefined') return;
-    const frame = requestAnimationFrame(() => {
+    const frame = scheduleFrame(() => {
       const editor = editorRef.current;
       if (!editor) return;
       const ranges: Range[] = [];
@@ -83,7 +84,7 @@ export function A4WritingNotes({ body, editorRef, notes, onChange, onRemove }: A
     let frame = 0;
     const measure = () => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
+      frame = scheduleFrame(() => {
         const bounds = pane.getBoundingClientRect();
         const paperBounds = paper.getBoundingClientRect();
         const lines: NoteConnections['lines'] = [];
@@ -118,7 +119,7 @@ export function A4WritingNotes({ body, editorRef, notes, onChange, onRemove }: A
 
   useEffect(() => {
     if (!bounce) return;
-    const timeout = window.setTimeout(() => setBounce(null), 500);
+    const timeout = scheduleTimeout(() => setBounce(null), 500);
     return () => window.clearTimeout(timeout);
   }, [bounce]);
 

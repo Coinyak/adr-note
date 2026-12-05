@@ -71,3 +71,161 @@ export function checkBoundaries(filename, source) {
   }
   visit(ast); return errors;
 }
+
+const timerNames = new Set(['setTimeout', 'setInterval', 'requestAnimationFrame']);
+const timerAllowedPaths = [
+  ['src/utils/', 'timing utilities and network timeouts live here'],
+  ['src/workspace/useCaseWorkspace.ts', 'autosave and deferred flush'],
+  ['src/workspace/useAppSettings.ts', 'debounced probes and provider refresh'],
+];
+
+function isTimerAllowed(file) {
+  return timerAllowedPaths.some(([target]) => target.endsWith('/') ? file.startsWith(target) : file === target);
+}
+
+function calledTimer(node) {
+  if (ts.isIdentifier(node) && timerNames.has(node.text)) return node.text;
+  if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.name) && timerNames.has(node.name.text)) {
+    if (ts.isIdentifier(node.expression) && ['window', 'globalThis', 'self'].includes(node.expression.text)) {
+      return node.name.text;
+    }
+  }
+  return undefined;
+}
+
+export function checkTimers(filename, source) {
+  const file = filename.replaceAll('\\', '/');
+  if (!file.startsWith('src/') || file.startsWith('src/__tests__/') || isTimerAllowed(file)) return [];
+  const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const errors = [];
+  function visit(node) {
+    if (ts.isCallExpression(node)) {
+      const timer = calledTimer(node.expression);
+      if (timer) {
+        const pos = ast.getLineAndCharacterOfPosition(node.getStart(ast));
+        errors.push(`${file}:${pos.line + 1}:${pos.character + 1}: Direct ${timer}() is blocked outside approved timing paths. Move scheduling into src/utils/timing.ts, or use the existing debounce/autosave path, instead of masking the root cause.`);
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(ast);
+  return errors;
+}
+
+const directiveComment = /^(?:eslint|@ts-|prettier|c8\b|v8\b|istanbul|sourceMappingURL|@vitest-environment|@jest-environment|\/ <reference)/;
+const excuseComment = /\b(?:TODO|FIXME|HACK|XXX)\b|(?:임시|일단|우회|나중에|for now|temporarily|workaround|테스트 통과|린트 무시|변명)/i;
+const codeComment = /^(?:const|let|var)\s+[A-Za-z_$]|^(?:return|throw)\b|^(?:if|for|while|switch|catch)\s*\(|^(?:function|class|interface|enum)\s+[A-Za-z_$]|^type\s+[A-Za-z_$][\w$]*\s*=|^(?:export|import)\s+[A-Za-z_${*]|^await\s+[A-Za-z_$(]|^try\s*\{|^(?:break|continue);?$/;
+const licenseComment = /(?:copyright|license|spdx)/i;
+
+function normalizedCommentText(value) {
+  return value.toLowerCase().replace(/[^a-z0-9가-힣]/g, '');
+}
+
+export function checkComments(filename, source) {
+  const file = filename.replaceAll('\\', '/');
+  if (!file.startsWith('src/') || file.startsWith('src/__tests__/')) return [];
+  const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const lines = source.split(/\r?\n/);
+  const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, file.endsWith('x') ? ts.LanguageVariant.JSX : ts.LanguageVariant.Standard, source);
+  const errors = [];
+  let seenCode = false;
+  let token = scanner.scan();
+  while (token !== ts.SyntaxKind.EndOfFileToken) {
+    if (token === ts.SyntaxKind.SingleLineCommentTrivia || token === ts.SyntaxKind.MultiLineCommentTrivia) {
+      const raw = scanner.getTokenText();
+      const start = scanner.getTokenStart();
+      const lineIndex = ast.getLineAndCharacterOfPosition(start).line;
+      const jsdoc = raw.startsWith('/**');
+      const body = raw.replace(/^\/\*+|\*+\/$/g, '').replace(/^\/+|^\s*\*+/gm, '').trim();
+      if (!(licenseComment.test(body) && !seenCode) && !jsdoc && !raw.startsWith('///') && !directiveComment.test(body)) {
+        const duplicate = token === ts.SyntaxKind.SingleLineCommentTrivia && isDuplicateComment(body, lines, lineIndex);
+        if (excuseComment.test(body) || codeComment.test(body) || duplicate) {
+          const kind = codeComment.test(body) ? 'commented-out code' : duplicate ? 'comment that restates the next line' : 'excuse comment';
+          errors.push(`${file}:${lineIndex + 1}: ${kind} ("${raw.trim()}"). Delete it; put durable intent in a name, type, test, or docs instead of a comment.`);
+        }
+      }
+    } else if (token !== ts.SyntaxKind.WhitespaceTrivia && token !== ts.SyntaxKind.NewLineTrivia) {
+      seenCode = true;
+    }
+    token = scanner.scan();
+  }
+  return errors;
+}
+
+function isDuplicateComment(body, lines, lineIndex) {
+  const text = normalizedCommentText(body);
+  if (text.length < 4) return false;
+  for (let index = lineIndex + 1; index < lines.length; index += 1) {
+    const next = lines[index].trim();
+    if (!next || next.startsWith('//')) continue;
+    return normalizedCommentText(next).startsWith(text);
+  }
+  return false;
+}
+
+export function checkClaudeMd(source) {
+  const lines = source.replace(/^﻿/, '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  return lines.length === 1 && lines[0] === '@AGENTS.md'
+    ? []
+    : ['CLAUDE.md must contain only the @AGENTS.md import pointer. Move shared rules into AGENTS.md instead of duplicating them.'];
+}
+
+function listFiles(dir, base = dir) {
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+    const absolute = path.join(dir, entry.name);
+    return entry.isDirectory() ? listFiles(absolute, base) : [path.relative(base, absolute).replaceAll('\\', '/')];
+  }).sort();
+}
+
+function skillFrontmatterErrors(relative, source) {
+  const errors = [];
+  const match = source.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!match) return [`${relative}: SKILL.md must start with YAML frontmatter containing name and description`];
+  const name = match[1].match(/^name:\s*['"]?([^'"\r\n]+)/m)?.[1]?.trim();
+  if (!name) errors.push(`${relative}: SKILL.md frontmatter is missing name`);
+  else if (name !== relative.split('/')[0]) errors.push(`${relative}: frontmatter name "${name}" must match its skill directory`);
+  if (!/^description:\s*\S/m.test(match[1])) errors.push(`${relative}: SKILL.md frontmatter is missing description`);
+  return errors;
+}
+
+export function checkSkillSync(root = process.cwd()) {
+  const agentsRoot = path.join(root, '.agents', 'skills');
+  const claudeRoot = path.join(root, '.claude', 'skills');
+  const agents = listFiles(agentsRoot);
+  const claude = listFiles(claudeRoot);
+  const errors = [];
+  if (!agents.length) errors.push('.agents/skills contains no SKILL.md files; the shared project skills are missing');
+  for (const file of agents) if (!claude.includes(file)) errors.push(`.claude/skills/${file} is missing; copy the same file from .agents/skills/${file}`);
+  for (const file of claude) if (!agents.includes(file)) errors.push(`.agents/skills/${file} is missing; the .agents copy is the source of truth. Remove or sync .claude/skills/${file}`);
+  for (const file of agents) {
+    if (!file.endsWith('/SKILL.md') && file !== 'SKILL.md') continue;
+    errors.push(...skillFrontmatterErrors(file, fs.readFileSync(path.join(agentsRoot, file), 'utf8')));
+  }
+  for (const file of agents.filter(item => claude.includes(item))) {
+    const agentsContent = fs.readFileSync(path.join(agentsRoot, file), 'utf8');
+    const claudeContent = fs.readFileSync(path.join(claudeRoot, file), 'utf8');
+    if (agentsContent !== claudeContent) errors.push(`.claude/skills/${file} differs from .agents/skills/${file}; keep both copies byte-for-byte identical`);
+  }
+  return errors;
+}
+
+export function checkAgentDocs(root = process.cwd()) {
+  const claudePath = path.join(root, 'CLAUDE.md');
+  const errors = fs.existsSync(claudePath) ? checkClaudeMd(fs.readFileSync(claudePath, 'utf8')) : ['CLAUDE.md is missing; add a single @AGENTS.md import pointer'];
+  errors.push(...checkSkillSync(root));
+  return errors;
+}
+
+export function scanSource(dir = 'src') {
+  const failures = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const file = path.join(dir, entry.name);
+    if (entry.isDirectory()) failures.push(...scanSource(file));
+    else if (/\.tsx?$/.test(entry.name) && !entry.name.endsWith('.d.ts')) {
+      const source = fs.readFileSync(file, 'utf8');
+      failures.push(...checkBoundaries(file, source), ...checkTimers(file, source), ...checkComments(file, source));
+    }
+  }
+  return failures;
+}

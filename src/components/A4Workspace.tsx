@@ -235,10 +235,13 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
     }
   }, [curCase.id, curCase.opinion]);
 
+  const latestCaseTextRef = useRef({ title: curCase.title, detail: displayedDetail, opinion: curCase.opinion });
+  latestCaseTextRef.current = { title: curCase.title, detail: displayedDetail, opinion: curCase.opinion };
   useEffect(() => {
-    if (titleRef.current) titleRef.current.textContent = curCase.title;
-    if (detailRef.current) detailRef.current.textContent = displayedDetail;
-    if (opinionRef.current) opinionRef.current.textContent = curCase.opinion;
+    const latest = latestCaseTextRef.current;
+    if (titleRef.current) titleRef.current.textContent = latest.title;
+    if (detailRef.current) detailRef.current.textContent = latest.detail;
+    if (opinionRef.current) opinionRef.current.textContent = latest.opinion;
     setEditingDetailRaw(false);
     setAddingPatientField(false);
     setPatientFieldName('');
@@ -246,9 +249,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
     setStyleRuleText('');
     setStylePreview(null);
     setManualEditDiff(null);
-    opinionFocusSnapshotRef.current = curCase.opinion;
-    // Reset DOM text unconditionally when switching cases.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    opinionFocusSnapshotRef.current = latest.opinion;
   }, [curCase.id]);
 
   // 등록번호는 값이 있으면 항목 설정과 무관하게 보여 준다. 제안값이 칸에 들어와야 하기 때문이다.

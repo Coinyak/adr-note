@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { ChatMessage } from '../types/adr';
 import type { MascotActivity } from './Mascot';
+import { startInterval } from '../utils/timing';
 import './LiveReviewFlow.css';
 
 type FlowTone = 'running' | 'success' | 'error';
@@ -104,7 +105,7 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
   useEffect(() => {
     setElapsedSeconds(elapsedSecondsSince(activityStartedAt));
     if (activityStartedAt === undefined) return;
-    const timer = window.setInterval(() => setElapsedSeconds(elapsedSecondsSince(activityStartedAt)), 1000);
+    const timer = startInterval(() => setElapsedSeconds(elapsedSecondsSince(activityStartedAt)), 1000);
     return () => window.clearInterval(timer);
   }, [activityStartedAt]);
   const previousActivityRef = useRef<MascotActivity | undefined>(activity);

@@ -13,13 +13,16 @@ Node.js 22와 Rust 개발 환경을 준비한다. 처음 한 번과 잠금 파�
 | `npm run verify -- ui` | 격리된 Chromium에서 합성 문서 조작, 화면 크기별 배치, 스크린샷 |
 | `npm run verify -- rust` | Rust 테스트와 Clippy |
 | `npm run verify -- all` | 프런트엔드, 브라우저, Rust 전체 검사 |
+| `node --test scripts/quality-check.mjs` | `CLAUDE.md` 포인터, 스킬 동기화, 타이머, 주석 가드레일의 위반/허용 단위 테스트 |
 
 Windows x64에서 Rust 테스트는 각 실행 파일을 임시 폴더에 복사해 Common Controls v6 매니페스트와 격리된 홈을 적용한다. 실행에 실패하면 해당 임시 경로를 출력한다. 이 설정은 설치 앱 실행과 Clippy에 적용하지 않는다.
 
 문서 수정·삭제·저장은 문서 작업 공간의 액션을 사용한다. 프런트엔드 경계 검사에서 다른 모듈의 저장 브리지 직접 접근을 막는다.
 작업 공간 모듈에는 화면 컴포넌트나 앱 진입점을 가져오지 않는다. 계산과 데이터 모듈에서 작업 공간과 서비스로의 실행 의존성도 검사한다.
 
-브라우저 결과는 `.artifacts/browser/`에 남긴다. 스크린샷에 합성 데이터만 있는지 확인한 다음 PR에서 결과를 공유한다. 실제 AI 로그인, SQLite에 저장한 문서 재열기, 설치 및 업그레이드는 [설치본 검증](desktop-verification.md)의 해당 환경에서 확인한다.
+정적 가드레일은 같은 실수를 자연어 지침보다 먼저 막는다. `CLAUDE.md`는 `@AGENTS.md` 한 줄만 두고, `.agents/skills`와 `.claude/skills`의 파일 목록·내용·frontmatter가 다르면 실패한다. `setTimeout`·`setInterval`·`requestAnimationFrame`은 `src/utils/`, 자동저장(`useCaseWorkspace.ts`), 디바운스·제공자 점검(`useAppSettings.ts`) 경로 밖에서 직접 호출할 수 없으며, 공용 스케줄링은 `src/utils/timing.ts`를 사용한다. 라이선스·JSDoc·지시어가 아닌 변명성 주석이나 주석 처리한 코드도 실패한다. 규칙을 바꾸면 `scripts/quality-check.mjs`에 위반·허용 사례를 함께 둔다.
+
+브라우저 결과는 `.artifacts/browser/`에 남긴다. `npm run verify -- ui`는 테스트별 trace를 항상 보관하고, 문서 저장·복구, 쓰기·첨삭·리뷰, 채팅 제안 적용·되돌리기 등 핵심 흐름의 스크린샷도 같은 폴더에 남긴다. 웹 모드 저장·복구는 합성 브리지 폴백으로 확인하며 실제 SQLite 저장은 설치본에서 확인한다. 스크린샷과 trace에 합성 데이터만 있는지 확인한 다음 PR에서 결과를 공유한다. 실제 AI 로그인, SQLite에 저장한 문서 재열기, 설치 및 업그레이드는 [설치본 검증](desktop-verification.md)의 해당 환경에서 확인한다.
 
 ### 화면 회귀 비교
 
