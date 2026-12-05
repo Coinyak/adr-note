@@ -93,3 +93,7 @@ PR #45의 소스 `26f3d65`에 대한 [GitHub Actions 실행](https://github.com/
 2026-12-05 단일 질문 카드 소스 `8e8459d`에서 Windows 11 Enterprise x64, Node.js 22.23.5, `VITEST_MAX_WORKERS=1`로 `npm run verify -- all`을 실행했다. Vitest 29개 파일 326건, Rust 64건(기존 무시 2건), Clippy, 빌드, Playwright 6건이 통과했다. 1280×800·820×800 합성 Chromium 화면에서 무채색 네 행, `1/3`에서 `2/3`으로 이동, 직접 입력 포커스, 카드와 선택지 그림자, 가로 넘침 없음, 별도 적용 전 원문 보존을 확인했다. 같은 소스의 release 실행 파일을 격리된 합성 프로필의 Windows WebView2에서 열어 `4 직접 입력`과 `1/3`을 표시하고 입력란으로 초점을 옮기는 동작을 확인한 뒤 정상 종료했다.
 
 같은 소스로 만든 Windows x64 NSIS EXE(`ADR Note_0.1.14_x64-setup.exe`, SHA-256 `B89DB55A26EC27D0F760E53A7C3B47092DB7145E169A874559DEE4E789CB20EA`)로 로컬 사용자 설치 v0.1.14를 같은 버전에서 갱신했다. 설치 형식 표식을 포함해 설치된 실행 파일을 대조하고, 앱 시작 전 기존 SQLite와 설정의 해시가 설치 전후 동일함을 확인했다. 설치 위치에서 앱을 다시 열어 창 응답을 확인했다. 이 소스의 MSI 및 서명된 공식 릴리스 검증은 남아 있다.
+
+2026-12-05 소스 `63690fc`의 의심약 복수 답변과 의료 출처를 Windows 11 x64에서 검증했다. `VITEST_MAX_WORKERS=1 npm run verify -- all`의 Vitest 33개 파일 349건, Rust 64건(기존 무시 2건), Clippy, 빌드, Playwright 6건이 통과했다. 1280×800·820×800 합성 Chromium에서 질문 순서, 설명·출처, 복수 선택 저장과 분석 패널 일치, 마지막 직접 입력, 화살표 접기 및 입력 초안 복원을 확인했다.
+
+같은 소스의 NSIS EXE SHA-256은 `25A8A86B025281A9C08E8873463372A94AB47B99B0C906CC1CFF42D26CBE2B5F`이다. WebView2가 이미 설치된 로컬 Windows 사용자 계정에서 같은 버전 v0.1.14를 갱신했다. 설치 파일이 배치한 실행 파일의 해시와 기존 SQLite·설정 파일 보존을 확인한 뒤 설치 위치에서 앱을 다시 열었다.
