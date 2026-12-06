@@ -1,6 +1,6 @@
 [package]
 name = "adr-note"
-version = "0.1.16"
+version = "0.1.17"
 description = "ADR Note — Clinical Pharmacovigilance Desktop Workspace"
 authors = ["LEE HOYEON"]
 edition = "2021"
