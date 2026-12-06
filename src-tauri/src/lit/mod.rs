@@ -2,6 +2,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 pub mod audit;
+pub mod drug_dict;
 mod lookup;
 pub use lookup::fetch_live_literature;
 pub use audit::{audit_citations, CitationAuditItem};
@@ -507,19 +508,48 @@ fn push_prioritized_ingredients(mut list: Vec<String>) -> Vec<String> {
     list
 }
 
+fn push_unique_ingredient(out: &mut Vec<String>, candidate: String) {
+    let trimmed = candidate.trim().to_lowercase();
+    if trimmed.is_empty() {
+        return;
+    }
+    if let Some(entry) = drug_dict::lookup_local_drug(&trimmed) {
+        if entry
+            .en_brand
+            .as_deref()
+            .is_some_and(|b| b.eq_ignore_ascii_case(&trimmed))
+        {
+            for ing in entry.ingredients {
+                if !out.contains(&ing) {
+                    out.push(ing);
+                }
+            }
+            return;
+        }
+    }
+    if !out.contains(&trimmed) {
+        out.push(trimmed);
+    }
+}
+
 /// 복합제를 포함해 OpenFDA·PubMed 조회에 사용할 영문 성분명 목록(최대 2종, 주성분 우선)을 추출한다.
 pub fn resolve_english_ingredients(drug_name: &str, generic_en: Option<&str>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     if let Some(en_raw) = generic_en {
         for cand in collect_english_with_parens(en_raw) {
-            if !out.contains(&cand) {
-                out.push(cand);
-            }
+            push_unique_ingredient(&mut out, cand);
         }
     }
     for cand in collect_english_with_parens(drug_name) {
-        if !out.contains(&cand) {
-            out.push(cand);
+        push_unique_ingredient(&mut out, cand);
+    }
+    if let Some(entry) = drug_dict::lookup_local_drug(drug_name)
+        .or_else(|| generic_en.and_then(drug_dict::lookup_local_drug))
+    {
+        for ing in entry.ingredients {
+            if !out.contains(&ing) {
+                out.push(ing);
+            }
         }
     }
     let combined = format!("{} {}", generic_en.unwrap_or(""), drug_name).to_lowercase();
@@ -563,6 +593,172 @@ fn openfda_generic_matches_ingredient(label: &serde_json::Value, ingredient: &st
                 .filter_map(|n| n.as_str())
                 .any(|name| word_re.is_match(name))
         })
+}
+
+/// NLM RxNav approximateTerm 응답 JSON에서 최상위 RxCUI를 추출한다.
+pub fn parse_rxnorm_rxcui(json: &serde_json::Value) -> Option<String> {
+    json["approximateGroup"]["candidate"]
+        .as_array()?
+        .iter()
+        .filter_map(|cand| cand["rxcui"].as_str())
+        .map(str::trim)
+        .find(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()))
+        .map(str::to_string)
+}
+
+/// NLM RxNav related.json (tty=IN+MIN) 응답에서 정규화된 영문 성분명 목록을 추출한다.
+pub fn parse_rxnorm_ingredients(json: &serde_json::Value) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let Some(groups) = json["relatedGroup"]["conceptGroup"].as_array() else {
+        return out;
+    };
+    for group in groups {
+        let Some(props) = group["conceptProperties"].as_array() else {
+            continue;
+        };
+        for prop in props {
+            let Some(name) = prop["name"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            for part in name.split(['/', ',']) {
+                let low = part.trim().to_lowercase();
+                if low.len() >= 3 && !out.contains(&low) {
+                    out.push(low);
+                }
+            }
+            if out.len() >= 3 {
+                return out;
+            }
+        }
+    }
+    out
+}
+
+/// NLM DailyMed SPL 목록 응답에서 첫 번째 공식 라벨 카드를 생성한다.
+pub fn parse_dailymed_spl_summary(en: &str, json: &serde_json::Value) -> Option<LiteratureItem> {
+    let first = json["data"].as_array()?.first()?;
+    let setid = first["setid"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
+    let title = first["title"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("DailyMed Official Drug Label");
+    let clean_title: String = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    Some(LiteratureItem {
+        drug: format!("{en} (DailyMed)"),
+        role: "2순위 · FDA DailyMed".into(),
+        status: "외부 공신력 문헌 ✓".into(),
+        quote: format!("공식 미국 라벨: {}", clean_title.chars().take(260).collect::<String>()),
+        source_label: format!("DailyMed ({en}) ↗"),
+        url: format!("https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid={}", urlencoding::encode(setid)),
+    })
+}
+
+fn partner_match_tokens(partner: &str) -> Vec<String> {
+    let mut tokens: Vec<String> = Vec::new();
+    let clean = strip_korean_salts(partner);
+    for tok in clean.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ',' | '/' | '+')) {
+        let t = tok.trim().to_lowercase();
+        if t.len() >= 2 && !DRUG_NOISE_TOKENS.contains(&t.as_str()) && !tokens.contains(&t) {
+            tokens.push(t);
+        }
+    }
+    if let Some(entry) = drug_dict::lookup_local_drug(partner) {
+        let ko = entry.ko_name.to_lowercase();
+        if !tokens.contains(&ko) {
+            tokens.push(ko);
+        }
+        for ing in entry.ingredients {
+            if !tokens.contains(&ing) {
+                tokens.push(ing);
+            }
+        }
+    }
+    for ing in resolve_english_ingredients(partner, None) {
+        if !tokens.contains(&ing) {
+            tokens.push(ing);
+        }
+    }
+    tokens
+}
+
+/// 식약처 DUR API 응답 JSON에서 병용금기·노인주의·용량주의 근거 항목을 추출한다.
+pub fn parse_mfds_dur_items(
+    json: &serde_json::Value,
+    drug_name: &str,
+    partner: Option<&str>,
+    kind_label: &str,
+) -> Option<LiteratureItem> {
+    let items = json["body"]["items"].as_array()?;
+    let partner_tokens = partner.map(partner_match_tokens).unwrap_or_default();
+    let q_first = strip_korean_salts(drug_name)
+        .split(|c: char| c.is_whitespace() || c == '(')
+        .next()
+        .unwrap_or(drug_name)
+        .trim()
+        .to_lowercase();
+
+    let mut chosen: Option<&serde_json::Value> = None;
+    for item in items {
+        if kind_label == "병용금기" {
+            if partner_tokens.is_empty() {
+                continue;
+            }
+            let mix_text = format!(
+                "{} {} {}",
+                item["MIXTURE_ITEM_NAME"].as_str().unwrap_or(""),
+                item["MIXTURE_INGR_KOR_NAME"].as_str().unwrap_or(""),
+                item["MIXTURE_INGR_ENG_NAME"].as_str().unwrap_or("")
+            )
+            .to_lowercase();
+            if partner_tokens.iter().any(|tok| mix_text.contains(tok)) {
+                chosen = Some(item);
+                break;
+            }
+            continue;
+        }
+        let item_name = item["ITEM_NAME"].as_str().unwrap_or("").to_lowercase();
+        if chosen.is_none() || (!q_first.is_empty() && item_name.contains(&q_first)) {
+            chosen = Some(item);
+            if !q_first.is_empty() && item_name.contains(&q_first) {
+                break;
+            }
+        }
+    }
+
+    let item = chosen?;
+    let item_name = item["ITEM_NAME"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(drug_name);
+    let content = item["PROHBT_CONTENT"]
+        .as_str()
+        .or_else(|| item["REMARK"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("식약처 DUR 주의 항목 확인됨");
+    let quote = if kind_label == "병용금기" {
+        let mix_name = item["MIXTURE_INGR_KOR_NAME"]
+            .as_str()
+            .or_else(|| item["MIXTURE_ITEM_NAME"].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(partner.unwrap_or("병용약"));
+        format!("[{kind_label}] {item_name} + {mix_name}: {content}")
+    } else {
+        format!("[{kind_label}] {item_name}: {content}")
+    };
+    let clean_q = strip_korean_salts(drug_name);
+    let q = clean_q.split_whitespace().next().unwrap_or(drug_name).trim();
+    Some(LiteratureItem {
+        drug: item_name.to_string(),
+        role: "1순위 · 식약처 DUR 안전정보".into(),
+        status: "실시간 확인됨 ✓".into(),
+        quote: quote.chars().take(420).collect(),
+        source_label: format!("식약처 DUR · {kind_label} ↗"),
+        url: format!("https://nedrug.mfds.go.kr/searchDrug?itemName={}", urlencoding::encode(q)),
+    })
 }
 
 /// 이상반응 힌트에서 PubMed 검색용 영문 키워드를 추출하거나 핵심 ADR 한글 용어를 영문으로 매핑한다.
@@ -888,5 +1084,54 @@ mod tests {
         assert!(plain_snip.contains("일반 정제"));
         let (semi_snip, _) = parse_data_go_kr_adverse_for(&json, "합성진통 ER SEMI 서방정").unwrap();
         assert!(semi_snip.contains("서방 세미"));
+    }
+
+    #[test]
+    fn parses_rxnorm_dailymed_and_mfds_dur_responses() {
+        let rx_approx = serde_json::json!({
+            "approximateGroup": { "candidate": [{ "rxcui": "320864" }] }
+        });
+        assert_eq!(parse_rxnorm_rxcui(&rx_approx).as_deref(), Some("320864"));
+
+        let rx_related = serde_json::json!({
+            "relatedGroup": {
+                "conceptGroup": [{
+                    "conceptProperties": [{ "name": "rosuvastatin" }]
+                }]
+            }
+        });
+        assert_eq!(parse_rxnorm_ingredients(&rx_related), vec!["rosuvastatin".to_string()]);
+
+        let dm = serde_json::json!({
+            "data": [{ "setid": "abc-123", "title": "ROSUVASTATIN TABLET" }]
+        });
+        let dm_item = parse_dailymed_spl_summary("rosuvastatin", &dm).unwrap();
+        assert_eq!(dm_item.role, "2순위 · FDA DailyMed");
+        assert!(dm_item.url.contains("setid=abc-123"));
+
+        let dur_taboo = serde_json::json!({
+            "body": {
+                "items": [{
+                    "ITEM_NAME": "심바로드정20밀리그램(심바스타틴)",
+                    "MIXTURE_INGR_KOR_NAME": "이트라코나졸",
+                    "MIXTURE_INGR_ENG_NAME": "Itraconazole",
+                    "PROHBT_CONTENT": "횡문근융해증"
+                }]
+            }
+        });
+        let taboo_hit = parse_mfds_dur_items(&dur_taboo, "심바로드정", Some("이트라코나졸 100mg"), "병용금기").unwrap();
+        assert!(taboo_hit.quote.contains("횡문근융해증"));
+        assert!(parse_mfds_dur_items(&dur_taboo, "심바로드정", Some("아세트아미노펜"), "병용금기").is_none());
+
+        let dur_age = serde_json::json!({
+            "body": {
+                "items": [{
+                    "ITEM_NAME": "졸피람정10밀리그램",
+                    "PROHBT_CONTENT": "노인에서 낙상 및 골절 위험 증가"
+                }]
+            }
+        });
+        let age_hit = parse_mfds_dur_items(&dur_age, "졸피람정", None, "노인주의").unwrap();
+        assert!(age_hit.quote.contains("[노인주의]"));
     }
 }

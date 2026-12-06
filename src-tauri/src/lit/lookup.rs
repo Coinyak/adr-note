@@ -1,9 +1,103 @@
 use super::{
-    build_kpic_item_from_body, build_pubmed_queries, encode_data_go_kr_service_key,
+    build_kpic_item_from_body, build_pubmed_queries, drug_dict, encode_data_go_kr_service_key,
     is_link_only_placeholder, kpic_direct_url, openfda_generic_matches_ingredient,
-    parse_data_go_kr_adverse_for, parse_pubmed_summaries, resolve_english_generic,
-    resolve_english_ingredients, select_reaction_paragraph, strip_korean_salts, LiteratureItem,
+    parse_dailymed_spl_summary, parse_data_go_kr_adverse_for, parse_mfds_dur_items,
+    parse_pubmed_summaries, parse_rxnorm_ingredients, parse_rxnorm_rxcui,
+    resolve_english_generic, resolve_english_ingredients, select_reaction_paragraph,
+    strip_korean_salts, LiteratureItem,
 };
+
+/// 식약처 제품 허가 상세 API URL을 최신 버전(`08`) 우선, 구버전(`06`) 폴백 순으로 생성한다.
+pub fn mfds_permission_detail_urls(svc_key: &str, encoded_query: &str) -> [String; 2] {
+    [
+        format!(
+            "https://apis.data.go.kr/1471000/DrugPrdtPrmsnInfoService08/getDrugPrdtPrmsnDtlInq08?serviceKey={svc_key}&item_name={encoded_query}&type=json&numOfRows=10"
+        ),
+        format!(
+            "https://apis.data.go.kr/1471000/DrugPrdtPrmsnInfoService06/getDrugPrdtPrmsnDtlInq05?serviceKey={svc_key}&item_name={encoded_query}&type=json&numOfRows=10"
+        ),
+    ]
+}
+
+/// 식약처 DUR 품목정보 조회 URL을 생성한다.
+pub fn mfds_dur_url(operation: &str, svc_key: &str, encoded_query: &str) -> String {
+    format!(
+        "https://apis.data.go.kr/1471000/DURPrdlstInfoService03/{operation}?serviceKey={svc_key}&itemName={encoded_query}&type=json&numOfRows=5"
+    )
+}
+
+fn has_hangul(text: &str) -> bool {
+    text.chars().any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c))
+}
+
+fn resolve_mfds_korean_query(drug_name: &str) -> String {
+    let clean_name = strip_korean_salts(drug_name);
+    let first_tok = clean_name
+        .split_whitespace()
+        .next()
+        .unwrap_or(drug_name)
+        .trim();
+    if !has_hangul(drug_name) {
+        if let Some(entry) = drug_dict::lookup_local_drug(drug_name) {
+            return entry.ko_name;
+        }
+    }
+    first_tok.to_string()
+}
+
+fn clean_ascii_brand_candidate(drug_name: &str) -> Option<String> {
+    let outside = drug_name.split('(').next().unwrap_or(drug_name);
+    let mut words: Vec<String> = Vec::new();
+    for raw in outside.split(|c: char| !c.is_ascii_alphanumeric() && c != '-') {
+        let low = raw.trim_matches('-').to_ascii_lowercase();
+        if low.len() >= 3
+            && !low.chars().any(|c| c.is_ascii_digit())
+            && !matches!(
+                low.as_str(),
+                "mg" | "mcg" | "ml" | "iv" | "im" | "sc" | "po" | "tab" | "cap" | "inj" | "sol"
+            )
+        {
+            words.push(low);
+            break;
+        }
+    }
+    words.into_iter().next()
+}
+
+async fn rxnorm_resolve_ingredients(
+    client: &reqwest::Client,
+    term: &str,
+    report: &impl Fn(String),
+) -> Vec<String> {
+    let approx_url = format!(
+        "https://rxnav.nlm.nih.gov/REST/approximateTerm.json?term={}&maxEntries=1",
+        urlencoding::encode(term)
+    );
+    report(format!("RxNorm 성분 정규화 · {term}"));
+    let Ok(resp) = client.get(&approx_url).send().await else {
+        return Vec::new();
+    };
+    if !resp.status().is_success() {
+        return Vec::new();
+    }
+    let Ok(json) = resp.json::<serde_json::Value>().await else {
+        return Vec::new();
+    };
+    let Some(rxcui) = parse_rxnorm_rxcui(&json) else {
+        return Vec::new();
+    };
+    let rel_url = format!("https://rxnav.nlm.nih.gov/REST/rxcui/{rxcui}/related.json?tty=IN+MIN");
+    let Ok(rel_resp) = client.get(&rel_url).send().await else {
+        return Vec::new();
+    };
+    if !rel_resp.status().is_success() {
+        return Vec::new();
+    }
+    let Ok(rel_json) = rel_resp.json::<serde_json::Value>().await else {
+        return Vec::new();
+    };
+    parse_rxnorm_ingredients(&rel_json)
+}
 
 pub async fn fetch_live_literature(
     drug_name: &str,
@@ -20,37 +114,43 @@ pub async fn fetch_live_literature(
 
     let kpic = kpic_direct_url(drug_name);
 
+    let mfds_q = resolve_mfds_korean_query(drug_name);
+    let mfds_match_target = if has_hangul(drug_name) {
+        drug_name.to_string()
+    } else {
+        mfds_q.clone()
+    };
+    let data_go_kr_key = crate::llm::load_secret("data_go_kr_api_key").ok().flatten();
+
     // 1. 식약처 공공데이터포털 API (허가상세 → e약은요) — 키 등록 시
     let mfds = async {
-        let Ok(Some(data_key)) = crate::llm::load_secret("data_go_kr_api_key") else {
-            return None;
-        };
-        let svc_key = encode_data_go_kr_service_key(&data_key);
-        let clean_name = strip_korean_salts(drug_name);
-        let q = clean_name.split_whitespace().next().unwrap_or(drug_name).trim();
-        let perm_url = format!(
-            "https://apis.data.go.kr/1471000/DrugPrdtPrmsnInfoService06/getDrugPrdtPrmsnDtlInq05?serviceKey={svc_key}&item_name={}&type=json&numOfRows=10",
-            urlencoding::encode(q)
-        );
+        let data_key = data_go_kr_key.as_deref()?;
+        let svc_key = encode_data_go_kr_service_key(data_key);
+        let q = mfds_q.as_str();
+        let encoded_q = urlencoding::encode(q);
         let mut found_mfds: Option<(String, Option<String>)> = None;
         report(format!("식약처 허가정보 조회 · {q}"));
-        if let Ok(resp) = client.get(&perm_url).send().await {
-            if resp.status().is_success() {
-                if let Ok(json) = resp.json::<serde_json::Value>().await {
-                    found_mfds = parse_data_go_kr_adverse_for(&json, drug_name);
+        for perm_url in mfds_permission_detail_urls(&svc_key, &encoded_q) {
+            if let Ok(resp) = client.get(&perm_url).send().await {
+                if resp.status().is_success() {
+                    if let Ok(json) = resp.json::<serde_json::Value>().await {
+                        found_mfds = parse_data_go_kr_adverse_for(&json, &mfds_match_target);
+                        if found_mfds.is_some() {
+                            break;
+                        }
+                    }
                 }
             }
         }
         if found_mfds.is_none() {
             let easy_url = format!(
-                "https://apis.data.go.kr/1471000/DrbEasyDrugInfoService/getDrbEasyDrugList?serviceKey={svc_key}&itemName={}&type=json&numOfRows=10",
-                urlencoding::encode(q)
+                "https://apis.data.go.kr/1471000/DrbEasyDrugInfoService/getDrbEasyDrugList?serviceKey={svc_key}&itemName={encoded_q}&type=json&numOfRows=10"
             );
             report(format!("식약처 e약은요 조회 · {q}"));
             if let Ok(resp) = client.get(&easy_url).send().await {
                 if resp.status().is_success() {
                     if let Ok(json) = resp.json::<serde_json::Value>().await {
-                        found_mfds = parse_data_go_kr_adverse_for(&json, drug_name);
+                        found_mfds = parse_data_go_kr_adverse_for(&json, &mfds_match_target);
                     }
                 }
             }
@@ -71,6 +171,39 @@ pub async fn fetch_live_literature(
         })
     };
 
+    let dur = async {
+        let Some(data_key) = data_go_kr_key.as_deref() else {
+            return Vec::new();
+        };
+        let svc_key = encode_data_go_kr_service_key(data_key);
+        let encoded_q = urlencoding::encode(mfds_q.as_str());
+        let fetch_dur = |op: &'static str, kind_label: &'static str| {
+            let url = mfds_dur_url(op, &svc_key, &encoded_q);
+            let match_target = mfds_match_target.clone();
+            let client = client.clone();
+            async move {
+                let resp = client.get(&url).send().await.ok()?;
+                if !resp.status().is_success() {
+                    return None;
+                }
+                let json = resp.json::<serde_json::Value>().await.ok()?;
+                parse_mfds_dur_items(&json, &match_target, partner, kind_label)
+            }
+        };
+        let (odsn, cpcty, taboo) = tokio::join!(
+            fetch_dur("getOdsnAtentInfoList03", "노인주의"),
+            fetch_dur("getCpctyAtentInfoList03", "용량주의"),
+            async {
+                if partner.is_some() {
+                    fetch_dur("getUsjntTabooInfoList03", "병용금기").await
+                } else {
+                    None
+                }
+            }
+        );
+        [taboo, odsn, cpcty].into_iter().flatten().collect::<Vec<_>>()
+    };
+
     let domestic_label = async {
         if let Some(query) = kpic.strip_prefix("https://nedrug.mfds.go.kr/searchDrug?itemName=") {
             let query = urlencoding::decode(query).unwrap_or(query.into());
@@ -86,11 +219,19 @@ pub async fn fetch_live_literature(
         Some(build_kpic_item_from_body(drug_name, &kpic, &body))
     };
 
-    let english_ingredients = resolve_english_ingredients(drug_name, generic_en);
+    let mut english_ingredients = resolve_english_ingredients(drug_name, generic_en);
+    if english_ingredients.is_empty() {
+        if let Some(brand_term) = clean_ascii_brand_candidate(drug_name) {
+            english_ingredients = rxnorm_resolve_ingredients(&client, &brand_term, &report).await;
+        }
+    }
     let english_name = english_ingredients.first().cloned();
     let partner_en = partner.and_then(|p| resolve_english_generic(p, None));
+    let brand_candidate = drug_dict::lookup_local_drug(drug_name)
+        .and_then(|e| e.en_brand)
+        .or_else(|| clean_ascii_brand_candidate(drug_name));
     let fda = async {
-        if english_ingredients.is_empty() {
+        if english_ingredients.is_empty() && brand_candidate.is_none() {
             return None;
         }
         let fda_key_param = crate::llm::load_secret("openfda_api_key")
@@ -127,6 +268,56 @@ pub async fn fetch_live_literature(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(brand) = brand_candidate.as_deref() {
+            let brand_url = format!(
+                "https://api.fda.gov/drug/label.json?search=openfda.brand_name:%22{}%22&limit=3{}",
+                urlencoding::encode(brand),
+                fda_key_param
+            );
+            report(format!("OpenFDA 상품명 폴백 조회 · {brand}"));
+            if let Ok(resp) = client.get(&brand_url).send().await {
+                if resp.status().is_success() {
+                    if let Ok(json) = resp.json::<serde_json::Value>().await {
+                        if let Some(results) = json["results"].as_array() {
+                            for label in results {
+                                if label["id"].is_string() {
+                                    if let Some(paragraph) = select_reaction_paragraph(label, reaction_hint) {
+                                        let clean: String = paragraph.chars().take(420).collect();
+                                        return Some(LiteratureItem {
+                                            drug: format!("{brand} (OpenFDA)"),
+                                            role: "2순위 · FDA 라벨".into(),
+                                            status: "외부 공신력 문헌 ✓".into(),
+                                            quote: format!("“{clean}”"),
+                                            source_label: format!("OpenFDA ({brand}) ↗"),
+                                            url: format!(
+                                                "https://api.fda.gov/drug/label.json?search=id:%22{}%22",
+                                                urlencoding::encode(label["id"].as_str().unwrap_or_default())
+                                            ),
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(en) = english_name.as_deref() {
+            let dm_url = format!(
+                "https://dailymed.nlm.nih.gov/dailymed/services/v2/spls.json?drug_name={}&pagesize=1",
+                urlencoding::encode(en)
+            );
+            report(format!("DailyMed 라벨 조회 · {en}"));
+            if let Ok(resp) = client.get(&dm_url).send().await {
+                if resp.status().is_success() {
+                    if let Ok(json) = resp.json::<serde_json::Value>().await {
+                        if let Some(item) = parse_dailymed_spl_summary(en, &json) {
+                            return Some(item);
                         }
                     }
                 }
@@ -192,9 +383,14 @@ pub async fn fetch_live_literature(
     };
 
     // Independent sources run together, while results keep their original priority.
-    let (mfds, domestic_label, fda, pubmed_items) = tokio::join!(mfds, domestic_label, fda, pubmed);
+    let (mfds, dur_items, domestic_label, fda, pubmed_items) =
+        tokio::join!(mfds, dur, domestic_label, fda, pubmed);
     let verified_domestic = domestic_label.filter(|item| !is_link_only_placeholder(item));
-    let mut out: Vec<_> = [mfds, verified_domestic, fda].into_iter().flatten().collect();
+    let mut out: Vec<_> = [mfds, verified_domestic].into_iter().flatten().collect();
+    out.extend(dur_items);
+    if let Some(fda_item) = fda {
+        out.push(fda_item);
+    }
     out.extend(pubmed_items);
 
     if out.is_empty() {
@@ -208,4 +404,25 @@ pub async fn fetch_live_literature(
         });
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{mfds_dur_url, mfds_permission_detail_urls, resolve_mfds_korean_query};
+
+    #[test]
+    fn prefers_mfds_permission_v08_before_v06_fallback() {
+        let urls = mfds_permission_detail_urls("test-key", "%ED%81%AC%EB%A0%88%EC%8A%A4%ED%86%A0");
+        assert!(urls[0].contains("/DrugPrdtPrmsnInfoService08/getDrugPrdtPrmsnDtlInq08?"));
+        assert!(urls[1].contains("/DrugPrdtPrmsnInfoService06/getDrugPrdtPrmsnDtlInq05?"));
+        assert!(urls[0].contains("serviceKey=test-key"));
+        assert!(urls[0].contains("item_name=%ED%81%AC%EB%A0%88%EC%8A%A4%ED%86%A0"));
+        assert!(mfds_dur_url("getOdsnAtentInfoList03", "test-key", "q").contains("/DURPrdlstInfoService03/getOdsnAtentInfoList03?"));
+    }
+
+    #[test]
+    fn maps_english_brand_to_korean_product_name_for_mfds_query() {
+        assert_eq!(resolve_mfds_korean_query("Alpit 5mg IV"), "알피트주사");
+        assert_eq!(resolve_mfds_korean_query("아모프렐정"), "아모프렐정");
+    }
 }

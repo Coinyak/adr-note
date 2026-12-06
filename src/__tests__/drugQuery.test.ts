@@ -31,6 +31,11 @@ describe('drugQuery', () => {
   test('falls back to built-in Korean generic mapping when only Korean name is present', () => {
     expect(extractEnglishGeneric('벨케이드주')).toBe('bortezomib');
     expect(extractEnglishGeneric('이소니아지드정 300mg')).toBe('isoniazid');
+    expect(extractEnglishGeneric('Alpit 5mg IV')).toBe('cimetropium bromide');
+    expect(extractEnglishGeneric('Amoprel 1.67/16.67/4.17mg')).toBe('amlodipine');
+    expect(extractEnglishGeneric('크레스토정 10mg')).toBe('rosuvastatin');
+    expect(extractEnglishGeneric('리피토정 20mg')).toBe('atorvastatin');
+    expect(extractEnglishGeneric('프로포폴 주사')).toBe('propofol');
   });
 
   test('returns undefined when no English generic or mapping exists', () => {
