@@ -189,7 +189,7 @@ interface RightPanelProps {
   onApplySafeAbbr: (orig: string, safe: string) => void;
   onAskDoubt: (txt: string) => void;
   onToggleDoubt: (id: string) => void;
-  onApplyMeddraTerm: (term: string, code: string) => void;
+  onApplyMeddraTerm: (term: string, code: string, targetRowIdx?: number) => void;
   onCopyText: (txt: string, msg: string) => void;
   onJumpToField?: (jump: ChatFieldJump) => void;
 }
@@ -251,18 +251,25 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   // ② 첨삭에서도 이상반응 표·제안에 매핑된 MedDRA 코드를 보여 준다.
   // `표준 의학용어(약어 사전)`와 혼동하지 않도록 별도 `MedDRA 표준 용어` 카드로 표시한다.
   const editMeddraTags = React.useMemo(() => {
-    const tags = new Map<string, { ko: string; code: string }>();
-    const add = (term: string | undefined, code: string | undefined) => {
+    const tags = new Map<string, { ko: string; code: string; rowIdx?: number }>();
+    const add = (term: string | undefined, code: string | undefined, rowIdx?: number) => {
       const cleanCode = (code ?? '').trim();
-      if (!cleanCode || tags.has(cleanCode)) return;
-      tags.set(cleanCode, { ko: (term ?? '').trim() || cleanCode, code: cleanCode });
+      if (!cleanCode) return;
+      const existing = tags.get(cleanCode);
+      if (existing) {
+        if (existing.rowIdx === undefined && rowIdx !== undefined) {
+          tags.set(cleanCode, { ...existing, rowIdx });
+        }
+        return;
+      }
+      tags.set(cleanCode, { ko: (term ?? '').trim() || cleanCode, code: cleanCode, rowIdx });
     };
     for (const tag of curCase.meddra) add(tag.ko, tag.code);
-    for (const row of curCase.adrRows) add(row.term, row.meddra);
+    curCase.adrRows.forEach((row, idx) => add(row.meddraLabel || row.term, row.meddra, idx));
     for (const proposal of curCase.pendingProposals ?? []) {
       if (proposal.kind !== 'adr' || proposal.rejected) continue;
       const rows = Array.isArray(proposal.payload.adrRows) ? (proposal.payload.adrRows as AdrRow[]) : [];
-      for (const row of rows) add(row.term, row.meddra);
+      for (const row of rows) add(row.meddraLabel || row.term, row.meddra);
     }
     return [...tags.values()];
   }, [curCase]);
@@ -546,7 +553,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                       <button
                         type="button"
                         className="btn-xs"
-                        onClick={() => onApplyMeddraTerm(tag.ko, tag.code)}
+                        onClick={() => onApplyMeddraTerm(tag.ko, tag.code, tag.rowIdx)}
                         title="2. 이상반응 표에 적용"
                       >
                         표에 적용

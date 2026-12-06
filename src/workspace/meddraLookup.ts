@@ -29,17 +29,32 @@ const MEDDRA_EQUIVALENT_GROUPS: readonly (readonly string[])[] = [
   ['부종', 'Oedema', 'Edema'],
 ];
 
+function aliasNegatedInClause(alias: string, clause: string): boolean {
+  const escaped = alias.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*');
+  if (!escaped) return false;
+  return (
+    new RegExp(`${escaped}[^.\\n,;]{0,8}(?:없|아닌|아니|제외|배제|부정|소실)`).test(clause) ||
+    new RegExp(`(?:no|without|absence\\s+of)\\s+${escaped}\\b`, 'i').test(clause)
+  );
+}
+
 function aliasAppearsInTerm(alias: string, term: string): boolean {
   const trimmed = alias.trim();
   if (!trimmed) return false;
-  // 영문 약어는 단어 경계에서만 인정해 `myxedema`를 `edema`로 오인하지 않는다.
-  if (/^[a-z][a-z\s-]*$/i.test(trimmed)) {
-    const pattern = trimmed
-      .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      .replace(/\s+/g, '\\s+');
-    return new RegExp(`(^|[^a-z])${pattern}(?=$|[^a-z])`, 'i').test(normalize(term));
+  const clauses = term.split(/[\n\r.;,。；，]+/).map((s) => s.trim()).filter(Boolean);
+  for (const clause of clauses) {
+    if (aliasNegatedInClause(trimmed, clause)) continue;
+    // 영문 약어는 단어 경계에서만 인정해 `myxedema`를 `edema`로 오인하지 않는다.
+    if (/^[a-z][a-z\s-]*$/i.test(trimmed)) {
+      const pattern = trimmed
+        .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        .replace(/\s+/g, '\\s+');
+      if (new RegExp(`(^|[^a-z])${pattern}(?=$|[^a-z])`, 'i').test(normalize(clause))) return true;
+    } else if (compactKey(clause).includes(compactKey(trimmed))) {
+      return true;
+    }
   }
-  return compactKey(term).includes(compactKey(trimmed));
+  return false;
 }
 
 function equivalentKeys(term: string): Set<string> {
@@ -67,11 +82,19 @@ function findAutoMeddraHit(term: string, hits: MeddraSearchHit[]): MeddraSearchH
   const equivalents = equivalentKeys(term);
   const exact = hits.find((hit) => equivalents.has(compactKey(hit.term)));
   if (exact) return exact;
-  // 정확 일치가 없으면 원문 안에 표준 LLT가 포함된 정방향만 인정한다.
+  // 정확 일치가 없으면 원문 안에 표준 LLT가 포함된 정방향만 인정하되 부정 표현은 제외한다.
+  const positiveClauses = term
+    .split(/[\n\r.;,。；，]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
   const contained = hits
     .filter((hit) => {
       const candidate = normalize(hit.term);
-      return candidate.length >= 2 && target !== candidate && target.includes(candidate);
+      if (candidate.length < 2 || target === candidate) return false;
+      return positiveClauses.some((clause) => {
+        const normClause = normalize(clause);
+        return normClause.includes(candidate) && !aliasNegatedInClause(hit.term, clause);
+      });
     })
     .sort((a, b) => normalize(b.term).length - normalize(a.term).length)[0];
   return contained ?? null;
@@ -105,11 +128,11 @@ function meddraCandidateQueries(term: string): string[] {
   for (const part of term.replace(/[(（][^)）]*[)）]/g, ' ').split(/[\s,;/·+]+/)) push(part);
   found.delete(term.replace(/\s+/g, ' ').trim());
   // 공식 MedDRA 표기 차이(동의어·띄어쓰기)를 보완하는 2차 조회 후보.
-  const termKey = compactKey(term);
+  const normalizedTerm = normalize(term);
   for (const group of MEDDRA_EQUIVALENT_GROUPS) {
     if (!group.some((alias) => aliasAppearsInTerm(alias, term))) continue;
     for (const alias of group) {
-      if (compactKey(alias) !== termKey) push(alias);
+      if (normalize(alias) !== normalizedTerm) push(alias);
     }
   }
   return Array.from(found);
@@ -192,7 +215,7 @@ export function enrichCaseMeddra(c: AdrCase, map: Map<string, AutoMeddraMatch>):
 }
 
 /** 구조화 제안 안의 이상반응 행도 적용 전에 MedDRA 코드로 채운다. */
-export function enrichAdrRowsWithMeddra<T extends { term: string; meddra: string }>(
+export function enrichAdrRowsWithMeddra<T extends { term: string; meddra: string; meddraLabel?: string }>(
   rows: T[],
   map: Map<string, AutoMeddraMatch>,
 ): T[] {
@@ -200,6 +223,6 @@ export function enrichAdrRowsWithMeddra<T extends { term: string; meddra: string
   return rows.map((row) => {
     if (row.meddra.trim()) return row;
     const hit = map.get(row.term.trim());
-    return hit ? { ...row, meddra: hit.code } : row;
+    return hit ? { ...row, meddra: hit.code, meddraLabel: hit.term } : row;
   });
 }

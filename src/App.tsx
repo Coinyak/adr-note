@@ -570,16 +570,31 @@ export const App: React.FC = () => {
     // 그대로 쓰면 같은 보고서에서 상단과 쌍별 표가 다른 등급으로 보인다.
     // 단일 쌍이거나 모든 쌍의 등급이 같으면 대표 쌍을 쓰고, 등급이 섞이면 선택한
     // 평가 기준으로 계산한 사례 대표값을 유지하고 쌍별 값은 목록에서 따로 본다.
-    const representative = extractWhoKey(computed.who) !== null ? representativePairForPanel(nextPairEvals) : null;
+    // 단, 사례 규칙 판정이 평가불가(Unassessable)이면 이전 쌍 등급으로 덮어쓰지 않고
+    // CTCAE·중대성 요약은 전체 사건 계산값을 유지하며, 총점과 문항 출처를 일치시킨다.
+    const computedWhoKey = extractWhoKey(computed.who);
+    const rawRepresentative = computedWhoKey !== null ? representativePairForPanel(nextPairEvals) : null;
+    const representative =
+      rawRepresentative && (computedWhoKey !== 'Unassessable' || extractWhoKey(rawRepresentative.who) === 'Unassessable')
+        ? rawRepresentative
+        : null;
     const panelSummary = representative
       ? {
           who: representative.who,
           kor: representative.kor,
           naranjo: representative.naranjo,
-          ctcae: representative.ctcae || computed.ctcae,
+          ctcae: computed.ctcae,
           emrBox: computed.emrBox,
-          korItems: representative.korItems?.length ? representative.korItems : computed.korItems,
-          naranjoItems: representative.naranjoItems?.length ? representative.naranjoItems : computed.naranjoItems,
+          korItems: representative.korItems?.length
+            ? representative.korItems
+            : representative.source !== 'ai' || representative.kor === computed.kor
+              ? computed.korItems
+              : undefined,
+          naranjoItems: representative.naranjoItems?.length
+            ? representative.naranjoItems
+            : representative.source !== 'ai' || representative.naranjo === computed.naranjo
+              ? computed.naranjoItems
+              : undefined,
         }
       : computed;
     return rebuildCaseTexts(
@@ -1312,14 +1327,30 @@ export const App: React.FC = () => {
               },
             }))
           }
-          onApplyMeddraTerm={(term, code) => {
+          onApplyMeddraTerm={(term, code, targetRowIdx) => {
             updateCurCase((p) => {
               const hasMeddra = p.meddra.some((m) => m.code === code);
               const nextMeddra = hasMeddra ? p.meddra : [{ ko: term, en: term, code }, ...p.meddra];
+              const normalizedTerm = term.trim().toLowerCase();
+              const resolvedIdx =
+                targetRowIdx !== undefined && targetRowIdx >= 0 && targetRowIdx < p.adrRows.length
+                  ? targetRowIdx
+                  : (() => {
+                      const byCode = p.adrRows.findIndex((row) => row.meddra.trim() === code.trim());
+                      if (byCode >= 0) return byCode;
+                      return p.adrRows.findIndex(
+                        (row) =>
+                          isPlaceholderText(row.term) ||
+                          row.term.trim().toLowerCase() === normalizedTerm,
+                      );
+                    })();
               const nextAdrRows =
-                p.adrRows.length > 0
-                  ? p.adrRows.map((row, idx) => (idx === 0 ? { ...row, term, meddra: code } : row))
-                  : [{ term, meddra: code, startDate: '', endDate: '', timeNote: '', outcome: '회복되지 않음', sae: '비중대', action: '' }];
+                resolvedIdx >= 0
+                  ? p.adrRows.map((row, idx) => (idx === resolvedIdx ? { ...row, term, meddra: code } : row))
+                  : [
+                      ...p.adrRows,
+                      { term, meddra: code, startDate: '', endDate: '', timeNote: '', outcome: '회복되지 않음', sae: '비중대', action: '' },
+                    ];
               return { ...p, meddra: nextMeddra, adrRows: nextAdrRows };
             }, true);
             showToast(`MedDRA "${term}(${code})"을(를) 이상반응 표에 적용했습니다.`);

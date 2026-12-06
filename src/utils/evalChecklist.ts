@@ -166,26 +166,75 @@ function isExplicitUnknownAction(action?: string): boolean {
 export function hasNoLocalTreatmentRecord(detail: string): boolean {
   const text = (detail || '').trim();
   if (!text) return false;
+  if (/(?:본원|병원|원내)[^.\n]{0,24}(?:처방|투약|기록|이력)[^.\n]{0,12}(?:없|미확인|확인되지|확인할\s*수\s*없)/.test(text)) {
+    return true;
+  }
+  const hasLocalRecord =
+    /(?:본원|병원|원내)[^.\n]{0,24}(?:처방|투약|투여|기록|이력)[^.\n]{0,16}(?:확인|시행|투약됨|투여됨|처방됨|있음|내역)/.test(text);
+  if (hasLocalRecord) return false;
   return (
-    /(?:본원|병원|원내)[^.\n]{0,24}(?:처방|투약|기록|이력)[^.\n]{0,12}(?:없|미확인|확인되지|확인할\s*수\s*없)/.test(text) ||
     /(?:환자|보호자)[^.\n]{0,12}(?:진술|말씀|구두)[^.\n]{0,20}(?:과거력|복용|발생)/.test(text) ||
     /과거\s*타병원[^.\n]{0,30}(?:복용|투여)[^.\n]{0,20}진술/.test(text)
   );
 }
+
+const CLAUSE_SPLIT_RE = /[\n\r;。；]+|\.(?!\d)/;
 
 /** 회복·해소가 본문에 명시되어 있는지 확인한다(중단 여부와 무관). */
 export function hasExplicitRecoveryEvidence(detail: string): boolean {
   const text = (detail || '').trim();
   if (!text) return false;
   const recoveryKeyword = /호전|회복|해소|소실|완화|정상화|subsided|resolved|improved|normalized/i;
-  // "미회복 확인", "호전 없이 지속", "not resolved"처럼 부정·미확인 문맥은 회복 근거로 쓰지 않는다.
+  // "미회복 확인", "호전 없이 지속", "해소 안 됨", "not resolved"처럼 부정·미확인 문맥은 회복 근거로 쓰지 않는다.
   const negativeContext =
-    /미회복|미호전|회복되지|호전되지|해소되지|소실되지|완화되지|정상화되지|호전\s*없|회복\s*없|여부|미상|불명|부족|미확인|확인되지|not\s+resolved|no\s+improvement|unresolved/i;
+    /미회복|미호전|회복되지|호전되지|해소되지|소실되지|완화되지|정상화되지|호전\s*없|회복\s*없|해소\s*없|(?:호전|회복|해소|소실|완화|정상화)\s*(?:안\s*됨|안됨|못\s*함|못함|없음|않음|되지\s*않)|여부|미상|불명|부족|미확인|확인되지|not\s+resolved|no\s+improvement|unresolved/i;
   return text
-    .split(/[\n\r.;,。；，]+/)
+    .split(/[\n\r,;，。；]+|\.(?!\d)/)
     .map((clause) => clause.trim())
     .filter(Boolean)
     .some((clause) => recoveryKeyword.test(clause) && !negativeContext.test(clause));
+}
+
+const SEVERE_CLAUSE_NEGATION_RE =
+  /(?:없음|없다|없었|아님|아니|배제|제외|안\s*함|안됨|미시행|불필요|negative|ruled\s*out|\bno\s+(?:agranulocytosis|reverse\s+isolation|readmission|hospitalization|death|fatal))/i;
+const ANC_NEGATION_RE =
+  /(?:ANC|절대\s*호중구|호중구\s*수)[^.\n,;]{0,20}(?:정상|없음|없다|없었|아님|아니|배제|제외)/i;
+
+function parseLowAncInClause(clause: string): boolean {
+  if (ANC_NEGATION_RE.test(clause)) return false;
+  for (const match of clause.matchAll(/\bANC\b\s*(?:[:=]\s*)?([\d,]+(?:\.\d+)?)([^\n.;,)]{0,20})?/gi)) {
+    const rawValue = Number(match[1].replace(/,/g, ''));
+    if (!Number.isFinite(rawValue) || rawValue < 0) continue;
+    const unit = (match[2] || '').trim();
+    if (/^%/.test(unit)) continue;
+    const isKPerMicroliter =
+      /^(?:×|x|\*)\s*10\^?[39]\s*(?:\/\s*(?:u?l|µ?l|mm[3³])|l\b)?|^(?:k|thousand)\s*\/\s*(?:u?l|µ?l|mm[3³])/i.test(unit);
+    const isDirectPerMicroliter =
+      !unit ||
+      /^(?:\/\s*(?:u?l|µ?l|mcl|mm[3³])|cells?\s*\/\s*(?:u?l|µ?l|mm[3³])|(?:미만|이하|까지|로|으로|에서)(?:\s|$))/i.test(unit);
+    if (!isKPerMicroliter && !isDirectPerMicroliter) continue;
+    const scaled = isKPerMicroliter ? rawValue * 1000 : rawValue;
+    if (scaled < 500) return true;
+  }
+  return (
+    /ANC\s*[<≤]\s*500(?![\d,])/i.test(clause) ||
+    /ANC\s*[<≤]?\s*500\s*(?:미만|이하)/i.test(clause) ||
+    /절대\s*호중구[^.\n]{0,12}500\s*(?:미만|이하)|호중구\s*수[^.\n]{0,8}500\s*(?:미만|이하)/i.test(clause)
+  );
+}
+
+function clauseHasObjectiveSevereEvidence(clause: string): boolean {
+  if (!clause.trim()) return false;
+  if (parseLowAncInClause(clause)) return true;
+  const negatedTarget =
+    /(?:무과립구증|agranulocytosis|역격리|reverse\s*isolation|재입원|입원[^.\n]{0,12}(?:연장|지연))[^.\n]{0,16}(?:없|아님|불필요|배제|제외|미시행)/i;
+  if (negatedTarget.test(clause) || SEVERE_CLAUSE_NEGATION_RE.test(clause)) return false;
+  return (
+    /무과립구증|agranulocytosis/i.test(clause) ||
+    /역격리|reverse\s*isolation/i.test(clause) ||
+    /(?:입원[^.\n]{0,12}(?:연장|지연)|재입원|입원\s*(?:치료|관찰)\s*(?:필요|시행|권고))/.test(clause) ||
+    (/(?:G-?CSF|과립구\s*집락\s*자극)/i.test(clause) && /호중구|neutropenia|ANC/i.test(clause))
+  );
 }
 
 /**
@@ -195,22 +244,48 @@ export function hasExplicitRecoveryEvidence(detail: string): boolean {
 export function hasObjectiveSevereEvidence(detail: string): boolean {
   const text = (detail || '').trim();
   if (!text) return false;
-  // ANC 뒤의 실제 수치를 읽어 500 미만일 때만 중대 근거로 인정한다.
-  // 쉼표가 포함된 천 단위(5,000)와 500 이상 정상 수치는 제외한다.
-  const lowAncValue = Array.from(text.matchAll(/\bANC\b\s*(?:[:=]\s*)?([\d,]+(?:\.\d+)?)/gi)).some((match) => {
-    const value = Number(match[1].replace(/,/g, ''));
-    return Number.isFinite(value) && value >= 0 && value < 500;
-  });
-  return (
-    lowAncValue ||
-    /ANC\s*[<≤]\s*500(?![\d,])/i.test(text) ||
-    /ANC\s*[<≤]?\s*500\s*(?:미만|이하)/i.test(text) ||
-    /절대\s*호중구[^.\n]{0,12}500\s*(?:미만|이하)|호중구\s*수[^.\n]{0,8}500\s*(?:미만|이하)/i.test(text) ||
-    /무과립구증|agranulocytosis/i.test(text) ||
-    /역격리|reverse\s*isolation/i.test(text) ||
-    /(?:입원[^.\n]{0,12}(?:연장|지연)|재입원|입원\s*(?:치료|관찰)\s*(?:필요|시행|권고))/.test(text) ||
-    (/(?:G-?CSF|과립구\s*집락\s*자극)/i.test(text) && /호중구|neutropenia|ANC/i.test(text))
-  );
+  return text
+    .split(CLAUSE_SPLIT_RE)
+    .map((clause) => clause.trim())
+    .filter(Boolean)
+    .some((clause) => clauseHasObjectiveSevereEvidence(clause));
+}
+
+function hasObjectiveSevereEvidenceForTerm(detail: string, term: string, totalAdrCount: number): boolean {
+  if (totalAdrCount <= 1) return hasObjectiveSevereEvidence(detail);
+  const text = (detail || '').trim();
+  if (!text) return false;
+  const isNeutropeniaRow = /호중구|중성구|무과립구|백혈구|혈구|neutrop|agranulocyt|anc/i.test(term);
+  const termTokens = term
+    .split(/[\s,;/·()]+/)
+    .map((t) => t.trim().toLowerCase())
+    .filter((t) => t.length >= 2);
+  return text
+    .split(CLAUSE_SPLIT_RE)
+    .map((clause) => clause.trim())
+    .filter(Boolean)
+    .some((clause) => {
+      if (!clauseHasObjectiveSevereEvidence(clause)) return false;
+      const lowerClause = clause.toLowerCase();
+      if (isNeutropeniaRow && (/ANC|무과립구|agranulocyt|역격리|G-?CSF|호중구/i.test(clause))) {
+        return true;
+      }
+      return termTokens.some((tok) => lowerClause.includes(tok));
+    });
+}
+
+function hasNarrativeSeriousOutcome(detail: string): boolean {
+  const text = (detail || '').trim();
+  if (!text) return false;
+  return text
+    .split(CLAUSE_SPLIT_RE)
+    .map((clause) => clause.trim())
+    .filter(Boolean)
+    .some(
+      (clause) =>
+        !SEVERE_CLAUSE_NEGATION_RE.test(clause) &&
+        /(?:사망|생명\s*위협|생명을\s*위협|영구적\s*장애|선천성\s*기형|fatal|death|life[- ]threatening)/i.test(clause),
+    );
 }
 
 /**
@@ -363,9 +438,10 @@ export function deriveClinicalFactsForPair(
     : false;
   const sae = adr.sae || '';
   const saeHosp = /입원/.test(sae);
+  const activeAdrCount = c.adrRows.filter((r) => !isPlaceholderText(r.term)).length || c.adrRows.length;
   const saeMedImp =
     (!/비중대/.test(sae) && /중대|사망|생명|장애|기형|입원/.test(sae)) ||
-    hasObjectiveSevereEvidence(c.detail);
+    hasObjectiveSevereEvidenceForTerm(c.detail, adr.term, activeAdrCount);
   return {
     temporalOk,
     dechallengeImproved,
@@ -925,17 +1001,13 @@ export function buildDefaultSaeItems(curCase: AdrCase): SaeCriterionCheck[] {
  */
 export function reconcileAdrSeverity(c: AdrCase): AdrCase {
   if (!hasObjectiveSevereEvidence(c.detail)) return c;
-  // 중대성은 사건마다 표시한다. 이미 중대로 표시된 행이 있으면 나머지 형제 행의
-  // 비중대 표기를 유지하고, 모든 행이 비어 있거나 비중대일 때만 승격한다.
-  const hasAlreadySerious = c.adrRows.some((row) => {
-    const sae = row.sae.trim();
-    return Boolean(sae) && sae !== '비중대';
-  });
-  if (hasAlreadySerious) return c;
+  // 중대성은 사건별로 연결된 객관적 근거가 있는 행만 승격한다.
+  const activeCount = c.adrRows.filter((row) => !isPlaceholderText(row.term)).length || c.adrRows.length;
   let changed = false;
   const adrRows = c.adrRows.map((row) => {
     const sae = row.sae.trim();
     if (sae && sae !== '비중대') return row;
+    if (!hasObjectiveSevereEvidenceForTerm(c.detail, row.term, activeCount)) return row;
     changed = true;
     return { ...row, sae: '중대 (의학적으로 중요)' };
   });
@@ -953,7 +1025,9 @@ export function reconcileOpinionSeverity(opinion: string, c: AdrCase): string {
     c.adrRows.some((row) => {
       const sae = row.sae.trim();
       return Boolean(sae) && sae !== '비중대';
-    }) || hasObjectiveSevereEvidence(c.detail);
+    }) ||
+    hasObjectiveSevereEvidence(c.detail) ||
+    hasNarrativeSeriousOutcome(c.detail);
   if (anySerious) return text;
   return text
     .replace(/\[\s*중대한\s*이상사례\s*\]/g, '')

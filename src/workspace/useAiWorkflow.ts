@@ -99,7 +99,7 @@ import type {
 import { generateWritingDraft } from './writingDraft';
 
 type MascotWork = { activity: MascotActivity; controller: AbortController; lines?: string[] } &
-  ({ threadId: string } | { caseId: string });
+  ({ threadId: string; caseId?: string } | { caseId: string });
 export type PendingMascotWork = MascotWork & { startedAt: number };
 
 export interface PendingStepConfirm {
@@ -956,7 +956,7 @@ export function useAiWorkflow({
         return;
       }
       const previousWork = pendingMascotWorkRef.current.filter((work) =>
-        'threadId' in work ? work.threadId === selectedThread?.id : work.caseId === targetCaseId);
+        ('threadId' in work && work.threadId === selectedThread?.id) || work.caseId === targetCaseId);
       if (previousWork.length > 0) {
         previousWork.forEach((work) => work.controller.abort());
         const remainingWork = pendingMascotWorkRef.current.filter((work) => !previousWork.includes(work));
@@ -1131,7 +1131,7 @@ export function useAiWorkflow({
     const caseContextQuestion = intent === 'question' && refersToCase;
     const activity = intent !== 'report' ? 'answer' : effectiveScope === 'write' ? 'draft' : effectiveScope;
     const controller = new AbortController();
-    const stopMascotWork = startMascotWork({ threadId, activity, controller });
+    const stopMascotWork = startMascotWork({ threadId, caseId: targetCaseId, activity, controller });
     try {
       const fullUserPrompt = `${text}${attachedBlock}`;
 
@@ -1300,7 +1300,9 @@ export function useAiWorkflow({
           let report = prepareChatReport(reportSource, effectiveScope, parsed);
           const looksLikeWriteRequest =
             effectiveScope === 'write' &&
-            (fullUserPrompt.length >= 300 || /(?:보고서|상세내용|초안|작성|정리|EMR|경과기록|원문)/.test(text));
+            (forceLongPasteWrite ||
+              fullUserPrompt.length >= 300 ||
+              /(?:보고서|상세내용|초안|작성|정리|EMR|경과기록|원문)/.test(text));
           // 쓰기에서 본문(detail) 없이 채팅 답변만 돌아오면 문서는 빈 채로 "완료"처럼 보인다.
           // 한 번만 자동 재요청하고, 그래도 비면 명시적으로 미반영을 알린다.
           if (looksLikeWriteRequest && !report.working.detail.trim() && !controller.signal.aborted) {
@@ -1469,7 +1471,8 @@ export function useAiWorkflow({
     const caseId = curCaseIdRef.current;
     const remaining: PendingMascotWork[] = [];
     pendingMascotWorkRef.current.forEach((work) => {
-      const belongsToActive = 'threadId' in work ? work.threadId === threadId : work.caseId === caseId;
+      const belongsToActive =
+        ('threadId' in work && work.threadId === threadId) || work.caseId === caseId;
       if (belongsToActive) work.controller.abort();
       else remaining.push(work);
     });
@@ -1478,9 +1481,25 @@ export function useAiWorkflow({
     cancelReviewGate();
   };
 
-  const generateA4WritingDraft = (body: string, memo: string, signal: AbortSignal): Promise<WritingDraftResult> => {
+  const generateA4WritingDraft = async (body: string, memo: string, signal: AbortSignal): Promise<WritingDraftResult> => {
     const currentSettings = latestSettingsRef.current.writingSettings ?? writingSettings;
-    return trackBackgroundWork(() => generateWritingDraft(body, memo, currentSettings, curCase, signal, callAiWithAdrJsonRetry));
+    const workController = new AbortController();
+    const onExternalAbort = () => workController.abort();
+    signal.addEventListener('abort', onExternalAbort, { once: true });
+    if (signal.aborted) workController.abort();
+    const stopWork = startMascotWork({ caseId: curCaseIdRef.current, activity: 'draft', controller: workController });
+    try {
+      const res = await trackBackgroundWork(() =>
+        generateWritingDraft(body, memo, currentSettings, curCase, workController.signal, callAiWithAdrJsonRetry),
+      );
+      if (workController.signal.aborted && !signal.aborted) {
+        return { ok: false, message: '작업을 중단했습니다.' };
+      }
+      return res;
+    } finally {
+      signal.removeEventListener('abort', onExternalAbort);
+      stopWork();
+    }
   };
 
   return {

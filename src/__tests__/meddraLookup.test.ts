@@ -140,4 +140,20 @@ describe('로컬 MedDRA 자동 매핑', () => {
     expect(extraMap.get('Neutropenia')).toEqual({ term: '중성구 감소증', code: '10029354' });
     expect(extraMap.get('CK 상승')).toEqual({ term: 'CPK 증가', code: '10011267' });
   });
+
+  test('부정된 증상은 자동 매칭하지 않고 한국어 공백 변형 후보는 유지한다', async () => {
+    const koOnlyRows: MeddraSearchHit[] = [
+      { code: '10037844', term: '발진', ptCode: '', currency: 'Y', lang: 'ko' },
+      { code: '10029354', term: '중성구 감소증', ptCode: '', currency: 'Y', lang: 'ko' },
+    ];
+    const searchKoOnly = async (query: string) =>
+      koOnlyRows.filter((row) => row.term.includes(query) || row.code === query);
+    const map = await lookupMeddraForTerms(
+      ['발진 없는 소양감', '중성구감소증'],
+      undefined,
+      searchKoOnly,
+    );
+    expect(map.get('발진 없는 소양감')).toBeUndefined();
+    expect(map.get('중성구감소증')).toEqual({ term: '중성구 감소증', code: '10029354' });
+  });
 });

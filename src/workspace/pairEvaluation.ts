@@ -134,10 +134,12 @@ export async function buildPairEvalsForCase(
               : buildDefaultNaranjoItems(facts, sliceCase),
           }
         : evaluateFactsLocalFallback(facts, policy, sliceCase);
-      // '미평가'는 AI가 값을 주지 않았다는 뜻이므로 규칙 계산값을 우선한다.
-      const aiWho = aiPair?.who && aiPair.who !== '미평가' ? aiPair.who : '';
-      const aiKor = aiPair?.kor && aiPair.kor !== '미평가' ? aiPair.kor : '';
-      const aiNaranjo = aiPair?.naranjo && aiPair.naranjo !== '미평가' ? aiPair.naranjo : '';
+      // '미평가'는 AI가 값을 주지 않았다는 뜻이고, 전언·기록 미확인 사례(Unassessable)에서는
+      // 이전 저장된 일반 등급을 재사용하지 않는다.
+      const unassessablePair = facts.temporalOk === null && facts.objectiveEvidence === false && extractWhoKey(computed.who) === 'Unassessable';
+      const aiWho = !unassessablePair && aiPair?.who && aiPair.who !== '미평가' ? aiPair.who : '';
+      const aiKor = !unassessablePair && aiPair?.kor && aiPair.kor !== '미평가' ? aiPair.kor : '';
+      const aiNaranjo = !unassessablePair && aiPair?.naranjo && aiPair.naranjo !== '미평가' ? aiPair.naranjo : '';
       const aiCtcae = aiPair?.ctcae && aiPair.ctcae !== '미평가' ? aiPair.ctcae : '';
       out.push({
         id: `pair_${i}_${out.length}_${adr.term}`,
@@ -150,8 +152,8 @@ export async function buildPairEvalsForCase(
         sae: adr.sae,
         outcome: adr.outcome,
         source: aiWho || aiKor || aiNaranjo || aiCtcae ? 'ai' : 'rule',
-        korItems: aiPair?.korItems?.length ? aiPair.korItems : aiKor || !suspect ? undefined : computed.korItems,
-        naranjoItems: aiPair?.naranjoItems?.length ? aiPair.naranjoItems : aiNaranjo || !suspect ? undefined : computed.naranjoItems,
+        korItems: aiKor ? (aiPair?.korItems?.length ? aiPair.korItems : undefined) : (!suspect ? undefined : computed.korItems),
+        naranjoItems: aiNaranjo ? (aiPair?.naranjoItems?.length ? aiPair.naranjoItems : undefined) : (!suspect ? undefined : computed.naranjoItems),
       });
     }
   }

@@ -6,6 +6,7 @@ import {
   deriveClinicalFactsForPair,
   evaluateFactsLocalFallback,
   hasExplicitRecoveryEvidence,
+  hasNoLocalTreatmentRecord,
   hasObjectiveSevereEvidence,
   reconcileAdrSeverity,
   reconcileOpinionSeverity,
@@ -169,5 +170,35 @@ describe('임상 판정 일관성 가드', () => {
       },
     ];
     expect(representativePairForPanel(mixed)).toBeNull();
+  });
+
+  test('ANC 단위 변환, 부정된 중대성·회복 표현, 본원 기록 공존 및 행별 중대성 격리를 검증한다', () => {
+    expect(hasObjectiveSevereEvidence('혈액검사상 ANC 1.5 × 10^9/L 확인됨')).toBe(false);
+    expect(hasObjectiveSevereEvidence('혈액검사상 ANC 0.38 × 10^9/L 감소')).toBe(true);
+    expect(hasObjectiveSevereEvidence('무과립구증 없음. 역격리 불필요. 재입원 없음.')).toBe(false);
+
+    expect(hasExplicitRecoveryEvidence('증상 해소 안 됨. 회복 안 됨. 해소 없음.')).toBe(false);
+    expect(hasExplicitRecoveryEvidence('증상 해소 확인됨')).toBe(true);
+
+    expect(
+      hasNoLocalTreatmentRecord('환자 진술상 복용 후 발진 발생. 본원 투약기록으로 투여와 발진 경과 확인.'),
+    ).toBe(false);
+
+    const multi = caseWith({
+      detail: '투약 후 ANC 318/uL 감소로 호중구감소증 발생. 경미한 구역 동반.',
+      adrRows: [
+        { term: '호중구감소증', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '', sae: '비중대', action: '' },
+        { term: '구역', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '', sae: '비중대', action: '' },
+      ],
+    });
+    const reconciled = reconcileAdrSeverity(multi);
+    expect(reconciled.adrRows[0].sae).toBe('중대 (의학적으로 중요)');
+    expect(reconciled.adrRows[1].sae).toBe('비중대');
+
+    const fatalCase = caseWith({
+      detail: '합성약 A 투여 후 이상반응으로 사망하였다.',
+      adrRows: [{ term: '아나필락시스', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '사망', sae: '', action: '' }],
+    });
+    expect(reconcileOpinionSeverity('[중대한 이상사례] 합성약 A 투여 후 사망하였다.', fatalCase)).toContain('[중대한 이상사례]');
   });
 });

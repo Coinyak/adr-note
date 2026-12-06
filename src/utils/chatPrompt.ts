@@ -276,6 +276,20 @@ export function buildReportSystemPrompt(params: {
         .filter(Boolean)
         .join('\n');
 
+  if (readOnly) {
+    return [
+      '너는 약물이상반응(ADR) 보고서 작성 도구 "ADR Note"에 들어 있는 임상약학 AI 도우미다.',
+      CHAT_STYLE_RULES,
+      opinionBlock,
+      '[이번 메시지] 이번 요청은 읽기 전용이다. 현재 보고서와 참고자료를 바탕으로 사용자의 질문에만 답변하거나 초안을 채팅에 제안한다.',
+      '- 외부 검색, 파일 열기, 명령 실행, 도구 호출 없이 제공된 본문과 표만 사용한다.',
+      '- 문서·표·환자 정보·검토의견·평가·규칙을 수정하거나 JSON 블록(`adr-update`)을 출력하지 않는다.',
+      refs ? `[참고자료]\n${refs}` : '',
+      `[현재 보고서]\n${caseBlock}`,
+      history ? `[최근 대화]\n${history}` : '',
+    ].filter(Boolean).join('\n\n');
+  }
+
   if (scope === 'edit') {
     const detailStyleGuide =
       reportConfig.detailStyle === 'prose'
@@ -320,17 +334,30 @@ export function buildReportSystemPrompt(params: {
     temporalFacts.length > 0 ? `[사전 계산된 시간관계 — 임의 역전 금지]\n${temporalFacts.join('\n')}` : '';
   const derivedFacts = scope === 'review' && !readOnly ? deriveClinicalFacts(curCase) : null;
   const describeDerived = (value: boolean | null) => (value === null ? '미상' : value ? '있음/확인됨' : '없음/확인 안 됨');
+  const explicitNonSerious =
+    curCase.adrRows.some((row) => row.sae.trim() === '비중대') &&
+    !curCase.adrRows.some((row) => Boolean(row.sae.trim()) && row.sae.trim() !== '비중대');
+  const saeFactText = derivedFacts
+    ? derivedFacts.saeHospitalization || derivedFacts.saeMedicallyImportant
+      ? '중대 이상사례 근거 있음'
+      : explicitNonSerious
+        ? '비중대'
+        : '미상 (근거 확인 필요)'
+    : '';
   const derivedFactsBlock = derivedFacts
     ? [
         '[규칙 엔진 사전 확인 — 이 값과 반대로 서술하지 말 것]',
         `- 중단·감량 후 호전: ${describeDerived(derivedFacts.dechallengeImproved)}`,
         `- 본문·표의 회복 단서: ${hasExplicitRecoveryEvidence(curCase.detail) || curCase.adrRows.some((row) => row.outcome.trim() === '회복됨' || row.outcome.trim() === '회복중') ? '있음' : '없음'}`,
-        `- 중대성 근거: ${derivedFacts.saeHospitalization || derivedFacts.saeMedicallyImportant ? '중대 이상사례 근거 있음' : '비중대'}`,
+        `- 중대성 근거: ${saeFactText}`,
       ].join('\n')
     : '';
+  const hasDetailText = Boolean(curCase.detail.trim());
   const reportStateBlock = isEmpty
     ? '[현재 보고서 상태]\n상세내용이 아직 비어 있습니다.'
-    : `[현재 보고서 상태]\n상세내용이 이미 ${curCase.detail.trim().length.toLocaleString()}자 작성되어 있습니다. 본문이 비어 있다고 서술하지 말고, 제공된 본문을 기준으로 검토하세요.`;
+    : !hasDetailText
+      ? '[현재 보고서 상태]\n상세내용 본문은 아직 비어 있으며 표 또는 EMR 원문만 기록되어 있습니다.'
+      : `[현재 보고서 상태]\n상세내용이 이미 ${curCase.detail.trim().length.toLocaleString()}자 작성되어 있습니다. 본문이 비어 있다고 서술하지 말고, 제공된 본문을 기준으로 검토하세요.`;
   const scopeRule = readOnly
     ? [
         '- 이번 요청은 읽기 전용이다. 현재 보고서를 참고해 요약 또는 본문 초안을 채팅에 보여 주기만 한다.',
