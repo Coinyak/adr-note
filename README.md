@@ -40,7 +40,7 @@
 - **Google Antigravity CLI (`agy`)**:
   - Windows PowerShell: `irm https://antigravity.google/cli/install.ps1 | iex`
   - macOS / Linux: `curl -fsSL https://antigravity.google/cli/install.sh | bash`
-  - 설치 후 터미널에서 `agy`를 실행해 Google 계정으로 로그인하면, 앱 **설정 → 모델 관리…** 에서 설치 여부와 사용 가능한 모델 목록을 자동으로 감지합니다.
+  - 설치 후 터미널에서 `agy`를 실행해 Google 계정으로 로그인한 뒤, 앱 **채팅 하단 모델 선택 메뉴 → 모델 관리…**(또는 **설정 → 자세한 설정 → AI · 모델**)에서 **Google Antigravity CLI**의 **연결**을 누르면 설치 여부와 사용 가능한 모델 목록을 불러옵니다.
 - **구 `gemini` CLI 참고**: 개인 Google 계정의 구 `gemini` CLI OAuth 로그인은 지원이 종료되었습니다. 개인 Google 구독은 **Antigravity CLI (`agy`)**, API 키 연동은 **Google Gemini API**를 사용해 주세요.
 - **기타 AI 제공자**: ChatGPT(`codex`) · Claude(`claude`) 구독 CLI, **Ollama 로컬**(완전 오프라인 · PHI 무마스킹) / Ollama Cloud, 공식 API 키(OpenAI · Anthropic · Google Gemini · OpenRouter · 사내 OpenAI 호환 API)를 지원합니다.
 

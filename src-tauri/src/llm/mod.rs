@@ -183,6 +183,9 @@ pub fn build_cli_args_with_options(
                 "--output-format".into(),
                 "stream-json".into(),
                 "--disable-slash-commands".into(),
+                "--sandbox".into(),
+                "--settings".into(),
+                ANTIGRAVITY_LOCKDOWN_SETTINGS.into(),
             ];
             if !m.is_empty() {
                 args.push("--model".into());
@@ -199,6 +202,8 @@ pub fn build_cli_args_with_options(
         _ => None,
     }
 }
+
+const ANTIGRAVITY_LOCKDOWN_SETTINGS: &str = r#"{"toolPermission":"request-review","enableTerminalSandbox":true,"permissions":{"deny":["read_file(*)","write_file(*)","view_file(*)","list_dir(*)","find_by_name(*)","grep_search(*)","write_to_file(*)","replace_file_content(*)","multi_replace_file_content(*)","sed_file(*)","notebook_edit(*)","notebook_execution(*)","command(*)","run_command(*)","send_command_input(*)","mcp(*)","call_mcp_tool(*)","list_resources(*)","read_resource(*)","read_url(*)","execute_url(*)","read_url_content(*)","open_browser_url(*)","read_browser_page(*)","search_web(*)","browser(*)","invoke_subagent(*)","define_subagent(*)","run_workflow(*)","schedule(*)","generate_image(*)"]}}"#;
 
 fn antigravity_model_has_effort_suffix(model: &str) -> bool {
     let lower = model.trim().to_ascii_lowercase();
@@ -569,6 +574,8 @@ mod tests {
             build_cli_args_with_options(&ProviderKind::AntigravityCli, "prompt", "gemini-4-hydrogen", "medium")
                 .unwrap();
         assert_eq!(agy_bin, "agy");
+        assert!(agy_args.iter().any(|arg| arg == "--sandbox"));
+        assert!(agy_args.windows(2).any(|w| w[0] == "--settings" && w[1].contains("read_file(*)") && w[1].contains("mcp(*)")));
         assert!(agy_args.windows(2).any(|w| w[0] == "--model" && w[1] == "gemini-4-hydrogen"));
         assert!(agy_args.windows(2).any(|w| w[0] == "--effort" && w[1] == "medium"));
 

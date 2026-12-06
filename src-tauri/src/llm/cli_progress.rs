@@ -60,7 +60,13 @@ pub(super) async fn run(
 
     if !status.success() || output.turn_error.is_some() {
         let error = String::from_utf8_lossy(&errors);
-        let detail = output.turn_error.as_deref().unwrap_or(error.trim());
+        let detail = output.turn_error.unwrap_or_else(|| {
+            if *provider == ProviderKind::AntigravityCli {
+                normalize_antigravity_error(Some(error.trim()))
+            } else {
+                error.trim().to_owned()
+            }
+        });
         return Err(format!("구독 CLI 오류: {detail}"));
     }
     write_result.map_err(cli_io_error)?;
@@ -133,14 +139,7 @@ async fn read_events(
                             output.reply = Some(partial.reply.clone());
                         }
                     } else {
-                        output.turn_error = Some(
-                            res["error"]
-                                .as_str()
-                                .map(str::trim)
-                                .filter(|s| !s.is_empty())
-                                .unwrap_or("Antigravity CLI 작업 실패")
-                                .to_owned(),
-                        );
+                        output.turn_error = Some(normalize_antigravity_error(res["error"].as_str()));
                     }
                 }
                 _ => {}
@@ -221,6 +220,39 @@ async fn read_events(
         output.reply = Some(partial.reply);
     }
     Ok(output)
+}
+
+fn normalize_antigravity_error(raw: Option<&str>) -> String {
+    let detail = raw
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Antigravity CLI 작업 실패");
+    let lower = detail.to_ascii_lowercase();
+    let is_quota = [
+        "quota",
+        "usage limit",
+        "usage_limit",
+        "usage exceed",
+        "limit reached",
+        "rate limit",
+        "too many requests",
+        "resource exhausted",
+        "resource_exhausted",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle));
+    let has_429 = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|tok| tok == "429");
+    if is_quota && !has_429 {
+        if lower.contains("quota") {
+            format!("429 {detail}")
+        } else {
+            format!("429 quota: {detail}")
+        }
+    } else {
+        detail.to_owned()
+    }
 }
 
 fn activity_message(item: &Value, completed: bool) -> Option<String> {
@@ -369,6 +401,19 @@ mod tests {
         let err_res = read_events(agy_err.as_bytes(), &ProviderKind::AntigravityCli, |_| {})
             .await
             .unwrap();
-        assert_eq!(err_res.turn_error.as_deref(), Some("quota exceeded"));
+        assert_eq!(err_res.turn_error.as_deref(), Some("429 quota exceeded"));
+
+        assert_eq!(
+            normalize_antigravity_error(Some("rate limit reached")),
+            "429 quota: rate limit reached"
+        );
+        assert_eq!(
+            normalize_antigravity_error(Some("429 Too Many Requests: quota exceeded")),
+            "429 Too Many Requests: quota exceeded"
+        );
+        assert_eq!(
+            normalize_antigravity_error(Some("invalid argument")),
+            "invalid argument"
+        );
     }
 }

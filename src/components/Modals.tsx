@@ -209,7 +209,7 @@ export const Modals: React.FC<ModalsProps> = ({
   });
   const [modelFilterQ, setModelFilterQ] = useState('');
   const [customModelDrafts, setCustomModelDrafts] = useState<Record<string, string>>({});
-  const [busyProviderId, setBusyProviderId] = useState<string | null>(null);
+  const [busyProviderIds, setBusyProviderIds] = useState<Record<string, boolean>>({});
   const [refreshingProviders, setRefreshingProviders] = useState(false);
   const [newDictWord, setNewDictWord] = useState('');
   const [newRefName, setNewRefName] = useState('');
@@ -387,7 +387,7 @@ export const Modals: React.FC<ModalsProps> = ({
   );
 
   const toggleEnabledProvider = async (id: string, enable: boolean) => {
-    setBusyProviderId(id);
+    setBusyProviderIds((prev) => ({ ...prev, [id]: true }));
     try {
       const current = llmConfigRef.current;
       const cur = current.enabledProviders || [];
@@ -403,7 +403,11 @@ export const Modals: React.FC<ModalsProps> = ({
       setLlmConfig(nextCfg);
       await onRefreshProviders(nextCfg);
     } finally {
-      setBusyProviderId(null);
+      setBusyProviderIds((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
     }
   };
 
@@ -1308,7 +1312,7 @@ export const Modals: React.FC<ModalsProps> = ({
               .filter((p) => p.category === 'subscription_cli')
               .map((p) => {
                 const canConnect = Boolean(p.installed) || p.available;
-                const isBusy = busyProviderId === p.id;
+                const isBusy = Boolean(busyProviderIds[p.id]);
                 const installUrl = p.id === 'claudeCli'
                   ? 'https://code.claude.com/docs/en/setup'
                   : p.id === 'antigravityCli'
