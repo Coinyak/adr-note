@@ -211,7 +211,8 @@ pub fn build_label_cache_key(
 }
 
 pub fn is_verified_label_item(item: &LiteratureItem) -> bool {
-    (item.role.contains("1순위") || item.role.contains("2순위"))
+    !item.role.contains("DUR")
+        && (item.role.contains("1순위") || item.role.contains("2순위"))
         && (item.status.contains("실시간 확인됨") || item.status.contains("공신력"))
 }
 
@@ -534,5 +535,28 @@ mod tests {
         assert_eq!(merged.len(), 2);
         assert_eq!(merged[0].role, "1순위 · 로컬 캐시 근거");
         assert_eq!(merged[1].role, "3순위 · PubMed (NCBI)");
+    }
+
+    #[test]
+    fn excludes_dur_warnings_from_verified_label_cache() {
+        let dur_item = LiteratureItem {
+            drug: "심바로드정20밀리그램".into(),
+            role: "1순위 · 식약처 DUR 안전정보".into(),
+            status: "실시간 확인됨 ✓".into(),
+            quote: "[병용금기] 심바로드정20밀리그램 + 이트라코나졸: 병용금기".into(),
+            source_label: "식약처 DUR · 병용금기 ↗".into(),
+            url: "https://nedrug.mfds.go.kr/searchDrug?itemName=심바로드정".into(),
+        };
+        assert!(!is_verified_label_item(&dur_item));
+
+        let mfds_label = LiteratureItem {
+            drug: "심바로드정20밀리그램".into(),
+            role: "1순위 · 식약처 공공데이터 API".into(),
+            status: "실시간 확인됨 ✓".into(),
+            quote: "근육병증 주의".into(),
+            source_label: "의약품안전나라 · 심바로드정20밀리그램 ↗".into(),
+            url: "https://nedrug.mfds.go.kr/searchDrug?itemName=심바로드정".into(),
+        };
+        assert!(is_verified_label_item(&mfds_label));
     }
 }
