@@ -24,6 +24,7 @@ pub enum ProviderKind {
     CodexCli,
     ClaudeCli,
     GeminiCli,
+    AntigravityCli,
     OllamaLocal,
     OllamaCloud,
     OpenAiApi,
@@ -175,8 +176,40 @@ pub fn build_cli_args_with_options(
             args.push(prompt.into());
             Some(("gemini".into(), args))
         }
+        ProviderKind::AntigravityCli => {
+            let mut args = vec![
+                "--input-format".into(),
+                "stream-json".into(),
+                "--output-format".into(),
+                "stream-json".into(),
+                "--disable-slash-commands".into(),
+                "--sandbox".into(),
+                "--settings".into(),
+                ANTIGRAVITY_LOCKDOWN_SETTINGS.into(),
+            ];
+            if !m.is_empty() {
+                args.push("--model".into());
+                args.push(m.into());
+            }
+            if !antigravity_model_has_effort_suffix(m)
+                && matches!(effort, "low" | "medium" | "high" | "xhigh" | "max")
+            {
+                args.push("--effort".into());
+                args.push(effort.into());
+            }
+            Some(("agy".into(), args))
+        }
         _ => None,
     }
+}
+
+const ANTIGRAVITY_LOCKDOWN_SETTINGS: &str = r#"{"toolPermission":"request-review","enableTerminalSandbox":true,"permissions":{"deny":["read_file(*)","write_file(*)","view_file(*)","list_dir(*)","find_by_name(*)","grep_search(*)","write_to_file(*)","replace_file_content(*)","multi_replace_file_content(*)","sed_file(*)","notebook_edit(*)","notebook_execution(*)","command(*)","run_command(*)","send_command_input(*)","mcp(*)","call_mcp_tool(*)","list_resources(*)","read_resource(*)","read_url(*)","execute_url(*)","read_url_content(*)","open_browser_url(*)","read_browser_page(*)","search_web(*)","browser(*)","invoke_subagent(*)","define_subagent(*)","run_workflow(*)","schedule(*)","generate_image(*)"]}}"#;
+
+fn antigravity_model_has_effort_suffix(model: &str) -> bool {
+    let lower = model.trim().to_ascii_lowercase();
+    ["-low", "-medium", "-high", "-xhigh", "-max"]
+        .iter()
+        .any(|suffix| lower.ends_with(suffix))
 }
 
 fn prepare_windows_cli_stdin(kind: &ProviderKind, args: &mut Vec<String>, windows: bool, batch: bool) -> bool {
@@ -536,6 +569,22 @@ mod tests {
         assert!(effort_args
             .windows(3)
             .any(|w| w[0] == "-c" && w[1] == "model_reasoning_effort=high" && w[2] == "--"));
+
+        let (agy_bin, agy_args) =
+            build_cli_args_with_options(&ProviderKind::AntigravityCli, "prompt", "gemini-4-hydrogen", "medium")
+                .unwrap();
+        assert_eq!(agy_bin, "agy");
+        assert!(agy_args.iter().any(|arg| arg == "--sandbox"));
+        assert!(agy_args.windows(2).any(|w| w[0] == "--settings" && w[1].contains("read_file(*)") && w[1].contains("mcp(*)")));
+        assert!(agy_args.windows(2).any(|w| w[0] == "--model" && w[1] == "gemini-4-hydrogen"));
+        assert!(agy_args.windows(2).any(|w| w[0] == "--effort" && w[1] == "medium"));
+
+        // Tier-suffixed Antigravity model IDs conflict with --effort, so --effort must be omitted.
+        let (_, agy_tiered_args) =
+            build_cli_args_with_options(&ProviderKind::AntigravityCli, "prompt", "gemini-4-hydrogen-low", "medium")
+                .unwrap();
+        assert!(agy_tiered_args.windows(2).any(|w| w[0] == "--model" && w[1] == "gemini-4-hydrogen-low"));
+        assert!(!agy_tiered_args.iter().any(|arg| arg == "--effort"));
     }
 
     #[test]

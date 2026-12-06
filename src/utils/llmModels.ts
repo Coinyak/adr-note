@@ -3,6 +3,7 @@ import type { LlmConfig, ProviderKind, ProviderStatus } from '../types/adr';
 export const PROVIDER_GROUP_META: Record<Exclude<ProviderKind, 'auto'>, { company: string; badge: string }> = {
   codexCli: { company: 'Codex', badge: '구독' },
   claudeCli: { company: 'Claude', badge: '구독' },
+  antigravityCli: { company: 'Antigravity', badge: '구독' },
   geminiCli: { company: 'Gemini', badge: '구독' },
   ollamaLocal: { company: 'Ollama', badge: '로컬' },
   ollamaCloud: { company: 'Ollama Cloud', badge: '클라우드' },
@@ -17,7 +18,7 @@ export const PROVIDER_GROUP_META: Record<Exclude<ProviderKind, 'auto'>, { compan
 export function getVisibleModelsForProvider(p: ProviderStatus, llmConfig: LlmConfig): string[] {
   const vm = llmConfig.visibleModels;
   const mode = llmConfig.visibleModelModes?.[p.id];
-  if (mode === 'auto' || (!mode && p.id === 'codexCli')) {
+  if (mode === 'auto' || (!mode && (p.id === 'codexCli' || p.id === 'antigravityCli'))) {
     return Array.from(new Set(p.models || []));
   }
   if (vm && Object.prototype.hasOwnProperty.call(vm, p.id)) {

@@ -8,12 +8,28 @@ use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 pub(super) fn resolve_binary(bin: &str) -> Option<PathBuf> {
-    let candidates = [
-        std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/bin").join(bin)),
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
+    #[cfg(windows)]
+    let windows_candidates: Vec<Option<PathBuf>> = if bin == "agy" {
+        vec![
+            std::env::var_os("USERPROFILE")
+                .map(|profile| PathBuf::from(profile).join("AppData/Local/agy/bin/agy.exe")),
+            std::env::var_os("LOCALAPPDATA")
+                .map(|local_app_data| PathBuf::from(local_app_data).join("agy/bin/agy.exe")),
+        ]
+    } else {
+        Vec::new()
+    };
+    #[cfg(not(windows))]
+    let windows_candidates: Vec<Option<PathBuf>> = Vec::new();
+    let candidates = windows_candidates.into_iter().chain([
+        home.as_ref().map(|h| h.join(".local/bin").join(bin)),
         Some(PathBuf::from("/opt/homebrew/bin").join(bin)),
         Some(PathBuf::from("/usr/local/bin").join(bin)),
-    ];
-    for c in candidates.into_iter().flatten() {
+    ]);
+    for c in candidates.flatten() {
         if c.exists() {
             return Some(c);
         }
@@ -120,6 +136,83 @@ pub(super) async fn proofread_mcp_names(binary: &Path) -> Result<Vec<String>, St
         .map(str::to_owned).ok_or_else(|| "Codex 도구 이름을 확인하지 못해 첨삭을 시작하지 않았습니다.".to_string())).collect()
 }
 
+fn parse_antigravity_models_output(stdout: &str) -> Vec<String> {
+    let mut models = Vec::new();
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let id = trimmed
+            .split('\t')
+            .next()
+            .unwrap_or("")
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .trim();
+        if !id.is_empty()
+            && id.contains('-')
+            && !id.ends_with(':')
+            && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
+            && !models.iter().any(|existing| existing == id)
+        {
+            models.push(id.to_string());
+        }
+    }
+    models
+}
+
+async fn fetch_antigravity_models(binary: &Path) -> Result<Vec<String>, String> {
+    let mut command = crate::background_process::command(binary);
+    command
+        .arg("models")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(std::time::Duration::from_secs(15), command.output())
+        .await
+        .map_err(|_| "timeout".to_string())?
+        .map_err(|e| format!("io: {e}"))?;
+    if !output.status.success() {
+        let err = format!(
+            "{} {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+        .to_ascii_lowercase();
+        if err.contains("auth") || err.contains("login") || err.contains("unauthenticated") {
+            return Err("auth_required".into());
+        }
+        return Err("failed".into());
+    }
+    Ok(parse_antigravity_models_output(&String::from_utf8_lossy(&output.stdout)))
+}
+
+fn parse_gemini_cli_model(raw: &str) -> Option<String> {
+    let json = serde_json::from_str::<serde_json::Value>(raw).ok()?;
+    json["model"]
+        .as_str()
+        .or_else(|| json["model"]["name"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+}
+
+fn is_legacy_gemini_personal_oauth() -> bool {
+    let Some(home) = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from) else {
+        return false;
+    };
+    fs::read_to_string(home.join(".gemini/settings.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .and_then(|json| json["security"]["auth"]["selectedType"].as_str().map(|s| s == "oauth-personal"))
+        .unwrap_or(false)
+}
+
 fn read_cli_configured_model(id: &str) -> Vec<String> {
     let Some(home) = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
@@ -154,10 +247,15 @@ fn read_cli_configured_model(id: &str) -> Vec<String> {
         }
         "geminiCli" => {
             if let Ok(raw) = fs::read_to_string(home.join(".gemini/settings.json")) {
-                if let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw) {
-                    if let Some(m) = json["model"].as_str().filter(|s| !s.trim().is_empty()) {
-                        return vec![m.trim().to_string()];
-                    }
+                if let Some(m) = parse_gemini_cli_model(&raw) {
+                    return vec![m];
+                }
+            }
+        }
+        "antigravityCli" => {
+            if let Ok(raw) = fs::read_to_string(home.join(".gemini/antigravity-cli/settings.json")) {
+                if let Some(m) = parse_gemini_cli_model(&raw) {
+                    return vec![m];
                 }
             }
         }
@@ -354,7 +452,8 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
     for (id, bin, label) in [
         ("codexCli", "codex", "ChatGPT / Codex 구독 CLI"),
         ("claudeCli", "claude", "Claude Code 구독 CLI"),
-        ("geminiCli", "gemini", "Google Gemini 구독 CLI"),
+        ("antigravityCli", "agy", "Google Antigravity 구독 CLI (agy)"),
+        ("geminiCli", "gemini", "Google Gemini 구독 CLI (레거시)"),
     ] {
         let enabled = cfg.enabled_providers.iter().any(|p| p == id);
         let system = resolve_binary(bin);
@@ -365,40 +464,68 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
         } else { system };
         let (update_running, update_failed) = if id == "codexCli" { crate::managed_codex::background_status() } else { (false, false) };
         let installed = binary.is_some();
-        let (logged_in, authenticated) = if id == "codexCli" && installed {
+        let (logged_in, authenticated, antigravity_models) = if id == "codexCli" && installed {
             let mut command = crate::background_process::command(binary.as_ref().expect("installed binary"));
             command.args(["login", "status"]).stdin(Stdio::null()).kill_on_drop(true);
             match tokio::time::timeout(std::time::Duration::from_secs(5), command.output()).await {
                 Ok(Ok(output)) if output.status.success() => {
                     let status = format!("{} {}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-                    (true, Some(status.to_ascii_lowercase().contains("chatgpt")))
+                    (true, Some(status.to_ascii_lowercase().contains("chatgpt")), None)
                 }
-                _ => (false, Some(false)),
+                _ => (false, Some(false), None),
+            }
+        } else if id == "antigravityCli" && installed && enabled {
+            match fetch_antigravity_models(binary.as_ref().expect("installed binary")).await {
+                Ok(models) => (true, Some(!models.is_empty()), Some(models)),
+                Err(err) if err == "auth_required" => (false, Some(false), Some(Vec::new())),
+                Err(_) => (true, None, None),
             }
         } else {
-            (installed, if id == "codexCli" { Some(false) } else { None })
+            (installed, if id == "codexCli" { Some(false) } else { None }, None)
         };
         let available = installed && enabled && logged_in;
-        let detail = if available && authenticated == Some(true) {
+        let models = if available && id == "codexCli" {
+            let live = fetch_codex_models(binary.as_deref().expect("installed binary")).await;
+            if live.is_empty() { read_cli_configured_model(id) } else { live }
+        } else if available && id == "antigravityCli" {
+            let live = antigravity_models.unwrap_or_default();
+            if live.is_empty() { read_cli_configured_model(id) } else { live }
+        } else if available && id == "geminiCli" {
+            let configured = read_cli_configured_model(id);
+            if configured.is_empty() {
+                vec!["auto".to_string(), "gemini-2.5-pro".to_string()]
+            } else {
+                configured
+            }
+        } else if available {
+            read_cli_configured_model(id)
+        } else {
+            Vec::new()
+        };
+        let detail = if id == "geminiCli" && installed && is_legacy_gemini_personal_oauth() {
+            "개인 Google OAuth 지원 종료 · Antigravity CLI(agy) 또는 Gemini API 사용 권장".into()
+        } else if available && id == "antigravityCli" {
+            if models.is_empty() {
+                "연결됨 (모델 목록 조회 실패 · 직접 추가 가능)".into()
+            } else {
+                format!("연결됨 ({}개 모델)", models.len())
+            }
+        } else if available && authenticated == Some(true) {
             if update_failed { "ChatGPT 로그인됨 · 최신 버전 확인 실패".into() } else if update_running { "ChatGPT 로그인됨 · 최신 버전 확인 중".into() } else { "ChatGPT 로그인됨 · 연결됨".into() }
         } else if available {
             "연결됨".into()
         } else if authenticated == Some(true) {
             "ChatGPT 로그인됨 · 앱에서 미연결".into()
         } else if installed && !logged_in {
-            "로그인 필요".into()
+            if id == "antigravityCli" {
+                "로그인 필요 (터미널에서 agy 실행)".into()
+            } else {
+                "로그인 필요".into()
+            }
         } else if installed {
             "PC에 설치됨 (미연결)".into()
         } else {
             "미설치".into()
-        };
-        let models = if available && id == "codexCli" {
-            let live = fetch_codex_models(binary.as_deref().expect("installed binary")).await;
-            if live.is_empty() { read_cli_configured_model(id) } else { live }
-        } else if available {
-            read_cli_configured_model(id)
-        } else {
-            Vec::new()
         };
         list.push(ProviderStatus {
             id: id.into(),
@@ -532,4 +659,46 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
     }
 
     list
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_antigravity_models_tsv_output() {
+        let sample = "\
+Fetching available models...
+gemini-4-neon-high\tGemini 4 Neon (High)
+gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)
+gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)
+gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)
+claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)
+";
+        assert_eq!(
+            parse_antigravity_models_output(sample),
+            vec![
+                "gemini-4-neon-high",
+                "gemini-4-hydrogen-medium",
+                "gemini-4-hydrogen-low",
+                "claude-sonnet-5-5-medium",
+            ]
+        );
+    }
+
+    #[test]
+    fn parses_gemini_cli_model_string_and_object_settings() {
+        assert_eq!(
+            parse_gemini_cli_model(r#"{"model":"gemini-3-flash-preview"}"#).as_deref(),
+            Some("gemini-3-flash-preview")
+        );
+        assert_eq!(
+            parse_gemini_cli_model(r#"{"model":{"name":"gemini-3.5-flash"}}"#).as_deref(),
+            Some("gemini-3.5-flash")
+        );
+        assert_eq!(
+            parse_gemini_cli_model(r#"{"security":{"auth":{"selectedType":"oauth-personal"}}}"#),
+            None
+        );
+    }
 }

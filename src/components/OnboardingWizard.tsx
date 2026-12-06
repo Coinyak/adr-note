@@ -103,10 +103,13 @@ const API_GUIDES: Array<{
   {
     id: 'cli',
     tabLabel: '구독 CLI 안내',
-    title: '기존 ChatGPT · Claude · Gemini 구독 그대로 연결하기',
+    url: 'https://antigravity.google/docs/getting-started',
+    title: '기존 ChatGPT · Claude · Google Antigravity 구독 그대로 연결하기',
     steps: [
-      '이 PC에 codex, claude, gemini CLI가 로그인돼 있다면 API 키 입력 없이 자동 연동됩니다.',
-      '1단계에서 [자동 연동]을 선택하면 사용 가능한 도구를 자동으로 사용합니다.',
+      'Google Antigravity CLI(agy): Windows PowerShell에서 irm https://antigravity.google/cli/install.ps1 | iex (macOS/Linux: curl -fsSL https://antigravity.google/cli/install.sh | bash) 실행 후 agy를 실행해 Google 계정으로 로그인합니다.',
+      'ChatGPT(codex) · Claude(claude): PC에 로그인된 CLI가 있으면 API 키 입력 없이 자동 연동됩니다.',
+      '구 gemini CLI 참고: 개인 Google 계정의 구 gemini CLI OAuth 로그인은 종료되었습니다. 개인 구독은 Antigravity CLI(agy)를, API 키 연동은 Google Gemini API 탭을 사용해 주세요.',
+      '설치·로그인 후 [자세한 설정 → AI · 모델] 또는 채팅 하단 모델 선택 메뉴의 [모델 관리…]에서 Antigravity CLI [연결]을 누르면 사용 가능한 모델 목록을 불러옵니다. (이미 연결한 제공자는 [자동 연동]에서 자동 선택됩니다.)',
     ],
   },
 ];

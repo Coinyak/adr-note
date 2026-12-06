@@ -66,6 +66,17 @@ describe('AI 자동 전환', () => {
     expect(result.ok).toBe(true);
   });
 
+  test('Antigravity CLI 기본 모델 선택 시 감지된 모델을 사용한다', async () => {
+    (window as any).__TAURI_INTERNALS__ = {};
+    mockInvoke.mockImplementation(async (cmd, args) => {
+      if (cmd === 'detect_providers_cmd') return [{ id: 'antigravityCli', available: true, models: ['gemini-4-hydrogen-medium', 'gemini-4-neon-high'] }];
+      expect(args.request.config.model).toBe('gemini-4-hydrogen-medium');
+      return { reply: '응답', providerUsed: 'AntigravityCli', phiMasked: true };
+    });
+    const result = await sendLlmChatSafe({ ...request, config: { ...config, provider: 'antigravityCli', model: '' } });
+    expect(result.ok).toBe(true);
+  });
+
   test('중단하면 백엔드에 해당 작업 취소를 전달하고 재시도하지 않는다', async () => {
     (window as any).__TAURI_INTERNALS__ = {};
     const controller = new AbortController();
