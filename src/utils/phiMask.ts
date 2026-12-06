@@ -330,6 +330,7 @@ const DEFAULT_PROVIDER_ORDER = [
   'codexCli',
   'anthropicApi',
   'claudeCli',
+  'antigravityCli',
   'geminiApi',
   'geminiCli',
   'openRouterApi',

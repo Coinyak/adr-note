@@ -209,6 +209,8 @@ export const Modals: React.FC<ModalsProps> = ({
   });
   const [modelFilterQ, setModelFilterQ] = useState('');
   const [customModelDrafts, setCustomModelDrafts] = useState<Record<string, string>>({});
+  const [busyProviderId, setBusyProviderId] = useState<string | null>(null);
+  const [refreshingProviders, setRefreshingProviders] = useState(false);
   const [newDictWord, setNewDictWord] = useState('');
   const [newRefName, setNewRefName] = useState('');
   const [newRefRole, setNewRefRole] = useState('원내 기준(SOP)');
@@ -385,19 +387,34 @@ export const Modals: React.FC<ModalsProps> = ({
   );
 
   const toggleEnabledProvider = async (id: string, enable: boolean) => {
-    const current = llmConfigRef.current;
-    const cur = current.enabledProviders || [];
-    const nextEnabled = enable
-      ? Array.from(new Set([...cur, id]))
-      : cur.filter((x) => x !== id);
-    const resetActive = !enable && current.provider === id;
-    const nextCfg: LlmConfig = {
-      ...current,
-      enabledProviders: nextEnabled,
-      ...(resetActive ? { provider: 'auto', model: '' } : {}),
-    };
-    setLlmConfig(nextCfg);
-    await onRefreshProviders(nextCfg);
+    setBusyProviderId(id);
+    try {
+      const current = llmConfigRef.current;
+      const cur = current.enabledProviders || [];
+      const nextEnabled = enable
+        ? Array.from(new Set([...cur, id]))
+        : cur.filter((x) => x !== id);
+      const resetActive = !enable && current.provider === id;
+      const nextCfg: LlmConfig = {
+        ...current,
+        enabledProviders: nextEnabled,
+        ...(resetActive ? { provider: 'auto', model: '' } : {}),
+      };
+      setLlmConfig(nextCfg);
+      await onRefreshProviders(nextCfg);
+    } finally {
+      setBusyProviderId(null);
+    }
+  };
+
+  const refreshProvidersWithState = async () => {
+    if (refreshingProviders) return;
+    setRefreshingProviders(true);
+    try {
+      await onRefreshProviders();
+    } finally {
+      setRefreshingProviders(false);
+    }
   };
 
   const connectCodex = async () => {
@@ -1245,7 +1262,7 @@ export const Modals: React.FC<ModalsProps> = ({
         <div className="card-head"><strong>자동 전환 순서</strong></div>
         {(() => {
           const available = providerStatuses.filter((provider) => provider.available);
-          const saved = llmConfig.fallbackOrder || ['ollamaLocal', 'ollamaCloud', 'openAiApi', 'codexCli', 'anthropicApi', 'claudeCli', 'geminiApi', 'geminiCli', 'openRouterApi', 'customOpenAi'];
+          const saved = llmConfig.fallbackOrder || ['ollamaLocal', 'ollamaCloud', 'openAiApi', 'codexCli', 'anthropicApi', 'claudeCli', 'antigravityCli', 'geminiApi', 'geminiCli', 'openRouterApi', 'customOpenAi'];
           const ordered = [...available].sort((a, b) => {
             const left = saved.indexOf(a.id);
             const right = saved.indexOf(b.id);
@@ -1282,32 +1299,58 @@ export const Modals: React.FC<ModalsProps> = ({
         <div className="card">
           <div className="card-head">
             <strong>1) 구독 CLI 연결 (선택)</strong>
-            <button type="button" className="btn-xs" onClick={() => { void onRefreshProviders(); }}>상태 재점검</button>
+            <button type="button" className="btn-xs" disabled={refreshingProviders} onClick={() => { void refreshProvidersWithState(); }}>
+              {refreshingProviders ? '점검 중…' : '상태 재점검'}
+            </button>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
             {providerStatuses
               .filter((p) => p.category === 'subscription_cli')
               .map((p) => {
                 const canConnect = Boolean(p.installed) || p.available;
+                const isBusy = busyProviderId === p.id;
+                const installUrl = p.id === 'claudeCli'
+                  ? 'https://code.claude.com/docs/en/setup'
+                  : p.id === 'antigravityCli'
+                    ? 'https://antigravity.google/docs/getting-started'
+                    : 'https://geminicli.com/docs/get-started/installation/';
+                const winInstallCmd = 'irm https://antigravity.google/cli/install.ps1 | iex';
                 return (
-                  <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11.5, gap: 6 }}>
-                    <span><b>{p.label}</b><br /><span style={{ color: 'var(--ink-muted)', fontSize: 10.5 }}>{p.detail}</span></span>
+                  <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11.5, gap: 6, flexWrap: 'wrap' }}>
+                    <span style={{ flex: '1 1 200px' }}><b>{p.label}</b><br /><span style={{ color: 'var(--ink-muted)', fontSize: 10.5 }}>{p.detail}</span></span>
                     {p.id === 'codexCli' && (
                       <span style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
                       {p.authenticated ? <span>ChatGPT 로그인됨 ✓</span> : <button type="button" className="btn-xs" disabled={codexLoginBusy} onClick={() => { void connectCodex(); }}>{codexLoginBusy ? '로그인 준비 중…' : 'ChatGPT 로그인'}</button>}
                       {!p.installed && <span>첫 로그인 시 공식 구성요소를 다운로드합니다.</span>}
                       </span>
                     )}
+                    {!p.installed && p.id === 'antigravityCli' && (
+                      <button
+                        type="button"
+                        className="btn-xs"
+                        title={`PowerShell: ${winInstallCmd}`}
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(winInstallCmd).then(
+                            () => onToast('Antigravity CLI 설치 명령을 복사했습니다.'),
+                            () => onToast('클립보드 복사에 실패했습니다.')
+                          );
+                        }}
+                      >
+                        설치 명령 복사
+                      </button>
+                    )}
                     {!p.installed && p.id !== 'codexCli' && (
-                      <a className="btn-xs" href={p.id === 'claudeCli' ? 'https://code.claude.com/docs/en/setup' : 'https://geminicli.com/docs/get-started/installation/'} target="_blank" rel="noopener noreferrer">설치 안내 ↗</a>
+                      <a className="btn-xs" href={installUrl} target="_blank" rel="noopener noreferrer">설치 안내 ↗</a>
                     )}
                     <button
                       type="button"
                       className={`btn-xs ${p.available ? '' : 'primary'}`}
-                      disabled={!canConnect}
+                      disabled={!canConnect || isBusy}
                       onClick={() => { void toggleEnabledProvider(p.id, !p.available); }}
                     >
-                      {p.available ? (p.id === 'codexCli' ? '앱 연결 해제' : '연결 해제') : '연결'}
+                      {isBusy
+                        ? (p.available ? '해제 중…' : '연결 중…')
+                        : (p.available ? (p.id === 'codexCli' ? '앱 연결 해제' : '연결 해제') : '연결')}
                     </button>
                   </div>
                 );
@@ -1614,7 +1657,7 @@ export const Modals: React.FC<ModalsProps> = ({
                       <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>선택 {selected.length}개</span>
                     </div>
                     <div style={{ display: 'flex', gap: 4 }}>
-                      {p.id === 'codexCli' && <button type="button" className="btn-xs" onClick={() => setLlmConfig({ ...llmConfig, visibleModelModes: { ...(llmConfig.visibleModelModes || {}), [p.id]: 'auto' } })}>자동 선택</button>}
+                      {(p.id === 'codexCli' || p.id === 'antigravityCli') && <button type="button" className="btn-xs" onClick={() => setLlmConfig({ ...llmConfig, visibleModelModes: { ...(llmConfig.visibleModelModes || {}), [p.id]: 'auto' } })}>자동 선택</button>}
                       <button
                         type="button"
                         className="btn-xs"
@@ -1631,6 +1674,11 @@ export const Modals: React.FC<ModalsProps> = ({
                       </button>
                     </div>
                   </div>
+                  {allModels.length === 0 && (
+                    <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                      감지된 모델이 없습니다. 상단 ‘상태 재점검’을 누르거나 아래 입력칸에서 모델명을 직접 추가하세요.
+                    </div>
+                  )}
                   <div className="model-picker-list">
                     {filteredModels.map((m) => {
                       const checked = selected.includes(m);

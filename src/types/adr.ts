@@ -132,6 +132,7 @@ export type ProviderKind =
   | 'auto'
   | 'codexCli'
   | 'claudeCli'
+  | 'antigravityCli'
   | 'geminiCli'
   | 'ollamaLocal'
   | 'ollamaCloud'

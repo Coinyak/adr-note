@@ -92,6 +92,61 @@ async fn read_events(
         let Ok(event) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
+        if *provider == ProviderKind::AntigravityCli {
+            match event["event"].as_str() {
+                Some("step_update") => {
+                    let su = &event["step_update"];
+                    match su["step_type"].as_str() {
+                        Some("agent_response") => {
+                            if let Some(delta) = su["text_delta"].as_str() {
+                                partial.text(delta);
+                            }
+                        }
+                        Some("tool") => {
+                            if su["state"] == "ACTIVE" {
+                                partial.tool("실행", &su["tool_name"]);
+                            } else if su["state"] == "DONE" {
+                                report(
+                                    if !su["tool_info"]["error"].is_null() {
+                                        "AI 도구 오류"
+                                    } else {
+                                        "AI 도구 완료"
+                                    }
+                                    .into(),
+                                );
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Some("result") => {
+                    let res = &event["result"];
+                    if res["status"] == "SUCCESS" {
+                        let response = res["response"]
+                            .as_str()
+                            .map(|s| s.trim().to_owned())
+                            .filter(|s| !s.is_empty());
+                        if let Some(reply) = response {
+                            output.reply = Some(reply);
+                        } else if !partial.reply.trim().is_empty() {
+                            partial.check_brief();
+                            output.reply = Some(partial.reply.clone());
+                        }
+                    } else {
+                        output.turn_error = Some(
+                            res["error"]
+                                .as_str()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or("Antigravity CLI 작업 실패")
+                                .to_owned(),
+                        );
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
         if *provider != ProviderKind::CodexCli {
             match (provider, event["type"].as_str()) {
                 (ProviderKind::ClaudeCli, Some("stream_event"))
@@ -292,5 +347,28 @@ mod tests {
             *reports.lock().unwrap(),
             ["AI 추론 중", "AI 검토의견 작성 중", "AI 검토의견 작성 중"]
         );
+    }
+
+    #[tokio::test]
+    async fn parses_antigravity_stream_json_events() {
+        let agy_ok = concat!(
+            "{\"event\":\"init\",\"conversation_id\":\"c1\",\"init\":{\"model\":\"gemini-4-hydrogen-low\"}}\n",
+            "{\"event\":\"step_update\",\"step_update\":{\"step_index\":1,\"state\":\"ACTIVE\",\"step_type\":\"agent_response\",\"text_delta\":\"검토 요지: 확인됨\"}}\n",
+            "{\"event\":\"result\",\"result\":{\"conversation_id\":\"c1\",\"status\":\"SUCCESS\",\"response\":\"최종 응답\\n\"}}\n",
+        );
+        let reports = std::sync::Mutex::new(Vec::new());
+        let ok_res = read_events(agy_ok.as_bytes(), &ProviderKind::AntigravityCli, |line| {
+            reports.lock().unwrap().push(line);
+        })
+        .await
+        .unwrap();
+        assert_eq!(ok_res.reply.as_deref(), Some("최종 응답"));
+        assert!(ok_res.turn_error.is_none());
+
+        let agy_err = "{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"error\":\"quota exceeded\"}}\n";
+        let err_res = read_events(agy_err.as_bytes(), &ProviderKind::AntigravityCli, |_| {})
+            .await
+            .unwrap();
+        assert_eq!(err_res.turn_error.as_deref(), Some("quota exceeded"));
     }
 }

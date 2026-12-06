@@ -24,7 +24,7 @@
 - **KAERS / ICH E2B(R3) 공식 서식**: 7개 핵심 표, 분리 날짜 입력, 수치형 `용량 | 횟수 | 투여간격`, 공식 선택 항목, `한글(숫자)` MedDRA 표기와 사용자 `llt.asc` 임포트 지원
 - **결정론적 Rust 임상·안전 코어**: WHO-UMC · 한국형 알고리즘 v2.0 · Naranjo · CTCAE/SAE 계산, KOPS·ISMP 금지약어 경고
 - **실시간 문헌 조회 및 서지 감사**: 약학정보원 · 식약처 · FDA DailyMed 조회와 LiverTox 등 간독성 문헌 근거 참조, PubMed / Crossref / OpenAlex 기반 PMID·DOI 자동 감사(`fabricated` / `mismatch` 탐지)
-- **멀티 LLM 연결**: 구독 CLI 브릿지(ChatGPT · Claude · Gemini), 공식 API 키(OpenAI · Anthropic · Google Gemini · OpenRouter · Custom OpenAI-Compatible), Ollama 로컬·클라우드. API 키는 OS Keychain / Windows DPAPI로 보호하고, 클라우드 전송 시 PHI를 자동 마스킹한 뒤 사용자 확인 모달을 거칩니다.
+- **멀티 LLM 연결**: 구독 CLI 브릿지(ChatGPT · Claude · Google Antigravity(`agy`) · 레거시 Gemini), 공식 API 키(OpenAI · Anthropic · Google Gemini · OpenRouter · Custom OpenAI-Compatible), Ollama 로컬·클라우드. API 키는 OS Keychain / Windows DPAPI로 보호하고, 클라우드 전송 시 PHI를 자동 마스킹한 뒤 사용자 확인 모달을 거칩니다.
 - **로컬 저장 및 작업 규칙**: `.adr-note/` + SQLite 저장, 자유 규칙 · LLM Wiki
 
 ## 설치 및 개발 실행

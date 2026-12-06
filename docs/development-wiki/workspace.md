@@ -99,3 +99,5 @@ PR #45의 소스 `26f3d65`에 대한 [GitHub Actions 실행](https://github.com/
 2026-12-05 소스 `63690fc`의 의심약 복수 답변과 의료 출처를 Windows 11 x64에서 검증했다. `VITEST_MAX_WORKERS=1 npm run verify -- all`의 Vitest 33개 파일 349건, Rust 64건(기존 무시 2건), Clippy, 빌드, Playwright 6건이 통과했다. 1280×800·820×800 합성 Chromium에서 질문 순서, 설명·출처, 복수 선택 저장과 분석 패널 일치, 마지막 직접 입력, 화살표 접기 및 입력 초안 복원을 확인했다.
 
 같은 소스의 NSIS EXE SHA-256은 `25A8A86B025281A9C08E8873463372A94AB47B99B0C906CC1CFF42D26CBE2B5F`이다. WebView2가 이미 설치된 로컬 Windows 사용자 계정에서 같은 버전 v0.1.14를 갱신했다. 설치 파일이 배치한 실행 파일의 해시와 기존 SQLite·설정 파일 보존을 확인한 뒤 설치 위치에서 앱을 다시 열었다.
+
+Google Antigravity CLI(`antigravityCli`, 바이너리 `agy`)는 Windows 기본 설치 경로(`%LOCALAPPDATA%\agy\bin\agy.exe`)까지 직접 탐지하며, 연결 시 `agy models`로 모델 목록을 동적 조회하고 `--input-format stream-json --output-format stream-json --disable-slash-commands`로 표준 입력 JSON 라인을 전달한다. 모델명에 이미 추론 티어 접미사(`-low`, `-medium`, `-high`, `-xhigh`, `-max`)가 있으면 `--effort` 중복 전달로 인한 충돌을 피하기 위해 `--effort`를 생략한다. 개인 Google 계정의 구 `gemini` CLI OAuth 로그인(`oauth-personal`)은 Google 백엔드에서 종료되었으므로 상태 안내에서 Antigravity CLI(`agy`) 또는 Gemini API 키 사용을 안내하고, `geminiCli` 모델 파싱은 문자열과 `model.name` 객체·기본 폴백을 모두 처리한다.

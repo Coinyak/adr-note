@@ -121,7 +121,8 @@ export async function detectProvidersSafe(config: LlmConfig): Promise<ProviderSt
     return [
       { id: 'codexCli', label: 'ChatGPT / Codex 구독 CLI', category: 'subscription_cli', installed: true, authenticated: isEnabled('codexCli'), available: isEnabled('codexCli'), detail: isEnabled('codexCli') ? 'ChatGPT 로그인됨 · 연결됨' : 'PC에 설치됨 (미연결)', models: isEnabled('codexCli') ? ['gpt-6.2-sol'] : [] },
       { id: 'claudeCli', label: 'Claude Code 구독 CLI', category: 'subscription_cli', installed: true, available: isEnabled('claudeCli'), detail: isEnabled('claudeCli') ? '연결됨' : 'PC에 설치됨 (미연결)', models: isEnabled('claudeCli') ? ['claude-sonnet-4-6'] : [] },
-      { id: 'geminiCli', label: 'Google Gemini 구독 CLI', category: 'subscription_cli', installed: true, available: isEnabled('geminiCli'), detail: isEnabled('geminiCli') ? '연결됨' : 'PC에 설치됨 (미연결)', models: isEnabled('geminiCli') ? ['gemini-2.5-pro'] : [] },
+      { id: 'antigravityCli', label: 'Google Antigravity 구독 CLI (agy)', category: 'subscription_cli', installed: true, available: isEnabled('antigravityCli'), detail: isEnabled('antigravityCli') ? '연결됨 (2개 모델)' : 'PC에 설치됨 (미연결)', models: isEnabled('antigravityCli') ? ['gemini-4-hydrogen-medium', 'gemini-4-neon-high'] : [] },
+      { id: 'geminiCli', label: 'Google Gemini 구독 CLI (레거시)', category: 'subscription_cli', installed: true, available: isEnabled('geminiCli'), detail: isEnabled('geminiCli') ? '연결됨' : 'PC에 설치됨 (미연결)', models: isEnabled('geminiCli') ? ['gemini-2.5-pro'] : [] },
       { id: 'ollamaLocal', label: 'Ollama 로컬 (127.0.0.1:11434)', category: 'ollama', installed: true, available: isEnabled('ollamaLocal'), detail: isEnabled('ollamaLocal') ? '연결됨 (2개 모델)' : '실행중 · 2개 모델 (미연결)', models: isEnabled('ollamaLocal') ? ['qwen3.5:4b', 'gemma4:12b'] : [] },
       { id: 'ollamaCloud', label: 'Ollama Cloud 구독 (ollama.com/api)', category: 'ollama', installed: isEnabled('ollamaCloud'), available: isEnabled('ollamaCloud'), detail: isEnabled('ollamaCloud') ? '연결됨 (키 저장됨)' : '키 미입력', models: isEnabled('ollamaCloud') ? ['gemma4:31b', 'qwen3:32b', 'deepseek-v3.2'] : [] },
       { id: 'openAiApi', label: 'OpenAI API', category: 'api_key', installed: false, available: false, detail: '키 미입력', models: [] },
@@ -264,7 +265,7 @@ export async function sendLlmChatSafe(params: {
   const isRetryable = (result: LlmChatSafeResult) => !result.ok && !result.offlinePreview &&
     !/\b(?:400|401)\b/.test(result.error) &&
     (/\b(?:429|5\d\d)\b/.test(result.error) || /호출 실패|CLI 실행 오류|구독 CLI 오류.*(?:connection|network|timeout|timed out|연결)/i.test(result.error));
-  const defaults = ['ollamaLocal', 'ollamaCloud', 'openAiApi', 'codexCli', 'anthropicApi', 'claudeCli', 'geminiApi', 'geminiCli', 'openRouterApi', 'customOpenAi'];
+  const defaults = ['ollamaLocal', 'ollamaCloud', 'openAiApi', 'codexCli', 'anthropicApi', 'claudeCli', 'antigravityCli', 'geminiApi', 'geminiCli', 'openRouterApi', 'customOpenAi'];
   const order = Array.from(new Set([...(params.config.fallbackOrder || []), ...defaults]));
   let initialConfig = params.config;
   if (params.config.provider === 'auto') {
@@ -277,10 +278,10 @@ export async function sendLlmChatSafe(params: {
         : provider.models[0] || '';
       initialConfig = { ...params.config, provider: provider.id as LlmConfig['provider'], model: provider.models.includes(params.config.model) ? params.config.model : model };
     }
-  } else if (params.config.provider === 'codexCli' && !params.config.model) {
+  } else if ((params.config.provider === 'codexCli' || params.config.provider === 'antigravityCli') && !params.config.model) {
     const detected = await detect();
-    const models = detected.find((provider) => provider.id === 'codexCli' && provider.available)?.models || [];
-    const preferred = params.config.visibleModels?.codexCli?.find((model) => models.includes(model));
+    const models = detected.find((provider) => provider.id === params.config.provider && provider.available)?.models || [];
+    const preferred = params.config.visibleModels?.[params.config.provider]?.find((model) => models.includes(model));
     if (preferred || models[0]) initialConfig = { ...params.config, model: preferred || models[0] };
   }
   if (params.signal?.aborted) return cancelled();

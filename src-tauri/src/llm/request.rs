@@ -32,6 +32,7 @@ pub(super) fn choose_auto_provider(statuses: &[ProviderStatus], has_images: bool
     for (id, kind) in [
         ("claudeCli", ProviderKind::ClaudeCli),
         ("codexCli", ProviderKind::CodexCli),
+        ("antigravityCli", ProviderKind::AntigravityCli),
         ("geminiCli", ProviderKind::GeminiCli),
         ("ollamaCloud", ProviderKind::OllamaCloud),
         ("openAiApi", ProviderKind::OpenAiApi),
@@ -59,6 +60,7 @@ pub(super) fn preferred_visible_model(cfg: &LlmConfig, provider: &ProviderKind) 
         ProviderKind::CustomOpenAi => "customOpenAi",
         ProviderKind::CodexCli => "codexCli",
         ProviderKind::ClaudeCli => "claudeCli",
+        ProviderKind::AntigravityCli => "antigravityCli",
         ProviderKind::GeminiCli => "geminiCli",
         ProviderKind::Auto => return None,
     };
@@ -158,7 +160,18 @@ pub async fn send_llm_chat(
 
         let mut command = crate::background_process::command(bin);
         command.stdin(Stdio::null()).kill_on_drop(true);
-        let raw_reply = if streaming {
+        let raw_reply = if effective == ProviderKind::AntigravityCli {
+            command.current_dir(std::env::temp_dir());
+            command.args(&args);
+            let agy_stdin = format!(
+                "{}\n",
+                serde_json::json!({
+                    "event": "user",
+                    "message": { "content": full_prompt }
+                })
+            );
+            cli_progress::run(command, Some(agy_stdin.as_str()), &effective, report).await?
+        } else if streaming {
             match effective {
                 ProviderKind::CodexCli => {
                     command.arg("exec").args(["--json", "-c", r#"model_reasoning_summary="auto""#]).args(&args[1..]);
