@@ -10,7 +10,7 @@ use crate::llm::{
     LlmConfig, ProviderStatus,
 };
 use crate::mcp::{register_client_mcp, McpRegisterResult};
-use crate::storage::AdrStorage;
+use crate::storage::{AdrStorage, MeddraStatus};
 use std::path::PathBuf;
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -171,6 +171,13 @@ pub fn search_meddra_cmd(state: State<AppState>, query: String) -> Result<Vec<Me
     let root = lock_workspace(&state)?;
     let store = AdrStorage::open(&root)?;
     store.search_meddra(&query, 20)
+}
+
+#[tauri::command]
+pub fn get_meddra_status_cmd(state: State<AppState>) -> Result<MeddraStatus, String> {
+    let root = lock_workspace(&state)?;
+    let store = AdrStorage::open(&root)?;
+    store.get_meddra_status()
 }
 
 pub fn is_cache_entry_fresh(fetched_at: &str, max_age_days: i64) -> bool {

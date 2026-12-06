@@ -1560,6 +1560,34 @@
     padding: 6px 8px; border-radius: 7px; background: var(--surface-sub);
     border: 1px solid var(--border); margin-top: 5px; font-size: 11.5px;
   }
+  .meddra-status-bar {
+    padding: 8px 10px; border-radius: 8px; font-size: 12px; font-weight: 600;
+    margin-bottom: 10px; border: 1px solid var(--border);
+  }
+  .meddra-status-bar.ready {
+    background: var(--green-bg); color: var(--green);
+    border-color: color-mix(in srgb, var(--green) 30%, var(--border));
+  }
+  .meddra-status-bar.empty {
+    background: var(--surface-sub); color: var(--ink-soft);
+  }
+  .meddra-import-feedback {
+    margin-top: 8px; padding: 8px 10px; border-radius: 8px;
+    font-size: 12px; font-weight: 600; line-height: 1.45;
+    border: 1px solid var(--border);
+  }
+  .meddra-import-feedback.loading {
+    background: var(--accent-soft); color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
+  }
+  .meddra-import-feedback.success {
+    background: var(--green-bg); color: var(--green);
+    border-color: color-mix(in srgb, var(--green) 30%, var(--border));
+  }
+  .meddra-import-feedback.error {
+    background: var(--red-bg); color: var(--red);
+    border-color: color-mix(in srgb, var(--red) 30%, var(--border));
+  }
 
   /* SPELLCHECK CARD IN STEP 2 */
   .fix-card {

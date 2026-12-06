@@ -84,7 +84,7 @@ export const App: React.FC = () => {
     customDict, updateCustomDict,
     userRefs, updateUserRefs,
     pathBCases, updatePathBCases,
-    meddraCount, setMeddraCount,
+    meddraCount, meddraStatus, loadMeddraStatus, refreshMeddraStatus, applyMeddraImportCount,
     workspacePath, loadWorkspacePath,
     llmConfig, updateLlmConfig,
     providerStatuses, refreshProviders,
@@ -157,6 +157,7 @@ export const App: React.FC = () => {
   const initializeWorkspace = () => {
     let cancelled = false;
     loadWorkspacePath(() => cancelled);
+    loadMeddraStatus(() => cancelled);
     probeInitialProviders(() => cancelled);
     Promise.all([loadCasesSafe(), readSettingsBundle()])
       .then(([savedJsons, saved]) => {
@@ -937,6 +938,7 @@ export const App: React.FC = () => {
         }}
         onSaveToast={() => { void saveCurrentCase(); }}
         meddraCount={meddraCount}
+        meddraStatus={meddraStatus}
       />
 
       <div ref={setToolbarHost} className="workspace-toolbar" />
@@ -1391,7 +1393,9 @@ export const App: React.FC = () => {
         setUserRefs={updateUserRefs}
         pathBCases={pathBCases}
         setPathBCases={updatePathBCases}
-        onImportMeddra={setMeddraCount}
+        meddraStatus={meddraStatus}
+        onRefreshMeddraStatus={refreshMeddraStatus}
+        onImportMeddra={applyMeddraImportCount}
         onApplyMeddraTerm={(term, code) => {
           updateCurCase((p) => {
             const hasMeddra = p.meddra.some((m) => m.code === code);
