@@ -163,6 +163,34 @@ fn parse_antigravity_models_output(stdout: &str) -> Vec<String> {
     models
 }
 
+fn is_antigravity_auth_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    if lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|token| {
+        matches!(
+            token,
+            "auth"
+                | "authentication"
+                | "unauthenticated"
+                | "unauthorized"
+                | "login"
+                | "oauth"
+                | "reauthenticate"
+                | "401"
+        )
+    }) {
+        return true;
+    }
+    [
+        "not logged in",
+        "sign in",
+        "signed out",
+        "invalid credentials",
+        "expired token",
+    ]
+    .iter()
+    .any(|phrase| lower.contains(phrase))
+}
+
 async fn fetch_antigravity_models(binary: &Path) -> Result<Vec<String>, String> {
     let mut command = crate::background_process::command(binary);
     command
@@ -180,9 +208,8 @@ async fn fetch_antigravity_models(binary: &Path) -> Result<Vec<String>, String> 
             "{} {}",
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
-        )
-        .to_ascii_lowercase();
-        if err.contains("auth") || err.contains("login") || err.contains("unauthenticated") {
+        );
+        if is_antigravity_auth_error(&err) {
             return Err("auth_required".into());
         }
         return Err("failed".into());
@@ -700,5 +727,25 @@ claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)
             parse_gemini_cli_model(r#"{"security":{"auth":{"selectedType":"oauth-personal"}}}"#),
             None
         );
+    }
+
+    #[test]
+    fn classifies_antigravity_auth_vs_tls_errors() {
+        assert!(!is_antigravity_auth_error(
+            "tls: failed to verify certificate: x509: certificate signed by unknown authority"
+        ));
+        assert!(!is_antigravity_auth_error("dial tcp: i/o timeout"));
+
+        for msg in [
+            "Error: unauthenticated request",
+            "Authentication failed for user",
+            "Please login before continuing",
+            "User is not logged in",
+            "HTTP 401 Unauthorized",
+            "auth required",
+            "OAuth token expired",
+        ] {
+            assert!(is_antigravity_auth_error(msg), "expected auth error for {msg}");
+        }
     }
 }
