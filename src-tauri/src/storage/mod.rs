@@ -216,17 +216,22 @@ impl AdrStorage {
             .replace('%', "\\%")
             .replace('_', "\\_");
         let like_pattern = format!("%{escaped}%");
+        let prefix_pattern = format!("{escaped}%");
         let mut stmt = self
             .conn
             .prepare(
                 "SELECT code, term, pt_code, lang FROM meddra_llt
-                 WHERE term LIKE ?1 ESCAPE '\\' OR code LIKE ?1 ESCAPE '\\'
-                 ORDER BY length(term) ASC
-                 LIMIT ?2",
+                 WHERE term LIKE ?3 ESCAPE '\\' OR code LIKE ?3 ESCAPE '\\'
+                 ORDER BY CASE
+                     WHEN lower(term) = lower(?1) OR code = ?1 THEN 0
+                     WHEN term LIKE ?2 ESCAPE '\\' THEN 1
+                     ELSE 2
+                 END, length(term) ASC, term ASC
+                 LIMIT ?4",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map(params![like_pattern, limit as i64], |r| {
+            .query_map(params![q, prefix_pattern, like_pattern, limit as i64], |r| {
                 Ok(MeddraLltEntry {
                     code: r.get(0)?,
                     term: r.get(1)?,
@@ -499,5 +504,38 @@ mod tests {
                 total_count: 2,
             }
         );
+    }
+
+    #[test]
+    fn search_meddra_prefers_exact_then_prefix_then_partial() {
+        let dir = tempdir().unwrap();
+        let mut store = AdrStorage::open(dir.path()).unwrap();
+        let entry = |code: &str, term: &str, lang: &str| MeddraLltEntry {
+            code: code.into(),
+            term: term.into(),
+            pt_code: code.into(),
+            currency: "Y".into(),
+            lang: lang.into(),
+        };
+        store
+            .replace_meddra_for_lang(
+                "ko",
+                &[
+                    entry("10000001", "전신두드러기", "ko"),
+                    entry("10000002", "두드러기성 발진", "ko"),
+                    entry("10000003", "두드러기", "ko"),
+                    entry("10000004", "만성 두드러기", "ko"),
+                ],
+            )
+            .unwrap();
+
+        let hits = store.search_meddra("두드러기", 10).unwrap();
+        assert_eq!(hits[0].term, "두드러기");
+        assert_eq!(hits[0].code, "10000003");
+        assert_eq!(hits[1].term, "두드러기성 발진");
+
+        // 접두 일치가 부분 일치보다 앞선다.
+        let prefix_hits = store.search_meddra("두드러기성", 10).unwrap();
+        assert_eq!(prefix_hits[0].term, "두드러기성 발진");
     }
 }

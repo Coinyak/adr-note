@@ -447,6 +447,23 @@ function dedupeFieldJumps(jumps: ChatFieldJump[]): ChatFieldJump[] {
   return out;
 }
 
+const LOCAL_LOOKUP_MAX_CHARS = 300;
+const LOCAL_LOOKUP_MAX_LINES = 4;
+const LOCAL_PASTE_CLINICAL_CUE_RE =
+  /(?:BP\s*\d|HR\s*\d|BT\s*\d|VAS\s*\d|POD\s*#?\d|HD\s*#?\d|\b(?:S|O|A|P)\)|#?\d{2,4}[-./]\d{1,2}[-./]\d{1,2}|복용하지\s*말|금기|투여\s*중단|입원|퇴원|외래|경과기록)/i;
+
+/**
+ * Long pasted EMR/clinical notes must reach the report model instead of matching a
+ * short read-only lookup just because words like 시점/확인 appear inside them.
+ */
+export function looksLikeLongClinicalPaste(text: string): boolean {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (!normalized) return false;
+  const lineCount = (text.match(/\n/g)?.length ?? 0) + 1;
+  if (normalized.length > LOCAL_LOOKUP_MAX_CHARS || lineCount > LOCAL_LOOKUP_MAX_LINES) return true;
+  return normalized.length > 80 && LOCAL_PASTE_CLINICAL_CUE_RE.test(normalized);
+}
+
 /**
  * Handles read-only questions with data that already exists in the app.
  * Call this before rule-save and LLM routing so a lookup never mutates settings.
@@ -460,6 +477,9 @@ export function resolveLocalChatAction(
 ): LocalChatAction | null {
   const normalized = text.replace(/\s+/g, ' ').trim();
   if (!normalized) return null;
+  // 긴 EMR 경과기록/처방 기록은 시점·확인·빈칸 같은 단어가 섞여 있어도 로컬 조회가 아니라
+  // 보고서 작성 요청이다. 여기서 가로채면 첫 생성이 본문 없이 끝난다.
+  if (looksLikeLongClinicalPaste(text)) return null;
 
   const wantsBlanks = asksForBlankFields(normalized);
   const wantsDates = asksForDateCheck(normalized);

@@ -1,5 +1,6 @@
 import type { AdrCase, ChatScope, PathBCase, ReasoningEffort, ReportConfig, UserRefItem } from '../types/adr';
 import { buildDeterministicTemporalFacts } from './clinicalInvariants';
+import { deriveClinicalFacts, hasExplicitRecoveryEvidence } from './evalChecklist';
 import { getActiveEvaluationProfile } from './reportConfig';
 
 export const MAX_PROMPT_DETAIL_CHARS = 12000;
@@ -317,6 +318,19 @@ export function buildReportSystemPrompt(params: {
   const temporalFacts = scope === 'review' && !readOnly ? buildDeterministicTemporalFacts(curCase) : [];
   const temporalFactsBlock =
     temporalFacts.length > 0 ? `[사전 계산된 시간관계 — 임의 역전 금지]\n${temporalFacts.join('\n')}` : '';
+  const derivedFacts = scope === 'review' && !readOnly ? deriveClinicalFacts(curCase) : null;
+  const describeDerived = (value: boolean | null) => (value === null ? '미상' : value ? '있음/확인됨' : '없음/확인 안 됨');
+  const derivedFactsBlock = derivedFacts
+    ? [
+        '[규칙 엔진 사전 확인 — 이 값과 반대로 서술하지 말 것]',
+        `- 중단·감량 후 호전: ${describeDerived(derivedFacts.dechallengeImproved)}`,
+        `- 본문·표의 회복 단서: ${hasExplicitRecoveryEvidence(curCase.detail) || curCase.adrRows.some((row) => row.outcome.trim() === '회복됨' || row.outcome.trim() === '회복중') ? '있음' : '없음'}`,
+        `- 중대성 근거: ${derivedFacts.saeHospitalization || derivedFacts.saeMedicallyImportant ? '중대 이상사례 근거 있음' : '비중대'}`,
+      ].join('\n')
+    : '';
+  const reportStateBlock = isEmpty
+    ? '[현재 보고서 상태]\n상세내용이 아직 비어 있습니다.'
+    : `[현재 보고서 상태]\n상세내용이 이미 ${curCase.detail.trim().length.toLocaleString()}자 작성되어 있습니다. 본문이 비어 있다고 서술하지 말고, 제공된 본문을 기준으로 검토하세요.`;
   const scopeRule = readOnly
     ? [
         '- 이번 요청은 읽기 전용이다. 현재 보고서를 참고해 요약 또는 본문 초안을 채팅에 보여 주기만 한다.',
@@ -360,6 +374,8 @@ export function buildReportSystemPrompt(params: {
     examples ? `[사용자의 과거 작성 예시 — 문체와 정리 방식만 참고]\n${examples}` : '',
     officialEvidence ? `[조회된 공식 문헌 근거]\n${officialEvidence}` : '',
     temporalFactsBlock,
+    derivedFactsBlock,
+    reportStateBlock,
     `[현재 보고서]\n${caseBlock}`,
     history ? `[최근 대화]\n${history}` : '',
   ]

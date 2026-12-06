@@ -10,6 +10,8 @@ import {
 import { parsePatientMetaFromText } from '../utils/ruleEngine';
 import { getTodayIsoLocal } from '../utils/dateValidation';
 import { preserveProposedSymptoms } from './chatProposals';
+import { reconcileOpinionSeverity } from '../utils/evalChecklist';
+import { dedupePairEvals } from './pairEvaluation';
 import { deriveDateGapQuestions, mergeDerivedClarifications, normalizeClarificationQuestions } from './clarification';
 
 export function applyReviewResponse(source: AdrCase, parsed: Extract<ParseAdrUpdateResult, { ok: true }>) {
@@ -48,9 +50,12 @@ export function applyReviewResponse(source: AdrCase, parsed: Extract<ParseAdrUpd
       ...working,
       evalSummary: {
         ...working.evalSummary,
-        pairEvals: causality.pairs.map((pair, index) => ({ ...pair, id: `ai_pair_${index}_${pair.term}` })),
+        pairEvals: dedupePairEvals(causality.pairs.map((pair, index) => ({ ...pair, id: `ai_pair_${index}_${pair.term}` }))),
       },
     };
+  }
+  if (working.opinion) {
+    working = { ...working, opinion: reconcileOpinionSeverity(working.opinion, working) };
   }
   return {
     working,

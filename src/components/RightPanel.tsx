@@ -183,6 +183,7 @@ interface RightPanelProps {
   onRerunEditWithAnswers?: () => void;
   onApplyAnswer?: (id: string) => void;
   onFinishClarifications?: () => void;
+  onDeferOpenQuestions?: () => void;
   onAddDictWord: (id: string) => void;
   onApplySafeAbbr: (orig: string, safe: string) => void;
   onAskDoubt: (txt: string) => void;
@@ -234,6 +235,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   onRerunEditWithAnswers,
   onApplyAnswer,
   onFinishClarifications,
+  onDeferOpenQuestions,
   onAddDictWord,
   onApplySafeAbbr,
   onAskDoubt,
@@ -252,6 +254,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const detailProposals = confirmPendingProposals.filter((p) => p.kind === 'detail');
   const reviewConfirmProposals = confirmPendingProposals.filter((p) => p.kind === 'split' || p.kind === 'symptomGroup');
   const normalizedEditQuestions = orderClarificationQuestions(normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions));
+  const openQuestionCount = normalizedEditQuestions.filter((q) => q.status === 'open' || q.status === 'reopened').length;
   const unresolvedFixCount = curCase.fixes.filter((f) => !f.applied && !f.dictAdded).length;
   const unresolvedPropCount = bulkProposals.filter((p) => !p.applied).length;
   const totalUnresolved = unresolvedFixCount + unresolvedPropCount + kopsWarns.length + confirmPendingProposals.filter((p) => !p.applied).length;
@@ -358,8 +361,9 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                       className="btn-xs primary"
                       disabled={unresolvedFixCount + unresolvedPropCount === 0}
                       onClick={onApplyAllFixes}
+                      title="표·문장 제안만 적용합니다. 본문 정리본은 아래 [정리본 적용]으로 따로 반영합니다."
                     >
-                      모두 적용 ({unresolvedFixCount + unresolvedPropCount})
+                      표·문장 모두 적용 ({unresolvedFixCount + unresolvedPropCount})
                     </button>
                     <button
                       type="button"
@@ -369,6 +373,11 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                     >
                       모두 되돌리기
                     </button>
+                  </div>
+                )}
+                {detailProposals.some((proposal) => !proposal.applied) && (
+                  <div style={{ fontSize: 10.5, color: 'var(--ink-muted)', marginTop: 4 }}>
+                    본문 정리본 {detailProposals.filter((proposal) => !proposal.applied).length}건은 위 버튼에 포함되지 않습니다. 아래 [정리본 적용]으로 따로 반영하세요.
                   </div>
                 )}
               </div>
@@ -388,6 +397,12 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               )}
             </div>
 
+            {openQuestionCount > 0 && onDeferOpenQuestions && (
+              <div className="card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 11.5 }}>
+                <span>남은 확인 질문 {openQuestionCount}건</span>
+                <button type="button" className="btn-xs" onClick={onDeferOpenQuestions}>모두 보류하고 계속</button>
+              </div>
+            )}
             <EditQuestionsCard
               evidence={curCase.evidence}
               items={normalizedEditQuestions}
@@ -814,6 +829,12 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               ) : null}
             </section>
 
+            {openQuestionCount > 0 && onDeferOpenQuestions && (
+              <div className="card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 11.5 }}>
+                <span>남은 확인 질문 {openQuestionCount}건</span>
+                <button type="button" className="btn-xs" onClick={onDeferOpenQuestions}>모두 보류하고 계속</button>
+              </div>
+            )}
             <EditQuestionsCard evidence={curCase.evidence} items={normalizedEditQuestions} editBusy={editBusy} onAnswerEditQuestion={onAnswerEditQuestion} onApplyAnswer={onApplyAnswer} />
             <div className="card">
               {curCase.clarificationEnding?.basis === clarificationBasis(curCase) ? <strong>{curCase.clarificationEnding.status === 'verified' ? '확인 완료' : '미확인 항목을 남기고 종료'}</strong> : <strong>확인 상태 검토 필요</strong>}

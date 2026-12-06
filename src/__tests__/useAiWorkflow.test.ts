@@ -316,6 +316,95 @@ describe('useAiWorkflow', () => {
     expect(result.current.editBusy).toBe(false);
   });
 
+  test('write request without body retries once and applies the retried detail', async () => {
+    const blank = makeCase({ detail: '', title: '', isBlank: true });
+    const first = {
+      live: { ok: true, data: { reply: '', providerUsed: 'stub', phiMasked: false } },
+      parsed: { ok: true, cleanReply: '작업을 완료했습니다.', data: {}, warnings: [] },
+    } as unknown as AdrJsonRetryResult;
+    const second = {
+      live: { ok: true, data: { reply: '', providerUsed: 'stub', phiMasked: false } },
+      parsed: { ok: true, cleanReply: '', data: { title: '합성 제목', detail: '재요청으로 만든 합성 본문' }, warnings: [] },
+    } as unknown as AdrJsonRetryResult;
+    const callAi = vi.fn()
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(second);
+    const { result, updateCaseById } = setup({ curCase: blank, callAiWithAdrJsonRetry: callAi });
+
+    await act(async () => {
+      await result.current.handleSendChat('가'.repeat(350), []);
+    });
+
+    expect(callAi).toHaveBeenCalledTimes(2);
+    expect(updateCaseById).toHaveBeenCalledTimes(1);
+    const updater = updateCaseById.mock.calls[0][1] as (prev: AdrCase) => AdrCase;
+    expect(updater(blank).detail).toBe('재요청으로 만든 합성 본문');
+  });
+
+  test('write request that never returns a body announces the miss instead of silently completing', async () => {
+    const blank = makeCase({ detail: '', title: '', isBlank: true });
+    const noBody = {
+      live: { ok: true, data: { reply: '', providerUsed: 'stub', phiMasked: false } },
+      parsed: { ok: true, cleanReply: '작업을 완료했습니다.', data: {}, warnings: [] },
+    } as unknown as AdrJsonRetryResult;
+    const callAi = vi.fn().mockResolvedValue(noBody);
+    const commitMessagesToThread = vi.fn();
+    const { result, updateCaseById } = setup({
+      curCase: blank,
+      callAiWithAdrJsonRetry: callAi,
+      commitMessagesToThread,
+    });
+
+    await act(async () => {
+      await result.current.handleSendChat('가'.repeat(350), []);
+    });
+
+    expect(callAi).toHaveBeenCalledTimes(2);
+    expect(updateCaseById).not.toHaveBeenCalled();
+    const messages = commitMessagesToThread.mock.calls.flatMap((call) => call[1]);
+    expect(messages.some((message: { text: string }) => message.text.includes('본문(상세내용)에는 반영하지 않았습니다'))).toBe(true);
+  });
+
+  test('a quoted report excerpt question keeps current report context instead of a generic medical prompt', async () => {
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: false,
+      offlinePreview: true,
+    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    const { result } = setup();
+
+    await act(async () => {
+      await result.current.handleSendChat('"합성 본문입니다"의 발진 경과를 현재 보고서 기준으로 설명해줘', []);
+    });
+
+    expect(send).toHaveBeenCalledTimes(1);
+    const request = send.mock.calls[0][0];
+    expect(request.systemPrompt).toContain('합성 본문입니다.');
+    expect(request.systemPrompt).toContain('읽기 전용');
+  });
+
+  test('cancelAllWork immediately aborts and clears current-case in-flight work', async () => {
+    const pending = deferred<AdrJsonRetryResult>();
+    const { result } = setup({ callAiWithAdrJsonRetry: vi.fn(() => pending.promise) });
+
+    let run!: ReturnType<typeof result.current.runEditProofread>;
+    act(() => { run = result.current.runEditProofread(); });
+    expect(result.current.pendingMascotWork).toHaveLength(1);
+    const controller = result.current.pendingMascotWork[0].controller;
+
+    act(() => result.current.cancelAllWork());
+
+    expect(controller.signal.aborted).toBe(true);
+    expect(result.current.pendingMascotWork).toHaveLength(0);
+
+    await act(async () => {
+      pending.resolve({
+        live: { ok: false, offlinePreview: false, error: '취소' } as unknown as AdrJsonRetryResult['live'],
+        parsed: null,
+      });
+      await run;
+    });
+  });
+
   test('does not abort in-flight work for an invalid edited-message request', async () => {
     const pending = deferred<AdrJsonRetryResult>();
     const { result, showToast } = setup({ callAiWithAdrJsonRetry: vi.fn(() => pending.promise) });

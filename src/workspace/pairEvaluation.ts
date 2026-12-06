@@ -15,6 +15,46 @@ import {
  * AI가 준 등급이 있으면 그 값으로 덮되, 중대성·결과는 항상 adrRows의 값을 써서
  * 표·타임라인·채팅·검토의견이 한 값으로 일치하게 한다.
  */
+function pairKey(term: string, drug: string): string {
+  const norm = (value: string) => value.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
+  return `${norm(term)}::${norm(drug)}`;
+}
+
+/**
+ * 같은 (의심약, 이상반응) 쌍이 교차곱이나 중복 AI 응답으로 여러 번 생기면
+ * 표·검토의견이 같은 사건을 여러 건으로 오인하므로 하나만 남긴다.
+ */
+export function dedupePairEvals(pairs: PairEval[]): PairEval[] {
+  const seen = new Set<string>();
+  const out: PairEval[] = [];
+  for (const pair of pairs) {
+    const key = pairKey(pair.term, pair.drug);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(pair);
+  }
+  return out;
+}
+
+const WHO_RANK: Record<string, number> = {
+  Certain: 5,
+  Probable: 4,
+  Possible: 3,
+  Conditional: 2,
+  Unlikely: 1,
+  Unassessable: 0,
+};
+
+/** 상단 판정 카드가 쌍별 표와 어긋나지 않도록 사례 대표 쌍 하나를 고른다. */
+export function representativePairEval(pairs: PairEval[]): PairEval | null {
+  if (pairs.length === 0) return null;
+  const rank = (pair: PairEval): number => {
+    const key = Object.keys(WHO_RANK).find((candidate) => pair.who.includes(candidate));
+    return key ? WHO_RANK[key] : -1;
+  };
+  return pairs.reduce((best, pair) => (rank(pair) > rank(best) ? pair : best), pairs[0]);
+}
+
 export function drugNameMatches(name: string, query: string): boolean {
   const value = name.toLowerCase();
   const needle = query.trim().toLowerCase();
@@ -72,21 +112,26 @@ export async function buildPairEvalsForCase(
               : buildDefaultNaranjoItems(facts, sliceCase),
           }
         : evaluateFactsLocalFallback(facts, policy, sliceCase);
+      // '미평가'는 AI가 값을 주지 않았다는 뜻이므로 규칙 계산값을 우선한다.
+      const aiWho = aiPair?.who && aiPair.who !== '미평가' ? aiPair.who : '';
+      const aiKor = aiPair?.kor && aiPair.kor !== '미평가' ? aiPair.kor : '';
+      const aiNaranjo = aiPair?.naranjo && aiPair.naranjo !== '미평가' ? aiPair.naranjo : '';
+      const aiCtcae = aiPair?.ctcae && aiPair.ctcae !== '미평가' ? aiPair.ctcae : '';
       out.push({
         id: `pair_${i}_${out.length}_${adr.term}`,
         term: adr.term,
         drug: suspect?.drug.trim() || '',
-        who: suspect ? (aiPair?.who || computed.who) : '미평가',
-        kor: suspect ? (aiPair?.kor || computed.kor) : '미평가',
-        naranjo: suspect ? (aiPair?.naranjo || computed.naranjo) : '미평가',
-        ctcae: aiPair?.ctcae || computed.ctcae,
+        who: suspect ? (aiWho || computed.who) : '미평가',
+        kor: suspect ? (aiKor || computed.kor) : '미평가',
+        naranjo: suspect ? (aiNaranjo || computed.naranjo) : '미평가',
+        ctcae: aiCtcae || computed.ctcae,
         sae: adr.sae,
         outcome: adr.outcome,
-        source: aiPair && Boolean(aiPair.who || aiPair.kor || aiPair.naranjo || aiPair.ctcae) ? 'ai' : 'rule',
-        korItems: aiPair?.korItems?.length ? aiPair.korItems : aiPair?.kor || !suspect ? undefined : computed.korItems,
-        naranjoItems: aiPair?.naranjoItems?.length ? aiPair.naranjoItems : aiPair?.naranjo || !suspect ? undefined : computed.naranjoItems,
+        source: aiWho || aiKor || aiNaranjo || aiCtcae ? 'ai' : 'rule',
+        korItems: aiPair?.korItems?.length ? aiPair.korItems : aiKor || !suspect ? undefined : computed.korItems,
+        naranjoItems: aiPair?.naranjoItems?.length ? aiPair.naranjoItems : aiNaranjo || !suspect ? undefined : computed.naranjoItems,
       });
     }
   }
-  return out;
+  return dedupePairEvals(out);
 }

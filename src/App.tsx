@@ -11,7 +11,7 @@ import { readSettingsBundle, useAppSettings } from './workspace/useAppSettings';
 import { useOpinionStyleRules } from './workspace/useOpinionStyleRules';
 import { useAiWorkflow, type PendingMascotWork } from './workspace/useAiWorkflow';
 import { usePhiGate } from './workspace/usePhiGate';
-import { buildPairEvalsForCase, drugNameMatches } from './workspace/pairEvaluation';
+import { buildPairEvalsForCase, drugNameMatches, representativePairEval } from './workspace/pairEvaluation';
 import { UpdatePrompt } from './components/AppUpdate';
 import { A4Workspace } from './components/A4Workspace';
 import { ChatPane } from './components/ChatPane';
@@ -23,6 +23,7 @@ import { RightPanel } from './components/RightPanel';
 import { TopHeader } from './components/TopHeader';
 import { createBlankCase, DEFAULT_REPORT_CONFIG, SAMPLE_CASES } from './data/seedCases';
 import { evaluateCausalitySafe, loadCasesSafe, saveStyleRulesSafe } from './services/tauriBridge';
+import { appendChatQuote } from './utils/chatComposer';
 import { captureWritingAnchor } from './utils/writingNotes';
 import { useTransientValue } from './workspace/useTransientValue';
 import './styles/app.css';
@@ -63,6 +64,7 @@ import {
   deriveClinicalFacts,
   enrichChecklistItems,
   evaluateFactsLocalFallback,
+  reconcileAdrSeverity,
 } from './utils/evalChecklist';
 
 function getSavedWorkflowStep(c: AdrCase): WorkflowStep {
@@ -509,7 +511,9 @@ export const App: React.FC = () => {
     extraPatch?: Partial<AdrCase>,
     opts?: { recomputePairs?: boolean; onProgress?: (message: string) => void }
   ): Promise<AdrCase> => {
-    const merged: AdrCase = { ...targetCase, ...extraPatch };
+    // 표의 비중대 표기가 본문의 객관적 중대성 근거(ANC<500·무과립구증·역격리 등)와
+    // 어긋나면 규칙 평가 전에 행 값을 먼저 맞춘다.
+    const merged: AdrCase = reconcileAdrSeverity({ ...targetCase, ...extraPatch });
     const facts = deriveClinicalFacts(merged);
     if (!facts) {
       return {
@@ -561,12 +565,28 @@ export const App: React.FC = () => {
           }))
         : merged.evalSummary.pairEvals
     );
+    // 상단 판정 카드는 사례 대표값 하나를 보여 준다. 쌍별 등급이 있는데 카드가 규칙 계산값을
+    // 그대로 쓰면 같은 보고서에서 상단과 쌍별 표가 다른 등급으로 보인다.
+    // 단일 쌍이면 상단 카드와 쌍별 표가 같은 값을 보여야 한다. 여러 쌍이면 상단 카드는
+    // 선택한 평가 기준으로 계산한 사례 대표값을 유지하고 쌍별 값은 목록에서 따로 본다.
+    const representative = nextPairEvals.length === 1 ? representativePairEval(nextPairEvals) : null;
+    const panelSummary = representative
+      ? {
+          who: representative.who,
+          kor: representative.kor,
+          naranjo: representative.naranjo,
+          ctcae: representative.ctcae || computed.ctcae,
+          emrBox: computed.emrBox,
+          korItems: representative.korItems?.length ? representative.korItems : computed.korItems,
+          naranjoItems: representative.naranjoItems?.length ? representative.naranjoItems : computed.naranjoItems,
+        }
+      : computed;
     return rebuildCaseTexts(
       {
         ...merged,
         evalSummary: {
           ...merged.evalSummary,
-          ...computed,
+          ...panelSummary,
           conditions: nextConditions,
           pairEvals: nextPairEvals,
           whoChecks: undefined,
@@ -620,6 +640,7 @@ export const App: React.FC = () => {
     reviewError,
     reviewGate,
     cancelReviewGate,
+    cancelAllWork,
     resolveReviewGate,
     pendingMascotWork,
     startMascotWork,
@@ -955,7 +976,7 @@ export const App: React.FC = () => {
           activityLines={visibleMascotWork?.lines}
           activityError={reviewError}
           onCancel={() => {
-            visibleMascotWork?.controller.abort();
+            cancelAllWork();
             showToast('작업을 중단하고 있습니다.');
           }}
           threads={chatThreads}
@@ -1024,6 +1045,7 @@ export const App: React.FC = () => {
           onRunReview={() => { void runReview(); }}
           onAnswerEditQuestion={handleAnswerEditQuestion}
           onApplyAnswer={handleApplyAnswer}
+          compactQuestionDock={rightOpen}
           editBusy={editBusy}
           reviewBusy={reviewBusy}
           onApplyFix={(id) =>
@@ -1205,7 +1227,7 @@ export const App: React.FC = () => {
               };
               return applyAllStructuredProposals(withFixes);
             }, true);
-            showToast('첨삭·구조화 제안을 모두 적용했습니다.');
+            showToast('표·문장 첨삭 제안을 모두 적용했습니다. 본문 정리본은 [정리본 적용]으로 따로 반영됩니다.');
           }}
           onUndoAllFixes={() => {
             updateCurCase((p) => ({
@@ -1235,6 +1257,18 @@ export const App: React.FC = () => {
           onAnswerEditQuestion={handleAnswerEditQuestion}
           onApplyAnswer={handleApplyAnswer}
           onFinishClarifications={() => updateCurCase(p => ({ ...p, clarificationEnding: { basis: clarificationBasis(p), status: reviewClarificationGaps(p).length ? 'unconfirmed' : 'verified', gaps: reviewClarificationGaps(p) } }), true)}
+          onDeferOpenQuestions={() => {
+            updateCurCase((p) => {
+              const items = normalizeClarificationQuestions(p.editQuestionItems, p.editQuestions);
+              const next = items.map((q) => (
+                q.status === 'open' || q.status === 'reopened' || q.status === 'deferred'
+                  ? { ...q, status: 'deferred' as const, resolved: false }
+                  : q
+              ));
+              return { ...p, editQuestionItems: next, editQuestions: next.map((q) => q.question) };
+            }, true);
+            showToast('남은 확인 질문을 보류했습니다. 우측 패널에서 다시 확인할 수 있습니다.');
+          }}
           onRerunEditWithAnswers={handleRerunEditWithAnswers}
           onRejectProposal={(id) =>
             updateCurCase((p) => ({
@@ -1307,13 +1341,7 @@ export const App: React.FC = () => {
               onClick={() => {
                 setChatOpen(true);
                 if (composerRef.current) {
-                  const span = document.createElement('span');
-                  span.className = 'chat-inline-quote';
-                  span.setAttribute('contenteditable', 'false');
-                  span.textContent = `"${selectionQuote.text}"`;
-                  composerRef.current.appendChild(span);
-                  composerRef.current.appendChild(document.createTextNode(' '));
-                  composerRef.current.focus();
+                  appendChatQuote(composerRef.current, selectionQuote.text);
                 }
                 setSelectionQuote(null);
               }}

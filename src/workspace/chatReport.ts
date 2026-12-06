@@ -7,7 +7,9 @@ import {
   type ParseAdrUpdateResult,
 } from '../utils/adrUpdate';
 import { parsePatientMetaFromText } from '../utils/ruleEngine';
+import { reconcileOpinionSeverity } from '../utils/evalChecklist';
 import { preserveProposedSymptoms } from './chatProposals';
+import { dedupePairEvals } from './pairEvaluation';
 
 export function prepareChatReport(
   source: AdrCase,
@@ -51,9 +53,12 @@ export function prepareChatReport(
       ...working,
       evalSummary: {
         ...working.evalSummary,
-        pairEvals: data.causality.pairs.map((pair, index) => ({ ...pair, id: `ai_pair_${index}_${pair.term}` })),
+        pairEvals: dedupePairEvals(data.causality.pairs.map((pair, index) => ({ ...pair, id: `ai_pair_${index}_${pair.term}` }))),
       },
     };
+  }
+  if (working.opinion) {
+    working = { ...working, opinion: reconcileOpinionSeverity(working.opinion, working) };
   }
   return { working, appliedFields };
 }

@@ -216,6 +216,7 @@ export const Modals: React.FC<ModalsProps> = ({
   const [meddraLang, setMeddraLang] = useState<'ko' | 'en'>('ko');
   const [meddraQuery, setMeddraQuery] = useState('');
   const [meddraHits, setMeddraHits] = useState<MeddraSearchHit[]>([]);
+  const [meddraShowAll, setMeddraShowAll] = useState(false);
   const [meddraImportState, setMeddraImportState] = useState<MeddraImportState>({ kind: 'idle' });
   const [meddraSearchedQuery, setMeddraSearchedQuery] = useState('');
   const meddraSearchSeqRef = useRef(0);
@@ -1813,12 +1814,14 @@ export const Modals: React.FC<ModalsProps> = ({
           const seq = ++meddraSearchSeqRef.current;
           if (!q) {
             setMeddraHits([]);
+            setMeddraShowAll(false);
             setMeddraSearchedQuery('');
             return;
           }
           const hits = await searchMeddraSafe(q);
           if (seq !== meddraSearchSeqRef.current) return;
           setMeddraSearchedQuery(q);
+          setMeddraShowAll(false);
           if (hits) {
             setMeddraHits(hits);
             return;
@@ -1946,7 +1949,7 @@ export const Modals: React.FC<ModalsProps> = ({
             </div>
             {meddraHits.length > 0 && (
               <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                {meddraHits.slice(0, 8).map((h) => (
+                {meddraHits.slice(0, meddraShowAll ? meddraHits.length : 8).map((h) => (
                   <div key={`${h.lang}-${h.code}`} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
                     <span><b>{h.term}({h.code})</b> <span style={{ color: 'var(--ink-muted)' }}>[{h.lang}]</span></span>
                     <button
@@ -1961,6 +1964,15 @@ export const Modals: React.FC<ModalsProps> = ({
                     </button>
                   </div>
                 ))}
+                {!meddraShowAll && meddraHits.length > 8 && (
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    onClick={() => setMeddraShowAll(true)}
+                  >
+                    더 보기 (+{meddraHits.length - 8}건)
+                  </button>
+                )}
               </div>
             )}
             {meddraSearchedQuery && meddraHits.length === 0 && (

@@ -1,0 +1,102 @@
+import { describe, expect, test } from 'vitest';
+import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
+import type { AdrCase } from '../types/adr';
+import {
+  deriveClinicalFacts,
+  evaluateFactsLocalFallback,
+  hasExplicitRecoveryEvidence,
+  hasObjectiveSevereEvidence,
+  reconcileAdrSeverity,
+  reconcileOpinionSeverity,
+} from '../utils/evalChecklist';
+import { buildPairEvalsForCase, representativePairEval } from '../workspace/pairEvaluation';
+import { buildReportSystemPrompt } from '../utils/chatPrompt';
+
+function caseWith(over: Partial<AdrCase>): AdrCase {
+  return { ...createBlankCase(), id: 'synthetic_consistency', isBlank: false, ...over };
+}
+
+describe('임상 판정 일관성 가드', () => {
+  test('본원 기록 없이 환자 진술만 있고 날짜가 없으면 평가 불가로 계산한다', () => {
+    const c = caseWith({
+      detail:
+        '환자가 과거 타병원에서 합성약 A 복용 후 두드러기가 발생했다고 진술하였다. 발생 시기는 확인되지 않았으며 본원 처방 및 투약 기록은 없다.',
+      adrRows: [{ term: '두드러기', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '', sae: '', action: '' }],
+      suspectRows: [
+        {
+          drug: '합성약 A', kpicQuery: '합성약 A', dose: '', doseNote: '', freq: '', interval: '',
+          startDate: '', endDate: '', indication: '', meddraCode: '', action: '알 수 없음',
+          rechallenge: '모름', lot: '',
+        },
+      ],
+    });
+    const facts = deriveClinicalFacts(c);
+    expect(facts?.temporalOk).toBeNull();
+    expect(evaluateFactsLocalFallback(facts!, 'clinical', c).who).toBe('Unassessable (평가불가)');
+  });
+
+  test('ANC<500·무과립구증 같은 객관적 근거가 있으면 비중대 행을 중대로 올린다', () => {
+    const detail = '합성약 B 복용 중 ANC 318로 감소하여 투약을 중단하고 역격리 및 G-CSF 치료를 시행하였다.';
+    expect(hasObjectiveSevereEvidence(detail)).toBe(true);
+    const c = caseWith({
+      detail,
+      adrRows: [{ term: '호중구감소증', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '회복됨', sae: '비중대', action: '' }],
+    });
+    expect(reconcileAdrSeverity(c).adrRows[0].sae).toBe('중대 (의학적으로 중요)');
+    expect(deriveClinicalFacts(c)?.saeMedicallyImportant).toBe(true);
+  });
+
+  test('비중대 표와 [중대한 이상사례] 검토의견이 동시에 남지 않는다', () => {
+    const c = caseWith({
+      detail: '합성약 C 투여 후 발진이 발생하였다. 호전 여부는 확인되지 않았다.',
+      adrRows: [{ term: '발진', meddra: '', startDate: '2026-11-01', endDate: '', timeNote: '', outcome: '', sae: '비중대', action: '' }],
+    });
+    const fixed = reconcileOpinionSeverity('[중대한 이상사례] 합성약 C 투여 후 발진이 발생한 사례입니다.', c);
+    expect(fixed).not.toContain('[중대한 이상사례]');
+    expect(fixed).toContain('합성약 C');
+
+    const serious = { ...c, adrRows: [{ ...c.adrRows[0], sae: '중대 (의학적으로 중요)' }] };
+    const kept = reconcileOpinionSeverity('[중대한 이상사례] 중대한 경과입니다.', serious);
+    expect(kept).toContain('[중대한 이상사례]');
+  });
+
+  test('본문의 해소·회복 단서를 리뷰 프롬프트의 사전 확인 사실에 전달한다', () => {
+    const detail = '합성약 D 복용 후 두드러기가 발생하였으나 10:45경 증상이 해소되었다.';
+    expect(hasExplicitRecoveryEvidence(detail)).toBe(true);
+    const prompt = buildReportSystemPrompt({
+      history: '',
+      scope: 'review',
+      reportConfig: DEFAULT_REPORT_CONFIG,
+      userRefs: [],
+      pathBCases: [],
+      curCase: caseWith({
+        detail,
+        adrRows: [{ term: '두드러기', meddra: '', startDate: '2026-11-01', endDate: '', timeNote: '', outcome: '', sae: '비중대', action: '' }],
+      }),
+    });
+    expect(prompt).toContain('본문·표의 회복 단서: 있음');
+    expect(prompt).toContain('본문이 비어 있다고 서술하지 말고');
+  });
+
+  test('같은 (의심약, 이상반응) 쌍은 중복 생성되지 않는다', async () => {
+    const c = caseWith({
+      detail: '합성약 E 투여 후 발진이 발생하였다.',
+      adrRows: [{ term: '발진', meddra: '', startDate: '2026-11-01', endDate: '', timeNote: '', outcome: '', sae: '비중대', action: '' }],
+      suspectRows: [
+        {
+          drug: '합성약 E', kpicQuery: '합성약 E', dose: '', doseNote: '', freq: '', interval: '',
+          startDate: '2026-11-01', endDate: '', indication: '', meddraCode: '', action: '투여중지',
+          rechallenge: '모름', lot: '',
+        },
+      ],
+      concomRows: [],
+    });
+    const duplicate = {
+      id: 'ai_pair_0', term: '발진', drug: '합성약 E', who: 'Probable', kor: '7점 (Probable)',
+      naranjo: '5점 (Probable)', ctcae: 'G2', sae: '비중대', outcome: '',
+    };
+    const pairs = await buildPairEvalsForCase(c, 'clinical', [duplicate, { ...duplicate, id: 'ai_pair_1' }]);
+    expect(pairs).toHaveLength(1);
+    expect(representativePairEval(pairs)?.who).toBe('Probable');
+  });
+});

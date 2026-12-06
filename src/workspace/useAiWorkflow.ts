@@ -4,6 +4,7 @@ import { auditCitationsSafe, fetchLiteratureSafe, sendLlmChatSafe } from '../ser
 import type { PersistedSettings } from '../services/tauriBridge';
 import type {
   AdrCase,
+  AdrRow,
   ChatChoiceId,
   ChatLiteratureRetry,
   ChatMessage,
@@ -79,6 +80,7 @@ import {
   type ChatProposalUndo,
 } from './chatProposals';
 import { runProofreading } from './proofreadingRun';
+import { enrichAdrRowsWithMeddra, enrichCaseMeddra, lookupMeddraForTerms } from './meddraLookup';
 import { applyReviewResponse, prepareReviewedCase } from './reviewResult';
 import {
   captureReviewSnapshot,
@@ -319,8 +321,22 @@ export function useAiWorkflow({
         todayIso,
       }, callAiWithAdrJsonRetry);
       const patch = result.patch;
-      const isLatestEdit =
+      let isLatestEdit =
         !signal.aborted && editId === editRequestSeq.current && curCaseIdRef.current === snap.id;
+      // 로컬 MedDRA 인덱스가 로드되어 있으면 첨삭 결과의 이상반응 용어를 자동 조회한다.
+      // 웹 미리보기·인덱스 미로드에서는 null을 받아 그대로 no-op 된다.
+      let meddraMap = new Map<string, { term: string; code: string }>();
+      if (patch && isLatestEdit) {
+        const proposedAdrTerms = patch.proposals.flatMap((proposal) => {
+          if (proposal.kind !== 'adr' || !Array.isArray(proposal.payload.adrRows)) return [];
+          return (proposal.payload.adrRows as AdrRow[]).map((row) => row.term);
+        });
+        meddraMap = await lookupMeddraForTerms(
+          [...snap.adrRows.map((row) => row.term), ...proposedAdrTerms],
+          signal,
+        );
+        isLatestEdit = !signal.aborted && editId === editRequestSeq.current && curCaseIdRef.current === snap.id;
+      }
       if (patch && isLatestEdit) {
         updateCaseById(snap.id, (prev) => {
           if (changed(prev) || JSON.stringify(prev.fixes) !== fixesSnapshot) return prev;
@@ -330,16 +346,26 @@ export function useAiWorkflow({
             patch.questions,
             derived
           );
-          return {
+          const proposals = patch.proposals.map((proposal) => {
+            if (proposal.kind !== 'adr' || !Array.isArray(proposal.payload.adrRows)) return proposal;
+            return {
+              ...proposal,
+              payload: {
+                ...proposal.payload,
+                adrRows: enrichAdrRowsWithMeddra(proposal.payload.adrRows as AdrRow[], meddraMap),
+              },
+            };
+          });
+          return enrichCaseMeddra({
           ...prev,
           originalDetail: prev.originalDetail ?? prev.detail,
           fixes: patch.fixes,
           editQuestions: questions.map((q) => q.question),
           editQuestionItems: questions,
           clarificationCoverage: { ...prev.clarificationCoverage, edit: { basis: clarificationBasis(snap), status: result.offlinePreview ? 'offline' : result.error || result.formatError ? 'failed' : result.questionsStatus || 'omitted' } },
-          pendingProposals: patch.proposals,
+          pendingProposals: proposals,
           lastStep: 2,
-        }; });
+        }, meddraMap); });
       }
       if (isLatestEdit) setEditStatusMsg(result.cleanReply);
       const includeCards = patch && (result.cards === 'always' || (result.cards === 'if-fixes' && patch.fixes.length > 0));
@@ -560,6 +586,15 @@ export function useAiWorkflow({
             `AI 리뷰에 실패했습니다(${live.error}). 규칙 평가와 문헌 조회만 반영했습니다.${limitHint}`
           );
         }
+      }
+
+      // 리뷰가 확정한 이상반응 용어를 로컬 MedDRA 인덱스와 자동 대조한다(인덱스 미로드 시 no-op).
+      if (working.adrRows.length > 0) {
+        reportProgress('MedDRA 표준 용어 대조 중');
+        const meddraMap = await lookupMeddraForTerms(working.adrRows.map((row) => row.term), signal);
+        if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
+        if (!isLatestReviewRequest()) return supersededResult();
+        working = enrichCaseMeddra(working, meddraMap);
       }
 
       // Path B (빈 표에서 AI가 의심약을 추출한 경우) 또는 Path A에서 새 의심약이 추가된 경우 차집합 조회
@@ -889,7 +924,13 @@ export function useAiWorkflow({
     const effectiveScope: ChatScope = options?.choiceId === 'draft' ? 'write' : chatScope;
     const medicalTerms = collectMedicalSourceTerms(text);
     const medicalQuestion = isMedicalQuestion(text);
-    const caseMedicalQuestion = medicalQuestion && /EMR|경과기록|이\s*(?:사례|케이스|환자|보고서)/i.test(text);
+    const quotesReportExcerpt = /["“”「」][^"“”「」\n]{2,}["“”「」]/.test(text);
+    const refersToCurrentReport =
+      /(?:이|현재|지금)\s*(?:보고서|문서|사례|본문|검토의견|표)|(?:본문|검토의견|표)에\s*(?:있는|적힌|나온|기록된)|(?:처방|투약)\s*이력/.test(text);
+    // 인용문이나 현재 보고서의 본문·검토의견·표를 가리키는 질문은 일반 의학 질문이 아니라
+    // 현재 문서 맥락(EMR 원문·본문·표)을 유지한 읽기 전용 질문으로 처리한다.
+    const caseMedicalQuestion =
+      medicalQuestion && (/EMR|경과기록|이\s*(?:사례|케이스|환자|보고서)/i.test(text) || quotesReportExcerpt || refersToCurrentReport);
     const readOnlyRequest =
       options?.choiceId === 'summary' || options?.choiceId === 'draft' || isChatOnlyRequest(text);
     const targetCaseId = curCase.id;
@@ -1235,9 +1276,49 @@ export function useAiWorkflow({
             return;
           }
           cleanReply = parsed.cleanReply;
-          const report = prepareChatReport(getCaseById(targetCaseId) || targetCaseSnap, effectiveScope, parsed);
+          let reportSource = getCaseById(targetCaseId) || targetCaseSnap;
+          let report = prepareChatReport(reportSource, effectiveScope, parsed);
+          const looksLikeWriteRequest =
+            effectiveScope === 'write' &&
+            (fullUserPrompt.length >= 300 || /(?:보고서|상세내용|초안|작성|정리|EMR|경과기록|원문)/.test(text));
+          // 쓰기에서 본문(detail) 없이 채팅 답변만 돌아오면 문서는 빈 채로 "완료"처럼 보인다.
+          // 한 번만 자동 재요청하고, 그래도 비면 명시적으로 미반영을 알린다.
+          if (looksLikeWriteRequest && !report.working.detail.trim() && !controller.signal.aborted) {
+            const retryPrompt = `${fullUserPrompt}\n\n[본문 반영 재요청]\n직전 응답에 보고서 상세내용(detail)이 없어 문서에 반영되지 않았습니다. 원문의 제목과 상세내용을 \`\`\`adr-update JSON 블록의 "title"과 "detail" 필드에 반드시 포함해 다시 작성하세요.`;
+            const retry = await callAiWithAdrJsonRetry({
+              actionLabel: '본문 반영 재요청',
+              systemPrompt,
+              userPrompt: retryPrompt,
+              patientNames: chatPatientNames,
+              imagesBase64,
+              signal: controller.signal,
+              onProgress: (message) => showReviewProgress(controller, message),
+            });
+            if (controller.signal.aborted) return;
+            if (retry.live.ok && retry.parsed?.ok && retry.parsed.data.detail?.trim()) {
+              live = retry.live;
+              parsed = retry.parsed;
+              cleanReply = retry.parsed.cleanReply;
+              reportSource = getCaseById(targetCaseId) || targetCaseSnap;
+              report = prepareChatReport(reportSource, effectiveScope, parsed);
+            }
+          }
           let workingCase = report.working;
           appliedFields.push(...report.appliedFields);
+          if (effectiveScope === 'write' && !workingCase.detail.trim() && looksLikeWriteRequest) {
+            latestThreadMsgs = chatThreadsRef.current.find((thread) => thread.id === threadId)?.messages ?? latestThreadMsgs;
+            commitMessagesToThread(threadId, [
+              ...latestThreadMsgs,
+              {
+                id: `a_${Date.now()}`,
+                sender: 'ai',
+                text: 'AI가 채팅 답변만 만들고 보고서 본문(상세내용)에는 반영하지 않았습니다. 같은 요청을 다시 보내거나 본문을 직접 붙여넣어 주세요. 문제가 계속되면 [모델 관리…]에서 AI 연결을 확인하세요.',
+                meta: `${live.data.providerUsed} · 본문 미반영`,
+              },
+            ]);
+            showToast('AI 응답에 보고서 본문이 없어 문서에 반영되지 않았습니다.');
+            return;
+          }
           if (effectiveScope !== 'write') {
             workingCase = await applyCaseCausalityFromFacts(workingCase, policy, undefined, { recomputePairs: !parsed.data.causality?.pairs?.length });
             if (controller.signal.aborted) return;
@@ -1359,6 +1440,24 @@ export function useAiWorkflow({
   const cancelReviewGate = () => { reviewGateResolve.current?.(false); reviewGateResolve.current = null; setReviewGate(null); };
   const resolveReviewGate = (proceed: boolean) => { reviewGateResolve.current?.(proceed); reviewGateResolve.current = null; setReviewGate(null); };
 
+  /**
+   * `■ 중단`은 화면에 보이는 작업뿐 아니라 같은 문서·스레드에서 진행 중인 모든 요청,
+   * 재시도, 마스코트 작업을 즉시 취소해 다음 입력을 바로 받을 수 있게 한다.
+   */
+  const cancelAllWork = () => {
+    const threadId = activeThreadIdRef.current;
+    const caseId = curCaseIdRef.current;
+    const remaining: PendingMascotWork[] = [];
+    pendingMascotWorkRef.current.forEach((work) => {
+      const belongsToActive = 'threadId' in work ? work.threadId === threadId : work.caseId === caseId;
+      if (belongsToActive) work.controller.abort();
+      else remaining.push(work);
+    });
+    pendingMascotWorkRef.current = remaining;
+    setPendingMascotWork(remaining);
+    cancelReviewGate();
+  };
+
   const generateA4WritingDraft = (body: string, memo: string, signal: AbortSignal): Promise<WritingDraftResult> => {
     const currentSettings = latestSettingsRef.current.writingSettings ?? writingSettings;
     return trackBackgroundWork(() => generateWritingDraft(body, memo, currentSettings, curCase, signal, callAiWithAdrJsonRetry));
@@ -1373,6 +1472,7 @@ export function useAiWorkflow({
     setReviewError,
     reviewGate,
     cancelReviewGate,
+    cancelAllWork,
     resolveReviewGate,
     pendingMascotWork,
     startMascotWork,
