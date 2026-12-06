@@ -1,4 +1,10 @@
 import type { AdrCase, ReportConfig } from '../types/adr';
+import {
+  checkDosageInvariants,
+  checkRecoveryContradiction,
+  checkUnanchoredSymptoms,
+} from './clinicalInvariants';
+import { deriveClinicalFacts } from './evalChecklist';
 
 export interface OpinionMetrics {
   chars: number;
@@ -410,6 +416,25 @@ export function validateStyleOnlyRewrite(params: {
         violations.push(`기존의 불확실성 표현(${cat.label})이 삭제되었습니다.`);
       }
     }
+  }
+
+  const adrRows = params.beforeCase.adrRows || [];
+  const suspectRows = params.beforeCase.suspectRows || [];
+  const sourceText = [params.beforeCase.detail, params.beforeCase.rawEmr, before]
+    .filter((s) => typeof s === 'string' && s.trim().length > 0)
+    .join('\n');
+  if (sourceText && after) {
+    const dosageCheck = checkDosageInvariants(sourceText, after);
+    violations.push(...dosageCheck.violations);
+    warnings.push(...dosageCheck.warnings);
+
+    const allowedSymptoms = adrRows.map((row) => row.term).filter(Boolean);
+    violations.push(...checkUnanchoredSymptoms(sourceText, after, allowedSymptoms));
+  }
+  if (after) {
+    const canDeriveFacts = adrRows.length > 0 && suspectRows.length > 0;
+    const facts = canDeriveFacts ? deriveClinicalFacts(params.beforeCase) : null;
+    violations.push(...checkRecoveryContradiction(after, facts?.dechallengeImproved));
   }
 
   if (params.ruleText?.trim()) {
