@@ -1,6 +1,7 @@
 const COMPOUND_CANDIDATE_RE =
-  /\b\d+(?:\.\d+)?(?:\s*\/\s*\d+(?:\.\d+)?)+(?:\s*(?:mg|mcg|ug|µg|g|ml|iu|u|%))?\b/gi;
-const SINGLE_DOSAGE_RE = /\b(\d+(?:\.\d+)?)\s*(mg|mcg|ug|µg|g|ml|iu)(?:\s*\/\s*(?:ml|l|mg|g))?\b/gi;
+  /\b\d+(?:\.\d+)?(?:\s*\/\s*\d+(?:\.\d+)?)+(?:\s*(?:mg|mcg|ug|µg|μg|g|ml|iu|u|%))?\b/gi;
+const SINGLE_DOSAGE_RE =
+  /\b(\d+(?:\.\d+)?)\s*(mg|mcg|ug|µg|μg|g|ml|iu)(?:\s*\/\s*(?:ml|l|mg|g))?\b/gi;
 const DOSAGE_UNIT_SUFFIX_RE = /(?:mg|mcg|ug|µg|μg|g|ml|iu|u|%)$/i;
 const VITAL_PREFIX_RE = /(?:BP|VAS|SpO2|혈압|맥박|체온|blood\s*pressure)\s*$/i;
 const FOUR_DIGIT_YEAR_RE = /^(?:19|20)\d{2}$/;
@@ -18,7 +19,7 @@ const PROBABLE_CLAIM_RE = /(?:\bprobable\b|상당히\s*확실함)/i;
 const PROBABLE_QUALIFIER_RE =
   /(?:probable\s*보다는|probable[^.\n]{0,16}(?:어렵|해당\s*없|아님|아니))/;
 const NEGATION_AFTER_RE =
-  /^\s*(?:은|는|이|가|을|를|의|도|만|과|와)?\s*(?:없었|없음|없다|없습니다|부정|배제|아닌|아니|동반되지\s*않|여부\s*확인)/;
+  /^\s*(?:은|는|이|가|을|를|의|도|만|과|와)?\s*(?:없었|없음|없다|없습니다|없이|부정|배제|아닌|아니|동반되지\s*않|발생하지\s*않|나타나지\s*않|여부\s*확인)/;
 const NEGATION_BEFORE_RE = /(?:없는|아닌|배제된)\s*$/;
 const CLINICAL_GUARD_RE =
   /(?:구역감|오심[\s·,/과와및]*구역|구역[\s·,/과와및]*(?:구토|토|구역감)|구역\s*(?:이|가|을|를|은|는|도)?\s*(?:발생|나타|동반|호소|지속|완화|소실|있었|있음))/;
@@ -104,8 +105,9 @@ function hasDosageUnit(token) {
   return DOSAGE_UNIT_SUFFIX_RE.test(token);
 }
 
-function isDateLikeTuple(segments) {
+function isDateLikeTuple(segments, hasUnit) {
   if (segments.some((segment) => FOUR_DIGIT_YEAR_RE.test(segment))) return true;
+  if (hasUnit) return false;
   if (segments.length === 3 && segments.every((segment) => /^\d+$/.test(segment))) {
     const numbers = segments.map(Number);
     return numbers.every((value) => value >= 1 && value <= 31);
@@ -126,7 +128,7 @@ export function findCompoundStrengths(text) {
     if (segments.length < 2) continue;
     if (!hasDosageUnit(normalized) && segments.length === 2) continue;
     if (VITAL_PREFIX_RE.test(source.slice(Math.max(0, index - 14), index))) continue;
-    if (!hasDosageUnit(normalized) && isDateLikeTuple(segments)) continue;
+    if (isDateLikeTuple(segments, hasDosageUnit(normalized))) continue;
     const unitMatch = normalized.match(DOSAGE_UNIT_SUFFIX_RE);
     matches.push({
       raw: raw.trim(),
@@ -153,11 +155,12 @@ function drugTokenBefore(text, index) {
     .replace(/\s+/g, ' ');
   const tokens = window.match(DRUG_TOKEN_RE) || [];
   for (let i = tokens.length - 1; i >= 0; i -= 1) {
-    const token = tokens[i].toLowerCase();
-    if (token.length < 2) continue;
-    if (DRUG_STOPWORDS.has(token)) continue;
-    if (DOSAGE_UNIT_SUFFIX_RE.test(token)) continue;
-    return token;
+    const token = tokens[i];
+    const key = token.toLowerCase();
+    if (key.length < 2) continue;
+    if (DRUG_STOPWORDS.has(key)) continue;
+    if (DOSAGE_UNIT_SUFFIX_RE.test(key)) continue;
+    return { key, label: token };
   }
   return null;
 }
@@ -167,8 +170,8 @@ function groupCompoundsByDrug(text) {
   for (const item of findCompoundStrengths(text)) {
     const drug = drugTokenBefore(text, item.index);
     if (!drug) continue;
-    if (!groups.has(drug)) groups.set(drug, []);
-    groups.get(drug).push(item);
+    if (!groups.has(drug.key)) groups.set(drug.key, { label: drug.label, items: [] });
+    groups.get(drug.key).items.push(item);
   }
   return groups;
 }
@@ -178,16 +181,18 @@ export function findCompoundPairingViolations(sourceText, outputText) {
   const sourceGroups = groupCompoundsByDrug(String(sourceText || ''));
   const outputGroups = groupCompoundsByDrug(String(outputText || ''));
   const violations = [];
-  for (const [drug, sourceItems] of sourceGroups) {
-    const outputItems = outputGroups.get(drug);
-    if (!outputItems || outputItems.length === 0) continue;
-    const mismatched = outputItems.filter(
-      (out) => !sourceItems.some((src) => compoundStrengthMatches(src, out)),
+  for (const [drug, sourceGroup] of sourceGroups) {
+    const outputGroup = outputGroups.get(drug);
+    if (!outputGroup || outputGroup.items.length === 0) continue;
+    const mismatched = outputGroup.items.filter(
+      (out) => !sourceGroup.items.some((src) => compoundStrengthMatches(src, out)),
     );
     if (mismatched.length === 0) continue;
-    const expected = sourceItems.map((item) => item.raw).join(', ');
+    const expected = sourceGroup.items.map((item) => item.raw).join(', ');
     const actual = mismatched.map((item) => item.raw).join(', ');
-    violations.push(`원문의 ${drug} 함량(${expected})과 다른 함량(${actual})이 출력되었습니다.`);
+    violations.push(
+      `원문의 ${sourceGroup.label} 함량(${expected})과 다른 함량(${actual})이 출력되었습니다.`,
+    );
   }
   return violations;
 }

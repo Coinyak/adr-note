@@ -170,8 +170,10 @@ describe('clinicalInvariants P0 guardrails', () => {
     const cores = (text: string) => findCompoundStrengths(text).map((item) => item.core);
     expect(cores('합성복합정 5/10/25mg 복용')).toEqual(['5/10/25']);
     expect(cores('합성복합정 5/10/25 mg 복용')).toEqual(['5/10/25']);
+    expect(cores('합성복합정 5/10/25μg 복용')).toEqual(['5/10/25']);
     expect(cores('25/05/01 내원')).toEqual([]);
     expect(cores('2026/05/01 내원')).toEqual([]);
+    expect(cores('2026/05/01mg 내원')).toEqual([]);
 
     const preserved = checkDosageInvariants(
       '합성복합정 5/10/25mg 복용 후 두통 발생',
@@ -255,6 +257,14 @@ describe('clinicalInvariants P0 guardrails', () => {
     );
     expect(negatedSynonym).toHaveLength(1);
     expect(negatedSynonym[0]).toContain('소양감');
+
+    const notOccurred = checkUnanchoredSymptoms(
+      '복통은 발생하지 않았고 소화불량이 발생하였다.',
+      '복통과 소화불량이 발생하였다.',
+      ['소화불량'],
+    );
+    expect(notOccurred).toHaveLength(1);
+    expect(notOccurred[0]).toContain('복통');
   });
 
   it('does not flag dose reduction as recovery improvement', () => {
