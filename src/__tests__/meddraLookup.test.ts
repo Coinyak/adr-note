@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import { createBlankCase } from '../data/seedCases';
+import type { MeddraSearchHit } from '../services/tauriBridge';
 import type { AdrCase } from '../types/adr';
+import { applyStructuredProposal } from '../utils/adrUpdate';
 import {
   enrichCaseMeddra,
   lookupMeddraForTerms,
@@ -12,6 +14,12 @@ const hits = [
   { code: '10012401', term: '두드러기', ptCode: '10012401', currency: 'Y', lang: 'ko' },
   { code: '10040992', term: '발진', ptCode: '10040992', currency: 'Y', lang: 'ko' },
 ];
+
+/** SQLite `WHERE term LIKE '%query%'`와 같은 부분 일치 동작을 모사한다. */
+function likeSearcher(rows: MeddraSearchHit[]) {
+  return async (query: string) =>
+    rows.filter((row) => row.term.toLowerCase().includes(query.toLowerCase()));
+}
 
 function caseWith(over: Partial<AdrCase>): AdrCase {
   return { ...createBlankCase(), id: 'meddra_synth', isBlank: false, ...over };
@@ -49,5 +57,46 @@ describe('로컬 MedDRA 자동 매핑', () => {
   test('웹 미리보기(Tauri 아님)에서는 조회가 안전하게 no-op 된다', async () => {
     const map = await lookupMeddraForTerms(['두드러기', '구역']);
     expect(map.size).toBe(0);
+  });
+
+  test('괄호·수식어가 붙은 용어도 핵심 후보어 2차 조회로 매칭한다', async () => {
+    const rows: MeddraSearchHit[] = [
+      { code: '10012401', term: '두드러기', ptCode: '10012401', currency: 'Y', lang: 'ko' },
+      { code: '10019211', term: '두통', ptCode: '10019211', currency: 'Y', lang: 'ko' },
+    ];
+    const map = await lookupMeddraForTerms(
+      ['전신 두드러기', '두통 (headache)', '역설적 반응'],
+      undefined,
+      likeSearcher(rows),
+    );
+    expect(map.get('전신 두드러기')).toEqual({ term: '두드러기', code: '10012401' });
+    expect(map.get('두통 (headache)')).toEqual({ term: '두통', code: '10019211' });
+    // 후보어 2차 조회로도 정방향 포함 관계가 없으면 매핑하지 않는다.
+    expect(map.has('역설적 반응')).toBe(false);
+  });
+
+  test('ADR 제안 적용 시 이상반응 행과 사례 MedDRA 목록을 함께 채운다', () => {
+    const c = caseWith({ adrRows: [], meddra: [] });
+    const row = {
+      term: '두드러기', meddra: '10012401', startDate: '', endDate: '',
+      timeNote: '', outcome: '', sae: '', action: '',
+    };
+    const proposal = {
+      id: 'sp_adr_synthetic',
+      kind: 'adr' as const,
+      label: '2. 이상반응 표 (1건)',
+      summary: '두드러기',
+      payload: { adrRows: [row] },
+      applied: false,
+    };
+    const applied = applyStructuredProposal(c, proposal);
+    expect(applied.adrRows[0].meddra).toBe('10012401');
+    expect(applied.meddra).toEqual([{ ko: '두드러기', en: '두드러기', code: '10012401' }]);
+
+    const alreadyTagged = caseWith({
+      adrRows: [],
+      meddra: [{ ko: '두드러기', en: '두드러기', code: '10012401' }],
+    });
+    expect(applyStructuredProposal(alreadyTagged, proposal).meddra).toHaveLength(1);
   });
 });

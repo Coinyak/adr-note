@@ -26,19 +26,55 @@ export function pickAutoMeddraHit(term: string, hits: MeddraSearchHit[]): AutoMe
   return contained ? { term: contained.term, code: contained.code } : null;
 }
 
+type MeddraSearcher = (query: string) => Promise<MeddraSearchHit[] | null>;
+
+/**
+ * SQLite가 `WHERE term LIKE '%query%'`로 부분 일치를 찾으므로,
+ * 괄호·수식어가 붙은 원문은 그대로 조회하면 0건이 될 수 있다.
+ * 괄호 안팎과 구분자로 나눈 핵심 후보어를 2차 조회에 사용한다.
+ */
+function meddraCandidateQueries(term: string): string[] {
+  const found = new Set<string>();
+  const push = (value: string) => {
+    const clean = value.replace(/\s+/g, ' ').trim();
+    if (clean.length >= 2) found.add(clean);
+  };
+  for (const match of term.matchAll(/[(（]([^)）]+)[)）]/g)) {
+    for (const part of match[1].split(/[/,;+·]/)) push(part);
+  }
+  for (const part of term.replace(/[(（][^)）]*[)）]/g, ' ').split(/[\s,;/·+]+/)) push(part);
+  found.delete(term.replace(/\s+/g, ' ').trim());
+  return Array.from(found);
+}
+
 /** 로컬 MedDRA 인덱스가 없거나 웹 미리보기면 searchMeddraSafe가 null을 돌려주므로 안전하게 no-op 된다. */
 export async function lookupMeddraForTerms(
   terms: string[],
   signal?: AbortSignal,
+  search: MeddraSearcher = searchMeddraSafe,
 ): Promise<Map<string, AutoMeddraMatch>> {
   const unique = Array.from(new Set(terms.map((term) => term.trim()).filter(Boolean)));
   const map = new Map<string, AutoMeddraMatch>();
   await Promise.all(unique.map(async (term) => {
     if (signal?.aborted) return;
     try {
-      const hits = await searchMeddraSafe(term);
-      if (!hits || hits.length === 0) return;
-      const match = pickAutoMeddraHit(term, hits);
+      const hits = await search(term);
+      let match = pickAutoMeddraHit(term, hits ?? []);
+      if (!match) {
+        const pool = [...(hits ?? [])];
+        const seenCodes = new Set(pool.map((hit) => hit.code));
+        for (const query of meddraCandidateQueries(term)) {
+          if (signal?.aborted) return;
+          const extra = await search(query);
+          for (const hit of extra ?? []) {
+            if (seenCodes.has(hit.code)) continue;
+            seenCodes.add(hit.code);
+            pool.push(hit);
+          }
+        }
+        // 엄격 규칙은 그대로 유지한다: 정확 일치 우선, 아니면 원문 안에 표준 LLT가 포함된 정방향만.
+        match = pickAutoMeddraHit(term, pool);
+      }
       if (match) map.set(term, match);
     } catch {
       // 인덱스 미로드·IPC 오류는 자동 매핑만 건너뛴다.

@@ -1167,8 +1167,21 @@ export function applyStructuredProposal(prev: AdrCase, proposal: StructuredPropo
     if (p.dept) next.dept = p.dept;
     if (p.dx) next.dx = p.dx;
   } else if (proposal.kind === 'adr' && Array.isArray(proposal.payload.adrRows)) {
-    next.adrRows = proposal.payload.adrRows as AdrRow[];
+    const rows = proposal.payload.adrRows as AdrRow[];
+    next.adrRows = rows;
     next.isBlank = false;
+    // 제안 행에 이미 매핑된 MedDRA 코드가 있으면 사례 목록에도 채워
+    // 리뷰 전에도 우측 패널 MedDRA 카드가 비어 보이지 않게 한다.
+    const tags = [...next.meddra];
+    let tagsChanged = false;
+    for (const row of rows) {
+      const code = (row.meddra || '').trim();
+      const term = (row.term || '').trim();
+      if (!code || !term || tags.some((tag) => tag.code === code)) continue;
+      tags.unshift({ ko: term, en: term, code });
+      tagsChanged = true;
+    }
+    if (tagsChanged) next.meddra = tags;
   } else if (proposal.kind === 'suspect' && Array.isArray(proposal.payload.suspectRows)) {
     const rows = proposal.payload.suspectRows as SuspectRow[];
     next.suspectRows = rows;
