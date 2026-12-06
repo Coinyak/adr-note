@@ -16,6 +16,14 @@ pub struct WorkspacePaths {
     pub wiki_index_path: PathBuf,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MeddraStatus {
+    pub ko_count: usize,
+    pub en_count: usize,
+    pub total_count: usize,
+}
+
 pub struct AdrStorage {
     pub paths: WorkspacePaths,
     conn: Connection,
@@ -235,6 +243,28 @@ impl AdrStorage {
         Ok(out)
     }
 
+    pub fn get_meddra_status(&self) -> Result<MeddraStatus, String> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT lang, COUNT(*) FROM meddra_llt GROUP BY lang")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+            .map_err(|e| e.to_string())?;
+        let mut status = MeddraStatus::default();
+        for row in rows {
+            let (lang, cnt) = row.map_err(|e| e.to_string())?;
+            let count = usize::try_from(cnt).unwrap_or_default();
+            if lang.eq_ignore_ascii_case("ko") {
+                status.ko_count = status.ko_count.saturating_add(count);
+            } else if lang.eq_ignore_ascii_case("en") {
+                status.en_count = status.en_count.saturating_add(count);
+            }
+            status.total_count = status.total_count.saturating_add(count);
+        }
+        Ok(status)
+    }
+
     pub fn save_style_rules_md(&self, content: &str) -> Result<(), String> {
         fs::write(&self.paths.style_rules_path, content).map_err(|e| e.to_string())
     }
@@ -394,5 +424,80 @@ mod tests {
 
         store.delete_case("c1").unwrap();
         assert!(store.list_cases_json().unwrap().is_empty());
+    }
+
+    #[test]
+    fn reports_meddra_counts_by_language_and_total() {
+        let dir = tempdir().unwrap();
+        let mut store = AdrStorage::open(dir.path()).unwrap();
+
+        assert_eq!(
+            store.get_meddra_status().unwrap(),
+            MeddraStatus {
+                ko_count: 0,
+                en_count: 0,
+                total_count: 0,
+            }
+        );
+
+        let ko_entries = vec![
+            MeddraLltEntry {
+                code: "10051792".into(),
+                term: "주입관련반응".into(),
+                pt_code: "".into(),
+                currency: "Y".into(),
+                lang: "ko".into(),
+            },
+            MeddraLltEntry {
+                code: "10028813".into(),
+                term: "구역".into(),
+                pt_code: "".into(),
+                currency: "Y".into(),
+                lang: "ko".into(),
+            },
+        ];
+        store.replace_meddra_for_lang("ko", &ko_entries).unwrap();
+        assert_eq!(
+            store.get_meddra_status().unwrap(),
+            MeddraStatus {
+                ko_count: 2,
+                en_count: 0,
+                total_count: 2,
+            }
+        );
+
+        let en_entries = vec![MeddraLltEntry {
+            code: "10028813".into(),
+            term: "Nausea".into(),
+            pt_code: "".into(),
+            currency: "Y".into(),
+            lang: "en".into(),
+        }];
+        store.replace_meddra_for_lang("en", &en_entries).unwrap();
+        assert_eq!(
+            store.get_meddra_status().unwrap(),
+            MeddraStatus {
+                ko_count: 2,
+                en_count: 1,
+                total_count: 3,
+            }
+        );
+
+        let ko_replacement = vec![MeddraLltEntry {
+            code: "10021097".into(),
+            term: "저혈압".into(),
+            pt_code: "".into(),
+            currency: "Y".into(),
+            lang: "ko".into(),
+        }];
+        store.replace_meddra_for_lang("ko", &ko_replacement).unwrap();
+        assert_eq!(
+            store.get_meddra_status().unwrap(),
+            MeddraStatus {
+                ko_count: 1,
+                en_count: 1,
+                total_count: 2,
+            }
+        );
     }
 }

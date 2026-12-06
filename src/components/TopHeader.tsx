@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import type { MeddraStatus } from '../services/tauriBridge';
 import type { AdrCase, DeskTheme, EvaluationProfile, PolicyMode } from '../types/adr';
 import { getEvaluationSelectionValue, POLICY_MODE_LABELS, PROFILE_SELECT_PREFIX } from '../utils/reportConfig';
 import { Mascot } from './Mascot';
@@ -29,6 +30,7 @@ interface TopHeaderProps {
   onRestore: () => void;
   onSaveToast: () => void;
   meddraCount: number;
+  meddraStatus?: MeddraStatus;
 }
 
 export const TopHeader: React.FC<TopHeaderProps> = ({
@@ -57,6 +59,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onRestore,
   onSaveToast,
   meddraCount,
+  meddraStatus,
 }) => {
   const [popOpen, setPopOpen] = useState(false);
   const [searchQ, setSearchQ] = useState('');
@@ -230,7 +233,11 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             type="button"
             className="meddra-badge"
             onClick={() => onOpenModal('ref', 'meddra')}
-            title="MedDRA 임포트 · 관리"
+            title={
+              meddraStatus && meddraStatus.totalCount > 0
+                ? `MedDRA 임포트 · 관리 (한국어 ${meddraStatus.koCount.toLocaleString()}건 · 영문 ${meddraStatus.enCount.toLocaleString()}건)`
+                : 'MedDRA 임포트 · 관리'
+            }
           >
             {meddraCount > 0 ? `MedDRA ${meddraCount.toLocaleString()}건` : 'MedDRA'}
           </button>

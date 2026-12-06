@@ -71,6 +71,12 @@ export interface MeddraSearchHit {
   lang: string;
 }
 
+export interface MeddraStatus {
+  koCount: number;
+  enCount: number;
+  totalCount: number;
+}
+
 function isTauriEnv(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
@@ -399,6 +405,11 @@ export async function deleteCaseSafe(id: string): Promise<void> {
 export async function searchMeddraSafe(query: string): Promise<MeddraSearchHit[] | null> {
   if (!isTauriEnv()) return null;
   return tauriInvoke<MeddraSearchHit[]>('search_meddra_cmd', { query });
+}
+
+export async function getMeddraStatusSafe(): Promise<MeddraStatus | null> {
+  if (!isTauriEnv()) return null;
+  return tauriInvoke<MeddraStatus>('get_meddra_status_cmd');
 }
 
 export async function evaluateCausalitySafe(

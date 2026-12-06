@@ -19,6 +19,7 @@ import {
   type AppUpdateInfo,
   type AppUpdateStatus,
   type MeddraSearchHit,
+  type MeddraStatus,
 } from '../services/tauriBridge';
 import type {
   AdrCase,
@@ -77,6 +78,16 @@ export type EvaluationProfileDraft = Pick<EvaluationProfile, 'policy' | 'evalToo
 
 const isImeComposing = (e: React.KeyboardEvent): boolean => e.nativeEvent.isComposing || e.keyCode === 229;
 
+const EMPTY_MEDDRA_STATUS: MeddraStatus = { koCount: 0, enCount: 0, totalCount: 0 };
+
+type MeddraImportState =
+  | { kind: 'idle' }
+  | { kind: 'loading'; fileName: string; lang: 'ko' | 'en' }
+  | { kind: 'success'; fileName: string; lang: 'ko' | 'en'; count: number }
+  | { kind: 'error'; fileName: string; lang: 'ko' | 'en'; message: string };
+
+const formatMeddraLangLabel = (lang: 'ko' | 'en') => (lang === 'ko' ? '한국어 (ko)' : '영문 (en)');
+
 interface ModalsProps {
   onUpdateAvailable: (update: AppUpdateInfo) => void;
   activeModal: string | null;
@@ -107,7 +118,9 @@ interface ModalsProps {
   setUserRefs: (next: UserRefItem[]) => void;
   pathBCases: PathBCase[];
   setPathBCases: (next: PathBCase[]) => void;
-  onImportMeddra: (count: number) => void;
+  meddraStatus?: MeddraStatus;
+  onRefreshMeddraStatus?: () => Promise<MeddraStatus | null>;
+  onImportMeddra: (lang: 'ko' | 'en', count: number) => void;
   onApplyMeddraTerm: (term: string, code: string) => void;
   onCopyText: (txt: string, msg: string) => void;
   onUpdateEvalSummary?: (patch: Partial<AdrCase['evalSummary']>, silent?: boolean) => void;
@@ -145,6 +158,8 @@ export const Modals: React.FC<ModalsProps> = ({
   setUserRefs,
   pathBCases,
   setPathBCases,
+  meddraStatus = EMPTY_MEDDRA_STATUS,
+  onRefreshMeddraStatus,
   onImportMeddra,
   onApplyMeddraTerm,
   onCopyText,
@@ -201,6 +216,9 @@ export const Modals: React.FC<ModalsProps> = ({
   const [meddraLang, setMeddraLang] = useState<'ko' | 'en'>('ko');
   const [meddraQuery, setMeddraQuery] = useState('');
   const [meddraHits, setMeddraHits] = useState<MeddraSearchHit[]>([]);
+  const [meddraImportState, setMeddraImportState] = useState<MeddraImportState>({ kind: 'idle' });
+  const [meddraSearchedQuery, setMeddraSearchedQuery] = useState('');
+  const meddraSearchSeqRef = useRef(0);
   const [mcpLog, setMcpLog] = useState('등록 상태는 이 화면에서 확인할 수 없습니다.');
   const [selectedTimelineIdx, setSelectedTimelineIdx] = useState<number | null>(null);
   const [evaluationProfileName, setEvaluationProfileName] = useState('');
@@ -261,6 +279,14 @@ export const Modals: React.FC<ModalsProps> = ({
     activeModal === 'rules' ||
     activeModal === 'reportConfig' ||
     (isSettingsOpen && effectiveSettingsMode === 'detailed' && settingsTab === 'report');
+  const isMeddraPanelVisible =
+    (activeModal === 'ref' || (isSettingsOpen && effectiveSettingsMode === 'detailed' && settingsTab === 'ref')) &&
+    subTab === 'meddra';
+
+  useEffect(() => {
+    if (!isMeddraPanelVisible) return;
+    void onRefreshMeddraStatus?.();
+  }, [isMeddraPanelVisible, onRefreshMeddraStatus]);
 
   useEffect(() => {
     setEditingRuleId(null);
@@ -1780,100 +1806,170 @@ export const Modals: React.FC<ModalsProps> = ({
         </>
       )}
 
-      {subTab === 'meddra' && (
-        <div className="card">
-          <div className="card-head">
-            <strong>공식 MedDRA `llt.asc` ($ 구분자 · Current 전용)</strong>
-            <select
-              aria-label="MedDRA 언어"
-              className="policy-select"
-              value={meddraLang}
-              onChange={(e) => setMeddraLang(e.target.value as 'ko' | 'en')}
+      {subTab === 'meddra' && (() => {
+        const isImporting = meddraImportState.kind === 'loading';
+        const runMeddraSearch = async () => {
+          const q = meddraQuery.trim();
+          const seq = ++meddraSearchSeqRef.current;
+          setMeddraSearchedQuery(q);
+          if (!q) {
+            setMeddraHits([]);
+            return;
+          }
+          const hits = await searchMeddraSafe(q);
+          if (seq !== meddraSearchSeqRef.current) return;
+          if (hits) {
+            setMeddraHits(hits);
+            return;
+          }
+          const fallback = curCase.meddra
+            .filter((m) => m.ko.includes(q) || m.code.includes(q))
+            .map((m) => ({ code: m.code, term: m.ko, ptCode: m.code, currency: 'Y', lang: meddraLang }));
+          setMeddraHits(fallback);
+        };
+        return (
+          <div className="card">
+            <div className="card-head">
+              <strong>공식 MedDRA `llt.asc` ($ 구분자 · Current 전용)</strong>
+              <select
+                aria-label="MedDRA 언어"
+                className="policy-select"
+                value={meddraLang}
+                disabled={isImporting}
+                onChange={(e) => setMeddraLang(e.target.value as 'ko' | 'en')}
+              >
+                <option value="ko">한국어 (ko)</option>
+                <option value="en">영문 (en)</option>
+              </select>
+            </div>
+            <div
+              className={`meddra-status-bar ${meddraStatus.totalCount > 0 ? 'ready' : 'empty'}`}
+              data-testid="meddra-status-bar"
             >
-              <option value="ko">한국어 (ko)</option>
-              <option value="en">영문 (en)</option>
-            </select>
-          </div>
-          <p style={{ fontSize: 12, color: 'var(--ink-soft)', marginBottom: 10 }}>
-            언어를 선택한 뒤 공식 MedDRA <code>llt.asc</code> 파일을 업로드하면 유효 용어(<code>llt_currency='Y'</code>)만 로컬 인덱싱합니다.
-          </p>
-          <input
-            type="file"
-            accept=".asc,.csv,.txt"
-            onChange={async (e) => {
-              const inputEl = e.currentTarget;
-              const file = inputEl.files?.[0];
-              if (!file) return;
-              try {
-                const txt = await file.text();
-                const imported = await importMeddraTextSafe(txt, meddraLang);
-                const count =
-                  imported !== null
-                    ? imported
-                    : txt
-                        .split(/\r?\n/)
-                        .filter((line) => {
-                          const cols = line.split('$');
-                          return cols.length >= 10 && cols[0].trim().length > 0 && cols[9].trim() === 'Y';
-                        }).length;
-                onImportMeddra(count);
-                onToast(
-                  count > 0
-                    ? `MedDRA ${meddraLang.toUpperCase()} ${count.toLocaleString()}건을 인덱싱했습니다.`
-                    : '유효한 MedDRA 행을 찾지 못했습니다.'
-                );
-              } finally {
-                inputEl.value = '';
-              }
-            }}
-          />
-          <div style={{ display: 'flex', gap: 6, marginTop: 12 }}>
+              {meddraStatus.totalCount > 0
+                ? `로컬 인덱스 준비됨 · 총 ${meddraStatus.totalCount.toLocaleString()}건 (한국어 ${meddraStatus.koCount.toLocaleString()}건 · 영문 ${meddraStatus.enCount.toLocaleString()}건)`
+                : '로컬 인덱스 미등록 · llt.asc 파일을 업로드하면 로컬 검색이 활성화됩니다.'}
+            </div>
+            <p style={{ fontSize: 12, color: 'var(--ink-soft)', marginBottom: 10 }}>
+              언어를 선택한 뒤 공식 MedDRA <code>llt.asc</code> 파일을 업로드하면 유효 용어(<code>llt_currency='Y'</code>)만 로컬 인덱싱합니다.
+            </p>
             <input
-              aria-label="MedDRA 용어 검색"
-              className="field-inp"
-              placeholder="용어 또는 숫자 코드 검색"
-              value={meddraQuery}
-              onChange={(e) => setMeddraQuery(e.target.value)}
-            />
-            <button
-              type="button"
-              className="btn-xs primary"
-              onClick={async () => {
-                const hits = await searchMeddraSafe(meddraQuery);
-                if (hits) {
-                  setMeddraHits(hits);
-                } else {
-                  const fallback = curCase.meddra
-                    .filter((m) => m.ko.includes(meddraQuery) || m.code.includes(meddraQuery))
-                    .map((m) => ({ code: m.code, term: m.ko, ptCode: m.code, currency: 'Y', lang: meddraLang }));
-                  setMeddraHits(fallback);
+              type="file"
+              accept=".asc,.csv,.txt"
+              disabled={isImporting}
+              onChange={async (e) => {
+                const inputEl = e.currentTarget;
+                const file = inputEl.files?.[0];
+                if (!file) return;
+                const targetLang = meddraLang;
+                setMeddraImportState({ kind: 'loading', fileName: file.name, lang: targetLang });
+                try {
+                  const txt = await file.text();
+                  const imported = await importMeddraTextSafe(txt, targetLang);
+                  const count =
+                    imported !== null
+                      ? imported
+                      : txt
+                          .split(/\r?\n/)
+                          .filter((line) => {
+                            const cols = line.split('$');
+                            return cols.length >= 10 && cols[0].trim().length > 0 && cols[9].trim() === 'Y';
+                          }).length;
+                  if (count > 0) {
+                    onImportMeddra(targetLang, count);
+                    meddraSearchSeqRef.current += 1;
+                    setMeddraHits([]);
+                    setMeddraSearchedQuery('');
+                    if (imported !== null) {
+                      await onRefreshMeddraStatus?.();
+                    }
+                    setMeddraImportState({ kind: 'success', fileName: file.name, lang: targetLang, count });
+                    onToast(`MedDRA ${targetLang.toUpperCase()} ${count.toLocaleString()}건을 인덱싱했습니다.`);
+                  } else {
+                    setMeddraImportState({
+                      kind: 'error',
+                      fileName: file.name,
+                      lang: targetLang,
+                      message: '유효한 MedDRA Current(Y) 행을 찾지 못했습니다. ($ 구분 llt.asc 형식을 확인하세요.)',
+                    });
+                    onToast('유효한 MedDRA 행을 찾지 못했습니다.');
+                  }
+                } catch (err) {
+                  const message = err instanceof Error ? err.message : String(err);
+                  setMeddraImportState({ kind: 'error', fileName: file.name, lang: targetLang, message });
+                  onToast(`MedDRA 임포트 실패: ${message}`);
+                } finally {
+                  inputEl.value = '';
                 }
               }}
-            >
-              검색
-            </button>
-          </div>
-          {meddraHits.length > 0 && (
-            <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>
-              {meddraHits.slice(0, 8).map((h) => (
-                <div key={`${h.lang}-${h.code}`} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
-                  <span><b>{h.term}({h.code})</b> <span style={{ color: 'var(--ink-muted)' }}>[{h.lang}]</span></span>
-                  <button
-                    type="button"
-                    className="btn-xs"
-                    onClick={() => {
-                      onApplyMeddraTerm(h.term, h.code);
-                      closeModal();
-                    }}
-                  >
-                    사례 적용
-                  </button>
-                </div>
-              ))}
+            />
+            {meddraImportState.kind === 'loading' && (
+              <div className="meddra-import-feedback loading" role="status">
+                &ldquo;{meddraImportState.fileName}&rdquo; ({formatMeddraLangLabel(meddraImportState.lang)}) 인덱싱 중… 대용량 파일은 수 초 걸릴 수 있습니다.
+              </div>
+            )}
+            {meddraImportState.kind === 'success' && (
+              <div className="meddra-import-feedback success" role="status">
+                업로드 완료: &ldquo;{meddraImportState.fileName}&rdquo; · {formatMeddraLangLabel(meddraImportState.lang)} {meddraImportState.count.toLocaleString()}건 인덱싱됨
+              </div>
+            )}
+            {meddraImportState.kind === 'error' && (
+              <div className="meddra-import-feedback error" role="alert">
+                업로드 실패 ({meddraImportState.fileName}): {meddraImportState.message}
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: 6, marginTop: 12 }}>
+              <input
+                aria-label="MedDRA 용어 검색"
+                className="field-inp"
+                placeholder="용어 또는 숫자 코드 검색"
+                value={meddraQuery}
+                onChange={(e) => {
+                  setMeddraQuery(e.target.value);
+                  setMeddraSearchedQuery('');
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void runMeddraSearch();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="btn-xs primary"
+                onClick={() => { void runMeddraSearch(); }}
+              >
+                검색
+              </button>
             </div>
-          )}
-        </div>
-      )}
+            {meddraHits.length > 0 && (
+              <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {meddraHits.slice(0, 8).map((h) => (
+                  <div key={`${h.lang}-${h.code}`} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
+                    <span><b>{h.term}({h.code})</b> <span style={{ color: 'var(--ink-muted)' }}>[{h.lang}]</span></span>
+                    <button
+                      type="button"
+                      className="btn-xs"
+                      onClick={() => {
+                        onApplyMeddraTerm(h.term, h.code);
+                        closeModal();
+                      }}
+                    >
+                      사례 적용
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            {meddraSearchedQuery && meddraHits.length === 0 && (
+              <div style={{ marginTop: 8, fontSize: 12, color: 'var(--ink-muted)' }}>
+                일치하는 MedDRA 용어가 없습니다.
+              </div>
+            )}
+          </div>
+        );
+      })()}
     </>
   );
 

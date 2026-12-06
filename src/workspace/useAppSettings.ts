@@ -3,6 +3,7 @@ import { DEFAULT_DOC_STYLE } from '../data/seedCases';
 import {
   checkAppUpdateSafe,
   detectProvidersSafe,
+  getMeddraStatusSafe,
   getWorkspacePathSafe,
   listenCodexRuntimeUpdated,
   readDictionarySafe,
@@ -15,6 +16,7 @@ import {
   saveSettingsSafe,
   saveWikiRefsSafe,
   type AppUpdateInfo,
+  type MeddraStatus,
   type PersistedSettings,
 } from '../services/tauriBridge';
 import type {
@@ -86,6 +88,8 @@ export interface UseAppSettingsOptions {
   initialReportConfig: ReportConfig;
 }
 
+const EMPTY_MEDDRA_STATUS: MeddraStatus = { koCount: 0, enCount: 0, totalCount: 0 };
+
 /**
  * Owns persisted app settings, local reference assets, provider probing, and update checks.
  * Case/document storage stays in useCaseWorkspace; evaluation policy state stays in App.
@@ -99,7 +103,8 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
   const [customDict, setCustomDict] = useState<string[]>([]);
   const [userRefs, setUserRefs] = useState<UserRefItem[]>([]);
   const [pathBCases, setPathBCases] = useState<PathBCase[]>([]);
-  const [meddraCount, setMeddraCount] = useState(0);
+  const [meddraStatus, setMeddraStatus] = useState<MeddraStatus>(EMPTY_MEDDRA_STATUS);
+  const meddraCount = meddraStatus.totalCount;
   const [workspacePath, setWorkspacePath] = useState('~/Documents/ADR_Workspace');
   const [llmConfig, setLlmConfig] = useState<LlmConfig>({
     provider: 'auto',
@@ -128,6 +133,7 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
     chatThreads: [],
   });
   const providerProbeSeqRef = useRef(0);
+  const meddraStatusSeqRef = useRef(0);
   const urlProbeTimerRef = useRef<number | null>(null);
 
   const updateCustomDict = (next: string[]) => {
@@ -180,6 +186,36 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
       .then((p) => { if (!isCancelled()) setWorkspacePath(p); })
       .catch(() => {});
   };
+
+  const refreshMeddraStatus = useCallback(async (isCancelled?: () => boolean): Promise<MeddraStatus | null> => {
+    const seq = ++meddraStatusSeqRef.current;
+    try {
+      const next = await getMeddraStatusSafe();
+      if (!isCancelled?.() && seq === meddraStatusSeqRef.current && next) {
+        setMeddraStatus(next);
+      }
+      return next;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const loadMeddraStatus = (isCancelled: () => boolean) => {
+    void refreshMeddraStatus(isCancelled);
+  };
+
+  const applyMeddraImportCount = useCallback((lang: 'ko' | 'en', count: number) => {
+    meddraStatusSeqRef.current += 1;
+    setMeddraStatus((prev) => {
+      const koCount = lang === 'ko' ? count : prev.koCount;
+      const enCount = lang === 'en' ? count : prev.enCount;
+      return {
+        koCount,
+        enCount,
+        totalCount: koCount + enCount,
+      };
+    });
+  }, []);
 
   const refreshProviders = useCallback(async (overrideCfg?: LlmConfig) => {
     const target = overrideCfg ?? llmConfig;
@@ -361,7 +397,10 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
     pathBCases,
     updatePathBCases,
     meddraCount,
-    setMeddraCount,
+    meddraStatus,
+    loadMeddraStatus,
+    refreshMeddraStatus,
+    applyMeddraImportCount,
     workspacePath,
     loadWorkspacePath,
     llmConfig,

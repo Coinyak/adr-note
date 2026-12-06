@@ -420,4 +420,49 @@ describe('useAppSettings', () => {
     await act(async () => { resolveCancelled([{ ...providerStatus, id: 'cancelled' }]); });
     expect(result.current.providerStatuses).toEqual([providerStatus]);
   });
+
+  test('loads persisted MedDRA status, guards stale responses, and keeps per-language counts on import', async () => {
+    let resolveFirst!: (value: bridge.MeddraStatus | null) => void;
+    let resolveSecond!: (value: bridge.MeddraStatus | null) => void;
+    const statusSpy = vi.spyOn(bridge, 'getMeddraStatusSafe')
+      .mockReturnValueOnce(new Promise((resolve) => { resolveFirst = resolve; }))
+      .mockReturnValueOnce(new Promise((resolve) => { resolveSecond = resolve; }));
+
+    const { result } = renderHook(() => useAppSettings({
+      initialPolicy: 'clinical',
+      initialReportConfig: DEFAULT_REPORT_CONFIG,
+    }));
+
+    expect(result.current.meddraStatus).toEqual({ koCount: 0, enCount: 0, totalCount: 0 });
+    expect(result.current.meddraCount).toBe(0);
+
+    act(() => {
+      result.current.loadMeddraStatus(() => false);
+      void result.current.refreshMeddraStatus();
+    });
+    expect(statusSpy).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      resolveFirst({ koCount: 10, enCount: 0, totalCount: 10 });
+    });
+    expect(result.current.meddraStatus).toEqual({ koCount: 0, enCount: 0, totalCount: 0 });
+
+    await act(async () => {
+      resolveSecond({ koCount: 72731, enCount: 72731, totalCount: 145462 });
+    });
+    expect(result.current.meddraStatus).toEqual({ koCount: 72731, enCount: 72731, totalCount: 145462 });
+    expect(result.current.meddraCount).toBe(145462);
+
+    act(() => {
+      result.current.applyMeddraImportCount('ko', 500);
+    });
+    expect(result.current.meddraStatus).toEqual({ koCount: 500, enCount: 72731, totalCount: 73231 });
+    expect(result.current.meddraCount).toBe(73231);
+
+    act(() => {
+      result.current.applyMeddraImportCount('en', 800);
+    });
+    expect(result.current.meddraStatus).toEqual({ koCount: 500, enCount: 800, totalCount: 1300 });
+    expect(result.current.meddraCount).toBe(1300);
+  });
 });
