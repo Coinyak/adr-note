@@ -41,6 +41,7 @@ pub fn run() {
             commands::login_codex_cmd,
             commands::save_secret_cmd,
             commands::has_secret_cmd,
+            commands::check_mfds_apis_cmd,
             commands::send_llm_chat_cmd,
             commands::register_llm_work_cmd,
             commands::cancel_llm_work_cmd,
