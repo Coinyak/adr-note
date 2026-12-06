@@ -93,6 +93,7 @@ interface A4WorkspaceProps {
   onRunEdit: () => void;
   onRunReview: () => void;
   onAnswerEditQuestion: (id: string, answer: string, option?: EditQuestionOption, source?: import('../types/adr').EditQuestionItem['answerSource'], quote?: string, selectedOptions?: string[]) => void;
+  onRerunEditWithAnswers?: () => void;
   onApplyAnswer: (id: string) => boolean;
   reviewBusy?: boolean;
   editBusy?: boolean;
@@ -148,6 +149,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   onRunEdit,
   onRunReview,
   onAnswerEditQuestion,
+  onRerunEditWithAnswers,
   onApplyAnswer,
   reviewBusy = false,
   editBusy = false,
@@ -1992,6 +1994,20 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         progress={questionProgress}
         onNext={hasNextQuestion ? () => setPriorityAnswerId(null) : undefined}
         onPrevious={canGoPrevious && previousQuestion ? () => setPriorityAnswerId(previousQuestion.id) : undefined}
+        onComplete={!hasNextQuestion ? () => setPriorityAnswerId(null) : undefined}
+        onSubmitAnswers={
+          !hasNextQuestion && curStep === 2 && onRerunEditWithAnswers
+            ? () => { setPriorityAnswerId(null); onRerunEditWithAnswers(); }
+            : !hasNextQuestion && curStep === 3
+              ? () => { setPriorityAnswerId(null); onRunReview(); }
+              : undefined
+        }
+        submitLabel={
+          curStep === 3
+            ? (reviewBusy ? '다시 리뷰 중…' : '답변 제출 · 다시 리뷰')
+            : (editBusy ? '다시 첨삭 중…' : '답변 제출 · 다시 첨삭')
+        }
+        submitBusy={curStep === 3 ? reviewBusy : editBusy}
         items={[activeQuestion]}
         editBusy={editBusy}
         onAnswerEditQuestion={(id, answer, option, source, quote, selectedOptions) => { setPriorityAnswerId(id); onAnswerEditQuestion(id, answer, option, source, quote, selectedOptions); }}

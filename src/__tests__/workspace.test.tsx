@@ -4968,6 +4968,51 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
     }
   });
 
+  test('마지막 확인 질문에 답하면 플로팅 카드에 답변 제출 버튼이 나타나고 제출 시 확인 내용을 반영해 다시 첨삭한다', async () => {
+    const reply1 = {
+      questions: [
+        { slot: 'dechallenge', question: '합성약 투약을 중단한 뒤 증상이 호전됐나요?', options: ['호전됨', '호전 안 됨'] },
+        { slot: 'rechallenge', question: '합성약을 다시 투여했나요?', options: ['재투여함', '재투여하지 않음'] },
+      ],
+      suspectRows: [{ drug: '합성약' }],
+    };
+    const reply2 = { fixes: [], questions: [] };
+    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe')
+      .mockResolvedValueOnce({
+        ok: true, data: { reply: '```adr-update\n' + JSON.stringify(reply1) + '\n```', providerUsed: '합성 제공자', phiMasked: true },
+      })
+      .mockResolvedValueOnce({
+        ok: true, data: { reply: '```adr-update\n' + JSON.stringify(reply2) + '\n```', providerUsed: '합성 제공자', phiMasked: true },
+      });
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      editor.textContent = '합성약 복용 후 발진이 발생하여 투약을 중단했다.';
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+
+      fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+      const getDock = () => container.querySelector('.a4-clarification-dock') as HTMLElement;
+      await waitFor(() => expect(within(getDock()).getByText('1/2')).toBeInTheDocument());
+
+      fireEvent.click(within(getDock()).getByRole('button', { name: '호전됨' }));
+      await waitFor(() => expect(within(getDock()).getByText('2/2')).toBeInTheDocument());
+
+      fireEvent.click(within(getDock()).getByRole('button', { name: '재투여하지 않음' }));
+      const submitBtn = await within(getDock()).findByRole('button', { name: '답변 제출 · 다시 첨삭' });
+      expect(within(getDock()).getByRole('button', { name: '완료' })).toBeInTheDocument();
+
+      fireEvent.click(submitBtn);
+      await waitFor(() => expect(chat).toHaveBeenCalledTimes(2));
+      expect(chat.mock.calls[1][0].userPrompt).toContain('[사용자 확인 완료]');
+      expect(chat.mock.calls[1][0].userPrompt).toContain('재투여하지 않음');
+    } finally {
+      chat.mockRestore();
+    }
+  });
+
   test('합성 타임라인은 실제 동시 투여만 묶고 시각 미기록을 구분한다', async () => {
     const event = (time: string, label: string, tag: string, adr = false) => ({
       time, label, tag, adr, role: adr ? 'adr' as const : tag === '병용' ? 'concom' as const : 'suspect' as const,

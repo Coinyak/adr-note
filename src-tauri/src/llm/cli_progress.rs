@@ -25,14 +25,9 @@ pub(super) async fn run(
     #[cfg(not(windows))]
     let mut child = command.spawn().map_err(cli_io_error)?;
     #[cfg(windows)]
-    let mut child = {
-        use process_wrap::tokio::{CommandWrap, JobObject, KillOnDrop};
-
-        let mut wrapped = CommandWrap::from(command);
-        wrapped.wrap(JobObject);
-        wrapped.wrap(KillOnDrop);
-        wrapped.spawn().map_err(cli_io_error)?
-    };
+    let mut child = crate::background_process::wrap_job(command)
+        .spawn()
+        .map_err(cli_io_error)?;
 
     #[cfg(not(windows))]
     let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
