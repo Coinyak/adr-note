@@ -17,8 +17,49 @@ pub(crate) fn command(program: impl AsRef<OsStr>) -> Command {
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(windows)]
+pub(crate) fn wrap_job(command: Command) -> process_wrap::tokio::CommandWrap {
+    use process_wrap::tokio::{CommandWrap, CreationFlags, JobObject, KillOnDrop};
+
+    let mut wrapped = CommandWrap::from(command);
+    wrapped.wrap(CreationFlags(
+        windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
+    ));
+    wrapped.wrap(JobObject);
+    wrapped.wrap(KillOnDrop);
+    wrapped
+}
+
+#[cfg(test)]
 mod tests {
+    #[test]
+    fn all_windows_job_wraps_use_background_process_helper() {
+        fn check_dir(dir: &std::path::Path, violations: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    check_dir(&path, violations);
+                } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs")
+                    && path.file_name().and_then(|name| name.to_str()) != Some("background_process.rs")
+                {
+                    let source = std::fs::read_to_string(&path).unwrap();
+                    if source.contains("CommandWrap::from") || source.contains("CommandWrap::with_new") {
+                        violations.push(path.display().to_string());
+                    }
+                }
+            }
+        }
+
+        let mut violations = Vec::new();
+        let src_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        check_dir(&src_dir, &mut violations);
+        assert!(
+            violations.is_empty(),
+            "All JobObject wraps must go through background_process::wrap_job: {violations:?}"
+        );
+    }
+
+    #[cfg(windows)]
     #[tokio::test]
     async fn background_process_has_no_console_and_keeps_output() {
         const CHILD: &str = "ADR_NOTE_TEST_NO_CONSOLE_CHILD";
@@ -35,12 +76,7 @@ mod tests {
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped());
             let output = if use_job {
-                use process_wrap::tokio::{CommandWrap, CreationFlags, JobObject, KillOnDrop};
-                let mut wrapped = CommandWrap::from(command);
-                wrapped.wrap(CreationFlags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW));
-                wrapped.wrap(JobObject);
-                wrapped.wrap(KillOnDrop);
-                let child = wrapped.spawn().unwrap();
+                let child = super::wrap_job(command).spawn().unwrap();
                 Box::into_pin(child.wait_with_output()).await.unwrap()
             } else {
                 command.output().await.unwrap()

@@ -16,10 +16,14 @@ export const EditQuestionsCard: React.FC<{
   dock?: boolean;
   onNext?: () => void;
   onPrevious?: () => void;
+  onComplete?: () => void;
+  onSubmitAnswers?: () => void;
+  submitLabel?: string;
+  submitBusy?: boolean;
   showChoicesOnAnswer?: boolean;
   collapsible?: boolean;
   evidence?: AdrCase['evidence'];
-}> = ({ items, editBusy, onAnswerEditQuestion, onRerunEditWithAnswers, onApplyAnswer, progress, bare = false, dock = false, onNext, onPrevious, showChoicesOnAnswer = false, collapsible = false, evidence }) => {
+}> = ({ items, editBusy, onAnswerEditQuestion, onRerunEditWithAnswers, onApplyAnswer, progress, bare = false, dock = false, onNext, onPrevious, onComplete, onSubmitAnswers, submitLabel, submitBusy = false, showChoicesOnAnswer = false, collapsible = false, evidence }) => {
   const [customDrafts, setCustomDrafts] = React.useState<Record<string, string>>({});
   const [multiDrafts, setMultiDrafts] = React.useState<Record<string, string[]>>({});
   const [collapsed, setCollapsed] = React.useState(false);
@@ -103,6 +107,22 @@ export const EditQuestionsCard: React.FC<{
     }
     if (answered && !preview && onNext) {
       buttons.push(<button key="next" type="button" className="btn-xs" onClick={onNext}>다음 확인 항목</button>);
+    }
+    if (answered && !onNext) {
+      if (!preview && onSubmitAnswers) {
+        buttons.push(
+          <button key="submit" type="button" className="btn-xs primary" disabled={submitBusy} onClick={onSubmitAnswers}>
+            {submitLabel || '답변 제출'}
+          </button>
+        );
+      }
+      if (onComplete) {
+        buttons.push(
+          <button key="complete" type="button" className="btn-xs" onClick={onComplete}>
+            {preview ? '저장만 하고 완료' : '완료'}
+          </button>
+        );
+      }
     }
     if (!buttons.length) return null;
     return <div className="eq-footer eq-dock-footer">{buttons}</div>;

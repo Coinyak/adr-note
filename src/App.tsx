@@ -1060,6 +1060,7 @@ export const App: React.FC = () => {
           onRunEdit={() => { void runEditProofread(); }}
           onRunReview={() => { void runReview(); }}
           onAnswerEditQuestion={handleAnswerEditQuestion}
+          onRerunEditWithAnswers={handleRerunEditWithAnswers}
           onApplyAnswer={handleApplyAnswer}
           compactQuestionDock={rightOpen}
           editBusy={editBusy}

@@ -194,13 +194,8 @@ pub async fn send_llm_chat(
                 }
                 #[cfg(windows)]
                 {
-                    use process_wrap::tokio::{CommandWrap, JobObject, KillOnDrop};
-
                     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-                    let mut wrapped = CommandWrap::from(command);
-                    wrapped.wrap(JobObject);
-                    wrapped.wrap(KillOnDrop);
-                    let mut child = wrapped.spawn()?;
+                    let mut child = crate::background_process::wrap_job(command).spawn()?;
                     let mut stdin = child.stdin().take().expect("piped CLI stdin");
                     let prompt = if _use_stdin { full_prompt.as_bytes() } else { b"" };
                     let (write_result, output) = tokio::join!(

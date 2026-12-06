@@ -745,7 +745,6 @@ mod tests {
     #[cfg(windows)]
     #[tokio::test]
     async fn closing_cli_job_terminates_its_process_tree() {
-        use process_wrap::tokio::{CommandWrap, CreationFlags, JobObject, KillOnDrop};
         use windows_sys::Win32::Foundation::CloseHandle;
         use windows_sys::Win32::System::Threading::{
             OpenProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
@@ -753,11 +752,7 @@ mod tests {
 
         let mut command = crate::background_process::command("cmd.exe");
         command.args(["/C", "ping -n 30 127.0.0.1 >nul"]);
-        let mut wrapped = CommandWrap::from(command);
-        wrapped.wrap(CreationFlags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW));
-        wrapped.wrap(JobObject);
-        wrapped.wrap(KillOnDrop);
-        let child = wrapped.spawn().unwrap();
+        let child = crate::background_process::wrap_job(command).spawn().unwrap();
         let pid = child.id().unwrap();
         let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, 0, pid) };
         assert!(!process.is_null());

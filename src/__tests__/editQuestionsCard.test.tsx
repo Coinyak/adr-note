@@ -274,3 +274,53 @@ test('non-dock cards keep the full list and the inline apply button', () => {
   expect(screen.getAllByRole('button', { name: '변경 적용' })).toHaveLength(2);
   expect(screen.queryByRole('button', { name: '저장만 하고 다음' })).not.toBeInTheDocument();
 });
+
+test('dock shows submit and complete buttons after answering the final question without preview', () => {
+  const submit = vi.fn();
+  const complete = vi.fn();
+  const item: EditQuestionItem = {
+    id: 'q-last',
+    question: '마지막 확인 질문?',
+    options: [{ label: '예', value: '예' }, { label: '아니오', value: '아니오' }],
+    status: 'answered',
+    resolved: true,
+    selectedOption: '예',
+  };
+  render(
+    <EditQuestionsCard
+      dock
+      items={[item]}
+      editBusy={false}
+      onAnswerEditQuestion={vi.fn()}
+      onSubmitAnswers={submit}
+      submitLabel="답변 제출 · 다시 첨삭"
+      onComplete={complete}
+    />
+  );
+  fireEvent.click(screen.getByRole('button', { name: '답변 제출 · 다시 첨삭' }));
+  expect(submit).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole('button', { name: '완료' }));
+  expect(complete).toHaveBeenCalledOnce();
+});
+
+test('dock offers save-and-complete beside apply on a final preview question', () => {
+  const apply = vi.fn(() => true);
+  const complete = vi.fn();
+  const item = { ...question, status: 'answered' as const, resolved: true, selectedOption: '선택' };
+  render(
+    <EditQuestionsCard
+      dock
+      items={[item]}
+      editBusy={false}
+      onAnswerEditQuestion={vi.fn()}
+      onApplyAnswer={apply}
+      onSubmitAnswers={vi.fn()}
+      onComplete={complete}
+    />
+  );
+  expect(screen.getByRole('button', { name: '적용' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '답변 제출' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '저장만 하고 완료' }));
+  expect(apply).not.toHaveBeenCalled();
+  expect(complete).toHaveBeenCalledOnce();
+});

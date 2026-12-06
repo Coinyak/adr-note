@@ -66,12 +66,7 @@ pub async fn login_codex() -> Result<(), String> {
         { command.status().await }
         #[cfg(windows)]
         {
-            use process_wrap::tokio::{CommandWrap, CreationFlags, JobObject, KillOnDrop};
-            let mut wrapped = CommandWrap::from(command);
-            wrapped.wrap(CreationFlags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW));
-            wrapped.wrap(JobObject);
-            wrapped.wrap(KillOnDrop);
-            let child = wrapped.spawn()?;
+            let child = crate::background_process::wrap_job(command).spawn()?;
             Ok::<_, std::io::Error>(Box::into_pin(child.wait_with_output()).await?.status)
         }
     };
