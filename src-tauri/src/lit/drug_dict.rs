@@ -179,6 +179,16 @@ fn clear_workspace_state() {
     }
 }
 
+#[cfg(test)]
+struct WorkspaceStateGuard;
+
+#[cfg(test)]
+impl Drop for WorkspaceStateGuard {
+    fn drop(&mut self) {
+        clear_workspace_state();
+    }
+}
+
 pub fn load_custom_drug_dict_from_path(path: &Path) -> Vec<DrugDictEntry> {
     let Ok(raw) = fs::read_to_string(path) else {
         return Vec::new();
@@ -377,6 +387,7 @@ mod tests {
     #[test]
     fn resolves_workspace_scoped_dictionary_and_refreshes_on_mtime_change() {
         clear_workspace_state();
+        let _guard = WorkspaceStateGuard;
         let root = std::env::temp_dir().join(format!("adr-dict-test-{}", std::process::id()));
         let dot_dir = root.join(".adr-note");
         let _ = fs::create_dir_all(&dot_dir);
