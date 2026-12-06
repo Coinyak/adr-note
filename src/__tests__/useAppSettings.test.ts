@@ -465,4 +465,27 @@ describe('useAppSettings', () => {
     expect(result.current.meddraStatus).toEqual({ koCount: 500, enCount: 800, totalCount: 1300 });
     expect(result.current.meddraCount).toBe(1300);
   });
+
+  test('preserves other-language counts in the total when one language is re-imported', async () => {
+    vi.spyOn(bridge, 'getMeddraStatusSafe').mockResolvedValueOnce({
+      koCount: 10,
+      enCount: 5,
+      totalCount: 20,
+    });
+
+    const { result } = renderHook(() => useAppSettings({
+      initialPolicy: 'clinical',
+      initialReportConfig: DEFAULT_REPORT_CONFIG,
+    }));
+
+    await act(async () => {
+      await result.current.refreshMeddraStatus();
+    });
+    expect(result.current.meddraStatus).toEqual({ koCount: 10, enCount: 5, totalCount: 20 });
+
+    act(() => {
+      result.current.applyMeddraImportCount('ko', 3);
+    });
+    expect(result.current.meddraStatus).toEqual({ koCount: 3, enCount: 5, totalCount: 13 });
+  });
 });

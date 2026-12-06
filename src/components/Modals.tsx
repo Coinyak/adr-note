@@ -1811,13 +1811,14 @@ export const Modals: React.FC<ModalsProps> = ({
         const runMeddraSearch = async () => {
           const q = meddraQuery.trim();
           const seq = ++meddraSearchSeqRef.current;
-          setMeddraSearchedQuery(q);
           if (!q) {
             setMeddraHits([]);
+            setMeddraSearchedQuery('');
             return;
           }
           const hits = await searchMeddraSafe(q);
           if (seq !== meddraSearchSeqRef.current) return;
+          setMeddraSearchedQuery(q);
           if (hits) {
             setMeddraHits(hits);
             return;

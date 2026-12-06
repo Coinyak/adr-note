@@ -201,4 +201,24 @@ describe('MedDRA import modal', () => {
     expect(screen.getByText('Nausea(10028813)')).toBeInTheDocument();
     expect(screen.queryByText('구역(10000001)')).not.toBeInTheDocument();
   });
+
+  test('shows the no-match hint only after the search response arrives', async () => {
+    let resolveSearch!: (hits: bridge.MeddraSearchHit[]) => void;
+    vi.spyOn(bridge, 'searchMeddraSafe').mockReturnValueOnce(
+      new Promise((resolve) => { resolveSearch = resolve; }),
+    );
+
+    renderMeddraModal();
+    const searchInput = screen.getByLabelText('MedDRA 용어 검색');
+    fireEvent.change(searchInput, { target: { value: '없는용어' } });
+    fireEvent.click(screen.getByRole('button', { name: '검색' }));
+
+    expect(screen.queryByText('일치하는 MedDRA 용어가 없습니다.')).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveSearch([]);
+    });
+
+    expect(screen.getByText('일치하는 MedDRA 용어가 없습니다.')).toBeInTheDocument();
+  });
 });

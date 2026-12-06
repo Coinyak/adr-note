@@ -207,12 +207,13 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
   const applyMeddraImportCount = useCallback((lang: 'ko' | 'en', count: number) => {
     meddraStatusSeqRef.current += 1;
     setMeddraStatus((prev) => {
+      const previousCount = lang === 'ko' ? prev.koCount : prev.enCount;
       const koCount = lang === 'ko' ? count : prev.koCount;
       const enCount = lang === 'en' ? count : prev.enCount;
       return {
         koCount,
         enCount,
-        totalCount: koCount + enCount,
+        totalCount: Math.max(0, prev.totalCount - previousCount + count),
       };
     });
   }, []);
