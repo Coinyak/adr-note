@@ -1,11 +1,11 @@
 use serde::{Deserialize, Serialize};
 use super::{
     build_kpic_item_from_body, build_pubmed_queries, drug_dict, encode_data_go_kr_service_key,
-    is_link_only_placeholder, kpic_direct_url, openfda_generic_matches_ingredient,
-    parse_dailymed_spl_summary, parse_data_go_kr_adverse_for, parse_mfds_dur_items,
-    parse_pubmed_summaries, parse_rxnorm_ingredients, parse_rxnorm_rxcui,
+    is_link_only_placeholder, kpic_direct_url, openfda_brand_matches,
+    openfda_generic_matches_ingredient, parse_dailymed_spl_summary, parse_data_go_kr_adverse_for,
+    parse_mfds_dur_items, parse_pubmed_summaries, parse_rxnorm_ingredients, parse_rxnorm_rxcui,
     resolve_english_generic, resolve_english_ingredients, select_reaction_paragraph,
-    strip_korean_salts, LiteratureItem,
+    strip_korean_salts, LiteratureItem, DRUG_NOISE_TOKENS,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -35,10 +35,25 @@ pub fn classify_mfds_probe_response(status_code: Option<u16>, body: &str) -> (bo
             "인증키 반영 대기 중이거나 미등록 키입니다.".into(),
         );
     }
+    if body.contains("LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR") {
+        return (
+            false,
+            "일일 호출 한도 초과".into(),
+            "오늘의 호출 한도를 모두 사용했습니다. 포털에서 한도를 확인하거나 내일 다시 점검하세요.".into(),
+        );
+    }
     if code == 200 {
         if let Ok(json) = serde_json::from_str::<serde_json::Value>(body) {
-            if json["header"]["resultCode"].as_str() == Some("00") {
-                return (true, "정상 확인됨 ✓".into(), "정상 응답 확인".into());
+            match json["header"]["resultCode"].as_str() {
+                Some("00") => return (true, "정상 확인됨 ✓".into(), "정상 응답 확인".into()),
+                Some("03") => {
+                    return (
+                        true,
+                        "정상 연결 · 결과 없음".into(),
+                        "인증키는 정상이며 해당 검색어의 결과가 없습니다.".into(),
+                    )
+                }
+                _ => {}
             }
         }
     }
@@ -183,10 +198,10 @@ pub fn mfds_permission_detail_urls(svc_key: &str, encoded_query: &str) -> [Strin
     ]
 }
 
-/// 식약처 DUR 품목정보 조회 URL을 생성한다.
+/// 식약처 DUR 품목정보 조회 URL을 생성한다. 병용금기는 성분당 여러 조합이 반환되므로 넉넉히 받는다.
 pub fn mfds_dur_url(operation: &str, svc_key: &str, encoded_query: &str) -> String {
     format!(
-        "https://apis.data.go.kr/1471000/DURPrdlstInfoService03/{operation}?serviceKey={svc_key}&itemName={encoded_query}&type=json&numOfRows=5"
+        "https://apis.data.go.kr/1471000/DURPrdlstInfoService03/{operation}?serviceKey={svc_key}&itemName={encoded_query}&type=json&numOfRows=100"
     )
 }
 
@@ -216,10 +231,7 @@ fn clean_ascii_brand_candidate(drug_name: &str) -> Option<String> {
         let low = raw.trim_matches('-').to_ascii_lowercase();
         if low.len() >= 3
             && !low.chars().any(|c| c.is_ascii_digit())
-            && !matches!(
-                low.as_str(),
-                "mg" | "mcg" | "ml" | "iv" | "im" | "sc" | "po" | "tab" | "cap" | "inj" | "sol"
-            )
+            && !DRUG_NOISE_TOKENS.contains(&low.as_str())
         {
             words.push(low);
             break;
@@ -238,7 +250,12 @@ async fn rxnorm_resolve_ingredients(
         urlencoding::encode(term)
     );
     report(format!("RxNorm 성분 정규화 · {term}"));
-    let Ok(resp) = client.get(&approx_url).send().await else {
+    let Ok(resp) = client
+        .get(&approx_url)
+        .timeout(std::time::Duration::from_secs(4))
+        .send()
+        .await
+    else {
         return Vec::new();
     };
     if !resp.status().is_success() {
@@ -251,7 +268,12 @@ async fn rxnorm_resolve_ingredients(
         return Vec::new();
     };
     let rel_url = format!("https://rxnav.nlm.nih.gov/REST/rxcui/{rxcui}/related.json?tty=IN+MIN");
-    let Ok(rel_resp) = client.get(&rel_url).send().await else {
+    let Ok(rel_resp) = client
+        .get(&rel_url)
+        .timeout(std::time::Duration::from_secs(4))
+        .send()
+        .await
+    else {
         return Vec::new();
     };
     if !rel_resp.status().is_success() {
@@ -383,18 +405,20 @@ pub async fn fetch_live_literature(
         Some(build_kpic_item_from_body(drug_name, &kpic, &body))
     };
 
-    let mut english_ingredients = resolve_english_ingredients(drug_name, generic_en);
-    if english_ingredients.is_empty() {
-        if let Some(brand_term) = clean_ascii_brand_candidate(drug_name) {
-            english_ingredients = rxnorm_resolve_ingredients(&client, &brand_term, &report).await;
-        }
-    }
-    let english_name = english_ingredients.first().cloned();
     let partner_en = partner.and_then(|p| resolve_english_generic(p, None));
     let brand_candidate = drug_dict::lookup_local_drug(drug_name)
         .and_then(|e| e.en_brand)
         .or_else(|| clean_ascii_brand_candidate(drug_name));
-    let fda = async {
+
+    let fda_pubmed = async {
+        let mut english_ingredients = resolve_english_ingredients(drug_name, generic_en);
+        if english_ingredients.is_empty() {
+            if let Some(brand_term) = clean_ascii_brand_candidate(drug_name) {
+                english_ingredients = rxnorm_resolve_ingredients(&client, &brand_term, &report).await;
+            }
+        }
+        let english_name = english_ingredients.first().cloned();
+        let fda = async {
         if english_ingredients.is_empty() && brand_candidate.is_none() {
             return None;
         }
@@ -449,7 +473,7 @@ pub async fn fetch_live_literature(
                     if let Ok(json) = resp.json::<serde_json::Value>().await {
                         if let Some(results) = json["results"].as_array() {
                             for label in results {
-                                if label["id"].is_string() {
+                                if openfda_brand_matches(label, brand) && label["id"].is_string() {
                                     if let Some(paragraph) = select_reaction_paragraph(label, reaction_hint) {
                                         let clean: String = paragraph.chars().take(420).collect();
                                         return Some(LiteratureItem {
@@ -545,10 +569,12 @@ pub async fn fetch_live_literature(
         }
         Vec::new()
     };
+        tokio::join!(fda, pubmed)
+    };
 
     // Independent sources run together, while results keep their original priority.
-    let (mfds, dur_items, domestic_label, fda, pubmed_items) =
-        tokio::join!(mfds, dur, domestic_label, fda, pubmed);
+    let (mfds, dur_items, domestic_label, (fda, pubmed_items)) =
+        tokio::join!(mfds, dur, domestic_label, fda_pubmed);
     let verified_domestic = domestic_label.filter(|item| !is_link_only_placeholder(item));
     let mut out: Vec<_> = [mfds, verified_domestic].into_iter().flatten().collect();
     out.extend(dur_items);
@@ -573,8 +599,8 @@ pub async fn fetch_live_literature(
 #[cfg(test)]
 mod tests {
     use super::{
-        classify_mfds_probe_response, mfds_dur_url, mfds_permission_detail_urls,
-        resolve_mfds_korean_query,
+        classify_mfds_probe_response, clean_ascii_brand_candidate, mfds_dur_url,
+        mfds_permission_detail_urls, resolve_mfds_korean_query,
     };
 
     #[test]
@@ -589,6 +615,18 @@ mod tests {
         let denied = classify_mfds_probe_response(Some(400), "Bad Request");
         assert!(!denied.0);
         assert!(denied.1.contains("미신청"));
+        let limited = classify_mfds_probe_response(
+            Some(200),
+            "<returnAuthMsg>LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR</returnAuthMsg>",
+        );
+        assert!(!limited.0);
+        assert!(limited.1.contains("일일 호출 한도"));
+        let nodata = classify_mfds_probe_response(
+            Some(200),
+            r#"{"header":{"resultCode":"03","resultMsg":"NODATA_ERROR"}}"#,
+        );
+        assert!(nodata.0);
+        assert!(nodata.1.contains("결과 없음"));
     }
 
     #[test]
@@ -598,7 +636,15 @@ mod tests {
         assert!(urls[1].contains("/DrugPrdtPrmsnInfoService06/getDrugPrdtPrmsnDtlInq05?"));
         assert!(urls[0].contains("serviceKey=test-key"));
         assert!(urls[0].contains("item_name=%ED%81%AC%EB%A0%88%EC%8A%A4%ED%86%A0"));
-        assert!(mfds_dur_url("getOdsnAtentInfoList03", "test-key", "q").contains("/DURPrdlstInfoService03/getOdsnAtentInfoList03?"));
+        let dur_url = mfds_dur_url("getOdsnAtentInfoList03", "test-key", "q");
+        assert!(dur_url.contains("/DURPrdlstInfoService03/getOdsnAtentInfoList03?"));
+        assert!(dur_url.contains("numOfRows=100"));
+    }
+
+    #[test]
+    fn ascii_brand_candidate_reuses_shared_noise_tokens() {
+        assert_eq!(clean_ascii_brand_candidate("Crestor 10mg tablet"), Some("crestor".into()));
+        assert_eq!(clean_ascii_brand_candidate("tablet 10mg IV"), None);
     }
 
     #[test]

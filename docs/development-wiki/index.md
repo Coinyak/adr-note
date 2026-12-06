@@ -17,6 +17,7 @@ ADR Note를 수정할 때 작업이 바뀌거나 채팅이 끊겨도, 앞서 합
 | 누적 통계·스타일 학습 등 보류 결정과 이유, 향후 검토 후보 메모 | [외부 아이디어 검토 및 보류 메모](roadmap-memo.md) |
 | 문헌 조회 정확도 개선·근거 선조회 리뷰·인용 감사 설계 | [근거 선조회 리뷰 및 인용 감사 스펙](../superpowers/specs/2026-12-01-evidence-first-review-and-citation-audit.md) |
 | 중단·호전 분리, 평가 방식 저장/적용 분리, 표현/근거 분리 설계 | [인과성 계산 · 평가 방식 저장/적용 · 표현/근거 분리 설계](../superpowers/specs/2026-12-02-causality-profile-style-separation.md) |
+| 공공데이터포털 식약처 API 키 발급·등록과 앱 연결 확인 방법 | [data.go.kr 식약처 API 설정 가이드](../guides/data-go-kr-api-guide.md) |
 
 사용자 결정이 바뀌면 ‘현재 동작과 유지할 조건’의 해당 항목과 테스트를 함께 갱신한다. 특정 버전의 실행 결과는 커밋·OS·확인 범위를 붙여 PR에 남긴다. 위키와 구현이 다르면 최근 사용자 결정, 관련 diff, 같은 입력으로 재현한 결과를 대조한다.
 

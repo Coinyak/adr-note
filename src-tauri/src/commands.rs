@@ -67,8 +67,10 @@ fn lock_workspace(state: &State<'_, AppState>) -> Result<PathBuf, String> {
 
 impl Default for AppState {
     fn default() -> Self {
+        let workspace = default_workspace();
+        crate::lit::drug_dict::set_workspace_root(&workspace);
         Self {
-            workspace_root: Mutex::new(default_workspace()),
+            workspace_root: Mutex::new(workspace),
             llm_cancellations: Mutex::new(HashMap::new()),
         }
     }
@@ -88,6 +90,7 @@ pub fn set_workspace_path(state: State<AppState>, path: String) -> Result<String
         .lock()
         .map_err(|_| "워크스페이스 경로 잠금에 실패했습니다.".to_string())?;
     *guard = pb.clone();
+    crate::lit::drug_dict::set_workspace_root(&pb);
     Ok(pb.display().to_string())
 }
 
@@ -180,15 +183,30 @@ pub fn is_cache_entry_fresh(fetched_at: &str, max_age_days: i64) -> bool {
     }
 }
 
-pub fn build_label_cache_key(drug_name: &str, reaction_hint: Option<&str>) -> String {
+pub const LITERATURE_CACHE_VERSION: &str = "label-v4";
+
+pub fn literature_cache_scope(mfds_enabled: bool) -> &'static str {
+    if mfds_enabled {
+        "mfds-v08"
+    } else {
+        "nomfds"
+    }
+}
+
+pub fn build_label_cache_key(
+    drug_name: &str,
+    reaction_hint: Option<&str>,
+    mfds_enabled: bool,
+) -> String {
     let drug = drug_name.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
     let hint = reaction_hint
         .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase())
         .unwrap_or_default();
+    let scope = literature_cache_scope(mfds_enabled);
     if hint.is_empty() {
-        format!("label-v2:{drug}")
+        format!("{LITERATURE_CACHE_VERSION}:{scope}:{drug}")
     } else {
-        format!("label-v3:{drug}:{hint}")
+        format!("{LITERATURE_CACHE_VERSION}:{scope}:{drug}:{hint}")
     }
 }
 
@@ -237,8 +255,9 @@ pub async fn fetch_literature_cmd(
     .await;
     let root = lock_workspace(&state)?;
     if let Ok(store) = AdrStorage::open(&root) {
-        let base_key = format!("label-v2:{drug_name}");
-        let scoped_key = build_label_cache_key(&drug_name, reaction_hint.as_deref());
+        let mfds_enabled = load_secret("data_go_kr_api_key").ok().flatten().is_some();
+        let base_key = build_label_cache_key(&drug_name, None, mfds_enabled);
+        let scoped_key = build_label_cache_key(&drug_name, reaction_hint.as_deref(), mfds_enabled);
         let verified_item = items.iter().find(|it| is_verified_label_item(it)).cloned();
         if let Some(first) = verified_item {
             let now = chrono::Utc::now().to_rfc3339();
@@ -439,7 +458,7 @@ pub fn register_mcp_client_cmd(state: State<AppState>, client: String) -> Result
 mod tests {
     use super::{
         build_label_cache_key, choose_workspace, is_cache_entry_fresh,
-        is_verified_label_item, merge_cached_label_with_live,
+        is_verified_label_item, literature_cache_scope, merge_cached_label_with_live,
     };
     use crate::lit::LiteratureItem;
 
@@ -465,14 +484,23 @@ mod tests {
     #[test]
     fn separates_reaction_scoped_cache_keys_and_preserves_live_pubmed_items() {
         assert_eq!(
-            build_label_cache_key("Daratumumab", Some("주입관련반응")),
-            "label-v3:daratumumab:주입관련반응"
+            build_label_cache_key("Daratumumab", Some("주입관련반응"), true),
+            "label-v4:mfds-v08:daratumumab:주입관련반응"
         );
         assert_ne!(
-            build_label_cache_key("Daratumumab", Some("주입관련반응")),
-            build_label_cache_key("Daratumumab", Some("간독성"))
+            build_label_cache_key("Daratumumab", Some("주입관련반응"), true),
+            build_label_cache_key("Daratumumab", Some("간독성"), true)
         );
-        assert_eq!(build_label_cache_key("Daratumumab", None), "label-v2:daratumumab");
+        assert_eq!(
+            build_label_cache_key("Daratumumab", None, false),
+            "label-v4:nomfds:daratumumab"
+        );
+        assert_ne!(
+            build_label_cache_key("Daratumumab", None, true),
+            build_label_cache_key("Daratumumab", None, false)
+        );
+        assert_eq!(literature_cache_scope(true), "mfds-v08");
+        assert_eq!(literature_cache_scope(false), "nomfds");
 
         let pubmed_item = LiteratureItem {
             drug: "daratumumab (PubMed)".into(),

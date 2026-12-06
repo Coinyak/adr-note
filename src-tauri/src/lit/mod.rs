@@ -396,7 +396,7 @@ const KO_EN_GENERIC_MAP: &[(&[&str], &str)] = &[
     (&["카르바마제핀"], "carbamazepine"),
 ];
 
-const DRUG_NOISE_TOKENS: &[&str] = &[
+pub(crate) const DRUG_NOISE_TOKENS: &[&str] = &[
     "mg", "mcg", "ug", "kg", "ml", "iu", "meq", "mmol", "hr", "hrs", "day", "days",
     "iv", "sc", "sq", "im", "po", "sl", "pr", "inh", "top", "ophth", "it", "ia",
     "tab", "tabs", "tablet", "tablets", "cap", "caps", "capsule", "capsules",
@@ -595,6 +595,20 @@ fn openfda_generic_matches_ingredient(label: &serde_json::Value, ingredient: &st
         })
 }
 
+fn openfda_brand_matches(label: &serde_json::Value, brand: &str) -> bool {
+    let Ok(word_re) = Regex::new(&format!(r"(?i)\b{}\b", regex::escape(brand.trim()))) else {
+        return false;
+    };
+    label["openfda"]["brand_name"]
+        .as_array()
+        .is_some_and(|names| {
+            names
+                .iter()
+                .filter_map(|n| n.as_str())
+                .any(|name| word_re.is_match(name))
+        })
+}
+
 /// NLM RxNav approximateTerm 응답 JSON에서 최상위 RxCUI를 추출한다.
 pub fn parse_rxnorm_rxcui(json: &serde_json::Value) -> Option<String> {
     json["approximateGroup"]["candidate"]
@@ -654,28 +668,34 @@ pub fn parse_dailymed_spl_summary(en: &str, json: &serde_json::Value) -> Option<
     })
 }
 
+fn is_meaningful_partner_token(token: &str) -> bool {
+    token.chars().count() >= 2
+        && !token.chars().any(|c| c.is_ascii_digit())
+        && !DRUG_NOISE_TOKENS.contains(&token)
+}
+
 fn partner_match_tokens(partner: &str) -> Vec<String> {
     let mut tokens: Vec<String> = Vec::new();
     let clean = strip_korean_salts(partner);
     for tok in clean.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ',' | '/' | '+')) {
         let t = tok.trim().to_lowercase();
-        if t.len() >= 2 && !DRUG_NOISE_TOKENS.contains(&t.as_str()) && !tokens.contains(&t) {
+        if is_meaningful_partner_token(&t) && !tokens.contains(&t) {
             tokens.push(t);
         }
     }
     if let Some(entry) = drug_dict::lookup_local_drug(partner) {
         let ko = entry.ko_name.to_lowercase();
-        if !tokens.contains(&ko) {
+        if is_meaningful_partner_token(&ko) && !tokens.contains(&ko) {
             tokens.push(ko);
         }
         for ing in entry.ingredients {
-            if !tokens.contains(&ing) {
+            if is_meaningful_partner_token(&ing) && !tokens.contains(&ing) {
                 tokens.push(ing);
             }
         }
     }
     for ing in resolve_english_ingredients(partner, None) {
-        if !tokens.contains(&ing) {
+        if is_meaningful_partner_token(&ing) && !tokens.contains(&ing) {
             tokens.push(ing);
         }
     }
@@ -1133,5 +1153,48 @@ mod tests {
         });
         let age_hit = parse_mfds_dur_items(&dur_age, "졸피람정", None, "노인주의").unwrap();
         assert!(age_hit.quote.contains("[노인주의]"));
+    }
+
+    #[test]
+    fn partner_tokens_ignore_dose_numbers_and_noise_units() {
+        let tokens = partner_match_tokens("아세트아미노펜 100mg 정 IV");
+        assert!(tokens.contains(&"아세트아미노펜".to_string()));
+        assert!(!tokens.iter().any(|t| t.contains("100mg")));
+        assert!(!tokens.iter().any(|t| t == "mg" || t == "iv" || t == "정"));
+    }
+
+    #[test]
+    fn dur_taboo_does_not_match_unrelated_partner_dose_tokens() {
+        let json = serde_json::json!({
+            "body": {
+                "items": [
+                    {
+                        "ITEM_NAME": "심바로드정20밀리그램",
+                        "MIXTURE_ITEM_NAME": "무관정 100mg",
+                        "MIXTURE_INGR_KOR_NAME": "무관성분",
+                        "PROHBT_CONTENT": "무관한 경고"
+                    },
+                    {
+                        "ITEM_NAME": "심바로드정20밀리그램",
+                        "MIXTURE_ITEM_NAME": "아세트아미노펜정 500mg",
+                        "MIXTURE_INGR_KOR_NAME": "아세트아미노펜",
+                        "PROHBT_CONTENT": "실제 병용금기 경고"
+                    }
+                ]
+            }
+        });
+        let chosen = parse_mfds_dur_items(&json, "심바로드정", Some("아세트아미노펜 100mg"), "병용금기").unwrap();
+        assert!(chosen.quote.contains("실제 병용금기"));
+        assert!(!chosen.quote.contains("무관한 경고"));
+    }
+
+    #[test]
+    fn openfda_brand_match_requires_exact_brand_name() {
+        let label = serde_json::json!({
+            "openfda": { "brand_name": ["CRESTOR", "Crestor 10mg"] }
+        });
+        assert!(openfda_brand_matches(&label, "crestor"));
+        assert!(!openfda_brand_matches(&label, "lipitor"));
+        assert!(!openfda_brand_matches(&label, "crest"));
     }
 }

@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::Path;
-use std::sync::OnceLock;
+use std::path::{Path, PathBuf};
+use std::sync::RwLock;
+use std::time::SystemTime;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -144,7 +145,28 @@ const BUILTIN_DRUG_DICT: &[BuiltinDrugSeed] = &[
     },
 ];
 
-static CUSTOM_DRUG_DICT_CACHE: OnceLock<Vec<DrugDictEntry>> = OnceLock::new();
+struct CachedDrugDict {
+    path: PathBuf,
+    modified: Option<SystemTime>,
+    entries: Vec<DrugDictEntry>,
+}
+
+static WORKSPACE_ROOT: RwLock<Option<PathBuf>> = RwLock::new(None);
+static CUSTOM_DRUG_DICT_CACHE: RwLock<Option<CachedDrugDict>> = RwLock::new(None);
+
+/// 실행 중 작업 공간이 바뀌면 확장 사전 경로와 캐시를 함께 갱신한다.
+pub fn set_workspace_root(path: &Path) {
+    let Ok(mut guard) = WORKSPACE_ROOT.write() else {
+        return;
+    };
+    if guard.as_deref() == Some(path) {
+        return;
+    }
+    *guard = Some(path.to_path_buf());
+    if let Ok(mut cache) = CUSTOM_DRUG_DICT_CACHE.write() {
+        *cache = None;
+    }
+}
 
 pub fn load_custom_drug_dict_from_path(path: &Path) -> Vec<DrugDictEntry> {
     let Ok(raw) = fs::read_to_string(path) else {
@@ -174,11 +196,34 @@ pub fn load_custom_drug_dict_from_path(path: &Path) -> Vec<DrugDictEntry> {
         .collect()
 }
 
-fn custom_drug_dict() -> &'static [DrugDictEntry] {
-    CUSTOM_DRUG_DICT_CACHE.get_or_init(|| {
-        let candidate = Path::new(".adr-note/drug-dict.json");
-        load_custom_drug_dict_from_path(candidate)
-    })
+fn custom_dict_path() -> PathBuf {
+    WORKSPACE_ROOT
+        .read()
+        .ok()
+        .and_then(|guard| guard.clone())
+        .map(|root| root.join(".adr-note").join("drug-dict.json"))
+        .unwrap_or_else(|| PathBuf::from(".adr-note").join("drug-dict.json"))
+}
+
+fn custom_drug_dict() -> Vec<DrugDictEntry> {
+    let path = custom_dict_path();
+    let modified = fs::metadata(&path).and_then(|meta| meta.modified()).ok();
+    if let Ok(guard) = CUSTOM_DRUG_DICT_CACHE.read() {
+        if let Some(cached) = guard.as_ref() {
+            if cached.path == path && cached.modified == modified {
+                return cached.entries.clone();
+            }
+        }
+    }
+    let entries = load_custom_drug_dict_from_path(&path);
+    if let Ok(mut guard) = CUSTOM_DRUG_DICT_CACHE.write() {
+        *guard = Some(CachedDrugDict {
+            path,
+            modified,
+            entries: entries.clone(),
+        });
+    }
+    entries
 }
 
 fn matches_alias(low_query: &str, alias: &str) -> bool {
@@ -196,6 +241,42 @@ fn matches_alias(low_query: &str, alias: &str) -> bool {
     }
 }
 
+fn entry_aliases(entry: &DrugDictEntry) -> impl Iterator<Item = &str> {
+    std::iter::once(entry.ko_name.as_str())
+        .chain(entry.en_brand.as_deref())
+        .chain(std::iter::once(entry.generic_en.as_str()))
+}
+
+fn best_custom_match(low_query: &str, entries: &[DrugDictEntry]) -> Option<usize> {
+    let mut best: Option<(usize, usize)> = None;
+    for (index, entry) in entries.iter().enumerate() {
+        for alias in entry_aliases(entry) {
+            if matches_alias(low_query, alias) {
+                let alias_len = alias.trim().chars().count();
+                if best.is_none_or(|(best_len, _)| alias_len > best_len) {
+                    best = Some((alias_len, index));
+                }
+            }
+        }
+    }
+    best.map(|(_, index)| index)
+}
+
+fn best_builtin_match(low_query: &str) -> Option<&'static BuiltinDrugSeed> {
+    let mut best: Option<(usize, &'static BuiltinDrugSeed)> = None;
+    for seed in BUILTIN_DRUG_DICT {
+        for alias in seed.aliases {
+            if matches_alias(low_query, alias) {
+                let alias_len = alias.trim().chars().count();
+                if best.is_none_or(|(best_len, _)| alias_len > best_len) {
+                    best = Some((alias_len, seed));
+                }
+            }
+        }
+    }
+    best.map(|(_, seed)| seed)
+}
+
 pub fn lookup_local_drug_with_custom(
     query: &str,
     custom_entries: &[DrugDictEntry],
@@ -205,35 +286,22 @@ pub fn lookup_local_drug_with_custom(
         return None;
     }
 
-    for entry in custom_entries {
-        let matches_ko = matches_alias(&low, &entry.ko_name);
-        let matches_brand = entry
-            .en_brand
-            .as_deref()
-            .is_some_and(|brand| matches_alias(&low, brand));
-        let matches_generic = matches_alias(&low, &entry.generic_en);
-        if matches_ko || matches_brand || matches_generic {
-            return Some(entry.clone());
-        }
+    if let Some(index) = best_custom_match(&low, custom_entries) {
+        return Some(custom_entries[index].clone());
     }
 
-    for seed in BUILTIN_DRUG_DICT {
-        if seed.aliases.iter().any(|alias| matches_alias(&low, alias)) {
-            return Some(DrugDictEntry {
-                ko_name: seed.ko_name.to_string(),
-                en_brand: seed.en_brand.map(str::to_string),
-                generic_en: seed.generic_en.to_string(),
-                ingredients: seed.ingredients.iter().map(|s| (*s).to_string()).collect(),
-            });
-        }
-    }
-
-    None
+    best_builtin_match(&low).map(|seed| DrugDictEntry {
+        ko_name: seed.ko_name.to_string(),
+        en_brand: seed.en_brand.map(str::to_string),
+        generic_en: seed.generic_en.to_string(),
+        ingredients: seed.ingredients.iter().map(|s| (*s).to_string()).collect(),
+    })
 }
 
-/// 내장 국내 의약품 사전과 선택적 `.adr-note/drug-dict.json` 확장 사전에서 약품 정규화 정보를 찾는다.
+/// 내장 국내 의약품 사전과 작업 공간의 선택적 `.adr-note/drug-dict.json` 확장 사전에서 약품 정규화 정보를 찾는다.
 pub fn lookup_local_drug(query: &str) -> Option<DrugDictEntry> {
-    lookup_local_drug_with_custom(query, custom_drug_dict())
+    let entries = custom_drug_dict();
+    lookup_local_drug_with_custom(query, &entries)
 }
 
 #[cfg(test)]
@@ -269,5 +337,56 @@ mod tests {
 
         let empty = load_custom_drug_dict_from_path(Path::new("non-existent-drug-dict-12345.json"));
         assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn prefers_the_longest_matching_alias() {
+        let custom = vec![
+            DrugDictEntry {
+                ko_name: "신약".into(),
+                en_brand: None,
+                generic_en: "shortalias".into(),
+                ingredients: vec!["shortalias".into()],
+            },
+            DrugDictEntry {
+                ko_name: "합성신약정".into(),
+                en_brand: Some("synthlong".into()),
+                generic_en: "longalias".into(),
+                ingredients: vec!["longalias".into()],
+            },
+        ];
+        let hit = lookup_local_drug_with_custom("합성신약정 10mg", &custom).unwrap();
+        assert_eq!(hit.ko_name, "합성신약정");
+        assert_eq!(hit.generic_en, "longalias");
+    }
+
+    #[test]
+    fn resolves_workspace_scoped_dictionary_and_refreshes_on_mtime_change() {
+        let root = std::env::temp_dir().join(format!("adr-dict-test-{}", std::process::id()));
+        let dot_dir = root.join(".adr-note");
+        let _ = fs::create_dir_all(&dot_dir);
+        let dict_path = dot_dir.join("drug-dict.json");
+        let write_entries = |generic: &str| {
+            let entries = vec![DrugDictEntry {
+                ko_name: "합성확장정".into(),
+                en_brand: None,
+                generic_en: generic.into(),
+                ingredients: vec![generic.into()],
+            }];
+            fs::write(&dict_path, serde_json::to_string(&entries).unwrap()).unwrap();
+        };
+        write_entries("firstingredient");
+        set_workspace_root(&root);
+        assert_eq!(
+            lookup_local_drug("합성확장정").unwrap().generic_en,
+            "firstingredient"
+        );
+        write_entries("secondingredient");
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        assert_eq!(
+            lookup_local_drug("합성확장정").unwrap().generic_en,
+            "secondingredient"
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 }

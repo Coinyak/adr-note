@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { MfdsApiCheckItem } from '../services/tauriBridge';
 
 interface MedicalApiKeyField {
@@ -34,20 +34,35 @@ export function MedicalApiSettings({
 }: MedicalApiSettingsProps) {
   const [mfdsChecks, setMfdsChecks] = useState<MfdsApiCheckItem[] | null>(null);
   const [checkingMfds, setCheckingMfds] = useState(false);
+  const checkRequestSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    return () => {
+      mountedRef.current = false;
+      checkRequestSeqRef.current += 1;
+    };
+  }, []);
 
   useEffect(() => {
     if (!dataGoKr.connected) {
+      checkRequestSeqRef.current += 1;
+      setCheckingMfds(false);
       setMfdsChecks(null);
     }
   }, [dataGoKr.connected]);
 
   const handleCheckMfds = async () => {
     if (!onCheckMfdsApis || checkingMfds) return;
+    const requestSeq = checkRequestSeqRef.current + 1;
+    checkRequestSeqRef.current = requestSeq;
     setCheckingMfds(true);
     try {
       const results = await onCheckMfdsApis();
+      if (!mountedRef.current || requestSeq !== checkRequestSeqRef.current) return;
       setMfdsChecks(results);
     } catch {
+      if (!mountedRef.current || requestSeq !== checkRequestSeqRef.current) return;
       setMfdsChecks(
         DEFAULT_MFDS_SERVICES.map((svc) => ({
           ...svc,
@@ -57,7 +72,9 @@ export function MedicalApiSettings({
         })),
       );
     } finally {
-      setCheckingMfds(false);
+      if (mountedRef.current && requestSeq === checkRequestSeqRef.current) {
+        setCheckingMfds(false);
+      }
     }
   };
 
@@ -130,6 +147,8 @@ export function MedicalApiSettings({
                 () => dataGoKr.setValue(''),
                 '식약처 공공데이터 API 키를 저장했습니다.',
                 async () => {
+                  checkRequestSeqRef.current += 1;
+                  setCheckingMfds(false);
                   setMfdsChecks(null);
                   await refreshStatus();
                 },
@@ -144,6 +163,8 @@ export function MedicalApiSettings({
               className="btn-xs"
               onClick={() =>
                 void removeKey('data_go_kr_api_key', '식약처 API 키를 삭제했습니다.', async () => {
+                  checkRequestSeqRef.current += 1;
+                  setCheckingMfds(false);
                   setMfdsChecks(null);
                   await refreshStatus();
                 })
@@ -181,9 +202,8 @@ export function MedicalApiSettings({
                 background: 'var(--bg-soft, rgba(127,127,127,0.06))',
               }}
             >
-              <span title={svc.detail}>
-                <strong>{svc.label}</strong>{' '}
-                <span style={{ color: 'var(--ink-muted)', fontSize: 10.5 }}>({svc.service})</span>
+              <span title={`${svc.detail} · 내부 서비스: ${svc.service}`}>
+                <strong>{svc.label}</strong>
               </span>
               <span className={`provider-badge ${svc.ok ? 'ok' : 'off'}`} title={svc.detail}>
                 {svc.status}
