@@ -737,12 +737,17 @@ pub fn parse_mfds_dur_items(
             }
             continue;
         }
-        let item_name = item["ITEM_NAME"].as_str().unwrap_or("").to_lowercase();
+        let item_text = format!(
+            "{} {}",
+            item["ITEM_NAME"].as_str().unwrap_or(""),
+            item["ITEM_INGR_NAME"].as_str().unwrap_or("")
+        )
+        .to_lowercase();
         if q_first.is_empty() {
             chosen = Some(item);
             break;
         }
-        if item_name.contains(&q_first) {
+        if item_text.contains(&q_first) {
             chosen = Some(item);
             break;
         }
@@ -1178,6 +1183,17 @@ mod tests {
             }
         });
         assert!(parse_mfds_dur_items(&matching, "졸피람정", None, "노인주의").is_some());
+
+        let ingredient_matching = serde_json::json!({
+            "body": {
+                "items": [{
+                    "ITEM_NAME": "졸피정10밀리그램",
+                    "ITEM_INGR_NAME": "졸피람",
+                    "PROHBT_CONTENT": "노인에서 낙상 및 골절 위험 증가"
+                }]
+            }
+        });
+        assert!(parse_mfds_dur_items(&ingredient_matching, "졸피람", None, "노인주의").is_some());
     }
 
     #[test]
