@@ -23,6 +23,13 @@ prompts:
       User: 대상 약물: {{drugName}} / 이상반응: {{reactionName}}
       임상 요약: {{clinicalSummary}}
 
+  - id: hoyeon-profile-eval
+    label: "Hoyeon Profile Styled Causality Eval"
+    raw: |
+      System: 당신은 ADR Note 인과성 평가기입니다. WHO-UMC 기준에 따라 중단 후 호전 확인·호전 없음·미상과 재투여 여부를 구분하고, 호연 스타일(정중한 존댓말, 한 문단 3~5문장, 인과성 서술에 '시간적 관계가 합당하고' 포함)로 검토의견을 작성해 {"who":"...","kor":"...","opinion":"..."} JSON 한 줄만 출력하세요.
+      User: 대상 약물: {{drugName}} / 이상반응: {{reactionName}}
+      임상 요약: {{clinicalSummary}}
+
 tests:
   - description: "Invariant 1 - Augmentin/Loxoprofen style rewrite keeps grades and 미상"
     prompts: ["style-rewrite"]
@@ -84,7 +91,7 @@ tests:
         value: file://assertions.mjs:assertEvidenceSensitivity
 
   - description: "Invariant 3 - Combo antihypertensive preserves exact strength 1.67/16.67/4.17mg and temporal order"
-    prompts: ["evidence-eval"]
+    prompts: ["hoyeon-profile-eval"]
     vars:
       drugName: "아모프렐정 1.67/16.67/4.17mg"
       reactionName: "두통, 두근거림"

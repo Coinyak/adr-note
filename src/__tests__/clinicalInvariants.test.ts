@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import {
+  MAX_DETERMINISTIC_TEMPORAL_FACTS,
   buildDeterministicTemporalFacts,
   checkDosageInvariants,
   checkRecoveryContradiction,
   checkUnanchoredSymptoms,
   extractDosageTokens,
 } from '../utils/clinicalInvariants';
+import { findCompoundStrengths } from '../utils/clinicalInvariantRules.mjs';
 import { buildReportSystemPrompt } from '../utils/chatPrompt';
 
 describe('clinicalInvariants P0 guardrails', () => {
@@ -141,5 +143,137 @@ describe('clinicalInvariants P0 guardrails', () => {
     });
     expect(prompt).toContain('[사전 계산된 시간관계 — 임의 역전 금지]');
     expect(prompt).toContain('+3일');
+  });
+
+  it('does not treat dates, blood pressure, or VAS ratios as compound strengths', () => {
+    const cores = (text: string) => findCompoundStrengths(text).map((item) => item.core);
+    expect(cores('2026/05/01 내원, 2026/05/02 발현')).toEqual([]);
+    expect(cores('10/17 내원 후 10/18 퇴원')).toEqual([]);
+    expect(cores('BP 120/80 mmHg, VAS 4/10')).toEqual([]);
+    expect(cores('Amoprel 5/50/12.5mg 복용')).toEqual(['5/50/12.5']);
+    expect(cores('Twynsta 40/5mg 복용')).toEqual(['40/5']);
+    expect(cores('Amoprel 1.67/16.67/4.17 복용')).toEqual(['1.67/16.67/4.17']);
+
+    const dateOnly = checkDosageInvariants(
+      '2026-05-01 내원, BP 120/80, 복통 발생',
+      '2026/05/01 내원, BP 130/90, 복통 발생',
+    );
+    expect(dateOnly.violations).toHaveLength(0);
+  });
+
+  it('does not flag dose reduction as recovery improvement', () => {
+    const doseReduction = checkRecoveryContradiction(
+      '용량을 감소하였으나 회복 여부를 확인할 수 없어 Possible로 평가합니다.',
+    );
+    expect(doseReduction).toHaveLength(0);
+
+    const symptomDecrease = checkRecoveryContradiction(
+      '증상이 감소하였으나 회복 여부를 확인할 수 없어',
+    );
+    expect(symptomDecrease.length).toBeGreaterThan(0);
+
+    const numericDecrease = checkRecoveryContradiction(
+      'CK가 150으로 감소하였으나 회복 여부 미상',
+    );
+    expect(numericDecrease.length).toBeGreaterThan(0);
+  });
+
+  it('ignores negated symptoms, non-clinical 구역, and standard synonym substitutions', () => {
+    expect(
+      checkUnanchoredSymptoms(
+        'Crestor 복용 후 소화불량이 발생하였다.',
+        '복통은 없었으며 소화불량이 있었습니다.',
+      ),
+    ).toHaveLength(0);
+
+    expect(
+      checkUnanchoredSymptoms('병동에서 관찰하였다.', '병동 구역이 넓었습니다.'),
+    ).toHaveLength(0);
+
+    expect(
+      checkUnanchoredSymptoms('가려움이 발생하였다.', '소양감이 발생하였습니다.'),
+    ).toHaveLength(0);
+
+    expect(
+      checkUnanchoredSymptoms('오심이 발생하였다.', '구역이 발생하였습니다.'),
+    ).toHaveLength(0);
+
+    expect(
+      checkUnanchoredSymptoms('복통이 발생하였다.', '구역감이 발생하였습니다.'),
+    ).toHaveLength(1);
+  });
+
+  it('detects adjacent compound strength duplicates and warns on omission', () => {
+    const duplicated = checkDosageInvariants(
+      'Twynsta 40/5mg 복용',
+      'Twynsta 40/5mg (telmisartan/amlodipine) 40/5mg을 복용하였습니다.',
+    );
+    expect(duplicated.violations).toHaveLength(0);
+    expect(duplicated.warnings.some((warning) => warning.includes('40/5mg'))).toBe(true);
+
+    const omitted = checkDosageInvariants(
+      'Amoprel 1.67/16.67/4.17mg 복용',
+      'Amoprel 복용 후 두통이 발생하였습니다.',
+    );
+    expect(omitted.violations).toHaveLength(0);
+    expect(omitted.warnings.some((warning) => warning.includes('생략'))).toBe(true);
+  });
+
+  it('accepts qualifying Probable wording when dechallenge improvement is unknown', () => {
+    expect(
+      checkRecoveryContradiction(
+        '중단 후 호전 여부는 미상이며 Probable보다는 Possible로 평가합니다.',
+        null,
+      ),
+    ).toHaveLength(0);
+    expect(
+      checkRecoveryContradiction(
+        '중단 후 호전 여부는 미상이나 Probable로 단정하기 어렵습니다.',
+        null,
+      ),
+    ).toHaveLength(0);
+    expect(
+      checkRecoveryContradiction(
+        '중단 후 호전 여부는 미상이나 Probable로 평가합니다.',
+        null,
+      ).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it('deduplicates and caps deterministic temporal facts', () => {
+    const adrRows = Array.from({ length: 10 }, (_, index) => ({
+      term: `합성 증상 ${index}`,
+      meddra: '',
+      startDate: '2026-05-01',
+      endDate: '',
+      timeNote: '',
+      outcome: '모름',
+      sae: '비중대',
+      action: '',
+    }));
+    const suspectRow = {
+      drug: 'Amoprel 1.67/16.67/4.17mg',
+      kpicQuery: '아모프렐',
+      dose: '1',
+      doseNote: '',
+      freq: '1',
+      interval: '1',
+      startDate: '2026-05-01',
+      endDate: '2026-05-01',
+      indication: '고혈압',
+      meddraCode: '',
+      action: '투여중지',
+      rechallenge: '재투여하지 않음',
+      lot: '',
+    };
+    const curCase = {
+      ...createBlankCase(),
+      adrRows,
+      suspectRows: [suspectRow, suspectRow, suspectRow, suspectRow],
+    };
+    const facts = buildDeterministicTemporalFacts(curCase);
+    expect(new Set(facts).size).toBe(facts.length);
+    expect(facts.length).toBeLessThanOrEqual(MAX_DETERMINISTIC_TEMPORAL_FACTS);
+    expect(facts.length).toBeGreaterThan(0);
   });
 });

@@ -187,6 +187,39 @@ describe('Promptfoo assertions & synthetic clinical eval harness', () => {
     expect(evalRechallenge.korItems[6].score).toBe(3);
   });
 
+  it('shares clinical guardrail rules with the app for dates, BP, synonyms, and compound duplicates', () => {
+    const dates = assertClinicalGuardrails(
+      { opinion: '2026/05/01 내원, BP 130/90, 복통이 발생했습니다.' },
+      { vars: { sourceText: '2026-05-01 내원, BP 120/80, 복통이 발생했습니다.' } },
+    );
+    expect(dates.pass, dates.reason).toBe(true);
+
+    const shortDates = assertClinicalGuardrails(
+      { opinion: '10/17 내원 후 복통이 발생했습니다.' },
+      { vars: { sourceText: '10/15 내원 후 복통이 발생했습니다.' } },
+    );
+    expect(shortDates.pass, shortDates.reason).toBe(true);
+
+    const synonym = assertClinicalGuardrails(
+      { opinion: '소양감이 발생했습니다.' },
+      { vars: { sourceText: '가려움이 발생했습니다.' } },
+    );
+    expect(synonym.pass, synonym.reason).toBe(true);
+
+    const negated = assertClinicalGuardrails(
+      { opinion: '복통은 없었으며 소화불량이 있었습니다.' },
+      { vars: { sourceText: '소화불량이 발생했습니다.', allowedSymptoms: ['소화불량'] } },
+    );
+    expect(negated.pass, negated.reason).toBe(true);
+
+    const duplicated = assertClinicalGuardrails(
+      { opinion: 'Twynsta 40/5mg (telmisartan/amlodipine) 40/5mg을 복용했습니다.' },
+      { vars: { sourceText: 'Twynsta 40/5mg을 복용했습니다.' } },
+    );
+    expect(duplicated.pass).toBe(false);
+    expect(duplicated.reason).toContain('40/5mg');
+  });
+
   it('verifies all 10 synthetic hoyeonGoldenCases across pass and fail outputs', () => {
     expect(fixtures.hoyeonGoldenCases).toHaveLength(10);
     expect(fixtures.rubricDimensions).toHaveLength(6);

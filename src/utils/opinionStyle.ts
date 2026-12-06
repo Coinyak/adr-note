@@ -4,6 +4,7 @@ import {
   checkRecoveryContradiction,
   checkUnanchoredSymptoms,
 } from './clinicalInvariants';
+import { deriveClinicalFacts } from './evalChecklist';
 
 export interface OpinionMetrics {
   chars: number;
@@ -431,7 +432,10 @@ export function validateStyleOnlyRewrite(params: {
     violations.push(...checkUnanchoredSymptoms(sourceText, after, allowedSymptoms));
   }
   if (after) {
-    violations.push(...checkRecoveryContradiction(after));
+    const canDeriveFacts =
+      params.beforeCase.adrRows.length > 0 && params.beforeCase.suspectRows.length > 0;
+    const facts = canDeriveFacts ? deriveClinicalFacts(params.beforeCase) : null;
+    violations.push(...checkRecoveryContradiction(after, facts?.dechallengeImproved));
   }
 
   if (params.ruleText?.trim()) {
