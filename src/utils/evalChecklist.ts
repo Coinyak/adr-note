@@ -177,12 +177,15 @@ export function hasNoLocalTreatmentRecord(detail: string): boolean {
 export function hasExplicitRecoveryEvidence(detail: string): boolean {
   const text = (detail || '').trim();
   if (!text) return false;
-  const match = text.match(
-    /(?:호전|회복|해소|소실|완화|정상화|subsided|resolved|improved)([^.\n]{0,16})(됨|되었다|되었다\.|하였다|되어|였|확인|보임|돌아왔|normalized|사라졌)/i,
-  );
-  if (!match) return false;
-  // "회복 여부 확인 필요", "호전되지 않음"처럼 부정·미확인 문맥은 회복 근거로 쓰지 않는다.
-  return !/(?:여부|미상|불명|부족|없|않|미확인|확인되지)/.test(`${match[1]}${match[2]}`);
+  const recoveryKeyword = /호전|회복|해소|소실|완화|정상화|subsided|resolved|improved|normalized/i;
+  // "미회복 확인", "호전 없이 지속", "not resolved"처럼 부정·미확인 문맥은 회복 근거로 쓰지 않는다.
+  const negativeContext =
+    /미회복|미호전|회복되지|호전되지|해소되지|소실되지|완화되지|정상화되지|호전\s*없|회복\s*없|여부|미상|불명|부족|미확인|확인되지|not\s+resolved|no\s+improvement|unresolved/i;
+  return text
+    .split(/[\n\r.;,。；，]+/)
+    .map((clause) => clause.trim())
+    .filter(Boolean)
+    .some((clause) => recoveryKeyword.test(clause) && !negativeContext.test(clause));
 }
 
 /**
@@ -192,8 +195,17 @@ export function hasExplicitRecoveryEvidence(detail: string): boolean {
 export function hasObjectiveSevereEvidence(detail: string): boolean {
   const text = (detail || '').trim();
   if (!text) return false;
+  // ANC 뒤의 실제 수치를 읽어 500 미만일 때만 중대 근거로 인정한다.
+  // 쉼표가 포함된 천 단위(5,000)와 500 이상 정상 수치는 제외한다.
+  const lowAncValue = Array.from(text.matchAll(/\bANC\b\s*(?:[:=]\s*)?([\d,]+(?:\.\d+)?)/gi)).some((match) => {
+    const value = Number(match[1].replace(/,/g, ''));
+    return Number.isFinite(value) && value >= 0 && value < 500;
+  });
   return (
-    /ANC\s*[<≤]?\s*500|절대\s*호중구[^.\n]{0,12}500\s*(?:미만|이하)|호중구\s*수[^.\n]{0,8}500\s*(?:미만|이하)/i.test(text) ||
+    lowAncValue ||
+    /ANC\s*[<≤]\s*500(?![\d,])/i.test(text) ||
+    /ANC\s*[<≤]?\s*500\s*(?:미만|이하)/i.test(text) ||
+    /절대\s*호중구[^.\n]{0,12}500\s*(?:미만|이하)|호중구\s*수[^.\n]{0,8}500\s*(?:미만|이하)/i.test(text) ||
     /무과립구증|agranulocytosis/i.test(text) ||
     /역격리|reverse\s*isolation/i.test(text) ||
     /(?:입원[^.\n]{0,12}(?:연장|지연)|재입원|입원\s*(?:치료|관찰)\s*(?:필요|시행|권고))/.test(text) ||
@@ -909,6 +921,13 @@ export function buildDefaultSaeItems(curCase: AdrCase): SaeCriterionCheck[] {
  */
 export function reconcileAdrSeverity(c: AdrCase): AdrCase {
   if (!hasObjectiveSevereEvidence(c.detail)) return c;
+  // 중대성은 사건마다 표시한다. 이미 중대로 표시된 행이 있으면 나머지 형제 행의
+  // 비중대 표기를 유지하고, 모든 행이 비어 있거나 비중대일 때만 승격한다.
+  const hasAlreadySerious = c.adrRows.some((row) => {
+    const sae = row.sae.trim();
+    return Boolean(sae) && sae !== '비중대';
+  });
+  if (hasAlreadySerious) return c;
   let changed = false;
   const adrRows = c.adrRows.map((row) => {
     const sae = row.sae.trim();

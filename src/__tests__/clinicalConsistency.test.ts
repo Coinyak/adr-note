@@ -47,6 +47,40 @@ describe('임상 판정 일관성 가드', () => {
     expect(deriveClinicalFacts(c)?.saeMedicallyImportant).toBe(true);
   });
 
+  test('ANC 실제 수치를 파싱해 500 미만만 중대 근거로 인정한다', () => {
+    expect(hasObjectiveSevereEvidence('ANC 318/uL로 감소하였다.')).toBe(true);
+    expect(hasObjectiveSevereEvidence('ANC: 420/uL, 열은 없음.')).toBe(true);
+    expect(hasObjectiveSevereEvidence('ANC = 280')).toBe(true);
+    expect(hasObjectiveSevereEvidence('ANC 5000')).toBe(false);
+    expect(hasObjectiveSevereEvidence('ANC 5,000')).toBe(false);
+    expect(hasObjectiveSevereEvidence('ANC 1200')).toBe(false);
+    expect(hasObjectiveSevereEvidence('ANC < 500')).toBe(true);
+  });
+
+  test('이미 중대로 표시된 행이 있으면 형제 비중대 행의 표기를 보존한다', () => {
+    const c = caseWith({
+      detail: '합성약 F 복용 중 ANC 318로 감소하였다. 경미한 구역이 동반되었다.',
+      adrRows: [
+        { term: '호중구감소증', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '', sae: '중대 (의학적으로 중요)', action: '' },
+        { term: '경미한 구역', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '', sae: '비중대', action: '' },
+      ],
+    });
+    const fixed = reconcileAdrSeverity(c);
+    expect(fixed.adrRows[0].sae).toBe('중대 (의학적으로 중요)');
+    expect(fixed.adrRows[1].sae).toBe('비중대');
+  });
+
+  test('단답형 EMR 회복 표현은 인정하고 앞뒤 부정 문맥은 배제한다', () => {
+    expect(hasExplicitRecoveryEvidence('10:45 증상 해소')).toBe(true);
+    expect(hasExplicitRecoveryEvidence('10:30 subsided')).toBe(true);
+    expect(hasExplicitRecoveryEvidence('15:07 소실')).toBe(true);
+    expect(hasExplicitRecoveryEvidence('중단 후 발진 호전')).toBe(true);
+    expect(hasExplicitRecoveryEvidence('회복 여부 확인 필요')).toBe(false);
+    expect(hasExplicitRecoveryEvidence('미회복 확인')).toBe(false);
+    expect(hasExplicitRecoveryEvidence('호전되지 않음')).toBe(false);
+    expect(hasExplicitRecoveryEvidence('호전 없이 지속')).toBe(false);
+  });
+
   test('비중대 표와 [중대한 이상사례] 검토의견이 동시에 남지 않는다', () => {
     const c = caseWith({
       detail: '합성약 C 투여 후 발진이 발생하였다. 호전 여부는 확인되지 않았다.',
