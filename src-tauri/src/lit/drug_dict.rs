@@ -148,6 +148,7 @@ const BUILTIN_DRUG_DICT: &[BuiltinDrugSeed] = &[
 struct CachedDrugDict {
     path: PathBuf,
     modified: Option<SystemTime>,
+    len: Option<u64>,
     entries: Vec<DrugDictEntry>,
 }
 
@@ -163,6 +164,16 @@ pub fn set_workspace_root(path: &Path) {
         return;
     }
     *guard = Some(path.to_path_buf());
+    if let Ok(mut cache) = CUSTOM_DRUG_DICT_CACHE.write() {
+        *cache = None;
+    }
+}
+
+#[cfg(test)]
+fn clear_workspace_state() {
+    if let Ok(mut guard) = WORKSPACE_ROOT.write() {
+        *guard = None;
+    }
     if let Ok(mut cache) = CUSTOM_DRUG_DICT_CACHE.write() {
         *cache = None;
     }
@@ -207,10 +218,12 @@ fn custom_dict_path() -> PathBuf {
 
 fn custom_drug_dict() -> Vec<DrugDictEntry> {
     let path = custom_dict_path();
-    let modified = fs::metadata(&path).and_then(|meta| meta.modified()).ok();
+    let metadata = fs::metadata(&path).ok();
+    let modified = metadata.as_ref().and_then(|meta| meta.modified().ok());
+    let len = metadata.as_ref().map(|meta| meta.len());
     if let Ok(guard) = CUSTOM_DRUG_DICT_CACHE.read() {
         if let Some(cached) = guard.as_ref() {
-            if cached.path == path && cached.modified == modified {
+            if cached.path == path && cached.modified == modified && cached.len == len {
                 return cached.entries.clone();
             }
         }
@@ -220,6 +233,7 @@ fn custom_drug_dict() -> Vec<DrugDictEntry> {
         *guard = Some(CachedDrugDict {
             path,
             modified,
+            len,
             entries: entries.clone(),
         });
     }
@@ -362,6 +376,7 @@ mod tests {
 
     #[test]
     fn resolves_workspace_scoped_dictionary_and_refreshes_on_mtime_change() {
+        clear_workspace_state();
         let root = std::env::temp_dir().join(format!("adr-dict-test-{}", std::process::id()));
         let dot_dir = root.join(".adr-note");
         let _ = fs::create_dir_all(&dot_dir);
@@ -381,12 +396,13 @@ mod tests {
             lookup_local_drug("합성확장정").unwrap().generic_en,
             "firstingredient"
         );
-        write_entries("secondingredient");
         std::thread::sleep(std::time::Duration::from_millis(1100));
+        write_entries("secondingredient");
         assert_eq!(
             lookup_local_drug("합성확장정").unwrap().generic_en,
             "secondingredient"
         );
+        clear_workspace_state();
         let _ = fs::remove_dir_all(&root);
     }
 }
