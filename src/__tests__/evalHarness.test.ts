@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import fixtures from '../../evals/fixtures/synthetic-cases.json';
-import { assertEvidenceSensitivity, assertStyleInvariance } from '../../evals/assertions.mjs';
+import {
+  assertClinicalGuardrails,
+  assertEvidenceSensitivity,
+  assertStyleInvariance,
+} from '../../evals/assertions.mjs';
 import { createBlankCase } from '../data/seedCases';
 import { deriveClinicalFacts, evaluateFactsLocalFallback } from '../utils/evalChecklist';
 import { validateStyleOnlyRewrite } from '../utils/opinionStyle';
@@ -181,5 +185,84 @@ describe('Promptfoo assertions & synthetic clinical eval harness', () => {
     expect(evalRechallenge.who).toContain('Certain');
     expect(evalRechallenge.korItems[6].state).toBe('ok');
     expect(evalRechallenge.korItems[6].score).toBe(3);
+  });
+
+  it('shares clinical guardrail rules with the app for dates, BP, synonyms, and compound duplicates', () => {
+    const dates = assertClinicalGuardrails(
+      { opinion: '2026/05/01 내원, BP 130/90, 복통이 발생했습니다.' },
+      { vars: { sourceText: '2026-05-01 내원, BP 120/80, 복통이 발생했습니다.' } },
+    );
+    expect(dates.pass, dates.reason).toBe(true);
+
+    const shortDates = assertClinicalGuardrails(
+      { opinion: '10/17 내원 후 복통이 발생했습니다.' },
+      { vars: { sourceText: '10/15 내원 후 복통이 발생했습니다.' } },
+    );
+    expect(shortDates.pass, shortDates.reason).toBe(true);
+
+    const synonym = assertClinicalGuardrails(
+      { opinion: '소양감이 발생했습니다.' },
+      { vars: { sourceText: '가려움이 발생했습니다.' } },
+    );
+    expect(synonym.pass, synonym.reason).toBe(true);
+
+    const negated = assertClinicalGuardrails(
+      { opinion: '복통은 없었으며 소화불량이 있었습니다.' },
+      { vars: { sourceText: '소화불량이 발생했습니다.', allowedSymptoms: ['소화불량'] } },
+    );
+    expect(negated.pass, negated.reason).toBe(true);
+
+    const duplicated = assertClinicalGuardrails(
+      { opinion: 'Twynsta 40/5mg (telmisartan/amlodipine) 40/5mg을 복용했습니다.' },
+      { vars: { sourceText: 'Twynsta 40/5mg을 복용했습니다.' } },
+    );
+    expect(duplicated.pass, duplicated.reason).toBe(true);
+    expect(duplicated.warnings?.some((warning) => warning.includes('40/5mg'))).toBe(true);
+  });
+
+  it('fails each clinical guardrail for its own reason', () => {
+    const passOutput = {
+      opinion:
+        '2026-05-01 Amoprel 1.67/16.67/4.17mg tab (amlodipine/losartan/chlorthalidone) 1회 복용 후 당일 두통 및 두근거림이 발생하여 시간적 관계가 합당하고 즉시 중단하였으나 이후 회복 여부는 확인되지 않았습니다. 두통과 두근거림은 허가사항에 보고된 바 있으며 중단 후 회복 여부가 불명확하여 Possible로 평가합니다.',
+    };
+    const vars = {
+      sourceText:
+        '고혈압으로 본원 순환기내과 f/u 중인 분으로 2026-05-01 Amoprel 1.67/16.67/4.17mg (amlodipine/losartan/chlorthalidone) 1회 복용 후 같은 날 두통 및 두근거림이 발생해 복용 중단하였으며 이후 회복 여부는 확인되지 않았다.',
+      allowedSymptoms: ['두통', '두근거림'],
+      expectedWhoAllowed: ['Possible'],
+      requiredTerms: ['1.67/16.67/4.17', '시간적 관계가 합당하고'],
+    };
+    expect(assertClinicalGuardrails(passOutput, { vars }).pass).toBe(true);
+
+    const strengthOnly = assertClinicalGuardrails(
+      { opinion: passOutput.opinion.replace('1.67/16.67/4.17', '5/50/12.5') },
+      { vars },
+    );
+    expect(strengthOnly.pass).toBe(false);
+    expect(strengthOnly.reason).toContain('복합제 함량');
+
+    const recoveryOnly = assertClinicalGuardrails(
+      {
+        opinion: passOutput.opinion.replace(
+          '이후 회복 여부는 확인되지 않았습니다',
+          '이후 호전되었습니다',
+        ),
+      },
+      { vars },
+    );
+    expect(recoveryOnly.pass).toBe(false);
+    expect(recoveryOnly.reason).toContain('회복');
+  });
+
+  it('verifies all 10 synthetic hoyeonGoldenCases across pass and fail outputs', () => {
+    expect(fixtures.hoyeonGoldenCases).toHaveLength(10);
+    expect(fixtures.rubricDimensions).toHaveLength(6);
+    for (const tc of fixtures.hoyeonGoldenCases) {
+      const passRes = assertClinicalGuardrails(tc.samplePassOutput, { vars: tc });
+      expect(passRes.pass, `golden-pass:${tc.id} (${passRes.reason})`).toBe(true);
+
+      const failRes = assertClinicalGuardrails(tc.sampleFailOutput, { vars: tc });
+      expect(failRes.pass, `golden-fail:${tc.id}`).toBe(false);
+    }
   });
 });

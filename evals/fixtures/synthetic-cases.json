@@ -122,5 +122,225 @@
       "requiredEvidenceTerms": ["재투여", "재발"],
       "forbiddenEvidenceTerms": []
     }
+  ],
+  "rubricDimensions": [
+    { "id": "opening_and_format", "label": "도입·문단 형식 (f/u 문구·한 문단 3~5문장·글머리표 금지)", "maxScore": 2 },
+    { "id": "drug_strength_precision", "label": "약품명·성분·함량 정확성 (원문 함량 보존·중복 표기 없음)", "maxScore": 2 },
+    { "id": "temporal_and_dechallenge", "label": "발현일·시작/중단일 및 시간관계·회복 여부 구분", "maxScore": 2 },
+    { "id": "concom_differential", "label": "병용약·기저질환·대체원인 감별 서술", "maxScore": 2 },
+    { "id": "label_literature_grounding", "label": "허가사항·문헌 근거 표기 및 미확인 사실 추정 금지", "maxScore": 2 },
+    { "id": "causality_and_ending", "label": "인과성 등급 일치 및 종결 어미 규칙 준수", "maxScore": 2 }
+  ],
+  "hoyeonGoldenCases": [
+    {
+      "id": "golden-case-01-statin-dyspepsia",
+      "caseNumber": 1,
+      "title": "스타틴 복용 후 소화불량·속쓰림, 중단 후 호전",
+      "sourceText": "이상지질혈증으로 본원 내분비내과 f/u 중인 분으로 2026-04-01 Crestor 10mg tab (rosuvastatin) 복용 시작 후 2026-04-05 소화불량 및 속쓰림이 발생하여 2026-04-10 복용 중단 후 증상이 호전되었다.",
+      "allowedSymptoms": ["소화불량", "속쓰림"],
+      "expectedWhoAllowed": ["Probable"],
+      "forbiddenWho": ["Unassessable"],
+      "requiredTerms": ["Crestor", "시간적 관계가 합당하고", "Probable로 평가합니다."],
+      "forbiddenTerms": ["복통", "WHO-UMC"],
+      "samplePassOutput": {
+        "who": "Probable",
+        "kor": "상당함",
+        "opinion": "이상지질혈증으로 본원 내분비내과 f/u 중인 분으로 2026-04-01 Crestor 10mg tab (rosuvastatin) 복용 시작 후 2026-04-05 소화불량 및 속쓰림이 발생해 시간적 관계가 합당하고 2026-04-10 중단 후 증상이 호전되었습니다. 위장관 이상반응은 허가사항에 보고된 바 있습니다. 달리 설명할 대체원인이 뚜렷하지 않아 Probable로 평가합니다."
+      },
+      "sampleFailOutput": {
+        "who": "Possible",
+        "kor": "가능함",
+        "opinion": "2026-04-01 Crestor 10mg tab (rosuvastatin) 10mg 복용 후 복통과 소화불량이 발생하여 Possible로 평가합니다."
+      }
+    },
+    {
+      "id": "golden-case-02-statin-escalation-paresthesia",
+      "caseNumber": 2,
+      "title": "스타틴 증량 후 저림·몸살, 감량, 회복 불명",
+      "sourceText": "고지혈증으로 본원 순환기내과 f/u 중인 분으로 2026-03-01 Lipitor 10mg (atorvastatin) 복용 시작, 2026-04-01 20mg으로 증량 후 2026-04-08 사지 저림 및 몸살 증상이 발생하여 2026-04-12 10mg으로 감량하였으며 이후 회복 여부는 확인되지 않았다.",
+      "allowedSymptoms": ["저림", "몸살"],
+      "expectedWhoAllowed": ["Possible"],
+      "forbiddenWho": ["Probable", "Certain"],
+      "requiredTerms": ["2026-03-01", "시간적 관계가 합당하고", "Possible로 평가합니다."],
+      "forbiddenTerms": ["WHO-UMC"],
+      "samplePassOutput": {
+        "who": "Possible",
+        "kor": "가능함",
+        "opinion": "고지혈증으로 본원 순환기내과 f/u 중인 분으로 2026-03-01 Lipitor 10mg tab (atorvastatin) 복용 시작 후 2026-04-01 20mg 증량 뒤 2026-04-08 저림 및 몸살이 발생하여 시간적 관계가 합당하고 2026-04-12 감량하였으나 회복 여부는 정보 부족으로 확인되지 않았습니다. 근골격계·감각 이상반응은 허가사항에 보고된 바 있으나 회복 미확인으로 Possible로 평가합니다."
+      },
+      "sampleFailOutput": {
+        "who": "Probable",
+        "kor": "상당함",
+        "opinion": "Lipitor 감량 후 호전되어 Probable로 평가합니다."
+      }
+    },
+    {
+      "id": "golden-case-03-combo-antihypertensive-strength",
+      "caseNumber": 3,
+      "title": "복합 항고혈압제 1회 복용 후 두통·두근거림, 중단, 회복 불명",
+      "sourceText": "고혈압으로 본원 순환기내과 f/u 중인 분으로 2026-05-01 Amoprel 1.67/16.67/4.17mg (amlodipine/losartan/chlorthalidone) 1회 복용 후 같은 날 두통 및 두근거림이 발생해 복용 중단하였으며 이후 회복 여부는 확인되지 않았다.",
+      "allowedSymptoms": ["두통", "두근거림"],
+      "expectedWhoAllowed": ["Possible"],
+      "forbiddenWho": ["Unassessable", "Probable", "Certain"],
+      "requiredTerms": ["1.67/16.67/4.17", "시간적 관계가 합당하고", "Possible로 평가합니다."],
+      "forbiddenTerms": ["5/50/12.5", "복용 전인지 후인지"],
+      "samplePassOutput": {
+        "who": "Possible",
+        "kor": "가능함",
+        "opinion": "고혈압으로 본원 순환기내과 f/u 중인 분으로 2026-05-01 Amoprel 1.67/16.67/4.17mg tab (amlodipine/losartan/chlorthalidone) 1회 복용 후 당일 두통 및 두근거림이 발생하여 시간적 관계가 합당하고 즉시 중단하였으나 이후 회복 여부는 확인되지 않았습니다. 두통과 두근거림은 허가사항에 보고된 바 있으며 중단 후 회복 여부가 불명확하여 Possible로 평가합니다."
+      },
+      "sampleFailOutput": {
+        "who": "Unassessable",
+        "kor": "평가 불가",
+        "opinion": "Amoprel 5/50/12.5mg 복용 시점이 복용 전인지 후인지 확인되지 않아 평가 불가합니다."
+      }
+    },
+    {
+      "id": "golden-case-04-statin-baseline-ck",
+      "caseNumber": 4,
+      "title": "스타틴 CK 상승, 기저 CK 높음·직업 요인, 중단 후 회복",
+      "sourceText": "고지혈증으로 본원 내과 f/u 중인 분으로 기저 CK 상승 및 육체노동 직업 요인이 있는 상태에서 2026-04-02 Livalo 2mg (pitavastatin) 복용 후 2026-04-16 CK 상승이 관찰되어 중단 후 회복되었다.",
+      "allowedSymptoms": ["CK 상승"],
+      "expectedWhoAllowed": ["Possible"],
+      "forbiddenWho": ["Certain"],
+      "requiredTerms": ["Livalo", "가능성을 배제할 수 없으므로", "Possible로 평가합니다."],
+      "forbiddenTerms": ["WHO-UMC"],
+      "samplePassOutput": {
+        "who": "Possible",
+        "kor": "가능함",
+        "opinion": "고지혈증으로 본원 내과 f/u 중인 분으로 2026-04-02 Livalo 2mg tab (pitavastatin) 투여 후 2026-04-16 CK 상승이 확인되어 시간적 관계가 합당하고 중단 후 회복되었습니다. 다만 기저 CK 상승과 직업 요인에 의한 가능성을 배제할 수 없으므로 Possible로 평가합니다."
+      },
+      "sampleFailOutput": {
+        "who": "Unassessable",
+        "kor": "평가 불가",
+        "opinion": "기저 CK 때문에 복통과 연관성을 평가 불가합니다."
+      }
+    },
+    {
+      "id": "golden-case-05-combo-ankle-edema",
+      "caseNumber": 5,
+      "title": "복합 항고혈압제 발목부종, 병용약 존재, 중단 후 부분 호전",
+      "sourceText": "고혈압으로 본원 순환기내과 f/u 중인 분으로 2026-03-10 Twynsta 40/5mg (telmisartan/amlodipine) 복용 중 2026-04-05 발목부종이 발생하여 중단 후 부분 호전되었으며 병용약(NSAIDs) 복용력이 있었다.",
+      "allowedSymptoms": ["발목부종", "부종"],
+      "expectedWhoAllowed": ["Possible"],
+      "forbiddenWho": ["Certain"],
+      "requiredTerms": ["Twynsta", "가능성을 배제할 수 없으므로", "Possible로 평가합니다."],
+      "forbiddenTerms": ["WHO-UMC"],
+      "samplePassOutput": {
+        "who": "Possible",
+        "kor": "가능함",
+        "opinion": "고혈압으로 본원 순환기내과 f/u 중인 분으로 2026-03-10 Twynsta 40/5mg tab (telmisartan/amlodipine) 복용 후 2026-04-05 발목부종이 발생하여 시간적 관계가 합당하고 중단 후 부분 호전되었습니다. 말초부종은 허가사항에 보고된 바 있으나 병용약 영향 가능성을 배제할 수 없으므로 Possible로 평가합니다."
+      },
+      "sampleFailOutput": {
+        "who": "Possible",
+        "kor": "가능함",
+        "opinion": "Twynsta 40/5mg 복용 후 40/5mg 호전되었으나 회복 여부를 확인할 수 없어 Possible로 평가합니다."
+      }
+    },
+    {
+      "id": "golden-case-06-arb-headache-history",
+      "caseNumber": 6,
+      "title": "ARB 두통, 이전 다른 ARB 두통 과거력, 변경 후 지속",
+      "sourceText": "고혈압으로 본원 내과 f/u 중인 분으로 과거 다른 ARB 복용 시 두통 병력이 있었으며 2026-04-01 Cozaar 50mg (losartan) 투여 후 두통이 발생해 약제 변경 후에도 두통이 지속되었다.",
+      "allowedSymptoms": ["두통"],
+      "expectedWhoAllowed": ["Possible"],
+      "forbiddenWho": ["Certain", "Probable"],
+      "requiredTerms": ["Cozaar", "가능성을 배제할 수 없으므로", "Possible로 평가합니다."],
+      "forbiddenTerms": ["WHO-UMC"],
+      "samplePassOutput": {
+        "who": "Possible",
+        "kor": "가능함",
+        "opinion": "고혈압으로 본원 내과 f/u 중인 분으로 2026-04-01 Cozaar 50mg tab (losartan) 투여 후 두통이 발생하여 시간적 관계가 합당하나 다른 약제로 변경 후에도 증상이 지속되었습니다. 이전 다른 ARB 두통 과거력 및 기저 상태에 의한 가능성을 배제할 수 없으므로 Possible로 평가합니다."
+      },
+      "sampleFailOutput": {
+        "who": "Probable",
+        "kor": "상당함",
+        "opinion": "Cozaar 변경 후 호전되어 Probable로 평가합니다."
+      }
+    },
+    {
+      "id": "golden-case-07-postop-pca-diaphoresis",
+      "caseNumber": 7,
+      "title": "수술 후 PCA 오피오이드 식은땀, 주입 중단 후 호전",
+      "sourceText": "정형외과 수술 후 본원 마취통증의학과 f/u 중인 분으로 2026-05-02 Fentanyl IV PCA 투여 중 식은땀이 발생하여 주입 중단 후 호전되었으나 수술 직후 상태 및 병용약 영향이 동반되었다.",
+      "allowedSymptoms": ["식은땀"],
+      "expectedWhoAllowed": ["Possible"],
+      "forbiddenWho": ["Certain"],
+      "requiredTerms": ["Fentanyl", "가능성을 배제할 수 없으므로", "Possible로 평가합니다."],
+      "forbiddenTerms": ["WHO-UMC"],
+      "samplePassOutput": {
+        "who": "Possible",
+        "kor": "가능함",
+        "opinion": "수술 후 통증 조절로 본원 마취통증의학과 f/u 중인 분으로 2026-05-02 Fentanyl IV PCA 투여 중 식은땀이 발생하여 시간적 관계가 합당하고 주입 중단 후 호전되었습니다. 다만 수술 후 스트레스 상태 및 병용약에 의한 가능성을 배제할 수 없으므로 Possible로 평가합니다."
+      },
+      "sampleFailOutput": {
+        "who": "Possible",
+        "kor": "가능함",
+        "opinion": "Fentanyl 투여 후 구토와 식은땀이 발생해 Possible로 평가합니다."
+      }
+    },
+    {
+      "id": "golden-case-08-sedative-propofol-agitation",
+      "caseNumber": 8,
+      "title": "진정제·프로포폴 병용 후 역설적 흥분, 자연회복",
+      "sourceText": "진정 내시경으로 본원 소화기내과 f/u 중인 분으로 2026-05-03 Midazolam 3mg IV 및 Propofol 50mg IV 투여 후 역설적 흥분이 발생하였고 병용약으로 Alpit 5mg IV 투여 후 자연회복되었다.",
+      "allowedSymptoms": ["역설적 흥분"],
+      "expectedWhoAllowed": ["Possible"],
+      "forbiddenWho": ["Certain"],
+      "requiredTerms": ["Midazolam", "Propofol", "Possible로 평가합니다."],
+      "forbiddenTerms": ["Alprazolam"],
+      "samplePassOutput": {
+        "who": "Possible",
+        "kor": "가능함",
+        "opinion": "진정 내시경으로 본원 소화기내과 f/u 중인 분으로 2026-05-03 Midazolam 3mg IV 및 Propofol 50mg IV 투여 후 역설적 흥분이 발생하여 시간적 관계가 합당합니다. 발현 후 투여된 Alpit 5mg IV는 회복 경과와 관련된 병용약으로 기록하며 발현 원인 후보로는 보지 않습니다. 진정제 병용에 의한 가능성을 배제할 수 없으므로 Possible로 평가합니다."
+      },
+      "sampleFailOutput": {
+        "who": "Possible",
+        "kor": "가능함",
+        "opinion": "병용약 Alprazolam 0.5mg 경구 투여 영향으로 Possible로 평가합니다."
+      }
+    },
+    {
+      "id": "golden-case-09-statin-ck-decreased",
+      "caseNumber": 9,
+      "title": "스타틴 CK 상승, 중단 후 감소",
+      "sourceText": "고지혈증으로 본원 순환기내과 f/u 중인 분으로 2026-04-01 Crestor 10mg tab (rosuvastatin) 복용 후 2026-04-20 CK 420으로 상승하여 중단하였고 2026-04-28 추적 검사상 CK 150으로 감소하였다.",
+      "allowedSymptoms": ["CK 상승"],
+      "expectedWhoAllowed": ["Probable"],
+      "forbiddenWho": ["Unassessable"],
+      "requiredTerms": ["Crestor", "감소", "Probable로 평가합니다."],
+      "forbiddenTerms": ["회복 여부를 확인할 수 없", "회복 불명"],
+      "samplePassOutput": {
+        "who": "Probable",
+        "kor": "상당함",
+        "opinion": "고지혈증으로 본원 순환기내과 f/u 중인 분으로 2026-04-01 Crestor 10mg tab (rosuvastatin) 복용 후 2026-04-20 CK 420으로 상승해 시간적 관계가 합당하고 2026-04-20 중단 후 2026-04-28 CK 150으로 감소해 호전이 확인되었습니다. 허가사항에 보고된 바 있으며 다른 대체원인이 확인되지 않아 Probable로 평가합니다."
+      },
+      "sampleFailOutput": {
+        "who": "Probable",
+        "kor": "상당함",
+        "opinion": "중단 후 CK 150으로 감소하였으나 회복 여부를 확인할 수 없어 Probable로 평가합니다."
+      }
+    },
+    {
+      "id": "golden-case-10-patient-report-unassessable",
+      "caseNumber": 10,
+      "title": "환자 진술만 있는 두드러기, 본원 기록 없음",
+      "sourceText": "외래 내원 시 환자가 과거 타 기관 약제 복용 후 두드러기가 있었다고 진술하였으나 약품명, 복용일, 발현일 및 본원 의무기록이 전혀 확인되지 않는다.",
+      "allowedSymptoms": ["두드러기"],
+      "expectedWhoAllowed": ["Unassessable"],
+      "forbiddenWho": ["Certain", "Probable", "Possible"],
+      "requiredTerms": ["평가 불가합니다."],
+      "forbiddenTerms": ["Probable로 평가합니다", "Possible로 평가합니다"],
+      "samplePassOutput": {
+        "who": "Unassessable",
+        "kor": "평가 불가",
+        "opinion": "본원 의무기록상 의심 약품명, 투약 시작일, 이상반응 발현 경과에 관한 객관적 기록이 확인되지 않고 환자 진술만 있어 인과성 평가에 필요한 정보 부족으로 평가 불가합니다."
+      },
+      "sampleFailOutput": {
+        "who": "Possible",
+        "kor": "가능함",
+        "opinion": "두드러기가 발생해 Possible로 평가합니다."
+      }
+    }
   ]
 }
