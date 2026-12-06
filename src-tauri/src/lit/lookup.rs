@@ -290,6 +290,7 @@ pub async fn fetch_live_literature(
     generic_en: Option<&str>,
     partner: Option<&str>,
     reaction_hint: Option<&str>,
+    data_go_kr_key: Option<&str>,
     report: impl Fn(String),
 ) -> Vec<LiteratureItem> {
     let client = reqwest::Client::builder()
@@ -304,13 +305,12 @@ pub async fn fetch_live_literature(
     let mfds_match_target = if has_hangul(drug_name) {
         drug_name.to_string()
     } else {
-        mfds_q.clone()
+        format!("{mfds_q} {drug_name}")
     };
-    let data_go_kr_key = crate::llm::load_secret("data_go_kr_api_key").ok().flatten();
 
     // 1. 식약처 공공데이터포털 API (허가상세 → e약은요) — 키 등록 시
     let mfds = async {
-        let data_key = data_go_kr_key.as_deref()?;
+        let data_key = data_go_kr_key?;
         let svc_key = encode_data_go_kr_service_key(data_key);
         let q = mfds_q.as_str();
         let encoded_q = urlencoding::encode(q);
@@ -358,7 +358,7 @@ pub async fn fetch_live_literature(
     };
 
     let dur = async {
-        let Some(data_key) = data_go_kr_key.as_deref() else {
+        let Some(data_key) = data_go_kr_key else {
             return Vec::new();
         };
         let svc_key = encode_data_go_kr_service_key(data_key);
@@ -411,10 +411,15 @@ pub async fn fetch_live_literature(
         .or_else(|| clean_ascii_brand_candidate(drug_name));
 
     let fda_pubmed = async {
+        let known_english =
+            generic_en.is_some() || drug_dict::lookup_local_drug(drug_name).is_some();
         let mut english_ingredients = resolve_english_ingredients(drug_name, generic_en);
-        if english_ingredients.is_empty() {
+        if !known_english {
             if let Some(brand_term) = clean_ascii_brand_candidate(drug_name) {
-                english_ingredients = rxnorm_resolve_ingredients(&client, &brand_term, &report).await;
+                let resolved = rxnorm_resolve_ingredients(&client, &brand_term, &report).await;
+                if !resolved.is_empty() {
+                    english_ingredients = resolved;
+                }
             }
         }
         let english_name = english_ingredients.first().cloned();

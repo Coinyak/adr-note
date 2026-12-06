@@ -271,7 +271,7 @@ fn entry_aliases(entry: &DrugDictEntry) -> impl Iterator<Item = &str> {
         .chain(std::iter::once(entry.generic_en.as_str()))
 }
 
-fn best_custom_match(low_query: &str, entries: &[DrugDictEntry]) -> Option<usize> {
+fn best_custom_match(low_query: &str, entries: &[DrugDictEntry]) -> Option<(usize, usize)> {
     let mut best: Option<(usize, usize)> = None;
     for (index, entry) in entries.iter().enumerate() {
         for alias in entry_aliases(entry) {
@@ -283,10 +283,10 @@ fn best_custom_match(low_query: &str, entries: &[DrugDictEntry]) -> Option<usize
             }
         }
     }
-    best.map(|(_, index)| index)
+    best
 }
 
-fn best_builtin_match(low_query: &str) -> Option<&'static BuiltinDrugSeed> {
+fn best_builtin_match(low_query: &str) -> Option<(usize, &'static BuiltinDrugSeed)> {
     let mut best: Option<(usize, &'static BuiltinDrugSeed)> = None;
     for seed in BUILTIN_DRUG_DICT {
         for alias in seed.aliases {
@@ -298,7 +298,16 @@ fn best_builtin_match(low_query: &str) -> Option<&'static BuiltinDrugSeed> {
             }
         }
     }
-    best.map(|(_, seed)| seed)
+    best
+}
+
+fn entry_from_seed(seed: &BuiltinDrugSeed) -> DrugDictEntry {
+    DrugDictEntry {
+        ko_name: seed.ko_name.to_string(),
+        en_brand: seed.en_brand.map(str::to_string),
+        generic_en: seed.generic_en.to_string(),
+        ingredients: seed.ingredients.iter().map(|s| (*s).to_string()).collect(),
+    }
 }
 
 pub fn lookup_local_drug_with_custom(
@@ -310,16 +319,17 @@ pub fn lookup_local_drug_with_custom(
         return None;
     }
 
-    if let Some(index) = best_custom_match(&low, custom_entries) {
-        return Some(custom_entries[index].clone());
-    }
+    let custom = best_custom_match(&low, custom_entries);
+    let builtin = best_builtin_match(&low);
 
-    best_builtin_match(&low).map(|seed| DrugDictEntry {
-        ko_name: seed.ko_name.to_string(),
-        en_brand: seed.en_brand.map(str::to_string),
-        generic_en: seed.generic_en.to_string(),
-        ingredients: seed.ingredients.iter().map(|s| (*s).to_string()).collect(),
-    })
+    match (custom, builtin) {
+        (Some((custom_len, _)), Some((builtin_len, seed))) if builtin_len > custom_len => {
+            Some(entry_from_seed(seed))
+        }
+        (Some((_, index)), _) => Some(custom_entries[index].clone()),
+        (None, Some((_, seed))) => Some(entry_from_seed(seed)),
+        (None, None) => None,
+    }
 }
 
 /// 내장 국내 의약품 사전과 작업 공간의 선택적 `.adr-note/drug-dict.json` 확장 사전에서 약품 정규화 정보를 찾는다.
@@ -382,6 +392,19 @@ mod tests {
         let hit = lookup_local_drug_with_custom("합성신약정 10mg", &custom).unwrap();
         assert_eq!(hit.ko_name, "합성신약정");
         assert_eq!(hit.generic_en, "longalias");
+    }
+
+    #[test]
+    fn prefers_the_longer_alias_across_custom_and_builtin_dictionaries() {
+        let custom = vec![DrugDictEntry {
+            ko_name: "스타틴".into(),
+            en_brand: None,
+            generic_en: "customstatin".into(),
+            ingredients: vec!["customstatin".into()],
+        }];
+        let hit = lookup_local_drug_with_custom("로수바스타틴정 10mg", &custom).unwrap();
+        assert_eq!(hit.ko_name, "크레스토");
+        assert_eq!(hit.generic_en, "rosuvastatin");
     }
 
     #[test]

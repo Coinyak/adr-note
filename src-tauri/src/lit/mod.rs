@@ -668,10 +668,15 @@ pub fn parse_dailymed_spl_summary(en: &str, json: &serde_json::Value) -> Option<
     })
 }
 
+const KOREAN_FORM_TOKENS: &[&str] = &[
+    "캡슐", "주사", "시럽", "연고", "크림", "과립", "정제", "서방정", "액제", "산제",
+];
+
 fn is_meaningful_partner_token(token: &str) -> bool {
     token.chars().count() >= 2
         && !token.chars().any(|c| c.is_ascii_digit())
         && !DRUG_NOISE_TOKENS.contains(&token)
+        && !KOREAN_FORM_TOKENS.contains(&token)
 }
 
 fn partner_match_tokens(partner: &str) -> Vec<String> {
@@ -1057,6 +1062,30 @@ mod tests {
     }
 
     #[test]
+    fn mfds_candidate_selection_keeps_english_strength_and_form_in_match_target() {
+        let json = serde_json::json!({
+            "body": {
+                "items": [
+                    {
+                        "ITEM_NAME": "크레스토정10밀리그램",
+                        "ENTP_NAME": "한국아스트라제네카",
+                        "seQesitm": "10mg 라벨"
+                    },
+                    {
+                        "ITEM_NAME": "크레스토정20밀리그램",
+                        "ENTP_NAME": "한국아스트라제네카",
+                        "seQesitm": "20mg 라벨"
+                    }
+                ]
+            }
+        });
+        let (snippet, label) =
+            parse_data_go_kr_adverse_for(&json, "크레스토 Crestor 20mg tablet").unwrap();
+        assert!(snippet.contains("20mg"));
+        assert_eq!(label.as_deref(), Some("크레스토정20밀리그램 (한국아스트라제네카)"));
+    }
+
+    #[test]
     fn extracts_multi_ingredients_prioritizing_tramadol_and_matches_openfda_combination() {
         let ingredients = resolve_english_ingredients("합성진통서방정 세미 (acetaminophen/tramadol)", None);
         assert_eq!(ingredients, vec!["tramadol".to_string(), "acetaminophen".to_string()]);
@@ -1202,6 +1231,13 @@ mod tests {
         assert!(tokens.contains(&"아세트아미노펜".to_string()));
         assert!(!tokens.iter().any(|t| t.contains("100mg")));
         assert!(!tokens.iter().any(|t| t == "mg" || t == "iv" || t == "정"));
+    }
+
+    #[test]
+    fn partner_tokens_ignore_korean_dosage_forms() {
+        let tokens = partner_match_tokens("이트라코나졸 캡슐 100mg");
+        assert!(tokens.contains(&"이트라코나졸".to_string()));
+        assert!(!tokens.iter().any(|t| t == "캡슐"));
     }
 
     #[test]

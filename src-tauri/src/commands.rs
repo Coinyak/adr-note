@@ -241,11 +241,14 @@ pub async fn fetch_literature_cmd(
     progress: Option<JavaScriptChannelId>,
 ) -> Result<Vec<LiteratureItem>, String> {
     let progress = progress.map(|id| id.channel_on::<_, String>(webview));
+    let data_go_kr_key = load_secret("data_go_kr_api_key").ok().flatten();
+    let mfds_enabled = data_go_kr_key.is_some();
     let mut items = fetch_live_literature(
         &drug_name,
         generic_en.as_deref(),
         partner.as_deref(),
         reaction_hint.as_deref(),
+        data_go_kr_key.as_deref(),
         |message| {
             if let Some(channel) = &progress {
                 let _ = channel.send(message);
@@ -255,7 +258,6 @@ pub async fn fetch_literature_cmd(
     .await;
     let root = lock_workspace(&state)?;
     if let Ok(store) = AdrStorage::open(&root) {
-        let mfds_enabled = load_secret("data_go_kr_api_key").ok().flatten().is_some();
         let base_key = build_label_cache_key(&drug_name, None, mfds_enabled);
         let scoped_key = build_label_cache_key(&drug_name, reaction_hint.as_deref(), mfds_enabled);
         let verified_item = items.iter().find(|it| is_verified_label_item(it)).cloned();
