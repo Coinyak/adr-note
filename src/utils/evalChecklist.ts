@@ -196,6 +196,7 @@ export function hasObjectiveSevereEvidence(detail: string): boolean {
     /ANC\s*[<≤]?\s*500|절대\s*호중구[^.\n]{0,12}500\s*(?:미만|이하)|호중구\s*수[^.\n]{0,8}500\s*(?:미만|이하)/i.test(text) ||
     /무과립구증|agranulocytosis/i.test(text) ||
     /역격리|reverse\s*isolation/i.test(text) ||
+    /(?:입원[^.\n]{0,12}(?:연장|지연)|재입원|입원\s*(?:치료|관찰)\s*(?:필요|시행|권고))/.test(text) ||
     (/(?:G-?CSF|과립구\s*집락\s*자극)/i.test(text) && /호중구|neutropenia|ANC/i.test(text))
   );
 }

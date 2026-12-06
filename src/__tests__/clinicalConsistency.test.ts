@@ -38,6 +38,7 @@ describe('임상 판정 일관성 가드', () => {
   test('ANC<500·무과립구증 같은 객관적 근거가 있으면 비중대 행을 중대로 올린다', () => {
     const detail = '합성약 B 복용 중 ANC 318로 감소하여 투약을 중단하고 역격리 및 G-CSF 치료를 시행하였다.';
     expect(hasObjectiveSevereEvidence(detail)).toBe(true);
+    expect(hasObjectiveSevereEvidence('이상반응으로 입원 기간이 3일 연장되었다.')).toBe(true);
     const c = caseWith({
       detail,
       adrRows: [{ term: '호중구감소증', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '회복됨', sae: '비중대', action: '' }],
