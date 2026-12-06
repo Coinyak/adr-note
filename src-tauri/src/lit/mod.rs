@@ -738,11 +738,13 @@ pub fn parse_mfds_dur_items(
             continue;
         }
         let item_name = item["ITEM_NAME"].as_str().unwrap_or("").to_lowercase();
-        if chosen.is_none() || (!q_first.is_empty() && item_name.contains(&q_first)) {
+        if q_first.is_empty() {
             chosen = Some(item);
-            if !q_first.is_empty() && item_name.contains(&q_first) {
-                break;
-            }
+            break;
+        }
+        if item_name.contains(&q_first) {
+            chosen = Some(item);
+            break;
         }
     }
 
@@ -1153,6 +1155,29 @@ mod tests {
         });
         let age_hit = parse_mfds_dur_items(&dur_age, "졸피람정", None, "노인주의").unwrap();
         assert!(age_hit.quote.contains("[노인주의]"));
+    }
+
+    #[test]
+    fn dur_warning_requires_matching_item_name() {
+        let json = serde_json::json!({
+            "body": {
+                "items": [{
+                    "ITEM_NAME": "무관정10밀리그램",
+                    "PROHBT_CONTENT": "무관한 경고"
+                }]
+            }
+        });
+        assert!(parse_mfds_dur_items(&json, "졸피람정", None, "노인주의").is_none());
+
+        let matching = serde_json::json!({
+            "body": {
+                "items": [{
+                    "ITEM_NAME": "졸피람정10밀리그램",
+                    "PROHBT_CONTENT": "노인에서 낙상 및 골절 위험 증가"
+                }]
+            }
+        });
+        assert!(parse_mfds_dur_items(&matching, "졸피람정", None, "노인주의").is_some());
     }
 
     #[test]
