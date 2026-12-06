@@ -38,6 +38,7 @@ export function MedicalApiSettings({
   const mountedRef = useRef(true);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       checkRequestSeqRef.current += 1;

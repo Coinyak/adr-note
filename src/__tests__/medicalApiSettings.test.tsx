@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { MedicalApiSettings } from '../components/MedicalApiSettings';
@@ -76,6 +77,39 @@ describe('MedicalApiSettings', () => {
     const list = screen.getByTestId('mfds-service-status-list');
     expect(list).toHaveTextContent('정상 확인됨 ✓');
     expect(list).toHaveTextContent('미신청 · 권한 없음');
+  });
+
+  it('keeps MFDS check results working after a StrictMode effect replay', async () => {
+    const onCheckMfdsApis = vi.fn(async () => [
+      {
+        id: 'perm_v08',
+        label: '의약품 제품 허가정보 (v08)',
+        service: 'DrugPrdtPrmsnInfoService08',
+        ok: true,
+        status: '정상 확인됨 ✓',
+        detail: '정상 응답 확인',
+      },
+    ]);
+
+    render(
+      <StrictMode>
+        <MedicalApiSettings
+          dataGoKr={{ value: '', setValue: vi.fn(), connected: true }}
+          openFda={{ value: '', setValue: vi.fn(), connected: false }}
+          ncbi={{ value: '', setValue: vi.fn(), connected: false }}
+          saveKey={vi.fn(async () => {})}
+          removeKey={vi.fn(async () => {})}
+          refreshStatus={vi.fn(async () => {})}
+          onCheckMfdsApis={onCheckMfdsApis}
+        />
+      </StrictMode>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '연결 확인' }));
+    await waitFor(() => expect(onCheckMfdsApis).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(screen.getByTestId('mfds-service-status-list')).toHaveTextContent('정상 확인됨 ✓'),
+    );
   });
 
   it('hides internal service identifiers from visible text and keeps them in tooltips', () => {
