@@ -1,4 +1,9 @@
 import type { AdrCase, ReportConfig } from '../types/adr';
+import {
+  checkDosageInvariants,
+  checkRecoveryContradiction,
+  checkUnanchoredSymptoms,
+} from './clinicalInvariants';
 
 export interface OpinionMetrics {
   chars: number;
@@ -410,6 +415,23 @@ export function validateStyleOnlyRewrite(params: {
         violations.push(`기존의 불확실성 표현(${cat.label})이 삭제되었습니다.`);
       }
     }
+  }
+
+  const sourceText = [params.beforeCase.detail, params.beforeCase.rawEmr, before]
+    .filter((s) => typeof s === 'string' && s.trim().length > 0)
+    .join('\n');
+  if (sourceText && after) {
+    const dosageCheck = checkDosageInvariants(sourceText, after);
+    violations.push(...dosageCheck.violations);
+    warnings.push(...dosageCheck.warnings);
+
+    const allowedSymptoms = (params.beforeCase.adrRows || [])
+      .map((row) => row.term)
+      .filter(Boolean);
+    violations.push(...checkUnanchoredSymptoms(sourceText, after, allowedSymptoms));
+  }
+  if (after) {
+    violations.push(...checkRecoveryContradiction(after));
   }
 
   if (params.ruleText?.trim()) {

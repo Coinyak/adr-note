@@ -1,4 +1,5 @@
 import type { AdrCase, ChatScope, PathBCase, ReasoningEffort, ReportConfig, UserRefItem } from '../types/adr';
+import { buildDeterministicTemporalFacts } from './clinicalInvariants';
 import { getActiveEvaluationProfile } from './reportConfig';
 
 export const MAX_PROMPT_DETAIL_CHARS = 12000;
@@ -313,6 +314,9 @@ export function buildReportSystemPrompt(params: {
     ].filter(Boolean).join('\n\n');
   }
   const officialEvidence = scope === 'review' && evidence.length > 0 ? formatOfficialEvidenceBlock(evidence) : '';
+  const temporalFacts = scope === 'review' && !readOnly ? buildDeterministicTemporalFacts(curCase) : [];
+  const temporalFactsBlock =
+    temporalFacts.length > 0 ? `[사전 계산된 시간관계 — 임의 역전 금지]\n${temporalFacts.join('\n')}` : '';
   const scopeRule = readOnly
     ? [
         '- 이번 요청은 읽기 전용이다. 현재 보고서를 참고해 요약 또는 본문 초안을 채팅에 보여 주기만 한다.',
@@ -355,6 +359,7 @@ export function buildReportSystemPrompt(params: {
     refs ? `[참고자료]\n${refs}` : '',
     examples ? `[사용자의 과거 작성 예시 — 문체와 정리 방식만 참고]\n${examples}` : '',
     officialEvidence ? `[조회된 공식 문헌 근거]\n${officialEvidence}` : '',
+    temporalFactsBlock,
     `[현재 보고서]\n${caseBlock}`,
     history ? `[최근 대화]\n${history}` : '',
   ]

@@ -17,3 +17,8 @@ export function assertEvidenceSensitivity(
   output: unknown,
   context?: PromptfooAssertionContext,
 ): PromptfooAssertionResult;
+
+export function assertClinicalGuardrails(
+  output: unknown,
+  context?: PromptfooAssertionContext,
+): PromptfooAssertionResult;

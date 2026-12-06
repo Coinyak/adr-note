@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import fixtures from '../../evals/fixtures/synthetic-cases.json';
-import { assertEvidenceSensitivity, assertStyleInvariance } from '../../evals/assertions.mjs';
+import {
+  assertClinicalGuardrails,
+  assertEvidenceSensitivity,
+  assertStyleInvariance,
+} from '../../evals/assertions.mjs';
 import { createBlankCase } from '../data/seedCases';
 import { deriveClinicalFacts, evaluateFactsLocalFallback } from '../utils/evalChecklist';
 import { validateStyleOnlyRewrite } from '../utils/opinionStyle';
@@ -181,5 +185,17 @@ describe('Promptfoo assertions & synthetic clinical eval harness', () => {
     expect(evalRechallenge.who).toContain('Certain');
     expect(evalRechallenge.korItems[6].state).toBe('ok');
     expect(evalRechallenge.korItems[6].score).toBe(3);
+  });
+
+  it('verifies all 10 synthetic hoyeonGoldenCases across pass and fail outputs', () => {
+    expect(fixtures.hoyeonGoldenCases).toHaveLength(10);
+    expect(fixtures.rubricDimensions).toHaveLength(6);
+    for (const tc of fixtures.hoyeonGoldenCases) {
+      const passRes = assertClinicalGuardrails(tc.samplePassOutput, { vars: tc });
+      expect(passRes.pass, `golden-pass:${tc.id} (${passRes.reason})`).toBe(true);
+
+      const failRes = assertClinicalGuardrails(tc.sampleFailOutput, { vars: tc });
+      expect(failRes.pass, `golden-fail:${tc.id}`).toBe(false);
+    }
   });
 });
