@@ -1,13 +1,14 @@
 import type { AdrCase } from '../types/adr';
 import {
+  compoundStrengthMatches,
+  findCompoundPairingViolations,
   findCompoundStrengths,
   findDuplicateDosages,
+  findRecoveryContradictions,
   findSingleDosages,
   findUnanchoredSymptoms,
-  hasImprovementPhrase,
   hasProbableClaim,
   hasProbableQualifier,
-  hasUnknownRecoveryPhrase,
   normalizeDosageToken,
 } from './clinicalInvariantRules.mjs';
 import { comparePartialDates, isValidIsoDate } from './dateValidation';
@@ -50,26 +51,28 @@ export function checkDosageInvariants(
   if (!out) return { violations, warnings };
 
   if (src) {
-    const srcCompounds = findCompoundStrengths(src).map((item) => item.core);
+    const srcCompounds = findCompoundStrengths(src);
     const outCompounds = findCompoundStrengths(out);
 
     if (srcCompounds.length > 0 && outCompounds.length > 0) {
-      const srcSet = new Set(srcCompounds);
       for (const item of outCompounds) {
-        if (!srcSet.has(item.core)) {
+        if (!srcCompounds.some((srcItem) => compoundStrengthMatches(srcItem, item))) {
           violations.push(
-            `원문의 복합제 함량(${srcCompounds.join(', ')})과 다른 함량(${item.raw})이 출력되었습니다.`,
+            `원문의 복합제 함량(${srcCompounds.map((srcItem) => srcItem.raw).join(', ')})과 다른 함량(${item.raw})이 출력되었습니다.`,
           );
         }
       }
+      violations.push(...findCompoundPairingViolations(src, out));
     }
 
-    const outCoreSet = new Set(outCompounds.map((item) => item.core));
     const warnedOmissions = new Set<string>();
-    for (const core of srcCompounds) {
-      if (!outCoreSet.has(core) && !warnedOmissions.has(core)) {
-        warnedOmissions.add(core);
-        warnings.push(`원문의 복합제 함량(${core})이 출력에서 생략되었습니다.`);
+    for (const item of srcCompounds) {
+      if (
+        !outCompounds.some((outItem) => compoundStrengthMatches(item, outItem)) &&
+        !warnedOmissions.has(item.raw)
+      ) {
+        warnedOmissions.add(item.raw);
+        warnings.push(`원문의 복합제 함량(${item.raw})이 출력에서 생략되었습니다.`);
       }
     }
   }
@@ -96,13 +99,7 @@ export function checkRecoveryContradiction(
 ): string[] {
   const text = opinion.trim();
   if (!text) return [];
-  const violations: string[] = [];
-
-  if ((hasImprovementPhrase(text) || dechallengeImproved === true) && hasUnknownRecoveryPhrase(text)) {
-    violations.push(
-      '호전 또는 수치 감소 서술과 회복 여부 미상/확인 불가 서술이 한 검토의견에서 모순됩니다.',
-    );
-  }
+  const violations: string[] = findRecoveryContradictions(text, dechallengeImproved);
 
   if (
     dechallengeImproved === null &&

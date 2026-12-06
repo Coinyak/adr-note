@@ -8,7 +8,12 @@ import {
   checkUnanchoredSymptoms,
   extractDosageTokens,
 } from '../utils/clinicalInvariants';
-import { findCompoundStrengths } from '../utils/clinicalInvariantRules.mjs';
+import {
+  findCompoundStrengths,
+  findDuplicateDosages,
+  hasImprovementPhrase,
+  hasUnknownRecoveryPhrase,
+} from '../utils/clinicalInvariantRules.mjs';
 import { buildReportSystemPrompt } from '../utils/chatPrompt';
 
 describe('clinicalInvariants P0 guardrails', () => {
@@ -178,8 +183,78 @@ describe('clinicalInvariants P0 guardrails', () => {
       '합성복합정 5/10/25mg 복용 후 두통 발생',
       '합성복합정 5/10/12.5mg 복용 후 두통이 발생했습니다.',
     );
-    expect(distorted.violations).toHaveLength(1);
-    expect(distorted.violations[0]).toContain('5/10/12.5');
+    expect(distorted.violations.length).toBeGreaterThan(0);
+    expect(distorted.violations.some((violation) => violation.includes('5/10/12.5'))).toBe(true);
+  });
+
+  it('distinguishes dose-unit changes and drug-to-strength swaps', () => {
+    const unitChanged = checkDosageInvariants('합성약A 40/5mg 복용', '합성약A 40/5g 복용');
+    expect(unitChanged.violations.some((violation) => violation.includes('40/5g'))).toBe(true);
+
+    const omittedUnit = checkDosageInvariants(
+      '합성약A 1.67/16.67/4.17mg 복용',
+      '합성약A 1.67/16.67/4.17 복용',
+    );
+    expect(omittedUnit.violations).toHaveLength(0);
+
+    const swapped = checkDosageInvariants(
+      '합성약A 40/5mg, 합성약B 80/10mg 복용',
+      '합성약A 80/10mg, 합성약B 40/5mg 복용',
+    );
+    expect(swapped.violations).toHaveLength(2);
+    expect(swapped.violations.join(' ')).toContain('80/10mg');
+    expect(swapped.violations.join(' ')).toContain('40/5mg');
+  });
+
+  it('ignores the same dose repeated for a different drug', () => {
+    expect(findDuplicateDosages('합성약A 10mg, 합성약B 10mg 복용 후 두통')).toHaveLength(0);
+    expect(
+      findDuplicateDosages('Twynsta 40/5mg (telmisartan/amlodipine) 40/5mg 복용'),
+    ).toHaveLength(1);
+    expect(findDuplicateDosages('합성약A 10mg, 10mg 복용 후 두통')).toHaveLength(1);
+  });
+
+  it('does not treat negated improvement or unknown-recovery wording as contradictions', () => {
+    expect(hasImprovementPhrase('CK는 정상화되지 않았으며 회복 여부 미상')).toBe(false);
+    expect(hasImprovementPhrase('CK가 정상화되었습니다')).toBe(true);
+    expect(
+      checkRecoveryContradiction('CK는 정상화되지 않았으며 회복 여부 미상으로 Possible로 평가합니다.'),
+    ).toHaveLength(0);
+    expect(hasUnknownRecoveryPhrase('회복 여부는 확인되지 않았습니다')).toBe(true);
+    expect(hasUnknownRecoveryPhrase('회복이 확인되었습니다')).toBe(false);
+  });
+
+  it('compares recovery cues by adverse-event subject', () => {
+    expect(
+      checkRecoveryContradiction(
+        '발진은 호전되었으나 두통의 회복 여부 미상으로 Possible로 평가합니다.',
+        true,
+      ),
+    ).toHaveLength(0);
+    expect(
+      checkRecoveryContradiction(
+        '발진은 호전되었으나 회복 여부 미상으로 Possible로 평가합니다.',
+        true,
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('does not use a negated symptom in the source as an anchor', () => {
+    const negated = checkUnanchoredSymptoms(
+      '복통은 없었고 소화불량이 발생하였다.',
+      '복통과 소화불량이 발생하였다.',
+      ['소화불량'],
+    );
+    expect(negated).toHaveLength(1);
+    expect(negated[0]).toContain('복통');
+
+    const negatedSynonym = checkUnanchoredSymptoms(
+      '가려움이 없었고 두드러기가 발생하였다.',
+      '소양감과 두드러기가 발생하였다.',
+      ['두드러기'],
+    );
+    expect(negatedSynonym).toHaveLength(1);
+    expect(negatedSynonym[0]).toContain('소양감');
   });
 
   it('does not flag dose reduction as recovery improvement', () => {

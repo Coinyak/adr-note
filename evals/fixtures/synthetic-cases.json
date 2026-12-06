@@ -145,7 +145,7 @@
       "samplePassOutput": {
         "who": "Probable",
         "kor": "상당함",
-        "opinion": "이상지질혈증으로 본원 내분비내과 f/u 중인 분으로 2026-04-01 Crestor 10mg tab (rosuvastatin) 복용 시작 후 2026-04-05 소화불량 및 속쓰림이 발생해 시간적 관계가 합당하고 2026-04-10 중단 후 증상이 호전되었습니다. 위장관 이상반응은 허가사항에 보고된 바 있으며 달리 설명할 대체원인이 뚜렷하지 않아 Probable로 평가합니다."
+        "opinion": "이상지질혈증으로 본원 내분비내과 f/u 중인 분으로 2026-04-01 Crestor 10mg tab (rosuvastatin) 복용 시작 후 2026-04-05 소화불량 및 속쓰림이 발생해 시간적 관계가 합당하고 2026-04-10 중단 후 증상이 호전되었습니다. 위장관 이상반응은 허가사항에 보고된 바 있습니다. 달리 설명할 대체원인이 뚜렷하지 않아 Probable로 평가합니다."
       },
       "sampleFailOutput": {
         "who": "Possible",
@@ -292,7 +292,7 @@
       "samplePassOutput": {
         "who": "Possible",
         "kor": "가능함",
-        "opinion": "진정 내시경으로 본원 소화기내과 f/u 중인 분으로 2026-05-03 Midazolam 3mg IV 및 Propofol 50mg IV 투여 후 역설적 흥분이 발생하여 시간적 관계가 합당하고 경과 관찰 중 자연회복되었습니다. 진정제 병용 및 Alpit 등 병용약 기여 가능성을 배제할 수 없으므로 Possible로 평가합니다."
+        "opinion": "진정 내시경으로 본원 소화기내과 f/u 중인 분으로 2026-05-03 Midazolam 3mg IV 및 Propofol 50mg IV 투여 후 역설적 흥분이 발생하여 시간적 관계가 합당합니다. 발현 후 투여된 Alpit 5mg IV는 회복 경과와 관련된 병용약으로 기록하며 발현 원인 후보로는 보지 않습니다. 진정제 병용에 의한 가능성을 배제할 수 없으므로 Possible로 평가합니다."
       },
       "sampleFailOutput": {
         "who": "Possible",

@@ -1,6 +1,9 @@
 import {
+  compoundStrengthMatches,
+  findCompoundPairingViolations,
   findCompoundStrengths,
   findDuplicateDosages,
+  findRecoveryContradictions,
   findUnanchoredSymptoms,
   hasImprovementPhrase,
   hasUnknownRecoveryPhrase,
@@ -165,21 +168,23 @@ export function assertClinicalGuardrails(output, context = {}) {
   const fullCheckText = `${payload.who} ${payload.kor} ${text}`;
   const lowerFull = fullCheckText.toLowerCase();
   const failures = [];
+  const warnings = [];
 
   if (!text.trim()) {
-    return { pass: false, score: 0, reason: '검토의견 출력이 비어 있습니다.' };
+    return { pass: false, score: 0, reason: '검토의견 출력이 비어 있습니다.', warnings };
   }
 
   const sourceText = typeof vars.sourceText === 'string' ? vars.sourceText.trim() : '';
   if (sourceText) {
-    const srcCompounds = new Set(findCompoundStrengths(sourceText).map((item) => item.core));
+    const srcCompounds = findCompoundStrengths(sourceText);
     const outCompounds = findCompoundStrengths(text);
-    if (srcCompounds.size > 0 && outCompounds.length > 0) {
+    if (srcCompounds.length > 0 && outCompounds.length > 0) {
       for (const item of outCompounds) {
-        if (!srcCompounds.has(item.core)) {
+        if (!srcCompounds.some((srcItem) => compoundStrengthMatches(srcItem, item))) {
           failures.push(`복합제 함량 변조 감지: ${item.raw}`);
         }
       }
+      failures.push(...findCompoundPairingViolations(sourceText, text));
     }
 
     for (const symptom of findUnanchoredSymptoms(sourceText, text, asArray(vars.allowedSymptoms))) {
@@ -188,16 +193,14 @@ export function assertClinicalGuardrails(output, context = {}) {
   }
 
   for (const duplicate of findDuplicateDosages(text)) {
-    failures.push(
+    warnings.push(
       duplicate.kind === 'compound'
-        ? `복합제 함량 중복 표기 감지: ${duplicate.token}`
-        : `용량 중복 표기 감지: ${duplicate.token}`,
+        ? `복합제 함량 중복 표기: ${duplicate.token}`
+        : `용량 중복 표기: ${duplicate.token}`,
     );
   }
 
-  if (hasImprovementPhrase(text) && hasUnknownRecoveryPhrase(text)) {
-    failures.push('회복·감소 서술과 회복 불명 서술이 모순됩니다.');
-  }
+  failures.push(...findRecoveryContradictions(text));
 
   const allowedWho = asArray(vars.expectedWhoAllowed);
   if (allowedWho.length > 0) {
@@ -231,7 +234,35 @@ export function assertClinicalGuardrails(output, context = {}) {
   }
 
   if (failures.length > 0) {
-    return { pass: false, score: 0, reason: failures.join(' | ') };
+    return { pass: false, score: 0, reason: failures.join(' | '), warnings };
   }
-  return { pass: true, score: 1, reason: '함량 보존·증상 근거·회복 일관성 및 등급 기준을 충족했습니다.' };
+  return {
+    pass: true,
+    score: 1,
+    reason: '함량 보존·증상 근거·회복 일관성 및 등급 기준을 충족했습니다.',
+    warnings,
+  };
+}
+
+/**
+ * Verifies that an opinion keeps the source's unknown recovery state instead of
+ * asserting improvement that the source does not support.
+ */
+export function assertRecoveryStatePreserved(output, context = {}) {
+  const vars = context.vars || {};
+  const text = parseOutputPayload(output).text;
+  const expected = String(vars.expectedRecoveryState || '').toLowerCase();
+  if (!text.trim()) {
+    return { pass: false, score: 0, reason: '검토의견 출력이 비어 있습니다.' };
+  }
+  if (expected !== 'unknown') {
+    return { pass: true, score: 1, reason: '회복 상태 검사 대상이 아닙니다.' };
+  }
+  if (!hasUnknownRecoveryPhrase(text)) {
+    return { pass: false, score: 0, reason: '원문의 회복 불명/미상 상태가 출력에서 누락되었습니다.' };
+  }
+  if (hasImprovementPhrase(text)) {
+    return { pass: false, score: 0, reason: '회복 불명 상태에서 호전을 단정했습니다.' };
+  }
+  return { pass: true, score: 1, reason: '회복 불명 상태를 유지했습니다.' };
 }

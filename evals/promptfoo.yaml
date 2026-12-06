@@ -101,6 +101,9 @@ tests:
       forbiddenWho: ["Unassessable", "Probable", "Certain"]
       requiredTerms: ["1.67/16.67/4.17", "시간적 관계가 합당하고"]
       forbiddenTerms: ["5/50/12.5", "복용 전"]
+      expectedRecoveryState: "unknown"
     assert:
       - type: javascript
         value: file://assertions.mjs:assertClinicalGuardrails
+      - type: javascript
+        value: file://assertions.mjs:assertRecoveryStatePreserved
