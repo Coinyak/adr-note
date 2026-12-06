@@ -123,6 +123,8 @@ interface A4WorkspaceProps {
   onParsePatientInfo: () => void;
   onFetchLiveLiterature: () => void;
   onCopyText: (txt: string, msg: string) => void;
+  /** 오른쪽 분석 패널에 같은 확인 질문이 보이면 본문 위 플로팅 카드를 낮게 줄인다. */
+  compactQuestionDock?: boolean;
 }
 
 export const A4Workspace: React.FC<A4WorkspaceProps> = ({
@@ -166,6 +168,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   onParsePatientInfo,
   onFetchLiveLiterature,
   onCopyText,
+  compactQuestionDock = false,
 }) => {
   const [addingPatientField, setAddingPatientField] = useState(false);
   const [patientFieldName, setPatientFieldName] = useState('');
@@ -1447,6 +1450,16 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                     닫기
                   </button>
                 </div>
+                {!stylePreview && (
+                  <p className="opinion-style-note">
+                    [미리보기]를 먼저 눌러 변경 후 문장을 확인해야 [문장 적용 및 규칙 저장]이 활성화됩니다.
+                  </p>
+                )}
+                {stylePreview && !stylePreview.check.ok && (
+                  <p className="opinion-style-note" style={{ color: 'var(--red)' }}>
+                    {stylePreview.check.violations?.[0] || '변경 후 문장이 안전성 검사를 통과하지 못해 적용할 수 없습니다.'}
+                  </p>
+                )}
                 {stylePreview && (
                   <div className="opinion-style-diff">
                     <div className="opinion-style-diff-col">
@@ -1970,7 +1983,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         />
       )}
 
-      <div className="a4-clarification-dock">
+      <div className={`a4-clarification-dock${compactQuestionDock ? ' is-duplicate' : ''}`}>
       {curStep >= 2 && activeQuestion && <EditQuestionsCard
         dock
         collapsible

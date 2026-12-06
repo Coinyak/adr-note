@@ -146,6 +146,20 @@ test('narrow workspace keeps actions usable with long Korean content', async ({ 
 });
 
 
+test('920×680 keeps the review CTA and chat column inside the viewport', async ({ page }, info) => {
+  await page.setViewportSize({ width: 920, height: 680 });
+  const unexpected = await prepare(page);
+  await page.getByTestId('home-new-doc').click();
+  await page.getByRole('button', { name: '② 첨삭', exact: true }).click();
+  const reviewCta = page.getByRole('button', { name: '리뷰로 →', exact: true });
+  await expect(reviewCta).toBeVisible();
+  await insideViewport(reviewCta);
+  await insideViewport(page.locator('#chatPane'));
+  await insideViewport(page.locator('#rightPane'));
+  await page.screenshot({ path: info.outputPath('workspace-920x680.png') });
+  expect(unexpected).toEqual([]);
+});
+
 test('AI writing preview requires acceptance and blocks stale drafts', async ({ page }, info) => {
   const unexpected = await prepare(page);
   await page.evaluate(() => { (window as any).__browserTestWriting = true; });

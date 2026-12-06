@@ -199,6 +199,21 @@ describe('local chat actions', () => {
     ).toBeNull();
   });
 
+  test('does not hijack long EMR paste with 시점·확인·빈칸 words into local lookups', () => {
+    const longEmr = [
+      '2026-09-11 S상결장 게실염으로 복강경 전방절제술 시행. 수술 후 PCA-FENTANYL 투여 중 09:50경 식은땀 발생하여 주입 중단.',
+      '10:02 FNT line clamping, 10:30 subsided, 11:20 재발, 15:07 소실. 9/13 BT 38.2, PR 140, sinus tachycardia 확인.',
+      '확인 결과 발현 시점은 수술 후 2일째이며 빈칸 항목이 일부 남아 있음. 날짜가 맞는지 확인 필요.',
+      '경과기록: 09:50 발한, 10:30 호전, 11:20 재발, 15:07 소실. 병용약 tramadol, propacetamol, acetaminophen.',
+    ].join('\n');
+    expect(resolveLocalChatAction(longEmr, rules, SAMPLE_CASES[0])).toBeNull();
+    expect(resolveLocalChatAction(longEmr, rules, SAMPLE_CASES[0], ['존댓말로 써줘.'])).toBeNull();
+
+    // 같은 단어가 들어 있어도 짧은 읽기 전용 조회는 계속 동작한다.
+    expect(resolveLocalChatAction('날짜가 맞는지도 봐줘.', [], SAMPLE_CASES[0])?.meta).toBe('날짜 확인');
+    expect(resolveLocalChatAction('현재 작성 규칙이 뭐야?', rules, SAMPLE_CASES[0])?.meta).toBe('작성 규칙');
+  });
+
   test('handles messy EMR dates, excludes clinical ratios, and answers combined blank+date checks', () => {
     const messyCase = {
       ...SAMPLE_CASES[0],

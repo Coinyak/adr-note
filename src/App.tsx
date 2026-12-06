@@ -11,7 +11,7 @@ import { readSettingsBundle, useAppSettings } from './workspace/useAppSettings';
 import { useOpinionStyleRules } from './workspace/useOpinionStyleRules';
 import { useAiWorkflow, type PendingMascotWork } from './workspace/useAiWorkflow';
 import { usePhiGate } from './workspace/usePhiGate';
-import { buildPairEvalsForCase, drugNameMatches } from './workspace/pairEvaluation';
+import { buildPairEvalsForCase, drugNameMatches, representativePairForPanel } from './workspace/pairEvaluation';
 import { UpdatePrompt } from './components/AppUpdate';
 import { A4Workspace } from './components/A4Workspace';
 import { ChatPane } from './components/ChatPane';
@@ -23,6 +23,7 @@ import { RightPanel } from './components/RightPanel';
 import { TopHeader } from './components/TopHeader';
 import { createBlankCase, DEFAULT_REPORT_CONFIG, SAMPLE_CASES } from './data/seedCases';
 import { evaluateCausalitySafe, loadCasesSafe, saveStyleRulesSafe } from './services/tauriBridge';
+import { appendChatQuote } from './utils/chatComposer';
 import { captureWritingAnchor } from './utils/writingNotes';
 import { useTransientValue } from './workspace/useTransientValue';
 import './styles/app.css';
@@ -63,6 +64,8 @@ import {
   deriveClinicalFacts,
   enrichChecklistItems,
   evaluateFactsLocalFallback,
+  extractWhoKey,
+  reconcileAdrSeverity,
 } from './utils/evalChecklist';
 
 function getSavedWorkflowStep(c: AdrCase): WorkflowStep {
@@ -509,7 +512,9 @@ export const App: React.FC = () => {
     extraPatch?: Partial<AdrCase>,
     opts?: { recomputePairs?: boolean; onProgress?: (message: string) => void }
   ): Promise<AdrCase> => {
-    const merged: AdrCase = { ...targetCase, ...extraPatch };
+    // 표의 비중대 표기가 본문의 객관적 중대성 근거(ANC<500·무과립구증·역격리 등)와
+    // 어긋나면 규칙 평가 전에 행 값을 먼저 맞춘다.
+    const merged: AdrCase = reconcileAdrSeverity({ ...targetCase, ...extraPatch });
     const facts = deriveClinicalFacts(merged);
     if (!facts) {
       return {
@@ -561,12 +566,43 @@ export const App: React.FC = () => {
           }))
         : merged.evalSummary.pairEvals
     );
+    // 상단 판정 카드는 사례 대표값 하나를 보여 준다. 쌍별 등급이 있는데 카드가 규칙 계산값을
+    // 그대로 쓰면 같은 보고서에서 상단과 쌍별 표가 다른 등급으로 보인다.
+    // 단일 쌍이거나 모든 쌍의 등급이 같으면 대표 쌍을 쓰고, 등급이 섞이면 선택한
+    // 평가 기준으로 계산한 사례 대표값을 유지하고 쌍별 값은 목록에서 따로 본다.
+    // 단, 사례 규칙 판정이 평가불가(Unassessable)이면 이전 쌍 등급으로 덮어쓰지 않고
+    // CTCAE·중대성 요약은 전체 사건 계산값을 유지하며, 총점과 문항 출처를 일치시킨다.
+    const computedWhoKey = extractWhoKey(computed.who);
+    const rawRepresentative = computedWhoKey !== null ? representativePairForPanel(nextPairEvals) : null;
+    const representative =
+      rawRepresentative && (computedWhoKey !== 'Unassessable' || extractWhoKey(rawRepresentative.who) === 'Unassessable')
+        ? rawRepresentative
+        : null;
+    const panelSummary = representative
+      ? {
+          who: representative.who,
+          kor: representative.kor,
+          naranjo: representative.naranjo,
+          ctcae: computed.ctcae,
+          emrBox: computed.emrBox,
+          korItems: representative.korItems?.length
+            ? representative.korItems
+            : representative.source !== 'ai' || representative.kor === computed.kor
+              ? computed.korItems
+              : undefined,
+          naranjoItems: representative.naranjoItems?.length
+            ? representative.naranjoItems
+            : representative.source !== 'ai' || representative.naranjo === computed.naranjo
+              ? computed.naranjoItems
+              : undefined,
+        }
+      : computed;
     return rebuildCaseTexts(
       {
         ...merged,
         evalSummary: {
           ...merged.evalSummary,
-          ...computed,
+          ...panelSummary,
           conditions: nextConditions,
           pairEvals: nextPairEvals,
           whoChecks: undefined,
@@ -620,6 +656,7 @@ export const App: React.FC = () => {
     reviewError,
     reviewGate,
     cancelReviewGate,
+    cancelAllWork,
     resolveReviewGate,
     pendingMascotWork,
     startMascotWork,
@@ -955,7 +992,7 @@ export const App: React.FC = () => {
           activityLines={visibleMascotWork?.lines}
           activityError={reviewError}
           onCancel={() => {
-            visibleMascotWork?.controller.abort();
+            cancelAllWork();
             showToast('작업을 중단하고 있습니다.');
           }}
           threads={chatThreads}
@@ -1024,6 +1061,7 @@ export const App: React.FC = () => {
           onRunReview={() => { void runReview(); }}
           onAnswerEditQuestion={handleAnswerEditQuestion}
           onApplyAnswer={handleApplyAnswer}
+          compactQuestionDock={rightOpen}
           editBusy={editBusy}
           reviewBusy={reviewBusy}
           onApplyFix={(id) =>
@@ -1205,7 +1243,7 @@ export const App: React.FC = () => {
               };
               return applyAllStructuredProposals(withFixes);
             }, true);
-            showToast('첨삭·구조화 제안을 모두 적용했습니다.');
+            showToast('표·문장 첨삭 제안을 모두 적용했습니다. 본문 정리본은 [정리본 적용]으로 따로 반영됩니다.');
           }}
           onUndoAllFixes={() => {
             updateCurCase((p) => ({
@@ -1235,6 +1273,18 @@ export const App: React.FC = () => {
           onAnswerEditQuestion={handleAnswerEditQuestion}
           onApplyAnswer={handleApplyAnswer}
           onFinishClarifications={() => updateCurCase(p => ({ ...p, clarificationEnding: { basis: clarificationBasis(p), status: reviewClarificationGaps(p).length ? 'unconfirmed' : 'verified', gaps: reviewClarificationGaps(p) } }), true)}
+          onDeferOpenQuestions={() => {
+            updateCurCase((p) => {
+              const items = normalizeClarificationQuestions(p.editQuestionItems, p.editQuestions);
+              const next = items.map((q) => (
+                q.status === 'open' || q.status === 'reopened' || q.status === 'deferred'
+                  ? { ...q, status: 'deferred' as const, resolved: false }
+                  : q
+              ));
+              return { ...p, editQuestionItems: next, editQuestions: next.map((q) => q.question) };
+            }, true);
+            showToast('남은 확인 질문을 보류했습니다. 우측 패널에서 다시 확인할 수 있습니다.');
+          }}
           onRerunEditWithAnswers={handleRerunEditWithAnswers}
           onRejectProposal={(id) =>
             updateCurCase((p) => ({
@@ -1277,14 +1327,30 @@ export const App: React.FC = () => {
               },
             }))
           }
-          onApplyMeddraTerm={(term, code) => {
+          onApplyMeddraTerm={(term, code, targetRowIdx) => {
             updateCurCase((p) => {
               const hasMeddra = p.meddra.some((m) => m.code === code);
               const nextMeddra = hasMeddra ? p.meddra : [{ ko: term, en: term, code }, ...p.meddra];
+              const normalizedTerm = term.trim().toLowerCase();
+              const resolvedIdx =
+                targetRowIdx !== undefined && targetRowIdx >= 0 && targetRowIdx < p.adrRows.length
+                  ? targetRowIdx
+                  : (() => {
+                      const byCode = p.adrRows.findIndex((row) => row.meddra.trim() === code.trim());
+                      if (byCode >= 0) return byCode;
+                      return p.adrRows.findIndex(
+                        (row) =>
+                          isPlaceholderText(row.term) ||
+                          row.term.trim().toLowerCase() === normalizedTerm,
+                      );
+                    })();
               const nextAdrRows =
-                p.adrRows.length > 0
-                  ? p.adrRows.map((row, idx) => (idx === 0 ? { ...row, term, meddra: code } : row))
-                  : [{ term, meddra: code, startDate: '', endDate: '', timeNote: '', outcome: '회복되지 않음', sae: '비중대', action: '' }];
+                resolvedIdx >= 0
+                  ? p.adrRows.map((row, idx) => (idx === resolvedIdx ? { ...row, term, meddra: code } : row))
+                  : [
+                      ...p.adrRows,
+                      { term, meddra: code, startDate: '', endDate: '', timeNote: '', outcome: '회복되지 않음', sae: '비중대', action: '' },
+                    ];
               return { ...p, meddra: nextMeddra, adrRows: nextAdrRows };
             }, true);
             showToast(`MedDRA "${term}(${code})"을(를) 이상반응 표에 적용했습니다.`);
@@ -1307,13 +1373,7 @@ export const App: React.FC = () => {
               onClick={() => {
                 setChatOpen(true);
                 if (composerRef.current) {
-                  const span = document.createElement('span');
-                  span.className = 'chat-inline-quote';
-                  span.setAttribute('contenteditable', 'false');
-                  span.textContent = `"${selectionQuote.text}"`;
-                  composerRef.current.appendChild(span);
-                  composerRef.current.appendChild(document.createTextNode(' '));
-                  composerRef.current.focus();
+                  appendChatQuote(composerRef.current, selectionQuote.text);
                 }
                 setSelectionQuote(null);
               }}

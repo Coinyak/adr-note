@@ -162,6 +162,132 @@ function isExplicitUnknownAction(action?: string): boolean {
   return clean === '알 수 없음' || clean === '모름';
 }
 
+/** 본원 처방·투약 기록 없이 환자 진술만 있는 사례인지 확인한다. */
+export function hasNoLocalTreatmentRecord(detail: string): boolean {
+  const text = (detail || '').trim();
+  if (!text) return false;
+  if (/(?:본원|병원|원내)[^.\n]{0,24}(?:처방|투약|기록|이력)[^.\n]{0,12}(?:없|미확인|확인되지|확인할\s*수\s*없)/.test(text)) {
+    return true;
+  }
+  const hasLocalRecord =
+    /(?:본원|병원|원내)[^.\n]{0,24}(?:처방|투약|투여|기록|이력)[^.\n]{0,16}(?:확인|시행|투약됨|투여됨|처방됨|있음|내역)/.test(text);
+  if (hasLocalRecord) return false;
+  return (
+    /(?:환자|보호자)[^.\n]{0,12}(?:진술|말씀|구두)[^.\n]{0,20}(?:과거력|복용|발생)/.test(text) ||
+    /과거\s*타병원[^.\n]{0,30}(?:복용|투여)[^.\n]{0,20}진술/.test(text)
+  );
+}
+
+const CLAUSE_SPLIT_RE = /[\n\r;。；]+|\.(?!\d)/;
+
+/** 회복·해소가 본문에 명시되어 있는지 확인한다(중단 여부와 무관). */
+export function hasExplicitRecoveryEvidence(detail: string): boolean {
+  const text = (detail || '').trim();
+  if (!text) return false;
+  const recoveryKeyword = /호전|회복|해소|소실|완화|정상화|subsided|resolved|improved|normalized/i;
+  // "미회복 확인", "호전 없이 지속", "해소 안 됨", "not resolved"처럼 부정·미확인 문맥은 회복 근거로 쓰지 않는다.
+  const negativeContext =
+    /미회복|미호전|회복되지|호전되지|해소되지|소실되지|완화되지|정상화되지|호전\s*없|회복\s*없|해소\s*없|(?:호전|회복|해소|소실|완화|정상화)\s*(?:안\s*됨|안됨|못\s*함|못함|없음|않음|되지\s*않)|여부|미상|불명|부족|미확인|확인되지|not\s+resolved|no\s+improvement|unresolved/i;
+  return text
+    .split(/[\n\r,;，。；]+|\.(?!\d)/)
+    .map((clause) => clause.trim())
+    .filter(Boolean)
+    .some((clause) => recoveryKeyword.test(clause) && !negativeContext.test(clause));
+}
+
+const SEVERE_CLAUSE_NEGATION_RE =
+  /(?:없음|없다|없었|아님|아니|배제|제외|안\s*함|안됨|미시행|불필요|negative|ruled\s*out|\bno\s+(?:agranulocytosis|reverse\s+isolation|readmission|hospitalization|death|fatal))/i;
+const ANC_NEGATION_RE =
+  /(?:ANC|절대\s*호중구|호중구\s*수)[^.\n,;]{0,20}(?:정상|없음|없다|없었|아님|아니|배제|제외)/i;
+
+function parseLowAncInClause(clause: string): boolean {
+  if (ANC_NEGATION_RE.test(clause)) return false;
+  for (const match of clause.matchAll(/\bANC\b\s*(?:[:=]\s*)?([\d,]+(?:\.\d+)?)([^\n.;,)]{0,20})?/gi)) {
+    const rawValue = Number(match[1].replace(/,/g, ''));
+    if (!Number.isFinite(rawValue) || rawValue < 0) continue;
+    const unit = (match[2] || '').trim();
+    if (/^%/.test(unit)) continue;
+    const isKPerMicroliter =
+      /^(?:×|x|\*)\s*10\^?[39]\s*(?:\/\s*(?:u?l|µ?l|mm[3³])|l\b)?|^(?:k|thousand)\s*\/\s*(?:u?l|µ?l|mm[3³])/i.test(unit);
+    const isDirectPerMicroliter =
+      !unit ||
+      /^(?:\/\s*(?:u?l|µ?l|mcl|mm[3³])|cells?\s*\/\s*(?:u?l|µ?l|mm[3³])|(?:미만|이하|까지|로|으로|에서)(?:\s|$))/i.test(unit);
+    if (!isKPerMicroliter && !isDirectPerMicroliter) continue;
+    const scaled = isKPerMicroliter ? rawValue * 1000 : rawValue;
+    if (scaled < 500) return true;
+  }
+  return (
+    /ANC\s*[<≤]\s*500(?![\d,])/i.test(clause) ||
+    /ANC\s*[<≤]?\s*500\s*(?:미만|이하)/i.test(clause) ||
+    /절대\s*호중구[^.\n]{0,12}500\s*(?:미만|이하)|호중구\s*수[^.\n]{0,8}500\s*(?:미만|이하)/i.test(clause)
+  );
+}
+
+function clauseHasObjectiveSevereEvidence(clause: string): boolean {
+  if (!clause.trim()) return false;
+  if (parseLowAncInClause(clause)) return true;
+  const negatedTarget =
+    /(?:무과립구증|agranulocytosis|역격리|reverse\s*isolation|재입원|입원[^.\n]{0,12}(?:연장|지연))[^.\n]{0,16}(?:없|아님|불필요|배제|제외|미시행)/i;
+  if (negatedTarget.test(clause) || SEVERE_CLAUSE_NEGATION_RE.test(clause)) return false;
+  return (
+    /무과립구증|agranulocytosis/i.test(clause) ||
+    /역격리|reverse\s*isolation/i.test(clause) ||
+    /(?:입원[^.\n]{0,12}(?:연장|지연)|재입원|입원\s*(?:치료|관찰)\s*(?:필요|시행|권고))/.test(clause) ||
+    (/(?:G-?CSF|과립구\s*집락\s*자극)/i.test(clause) && /호중구|neutropenia|ANC/i.test(clause))
+  );
+}
+
+/**
+ * ANC<500·무과립구증·역격리·G-CSF·입원 연장처럼 객관적 중대성 근거가 본문에 있으면
+ * 표의 비중대 표기와 무관하게 의학적으로 중요한 중대 이상사례로 본다.
+ */
+export function hasObjectiveSevereEvidence(detail: string): boolean {
+  const text = (detail || '').trim();
+  if (!text) return false;
+  return text
+    .split(CLAUSE_SPLIT_RE)
+    .map((clause) => clause.trim())
+    .filter(Boolean)
+    .some((clause) => clauseHasObjectiveSevereEvidence(clause));
+}
+
+function hasObjectiveSevereEvidenceForTerm(detail: string, term: string, totalAdrCount: number): boolean {
+  if (totalAdrCount <= 1) return hasObjectiveSevereEvidence(detail);
+  const text = (detail || '').trim();
+  if (!text) return false;
+  const isNeutropeniaRow = /호중구|중성구|무과립구|백혈구|혈구|neutrop|agranulocyt|anc/i.test(term);
+  const termTokens = term
+    .split(/[\s,;/·()]+/)
+    .map((t) => t.trim().toLowerCase())
+    .filter((t) => t.length >= 2);
+  return text
+    .split(CLAUSE_SPLIT_RE)
+    .map((clause) => clause.trim())
+    .filter(Boolean)
+    .some((clause) => {
+      if (!clauseHasObjectiveSevereEvidence(clause)) return false;
+      const lowerClause = clause.toLowerCase();
+      if (isNeutropeniaRow && (/ANC|무과립구|agranulocyt|역격리|G-?CSF|호중구/i.test(clause))) {
+        return true;
+      }
+      return termTokens.some((tok) => lowerClause.includes(tok));
+    });
+}
+
+function hasNarrativeSeriousOutcome(detail: string): boolean {
+  const text = (detail || '').trim();
+  if (!text) return false;
+  return text
+    .split(CLAUSE_SPLIT_RE)
+    .map((clause) => clause.trim())
+    .filter(Boolean)
+    .some(
+      (clause) =>
+        !SEVERE_CLAUSE_NEGATION_RE.test(clause) &&
+        /(?:사망|생명\s*위협|생명을\s*위협|영구적\s*장애|선천성\s*기형|fatal|death|life[- ]threatening)/i.test(clause),
+    );
+}
+
 /**
  * 중단/감량 여부와 이상반응 회복 결과·본문 경과를 분리해
  * 호전 확인(true), 호전 없음 확인(false), 미상/해당 없음(null) 3상태로 도출한다.
@@ -241,20 +367,26 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
   // 중대성은 사건(행)마다 판단하고, 하나라도 중대하면 보고서 전체를 중대 보고로 표시한다.
   const saeFlags = c.adrRows.map((a) => a.sae.trim()).filter(Boolean);
   const saeHosp = saeFlags.some((s) => /입원/.test(s));
-  const saeMedImp = saeFlags.some((s) => !/비중대/.test(s) && /중대|사망|생명|장애|기형|입원/.test(s));
+  const saeMedImp =
+    saeFlags.some((s) => !/비중대/.test(s) && /중대|사망|생명|장애|기형|입원/.test(s)) ||
+    hasObjectiveSevereEvidence(c.detail);
+  // 본원 기록 없이 환자 진술만 있고 투여·발현 날짜도 없으면 시간적 선후관계를 확정하지 않는다.
+  const hasTemporalAnchor =
+    realSuspects.some((s) => s.startDate.trim()) || realAdrs.some((a) => a.startDate.trim());
+  const temporalUnknown = hasNoLocalTreatmentRecord(c.detail) && !hasTemporalAnchor;
   return {
-    temporalOk: realSuspects.length > 0 || realAdrs.length > 0 ? true : null,
+    temporalOk: temporalUnknown ? null : realSuspects.length > 0 || realAdrs.length > 0 ? true : null,
     dechallengeImproved,
     priorExposureAdr: null,
-    concomCanExplain: c.concomRows.filter((x) => !isPlaceholderText(x.drug)).length > 0 ? null : false,
-    nonDrugExplain: false,
+    concomCanExplain: temporalUnknown ? null : c.concomRows.filter((x) => !isPlaceholderText(x.drug)).length > 0 ? null : false,
+    nonDrugExplain: temporalUnknown ? null : false,
     labelStatus: c.evidence.length > 0 ? 'labeled' : 'unknown',
     rechallengeRecurred,
     specificTestPositive: null,
     placeboRecurred: null,
     toxicLevelDetected: null,
     doseDependent: null,
-    objectiveEvidence: c.detail.length > 30,
+    objectiveEvidence: temporalUnknown ? false : c.detail.length > 30,
     delayedAfterStop: /퇴원|지연|수일/.test(c.detail),
     firstDoseIrr: /주입관련반응|\bIRR\b|infusion[- ]related/i.test(`${c.title} ${c.detail}`),
     ctcaeGrade: 0,
@@ -287,32 +419,42 @@ export function deriveClinicalFactsForPair(
         : null;
   const startS = suspect?.startDate?.trim();
   const startA = adr.startDate?.trim();
+  const noLocalRecord = hasNoLocalTreatmentRecord(c.detail);
   const temporalOk =
     startS && startA
       ? startS <= startA
-      : startS && !startA && adr.outcome.trim() === '모름'
+      : noLocalRecord && !startS && !startA
         ? null
-        : true;
+        : startS && !startA && adr.outcome.trim() === '모름'
+          ? null
+          : true;
+  // 본원 기록 없이 환자 진술만 있고 투여·발현 날짜 근거가 없으면
+  // 본문 길이만으로 Naranjo Q10 객관적 증거(+1)나 대체원인 없음(+2)을 주지 않는다.
+  const hearsayOnly = noLocalRecord && !startS && !startA;
+  const objectiveEvidence = hearsayOnly ? false : c.detail.length > 30;
   const drugBase = (suspect?.drug || '').split(/[+(,\s]/)[0].trim().toLowerCase();
   const labelHit = drugBase
     ? c.evidence.some((e) => `${e.drug} ${e.role}`.toLowerCase().includes(drugBase))
     : false;
   const sae = adr.sae || '';
   const saeHosp = /입원/.test(sae);
-  const saeMedImp = !/비중대/.test(sae) && /중대|사망|생명|장애|기형|입원/.test(sae);
+  const activeAdrCount = c.adrRows.filter((r) => !isPlaceholderText(r.term)).length || c.adrRows.length;
+  const saeMedImp =
+    (!/비중대/.test(sae) && /중대|사망|생명|장애|기형|입원/.test(sae)) ||
+    hasObjectiveSevereEvidenceForTerm(c.detail, adr.term, activeAdrCount);
   return {
     temporalOk,
     dechallengeImproved,
     priorExposureAdr: null,
-    concomCanExplain: c.concomRows.filter((x) => !isPlaceholderText(x.drug)).length > 0 ? null : false,
-    nonDrugExplain: false,
+    concomCanExplain: hearsayOnly ? null : c.concomRows.filter((x) => !isPlaceholderText(x.drug)).length > 0 ? null : false,
+    nonDrugExplain: hearsayOnly ? null : false,
     labelStatus: labelHit ? 'labeled' : 'unknown',
     rechallengeRecurred,
     specificTestPositive: null,
     placeboRecurred: null,
     toxicLevelDetected: null,
     doseDependent: null,
-    objectiveEvidence: c.detail.length > 30,
+    objectiveEvidence,
     delayedAfterStop: /퇴원|지연|수일/.test(c.detail),
     firstDoseIrr: /주입관련반응|infusion[- ]related|주입\s*반응/i.test(`${adr.term} ${c.title} ${c.detail}`),
     ctcaeGrade: 0,
@@ -851,6 +993,47 @@ export function buildDefaultSaeItems(curCase: AdrCase): SaeCriterionCheck[] {
       ? `${ctx.adrNames} 경과·조치(${ctx.adrActionText || '중대 이상사례'}) 기준 해당 (15일 신속보고 검토)`
       : '해당 없음 (비중대 경과)',
   }));
+}
+
+/**
+ * 본문에 ANC<500·무과립구증·역격리·G-CSF 같은 객관적 근거가 있으면
+ * 비중대로 남아 있는 이상반응 행을 의학적으로 중요한 중대 이상사례로 올린다.
+ */
+export function reconcileAdrSeverity(c: AdrCase): AdrCase {
+  if (!hasObjectiveSevereEvidence(c.detail)) return c;
+  // 중대성은 사건별로 연결된 객관적 근거가 있는 행만 승격한다.
+  const activeCount = c.adrRows.filter((row) => !isPlaceholderText(row.term)).length || c.adrRows.length;
+  let changed = false;
+  const adrRows = c.adrRows.map((row) => {
+    const sae = row.sae.trim();
+    if (sae && sae !== '비중대') return row;
+    if (!hasObjectiveSevereEvidenceForTerm(c.detail, row.term, activeCount)) return row;
+    changed = true;
+    return { ...row, sae: '중대 (의학적으로 중요)' };
+  });
+  return changed ? { ...c, adrRows } : c;
+}
+
+/**
+ * 표·본문 어디에도 중대 근거가 없는데 검토의견이 `[중대한 이상사례]`로 시작하면
+ * 같은 보고서 안에서 중대성 표기와 검토의견이 충돌하므로 해당 표기만 제거한다.
+ */
+export function reconcileOpinionSeverity(opinion: string, c: AdrCase): string {
+  const text = opinion || '';
+  if (!text || !/\[\s*중대한\s*이상사례\s*\]/.test(text)) return text;
+  const anySerious =
+    c.adrRows.some((row) => {
+      const sae = row.sae.trim();
+      return Boolean(sae) && sae !== '비중대';
+    }) ||
+    hasObjectiveSevereEvidence(c.detail) ||
+    hasNarrativeSeriousOutcome(c.detail);
+  if (anySerious) return text;
+  return text
+    .replace(/\[\s*중대한\s*이상사례\s*\]/g, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 /** Builds sensitivity/shift explanations displayed in RightPanel "판단 기준별 변동 조건". */

@@ -206,6 +206,7 @@ export interface PatientInfoSet {
 export interface AdrRow {
   term: string;
   meddra: string;
+  meddraLabel?: string;
   startDate: string;
   endDate: string;
   timeNote: string;
