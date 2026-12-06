@@ -1,4 +1,5 @@
 import type { CitationAuditItem, LiteratureItem } from '../types/adr';
+import { looksLikeLongClinicalPaste } from './chatActions';
 import { BUILTIN_KO_EN_GENERIC_MAP } from './drugQuery';
 
 export interface MedicalSource { label: string; url?: string }
@@ -28,7 +29,18 @@ export function collectMedicalSourceTerms(text: string): { drug?: string; reacti
 
 export function isMedicalQuestion(text: string): boolean {
   if (/(?:리뷰|첨삭|검토|교정|작성|정리|요약|반영|수정|판정|평가)(?:를|을)?\s*(?:해\s*(?:줘|주세요|주십시오)|진행해|실행해|부탁해|시작해|돌려)/.test(text)) return false;
-  return collectMedicalSourceTerms(text).medical && /[?？]|무엇|뭐|어떤|왜|어떻게|무슨|이란|설명|알려|인가|나요|는지|었어|일까/i.test(text);
+  // 긴 EMR·경과기록 안의 서술에는 '설명', '?', '는지', '알려' 같은 표현이 섞이기 쉽다.
+  // 단, 장문 발췌 끝에 명시적 질문 줄이 붙은 경우에는 마지막 2줄의 질문 의도를 우선 보호한다.
+  const questionCue = /[?？]|무엇|뭐|어떤|왜|어떻게|무슨|이란|설명|알려|인가|나요|는지|었어|일까/i;
+  if (looksLikeLongClinicalPaste(text)) {
+    const tail = text.trim().split(/\r?\n/).slice(-2).join('\n');
+    const explicitTailQuestion =
+      /[?？]\s*$/.test(tail.trim()) ||
+      /(?:이|현재|해당)\s*(?:보고서|문서|사례|본문)[^.\n]{0,20}(?:왜|어떻게|무엇|무슨|알려|설명)/.test(tail);
+    if (!explicitTailQuestion) return false;
+    return collectMedicalSourceTerms(tail).medical || /보고서|문서|사례|발진|부작용|이상반응|약물/.test(tail);
+  }
+  return collectMedicalSourceTerms(text).medical && questionCue.test(text);
 }
 
 export function safeMedicalSourceUrl(url?: string): string | undefined {

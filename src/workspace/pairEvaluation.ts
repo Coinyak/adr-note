@@ -8,6 +8,7 @@ import {
   deriveClinicalFactsForPair,
   enrichChecklistItems,
   evaluateFactsLocalFallback,
+  extractWhoKey,
 } from '../utils/evalChecklist';
 
 /**
@@ -15,6 +16,67 @@ import {
  * AI가 준 등급이 있으면 그 값으로 덮되, 중대성·결과는 항상 adrRows의 값을 써서
  * 표·타임라인·채팅·검토의견이 한 값으로 일치하게 한다.
  */
+function pairKey(term: string, drug: string): string {
+  const norm = (value: string) => value.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
+  return `${norm(term)}::${norm(drug)}`;
+}
+
+/**
+ * 같은 (의심약, 이상반응) 쌍이 교차곱이나 중복 AI 응답으로 여러 번 생기면
+ * 표·검토의견이 같은 사건을 여러 건으로 오인하므로 하나만 남긴다.
+ */
+export function dedupePairEvals(pairs: PairEval[]): PairEval[] {
+  const seen = new Set<string>();
+  const out: PairEval[] = [];
+  for (const pair of pairs) {
+    const key = pairKey(pair.term, pair.drug);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(pair);
+  }
+  return out;
+}
+
+const WHO_RANK: Record<string, number> = {
+  Certain: 5,
+  Probable: 4,
+  Possible: 3,
+  Conditional: 2,
+  Unlikely: 1,
+  Unassessable: 0,
+};
+
+/** 상단 판정 카드가 쌍별 표와 어긋나지 않도록 사례 대표 쌍 하나를 고른다. */
+export function representativePairEval(pairs: PairEval[]): PairEval | null {
+  if (pairs.length === 0) return null;
+  const rank = (pair: PairEval): number => {
+    const key = Object.keys(WHO_RANK).find((candidate) => pair.who.includes(candidate));
+    return key ? WHO_RANK[key] : -1;
+  };
+  return pairs.reduce((best, pair) => (rank(pair) > rank(best) ? pair : best), pairs[0]);
+}
+
+function koreanGradeKey(kor: string): string {
+  const match = (kor || '').match(/(Certain|Probable|Possible|Unlikely|Conditional|Unassessable)/i);
+  return match ? match[1].toLowerCase() : (kor || '').trim().toLowerCase();
+}
+
+/**
+ * 상단 판정 카드는 대표값 하나만 보여 준다.
+ * - 쌍이 하나면 그 쌍의 등급을 그대로 쓴다.
+ * - 여러 쌍이어도 WHO-UMC·한국형 등급이 모두 같으면(만장일치) 대표 쌍을 쓴다.
+ * - 등급이 섞여 있으면 null을 돌려 호출부가 선택한 기준 계산값을 유지하게 한다.
+ */
+export function representativePairForPanel(pairs: PairEval[]): PairEval | null {
+  if (pairs.length === 0) return null;
+  if (pairs.length === 1) return representativePairEval(pairs);
+  const whoKeys = pairs.map((pair) => extractWhoKey(pair.who));
+  if (whoKeys.some((key) => key === null)) return null;
+  const uniformWho = new Set(whoKeys).size === 1;
+  const uniformKor = new Set(pairs.map((pair) => koreanGradeKey(pair.kor))).size === 1;
+  return uniformWho && uniformKor ? representativePairEval(pairs) : null;
+}
+
 export function drugNameMatches(name: string, query: string): boolean {
   const value = name.toLowerCase();
   const needle = query.trim().toLowerCase();
@@ -72,21 +134,28 @@ export async function buildPairEvalsForCase(
               : buildDefaultNaranjoItems(facts, sliceCase),
           }
         : evaluateFactsLocalFallback(facts, policy, sliceCase);
+      // '미평가'는 AI가 값을 주지 않았다는 뜻이고, 전언·기록 미확인 사례(Unassessable)에서는
+      // 이전 저장된 일반 등급을 재사용하지 않는다.
+      const unassessablePair = facts.temporalOk === null && facts.objectiveEvidence === false && extractWhoKey(computed.who) === 'Unassessable';
+      const aiWho = !unassessablePair && aiPair?.who && aiPair.who !== '미평가' ? aiPair.who : '';
+      const aiKor = !unassessablePair && aiPair?.kor && aiPair.kor !== '미평가' ? aiPair.kor : '';
+      const aiNaranjo = !unassessablePair && aiPair?.naranjo && aiPair.naranjo !== '미평가' ? aiPair.naranjo : '';
+      const aiCtcae = aiPair?.ctcae && aiPair.ctcae !== '미평가' ? aiPair.ctcae : '';
       out.push({
         id: `pair_${i}_${out.length}_${adr.term}`,
         term: adr.term,
         drug: suspect?.drug.trim() || '',
-        who: suspect ? (aiPair?.who || computed.who) : '미평가',
-        kor: suspect ? (aiPair?.kor || computed.kor) : '미평가',
-        naranjo: suspect ? (aiPair?.naranjo || computed.naranjo) : '미평가',
-        ctcae: aiPair?.ctcae || computed.ctcae,
+        who: suspect ? (aiWho || computed.who) : '미평가',
+        kor: suspect ? (aiKor || computed.kor) : '미평가',
+        naranjo: suspect ? (aiNaranjo || computed.naranjo) : '미평가',
+        ctcae: aiCtcae || computed.ctcae,
         sae: adr.sae,
         outcome: adr.outcome,
-        source: aiPair && Boolean(aiPair.who || aiPair.kor || aiPair.naranjo || aiPair.ctcae) ? 'ai' : 'rule',
-        korItems: aiPair?.korItems?.length ? aiPair.korItems : aiPair?.kor || !suspect ? undefined : computed.korItems,
-        naranjoItems: aiPair?.naranjoItems?.length ? aiPair.naranjoItems : aiPair?.naranjo || !suspect ? undefined : computed.naranjoItems,
+        source: aiWho || aiKor || aiNaranjo || aiCtcae ? 'ai' : 'rule',
+        korItems: aiKor ? (aiPair?.korItems?.length ? aiPair.korItems : undefined) : (!suspect ? undefined : computed.korItems),
+        naranjoItems: aiNaranjo ? (aiPair?.naranjoItems?.length ? aiPair.naranjoItems : undefined) : (!suspect ? undefined : computed.naranjoItems),
       });
     }
   }
-  return out;
+  return dedupePairEvals(out);
 }

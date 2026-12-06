@@ -1,5 +1,6 @@
 import type { AdrCase, KopsWarning, MetaField, ReportConfig } from '../types/adr';
 import { classifyChatIntent } from './chatPrompt';
+import { hasExplicitRecoveryEvidence } from './evalChecklist';
 
 export function formatDateDigits(raw: string): string {
   const digits = (raw || '').replace(/\D/g, '').slice(0, 8);
@@ -143,8 +144,11 @@ export function buildLocalProseOpinion(c: AdrCase, reportConfig: ReportConfig): 
     const reactionText = reactionNames.length > 0 ? reactionNames.join('·') : '이상반응';
     const outcomes = c.adrRows.map((r) => r.outcome.trim()).filter(Boolean);
     const hasStopped = c.suspectRows.some((r) => r.action.includes('투여중지'));
+    // 표의 결과 칸이 비어 있어도 본문에 해소·회복 경과가 있으면 "정보 부족"으로 서술하지 않는다.
+    const detailShowsRecovery = hasExplicitRecoveryEvidence(c.detail);
     const allRecovered = outcomes.length > 0 && outcomes.every((o) => o === '회복됨');
-    const anyImproving = outcomes.some((o) => o === '회복됨' || o === '회복중');
+    const anyImproving =
+      outcomes.some((o) => o === '회복됨' || o === '회복중') || (outcomes.length === 0 && detailShowsRecovery);
     if (allRecovered) {
       segs.push(
         `${suspectText} 투여 후 ${reactionText} 증상이 발현한 사례로, ${hasStopped ? '투여 중지 및 처치 후 ' : ''}회복된 경과를 보여 시간적 선후관계가 타당함`

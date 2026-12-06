@@ -67,6 +67,14 @@ function lastEntry(entries: FlowEntry[]): FlowEntry | undefined {
   return entries[entries.length - 1];
 }
 
+/**
+ * 작업이 끝난 뒤 이전 진행 문구가 계속 `진행 중`처럼 보이지 않도록
+ * 남아 있는 running 항목을 완료/실패/취소 상태로 마감한다.
+ */
+function settleRunningEntries(entries: FlowEntry[], tone: Exclude<FlowTone, 'running'>): FlowEntry[] {
+  return entries.map((entry) => (entry.tone === 'running' ? { ...entry, tone } : entry));
+}
+
 function formatElapsed(totalSeconds: number): string {
   return `${Math.floor(totalSeconds / 60)}분 ${totalSeconds % 60}초`;
 }
@@ -157,7 +165,8 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
                 : '작업을 완료했습니다.',
           tone: cancelled || failed ? 'error' : 'success',
         };
-        return [...current, finished].slice(-MAX_ENTRIES);
+        const settled = settleRunningEntries(current, cancelled || failed ? 'error' : 'success');
+        return [...settled, finished].slice(-MAX_ENTRIES);
       });
     }
     previousActivityRef.current = activity;
@@ -181,8 +190,9 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
       cancellationSerial <= startCancellationSerialRef.current
     ) return;
     setEntries((current) => {
-      if (lastEntry(current)?.stage === '취소') return current;
-      const withoutCompletion = lastEntry(current)?.tone === 'success' ? current.slice(0, -1) : current;
+      const settled = settleRunningEntries(current, 'error');
+      if (lastEntry(settled)?.stage === '취소') return settled;
+      const withoutCompletion = lastEntry(settled)?.tone === 'success' ? settled.slice(0, -1) : settled;
       const cancelled: FlowEntry = {
         id: nextIdRef.current++,
         at: Date.now(),
@@ -198,8 +208,9 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
     const reviewFailed = lastActivityRef.current === 'review' && Boolean(errorMessage?.trim());
     if (activity || (!reviewFailed && !isFailedMessage(latestMessage))) return;
     setEntries((current) => {
-      if (lastEntry(current)?.stage === '실패') return current;
-      const withoutCompletion = lastEntry(current)?.tone === 'success' ? current.slice(0, -1) : current;
+      const settled = settleRunningEntries(current, 'error');
+      if (lastEntry(settled)?.stage === '실패') return settled;
+      const withoutCompletion = lastEntry(settled)?.tone === 'success' ? settled.slice(0, -1) : settled;
       const failed: FlowEntry = {
         id: nextIdRef.current++,
         at: Date.now(),

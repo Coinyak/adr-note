@@ -187,7 +187,7 @@ export function useOpinionStyleRules({
         JSON.stringify(current.evalSummary) !== snapshotEval ||
         JSON.stringify(current.evidence) !== snapshotEvidence
       ) return current;
-      return rebuildCaseTexts({ ...current, evalSummary: nextCase.evalSummary, aiCausalityNote: undefined }, nextConfig, false);
+      return rebuildCaseTexts({ ...current, adrRows: nextCase.adrRows, evalSummary: nextCase.evalSummary, aiCausalityNote: undefined }, nextConfig, false);
     });
   };
 
@@ -251,7 +251,7 @@ export function useOpinionStyleRules({
         JSON.stringify(current.evalSummary) !== snapshotEval ||
         JSON.stringify(current.evidence) !== snapshotEvidence
       ) return current;
-      return rebuildCaseTexts({ ...current, evalSummary: nextCase.evalSummary, aiCausalityNote: undefined }, latestSettingsRef.current.reportConfig ?? nextConfig, false);
+      return rebuildCaseTexts({ ...current, adrRows: nextCase.adrRows, evalSummary: nextCase.evalSummary, aiCausalityNote: undefined }, latestSettingsRef.current.reportConfig ?? nextConfig, false);
     });
   };
 

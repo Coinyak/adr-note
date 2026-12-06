@@ -21,7 +21,8 @@ export function captureReviewSnapshot(source: AdrCase): (current: AdrCase) => bo
 
 /** Reopen prior answers affected by edits from any document mutation path. */
 export function reconcileCaseClarifications(previous: AdrCase, next: AdrCase, appliedQuestionId?: string, todayIso: string = getTodayIsoLocal()): AdrCase {
-  if (previous.detail === next.detail && previous.rawEmr === next.rawEmr && JSON.stringify([previous.suspectRows, previous.concomRows, previous.adrRows]) === JSON.stringify([next.suspectRows, next.concomRows, next.adrRows])) return next;
+  const stripMeddra = (rows: AdrCase['adrRows']) => rows.map(({ meddra: _meddra, meddraLabel: _label, ...rest }) => rest);
+  if (previous.detail === next.detail && previous.rawEmr === next.rawEmr && JSON.stringify([previous.suspectRows, previous.concomRows, stripMeddra(previous.adrRows)]) === JSON.stringify([next.suspectRows, next.concomRows, stripMeddra(next.adrRows)])) return next;
   const before = normalizeClarificationQuestions(previous.editQuestionItems, previous.editQuestions);
   if (!before.length) return next;
   let questions = normalizeClarificationQuestions(next.editQuestionItems, next.editQuestions);
@@ -31,7 +32,7 @@ export function reconcileCaseClarifications(previous: AdrCase, next: AdrCase, ap
   const key = (value: string) => value.trim().normalize('NFKC').toLowerCase();
   const matchingRows = (c: AdrCase, drug: string, adr: string) => JSON.stringify([
     drug ? [...c.suspectRows, ...c.concomRows].filter(r => key(r.drug) === key(drug)) : [...c.suspectRows, ...c.concomRows],
-    adr ? c.adrRows.filter(r => key(r.term) === key(adr)) : c.adrRows,
+    adr ? stripMeddra(c.adrRows).filter(r => key(r.term) === key(adr)) : stripMeddra(c.adrRows),
   ]);
   questions = questions.map(q => {
     const prior = before.find(item => item.id === q.id);

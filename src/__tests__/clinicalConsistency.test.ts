@@ -1,0 +1,204 @@
+import { describe, expect, test } from 'vitest';
+import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
+import type { AdrCase } from '../types/adr';
+import {
+  deriveClinicalFacts,
+  deriveClinicalFactsForPair,
+  evaluateFactsLocalFallback,
+  hasExplicitRecoveryEvidence,
+  hasNoLocalTreatmentRecord,
+  hasObjectiveSevereEvidence,
+  reconcileAdrSeverity,
+  reconcileOpinionSeverity,
+} from '../utils/evalChecklist';
+import { buildPairEvalsForCase, representativePairEval, representativePairForPanel } from '../workspace/pairEvaluation';
+import { buildReportSystemPrompt } from '../utils/chatPrompt';
+
+function caseWith(over: Partial<AdrCase>): AdrCase {
+  return { ...createBlankCase(), id: 'synthetic_consistency', isBlank: false, ...over };
+}
+
+describe('임상 판정 일관성 가드', () => {
+  test('본원 기록 없이 환자 진술만 있고 날짜가 없으면 평가 불가로 계산한다', () => {
+    const c = caseWith({
+      detail:
+        '환자가 과거 타병원에서 합성약 A 복용 후 두드러기가 발생했다고 진술하였다. 발생 시기는 확인되지 않았으며 본원 처방 및 투약 기록은 없다.',
+      adrRows: [{ term: '두드러기', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '', sae: '', action: '' }],
+      suspectRows: [
+        {
+          drug: '합성약 A', kpicQuery: '합성약 A', dose: '', doseNote: '', freq: '', interval: '',
+          startDate: '', endDate: '', indication: '', meddraCode: '', action: '알 수 없음',
+          rechallenge: '모름', lot: '',
+        },
+      ],
+    });
+    const facts = deriveClinicalFacts(c);
+    expect(facts?.temporalOk).toBeNull();
+    expect(facts?.objectiveEvidence).toBe(false);
+    expect(deriveClinicalFactsForPair(c, c.adrRows[0], c.suspectRows[0]).objectiveEvidence).toBe(false);
+    const localEval = evaluateFactsLocalFallback(facts!, 'clinical', c);
+    expect(localEval.who).toBe('Unassessable (평가불가)');
+    expect(localEval.naranjo).toBe('0점 (Doubtful)');
+    expect(localEval.naranjo).not.toContain('Possible');
+  });
+
+  test('ANC<500·무과립구증 같은 객관적 근거가 있으면 비중대 행을 중대로 올린다', () => {
+    const detail = '합성약 B 복용 중 ANC 318로 감소하여 투약을 중단하고 역격리 및 G-CSF 치료를 시행하였다.';
+    expect(hasObjectiveSevereEvidence(detail)).toBe(true);
+    expect(hasObjectiveSevereEvidence('이상반응으로 입원 기간이 3일 연장되었다.')).toBe(true);
+    const c = caseWith({
+      detail,
+      adrRows: [{ term: '호중구감소증', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '회복됨', sae: '비중대', action: '' }],
+    });
+    expect(reconcileAdrSeverity(c).adrRows[0].sae).toBe('중대 (의학적으로 중요)');
+    expect(deriveClinicalFacts(c)?.saeMedicallyImportant).toBe(true);
+  });
+
+  test('ANC 실제 수치를 파싱해 500 미만만 중대 근거로 인정한다', () => {
+    expect(hasObjectiveSevereEvidence('ANC 318/uL로 감소하였다.')).toBe(true);
+    expect(hasObjectiveSevereEvidence('ANC: 420/uL, 열은 없음.')).toBe(true);
+    expect(hasObjectiveSevereEvidence('ANC = 280')).toBe(true);
+    expect(hasObjectiveSevereEvidence('ANC 5000')).toBe(false);
+    expect(hasObjectiveSevereEvidence('ANC 5,000')).toBe(false);
+    expect(hasObjectiveSevereEvidence('ANC 1200')).toBe(false);
+    expect(hasObjectiveSevereEvidence('ANC < 500')).toBe(true);
+  });
+
+  test('이미 중대로 표시된 행이 있으면 형제 비중대 행의 표기를 보존한다', () => {
+    const c = caseWith({
+      detail: '합성약 F 복용 중 ANC 318로 감소하였다. 경미한 구역이 동반되었다.',
+      adrRows: [
+        { term: '호중구감소증', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '', sae: '중대 (의학적으로 중요)', action: '' },
+        { term: '경미한 구역', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '', sae: '비중대', action: '' },
+      ],
+    });
+    const fixed = reconcileAdrSeverity(c);
+    expect(fixed.adrRows[0].sae).toBe('중대 (의학적으로 중요)');
+    expect(fixed.adrRows[1].sae).toBe('비중대');
+  });
+
+  test('단답형 EMR 회복 표현은 인정하고 앞뒤 부정 문맥은 배제한다', () => {
+    expect(hasExplicitRecoveryEvidence('10:45 증상 해소')).toBe(true);
+    expect(hasExplicitRecoveryEvidence('10:30 subsided')).toBe(true);
+    expect(hasExplicitRecoveryEvidence('15:07 소실')).toBe(true);
+    expect(hasExplicitRecoveryEvidence('중단 후 발진 호전')).toBe(true);
+    expect(hasExplicitRecoveryEvidence('회복 여부 확인 필요')).toBe(false);
+    expect(hasExplicitRecoveryEvidence('미회복 확인')).toBe(false);
+    expect(hasExplicitRecoveryEvidence('호전되지 않음')).toBe(false);
+    expect(hasExplicitRecoveryEvidence('호전 없이 지속')).toBe(false);
+  });
+
+  test('비중대 표와 [중대한 이상사례] 검토의견이 동시에 남지 않는다', () => {
+    const c = caseWith({
+      detail: '합성약 C 투여 후 발진이 발생하였다. 호전 여부는 확인되지 않았다.',
+      adrRows: [{ term: '발진', meddra: '', startDate: '2026-11-01', endDate: '', timeNote: '', outcome: '', sae: '비중대', action: '' }],
+    });
+    const fixed = reconcileOpinionSeverity('[중대한 이상사례] 합성약 C 투여 후 발진이 발생한 사례입니다.', c);
+    expect(fixed).not.toContain('[중대한 이상사례]');
+    expect(fixed).toContain('합성약 C');
+
+    const serious = { ...c, adrRows: [{ ...c.adrRows[0], sae: '중대 (의학적으로 중요)' }] };
+    const kept = reconcileOpinionSeverity('[중대한 이상사례] 중대한 경과입니다.', serious);
+    expect(kept).toContain('[중대한 이상사례]');
+  });
+
+  test('본문의 해소·회복 단서를 리뷰 프롬프트의 사전 확인 사실에 전달한다', () => {
+    const detail = '합성약 D 복용 후 두드러기가 발생하였으나 10:45경 증상이 해소되었다.';
+    expect(hasExplicitRecoveryEvidence(detail)).toBe(true);
+    const prompt = buildReportSystemPrompt({
+      history: '',
+      scope: 'review',
+      reportConfig: DEFAULT_REPORT_CONFIG,
+      userRefs: [],
+      pathBCases: [],
+      curCase: caseWith({
+        detail,
+        adrRows: [{ term: '두드러기', meddra: '', startDate: '2026-11-01', endDate: '', timeNote: '', outcome: '', sae: '비중대', action: '' }],
+      }),
+    });
+    expect(prompt).toContain('본문·표의 회복 단서: 있음');
+    expect(prompt).toContain('본문이 비어 있다고 서술하지 말고');
+  });
+
+  test('같은 (의심약, 이상반응) 쌍은 중복 생성되지 않는다', async () => {
+    const c = caseWith({
+      detail: '합성약 E 투여 후 발진이 발생하였다.',
+      adrRows: [{ term: '발진', meddra: '', startDate: '2026-11-01', endDate: '', timeNote: '', outcome: '', sae: '비중대', action: '' }],
+      suspectRows: [
+        {
+          drug: '합성약 E', kpicQuery: '합성약 E', dose: '', doseNote: '', freq: '', interval: '',
+          startDate: '2026-11-01', endDate: '', indication: '', meddraCode: '', action: '투여중지',
+          rechallenge: '모름', lot: '',
+        },
+      ],
+      concomRows: [],
+    });
+    const duplicate = {
+      id: 'ai_pair_0', term: '발진', drug: '합성약 E', who: 'Probable', kor: '7점 (Probable)',
+      naranjo: '5점 (Probable)', ctcae: 'G2', sae: '비중대', outcome: '',
+    };
+    const pairs = await buildPairEvalsForCase(c, 'clinical', [duplicate, { ...duplicate, id: 'ai_pair_1' }]);
+    expect(pairs).toHaveLength(1);
+    expect(representativePairEval(pairs)?.who).toBe('Probable');
+  });
+
+  test('모든 쌍이 같은 등급이면 상단 대표 카드를 일치시키고 등급이 섞이면 null을 유지한다', () => {
+    const unanimous = [
+      {
+        id: 'p1', term: '두통', drug: '합성약 G', who: 'Possible (가능함)', kor: '3점 (Possible)',
+        naranjo: '3점 (Possible)', ctcae: 'G1', sae: '비중대', outcome: '모름',
+      },
+      {
+        id: 'p2', term: '두근거림', drug: '합성약 G', who: 'Possible (가능함)', kor: '3점 (Possible)',
+        naranjo: '3점 (Possible)', ctcae: 'G1', sae: '비중대', outcome: '모름',
+      },
+    ];
+    expect(representativePairForPanel(unanimous)?.who).toBe('Possible (가능함)');
+
+    const mixed = [
+      {
+        id: 'm1', term: '저혈당', drug: '합성약 A', who: 'Certain (확실함)', kor: '13점 (Certain)',
+        naranjo: '9점 (Definite)', ctcae: 'G3', sae: '중대 (의학적으로 중요)', outcome: '회복됨',
+      },
+      {
+        id: 'm2', term: '발진', drug: '합성약 B', who: 'Probable (상당히 확실함)', kor: '7점 (Probable)',
+        naranjo: '5점 (Probable)', ctcae: 'G2', sae: '비중대', outcome: '회복중',
+      },
+      {
+        id: 'm3', term: '두통', drug: '합성약 B', who: 'Possible (가능함)', kor: '3점 (Possible)',
+        naranjo: '3점 (Possible)', ctcae: 'G1', sae: '비중대', outcome: '모름',
+      },
+    ];
+    expect(representativePairForPanel(mixed)).toBeNull();
+  });
+
+  test('ANC 단위 변환, 부정된 중대성·회복 표현, 본원 기록 공존 및 행별 중대성 격리를 검증한다', () => {
+    expect(hasObjectiveSevereEvidence('혈액검사상 ANC 1.5 × 10^9/L 확인됨')).toBe(false);
+    expect(hasObjectiveSevereEvidence('혈액검사상 ANC 0.38 × 10^9/L 감소')).toBe(true);
+    expect(hasObjectiveSevereEvidence('무과립구증 없음. 역격리 불필요. 재입원 없음.')).toBe(false);
+
+    expect(hasExplicitRecoveryEvidence('증상 해소 안 됨. 회복 안 됨. 해소 없음.')).toBe(false);
+    expect(hasExplicitRecoveryEvidence('증상 해소 확인됨')).toBe(true);
+
+    expect(
+      hasNoLocalTreatmentRecord('환자 진술상 복용 후 발진 발생. 본원 투약기록으로 투여와 발진 경과 확인.'),
+    ).toBe(false);
+
+    const multi = caseWith({
+      detail: '투약 후 ANC 318/uL 감소로 호중구감소증 발생. 경미한 구역 동반.',
+      adrRows: [
+        { term: '호중구감소증', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '', sae: '비중대', action: '' },
+        { term: '구역', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '', sae: '비중대', action: '' },
+      ],
+    });
+    const reconciled = reconcileAdrSeverity(multi);
+    expect(reconciled.adrRows[0].sae).toBe('중대 (의학적으로 중요)');
+    expect(reconciled.adrRows[1].sae).toBe('비중대');
+
+    const fatalCase = caseWith({
+      detail: '합성약 A 투여 후 이상반응으로 사망하였다.',
+      adrRows: [{ term: '아나필락시스', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '사망', sae: '', action: '' }],
+    });
+    expect(reconcileOpinionSeverity('[중대한 이상사례] 합성약 A 투여 후 사망하였다.', fatalCase)).toContain('[중대한 이상사례]');
+  });
+});

@@ -256,6 +256,19 @@
   @media (max-width: 1020px) {
     .workspace { --chat-default: 236px; --analysis-default: 290px; --document-reserve: 250px; }
   }
+  /* 920×680 같은 작은 창에서 상단 [③ 리뷰로]와 좌측 채팅 열이 잘리지 않게 압축한다. */
+  @media (max-width: 960px) {
+    .workspace { --chat-default: 210px; --chat-min: 190px; --analysis-default: 260px; --document-reserve: 200px; }
+    .workspace-toolbar { padding: 4px 8px; gap: 4px 8px; }
+    .workspace-toolbar .doc-toolbar { flex-wrap: wrap; }
+    .workspace-toolbar .step-cta-group { margin-left: 0; }
+    .row-util, .row-actions { padding-inline: 8px; }
+  }
+  @media (max-height: 720px) {
+    .row-util { min-height: 32px; padding-block: 2px; }
+    .workspace-toolbar { padding-block: 3px; }
+    .a4-clarification-dock .edit-questions { max-height: 38vh; }
+  }
 
   /* ================= LEFT CHAT PANE ================= */
   .chat-pane {
@@ -649,6 +662,10 @@
   .a4-clarification-dock .edit-questions.is-dock .eq-dock-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
   .a4-clarification-dock .edit-questions.is-dock .eq-footer { flex-shrink: 0; margin-top: 8px; }
   .a4-clarification-dock .edit-questions.is-dock:has(.eq-collapse[aria-expanded="false"]) > .eq-collapse { position: static; float: none; }
+  /* 우측 패널에도 같은 질문이 보일 때는 플로팅 카드를 낮게 줄여 본문 가림을 줄인다. */
+  .a4-clarification-dock.is-duplicate .edit-questions { max-height: 30vh; }
+  /* 플로팅 질문 카드가 마지막 줄을 덮지 않도록 문서 하단에 스크롤 여유를 둔다. */
+  .doc-pane:has(.a4-clarification-dock .edit-questions) { padding-bottom: 34vh; }
   .step-bar-card {
     position: sticky; top: 0; z-index: 3;
     width: 100%; max-width: 760px;

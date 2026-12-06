@@ -4,6 +4,8 @@ import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import * as bridge from '../services/tauriBridge';
 import type { AdrCase, ChatScope, ChatThread, LlmConfig, PolicyMode, ReportConfig } from '../types/adr';
 import { DEFAULT_WRITING_SETTINGS } from '../utils/a4Writing';
+import { isChatOnlyRequest } from '../utils/chatActions';
+import { isMedicalQuestion } from '../utils/medicalSources';
 import { useAiWorkflow, type UseAiWorkflowOptions } from '../workspace/useAiWorkflow';
 import type { AdrJsonRetryResult } from '../workspace/usePhiGate';
 
@@ -42,6 +44,24 @@ function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((res) => { resolve = res; });
   return { promise, resolve };
+}
+
+/** Case 02·07·08처럼 '설명'·'?'·'알려'가 섞인 장문 합성 EMR. 실제 환자 정보는 쓰지 않는다. */
+function longSyntheticEmr(): string {
+  return [
+    '2026-11-01 09:00 내원. 환자에게 설명함: 합성약 A 복용 후 두드러기가 발생할 수 있음. r/o ?',
+    '2026-11-01 10:00 합성약 A 10mg 1일 1회 투여 시작. 과거 두드러기 알려진 바 없음.',
+    '2026-11-02 08:30 전신 두드러기 발생. 발현 시점은 확인되지 않음.',
+    '2026-11-02 09:10 합성약 A 투여 중단. 항히스타민제 투여 후 호전 여부는 확인 필요.',
+    '2026-11-02 14:00 두드러기가 호전됨. 병용약은 합성병용약 B 5mg 1일 1회.',
+    '2026-11-03 09:00 외래 경과 관찰. 재투여는 시행하지 않음.',
+    '2026-11-04 09:00 발진 소실. 환자에게 재노출 주의를 설명함.',
+    '2026-11-05 09:00 합성약 A 대신 합성약 C로 변경. 두드러기 재발 없음.',
+    '2026-11-06 09:00 경과기록 정리. 발생 시점과 회복 시점을 확인함.',
+    '2026-11-07 09:00 추적 관찰 종료. 이상반응 인과성 평가가 필요한 사례임.',
+    '2026-11-08 09:00 환자에게 이상반응 경과를 알려 주었음. 추가 검사는 시행하지 않음.',
+    '2026-11-09 09:00 최종 확인. 본원 처방과 투약 기록을 대조함.',
+  ].join('\n');
 }
 
 function setup(overrides: Partial<UseAiWorkflowOptions> = {}) {
@@ -314,6 +334,171 @@ describe('useAiWorkflow', () => {
 
     expect(result.current.editStatusMsg).toBe('맞춤법·임상 표현 첨삭 제안을 생성하는 중입니다…');
     expect(result.current.editBusy).toBe(false);
+  });
+
+  test('write request without body retries once and applies the retried detail', async () => {
+    const blank = makeCase({ detail: '', title: '', isBlank: true });
+    const first = {
+      live: { ok: true, data: { reply: '', providerUsed: 'stub', phiMasked: false } },
+      parsed: { ok: true, cleanReply: '작업을 완료했습니다.', data: {}, warnings: [] },
+    } as unknown as AdrJsonRetryResult;
+    const second = {
+      live: { ok: true, data: { reply: '', providerUsed: 'stub', phiMasked: false } },
+      parsed: { ok: true, cleanReply: '', data: { title: '합성 제목', detail: '재요청으로 만든 합성 본문' }, warnings: [] },
+    } as unknown as AdrJsonRetryResult;
+    const callAi = vi.fn()
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(second);
+    const { result, updateCaseById } = setup({ curCase: blank, callAiWithAdrJsonRetry: callAi });
+
+    await act(async () => {
+      await result.current.handleSendChat('가'.repeat(350), []);
+    });
+
+    expect(callAi).toHaveBeenCalledTimes(2);
+    expect(updateCaseById).toHaveBeenCalledTimes(1);
+    const updater = updateCaseById.mock.calls[0][1] as (prev: AdrCase) => AdrCase;
+    expect(updater(blank).detail).toBe('재요청으로 만든 합성 본문');
+  });
+
+  test('write request that never returns a body announces the miss instead of silently completing', async () => {
+    const blank = makeCase({ detail: '', title: '', isBlank: true });
+    const noBody = {
+      live: { ok: true, data: { reply: '', providerUsed: 'stub', phiMasked: false } },
+      parsed: { ok: true, cleanReply: '작업을 완료했습니다.', data: {}, warnings: [] },
+    } as unknown as AdrJsonRetryResult;
+    const callAi = vi.fn().mockResolvedValue(noBody);
+    const commitMessagesToThread = vi.fn();
+    const { result, updateCaseById } = setup({
+      curCase: blank,
+      callAiWithAdrJsonRetry: callAi,
+      commitMessagesToThread,
+    });
+
+    await act(async () => {
+      await result.current.handleSendChat('가'.repeat(350), []);
+    });
+
+    expect(callAi).toHaveBeenCalledTimes(2);
+    expect(updateCaseById).not.toHaveBeenCalled();
+    const messages = commitMessagesToThread.mock.calls.flatMap((call) => call[1]);
+    expect(messages.some((message: { text: string }) => message.text.includes('본문(상세내용)에는 반영하지 않았습니다'))).toBe(true);
+  });
+
+  test('a quoted report excerpt question keeps current report context instead of a generic medical prompt', async () => {
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: false,
+      offlinePreview: true,
+    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    const { result } = setup();
+
+    await act(async () => {
+      await result.current.handleSendChat('"합성 본문입니다"의 발진 경과를 현재 보고서 기준으로 설명해줘', []);
+    });
+
+    expect(send).toHaveBeenCalledTimes(1);
+    const request = send.mock.calls[0][0];
+    expect(request.systemPrompt).toContain('합성 본문입니다.');
+    expect(request.systemPrompt).toContain('읽기 전용');
+  });
+
+  test('a quoted question without a medical term keeps the current report context', async () => {
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: false,
+      offlinePreview: true,
+    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    const { result } = setup();
+    const text = '"합성약 처방 이력이 확인되지 않습니다" 왜 이렇게 적혔나요?';
+    expect(isMedicalQuestion(text)).toBe(false);
+
+    await act(async () => {
+      await result.current.handleSendChat(text, []);
+    });
+
+    expect(send).toHaveBeenCalledTimes(1);
+    const request = send.mock.calls[0][0];
+    expect(request.systemPrompt).toContain('합성 본문입니다.');
+    expect(request.systemPrompt).toContain('읽기 전용');
+  });
+
+  test('a long clinical paste in a blank write chat uses the report path instead of a read-only answer', async () => {
+    const blank = makeCase({ detail: '', title: '', isBlank: true });
+    const emr = longSyntheticEmr();
+    expect(emr.length).toBeGreaterThan(300);
+    expect(isMedicalQuestion(emr)).toBe(false);
+    expect(isChatOnlyRequest(`${emr}\n채팅에만 표시하지 말고 보고서로 작성`)).toBe(false);
+    expect(isChatOnlyRequest('채팅에만 요약해줘')).toBe(true);
+
+    const applied = {
+      live: { ok: true, data: { reply: '', providerUsed: 'stub', phiMasked: false } },
+      parsed: {
+        ok: true,
+        cleanReply: '보고서를 작성했습니다.',
+        data: { title: '합성 장문 EMR 보고서', detail: '합성 장문 EMR 보고서 본문입니다.' },
+        warnings: [],
+      },
+    } as unknown as AdrJsonRetryResult;
+    const callAi = vi.fn(async (_opts: unknown) => applied);
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe');
+    const { result, updateCaseById } = setup({ curCase: blank, callAiWithAdrJsonRetry: callAi });
+
+    await act(async () => {
+      await result.current.handleSendChat(emr, []);
+    });
+
+    expect(callAi).toHaveBeenCalledTimes(1);
+    const request = callAi.mock.calls[0][0] as unknown as {
+      actionLabel?: string;
+      onProgress?: (message: string) => void;
+    };
+    expect(request.actionLabel).toBe('채팅 요청');
+    expect(typeof request.onProgress).toBe('function');
+    expect(send).not.toHaveBeenCalled();
+    expect(updateCaseById).toHaveBeenCalledTimes(1);
+    const updater = updateCaseById.mock.calls[0][1] as (prev: AdrCase) => AdrCase;
+    expect(updater(blank).detail).toBe('합성 장문 EMR 보고서 본문입니다.');
+  });
+
+  test('a short general medical question still uses the question path', async () => {
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: false,
+      offlinePreview: true,
+    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    const callAi = vi.fn();
+    const { result } = setup({ callAiWithAdrJsonRetry: callAi });
+
+    expect(isMedicalQuestion('아목시실린 발진 설명해줘')).toBe(true);
+
+    await act(async () => {
+      await result.current.handleSendChat('아목시실린 발진 설명해줘', []);
+    });
+
+    expect(callAi).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0].systemPrompt).toContain('일반 질문이다');
+  });
+
+  test('cancelAllWork immediately aborts and clears current-case in-flight work', async () => {
+    const pending = deferred<AdrJsonRetryResult>();
+    const { result } = setup({ callAiWithAdrJsonRetry: vi.fn(() => pending.promise) });
+
+    let run!: ReturnType<typeof result.current.runEditProofread>;
+    act(() => { run = result.current.runEditProofread(); });
+    expect(result.current.pendingMascotWork).toHaveLength(1);
+    const controller = result.current.pendingMascotWork[0].controller;
+
+    act(() => result.current.cancelAllWork());
+
+    expect(controller.signal.aborted).toBe(true);
+    expect(result.current.pendingMascotWork).toHaveLength(0);
+
+    await act(async () => {
+      pending.resolve({
+        live: { ok: false, offlinePreview: false, error: '취소' } as unknown as AdrJsonRetryResult['live'],
+        parsed: null,
+      });
+      await run;
+    });
   });
 
   test('does not abort in-flight work for an invalid edited-message request', async () => {
