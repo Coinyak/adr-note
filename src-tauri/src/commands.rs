@@ -1,7 +1,10 @@
 use crate::clinical::causality::{evaluate_causality, CausalityEvaluation, ClinicalFacts};
 use crate::clinical::kops::{detect_forbidden_abbrs, KopsWarning};
 use crate::clinical::meddra::{parse_meddra_llt_asc, MeddraLltEntry};
-use crate::lit::{audit_citations, fetch_live_literature, CitationAuditItem, LiteratureItem};
+use crate::lit::{
+    audit_citations, check_mfds_apis, fetch_live_literature, CitationAuditItem, LiteratureItem,
+    MfdsApiCheckItem,
+};
 use crate::llm::{
     detect_providers, load_secret, send_llm_chat, store_secret, LlmChatRequest, LlmChatResponse,
     LlmConfig, ProviderStatus,
@@ -312,6 +315,11 @@ pub fn save_secret_cmd(secret_name: String, value: String) -> Result<(), String>
 pub fn has_secret_cmd(secret_name: String) -> Result<bool, String> {
     validate_secret_name(&secret_name)?;
     Ok(load_secret(&secret_name)?.is_some())
+}
+
+#[tauri::command]
+pub async fn check_mfds_apis_cmd() -> Result<Vec<MfdsApiCheckItem>, String> {
+    Ok(check_mfds_apis().await)
 }
 
 #[tauri::command]

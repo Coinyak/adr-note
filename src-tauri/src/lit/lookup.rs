@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use super::{
     build_kpic_item_from_body, build_pubmed_queries, drug_dict, encode_data_go_kr_service_key,
     is_link_only_placeholder, kpic_direct_url, openfda_generic_matches_ingredient,
@@ -6,6 +7,169 @@ use super::{
     resolve_english_generic, resolve_english_ingredients, select_reaction_paragraph,
     strip_korean_salts, LiteratureItem,
 };
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MfdsApiCheckItem {
+    pub id: String,
+    pub label: String,
+    pub service: String,
+    pub ok: bool,
+    pub status: String,
+    pub detail: String,
+}
+
+/// 식약처 API 점검 응답(HTTP 상태 코드와 본문)을 사용자 표시용 상태로 분류한다.
+pub fn classify_mfds_probe_response(status_code: Option<u16>, body: &str) -> (bool, String, String) {
+    let Some(code) = status_code else {
+        return (
+            false,
+            "연결 실패".into(),
+            "네트워크 또는 공공데이터포털 응답을 확인하지 못했습니다.".into(),
+        );
+    };
+    if body.contains("SERVICE_KEY_IS_NOT_REGISTERED_ERROR") {
+        return (
+            false,
+            "반영 대기 · 미등록".into(),
+            "인증키 반영 대기 중이거나 미등록 키입니다.".into(),
+        );
+    }
+    if code == 200 {
+        if let Ok(json) = serde_json::from_str::<serde_json::Value>(body) {
+            if json["header"]["resultCode"].as_str() == Some("00") {
+                return (true, "정상 확인됨 ✓".into(), "정상 응답 확인".into());
+            }
+        }
+    }
+    if matches!(code, 400 | 401 | 403)
+        || body.contains("NO_OPENAPI_SERVICE_ERROR")
+        || body.contains("APPLICATION_ERROR")
+    {
+        return (
+            false,
+            "미신청 · 권한 없음".into(),
+            "포털에서 해당 API 활용신청 상태를 확인하세요.".into(),
+        );
+    }
+    (
+        false,
+        "응답 오류".into(),
+        "포털 응답 형식을 확인하지 못했습니다.".into(),
+    )
+}
+
+async fn probe_mfds_url(client: &reqwest::Client, url: &str) -> (bool, String, String) {
+    match client.get(url).send().await {
+        Ok(resp) => {
+            let code = resp.status().as_u16();
+            let body = resp.text().await.unwrap_or_default();
+            classify_mfds_probe_response(Some(code), &body)
+        }
+        Err(_) => classify_mfds_probe_response(None, ""),
+    }
+}
+
+/// 저장된 data.go.kr 인증키로 식약처 3종 API(허가정보 v08 · e약은요 · DUR)의 실제 응답 상태를 점검한다.
+pub async fn check_mfds_apis() -> Vec<MfdsApiCheckItem> {
+    let Ok(Some(data_key)) = crate::llm::load_secret("data_go_kr_api_key") else {
+        return vec![
+            MfdsApiCheckItem {
+                id: "perm_v08".into(),
+                label: "의약품 제품 허가정보 (v08)".into(),
+                service: "DrugPrdtPrmsnInfoService08".into(),
+                ok: false,
+                status: "키 미입력".into(),
+                detail: "공공데이터포털 인증키를 먼저 저장하세요.".into(),
+            },
+            MfdsApiCheckItem {
+                id: "easy_drug".into(),
+                label: "의약품개요정보 (e약은요)".into(),
+                service: "DrbEasyDrugInfoService".into(),
+                ok: false,
+                status: "키 미입력".into(),
+                detail: "공공데이터포털 인증키를 먼저 저장하세요.".into(),
+            },
+            MfdsApiCheckItem {
+                id: "dur".into(),
+                label: "DUR 품목정보 (병용·노인·용량주의)".into(),
+                service: "DURPrdlstInfoService03".into(),
+                ok: false,
+                status: "키 미입력".into(),
+                detail: "공공데이터포털 인증키를 먼저 저장하세요.".into(),
+            },
+        ];
+    };
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .user_agent("ADR-Note/0.1")
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
+    let svc_key = encode_data_go_kr_service_key(&data_key);
+
+    let perm_v08_url = format!(
+        "https://apis.data.go.kr/1471000/DrugPrdtPrmsnInfoService08/getDrugPrdtPrmsnDtlInq08?serviceKey={svc_key}&item_name=%ED%81%AC%EB%A0%88%EC%8A%A4%ED%86%A0&type=json&numOfRows=1"
+    );
+    let perm_v06_url = format!(
+        "https://apis.data.go.kr/1471000/DrugPrdtPrmsnInfoService06/getDrugPrdtPrmsnDtlInq05?serviceKey={svc_key}&item_name=%ED%81%AC%EB%A0%88%EC%8A%A4%ED%86%A0&type=json&numOfRows=1"
+    );
+    let easy_url = format!(
+        "https://apis.data.go.kr/1471000/DrbEasyDrugInfoService/getDrbEasyDrugList?serviceKey={svc_key}&itemName=%ED%83%80%EC%9D%B4%EB%A0%88%EB%86%80&type=json&numOfRows=1"
+    );
+    let dur_url = format!(
+        "https://apis.data.go.kr/1471000/DURPrdlstInfoService03/getOdsnAtentInfoList03?serviceKey={svc_key}&itemName=%EC%A1%B8%ED%94%BC%EB%8E%80&type=json&numOfRows=1"
+    );
+
+    let perm_fut = async {
+        let res = probe_mfds_url(&client, &perm_v08_url).await;
+        if res.0 {
+            return res;
+        }
+        let v06_res = probe_mfds_url(&client, &perm_v06_url).await;
+        if v06_res.0 {
+            return (
+                true,
+                "구버전(v06) 연결됨".into(),
+                "v06 엔드포인트 응답 확인 (포털 v08 신청 권장)".into(),
+            );
+        }
+        res
+    };
+
+    let (perm_res, easy_res, dur_res) = tokio::join!(
+        perm_fut,
+        probe_mfds_url(&client, &easy_url),
+        probe_mfds_url(&client, &dur_url)
+    );
+
+    vec![
+        MfdsApiCheckItem {
+            id: "perm_v08".into(),
+            label: "의약품 제품 허가정보 (v08)".into(),
+            service: "DrugPrdtPrmsnInfoService08".into(),
+            ok: perm_res.0,
+            status: perm_res.1,
+            detail: perm_res.2,
+        },
+        MfdsApiCheckItem {
+            id: "easy_drug".into(),
+            label: "의약품개요정보 (e약은요)".into(),
+            service: "DrbEasyDrugInfoService".into(),
+            ok: easy_res.0,
+            status: easy_res.1,
+            detail: easy_res.2,
+        },
+        MfdsApiCheckItem {
+            id: "dur".into(),
+            label: "DUR 품목정보 (병용·노인·용량주의)".into(),
+            service: "DURPrdlstInfoService03".into(),
+            ok: dur_res.0,
+            status: dur_res.1,
+            detail: dur_res.2,
+        },
+    ]
+}
 
 /// 식약처 제품 허가 상세 API URL을 최신 버전(`08`) 우선, 구버전(`06`) 폴백 순으로 생성한다.
 pub fn mfds_permission_detail_urls(svc_key: &str, encoded_query: &str) -> [String; 2] {
@@ -408,7 +572,24 @@ pub async fn fetch_live_literature(
 
 #[cfg(test)]
 mod tests {
-    use super::{mfds_dur_url, mfds_permission_detail_urls, resolve_mfds_korean_query};
+    use super::{
+        classify_mfds_probe_response, mfds_dur_url, mfds_permission_detail_urls,
+        resolve_mfds_korean_query,
+    };
+
+    #[test]
+    fn classifies_mfds_probe_responses_accurately() {
+        assert!(!classify_mfds_probe_response(None, "").0);
+        let unreg = classify_mfds_probe_response(Some(200), "<returnAuthMsg>SERVICE_KEY_IS_NOT_REGISTERED_ERROR</returnAuthMsg>");
+        assert!(!unreg.0);
+        assert!(unreg.1.contains("반영 대기"));
+        let ok = classify_mfds_probe_response(Some(200), r#"{"header":{"resultCode":"00","resultMsg":"NORMAL SERVICE."}}"#);
+        assert!(ok.0);
+        assert!(ok.1.contains("정상 확인됨"));
+        let denied = classify_mfds_probe_response(Some(400), "Bad Request");
+        assert!(!denied.0);
+        assert!(denied.1.contains("미신청"));
+    }
 
     #[test]
     fn prefers_mfds_permission_v08_before_v06_fallback() {

@@ -9,6 +9,7 @@ import {
 import {
   APP_FALLBACK_VERSION,
   checkAppUpdateSafe,
+  checkMfdsApisSafe,
   hasSecretSafe,
   importMeddraTextSafe,
   loginCodexSafe,
@@ -2018,6 +2019,7 @@ export const Modals: React.FC<ModalsProps> = ({
                 saveKey={saveKeyWithToast}
                 removeKey={removeKeyWithToast}
                 refreshStatus={refreshMedApiStatus}
+                onCheckMfdsApis={checkMfdsApisSafe}
               />
             )}
             {settingsTab === 'report' && renderReportPanel()}

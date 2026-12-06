@@ -1,3 +1,6 @@
+import { useEffect, useState } from 'react';
+import type { MfdsApiCheckItem } from '../services/tauriBridge';
+
 interface MedicalApiKeyField {
   value: string;
   setValue: (value: string) => void;
@@ -11,17 +14,97 @@ interface MedicalApiSettingsProps {
   saveKey: (name: string, value: string, clear: () => void, message: string, afterSave: () => Promise<void>) => Promise<void>;
   removeKey: (name: string, message: string, afterRemove: () => Promise<void>) => Promise<void>;
   refreshStatus: () => Promise<void>;
+  onCheckMfdsApis?: () => Promise<MfdsApiCheckItem[]>;
 }
 
-export function MedicalApiSettings({ dataGoKr, openFda, ncbi, saveKey, removeKey, refreshStatus }: MedicalApiSettingsProps) {
+const DEFAULT_MFDS_SERVICES: Array<Pick<MfdsApiCheckItem, 'id' | 'label' | 'service'>> = [
+  { id: 'perm_v08', label: '의약품 제품 허가정보 (v08)', service: 'DrugPrdtPrmsnInfoService08' },
+  { id: 'easy_drug', label: '의약품개요정보 (e약은요)', service: 'DrbEasyDrugInfoService' },
+  { id: 'dur', label: 'DUR 품목정보 (병용·노인·용량주의)', service: 'DURPrdlstInfoService03' },
+];
+
+export function MedicalApiSettings({
+  dataGoKr,
+  openFda,
+  ncbi,
+  saveKey,
+  removeKey,
+  refreshStatus,
+  onCheckMfdsApis,
+}: MedicalApiSettingsProps) {
+  const [mfdsChecks, setMfdsChecks] = useState<MfdsApiCheckItem[] | null>(null);
+  const [checkingMfds, setCheckingMfds] = useState(false);
+
+  useEffect(() => {
+    if (!dataGoKr.connected) {
+      setMfdsChecks(null);
+    }
+  }, [dataGoKr.connected]);
+
+  const handleCheckMfds = async () => {
+    if (!onCheckMfdsApis || checkingMfds) return;
+    setCheckingMfds(true);
+    try {
+      const results = await onCheckMfdsApis();
+      setMfdsChecks(results);
+    } catch {
+      setMfdsChecks(
+        DEFAULT_MFDS_SERVICES.map((svc) => ({
+          ...svc,
+          ok: false,
+          status: '점검 실패',
+          detail: '식약처 API 연결 확인 중 오류가 발생했습니다.',
+        })),
+      );
+    } finally {
+      setCheckingMfds(false);
+    }
+  };
+
+  const renderedMfdsServices: MfdsApiCheckItem[] =
+    mfdsChecks ??
+    DEFAULT_MFDS_SERVICES.map((svc) => ({
+      ...svc,
+      ok: dataGoKr.connected,
+      status: dataGoKr.connected ? '키 저장됨 · 미점검' : '키 미입력',
+      detail: dataGoKr.connected
+        ? '연결 확인 버튼으로 포털 응답 상태를 점검할 수 있습니다.'
+        : 'data.go.kr 일반 인증키를 저장하면 활성화됩니다.',
+    }));
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div className="card" data-testid="saved-medical-apis-summary">
+        <div className="card-head">
+          <div>
+            <strong>현재 저장 · 활성 의학 API</strong>
+            <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+              저장된 API 키와 키 없이 자동 동작하는 무료 의학 출처 현황입니다
+            </div>
+          </div>
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+          <span className={`provider-badge ${dataGoKr.connected ? 'ok' : 'off'}`}>
+            식약처 data.go.kr · {dataGoKr.connected ? '키 저장됨' : '미입력'}
+          </span>
+          <span className={`provider-badge ${openFda.connected ? 'ok' : 'off'}`}>
+            FDA openFDA · {openFda.connected ? '키 저장됨' : '기본 연결'}
+          </span>
+          <span className={`provider-badge ${ncbi.connected ? 'ok' : 'off'}`}>
+            NCBI PubMed · {ncbi.connected ? '키 저장됨' : '기본 연결'}
+          </span>
+          <span className="provider-badge ok">NLM RxNorm · 기본 활성</span>
+          <span className="provider-badge ok">NLM DailyMed · 기본 활성</span>
+          <span className="provider-badge ok">CrossRef · 기본 활성</span>
+        </div>
+      </div>
+
       <div className="card">
         <div className="card-head">
           <div>
             <strong>식약처 공공데이터포털 (data.go.kr)</strong>
             <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-              의약품 제품허가 상세정보 · e약은요 이상반응 원문 조회
+              의약품 제품허가 상세정보(v08) · e약은요 · DUR 안전정보(병용금기·노인주의·용량주의)
             </div>
           </div>
           <span className={`provider-badge ${dataGoKr.connected ? 'ok' : 'off'}`}>
@@ -46,7 +129,10 @@ export function MedicalApiSettings({ dataGoKr, openFda, ncbi, saveKey, removeKey
                 dataGoKr.value,
                 () => dataGoKr.setValue(''),
                 '식약처 공공데이터 API 키를 저장했습니다.',
-                () => refreshStatus()
+                async () => {
+                  setMfdsChecks(null);
+                  await refreshStatus();
+                },
               )
             }
           >
@@ -57,18 +143,59 @@ export function MedicalApiSettings({ dataGoKr, openFda, ncbi, saveKey, removeKey
               type="button"
               className="btn-xs"
               onClick={() =>
-                void removeKey('data_go_kr_api_key', '식약처 API 키를 삭제했습니다.', () => refreshStatus())
+                void removeKey('data_go_kr_api_key', '식약처 API 키를 삭제했습니다.', async () => {
+                  setMfdsChecks(null);
+                  await refreshStatus();
+                })
               }
             >
               해제
             </button>
           )}
+          {onCheckMfdsApis && (
+            <button
+              type="button"
+              className="btn-xs"
+              disabled={!dataGoKr.connected || checkingMfds}
+              onClick={() => void handleCheckMfds()}
+            >
+              {checkingMfds ? '확인 중…' : '연결 확인'}
+            </button>
+          )}
+        </div>
+        <div
+          data-testid="mfds-service-status-list"
+          style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 8 }}
+        >
+          {renderedMfdsServices.map((svc) => (
+            <div
+              key={svc.id}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                fontSize: 11.5,
+                padding: '4px 8px',
+                borderRadius: 6,
+                background: 'var(--bg-soft, rgba(127,127,127,0.06))',
+              }}
+            >
+              <span title={svc.detail}>
+                <strong>{svc.label}</strong>{' '}
+                <span style={{ color: 'var(--ink-muted)', fontSize: 10.5 }}>({svc.service})</span>
+              </span>
+              <span className={`provider-badge ${svc.ok ? 'ok' : 'off'}`} title={svc.detail}>
+                {svc.status}
+              </span>
+            </div>
+          ))}
         </div>
         <div style={{ fontSize: 11, color: 'var(--ink-soft)', marginTop: 6 }}>
           <a href="https://www.data.go.kr" target="_blank" rel="noopener noreferrer">
             data.go.kr 활용신청 페이지 ↗
           </a>{' '}
-          (의약품개요정보 e약은요 · 의약품제품허가정보)
+          (의약품 제품 허가정보 · 의약품개요정보 e약은요 · DUR 품목정보)
         </div>
       </div>
 
@@ -101,7 +228,7 @@ export function MedicalApiSettings({ dataGoKr, openFda, ncbi, saveKey, removeKey
                   openFda.value,
                   () => openFda.setValue(''),
                   'openFDA API 키를 저장했습니다.',
-                  () => refreshStatus()
+                  () => refreshStatus(),
                 )
               }
             >
@@ -154,7 +281,7 @@ export function MedicalApiSettings({ dataGoKr, openFda, ncbi, saveKey, removeKey
                   ncbi.value,
                   () => ncbi.setValue(''),
                   'NCBI PubMed API 키를 저장했습니다.',
-                  () => refreshStatus()
+                  () => refreshStatus(),
                 )
               }
             >
@@ -181,7 +308,7 @@ export function MedicalApiSettings({ dataGoKr, openFda, ncbi, saveKey, removeKey
       </div>
 
       <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-        약학정보원(KPIC) 링크 및 openFDA · PubMed 기본 조회는 API 키 없이도 동작하며, 키를 등록하면 호출 한도와 식약처 공공데이터 API 원문 조회가 활성화됩니다.
+        약학정보원(KPIC)·NLM RxNorm·DailyMed·CrossRef 및 openFDA·PubMed 기본 조회는 API 키 없이도 동작하며, 키를 등록하면 호출 한도와 식약처 공공데이터 API 원문·DUR 조회가 활성화됩니다.
       </div>
     </div>
   );

@@ -118,12 +118,12 @@
 - **상태 전환**: `해제` 클릭 시 즉시 `미입력`으로 전환되고, 키 붙여넣기 후 `저장` 클릭 시 `연결됨` 배지와 `해제` 버튼이 정상 표시되며 Windows DPAPI(`%APPDATA%\com.coinyak.adrnote\secrets.json`)에 기존 키(`ollama_cloud_key` 등)를 보존한 채 암호화 저장됨을 확인했습니다.
 
 ### 7-2. UI · 기능 개선 후보
-1. **`연결 테스트` 버튼 및 API별 상태 분리 부재**:
-   - 현재 `연결됨` 배지는 `data_go_kr_api_key`가 비어 있지 않은지만 확인할 뿐, 실제 `DrugPrdtPrmsnInfoService08` / `DrbEasyDrugInfoService` / `DURPrdlstInfoService03` 활용신청·승인 여부나 `SERVICE_KEY_IS_NOT_REGISTERED_ERROR` 상태를 구분하지 못합니다.
-   - **개선안**: `저장` 버튼 옆에 `연결 테스트` 버튼을 두고, 각 식약처 API(허가정보·e약은요·DUR)별 실시간 응답 상태(`정상` / `미신청` / `반영 대기`)를 한 번에 표시합니다.
-2. **`공공데이터 · 의학 API` 카드 내 안내 부족**:
-   - 현재 카드에는 `DUR 품목정보` 신청 안내, `공공데이터 → 데이터목록` 검색 팁(`DUR 품목정보` 띄어쓰기 주의 포함), 초보자 가이드 링크, 키 저장 시 앞뒤 공백·줄바꿈 자동 정리 안내가 표시되지 않습니다.
-   - **개선안**: `MedicalApiSettings.tsx`에 필수 2종 + 권장 DUR 안내와 가이드 문구를 함께 표시합니다.
+1. **`연결 테스트` 버튼 및 API별 상태 분리 부재** *(PR #56에 구현 반영 완료)*:
+   - 기존 `연결됨` 배지는 `data_go_kr_api_key`가 비어 있지 않은지만 확인할 뿐, 실제 `DrugPrdtPrmsnInfoService08` / `DrbEasyDrugInfoService` / `DURPrdlstInfoService03` 활용신청·승인 여부나 `SERVICE_KEY_IS_NOT_REGISTERED_ERROR` 상태를 구분하지 못했습니다.
+   - **반영 내용**: `MedicalApiSettings.tsx` 상단에 저장된 키·무료 API 요약 카드를 추가하고, 식약처 카드 안에 3종 API별 상태 목록과 `연결 확인` 버튼(`check_mfds_apis_cmd`)을 추가했습니다.
+2. **`공공데이터 · 의학 API` 카드 내 안내 부족** *(PR #56에 DUR·무료 API·3종 명칭 안내 반영 완료)*:
+   - 기존 카드에는 `DUR 품목정보`, 무료 API(RxNorm·DailyMed·CrossRef) 안내, 초보자 가이드 안내가 빠져 있었습니다.
+   - **반영 내용**: 카드 설명과 목록에 3종 API 명칭·서비스명을 명시했습니다(외부 포털 검색 팁은 본 가이드 3절 참고).
 3. **간편 설정에서 의학 API 빠른 진입 경로 부재**:
    - 상단 `설정`을 누르면 항상 간편 설정 카드가 먼저 열려 매번 `자세한 설정` → `공공데이터 · 의학 API` 탭으로 두 번 더 이동해야 합니다.
    - **개선안**: 간편 설정 카드의 AI 연결 요약 아래에 `식약처·의학 API 설정 열기` 바로가기 버튼을 두는 방안을 검토합니다.
