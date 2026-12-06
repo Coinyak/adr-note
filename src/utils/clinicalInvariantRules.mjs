@@ -91,7 +91,7 @@ export function findCompoundStrengths(text) {
     if (segments.length < 2) continue;
     if (!hasDosageUnit(normalized) && segments.length === 2) continue;
     if (VITAL_PREFIX_RE.test(source.slice(Math.max(0, index - 14), index))) continue;
-    if (isDateLikeTuple(segments)) continue;
+    if (!hasDosageUnit(normalized) && isDateLikeTuple(segments)) continue;
     matches.push({ raw: raw.trim(), core, index, end: index + raw.length });
   }
   return matches;

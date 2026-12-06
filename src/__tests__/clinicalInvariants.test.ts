@@ -161,6 +161,27 @@ describe('clinicalInvariants P0 guardrails', () => {
     expect(dateOnly.violations).toHaveLength(0);
   });
 
+  it('recognizes unit-suffixed three-part strengths that resemble date tuples', () => {
+    const cores = (text: string) => findCompoundStrengths(text).map((item) => item.core);
+    expect(cores('합성복합정 5/10/25mg 복용')).toEqual(['5/10/25']);
+    expect(cores('합성복합정 5/10/25 mg 복용')).toEqual(['5/10/25']);
+    expect(cores('25/05/01 내원')).toEqual([]);
+    expect(cores('2026/05/01 내원')).toEqual([]);
+
+    const preserved = checkDosageInvariants(
+      '합성복합정 5/10/25mg 복용 후 두통 발생',
+      '합성복합정 5/10/25mg 복용 후 두통이 발생했습니다.',
+    );
+    expect(preserved.violations).toHaveLength(0);
+
+    const distorted = checkDosageInvariants(
+      '합성복합정 5/10/25mg 복용 후 두통 발생',
+      '합성복합정 5/10/12.5mg 복용 후 두통이 발생했습니다.',
+    );
+    expect(distorted.violations).toHaveLength(1);
+    expect(distorted.violations[0]).toContain('5/10/12.5');
+  });
+
   it('does not flag dose reduction as recovery improvement', () => {
     const doseReduction = checkRecoveryContradiction(
       '용량을 감소하였으나 회복 여부를 확인할 수 없어 Possible로 평가합니다.',
