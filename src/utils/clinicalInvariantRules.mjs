@@ -5,7 +5,8 @@ const SINGLE_DOSAGE_RE =
 const DOSAGE_UNIT_SUFFIX_RE = /(?:mg|mcg|ug|µg|μg|g|ml|iu|u|%)$/i;
 const VITAL_PREFIX_RE = /(?:BP|VAS|SpO2|혈압|맥박|체온|blood\s*pressure)\s*$/i;
 const FOUR_DIGIT_YEAR_RE = /^(?:19|20)\d{2}$/;
-const IMPROVEMENT_PHRASE_RE = /(?:호전되었|호전되어|호전됨|정상화|소실(?:되|하))/;
+const IMPROVEMENT_PHRASE_RE =
+  /(?:호전되었|호전되어|호전됨|호전\s*(?:이|을|은|는)?\s*(?:확인|보였|관찰)|정상화|소실(?:되|하))/;
 const IMPROVEMENT_PHRASE_GLOBAL_RE = new RegExp(IMPROVEMENT_PHRASE_RE.source, 'g');
 const NEGATED_IMPROVEMENT_AFTER_RE = /^\s*(?:지\s*않|되지\s*않|않았|아니|없)/;
 const DOSE_REDUCTION_BEFORE_RE =

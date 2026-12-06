@@ -219,6 +219,11 @@ describe('clinicalInvariants P0 guardrails', () => {
   it('does not treat negated improvement or unknown-recovery wording as contradictions', () => {
     expect(hasImprovementPhrase('CK는 정상화되지 않았으며 회복 여부 미상')).toBe(false);
     expect(hasImprovementPhrase('CK가 정상화되었습니다')).toBe(true);
+    expect(hasImprovementPhrase('중단 후 호전이 확인되었습니다')).toBe(true);
+    expect(hasImprovementPhrase('호전 여부는 확인할 수 없다')).toBe(false);
+    expect(
+      checkRecoveryContradiction('CK가 감소해 호전이 확인되었으나 회복 여부 미상으로 Possible로 평가합니다.'),
+    ).toHaveLength(1);
     expect(
       checkRecoveryContradiction('CK는 정상화되지 않았으며 회복 여부 미상으로 Possible로 평가합니다.'),
     ).toHaveLength(0);
