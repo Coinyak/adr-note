@@ -36,6 +36,7 @@ import {
 import {
   buildAmbiguousChatChoice,
   isChatOnlyRequest,
+  looksLikeLongClinicalPaste,
   parseChatRuleCommand,
   parseInProgressScopeNarrow,
   parseProposalFollowup,
@@ -933,10 +934,18 @@ export function useAiWorkflow({
       /EMR|경과기록|이\s*(?:사례|케이스|환자|보고서)/i.test(text) ||
       quotesReportExcerpt ||
       refersToCurrentReport;
-    const readOnlyRequest =
-      options?.choiceId === 'summary' || options?.choiceId === 'draft' || isChatOnlyRequest(text);
     const targetCaseId = curCase.id;
     const targetCaseSnap = curCase;
+    const explicitChatOnly =
+      options?.choiceId === 'summary' || options?.choiceId === 'draft' || isChatOnlyRequest(text);
+    // 첫 보고서 쓰기에서 긴 EMR을 붙여넣으면 본문에 섞인 질문형 표현과 무관하게
+    // 반드시 보고서 작성 경로로 보낸다. 단, 명시적인 채팅 전용 지시("채팅에서만 요약해줘" 등)는 존중한다.
+    const forceLongPasteWrite =
+      !explicitChatOnly &&
+      effectiveScope === 'write' &&
+      !targetCaseSnap.detail.trim() &&
+      looksLikeLongClinicalPaste(text);
+    const readOnlyRequest = explicitChatOnly;
     let threadId = activeThreadIdRef.current;
     const selectedThread = chatThreadsRef.current.find((thread) => thread.id === threadId);
     const historyPlan = planChatHistory(selectedThread, targetCaseId, options?.editedMessageId);
@@ -1111,7 +1120,13 @@ export function useAiWorkflow({
     }
 
     const attachedBlock = attachedTexts.length ? `\n\n${attachedTexts.join('\n\n')}` : '';
-    const intent = medicalQuestion ? 'question' : readOnlyRequest ? 'report' : classifyChatIntent(text, attachments);
+    const intent = forceLongPasteWrite
+      ? 'report'
+      : medicalQuestion
+        ? 'question'
+        : readOnlyRequest
+          ? 'report'
+          : classifyChatIntent(text, attachments);
     // 인용문·현재 보고서를 가리키는 질문은 의학 용어 포함 여부와 무관하게 문서 맥락을 유지한다.
     const caseContextQuestion = intent === 'question' && refersToCase;
     const activity = intent !== 'report' ? 'answer' : effectiveScope === 'write' ? 'draft' : effectiveScope;
@@ -1207,6 +1222,7 @@ export function useAiWorkflow({
           patientNames: chatPatientNames,
           imagesBase64,
           signal: controller.signal,
+          onProgress: (message) => showReviewProgress(controller, message),
         });
         live = res.live;
         parsed = res.parsed;

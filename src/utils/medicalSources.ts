@@ -1,4 +1,5 @@
 import type { CitationAuditItem, LiteratureItem } from '../types/adr';
+import { looksLikeLongClinicalPaste } from './chatActions';
 import { BUILTIN_KO_EN_GENERIC_MAP } from './drugQuery';
 
 export interface MedicalSource { label: string; url?: string }
@@ -27,6 +28,9 @@ export function collectMedicalSourceTerms(text: string): { drug?: string; reacti
 }
 
 export function isMedicalQuestion(text: string): boolean {
+  // 긴 EMR·경과기록 안의 서술에는 '설명', '?', '는지', '알려' 같은 표현이 섞이기 쉽다.
+  // 이를 일반 의학 질문으로 오인하면 쓰기 요청이 읽기 전용 답변으로 끝나므로 먼저 제외한다.
+  if (looksLikeLongClinicalPaste(text)) return false;
   if (/(?:리뷰|첨삭|검토|교정|작성|정리|요약|반영|수정|판정|평가)(?:를|을)?\s*(?:해\s*(?:줘|주세요|주십시오)|진행해|실행해|부탁해|시작해|돌려)/.test(text)) return false;
   return collectMedicalSourceTerms(text).medical && /[?？]|무엇|뭐|어떤|왜|어떻게|무슨|이란|설명|알려|인가|나요|는지|었어|일까/i.test(text);
 }

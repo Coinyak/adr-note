@@ -99,4 +99,45 @@ describe('로컬 MedDRA 자동 매핑', () => {
     });
     expect(applyStructuredProposal(alreadyTagged, proposal).meddra).toHaveLength(1);
   });
+
+  test('공식 MedDRA 한·영 표기 차이와 공백 차이를 보완하고 한국어 표시명을 우선 사용한다', async () => {
+    const officialRows: MeddraSearchHit[] = [
+      { code: '10013573', term: '어지러움', ptCode: '', currency: 'Y', lang: 'ko' },
+      { code: '10033557', term: '두근거림', ptCode: '', currency: 'Y', lang: 'ko' },
+      { code: '10005470', term: '혈액 크레아틴 인산 활성 효소 증가', ptCode: '', currency: 'Y', lang: 'ko' },
+      { code: '10029354', term: 'Neutropenia', ptCode: '', currency: 'Y', lang: 'en' },
+      { code: '10029354', term: '중성구 감소증', ptCode: '', currency: 'Y', lang: 'ko' },
+    ];
+    const searchWithCode = async (query: string) =>
+      officialRows.filter(
+        (row) => row.term.toLowerCase().includes(query.toLowerCase()) || row.code === query,
+      );
+    const map = await lookupMeddraForTerms(
+      ['어지럼증', '심계항진', '무증상 혈중 크레아틴키나아제 상승', '호중구감소증', '역설적 반응'],
+      undefined,
+      searchWithCode,
+    );
+    expect(map.get('어지럼증')).toEqual({ term: '어지러움', code: '10013573' });
+    expect(map.get('심계항진')).toEqual({ term: '두근거림', code: '10033557' });
+    expect(map.get('무증상 혈중 크레아틴키나아제 상승')).toEqual({
+      term: '혈액 크레아틴 인산 활성 효소 증가',
+      code: '10005470',
+    });
+    expect(map.get('호중구감소증')).toEqual({ term: '중성구 감소증', code: '10029354' });
+    expect(map.get('역설적 반응')).toBeUndefined();
+
+    // 동일 코드의 영문 LLT만 먼저 매칭되어도 한국어 LLT를 우선 사용한다.
+    const enFirstRows: MeddraSearchHit[] = [
+      { code: '10029354', term: 'Neutropenia', ptCode: '', currency: 'Y', lang: 'en' },
+      { code: '10029354', term: '중성구 감소증', ptCode: '', currency: 'Y', lang: 'ko' },
+      { code: '10011267', term: 'CPK 증가', ptCode: '', currency: 'Y', lang: 'ko' },
+    ];
+    const enFirstSearch = async (query: string) =>
+      enFirstRows.filter(
+        (row) => row.term.toLowerCase().includes(query.toLowerCase()) || row.code === query,
+      );
+    const extraMap = await lookupMeddraForTerms(['Neutropenia', 'CK 상승'], undefined, enFirstSearch);
+    expect(extraMap.get('Neutropenia')).toEqual({ term: '중성구 감소증', code: '10029354' });
+    expect(extraMap.get('CK 상승')).toEqual({ term: 'CPK 증가', code: '10011267' });
+  });
 });

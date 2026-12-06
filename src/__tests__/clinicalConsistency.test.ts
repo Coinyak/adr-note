@@ -3,13 +3,14 @@ import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import type { AdrCase } from '../types/adr';
 import {
   deriveClinicalFacts,
+  deriveClinicalFactsForPair,
   evaluateFactsLocalFallback,
   hasExplicitRecoveryEvidence,
   hasObjectiveSevereEvidence,
   reconcileAdrSeverity,
   reconcileOpinionSeverity,
 } from '../utils/evalChecklist';
-import { buildPairEvalsForCase, representativePairEval } from '../workspace/pairEvaluation';
+import { buildPairEvalsForCase, representativePairEval, representativePairForPanel } from '../workspace/pairEvaluation';
 import { buildReportSystemPrompt } from '../utils/chatPrompt';
 
 function caseWith(over: Partial<AdrCase>): AdrCase {
@@ -32,7 +33,12 @@ describe('임상 판정 일관성 가드', () => {
     });
     const facts = deriveClinicalFacts(c);
     expect(facts?.temporalOk).toBeNull();
-    expect(evaluateFactsLocalFallback(facts!, 'clinical', c).who).toBe('Unassessable (평가불가)');
+    expect(facts?.objectiveEvidence).toBe(false);
+    expect(deriveClinicalFactsForPair(c, c.adrRows[0], c.suspectRows[0]).objectiveEvidence).toBe(false);
+    const localEval = evaluateFactsLocalFallback(facts!, 'clinical', c);
+    expect(localEval.who).toBe('Unassessable (평가불가)');
+    expect(localEval.naranjo).toBe('0점 (Doubtful)');
+    expect(localEval.naranjo).not.toContain('Possible');
   });
 
   test('ANC<500·무과립구증 같은 객관적 근거가 있으면 비중대 행을 중대로 올린다', () => {
@@ -133,5 +139,35 @@ describe('임상 판정 일관성 가드', () => {
     const pairs = await buildPairEvalsForCase(c, 'clinical', [duplicate, { ...duplicate, id: 'ai_pair_1' }]);
     expect(pairs).toHaveLength(1);
     expect(representativePairEval(pairs)?.who).toBe('Probable');
+  });
+
+  test('모든 쌍이 같은 등급이면 상단 대표 카드를 일치시키고 등급이 섞이면 null을 유지한다', () => {
+    const unanimous = [
+      {
+        id: 'p1', term: '두통', drug: '합성약 G', who: 'Possible (가능함)', kor: '3점 (Possible)',
+        naranjo: '3점 (Possible)', ctcae: 'G1', sae: '비중대', outcome: '모름',
+      },
+      {
+        id: 'p2', term: '두근거림', drug: '합성약 G', who: 'Possible (가능함)', kor: '3점 (Possible)',
+        naranjo: '3점 (Possible)', ctcae: 'G1', sae: '비중대', outcome: '모름',
+      },
+    ];
+    expect(representativePairForPanel(unanimous)?.who).toBe('Possible (가능함)');
+
+    const mixed = [
+      {
+        id: 'm1', term: '저혈당', drug: '합성약 A', who: 'Certain (확실함)', kor: '13점 (Certain)',
+        naranjo: '9점 (Definite)', ctcae: 'G3', sae: '중대 (의학적으로 중요)', outcome: '회복됨',
+      },
+      {
+        id: 'm2', term: '발진', drug: '합성약 B', who: 'Probable (상당히 확실함)', kor: '7점 (Probable)',
+        naranjo: '5점 (Probable)', ctcae: 'G2', sae: '비중대', outcome: '회복중',
+      },
+      {
+        id: 'm3', term: '두통', drug: '합성약 B', who: 'Possible (가능함)', kor: '3점 (Possible)',
+        naranjo: '3점 (Possible)', ctcae: 'G1', sae: '비중대', outcome: '모름',
+      },
+    ];
+    expect(representativePairForPanel(mixed)).toBeNull();
   });
 });

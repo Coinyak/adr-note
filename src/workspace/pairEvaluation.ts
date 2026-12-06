@@ -8,6 +8,7 @@ import {
   deriveClinicalFactsForPair,
   enrichChecklistItems,
   evaluateFactsLocalFallback,
+  extractWhoKey,
 } from '../utils/evalChecklist';
 
 /**
@@ -53,6 +54,27 @@ export function representativePairEval(pairs: PairEval[]): PairEval | null {
     return key ? WHO_RANK[key] : -1;
   };
   return pairs.reduce((best, pair) => (rank(pair) > rank(best) ? pair : best), pairs[0]);
+}
+
+function koreanGradeKey(kor: string): string {
+  const match = (kor || '').match(/(Certain|Probable|Possible|Unlikely|Conditional|Unassessable)/i);
+  return match ? match[1].toLowerCase() : (kor || '').trim().toLowerCase();
+}
+
+/**
+ * 상단 판정 카드는 대표값 하나만 보여 준다.
+ * - 쌍이 하나면 그 쌍의 등급을 그대로 쓴다.
+ * - 여러 쌍이어도 WHO-UMC·한국형 등급이 모두 같으면(만장일치) 대표 쌍을 쓴다.
+ * - 등급이 섞여 있으면 null을 돌려 호출부가 선택한 기준 계산값을 유지하게 한다.
+ */
+export function representativePairForPanel(pairs: PairEval[]): PairEval | null {
+  if (pairs.length === 0) return null;
+  if (pairs.length === 1) return representativePairEval(pairs);
+  const whoKeys = pairs.map((pair) => extractWhoKey(pair.who));
+  if (whoKeys.some((key) => key === null)) return null;
+  const uniformWho = new Set(whoKeys).size === 1;
+  const uniformKor = new Set(pairs.map((pair) => koreanGradeKey(pair.kor))).size === 1;
+  return uniformWho && uniformKor ? representativePairEval(pairs) : null;
 }
 
 export function drugNameMatches(name: string, query: string): boolean {

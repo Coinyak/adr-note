@@ -11,7 +11,7 @@ import { readSettingsBundle, useAppSettings } from './workspace/useAppSettings';
 import { useOpinionStyleRules } from './workspace/useOpinionStyleRules';
 import { useAiWorkflow, type PendingMascotWork } from './workspace/useAiWorkflow';
 import { usePhiGate } from './workspace/usePhiGate';
-import { buildPairEvalsForCase, drugNameMatches, representativePairEval } from './workspace/pairEvaluation';
+import { buildPairEvalsForCase, drugNameMatches, representativePairForPanel } from './workspace/pairEvaluation';
 import { UpdatePrompt } from './components/AppUpdate';
 import { A4Workspace } from './components/A4Workspace';
 import { ChatPane } from './components/ChatPane';
@@ -64,6 +64,7 @@ import {
   deriveClinicalFacts,
   enrichChecklistItems,
   evaluateFactsLocalFallback,
+  extractWhoKey,
   reconcileAdrSeverity,
 } from './utils/evalChecklist';
 
@@ -567,9 +568,9 @@ export const App: React.FC = () => {
     );
     // 상단 판정 카드는 사례 대표값 하나를 보여 준다. 쌍별 등급이 있는데 카드가 규칙 계산값을
     // 그대로 쓰면 같은 보고서에서 상단과 쌍별 표가 다른 등급으로 보인다.
-    // 단일 쌍이면 상단 카드와 쌍별 표가 같은 값을 보여야 한다. 여러 쌍이면 상단 카드는
-    // 선택한 평가 기준으로 계산한 사례 대표값을 유지하고 쌍별 값은 목록에서 따로 본다.
-    const representative = nextPairEvals.length === 1 ? representativePairEval(nextPairEvals) : null;
+    // 단일 쌍이거나 모든 쌍의 등급이 같으면 대표 쌍을 쓰고, 등급이 섞이면 선택한
+    // 평가 기준으로 계산한 사례 대표값을 유지하고 쌍별 값은 목록에서 따로 본다.
+    const representative = extractWhoKey(computed.who) !== null ? representativePairForPanel(nextPairEvals) : null;
     const panelSummary = representative
       ? {
           who: representative.who,

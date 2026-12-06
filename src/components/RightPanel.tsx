@@ -5,6 +5,7 @@ import React from 'react';
 import { BUILTIN_MEDICAL_TERMS } from '../constants/kaers';
 import type {
   AdrCase,
+  AdrRow,
   ChatFieldJump,
   EditQuestionOption,
   EvaluationProfile,
@@ -247,6 +248,24 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const fullText = `${curCase.detail} ${curCase.opinion}`;
   const kopsWarns = detectForbiddenAbbrsLocal(fullText);
   const stdTerms = BUILTIN_MEDICAL_TERMS.filter((t) => fullText.includes(t.term));
+  // ② 첨삭에서도 이상반응 표·제안에 매핑된 MedDRA 코드를 보여 준다.
+  // `표준 의학용어(약어 사전)`와 혼동하지 않도록 별도 `MedDRA 표준 용어` 카드로 표시한다.
+  const editMeddraTags = React.useMemo(() => {
+    const tags = new Map<string, { ko: string; code: string }>();
+    const add = (term: string | undefined, code: string | undefined) => {
+      const cleanCode = (code ?? '').trim();
+      if (!cleanCode || tags.has(cleanCode)) return;
+      tags.set(cleanCode, { ko: (term ?? '').trim() || cleanCode, code: cleanCode });
+    };
+    for (const tag of curCase.meddra) add(tag.ko, tag.code);
+    for (const row of curCase.adrRows) add(row.term, row.meddra);
+    for (const proposal of curCase.pendingProposals ?? []) {
+      if (proposal.kind !== 'adr' || proposal.rejected) continue;
+      const rows = Array.isArray(proposal.payload.adrRows) ? (proposal.payload.adrRows as AdrRow[]) : [];
+      for (const row of rows) add(row.term, row.meddra);
+    }
+    return [...tags.values()];
+  }, [curCase]);
   const proposals = (curCase.pendingProposals || []).filter((p) => !p.rejected);
   // 본문 정리·분리·증상 묶기 제안은 개별 카드에서만 수락할 수 있다 (모두 적용에 포함하지 않음).
   const bulkProposals = proposals.filter((p) => !isConfirmOnlyProposal(p.kind));
@@ -510,6 +529,33 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>감지된 용어 없음</div>
               )}
             </div>
+
+            {editMeddraTags.length > 0 && (
+              <div className="card">
+                <div className="card-head">
+                  <div>
+                    <div className="card-title"><span className="dot-ind green" />MedDRA 표준 용어 ({editMeddraTags.length})</div>
+                    <div style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>이상반응 표·제안에 자동 매핑된 공식 LLT</div>
+                  </div>
+                  <button type="button" className="btn-xs" onClick={() => onOpenRefModal('meddra')}>사전</button>
+                </div>
+                <div className="meddra-item-list">
+                  {editMeddraTags.map((tag) => (
+                    <div key={tag.code} className="meddra-item">
+                      <span><b>{formatMeddraKoCode(tag.ko, tag.code)}</b></span>
+                      <button
+                        type="button"
+                        className="btn-xs"
+                        onClick={() => onApplyMeddraTerm(tag.ko, tag.code)}
+                        title="2. 이상반응 표에 적용"
+                      >
+                        표에 적용
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {totalUnresolved > 0 && (
               <div style={{ fontSize: 11.5, color: 'var(--amber)', fontWeight: 600, textAlign: 'center' }}>

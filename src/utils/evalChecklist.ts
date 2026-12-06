@@ -303,15 +303,15 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
     temporalOk: temporalUnknown ? null : realSuspects.length > 0 || realAdrs.length > 0 ? true : null,
     dechallengeImproved,
     priorExposureAdr: null,
-    concomCanExplain: c.concomRows.filter((x) => !isPlaceholderText(x.drug)).length > 0 ? null : false,
-    nonDrugExplain: false,
+    concomCanExplain: temporalUnknown ? null : c.concomRows.filter((x) => !isPlaceholderText(x.drug)).length > 0 ? null : false,
+    nonDrugExplain: temporalUnknown ? null : false,
     labelStatus: c.evidence.length > 0 ? 'labeled' : 'unknown',
     rechallengeRecurred,
     specificTestPositive: null,
     placeboRecurred: null,
     toxicLevelDetected: null,
     doseDependent: null,
-    objectiveEvidence: c.detail.length > 30,
+    objectiveEvidence: temporalUnknown ? false : c.detail.length > 30,
     delayedAfterStop: /퇴원|지연|수일/.test(c.detail),
     firstDoseIrr: /주입관련반응|\bIRR\b|infusion[- ]related/i.test(`${c.title} ${c.detail}`),
     ctcaeGrade: 0,
@@ -353,6 +353,10 @@ export function deriveClinicalFactsForPair(
         : startS && !startA && adr.outcome.trim() === '모름'
           ? null
           : true;
+  // 본원 기록 없이 환자 진술만 있고 투여·발현 날짜 근거가 없으면
+  // 본문 길이만으로 Naranjo Q10 객관적 증거(+1)나 대체원인 없음(+2)을 주지 않는다.
+  const hearsayOnly = noLocalRecord && !startS && !startA;
+  const objectiveEvidence = hearsayOnly ? false : c.detail.length > 30;
   const drugBase = (suspect?.drug || '').split(/[+(,\s]/)[0].trim().toLowerCase();
   const labelHit = drugBase
     ? c.evidence.some((e) => `${e.drug} ${e.role}`.toLowerCase().includes(drugBase))
@@ -366,15 +370,15 @@ export function deriveClinicalFactsForPair(
     temporalOk,
     dechallengeImproved,
     priorExposureAdr: null,
-    concomCanExplain: c.concomRows.filter((x) => !isPlaceholderText(x.drug)).length > 0 ? null : false,
-    nonDrugExplain: false,
+    concomCanExplain: hearsayOnly ? null : c.concomRows.filter((x) => !isPlaceholderText(x.drug)).length > 0 ? null : false,
+    nonDrugExplain: hearsayOnly ? null : false,
     labelStatus: labelHit ? 'labeled' : 'unknown',
     rechallengeRecurred,
     specificTestPositive: null,
     placeboRecurred: null,
     toxicLevelDetected: null,
     doseDependent: null,
-    objectiveEvidence: c.detail.length > 30,
+    objectiveEvidence,
     delayedAfterStop: /퇴원|지연|수일/.test(c.detail),
     firstDoseIrr: /주입관련반응|infusion[- ]related|주입\s*반응/i.test(`${adr.term} ${c.title} ${c.detail}`),
     ctcaeGrade: 0,
