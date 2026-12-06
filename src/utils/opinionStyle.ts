@@ -418,6 +418,8 @@ export function validateStyleOnlyRewrite(params: {
     }
   }
 
+  const adrRows = params.beforeCase.adrRows || [];
+  const suspectRows = params.beforeCase.suspectRows || [];
   const sourceText = [params.beforeCase.detail, params.beforeCase.rawEmr, before]
     .filter((s) => typeof s === 'string' && s.trim().length > 0)
     .join('\n');
@@ -426,14 +428,11 @@ export function validateStyleOnlyRewrite(params: {
     violations.push(...dosageCheck.violations);
     warnings.push(...dosageCheck.warnings);
 
-    const allowedSymptoms = (params.beforeCase.adrRows || [])
-      .map((row) => row.term)
-      .filter(Boolean);
+    const allowedSymptoms = adrRows.map((row) => row.term).filter(Boolean);
     violations.push(...checkUnanchoredSymptoms(sourceText, after, allowedSymptoms));
   }
   if (after) {
-    const canDeriveFacts =
-      params.beforeCase.adrRows.length > 0 && params.beforeCase.suspectRows.length > 0;
+    const canDeriveFacts = adrRows.length > 0 && suspectRows.length > 0;
     const facts = canDeriveFacts ? deriveClinicalFacts(params.beforeCase) : null;
     violations.push(...checkRecoveryContradiction(after, facts?.dechallengeImproved));
   }
