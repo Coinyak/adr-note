@@ -11,24 +11,25 @@ pub(super) fn resolve_binary(bin: &str) -> Option<PathBuf> {
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from);
-    let mut candidates = vec![
+    #[cfg(windows)]
+    let windows_candidates: Vec<Option<PathBuf>> = if bin == "agy" {
+        vec![
+            std::env::var_os("USERPROFILE")
+                .map(|profile| PathBuf::from(profile).join("AppData/Local/agy/bin/agy.exe")),
+            std::env::var_os("LOCALAPPDATA")
+                .map(|local_app_data| PathBuf::from(local_app_data).join("agy/bin/agy.exe")),
+        ]
+    } else {
+        Vec::new()
+    };
+    #[cfg(not(windows))]
+    let windows_candidates: Vec<Option<PathBuf>> = Vec::new();
+    let candidates = windows_candidates.into_iter().chain([
         home.as_ref().map(|h| h.join(".local/bin").join(bin)),
         Some(PathBuf::from("/opt/homebrew/bin").join(bin)),
         Some(PathBuf::from("/usr/local/bin").join(bin)),
-    ];
-    #[cfg(windows)]
-    if bin == "agy" {
-        if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
-            candidates.insert(0, Some(PathBuf::from(local_app_data).join("agy/bin/agy.exe")));
-        }
-        if let Some(profile) = std::env::var_os("USERPROFILE") {
-            candidates.insert(
-                0,
-                Some(PathBuf::from(profile).join("AppData/Local/agy/bin/agy.exe")),
-            );
-        }
-    }
-    for c in candidates.into_iter().flatten() {
+    ]);
+    for c in candidates.flatten() {
         if c.exists() {
             return Some(c);
         }
