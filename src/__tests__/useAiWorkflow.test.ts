@@ -4,6 +4,7 @@ import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import * as bridge from '../services/tauriBridge';
 import type { AdrCase, ChatScope, ChatThread, LlmConfig, PolicyMode, ReportConfig } from '../types/adr';
 import { DEFAULT_WRITING_SETTINGS } from '../utils/a4Writing';
+import { isMedicalQuestion } from '../utils/medicalSources';
 import { useAiWorkflow, type UseAiWorkflowOptions } from '../workspace/useAiWorkflow';
 import type { AdrJsonRetryResult } from '../workspace/usePhiGate';
 
@@ -374,6 +375,25 @@ describe('useAiWorkflow', () => {
 
     await act(async () => {
       await result.current.handleSendChat('"합성 본문입니다"의 발진 경과를 현재 보고서 기준으로 설명해줘', []);
+    });
+
+    expect(send).toHaveBeenCalledTimes(1);
+    const request = send.mock.calls[0][0];
+    expect(request.systemPrompt).toContain('합성 본문입니다.');
+    expect(request.systemPrompt).toContain('읽기 전용');
+  });
+
+  test('a quoted question without a medical term keeps the current report context', async () => {
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: false,
+      offlinePreview: true,
+    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    const { result } = setup();
+    const text = '"합성약 처방 이력이 확인되지 않습니다" 왜 이렇게 적혔나요?';
+    expect(isMedicalQuestion(text)).toBe(false);
+
+    await act(async () => {
+      await result.current.handleSendChat(text, []);
     });
 
     expect(send).toHaveBeenCalledTimes(1);

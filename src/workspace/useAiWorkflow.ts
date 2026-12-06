@@ -929,8 +929,10 @@ export function useAiWorkflow({
       /(?:이|현재|지금)\s*(?:보고서|문서|사례|본문|검토의견|표)|(?:본문|검토의견|표)에\s*(?:있는|적힌|나온|기록된)|(?:처방|투약)\s*이력/.test(text);
     // 인용문이나 현재 보고서의 본문·검토의견·표를 가리키는 질문은 일반 의학 질문이 아니라
     // 현재 문서 맥락(EMR 원문·본문·표)을 유지한 읽기 전용 질문으로 처리한다.
-    const caseMedicalQuestion =
-      medicalQuestion && (/EMR|경과기록|이\s*(?:사례|케이스|환자|보고서)/i.test(text) || quotesReportExcerpt || refersToCurrentReport);
+    const refersToCase =
+      /EMR|경과기록|이\s*(?:사례|케이스|환자|보고서)/i.test(text) ||
+      quotesReportExcerpt ||
+      refersToCurrentReport;
     const readOnlyRequest =
       options?.choiceId === 'summary' || options?.choiceId === 'draft' || isChatOnlyRequest(text);
     const targetCaseId = curCase.id;
@@ -1110,6 +1112,8 @@ export function useAiWorkflow({
 
     const attachedBlock = attachedTexts.length ? `\n\n${attachedTexts.join('\n\n')}` : '';
     const intent = medicalQuestion ? 'question' : readOnlyRequest ? 'report' : classifyChatIntent(text, attachments);
+    // 인용문·현재 보고서를 가리키는 질문은 의학 용어 포함 여부와 무관하게 문서 맥락을 유지한다.
+    const caseContextQuestion = intent === 'question' && refersToCase;
     const activity = intent !== 'report' ? 'answer' : effectiveScope === 'write' ? 'draft' : effectiveScope;
     const controller = new AbortController();
     const stopMascotWork = startMascotWork({ threadId, activity, controller });
@@ -1172,7 +1176,7 @@ export function useAiWorkflow({
       const basePrompt =
         intent === 'casual'
           ? buildCasualSystemPrompt(historyBlock)
-          : intent === 'question' && !caseMedicalQuestion
+          : intent === 'question' && !caseContextQuestion
             ? buildQuestionSystemPrompt(historyBlock, activeRules, activeReportRules)
             : buildReportSystemPrompt({
                 history: historyBlock,
@@ -1181,7 +1185,7 @@ export function useAiWorkflow({
                 userRefs,
                 pathBCases,
                 curCase: targetCaseSnap,
-                readOnly: readOnlyRequest || caseMedicalQuestion,
+                readOnly: readOnlyRequest || caseContextQuestion,
                 reportRules: caseReportRules,
               });
       const sourceRequest = (intent === 'question' || readOnlyRequest) && medicalTerms.medical;
@@ -1245,7 +1249,7 @@ export function useAiWorkflow({
         const medicalSources = sourceResult
           ? [...sourceResult.sources, ...citationSources]
           : undefined;
-        if (readOnlyRequest) {
+        if (readOnlyRequest || caseContextQuestion) {
           const readOnlyReply = parseAdrUpdateResponse(live.data.reply).cleanReply || '응답을 확인했습니다.';
           commitMessagesToThread(threadId, [
             ...latestThreadMsgs,

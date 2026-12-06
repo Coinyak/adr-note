@@ -286,7 +286,7 @@ export async function sendLlmChatSafe(params: {
   if (params.signal?.aborted) return cancelled();
   let result = await call(initialConfig);
   if (!isRetryable(result)) return result;
-  await delay(700);
+  await delay(700, params.signal);
   result = await call(initialConfig, true);
   if (!isRetryable(result)) return result;
   const quotaExhausted = (value: LlmChatSafeResult) => !value.ok && !value.offlinePreview &&
@@ -306,7 +306,7 @@ export async function sendLlmChatSafe(params: {
       const config = { ...params.config, provider: provider.id as LlmConfig['provider'], model };
       result = await call(config, true);
       if (!isRetryable(result)) return result;
-      await delay(700);
+      await delay(700, params.signal);
       result = await call(config, true);
       if (!isRetryable(result)) return result;
       if (quotaExhausted(result)) break;
