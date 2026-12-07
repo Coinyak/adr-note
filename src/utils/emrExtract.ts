@@ -28,6 +28,12 @@ export interface OutpatientVisit {
   raw: string;
 }
 
+export interface SwitchPair {
+  from: string;
+  to: string;
+  date?: string;
+}
+
 export interface EmrExtractResult {
   text: string;
   visitCount: number;
@@ -35,10 +41,10 @@ export interface EmrExtractResult {
   dept: string;
   labTableCount: number;
   orderCount: number;
-  switchPairs: Array<{ from: string; to: string }>;
+  switchPairs: SwitchPair[];
 }
 
-const VISIT_HEADER_RE = /외래경과\s+작성과\s*[:：]\s*([^\n(]+?)\s*\(\s*(\d{4}-\d{2}-\d{2})\s*\)/g;
+const VISIT_HEADER_RE = /외래경과\s+작성과\s*[:：]\s*([^\n(]+?)\s*\(\s*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})\s*\)/g;
 const ORDER_LINE_RE = /^\s*\((\d+)\)\s*(.+)$/;
 const PLAN_LINE_RE = /^\s*-\s*\d{4}[-/.]\s*\d{1,2}[-/.]\s*\d{1,2}\b/;
 const LAB_HEADER_RE = /^\s*검사명\s/;
@@ -54,6 +60,13 @@ function normalizeWhitespace(line: string): string {
   return line.replace(/\s+/g, ' ').trim();
 }
 
+/** 날짜 문자열의 구분자(`.`, `/`, `-`)와 한 자리 월·일을 `YYYY-MM-DD`로 정규화한다. */
+export function normalizeDateKey(raw: string): string {
+  const match = raw.trim().match(/^(\d{4})[-/.]\s*(\d{1,2})[-/.]\s*(\d{1,2})$/);
+  if (!match) return raw.trim();
+  return `${match[1]}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')}`;
+}
+
 function normalizeOption(value: Partial<EmrExtractOptions> | undefined): EmrExtractOptions {
   return {
     mergeVisits: value?.mergeVisits !== false,
@@ -63,19 +76,20 @@ function normalizeOption(value: Partial<EmrExtractOptions> | undefined): EmrExtr
   };
 }
 
-/** 외래경과 머리글을 기준으로 방문 블록을 나눈다. 머리글이 없으면 빈 배열. */
+/** 외래경과 머리글을 기준으로 방문 블록을 나누고 날짜순으로 정렬한다. 머리글이 없으면 빈 배열. */
 export function parseOutpatientVisits(raw: string): OutpatientVisit[] {
   const text = raw.replace(/\r\n?/g, '\n');
   const matches = Array.from(text.matchAll(VISIT_HEADER_RE));
-  return matches.map((match, index) => {
+  const visits = matches.map((match, index) => {
     const start = (match.index ?? 0) + match[0].length;
     const end = index + 1 < matches.length ? matches[index + 1].index ?? text.length : text.length;
     return {
-      date: match[2],
+      date: normalizeDateKey(match[2]),
       dept: normalizeWhitespace(match[1] || ''),
       raw: text.slice(start, end),
     };
   });
+  return visits.sort((a, b) => a.date.localeCompare(b.date));
 }
 
 function sectionAfter(block: string, heading: RegExp): string {
@@ -90,16 +104,18 @@ function sectionBefore(block: string, heading: RegExp): string {
   return (index < 0 ? lines : lines.slice(0, index)).join('\n');
 }
 
-/** 소견 영역에서 반복 혈압, 빈 음주/흡연, 작성자 줄을 제거한다. */
+/** 소견 영역에서 반복 혈압, 빈 음주/흡연, 작성자 줄과 확인된 검사 시계열 표를 분리한다. */
 function cleanNoteLines(block: string, removeNoise: boolean): string[] {
   const note = sectionBefore(block, /^\s*Assessment\s*&\s*Plan\b/i);
   const lines = note.split('\n');
   const out: string[] = [];
   let skippingBp = false;
+  let inLabTable = false;
   for (const line of lines) {
     const trimmed = line.trim();
     if (removeNoise && BP_TITLE_RE.test(trimmed)) {
       skippingBp = true;
+      inLabTable = false;
       continue;
     }
     if (skippingBp) {
@@ -107,11 +123,19 @@ function cleanNoteLines(block: string, removeNoise: boolean): string[] {
       skippingBp = false;
     }
     if (removeNoise && (EMPTY_HABIT_RE.test(trimmed) || AUTHOR_RE.test(trimmed) || WRITTEN_AT_RE.test(trimmed))) {
+      inLabTable = false;
       continue;
     }
-    // 검사 시계열 표는 별도 블록으로 보존하므로 소견에서는 뺀다.
-    if (LAB_HEADER_RE.test(line) || LAB_REF_RE.test(line) || LAB_VALUE_RE.test(line)) {
+    if (LAB_HEADER_RE.test(line)) {
+      inLabTable = true;
       continue;
+    }
+    // 검사명 머리글로 시작된 시계열 표 내부의 줄만 소견에서 분리하고, 일반 날짜 소견은 보존한다.
+    if (inLabTable) {
+      if (trimmed && (LAB_REF_RE.test(line) || LAB_VALUE_RE.test(line))) {
+        continue;
+      }
+      inLabTable = false;
     }
     if (/^\s*소견\s*$/.test(line)) continue;
     if (!trimmed && out[out.length - 1] === '') continue;
@@ -171,6 +195,7 @@ function orderProduct(orderLine: string): string {
 
 function orderLines(block: string, visitDate: string): OrderLine[] {
   const orderSection = sectionAfter(block, /^\s*정규\s*오더\s*>/);
+  const normalizedDate = normalizeDateKey(visitDate);
   return orderSection
     .split('\n')
     .map((line) => line.replace(/\s+$/, ''))
@@ -178,7 +203,7 @@ function orderLines(block: string, visitDate: string): OrderLine[] {
       const match = line.match(ORDER_LINE_RE);
       if (!match) return [];
       const raw = line.trim();
-      return [{ date: visitDate, raw, product: orderProduct(line) }];
+      return [{ date: normalizedDate, raw, product: orderProduct(line) }];
     });
 }
 
@@ -197,10 +222,10 @@ function sameDrug(a: string, b: string): boolean {
   return left === right || left.includes(right) || right.includes(left);
 }
 
-/** 원문에서 `기존약 -> 변경약` 또는 연속한 두 방문의 서로 다른 정규 오더로 교체약을 찾는다. */
-export function detectSwitchPairs(raw: string): Array<{ from: string; to: string }> {
+/** 원문에서 `기존약 -> 변경약` 또는 연속 방문 간 1:1 약제 대체(중단 1종 · 신규 1종)로 교체약을 찾는다. */
+export function detectSwitchPairs(raw: string): SwitchPair[] {
   const text = raw.replace(/\r\n?/g, '\n');
-  const pairs: Array<{ from: string; to: string }> = [];
+  const pairs: SwitchPair[] = [];
   for (const line of text.split('\n')) {
     // P] 문장의 `-->` 화살표는 약제 교체 표기가 아니므로 단일 `->`만 인정한다.
     const match = line.match(/^\s*[-*]?\s*(.+?)\s*(?<!-)->(?!>)\s*(.+?)\s*$/);
@@ -210,30 +235,28 @@ export function detectSwitchPairs(raw: string): Array<{ from: string; to: string
     if (from && to && !sameDrug(from, to)) pairs.push({ from, to });
   }
   const visits = parseOutpatientVisits(text);
-  // 방문별 약물 집합을 비교한다. 오더를 한 줄로 이어 붙여 인접 항목만 비교하면,
-  // 다음 방문에서 기존 약을 유지한 채 새 병용약이 추가되거나 오더 순서가 바뀔 때
-  // 교체약으로 오인해 정상 병용약을 삭제할 수 있다.
-  const visitDrugs = visits.map((visit) => {
+  const visitEntries = visits.map((visit) => {
     const drugs: string[] = [];
     for (const order of orderLines(visit.raw, visit.date)) {
       if (!order.product) continue;
       if (drugs.some((existing) => sameDrug(existing, order.product))) continue;
       drugs.push(order.product);
     }
-    return drugs;
+    return { date: visit.date, drugs };
   });
-  for (let i = 1; i < visitDrugs.length; i += 1) {
-    const previous = visitDrugs[i - 1];
-    const current = visitDrugs[i];
-    const stopped = previous.filter((drug) => !current.some((next) => sameDrug(next, drug)));
-    const added = current.filter((drug) => !previous.some((prev) => sameDrug(prev, drug)));
-    for (const from of stopped) {
-      for (const to of added) pairs.push({ from, to });
+  for (let i = 1; i < visitEntries.length; i += 1) {
+    const previous = visitEntries[i - 1];
+    const current = visitEntries[i];
+    const stopped = previous.drugs.filter((drug) => !current.drugs.some((next) => sameDrug(next, drug)));
+    const added = current.drugs.filter((drug) => !previous.drugs.some((prev) => sameDrug(prev, drug)));
+    // 여러 약물이 동시에 추가·중단된 경우에는 임의 조합으로 교체를 단정하지 않고 1:1 대체만 확정한다.
+    if (stopped.length === 1 && added.length === 1) {
+      pairs.push({ from: stopped[0], to: added[0], date: current.date });
     }
   }
   const seen = new Set<string>();
   return pairs.filter((pair) => {
-    const key = `${tokenKey(pair.from)}>${tokenKey(pair.to)}`;
+    const key = `${tokenKey(pair.from)}>${tokenKey(pair.to)}@${pair.date ?? ''}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -243,24 +266,31 @@ export function detectSwitchPairs(raw: string): Array<{ from: string; to: string
 function buildPlanBlock(
   allPlanLines: string[],
   orders: OrderLine[],
-  switches: Array<{ from: string; to: string }>,
+  switches: SwitchPair[],
   attachOrders: boolean,
 ): string[] {
   if (!attachOrders) return allPlanLines;
   const byDate = new Map<string, OrderLine[]>();
   for (const order of orders) {
-    byDate.set(order.date, [...(byDate.get(order.date) ?? []), order]);
+    const key = normalizeDateKey(order.date);
+    byDate.set(key, [...(byDate.get(key) ?? []), order]);
   }
   const emitted = new Set<string>();
   const out: string[] = [];
   for (const line of allPlanLines) {
     out.push(line);
-    const date = line.match(/^-\s*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})/)?.[1];
-    if (!date) continue;
-    for (const order of byDate.get(date) ?? []) {
-      if (emitted.has(order.raw)) continue;
-      emitted.add(order.raw);
-      const pair = switches.find((candidate) => sameDrug(candidate.to, order.product));
+    const rawDate = line.match(/^-\s*(\d{4}[-/.]\s*\d{1,2}[-/.]\s*\d{1,2})/)?.[1];
+    if (!rawDate) continue;
+    const dateKey = normalizeDateKey(rawDate);
+    for (const order of byDate.get(dateKey) ?? []) {
+      const emitKey = `${dateKey}\n${order.raw}`;
+      if (emitted.has(emitKey)) continue;
+      emitted.add(emitKey);
+      const pair = switches.find(
+        (candidate) =>
+          sameDrug(candidate.to, order.product) &&
+          (!candidate.date || candidate.date === dateKey),
+      );
       out.push(pair && !sameDrug(pair.from, pair.to) ? ` ${pair.from} -> ${order.raw}` : order.raw);
     }
   }
@@ -278,7 +308,7 @@ export function buildEmrExtract(raw: string, options?: Partial<EmrExtractOptions
     return { text: '', visitCount: 0, visitDate: '', dept: '', labTableCount: 0, orderCount: 0, switchPairs: [] };
   }
   const latest = visits[visits.length - 1];
-  // mergeVisits가 꺼져 있으면 최신 방문 하나만 기준으로 삼는다.
+  // mergeVisits가 꺼져 있으면 날짜순 최신 방문 하나만 기준으로 삼는다.
   const includedVisits = opts.mergeVisits ? visits : [latest];
   const noteLines = cleanNoteLines(latest.raw, opts.removeNoise);
   const seenNote = new Set(noteLines.map((line) => normalizeWhitespace(line)));

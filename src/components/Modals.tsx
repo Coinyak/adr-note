@@ -98,7 +98,7 @@ function CriteriaPreview({ text, emptyText, style }: { text: string; emptyText?:
   if (!clean) return emptyText ? <p style={style}>{emptyText}</p> : null;
   const items = clean
     .split(/\n+/)
-    .map((item) => item.replace(/^\s*(?:\d+[.)]|[-*•])\s*/, '').trim())
+    .map((item) => item.replace(/^\s*(?:\d+[.)]\s+|[-*•]\s+)/, '').trim())
     .filter(Boolean);
   if (items.length <= 2) return <div style={style}>{clean}</div>;
   return (

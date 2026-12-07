@@ -50,7 +50,7 @@ import {
   getPromptTruncationNotice,
   reasoningEffortNote,
 } from '../utils/chatPrompt';
-import { stageReasoningEffort } from '../utils/stageEffort';
+import { resolveWorkBannerConfig, stageReasoningEffort, type AiStage } from '../utils/stageEffort';
 import {
   buildTimelineFromCase,
   computeReviewHash,
@@ -99,9 +99,9 @@ import type {
 } from './usePhiGate';
 import { generateWritingDraft } from './writingDraft';
 
-type MascotWork = { activity: MascotActivity; controller: AbortController; lines?: string[] } &
+type MascotWork = { activity: MascotActivity; controller: AbortController; lines?: string[]; stage?: AiStage } &
   ({ threadId: string; caseId?: string } | { caseId: string });
-export type PendingMascotWork = MascotWork & { startedAt: number };
+export type PendingMascotWork = MascotWork & { startedAt: number; model?: string; effort?: string };
 
 export interface PendingStepConfirm {
   targetStep: WorkflowStep;
@@ -223,7 +223,20 @@ export function useAiWorkflow({
   } | null>(null);
 
   const startMascotWork = (work: MascotWork) => {
-    const startedWork: PendingMascotWork = { ...work, startedAt: Date.now() };
+    const stage: AiStage = work.stage ?? (
+      work.activity === 'answer'
+        ? chatScope
+        : work.activity === 'review'
+          ? 'review'
+          : work.activity === 'edit' ? 'edit' : 'write'
+    );
+    const snapshot = resolveWorkBannerConfig({ llmConfig, providerStatuses, stage });
+    const startedWork: PendingMascotWork = {
+      ...work,
+      startedAt: Date.now(),
+      model: snapshot.model,
+      effort: snapshot.effort,
+    };
     setPendingMascotWork((pending) => [...pending, startedWork]);
     return () => setPendingMascotWork((pending) => pending.filter((item) => item.controller !== work.controller));
   };
@@ -1136,7 +1149,13 @@ export function useAiWorkflow({
     const caseContextQuestion = intent === 'question' && refersToCase;
     const activity = intent !== 'report' ? 'answer' : effectiveScope === 'write' ? 'draft' : effectiveScope;
     const controller = new AbortController();
-    const stopMascotWork = startMascotWork({ threadId, caseId: targetCaseId, activity, controller });
+    const stopMascotWork = startMascotWork({
+      threadId,
+      caseId: targetCaseId,
+      activity,
+      stage: intent === 'report' ? effectiveScope : chatScope,
+      controller,
+    });
     try {
       const fullUserPrompt = `${text}${attachedBlock}`;
 

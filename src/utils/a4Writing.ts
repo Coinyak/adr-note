@@ -46,13 +46,16 @@ export function normalizeWritingSettings(saved?: Partial<WritingSettings>): Writ
 }
 
 export function buildA4WritingSystemPrompt(settings: WritingSettings): string {
+  const removeNoise = settings.emrExtract?.removeNoise !== false;
   const extractRules = settings.format === 'emr_extract'
     ? [
-        'EMR 발췌·정리 모드입니다. 입력의 [EMR 발췌·정리 원본]은 규칙 기반으로 방문을 합치고 노이즈를 지운 자료입니다.',
+        'EMR 발췌·정리 모드입니다. 입력의 [EMR 발췌·정리 원본]은 규칙 기반으로 방문을 합치고 선택한 정리 옵션을 적용한 자료입니다.',
         '머리글은 최신 외래 방문 기준 `# YYYY-MM-DD 외래경과     작성과: ...` 형식을 유지합니다.',
         '주요 검사 시계열 표(LDL, CK, LFT 등)의 날짜·수치·참고치를 원문 그대로 보존합니다.',
         'P](Plan)의 날짜별 항목을 유지하고, 같은 날짜의 정규 오더는 해당 날짜 항목 바로 아래에 붙입니다. 약제를 교체했다면 `기존약 -> 변경약`으로 표시합니다.',
-        '반복 혈압·활력징후, 빈 음주/흡연, 작성자명, 미래 검사희망일 예정 오더는 넣지 않습니다.',
+        removeNoise
+          ? '반복 혈압·활력징후, 빈 음주/흡연, 작성자명, 미래 검사희망일 예정 오더는 넣지 않습니다.'
+          : '입력에 보존된 혈압·활력징후, 음주/흡연, 작성자 등 부가 기록도 누락하지 않고 유지합니다.',
       ]
     : [
         `글 구성 ${WRITING_FORMAT_LABELS[settings.format]}`,
@@ -77,16 +80,33 @@ export function buildA4WritingSystemPrompt(settings: WritingSettings): string {
   ].filter(Boolean).join('\n');
 }
 
-/** `emr_extract` 설정이면 원문에서 결정론적 발췌본을 만든다. 해당 없으면 null. */
-export function buildWritingExtract(body: string, snapshot: AdrCase, settings: WritingSettings): string | null {
+export interface WritingExtractResult {
+  text: string;
+  source: 'body' | 'rawEmr';
+}
+
+/** `emr_extract` 설정이면 본문 또는 원문에서 결정론적 발췌본과 출처를 만든다. 해당 없으면 null. */
+export function buildWritingExtractWithSource(
+  body: string,
+  snapshot: AdrCase,
+  settings: WritingSettings,
+): WritingExtractResult | null {
   if (settings.format !== 'emr_extract') return null;
-  const candidates = [body, snapshot.rawEmr].filter((text) => text.trim());
+  const candidates: Array<{ source: 'body' | 'rawEmr'; text: string }> = [
+    { source: 'body', text: body },
+    { source: 'rawEmr', text: snapshot.rawEmr },
+  ];
   for (const candidate of candidates) {
-    if (parseOutpatientVisits(candidate).length === 0) continue;
-    const extracted = buildEmrExtract(candidate, settings.emrExtract);
-    if (extracted.text) return extracted.text;
+    if (!candidate.text.trim() || parseOutpatientVisits(candidate.text).length === 0) continue;
+    const extracted = buildEmrExtract(candidate.text, settings.emrExtract);
+    if (extracted.text) return { text: extracted.text, source: candidate.source };
   }
   return null;
+}
+
+/** `emr_extract` 설정이면 원문에서 결정론적 발췌본을 만든다. 해당 없으면 null. */
+export function buildWritingExtract(body: string, snapshot: AdrCase, settings: WritingSettings): string | null {
+  return buildWritingExtractWithSource(body, snapshot, settings)?.text ?? null;
 }
 
 export function applyA4WritingDraft(current: AdrCase, text: string): AdrCase {

@@ -128,6 +128,33 @@ describe('aiEffects', () => {
     expect(screen.getByRole('radio', { name: /끄기/ })).toBeChecked();
   });
 
+  test('UiUxSettingsTab supports arrow-key navigation in radiogroups', () => {
+    const onChangeUiSettings = vi.fn();
+    const onChangeTheme = vi.fn();
+    render(
+      <UiUxSettingsTab
+        uiSettings={DEFAULT_UI_SETTINGS}
+        onChangeUiSettings={onChangeUiSettings}
+        theme="clean"
+        onChangeTheme={onChangeTheme}
+      />,
+    );
+
+    const mistRadio = screen.getByRole('radio', { name: /오로라 안개/ });
+    expect(mistRadio).toHaveAttribute('tabindex', '0');
+    expect(screen.getByRole('radio', { name: /3D 프리즘 파편/ })).toHaveAttribute('tabindex', '-1');
+
+    fireEvent.keyDown(mistRadio, { key: 'ArrowRight' });
+    expect(onChangeUiSettings).toHaveBeenCalledWith({
+      aiAuraStyle: 'shards',
+      aiAuraIntensity: 'subtle',
+    });
+
+    const cleanTheme = screen.getByRole('radio', { name: '깔끔' });
+    fireEvent.keyDown(cleanTheme, { key: 'ArrowLeft' });
+    expect(onChangeTheme).toHaveBeenCalledWith('sage');
+  });
+
   test('A4AiAura renders only when active and style is not off', () => {
     const paneRef = { current: document.createElement('section') };
     const sheetRef = { current: document.createElement('article') };

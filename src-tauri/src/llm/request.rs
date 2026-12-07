@@ -1,13 +1,13 @@
 #[cfg(windows)]
 use super::discovery::proofread_mcp_names;
-use super::discovery::{detect_providers, resolve_binary};
+use super::discovery::{detect_providers, fetch_antigravity_models, resolve_binary};
 use super::stream_progress::ApiFormat;
 use super::{
-    antigravity_tier_model, build_antigravity_args_with_available, build_cli_args_with_options,
-    build_ollama_chat_endpoint, cli_progress, ensure_data_url, error_with_sources, load_secret,
-    parse_data_url_image, prepare_windows_cli_stdin, stream_progress, strip_data_url_prefix,
-    validate_provider_url, LlmChatRequest, LlmChatResponse, LlmConfig, ProviderKind,
-    ProviderStatus,
+    antigravity_effort_suffix, antigravity_tier_model, build_antigravity_args_with_available,
+    build_cli_args_with_options, build_ollama_chat_endpoint, cli_progress, ensure_data_url,
+    error_with_sources, load_secret, parse_data_url_image, prepare_windows_cli_stdin,
+    stream_progress, strip_data_url_prefix, validate_provider_url, LlmChatRequest,
+    LlmChatResponse, LlmConfig, ProviderKind, ProviderStatus,
 };
 use crate::clinical::phi::{mask_phi_with_extras, unmask_phi};
 use base64::Engine;
@@ -326,7 +326,13 @@ pub(super) fn gemini_thinking_config(model: &str, effort: &str) -> Option<serde_
         || trimmed.starts_with("gemini-4")
         || trimmed.starts_with("gemini-5")
     {
-        return Some(serde_json::json!({ "thinkingLevel": level, "includeThoughts": false }));
+        // gemini-3-pro 계열은 low·high만 지원하므로 medium 요청 시 거절을 막기 위해 high로 매핑한다.
+        let thinking_level = if trimmed.starts_with("gemini-3-pro") && level == "medium" {
+            "high"
+        } else {
+            level
+        };
+        return Some(serde_json::json!({ "thinkingLevel": thinking_level, "includeThoughts": false }));
     }
     // 토큰 예산 방식은 2.5 계열만 지원한다. 2.0·1.5 등 thinkingConfig를 모르는
     // 구모델에 보내면 HTTP 400이 나므로 아예 generationConfig를 붙이지 않는다.
@@ -424,12 +430,20 @@ pub async fn send_llm_chat(
         preferred_visible_model(&req.config, &effective).unwrap_or_default()
     };
     // Antigravity는 감지·설정된 모델 목록에 대상 티어가 없으면 접미사를 바꾸지 않는다.
-    let antigravity_available: Vec<String> = req
+    let mut antigravity_available: Vec<String> = req
         .config
         .visible_models
         .get("antigravityCli")
         .cloned()
         .unwrap_or_default();
+    if effective == ProviderKind::AntigravityCli
+        && antigravity_available.is_empty()
+        && antigravity_effort_suffix(&resolved_model).is_some()
+    {
+        if let Some(bin) = resolve_binary("agy") {
+            antigravity_available = fetch_antigravity_models(&bin).await.unwrap_or_default();
+        }
+    }
     let resolved_model = if effective == ProviderKind::AntigravityCli {
         antigravity_tier_model(
             &resolved_model,
@@ -848,6 +862,9 @@ mod tests {
 
         let high = gemini_thinking_config("gemini-4-hydrogen", "xhigh").unwrap();
         assert_eq!(high["thinkingLevel"], "high");
+
+        let gemini3_pro_med = gemini_thinking_config("gemini-3-pro-preview", "medium").unwrap();
+        assert_eq!(gemini3_pro_med["thinkingLevel"], "high");
 
         let flash = gemini_thinking_config("gemini-2.5-flash", "medium").unwrap();
         assert_eq!(flash["thinkingBudget"], 8192);

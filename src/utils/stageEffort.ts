@@ -1,4 +1,4 @@
-import type { LlmConfig, ReasoningEffort } from '../types/adr';
+import type { LlmConfig, ProviderStatus, ReasoningEffort } from '../types/adr';
 
 export type AiStage = 'write' | 'edit' | 'review';
 
@@ -14,11 +14,16 @@ export function stageReasoningEffort(
   return stage === 'review' ? 'medium' : 'low';
 }
 
-const ANTIGRAVITY_TIER_SUFFIXES = ['-low', '-medium', '-high'] as const;
+const ANTIGRAVITY_TIER_SUFFIXES = ['-low', '-medium', '-high', '-xhigh', '-max'] as const;
+
+function findAntigravitySuffix(model: string): (typeof ANTIGRAVITY_TIER_SUFFIXES)[number] | undefined {
+  const lower = model.trim().toLowerCase();
+  return ANTIGRAVITY_TIER_SUFFIXES.find((item) => lower.endsWith(item));
+}
 
 /**
  * Antigravity CLI 모델 ID의 추론 티어 접미사를 실제 호출되는 단계 강도로 바꾼다.
- * 설정된 모델 목록에 대상 티어가 없으면 CLI가 모델을 못 찾을 수 있으므로 원본을 유지한다.
+ * 목록이 비어 있거나 대상 티어가 없으면 미확인 모델 호출을 막기 위해 원본을 유지한다.
  * Rust의 `antigravity_tier_model`과 같은 규칙을 화면 표시에도 적용한다.
  */
 export function effectiveAntigravityModel(
@@ -27,13 +32,50 @@ export function effectiveAntigravityModel(
   availableModels: string[] = [],
 ): string {
   const trimmed = model.trim();
-  const suffix = ANTIGRAVITY_TIER_SUFFIXES.find((item) => trimmed.toLowerCase().endsWith(item));
+  const suffix = findAntigravitySuffix(trimmed);
   if (!suffix) return trimmed;
   if (effort !== 'low' && effort !== 'medium' && effort !== 'high') return trimmed;
   if (suffix.slice(1) === effort) return trimmed;
+  if (availableModels.length === 0) return trimmed;
   const candidate = `${trimmed.slice(0, trimmed.length - suffix.length)}-${effort}`;
-  if (availableModels.length === 0) return candidate;
   return availableModels.some((item) => item.trim().toLowerCase() === candidate.toLowerCase())
     ? candidate
     : trimmed;
+}
+
+/** 작업 시작 시점에 A4 상태 배너에 표시할 실제 모델명과 실제 적용 강도를 계산한다. */
+export function resolveWorkBannerConfig(params: {
+  llmConfig: LlmConfig;
+  providerStatuses: ProviderStatus[];
+  stage: AiStage;
+}): { model: string; effort: string } {
+  const { llmConfig, providerStatuses, stage } = params;
+  const stageEffort = stageReasoningEffort(llmConfig.reasoningEffort, stage);
+  const directModel = llmConfig.model?.trim() ?? '';
+  const detectedForProvider =
+    llmConfig.provider !== 'auto'
+      ? providerStatuses.find((status) => status.id === llmConfig.provider)?.models ?? []
+      : [];
+  const configuredModel =
+    directModel ||
+    (llmConfig.provider !== 'auto'
+      ? [...(llmConfig.visibleModels?.[llmConfig.provider] ?? []), ...detectedForProvider]
+          .map((model) => model.trim())
+          .find(Boolean) ?? ''
+      : '');
+
+  if (llmConfig.provider !== 'antigravityCli' && llmConfig.provider !== 'auto') {
+    return { model: configuredModel, effort: stageEffort };
+  }
+
+  const detectedAgy = providerStatuses.find((status) => status.id === 'antigravityCli')?.models ?? [];
+  const availableAgy = Array.from(
+    new Set([...(llmConfig.visibleModels?.antigravityCli ?? []), ...detectedAgy]),
+  );
+  const effectiveModel = effectiveAntigravityModel(configuredModel, stageEffort, availableAgy);
+  const effectiveSuffix = findAntigravitySuffix(effectiveModel);
+  return {
+    model: effectiveModel,
+    effort: effectiveSuffix ? effectiveSuffix.slice(1) : stageEffort,
+  };
 }

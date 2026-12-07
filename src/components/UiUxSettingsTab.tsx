@@ -25,6 +25,32 @@ const PREVIEW_ACTIVITY_LABELS: Record<Exclude<AuraActivity, 'answer'>, string> =
   draft: 'AI 작성',
 };
 
+function handleRadioKeyDown<T extends string>(
+  event: React.KeyboardEvent<HTMLButtonElement>,
+  ids: readonly T[],
+  currentIndex: number,
+  onSelect: (id: T) => void,
+  disabled = false,
+): void {
+  if (disabled || ids.length === 0) return;
+  let nextIndex: number | null = null;
+  if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+    nextIndex = (currentIndex + 1) % ids.length;
+  } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+    nextIndex = (currentIndex - 1 + ids.length) % ids.length;
+  } else if (event.key === 'Home') {
+    nextIndex = 0;
+  } else if (event.key === 'End') {
+    nextIndex = ids.length - 1;
+  }
+  if (nextIndex === null) return;
+  event.preventDefault();
+  onSelect(ids[nextIndex]);
+  const container = event.currentTarget.parentElement;
+  const radios = container?.querySelectorAll<HTMLButtonElement>('[role="radio"]:not(:disabled)');
+  radios?.[nextIndex]?.focus();
+}
+
 /** 설정 모달의 `화면 · UI/UX` 탭. AI 작동 시각 효과와 배경 톤을 선택하고 즉시 미리 본다. */
 export const UiUxSettingsTab: React.FC<UiUxSettingsTabProps> = ({
   uiSettings,
@@ -39,6 +65,9 @@ export const UiUxSettingsTab: React.FC<UiUxSettingsTabProps> = ({
   const timeRef = useRef(0);
   const pools = useMemo(() => createAuraPools(0.65), []);
   const previewActive = uiSettings.aiAuraStyle !== 'off';
+  const styleIds = useMemo(() => AI_AURA_STYLE_OPTIONS.map((item) => item.id), []);
+  const intensityIds = useMemo(() => AI_AURA_INTENSITY_OPTIONS.map((item) => item.id), []);
+  const themeIds = useMemo(() => DESK_THEME_OPTIONS.map((item) => item.id), []);
 
   useEffect(() => {
     if (previewActive) return;
@@ -48,49 +77,53 @@ export const UiUxSettingsTab: React.FC<UiUxSettingsTabProps> = ({
     frontCtx?.clearRect(0, 0, frontCanvasRef.current?.width ?? 0, frontCanvasRef.current?.height ?? 0);
   }, [previewActive]);
 
-  useAnimationFrame(previewActive, (dt, elapsed) => {
-    timeRef.current = dt === 0 && elapsed > 0 ? elapsed : timeRef.current + dt;
-    const stageRect = stageRef.current?.getBoundingClientRect();
-    const width = stageRect && stageRect.width > 0 ? stageRect.width : 420;
-    const height = stageRect && stageRect.height > 0 ? stageRect.height : 176;
-    const paperW = Math.min(width * 0.74, 300);
-    const paperH = 112;
-    const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
-    const targetW = Math.round(width * dpr);
-    const targetH = Math.round(height * dpr);
-    const backCtx = getCanvas2dContext(backCanvasRef.current);
-    const frontCtx = getCanvas2dContext(frontCanvasRef.current);
+  useAnimationFrame(
+    previewActive,
+    (dt, elapsed) => {
+      timeRef.current = dt === 0 && elapsed > 0 ? elapsed : timeRef.current + dt;
+      const stageRect = stageRef.current?.getBoundingClientRect();
+      const width = stageRect && stageRect.width > 0 ? stageRect.width : 420;
+      const height = stageRect && stageRect.height > 0 ? stageRect.height : 176;
+      const paperW = Math.min(width * 0.74, 300);
+      const paperH = 112;
+      const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+      const targetW = Math.round(width * dpr);
+      const targetH = Math.round(height * dpr);
+      const backCtx = getCanvas2dContext(backCanvasRef.current);
+      const frontCtx = getCanvas2dContext(frontCanvasRef.current);
 
-    for (const [canvas, ctx] of [
-      [backCanvasRef.current, backCtx],
-      [frontCanvasRef.current, frontCtx],
-    ] as const) {
-      if (!canvas || !ctx) continue;
-      if (canvas.width !== targetW || canvas.height !== targetH) {
-        canvas.width = targetW;
-        canvas.height = targetH;
+      for (const [canvas, ctx] of [
+        [backCanvasRef.current, backCtx],
+        [frontCanvasRef.current, frontCtx],
+      ] as const) {
+        if (!canvas || !ctx) continue;
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
+        }
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       }
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    }
 
-    renderAuraFrame({
-      backCtx,
-      frontCtx,
-      width,
-      height,
-      rect: {
-        x: (width - paperW) / 2,
-        y: (height - paperH) / 2,
-        w: paperW,
-        h: paperH,
-      },
-      time: timeRef.current,
-      style: uiSettings.aiAuraStyle,
-      intensity: uiSettings.aiAuraIntensity,
-      activity: previewActivity,
-      pools,
-    });
-  });
+      renderAuraFrame({
+        backCtx,
+        frontCtx,
+        width,
+        height,
+        rect: {
+          x: (width - paperW) / 2,
+          y: (height - paperH) / 2,
+          w: paperW,
+          h: paperH,
+        },
+        time: timeRef.current,
+        style: uiSettings.aiAuraStyle,
+        intensity: uiSettings.aiAuraIntensity,
+        activity: previewActivity,
+        pools,
+      });
+    },
+    `${uiSettings.aiAuraStyle}:${uiSettings.aiAuraIntensity}:${previewActivity}`,
+  );
 
   return (
     <div className="uiux-settings">
@@ -103,7 +136,7 @@ export const UiUxSettingsTab: React.FC<UiUxSettingsTabProps> = ({
         </div>
 
         <div className="uiux-option-grid" role="radiogroup" aria-label="AI 작동 시각 효과">
-          {AI_AURA_STYLE_OPTIONS.map((option) => {
+          {AI_AURA_STYLE_OPTIONS.map((option, index) => {
             const selected = uiSettings.aiAuraStyle === option.id;
             return (
               <button
@@ -111,8 +144,14 @@ export const UiUxSettingsTab: React.FC<UiUxSettingsTabProps> = ({
                 type="button"
                 role="radio"
                 aria-checked={selected}
+                tabIndex={selected ? 0 : -1}
                 className={`uiux-style-card ${selected ? 'active' : ''}`}
                 onClick={() => onChangeUiSettings({ ...uiSettings, aiAuraStyle: option.id })}
+                onKeyDown={(event) =>
+                  handleRadioKeyDown(event, styleIds, index, (id) =>
+                    onChangeUiSettings({ ...uiSettings, aiAuraStyle: id }),
+                  )
+                }
               >
                 <span className="uiux-style-card-title">
                   <span>{option.label}</span>
@@ -127,17 +166,28 @@ export const UiUxSettingsTab: React.FC<UiUxSettingsTabProps> = ({
         <div className="uiux-row">
           <span className="uiux-row-label">효과 강도</span>
           <div className="uiux-segmented" role="radiogroup" aria-label="효과 강도">
-            {AI_AURA_INTENSITY_OPTIONS.map((item) => {
+            {AI_AURA_INTENSITY_OPTIONS.map((item, index) => {
               const selected = uiSettings.aiAuraIntensity === item.id;
+              const disabled = uiSettings.aiAuraStyle === 'off';
               return (
                 <button
                   key={item.id}
                   type="button"
                   role="radio"
                   aria-checked={selected}
-                  disabled={uiSettings.aiAuraStyle === 'off'}
+                  tabIndex={!disabled && selected ? 0 : -1}
+                  disabled={disabled}
                   className={`uiux-pill ${selected ? 'active' : ''}`}
                   onClick={() => onChangeUiSettings({ ...uiSettings, aiAuraIntensity: item.id })}
+                  onKeyDown={(event) =>
+                    handleRadioKeyDown(
+                      event,
+                      intensityIds,
+                      index,
+                      (id) => onChangeUiSettings({ ...uiSettings, aiAuraIntensity: id }),
+                      disabled,
+                    )
+                  }
                 >
                   {item.label}
                 </button>
@@ -182,7 +232,7 @@ export const UiUxSettingsTab: React.FC<UiUxSettingsTabProps> = ({
           <p className="uiux-card-desc">작업 공간 배경 색상을 고릅니다. 상단 테마 버튼과 함께 저장됩니다.</p>
         </div>
         <div className="uiux-segmented" role="radiogroup" aria-label="화면 배경 톤">
-          {DESK_THEME_OPTIONS.map((item) => {
+          {DESK_THEME_OPTIONS.map((item, index) => {
             const selected = theme === item.id;
             return (
               <button
@@ -190,8 +240,10 @@ export const UiUxSettingsTab: React.FC<UiUxSettingsTabProps> = ({
                 type="button"
                 role="radio"
                 aria-checked={selected}
+                tabIndex={selected ? 0 : -1}
                 className={`uiux-pill ${selected ? 'active' : ''}`}
                 onClick={() => onChangeTheme(item.id)}
+                onKeyDown={(event) => handleRadioKeyDown(event, themeIds, index, onChangeTheme)}
               >
                 <span className="uiux-theme-swatch" style={{ background: item.swatch }} aria-hidden="true" />
                 <span>{item.label}</span>

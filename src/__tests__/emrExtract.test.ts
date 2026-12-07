@@ -12,6 +12,8 @@ import {
 } from '../utils/clinicalRowGuardrails';
 import { buildStructuredProposals } from '../utils/adrUpdate';
 import { createBlankCase } from '../data/seedCases';
+import { buildA4WritingSystemPrompt, DEFAULT_WRITING_SETTINGS } from '../utils/a4Writing';
+import { generateWritingDraft } from '../workspace/writingDraft';
 
 const SYNTHETIC_VISIT_1 = `외래경과     작성과: 심장내과  (2026-11-27)
 
@@ -171,7 +173,7 @@ describe('deterministic EMR extract (synthetic cardiology case)', () => {
     expect(result.dept).toBe('심장내과');
     expect(result.labTableCount).toBe(1);
     expect(result.orderCount).toBe(2);
-    expect(result.switchPairs).toEqual([{ from: 'Zocor 20mg tab*', to: 'Ezetrol 10mg tab' }]);
+    expect(result.switchPairs).toEqual([{ from: 'Zocor 20mg tab*', to: 'Ezetrol 10mg tab', date: '2026-12-01' }]);
 
     expect(result.text.startsWith('# 2026-12-01 외래경과     작성과: 심장내과')).toBe(true);
     expect(result.text).toContain('Chest pain and Dyspnea: simva 등과 종아리에 근육통');
@@ -226,6 +228,7 @@ describe('deterministic EMR extract (synthetic cardiology case)', () => {
     expect(detectSwitchPairs(SYNTHETIC_EMR)).toContainEqual({
       from: 'Zocor 20mg tab*',
       to: 'Ezetrol 10mg tab',
+      date: '2026-12-01',
     });
     const rows = [
       { drug: 'Ezetrol 10mg tab (ezetimibe)', startDate: '2026-12-01' },
@@ -253,6 +256,47 @@ describe('deterministic EMR extract (synthetic cardiology case)', () => {
     expect(result.text).toBe('');
     expect(parseOutpatientVisits('입원 경과: 발진 발생')).toEqual([]);
   });
+
+  test('preserves dated note lines, normalizes plan dates, repeats identical orders across visits, and sorts reverse visits', () => {
+    const reversedVisits = `외래경과     작성과: 심장내과  (2026-12-01)
+
+소견
+2026-12-01 등과 종아리에 근육통 발생
+
+Assessment & Plan
+P]
+- 2026.12.1 keep aspirin and switch
+정규 오더 >
+  (1) Aspirin 100mg tab 1 tab [P.O]
+  (2) Ezetrol 10mg tab 1 tab [P.O]
+
+외래경과     작성과: 심장내과  (2026-11-27)
+
+Assessment & Plan
+P]
+- 2026/11/27 start zocor and aspirin
+정규 오더 >
+  (1) Aspirin 100mg tab 1 tab [P.O]
+  (2) Zocor 20mg tab* (simvastatin) 1 tab [P.O]
+`;
+    const result = buildEmrExtract(reversedVisits);
+    expect(result.visitDate).toBe('2026-12-01');
+    expect(result.text).toContain('2026-12-01 등과 종아리에 근육통 발생');
+    expect(result.text).toContain('- 2026/11/27 start zocor and aspirin\n(1) Aspirin 100mg tab 1 tab [P.O]\n(2) Zocor 20mg tab* (simvastatin) 1 tab [P.O]');
+    expect(result.text).toContain('- 2026.12.1 keep aspirin and switch\n(1) Aspirin 100mg tab 1 tab [P.O]\n Zocor 20mg tab* -> (2) Ezetrol 10mg tab 1 tab [P.O]');
+  });
+
+  test('does not emit Cartesian switch pairs when multiple drugs are added alongside one stopped drug', () => {
+    const multiAdded = `외래경과     작성과: 심장내과  (2026-11-27)
+정규 오더 >
+  (1) Zocor 20mg tab*
+외래경과     작성과: 심장내과  (2026-12-01)
+정규 오더 >
+  (1) Ezetrol 10mg tab
+  (2) Aspirin 100mg tab
+`;
+    expect(detectSwitchPairs(multiAdded)).toEqual([]);
+  });
 });
 
 describe('clinical row guardrails for outpatient records', () => {
@@ -269,6 +313,16 @@ describe('clinical row guardrails for outpatient records', () => {
     const rows = applyOutpatientEndDateGuardrail([{ ...suspect, endDate: '2026-11-30' }], source);
     expect(rows[0].endDate).toBe('2026-11-30');
     expect(hasExplicitLastDoseDate(source, suspect.drug, '2026-11-30')).toBe(true);
+
+    const monthSource = '외래경과 작성과: 내과 (2026-12-01)\n2026-11 Zocor 마지막 복용';
+    expect(hasExplicitLastDoseDate(monthSource, suspect.drug, '2026-11')).toBe(true);
+    expect(applyOutpatientEndDateGuardrail([{ ...suspect, endDate: '2026-11' }], monthSource)[0].endDate).toBe('2026-11');
+
+    const untilSource = '외래경과 작성과: 내과 (2026-12-01)\n2026-11-30까지 Zocor 복용';
+    expect(hasExplicitLastDoseDate(untilSource, suspect.drug, '2026-11-30')).toBe(true);
+
+    const conditionalSource = '외래경과 작성과: 내과 (2026-12-01)\n2026-11-27 Zocor 주의: 근육통 발생하면 중단';
+    expect(hasExplicitLastDoseDate(conditionalSource, suspect.drug, '2026-11-27')).toBe(false);
   });
 
   test('does not touch inpatient records', () => {
@@ -291,18 +345,81 @@ describe('clinical row guardrails for outpatient records', () => {
     expect(applySwitchDrugConcomGuardrail(rows, SYNTHETIC_EMR, [suspect.drug])).toBe(rows);
   });
 
-  test('applies the guardrails inside structured proposals', () => {
-    const curCase = { ...createBlankCase(), rawEmr: SYNTHETIC_EMR };
+  test('keeps rows when suspects are empty or when switch occurred prior to restarted suspect/onset', () => {
+    const rows = [{ drug: 'Ezetrol 10mg tab (ezetimibe)', startDate: '2026-02-01' }];
+    expect(applySwitchDrugConcomGuardrail(rows, SYNTHETIC_EMR, [])).toBe(rows);
+
+    const restartedHistory = `외래경과     작성과: 심장내과  (2026-01-10)
+정규 오더 >
+  (1) Zocor 20mg tab*
+외래경과     작성과: 심장내과  (2026-02-01)
+정규 오더 >
+  (1) Ezetrol 10mg tab
+외래경과     작성과: 심장내과  (2026-03-01)
+정규 오더 >
+  (1) Ezetrol 10mg tab
+  (2) Zocor 20mg tab*
+`;
+    const kept = applySwitchDrugConcomGuardrail(
+      rows,
+      restartedHistory,
+      [{ drug: 'Zocor 20mg tab* (simvastatin)', startDate: '2026-03-01' }],
+      ['2026-04-01'],
+    );
+    expect(kept).toEqual(rows);
+  });
+
+  test('applies the guardrails inside structured proposals including empty concom clearing proposal', () => {
+    const curCase = {
+      ...createBlankCase(),
+      rawEmr: SYNTHETIC_EMR,
+      concomRows: [{ drug: 'Ezetrol 10mg tab (ezetimibe)', kpicQuery: '', dose: '1', freq: '1', interval: '1', doseNote: '', startDate: '2026-12-01', endDate: '', indication: '', action: '용량변경없음', note: '', meddraCode: '' }],
+    };
     const proposals = buildStructuredProposals({
       suspectRows: [suspect],
       concomRows: [
         { drug: 'Ezetrol 10mg tab (ezetimibe)', startDate: '2026-12-01', endDate: '' },
-        { drug: 'Amlodipine 5mg', startDate: '2026-01-01', endDate: '' },
       ],
     } as never, curCase);
     const suspectRows = proposals.find((proposal) => proposal.kind === 'suspect')?.payload.suspectRows as typeof suspect[];
-    const concomRows = proposals.find((proposal) => proposal.kind === 'concom')?.payload.concomRows as Array<{ drug: string }>;
+    const concomProposal = proposals.find((proposal) => proposal.kind === 'concom');
     expect(suspectRows[0].endDate).toBe('');
-    expect(concomRows.map((row) => row.drug)).toEqual(['Amlodipine 5mg']);
+    expect(concomProposal?.label).toBe('6. 병용의약품 표 (0건)');
+    expect(concomProposal?.payload.concomRows).toEqual([]);
+  });
+
+  test('preserves edited body alongside rawEmr extract and respects removeNoise in system prompt', async () => {
+    const promptWithNoiseKept = buildA4WritingSystemPrompt({
+      ...DEFAULT_WRITING_SETTINGS,
+      format: 'emr_extract',
+      emrExtract: {
+        mergeVisits: true,
+        removeNoise: false,
+        preserveLabTables: true,
+        attachOrders: true,
+      },
+    });
+    expect(promptWithNoiseKept).toContain('유지합니다');
+    expect(promptWithNoiseKept).not.toContain('넣지 않습니다');
+
+    let capturedUserPrompt = '';
+    const snapshot = { ...createBlankCase(), rawEmr: SYNTHETIC_EMR };
+    const result = await generateWritingDraft(
+      '중단 후 3일째 근육통 호전 확인됨.',
+      '',
+      { ...DEFAULT_WRITING_SETTINGS, format: 'emr_extract' },
+      snapshot,
+      new AbortController().signal,
+      async (req) => {
+        capturedUserPrompt = req.userPrompt;
+        return {
+          live: { ok: true, data: { reply: '```adr-update\n{"detail":"정리본"}\n```', providerUsed: 'test', phiMasked: false } },
+          parsed: { ok: true, data: { detail: '정리본' } } as never,
+        };
+      },
+    );
+    expect(result).toEqual({ ok: true, text: '정리본' });
+    expect(capturedUserPrompt).toContain('[EMR 발췌·정리 원본]');
+    expect(capturedUserPrompt).toContain('[현재 A4 본문]\n중단 후 3일째 근육통 호전 확인됨.');
   });
 });

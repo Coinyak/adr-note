@@ -1109,6 +1109,7 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       llmConfig: {
         provider: 'antigravityCli',
         model: 'gemini-4-hydrogen-high',
+        visibleModels: { antigravityCli: ['gemini-4-hydrogen-high', 'gemini-4-hydrogen-low'] },
         reasoningEffort: 'auto',
         maskPhiForCloud: true,
         confirmPhiBeforeSend: false,

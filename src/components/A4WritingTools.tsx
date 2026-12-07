@@ -22,13 +22,13 @@ export function A4WritingTools({ body, rawEmr = '', settings, onSave, onGenerate
   const [panel, setPanel] = useState<'settings' | 'writing' | null>(null);
   const [settingsDraft, setSettingsDraft] = useState(settings);
   const [memo, setMemo] = useState('');
-  const [preview, setPreview] = useState<{ body: string; text: string } | null>(null);
+  const [preview, setPreview] = useState<{ body: string; rawEmr: string; text: string } | null>(null);
   const [extractPreview, setExtractPreview] = useState('');
   const [extractMessage, setExtractMessage] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const requestRef = useRef<AbortController | null>(null);
-  const stalePreview = preview !== null && preview.body !== body;
+  const stalePreview = preview !== null && (preview.body !== body || preview.rawEmr !== rawEmr);
 
   useEffect(() => () => requestRef.current?.abort(), []);
 
@@ -61,7 +61,7 @@ export function A4WritingTools({ body, rawEmr = '', settings, onSave, onGenerate
       const result = await onGenerate(body, memo, controller.signal);
       if (controller.signal.aborted) return;
       if (result.ok) {
-        setPreview({ body, text: result.text });
+        setPreview({ body, rawEmr, text: result.text });
       } else {
         setMessage(result.message);
       }

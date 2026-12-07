@@ -29,11 +29,12 @@ export function usePrefersReducedMotion(): boolean {
 
 /**
  * 시각 효과 캔버스 전용 `requestAnimationFrame` 루프.
- * `prefers-reduced-motion`이 켜져 있으면 정적 대표 프레임만 한 번 그린다.
+ * `prefers-reduced-motion`이 켜져 있으면 연속 루프 없이 `redrawKey` 변경 시마다 정적 대표 프레임을 한 번 그린다.
  */
 export function useAnimationFrame(
   active: boolean,
   onFrame: (dtSeconds: number, elapsedSeconds: number) => void,
+  redrawKey?: string | number,
 ): boolean {
   const reducedMotion = usePrefersReducedMotion();
   const callbackRef = useRef(onFrame);
@@ -70,6 +71,11 @@ export function useAnimationFrame(
       window.cancelAnimationFrame(rafId);
     };
   }, [active, reducedMotion]);
+
+  useEffect(() => {
+    if (!active || !reducedMotion) return;
+    callbackRef.current(0, 1.2);
+  }, [active, reducedMotion, redrawKey]);
 
   return reducedMotion;
 }

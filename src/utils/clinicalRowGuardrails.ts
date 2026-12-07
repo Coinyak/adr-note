@@ -1,4 +1,4 @@
-import { detectSwitchPairs, parseOutpatientVisits } from './emrExtract';
+import { detectSwitchPairs, normalizeDateKey, parseOutpatientVisits } from './emrExtract';
 
 /**
  * 외래경과에서 확인되지 않은 의심약 종료일과, 발현 후 교체 처방된 약물의 병용약 오분류를
@@ -40,18 +40,37 @@ export function isOutpatientRecord(source: string): boolean {
 
 const STOP_PHRASE_RE = /(투여\s*중단|복용\s*중단|약물\s*중단|중단|중지|discontinu|stopped|withdraw)/i;
 const LAST_DOSE_RE = /(마지막|최종|last)\s*(복용|투여|dose)?/i;
+const UNTIL_DOSE_RE = /까지.*?(?:복용|투여|사용)/;
+const CONDITIONAL_STOP_RE = /(발생하면|발생\s*시|나타나면|주의\s*:)/;
 
-/** 원문에 해당 약물의 마지막 복용·중단 날짜가 같은 날짜와 함께 명시되어 있는지 확인한다. */
+function buildExplicitDatePattern(date: string): RegExp | null {
+  const cleaned = date.trim().replace(/[-/.]/g, '-');
+  const ymd = cleaned.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (ymd) {
+    const [, year, month, rawDay] = ymd;
+    return new RegExp(`(?<!\\d)(?:${year}[-/.]?)?0?${Number(month)}[-/.]0?${Number(rawDay)}(?!\\d)`);
+  }
+  const ym = cleaned.match(/^(\d{4})-(\d{1,2})$/);
+  if (ym) {
+    const [, year, month] = ym;
+    return new RegExp(`(?<!\\d)${year}[-/.]0?${Number(month)}(?!\\d)`);
+  }
+  return null;
+}
+
+/** 원문에 해당 약물의 마지막 복용·중단 날짜(연-월 또는 연-월-일)가 함께 명시되어 있는지 확인한다. */
 export function hasExplicitLastDoseDate(source: string, drug: string, date: string): boolean {
-  const day = date.trim().replace(/[-/.]/g, '-');
-  if (!/^\d{4}-\d{1,2}-\d{1,2}$/.test(day)) return false;
-  const [year, month, rawDay] = day.split('-');
-  const monthDay = new RegExp(`(?<!\\d)(?:${year}[-/.]?)?0?${Number(month)}[-/.]0?${Number(rawDay)}(?!\\d)`);
+  const dateRe = buildExplicitDatePattern(date);
+  if (!dateRe) return false;
   const drugKey = drugIdentityToken(drug);
   for (const line of source.split('\n')) {
-    if (!monthDay.test(line.replace(/\s+/g, ' '))) continue;
-    if (!LAST_DOSE_RE.test(line) && !STOP_PHRASE_RE.test(line)) continue;
-    if (drugKey && !compact(line).includes(drugKey)) continue;
+    const collapsed = line.replace(/\s+/g, ' ');
+    if (!dateRe.test(collapsed)) continue;
+    if (CONDITIONAL_STOP_RE.test(collapsed)) continue;
+    const hasStop = LAST_DOSE_RE.test(collapsed) || STOP_PHRASE_RE.test(collapsed);
+    const hasUntilDose = UNTIL_DOSE_RE.test(collapsed) && new RegExp(`${dateRe.source}\\s*까지`).test(collapsed);
+    if (!hasStop && !hasUntilDose) continue;
+    if (drugKey && !compact(collapsed).includes(drugKey)) continue;
     return true;
   }
   return false;
@@ -75,29 +94,73 @@ export function applyOutpatientEndDateGuardrail<T extends DrugRowLike>(rows: T[]
   return changed ? next : rows;
 }
 
+function comparableIsoDate(value?: string): string {
+  const trimmed = (value ?? '').trim();
+  if (!trimmed) return '';
+  if (/^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}$/.test(trimmed)) return normalizeDateKey(trimmed);
+  const ym = trimmed.match(/^(\d{4})[-/.](\d{1,2})$/);
+  return ym ? `${ym[1]}-${ym[2].padStart(2, '0')}` : '';
+}
+
+function comparePartialIso(left: string, right: string): number {
+  const prefixLen = Math.min(left.length, right.length);
+  if (prefixLen === 0) return 0;
+  return left.slice(0, prefixLen).localeCompare(right.slice(0, prefixLen));
+}
+
 /**
  * 이상반응 발현 후 기존 의심약을 대체해 새로 처방된 약(switch drug)은
  * 발현 당시 동시 투여된 병용약이 아니므로 병용약 목록에서 제외한다.
- * 교체 전 약물이 의심약으로 기록된 경우에만 적용해 일반 처방 변경을 오인하지 않는다.
+ * 의심약이 확인되고 교체 시점이 발현·현 의심약 투여 전의 과거 이력이 아닐 때만 적용한다.
  */
 export function applySwitchDrugConcomGuardrail<T extends DrugRowLike>(
   rows: T[],
   source: string,
-  suspectDrugs: string[] = [],
+  suspectInputs: Array<string | DrugRowLike> = [],
+  adrOnsetDates: string[] = [],
 ): T[] {
   if (rows.length === 0) return rows;
+  const suspects: DrugRowLike[] = suspectInputs
+    .map((item) => (typeof item === 'string' ? { drug: item } : item))
+    .filter((item) => item.drug.trim());
+  if (suspects.length === 0) return rows;
+
   const pairs = detectSwitchPairs(source);
   if (pairs.length === 0) return rows;
-  const suspects = suspectDrugs.filter((drug) => drug.trim());
-  // 의심약 정보가 없으면 가장 최근 교체 한 건만 적용해 과거 처방 변경을 오인하지 않는다.
-  const effectivePairs = suspects.length === 0 ? pairs.slice(-1) : pairs;
+
+  const onsetDates = adrOnsetDates.map(comparableIsoDate).filter(Boolean).sort();
+  const earliestOnset = onsetDates[0] ?? '';
+
   const next = rows.filter((row) => {
-    const pair = effectivePairs.find((candidate) => sameDrugToken(candidate.to, row.drug));
-    if (!pair) return true;
-    const fromIsSuspect = suspects.length === 0
-      ? true
-      : suspects.some((drug) => sameDrugToken(drug, pair.from));
-    return !fromIsSuspect;
+    const matchingPairs = pairs.filter((candidate) => sameDrugToken(candidate.to, row.drug));
+    if (matchingPairs.length === 0) return true;
+
+    const rowStart = comparableIsoDate(row.startDate);
+    if (rowStart && earliestOnset && comparePartialIso(rowStart, earliestOnset) < 0) {
+      return true;
+    }
+
+    const activeSwitch = matchingPairs.some((pair) => {
+      const matchedSuspects = suspects.filter((suspect) => sameDrugToken(suspect.drug, pair.from));
+      if (matchedSuspects.length === 0) return false;
+      const pairDate = comparableIsoDate(pair.date);
+      if (!pairDate) return true;
+      if (earliestOnset && comparePartialIso(pairDate, earliestOnset) < 0) {
+        return false;
+      }
+      const suspectStarts = matchedSuspects
+        .map((suspect) => comparableIsoDate(suspect.startDate))
+        .filter(Boolean)
+        .sort();
+      const latestSuspectStart = suspectStarts[suspectStarts.length - 1];
+      if (latestSuspectStart && comparePartialIso(pairDate, latestSuspectStart) < 0) {
+        return false;
+      }
+      return true;
+    });
+
+    return !activeSwitch;
   });
+
   return next.length === rows.length ? rows : next;
 }

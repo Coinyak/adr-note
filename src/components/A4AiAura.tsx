@@ -129,40 +129,44 @@ export const A4AiAura: React.FC<A4AiAuraProps> = ({
     };
   }, [enabled, paneRef, sheetRef, syncBox]);
 
-  useAnimationFrame(enabled, (dt, elapsed) => {
-    timeRef.current = dt === 0 && elapsed > 0 ? elapsed : timeRef.current + dt;
-    const currentBox = boxRef.current;
-    const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
-    const targetW = Math.round(currentBox.width * dpr);
-    const targetH = Math.round(currentBox.height * dpr);
-    const backCtx = getCanvas2dContext(backCanvasRef.current);
-    const frontCtx = getCanvas2dContext(frontCanvasRef.current);
+  useAnimationFrame(
+    enabled,
+    (dt, elapsed) => {
+      timeRef.current = dt === 0 && elapsed > 0 ? elapsed : timeRef.current + dt;
+      const currentBox = boxRef.current;
+      const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+      const targetW = Math.round(currentBox.width * dpr);
+      const targetH = Math.round(currentBox.height * dpr);
+      const backCtx = getCanvas2dContext(backCanvasRef.current);
+      const frontCtx = getCanvas2dContext(frontCanvasRef.current);
 
-    for (const [canvas, ctx] of [
-      [backCanvasRef.current, backCtx],
-      [frontCanvasRef.current, frontCtx],
-    ] as const) {
-      if (!canvas || !ctx) continue;
-      if (canvas.width !== targetW || canvas.height !== targetH) {
-        canvas.width = targetW;
-        canvas.height = targetH;
+      for (const [canvas, ctx] of [
+        [backCanvasRef.current, backCtx],
+        [frontCanvasRef.current, frontCtx],
+      ] as const) {
+        if (!canvas || !ctx) continue;
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
+        }
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       }
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    }
 
-    renderAuraFrame({
-      backCtx,
-      frontCtx,
-      width: currentBox.width,
-      height: currentBox.height,
-      rect: currentBox.rect,
-      time: timeRef.current,
-      style,
-      intensity,
-      activity,
-      pools,
-    });
-  });
+      renderAuraFrame({
+        backCtx,
+        frontCtx,
+        width: currentBox.width,
+        height: currentBox.height,
+        rect: currentBox.rect,
+        time: timeRef.current,
+        style,
+        intensity,
+        activity,
+        pools,
+      });
+    },
+    `${style}:${intensity}:${activity}:${box.width}x${box.height}`,
+  );
 
   if (!enabled) return null;
 

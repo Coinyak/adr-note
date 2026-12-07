@@ -258,8 +258,8 @@ pub(super) fn antigravity_tier_model(
         return m.to_string();
     }
     let candidate = format!("{}-{requested}", &m[..m.len() - suffix.len()]);
-    let candidate_available = available_models.is_empty()
-        || available_models
+    let candidate_available = !available_models.is_empty()
+        && available_models
             .iter()
             .any(|item| item.trim().eq_ignore_ascii_case(&candidate));
     if candidate_available {
@@ -269,7 +269,7 @@ pub(super) fn antigravity_tier_model(
     }
 }
 
-fn antigravity_effort_suffix(model: &str) -> Option<&'static str> {
+pub(super) fn antigravity_effort_suffix(model: &str) -> Option<&'static str> {
     let lower = model.trim().to_ascii_lowercase();
     ["-low", "-medium", "-high", "-xhigh", "-max"]
         .into_iter()
@@ -655,18 +655,26 @@ mod tests {
         assert!(agy_args.windows(2).any(|w| w[0] == "--model" && w[1] == "gemini-4-hydrogen"));
         assert!(agy_args.windows(2).any(|w| w[0] == "--effort" && w[1] == "medium"));
 
-        // Tier-suffixed Antigravity model IDs conflict with --effort, so the suffix is
-        // rewritten to the requested stage effort instead of passing --effort.
+        // Tier-suffixed Antigravity model IDs conflict with --effort, so --effort is omitted
+        // and the suffix is only rewritten when the target tier is confirmed in available_models.
         let (_, agy_tiered_args) =
             build_cli_args_with_options(&ProviderKind::AntigravityCli, "prompt", "gemini-4-hydrogen-low", "medium")
                 .unwrap();
-        assert!(agy_tiered_args.windows(2).any(|w| w[0] == "--model" && w[1] == "gemini-4-hydrogen-medium"));
+        assert!(agy_tiered_args.windows(2).any(|w| w[0] == "--model" && w[1] == "gemini-4-hydrogen-low"));
         assert!(!agy_tiered_args.iter().any(|arg| arg == "--effort"));
 
-        let (_, agy_downgraded_args) =
-            build_cli_args_with_options(&ProviderKind::AntigravityCli, "prompt", "gemini-4-hydrogen-high", "low")
-                .unwrap();
+        let available = vec![
+            "gemini-4-hydrogen-high".to_string(),
+            "gemini-4-hydrogen-low".to_string(),
+        ];
+        let agy_downgraded_args = build_antigravity_args_with_available(
+            "gemini-4-hydrogen-high",
+            "low",
+            false,
+            &available,
+        );
         assert!(agy_downgraded_args.windows(2).any(|w| w[0] == "--model" && w[1] == "gemini-4-hydrogen-low"));
+        assert!(!agy_downgraded_args.iter().any(|arg| arg == "--effort"));
     }
 
     #[test]
@@ -691,10 +699,10 @@ mod tests {
             "gemini-4-hydrogen-medium"
         );
 
-        // 목록 정보가 없으면 기존 동작대로 접미사를 바꾼다.
+        // 목록 정보가 비어 있으면 미확인 모델 호출을 막기 위해 원본 모델을 유지한다.
         assert_eq!(
             antigravity_tier_model("gemini-4-hydrogen-high", "medium", &[]),
-            "gemini-4-hydrogen-medium"
+            "gemini-4-hydrogen-high"
         );
 
         let missing_tier_args = build_antigravity_args_with_available(
