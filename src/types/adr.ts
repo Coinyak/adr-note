@@ -397,6 +397,8 @@ export interface PairEval {
   sae: string;
   outcome: string;
   source?: 'ai' | 'rule';
+  /** AI 상향 등급을 규칙 근거와 맞지 않아 보수적으로 유지했을 때의 안내. */
+  gradeConflict?: string;
   korItems?: CausalityChecklistItem[];
   naranjoItems?: CausalityChecklistItem[];
 }

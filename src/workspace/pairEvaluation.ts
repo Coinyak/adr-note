@@ -2,6 +2,7 @@ import { applyScopedAnswers } from './clarificationApply';
 import { evaluateCausalitySafe } from '../services/tauriBridge';
 import type { AdrCase, PairEval, PolicyMode } from '../types/adr';
 import { isPlaceholderText } from '../utils/casePlaceholder';
+import { assessAiCausalityUpgrade } from '../utils/clinicalInvariants';
 import {
   buildDefaultKorItems,
   buildDefaultNaranjoItems,
@@ -141,19 +142,27 @@ export async function buildPairEvalsForCase(
       const aiKor = !unassessablePair && aiPair?.kor && aiPair.kor !== '미평가' ? aiPair.kor : '';
       const aiNaranjo = !unassessablePair && aiPair?.naranjo && aiPair.naranjo !== '미평가' ? aiPair.naranjo : '';
       const aiCtcae = aiPair?.ctcae && aiPair.ctcae !== '미평가' ? aiPair.ctcae : '';
+      // 로컬 규칙이 Possible 이하로 본 근거가 명확한데 AI가 Probable/Certain으로 올리면
+      // 조용히 확정하지 않고 규칙 등급을 유지하며 근거 불일치를 표시한다.
+      const upgradeGuard = aiWho ? assessAiCausalityUpgrade(computed.who, aiWho, facts) : null;
+      const blockedUpgrade = Boolean(upgradeGuard?.blocked);
+      const acceptedAiWho = blockedUpgrade ? '' : aiWho;
+      const acceptedAiKor = blockedUpgrade ? '' : aiKor;
+      const acceptedAiNaranjo = blockedUpgrade ? '' : aiNaranjo;
       out.push({
         id: `pair_${i}_${out.length}_${adr.term}`,
         term: adr.term,
         drug: suspect?.drug.trim() || '',
-        who: suspect ? (aiWho || computed.who) : '미평가',
-        kor: suspect ? (aiKor || computed.kor) : '미평가',
-        naranjo: suspect ? (aiNaranjo || computed.naranjo) : '미평가',
+        who: suspect ? (acceptedAiWho || computed.who) : '미평가',
+        kor: suspect ? (acceptedAiKor || computed.kor) : '미평가',
+        naranjo: suspect ? (acceptedAiNaranjo || computed.naranjo) : '미평가',
         ctcae: aiCtcae || computed.ctcae,
         sae: adr.sae,
         outcome: adr.outcome,
-        source: aiWho || aiKor || aiNaranjo || aiCtcae ? 'ai' : 'rule',
-        korItems: aiKor ? (aiPair?.korItems?.length ? aiPair.korItems : undefined) : (!suspect ? undefined : computed.korItems),
-        naranjoItems: aiNaranjo ? (aiPair?.naranjoItems?.length ? aiPair.naranjoItems : undefined) : (!suspect ? undefined : computed.naranjoItems),
+        source: acceptedAiWho || acceptedAiKor || acceptedAiNaranjo || (!blockedUpgrade && aiCtcae) ? 'ai' : 'rule',
+        ...(blockedUpgrade && upgradeGuard?.message ? { gradeConflict: upgradeGuard.message } : {}),
+        korItems: acceptedAiKor ? (aiPair?.korItems?.length ? aiPair.korItems : undefined) : (!suspect ? undefined : computed.korItems),
+        naranjoItems: acceptedAiNaranjo ? (aiPair?.naranjoItems?.length ? aiPair.naranjoItems : undefined) : (!suspect ? undefined : computed.naranjoItems),
       });
     }
   }

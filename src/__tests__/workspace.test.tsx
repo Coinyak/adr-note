@@ -3556,7 +3556,7 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       render(<App />);
       openNewBlankInEditor();
       const detailEditor = document.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
-      detailEditor.textContent = '합성의심약 투여 후 저혈당, 횡문근융해, 세로토닌 증후군이 각각 발생하였다.';
+      detailEditor.textContent = '합성의심약 투여 후 저혈당, 횡문근융해, 세로토닌 증후군이 각각 발생하였다. 합성의심약A와 합성의심약B 투여를 중단하였다.';
       fireEvent.blur(detailEditor);
 
       fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
@@ -3702,7 +3702,7 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       render(<App />);
       openNewBlankInEditor();
       const detailEditor = document.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
-      detailEditor.textContent = '합성의심약 투여 후 저혈당과 횡문근융해가 각각 발생하였다.';
+      detailEditor.textContent = '합성의심약 투여 후 저혈당과 횡문근융해가 각각 발생하였다. 합성의심약C와 합성의심약D 투여를 중단하였다.';
       fireEvent.blur(detailEditor);
 
       // ③ 리뷰 탭을 누르면 미평가 문서는 리뷰가 자동으로 시작된다
@@ -3781,7 +3781,7 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       render(<App />);
       openNewBlankInEditor();
       const detailEditor = document.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
-      detailEditor.textContent = '합성의심약 투여 후 저혈당과 횡문근융해가 각각 발생하였다.';
+      detailEditor.textContent = '합성의심약 투여 후 저혈당과 횡문근융해가 각각 발생하였다. 합성의심약C와 합성의심약D 투여를 중단하였다.';
       fireEvent.blur(detailEditor);
 
       fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));

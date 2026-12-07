@@ -26,7 +26,21 @@ async function prepare(page: Page) {
         throw new Error('Tauri bridge fallback changed; update the synthetic boundary fixture');
       }
       const replacement = `if (!isTauriEnv()) {
-        window.__browserTestCalls = [...(window.__browserTestCalls || []), window.__browserTestWriting ? 'writing' : params.proofread ? 'proofread' : 'review'];
+        const longTextRule = /adr-rule-extraction|긴 글/.test(params.systemPrompt || '');
+        window.__browserTestCalls = [...(window.__browserTestCalls || []), longTextRule ? 'rule-extract' : window.__browserTestWriting ? 'writing' : params.proofread ? 'proofread' : 'review'];
+        if (longTextRule) {
+          const ruleReply = '\`\`\`adr-rule-extraction\\n' + JSON.stringify({
+            criteria: [
+              { rule: '중단 후 호전 여부가 확인되지 않으면 인과성 등급을 임의로 올리지 않고 미상으로 표시합니다.', rationale: '합성 안전 기준' },
+              { rule: '합성약 X는 항상 Probable로 고정 판정한다.', rationale: '합성 금지 예시' },
+            ],
+            style: [
+              { rule: '검토의견의 마지막 문장은 "평가합니다."로 끝냅니다.', rationale: '합성 문체 기준' },
+            ],
+            ending: 'polite',
+          }) + '\\n\`\`\`';
+          return { ok: true, data: { reply: ruleReply, providerUsed: 'synthetic', phiMasked: true } };
+        }
         const update = window.__browserTestEdits
           ? { edits: [
               { orig: '추적보고', sugg: '추적 보고', type: 'spell', desc: '띄어쓰기 1' },
@@ -232,6 +246,71 @@ test('chat proposal cards keep their target and undo the applied edit', async ({
   await page.getByRole('button', { name: '되돌리기' }).last().click();
   await expect(editor).toHaveText(afterFirst);
   await page.screenshot({ path: info.outputPath('chat-proposal-undone.png') });
+  expect(unexpected).toEqual([]);
+});
+
+test('long text rule extraction stays editable and saves criteria plus style rules at 920×680', async ({ page }, info) => {
+  await page.setViewportSize({ width: 920, height: 680 });
+  const unexpected = await prepare(page);
+  await page.getByTestId('home-new-doc').click();
+  await page.getByRole('button', { name: '평가 방식 · 규칙', exact: true }).click();
+
+  const modal = page.locator('#modalReportConfig');
+  await expect(modal).toBeVisible();
+  await modal.getByRole('button', { name: '새 방식 만들기' }).click();
+
+  const existingCriteria = '기존 기준: 병용약 감별을 먼저 확인합니다.';
+  const editedRule = '수정한 판정 원칙: 중단 후 호전 여부가 확인되지 않으면 미상으로 표시합니다.';
+  const styleRule = '검토의견의 마지막 문장은 "평가합니다."로 끝냅니다.';
+  await modal.getByLabel('새 방식 평가 기준').fill(existingCriteria);
+  await modal.getByLabel('규칙 후보를 뽑을 긴 글').fill(
+    '합성 긴 글: ' + '중단 후 호전 여부가 확인되지 않으면 미상으로 표시하고 마지막 문장은 평가합니다.로 끝냅니다. '.repeat(4),
+  );
+  await modal.getByRole('button', { name: 'AI로 규칙 후보 추출' }).click();
+
+  const candidates = modal.getByRole('group', { name: '추출된 규칙 후보 목록' });
+  await expect(candidates).toBeVisible();
+  await expect(modal.locator('p[role="status"]').filter({ hasText: '안전 기준' })).toContainText(
+    '안전 기준(등급 고정·개인정보·날짜 포함)으로 1건 제외됨',
+  );
+  const firstCheckbox = modal.getByRole('checkbox', { name: /후보 선택 판정 원칙 1/ });
+  await expect(firstCheckbox).toBeChecked();
+  await firstCheckbox.uncheck();
+  await expect(firstCheckbox).not.toBeChecked();
+  await firstCheckbox.check();
+  const firstRule = modal.getByLabel('규칙 후보 내용 1');
+  await firstRule.fill(editedRule);
+
+  const fillButton = modal.getByRole('button', { name: '선택한 후보 채우기' });
+  const scrollable = await modal.locator('.modal-body').evaluate((el) => el.scrollHeight > el.clientHeight + 1);
+  expect(scrollable).toBe(true);
+  for (const target of [firstCheckbox, firstRule, fillButton]) {
+    await target.scrollIntoViewIfNeeded();
+    await insideViewport(target);
+  }
+  await fillButton.click();
+
+  await expect(modal.getByLabel('새 방식 평가 기준')).toHaveValue(`${existingCriteria}\n- ${editedRule}`);
+  const styleRules = modal.getByRole('list', { name: '평가 방식 표현 규칙' });
+  await expect(styleRules).toContainText(styleRule);
+  await page.screenshot({ path: info.outputPath('longtext-rule-extraction-920x680.png') });
+
+  await modal.getByLabel('새 방식 이름').fill('합성 긴 글 방식');
+  const save = modal.getByRole('button', { name: '저장', exact: true });
+  await save.scrollIntoViewIfNeeded();
+  await insideViewport(save);
+  await save.click();
+
+  await expect.poll(async () => page.evaluate(() => {
+    const raw = localStorage.getItem('adr_note_settings_v1');
+    const settings = raw ? JSON.parse(raw) : null;
+    const profile = settings?.reportConfig?.evaluationProfiles?.[0];
+    return profile ? { criteria: profile.criteria, styleRules: profile.styleRules } : null;
+  })).toMatchObject({
+    criteria: `${existingCriteria}\n- ${editedRule}`,
+    styleRules: [styleRule],
+  });
+  expect(await page.evaluate(() => (window as any).__browserTestCalls)).toEqual(['rule-extract']);
   expect(unexpected).toEqual([]);
 });
 

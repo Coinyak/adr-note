@@ -9,6 +9,85 @@ export interface DrugRowLike {
   drug: string;
   startDate?: string;
   endDate?: string;
+  action?: string;
+}
+
+export interface RecordedActionGuardrailResult<T> {
+  rows: T[];
+  warnings: string[];
+}
+
+const ACTIVE_DRUG_ACTIONS = ['투여중지', '용량감소', '용량증가'] as const;
+type ActiveDrugAction = (typeof ACTIVE_DRUG_ACTIONS)[number];
+
+const ACTION_EVIDENCE_RE: Record<ActiveDrugAction, RegExp> = {
+  투여중지: /(?:투여|복용|약물)?\s*(?:중단|중지|보류)|교체|\b(?:discontinu\w*|stop(?:ped)?|withdraw\w*|hold|d\/c)\b/i,
+  용량감소: /(?:감량|용량\s*감소|용량\s*줄임|dose\s*reduc|dose\s*decreas|down[\s-]?titrat|줄여|줄임)/i,
+  용량증가: /(?:증량|용량\s*증가|용량\s*늘림|dose\s*increas|up[\s-]?titrat|늘려|늘림)/i,
+};
+
+const DRUG_FORM_SUFFIX_RE = /(?:서방정|연질캡슐|경질캡슐|정|주|캡슐|시럽|산|액|주사|tab|inj|cap)$/i;
+
+/** 약물명에서 함량·제형을 뺀, 원문 문장 안에서 찾을 핵심 토큰을 만든다. */
+function actionDrugKey(drug: string): string {
+  const base = drugIdentityToken(drug);
+  if (!base) return '';
+  const stripped = base.replace(DRUG_FORM_SUFFIX_RE, '');
+  return stripped.length >= 2 ? stripped : base;
+}
+
+function rowHasSourceEvidence(source: string, drug: string, action: ActiveDrugAction): boolean {
+  const key = actionDrugKey(drug);
+  if (!key || !compact(source).includes(key)) return false;
+  const flat = source.replace(/\s+/g, ' ');
+  const evidenceRe = new RegExp(ACTION_EVIDENCE_RE[action].source, 'gi');
+  for (const match of flat.matchAll(evidenceRe)) {
+    const start = match.index ?? 0;
+    const window = flat.slice(Math.max(0, start - 80), start + match[0].length + 80);
+    if (compact(window).includes(key)) return true;
+  }
+  return false;
+}
+
+function priorRowRecordedAction<T extends DrugRowLike>(
+  priorRows: T[],
+  row: T,
+  action: string,
+): boolean {
+  return priorRows.some((prior) => (
+    prior.action?.trim() === action && sameDrugToken(prior.drug, row.drug)
+  ));
+}
+
+/**
+ * 원문(쓰기 본문·EMR)과 기존 표 입력에 근거가 없는 투여중지/용량증감 조치를 비운다.
+ * AI가 기록에 없는 `용량증가`·`투여중지`를 만들어 표·검토의견에 확정하는 것을 막는다.
+ * 원문에 조치 표현이 있거나 사용자가 이미 표에 같은 조치를 입력한 경우에는 보존한다.
+ */
+export function applyRecordedDrugActionGuardrail<T extends DrugRowLike>(
+  rows: T[],
+  source: string,
+  priorRows: T[] = [],
+): RecordedActionGuardrailResult<T> {
+  const warnings: string[] = [];
+  const switchPairs = rows.some((row) => (row.action ?? '').trim() === '투여중지')
+    ? detectSwitchPairs(source)
+    : [];
+  let changed = false;
+  const next = rows.map((row) => {
+    const action = (row.action ?? '').trim() as ActiveDrugAction;
+    if (!ACTIVE_DRUG_ACTIONS.includes(action)) return row;
+    if (!row.drug.trim()) return row;
+    if (rowHasSourceEvidence(source, row.drug, action)) return row;
+    if (action === '투여중지' && switchPairs.some((pair) => sameDrugToken(pair.from, row.drug))) return row;
+    if (priorRowRecordedAction(priorRows, row, action)) return row;
+    changed = true;
+    warnings.push(
+      `약물 "${row.drug.trim()}"의 투여 조치("${action}")는 원문·입력 표에서 근거를 확인하지 못해 비웠습니다.`,
+    );
+    return { ...row, action: '' };
+  });
+  return { rows: changed ? next : rows, warnings };
 }
 
 function compact(value: string): string {

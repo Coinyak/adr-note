@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { createBlankCase } from '../data/seedCases';
-import type { AdrCase } from '../types/adr';
+import type { AdrCase, SuspectRow } from '../types/adr';
 import {
   applyFixAtOffset,
   applyStructuredProposal,
@@ -173,6 +173,24 @@ describe('adrUpdate structured parser, diff generator, date validation & backwar
     const unknownEnum = parseAdrUpdateResponse('```adr-update\n{"adrRows":[{"term":"발진","outcome":"이상한값"}]}\n```');
     expect(unknownEnum.ok).toBe(true);
     if (unknownEnum.ok) expect(unknownEnum.warnings.some((w) => w.includes('확인 필요'))).toBe(true);
+  });
+
+  test('blanks AI drug actions without source evidence and keeps actions recorded in the source', () => {
+    const parsed = parseAdrUpdateResponse(
+      '```adr-update\n' + JSON.stringify({ suspectRows: [{ drug: '합성약 A', action: '투여중지' }] }) + '\n```',
+    );
+    if (!parsed.ok) throw Error('parse failed');
+    const unrecordedSource = { ...createBlankCase(), detail: '합성약 A 복용 후 발진 발생.' };
+    const unrecorded = buildStructuredProposals(parsed.data, unrecordedSource, parsed.warnings)
+      .find((proposal) => proposal.kind === 'suspect');
+    expect(unrecorded).toBeDefined();
+    expect((unrecorded!.payload.suspectRows as SuspectRow[])[0].action).toBe('');
+    expect(unrecorded!.warning).toContain('근거를 확인하지 못해');
+
+    const recordedSource = { ...createBlankCase(), detail: '합성약 A 복용 후 발진 발생. 합성약 A 투여 중단.' };
+    const recorded = buildStructuredProposals(parsed.data, recordedSource, parsed.warnings)
+      .find((proposal) => proposal.kind === 'suspect');
+    expect((recorded!.payload.suspectRows as SuspectRow[])[0].action).toBe('투여중지');
   });
 
   test('generates Korean typo & diff suggestions with offset-safe apply and undo', () => {

@@ -740,6 +740,9 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                                       <span className="pair-grade-chip">Naranjo {shortNaranjoScore(pe.naranjo)}</span>
                                       <span className={`pair-grade-chip ${isSerious ? 'serious' : ''}`}>{formatShortSae(pe.sae)}</span>
                                       {pe.source === 'ai' && <span className="pair-grade-chip ai">AI 추정</span>}
+                                      {pe.gradeConflict && (
+                                        <span className="pair-grade-chip warn" title={pe.gradeConflict}>AI 상향 불일치</span>
+                                      )}
                                     </span>
                                   </span>
                                   <span className="pair-eval-chevron" aria-hidden="true">{isOpen ? '▴' : '▾'}</span>

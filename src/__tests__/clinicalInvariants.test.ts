@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import {
   MAX_DETERMINISTIC_TEMPORAL_FACTS,
+  assessAiCausalityUpgrade,
   buildDeterministicTemporalFacts,
   checkDosageInvariants,
   checkRecoveryContradiction,
   checkUnanchoredSymptoms,
+  checkUnverifiedClinicalClaims,
   extractDosageTokens,
 } from '../utils/clinicalInvariants';
 import {
@@ -386,5 +388,88 @@ describe('clinicalInvariants P0 guardrails', () => {
     expect(new Set(facts).size).toBe(facts.length);
     expect(facts.length).toBeLessThanOrEqual(MAX_DETERMINISTIC_TEMPORAL_FACTS);
     expect(facts.length).toBeGreaterThan(0);
+  });
+
+  it('blocks AI Probable/Certain upgrades when local evidence supports only Possible', () => {
+    const unknownRecovery = assessAiCausalityUpgrade(
+      'Possible (가능함)',
+      'Probable (상당히 확실함)',
+      { temporalOk: true, dechallengeImproved: null, concomCanExplain: null, nonDrugExplain: false },
+    );
+    expect(unknownRecovery.blocked).toBe(true);
+    expect(unknownRecovery.message).toContain('중단 후 호전 여부 미상');
+
+    const concomitantCause = assessAiCausalityUpgrade(
+      'Possible (가능함)',
+      'Certain (확실함)',
+      { temporalOk: true, dechallengeImproved: true, concomCanExplain: true, nonDrugExplain: false },
+    );
+    expect(concomitantCause.blocked).toBe(true);
+    expect(concomitantCause.message).toContain('병용약으로 설명 가능');
+
+    const clearProbable = assessAiCausalityUpgrade(
+      'Probable (상당히 확실함)',
+      'Probable (상당히 확실함)',
+      { temporalOk: true, dechallengeImproved: true, concomCanExplain: false, nonDrugExplain: false },
+    );
+    expect(clearProbable.blocked).toBe(false);
+
+    const clearCertain = assessAiCausalityUpgrade(
+      'Probable (상당히 확실함)',
+      'Certain (확실함)',
+      { temporalOk: true, dechallengeImproved: true, concomCanExplain: false, nonDrugExplain: false },
+    );
+    expect(clearCertain.blocked).toBe(false);
+  });
+
+  it('flags recovery and lab claims that the source does not support', () => {
+    const unsupportedRecovery = checkUnverifiedClinicalClaims(
+      '합성약 A 투여 후 발진 발생. 경과 기록 없음.',
+      '합성약 A 중단 후 호전되어 Probable로 평가합니다.',
+      null,
+    );
+    expect(unsupportedRecovery.some((warning) => warning.includes('호전/회복'))).toBe(true);
+
+    const confirmedRecovery = checkUnverifiedClinicalClaims(
+      '합성약 A 투여 후 발진 발생. 중단 후 발진 호전.',
+      '합성약 A 중단 후 호전되어 Probable로 평가합니다.',
+      true,
+    );
+    expect(confirmedRecovery).toEqual([]);
+
+    const uncertainWording = checkUnverifiedClinicalClaims(
+      '합성약 A 투여 후 발진 발생. 경과 기록 없음.',
+      '합성약 A 중단 후 호전 여부는 미상이며 Possible로 평가합니다.',
+      null,
+    );
+    expect(uncertainWording).toEqual([]);
+
+    const hallucinatedLab = checkUnverifiedClinicalClaims(
+      '합성약 A 투여 후 발진 발생.',
+      '중단 후 CK 150으로 감소하여 호전이 확인되었습니다.',
+      true,
+    );
+    expect(hallucinatedLab.some((warning) => warning.includes('CK 150'))).toBe(true);
+
+    const recordedLab = checkUnverifiedClinicalClaims(
+      '합성약 A 투여 후 발진 발생. CK 150 확인.',
+      'CK 150으로 확인되었습니다.',
+      true,
+    );
+    expect(recordedLab).toEqual([]);
+
+    const hallucinatedKoreanLab = checkUnverifiedClinicalClaims(
+      '합성약 A 투여 후 부종 발생.',
+      '중단 시 크레아티닌 1.8로 상승하였으나 경과는 확인 중입니다.',
+      null,
+    );
+    expect(hallucinatedKoreanLab.some((warning) => warning.includes('크레아티닌 1.8'))).toBe(true);
+
+    const synonymLab = checkUnverifiedClinicalClaims(
+      '합성약 A 투여 후 Cr 1.8, SCr 1.8 확인.',
+      '크레아티닌 1.8 및 creatinine 1.8 소견이 관찰되었습니다.',
+      true,
+    );
+    expect(synonymLab).toEqual([]);
   });
 });

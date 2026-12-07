@@ -92,6 +92,137 @@ export function checkDosageInvariants(
   return { violations, warnings };
 }
 
+const WHO_GRADE_RANK: Record<string, number> = {
+  Unassessable: 0,
+  Unlikely: 1,
+  Conditional: 2,
+  Possible: 3,
+  Probable: 4,
+  Certain: 5,
+};
+
+function whoGradeKey(value: string): string | null {
+  const match = (value || '').match(/(Certain|Probable|Possible|Unlikely|Conditional|Unassessable)/i);
+  if (!match) return null;
+  const key = match[1].toLowerCase();
+  return Object.keys(WHO_GRADE_RANK).find((candidate) => candidate.toLowerCase() === key) ?? null;
+}
+
+export interface CausalityGuardFacts {
+  temporalOk?: boolean | null;
+  dechallengeImproved?: boolean | null;
+  concomCanExplain?: boolean | null;
+  nonDrugExplain?: boolean | null;
+}
+
+export interface AiCausalityUpgradeDecision {
+  blocked: boolean;
+  localGrade?: string;
+  aiGrade?: string;
+  reason?: string;
+  message?: string;
+}
+
+/**
+ * 로컬 규칙이 Possible 이하로 판정한 근거(시간관계 미확인·중단 후 호전 미상/없음·
+ * 대체 원인 존재)가 명확한데 AI가 Probable/Certain으로 상향한 경우를 찾는다.
+ * 정상 Probable(호전 확인 + 대체 원인 없음)은 통과시켜 과도하게 막지 않는다.
+ */
+export function assessAiCausalityUpgrade(
+  localWho: string,
+  aiWho: string,
+  facts: CausalityGuardFacts,
+): AiCausalityUpgradeDecision {
+  const localGrade = whoGradeKey(localWho);
+  const aiGrade = whoGradeKey(aiWho);
+  if (!localGrade || !aiGrade) return { blocked: false };
+  const localRank = WHO_GRADE_RANK[localGrade];
+  const aiRank = WHO_GRADE_RANK[aiGrade];
+  if (localRank >= WHO_GRADE_RANK.Probable) return { blocked: false };
+  if (aiRank < WHO_GRADE_RANK.Probable) return { blocked: false };
+
+  const reasons: string[] = [];
+  if (facts.temporalOk !== true) reasons.push('시간적 선후관계 미확인');
+  if (facts.dechallengeImproved === false) reasons.push('중단 후 호전 없음');
+  else if (facts.dechallengeImproved !== true) reasons.push('중단 후 호전 여부 미상');
+  if (facts.concomCanExplain === true) reasons.push('병용약으로 설명 가능');
+  if (facts.nonDrugExplain === true) reasons.push('비약물 대체 원인 존재');
+  if (reasons.length === 0) return { blocked: false };
+
+  return {
+    blocked: true,
+    localGrade,
+    aiGrade,
+    reason: reasons.join(' · '),
+    message: `AI가 제시한 ${aiGrade} 등급은 로컬 규칙의 ${localGrade} 판정과 근거가 맞지 않습니다(${reasons.join(' · ')}). 규칙 등급을 유지했습니다.`,
+  };
+}
+
+const STOP_IMPROVEMENT_RE =
+  /(?:중단|중지|감량|보류|변경|교체)\s*후[^.\n]{0,40}(?:호전|회복|소실|완화|감소|정상화)/g;
+const UNCERTAIN_RECOVERY_RE = /(?:여부|미상|불명|확인되지|알\s*수\s*없|배제할\s*수\s*없)/;
+const LAB_VALUE_RE =
+  /(?<![A-Za-z0-9_가-힣])(CK|AST|ALT|ANC|creatinine|크레아티닌)\s*(?:수치)?\s*(?:가|이|은|는)?\s*(\d+(?:\.\d+)?)/gi;
+
+function sourceHasAnalyte(source: string, sourceCompact: string, analyteLower: string): boolean {
+  switch (analyteLower) {
+    case 'ck':
+      return /(?<![a-z0-9_])(?:ck|cpk)(?![a-z0-9_])/i.test(source);
+    case 'ast':
+      return /(?<![a-z0-9_])(?:ast|got)(?![a-z0-9_])/i.test(source);
+    case 'alt':
+      return /(?<![a-z0-9_])(?:alt|gpt)(?![a-z0-9_])/i.test(source);
+    case 'anc':
+      return /(?<![a-z0-9_])anc(?![a-z0-9_])/i.test(source);
+    case 'creatinine':
+    case '크레아티닌':
+      return /(?<![a-z0-9_])(?:creatinine|scr|cr)(?![a-z0-9_])|크레아티닌/i.test(source);
+    default:
+      return sourceCompact.includes(analyteLower);
+  }
+}
+
+/**
+ * 검토의견이 원문·표에 없는 중단 후 회복 경과나 검사 수치를 만들어 썼는지 검사한다.
+ * 회복 여부가 확인된 경우(dechallengeImproved === true)에는 정상 호전 서술을 막지 않는다.
+ */
+export function checkUnverifiedClinicalClaims(
+  sourceText: string,
+  opinion: string,
+  dechallengeImproved?: boolean | null,
+): string[] {
+  const text = (opinion || '').trim();
+  const source = (sourceText || '').trim();
+  if (!text) return [];
+  const warnings: string[] = [];
+
+  if (dechallengeImproved !== true) {
+    for (const match of text.matchAll(STOP_IMPROVEMENT_RE)) {
+      const start = match.index ?? 0;
+      const sentence = text.slice(Math.max(0, start - 40), start + match[0].length + 40);
+      if (UNCERTAIN_RECOVERY_RE.test(sentence)) continue;
+      warnings.push('중단·변경 후 호전/회복 서술은 원문·표에서 확인된 근거가 없습니다.');
+      break;
+    }
+  }
+
+  const sourceCompact = source.replace(/[,\s]/g, '').toLowerCase();
+  const reported = new Set<string>();
+  for (const match of text.matchAll(LAB_VALUE_RE)) {
+    const analyte = match[1].toLowerCase();
+    const value = match[2].toLowerCase();
+    const key = `${analyte}:${value}`;
+    if (reported.has(key)) continue;
+    const analyteInSource = sourceHasAnalyte(source, sourceCompact, analyte);
+    const valueInSource = sourceCompact.includes(value);
+    if (analyteInSource && valueInSource) continue;
+    reported.add(key);
+    warnings.push(`검사 결과(${match[1]} ${match[2]})는 원문·표에서 확인된 값과 일치하지 않습니다.`);
+  }
+
+  return warnings;
+}
+
 /** 검토의견 내 회복/감소 서술과 회복 불명 서술 모순 및 근거 없는 Probable 단정을 검사한다. */
 export function checkRecoveryContradiction(
   opinion: string,

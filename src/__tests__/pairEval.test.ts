@@ -136,8 +136,8 @@ describe('쌍별(의심약 × 이상반응) 인과성 계산', () => {
   test('서로 다른 사건과 병용약의 독립 평가를 유지한다', async () => {
     const c = twoPairCase();
     c.adrRows = ['저혈당', '횡문근융해', '세로토닌 증후군'].map((term) => adrRow({ term, sae: '중대 (의학적으로 중요)', outcome: '회복됨' }));
-    c.suspectRows = ['insulin', 'daptomycin', 'linezolid'].map((drug) => suspectRow({ drug }));
-    c.concomRows = ['atorvastatin', 'escitalopram'].map((drug) => concomRow({ drug }));
+    c.suspectRows = ['insulin', 'daptomycin', 'linezolid'].map((drug) => suspectRow({ drug, action: '투여중지' }));
+    c.concomRows = ['atorvastatin', 'escitalopram'].map((drug) => concomRow({ drug, action: '투여중지' }));
     const makePair = (term: string, drug: string, who: string, naranjo: string, ctcae: string): PairEval => ({
       id: drug, term, drug, who, kor: '', naranjo, ctcae, sae: '중대', outcome: '회복됨',
     });
@@ -160,8 +160,8 @@ describe('쌍별(의심약 × 이상반응) 인과성 계산', () => {
   test('하나의 이상반응과 연결된 의심약·병용약을 각각 유지한다', async () => {
     const c = twoPairCase();
     c.adrRows = [adrRow({ term: '횡문근융해', sae: '중대 (의학적으로 중요)', outcome: '회복됨' })];
-    c.suspectRows = [suspectRow({ drug: 'daptomycin 500mg IV' })];
-    c.concomRows = [concomRow({ drug: 'atorvastatin 20mg PO' })];
+    c.suspectRows = [suspectRow({ drug: 'daptomycin 500mg IV', action: '투여중지' })];
+    c.concomRows = [concomRow({ drug: 'atorvastatin 20mg PO', action: '투여중지' })];
     const pair = (drug: string, naranjo: string): PairEval => ({
       id: drug, term: '횡문근융해', drug, who: 'Probable', kor: '9점', naranjo,
       ctcae: 'G3', sae: '중대', outcome: '회복됨',
@@ -222,6 +222,100 @@ describe('쌍별(의심약 × 이상반응) 인과성 계산', () => {
     expect(pairs[1].kor).toBe('3점 (Possible)');
     expect(pairs[0].naranjo).toBe('9점 (Definite)');
     expect(pairs[1].naranjo).toBe('2점 (Possible)');
+  });
+
+  test('중단 후 호전 없음이 확인되면 AI의 Probable 상향을 확정하지 않고 규칙 등급을 유지한다', async () => {
+    const c = {
+      ...createBlankCase(),
+      id: 'guard_not_improved',
+      detail: '합성약 A 투여 후 발진이 발생했고 중단 후에도 발진이 지속되었다.',
+      adrRows: [adrRow({ term: '발진', startDate: '2026-01-02', outcome: '회복되지 않음' })],
+      suspectRows: [suspectRow({ drug: '합성약 A', startDate: '2026-01-01', action: '투여중지' })],
+    };
+    const result = await buildPairEvalsForCase(c, 'clinical', [
+      {
+        id: 'ai_probable',
+        term: '발진',
+        drug: '합성약 A',
+        who: 'Probable (상당히 확실함)',
+        kor: '7점 (Probable)',
+        naranjo: '5점 (Probable)',
+        ctcae: 'CTCAE G2 · 비중대',
+        sae: '비중대',
+        outcome: '회복되지 않음',
+      },
+    ]);
+    expect(result[0].who).toContain('Possible');
+    expect(result[0].who).not.toMatch(/Probable|Certain/);
+    expect(result[0].source).toBe('rule');
+    expect(result[0].gradeConflict).toContain('중단 후 호전 없음');
+  });
+
+  test('중단 후 호전 여부가 미상이면 AI의 Certain 상향을 확정하지 않는다', async () => {
+    const c = {
+      ...createBlankCase(),
+      id: 'guard_unknown_recovery',
+      detail: '합성약 A 투여 후 발진이 발생했으며 이후 경과는 기록되지 않았다.',
+      adrRows: [adrRow({ term: '발진', startDate: '2026-01-02', outcome: '모름' })],
+      suspectRows: [suspectRow({ drug: '합성약 A', startDate: '2026-01-01', action: '투여중지' })],
+    };
+    const result = await buildPairEvalsForCase(c, 'clinical', [
+      {
+        id: 'ai_certain',
+        term: '발진',
+        drug: '합성약 A',
+        who: 'Certain (확실함)',
+        kor: '12점 (Certain)',
+        naranjo: '8점 (Definite)',
+        ctcae: 'CTCAE G2 · 비중대',
+        sae: '비중대',
+        outcome: '모름',
+      },
+    ]);
+    expect(result[0].who).toContain('Possible');
+    expect(result[0].source).toBe('rule');
+    expect(result[0].gradeConflict).toContain('중단 후 호전 여부 미상');
+  });
+
+  test('시간관계·중단 후 호전·대체원인 배제가 명확한 정상 Probable은 AI 상향 가드가 막지 않는다', async () => {
+    const c = {
+      ...createBlankCase(),
+      id: 'guard_clear_probable',
+      detail: '합성약 A 투여 후 발진이 발생했고 투여 중단 후 발진이 호전되었다.',
+      adrRows: [adrRow({ term: '발진', startDate: '2026-01-02', outcome: '회복됨' })],
+      suspectRows: [suspectRow({ drug: '합성약 A', startDate: '2026-01-01', action: '투여중지' })],
+    };
+    const probable = await buildPairEvalsForCase(c, 'clinical', [
+      {
+        id: 'ai_probable',
+        term: '발진',
+        drug: '합성약 A',
+        who: 'Probable (상당히 확실함)',
+        kor: '7점 (Probable)',
+        naranjo: '5점 (Probable)',
+        ctcae: 'CTCAE G2 · 비중대',
+        sae: '비중대',
+        outcome: '회복됨',
+      },
+    ]);
+    expect(probable[0].who).toBe('Probable (상당히 확실함)');
+    expect(probable[0].gradeConflict).toBeUndefined();
+
+    const certain = await buildPairEvalsForCase(c, 'clinical', [
+      {
+        id: 'ai_certain',
+        term: '발진',
+        drug: '합성약 A',
+        who: 'Certain (확실함)',
+        kor: '12점 (Certain)',
+        naranjo: '8점 (Definite)',
+        ctcae: 'CTCAE G2 · 비중대',
+        sae: '비중대',
+        outcome: '회복됨',
+      },
+    ]);
+    expect(certain[0].who).toBe('Certain (확실함)');
+    expect(certain[0].gradeConflict).toBeUndefined();
   });
 
   test('AI 쌍의 약물명이 등록된 의심약과 맞지 않으면 그 쌍은 규칙 계산값을 쓴다', async () => {
