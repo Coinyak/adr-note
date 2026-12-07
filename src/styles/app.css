@@ -2218,6 +2218,17 @@
 .a4-writing-check { display: flex; align-items: flex-start; gap: 6px; font-size: 12px; }
 .a4-writing-extract-preview { max-height: 220px; overflow: auto; white-space: pre-wrap; }
 
+.longtext-rule-section {
+  display: grid; gap: 6px; margin-top: 10px; padding: 10px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 28%, var(--border));
+  border-radius: 8px; background: var(--surface-sub);
+}
+.longtext-rule-section h4 { margin: 0; font-size: 12px; color: var(--accent); }
+.longtext-rule-candidate {
+  display: grid; gap: 5px; padding: 7px 8px;
+  border: 1px solid var(--border); border-radius: 7px; background: var(--surface);
+}
+.longtext-rule-candidate textarea { resize: vertical; }
 .criteria-preview summary { cursor: pointer; font-size: 11.5px; color: var(--accent, #6d4aff); }
 .criteria-preview ol { margin: 6px 0 0 18px; padding: 0; display: grid; gap: 3px; }
 .criteria-preview li { font-size: 11.5px; line-height: 1.45; }
