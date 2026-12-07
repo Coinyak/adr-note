@@ -97,6 +97,8 @@ pub struct LlmChatRequest {
     pub images_base64: Vec<String>,
     #[serde(default)]
     pub proofread: bool,
+    #[serde(default)]
+    pub allow_cloud_images: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -176,34 +178,56 @@ pub fn build_cli_args_with_options(
             args.push(prompt.into());
             Some(("gemini".into(), args))
         }
-        ProviderKind::AntigravityCli => {
-            let mut args = vec![
-                "--input-format".into(),
-                "stream-json".into(),
-                "--output-format".into(),
-                "stream-json".into(),
-                "--disable-slash-commands".into(),
-                "--sandbox".into(),
-                "--settings".into(),
-                ANTIGRAVITY_LOCKDOWN_SETTINGS.into(),
-            ];
-            if !m.is_empty() {
-                args.push("--model".into());
-                args.push(m.into());
-            }
-            if !antigravity_model_has_effort_suffix(m)
-                && matches!(effort, "low" | "medium" | "high" | "xhigh" | "max")
-            {
-                args.push("--effort".into());
-                args.push(effort.into());
-            }
-            Some(("agy".into(), args))
-        }
+        ProviderKind::AntigravityCli => Some((
+            "agy".into(),
+            build_antigravity_args(m, effort, false),
+        )),
         _ => None,
     }
 }
 
+pub(super) fn build_antigravity_args(
+    model: &str,
+    reasoning_effort: &str,
+    allow_workspace_image_read: bool,
+) -> Vec<String> {
+    let m = model.trim();
+    let effort = reasoning_effort.trim();
+    let settings = if allow_workspace_image_read {
+        ANTIGRAVITY_IMAGE_LOCKDOWN_SETTINGS
+    } else {
+        ANTIGRAVITY_LOCKDOWN_SETTINGS
+    };
+    let mut args = vec![
+        "--input-format".into(),
+        "stream-json".into(),
+        "--output-format".into(),
+        "stream-json".into(),
+        "--disable-slash-commands".into(),
+        "--sandbox".into(),
+    ];
+    if allow_workspace_image_read {
+        args.push("--mode".into());
+        args.push("accept-edits".into());
+    }
+    args.push("--settings".into());
+    args.push(settings.into());
+    if !m.is_empty() {
+        args.push("--model".into());
+        args.push(m.into());
+    }
+    if !antigravity_model_has_effort_suffix(m)
+        && matches!(effort, "low" | "medium" | "high" | "xhigh" | "max")
+    {
+        args.push("--effort".into());
+        args.push(effort.into());
+    }
+    args
+}
+
 const ANTIGRAVITY_LOCKDOWN_SETTINGS: &str = r#"{"toolPermission":"request-review","enableTerminalSandbox":true,"permissions":{"deny":["read_file(*)","write_file(*)","view_file(*)","list_dir(*)","find_by_name(*)","grep_search(*)","write_to_file(*)","replace_file_content(*)","multi_replace_file_content(*)","sed_file(*)","notebook_edit(*)","notebook_execution(*)","command(*)","run_command(*)","send_command_input(*)","mcp(*)","call_mcp_tool(*)","list_resources(*)","read_resource(*)","read_url(*)","execute_url(*)","read_url_content(*)","open_browser_url(*)","read_browser_page(*)","search_web(*)","browser(*)","invoke_subagent(*)","define_subagent(*)","run_workflow(*)","schedule(*)","generate_image(*)"]}}"#;
+
+pub(super) const ANTIGRAVITY_IMAGE_LOCKDOWN_SETTINGS: &str = r#"{"toolPermission":"request-review","enableTerminalSandbox":true,"allowNonWorkspaceAccess":false,"permissions":{"deny":["write_file(*)","view_file(*)","list_dir(*)","find_by_name(*)","grep_search(*)","write_to_file(*)","replace_file_content(*)","multi_replace_file_content(*)","sed_file(*)","notebook_edit(*)","notebook_execution(*)","command(*)","run_command(*)","send_command_input(*)","mcp(*)","call_mcp_tool(*)","list_resources(*)","read_resource(*)","read_url(*)","execute_url(*)","read_url_content(*)","open_browser_url(*)","read_browser_page(*)","search_web(*)","browser(*)","invoke_subagent(*)","define_subagent(*)","run_workflow(*)","schedule(*)","generate_image(*)"]}}"#;
 
 fn antigravity_model_has_effort_suffix(model: &str) -> bool {
     let lower = model.trim().to_ascii_lowercase();
@@ -519,6 +543,7 @@ pub fn load_secret(secret_name: &str) -> Result<Option<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::Engine;
 
     #[test]
     fn builds_stateless_sandboxed_cli_args() {
@@ -677,9 +702,122 @@ mod tests {
             extra_mask_terms: vec![],
             images_base64: vec!["iVBORw0KGgo=".into()],
             proofread: false,
+            allow_cloud_images: false,
         };
         let err = rt.block_on(send_llm_chat(req, None)).unwrap_err();
         assert!(err.contains("이미지"));
+
+        let agy_only = vec![ProviderStatus {
+            id: "antigravityCli".into(),
+            label: "Antigravity CLI".into(),
+            category: "subscription_cli".into(),
+            installed: true,
+            authenticated: Some(true),
+            available: true,
+            detail: "".into(),
+            models: vec!["gemini-4-hydrogen-medium".into()],
+        }];
+        assert_eq!(choose_auto_provider(&agy_only, true), Some(ProviderKind::AntigravityCli));
+
+        let agy_blocked = LlmChatRequest {
+            config: LlmConfig {
+                provider: ProviderKind::AntigravityCli,
+                mask_phi_for_cloud: true,
+                ..Default::default()
+            },
+            system_prompt: "sys".into(),
+            user_prompt: "usr".into(),
+            patient_names: vec![],
+            extra_mask_terms: vec![],
+            images_base64: vec!["iVBORw0KGgo=".into()],
+            proofread: false,
+            allow_cloud_images: false,
+        };
+        let agy_err = rt.block_on(send_llm_chat(agy_blocked, None)).unwrap_err();
+        assert!(agy_err.contains("확인 창"));
+    }
+
+    #[test]
+    fn antigravity_image_lockdown_settings_and_temp_images_stay_isolated() {
+        let parsed: serde_json::Value =
+            serde_json::from_str(ANTIGRAVITY_IMAGE_LOCKDOWN_SETTINGS).expect("valid JSON settings");
+        assert_eq!(parsed["toolPermission"], "request-review");
+        assert_eq!(parsed["enableTerminalSandbox"], true);
+        assert_eq!(parsed["allowNonWorkspaceAccess"], false);
+        let deny: Vec<&str> = parsed["permissions"]["deny"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert!(deny.contains(&"write_file(*)"));
+        assert!(deny.contains(&"view_file(*)"));
+        assert!(deny.contains(&"command(*)"));
+        assert!(deny.contains(&"mcp(*)"));
+        assert!(deny.contains(&"list_dir(*)"));
+        assert!(!deny.contains(&"read_file(*)"));
+
+        let text_args = build_antigravity_args("gemini-4-hydrogen-medium", "medium", false);
+        assert!(!text_args.windows(2).any(|w| w == ["--mode", "accept-edits"]));
+        assert!(text_args.windows(2).any(|w| w[0] == "--settings" && w[1].contains("read_file(*)")));
+
+        let img_args = build_antigravity_args("gemini-4-hydrogen-medium", "medium", true);
+        assert!(img_args.windows(2).any(|w| w == ["--mode", "accept-edits"]));
+        assert!(img_args.windows(2).any(|w| {
+            w[0] == "--settings"
+                && !w[1].contains("read_file(*)")
+                && w[1].contains("\"allowNonWorkspaceAccess\":false")
+        }));
+
+        let valid_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+8kUAAAAASUVORK5CYII=";
+        let valid_gif = format!(
+            "data:image/gif;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(
+                b"GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\xff\xff\x00\x00\x00!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;"
+            )
+        );
+        let valid_jpeg = format!(
+            "data:image/jpeg;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode([
+                0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 8, 0, 1, 0, 1, 1, 1, 0x11, 0, 0xFF, 0xDA,
+                0x00, 0x08, 1, 1, 0, 0, 0x3F, 0, 0x7F, 0xFF, 0xD9,
+            ])
+        );
+        let valid_webp = format!(
+            "data:image/webp;base64,{}",
+            base64::engine::general_purpose::STANDARD
+                .encode(b"RIFF\x1a\x00\x00\x00WEBPVP8L\x0e\x00\x00\x00\x2f\x00\x00\x00\x00\x07\x10\x11\x11\x88\x88\xfe\x07\x00")
+        );
+        let dir_path = {
+            let (dir, files) = request::write_temp_images(&[
+                valid_png.into(),
+                valid_jpeg,
+                valid_webp,
+                valid_gif.clone(),
+            ])
+            .unwrap();
+            assert_eq!(
+                files,
+                vec![
+                    "attachment_1.png",
+                    "attachment_2.jpg",
+                    "attachment_3.webp",
+                    "attachment_4.gif"
+                ]
+            );
+            assert!(dir.path().join("attachment_1.png").exists());
+            assert!(dir.path().join("attachment_4.gif").exists());
+            dir.path().to_path_buf()
+        };
+        assert!(!dir_path.exists(), "temp image directory must be removed on Drop");
+
+        assert!(request::write_temp_images(&["data:image/png;base64,aGVsbG8=".into()]).is_err());
+        assert!(request::write_temp_images(&["data:image/png;base64,iVBORw0KGgo=".into()]).is_err());
+        let mismatched = valid_gif.replace("data:image/gif;", "data:image/png;");
+        assert!(request::write_temp_images(&[mismatched]).is_err());
+        assert!(request::write_temp_images(&["data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=".into()]).is_err());
+        assert!(request::write_temp_images(&["not-valid-base64!!!".into()]).is_err());
+        assert!(request::write_temp_images(&vec![valid_png.into(); 11]).is_err());
     }
 
     #[cfg(target_os = "macos")]

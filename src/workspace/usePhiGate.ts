@@ -8,19 +8,24 @@ import { isCloudPhiConfirmNeeded } from '../utils/phiMask';
 export interface PhiDecision {
   proceed: boolean;
   extraMaskTerms: string[];
+  imagesBase64?: string[];
+  allowCloudImages?: boolean;
 }
 
 export interface PendingPhiConfirm {
+  requestId?: number;
   actionLabel: string;
   providerLabel: string;
   text: string;
   patientNames: string[];
+  imagesBase64?: string[];
 }
 
 export interface PhiConfirmationRequest {
   actionLabel: string;
   previewText: string;
   patientNames: string[];
+  imagesBase64?: string[];
   signal?: AbortSignal;
 }
 
@@ -55,6 +60,7 @@ export interface UsePhiGateOptions {
 export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
   const [pendingPhiConfirm, setPendingPhiConfirm] = useState<PendingPhiConfirm | null>(null);
   const pendingPhiResolveRef = useRef<((decision: PhiDecision) => void) | null>(null);
+  const confirmSeqRef = useRef(0);
 
   useEffect(() => () => {
     if (pendingPhiResolveRef.current) {
@@ -64,7 +70,8 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
   }, []);
 
   const requestPhiConfirmationIfNeeded = (opts: PhiConfirmationRequest): Promise<PhiDecision> => {
-    if (!isCloudPhiConfirmNeeded(llmConfig, providerStatuses)) {
+    const hasImages = (opts.imagesBase64?.length ?? 0) > 0;
+    if (!isCloudPhiConfirmNeeded(llmConfig, providerStatuses, hasImages)) {
       return Promise.resolve({ proceed: true, extraMaskTerms: [] });
     }
     if (opts.signal?.aborted) {
@@ -92,21 +99,26 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
       pendingPhiResolveRef.current = finish;
       opts.signal?.addEventListener('abort', onAbort, { once: true });
       setPendingPhiConfirm({
+        requestId: ++confirmSeqRef.current,
         actionLabel: opts.actionLabel,
         providerLabel,
         text: opts.previewText,
         patientNames: opts.patientNames,
+        imagesBase64: opts.imagesBase64,
       });
     });
   };
 
   const callAiWithAdrJsonRetry = async (opts: AdrJsonRetryOptions): Promise<AdrJsonRetryResult> => {
     let extraMaskTerms: string[] = [];
-    if (isCloudPhiConfirmNeeded(llmConfig, providerStatuses)) {
+    let finalImages = opts.imagesBase64 || [];
+    let allowCloudImages = false;
+    if (isCloudPhiConfirmNeeded(llmConfig, providerStatuses, finalImages.length > 0)) {
       const phiDecision = await requestPhiConfirmationIfNeeded({
         actionLabel: opts.actionLabel || '보고서 AI 요청',
         previewText: `${opts.userPrompt}\n\n${opts.systemPrompt}`,
         patientNames: opts.patientNames,
+        imagesBase64: finalImages,
         signal: opts.signal,
       });
       if (!phiDecision.proceed || opts.signal?.aborted) {
@@ -116,6 +128,8 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
         };
       }
       extraMaskTerms = phiDecision.extraMaskTerms;
+      if (phiDecision.imagesBase64) finalImages = phiDecision.imagesBase64;
+      allowCloudImages = Boolean(phiDecision.allowCloudImages);
     }
     const first = await sendLlmChatSafe({
       config: llmConfig,
@@ -123,7 +137,8 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
       userPrompt: opts.userPrompt,
       patientNames: opts.patientNames,
       extraMaskTerms,
-      imagesBase64: opts.imagesBase64 || [],
+      imagesBase64: finalImages,
+      allowCloudImages,
       proofread: opts.proofread,
       signal: opts.signal,
       onProgress: opts.onProgress,
@@ -139,7 +154,8 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
       userPrompt: opts.userPrompt,
       patientNames: opts.patientNames,
       extraMaskTerms,
-      imagesBase64: [],
+      imagesBase64: finalImages,
+      allowCloudImages,
       proofread: opts.proofread,
       signal: opts.signal,
       onProgress: opts.onProgress,
