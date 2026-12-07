@@ -84,6 +84,7 @@ export const App: React.FC = () => {
     patientInfoSets, updatePatientInfoSets,
     docStyle, updateDocStyle,
     writingSettings, saveWritingSettings,
+    uiSettings, updateUiSettings,
     customDict, updateCustomDict,
     userRefs, updateUserRefs,
     pathBCases, updatePathBCases,
@@ -1045,9 +1046,17 @@ export const App: React.FC = () => {
           docStyle={docStyle}
           onChangeDocStyle={updateDocStyle}
           writingSettings={writingSettings}
+          uiSettings={uiSettings}
           onAddWritingNote={addWritingNote}
           onSaveWritingSettings={saveWritingSettings}
           onGenerateWritingDraft={generateA4WritingDraft}
+          workStatus={visibleMascotWork ? {
+            activity: visibleMascotWork.activity,
+            startedAt: visibleMascotWork.startedAt,
+            message: visibleMascotWork.activity === 'edit' ? editStatusMsg : undefined,
+            model: visibleMascotWork.model,
+            effort: visibleMascotWork.effort,
+          } : undefined}
           onApplyWritingDraft={(body, draft) => {
             const current = getCaseById(curCase.id);
             if (!current || curCaseIdRef.current !== current.id || (current.originalDetail ?? current.detail) !== body) return false;
@@ -1482,6 +1491,10 @@ export const App: React.FC = () => {
         }}
         onToast={showToast}
         onOpenPhiPreview={() => setPhiPreviewOpen(true)}
+        uiSettings={uiSettings}
+        onUpdateUiSettings={updateUiSettings}
+        theme={theme}
+        onUpdateTheme={setTheme}
       />
 
       {pendingPhiConfirm && (

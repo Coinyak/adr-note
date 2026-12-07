@@ -23,6 +23,7 @@ import {
 } from '../services/tauriBridge';
 import type {
   AdrCase,
+  DeskTheme,
   EvalCheckState,
   EvalTab,
   EvaluationProfile,
@@ -33,11 +34,14 @@ import type {
   ProviderStatus,
   ReasoningEffort,
   ReportConfig,
+  UiSettings,
   UserRefItem,
 } from '../types/adr';
+import { DEFAULT_UI_SETTINGS } from '../utils/aiEffects';
 import { UpdateSettings } from './AppUpdate';
 import { MedicalApiSettings } from './MedicalApiSettings';
 import { OnboardingWizard } from './OnboardingWizard';
+import { UiUxSettingsTab } from './UiUxSettingsTab';
 import { isLinkOnlyLiteratureItem } from '../utils/drugQuery';
 import {
   getAllCandidateModelsForProvider,
@@ -66,7 +70,7 @@ import {
 } from '../utils/evalChecklist';
 
 export type SettingsMode = 'card' | 'detailed';
-export type SettingsTab = 'ai' | 'medicalApi' | 'report' | 'ref' | 'mcp' | 'update';
+export type SettingsTab = 'ai' | 'medicalApi' | 'report' | 'uiux' | 'ref' | 'mcp' | 'update';
 
 export type EvaluationProfileDraft = Pick<EvaluationProfile, 'policy' | 'evalTools' | 'opinionParts' | 'ending'> & {
   criteria: string;
@@ -87,6 +91,25 @@ type MeddraImportState =
   | { kind: 'error'; fileName: string; lang: 'ko' | 'en'; message: string };
 
 const formatMeddraLangLabel = (lang: 'ko' | 'en') => (lang === 'ko' ? '한국어 (ko)' : '영문 (en)');
+
+/** 긴 판정 원칙을 처음에는 접어 두고, 펼치면 항목별로 읽을 수 있게 보여 준다. */
+function CriteriaPreview({ text, emptyText, style }: { text: string; emptyText?: string; style?: React.CSSProperties }) {
+  const clean = text.trim();
+  if (!clean) return emptyText ? <p style={style}>{emptyText}</p> : null;
+  const items = clean
+    .split(/\n+/)
+    .map((item) => item.replace(/^\s*(?:\d+[.)]\s+|[-*•]\s+)/, '').trim())
+    .filter(Boolean);
+  if (items.length <= 2) return <div style={style}>{clean}</div>;
+  return (
+    <details className="criteria-preview">
+      <summary>판정 원칙 {items.length}개 보기</summary>
+      <ol>
+        {items.map((item, index) => <li key={`${index}-${item.slice(0, 12)}`}>{item}</li>)}
+      </ol>
+    </details>
+  );
+}
 
 interface ModalsProps {
   onUpdateAvailable: (update: AppUpdateInfo) => void;
@@ -126,6 +149,10 @@ interface ModalsProps {
   onUpdateEvalSummary?: (patch: Partial<AdrCase['evalSummary']>, silent?: boolean) => void;
   onToast: (msg: string) => void;
   onOpenPhiPreview?: () => void;
+  uiSettings?: UiSettings;
+  onUpdateUiSettings?: (next: UiSettings) => void;
+  theme?: DeskTheme;
+  onUpdateTheme?: (next: DeskTheme) => void;
 }
 
 export const Modals: React.FC<ModalsProps> = ({
@@ -166,6 +193,10 @@ export const Modals: React.FC<ModalsProps> = ({
   onUpdateEvalSummary,
   onToast,
   onOpenPhiPreview,
+  uiSettings = DEFAULT_UI_SETTINGS,
+  onUpdateUiSettings,
+  theme = 'clean',
+  onUpdateTheme,
 }) => {
   const llmConfigRef = useRef(llmConfig);
   const setLlmConfigRef = useRef(setLlmConfig);
@@ -683,13 +714,15 @@ export const Modals: React.FC<ModalsProps> = ({
                     <strong style={{ fontSize: 11.5 }}>
                       {reportConfig.activeEvaluationProfileName?.trim() || activeProfile.name}
                     </strong>
-                    <p style={descriptionStyle}>
-                      {(
+                    <CriteriaPreview
+                      text={(
                         reportConfig.activeEvaluationCriteria !== undefined
                           ? reportConfig.activeEvaluationCriteria
                           : (activeProfile.criteria || '')
-                      ).trim() || '직접 정의한 평가 기준과 구성으로 리뷰·검토의견을 작성합니다.'}
-                    </p>
+                      ).trim()}
+                      emptyText="직접 정의한 평가 기준과 구성으로 리뷰·검토의견을 작성합니다."
+                      style={descriptionStyle}
+                    />
                   </>
                 ) : (
                   <>
@@ -911,7 +944,7 @@ export const Modals: React.FC<ModalsProps> = ({
                     <div style={{ fontSize: 11, color: 'var(--ink-soft)' }}>
                       {profile.criteria?.trim() && (
                         <>
-                          기준: {profile.criteria}<br />
+                          기준: <CriteriaPreview text={profile.criteria || ''} />
                         </>
                       )}
                       {profile.styleRules && profile.styleRules.length > 0 && (
@@ -1239,13 +1272,17 @@ export const Modals: React.FC<ModalsProps> = ({
               value={llmConfig.reasoningEffort || 'auto'}
               onChange={(e) => setLlmConfig({ ...llmConfig, reasoningEffort: e.target.value as ReasoningEffort })}
             >
-              <option value="auto">추론 강도: 자동</option>
-              <option value="low">추론 강도: 낮음</option>
+              <option value="auto">추론 강도: 자동 (쓰기·첨삭 낮음, 리뷰 보통)</option>
+              <option value="low">추론 강도: 낮음 (가장 빠름)</option>
               <option value="medium">추론 강도: 보통</option>
-              <option value="high">추론 강도: 높음</option>
+              <option value="high">추론 강도: 높음 (가장 느림)</option>
             </select>
           </div>
         </div>
+        <p style={{ margin: '0 0 6px', fontSize: 11, color: 'var(--ink-soft)' }}>
+          Gemini·Antigravity 모델은 추론 강도가 높을수록 첫 응답까지 오래 걸립니다. 쓰기·첨삭은 자동(낮음)을,
+          인과성·문헌 검토는 보통 이상을 권장합니다.
+        </p>
         <div style={{ marginBottom: 6 }}>
           <label className="cfg-opt" style={{ opacity: llmConfig.maskPhiForCloud ? 1 : 0.55 }}>
             <input
@@ -2137,6 +2174,7 @@ export const Modals: React.FC<ModalsProps> = ({
                 ['ai', 'AI · 모델'],
                 ['medicalApi', '공공데이터 · 의학 API'],
                 ['report', '평가 방식 · 규칙'],
+                ['uiux', '화면 · UI/UX'],
                 ['ref', '참고자료 · MedDRA'],
                 ['mcp', '다른 앱에서 사용 (MCP)'],
                 ['update', '업데이트'],
@@ -2184,6 +2222,14 @@ export const Modals: React.FC<ModalsProps> = ({
               />
             )}
             {settingsTab === 'report' && renderReportPanel()}
+            {settingsTab === 'uiux' && (
+              <UiUxSettingsTab
+                uiSettings={uiSettings}
+                onChangeUiSettings={(next) => onUpdateUiSettings?.(next)}
+                theme={theme}
+                onChangeTheme={(next) => onUpdateTheme?.(next)}
+              />
+            )}
             {settingsTab === 'ref' && renderRefBody()}
             {settingsTab === 'mcp' && renderMcpPanel()}
             {settingsTab === 'update' && <UpdateSettings onAvailable={onUpdateAvailable} />}

@@ -488,4 +488,63 @@ describe('useAppSettings', () => {
     });
     expect(result.current.meddraStatus).toEqual({ koCount: 3, enCount: 5, totalCount: 13 });
   });
+
+  test('persists and restores uiSettings and desk theme across reloads', () => {
+    const saveSettings = vi.spyOn(bridge, 'saveSettingsSafe').mockResolvedValue(undefined);
+    vi.spyOn(bridge, 'detectProvidersSafe').mockResolvedValue([]);
+
+    const { result, unmount } = renderHook(() => useAppSettings({
+      initialPolicy: 'clinical',
+      initialReportConfig: DEFAULT_REPORT_CONFIG,
+    }));
+
+    expect(result.current.uiSettings).toEqual({ aiAuraStyle: 'mist', aiAuraIntensity: 'subtle' });
+    expect(result.current.theme).toBe('clean');
+
+    act(() => {
+      result.current.updateUiSettings({ aiAuraStyle: 'shards', aiAuraIntensity: 'vivid' });
+      result.current.setTheme('sage');
+    });
+
+    expect(saveSettings).toHaveBeenLastCalledWith(expect.objectContaining({
+      uiSettings: { aiAuraStyle: 'shards', aiAuraIntensity: 'vivid' },
+      theme: 'sage',
+    }));
+    unmount();
+
+    const reloaded = renderHook(() => useAppSettings({
+      initialPolicy: 'clinical',
+      initialReportConfig: DEFAULT_REPORT_CONFIG,
+    }));
+
+    act(() => {
+      reloaded.result.current.applyLoadedSettings({
+        saved: {
+          savedRulesMd: null,
+          savedDict: null,
+          savedPathB: null,
+          savedRefs: null,
+          savedSettings: syntheticSettings({
+            onboardingDone: true,
+            policy: 'clinical',
+            uiSettings: { aiAuraStyle: 'wave', aiAuraIntensity: 'vivid' },
+            theme: 'warm',
+          }),
+        },
+        currentReportConfig: DEFAULT_REPORT_CONFIG,
+        currentChatThreads: [],
+        loadThreads: vi.fn(),
+        setReportConfig: vi.fn(),
+        setPolicy: vi.fn(),
+        isCancelled: () => false,
+      });
+    });
+
+    expect(reloaded.result.current.uiSettings).toEqual({
+      aiAuraStyle: 'wave',
+      aiAuraIntensity: 'vivid',
+    });
+    expect(reloaded.result.current.theme).toBe('warm');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('warm');
+  });
 });

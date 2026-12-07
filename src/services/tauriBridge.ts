@@ -2,6 +2,7 @@ import type {
   CausalityChecklistItem,
   ChatThread,
   CitationAuditItem,
+  DeskTheme,
   DocStyle,
   LiteratureItem,
   LlmConfig,
@@ -12,6 +13,7 @@ import type {
   StoredPolicyMode,
   ProviderStatus,
   ReportConfig,
+  UiSettings,
   UserRefItem,
   WritingSettings,
 } from '../types/adr';
@@ -26,6 +28,8 @@ export interface PersistedSettings {
   reportConfig?: ReportConfig;
   docStyle?: DocStyle;
   writingSettings?: WritingSettings;
+  uiSettings?: UiSettings;
+  theme?: DeskTheme;
   chatThreads?: ChatThread[];
   patientInfoSets?: PatientInfoSet[];
 }

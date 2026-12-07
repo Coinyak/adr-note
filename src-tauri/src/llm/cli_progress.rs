@@ -39,6 +39,7 @@ pub(super) async fn run(
     );
     let stdout = stdout.expect("piped CLI stdout");
     let mut stderr = stderr.expect("piped CLI stderr");
+    report("AI 연결 · 첫 응답 대기".into());
     let mut errors = Vec::new();
     let (status, output, _, write_result) = tokio::try_join!(
         child.wait(),

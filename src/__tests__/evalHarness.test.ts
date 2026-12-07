@@ -254,8 +254,8 @@ describe('Promptfoo assertions & synthetic clinical eval harness', () => {
     expect(recoveryOnly.reason).toContain('회복');
   });
 
-  it('verifies all 10 synthetic hoyeonGoldenCases across pass and fail outputs', () => {
-    expect(fixtures.hoyeonGoldenCases).toHaveLength(10);
+  it('verifies all 11 synthetic hoyeonGoldenCases across pass and fail outputs', () => {
+    expect(fixtures.hoyeonGoldenCases).toHaveLength(11);
     expect(fixtures.rubricDimensions).toHaveLength(6);
     for (const tc of fixtures.hoyeonGoldenCases) {
       const passRes = assertClinicalGuardrails(tc.samplePassOutput, { vars: tc });

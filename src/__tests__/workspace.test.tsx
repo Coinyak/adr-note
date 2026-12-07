@@ -1103,6 +1103,47 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
     } finally { vi.useRealTimers(); send.mockRestore(); }
   });
 
+  test('A4 상단 배너에 auto에서 실제 적용되는 추론 강도와 Antigravity 티어 모델을 표시한다', async () => {
+    window.localStorage.setItem('adr_note_settings_v1', JSON.stringify({
+      onboardingDone: true,
+      llmConfig: {
+        provider: 'antigravityCli',
+        model: 'gemini-4-hydrogen-high',
+        visibleModels: { antigravityCli: ['gemini-4-hydrogen-high', 'gemini-4-hydrogen-low'] },
+        reasoningEffort: 'auto',
+        maskPhiForCloud: true,
+        confirmPhiBeforeSend: false,
+      },
+    }));
+    let finish!: (value: tauriBridge.LlmChatSafeResult) => void;
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementation(
+      () => new Promise((resolve) => { finish = resolve; }),
+    );
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+      (container.querySelector('#chatInput') as HTMLDivElement).textContent = '안녕하세요';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+
+      const status = await waitFor(() => {
+        const element = container.querySelector('.a4-work-status');
+        expect(element).toBeInTheDocument();
+        return element as HTMLElement;
+      });
+      // auto는 쓰기 단계에서 low로 적용되고, -high 접미사는 실제 호출 모델에 맞춰 -low가 된다.
+      expect(status).toHaveTextContent('gemini-4-hydrogen-low');
+      expect(status).toHaveTextContent('추론 low');
+      expect(status).not.toHaveTextContent('gemini-4-hydrogen-high');
+
+      await act(async () => {
+        finish({ ok: true, data: { reply: '완료', providerUsed: 'AntigravityCli', phiMasked: true } });
+      });
+    } finally {
+      send.mockRestore();
+    }
+  });
+
   test('deleting a conversation prevents a pending response from recreating it', async () => {
     let finish!: (reply: tauriBridge.LlmChatSafeResult) => void;
     const reply = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementation(
@@ -2467,6 +2508,30 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
     } finally {
       send.mockRestore();
     }
+  });
+
+  test('새 보고서를 만들어도 적용한 사용자 정의 평가 방식이 엄격 규제로 초기화되지 않는다', async () => {
+    const profile = syntheticProfile({
+      id: 'persist_profile',
+      name: '새 보고서 유지 방식',
+      criteria: '새 보고서에도 유지할 판정 원칙',
+      policy: 'clinical',
+    });
+    seedEvaluationProfileSettings([profile]);
+    render(<App />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    loadSamplesAndOpenFirstFromHome();
+
+    await openDetailedReportSettings();
+    const savedCard = screen.getByRole('region', { name: '저장된 기존 방식' });
+    fireEvent.click(within(savedCard).getByRole('button', { name: '평가 방식 적용 새 보고서 유지 방식' }));
+    await waitFor(() => expect(getTopPolicySelect()).toHaveValue('profile:persist_profile'));
+    fireEvent.click(screen.getByRole('button', { name: '설정 닫기' }));
+
+    fireEvent.click(screen.getByRole('button', { name: '+ 새 보고서' }));
+    await act(async () => { await Promise.resolve(); });
+    expect(getTopPolicySelect()).toHaveValue('profile:persist_profile');
+    expect(getTopPolicySelect()).not.toHaveValue('strict');
   });
 
   test('활성 평가 방식에서 저장만 누르면 기존 기준과 어미를 유지하고, 목록 적용 시 함께 갱신한다', async () => {
@@ -5464,5 +5529,28 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       loadSpy.mockRestore();
       llmSpy.mockRestore();
     }
+  });
+
+  test('화면 · UI/UX 설정 탭에서 AI 작동 효과와 강도를 선택하면 저장된다', async () => {
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: /설정/ }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '자세한 설정' }));
+    });
+    const modal = screen.getByTestId('detailed-settings-modal');
+    fireEvent.click(within(modal).getByRole('button', { name: '화면 · UI/UX' }));
+
+    expect(within(modal).getByTestId('uiux-aura-preview')).toBeInTheDocument();
+    fireEvent.click(within(modal).getByRole('radio', { name: /3D 프리즘 파편/ }));
+    fireEvent.click(within(modal).getByRole('radio', { name: '선명함' }));
+    fireEvent.click(within(modal).getByRole('radio', { name: '세이지' }));
+
+    await waitFor(() => {
+      const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
+      expect(saved.uiSettings).toEqual({ aiAuraStyle: 'shards', aiAuraIntensity: 'vivid' });
+      expect(saved.theme).toBe('sage');
+    });
   });
 });

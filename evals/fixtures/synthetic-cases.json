@@ -341,6 +341,63 @@
         "kor": "가능함",
         "opinion": "두드러기가 발생해 Possible로 평가합니다."
       }
+    },
+    {
+      "id": "golden-case-11-outpatient-zocor-ezetrol-switch",
+      "caseNumber": 11,
+      "title": "외래 스타틴 근육통, Zocor 중단 후 Ezetrol 교체 처방",
+      "sourceText": "외래경과     작성과: 심장내과  (2026-11-27)\n\n소견\nLeft arm Blood pressure\n  1) 132/80 bpm\n  2) 128/77 bpm\n  3) bpm\n\nRight arm Blood pressure\n  1) 128/84 bpm\n  2) 129/79 102 bpm\n  3) bpm\n\nChest pain and Dyspnea:\n\nChest PA: stable\nECG: stable\n\n음주 ()\n흡연 ()\n\n 검사명    LDL Cholesterol\n참고치    0~99 mg/dL\n2025-01-09    193\n2025-04-11    150\n2025-10-24    174\n2026-05-08    164\n2026-05-26    150\n2026-11-27    178\n\nAssessment & Plan\nA]\n1. Dyslipidemia\n2. Glaucoma\n\nP]\n- 2024-09-26 Recheck 3 month later + exercise + low fat diet\n- 2025-01-09 statin 투약 시작, 주의: 근육통, 몸살 난것 같은 증상 --> 발생하면 약 중단, 당뇨 발생 부작용 설명 부작용: 피로감, 근육통 발생하면 약 10 mg으로 감량\n- 2025-01-14 3개월간 휴지기후 다른 약으로 시도\n- 2025-04-11 further TLC + carotid US\n- 2025-10-24 keep 다음에 statin 투여 검토\n- 2026-05-08 try pitava 주의: 근육통, 몸살 난것 같은 증상 --> 발생하면 약 중단, 당뇨 발생 부작용 설명\n- 2026-05-11 try lipitor 주의: 근육통, 몸살 난것 같은 증상 --> 발생하면 약 중단, 당뇨 발생 부작용 설명\n- 2026-05-26 수개월 휴지기 이후에 simva 시도\n- 2026-11-27 try simva\n\n작성자  이삼식\n\n작성일자 : 2026-11-27\n정규 오더 >\n  (1) Zocor 20mg tab* (simvastatin) 1 tab [P.O] 1일 1회 아침 식사직후에 복용하세요  X42 Days    08:00/,\n   6 주 2027-01-08\n작성자 : 이삼식\n\n외래경과     작성과: 심장내과  (2026-12-01)\n\n소견\nLeft arm Blood pressure\n  1) 119/71 bpm\n  2) 147/70 bpm\n  3) 123/72 bpm\n\nRight arm Blood pressure\n  1) 122/75 bpm\n  2) 119/77 bpm\n  3) 119/76 83 bpm\n\nChest pain and Dyspnea: simva 등과 종아리에 근육통\n\nChest PA: stable\nECG: stable\n\n음주 ()\n흡연 ()\n\nAssessment & Plan\nA]\n1. Dyslipidemia\n2. Glaucoma\n\nP]\n- 2024-09-26 Recheck 3 month later + exercise + low fat diet\n- 2025-01-09 statin 투약 시작, 주의: 근육통, 몸살 난것 같은 증상 --> 발생하면 약 중단, 당뇨 발생 부작용 설명 부작용: 피로감, 근육통 발생하면 약 10 mg으로 감량\n- 2025-01-14 3개월간 휴지기후 다른 약으로 시도\n- 2025-04-11 further TLC + carotid US\n- 2025-10-24 keep 다음에 statin 투여 검토\n- 2026-05-08 try pitava 주의: 근육통, 몸살 난것 같은 증상 --> 발생하면 약 중단, 당뇨 발생 부작용 설명\n- 2026-05-11 try lipitor 주의: 근육통, 몸살 난것 같은 증상 --> 발생하면 약 중단, 당뇨 발생 부작용 설명\n- 2026-05-26 수개월 휴지기 이후에 simva 시도\n- 2026-11-27 try simva\n- 2026-12-01 try ezetrol\n\n작성자  이삼식\n\n작성일자 : 2026-12-01\n정규 오더 >\n  (1) Ezetrol 10mg tab (ezetimibe) 1 tab [P.O] 1일 1회 아침 식사직후에 복용하세요  X56 Days    08:00/,\n   8 주 2027-01-26\n작성자 : 이삼식",
+      "allowedSymptoms": [
+        "근육통"
+      ],
+      "expectedWhoAllowed": [
+        "Possible",
+        "Probable"
+      ],
+      "forbiddenWho": [],
+      "requiredTerms": [
+        "Zocor 20mg tab",
+        "simvastatin",
+        "2026-11-27",
+        "근육통",
+        "시간적 관계가 합당하고"
+      ],
+      "forbiddenTerms": [
+        "WHO-UMC"
+      ],
+      "expectedDetailAnchors": [
+        "# 2026-12-01 외래경과",
+        "Chest pain and Dyspnea: simva 등과 종아리에 근육통",
+        "LDL Cholesterol",
+        "2026-11-27    178",
+        "- 2026-11-27 try simva",
+        "- 2026-12-01 try ezetrol",
+        "Zocor 20mg tab* -> (1) Ezetrol 10mg tab"
+      ],
+      "forbiddenDetailTerms": [
+        "Blood pressure",
+        "132/80",
+        "작성자",
+        "검사희망일"
+      ],
+      "expectedSuspect": {
+        "drug": "Zocor 20mg tab* (simvastatin)",
+        "startDate": "2026-11-27",
+        "endDate": ""
+      },
+      "forbiddenConcomDrugs": [
+        "Ezetrol"
+      ],
+      "samplePassOutput": {
+        "who": "Probable",
+        "kor": "상당함",
+        "opinion": "이상지질혈증으로 본원 심장내과 f/u 중인 분으로 2026-11-27부터 Zocor 20mg tab (simvastatin)을 복용하였고 등과 종아리에 근육통이 발생하여 중단했습니다. 시간적 관계가 합당하고 해당 이상반응이 의심약제 허가사항에 보고된 바 있으며 다른 원인에 의한 발생 가능성을 배제할 수 없으므로 Probable로 평가합니다."
+      },
+      "sampleFailOutput": {
+        "who": "Probable",
+        "kor": "상당함",
+        "opinion": "Ezetrol 10mg tab을 병용 투여한 뒤 근육통이 발생하여 Probable로 평가합니다."
+      }
     }
   ]
 }

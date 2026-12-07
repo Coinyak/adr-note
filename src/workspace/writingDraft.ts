@@ -2,7 +2,7 @@ import { normalizeClarificationQuestions, reconcileClarificationsForDocumentChan
 import { applyA4WritingDraft } from '../utils/a4Writing';
 import type { AdrCase, WritingSettings } from '../types/adr';
 import type { sendLlmChatSafe } from '../services/tauriBridge';
-import { buildA4WritingSystemPrompt, type WritingDraftResult } from '../utils/a4Writing';
+import { buildA4WritingSystemPrompt, buildWritingExtractWithSource, type WritingDraftResult } from '../utils/a4Writing';
 import type { ParseAdrUpdateResult } from '../utils/adrUpdate';
 import { collectPatientNames } from '../utils/phiMask';
 
@@ -19,8 +19,11 @@ type WritingDraftCall = (request: WritingDraftRequest) => Promise<{
 }>;
 
 export async function generateWritingDraft(body: string, memo: string, settings: WritingSettings, snapshot: AdrCase, signal: AbortSignal, call: WritingDraftCall): Promise<WritingDraftResult> {
+  const extract = buildWritingExtractWithSource(body, snapshot, settings);
+  // 본문에서 직접 발췌한 경우에만 중복 입력을 생략하고, rawEmr 폴백 시에는 현재 본문 편집 내용도 함께 전달한다.
   const userPrompt = [
-    body.trim() ? `[현재 A4 본문]\n${body.trim()}` : '',
+    extract ? `[EMR 발췌·정리 원본]\n${extract.text}` : '',
+    body.trim() && extract?.source !== 'body' ? `[현재 A4 본문]\n${body.trim()}` : '',
     memo.trim() ? `[추가 메모]\n${memo.trim()}` : '',
   ].filter(Boolean).join('\n\n');
   const { live, parsed } = await call({

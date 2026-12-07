@@ -186,7 +186,7 @@ fn is_antigravity_auth_error(err: &str) -> bool {
     .any(|phrase| lower.contains(phrase))
 }
 
-async fn fetch_antigravity_models(binary: &Path) -> Result<Vec<String>, String> {
+pub(super) async fn fetch_antigravity_models(binary: &Path) -> Result<Vec<String>, String> {
     let mut command = crate::background_process::command(binary);
     command
         .arg("models")

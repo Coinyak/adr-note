@@ -1,4 +1,5 @@
 import { reviewOpenQuestions } from '../workspace/reviewSnapshot';
+import { useElapsedSeconds } from '../workspace/useElapsedSeconds';
 import { EditQuestionsCard } from './EditQuestionsCard';
 import type { EditQuestionOption } from '../types/adr';
 import { clarificationQueue, normalizeClarificationQuestions, reconcileClarificationsForDocumentChange } from '../workspace/clarification';
@@ -11,7 +12,7 @@ import {
   KAERS_SAE_OPTS,
   kpicUrl,
 } from '../constants/kaers';
-import type { AdrCase, DocFont, DocStyle, FixSuggestion, ReportConfig, StyleRuleScope, WorkflowStep, WritingNote, WritingSettings } from '../types/adr';
+import type { AdrCase, DocFont, DocStyle, FixSuggestion, ReportConfig, StyleRuleScope, UiSettings, WorkflowStep, WritingNote, WritingSettings } from '../types/adr';
 import {
   computeReviewHash,
   isEndBeforeStart,
@@ -36,6 +37,8 @@ import { formatDateDigits, formatMeddraKoCode } from '../utils/ruleEngine';
 import { updatePatientInfoValue } from '../utils/patientInfo';
 import { calculateRubyLabelLayout, getRubyNaturalWidth, toRubyCssPixels } from '../utils/rubyLayout';
 import type { WritingDraftResult } from '../utils/a4Writing';
+import { DEFAULT_UI_SETTINGS } from '../utils/aiEffects';
+import { A4AiAura } from './A4AiAura';
 import { A4WritingNotes } from './A4WritingNotes';
 import { A4WritingTools } from './A4WritingTools';
 import { NaranjoItemList, PairEvalGrid } from './PairEvalDetail';
@@ -126,6 +129,50 @@ interface A4WorkspaceProps {
   onCopyText: (txt: string, msg: string) => void;
   /** 오른쪽 분석 패널에 같은 확인 질문이 보이면 본문 위 플로팅 카드를 낮게 줄인다. */
   compactQuestionDock?: boolean;
+  /** 첨삭·리뷰·AI 작성이 진행 중일 때 A4 문서 위에 단계·시간·모델을 보여 준다. */
+  workStatus?: {
+    activity: 'answer' | 'draft' | 'edit' | 'review';
+    startedAt?: number;
+    message?: string;
+    model?: string;
+    effort?: string;
+  };
+  uiSettings?: UiSettings;
+}
+
+const WORK_STATUS_LABELS = {
+  answer: 'AI 확인 질문 처리',
+  draft: 'AI 초안 작성',
+  edit: 'AI 첨삭',
+  review: 'AI 리뷰',
+} as const;
+
+function formatElapsed(totalSeconds: number): string {
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return minutes > 0 ? `${minutes}분 ${String(seconds).padStart(2, '0')}초` : `${seconds}초`;
+}
+
+function A4WorkStatus({
+  status,
+  auraActive,
+}: {
+  status: NonNullable<A4WorkspaceProps['workStatus']>;
+  auraActive: boolean;
+}) {
+  const elapsed = useElapsedSeconds(status.startedAt);
+  const effort = status.effort && status.effort !== 'auto' ? `추론 ${status.effort}` : '';
+  return (
+    <div className={`a4-work-status${auraActive ? ' is-aura-active' : ''}`} role="status" aria-live="polite">
+      <span className="a4-work-dot" aria-hidden="true" />
+      <strong>{WORK_STATUS_LABELS[status.activity]}</strong>
+      <span className="a4-work-elapsed">{formatElapsed(elapsed)}</span>
+      {(status.model || effort) && (
+        <span className="a4-work-model">{[status.model?.trim(), effort].filter(Boolean).join(' · ')}</span>
+      )}
+      {status.message && <span className="a4-work-message">{status.message}</span>}
+    </div>
+  );
 }
 
 export const A4Workspace: React.FC<A4WorkspaceProps> = ({
@@ -171,6 +218,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   onFetchLiveLiterature,
   onCopyText,
   compactQuestionDock = false,
+  workStatus,
+  uiSettings = DEFAULT_UI_SETTINGS,
 }) => {
   const [addingPatientField, setAddingPatientField] = useState(false);
   const [patientFieldName, setPatientFieldName] = useState('');
@@ -187,6 +236,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const opinionFocusSnapshotRef = useRef<string>('');
   const [expandedAdrEval, setExpandedAdrEval] = useState<number | null>(null);
   const [zoom, setZoom] = useState(100);
+  const paneRef = useRef<HTMLElement | null>(null);
   const sheetRef = useRef<HTMLElement | null>(null);
   const composingRef = useRef(false);
   const titleRef = useRef<HTMLDivElement | null>(null);
@@ -507,8 +557,10 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const inlineFixCount = buildRubySegments(curCase.detail, visibleFixes)
     .filter((segment) => segment.kind === 'fix' && !segment.fix.applied).length;
 
+  const auraActive = Boolean(workStatus) && uiSettings.aiAuraStyle !== 'off';
   const sheetClasses = [
     'a4-sheet',
+    auraActive ? 'is-ai-aura-active' : '',
     blankMode ? 'blank-mode' : '',
     blankMode && !(curCase.writeShowMeta ?? (curCase.showMeta && curCase.meta.some((field) => field.manual))) ? 'hide-meta' : '',
     blankMode && !(curCase.writeShowOpinion ?? curCase.showOpinion) ? 'hide-opinion' : '',
@@ -534,7 +586,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   };
 
   return (
-    <section className={`doc-pane${writingBodyVisible && writingNotes.length > 0 ? ' a4-with-writing-notes' : ''}`} id="docPane">
+    <section ref={paneRef} className={`doc-pane${writingBodyVisible && writingNotes.length > 0 ? ' a4-with-writing-notes' : ''}`} id="docPane">
       {toolbarHost && createPortal(<>
       <div className="step-bar-card">
         <div className="step-pills">
@@ -702,6 +754,14 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
       </div>
 
       </>, toolbarHost)}
+      <A4AiAura
+        active={auraActive}
+        activity={workStatus?.activity}
+        style={uiSettings.aiAuraStyle}
+        intensity={uiSettings.aiAuraIntensity}
+        paneRef={paneRef}
+        sheetRef={sheetRef}
+      />
       <article
         ref={sheetRef}
         className={sheetClasses}
@@ -717,6 +777,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         }
         data-zoom={zoom}
       >
+        {workStatus && <A4WorkStatus status={workStatus} auraActive={auraActive} />}
         <div className="blank-helper-bar">
           {reportConfig.sections.patient && (
             <button type="button" className="btn-xs" onClick={(event) => onOpenPatientInfoSets(event.currentTarget)}>+ 환자 정보</button>
@@ -728,6 +789,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
           <A4WritingTools
             key={curCase.id}
             body={displayedDetail}
+            rawEmr={curCase.rawEmr}
             settings={writingSettings}
             onSave={onSaveWritingSettings}
             onGenerate={onGenerateWritingDraft}

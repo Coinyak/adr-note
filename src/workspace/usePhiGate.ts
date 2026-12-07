@@ -38,6 +38,8 @@ export interface AdrJsonRetryOptions {
   proofread?: boolean;
   signal?: AbortSignal;
   onProgress?: (message: string) => void;
+  /** 단계별 추론 강도. 비우면 사용자가 설정한 값을 그대로 쓴다. */
+  reasoningEffort?: LlmConfig['reasoningEffort'];
 }
 
 export type LiveChatResult = Awaited<ReturnType<typeof sendLlmChatSafe>>;
@@ -131,8 +133,11 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
       if (phiDecision.imagesBase64) finalImages = phiDecision.imagesBase64;
       allowCloudImages = Boolean(phiDecision.allowCloudImages);
     }
+    const requestConfig = opts.reasoningEffort
+      ? { ...llmConfig, reasoningEffort: opts.reasoningEffort }
+      : llmConfig;
     const first = await sendLlmChatSafe({
-      config: llmConfig,
+      config: requestConfig,
       systemPrompt: opts.systemPrompt,
       userPrompt: opts.userPrompt,
       patientNames: opts.patientNames,
@@ -149,7 +154,7 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
 
     opts.onProgress?.('보고서 응답 형식을 다시 요청하는 중');
     const retry = await sendLlmChatSafe({
-      config: llmConfig,
+      config: requestConfig,
       systemPrompt: `${opts.systemPrompt}\n\n[형식 재요청]\n직전 응답에 올바른 \`\`\`adr-update JSON 블록이 누락되었거나 파싱에 실패했습니다. 반드시 유효한 JSON만 \`\`\`adr-update 코드블록으로 포함하세요.`,
       userPrompt: opts.userPrompt,
       patientNames: opts.patientNames,
