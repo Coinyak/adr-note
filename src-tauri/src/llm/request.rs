@@ -3,10 +3,11 @@ use super::discovery::proofread_mcp_names;
 use super::discovery::{detect_providers, resolve_binary};
 use super::stream_progress::ApiFormat;
 use super::{
-    build_antigravity_args, build_cli_args_with_options, build_ollama_chat_endpoint, cli_progress,
-    ensure_data_url, error_with_sources, load_secret, parse_data_url_image,
-    prepare_windows_cli_stdin, stream_progress, strip_data_url_prefix, validate_provider_url,
-    LlmChatRequest, LlmChatResponse, LlmConfig, ProviderKind, ProviderStatus,
+    antigravity_tier_model, build_antigravity_args_with_available, build_cli_args_with_options,
+    build_ollama_chat_endpoint, cli_progress, ensure_data_url, error_with_sources, load_secret,
+    parse_data_url_image, prepare_windows_cli_stdin, stream_progress, strip_data_url_prefix,
+    validate_provider_url, LlmChatRequest, LlmChatResponse, LlmConfig, ProviderKind,
+    ProviderStatus,
 };
 use crate::clinical::phi::{mask_phi_with_extras, unmask_phi};
 use base64::Engine;
@@ -309,6 +310,37 @@ pub(super) fn choose_auto_provider(statuses: &[ProviderStatus], has_images: bool
     None
 }
 
+/// Gemini API의 추론 강도를 모델 계열에 맞는 `thinkingConfig`로 변환한다.
+/// Gemini 3 이상은 `thinkingLevel`, 2.5 계열은 토큰 예산을 사용한다.
+/// 그 외 구모델은 `thinkingConfig`를 지원하지 않으므로 `None`을 돌려준다.
+/// 설정이 비어 있으면 과도한 추론을 강제하지 않도록 아무 값도 보내지 않는다.
+pub(super) fn gemini_thinking_config(model: &str, effort: &str) -> Option<serde_json::Value> {
+    let level = match effort.trim() {
+        "low" => "low",
+        "medium" => "medium",
+        "high" | "xhigh" | "max" => "high",
+        _ => return None,
+    };
+    let trimmed = model.trim();
+    if trimmed.starts_with("gemini-3")
+        || trimmed.starts_with("gemini-4")
+        || trimmed.starts_with("gemini-5")
+    {
+        return Some(serde_json::json!({ "thinkingLevel": level, "includeThoughts": false }));
+    }
+    // 토큰 예산 방식은 2.5 계열만 지원한다. 2.0·1.5 등 thinkingConfig를 모르는
+    // 구모델에 보내면 HTTP 400이 나므로 아예 generationConfig를 붙이지 않는다.
+    if trimmed.starts_with("gemini-2.5") {
+        let budget = match level {
+            "low" => 1024,
+            "medium" => 8192,
+            _ => 24576,
+        };
+        return Some(serde_json::json!({ "thinkingBudget": budget, "includeThoughts": false }));
+    }
+    None
+}
+
 pub(super) fn preferred_visible_model(cfg: &LlmConfig, provider: &ProviderKind) -> Option<String> {
     let key = match provider {
         ProviderKind::OllamaCloud => "ollamaCloud",
@@ -391,6 +423,22 @@ pub async fn send_llm_chat(
     } else {
         preferred_visible_model(&req.config, &effective).unwrap_or_default()
     };
+    // Antigravity는 감지·설정된 모델 목록에 대상 티어가 없으면 접미사를 바꾸지 않는다.
+    let antigravity_available: Vec<String> = req
+        .config
+        .visible_models
+        .get("antigravityCli")
+        .cloned()
+        .unwrap_or_default();
+    let resolved_model = if effective == ProviderKind::AntigravityCli {
+        antigravity_tier_model(
+            &resolved_model,
+            &req.config.reasoning_effort,
+            &antigravity_available,
+        )
+    } else {
+        resolved_model
+    };
 
     // Subscription CLI path (Antigravity supports workspace-isolated image files; others stay text-only)
     if let Some((bin_name, mut args)) = build_cli_args_with_options(
@@ -428,15 +476,22 @@ pub async fn send_llm_chat(
                     "[첨부 이미지]\n현재 작업 폴더의 이미지 파일만 read_file로 확인해 요청에 반영하세요: {}\n\n{full_prompt}",
                     filenames.join(", ")
                 );
-                let img_args = build_antigravity_args(
+                let img_args = build_antigravity_args_with_available(
                     &resolved_model,
                     &req.config.reasoning_effort,
                     true,
+                    &antigravity_available,
                 );
                 (Some(dir), prompt_with_images, img_args)
             } else {
                 command.current_dir(std::env::temp_dir());
-                (None, full_prompt.clone(), args)
+                let text_args = build_antigravity_args_with_available(
+                    &resolved_model,
+                    &req.config.reasoning_effort,
+                    false,
+                    &antigravity_available,
+                );
+                (None, full_prompt.clone(), text_args)
             };
             command.args(&agy_args);
             let agy_stdin = format!(
@@ -742,10 +797,16 @@ pub async fn send_llm_chat(
             let resp = client
                 .post(&url)
                 .header("x-goog-api-key", key)
-                .json(&serde_json::json!({
-                    "systemInstruction": { "parts": [{ "text": masked_system }] },
-                    "contents": [{ "role": "user", "parts": parts }]
-                }))
+                .json(&{
+                    let mut body = serde_json::json!({
+                        "systemInstruction": { "parts": [{ "text": masked_system }] },
+                        "contents": [{ "role": "user", "parts": parts }]
+                    });
+                    if let Some(thinking) = gemini_thinking_config(&model, &req.config.reasoning_effort) {
+                        body["generationConfig"] = serde_json::json!({ "thinkingConfig": thinking });
+                    }
+                    body
+                })
                 .send()
                 .await
                 .map_err(|e| format!("Gemini 호출 실패: {}", error_with_sources(&e)))?;
@@ -773,4 +834,30 @@ pub async fn send_llm_chat(
         model_used: (!model_used.is_empty()).then_some(model_used),
         phi_masked: phi_active,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gemini_thinking_config;
+
+    #[test]
+    fn maps_reasoning_effort_to_gemini_thinking_config() {
+        let low = gemini_thinking_config("gemini-4-hydrogen", "low").unwrap();
+        assert_eq!(low["thinkingLevel"], "low");
+        assert_eq!(low["includeThoughts"], false);
+
+        let high = gemini_thinking_config("gemini-4-hydrogen", "xhigh").unwrap();
+        assert_eq!(high["thinkingLevel"], "high");
+
+        let flash = gemini_thinking_config("gemini-2.5-flash", "medium").unwrap();
+        assert_eq!(flash["thinkingBudget"], 8192);
+        assert!(flash.get("thinkingLevel").is_none());
+
+        assert!(gemini_thinking_config("gemini-4-hydrogen", "").is_none());
+        assert!(gemini_thinking_config("gemini-4-hydrogen", "auto").is_none());
+
+        // thinkingConfig를 지원하지 않는 구모델에는 아무 값도 보내지 않는다.
+        assert!(gemini_thinking_config("gemini-2.0-flash", "low").is_none());
+        assert!(gemini_thinking_config("gemini-1.5-pro", "high").is_none());
+    }
 }

@@ -3,23 +3,28 @@ import type { WritingSettings } from '../types/adr';
 import {
   WRITING_FORMAT_LABELS,
   WRITING_LENGTH_LABELS,
+  WRITING_EXTRACT_TOGGLE_LABELS,
   type WritingDraftResult,
 } from '../utils/a4Writing';
+import { buildEmrExtract, parseOutpatientVisits } from '../utils/emrExtract';
 
 interface A4WritingToolsProps {
   body: string;
+  rawEmr?: string;
   settings: WritingSettings;
   onSave: (settings: WritingSettings) => void;
   onGenerate: (body: string, memo: string, signal: AbortSignal) => Promise<WritingDraftResult>;
   onApply: (body: string, draft: string) => boolean;
 }
 
-export function A4WritingTools({ body, settings, onSave, onGenerate, onApply }: A4WritingToolsProps) {
+export function A4WritingTools({ body, rawEmr = '', settings, onSave, onGenerate, onApply }: A4WritingToolsProps) {
   const panelId = useId();
   const [panel, setPanel] = useState<'settings' | 'writing' | null>(null);
   const [settingsDraft, setSettingsDraft] = useState(settings);
   const [memo, setMemo] = useState('');
   const [preview, setPreview] = useState<{ body: string; text: string } | null>(null);
+  const [extractPreview, setExtractPreview] = useState('');
+  const [extractMessage, setExtractMessage] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const requestRef = useRef<AbortController | null>(null);
@@ -37,6 +42,8 @@ export function A4WritingTools({ body, settings, onSave, onGenerate, onApply }: 
     cancelWriting();
     setPreview(null);
     setMessage('');
+    setExtractPreview('');
+    setExtractMessage('');
     setMemo('');
     setPanel(next === panel ? null : next);
     if (next === 'settings') setSettingsDraft(settings);
@@ -102,6 +109,41 @@ export function A4WritingTools({ body, settings, onSave, onGenerate, onApply }: 
               </select>
             </label>
           </div>
+          {settingsDraft.format === 'emr_extract' && (
+            <fieldset className="a4-writing-extract">
+              <legend>EMR 발췌·정리 옵션</legend>
+              {(Object.keys(WRITING_EXTRACT_TOGGLE_LABELS) as Array<keyof typeof WRITING_EXTRACT_TOGGLE_LABELS>).map((key) => (
+                <label key={key} className="a4-writing-check">
+                  <input type="checkbox"
+                    checked={settingsDraft.emrExtract?.[key] !== false}
+                    onChange={(event) => setSettingsDraft({
+                      ...settingsDraft,
+                      emrExtract: {
+                        mergeVisits: settingsDraft.emrExtract?.mergeVisits !== false,
+                        removeNoise: settingsDraft.emrExtract?.removeNoise !== false,
+                        preserveLabTables: settingsDraft.emrExtract?.preserveLabTables !== false,
+                        attachOrders: settingsDraft.emrExtract?.attachOrders !== false,
+                        [key]: event.target.checked,
+                      },
+                    })} />
+                  {WRITING_EXTRACT_TOGGLE_LABELS[key]}
+                </label>
+              ))}
+              <button type="button" className="btn-xs" onClick={() => {
+                const source = [body, rawEmr].find((text) => parseOutpatientVisits(text).length > 0) || '';
+                if (!source) {
+                  setExtractPreview('');
+                  setExtractMessage('현재 본문이나 EMR 원문에서 외래경과 머리글을 찾지 못했습니다.');
+                  return;
+                }
+                const extracted = buildEmrExtract(source, settingsDraft.emrExtract);
+                setExtractPreview(extracted.text);
+                setExtractMessage(extracted.text ? `방문 ${extracted.visitCount}건 · 검사 표 ${extracted.labTableCount}개 · 오더 ${extracted.orderCount}건` : '발췌할 내용이 없습니다.');
+              }}>발췌 미리보기</button>
+              {extractMessage && <p className="a4-writing-note" role="status">{extractMessage}</p>}
+              {extractPreview && <pre className="a4-writing-preview a4-writing-extract-preview">{extractPreview}</pre>}
+            </fieldset>
+          )}
           <label>
             추가 지시
             <textarea className="field-inp" rows={2} value={settingsDraft.instructions}

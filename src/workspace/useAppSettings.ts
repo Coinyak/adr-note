@@ -30,10 +30,12 @@ import type {
   PolicyMode,
   ProviderStatus,
   ReportConfig,
+  UiSettings,
   UserRefItem,
   WritingSettings,
 } from '../types/adr';
 import { DEFAULT_WRITING_SETTINGS, normalizeWritingSettings } from '../utils/a4Writing';
+import { DEFAULT_UI_SETTINGS, normalizeDeskTheme, normalizeUiSettings } from '../utils/aiEffects';
 import { normalizeStoredEvaluationSettings } from '../utils/reportConfig';
 
 export interface SettingsBundle {
@@ -100,6 +102,7 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
   const [patientInfoSets, setPatientInfoSets] = useState<PatientInfoSet[]>([]);
   const [docStyle, setDocStyle] = useState<DocStyle>(DEFAULT_DOC_STYLE);
   const [writingSettings, setWritingSettings] = useState<WritingSettings>(DEFAULT_WRITING_SETTINGS);
+  const [uiSettings, setUiSettings] = useState<UiSettings>(DEFAULT_UI_SETTINGS);
   const [customDict, setCustomDict] = useState<string[]>([]);
   const [userRefs, setUserRefs] = useState<UserRefItem[]>([]);
   const [pathBCases, setPathBCases] = useState<PathBCase[]>([]);
@@ -130,6 +133,8 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
     reportConfig: initialReportConfig,
     docStyle,
     writingSettings,
+    uiSettings,
+    theme,
     chatThreads: [],
   });
   const providerProbeSeqRef = useRef(0);
@@ -261,6 +266,18 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
     persistSettings({ writingSettings: next });
   };
 
+  const updateUiSettings = (next: UiSettings) => {
+    const normalized = normalizeUiSettings(next);
+    setUiSettings(normalized);
+    persistSettings({ uiSettings: normalized });
+  };
+
+  const updateTheme = (next: DeskTheme) => {
+    const normalized = normalizeDeskTheme(next) ?? 'clean';
+    setTheme(normalized);
+    persistSettings({ theme: normalized });
+  };
+
   const updatePatientInfoSets = (next: PatientInfoSet[]) => {
     setPatientInfoSets(next);
     persistSettings({ patientInfoSets: next });
@@ -310,6 +327,12 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
     }
     const loadedWritingSettings = normalizeWritingSettings(savedSettings?.writingSettings);
     setWritingSettings(loadedWritingSettings);
+    const loadedUiSettings = normalizeUiSettings(savedSettings?.uiSettings);
+    setUiSettings(loadedUiSettings);
+    const loadedTheme = normalizeDeskTheme(savedSettings?.theme);
+    if (loadedTheme) {
+      setTheme(loadedTheme);
+    }
     const loadedThreads =
       savedSettings?.chatThreads && Array.isArray(savedSettings.chatThreads)
         ? savedSettings.chatThreads
@@ -333,6 +356,8 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
       reportConfig: loadedCfg,
       docStyle: loadedDocStyle,
       writingSettings: loadedWritingSettings,
+      uiSettings: loadedUiSettings,
+      theme: loadedTheme ?? latestSettingsRef.current.theme ?? 'clean',
       chatThreads: loadedThreads,
     };
 
@@ -382,7 +407,7 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
 
   return {
     theme,
-    setTheme,
+    setTheme: updateTheme,
     autosaveOn,
     setAutosaveOn,
     patientInfoSets,
@@ -391,6 +416,8 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
     updateDocStyle,
     writingSettings,
     saveWritingSettings,
+    uiSettings,
+    updateUiSettings,
     customDict,
     updateCustomDict,
     userRefs,

@@ -1,0 +1,70 @@
+.a4-sheet {
+  position: relative;
+  z-index: 2;
+}
+
+.a4-writing-notes {
+  position: relative;
+  z-index: 2;
+}
+
+.a4-sheet.is-ai-aura-active {
+  border-color: color-mix(in srgb, #8b5cf6 34%, var(--border));
+  box-shadow:
+    var(--paper-shadow),
+    0 0 0 1px color-mix(in srgb, #60a5fa 18%, transparent),
+    inset 0 0 26px rgba(147, 197, 253, 0.16),
+    inset 0 0 12px rgba(244, 114, 182, 0.11);
+  transition: border-color 220ms ease, box-shadow 220ms ease;
+}
+
+.a4-ai-aura-layer {
+  position: absolute;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.a4-ai-aura-layer--back {
+  z-index: 1;
+}
+
+.a4-ai-aura-layer--front {
+  z-index: 3;
+}
+
+.a4-ai-aura-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.a4-work-status.is-aura-active {
+  border-color: color-mix(in srgb, #8b5cf6 30%, var(--border));
+  background: color-mix(in srgb, #8b5cf6 6%, var(--surface, #fff));
+  box-shadow: 0 2px 12px rgba(139, 92, 246, 0.08);
+}
+
+.a4-work-status.is-aura-active .a4-work-dot {
+  width: 9px;
+  height: 9px;
+  background: conic-gradient(from 0deg, #38bdf8, #a78bfa, #f472b6, #fbbf24, #34d399, #38bdf8);
+  box-shadow: 0 0 8px rgba(167, 139, 250, 0.65);
+  animation: a4-aura-orb-spin 2.4s linear infinite;
+}
+
+@keyframes a4-aura-orb-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .a4-sheet.is-ai-aura-active {
+    transition: none;
+  }
+
+  .a4-work-status.is-aura-active .a4-work-dot {
+    animation: none;
+  }
+}

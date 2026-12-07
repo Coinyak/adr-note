@@ -1,4 +1,5 @@
 import { isPlaceholderText } from './casePlaceholder';
+import { applyOutpatientEndDateGuardrail, applySwitchDrugConcomGuardrail } from './clinicalRowGuardrails';
 import type { ParsedAdrEdit, ParsedAdrUpdate, ParsedPatientPatch } from './adrResponseParser';
 export { isPlaceholderText } from './casePlaceholder';
 export { parseAdrUpdateResponse } from './adrResponseParser';
@@ -555,6 +556,17 @@ export function buildStructuredProposals(
   const normalizeRows = <T extends {startDate: string; endDate: string}>(rows?: T[]) =>
     rows?.map(r => ({ ...r, startDate: normalizeDate(r.startDate), endDate: normalizeDate(r.endDate) }));
   data = { ...data, adrRows: normalizeRows(data.adrRows), suspectRows: normalizeRows(data.suspectRows), concomRows: normalizeRows(data.concomRows) };
+  // 외래 처방 변경일을 마지막 복용일로 채우지 않고, 교체 처방약을 병용약에서 제외한다.
+  const suspectDrugs = [
+    ...(data.suspectRows ?? []).map((row) => row.drug),
+    ...curCase.suspectRows.map((row) => row.drug),
+  ];
+  if (data.suspectRows) {
+    data = { ...data, suspectRows: applyOutpatientEndDateGuardrail(data.suspectRows, source) };
+  }
+  if (data.concomRows) {
+    data = { ...data, concomRows: applySwitchDrugConcomGuardrail(data.concomRows, source, suspectDrugs) };
+  }
   const proposals: StructuredProposal[] = [];
   if (opts?.includeDetailProposal && data.revisedDetail && data.revisedDetail.trim() && data.revisedDetail.trim() !== curCase.detail.trim()) {
     const polished = data.revisedDetail.trim();

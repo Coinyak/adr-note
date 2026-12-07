@@ -1,0 +1,345 @@
+/**
+ * 외래경과 EMR 원문을 ADR 보고서 상세내용 형식으로 결정론적으로 발췌·정리한다.
+ * 같은 입력에서 같은 결과를 내도록 LLM 없이 동작하며, 정규화된 결과를 쓰기 프롬프트의
+ * 입력으로 넘겨 토큰과 추론 시간을 줄인다.
+ */
+
+export interface EmrExtractOptions {
+  /** 여러 외래 방문의 P] 항목과 검사 표를 하나로 합친다. */
+  mergeVisits: boolean;
+  /** 반복 활력징후·빈 음주/흡연·작성자·미래 예정 오더를 뺀다. */
+  removeNoise: boolean;
+  /** LDL·CK·LFT 같은 검사 시계열 표를 원문 형식으로 보존한다. */
+  preserveLabTables: boolean;
+  /** P] 날짜 줄 아래에 해당 날짜 정규 오더를 붙이고 교체약은 `기존약 -> 변경약`으로 표시한다. */
+  attachOrders: boolean;
+}
+
+export const DEFAULT_EMR_EXTRACT_OPTIONS: EmrExtractOptions = {
+  mergeVisits: true,
+  removeNoise: true,
+  preserveLabTables: true,
+  attachOrders: true,
+};
+
+export interface OutpatientVisit {
+  date: string;
+  dept: string;
+  raw: string;
+}
+
+export interface EmrExtractResult {
+  text: string;
+  visitCount: number;
+  visitDate: string;
+  dept: string;
+  labTableCount: number;
+  orderCount: number;
+  switchPairs: Array<{ from: string; to: string }>;
+}
+
+const VISIT_HEADER_RE = /외래경과\s+작성과\s*[:：]\s*([^\n(]+?)\s*\(\s*(\d{4}-\d{2}-\d{2})\s*\)/g;
+const ORDER_LINE_RE = /^\s*\((\d+)\)\s*(.+)$/;
+const PLAN_LINE_RE = /^\s*-\s*\d{4}[-/.]\s*\d{1,2}[-/.]\s*\d{1,2}\b/;
+const LAB_HEADER_RE = /^\s*검사명\s/;
+const LAB_REF_RE = /^\s*참고치\s/;
+const LAB_VALUE_RE = /^\s*\d{4}[-/.]\d{1,2}[-/.]\d{1,2}\s+\S+/;
+const BP_TITLE_RE = /^(left|right)\s*arm\s*blood\s*pressure\b/i;
+const BP_VALUE_RE = /^\s*\d+\)\s*[\d/]*\s*\d*\s*bpm\s*$/i;
+const EMPTY_HABIT_RE = /^\s*(음주|흡연)\s*\(\s*\)\s*$/;
+const AUTHOR_RE = /^\s*작성자\b/;
+const WRITTEN_AT_RE = /^\s*작성일자\b/;
+
+function normalizeWhitespace(line: string): string {
+  return line.replace(/\s+/g, ' ').trim();
+}
+
+function normalizeOption(value: Partial<EmrExtractOptions> | undefined): EmrExtractOptions {
+  return {
+    mergeVisits: value?.mergeVisits !== false,
+    removeNoise: value?.removeNoise !== false,
+    preserveLabTables: value?.preserveLabTables !== false,
+    attachOrders: value?.attachOrders !== false,
+  };
+}
+
+/** 외래경과 머리글을 기준으로 방문 블록을 나눈다. 머리글이 없으면 빈 배열. */
+export function parseOutpatientVisits(raw: string): OutpatientVisit[] {
+  const text = raw.replace(/\r\n?/g, '\n');
+  const matches = Array.from(text.matchAll(VISIT_HEADER_RE));
+  return matches.map((match, index) => {
+    const start = (match.index ?? 0) + match[0].length;
+    const end = index + 1 < matches.length ? matches[index + 1].index ?? text.length : text.length;
+    return {
+      date: match[2],
+      dept: normalizeWhitespace(match[1] || ''),
+      raw: text.slice(start, end),
+    };
+  });
+}
+
+function sectionAfter(block: string, heading: RegExp): string {
+  const lines = block.split('\n');
+  const index = lines.findIndex((line) => heading.test(line));
+  return index < 0 ? '' : lines.slice(index + 1).join('\n');
+}
+
+function sectionBefore(block: string, heading: RegExp): string {
+  const lines = block.split('\n');
+  const index = lines.findIndex((line) => heading.test(line));
+  return (index < 0 ? lines : lines.slice(0, index)).join('\n');
+}
+
+/** 소견 영역에서 반복 혈압, 빈 음주/흡연, 작성자 줄을 제거한다. */
+function cleanNoteLines(block: string, removeNoise: boolean): string[] {
+  const note = sectionBefore(block, /^\s*Assessment\s*&\s*Plan\b/i);
+  const lines = note.split('\n');
+  const out: string[] = [];
+  let skippingBp = false;
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (removeNoise && BP_TITLE_RE.test(trimmed)) {
+      skippingBp = true;
+      continue;
+    }
+    if (skippingBp) {
+      if (!trimmed || BP_VALUE_RE.test(trimmed)) continue;
+      skippingBp = false;
+    }
+    if (removeNoise && (EMPTY_HABIT_RE.test(trimmed) || AUTHOR_RE.test(trimmed) || WRITTEN_AT_RE.test(trimmed))) {
+      continue;
+    }
+    // 검사 시계열 표는 별도 블록으로 보존하므로 소견에서는 뺀다.
+    if (LAB_HEADER_RE.test(line) || LAB_REF_RE.test(line) || LAB_VALUE_RE.test(line)) {
+      continue;
+    }
+    if (/^\s*소견\s*$/.test(line)) continue;
+    if (!trimmed && out[out.length - 1] === '') continue;
+    out.push(line.replace(/\s+$/, ''));
+  }
+  while (out.length > 0 && out[0].trim() === '') out.shift();
+  while (out.length > 0 && out[out.length - 1].trim() === '') out.pop();
+  return out;
+}
+
+/** P] 목록에서 날짜가 붙은 항목을 순서대로 추출한다. */
+function planLines(block: string): string[] {
+  const plan = sectionAfter(block, /^\s*P\s*\]/i);
+  return plan
+    .split('\n')
+    .map((line) => line.replace(/\s+$/, ''))
+    .filter((line) => PLAN_LINE_RE.test(line))
+    .map((line) => line.trim());
+}
+
+/** 검사명/참고치/날짜-값 형태의 시계열 표를 원문 줄 형태로 추출한다. */
+function labTables(block: string): string[] {
+  const lines = block.split('\n');
+  const tables: string[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!LAB_HEADER_RE.test(lines[i])) continue;
+    const table: string[] = [lines[i].replace(/\s+$/, '')];
+    let cursor = i + 1;
+    while (cursor < lines.length) {
+      const line = lines[cursor];
+      if (!line.trim()) break;
+      if (LAB_REF_RE.test(line) || LAB_VALUE_RE.test(line) || LAB_HEADER_RE.test(line)) {
+        table.push(line.replace(/\s+$/, ''));
+        cursor += 1;
+        continue;
+      }
+      break;
+    }
+    if (table.length >= 3) tables.push(table.join('\n'));
+    i = cursor - 1;
+  }
+  return tables;
+}
+
+interface OrderLine {
+  date: string;
+  raw: string;
+  product: string;
+}
+
+function orderProduct(orderLine: string): string {
+  const withoutNumber = orderLine.replace(/^\s*\(\d+\)\s*/, '');
+  const cut = withoutNumber.indexOf(' (');
+  const product = (cut >= 0 ? withoutNumber.slice(0, cut) : withoutNumber).trim();
+  return product.replace(/\s+/g, ' ');
+}
+
+function orderLines(block: string, visitDate: string): OrderLine[] {
+  const orderSection = sectionAfter(block, /^\s*정규\s*오더\s*>/);
+  return orderSection
+    .split('\n')
+    .map((line) => line.replace(/\s+$/, ''))
+    .flatMap((line) => {
+      const match = line.match(ORDER_LINE_RE);
+      if (!match) return [];
+      const raw = line.trim();
+      return [{ date: visitDate, raw, product: orderProduct(line) }];
+    });
+}
+
+function tokenKey(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/[^a-z0-9가-힣]+/g, '')
+    .trim();
+}
+
+function sameDrug(a: string, b: string): boolean {
+  const left = tokenKey(a);
+  const right = tokenKey(b);
+  if (!left || !right) return false;
+  return left === right || left.includes(right) || right.includes(left);
+}
+
+/** 원문에서 `기존약 -> 변경약` 또는 연속한 두 방문의 서로 다른 정규 오더로 교체약을 찾는다. */
+export function detectSwitchPairs(raw: string): Array<{ from: string; to: string }> {
+  const text = raw.replace(/\r\n?/g, '\n');
+  const pairs: Array<{ from: string; to: string }> = [];
+  for (const line of text.split('\n')) {
+    // P] 문장의 `-->` 화살표는 약제 교체 표기가 아니므로 단일 `->`만 인정한다.
+    const match = line.match(/^\s*[-*]?\s*(.+?)\s*(?<!-)->(?!>)\s*(.+?)\s*$/);
+    if (!match) continue;
+    const from = orderProduct(match[1]);
+    const to = orderProduct(match[2]);
+    if (from && to && !sameDrug(from, to)) pairs.push({ from, to });
+  }
+  const visits = parseOutpatientVisits(text);
+  // 방문별 약물 집합을 비교한다. 오더를 한 줄로 이어 붙여 인접 항목만 비교하면,
+  // 다음 방문에서 기존 약을 유지한 채 새 병용약이 추가되거나 오더 순서가 바뀔 때
+  // 교체약으로 오인해 정상 병용약을 삭제할 수 있다.
+  const visitDrugs = visits.map((visit) => {
+    const drugs: string[] = [];
+    for (const order of orderLines(visit.raw, visit.date)) {
+      if (!order.product) continue;
+      if (drugs.some((existing) => sameDrug(existing, order.product))) continue;
+      drugs.push(order.product);
+    }
+    return drugs;
+  });
+  for (let i = 1; i < visitDrugs.length; i += 1) {
+    const previous = visitDrugs[i - 1];
+    const current = visitDrugs[i];
+    const stopped = previous.filter((drug) => !current.some((next) => sameDrug(next, drug)));
+    const added = current.filter((drug) => !previous.some((prev) => sameDrug(prev, drug)));
+    for (const from of stopped) {
+      for (const to of added) pairs.push({ from, to });
+    }
+  }
+  const seen = new Set<string>();
+  return pairs.filter((pair) => {
+    const key = `${tokenKey(pair.from)}>${tokenKey(pair.to)}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function buildPlanBlock(
+  allPlanLines: string[],
+  orders: OrderLine[],
+  switches: Array<{ from: string; to: string }>,
+  attachOrders: boolean,
+): string[] {
+  if (!attachOrders) return allPlanLines;
+  const byDate = new Map<string, OrderLine[]>();
+  for (const order of orders) {
+    byDate.set(order.date, [...(byDate.get(order.date) ?? []), order]);
+  }
+  const emitted = new Set<string>();
+  const out: string[] = [];
+  for (const line of allPlanLines) {
+    out.push(line);
+    const date = line.match(/^-\s*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})/)?.[1];
+    if (!date) continue;
+    for (const order of byDate.get(date) ?? []) {
+      if (emitted.has(order.raw)) continue;
+      emitted.add(order.raw);
+      const pair = switches.find((candidate) => sameDrug(candidate.to, order.product));
+      out.push(pair && !sameDrug(pair.from, pair.to) ? ` ${pair.from} -> ${order.raw}` : order.raw);
+    }
+  }
+  return out;
+}
+
+/**
+ * 외래경과 원문을 `# 날짜 외래경과 작성과:` 머리글, 소견, 검사 표, P] + 정규 오더 형식으로 정리한다.
+ * 방문 머리글이 없으면 빈 문자열을 돌려주며 호출부는 원문을 그대로 쓴다.
+ */
+export function buildEmrExtract(raw: string, options?: Partial<EmrExtractOptions>): EmrExtractResult {
+  const opts = normalizeOption(options);
+  const visits = parseOutpatientVisits(raw);
+  if (visits.length === 0) {
+    return { text: '', visitCount: 0, visitDate: '', dept: '', labTableCount: 0, orderCount: 0, switchPairs: [] };
+  }
+  const latest = visits[visits.length - 1];
+  // mergeVisits가 꺼져 있으면 최신 방문 하나만 기준으로 삼는다.
+  const includedVisits = opts.mergeVisits ? visits : [latest];
+  const noteLines = cleanNoteLines(latest.raw, opts.removeNoise);
+  const seenNote = new Set(noteLines.map((line) => normalizeWhitespace(line)));
+  if (opts.mergeVisits) {
+    for (const visit of visits.slice(0, -1)) {
+      for (const line of cleanNoteLines(visit.raw, opts.removeNoise)) {
+        const key = normalizeWhitespace(line);
+        if (!key || seenNote.has(key)) continue;
+        if (noteLines.some((existing) => normalizeWhitespace(existing).startsWith(key.split(':')[0]))) continue;
+        seenNote.add(key);
+        noteLines.push(line);
+      }
+    }
+  }
+
+  const tables: string[] = [];
+  if (opts.preserveLabTables) {
+    const seenTables = new Set<string>();
+    for (const visit of includedVisits) {
+      for (const table of labTables(visit.raw)) {
+        if (seenTables.has(table)) continue;
+        seenTables.add(table);
+        tables.push(table);
+      }
+    }
+  }
+
+  const plan = includedVisits.flatMap((visit) => planLines(visit.raw));
+  const seenPlan = new Set<string>();
+  const uniquePlan = plan.filter((line) => {
+    const key = normalizeWhitespace(line);
+    if (seenPlan.has(key)) return false;
+    seenPlan.add(key);
+    return true;
+  });
+  const orders = includedVisits
+    .flatMap((visit) => orderLines(visit.raw, visit.date))
+    .filter((order) => order.product);
+  const switches = opts.mergeVisits ? detectSwitchPairs(raw) : detectSwitchPairs(latest.raw);
+  const planBlock = buildPlanBlock(uniquePlan, orders, switches, opts.attachOrders);
+
+  const parts = [`# ${latest.date} 외래경과     작성과: ${latest.dept}`.trimEnd()];
+  if (noteLines.length) parts.push(noteLines.join('\n'));
+  if (tables.length) parts.push(tables.join('\n\n'));
+  if (planBlock.length) parts.push(planBlock.join('\n'));
+  return {
+    text: parts.join('\n\n').trim(),
+    visitCount: visits.length,
+    visitDate: latest.date,
+    dept: latest.dept,
+    labTableCount: tables.length,
+    orderCount: orders.length,
+    switchPairs: switches,
+  };
+}
+
+/** 교체·대체 처방약(switch drug)은 발현 당시 병용약이 아니므로 병용약 목록에서 제외한다. */
+export function removeSwitchDrugsFromConcom<T extends { drug: string }>(
+  rows: T[],
+  switchPairs: Array<{ from: string; to: string }>,
+): T[] {
+  if (switchPairs.length === 0) return rows;
+  return rows.filter((row) => !switchPairs.some((pair) => sameDrug(pair.to, row.drug)));
+}

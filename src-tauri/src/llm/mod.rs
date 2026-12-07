@@ -191,8 +191,20 @@ pub(super) fn build_antigravity_args(
     reasoning_effort: &str,
     allow_workspace_image_read: bool,
 ) -> Vec<String> {
-    let m = model.trim();
+    build_antigravity_args_with_available(model, reasoning_effort, allow_workspace_image_read, &[])
+}
+
+pub(super) fn build_antigravity_args_with_available(
+    model: &str,
+    reasoning_effort: &str,
+    allow_workspace_image_read: bool,
+    available_models: &[String],
+) -> Vec<String> {
+    let raw_model = model.trim();
     let effort = reasoning_effort.trim();
+    // 모델 ID에 추론 티어 접미사가 있으면 `--effort` 대신 접미사를 단계별 강도로 바꾼다.
+    // 그래야 사용자가 고른 모델과 무관하게 쓰기·첨삭의 빠른 추론 설정이 실제로 적용된다.
+    let m = antigravity_tier_model(raw_model, effort, available_models);
     let settings = if allow_workspace_image_read {
         ANTIGRAVITY_IMAGE_LOCKDOWN_SETTINGS
     } else {
@@ -214,15 +226,54 @@ pub(super) fn build_antigravity_args(
     args.push(settings.into());
     if !m.is_empty() {
         args.push("--model".into());
-        args.push(m.into());
+        args.push(m.clone());
     }
-    if !antigravity_model_has_effort_suffix(m)
+    if !antigravity_model_has_effort_suffix(raw_model)
         && matches!(effort, "low" | "medium" | "high" | "xhigh" | "max")
     {
         args.push("--effort".into());
         args.push(effort.into());
     }
     args
+}
+
+/// 접미사가 있는 Antigravity 모델 ID를 요청된 추론 강도에 맞춰 바꾼다.
+/// `available_models`에 대상 티어 모델이 없으면 원본 모델을 유지한다.
+/// 모든 모델 패밀리에 `-medium` 같은 티어가 있는 것은 아니므로,
+/// 존재하지 않는 모델명으로 CLI를 호출해 실패하는 일을 막는다.
+pub(super) fn antigravity_tier_model(
+    model: &str,
+    effort: &str,
+    available_models: &[String],
+) -> String {
+    let m = model.trim();
+    let Some(suffix) = antigravity_effort_suffix(m) else {
+        return m.to_string();
+    };
+    let requested = match effort.trim() {
+        effort @ ("low" | "medium" | "high" | "xhigh" | "max") => effort,
+        _ => return m.to_string(),
+    };
+    if suffix.trim_start_matches('-') == requested {
+        return m.to_string();
+    }
+    let candidate = format!("{}-{requested}", &m[..m.len() - suffix.len()]);
+    let candidate_available = available_models.is_empty()
+        || available_models
+            .iter()
+            .any(|item| item.trim().eq_ignore_ascii_case(&candidate));
+    if candidate_available {
+        candidate
+    } else {
+        m.to_string()
+    }
+}
+
+fn antigravity_effort_suffix(model: &str) -> Option<&'static str> {
+    let lower = model.trim().to_ascii_lowercase();
+    ["-low", "-medium", "-high", "-xhigh", "-max"]
+        .into_iter()
+        .find(|suffix| lower.ends_with(suffix))
 }
 
 const ANTIGRAVITY_LOCKDOWN_SETTINGS: &str = r#"{"toolPermission":"request-review","enableTerminalSandbox":true,"permissions":{"deny":["read_file(*)","write_file(*)","view_file(*)","list_dir(*)","find_by_name(*)","grep_search(*)","write_to_file(*)","replace_file_content(*)","multi_replace_file_content(*)","sed_file(*)","notebook_edit(*)","notebook_execution(*)","command(*)","run_command(*)","send_command_input(*)","mcp(*)","call_mcp_tool(*)","list_resources(*)","read_resource(*)","read_url(*)","execute_url(*)","read_url_content(*)","open_browser_url(*)","read_browser_page(*)","search_web(*)","browser(*)","invoke_subagent(*)","define_subagent(*)","run_workflow(*)","schedule(*)","generate_image(*)"]}}"#;
@@ -604,12 +655,60 @@ mod tests {
         assert!(agy_args.windows(2).any(|w| w[0] == "--model" && w[1] == "gemini-4-hydrogen"));
         assert!(agy_args.windows(2).any(|w| w[0] == "--effort" && w[1] == "medium"));
 
-        // Tier-suffixed Antigravity model IDs conflict with --effort, so --effort must be omitted.
+        // Tier-suffixed Antigravity model IDs conflict with --effort, so the suffix is
+        // rewritten to the requested stage effort instead of passing --effort.
         let (_, agy_tiered_args) =
             build_cli_args_with_options(&ProviderKind::AntigravityCli, "prompt", "gemini-4-hydrogen-low", "medium")
                 .unwrap();
-        assert!(agy_tiered_args.windows(2).any(|w| w[0] == "--model" && w[1] == "gemini-4-hydrogen-low"));
+        assert!(agy_tiered_args.windows(2).any(|w| w[0] == "--model" && w[1] == "gemini-4-hydrogen-medium"));
         assert!(!agy_tiered_args.iter().any(|arg| arg == "--effort"));
+
+        let (_, agy_downgraded_args) =
+            build_cli_args_with_options(&ProviderKind::AntigravityCli, "prompt", "gemini-4-hydrogen-high", "low")
+                .unwrap();
+        assert!(agy_downgraded_args.windows(2).any(|w| w[0] == "--model" && w[1] == "gemini-4-hydrogen-low"));
+    }
+
+    #[test]
+    fn keeps_the_original_antigravity_model_when_the_requested_tier_is_missing() {
+        let available = vec![
+            "gemini-4-hydrogen-high".to_string(),
+            "gemini-4-hydrogen-low".to_string(),
+        ];
+        // 목록에 대상 티어가 없으면 원본 모델을 유지한다.
+        assert_eq!(
+            antigravity_tier_model("gemini-4-hydrogen-high", "medium", &available),
+            "gemini-4-hydrogen-high"
+        );
+
+        // 목록에 대상 티어가 있으면 접미사를 바꾼다.
+        let available_with_medium = vec![
+            "gemini-4-hydrogen-high".to_string(),
+            "gemini-4-hydrogen-medium".to_string(),
+        ];
+        assert_eq!(
+            antigravity_tier_model("gemini-4-hydrogen-high", "medium", &available_with_medium),
+            "gemini-4-hydrogen-medium"
+        );
+
+        // 목록 정보가 없으면 기존 동작대로 접미사를 바꾼다.
+        assert_eq!(
+            antigravity_tier_model("gemini-4-hydrogen-high", "medium", &[]),
+            "gemini-4-hydrogen-medium"
+        );
+
+        let missing_tier_args = build_antigravity_args_with_available(
+            "gemini-4-hydrogen-high",
+            "medium",
+            false,
+            &available,
+        );
+        assert!(missing_tier_args
+            .windows(2)
+            .any(|w| w[0] == "--model" && w[1] == "gemini-4-hydrogen-high"));
+        assert!(!missing_tier_args
+            .windows(2)
+            .any(|w| w[0] == "--model" && w[1] == "gemini-4-hydrogen-medium"));
     }
 
     #[test]

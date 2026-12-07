@@ -26,6 +26,7 @@ import { evaluateCausalitySafe, loadCasesSafe, saveStyleRulesSafe } from './serv
 import { appendChatQuote } from './utils/chatComposer';
 import { captureWritingAnchor } from './utils/writingNotes';
 import { useTransientValue } from './workspace/useTransientValue';
+import { effectiveAntigravityModel, stageReasoningEffort } from './utils/stageEffort';
 import './styles/app.css';
 import type {
   AdrCase,
@@ -84,6 +85,7 @@ export const App: React.FC = () => {
     patientInfoSets, updatePatientInfoSets,
     docStyle, updateDocStyle,
     writingSettings, saveWritingSettings,
+    uiSettings, updateUiSettings,
     customDict, updateCustomDict,
     userRefs, updateUserRefs,
     pathBCases, updatePathBCases,
@@ -712,6 +714,30 @@ export const App: React.FC = () => {
     return visible ? work : current;
   }, undefined);
 
+  // 배너에는 설정값(auto)이 아니라 이 단계에서 실제로 적용되는 추론 강도와
+  // 접미사가 교체된 Antigravity 모델을 보여 준다. 채팅 답변은 대화 범위를 따른다.
+  const workStage = visibleMascotWork?.activity === 'answer'
+    ? chatScope
+    : visibleMascotWork?.activity === 'review'
+      ? 'review'
+      : visibleMascotWork?.activity === 'edit' ? 'edit' : 'write';
+  const workEffort = stageReasoningEffort(llmConfig.reasoningEffort, workStage);
+  const configuredWorkModel = (() => {
+    const direct = llmConfig.model?.trim();
+    if (direct) return direct;
+    if (llmConfig.provider === 'auto') return '';
+    return (llmConfig.visibleModels?.[llmConfig.provider] ?? [])
+      .map((model) => model.trim())
+      .find(Boolean) ?? '';
+  })();
+  const workModel = llmConfig.provider === 'antigravityCli' || llmConfig.provider === 'auto'
+    ? effectiveAntigravityModel(
+      configuredWorkModel,
+      workEffort,
+      llmConfig.visibleModels?.antigravityCli ?? [],
+    )
+    : configuredWorkModel;
+
   const handleUndoDetailProposal = (proposalId: string) => {
     updateCurCase((p) => {
       const target = (p.pendingProposals || []).find((x) => x.id === proposalId && x.kind === 'detail');
@@ -1045,9 +1071,17 @@ export const App: React.FC = () => {
           docStyle={docStyle}
           onChangeDocStyle={updateDocStyle}
           writingSettings={writingSettings}
+          uiSettings={uiSettings}
           onAddWritingNote={addWritingNote}
           onSaveWritingSettings={saveWritingSettings}
           onGenerateWritingDraft={generateA4WritingDraft}
+          workStatus={visibleMascotWork ? {
+            activity: visibleMascotWork.activity,
+            startedAt: visibleMascotWork.startedAt,
+            message: visibleMascotWork.activity === 'edit' ? editStatusMsg : undefined,
+            model: workModel,
+            effort: workEffort,
+          } : undefined}
           onApplyWritingDraft={(body, draft) => {
             const current = getCaseById(curCase.id);
             if (!current || curCaseIdRef.current !== current.id || (current.originalDetail ?? current.detail) !== body) return false;
@@ -1482,6 +1516,10 @@ export const App: React.FC = () => {
         }}
         onToast={showToast}
         onOpenPhiPreview={() => setPhiPreviewOpen(true)}
+        uiSettings={uiSettings}
+        onUpdateUiSettings={updateUiSettings}
+        theme={theme}
+        onUpdateTheme={setTheme}
       />
 
       {pendingPhiConfirm && (

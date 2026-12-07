@@ -80,6 +80,7 @@ const timerAllowlist = new Set([
   'src/workspace/useAppSettings.ts',
   'src/workspace/useTransientValue.ts',
   'src/workspace/useElapsedSeconds.ts',
+  'src/workspace/useAnimationFrame.ts',
 ]);
 const timerRatchet = new Map([
   ['src/components/A4WritingNotes.tsx', 2],

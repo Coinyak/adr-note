@@ -1,5 +1,12 @@
 export type WorkflowStep = 1 | 2 | 3;
 export type DeskTheme = 'clean' | 'warm' | 'sage';
+export type AiAuraStyle = 'mist' | 'shards' | 'wave' | 'off';
+export type AiAuraIntensity = 'subtle' | 'vivid';
+
+export interface UiSettings {
+  aiAuraStyle: AiAuraStyle;
+  aiAuraIntensity: AiAuraIntensity;
+}
 export type PolicyMode = 'clinical' | 'strict';
 export type StoredPolicyMode = PolicyMode | 'academic';
 export type ChatScope = 'write' | 'edit' | 'review';
@@ -545,10 +552,19 @@ export interface EvaluationProfile {
   ending: ReportConfig['ending'];
 }
 
+export type WritingFormat = 'timeline' | 'prose' | 'emr_extract';
+
 export interface WritingSettings {
-  format: 'timeline' | 'prose';
+  format: WritingFormat;
   length: 'short' | 'standard' | 'detailed';
   instructions: string;
+  /** `emr_extract`에서 여러 외래 기록을 합칠지, 노이즈를 지울지, 검사 표와 정규 오더를 붙일지 정한다. */
+  emrExtract?: {
+    mergeVisits: boolean;
+    removeNoise: boolean;
+    preserveLabTables: boolean;
+    attachOrders: boolean;
+  };
 }
 
 export interface ReportConfig {

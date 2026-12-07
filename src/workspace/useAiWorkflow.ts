@@ -50,6 +50,7 @@ import {
   getPromptTruncationNotice,
   reasoningEffortNote,
 } from '../utils/chatPrompt';
+import { stageReasoningEffort } from '../utils/stageEffort';
 import {
   buildTimelineFromCase,
   computeReviewHash,
@@ -320,7 +321,10 @@ export function useAiWorkflow({
         userPrompt,
         signal,
         todayIso,
-      }, callAiWithAdrJsonRetry);
+      }, (request) => callAiWithAdrJsonRetry({
+        ...request,
+        reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'edit'),
+      }));
       const patch = result.patch;
       let isLatestEdit =
         !signal.aborted && editId === editRequestSeq.current && curCaseIdRef.current === snap.id;
@@ -550,6 +554,7 @@ export function useAiWorkflow({
           patientNames: collectPatientNames(snap, `${promptText}\n${snap.detail || snap.rawEmr}`),
           signal,
           onProgress: reportProgress,
+          reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'review'),
         });
         if (live.ok || !live.offlinePreview) recordTime('AI', aiStarted);
         if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
@@ -1223,6 +1228,10 @@ export function useAiWorkflow({
           imagesBase64,
           signal: controller.signal,
           onProgress: (message) => showReviewProgress(controller, message),
+          reasoningEffort: stageReasoningEffort(
+            llmConfig.reasoningEffort,
+            chatScope === 'review' ? 'review' : chatScope === 'edit' ? 'edit' : 'write',
+          ),
         });
         live = res.live;
         parsed = res.parsed;
@@ -1496,7 +1505,10 @@ export function useAiWorkflow({
     const stopWork = startMascotWork({ caseId: curCaseIdRef.current, activity: 'draft', controller: workController });
     try {
       const res = await trackBackgroundWork(() =>
-        generateWritingDraft(body, memo, currentSettings, curCase, workController.signal, callAiWithAdrJsonRetry),
+        generateWritingDraft(body, memo, currentSettings, curCase, workController.signal, (request) => callAiWithAdrJsonRetry({
+          ...request,
+          reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'write'),
+        })),
       );
       if (workController.signal.aborted && !signal.aborted) {
         return { ok: false, message: '작업을 중단했습니다.' };
