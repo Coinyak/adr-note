@@ -24,7 +24,7 @@
 - **KAERS / ICH E2B(R3) 공식 서식**: 7개 핵심 표, 분리 날짜 입력, 수치형 `용량 | 횟수 | 투여간격`, 공식 선택 항목, 로컬 SQLite MedDRA 인덱스 검색 · 동의어 매핑 · 2단계 `MedDRA 표준 용어` 카드(`한글(숫자)` 표기) 및 사용자 `llt.asc` 임포트 지원
 - **결정론적 Rust 임상·안전 코어**: WHO-UMC · 한국형 알고리즘 v2.0 · Naranjo · CTCAE/SAE 계산(ANC `< 500/uL` · 입원 연장 등 객관적 중대성 가드, 이상반응별 쌍별 인과성 일관성), KOPS·ISMP 금지약어 경고
 - **실시간 문헌 조회 및 서지 감사**: 약학정보원 · 식약처 · FDA DailyMed 조회와 LiverTox 등 간독성 문헌 근거 참조, PubMed / Crossref / OpenAlex 기반 PMID·DOI 자동 감사(`fabricated` / `mismatch` 탐지)
-- **멀티 LLM 연결**: 구독 CLI 브릿지(ChatGPT · Claude · Google Antigravity(`agy`) · 레거시 Gemini), 공식 API 키(OpenAI · Anthropic · Google Gemini · OpenRouter · Custom OpenAI-Compatible), Ollama 로컬·클라우드. API 키는 OS Keychain / Windows DPAPI로 보호하고, 클라우드 전송 시 PHI를 자동 마스킹한 뒤 사용자 확인 모달을 거칩니다.
+- **멀티 LLM 연결**: 구독 CLI 브릿지(ChatGPT · Claude · Google Antigravity(`agy`, 이미지 첨부 지원) · 레거시 Gemini), 공식 API 키(OpenAI · Anthropic · Google Gemini · OpenRouter · Custom OpenAI-Compatible), Ollama 로컬·클라우드. API 키는 OS Keychain / Windows DPAPI로 보호하고, 클라우드 전송 시 PHI를 자동 마스킹하며 이미지 첨부 시에는 전송 전 확인·검정 박스 가리기 모달을 거칩니다.
 - **로컬 저장 및 작업 규칙**: `.adr-note/` + SQLite 저장, 자유 규칙 · LLM Wiki
 
 ## 설치 및 개발 실행

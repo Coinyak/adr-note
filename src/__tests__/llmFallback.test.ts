@@ -128,4 +128,27 @@ describe('AI 자동 전환', () => {
     expect(result.ok).toBe(false);
     expect(mockInvoke).toHaveBeenCalledTimes(1);
   });
+
+  test('allowCloudImages가 켜지면 자동 선택에서 Antigravity CLI 및 클라우드 제공자로 이미지를 전달한다', async () => {
+    (window as any).__TAURI_INTERNALS__ = {};
+    mockInvoke.mockImplementation(async (cmd, args) => {
+      if (cmd === 'detect_providers_cmd') {
+        return [
+          { id: 'codexCli', available: true, models: ['gpt-6.2-sol'] },
+          { id: 'antigravityCli', available: true, models: ['gemini-4-hydrogen-medium'] },
+        ];
+      }
+      expect(args.request.config.provider).toBe('antigravityCli');
+      expect(args.request.allowCloudImages).toBe(true);
+      expect(args.request.imagesBase64).toEqual(['data:image/png;base64,iVBORw0KGgo=']);
+      return { reply: '이미지 응답', providerUsed: 'AntigravityCli', phiMasked: true };
+    });
+    const result = await sendLlmChatSafe({
+      ...request,
+      config: { ...config, provider: 'auto', model: '', maskPhiForCloud: true },
+      imagesBase64: ['data:image/png;base64,iVBORw0KGgo='],
+      allowCloudImages: true,
+    });
+    expect(result.ok).toBe(true);
+  });
 });

@@ -204,6 +204,7 @@ export async function sendLlmChatSafe(params: {
   patientNames: string[];
   extraMaskTerms?: string[];
   imagesBase64: string[];
+  allowCloudImages?: boolean;
   proofread?: boolean;
   signal?: AbortSignal;
   onProgress?: (message: string) => void;
@@ -222,7 +223,7 @@ export async function sendLlmChatSafe(params: {
         params.signal.addEventListener('abort', cancel, { once: true });
       }
       if (params.signal?.aborted) { cancel(); return cancelled(); }
-      const { signal: _signal, onProgress, extraMaskTerms, ...request } = params;
+      const { signal: _signal, onProgress, extraMaskTerms, allowCloudImages, ...request } = params;
       const provider = config.provider === 'auto' ? '자동 선택' : (PROVIDER_GROUP_META[config.provider]?.company ?? config.provider);
       const model = config.model ? ` · ${config.model}` : '';
       onProgress?.(`${retrying ? 'AI 재시도' : 'AI 응답 대기 중'} · ${provider}${model}`);
@@ -232,7 +233,12 @@ export async function sendLlmChatSafe(params: {
           })
         : undefined;
       const data = await tauriInvoke<{ reply: string; providerUsed: string; phiMasked: boolean; modelUsed?: string }>('send_llm_chat_cmd', {
-        request: { ...request, config, extraMaskTerms: extraMaskTerms ?? [] },
+        request: {
+          ...request,
+          config,
+          extraMaskTerms: extraMaskTerms ?? [],
+          allowCloudImages: Boolean(allowCloudImages),
+        },
         workId: registered ? workId : undefined,
         progress,
       });
@@ -268,10 +274,13 @@ export async function sendLlmChatSafe(params: {
   const defaults = ['ollamaLocal', 'ollamaCloud', 'openAiApi', 'codexCli', 'anthropicApi', 'claudeCli', 'antigravityCli', 'geminiApi', 'geminiCli', 'openRouterApi', 'customOpenAi'];
   const order = Array.from(new Set([...(params.config.fallbackOrder || []), ...defaults]));
   let initialConfig = params.config;
+  const supportsImages = (id: string) => id === 'antigravityCli' || !id.endsWith('Cli');
+  const allowsCloudImageSend = !params.config.maskPhiForCloud || Boolean(params.allowCloudImages);
+  const canSendImages = (id: string) =>
+    params.imagesBase64.length === 0 || (supportsImages(id) && (id === 'ollamaLocal' || allowsCloudImageSend));
   if (params.config.provider === 'auto') {
     const detected = await detect();
-    const provider = order.map((id) => detected.find((item) => item.id === id && item.available &&
-      (params.imagesBase64.length === 0 || (!id.endsWith('Cli') && (!params.config.maskPhiForCloud || id === 'ollamaLocal'))))).find(Boolean);
+    const provider = order.map((id) => detected.find((item) => item.id === id && item.available && canSendImages(id))).find(Boolean);
     if (provider) {
       const model = provider.id === 'openAiApi' && provider.models.includes('gpt-6.2-sol')
         ? 'gpt-6.2-sol'
@@ -300,7 +309,7 @@ export async function sendLlmChatSafe(params: {
     const provider = statuses.find((status) => status.id === id && status.available);
     if (!provider) continue;
     if (id === initialConfig.provider && initialQuotaExhausted) continue;
-    if (params.imagesBase64.length > 0 && (id.endsWith('Cli') || (params.config.maskPhiForCloud && id !== 'ollamaLocal'))) continue;
+    if (!canSendImages(id)) continue;
     const models = provider.models.length ? provider.models : [''];
     for (const model of models) {
       if (id === initialConfig.provider && model === initialConfig.model) continue;
@@ -521,7 +530,7 @@ export async function registerMcpClientSafe(client: string): Promise<{ verified:
   return tauriInvoke('register_mcp_client_cmd', { client });
 }
 
-export const APP_FALLBACK_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.1.19';
+export const APP_FALLBACK_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.1.20';
 
 export interface AppUpdateInfo { version: string; notes: string }
 export interface AppUpdateStatus {

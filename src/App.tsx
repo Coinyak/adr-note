@@ -1491,9 +1491,15 @@ export const App: React.FC = () => {
           providerLabel={pendingPhiConfirm.providerLabel}
           text={pendingPhiConfirm.text}
           patientNames={pendingPhiConfirm.patientNames}
+          imagesBase64={pendingPhiConfirm.imagesBase64}
           onCancel={() => resolvePhiConfirmation({ proceed: false, extraMaskTerms: [] })}
-          onConfirm={(extraMaskTerms) =>
-            resolvePhiConfirmation({ proceed: true, extraMaskTerms })
+          onConfirm={(extraMaskTerms, confirmedImages) =>
+            resolvePhiConfirmation({
+              proceed: true,
+              extraMaskTerms,
+              imagesBase64: confirmedImages,
+              allowCloudImages: Boolean(pendingPhiConfirm.imagesBase64?.length),
+            })
           }
         />
       )}

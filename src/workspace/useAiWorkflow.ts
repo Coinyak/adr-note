@@ -1228,11 +1228,14 @@ export function useAiWorkflow({
         parsed = res.parsed;
       } else {
         let extraMaskTerms: string[] = [];
-        if (isCloudPhiConfirmNeeded(llmConfig, providerStatuses)) {
+        let finalImages = imagesBase64;
+        let allowCloudImages = false;
+        if (isCloudPhiConfirmNeeded(llmConfig, providerStatuses, imagesBase64.length > 0)) {
           const phiDecision = await requestPhiConfirmationIfNeeded({
             actionLabel: '채팅 요청',
             previewText: `${fullUserPrompt}\n\n${systemPrompt}`,
             patientNames: chatPatientNames,
+            imagesBase64,
             signal: controller.signal,
           });
           if (!phiDecision.proceed || controller.signal.aborted) {
@@ -1240,6 +1243,8 @@ export function useAiWorkflow({
             return;
           }
           extraMaskTerms = phiDecision.extraMaskTerms;
+          if (phiDecision.imagesBase64) finalImages = phiDecision.imagesBase64;
+          allowCloudImages = Boolean(phiDecision.allowCloudImages);
         }
         live = await sendLlmChatSafe({
           config: llmConfig,
@@ -1247,7 +1252,8 @@ export function useAiWorkflow({
           userPrompt: fullUserPrompt,
           patientNames: chatPatientNames,
           extraMaskTerms,
-          imagesBase64,
+          imagesBase64: finalImages,
+          allowCloudImages,
           signal: controller.signal,
         });
       }

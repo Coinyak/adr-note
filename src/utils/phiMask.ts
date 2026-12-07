@@ -337,8 +337,9 @@ const DEFAULT_PROVIDER_ORDER = [
   'customOpenAi',
 ];
 
-export function isCloudPhiConfirmNeeded(config: LlmConfig, statuses: ProviderStatus[]): boolean {
-  if (!config.maskPhiForCloud || !config.confirmPhiBeforeSend) return false;
+export function isCloudPhiConfirmNeeded(config: LlmConfig, statuses: ProviderStatus[], hasImages = false): boolean {
+  if (!config.maskPhiForCloud) return false;
+  if (!config.confirmPhiBeforeSend && !hasImages) return false;
   if (config.provider === 'ollamaLocal') return false;
   if (config.provider === 'auto') {
     const order = Array.from(new Set([...(config.fallbackOrder || []), ...DEFAULT_PROVIDER_ORDER]));

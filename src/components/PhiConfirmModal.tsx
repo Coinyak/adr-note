@@ -3,6 +3,157 @@ import { previewPhiMaskSafe } from '../services/tauriBridge';
 import type { PhiMaskResult } from '../types/adr';
 import { previewPhiMaskLocal } from '../utils/phiMask';
 
+export interface RedactRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+const ImageRedactor: React.FC<{
+  index: number;
+  src: string;
+  rects: RedactRect[];
+  onChangeRects: (next: RedactRect[]) => void;
+  onImageLoaded: (img: HTMLImageElement | null) => void;
+}> = ({ index, src, rects, onChangeRects, onImageLoaded }) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const dragStartRef = useRef<{ x: number; y: number } | null>(null);
+  const [draftRect, setDraftRect] = useState<RedactRect | null>(null);
+  const [loaded, setLoaded] = useState(false);
+
+  const drawCanvas = (activeDraft: RedactRect | null) => {
+    const canvas = canvasRef.current;
+    const img = imgRef.current;
+    if (!canvas || !img || !img.naturalWidth || !img.naturalHeight) return;
+    const maxW = 460;
+    const scale = Math.min(1, maxW / img.naturalWidth);
+    const width = Math.max(120, Math.round(img.naturalWidth * scale));
+    const height = Math.max(80, Math.round(img.naturalHeight * scale));
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+    ctx.fillStyle = '#000000';
+    for (const r of rects) {
+      ctx.fillRect(r.x * width, r.y * height, r.w * width, r.h * height);
+    }
+    if (activeDraft) {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+      ctx.fillRect(activeDraft.x * width, activeDraft.y * height, activeDraft.w * width, activeDraft.h * height);
+      ctx.strokeStyle = '#ff4d4f';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(activeDraft.x * width, activeDraft.y * height, activeDraft.w * width, activeDraft.h * height);
+    }
+  };
+
+  useEffect(() => {
+    if (loaded) drawCanvas(draftRect);
+  });
+
+  const normalizedPoint = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = Math.min(1, Math.max(0, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    const y = Math.min(1, Math.max(0, (e.clientY - rect.top) / Math.max(1, rect.height)));
+    return { x, y };
+  };
+
+  const buildRect = (a: { x: number; y: number }, b: { x: number; y: number }): RedactRect => ({
+    x: Math.min(a.x, b.x),
+    y: Math.min(a.y, b.y),
+    w: Math.abs(b.x - a.x),
+    h: Math.abs(b.y - a.y),
+  });
+
+  return (
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 6,
+        padding: 8,
+        borderRadius: 7,
+        border: '1px solid var(--border)',
+        background: 'var(--surface)',
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <span style={{ fontSize: 11.5, fontWeight: 700 }}>
+          첨부 이미지 {index + 1} {rects.length > 0 ? `(가림 영역 ${rects.length}곳)` : '(가림 없음)'}
+        </span>
+        <div style={{ display: 'flex', gap: 6 }}>
+          <button
+            type="button"
+            className="btn-xs"
+            disabled={rects.length === 0}
+            onClick={() => onChangeRects(rects.slice(0, -1))}
+          >
+            가림 되돌리기
+          </button>
+          <button
+            type="button"
+            className="btn-xs"
+            disabled={rects.length === 0}
+            onClick={() => onChangeRects([])}
+          >
+            가림 초기화
+          </button>
+        </div>
+      </div>
+      <img
+        ref={imgRef}
+        src={src}
+        alt={`첨부 이미지 ${index + 1}`}
+        style={loaded ? { display: 'none' } : { maxWidth: '100%', maxHeight: 200, objectFit: 'contain' }}
+        onLoad={() => {
+          setLoaded(true);
+          onImageLoaded(imgRef.current);
+        }}
+      />
+      <canvas
+        ref={canvasRef}
+        aria-label={`첨부 이미지 ${index + 1} 개인정보 가리기`}
+        style={{
+          maxWidth: '100%',
+          cursor: 'crosshair',
+          touchAction: 'none',
+          borderRadius: 4,
+          border: '1px dashed var(--border)',
+          display: loaded ? 'block' : 'none',
+        }}
+        onPointerDown={(e) => {
+          const pt = normalizedPoint(e);
+          dragStartRef.current = pt;
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+          setDraftRect({ x: pt.x, y: pt.y, w: 0, h: 0 });
+        }}
+        onPointerMove={(e) => {
+          if (!dragStartRef.current) return;
+          setDraftRect(buildRect(dragStartRef.current, normalizedPoint(e)));
+        }}
+        onPointerUp={(e) => {
+          if (!dragStartRef.current) return;
+          const next = buildRect(dragStartRef.current, normalizedPoint(e));
+          dragStartRef.current = null;
+          setDraftRect(null);
+          if (next.w >= 0.01 && next.h >= 0.01) {
+            onChangeRects([...rects, next]);
+          }
+        }}
+        onPointerCancel={() => {
+          dragStartRef.current = null;
+          setDraftRect(null);
+        }}
+      />
+    </div>
+  );
+};
+
 export interface PhiConfirmModalProps {
   mode: 'confirm' | 'preview';
   actionLabel?: string;
@@ -10,8 +161,9 @@ export interface PhiConfirmModalProps {
   text: string;
   patientNames: string[];
   initialExtraTerms?: string[];
+  imagesBase64?: string[];
   onCancel: () => void;
-  onConfirm?: (extraMaskTerms: string[]) => void;
+  onConfirm?: (extraMaskTerms: string[], imagesBase64?: string[]) => void;
 }
 
 export const PhiConfirmModal: React.FC<PhiConfirmModalProps> = ({
@@ -21,6 +173,7 @@ export const PhiConfirmModal: React.FC<PhiConfirmModalProps> = ({
   text,
   patientNames,
   initialExtraTerms = [],
+  imagesBase64 = [],
   onCancel,
   onConfirm,
 }) => {
@@ -30,6 +183,8 @@ export const PhiConfirmModal: React.FC<PhiConfirmModalProps> = ({
     previewPhiMaskLocal(text, patientNames, initialExtraTerms)
   );
   const [showMaskedText, setShowMaskedText] = useState(true);
+  const [rectsByImage, setRectsByImage] = useState<Record<number, RedactRect[]>>({});
+  const imageElsRef = useRef<Record<number, HTMLImageElement | null>>({});
   const seqRef = useRef(0);
 
   useEffect(() => {
@@ -54,6 +209,32 @@ export const PhiConfirmModal: React.FC<PhiConfirmModalProps> = ({
   };
 
   const totalCount = preview.items.reduce((sum, item) => sum + item.count, 0);
+  const hasImages = imagesBase64.length > 0;
+
+  const exportConfirmedImages = (): string[] | undefined => {
+    if (!hasImages) return undefined;
+    return imagesBase64.map((src, idx) => {
+      const rects = rectsByImage[idx] || [];
+      const img = imageElsRef.current[idx];
+      if (!rects.length || !img || !img.naturalWidth || !img.naturalHeight) return src;
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return src;
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#000000';
+      for (const r of rects) {
+        ctx.fillRect(
+          Math.round(r.x * canvas.width),
+          Math.round(r.y * canvas.height),
+          Math.max(1, Math.round(r.w * canvas.width)),
+          Math.max(1, Math.round(r.h * canvas.height))
+        );
+      }
+      return canvas.toDataURL('image/png');
+    });
+  };
 
   return (
     <div
@@ -221,6 +402,27 @@ export const PhiConfirmModal: React.FC<PhiConfirmModalProps> = ({
             )}
           </div>
 
+          {hasImages && (
+            <div className="cfg-box">
+              <h4>첨부 이미지 개인정보 확인 · 직접 가리기</h4>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-soft)' }}>
+                이미지는 텍스트처럼 자동 마스킹되지 않습니다. 환자 성명·등록번호 등 식별정보가 보이면 이미지 위를 드래그해 검정 박스로 가린 뒤 전송하세요.
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {imagesBase64.map((src, idx) => (
+                  <ImageRedactor
+                    key={`${idx}_${src.slice(0, 32)}`}
+                    index={idx}
+                    src={src}
+                    rects={rectsByImage[idx] || []}
+                    onChangeRects={(next) => setRectsByImage((prev) => ({ ...prev, [idx]: next }))}
+                    onImageLoaded={(img) => { imageElsRef.current[idx] = img; }}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingTop: 4 }}>
             {mode === 'confirm' ? (
               <>
@@ -230,9 +432,9 @@ export const PhiConfirmModal: React.FC<PhiConfirmModalProps> = ({
                 <button
                   type="button"
                   className="btn-primary-sm"
-                  onClick={() => onConfirm?.(extraTerms)}
+                  onClick={() => onConfirm?.(extraTerms, exportConfirmedImages())}
                 >
-                  마스킹 적용 후 전송
+                  {hasImages ? '이미지 확인 · 마스킹 적용 후 전송' : '마스킹 적용 후 전송'}
                 </button>
               </>
             ) : (

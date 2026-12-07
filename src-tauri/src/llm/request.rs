@@ -3,21 +3,75 @@ use super::discovery::proofread_mcp_names;
 use super::discovery::{detect_providers, resolve_binary};
 use super::stream_progress::ApiFormat;
 use super::{
-    build_cli_args_with_options, build_ollama_chat_endpoint, cli_progress, ensure_data_url,
-    error_with_sources, load_secret, parse_data_url_image, prepare_windows_cli_stdin,
-    stream_progress, strip_data_url_prefix, validate_provider_url, LlmChatRequest,
-    LlmChatResponse, LlmConfig, ProviderKind, ProviderStatus,
+    build_antigravity_args, build_cli_args_with_options, build_ollama_chat_endpoint, cli_progress,
+    ensure_data_url, error_with_sources, load_secret, parse_data_url_image,
+    prepare_windows_cli_stdin, stream_progress, strip_data_url_prefix, validate_provider_url,
+    LlmChatRequest, LlmChatResponse, LlmConfig, ProviderKind, ProviderStatus,
 };
 use crate::clinical::phi::{mask_phi_with_extras, unmask_phi};
+use base64::Engine;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 #[cfg(windows)]
 use tokio::io::AsyncWriteExt;
+
+const MAX_TEMP_IMAGES: usize = 10;
+const MAX_TEMP_IMAGE_BYTES: usize = 15 * 1024 * 1024;
+
+pub(super) struct TempImageDir(PathBuf);
+
+impl TempImageDir {
+    pub(super) fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempImageDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+pub(super) fn write_temp_images(images: &[String]) -> Result<(TempImageDir, Vec<String>), String> {
+    if images.len() > MAX_TEMP_IMAGES {
+        return Err(format!("첨부 이미지는 한 번에 최대 {MAX_TEMP_IMAGES}장까지 전송할 수 있습니다."));
+    }
+    let dir_path = std::env::temp_dir().join(format!("adr-note-img-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir_path)
+        .map_err(|e| format!("임시 이미지 폴더를 준비하지 못했습니다: {e}"))?;
+    let guard = TempImageDir(dir_path);
+    let mut filenames = Vec::with_capacity(images.len());
+    for (idx, raw) in images.iter().enumerate() {
+        let (mime, b64) = parse_data_url_image(raw);
+        let ext = match mime {
+            "image/png" => "png",
+            "image/jpeg" | "image/jpg" => "jpg",
+            "image/webp" => "webp",
+            "image/gif" => "gif",
+            _ => return Err(format!("지원하지 않는 이미지 형식입니다: {mime}")),
+        };
+        let cleaned: String = b64.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(cleaned.as_bytes())
+            .map_err(|_| "첨부 이미지 데이터(base64)를 디코딩하지 못했습니다.".to_string())?;
+        if bytes.is_empty() || bytes.len() > MAX_TEMP_IMAGE_BYTES {
+            return Err("첨부 이미지 크기가 올바르지 않거나 15MB 제한을 초과했습니다.".into());
+        }
+        let filename = format!("attachment_{}.{ext}", idx + 1);
+        std::fs::write(guard.path().join(&filename), bytes)
+            .map_err(|e| format!("임시 이미지 저장에 실패했습니다: {e}"))?;
+        filenames.push(filename);
+    }
+    Ok((guard, filenames))
+}
 
 pub(super) fn choose_auto_provider(statuses: &[ProviderStatus], has_images: bool) -> Option<ProviderKind> {
     let is_avail = |id: &str| statuses.iter().any(|s| s.id == id && s.available);
     if has_images {
         for (id, kind) in [
             ("ollamaLocal", ProviderKind::OllamaLocal),
+            ("antigravityCli", ProviderKind::AntigravityCli),
+            ("ollamaCloud", ProviderKind::OllamaCloud),
             ("openAiApi", ProviderKind::OpenAiApi),
             ("geminiApi", ProviderKind::GeminiApi),
             ("anthropicApi", ProviderKind::AnthropicApi),
@@ -90,9 +144,9 @@ pub async fn send_llm_chat(
 
     let is_local = effective == ProviderKind::OllamaLocal;
     let phi_active = !is_local && req.config.mask_phi_for_cloud;
-    if phi_active && !req.images_base64.is_empty() {
+    if phi_active && !req.images_base64.is_empty() && !req.allow_cloud_images {
         return Err(
-            "클라우드 PHI 마스킹이 켜져 있어 첨부 이미지는 외부로 전송할 수 없습니다. 이미지 분석은 완전 오프라인 Ollama 로컬을 사용하거나 이미지를 제외해 주세요.".into(),
+            "클라우드 PHI 마스킹이 켜져 있습니다. 전송 전 확인 창에서 첨부 이미지의 개인정보를 확인·가린 뒤 전송하거나 로컬 Ollama를 사용해 주세요.".into(),
         );
     }
     let names_ref: Vec<&str> = req.patient_names.iter().map(String::as_str).collect();
@@ -132,15 +186,15 @@ pub async fn send_llm_chat(
         preferred_visible_model(&req.config, &effective).unwrap_or_default()
     };
 
-    // Subscription CLI path (text-only; reject images explicitly)
+    // Subscription CLI path (Antigravity supports workspace-isolated image files; others stay text-only)
     if let Some((bin_name, mut args)) = build_cli_args_with_options(
         &effective,
         &full_prompt,
         &resolved_model,
         &req.config.reasoning_effort,
     ) {
-        if !req.images_base64.is_empty() {
-            return Err("구독 CLI 경로는 이미지 첨부를 지원하지 않습니다. API 키 또는 로컬 Ollama 멀티모달 모델을 선택해 주세요.".into());
+        if !req.images_base64.is_empty() && effective != ProviderKind::AntigravityCli {
+            return Err("이 구독 CLI 경로는 이미지 첨부를 지원하지 않습니다. Google Antigravity CLI(agy), API 키 또는 로컬 Ollama 멀티모달 모델을 선택해 주세요.".into());
         }
         let bin = if effective == ProviderKind::CodexCli {
             crate::managed_codex::select_local(resolve_binary(&bin_name)).await
@@ -161,13 +215,29 @@ pub async fn send_llm_chat(
         let mut command = crate::background_process::command(bin);
         command.stdin(Stdio::null()).kill_on_drop(true);
         let raw_reply = if effective == ProviderKind::AntigravityCli {
-            command.current_dir(std::env::temp_dir());
-            command.args(&args);
+            let (_image_dir, agy_prompt, agy_args) = if !req.images_base64.is_empty() {
+                let (dir, filenames) = write_temp_images(&req.images_base64)?;
+                command.current_dir(dir.path());
+                let prompt_with_images = format!(
+                    "[첨부 이미지]\n현재 작업 폴더의 이미지 파일만 read_file로 확인해 요청에 반영하세요: {}\n\n{full_prompt}",
+                    filenames.join(", ")
+                );
+                let img_args = build_antigravity_args(
+                    &resolved_model,
+                    &req.config.reasoning_effort,
+                    true,
+                );
+                (Some(dir), prompt_with_images, img_args)
+            } else {
+                command.current_dir(std::env::temp_dir());
+                (None, full_prompt.clone(), args)
+            };
+            command.args(&agy_args);
             let agy_stdin = format!(
                 "{}\n",
                 serde_json::json!({
                     "event": "user",
-                    "message": { "content": full_prompt }
+                    "message": { "content": agy_prompt }
                 })
             );
             cli_progress::run(command, Some(agy_stdin.as_str()), &effective, report).await?
