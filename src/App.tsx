@@ -628,6 +628,7 @@ export const App: React.FC = () => {
     handleChangePolicy,
     handlePreviewOpinionStyle,
     handleSuggestRulesFromDiff,
+    handleExtractRulesFromLongText,
     handleApplyOpinionStyle,
     handleUndoOpinionStyle,
   } = useOpinionStyleRules({
@@ -1451,6 +1452,7 @@ export const App: React.FC = () => {
         policy={policy}
         onChangePolicy={(p) => { void handleChangePolicy(p); }}
         onApplyEvaluationConfig={(draft) => { void handleApplyEvaluationConfig(draft); }}
+        onExtractRulesFromLongText={handleExtractRulesFromLongText}
         reportConfig={reportConfig}
         setReportConfig={updateReportConfig}
         llmConfig={llmConfig}

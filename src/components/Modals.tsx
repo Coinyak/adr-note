@@ -48,6 +48,14 @@ import {
   getVisibleModelsForProvider,
   PROVIDER_GROUP_META,
 } from '../utils/llmModels';
+import { collectPatientNames } from '../utils/phiMask';
+import {
+  filterUnsafeRuleSuggestions,
+  LONG_TEXT_RULE_MAX_CHARS,
+  LONG_TEXT_RULE_MIN_CHARS,
+  type LongTextRuleExtractionResult,
+  type RuleSuggestionCandidate,
+} from '../utils/ruleSuggestion';
 import {
   getActiveEvaluationProfile,
   getEvaluationSelectionValue,
@@ -129,6 +137,12 @@ interface ModalsProps {
   policy: PolicyMode;
   onChangePolicy: (p: PolicyMode) => void;
   onApplyEvaluationConfig: (draft: EvaluationProfileDraft) => void;
+  onExtractRulesFromLongText?: (params: {
+    sourceText: string;
+    existingCriteria?: string;
+    existingStyleRules?: string[];
+    signal?: AbortSignal;
+  }) => Promise<LongTextRuleExtractionResult & { error?: string }>;
   reportConfig: ReportConfig;
   setReportConfig: (next: ReportConfig) => void;
   llmConfig: LlmConfig;
@@ -173,6 +187,7 @@ export const Modals: React.FC<ModalsProps> = ({
   policy,
   onChangePolicy,
   onApplyEvaluationConfig,
+  onExtractRulesFromLongText,
   reportConfig,
   setReportConfig,
   llmConfig,
@@ -260,6 +275,14 @@ export const Modals: React.FC<ModalsProps> = ({
   const [editingEvaluationProfileId, setEditingEvaluationProfileId] = useState<string | null>(null);
   const [appVersionStatus, setAppVersionStatus] = useState<AppUpdateStatus | null>(null);
   const [evaluationProfileDraft, setEvaluationProfileDraft] = useState<EvaluationProfileDraft | null>(null);
+  const [longTextSource, setLongTextSource] = useState('');
+  const [longTextCandidates, setLongTextCandidates] = useState<Array<RuleSuggestionCandidate & { selected: boolean }>>([]);
+  const [longTextBusy, setLongTextBusy] = useState(false);
+  const [longTextError, setLongTextError] = useState('');
+  const [longTextExcluded, setLongTextExcluded] = useState<{ count: number; reasons: string[] }>({ count: 0, reasons: [] });
+  const [longTextEnding, setLongTextEnding] = useState<'concise' | 'polite' | undefined>(undefined);
+  const [longTextApplyEnding, setLongTextApplyEnding] = useState(false);
+  const longTextAbortRef = useRef<AbortController | null>(null);
   const evaluationProfileNameInputRef = useRef<HTMLInputElement | null>(null);
   const saveEvaluationProfileButtonRef = useRef<HTMLButtonElement | null>(null);
   const evaluationProfileEditButtonRefs = useRef(new Map<string, HTMLButtonElement | null>());
@@ -272,9 +295,20 @@ export const Modals: React.FC<ModalsProps> = ({
     setShowEvaluationProfileForm(false);
     setEditingEvaluationProfileId(null);
     setEvaluationProfileDraft(null);
+    longTextAbortRef.current?.abort();
+    longTextAbortRef.current = null;
+    setLongTextSource('');
+    setLongTextCandidates([]);
+    setLongTextBusy(false);
+    setLongTextError('');
+    setLongTextExcluded({ count: 0, reasons: [] });
+    setLongTextEnding(undefined);
+    setLongTextApplyEnding(false);
     restoreSaveEvaluationProfileFocusRef.current = false;
     restoreEvaluationProfileEditFocusRef.current = null;
   }, [activeModal, curCase.id]);
+
+  useEffect(() => () => { longTextAbortRef.current?.abort(); }, []);
 
   useEffect(() => {
     if (editingEvaluationProfileId || showEvaluationProfileForm) {
@@ -500,6 +534,117 @@ export const Modals: React.FC<ModalsProps> = ({
 
   const evaluationProfiles = reportConfig.evaluationProfiles || [];
 
+  const resetLongTextExtraction = () => {
+    longTextAbortRef.current?.abort();
+    longTextAbortRef.current = null;
+    setLongTextSource('');
+    setLongTextCandidates([]);
+    setLongTextBusy(false);
+    setLongTextError('');
+    setLongTextExcluded({ count: 0, reasons: [] });
+    setLongTextEnding(undefined);
+    setLongTextApplyEnding(false);
+  };
+
+  const updateLongTextCandidate = (id: string, patch: Partial<RuleSuggestionCandidate & { selected: boolean }>) => {
+    setLongTextCandidates((current) => current.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+  };
+
+  const extractLongTextRules = async () => {
+    if (!onExtractRulesFromLongText || !evaluationProfileDraft) return;
+    const sourceText = longTextSource.trim();
+    if (sourceText.length < LONG_TEXT_RULE_MIN_CHARS) {
+      setLongTextError(`긴 글을 ${LONG_TEXT_RULE_MIN_CHARS}자 이상 붙여넣어 주세요.`);
+      return;
+    }
+    if (sourceText.length > LONG_TEXT_RULE_MAX_CHARS) {
+      setLongTextError(`긴 글은 ${LONG_TEXT_RULE_MAX_CHARS.toLocaleString()}자까지 분석할 수 있습니다.`);
+      return;
+    }
+
+    longTextAbortRef.current?.abort();
+    const controller = new AbortController();
+    longTextAbortRef.current = controller;
+    setLongTextBusy(true);
+    setLongTextError('');
+    setLongTextCandidates([]);
+    setLongTextExcluded({ count: 0, reasons: [] });
+    setLongTextEnding(undefined);
+    setLongTextApplyEnding(false);
+    try {
+      const result = await onExtractRulesFromLongText({
+        sourceText,
+        existingCriteria: evaluationProfileDraft.criteria,
+        existingStyleRules: evaluationProfileDraft.styleRules ?? [],
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      setLongTextExcluded({ count: result.excludedCount, reasons: result.excludedReasons });
+      setLongTextEnding(result.ending);
+      setLongTextCandidates(result.candidates.map((item) => ({ ...item, selected: true })));
+      if (result.error) setLongTextError(result.error);
+    } catch {
+      if (!controller.signal.aborted) {
+        setLongTextError('AI 규칙 후보 추출에 실패했습니다. 잠시 후 다시 시도해 주세요.');
+      }
+    } finally {
+      if (longTextAbortRef.current === controller) {
+        longTextAbortRef.current = null;
+        setLongTextBusy(false);
+      }
+    }
+  };
+
+  const applyLongTextCandidates = () => {
+    if (!evaluationProfileDraft) return;
+    const selected = longTextCandidates.filter((item) => item.selected && item.rule.trim());
+    if (selected.length === 0 && !(longTextApplyEnding && longTextEnding)) {
+      setLongTextError('적용할 후보를 하나 이상 선택해 주세요.');
+      return;
+    }
+    const accepted = filterUnsafeRuleSuggestions(
+      selected.map(({ selected: _selected, ...candidate }) => candidate),
+      collectPatientNames(curCase, longTextSource),
+    );
+    const blockedCount = selected.length - accepted.length;
+    const applyEnding = longTextApplyEnding && Boolean(longTextEnding);
+    if (accepted.length === 0 && !applyEnding) {
+      setLongTextError(`안전 기준에 맞지 않는 ${blockedCount}건은 적용하지 않았습니다.`);
+      return;
+    }
+    const criteriaRules = accepted.filter((item) => item.kind === 'criteria').map((item) => item.rule.trim());
+    const styleRules = accepted.filter((item) => item.kind === 'style').map((item) => item.rule.trim());
+
+    setEvaluationProfileDraft((current) => {
+      if (!current) return current;
+      const existingCriteria = current.criteria.trim();
+      const additions = criteriaRules.filter((rule) => !existingCriteria.includes(rule));
+      const nextCriteria = additions.length === 0
+        ? current.criteria
+        : existingCriteria
+          ? `${current.criteria.trimEnd()}\n${additions.map((rule) => `- ${rule}`).join('\n')}`
+          : additions.map((rule) => `- ${rule}`).join('\n');
+      const nextStyleRules = [...(current.styleRules ?? [])];
+      styleRules.forEach((rule) => {
+        if (!nextStyleRules.includes(rule)) nextStyleRules.push(rule);
+      });
+      return {
+        ...current,
+        criteria: nextCriteria,
+        ...(nextStyleRules.length > 0 ? { styleRules: nextStyleRules } : {}),
+        ...(applyEnding && longTextEnding ? { ending: longTextEnding } : {}),
+      };
+    });
+    setLongTextError(blockedCount > 0 ? `안전 기준에 맞지 않는 ${blockedCount}건은 적용하지 않았습니다.` : '');
+    onToast(
+      blockedCount > 0
+        ? `선택한 후보 ${accepted.length}건을 채웠습니다. 안전 기준으로 ${blockedCount}건은 제외했습니다.`
+        : accepted.length === 0 && applyEnding
+          ? '추천 문장 어미를 폼에 반영했습니다. 저장을 눌러야 반영됩니다.'
+          : `선택한 후보 ${accepted.length}건을 폼에 채웠습니다. 저장을 눌러야 반영됩니다.`,
+    );
+  };
+
   const applyEvaluationConfigDraft = (draft: EvaluationProfileDraft) => {
     onApplyEvaluationConfig(draft);
   };
@@ -567,6 +712,7 @@ export const Modals: React.FC<ModalsProps> = ({
     setEvaluationProfileName('');
     setEditingEvaluationProfileId(null);
     setEvaluationProfileDraft(null);
+    resetLongTextExtraction();
     if (existing) {
       restoreEvaluationProfileEditFocusRef.current = existing.id;
     } else {
@@ -600,6 +746,7 @@ export const Modals: React.FC<ModalsProps> = ({
       setEditingEvaluationProfileId(null);
       setEvaluationProfileName('');
       setEvaluationProfileDraft(null);
+      resetLongTextExtraction();
     }
     onToast('평가 방식을 삭제했습니다.');
   };
@@ -652,18 +799,176 @@ export const Modals: React.FC<ModalsProps> = ({
       setEditingEvaluationProfileId(null);
       setEvaluationProfileName('');
       setEvaluationProfileDraft(null);
+      resetLongTextExtraction();
     };
     const cancelNewProfile = () => {
       restoreSaveEvaluationProfileFocusRef.current = true;
       setShowEvaluationProfileForm(false);
       setEvaluationProfileName('');
       setEvaluationProfileDraft(null);
+      resetLongTextExtraction();
     };
     const descriptionStyle: React.CSSProperties = {
       fontSize: 11.5,
       color: 'var(--ink-soft)',
       lineHeight: 1.5,
       margin: 0,
+    };
+    const draftStyleRules = evaluationProfileDraft?.styleRules ?? [];
+    const renderDraftStyleRules = () => (
+      <div className="cfg-box" style={{ marginTop: 10 }}>
+        <h4>표현 규칙</h4>
+        <p style={{ ...descriptionStyle, marginBottom: 6 }}>
+          검토의견의 문체·구성을 정합니다. 저장하면 이 평가 방식에 함께 저장됩니다.
+        </p>
+        {draftStyleRules.length === 0 ? (
+          <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>아직 저장된 표현 규칙이 없습니다.</div>
+        ) : (
+          <div role="list" aria-label="평가 방식 표현 규칙" style={{ display: 'grid', gap: 5 }}>
+            {draftStyleRules.map((rule, index) => (
+              <div key={`${index}-${rule.slice(0, 12)}`} role="listitem" className="custom-rule-row">
+                <span className="custom-rule-text">{rule}</span>
+                <button
+                  type="button"
+                  className="btn-xs"
+                  aria-label={`표현 규칙 삭제 ${index + 1}`}
+                  onClick={() => setEvaluationProfileDraft((current) => {
+                    if (!current) return current;
+                    const nextRules = (current.styleRules ?? []).filter((_, idx) => idx !== index);
+                    return { ...current, styleRules: nextRules };
+                  })}
+                >
+                  삭제
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+    const renderLongTextRuleSection = () => {
+      if (!evaluationProfileDraft) return null;
+      const charCount = longTextSource.trim().length;
+      const tooShort = charCount > 0 && charCount < LONG_TEXT_RULE_MIN_CHARS;
+      const tooLong = charCount > LONG_TEXT_RULE_MAX_CHARS;
+      return (
+        <section className="longtext-rule-section" aria-label="긴 글·예시에서 규칙 후보 뽑기">
+          <h4>긴 글·예시에서 규칙 후보 뽑기</h4>
+          <p style={{ ...descriptionStyle, marginBottom: 6 }}>
+            과거 검토의견 모음, 약물안전센터 기준, 작성 가이드라인을 붙여넣으면 AI가 판정 원칙과 표현 규칙 후보를
+            제안합니다. 후보를 골라 ‘선택한 후보 채우기’를 눌러야 폼에 들어가며, 저장 전에는 적용되지 않습니다.
+          </p>
+          <label style={{ display: 'grid', gap: 4, fontSize: 11.5 }}>
+            긴 글 원문
+            <textarea
+              className="field-inp"
+              aria-label="규칙 후보를 뽑을 긴 글"
+              rows={6}
+              maxLength={LONG_TEXT_RULE_MAX_CHARS}
+              placeholder="예: 과거 검토의견 여러 건, 약물안전센터 판정 기준, 검토의견 작성 가이드라인을 붙여넣으세요. (합성 예시: 중단 후 호전 여부가 확인되지 않으면 미상으로 표시하고, 마지막 문장은 ‘평가합니다.’로 끝냅니다.)"
+              value={longTextSource}
+              onChange={(e) => {
+                setLongTextSource(e.target.value);
+                setLongTextError('');
+              }}
+            />
+          </label>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', fontSize: 11, color: 'var(--ink-soft)' }}>
+            <span>
+              {charCount.toLocaleString()}자 · 최소 {LONG_TEXT_RULE_MIN_CHARS}자 · 최대 {LONG_TEXT_RULE_MAX_CHARS.toLocaleString()}자
+            </span>
+            {tooShort && <span style={{ color: 'var(--danger)' }}>최소 {LONG_TEXT_RULE_MIN_CHARS}자 이상 입력해 주세요.</span>}
+            {tooLong && <span style={{ color: 'var(--danger)' }}>최대 {LONG_TEXT_RULE_MAX_CHARS.toLocaleString()}자까지 분석합니다.</span>}
+          </div>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn-primary-sm"
+              disabled={longTextBusy || charCount < LONG_TEXT_RULE_MIN_CHARS || tooLong}
+              onClick={() => { void extractLongTextRules(); }}
+            >
+              {longTextBusy ? 'AI가 후보를 추출하는 중…' : 'AI로 규칙 후보 추출'}
+            </button>
+            {longTextBusy && (
+              <button type="button" className="btn-xs" onClick={() => longTextAbortRef.current?.abort()}>
+                중단
+              </button>
+            )}
+          </div>
+          {longTextError && (
+            <p role="alert" style={{ ...descriptionStyle, color: 'var(--danger)' }}>
+              {longTextError}
+            </p>
+          )}
+          {longTextExcluded.count > 0 && (
+            <p role="status" style={{ ...descriptionStyle, color: 'var(--ink)' }}>
+              안전 기준(등급 고정·개인정보·날짜 포함)으로 {longTextExcluded.count}건 제외됨
+              {longTextExcluded.reasons.length > 0 ? ` · ${longTextExcluded.reasons.join(', ')}` : ''}
+            </p>
+          )}
+          {(longTextCandidates.length > 0 || Boolean(longTextEnding)) && (
+            <div role="group" aria-label="추출된 규칙 후보 목록" style={{ display: 'grid', gap: 6, marginTop: 8 }}>
+              {longTextCandidates.map((candidate, index) => (
+                <div key={candidate.id} className="longtext-rule-candidate">
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5 }}>
+                      <input
+                        type="checkbox"
+                        checked={candidate.selected}
+                        aria-label={`후보 선택 ${candidate.kind === 'criteria' ? '판정 원칙' : '표현 규칙'} ${index + 1}`}
+                        onChange={(e) => updateLongTextCandidate(candidate.id, { selected: e.target.checked })}
+                      />
+                      <span className={`rule-kind-tag ${candidate.kind}`}>
+                        {candidate.kind === 'criteria' ? '판정 원칙' : '표현 규칙'}
+                      </span>
+                    </label>
+                    {candidate.rationale && (
+                      <span style={{ fontSize: 11, color: 'var(--ink-soft)' }}>근거: {candidate.rationale}</span>
+                    )}
+                  </div>
+                  <textarea
+                    className="field-inp"
+                    rows={2}
+                    aria-label={`규칙 후보 내용 ${index + 1}`}
+                    value={candidate.rule}
+                    onChange={(e) => updateLongTextCandidate(candidate.id, { rule: e.target.value })}
+                  />
+                </div>
+              ))}
+              {longTextEnding && (
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5 }}>
+                  <input
+                    type="checkbox"
+                    aria-label="추천 문장 어미 반영"
+                    checked={longTextApplyEnding}
+                    onChange={(e) => setLongTextApplyEnding(e.target.checked)}
+                  />
+                  추천 문장 어미: {longTextEnding === 'concise' ? '간결 보고체' : '정중한 존댓말'}도 함께 반영
+                </label>
+              )}
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button type="button" className="btn-primary-sm" onClick={applyLongTextCandidates}>
+                  선택한 후보 채우기
+                </button>
+                <button
+                  type="button"
+                  className="btn-xs"
+                  onClick={() => {
+                    setLongTextCandidates([]);
+                    setLongTextEnding(undefined);
+                    setLongTextApplyEnding(false);
+                  }}
+                >
+                  후보 지우기
+                </button>
+              </div>
+              <p style={descriptionStyle}>
+                기존 평가 기준이 있으면 덮어쓰지 않고 줄바꿈으로 추가합니다. 표현 규칙은 중복 없이 추가됩니다.
+              </p>
+            </div>
+          )}
+        </section>
+      );
     };
     return (
       <>
@@ -798,9 +1103,11 @@ export const Modals: React.FC<ModalsProps> = ({
             onClick={() => {
               restoreEvaluationProfileEditFocusRef.current = null;
               setEditingEvaluationProfileId(null);
+              resetLongTextExtraction();
               setEvaluationProfileDraft({
                 policy: 'clinical',
                 criteria: '',
+                styleRules: [],
                 evalTools: { ...reportConfig.evalTools },
                 opinionParts: { ...reportConfig.opinionParts },
                 ending: reportConfig.ending,
@@ -884,6 +1191,8 @@ export const Modals: React.FC<ModalsProps> = ({
                   </select>
                 </div>
               </div>
+              {renderDraftStyleRules()}
+              {renderLongTextRuleSection()}
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 <button type="button" className="btn-primary-sm" disabled={!evaluationProfileName.trim()} onClick={() => saveEvaluationProfile(false)}>
                   저장
@@ -980,6 +1289,7 @@ export const Modals: React.FC<ModalsProps> = ({
                         onClick={() => {
                           restoreSaveEvaluationProfileFocusRef.current = false;
                           setShowEvaluationProfileForm(false);
+                          resetLongTextExtraction();
                           setEvaluationProfileDraft({
                             policy: profile.policy,
                             criteria: profile.criteria || '',
@@ -1072,6 +1382,8 @@ export const Modals: React.FC<ModalsProps> = ({
                   </label>
                 </div>
               </div>
+              {renderDraftStyleRules()}
+              {renderLongTextRuleSection()}
               <div className="cfg-box" style={{ marginTop: 10 }}>
                 <label style={{ display: 'grid', gap: 4, fontSize: 11.5 }}>
                   평가 방식 이름

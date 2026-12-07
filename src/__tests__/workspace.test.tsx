@@ -5626,6 +5626,301 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
     }
   });
 
+  it('새 평가 방식 만들기에서 긴 글 후보를 추출해 기존 기준을 보존하고 저장한다', async () => {
+    const syntheticLongText =
+      '합성 과거 검토의견 모음입니다. 중단 후 호전 여부가 확인되지 않으면 미상으로 표시하고, 검토의견의 마지막 문장은 평가합니다.로 끝냅니다. '.repeat(3);
+    const safeCriteria = '중단 후 호전 여부가 확인되지 않으면 미상으로 표시한다.';
+    const safeStyle = '검토의견의 마지막 문장은 "평가합니다."로 끝낸다.';
+    const loadSpy = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([]);
+    const llmSpy = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValueOnce({
+      ok: true,
+      data: {
+        reply:
+          '```adr-rule-extraction\n' +
+          JSON.stringify({
+            criteria: [
+              {
+                rule: '스타틴 근육통은 무조건 Probable로 판정한다.',
+                rationale: '차단되어야 하는 등급 고정 규칙',
+              },
+              { rule: safeCriteria, rationale: '중단 후 호전 미상 원칙' },
+            ],
+            style: [{ rule: safeStyle, rationale: '종결 어미 통일' }],
+            ending: 'polite',
+          }) +
+          '\n```',
+        providerUsed: 'ollama',
+        modelUsed: 'synthetic-luna',
+        phiMasked: false,
+      },
+    });
+    try {
+      render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+      openReportSettingsFromHeader();
+      const modal = document.getElementById('modalReportConfig') as HTMLElement;
+
+      fireEvent.click(within(modal).getByRole('button', { name: '새 방식 만들기' }));
+      fireEvent.change(within(modal).getByRole('textbox', { name: '새 방식 평가 기준' }), {
+        target: { value: '기존 판정 원칙' },
+      });
+      const longTextInput = within(modal).getByRole('textbox', { name: '규칙 후보를 뽑을 긴 글' });
+      fireEvent.change(longTextInput, { target: { value: syntheticLongText } });
+      fireEvent.click(within(modal).getByRole('button', { name: 'AI로 규칙 후보 추출' }));
+
+      const candidateGroup = await within(modal).findByRole('group', { name: '추출된 규칙 후보 목록' });
+      expect(within(candidateGroup).queryByText(/무조건 Probable/)).not.toBeInTheDocument();
+      expect(within(modal).getByRole('status')).toHaveTextContent('안전 기준(등급 고정·개인정보·날짜 포함)으로 1건 제외됨');
+
+      const styleCheckbox = within(candidateGroup).getByRole('checkbox', { name: '후보 선택 표현 규칙 2' });
+      expect(styleCheckbox).toBeChecked();
+      fireEvent.click(styleCheckbox);
+      expect(styleCheckbox).not.toBeChecked();
+      fireEvent.click(styleCheckbox);
+      expect(styleCheckbox).toBeChecked();
+
+      fireEvent.click(within(candidateGroup).getByRole('checkbox', { name: '추천 문장 어미 반영' }));
+      fireEvent.click(within(candidateGroup).getByRole('button', { name: '선택한 후보 채우기' }));
+      const criteriaInput = within(modal).getByRole('textbox', { name: '새 방식 평가 기준' });
+      expect(criteriaInput).toHaveValue(`기존 판정 원칙\n- ${safeCriteria}`);
+      const styleRuleList = within(modal).getByRole('list', { name: '평가 방식 표현 규칙' });
+      expect(within(styleRuleList).getByText(safeStyle)).toBeInTheDocument();
+
+      fireEvent.change(within(modal).getByRole('textbox', { name: '새 방식 이름' }), {
+        target: { value: '긴 글 학습 방식' },
+      });
+      fireEvent.click(within(modal).getByRole('button', { name: '저장' }));
+
+      await waitFor(() => {
+        const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
+        const profile = (saved.reportConfig.evaluationProfiles || []).find(
+          (item: EvaluationProfile) => item.name === '긴 글 학습 방식',
+        );
+        expect(profile).toBeTruthy();
+        expect(profile.criteria).toBe(`기존 판정 원칙\n- ${safeCriteria}`);
+        expect(profile.styleRules).toEqual([safeStyle]);
+        expect(profile.ending).toBe('polite');
+      });
+    } finally {
+      loadSpy.mockRestore();
+      llmSpy.mockRestore();
+    }
+  });
+
+  it('기존 방식 수정에서 긴 글 후보를 채우고 저장 후 적용하면 새 보고서에도 유지된다', async () => {
+    const safeCriteria = '중단 후 호전 여부가 확인되지 않으면 미상으로 표시한다.';
+    const safeStyle = '검토의견의 마지막 문장은 "평가합니다."로 끝낸다.';
+    const profile = syntheticProfile({ id: 'profile_default', name: '합성 프로필', criteria: '기존 판정 원칙' });
+    seedEvaluationProfileSettings([profile], profile.id);
+    const loadSpy = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([]);
+    const llmSpy = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValueOnce({
+      ok: true,
+      data: {
+        reply:
+          '```adr-rule-extraction\n' +
+          JSON.stringify({
+            criteria: [{ rule: safeCriteria, rationale: '중단 후 호전 미상 원칙' }],
+            style: [{ rule: safeStyle, rationale: '종결 어미 통일' }],
+          }) +
+          '\n```',
+        providerUsed: 'ollama',
+        modelUsed: 'synthetic-luna',
+        phiMasked: false,
+      },
+    });
+    try {
+      render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+      openReportSettingsFromHeader();
+      const modal = document.getElementById('modalReportConfig') as HTMLElement;
+
+      fireEvent.click(within(modal).getByRole('button', { name: '평가 방식 편집 합성 프로필' }));
+      const longTextInput = within(modal).getByRole('textbox', { name: '규칙 후보를 뽑을 긴 글' });
+      fireEvent.change(longTextInput, {
+        target: { value: '합성 과거 검토의견과 가이드라인입니다. 중단 후 호전 미상 표시와 종결 어미 규칙을 확인합니다. '.repeat(3) },
+      });
+      fireEvent.click(within(modal).getByRole('button', { name: 'AI로 규칙 후보 추출' }));
+
+      const candidateGroup = await within(modal).findByRole('group', { name: '추출된 규칙 후보 목록' });
+      fireEvent.click(within(candidateGroup).getByRole('button', { name: '선택한 후보 채우기' }));
+      fireEvent.click(within(modal).getByRole('button', { name: '저장 후 적용' }));
+
+      await waitFor(() => {
+        const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
+        expect(saved.reportConfig.activeEvaluationProfileId).toBe(profile.id);
+        expect(saved.reportConfig.activeEvaluationCriteria).toContain(safeCriteria);
+        expect(saved.reportConfig.activeEvaluationStyleRules).toEqual([safeStyle]);
+        const savedProfile = saved.reportConfig.evaluationProfiles[0] as EvaluationProfile;
+        expect(savedProfile.criteria).toContain(safeCriteria);
+        expect(savedProfile.styleRules).toEqual([safeStyle]);
+      });
+
+      fireEvent.click(within(modal).getByRole('button', { name: '설정 닫기' }));
+      fireEvent.click(screen.getByRole('button', { name: '문서 목록' }));
+      openNewBlankInEditor();
+      const activeValue = getTopPolicySelect().value;
+      expect(activeValue).toBe(`profile:${profile.id}`);
+    } finally {
+      loadSpy.mockRestore();
+      llmSpy.mockRestore();
+    }
+  });
+
+  it('긴 글 추출이 오프라인 미리보기로 실패해도 폼 입력을 유지한다', async () => {
+    const loadSpy = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([]);
+    const llmSpy = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValueOnce({ ok: false, offlinePreview: true });
+    try {
+      render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+      openReportSettingsFromHeader();
+      const modal = document.getElementById('modalReportConfig') as HTMLElement;
+
+      fireEvent.click(within(modal).getByRole('button', { name: '새 방식 만들기' }));
+      const criteriaInput = within(modal).getByRole('textbox', { name: '새 방식 평가 기준' });
+      fireEvent.change(criteriaInput, { target: { value: '보존할 기존 기준' } });
+      fireEvent.change(within(modal).getByRole('textbox', { name: '규칙 후보를 뽑을 긴 글' }), {
+        target: { value: '합성 과거 검토의견과 가이드라인입니다. 중단 후 호전 미상 표시와 종결 어미 규칙을 확인합니다. '.repeat(3) },
+      });
+      fireEvent.click(within(modal).getByRole('button', { name: 'AI로 규칙 후보 추출' }));
+
+      await waitFor(() =>
+        expect(within(modal).getByRole('alert')).toHaveTextContent(
+          '오프라인 미리보기 모드에서는 AI 규칙 후보 추출을 호출할 수 없습니다.',
+        ),
+      );
+      expect(criteriaInput).toHaveValue('보존할 기존 기준');
+      expect(within(modal).getByRole('textbox', { name: '새 방식 이름' })).toHaveValue('');
+      expect(within(modal).queryByRole('group', { name: '추출된 규칙 후보 목록' })).not.toBeInTheDocument();
+    } finally {
+      loadSpy.mockRestore();
+      llmSpy.mockRestore();
+    }
+  });
+
+  it('긴 글 추출의 PHI 전송 확인을 취소해도 폼 입력을 유지한다', async () => {
+    window.localStorage.setItem(
+      'adr_note_settings_v1',
+      JSON.stringify({
+        onboardingDone: true,
+        llmConfig: {
+          provider: 'openAiApi',
+          maskPhiForCloud: true,
+          confirmPhiBeforeSend: true,
+        },
+      }),
+    );
+    const loadSpy = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([]);
+    const llmSpy = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValueOnce({
+      ok: true,
+      data: {
+        reply: '```adr-rule-extraction\n{"criteria":[],"style":[]}\n```',
+        providerUsed: 'openAiApi',
+        modelUsed: 'synthetic-luna',
+        phiMasked: true,
+      },
+    });
+    try {
+      render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+      openReportSettingsFromHeader();
+      const modal = document.getElementById('modalReportConfig') as HTMLElement;
+
+      fireEvent.click(within(modal).getByRole('button', { name: '새 방식 만들기' }));
+      const criteriaInput = within(modal).getByRole('textbox', { name: '새 방식 평가 기준' });
+      fireEvent.change(criteriaInput, { target: { value: '보존할 PHI 기준' } });
+      fireEvent.change(within(modal).getByRole('textbox', { name: '규칙 후보를 뽑을 긴 글' }), {
+        target: { value: '합성 과거 검토의견과 가이드라인입니다. 중단 후 호전 미상 표시와 종결 어미 규칙을 확인합니다. '.repeat(3) },
+      });
+      fireEvent.click(within(modal).getByRole('button', { name: 'AI로 규칙 후보 추출' }));
+
+      const phiModal = await screen.findByTestId('phi-confirm-modal');
+      fireEvent.click(within(phiModal).getByRole('button', { name: '취소' }));
+      await waitFor(() =>
+        expect(within(modal).getByRole('alert')).toHaveTextContent('사용자가 외부 전송을 취소했습니다.'),
+      );
+      expect(llmSpy).not.toHaveBeenCalled();
+      expect(criteriaInput).toHaveValue('보존할 PHI 기준');
+      expect(within(modal).queryByRole('group', { name: '추출된 규칙 후보 목록' })).not.toBeInTheDocument();
+    } finally {
+      loadSpy.mockRestore();
+      llmSpy.mockRestore();
+    }
+  });
+
+  it('긴 글 추출이 추천 어미만 반환해도 반영 UI를 표시하고 편집 시 환자 실명 입력을 차단한다', async () => {
+    const loadSpy = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([]);
+    const llmSpy = vi
+      .spyOn(tauriBridge, 'sendLlmChatSafe')
+      .mockResolvedValueOnce({
+        ok: true,
+        data: {
+          reply: '```adr-rule-extraction\n{"criteria":[],"style":[],"ending":"polite"}\n```',
+          providerUsed: 'ollama',
+          modelUsed: 'synthetic-luna',
+          phiMasked: false,
+        },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        data: {
+          reply:
+            '```adr-rule-extraction\n' +
+            JSON.stringify({
+              criteria: [{ rule: '중단 후 호전 여부가 확인되지 않으면 미상으로 표시한다.', rationale: '원칙' }],
+              style: [],
+            }) +
+            '\n```',
+          providerUsed: 'ollama',
+          modelUsed: 'synthetic-luna',
+          phiMasked: false,
+        },
+      });
+    try {
+      render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+      openReportSettingsFromHeader();
+      const modal = document.getElementById('modalReportConfig') as HTMLElement;
+      fireEvent.click(within(modal).getByRole('button', { name: '새 방식 만들기' }));
+
+      const criteriaInput = within(modal).getByRole('textbox', { name: '새 방식 평가 기준' });
+      fireEvent.change(criteriaInput, { target: { value: '기존 판정 원칙' } });
+
+      const longTextInput = within(modal).getByRole('textbox', { name: '규칙 후보를 뽑을 긴 글' });
+      fireEvent.change(longTextInput, {
+        target: { value: '성명: 홍가명 포함 합성 과거 검토의견과 가이드라인입니다. 정중한 종결 어미 패턴을 확인합니다. '.repeat(2) },
+      });
+      fireEvent.click(within(modal).getByRole('button', { name: 'AI로 규칙 후보 추출' }));
+
+      const endingOnlyGroup = await within(modal).findByRole('group', { name: '추출된 규칙 후보 목록' });
+      fireEvent.click(within(endingOnlyGroup).getByRole('checkbox', { name: '추천 문장 어미 반영' }));
+      fireEvent.click(within(endingOnlyGroup).getByRole('button', { name: '선택한 후보 채우기' }));
+
+      expect(criteriaInput).toHaveValue('기존 판정 원칙');
+      const endingSelects = within(modal).getAllByRole('combobox', { name: '검토의견 문장 어미' });
+      expect(endingSelects[endingSelects.length - 1]).toHaveValue('polite');
+
+      fireEvent.click(within(endingOnlyGroup).getByRole('button', { name: '후보 지우기' }));
+      expect(within(modal).queryByRole('group', { name: '추출된 규칙 후보 목록' })).not.toBeInTheDocument();
+
+      fireEvent.click(within(modal).getByRole('button', { name: 'AI로 규칙 후보 추출' }));
+      const secondGroup = await within(modal).findByRole('group', { name: '추출된 규칙 후보 목록' });
+      const candidateTextarea = within(secondGroup).getByRole('textbox', { name: '규칙 후보 내용 1' });
+      fireEvent.change(candidateTextarea, { target: { value: '홍가명 환자 사례에서는 기준을 달리 적는다.' } });
+      fireEvent.click(within(secondGroup).getByRole('button', { name: '선택한 후보 채우기' }));
+
+      expect(within(modal).getByRole('alert')).toHaveTextContent('안전 기준에 맞지 않는 1건은 적용하지 않았습니다.');
+      expect(criteriaInput).toHaveValue('기존 판정 원칙');
+    } finally {
+      loadSpy.mockRestore();
+      llmSpy.mockRestore();
+    }
+  });
+
   test('화면 · UI/UX 설정 탭에서 AI 작동 효과와 강도를 선택하면 저장된다', async () => {
     render(<App />);
     await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());

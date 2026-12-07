@@ -18,6 +18,30 @@ const SPECIFIC_DATE_RE =
   /(?:\b\d{4}[-./]\d{1,2}[-./]\d{1,2}\b|\d{4}\s*년\s*\d{1,2}\s*월|\d{1,2}\s*월\s*\d{1,2}\s*일)/;
 const IDENTIFIER_NUMBER_RE = /(?:\b\d{6,}\b|\d{6}\s*-\s*\d{7})/;
 
+export const LONG_TEXT_RULE_MIN_CHARS = 80;
+export const LONG_TEXT_RULE_MAX_CHARS = 20_000;
+const LONG_TEXT_RULE_PROMPT_MAX_CHARS = 18_000;
+
+export type SuggestedEnding = 'concise' | 'polite';
+
+export interface ExcludedRuleSuggestion {
+  kind: SuggestedRuleKind;
+  rule: string;
+  reason: string;
+}
+
+export interface RuleSuggestionFilterReport {
+  accepted: RuleSuggestionCandidate[];
+  excluded: ExcludedRuleSuggestion[];
+}
+
+export interface LongTextRuleExtractionResult {
+  candidates: RuleSuggestionCandidate[];
+  excludedCount: number;
+  excludedReasons: string[];
+  ending?: SuggestedEnding;
+}
+
 function normalizeRuleText(rule: string): string {
   return rule.replace(/\s+/g, ' ').trim();
 }
@@ -30,41 +54,52 @@ function stableCandidateId(prefix: string, kind: SuggestedRuleKind, rule: string
   return `${prefix}-${kind}-${idx}-${clean || 'rule'}`;
 }
 
-export function isUnsafeGradeLockRule(rule: string, patientNames: string[] = []): boolean {
+export function getUnsafeRuleReason(rule: string, patientNames: string[] = []): string | null {
   const trimmed = normalizeRuleText(rule);
-  if (trimmed.length < 4) return true;
-  if (SPECIFIC_DATE_RE.test(trimmed)) return true;
-  if (IDENTIFIER_NUMBER_RE.test(trimmed)) return true;
+  if (trimmed.length < 4) return '규칙 내용이 너무 짧습니다.';
+  if (SPECIFIC_DATE_RE.test(trimmed)) return '구체적인 날짜가 포함되어 있습니다.';
+  if (IDENTIFIER_NUMBER_RE.test(trimmed)) return '등록번호 같은 긴 숫자가 포함되어 있습니다.';
 
   for (const name of patientNames) {
     const cleanName = name.trim();
     if (cleanName.length >= 2 && trimmed.toLowerCase().includes(cleanName.toLowerCase())) {
-      return true;
+      return '환자 실명이 포함되어 있습니다.';
     }
   }
 
   if (GRADE_WORDS_RE.test(trimmed) && GRADE_LOCK_ACTION_RE.test(trimmed)) {
-    return true;
+    return '특정 약물·증상의 인과성 등급을 고정합니다.';
   }
 
   if (/(?:등급|causality|grade).*(?:고정|항상|무조건|locked|always)/i.test(trimmed)) {
-    return true;
+    return '인과성 등급을 고정합니다.';
   }
 
-  return false;
+  return null;
 }
 
-export function filterUnsafeRuleSuggestions(
+export function isUnsafeGradeLockRule(rule: string, patientNames: string[] = []): boolean {
+  return getUnsafeRuleReason(rule, patientNames) !== null;
+}
+
+export function filterRuleSuggestionsWithReport(
   candidates: RuleSuggestionCandidate[],
   patientNames: string[] = [],
-): RuleSuggestionCandidate[] {
+): RuleSuggestionFilterReport {
   const seen = new Set<string>();
   const accepted: RuleSuggestionCandidate[] = [];
+  const excluded: ExcludedRuleSuggestion[] = [];
   for (const item of candidates) {
     const rule = normalizeRuleText(item.rule);
-    if (isUnsafeGradeLockRule(rule, patientNames)) continue;
+    const unsafeReason = getUnsafeRuleReason(rule, patientNames);
+    if (unsafeReason) {
+      excluded.push({ kind: item.kind, rule, reason: unsafeReason });
+      continue;
+    }
     const dedupeKey = `${item.kind}::${rule.toLowerCase()}`;
-    if (seen.has(dedupeKey)) continue;
+    if (seen.has(dedupeKey)) {
+      continue;
+    }
     seen.add(dedupeKey);
     accepted.push({
       ...item,
@@ -72,7 +107,14 @@ export function filterUnsafeRuleSuggestions(
       rationale: normalizeRuleText(item.rationale || ''),
     });
   }
-  return accepted;
+  return { accepted, excluded };
+}
+
+export function filterUnsafeRuleSuggestions(
+  candidates: RuleSuggestionCandidate[],
+  patientNames: string[] = [],
+): RuleSuggestionCandidate[] {
+  return filterRuleSuggestionsWithReport(candidates, patientNames).accepted;
 }
 
 export function extractDeterministicRuleSuggestions(
@@ -233,8 +275,64 @@ export function buildRuleSuggestionPrompt(params: {
   return { system, user };
 }
 
+export function buildLongTextRuleExtractionPrompt(params: {
+  sourceText: string;
+  existingCriteria?: string;
+  existingStyleRules?: string[];
+}): { system: string; user: string } {
+  const system = [
+    '당신은 ADR Note의 평가 방식 설정을 돕는 도우미입니다.',
+    '입력된 긴 글(과거 검토의견 모음, 약물안전센터 기준, 작성 가이드라인 등)에서 다음 규칙 후보만 추출합니다.',
+    '1. "criteria": 평가 기준 · 판정 원칙. 인과성 판정 시 확인할 일반 원칙과 불확실성 서술 기준.',
+    '2. "style": 검토의견의 문체·구성 규칙. 문장 종결 어미, 존댓말/평어, 문장 수, 분량 상한, 줄바꿈/구성.',
+    '3. "ending"(선택): 글이 일관되게 요구할 때만 "concise" 또는 "polite" 중 하나.',
+    '안전 제약:',
+    '- 특정 약물이나 증상에 특정 인과성 등급(Certain/Probable/Possible/Unlikely/확실함/상당함/가능함 등)을 고정하거나 항상 같은 등급으로 판정하라는 규칙을 만들지 마세요.',
+    '- 환자 이름, 등록번호, 생년월일, 구체적 날짜(YYYY-MM-DD, O월 O일)를 규칙에 포함하지 마세요.',
+    '- 원문에 없는 내용을 추정하지 말고, 원문에서 확인되는 원칙만 간결한 항목형 문장으로 쓰세요.',
+    '- 이미 있는 기준·규칙과 중복되는 후보는 만들지 마세요.',
+    '응답은 반드시 아래 형식의 JSON 코드 블록 하나만 출력하세요:',
+    '```adr-rule-extraction',
+    '{',
+    '  "criteria": [',
+    '    { "rule": "...", "rationale": "..." }',
+    '  ],',
+    '  "style": [',
+    '    { "rule": "...", "rationale": "..." }',
+    '  ],',
+    '  "ending": "concise"',
+    '}',
+    '```',
+  ].join('\n');
+
+  const source = params.sourceText.trim();
+  const clippedSource =
+    source.length > LONG_TEXT_RULE_PROMPT_MAX_CHARS
+      ? `${source.slice(0, LONG_TEXT_RULE_PROMPT_MAX_CHARS)}\n…(이하 생략)`
+      : source;
+  const existingCriteria = (params.existingCriteria || '').trim();
+  const existingStyleRules = (params.existingStyleRules || [])
+    .map((rule) => rule.trim())
+    .filter(Boolean);
+
+  const user = [
+    '[이미 있는 평가 기준]',
+    existingCriteria || '(없음)',
+    '',
+    '[이미 있는 표현 규칙]',
+    existingStyleRules.length > 0 ? existingStyleRules.map((rule) => `- ${rule}`).join('\n') : '(없음)',
+    '',
+    '[긴 글 원문]',
+    clippedSource || '(없음)',
+    '',
+    '위 글에서 재사용할 만한 후보를 criteria 최대 8개, style 최대 6개까지 추출해 주세요.',
+  ].join('\n');
+
+  return { system, user };
+}
+
 function extractSuggestionJsonText(rawReply: string): string | null {
-  const taggedFence = rawReply.match(/```(?:adr-rule-suggestions|json)\s*([\s\S]*?)```/i);
+  const taggedFence = rawReply.match(/```(?:adr-rule-suggestions|adr-rule-extraction|json)\s*([\s\S]*?)```/i);
   if (taggedFence?.[1]) return taggedFence[1].trim();
 
   const firstBrace = rawReply.indexOf('{');
@@ -283,4 +381,90 @@ export function parseRuleSuggestionsResponse(
   });
 
   return filterUnsafeRuleSuggestions(rawCandidates, patientNames);
+}
+
+function collectLongTextEntries(
+  value: unknown,
+  kind: SuggestedRuleKind,
+  rawCandidates: RuleSuggestionCandidate[],
+): void {
+  if (!Array.isArray(value)) return;
+  value.forEach((entry, idx) => {
+    if (typeof entry === 'string') {
+      const rule = entry.trim();
+      if (!rule) return;
+      rawCandidates.push({
+        id: stableCandidateId('longtext', kind, rule, idx),
+        kind,
+        rule,
+        rationale: kind === 'criteria' ? '긴 글에서 추출한 판정 원칙 후보입니다.' : '긴 글에서 추출한 표현 규칙 후보입니다.',
+        source: 'ai',
+      });
+      return;
+    }
+    if (!entry || typeof entry !== 'object') return;
+    const rec = entry as Record<string, unknown>;
+    const rule = typeof rec.rule === 'string' ? rec.rule.trim() : '';
+    if (!rule) return;
+    const rationale = typeof rec.rationale === 'string' ? rec.rationale.trim() : '';
+    rawCandidates.push({
+      id: stableCandidateId('longtext', kind, rule, idx),
+      kind,
+      rule,
+      rationale: rationale || (kind === 'criteria' ? '긴 글에서 추출한 판정 원칙 후보입니다.' : '긴 글에서 추출한 표현 규칙 후보입니다.'),
+      source: 'ai',
+    });
+  });
+}
+
+export function parseLongTextRuleExtractionResponse(
+  rawReply: string,
+  patientNames: string[] = [],
+): LongTextRuleExtractionResult {
+  const empty: LongTextRuleExtractionResult = { candidates: [], excludedCount: 0, excludedReasons: [] };
+  const jsonText = extractSuggestionJsonText(rawReply);
+  if (!jsonText) return empty;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    return empty;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return empty;
+
+  const rec = parsed as Record<string, unknown>;
+  const rawCandidates: RuleSuggestionCandidate[] = [];
+  collectLongTextEntries(rec.criteria, 'criteria', rawCandidates);
+  collectLongTextEntries(rec.style, 'style', rawCandidates);
+
+  if (rawCandidates.length === 0 && Array.isArray(rec.suggestions)) {
+    rec.suggestions.forEach((entry, idx) => {
+      if (!entry || typeof entry !== 'object') return;
+      const item = entry as Record<string, unknown>;
+      const kind = item.kind === 'criteria' ? 'criteria' : item.kind === 'style' ? 'style' : null;
+      const rule = typeof item.rule === 'string' ? item.rule.trim() : '';
+      if (!kind || !rule) return;
+      const rationale = typeof item.rationale === 'string' ? item.rationale.trim() : '';
+      rawCandidates.push({
+        id: stableCandidateId('longtext', kind, rule, idx),
+        kind,
+        rule,
+        rationale,
+        source: 'ai',
+      });
+    });
+  }
+
+  const report = filterRuleSuggestionsWithReport(rawCandidates, patientNames);
+  const endingRaw = typeof rec.ending === 'string' ? rec.ending.trim().toLowerCase() : '';
+  const ending: SuggestedEnding | undefined =
+    endingRaw === 'concise' || endingRaw === 'polite' ? endingRaw : undefined;
+
+  return {
+    candidates: report.accepted,
+    excludedCount: report.excluded.length,
+    excludedReasons: Array.from(new Set(report.excluded.map((item) => item.reason))),
+    ...(ending ? { ending } : {}),
+  };
 }

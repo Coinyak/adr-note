@@ -19,12 +19,16 @@ import {
 } from '../utils/opinionStyle';
 import { collectPatientNames, isCloudPhiConfirmNeeded } from '../utils/phiMask';
 import {
+  buildLongTextRuleExtractionPrompt,
   buildRuleSuggestionPrompt,
+  parseLongTextRuleExtractionResponse,
   parseRuleSuggestionsResponse,
+  type LongTextRuleExtractionResult,
   type RuleSuggestionCandidate,
   type SuggestedRuleKind,
 } from '../utils/ruleSuggestion';
 import { rebuildCaseTexts } from '../utils/ruleEngine';
+import { stageReasoningEffort } from '../utils/stageEffort';
 
 type LiveChatResult = Awaited<ReturnType<typeof sendLlmChatSafe>>;
 type ParsedAdrUpdate = ReturnType<typeof parseAdrUpdateResponse>;
@@ -388,6 +392,72 @@ export function useOpinionStyleRules({
     }
   };
 
+  /** 긴 글에서 평가 기준·표현 규칙 후보를 추출한다. 폼 입력은 건드리지 않고 후보만 돌려준다. */
+  const handleExtractRulesFromLongText = async (params: {
+    sourceText: string;
+    existingCriteria?: string;
+    existingStyleRules?: string[];
+    signal?: AbortSignal;
+  }): Promise<LongTextRuleExtractionResult & { error?: string }> => {
+    const sourceText = params.sourceText.trim();
+    if (!sourceText) {
+      return { candidates: [], excludedCount: 0, excludedReasons: [], error: '긴 글을 먼저 붙여넣어 주세요.' };
+    }
+    if (params.signal?.aborted) {
+      return { candidates: [], excludedCount: 0, excludedReasons: [], error: '사용자가 작업을 중단했습니다.' };
+    }
+    const snap = getCaseById(curCase.id) || curCase;
+    const patientNames = collectPatientNames(snap, sourceText);
+    setRuleSuggestBusy(true);
+    try {
+      const phiDecision = await requestPhiConfirmationIfNeeded({
+        actionLabel: '긴 글 규칙 후보 추출',
+        previewText: sourceText,
+        patientNames,
+        signal: params.signal,
+      });
+      if (!phiDecision.proceed || params.signal?.aborted) {
+        return { candidates: [], excludedCount: 0, excludedReasons: [], error: '사용자가 외부 전송을 취소했습니다.' };
+      }
+      const prompt = buildLongTextRuleExtractionPrompt({
+        sourceText,
+        existingCriteria: params.existingCriteria,
+        existingStyleRules: params.existingStyleRules,
+      });
+      const live = await sendLlmChatSafe({
+        config: { ...llmConfig, reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'edit') },
+        systemPrompt: prompt.system,
+        userPrompt: prompt.user,
+        patientNames,
+        extraMaskTerms: phiDecision.extraMaskTerms,
+        imagesBase64: [],
+        signal: params.signal,
+      });
+      if (!live.ok) {
+        return {
+          candidates: [],
+          excludedCount: 0,
+          excludedReasons: [],
+          error: live.offlinePreview
+            ? '오프라인 미리보기 모드에서는 AI 규칙 후보 추출을 호출할 수 없습니다.'
+            : live.error || 'AI 규칙 후보 추출에 실패했습니다.',
+        };
+      }
+      const result = parseLongTextRuleExtractionResponse(live.data.reply, patientNames);
+      if (result.candidates.length === 0 && !result.ending) {
+        return {
+          ...result,
+          error: result.excludedCount > 0
+            ? `안전 기준(등급 고정·개인정보·날짜 포함)으로 ${result.excludedCount}건이 제외되어 적용할 후보가 없습니다.`
+            : '원문에서 적용할 만한 규칙 후보를 찾지 못했습니다.',
+        };
+      }
+      return result;
+    } finally {
+      setRuleSuggestBusy(false);
+    }
+  };
+
   /** 검증을 통과한 검토의견 표현만 적용하고, 선택한 범위에 규칙을 저장한다(표·등급 불변). */
   const handleApplyOpinionStyle = (params: {
     nextOpinion: string;
@@ -606,6 +676,7 @@ export function useOpinionStyleRules({
     handleChangePolicy,
     handlePreviewOpinionStyle,
     handleSuggestRulesFromDiff,
+    handleExtractRulesFromLongText,
     handleApplyOpinionStyle,
     handleUndoOpinionStyle,
   };
