@@ -347,6 +347,37 @@ pub(super) fn gemini_thinking_config(model: &str, effort: &str) -> Option<serde_
     None
 }
 
+/// 로컬 Ollama(로컬 가중치) 요청에 적용할 `options`를 만든다.
+///
+/// Ollama 기본 컨텍스트(4K)는 한국어 첨삭·리뷰 프롬프트를 잘라낼 수 있으므로
+/// 16GB RAM에서 KV 캐시가 과도하게 커지지 않는 16K~32K 범위로 직접 지정한다.
+/// 서버 측 대형 컨텍스트를 쓰는 Ollama Cloud와 `*:cloud`·`*-cloud` 모델에는
+/// 아무 값도 보내지 않는다.
+pub(super) fn ollama_local_options(
+    provider: &ProviderKind,
+    model: &str,
+    prompt_chars: usize,
+) -> Option<serde_json::Value> {
+    if *provider != ProviderKind::OllamaLocal {
+        return None;
+    }
+    let normalized = model.trim().to_ascii_lowercase();
+    if normalized.ends_with(":cloud") || normalized.ends_with("-cloud") {
+        return None;
+    }
+    const MIN_CTX: usize = 16_384;
+    const MAX_CTX: usize = 32_768;
+    const CTX_STEP: usize = 4_096;
+    const OUTPUT_RESERVE_TOKENS: usize = 4_096;
+    // Gemma·Qwen 계열 토크나이저에서 한국어·영문 혼합 임상 문장은 대략 1.5~2자당
+    // 1토큰이다. 잘림을 막기 위해 0.625토큰/자(5/8)로 보수적으로 추정한다.
+    let estimated_tokens = prompt_chars.saturating_mul(5) / 8;
+    let required = estimated_tokens.saturating_add(OUTPUT_RESERVE_TOKENS);
+    let rounded = required.max(MIN_CTX).div_ceil(CTX_STEP) * CTX_STEP;
+    let num_ctx = rounded.min(MAX_CTX);
+    Some(serde_json::json!({ "num_ctx": num_ctx }))
+}
+
 pub(super) fn preferred_visible_model(cfg: &LlmConfig, provider: &ProviderKind) -> Option<String> {
     let key = match provider {
         ProviderKind::OllamaCloud => "ollamaCloud",
@@ -633,6 +664,11 @@ pub async fn send_llm_chat(
                     user_msg
                 ]),
             );
+            if let Some(options) =
+                ollama_local_options(&effective, &model, full_prompt.chars().count())
+            {
+                body_map.insert("options".into(), options);
+            }
             match req.config.reasoning_effort.trim() {
                 "high" | "medium" => {
                     body_map.insert("think".into(), serde_json::json!(true));
@@ -852,7 +888,8 @@ pub async fn send_llm_chat(
 
 #[cfg(test)]
 mod tests {
-    use super::gemini_thinking_config;
+    use super::{gemini_thinking_config, ollama_local_options};
+    use crate::llm::ProviderKind;
 
     #[test]
     fn maps_reasoning_effort_to_gemini_thinking_config() {
@@ -876,5 +913,31 @@ mod tests {
         // thinkingConfig를 지원하지 않는 구모델에는 아무 값도 보내지 않는다.
         assert!(gemini_thinking_config("gemini-2.0-flash", "low").is_none());
         assert!(gemini_thinking_config("gemini-1.5-pro", "high").is_none());
+    }
+
+    #[test]
+    fn configures_num_ctx_only_for_local_ollama_weights() {
+        // 로컬 가중치 기본값: 16GB RAM을 고려한 16K 컨텍스트.
+        let short = ollama_local_options(&ProviderKind::OllamaLocal, "gemma4:e4b", 2_000).unwrap();
+        assert_eq!(short["num_ctx"], 16_384);
+
+        // 입력이 길어지면 4K 단위로 올린다(16K → 20K).
+        let medium = ollama_local_options(&ProviderKind::OllamaLocal, "gemma4:e4b", 20_000).unwrap();
+        assert_eq!(medium["num_ctx"], 20_480);
+
+        // 상한은 32K를 넘지 않는다.
+        let long = ollama_local_options(&ProviderKind::OllamaLocal, "gemma4:e4b", 200_000).unwrap();
+        assert_eq!(long["num_ctx"], 32_768);
+
+        // 서버 측 대형 컨텍스트를 쓰는 클라우드 모델에는 options를 보내지 않는다.
+        for model in ["gemma4:31b-cloud", "gpt-oss:120b:cloud", "qwen3:cloud"] {
+            assert!(
+                ollama_local_options(&ProviderKind::OllamaLocal, model, 50_000).is_none(),
+                "{model}"
+            );
+        }
+        assert!(
+            ollama_local_options(&ProviderKind::OllamaCloud, "gemma4:31b", 50_000).is_none()
+        );
     }
 }

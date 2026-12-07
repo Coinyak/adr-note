@@ -2221,3 +2221,18 @@
 .criteria-preview summary { cursor: pointer; font-size: 11.5px; color: var(--accent, #6d4aff); }
 .criteria-preview ol { margin: 6px 0 0 18px; padding: 0; display: grid; gap: 3px; }
 .criteria-preview li { font-size: 11.5px; line-height: 1.45; }
+
+.eval-custom-criteria { margin: 0 0 8px; }
+.eval-custom-criteria summary { font-size: 11px; color: var(--ink-soft); }
+.eval-custom-criteria ol,
+.eval-custom-criteria .eval-custom-criteria-body {
+  margin: 6px 0 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+  max-height: 180px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.eval-custom-criteria ol { padding-left: 18px; }

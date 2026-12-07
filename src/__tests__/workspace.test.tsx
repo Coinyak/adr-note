@@ -1135,10 +1135,57 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       expect(status).toHaveTextContent('gemini-4-hydrogen-low');
       expect(status).toHaveTextContent('추론 low');
       expect(status).not.toHaveTextContent('gemini-4-hydrogen-high');
+      expect(container.querySelector('[data-testid="a4-ai-aura"]')).not.toBeInTheDocument();
+      expect(container.querySelector('.a4-sheet')).not.toHaveClass('is-ai-aura-active');
 
       await act(async () => {
         finish({ ok: true, data: { reply: '완료', providerUsed: 'AntigravityCli', phiMasked: true } });
       });
+    } finally {
+      send.mockRestore();
+    }
+  });
+
+  test('가벼운 채팅(hi)에서는 A4 아우라가 켜지지 않고, 첨삭 실행 시에만 A4 아우라가 활성화된다', async () => {
+    const resolvers: Array<(value: tauriBridge.LlmChatSafeResult) => void> = [];
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementation(
+      () => new Promise((resolve) => { resolvers.push(resolve); }),
+    );
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+      const documentBody = container.querySelector<HTMLDivElement>('[data-asec="detail"] .a4-editor')!;
+      documentBody.textContent = '합성 본문입니다.';
+      fireEvent.input(documentBody);
+      fireEvent.blur(documentBody);
+
+      (container.querySelector('#chatInput') as HTMLDivElement).textContent = 'hi';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+
+      await waitFor(() => expect(container.querySelector('.a4-work-status')).toBeInTheDocument());
+      expect(container.querySelector('[data-testid="a4-ai-aura"]')).not.toBeInTheDocument();
+      expect(container.querySelector('.a4-sheet')).not.toHaveClass('is-ai-aura-active');
+
+      await act(async () => {
+        resolvers[0]({ ok: true, data: { reply: '안녕하세요.', providerUsed: 'test', phiMasked: true } });
+      });
+      await waitFor(() => expect(container.querySelector('.a4-work-status')).not.toBeInTheDocument());
+
+      fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+      const editAura = await waitFor(() => {
+        const element = container.querySelector('[data-testid="a4-ai-aura"]');
+        expect(element).toBeInTheDocument();
+        return element as HTMLElement;
+      });
+      expect(editAura).toHaveAttribute('data-aura-activity', 'edit');
+      expect(container.querySelector('.a4-sheet')).toHaveClass('is-ai-aura-active');
+
+      await act(async () => {
+        resolvers[1]({ ok: true, data: { reply: '첨삭 완료\n```adr-update\n{}\n```', providerUsed: 'test', phiMasked: true } });
+      });
+      await waitFor(() => expect(container.querySelector('[data-testid="a4-ai-aura"]')).not.toBeInTheDocument());
+      expect(container.querySelector('.a4-sheet')).not.toHaveClass('is-ai-aura-active');
     } finally {
       send.mockRestore();
     }
@@ -2532,6 +2579,54 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
     await act(async () => { await Promise.resolve(); });
     expect(getTopPolicySelect()).toHaveValue('profile:persist_profile');
     expect(getTopPolicySelect()).not.toHaveValue('strict');
+  });
+
+  test('분석 패널 평가 방식의 사용자 정의 기준은 기본 접힘 상태로 표시되고 클릭 시 펼쳐진다', async () => {
+    const profileA = syntheticProfile({
+      id: 'profile_a',
+      name: '다항목 기준 방식',
+      criteria: '1. -1점 이하 항목은 제외\n2. 0.5시간 이내 발현 확인\n3. 원문에 없는 회복 추정 금지',
+      policy: 'clinical',
+    });
+    const profileB = syntheticProfile({
+      id: 'profile_b',
+      name: '단일 기준 방식',
+      criteria: '단일 문단 긴 평가 기준입니다.',
+      policy: 'clinical',
+    });
+    seedEvaluationProfileSettings([profileA, profileB]);
+    render(<App />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    loadSamplesAndOpenFirstFromHome();
+
+    await openDetailedReportSettings();
+    const savedCard = screen.getByRole('region', { name: '저장된 기존 방식' });
+    fireEvent.click(within(savedCard).getByRole('button', { name: '평가 방식 적용 다항목 기준 방식' }));
+    await waitFor(() => expect(getTopPolicySelect()).toHaveValue('profile:profile_a'));
+    fireEvent.click(screen.getByRole('button', { name: '설정 닫기' }));
+
+    fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+    const details = document.querySelector('details.eval-custom-criteria') as HTMLDetailsElement | null;
+    expect(details).not.toBeNull();
+    expect(details).not.toHaveAttribute('open');
+    const summary = details!.querySelector('summary')!;
+    expect(summary).toHaveTextContent('평가 기준 3개 보기');
+
+    fireEvent.click(summary);
+    expect(details).toHaveAttribute('open');
+    expect(within(details!).getByText('-1점 이하 항목은 제외')).toBeInTheDocument();
+    expect(within(details!).getByText('0.5시간 이내 발현 확인')).toBeInTheDocument();
+    expect(within(details!).getByText('원문에 없는 회복 추정 금지')).toBeInTheDocument();
+
+    const panelSelect = document.querySelector('select.policy-select') as HTMLSelectElement;
+    expect(panelSelect).toBeInTheDocument();
+    fireEvent.change(panelSelect, { target: { value: 'profile:profile_b' } });
+    await waitFor(() => expect(getTopPolicySelect()).toHaveValue('profile:profile_b'));
+
+    const nextDetails = document.querySelector('details.eval-custom-criteria') as HTMLDetailsElement | null;
+    expect(nextDetails).not.toBeNull();
+    expect(nextDetails).not.toHaveAttribute('open');
+    expect(nextDetails!.querySelector('summary')).toHaveTextContent('평가 기준 보기');
   });
 
   test('활성 평가 방식에서 저장만 누르면 기존 기준과 어미를 유지하고, 목록 적용 시 함께 갱신한다', async () => {

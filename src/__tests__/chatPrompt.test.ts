@@ -106,6 +106,20 @@ describe('chatPrompt evidence injection', () => {
     expect(prompt).toContain('제공되지 않은 PMID·DOI·라벨 문구를 임의로 생성하지 않는다');
   });
 
+  test('review keeps the WHO-UMC abbreviation out of the opinion prose', () => {
+    const prompt = buildReportSystemPrompt({
+      history: '',
+      scope: 'review',
+      reportConfig: DEFAULT_REPORT_CONFIG,
+      userRefs: [],
+      pathBCases: [],
+      curCase: syntheticCase,
+    });
+    expect(prompt).toContain('"WHO-UMC" 같은 판정 도구 약어를 직접 노출하지 않는다');
+    expect(prompt).toContain('causality.who');
+    expect(prompt).not.toContain('인과성(WHO-UMC)');
+  });
+
   test('buildReportSystemPrompt instructs natural flowing Korean prose (줄글) for review opinion', () => {
     const prompt = buildReportSystemPrompt({
       history: '',
