@@ -21,7 +21,7 @@ const ACTIVE_DRUG_ACTIONS = ['투여중지', '용량감소', '용량증가'] as 
 type ActiveDrugAction = (typeof ACTIVE_DRUG_ACTIONS)[number];
 
 const ACTION_EVIDENCE_RE: Record<ActiveDrugAction, RegExp> = {
-  투여중지: /(?:투여|복용|약물)?\s*(?:중단|중지|보류)|교체|\b(?:discontinu\w*|stop(?:ped)?|withdraw\w*|hold|d\/c)\b/i,
+  투여중지: /(?:투여|복용|약물)?\s*(?:중단|중지|보류)|교체|(?:약제|약물|처방|약)(?:을|를|로|으로)?\s*(?:변경|교체|전환)(?!\s*(?:없|하지|않))|\b(?:discontinu\w*|stop(?:ped)?|withdraw\w*|hold|d\/c)\b/i,
   용량감소: /(?:감량|용량\s*감소|용량\s*줄임|dose\s*reduc|dose\s*decreas|down[\s-]?titrat|줄여|줄임)/i,
   용량증가: /(?:증량|용량\s*증가|용량\s*늘림|dose\s*increas|up[\s-]?titrat|늘려|늘림)/i,
 };
@@ -60,6 +60,24 @@ function priorRowRecordedAction<T extends DrugRowLike>(
 }
 
 /**
+ * 교체 처방된 제품의 원문 오더 줄에 같은 약물의 다른 표기(성분명 등)가 괄호로 함께 적혀 있으면
+ * 같은 약으로 본다. 예: `Zocor 20mg tab* (simvastatin)` 오더와 AI의 `simvastatin` 조치.
+ * 화살표(`A -> B`) 교체 줄에서 새 약물을 중단으로 오인하지 않도록 괄호 안 표기만 비교한다.
+ */
+function switchPairLineMentionsDrug(source: string, pairFrom: string, drug: string): boolean {
+  const fromKey = drugIdentityToken(pairFrom);
+  if (!fromKey || !drugIdentityToken(drug)) return false;
+  return source.split('\n').some((line) => {
+    const flat = line.toLowerCase().replace(/[^a-z0-9가-힣]+/g, '');
+    if (!flat.includes(fromKey)) return false;
+    for (const match of line.matchAll(/\(([^)]*)\)/g)) {
+      if (sameDrugToken(match[1], drug)) return true;
+    }
+    return false;
+  });
+}
+
+/**
  * 원문(쓰기 본문·EMR)과 기존 표 입력에 근거가 없는 투여중지/용량증감 조치를 비운다.
  * AI가 기록에 없는 `용량증가`·`투여중지`를 만들어 표·검토의견에 확정하는 것을 막는다.
  * 원문에 조치 표현이 있거나 사용자가 이미 표에 같은 조치를 입력한 경우에는 보존한다.
@@ -79,7 +97,10 @@ export function applyRecordedDrugActionGuardrail<T extends DrugRowLike>(
     if (!ACTIVE_DRUG_ACTIONS.includes(action)) return row;
     if (!row.drug.trim()) return row;
     if (rowHasSourceEvidence(source, row.drug, action)) return row;
-    if (action === '투여중지' && switchPairs.some((pair) => sameDrugToken(pair.from, row.drug))) return row;
+    if (action === '투여중지' && switchPairs.some((pair) => (
+      sameDrugToken(pair.from, row.drug) ||
+      (Boolean(pair.date) && switchPairLineMentionsDrug(source, pair.from, row.drug))
+    ))) return row;
     if (priorRowRecordedAction(priorRows, row, action)) return row;
     changed = true;
     warnings.push(

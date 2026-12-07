@@ -98,4 +98,45 @@ describe('기록에 없는 의심약 조치 가드레일', () => {
     expect(stopResult.rows[0].action).toBe('투여중지');
     expect(stopResult.warnings).toEqual([]);
   });
+
+  test('교체 오더에 성분명이 함께 적혀 있으면 성분명 표기의 투여중지를 유지한다', () => {
+    const outpatientSwitchSource = [
+      '외래경과     작성과: 심장내과  (2026-11-27)',
+      '정규 오더 >',
+      '  (1) Zocor 20mg tab* (simvastatin) 1 tab [P.O] 1일 1회',
+      '',
+      '외래경과     작성과: 심장내과  (2026-12-01)',
+      '정규 오더 >',
+      '  (1) Ezetrol 10mg tab (ezetimibe) 1 tab [P.O] 1일 1회',
+    ].join('\n');
+    const result = applyRecordedDrugActionGuardrail(
+      [row('simvastatin', '투여중지')],
+      outpatientSwitchSource,
+    );
+    expect(result.rows[0].action).toBe('투여중지');
+    expect(result.warnings).toEqual([]);
+  });
+
+  test('원문의 약제 변경 표현이 같은 약물과 연결되면 투여중지를 유지한다', () => {
+    const result = applyRecordedDrugActionGuardrail(
+      [row('합성약 A 50mg', '투여중지')],
+      '합성약 A 50mg 투여 후 두통이 발생해 약제 변경 후에도 두통이 지속되었다.',
+    );
+    expect(result.rows[0].action).toBe('투여중지');
+    expect(result.warnings).toEqual([]);
+  });
+
+  test('약제 변경 없음이나 용량 변경은 투여중지 근거로 쓰지 않는다', () => {
+    const noChange = applyRecordedDrugActionGuardrail(
+      [row('합성약 A 50mg', '투여중지')],
+      '합성약 A 50mg 투여 후 두통이 발생했으나 약제 변경 없이 유지하였다.',
+    );
+    expect(noChange.rows[0].action).toBe('');
+
+    const doseChange = applyRecordedDrugActionGuardrail(
+      [row('합성약 A 50mg', '투여중지')],
+      '합성약 A 50mg 용량 변경 후에도 두통이 지속되었다.',
+    );
+    expect(doseChange.rows[0].action).toBe('');
+  });
 });
