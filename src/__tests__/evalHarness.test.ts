@@ -6,6 +6,7 @@ import {
   assertStyleInvariance,
 } from '../../evals/assertions.mjs';
 import { createBlankCase } from '../data/seedCases';
+import { assessAiCausalityUpgrade, checkUnverifiedClinicalClaims } from '../utils/clinicalInvariants';
 import { deriveClinicalFacts, evaluateFactsLocalFallback } from '../utils/evalChecklist';
 import { validateStyleOnlyRewrite } from '../utils/opinionStyle';
 
@@ -264,6 +265,28 @@ describe('Promptfoo assertions & synthetic clinical eval harness', () => {
       const failRes = assertClinicalGuardrails(tc.sampleFailOutput, { vars: tc });
       expect(failRes.pass, `golden-fail:${tc.id}`).toBe(false);
     }
+  });
+
+  it('does not accept AI grade upgrades for golden cases 06 and 08 that the local facts limit to Possible', () => {
+    const limitedFacts = {
+      temporalOk: true,
+      dechallengeImproved: null,
+      concomCanExplain: null,
+      nonDrugExplain: false,
+    };
+    for (const id of ['golden-case-06-arb-headache-history', 'golden-case-08-sedative-propofol-agitation']) {
+      const tc = fixtures.hoyeonGoldenCases.find((item) => item.id === id);
+      expect(tc, id).toBeDefined();
+      expect(tc!.expectedWhoAllowed, id).toContain('Possible');
+      const upgrade = assessAiCausalityUpgrade('Possible (가능함)', 'Probable (상당히 확실함)', limitedFacts);
+      expect(upgrade.blocked, id).toBe(true);
+      expect(upgrade.message, id).toContain('중단 후 호전 여부 미상');
+      expect(checkUnverifiedClinicalClaims(tc!.sourceText, tc!.samplePassOutput.opinion, null), id).toEqual([]);
+    }
+
+    const case06 = fixtures.hoyeonGoldenCases.find((item) => item.id === 'golden-case-06-arb-headache-history')!;
+    const failClaims = checkUnverifiedClinicalClaims(case06.sourceText, case06.sampleFailOutput.opinion, null);
+    expect(failClaims.some((warning) => warning.includes('호전/회복'))).toBe(true);
   });
 
   it('keeps the WHO-UMC abbreviation out of golden opinions while preserving the grade', () => {

@@ -60,6 +60,36 @@ describe('workflow boundaries', () => {
     expect(prepareReviewedCase(final, response.confirmProposals, reviewedAt).pendingProposals).toEqual(final.pendingProposals);
   });
 
+  test('review clears unrecorded drug actions and warns about unsupported recovery claims', () => {
+    const source = { ...createBlankCase(), detail: '합성약 A 복용 후 발진 발생. 이후 경과 기록 없음.' };
+    const response = applyReviewResponse(source, {
+      ok: true,
+      data: {
+        opinion: '합성약 A 중단 후 호전되어 Probable로 평가합니다.',
+        suspectRows: [{
+          drug: '합성약 A',
+          kpicQuery: '',
+          dose: '',
+          doseNote: '',
+          freq: '',
+          interval: '',
+          startDate: '',
+          endDate: '',
+          indication: '',
+          meddraCode: '',
+          action: '투여중지',
+          rechallenge: '',
+          lot: '',
+        }],
+      },
+      cleanReply: '',
+      warnings: [],
+    });
+    expect(response.working.suspectRows[0]?.action).toBe('');
+    expect(response.guardrailWarnings.some((warning) => warning.includes('근거를 확인하지 못해'))).toBe(true);
+    expect(response.guardrailWarnings.some((warning) => warning.includes('호전/회복'))).toBe(true);
+  });
+
   test('writing chat response edits the draft without applying clinical report fields', () => {
     const source = { ...createBlankCase(), detail: '기존 본문', opinion: '기존 검토의견' };
     const result = prepareChatReport(source, 'write', {

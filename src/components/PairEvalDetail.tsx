@@ -5,6 +5,7 @@ import type { CausalityChecklistItem, PairEval } from '../types/adr';
 export const PairEvalGrid: React.FC<{ pe: PairEval }> = ({ pe }) => (
   <div className="pair-eval-grid">
     {pe.source === 'ai' && <div className="pair-eval-cell">AI 추정 · 근거 확인 필요</div>}
+    {pe.gradeConflict && <div className="pair-eval-cell pair-eval-warn">{pe.gradeConflict}</div>}
     <div className="pair-eval-cell"><span className="pair-eval-lbl">WHO-UMC</span><b>{pe.who}</b></div>
     <div className="pair-eval-cell"><span className="pair-eval-lbl">한국형 v2.0</span><b>{pe.kor}</b></div>
     <div className="pair-eval-cell"><span className="pair-eval-lbl">Naranjo</span><b>{pe.naranjo}</b></div>

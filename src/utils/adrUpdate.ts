@@ -1,5 +1,5 @@
 import { isPlaceholderText } from './casePlaceholder';
-import { applyOutpatientEndDateGuardrail, applySwitchDrugConcomGuardrail } from './clinicalRowGuardrails';
+import { applyOutpatientEndDateGuardrail, applyRecordedDrugActionGuardrail, applySwitchDrugConcomGuardrail } from './clinicalRowGuardrails';
 import type { ParsedAdrEdit, ParsedAdrUpdate, ParsedPatientPatch } from './adrResponseParser';
 export { isPlaceholderText } from './casePlaceholder';
 export { parseAdrUpdateResponse } from './adrResponseParser';
@@ -565,8 +565,13 @@ export function buildStructuredProposals(
     ...(data.adrRows ?? []).map((row) => row.startDate),
     ...curCase.adrRows.map((row) => row.startDate),
   ];
+  let actionGuardWarnings: string[] = [];
   if (data.suspectRows) {
-    data = { ...data, suspectRows: applyOutpatientEndDateGuardrail(data.suspectRows, source) };
+    const endDateGuarded = applyOutpatientEndDateGuardrail(data.suspectRows, source);
+    // 원문·기존 표에 근거 없는 투여중지/용량증감 조치는 비우고 사용자 확인 대상으로 남긴다.
+    const actionGuarded = applyRecordedDrugActionGuardrail(endDateGuarded, source, curCase.suspectRows);
+    actionGuardWarnings = actionGuarded.warnings;
+    data = { ...data, suspectRows: actionGuarded.rows };
   }
   let concomRemovedBySwitchGuard = false;
   if (data.concomRows) {
@@ -631,6 +636,7 @@ export function buildStructuredProposals(
   }
   if (data.suspectRows && data.suspectRows.length > 0) {
     const warnText = warnings.filter((w) => w.startsWith('의심약') || w.includes('재투여')).join(' / ');
+    const guardText = actionGuardWarnings.join(' / ');
     proposals.push({
       id: `sp_suspect_${Date.now()}`,
       kind: 'suspect',
@@ -638,7 +644,7 @@ export function buildStructuredProposals(
       summary: data.suspectRows.map((r) => `${r.drug} [${r.action}]`).join(', '),
       payload: { suspectRows: data.suspectRows },
       applied: false,
-      warning: warnText || undefined,
+      warning: [guardText, warnText].filter(Boolean).join(' / ') || undefined,
     });
   }
   if (data.concomRows && (data.concomRows.length > 0 || (concomRemovedBySwitchGuard && curCase.concomRows.length > 0))) {

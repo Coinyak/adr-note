@@ -122,8 +122,8 @@ describe('임상 판정 일관성 가드', () => {
 
   test('같은 (의심약, 이상반응) 쌍은 중복 생성되지 않는다', async () => {
     const c = caseWith({
-      detail: '합성약 E 투여 후 발진이 발생하였다.',
-      adrRows: [{ term: '발진', meddra: '', startDate: '2026-11-01', endDate: '', timeNote: '', outcome: '', sae: '비중대', action: '' }],
+      detail: '합성약 E 투여 후 발진이 발생하였다. 중단 후 발진이 회복되었다.',
+      adrRows: [{ term: '발진', meddra: '', startDate: '2026-11-01', endDate: '', timeNote: '', outcome: '회복됨', sae: '비중대', action: '' }],
       suspectRows: [
         {
           drug: '합성약 E', kpicQuery: '합성약 E', dose: '', doseNote: '', freq: '', interval: '',

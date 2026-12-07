@@ -480,6 +480,7 @@ export function useAiWorkflow({
       let reviewQuestionsStatus: import('../types/adr').QuestionsStatus | 'offline' | 'failed' = opts?.skipAi ? 'offline' : 'failed';
       let changedCount = 0;
       let hasNewAiPairs = false;
+      const guardrailWarnings = new Set<string>();
       // 분리·증상 묶기 제안은 사용자가 카드에서 수락할 때까지 반영하지 않는다.
       let confirmProposals: StructuredProposal[] = [];
       const failedMap = new Map<string, FailedLiteratureTarget>();
@@ -584,6 +585,7 @@ export function useAiWorkflow({
             working = { ...working, editQuestionItems: questions, editQuestions: questions.map(q => q.question), clarificationFacts: [...(working.clarificationFacts || []), ...(parsed.data.facts || [])].filter(f => !!f.evidence && boundedSource.includes(f.evidence)) };
             const review = applyReviewResponse(working, parsed);
             working = review.working;
+            review.guardrailWarnings.forEach((warning) => guardrailWarnings.add(warning));
             changedCount += review.changedCount;
             confirmProposals = review.confirmProposals;
             hasNewAiPairs = review.hasNewAiPairs;
@@ -697,7 +699,7 @@ export function useAiWorkflow({
 
       const pairEvals = finalCase.evalSummary.pairEvals || [];
       const pairLines = pairEvals.map((p, i) =>
-        `(${i + 1}) ${[p.drug, p.term].filter(Boolean).join(' — ')}: WHO-UMC ${shortWhoLabel(p.who)}, 한국형 ${p.kor}, Naranjo ${shortNaranjoScore(p.naranjo)}, ${p.sae}${p.outcome ? ` · ${p.outcome}` : ''}${p.source === 'ai' ? ' · AI 추정, 확인 필요' : ''}`
+        `(${i + 1}) ${[p.drug, p.term].filter(Boolean).join(' — ')}: WHO-UMC ${shortWhoLabel(p.who)}, 한국형 ${p.kor}, Naranjo ${shortNaranjoScore(p.naranjo)}, ${p.sae}${p.outcome ? ` · ${p.outcome}` : ''}${p.source === 'ai' ? ' · AI 추정, 확인 필요' : ''}${p.gradeConflict ? ' · AI 상향 근거 불일치, 규칙 등급 유지' : ''}`
       );
       const summary =
         changedCount > 0 || finalCase.evalSummary.who !== '미평가'
@@ -713,7 +715,10 @@ export function useAiWorkflow({
       const scopeNarrowNote = scopeControl.skipLiterature
         ? '사용자 요청에 따라 남은 문헌 조회를 제외하고 AI·규칙 검토를 완료했습니다.'
         : '';
-      const reviewSummary = [summary, ...pairLines, truncationNotice, partialFailureNote, scopeNarrowNote, finalCase.opinion]
+      const guardrailNote = guardrailWarnings.size > 0
+        ? `⚠ 원문 근거 확인 · ${Array.from(guardrailWarnings).join(' / ')}`
+        : '';
+      const reviewSummary = [summary, ...pairLines, guardrailNote, truncationNotice, partialFailureNote, scopeNarrowNote, finalCase.opinion]
         .filter(Boolean)
         .join('\n\n');
       const reviewMeta = [aiMeta, ...timings].join(' · ');
@@ -732,7 +737,7 @@ export function useAiWorkflow({
           },
         ]);
       }
-      showToast(summary);
+      showToast(guardrailWarnings.size > 0 ? `${summary} · 원문 근거 확인 ${guardrailWarnings.size}건` : summary);
       return {
         ok: !aiConnError && !aiFormatError,
         summary: reviewSummary,
