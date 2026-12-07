@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
 import { PhiConfirmModal } from '../components/PhiConfirmModal';
 import type { LlmConfig, ProviderStatus } from '../types/adr';
@@ -26,6 +26,91 @@ describe('클라우드 이미지 확인 및 로컬 가리기', () => {
     expect(isCloudPhiConfirmNeeded({ ...baseConfig, provider: 'openAiApi' }, statuses, true)).toBe(true);
     expect(isCloudPhiConfirmNeeded({ ...baseConfig, provider: 'ollamaLocal' }, statuses, true)).toBe(false);
     expect(isCloudPhiConfirmNeeded({ ...baseConfig, maskPhiForCloud: false }, statuses, true)).toBe(false);
+    expect(
+      isCloudPhiConfirmNeeded(
+        { ...baseConfig, provider: 'auto', fallbackOrder: ['codexCli', 'ollamaLocal'] },
+        [
+          { id: 'codexCli', label: 'Codex CLI', category: 'subscription_cli', installed: true, available: true, detail: '', models: [] },
+          statuses[1],
+        ],
+        true
+      )
+    ).toBe(false);
+    expect(
+      isCloudPhiConfirmNeeded(
+        { ...baseConfig, provider: 'auto', fallbackOrder: ['codexCli', 'antigravityCli'] },
+        [
+          { id: 'codexCli', label: 'Codex CLI', category: 'subscription_cli', installed: true, available: true, detail: '', models: [] },
+          statuses[0],
+        ],
+        true
+      )
+    ).toBe(true);
+  });
+
+  test('대기 중인 요청이 바뀌면 이전 이미지 가림 영역을 초기화하고, 가림 내보내기 실패 시 전송을 중단한다', async () => {
+    const onConfirm = vi.fn();
+    const img1 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+8kUAAAAASUVORK5CYII=';
+    const img2 = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+    const { rerender } = render(
+      <PhiConfirmModal
+        mode="confirm"
+        actionLabel="요청 1"
+        providerLabel="Google Antigravity CLI"
+        text="첫 번째 본문"
+        patientNames={[]}
+        imagesBase64={[img1]}
+        onCancel={vi.fn()}
+        onConfirm={onConfirm}
+      />
+    );
+    const canvas = screen.getByLabelText('첨부 이미지 1 개인정보 가리기');
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 100,
+      height: 100,
+      right: 100,
+      bottom: 100,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    const imgEl = screen.getByAltText('첨부 이미지 1');
+    Object.defineProperty(imgEl, 'naturalWidth', { configurable: true, value: 100 });
+    Object.defineProperty(imgEl, 'naturalHeight', { configurable: true, value: 100 });
+    fireEvent.load(imgEl);
+
+    const pointer = (type: 'pointerdown' | 'pointermove' | 'pointerup', clientX: number, clientY: number) => {
+      const ev = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY });
+      Object.defineProperty(ev, 'pointerId', { value: 1 });
+      fireEvent(canvas, ev);
+    };
+    pointer('pointerdown', 10, 10);
+    pointer('pointermove', 60, 60);
+    pointer('pointerup', 60, 60);
+    await waitFor(() => expect(screen.getByRole('button', { name: '가림 초기화' })).toBeEnabled());
+
+    fireEvent.click(screen.getByRole('button', { name: '이미지 확인 · 마스킹 적용 후 전송' }));
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('가린 영역을 이미지에 적용하지 못해 전송을 중단했습니다.');
+
+    rerender(
+      <PhiConfirmModal
+        mode="confirm"
+        actionLabel="요청 2"
+        providerLabel="Google Antigravity CLI"
+        text="두 번째 본문"
+        patientNames={[]}
+        imagesBase64={[img2]}
+        onCancel={vi.fn()}
+        onConfirm={onConfirm}
+      />
+    );
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: '가림 초기화' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: '이미지 확인 · 마스킹 적용 후 전송' }));
+    expect(onConfirm).toHaveBeenCalledWith([], [img2]);
   });
 
   test('PhiConfirmModal은 첨부 이미지 확인·가리기 UI를 렌더링하고 확인 시 이미지를 전달한다', () => {

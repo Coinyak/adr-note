@@ -1486,6 +1486,7 @@ export const App: React.FC = () => {
 
       {pendingPhiConfirm && (
         <PhiConfirmModal
+          key={pendingPhiConfirm.requestId ?? 'confirm'}
           mode="confirm"
           actionLabel={pendingPhiConfirm.actionLabel}
           providerLabel={pendingPhiConfirm.providerLabel}

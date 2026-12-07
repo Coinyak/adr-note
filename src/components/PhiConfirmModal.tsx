@@ -166,14 +166,16 @@ export interface PhiConfirmModalProps {
   onConfirm?: (extraMaskTerms: string[], imagesBase64?: string[]) => void;
 }
 
+const EMPTY_STRINGS: string[] = [];
+
 export const PhiConfirmModal: React.FC<PhiConfirmModalProps> = ({
   mode,
   actionLabel,
   providerLabel,
   text,
   patientNames,
-  initialExtraTerms = [],
-  imagesBase64 = [],
+  initialExtraTerms = EMPTY_STRINGS,
+  imagesBase64 = EMPTY_STRINGS,
   onCancel,
   onConfirm,
 }) => {
@@ -184,8 +186,20 @@ export const PhiConfirmModal: React.FC<PhiConfirmModalProps> = ({
   );
   const [showMaskedText, setShowMaskedText] = useState(true);
   const [rectsByImage, setRectsByImage] = useState<Record<number, RedactRect[]>>({});
+  const [exportError, setExportError] = useState<string | null>(null);
   const imageElsRef = useRef<Record<number, HTMLImageElement | null>>({});
   const seqRef = useRef(0);
+
+  const imagesSignature = imagesBase64
+    .map((src) => `${src.length}:${src.slice(0, 32)}:${src.slice(-32)}`)
+    .join('|');
+  const requestSignature = `${mode}\0${actionLabel ?? ''}\0${providerLabel ?? ''}\0${text}\0${imagesSignature}`;
+
+  useEffect(() => {
+    setRectsByImage((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+    setExportError(null);
+    imageElsRef.current = {};
+  }, [requestSignature]);
 
   useEffect(() => {
     const seq = ++seqRef.current;
@@ -211,17 +225,27 @@ export const PhiConfirmModal: React.FC<PhiConfirmModalProps> = ({
   const totalCount = preview.items.reduce((sum, item) => sum + item.count, 0);
   const hasImages = imagesBase64.length > 0;
 
-  const exportConfirmedImages = (): string[] | undefined => {
-    if (!hasImages) return undefined;
-    return imagesBase64.map((src, idx) => {
+  const exportConfirmedImages = (): { ok: true; images?: string[] } | { ok: false } => {
+    if (!hasImages) return { ok: true, images: undefined };
+    const exported: string[] = [];
+    for (let idx = 0; idx < imagesBase64.length; idx += 1) {
+      const src = imagesBase64[idx];
       const rects = rectsByImage[idx] || [];
+      if (!rects.length) {
+        exported.push(src);
+        continue;
+      }
       const img = imageElsRef.current[idx];
-      if (!rects.length || !img || !img.naturalWidth || !img.naturalHeight) return src;
+      if (!img || !img.naturalWidth || !img.naturalHeight) {
+        return { ok: false };
+      }
       const canvas = document.createElement('canvas');
       canvas.width = img.naturalWidth;
       canvas.height = img.naturalHeight;
       const ctx = canvas.getContext('2d');
-      if (!ctx) return src;
+      if (!ctx) {
+        return { ok: false };
+      }
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
       ctx.fillStyle = '#000000';
       for (const r of rects) {
@@ -232,8 +256,9 @@ export const PhiConfirmModal: React.FC<PhiConfirmModalProps> = ({
           Math.max(1, Math.round(r.h * canvas.height))
         );
       }
-      return canvas.toDataURL('image/png');
-    });
+      exported.push(canvas.toDataURL('image/png'));
+    }
+    return { ok: true, images: exported };
   };
 
   return (
@@ -415,11 +440,30 @@ export const PhiConfirmModal: React.FC<PhiConfirmModalProps> = ({
                     index={idx}
                     src={src}
                     rects={rectsByImage[idx] || []}
-                    onChangeRects={(next) => setRectsByImage((prev) => ({ ...prev, [idx]: next }))}
+                    onChangeRects={(next) => {
+                      setExportError(null);
+                      setRectsByImage((prev) => ({ ...prev, [idx]: next }));
+                    }}
                     onImageLoaded={(img) => { imageElsRef.current[idx] = img; }}
                   />
                 ))}
               </div>
+            </div>
+          )}
+
+          {exportError && (
+            <div
+              role="alert"
+              style={{
+                fontSize: 11.5,
+                color: 'var(--danger, #b91c1c)',
+                background: 'var(--danger-soft, rgba(185, 28, 28, 0.08))',
+                border: '1px solid var(--danger, #b91c1c)',
+                borderRadius: 6,
+                padding: '7px 10px',
+              }}
+            >
+              {exportError}
             </div>
           )}
 
@@ -432,7 +476,15 @@ export const PhiConfirmModal: React.FC<PhiConfirmModalProps> = ({
                 <button
                   type="button"
                   className="btn-primary-sm"
-                  onClick={() => onConfirm?.(extraTerms, exportConfirmedImages())}
+                  onClick={() => {
+                    const result = exportConfirmedImages();
+                    if (!result.ok) {
+                      setExportError('가린 영역을 이미지에 적용하지 못해 전송을 중단했습니다. 이미지 로드 후 다시 시도하거나 취소해 주세요.');
+                      return;
+                    }
+                    setExportError(null);
+                    onConfirm?.(extraTerms, result.images);
+                  }}
                 >
                   {hasImages ? '이미지 확인 · 마스킹 적용 후 전송' : '마스킹 적용 후 전송'}
                 </button>

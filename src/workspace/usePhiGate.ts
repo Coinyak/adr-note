@@ -13,6 +13,7 @@ export interface PhiDecision {
 }
 
 export interface PendingPhiConfirm {
+  requestId?: number;
   actionLabel: string;
   providerLabel: string;
   text: string;
@@ -59,6 +60,7 @@ export interface UsePhiGateOptions {
 export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
   const [pendingPhiConfirm, setPendingPhiConfirm] = useState<PendingPhiConfirm | null>(null);
   const pendingPhiResolveRef = useRef<((decision: PhiDecision) => void) | null>(null);
+  const confirmSeqRef = useRef(0);
 
   useEffect(() => () => {
     if (pendingPhiResolveRef.current) {
@@ -97,6 +99,7 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
       pendingPhiResolveRef.current = finish;
       opts.signal?.addEventListener('abort', onAbort, { once: true });
       setPendingPhiConfirm({
+        requestId: ++confirmSeqRef.current,
         actionLabel: opts.actionLabel,
         providerLabel,
         text: opts.previewText,
@@ -151,7 +154,8 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
       userPrompt: opts.userPrompt,
       patientNames: opts.patientNames,
       extraMaskTerms,
-      imagesBase64: [],
+      imagesBase64: finalImages,
+      allowCloudImages,
       proofread: opts.proofread,
       signal: opts.signal,
       onProgress: opts.onProgress,

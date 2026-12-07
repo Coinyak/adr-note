@@ -170,4 +170,45 @@ describe('usePhiGate', () => {
     })).resolves.toEqual({ proceed: true, extraMaskTerms: [] });
     expect(result.current.pendingPhiConfirm).toBeNull();
   });
+
+  test('preserves confirmed images and allowCloudImages across ADR JSON format retries', async () => {
+    const confirmedImg = 'data:image/png;base64,redactedSynthetic';
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe')
+      .mockResolvedValueOnce({
+        ok: true,
+        data: { reply: 'not valid adr-update json', providerUsed: 'antigravity', phiMasked: true },
+      })
+      .mockResolvedValueOnce(okReply);
+    const { result } = renderHook(() => usePhiGate({ llmConfig: cloudLlmConfig, providerStatuses: [] }));
+
+    let request!: ReturnType<typeof result.current.callAiWithAdrJsonRetry>;
+    act(() => {
+      request = result.current.callAiWithAdrJsonRetry({
+        systemPrompt: '합성 시스템',
+        userPrompt: '합성 요청',
+        patientNames: [],
+        imagesBase64: ['data:image/png;base64,originalSynthetic'],
+      });
+    });
+
+    await act(async () => {
+      result.current.resolvePhiConfirmation({
+        proceed: true,
+        extraMaskTerms: [],
+        imagesBase64: [confirmedImg],
+        allowCloudImages: true,
+      });
+      await request;
+    });
+
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      imagesBase64: ['data:image/png;base64,redactedSynthetic'],
+      allowCloudImages: true,
+    }));
+    expect(send).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      imagesBase64: ['data:image/png;base64,redactedSynthetic'],
+      allowCloudImages: true,
+    }));
+  });
 });
