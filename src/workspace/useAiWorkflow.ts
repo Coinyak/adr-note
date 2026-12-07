@@ -547,7 +547,7 @@ export function useAiWorkflow({
         if (truncationNotice) reportProgress(truncationNotice);
         const promptText =
           opts?.userPrompt ||
-          '현재 보고서 내용을 바탕으로 의심약/이상반응 표, 인과성(WHO-UMC), 검토의견을 최종 리뷰해 주세요.';
+          '현재 보고서 내용을 바탕으로 의심약/이상반응 표, 인과성 평가, 검토의견을 최종 리뷰해 주세요.';
         const sys = buildReportSystemPrompt({
           history: '',
           scope: 'review',
@@ -1147,7 +1147,7 @@ export function useAiWorkflow({
           : classifyChatIntent(text, attachments);
     // 인용문·현재 보고서를 가리키는 질문은 의학 용어 포함 여부와 무관하게 문서 맥락을 유지한다.
     const caseContextQuestion = intent === 'question' && refersToCase;
-    const activity = intent !== 'report' ? 'answer' : effectiveScope === 'write' ? 'draft' : effectiveScope;
+    const activity = intent !== 'report' || readOnlyRequest ? 'answer' : effectiveScope === 'write' ? 'draft' : effectiveScope;
     const controller = new AbortController();
     const stopMascotWork = startMascotWork({
       threadId,

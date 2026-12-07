@@ -37,7 +37,7 @@ import { formatDateDigits, formatMeddraKoCode } from '../utils/ruleEngine';
 import { updatePatientInfoValue } from '../utils/patientInfo';
 import { calculateRubyLabelLayout, getRubyNaturalWidth, toRubyCssPixels } from '../utils/rubyLayout';
 import type { WritingDraftResult } from '../utils/a4Writing';
-import { DEFAULT_UI_SETTINGS } from '../utils/aiEffects';
+import { DEFAULT_UI_SETTINGS, isDocumentAuraActivity } from '../utils/aiEffects';
 import { A4AiAura } from './A4AiAura';
 import { A4WritingNotes } from './A4WritingNotes';
 import { A4WritingTools } from './A4WritingTools';
@@ -557,7 +557,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const inlineFixCount = buildRubySegments(curCase.detail, visibleFixes)
     .filter((segment) => segment.kind === 'fix' && !segment.fix.applied).length;
 
-  const auraActive = Boolean(workStatus) && uiSettings.aiAuraStyle !== 'off';
+  const auraActive = isDocumentAuraActivity(workStatus?.activity) && uiSettings.aiAuraStyle !== 'off';
   const sheetClasses = [
     'a4-sheet',
     auraActive ? 'is-ai-aura-active' : '',

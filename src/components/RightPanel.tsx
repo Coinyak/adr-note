@@ -36,6 +36,15 @@ function formatShortSae(sae: string): string {
   return trimmed;
 }
 
+/** 사용자 정의 평가 기준을 줄바꿈 기준으로 분리해 접힘/펼침 목록으로 만든다. */
+function splitCriteriaLines(text: string): string[] {
+  return text
+    .trim()
+    .split(/\n+/)
+    .map((item) => item.replace(/^\s*(?:\d+[.)]\s+|[-*•]\s+)/, '').trim())
+    .filter(Boolean);
+}
+
 /**
  * 사용자 수락 전에는 아무 것도 바꾸지 않는 확인 제안 영역 (보고서 분리 · 증상 묶기).
  * 인과성·중증도 카드 하단에 인라인으로 배치한다.
@@ -619,14 +628,26 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   ))}
                 </select>
               </label>
-              {activeProfile?.criteria?.trim() && (
-                <div
-                  className="eval-custom-criteria"
-                  style={{ fontSize: 11, color: 'var(--ink-soft)', marginBottom: 8, lineHeight: 1.45 }}
-                >
-                  기준: {activeProfile.criteria}
-                </div>
-              )}
+              {activeProfile?.criteria?.trim() && (() => {
+                const items = splitCriteriaLines(activeProfile.criteria);
+                if (items.length === 0) return null;
+                return (
+                  <details key={activeProfile.id} className="eval-custom-criteria criteria-preview">
+                    <summary>
+                      {items.length > 1 ? `평가 기준 ${items.length}개 보기` : '평가 기준 보기'}
+                    </summary>
+                    {items.length > 1 ? (
+                      <ol>
+                        {items.map((item, index) => (
+                          <li key={`${index}-${item.slice(0, 12)}`}>{item}</li>
+                        ))}
+                      </ol>
+                    ) : (
+                      <p className="eval-custom-criteria-body">{items[0]}</p>
+                    )}
+                  </details>
+                );
+              })()}
               <div className="eval-rows">
                 <button type="button" className="eval-row" onClick={() => onOpenEvalModal('who')}>
                   <span className="eval-row-name">

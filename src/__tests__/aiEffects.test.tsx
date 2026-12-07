@@ -5,6 +5,7 @@ import { UiUxSettingsTab } from '../components/UiUxSettingsTab';
 import {
   DEFAULT_UI_SETTINGS,
   createAuraPools,
+  isDocumentAuraActivity,
   normalizeDeskTheme,
   normalizeUiSettings,
   renderAuraFrame,
@@ -197,5 +198,14 @@ describe('aiEffects', () => {
       />,
     );
     expect(screen.queryByTestId('a4-ai-aura')).not.toBeInTheDocument();
+  });
+
+  test('isDocumentAuraActivity allows only draft, edit, and review', () => {
+    expect(isDocumentAuraActivity('draft')).toBe(true);
+    expect(isDocumentAuraActivity('edit')).toBe(true);
+    expect(isDocumentAuraActivity('review')).toBe(true);
+    expect(isDocumentAuraActivity('answer')).toBe(false);
+    expect(isDocumentAuraActivity(undefined)).toBe(false);
+    expect(isDocumentAuraActivity(null)).toBe(false);
   });
 });

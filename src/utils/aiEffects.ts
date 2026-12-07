@@ -2,6 +2,11 @@ import type { AiAuraIntensity, AiAuraStyle, DeskTheme, UiSettings } from '../typ
 
 export type AuraActivity = 'answer' | 'draft' | 'edit' | 'review';
 
+/** A4 문서 내용을 직접 작성·첨삭·리뷰할 때만 용지 아우라를 활성화한다(가벼운 채팅·읽기 전용 답변 제외). */
+export function isDocumentAuraActivity(activity?: AuraActivity | null): boolean {
+  return activity === 'draft' || activity === 'edit' || activity === 'review';
+}
+
 export interface AuraRect {
   x: number;
   y: number;

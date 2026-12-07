@@ -265,4 +265,20 @@ describe('Promptfoo assertions & synthetic clinical eval harness', () => {
       expect(failRes.pass, `golden-fail:${tc.id}`).toBe(false);
     }
   });
+
+  it('keeps the WHO-UMC abbreviation out of golden opinions while preserving the grade', () => {
+    const cases = fixtures.hoyeonGoldenCases.filter((tc) =>
+      (tc.forbiddenTerms ?? []).includes('WHO-UMC'),
+    );
+    expect(cases.length).toBeGreaterThan(0);
+    for (const tc of cases) {
+      const opinion = tc.samplePassOutput.opinion;
+      expect(opinion, tc.id).not.toContain('WHO-UMC');
+      expect(opinion, tc.id).toMatch(
+        /(Certain|Probable|Possible|Unlikely|Conditional|Unassessable)/,
+      );
+      const res = assertClinicalGuardrails(tc.samplePassOutput, { vars: tc });
+      expect(res.pass, `golden-who-abbrev:${tc.id} (${res.reason})`).toBe(true);
+    }
+  });
 });
