@@ -594,6 +594,30 @@ describe('useAiWorkflow', () => {
     expect(updater(makeCase()).detail).toBe('합성 초안 본문');
   });
 
+  test('a summary explicitly targeted at the document body still drafts the report', async () => {
+    const applied = {
+      live: { ok: true, data: { reply: '', providerUsed: 'stub', phiMasked: false } },
+      parsed: {
+        ok: true,
+        cleanReply: '보고서를 작성했습니다.',
+        data: { title: '합성 제목', detail: '합성 초안 본문' },
+        warnings: [],
+      },
+    } as unknown as AdrJsonRetryResult;
+    const callAi = vi.fn(async () => applied);
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe');
+    const { result, updateCaseById } = setup({ callAiWithAdrJsonRetry: callAi });
+
+    await act(async () => {
+      await result.current.handleSendChat('대화 내용을 보고서 본문에 요약해줘', []);
+    });
+
+    expect(send).not.toHaveBeenCalled();
+    expect(callAi).toHaveBeenCalledTimes(1);
+    const updater = updateCaseById.mock.calls[0][1] as (prev: AdrCase) => AdrCase;
+    expect(updater(makeCase()).detail).toBe('합성 초안 본문');
+  });
+
   test('cancelAllWork immediately aborts and clears current-case in-flight work', async () => {
     const pending = deferred<AdrJsonRetryResult>();
     const { result } = setup({ callAiWithAdrJsonRetry: vi.fn(() => pending.promise) });

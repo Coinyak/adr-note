@@ -148,6 +148,40 @@ test('answers consumed by a review stay answered when the review rewrites their 
  expect(reconcileCaseClarifications(source, afterReview, ids).editQuestionItems?.map(q => q.status)).toEqual(['answered', 'answered']);
 });
 
+test('review-applied answers reopen when the final document value conflicts', () => {
+  const base = createBlankCase();
+  base.detail = '약 A 투여 후 발진.';
+  base.suspectRows = [{ drug: '약 A', action: '투여중지', startDate: '2026-11-01', endDate: '' }] as typeof base.suspectRows;
+  base.adrRows = [{ term: '발진', startDate: '2026-11-02', endDate: '', outcome: '회복됨', sae: '비중대', action: '' }] as typeof base.adrRows;
+  base.editQuestionItems = [
+    { id: 'date', question: '발진일?', options: [], slot: 'onset', targetAdr: '발진', targetRowKind: 'adr', targetRowKey: 'adr:0:발진', dateField: 'startDate', status: 'answered', resolved: true, selectedOption: '2026-11-02' },
+    { id: 'sae', question: '중대성?', options: [], slot: 'sae', targetAdr: '발진', targetRowKind: 'adr', status: 'answered', resolved: true, selectedOption: '비중대' },
+    { id: 'action', question: '중단했나요?', options: [{ label: '중단', value: '중단', structuredValue: { kind: 'drug_action' as const, value: 'stopped' as const } }], slot: 'drug_action', targetDrug: '약 A', targetAdr: '발진', status: 'answered', resolved: true, selectedOption: '중단', answerValue: { kind: 'drug_action' as const, value: 'stopped' as const } },
+    { id: 'history', question: '알레르기 병력?', options: [], slot: 'history', status: 'answered', resolved: true, selectedOption: '없음' },
+  ];
+  const ids = normalizeClarificationQuestions(base.editQuestionItems).map(q => q.id);
+  const conflict = {
+    ...base,
+    adrRows: [{ ...base.adrRows[0], startDate: '2026-11-03', sae: '중대 (사망)' }] as typeof base.adrRows,
+    suspectRows: [{ ...base.suspectRows[0], action: '용량변경없음' }] as typeof base.suspectRows,
+  };
+  const conflicted = reconcileCaseClarifications(base, conflict, ids).editQuestionItems || [];
+  const statusOf = (id: string) => conflicted.find(q => q.id === id)?.status;
+  expect(statusOf(ids[0])).toBe('reopened');
+  expect(statusOf(ids[1])).toBe('reopened');
+  expect(statusOf(ids[2])).toBe('reopened');
+  expect(statusOf(ids[3])).toBe('answered');
+  const matching = {
+    ...base,
+    title: '합성 제목',
+    adrRows: [{ ...base.adrRows[0] }] as typeof base.adrRows,
+    suspectRows: [{ ...base.suspectRows[0] }] as typeof base.suspectRows,
+  };
+  expect(reconcileCaseClarifications(base, matching, ids).editQuestionItems?.map(q => q.status)).toEqual([
+    'answered', 'answered', 'answered', 'answered',
+  ]);
+});
+
 test('review gate distinguishes open questions from deferred or answered questions', () => {
  const items = [
   { id: 'a', question: '확인?', options: [], status: 'open' as const },

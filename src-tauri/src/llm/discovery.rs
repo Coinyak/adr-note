@@ -114,8 +114,12 @@ async fn fetch_codex_models(binary: &Path) -> Vec<String> {
         let mut child = crate::background_process::wrap_job(command).spawn()?;
         #[cfg(not(windows))]
         let mut child = command.spawn()?;
-        let mut input = child.stdin().take().ok_or_else(|| std::io::Error::other("Codex 입력 없음"))?;
-        let output = child.stdout().take().ok_or_else(|| std::io::Error::other("Codex 출력 없음"))?;
+        #[cfg(windows)]
+        let (input, output) = (child.stdin().take(), child.stdout().take());
+        #[cfg(not(windows))]
+        let (input, output) = (child.stdin.take(), child.stdout.take());
+        let mut input = input.ok_or_else(|| std::io::Error::other("Codex 입력 없음"))?;
+        let output = output.ok_or_else(|| std::io::Error::other("Codex 출력 없음"))?;
         input.write_all(b"{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"adr_note\",\"version\":\"0.1.0\"}}}\n{\"method\":\"initialized\",\"params\":{}}\n{\"id\":2,\"method\":\"model/list\",\"params\":{}}\n").await?;
         input.flush().await?;
         let mut lines = BufReader::new(output).lines();
