@@ -139,7 +139,7 @@ test('answers consumed by a review stay answered when the review rewrites their 
  source.adrRows = [{ term: '발진' }] as typeof source.adrRows;
  source.editQuestionItems = [
   { id: 'q', question: '중단?', options: [], slot: 'withdrawal', targetDrug: '약 A', targetAdr: '발진', evidenceQuote: source.detail, status: 'answered', resolved: true },
-  { id: 'other', question: '중단 시점?', options: [], slot: 'onset', targetDrug: '약 A', targetAdr: '발진', evidenceQuote: source.detail, status: 'answered', resolved: true },
+  { id: 'other', question: '알레르기 병력?', options: [], slot: 'history', targetDrug: '약 A', targetAdr: '발진', evidenceQuote: source.detail, status: 'answered', resolved: true },
  ];
  const afterReview = { ...source, suspectRows: [{ ...source.suspectRows[0], action: '투여중지' }, source.suspectRows[1]] };
  const ids = normalizeClarificationQuestions(source.editQuestionItems).map(q => q.id);
@@ -159,6 +159,14 @@ test('review-applied answers reopen when the final document value conflicts', ()
     { id: 'action', question: '중단했나요?', options: [{ label: '중단', value: '중단', structuredValue: { kind: 'drug_action' as const, value: 'stopped' as const } }], slot: 'drug_action', targetDrug: '약 A', targetAdr: '발진', status: 'answered', resolved: true, selectedOption: '중단', answerValue: { kind: 'drug_action' as const, value: 'stopped' as const } },
     { id: 'history', question: '알레르기 병력?', options: [], slot: 'history', status: 'answered', resolved: true, selectedOption: '없음' },
   ];
+  base.editQuestionItems.push({
+    id: 'onset_slot', question: '발현일이 언제인가요?', options: [], slot: 'onset',
+    targetAdr: '발진', status: 'answered', resolved: true, selectedOption: '2026-11-02',
+  });
+  base.editQuestionItems.push({
+    id: 'onset_unscoped', question: '발현일이 언제인가요?', options: [], slot: 'onset',
+    status: 'answered', resolved: true, selectedOption: '2026-11-02',
+  });
   const ids = normalizeClarificationQuestions(base.editQuestionItems).map(q => q.id);
   const conflict = {
     ...base,
@@ -171,15 +179,18 @@ test('review-applied answers reopen when the final document value conflicts', ()
   expect(statusOf(ids[1])).toBe('reopened');
   expect(statusOf(ids[2])).toBe('reopened');
   expect(statusOf(ids[3])).toBe('answered');
+  // dateField 없이 onset 슬롯만 있는 질문도 대상 이상반응이 하나면 표의 시작일과 비교한다.
+  expect(statusOf(ids[4])).toBe('reopened');
+  // 대상이 특정되지 않아 비교할 수 없으면 기존 행 변경 감지로 다시 연다.
+  expect(statusOf(ids[5])).toBe('reopened');
   const matching = {
     ...base,
     title: '합성 제목',
     adrRows: [{ ...base.adrRows[0] }] as typeof base.adrRows,
     suspectRows: [{ ...base.suspectRows[0] }] as typeof base.suspectRows,
   };
-  expect(reconcileCaseClarifications(base, matching, ids).editQuestionItems?.map(q => q.status)).toEqual([
-    'answered', 'answered', 'answered', 'answered',
-  ]);
+  const matched = reconcileCaseClarifications(base, matching, ids).editQuestionItems || [];
+  expect(matched.map(q => q.status)).toEqual(['answered', 'answered', 'answered', 'answered', 'answered', 'answered']);
 });
 
 test('review gate distinguishes open questions from deferred or answered questions', () => {

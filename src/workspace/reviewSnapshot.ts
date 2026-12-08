@@ -57,7 +57,15 @@ function finalDateMatches(answer: { kind: 'date'; value: string } | { kind: 'emp
  * `null`은 비교할 문서 대상이 없어 기존처럼 답변을 유지한다.
  */
 export function clarificationAnswerMatchesCase(q: EditQuestionItem, c: AdrCase): boolean | null {
-  if (q.dateField) {
+  // AI가 dateField 없이 onset/exposure 슬롯만 준 질문도, 대상 행이 하나로 특정되면
+  // 표의 시작일과 비교한다. 특정할 수 없거나 답변이 날짜가 아니면 null로 돌려
+  // 호출부가 기존 변경 감지로 판단하게 한다.
+  const inferredDateField = q.dateField ?? (
+    q.slot === 'onset' && q.targetAdr ? 'startDate' :
+    q.slot === 'exposure' && q.targetDrug ? 'startDate' :
+    undefined
+  );
+  if (inferredDateField) {
     const answer = dateAnswerValue(q);
     if (!answer) return null;
     const kind = q.targetRowKind ?? (q.targetAdr ? 'adr' : q.targetDrug ? 'suspect' : undefined);
@@ -65,8 +73,8 @@ export function clarificationAnswerMatchesCase(q: EditQuestionItem, c: AdrCase):
     const rows = kind === 'suspect' ? c.suspectRows : c.adrRows;
     const name = kind === 'suspect' ? q.targetDrug : q.targetAdr;
     const row = findUniqueRow(rows, name);
-    if (!row) return name ? false : null;
-    return finalDateMatches(answer, row[q.dateField] ?? '');
+    if (!row) return q.dateField && name ? false : null;
+    return finalDateMatches(answer, row[inferredDateField] ?? '');
   }
   if (q.slot === 'sae' && q.targetAdr) {
     const row = findUniqueRow(c.adrRows, q.targetAdr);
@@ -132,8 +140,14 @@ export function reconcileCaseClarifications(
     if (!prior || (prior.status !== 'answered' && prior.status !== 'unknown' && prior.status !== 'not_applicable')) return q;
     if (appliedIds.has(q.id)) {
       // 리뷰가 반영한 답변이라도 최종 문서 값이 답변과 충돌하면 다시 확인한다.
-      if (clarificationAnswerMatchesCase(prior, next) !== false) return { ...q, status: prior.status, resolved: prior.resolved };
-      return { ...q, status: 'reopened' as const, resolved: false };
+      const match = clarificationAnswerMatchesCase(prior, next);
+      if (match === true) return { ...q, status: prior.status, resolved: prior.resolved };
+      if (match === false) return { ...q, status: 'reopened' as const, resolved: false };
+      // 날짜 질문을 비교할 수 없으면(대상이 여러 개이거나 답변이 날짜가 아님)
+      // 기존 행 변경 감지에 맡긴다. 그 외 비교 불가 항목은 답변을 유지한다.
+      if (!prior.dateField && prior.slot !== 'onset' && prior.slot !== 'exposure') {
+        return { ...q, status: prior.status, resolved: prior.resolved };
+      }
     }
     return matchingRows(previous, q.targetDrug || '', q.targetAdr || '') !== matchingRows(next, q.targetDrug || '', q.targetAdr || '')
       ? { ...q, status: 'reopened' as const, resolved: false } : q;

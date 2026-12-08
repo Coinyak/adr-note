@@ -618,6 +618,24 @@ describe('useAiWorkflow', () => {
     expect(updater(makeCase()).detail).toBe('합성 초안 본문');
   });
 
+  test('a summary of text written in the body stays in chat without changing the report', async () => {
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: false,
+      offlinePreview: true,
+    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    const callAi = vi.fn();
+    const { result, updateCaseById } = setup({ callAiWithAdrJsonRetry: callAi });
+
+    await act(async () => {
+      await result.current.handleSendChat('본문에 적힌 내용을 요약해줘', []);
+    });
+
+    expect(callAi).not.toHaveBeenCalled();
+    expect(updateCaseById).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0].systemPrompt).toContain('읽기 전용');
+  });
+
   test('cancelAllWork immediately aborts and clears current-case in-flight work', async () => {
     const pending = deferred<AdrJsonRetryResult>();
     const { result } = setup({ callAiWithAdrJsonRetry: vi.fn(() => pending.promise) });
