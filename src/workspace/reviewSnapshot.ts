@@ -60,9 +60,12 @@ export function clarificationAnswerMatchesCase(q: EditQuestionItem, c: AdrCase):
   if (q.dateField) {
     const answer = dateAnswerValue(q);
     if (!answer) return null;
-    const rows = q.targetRowKind === 'suspect' ? c.suspectRows : q.targetRowKind === 'adr' ? c.adrRows : [];
-    const row = q.targetRowKind ? findUniqueRow(rows, q.targetRowKind === 'suspect' ? q.targetDrug : q.targetAdr) : undefined;
-    if (!row) return false;
+    const kind = q.targetRowKind ?? (q.targetAdr ? 'adr' : q.targetDrug ? 'suspect' : undefined);
+    if (!kind) return null;
+    const rows = kind === 'suspect' ? c.suspectRows : c.adrRows;
+    const name = kind === 'suspect' ? q.targetDrug : q.targetAdr;
+    const row = findUniqueRow(rows, name);
+    if (!row) return name ? false : null;
     return finalDateMatches(answer, row[q.dateField] ?? '');
   }
   if (q.slot === 'sae' && q.targetAdr) {
