@@ -193,6 +193,18 @@ test('review-applied answers reopen when the final document value conflicts', ()
   expect(matched.map(q => q.status)).toEqual(['answered', 'answered', 'answered', 'answered', 'answered', 'answered']);
 });
 
+test('exposure questions compare the suspect start date instead of the ADR onset', () => {
+  const source = createBlankCase();
+  source.detail = '약 A 투여 후 발진.';
+  source.suspectRows = [{ drug: '약 A', action: '미상', startDate: '2026-11-03', endDate: '' }] as typeof source.suspectRows;
+  source.adrRows = [{ term: '발진', startDate: '2026-11-02', endDate: '', outcome: '회복됨', sae: '비중대', action: '' }] as typeof source.adrRows;
+  source.editQuestionItems = [{ id: 'exposure', question: '약 A 투여 시작일?', options: [], slot: 'exposure', targetDrug: '약 A', targetAdr: '발진', status: 'answered', resolved: true, selectedOption: '2026-11-02' }];
+  const ids = normalizeClarificationQuestions(source.editQuestionItems).map(q => q.id);
+  // ADR 행은 그대로 두고 의심약 행만 바꿔, 약 시작일(11/3)과 답변(11/2)의 충돌을 확인한다.
+  const changed = { ...source, suspectRows: [{ ...source.suspectRows[0], action: '투여중지' }] as typeof source.suspectRows };
+  expect(reconcileCaseClarifications(source, changed, ids).editQuestionItems?.[0].status).toBe('reopened');
+});
+
 test('review gate distinguishes open questions from deferred or answered questions', () => {
  const items = [
   { id: 'a', question: '확인?', options: [], status: 'open' as const },

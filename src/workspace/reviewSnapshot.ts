@@ -68,7 +68,10 @@ export function clarificationAnswerMatchesCase(q: EditQuestionItem, c: AdrCase):
   if (inferredDateField) {
     const answer = dateAnswerValue(q);
     if (!answer) return null;
-    const kind = q.targetRowKind ?? (q.targetAdr ? 'adr' : q.targetDrug ? 'suspect' : undefined);
+    // exposure는 의심약 시작일, onset은 이상반응 발현일이다. 두 대상이 모두 적혀 있어도
+    // 슬롯에 맞는 행을 골라야 약 시작일과 증상 발현일을 혼동하지 않는다.
+    const slotKind = q.slot === 'exposure' ? 'suspect' : q.slot === 'onset' ? 'adr' : undefined;
+    const kind = q.targetRowKind ?? slotKind ?? (q.targetAdr ? 'adr' : q.targetDrug ? 'suspect' : undefined);
     if (!kind) return null;
     const rows = kind === 'suspect' ? c.suspectRows : c.adrRows;
     const name = kind === 'suspect' ? q.targetDrug : q.targetAdr;

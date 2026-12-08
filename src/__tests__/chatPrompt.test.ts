@@ -69,6 +69,7 @@ describe('chat intent routing for chat-style questions', () => {
     ['대화 내용을 보고서 본문에 요약해줘', 'report'],
     ['본문에 요약해줘', 'report'],
     ['본문에 세 줄로 요약해줘', 'report'],
+    ['본문에 핵심 내용만 요약해줘', 'report'],
     ['본문으로 정리해줘', 'report'],
     ['본문에 적힌 내용을 요약해줘', 'question'],
     ['보고서에 적힌 내용을 요약해줘', 'question'],
