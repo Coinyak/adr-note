@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, test, vi } from 'vitest';
 import { EditQuestionsCard } from '../components/EditQuestionsCard';
 import type { EditQuestionItem } from '../types/adr';
@@ -120,6 +120,19 @@ test('suspect drug options toggle independently and save together', () => {
   fireEvent.click(screen.getByRole('button', { name: '선택 저장' }));
   expect(answer).toHaveBeenCalledWith('q', 'A, B', undefined, 'user', '', ['A', 'B']);
   expect(within(screen.getByRole('button', { name: '직접 입력' })).getByText('3')).toBeInTheDocument();
+});
+
+test('forceCollapsed keeps the floating card minimized until the user expands it', async () => {
+  const answer = vi.fn();
+  const { rerender } = render(<EditQuestionsCard items={[question]} dock collapsible forceCollapsed editBusy={false} onAnswerEditQuestion={answer} />);
+  expect(screen.getByRole('button', { name: '질문 펼치기' })).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.getByText('합성 질문?')).not.toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '질문 펼치기' }));
+  expect(screen.getByText('합성 질문?')).toBeVisible();
+  rerender(<EditQuestionsCard items={[question]} dock collapsible forceCollapsed={false} editBusy={false} onAnswerEditQuestion={answer} />);
+  expect(screen.getByText('합성 질문?')).toBeVisible();
+  rerender(<EditQuestionsCard items={[question]} dock collapsible forceCollapsed editBusy={false} onAnswerEditQuestion={answer} />);
+  await waitFor(() => expect(screen.getByRole('button', { name: '질문 펼치기' })).toHaveAttribute('aria-expanded', 'false'));
 });
 
 test('collapse and expand preserves the direct input draft', () => {

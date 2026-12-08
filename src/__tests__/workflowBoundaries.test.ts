@@ -132,6 +132,22 @@ test('all document mutation paths reopen affected answers without disturbing unr
  expect(withOther.map(q => q.status)).toEqual(['answered', 'reopened']);
 });
 
+test('answers consumed by a review stay answered when the review rewrites their rows', () => {
+ const source = createBlankCase();
+ source.detail = '약 A 투여 후 발진.'; source.rawEmr = source.detail;
+ source.suspectRows = [{ drug: '약 A', action: '미상' }, { drug: '약 B', action: '미상' }] as typeof source.suspectRows;
+ source.adrRows = [{ term: '발진' }] as typeof source.adrRows;
+ source.editQuestionItems = [
+  { id: 'q', question: '중단?', options: [], slot: 'withdrawal', targetDrug: '약 A', targetAdr: '발진', evidenceQuote: source.detail, status: 'answered', resolved: true },
+  { id: 'other', question: '중단 시점?', options: [], slot: 'onset', targetDrug: '약 A', targetAdr: '발진', evidenceQuote: source.detail, status: 'answered', resolved: true },
+ ];
+ const afterReview = { ...source, suspectRows: [{ ...source.suspectRows[0], action: '투여중지' }, source.suspectRows[1]] };
+ const ids = normalizeClarificationQuestions(source.editQuestionItems).map(q => q.id);
+ expect(reconcileCaseClarifications(source, afterReview).editQuestionItems?.map(q => q.status)).toEqual(['reopened', 'reopened']);
+ expect(reconcileCaseClarifications(source, afterReview, ids[0]).editQuestionItems?.map(q => q.status)).toEqual(['answered', 'reopened']);
+ expect(reconcileCaseClarifications(source, afterReview, ids).editQuestionItems?.map(q => q.status)).toEqual(['answered', 'answered']);
+});
+
 test('review gate distinguishes open questions from deferred or answered questions', () => {
  const items = [
   { id: 'a', question: '확인?', options: [], status: 'open' as const },

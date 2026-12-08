@@ -164,7 +164,7 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
     targetId: string,
     updater: (prev: AdrCase) => AdrCase,
     pushUndo = false,
-    appliedQuestionId?: string
+    appliedQuestionId?: string | readonly string[]
   ) => {
     if (pushUndo) {
       const currentTarget = casesRef.current.find((c) => c.id === targetId);
@@ -201,7 +201,7 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
     );
   };
 
-  const updateCurCase = (updater: (prev: AdrCase) => AdrCase, pushUndo = false, appliedQuestionId?: string) => {
+  const updateCurCase = (updater: (prev: AdrCase) => AdrCase, pushUndo = false, appliedQuestionId?: string | readonly string[]) => {
     updateCaseById(curCase.id, updater, pushUndo, appliedQuestionId);
   };
 

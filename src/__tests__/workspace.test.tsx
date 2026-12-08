@@ -5032,6 +5032,8 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       expect(within(rightPane).getByText('상단 의심약 표기와 본문 처방 중 어떤 제품명이 맞나요?')).toBeInTheDocument();
       const dock = container.querySelector('.a4-clarification-dock') as HTMLElement;
       expect(dock).not.toBeNull();
+      const expandDock = within(dock).queryByRole('button', { name: '질문 펼치기' });
+      if (expandDock) fireEvent.click(expandDock);
       expect(within(dock).getByText('1/1')).toBeInTheDocument();
       fireEvent.click(within(dock).getByRole('button', { name: '직접 입력' }));
       const draft = within(dock).getByRole('textbox', { name: /직접 입력/ });
@@ -5103,6 +5105,9 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       fireEvent.blur(editor);
       fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
       const getDock = () => container.querySelector('.a4-clarification-dock') as HTMLElement;
+      await waitFor(() => expect(getDock()).not.toBeNull());
+      const expandDock = within(getDock()).queryByRole('button', { name: '질문 펼치기' });
+      if (expandDock) fireEvent.click(expandDock);
       await waitFor(() => expect(within(getDock()).getByText('1/2')).toBeInTheDocument());
       const dock = getDock();
       const pane = document.getElementById('rightPane') as HTMLElement;
@@ -5155,6 +5160,9 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
 
       fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
       const getDock = () => container.querySelector('.a4-clarification-dock') as HTMLElement;
+      await waitFor(() => expect(getDock()).not.toBeNull());
+      const expandDock = within(getDock()).queryByRole('button', { name: '질문 펼치기' });
+      if (expandDock) fireEvent.click(expandDock);
       await waitFor(() => expect(within(getDock()).getByText('1/2')).toBeInTheDocument());
 
       fireEvent.click(within(getDock()).getByRole('button', { name: '호전됨' }));

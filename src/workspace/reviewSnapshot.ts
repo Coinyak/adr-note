@@ -20,11 +20,20 @@ export function captureReviewSnapshot(source: AdrCase): (current: AdrCase) => bo
 }
 
 /** Reopen prior answers affected by edits from any document mutation path. */
-export function reconcileCaseClarifications(previous: AdrCase, next: AdrCase, appliedQuestionId?: string, todayIso: string = getTodayIsoLocal()): AdrCase {
+export function reconcileCaseClarifications(
+  previous: AdrCase,
+  next: AdrCase,
+  appliedQuestionId?: string | readonly string[],
+  todayIso: string = getTodayIsoLocal(),
+): AdrCase {
   const stripMeddra = (rows: AdrCase['adrRows']) => rows.map(({ meddra: _meddra, meddraLabel: _label, ...rest }) => rest);
   if (previous.detail === next.detail && previous.rawEmr === next.rawEmr && JSON.stringify([previous.suspectRows, previous.concomRows, stripMeddra(previous.adrRows)]) === JSON.stringify([next.suspectRows, next.concomRows, stripMeddra(next.adrRows)])) return next;
   const before = normalizeClarificationQuestions(previous.editQuestionItems, previous.editQuestions);
   if (!before.length) return next;
+  // 수동 적용이나 리뷰가 실제로 사용한 답변은 그 결과로 문서가 바뀌어도 다시 열지 않는다.
+  const appliedIds = new Set(
+    typeof appliedQuestionId === 'string' ? [appliedQuestionId] : appliedQuestionId ?? [],
+  );
   let questions = normalizeClarificationQuestions(next.editQuestionItems, next.editQuestions);
   for (const field of ['detail', 'rawEmr'] as const) {
     questions = reconcileClarificationsForDocumentChange(questions, previous[field], next[field]).questions;
@@ -37,7 +46,7 @@ export function reconcileCaseClarifications(previous: AdrCase, next: AdrCase, ap
   questions = questions.map(q => {
     const prior = before.find(item => item.id === q.id);
     if (!prior || (prior.status !== 'answered' && prior.status !== 'unknown' && prior.status !== 'not_applicable')) return q;
-    if (q.id === appliedQuestionId && prior.status === 'answered') return { ...q, status: prior.status, resolved: prior.resolved };
+    if (appliedIds.has(q.id)) return { ...q, status: prior.status, resolved: prior.resolved };
     return matchingRows(previous, q.targetDrug || '', q.targetAdr || '') !== matchingRows(next, q.targetDrug || '', q.targetAdr || '')
       ? { ...q, status: 'reopened' as const, resolved: false } : q;
   });

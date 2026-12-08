@@ -117,7 +117,7 @@ export interface UseAiWorkflowOptions {
   curCase: AdrCase;
   curCaseIdRef: { current: string };
   getCaseById: (id: string) => AdrCase | undefined;
-  updateCaseById: (id: string, updater: (prev: AdrCase) => AdrCase, pushUndo?: boolean) => void;
+  updateCaseById: (id: string, updater: (prev: AdrCase) => AdrCase, pushUndo?: boolean, appliedQuestionId?: string | readonly string[]) => void;
   policy: PolicyMode;
   reportConfig: ReportConfig;
   userRefs: UserRefItem[];
@@ -691,11 +691,15 @@ export function useAiWorkflow({
       finalCase.reviewedHash = computeReviewHash(finalCase);
       finalCase.clarificationCoverage = { ...finalCase.clarificationCoverage, review: { basis: clarificationBasis(finalCase), requestBasis: clarificationBasis(snap), status: reviewQuestionsStatus } };
       finalCase.clarificationEnding = undefined;
+      // 리뷰가 실제로 사용한 답변은 리뷰 결과로 표·본문이 바뀌어도 다시 열지 않는다.
+      const reviewedAnswerIds = normalizeClarificationQuestions(working.editQuestionItems, working.editQuestions)
+        .filter(q => q.status === 'answered' || q.status === 'unknown' || q.status === 'not_applicable')
+        .map(q => q.id);
       updateCaseById(snap.id, (current) => (
         isLatestReviewRequest() && !hasReviewSnapshotChanged(current)
           ? { ...finalCase, writingNotes: current.writingNotes }
           : current
-      ));
+      ), false, reviewedAnswerIds);
 
       const pairEvals = finalCase.evalSummary.pairEvals || [];
       const pairLines = pairEvals.map((p, i) =>

@@ -59,6 +59,37 @@ mod tests {
         );
     }
 
+    #[test]
+    fn all_process_commands_use_background_process_helper() {
+        fn check_dir(dir: &std::path::Path, violations: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    check_dir(&path, violations);
+                } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs")
+                    && path.file_name().and_then(|name| name.to_str()) != Some("background_process.rs")
+                {
+                    let source = std::fs::read_to_string(&path).unwrap();
+                    // 새 프로세스는 반드시 CREATE_NO_WINDOW가 설정된 helper로 만들어야 한다.
+                    if source.contains("Command::new(")
+                        || source.contains("std::process::Command")
+                        || source.contains("tokio::process::Command::new")
+                    {
+                        violations.push(path.display().to_string());
+                    }
+                }
+            }
+        }
+
+        let mut violations = Vec::new();
+        let src_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        check_dir(&src_dir, &mut violations);
+        assert!(
+            violations.is_empty(),
+            "All subprocess commands must use background_process::command: {violations:?}"
+        );
+    }
+
     #[cfg(windows)]
     #[tokio::test]
     async fn background_process_has_no_console_and_keeps_output() {
