@@ -5,8 +5,9 @@ pub(crate) fn configure(args: &mut Vec<String>, effort: &str, mcp_names: &[Strin
     if mcp_names.iter().any(|name| name.is_empty() || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')) {
         return Err("Codex 도구 설정을 안전하게 비활성화할 수 없습니다.");
     }
+    // shell_tool·unified_exec은 모든 Codex 호출의 기본 인자에서 이미 비활성화한다.
     let mut options = vec![
-        "--ephemeral", "--disable", "shell_tool", "--disable", "unified_exec",
+        "--ephemeral",
         "--disable", "apps", "--disable", "plugins", "--disable", "code_mode_host",
         "-c", "web_search=\"disabled\"",
     ].into_iter().map(String::from).collect::<Vec<_>>();

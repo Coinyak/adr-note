@@ -7,6 +7,29 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
+/// On Windows, npm/CLI installers place a POSIX shell script (`claude`, `gemini`)
+/// next to the real `*.cmd`/`*.exe` launcher. Prefer the Windows launcher so the
+/// app never tries to execute a shebang script as a native binary.
+#[cfg(windows)]
+fn windows_binary_in_dir(dir: &Path, bin: &str) -> Option<PathBuf> {
+    for ext in ["exe", "cmd", "bat"] {
+        let path = dir.join(format!("{bin}.{ext}"));
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    let bare = dir.join(bin);
+    is_pe_executable(&bare).then_some(bare)
+}
+
+#[cfg(windows)]
+fn is_pe_executable(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut file) = std::fs::File::open(path) else { return false };
+    let mut magic = [0u8; 2];
+    file.read_exact(&mut magic).is_ok() && &magic == b"MZ"
+}
+
 pub(super) fn resolve_binary(bin: &str) -> Option<PathBuf> {
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
@@ -30,25 +53,30 @@ pub(super) fn resolve_binary(bin: &str) -> Option<PathBuf> {
         Some(PathBuf::from("/usr/local/bin").join(bin)),
     ]);
     for c in candidates.flatten() {
+        #[cfg(windows)]
+        {
+            if let (Some(dir), Some(name)) = (c.parent(), c.file_name().and_then(|n| n.to_str())) {
+                if let Some(found) = windows_binary_in_dir(dir, name) {
+                    return Some(found);
+                }
+            }
+        }
+        #[cfg(not(windows))]
         if c.exists() {
             return Some(c);
         }
     }
     if let Ok(path_var) = std::env::var("PATH") {
         for dir in std::env::split_paths(&path_var) {
-            let p = dir.join(bin);
-            if p.exists() {
-                return Some(p);
-            }
             #[cfg(windows)]
+            if let Some(found) = windows_binary_in_dir(&dir, bin) {
+                return Some(found);
+            }
+            #[cfg(not(windows))]
             {
-                let p_exe = dir.join(format!("{bin}.exe"));
-                if p_exe.exists() {
-                    return Some(p_exe);
-                }
-                let p_cmd = dir.join(format!("{bin}.cmd"));
-                if p_cmd.exists() {
-                    return Some(p_cmd);
+                let p = dir.join(bin);
+                if p.exists() {
+                    return Some(p);
                 }
             }
         }
@@ -78,11 +106,20 @@ pub async fn login_codex() -> Result<(), String> {
 
 async fn fetch_codex_models(binary: &Path) -> Vec<String> {
     let run = async {
-        let mut child = crate::background_process::command(binary).arg("app-server")
+        let mut command = crate::background_process::command(binary);
+        command.arg("app-server")
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
-            .kill_on_drop(true).spawn()?;
-        let mut input = child.stdin.take().ok_or_else(|| std::io::Error::other("Codex 입력 없음"))?;
-        let output = child.stdout.take().ok_or_else(|| std::io::Error::other("Codex 출력 없음"))?;
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        let mut child = crate::background_process::wrap_job(command).spawn()?;
+        #[cfg(not(windows))]
+        let mut child = command.spawn()?;
+        #[cfg(windows)]
+        let (input, output) = (child.stdin().take(), child.stdout().take());
+        #[cfg(not(windows))]
+        let (input, output) = (child.stdin.take(), child.stdout.take());
+        let mut input = input.ok_or_else(|| std::io::Error::other("Codex 입력 없음"))?;
+        let output = output.ok_or_else(|| std::io::Error::other("Codex 출력 없음"))?;
         input.write_all(b"{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"adr_note\",\"version\":\"0.1.0\"}}}\n{\"method\":\"initialized\",\"params\":{}}\n{\"id\":2,\"method\":\"model/list\",\"params\":{}}\n").await?;
         input.flush().await?;
         let mut lines = BufReader::new(output).lines();
@@ -686,6 +723,25 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn prefers_windows_launchers_over_posix_shell_scripts() {
+        let dir = std::env::temp_dir().join(format!("adr-bin-resolve-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("synth-cli"), "#!/bin/sh\necho posix\n").unwrap();
+        assert_eq!(windows_binary_in_dir(&dir, "synth-cli"), None);
+        std::fs::write(dir.join("synth-cli.cmd"), "@echo off\n").unwrap();
+        assert_eq!(windows_binary_in_dir(&dir, "synth-cli"), Some(dir.join("synth-cli.cmd")));
+        std::fs::write(dir.join("synth-cli.exe"), b"MZ-synthetic").unwrap();
+        assert_eq!(windows_binary_in_dir(&dir, "synth-cli"), Some(dir.join("synth-cli.exe")));
+
+        let bare = dir.join("synth-bare");
+        std::fs::write(&bare, b"MZ-synthetic-bare").unwrap();
+        assert_eq!(windows_binary_in_dir(&dir, "synth-bare"), Some(bare));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn parses_antigravity_models_tsv_output() {

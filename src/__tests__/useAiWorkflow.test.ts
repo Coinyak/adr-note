@@ -6,6 +6,7 @@ import type { AdrCase, ChatScope, ChatThread, LlmConfig, PolicyMode, ReportConfi
 import { DEFAULT_WRITING_SETTINGS } from '../utils/a4Writing';
 import { isChatOnlyRequest } from '../utils/chatActions';
 import { isMedicalQuestion } from '../utils/medicalSources';
+import { normalizeClarificationQuestions } from '../workspace/clarification';
 import { useAiWorkflow, type UseAiWorkflowOptions } from '../workspace/useAiWorkflow';
 import type { AdrJsonRetryResult } from '../workspace/usePhiGate';
 
@@ -87,6 +88,7 @@ function setup(overrides: Partial<UseAiWorkflowOptions> = {}) {
     _id: string,
     _updater: (prev: AdrCase) => AdrCase,
     _pushUndo?: boolean,
+    _appliedQuestionId?: string | readonly string[],
   ) => {});
   const showToast = vi.fn((_message: string) => {});
   const fetchEvidenceForCase = vi.fn(async () => ({
@@ -234,6 +236,31 @@ describe('useAiWorkflow', () => {
 
     expect(requestPhi).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ extraMaskTerms: ['합성어'] }));
+  });
+
+  test('review passes answered question ids used by the review to the final update', async () => {
+    const curCase = makeCase({
+      editQuestionItems: [{
+        id: 'q_answered',
+        question: '중단?',
+        options: [],
+        slot: 'withdrawal',
+        targetDrug: '합성약 A',
+        targetAdr: '발진',
+        status: 'answered',
+        resolved: true,
+        selectedOption: '예',
+      }],
+    });
+    const { result, updateCaseById } = setup({ curCase });
+
+    await act(async () => {
+      await result.current.runReview({ skipAi: true });
+    });
+
+    const answeredId = normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions)[0].id;
+    const finalCall = updateCaseById.mock.calls.find((call) => call.length >= 4) as unknown[] | undefined;
+    expect(finalCall?.[3]).toEqual(expect.arrayContaining([answeredId]));
   });
 
   test('ignores a review result after the current case changed', async () => {
@@ -476,6 +503,137 @@ describe('useAiWorkflow', () => {
     expect(callAi).not.toHaveBeenCalled();
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0][0].systemPrompt).toContain('일반 질문이다');
+  });
+
+  test('a chat summary request answers in chat instead of drafting the report', async () => {
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: false,
+      offlinePreview: true,
+    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    const callAi = vi.fn();
+    const { result, updateCaseById } = setup({ callAiWithAdrJsonRetry: callAi });
+
+    await act(async () => {
+      await result.current.handleSendChat('지금까지 대화 내용 요약해줘', []);
+    });
+
+    expect(callAi).not.toHaveBeenCalled();
+    expect(updateCaseById).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0].systemPrompt).toContain('일반 질문이다');
+  });
+
+  test('a three-line summary naming the current report stays read-only', async () => {
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: false,
+      offlinePreview: true,
+    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    const callAi = vi.fn();
+    const { result, updateCaseById } = setup({ callAiWithAdrJsonRetry: callAi });
+
+    await act(async () => {
+      await result.current.handleSendChat('현재 보고서의 내용을 세 줄로 요약해줘', []);
+    });
+
+    expect(callAi).not.toHaveBeenCalled();
+    expect(updateCaseById).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0].systemPrompt).toContain('읽기 전용');
+  });
+
+  test('a chat summary request in review scope does not run a full review', async () => {
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: false,
+      offlinePreview: true,
+    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    const callAi = vi.fn();
+    const fetchEvidenceForCase = vi.fn(async () => ({
+      items: [],
+      caseId: 'case_synthetic',
+      requestId: 0,
+      queriedKeys: [],
+      failedTargets: [],
+    }));
+    const { result } = setup({
+      chatScope: 'review',
+      callAiWithAdrJsonRetry: callAi,
+      fetchEvidenceForCase,
+    });
+
+    await act(async () => {
+      await result.current.handleSendChat('현재 보고서의 내용을 세 줄로 요약해줘', []);
+    });
+
+    expect(callAi).not.toHaveBeenCalled();
+    expect(fetchEvidenceForCase).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0].systemPrompt).toContain('읽기 전용');
+  });
+
+  test('an explicit document write request still drafts the report', async () => {
+    const applied = {
+      live: { ok: true, data: { reply: '', providerUsed: 'stub', phiMasked: false } },
+      parsed: {
+        ok: true,
+        cleanReply: '보고서를 작성했습니다.',
+        data: { title: '합성 제목', detail: '합성 초안 본문' },
+        warnings: [],
+      },
+    } as unknown as AdrJsonRetryResult;
+    const callAi = vi.fn(async () => applied);
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe');
+    const { result, updateCaseById } = setup({ callAiWithAdrJsonRetry: callAi });
+
+    await act(async () => {
+      await result.current.handleSendChat('ADR 보고서를 작성해줘', []);
+    });
+
+    expect(send).not.toHaveBeenCalled();
+    expect(callAi).toHaveBeenCalledTimes(1);
+    const updater = updateCaseById.mock.calls[0][1] as (prev: AdrCase) => AdrCase;
+    expect(updater(makeCase()).detail).toBe('합성 초안 본문');
+  });
+
+  test('a summary explicitly targeted at the document body still drafts the report', async () => {
+    const applied = {
+      live: { ok: true, data: { reply: '', providerUsed: 'stub', phiMasked: false } },
+      parsed: {
+        ok: true,
+        cleanReply: '보고서를 작성했습니다.',
+        data: { title: '합성 제목', detail: '합성 초안 본문' },
+        warnings: [],
+      },
+    } as unknown as AdrJsonRetryResult;
+    const callAi = vi.fn(async () => applied);
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe');
+    const { result, updateCaseById } = setup({ callAiWithAdrJsonRetry: callAi });
+
+    await act(async () => {
+      await result.current.handleSendChat('대화 내용을 보고서 본문에 요약해줘', []);
+    });
+
+    expect(send).not.toHaveBeenCalled();
+    expect(callAi).toHaveBeenCalledTimes(1);
+    const updater = updateCaseById.mock.calls[0][1] as (prev: AdrCase) => AdrCase;
+    expect(updater(makeCase()).detail).toBe('합성 초안 본문');
+  });
+
+  test('a summary of text written in the body stays in chat without changing the report', async () => {
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: false,
+      offlinePreview: true,
+    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    const callAi = vi.fn();
+    const { result, updateCaseById } = setup({ callAiWithAdrJsonRetry: callAi });
+
+    await act(async () => {
+      await result.current.handleSendChat('본문에 적힌 내용을 요약해줘', []);
+    });
+
+    expect(callAi).not.toHaveBeenCalled();
+    expect(updateCaseById).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0].systemPrompt).toContain('읽기 전용');
   });
 
   test('cancelAllWork immediately aborts and clears current-case in-flight work', async () => {

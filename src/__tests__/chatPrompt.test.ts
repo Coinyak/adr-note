@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import type { AdrCase, LiteratureItem } from '../types/adr';
-import { buildReportSystemPrompt, formatOfficialEvidenceBlock } from '../utils/chatPrompt';
+import { buildReportSystemPrompt, classifyChatIntent, formatOfficialEvidenceBlock } from '../utils/chatPrompt';
 
 const syntheticCase: AdrCase = {
   id: 'syn-1',
@@ -56,6 +56,41 @@ const syntheticCase: AdrCase = {
   meddra: [],
   lastStep: 3,
 };
+
+describe('chat intent routing for chat-style questions', () => {
+  test.each([
+    ['지금까지 대화 내용 요약해줘', 'question'],
+    ['현재 보고서의 내용을 세 줄로 요약해줘', 'question'],
+    ['이 환자 케이스 정리해줘', 'question'],
+    ['발진의 일반적인 원인 약물에는 어떤 것이 있어?', 'question'],
+    ['리뷰 결과가 어때?', 'question'],
+    ['이 내용으로 ADR 보고서 초안을 작성해줘', 'report'],
+    ['본문에 반영해줘', 'report'],
+    ['대화 내용을 보고서 본문에 요약해줘', 'report'],
+    ['본문에 요약해줘', 'report'],
+    ['본문에 세 줄로 요약해줘', 'report'],
+    ['본문에 핵심 내용만 요약해줘', 'report'],
+    ['본문으로 정리해줘', 'report'],
+    ['본문에 적힌 내용을 요약해줘', 'question'],
+    ['보고서에 적힌 내용을 요약해줘', 'question'],
+    ['본문에 있는 내용을 요약해줘', 'question'],
+    ['이 보고서를 검토해줘', 'report'],
+    ['EMR 정리해서 보고서 작성해줘', 'report'],
+    ['첨삭 진행해줘', 'report'],
+  ] as const)('%s → %s', (text, intent) => {
+    expect(classifyChatIntent(text)).toBe(intent);
+  });
+
+  test('long clinical paste without a question cue still uses the report path', () => {
+    const emr = '2026-11-01 내원. 합성약 A 투여 시작. 2026-11-02 두드러기 발생. 합성약 A 중단. 항히스타민제 투여 후 호전. '.repeat(12);
+    expect(emr.length).toBeGreaterThan(300);
+    expect(classifyChatIntent(emr)).toBe('report');
+  });
+
+  test('attachments keep the explicit report path', () => {
+    expect(classifyChatIntent('정리해줘', ['파일: emr.txt'])).toBe('report');
+  });
+});
 
 describe('chatPrompt evidence injection', () => {
   test('formatOfficialEvidenceBlock distinguishes verified excerpts from link-only fallbacks', () => {

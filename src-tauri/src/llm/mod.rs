@@ -140,6 +140,12 @@ pub fn build_cli_args_with_options(
                 "--sandbox".into(),
                 "read-only".into(),
                 "--skip-git-repo-check".into(),
+                // 보고서 검토에는 셸·통합 실행 도구가 필요 없다. 이 도구가 명령을
+                // 실행하면 Windows에서 콘솔 창이 열릴 수 있으므로 모든 호출에서 끈다.
+                "--disable".into(),
+                "shell_tool".into(),
+                "--disable".into(),
+                "unified_exec".into(),
             ];
             if !m.is_empty() {
                 args.push("-m".into());
@@ -169,7 +175,10 @@ pub fn build_cli_args_with_options(
             Some(("claude".into(), args))
         }
         ProviderKind::GeminiCli => {
-            let mut args = Vec::new();
+            // 비대화형 실행에서 도구·셸 명령이 자동 실행되어 콘솔 창이 뜨지 않도록
+            // 읽기 전용 승인 모드를 강제한다. `--sandbox`는 Windows에 docker/podman이
+            // 없으면 CLI 자체가 종료되므로 사용하지 않는다.
+            let mut args = vec!["--approval-mode".into(), "plan".into()];
             if !m.is_empty() {
                 args.push("-m".into());
                 args.push(m.into());
@@ -602,6 +611,10 @@ mod tests {
         assert_eq!(bin, "claude");
         assert!(args.iter().any(|a| a == "-p" || a == "--print"));
         assert!(args.iter().any(|a| a.contains("tools")));
+
+        let (_, codex_args) = build_cli_args(&ProviderKind::CodexCli, "hello").unwrap();
+        assert!(codex_args.windows(2).any(|w| w == ["--disable", "shell_tool"]));
+        assert!(codex_args.windows(2).any(|w| w == ["--disable", "unified_exec"]));
     }
 
     #[test]
@@ -636,7 +649,7 @@ mod tests {
                 .unwrap();
         assert_eq!(
             gemini_args,
-            vec!["-m", "gemini-2.5-pro", "-p", "prompt"]
+            vec!["--approval-mode", "plan", "-m", "gemini-2.5-pro", "-p", "prompt"]
         );
 
         let (_, effort_args) =

@@ -1,4 +1,5 @@
 import type { AdrCase, ChatScope, PathBCase, ReasoningEffort, ReportConfig, UserRefItem } from '../types/adr';
+import { looksLikeLongClinicalPaste } from './chatActions';
 import { buildDeterministicTemporalFacts } from './clinicalInvariants';
 import { deriveClinicalFacts, hasExplicitRecoveryEvidence } from './evalChecklist';
 import { getActiveEvaluationProfile } from './reportConfig';
@@ -90,6 +91,17 @@ const CASUAL_RE =
 const REPORT_ACTION_RE =
   /(보고서|상세내용|검토의견|초안|첨삭|리뷰|검토해|교정|다듬|고쳐|수정|반영|작성|정리|요약|평가해|판정|인과성\s*평가|이\s*(사례|케이스|환자|보고서)|EMR|경과기록)/i;
 
+/**
+ * 문서를 실제로 만들거나 고치라는 요청. `정리·요약·설명`처럼 채팅 답변으로도
+ * 끝날 수 있는 표현과 구분해, 단순 질문이 A4 작성이나 전체 리뷰로 새지 않게 한다.
+ */
+const DOCUMENT_WRITE_ACTION_RE =
+  /(?:(?:본문|보고서|문서|상세내용|검토의견)(?:에|으로)(?:(?!적힌|쓰인|작성된|기록된|있는|담긴|나온)[^.\n]){0,20}(?:요약|정리|써|쓰|작성|반영|넣|적용|수정|다듬|고쳐|채워|만들|추가)|(?:본문|보고서|상세내용|검토의견|문서|표)(?:에|의|를|로)?[^.\n]{0,24}(?:반영|작성|써|쓰|넣|적용|수정|고쳐|다듬|채워|만들|추가)|(?:초안|보고서)[^.\n]{0,12}(?:작성|만들|써|쓰)|(?:반영|적용|수정|고쳐|다듬|채워|작성|만들)(?:해|하)\s*(?:줘|주세요|주십시오)|(?:첨삭|리뷰|검토|평가|판정)(?:를|을)?\s*(?:해|진행|실행|시작|돌려))/;
+
+/** 채팅 답변을 기대하는 질문·요약 요청. 긴 임상 붙여넣기는 별도 경로를 유지한다. */
+const CHAT_QUESTION_RE =
+  /(?:\?|？)\s*$|(?:뭐야|뭔가요|무엇|뭐지|알려|보여\s*줘|보여줄래|설명|어떻게|왜|언제|어때|어떤|인가요|나요|는지|까요|줄래|줄\s*수\s*있|요약|정리해|확인해|체크|짚어)/;
+
 const CLINICAL_TOPIC_RE =
   /(약|약물|의약품|부작용|이상반응|이상사례|ADR|용량|투여|상호작용|금기|MedDRA|KAERS|WHO|UMC|Naranjo|나란조|한국형|CTCAE|SAE|중대성|인과성|허가사항|문헌|증상|발현|간독성|아나필락시스|발진)/i;
 
@@ -98,6 +110,11 @@ export function classifyChatIntent(text: string, attachments: string[] = []): Ch
   const t = (text || '').trim();
   if (attachments.length > 0) return 'report';
   if (!t) return 'casual';
+  // 문서를 고치라는 명시적 요청은 질문 표현보다 우선한다.
+  if (DOCUMENT_WRITE_ACTION_RE.test(t)) return 'report';
+  // "지금까지 대화 내용 요약해줘"처럼 채팅 답변을 기대하는 요청은 문서 작업으로 보내지 않는다.
+  if (!looksLikeLongClinicalPaste(t) && CHAT_QUESTION_RE.test(t)) return 'question';
+  if (looksLikeLongClinicalPaste(t)) return 'report';
   if (t.length > 160) return 'report';
   if (REPORT_ACTION_RE.test(t)) return 'report';
   if (CLINICAL_TOPIC_RE.test(t)) return 'question';

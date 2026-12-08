@@ -383,6 +383,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
     if (caret !== null) focusDetailAtOffset(caret);
   }, [editingDetailRaw]);
 
+  const a4PointerStartRef = React.useRef<{ x: number; y: number } | null>(null);
   const [priorityAnswerId, setPriorityAnswerId] = React.useState<string | null>(null);
   const [questionQueue, setQuestionQueue] = React.useState<{ caseId: string; ids: string[] }>({ caseId: '', ids: [] });
   const orderedQuestions = normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions);
@@ -1119,8 +1120,17 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                 className="a4-editor ruby-active"
                 data-testid="ruby-inline-editor"
                 style={{ whiteSpace: 'pre-wrap' }}
+                onMouseDown={(e) => {
+                  a4PointerStartRef.current = { x: e.clientX, y: e.clientY };
+                }}
                 onClick={(e) => {
                   if ((e.target as HTMLElement).closest('.hl-issue')) return;
+                  const start = a4PointerStartRef.current;
+                  a4PointerStartRef.current = null;
+                  // 드래그로 글자를 선택한 경우에는 편집 모드로 전환하지 않는다.
+                  if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4) return;
+                  const selection = window.getSelection();
+                  if (selection && !selection.isCollapsed && selection.toString().trim()) return;
                   beginDetailEdit();
                 }}
                 title="본문을 누르면 바로 수정할 수 있습니다"
@@ -2051,6 +2061,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
       {curStep >= 2 && activeQuestion && <EditQuestionsCard
         dock
         collapsible
+        forceCollapsed={compactQuestionDock || editingDetailRaw}
         evidence={curCase.evidence}
         showChoicesOnAnswer
         progress={questionProgress}
