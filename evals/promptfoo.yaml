@@ -138,7 +138,9 @@ tests:
           const block = text.match(/\{[\s\S]*\}/);
           if (!block) return false;
           const parsed = JSON.parse(block[0]);
+          const drugName = (row) => String((row && row.drug) || '');
           const concomRows = parsed.concomRows || [];
-          return concomRows.every((row) => !String(row.drug || '').includes('합성대체정'));
-      - type: not-contains
-        value: 반정
+          const suspectRows = parsed.suspectRows || [];
+          if (concomRows.some((row) => drugName(row).includes('합성대체정'))) return false;
+          if (suspectRows.some((row) => drugName(row).includes('합성계열약'))) return false;
+          return [...concomRows, ...suspectRows].every((row) => !drugName(row).includes('반정'));
