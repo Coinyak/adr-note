@@ -1,3 +1,4 @@
+import { extractCtcaeGradeNumber } from '../constants/ctcaeGuideline';
 import type { AdrCase, StructuredProposal } from '../types/adr';
 import {
   applyStructuredProposal,
@@ -44,16 +45,20 @@ export function applyReviewResponse(source: AdrCase, parsed: Extract<ParseAdrUpd
 
   const causality = parsed.data.causality;
   if (causality) {
+    const incomingCtcaeGrade = extractCtcaeGradeNumber(causality.ctcae);
+    const ctcaePatch =
+      incomingCtcaeGrade > 0 && causality.ctcae
+        ? {
+            ctcae: causality.ctcae,
+            ctcaeReason: causality.ctcaeReason || undefined,
+            ctcaeSource: 'ai' as const,
+          }
+        : {};
     working = {
       ...working,
       evalSummary: {
         ...working.evalSummary,
-        ...(causality.ctcae ? { ctcae: causality.ctcae } : {}),
-        ...(causality.ctcaeReason !== undefined
-          ? { ctcaeReason: causality.ctcaeReason }
-          : causality.ctcae
-            ? { ctcaeReason: undefined }
-            : {}),
+        ...ctcaePatch,
         kaersBox: causality.kaersBox || working.evalSummary.kaersBox,
         emrBox: causality.emrBox || working.evalSummary.emrBox,
       },

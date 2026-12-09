@@ -4,6 +4,7 @@ import {
   CTCAE_MEDDRA_VERSION,
   CTCAE_VERSION,
   CTCAE_VERSION_LABEL,
+  extractCtcaeGradeNumber,
 } from '../constants/ctcaeGuideline';
 import {
   BUILTIN_MEDICAL_TERMS,
@@ -2702,10 +2703,13 @@ export const Modals: React.FC<ModalsProps> = ({
             state: (i === idx ? 'ok' : 'no') as EvalCheckState,
           }));
           const picked = nextGrades[idx];
+          const prevGrade = extractCtcaeGradeNumber(curCase.evalSummary.ctcae);
           const hasSae = saeItems.some((s) => s.state === 'ok');
           onUpdateEvalSummary?.({
             ctcaeGrades: nextGrades,
             ctcae: `CTCAE G${picked.grade} · ${hasSae ? '중대성(SAE) 검토' : '비중대'}`,
+            ctcaeSource: 'manual',
+            ...(prevGrade !== picked.grade ? { ctcaeReason: undefined } : {}),
           });
         };
 
@@ -2714,10 +2718,13 @@ export const Modals: React.FC<ModalsProps> = ({
             i === idx ? { ...s, state: (s.state === 'ok' ? 'no' : 'ok') as EvalCheckState } : s
           );
           const activeGrade = ctcaeGrades.find((g) => g.state === 'ok')?.grade || 3;
+          const prevGrade = extractCtcaeGradeNumber(curCase.evalSummary.ctcae);
           const hasSae = nextSae.some((s) => s.state === 'ok');
           onUpdateEvalSummary?.({
             saeItems: nextSae,
             ctcae: `CTCAE G${activeGrade} · ${hasSae ? '중대성(SAE) 검토' : '비중대'}`,
+            ctcaeSource: 'manual',
+            ...(prevGrade !== activeGrade ? { ctcaeReason: undefined } : {}),
           });
         };
 
@@ -2967,7 +2974,16 @@ export const Modals: React.FC<ModalsProps> = ({
                           className="field-inp"
                           style={{ width: '100%', marginTop: 4 }}
                           value={curCase.evalSummary.ctcae}
-                          onChange={(e) => onUpdateEvalSummary({ ctcae: e.target.value })}
+                          onChange={(e) => {
+                            const nextValue = e.target.value;
+                            const prevGrade = extractCtcaeGradeNumber(curCase.evalSummary.ctcae);
+                            const nextGrade = extractCtcaeGradeNumber(nextValue);
+                            onUpdateEvalSummary({
+                              ctcae: nextValue,
+                              ctcaeSource: 'manual',
+                              ...(prevGrade !== nextGrade ? { ctcaeReason: undefined } : {}),
+                            });
+                          }}
                         />
                       </label>
                       {curCase.evalSummary.ctcaeReason && (

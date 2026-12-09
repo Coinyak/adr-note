@@ -991,4 +991,66 @@ describe('useAiWorkflow', () => {
     const autoRequest = autoCall.mock.calls[0][0] as unknown as { systemPrompt: string };
     expect(autoRequest.systemPrompt).toContain('[추론 강도: 높음]');
   });
+
+  test('ask mode never cancels in-flight review literature when asking about literature exclusion', async () => {
+    let resolveLit!: (res: { items: []; caseId: string; requestId: number; queriedKeys: string[]; failedTargets: [] }) => void;
+    const fetchEvidenceForCase = vi.fn()
+      .mockImplementationOnce(
+        () => new Promise<{ items: []; caseId: string; requestId: number; queriedKeys: string[]; failedTargets: [] }>((resolve) => {
+          resolveLit = resolve;
+        }),
+      )
+      .mockResolvedValue({ items: [], caseId: 'c_lit_ask', requestId: 2, queriedKeys: [], failedTargets: [] });
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: { reply: '문헌 없이 평가 시 허가사항 근거 확인이 제한됩니다.', providerUsed: 'stub', phiMasked: false },
+    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+
+    const curCase = makeCase({
+      id: 'c_lit_ask',
+      detail: '합성약 복용 후 발진 발생',
+      suspectRows: [
+        {
+          drug: '합성약',
+          kpicQuery: '합성약',
+          dose: '10mg',
+          doseNote: '',
+          freq: '1',
+          interval: '1',
+          startDate: '2026-11-01',
+          endDate: '2026-11-02',
+          indication: '',
+          meddraCode: '',
+          action: '투여중지',
+          rechallenge: '모름',
+          lot: '',
+        },
+      ],
+    });
+    const commitMessagesToThread = vi.fn();
+    const { result } = setup({ curCase, chatScope: 'ask', fetchEvidenceForCase, commitMessagesToThread });
+
+    let reviewPromise!: Promise<unknown>;
+    await act(async () => {
+      reviewPromise = result.current.runReview({ userPrompt: '리뷰' });
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      await result.current.handleSendChat('문헌 없이 평가하면 어떻게 되나요?', []);
+    });
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0].systemPrompt).toContain('일반 질문이다');
+    expect(commitMessagesToThread).not.toHaveBeenCalledWith(
+      expect.any(String),
+      expect.arrayContaining([expect.objectContaining({ meta: '범위 조정' })]),
+    );
+
+    await act(async () => {
+      resolveLit({ items: [], caseId: 'c_lit_ask', requestId: 1, queriedKeys: [], failedTargets: [] });
+      await reviewPromise;
+    });
+    expect(fetchEvidenceForCase).toHaveBeenCalled();
+  });
 });

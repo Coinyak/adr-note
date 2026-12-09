@@ -199,8 +199,9 @@ const SEVERE_CLAUSE_NEGATION_RE =
 const ANC_NEGATION_RE =
   /(?:ANC|절대\s*호중구|호중구\s*수)[^.\n,;]{0,20}(?:정상|없음|없다|없었|아님|아니|배제|제외)/i;
 
-function parseLowAncInClause(clause: string): boolean {
-  if (ANC_NEGATION_RE.test(clause)) return false;
+function extractClauseAncValue(clause: string): number | null {
+  if (ANC_NEGATION_RE.test(clause)) return null;
+  let minValue: number | null = null;
   for (const match of clause.matchAll(/\bANC\b\s*(?:[:=]\s*)?([\d,]+(?:\.\d+)?)([^\n.;,)]{0,20})?/gi)) {
     const rawValue = Number(match[1].replace(/,/g, ''));
     if (!Number.isFinite(rawValue) || rawValue < 0) continue;
@@ -213,13 +214,25 @@ function parseLowAncInClause(clause: string): boolean {
       /^(?:\/\s*(?:u?l|µ?l|mcl|mm[3³])|cells?\s*\/\s*(?:u?l|µ?l|mm[3³])|(?:미만|이하|까지|로|으로|에서)(?:\s|$))/i.test(unit);
     if (!isKPerMicroliter && !isDirectPerMicroliter) continue;
     const scaled = isKPerMicroliter ? rawValue * 1000 : rawValue;
-    if (scaled < 500) return true;
+    if (minValue === null || scaled < minValue) minValue = scaled;
   }
-  return (
+  if (minValue !== null) return minValue;
+  if (/ANC\s*[<≤]\s*100(?![\d,])/i.test(clause) || /ANC\s*[<≤]?\s*100\s*(?:미만|이하)/i.test(clause)) {
+    return 99;
+  }
+  if (
     /ANC\s*[<≤]\s*500(?![\d,])/i.test(clause) ||
     /ANC\s*[<≤]?\s*500\s*(?:미만|이하)/i.test(clause) ||
     /절대\s*호중구[^.\n]{0,12}500\s*(?:미만|이하)|호중구\s*수[^.\n]{0,8}500\s*(?:미만|이하)/i.test(clause)
-  );
+  ) {
+    return 499;
+  }
+  return null;
+}
+
+function parseLowAncInClause(clause: string): boolean {
+  const anc = extractClauseAncValue(clause);
+  return anc !== null && anc < 500;
 }
 
 function clauseHasObjectiveSevereEvidence(clause: string): boolean {
@@ -972,6 +985,34 @@ export function buildDefaultCtcaeGrades(curCase: AdrCase): CtcaeGradeCheck[] {
   });
 }
 
+const INTERVENTION_NON_ACTUAL_RE =
+  /(?:하지\s*않|안\s*함|안\s*했|미시행|불필요|제외|없음|없다|없었|교육|안내|설명|발생\s*시|필요\s*시|증상\s*시|예방|지참|소지|권고|예정|고려|\bPRN\b|\bif\b|not\s+(?:given|administered|performed|indicated))/i;
+
+function clauseHasActualUrgentLifeThreat(clause: string): boolean {
+  if (SEVERE_CLAUSE_NEGATION_RE.test(clause) || INTERVENTION_NON_ACTUAL_RE.test(clause)) return false;
+  if (/아나필락시스\s*쇼크|anaphylactic\s*shock/i.test(clause)) return true;
+  const target = /(?:승압제|에피네프린|epinephrine|기관삽관|intubation|중환자실|\bICU\b|심폐소생|\bCPR\b)/i;
+  if (!target.test(clause)) return false;
+  return (
+    /(?:승압제|에피네프린|epinephrine|기관삽관|intubation|중환자실|\bICU\b|심폐소생|\bCPR\b)[^.\n]{0,20}(?:투여|투약|주사|시행|적용|입실|전실|실시|수행|진행|처치|치료|사용|started|administered|given|admitted|performed)/i.test(clause) ||
+    /(?:투여|시행|입실|전실|긴급)[^.\n]{0,16}(?:승압제|에피네프린|epinephrine|기관삽관|intubation|중환자실|\bICU\b|심폐소생|\bCPR\b)/i.test(clause)
+  );
+}
+
+function feverDurationExceeds24Hours(clauses: string[]): boolean {
+  for (const clause of clauses) {
+    if (SEVERE_CLAUSE_NEGATION_RE.test(clause)) continue;
+    if (/24\s*(?:시간|hr|hrs|hours?)\s*(?:초과|넘|이상\s*지속)/i.test(clause)) return true;
+    for (const match of clause.matchAll(/(\d+(?:\.\d+)?)\s*(?:시간|hr|hrs|hours?)/gi)) {
+      if (Number(match[1]) > 24) return true;
+    }
+    for (const match of clause.matchAll(/(\d+)\s*(?:일|days?)\s*(?:이상|동안|지속)/gi)) {
+      if (Number(match[1]) >= 2) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * AI 응답이나 수동 입력이 없을 때 본문·표의 명시적 객관 근거만으로 CTCAE v6.0 등급을 보조 추론한다.
  * 단순 중대성 라벨('비중대' 등)만으로는 등급을 추정하지 않는다.
@@ -987,24 +1028,21 @@ export function inferObjectiveCtcaeFromCase(curCase: AdrCase): { grade: number; 
 
   const detail = (curCase.detail || '').trim();
   const clauses = detail ? detail.split(CLAUSE_SPLIT_RE).map((c) => c.trim()).filter(Boolean) : [];
+  const ancValues = clauses
+    .map((clause) => extractClauseAncValue(clause))
+    .filter((value): value is number => value !== null);
+  const minAnc = ancValues.length > 0 ? Math.min(...ancValues) : null;
 
-  const hasUrgentLifeThreat = clauses.some(
-    (clause) =>
-      parseLowAncInClause(clause) ||
-      (!SEVERE_CLAUSE_NEGATION_RE.test(clause) &&
-        (/무과립구증|agranulocytosis/i.test(clause) ||
-          /아나필락시스\s*쇼크|anaphylactic\s*shock|승압제|에피네프린|epinephrine|기관삽관|intubation|중환자실|\bICU\b|심폐소생|\bCPR\b/i.test(clause))),
-  );
-  if (hasUrgentLifeThreat) {
-    return { grade: 4, reason: 'CTCAE v6.0 Grade 4: 생명 위협·긴급 중재 또는 호중구 <500/mm³ 근거' };
+  const hasUrgentLifeThreat = clauses.some((clause) => clauseHasActualUrgentLifeThreat(clause));
+  if (hasUrgentLifeThreat || (minAnc !== null && minAnc < 100)) {
+    return {
+      grade: 4,
+      reason:
+        minAnc !== null && minAnc < 100
+          ? 'CTCAE v6.0 호중구수 감소 Grade 4 (<100/mm³)'
+          : 'CTCAE v6.0 Grade 4: 생명 위협 및 실제 긴급 중재 근거',
+    };
   }
-
-  const hasHospitalization = clauses.some(
-    (clause) =>
-      !SEVERE_CLAUSE_NEGATION_RE.test(clause) &&
-      !/(?:입원[^.\n]{0,12}(?:연장|지연)|재입원)[^.\n]{0,16}(?:없|아님|불필요|배제|제외|미시행)/.test(clause) &&
-      /(?:입원[^.\n]{0,12}(?:연장|지연)|재입원|입원\s*치료|역격리|reverse\s*isolation)/i.test(clause),
-  );
 
   let maxFeverTemp = 0;
   const mentionsFever =
@@ -1018,13 +1056,30 @@ export function inferObjectiveCtcaeFromCase(curCase: AdrCase): { grade: number; 
       }
     }
   }
+  const feverOver24h = maxFeverTemp > 40.0 && feverDurationExceeds24Hours(clauses);
+  if (feverOver24h) {
+    return {
+      grade: 4,
+      reason: `CTCAE v6.0 발열 Grade 4 (>40.0°C · 24시간 초과 지속, ${maxFeverTemp}°C)`,
+    };
+  }
 
-  if (hasHospitalization || maxFeverTemp > 40.0) {
+  const hasHospitalization = clauses.some(
+    (clause) =>
+      !SEVERE_CLAUSE_NEGATION_RE.test(clause) &&
+      !/(?:입원[^.\n]{0,12}(?:연장|지연)|재입원)[^.\n]{0,16}(?:없|아님|불필요|배제|제외|미시행)/.test(clause) &&
+      /(?:입원[^.\n]{0,12}(?:연장|지연)|재입원|입원\s*치료|역격리|reverse\s*isolation)/i.test(clause),
+  );
+
+  if ((minAnc !== null && minAnc < 500) || hasHospitalization || maxFeverTemp > 40.0) {
     return {
       grade: 3,
-      reason: maxFeverTemp > 40.0
-        ? `CTCAE v6.0 발열 Grade 3 (>40.0°C, ${maxFeverTemp}°C)`
-        : 'CTCAE v6.0 Grade 3: 입원·입원기간 연장 또는 격리 치료 근거',
+      reason:
+        minAnc !== null && minAnc < 500
+          ? 'CTCAE v6.0 호중구수 감소 Grade 3 (<500–100/mm³)'
+          : maxFeverTemp > 40.0
+            ? `CTCAE v6.0 발열 Grade 3 (>40.0°C · 24시간 이하, ${maxFeverTemp}°C)`
+            : 'CTCAE v6.0 Grade 3: 입원·입원기간 연장 또는 격리 치료 근거',
     };
   }
   if (maxFeverTemp > 39.0) {

@@ -409,6 +409,7 @@ export interface EvalSummary {
   naranjo: string;
   ctcae: string;
   ctcaeReason?: string;
+  ctcaeSource?: 'ai' | 'auto' | 'manual';
   conditions: ConditionShift[];
   kaersBox: string;
   emrBox: string;

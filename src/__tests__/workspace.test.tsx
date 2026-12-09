@@ -6033,7 +6033,25 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       const evalModal = screen.getByTestId('eval-checklist-modal');
       expect(within(evalModal).getByText(/CTCAE v6\.0 기준 약물 중단 및 외래 대증 관찰 필요/)).toBeInTheDocument();
       expect(within(evalModal).getByText(/CTCAE v6\.0 \(2025\.07 · MedDRA v28\.0\)/)).toBeInTheDocument();
+      fireEvent.click(within(evalModal).getByRole('button', { name: 'Grade 4 (생명 위협) 선택' }));
+      expect(within(evalModal).queryByText(/CTCAE v6\.0 기준 약물 중단 및 외래 대증 관찰 필요/)).not.toBeInTheDocument();
       fireEvent.click(within(evalModal).getByRole('button', { name: '✕' }));
+
+      // 수동으로 G4를 확정한 상태에서 리뷰 AI가 미평가를 반환해도 기존 G4가 지워지지 않는다.
+      send.mockResolvedValueOnce({
+        ok: true,
+        data: {
+          reply: '```adr-update\n' + JSON.stringify({
+            opinion: '재검토 의견',
+            causality: { who: 'Possible (가능함)', kor: '5점 (Possible)', naranjo: '4점 (Possible)', ctcae: '미평가' },
+          }) + '\n```',
+          providerUsed: 'test',
+          phiMasked: true,
+        },
+      });
+      fireEvent.click(within(rightPane).getByRole('button', { name: '자동 판정' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+      expect(within(rightPane).getByRole('button', { name: /CTCAE \/ 법정 SAE/ })).toHaveTextContent('CTCAE G4');
 
       fireEvent.click(screen.getByRole('button', { name: /설정/ }));
       await act(async () => {
@@ -6046,6 +6064,51 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       expect(within(guidelineSection).getByText('발표 2025-07-22')).toBeInTheDocument();
       expect(within(guidelineSection).getByText('MedDRA v28.0 연계')).toBeInTheDocument();
     } finally {
+      send.mockRestore();
+      lookup.mockRestore();
+    }
+  });
+
+  test('자동 추론된 CTCAE 등급은 본문 객관 근거가 바뀌면 다시 계산된다', async () => {
+    const initialCase = {
+      ...createBlankCase(),
+      id: 'blank_ctcae_recalc',
+      isBlank: false,
+      lastStep: 1 as const,
+      detail: '2026-11-01 합성약 A 투여 후 체온 39.4℃ 발열 발생.',
+      adrRows: [{ term: '발열', meddra: '', startDate: '2026-11-01', endDate: '', timeNote: '', outcome: '회복중', sae: '비중대', action: '투여중지' }],
+      suspectRows: [{ drug: '합성약 A', kpicQuery: '합성약 A', dose: '10mg', doseNote: '', freq: '1', interval: '1', startDate: '2026-11-01', endDate: '2026-11-01', indication: '', meddraCode: '', action: '투여중지', rechallenge: '모름', lot: '' }],
+    };
+    const load = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([JSON.stringify(initialCase)]);
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: false,
+      offlinePreview: true,
+    });
+    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([]);
+    try {
+      const { container } = render(<App />);
+      const card = await screen.findByTestId('doc-card-blank_ctcae_recalc');
+      fireEvent.click(card.querySelector('.doc-card-open') as HTMLButtonElement);
+
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      const rightPane = document.getElementById('rightPane') as HTMLElement;
+      await waitFor(() =>
+        expect(within(rightPane).getByRole('button', { name: /CTCAE \/ 법정 SAE/ })).toHaveTextContent('CTCAE G2')
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: '① 쓰기' }));
+      const writeEditor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      writeEditor.textContent = '2026-11-01 합성약 A 투여 후 체온 40.5℃ 발열이 30시간 지속됨.';
+      fireEvent.input(writeEditor);
+      fireEvent.blur(writeEditor);
+
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
+      await waitFor(() =>
+        expect(within(rightPane).getByRole('button', { name: /CTCAE \/ 법정 SAE/ })).toHaveTextContent('CTCAE G4')
+      );
+    } finally {
+      load.mockRestore();
       send.mockRestore();
       lookup.mockRestore();
     }

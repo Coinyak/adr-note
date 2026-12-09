@@ -1049,7 +1049,7 @@ export function useAiWorkflow({
     commitMessagesToThread(threadId, afterUser, commitMeta);
 
     const scopeNarrow =
-      !options?.choiceMessageId && attachments.length === 0 && imagesBase64.length === 0
+      !isAskScope && !options?.choiceMessageId && attachments.length === 0 && imagesBase64.length === 0
         ? parseInProgressScopeNarrow(text)
         : null;
     if (

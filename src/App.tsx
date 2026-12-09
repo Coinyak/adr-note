@@ -588,7 +588,13 @@ export const App: React.FC = () => {
     const remoteGrade = extractCtcaeGradeNumber(remoteCtcaeRaw);
     const mergedGrade = extractCtcaeGradeNumber(merged.evalSummary.ctcae);
     const pairGrade = nextPairEvals.reduce((max, pair) => Math.max(max, extractCtcaeGradeNumber(pair.ctcae)), 0);
-    const resolvedGrade = remoteGrade || mergedGrade || pairGrade || objectiveCtcae?.grade || 0;
+    const prevCtcaeSource = merged.evalSummary.ctcaeSource;
+    const isManualOrAiSource = prevCtcaeSource === 'manual' || prevCtcaeSource === 'ai';
+    const resolvedGrade =
+      remoteGrade ||
+      (isManualOrAiSource
+        ? mergedGrade || pairGrade || objectiveCtcae?.grade || 0
+        : objectiveCtcae?.grade || mergedGrade || pairGrade || 0);
     const isSeriousCtcae = facts.saeHospitalization || facts.saeMedicallyImportant || /중대성\(SAE\)/.test(computed.ctcae);
     const seriousLabel = /중대성\(SAE\)\s*해당/.test(computed.ctcae) ? '중대성(SAE) 해당' : '중대성(SAE) 검토';
     const resolvedCtcae = isCustomRemoteCtcae
@@ -596,9 +602,20 @@ export const App: React.FC = () => {
       : resolvedGrade > 0
         ? formatCtcaeSummary(resolvedGrade, isSeriousCtcae, seriousLabel)
         : computed.ctcae;
-    const resolvedCtcaeReason =
-      merged.evalSummary.ctcaeReason?.trim() ||
-      (resolvedGrade > 0 && objectiveCtcae?.grade === resolvedGrade ? objectiveCtcae.reason : undefined);
+    const usingFreshObjective = !remoteGrade && !isManualOrAiSource && Boolean(objectiveCtcae && objectiveCtcae.grade === resolvedGrade);
+    const resolvedCtcaeSource: 'ai' | 'auto' | 'manual' | undefined = isCustomRemoteCtcae
+      ? prevCtcaeSource
+      : usingFreshObjective
+        ? 'auto'
+        : isManualOrAiSource && mergedGrade > 0
+          ? prevCtcaeSource
+          : resolvedGrade > 0
+            ? (objectiveCtcae?.grade === resolvedGrade ? 'auto' : prevCtcaeSource ?? 'ai')
+            : undefined;
+    const resolvedCtcaeReason = usingFreshObjective
+      ? objectiveCtcae?.reason
+      : merged.evalSummary.ctcaeReason?.trim() ||
+        (resolvedGrade > 0 && objectiveCtcae?.grade === resolvedGrade ? objectiveCtcae.reason : undefined);
     const computedWhoKey = extractWhoKey(computed.who);
     const rawRepresentative = computedWhoKey !== null ? representativePairForPanel(nextPairEvals) : null;
     const representative =
@@ -612,6 +629,7 @@ export const App: React.FC = () => {
           naranjo: representative.naranjo,
           ctcae: resolvedCtcae,
           ctcaeReason: resolvedCtcaeReason,
+          ctcaeSource: resolvedCtcaeSource,
           emrBox: computed.emrBox,
           korItems: representative.korItems?.length
             ? representative.korItems
@@ -628,6 +646,7 @@ export const App: React.FC = () => {
           ...computed,
           ctcae: resolvedCtcae,
           ctcaeReason: resolvedCtcaeReason,
+          ctcaeSource: resolvedCtcaeSource,
         };
     return rebuildCaseTexts(
       {
