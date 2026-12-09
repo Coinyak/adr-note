@@ -47,6 +47,10 @@ describe('supportsNativeReasoningEffort', () => {
     expect(supportsNativeReasoningEffort(withProvider('geminiApi', 'gemini-3-pro'))).toBe(true);
     expect(supportsNativeReasoningEffort(withProvider('geminiApi', 'gemini-2.5-flash'))).toBe(true);
     expect(supportsNativeReasoningEffort(withProvider('geminiApi', 'gemini-2.0-flash'))).toBe(false);
+    // 모델이 비어 있으면 Rust 기본 모델(gpt-6.2-sol, gemini-2.5-flash)이 네이티브 신호를 받는다.
+    expect(supportsNativeReasoningEffort(withProvider('openAiApi'))).toBe(true);
+    expect(supportsNativeReasoningEffort(withProvider('geminiApi'))).toBe(true);
+    expect(supportsNativeReasoningEffort(withProvider('anthropicApi'))).toBe(false);
   });
 
   test('falls back to the text hint for auto and geminiCli, and reads detected models when unset', () => {

@@ -1,4 +1,4 @@
-import type { LlmConfig, ProviderStatus, ReasoningEffort } from '../types/adr';
+import type { LlmConfig, ProviderKind, ProviderStatus, ReasoningEffort } from '../types/adr';
 
 export type AiStage = 'write' | 'edit' | 'review';
 
@@ -37,6 +37,15 @@ const OPENAI_EFFORT_MODEL_PREFIXES = ['gpt-6', 'o1', 'o3', 'o4', 'gpt-5'] as con
 /** `gemini_thinking_config`가 `thinkingConfig`를 보내는 모델 접두사. */
 const GEMINI_THINKING_MODEL_PREFIXES = ['gemini-2.5', 'gemini-3', 'gemini-4', 'gemini-5'] as const;
 
+/** `src-tauri/src/llm/request.rs`에서 모델이 비어 있을 때 쓰는 API 기본 모델. */
+const API_DEFAULT_MODELS: Partial<Record<ProviderKind, string>> = {
+  openAiApi: 'gpt-6.2-sol',
+  anthropicApi: 'claude-sonnet-4-20250514',
+  geminiApi: 'gemini-2.5-flash',
+  openRouterApi: 'openai/gpt-4o',
+  customOpenAi: 'gpt-4o',
+};
+
 function modelStartsWithAny(model: string, prefixes: readonly string[]): boolean {
   const lower = model.trim().toLowerCase();
   return prefixes.some((prefix) => lower.startsWith(prefix));
@@ -53,7 +62,7 @@ function configuredModelFor(
   const detected = providerStatuses.find((status) => status.id === provider)?.models ?? [];
   return [...(llmConfig.visibleModels?.[provider] ?? []), ...detected]
     .map((model) => model.trim())
-    .find(Boolean) ?? '';
+    .find(Boolean) ?? API_DEFAULT_MODELS[provider] ?? '';
 }
 
 /**
