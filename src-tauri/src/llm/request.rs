@@ -443,19 +443,6 @@ pub async fn send_llm_chat(
     if streaming && effective != ProviderKind::CodexCli {
         masked_system.push_str("\n공개 답변의 첫 줄은 '검토 요지: '로 시작하고, 판정에 사용한 핵심 근거를 한 문장으로 적으세요. 다음 줄부터 요청받은 JSON 블록 형식을 따르세요.");
     }
-    if matches!(
-        effective,
-        ProviderKind::CodexCli
-            | ProviderKind::ClaudeCli
-            | ProviderKind::GeminiCli
-            | ProviderKind::AntigravityCli
-    ) {
-        if req.images_base64.is_empty() {
-            masked_system.push_str("\n이 요청은 ADR Note 앱 내부 텍스트 전용 호출입니다. 웹 검색·브라우저·터미널·파일·MCP 등 외부 도구를 호출하지 말고, 제공된 프롬프트 내용만으로 즉시 답변하세요.");
-        } else {
-            masked_system.push_str("\n이 요청은 ADR Note 앱 내부 호출입니다. 첨부 이미지 확인을 위한 read_file 외에 웹 검색·브라우저·터미널·MCP 등 다른 외부 도구는 호출하지 마세요.");
-        }
-    }
     let report = |message: String| {
         if let Some(channel) = &progress {
             let message = if phi_active {
@@ -466,7 +453,22 @@ pub async fn send_llm_chat(
             let _ = channel.send(message);
         }
     };
-    let full_prompt = format!("{masked_system}\n\n[사용자 요청]\n{masked_user}");
+    let cli_guard = if matches!(
+        effective,
+        ProviderKind::CodexCli
+            | ProviderKind::ClaudeCli
+            | ProviderKind::GeminiCli
+            | ProviderKind::AntigravityCli
+    ) {
+        if req.images_base64.is_empty() {
+            "\n\n[도구 사용 제한]\n이 요청은 ADR Note 앱 내부 텍스트 전용 호출입니다. 웹 검색·브라우저·터미널·파일·MCP 등 외부 도구를 호출하지 말고, 제공된 프롬프트 내용만으로 즉시 답변하세요."
+        } else {
+            "\n\n[도구 사용 제한]\n이 요청은 ADR Note 앱 내부 호출입니다. 첨부 이미지 확인을 위한 read_file 외에 웹 검색·브라우저·터미널·MCP 등 다른 외부 도구는 호출하지 마세요."
+        }
+    } else {
+        ""
+    };
+    let full_prompt = format!("{masked_system}\n\n[사용자 요청]\n{masked_user}{cli_guard}");
 
     let resolved_model = if !req.config.model.trim().is_empty() {
         req.config.model.trim().to_string()
