@@ -321,6 +321,33 @@ mod tests {
     }
 
     #[test]
+    fn hides_anthropic_thinking_blocks_from_streamed_and_full_replies() {
+        let mut stream = StreamDecoder::new(ApiFormat::Anthropic, false, &|_| {});
+        assert!(!stream
+            .line(br#"{"type":"content_block_start","content_block":{"type":"thinking","thinking":""}}"#)
+            .unwrap());
+        assert!(!stream
+            .line(br#"{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"private"}}"#)
+            .unwrap());
+        assert!(!stream
+            .line(br#"{"type":"content_block_start","content_block":{"type":"redacted_thinking"}}"#)
+            .unwrap());
+        let text_start = r#"{"type":"content_block_start","content_block":{"type":"text","text":"검토 요지: 합성 근거\n"}}"#;
+        assert!(!stream.line(text_start.as_bytes()).unwrap());
+        assert!(stream.line(br#"{"type":"message_stop"}"#).unwrap());
+        assert_eq!(stream.finish(), "검토 요지: 합성 근거\n");
+
+        let full = serde_json::json!({
+            "content": [
+                { "type": "thinking", "thinking": "private" },
+                { "type": "redacted_thinking", "data": "synthetic" },
+                { "type": "text", "text": "검토 요지: 합성 근거\n답변" }
+            ]
+        });
+        assert_eq!(visible_parts(&full["content"]), "검토 요지: 합성 근거\n답변");
+    }
+
+    #[test]
     fn decodes_partial_sse_frames_for_each_api() {
         let samples = [
             (

@@ -378,6 +378,123 @@ pub(super) fn ollama_local_options(
     Some(serde_json::json!({ "num_ctx": num_ctx }))
 }
 
+/// `output_config.effort`를 지원하는 Claude 모델 접두사.
+/// Opus 4.5는 low·medium·high만, 4.6 이후와 Sonnet 4.6·5 계열, Haiku 5.5,
+/// Fable·Mythos 5 계열이 effort를 지원한다. Sonnet 4.5·Haiku 4.5·3.x에 보내면 400이 난다.
+const ANTHROPIC_EFFORT_MODELS: &[&str] = &[
+    "claude-opus-4-5",
+    "claude-opus-4-6",
+    "claude-opus-4-7",
+    "claude-opus-4-8",
+    "claude-opus-5",
+    "claude-sonnet-4-6",
+    "claude-sonnet-5",
+    "claude-haiku-5-5",
+    "claude-fable-5",
+    "claude-mythos-5",
+];
+
+/// `thinking: { "type": "adaptive" }`를 받는 Claude 모델 접두사.
+/// Opus 4.5와 Sonnet·Haiku 4.5는 adaptive를 모르므로 이 목록에서 뺀다.
+const ANTHROPIC_ADAPTIVE_THINKING_MODELS: &[&str] = &[
+    "claude-opus-4-6",
+    "claude-opus-4-7",
+    "claude-opus-4-8",
+    "claude-opus-5",
+    "claude-sonnet-4-6",
+    "claude-sonnet-5",
+    "claude-haiku-5-5",
+    "claude-fable-5",
+    "claude-mythos-5",
+];
+
+fn anthropic_model_starts_with(model: &str, prefixes: &[&str]) -> bool {
+    let model = model.trim().to_ascii_lowercase();
+    prefixes.iter().any(|prefix| model.starts_with(prefix))
+}
+
+/// 설정의 추론 강도를 Anthropic `output_config.effort` 값으로 변환한다.
+/// 빈 값·`auto`와 이 앱이 쓰지 않는 `xhigh`·`max`는 보내지 않는다.
+fn anthropic_effort_level(effort: &str) -> Option<&'static str> {
+    match effort.trim() {
+        "low" => Some("low"),
+        "medium" => Some("medium"),
+        "high" => Some("high"),
+        _ => None,
+    }
+}
+
+/// 모델별 `max_tokens` 상한. 구형 Claude 3 계열은 출력 한도가 4K~8K이므로
+/// 16K를 보내면 HTTP 400이 날 수 있어 계열별로 보수적으로 나눈다.
+fn anthropic_max_tokens(model: &str) -> u64 {
+    let model = model.trim().to_ascii_lowercase();
+    if model.starts_with("claude-3-7") || model.starts_with("claude-3.7") {
+        return 16_384;
+    }
+    if model.starts_with("claude-3-5") || model.starts_with("claude-3.5") {
+        return 8_192;
+    }
+    if model.starts_with("claude-3-")
+        || model.starts_with("claude-3.")
+        || model.starts_with("claude-2")
+        || model.starts_with("claude-instant")
+    {
+        return 4_096;
+    }
+    16_384
+}
+
+/// Anthropic Messages API 요청 본문을 만든다.
+///
+/// 한국어 검토의견과 전체 `adr-update` JSON을 2,048토큰으로 자르지 않도록
+/// `max_tokens`를 모델별 상한으로 올리고, 지원 모델에만 `effort`(최신 모델은
+/// adaptive thinking 포함)를 붙인다. `auto`·빈 값이나 미지원 모델에는 필드를
+/// 보내지 않아 400을 피한다.
+pub(super) fn build_anthropic_request_body(
+    model: &str,
+    system: &str,
+    user_content: &serde_json::Value,
+    streaming: bool,
+    reasoning_effort: &str,
+) -> serde_json::Value {
+    let mut body = serde_json::json!({
+        "model": model,
+        "max_tokens": anthropic_max_tokens(model),
+        "stream": streaming,
+        "system": system,
+        "messages": [{ "role": "user", "content": user_content }]
+    });
+    if let Some(effort) = anthropic_effort_level(reasoning_effort) {
+        if anthropic_model_starts_with(model, ANTHROPIC_EFFORT_MODELS) {
+            body["output_config"] = serde_json::json!({ "effort": effort });
+            if anthropic_model_starts_with(model, ANTHROPIC_ADAPTIVE_THINKING_MODELS) {
+                body["thinking"] = serde_json::json!({ "type": "adaptive" });
+            }
+        }
+    }
+    body
+}
+
+/// 스트리밍 응답 첫 줄에 `검토 요지: `를 강제하는 문구를 붙일지 판단한다.
+///
+/// 이 문구는 `adr-update` JSON 블록을 요구하는 리뷰·첨삭 요청에서만 의미가 있다.
+/// 일반 대화·의학 질문·읽기 전용 요청은 JSON 출력이나 서두 문구를 금지하므로
+/// 스트리밍 경로에서도 같은 문구를 붙이지 않는다.
+pub(super) fn should_inject_stream_review_brief(
+    streaming: bool,
+    provider: &ProviderKind,
+    masked_system: &str,
+) -> bool {
+    streaming && *provider != ProviderKind::CodexCli && requests_adr_update_block(masked_system)
+}
+
+fn requests_adr_update_block(system: &str) -> bool {
+    // 읽기 전용 프롬프트는 백틱 없이 `adr-update`를 언급하며 JSON 출력을 금지한다.
+    system.contains("```adr-update") && !system.contains("이번 요청은 읽기 전용이다")
+}
+
+const STREAM_REVIEW_BRIEF: &str = "\n공개 답변의 첫 줄은 '검토 요지: '로 시작하고, 판정에 사용한 핵심 근거를 한 문장으로 적으세요. 다음 줄부터 요청받은 JSON 블록 형식을 따르세요.";
+
 pub(super) fn preferred_visible_model(cfg: &LlmConfig, provider: &ProviderKind) -> Option<String> {
     let key = match provider {
         ProviderKind::OllamaCloud => "ollamaCloud",
@@ -440,8 +557,8 @@ pub async fn send_llm_chat(
     };
 
     let streaming = progress.is_some();
-    if streaming && effective != ProviderKind::CodexCli {
-        masked_system.push_str("\n공개 답변의 첫 줄은 '검토 요지: '로 시작하고, 판정에 사용한 핵심 근거를 한 문장으로 적으세요. 다음 줄부터 요청받은 JSON 블록 형식을 따르세요.");
+    if should_inject_stream_review_brief(streaming, &effective, &masked_system) {
+        masked_system.push_str(STREAM_REVIEW_BRIEF);
     }
     let report = |message: String| {
         if let Some(channel) = &progress {
@@ -820,17 +937,18 @@ pub async fn send_llm_chat(
                 parts.push(serde_json::json!({ "type": "text", "text": masked_user }));
                 serde_json::Value::Array(parts)
             };
+            let body = build_anthropic_request_body(
+                &model,
+                &masked_system,
+                &user_content,
+                streaming,
+                &req.config.reasoning_effort,
+            );
             let resp = client
                 .post("https://api.anthropic.com/v1/messages")
                 .header("x-api-key", key)
                 .header("anthropic-version", "2023-06-01")
-                .json(&serde_json::json!({
-                    "model": model,
-                    "max_tokens": 2048,
-                    "stream": streaming,
-                    "system": masked_system,
-                    "messages": [{ "role": "user", "content": user_content }]
-                }))
+                .json(&body)
                 .send()
                 .await
                 .map_err(|e| format!("Anthropic 호출 실패: {}", error_with_sources(&e)))?;
@@ -903,8 +1021,108 @@ pub async fn send_llm_chat(
 
 #[cfg(test)]
 mod tests {
-    use super::{gemini_thinking_config, ollama_local_options};
+    use super::{
+        build_anthropic_request_body, gemini_thinking_config, ollama_local_options,
+        should_inject_stream_review_brief,
+    };
     use crate::llm::ProviderKind;
+
+    #[test]
+    fn raises_anthropic_max_tokens_and_maps_effort_only_for_supported_models() {
+        let user = serde_json::json!("합성 요청");
+
+        // 최신 모델: 상향된 출력 상한, effort, adaptive thinking을 함께 보낸다.
+        let modern =
+            build_anthropic_request_body("claude-sonnet-5-5", "sys", &user, true, "medium");
+        assert_eq!(modern["max_tokens"], 16_384);
+        assert_eq!(modern["stream"], true);
+        assert_eq!(modern["output_config"]["effort"], "medium");
+        assert_eq!(modern["thinking"]["type"], "adaptive");
+
+        // Opus 4.5는 effort만 지원하고 adaptive thinking은 모른다.
+        let opus45 = build_anthropic_request_body(
+            "claude-opus-4-5-20251101",
+            "sys",
+            &user,
+            false,
+            "low",
+        );
+        assert_eq!(opus45["max_tokens"], 16_384);
+        assert_eq!(opus45["output_config"]["effort"], "low");
+        assert!(opus45.get("thinking").is_none());
+
+        // 미지원 모델·auto·빈 값에는 output_config와 thinking을 붙이지 않는다.
+        for (model, effort) in [
+            ("claude-sonnet-4-5-20250929", "high"),
+            ("claude-3-5-sonnet-20241022", "high"),
+            ("claude-haiku-4-5", "medium"),
+            ("claude-opus-5-5", "auto"),
+            ("claude-opus-5-5", ""),
+        ] {
+            let body = build_anthropic_request_body(model, "sys", &user, true, effort);
+            assert!(body.get("output_config").is_none(), "{model}/{effort}");
+            assert!(body.get("thinking").is_none(), "{model}/{effort}");
+        }
+
+        // 구형 계열은 모델별 출력 상한을 유지해 400을 피한다.
+        assert_eq!(
+            build_anthropic_request_body("claude-3-5-sonnet-20241022", "sys", &user, false, "")
+                ["max_tokens"],
+            8_192
+        );
+        assert_eq!(
+            build_anthropic_request_body("claude-3-haiku-20240307", "sys", &user, false, "")
+                ["max_tokens"],
+            4_096
+        );
+        assert_eq!(
+            build_anthropic_request_body("claude-3-7-sonnet-20250219", "sys", &user, false, "")
+                ["max_tokens"],
+            16_384
+        );
+    }
+
+    #[test]
+    fn injects_stream_review_brief_only_for_adr_update_requests() {
+        let edit_prompt = "첨삭\n```adr-update\n{\"title\":\"\"}\n```";
+        let review_prompt = "리뷰\n```adr-update\n{}\n```";
+        assert!(should_inject_stream_review_brief(
+            true,
+            &ProviderKind::ClaudeCli,
+            edit_prompt
+        ));
+        assert!(should_inject_stream_review_brief(
+            true,
+            &ProviderKind::AnthropicApi,
+            review_prompt
+        ));
+
+        // 읽기 전용·일반 질문은 `adr-update`를 언급해도 JSON 블록을 요구하지 않는다.
+        let read_only = "이번 요청은 읽기 전용이다. JSON 블록(`adr-update`)을 출력하지 않는다.";
+        assert!(!should_inject_stream_review_brief(
+            true,
+            &ProviderKind::ClaudeCli,
+            read_only
+        ));
+        let question = "약물·이상반응에 관한 일반 질문이다. 첫 문장부터 바로 본론을 말한다.";
+        assert!(!should_inject_stream_review_brief(
+            true,
+            &ProviderKind::ClaudeCli,
+            question
+        ));
+
+        // 비스트리밍과 Codex CLI에는 붙이지 않는다.
+        assert!(!should_inject_stream_review_brief(
+            false,
+            &ProviderKind::ClaudeCli,
+            edit_prompt
+        ));
+        assert!(!should_inject_stream_review_brief(
+            true,
+            &ProviderKind::CodexCli,
+            edit_prompt
+        ));
+    }
 
     #[test]
     fn maps_reasoning_effort_to_gemini_thinking_config() {

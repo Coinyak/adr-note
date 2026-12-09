@@ -170,6 +170,12 @@ pub fn build_cli_args_with_options(
                 args.push("--model".into());
                 args.push(m.into());
             }
+            // Claude Code CLI는 `--effort <low|medium|high|xhigh|max>`를 지원한다.
+            // 빈 값·auto는 CLI 기본값을 쓰도록 넘기지 않는다.
+            if matches!(effort, "low" | "medium" | "high" | "xhigh" | "max") {
+                args.push("--effort".into());
+                args.push(effort.into());
+            }
             args.push("--".into());
             args.push(prompt.into());
             Some(("claude".into(), args))
@@ -743,6 +749,54 @@ mod tests {
             build_ollama_chat_endpoint(&ProviderKind::OllamaCloud, &cfg),
             "https://ollama.com/api/chat"
         );
+    }
+
+    #[test]
+    fn passes_reasoning_effort_to_claude_cli_before_the_prompt_terminator() {
+        for effort in ["low", "medium", "high", "xhigh", "max"] {
+            let (_, args) =
+                build_cli_args_with_options(&ProviderKind::ClaudeCli, "prompt", "", effort)
+                    .unwrap();
+            let position = args
+                .iter()
+                .position(|arg| arg == "--effort")
+                .unwrap_or_else(|| panic!("{effort}: --effort missing"));
+            assert_eq!(args[position + 1], effort);
+            assert_eq!(args[position + 2], "--");
+            assert_eq!(args[position + 3], "prompt");
+        }
+
+        for effort in ["", "auto"] {
+            let (_, args) =
+                build_cli_args_with_options(&ProviderKind::ClaudeCli, "prompt", "", effort)
+                    .unwrap();
+            assert!(!args.iter().any(|arg| arg == "--effort"), "{effort}");
+            assert_eq!(args[args.len() - 2], "--");
+            assert_eq!(args[args.len() - 1], "prompt");
+        }
+    }
+
+    #[test]
+    fn windows_claude_stdin_keeps_effort_flag_when_dropping_the_prompt() {
+        let (_, mut args) = build_cli_args_with_options(
+            &ProviderKind::ClaudeCli,
+            "synthetic prompt",
+            "claude-sonnet-5-5",
+            "medium",
+        )
+        .unwrap();
+        assert!(prepare_windows_cli_stdin(
+            &ProviderKind::ClaudeCli,
+            &mut args,
+            true,
+            true
+        ));
+        // `--`와 프롬프트만 잘라내고 `--effort medium`은 유지한다.
+        assert_eq!(args.last().map(String::as_str), Some("medium"));
+        assert!(args
+            .windows(2)
+            .any(|window| window[0] == "--effort" && window[1] == "medium"));
+        assert!(!args.iter().any(|arg| arg == "--" || arg == "synthetic prompt"));
     }
 
     #[test]
