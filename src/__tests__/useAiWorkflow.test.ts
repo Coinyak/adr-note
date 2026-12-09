@@ -910,4 +910,50 @@ describe('useAiWorkflow', () => {
     expect(send.mock.calls[0][0].systemPrompt).toContain('[로컬 MedDRA DB 조회 결과');
     expect(send.mock.calls[0][0].systemPrompt).toContain('10030124');
   });
+
+  test('ask mode keeps pasted clinical notes strictly read-only without drafting or mutating the case', async () => {
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: { reply: '임상 경과 요약 설명입니다.', providerUsed: 'stub', phiMasked: false },
+    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    const callAi = vi.fn();
+    const setPendingStepConfirm = vi.fn();
+    const { result, updateCaseById } = setup({
+      curCase: makeCase({ id: 'blank_ask', isBlank: true, detail: '' }),
+      chatScope: 'ask',
+      callAiWithAdrJsonRetry: callAi,
+      setPendingStepConfirm,
+    });
+
+    await act(async () => {
+      await result.current.handleSendChat(longSyntheticEmr(), []);
+    });
+
+    expect(callAi).not.toHaveBeenCalled();
+    expect(updateCaseById).not.toHaveBeenCalled();
+    expect(setPendingStepConfirm).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0].systemPrompt).toContain('읽기 전용');
+  });
+
+  test('trailing 설명만해줘 after long clinical paste answers in chat instead of writing the report', async () => {
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: { reply: '설명 응답입니다.', providerUsed: 'stub', phiMasked: false },
+    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    const callAi = vi.fn();
+    const { result, updateCaseById } = setup({
+      curCase: makeCase({ id: 'blank_explain', isBlank: true, detail: '' }),
+      chatScope: 'write',
+      callAiWithAdrJsonRetry: callAi,
+    });
+
+    await act(async () => {
+      await result.current.handleSendChat(`${longSyntheticEmr()}\n\n이거 설명만해줘`, []);
+    });
+
+    expect(callAi).not.toHaveBeenCalled();
+    expect(updateCaseById).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
 });

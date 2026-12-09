@@ -2,12 +2,14 @@ import { describe, expect, test } from 'vitest';
 import { createBlankCase } from '../data/seedCases';
 import type { AdrCase, AdrRow, ConcomRow, SuspectRow } from '../types/adr';
 import {
+  buildDefaultCtcaeGrades,
   deriveClinicalFacts,
   deriveClinicalFactsForPair,
   deriveDechallengeImproved,
   evaluateFactsLocalFallback,
   formatKorSummary,
   formatNaranjoSummary,
+  inferObjectiveCtcaeFromCase,
   shortCtcaeLabel,
   shortNaranjoScore,
   shortWhoLabel,
@@ -318,5 +320,46 @@ describe('합성 점수 경계와 조합 불변식', () => {
         expect(result.naranjo, label).toBe(formatNaranjoSummary(result.naranjoItems));
       }
     }
+  });
+});
+
+describe('CTCAE v6.0 보조 추론 및 등급 카드', () => {
+  test('명시적 객관 근거로만 CTCAE v6.0 등급을 추론하고 단순 비중대 라벨만으로는 추론하지 않는다', () => {
+    const blank = createBlankCase();
+    const nonSeriousOnly: AdrCase = {
+      ...blank,
+      detail: '합성약 복용 후 경미한 불편감이 있었으나 상세 수치 기록이 없다.',
+      adrRows: [adrRow({ term: '오심', sae: '비중대' })],
+    };
+    expect(inferObjectiveCtcaeFromCase(nonSeriousOnly)).toBeNull();
+
+    const feverG2: AdrCase = {
+      ...blank,
+      detail: '투약 후 체온 39.4℃ 발열 발생.',
+      adrRows: [adrRow({ term: '발열', sae: '비중대' })],
+    };
+    expect(inferObjectiveCtcaeFromCase(feverG2)?.grade).toBe(2);
+
+    const agranulocytosisG4: AdrCase = {
+      ...blank,
+      detail: 'ANC 320/uL 확인되어 무과립구증으로 역격리 입원 치료함.',
+      adrRows: [adrRow({ term: '무과립구증', sae: '중대 (의학적으로 중요)' })],
+    };
+    expect(inferObjectiveCtcaeFromCase(agranulocytosisG4)?.grade).toBe(4);
+  });
+
+  test('buildDefaultCtcaeGrades는 ctcaeReason을 일치 등급 근거에 반영한다', () => {
+    const c: AdrCase = {
+      ...createBlankCase(),
+      evalSummary: {
+        ...createBlankCase().evalSummary,
+        ctcae: 'CTCAE G2 · 비중대',
+        ctcaeReason: 'CTCAE v6.0 기준 약물 중단 및 외래 경과 관찰',
+      },
+    };
+    const grades = buildDefaultCtcaeGrades(c);
+    const g2 = grades.find((g) => g.grade === 2);
+    expect(g2?.state).toBe('ok');
+    expect(g2?.note).toBe('CTCAE v6.0 기준 약물 중단 및 외래 경과 관찰');
   });
 });

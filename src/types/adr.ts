@@ -9,7 +9,7 @@ export interface UiSettings {
 }
 export type PolicyMode = 'clinical' | 'strict';
 export type StoredPolicyMode = PolicyMode | 'academic';
-export type ChatScope = 'write' | 'edit' | 'review';
+export type ChatScope = 'ask' | 'write' | 'edit' | 'review';
 
 export type DocFont = 'gothic' | 'myeongjo' | 'nanum' | 'mono';
 export type ReasoningEffort = 'auto' | 'low' | 'medium' | 'high';
@@ -408,6 +408,7 @@ export interface EvalSummary {
   kor: string;
   naranjo: string;
   ctcae: string;
+  ctcaeReason?: string;
   conditions: ConditionShift[];
   kaersBox: string;
   emrBox: string;

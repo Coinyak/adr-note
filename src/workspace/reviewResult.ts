@@ -43,11 +43,17 @@ export function applyReviewResponse(source: AdrCase, parsed: Extract<ParseAdrUpd
   }
 
   const causality = parsed.data.causality;
-  if (causality?.who) {
+  if (causality) {
     working = {
       ...working,
       evalSummary: {
         ...working.evalSummary,
+        ...(causality.ctcae ? { ctcae: causality.ctcae } : {}),
+        ...(causality.ctcaeReason !== undefined
+          ? { ctcaeReason: causality.ctcaeReason }
+          : causality.ctcae
+            ? { ctcaeReason: undefined }
+            : {}),
         kaersBox: causality.kaersBox || working.evalSummary.kaersBox,
         emrBox: causality.emrBox || working.evalSummary.emrBox,
       },

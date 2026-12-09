@@ -337,3 +337,24 @@ test('dock offers save-and-complete beside apply on a final preview question', (
   expect(apply).not.toHaveBeenCalled();
   expect(complete).toHaveBeenCalledOnce();
 });
+
+test('dock renders expanded by default with 접기 pill and preserves aria-label on toggle', () => {
+  render(
+    <EditQuestionsCard
+      dock
+      collapsible
+      progress={{ current: 1, total: 2 }}
+      items={[question]}
+      editBusy={false}
+      onAnswerEditQuestion={vi.fn()}
+    />
+  );
+  const collapseBtn = screen.getByRole('button', { name: '질문 접기' });
+  expect(collapseBtn).toHaveAttribute('aria-expanded', 'true');
+  expect(collapseBtn).toHaveTextContent('접기');
+  expect(screen.getByText('합성 질문?')).toBeVisible();
+  fireEvent.click(collapseBtn);
+  const expandBtn = screen.getByRole('button', { name: '질문 펼치기' });
+  expect(expandBtn).toHaveAttribute('aria-expanded', 'false');
+  expect(expandBtn).toHaveTextContent('확인 질문 1/2 펼치기');
+});
