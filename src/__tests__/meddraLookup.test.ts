@@ -4,9 +4,11 @@ import type { MeddraSearchHit } from '../services/tauriBridge';
 import type { AdrCase } from '../types/adr';
 import { applyStructuredProposal } from '../utils/adrUpdate';
 import {
+  buildMeddraPromptContext,
   enrichCaseMeddra,
   lookupMeddraForTerms,
   pickAutoMeddraHit,
+  resolveLocalMeddraChat,
 } from '../workspace/meddraLookup';
 
 const hits = [
@@ -155,5 +157,96 @@ describe('로컬 MedDRA 자동 매핑', () => {
     );
     expect(map.get('발진 없는 소양감')).toBeUndefined();
     expect(map.get('중성구감소증')).toEqual({ term: '중성구 감소증', code: '10029354' });
+  });
+});
+
+describe('채팅 로컬 MedDRA 조회', () => {
+  const officialRows: MeddraSearchHit[] = [
+    { code: '10020772', term: 'Hypertension', ptCode: '10020772', currency: 'Y', lang: 'en' },
+    { code: '10020772', term: '고혈압', ptCode: '10020772', currency: 'Y', lang: 'ko' },
+    { code: '10020870', term: 'Hypertriglyceridaemia', ptCode: '10020870', currency: 'Y', lang: 'en' },
+    { code: '10020870', term: '고중성지방혈증', ptCode: '10020870', currency: 'Y', lang: 'ko' },
+    { code: '10013954', term: 'Dyslipidaemia', ptCode: '10013954', currency: 'Y', lang: 'en' },
+    { code: '10013954', term: '이상지질혈증', ptCode: '10013954', currency: 'Y', lang: 'ko' },
+    { code: '10019675', term: 'Hepatic steatosis', ptCode: '10019675', currency: 'Y', lang: 'en' },
+    { code: '10019675', term: '지방간', ptCode: '10019675', currency: 'Y', lang: 'ko' },
+    { code: '10012601', term: 'Diabetes mellitus', ptCode: '10012601', currency: 'Y', lang: 'en' },
+    { code: '10012601', term: '당뇨병', ptCode: '10012601', currency: 'Y', lang: 'ko' },
+    { code: '10003212', term: 'Arteriosclerosis coronary artery', ptCode: '10003212', currency: 'Y', lang: 'en' },
+    { code: '10003212', term: '관상동맥 동맥경화증', ptCode: '10003212', currency: 'Y', lang: 'ko' },
+    { code: '10007668', term: 'Carotid arteriosclerosis', ptCode: '10007668', currency: 'Y', lang: 'en' },
+    { code: '10007668', term: '경동맥 동맥경화증', ptCode: '10007668', currency: 'Y', lang: 'ko' },
+    { code: '10030124', term: 'Oedema peripheral', ptCode: '10030124', currency: 'Y', lang: 'en' },
+    { code: '10030124', term: '말초 부종', ptCode: '10030124', currency: 'Y', lang: 'ko' },
+  ];
+
+  const searchOfficial = async (query: string) => {
+    const q = query.trim().toLowerCase();
+    return officialRows.filter((row) => row.term.toLowerCase().includes(q) || row.code === q);
+  };
+
+  test('약어·영국식 철자·오탈자·임상 경과 수식어가 섞인 8개 목록을 로컬 DB로 조회한다', async () => {
+    const prompt = [
+      '다음 항목들의 메드라 코드 알려줘',
+      '1. HTN',
+      '2. Hyper TG',
+      '3. Dyslpidemia',
+      '4. Severe fatty liver',
+      '5. DM',
+      '6. Coronary atherosclerosis',
+      '7. Carotid atherosclerosis',
+      '8. ezefeno 투여 중단 후에도 지속되는 다리 부종',
+    ].join('\n');
+
+    const res = await resolveLocalMeddraChat(prompt, caseWith({}), {
+      getStatus: async () => ({ koCount: 72000, enCount: 72000, totalCount: 144000 }),
+      search: searchOfficial,
+    });
+
+    expect(res.meta).toBe('로컬 MedDRA 조회');
+    expect(res.reply).toContain('10020772');
+    expect(res.reply).toContain('10020870');
+    expect(res.reply).toContain('10013954');
+    expect(res.reply).toContain('10019675');
+    expect(res.reply).toContain('10012601');
+    expect(res.reply).toContain('10003212');
+    expect(res.reply).toContain('10007668');
+    expect(res.reply).toContain('10030124');
+    expect(res.reply).toContain('보고서 본문과 표는 수정하지 않았습니다');
+  });
+
+  test('로컬 DB가 비어 있으면 임포트 안내를 반환한다', async () => {
+    const res = await resolveLocalMeddraChat('HTN 메드라 코드 알려줘', caseWith({}), {
+      getStatus: async () => ({ koCount: 0, enCount: 0, totalCount: 0 }),
+      search: searchOfficial,
+    });
+
+    expect(res.meta).toBe('로컬 MedDRA 미임포트');
+    expect(res.reply).toContain('llt.asc');
+  });
+
+  test('보고서 기준 질의는 현재 사례의 이상반응 행에서 용어를 가져오고 비교 질문용 컨텍스트를 만든다', async () => {
+    const cur = caseWith({
+      adrRows: [
+        { term: '다리 부종', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '', sae: '', action: '' },
+      ],
+    });
+    const res = await resolveLocalMeddraChat('이 보고서 이상반응 메드라 코드 알려줘', cur, {
+      getStatus: async () => ({ koCount: 100, enCount: 100, totalCount: 200 }),
+      search: searchOfficial,
+    });
+    expect(res.reply).toContain('10030124');
+
+    const context = await buildMeddraPromptContext(
+      '다리 부종과 말초 부종 중 어떤 MedDRA 용어가 더 적절해?',
+      cur,
+      undefined,
+      {
+        getStatus: async () => ({ koCount: 100, enCount: 100, totalCount: 200 }),
+        search: searchOfficial,
+      },
+    );
+    expect(context).toContain('[로컬 MedDRA DB 조회 결과');
+    expect(context).toContain('10030124');
   });
 });

@@ -211,10 +211,22 @@ impl AdrStorage {
         if q.is_empty() {
             return Ok(Vec::new());
         }
-        let escaped = q
-            .replace('\\', "\\\\")
-            .replace('%', "\\%")
-            .replace('_', "\\_");
+        let escape_like = |value: &str| {
+            value
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_")
+        };
+        let map_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<MeddraLltEntry> {
+            Ok(MeddraLltEntry {
+                code: r.get(0)?,
+                term: r.get(1)?,
+                pt_code: r.get(2)?,
+                currency: "Y".into(),
+                lang: r.get(3)?,
+            })
+        };
+        let escaped = escape_like(q);
         let like_pattern = format!("%{escaped}%");
         let prefix_pattern = format!("{escaped}%");
         let mut stmt = self
@@ -231,19 +243,43 @@ impl AdrStorage {
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map(params![q, prefix_pattern, like_pattern, limit as i64], |r| {
-                Ok(MeddraLltEntry {
-                    code: r.get(0)?,
-                    term: r.get(1)?,
-                    pt_code: r.get(2)?,
-                    currency: "Y".into(),
-                    lang: r.get(3)?,
-                })
-            })
+            .query_map(params![q, prefix_pattern, like_pattern, limit as i64], map_row)
             .map_err(|e| e.to_string())?;
         let mut out = Vec::new();
         for row in rows {
             out.push(row.map_err(|e| e.to_string())?);
+        }
+        if out.is_empty() {
+            let tokens: Vec<&str> = q
+                .split_whitespace()
+                .filter(|token| token.chars().count() >= 2)
+                .take(5)
+                .collect();
+            if tokens.len() >= 2 {
+                let conditions = (1..=tokens.len())
+                    .map(|idx| format!("term LIKE ?{idx} ESCAPE '\\'"))
+                    .collect::<Vec<_>>()
+                    .join(" AND ");
+                let limit_param = tokens.len() + 1;
+                let sql = format!(
+                    "SELECT code, term, pt_code, lang FROM meddra_llt
+                     WHERE {conditions}
+                     ORDER BY length(term) ASC, term ASC
+                     LIMIT ?{limit_param}"
+                );
+                let mut sql_values: Vec<rusqlite::types::Value> = tokens
+                    .iter()
+                    .map(|token| rusqlite::types::Value::Text(format!("%{}%", escape_like(token))))
+                    .collect();
+                sql_values.push(rusqlite::types::Value::Integer(limit as i64));
+                let mut fallback_stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
+                let fallback_rows = fallback_stmt
+                    .query_map(rusqlite::params_from_iter(sql_values), map_row)
+                    .map_err(|e| e.to_string())?;
+                for row in fallback_rows {
+                    out.push(row.map_err(|e| e.to_string())?);
+                }
+            }
         }
         Ok(out)
     }
@@ -537,5 +573,35 @@ mod tests {
         // 접두 일치가 부분 일치보다 앞선다.
         let prefix_hits = store.search_meddra("두드러기성", 10).unwrap();
         assert_eq!(prefix_hits[0].term, "두드러기성 발진");
+    }
+
+    #[test]
+    fn search_meddra_falls_back_to_order_insensitive_multi_word_matching() {
+        let dir = tempdir().unwrap();
+        let mut store = AdrStorage::open(dir.path()).unwrap();
+        let entry = |code: &str, term: &str, lang: &str| MeddraLltEntry {
+            code: code.into(),
+            term: term.into(),
+            pt_code: code.into(),
+            currency: "Y".into(),
+            lang: lang.into(),
+        };
+        store
+            .replace_meddra_for_lang(
+                "en",
+                &[
+                    entry("10003212", "Arteriosclerosis coronary artery", "en"),
+                    entry("10030124", "Oedema peripheral", "en"),
+                ],
+            )
+            .unwrap();
+
+        let hits = store.search_meddra("coronary arteriosclerosis", 10).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].code, "10003212");
+
+        let leg_hits = store.search_meddra("peripheral oedema", 10).unwrap();
+        assert_eq!(leg_hits.len(), 1);
+        assert_eq!(leg_hits[0].code, "10030124");
     }
 }

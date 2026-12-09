@@ -67,7 +67,15 @@ fn cached_binary(root: &Path, triple: &str) -> Option<(Version, PathBuf)> {
 }
 
 async fn binary_version(path: &Path) -> Option<Version> {
-    let output = tokio::time::timeout(Duration::from_secs(5), crate::background_process::command(path).arg("--version").kill_on_drop(true).output()).await.ok()?.ok()?;
+    let mut command = crate::background_process::command(path);
+    command.arg("--version").kill_on_drop(true);
+    let output = tokio::time::timeout(
+        Duration::from_secs(5),
+        crate::background_process::output(command),
+    )
+    .await
+    .ok()?
+    .ok()?;
     if !output.status.success() { return None; }
     let output = String::from_utf8_lossy(&output.stdout);
     output.split_whitespace().find_map(|part| Version::parse(part).ok())

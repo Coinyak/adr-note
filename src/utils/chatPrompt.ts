@@ -1,5 +1,5 @@
 import type { AdrCase, ChatScope, PathBCase, ReasoningEffort, ReportConfig, UserRefItem } from '../types/adr';
-import { looksLikeLongClinicalPaste } from './chatActions';
+import { hasExplicitEdgeQuestion, isMeddraLookupRequest, looksLikeLongClinicalPaste } from './chatActions';
 import { buildDeterministicTemporalFacts } from './clinicalInvariants';
 import { deriveClinicalFacts, hasExplicitRecoveryEvidence } from './evalChecklist';
 import { getActiveEvaluationProfile } from './reportConfig';
@@ -112,6 +112,7 @@ export function classifyChatIntent(text: string, attachments: string[] = []): Ch
   if (!t) return 'casual';
   // 문서를 고치라는 명시적 요청은 질문 표현보다 우선한다.
   if (DOCUMENT_WRITE_ACTION_RE.test(t)) return 'report';
+  if (isMeddraLookupRequest(t) || hasExplicitEdgeQuestion(t)) return 'question';
   // "지금까지 대화 내용 요약해줘"처럼 채팅 답변을 기대하는 요청은 문서 작업으로 보내지 않는다.
   if (!looksLikeLongClinicalPaste(t) && CHAT_QUESTION_RE.test(t)) return 'question';
   if (looksLikeLongClinicalPaste(t)) return 'report';

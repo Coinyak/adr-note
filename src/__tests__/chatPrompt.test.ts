@@ -77,6 +77,13 @@ describe('chat intent routing for chat-style questions', () => {
     ['이 보고서를 검토해줘', 'report'],
     ['EMR 정리해서 보고서 작성해줘', 'report'],
     ['첨삭 진행해줘', 'report'],
+    [
+      '다음 항목들의 메드라 코드 알려줘\n1. HTN\n2. Hyper TG\n3. Dyslpidemia\n4. Severe fatty liver\n5. DM\n6. Coronary atherosclerosis\n7. Carotid atherosclerosis\n8. ezefeno 투여 중단 후에도 지속되는 다리 부종',
+      'question',
+    ],
+    ['다음 약물들 상호작용 알려줘\n1. 아스피린\n2. 와파린\n3. 이부프로펜\n4. 아목시실린\n5. 메트포르민', 'question'],
+    ['1. 고혈압\n2. 당뇨\n3. 이상지질혈증\n4. 지방간\n5. 부종\n위 항목 영문명 알려줘', 'question'],
+    ['보고서 작성하고 이상반응 표에 메드라 코드 반영해줘', 'report'],
   ] as const)('%s → %s', (text, intent) => {
     expect(classifyChatIntent(text)).toBe(intent);
   });

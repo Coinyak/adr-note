@@ -156,7 +156,11 @@ pub(super) async fn proofread_mcp_names(binary: &Path) -> Result<Vec<String>, St
     let mut command = crate::background_process::command(binary);
     command.args(["--disable", "plugins", "--disable", "apps", "mcp", "list", "--json"])
         .stdin(Stdio::null()).kill_on_drop(true);
-    let output = tokio::time::timeout(std::time::Duration::from_secs(10), command.output()).await
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        crate::background_process::output(command),
+    )
+    .await
         .map_err(|_| "Codex 도구 설정 확인 시간이 초과되어 첨삭을 시작하지 않았습니다.".to_string())?
         .map_err(|_| "Codex 도구 설정을 확인하지 못해 첨삭을 시작하지 않았습니다.".to_string())?;
     if !output.status.success() {
@@ -227,11 +231,15 @@ pub(super) async fn fetch_antigravity_models(binary: &Path) -> Result<Vec<String
     let mut command = crate::background_process::command(binary);
     command
         .arg("models")
+        .current_dir(std::env::temp_dir())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let output = tokio::time::timeout(std::time::Duration::from_secs(15), command.output())
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        crate::background_process::output(command),
+    )
         .await
         .map_err(|_| "timeout".to_string())?
         .map_err(|e| format!("io: {e}"))?;
@@ -526,7 +534,12 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
         let (logged_in, authenticated, antigravity_models) = if id == "codexCli" && installed {
             let mut command = crate::background_process::command(binary.as_ref().expect("installed binary"));
             command.args(["login", "status"]).stdin(Stdio::null()).kill_on_drop(true);
-            match tokio::time::timeout(std::time::Duration::from_secs(5), command.output()).await {
+            match tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                crate::background_process::output(command),
+            )
+            .await
+            {
                 Ok(Ok(output)) if output.status.success() => {
                     let status = format!("{} {}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
                     (true, Some(status.to_ascii_lowercase().contains("chatgpt")), None)
