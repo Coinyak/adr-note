@@ -779,7 +779,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         )}
 
         <div
-          className="composer-box"
+          className={`composer-box${chatScope === 'ask' ? ' is-ask-mode' : ''}`}
           title="입력창 — 여백을 눌러도 입력 위치로 이동합니다"
           onMouseDown={(e) => {
             const target = e.target as HTMLElement;
@@ -799,7 +799,11 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             contentEditable
             suppressContentEditableWarning
             spellCheck={false}
-            data-placeholder="메시지나 EMR 내용을 입력하세요…"
+            data-placeholder={
+              chatScope === 'ask'
+                ? '문서를 수정하지 않고 질문·설명만 받습니다…'
+                : '메시지나 EMR 내용을 입력하세요…'
+            }
             onPaste={async (e) => {
               const items = e.clipboardData?.items;
               if (!items) return;
@@ -862,13 +866,29 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             }}
           />
 
-          <div className="composer-scope-row">
-            <span className="scope-label">실행:</span>
-            {(['write', 'edit', 'review'] as ChatScope[]).map((sc) => (
+          <div className="composer-scope-row" role="group" aria-label="채팅 실행 모드">
+            <button
+              type="button"
+              className={`scope-pill scope-pill-ask ${chatScope === 'ask' ? 'active' : ''}`}
+              aria-pressed={chatScope === 'ask'}
+              title="문서를 수정하지 않고 질문·설명만 받습니다"
+              onClick={() => setChatScope('ask')}
+            >
+              <svg className="scope-pill-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="9.5" />
+                <path d="M9.5 9.25a2.6 2.6 0 0 1 5 1c0 1.6-2.5 2.1-2.5 3.6" />
+                <circle cx="12" cy="17.2" r="0.7" fill="currentColor" stroke="none" />
+              </svg>
+              <span>질문</span>
+            </button>
+            <span className="scope-divider" aria-hidden="true" />
+            <span className="scope-label">실행</span>
+            {(['write', 'edit', 'review'] as Exclude<ChatScope, 'ask'>[]).map((sc) => (
               <button
                 key={sc}
                 type="button"
                 className={`scope-pill ${chatScope === sc ? 'active' : ''}`}
+                aria-pressed={chatScope === sc}
                 onClick={() => setChatScope(sc)}
               >
                 {sc === 'write' ? '쓰기만' : sc === 'edit' ? '첨삭까지' : '리뷰까지 한 번에'}

@@ -140,7 +140,32 @@ export const EditQuestionsCard: React.FC<{
 
   return (
     <div className={`edit-questions${bare ? ' is-bare' : ' card'}${dock ? ' is-dock' : ''}`}>
-      {collapsible && <button type="button" className="eq-collapse" aria-label={collapsed ? '질문 펼치기' : '질문 접기'} aria-expanded={!collapsed} aria-controls={contentId} onClick={() => setManualCollapsed(!collapsed)}>{collapsed ? '▴' : '▾'}</button>}
+      {collapsible && (
+        <button
+          type="button"
+          className="eq-collapse"
+          aria-label={collapsed ? '질문 펼치기' : '질문 접기'}
+          aria-expanded={!collapsed}
+          aria-controls={contentId}
+          onClick={() => setManualCollapsed(!collapsed)}
+        >
+          {dock ? (
+            collapsed ? (
+              <>
+                <span>확인 질문{progress ? ` ${progress.current}/${progress.total}` : ''} 펼치기</span>
+                <span aria-hidden="true">▴</span>
+              </>
+            ) : (
+              <>
+                <span>접기</span>
+                <span aria-hidden="true">▾</span>
+              </>
+            )
+          ) : (
+            collapsed ? '▴' : '▾'
+          )}
+        </button>
+      )}
       <div id={contentId} hidden={collapsed} className={dock ? 'eq-dock-content' : undefined}>
         {dock ? <>
           {dockEntry?.head}

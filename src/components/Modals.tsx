@@ -1,6 +1,11 @@
 import { groupTimelineEvents, parseTimelineTime, timelineForDisplay } from '../utils/adrUpdate';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
+  CTCAE_MEDDRA_VERSION,
+  CTCAE_VERSION,
+  CTCAE_VERSION_LABEL,
+} from '../constants/ctcaeGuideline';
+import {
   BUILTIN_MEDICAL_TERMS,
   BUILTIN_TERM_PACKS,
   QUICK_RULE_CHIPS,
@@ -39,6 +44,7 @@ import type {
 } from '../types/adr';
 import { DEFAULT_UI_SETTINGS } from '../utils/aiEffects';
 import { UpdateSettings } from './AppUpdate';
+import { CtcaeGuidelinePanel } from './CtcaeGuidelinePanel';
 import { MedicalApiSettings } from './MedicalApiSettings';
 import { OnboardingWizard } from './OnboardingWizard';
 import { UiUxSettingsTab } from './UiUxSettingsTab';
@@ -1552,6 +1558,14 @@ export const Modals: React.FC<ModalsProps> = ({
           ))}
         </div>
       </div>
+
+      <section className="card" aria-label="CTCAE v6.0 가이드라인" style={{ marginTop: 12 }}>
+        <div className="card-head">
+          <strong className="card-title">중증도 · 법정 중대성 가이드라인 ({CTCAE_VERSION_LABEL})</strong>
+          <span className="rule-badge-pill">{CTCAE_MEDDRA_VERSION}</span>
+        </div>
+        <CtcaeGuidelinePanel />
+      </section>
     </>
   );
 
@@ -2947,7 +2961,7 @@ export const Modals: React.FC<ModalsProps> = ({
                         <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>아래 ✓ 배지를 클릭해도 바로 반영됩니다</span>
                       </div>
                       <label style={{ fontSize: 12, display: 'block' }}>
-                        CTCAE / 중대성(SAE)
+                        CTCAE ({CTCAE_VERSION}) / 중대성(SAE)
                         <input
                           aria-label="CTCAE 수동 입력"
                           className="field-inp"
@@ -2956,11 +2970,21 @@ export const Modals: React.FC<ModalsProps> = ({
                           onChange={(e) => onUpdateEvalSummary({ ctcae: e.target.value })}
                         />
                       </label>
+                      {curCase.evalSummary.ctcaeReason && (
+                        <div style={{ fontSize: 11.5, color: 'var(--ink-soft)', marginTop: 6 }}>
+                          <b>판정 근거:</b> {curCase.evalSummary.ctcaeReason}
+                        </div>
+                      )}
                     </div>
                   )}
 
+                  <details className="ctcae-guide-details">
+                    <summary>CTCAE {CTCAE_VERSION} · 법정 SAE 가이드라인 보기</summary>
+                    <CtcaeGuidelinePanel compact />
+                  </details>
+
                   <div style={{ fontSize: 12, fontWeight: 800, color: 'var(--accent)', marginBottom: 6 }}>
-                    1) CTCAE v5.0 중증도 등급 비교 (✓ 클릭 시 해당 등급 선택)
+                    1) CTCAE {CTCAE_VERSION} (2025.07 · {CTCAE_MEDDRA_VERSION}) 중증도 등급 비교 (✓ 클릭 시 해당 등급 선택)
                   </div>
                   <table className="wide-tbl" style={{ marginBottom: 12 }}>
                     <thead>

@@ -58,6 +58,10 @@ import {
   rebuildCaseTexts,
 } from './utils/ruleEngine';
 import {
+  extractCtcaeGradeNumber,
+  formatCtcaeSummary,
+} from './constants/ctcaeGuideline';
+import {
   buildDefaultKorItems,
   buildDefaultNaranjoItems,
   buildDynamicConditions,
@@ -65,6 +69,7 @@ import {
   enrichChecklistItems,
   evaluateFactsLocalFallback,
   extractWhoKey,
+  inferObjectiveCtcaeFromCase,
   reconcileAdrSeverity,
 } from './utils/evalChecklist';
 
@@ -577,6 +582,23 @@ export const App: React.FC = () => {
     // 평가 기준으로 계산한 사례 대표값을 유지하고 쌍별 값은 목록에서 따로 본다.
     // 단, 사례 규칙 판정이 평가불가(Unassessable)이면 이전 쌍 등급으로 덮어쓰지 않고
     // CTCAE·중대성 요약은 전체 사건 계산값을 유지하며, 총점과 문항 출처를 일치시킨다.
+    const objectiveCtcae = inferObjectiveCtcaeFromCase(merged);
+    const remoteCtcaeRaw = remoteEval?.ctcaeSummary?.trim() || '';
+    const isCustomRemoteCtcae = Boolean(remoteCtcaeRaw && !/^CTCAE\s/i.test(remoteCtcaeRaw));
+    const remoteGrade = extractCtcaeGradeNumber(remoteCtcaeRaw);
+    const mergedGrade = extractCtcaeGradeNumber(merged.evalSummary.ctcae);
+    const pairGrade = nextPairEvals.reduce((max, pair) => Math.max(max, extractCtcaeGradeNumber(pair.ctcae)), 0);
+    const resolvedGrade = remoteGrade || mergedGrade || pairGrade || objectiveCtcae?.grade || 0;
+    const isSeriousCtcae = facts.saeHospitalization || facts.saeMedicallyImportant || /중대성\(SAE\)/.test(computed.ctcae);
+    const seriousLabel = /중대성\(SAE\)\s*해당/.test(computed.ctcae) ? '중대성(SAE) 해당' : '중대성(SAE) 검토';
+    const resolvedCtcae = isCustomRemoteCtcae
+      ? computed.ctcae
+      : resolvedGrade > 0
+        ? formatCtcaeSummary(resolvedGrade, isSeriousCtcae, seriousLabel)
+        : computed.ctcae;
+    const resolvedCtcaeReason =
+      merged.evalSummary.ctcaeReason?.trim() ||
+      (resolvedGrade > 0 && objectiveCtcae?.grade === resolvedGrade ? objectiveCtcae.reason : undefined);
     const computedWhoKey = extractWhoKey(computed.who);
     const rawRepresentative = computedWhoKey !== null ? representativePairForPanel(nextPairEvals) : null;
     const representative =
@@ -588,7 +610,8 @@ export const App: React.FC = () => {
           who: representative.who,
           kor: representative.kor,
           naranjo: representative.naranjo,
-          ctcae: computed.ctcae,
+          ctcae: resolvedCtcae,
+          ctcaeReason: resolvedCtcaeReason,
           emrBox: computed.emrBox,
           korItems: representative.korItems?.length
             ? representative.korItems
@@ -601,7 +624,11 @@ export const App: React.FC = () => {
               ? computed.naranjoItems
               : undefined,
         }
-      : computed;
+      : {
+          ...computed,
+          ctcae: resolvedCtcae,
+          ctcaeReason: resolvedCtcaeReason,
+        };
     return rebuildCaseTexts(
       {
         ...merged,

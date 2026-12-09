@@ -87,6 +87,7 @@ export interface ParsedAdrUpdate {
     kor?: string;
     naranjo?: string;
     ctcae?: string;
+    ctcaeReason?: string;
     kaersBox?: string;
     emrBox?: string;
     pairs?: ParsedPairCausality[];
@@ -561,6 +562,7 @@ function cleanOptionalField(v: unknown): string {
       kor: asTrimmedString(c.kor) || undefined,
       naranjo: asTrimmedString(c.naranjo) || undefined,
       ctcae: asTrimmedString(c.ctcae) || undefined,
+      ctcaeReason: asTrimmedString(c.ctcaeReason) || undefined,
       kaersBox: asTrimmedString(c.kaersBox) || undefined,
       emrBox: asTrimmedString(c.emrBox) || undefined,
     };
