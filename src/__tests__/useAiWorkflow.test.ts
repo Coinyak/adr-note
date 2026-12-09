@@ -956,4 +956,39 @@ describe('useAiWorkflow', () => {
     expect(updateCaseById).not.toHaveBeenCalled();
     expect(send).toHaveBeenCalledTimes(1);
   });
+
+  test('adds the effort text booster only on providers without a native effort parameter', async () => {
+    const offline = {
+      live: { ok: false, offlinePreview: true },
+      parsed: null,
+    } as unknown as AdrJsonRetryResult;
+
+    const nativeCall = vi.fn(async (_opts: unknown) => offline);
+    const native = setup({
+      llmConfig: { ...baseLlmConfig, provider: 'claudeCli', reasoningEffort: 'high' },
+      callAiWithAdrJsonRetry: nativeCall,
+    });
+    await act(async () => { await native.result.current.runEditProofread(); });
+    const nativeRequest = nativeCall.mock.calls[0][0] as unknown as { systemPrompt: string };
+    expect(nativeRequest.systemPrompt).not.toContain('[추론 강도');
+
+    const fallbackCall = vi.fn(async (_opts: unknown) => offline);
+    const fallback = setup({
+      llmConfig: { ...baseLlmConfig, provider: 'customOpenAi', model: 'gpt-4o', reasoningEffort: 'high' },
+      callAiWithAdrJsonRetry: fallbackCall,
+    });
+    await act(async () => { await fallback.result.current.runEditProofread(); });
+    const fallbackRequest = fallbackCall.mock.calls[0][0] as unknown as { systemPrompt: string };
+    expect(fallbackRequest.systemPrompt).toContain('[추론 강도: 높음]');
+
+    // `auto`는 호출 시점에 실제 프로바이더가 정해지므로 중복 신호를 피하려고 폴백으로 둔다.
+    const autoCall = vi.fn(async (_opts: unknown) => offline);
+    const auto = setup({
+      llmConfig: { ...baseLlmConfig, reasoningEffort: 'high' },
+      callAiWithAdrJsonRetry: autoCall,
+    });
+    await act(async () => { await auto.result.current.runEditProofread(); });
+    const autoRequest = autoCall.mock.calls[0][0] as unknown as { systemPrompt: string };
+    expect(autoRequest.systemPrompt).toContain('[추론 강도: 높음]');
+  });
 });

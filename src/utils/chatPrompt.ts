@@ -193,6 +193,32 @@ export function formatOfficialEvidenceBlock(evidence: AdrCase['evidence']): stri
     .join('\n');
 }
 
+/**
+ * 첨삭(edit)과 리뷰(review)가 공유하는 처방·표 사실 규칙.
+ * 특정 제품명 예시 대신 언제 적용되는지가 분명한 일반 원칙으로 유지한다.
+ */
+const SHARED_FORMULATION_RULE =
+  '- 제형·함량 접미사(SEMI·ER·SR·XR·JR 등)는 방출 양상·함량이 다른 별도 허가 품목이다. 같은 성분의 일반형과 변형을 동일 약으로 합치거나 "반정"처럼 분할 복용으로 해석하지 말고, 본문 처방의 정확한 품목명을 쓴다.';
+const SHARED_FORMULATION_MISMATCH_RULE =
+  '- 상단 약식 표기와 본문 품목명·제형·함량이 어긋나면 임의로 단정하지 말고 questions 선택지로 확인한다.';
+const SHARED_ENDDATE_RULE =
+  '- 외래 처방 변경일을 실제 마지막 복용일로 추정하지 않는다. 명시적 최종 복용일이 없으면 의심약 endDate는 빈 문자열로 둔다.';
+const SHARED_SWITCH_DRUG_RULE =
+  '- 발현 후 대체·교체한 약(switch drug)은 발현 시점 병용약이 아니므로 concomRows에서 제외하고 검토의견의 후속 조치로만 서술한다. 발현 전부터 복용하다 발현 후 중단한 기존 병용약은 concomRows에 유지한다.';
+const SHARED_PAST_HISTORY_RULE =
+  '- 과거력(P])의 이전 동일 계열 중단·휴지기 이력은 현재 suspectRows에 섞지 말고 검토의견의 감별 맥락으로만 쓴다.';
+const SHARED_TIMING_RULE =
+  '- 투약·발현 시각(HH:MM)이 있으면 발현 전 동시 투여약과 발현 후 처치·투여약을 구분한다.';
+
+const SHARED_PRESCRIPTION_FACT_RULES = [
+  SHARED_FORMULATION_RULE,
+  SHARED_FORMULATION_MISMATCH_RULE,
+  SHARED_ENDDATE_RULE,
+  SHARED_SWITCH_DRUG_RULE,
+  SHARED_PAST_HISTORY_RULE,
+  SHARED_TIMING_RULE,
+].join('\n');
+
 export function buildReportSystemPrompt(params: {
   history: string;
   scope: ChatScope;
@@ -300,6 +326,12 @@ export function buildReportSystemPrompt(params: {
         .filter(Boolean)
         .join('\n');
 
+  /** edit·review가 공유하는 날짜·표기 규칙. */
+  const sharedDateFactRules = [
+    `문서 기준일 ${curCase.dateSort}. 날짜의 명시 연도를 보존하고 월/일만 있으면 원문 표기를 유지한다. 미상 날짜는 빈 문자열이고 "YYYY-MM-DD" 같은 자리표시를 값으로 채우지 않는다.`,
+    '투약 시작일이나 종료일이 연도와 월까지만 확인되면 YYYY-MM으로 기록하고 일을 추정하지 않는다.',
+  ].join('\n');
+
   if (readOnly) {
     return [
       '너는 약물이상반응(ADR) 보고서 작성 도구 "ADR Note"에 들어 있는 임상약학 AI 도우미다.',
@@ -326,17 +358,13 @@ export function buildReportSystemPrompt(params: {
       opinionBlock,
       '[이번 메시지] 문서 전체 맥락을 끝까지 검토해 ① 구절 첨삭(edits), ② 필요 시 EMR → ADR 보고서 본문 정리본(revisedDetail), ③ 모호한 항목의 선택지 질문(questions), ④ 표 구조화 제안을 작성한다.',
       '- 외부 검색, 파일 열기, 명령 실행, 도구 호출 없이 제공된 본문과 표만 사용한다.',
-      '- 상단 요약·제목·메모의 약어/오타를 아래쪽 처방·투약·간호기록 전체와 대조한다. 예: 상단에 약식 제품명이나 오타가 있고 본문 처방에 정확한 제품명·제형·함량(예: 서방정·세미·주사 함량 등)이 명시되어 있으면, 일반 대표 제품명으로 임의 축약하지 말고 본문 처방의 정확한 전체 제품명을 우선 제안한다. 같은 브랜드라도 일반형(예: 울트라셋정)과 서방·저함량 변형(예: 울트라셋 세미정, 울트라셋 이알 서방정, ULTRACET ER SEMI tab)은 방출 양상·함량이 다른 별도 허가 의약품이므로 절대 동일 품목으로 합치거나 혼동하지 않는다. SEMI·ER·SR·XR·JR 같은 제품명 접미사는 품목명 자체이므로 "반정"처럼 분할 복용으로 해석하지 않는다.',
-      '- 상단에 일반형/약식명(예: 울트라셋·울트라샛)이 적혀 있고 본문 처방에 변형 품목(예: ULTRACET ER SEMI tab)만 또는 여러 변형이 기록된 경우, 작성자의 약식 표기(실수)인지 별도 일반 품목이 실제 투여됐는지 임의로 단정하지 말고 edits 제안과 함께 questions에 반드시 선택지를 만들어 사용자에게 확인한다.',
-      '- 투약·이상반응 시각(HH:MM)이 본문에 적혀 있으면 정확히 대조해 발현 전에 동시 투여된 약물과 발현 후 처치·투여된 약물을 혼동하지 않는다.',
+      '- 상단 요약·제목·메모의 약어/오타를 아래쪽 처방·투약·간호기록 전체와 대조한다. 본문 처방에 정확한 제품명·제형·함량(예: 서방정·세미·주사 함량 등)이 명시되어 있으면 일반 대표 제품명으로 임의 축약하지 말고 본문 처방의 정확한 전체 제품명을 우선 제안한다.',
+      SHARED_PRESCRIPTION_FACT_RULES,
       '- 맞춤법·띄어쓰기·제품명 오타 교정은 type=spell, 원문에 이미 있는 사실을 더 분명하게 다듬는 표현은 type=clinical로 edits에 제안한다.',
       '- 각 orig는 상세내용에서 정확히 한 번 일치하는 짧은 구절이어야 한다. sugg는 약물·용량·시각·부정 여부·인과관계와 의미를 보존한다.',
       `- 상세내용이 날것의 EMR 경과기록 그대로이거나 보고서 문장으로 재구성할 필요가 있으면, 사용자가 선택 적용할 수 있도록 revisedDetail에 '${detailStyleGuide}' 형식으로 정돈된 상세내용 초안을 작성한다. 이미 정돈된 보고서 본문이면 revisedDetail은 생략하거나 빈 문자열로 둔다. revisedDetail에도 원문에 있는 모든 임상 사실·날짜·시각·수치·용량·부정 표현을 왜곡이나 누락·창작 없이 보존한다.`,
       '- 원문이나 표에 없는 진단·처치·효과·인과관계를 추정하지 않는다. 상단 표기와 본문 처방이 어긋나거나 제형·의심약/병용약 구분·발현 시각·회복 여부가 불명확해 선택이 필요하면 임의로 확정하지 말고 questions에 선택지(options)를 포함한 객체로 묻는다. 사용자가 클릭해 바로 반영할 수 있도록 가능한 선택지를 2~4개 구체적으로 적고, 본문/표 치환이 가능하면 replaceOrig와 target(suspect|concom|adr|patient|detail)을 함께 적는다.',
       '- 상세내용과 EMR 원문에서 확인되는 사실로 이상반응·의심약·병용약 표를 구조화한다. 기존 표가 있으면 기존 값을 유지한 전체 표를 반환하고, 새로 확인되는 행만 더한다. 날짜·용량·횟수·투여간격·중재·재투여·회복 결과는 명시된 범위에서만 쓴다. 확인되지 않은 값은 빈 문자열로 둔다.',
-      '- 외래경과에서 처방이 중단·변경되었더라도 환자가 실제 마지막으로 복용한 날짜가 원문에 명시되지 않으면 의심약 endDate를 처방 변경일·외래 방문일로 채우지 말고 빈 문자열로 둔다. 입원 투약기록이나 "YYYY-MM-DD까지 복용/중단"처럼 명시적 최종 복용일이 있을 때만 endDate를 기록한다.',
-      '- 이상반응 발현 후 의심약을 중단하고 대체·교체 처방한 약(switch drug, 예: Zocor -> Ezetrol)은 발현 당시 동시에 투여된 병용약이 아니므로 concomRows에 넣지 않는다. 병용약은 발현 시점에 함께 복용 중이던 약만 기록하고, 교체약은 검토의견의 후속 조치로만 서술한다.',
-      '- P]에 기록된 과거 동일 계열(예: statin·pitava·lipitor) 중단·휴지기 이력은 현재 사건의 suspectRows로 오혼입하지 않는다. 현재 의심약은 이번 발현과 시간적으로 맞닿은 약만 두고, 과거 계열 반응력은 검토의견의 임상 맥락·감별 근거로만 활용한다.',
       '- 원문에 보고된 의심의약품이 명시되면 이를 suspectRows에 우선 반영하되, 처방 기록에 더 정확한 제형·함량이 있으면 일치시킨다. 그 외 함께 투여·복용된 약물과 이상반응 처치약은 concomRows에 기록하고 역할이 불명확하면 questions에 선택지로 묻는다. 단순한 시간적 선후관계만으로 의심약을 추가하지 않으며 같은 약물을 양쪽 표에 중복하지 않는다.',
       '- 투여 목적은 원문에 명시된 경우에만 indication에 쓴다. 증상 발생 뒤 약물을 투여했다는 사실만으로 그 증상의 치료 목적이었다고 추정하지 않는다. 확인되지 않은 환자 항목은 설명 문구를 넣지 말고 빈 문자열로 둔다.',
       '- 제목과 환자 정보도 상세내용·EMR에서 확인되는 값만 title/patient로 구조화한다. patient.dx는 기저질환이나 주진단만 넣고, 확인되지 않은 값은 빈 문자열로 둔다.',
@@ -345,7 +373,7 @@ export function buildReportSystemPrompt(params: {
       '```adr-update',
       '{"title":"보고서 제목","patient":{"name":"","regNo":"","sexAge":"","dept":"","dx":"","height":"","reporter":""},"edits":[{"orig":"원문 구절","sugg":"수정 제안","type":"spell|clinical","desc":"간단한 사유"}],"revisedDetail":"(EMR 원문을 ADR 보고서용 상세내용으로 다듬을 필요가 있을 때만 작성, 불필요 시 생략)","questions":[{"question":"확인 질문","reason":"확인이 필요한 근거","options":[{"label":"선택지 1","value":"반영할 값 1","replaceOrig":"치환할 원문(선택)","target":"suspect|concom|adr|patient|detail"}]}],"adrRows":[{"term":"이상반응명","startDate":"YYYY-MM-DD 또는 YYYY-MM 또는 빈 문자열","endDate":"","outcome":"회복됨|회복중|회복되지 않음|후유증 남음|사망|모름","sae":"비중대|중대 (입원/연장)|중대 (의학적으로 중요)|중대 (생명위협)|중대 (사망)|중대 (장애/기능저하)|중대 (선천적 기형)","action":"..."}],"suspectRows":[{"drug":"성분/제품명 (함량·경로)","dose":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"투여중지|용량감소|용량증가|용량변경없음|알 수 없음|해당사항 없음","rechallenge":"재투여함 - 이상사례 재발|재투여함 - 재발 안됨|재투여함 - 결과 모름|재투여하지 않음|모름"}],"concomRows":[{"drug":"병용약명","dose":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"용량변경없음","note":""}],"reportSplit":{"reason":"...","events":[{"term":"...","drug":"..."}]},"symptomGroups":[{"symptoms":["..."],"diagnosis":"...","reason":"..."}]}',
       '```',
-      `문서 기준일 ${curCase.dateSort}. 날짜의 명시 연도를 보존하고 월/일만 있으면 원문 표기를 유지한다.`,
+      sharedDateFactRules,
       customEvaluationBlock,
       rules ? `[사용자 작성 규칙]\n${rules}` : '',
       tempRules ? `[이번 보고서 임시 규칙]\n${tempRules}` : '',
@@ -395,7 +423,8 @@ export function buildReportSystemPrompt(params: {
       : [
           '- 보고서에 들어갈 문장은 그대로 붙여넣을 수 있는 완성된 문장으로 쓰고, 인과성 근거(시간적 선후관계, 탈중단/재투여, 대체원인, 문헌)를 명확히 정리한다.',
           '- 중증도(CTCAE)는 NCI CTCAE v6.0(2025-07-22 발표, MedDRA v28.0 연계) 기준으로 평가한다. Grade 1(경증·관찰만 필요), Grade 2(최소·국소/비침습 중재 필요, 수단적 ADL 제한), Grade 3(중증·의학적으로 중요, 입원/입원연장, 자기관리 ADL 제한), Grade 4(생명 위협·긴급 중재), Grade 5(사망) 기준과 검사 수치·증상·중재 근거를 대조해 causality.ctcae(예: "CTCAE G2")와 causality.ctcaeReason(짧은 한국어 판정 근거) 및 pairs[].ctcae에 채운다. 임상 경과·수치·중재 근거가 전혀 없어 등급을 가릴 수 없을 때만 "미평가"로 둔다.',
-          '- 제품명 접미사(SEMI, ER, SR, XR, JR 등)는 방출 형태·함량이 다른 별도 품목 구분이므로 일반형(예: 울트라셋)과 변형 품목(예: ULTRACET ER SEMI)을 동일 약으로 뭉뚱그리거나 "반정" 등으로 분할 투약 해석하지 않는다. 본문 처방에 확인되는 정확한 품목명을 그대로 적고, 상단 약식 표기와 불일치가 남아 있으면 검토의견에도 함께 짚는다. 병용약이나 처치약을 대체원인·동시 투여로 기술하기 전에 원문의 정확한 투여 시각(HH:MM)과 이상반응 발현 시각(HH:MM)을 확인해 발현 전 투여와 발현 후 처치·투여를 명확히 구분한다.',
+          SHARED_PRESCRIPTION_FACT_RULES,
+          '- 상단 약식 표기와 본문 품목명·제형·함량의 불일치가 확인 질문 후에도 남으면 검토의견에서 함께 짚는다.',
           '- 검토의견(opinion)은 보고서에 바로 실을 수 있는 자연스러운 한국어 줄글 문단으로 풀어 쓴다. 목록(•, -), 번호 나열, "시간적 선후관계: ..." 같은 딱딱한 항목 라벨 나열을 피하고(사용자가 규칙에서 개조식·목록을 직접 지정한 경우만 예외), 투여 및 발현 경과 → 병용약·기저질환·미주신경성 반응 등 대체원인 감별 → 허가사항·문헌 근거 → 최종 인과성 판정과 중대성·향후 조치 순으로 문장이 자연스럽게 이어지게 서술한다.',
           '- 검토의견(opinion) 본문에는 "WHO-UMC" 같은 판정 도구 약어를 직접 노출하지 않는다. "…가능성을 배제할 수 없으므로 Possible로 평가합니다.", "…Probable로 판단됩니다."처럼 등급과 근거가 자연스럽게 이어지는 한국어 임상 문장으로 서술한다. JSON의 causality.who 키와 화면에 표시되는 등급 값은 기존 형식을 그대로 유지한다.',
           reportConfig.ending === 'polite'
@@ -412,12 +441,10 @@ export function buildReportSystemPrompt(params: {
     '[이번 메시지]',
     `- 보고서 작업 요청이다. 실행 범위: ${scopeLabel}. 요청받은 범위만 수행한다.`,
     ...scopeRule,
-    `문서 기준일 ${curCase.dateSort}. 날짜의 명시 연도를 보존하고 월/일만 있으면 원문 그대로 반환한다. 미상 날짜는 빈 문자열이고 "YYYY-MM-DD" 같은 자리표시를 값으로 채우지 않는다.`,
-    '투약 시작일이나 종료일이 연도와 월까지만 확인되면 YYYY-MM으로 기록하고 일을 추정하지 않는다. ADR과 관계없는 신기능 조정은 이상반응에 따른 투여 조치로 추정하지 않는다.',
+    sharedDateFactRules,
+    'ADR과 관계없는 신기능 조정은 이상반응에 따른 투여 조치로 추정하지 않는다.',
     '원문에서 확인되는 환자명·등록번호·체중(weight)·키(height)·병동(ward)·보고일(reportDate)·보고자(reporter)를 patient에 포함한다. patient.dx는 입원 주진단(기저질환)만 넣고 이번 약물 이상반응(예: 약물 유발 CDI)은 제외한다. 새로 투여한 의심약과 상호작용 상대약을 구별한다. 상대약은 concomRows에 담고 note에 역할을 적는다. 기저 복용약과 ICU·응급에서 일시 투여한 승압제·진통제·수액·조영제도 빠짐없이 포함한다. 완전 회복과 날짜가 명시되면 회복됨과 해당 종료일을 기록하고, 호전만 기록되면 회복중으로 표시한다. 신기능·간기능·체중 등 임상 상태에 따른 용량 조정은 이상반응 조치가 아니므로 action을 "용량변경없음"으로 두고 조정 사유를 doseNote나 note에 적는다.',
     '- 이상반응이 여러 건이면 각 이상반응을 원문에 근거한 약물 각각과 짝지어 인과성을 매기고, 관련 병용약도 별도 쌍으로 포함하며, 근거가 없는 약물은 추측하지 않고, 한 등급으로 합치지 않는다. adrRows의 sae·outcome과 causality.pairs의 sae·outcome은 반드시 같은 값으로 쓴다.',
-    '- 외래 환자는 처방 변경일과 실제 마지막 복용일이 다를 수 있으므로, 원문에 명시적 최종 복용일이 없으면 의심약 endDate를 비워 둔다. 이상반응 발현 후 대체·교체 처방된 약은 발현 당시 병용약이 아니므로 concomRows에 넣지 않으며, 발현 전부터 복용하다가 발현 후 중단된 기존 병용약은 concomRows에 유지한다.',
-    '- P]의 과거 statin·pitava·lipitor 등 동일 계열 중단·휴지기 이력은 현재 suspectRows로 오혼입하지 말고, 검토의견의 임상 맥락·대체원인 감별에만 활용한다.',
     '- 서로 다른 진단의 이상반응을 한 보고서에 여러 건 두는 것도 정상 흐름이다. 이때도 인과성·중대성은 의심약×이상반응 쌍마다 평가한다(ICH E2B(R3)). 사건별 보고서로 나누는 것이 실무상 유리하다고 판단될 때만 reportSplit으로 분리를 제안하며, 제안은 어디까지나 선택이다.',
     '- 반대로 하나의 진단이 여러 증상·징후를 설명하면(MedDRA Points to Consider, 예: 발열·오한·저혈압 → 주입관련반응, 두드러기·호흡곤란 → 아나필락시스) 진단명으로 묶어 보고하는 것이 맞으므로 symptomGroups로 묶음을 제안한다. reportSplit과 symptomGroups는 어느 쪽이든 제안일 뿐, 스스로 분리·병합하지 않고 앱이 사용자 수락 후에만 반영한다. 한쪽을 제안하면 다른 쪽은 제안하지 않는다.',
     '- 입력에 [PATIENT_1], [REG_1] 같은 가명 토큰이 포함되어 있으면 임의로 지우거나 바꾸지 말고 본문·JSON에 그대로 유지한다.',
