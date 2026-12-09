@@ -224,6 +224,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const [addingPatientField, setAddingPatientField] = useState(false);
   const [patientFieldName, setPatientFieldName] = useState('');
   const [editingDetailRaw, setEditingDetailRaw] = useState(false);
+  const [detailFocused, setDetailFocused] = useState(false);
   const opinionStyleId = useId();
   const [styleDrawerOpen, setStyleDrawerOpen] = useState(false);
   const [styleRuleText, setStyleRuleText] = useState('');
@@ -1110,10 +1111,14 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                 const txt = e.currentTarget.innerText ?? e.currentTarget.textContent ?? '';
                 commitDisplayedDetail(txt);
               }}
-              onFocus={() => { editingDetailModeRef.current = curStep === 1 ? 'write' : 'proofread'; }}
+              onFocus={() => {
+                editingDetailModeRef.current = curStep === 1 ? 'write' : 'proofread';
+                setDetailFocused(true);
+              }}
               onBlur={(e) => {
                 const txt = e.currentTarget.innerText ?? e.currentTarget.textContent ?? '';
                 if (txt !== displayedDetail) commitDisplayedDetail(txt, true);
+                setDetailFocused(false);
                 setEditingDetailRaw(false);
               }}
             />
@@ -2064,7 +2069,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
       {curStep >= 2 && activeQuestion && <EditQuestionsCard
         dock
         collapsible
-        forceCollapsed={editingDetailRaw}
+        forceCollapsed={editingDetailRaw || detailFocused}
         evidence={curCase.evidence}
         showChoicesOnAnswer
         progress={questionProgress}

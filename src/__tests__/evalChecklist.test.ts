@@ -340,12 +340,54 @@ describe('CTCAE v6.0 보조 추론 및 등급 카드', () => {
     };
     expect(inferObjectiveCtcaeFromCase(feverG2)?.grade).toBe(2);
 
-    const agranulocytosisG4: AdrCase = {
+    const agranulocytosisG3: AdrCase = {
       ...blank,
       detail: 'ANC 320/uL 확인되어 무과립구증으로 역격리 입원 치료함.',
       adrRows: [adrRow({ term: '무과립구증', sae: '중대 (의학적으로 중요)' })],
     };
+    expect(inferObjectiveCtcaeFromCase(agranulocytosisG3)?.grade).toBe(3);
+
+    const agranulocytosisG4: AdrCase = {
+      ...blank,
+      detail: 'ANC 80/uL 확인되어 무과립구증으로 역격리 입원 치료함.',
+      adrRows: [adrRow({ term: '무과립구증', sae: '중대 (의학적으로 중요)' })],
+    };
     expect(inferObjectiveCtcaeFromCase(agranulocytosisG4)?.grade).toBe(4);
+
+    const fever12hG3: AdrCase = {
+      ...blank,
+      detail: '투약 후 체온 40.5℃ 발열이 12시간 지속됨.',
+      adrRows: [adrRow({ term: '발열', sae: '비중대' })],
+    };
+    expect(inferObjectiveCtcaeFromCase(fever12hG3)?.grade).toBe(3);
+
+    const fever30hG4: AdrCase = {
+      ...blank,
+      detail: '투약 후 체온 40.5℃ 발열이 30시간 지속됨.',
+      adrRows: [adrRow({ term: '발열', sae: '비중대' })],
+    };
+    expect(inferObjectiveCtcaeFromCase(fever30hG4)?.grade).toBe(4);
+
+    const nonActualEpinephrine: AdrCase = {
+      ...blank,
+      detail: '에피네프린 투여하지 않음. 아나필락시스 발생 시 에피네프린 투여하도록 교육함.',
+      adrRows: [adrRow({ term: '두드러기', sae: '비중대' })],
+    };
+    expect(inferObjectiveCtcaeFromCase(nonActualEpinephrine)).toBeNull();
+
+    const actualEpinephrine: AdrCase = {
+      ...blank,
+      detail: '아나필락시스 쇼크 발생하여 에피네프린 0.3mg 근육주사 투여함.',
+      adrRows: [adrRow({ term: '아나필락시스 쇼크', sae: '중대 (생명위협)' })],
+    };
+    expect(inferObjectiveCtcaeFromCase(actualEpinephrine)?.grade).toBe(4);
+
+    const deathOutcome: AdrCase = {
+      ...blank,
+      detail: '경과 악화로 사망함.',
+      adrRows: [adrRow({ term: '심정지', outcome: '사망', sae: '' })],
+    };
+    expect(inferObjectiveCtcaeFromCase(deathOutcome)?.grade).toBe(5);
   });
 
   test('buildDefaultCtcaeGrades는 ctcaeReason을 일치 등급 근거에 반영한다', () => {
