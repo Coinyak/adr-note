@@ -354,9 +354,9 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             <div className="cond-box" style={{ background: 'var(--surface-sub)', borderColor: 'var(--border)' }}>
               <div className="cond-title" style={{ color: 'var(--accent)' }}>작성 확인 체크리스트</div>
               <div className="cond-list">
-                <div className="cond-item">• 환자 성명/등록번호/기저질환 기입 또는 [자동 추출]</div>
-                <div className="cond-item">• 의심약물 및 병용약물의 정확한 투여 일자·용법</div>
-                <div className="cond-item">• 증상 발현 시점, 대증 처치, 회복(중단) 경과</div>
+                <div className="cond-item">• EMR 원문·경과 내용을 본문에 붙여넣거나 자유 작성</div>
+                <div className="cond-item">• ② 첨삭에서 환자 정보·약물·이상반응 표 구조화 및 확인</div>
+                <div className="cond-item">• 증상 발현 시점, 대증 처치, 회복(중단) 경과 정리</div>
               </div>
             </div>
             <button
@@ -669,7 +669,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 </button>
                 <button type="button" className="eval-row" onClick={() => onOpenEvalModal('ctcae')}>
                   <span className="eval-row-name">
-                    CTCAE / 법정 SAE
+                    CTCAE / 법정 SAE <span className="eval-ver-badge">v6.0</span>
                   </span>
                   <span className="eval-row-val">{curCase.evalSummary.ctcae}</span>
                 </button>

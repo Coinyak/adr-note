@@ -340,7 +340,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const hasStructuredRows =
     curCase.adrRows.length > 0 || curCase.suspectRows.length > 0 || curCase.concomRows.length > 0;
   const compactDraft = !curCase.reviewedAt && !hasStructuredRows;
-  const blankMode = simpleWrite && (curStep === 1 || (curStep < 3 && compactDraft));
+  const isPureWriteSheet = curStep === 1;
+  const blankMode = isPureWriteSheet || (simpleWrite && curStep < 3 && compactDraft);
   const reviewStale = Boolean(
     curCase.reviewedHash && computeReviewHash(curCase) !== curCase.reviewedHash
   );
@@ -563,8 +564,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
     'a4-sheet',
     auraActive ? 'is-ai-aura-active' : '',
     blankMode ? 'blank-mode' : '',
-    blankMode && !(curCase.writeShowMeta ?? (curCase.showMeta && curCase.meta.some((field) => field.manual))) ? 'hide-meta' : '',
-    blankMode && !(curCase.writeShowOpinion ?? curCase.showOpinion) ? 'hide-opinion' : '',
+    isPureWriteSheet || (blankMode && !(curCase.writeShowMeta ?? (curCase.showMeta && curCase.meta.some((field) => field.manual)))) ? 'hide-meta' : '',
+    isPureWriteSheet || (blankMode && !(curCase.writeShowOpinion ?? curCase.showOpinion)) ? 'hide-opinion' : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -779,12 +780,14 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         data-zoom={zoom}
       >
         {workStatus && <A4WorkStatus status={workStatus} auraActive={auraActive} />}
-        <div className="blank-helper-bar">
-          {reportConfig.sections.patient && (
-            <button type="button" className="btn-xs" onClick={(event) => onOpenPatientInfoSets(event.currentTarget)}>+ 환자 정보</button>
-          )}
-          <button type="button" className="btn-xs" onClick={() => onUpdateCase((p) => ({ ...p, showOpinion: !(p.writeShowOpinion ?? p.showOpinion), writeShowOpinion: !(p.writeShowOpinion ?? p.showOpinion) }))}>+ 검토의견</button>
-        </div>
+        {!isPureWriteSheet && (
+          <div className="blank-helper-bar">
+            {reportConfig.sections.patient && (
+              <button type="button" className="btn-xs" onClick={(event) => onOpenPatientInfoSets(event.currentTarget)}>+ 환자 정보</button>
+            )}
+            <button type="button" className="btn-xs" onClick={() => onUpdateCase((p) => ({ ...p, showOpinion: !(p.writeShowOpinion ?? p.showOpinion), writeShowOpinion: !(p.writeShowOpinion ?? p.showOpinion) }))}>+ 검토의견</button>
+          </div>
+        )}
 
         {writingBodyVisible && (
           <A4WritingTools
@@ -824,7 +827,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                 <button type="button" className="btn-xs" onClick={(event) => onOpenPatientInfoSets(event.currentTarget)}>세트 선택</button>
                 <button type="button" className="btn-xs" onClick={() => setAddingPatientField(!addingPatientField)}>+ 항목 추가</button>
                 <button type="button" className="btn-xs" onClick={onParsePatientInfo}>자동 추출</button>
-                {blankMode && (
+                {blankMode && !isPureWriteSheet && (
                   <button type="button" className="btn-xs" onClick={() => onUpdateCase((current) => ({ ...current, showMeta: false, writeShowMeta: false }))}>표 숨기기</button>
                 )}
               </div>
@@ -2061,7 +2064,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
       {curStep >= 2 && activeQuestion && <EditQuestionsCard
         dock
         collapsible
-        forceCollapsed={compactQuestionDock || editingDetailRaw}
+        forceCollapsed={editingDetailRaw}
         evidence={curCase.evidence}
         showChoicesOnAnswer
         progress={questionProgress}

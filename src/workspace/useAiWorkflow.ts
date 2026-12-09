@@ -236,7 +236,7 @@ export function useAiWorkflow({
   const startMascotWork = (work: MascotWork) => {
     const stage: AiStage = work.stage ?? (
       work.activity === 'answer'
-        ? chatScope
+        ? (chatScope === 'ask' ? 'write' : chatScope)
         : work.activity === 'review'
           ? 'review'
           : work.activity === 'edit' ? 'edit' : 'write'
@@ -961,6 +961,7 @@ export function useAiWorkflow({
     options?: ChatSendOptions,
   ) => {
     const effectiveScope: ChatScope = options?.choiceId === 'draft' ? 'write' : chatScope;
+    const isAskScope = effectiveScope === 'ask';
     const medicalTerms = collectMedicalSourceTerms(text);
     const medicalQuestion = isMedicalQuestion(text);
     const quotesReportExcerpt = /["“”「」][^"“”「」\n]{2,}["“”「」]/.test(text);
@@ -977,15 +978,16 @@ export function useAiWorkflow({
     const explicitChatOnly =
       options?.choiceId === 'summary' || options?.choiceId === 'draft' || isChatOnlyRequest(text);
     // 첫 보고서 쓰기에서 긴 EMR을 붙여넣으면 본문에 섞인 질문형 표현과 무관하게
-    // 반드시 보고서 작성 경로로 보낸다. 단, 명시적인 채팅 전용 지시("채팅에서만 요약해줘" 등)는 존중한다.
+    // 반드시 보고서 작성 경로로 보낸다. 단, 질문 모드 또는 명시적 채팅 전용 지시는 존중한다.
     const forceLongPasteWrite =
+      !isAskScope &&
       !explicitChatOnly &&
       !isMeddraLookupRequest(text) &&
       !hasExplicitEdgeQuestion(text) &&
       effectiveScope === 'write' &&
       !targetCaseSnap.detail.trim() &&
       looksLikeLongClinicalPaste(text);
-    const readOnlyRequest = explicitChatOnly;
+    const readOnlyRequest = isAskScope || explicitChatOnly;
     let threadId = activeThreadIdRef.current;
     const selectedThread = chatThreadsRef.current.find((thread) => thread.id === threadId);
     const historyPlan = planChatHistory(selectedThread, targetCaseId, options?.editedMessageId);
@@ -1062,7 +1064,7 @@ export function useAiWorkflow({
       return;
     }
 
-    if (!options?.choiceMessageId) {
+    if (!isAskScope && !options?.choiceMessageId) {
       const choicePrompt = buildAmbiguousChatChoice(text, attachments);
       if (choicePrompt) {
         const choiceMessageId = `choice_${crypto.randomUUID()}`;
@@ -1086,6 +1088,7 @@ export function useAiWorkflow({
     }
 
     if (
+      !isAskScope &&
       attachments.length === 0 &&
       imagesBase64.length === 0 &&
       handleProposalFollowup(targetCaseSnap, threadId, afterUser, text)
@@ -1185,7 +1188,7 @@ export function useAiWorkflow({
 
     // EMR 원문 붙여넣기처럼 긴 문서는 규칙으로 오인하지 않는다.
     const ruleCommand =
-      !options?.choiceMessageId && attachments.length === 0 && imagesBase64.length === 0
+      !isAskScope && !options?.choiceMessageId && attachments.length === 0 && imagesBase64.length === 0
         ? parseChatRuleCommand(text, caseReportRules[caseReportRules.length - 1])
         : null;
     if (ruleCommand?.scope === 'report') {
@@ -1229,22 +1232,37 @@ export function useAiWorkflow({
     }
 
     const attachedBlock = attachedTexts.length ? `\n\n${attachedTexts.join('\n\n')}` : '';
+    const askNeedsReportContext =
+      isAskScope &&
+      (refersToCase ||
+        looksLikeLongClinicalPaste(text) ||
+        attachments.length > 0 ||
+        attachedTexts.length > 0 ||
+        imagesBase64.length > 0);
     const intent = forceLongPasteWrite
       ? 'report'
-      : medicalQuestion
-        ? 'question'
-        : readOnlyRequest
-          ? 'report'
-          : classifyChatIntent(text, attachments);
+      : isAskScope
+        ? (medicalQuestion && !askNeedsReportContext
+          ? 'question'
+          : askNeedsReportContext
+            ? 'report'
+            : classifyChatIntent(text, attachments))
+        : medicalQuestion
+          ? 'question'
+          : readOnlyRequest
+            ? 'report'
+            : classifyChatIntent(text, attachments);
     // 인용문·현재 보고서를 가리키는 질문은 의학 용어 포함 여부와 무관하게 문서 맥락을 유지한다.
     const caseContextQuestion = intent === 'question' && refersToCase;
     const activity = intent !== 'report' || readOnlyRequest ? 'answer' : effectiveScope === 'write' ? 'draft' : effectiveScope;
+    const rawMascotStage = intent === 'report' ? effectiveScope : chatScope;
+    const mascotStage: AiStage = rawMascotStage === 'ask' ? 'write' : rawMascotStage;
     const controller = new AbortController();
     const stopMascotWork = startMascotWork({
       threadId,
       caseId: targetCaseId,
       activity,
-      stage: intent === 'report' ? effectiveScope : chatScope,
+      stage: mascotStage,
       controller,
     });
     try {
@@ -1310,7 +1328,7 @@ export function useAiWorkflow({
             ? buildQuestionSystemPrompt(historyBlock, activeRules, activeReportRules)
             : buildReportSystemPrompt({
                 history: historyBlock,
-                scope: effectiveScope,
+                scope: effectiveScope === 'ask' ? 'write' : effectiveScope,
                 reportConfig,
                 userRefs,
                 pathBCases,
@@ -1405,7 +1423,7 @@ export function useAiWorkflow({
               sender: 'ai',
               text: readOnlyReply,
               ...(medicalSources ? { medicalSources } : {}),
-              meta: `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''} · 채팅에만 표시`,
+              meta: `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''} · ${isAskScope ? '질문 · 채팅에만 표시' : '채팅에만 표시'}`,
             },
           ]);
           return;
@@ -1527,7 +1545,7 @@ export function useAiWorkflow({
         return;
       }
 
-      if (intent === 'question') {
+      if (intent === 'question' || isAskScope) {
         commitMessagesToThread(threadId, [
           ...latestThreadMsgs,
           {

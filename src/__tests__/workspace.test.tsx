@@ -669,7 +669,12 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       fireEvent.input(body);
       fireEvent.compositionEnd(body);
       expect(sheet).toHaveClass('blank-mode', 'hide-meta', 'hide-opinion');
+      expect(screen.queryByRole('button', { name: '+ 환자 정보' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: '+ 검토의견' })).not.toBeInTheDocument();
 
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+      });
       fireEvent.click(screen.getByRole('button', { name: '+ 검토의견' }));
       expect(sheet).not.toHaveClass('hide-opinion');
       expect(body).toHaveTextContent('가');
@@ -698,6 +703,7 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
     try {
       render(<App />);
       openNewBlankInEditor();
+      fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
 
       fireEvent.click(screen.getByRole('button', { name: '분석 패널' }));
       const workspace = document.getElementById('workspaceGrid')!;
@@ -706,7 +712,6 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       expect(workspace).not.toHaveClass('right-hidden');
       const analysisPane = document.getElementById('rightPane')!;
       const setsPanel = within(analysisPane).getByRole('region', { name: '환자 정보 세트' });
-      expect(within(analysisPane).getByText('① 쓰기 단계 가이드')).toBeInTheDocument();
       expect(screen.queryByRole('dialog', { name: '환자 정보 세트' })).not.toBeInTheDocument();
       fireEvent.click(within(setsPanel).getByRole('button', { name: '표 넣기' }));
       expect(within(analysisPane).queryByRole('region', { name: '환자 정보 세트' })).not.toBeInTheDocument();
@@ -745,6 +750,7 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
     const { unmount } = render(<App />);
     await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
     openNewBlankInEditor();
+    fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
     fireEvent.click(screen.getByRole('button', { name: '+ 환자 정보' }));
     const setsPanel = screen.getByRole('region', { name: '환자 정보 세트' });
     fireEvent.click(within(setsPanel).getByRole('button', { name: '새 세트' }));
@@ -774,6 +780,7 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
     unmount();
     render(<App />);
     openNewBlankInEditor();
+    fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
     fireEvent.click(screen.getByRole('button', { name: '+ 환자 정보' }));
     const reopened = screen.getByRole('region', { name: '환자 정보 세트' });
     expect(await within(reopened).findByRole('option', { name: '내 보고 세트' })).toBeInTheDocument();
@@ -5032,8 +5039,8 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       expect(within(rightPane).getByText('상단 의심약 표기와 본문 처방 중 어떤 제품명이 맞나요?')).toBeInTheDocument();
       const dock = container.querySelector('.a4-clarification-dock') as HTMLElement;
       expect(dock).not.toBeNull();
-      const expandDock = within(dock).queryByRole('button', { name: '질문 펼치기' });
-      if (expandDock) fireEvent.click(expandDock);
+      expect(within(dock).queryByRole('button', { name: '질문 펼치기' })).not.toBeInTheDocument();
+      expect(within(dock).getByRole('button', { name: '질문 접기' })).toBeInTheDocument();
       expect(within(dock).getByText('1/1')).toBeInTheDocument();
       fireEvent.click(within(dock).getByRole('button', { name: '직접 입력' }));
       const draft = within(dock).getByRole('textbox', { name: /직접 입력/ });
@@ -5950,5 +5957,97 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       expect(saved.uiSettings).toEqual({ aiAuraStyle: 'shards', aiAuraIntensity: 'vivid' });
       expect(saved.theme).toBe('sage');
     });
+  });
+
+  test('질문 버튼으로 전환하면 긴 EMR 붙여넣기도 문서를 수정하지 않고 채팅으로만 답한다', async () => {
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: { reply: '임상 기록의 핵심 경과를 설명해 드렸습니다.', providerUsed: 'test', phiMasked: true },
+    });
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+
+      const askBtn = screen.getByRole('button', { name: '질문' });
+      fireEvent.click(askBtn);
+      expect(askBtn).toHaveAttribute('aria-pressed', 'true');
+      expect(container.querySelector('.composer-box')).toHaveClass('is-ask-mode');
+
+      const composer = container.querySelector('#chatInput')!;
+      composer.textContent = [
+        '# IBS',
+        '2024 IGRA (-)',
+        '2026-02-10 Calprotectin 20.0',
+        '2026.11 MAYO 3, MES 1, Bleeding 1 -> AZA 복용마다 고열',
+        '이거 설명만해줘',
+      ].join('\n');
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      expect(send.mock.calls[0][0].systemPrompt).toContain('읽기 전용');
+      expect(await screen.findByText('임상 기록의 핵심 경과를 설명해 드렸습니다.')).toBeInTheDocument();
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      expect(editor.textContent).toBe('');
+    } finally {
+      send.mockRestore();
+    }
+  });
+
+  test('리뷰의 CTCAE v6.0 판정 결과와 근거를 유지하고 설정에서 CTCAE v6.0 가이드라인을 볼 수 있다', async () => {
+    const reply = '```adr-update\n' + JSON.stringify({
+      title: '합성 CTCAE 평가 보고서',
+      opinion: '합성약 투여 후 발열이 발생해 투약을 중단하고 외래 관찰하여 Possible로 평가됩니다.',
+      adrRows: [{ term: '발열', startDate: '2026-11-10', endDate: '2026-11-12', outcome: '회복됨', sae: '비중대', action: '투여중지' }],
+      suspectRows: [{ drug: '합성약 A 100mg', startDate: '2026-11-01', endDate: '2026-11-10', action: '투여중지', rechallenge: '재투여하지 않음' }],
+      causality: {
+        who: 'Possible (가능함)',
+        kor: '5점 (Possible)',
+        naranjo: '4점 (Possible)',
+        ctcae: 'CTCAE G2',
+        ctcaeReason: 'CTCAE v6.0 기준 약물 중단 및 외래 대증 관찰 필요(Grade 2)',
+      },
+    }) + '\n```';
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: { reply, providerUsed: 'test', phiMasked: true },
+    });
+    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([]);
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      editor.textContent = '2026-11-01 합성약 A 투여 후 2026-11-10 체온 39.4℃ 발열이 발생하여 투약 중단 후 회복됨.';
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      const rightPane = document.getElementById('rightPane') as HTMLElement;
+      await waitFor(() =>
+        expect(within(rightPane).getByRole('button', { name: /CTCAE \/ 법정 SAE/ })).toHaveTextContent('CTCAE G2')
+      );
+      expect(within(rightPane).getByText('v6.0')).toBeInTheDocument();
+
+      fireEvent.click(within(rightPane).getByRole('button', { name: /CTCAE \/ 법정 SAE/ }));
+      const evalModal = screen.getByTestId('eval-checklist-modal');
+      expect(within(evalModal).getByText(/CTCAE v6\.0 기준 약물 중단 및 외래 대증 관찰 필요/)).toBeInTheDocument();
+      expect(within(evalModal).getByText(/CTCAE v6\.0 \(2025\.07 · MedDRA v28\.0\)/)).toBeInTheDocument();
+      fireEvent.click(within(evalModal).getByRole('button', { name: '✕' }));
+
+      fireEvent.click(screen.getByRole('button', { name: /설정/ }));
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: '자세한 설정' }));
+      });
+      const settingsModal = screen.getByTestId('detailed-settings-modal');
+      fireEvent.click(within(settingsModal).getByRole('button', { name: '평가 방식 · 규칙' }));
+      const guidelineSection = within(settingsModal).getByRole('region', { name: 'CTCAE v6.0 가이드라인' });
+      expect(within(guidelineSection).getByText('NCI CTCAE v6.0')).toBeInTheDocument();
+      expect(within(guidelineSection).getByText('발표 2025-07-22')).toBeInTheDocument();
+      expect(within(guidelineSection).getByText('MedDRA v28.0 연계')).toBeInTheDocument();
+    } finally {
+      send.mockRestore();
+      lookup.mockRestore();
+    }
   });
 });

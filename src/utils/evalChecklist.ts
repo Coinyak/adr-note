@@ -1,3 +1,7 @@
+import {
+  CTCAE_V6_GENERAL_GRADES,
+  extractCtcaeGradeNumber,
+} from '../constants/ctcaeGuideline';
 import { WHO_OFFICIAL_CATS } from '../constants/kaers';
 import type { ClinicalFactsPayload } from '../services/tauriBridge';
 import type {
@@ -61,13 +65,8 @@ export const NARANJO_SCORE_SPEC: ScoreItemSpec[] = [
   { label: '10. 객관적 증거', okScore: 1, noScore: 0 },
 ];
 
-const CTCAE_GRADE_DEFS: Array<{ grade: number; label: string; definition: string }> = [
-  { grade: 1, label: 'Grade 1 (경증)', definition: '무증상 또는 경미, 임상적·진단적 관찰만 필요하며 중재 불필요' },
-  { grade: 2, label: 'Grade 2 (중등증)', definition: '최소·국소적 또는 비침습적 중재 필요, 수단적 일상생활(ADL) 제한' },
-  { grade: 3, label: 'Grade 3 (중증)', definition: '의학적으로 중요하나 즉각 생명을 위협하지 않음, 투약 중단·입원/입원연장 필요' },
-  { grade: 4, label: 'Grade 4 (생명 위협)', definition: '생명을 위협하는 결과, 긴급 생명유지 중재 필요' },
-  { grade: 5, label: 'Grade 5 (사망)', definition: '이상사례와 관련된 사망' },
-];
+const CTCAE_GRADE_DEFS: Array<{ grade: number; label: string; definition: string }> =
+  CTCAE_V6_GENERAL_GRADES.map(({ grade, label, definition }) => ({ grade, label, definition }));
 
 const SAE_CRITERIA_LABELS: string[] = [
   '① 사망 또는 생명 위협',
@@ -949,12 +948,13 @@ export function buildDefaultWhoChecks(
 export function buildDefaultCtcaeGrades(curCase: AdrCase): CtcaeGradeCheck[] {
   const ctx = extractCaseContext(curCase);
   const ctcaeText = (curCase.evalSummary.ctcae || '').trim();
-  const m = ctcaeText.match(/G([1-5])/i);
-  const rank = m ? Number(m[1]) : ctcaeText && ctcaeText !== '미평가' ? getDerivedSeverityRank(curCase) : 0;
+  const parsedGrade = extractCtcaeGradeNumber(ctcaeText);
+  const rank = parsedGrade > 0 ? parsedGrade : ctcaeText && ctcaeText !== '미평가' ? getDerivedSeverityRank(curCase) : 0;
+  const customReason = (curCase.evalSummary.ctcaeReason || '').trim();
   return CTCAE_GRADE_DEFS.map((def) => {
     const isMatch = rank > 0 && def.grade === rank;
     const reason = isMatch
-      ? `현재 판정 — ${ctx.adrNames}${ctx.adrActionText ? ` (${ctx.adrActionText})` : ''}`
+      ? customReason || `현재 판정 — ${ctx.adrNames}${ctx.adrActionText ? ` (${ctx.adrActionText})` : ''}`
       : rank === 0
         ? '본문·이상반응 입력 후 판정'
         : def.grade < rank
@@ -970,6 +970,70 @@ export function buildDefaultCtcaeGrades(curCase: AdrCase): CtcaeGradeCheck[] {
       note: reason,
     };
   });
+}
+
+/**
+ * AI 응답이나 수동 입력이 없을 때 본문·표의 명시적 객관 근거만으로 CTCAE v6.0 등급을 보조 추론한다.
+ * 단순 중대성 라벨('비중대' 등)만으로는 등급을 추정하지 않는다.
+ */
+export function inferObjectiveCtcaeFromCase(curCase: AdrCase): { grade: number; reason: string } | null {
+  if (
+    curCase.adrRows.some(
+      (row) => row.outcome === '치명적(사망)' || row.outcome === '사망' || row.sae === '중대 (사망)',
+    )
+  ) {
+    return { grade: 5, reason: 'CTCAE v6.0 Grade 5: 이상사례와 관련된 사망 기록' };
+  }
+
+  const detail = (curCase.detail || '').trim();
+  const clauses = detail ? detail.split(CLAUSE_SPLIT_RE).map((c) => c.trim()).filter(Boolean) : [];
+
+  const hasUrgentLifeThreat = clauses.some(
+    (clause) =>
+      parseLowAncInClause(clause) ||
+      (!SEVERE_CLAUSE_NEGATION_RE.test(clause) &&
+        (/무과립구증|agranulocytosis/i.test(clause) ||
+          /아나필락시스\s*쇼크|anaphylactic\s*shock|승압제|에피네프린|epinephrine|기관삽관|intubation|중환자실|\bICU\b|심폐소생|\bCPR\b/i.test(clause))),
+  );
+  if (hasUrgentLifeThreat) {
+    return { grade: 4, reason: 'CTCAE v6.0 Grade 4: 생명 위협·긴급 중재 또는 호중구 <500/mm³ 근거' };
+  }
+
+  const hasHospitalization = clauses.some(
+    (clause) =>
+      !SEVERE_CLAUSE_NEGATION_RE.test(clause) &&
+      !/(?:입원[^.\n]{0,12}(?:연장|지연)|재입원)[^.\n]{0,16}(?:없|아님|불필요|배제|제외|미시행)/.test(clause) &&
+      /(?:입원[^.\n]{0,12}(?:연장|지연)|재입원|입원\s*치료|역격리|reverse\s*isolation)/i.test(clause),
+  );
+
+  let maxFeverTemp = 0;
+  const mentionsFever =
+    curCase.adrRows.some((row) => /발열|고열|fever/i.test(row.term)) || /발열|고열|fever/i.test(detail);
+  if (mentionsFever && clauses.length > 0) {
+    for (const clause of clauses) {
+      if (SEVERE_CLAUSE_NEGATION_RE.test(clause)) continue;
+      for (const match of clause.matchAll(/(?:체온|\bBT\b|발열|열)?\s*[:=]?\s*(3[7-9](?:\.\d+)?|4[0-2](?:\.\d+)?)\s*(?:℃|°C|도(?:\s|$|[,.]))/gi)) {
+        const temp = Number(match[1]);
+        if (Number.isFinite(temp) && temp > maxFeverTemp) maxFeverTemp = temp;
+      }
+    }
+  }
+
+  if (hasHospitalization || maxFeverTemp > 40.0) {
+    return {
+      grade: 3,
+      reason: maxFeverTemp > 40.0
+        ? `CTCAE v6.0 발열 Grade 3 (>40.0°C, ${maxFeverTemp}°C)`
+        : 'CTCAE v6.0 Grade 3: 입원·입원기간 연장 또는 격리 치료 근거',
+    };
+  }
+  if (maxFeverTemp > 39.0) {
+    return { grade: 2, reason: `CTCAE v6.0 발열 Grade 2 (>39.0–40.0°C, ${maxFeverTemp}°C)` };
+  }
+  if (maxFeverTemp >= 38.0) {
+    return { grade: 1, reason: `CTCAE v6.0 발열 Grade 1 (38.0–39.0°C, ${maxFeverTemp}°C)` };
+  }
+  return null;
 }
 
 export function buildDefaultSaeItems(curCase: AdrCase): SaeCriterionCheck[] {

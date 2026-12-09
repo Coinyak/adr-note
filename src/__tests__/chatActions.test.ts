@@ -3,6 +3,7 @@ import { SAMPLE_CASES } from '../data/seedCases';
 import type { ChatMessage, CustomRule } from '../types/adr';
 import {
   buildAmbiguousChatChoice,
+  hasExplicitEdgeQuestion,
   messagesBeforeEditedRequest,
   parseChatRuleCommand,
   parseInProgressScopeNarrow,
@@ -243,5 +244,24 @@ describe('local chat actions', () => {
         expect.objectContaining({ targetAriaLabel: '이상반응 발현일 1' }),
       ])
     );
+  });
+
+  test('detects trailing explanation-only questions while ignoring past-tense EMR notes', () => {
+    const pastedEmrWithExplainOnly = [
+      '# IBS',
+      '2024 IGRA (-)',
+      '2026-02-10 Calprotectin 20.0',
+      '2026.11 MAYO 3, MES 1, Bleeding 1 -> AZA 복용시 고열',
+      '이거 설명만해줘',
+    ].join('\n');
+    expect(hasExplicitEdgeQuestion(pastedEmrWithExplainOnly)).toBe(true);
+    expect(hasExplicitEdgeQuestion('2026-11-01 복용 기록\n이거 해석해줘')).toBe(true);
+    expect(hasExplicitEdgeQuestion('2026-11-01 복용 기록\n요약만해줘')).toBe(true);
+
+    const clinicalNoteOnly = [
+      '2026-11-01 09:00 내원. 환자에게 설명함: 합성약 A 복용 후 두드러기 발생 가능.',
+      '2026-11-04 09:00 발진 소실. 환자에게 재노출 주의를 설명함.',
+    ].join('\n');
+    expect(hasExplicitEdgeQuestion(clinicalNoteOnly)).toBe(false);
   });
 });
