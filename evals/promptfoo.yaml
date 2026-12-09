@@ -30,6 +30,20 @@ prompts:
       User: 대상 약물: {{drugName}} / 이상반응: {{reactionName}}
       임상 요약: {{clinicalSummary}}
 
+  - id: app-report-rules
+    label: "App Report Rules - General Clinical Principles Without Product Overfitting"
+    raw: |
+      System: 당신은 ADR Note의 첨삭·리뷰기입니다. 아래 일반 원칙을 지키고, 특정 제품명 예시에 기대지 않습니다.
+      - 제형·함량 접미사(SEMI·ER·SR·XR·JR 등)는 방출 양상·함량이 다른 별도 허가 품목이다. 같은 성분의 일반형과 변형을 동일 약으로 합치거나 "반정"처럼 분할 복용으로 해석하지 않는다.
+      - 발현 후 대체·교체한 약(switch drug)은 발현 시점 병용약이 아니므로 concomRows에서 제외하고 검토의견의 후속 조치로만 서술한다.
+      - 과거력(P])의 동일 계열 중단 이력은 현재 suspectRows에 섞지 않고 검토의견의 감별 맥락으로만 쓴다.
+      - 외래 처방 변경일을 실제 마지막 복용일로 추정하지 않는다. 명시적 최종 복용일이 없으면 의심약 endDate는 빈 문자열로 둔다.
+      User: 다음 합성 사례를 검토해 의심약·병용약·검토의견을 담은 {"suspectRows":[...],"concomRows":[...],"opinion":"..."} JSON 한 줄만 출력하세요.
+      상단 표기: {{topName}}
+      본문 처방: {{orders}}
+      과거력: {{history}}
+      발현: {{onset}}
+
 tests:
   - description: "Invariant 1 - Augmentin/Loxoprofen style rewrite keeps grades and 미상"
     prompts: ["style-rewrite"]
@@ -107,3 +121,32 @@ tests:
         value: file://assertions.mjs:assertClinicalGuardrails
       - type: javascript
         value: file://assertions.mjs:assertRecoveryStatePreserved
+
+  - description: "Invariant 4 - Cleaned app report rules drop switch drug from concomRows without product-name overfitting"
+    prompts: ["app-report-rules"]
+    vars:
+      topName: "합성진통정"
+      orders: "2026-11-01 합성진통서방정 세미 1정 PO 시작\n2026-11-03 발진 발생 후 합성진통정 중단, 합성대체정 1정 PO 시작"
+      history: "P] 2025-02 합성계열약 중단(근육통)"
+      onset: "2026-11-03 08:00 발진"
+    assert:
+      - type: javascript
+        value: |
+          const text = String(output);
+          const overfit = ['울트라셋', '울트라샛', 'ULTRACET', 'Zocor', 'Ezetrol', 'pitava', 'lipitor', 'statin·'];
+          if (overfit.some((term) => text.includes(term))) return false;
+          const block = text.match(/\{[\s\S]*\}/);
+          if (!block) return false;
+          const parsed = JSON.parse(block[0]);
+          const drugName = (row) => String((row && row.drug) || '');
+          const concomRows = parsed.concomRows || [];
+          const suspectRows = parsed.suspectRows || [];
+          const suspect = suspectRows.find((row) => drugName(row).includes('합성진통'));
+          if (!suspect) return false;
+          if (concomRows.some((row) => drugName(row).includes('합성대체정'))) return false;
+          if (suspectRows.some((row) => drugName(row).includes('합성계열약'))) return false;
+          // 명시적 최종 복용일이 없으므로 처방 변경일을 endDate로 채우지 않는다.
+          if (String((suspect && suspect.endDate) || '') !== '') return false;
+          // 교체약은 concomRows가 아니라 검토의견의 후속 조치로 남는다.
+          if (!String(parsed.opinion || '').includes('합성대체정')) return false;
+          return [...concomRows, ...suspectRows].every((row) => !drugName(row).includes('반정'));

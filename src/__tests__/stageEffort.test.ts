@@ -3,6 +3,7 @@ import {
   effectiveAntigravityModel,
   resolveWorkBannerConfig,
   stageReasoningEffort,
+  supportsNativeReasoningEffort,
 } from '../utils/stageEffort';
 import type { LlmConfig, ProviderStatus } from '../types/adr';
 
@@ -18,6 +19,66 @@ const BASE_LLM: LlmConfig = {
   visibleModels: {},
   reasoningEffort: 'auto',
 };
+
+describe('supportsNativeReasoningEffort', () => {
+  const withProvider = (provider: LlmConfig['provider'], model = ''): LlmConfig => ({
+    ...BASE_LLM,
+    provider,
+    model,
+  });
+
+  test('treats providers with a native effort/thinking parameter as native', () => {
+    for (const provider of ['codexCli', 'claudeCli', 'antigravityCli', 'ollamaLocal', 'ollamaCloud'] as const) {
+      expect(supportsNativeReasoningEffort(withProvider(provider))).toBe(true);
+    }
+  });
+
+  test('checks model families for API providers before suppressing the text hint', () => {
+    expect(supportsNativeReasoningEffort(withProvider('openAiApi', 'gpt-5.2'))).toBe(true);
+    expect(supportsNativeReasoningEffort(withProvider('openAiApi', 'gpt-6.2-sol'))).toBe(true);
+    expect(supportsNativeReasoningEffort(withProvider('openAiApi', 'gpt-4o'))).toBe(false);
+    expect(supportsNativeReasoningEffort(withProvider('customOpenAi', 'gpt-4o'))).toBe(false);
+    expect(supportsNativeReasoningEffort(withProvider('customOpenAi', 'gpt-5'))).toBe(true);
+    // OpenRouter 모델 ID는 공급자 접두사가 붙어 Rust의 접두사 판정과 일치하지 않는다.
+    expect(supportsNativeReasoningEffort(withProvider('openRouterApi', 'openai/gpt-5'))).toBe(false);
+    expect(supportsNativeReasoningEffort(withProvider('anthropicApi', 'claude-opus-4-5'))).toBe(true);
+    expect(supportsNativeReasoningEffort(withProvider('anthropicApi', 'claude-sonnet-5'))).toBe(true);
+    expect(supportsNativeReasoningEffort(withProvider('anthropicApi', 'claude-sonnet-4-5-20250929'))).toBe(false);
+    expect(supportsNativeReasoningEffort(withProvider('geminiApi', 'gemini-3-pro'))).toBe(true);
+    expect(supportsNativeReasoningEffort(withProvider('geminiApi', 'gemini-2.5-flash'))).toBe(true);
+    expect(supportsNativeReasoningEffort(withProvider('geminiApi', 'gemini-2.0-flash'))).toBe(false);
+    // 모델이 비어 있으면 Rust 기본 모델(gpt-6.2-sol, gemini-2.5-flash)이 네이티브 신호를 받는다.
+    expect(supportsNativeReasoningEffort(withProvider('openAiApi'))).toBe(true);
+    expect(supportsNativeReasoningEffort(withProvider('geminiApi'))).toBe(true);
+    expect(supportsNativeReasoningEffort(withProvider('anthropicApi'))).toBe(false);
+  });
+
+  test('uses configured/visible models or Rust defaults, not discovery statuses', () => {
+    expect(supportsNativeReasoningEffort(withProvider('auto'))).toBe(false);
+    expect(supportsNativeReasoningEffort(withProvider('geminiCli', 'gemini-3-flash'))).toBe(false);
+
+    // Rust `preferred_visible_model`은 visible_models만 보고 실제 요청 모델을 정한다.
+    expect(supportsNativeReasoningEffort({
+      ...BASE_LLM,
+      provider: 'anthropicApi',
+      model: '',
+      visibleModels: { anthropicApi: ['claude-sonnet-5'] },
+    })).toBe(true);
+    expect(supportsNativeReasoningEffort({
+      ...BASE_LLM,
+      provider: 'anthropicApi',
+      model: '',
+      visibleModels: { anthropicApi: ['claude-sonnet-4-5-20250929'] },
+    })).toBe(false);
+    // visible_models가 비면 Rust는 effort를 모르는 기본 Sonnet 4를 쓴다.
+    expect(supportsNativeReasoningEffort({
+      ...BASE_LLM,
+      provider: 'anthropicApi',
+      model: '',
+      visibleModels: {},
+    })).toBe(false);
+  });
+});
 
 describe('stageReasoningEffort', () => {
   test('uses fast defaults for writing and proofreading, and a deeper default for review', () => {

@@ -5,7 +5,8 @@ import {
   assertEvidenceSensitivity,
   assertStyleInvariance,
 } from '../../evals/assertions.mjs';
-import { createBlankCase } from '../data/seedCases';
+import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
+import { buildReportSystemPrompt } from '../utils/chatPrompt';
 import { assessAiCausalityUpgrade, checkUnverifiedClinicalClaims } from '../utils/clinicalInvariants';
 import { deriveClinicalFacts, evaluateFactsLocalFallback } from '../utils/evalChecklist';
 import { validateStyleOnlyRewrite } from '../utils/opinionStyle';
@@ -287,6 +288,150 @@ describe('Promptfoo assertions & synthetic clinical eval harness', () => {
     const case06 = fixtures.hoyeonGoldenCases.find((item) => item.id === 'golden-case-06-arb-headache-history')!;
     const failClaims = checkUnverifiedClinicalClaims(case06.sourceText, case06.sampleFailOutput.opinion, null);
     expect(failClaims.some((warning) => warning.includes('호전/회복'))).toBe(true);
+  });
+
+  it('keeps the real app report prompts free of product-name overfitting while preserving clinical safety principles', () => {
+    const caseForPrompt = {
+      ...createBlankCase(),
+      id: 'prompt_contract',
+      dateSort: '2026-12-01',
+      title: '합성 보고서',
+      detail: '2026-12-01 합성약 A 투여 후 발진 발생. 2026-12-02 발진 호전.',
+      adrRows: [{
+        term: '발진',
+        meddra: 'Rash',
+        startDate: '2026-12-01',
+        endDate: '',
+        timeNote: '',
+        outcome: '회복중',
+        sae: '비중대',
+        action: '',
+      }],
+      suspectRows: [{
+        drug: '합성약 A',
+        kpicQuery: '합성약 A',
+        dose: '',
+        doseNote: '',
+        freq: '',
+        interval: '',
+        startDate: '2026-12-01',
+        endDate: '',
+        indication: '',
+        meddraCode: '',
+        action: '투여중지',
+        rechallenge: '재투여하지 않음',
+        lot: '',
+      }],
+    };
+    const build = (scope: 'write' | 'edit' | 'review', readOnly = false) =>
+      buildReportSystemPrompt({
+        history: '',
+        scope,
+        reportConfig: DEFAULT_REPORT_CONFIG,
+        userRefs: [],
+        pathBCases: [],
+        curCase: caseForPrompt,
+        readOnly,
+      });
+    const prompts = {
+      write: build('write'),
+      edit: build('edit'),
+      review: build('review'),
+      readOnly: build('edit', true),
+    };
+
+    const overfitTerms = ['울트라셋', '울트라샛', 'ULTRACET', 'Zocor', 'Ezetrol', 'pitava', 'lipitor', 'statin·'];
+    for (const [scope, prompt] of Object.entries(prompts)) {
+      for (const term of overfitTerms) {
+        expect(prompt, `${scope} contains ${term}`).not.toContain(term);
+      }
+    }
+
+    for (const scope of ['edit', 'review'] as const) {
+      const prompt = prompts[scope];
+      expect(prompt, `${scope}: switch drug rule`).toContain('발현 시점 병용약이 아니므로');
+      expect(prompt, `${scope}: endDate rule`).toContain('의심약 endDate는 빈 문자열로 둔다');
+      expect(prompt, `${scope}: past history rule`).toContain('과거력(P])');
+      expect(prompt, `${scope}: no invented facts`).toContain('원문에 없는 사실은 만들지 않는다');
+    }
+    // 쓰기는 제목·상세내용만 다루므로 표 전용 규칙을 넣지 않는다.
+    // JSON 예시의 `endDate` 필드가 아니라 규칙 문구 자체가 없는지 확인한다.
+    expect(prompts.write).not.toContain('발현 시점 병용약이 아니므로');
+    expect(prompts.write).not.toContain('의심약 endDate는 빈 문자열로 둔다');
+    expect(prompts.write).not.toContain('과거력(P])');
+    expect(prompts.edit).toContain('제형·함량 접미사');
+    expect(prompts.review).toContain('제형·함량 접미사');
+    expect(prompts.edit).toContain('본문 처방의 정확한 전체 제품명을 우선 제안');
+    expect(prompts.review).toContain('검토의견에서 함께 짚는다');
+    expect(prompts.review).toContain('HH:MM');
+  });
+
+  it('isolates write/edit/review/read-only scopes and does not repeat shared rules', () => {
+    const caseForPrompt = {
+      ...createBlankCase(),
+      id: 'prompt_scope',
+      dateSort: '2026-12-01',
+      detail: '합성약 A 투여 후 발진.',
+    };
+    const build = (scope: 'write' | 'edit' | 'review', readOnly = false) =>
+      buildReportSystemPrompt({
+        history: '',
+        scope,
+        reportConfig: DEFAULT_REPORT_CONFIG,
+        userRefs: [],
+        pathBCases: [],
+        curCase: caseForPrompt,
+        readOnly,
+      });
+    const write = build('write');
+    const edit = build('edit');
+    const review = build('review');
+    const readOnly = build('edit', true);
+
+    expect(write).toContain('쓰기 단계에서는 제목과 상세내용만');
+    expect(write).toContain('```adr-update');
+    expect(write).not.toContain('NCI CTCAE v6.0(2025-07-22');
+    expect(write).not.toContain('targetDrug');
+    expect(edit).toContain('```adr-update');
+    expect(edit).not.toContain('NCI CTCAE v6.0(2025-07-22');
+    expect(review).toContain('NCI CTCAE v6.0(2025-07-22');
+    expect(review).toContain('```adr-update');
+    expect(readOnly).toContain('읽기 전용');
+    expect(readOnly).not.toContain('```adr-update');
+    expect(readOnly).not.toContain('NCI CTCAE v6.0(2025-07-22');
+
+    // edit과 review에 공유 상수로 한 번씩만 들어간다.
+    const count = (text: string, needle: string) => text.split(needle).length - 1;
+    expect(count(edit, 'switch drug')).toBe(1);
+    expect(count(review, 'switch drug')).toBe(1);
+    expect(count(edit, '과거력(P])')).toBe(1);
+    expect(count(review, '과거력(P])')).toBe(1);
+  });
+
+  it('keeps the cleaned app report prompts within their length guardrails', () => {
+    const caseForPrompt = {
+      ...createBlankCase(),
+      id: 'prompt_length',
+      dateSort: '2026-12-01',
+      title: '합성 보고서',
+      detail: '투약 후 발진 발생',
+    };
+    const lengths = { write: 0, edit: 0, review: 0 };
+    for (const scope of ['write', 'edit', 'review'] as const) {
+      const prompt = buildReportSystemPrompt({
+        history: '',
+        scope,
+        reportConfig: DEFAULT_REPORT_CONFIG,
+        userRefs: [],
+        pathBCases: [],
+        curCase: caseForPrompt,
+      });
+      lengths[scope] = prompt.length;
+      expect(lengths[scope], scope).toBeGreaterThan(1000);
+    }
+    expect(lengths.write).toBeLessThanOrEqual(4200);
+    expect(lengths.edit).toBeLessThanOrEqual(6000);
+    expect(lengths.review).toBeLessThanOrEqual(7900);
   });
 
   it('keeps the WHO-UMC abbreviation out of golden opinions while preserving the grade', () => {

@@ -1,4 +1,4 @@
-import type { LlmConfig, ProviderStatus, ReasoningEffort } from '../types/adr';
+import type { LlmConfig, ProviderKind, ProviderStatus, ReasoningEffort } from '../types/adr';
 
 export type AiStage = 'write' | 'edit' | 'review';
 
@@ -12,6 +12,87 @@ export function stageReasoningEffort(
 ): ReasoningEffort {
   if (configured && configured !== 'auto') return configured;
   return stage === 'review' ? 'medium' : 'low';
+}
+
+/**
+ * Rust `request.rs`가 `output_config.effort`를 보내는 Claude 모델 접두사와 같은 목록이다.
+ * Sonnet 4.5·Haiku 4.5·3.x처럼 effort를 모르는 모델에 보내면 HTTP 400이 나므로 제외한다.
+ */
+const ANTHROPIC_EFFORT_MODEL_PREFIXES = [
+  'claude-opus-4-5',
+  'claude-opus-4-6',
+  'claude-opus-4-7',
+  'claude-opus-4-8',
+  'claude-opus-5',
+  'claude-sonnet-4-6',
+  'claude-sonnet-5',
+  'claude-haiku-5-5',
+  'claude-fable-5',
+  'claude-mythos-5',
+] as const;
+
+/** `request.rs`의 OpenAI 호환 분기와 같은 `reasoning_effort` 지원 접두사. */
+const OPENAI_EFFORT_MODEL_PREFIXES = ['gpt-6', 'o1', 'o3', 'o4', 'gpt-5'] as const;
+
+/** `gemini_thinking_config`가 `thinkingConfig`를 보내는 모델 접두사. */
+const GEMINI_THINKING_MODEL_PREFIXES = ['gemini-2.5', 'gemini-3', 'gemini-4', 'gemini-5'] as const;
+
+/** `src-tauri/src/llm/request.rs`에서 모델이 비어 있을 때 쓰는 API 기본 모델. */
+const API_DEFAULT_MODELS: Partial<Record<ProviderKind, string>> = {
+  openAiApi: 'gpt-6.2-sol',
+  anthropicApi: 'claude-sonnet-4-20250514',
+  geminiApi: 'gemini-2.5-flash',
+  openRouterApi: 'openai/gpt-4o',
+  customOpenAi: 'gpt-4o',
+};
+
+function modelStartsWithAny(model: string, prefixes: readonly string[]): boolean {
+  const lower = model.trim().toLowerCase();
+  return prefixes.some((prefix) => lower.startsWith(prefix));
+}
+
+function configuredModelFor(llmConfig: LlmConfig): string {
+  const direct = llmConfig.model?.trim() ?? '';
+  if (direct) return direct;
+  const provider = llmConfig.provider;
+  if (provider === 'auto') return '';
+  // Rust `preferred_visible_model`은 visible_models만 보고, 비어 있으면 기본 모델을 쓴다.
+  // 탐지된 provider statuses는 실제 요청 모델이 아니므로 판별에 쓰지 않는다.
+  return (llmConfig.visibleModels?.[provider] ?? [])
+    .map((model) => model.trim())
+    .find(Boolean) ?? API_DEFAULT_MODELS[provider] ?? '';
+}
+
+/**
+ * 선택된 프로바이더/모델이 이미 네이티브 추론 강도(effort·thinking) 파라미터를 받는지 판별한다.
+ * 네이티브 신호가 있으면 `[추론 강도: ...]` 텍스트 부스터를 시스템 프롬프트에 겹쳐 넣지 않는다.
+ * `auto`는 호출 시점에 실제 프로바이더가 정해지므로 중복 신호를 피하려고 폴백으로 취급한다.
+ * `geminiCli`는 CLI에 effort 전달 경로가 없어 폴백이다.
+ */
+export function supportsNativeReasoningEffort(llmConfig: LlmConfig): boolean {
+  const provider = llmConfig.provider;
+  if (provider === 'auto' || provider === 'geminiCli') return false;
+  if (
+    provider === 'codexCli' ||
+    provider === 'claudeCli' ||
+    provider === 'antigravityCli' ||
+    provider === 'ollamaLocal' ||
+    provider === 'ollamaCloud'
+  ) {
+    return true;
+  }
+  const model = configuredModelFor(llmConfig);
+  if (!model) return false;
+  if (provider === 'anthropicApi') return modelStartsWithAny(model, ANTHROPIC_EFFORT_MODEL_PREFIXES);
+  if (provider === 'geminiApi') return modelStartsWithAny(model, GEMINI_THINKING_MODEL_PREFIXES);
+  if (
+    provider === 'openAiApi' ||
+    provider === 'openRouterApi' ||
+    provider === 'customOpenAi'
+  ) {
+    return modelStartsWithAny(model, OPENAI_EFFORT_MODEL_PREFIXES);
+  }
+  return false;
 }
 
 const ANTIGRAVITY_TIER_SUFFIXES = ['-low', '-medium', '-high', '-xhigh', '-max'] as const;
