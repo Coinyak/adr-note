@@ -1,5 +1,6 @@
 import type { AdrCase, MeddraTag } from '../types/adr';
-import { searchMeddraSafe, type MeddraSearchHit } from '../services/tauriBridge';
+import { getMeddraStatusSafe, searchMeddraSafe, type MeddraSearchHit, type MeddraStatus } from '../services/tauriBridge';
+import { extractMeddraLookupTerms, type LocalChatAction } from '../utils/chatActions';
 
 const normalize = (value: string) => value.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
 /** 공백 차이(`호중구감소증` ↔ `호중구 감소증`)를 같은 표기로 비교하기 위한 키. */
@@ -225,4 +226,796 @@ export function enrichAdrRowsWithMeddra<T extends { term: string; meddra: string
     const hit = map.get(row.term.trim());
     return hit ? { ...row, meddra: hit.code, meddraLabel: hit.term } : row;
   });
+}
+
+const CHAT_MEDDRA_SYNONYM_GROUPS: readonly (readonly string[])[] = [
+  ...MEDDRA_EQUIVALENT_GROUPS,
+  ['HTN', 'Hypertension', '고혈압'],
+  [
+    'Hyper TG',
+    'HyperTG',
+    'TG 상승',
+    'Hypertriglyceridaemia',
+    'Hypertriglyceridemia',
+    'Blood triglycerides increased',
+    '고중성지방혈증',
+    '혈중 중성지방 증가',
+  ],
+  ['Dyslipidemia', 'Dyslipidaemia', 'DL', '이상지질혈증'],
+  ['Fatty liver', 'Hepatic steatosis', '지방간', '간 지방증'],
+  ['DM', 'T2DM', 'T1DM', 'Diabetes mellitus', 'Type 2 diabetes mellitus', '당뇨병', '제2형 당뇨병'],
+  ['COPD', 'Chronic obstructive pulmonary disease', '만성 폐쇄성 폐질환', '만성폐쇄성폐질환'],
+  ['Encephalitis', '뇌염'],
+  ['Dysphagia', '연하 곤란', '연하곤란', '삼킴 곤란'],
+  ['VF palsy', 'Vocal fold palsy', 'Vocal cord paralysis', 'Vocal cord palsy', '성대 마비', '성대마비'],
+  ['Radiculopathy', '신경근병증', '신경근 병증'],
+  [
+    'Primary CNS lymphoma',
+    'Primary central nervous system lymphoma',
+    '원발성 중추신경계 림프종',
+    '중추신경계 림프종',
+  ],
+  [
+    'Neuro-Behcet disease',
+    'Neuro-Behcet',
+    'neuroBehcet ds',
+    'Behcet syndrome',
+    '베체트병',
+    '신경 베체트병',
+  ],
+  [
+    'Coronary atherosclerosis',
+    'CAD',
+    'Arteriosclerosis coronary artery',
+    'Coronary artery disease',
+    '관상동맥 죽상경화증',
+    '관상동맥 동맥경화증',
+  ],
+  [
+    'Carotid atherosclerosis',
+    'Carotid arteriosclerosis',
+    'Carotid artery atherosclerosis',
+    '경동맥 동맥경화증',
+    '경동맥 죽상경화증',
+  ],
+  [
+    '다리 부종',
+    '하지 부종',
+    'Leg edema',
+    'Leg oedema',
+    'Oedema peripheral',
+    'Peripheral swelling',
+    '말초 부종',
+  ],
+  ['CKD', 'Chronic kidney disease', '만성 신장 질환', '만성 콩팥병'],
+  ['AKI', 'Acute kidney injury', '급성 신장 손상'],
+  ['AF', 'Atrial fibrillation', '심방 세동'],
+  ['CHF', 'Cardiac failure', 'Heart failure', '심부전'],
+  ['MI', 'Myocardial infarction', '심근 경색증', '심근경색'],
+  ['GERD', 'Gastrooesophageal reflux disease', 'Gastroesophageal reflux disease', '위식도 역류 질환'],
+  ['UTI', 'Urinary tract infection', '요로 감염'],
+  ['DILI', 'Drug-induced liver injury', '약물 유도 간 손상'],
+  ['SJS', 'Stevens-Johnson syndrome', '스티븐스-존슨 증후군'],
+  ['TEN', 'Toxic epidermal necrolysis', '독성 표피 괴사 용해'],
+  ['DRESS', 'Drug reaction with eosinophilia and systemic symptoms'],
+  ['Anemia', 'Anaemia', '빈혈'],
+  ['Diarrhea', 'Diarrhoea', '설사'],
+  ['Hemorrhage', 'Haemorrhage', '출혈'],
+  ['Fever', 'Pyrexia', '발열'],
+];
+
+const SPELLING_REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bedema\b/gi, 'oedema'],
+  [/\boedema\b/gi, 'edema'],
+  [/emia\b/gi, 'aemia'],
+  [/aemia\b/gi, 'emia'],
+  [/rhea\b/gi, 'rrhoea'],
+  [/rrhoea\b/gi, 'rhea'],
+  [/hemorrhag/gi, 'haemorrhag'],
+  [/haemorrhag/gi, 'hemorrhag'],
+  [/esophag/gi, 'oesophag'],
+  [/oesophag/gi, 'esophag'],
+  [/pediatr/gi, 'paediatr'],
+  [/paediatr/gi, 'pediatr'],
+  [/fetal/gi, 'foetal'],
+  [/foetal/gi, 'fetal'],
+];
+
+function meddraSpellingVariants(term: string): string[] {
+  const variants = new Set<string>();
+  for (const [pattern, replacement] of SPELLING_REPLACEMENTS) {
+    const next = term.replace(pattern, replacement).trim();
+    if (next && next.toLowerCase() !== term.toLowerCase()) variants.add(next);
+  }
+  return Array.from(variants);
+}
+
+function stripClinicalCourseModifiers(term: string): string[] {
+  const variants: string[] = [];
+  const push = (value: string) => {
+    const clean = value.replace(/\s+/g, ' ').trim();
+    if (clean.length >= 2 && clean.toLowerCase() !== term.toLowerCase() && !variants.includes(clean)) {
+      variants.push(clean);
+    }
+  };
+  const enStripped = term
+    .replace(/^(?:severe|mild|moderate|acute|chronic|persistent|recurrent|intermittent|suspected|drug[- ]induced)\s+/i, '')
+    .trim();
+  push(enStripped);
+
+  const withoutParens = term.replace(/\s*\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+  push(withoutParens);
+
+  const deAnnotated = withoutParens
+    .replace(/\b(?:r\/o|rule\s*out|suspected)\b\.?\s*/gi, ' ')
+    .replace(/\b(?:rt|lt|bilateral|b\/l)\b\.?\s*/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  push(deAnnotated);
+
+  const deLeveled = deAnnotated
+    .replace(/\b[CLT]\d(?:-[CLT]?\d)?\b\s*/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  push(deLeveled);
+
+  const koCourseStripped = term
+    .replace(
+      /^.*?(?:투여|복용|사용)\s*(?:중단|감량|후)[^\n]{0,20}(?:지속되는|발생한|유발된|나타난|관련된|관련)\s*/,
+      '',
+    )
+    .trim();
+  push(koCourseStripped);
+
+  const words = koCourseStripped.split(/\s+/).filter(Boolean);
+  if (words.length >= 3) {
+    push(words.slice(-2).join(' '));
+  }
+  return variants;
+}
+
+function foldMeddraSpelling(value: string): string {
+  return compactKey(value).replace(/ae/g, 'e').replace(/oe/g, 'e');
+}
+
+function levenshtein(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  let curr = new Array<number>(n + 1).fill(0);
+  for (let i = 1; i <= m; i += 1) {
+    curr[0] = i;
+    for (let j = 1; j <= n; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost);
+    }
+    [prev, curr] = [curr, prev];
+  }
+  return prev[n];
+}
+
+function aliasMatchesWholeTerm(alias: string, candidate: string): boolean {
+  const normCandidate = normalize(candidate);
+  const normAlias = normalize(alias);
+  if (!normAlias) return false;
+  if (/^[a-z0-9\s-]+$/i.test(alias.trim())) {
+    const escaped = normAlias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    return new RegExp(`(?:^|[^a-z0-9])${escaped}(?=$|[^a-z0-9])`, 'i').test(normCandidate);
+  }
+  return compactKey(candidate) === compactKey(alias) || compactKey(candidate).includes(compactKey(alias));
+}
+
+function expandChatMeddraQueries(rawTerm: string): { queries: string[]; exactKeys: Set<string>; foldedExactKeys: Set<string> } {
+  const queries: string[] = [];
+  const exactKeys = new Set<string>();
+  const foldedExactKeys = new Set<string>();
+  const pushQuery = (q: string) => {
+    const clean = q.replace(/\s+/g, ' ').trim();
+    if (clean.length >= 2 && !queries.some((item) => item.toLowerCase() === clean.toLowerCase())) {
+      queries.push(clean);
+    }
+  };
+  const pushExact = (q: string) => {
+    exactKeys.add(compactKey(q));
+    foldedExactKeys.add(foldMeddraSpelling(q));
+  };
+
+  pushQuery(rawTerm);
+  pushExact(rawTerm);
+  for (const variant of stripClinicalCourseModifiers(rawTerm)) {
+    pushQuery(variant);
+    pushExact(variant);
+  }
+  const baseQueries = [...queries];
+  for (const base of baseQueries) {
+    for (const spelled of meddraSpellingVariants(base)) {
+      pushQuery(spelled);
+      pushExact(spelled);
+    }
+  }
+  if (!/[,;·]/.test(rawTerm)) {
+    for (const group of CHAT_MEDDRA_SYNONYM_GROUPS) {
+      const matched = baseQueries.some((base) => group.some((alias) => aliasMatchesWholeTerm(alias, base)));
+      if (!matched) continue;
+      for (const alias of group) {
+        pushQuery(alias);
+        pushExact(alias);
+        for (const spelled of meddraSpellingVariants(alias)) {
+          pushQuery(spelled);
+          pushExact(spelled);
+        }
+      }
+    }
+  }
+  return { queries, exactKeys, foldedExactKeys };
+}
+
+export interface BilingualMeddraHit {
+  code: string;
+  ptCode: string;
+  koTerm?: string;
+  enTerm?: string;
+  primaryTerm: string;
+}
+
+export interface ChatMeddraLookupItem {
+  input: string;
+  exact?: BilingualMeddraHit;
+  candidates: BilingualMeddraHit[];
+}
+
+async function pairBilingualMeddraHit(
+  hit: MeddraSearchHit,
+  search: MeddraSearcher,
+  signal?: AbortSignal,
+): Promise<BilingualMeddraHit> {
+  let siblings: MeddraSearchHit[] = [];
+  if (!signal?.aborted) {
+    try {
+      siblings = (await search(hit.code)) ?? [];
+    } catch {
+      siblings = [];
+    }
+  }
+  const sameCode = siblings.filter((row) => row.code === hit.code);
+  const all = sameCode.length > 0 ? sameCode : [hit];
+  const ko = all.find((row) => row.lang.toLowerCase() === 'ko' || hasHangul(row.term));
+  const en = all.find(
+    (row) => row !== ko && (row.lang.toLowerCase() === 'en' || !hasHangul(row.term)),
+  );
+  return {
+    code: hit.code,
+    ptCode: ko?.ptCode || en?.ptCode || hit.ptCode || '',
+    ...(ko ? { koTerm: ko.term } : {}),
+    ...(en ? { enTerm: en.term } : {}),
+    primaryTerm: ko?.term || en?.term || hit.term,
+  };
+}
+
+async function searchWithTypoFallback(
+  rawTerm: string,
+  search: MeddraSearcher,
+  signal?: AbortSignal,
+): Promise<{ exactHit?: MeddraSearchHit; candidateHits: MeddraSearchHit[] }> {
+  const words = rawTerm
+    .trim()
+    .split(/\s+/)
+    .filter((w) => /^[a-z]{5,}$/i.test(w));
+  if (words.length !== 1 || signal?.aborted) {
+    return { candidateHits: [] };
+  }
+  const target = words[0];
+  const foldedTarget = foldMeddraSpelling(target);
+  const probeSources = [target, ...meddraSpellingVariants(target)];
+  const probes = Array.from(
+    new Set(
+      probeSources
+        .flatMap((src) => [src.slice(-6), src.slice(-5), src.slice(0, 4)])
+        .filter((p) => p.length >= 4),
+    ),
+  );
+  const pool: MeddraSearchHit[] = [];
+  const seen = new Set<string>();
+  for (const probe of probes) {
+    if (signal?.aborted) break;
+    const hits = (await search(probe)) ?? [];
+    for (const hit of hits) {
+      const key = `${hit.code}:${hit.lang}:${hit.term}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      pool.push(hit);
+    }
+  }
+  const maxDist = target.length >= 7 ? 2 : 1;
+  const scored = pool
+    .map((hit) => ({
+      hit,
+      dist: levenshtein(foldedTarget, foldMeddraSpelling(hit.term)),
+    }))
+    .filter((entry) => entry.dist <= maxDist)
+    .sort((a, b) => a.dist - b.dist || a.hit.term.length - b.hit.term.length);
+  if (scored.length === 0) return { candidateHits: [] };
+  if (scored[0].dist <= 1) {
+    return { exactHit: scored[0].hit, candidateHits: [] };
+  }
+  return { candidateHits: scored.slice(0, 3).map((entry) => entry.hit) };
+}
+
+/** Queries local MedDRA DB for one chat term using spelling, clinical modifier, abbreviation, and typo fallbacks. */
+export async function lookupMeddraItemForChat(
+  rawTerm: string,
+  search: MeddraSearcher = searchMeddraSafe,
+  signal?: AbortSignal,
+): Promise<ChatMeddraLookupItem> {
+  const { queries, exactKeys, foldedExactKeys } = expandChatMeddraQueries(rawTerm);
+  const pool: MeddraSearchHit[] = [];
+  const seen = new Set<string>();
+  let exactHit: MeddraSearchHit | undefined;
+
+  for (const query of queries) {
+    if (signal?.aborted) break;
+    const hits = (await search(query)) ?? [];
+    for (const hit of hits) {
+      const key = `${hit.code}:${hit.lang}:${hit.term}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        pool.push(hit);
+      }
+      if (
+        !exactHit &&
+        (exactKeys.has(compactKey(hit.term)) || foldedExactKeys.has(foldMeddraSpelling(hit.term)))
+      ) {
+        exactHit = hit;
+      }
+    }
+    if (exactHit) break;
+  }
+
+  if (exactHit) {
+    return {
+      input: rawTerm,
+      exact: await pairBilingualMeddraHit(exactHit, search, signal),
+      candidates: [],
+    };
+  }
+
+  if (pool.length === 0) {
+    const typo = await searchWithTypoFallback(rawTerm, search, signal);
+    if (typo.exactHit) {
+      return {
+        input: rawTerm,
+        exact: await pairBilingualMeddraHit(typo.exactHit, search, signal),
+        candidates: [],
+      };
+    }
+    if (typo.candidateHits.length > 0) {
+      const paired = await Promise.all(
+        typo.candidateHits.map((hit) => pairBilingualMeddraHit(hit, search, signal)),
+      );
+      return { input: rawTerm, candidates: paired };
+    }
+  }
+
+  const dedupedByCode: MeddraSearchHit[] = [];
+  const seenCodes = new Set<string>();
+  for (const hit of pool) {
+    if (seenCodes.has(hit.code)) continue;
+    seenCodes.add(hit.code);
+    dedupedByCode.push(hit);
+    if (dedupedByCode.length >= 3) break;
+  }
+  const candidates = await Promise.all(
+    dedupedByCode.map((hit) => pairBilingualMeddraHit(hit, search, signal)),
+  );
+  return { input: rawTerm, candidates };
+}
+
+function formatBilingualLabel(hit: BilingualMeddraHit): string {
+  const parts = [hit.koTerm, hit.enTerm].filter((value): value is string => Boolean(value?.trim()));
+  return parts.length > 0 ? parts.join(' / ') : hit.primaryTerm;
+}
+
+function formatMeddraCodeBadge(hit: BilingualMeddraHit): string {
+  return hit.ptCode && hit.ptCode !== hit.code
+    ? `LLT ${hit.code} · PT ${hit.ptCode}`
+    : `LLT ${hit.code}`;
+}
+
+export interface MeddraAiExpansionConcept {
+  label: string;
+  queries: string[];
+}
+
+export interface MeddraAiExpansionSuggestion {
+  input: string;
+  concepts: MeddraAiExpansionConcept[];
+}
+
+export type MeddraAiExpander = (
+  items: { input: string; candidates: BilingualMeddraHit[] }[],
+  status: MeddraStatus,
+  signal?: AbortSignal,
+) => Promise<MeddraAiExpansionSuggestion[] | null>;
+
+export interface LocalMeddraChatDeps {
+  getStatus?: () => Promise<MeddraStatus | null>;
+  search?: MeddraSearcher;
+  expandUnmatchedWithAi?: MeddraAiExpander;
+  signal?: AbortSignal;
+}
+
+/**
+ * Builds a concise system/user prompt instructing the LLM to translate EMR shorthand or
+ * multi-concept clinical problem lines into official MedDRA LLT/PT search keywords without
+ * guessing numeric MedDRA codes or invoking web search tools.
+ */
+export function buildMeddraAiExpansionPrompt(
+  items: { input: string; candidates: BilingualMeddraHit[] }[],
+  status: MeddraStatus,
+): { systemPrompt: string; userPrompt: string } {
+  const loadedLanguages =
+    status.koCount > 0 && status.enCount === 0
+      ? `현재 로컬 DB에는 한국어 MedDRA만 ${status.koCount.toLocaleString()}건 임포트되어 있고 영문 MedDRA는 0건입니다. 따라서 queries는 반드시 공식 한국어 MedDRA LLT/PT 표준 용어를 최우선으로 제시하세요(예: 연하 곤란, 성대 마비, 신경근병증, 원발성 중추신경계 림프종, 뇌염, 요추 추간판 변성 등).`
+      : status.koCount === 0 && status.enCount > 0
+        ? `현재 로컬 DB에는 영문 MedDRA만 ${status.enCount.toLocaleString()}건 임포트되어 있습니다. queries는 공식 영문 MedDRA LLT/PT 표준 용어를 최우선으로 제시하세요.`
+        : `현재 로컬 DB에는 한국어 ${status.koCount.toLocaleString()}건 · 영문 ${status.enCount.toLocaleString()}건이 모두 임포트되어 있습니다. queries에 한국어와 영문 공식 MedDRA LLT/PT 검색어를 함께 제시하세요.`;
+
+  const systemPrompt = [
+    '당신은 임상 EMR 진단명·약어·문제 목록을 로컬 공식 MedDRA DB 검색용 표준 LLT/PT 키워드로 변환하는 도우미입니다.',
+    loadedLanguages,
+    '규칙:',
+    '1. 8자리 숫자 MedDRA 코드는 절대 직접 생성하거나 추측하지 마세요.',
+    '2. 웹 검색이나 외부 도구 호출, 보고서 작성 없이 입력 항목만 임상적으로 해석하세요.',
+    '3. 한 줄에 쉼표나 슬래시로 여러 질환·소견이 묶여 있으면 개념(concepts)별로 분리하세요.',
+    '4. R/O, Rt/Lt, 본원/OS/OL, f/u loss 같은 병원 경과·방향 표기는 제거하고 핵심 의학 개념만 queries에 1~4개 넣으세요.',
+    '5. 아래 JSON 스키마만 단독으로 출력하세요.',
+    '{"items":[{"input":"원문 항목","concepts":[{"label":"임상 개념명","queries":["공식 MedDRA LLT 검색어1","검색어2"]}]}]}',
+  ].join('\n');
+
+  const lines = items.map((item, idx) => {
+    const candNote =
+      item.candidates.length > 0
+        ? ` (참고 유사후보: ${item.candidates.map((c) => `${c.primaryTerm}`).join(', ')})`
+        : '';
+    return `${idx + 1}. ${item.input}${candNote}`;
+  });
+  const userPrompt = ['다음 미일치 EMR 항목들의 공식 MedDRA DB 검색 키워드를 JSON으로 반환해 주세요.', ...lines].join(
+    '\n',
+  );
+  return { systemPrompt, userPrompt };
+}
+
+function extractBalancedJsonObjects(text: string): string[] {
+  const results: string[] = [];
+  let depth = 0;
+  let start = -1;
+  let inString = false;
+  let escaped = false;
+  for (let idx = 0; idx < text.length; idx += 1) {
+    const ch = text[idx];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\' && inString) {
+      escaped = true;
+      continue;
+    }
+    if (ch === '"') {
+      inString = !inString;
+      continue;
+    }
+    if (inString) continue;
+    if (ch === '{') {
+      if (depth === 0) start = idx;
+      depth += 1;
+    } else if (ch === '}') {
+      if (depth > 0) {
+        depth -= 1;
+        if (depth === 0 && start >= 0) {
+          results.push(text.slice(start, idx + 1));
+          start = -1;
+        }
+      }
+    }
+  }
+  return results;
+}
+
+function normalizeExpansionQueries(rawQueries: unknown): string[] {
+  if (!Array.isArray(rawQueries)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of rawQueries) {
+    if (typeof raw !== 'string') continue;
+    const clean = raw.replace(/\s+/g, ' ').trim();
+    const key = clean.toLowerCase();
+    if (clean.length < 2 || seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= 5) break;
+  }
+  return out;
+}
+
+/**
+ * Parses Stage-2 LLM term expansion output from fenced JSON or balanced JSON blocks.
+ */
+export function parseMeddraAiExpansion(raw: string): MeddraAiExpansionSuggestion[] | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const candidates: string[] = [];
+  for (const match of trimmed.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)) {
+    if (match[1]?.trim()) candidates.push(match[1].trim());
+  }
+  candidates.push(...extractBalancedJsonObjects(trimmed));
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate) as { items?: unknown };
+      if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.items)) continue;
+      const items: MeddraAiExpansionSuggestion[] = [];
+      for (const rawItem of parsed.items) {
+        if (!rawItem || typeof rawItem !== 'object') continue;
+        const record = rawItem as Record<string, unknown>;
+        const input = typeof record.input === 'string' ? record.input.trim() : '';
+        if (!input) continue;
+        const concepts: MeddraAiExpansionConcept[] = [];
+        if (Array.isArray(record.concepts)) {
+          for (const rawConcept of record.concepts) {
+            if (!rawConcept || typeof rawConcept !== 'object') continue;
+            const cRec = rawConcept as Record<string, unknown>;
+            const queries = normalizeExpansionQueries(cRec.queries);
+            if (queries.length === 0) continue;
+            const label =
+              typeof cRec.label === 'string' && cRec.label.trim() ? cRec.label.trim() : queries[0];
+            concepts.push({ label, queries });
+            if (concepts.length >= 4) break;
+          }
+        } else {
+          const flatQueries = normalizeExpansionQueries(record.queries);
+          if (flatQueries.length > 0) {
+            concepts.push({ label: input, queries: flatQueries });
+          }
+        }
+        if (concepts.length > 0) {
+          items.push({ input, concepts });
+        }
+      }
+      if (items.length > 0) return items;
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+interface ResolvedMeddraConcept {
+  label: string;
+  exact: BilingualMeddraHit | null;
+  candidates: BilingualMeddraHit[];
+}
+
+async function resolveExpandedConcept(
+  concept: MeddraAiExpansionConcept,
+  search: MeddraSearcher,
+  signal?: AbortSignal,
+): Promise<ResolvedMeddraConcept> {
+  const candidateMap = new Map<string, BilingualMeddraHit>();
+  let exact: BilingualMeddraHit | null = null;
+  for (const query of concept.queries) {
+    if (signal?.aborted) break;
+    const hit = await lookupMeddraItemForChat(query, search, signal);
+    if (hit.exact && !exact) {
+      exact = hit.exact;
+      break;
+    }
+    for (const cand of hit.candidates) {
+      const key = `${cand.code}::${cand.ptCode}`;
+      if (!candidateMap.has(key)) candidateMap.set(key, cand);
+    }
+  }
+  return {
+    label: concept.label,
+    exact,
+    candidates: exact ? [] : Array.from(candidateMap.values()).slice(0, 3),
+  };
+}
+
+/**
+ * Resolves a direct MedDRA code lookup chat request against the local SQLite `meddra_llt` table
+ * without calling web search or modifying the active report. Unmatched EMR abbreviations or
+ * multi-concept items optionally use Stage-2 AI clinical interpretation and re-verify every code
+ * strictly against local SQLite hits.
+ */
+export async function resolveLocalMeddraChat(
+  text: string,
+  curCase: AdrCase,
+  deps: LocalMeddraChatDeps = {},
+): Promise<LocalChatAction> {
+  const getStatus = deps.getStatus ?? getMeddraStatusSafe;
+  const search = deps.search ?? searchMeddraSafe;
+  const status = await getStatus();
+
+  if (!status) {
+    return {
+      reply:
+        '현재 웹 미리보기 모드에서는 로컬 MedDRA 데이터베이스에 접근할 수 없어요. 데스크톱 앱에서 공식 MedDRA `llt.asc` 파일을 임포트한 뒤 다시 요청해 주세요.',
+      meta: '로컬 MedDRA 안내',
+    };
+  }
+  if (status.totalCount === 0) {
+    return {
+      reply:
+        '이 PC의 작업공간에 공식 MedDRA 데이터(`llt.asc`)가 아직 등록되어 있지 않아요.\n상단 `[참고자료 · 사전 → MedDRA]`에서 한국어/영문 `llt.asc` 파일을 임포트하면 채팅에서 바로 8자리 LLT/PT 코드를 조회해 드립니다.',
+      meta: '로컬 MedDRA 미임포트',
+    };
+  }
+
+  const { terms, fromCurrentCase } = extractMeddraLookupTerms(text, curCase);
+  if (terms.length === 0) {
+    return {
+      reply: `로컬 MedDRA DB에 한국어 ${status.koCount.toLocaleString()}건 · 영문 ${status.enCount.toLocaleString()}건이 연결되어 있어요. 조회할 증상이나 질환명을 함께 입력해 주세요.`,
+      meta: '로컬 MedDRA 조회',
+    };
+  }
+
+  const results = await Promise.all(
+    terms.map((term) => lookupMeddraItemForChat(term, search, deps.signal)),
+  );
+  const unmatched = results.filter((item) => !item.exact);
+  const aiResolvedByInput = new Map<string, ResolvedMeddraConcept[]>();
+  let usedAiInterpretation = false;
+
+  if (unmatched.length > 0 && deps.expandUnmatchedWithAi && !deps.signal?.aborted) {
+    try {
+      const suggestions = await deps.expandUnmatchedWithAi(
+        unmatched.map((item) => ({ input: item.input, candidates: item.candidates })),
+        status,
+        deps.signal,
+      );
+      if (suggestions && suggestions.length > 0 && !deps.signal?.aborted) {
+        usedAiInterpretation = true;
+        const suggestionByKey = new Map(
+          suggestions.map((s) => [s.input.trim().toLowerCase(), s] as const),
+        );
+        await Promise.all(
+          unmatched.map(async (item, idx) => {
+            const matchedSuggestion =
+              suggestionByKey.get(item.input.trim().toLowerCase()) ??
+              (suggestions.length === unmatched.length ? suggestions[idx] : undefined);
+            if (!matchedSuggestion) return;
+            const resolvedConcepts = await Promise.all(
+              matchedSuggestion.concepts.map((concept) =>
+                resolveExpandedConcept(concept, search, deps.signal),
+              ),
+            );
+            aiResolvedByInput.set(item.input, resolvedConcepts);
+          }),
+        );
+      }
+    } catch {
+      if (deps.signal?.aborted) {
+        return {
+          reply: 'MedDRA 조회를 중단했습니다.',
+          meta: '로컬 MedDRA 조회',
+        };
+      }
+    }
+  }
+
+  let hasUnmatchedRemaining = false;
+  const notFoundHint = '키워드를 줄여 `[참고자료 · 사전 → MedDRA]`에서 검색해 보세요';
+  const lines = results.map((item, idx) => {
+    if (item.exact) {
+      return `${idx + 1}. **${item.input}** → ${formatBilingualLabel(item.exact)} (\`${formatMeddraCodeBadge(item.exact)}\`)`;
+    }
+    const aiConcepts = aiResolvedByInput.get(item.input);
+    if (aiConcepts && aiConcepts.length === 1) {
+      const only = aiConcepts[0];
+      if (only.exact) {
+        return `${idx + 1}. **${item.input}** (해석: ${only.label}) → ${formatBilingualLabel(only.exact)} (\`${formatMeddraCodeBadge(only.exact)}\`)`;
+      }
+      if (only.candidates.length > 0) {
+        hasUnmatchedRemaining = true;
+        const candText = only.candidates
+          .map((c) => `${formatBilingualLabel(c)} (${formatMeddraCodeBadge(c)})`)
+          .join(', ');
+        return `${idx + 1}. **${item.input}** (해석: ${only.label}) → 유사 후보: ${candText}`;
+      }
+      hasUnmatchedRemaining = true;
+      return `${idx + 1}. **${item.input}** (해석: ${only.label}) → 로컬 DB 일치 항목 없음 (${notFoundHint})`;
+    }
+    if (aiConcepts && aiConcepts.length > 1) {
+      const subLines = aiConcepts.map((c) => {
+        if (c.exact) {
+          return `   - ${c.label} → ${formatBilingualLabel(c.exact)} (\`${formatMeddraCodeBadge(c.exact)}\`)`;
+        }
+        if (c.candidates.length > 0) {
+          hasUnmatchedRemaining = true;
+          const candText = c.candidates
+            .map((cand) => `${formatBilingualLabel(cand)} (${formatMeddraCodeBadge(cand)})`)
+            .join(', ');
+          return `   - ${c.label} → 유사 후보: ${candText}`;
+        }
+        hasUnmatchedRemaining = true;
+        return `   - ${c.label} → 로컬 DB 일치 항목 없음`;
+      });
+      return `${idx + 1}. **${item.input}**\n${subLines.join('\n')}`;
+    }
+    hasUnmatchedRemaining = true;
+    if (item.candidates.length > 0) {
+      const candText = item.candidates
+        .map((c) => `${formatBilingualLabel(c)} (${formatMeddraCodeBadge(c)})`)
+        .join(', ');
+      return `${idx + 1}. **${item.input}** → 유사 후보: ${candText}`;
+    }
+    return `${idx + 1}. **${item.input}** → 로컬 DB 일치 항목 없음 (${notFoundHint})`;
+  });
+
+  const scopeNote = fromCurrentCase ? '현재 보고서의 이상반응/진단 항목을 기준으로 조회했어요.\n' : '';
+  const englishDbNote =
+    hasUnmatchedRemaining && status.koCount > 0 && status.enCount === 0
+      ? `참고: 현재 로컬 DB에 한국어 MedDRA만 ${status.koCount.toLocaleString()}건 등록되어 있어 영문 전용 용어가 일치하지 않을 수 있습니다. 영문 \`llt.asc\`를 추가 임포트하면 영문 조회도 바로 일치합니다.\n`
+      : '';
+  return {
+    reply: [
+      `로컬 MedDRA DB 조회 결과 (한국어 ${status.koCount.toLocaleString()}건 · 영문 ${status.enCount.toLocaleString()}건)`,
+      '',
+      ...lines,
+      '',
+      `${scopeNote}${englishDbNote}위 코드는 앱에 저장된 공식 MedDRA 인덱스에서 직접 조회했으며, 보고서 본문과 표는 수정하지 않았습니다.`,
+    ].join('\n'),
+    meta: usedAiInterpretation ? '로컬 MedDRA 조회 · AI 용어 해석' : '로컬 MedDRA 조회',
+  };
+}
+
+/**
+ * Builds verified local MedDRA lookup context to inject into LLM prompts for analytical
+ * MedDRA questions so the model cites local DB codes instead of guessing or searching the web.
+ */
+export async function buildMeddraPromptContext(
+  text: string,
+  curCase: AdrCase,
+  signal?: AbortSignal,
+  deps: LocalMeddraChatDeps = {},
+): Promise<string> {
+  const getStatus = deps.getStatus ?? getMeddraStatusSafe;
+  const search = deps.search ?? searchMeddraSafe;
+  const status = await getStatus();
+  if (!status) {
+    return '[로컬 MedDRA DB 상태] 웹 미리보기 환경이라 로컬 MedDRA DB에 접근할 수 없습니다. 8자리 숫자를 임의로 생성하지 마세요.';
+  }
+  if (status.totalCount === 0) {
+    return '[로컬 MedDRA DB 상태] 이 PC의 작업공간에 공식 MedDRA 파일(llt.asc)이 아직 임포트되지 않았습니다. 임의의 8자리 MedDRA 숫자 코드를 추측하지 말고 [참고자료 · 사전 → MedDRA]에서 임포트하도록 안내하세요.';
+  }
+
+  const { terms } = extractMeddraLookupTerms(text, curCase);
+  const queryTerms = terms.slice(0, 10);
+  if (queryTerms.length === 0) {
+    return `[로컬 MedDRA DB 연결됨] 한국어 ${status.koCount.toLocaleString()}건 · 영문 ${status.enCount.toLocaleString()}건이 등록되어 있습니다. 조회 결과가 없는 8자리 숫자를 임의로 만들지 마세요.`;
+  }
+
+  const items = await Promise.all(
+    queryTerms.map((term) => lookupMeddraItemForChat(term, search, signal)),
+  );
+  const lines = items.map((item) => {
+    if (item.exact) {
+      return `- ${item.input}: ${formatBilingualLabel(item.exact)} (${formatMeddraCodeBadge(item.exact)})`;
+    }
+    if (item.candidates.length > 0) {
+      return `- ${item.input} (후보): ${item.candidates
+        .map((c) => `${formatBilingualLabel(c)} (${formatMeddraCodeBadge(c)})`)
+        .join('; ')}`;
+    }
+    return `- ${item.input}: 로컬 DB 일치 항목 없음`;
+  });
+
+  return [
+    `[로컬 MedDRA DB 조회 결과 (한국어 ${status.koCount.toLocaleString()}건 · 영문 ${status.enCount.toLocaleString()}건)]`,
+    ...lines,
+    '위 로컬 MedDRA DB 결과에 없는 8자리 숫자 코드를 임의로 생성하거나 웹 검색을 호출하지 마세요.',
+  ].join('\n');
 }

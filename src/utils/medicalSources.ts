@@ -1,5 +1,5 @@
 import type { CitationAuditItem, LiteratureItem } from '../types/adr';
-import { looksLikeLongClinicalPaste } from './chatActions';
+import { hasExplicitEdgeQuestion, looksLikeLongClinicalPaste } from './chatActions';
 import { BUILTIN_KO_EN_GENERIC_MAP } from './drugQuery';
 
 export interface MedicalSource { label: string; url?: string }
@@ -37,8 +37,10 @@ export function isMedicalQuestion(text: string): boolean {
     const explicitTailQuestion =
       /[?？]\s*$/.test(tail.trim()) ||
       /(?:이|현재|해당)\s*(?:보고서|문서|사례|본문)[^.\n]{0,20}(?:왜|어떻게|무엇|무슨|알려|설명)/.test(tail);
-    if (!explicitTailQuestion) return false;
-    return collectMedicalSourceTerms(tail).medical || /보고서|문서|사례|발진|부작용|이상반응|약물/.test(tail);
+    if (explicitTailQuestion) {
+      return collectMedicalSourceTerms(tail).medical || /보고서|문서|사례|발진|부작용|이상반응|약물/.test(tail);
+    }
+    return hasExplicitEdgeQuestion(text) && collectMedicalSourceTerms(text).medical;
   }
   return collectMedicalSourceTerms(text).medical && questionCue.test(text);
 }

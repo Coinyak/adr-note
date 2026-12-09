@@ -30,6 +30,22 @@ pub(crate) fn wrap_job(command: Command) -> process_wrap::tokio::CommandWrap {
     wrapped
 }
 
+pub(crate) async fn output(mut command: Command) -> std::io::Result<std::process::Output> {
+    #[cfg(windows)]
+    {
+        command
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let child = wrap_job(command).spawn()?;
+        Box::into_pin(child.wait_with_output()).await
+    }
+    #[cfg(not(windows))]
+    {
+        command.output().await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -100,17 +116,19 @@ mod tests {
             return;
         }
 
-        for use_job in [false, true] {
+        for mode in ["direct", "wrap_job", "output"] {
             let mut command = super::command(std::env::current_exe().unwrap());
             command.args(["--exact", "background_process::tests::background_process_has_no_console_and_keeps_output", "--nocapture"])
                 .env(CHILD, "1")
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped());
-            let output = if use_job {
-                let child = super::wrap_job(command).spawn().unwrap();
-                Box::into_pin(child.wait_with_output()).await.unwrap()
-            } else {
-                command.output().await.unwrap()
+            let output = match mode {
+                "wrap_job" => {
+                    let child = super::wrap_job(command).spawn().unwrap();
+                    Box::into_pin(child.wait_with_output()).await.unwrap()
+                }
+                "output" => super::output(command).await.unwrap(),
+                _ => command.output().await.unwrap(),
             };
             assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
             assert!(String::from_utf8_lossy(&output.stdout).contains("background output preserved"));

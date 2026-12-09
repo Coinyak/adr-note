@@ -453,7 +453,22 @@ pub async fn send_llm_chat(
             let _ = channel.send(message);
         }
     };
-    let full_prompt = format!("{masked_system}\n\n[사용자 요청]\n{masked_user}");
+    let cli_guard = if matches!(
+        effective,
+        ProviderKind::CodexCli
+            | ProviderKind::ClaudeCli
+            | ProviderKind::GeminiCli
+            | ProviderKind::AntigravityCli
+    ) {
+        if req.images_base64.is_empty() {
+            "\n\n[도구 사용 제한]\n이 요청은 ADR Note 앱 내부 텍스트 전용 호출입니다. 웹 검색·브라우저·터미널·파일·MCP 등 외부 도구를 호출하지 말고, 제공된 프롬프트 내용만으로 즉시 답변하세요."
+        } else {
+            "\n\n[도구 사용 제한]\n이 요청은 ADR Note 앱 내부 호출입니다. 첨부 이미지 확인을 위한 read_file 외에 웹 검색·브라우저·터미널·MCP 등 다른 외부 도구는 호출하지 마세요."
+        }
+    } else {
+        ""
+    };
+    let full_prompt = format!("{masked_system}\n\n[사용자 요청]\n{masked_user}{cli_guard}");
 
     let resolved_model = if !req.config.model.trim().is_empty() {
         req.config.model.trim().to_string()

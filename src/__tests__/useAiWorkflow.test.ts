@@ -718,4 +718,196 @@ describe('useAiWorkflow', () => {
 
     expect(updateCaseById).not.toHaveBeenCalled();
   });
+
+  test('multi-line MedDRA lookup on a blank write report answers locally without LLM, literature fetch, or A4 edits', async () => {
+    const blank = makeCase({ detail: '', title: '', isBlank: true });
+    vi.spyOn(bridge, 'getMeddraStatusSafe').mockResolvedValue({
+      koCount: 72000,
+      enCount: 72000,
+      totalCount: 144000,
+    });
+    const meddraRows = [
+      { code: '10020772', term: 'Hypertension', ptCode: '10020772', currency: 'Y', lang: 'en' },
+      { code: '10020772', term: '고혈압', ptCode: '10020772', currency: 'Y', lang: 'ko' },
+      { code: '10013954', term: 'Dyslipidaemia', ptCode: '10013954', currency: 'Y', lang: 'en' },
+      { code: '10013954', term: '이상지질혈증', ptCode: '10013954', currency: 'Y', lang: 'ko' },
+      { code: '10030124', term: 'Oedema peripheral', ptCode: '10030124', currency: 'Y', lang: 'en' },
+      { code: '10030124', term: '말초 부종', ptCode: '10030124', currency: 'Y', lang: 'ko' },
+      { code: '10047661', term: '성대 마비', ptCode: '10047661', currency: 'Y', lang: 'ko' },
+    ];
+    const searchSpy = vi.spyOn(bridge, 'searchMeddraSafe').mockImplementation(async (q) =>
+      meddraRows.filter((row) => row.term.toLowerCase().includes(q.toLowerCase()) || row.code === q),
+    );
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe');
+    const fetchLit = vi.spyOn(bridge, 'fetchLiteratureSafe');
+    const callAi = vi.fn();
+    const commitMessagesToThread = vi.fn();
+    const { result, updateCaseById } = setup({
+      curCase: blank,
+      callAiWithAdrJsonRetry: callAi,
+      commitMessagesToThread,
+    });
+
+    const prompt = [
+      '다음 항목들의 메드라 코드 알려줘',
+      '1. HTN',
+      '2. Dyslpidemia',
+      '3. ezefeno 투여 중단 후에도 지속되는 다리 부종',
+      '4. Rt VF palsy (본원 OL)',
+      '5. DL',
+    ].join('\n');
+
+    await act(async () => {
+      await result.current.handleSendChat(prompt, []);
+    });
+
+    expect(searchSpy).toHaveBeenCalled();
+    expect(callAi).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(fetchLit).not.toHaveBeenCalled();
+    expect(updateCaseById).not.toHaveBeenCalled();
+    const committed = commitMessagesToThread.mock.calls.flatMap((call) => call[1]);
+    const aiReply = committed.find((msg: { sender: string }) => msg.sender === 'ai');
+    expect(aiReply?.meta).toBe('로컬 MedDRA 조회');
+    expect(aiReply?.text).toContain('10020772');
+    expect(aiReply?.text).toContain('10013954');
+    expect(aiReply?.text).toContain('10030124');
+    expect(aiReply?.text).toContain('10047661');
+  });
+
+  test('unmatched EMR shorthand triggers Stage-2 low-effort AI expansion and verifies every code against local MedDRA DB', async () => {
+    const blank = makeCase({ detail: '', title: '', isBlank: true });
+    vi.spyOn(bridge, 'getMeddraStatusSafe').mockResolvedValue({
+      koCount: 90099,
+      enCount: 0,
+      totalCount: 90099,
+    });
+    const koOnlyRows = [
+      { code: '10014625', term: '뇌염', ptCode: '10014625', currency: 'Y', lang: 'ko' },
+      { code: '10025008', term: '요추 추간판 변성', ptCode: '10025008', currency: 'Y', lang: 'ko' },
+      { code: '10037779', term: '신경근병증', ptCode: '10037779', currency: 'Y', lang: 'ko' },
+      { code: '10020772', term: '고혈압', ptCode: '10020772', currency: 'Y', lang: 'ko' },
+    ];
+    vi.spyOn(bridge, 'searchMeddraSafe').mockImplementation(async (q) =>
+      koOnlyRows.filter((row) => row.term.includes(q) || row.code === q),
+    );
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: {
+        providerUsed: 'GeminiCli',
+        modelUsed: 'gemini-3-flash',
+        phiMasked: false,
+        reply: [
+          '```json',
+          JSON.stringify({
+            items: [
+              {
+                input: 'LDDD, R/O Lt L5 radiculopathy (23년 본원 OS. f/u loss)',
+                concepts: [
+                  { label: '요추 추간판 변성', queries: ['요추 추간판 변성'] },
+                  { label: '신경근병증', queries: ['신경근병증'] },
+                ],
+              },
+            ],
+          }),
+          '```',
+        ].join('\n'),
+      },
+    });
+    const fetchLit = vi.spyOn(bridge, 'fetchLiteratureSafe');
+    const callAi = vi.fn();
+    const commitMessagesToThread = vi.fn();
+    const { result, updateCaseById } = setup({
+      curCase: blank,
+      callAiWithAdrJsonRetry: callAi,
+      commitMessagesToThread,
+    });
+
+    const prompt = [
+      '#1. Encephalitis',
+      '#2. . LDDD, R/O Lt L5 radiculopathy (23년 본원 OS. f/u loss)',
+      '#3. HTN',
+      '메드라 코드 알려줘',
+    ].join('\n');
+
+    await act(async () => {
+      await result.current.handleSendChat(prompt, []);
+    });
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]?.[0]?.config?.reasoningEffort).toBe('low');
+    expect(callAi).not.toHaveBeenCalled();
+    expect(fetchLit).not.toHaveBeenCalled();
+    expect(updateCaseById).not.toHaveBeenCalled();
+    const committed = commitMessagesToThread.mock.calls.flatMap((call) => call[1]);
+    const aiReply = committed.find((msg: { sender: string }) => msg.sender === 'ai');
+    expect(aiReply?.meta).toBe('로컬 MedDRA 조회 · AI 용어 해석');
+    expect(aiReply?.text).toContain('10014625');
+    expect(aiReply?.text).toContain('10025008');
+    expect(aiReply?.text).toContain('10037779');
+    expect(aiReply?.text).toContain('10020772');
+    expect(aiReply?.text).not.toContain('**#1.');
+    expect(aiReply?.text).not.toContain('**#2.');
+  });
+
+  test('multi-line general drug question on a blank write report stays in read-only chat without drafting A4', async () => {
+    const blank = makeCase({ detail: '', title: '', isBlank: true });
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: { reply: '상호작용 설명입니다.', providerUsed: 'stub', phiMasked: false },
+    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    const callAi = vi.fn();
+    const { result, updateCaseById } = setup({ curCase: blank, callAiWithAdrJsonRetry: callAi });
+
+    const prompt = [
+      '다음 약물들 상호작용 알려줘',
+      '1. 아스피린',
+      '2. 와파린',
+      '3. 이부프로펜',
+      '4. 아목시실린',
+      '5. 메트포르민',
+    ].join('\n');
+
+    await act(async () => {
+      await result.current.handleSendChat(prompt, []);
+    });
+
+    expect(callAi).not.toHaveBeenCalled();
+    expect(updateCaseById).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0].systemPrompt).toContain('일반 질문이다');
+  });
+
+  test('analytical MedDRA comparison question injects local MedDRA DB context without literature fetch or A4 edits', async () => {
+    vi.spyOn(bridge, 'getMeddraStatusSafe').mockResolvedValue({
+      koCount: 100,
+      enCount: 100,
+      totalCount: 200,
+    });
+    vi.spyOn(bridge, 'searchMeddraSafe').mockResolvedValue([
+      { code: '10030124', term: 'Oedema peripheral', ptCode: '10030124', currency: 'Y', lang: 'en' },
+      { code: '10030124', term: '말초 부종', ptCode: '10030124', currency: 'Y', lang: 'ko' },
+    ]);
+    const fetchLit = vi.spyOn(bridge, 'fetchLiteratureSafe');
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: { reply: '말초 부종이 적절합니다.', providerUsed: 'stub', phiMasked: false },
+    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    const curCase = makeCase({
+      adrRows: [
+        { term: '다리 부종', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '', sae: '', action: '' },
+      ],
+    });
+    const { result, updateCaseById } = setup({ curCase });
+
+    await act(async () => {
+      await result.current.handleSendChat('다리 부종과 말초 부종 중 어떤 MedDRA 용어가 더 적절해?', []);
+    });
+
+    expect(fetchLit).not.toHaveBeenCalled();
+    expect(updateCaseById).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0].systemPrompt).toContain('[로컬 MedDRA DB 조회 결과');
+    expect(send.mock.calls[0][0].systemPrompt).toContain('10030124');
+  });
 });

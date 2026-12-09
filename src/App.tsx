@@ -162,7 +162,6 @@ export const App: React.FC = () => {
     let cancelled = false;
     loadWorkspacePath(() => cancelled);
     loadMeddraStatus(() => cancelled);
-    probeInitialProviders(() => cancelled);
     Promise.all([loadCasesSafe(), readSettingsBundle()])
       .then(([savedJsons, saved]) => {
         if (cancelled) return;
@@ -175,6 +174,9 @@ export const App: React.FC = () => {
           setPolicy,
           isCancelled: () => cancelled,
         });
+        if (!saved.savedSettings?.llmConfig) {
+          probeInitialProviders(() => cancelled);
+        }
         if (shouldOpenOnboarding) {
           setSettingsMode('card');
           setActiveModal((prev) => prev ?? 'settings');
@@ -210,7 +212,9 @@ export const App: React.FC = () => {
         }
         setWorkspaceLoaded(true);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) probeInitialProviders(() => cancelled);
+      });
     return () => {
       cancelled = true;
       clearUrlProbeTimer();

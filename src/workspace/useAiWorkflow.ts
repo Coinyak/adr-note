@@ -35,7 +35,10 @@ import {
 } from './clarification';
 import {
   buildAmbiguousChatChoice,
+  hasExplicitEdgeQuestion,
   isChatOnlyRequest,
+  isMeddraLookupRequest,
+  isMeddraTopic,
   looksLikeLongClinicalPaste,
   parseChatRuleCommand,
   parseInProgressScopeNarrow,
@@ -82,7 +85,15 @@ import {
   type ChatProposalUndo,
 } from './chatProposals';
 import { runProofreading } from './proofreadingRun';
-import { enrichAdrRowsWithMeddra, enrichCaseMeddra, lookupMeddraForTerms } from './meddraLookup';
+import {
+  buildMeddraAiExpansionPrompt,
+  buildMeddraPromptContext,
+  enrichAdrRowsWithMeddra,
+  enrichCaseMeddra,
+  lookupMeddraForTerms,
+  parseMeddraAiExpansion,
+  resolveLocalMeddraChat,
+} from './meddraLookup';
 import { applyReviewResponse, prepareReviewedCase } from './reviewResult';
 import {
   captureReviewSnapshot,
@@ -969,6 +980,8 @@ export function useAiWorkflow({
     // 반드시 보고서 작성 경로로 보낸다. 단, 명시적인 채팅 전용 지시("채팅에서만 요약해줘" 등)는 존중한다.
     const forceLongPasteWrite =
       !explicitChatOnly &&
+      !isMeddraLookupRequest(text) &&
+      !hasExplicitEdgeQuestion(text) &&
       effectiveScope === 'write' &&
       !targetCaseSnap.detail.trim() &&
       looksLikeLongClinicalPaste(text);
@@ -1098,6 +1111,75 @@ export function useAiWorkflow({
           ...(localAction.fieldJumps?.length ? { fieldJumps: localAction.fieldJumps } : {}),
         },
       ]);
+      return;
+    }
+
+    if (attachments.length === 0 && imagesBase64.length === 0 && isMeddraLookupRequest(text)) {
+      const controller = new AbortController();
+      const stopMascotWork = startMascotWork({
+        threadId,
+        caseId: targetCaseId,
+        activity: 'answer',
+        stage: 'write',
+        controller,
+      });
+      try {
+        const meddraPatientNames = collectPatientNames(targetCaseSnap, text);
+        let phiCancelled = false;
+        const meddraAction = await resolveLocalMeddraChat(text, targetCaseSnap, {
+          signal: controller.signal,
+          expandUnmatchedWithAi: async (items, status, signal) => {
+            const { systemPrompt, userPrompt } = buildMeddraAiExpansionPrompt(items, status);
+            let extraMaskTerms: string[] = [];
+            if (isCloudPhiConfirmNeeded(llmConfig, providerStatuses, false)) {
+              const phiDecision = await requestPhiConfirmationIfNeeded({
+                actionLabel: 'MedDRA 용어 해석',
+                previewText: `${userPrompt}\n\n${systemPrompt}`,
+                patientNames: meddraPatientNames,
+                imagesBase64: [],
+                signal: signal ?? controller.signal,
+              });
+              if (!phiDecision.proceed || (signal ?? controller.signal).aborted) {
+                phiCancelled = true;
+                return null;
+              }
+              extraMaskTerms = phiDecision.extraMaskTerms;
+            }
+            const live = await sendLlmChatSafe({
+              config: { ...llmConfig, reasoningEffort: 'low' },
+              systemPrompt,
+              userPrompt,
+              patientNames: meddraPatientNames,
+              extraMaskTerms,
+              imagesBase64: [],
+              allowCloudImages: false,
+              signal: signal ?? controller.signal,
+            });
+            if (!live.ok) return null;
+            return parseMeddraAiExpansion(live.data.reply);
+          },
+        });
+        if (controller.signal.aborted) {
+          showToast('작업을 중단했습니다.');
+          return;
+        }
+        if (phiCancelled) {
+          showToast('외부 AI 전송을 취소했습니다.');
+        }
+        const latestMsgs =
+          chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
+        commitMessagesToThread(threadId, [
+          ...latestMsgs,
+          {
+            id: `meddra_${Date.now()}`,
+            sender: 'ai',
+            text: meddraAction.reply,
+            meta: meddraAction.meta,
+          },
+        ]);
+      } finally {
+        stopMascotWork();
+      }
       return;
     }
 
@@ -1236,13 +1318,19 @@ export function useAiWorkflow({
                 readOnly: readOnlyRequest || caseContextQuestion,
                 reportRules: caseReportRules,
               });
-      const sourceRequest = (intent === 'question' || readOnlyRequest) && medicalTerms.medical;
+      const meddraTopic = isMeddraTopic(text);
+      const sourceRequest = (intent === 'question' || readOnlyRequest) && medicalTerms.medical && !meddraTopic;
       const sourceResult = sourceRequest
         ? await prepareMedicalSources(medicalTerms, fetchLiteratureSafe, controller.signal)
         : null;
       if (controller.signal.aborted) return;
+      const meddraContext =
+        (intent === 'question' || readOnlyRequest) && meddraTopic
+          ? await buildMeddraPromptContext(text, targetCaseSnap, controller.signal)
+          : '';
+      if (controller.signal.aborted) return;
       const effortNote = reasoningEffortNote(llmConfig.reasoningEffort);
-      const systemPrompt = [basePrompt, sourceResult?.prompt, effortNote].filter(Boolean).join('\n\n');
+      const systemPrompt = [basePrompt, sourceResult?.prompt, meddraContext, effortNote].filter(Boolean).join('\n\n');
 
       const chatPatientNames = collectPatientNames(targetCaseSnap, fullUserPrompt);
       let live: Awaited<ReturnType<typeof sendLlmChatSafe>>;

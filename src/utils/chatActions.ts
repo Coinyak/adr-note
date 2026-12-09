@@ -634,3 +634,160 @@ export function parseProposalFollowup(text: string): ProposalFollowupAction | nu
   const ordinal = ORDINAL_PATTERNS.find(([, pattern]) => pattern.test(normalized));
   return ordinal ? { kind: 'apply', index: ordinal[0] } : null;
 }
+
+const MEDDRA_TOPIC_RE = /(?:meddra|메드라|\bllt\s*코드|\bpt\s*코드|표준\s*용어\s*코드)/i;
+const EXPLICIT_DOCUMENT_WRITE_RE =
+  /(?:(?:본문|보고서|상세내용|검토의견|문서|표)(?:에|으로)(?:(?!적힌|쓰인|작성된|기록된|있는|담긴|나온)[^.\n]){0,20}(?:요약|정리|써|쓰|작성|반영|넣|적용|수정|다듬|고쳐|채워|만들|추가)|(?:본문|보고서|상세내용|검토의견|문서|표)(?:에|의|를|로)?[^.\n]{0,24}(?:반영|작성|써|쓰|넣|적용|수정|고쳐|다듬|채워|만들|추가)|(?:초안|보고서)[^.\n]{0,12}(?:작성|만들|써|쓰)|(?:첨삭|리뷰)(?:를|을)?\s*(?:해|진행|실행|시작|돌려))/;
+const MEDDRA_DOC_MUTATION_RE =
+  /(?:(?:보고서|본문|상세내용|검토의견|문서|표|이상반응)(?:에|으로|를|을)[^.\n]{0,20}(?:작성|반영|적용|넣|수정|채워|입력|추가)|(?:초안|보고서)[^.\n]{0,10}(?:작성|만들)|(?:첨삭|리뷰)(?:를|을)?\s*(?:해|진행|실행|시작|돌려))/;
+const MEDDRA_META_QUESTION_RE =
+  /(?:어떻게\s*(?:임포트|등록|연결|설치|사용|올려)|왜\s*[^.\n]{0,30}(?:조회|검색|안\s*했|못\s*했|안\s*돼|안\s*되|작성)|(?:meddra|메드라)(?:가|는|란|이란)\s*(?:뭐|무엇|어떤)|임포트\s*방법|연결\s*방법)/i;
+const MEDDRA_COMPARATIVE_RE =
+  /(?:중\s*(?:어느|어떤|무엇|뭐)[^.\n]{0,12}(?:적절|맞|나아|좋)|차이(?:가|는|점)|비교해|구분해)/;
+const MEDDRA_LOOKUP_CUE_RE =
+  /(?:코드|llt|pt|조회|검색|찾아|알려|매핑|변환|보여|확인|뭐야|뭔가요|알고\s*싶|궁금)/i;
+const LIST_ITEM_MARKER_RE = /^\s*(?:#\s*(?:\d{1,2}[.)]?|[.)])|\d{1,2}[.)]|[①-⑳]|[-•*])\s*\S/;
+const LIST_ITEM_PREFIX_RE =
+  /^\s*(?:#\s*(?:\d{1,2}[.)]?|[.)])(?:\s*\.)*\s*|\d{1,2}[.)](?:\s*\.)*\s*|[①-⑳]\s*|[-•*]\s+)/;
+const EMR_EDGE_LINE_RE =
+  /^\s*(?:\d{2,4}[-./]\d{1,2}[-./]\d{1,2}|(?:S|O|A|P)[)\]]|HD\s*#?\d|POD\s*#?\d)/i;
+const EDGE_QUESTION_CUE_RE =
+  /(?:알려\s*(?:줘|주세요|주십시오|줄래|줄\s*수)|찾아\s*(?:줘|주세요|줄래)|조회해\s*(?:줘|주세요)|검색해\s*(?:줘|주세요)|변환해\s*(?:줘|주세요)|번역해\s*(?:줘|주세요)|설명해\s*(?:줘|주세요)|비교해\s*(?:줘|주세요)|매핑해\s*(?:줘|주세요)|코드(?:를|만|좀)?\s*(?:알려|찾아|조회|확인|검색|뭐|궁금|보여)|뭐야\s*[?？]?$|뭔가요\s*[?？]?$|무엇인가요\s*[?？]?$|알고\s*싶|어때\s*[?？]?$|인가요\s*[?？]?$)/;
+
+/** Returns true when the user message asks about MedDRA terminology or codes. */
+export function isMeddraTopic(text: string): boolean {
+  return MEDDRA_TOPIC_RE.test(text);
+}
+
+/**
+ * Recognizes direct MedDRA code/term lookup requests so they query the local SQLite index
+ * without invoking a model, web search, or report modification.
+ */
+export function isMeddraLookupRequest(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || !isMeddraTopic(trimmed)) return false;
+  if (MEDDRA_DOC_MUTATION_RE.test(trimmed)) return false;
+  if (MEDDRA_META_QUESTION_RE.test(trimmed)) return false;
+  if (MEDDRA_COMPARATIVE_RE.test(trimmed)) return false;
+  if (MEDDRA_LOOKUP_CUE_RE.test(trimmed)) return true;
+  const listLines = trimmed.split(/\r?\n/).filter((line) => LIST_ITEM_MARKER_RE.test(line));
+  return listLines.length >= 2;
+}
+
+/**
+ * Checks whether the leading or trailing lines of a message state an explicit question
+ * or lookup instruction (e.g., a question above or below a numbered list), while ignoring
+ * timestamped EMR progress lines and explicit document-write commands.
+ */
+export function hasExplicitEdgeQuestion(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || EXPLICIT_DOCUMENT_WRITE_RE.test(trimmed)) return false;
+  const lines = trimmed
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return false;
+  const edgeIndices = new Set<number>();
+  for (let i = 0; i < Math.min(2, lines.length); i += 1) edgeIndices.add(i);
+  for (let i = Math.max(0, lines.length - 2); i < lines.length; i += 1) edgeIndices.add(i);
+  for (const idx of edgeIndices) {
+    const line = lines[idx];
+    if (EMR_EDGE_LINE_RE.test(line) || /r\/o\s*[?？]/i.test(line)) continue;
+    if (EDGE_QUESTION_CUE_RE.test(line)) return true;
+    if (/[?？]\s*$/.test(line) && line.length <= 120) return true;
+  }
+  return false;
+}
+
+function stripMeddraBoilerplate(line: string): string {
+  return line
+    .replace(LIST_ITEM_PREFIX_RE, '')
+    .replace(
+      /\s*(?:의|에\s*대한)?\s*(?:(?:정확한|공식|로컬)\s*)?(?:meddra|메드라)(?:\s*(?:llt|pt))?(?:\s*표준\s*용어)?(?:\s*숫자)?\s*코드.*$/i,
+      '',
+    )
+    .replace(/\s*(?:의|에\s*대한)?\s*(?:llt|pt)\s*코드.*$/i, '')
+    .replace(
+      /^(?:(?:아래|다음|위)\s*(?:항목(?:들)?|목록|증상(?:들)?|질환(?:들)?|용어(?:들)?|기저질환(?:들)?)(?:의|에\s*대한)?\s*|(?:이|현재|해당)\s*(?:보고서|문서|사례|케이스)(?:의|에\s*있는|에\s*적힌)?\s*(?:이상반응|증상|항목)?(?:의|에\s*대한)?\s*)/,
+      '',
+    )
+    .replace(
+      /\s*(?:를|을|좀|만)?\s*(?:조회|검색|알려|찾아|매핑|변환|보여|확인)\s*(?:해\s*(?:줘|주세요|주십시오|줄래)|줘|주세요|주십시오|줄래)?[?？.\s]*$/,
+      '',
+    )
+    .trim();
+}
+
+function isMeddraInstructionOnly(cleaned: string): boolean {
+  if (!cleaned) return true;
+  return /^(?:meddra|메드라|llt|pt|코드|표준|용어|항목|목록|아래|다음|위|이|현재|해당|보고서|문서|사례|케이스|이상반응|증상|질환|조회|검색|알려|찾아|매핑|변환|보여|확인|해주세요|해줘|주세요|줘|만|좀|들|의|은|는|이|가|을|를|에|에서|대한|및|와|과|\s|[?？.,:~!()[\]])+$/i.test(
+    cleaned,
+  );
+}
+
+/**
+ * Extracts clinical terms from a MedDRA chat query, supporting numbered/bulleted lists,
+ * single-line comma-separated items, or falling back to the current report's ADR/dx rows.
+ */
+export function extractMeddraLookupTerms(
+  text: string,
+  curCase: AdrCase,
+): { terms: string[]; fromCurrentCase: boolean } {
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const numberedLines = lines.filter((line) => LIST_ITEM_MARKER_RE.test(line));
+  const useLinePerItem = numberedLines.length >= 2 || lines.length >= 2;
+  const extracted: string[] = [];
+  const seen = new Set<string>();
+  const push = (raw: string) => {
+    const clean = raw.replace(/\s+/g, ' ').trim();
+    if (clean.length < 2 || isMeddraInstructionOnly(clean)) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    extracted.push(clean);
+  };
+
+  if (useLinePerItem) {
+    const firstNumberedIdx =
+      numberedLines.length >= 2 ? lines.findIndex((line) => LIST_ITEM_MARKER_RE.test(line)) : -1;
+    const sourceLines = firstNumberedIdx >= 0 ? lines.slice(firstNumberedIdx) : lines;
+    for (const line of sourceLines) {
+      const cleaned = stripMeddraBoilerplate(line);
+      if (!isMeddraInstructionOnly(cleaned)) {
+        push(cleaned);
+      }
+    }
+  } else if (lines.length === 1) {
+    const cleaned = stripMeddraBoilerplate(lines[0]);
+    if (!isMeddraInstructionOnly(cleaned)) {
+      const parts = cleaned.split(/[,;·]+|\s+\/\s+/);
+      if (parts.length > 1) {
+        for (const part of parts) push(part);
+      } else {
+        push(cleaned);
+      }
+    }
+  }
+
+  if (extracted.length > 0) {
+    return { terms: extracted.slice(0, 30), fromCurrentCase: false };
+  }
+
+  const adrTerms = curCase.adrRows.map((row) => row.term.trim()).filter(Boolean);
+  if (adrTerms.length > 0) {
+    for (const term of adrTerms) push(term);
+    return { terms: extracted.slice(0, 30), fromCurrentCase: true };
+  }
+
+  if (curCase.dx.trim()) {
+    for (const part of curCase.dx.split(/[,;·]+|\s+\/\s+/)) push(part);
+    if (extracted.length > 0) {
+      return { terms: extracted.slice(0, 30), fromCurrentCase: true };
+    }
+  }
+
+  return { terms: [], fromCurrentCase: false };
+}
