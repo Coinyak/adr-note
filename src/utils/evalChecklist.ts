@@ -977,7 +977,11 @@ export function buildDefaultCtcaeGrades(curCase: AdrCase): CtcaeGradeCheck[] {
  * 단순 중대성 라벨('비중대' 등)만으로는 등급을 추정하지 않는다.
  */
 export function inferObjectiveCtcaeFromCase(curCase: AdrCase): { grade: number; reason: string } | null {
-  if (curCase.adrRows.some((row) => row.outcome === '치명적(사망)' || row.sae === '중대 (사망)')) {
+  if (
+    curCase.adrRows.some(
+      (row) => row.outcome === '치명적(사망)' || row.outcome === '사망' || row.sae === '중대 (사망)',
+    )
+  ) {
     return { grade: 5, reason: 'CTCAE v6.0 Grade 5: 이상사례와 관련된 사망 기록' };
   }
 
@@ -1005,10 +1009,13 @@ export function inferObjectiveCtcaeFromCase(curCase: AdrCase): { grade: number; 
   let maxFeverTemp = 0;
   const mentionsFever =
     curCase.adrRows.some((row) => /발열|고열|fever/i.test(row.term)) || /발열|고열|fever/i.test(detail);
-  if (mentionsFever && detail) {
-    for (const match of detail.matchAll(/(?:체온|\bBT\b|발열|열)?\s*[:=]?\s*(3[7-9](?:\.\d)?|4[0-2](?:\.\d)?)\s*(?:℃|°C|도(?:\s|$|[,.]))/gi)) {
-      const temp = Number(match[1]);
-      if (Number.isFinite(temp) && temp > maxFeverTemp) maxFeverTemp = temp;
+  if (mentionsFever && clauses.length > 0) {
+    for (const clause of clauses) {
+      if (SEVERE_CLAUSE_NEGATION_RE.test(clause)) continue;
+      for (const match of clause.matchAll(/(?:체온|\bBT\b|발열|열)?\s*[:=]?\s*(3[7-9](?:\.\d+)?|4[0-2](?:\.\d+)?)\s*(?:℃|°C|도(?:\s|$|[,.]))/gi)) {
+        const temp = Number(match[1]);
+        if (Number.isFinite(temp) && temp > maxFeverTemp) maxFeverTemp = temp;
+      }
     }
   }
 

@@ -512,6 +512,8 @@
     transition: all .14s ease;
   }
   .scope-pill:hover { background: var(--surface); border-color: var(--border-strong); color: var(--ink); }
+  .scope-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .scope-pill-ask:focus-visible { outline-color: #0f766e; }
   .scope-pill.active {
     background: var(--accent-soft); color: var(--accent);
     border-color: color-mix(in srgb, var(--accent) 45%, transparent);
@@ -1759,6 +1761,7 @@
   .htl-sub { font-size: 11px; color: var(--ink-muted); margin-top: 3px; }
   .htl-detail { font-size: 11px; color: var(--ink-soft); margin-top: 3px; line-height: 1.5; overflow-wrap: anywhere; }
   .htl-undated { color: var(--ink-muted); font-size: 10px; }
+  .btn-xs.htl-undated { display: inline-block; padding: 3px 8px; border-radius: 6px; font-size: 10px; line-height: normal; }
   .htl-track {
     height: 1px; background: var(--border); position: relative;
   }
