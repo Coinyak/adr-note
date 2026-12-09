@@ -53,24 +53,30 @@ describe('supportsNativeReasoningEffort', () => {
     expect(supportsNativeReasoningEffort(withProvider('anthropicApi'))).toBe(false);
   });
 
-  test('falls back to the text hint for auto and geminiCli, and reads detected models when unset', () => {
+  test('uses configured/visible models or Rust defaults, not discovery statuses', () => {
     expect(supportsNativeReasoningEffort(withProvider('auto'))).toBe(false);
     expect(supportsNativeReasoningEffort(withProvider('geminiCli', 'gemini-3-flash'))).toBe(false);
 
-    const statuses: ProviderStatus[] = [{
-      id: 'anthropicApi',
-      label: 'Anthropic',
-      category: 'cloud',
-      installed: true,
-      available: true,
-      detail: 'ok',
-      models: ['claude-sonnet-5'],
-    }];
-    expect(supportsNativeReasoningEffort(withProvider('anthropicApi'), statuses)).toBe(true);
-    expect(supportsNativeReasoningEffort(withProvider('anthropicApi'), [{
-      ...statuses[0],
-      models: ['claude-sonnet-4-5-20250929'],
-    }])).toBe(false);
+    // Rust `preferred_visible_model`은 visible_models만 보고 실제 요청 모델을 정한다.
+    expect(supportsNativeReasoningEffort({
+      ...BASE_LLM,
+      provider: 'anthropicApi',
+      model: '',
+      visibleModels: { anthropicApi: ['claude-sonnet-5'] },
+    })).toBe(true);
+    expect(supportsNativeReasoningEffort({
+      ...BASE_LLM,
+      provider: 'anthropicApi',
+      model: '',
+      visibleModels: { anthropicApi: ['claude-sonnet-4-5-20250929'] },
+    })).toBe(false);
+    // visible_models가 비면 Rust는 effort를 모르는 기본 Sonnet 4를 쓴다.
+    expect(supportsNativeReasoningEffort({
+      ...BASE_LLM,
+      provider: 'anthropicApi',
+      model: '',
+      visibleModels: {},
+    })).toBe(false);
   });
 });
 

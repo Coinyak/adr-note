@@ -349,14 +349,15 @@ describe('Promptfoo assertions & synthetic clinical eval harness', () => {
 
     for (const scope of ['edit', 'review'] as const) {
       const prompt = prompts[scope];
-      expect(prompt, `${scope}: switch drug rule`).toContain('switch drug');
-      expect(prompt, `${scope}: endDate rule`).toContain('endDate');
+      expect(prompt, `${scope}: switch drug rule`).toContain('발현 시점 병용약이 아니므로');
+      expect(prompt, `${scope}: endDate rule`).toContain('의심약 endDate는 빈 문자열로 둔다');
       expect(prompt, `${scope}: past history rule`).toContain('과거력(P])');
-      expect(prompt, `${scope}: no invented facts`).toContain('추정');
+      expect(prompt, `${scope}: no invented facts`).toContain('원문에 없는 사실은 만들지 않는다');
     }
     // 쓰기는 제목·상세내용만 다루므로 표 전용 규칙을 넣지 않는다.
-    expect(prompts.write).toContain('추정');
-    expect(prompts.write).not.toContain('switch drug');
+    // JSON 예시의 `endDate` 필드가 아니라 규칙 문구 자체가 없는지 확인한다.
+    expect(prompts.write).not.toContain('발현 시점 병용약이 아니므로');
+    expect(prompts.write).not.toContain('의심약 endDate는 빈 문자열로 둔다');
     expect(prompts.write).not.toContain('과거력(P])');
     expect(prompts.edit).toContain('제형·함량 접미사');
     expect(prompts.review).toContain('제형·함량 접미사');

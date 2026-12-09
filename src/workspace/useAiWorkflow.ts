@@ -114,11 +114,8 @@ import { generateWritingDraft } from './writingDraft';
  * 네이티브 effort/thinking 파라미터를 이미 보내는 프로바이더에는 텍스트 부스터를 겹치지 않는다.
  * 폴백 경로에서만 `reasoningEffortNote`의 짧은 힌트를 유지한다(`auto`는 빈 문자열).
  */
-function reasoningEffortHint(
-  llmConfig: LlmConfig,
-  providerStatuses: ProviderStatus[],
-): string {
-  if (supportsNativeReasoningEffort(llmConfig, providerStatuses)) return '';
+function reasoningEffortHint(llmConfig: LlmConfig): string {
+  if (supportsNativeReasoningEffort(llmConfig)) return '';
   return reasoningEffortNote(llmConfig.reasoningEffort);
 }
 
@@ -349,7 +346,7 @@ export function useAiWorkflow({
         reportRules: reportScopedRulesRef.current[snap.id] ?? [],
         confirmedAnswers: normalizeClarificationQuestions(snap.editQuestionItems, snap.editQuestions),
       });
-      const effortNote = reasoningEffortHint(llmConfig, providerStatuses);
+      const effortNote = reasoningEffortHint(llmConfig);
       const result = await runProofreading({
         snapshot: snap,
         dictionary: customDict,
@@ -583,7 +580,7 @@ export function useAiWorkflow({
           evidence: preFetchedItems,
           confirmedAnswers: normalizeClarificationQuestions(working.editQuestionItems, working.editQuestions),
         });
-        const effortNote = reasoningEffortHint(llmConfig, providerStatuses);
+        const effortNote = reasoningEffortHint(llmConfig);
         const { live, parsed } = await callAiWithAdrJsonRetry({
           actionLabel: 'AI 리뷰',
           systemPrompt: effortNote ? `${sys}\n\n${effortNote}` : sys,
@@ -1359,7 +1356,7 @@ export function useAiWorkflow({
           ? await buildMeddraPromptContext(text, targetCaseSnap, controller.signal)
           : '';
       if (controller.signal.aborted) return;
-      const effortNote = reasoningEffortHint(llmConfig, providerStatuses);
+      const effortNote = reasoningEffortHint(llmConfig);
       const systemPrompt = [basePrompt, sourceResult?.prompt, meddraContext, effortNote].filter(Boolean).join('\n\n');
 
       const chatPatientNames = collectPatientNames(targetCaseSnap, fullUserPrompt);

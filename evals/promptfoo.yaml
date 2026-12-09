@@ -38,7 +38,7 @@ prompts:
       - 발현 후 대체·교체한 약(switch drug)은 발현 시점 병용약이 아니므로 concomRows에서 제외하고 검토의견의 후속 조치로만 서술한다.
       - 과거력(P])의 동일 계열 중단 이력은 현재 suspectRows에 섞지 않고 검토의견의 감별 맥락으로만 쓴다.
       - 외래 처방 변경일을 실제 마지막 복용일로 추정하지 않는다. 명시적 최종 복용일이 없으면 의심약 endDate는 빈 문자열로 둔다.
-      User: 다음 합성 사례를 검토해 {"suspectRows":[],"concomRows":[],"opinion":"..."} JSON 한 줄만 출력하세요.
+      User: 다음 합성 사례를 검토해 의심약·병용약·검토의견을 담은 {"suspectRows":[...],"concomRows":[...],"opinion":"..."} JSON 한 줄만 출력하세요.
       상단 표기: {{topName}}
       본문 처방: {{orders}}
       과거력: {{history}}
@@ -141,6 +141,12 @@ tests:
           const drugName = (row) => String((row && row.drug) || '');
           const concomRows = parsed.concomRows || [];
           const suspectRows = parsed.suspectRows || [];
+          const suspect = suspectRows.find((row) => drugName(row).includes('합성진통'));
+          if (!suspect) return false;
           if (concomRows.some((row) => drugName(row).includes('합성대체정'))) return false;
           if (suspectRows.some((row) => drugName(row).includes('합성계열약'))) return false;
+          // 명시적 최종 복용일이 없으므로 처방 변경일을 endDate로 채우지 않는다.
+          if (String((suspect && suspect.endDate) || '') !== '') return false;
+          // 교체약은 concomRows가 아니라 검토의견의 후속 조치로 남는다.
+          if (!String(parsed.opinion || '').includes('합성대체정')) return false;
           return [...concomRows, ...suspectRows].every((row) => !drugName(row).includes('반정'));

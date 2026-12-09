@@ -51,16 +51,14 @@ function modelStartsWithAny(model: string, prefixes: readonly string[]): boolean
   return prefixes.some((prefix) => lower.startsWith(prefix));
 }
 
-function configuredModelFor(
-  llmConfig: LlmConfig,
-  providerStatuses: ProviderStatus[],
-): string {
+function configuredModelFor(llmConfig: LlmConfig): string {
   const direct = llmConfig.model?.trim() ?? '';
   if (direct) return direct;
   const provider = llmConfig.provider;
   if (provider === 'auto') return '';
-  const detected = providerStatuses.find((status) => status.id === provider)?.models ?? [];
-  return [...(llmConfig.visibleModels?.[provider] ?? []), ...detected]
+  // Rust `preferred_visible_model`은 visible_models만 보고, 비어 있으면 기본 모델을 쓴다.
+  // 탐지된 provider statuses는 실제 요청 모델이 아니므로 판별에 쓰지 않는다.
+  return (llmConfig.visibleModels?.[provider] ?? [])
     .map((model) => model.trim())
     .find(Boolean) ?? API_DEFAULT_MODELS[provider] ?? '';
 }
@@ -71,10 +69,7 @@ function configuredModelFor(
  * `auto`는 호출 시점에 실제 프로바이더가 정해지므로 중복 신호를 피하려고 폴백으로 취급한다.
  * `geminiCli`는 CLI에 effort 전달 경로가 없어 폴백이다.
  */
-export function supportsNativeReasoningEffort(
-  llmConfig: LlmConfig,
-  providerStatuses: ProviderStatus[] = [],
-): boolean {
+export function supportsNativeReasoningEffort(llmConfig: LlmConfig): boolean {
   const provider = llmConfig.provider;
   if (provider === 'auto' || provider === 'geminiCli') return false;
   if (
@@ -86,7 +81,7 @@ export function supportsNativeReasoningEffort(
   ) {
     return true;
   }
-  const model = configuredModelFor(llmConfig, providerStatuses);
+  const model = configuredModelFor(llmConfig);
   if (!model) return false;
   if (provider === 'anthropicApi') return modelStartsWithAny(model, ANTHROPIC_EFFORT_MODEL_PREFIXES);
   if (provider === 'geminiApi') return modelStartsWithAny(model, GEMINI_THINKING_MODEL_PREFIXES);
