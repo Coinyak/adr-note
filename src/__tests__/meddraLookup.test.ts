@@ -249,4 +249,101 @@ describe('채팅 로컬 MedDRA 조회', () => {
     expect(context).toContain('[로컬 MedDRA DB 조회 결과');
     expect(context).toContain('10030124');
   });
+
+  test('#1/#4. . 목록과 번호 없는 하위 줄을 모두 추출하고 한국어 전용 DB에서 임상 약어와 Stage-2 해석을 검증한다', async () => {
+    const cur = caseWith({});
+    const koOnlyRows: MeddraSearchHit[] = [
+      { code: '10014625', term: '뇌염', ptCode: '10014625', currency: 'Y', lang: 'ko' },
+      { code: '10010952', term: '만성 폐쇄성 폐질환', ptCode: '10010952', currency: 'Y', lang: 'ko' },
+      { code: '10013950', term: '연하 곤란', ptCode: '10013950', currency: 'Y', lang: 'ko' },
+      { code: '10047661', term: '성대 마비', ptCode: '10047661', currency: 'Y', lang: 'ko' },
+      { code: '10020772', term: '고혈압', ptCode: '10020772', currency: 'Y', lang: 'ko' },
+      { code: '10013954', term: '이상지질혈증', ptCode: '10013954', currency: 'Y', lang: 'ko' },
+      { code: '10025008', term: '요추 추간판 변성', ptCode: '10025008', currency: 'Y', lang: 'ko' },
+      { code: '10037779', term: '신경근병증', ptCode: '10037779', currency: 'Y', lang: 'ko' },
+      { code: '10033661', term: '범혈구 감소증', ptCode: '10033661', currency: 'Y', lang: 'ko' },
+    ];
+    const searchKoOnly = async (query: string) => {
+      const compactQ = query.replace(/\s+/g, '').toLowerCase();
+      return koOnlyRows.filter((row) => {
+        const lowerTerm = row.term.toLowerCase();
+        const compactTerm = lowerTerm.replace(/\s+/g, '');
+        return lowerTerm.includes(query.toLowerCase()) || compactTerm.includes(compactQ);
+      });
+    };
+    const prompt = [
+      '아래 진단 목록 메드라 코드 알려줘',
+      '#1. Encephalitis',
+      'pancytopenia',
+      '#2. COPD',
+      '#3. dysphagia',
+      '#4. . LDDD, R/O Lt L5 radiculopathy (23년 본원 OS. f/u loss)',
+      '#5. Rt VF palsy (본원 OL)',
+      '#6. HTN',
+      '#7. DL',
+    ].join('\n');
+
+    const expandCalls: string[][] = [];
+    const expandSpy = async (items: { input: string }[]) => {
+      expandCalls.push(items.map((item) => item.input));
+      expect(items.some((item) => item.input === 'pancytopenia')).toBe(true);
+      expect(
+        items.some((item) => item.input.startsWith('LDDD, R/O Lt L5 radiculopathy')),
+      ).toBe(true);
+      expect(items.some((item) => item.input === 'Encephalitis')).toBe(false);
+      expect(items.some((item) => item.input === 'Rt VF palsy (본원 OL)')).toBe(false);
+      return [
+        {
+          input: 'pancytopenia',
+          concepts: [{ label: '범혈구감소증', queries: ['범혈구감소증'] }],
+        },
+        {
+          input: 'LDDD, R/O Lt L5 radiculopathy (23년 본원 OS. f/u loss)',
+          concepts: [
+            { label: '요추 추간판 변성', queries: ['요추 추간판 변성'] },
+            { label: '신경근병증', queries: ['신경근병증'] },
+          ],
+        },
+      ];
+    };
+
+    const action = await resolveLocalMeddraChat(prompt, cur, {
+      getStatus: async () => ({ koCount: 90099, enCount: 0, totalCount: 90099 }),
+      search: searchKoOnly,
+      expandUnmatchedWithAi: expandSpy,
+    });
+
+    expect(expandCalls).toHaveLength(1);
+    expect(action.meta).toBe('로컬 MedDRA 조회 · AI 용어 해석');
+    expect(action.reply).toContain('**Encephalitis**');
+    expect(action.reply).not.toContain('**#1.');
+    expect(action.reply).not.toContain('**#4.');
+    expect(action.reply).toContain('10014625');
+    expect(action.reply).toContain('10010952');
+    expect(action.reply).toContain('10013950');
+    expect(action.reply).toContain('10047661');
+    expect(action.reply).toContain('10020772');
+    expect(action.reply).toContain('10013954');
+    expect(action.reply).toContain('10025008');
+    expect(action.reply).toContain('10037779');
+    expect(action.reply).toContain('10033661');
+    expect(action.reply).toContain('**pancytopenia** (해석: 범혈구감소증)');
+  });
+
+  test('Stage-2 AI 확장이 실패해도 Stage-1 로컬 조회 결과는 유지된다', async () => {
+    const cur = caseWith({});
+    const rows: MeddraSearchHit[] = [
+      { code: '10020772', term: '고혈압', ptCode: '10020772', currency: 'Y', lang: 'ko' },
+    ];
+    const action = await resolveLocalMeddraChat('1. HTN\n2. Unknown rare syndrome', cur, {
+      getStatus: async () => ({ koCount: 90099, enCount: 0, totalCount: 90099 }),
+      search: async (q) => rows.filter((r) => r.term.includes(q)),
+      expandUnmatchedWithAi: async () => {
+        throw new Error('offline');
+      },
+    });
+    expect(action.meta).toBe('로컬 MedDRA 조회');
+    expect(action.reply).toContain('10020772');
+    expect(action.reply).toContain('로컬 DB 일치 항목 없음');
+  });
 });

@@ -86,10 +86,12 @@ import {
 } from './chatProposals';
 import { runProofreading } from './proofreadingRun';
 import {
+  buildMeddraAiExpansionPrompt,
   buildMeddraPromptContext,
   enrichAdrRowsWithMeddra,
   enrichCaseMeddra,
   lookupMeddraForTerms,
+  parseMeddraAiExpansion,
   resolveLocalMeddraChat,
 } from './meddraLookup';
 import { applyReviewResponse, prepareReviewedCase } from './reviewResult';
@@ -1113,16 +1115,71 @@ export function useAiWorkflow({
     }
 
     if (attachments.length === 0 && imagesBase64.length === 0 && isMeddraLookupRequest(text)) {
-      const meddraAction = await resolveLocalMeddraChat(text, targetCaseSnap);
-      commitMessagesToThread(threadId, [
-        ...afterUser,
-        {
-          id: `meddra_${Date.now()}`,
-          sender: 'ai',
-          text: meddraAction.reply,
-          meta: meddraAction.meta,
-        },
-      ]);
+      const controller = new AbortController();
+      const stopMascotWork = startMascotWork({
+        threadId,
+        caseId: targetCaseId,
+        activity: 'answer',
+        stage: 'write',
+        controller,
+      });
+      try {
+        const meddraPatientNames = collectPatientNames(targetCaseSnap, text);
+        let phiCancelled = false;
+        const meddraAction = await resolveLocalMeddraChat(text, targetCaseSnap, {
+          signal: controller.signal,
+          expandUnmatchedWithAi: async (items, status, signal) => {
+            const { systemPrompt, userPrompt } = buildMeddraAiExpansionPrompt(items, status);
+            let extraMaskTerms: string[] = [];
+            if (isCloudPhiConfirmNeeded(llmConfig, providerStatuses, false)) {
+              const phiDecision = await requestPhiConfirmationIfNeeded({
+                actionLabel: 'MedDRA 용어 해석',
+                previewText: `${userPrompt}\n\n${systemPrompt}`,
+                patientNames: meddraPatientNames,
+                imagesBase64: [],
+                signal: signal ?? controller.signal,
+              });
+              if (!phiDecision.proceed || (signal ?? controller.signal).aborted) {
+                phiCancelled = true;
+                return null;
+              }
+              extraMaskTerms = phiDecision.extraMaskTerms;
+            }
+            const live = await sendLlmChatSafe({
+              config: { ...llmConfig, reasoningEffort: 'low' },
+              systemPrompt,
+              userPrompt,
+              patientNames: meddraPatientNames,
+              extraMaskTerms,
+              imagesBase64: [],
+              allowCloudImages: false,
+              signal: signal ?? controller.signal,
+            });
+            if (!live.ok) return null;
+            return parseMeddraAiExpansion(live.data.reply);
+          },
+        });
+        if (controller.signal.aborted) {
+          showToast('작업을 중단했습니다.');
+          return;
+        }
+        if (phiCancelled) {
+          showToast('외부 AI 전송을 취소했습니다.');
+        }
+        const latestMsgs =
+          chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
+        commitMessagesToThread(threadId, [
+          ...latestMsgs,
+          {
+            id: `meddra_${Date.now()}`,
+            sender: 'ai',
+            text: meddraAction.reply,
+            meta: meddraAction.meta,
+          },
+        ]);
+      } finally {
+        stopMascotWork();
+      }
       return;
     }
 

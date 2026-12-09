@@ -733,6 +733,7 @@ describe('useAiWorkflow', () => {
       { code: '10013954', term: '이상지질혈증', ptCode: '10013954', currency: 'Y', lang: 'ko' },
       { code: '10030124', term: 'Oedema peripheral', ptCode: '10030124', currency: 'Y', lang: 'en' },
       { code: '10030124', term: '말초 부종', ptCode: '10030124', currency: 'Y', lang: 'ko' },
+      { code: '10047661', term: '성대 마비', ptCode: '10047661', currency: 'Y', lang: 'ko' },
     ];
     const searchSpy = vi.spyOn(bridge, 'searchMeddraSafe').mockImplementation(async (q) =>
       meddraRows.filter((row) => row.term.toLowerCase().includes(q.toLowerCase()) || row.code === q),
@@ -752,8 +753,8 @@ describe('useAiWorkflow', () => {
       '1. HTN',
       '2. Dyslpidemia',
       '3. ezefeno 투여 중단 후에도 지속되는 다리 부종',
-      '4. 항목 D',
-      '5. 항목 E',
+      '4. Rt VF palsy (본원 OL)',
+      '5. DL',
     ].join('\n');
 
     await act(async () => {
@@ -771,6 +772,82 @@ describe('useAiWorkflow', () => {
     expect(aiReply?.text).toContain('10020772');
     expect(aiReply?.text).toContain('10013954');
     expect(aiReply?.text).toContain('10030124');
+    expect(aiReply?.text).toContain('10047661');
+  });
+
+  test('unmatched EMR shorthand triggers Stage-2 low-effort AI expansion and verifies every code against local MedDRA DB', async () => {
+    const blank = makeCase({ detail: '', title: '', isBlank: true });
+    vi.spyOn(bridge, 'getMeddraStatusSafe').mockResolvedValue({
+      koCount: 90099,
+      enCount: 0,
+      totalCount: 90099,
+    });
+    const koOnlyRows = [
+      { code: '10014625', term: '뇌염', ptCode: '10014625', currency: 'Y', lang: 'ko' },
+      { code: '10025008', term: '요추 추간판 변성', ptCode: '10025008', currency: 'Y', lang: 'ko' },
+      { code: '10037779', term: '신경근병증', ptCode: '10037779', currency: 'Y', lang: 'ko' },
+      { code: '10020772', term: '고혈압', ptCode: '10020772', currency: 'Y', lang: 'ko' },
+    ];
+    vi.spyOn(bridge, 'searchMeddraSafe').mockImplementation(async (q) =>
+      koOnlyRows.filter((row) => row.term.includes(q) || row.code === q),
+    );
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: {
+        providerUsed: 'GeminiCli',
+        modelUsed: 'gemini-3-flash',
+        phiMasked: false,
+        reply: [
+          '```json',
+          JSON.stringify({
+            items: [
+              {
+                input: 'LDDD, R/O Lt L5 radiculopathy (23년 본원 OS. f/u loss)',
+                concepts: [
+                  { label: '요추 추간판 변성', queries: ['요추 추간판 변성'] },
+                  { label: '신경근병증', queries: ['신경근병증'] },
+                ],
+              },
+            ],
+          }),
+          '```',
+        ].join('\n'),
+      },
+    });
+    const fetchLit = vi.spyOn(bridge, 'fetchLiteratureSafe');
+    const callAi = vi.fn();
+    const commitMessagesToThread = vi.fn();
+    const { result, updateCaseById } = setup({
+      curCase: blank,
+      callAiWithAdrJsonRetry: callAi,
+      commitMessagesToThread,
+    });
+
+    const prompt = [
+      '#1. Encephalitis',
+      '#2. . LDDD, R/O Lt L5 radiculopathy (23년 본원 OS. f/u loss)',
+      '#3. HTN',
+      '메드라 코드 알려줘',
+    ].join('\n');
+
+    await act(async () => {
+      await result.current.handleSendChat(prompt, []);
+    });
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]?.[0]?.config?.reasoningEffort).toBe('low');
+    expect(callAi).not.toHaveBeenCalled();
+    expect(fetchLit).not.toHaveBeenCalled();
+    expect(updateCaseById).not.toHaveBeenCalled();
+    const committed = commitMessagesToThread.mock.calls.flatMap((call) => call[1]);
+    const aiReply = committed.find((msg: { sender: string }) => msg.sender === 'ai');
+    expect(aiReply?.meta).toBe('로컬 MedDRA 조회 · AI 용어 해석');
+    expect(aiReply?.text).toContain('10014625');
+    expect(aiReply?.text).toContain('10025008');
+    expect(aiReply?.text).toContain('10037779');
+    expect(aiReply?.text).toContain('10020772');
+    expect(aiReply?.text).not.toContain('**#1.');
+    expect(aiReply?.text).not.toContain('**#2.');
   });
 
   test('multi-line general drug question on a blank write report stays in read-only chat without drafting A4', async () => {

@@ -281,6 +281,36 @@ impl AdrStorage {
                 }
             }
         }
+        if out.is_empty() {
+            let compact: String = q.chars().filter(|ch| !ch.is_whitespace()).collect();
+            if compact.chars().count() >= 2 {
+                let compact_escaped = escape_like(&compact);
+                let compact_like = format!("%{compact_escaped}%");
+                let compact_prefix = format!("{compact_escaped}%");
+                let mut compact_stmt = self
+                    .conn
+                    .prepare(
+                        "SELECT code, term, pt_code, lang FROM meddra_llt
+                         WHERE replace(term, ' ', '') LIKE ?3 ESCAPE '\\'
+                         ORDER BY CASE
+                             WHEN replace(lower(term), ' ', '') = lower(?1) THEN 0
+                             WHEN replace(term, ' ', '') LIKE ?2 ESCAPE '\\' THEN 1
+                             ELSE 2
+                         END, length(term) ASC, term ASC
+                         LIMIT ?4",
+                    )
+                    .map_err(|e| e.to_string())?;
+                let compact_rows = compact_stmt
+                    .query_map(
+                        params![compact, compact_prefix, compact_like, limit as i64],
+                        map_row,
+                    )
+                    .map_err(|e| e.to_string())?;
+                for row in compact_rows {
+                    out.push(row.map_err(|e| e.to_string())?);
+                }
+            }
+        }
         Ok(out)
     }
 
@@ -603,5 +633,37 @@ mod tests {
         let leg_hits = store.search_meddra("peripheral oedema", 10).unwrap();
         assert_eq!(leg_hits.len(), 1);
         assert_eq!(leg_hits[0].code, "10030124");
+    }
+
+    #[test]
+    fn meddra_search_handles_korean_spacing_variants() {
+        let dir = std::env::temp_dir().join(format!(
+            "adr-note-meddra-space-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let store = AdrStorage::open(&dir).unwrap();
+        let llt_rows = [
+            "10013950$연하 곤란$10013950$$$$$$$Y$$",
+            "10047661$성대 마비$10047661$$$$$$$Y$$",
+            "10010952$만성폐쇄성폐질환$10010952$$$$$$$Y$$",
+        ]
+        .join("\n");
+        let count = store.replace_meddra_for_lang("ko", &llt_rows).unwrap();
+        assert_eq!(count, 3);
+
+        let dysphagia_hits = store.search_meddra("연하곤란", 10).unwrap();
+        assert_eq!(dysphagia_hits.len(), 1);
+        assert_eq!(dysphagia_hits[0].code, "10013950");
+
+        let vf_hits = store.search_meddra("성대마비", 10).unwrap();
+        assert_eq!(vf_hits.len(), 1);
+        assert_eq!(vf_hits[0].code, "10047661");
+
+        let copd_hits = store.search_meddra("만성 폐쇄성 폐질환", 10).unwrap();
+        assert_eq!(copd_hits.len(), 1);
+        assert_eq!(copd_hits[0].code, "10010952");
     }
 }

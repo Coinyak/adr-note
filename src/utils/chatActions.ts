@@ -646,8 +646,9 @@ const MEDDRA_COMPARATIVE_RE =
   /(?:중\s*(?:어느|어떤|무엇|뭐)[^.\n]{0,12}(?:적절|맞|나아|좋)|차이(?:가|는|점)|비교해|구분해)/;
 const MEDDRA_LOOKUP_CUE_RE =
   /(?:코드|llt|pt|조회|검색|찾아|알려|매핑|변환|보여|확인|뭐야|뭔가요|알고\s*싶|궁금)/i;
-const LIST_ITEM_MARKER_RE = /^\s*(?:\d{1,2}[.)]|[①-⑳]|[-•*])\s*\S/;
-const LIST_ITEM_PREFIX_RE = /^\s*(?:\d{1,2}[.)]\s*|[①-⑳]\s*|[-•*]\s+)/;
+const LIST_ITEM_MARKER_RE = /^\s*(?:#\s*(?:\d{1,2}[.)]?|[.)])|\d{1,2}[.)]|[①-⑳]|[-•*])\s*\S/;
+const LIST_ITEM_PREFIX_RE =
+  /^\s*(?:#\s*(?:\d{1,2}[.)]?|[.)])(?:\s*\.)*\s*|\d{1,2}[.)](?:\s*\.)*\s*|[①-⑳]\s*|[-•*]\s+)/;
 const EMR_EDGE_LINE_RE =
   /^\s*(?:\d{2,4}[-./]\d{1,2}[-./]\d{1,2}|(?:S|O|A|P)[)\]]|HD\s*#?\d|POD\s*#?\d)/i;
 const EDGE_QUESTION_CUE_RE =
@@ -750,7 +751,9 @@ export function extractMeddraLookupTerms(
   };
 
   if (useLinePerItem) {
-    const sourceLines = numberedLines.length >= 2 ? numberedLines : lines;
+    const firstNumberedIdx =
+      numberedLines.length >= 2 ? lines.findIndex((line) => LIST_ITEM_MARKER_RE.test(line)) : -1;
+    const sourceLines = firstNumberedIdx >= 0 ? lines.slice(firstNumberedIdx) : lines;
     for (const line of sourceLines) {
       const cleaned = stripMeddraBoilerplate(line);
       if (!isMeddraInstructionOnly(cleaned)) {
