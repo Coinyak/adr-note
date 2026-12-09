@@ -637,21 +637,25 @@ mod tests {
 
     #[test]
     fn meddra_search_handles_korean_spacing_variants() {
-        let dir = std::env::temp_dir().join(format!(
-            "adr-note-meddra-space-test-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let store = AdrStorage::open(&dir).unwrap();
-        let llt_rows = [
-            "10013950$연하 곤란$10013950$$$$$$$Y$$",
-            "10047661$성대 마비$10047661$$$$$$$Y$$",
-            "10010952$만성폐쇄성폐질환$10010952$$$$$$$Y$$",
-        ]
-        .join("\n");
-        let count = store.replace_meddra_for_lang("ko", &llt_rows).unwrap();
+        let dir = tempdir().unwrap();
+        let mut store = AdrStorage::open(dir.path()).unwrap();
+        let entry = |code: &str, term: &str, lang: &str| MeddraLltEntry {
+            code: code.into(),
+            term: term.into(),
+            pt_code: code.into(),
+            currency: "Y".into(),
+            lang: lang.into(),
+        };
+        let count = store
+            .replace_meddra_for_lang(
+                "ko",
+                &[
+                    entry("10013950", "연하 곤란", "ko"),
+                    entry("10047661", "성대 마비", "ko"),
+                    entry("10010952", "만성폐쇄성폐질환", "ko"),
+                ],
+            )
+            .unwrap();
         assert_eq!(count, 3);
 
         let dysphagia_hits = store.search_meddra("연하곤란", 10).unwrap();
