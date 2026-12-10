@@ -616,7 +616,7 @@ export async function registerMcpClientSafe(client: string): Promise<{ verified:
   return tauriInvoke('register_mcp_client_cmd', { client });
 }
 
-export const APP_FALLBACK_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.1.24';
+export const APP_FALLBACK_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.1.25';
 
 export interface AppUpdateInfo { version: string; notes: string }
 export interface AppUpdateStatus {
