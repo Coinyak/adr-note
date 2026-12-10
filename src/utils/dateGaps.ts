@@ -8,7 +8,6 @@ import {
   isDatePlaceholderValue,
   isEndBeforeStart,
   isValidDrugDate,
-  isValidIsoDate,
 } from './dateValidation';
 
 export { isAfterToday } from './dateValidation';
@@ -142,7 +141,7 @@ function collectDateIssues(c: AdrCase, todayIso: string): DateIssue[] {
         }
         continue;
       }
-      const valid = rowKind === 'suspect' ? isValidDrugDate(value) : isValidIsoDate(value);
+      const valid = isValidDrugDate(value);
       if (valid && isAfterToday(value, todayIso)) {
         issues.push({ kind: 'future', rowKind, index, field, rowKey: key, value: value.trim() });
       }

@@ -17,7 +17,6 @@ import {
   computeReviewHash,
   isEndBeforeStart,
   isPlaceholderText,
-  isValidIsoDate,
   isValidDrugDate,
 } from '../utils/adrUpdate';
 import { shortNaranjoScore, shortWhoLabel } from '../utils/evalChecklist';
@@ -919,8 +918,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                     <tr><td colSpan={7} style={{ color: 'var(--ink-muted)', textAlign: 'center' }}>없음</td></tr>
                   )}
                   {curCase.adrRows.map((r, i) => {
-                    const startInvalid = r.startDate.trim().length > 0 && !isValidIsoDate(r.startDate);
-                    const endInvalid = r.endDate.trim().length > 0 && !isValidIsoDate(r.endDate);
+                    const startInvalid = r.startDate.trim().length > 0 && !isValidDrugDate(r.startDate);
+                    const endInvalid = r.endDate.trim().length > 0 && !isValidDrugDate(r.endDate);
                     const rangeInvalid = isEndBeforeStart(r.startDate, r.endDate);
                     const rowPairEval = !isPlaceholderText(r.term)
                       ? pairEvals.find((pe) => pe.term.trim() === r.term.trim())

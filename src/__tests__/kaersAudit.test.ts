@@ -119,4 +119,18 @@ describe('auditKaersCompleteness (KAERS / ICH E2B(R3))', () => {
       '의심약 재투여 여부 0'
     );
   });
+
+  test('treats YYYY-MM-DD literal placeholder in 보고일 meta as missing rather than present', () => {
+    const c = createBlankCase();
+    c.title = '합성 보고서';
+    c.meta = [
+      { k: '보고일', v: 'YYYY-MM-DD' },
+      { k: '보고자', v: '김약사(합성)' },
+    ];
+    const audit = auditKaersCompleteness(c);
+    const metaItem = audit.items.find((i) => i.id === 'report_meta')!;
+    expect(metaItem.status).toBe('partial');
+    expect(metaItem.summary).toContain('최초보고일');
+    expect(metaItem.jumpTarget?.targetAriaLabel).toBe('보고일');
+  });
 });

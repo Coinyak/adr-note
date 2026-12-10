@@ -6113,4 +6113,40 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       lookup.mockRestore();
     }
   });
+
+  test('KAERS 감사 누락 항목과 임상 확인 항목이 모두 없으면 두 완료 안내 문구를 함께 표시한다', async () => {
+    const { rebuildCaseTexts } = await import('../utils/ruleEngine');
+    const { SAMPLE_CASES } = await import('../data/seedCases');
+    const base = rebuildCaseTexts(SAMPLE_CASES[0], (await import('../data/seedCases')).DEFAULT_REPORT_CONFIG, true);
+    const completeCase = {
+      ...base,
+      id: 'kaers_all_clear_synth',
+      meta: [...base.meta, { k: '보고자', v: '김약사(합성)' }],
+      evalSummary: {
+        ...base.evalSummary,
+        doubts: [],
+      },
+    };
+    const load = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([JSON.stringify(completeCase)]);
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: false,
+      offlinePreview: true,
+    });
+    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([]);
+    try {
+      render(<App />);
+      const card = await screen.findByTestId('doc-card-kaers_all_clear_synth');
+      fireEvent.click(card.querySelector('.doc-card-open') as HTMLButtonElement);
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      const rightPane = document.getElementById('rightPane') as HTMLElement;
+      await waitFor(() =>
+        expect(within(rightPane).getByText('KAERS / E2B(R3) 보고 항목이 모두 충족되었습니다.')).toBeInTheDocument()
+      );
+      expect(within(rightPane).getByText('제출 전 확인할 누락·보완 사항이 없습니다.')).toBeInTheDocument();
+    } finally {
+      load.mockRestore();
+      send.mockRestore();
+      lookup.mockRestore();
+    }
+  });
 });

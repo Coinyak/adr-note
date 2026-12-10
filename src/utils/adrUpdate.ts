@@ -34,10 +34,10 @@ export function collectCaseDateAndFieldWarnings(c: AdrCase, todayIso: string = g
   if (new Set(weights).size > 1) warns.push('체중 값이 서로 달라 확인이 필요합니다.');
   c.adrRows.forEach((r, idx) => {
     const label = !isPlaceholderText(r.term) ? r.term : `이상반응 ${idx + 1}행`;
-    if (r.startDate.trim() && !isDatePlaceholderValue(r.startDate) && !isValidIsoDate(r.startDate)) {
+    if (r.startDate.trim() && !isDatePlaceholderValue(r.startDate) && !isValidDrugDate(r.startDate)) {
       warns.push(`${label} 발현일("${r.startDate}") 형식이 유효하지 않습니다.`);
     }
-    if (r.endDate.trim() && !isDatePlaceholderValue(r.endDate) && !isValidIsoDate(r.endDate)) {
+    if (r.endDate.trim() && !isDatePlaceholderValue(r.endDate) && !isValidDrugDate(r.endDate)) {
       warns.push(`${label} 종료일("${r.endDate}") 형식이 유효하지 않습니다.`);
     }
     if (isEndBeforeStart(r.startDate, r.endDate)) {
@@ -546,11 +546,23 @@ export function buildStructuredProposals(
     if (/^0{2,4}[-/.]0{1,2}[-/.]0{1,2}$/.test(raw)) return '';
     if (/^(알\s*수\s*없|미상|모름|불명|unknown)/i.test(raw)) return '';
     if (/^\d{4}$/.test(raw)) return raw;
+    const monthOnly = raw.match(/^(\d{4})[-/.](\d{1,2})$/);
+    if (monthOnly) {
+      const mNum = Number(monthOnly[2]);
+      if (mNum >= 1 && mNum <= 12) return `${monthOnly[1]}-${String(mNum).padStart(2, '0')}`;
+      return raw;
+    }
     const match = raw.match(/^(?:(\d{4})[-/.])?(\d{1,2})[-/.](\d{1,2})$/);
     if (!match) return raw;
     const [, year, month, day] = match;
     const md = new RegExp(`(?<![\\d./-])0?${Number(month)}[-/.]0?${Number(day)}(?!\\d)`);
-    const inferred = !year || (!source.includes(year) && md.test(source));
+    const hasTwoDigitSourceYear = year
+      ? new RegExp(
+          `(?:^|[^\\d])${year.slice(2)}(?=\\s*년|[./-]0?${Number(month)}[./-]0?${Number(day)}(?!\\d))|['’]${year.slice(2)}(?!\\d)`,
+        ).test(source)
+      : false;
+    const hasExplicitYearInSource = Boolean(year && (source.includes(year) || hasTwoDigitSourceYear));
+    const inferred = !year || (!hasExplicitYearInSource && md.test(source));
     return `${inferred ? reportYear : year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
   };
   const normalizeRows = <T extends {startDate: string; endDate: string}>(rows?: T[]) =>
