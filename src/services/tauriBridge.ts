@@ -4,6 +4,7 @@ import type {
   CitationAuditItem,
   DeskTheme,
   DocStyle,
+  ExistingLockedItems,
   LiteratureItem,
   LlmConfig,
   PatientInfoSet,
@@ -504,13 +505,20 @@ export async function getMeddraStatusSafe(): Promise<MeddraStatus | null> {
 
 export async function evaluateCausalitySafe(
   facts: ClinicalFactsPayload,
-  policy: PolicyMode
+  policy: PolicyMode,
+  existingLocked?: ExistingLockedItems | null,
 ): Promise<CausalityEvaluationResult | null> {
   if (!isTauriEnv()) return null;
+  const lockedItems = existingLocked
+    ? {
+        korItems: (existingLocked.korItems ?? []).filter((item) => item.locked),
+        naranjoItems: (existingLocked.naranjoItems ?? []).filter((item) => item.locked),
+      }
+    : null;
   return tauriInvoke<CausalityEvaluationResult>('evaluate_causality_cmd', {
     facts,
     policy,
-    existingLocked: null,
+    existingLocked: lockedItems,
   });
 }
 

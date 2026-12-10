@@ -581,3 +581,57 @@ describe('WHO-UMC 공식 Probable 배제 기준 및 팩트 도출 일관성', ()
     expect(evaluateFactsLocalFallback(nauseaPair, 'clinical', pairScopedCase).who).toBe('Probable (상당히 확실함)');
   });
 });
+
+describe('locked checklist preservation', () => {
+  test('local fallback keeps locked kor and naranjo items and recomputes the rest', () => {
+    const c = caseWith({
+      id: 'lock_synth',
+      detail: '2026-11-01 합성약 A 투여 후 발진이 발생했고 투여 중단 후 회복되었다.',
+      adrRows: [adrRow({ term: '발진', startDate: '2026-11-02', outcome: '회복됨', sae: '비중대' })],
+      suspectRows: [suspectRow({ drug: '합성약 A', startDate: '2026-11-01', action: '투여중지' })],
+    });
+    const facts = deriveClinicalFacts(c);
+    expect(facts).not.toBeNull();
+    if (!facts) return;
+    const base = evaluateFactsLocalFallback(facts, 'clinical', c);
+    const lockedKor = {
+      ...base.korItems[0],
+      state: 'no' as const,
+      score: -3,
+      note: '수동 수정 메모',
+      locked: true,
+    };
+    const lockedNaranjo = {
+      ...base.naranjoItems[9],
+      state: 'ok' as const,
+      score: 1,
+      note: '수동 나란조 메모',
+      locked: true,
+    };
+    const prev = {
+      ...c,
+      evalSummary: { ...c.evalSummary, korItems: [lockedKor], naranjoItems: [lockedNaranjo] },
+    };
+    const next = evaluateFactsLocalFallback(facts, 'clinical', prev);
+    expect(next.korItems[0]).toMatchObject({
+      state: 'no',
+      score: -3,
+      note: '수동 수정 메모',
+      locked: true,
+    });
+    expect(next.korItems[1].locked).toBe(false);
+    const korTotal = next.korItems.reduce((sum, item) => sum + item.score, 0);
+    expect(next.kor).toBe(formatKorSummary(next.korItems));
+    expect(next.kor).toContain(`${korTotal}점`);
+    expect(next.naranjoItems[9]).toMatchObject({
+      state: 'ok',
+      score: 1,
+      note: '수동 나란조 메모',
+      locked: true,
+    });
+    expect(next.naranjoItems[0].locked).toBe(false);
+    const naranjoTotal = next.naranjoItems.reduce((sum, item) => sum + item.score, 0);
+    expect(next.naranjo).toBe(formatNaranjoSummary(next.naranjoItems));
+    expect(next.naranjo).toContain(`${naranjoTotal}점`);
+  });
+});

@@ -1,4 +1,6 @@
-use crate::clinical::causality::{evaluate_causality, CausalityEvaluation, ClinicalFacts};
+use crate::clinical::causality::{
+    evaluate_causality, CausalityEvaluation, ClinicalFacts, ExistingLockedItems,
+};
 use crate::clinical::kops::{detect_forbidden_abbrs, KopsWarning};
 use crate::clinical::meddra::{parse_meddra_llt_asc, MeddraLltEntry};
 use crate::lit::{
@@ -125,7 +127,7 @@ pub fn delete_case_cmd(state: State<AppState>, id: String) -> Result<(), String>
 pub fn evaluate_causality_cmd(
     facts: ClinicalFacts,
     policy: String,
-    existing_locked: Option<CausalityEvaluation>,
+    existing_locked: Option<ExistingLockedItems>,
 ) -> CausalityEvaluation {
     evaluate_causality(&facts, &policy, existing_locked.as_ref())
 }

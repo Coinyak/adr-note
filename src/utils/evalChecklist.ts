@@ -10,6 +10,7 @@ import type {
   ConditionShift,
   CtcaeGradeCheck,
   EvalCheckState,
+  ExistingLockedItems,
   PolicyMode,
   SaeCriterionCheck,
   WhoCheckItem,
@@ -709,6 +710,23 @@ export function enrichChecklistItems(
       okScore: item.okScore ?? matchedSpec?.okScore ?? 1,
       noScore: item.noScore ?? matchedSpec?.noScore ?? 0,
     };
+  });
+}
+
+/** 새로 계산한 문항에 이전의 잠금 문항(점수·메모·상태)을 덮어씌운다. */
+export function mergeLockedChecklistItems(
+  generated: CausalityChecklistItem[],
+  previous?: CausalityChecklistItem[]
+): CausalityChecklistItem[] {
+  if (!previous?.length) return generated;
+  return generated.map((item) => {
+    const prefix = item.label.split('.')[0]?.trim();
+    const locked = previous.find(
+      (old) =>
+        old.locked &&
+        (old.label === item.label || (prefix ? old.label.startsWith(`${prefix}.`) : false)),
+    );
+    return locked ? { ...item, ...locked, locked: true } : item;
   });
 }
 
@@ -1452,9 +1470,12 @@ export function evaluateFactsLocalFallback(
   facts: ClinicalFactsPayload,
   p: PolicyMode,
   curCase?: AdrCase,
+  existingLocked?: ExistingLockedItems,
 ) {
-  const korItems = buildDefaultKorItems(facts, curCase);
-  const naranjoItems = buildDefaultNaranjoItems(facts, curCase);
+  const previousKor = existingLocked ? existingLocked.korItems : curCase?.evalSummary.korItems;
+  const previousNaranjo = existingLocked ? existingLocked.naranjoItems : curCase?.evalSummary.naranjoItems;
+  const korItems = mergeLockedChecklistItems(buildDefaultKorItems(facts, curCase), previousKor);
+  const naranjoItems = mergeLockedChecklistItems(buildDefaultNaranjoItems(facts, curCase), previousNaranjo);
   const kor = formatKorSummary(korItems);
   const naranjo = formatNaranjoSummary(naranjoItems);
   const strictDowngrade = p === 'strict' && facts.delayedAfterStop;

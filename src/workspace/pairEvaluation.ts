@@ -10,6 +10,7 @@ import {
   enrichChecklistItems,
   evaluateFactsLocalFallback,
   extractWhoKey,
+  mergeLockedChecklistItems,
 } from '../utils/evalChecklist';
 
 /**
@@ -120,7 +121,10 @@ export async function buildPairEvalsForCase(
         suspectRows: suspect ? [suspect] : [],
         adrRows: [adr],
       };
-      const remoteEval = await evaluateCausalitySafe(facts, policy).catch(() => null);
+      const existingLocked = candidate
+        ? { korItems: candidate.korItems, naranjoItems: candidate.naranjoItems }
+        : undefined;
+      const remoteEval = await evaluateCausalitySafe(facts, policy, existingLocked).catch(() => null);
       const computed = remoteEval
         ? {
             who: remoteEval.whoGrade,
@@ -129,12 +133,15 @@ export async function buildPairEvalsForCase(
             ctcae: remoteEval.ctcaeSummary,
             korItems: remoteEval.korItems?.length
               ? enrichChecklistItems(remoteEval.korItems, 'kor')
-              : buildDefaultKorItems(facts, sliceCase),
+              : mergeLockedChecklistItems(buildDefaultKorItems(facts, sliceCase), candidate?.korItems),
             naranjoItems: remoteEval.naranjoItems?.length
               ? enrichChecklistItems(remoteEval.naranjoItems, 'naranjo')
-              : buildDefaultNaranjoItems(facts, sliceCase),
+              : mergeLockedChecklistItems(
+                  buildDefaultNaranjoItems(facts, sliceCase),
+                  candidate?.naranjoItems,
+                ),
           }
-        : evaluateFactsLocalFallback(facts, policy, sliceCase);
+        : evaluateFactsLocalFallback(facts, policy, sliceCase, existingLocked);
       // '미평가'는 AI가 값을 주지 않았다는 뜻이고, 전언·기록 미확인 사례(Unassessable)에서는
       // 이전 저장된 일반 등급을 재사용하지 않는다.
       const unassessablePair = facts.temporalOk === null && facts.objectiveEvidence === false && extractWhoKey(computed.who) === 'Unassessable';

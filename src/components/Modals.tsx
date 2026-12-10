@@ -2689,7 +2689,7 @@ export const Modals: React.FC<ModalsProps> = ({
         const updateScoreNote = (kind: 'kor' | 'naranjo', idx: number, note: string) => {
           const list = (kind === 'kor' ? korItems : naranjoItems).map((item) => ({ ...item }));
           if (!list[idx]) return;
-          list[idx] = { ...list[idx], note };
+          list[idx] = { ...list[idx], note, locked: true };
           if (kind === 'kor') {
             onUpdateEvalSummary?.({ korItems: list }, true);
           } else {

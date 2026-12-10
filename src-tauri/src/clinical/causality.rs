@@ -47,6 +47,15 @@ pub struct CausalityEvaluation {
     pub emr_label_advice: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExistingLockedItems {
+    #[serde(default)]
+    pub kor_items: Vec<CausalityItem>,
+    #[serde(default)]
+    pub naranjo_items: Vec<CausalityItem>,
+}
+
 fn build_item(label: &str, state: &str, score: i32, note: &str) -> CausalityItem {
     CausalityItem {
         label: label.to_string(),
@@ -85,7 +94,7 @@ fn merge_locked(generated: Vec<CausalityItem>, prev: Option<&Vec<CausalityItem>>
 pub fn evaluate_causality(
     facts: &ClinicalFacts,
     policy: &str,
-    existing_locked: Option<&CausalityEvaluation>,
+    existing_locked: Option<&ExistingLockedItems>,
 ) -> CausalityEvaluation {
     let (t_s, t_st, t_n) = match facts.temporal_ok {
         Some(true) => (3, "ok", "투약 후 시간적 선후관계 타당 (+3)"),
@@ -334,11 +343,7 @@ mod tests {
 
     #[test]
     fn manual_locked_items_are_preserved_during_reevaluation() {
-        let prev = CausalityEvaluation {
-            policy: "clinical".into(),
-            who_grade: "Probable (상당히 확실함)".into(),
-            kor_score: 9,
-            kor_grade: "Probable".into(),
+        let prev = ExistingLockedItems {
             kor_items: vec![CausalityItem {
                 label: "1. 시간적 선후관계".into(),
                 state: "no".into(),
@@ -346,11 +351,7 @@ mod tests {
                 note: "사용자 직접 수정 메모".into(),
                 locked: true,
             }],
-            naranjo_score: 6,
-            naranjo_grade: "Probable".into(),
             naranjo_items: vec![],
-            ctcae_summary: "CTCAE G3".into(),
-            emr_label_advice: "".into(),
         };
         let eval = evaluate_causality(&sample_irr_facts(), "clinical", Some(&prev));
         assert_eq!(eval.kor_items[0].note, "사용자 직접 수정 메모");
@@ -369,7 +370,10 @@ mod tests {
     #[test]
     fn locking_naranjo_item_10_does_not_overwrite_item_1() {
         let eval_base = evaluate_causality(&sample_irr_facts(), "clinical", None);
-        let mut prev = eval_base.clone();
+        let mut prev = ExistingLockedItems {
+            kor_items: eval_base.kor_items.clone(),
+            naranjo_items: eval_base.naranjo_items.clone(),
+        };
         prev.naranjo_items[9].locked = true;
         prev.naranjo_items[9].note = "객관적 증거 10번 잠금".into();
         let eval_after = evaluate_causality(&sample_irr_facts(), "clinical", Some(&prev));

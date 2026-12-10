@@ -70,6 +70,7 @@ import {
   enrichChecklistItems,
   evaluateFactsLocalFallback,
   extractWhoKey,
+  mergeLockedChecklistItems,
   inferObjectiveCtcaeFromCase,
   reconcileAdrSeverity,
 } from './utils/evalChecklist';
@@ -548,7 +549,11 @@ export const App: React.FC = () => {
       ];
       opts.onProgress(`규칙 평가 · ${checks.join(' / ')}`);
     }
-    const remoteEval = await evaluateCausalitySafe(facts, targetPolicy).catch(() => null);
+    const existingLocked = {
+      korItems: merged.evalSummary.korItems,
+      naranjoItems: merged.evalSummary.naranjoItems,
+    };
+    const remoteEval = await evaluateCausalitySafe(facts, targetPolicy, existingLocked).catch(() => null);
     const computed = remoteEval
       ? {
           who: remoteEval.whoGrade,
@@ -558,10 +563,16 @@ export const App: React.FC = () => {
           emrBox: remoteEval.emrLabelAdvice || merged.evalSummary.emrBox,
           korItems: remoteEval.korItems?.length
             ? enrichChecklistItems(remoteEval.korItems, 'kor')
-            : buildDefaultKorItems(facts, merged),
+            : mergeLockedChecklistItems(
+                buildDefaultKorItems(facts, merged),
+                merged.evalSummary.korItems,
+              ),
           naranjoItems: remoteEval.naranjoItems?.length
             ? enrichChecklistItems(remoteEval.naranjoItems, 'naranjo')
-            : buildDefaultNaranjoItems(facts, merged),
+            : mergeLockedChecklistItems(
+                buildDefaultNaranjoItems(facts, merged),
+                merged.evalSummary.naranjoItems,
+              ),
         }
       : evaluateFactsLocalFallback(facts, targetPolicy, merged);
     const nextConditions =
@@ -573,7 +584,13 @@ export const App: React.FC = () => {
       targetPolicy,
       opts?.recomputePairs
         ? merged.evalSummary.pairEvals?.map((pair) => ({
-            ...pair, who: '', kor: '', naranjo: '', ctcae: '', korItems: undefined, naranjoItems: undefined,
+            ...pair,
+            who: '',
+            kor: '',
+            naranjo: '',
+            ctcae: '',
+            korItems: pair.korItems?.filter((item) => item.locked),
+            naranjoItems: pair.naranjoItems?.filter((item) => item.locked),
           }))
         : merged.evalSummary.pairEvals
     );
