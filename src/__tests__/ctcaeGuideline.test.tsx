@@ -11,8 +11,7 @@ describe('CTCAE v6.0 rash maculo-papular guide', () => {
     expect(row).toBeDefined();
     expect(row?.g1).toBe('무증상');
     expect(row?.g2).toBe('경미한 증상');
-    expect(row?.g3).toContain('BSA) >50%');
-    expect(row?.g3).toContain('중등도·중증 증상');
+    expect(row?.g3).toBe('체표면적(BSA) >50% 또는 중등도·중증 증상');
     expect(row?.g2).not.toContain('ADL');
     expect(row?.g3).not.toContain('ADL');
   });
@@ -24,10 +23,9 @@ describe('CTCAE v6.0 rash maculo-papular guide', () => {
     expect(tr).not.toBeNull();
     const cells = within(tr as HTMLElement).getAllByRole('cell');
     expect(cells[1]).toHaveTextContent('무증상');
-    expect(cells[2]).toHaveTextContent('경미한 증상');
+    expect(cells[2].textContent).toBe('경미한 증상');
     expect(cells[2]).not.toHaveTextContent('ADL');
-    expect(cells[3]).toHaveTextContent('>50%');
-    expect(cells[3]).toHaveTextContent('중등도·중증 증상');
+    expect(cells[3].textContent).toBe('체표면적(BSA) >50% 또는 중등도·중증 증상');
     expect(cells[3]).not.toHaveTextContent('ADL');
   });
 });
