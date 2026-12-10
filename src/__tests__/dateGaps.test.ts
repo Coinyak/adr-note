@@ -288,4 +288,16 @@ describe('date gap classification and questions', () => {
     expect(prepared.editQuestionItems?.some((q) => q.derived && q.dateField === 'endDate')).toBe(true);
     expect(prepared.pendingProposals).toEqual(c.pendingProposals ?? []);
   });
+
+  test('allows ICH E2B(R3) partial YYYY and YYYY-MM dates on ADR rows while flagging future partial dates', () => {
+    const partialOk = makeCase();
+    partialOk.adrRows[0] = adrRow({ startDate: '2026-05', endDate: '2026-06', outcome: '회복됨' });
+    const okQuestions = normalizeClarificationQuestions(deriveDateGapQuestions(partialOk, '2026-12-05'));
+    expect(okQuestions.some((q) => q.targetRowKind === 'adr')).toBe(false);
+
+    const futureAdr = makeCase();
+    futureAdr.adrRows[0] = adrRow({ startDate: '2027-01', outcome: '회복중' });
+    const futureQuestions = normalizeClarificationQuestions(deriveDateGapQuestions(futureAdr, '2026-12-05'));
+    expect(futureQuestions.some((q) => q.targetRowKind === 'adr' && q.key?.includes('future'))).toBe(true);
+  });
 });

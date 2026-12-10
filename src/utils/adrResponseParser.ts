@@ -154,10 +154,10 @@ function normalizeOutcome(raw: unknown, warnings: string[], label: string): stri
   if ((KAERS_OUTCOMES as readonly string[]).includes(s)) return s;
   if (/회복되지|미회복/.test(s)) return '회복되지 않음';
   if (/회복\s*중|호전/.test(s)) return '회복중';
-  if (/후유/.test(s)) return '후유증 남음';
-  if (/사망/.test(s)) return '사망';
+  if (/후유/.test(s)) return '회복되었으나 후유증 남음';
+  if (/사망/.test(s) || (/치명적/.test(s) && !/비\s*치명|치명적이지\s*않/.test(s))) return '치명적(사망)';
   if (/회복|소실|완치/.test(s)) return '회복됨';
-  if (/모름|미상/.test(s)) return '모름';
+  if (/모름|미상|알\s*수\s*없/.test(s)) return '알 수 없음';
   warnings.push(`이상반응 "${label}" 회복여부("${s}") 확인 필요`);
   return '';
 }
@@ -171,7 +171,7 @@ function normalizeSae(raw: unknown, warnings: string[], label: string): string {
   if (/생명/.test(s)) return '중대 (생명위협)';
   if (/입원/.test(s)) return '중대 (입원/연장)';
   if (/장애/.test(s)) return '중대 (장애/기능저하)';
-  if (/기형/.test(s)) return '중대 (선천성 기형)';
+  if (/기형/.test(s)) return '중대 (선천적 기형)';
   if (/중대|의학적/.test(s)) return '중대 (의학적으로 중요)';
   warnings.push(`이상반응 "${label}" 중대성("${s}") 확인 필요`);
   return '';

@@ -687,3 +687,63 @@ test('합성 처치 기록의 시각별 투여 목록과 증상 경과를 분리
   const inline = buildTimelineFromCase({ ...c, detail: '# 2026-11-27\n07:10 가상약 A 1정 [P.O]' });
   expect(inline.find((event) => event.label === '가상약 A')?.time).toBe('2026-11-27 07:10');
 });
+
+test('KAERS 공식 결과·중대성 문자열 정규화 및 원문 명시 2자리 연도·이상반응 부분 날짜 허용', () => {
+  const parsed = parseAdrUpdateResponse('```adr-update\n' + JSON.stringify({
+    adrRows: [
+      { term: '이상반응 1', startDate: '2025-05-10', endDate: '', outcome: '후유증 남음', sae: '중대 (선천성 기형)' },
+      { term: '이상반응 2', startDate: '2025-05', endDate: '', outcome: '사망', sae: '중대 (사망)' },
+      { term: '이상반응 3', startDate: '2025', endDate: '', outcome: '모름', sae: '비중대' },
+      { term: '이상반응 4', startDate: '', endDate: '', outcome: '비치명적', sae: '비중대' },
+    ],
+  }) + '\n```');
+  expect(parsed.ok).toBe(true);
+  if (!parsed.ok) return;
+  expect(parsed.data.adrRows?.map((r) => r.outcome)).toEqual([
+    '회복되었으나 후유증 남음',
+    '치명적(사망)',
+    '알 수 없음',
+    '',
+  ]);
+  expect(parsed.warnings.some((w) => w.includes('이상반응 4'))).toBe(true);
+  expect(parsed.data.adrRows?.[0]?.sae).toBe('중대 (선천적 기형)');
+
+  const report = {
+    ...createBlankCase(),
+    dateSort: '2026-12-01',
+    detail: '25년 5/10 투여 후 발진 발생',
+  };
+  const proposals = buildStructuredProposals(parsed.data, report);
+  const adrProposal = proposals.find((p) => p.kind === 'adr');
+  const rows = adrProposal?.payload.adrRows as Array<{ startDate: string }>;
+  expect(rows.slice(0, 3).map((r) => r.startDate)).toEqual(['2025-05-10', '2025-05', '2025']);
+
+  const durationParsed = parseAdrUpdateResponse('```adr-update\n' + JSON.stringify({
+    adrRows: [{ term: '발진', startDate: '2025-05-10', endDate: '', outcome: '회복됨', sae: '비중대' }],
+  }) + '\n```');
+  if (!durationParsed.ok) throw Error('parse failed');
+  const durationReport = {
+    ...createBlankCase(),
+    dateSort: '2026-12-01',
+    detail: '합성약A를 25년간 복용 중. 5/10 발진 발생.',
+  };
+  const durationRows = buildStructuredProposals(durationParsed.data, durationReport)
+    .find((p) => p.kind === 'adr')?.payload.adrRows as Array<{ startDate: string }>;
+  expect(durationRows[0].startDate).toBe('2026-05-10');
+
+  const partialAdrWarnings = collectCaseDateAndFieldWarnings({
+    ...report,
+    adrRows: [
+      { term: '발진', meddra: '', startDate: '2025-05', endDate: '2025', timeNote: '', outcome: '회복됨', sae: '비중대', action: '' },
+    ],
+  });
+  expect(partialAdrWarnings).toEqual([]);
+
+  const badMonthWarnings = collectCaseDateAndFieldWarnings({
+    ...report,
+    adrRows: [
+      { term: '발진', meddra: '', startDate: '2025-13', endDate: '', timeNote: '', outcome: '회복됨', sae: '비중대', action: '' },
+    ],
+  });
+  expect(badMonthWarnings.some((w) => w.includes('유효하지 않습니다'))).toBe(true);
+});
