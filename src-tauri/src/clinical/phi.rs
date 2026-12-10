@@ -55,11 +55,11 @@ static RE_LABELED_MRN: LazyLock<Regex> = LazyLock::new(|| {
 });
 static RE_STANDALONE_REG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{4}-\d{4}").unwrap());
 static RE_LABELED_PATIENT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:환자성명|환자명|성명)\s*[:：=]\s*([가-힣]{2,4}|[가-힣][OO○*]{1,3})").unwrap()
+    Regex::new(r"(?:[Pp]atient(?:[ \t]*[Nn]ame)?|환자성명|환자명|성명)\s*[:：=][ \t]*([가-힣]{2,4}|[가-힣][OO○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})").unwrap()
 });
 static RE_LABELED_REPORTER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?:보고자|작성자|평가자|담당자|담당의|주치의|처방의|진료의|담당약사|평가약사|보고약사|간호사)\s*(?:성명|이름)?\s*[:：=]\s*([가-힣]{2,4}|[가-힣][OO○*]{1,3})",
+        r"(?:[Rr]eporter|[Aa]uthor|[Pp]harmacist|[Pp]hysician|보고자|작성자|평가자|담당자|담당의|주치의|처방의|진료의|담당약사|평가약사|보고약사|간호사)(?:[ \t]*(?:[Nn]ame|성명|이름))?\s*[:：=][ \t]*([가-힣]{2,4}|[가-힣][OO○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})",
     )
     .unwrap()
 });
@@ -105,8 +105,37 @@ const GENERIC_NON_NAMES: &[&str] = &[
     "미입력",
 ];
 
+const GENERIC_NON_NAMES_ASCII: &[&str] = &[
+    "unknown",
+    "none",
+    "na",
+    "anonymous",
+    "patient",
+    "reporter",
+    "author",
+    "pharmacist",
+    "physician",
+    "doctor",
+    "nurse",
+    "female",
+    "male",
+    "adult",
+    "child",
+    "normal",
+    "negative",
+    "positive",
+    "rash",
+    "fever",
+    "diagnosis",
+];
+
 fn is_generic_non_name(val: &str) -> bool {
-    GENERIC_NON_NAMES.contains(&val.trim())
+    let trimmed = val.trim();
+    if GENERIC_NON_NAMES.contains(&trimmed) {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    GENERIC_NON_NAMES_ASCII.contains(&lower.as_str())
 }
 
 fn is_valid_rrn_yymmdd(s: &str) -> bool {
@@ -139,6 +168,14 @@ fn has_hangul_suffix(text: &str, end: usize) -> bool {
             .chars()
             .next()
             .is_some_and(|c| ('가'..='힣').contains(&c))
+}
+
+fn has_ascii_alpha_suffix(text: &str, end: usize) -> bool {
+    end < text.len()
+        && text[end..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic())
 }
 
 fn preceded_by_issn_or_isbn(text: &str, start: usize) -> bool {
@@ -387,7 +424,11 @@ pub fn mask_phi_with_extras(
         &RE_LABELED_PATIENT,
         &PATIENT_SPEC,
         |_| false,
-        |src, _, end, val| !is_generic_non_name(val) && !has_hangul_suffix(src, end),
+        |src, _, end, val| {
+            !is_generic_non_name(val)
+                && !has_hangul_suffix(src, end)
+                && !has_ascii_alpha_suffix(src, end)
+        },
     );
 
     // 9. Labeled reporter / clinician names
@@ -395,7 +436,11 @@ pub fn mask_phi_with_extras(
         &RE_LABELED_REPORTER,
         &REPORTER_SPEC,
         |_| false,
-        |src, _, end, val| !is_generic_non_name(val) && !has_hangul_suffix(src, end),
+        |src, _, end, val| {
+            !is_generic_non_name(val)
+                && !has_hangul_suffix(src, end)
+                && !has_ascii_alpha_suffix(src, end)
+        },
     );
 
     PhiMaskResult {
@@ -492,5 +537,23 @@ mod tests {
         assert_eq!(res.masked_text, raw);
         assert!(res.tokens.is_empty());
         assert!(res.items.is_empty());
+    }
+
+    #[test]
+    fn masks_labeled_english_names_while_preserving_generic_or_clinical_phrases() {
+        let raw = concat!(
+            "환자명: Jane Doe\n",
+            "Patient Name: John Smith\n",
+            "Reporter: KIM MINSU\n",
+            "Patient: Unknown\n",
+            "Patient: fever and rash"
+        );
+        let res = mask_phi(raw, &[]);
+        assert!(!res.masked_text.contains("Jane Doe"));
+        assert!(!res.masked_text.contains("John Smith"));
+        assert!(!res.masked_text.contains("KIM MINSU"));
+        assert!(res.masked_text.contains("Patient: Unknown"));
+        assert!(res.masked_text.contains("Patient: fever and rash"));
+        assert_eq!(unmask_phi(&res.masked_text, &res.tokens), raw);
     }
 }

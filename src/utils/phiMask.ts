@@ -42,8 +42,33 @@ const GENERIC_NON_NAMES = new Set([
   '미입력',
 ]);
 
+const GENERIC_NON_NAMES_ASCII = new Set([
+  'unknown',
+  'none',
+  'na',
+  'anonymous',
+  'patient',
+  'reporter',
+  'author',
+  'pharmacist',
+  'physician',
+  'doctor',
+  'nurse',
+  'female',
+  'male',
+  'adult',
+  'child',
+  'normal',
+  'negative',
+  'positive',
+  'rash',
+  'fever',
+  'diagnosis',
+]);
+
 export function isGenericNonName(val: string): boolean {
-  return GENERIC_NON_NAMES.has(val.trim());
+  const trimmed = val.trim();
+  return GENERIC_NON_NAMES.has(trimmed) || GENERIC_NON_NAMES_ASCII.has(trimmed.toLowerCase());
 }
 
 export function collectPatientNames(c: AdrCase, extraText: string): string[] {
@@ -61,7 +86,7 @@ export function collectPatientNames(c: AdrCase, extraText: string): string[] {
     }
   }
   const combined = `${c.rawEmr}\n${c.detail}\n${extraText}`;
-  const reLabel = /(?:성명|환자(?:명)?)\s*[:：]\s*([가-힣A-Za-z*○]{2,12})/g;
+  const reLabel = /(?:Patient(?:\s*Name)?|환자성명|환자명|성명)\s*[:：=][ \t]*([가-힣]{2,4}|[가-힣][OO○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})/g;
   for (const match of combined.matchAll(reLabel)) {
     if (match[1]) addIfValid(match[1]);
   }
@@ -85,6 +110,11 @@ function hasDigitBoundary(text: string, start: number, end: number): boolean {
 function hasHangulSuffix(text: string, end: number): boolean {
   const next = end < text.length ? text[end] : '';
   return next >= '가' && next <= '힣';
+}
+
+function hasAsciiAlphaSuffix(text: string, end: number): boolean {
+  const next = end < text.length ? text[end] : '';
+  return /[A-Za-z]/.test(next);
 }
 
 function isValidRrnYymmdd(s: string): boolean {
@@ -294,22 +324,24 @@ export function previewPhiMaskLocal(
 
   // 8. Labeled patient names
   maskCaptureMatches(
-    /(?:환자성명|환자명|성명)\s*[:：=]\s*([가-힣]{2,4}|[가-힣][OO○*]{1,3})/g,
+    /(?:[Pp]atient(?:[ \t]*[Nn]ame)?|환자성명|환자명|성명)\s*[:：=][ \t]*([가-힣]{2,4}|[가-힣][OO○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})/g,
     'PATIENT',
     'patient',
     '환자 성명',
     () => false,
-    (snapshot, _start, end, val) => !isGenericNonName(val) && !hasHangulSuffix(snapshot, end)
+    (snapshot, _start, end, val) =>
+      !isGenericNonName(val) && !hasHangulSuffix(snapshot, end) && !hasAsciiAlphaSuffix(snapshot, end)
   );
 
   // 9. Labeled reporter / clinician names
   maskCaptureMatches(
-    /(?:보고자|작성자|평가자|담당자|담당의|주치의|처방의|진료의|담당약사|평가약사|보고약사|간호사)\s*(?:성명|이름)?\s*[:：=]\s*([가-힣]{2,4}|[가-힣][OO○*]{1,3})/g,
+    /(?:[Rr]eporter|[Aa]uthor|[Pp]harmacist|[Pp]hysician|보고자|작성자|평가자|담당자|담당의|주치의|처방의|진료의|담당약사|평가약사|보고약사|간호사)(?:[ \t]*(?:[Nn]ame|성명|이름))?\s*[:：=][ \t]*([가-힣]{2,4}|[가-힣][OO○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})/g,
     'REPORTER',
     'reporter',
     '보고자·의료진 성명',
     () => false,
-    (snapshot, _start, end, val) => !isGenericNonName(val) && !hasHangulSuffix(snapshot, end)
+    (snapshot, _start, end, val) =>
+      !isGenericNonName(val) && !hasHangulSuffix(snapshot, end) && !hasAsciiAlphaSuffix(snapshot, end)
   );
 
   return { maskedText: masked, tokens, items };

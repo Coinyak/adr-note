@@ -127,12 +127,16 @@ function cleanEnglishIngredient(segment: string): string | undefined {
   return kept.join(' ');
 }
 
-function extractFromSegments(text: string): string | undefined {
+function extractAllFromSegments(text: string): string[] {
   const candidates: string[] = [];
   for (const part of text.split(/[·,;/+]/)) {
     const cleaned = cleanEnglishIngredient(part);
-    if (cleaned) candidates.push(cleaned);
+    if (cleaned && !candidates.includes(cleaned)) candidates.push(cleaned);
   }
+  return candidates;
+}
+
+function selectPrimaryFromCandidates(candidates: string[]): string | undefined {
   if (candidates.length === 0) return undefined;
   if (candidates.length > 1) {
     const nonAcetaminophen = candidates.find((c) => c !== 'acetaminophen' && c !== 'paracetamol');
@@ -141,16 +145,21 @@ function extractFromSegments(text: string): string | undefined {
   return candidates[0];
 }
 
-function extractFromTextPriority(text: string): string | undefined {
-  if (!text.trim()) return undefined;
+function extractAllFromText(text: string): string[] {
+  if (!text.trim()) return [];
   const parenRe = /\(([^)]*)\)/g;
   let match: RegExpExecArray | null;
   while ((match = parenRe.exec(text)) !== null) {
-    const found = extractFromSegments(match[1]);
-    if (found) return found;
+    const segs = extractAllFromSegments(match[1]);
+    if (segs.length > 0) {
+      const primary = selectPrimaryFromCandidates(segs);
+      return primary ? [primary, ...segs.filter((s) => s !== primary)] : segs;
+    }
   }
   const outside = text.replace(/\([^)]*\)/g, ' ');
-  return extractFromSegments(outside);
+  const outsideSegs = extractAllFromSegments(outside);
+  const outsidePrimary = selectPrimaryFromCandidates(outsideSegs);
+  return outsidePrimary ? [outsidePrimary, ...outsideSegs.filter((s) => s !== outsidePrimary)] : outsideSegs;
 }
 
 function canonicalGenericEn(raw?: string): string | undefined {
@@ -159,25 +168,37 @@ function canonicalGenericEn(raw?: string): string | undefined {
 }
 
 /**
- * 의심약/병용약 표기에서 OpenFDA·PubMed 조회에 사용할 영문 성분명을 추출한다.
- * 괄호 내 영문 성분명 → 본문 영문명 → kpicQuery → 내장 한글↔영문 매핑 순으로 찾는다.
+ * 복합제 등 약물 표기에서 확인 가능한 모든 영문 성분명을 추출한다(대표 성분 우선).
  */
-export function extractEnglishGeneric(drugText: string, kpicQuery?: string): string | undefined {
-  const fromDrug = canonicalGenericEn(extractFromTextPriority(drugText || ''));
-  if (fromDrug) return fromDrug;
+export function extractEnglishGenerics(drugText: string, kpicQuery?: string): string[] {
+  const out: string[] = [];
+  const pushCanonical = (raw?: string) => {
+    const canon = canonicalGenericEn(raw);
+    if (canon && !out.includes(canon)) out.push(canon);
+  };
+  for (const cand of extractAllFromText(drugText || '')) pushCanonical(cand);
+  if (out.length > 0) return out;
 
   if (kpicQuery && kpicQuery.trim()) {
-    const fromKpic = canonicalGenericEn(extractFromTextPriority(kpicQuery));
-    if (fromKpic) return fromKpic;
+    for (const cand of extractAllFromText(kpicQuery)) pushCanonical(cand);
+    if (out.length > 0) return out;
   }
 
   const combined = `${drugText || ''} ${kpicQuery || ''}`.toLowerCase();
   for (const [keys, generic] of BUILTIN_KO_EN_GENERIC_MAP) {
     if (keys.some((k) => combined.includes(k))) {
-      return generic;
+      pushCanonical(generic);
     }
   }
-  return undefined;
+  return out;
+}
+
+/**
+ * 의심약/병용약 표기에서 OpenFDA·PubMed 조회에 사용할 대표 영문 성분명을 추출한다.
+ * 괄호 내 영문 성분명 → 본문 영문명 → kpicQuery → 내장 한글↔영문 매핑 순으로 찾는다.
+ */
+export function extractEnglishGeneric(drugText: string, kpicQuery?: string): string | undefined {
+  return extractEnglishGenerics(drugText, kpicQuery)[0];
 }
 
 export interface LiteratureTarget {
@@ -203,7 +224,7 @@ export function buildLiteratureTargetKey(target: LiteratureTarget): string {
 }
 
 /**
- * 사례의 의심약 표(최대 4종) 또는 파생 약물명에서 문헌 조회 대상 목록을 추출한다.
+ * 사례의 의심약 표(최대 8종·복합제 보조 성분 포함) 또는 파생 약물명에서 문헌 조회 대상 목록을 추출한다.
  */
 export function collectCaseLiteratureTargets(
   target: Pick<AdrCase, 'suspectRows'>,
@@ -218,7 +239,22 @@ export function collectCaseLiteratureTargets(
     if (!targetMap.has(dedupKey)) {
       targetMap.set(dedupKey, resolved);
     }
-    if (targetMap.size >= 4) break;
+    if (targetMap.size >= 8) break;
+    const allGenerics = extractEnglishGenerics(row.drug, row.kpicQuery);
+    for (const secondary of allGenerics) {
+      if (secondary === resolved.genericEn) continue;
+      const secondaryTarget: LiteratureTarget = {
+        displayDrug: `${resolved.displayDrug} (${secondary})`,
+        drugQuery: resolved.drugQuery,
+        genericEn: secondary,
+      };
+      const secKey = buildLiteratureTargetKey(secondaryTarget);
+      if (!targetMap.has(secKey)) {
+        targetMap.set(secKey, secondaryTarget);
+      }
+      if (targetMap.size >= 8) break;
+    }
+    if (targetMap.size >= 8) break;
   }
   if (targetMap.size > 0) {
     return Array.from(targetMap.values());
@@ -256,11 +292,11 @@ export function collectCitationExpectedTerms(
   };
   for (const row of target.suspectRows) {
     if (isPlaceholderText(row.drug)) continue;
-    pushUnique(extractEnglishGeneric(row.drug, row.kpicQuery));
+    for (const g of extractEnglishGenerics(row.drug, row.kpicQuery)) pushUnique(g);
     pushUnique(row.drug);
   }
   if (target.suspectedDrug && !isPlaceholderText(target.suspectedDrug)) {
-    pushUnique(extractEnglishGeneric(target.suspectedDrug));
+    for (const g of extractEnglishGenerics(target.suspectedDrug)) pushUnique(g);
     pushUnique(target.suspectedDrug);
   }
   for (const adr of target.adrRows) {
@@ -283,6 +319,7 @@ export type DrugIdentity = {
   raw: string;
   productStem: string;
   genericEn?: string;
+  genericEns?: string[];
   strength?: string;
   form?: string;
   variant?: string;
@@ -386,11 +423,12 @@ export function parseDrugIdentity(text: string, kpicQuery?: string): DrugIdentit
   const form = extractNormalizedForm(combined);
   const variant = extractNormalizedVariant(combined);
   const genericEn = extractEnglishGeneric(raw, kpicQuery);
+  const genericEns = extractEnglishGenerics(raw, kpicQuery);
   const stemFromRaw = buildProductStem(raw, company);
   const stemFromKpic = kpicQuery ? buildProductStem(kpicQuery, company) : '';
   const productStem = stemFromRaw || stemFromKpic || genericEn || raw.toLowerCase();
   const isGenericRef = /\((?:OpenFDA|PubMed|DailyMed)\)\s*$/i.test(raw);
-  return { raw, productStem, genericEn, strength, form, variant, company, isGenericRef };
+  return { raw, productStem, genericEn, genericEns, strength, form, variant, company, isGenericRef };
 }
 
 function hasIdentityConflict(a: DrugIdentity, b: DrugIdentity): boolean {
@@ -482,13 +520,19 @@ export function groupLiteratureByDrug(
       return false;
     });
 
-    // 2. 동일 성분(genericEn 일치 + 함량/제형/회사 비충돌)으로 제품 카드에 편입
+    // 2. 동일 성분(genericEn 우선 → 복합제 보조 성분 genericEns)으로 제품 카드에 편입
     if (!matchedAnchor && itemIdentity.genericEn) {
-      matchedAnchor = anchors.find(
-        (anchor) =>
-          anchor.identity.genericEn === itemIdentity.genericEn &&
-          !hasIdentityConflict(anchor.identity, itemIdentity)
-      );
+      matchedAnchor =
+        anchors.find(
+          (anchor) =>
+            anchor.identity.genericEn === itemIdentity.genericEn &&
+            !hasIdentityConflict(anchor.identity, itemIdentity)
+        ) ??
+        anchors.find(
+          (anchor) =>
+            Boolean(anchor.identity.genericEns?.includes(itemIdentity.genericEn!)) &&
+            !hasIdentityConflict(anchor.identity, itemIdentity)
+        );
       if (matchedAnchor) matchKind = 'ingredient';
     }
 

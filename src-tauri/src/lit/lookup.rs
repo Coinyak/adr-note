@@ -368,11 +368,15 @@ pub async fn fetch_live_literature(
             let match_target = mfds_match_target.clone();
             let client = client.clone();
             async move {
-                let resp = client.get(&url).send().await.ok()?;
+                let Ok(resp) = client.get(&url).send().await else {
+                    return Vec::new();
+                };
                 if !resp.status().is_success() {
-                    return None;
+                    return Vec::new();
                 }
-                let json = resp.json::<serde_json::Value>().await.ok()?;
+                let Ok(json) = resp.json::<serde_json::Value>().await else {
+                    return Vec::new();
+                };
                 parse_mfds_dur_items(&json, &match_target, partner, kind_label)
             }
         };
@@ -383,7 +387,7 @@ pub async fn fetch_live_literature(
                 if partner.is_some() {
                     fetch_dur("getUsjntTabooInfoList03", "병용금기").await
                 } else {
-                    None
+                    Vec::new()
                 }
             }
         );

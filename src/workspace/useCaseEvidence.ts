@@ -42,7 +42,7 @@ export function useCaseEvidence({ currentCaseId, trackBackgroundWork, updateCase
     currentCaseId.current === result.caseId
   );
 
-  /** 의심약 각각(최대 4종)에 대해 문헌을 조회하고, 대응 이상반응을 반응 힌트로 넘긴다. */
+  /** 의심약 각각(최대 8종·복합제 보조 성분 포함)에 대해 문헌을 조회하고, 대응 이상반응을 반응 힌트로 넘긴다. */
   const fetchEvidenceForCase = async (
     target: AdrCase,
     signal?: AbortSignal,

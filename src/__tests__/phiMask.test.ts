@@ -143,4 +143,21 @@ describe('phiMask offline de-identification', () => {
     expect(masked.maskedText).toBe(promptLines);
     expect(masked.items).toEqual([]);
   });
+
+  test('masks labeled English patient/reporter names while preserving generic/clinical phrases', () => {
+    const sample = [
+      '환자명: Jane Doe',
+      'Patient Name: John Smith',
+      'Reporter: KIM MINSU',
+      'Patient: Unknown',
+      'Patient: fever and rash',
+    ].join('\n');
+    const masked = previewPhiMaskLocal(sample, []);
+    expect(masked.maskedText).not.toContain('Jane Doe');
+    expect(masked.maskedText).not.toContain('John Smith');
+    expect(masked.maskedText).not.toContain('KIM MINSU');
+    expect(masked.maskedText).toContain('Patient: Unknown');
+    expect(masked.maskedText).toContain('Patient: fever and rash');
+    expect(unmaskPhiLocal(masked.maskedText, masked.tokens)).toBe(sample);
+  });
 });
