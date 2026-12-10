@@ -155,7 +155,7 @@ function normalizeOutcome(raw: unknown, warnings: string[], label: string): stri
   if (/회복되지|미회복/.test(s)) return '회복되지 않음';
   if (/회복\s*중|호전/.test(s)) return '회복중';
   if (/후유/.test(s)) return '회복되었으나 후유증 남음';
-  if (/사망|치명/.test(s)) return '치명적(사망)';
+  if (/사망/.test(s) || (/치명적/.test(s) && !/비\s*치명|치명적이지\s*않/.test(s))) return '치명적(사망)';
   if (/회복|소실|완치/.test(s)) return '회복됨';
   if (/모름|미상|알\s*수\s*없/.test(s)) return '알 수 없음';
   warnings.push(`이상반응 "${label}" 회복여부("${s}") 확인 필요`);

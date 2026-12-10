@@ -558,8 +558,9 @@ export function buildStructuredProposals(
     const md = new RegExp(`(?<![\\d./-])0?${Number(month)}[-/.]0?${Number(day)}(?!\\d)`);
     const hasTwoDigitSourceYear = year
       ? new RegExp(
-          `(?:^|[^\\d])${year.slice(2)}(?=\\s*년|[./-]0?${Number(month)}[./-]0?${Number(day)}(?!\\d))|['’]${year.slice(2)}(?!\\d)`,
-        ).test(source)
+          `(?:^|[^\\d])${year.slice(2)}(?:\\s*년(?!간|\\s*동안|\\s*째|\\s*전|\\s*후|\\s*넘게|\\s*이상)|['’])?\\s*[./-]?\\s*0?${Number(month)}[-/.]0?${Number(day)}(?!\\d)`,
+        ).test(source) ||
+        new RegExp(`(?:^|[^\\d])['’]${year.slice(2)}(?!\\d)`).test(source)
       : false;
     const hasExplicitYearInSource = Boolean(year && (source.includes(year) || hasTwoDigitSourceYear));
     const inferred = !year || (!hasExplicitYearInSource && md.test(source));

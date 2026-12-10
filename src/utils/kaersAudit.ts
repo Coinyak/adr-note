@@ -37,8 +37,12 @@ function hasResolvedDate(c: AdrCase, kind: DateRowKind, index: number): boolean 
   );
 }
 
+function findAllMeta(c: AdrCase, keywords: string[]) {
+  return c.meta.filter((m) => keywords.some((kw) => m.k.includes(kw)));
+}
+
 function findMeta(c: AdrCase, keywords: string[]) {
-  return c.meta.find((m) => keywords.some((kw) => m.k.includes(kw)));
+  return findAllMeta(c, keywords)[0];
 }
 
 function findMetaValue(c: AdrCase, keywords: string[]): string {
@@ -53,10 +57,12 @@ export function auditKaersCompleteness(curCase: AdrCase, _todayIso?: string): Ka
   // 1. report_meta (E2B C.1/C.2 · 탭 1)
   {
     const hasTitle = hasValue(curCase.title);
-    const metaDateEntry = findMeta(curCase, ['최초보고일', '보고일']);
-    const metaDate = metaDateEntry && hasDateValue(metaDateEntry.v) ? metaDateEntry.v.trim() : '';
+    const metaDateEntries = findAllMeta(curCase, ['최초보고일', '보고일']);
+    const validMetaDateEntry = metaDateEntries.find((m) => hasDateValue(m.v));
+    const metaDate = validMetaDateEntry ? validMetaDateEntry.v.trim() : '';
+    const metaDateEntry = validMetaDateEntry ?? metaDateEntries[0];
     const dateSortVal = hasDateValue(curCase.dateSort) ? curCase.dateSort.trim() : '';
-    const hasDate = Boolean(metaDateEntry ? metaDate : dateSortVal);
+    const hasDate = Boolean(metaDateEntries.length > 0 ? metaDate : dateSortVal);
     const reporterMeta = findMeta(curCase, ['보고자', '작성자']);
     const reporterVal = reporterMeta && !isUnknownPlaceholder(reporterMeta.v) ? reporterMeta.v.trim() : '';
     const hasReporter = Boolean(reporterVal);

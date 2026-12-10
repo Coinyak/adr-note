@@ -132,5 +132,14 @@ describe('auditKaersCompleteness (KAERS / ICH E2B(R3))', () => {
     expect(metaItem.status).toBe('partial');
     expect(metaItem.summary).toContain('최초보고일');
     expect(metaItem.jumpTarget?.targetAriaLabel).toBe('보고일');
+
+    c.meta = [
+      { k: '보고일', v: '' },
+      { k: '최초보고일', v: '2026-05-22' },
+      { k: '보고자', v: '김약사(합성)' },
+    ];
+    const resolvedMetaItem = auditKaersCompleteness(c).items.find((i) => i.id === 'report_meta')!;
+    expect(resolvedMetaItem.status).toBe('present');
+    expect(resolvedMetaItem.evidenceExcerpt).toContain('2026-05-22');
   });
 });

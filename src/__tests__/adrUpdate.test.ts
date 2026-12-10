@@ -694,6 +694,7 @@ test('KAERS 공식 결과·중대성 문자열 정규화 및 원문 명시 2자�
       { term: '이상반응 1', startDate: '2025-05-10', endDate: '', outcome: '후유증 남음', sae: '중대 (선천성 기형)' },
       { term: '이상반응 2', startDate: '2025-05', endDate: '', outcome: '사망', sae: '중대 (사망)' },
       { term: '이상반응 3', startDate: '2025', endDate: '', outcome: '모름', sae: '비중대' },
+      { term: '이상반응 4', startDate: '', endDate: '', outcome: '비치명적', sae: '비중대' },
     ],
   }) + '\n```');
   expect(parsed.ok).toBe(true);
@@ -702,18 +703,33 @@ test('KAERS 공식 결과·중대성 문자열 정규화 및 원문 명시 2자�
     '회복되었으나 후유증 남음',
     '치명적(사망)',
     '알 수 없음',
+    '',
   ]);
+  expect(parsed.warnings.some((w) => w.includes('이상반응 4'))).toBe(true);
   expect(parsed.data.adrRows?.[0]?.sae).toBe('중대 (선천적 기형)');
 
   const report = {
     ...createBlankCase(),
     dateSort: '2026-12-01',
-    detail: '25년 5/10 투여 후 발진 발생, 2025-05 경과 추적',
+    detail: '25년 5/10 투여 후 발진 발생',
   };
   const proposals = buildStructuredProposals(parsed.data, report);
   const adrProposal = proposals.find((p) => p.kind === 'adr');
   const rows = adrProposal?.payload.adrRows as Array<{ startDate: string }>;
-  expect(rows.map((r) => r.startDate)).toEqual(['2025-05-10', '2025-05', '2025']);
+  expect(rows.slice(0, 3).map((r) => r.startDate)).toEqual(['2025-05-10', '2025-05', '2025']);
+
+  const durationParsed = parseAdrUpdateResponse('```adr-update\n' + JSON.stringify({
+    adrRows: [{ term: '발진', startDate: '2025-05-10', endDate: '', outcome: '회복됨', sae: '비중대' }],
+  }) + '\n```');
+  if (!durationParsed.ok) throw Error('parse failed');
+  const durationReport = {
+    ...createBlankCase(),
+    dateSort: '2026-12-01',
+    detail: '합성약A를 25년간 복용 중. 5/10 발진 발생.',
+  };
+  const durationRows = buildStructuredProposals(durationParsed.data, durationReport)
+    .find((p) => p.kind === 'adr')?.payload.adrRows as Array<{ startDate: string }>;
+  expect(durationRows[0].startDate).toBe('2026-05-10');
 
   const partialAdrWarnings = collectCaseDateAndFieldWarnings({
     ...report,
