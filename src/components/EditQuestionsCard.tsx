@@ -22,10 +22,11 @@ export const EditQuestionsCard: React.FC<{
   submitBusy?: boolean;
   showChoicesOnAnswer?: boolean;
   collapsible?: boolean;
+  defaultCollapsed?: boolean;
   /** 같은 질문이 오른쪽 패널에 보이거나 본문을 편집할 때 카드를 접어 문서를 가리지 않는다. */
   forceCollapsed?: boolean;
   evidence?: AdrCase['evidence'];
-}> = ({ items, editBusy, onAnswerEditQuestion, onRerunEditWithAnswers, onApplyAnswer, progress, bare = false, dock = false, onNext, onPrevious, onComplete, onSubmitAnswers, submitLabel, submitBusy = false, showChoicesOnAnswer = false, collapsible = false, forceCollapsed = false, evidence }) => {
+}> = ({ items, editBusy, onAnswerEditQuestion, onRerunEditWithAnswers, onApplyAnswer, progress, bare = false, dock = false, onNext, onPrevious, onComplete, onSubmitAnswers, submitLabel, submitBusy = false, showChoicesOnAnswer = false, collapsible = false, defaultCollapsed = false, forceCollapsed = false, evidence }) => {
   const [customDrafts, setCustomDrafts] = React.useState<Record<string, string>>({});
   const [multiDrafts, setMultiDrafts] = React.useState<Record<string, string[]>>({});
   // forceCollapsed는 기본 접힘 상태를 정하되, 사용자가 펼치면 그 선택을 존중한다.
@@ -36,7 +37,7 @@ export const EditQuestionsCard: React.FC<{
     if (forceCollapsed && !previousForceCollapsed.current) setManualCollapsed(null);
     previousForceCollapsed.current = forceCollapsed;
   }, [forceCollapsed]);
-  const collapsed = manualCollapsed ?? Boolean(forceCollapsed);
+  const collapsed = manualCollapsed ?? (Boolean(forceCollapsed) || Boolean(defaultCollapsed));
   const contentId = React.useId();
   const [customOpen, setCustomOpen] = React.useState<Record<string, boolean>>({});
   const [editing, setEditing] = React.useState<Record<string, boolean>>({});
@@ -143,7 +144,7 @@ export const EditQuestionsCard: React.FC<{
       {collapsible && (
         <button
           type="button"
-          className="eq-collapse"
+          className={`eq-collapse${!dock ? ' is-summary' : ''}`}
           aria-label={collapsed ? '질문 펼치기' : '질문 접기'}
           aria-expanded={!collapsed}
           aria-controls={contentId}
@@ -162,7 +163,10 @@ export const EditQuestionsCard: React.FC<{
               </>
             )
           ) : (
-            collapsed ? '▴' : '▾'
+            <>
+              <span>확인 질문 {items.length}건 (선택·응답 {resolvedCount}/{items.length})</span>
+              <span aria-hidden="true">{collapsed ? '▾' : '▴'}</span>
+            </>
           )}
         </button>
       )}

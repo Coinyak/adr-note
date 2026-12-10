@@ -48,7 +48,8 @@ import {
   buildTimelineFromCase,
   getDerivedSeverityRank,
   isPlaceholderText,
-  undoFixAtOffset,
+  rebaseFixesForDetailEdit,
+  undoFixAtOffsetResult,
 } from './utils/adrUpdate';
 import { applyPatientInfoSet } from './utils/patientInfo';
 import { buildCasePhiPreviewText, collectPatientNames } from './utils/phiMask';
@@ -972,6 +973,62 @@ export const App: React.FC = () => {
     showToast('해당 표 입력칸이 현재 화면에 표시되어 있지 않습니다.');
   };
 
+  const handleApplyFix = (id: string) => {
+    const curFx = curCase.fixes.find((x) => x.id === id);
+    if (!curFx || curFx.applied) return;
+    if (!applyFixAtOffset(curCase.detail, curFx).applied) {
+      showToast(`원문에서 "${curFx.orig}" 부분을 찾지 못해 반영할 수 없습니다.`);
+      return;
+    }
+    updateCurCase((p) => {
+      const fx = p.fixes.find((x) => x.id === id);
+      if (!fx || fx.applied) return p;
+      const { nextDetail, applied } = applyFixAtOffset(p.detail, fx);
+      if (!applied) return p;
+      const rebasedFixes = rebaseFixesForDetailEdit(p.detail, nextDetail, p.fixes);
+      return {
+        ...p,
+        originalDetail: p.originalDetail ?? p.detail,
+        detail: nextDetail,
+        customDetailEdited: true,
+        fixes: rebasedFixes.map((x, idx) =>
+          x.id === id ? { ...p.fixes[idx], applied: true, appliedTo: fx.sugg } : x,
+        ),
+      };
+    }, true);
+  };
+
+  const handleUndoFix = (id: string) => {
+    const curFx = curCase.fixes.find((x) => x.id === id);
+    if (!curFx) return;
+    if (curFx.applied && !undoFixAtOffsetResult(curCase.detail, curFx).undone) {
+      showToast('원래 문구를 찾을 수 없어 되돌리지 못했습니다.');
+      return;
+    }
+    updateCurCase((p) => {
+      const fx = p.fixes.find((x) => x.id === id);
+      if (!fx) return p;
+      if (!fx.applied) {
+        if (!fx.dictAdded) return p;
+        return {
+          ...p,
+          fixes: p.fixes.map((x) => (x.id === id ? { ...x, dictAdded: false, appliedTo: null } : x)),
+        };
+      }
+      const { nextDetail, undone } = undoFixAtOffsetResult(p.detail, fx);
+      if (!undone) return p;
+      const rebasedFixes = rebaseFixesForDetailEdit(p.detail, nextDetail, p.fixes);
+      return {
+        ...p,
+        detail: nextDetail,
+        customDetailEdited: true,
+        fixes: rebasedFixes.map((x, idx) =>
+          x.id === id ? { ...p.fixes[idx], applied: false, dictAdded: false, appliedTo: null } : x,
+        ),
+      };
+    }, true);
+  };
+
   const wsClass = [
     'workspace',
     !chatOpen ? 'chat-hidden' : '',
@@ -1125,33 +1182,8 @@ export const App: React.FC = () => {
           compactQuestionDock={rightOpen}
           editBusy={editBusy}
           reviewBusy={reviewBusy}
-          onApplyFix={(id) =>
-            updateCurCase((p) => {
-              const fx = p.fixes.find((x) => x.id === id);
-              if (!fx || fx.applied) return p;
-              const { nextDetail, applied } = applyFixAtOffset(p.detail, fx);
-              if (!applied) return p;
-              return {
-                ...p,
-                originalDetail: p.originalDetail ?? p.detail,
-                detail: nextDetail,
-                customDetailEdited: true,
-                fixes: p.fixes.map((x) => (x.id === id ? { ...x, applied: true, appliedTo: fx.sugg } : x)),
-              };
-            }, true)
-          }
-          onUndoFix={(id) =>
-            updateCurCase((p) => {
-              const fx = p.fixes.find((x) => x.id === id);
-              if (!fx || !fx.applied) return p;
-              return {
-                ...p,
-                detail: undoFixAtOffset(p.detail, fx),
-                customDetailEdited: true,
-                fixes: p.fixes.map((x) => (x.id === id ? { ...x, applied: false, dictAdded: false, appliedTo: null } : x)),
-              };
-            }, true)
-          }
+          onApplyFix={handleApplyFix}
+          onUndoFix={handleUndoFix}
           onOpenReportConfig={() => setActiveModal('reportConfig')}
           reportScopedRules={reportScopedRulesByCase[curCase.id] ?? []}
           opinionStyleBusy={opinionStyleBusy}
@@ -1246,39 +1278,8 @@ export const App: React.FC = () => {
           citationAuditBusy={citationAuditBusy}
           onFetchLiveLiterature={() => { void handleFetchLiveLiterature(curCase); }}
           onAuditCitations={() => { void handleAuditCitations(curCase); }}
-          onApplyFix={(id) => {
-            const fx = curCase.fixes.find((x) => x.id === id);
-            if (!fx || fx.applied) return;
-            const check = applyFixAtOffset(curCase.detail, fx);
-            if (!check.applied) {
-              showToast(`원문에서 "${fx.orig}" 부분을 찾지 못해 반영할 수 없습니다.`);
-              return;
-            }
-            updateCurCase((p) => {
-              const target = p.fixes.find((x) => x.id === id);
-              if (!target || target.applied) return p;
-              const { nextDetail, applied } = applyFixAtOffset(p.detail, target);
-              if (!applied) return p;
-              return {
-                ...p,
-                originalDetail: p.originalDetail ?? p.detail,
-                detail: nextDetail,
-                customDetailEdited: true,
-                fixes: p.fixes.map((x) => (x.id === id ? { ...x, applied: true, appliedTo: target.sugg } : x)),
-              };
-            }, true);
-          }}
-          onUndoFix={(id) =>
-            updateCurCase((p) => {
-              const fx = p.fixes.find((x) => x.id === id);
-              if (!fx) return p;
-              return {
-                ...p,
-                detail: fx.applied ? undoFixAtOffset(p.detail, fx) : p.detail,
-                fixes: p.fixes.map((x) => (x.id === id ? { ...x, applied: false, dictAdded: false, appliedTo: null } : x)),
-              };
-            }, true)
-          }
+          onApplyFix={handleApplyFix}
+          onUndoFix={handleUndoFix}
           onApplyAllFixes={() => {
             updateCurCase((p) => {
               let nextDetail = p.detail;

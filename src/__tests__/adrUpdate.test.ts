@@ -21,7 +21,9 @@ import {
   isValidIsoDate,
   isValidDrugDate,
   parseAdrUpdateResponse,
+  rebaseFixesForDetailEdit,
   undoFixAtOffset,
+  undoFixAtOffsetResult,
 } from '../utils/adrUpdate';
 
 test('서로 다른 체중은 확인을 요청하고 기존 값을 유지한다', () => {
@@ -746,4 +748,23 @@ test('KAERS 공식 결과·중대성 문자열 정규화 및 원문 명시 2자�
     ],
   });
   expect(badMonthWarnings.some((w) => w.includes('유효하지 않습니다'))).toBe(true);
+});
+
+test('본문 앞부분 편집 후 fix 오프셋을 재계산하고 되돌리기 실패 시 undone:false를 반환한다', () => {
+  const original = '중단햇고 이후 회복되었고 다시 중단햇고 종료함.';
+  const fixes = buildFixSuggestionsFromDiff(original, undefined, [
+    { orig: '중단햇고', sugg: '중단하였고', type: 'spell', desc: '맞춤법' },
+  ]);
+  expect(fixes.map((f) => f.offset)).toEqual([0, 17]);
+
+  const edited = `[추가] ${original}`;
+  const rebased = rebaseFixesForDetailEdit(original, edited, fixes);
+  expect(rebased.map((f) => f.offset)).toEqual([5, 22]);
+
+  const secondApplied = applyFixAtOffset(edited, rebased[1]);
+  expect(secondApplied.applied).toBe(true);
+  expect(secondApplied.nextDetail).toBe('[추가] 중단햇고 이후 회복되었고 다시 중단하였고 종료함.');
+
+  const missingUndo = undoFixAtOffsetResult('[추가] 전혀 다른 본문', { ...rebased[1], applied: true, appliedTo: rebased[1].sugg });
+  expect(missingUndo).toEqual({ nextDetail: '[추가] 전혀 다른 본문', undone: false });
 });

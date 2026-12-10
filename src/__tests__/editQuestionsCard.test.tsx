@@ -358,3 +358,26 @@ test('dock renders expanded by default with 접기 pill and preserves aria-label
   expect(expandBtn).toHaveAttribute('aria-expanded', 'false');
   expect(expandBtn).toHaveTextContent('확인 질문 1/2 펼치기');
 });
+
+test('defaultCollapsed keeps full panel list collapsed with summary count until expanded', () => {
+  const q1: EditQuestionItem = { ...question, id: 'q1', question: '첫 번째 확인 질문?', status: 'answered', resolved: true, selectedOption: '선택' };
+  const q2: EditQuestionItem = { ...question, id: 'q2', question: '두 번째 확인 질문?' };
+  render(
+    <EditQuestionsCard
+      items={[q1, q2]}
+      collapsible
+      defaultCollapsed
+      editBusy={false}
+      onAnswerEditQuestion={vi.fn()}
+    />
+  );
+  const toggleBtn = screen.getByRole('button', { name: '질문 펼치기' });
+  expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+  expect(toggleBtn).toHaveTextContent('확인 질문 2건 (선택·응답 1/2)');
+  expect(screen.getByText('첫 번째 확인 질문?')).not.toBeVisible();
+
+  fireEvent.click(toggleBtn);
+  expect(screen.getByRole('button', { name: '질문 접기' })).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByText('첫 번째 확인 질문?')).toBeVisible();
+  expect(screen.getByText('두 번째 확인 질문?')).toBeVisible();
+});

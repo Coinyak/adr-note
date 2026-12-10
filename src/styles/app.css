@@ -1204,6 +1204,13 @@
   .a4-clarification-dock .edit-questions:has(.eq-collapse) .eq-q-head { padding-right: 76px; }
   .a4-clarification-dock .edit-questions:has(.eq-collapse[aria-expanded="false"]) { width: max-content; margin: 0 auto; padding: 0; border: 0; background: transparent; box-shadow: none; overflow: visible; }
   .eq-collapse[aria-expanded="false"] { float: none; background: var(--surface); color: var(--ink); border-color: var(--border-strong); box-shadow: 0 4px 12px rgba(15, 23, 42, .14); }
+  .eq-collapse.is-summary {
+    float: none; width: 100%; justify-content: space-between;
+    border-radius: 8px; height: auto; min-height: 28px; padding: 6px 10px;
+    box-shadow: none; font-size: 11.5px; color: var(--ink);
+  }
+  .eq-collapse.is-summary[aria-expanded="true"] { margin-bottom: 8px; }
+  .edit-questions:has(.eq-collapse.is-summary) .eq-q-head { padding-right: 0; }
   .eq-list { display: flex; flex-direction: column; gap: 10px; }
   .eq-item {
     display: flex; flex-direction: column; gap: 6px;

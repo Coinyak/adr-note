@@ -18,6 +18,7 @@ import {
   isEndBeforeStart,
   isPlaceholderText,
   isValidDrugDate,
+  rebaseFixesForDetailEdit,
 } from '../utils/adrUpdate';
 import { shortNaranjoScore, shortWhoLabel } from '../utils/evalChecklist';
 import {
@@ -266,6 +267,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const writingNotes = curCase.writingNotes ?? EMPTY_WRITING_NOTES;
   const writingBodyVisible = curStep === 1 && reportConfig.sections.detail;
 
+  const lastEmittedDetailRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (titleRef.current && document.activeElement !== titleRef.current) {
       if (titleRef.current.textContent !== curCase.title) {
@@ -275,8 +278,13 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   }, [curCase.id, curCase.title]);
 
   useEffect(() => {
-    if (detailRef.current) {
-      if (detailRef.current.textContent !== displayedDetail) {
+    if (detailRef.current && !composingRef.current) {
+      if (lastEmittedDetailRef.current === displayedDetail) {
+        lastEmittedDetailRef.current = null;
+        return;
+      }
+      const currentDomText = detailRef.current.innerText ?? detailRef.current.textContent ?? '';
+      if (currentDomText !== displayedDetail) {
         detailRef.current.textContent = displayedDetail;
       }
     }
@@ -296,6 +304,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   });
   useEffect(() => {
     const latest = latestCaseTextRef.current;
+    composingRef.current = false;
+    lastEmittedDetailRef.current = null;
     if (titleRef.current) titleRef.current.textContent = latest.title;
     if (detailRef.current) detailRef.current.textContent = latest.detail;
     if (opinionRef.current) opinionRef.current.textContent = latest.opinion;
@@ -421,7 +431,15 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
           aiCausalityNote: undefined,
         };
       }
-      return { ...p, detail: text, customDetailEdited: true, editQuestionItems: reconcileClarificationsForDocumentChange(normalizeClarificationQuestions(p.editQuestionItems, p.editQuestions), p.detail, text).questions, clarificationCoverage: undefined, clarificationEnding: undefined };
+      return {
+        ...p,
+        detail: text,
+        customDetailEdited: true,
+        fixes: rebaseFixesForDetailEdit(p.detail, text, p.fixes),
+        editQuestionItems: reconcileClarificationsForDocumentChange(normalizeClarificationQuestions(p.editQuestionItems, p.editQuestions), p.detail, text).questions,
+        clarificationCoverage: undefined,
+        clarificationEnding: undefined,
+      };
     }, pushUndo);
   };
   const rubyMode = curStep >= 2 && showRuby && visibleFixes.length > 0 && !editingDetailRaw;
@@ -1103,11 +1121,13 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
               onCompositionEnd={(e) => {
                 composingRef.current = false;
                 const txt = e.currentTarget.innerText ?? e.currentTarget.textContent ?? '';
+                lastEmittedDetailRef.current = txt;
                 commitDisplayedDetail(txt);
               }}
               onInput={(e) => {
                 if (composingRef.current) return;
                 const txt = e.currentTarget.innerText ?? e.currentTarget.textContent ?? '';
+                lastEmittedDetailRef.current = txt;
                 commitDisplayedDetail(txt);
               }}
               onFocus={() => {
@@ -1115,6 +1135,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                 setDetailFocused(true);
               }}
               onBlur={(e) => {
+                composingRef.current = false;
+                lastEmittedDetailRef.current = null;
                 const txt = e.currentTarget.innerText ?? e.currentTarget.textContent ?? '';
                 if (txt !== displayedDetail) commitDisplayedDetail(txt, true);
                 setDetailFocused(false);
