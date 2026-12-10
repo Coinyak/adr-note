@@ -184,6 +184,38 @@ describe('stageReasoningEffort', () => {
       model: 'gemma4:31b',
       effort: 'high',
     });
+
+    // 이미지 첨부 시 배너도 이미지 미지원 CLI(claudeCli)를 건너뛰고 실제 전송될 제공자 모델을 표시한다.
+    expect(resolveWorkBannerConfig({
+      llmConfig: { ...BASE_LLM, provider: 'auto', model: '', reasoningEffort: 'low' },
+      providerStatuses: [
+        availableStatus('claudeCli', ['claude-sonnet-4']),
+        availableStatus('geminiApi', ['gemini-2.5-flash']),
+      ],
+      stage: 'write',
+      hasImages: true,
+    })).toEqual({
+      model: 'gemini-2.5-flash',
+      effort: 'low',
+    });
+
+    // visibleModels.antigravityCli가 비어 있지 않으면 감지 목록보다 우선해 허용 티어만 고른다.
+    expect(resolveWorkBannerConfig({
+      llmConfig: {
+        ...BASE_LLM,
+        provider: 'auto',
+        model: '',
+        reasoningEffort: 'low',
+        visibleModels: { antigravityCli: ['gemini-4-hydrogen-medium'] },
+      },
+      providerStatuses: [
+        availableStatus('antigravityCli', ['gemini-4-hydrogen-medium', 'gemini-4-hydrogen-low']),
+      ],
+      stage: 'write',
+    })).toEqual({
+      model: 'gemini-4-hydrogen-medium',
+      effort: 'medium',
+    });
   });
 
   test('keeps TS effort model prefixes synchronized with Rust request.rs', () => {

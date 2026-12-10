@@ -1029,15 +1029,23 @@ describe('useAiWorkflow', () => {
   });
 
   test('non-clinical chat resolves auto reasoningEffort via stageReasoningEffort instead of forwarding raw auto', async () => {
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
-      ok: true,
-      data: { reply: '일반 응답입니다.', providerUsed: 'openAiApi', modelUsed: 'gpt-6.2-sol', phiMasked: false },
-    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    const pending = deferred<Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>>();
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockImplementation(() => pending.promise);
     const { result } = setup({
+      chatScope: 'review',
       llmConfig: { ...baseLlmConfig, provider: 'openAiApi', model: 'gpt-6.2-sol', reasoningEffort: 'auto' },
     });
+    let run!: ReturnType<typeof result.current.handleSendChat>;
+    act(() => {
+      run = result.current.handleSendChat('오늘 날씨 좋네', []);
+    });
+    expect(result.current.pendingMascotWork.map((w) => w.effort)).toEqual(['low']);
     await act(async () => {
-      await result.current.handleSendChat('오늘 날씨 좋네', []);
+      pending.resolve({
+        ok: true,
+        data: { reply: '일반 응답입니다.', providerUsed: 'openAiApi', modelUsed: 'gpt-6.2-sol', phiMasked: false },
+      } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+      await run;
     });
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0][0].config.reasoningEffort).toBe('low');

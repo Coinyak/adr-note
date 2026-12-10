@@ -128,7 +128,7 @@ function reasoningEffortHint(
   return reasoningEffortNote(llmConfig.reasoningEffort);
 }
 
-type MascotWork = { activity: MascotActivity; controller: AbortController; lines?: string[]; stage?: AiStage } &
+type MascotWork = { activity: MascotActivity; controller: AbortController; lines?: string[]; stage?: AiStage; hasImages?: boolean } &
   ({ threadId: string; caseId?: string } | { caseId: string });
 export type PendingMascotWork = MascotWork & { startedAt: number; model?: string; effort?: string };
 
@@ -259,7 +259,7 @@ export function useAiWorkflow({
           ? 'review'
           : work.activity === 'edit' ? 'edit' : 'write'
     );
-    const snapshot = resolveWorkBannerConfig({ llmConfig, providerStatuses, stage });
+    const snapshot = resolveWorkBannerConfig({ llmConfig, providerStatuses, stage, hasImages: work.hasImages });
     const startedWork: PendingMascotWork = {
       ...work,
       startedAt: Date.now(),
@@ -1273,14 +1273,14 @@ export function useAiWorkflow({
     // 인용문·현재 보고서를 가리키는 질문은 의학 용어 포함 여부와 무관하게 문서 맥락을 유지한다.
     const caseContextQuestion = intent === 'question' && refersToCase;
     const activity = intent !== 'report' || readOnlyRequest ? 'answer' : effectiveScope === 'write' ? 'draft' : effectiveScope;
-    const rawMascotStage = intent === 'report' ? effectiveScope : chatScope;
-    const mascotStage: AiStage = rawMascotStage === 'ask' ? 'write' : rawMascotStage;
+    const mascotStage: AiStage = intent === 'report' && !readOnlyRequest ? effectiveScope : 'write';
     const controller = new AbortController();
     const stopMascotWork = startMascotWork({
       threadId,
       caseId: targetCaseId,
       activity,
       stage: mascotStage,
+      hasImages: imagesBase64.length > 0,
       controller,
     });
     try {

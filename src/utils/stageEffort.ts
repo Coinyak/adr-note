@@ -186,9 +186,10 @@ export function resolveWorkBannerConfig(params: {
   llmConfig: LlmConfig;
   providerStatuses: ProviderStatus[];
   stage: AiStage;
+  hasImages?: boolean;
 }): { model: string; effort: string } {
-  const { llmConfig, providerStatuses, stage } = params;
-  const effectiveConfig = resolveEffectiveProviderConfig(llmConfig, providerStatuses);
+  const { llmConfig, providerStatuses, stage, hasImages = false } = params;
+  const effectiveConfig = resolveEffectiveProviderConfig(llmConfig, providerStatuses, hasImages);
   const effectiveProvider = effectiveConfig.provider;
   const stageEffort = stageReasoningEffort(llmConfig.reasoningEffort, stage);
   const directModel = effectiveConfig.model?.trim() ?? '';
@@ -211,9 +212,10 @@ export function resolveWorkBannerConfig(params: {
   }
 
   const detectedAgy = providerStatuses.find((status) => status.id === 'antigravityCli')?.models ?? [];
-  const availableAgy = Array.from(
-    new Set([...(llmConfig.visibleModels?.antigravityCli ?? []), ...detectedAgy]),
-  );
+  const visibleAgy = (llmConfig.visibleModels?.antigravityCli ?? [])
+    .map((model) => model.trim())
+    .filter(Boolean);
+  const availableAgy = visibleAgy.length > 0 ? visibleAgy : detectedAgy;
   const effectiveModel = effectiveAntigravityModel(configuredModel, stageEffort, availableAgy);
   const effectiveSuffix = findAntigravitySuffix(effectiveModel);
   return {
