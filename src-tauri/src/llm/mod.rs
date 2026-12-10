@@ -85,6 +85,62 @@ impl Default for LlmConfig {
     }
 }
 
+pub(super) fn is_ollama_cloud_tag(model: &str) -> bool {
+    let lower = model.trim().to_ascii_lowercase();
+    lower.ends_with(":cloud") || lower.ends_with("-cloud")
+}
+
+pub(super) fn is_ollama_embedding_model(model: &str) -> bool {
+    let lower = model.trim().to_ascii_lowercase();
+    let name = lower.rsplit('/').next().unwrap_or(lower.as_str());
+    name.contains("embed")
+        || name.starts_with("bge-")
+        || name.starts_with("bge:")
+        || name.starts_with("all-minilm")
+        || name.starts_with("paraphrase-multilingual")
+}
+
+pub(super) fn is_ollama_vision_model(model: &str) -> bool {
+    if is_ollama_embedding_model(model) {
+        return false;
+    }
+    let lower = model.trim().to_ascii_lowercase();
+    let name = lower.rsplit('/').next().unwrap_or(lower.as_str());
+    if name == "qwen2.5vl"
+        || [
+            "vision",
+            "-vl",
+            "_vl",
+            ":vl",
+            "vl-",
+            "vl:",
+            "llava",
+            "bakllava",
+            "moondream",
+            "minicpm-v",
+            "pixtral",
+            "internvl",
+            "multimodal",
+            "omni",
+        ]
+        .iter()
+        .any(|token| name.contains(token))
+    {
+        return true;
+    }
+    if name.starts_with("llama4")
+        || name.starts_with("gemma4")
+        || name.starts_with("mistral-small3.1")
+        || name.starts_with("mistral-small3.2")
+        || name.starts_with("qwen3.5")
+    {
+        return true;
+    }
+    name.starts_with("gemma3")
+        && !name.starts_with("gemma3:1b")
+        && !name.starts_with("gemma3:270m")
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LlmChatRequest {
@@ -99,6 +155,8 @@ pub struct LlmChatRequest {
     pub proofread: bool,
     #[serde(default)]
     pub allow_cloud_images: bool,
+    #[serde(default)]
+    pub inject_stream_review_brief: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -170,9 +228,9 @@ pub fn build_cli_args_with_options(
                 args.push("--model".into());
                 args.push(m.into());
             }
-            // Claude Code CLI는 `--effort <low|medium|high|xhigh|max>`를 지원한다.
-            // 빈 값·auto는 CLI 기본값을 쓰도록 넘기지 않는다.
-            if matches!(effort, "low" | "medium" | "high" | "xhigh" | "max") {
+            // Claude Code CLI는 `--effort <low|medium|high>`를 전달한다.
+            // 빈 값·auto·미사용 값은 CLI 기본값을 쓰도록 넘기지 않는다.
+            if matches!(effort, "low" | "medium" | "high") {
                 args.push("--effort".into());
                 args.push(effort.into());
             }
@@ -244,7 +302,7 @@ pub(super) fn build_antigravity_args_with_available(
         args.push(m.clone());
     }
     if !antigravity_model_has_effort_suffix(raw_model)
-        && matches!(effort, "low" | "medium" | "high" | "xhigh" | "max")
+        && matches!(effort, "low" | "medium" | "high")
     {
         args.push("--effort".into());
         args.push(effort.into());
@@ -266,7 +324,7 @@ pub(super) fn antigravity_tier_model(
         return m.to_string();
     };
     let requested = match effort.trim() {
-        effort @ ("low" | "medium" | "high" | "xhigh" | "max") => effort,
+        effort @ ("low" | "medium" | "high") => effort,
         _ => return m.to_string(),
     };
     if suffix.trim_start_matches('-') == requested {
@@ -753,7 +811,7 @@ mod tests {
 
     #[test]
     fn passes_reasoning_effort_to_claude_cli_before_the_prompt_terminator() {
-        for effort in ["low", "medium", "high", "xhigh", "max"] {
+        for effort in ["low", "medium", "high"] {
             let (_, args) =
                 build_cli_args_with_options(&ProviderKind::ClaudeCli, "prompt", "", effort)
                     .unwrap();
@@ -766,7 +824,7 @@ mod tests {
             assert_eq!(args[position + 3], "prompt");
         }
 
-        for effort in ["", "auto"] {
+        for effort in ["", "auto", "xhigh", "max"] {
             let (_, args) =
                 build_cli_args_with_options(&ProviderKind::ClaudeCli, "prompt", "", effort)
                     .unwrap();
@@ -877,6 +935,7 @@ mod tests {
             images_base64: vec!["iVBORw0KGgo=".into()],
             proofread: false,
             allow_cloud_images: false,
+            inject_stream_review_brief: None,
         };
         let err = rt.block_on(send_llm_chat(req, None)).unwrap_err();
         assert!(err.contains("이미지"));
@@ -906,6 +965,7 @@ mod tests {
             images_base64: vec!["iVBORw0KGgo=".into()],
             proofread: false,
             allow_cloud_images: false,
+            inject_stream_review_brief: None,
         };
         let agy_err = rt.block_on(send_llm_chat(agy_blocked, None)).unwrap_err();
         assert!(agy_err.contains("확인 창"));

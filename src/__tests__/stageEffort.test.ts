@@ -216,6 +216,30 @@ describe('stageReasoningEffort', () => {
       model: 'gemini-4-hydrogen-medium',
       effort: 'medium',
     });
+    // Ollama 임베딩 전용 모델은 기본 선택에서 건너뛰고, 이미지 첨부 시 비전 모델이 없으면 ollamaLocal을 선택하지 않는다.
+    expect(resolveEffectiveProviderConfig(
+      { ...BASE_LLM, provider: 'auto', model: '' },
+      [availableStatus('ollamaLocal', ['nomic-embed-text:latest', 'qwen2.5:14b'])],
+      false,
+    )).toMatchObject({ provider: 'ollamaLocal', model: 'qwen2.5:14b' });
+
+    expect(resolveEffectiveProviderConfig(
+      { ...BASE_LLM, provider: 'auto', model: '' },
+      [
+        availableStatus('ollamaLocal', ['qwen2.5:14b', 'qwen3-vl:235b-cloud']),
+        availableStatus('geminiApi', ['gemini-2.5-flash']),
+      ],
+      true,
+    )).toMatchObject({ provider: 'geminiApi', model: 'gemini-2.5-flash' });
+
+    expect(resolveEffectiveProviderConfig(
+      { ...BASE_LLM, provider: 'auto', model: '' },
+      [
+        availableStatus('ollamaLocal', ['qwen2.5:14b', 'qwen2.5vl:7b']),
+        availableStatus('geminiApi', ['gemini-2.5-flash']),
+      ],
+      true,
+    )).toMatchObject({ provider: 'ollamaLocal', model: 'qwen2.5vl:7b' });
   });
 
   test('keeps TS effort model prefixes synchronized with Rust request.rs', () => {
@@ -223,8 +247,8 @@ describe('stageReasoningEffort', () => {
     const rustAnthropic = Array.from(anthropicBlock.matchAll(/"([^"]+)"/g), (m) => m[1]);
     expect(rustAnthropic).toEqual([...ANTHROPIC_EFFORT_MODEL_PREFIXES]);
 
-    const openAiBlock = requestRsSource.match(/if matches!\(effort,\s*"low"\s*\|\s*"medium"\s*\|\s*"high"\)[\s\S]*?body_map\.insert\("reasoning_effort"/)?.[0] ?? '';
-    const rustOpenAi = Array.from(openAiBlock.matchAll(/starts_with\("([^"]+)"\)/g), (m) => m[1]);
+    const openAiBlock = requestRsSource.match(/const OPENAI_EFFORT_MODELS:\s*&\[&str\]\s*=\s*&\[([\s\S]*?)\];/)?.[1] ?? '';
+    const rustOpenAi = Array.from(openAiBlock.matchAll(/"([^"]+)"/g), (m) => m[1]);
     expect(rustOpenAi).toEqual([...OPENAI_EFFORT_MODEL_PREFIXES]);
 
     const geminiSection = requestRsSource.match(/fn gemini_thinking_config[\s\S]*?\n\}/)?.[0] ?? '';

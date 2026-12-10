@@ -1,13 +1,12 @@
-#[cfg(windows)]
-use super::discovery::proofread_mcp_names;
-use super::discovery::{detect_providers, fetch_antigravity_models, resolve_binary};
+use super::discovery::{detect_providers, fetch_antigravity_models, proofread_mcp_names, resolve_binary};
 use super::stream_progress::ApiFormat;
 use super::{
     antigravity_effort_suffix, antigravity_tier_model, build_antigravity_args_with_available,
     build_cli_args_with_options, build_ollama_chat_endpoint, cli_progress, ensure_data_url,
-    error_with_sources, load_secret, parse_data_url_image, prepare_windows_cli_stdin,
-    stream_progress, strip_data_url_prefix, validate_provider_url, LlmChatRequest,
-    LlmChatResponse, LlmConfig, ProviderKind, ProviderStatus,
+    error_with_sources, is_ollama_cloud_tag, is_ollama_embedding_model, is_ollama_vision_model,
+    load_secret, parse_data_url_image, prepare_windows_cli_stdin, stream_progress,
+    strip_data_url_prefix, validate_provider_url, LlmChatRequest, LlmChatResponse, LlmConfig,
+    ProviderKind, ProviderStatus,
 };
 use crate::clinical::phi::{mask_phi_with_extras, unmask_phi};
 use base64::Engine;
@@ -272,8 +271,31 @@ pub(super) fn write_temp_images(images: &[String]) -> Result<(TempImageDir, Vec<
     Ok((guard, filenames))
 }
 
+pub(super) fn select_ollama_local_model(models: &[String], has_images: bool) -> Option<String> {
+    if has_images {
+        models
+            .iter()
+            .find(|m| !is_ollama_cloud_tag(m) && is_ollama_vision_model(m))
+            .cloned()
+    } else {
+        models
+            .iter()
+            .find(|m| !is_ollama_cloud_tag(m) && !is_ollama_embedding_model(m))
+            .cloned()
+    }
+}
+
 pub(super) fn choose_auto_provider(statuses: &[ProviderStatus], has_images: bool) -> Option<ProviderKind> {
     let is_avail = |id: &str| statuses.iter().any(|s| s.id == id && s.available);
+    let ollama_local_vision_avail = || {
+        statuses.iter().any(|s| {
+            s.id == "ollamaLocal"
+                && s.available
+                && s.models
+                    .iter()
+                    .any(|m| !is_ollama_cloud_tag(m) && is_ollama_vision_model(m))
+        })
+    };
     if has_images {
         for (id, kind) in [
             ("ollamaLocal", ProviderKind::OllamaLocal),
@@ -285,10 +307,16 @@ pub(super) fn choose_auto_provider(statuses: &[ProviderStatus], has_images: bool
             ("openRouterApi", ProviderKind::OpenRouterApi),
             ("customOpenAi", ProviderKind::CustomOpenAi),
         ] {
-            if is_avail(id) {
+            let ready = if kind == ProviderKind::OllamaLocal {
+                ollama_local_vision_avail()
+            } else {
+                is_avail(id)
+            };
+            if ready {
                 return Some(kind);
             }
         }
+        return None;
     }
     for (id, kind) in [
         ("claudeCli", ProviderKind::ClaudeCli),
@@ -318,10 +346,10 @@ pub(super) fn gemini_thinking_config(model: &str, effort: &str) -> Option<serde_
     let level = match effort.trim() {
         "low" => "low",
         "medium" => "medium",
-        "high" | "xhigh" | "max" => "high",
+        "high" => "high",
         _ => return None,
     };
-    let trimmed = model.trim();
+    let trimmed = model.trim().to_ascii_lowercase();
     if trimmed.starts_with("gemini-3")
         || trimmed.starts_with("gemini-4")
         || trimmed.starts_with("gemini-5")
@@ -444,6 +472,38 @@ fn anthropic_max_tokens(model: &str) -> u64 {
     16_384
 }
 
+const OPENAI_EFFORT_MODELS: &[&str] = &["gpt-6", "o1", "o3", "o4", "gpt-5"];
+
+pub(super) fn openai_reasoning_effort(model: &str, configured_effort: &str) -> Option<&'static str> {
+    let lower = model.trim().to_ascii_lowercase();
+    if !OPENAI_EFFORT_MODELS.iter().any(|prefix| lower.starts_with(prefix)) {
+        return None;
+    }
+    let configured = configured_effort.trim();
+    if lower.starts_with("gpt-6") && !matches!(configured, "low" | "medium" | "high") {
+        return Some("medium");
+    }
+    match configured {
+        "low" => Some("low"),
+        "medium" => Some("medium"),
+        "high" => Some("high"),
+        _ => None,
+    }
+}
+
+pub(super) fn anthropic_effort_beta_header(
+    model: &str,
+    body: &serde_json::Value,
+) -> Option<&'static str> {
+    if body.get("output_config").is_some()
+        && anthropic_model_starts_with(model, &["claude-opus-4-5"])
+    {
+        Some("effort-2025-11-24")
+    } else {
+        None
+    }
+}
+
 /// Anthropic Messages API 요청 본문을 만든다.
 ///
 /// 한국어 검토의견과 전체 `adr-update` JSON을 2,048토큰으로 자르지 않도록
@@ -484,8 +544,11 @@ pub(super) fn should_inject_stream_review_brief(
     streaming: bool,
     provider: &ProviderKind,
     masked_system: &str,
+    explicit: Option<bool>,
 ) -> bool {
-    streaming && *provider != ProviderKind::CodexCli && requests_adr_update_block(masked_system)
+    streaming
+        && *provider != ProviderKind::CodexCli
+        && explicit.unwrap_or_else(|| requests_adr_update_block(masked_system))
 }
 
 fn requests_adr_update_block(system: &str) -> bool {
@@ -525,8 +588,13 @@ pub async fn send_llm_chat(
 ) -> Result<LlmChatResponse, String> {
     let effective = if req.config.provider == ProviderKind::Auto {
         let statuses = detect_providers(&req.config).await;
-        choose_auto_provider(&statuses, !req.images_base64.is_empty()).ok_or_else(|| {
-            "연결된 AI가 없습니다. 상단 [LLM · API]에서 사용할 AI를 연결하세요.".to_string()
+        let has_images = !req.images_base64.is_empty();
+        choose_auto_provider(&statuses, has_images).ok_or_else(|| {
+            if has_images && statuses.iter().any(|s| s.available) {
+                "첨부 이미지를 처리할 수 있는 멀티모달 AI(Antigravity CLI, API 키 또는 로컬 Ollama 비전 모델)가 연결되어 있지 않습니다.".to_string()
+            } else {
+                "연결된 AI가 없습니다. 상단 [LLM · API]에서 사용할 AI를 연결하세요.".to_string()
+            }
         })?
     } else {
         req.config.provider.clone()
@@ -534,7 +602,13 @@ pub async fn send_llm_chat(
 
     validate_provider_url(&effective, &req.config)?;
 
-    let is_local = effective == ProviderKind::OllamaLocal;
+    let configured_local_model = if !req.config.model.trim().is_empty() {
+        req.config.model.trim().to_string()
+    } else {
+        preferred_visible_model(&req.config, &effective).unwrap_or_default()
+    };
+    let is_local =
+        effective == ProviderKind::OllamaLocal && !is_ollama_cloud_tag(&configured_local_model);
     let phi_active = !is_local && req.config.mask_phi_for_cloud;
     if phi_active && !req.images_base64.is_empty() && !req.allow_cloud_images {
         return Err(
@@ -557,7 +631,12 @@ pub async fn send_llm_chat(
     };
 
     let streaming = progress.is_some();
-    if should_inject_stream_review_brief(streaming, &effective, &masked_system) {
+    if should_inject_stream_review_brief(
+        streaming,
+        &effective,
+        &masked_system,
+        req.inject_stream_review_brief,
+    ) {
         masked_system.push_str(STREAM_REVIEW_BRIEF);
     }
     let report = |message: String| {
@@ -631,7 +710,6 @@ pub async fn send_llm_chat(
             crate::managed_codex::select_local(resolve_binary(&bin_name)).await
         } else { resolve_binary(&bin_name) }
             .ok_or_else(|| format!("'{bin_name}' 구독 CLI가 설치되어 있지 않습니다. 터미널에서 로그인하거나 API/Ollama를 선택하세요."))?;
-        #[cfg(windows)]
         if effective == ProviderKind::CodexCli && req.proofread {
             let names = proofread_mcp_names(&bin).await?;
             crate::codex_proofread::configure(&mut args, &req.config.reasoning_effort, &names)
@@ -768,11 +846,18 @@ pub async fn send_llm_chat(
                     if let Ok(resp) = probe.get(&tags_url).send().await {
                         if resp.status().is_success() {
                             if let Ok(json) = resp.json::<serde_json::Value>().await {
-                                first_local = json["models"]
+                                let tags: Vec<String> = json["models"]
                                     .as_array()
-                                    .and_then(|arr| arr.first())
-                                    .and_then(|m| m["name"].as_str())
-                                    .map(String::from);
+                                    .map(|arr| {
+                                        arr.iter()
+                                            .filter_map(|m| m["name"].as_str().map(String::from))
+                                            .collect()
+                                    })
+                                    .unwrap_or_default();
+                                first_local = select_ollama_local_model(
+                                    &tags,
+                                    !req.images_base64.is_empty(),
+                                );
                             }
                         }
                     }
@@ -865,19 +950,7 @@ pub async fn send_llm_chat(
                     { "role": "user", "content": user_content }
                 ]),
             );
-            let configured_effort = req.config.reasoning_effort.trim();
-            let effort = if model.starts_with("gpt-6") && !matches!(configured_effort, "low" | "medium" | "high") {
-                "medium"
-            } else {
-                configured_effort
-            };
-            if matches!(effort, "low" | "medium" | "high")
-                && (model.starts_with("gpt-6")
-                    || model.starts_with("o1")
-                    || model.starts_with("o3")
-                    || model.starts_with("o4")
-                    || model.starts_with("gpt-5"))
-            {
+            if let Some(effort) = openai_reasoning_effort(&model, &req.config.reasoning_effort) {
                 body_map.insert("reasoning_effort".into(), serde_json::json!(effort));
             }
             if streaming {
@@ -944,10 +1017,14 @@ pub async fn send_llm_chat(
                 streaming,
                 &req.config.reasoning_effort,
             );
-            let resp = client
+            let mut builder = client
                 .post("https://api.anthropic.com/v1/messages")
                 .header("x-api-key", key)
-                .header("anthropic-version", "2023-06-01")
+                .header("anthropic-version", "2023-06-01");
+            if let Some(beta) = anthropic_effort_beta_header(&model, &body) {
+                builder = builder.header("anthropic-beta", beta);
+            }
+            let resp = builder
                 .json(&body)
                 .send()
                 .await
@@ -1022,10 +1099,11 @@ pub async fn send_llm_chat(
 #[cfg(test)]
 mod tests {
     use super::{
-        build_anthropic_request_body, gemini_thinking_config, ollama_local_options,
-        should_inject_stream_review_brief,
+        anthropic_effort_beta_header, build_anthropic_request_body, choose_auto_provider,
+        gemini_thinking_config, ollama_local_options, openai_reasoning_effort,
+        select_ollama_local_model, should_inject_stream_review_brief,
     };
-    use crate::llm::ProviderKind;
+    use crate::llm::{ProviderKind, ProviderStatus};
 
     #[test]
     fn raises_anthropic_max_tokens_and_maps_effort_only_for_supported_models() {
@@ -1089,12 +1167,14 @@ mod tests {
         assert!(should_inject_stream_review_brief(
             true,
             &ProviderKind::ClaudeCli,
-            edit_prompt
+            edit_prompt,
+            None
         ));
         assert!(should_inject_stream_review_brief(
             true,
             &ProviderKind::AnthropicApi,
-            review_prompt
+            review_prompt,
+            None
         ));
 
         // 읽기 전용·일반 질문은 `adr-update`를 언급해도 JSON 블록을 요구하지 않는다.
@@ -1102,25 +1182,43 @@ mod tests {
         assert!(!should_inject_stream_review_brief(
             true,
             &ProviderKind::ClaudeCli,
-            read_only
+            read_only,
+            None
         ));
         let question = "약물·이상반응에 관한 일반 질문이다. 첫 문장부터 바로 본론을 말한다.";
         assert!(!should_inject_stream_review_brief(
             true,
             &ProviderKind::ClaudeCli,
-            question
+            question,
+            None
+        ));
+
+        // 명시 플래그는 프롬프트 문자열 패턴보다 우선한다.
+        assert!(!should_inject_stream_review_brief(
+            true,
+            &ProviderKind::ClaudeCli,
+            edit_prompt,
+            Some(false)
+        ));
+        assert!(should_inject_stream_review_brief(
+            true,
+            &ProviderKind::ClaudeCli,
+            question,
+            Some(true)
         ));
 
         // 비스트리밍과 Codex CLI에는 붙이지 않는다.
         assert!(!should_inject_stream_review_brief(
             false,
             &ProviderKind::ClaudeCli,
-            edit_prompt
+            edit_prompt,
+            Some(true)
         ));
         assert!(!should_inject_stream_review_brief(
             true,
             &ProviderKind::CodexCli,
-            edit_prompt
+            edit_prompt,
+            Some(true)
         ));
     }
 
@@ -1130,8 +1228,15 @@ mod tests {
         assert_eq!(low["thinkingLevel"], "low");
         assert_eq!(low["includeThoughts"], false);
 
-        let high = gemini_thinking_config("gemini-4-hydrogen", "xhigh").unwrap();
+        let high = gemini_thinking_config("gemini-4-hydrogen", "high").unwrap();
         assert_eq!(high["thinkingLevel"], "high");
+
+        let mixed_case = gemini_thinking_config("Gemini-3-Pro-Preview", "medium").unwrap();
+        assert_eq!(mixed_case["thinkingLevel"], "high");
+        assert_eq!(
+            gemini_thinking_config("Gemini-2.5-Flash", "low").unwrap()["thinkingBudget"],
+            1024
+        );
 
         let gemini3_pro_med = gemini_thinking_config("gemini-3-pro-preview", "medium").unwrap();
         assert_eq!(gemini3_pro_med["thinkingLevel"], "high");
@@ -1142,6 +1247,8 @@ mod tests {
 
         assert!(gemini_thinking_config("gemini-4-hydrogen", "").is_none());
         assert!(gemini_thinking_config("gemini-4-hydrogen", "auto").is_none());
+        assert!(gemini_thinking_config("gemini-4-hydrogen", "xhigh").is_none());
+        assert!(gemini_thinking_config("gemini-4-hydrogen", "max").is_none());
 
         // thinkingConfig를 지원하지 않는 구모델에는 아무 값도 보내지 않는다.
         assert!(gemini_thinking_config("gemini-2.0-flash", "low").is_none());
@@ -1171,6 +1278,89 @@ mod tests {
         }
         assert!(
             ollama_local_options(&ProviderKind::OllamaCloud, "gemma4:31b", 50_000).is_none()
+        );
+    }
+
+    #[test]
+    fn matches_openai_effort_and_anthropic_beta_header_case_insensitively() {
+        assert_eq!(openai_reasoning_effort("GPT-6.2-sol", "auto"), Some("medium"));
+        assert_eq!(openai_reasoning_effort("GPT-6.2-sol", "low"), Some("low"));
+        assert_eq!(openai_reasoning_effort("O3-mini", "high"), Some("high"));
+        assert_eq!(openai_reasoning_effort("gpt-4o", "high"), None);
+
+        let user = serde_json::json!("합성 요청");
+        let opus45 = build_anthropic_request_body("Claude-Opus-4-5-20251101", "sys", &user, false, "high");
+        assert_eq!(
+            anthropic_effort_beta_header("Claude-Opus-4-5-20251101", &opus45),
+            Some("effort-2025-11-24")
+        );
+        let sonnet55 = build_anthropic_request_body("claude-sonnet-5-5", "sys", &user, false, "high");
+        assert_eq!(anthropic_effort_beta_header("claude-sonnet-5-5", &sonnet55), None);
+    }
+
+    #[test]
+    fn skips_ollama_embedding_and_text_only_models_appropriately() {
+        let tags = vec![
+            "nomic-embed-text:latest".to_string(),
+            "qwen3-vl:235b-cloud".to_string(),
+            "qwen2.5:14b".to_string(),
+            "qwen2.5vl:7b".to_string(),
+        ];
+        assert_eq!(select_ollama_local_model(&tags, false).as_deref(), Some("qwen2.5:14b"));
+        assert_eq!(select_ollama_local_model(&tags, true).as_deref(), Some("qwen2.5vl:7b"));
+
+        let cloud_tag_only_vision = ProviderStatus {
+            id: "ollamaLocal".into(),
+            label: "Ollama".into(),
+            category: "ollama".into(),
+            installed: true,
+            authenticated: None,
+            available: true,
+            detail: "ok".into(),
+            models: vec!["qwen2.5:14b".into(), "qwen3-vl:235b-cloud".into()],
+        };
+        assert_eq!(choose_auto_provider(&[cloud_tag_only_vision], true), None);
+
+        let text_only = ProviderStatus {
+            id: "ollamaLocal".into(),
+            label: "Ollama".into(),
+            category: "ollama".into(),
+            installed: true,
+            authenticated: None,
+            available: true,
+            detail: "ok".into(),
+            models: vec!["nomic-embed-text:latest".into(), "qwen2.5:14b".into()],
+        };
+        let gemini_api = ProviderStatus {
+            id: "geminiApi".into(),
+            label: "Gemini".into(),
+            category: "api_key".into(),
+            installed: true,
+            authenticated: None,
+            available: true,
+            detail: "ok".into(),
+            models: vec!["gemini-2.5-flash".into()],
+        };
+        assert_eq!(choose_auto_provider(&[text_only.clone(), gemini_api.clone()], false), Some(ProviderKind::GeminiApi));
+        assert_eq!(choose_auto_provider(&[text_only], true), None);
+        assert_eq!(
+            choose_auto_provider(
+                &[
+                    ProviderStatus {
+                        id: "ollamaLocal".into(),
+                        label: "Ollama".into(),
+                        category: "ollama".into(),
+                        installed: true,
+                        authenticated: None,
+                        available: true,
+                        detail: "ok".into(),
+                        models: vec!["qwen2.5:14b".into()],
+                    },
+                    gemini_api,
+                ],
+                true,
+            ),
+            Some(ProviderKind::GeminiApi)
         );
     }
 }

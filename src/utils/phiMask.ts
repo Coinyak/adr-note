@@ -1,4 +1,5 @@
 import type { AdrCase, LlmConfig, PhiMaskItem, PhiMaskResult, ProviderStatus } from '../types/adr';
+import { isOllamaCloudTag, resolveEffectiveProviderConfig } from './stageEffort';
 
 const GENERIC_NON_NAMES = new Set([
   '미상',
@@ -323,30 +324,19 @@ export function unmaskPhiLocal(text: string, tokens: Record<string, string>): st
   return restored;
 }
 
-const DEFAULT_PROVIDER_ORDER = [
-  'ollamaLocal',
-  'ollamaCloud',
-  'openAiApi',
-  'codexCli',
-  'anthropicApi',
-  'claudeCli',
-  'antigravityCli',
-  'geminiApi',
-  'geminiCli',
-  'openRouterApi',
-  'customOpenAi',
-];
-
-const supportsImages = (id: string) => id === 'antigravityCli' || !id.endsWith('Cli');
-
 export function isCloudPhiConfirmNeeded(config: LlmConfig, statuses: ProviderStatus[], hasImages = false): boolean {
   if (!config.maskPhiForCloud) return false;
   if (!config.confirmPhiBeforeSend && !hasImages) return false;
-  if (config.provider === 'ollamaLocal') return false;
+  if (config.provider === 'ollamaLocal') {
+    const visibleFirst = (config.visibleModels?.ollamaLocal ?? []).map((m) => m.trim()).find(Boolean) ?? '';
+    const configured = config.model.trim() || visibleFirst;
+    return isOllamaCloudTag(configured);
+  }
   if (config.provider === 'auto') {
-    const order = Array.from(new Set([...(config.fallbackOrder || []), ...DEFAULT_PROVIDER_ORDER]));
-    const firstId = order.find((id) => (!hasImages || supportsImages(id)) && statuses.some((s) => s.id === id && s.available));
-    if (firstId === 'ollamaLocal') return false;
+    const effective = resolveEffectiveProviderConfig(config, statuses, hasImages);
+    if (effective.provider === 'ollamaLocal' && !isOllamaCloudTag(effective.model)) {
+      return false;
+    }
   }
   return true;
 }

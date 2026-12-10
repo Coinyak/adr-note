@@ -6,7 +6,6 @@ pub mod llm;
 pub mod mcp;
 mod managed_codex;
 mod background_process;
-#[cfg(any(windows, test))]
 mod codex_proofread;
 pub mod storage;
 
