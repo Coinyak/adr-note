@@ -11,7 +11,7 @@
 
 ## 검증 방법
 
-합성 HTTP 서버는 로컬 `127.0.0.1`에서 chunked NDJSON을 보내고, 모의 CLI는 임시 폴더의 `claude.cmd`가 Node 스크립트로 Claude stream-json 이벤트를 출력한다. 두 경로 모두 앱이 쓰는 `send_llm_chat`을 직접 호출하고, 진행 채널과 취소 watch를 실제 명령과 같은 방식으로 연결했다. 환자 정보·실제 EMR·API 키는 쓰지 않았다.
+합성 HTTP 서버는 로컬 `127.0.0.1`에서 chunked NDJSON을 보내고, 모의 CLI는 임시 폴더의 `claude.cmd`가 Node 스크립트로 Claude stream-json 이벤트를 출력한다. CLI 시험은 Windows에서 실행한다. 무응답 시험은 모의 HTTP의 첫 진행 메시지 또는 CLI의 시작 표식을 확인한 뒤 대기 시간을 잰다. 두 경로 모두 앱이 쓰는 `send_llm_chat`을 직접 호출하고, 진행 채널과 취소 watch를 실제 명령과 같은 방식으로 연결했다. 환자 정보·실제 EMR·API 키는 쓰지 않았다.
 
 실행 명령(테스트는 기본 검사에서 제외되며 수동으로 실행한다):
 
@@ -57,3 +57,5 @@ cargo test --test llm_wait_validation -- --ignored --nocapture --test-threads=1
 - 실제 상용 제공자(OpenAI·Anthropic·Gemini·Ollama Cloud)의 네트워크 지연과 할당량 오류는 호출하지 않았다.
 - 실제 Windows 설치본 WebView2 화면에서 진행 카드와 중단 버튼의 표시는 확인하지 않았다. 이번 검증은 Rust 호출 경로와 진행 채널 메시지까지다.
 - TCP 연결 자체가 10초에 실패하는 경우는 코드 경로로 확인했으며, 블랙홀 주소를 사용한 실측은 하지 않았다.
+
+PR #92 후속 검토에서 HTTP 스트림의 첫 진행 메시지와 Windows 모의 CLI 시작 표식을 확인한 뒤 무응답 구간을 재도록 보강했다. Windows 11에서 수동 하네스 4건을 다시 실행했다. HTTP 지연 12.007초, 느린 진행 2.805초, HTTP 중단 약 0.28ms, CLI 중단 약 1.47ms였고 중단 직후 새 요청과 CLI 자식 종료 표식 검사도 통과했다.

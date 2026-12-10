@@ -2,6 +2,7 @@ use adr_note_lib::llm::{send_llm_chat, LlmChatRequest, LlmChatResponse, LlmConfi
 use serde_json::json;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+#[cfg(windows)]
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -18,6 +19,7 @@ fn ollama_config(port: u16) -> LlmConfig {
     }
 }
 
+#[cfg(windows)]
 fn cli_config() -> LlmConfig {
     LlmConfig {
         provider: ProviderKind::ClaudeCli,
@@ -55,6 +57,16 @@ fn progress_channel() -> (Channel<String>, Arc<Mutex<Vec<String>>>) {
         Ok(())
     });
     (channel, messages)
+}
+
+async fn wait_until(mut ready: impl FnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !ready() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("mock produced its first event");
 }
 
 fn read_request(stream: &mut TcpStream) {
@@ -115,6 +127,7 @@ fn spawn_http(script: HttpScript) -> (u16, std::thread::JoinHandle<bool>) {
     let port = listener.local_addr().expect("local addr").port();
     let handle = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().expect("accept");
+        stream.set_read_timeout(Some(Duration::from_secs(5))).expect("request timeout");
         read_request(&mut stream);
         std::thread::sleep(script.header_delay);
         let disconnect = stream
@@ -219,14 +232,16 @@ async fn http_stall_is_cancelled_and_the_next_request_succeeds() {
         ],
         probe_after_first_chunk: true,
     });
-    let (channel, _messages) = progress_channel();
+    let (channel, messages) = progress_channel();
     let (cancel, cancelled) = watch::channel(false);
-    let call = tokio::spawn(send_with_cancel(
+    let mut call = tokio::spawn(send_with_cancel(
         request(ollama_config(port)),
         Some(channel),
         cancelled,
     ));
-    tokio::time::sleep(Duration::from_millis(10_500)).await;
+    wait_until(|| messages.lock().expect("progress sink").iter().any(|line| line.contains("작성 중"))).await;
+    assert!(tokio::time::timeout(Duration::from_millis(10_500), &mut call).await.is_err(),
+        "request ended while the mock was silent");
     let cancelled_at = Instant::now();
     cancel.send_replace(true);
     let result = tokio::time::timeout(Duration::from_secs(2), call)
@@ -259,8 +274,10 @@ async fn http_stall_is_cancelled_and_the_next_request_succeeds() {
     assert!(!next_server.join().expect("next server"));
 }
 
+#[cfg(windows)]
 struct EnvGuard(Vec<(&'static str, Option<std::ffi::OsString>)>);
 
+#[cfg(windows)]
 impl EnvGuard {
     fn set(values: &[(&'static str, String)]) -> Self {
         let previous = values
@@ -274,6 +291,7 @@ impl EnvGuard {
     }
 }
 
+#[cfg(windows)]
 impl Drop for EnvGuard {
     fn drop(&mut self) {
         for (key, value) in &self.0 {
@@ -285,6 +303,7 @@ impl Drop for EnvGuard {
     }
 }
 
+#[cfg(windows)]
 fn write_cli_mock(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
     let script = dir.join("mock-claude.js");
     std::fs::write(
@@ -306,6 +325,7 @@ const text = (value) => emit({ type: 'stream_event', parent_tool_use_id: null, e
     emit({ type: 'result', is_error: false, result: '검토 요지: 합성 근거\n본문 조각' });
   } else if (scenario === 'stall') {
     text('첫 조각');
+    fs.writeFileSync(marker, 'started');
     await sleep(5000);
     if (marker) fs.writeFileSync(marker, 'alive');
     await sleep(55000);
@@ -325,6 +345,7 @@ const text = (value) => emit({ type: 'stream_event', parent_tool_use_id: null, e
     (script, cmd)
 }
 
+#[cfg(windows)]
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "manual wait-policy validation"]
 async fn cli_first_event_delay_stall_cancel_and_next_request() {
@@ -362,12 +383,14 @@ async fn cli_first_event_delay_stall_cancel_and_next_request() {
     std::env::set_var("MOCK_CLI_SCENARIO", "stall");
     let (stall_channel, _stall_messages) = progress_channel();
     let (cancel, cancelled) = watch::channel(false);
-    let call = tokio::spawn(send_with_cancel(
+    let mut call = tokio::spawn(send_with_cancel(
         request(cli_config()),
         Some(stall_channel),
         cancelled,
     ));
-    tokio::time::sleep(Duration::from_millis(1200)).await;
+    wait_until(|| marker.exists()).await;
+    assert!(tokio::time::timeout(Duration::from_millis(1200), &mut call).await.is_err(),
+        "CLI request ended while the mock was silent");
     let cancelled_at = Instant::now();
     cancel.send_replace(true);
     let result = tokio::time::timeout(Duration::from_secs(2), call)
@@ -383,8 +406,9 @@ async fn cli_first_event_delay_stall_cancel_and_next_request() {
         result.expect_err("cancelled"),
         "사용자가 작업을 중단했습니다."
     );
-    tokio::time::sleep(Duration::from_secs(4)).await;
-    assert!(!marker.exists(), "CLI child kept running after cancel");
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(std::fs::read_to_string(&marker).expect("started marker"), "started",
+        "CLI child kept running after cancel");
 
     std::env::set_var("MOCK_CLI_SCENARIO", "fast");
     let (next_channel, _next_messages) = progress_channel();
