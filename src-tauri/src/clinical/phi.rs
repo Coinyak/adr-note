@@ -55,11 +55,11 @@ static RE_LABELED_MRN: LazyLock<Regex> = LazyLock::new(|| {
 });
 static RE_STANDALONE_REG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{4}-\d{4}").unwrap());
 static RE_LABELED_PATIENT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:[Pp]atient(?:[ \t]*[Nn]ame)?|환자성명|환자명|성명)\s*[:：=][ \t]*([가-힣]{2,4}|[가-힣][OO○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})").unwrap()
+    Regex::new(r"(?:[Pp]atient(?:[ \t]*[Nn]ame)?|환자(?:성명|명)?|성명)\s*[:：=]\s*([가-힣]{2,4}|[가-힣][OO○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})").unwrap()
 });
 static RE_LABELED_REPORTER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?:[Rr]eporter|[Aa]uthor|[Pp]harmacist|[Pp]hysician|보고자|작성자|평가자|담당자|담당의|주치의|처방의|진료의|담당약사|평가약사|보고약사|간호사)(?:[ \t]*(?:[Nn]ame|성명|이름))?\s*[:：=][ \t]*([가-힣]{2,4}|[가-힣][OO○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})",
+        r"(?:[Rr]eporter|[Aa]uthor|[Pp]harmacist|[Pp]hysician|보고자|작성자|평가자|담당자|담당의|주치의|처방의|진료의|담당약사|평가약사|보고약사|간호사)(?:[ \t]*(?:[Nn]ame|성명|이름))?\s*[:：=]\s*([가-힣]{2,4}|[가-힣][OO○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})",
     )
     .unwrap()
 });
@@ -130,8 +130,12 @@ const GENERIC_NON_NAMES_ASCII: &[&str] = &[
 ];
 
 fn is_generic_non_name(val: &str) -> bool {
+    GENERIC_NON_NAMES.contains(&val.trim())
+}
+
+fn is_auto_extracted_non_name(val: &str) -> bool {
     let trimmed = val.trim();
-    if GENERIC_NON_NAMES.contains(&trimmed) {
+    if is_generic_non_name(trimmed) {
         return true;
     }
     let lower = trimmed.to_ascii_lowercase();
@@ -216,6 +220,46 @@ fn replace_with_digit_boundary(text: &mut String, needle: &str, replacement: &st
     count
 }
 
+fn has_ascii_word_boundary(text: &str, start: usize, end: usize) -> bool {
+    let prev_alpha = start > 0
+        && text[..start]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_ascii_alphabetic());
+    let next_alpha = end < text.len()
+        && text[end..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic());
+    !prev_alpha && !next_alpha
+}
+
+fn replace_with_ascii_word_boundary(text: &mut String, needle: &str, replacement: &str) -> usize {
+    if needle.is_empty() {
+        return 0;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    let mut count = 0;
+    for (idx, _) in text.match_indices(needle) {
+        if idx < last {
+            continue;
+        }
+        let end = idx + needle.len();
+        if has_ascii_word_boundary(text, idx, end) {
+            out.push_str(&text[last..idx]);
+            out.push_str(replacement);
+            last = end;
+            count += 1;
+        }
+    }
+    if count > 0 {
+        out.push_str(&text[last..]);
+        *text = out;
+    }
+    count
+}
+
 fn replace_exact(text: &mut String, needle: &str, replacement: &str) -> usize {
     if needle.is_empty() {
         return 0;
@@ -249,6 +293,8 @@ impl MaskState {
         let tok = format!("[{}_{}]", spec.prefix, existing + 1);
         let replaced = if digit_boundary {
             replace_with_digit_boundary(&mut self.masked, val, &tok)
+        } else if val.chars().any(|c| c.is_ascii_alphabetic()) && val.is_ascii() {
+            replace_with_ascii_word_boundary(&mut self.masked, val, &tok)
         } else {
             replace_exact(&mut self.masked, val, &tok)
         };
@@ -425,7 +471,7 @@ pub fn mask_phi_with_extras(
         &PATIENT_SPEC,
         |_| false,
         |src, _, end, val| {
-            !is_generic_non_name(val)
+            !is_auto_extracted_non_name(val)
                 && !has_hangul_suffix(src, end)
                 && !has_ascii_alpha_suffix(src, end)
         },
@@ -437,7 +483,7 @@ pub fn mask_phi_with_extras(
         &REPORTER_SPEC,
         |_| false,
         |src, _, end, val| {
-            !is_generic_non_name(val)
+            !is_auto_extracted_non_name(val)
                 && !has_hangul_suffix(src, end)
                 && !has_ascii_alpha_suffix(src, end)
         },
@@ -543,15 +589,21 @@ mod tests {
     fn masks_labeled_english_names_while_preserving_generic_or_clinical_phrases() {
         let raw = concat!(
             "환자명: Jane Doe\n",
+            "환자: 홍길동\n",
+            "보고자:\n김지훈\n",
             "Patient Name: John Smith\n",
             "Reporter: KIM MINSU\n",
             "Patient: Unknown\n",
-            "Patient: fever and rash"
+            "Patient: fever and rash\n",
+            "Na 경과"
         );
-        let res = mask_phi(raw, &[]);
+        let res = mask_phi(raw, &["Na"]);
         assert!(!res.masked_text.contains("Jane Doe"));
+        assert!(!res.masked_text.contains("홍길동"));
+        assert!(!res.masked_text.contains("김지훈"));
         assert!(!res.masked_text.contains("John Smith"));
         assert!(!res.masked_text.contains("KIM MINSU"));
+        assert!(!res.masked_text.contains("Na 경과"));
         assert!(res.masked_text.contains("Patient: Unknown"));
         assert!(res.masked_text.contains("Patient: fever and rash"));
         assert_eq!(unmask_phi(&res.masked_text, &res.tokens), raw);

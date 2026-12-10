@@ -539,6 +539,10 @@ pub fn resolve_english_ingredients(drug_name: &str, generic_en: Option<&str>) ->
         for cand in collect_english_with_parens(en_raw) {
             push_unique_ingredient(&mut out, cand);
         }
+        // 프론트엔드가 단일 성분을 명시한 복합제 보조 성분 요청은 상품명 기반 재정렬을 건너뛴다.
+        if out.len() == 1 && !en_raw.contains(['/', ',', ';', '+', '·']) {
+            return out;
+        }
     }
     for cand in collect_english_with_parens(drug_name) {
         push_unique_ingredient(&mut out, cand);
@@ -1099,6 +1103,10 @@ mod tests {
         assert_eq!(
             resolve_english_generic("울트라셋 이알 세미 서방정", None).as_deref(),
             Some("tramadol")
+        );
+        assert_eq!(
+            resolve_english_ingredients("울트라셋이알세미", Some("acetaminophen")),
+            vec!["acetaminophen".to_string()]
         );
 
         let combo_label = serde_json::json!({

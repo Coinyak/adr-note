@@ -148,13 +148,16 @@ function selectPrimaryFromCandidates(candidates: string[]): string | undefined {
 function extractAllFromText(text: string): string[] {
   if (!text.trim()) return [];
   const parenRe = /\(([^)]*)\)/g;
+  const parenSegs: string[] = [];
   let match: RegExpExecArray | null;
   while ((match = parenRe.exec(text)) !== null) {
-    const segs = extractAllFromSegments(match[1]);
-    if (segs.length > 0) {
-      const primary = selectPrimaryFromCandidates(segs);
-      return primary ? [primary, ...segs.filter((s) => s !== primary)] : segs;
+    for (const seg of extractAllFromSegments(match[1])) {
+      if (!parenSegs.includes(seg)) parenSegs.push(seg);
     }
+  }
+  if (parenSegs.length > 0) {
+    const primary = selectPrimaryFromCandidates(parenSegs);
+    return primary ? [primary, ...parenSegs.filter((s) => s !== primary)] : parenSegs;
   }
   const outside = text.replace(/\([^)]*\)/g, ' ');
   const outsideSegs = extractAllFromSegments(outside);
@@ -205,6 +208,7 @@ export interface LiteratureTarget {
   displayDrug: string;
   drugQuery: string;
   genericEn?: string;
+  rowIndex?: number;
 }
 
 /**
@@ -231,30 +235,39 @@ export function collectCaseLiteratureTargets(
   fallbackDrug?: string
 ): LiteratureTarget[] {
   const targetMap = new Map<string, LiteratureTarget>();
+  const validRows: Array<{ row: AdrCase['suspectRows'][number]; resolved: LiteratureTarget; rowIndex: number }> = [];
   for (const row of target.suspectRows) {
     if (isPlaceholderText(row.drug)) continue;
-    const resolved = resolveLiteratureTarget(row);
-    if (!resolved.displayDrug) continue;
+    const base = resolveLiteratureTarget(row);
+    if (!base.displayDrug) continue;
+    const rowIndex = validRows.length;
+    const resolved: LiteratureTarget = { ...base, rowIndex };
+    validRows.push({ row, resolved, rowIndex });
     const dedupKey = buildLiteratureTargetKey(resolved);
     if (!targetMap.has(dedupKey)) {
       targetMap.set(dedupKey, resolved);
     }
     if (targetMap.size >= 8) break;
-    const allGenerics = extractEnglishGenerics(row.drug, row.kpicQuery);
-    for (const secondary of allGenerics) {
-      if (secondary === resolved.genericEn) continue;
-      const secondaryTarget: LiteratureTarget = {
-        displayDrug: `${resolved.displayDrug} (${secondary})`,
-        drugQuery: resolved.drugQuery,
-        genericEn: secondary,
-      };
-      const secKey = buildLiteratureTargetKey(secondaryTarget);
-      if (!targetMap.has(secKey)) {
-        targetMap.set(secKey, secondaryTarget);
+  }
+  if (targetMap.size < 8) {
+    for (const { row, resolved, rowIndex } of validRows) {
+      const allGenerics = extractEnglishGenerics(row.drug, row.kpicQuery);
+      for (const secondary of allGenerics) {
+        if (secondary === resolved.genericEn) continue;
+        const secondaryTarget: LiteratureTarget = {
+          displayDrug: `${resolved.displayDrug} (${secondary})`,
+          drugQuery: resolved.drugQuery,
+          genericEn: secondary,
+          rowIndex,
+        };
+        const secKey = buildLiteratureTargetKey(secondaryTarget);
+        if (!targetMap.has(secKey)) {
+          targetMap.set(secKey, secondaryTarget);
+        }
+        if (targetMap.size >= 8) break;
       }
       if (targetMap.size >= 8) break;
     }
-    if (targetMap.size >= 8) break;
   }
   if (targetMap.size > 0) {
     return Array.from(targetMap.values());

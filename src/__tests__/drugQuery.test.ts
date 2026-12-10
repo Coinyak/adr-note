@@ -208,12 +208,16 @@ describe('drugQuery', () => {
       'tramadol',
       'acetaminophen',
     ]);
+    expect(extractEnglishGenerics('복합제 (amlodipine) (valsartan)')).toEqual([
+      'amlodipine',
+      'valsartan',
+    ]);
     expect(isLinkOnlyLiteratureItem({ status: '직접 링크 연결됨 (본문 미추출)' })).toBe(true);
     expect(isLinkOnlyLiteratureItem({ status: '허가사항 직접 확인' })).toBe(true);
     expect(isLinkOnlyLiteratureItem({ status: '외부 공신력 문헌 ✓' })).toBe(false);
   });
 
-  test('collects combo secondary components and up to 8 suspected drug targets without dropping drugs', () => {
+  test('collects primary suspected drugs first and preserves original rowIndex on secondary combo targets', () => {
     const emptyRow = {
       kpicQuery: '',
       dose: '',
@@ -229,21 +233,36 @@ describe('drugQuery', () => {
       lot: '',
     };
     const comboTargets = collectCaseLiteratureTargets({
-      suspectRows: [{ ...emptyRow, drug: 'ULTRACET ER SEMI tab (acetaminophen/tramadol)', kpicQuery: '울트라셋이알세미' }],
+      suspectRows: [
+        { ...emptyRow, drug: 'ULTRACET ER SEMI tab (acetaminophen/tramadol)', kpicQuery: '울트라셋이알세미' },
+        { ...emptyRow, drug: 'Ceftriaxone 2g IV', kpicQuery: '세프트리악손' },
+      ],
     });
-    expect(comboTargets.map((t) => t.genericEn)).toEqual(['tramadol', 'acetaminophen']);
+    expect(comboTargets.map((t) => [t.genericEn, t.rowIndex])).toEqual([
+      ['tramadol', 0],
+      ['ceftriaxone', 1],
+      ['acetaminophen', 0],
+    ]);
 
     const manyTargets = collectCaseLiteratureTargets({
       suspectRows: [
-        { ...emptyRow, drug: 'Drug1 (ibuprofen)' },
-        { ...emptyRow, drug: 'Drug2 (naproxen)' },
-        { ...emptyRow, drug: 'Drug3 (tramadol)' },
+        { ...emptyRow, drug: 'Combo1 (amlodipine/valsartan/hydrochlorothiazide)' },
+        { ...emptyRow, drug: 'Combo2 (olmesartan/rosuvastatin/ezetimibe)' },
+        { ...emptyRow, drug: 'Combo3 (telmisartan/amlodipine/chlorthalidone)' },
         { ...emptyRow, drug: 'Drug4 (cefazedone)' },
         { ...emptyRow, drug: 'Drug5 (vancomycin)' },
         { ...emptyRow, drug: 'Drug6 (isoniazid)' },
       ],
     });
-    expect(manyTargets).toHaveLength(6);
+    expect(manyTargets).toHaveLength(8);
+    expect(manyTargets.slice(0, 6).map((t) => t.genericEn)).toEqual([
+      'amlodipine',
+      'olmesartan',
+      'telmisartan',
+      'cefazedone',
+      'vancomycin',
+      'isoniazid',
+    ]);
 
     const comboGroups = groupLiteratureByDrug(
       [

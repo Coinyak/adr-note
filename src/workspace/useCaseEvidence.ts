@@ -58,7 +58,8 @@ export function useCaseEvidence({ currentCaseId, trackBackgroundWork, updateCase
           : allTargets
         ).map((item, idx) => {
           const origIdx = allTargets.indexOf(item);
-          const reactionHint = target.adrRows[origIdx >= 0 ? origIdx : idx]?.term || target.adrRows[0]?.term || '';
+          const hintIdx = typeof item.rowIndex === 'number' ? item.rowIndex : origIdx >= 0 ? origIdx : idx;
+          const reactionHint = target.adrRows[hintIdx]?.term || target.adrRows[0]?.term || '';
           const partnerRow =
             idx === 0 && !excludeKeys?.size
               ? target.concomRows.find((r) => /상호작용|interact/i.test(r.note))
