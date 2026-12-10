@@ -248,7 +248,7 @@ export async function sendLlmChatSafe(params: {
   imagesBase64: string[];
   allowCloudImages?: boolean;
   proofread?: boolean;
-  injectStreamReviewBrief?: boolean;
+  injectStreamReviewBrief: boolean;
   effortHint?: string;
   signal?: AbortSignal;
   onProgress?: (message: string) => void;
@@ -273,7 +273,6 @@ export async function sendLlmChatSafe(params: {
         extraMaskTerms,
         allowCloudImages,
         effortHint,
-        injectStreamReviewBrief,
         ...request
       } = params;
       const effectivePrompt = syncEffortHintForAttempt(request.systemPrompt, config, effortHint);
@@ -292,7 +291,6 @@ export async function sendLlmChatSafe(params: {
           config,
           extraMaskTerms: extraMaskTerms ?? [],
           allowCloudImages: Boolean(allowCloudImages),
-          ...(injectStreamReviewBrief !== undefined ? { injectStreamReviewBrief } : {}),
         },
         workId: registered ? workId : undefined,
         progress,

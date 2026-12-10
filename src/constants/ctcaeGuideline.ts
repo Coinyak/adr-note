@@ -86,8 +86,8 @@ export const CTCAE_V6_COMMON_ADR_EXAMPLES: ReadonlyArray<{
   {
     term: '반구진성 발진 (Rash maculo-papular)',
     g1: '무증상',
-    g2: '경미한 증상; 수단적 ADL 제한',
-    g3: '체표면적(BSA) >50% 또는 중등도·중증 증상; 자기관리 ADL 제한',
+    g2: '경미한 증상',
+    g3: '체표면적(BSA) >50% 또는 중등도·중증 증상',
     g4: '생명을 위협하는 결과; 긴급 중재 필요',
   },
   {

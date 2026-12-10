@@ -200,6 +200,7 @@ describe('useAiWorkflow', () => {
 
     expect(draft).toEqual({ ok: false, message: '연결 실패' });
     expect(updateCaseById).not.toHaveBeenCalled();
+    expect(callAi).toHaveBeenCalledWith(expect.objectContaining({ injectStreamReviewBrief: true }));
   });
 
   test('does not send a chat request when the user rejects the PHI confirmation', async () => {
@@ -236,6 +237,21 @@ describe('useAiWorkflow', () => {
 
     expect(requestPhi).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ extraMaskTerms: ['합성어'] }));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ injectStreamReviewBrief: false }));
+  });
+
+  test('a read-only case question quoting adr-update keeps the review brief disabled', async () => {
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: false,
+      offlinePreview: true,
+    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    const { result } = setup();
+
+    await act(async () => {
+      await result.current.handleSendChat('이 보고서의 ```adr-update 블록은 어떤 뜻인가요?', []);
+    });
+
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ injectStreamReviewBrief: false }));
   });
 
   test('review passes answered question ids used by the review to the final update', async () => {
