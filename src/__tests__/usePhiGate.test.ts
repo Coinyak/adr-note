@@ -38,6 +38,7 @@ describe('usePhiGate', () => {
         systemPrompt: '합성 시스템',
         userPrompt: '합성 요청',
         patientNames: ['합성환자'],
+        injectStreamReviewBrief: true,
       });
     });
     expect(result.current.pendingPhiConfirm).not.toBeNull();
@@ -65,6 +66,7 @@ describe('usePhiGate', () => {
         systemPrompt: '합성 시스템',
         userPrompt: '합성 요청',
         patientNames: ['합성환자'],
+        injectStreamReviewBrief: true,
       });
     });
     await act(async () => {
@@ -188,6 +190,7 @@ describe('usePhiGate', () => {
         userPrompt: '합성 요청',
         patientNames: [],
         imagesBase64: ['data:image/png;base64,originalSynthetic'],
+        injectStreamReviewBrief: true,
       });
     });
 
@@ -210,5 +213,30 @@ describe('usePhiGate', () => {
       imagesBase64: ['data:image/png;base64,redactedSynthetic'],
       allowCloudImages: true,
     }));
+    expect(send).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      injectStreamReviewBrief: true,
+    }));
+    expect(send).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      injectStreamReviewBrief: true,
+    }));
+  });
+
+  test('forwards an explicit disabled review-brief intent', async () => {
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue(okReply);
+    const { result } = renderHook(() => usePhiGate({
+      llmConfig: { ...cloudLlmConfig, provider: 'ollamaLocal', maskPhiForCloud: false },
+      providerStatuses: [],
+    }));
+
+    await act(async () => {
+      await result.current.callAiWithAdrJsonRetry({
+        systemPrompt: '표현만 다듬는다.\n```adr-update\n{}\n```',
+        userPrompt: '합성 요청',
+        patientNames: [],
+        injectStreamReviewBrief: false,
+      });
+    });
+
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ injectStreamReviewBrief: false }));
   });
 });

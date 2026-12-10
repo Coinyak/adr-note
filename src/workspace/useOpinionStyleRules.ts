@@ -89,6 +89,7 @@ export interface UseOpinionStyleRulesOptions {
     proofread?: boolean;
     signal?: AbortSignal;
     onProgress?: (message: string) => void;
+    injectStreamReviewBrief: boolean;
   }) => Promise<AdrJsonRetryResult>;
   requestPhiConfirmationIfNeeded: (opts: {
     actionLabel: string;
@@ -298,6 +299,7 @@ export function useOpinionStyleRules({
         systemPrompt: sys,
         userPrompt,
         patientNames: collectPatientNames(snap, `${cleanBase}\n${ruleText}`),
+        injectStreamReviewBrief: false,
       });
       if (live.ok && parsed?.ok && parsed.data.opinion?.trim()) {
         const after = parsed.data.opinion.trim();
@@ -370,6 +372,7 @@ export function useOpinionStyleRules({
         patientNames,
         extraMaskTerms,
         imagesBase64: [],
+        injectStreamReviewBrief: false,
       });
       if (!live.ok) {
         return {
@@ -431,6 +434,7 @@ export function useOpinionStyleRules({
         patientNames,
         extraMaskTerms: phiDecision.extraMaskTerms,
         imagesBase64: [],
+        injectStreamReviewBrief: false,
         signal: params.signal,
       });
       if (!live.ok) {

@@ -1675,6 +1675,7 @@ export function useAiWorkflow({
         generateWritingDraft(body, memo, currentSettings, curCase, workController.signal, (request) => callAiWithAdrJsonRetry({
           ...request,
           reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'write'),
+          injectStreamReviewBrief: true,
         })),
       );
       if (workController.signal.aborted && !signal.aborted) {

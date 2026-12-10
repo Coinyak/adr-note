@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, expectTypeOf, test, vi } from 'vitest';
 import type { LlmConfig } from '../types/adr';
 
 const mockInvoke = vi.hoisted(() => vi.fn());
@@ -14,10 +14,14 @@ const config: LlmConfig = {
   provider: 'ollamaCloud', model: 'old-model', ollamaLocalUrl: 'http://127.0.0.1:11434',
   ollamaCloudUrl: 'https://ollama.com', customBaseUrl: '', maskPhiForCloud: true,
 };
-const request = { config, systemPrompt: '합성 시스템', userPrompt: '합성 요청', patientNames: [], imagesBase64: [] };
+const request = { config, systemPrompt: '합성 시스템', userPrompt: '합성 요청', patientNames: [], imagesBase64: [], injectStreamReviewBrief: false };
 const openai = { id: 'openAiApi', label: 'OpenAI', category: 'api_key', available: true, models: ['gpt-6.2-sol'] };
 
 describe('AI 자동 전환', () => {
+  test('브리지 호출부가 검토 요지 삽입 의도를 명시한다', () => {
+    expectTypeOf<Parameters<typeof sendLlmChatSafe>[0]['injectStreamReviewBrief']>().toEqualTypeOf<boolean>();
+  });
+
   afterEach(() => { mockInvoke.mockReset(); delete (window as any).__TAURI_INTERNALS__; });
 
   test('자동 선택 시 이전 제공자의 모델 대신 감지된 모델을 사용한다', async () => {
@@ -37,6 +41,7 @@ describe('AI 자동 전환', () => {
         { id: 'ollamaCloud', label: 'Ollama', category: 'ollama', available: true, models: ['old-model', 'another-model'] },
         openai,
       ];
+      expect(args.request.injectStreamReviewBrief).toBe(false);
       if (args.request.config.provider === 'ollamaCloud') throw 'Ollama 오류 (429): usage limit reached';
       expect(args.request.userPrompt).toBe('합성 요청');
       expect(args.request.config.maskPhiForCloud).toBe(true);
