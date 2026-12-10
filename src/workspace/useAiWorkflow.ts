@@ -53,7 +53,12 @@ import {
   getPromptTruncationNotice,
   reasoningEffortNote,
 } from '../utils/chatPrompt';
-import { resolveWorkBannerConfig, stageReasoningEffort, supportsNativeReasoningEffort, type AiStage } from '../utils/stageEffort';
+import {
+  resolveWorkBannerConfig,
+  stageReasoningEffort,
+  supportsNativeReasoningEffort,
+  type AiStage,
+} from '../utils/stageEffort';
 import {
   buildTimelineFromCase,
   computeReviewHash,
@@ -114,12 +119,16 @@ import { generateWritingDraft } from './writingDraft';
  * 네이티브 effort/thinking 파라미터를 이미 보내는 프로바이더에는 텍스트 부스터를 겹치지 않는다.
  * 폴백 경로에서만 `reasoningEffortNote`의 짧은 힌트를 유지한다(`auto`는 빈 문자열).
  */
-function reasoningEffortHint(llmConfig: LlmConfig): string {
-  if (supportsNativeReasoningEffort(llmConfig)) return '';
+function reasoningEffortHint(
+  llmConfig: LlmConfig,
+  providerStatuses: ProviderStatus[] = [],
+  hasImages = false,
+): string {
+  if (supportsNativeReasoningEffort(llmConfig, providerStatuses, hasImages)) return '';
   return reasoningEffortNote(llmConfig.reasoningEffort);
 }
 
-type MascotWork = { activity: MascotActivity; controller: AbortController; lines?: string[]; stage?: AiStage } &
+type MascotWork = { activity: MascotActivity; controller: AbortController; lines?: string[]; stage?: AiStage; hasImages?: boolean } &
   ({ threadId: string; caseId?: string } | { caseId: string });
 export type PendingMascotWork = MascotWork & { startedAt: number; model?: string; effort?: string };
 
@@ -250,7 +259,7 @@ export function useAiWorkflow({
           ? 'review'
           : work.activity === 'edit' ? 'edit' : 'write'
     );
-    const snapshot = resolveWorkBannerConfig({ llmConfig, providerStatuses, stage });
+    const snapshot = resolveWorkBannerConfig({ llmConfig, providerStatuses, stage, hasImages: work.hasImages });
     const startedWork: PendingMascotWork = {
       ...work,
       startedAt: Date.now(),
@@ -346,7 +355,7 @@ export function useAiWorkflow({
         reportRules: reportScopedRulesRef.current[snap.id] ?? [],
         confirmedAnswers: normalizeClarificationQuestions(snap.editQuestionItems, snap.editQuestions),
       });
-      const effortNote = reasoningEffortHint(llmConfig);
+      const effortNote = reasoningEffortHint(llmConfig, providerStatuses);
       const result = await runProofreading({
         snapshot: snap,
         dictionary: customDict,
@@ -580,7 +589,7 @@ export function useAiWorkflow({
           evidence: preFetchedItems,
           confirmedAnswers: normalizeClarificationQuestions(working.editQuestionItems, working.editQuestions),
         });
-        const effortNote = reasoningEffortHint(llmConfig);
+        const effortNote = reasoningEffortHint(llmConfig, providerStatuses);
         const { live, parsed } = await callAiWithAdrJsonRetry({
           actionLabel: 'AI 리뷰',
           systemPrompt: effortNote ? `${sys}\n\n${effortNote}` : sys,
@@ -1264,14 +1273,14 @@ export function useAiWorkflow({
     // 인용문·현재 보고서를 가리키는 질문은 의학 용어 포함 여부와 무관하게 문서 맥락을 유지한다.
     const caseContextQuestion = intent === 'question' && refersToCase;
     const activity = intent !== 'report' || readOnlyRequest ? 'answer' : effectiveScope === 'write' ? 'draft' : effectiveScope;
-    const rawMascotStage = intent === 'report' ? effectiveScope : chatScope;
-    const mascotStage: AiStage = rawMascotStage === 'ask' ? 'write' : rawMascotStage;
+    const mascotStage: AiStage = intent === 'report' && !readOnlyRequest ? effectiveScope : 'write';
     const controller = new AbortController();
     const stopMascotWork = startMascotWork({
       threadId,
       caseId: targetCaseId,
       activity,
       stage: mascotStage,
+      hasImages: imagesBase64.length > 0,
       controller,
     });
     try {
@@ -1356,7 +1365,7 @@ export function useAiWorkflow({
           ? await buildMeddraPromptContext(text, targetCaseSnap, controller.signal)
           : '';
       if (controller.signal.aborted) return;
-      const effortNote = reasoningEffortHint(llmConfig);
+      const effortNote = reasoningEffortHint(llmConfig, providerStatuses, imagesBase64.length > 0);
       const systemPrompt = [basePrompt, sourceResult?.prompt, meddraContext, effortNote].filter(Boolean).join('\n\n');
 
       const chatPatientNames = collectPatientNames(targetCaseSnap, fullUserPrompt);
@@ -1399,7 +1408,10 @@ export function useAiWorkflow({
           allowCloudImages = Boolean(phiDecision.allowCloudImages);
         }
         live = await sendLlmChatSafe({
-          config: llmConfig,
+          config: {
+            ...llmConfig,
+            reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'write'),
+          },
           systemPrompt,
           userPrompt: fullUserPrompt,
           patientNames: chatPatientNames,

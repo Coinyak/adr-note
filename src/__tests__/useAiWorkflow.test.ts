@@ -981,7 +981,7 @@ describe('useAiWorkflow', () => {
     const fallbackRequest = fallbackCall.mock.calls[0][0] as unknown as { systemPrompt: string };
     expect(fallbackRequest.systemPrompt).toContain('[추론 강도: 높음]');
 
-    // `auto`는 호출 시점에 실제 프로바이더가 정해지므로 중복 신호를 피하려고 폴백으로 둔다.
+    // `providerStatuses`가 비어 있는 초기 상태의 `auto`는 안전하게 텍스트 부스터를 유지한다.
     const autoCall = vi.fn(async (_opts: unknown) => offline);
     const auto = setup({
       llmConfig: { ...baseLlmConfig, reasoningEffort: 'high' },
@@ -990,6 +990,65 @@ describe('useAiWorkflow', () => {
     await act(async () => { await auto.result.current.runEditProofread(); });
     const autoRequest = autoCall.mock.calls[0][0] as unknown as { systemPrompt: string };
     expect(autoRequest.systemPrompt).toContain('[추론 강도: 높음]');
+
+    // `auto`가 네이티브 effort 지원 제공자(claudeCli)로 해석되면 중복 텍스트 부스터를 넣지 않는다.
+    const resolvedNativeCall = vi.fn(async (_opts: unknown) => offline);
+    const resolvedNative = setup({
+      llmConfig: { ...baseLlmConfig, provider: 'auto', reasoningEffort: 'high' },
+      providerStatuses: [{
+        id: 'claudeCli',
+        label: 'Claude',
+        category: 'subscription',
+        installed: true,
+        available: true,
+        detail: 'ok',
+        models: [],
+      }],
+      callAiWithAdrJsonRetry: resolvedNativeCall,
+    });
+    await act(async () => { await resolvedNative.result.current.runEditProofread(); });
+    expect((resolvedNativeCall.mock.calls[0][0] as unknown as { systemPrompt: string }).systemPrompt).not.toContain('[추론 강도');
+
+    // `auto`가 텍스트 부스터만 지원하는 제공자(geminiCli)로 해석되면 부스터를 유지한다.
+    const resolvedFallbackCall = vi.fn(async (_opts: unknown) => offline);
+    const resolvedFallback = setup({
+      llmConfig: { ...baseLlmConfig, provider: 'auto', reasoningEffort: 'high' },
+      providerStatuses: [{
+        id: 'geminiCli',
+        label: 'Gemini CLI',
+        category: 'subscription',
+        installed: true,
+        available: true,
+        detail: 'ok',
+        models: ['gemini-3-flash'],
+      }],
+      callAiWithAdrJsonRetry: resolvedFallbackCall,
+    });
+    await act(async () => { await resolvedFallback.result.current.runEditProofread(); });
+    expect((resolvedFallbackCall.mock.calls[0][0] as unknown as { systemPrompt: string }).systemPrompt).toContain('[추론 강도: 높음]');
+  });
+
+  test('non-clinical chat resolves auto reasoningEffort via stageReasoningEffort instead of forwarding raw auto', async () => {
+    const pending = deferred<Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>>();
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockImplementation(() => pending.promise);
+    const { result } = setup({
+      chatScope: 'review',
+      llmConfig: { ...baseLlmConfig, provider: 'openAiApi', model: 'gpt-6.2-sol', reasoningEffort: 'auto' },
+    });
+    let run!: ReturnType<typeof result.current.handleSendChat>;
+    act(() => {
+      run = result.current.handleSendChat('오늘 날씨 좋네', []);
+    });
+    expect(result.current.pendingMascotWork.map((w) => w.effort)).toEqual(['low']);
+    await act(async () => {
+      pending.resolve({
+        ok: true,
+        data: { reply: '일반 응답입니다.', providerUsed: 'openAiApi', modelUsed: 'gpt-6.2-sol', phiMasked: false },
+      } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+      await run;
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0].config.reasoningEffort).toBe('low');
   });
 
   test('ask mode never cancels in-flight review literature when asking about literature exclusion', async () => {

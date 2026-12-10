@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'vitest';
+import requestRsSource from '../../src-tauri/src/llm/request.rs?raw';
 import {
+  ANTHROPIC_EFFORT_MODEL_PREFIXES,
+  API_DEFAULT_MODELS,
   effectiveAntigravityModel,
+  GEMINI_THINKING_MODEL_PREFIXES,
+  OPENAI_EFFORT_MODEL_PREFIXES,
+  resolveEffectiveProviderConfig,
   resolveWorkBannerConfig,
   stageReasoningEffort,
   supportsNativeReasoningEffort,
@@ -141,5 +147,90 @@ describe('stageReasoningEffort', () => {
       model: 'gemini-4-hydrogen-low',
       effort: 'low',
     });
+  });
+
+  test('resolves auto provider from available statuses and falls back to API default models including ollamaCloud', () => {
+    const availableStatus = (id: ProviderStatus['id'], models: string[] = []): ProviderStatus => ({
+      id,
+      label: id,
+      category: id.endsWith('Cli') ? 'subscription' : id.startsWith('ollama') ? 'local' : 'api',
+      installed: true,
+      available: true,
+      detail: 'ok',
+      models,
+    });
+
+    const autoConfig: LlmConfig = { ...BASE_LLM, provider: 'auto', model: '', reasoningEffort: 'high' };
+    expect(resolveEffectiveProviderConfig(autoConfig, [availableStatus('claudeCli')])).toMatchObject({
+      provider: 'claudeCli',
+    });
+    expect(supportsNativeReasoningEffort(autoConfig, [availableStatus('claudeCli')])).toBe(true);
+    expect(supportsNativeReasoningEffort(autoConfig, [availableStatus('geminiCli')])).toBe(false);
+
+    expect(API_DEFAULT_MODELS.ollamaCloud).toBe('gemma4:31b');
+    expect(resolveWorkBannerConfig({
+      llmConfig: { ...BASE_LLM, provider: 'ollamaCloud', model: '', reasoningEffort: 'medium' },
+      providerStatuses: [],
+      stage: 'review',
+    })).toEqual({
+      model: 'gemma4:31b',
+      effort: 'medium',
+    });
+    expect(resolveWorkBannerConfig({
+      llmConfig: autoConfig,
+      providerStatuses: [availableStatus('ollamaCloud')],
+      stage: 'review',
+    })).toEqual({
+      model: 'gemma4:31b',
+      effort: 'high',
+    });
+
+    // 이미지 첨부 시 배너도 이미지 미지원 CLI(claudeCli)를 건너뛰고 실제 전송될 제공자 모델을 표시한다.
+    expect(resolveWorkBannerConfig({
+      llmConfig: { ...BASE_LLM, provider: 'auto', model: '', reasoningEffort: 'low' },
+      providerStatuses: [
+        availableStatus('claudeCli', ['claude-sonnet-4']),
+        availableStatus('geminiApi', ['gemini-2.5-flash']),
+      ],
+      stage: 'write',
+      hasImages: true,
+    })).toEqual({
+      model: 'gemini-2.5-flash',
+      effort: 'low',
+    });
+
+    // visibleModels.antigravityCli가 비어 있지 않으면 감지 목록보다 우선해 허용 티어만 고른다.
+    expect(resolveWorkBannerConfig({
+      llmConfig: {
+        ...BASE_LLM,
+        provider: 'auto',
+        model: '',
+        reasoningEffort: 'low',
+        visibleModels: { antigravityCli: ['gemini-4-hydrogen-medium'] },
+      },
+      providerStatuses: [
+        availableStatus('antigravityCli', ['gemini-4-hydrogen-medium', 'gemini-4-hydrogen-low']),
+      ],
+      stage: 'write',
+    })).toEqual({
+      model: 'gemini-4-hydrogen-medium',
+      effort: 'medium',
+    });
+  });
+
+  test('keeps TS effort model prefixes synchronized with Rust request.rs', () => {
+    const anthropicBlock = requestRsSource.match(/const ANTHROPIC_EFFORT_MODELS:\s*&\[&str\]\s*=\s*&\[([\s\S]*?)\];/)?.[1] ?? '';
+    const rustAnthropic = Array.from(anthropicBlock.matchAll(/"([^"]+)"/g), (m) => m[1]);
+    expect(rustAnthropic).toEqual([...ANTHROPIC_EFFORT_MODEL_PREFIXES]);
+
+    const openAiBlock = requestRsSource.match(/if matches!\(effort,\s*"low"\s*\|\s*"medium"\s*\|\s*"high"\)[\s\S]*?body_map\.insert\("reasoning_effort"/)?.[0] ?? '';
+    const rustOpenAi = Array.from(openAiBlock.matchAll(/starts_with\("([^"]+)"\)/g), (m) => m[1]);
+    expect(rustOpenAi).toEqual([...OPENAI_EFFORT_MODEL_PREFIXES]);
+
+    const geminiSection = requestRsSource.match(/fn gemini_thinking_config[\s\S]*?\n\}/)?.[0] ?? '';
+    const rustGemini = ['gemini-2.5', 'gemini-3', 'gemini-4', 'gemini-5'].filter((p) =>
+      geminiSection.includes(`starts_with("${p}")`),
+    );
+    expect(rustGemini).toEqual([...GEMINI_THINKING_MODEL_PREFIXES]);
   });
 });

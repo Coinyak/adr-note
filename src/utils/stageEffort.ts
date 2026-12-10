@@ -18,7 +18,7 @@ export function stageReasoningEffort(
  * Rust `request.rs`가 `output_config.effort`를 보내는 Claude 모델 접두사와 같은 목록이다.
  * Sonnet 4.5·Haiku 4.5·3.x처럼 effort를 모르는 모델에 보내면 HTTP 400이 나므로 제외한다.
  */
-const ANTHROPIC_EFFORT_MODEL_PREFIXES = [
+export const ANTHROPIC_EFFORT_MODEL_PREFIXES = [
   'claude-opus-4-5',
   'claude-opus-4-6',
   'claude-opus-4-7',
@@ -32,19 +32,71 @@ const ANTHROPIC_EFFORT_MODEL_PREFIXES = [
 ] as const;
 
 /** `request.rs`의 OpenAI 호환 분기와 같은 `reasoning_effort` 지원 접두사. */
-const OPENAI_EFFORT_MODEL_PREFIXES = ['gpt-6', 'o1', 'o3', 'o4', 'gpt-5'] as const;
+export const OPENAI_EFFORT_MODEL_PREFIXES = ['gpt-6', 'o1', 'o3', 'o4', 'gpt-5'] as const;
 
 /** `gemini_thinking_config`가 `thinkingConfig`를 보내는 모델 접두사. */
-const GEMINI_THINKING_MODEL_PREFIXES = ['gemini-2.5', 'gemini-3', 'gemini-4', 'gemini-5'] as const;
+export const GEMINI_THINKING_MODEL_PREFIXES = ['gemini-2.5', 'gemini-3', 'gemini-4', 'gemini-5'] as const;
 
-/** `src-tauri/src/llm/request.rs`에서 모델이 비어 있을 때 쓰는 API 기본 모델. */
-const API_DEFAULT_MODELS: Partial<Record<ProviderKind, string>> = {
+/** `src-tauri/src/llm/request.rs`에서 모델이 비어 있을 때 쓰는 API·클라우드 기본 모델. */
+export const API_DEFAULT_MODELS: Partial<Record<ProviderKind, string>> = {
+  ollamaCloud: 'gemma4:31b',
   openAiApi: 'gpt-6.2-sol',
   anthropicApi: 'claude-sonnet-4-20250514',
   geminiApi: 'gemini-2.5-flash',
   openRouterApi: 'openai/gpt-4o',
   customOpenAi: 'gpt-4o',
 };
+
+const AUTO_PROVIDER_DEFAULTS: readonly ProviderKind[] = [
+  'ollamaLocal',
+  'ollamaCloud',
+  'openAiApi',
+  'codexCli',
+  'anthropicApi',
+  'claudeCli',
+  'antigravityCli',
+  'geminiApi',
+  'geminiCli',
+  'openRouterApi',
+  'customOpenAi',
+];
+
+/**
+ * `provider === 'auto'`일 때 실제 호출될 후보 프로바이더와 기본 모델을 해석한다.
+ * `tauriBridge.ts`의 자동 선택 순서·이미지 제약과 같은 규칙을 사용한다.
+ */
+export function resolveEffectiveProviderConfig(
+  llmConfig: LlmConfig,
+  providerStatuses: ProviderStatus[] = [],
+  hasImages = false,
+): LlmConfig {
+  if (llmConfig.provider !== 'auto' || providerStatuses.length === 0) return llmConfig;
+  const order = Array.from(new Set([...(llmConfig.fallbackOrder || []), ...AUTO_PROVIDER_DEFAULTS]));
+  const supportsImages = (id: string) => id === 'antigravityCli' || !id.endsWith('Cli');
+  const selected = order
+    .map((id) =>
+      providerStatuses.find(
+        (status) => status.id === id && status.available && (!hasImages || supportsImages(status.id)),
+      ),
+    )
+    .find(Boolean);
+  if (!selected) return llmConfig;
+  const provider = selected.id as ProviderKind;
+  const preferredVisible = (llmConfig.visibleModels?.[provider] ?? [])
+    .map((model) => model.trim())
+    .find(Boolean);
+  const defaultModel =
+    provider === 'openAiApi' && selected.models.includes('gpt-6.2-sol')
+      ? 'gpt-6.2-sol'
+      : selected.models[0] || preferredVisible || '';
+  const model =
+    llmConfig.model && selected.models.includes(llmConfig.model) ? llmConfig.model : defaultModel;
+  return {
+    ...llmConfig,
+    provider,
+    model,
+  };
+}
 
 function modelStartsWithAny(model: string, prefixes: readonly string[]): boolean {
   const lower = model.trim().toLowerCase();
@@ -69,8 +121,13 @@ function configuredModelFor(llmConfig: LlmConfig): string {
  * `auto`는 호출 시점에 실제 프로바이더가 정해지므로 중복 신호를 피하려고 폴백으로 취급한다.
  * `geminiCli`는 CLI에 effort 전달 경로가 없어 폴백이다.
  */
-export function supportsNativeReasoningEffort(llmConfig: LlmConfig): boolean {
-  const provider = llmConfig.provider;
+export function supportsNativeReasoningEffort(
+  llmConfig: LlmConfig,
+  providerStatuses: ProviderStatus[] = [],
+  hasImages = false,
+): boolean {
+  const effective = resolveEffectiveProviderConfig(llmConfig, providerStatuses, hasImages);
+  const provider = effective.provider;
   if (provider === 'auto' || provider === 'geminiCli') return false;
   if (
     provider === 'codexCli' ||
@@ -81,7 +138,7 @@ export function supportsNativeReasoningEffort(llmConfig: LlmConfig): boolean {
   ) {
     return true;
   }
-  const model = configuredModelFor(llmConfig);
+  const model = configuredModelFor(effective);
   if (!model) return false;
   if (provider === 'anthropicApi') return modelStartsWithAny(model, ANTHROPIC_EFFORT_MODEL_PREFIXES);
   if (provider === 'geminiApi') return modelStartsWithAny(model, GEMINI_THINKING_MODEL_PREFIXES);
@@ -129,30 +186,36 @@ export function resolveWorkBannerConfig(params: {
   llmConfig: LlmConfig;
   providerStatuses: ProviderStatus[];
   stage: AiStage;
+  hasImages?: boolean;
 }): { model: string; effort: string } {
-  const { llmConfig, providerStatuses, stage } = params;
+  const { llmConfig, providerStatuses, stage, hasImages = false } = params;
+  const effectiveConfig = resolveEffectiveProviderConfig(llmConfig, providerStatuses, hasImages);
+  const effectiveProvider = effectiveConfig.provider;
   const stageEffort = stageReasoningEffort(llmConfig.reasoningEffort, stage);
-  const directModel = llmConfig.model?.trim() ?? '';
+  const directModel = effectiveConfig.model?.trim() ?? '';
   const detectedForProvider =
-    llmConfig.provider !== 'auto'
-      ? providerStatuses.find((status) => status.id === llmConfig.provider)?.models ?? []
+    effectiveProvider !== 'auto'
+      ? providerStatuses.find((status) => status.id === effectiveProvider)?.models ?? []
       : [];
   const configuredModel =
     directModel ||
-    (llmConfig.provider !== 'auto'
-      ? [...(llmConfig.visibleModels?.[llmConfig.provider] ?? []), ...detectedForProvider]
+    (effectiveProvider !== 'auto'
+      ? [...(llmConfig.visibleModels?.[effectiveProvider] ?? []), ...detectedForProvider]
           .map((model) => model.trim())
-          .find(Boolean) ?? ''
+          .find(Boolean) ??
+        API_DEFAULT_MODELS[effectiveProvider] ??
+        ''
       : '');
 
-  if (llmConfig.provider !== 'antigravityCli' && llmConfig.provider !== 'auto') {
+  if (effectiveProvider !== 'antigravityCli' && effectiveProvider !== 'auto') {
     return { model: configuredModel, effort: stageEffort };
   }
 
   const detectedAgy = providerStatuses.find((status) => status.id === 'antigravityCli')?.models ?? [];
-  const availableAgy = Array.from(
-    new Set([...(llmConfig.visibleModels?.antigravityCli ?? []), ...detectedAgy]),
-  );
+  const visibleAgy = (llmConfig.visibleModels?.antigravityCli ?? [])
+    .map((model) => model.trim())
+    .filter(Boolean);
+  const availableAgy = visibleAgy.length > 0 ? visibleAgy : detectedAgy;
   const effectiveModel = effectiveAntigravityModel(configuredModel, stageEffort, availableAgy);
   const effectiveSuffix = findAntigravitySuffix(effectiveModel);
   return {
