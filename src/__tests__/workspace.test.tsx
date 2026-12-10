@@ -4,7 +4,8 @@ import { App } from '../App';
 import { ChatMarkdown } from '../components/ChatMarkdown';
 import { createBlankCase } from '../data/seedCases';
 import * as tauriBridge from '../services/tauriBridge';
-import type { EvaluationProfile, LiteratureItem } from '../types/adr';
+import type { AdrCase, EvaluationProfile, LiteratureItem } from '../types/adr';
+import { buildDefaultKorItems, deriveClinicalFacts } from '../utils/evalChecklist';
 
 function getMascotStatus() {
   return document.querySelector('.chat-mascot-status') as HTMLElement;
@@ -6299,6 +6300,154 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       load.mockRestore();
       send.mockRestore();
       lookup.mockRestore();
+    }
+  });
+});
+
+describe('checklist lock preservation', () => {
+  beforeEach(() => {
+    window.localStorage.setItem('adr_note_settings_v1', JSON.stringify({ onboardingDone: true }));
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  async function toggleFirstKorItemAndReevaluate(description: string) {
+    await act(async () => { render(<App />); });
+    loadSamplesAndOpenFirstFromHome();
+    const rightPane = document.getElementById('rightPane') as HTMLElement;
+    fireEvent.click(within(rightPane).getByRole('button', { name: /한국형 v2.0 체크/ }));
+    const evalModal = screen.getByTestId('eval-checklist-modal');
+    fireEvent.click(within(evalModal).getByRole('button', { name: '1. 시간적 선후관계 판정' }));
+    fireEvent.change(within(evalModal).getByLabelText('1. 시간적 선후관계 근거'), {
+      target: { value: '수동 잠금 메모' },
+    });
+    expect(
+      within(evalModal).getByRole('button', { name: '1. 시간적 선후관계 판정' }),
+    ).toHaveClass('chk-badge', 'no');
+    fireEvent.click(within(evalModal).getByRole('button', { name: '✕' }));
+    const lockedText = within(rightPane)
+      .getByRole('button', { name: /한국형 v2.0 체크/ })
+      .textContent || '';
+
+    fireEvent.change(within(rightPane).getByRole('combobox', { name: '평가 방식' }), {
+      target: { value: 'strict' },
+    });
+    await waitFor(() => {
+      expect(within(rightPane).getByRole('combobox', { name: '평가 방식' })).toHaveValue('strict');
+    });
+    await waitFor(() => {
+      expect(within(rightPane).getByRole('button', { name: /한국형 v2.0 체크/ })).toHaveTextContent(lockedText);
+    });
+
+    fireEvent.click(within(rightPane).getByRole('button', { name: /한국형 v2.0 체크/ }));
+    const reopened = screen.getByTestId('eval-checklist-modal');
+    expect(
+      within(reopened).getByRole('button', { name: '1. 시간적 선후관계 판정' }),
+      description,
+    ).toHaveClass('chk-badge', 'no');
+    expect(within(reopened).getByLabelText('1. 시간적 선후관계 근거')).toHaveValue('수동 잠금 메모');
+  }
+
+  test('keeps a manually locked Korean item after the web fallback re-evaluation', async () => {
+    await toggleFirstKorItemAndReevaluate('web fallback');
+  });
+
+  test('keeps a manually locked Korean item when the desktop call fails', async () => {
+    vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockRejectedValueOnce(new Error('desktop failed'));
+    await toggleFirstKorItemAndReevaluate('desktop failure fallback');
+  });
+
+  test('locks a Korean item when only its evidence note is edited', async () => {
+    await act(async () => { render(<App />); });
+    loadSamplesAndOpenFirstFromHome();
+    const rightPane = document.getElementById('rightPane') as HTMLElement;
+    fireEvent.click(within(rightPane).getByRole('button', { name: /한국형 v2.0 체크/ }));
+    const evalModal = screen.getByTestId('eval-checklist-modal');
+    fireEvent.change(within(evalModal).getByLabelText('1. 시간적 선후관계 근거'), {
+      target: { value: '메모만 수정한 잠금' },
+    });
+    fireEvent.click(within(evalModal).getByRole('button', { name: '✕' }));
+
+    fireEvent.change(within(rightPane).getByRole('combobox', { name: '평가 방식' }), {
+      target: { value: 'strict' },
+    });
+    await waitFor(() => {
+      expect(within(rightPane).getByRole('combobox', { name: '평가 방식' })).toHaveValue('strict');
+    });
+    fireEvent.click(within(rightPane).getByRole('button', { name: /한국형 v2.0 체크/ }));
+    const reopened = screen.getByTestId('eval-checklist-modal');
+    expect(within(reopened).getByLabelText('1. 시간적 선후관계 근거')).toHaveValue('메모만 수정한 잠금');
+  });
+
+  test('opens a saved document with its locked checklist item intact', async () => {
+    const base: AdrCase = {
+      ...createBlankCase(),
+      id: 'blank_lock_saved',
+      title: '저장된 잠금 문서',
+      isBlank: false,
+      lastStep: 3 as const,
+      detail: '2026-11-01 합성약 A 투여 후 발진이 발생했고 투여 중단 후 회복되었다.',
+      adrRows: [
+        {
+          term: '발진',
+          meddra: '',
+          startDate: '2026-11-02',
+          endDate: '',
+          timeNote: '',
+          outcome: '회복됨',
+          sae: '비중대',
+          action: '',
+        },
+      ],
+      suspectRows: [
+        {
+          drug: '합성약 A',
+          kpicQuery: '',
+          dose: '',
+          doseNote: '',
+          freq: '',
+          interval: '',
+          startDate: '2026-11-01',
+          endDate: '',
+          indication: '',
+          meddraCode: '',
+          action: '투여중지',
+          rechallenge: '',
+          lot: '',
+        },
+      ],
+    };
+    const facts = deriveClinicalFacts(base);
+    expect(facts).not.toBeNull();
+    if (!facts) return;
+    const items = buildDefaultKorItems(facts, base).map((item, idx) =>
+      idx === 0
+        ? { ...item, state: 'no' as const, score: -3, note: '저장된 잠금 메모', locked: true }
+        : item,
+    );
+    const saved: AdrCase = {
+      ...base,
+      evalSummary: { ...base.evalSummary, korItems: items },
+    };
+    const load = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([JSON.stringify(saved)]);
+    try {
+      await act(async () => { render(<App />); });
+      await screen.findByTestId('doc-card-blank_lock_saved');
+      fireEvent.click(
+        screen.getByTestId('doc-card-blank_lock_saved').querySelector('.doc-card-open') as HTMLButtonElement,
+      );
+      const rightPane = document.getElementById('rightPane') as HTMLElement;
+      fireEvent.click(within(rightPane).getByRole('button', { name: /한국형 v2.0 체크/ }));
+      const modal = screen.getByTestId('eval-checklist-modal');
+      expect(
+        within(modal).getByRole('button', { name: '1. 시간적 선후관계 판정' }),
+      ).toHaveClass('chk-badge', 'no');
+      expect(within(modal).getByLabelText('1. 시간적 선후관계 근거')).toHaveValue('저장된 잠금 메모');
+    } finally {
+      load.mockRestore();
     }
   });
 });

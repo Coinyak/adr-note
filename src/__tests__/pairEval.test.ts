@@ -1,4 +1,7 @@
 import { describe, expect, test } from 'vitest';
+import type { ParseAdrUpdateResult } from '../utils/adrUpdate';
+import { prepareChatReport } from '../workspace/chatReport';
+import { applyReviewResponse } from '../workspace/reviewResult';
 import { buildPairEvalsForCase } from '../workspace/pairEvaluation';
 import { createBlankCase } from '../data/seedCases';
 import type { AdrCase, AdrRow, ConcomRow, PairEval, SuspectRow } from '../types/adr';
@@ -339,4 +342,115 @@ describe('쌍별(의심약 × 이상반응) 인과성 계산', () => {
     expect(pairs[0].who).toBe(computed[0].who);
     expect(pairs[0].naranjo).toBe(computed[0].naranjo);
   });
+});
+
+test('preserves locked pair items without leaking them to another drug pair', async () => {
+  const c: AdrCase = {
+    ...createBlankCase(),
+    id: 'pair_lock_synth',
+    detail:
+      '2026-11-01 합성약 A와 합성약 B를 투여한 뒤 2026-11-02 발진이 발생했고 두 약을 모두 중단하자 회복되었다.',
+    adrRows: [adrRow({ term: '발진', startDate: '2026-11-02', outcome: '회복됨', sae: '비중대' })],
+    suspectRows: [
+      suspectRow({ drug: '합성약 A', startDate: '2026-11-01', action: '투여중지' }),
+      suspectRow({ drug: '합성약 B', startDate: '2026-11-01', action: '투여중지' }),
+    ],
+    concomRows: [],
+  };
+  const pairBase: Omit<PairEval, 'id' | 'drug' | 'korItems' | 'naranjoItems'> = {
+    term: '발진',
+    who: '',
+    kor: '',
+    naranjo: '',
+    ctcae: '',
+    sae: '비중대',
+    outcome: '회복됨',
+  };
+  const prevA: PairEval = {
+    ...pairBase,
+    id: 'pair_a',
+    drug: '합성약 A',
+    korItems: [
+      { label: '1. 시간적 선후관계', state: 'no', score: -3, note: 'A 잠금 메모', locked: true },
+    ],
+    naranjoItems: [
+      { label: '10. 객관적 증거', state: 'ok', score: 1, note: 'A 나란조 잠금', locked: true },
+    ],
+  };
+  const prevB: PairEval = {
+    ...pairBase,
+    id: 'pair_b',
+    drug: '합성약 B',
+    korItems: [
+      { label: '1. 시간적 선후관계', state: 'ok', score: 3, note: 'B 잠금 메모', locked: true },
+    ],
+    naranjoItems: [
+      { label: '10. 객관적 증거', state: 'na', score: 0, note: 'B 나란조 잠금', locked: true },
+    ],
+  };
+
+  const result = await buildPairEvalsForCase(c, 'clinical', [prevA, prevB]);
+  const pairA = result.find((pair) => pair.drug === '합성약 A');
+  const pairB = result.find((pair) => pair.drug === '합성약 B');
+  expect(pairA).toBeDefined();
+  expect(pairB).toBeDefined();
+
+  expect(pairA?.korItems?.[0]).toMatchObject({ score: -3, note: 'A 잠금 메모', locked: true });
+  expect(pairA?.naranjoItems?.[9]).toMatchObject({ score: 1, note: 'A 나란조 잠금', locked: true });
+  expect(pairB?.korItems?.[0]).toMatchObject({ score: 3, note: 'B 잠금 메모', locked: true });
+  expect(pairB?.naranjoItems?.[9]).toMatchObject({ score: 0, note: 'B 나란조 잠금', locked: true });
+
+  expect(pairA?.korItems?.some((item) => item.note.includes('B 잠금'))).toBe(false);
+  expect(pairB?.korItems?.some((item) => item.note.includes('A 잠금'))).toBe(false);
+
+  const korTotalA = (pairA?.korItems || []).reduce((sum, item) => sum + item.score, 0);
+  const korTotalB = (pairB?.korItems || []).reduce((sum, item) => sum + item.score, 0);
+  expect(pairA?.kor).toContain(`${korTotalA}점`);
+  expect(pairB?.kor).toContain(`${korTotalB}점`);
+});
+
+test('a new drug pair does not inherit the case-level manual score in web fallback', async () => {
+  const base = createBlankCase();
+  const c: AdrCase = {
+    ...base,
+    detail: '2026-11-01 합성약 A 투여 후 2026-11-02 발진이 생겼다.',
+    suspectRows: [suspectRow({ drug: '합성약 A', startDate: '2026-11-01' })],
+    adrRows: [adrRow({ term: '발진', startDate: '2026-11-02' })],
+    evalSummary: {
+      ...base.evalSummary,
+      korItems: [{ label: '1. 시간적 선후관계', state: 'no', score: -3, note: '사례 전체에 한정', locked: true }],
+    },
+  };
+  const [pair] = await buildPairEvalsForCase(c, 'clinical');
+  expect(pair.drug).toBe('합성약 A');
+  expect(pair.korItems?.[0]).toMatchObject({ locked: false });
+  expect(pair.korItems?.[0]?.note).not.toBe('사례 전체에 한정');
+});
+
+test.each(['review', 'chat'] as const)('%s keeps the manual checklist for the matching pair', async (flow) => {
+  const base = createBlankCase();
+  const locked = { label: '1. 시간적 선후관계', state: 'no' as const, score: -3, note: '수동 근거', locked: true };
+  const aiPair = {
+    drug: '합성약 A', term: '발진', who: '', kor: '15점 (Certain)', naranjo: '', ctcae: '', sae: '', outcome: '',
+  };
+  const source: AdrCase = {
+    ...base,
+    detail: '2026-11-01 합성약 A를 투여한 뒤 2026-11-02 발진이 발생했다.',
+    suspectRows: [suspectRow({ drug: '합성약 A', startDate: '2026-11-01' })],
+    adrRows: [adrRow({ term: '발진', startDate: '2026-11-02' })],
+    evalSummary: {
+      ...base.evalSummary,
+      pairEvals: [{ ...aiPair, id: 'old_pair', korItems: [locked] }],
+    },
+  };
+  const response: Extract<ParseAdrUpdateResult, { ok: true }> = {
+    ok: true, data: { causality: { pairs: [aiPair] } }, cleanReply: '', warnings: [],
+  };
+  const { working } = flow === 'review'
+    ? applyReviewResponse(source, response)
+    : prepareChatReport(source, 'review', response);
+  const [pair] = await buildPairEvalsForCase(working, 'clinical', working.evalSummary.pairEvals);
+  expect(pair.korItems?.[0]).toMatchObject(locked);
+  expect(pair.kor).toContain(`${pair.korItems?.reduce((sum, item) => sum + item.score, 0)}점`);
+  expect(pair.kor).not.toBe(aiPair.kor);
 });

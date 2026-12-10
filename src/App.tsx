@@ -70,6 +70,7 @@ import {
   enrichChecklistItems,
   evaluateFactsLocalFallback,
   extractWhoKey,
+  mergeLockedChecklistItems,
   inferObjectiveCtcaeFromCase,
   reconcileAdrSeverity,
 } from './utils/evalChecklist';
@@ -548,7 +549,11 @@ export const App: React.FC = () => {
       ];
       opts.onProgress(`규칙 평가 · ${checks.join(' / ')}`);
     }
-    const remoteEval = await evaluateCausalitySafe(facts, targetPolicy).catch(() => null);
+    const existingLocked = {
+      korItems: merged.evalSummary.korItems,
+      naranjoItems: merged.evalSummary.naranjoItems,
+    };
+    const remoteEval = await evaluateCausalitySafe(facts, targetPolicy, existingLocked).catch(() => null);
     const computed = remoteEval
       ? {
           who: remoteEval.whoGrade,
@@ -558,10 +563,16 @@ export const App: React.FC = () => {
           emrBox: remoteEval.emrLabelAdvice || merged.evalSummary.emrBox,
           korItems: remoteEval.korItems?.length
             ? enrichChecklistItems(remoteEval.korItems, 'kor')
-            : buildDefaultKorItems(facts, merged),
+            : mergeLockedChecklistItems(
+                buildDefaultKorItems(facts, merged),
+                merged.evalSummary.korItems,
+              ),
           naranjoItems: remoteEval.naranjoItems?.length
             ? enrichChecklistItems(remoteEval.naranjoItems, 'naranjo')
-            : buildDefaultNaranjoItems(facts, merged),
+            : mergeLockedChecklistItems(
+                buildDefaultNaranjoItems(facts, merged),
+                merged.evalSummary.naranjoItems,
+              ),
         }
       : evaluateFactsLocalFallback(facts, targetPolicy, merged);
     const nextConditions =
@@ -573,7 +584,13 @@ export const App: React.FC = () => {
       targetPolicy,
       opts?.recomputePairs
         ? merged.evalSummary.pairEvals?.map((pair) => ({
-            ...pair, who: '', kor: '', naranjo: '', ctcae: '', korItems: undefined, naranjoItems: undefined,
+            ...pair,
+            who: '',
+            kor: '',
+            naranjo: '',
+            ctcae: '',
+            korItems: pair.korItems?.filter((item) => item.locked),
+            naranjoItems: pair.naranjoItems?.filter((item) => item.locked),
           }))
         : merged.evalSummary.pairEvals
     );
@@ -633,25 +650,31 @@ export const App: React.FC = () => {
       rawRepresentative && (computedWhoKey !== 'Unassessable' || extractWhoKey(rawRepresentative.who) === 'Unassessable')
         ? rawRepresentative
         : null;
+    const hasCaseKorLock = existingLocked.korItems?.some((item) => item.locked);
+    const hasCaseNaranjoLock = existingLocked.naranjoItems?.some((item) => item.locked);
     const panelSummary = representative
       ? {
           who: representative.who,
-          kor: representative.kor,
-          naranjo: representative.naranjo,
+          kor: hasCaseKorLock ? computed.kor : representative.kor,
+          naranjo: hasCaseNaranjoLock ? computed.naranjo : representative.naranjo,
           ctcae: resolvedCtcae,
           ctcaeReason: resolvedCtcaeReason,
           ctcaeSource: resolvedCtcaeSource,
           emrBox: computed.emrBox,
-          korItems: representative.korItems?.length
-            ? representative.korItems
-            : representative.source !== 'ai' || representative.kor === computed.kor
-              ? computed.korItems
-              : undefined,
-          naranjoItems: representative.naranjoItems?.length
-            ? representative.naranjoItems
-            : representative.source !== 'ai' || representative.naranjo === computed.naranjo
-              ? computed.naranjoItems
-              : undefined,
+          korItems: hasCaseKorLock
+            ? computed.korItems
+            : representative.korItems?.length
+              ? representative.korItems
+              : representative.source !== 'ai' || representative.kor === computed.kor
+                ? computed.korItems
+                : undefined,
+          naranjoItems: hasCaseNaranjoLock
+            ? computed.naranjoItems
+            : representative.naranjoItems?.length
+              ? representative.naranjoItems
+              : representative.source !== 'ai' || representative.naranjo === computed.naranjo
+                ? computed.naranjoItems
+                : undefined,
         }
       : {
           ...computed,

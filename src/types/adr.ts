@@ -371,6 +371,12 @@ export interface CausalityChecklistItem {
   noScore?: number;
 }
 
+/** 재평가에서 다시 계산하지 않고 보존할 수동 수정(잠금) 문항. */
+export interface ExistingLockedItems {
+  korItems?: CausalityChecklistItem[];
+  naranjoItems?: CausalityChecklistItem[];
+}
+
 export interface CtcaeGradeCheck {
   grade: number;
   label: string;

@@ -10,6 +10,7 @@ import {
   enrichChecklistItems,
   evaluateFactsLocalFallback,
   extractWhoKey,
+  mergeLockedChecklistItems,
 } from '../utils/evalChecklist';
 
 /**
@@ -36,6 +37,25 @@ export function dedupePairEvals(pairs: PairEval[]): PairEval[] {
     out.push(pair);
   }
   return out;
+}
+
+export function replaceAiPairEvals(
+  incomingPairs: Omit<PairEval, 'id'>[],
+  previousPairs?: PairEval[],
+): PairEval[] {
+  const previous = new Map(previousPairs?.map((pair) => [pairKey(pair.term, pair.drug), pair]));
+  const pairs = incomingPairs.map((pair, index) => {
+    const old = previous.get(pairKey(pair.term, pair.drug));
+    const lockedKor = old?.korItems?.filter((item) => item.locked);
+    const lockedNaranjo = old?.naranjoItems?.filter((item) => item.locked);
+    return {
+      ...pair,
+      id: `ai_pair_${index}_${pair.term}`,
+      korItems: lockedKor?.length ? lockedKor : pair.korItems,
+      naranjoItems: lockedNaranjo?.length ? lockedNaranjo : pair.naranjoItems,
+    };
+  });
+  return dedupePairEvals(pairs);
 }
 
 const WHO_RANK: Record<string, number> = {
@@ -120,7 +140,11 @@ export async function buildPairEvalsForCase(
         suspectRows: suspect ? [suspect] : [],
         adrRows: [adr],
       };
-      const remoteEval = await evaluateCausalitySafe(facts, policy).catch(() => null);
+      const existingLocked = {
+        korItems: matchedSuspect ? candidate?.korItems : undefined,
+        naranjoItems: matchedSuspect ? candidate?.naranjoItems : undefined,
+      };
+      const remoteEval = await evaluateCausalitySafe(facts, policy, existingLocked).catch(() => null);
       const computed = remoteEval
         ? {
             who: remoteEval.whoGrade,
@@ -129,12 +153,15 @@ export async function buildPairEvalsForCase(
             ctcae: remoteEval.ctcaeSummary,
             korItems: remoteEval.korItems?.length
               ? enrichChecklistItems(remoteEval.korItems, 'kor')
-              : buildDefaultKorItems(facts, sliceCase),
+              : mergeLockedChecklistItems(buildDefaultKorItems(facts, sliceCase), existingLocked.korItems),
             naranjoItems: remoteEval.naranjoItems?.length
               ? enrichChecklistItems(remoteEval.naranjoItems, 'naranjo')
-              : buildDefaultNaranjoItems(facts, sliceCase),
+              : mergeLockedChecklistItems(
+                  buildDefaultNaranjoItems(facts, sliceCase),
+                  existingLocked.naranjoItems,
+                ),
           }
-        : evaluateFactsLocalFallback(facts, policy, sliceCase);
+        : evaluateFactsLocalFallback(facts, policy, sliceCase, existingLocked);
       // '미평가'는 AI가 값을 주지 않았다는 뜻이고, 전언·기록 미확인 사례(Unassessable)에서는
       // 이전 저장된 일반 등급을 재사용하지 않는다.
       const unassessablePair = facts.temporalOk === null && facts.objectiveEvidence === false && extractWhoKey(computed.who) === 'Unassessable';
@@ -147,8 +174,8 @@ export async function buildPairEvalsForCase(
       const upgradeGuard = aiWho ? assessAiCausalityUpgrade(computed.who, aiWho, facts) : null;
       const blockedUpgrade = Boolean(upgradeGuard?.blocked);
       const acceptedAiWho = blockedUpgrade ? '' : aiWho;
-      const acceptedAiKor = blockedUpgrade ? '' : aiKor;
-      const acceptedAiNaranjo = blockedUpgrade ? '' : aiNaranjo;
+      const acceptedAiKor = blockedUpgrade || existingLocked.korItems?.some((item) => item.locked) ? '' : aiKor;
+      const acceptedAiNaranjo = blockedUpgrade || existingLocked.naranjoItems?.some((item) => item.locked) ? '' : aiNaranjo;
       out.push({
         id: `pair_${i}_${out.length}_${adr.term}`,
         term: adr.term,
