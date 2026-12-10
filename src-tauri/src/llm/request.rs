@@ -311,6 +311,7 @@ pub(super) fn choose_auto_provider(statuses: &[ProviderStatus], has_images: bool
                 return Some(kind);
             }
         }
+        return None;
     }
     for (id, kind) in [
         ("claudeCli", ProviderKind::ClaudeCli),
@@ -582,8 +583,13 @@ pub async fn send_llm_chat(
 ) -> Result<LlmChatResponse, String> {
     let effective = if req.config.provider == ProviderKind::Auto {
         let statuses = detect_providers(&req.config).await;
-        choose_auto_provider(&statuses, !req.images_base64.is_empty()).ok_or_else(|| {
-            "연결된 AI가 없습니다. 상단 [LLM · API]에서 사용할 AI를 연결하세요.".to_string()
+        let has_images = !req.images_base64.is_empty();
+        choose_auto_provider(&statuses, has_images).ok_or_else(|| {
+            if has_images && statuses.iter().any(|s| s.available) {
+                "첨부 이미지를 처리할 수 있는 멀티모달 AI(Antigravity CLI, API 키 또는 로컬 Ollama 비전 모델)가 연결되어 있지 않습니다.".to_string()
+            } else {
+                "연결된 AI가 없습니다. 상단 [LLM · API]에서 사용할 AI를 연결하세요.".to_string()
+            }
         })?
     } else {
         req.config.provider.clone()
