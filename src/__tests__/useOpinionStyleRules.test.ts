@@ -255,6 +255,7 @@ describe('useOpinionStyleRules', () => {
       previewPromise = result.current.handlePreviewOpinionStyle('3문장 이내로 줄입니다.', base);
     });
     expect(result.current.opinionStyleBusy).toBe(true);
+    expect(callAi).toHaveBeenCalledWith(expect.objectContaining({ injectStreamReviewBrief: false }));
 
     await act(async () => {
       ai.resolve({
@@ -272,7 +273,7 @@ describe('useOpinionStyleRules', () => {
   });
 
   test('reports a rule-suggestion send failure and clears the busy state', async () => {
-    vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
       ok: false,
       offlinePreview: false,
       error: '연결 실패',
@@ -287,6 +288,7 @@ describe('useOpinionStyleRules', () => {
     expect(response?.candidates).toEqual([]);
     expect(response?.error).toContain('연결 실패');
     expect(result.current.ruleSuggestBusy).toBe(false);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ injectStreamReviewBrief: false }));
   });
 
   test('persists policy and reportConfig together when applying an evaluation profile draft', async () => {
