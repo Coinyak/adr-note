@@ -6126,6 +6126,42 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       await waitFor(() =>
         expect(within(rightPane).getByRole('button', { name: /CTCAE \/ 법정 SAE/ })).toHaveTextContent('CTCAE 미평가')
       );
+
+      // 객관 근거가 없어도 AI 응답의 pairs[].ctcae가 새로 오면 그 AI 쌍 등급은 보존한다.
+      send.mockResolvedValueOnce({
+        ok: true,
+        data: {
+          reply:
+            '```adr-update\n' +
+            JSON.stringify({
+              opinion: '재평가 의견',
+              causality: {
+                who: 'Possible (가능함)',
+                kor: '3점 (Possible)',
+                naranjo: '3점 (Possible)',
+                pairs: [
+                  {
+                    term: '발열',
+                    drug: '합성약 A',
+                    who: 'Possible (가능함)',
+                    kor: '3점 (Possible)',
+                    naranjo: '3점 (Possible)',
+                    ctcae: 'CTCAE G2 · 비중대',
+                    sae: '비중대',
+                    outcome: '회복중',
+                  },
+                ],
+              },
+            }) +
+            '\n```',
+          providerUsed: 'test',
+          phiMasked: true,
+        },
+      });
+      fireEvent.click(within(rightPane).getByRole('button', { name: '자동 판정' }));
+      await waitFor(() =>
+        expect(within(rightPane).getByRole('button', { name: /CTCAE \/ 법정 SAE/ })).toHaveTextContent('CTCAE G2')
+      );
     } finally {
       load.mockRestore();
       send.mockRestore();

@@ -589,6 +589,10 @@ export const App: React.FC = () => {
     const remoteGrade = extractCtcaeGradeNumber(remoteCtcaeRaw);
     const mergedGrade = extractCtcaeGradeNumber(merged.evalSummary.ctcae);
     const pairGrade = nextPairEvals.reduce((max, pair) => Math.max(max, extractCtcaeGradeNumber(pair.ctcae)), 0);
+    const aiPairGrade = nextPairEvals.reduce(
+      (max, pair) => (pair.source === 'ai' ? Math.max(max, extractCtcaeGradeNumber(pair.ctcae)) : max),
+      0,
+    );
     const prevCtcaeSource = merged.evalSummary.ctcaeSource;
     const isManualOrAiSource = prevCtcaeSource === 'manual' || prevCtcaeSource === 'ai';
     const isAutoSource = prevCtcaeSource === 'auto';
@@ -597,7 +601,7 @@ export const App: React.FC = () => {
       (isManualOrAiSource
         ? mergedGrade || pairGrade || objectiveCtcae?.grade || 0
         : isAutoSource
-          ? objectiveCtcae?.grade || 0
+          ? objectiveCtcae?.grade || aiPairGrade || 0
           : objectiveCtcae?.grade || mergedGrade || pairGrade || 0);
     const isSeriousCtcae = facts.saeHospitalization || facts.saeMedicallyImportant || /중대성\(SAE\)/.test(computed.ctcae);
     const seriousLabel = /중대성\(SAE\)\s*해당/.test(computed.ctcae) ? '중대성(SAE) 해당' : '중대성(SAE) 검토';
@@ -614,7 +618,7 @@ export const App: React.FC = () => {
         : isManualOrAiSource && mergedGrade > 0
           ? prevCtcaeSource
           : resolvedGrade > 0
-            ? (objectiveCtcae?.grade === resolvedGrade ? 'auto' : prevCtcaeSource ?? 'ai')
+            ? (objectiveCtcae?.grade === resolvedGrade ? 'auto' : isManualOrAiSource ? prevCtcaeSource : 'ai')
             : undefined;
     const resolvedCtcaeReason =
       resolvedGrade === 0

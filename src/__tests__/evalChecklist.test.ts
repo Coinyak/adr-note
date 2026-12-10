@@ -428,6 +428,27 @@ describe('CTCAE v6.0 보조 추론 및 등급 카드', () => {
     };
     expect(inferObjectiveCtcaeFromCase(ancG2)?.grade).toBe(2);
 
+    expect(inferObjectiveCtcaeFromCase({
+      ...blank,
+      detail: 'ANC 1000/uL 확인됨.',
+      adrRows: [adrRow({ term: '호중구 감소', sae: '비중대' })],
+    })?.grade).toBe(1);
+    expect(inferObjectiveCtcaeFromCase({
+      ...blank,
+      detail: 'ANC 1000 미만 확인됨.',
+      adrRows: [adrRow({ term: '호중구 감소', sae: '비중대' })],
+    })?.grade).toBe(2);
+    expect(inferObjectiveCtcaeFromCase({
+      ...blank,
+      detail: 'ANC <1000/uL 확인됨.',
+      adrRows: [adrRow({ term: '호중구 감소', sae: '비중대' })],
+    })?.grade).toBe(2);
+    expect(inferObjectiveCtcaeFromCase({
+      ...blank,
+      detail: 'ANC 1500 미만 확인됨.',
+      adrRows: [adrRow({ term: '호중구 감소', sae: '비중대' })],
+    })?.grade).toBe(1);
+
     const baseFacts = {
       temporalOk: true,
       dechallengeImproved: true,
@@ -524,5 +545,39 @@ describe('WHO-UMC 공식 Probable 배제 기준 및 팩트 도출 일관성', ()
       suspectRows: [suspectRow({ drug: '합성약 A', startDate: '2026-11-01', action: '투여중지' })],
     });
     expect(deriveClinicalFacts(postDischargeRelapse)?.delayedAfterStop).toBe(true);
+
+    // 대조절의 다른 병용약 배제 문구가 원인 가능 병용약을 가리지 않아야 한다.
+    const mixedConcomClause = caseWith({
+      detail: '병용약 A는 배제되었으나 병용약 B가 원인일 수 있다. 기저질환은 배제됨.',
+      adrRows: [adrRow({ term: '발진', startDate: '2026-11-02', outcome: '회복됨', sae: '비중대' })],
+      suspectRows: [suspectRow({ drug: '합성약 A', startDate: '2026-11-01', action: '투여중지' })],
+    });
+    const mixedConcomFacts = deriveClinicalFacts(mixedConcomClause);
+    expect(mixedConcomFacts?.concomCanExplain).toBe(true);
+    expect(mixedConcomFacts?.nonDrugExplain).toBe(false);
+
+    // 미시행·예정 검사는 객관적 증거로 인정하지 않는다.
+    const plannedExamsOnly = caseWith({
+      detail: '복통 호소하여 CT 미시행 및 MRI 검사 예정으로 경과 관찰함.',
+      adrRows: [adrRow({ term: '복통', startDate: '2026-11-02', outcome: '회복중', sae: '비중대' })],
+      suspectRows: [suspectRow({ drug: '합성약 A', startDate: '2026-11-01', action: '투여중지' })],
+    });
+    expect(deriveClinicalFacts(plannedExamsOnly)?.objectiveEvidence).toBe(false);
+
+    // 쌍별 도출은 다른 이상반응 쌍의 대체 원인 문장을 현재 쌍으로 누수시키지 않는다.
+    const pairScopedCase = caseWith({
+      detail: '2026-11-01 합성약 A 투여 후 발진 및 오심 발생. 중단 후 모두 회복됨. 발진은 동반 감염이 원인일 수 있다. 오심은 병용약 및 기저질환이 배제되었다.',
+      adrRows: [
+        adrRow({ term: '발진', startDate: '2026-11-02', outcome: '회복됨', sae: '비중대' }),
+        adrRow({ term: '오심', startDate: '2026-11-02', outcome: '회복됨', sae: '비중대' }),
+      ],
+      suspectRows: [suspectRow({ drug: '합성약 A', startDate: '2026-11-01', action: '투여중지' })],
+    });
+    const rashPair = deriveClinicalFactsForPair(pairScopedCase, pairScopedCase.adrRows[0], pairScopedCase.suspectRows[0]);
+    const nauseaPair = deriveClinicalFactsForPair(pairScopedCase, pairScopedCase.adrRows[1], pairScopedCase.suspectRows[0]);
+    expect(rashPair.nonDrugExplain).toBe(true);
+    expect(nauseaPair.nonDrugExplain).toBe(false);
+    expect(nauseaPair.concomCanExplain).toBe(false);
+    expect(evaluateFactsLocalFallback(nauseaPair, 'clinical', pairScopedCase).who).toBe('Probable (상당히 확실함)');
   });
 });

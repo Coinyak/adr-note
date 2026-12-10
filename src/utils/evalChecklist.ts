@@ -203,10 +203,11 @@ const ANC_NEGATION_RE =
 function extractClauseAncValue(clause: string): number | null {
   if (ANC_NEGATION_RE.test(clause)) return null;
   let minValue: number | null = null;
-  for (const match of clause.matchAll(/\bANC\b\s*(?:[:=]\s*)?([\d,]+(?:\.\d+)?)([^\n.;,)]{0,20})?/gi)) {
-    const rawValue = Number(match[1].replace(/,/g, ''));
+  for (const match of clause.matchAll(/\bANC\b\s*(?:[:=]\s*)?([<≤]\s*)?([\d,]+(?:\.\d+)?)([^\n.;,)]{0,20})?/gi)) {
+    const op = (match[1] || '').trim();
+    const rawValue = Number(match[2].replace(/,/g, ''));
     if (!Number.isFinite(rawValue) || rawValue < 0) continue;
-    const unit = (match[2] || '').trim();
+    const unit = (match[3] || '').trim();
     if (/^%/.test(unit)) continue;
     const isKPerMicroliter =
       /^(?:×|x|\*)\s*10\^?[39]\s*(?:\/\s*(?:u?l|µ?l|mm[3³])|l\b)?|^(?:k|thousand)\s*\/\s*(?:u?l|µ?l|mm[3³])/i.test(unit);
@@ -214,7 +215,13 @@ function extractClauseAncValue(clause: string): number | null {
       !unit ||
       /^(?:\/\s*(?:u?l|µ?l|mcl|mm[3³])|cells?\s*\/\s*(?:u?l|µ?l|mm[3³])|(?:미만|이하|까지|로|으로|에서)(?:\s|$))/i.test(unit);
     if (!isKPerMicroliter && !isDirectPerMicroliter) continue;
-    const scaled = isKPerMicroliter ? rawValue * 1000 : rawValue;
+    const unitAfterUnit = unit.replace(
+      /^(?:×|x|\*)\s*10\^?[39]\s*(?:\/\s*(?:u?l|µ?l|mm[3³])|l\b)?|^(?:k|thousand)\s*\/\s*(?:u?l|µ?l|mm[3³])|^(?:\/\s*(?:u?l|µ?l|mcl|mm[3³])|cells?\s*\/\s*(?:u?l|µ?l|mm[3³]))/i,
+      '',
+    ).trim();
+    const isStrictLessThan = op === '<' || /^미만(?:\s|$)/.test(unitAfterUnit);
+    const baseScaled = isKPerMicroliter ? rawValue * 1000 : rawValue;
+    const scaled = isStrictLessThan && baseScaled > 0 ? baseScaled - 1 : baseScaled;
     if (minValue === null || scaled < minValue) minValue = scaled;
   }
   if (minValue !== null) return minValue;
@@ -426,15 +433,70 @@ const NON_DRUG_EXCLUDE_RE =
 const NON_DRUG_IMPLY_RE =
   /(?:기저\s*질환|비약물\s*요인|수반\s*질환|동반\s*감염|패혈증|감염\s*증)[^.\n]{0,24}(?:악화|진행|원인(?:으로|임|이다|일\s*수|가능)|기여|가능성\s*(?:있|높|배제\s*어려)|설명\s*가능)/;
 
+const CONTRAST_SPLIT_RE = /(?:,\s*|으나|지만|는데|반면|\b(?:while|but|although|however)\b)/i;
+
+const NON_PERFORMED_EXAM_RE =
+  /(?:미시행|시행\s*(?:안|하지\s*않|전|예정|계획|고려|필요|권고|보류|취소|거부)|검사\s*(?:예정|계획|고려|필요|권고|보류|취소|거부|없|미시행|생략)|촬영\s*(?:예정|계획|고려|필요|안|미시행|생략)|측정\s*(?:안|하지\s*않|예정|필요|미시행)|(?:예정|계획|생략|불필요|거부|취소)(?:\s*(?:임|이다|됨|함))?$|not\s+(?:performed|done|obtained|checked)|(?:planned|scheduled)\b)/i;
+
+function extractDistinctiveTokens(label?: string): string[] {
+  return (label || '')
+    .split(/[\s,;/·()[\]+-]+/)
+    .map((token) => token.trim().toLowerCase())
+    .filter(
+      (token) =>
+        token.length >= 2 &&
+        !/^\d+(?:\.\d+)?(?:mg|g|mcg|ug|ml|l|u|iu|t|정|주|cap|tab)?$/i.test(token) &&
+        !/^(?:iv|po|sc|im|prn|qd|bid|tid|qid|증상|이상반응|의심약)$/i.test(token),
+    );
+}
+
+function selectPairScopedDetail(
+  c: AdrCase,
+  adrTerm?: string,
+  suspectDrug?: string,
+): string {
+  const detail = (c.detail || '').trim();
+  if (!detail || !adrTerm) return detail;
+  const currentTokens = Array.from(
+    new Set([...extractDistinctiveTokens(adrTerm), ...extractDistinctiveTokens(suspectDrug)]),
+  );
+  const activeAdrs = c.adrRows.filter((row) => !isPlaceholderText(row.term));
+  const activeSuspects = c.suspectRows.filter((row) => !isPlaceholderText(row.drug));
+  if (activeAdrs.length <= 1 && activeSuspects.length <= 1) return detail;
+
+  const otherTokens = Array.from(
+    new Set([
+      ...activeAdrs
+        .filter((row) => row.term.trim() !== adrTerm.trim())
+        .flatMap((row) => extractDistinctiveTokens(row.term)),
+      ...activeSuspects
+        .filter((row) => row.drug.trim() !== (suspectDrug || '').trim())
+        .flatMap((row) => extractDistinctiveTokens(row.drug)),
+    ]),
+  ).filter((token) => !currentTokens.includes(token));
+
+  if (otherTokens.length === 0) return detail;
+
+  const clauses = detail.split(CLAUSE_SPLIT_RE).map((clause) => clause.trim()).filter(Boolean);
+  const scoped = clauses.filter((clause) => {
+    const lower = clause.toLowerCase();
+    const mentionsCurrent = currentTokens.some((token) => lower.includes(token));
+    const mentionsOther = otherTokens.some((token) => lower.includes(token));
+    return mentionsCurrent || !mentionsOther;
+  });
+  return scoped.join('. ');
+}
+
 function matchTriStateCause(detail: string, excludeRe: RegExp, implyRe: RegExp): boolean | null {
-  const clauses = detail
+  const segments = detail
     .split(CLAUSE_SPLIT_RE)
-    .map((clause) => clause.trim())
+    .flatMap((clause) => clause.split(CONTRAST_SPLIT_RE))
+    .map((segment) => segment.trim())
     .filter(Boolean);
   let excluded = false;
-  for (const clause of clauses) {
-    const isExcluded = !EXCLUSION_NOT_RULED_OUT_RE.test(clause) && excludeRe.test(clause);
-    if (!isExcluded && implyRe.test(clause)) {
+  for (const segment of segments) {
+    const isExcluded = !EXCLUSION_NOT_RULED_OUT_RE.test(segment) && excludeRe.test(segment);
+    if (!isExcluded && implyRe.test(segment)) {
       return true;
     }
     if (isExcluded) excluded = true;
@@ -442,12 +504,26 @@ function matchTriStateCause(detail: string, excludeRe: RegExp, implyRe: RegExp):
   return excluded ? false : null;
 }
 
-function deriveConcomCanExplain(c: AdrCase, hearsayOnly: boolean): boolean | null {
-  return hearsayOnly ? null : matchTriStateCause(c.detail || '', CONCOM_EXCLUDE_RE, CONCOM_IMPLY_RE);
+function deriveConcomCanExplain(
+  c: AdrCase,
+  hearsayOnly: boolean,
+  adrTerm?: string,
+  suspectDrug?: string,
+): boolean | null {
+  if (hearsayOnly) return null;
+  const scopedDetail = selectPairScopedDetail(c, adrTerm, suspectDrug);
+  return matchTriStateCause(scopedDetail, CONCOM_EXCLUDE_RE, CONCOM_IMPLY_RE);
 }
 
-function deriveNonDrugExplain(c: AdrCase, hearsayOnly: boolean): boolean | null {
-  return hearsayOnly ? null : matchTriStateCause(c.detail || '', NON_DRUG_EXCLUDE_RE, NON_DRUG_IMPLY_RE);
+function deriveNonDrugExplain(
+  c: AdrCase,
+  hearsayOnly: boolean,
+  adrTerm?: string,
+  suspectDrug?: string,
+): boolean | null {
+  if (hearsayOnly) return null;
+  const scopedDetail = selectPairScopedDetail(c, adrTerm, suspectDrug);
+  return matchTriStateCause(scopedDetail, NON_DRUG_EXCLUDE_RE, NON_DRUG_IMPLY_RE);
 }
 
 function hasObjectiveClinicalEvidence(c: AdrCase, hearsayOnly: boolean): boolean {
@@ -460,24 +536,31 @@ function hasObjectiveClinicalEvidence(c: AdrCase, hearsayOnly: boolean): boolean
     .join('\n')
     .trim();
   if (!evidenceText) return false;
-  const hasVitalMeasurement =
-    /(?:\b(?:BP|HR|PR|RR|BT|SpO2)\b|혈압|체온|맥박|심박수|산소포화도|호흡수)\s*[:=]?\s*\d+(?:\.\d+)?(?:\s*\/\s*\d+)?/i.test(
-      evidenceText,
-    ) ||
-    /\b\d{2,3}\s*\/\s*\d{2,3}\s*(?:mmHg)\b/i.test(evidenceText) ||
-    /(?:3[5-9](?:\.\d+)?|4[0-2](?:\.\d+)?)\s*(?:℃|°C)/.test(evidenceText);
-  const hasLabOrBiomarker =
-    /(?:\b(?:ANC|WBC|PLT|Hb|Hgb|AST|ALT|ALP|GGT|CK|CPK|INR|PT|aPTT|CRP|ESR|SCr|eGFR|IgE)\b|크레아티닌|creatinine|빌리루빈|bilirubin|트립타제|tryptase|트로포닌|troponin|혈당|혈중\s*농도)\s*(?:수치)?\s*[:=]?\s*(?:[<≤>≥]?\s*\d+(?:[.,]\d+)?|상승|증가|감소|저하|양성)/i.test(
-      evidenceText,
-    ) ||
-    /(?:독소\s*검사|배양\s*검사?|피부\s*반응\s*검사|유발\s*검사|항체\s*검사|패치\s*테스트|\bPCR\b)\s*[:=]?\s*(?:상\s*)?(?:양성|\(\+\)|positive)/i.test(
-      evidenceText,
-    );
-  const hasDiagnosticExam =
-    /(?:\b(?:ECG|EKG|CT|MRI|X-?ray)\b|심전도|흉부\s*(?:X선|촬영|방사선)|초음파|내시경|조직\s*검사|생검|신체\s*검진|진찰\s*상)/i.test(
-      evidenceText,
-    );
-  return hasVitalMeasurement || hasLabOrBiomarker || hasDiagnosticExam;
+  const subclauses = evidenceText
+    .split(/[\n\r,;，。；]+|\.(?!\d)/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  return subclauses.some((subclause) => {
+    if (NON_PERFORMED_EXAM_RE.test(subclause)) return false;
+    const hasVitalMeasurement =
+      /(?:\b(?:BP|HR|PR|RR|BT|SpO2)\b|혈압|체온|맥박|심박수|산소포화도|호흡수)\s*[:=]?\s*\d+(?:\.\d+)?(?:\s*\/\s*\d+)?/i.test(
+        subclause,
+      ) ||
+      /\b\d{2,3}\s*\/\s*\d{2,3}\s*(?:mmHg)\b/i.test(subclause) ||
+      /(?:3[5-9](?:\.\d+)?|4[0-2](?:\.\d+)?)\s*(?:℃|°C)/.test(subclause);
+    const hasLabOrBiomarker =
+      /(?:\b(?:ANC|WBC|PLT|Hb|Hgb|AST|ALT|ALP|GGT|CK|CPK|INR|PT|aPTT|CRP|ESR|SCr|eGFR|IgE)\b|크레아티닌|creatinine|빌리루빈|bilirubin|트립타제|tryptase|트로포닌|troponin|혈당|혈중\s*농도)\s*(?:수치)?\s*[:=]?\s*(?:[<≤>≥]?\s*\d+(?:[.,]\d+)?|상승|증가|감소|저하|양성)/i.test(
+        subclause,
+      ) ||
+      /(?:독소\s*검사|배양\s*검사?|피부\s*반응\s*검사|유발\s*검사|항체\s*검사|패치\s*테스트|\bPCR\b)\s*[:=]?\s*(?:상\s*)?(?:양성|\(\+\)|positive)/i.test(
+        subclause,
+      );
+    const hasDiagnosticExam =
+      /(?:\b(?:ECG|EKG|CT|MRI|X-?ray)\b|심전도|흉부\s*(?:X선|촬영|방사선)|초음파|내시경|조직\s*검사|생검|신체\s*검진|진찰\s*상)(?![^\n]{0,16}(?:미시행|예정|계획|생략|보류|취소|거부|안\s*함|하지\s*않))/i.test(
+        subclause,
+      );
+    return hasVitalMeasurement || hasLabOrBiomarker || hasDiagnosticExam;
+  });
 }
 
 function hasDelayedAfterStop(detail: string): boolean {
@@ -590,8 +673,8 @@ export function deriveClinicalFactsForPair(
     temporalOk,
     dechallengeImproved,
     priorExposureAdr: null,
-    concomCanExplain: deriveConcomCanExplain(c, hearsayOnly),
-    nonDrugExplain: deriveNonDrugExplain(c, hearsayOnly),
+    concomCanExplain: deriveConcomCanExplain(c, hearsayOnly, adr.term, suspect?.drug),
+    nonDrugExplain: deriveNonDrugExplain(c, hearsayOnly, adr.term, suspect?.drug),
     labelStatus: labelHit ? 'labeled' : 'unknown',
     rechallengeRecurred,
     specificTestPositive: null,
