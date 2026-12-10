@@ -151,7 +151,6 @@ async fn fetch_codex_models(binary: &Path) -> Vec<String> {
     tokio::time::timeout(std::time::Duration::from_secs(20), run).await.ok().and_then(Result::ok).unwrap_or_default()
 }
 
-#[cfg(windows)]
 pub(super) async fn proofread_mcp_names(binary: &Path) -> Result<Vec<String>, String> {
     let mut command = crate::background_process::command(binary);
     command.args(["--disable", "plugins", "--disable", "apps", "mcp", "list", "--json"])
@@ -632,7 +631,9 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
                     .as_array()
                     .map(|arr| {
                         arr.iter()
-                            .filter_map(|m| m["name"].as_str().map(String::from))
+                            .filter_map(|m| m["name"].as_str())
+                            .filter(|name| !super::is_ollama_embedding_model(name))
+                            .map(String::from)
                             .collect()
                     })
                     .unwrap_or_default();

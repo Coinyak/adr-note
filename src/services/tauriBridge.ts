@@ -19,6 +19,11 @@ import type {
 } from '../types/adr';
 import { PROVIDER_GROUP_META } from '../utils/llmModels';
 import { previewPhiMaskLocal } from '../utils/phiMask';
+import {
+  filterSelectableProviderModels,
+  isOllamaVisionModel,
+  supportsNativeReasoningEffort,
+} from '../utils/stageEffort';
 import { delay } from '../utils/timing';
 
 export interface PersistedSettings {
@@ -201,6 +206,16 @@ export async function loginCodexSafe(): Promise<void> {
   await tauriInvoke<void>('login_codex_cmd');
 }
 
+const EFFORT_HINT_RE = /\n*\[추론 강도:\s*(?:낮음|보통|높음)\]\n[^\n]*/g;
+
+function syncEffortHintForAttempt(systemPrompt: string, config: LlmConfig, effortHint?: string): string {
+  const hint = effortHint?.trim();
+  if (!hint) return systemPrompt;
+  const stripped = systemPrompt.replace(EFFORT_HINT_RE, '').trimEnd();
+  if (supportsNativeReasoningEffort(config)) return stripped;
+  return stripped ? `${stripped}\n\n${hint}` : hint;
+}
+
 export async function sendLlmChatSafe(params: {
   config: LlmConfig;
   systemPrompt: string;
@@ -210,6 +225,8 @@ export async function sendLlmChatSafe(params: {
   imagesBase64: string[];
   allowCloudImages?: boolean;
   proofread?: boolean;
+  injectStreamReviewBrief?: boolean;
+  effortHint?: string;
   signal?: AbortSignal;
   onProgress?: (message: string) => void;
 }): Promise<LlmChatSafeResult> {
@@ -227,7 +244,16 @@ export async function sendLlmChatSafe(params: {
         params.signal.addEventListener('abort', cancel, { once: true });
       }
       if (params.signal?.aborted) { cancel(); return cancelled(); }
-      const { signal: _signal, onProgress, extraMaskTerms, allowCloudImages, ...request } = params;
+      const {
+        signal: _signal,
+        onProgress,
+        extraMaskTerms,
+        allowCloudImages,
+        effortHint,
+        injectStreamReviewBrief,
+        ...request
+      } = params;
+      const effectivePrompt = syncEffortHintForAttempt(request.systemPrompt, config, effortHint);
       const provider = config.provider === 'auto' ? '자동 선택' : (PROVIDER_GROUP_META[config.provider]?.company ?? config.provider);
       const model = config.model ? ` · ${config.model}` : '';
       onProgress?.(`${retrying ? 'AI 재시도' : 'AI 응답 대기 중'} · ${provider}${model}`);
@@ -239,9 +265,11 @@ export async function sendLlmChatSafe(params: {
       const data = await tauriInvoke<{ reply: string; providerUsed: string; phiMasked: boolean; modelUsed?: string }>('send_llm_chat_cmd', {
         request: {
           ...request,
+          systemPrompt: effectivePrompt,
           config,
           extraMaskTerms: extraMaskTerms ?? [],
           allowCloudImages: Boolean(allowCloudImages),
+          ...(injectStreamReviewBrief !== undefined ? { injectStreamReviewBrief } : {}),
         },
         workId: registered ? workId : undefined,
         progress,
@@ -278,18 +306,29 @@ export async function sendLlmChatSafe(params: {
   const defaults = ['ollamaLocal', 'ollamaCloud', 'openAiApi', 'codexCli', 'anthropicApi', 'claudeCli', 'antigravityCli', 'geminiApi', 'geminiCli', 'openRouterApi', 'customOpenAi'];
   const order = Array.from(new Set([...(params.config.fallbackOrder || []), ...defaults]));
   let initialConfig = params.config;
-  const supportsImages = (id: string) => id === 'antigravityCli' || !id.endsWith('Cli');
+  const hasImages = params.imagesBase64.length > 0;
+  const supportsImages = (provider: ProviderStatus) => {
+    if (provider.id === 'ollamaLocal') {
+      return isOllamaVisionModel(params.config.model) || provider.models.some(isOllamaVisionModel);
+    }
+    return provider.id === 'antigravityCli' || !provider.id.endsWith('Cli');
+  };
   const allowsCloudImageSend = !params.config.maskPhiForCloud || Boolean(params.allowCloudImages);
-  const canSendImages = (id: string) =>
-    params.imagesBase64.length === 0 || (supportsImages(id) && (id === 'ollamaLocal' || allowsCloudImageSend));
+  const canSendImages = (provider: ProviderStatus) =>
+    !hasImages || (supportsImages(provider) && (provider.id === 'ollamaLocal' || allowsCloudImageSend));
   if (params.config.provider === 'auto') {
     const detected = await detect();
-    const provider = order.map((id) => detected.find((item) => item.id === id && item.available && canSendImages(id))).find(Boolean);
+    const provider = order.map((id) => detected.find((item) => item.id === id && item.available && canSendImages(item))).find(Boolean);
     if (provider) {
-      const model = provider.id === 'openAiApi' && provider.models.includes('gpt-6.2-sol')
+      const candidateModels = filterSelectableProviderModels(provider.id, provider.models, hasImages);
+      const model = provider.id === 'openAiApi' && candidateModels.includes('gpt-6.2-sol')
         ? 'gpt-6.2-sol'
-        : provider.models[0] || '';
-      initialConfig = { ...params.config, provider: provider.id as LlmConfig['provider'], model: provider.models.includes(params.config.model) ? params.config.model : model };
+        : candidateModels[0] || '';
+      initialConfig = {
+        ...params.config,
+        provider: provider.id as LlmConfig['provider'],
+        model: candidateModels.includes(params.config.model) ? params.config.model : model,
+      };
     }
   } else if ((params.config.provider === 'codexCli' || params.config.provider === 'antigravityCli') && !params.config.model) {
     const detected = await detect();
@@ -313,8 +352,9 @@ export async function sendLlmChatSafe(params: {
     const provider = statuses.find((status) => status.id === id && status.available);
     if (!provider) continue;
     if (id === initialConfig.provider && initialQuotaExhausted) continue;
-    if (!canSendImages(id)) continue;
-    const models = provider.models.length ? provider.models : [''];
+    if (!canSendImages(provider)) continue;
+    const selectable = filterSelectableProviderModels(provider.id, provider.models, hasImages);
+    const models = selectable.length ? selectable : (provider.id === 'ollamaLocal' && provider.models.length > 0 ? [] : ['']);
     for (const model of models) {
       if (id === initialConfig.provider && model === initialConfig.model) continue;
       const config = { ...params.config, provider: provider.id as LlmConfig['provider'], model };

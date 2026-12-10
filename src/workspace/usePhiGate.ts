@@ -40,6 +40,10 @@ export interface AdrJsonRetryOptions {
   onProgress?: (message: string) => void;
   /** 단계별 추론 강도. 비우면 사용자가 설정한 값을 그대로 쓴다. */
   reasoningEffort?: LlmConfig['reasoningEffort'];
+  /** 스트리밍 중 검토 요지 서두 문구 삽입 여부를 백엔드에 명시한다. */
+  injectStreamReviewBrief?: boolean;
+  /** 폴백 프로바이더로 전환될 때 다시 동기화할 사용자 추론 강도 힌트. */
+  effortHint?: string;
 }
 
 export type LiveChatResult = Awaited<ReturnType<typeof sendLlmChatSafe>>;
@@ -136,6 +140,7 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
     const requestConfig = opts.reasoningEffort
       ? { ...llmConfig, reasoningEffort: opts.reasoningEffort }
       : llmConfig;
+    const injectStreamReviewBrief = opts.injectStreamReviewBrief ?? true;
     const first = await sendLlmChatSafe({
       config: requestConfig,
       systemPrompt: opts.systemPrompt,
@@ -145,6 +150,8 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
       imagesBase64: finalImages,
       allowCloudImages,
       proofread: opts.proofread,
+      injectStreamReviewBrief,
+      effortHint: opts.effortHint,
       signal: opts.signal,
       onProgress: opts.onProgress,
     });
@@ -162,6 +169,8 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
       imagesBase64: finalImages,
       allowCloudImages,
       proofread: opts.proofread,
+      injectStreamReviewBrief,
+      effortHint: opts.effortHint,
       signal: opts.signal,
       onProgress: opts.onProgress,
     });

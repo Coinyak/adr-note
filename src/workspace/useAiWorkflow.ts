@@ -366,6 +366,8 @@ export function useAiWorkflow({
       }, (request) => callAiWithAdrJsonRetry({
         ...request,
         reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'edit'),
+        injectStreamReviewBrief: true,
+        effortHint: reasoningEffortNote(llmConfig.reasoningEffort),
       }));
       const patch = result.patch;
       let isLatestEdit =
@@ -598,6 +600,8 @@ export function useAiWorkflow({
           signal,
           onProgress: reportProgress,
           reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'review'),
+          injectStreamReviewBrief: true,
+          effortHint: reasoningEffortNote(llmConfig.reasoningEffort),
         });
         if (live.ok || !live.offlinePreview) recordTime('AI', aiStarted);
         if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
@@ -1174,6 +1178,7 @@ export function useAiWorkflow({
               extraMaskTerms,
               imagesBase64: [],
               allowCloudImages: false,
+              injectStreamReviewBrief: false,
               signal: signal ?? controller.signal,
             });
             if (!live.ok) return null;
@@ -1384,6 +1389,8 @@ export function useAiWorkflow({
             llmConfig.reasoningEffort,
             chatScope === 'review' ? 'review' : chatScope === 'edit' ? 'edit' : 'write',
           ),
+          injectStreamReviewBrief: true,
+          effortHint: reasoningEffortNote(llmConfig.reasoningEffort),
         });
         live = res.live;
         parsed = res.parsed;
@@ -1418,6 +1425,8 @@ export function useAiWorkflow({
           extraMaskTerms,
           imagesBase64: finalImages,
           allowCloudImages,
+          injectStreamReviewBrief: false,
+          effortHint: reasoningEffortNote(llmConfig.reasoningEffort),
           signal: controller.signal,
         });
       }
@@ -1485,6 +1494,9 @@ export function useAiWorkflow({
               imagesBase64,
               signal: controller.signal,
               onProgress: (message) => showReviewProgress(controller, message),
+              reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'write'),
+              injectStreamReviewBrief: true,
+              effortHint: reasoningEffortNote(llmConfig.reasoningEffort),
             });
             if (controller.signal.aborted) return;
             if (retry.live.ok && retry.parsed?.ok && retry.parsed.data.detail?.trim()) {

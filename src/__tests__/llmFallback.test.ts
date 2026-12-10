@@ -151,4 +151,64 @@ describe('AI 자동 전환', () => {
     });
     expect(result.ok).toBe(true);
   });
+
+  test('Ollama 로컬 임베딩 모델은 건너뛰고, 이미지 요청 시 텍스트 전용 Ollama는 선택하지 않는다', async () => {
+    (window as any).__TAURI_INTERNALS__ = {};
+    mockInvoke.mockImplementation(async (cmd, args) => {
+      if (cmd === 'detect_providers_cmd') {
+        return [
+          { id: 'ollamaLocal', available: true, models: ['nomic-embed-text:latest', 'qwen2.5:14b'] },
+          { id: 'geminiApi', available: true, models: ['gemini-2.5-flash'] },
+        ];
+      }
+      if (args.request.imagesBase64.length > 0) {
+        expect(args.request.config.provider).toBe('geminiApi');
+        expect(args.request.config.model).toBe('gemini-2.5-flash');
+      } else {
+        expect(args.request.config.provider).toBe('ollamaLocal');
+        expect(args.request.config.model).toBe('qwen2.5:14b');
+      }
+      return { reply: '응답', providerUsed: args.request.config.provider, phiMasked: false };
+    });
+
+    expect((await sendLlmChatSafe({ ...request, config: { ...config, provider: 'auto', model: '' } })).ok).toBe(true);
+    expect((await sendLlmChatSafe({
+      ...request,
+      config: { ...config, provider: 'auto', model: '' },
+      imagesBase64: ['data:image/png;base64,iVBORw0KGgo='],
+      allowCloudImages: true,
+    })).ok).toBe(true);
+  });
+
+  test('자동 폴백 전환 시 실제 공급자에 맞춰 추론 강도 텍스트 힌트를 다시 동기화하고 injectStreamReviewBrief를 전달한다', async () => {
+    (window as any).__TAURI_INTERNALS__ = {};
+    const promptsByAttempt: Array<{ provider: string; systemPrompt: string; inject?: boolean }> = [];
+    mockInvoke.mockImplementation(async (cmd, args) => {
+      if (cmd === 'detect_providers_cmd') {
+        return [
+          openai,
+          { id: 'geminiCli', label: 'Gemini CLI', category: 'subscription', available: true, models: ['gemini-3-flash'] },
+        ];
+      }
+      promptsByAttempt.push({
+        provider: args.request.config.provider,
+        systemPrompt: args.request.systemPrompt,
+        inject: args.request.injectStreamReviewBrief,
+      });
+      if (args.request.config.provider === 'openAiApi') throw 'OpenAI 오류 (429): quota exceeded';
+      return { reply: '응답', providerUsed: 'GeminiCli', phiMasked: true };
+    });
+
+    const res = await sendLlmChatSafe({
+      ...request,
+      config: { ...config, provider: 'auto', model: '', reasoningEffort: 'high' },
+      effortHint: '[추론 강도: 높음]\n깊게 검토한다.',
+      injectStreamReviewBrief: true,
+    });
+    expect(res.ok).toBe(true);
+    expect(promptsByAttempt.some((p) => p.provider === 'openAiApi' && !p.systemPrompt.includes('[추론 강도: 높음]'))).toBe(true);
+    const geminiAttempt = promptsByAttempt.find((p) => p.provider === 'geminiCli');
+    expect(geminiAttempt?.systemPrompt).toContain('[추론 강도: 높음]');
+    expect(geminiAttempt?.inject).toBe(true);
+  });
 });

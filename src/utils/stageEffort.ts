@@ -61,6 +61,66 @@ const AUTO_PROVIDER_DEFAULTS: readonly ProviderKind[] = [
   'customOpenAi',
 ];
 
+/** Ollama 로컬 태그에서 임베딩 전용 모델을 걸러낸다. */
+export function isOllamaEmbeddingModel(model: string): boolean {
+  const lower = model.trim().toLowerCase();
+  const name = lower.split('/').pop() ?? lower;
+  return (
+    name.includes('embed') ||
+    name.startsWith('bge-') ||
+    name.startsWith('bge:') ||
+    name.startsWith('all-minilm') ||
+    name.startsWith('paraphrase-multilingual')
+  );
+}
+
+/** Ollama 로컬 모델명이 이미지 입력을 처리할 수 있는 멀티모달 모델인지 판별한다. */
+export function isOllamaVisionModel(model: string): boolean {
+  if (!model.trim() || isOllamaEmbeddingModel(model)) return false;
+  const lower = model.trim().toLowerCase();
+  const name = lower.split('/').pop() ?? lower;
+  if (
+    [
+      'vision',
+      '-vl',
+      '_vl',
+      ':vl',
+      'vl-',
+      'llava',
+      'bakllava',
+      'moondream',
+      'minicpm-v',
+      'pixtral',
+      'internvl',
+      'multimodal',
+      'omni',
+    ].some((token) => name.includes(token))
+  ) {
+    return true;
+  }
+  if (
+    name.startsWith('llama4') ||
+    name.startsWith('gemma4') ||
+    name.startsWith('mistral-small3.1') ||
+    name.startsWith('mistral-small3.2') ||
+    name.startsWith('qwen3.5')
+  ) {
+    return true;
+  }
+  return name.startsWith('gemma3') && !name.startsWith('gemma3:1b') && !name.startsWith('gemma3:270m');
+}
+
+/** 프로바이더 목록에서 임베딩 전용 모델·(이미지 첨부 시) 텍스트 전용 Ollama 모델을 제외한다. */
+export function filterSelectableProviderModels(
+  providerId: string,
+  models: readonly string[],
+  hasImages = false,
+): string[] {
+  if (providerId !== 'ollamaLocal') return [...models];
+  const nonEmbedding = models.filter((model) => !isOllamaEmbeddingModel(model));
+  return hasImages ? nonEmbedding.filter((model) => isOllamaVisionModel(model)) : nonEmbedding;
+}
+
 /**
  * `provider === 'auto'`일 때 실제 호출될 후보 프로바이더와 기본 모델을 해석한다.
  * `tauriBridge.ts`의 자동 선택 순서·이미지 제약과 같은 규칙을 사용한다.
@@ -72,25 +132,29 @@ export function resolveEffectiveProviderConfig(
 ): LlmConfig {
   if (llmConfig.provider !== 'auto' || providerStatuses.length === 0) return llmConfig;
   const order = Array.from(new Set([...(llmConfig.fallbackOrder || []), ...AUTO_PROVIDER_DEFAULTS]));
-  const supportsImages = (id: string) => id === 'antigravityCli' || !id.endsWith('Cli');
+  const supportsImages = (status: ProviderStatus) => {
+    if (status.id !== 'ollamaLocal') return status.id === 'antigravityCli' || !status.id.endsWith('Cli');
+    return filterSelectableProviderModels(status.id, status.models, true).length > 0;
+  };
   const selected = order
     .map((id) =>
       providerStatuses.find(
-        (status) => status.id === id && status.available && (!hasImages || supportsImages(status.id)),
+        (status) => status.id === id && status.available && (!hasImages || supportsImages(status)),
       ),
     )
     .find(Boolean);
   if (!selected) return llmConfig;
   const provider = selected.id as ProviderKind;
+  const candidateModels = filterSelectableProviderModels(provider, selected.models, hasImages);
   const preferredVisible = (llmConfig.visibleModels?.[provider] ?? [])
     .map((model) => model.trim())
     .find(Boolean);
   const defaultModel =
-    provider === 'openAiApi' && selected.models.includes('gpt-6.2-sol')
+    provider === 'openAiApi' && candidateModels.includes('gpt-6.2-sol')
       ? 'gpt-6.2-sol'
-      : selected.models[0] || preferredVisible || '';
+      : candidateModels[0] || preferredVisible || '';
   const model =
-    llmConfig.model && selected.models.includes(llmConfig.model) ? llmConfig.model : defaultModel;
+    llmConfig.model && candidateModels.includes(llmConfig.model) ? llmConfig.model : defaultModel;
   return {
     ...llmConfig,
     provider,
