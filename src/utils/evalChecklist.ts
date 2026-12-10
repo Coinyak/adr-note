@@ -15,6 +15,7 @@ import type {
   WhoCheckItem,
 } from '../types/adr';
 import { getDerivedSeverityRank, isPlaceholderText } from './adrUpdate';
+import { comparePartialDates, isDatePlaceholderValue } from './dateValidation';
 
 export const WHO_SELECT_OPTIONS = [
   '미평가',
@@ -227,6 +228,20 @@ function extractClauseAncValue(clause: string): number | null {
   ) {
     return 499;
   }
+  if (
+    /ANC\s*[<≤]\s*1,?000(?![\d,])/i.test(clause) ||
+    /ANC\s*[<≤]?\s*1,?000\s*(?:미만|이하)/i.test(clause) ||
+    /(?:절대\s*호중구|호중구\s*수)[^.\n]{0,12}1,?000\s*(?:미만|이하)/i.test(clause)
+  ) {
+    return 999;
+  }
+  if (
+    /ANC\s*[<≤]\s*1,?500(?![\d,])/i.test(clause) ||
+    /ANC\s*[<≤]?\s*1,?500\s*(?:미만|이하)/i.test(clause) ||
+    /(?:절대\s*호중구|호중구\s*수)[^.\n]{0,12}1,?500\s*(?:미만|이하)/i.test(clause)
+  ) {
+    return 1499;
+  }
   return null;
 }
 
@@ -345,6 +360,144 @@ export function deriveDechallengeImproved(
   return null;
 }
 
+const TEMPORAL_NARRATIVE_RE =
+  /(?:투여|투약|복용|주입|주사|사용|접종)\s*(?:직후|후|뒤|중|이내|개시(?:\s*\d+[^.\n]{0,16})?후|종료(?:\s*\d+[^.\n]{0,16})?후|다음\s*날|이튿날|당일|\d+(?:\.\d+)?\s*(?:초|분|시간|일|주|개월)\s*(?:후|뒤|만에|경|이내))|(?:after\s+(?:taking|infusion|dose|administration|starting))/i;
+
+const EXCLUSION_NOT_RULED_OUT_RE =
+  /배제\s*(?:어려|불가|못)|배제할\s*수\s*없|배제되지\s*않|감별\s*필요/;
+
+const BENIGN_DISCHARGE_CLAUSE_RE =
+  /(?:호전|회복|완화|정상화|소실|안정)\s*(?:되어|되고|후)?\s*퇴원|무사히\s*퇴원|정상\s*퇴원|퇴원\s*(?:함|했다|하였다|됨|예정)$/;
+
+function cleanDateValue(value?: string): string {
+  const trimmed = (value || '').trim();
+  return !trimmed || isDatePlaceholderValue(trimmed) ? '' : trimmed;
+}
+
+function deriveHasStopped(action: string | undefined, detail: string): boolean {
+  return (
+    action === '투여중지' ||
+    action === '용량감소' ||
+    (!isExplicitNonStopAction(action) &&
+      !isExplicitUnknownAction(action) &&
+      /중단|중지|감량/.test(detail))
+  );
+}
+
+function deriveRechallengeRecurred(rechallenge?: string): boolean | null {
+  if (rechallenge === '재투여함 - 이상사례 재발') return true;
+  if (rechallenge === '재투여함 - 재발 안됨') return false;
+  return null;
+}
+
+function deriveTemporalOk(
+  suspectDates: string[],
+  adrDates: string[],
+  detail: string,
+  hearsayOnly: boolean,
+  unknownOnsetOutcome: boolean,
+): boolean | null {
+  if (hearsayOnly) return null;
+  let hasValidAfterOrSame = false;
+  let hasInvalidBefore = false;
+  for (const sDate of suspectDates) {
+    for (const aDate of adrDates) {
+      const cmp = comparePartialDates(sDate, aDate);
+      if (cmp === null) continue;
+      if (cmp <= 0) hasValidAfterOrSame = true;
+      else hasInvalidBefore = true;
+    }
+  }
+  if (hasValidAfterOrSame) return true;
+  if (hasInvalidBefore) return false;
+  if (suspectDates.length > 0 && adrDates.length === 0 && unknownOnsetOutcome) {
+    return null;
+  }
+  return TEMPORAL_NARRATIVE_RE.test(detail) ? true : null;
+}
+
+const CONCOM_EXCLUDE_RE =
+  /단독\s*(?:투여|복용)|(?:병용\s*약물?|병용\s*의약품|타\s*약물?|다른\s*약물?)[^.\n]{0,28}(?:없음|없다|없었|배제|제외|아님|가능성\s*(?:낮|적|없)|설명\s*(?:불가|어려|되지\s*않)|무관)|(?:대체\s*원인|다른\s*원인|타\s*원인)[^.\n]{0,24}(?:없음|없다|없었|배제|제외)/;
+const CONCOM_IMPLY_RE =
+  /(?:병용\s*약물?|타\s*약물?|동시\s*투여\s*약물?)[^.\n]{0,24}(?:원인(?:으로|임|이다|일\s*수|가능)|기여|가능성\s*(?:있|높|공존|배제\s*어려)|유발|설명\s*가능|감별\s*필요)/;
+
+const NON_DRUG_EXCLUDE_RE =
+  /(?:기저\s*질환|비약물\s*요인|수반\s*질환|감염|질병|대체\s*원인|다른\s*원인|타\s*원인)[^.\n]{0,28}(?:없음|없다|없었|배제|제외|아님|가능성\s*(?:낮|적|없)|설명\s*(?:불가|어려|되지\s*않)|무관|음성)/;
+const NON_DRUG_IMPLY_RE =
+  /(?:기저\s*질환|비약물\s*요인|수반\s*질환|동반\s*감염|패혈증|감염\s*증)[^.\n]{0,24}(?:악화|진행|원인(?:으로|임|이다|일\s*수|가능)|기여|가능성\s*(?:있|높|배제\s*어려)|설명\s*가능)/;
+
+function matchTriStateCause(detail: string, excludeRe: RegExp, implyRe: RegExp): boolean | null {
+  const clauses = detail
+    .split(CLAUSE_SPLIT_RE)
+    .map((clause) => clause.trim())
+    .filter(Boolean);
+  let excluded = false;
+  for (const clause of clauses) {
+    const isExcluded = !EXCLUSION_NOT_RULED_OUT_RE.test(clause) && excludeRe.test(clause);
+    if (!isExcluded && implyRe.test(clause)) {
+      return true;
+    }
+    if (isExcluded) excluded = true;
+  }
+  return excluded ? false : null;
+}
+
+function deriveConcomCanExplain(c: AdrCase, hearsayOnly: boolean): boolean | null {
+  return hearsayOnly ? null : matchTriStateCause(c.detail || '', CONCOM_EXCLUDE_RE, CONCOM_IMPLY_RE);
+}
+
+function deriveNonDrugExplain(c: AdrCase, hearsayOnly: boolean): boolean | null {
+  return hearsayOnly ? null : matchTriStateCause(c.detail || '', NON_DRUG_EXCLUDE_RE, NON_DRUG_IMPLY_RE);
+}
+
+function hasObjectiveClinicalEvidence(c: AdrCase, hearsayOnly: boolean): boolean {
+  if (hearsayOnly) return false;
+  if (inferObjectiveCtcaeFromCase(c) !== null) return true;
+  const evidenceText = [
+    c.detail || '',
+    ...c.adrRows.map((row) => `${row.timeNote || ''} ${row.action || ''}`),
+  ]
+    .join('\n')
+    .trim();
+  if (!evidenceText) return false;
+  const hasVitalMeasurement =
+    /(?:\b(?:BP|HR|PR|RR|BT|SpO2)\b|혈압|체온|맥박|심박수|산소포화도|호흡수)\s*[:=]?\s*\d+(?:\.\d+)?(?:\s*\/\s*\d+)?/i.test(
+      evidenceText,
+    ) ||
+    /\b\d{2,3}\s*\/\s*\d{2,3}\s*(?:mmHg)\b/i.test(evidenceText) ||
+    /(?:3[5-9](?:\.\d+)?|4[0-2](?:\.\d+)?)\s*(?:℃|°C)/.test(evidenceText);
+  const hasLabOrBiomarker =
+    /(?:\b(?:ANC|WBC|PLT|Hb|Hgb|AST|ALT|ALP|GGT|CK|CPK|INR|PT|aPTT|CRP|ESR|SCr|eGFR|IgE)\b|크레아티닌|creatinine|빌리루빈|bilirubin|트립타제|tryptase|트로포닌|troponin|혈당|혈중\s*농도)\s*(?:수치)?\s*[:=]?\s*(?:[<≤>≥]?\s*\d+(?:[.,]\d+)?|상승|증가|감소|저하|양성)/i.test(
+      evidenceText,
+    ) ||
+    /(?:독소\s*검사|배양\s*검사?|피부\s*반응\s*검사|유발\s*검사|항체\s*검사|패치\s*테스트|\bPCR\b)\s*[:=]?\s*(?:상\s*)?(?:양성|\(\+\)|positive)/i.test(
+      evidenceText,
+    );
+  const hasDiagnosticExam =
+    /(?:\b(?:ECG|EKG|CT|MRI|X-?ray)\b|심전도|흉부\s*(?:X선|촬영|방사선)|초음파|내시경|조직\s*검사|생검|신체\s*검진|진찰\s*상)/i.test(
+      evidenceText,
+    );
+  return hasVitalMeasurement || hasLabOrBiomarker || hasDiagnosticExam;
+}
+
+function hasDelayedAfterStop(detail: string): boolean {
+  const clauses = (detail || '')
+    .split(CLAUSE_SPLIT_RE)
+    .map((clause) => clause.trim())
+    .filter(Boolean);
+  return clauses.some((clause) => {
+    if (
+      /지연\s*(?:발현|반응|호전|회복|성)|수일\s*(?:후|뒤|간|이상|동안|이내)|며칠\s*(?:후|뒤|간|이상|동안)|(?:중단|종료|투여)\s*(?:후|뒤)[^.\n]{0,16}(?:지연|수일|며칠)/.test(
+        clause,
+      )
+    ) {
+      return true;
+    }
+    if (BENIGN_DISCHARGE_CLAUSE_RE.test(clause)) return false;
+    return /퇴원\s*(?:후|뒤|이후)[^.\n]{0,20}(?:발생|발현|악화|지속|재발|내원|응급|재입원)/.test(clause);
+  });
+}
+
 /** Derives ClinicalFactsPayload from an AdrCase for quantitative causality evaluation. */
 export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
   const realSuspects = c.suspectRows.filter((s) => !isPlaceholderText(s.drug));
@@ -353,12 +506,7 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
     return null;
   }
   const firstSuspect = realSuspects[0] || c.suspectRows[0];
-  const hasStopped =
-    firstSuspect?.action === '투여중지' ||
-    firstSuspect?.action === '용량감소' ||
-    (!isExplicitNonStopAction(firstSuspect?.action) &&
-      !isExplicitUnknownAction(firstSuspect?.action) &&
-      /중단|중지|감량/.test(c.detail));
+  const hasStopped = deriveHasStopped(firstSuspect?.action, c.detail);
   const dechallengeStates = realAdrs.map((a) =>
     deriveDechallengeImproved(hasStopped, a.outcome, c.detail),
   );
@@ -370,36 +518,33 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
         : dechallengeStates.every((state) => state === false)
           ? false
           : null;
-  const rechallengeRecurred =
-    firstSuspect?.rechallenge === '재투여함 - 이상사례 재발'
-      ? true
-      : firstSuspect?.rechallenge === '재투여함 - 재발 안됨'
-        ? false
-        : null;
+  const rechallengeRecurred = deriveRechallengeRecurred(firstSuspect?.rechallenge);
   // 중대성은 사건(행)마다 판단하고, 하나라도 중대하면 보고서 전체를 중대 보고로 표시한다.
   const saeFlags = c.adrRows.map((a) => a.sae.trim()).filter(Boolean);
   const saeHosp = saeFlags.some((s) => /입원/.test(s));
   const saeMedImp =
     saeFlags.some((s) => !/비중대/.test(s) && /중대|사망|생명|장애|기형|입원/.test(s)) ||
     hasObjectiveSevereEvidence(c.detail);
-  // 본원 기록 없이 환자 진술만 있고 투여·발현 날짜도 없으면 시간적 선후관계를 확정하지 않는다.
-  const hasTemporalAnchor =
-    realSuspects.some((s) => s.startDate.trim()) || realAdrs.some((a) => a.startDate.trim());
-  const temporalUnknown = hasNoLocalTreatmentRecord(c.detail) && !hasTemporalAnchor;
+  const suspectDates = realSuspects.map((s) => cleanDateValue(s.startDate)).filter(Boolean);
+  const adrDates = realAdrs.map((a) => cleanDateValue(a.startDate)).filter(Boolean);
+  const hasTemporalAnchor = suspectDates.length > 0 || adrDates.length > 0;
+  const hearsayOnly = hasNoLocalTreatmentRecord(c.detail) && !hasTemporalAnchor;
+  const unknownOnsetOutcome =
+    realAdrs.length > 0 && realAdrs.every((a) => /^(?:모름|알\s*수\s*없음)$/i.test(a.outcome.trim()));
   return {
-    temporalOk: temporalUnknown ? null : realSuspects.length > 0 || realAdrs.length > 0 ? true : null,
+    temporalOk: deriveTemporalOk(suspectDates, adrDates, c.detail, hearsayOnly, unknownOnsetOutcome),
     dechallengeImproved,
     priorExposureAdr: null,
-    concomCanExplain: temporalUnknown ? null : c.concomRows.filter((x) => !isPlaceholderText(x.drug)).length > 0 ? null : false,
-    nonDrugExplain: temporalUnknown ? null : false,
+    concomCanExplain: deriveConcomCanExplain(c, hearsayOnly),
+    nonDrugExplain: deriveNonDrugExplain(c, hearsayOnly),
     labelStatus: c.evidence.length > 0 ? 'labeled' : 'unknown',
     rechallengeRecurred,
     specificTestPositive: null,
     placeboRecurred: null,
     toxicLevelDetected: null,
     doseDependent: null,
-    objectiveEvidence: temporalUnknown ? false : c.detail.length > 30,
-    delayedAfterStop: /퇴원|지연|수일/.test(c.detail),
+    objectiveEvidence: hasObjectiveClinicalEvidence(c, hearsayOnly),
+    delayedAfterStop: hasDelayedAfterStop(c.detail),
     firstDoseIrr: /주입관련반응|\bIRR\b|infusion[- ]related/i.test(`${c.title} ${c.detail}`),
     ctcaeGrade: 0,
     saeHospitalization: saeHosp,
@@ -416,34 +561,21 @@ export function deriveClinicalFactsForPair(
   adr: { term: string; startDate: string; sae: string; outcome: string },
   suspect?: { drug: string; startDate: string; action: string; rechallenge: string } | null
 ): ClinicalFactsPayload {
-  const hasStopped =
-    suspect?.action === '투여중지' ||
-    suspect?.action === '용량감소' ||
-    (!isExplicitNonStopAction(suspect?.action) &&
-      !isExplicitUnknownAction(suspect?.action) &&
-      /중단|중지|감량/.test(c.detail));
+  const hasStopped = deriveHasStopped(suspect?.action, c.detail);
   const dechallengeImproved = deriveDechallengeImproved(hasStopped, adr.outcome, c.detail);
-  const rechallengeRecurred =
-    suspect?.rechallenge === '재투여함 - 이상사례 재발'
-      ? true
-      : suspect?.rechallenge === '재투여함 - 재발 안됨'
-        ? false
-        : null;
-  const startS = suspect?.startDate?.trim();
-  const startA = adr.startDate?.trim();
-  const noLocalRecord = hasNoLocalTreatmentRecord(c.detail);
-  const temporalOk =
-    startS && startA
-      ? startS <= startA
-      : noLocalRecord && !startS && !startA
-        ? null
-        : startS && !startA && adr.outcome.trim() === '모름'
-          ? null
-          : true;
-  // 본원 기록 없이 환자 진술만 있고 투여·발현 날짜 근거가 없으면
-  // 본문 길이만으로 Naranjo Q10 객관적 증거(+1)나 대체원인 없음(+2)을 주지 않는다.
-  const hearsayOnly = noLocalRecord && !startS && !startA;
-  const objectiveEvidence = hearsayOnly ? false : c.detail.length > 30;
+  const rechallengeRecurred = deriveRechallengeRecurred(suspect?.rechallenge);
+  const startS = cleanDateValue(suspect?.startDate);
+  const startA = cleanDateValue(adr.startDate);
+  const hearsayOnly = hasNoLocalTreatmentRecord(c.detail) && !startS && !startA;
+  const unknownOnsetOutcome = /^(?:모름|알\s*수\s*없음)$/i.test(adr.outcome.trim());
+  const temporalOk = deriveTemporalOk(
+    startS ? [startS] : [],
+    startA ? [startA] : [],
+    c.detail,
+    hearsayOnly,
+    unknownOnsetOutcome,
+  );
+  const objectiveEvidence = hasObjectiveClinicalEvidence(c, hearsayOnly);
   const drugBase = (suspect?.drug || '').split(/[+(,\s]/)[0].trim().toLowerCase();
   const labelHit = drugBase
     ? c.evidence.some((e) => `${e.drug} ${e.role}`.toLowerCase().includes(drugBase))
@@ -458,8 +590,8 @@ export function deriveClinicalFactsForPair(
     temporalOk,
     dechallengeImproved,
     priorExposureAdr: null,
-    concomCanExplain: hearsayOnly ? null : c.concomRows.filter((x) => !isPlaceholderText(x.drug)).length > 0 ? null : false,
-    nonDrugExplain: hearsayOnly ? null : false,
+    concomCanExplain: deriveConcomCanExplain(c, hearsayOnly),
+    nonDrugExplain: deriveNonDrugExplain(c, hearsayOnly),
     labelStatus: labelHit ? 'labeled' : 'unknown',
     rechallengeRecurred,
     specificTestPositive: null,
@@ -467,7 +599,7 @@ export function deriveClinicalFactsForPair(
     toxicLevelDetected: null,
     doseDependent: null,
     objectiveEvidence,
-    delayedAfterStop: /퇴원|지연|수일/.test(c.detail),
+    delayedAfterStop: hasDelayedAfterStop(c.detail),
     firstDoseIrr: /주입관련반응|infusion[- ]related|주입\s*반응/i.test(`${adr.term} ${c.title} ${c.detail}`),
     ctcaeGrade: 0,
     saeHospitalization: saeHosp,
@@ -1082,11 +1214,23 @@ export function inferObjectiveCtcaeFromCase(curCase: AdrCase): { grade: number; 
             : 'CTCAE v6.0 Grade 3: 입원·입원기간 연장 또는 격리 치료 근거',
     };
   }
-  if (maxFeverTemp > 39.0) {
-    return { grade: 2, reason: `CTCAE v6.0 발열 Grade 2 (>39.0–40.0°C, ${maxFeverTemp}°C)` };
+  if ((minAnc !== null && minAnc < 1000) || maxFeverTemp > 39.0) {
+    return {
+      grade: 2,
+      reason:
+        minAnc !== null && minAnc < 1000
+          ? 'CTCAE v6.0 호중구수 감소 Grade 2 (<1,000–500/mm³)'
+          : `CTCAE v6.0 발열 Grade 2 (>39.0–40.0°C, ${maxFeverTemp}°C)`,
+    };
   }
-  if (maxFeverTemp >= 38.0) {
-    return { grade: 1, reason: `CTCAE v6.0 발열 Grade 1 (38.0–39.0°C, ${maxFeverTemp}°C)` };
+  if ((minAnc !== null && minAnc < 1500) || maxFeverTemp >= 38.0) {
+    return {
+      grade: 1,
+      reason:
+        minAnc !== null && minAnc < 1500
+          ? 'CTCAE v6.0 호중구수 감소 Grade 1 (<1,500–1,000/mm³)'
+          : `CTCAE v6.0 발열 Grade 1 (38.0–39.0°C, ${maxFeverTemp}°C)`,
+    };
   }
   return null;
 }
@@ -1230,8 +1374,7 @@ export function evaluateFactsLocalFallback(
   const naranjoItems = buildDefaultNaranjoItems(facts, curCase);
   const kor = formatKorSummary(korItems);
   const naranjo = formatNaranjoSummary(naranjoItems);
-  const strictDowngrade =
-    p === 'strict' && (facts.delayedAfterStop || facts.concomCanExplain === null);
+  const strictDowngrade = p === 'strict' && facts.delayedAfterStop;
   const who =
     facts.temporalOk === false
       ? 'Unlikely (가능성 적음)'
@@ -1244,8 +1387,8 @@ export function evaluateFactsLocalFallback(
         : facts.temporalOk === true &&
             facts.dechallengeImproved === true &&
             !strictDowngrade &&
-            facts.concomCanExplain !== true &&
-            facts.nonDrugExplain !== true
+            facts.concomCanExplain === false &&
+            facts.nonDrugExplain === false
           ? 'Probable (상당히 확실함)'
           : facts.temporalOk === true
             ? 'Possible (가능함)'
@@ -1254,6 +1397,10 @@ export function evaluateFactsLocalFallback(
     facts.saeHospitalization || facts.saeMedicallyImportant
       ? '중대성(SAE) 해당'
       : '비중대';
+  const validCtcaeGrade =
+    Number.isInteger(facts.ctcaeGrade) && facts.ctcaeGrade >= 1 && facts.ctcaeGrade <= 5
+      ? facts.ctcaeGrade
+      : 0;
   const emrBox =
     p === 'strict'
       ? '주의 경고 라벨 등록 검토 (보수적 규제 기준)'
@@ -1264,7 +1411,7 @@ export function evaluateFactsLocalFallback(
     who,
     kor,
     naranjo,
-    ctcae: `CTCAE ${facts.ctcaeGrade ? `G${facts.ctcaeGrade}` : '미평가'} · ${saeText}`,
+    ctcae: `CTCAE ${validCtcaeGrade ? `G${validCtcaeGrade}` : '미평가'} · ${saeText}`,
     emrBox,
     korItems,
     naranjoItems,

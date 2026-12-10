@@ -148,7 +148,7 @@ describe('Promptfoo assertions & synthetic clinical eval harness', () => {
       ...createBlankCase(),
       id: 'ev_rechallenge_pos',
       detail:
-        '항경련제 C 복용 후 발진이 발생하여 중단 후 증상이 소실(호전)되었고, 동일 약물을 재투여한 직후 발진이 재발하였다.',
+        '항경련제 C 복용 후 발진이 발생하여 중단 후 증상이 소실(호전)되었고, 동일 약물을 재투여한 직후 발진이 재발하였다. 병용약물 및 기저질환 등 대체 원인은 배제되었다.',
       adrRows: [
         {
           term: '발진',
