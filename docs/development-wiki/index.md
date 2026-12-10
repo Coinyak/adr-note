@@ -11,6 +11,7 @@ ADR Note를 수정할 때 작업이 바뀌거나 채팅이 끊겨도, 앞서 합
 | Mac에서 되던 기능이 Windows 설치 후 멈출 때, 신규 설치와 업그레이드 확인 방법 | [설치본 검증](desktop-verification.md) |
 | 릴리스 서명 인증서·업데이트 서명 키·MCP 등록 등 배포 절차 | [릴리스 만들기](release.md) |
 | 예전 릴리스에서 실제로 확인한 화면·환경·미검증 항목 | [이전 버전의 변경과 검증 기록](verification-history.md) |
+| LLM 스트리밍의 첫 응답 지연·정지·느린 진행·사용자 중단 실측 결과와 현행 정책 판단 | [LLM 대기 정책 검증](llm-wait-policy.md) |
 | 챗봇이 질문·제안·적용을 구분하고 후속 지시를 이어받도록 하는 개선 제안 | [ADR Note 챗봇 개선안](../superpowers/specs/2026-11-30-adr-chat-proposal.md) |
 | 선택지의 마지막에 직접 입력을 두고, 예전 메시지를 고쳐 다시 요청하는 방법 | [선택지와 메시지 편집 후속 메모](../superpowers/specs/2026-11-30-adr-chat-proposal.md#선택지와-이전-메시지-편집) |
 | 최초 설계와 당시의 구현 목표 | [설계 문서](../superpowers/specs/2026-11-29-adr-note-design.md) |
