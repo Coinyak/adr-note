@@ -55,11 +55,11 @@ static RE_LABELED_MRN: LazyLock<Regex> = LazyLock::new(|| {
 });
 static RE_STANDALONE_REG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{4}-\d{4}").unwrap());
 static RE_LABELED_PATIENT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:환자성명|환자명|성명)\s*[:：=]\s*([가-힣]{2,4}|[가-힣][OO○*]{1,3})").unwrap()
+    Regex::new(r"(?:[Pp]atient(?:[ \t]*[Nn]ame)?|환자(?:성명|명)?|성명)\s*[:：=]\s*([가-힣]{2,4}|[가-힣][OO○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})").unwrap()
 });
 static RE_LABELED_REPORTER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?:보고자|작성자|평가자|담당자|담당의|주치의|처방의|진료의|담당약사|평가약사|보고약사|간호사)\s*(?:성명|이름)?\s*[:：=]\s*([가-힣]{2,4}|[가-힣][OO○*]{1,3})",
+        r"(?:[Rr]eporter|[Aa]uthor|[Pp]harmacist|[Pp]hysician|보고자|작성자|평가자|담당자|담당의|주치의|처방의|진료의|담당약사|평가약사|보고약사|간호사)(?:[ \t]*(?:[Nn]ame|성명|이름))?\s*[:：=]\s*([가-힣]{2,4}|[가-힣][OO○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})",
     )
     .unwrap()
 });
@@ -105,8 +105,41 @@ const GENERIC_NON_NAMES: &[&str] = &[
     "미입력",
 ];
 
+const GENERIC_NON_NAMES_ASCII: &[&str] = &[
+    "unknown",
+    "none",
+    "na",
+    "anonymous",
+    "patient",
+    "reporter",
+    "author",
+    "pharmacist",
+    "physician",
+    "doctor",
+    "nurse",
+    "female",
+    "male",
+    "adult",
+    "child",
+    "normal",
+    "negative",
+    "positive",
+    "rash",
+    "fever",
+    "diagnosis",
+];
+
 fn is_generic_non_name(val: &str) -> bool {
     GENERIC_NON_NAMES.contains(&val.trim())
+}
+
+fn is_auto_extracted_non_name(val: &str) -> bool {
+    let trimmed = val.trim();
+    if is_generic_non_name(trimmed) {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    GENERIC_NON_NAMES_ASCII.contains(&lower.as_str())
 }
 
 fn is_valid_rrn_yymmdd(s: &str) -> bool {
@@ -141,6 +174,14 @@ fn has_hangul_suffix(text: &str, end: usize) -> bool {
             .is_some_and(|c| ('가'..='힣').contains(&c))
 }
 
+fn has_ascii_alpha_suffix(text: &str, end: usize) -> bool {
+    end < text.len()
+        && text[end..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic())
+}
+
 fn preceded_by_issn_or_isbn(text: &str, start: usize) -> bool {
     let before = text[..start]
         .trim_end()
@@ -166,6 +207,46 @@ fn replace_with_digit_boundary(text: &mut String, needle: &str, replacement: &st
         }
         let end = idx + needle.len();
         if has_digit_boundary(text, idx, end) {
+            out.push_str(&text[last..idx]);
+            out.push_str(replacement);
+            last = end;
+            count += 1;
+        }
+    }
+    if count > 0 {
+        out.push_str(&text[last..]);
+        *text = out;
+    }
+    count
+}
+
+fn has_ascii_word_boundary(text: &str, start: usize, end: usize) -> bool {
+    let prev_alpha = start > 0
+        && text[..start]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_ascii_alphabetic());
+    let next_alpha = end < text.len()
+        && text[end..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic());
+    !prev_alpha && !next_alpha
+}
+
+fn replace_with_ascii_word_boundary(text: &mut String, needle: &str, replacement: &str) -> usize {
+    if needle.is_empty() {
+        return 0;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    let mut count = 0;
+    for (idx, _) in text.match_indices(needle) {
+        if idx < last {
+            continue;
+        }
+        let end = idx + needle.len();
+        if has_ascii_word_boundary(text, idx, end) {
             out.push_str(&text[last..idx]);
             out.push_str(replacement);
             last = end;
@@ -212,6 +293,8 @@ impl MaskState {
         let tok = format!("[{}_{}]", spec.prefix, existing + 1);
         let replaced = if digit_boundary {
             replace_with_digit_boundary(&mut self.masked, val, &tok)
+        } else if val.chars().any(|c| c.is_ascii_alphabetic()) && val.is_ascii() {
+            replace_with_ascii_word_boundary(&mut self.masked, val, &tok)
         } else {
             replace_exact(&mut self.masked, val, &tok)
         };
@@ -387,7 +470,11 @@ pub fn mask_phi_with_extras(
         &RE_LABELED_PATIENT,
         &PATIENT_SPEC,
         |_| false,
-        |src, _, end, val| !is_generic_non_name(val) && !has_hangul_suffix(src, end),
+        |src, _, end, val| {
+            !is_auto_extracted_non_name(val)
+                && !has_hangul_suffix(src, end)
+                && !has_ascii_alpha_suffix(src, end)
+        },
     );
 
     // 9. Labeled reporter / clinician names
@@ -395,7 +482,11 @@ pub fn mask_phi_with_extras(
         &RE_LABELED_REPORTER,
         &REPORTER_SPEC,
         |_| false,
-        |src, _, end, val| !is_generic_non_name(val) && !has_hangul_suffix(src, end),
+        |src, _, end, val| {
+            !is_auto_extracted_non_name(val)
+                && !has_hangul_suffix(src, end)
+                && !has_ascii_alpha_suffix(src, end)
+        },
     );
 
     PhiMaskResult {
@@ -492,5 +583,29 @@ mod tests {
         assert_eq!(res.masked_text, raw);
         assert!(res.tokens.is_empty());
         assert!(res.items.is_empty());
+    }
+
+    #[test]
+    fn masks_labeled_english_names_while_preserving_generic_or_clinical_phrases() {
+        let raw = concat!(
+            "환자명: Jane Doe\n",
+            "환자: 홍길동\n",
+            "보고자:\n김지훈\n",
+            "Patient Name: John Smith\n",
+            "Reporter: KIM MINSU\n",
+            "Patient: Unknown\n",
+            "Patient: fever and rash\n",
+            "Na 경과"
+        );
+        let res = mask_phi(raw, &["Na"]);
+        assert!(!res.masked_text.contains("Jane Doe"));
+        assert!(!res.masked_text.contains("홍길동"));
+        assert!(!res.masked_text.contains("김지훈"));
+        assert!(!res.masked_text.contains("John Smith"));
+        assert!(!res.masked_text.contains("KIM MINSU"));
+        assert!(!res.masked_text.contains("Na 경과"));
+        assert!(res.masked_text.contains("Patient: Unknown"));
+        assert!(res.masked_text.contains("Patient: fever and rash"));
+        assert_eq!(unmask_phi(&res.masked_text, &res.tokens), raw);
     }
 }

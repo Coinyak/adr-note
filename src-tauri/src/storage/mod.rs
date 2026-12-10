@@ -1,6 +1,7 @@
 use crate::clinical::meddra::MeddraLltEntry;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -100,12 +101,7 @@ impl AdrStorage {
                 lang TEXT NOT NULL,
                 PRIMARY KEY (code, lang)
             );
-            CREATE VIRTUAL TABLE IF NOT EXISTS meddra_fts USING fts5(
-                code UNINDEXED,
-                term,
-                pt_code UNINDEXED,
-                lang UNINDEXED
-            );
+            DROP TABLE IF EXISTS meddra_fts;
             ",
         )
         .map_err(|e| e.to_string())?;
@@ -150,6 +146,19 @@ impl AdrStorage {
         Ok(())
     }
 
+    fn insert_meddra_batch(tx: &rusqlite::Transaction<'_>, entries: &[MeddraLltEntry]) -> Result<usize, String> {
+        let mut seen = HashSet::with_capacity(entries.len());
+        for e in entries {
+            tx.execute(
+                "INSERT OR REPLACE INTO meddra_llt (code, term, pt_code, lang) VALUES (?1, ?2, ?3, ?4)",
+                params![e.code, e.term, e.pt_code, e.lang],
+            )
+            .map_err(|err| err.to_string())?;
+            seen.insert((e.code.as_str(), e.lang.as_str()));
+        }
+        Ok(seen.len())
+    }
+
     pub fn import_meddra_entries(&mut self, entries: &[MeddraLltEntry]) -> Result<usize, String> {
         let mut langs: Vec<String> = Vec::new();
         for e in entries {
@@ -161,23 +170,8 @@ impl AdrStorage {
         for lang in &langs {
             tx.execute("DELETE FROM meddra_llt WHERE lang = ?1", params![lang])
                 .map_err(|err| err.to_string())?;
-            tx.execute("DELETE FROM meddra_fts WHERE lang = ?1", params![lang])
-                .map_err(|err| err.to_string())?;
         }
-        let mut count = 0usize;
-        for e in entries {
-            tx.execute(
-                "INSERT INTO meddra_llt (code, term, pt_code, lang) VALUES (?1, ?2, ?3, ?4)",
-                params![e.code, e.term, e.pt_code, e.lang],
-            )
-            .map_err(|err| err.to_string())?;
-            tx.execute(
-                "INSERT INTO meddra_fts (code, term, pt_code, lang) VALUES (?1, ?2, ?3, ?4)",
-                params![e.code, e.term, e.pt_code, e.lang],
-            )
-            .map_err(|err| err.to_string())?;
-            count += 1;
-        }
+        let count = Self::insert_meddra_batch(&tx, entries)?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok(count)
     }
@@ -186,22 +180,7 @@ impl AdrStorage {
         let tx = self.conn.transaction().map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM meddra_llt WHERE lang = ?1", params![lang])
             .map_err(|err| err.to_string())?;
-        tx.execute("DELETE FROM meddra_fts WHERE lang = ?1", params![lang])
-            .map_err(|err| err.to_string())?;
-        let mut count = 0usize;
-        for e in entries {
-            tx.execute(
-                "INSERT INTO meddra_llt (code, term, pt_code, lang) VALUES (?1, ?2, ?3, ?4)",
-                params![e.code, e.term, e.pt_code, e.lang],
-            )
-            .map_err(|err| err.to_string())?;
-            tx.execute(
-                "INSERT INTO meddra_fts (code, term, pt_code, lang) VALUES (?1, ?2, ?3, ?4)",
-                params![e.code, e.term, e.pt_code, e.lang],
-            )
-            .map_err(|err| err.to_string())?;
-            count += 1;
-        }
+        let count = Self::insert_meddra_batch(&tx, entries)?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok(count)
     }
@@ -477,6 +456,28 @@ mod tests {
         store.import_meddra_entries(&entries).unwrap();
         let hits2 = store.search_meddra("100%", 10).unwrap();
         assert!(hits2.is_empty());
+
+        // Duplicate (code, lang) rows in the same import batch upsert cleanly without rolling back.
+        let duplicate_batch = vec![
+            MeddraLltEntry {
+                code: "10051792".into(),
+                term: "주입관련반응".into(),
+                pt_code: "10051792".into(),
+                currency: "Y".into(),
+                lang: "ko".into(),
+            },
+            MeddraLltEntry {
+                code: "10051792".into(),
+                term: "주입관련반응(갱신)".into(),
+                pt_code: "10051792".into(),
+                currency: "Y".into(),
+                lang: "ko".into(),
+            },
+        ];
+        assert_eq!(store.import_meddra_entries(&duplicate_batch).unwrap(), 1);
+        let dedup_hits = store.search_meddra("주입", 10).unwrap();
+        assert_eq!(dedup_hits.len(), 1);
+        assert_eq!(dedup_hits[0].term, "주입관련반응(갱신)");
 
         // Replacement import removing a previously Y term (now N) deletes it cleanly
         let replacement = vec![MeddraLltEntry {

@@ -539,6 +539,10 @@ pub fn resolve_english_ingredients(drug_name: &str, generic_en: Option<&str>) ->
         for cand in collect_english_with_parens(en_raw) {
             push_unique_ingredient(&mut out, cand);
         }
+        // 프론트엔드가 단일 성분을 명시한 복합제 보조 성분 요청은 상품명 기반 재정렬을 건너뛴다.
+        if out.len() == 1 && !en_raw.contains(['/', ',', ';', '+', '·']) {
+            return out;
+        }
     }
     for cand in collect_english_with_parens(drug_name) {
         push_unique_ingredient(&mut out, cand);
@@ -707,14 +711,16 @@ fn partner_match_tokens(partner: &str) -> Vec<String> {
     tokens
 }
 
-/// 식약처 DUR API 응답 JSON에서 병용금기·노인주의·용량주의 근거 항목을 추출한다.
+/// 식약처 DUR API 응답 JSON에서 병용금기·노인주의·용량주의 근거 항목을 모두 추출한다(중복 제거, 항목당 최대 5건).
 pub fn parse_mfds_dur_items(
     json: &serde_json::Value,
     drug_name: &str,
     partner: Option<&str>,
     kind_label: &str,
-) -> Option<LiteratureItem> {
-    let items = json["body"]["items"].as_array()?;
+) -> Vec<LiteratureItem> {
+    let Some(items) = json["body"]["items"].as_array() else {
+        return Vec::new();
+    };
     let partner_tokens = partner.map(partner_match_tokens).unwrap_or_default();
     let q_first = strip_korean_salts(drug_name)
         .split(|c: char| c.is_whitespace() || c == '(')
@@ -723,7 +729,11 @@ pub fn parse_mfds_dur_items(
         .trim()
         .to_lowercase();
 
-    let mut chosen: Option<&serde_json::Value> = None;
+    let clean_q = strip_korean_salts(drug_name);
+    let q = clean_q.split_whitespace().next().unwrap_or(drug_name).trim();
+    let mut results: Vec<LiteratureItem> = Vec::new();
+    let mut seen_quotes: Vec<String> = Vec::new();
+
     for item in items {
         if kind_label == "병용금기" {
             if partner_tokens.is_empty() {
@@ -736,61 +746,62 @@ pub fn parse_mfds_dur_items(
                 item["MIXTURE_INGR_ENG_NAME"].as_str().unwrap_or("")
             )
             .to_lowercase();
-            if partner_tokens.iter().any(|tok| mix_text.contains(tok)) {
-                chosen = Some(item);
-                break;
+            if !partner_tokens.iter().any(|tok| mix_text.contains(tok)) {
+                continue;
             }
+        } else {
+            let item_text = format!(
+                "{} {}",
+                item["ITEM_NAME"].as_str().unwrap_or(""),
+                item["ITEM_INGR_NAME"].as_str().unwrap_or("")
+            )
+            .to_lowercase();
+            if !q_first.is_empty() && !item_text.contains(&q_first) {
+                continue;
+            }
+        }
+
+        let item_name = item["ITEM_NAME"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(drug_name);
+        let content = item["PROHBT_CONTENT"]
+            .as_str()
+            .or_else(|| item["REMARK"].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("식약처 DUR 주의 항목 확인됨");
+        let quote = if kind_label == "병용금기" {
+            let mix_name = item["MIXTURE_INGR_KOR_NAME"]
+                .as_str()
+                .or_else(|| item["MIXTURE_ITEM_NAME"].as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(partner.unwrap_or("병용약"));
+            format!("[{kind_label}] {item_name} + {mix_name}: {content}")
+        } else {
+            format!("[{kind_label}] {item_name}: {content}")
+        };
+        let clipped_quote: String = quote.chars().take(420).collect();
+        if seen_quotes.iter().any(|existing| existing == &clipped_quote) {
             continue;
         }
-        let item_text = format!(
-            "{} {}",
-            item["ITEM_NAME"].as_str().unwrap_or(""),
-            item["ITEM_INGR_NAME"].as_str().unwrap_or("")
-        )
-        .to_lowercase();
-        if q_first.is_empty() {
-            chosen = Some(item);
-            break;
-        }
-        if item_text.contains(&q_first) {
-            chosen = Some(item);
+        seen_quotes.push(clipped_quote.clone());
+        results.push(LiteratureItem {
+            drug: item_name.to_string(),
+            role: "1순위 · 식약처 DUR 안전정보".into(),
+            status: "실시간 확인됨 ✓".into(),
+            quote: clipped_quote,
+            source_label: format!("식약처 DUR · {kind_label} ↗"),
+            url: format!("https://nedrug.mfds.go.kr/searchDrug?itemName={}", urlencoding::encode(q)),
+        });
+        if results.len() >= 5 {
             break;
         }
     }
 
-    let item = chosen?;
-    let item_name = item["ITEM_NAME"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(drug_name);
-    let content = item["PROHBT_CONTENT"]
-        .as_str()
-        .or_else(|| item["REMARK"].as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("식약처 DUR 주의 항목 확인됨");
-    let quote = if kind_label == "병용금기" {
-        let mix_name = item["MIXTURE_INGR_KOR_NAME"]
-            .as_str()
-            .or_else(|| item["MIXTURE_ITEM_NAME"].as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(partner.unwrap_or("병용약"));
-        format!("[{kind_label}] {item_name} + {mix_name}: {content}")
-    } else {
-        format!("[{kind_label}] {item_name}: {content}")
-    };
-    let clean_q = strip_korean_salts(drug_name);
-    let q = clean_q.split_whitespace().next().unwrap_or(drug_name).trim();
-    Some(LiteratureItem {
-        drug: item_name.to_string(),
-        role: "1순위 · 식약처 DUR 안전정보".into(),
-        status: "실시간 확인됨 ✓".into(),
-        quote: quote.chars().take(420).collect(),
-        source_label: format!("식약처 DUR · {kind_label} ↗"),
-        url: format!("https://nedrug.mfds.go.kr/searchDrug?itemName={}", urlencoding::encode(q)),
-    })
+    results
 }
 
 /// 이상반응 힌트에서 PubMed 검색용 영문 키워드를 추출하거나 핵심 ADR 한글 용어를 영문으로 매핑한다.
@@ -1093,6 +1104,10 @@ mod tests {
             resolve_english_generic("울트라셋 이알 세미 서방정", None).as_deref(),
             Some("tramadol")
         );
+        assert_eq!(
+            resolve_english_ingredients("울트라셋이알세미", Some("acetaminophen")),
+            vec!["acetaminophen".to_string()]
+        );
 
         let combo_label = serde_json::json!({
             "openfda": {
@@ -1175,9 +1190,9 @@ mod tests {
                 }]
             }
         });
-        let taboo_hit = parse_mfds_dur_items(&dur_taboo, "심바로드정", Some("이트라코나졸 100mg"), "병용금기").unwrap();
-        assert!(taboo_hit.quote.contains("횡문근융해증"));
-        assert!(parse_mfds_dur_items(&dur_taboo, "심바로드정", Some("아세트아미노펜"), "병용금기").is_none());
+        let taboo_hits = parse_mfds_dur_items(&dur_taboo, "심바로드정", Some("이트라코나졸 100mg"), "병용금기");
+        assert!(taboo_hits[0].quote.contains("횡문근융해증"));
+        assert!(parse_mfds_dur_items(&dur_taboo, "심바로드정", Some("아세트아미노펜"), "병용금기").is_empty());
 
         let dur_age = serde_json::json!({
             "body": {
@@ -1187,8 +1202,8 @@ mod tests {
                 }]
             }
         });
-        let age_hit = parse_mfds_dur_items(&dur_age, "졸피람정", None, "노인주의").unwrap();
-        assert!(age_hit.quote.contains("[노인주의]"));
+        let age_hits = parse_mfds_dur_items(&dur_age, "졸피람정", None, "노인주의");
+        assert!(age_hits[0].quote.contains("[노인주의]"));
     }
 
     #[test]
@@ -1201,7 +1216,7 @@ mod tests {
                 }]
             }
         });
-        assert!(parse_mfds_dur_items(&json, "졸피람정", None, "노인주의").is_none());
+        assert!(parse_mfds_dur_items(&json, "졸피람정", None, "노인주의").is_empty());
 
         let matching = serde_json::json!({
             "body": {
@@ -1211,7 +1226,7 @@ mod tests {
                 }]
             }
         });
-        assert!(parse_mfds_dur_items(&matching, "졸피람정", None, "노인주의").is_some());
+        assert!(!parse_mfds_dur_items(&matching, "졸피람정", None, "노인주의").is_empty());
 
         let ingredient_matching = serde_json::json!({
             "body": {
@@ -1222,7 +1237,7 @@ mod tests {
                 }]
             }
         });
-        assert!(parse_mfds_dur_items(&ingredient_matching, "졸피람", None, "노인주의").is_some());
+        assert!(!parse_mfds_dur_items(&ingredient_matching, "졸피람", None, "노인주의").is_empty());
     }
 
     #[test]
@@ -1255,14 +1270,22 @@ mod tests {
                         "ITEM_NAME": "심바로드정20밀리그램",
                         "MIXTURE_ITEM_NAME": "아세트아미노펜정 500mg",
                         "MIXTURE_INGR_KOR_NAME": "아세트아미노펜",
-                        "PROHBT_CONTENT": "실제 병용금기 경고"
+                        "PROHBT_CONTENT": "실제 병용금기 경고 1"
+                    },
+                    {
+                        "ITEM_NAME": "심바로드정20밀리그램",
+                        "MIXTURE_ITEM_NAME": "아세트아미노펜 서방정 650mg",
+                        "MIXTURE_INGR_KOR_NAME": "아세트아미노펜",
+                        "PROHBT_CONTENT": "실제 병용금기 경고 2"
                     }
                 ]
             }
         });
-        let chosen = parse_mfds_dur_items(&json, "심바로드정", Some("아세트아미노펜 100mg"), "병용금기").unwrap();
-        assert!(chosen.quote.contains("실제 병용금기"));
-        assert!(!chosen.quote.contains("무관한 경고"));
+        let chosen = parse_mfds_dur_items(&json, "심바로드정", Some("아세트아미노펜 100mg"), "병용금기");
+        assert_eq!(chosen.len(), 2);
+        assert!(chosen[0].quote.contains("실제 병용금기 경고 1"));
+        assert!(chosen[1].quote.contains("실제 병용금기 경고 2"));
+        assert!(!chosen.iter().any(|item| item.quote.contains("무관한 경고")));
     }
 
     #[test]

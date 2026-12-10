@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'vitest';
 import {
+  collectCaseLiteratureTargets,
   collectCitationExpectedTerms,
   extractEnglishGeneric,
+  extractEnglishGenerics,
   groupLiteratureByDrug,
   hasCitationIdentifier,
   isLinkOnlyLiteratureItem,
@@ -198,8 +200,84 @@ describe('drugQuery', () => {
     expect(variants).toHaveLength(3);
 
     expect(extractEnglishGeneric('ULTRACET ER SEMI tab (acetaminophen/tramadol)')).toBe('tramadol');
+    expect(extractEnglishGenerics('ULTRACET ER SEMI tab (acetaminophen/tramadol)')).toEqual([
+      'tramadol',
+      'acetaminophen',
+    ]);
+    expect(extractEnglishGenerics('BrandX tab (acetaminophen/tramadol)')).toEqual([
+      'tramadol',
+      'acetaminophen',
+    ]);
+    expect(extractEnglishGenerics('복합제 (amlodipine) (valsartan)')).toEqual([
+      'amlodipine',
+      'valsartan',
+    ]);
     expect(isLinkOnlyLiteratureItem({ status: '직접 링크 연결됨 (본문 미추출)' })).toBe(true);
     expect(isLinkOnlyLiteratureItem({ status: '허가사항 직접 확인' })).toBe(true);
     expect(isLinkOnlyLiteratureItem({ status: '외부 공신력 문헌 ✓' })).toBe(false);
+  });
+
+  test('collects primary suspected drugs first and preserves original rowIndex on secondary combo targets', () => {
+    const emptyRow = {
+      kpicQuery: '',
+      dose: '',
+      doseNote: '',
+      freq: '',
+      interval: '',
+      startDate: '',
+      endDate: '',
+      indication: '',
+      meddraCode: '',
+      action: '',
+      rechallenge: '',
+      lot: '',
+    };
+    const comboTargets = collectCaseLiteratureTargets({
+      suspectRows: [
+        { ...emptyRow, drug: 'ULTRACET ER SEMI tab (acetaminophen/tramadol)', kpicQuery: '울트라셋이알세미' },
+        { ...emptyRow, drug: 'Ceftriaxone 2g IV', kpicQuery: '세프트리악손' },
+      ],
+    });
+    expect(comboTargets.map((t) => [t.genericEn, t.rowIndex])).toEqual([
+      ['tramadol', 0],
+      ['ceftriaxone', 1],
+      ['acetaminophen', 0],
+    ]);
+
+    const manyTargets = collectCaseLiteratureTargets({
+      suspectRows: [
+        { ...emptyRow, drug: 'Combo1 (amlodipine/valsartan/hydrochlorothiazide)' },
+        { ...emptyRow, drug: 'Combo2 (olmesartan/rosuvastatin/ezetimibe)' },
+        { ...emptyRow, drug: 'Combo3 (telmisartan/amlodipine/chlorthalidone)' },
+        { ...emptyRow, drug: 'Drug4 (cefazedone)' },
+        { ...emptyRow, drug: 'Drug5 (vancomycin)' },
+        { ...emptyRow, drug: 'Drug6 (isoniazid)' },
+      ],
+    });
+    expect(manyTargets).toHaveLength(8);
+    expect(manyTargets.slice(0, 6).map((t) => t.genericEn)).toEqual([
+      'amlodipine',
+      'olmesartan',
+      'telmisartan',
+      'cefazedone',
+      'vancomycin',
+      'isoniazid',
+    ]);
+
+    const comboGroups = groupLiteratureByDrug(
+      [
+        {
+          drug: 'acetaminophen (OpenFDA)',
+          role: '2순위 · FDA 라벨',
+          status: '외부 문헌 ✓',
+          quote: 'acetaminophen hepatic note',
+          sourceLabel: 'OpenFDA ↗',
+          url: 'https://example.com/apap',
+        },
+      ],
+      [{ drug: 'ULTRACET ER SEMI tab (acetaminophen/tramadol)', isSuspect: true }],
+    );
+    expect(comboGroups).toHaveLength(1);
+    expect(comboGroups[0].items[0].matchKind).toBe('ingredient');
   });
 });

@@ -875,7 +875,7 @@ export const App: React.FC = () => {
 
       if (retryResult.items.length > 0) {
         updateCaseById(targetCase.id, (prev) => {
-          const itemKey = (ev: LiteratureItem) => `${ev.drug}::${ev.sourceLabel}::${ev.url || ev.quote}`;
+          const itemKey = (ev: LiteratureItem) => `${ev.drug}::${ev.sourceLabel}::${ev.url || ''}::${ev.quote}`;
           const seen = new Set(prev.evidence.map(itemKey));
           const additions = retryResult.items.filter((ev) => {
             const key = itemKey(ev);
