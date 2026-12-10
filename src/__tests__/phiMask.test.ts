@@ -108,6 +108,19 @@ describe('phiMask offline de-identification', () => {
       )
     ).toBe(true);
     expect(isCloudPhiConfirmNeeded(baseConfig, cloudFirst)).toBe(true);
+
+    // 텍스트 전용 ollamaLocal만 있으면 이미지 요청은 클라우드 비전 공급자로 라우팅되므로 확인창이 필요하다.
+    const textOnlyLocalAndGemini: ProviderStatus[] = [
+      { id: 'ollamaLocal', label: 'Ollama Local', category: 'local', available: true, detail: '', models: ['qwen2.5:14b'] },
+      { id: 'geminiApi', label: 'Gemini', category: 'api_key', available: true, detail: '', models: ['gemini-2.5-flash'] },
+    ];
+    expect(
+      isCloudPhiConfirmNeeded({ ...baseConfig, provider: 'auto', confirmPhiBeforeSend: false }, textOnlyLocalAndGemini, true)
+    ).toBe(true);
+    // 명시적 ollamaLocal이라도 :cloud 태그 모델은 클라우드 전송 확인창이 필요하다.
+    expect(
+      isCloudPhiConfirmNeeded({ ...baseConfig, provider: 'ollamaLocal', model: 'qwen3-vl:235b-cloud', confirmPhiBeforeSend: false }, localFirst, true)
+    ).toBe(true);
   });
 
   test('masks labeled patient name alongside unsuffixed age while preserving vitals, dates, stent sizes, and doses', () => {

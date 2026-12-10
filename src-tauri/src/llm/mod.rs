@@ -85,6 +85,11 @@ impl Default for LlmConfig {
     }
 }
 
+pub(super) fn is_ollama_cloud_tag(model: &str) -> bool {
+    let lower = model.trim().to_ascii_lowercase();
+    lower.ends_with(":cloud") || lower.ends_with("-cloud")
+}
+
 pub(super) fn is_ollama_embedding_model(model: &str) -> bool {
     let lower = model.trim().to_ascii_lowercase();
     let name = lower.rsplit('/').next().unwrap_or(lower.as_str());
@@ -101,23 +106,25 @@ pub(super) fn is_ollama_vision_model(model: &str) -> bool {
     }
     let lower = model.trim().to_ascii_lowercase();
     let name = lower.rsplit('/').next().unwrap_or(lower.as_str());
-    if [
-        "vision",
-        "-vl",
-        "_vl",
-        ":vl",
-        "vl-",
-        "llava",
-        "bakllava",
-        "moondream",
-        "minicpm-v",
-        "pixtral",
-        "internvl",
-        "multimodal",
-        "omni",
-    ]
-    .iter()
-    .any(|token| name.contains(token))
+    if name == "qwen2.5vl"
+        || [
+            "vision",
+            "-vl",
+            "_vl",
+            ":vl",
+            "vl-",
+            "vl:",
+            "llava",
+            "bakllava",
+            "moondream",
+            "minicpm-v",
+            "pixtral",
+            "internvl",
+            "multimodal",
+            "omni",
+        ]
+        .iter()
+        .any(|token| name.contains(token))
     {
         return true;
     }

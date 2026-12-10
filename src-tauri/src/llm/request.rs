@@ -3,10 +3,10 @@ use super::stream_progress::ApiFormat;
 use super::{
     antigravity_effort_suffix, antigravity_tier_model, build_antigravity_args_with_available,
     build_cli_args_with_options, build_ollama_chat_endpoint, cli_progress, ensure_data_url,
-    error_with_sources, is_ollama_embedding_model, is_ollama_vision_model, load_secret,
-    parse_data_url_image, prepare_windows_cli_stdin, stream_progress, strip_data_url_prefix,
-    validate_provider_url, LlmChatRequest, LlmChatResponse, LlmConfig, ProviderKind,
-    ProviderStatus,
+    error_with_sources, is_ollama_cloud_tag, is_ollama_embedding_model, is_ollama_vision_model,
+    load_secret, parse_data_url_image, prepare_windows_cli_stdin, stream_progress,
+    strip_data_url_prefix, validate_provider_url, LlmChatRequest, LlmChatResponse, LlmConfig,
+    ProviderKind, ProviderStatus,
 };
 use crate::clinical::phi::{mask_phi_with_extras, unmask_phi};
 use base64::Engine;
@@ -273,11 +273,14 @@ pub(super) fn write_temp_images(images: &[String]) -> Result<(TempImageDir, Vec<
 
 pub(super) fn select_ollama_local_model(models: &[String], has_images: bool) -> Option<String> {
     if has_images {
-        models.iter().find(|m| is_ollama_vision_model(m)).cloned()
+        models
+            .iter()
+            .find(|m| !is_ollama_cloud_tag(m) && is_ollama_vision_model(m))
+            .cloned()
     } else {
         models
             .iter()
-            .find(|m| !is_ollama_embedding_model(m))
+            .find(|m| !is_ollama_cloud_tag(m) && !is_ollama_embedding_model(m))
             .cloned()
     }
 }
@@ -288,7 +291,9 @@ pub(super) fn choose_auto_provider(statuses: &[ProviderStatus], has_images: bool
         statuses.iter().any(|s| {
             s.id == "ollamaLocal"
                 && s.available
-                && s.models.iter().any(|m| is_ollama_vision_model(m))
+                && s.models
+                    .iter()
+                    .any(|m| !is_ollama_cloud_tag(m) && is_ollama_vision_model(m))
         })
     };
     if has_images {
@@ -597,7 +602,13 @@ pub async fn send_llm_chat(
 
     validate_provider_url(&effective, &req.config)?;
 
-    let is_local = effective == ProviderKind::OllamaLocal;
+    let configured_local_model = if !req.config.model.trim().is_empty() {
+        req.config.model.trim().to_string()
+    } else {
+        preferred_visible_model(&req.config, &effective).unwrap_or_default()
+    };
+    let is_local =
+        effective == ProviderKind::OllamaLocal && !is_ollama_cloud_tag(&configured_local_model);
     let phi_active = !is_local && req.config.mask_phi_for_cloud;
     if phi_active && !req.images_base64.is_empty() && !req.allow_cloud_images {
         return Err(
@@ -1291,11 +1302,24 @@ mod tests {
     fn skips_ollama_embedding_and_text_only_models_appropriately() {
         let tags = vec![
             "nomic-embed-text:latest".to_string(),
+            "qwen3-vl:235b-cloud".to_string(),
             "qwen2.5:14b".to_string(),
-            "llava:13b".to_string(),
+            "qwen2.5vl:7b".to_string(),
         ];
         assert_eq!(select_ollama_local_model(&tags, false).as_deref(), Some("qwen2.5:14b"));
-        assert_eq!(select_ollama_local_model(&tags, true).as_deref(), Some("llava:13b"));
+        assert_eq!(select_ollama_local_model(&tags, true).as_deref(), Some("qwen2.5vl:7b"));
+
+        let cloud_tag_only_vision = ProviderStatus {
+            id: "ollamaLocal".into(),
+            label: "Ollama".into(),
+            category: "ollama".into(),
+            installed: true,
+            authenticated: None,
+            available: true,
+            detail: "ok".into(),
+            models: vec!["qwen2.5:14b".into(), "qwen3-vl:235b-cloud".into()],
+        };
+        assert_eq!(choose_auto_provider(&[cloud_tag_only_vision], true), None);
 
         let text_only = ProviderStatus {
             id: "ollamaLocal".into(),

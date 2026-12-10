@@ -226,11 +226,20 @@ describe('stageReasoningEffort', () => {
     expect(resolveEffectiveProviderConfig(
       { ...BASE_LLM, provider: 'auto', model: '' },
       [
-        availableStatus('ollamaLocal', ['qwen2.5:14b']),
+        availableStatus('ollamaLocal', ['qwen2.5:14b', 'qwen3-vl:235b-cloud']),
         availableStatus('geminiApi', ['gemini-2.5-flash']),
       ],
       true,
     )).toMatchObject({ provider: 'geminiApi', model: 'gemini-2.5-flash' });
+
+    expect(resolveEffectiveProviderConfig(
+      { ...BASE_LLM, provider: 'auto', model: '' },
+      [
+        availableStatus('ollamaLocal', ['qwen2.5:14b', 'qwen2.5vl:7b']),
+        availableStatus('geminiApi', ['gemini-2.5-flash']),
+      ],
+      true,
+    )).toMatchObject({ provider: 'ollamaLocal', model: 'qwen2.5vl:7b' });
   });
 
   test('keeps TS effort model prefixes synchronized with Rust request.rs', () => {

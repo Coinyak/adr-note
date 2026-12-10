@@ -61,6 +61,12 @@ const AUTO_PROVIDER_DEFAULTS: readonly ProviderKind[] = [
   'customOpenAi',
 ];
 
+/** Ollama 로컬 목록에 섞인 `:cloud`/`-cloud` 원격 태그를 판별한다. */
+export function isOllamaCloudTag(model: string): boolean {
+  const lower = model.trim().toLowerCase();
+  return lower.endsWith(':cloud') || lower.endsWith('-cloud');
+}
+
 /** Ollama 로컬 태그에서 임베딩 전용 모델을 걸러낸다. */
 export function isOllamaEmbeddingModel(model: string): boolean {
   const lower = model.trim().toLowerCase();
@@ -80,12 +86,14 @@ export function isOllamaVisionModel(model: string): boolean {
   const lower = model.trim().toLowerCase();
   const name = lower.split('/').pop() ?? lower;
   if (
+    name === 'qwen2.5vl' ||
     [
       'vision',
       '-vl',
       '_vl',
       ':vl',
       'vl-',
+      'vl:',
       'llava',
       'bakllava',
       'moondream',
@@ -110,15 +118,15 @@ export function isOllamaVisionModel(model: string): boolean {
   return name.startsWith('gemma3') && !name.startsWith('gemma3:1b') && !name.startsWith('gemma3:270m');
 }
 
-/** 프로바이더 목록에서 임베딩 전용 모델·(이미지 첨부 시) 텍스트 전용 Ollama 모델을 제외한다. */
+/** 프로바이더 목록에서 `:cloud` 태그·임베딩 전용 모델·(이미지 첨부 시) 텍스트 전용 Ollama 모델을 제외한다. */
 export function filterSelectableProviderModels(
   providerId: string,
   models: readonly string[],
   hasImages = false,
 ): string[] {
   if (providerId !== 'ollamaLocal') return [...models];
-  const nonEmbedding = models.filter((model) => !isOllamaEmbeddingModel(model));
-  return hasImages ? nonEmbedding.filter((model) => isOllamaVisionModel(model)) : nonEmbedding;
+  const localOnly = models.filter((model) => !isOllamaCloudTag(model) && !isOllamaEmbeddingModel(model));
+  return hasImages ? localOnly.filter((model) => isOllamaVisionModel(model)) : localOnly;
 }
 
 /**
@@ -134,14 +142,27 @@ export function resolveEffectiveProviderConfig(
   const order = Array.from(new Set([...(llmConfig.fallbackOrder || []), ...AUTO_PROVIDER_DEFAULTS]));
   const supportsImages = (status: ProviderStatus) => {
     if (status.id !== 'ollamaLocal') return status.id === 'antigravityCli' || !status.id.endsWith('Cli');
-    return filterSelectableProviderModels(status.id, status.models, true).length > 0;
+    const explicitVision =
+      Boolean(llmConfig.model?.trim()) &&
+      !isOllamaCloudTag(llmConfig.model) &&
+      isOllamaVisionModel(llmConfig.model);
+    return explicitVision || filterSelectableProviderModels(status.id, status.models, true).length > 0;
+  };
+  const isSelectableProvider = (status: ProviderStatus) => {
+    if (!status.available) return false;
+    if (status.id === 'ollamaLocal' && status.models.length > 0 && !hasImages) {
+      const explicitLocal =
+        Boolean(llmConfig.model?.trim()) &&
+        !isOllamaCloudTag(llmConfig.model) &&
+        !isOllamaEmbeddingModel(llmConfig.model);
+      if (!explicitLocal && filterSelectableProviderModels(status.id, status.models, false).length === 0) {
+        return false;
+      }
+    }
+    return !hasImages || supportsImages(status);
   };
   const selected = order
-    .map((id) =>
-      providerStatuses.find(
-        (status) => status.id === id && status.available && (!hasImages || supportsImages(status)),
-      ),
-    )
+    .map((id) => providerStatuses.find((status) => status.id === id && isSelectableProvider(status)))
     .find(Boolean);
   if (!selected) return llmConfig;
   const provider = selected.id as ProviderKind;

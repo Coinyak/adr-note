@@ -157,7 +157,7 @@ describe('AI 자동 전환', () => {
     mockInvoke.mockImplementation(async (cmd, args) => {
       if (cmd === 'detect_providers_cmd') {
         return [
-          { id: 'ollamaLocal', available: true, models: ['nomic-embed-text:latest', 'qwen2.5:14b'] },
+          { id: 'ollamaLocal', available: true, models: ['nomic-embed-text:latest', 'qwen3-vl:235b-cloud', 'qwen2.5:14b'] },
           { id: 'geminiApi', available: true, models: ['gemini-2.5-flash'] },
         ];
       }
@@ -199,16 +199,21 @@ describe('AI 자동 전환', () => {
       return { reply: '응답', providerUsed: 'GeminiCli', phiMasked: true };
     });
 
+    const appHint = '[추론 강도: 높음]\n시간적 선후관계, 병용약 감별, 문헌 근거를 단계별로 충분히 검토한 뒤 답한다.';
     const res = await sendLlmChatSafe({
       ...request,
+      systemPrompt: '시스템\n[현재 보고서]\n[추론 강도: 높음]\n발진 없음',
       config: { ...config, provider: 'auto', model: '', reasoningEffort: 'high' },
-      effortHint: '[추론 강도: 높음]\n깊게 검토한다.',
+      effortHint: appHint,
       injectStreamReviewBrief: true,
     });
     expect(res.ok).toBe(true);
-    expect(promptsByAttempt.some((p) => p.provider === 'openAiApi' && !p.systemPrompt.includes('[추론 강도: 높음]'))).toBe(true);
+    const openAiAttempt = promptsByAttempt.find((p) => p.provider === 'openAiApi');
+    expect(openAiAttempt?.systemPrompt).toContain('[현재 보고서]\n[추론 강도: 높음]\n발진 없음');
+    expect(openAiAttempt?.systemPrompt).not.toContain(appHint);
     const geminiAttempt = promptsByAttempt.find((p) => p.provider === 'geminiCli');
-    expect(geminiAttempt?.systemPrompt).toContain('[추론 강도: 높음]');
+    expect(geminiAttempt?.systemPrompt).toContain('[현재 보고서]\n[추론 강도: 높음]\n발진 없음');
+    expect(geminiAttempt?.systemPrompt).toContain(appHint);
     expect(geminiAttempt?.inject).toBe(true);
   });
 });

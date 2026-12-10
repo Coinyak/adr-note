@@ -21,6 +21,8 @@ import { PROVIDER_GROUP_META } from '../utils/llmModels';
 import { previewPhiMaskLocal } from '../utils/phiMask';
 import {
   filterSelectableProviderModels,
+  isOllamaCloudTag,
+  isOllamaEmbeddingModel,
   isOllamaVisionModel,
   supportsNativeReasoningEffort,
 } from '../utils/stageEffort';
@@ -206,13 +208,33 @@ export async function loginCodexSafe(): Promise<void> {
   await tauriInvoke<void>('login_codex_cmd');
 }
 
-const EFFORT_HINT_RE = /\n*\[추론 강도:\s*(?:낮음|보통|높음)\]\n[^\n]*/g;
+const FORMAT_RETRY_MARKER = '\n\n[형식 재요청]\n';
+
+function stripAppEffortHint(systemPrompt: string, hint: string): string {
+  const suffix = `\n\n${hint}`;
+  if (systemPrompt.endsWith(suffix)) {
+    return systemPrompt.slice(0, -suffix.length);
+  }
+  const retryIdx = systemPrompt.lastIndexOf(FORMAT_RETRY_MARKER);
+  if (retryIdx >= suffix.length && systemPrompt.slice(retryIdx - suffix.length, retryIdx) === suffix) {
+    return `${systemPrompt.slice(0, retryIdx - suffix.length)}${systemPrompt.slice(retryIdx)}`;
+  }
+  if (systemPrompt === hint) return '';
+  return systemPrompt;
+}
 
 function syncEffortHintForAttempt(systemPrompt: string, config: LlmConfig, effortHint?: string): string {
   const hint = effortHint?.trim();
   if (!hint) return systemPrompt;
-  const stripped = systemPrompt.replace(EFFORT_HINT_RE, '').trimEnd();
+  const stripped = stripAppEffortHint(systemPrompt, hint);
   if (supportsNativeReasoningEffort(config)) return stripped;
+  if (stripped === hint || stripped.endsWith(`\n\n${hint}`)) return stripped;
+  const retryIdx = stripped.lastIndexOf(FORMAT_RETRY_MARKER);
+  if (retryIdx >= 0) {
+    const head = stripped.slice(0, retryIdx);
+    const tail = stripped.slice(retryIdx);
+    return head ? `${head}\n\n${hint}${tail}` : `${hint}${tail}`;
+  }
   return stripped ? `${stripped}\n\n${hint}` : hint;
 }
 
@@ -309,13 +331,27 @@ export async function sendLlmChatSafe(params: {
   const hasImages = params.imagesBase64.length > 0;
   const supportsImages = (provider: ProviderStatus) => {
     if (provider.id === 'ollamaLocal') {
-      return isOllamaVisionModel(params.config.model) || provider.models.some(isOllamaVisionModel);
+      const explicitVision =
+        Boolean(params.config.model.trim()) &&
+        !isOllamaCloudTag(params.config.model) &&
+        isOllamaVisionModel(params.config.model);
+      return explicitVision || filterSelectableProviderModels('ollamaLocal', provider.models, true).length > 0;
     }
     return provider.id === 'antigravityCli' || !provider.id.endsWith('Cli');
   };
   const allowsCloudImageSend = !params.config.maskPhiForCloud || Boolean(params.allowCloudImages);
-  const canSendImages = (provider: ProviderStatus) =>
-    !hasImages || (supportsImages(provider) && (provider.id === 'ollamaLocal' || allowsCloudImageSend));
+  const canSendImages = (provider: ProviderStatus) => {
+    if (provider.id === 'ollamaLocal' && provider.models.length > 0 && !hasImages) {
+      const explicitLocal =
+        Boolean(params.config.model.trim()) &&
+        !isOllamaCloudTag(params.config.model) &&
+        !isOllamaEmbeddingModel(params.config.model);
+      if (!explicitLocal && filterSelectableProviderModels('ollamaLocal', provider.models, false).length === 0) {
+        return false;
+      }
+    }
+    return !hasImages || (supportsImages(provider) && (provider.id === 'ollamaLocal' || allowsCloudImageSend));
+  };
   if (params.config.provider === 'auto') {
     const detected = await detect();
     const provider = order.map((id) => detected.find((item) => item.id === id && item.available && canSendImages(item))).find(Boolean);
