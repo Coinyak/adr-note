@@ -200,56 +200,59 @@ const SEVERE_CLAUSE_NEGATION_RE =
 const ANC_NEGATION_RE =
   /(?:ANC|절대\s*호중구|호중구\s*수)[^.\n,;]{0,20}(?:정상|없음|없다|없었|아님|아니|배제|제외)/i;
 
-function extractClauseAncValue(clause: string): number | null {
+export type AncBoundKind = 'measured' | 'upper-inclusive' | 'upper-exclusive';
+
+export interface AncReading {
+  value: number;
+  bound: AncBoundKind;
+}
+
+const ANC_K_UNIT_RE =
+  /^(?:×|x|\*)\s*10(?:\^?\s*)?(?:3|³|9|⁹)\s*(?:\/\s*(?:u?l|[µμ]l|mm[3³])|l\b)?|^(?:k|thousand)\s*\/\s*(?:u?l|[µμ]l|mm[3³])/i;
+const ANC_DIRECT_UNIT_RE =
+  /^(?:\/\s*(?:u?l|[µμ]?l|mcl|mm[3³])|cells?\s*\/\s*(?:u?l|[µμ]l|mm[3³])|(?:미만|이하|까지|로|으로|에서))/i;
+const ANC_UNIT_PREFIX_RE =
+  /^(?:×|x|\*)\s*10(?:\^?\s*)?(?:3|³|9|⁹)\s*(?:\/\s*(?:u?l|[µμ]l|mm[3³])|l\b)?|^(?:k|thousand)\s*\/\s*(?:u?l|[µμ]l|mm[3³])|^(?:\/\s*(?:u?l|[µμ]?l|mcl|mm[3³])|cells?\s*\/\s*(?:u?l|[µμ]l|mm[3³]))/i;
+const ANC_LABEL_RE = /\bANC\b|절대\s*호중구|호중구\s*수/gi;
+const ANC_ENGLISH_VALUE_RE =
+  /^\s*(?:[:=]\s*)?([<≤]\s*)?([\d,]+(?:\.\d+)?)([^\n.;,)]{0,20})?/i;
+const ANC_KOREAN_VALUE_RE =
+  /^[^.\n,;]{0,12}?([<≤]\s*)?([\d,]+(?:\.\d+)?)([^\n.;,)]{0,20})?/i;
+
+/** ANC 표기에서 측정값과 상한(이하·미만) 표기를 구분해 읽는다. */
+export function extractClauseAncReading(clause: string): AncReading | null {
   if (ANC_NEGATION_RE.test(clause)) return null;
-  let minValue: number | null = null;
-  for (const match of clause.matchAll(/\bANC\b\s*(?:[:=]\s*)?([<≤]\s*)?([\d,]+(?:\.\d+)?)([^\n.;,)]{0,20})?/gi)) {
-    const op = (match[1] || '').trim();
-    const rawValue = Number(match[2].replace(/,/g, ''));
+  let best: AncReading | null = null;
+  for (const match of clause.matchAll(ANC_LABEL_RE)) {
+    const label = match[0];
+    const rest = clause.slice((match.index ?? 0) + label.length);
+    const valueMatch = (/^ANC$/i.test(label) ? ANC_ENGLISH_VALUE_RE : ANC_KOREAN_VALUE_RE).exec(rest);
+    if (!valueMatch) continue;
+    const op = (valueMatch[1] || '').trim();
+    const rawValue = Number(valueMatch[2].replace(/,/g, ''));
     if (!Number.isFinite(rawValue) || rawValue < 0) continue;
-    const unit = (match[3] || '').trim();
+    const unit = (valueMatch[3] || '').trim();
     if (/^%/.test(unit)) continue;
-    const isKPerMicroliter =
-      /^(?:×|x|\*)\s*10\^?[39]\s*(?:\/\s*(?:u?l|µ?l|mm[3³])|l\b)?|^(?:k|thousand)\s*\/\s*(?:u?l|µ?l|mm[3³])/i.test(unit);
-    const isDirectPerMicroliter =
-      !unit ||
-      /^(?:\/\s*(?:u?l|µ?l|mcl|mm[3³])|cells?\s*\/\s*(?:u?l|µ?l|mm[3³])|(?:미만|이하|까지|로|으로|에서)(?:\s|$))/i.test(unit);
+    const isKPerMicroliter = ANC_K_UNIT_RE.test(unit);
+    const isDirectPerMicroliter = !unit || ANC_DIRECT_UNIT_RE.test(unit);
     if (!isKPerMicroliter && !isDirectPerMicroliter) continue;
-    const unitAfterUnit = unit.replace(
-      /^(?:×|x|\*)\s*10\^?[39]\s*(?:\/\s*(?:u?l|µ?l|mm[3³])|l\b)?|^(?:k|thousand)\s*\/\s*(?:u?l|µ?l|mm[3³])|^(?:\/\s*(?:u?l|µ?l|mcl|mm[3³])|cells?\s*\/\s*(?:u?l|µ?l|mm[3³]))/i,
-      '',
-    ).trim();
-    const isStrictLessThan = op === '<' || /^미만(?:\s|$)/.test(unitAfterUnit);
+    const unitAfterUnit = unit.replace(ANC_UNIT_PREFIX_RE, '').trim();
+    const isExclusive = op === '<' || /^미만/.test(unitAfterUnit);
+    const isInclusive = op === '≤' || /^(?:이하|까지)/.test(unitAfterUnit);
     const baseScaled = isKPerMicroliter ? rawValue * 1000 : rawValue;
-    const scaled = isStrictLessThan && baseScaled > 0 ? baseScaled - 1 : baseScaled;
-    if (minValue === null || scaled < minValue) minValue = scaled;
+    const scaled = isExclusive && baseScaled > 0 ? baseScaled - 1 : baseScaled;
+    const bound: AncBoundKind = isExclusive
+      ? 'upper-exclusive'
+      : isInclusive
+        ? 'upper-inclusive'
+        : 'measured';
+    if (best === null || scaled < best.value) best = { value: scaled, bound };
   }
-  if (minValue !== null) return minValue;
-  if (/ANC\s*[<≤]\s*100(?![\d,])/i.test(clause) || /ANC\s*[<≤]?\s*100\s*(?:미만|이하)/i.test(clause)) {
-    return 99;
-  }
-  if (
-    /ANC\s*[<≤]\s*500(?![\d,])/i.test(clause) ||
-    /ANC\s*[<≤]?\s*500\s*(?:미만|이하)/i.test(clause) ||
-    /절대\s*호중구[^.\n]{0,12}500\s*(?:미만|이하)|호중구\s*수[^.\n]{0,8}500\s*(?:미만|이하)/i.test(clause)
-  ) {
-    return 499;
-  }
-  if (
-    /ANC\s*[<≤]\s*1,?000(?![\d,])/i.test(clause) ||
-    /ANC\s*[<≤]?\s*1,?000\s*(?:미만|이하)/i.test(clause) ||
-    /(?:절대\s*호중구|호중구\s*수)[^.\n]{0,12}1,?000\s*(?:미만|이하)/i.test(clause)
-  ) {
-    return 999;
-  }
-  if (
-    /ANC\s*[<≤]\s*1,?500(?![\d,])/i.test(clause) ||
-    /ANC\s*[<≤]?\s*1,?500\s*(?:미만|이하)/i.test(clause) ||
-    /(?:절대\s*호중구|호중구\s*수)[^.\n]{0,12}1,?500\s*(?:미만|이하)/i.test(clause)
-  ) {
-    return 1499;
-  }
-  return null;
+  return best;
+}
+
+export function extractClauseAncValue(clause: string): number | null {
+  return extractClauseAncReading(clause)?.value ?? null;
 }
 
 function parseLowAncInClause(clause: string): boolean {

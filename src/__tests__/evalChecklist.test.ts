@@ -7,6 +7,8 @@ import {
   deriveClinicalFactsForPair,
   deriveDechallengeImproved,
   evaluateFactsLocalFallback,
+  extractClauseAncReading,
+  extractClauseAncValue,
   formatKorSummary,
   formatNaranjoSummary,
   inferObjectiveCtcaeFromCase,
@@ -579,5 +581,78 @@ describe('WHO-UMC 공식 Probable 배제 기준 및 팩트 도출 일관성', ()
     expect(nauseaPair.nonDrugExplain).toBe(false);
     expect(nauseaPair.concomCanExplain).toBe(false);
     expect(evaluateFactsLocalFallback(nauseaPair, 'clinical', pairScopedCase).who).toBe('Probable (상당히 확실함)');
+  });
+});
+
+describe('ANC upper-bound parsing', () => {
+  test.each([
+    ['ANC ≤100', 100],
+    ['ANC <100', 99],
+    ['ANC ≤500', 500],
+    ['ANC <500', 499],
+    ['ANC ≤1000', 1000],
+    ['ANC <1000', 999],
+    ['ANC ≤1500', 1500],
+    ['ANC <1500', 1499],
+    ['ANC 1000', 1000],
+  ])('parses %s as %i', (text, expected) => {
+    expect(extractClauseAncValue(text)).toBe(expected);
+  });
+
+  test.each([
+    ['호중구 수 100 이하', 100],
+    ['호중구 수 100 미만', 99],
+    ['호중구 수 500 이하', 500],
+    ['호중구 수 500 미만', 499],
+    ['호중구 수 1000 이하', 1000],
+    ['호중구 수 1000 미만', 999],
+    ['호중구 수 1500 이하', 1500],
+    ['호중구 수 1500 미만', 1499],
+    ['절대 호중구 1000 이하', 1000],
+    ['절대 호중구 1000 미만', 999],
+  ])('parses Korean %s as %i', (text, expected) => {
+    expect(extractClauseAncValue(text)).toBe(expected);
+  });
+
+  test('converts x10^3/uL and K/uL units to cells/uL', () => {
+    expect(extractClauseAncValue('ANC 0.8 ×10³/µL')).toBe(800);
+    expect(extractClauseAncValue('ANC 0.5 x 10^9/L')).toBe(500);
+    expect(extractClauseAncValue('ANC 1.2 K/uL')).toBe(1200);
+    expect(extractClauseAncValue('호중구 수 0.8 ×10³/µL')).toBe(800);
+  });
+
+  test('excludes percent values from ANC counts', () => {
+    expect(extractClauseAncValue('ANC 30%')).toBeNull();
+    expect(extractClauseAncValue('호중구 수 30%')).toBeNull();
+  });
+
+  test('distinguishes measured values from upper-bound notation', () => {
+    expect(extractClauseAncReading('ANC 1000')).toEqual({ value: 1000, bound: 'measured' });
+    expect(extractClauseAncReading('ANC ≤1000')).toEqual({ value: 1000, bound: 'upper-inclusive' });
+    expect(extractClauseAncReading('ANC <1000')).toEqual({ value: 999, bound: 'upper-exclusive' });
+    expect(extractClauseAncReading('호중구 수 1000 이하')).toEqual({ value: 1000, bound: 'upper-inclusive' });
+    expect(extractClauseAncReading('호중구 수 1000 미만')).toEqual({ value: 999, bound: 'upper-exclusive' });
+    expect(extractClauseAncReading('호중구 수 0.8 ×10³/µL')).toEqual({ value: 800, bound: 'measured' });
+  });
+
+  test.each([
+    ['ANC ≤100', 3],
+    ['ANC <100', 4],
+    ['ANC ≤500', 2],
+    ['ANC <500', 3],
+    ['ANC ≤1000', 1],
+    ['ANC <1000', 2],
+    ['ANC ≤1500', null],
+    ['ANC <1500', 1],
+    ['호중구 수 1000 이하', 1],
+    ['호중구 수 1000 미만', 2],
+  ])('determines the CTCAE grade for %s as %s', (text, expected) => {
+    const blank = createBlankCase();
+    const result = inferObjectiveCtcaeFromCase({
+      ...blank,
+      detail: text,
+      adrRows: [adrRow({ term: '호중구 감소', sae: '비중대' })],
+    });
+    expect(result?.grade ?? null).toBe(expected);
   });
 });
