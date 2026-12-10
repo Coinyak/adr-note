@@ -8,7 +8,6 @@ import {
   deriveDechallengeImproved,
   evaluateFactsLocalFallback,
   extractClauseAncReading,
-  extractClauseAncValue,
   formatKorSummary,
   formatNaranjoSummary,
   inferObjectiveCtcaeFromCase,
@@ -587,51 +586,51 @@ describe('WHO-UMC 공식 Probable 배제 기준 및 팩트 도출 일관성', ()
 describe('ANC upper-bound parsing', () => {
   test.each([
     ['ANC ≤100', 100],
-    ['ANC <100', 99],
+    ['ANC <100', 100],
     ['ANC ≤500', 500],
-    ['ANC <500', 499],
+    ['ANC <500', 500],
     ['ANC ≤1000', 1000],
-    ['ANC <1000', 999],
+    ['ANC <1000', 1000],
     ['ANC ≤1500', 1500],
-    ['ANC <1500', 1499],
+    ['ANC <1500', 1500],
     ['ANC 1000', 1000],
   ])('parses %s as %i', (text, expected) => {
-    expect(extractClauseAncValue(text)).toBe(expected);
+    expect(extractClauseAncReading(text)?.value).toBe(expected);
   });
 
   test.each([
     ['호중구 수 100 이하', 100],
-    ['호중구 수 100 미만', 99],
+    ['호중구 수 100 미만', 100],
     ['호중구 수 500 이하', 500],
-    ['호중구 수 500 미만', 499],
+    ['호중구 수 500 미만', 500],
     ['호중구 수 1000 이하', 1000],
-    ['호중구 수 1000 미만', 999],
+    ['호중구 수 1000 미만', 1000],
     ['호중구 수 1500 이하', 1500],
-    ['호중구 수 1500 미만', 1499],
+    ['호중구 수 1500 미만', 1500],
     ['절대 호중구 1000 이하', 1000],
-    ['절대 호중구 1000 미만', 999],
+    ['절대 호중구 1000 미만', 1000],
   ])('parses Korean %s as %i', (text, expected) => {
-    expect(extractClauseAncValue(text)).toBe(expected);
+    expect(extractClauseAncReading(text)?.value).toBe(expected);
   });
 
   test('converts x10^3/uL and K/uL units to cells/uL', () => {
-    expect(extractClauseAncValue('ANC 0.8 ×10³/µL')).toBe(800);
-    expect(extractClauseAncValue('ANC 0.5 x 10^9/L')).toBe(500);
-    expect(extractClauseAncValue('ANC 1.2 K/uL')).toBe(1200);
-    expect(extractClauseAncValue('호중구 수 0.8 ×10³/µL')).toBe(800);
+    expect(extractClauseAncReading('ANC 0.8 ×10³/µL')?.value).toBe(800);
+    expect(extractClauseAncReading('ANC 0.5 x 10^9/L')?.value).toBe(500);
+    expect(extractClauseAncReading('ANC 1.2 K/uL')?.value).toBe(1200);
+    expect(extractClauseAncReading('호중구 수 0.8 ×10³/µL')?.value).toBe(800);
   });
 
   test('excludes percent values from ANC counts', () => {
-    expect(extractClauseAncValue('ANC 30%')).toBeNull();
-    expect(extractClauseAncValue('호중구 수 30%')).toBeNull();
+    expect(extractClauseAncReading('ANC 30%')).toBeNull();
+    expect(extractClauseAncReading('호중구 수 30%')).toBeNull();
   });
 
   test('distinguishes measured values from upper-bound notation', () => {
     expect(extractClauseAncReading('ANC 1000')).toEqual({ value: 1000, bound: 'measured' });
     expect(extractClauseAncReading('ANC ≤1000')).toEqual({ value: 1000, bound: 'upper-inclusive' });
-    expect(extractClauseAncReading('ANC <1000')).toEqual({ value: 999, bound: 'upper-exclusive' });
+    expect(extractClauseAncReading('ANC <1000')).toEqual({ value: 1000, bound: 'upper-exclusive' });
     expect(extractClauseAncReading('호중구 수 1000 이하')).toEqual({ value: 1000, bound: 'upper-inclusive' });
-    expect(extractClauseAncReading('호중구 수 1000 미만')).toEqual({ value: 999, bound: 'upper-exclusive' });
+    expect(extractClauseAncReading('호중구 수 1000 미만')).toEqual({ value: 1000, bound: 'upper-exclusive' });
     expect(extractClauseAncReading('호중구 수 0.8 ×10³/µL')).toEqual({ value: 800, bound: 'measured' });
   });
 
@@ -646,6 +645,14 @@ describe('ANC upper-bound parsing', () => {
     ['ANC <1500', 1],
     ['호중구 수 1000 이하', 1],
     ['호중구 수 1000 미만', 2],
+    ['호중구 수 <= 1,000', 1],
+    ['ANC < 1000.5', 1],
+    ['ANC 450, 합성 기록', 3],
+    ['호중구 수 -1000', null],
+    ['호중구 수 검사 2회', null],
+    ['호중구 수 2월 재검', null],
+    ['ANC 0.8 ×10^6/L', null],
+    ['ANC 0.8 ×10^9/mL', null],
   ])('determines the CTCAE grade for %s as %s', (text, expected) => {
     const blank = createBlankCase();
     const result = inferObjectiveCtcaeFromCase({

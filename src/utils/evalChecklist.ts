@@ -208,56 +208,47 @@ export interface AncReading {
 }
 
 const ANC_K_UNIT_RE =
-  /^(?:×|x|\*)\s*10(?:\^?\s*)?(?:3|³|9|⁹)\s*(?:\/\s*(?:u?l|[µμ]l|mm[3³])|l\b)?|^(?:k|thousand)\s*\/\s*(?:u?l|[µμ]l|mm[3³])/i;
+  /^(?:(?:×|x|\*)\s*10(?:\^?\s*)?(?:(?:3|³)\s*\/\s*(?:ul|[µμ]l|mm[3³])|(?:9|⁹)\s*\/\s*l)|(?:k|thousand)\s*\/\s*(?:ul|[µμ]l|mm[3³]))(?![a-z\d/])/i;
 const ANC_DIRECT_UNIT_RE =
-  /^(?:\/\s*(?:u?l|[µμ]?l|mcl|mm[3³])|cells?\s*\/\s*(?:u?l|[µμ]l|mm[3³])|(?:미만|이하|까지|로|으로|에서))/i;
-const ANC_UNIT_PREFIX_RE =
-  /^(?:×|x|\*)\s*10(?:\^?\s*)?(?:3|³|9|⁹)\s*(?:\/\s*(?:u?l|[µμ]l|mm[3³])|l\b)?|^(?:k|thousand)\s*\/\s*(?:u?l|[µμ]l|mm[3³])|^(?:\/\s*(?:u?l|[µμ]?l|mcl|mm[3³])|cells?\s*\/\s*(?:u?l|[µμ]l|mm[3³]))/i;
-const ANC_LABEL_RE = /\bANC\b|절대\s*호중구|호중구\s*수/gi;
-const ANC_ENGLISH_VALUE_RE =
-  /^\s*(?:[:=]\s*)?([<≤]\s*)?([\d,]+(?:\.\d+)?)([^\n.;,)]{0,20})?/i;
-const ANC_KOREAN_VALUE_RE =
-  /^[^.\n,;]{0,12}?([<≤]\s*)?([\d,]+(?:\.\d+)?)([^\n.;,)]{0,20})?/i;
+  /^(?:cells?\s*)?\/\s*(?:u?l|[µμ]l|mcl|mm[3³])(?![a-z\d/])/i;
+const ANC_LABEL_RE = /\bANC\b|절대\s*호중구(?:\s*수치?)?|호중구\s*수치?/gi;
+const ANC_VALUE_RE =
+  /^\s*(?:[:=]\s*)?(<=|<|≤)?\s*(\d+(?:,\d{3})*(?:\.\d+)?)(?!\d|,\d)([^\n.;,)]{0,20})?/i;
+const ANC_SUFFIX_RE = /^(?:미만|이하|까지|로|으로|에서)(?=\s|$)/;
 
 /** ANC 표기에서 측정값과 상한(이하·미만) 표기를 구분해 읽는다. */
 export function extractClauseAncReading(clause: string): AncReading | null {
   if (ANC_NEGATION_RE.test(clause)) return null;
   let best: AncReading | null = null;
   for (const match of clause.matchAll(ANC_LABEL_RE)) {
-    const label = match[0];
-    const rest = clause.slice((match.index ?? 0) + label.length);
-    const valueMatch = (/^ANC$/i.test(label) ? ANC_ENGLISH_VALUE_RE : ANC_KOREAN_VALUE_RE).exec(rest);
+    const rest = clause.slice((match.index ?? 0) + match[0].length);
+    const valueMatch = ANC_VALUE_RE.exec(rest);
     if (!valueMatch) continue;
-    const op = (valueMatch[1] || '').trim();
-    const rawValue = Number(valueMatch[2].replace(/,/g, ''));
-    if (!Number.isFinite(rawValue) || rawValue < 0) continue;
-    const unit = (valueMatch[3] || '').trim();
-    if (/^%/.test(unit)) continue;
-    const isKPerMicroliter = ANC_K_UNIT_RE.test(unit);
-    const isDirectPerMicroliter = !unit || ANC_DIRECT_UNIT_RE.test(unit);
-    if (!isKPerMicroliter && !isDirectPerMicroliter) continue;
-    const unitAfterUnit = unit.replace(ANC_UNIT_PREFIX_RE, '').trim();
-    const isExclusive = op === '<' || /^미만/.test(unitAfterUnit);
-    const isInclusive = op === '≤' || /^(?:이하|까지)/.test(unitAfterUnit);
-    const baseScaled = isKPerMicroliter ? rawValue * 1000 : rawValue;
-    const scaled = isExclusive && baseScaled > 0 ? baseScaled - 1 : baseScaled;
-    const bound: AncBoundKind = isExclusive
+    const [, op, count, suffix = ''] = valueMatch;
+    const unit = suffix.trim();
+    const kUnit = ANC_K_UNIT_RE.exec(unit);
+    const matchedUnit = kUnit ?? ANC_DIRECT_UNIT_RE.exec(unit);
+    if (unit && !matchedUnit && !ANC_SUFFIX_RE.test(unit)) continue;
+    const afterUnit = unit.slice(matchedUnit?.[0].length ?? 0).trim();
+    const value = Number(count.replace(/,/g, '')) * (kUnit ? 1000 : 1);
+    if (!Number.isFinite(value)) continue;
+    const bound: AncBoundKind = op === '<' || /^미만(?=\s|$)/.test(afterUnit)
       ? 'upper-exclusive'
-      : isInclusive
+      : op === '≤' || op === '<=' || /^(?:이하|까지)(?=\s|$)/.test(afterUnit)
         ? 'upper-inclusive'
         : 'measured';
-    if (best === null || scaled < best.value) best = { value: scaled, bound };
+    if (isAncBelow({ value, bound }, best?.value ?? Infinity)) best = { value, bound };
   }
   return best;
 }
 
-export function extractClauseAncValue(clause: string): number | null {
-  return extractClauseAncReading(clause)?.value ?? null;
+function isAncBelow(reading: AncReading | null, threshold: number): boolean {
+  return reading !== null &&
+    (reading.value < threshold || (reading.value === threshold && reading.bound === 'upper-exclusive'));
 }
 
 function parseLowAncInClause(clause: string): boolean {
-  const anc = extractClauseAncValue(clause);
-  return anc !== null && anc < 500;
+  return isAncBelow(extractClauseAncReading(clause), 500);
 }
 
 function clauseHasObjectiveSevereEvidence(clause: string): boolean {
@@ -1246,17 +1237,17 @@ export function inferObjectiveCtcaeFromCase(curCase: AdrCase): { grade: number; 
 
   const detail = (curCase.detail || '').trim();
   const clauses = detail ? detail.split(CLAUSE_SPLIT_RE).map((c) => c.trim()).filter(Boolean) : [];
-  const ancValues = clauses
-    .map((clause) => extractClauseAncValue(clause))
-    .filter((value): value is number => value !== null);
-  const minAnc = ancValues.length > 0 ? Math.min(...ancValues) : null;
+  const minAnc = clauses.reduce<AncReading | null>((lowest, clause) => {
+    const reading = extractClauseAncReading(clause);
+    return isAncBelow(reading, lowest?.value ?? Infinity) ? reading : lowest;
+  }, null);
 
   const hasUrgentLifeThreat = clauses.some((clause) => clauseHasActualUrgentLifeThreat(clause));
-  if (hasUrgentLifeThreat || (minAnc !== null && minAnc < 100)) {
+  if (hasUrgentLifeThreat || (isAncBelow(minAnc, 100))) {
     return {
       grade: 4,
       reason:
-        minAnc !== null && minAnc < 100
+        isAncBelow(minAnc, 100)
           ? 'CTCAE v6.0 호중구수 감소 Grade 4 (<100/mm³)'
           : 'CTCAE v6.0 Grade 4: 생명 위협 및 실제 긴급 중재 근거',
     };
@@ -1289,31 +1280,31 @@ export function inferObjectiveCtcaeFromCase(curCase: AdrCase): { grade: number; 
       /(?:입원[^.\n]{0,12}(?:연장|지연)|재입원|입원\s*치료|역격리|reverse\s*isolation)/i.test(clause),
   );
 
-  if ((minAnc !== null && minAnc < 500) || hasHospitalization || maxFeverTemp > 40.0) {
+  if ((isAncBelow(minAnc, 500)) || hasHospitalization || maxFeverTemp > 40.0) {
     return {
       grade: 3,
       reason:
-        minAnc !== null && minAnc < 500
+        isAncBelow(minAnc, 500)
           ? 'CTCAE v6.0 호중구수 감소 Grade 3 (<500–100/mm³)'
           : maxFeverTemp > 40.0
             ? `CTCAE v6.0 발열 Grade 3 (>40.0°C · 24시간 이하, ${maxFeverTemp}°C)`
             : 'CTCAE v6.0 Grade 3: 입원·입원기간 연장 또는 격리 치료 근거',
     };
   }
-  if ((minAnc !== null && minAnc < 1000) || maxFeverTemp > 39.0) {
+  if ((isAncBelow(minAnc, 1000)) || maxFeverTemp > 39.0) {
     return {
       grade: 2,
       reason:
-        minAnc !== null && minAnc < 1000
+        isAncBelow(minAnc, 1000)
           ? 'CTCAE v6.0 호중구수 감소 Grade 2 (<1,000–500/mm³)'
           : `CTCAE v6.0 발열 Grade 2 (>39.0–40.0°C, ${maxFeverTemp}°C)`,
     };
   }
-  if ((minAnc !== null && minAnc < 1500) || maxFeverTemp >= 38.0) {
+  if ((isAncBelow(minAnc, 1500)) || maxFeverTemp >= 38.0) {
     return {
       grade: 1,
       reason:
-        minAnc !== null && minAnc < 1500
+        isAncBelow(minAnc, 1500)
           ? 'CTCAE v6.0 호중구수 감소 Grade 1 (<1,500–1,000/mm³)'
           : `CTCAE v6.0 발열 Grade 1 (38.0–39.0°C, ${maxFeverTemp}°C)`,
     };
