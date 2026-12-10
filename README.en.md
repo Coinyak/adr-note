@@ -1,0 +1,151 @@
+<p align="center">
+  <img src="public/mascot/icon.svg" width="76" alt="ADR Note icon" />
+</p>
+
+<h1 align="center">ADR Note</h1>
+
+<p align="center">
+  A desktop workspace for clinical pharmacists to <strong>write, proofread, and review adverse drug reaction (ADR) reports</strong> (macOS · Windows)
+</p>
+
+<p align="center">
+  <strong>English</strong> | <a href="README.md">한국어</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Coinyak/adr-note/actions/workflows/ci-release.yml"><img src="https://github.com/Coinyak/adr-note/actions/workflows/ci-release.yml/badge.svg" alt="CI &amp; Cross-Platform Release status" /></a>
+  <a href="https://github.com/Coinyak/adr-note/commits/main"><img src="https://img.shields.io/github/last-commit/Coinyak/adr-note/main" alt="Last commit" /></a>
+  <a href="https://github.com/Coinyak/adr-note/releases"><img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey" alt="Supported platforms: macOS, Windows" /></a>
+</p>
+
+<p align="center">
+  <code>Tauri v2</code> · <code>React</code> · <code>TypeScript</code> · <code>Rust</code> · <code>SQLite</code>
+</p>
+
+> ⚠️ **Clinical disclaimer** — ADR Note is not a medical device and not a clinical decision-support tool. It only assists with drug information and ADR report writing. Final clinical judgment and KAERS submission responsibility rest with the pharmacist or clinician. Do not use it on its own for direct patient care.
+
+> **Screenshot coming soon.** The first screenshot will be taken with synthetic data only and placed here. Real patient records are never used in screenshots.
+
+## What is ADR Note
+
+A desktop app that helps clinical pharmacists write ADR reports, refine them, and review them: draft from charts (Step 1: Write), narrow down ambiguous suspect drugs with confirmation questions (Step 2: Proofread), and calculate causality against official criteria with literature audit (Step 3: Review).
+
+- **3-step A4 workspace**: direct typing, Hangul IME-safe ruby replacement and restore, drag-to-chat quoting
+- **Proofreading flow**: per-candidate confirmation questions for ambiguous suspect drugs, and a review step that holds back table suggestions when evidence conflicts
+- **KAERS / ICH E2B(R3) official forms**: 7 core tables, split date entry, numeric `dose | frequency | interval`, official option values, local SQLite MedDRA index search · synonym mapping · two-step `MedDRA standard term` cards (`Korean(number)` notation) and user `llt.asc` import
+- **Deterministic Rust clinical & safety core**: WHO-UMC · Korean algorithm v2.0 · Naranjo · CTCAE v6.0 / SAE calculation (objective severity guards such as ANC `< 500/uL` and prolonged hospitalization, per-event pair-wise causality consistency), KOPS · ISMP banned-abbreviation warnings
+- **Live literature lookup and citation audit**: Korea Pharmaceutical Information Center · MFDS · FDA DailyMed lookups and LiverTox hepatotoxicity references, PMID/DOI audit via PubMed / Crossref / OpenAlex (`fabricated` / `mismatch` detection)
+- **Multi-LLM connections**: subscription CLI bridges (ChatGPT · Claude · Google Antigravity (`agy`, image attachments supported) · legacy Gemini), official API keys (OpenAI · Anthropic · Google Gemini · OpenRouter · Custom OpenAI-Compatible), Ollama local/cloud. API keys are protected by OS Keychain / Windows DPAPI, PHI is masked automatically before cloud transfer, and image attachments go through a pre-send confirmation and black-box redaction modal.
+- **Local storage and work rules**: `.adr-note/` + SQLite storage, free-form rules · LLM Wiki
+
+### What it does not do
+
+- ADR Note does not replace patient care or prescribing decisions. Causality grades are assistive calculations; the user makes the final judgment.
+- It is not a hospital-wide ADR management system. It is an assistive tool for evaluating individual cases.
+- It does not bundle the MedDRA term file (`llt.asc`). Users with a valid license import it themselves.
+
+### Current status
+
+Pre-1.0 (0.x). Under SemVer 0.y.z, the API and data format may change between releases. Back up your workspace folder (`.adr-note/`) before upgrading. See [CHANGELOG.md](CHANGELOG.md) for changes.
+
+## Download · Install
+
+Installers are available on [GitHub Releases](https://github.com/Coinyak/adr-note/releases). File names vary by release, so this document does not list them — check the Assets of the latest release there.
+
+| OS | Installer | Requirements |
+| --- | --- | --- |
+| Windows 10 / 11 (x64) | NSIS `.exe` or MSI | WebView2 is included in offline-installer mode |
+| macOS 13.1+ (Apple Silicon) | `.dmg` | Not provided with every release. Check the Releases page. |
+
+### Windows install
+
+1. Download the installer (`.exe` or `.msi`) from the latest release on [Releases](https://github.com/Coinyak/adr-note/releases) and run it.
+2. If "Windows protected your PC" appears, choose **More info → Run anyway**. Personal builds have no publisher certificate, so this warning is expected; update files are verified with a Tauri update signature.
+3. Auto-update is optional. Connect a GitHub token in **Settings → Detailed settings → Updates** to check for new `personal-v*` releases; everything else works without it.
+
+### macOS install
+
+1. Download the `.dmg` from [Releases](https://github.com/Coinyak/adr-note/releases) and run it.
+2. If macOS blocks the app because it is not notarized, right-click the app in Finder and choose **Open**.
+
+## Quick start
+
+1. On first launch, a setup card appears. You can open the document list and editor without connecting any AI.
+2. **Step 1: Write** — write the report title and body. Patient info, tables, and opinions appear from **Step 2: Proofread** onward.
+3. **Step 2: Proofread** — answer confirmation questions and apply inline suggestions. The original draft is preserved until you apply a change.
+4. **Step 3: Review** — check causality and literature review results, then apply the opinion to the document.
+
+Data is stored locally. The default workspace is `Documents/ADR_Workspace/.adr-note/`; an existing `.adr-note` workspace takes priority. Back up by copying that folder.
+
+## Usage
+
+The core flow is **Write → Proofread → Review**. With a synthetic example:
+
+1. **Write**: write a synthetic note, e.g. "Rash appeared after taking synthetic drug A."
+2. **Proofread**: the AI asks confirmation questions such as "Is synthetic drug A the suspect drug?" Answers feed into the table suggestions.
+3. **Review**: WHO-UMC · Korean · Naranjo · CTCAE grades are calculated per pair (suspect drug × adverse event), with literature evidence and PMID/DOI audit shown together.
+
+Detailed behavior and conditions to preserve are in the [development wiki](docs/development-wiki/index.md), under [current behavior and conditions](docs/development-wiki/workspace.md).
+
+## Privacy · Data
+
+- **Local storage**: reports and settings are stored only in local SQLite (`.adr-note/`). No external database is used.
+- **API keys**: protected in OS Keychain (macOS) / Windows DPAPI. They are never moved to plain-text files.
+- **Masking before cloud transfer**: before sending to a cloud provider, patient/reporter names, resident/foreigner registration numbers, medical record numbers, labeled birth dates, phone numbers, and emails are replaced locally with pseudonym tokens and restored in the response. A pre-send confirmation modal lets you review what will be masked. Ollama local sends nothing to the cloud.
+- **What leaves the machine**: only requests to an AI provider you chose (after masking), literature lookups using drug and adverse-event names only (public sources such as labels and PubMed), and the optional GitHub update check. Patient-identifying information is not sent in literature lookups.
+- **Usage statistics**: no usage statistics (telemetry) are collected.
+
+## AI connections
+
+- **Google Antigravity CLI (`agy`)**:
+  - Windows PowerShell: `irm https://antigravity.google/cli/install.ps1 | iex`
+  - macOS / Linux: `curl -fsSL https://antigravity.google/cli/install.sh | bash`
+  - After installing, run `agy` in a terminal to sign in with your Google account, then click **Connect** for **Google Antigravity CLI** in the app's **chat bottom model menu → Manage models…** (or **Settings → Detailed settings → AI · Models**) to load installation status and available models.
+- **Legacy `gemini` CLI note**: OAuth login for the legacy `gemini` CLI with a personal Google account is no longer supported. Use **Antigravity CLI (`agy`)** for personal Google subscriptions and the **Google Gemini API** for API-key access.
+- **Other AI providers**: ChatGPT (`codex`) · Claude (`claude`) subscription CLIs, **Ollama local** (fully offline · no PHI masking) / Ollama Cloud, and official API keys (OpenAI · Anthropic · Google Gemini · OpenRouter · in-house OpenAI-compatible APIs).
+
+## Development
+
+Node.js 22 and Rust stable. Install dependencies from the lockfile at the repository root.
+
+```bash
+npm ci
+npm run verify -- frontend
+npm run verify -- rust
+npm run tauri dev
+```
+
+On Windows, `npm run verify -- rust` applies the standard runner setup. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to contribute and release.
+
+## Troubleshooting
+
+- **Windows shows a "PC protected" warning** — personal builds have no publisher certificate. Choose **More info → Run anyway**.
+- **macOS will not open the app** — an unnotarized installer may be blocked by Gatekeeper. Right-click in Finder → **Open**.
+- **Update check fails** — check that a GitHub token is connected in **Settings → Detailed settings → Updates**. Reconnect it if it expired.
+- **AI connection fails** — check the provider status in **Settings → Detailed settings → AI · Models**. Legacy `gemini` CLI login is no longer supported; use Antigravity CLI (`agy`) or the Google Gemini API.
+- **Want to roll back** — restore the `.adr-note/` folder you backed up before upgrading. Database migrations are not rolled back, so rolling back without a backup may be difficult.
+
+## Changelog · Releases
+
+- [CHANGELOG.md](CHANGELOG.md) — human-readable, per-version change records.
+- [GitHub Releases](https://github.com/Coinyak/adr-note/releases) — installers and release notes.
+
+## Roadmap · Known limitations
+
+- Pre-1.0: data format and features may change. Back up before upgrading.
+- macOS installers may not be provided with every release.
+- The full Windows Rust test suite can be hard to run locally due to the execution environment. See [CHANGELOG.md](CHANGELOG.md) and the [verification history](docs/development-wiki/verification-history.md).
+- Deferred ideas and future candidates are in the [external idea review and deferred memo](docs/development-wiki/roadmap-memo.md).
+
+## Contributing · Support · License
+
+- How to contribute: see [CONTRIBUTING.md](CONTRIBUTING.md). This is a solo project, so please discuss external contributions in Issues first.
+- Need help? Open an [Issue](https://github.com/Coinyak/adr-note/issues).
+- **License undecided** — there is no LICENSE file yet. This section and the repository root will be updated together once a license is chosen.
+
+## Sources and notices
+
+- **Clinical criteria · forms**: WHO-UMC, Korean algorithm v2.0, Naranjo, NCI CTCAE v6.0, KAERS / ICH E2B(R3), KOPS · ISMP
+- **External lookup sources**: Korea Pharmaceutical Information Center (`health.kr`), Ministry of Food and Drug Safety, FDA DailyMed, NIH LiverTox, PubMed / Crossref / OpenAlex. Lookups may be limited by changes in external sites' policies or structure.
+- **MedDRA**: the MedDRA term file (`llt.asc`) is not included in this repository; users with a valid license import it themselves.
+- **Clinical disclaimer**: this app assists clinical pharmacists with ADR report writing. Final clinical judgment and KAERS submission responsibility rest with the user.

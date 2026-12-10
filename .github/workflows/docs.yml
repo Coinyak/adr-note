@@ -1,0 +1,57 @@
+# 문서 검사: 내부 링크와 README 버전 하드코딩을 검사한다.
+# 버전 일치(package.json / Cargo.toml / tauri.conf.json / tauriBridge)는
+# 이미 `.github/check-release-version.mjs`가 검사하므로 여기서 재사용하고,
+# 중복 검사는 만들지 않는다. "src/ 변경 시 README 변경 없으면 실패" 같은
+# 범용 규칙은 두지 않는다.
+name: Docs
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # 매주 월요일 03:00 UTC: 외부 링크 검사만. 실패해도 PR을 막지 않는다.
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    # 스케줄 실행에서는 외부 링크 검사만 한다.
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 버전 일치 확인 (기존 검사 재사용)
+        # 태그가 없는 PR에서는 package.json 버전을 태그로 넣어
+        # 파일 간 일치만 검사한다. 태그 빌드에서는 실제 태그를 쓴다.
+        run: |
+          case "$GITHUB_REF" in
+            refs/tags/v*) TAG="$GITHUB_REF_NAME" ;;
+            *) TAG="v$(node -p "require('./package.json').version")" ;;
+          esac
+          node .github/check-release-version.mjs "$TAG"
+      - name: README 버전 하드코딩 · CHANGELOG Unreleased · 내부 링크 확인
+        run: node scripts/check-docs.mjs
+      - name: 내부 링크 검사 (오프라인, PR 차단)
+        uses: lycheeverse/lychee-action@v2
+        with:
+          args: --offline --no-progress 'README.md' 'README.en.md' 'CHANGELOG.md' 'CONTRIBUTING.md' 'docs/**/*.md'
+          fail: true
+
+  external-links:
+    # 주간 스케줄 또는 수동 실행: 외부 링크 검사. 실패해도 PR을 막지 않는다.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 외부 링크 검사 (실패해도 차단하지 않음)
+        uses: lycheeverse/lychee-action@v2
+        with:
+          args: --no-progress 'README.md' 'README.en.md' 'CHANGELOG.md' 'CONTRIBUTING.md' 'docs/**/*.md'
+          fail: false
