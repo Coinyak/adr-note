@@ -139,10 +139,10 @@ test('collapse and expand preserves the direct input draft', () => {
   render(<EditQuestionsCard items={[question]} collapsible editBusy={false} onAnswerEditQuestion={vi.fn()} />);
   fireEvent.click(screen.getByRole('button', { name: '직접 입력' }));
   fireEvent.change(screen.getByRole('textbox', { name: '합성 질문? 직접 입력' }), { target: { value: '아직 저장하지 않은 답변' } });
-  fireEvent.click(screen.getByRole('button', { name: '질문 접기' }));
-  expect(screen.getByRole('button', { name: '질문 펼치기' })).toHaveAttribute('aria-expanded', 'false');
+  fireEvent.click(screen.getByRole('button', { name: '확인 질문 1건 (선택·응답 0/1) 접기' }));
+  expect(screen.getByRole('button', { name: '확인 질문 1건 (선택·응답 0/1) 펼치기' })).toHaveAttribute('aria-expanded', 'false');
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '질문 펼치기' }));
+  fireEvent.click(screen.getByRole('button', { name: '확인 질문 1건 (선택·응답 0/1) 펼치기' }));
   expect(screen.getByRole('textbox', { name: '합성 질문? 직접 입력' })).toHaveValue('아직 저장하지 않은 답변');
 });
 
@@ -357,4 +357,41 @@ test('dock renders expanded by default with 접기 pill and preserves aria-label
   const expandBtn = screen.getByRole('button', { name: '질문 펼치기' });
   expect(expandBtn).toHaveAttribute('aria-expanded', 'false');
   expect(expandBtn).toHaveTextContent('확인 질문 1/2 펼치기');
+});
+
+test('defaultCollapsed keeps full panel list collapsed with summary count until expanded and resets on document switch', () => {
+  const q1: EditQuestionItem = { ...question, id: 'q1', question: '첫 번째 확인 질문?', status: 'answered', resolved: true, selectedOption: '선택' };
+  const q2: EditQuestionItem = { ...question, id: 'q2', question: '두 번째 확인 질문?' };
+  const { rerender } = render(
+    <EditQuestionsCard
+      items={[q1, q2]}
+      collapsible
+      defaultCollapsed
+      resetCollapseKey="case-a"
+      editBusy={false}
+      onAnswerEditQuestion={vi.fn()}
+    />
+  );
+  const toggleBtn = screen.getByRole('button', { name: '확인 질문 2건 (선택·응답 1/2) 펼치기' });
+  expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.getByText('첫 번째 확인 질문?')).not.toBeVisible();
+
+  fireEvent.click(toggleBtn);
+  expect(screen.getByRole('button', { name: '확인 질문 2건 (선택·응답 1/2) 접기' })).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByText('첫 번째 확인 질문?')).toBeVisible();
+  expect(screen.getByText('두 번째 확인 질문?')).toBeVisible();
+
+  // 문서 전환(resetCollapseKey 변경) 시 다시 기본 접힘 상태로 돌아간다.
+  rerender(
+    <EditQuestionsCard
+      items={[q2]}
+      collapsible
+      defaultCollapsed
+      resetCollapseKey="case-b"
+      editBusy={false}
+      onAnswerEditQuestion={vi.fn()}
+    />
+  );
+  expect(screen.getByRole('button', { name: '확인 질문 1건 (선택·응답 0/1) 펼치기' })).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.getByText('두 번째 확인 질문?')).not.toBeVisible();
 });

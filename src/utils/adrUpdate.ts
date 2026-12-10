@@ -491,6 +491,44 @@ export function buildFixSuggestionsFromDiff(
   return result.sort((a, b) => (a.offset ?? 0) - (b.offset ?? 0));
 }
 
+/** Recomputes fix offsets when detail text is edited outside the fix target itself. */
+export function rebaseFixesForDetailEdit(
+  prevDetail: string,
+  nextDetail: string,
+  fixes: FixSuggestion[],
+): FixSuggestion[] {
+  if (prevDetail === nextDetail || fixes.length === 0) return fixes;
+  const minLen = Math.min(prevDetail.length, nextDetail.length);
+  let prefixLen = 0;
+  while (prefixLen < minLen && prevDetail[prefixLen] === nextDetail[prefixLen]) {
+    prefixLen += 1;
+  }
+  const prevRem = prevDetail.length - prefixLen;
+  const nextRem = nextDetail.length - prefixLen;
+  const maxSuffix = Math.min(prevRem, nextRem);
+  let suffixLen = 0;
+  while (
+    suffixLen < maxSuffix &&
+    prevDetail[prevDetail.length - 1 - suffixLen] === nextDetail[nextDetail.length - 1 - suffixLen]
+  ) {
+    suffixLen += 1;
+  }
+  const prevChangeEnd = prevDetail.length - suffixLen;
+  const delta = nextDetail.length - prevDetail.length;
+
+  return fixes.map((fx) => {
+    if (typeof fx.offset !== 'number' || fx.offset < 0) return fx;
+    const needle = fx.applied ? (fx.appliedTo || fx.sugg) : fx.orig;
+    const spanEnd = fx.offset + needle.length;
+    if (spanEnd <= prefixLen) return fx;
+    if (fx.offset >= prevChangeEnd) {
+      return { ...fx, offset: Math.max(0, fx.offset + delta) };
+    }
+    if (nextDetail.slice(fx.offset, spanEnd) === needle) return fx;
+    return { ...fx, offset: undefined };
+  });
+}
+
 export function applyFixAtOffset(
   detail: string,
   fx: FixSuggestion
@@ -514,21 +552,35 @@ export function applyFixAtOffset(
   };
 }
 
-export function undoFixAtOffset(detail: string, fx: FixSuggestion): string {
+/** Reverts a previously applied fix and reports whether the target text was found and reverted. */
+export function undoFixAtOffsetResult(
+  detail: string,
+  fx: FixSuggestion,
+): { nextDetail: string; undone: boolean } {
   const target = fx.appliedTo || fx.sugg;
-  if (!target) return detail;
+  if (!target) return { nextDetail: detail, undone: false };
   if (
     typeof fx.offset === 'number' &&
     fx.offset >= 0 &&
     detail.slice(fx.offset, fx.offset + target.length) === target
   ) {
-    return detail.slice(0, fx.offset) + fx.orig + detail.slice(fx.offset + target.length);
+    return {
+      nextDetail: detail.slice(0, fx.offset) + fx.orig + detail.slice(fx.offset + target.length),
+      undone: true,
+    };
   }
   const searchStart = typeof fx.offset === 'number' ? Math.max(0, fx.offset - 40) : 0;
   let idx = detail.indexOf(target, searchStart);
   if (idx < 0) idx = detail.indexOf(target);
-  if (idx < 0) return detail;
-  return detail.slice(0, idx) + fx.orig + detail.slice(idx + target.length);
+  if (idx < 0) return { nextDetail: detail, undone: false };
+  return {
+    nextDetail: detail.slice(0, idx) + fx.orig + detail.slice(idx + target.length),
+    undone: true,
+  };
+}
+
+export function undoFixAtOffset(detail: string, fx: FixSuggestion): string {
+  return undoFixAtOffsetResult(detail, fx).nextDetail;
 }
 
 export function buildStructuredProposals(

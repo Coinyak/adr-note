@@ -22,27 +22,37 @@ export const EditQuestionsCard: React.FC<{
   submitBusy?: boolean;
   showChoicesOnAnswer?: boolean;
   collapsible?: boolean;
+  defaultCollapsed?: boolean;
+  resetCollapseKey?: string;
   /** 같은 질문이 오른쪽 패널에 보이거나 본문을 편집할 때 카드를 접어 문서를 가리지 않는다. */
   forceCollapsed?: boolean;
   evidence?: AdrCase['evidence'];
-}> = ({ items, editBusy, onAnswerEditQuestion, onRerunEditWithAnswers, onApplyAnswer, progress, bare = false, dock = false, onNext, onPrevious, onComplete, onSubmitAnswers, submitLabel, submitBusy = false, showChoicesOnAnswer = false, collapsible = false, forceCollapsed = false, evidence }) => {
+}> = ({ items, editBusy, onAnswerEditQuestion, onRerunEditWithAnswers, onApplyAnswer, progress, bare = false, dock = false, onNext, onPrevious, onComplete, onSubmitAnswers, submitLabel, submitBusy = false, showChoicesOnAnswer = false, collapsible = false, defaultCollapsed = false, resetCollapseKey, forceCollapsed = false, evidence }) => {
   const [customDrafts, setCustomDrafts] = React.useState<Record<string, string>>({});
   const [multiDrafts, setMultiDrafts] = React.useState<Record<string, string[]>>({});
   // forceCollapsed는 기본 접힘 상태를 정하되, 사용자가 펼치면 그 선택을 존중한다.
-  // 다시 forceCollapsed가 켜지는 순간(편집 시작·중복 패널 열기)에는 다시 접는다.
+  // 다시 forceCollapsed가 켜지는 순간(편집 시작·중복 패널 열기) 또는 문서 전환(resetCollapseKey) 시 초기화한다.
   const [manualCollapsed, setManualCollapsed] = React.useState<boolean | null>(null);
   const previousForceCollapsed = React.useRef(forceCollapsed);
+  const previousResetKey = React.useRef(resetCollapseKey);
+  React.useEffect(() => {
+    if (previousResetKey.current !== resetCollapseKey) {
+      previousResetKey.current = resetCollapseKey;
+      setManualCollapsed(null);
+    }
+  }, [resetCollapseKey]);
   React.useEffect(() => {
     if (forceCollapsed && !previousForceCollapsed.current) setManualCollapsed(null);
     previousForceCollapsed.current = forceCollapsed;
   }, [forceCollapsed]);
-  const collapsed = manualCollapsed ?? Boolean(forceCollapsed);
+  const collapsed = manualCollapsed ?? (Boolean(forceCollapsed) || Boolean(defaultCollapsed));
   const contentId = React.useId();
   const [customOpen, setCustomOpen] = React.useState<Record<string, boolean>>({});
   const [editing, setEditing] = React.useState<Record<string, boolean>>({});
   if (items.length === 0) return null;
   const unresolvedCount = items.filter(q => q.status !== 'answered' && q.status !== 'unknown' && q.status !== 'not_applicable' && !(q.status === undefined && q.resolved)).length;
   const resolvedCount = items.length - unresolvedCount;
+  const summaryLabel = `확인 질문 ${items.length}건 (선택·응답 ${resolvedCount}/${items.length})`;
 
   const renderItem = (item: EditQuestionItem) => {
     const resolvedStatus = item.status === 'unknown' || item.status === 'not_applicable';
@@ -143,8 +153,8 @@ export const EditQuestionsCard: React.FC<{
       {collapsible && (
         <button
           type="button"
-          className="eq-collapse"
-          aria-label={collapsed ? '질문 펼치기' : '질문 접기'}
+          className={`eq-collapse${!dock ? ' is-summary' : ''}`}
+          aria-label={dock ? (collapsed ? '질문 펼치기' : '질문 접기') : `${summaryLabel} ${collapsed ? '펼치기' : '접기'}`}
           aria-expanded={!collapsed}
           aria-controls={contentId}
           onClick={() => setManualCollapsed(!collapsed)}
@@ -162,7 +172,10 @@ export const EditQuestionsCard: React.FC<{
               </>
             )
           ) : (
-            collapsed ? '▴' : '▾'
+            <>
+              <span>{summaryLabel}</span>
+              <span aria-hidden="true">{collapsed ? '▾' : '▴'}</span>
+            </>
           )}
         </button>
       )}

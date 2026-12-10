@@ -84,6 +84,13 @@ describe('chat intent routing for chat-style questions', () => {
     ['다음 약물들 상호작용 알려줘\n1. 아스피린\n2. 와파린\n3. 이부프로펜\n4. 아목시실린\n5. 메트포르민', 'question'],
     ['1. 고혈압\n2. 당뇨\n3. 이상지질혈증\n4. 지방간\n5. 부종\n위 항목 영문명 알려줘', 'question'],
     ['보고서 작성하고 이상반응 표에 메드라 코드 반영해줘', 'report'],
+    ['이 표현을 어떻게 쓰면 좋을까요?', 'question'],
+    ['문장을 정리해서 고쳐줘', 'report'],
+    ['문장을 자연스럽게 다듬어줘', 'report'],
+    ['표에 이상반응을 반영해줘', 'report'],
+    ['표에서 빠진 날짜를 채워줘', 'report'],
+    ['본문을 자연스럽게 수정해 주실 수 있나요?', 'report'],
+    ['표에서 누락 항목을 반영해 주실 수 있나요?', 'report'],
   ] as const)('%s → %s', (text, intent) => {
     expect(classifyChatIntent(text)).toBe(intent);
   });

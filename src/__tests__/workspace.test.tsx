@@ -5035,8 +5035,12 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
 
       const rightPane = document.getElementById('rightPane') as HTMLElement;
-      await within(rightPane).findByRole('button', { name: '합성진통서방정 세미' });
-      expect(within(rightPane).getByText('상단 의심약 표기와 본문 처방 중 어떤 제품명이 맞나요?')).toBeInTheDocument();
+      const rightExpand = await within(rightPane).findByRole('button', { name: '확인 질문 1건 (선택·응답 0/1) 펼치기' });
+      expect(rightExpand).toHaveAttribute('aria-expanded', 'false');
+      expect(within(rightPane).getByText('상단 의심약 표기와 본문 처방 중 어떤 제품명이 맞나요?')).not.toBeVisible();
+      fireEvent.click(rightExpand);
+      expect(await within(rightPane).findByRole('button', { name: '합성진통서방정 세미' })).toBeVisible();
+      expect(within(rightPane).getByText('상단 의심약 표기와 본문 처방 중 어떤 제품명이 맞나요?')).toBeVisible();
       const dock = container.querySelector('.a4-clarification-dock') as HTMLElement;
       expect(dock).not.toBeNull();
       expect(within(dock).queryByRole('button', { name: '질문 펼치기' })).not.toBeInTheDocument();
@@ -5127,7 +5131,9 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       fireEvent.click(within(dock).getByRole('button', { name: '합성약 B' }));
       expect(within(dock).queryByRole('button', { name: '다음 확인 항목' })).not.toBeInTheDocument();
       fireEvent.click(within(dock).getByRole('button', { name: '선택 저장' }));
-      expect(within(pane).getByRole('button', { name: '합성약 A, 합성약 B', pressed: true })).toBeInTheDocument();
+      const rightSummary = within(pane).getByRole('button', { name: '확인 질문 2건 (선택·응답 1/2) 펼치기' });
+      fireEvent.click(rightSummary);
+      expect(within(pane).getByRole('button', { name: '합성약 A, 합성약 B', pressed: true })).toBeVisible();
       expect(container.querySelector('[data-asec="detail"] .a4-editor')?.textContent).toBe(detailBefore);
       fireEvent.click(within(dock).getByRole('button', { name: '다음 확인 항목' }));
       expect(within(dock).getByText('2/2')).toBeInTheDocument();
@@ -6143,6 +6149,103 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
         expect(within(rightPane).getByText('KAERS / E2B(R3) 보고 항목이 모두 충족되었습니다.')).toBeInTheDocument()
       );
       expect(within(rightPane).getByText('제출 전 확인할 누락·보완 사항이 없습니다.')).toBeInTheDocument();
+    } finally {
+      load.mockRestore();
+      send.mockRestore();
+      lookup.mockRestore();
+    }
+  });
+
+  test('적용된 제안을 본문에서 직접 지운 뒤 되돌리기를 눌러도 applied 상태를 거짓으로 바꾸지 않고 알림을 띄운다', async () => {
+    const base = createBlankCase();
+    const fixCase = {
+      ...base,
+      id: 'undo_missing_target_synth',
+      isBlank: false,
+      lastStep: 2 as const,
+      originalDetail: '투여 중단하였고 경과 관찰함.',
+      detail: '투여 중단하였고 경과 관찰함.',
+      fixes: [
+        {
+          id: 'fx_1',
+          type: 'spell' as const,
+          typeLabel: '맞춤법',
+          orig: '중단햇고',
+          sugg: '중단하였고',
+          desc: '맞춤법 교정',
+          applied: true,
+          dictAdded: false,
+          appliedTo: '중단하였고',
+          offset: 3,
+        },
+      ],
+    };
+    const load = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([JSON.stringify(fixCase)]);
+    try {
+      const { container } = render(<App />);
+      const card = await screen.findByTestId('doc-card-undo_missing_target_synth');
+      fireEvent.click(card.querySelector('.doc-card-open') as HTMLButtonElement);
+      fireEvent.click(screen.getByRole('button', { name: '본문 수정' }));
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      editor.textContent = '완전히 새로 작성된 본문 내용.';
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+
+      const rightPane = document.getElementById('rightPane') as HTMLElement;
+      fireEvent.click(within(rightPane).getByRole('button', { name: '↶ 되돌리기' }));
+      expect(screen.getByText('원래 문구를 찾을 수 없어 되돌리지 못했습니다.')).toBeInTheDocument();
+      expect(within(rightPane).getByRole('button', { name: '↶ 되돌리기' })).toBeInTheDocument();
+    } finally {
+      load.mockRestore();
+    }
+  });
+
+  test('한글 IME 조합 중에는 외부 리렌더가 상세내용 편집 DOM을 덮어쓰지 않으며 blur 후 다시 입력이 반영된다', async () => {
+    const imeCase = {
+      ...createBlankCase(),
+      id: 'ime_guard_synth',
+      isBlank: false,
+      lastStep: 2 as const,
+      originalDetail: '초기 상세내용',
+      detail: '초기 상세내용',
+      pendingProposals: [
+        {
+          id: 'prop_detail_ime',
+          kind: 'detail' as const,
+          title: '본문 정리 제안',
+          summary: '외부 정리본 적용',
+          payload: { detail: '외부에서 반영된 정리본' },
+          applied: false,
+        },
+      ],
+    };
+    const load = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([JSON.stringify(imeCase)]);
+    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({ ok: false, offlinePreview: true });
+    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([]);
+    try {
+      const { container } = render(<App />);
+      const card = await screen.findByTestId('doc-card-ime_guard_synth');
+      fireEvent.click(card.querySelector('.doc-card-open') as HTMLButtonElement);
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+
+      // 조합 중 외부 제안 적용으로 displayedDetail이 바뀌어도 조합 중인 DOM 텍스트는 덮어쓰지 않는다.
+      fireEvent.focus(editor);
+      fireEvent.compositionStart(editor);
+      editor.textContent = 'ㄱ';
+      const rightPane = document.getElementById('rightPane') as HTMLElement;
+      fireEvent.click(within(rightPane).getByRole('button', { name: '정리본 적용' }));
+      expect(editor.textContent).toBe('ㄱ');
+
+      // 조합 취소 등으로 compositionend 없이 blur가 발생해도 composing 상태가 해제되어 다음 입력이 실제 상태에 저장된다.
+      fireEvent.blur(editor);
+      editor.textContent = '복구 후 저장된 본문';
+      fireEvent.input(editor);
+
+      // 단계 이동 후 돌아와도 DOM이 아닌 저장 상태('복구 후 저장된 본문')가 유지되는지 검증한다.
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      await waitFor(() =>
+        expect((container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement).textContent).toBe('복구 후 저장된 본문')
+      );
     } finally {
       load.mockRestore();
       send.mockRestore();
