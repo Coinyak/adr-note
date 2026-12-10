@@ -89,6 +89,8 @@ describe('chat intent routing for chat-style questions', () => {
     ['문장을 자연스럽게 다듬어줘', 'report'],
     ['표에 이상반응을 반영해줘', 'report'],
     ['표에서 빠진 날짜를 채워줘', 'report'],
+    ['본문을 자연스럽게 수정해 주실 수 있나요?', 'report'],
+    ['표에서 누락 항목을 반영해 주실 수 있나요?', 'report'],
   ] as const)('%s → %s', (text, intent) => {
     expect(classifyChatIntent(text)).toBe(intent);
   });

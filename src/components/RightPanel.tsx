@@ -443,6 +443,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               items={normalizedEditQuestions}
               collapsible
               defaultCollapsed
+              resetCollapseKey={curCase.id}
               editBusy={editBusy}
               onAnswerEditQuestion={onAnswerEditQuestion}
               onRerunEditWithAnswers={onRerunEditWithAnswers}
@@ -919,6 +920,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               items={normalizedEditQuestions}
               collapsible
               defaultCollapsed
+              resetCollapseKey={curCase.id}
               editBusy={editBusy}
               onAnswerEditQuestion={onAnswerEditQuestion}
               onApplyAnswer={onApplyAnswer}
