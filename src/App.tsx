@@ -650,25 +650,31 @@ export const App: React.FC = () => {
       rawRepresentative && (computedWhoKey !== 'Unassessable' || extractWhoKey(rawRepresentative.who) === 'Unassessable')
         ? rawRepresentative
         : null;
+    const hasCaseKorLock = existingLocked.korItems?.some((item) => item.locked);
+    const hasCaseNaranjoLock = existingLocked.naranjoItems?.some((item) => item.locked);
     const panelSummary = representative
       ? {
           who: representative.who,
-          kor: representative.kor,
-          naranjo: representative.naranjo,
+          kor: hasCaseKorLock ? computed.kor : representative.kor,
+          naranjo: hasCaseNaranjoLock ? computed.naranjo : representative.naranjo,
           ctcae: resolvedCtcae,
           ctcaeReason: resolvedCtcaeReason,
           ctcaeSource: resolvedCtcaeSource,
           emrBox: computed.emrBox,
-          korItems: representative.korItems?.length
-            ? representative.korItems
-            : representative.source !== 'ai' || representative.kor === computed.kor
-              ? computed.korItems
-              : undefined,
-          naranjoItems: representative.naranjoItems?.length
-            ? representative.naranjoItems
-            : representative.source !== 'ai' || representative.naranjo === computed.naranjo
-              ? computed.naranjoItems
-              : undefined,
+          korItems: hasCaseKorLock
+            ? computed.korItems
+            : representative.korItems?.length
+              ? representative.korItems
+              : representative.source !== 'ai' || representative.kor === computed.kor
+                ? computed.korItems
+                : undefined,
+          naranjoItems: hasCaseNaranjoLock
+            ? computed.naranjoItems
+            : representative.naranjoItems?.length
+              ? representative.naranjoItems
+              : representative.source !== 'ai' || representative.naranjo === computed.naranjo
+                ? computed.naranjoItems
+                : undefined,
         }
       : {
           ...computed,

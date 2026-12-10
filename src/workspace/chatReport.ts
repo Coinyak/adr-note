@@ -9,7 +9,7 @@ import {
 import { parsePatientMetaFromText } from '../utils/ruleEngine';
 import { reconcileOpinionSeverity } from '../utils/evalChecklist';
 import { preserveProposedSymptoms } from './chatProposals';
-import { dedupePairEvals } from './pairEvaluation';
+import { replaceAiPairEvals } from './pairEvaluation';
 
 export function prepareChatReport(
   source: AdrCase,
@@ -53,7 +53,7 @@ export function prepareChatReport(
       ...working,
       evalSummary: {
         ...working.evalSummary,
-        pairEvals: dedupePairEvals(data.causality.pairs.map((pair, index) => ({ ...pair, id: `ai_pair_${index}_${pair.term}` }))),
+        pairEvals: replaceAiPairEvals(data.causality.pairs, source.evalSummary.pairEvals),
       },
     };
   }

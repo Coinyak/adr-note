@@ -14,7 +14,7 @@ import { applyRecordedDrugActionGuardrail } from '../utils/clinicalRowGuardrails
 import { checkRecoveryContradiction, checkUnverifiedClinicalClaims } from '../utils/clinicalInvariants';
 import { deriveClinicalFacts, reconcileOpinionSeverity } from '../utils/evalChecklist';
 import { preserveProposedSymptoms } from './chatProposals';
-import { dedupePairEvals } from './pairEvaluation';
+import { replaceAiPairEvals } from './pairEvaluation';
 import { deriveDateGapQuestions, mergeDerivedClarifications, normalizeClarificationQuestions } from './clarification';
 
 export function applyReviewResponse(source: AdrCase, parsed: Extract<ParseAdrUpdateResult, { ok: true }>) {
@@ -69,7 +69,7 @@ export function applyReviewResponse(source: AdrCase, parsed: Extract<ParseAdrUpd
       ...working,
       evalSummary: {
         ...working.evalSummary,
-        pairEvals: dedupePairEvals(causality.pairs.map((pair, index) => ({ ...pair, id: `ai_pair_${index}_${pair.term}` }))),
+        pairEvals: replaceAiPairEvals(causality.pairs, source.evalSummary.pairEvals),
       },
     };
   }

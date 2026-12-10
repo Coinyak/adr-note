@@ -39,6 +39,25 @@ export function dedupePairEvals(pairs: PairEval[]): PairEval[] {
   return out;
 }
 
+export function replaceAiPairEvals(
+  incomingPairs: Omit<PairEval, 'id'>[],
+  previousPairs?: PairEval[],
+): PairEval[] {
+  const previous = new Map(previousPairs?.map((pair) => [pairKey(pair.term, pair.drug), pair]));
+  const pairs = incomingPairs.map((pair, index) => {
+    const old = previous.get(pairKey(pair.term, pair.drug));
+    const lockedKor = old?.korItems?.filter((item) => item.locked);
+    const lockedNaranjo = old?.naranjoItems?.filter((item) => item.locked);
+    return {
+      ...pair,
+      id: `ai_pair_${index}_${pair.term}`,
+      korItems: lockedKor?.length ? lockedKor : pair.korItems,
+      naranjoItems: lockedNaranjo?.length ? lockedNaranjo : pair.naranjoItems,
+    };
+  });
+  return dedupePairEvals(pairs);
+}
+
 const WHO_RANK: Record<string, number> = {
   Certain: 5,
   Probable: 4,
@@ -121,9 +140,10 @@ export async function buildPairEvalsForCase(
         suspectRows: suspect ? [suspect] : [],
         adrRows: [adr],
       };
-      const existingLocked = candidate
-        ? { korItems: candidate.korItems, naranjoItems: candidate.naranjoItems }
-        : undefined;
+      const existingLocked = {
+        korItems: matchedSuspect ? candidate?.korItems : undefined,
+        naranjoItems: matchedSuspect ? candidate?.naranjoItems : undefined,
+      };
       const remoteEval = await evaluateCausalitySafe(facts, policy, existingLocked).catch(() => null);
       const computed = remoteEval
         ? {
@@ -133,12 +153,12 @@ export async function buildPairEvalsForCase(
             ctcae: remoteEval.ctcaeSummary,
             korItems: remoteEval.korItems?.length
               ? enrichChecklistItems(remoteEval.korItems, 'kor')
-              : mergeLockedChecklistItems(buildDefaultKorItems(facts, sliceCase), candidate?.korItems),
+              : mergeLockedChecklistItems(buildDefaultKorItems(facts, sliceCase), existingLocked.korItems),
             naranjoItems: remoteEval.naranjoItems?.length
               ? enrichChecklistItems(remoteEval.naranjoItems, 'naranjo')
               : mergeLockedChecklistItems(
                   buildDefaultNaranjoItems(facts, sliceCase),
-                  candidate?.naranjoItems,
+                  existingLocked.naranjoItems,
                 ),
           }
         : evaluateFactsLocalFallback(facts, policy, sliceCase, existingLocked);
@@ -154,8 +174,8 @@ export async function buildPairEvalsForCase(
       const upgradeGuard = aiWho ? assessAiCausalityUpgrade(computed.who, aiWho, facts) : null;
       const blockedUpgrade = Boolean(upgradeGuard?.blocked);
       const acceptedAiWho = blockedUpgrade ? '' : aiWho;
-      const acceptedAiKor = blockedUpgrade ? '' : aiKor;
-      const acceptedAiNaranjo = blockedUpgrade ? '' : aiNaranjo;
+      const acceptedAiKor = blockedUpgrade || existingLocked.korItems?.some((item) => item.locked) ? '' : aiKor;
+      const acceptedAiNaranjo = blockedUpgrade || existingLocked.naranjoItems?.some((item) => item.locked) ? '' : aiNaranjo;
       out.push({
         id: `pair_${i}_${out.length}_${adr.term}`,
         term: adr.term,
