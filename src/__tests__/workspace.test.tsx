@@ -3579,7 +3579,7 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
 
       // 평가 카드는 카드마다 값 하나만 보여준다 (쌍별 나열 없음), 쌍별 목록은 유지된다
       const whoCard = within(rightPane).getByRole('button', { name: /WHO-UMC 등급/ });
-      expect(whoCard).toHaveTextContent('Probable');
+      expect(whoCard).toHaveTextContent('Possible (가능함)');
       expect(whoCard.textContent).not.toContain('건:');
       expect(within(rightPane).getByText(/쌍별 평가 \(3건\)/)).toBeInTheDocument();
 
@@ -6112,6 +6112,55 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
       await waitFor(() =>
         expect(within(rightPane).getByRole('button', { name: /CTCAE \/ 법정 SAE/ })).toHaveTextContent('CTCAE G4')
+      );
+
+      // 객관적 등급 근거(고열 등)가 빠지면 auto 출처 등급은 미평가로 돌아간다.
+      fireEvent.click(screen.getByRole('button', { name: '① 쓰기' }));
+      const clearedEditor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      clearedEditor.textContent = '2026-11-01 합성약 A 투여 후 경미한 오심만 관찰되었으며 발열은 없었음.';
+      fireEvent.input(clearedEditor);
+      fireEvent.blur(clearedEditor);
+
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
+      await waitFor(() =>
+        expect(within(rightPane).getByRole('button', { name: /CTCAE \/ 법정 SAE/ })).toHaveTextContent('CTCAE 미평가')
+      );
+
+      // 객관 근거가 없어도 AI 응답의 pairs[].ctcae가 새로 오면 그 AI 쌍 등급은 보존한다.
+      send.mockResolvedValueOnce({
+        ok: true,
+        data: {
+          reply:
+            '```adr-update\n' +
+            JSON.stringify({
+              opinion: '재평가 의견',
+              causality: {
+                who: 'Possible (가능함)',
+                kor: '3점 (Possible)',
+                naranjo: '3점 (Possible)',
+                pairs: [
+                  {
+                    term: '발열',
+                    drug: '합성약 A',
+                    who: 'Possible (가능함)',
+                    kor: '3점 (Possible)',
+                    naranjo: '3점 (Possible)',
+                    ctcae: 'CTCAE G2 · 비중대',
+                    sae: '비중대',
+                    outcome: '회복중',
+                  },
+                ],
+              },
+            }) +
+            '\n```',
+          providerUsed: 'test',
+          phiMasked: true,
+        },
+      });
+      fireEvent.click(within(rightPane).getByRole('button', { name: '자동 판정' }));
+      await waitFor(() =>
+        expect(within(rightPane).getByRole('button', { name: /CTCAE \/ 법정 SAE/ })).toHaveTextContent('CTCAE G2')
       );
     } finally {
       load.mockRestore();

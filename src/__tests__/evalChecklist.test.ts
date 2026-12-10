@@ -404,4 +404,180 @@ describe('CTCAE v6.0 보조 추론 및 등급 카드', () => {
     expect(g2?.state).toBe('ok');
     expect(g2?.note).toBe('CTCAE v6.0 기준 약물 중단 및 외래 경과 관찰');
   });
+
+  test('CTCAE v6.0 ANC Grade 1(<1,500–1,000)·Grade 2(<1,000–500) 경계와 범위 밖 등급 방어를 검증한다', () => {
+    const blank = createBlankCase();
+    const ancNormal: AdrCase = {
+      ...blank,
+      detail: '투약 후 ANC 1800/uL 확인됨.',
+      adrRows: [adrRow({ term: '혈액검사 변화', sae: '비중대' })],
+    };
+    expect(inferObjectiveCtcaeFromCase(ancNormal)).toBeNull();
+
+    const ancG1: AdrCase = {
+      ...blank,
+      detail: '투약 후 ANC 1200/uL 확인됨.',
+      adrRows: [adrRow({ term: '호중구 감소', sae: '비중대' })],
+    };
+    expect(inferObjectiveCtcaeFromCase(ancG1)?.grade).toBe(1);
+
+    const ancG2: AdrCase = {
+      ...blank,
+      detail: '투약 후 ANC 750/uL 확인됨.',
+      adrRows: [adrRow({ term: '호중구 감소', sae: '비중대' })],
+    };
+    expect(inferObjectiveCtcaeFromCase(ancG2)?.grade).toBe(2);
+
+    expect(inferObjectiveCtcaeFromCase({
+      ...blank,
+      detail: 'ANC 1000/uL 확인됨.',
+      adrRows: [adrRow({ term: '호중구 감소', sae: '비중대' })],
+    })?.grade).toBe(1);
+    expect(inferObjectiveCtcaeFromCase({
+      ...blank,
+      detail: 'ANC 1000 미만 확인됨.',
+      adrRows: [adrRow({ term: '호중구 감소', sae: '비중대' })],
+    })?.grade).toBe(2);
+    expect(inferObjectiveCtcaeFromCase({
+      ...blank,
+      detail: 'ANC <1000/uL 확인됨.',
+      adrRows: [adrRow({ term: '호중구 감소', sae: '비중대' })],
+    })?.grade).toBe(2);
+    expect(inferObjectiveCtcaeFromCase({
+      ...blank,
+      detail: 'ANC 1500 미만 확인됨.',
+      adrRows: [adrRow({ term: '호중구 감소', sae: '비중대' })],
+    })?.grade).toBe(1);
+
+    const baseFacts = {
+      temporalOk: true,
+      dechallengeImproved: true,
+      priorExposureAdr: null,
+      concomCanExplain: false,
+      nonDrugExplain: false,
+      labelStatus: 'unknown' as const,
+      rechallengeRecurred: null,
+      specificTestPositive: null,
+      placeboRecurred: null,
+      toxicLevelDetected: null,
+      doseDependent: null,
+      objectiveEvidence: false,
+      delayedAfterStop: false,
+      firstDoseIrr: false,
+      ctcaeGrade: 6,
+      saeHospitalization: false,
+      saeMedicallyImportant: false,
+    };
+    expect(evaluateFactsLocalFallback(baseFacts, 'clinical').ctcae).toBe('CTCAE 미평가 · 비중대');
+    expect(evaluateFactsLocalFallback({ ...baseFacts, ctcaeGrade: -1 }, 'clinical').ctcae).toBe('CTCAE 미평가 · 비중대');
+  });
+});
+
+describe('WHO-UMC 공식 Probable 배제 기준 및 팩트 도출 일관성', () => {
+  const baseFacts = {
+    temporalOk: true,
+    dechallengeImproved: true,
+    priorExposureAdr: null,
+    concomCanExplain: false as boolean | null,
+    nonDrugExplain: false as boolean | null,
+    labelStatus: 'unknown' as const,
+    rechallengeRecurred: null,
+    specificTestPositive: null,
+    placeboRecurred: null,
+    toxicLevelDetected: null,
+    doseDependent: null,
+    objectiveEvidence: false,
+    delayedAfterStop: false,
+    firstDoseIrr: false,
+    ctcaeGrade: 0,
+    saeHospitalization: false,
+    saeMedicallyImportant: false,
+  };
+
+  test('WHO-UMC Probable은 concomCanExplain과 nonDrugExplain이 모두 명시적 false일 때만 부여된다', () => {
+    expect(evaluateFactsLocalFallback(baseFacts, 'clinical').who).toBe('Probable (상당히 확실함)');
+    expect(evaluateFactsLocalFallback({ ...baseFacts, concomCanExplain: null }, 'clinical').who).toBe('Possible (가능함)');
+    expect(evaluateFactsLocalFallback({ ...baseFacts, nonDrugExplain: null }, 'clinical').who).toBe('Possible (가능함)');
+    expect(evaluateFactsLocalFallback({ ...baseFacts, concomCanExplain: null }, 'strict').who).toBe('Possible (가능함)');
+    expect(evaluateFactsLocalFallback({ ...baseFacts, nonDrugExplain: null }, 'strict').who).toBe('Possible (가능함)');
+  });
+
+  test('deriveClinicalFacts와 Pair 도출은 행 존재만으로 시간관계·객관적 증거·대체원인 배제를 가정하지 않는다', () => {
+    const subjectiveOnly = caseWith({
+      detail: '환자가 복부 불편감을 호소하였으며 특이 검사는 시행하지 않았고 이후 경과 관찰 중이다.',
+      adrRows: [adrRow({ term: '복통', startDate: '', outcome: '', sae: '비중대' })],
+      suspectRows: [suspectRow({ drug: '합성약 A', startDate: '', action: '투여중지' })],
+    });
+    const subjFacts = deriveClinicalFacts(subjectiveOnly);
+    expect(subjFacts?.temporalOk).toBeNull();
+    expect(subjFacts?.concomCanExplain).toBeNull();
+    expect(subjFacts?.nonDrugExplain).toBeNull();
+    expect(subjFacts?.objectiveEvidence).toBe(false);
+
+    const subjPair = deriveClinicalFactsForPair(subjectiveOnly, subjectiveOnly.adrRows[0], subjectiveOnly.suspectRows[0]);
+    expect(subjPair.temporalOk).toBeNull();
+    expect(subjPair.objectiveEvidence).toBe(false);
+
+    const excludedAndObjective = caseWith({
+      detail:
+        '2026-11-01 합성약 A 단독 투여 후 2026-11-02 체온 38.6℃ 발열 및 BP 90/60 측정됨. 기저질환 및 감염 등 다른 원인은 배제되었으며 호전되어 퇴원함.',
+      adrRows: [adrRow({ term: '발열', startDate: '2026-11', outcome: '회복됨', sae: '비중대' })],
+      suspectRows: [suspectRow({ drug: '합성약 A', startDate: '2026-11-01', action: '투여중지' })],
+    });
+    const whole = deriveClinicalFacts(excludedAndObjective);
+    expect(whole?.temporalOk).toBe(true);
+    expect(whole?.concomCanExplain).toBe(false);
+    expect(whole?.nonDrugExplain).toBe(false);
+    expect(whole?.objectiveEvidence).toBe(true);
+    expect(whole?.delayedAfterStop).toBe(false);
+
+    const partialInverted = caseWith({
+      detail: '약물 중단.',
+      adrRows: [adrRow({ term: '발진', startDate: '2026-10', outcome: '회복됨', sae: '비중대' })],
+      suspectRows: [suspectRow({ drug: '합성약 A', startDate: '2026-11', action: '투여중지' })],
+    });
+    expect(deriveClinicalFacts(partialInverted)?.temporalOk).toBe(false);
+    expect(deriveClinicalFactsForPair(partialInverted, partialInverted.adrRows[0], partialInverted.suspectRows[0]).temporalOk).toBe(false);
+
+    const postDischargeRelapse = caseWith({
+      detail: '투여 중단 후 퇴원 후 3일째 지연 발진 재발로 내원함.',
+      adrRows: [adrRow({ term: '지연 발진', startDate: '2026-11-10', outcome: '회복중', sae: '비중대' })],
+      suspectRows: [suspectRow({ drug: '합성약 A', startDate: '2026-11-01', action: '투여중지' })],
+    });
+    expect(deriveClinicalFacts(postDischargeRelapse)?.delayedAfterStop).toBe(true);
+
+    // 대조절의 다른 병용약 배제 문구가 원인 가능 병용약을 가리지 않아야 한다.
+    const mixedConcomClause = caseWith({
+      detail: '병용약 A는 배제되었으나 병용약 B가 원인일 수 있다. 기저질환은 배제됨.',
+      adrRows: [adrRow({ term: '발진', startDate: '2026-11-02', outcome: '회복됨', sae: '비중대' })],
+      suspectRows: [suspectRow({ drug: '합성약 A', startDate: '2026-11-01', action: '투여중지' })],
+    });
+    const mixedConcomFacts = deriveClinicalFacts(mixedConcomClause);
+    expect(mixedConcomFacts?.concomCanExplain).toBe(true);
+    expect(mixedConcomFacts?.nonDrugExplain).toBe(false);
+
+    // 미시행·예정 검사는 객관적 증거로 인정하지 않는다.
+    const plannedExamsOnly = caseWith({
+      detail: '복통 호소하여 CT 미시행 및 MRI 검사 예정으로 경과 관찰함.',
+      adrRows: [adrRow({ term: '복통', startDate: '2026-11-02', outcome: '회복중', sae: '비중대' })],
+      suspectRows: [suspectRow({ drug: '합성약 A', startDate: '2026-11-01', action: '투여중지' })],
+    });
+    expect(deriveClinicalFacts(plannedExamsOnly)?.objectiveEvidence).toBe(false);
+
+    // 쌍별 도출은 다른 이상반응 쌍의 대체 원인 문장을 현재 쌍으로 누수시키지 않는다.
+    const pairScopedCase = caseWith({
+      detail: '2026-11-01 합성약 A 투여 후 발진 및 오심 발생. 중단 후 모두 회복됨. 발진은 동반 감염이 원인일 수 있다. 오심은 병용약 및 기저질환이 배제되었다.',
+      adrRows: [
+        adrRow({ term: '발진', startDate: '2026-11-02', outcome: '회복됨', sae: '비중대' }),
+        adrRow({ term: '오심', startDate: '2026-11-02', outcome: '회복됨', sae: '비중대' }),
+      ],
+      suspectRows: [suspectRow({ drug: '합성약 A', startDate: '2026-11-01', action: '투여중지' })],
+    });
+    const rashPair = deriveClinicalFactsForPair(pairScopedCase, pairScopedCase.adrRows[0], pairScopedCase.suspectRows[0]);
+    const nauseaPair = deriveClinicalFactsForPair(pairScopedCase, pairScopedCase.adrRows[1], pairScopedCase.suspectRows[0]);
+    expect(rashPair.nonDrugExplain).toBe(true);
+    expect(nauseaPair.nonDrugExplain).toBe(false);
+    expect(nauseaPair.concomCanExplain).toBe(false);
+    expect(evaluateFactsLocalFallback(nauseaPair, 'clinical', pairScopedCase).who).toBe('Probable (상당히 확실함)');
+  });
 });

@@ -235,9 +235,9 @@ pub fn evaluate_causality(
         "Certain (확실함)"
     } else if facts.temporal_ok == Some(true)
         && facts.dechallenge_improved == Some(true)
-        && !(is_strict && (facts.delayed_after_stop || facts.concom_can_explain.is_none()))
-        && facts.concom_can_explain != Some(true)
-        && facts.non_drug_explain != Some(true)
+        && !(is_strict && facts.delayed_after_stop)
+        && facts.concom_can_explain == Some(false)
+        && facts.non_drug_explain == Some(false)
     {
         "Probable (상당히 확실함)"
     } else if facts.temporal_ok == Some(true) {
@@ -252,7 +252,11 @@ pub fn evaluate_causality(
     } else {
         "비중대"
     };
-    let grade = if facts.ctcae_grade == 0 { "미평가".to_string() } else { format!("G{}", facts.ctcae_grade) };
+    let grade = if (1..=5).contains(&facts.ctcae_grade) {
+        format!("G{}", facts.ctcae_grade)
+    } else {
+        "미평가".to_string()
+    };
     let ctcae_summary = format!("CTCAE {grade} · {sae_label}");
 
     let emr_label_advice = if is_strict || (!facts.first_dose_irr && facts.rechallenge_recurred == Some(true)) {
@@ -398,5 +402,52 @@ mod tests {
         assert_eq!(eval_unknown.kor_items[1].score, 0);
         assert_eq!(eval_unknown.kor_items[1].state, "na");
         assert_eq!(eval_unknown.who_grade, "Possible (가능함)");
+    }
+
+    #[test]
+    fn who_probable_requires_alternative_causes_explicitly_excluded() {
+        let mut base = sample_irr_facts();
+        base.delayed_after_stop = false;
+
+        assert_eq!(
+            evaluate_causality(&base, "clinical", None).who_grade,
+            "Probable (상당히 확실함)"
+        );
+
+        let mut concom_unknown = base.clone();
+        concom_unknown.concom_can_explain = None;
+        assert_eq!(
+            evaluate_causality(&concom_unknown, "clinical", None).who_grade,
+            "Possible (가능함)"
+        );
+
+        let mut non_drug_unknown = base;
+        non_drug_unknown.non_drug_explain = None;
+        assert_eq!(
+            evaluate_causality(&non_drug_unknown, "clinical", None).who_grade,
+            "Possible (가능함)"
+        );
+    }
+
+    #[test]
+    fn strict_policy_downgrades_delayed_stop_even_when_alternatives_excluded() {
+        let facts = sample_irr_facts();
+        assert_eq!(
+            evaluate_causality(&facts, "clinical", None).who_grade,
+            "Probable (상당히 확실함)"
+        );
+        let strict_eval = evaluate_causality(&facts, "strict", None);
+        assert_eq!(strict_eval.who_grade, "Possible (가능함)");
+        assert!(strict_eval.emr_label_advice.contains("주의"));
+    }
+
+    #[test]
+    fn out_of_range_ctcae_grade_falls_back_to_unassessed() {
+        for invalid_grade in [6, 99] {
+            let mut facts = sample_irr_facts();
+            facts.ctcae_grade = invalid_grade;
+            let eval = evaluate_causality(&facts, "clinical", None);
+            assert_eq!(eval.ctcae_summary, "CTCAE 미평가 · 중대성(SAE) 검토");
+        }
     }
 }
