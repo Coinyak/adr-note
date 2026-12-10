@@ -38,7 +38,7 @@
 
 임상 기준, 공식 선택값, 날짜 해석, 약물과 문헌의 일치 조건을 바꿀 때는 출처와 테스트를 같이 갱신한다. AI가 입력에서 찾지 못한 내용을 사실로 확정하거나, 사례와 무관한 출처로 빈 칸을 채우지 않는다.
 
-검토 요지 주입 계약: `callAiWithAdrJsonRetry` 호출부는 `injectStreamReviewBrief`를 필수로 넘긴다. 쓰기·첨삭·리뷰·채팅 보고서 요청과 형식 재요청은 `true`, 일반 질문·읽기 전용·표현 다듬기·규칙 후보 제안·MedDRA 해석은 `false`다. Rust는 플래그가 생략된 기존 요청에 한해 프롬프트 패턴 폴백을 유지하며, 비스트리밍과 Codex CLI에는 값과 무관하게 붙이지 않는다([Rust 판정](../../src-tauri/src/llm/request.rs), [브리지](../../src/services/tauriBridge.ts), [게이트](../../src/workspace/usePhiGate.ts)).
+검토 요지 주입 계약은 `callAiWithAdrJsonRetry`와 `sendLlmChatSafe` 호출부에 적용된다. 두 호출부는 `injectStreamReviewBrief`를 필수로 넘긴다. 쓰기·첨삭·리뷰·채팅 보고서 요청과 형식 재요청은 `true`, 일반 질문·읽기 전용·표현 다듬기·규칙 후보 제안·MedDRA 해석은 `false`다. Rust는 플래그가 생략된 기존 요청에 한해 프롬프트 패턴 폴백을 유지하며, 비스트리밍과 Codex CLI에는 값과 무관하게 붙이지 않는다([Rust 판정](../../src-tauri/src/llm/request.rs), [브리지](../../src/services/tauriBridge.ts), [게이트](../../src/workspace/usePhiGate.ts)).
 
 2026-11-29 후속 수정에서 약물의 시작일·종료일은 일자가 없는 `YYYY-MM`도 허용하며, 2026-12-10 수정에서 ICH E2B(R3) `E.i.4`·`E.i.5` 기준에 따라 이상반응 표도 `YYYY`·`YYYY-MM` 부분 날짜를 허용한다. 월 단위 날짜가 겹치는 경우 일자를 추정해 순서 오류로 표시하지 않는다. 반복된 맞춤법 제안은 위치마다 표시해 모두 적용과 개별 되돌리기를 지원한다. 쌍별 AI 결과의 약물명이 등록된 의심약과 맞으면 그 약물에 연결하며, 쌍별 점수의 AI 문항이 없으면 다른 계산의 문항을 그 점수 아래에 표시하지 않는다. 좁은 문서에서도 병용약은 가로 스크롤이 가능한 표로 유지한다.
 
