@@ -507,3 +507,66 @@ test('saved structured none still follows the answer text for causality exclusio
  const deniedWithB = { ...denied, concomRows: [{ drug: '병용약 B' }] as typeof denied.concomRows };
  expect(reconcileCaseClarifications(denied, deniedWithB).editQuestionItems?.[0].status).toBe('reopened');
 });
+
+test('reads relation-only absence as causality exclusion, not drug absence', () => {
+ // '관련 없음'은 발진과의 관계를 부정할 뿐 병용약 B의 존재를 부정하지 않는다.
+ // 직접 입력과 structuredValue none 선택을 실제 저장 진입점(setClarificationAnswer)으로
+ // 저장한 뒤 무관한 C를 추가해도 둘 다 answered로 남아야 한다.
+ const exclusionText = '병용약 B와 발진은 관련 없음';
+ const exclusionOption = {
+  label: exclusionText,
+  value: exclusionText,
+  structuredValue: { kind: 'alternative_cause' as const, value: 'none' as const },
+ };
+ const makeSaved = (structured: boolean) => {
+  const c = createBlankCase();
+  c.detail = '합성약 A 투여 후 발진. 병용약 B와 발진은 관련 없음.';
+  c.suspectRows = [{ drug: '합성약 A', startDate: '', endDate: '' }] as typeof c.suspectRows;
+  c.concomRows = [{ drug: '병용약 B' }] as typeof c.concomRows;
+  c.adrRows = [{ term: '발진', startDate: '2026-12-01', endDate: '', sae: '비중대' }] as typeof c.adrRows;
+  c.editQuestionItems = [{
+   id: 'alt', question: '발진의 다른 원인으로 병용약 B가 있나요?',
+   options: structured ? [exclusionOption] : [],
+   slot: 'alternative_cause', targetAdr: '발진', status: 'open', resolved: false,
+  }];
+  const items = setClarificationAnswer(
+   c.editQuestionItems,
+   'alt',
+   exclusionText,
+   structured ? exclusionOption.structuredValue : undefined,
+  );
+  return { ...c, editQuestionItems: items };
+ };
+
+ for (const saved of [makeSaved(false), makeSaved(true)]) {
+  const withC = {
+   ...saved,
+   concomRows: [{ drug: '병용약 B' }, { drug: '병용약 C' }] as typeof saved.concomRows,
+  };
+  expect(appliedClarificationAnswerIds(saved, withC)).toEqual([]);
+  expect(reconcileCaseClarifications(saved, withC).editQuestionItems?.[0].status).toBe('answered');
+  expect(reconcileCaseClarifications(saved, withC, []).editQuestionItems?.[0].status).toBe('answered');
+ }
+
+ // 대조 사례: '병용약 B 없음'은 약물 존재 자체를 부정하므로 B가 새로 추가되면 다시 연다.
+ const denialText = '병용약 B 없음';
+ const denialBase = createBlankCase();
+ denialBase.detail = '합성약 A 투여 후 발진. 병용약 B 없음.';
+ denialBase.suspectRows = [{ drug: '합성약 A', startDate: '', endDate: '' }] as typeof denialBase.suspectRows;
+ denialBase.adrRows = [{ term: '발진', startDate: '2026-12-01', endDate: '', sae: '비중대' }] as typeof denialBase.adrRows;
+ denialBase.editQuestionItems = [{
+  id: 'alt', question: '발진의 다른 원인으로 병용약 B가 있나요?', options: [exclusionOption],
+  slot: 'alternative_cause', targetAdr: '발진', status: 'open', resolved: false,
+ }];
+ const denied = {
+  ...denialBase,
+  editQuestionItems: setClarificationAnswer(
+   denialBase.editQuestionItems,
+   'alt',
+   denialText,
+   exclusionOption.structuredValue,
+  ),
+ };
+ const deniedWithB = { ...denied, concomRows: [{ drug: '병용약 B' }] as typeof denied.concomRows };
+ expect(reconcileCaseClarifications(denied, deniedWithB).editQuestionItems?.[0].status).toBe('reopened');
+});

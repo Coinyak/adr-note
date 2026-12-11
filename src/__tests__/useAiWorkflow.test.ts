@@ -1195,7 +1195,17 @@ describe('useAiWorkflow', () => {
       updateReportConfig,
     });
 
-    // 현재 환자 범위는 보고서 한정 규칙을 전역으로 승격하지 않는다.
+    // 전역 범위를 부정하고 현재 환자에게만 적용하라고 하면 공통 설정을 저장하지 않는다.
+    await act(async () => {
+      await result.current.handleSendChat(
+        '모든 보고서에는 적용하지 말고 이 환자에게만 그렇게 해줘',
+        [],
+      );
+    });
+    expect(updateReportConfig).not.toHaveBeenCalled();
+    expect(setReportScopedRules).not.toHaveBeenCalled();
+
+    // 현재 환자 범위도 보고서 한정 규칙을 전역으로 승격하지 않는다.
     await act(async () => {
       await result.current.handleSendChat('이 환자에게는 앞으로도 그렇게 해줘', []);
     });

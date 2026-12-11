@@ -564,6 +564,10 @@ const EXPLICIT_RULE_META_RE =
 // '앞으로'는 시간 범위이고, 공통 적용 범위는 '모든 보고서'·'공통' 같은 표현이 정한다.
 const GLOBAL_APPLICABILITY_RE =
   /(?:모든|전체|공통)\s*(?:보고서|문서|사례|규칙|지침|스타일)/;
+// 전역 범위 표현이 부정문("모든 보고서에는 적용하지 말고")에 들어 있으면 적용 범위가 아니다.
+// 범위 표현이 등장했다는 사실만으로 전역 규칙을 저장하지 않는다.
+const GLOBAL_SCOPE_NEGATION_RE =
+  /(?:모든|전체|공통)\s*(?:보고서|문서|사례|규칙|지침|스타일)[^.,\n]{0,12}(?:적용\s*(?:하지|안)|빼|제외|말고|하지\s*마|하지\s*말|금지|미적용|필요\s*없|안\s*돼)/;
 // 현재 환자·사례에 대한 기록 지시는 공통 규칙의 적용 범위가 아니다.
 const CURRENT_PATIENT_SCOPE_RE =
   /(?:이|현재|해당|본)\s*(?:환자|사례|분|케이스)/;
@@ -604,7 +608,8 @@ export function parseChatRuleCommand(
   const cleanLastReportRule = (lastReportRule ?? '').trim();
   // 승격도 새 전역 규칙과 같은 적용 범위 기준을 쓴다. '앞으로'만 있고 현재 환자
   // 범위이거나 적용 범위가 없으면 보고서 한정 규칙을 공통 규칙으로 올리지 않는다.
-  const globalApplicability = GLOBAL_APPLICABILITY_RE.test(normalized);
+  const globalScopeNegated = GLOBAL_SCOPE_NEGATION_RE.test(normalized);
+  const globalApplicability = GLOBAL_APPLICABILITY_RE.test(normalized) && !globalScopeNegated;
   if (
     cleanLastReportRule &&
     globalApplicability &&
@@ -617,6 +622,8 @@ export function parseChatRuleCommand(
 
   // 현재 환자에 대한 기록·사진·교육 지시는 '앞으로'가 붙어도 공통 규칙이 아니다.
   if (CURRENT_PATIENT_SCOPE_RE.test(normalized) && !globalApplicability) return null;
+  // 전역 범위를 부정한 문장은 새 공통 규칙으로 저장하지 않는다.
+  if (globalScopeNegated) return null;
   // 공통 적용 범위나 명시적 규칙 메타, 문체·형식 표현이 없으면 시간 표현만으로
   // 전역 규칙을 만들지 않는다.
   if (

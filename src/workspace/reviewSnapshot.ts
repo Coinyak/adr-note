@@ -88,14 +88,15 @@ function alternativeCauseAnswerKind(
       /(?:배제|원인\s*(?:아님|아니|에서\s*제외)|인과(?:성)?\s*(?:없|아님)|관련\s*없|대체\s*원인\s*아님)/.test(text);
     const presence =
       /(?:복용|투여|처방|섭취)\s*(?:했|하였|함|중)|복용\s*중|있(?:었|음|으나|지만)/.test(text);
-    // 저장된 structuredValue가 none이어도 답변 문구가 약물 복용을 인정하고 원인에서만
-    // 배제했다면 '약물이 없었다'로 해석하지 않는다. 기존 저장 답변도 같은 기준으로 읽는다.
-    if (causalExclusion && presence) return 'present_excluded';
-    if (/(?:없|미복용|복용\s*하지\s*않|복용\s*안|투여\s*하지\s*않|투여\s*안|섭취\s*하지\s*않)/.test(text)) {
-      return 'absent';
-    }
+    // '없음'이 약물 자체의 부재인지 발진과의 관계 부재인지 구분한다. '병용약 B 없음'과
+    // '복용하지 않음'만 존재 부정이고, '관련 없음'·'원인 아님'은 약물 존재를 전제한
+    // 인과성 부정이다. 저장된 structuredValue가 none이어도 문구 판정을 우선한다.
+    const drugAbsence =
+      /(?:미복용|(?:복용|투여|섭취|처방)(?:은|는|도|을|를)?\s*(?:하지\s*않|안\s*(?:했|함|했다|했습니다)|하지\s*못)|(?:병용약|약물|약)\s*[A-Za-z0-9가-힣]{1,12}\s*(?:은|는|이|가)?\s*(?:없|미사용|사용하지\s*않))/.test(text);
+    if (drugAbsence) return 'absent';
     if (causalExclusion) return 'present_excluded';
     if (presence) return 'present_cause';
+    if (/(?:없|미복용)/.test(text)) return 'absent';
     if (structured === 'none') return 'absent';
     if (structured === 'other_drug') return 'present_cause';
     if (structured) return null;

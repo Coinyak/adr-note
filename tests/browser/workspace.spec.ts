@@ -495,3 +495,39 @@ test('current-patient instruction stays local while an all-report style request 
   expect(unexpected).toEqual([]);
   await page.screenshot({ path: info.outputPath('rule-scope-chat.png') });
 });
+
+test('negated all-report scope keeps a report-only rule local and a positive scope promotes it once', async ({ page }, info) => {
+  const unexpected = await prepare(page);
+  await page.getByTestId('home-new-doc').click();
+  const editor = page.locator('[data-asec="detail"] .a4-editor[contenteditable="true"]');
+  await editor.fill('합성 기록: 발진 사진과 복약 시간을 확인해야 함.');
+
+  const calls = () => page.evaluate(() => (window as any).__browserTestCalls?.length ?? 0);
+  const rules = () => page.evaluate(() => {
+    const raw = localStorage.getItem('adr_note_settings_v1');
+    const saved = raw ? JSON.parse(raw) : null;
+    return saved?.reportConfig?.customRules ?? [];
+  });
+
+  // 현재 보고서에만 임시 규칙을 둔다.
+  await page.locator('#chatInput').fill('이번 보고서만 짧게 써줘');
+  await page.getByRole('button', { name: '보내기' }).click();
+  await expect(page.getByText('이 보고서에 한해 다음 작성부터 적용할게요').first()).toBeVisible();
+
+  // 전역 범위를 부정하면 범위 표현이 있어도 보고서 한정 규칙을 승격하지 않는다.
+  const callsBeforeNegation = await calls();
+  await page.locator('#chatInput').fill('모든 보고서에는 적용하지 말고 이 환자에게만 그렇게 해줘');
+  await page.getByRole('button', { name: '보내기' }).click();
+  await expect.poll(calls).toBeGreaterThan(callsBeforeNegation);
+  expect(await rules()).toHaveLength(0);
+
+  // 같은 초기 상태에서 전역 범위를 긍정하면 그 규칙을 정확히 한 번 승격한다.
+  await page.locator('#chatInput').fill('앞으로 모든 보고서에도 그렇게 해줘');
+  await page.getByRole('button', { name: '보내기' }).click();
+  await expect.poll(rules).toHaveLength(1);
+  expect(await rules()).toEqual([
+    expect.objectContaining({ text: '짧게 써줘', enabled: true }),
+  ]);
+  expect(unexpected).toEqual([]);
+  await page.screenshot({ path: info.outputPath('rule-promotion-scope-chat.png') });
+});

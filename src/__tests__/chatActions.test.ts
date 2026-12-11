@@ -148,6 +148,10 @@ describe('local chat actions', () => {
     });
     // 승격도 공통 적용 범위가 있어야 한다. 현재 환자 범위는 전역으로 올리지 않는다.
     expect(parseChatRuleCommand('이 환자에게는 앞으로도 그렇게 해줘.', '짧게 써줘.')).toBeNull();
+    // 전역 범위 표현이 부정문 안에 있으면 적용 범위가 아니다.
+    expect(
+      parseChatRuleCommand('모든 보고서에는 적용하지 말고 이 환자에게만 그렇게 해줘.', '짧게 써줘.'),
+    ).toBeNull();
     expect(parseChatRuleCommand('앞으로 모든 보고서에 이 규칙을 추가해.', '존댓말로 써줘.')).toEqual({
       scope: 'global',
       text: '존댓말로 써줘.',
