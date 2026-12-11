@@ -1235,6 +1235,7 @@ describe('useAiWorkflow', () => {
       { phrase: '모든 보고서에는 이 규칙을 적용하지 말고 이 환자에게만 그렇게 해줘', expected: null },
       { phrase: '모든 보고서에는 똑같이 적용하지 말고 이 환자에게만 그렇게 해줘', expected: null },
       { phrase: '이 환자에게만 그렇게 해줘. 모든 보고서에 적용하라는 뜻은 아니야.', expected: null },
+      { phrase: '이 환자에게만 그렇게 해줘. 앞으로 모든 보고서에도 그렇게 해줘.', expected: '짧게 써줘' },
       { phrase: '앞으로 모든 보고서에서 환자 이름은 제외해줘', expected: '앞으로 모든 보고서에서 환자 이름은 제외해줘' },
       { phrase: '앞으로 모든 보고서에서 중복 문장은 제외해줘', expected: '앞으로 모든 보고서에서 중복 문장은 제외해줘' },
       { phrase: '앞으로 모든 보고서에도 그렇게 해줘', expected: '짧게 써줘' },
