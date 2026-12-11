@@ -4,7 +4,7 @@ import { DEFAULT_WRITING_SETTINGS } from '../utils/a4Writing';
 import { buildAiProofreading, buildLocalProofreading } from '../workspace/proofreading';
 import { reviewOpenQuestions } from '../workspace/reviewSnapshot';
 import { captureReviewSnapshot, appliedClarificationAnswerIds, reconcileCaseClarifications } from '../workspace/reviewSnapshot';
-import { normalizeClarificationQuestions } from '../workspace/clarification';
+import { normalizeClarificationQuestions, setClarificationAnswer } from '../workspace/clarification';
 import { planChatHistory } from '../workspace/chatHistory';
 import { prepareChatReport } from '../workspace/chatReport';
 import { applyReviewResponse, prepareReviewedCase } from '../workspace/reviewResult';
@@ -435,4 +435,75 @@ test('reopens a drug-existence denial but keeps a causality-only exclusion', () 
  expect(appliedClarificationAnswerIds(excluded, excludedWithC)).toEqual([]);
  expect(reconcileCaseClarifications(excluded, excludedWithC).editQuestionItems?.[0].status).toBe('answered');
  expect(reconcileCaseClarifications(excluded, excludedWithC, []).editQuestionItems?.[0].status).toBe('answered');
+});
+
+test('saved structured none still follows the answer text for causality exclusions', () => {
+ const excludedText = '복용했으나 발진 원인에서는 배제함';
+ const excludedOption = {
+  label: excludedText,
+  value: excludedText,
+  structuredValue: { kind: 'alternative_cause' as const, value: 'none' as const },
+ };
+ const makeSaved = (structured: boolean) => {
+  const c = createBlankCase();
+  c.detail = '합성약 A 투여 후 발진. 병용약 B는 복용했으나 발진 원인에서는 배제함.';
+  c.suspectRows = [{ drug: '합성약 A', startDate: '', endDate: '' }] as typeof c.suspectRows;
+  c.concomRows = [{ drug: '병용약 B' }] as typeof c.concomRows;
+  c.adrRows = [{ term: '발진', startDate: '2026-12-01', endDate: '', sae: '비중대' }] as typeof c.adrRows;
+  c.editQuestionItems = [{
+   id: 'alt', question: '발진의 다른 원인으로 병용약 B가 있나요?',
+   options: structured ? [excludedOption] : [],
+   slot: 'alternative_cause', targetAdr: '발진', status: 'open', resolved: false,
+  }];
+  const items = setClarificationAnswer(
+   c.editQuestionItems,
+   'alt',
+   excludedText,
+   structured ? excludedOption.structuredValue : undefined,
+  );
+  return { ...c, editQuestionItems: items };
+ };
+ const direct = makeSaved(false);
+ const structured = makeSaved(true);
+ expect(direct.editQuestionItems?.[0].answerValue).toBeUndefined();
+ expect(structured.editQuestionItems?.[0].answerValue).toEqual({ kind: 'alternative_cause', value: 'none' });
+
+ // 직접 입력과 structuredValue none 선택 모두 문구가 존재를 인정하고 원인만 배제하면
+ // 무관한 C 추가로 다시 열리지 않는다.
+ for (const saved of [direct, structured]) {
+  const withC = {
+   ...saved,
+   concomRows: [{ drug: '병용약 B' }, { drug: '병용약 C' }] as typeof saved.concomRows,
+  };
+  expect(appliedClarificationAnswerIds(saved, withC)).toEqual([]);
+  expect(reconcileCaseClarifications(saved, withC).editQuestionItems?.[0].status).toBe('answered');
+ }
+
+ // 반대로 '병용약 B 없음'은 structuredValue none이 붙어도 존재 부정이므로
+ // B가 새로 추가되면 다시 연다.
+ const denialText = '병용약 B 없음';
+ const denialOption = {
+  label: denialText,
+  value: denialText,
+  structuredValue: { kind: 'alternative_cause' as const, value: 'none' as const },
+ };
+ const denialBase = createBlankCase();
+ denialBase.detail = '합성약 A 투여 후 발진. 병용약 B 없음.';
+ denialBase.suspectRows = [{ drug: '합성약 A', startDate: '', endDate: '' }] as typeof denialBase.suspectRows;
+ denialBase.adrRows = [{ term: '발진', startDate: '2026-12-01', endDate: '', sae: '비중대' }] as typeof denialBase.adrRows;
+ denialBase.editQuestionItems = [{
+  id: 'alt', question: '발진의 다른 원인으로 병용약 B가 있나요?', options: [denialOption],
+  slot: 'alternative_cause', targetAdr: '발진', status: 'open', resolved: false,
+ }];
+ const denied = {
+  ...denialBase,
+  editQuestionItems: setClarificationAnswer(
+   denialBase.editQuestionItems,
+   'alt',
+   denialText,
+   denialOption.structuredValue,
+  ),
+ };
+ const deniedWithB = { ...denied, concomRows: [{ drug: '병용약 B' }] as typeof denied.concomRows };
+ expect(reconcileCaseClarifications(denied, deniedWithB).editQuestionItems?.[0].status).toBe('reopened');
 });

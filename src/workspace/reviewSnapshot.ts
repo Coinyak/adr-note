@@ -82,21 +82,28 @@ function alternativeCauseAnswerKind(
   q: EditQuestionItem,
 ): 'absent' | 'present_excluded' | 'present_cause' | null {
   const structured = q.answerValue?.kind === 'alternative_cause' ? q.answerValue.value : undefined;
+  const text = (q.selectedOption ?? '').normalize('NFKC');
+  if (text) {
+    const causalExclusion =
+      /(?:배제|원인\s*(?:아님|아니|에서\s*제외)|인과(?:성)?\s*(?:없|아님)|관련\s*없|대체\s*원인\s*아님)/.test(text);
+    const presence =
+      /(?:복용|투여|처방|섭취)\s*(?:했|하였|함|중)|복용\s*중|있(?:었|음|으나|지만)/.test(text);
+    // 저장된 structuredValue가 none이어도 답변 문구가 약물 복용을 인정하고 원인에서만
+    // 배제했다면 '약물이 없었다'로 해석하지 않는다. 기존 저장 답변도 같은 기준으로 읽는다.
+    if (causalExclusion && presence) return 'present_excluded';
+    if (/(?:없|미복용|복용\s*하지\s*않|복용\s*안|투여\s*하지\s*않|투여\s*안|섭취\s*하지\s*않)/.test(text)) {
+      return 'absent';
+    }
+    if (causalExclusion) return 'present_excluded';
+    if (presence) return 'present_cause';
+    if (structured === 'none') return 'absent';
+    if (structured === 'other_drug') return 'present_cause';
+    if (structured) return null;
+    if (/(?:병용|다른\s*약|약물)/.test(text)) return 'present_cause';
+    return null;
+  }
   if (structured === 'none') return 'absent';
   if (structured === 'other_drug') return 'present_cause';
-  if (structured) return null;
-  const text = (q.selectedOption ?? '').normalize('NFKC');
-  if (!text) return null;
-  const causalExclusion =
-    /(?:배제|원인\s*(?:아님|아니|에서\s*제외)|인과(?:성)?\s*(?:없|아님)|관련\s*없|대체\s*원인\s*아님)/.test(text);
-  const presence =
-    /(?:복용|투여|처방|섭취)\s*(?:했|하였|함|중)|복용\s*중|있(?:었|음|으나|지만)/.test(text);
-  if (causalExclusion && presence) return 'present_excluded';
-  if (/(?:없|미복용|복용\s*하지\s*않|복용\s*안|투여\s*하지\s*않|투여\s*안|섭취\s*하지\s*않)/.test(text)) {
-    return 'absent';
-  }
-  if (causalExclusion) return 'present_excluded';
-  if (/(?:병용|다른\s*약|약물)/.test(text)) return 'present_cause';
   return null;
 }
 

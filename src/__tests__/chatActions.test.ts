@@ -146,6 +146,8 @@ describe('local chat actions', () => {
       text: '짧게 써줘.',
       promotedFromReport: true,
     });
+    // 승격도 공통 적용 범위가 있어야 한다. 현재 환자 범위는 전역으로 올리지 않는다.
+    expect(parseChatRuleCommand('이 환자에게는 앞으로도 그렇게 해줘.', '짧게 써줘.')).toBeNull();
     expect(parseChatRuleCommand('앞으로 모든 보고서에 이 규칙을 추가해.', '존댓말로 써줘.')).toEqual({
       scope: 'global',
       text: '존댓말로 써줘.',

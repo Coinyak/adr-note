@@ -1179,4 +1179,37 @@ describe('useAiWorkflow', () => {
       }),
     ]));
   });
+
+  test('promotes a report-only rule only when the request has an all-report scope', async () => {
+    vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: { reply: '합성 응답입니다.', providerUsed: 'stub', phiMasked: false },
+    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    const curCase = makeCase();
+    const updateReportConfig = vi.fn();
+    const setReportScopedRules = vi.fn();
+    const { result } = setup({
+      curCase,
+      reportScopedRulesRef: { current: { [curCase.id]: ['짧게 써줘.'] } },
+      setReportScopedRules,
+      updateReportConfig,
+    });
+
+    // 현재 환자 범위는 보고서 한정 규칙을 전역으로 승격하지 않는다.
+    await act(async () => {
+      await result.current.handleSendChat('이 환자에게는 앞으로도 그렇게 해줘', []);
+    });
+    expect(updateReportConfig).not.toHaveBeenCalled();
+    expect(setReportScopedRules).not.toHaveBeenCalled();
+
+    // 모든 보고서 범위를 명시하면 같은 규칙을 전역으로 한 번 승격한다.
+    await act(async () => {
+      await result.current.handleSendChat('앞으로 모든 보고서에도 그렇게 해줘', []);
+    });
+    expect(updateReportConfig).toHaveBeenCalledTimes(1);
+    const nextConfig = updateReportConfig.mock.calls[0][0] as ReportConfig;
+    expect(nextConfig.customRules).toEqual(expect.arrayContaining([
+      expect.objectContaining({ text: '짧게 써줘.', enabled: true }),
+    ]));
+  });
 });

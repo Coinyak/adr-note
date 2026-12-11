@@ -602,8 +602,12 @@ export function parseChatRuleCommand(
   }
 
   const cleanLastReportRule = (lastReportRule ?? '').trim();
+  // 승격도 새 전역 규칙과 같은 적용 범위 기준을 쓴다. '앞으로'만 있고 현재 환자
+  // 범위이거나 적용 범위가 없으면 보고서 한정 규칙을 공통 규칙으로 올리지 않는다.
+  const globalApplicability = GLOBAL_APPLICABILITY_RE.test(normalized);
   if (
     cleanLastReportRule &&
+    globalApplicability &&
     GLOBAL_SCOPE_RE.test(normalized) &&
     PROMOTE_REF_RE.test(normalized) &&
     PROMOTE_VERB_RE.test(normalized)
@@ -612,7 +616,6 @@ export function parseChatRuleCommand(
   }
 
   // 현재 환자에 대한 기록·사진·교육 지시는 '앞으로'가 붙어도 공통 규칙이 아니다.
-  const globalApplicability = GLOBAL_APPLICABILITY_RE.test(normalized);
   if (CURRENT_PATIENT_SCOPE_RE.test(normalized) && !globalApplicability) return null;
   // 공통 적용 범위나 명시적 규칙 메타, 문체·형식 표현이 없으면 시간 표현만으로
   // 전역 규칙을 만들지 않는다.
