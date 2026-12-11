@@ -534,6 +534,20 @@ test('negated all-report scope keeps a report-only rule local and a positive sco
   await expect.poll(calls).toBeGreaterThan(callsBeforeRuleObject);
   expect(await rules()).toHaveLength(0);
 
+  // 범위와 부정 서술 사이에 부사가 있어도 전역 적용 거부로 본다.
+  const callsBeforeAdverb = await calls();
+  await page.locator('#chatInput').fill('모든 보고서에는 똑같이 적용하지 말고 이 환자에게만 그렇게 해줘');
+  await page.getByRole('button', { name: '보내기' }).click();
+  await expect.poll(calls).toBeGreaterThan(callsBeforeAdverb);
+  expect(await rules()).toHaveLength(0);
+
+  // 범위·참조·동사가 서로 다른 절에 있으면 합쳐서 승격하지 않는다.
+  const callsBeforeSeparateClause = await calls();
+  await page.locator('#chatInput').fill('이 환자에게만 그렇게 해줘. 모든 보고서에 적용하라는 뜻은 아니야.');
+  await page.getByRole('button', { name: '보내기' }).click();
+  await expect.poll(calls).toBeGreaterThan(callsBeforeSeparateClause);
+  expect(await rules()).toHaveLength(0);
+
   // 같은 초기 상태에서 전역 범위를 긍정하면 그 규칙을 정확히 한 번 승격한다.
   await page.locator('#chatInput').fill('앞으로 모든 보고서에도 그렇게 해줘');
   await page.getByRole('button', { name: '보내기' }).click();

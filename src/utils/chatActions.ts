@@ -568,10 +568,65 @@ const GLOBAL_APPLICABILITY_RE =
 // 환자 이름은 제외해줘"처럼 범위 뒤의 다른 대상을 제외하는 규칙과 구분하기 위해,
 // 범위와 부정 서술 사이에는 조사·부사·"이 규칙" 같은 적용 대상만 허용한다.
 const GLOBAL_SCOPE_NEGATION_RE =
-  /(?:모든|전체|공통)\s*(?:보고서|문서|사례|규칙|지침|스타일)\s*(?:에는|에|은|는|이|가|도|만)?\s*(?:(?:(?:앞으로|이제|더|계속|역시|절대|전혀|일절)(?:는|도)?|(?:이|그|위|방금|직전|해당)\s*(?:규칙|지침|스타일|내용|방식)(?:을|를|은|는|이|가)?)\s*)*(?:적용\s*(?:하지(?:는|도|만)?\s*(?:마|말|않)|안\s*(?:돼|됨|함|해|하)|하지\s*말|금지|미적용)|빼고|제외하고|말고|미적용|필요\s*없|안\s*돼)/;
+  /(?:모든|전체|공통)\s*(?:보고서|문서|사례|규칙|지침|스타일)\s*(?:에는|에|은|는|이|가|도|만)?\s*(?:(?:(?:앞으로|이제|더|계속|역시|절대|전혀|일절|똑같이|동일하게|같이|모두|전부|또|다시)(?:는|도)?|(?:이|그|위|방금|직전|해당)\s*(?:규칙|지침|스타일|내용|방식)(?:을|를|은|는|이|가)?)\s*)*(?:적용\s*(?:하지(?:는|도|만)?\s*(?:마|말|않)|(?:하라는|한다는|할|하는|한)\s*(?:뜻|의미|생각|것|건|게|거)?\s*(?:은|는|이|가)?\s*(?:아니|아님|아니다)|안\s*(?:돼|됨|함|해|하)|하지\s*말|금지|미적용)|빼고|제외하고|말고|미적용|필요\s*없|안\s*돼)/;
 // 현재 환자·사례에 대한 기록 지시는 공통 규칙의 적용 범위가 아니다.
 const CURRENT_PATIENT_SCOPE_RE =
   /(?:이|현재|해당|본)\s*(?:환자|사례|분|케이스)/;
+// '이 환자에게만'은 현재 환자에게만 적용하라는 최종 범위다.
+const CURRENT_PATIENT_ONLY_RE =
+  /(?:이|현재|해당|본)\s*(?:환자|사례|분|케이스)(?:에게|한테|에|는|은|가|이|도)?\s*만/;
+
+// 승격 조건은 한 절 안에서만 찾는다. 서로 다른 절의 범위·참조·동사를 합치면
+// "이 환자에게만 그렇게 해줘. 모든 보고서에 적용하라는 뜻은 아니야." 같은 문장이
+// 전역 승격으로 오인된다. 문장부호와 연결어미를 절 경계로 본다.
+const RULE_CLAUSE_BOUNDARY_RE =
+  /(?:[!?。！？;\n]+)|(?:\.(?=\s|$))|(?:(?:말고|지만|는데|면서|으나|거나|니까|므로|며|든지)(?=\s|[,.!?]|$))/g;
+
+// 연결어미는 앞 절의 부정 서술을 완성하므로("적용하지 말고") 경계를 앞 절 끝에 붙인다.
+function splitRuleClauses(text: string): string[] {
+  const clauses: string[] = [];
+  let start = 0;
+  for (const match of text.matchAll(RULE_CLAUSE_BOUNDARY_RE)) {
+    const end = (match.index ?? 0) + match[0].length;
+    clauses.push(text.slice(start, end).trim());
+    start = end;
+  }
+  clauses.push(text.slice(start).trim());
+  return clauses.filter(Boolean);
+}
+
+/**
+ * Returns true only when one clause explicitly asks to apply the previous report-only
+ * rule to all reports. Scope, reference, and verb must come from that same clause,
+ * and the clause must not negate global application or limit itself to the patient.
+ */
+function hasExplicitGlobalPromotion(text: string): boolean {
+  return splitRuleClauses(text).some((clause) => {
+    if (CURRENT_PATIENT_ONLY_RE.test(clause)) return false;
+    return (
+      GLOBAL_APPLICABILITY_RE.test(clause) &&
+      GLOBAL_SCOPE_RE.test(clause) &&
+      PROMOTE_REF_RE.test(clause) &&
+      PROMOTE_VERB_RE.test(clause) &&
+      !GLOBAL_SCOPE_NEGATION_RE.test(clause)
+    );
+  });
+}
+
+/**
+ * Returns true when one clause states a positive all-report rule request. A negated
+ * all-report mention or a current-patient-only clause does not count.
+ */
+function hasExplicitGlobalRuleRequest(text: string): boolean {
+  return splitRuleClauses(text).some((clause) => {
+    if (CURRENT_PATIENT_ONLY_RE.test(clause)) return false;
+    return (
+      GLOBAL_APPLICABILITY_RE.test(clause) &&
+      GLOBAL_RULE_INTENT_RE.test(clause) &&
+      !GLOBAL_SCOPE_NEGATION_RE.test(clause)
+    );
+  });
+}
 // 공통 규칙으로 저장할 수 있는 문체·형식 표현.
 const RULE_STYLE_CUE_RE =
   /(?:존댓말|반말|문체|어조|말투|평서체|보고체|개조식|서술형|표기|간결|요약|분량|길이|형식|서식)/;
@@ -609,20 +664,21 @@ export function parseChatRuleCommand(
   const cleanLastReportRule = (lastReportRule ?? '').trim();
   // 승격도 새 전역 규칙과 같은 적용 범위 기준을 쓴다. '앞으로'만 있고 현재 환자
   // 범위이거나 적용 범위가 없으면 보고서 한정 규칙을 공통 규칙으로 올리지 않는다.
-  const globalScopeNegated = GLOBAL_SCOPE_NEGATION_RE.test(normalized);
+  // 범위 부정은 범위와 부정 서술이 같은 절에 있을 때만 성립한다.
+  const globalScopeNegated = splitRuleClauses(normalized).some(
+    (clause) => GLOBAL_APPLICABILITY_RE.test(clause) && GLOBAL_SCOPE_NEGATION_RE.test(clause),
+  );
   const globalApplicability = GLOBAL_APPLICABILITY_RE.test(normalized) && !globalScopeNegated;
-  if (
-    cleanLastReportRule &&
-    globalApplicability &&
-    GLOBAL_SCOPE_RE.test(normalized) &&
-    PROMOTE_REF_RE.test(normalized) &&
-    PROMOTE_VERB_RE.test(normalized)
-  ) {
+  const currentPatientOnly = CURRENT_PATIENT_ONLY_RE.test(normalized);
+  // 승격은 범위·참조·동사가 한 절 안에 있는 명시적 전역 적용 요청일 때만 한다.
+  if (cleanLastReportRule && hasExplicitGlobalPromotion(normalized)) {
     return { scope: 'global', text: cleanLastReportRule, promotedFromReport: true };
   }
 
   // 현재 환자에 대한 기록·사진·교육 지시는 '앞으로'가 붙어도 공통 규칙이 아니다.
   if (CURRENT_PATIENT_SCOPE_RE.test(normalized) && !globalApplicability) return null;
+  // '이 환자에게만' 지시는 별도의 긍정 전역 규칙 요청이 없는 한 공통 설정을 바꾸지 않는다.
+  if (currentPatientOnly && !hasExplicitGlobalRuleRequest(normalized)) return null;
   // 전역 범위를 부정한 문장은 새 공통 규칙으로 저장하지 않는다.
   if (globalScopeNegated) return null;
   // 공통 적용 범위나 명시적 규칙 메타, 문체·형식 표현이 없으면 시간 표현만으로

@@ -164,6 +164,19 @@ describe('local chat actions', () => {
         '짧게 써줘.',
       ),
     ).toBeNull();
+    expect(
+      parseChatRuleCommand(
+        '모든 보고서에는 똑같이 적용하지 말고 이 환자에게만 그렇게 해줘.',
+        '짧게 써줘.',
+      ),
+    ).toBeNull();
+    // 범위·참조·동사가 서로 다른 절에 있어도 합쳐서 승격하지 않는다.
+    expect(
+      parseChatRuleCommand(
+        '이 환자에게만 그렇게 해줘. 모든 보고서에 적용하라는 뜻은 아니야.',
+        '짧게 써줘.',
+      ),
+    ).toBeNull();
     // 반대로 모든 보고서에 적용할 제외 규칙은 범위 부정이 아니라 새 전역 규칙이다.
     expect(
       parseChatRuleCommand('앞으로 모든 보고서에서 환자 이름은 제외해줘', '짧게 써줘.'),
