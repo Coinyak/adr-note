@@ -813,6 +813,9 @@ const MEDDRA_FOLLOWUP_TOPIC_CHANGE_RE =
   /(?:원인|왜|어떻게|차이|비교|의미|설명|해석|관련|위험|치료|대처|기전|병태|예후|진단|감별|가능성|영향|적절|권고|문헌|근거|용량|복용|투여|부작용|이상반응)/;
 const MEDDRA_FOLLOWUP_GENERIC_TERM_RE =
   /^(?:이거|이것|그거|그것|저거|저것|이건|그건|뭐|무엇|어떤|이\s*검사|이\s*약|그\s*약)$/;
+// 감사·요약·작성 요청은 직전 조회의 용어 질문이 아니라 각자의 일반 채팅 경로로 보낸다.
+const MEDDRA_FOLLOWUP_GENERAL_REQUEST_RE =
+  /(?:고마워|고맙습니다|감사|알겠|이해했|요약|정리|작성|써\s*줘|번역|다시\s*해|취소|그만)/;
 const MEDDRA_FOLLOWUP_REQUEST_SUFFIX_RE =
   /\s*(?:을|를|이|가|은|는|의|에|에서|으로|로|도|좀)?\s*(?:찾아\s*(?:봐|봐줘|줘|주세요|주십시오)?|조회\s*(?:해\s*(?:봐|줘|주세요|주십시오)|해줘|해주세요)?|검색\s*(?:해\s*(?:봐|줘|주세요|주십시오)|해줘|해주세요)?|알려\s*(?:줘|주세요|주십시오)?|보여\s*(?:줘|주세요)?|매핑\s*(?:해\s*)?(?:줘|주세요)?|변환\s*(?:해\s*)?(?:줘|주세요)?|뭐야|뭔가요|무엇인가요|어때|코드)?\s*[?？!.]*$/;
 
@@ -839,6 +842,7 @@ export function isMeddraFollowupRequest(text: string): boolean {
   const normalized = text.replace(/\s+/g, ' ').trim();
   if (!normalized || normalized.length > 60 || /[\r\n]/.test(normalized)) return false;
   if (isMeddraLookupRequest(normalized)) return true;
+  if (MEDDRA_FOLLOWUP_GENERAL_REQUEST_RE.test(normalized)) return false;
   if (MEDDRA_FOLLOWUP_TOPIC_CHANGE_RE.test(normalized)) return false;
   if (/(?:이거|이것|그거|그것|저거|저것|이건|그건)\s*(?:는|은|이|가|좀|도)?\s*[?？]?$/.test(normalized)) return false;
   const terms = extractMeddraFollowupTerms(normalized);
@@ -852,11 +856,18 @@ function inferMeddraRecordFromMessage(message: ChatMessage): MeddraChatRecord | 
   if (message.meddraLookup) return message.meddraLookup;
   const meta = message.meta || '';
   const text = message.text || '';
+  // "실행 안내"는 실제 조회 기록이 아니라 설명 메시지다. 이 메시지만 보고 성공/실패를
+  // 추정하면 두 번째 "왜 조회가 안 되지?"가 조회 성공으로 둔갑한다.
+  if (/로컬 MedDRA 실행 안내/.test(meta)) return null;
   if (/로컬 MedDRA 미임포트/.test(meta) || (/llt\.asc/.test(text) && /등록되어 있지/.test(text))) {
     return { outcome: 'no-index', terms: [] };
   }
   if (/로컬 MedDRA 안내/.test(meta) || /웹 미리보기 모드에서는 로컬 MedDRA/.test(text)) {
     return { outcome: 'unavailable', terms: [] };
+  }
+  // DB 연결 안내만 하고 실제 검색을 하지 않은 경우. 검색 후 0건(no-match)과 구분한다.
+  if (/조회할 증상이나 질환명/.test(text)) {
+    return { outcome: 'no-terms', terms: [] };
   }
   if (/로컬 MedDRA/.test(meta) || /로컬 MedDRA DB 조회 결과/.test(text)) {
     const noMatch = /로컬 DB 일치 항목 없음/.test(text) && !/→[^\n]*LLT\s*\d/.test(text);
@@ -886,6 +897,12 @@ function meddraExplainReply(record: MeddraChatRecord | null): { reply: string; m
       meta: '로컬 MedDRA 실행 안내',
     };
   }
+  if (record.outcome === 'no-terms') {
+    return {
+      reply: '직전 MedDRA 요청은 로컬 DB가 연결되어 있었지만 조회할 검색어가 없어 실제 검색을 실행하지 않았습니다.\n증상이나 질환명을 함께 입력해 주세요.',
+      meta: '로컬 MedDRA 실행 안내',
+    };
+  }
   if (record.outcome === 'no-match') {
     return {
       reply: `직전 MedDRA 조회는 실행됐지만 로컬 DB에서 일치 항목을 찾지 못했습니다.\n${termText}용어를 더 짧게 줄이거나 공식 한국어/영문 LLT 표기로 다시 조회해 주세요.`,
@@ -900,7 +917,7 @@ function meddraExplainReply(record: MeddraChatRecord | null): { reply: string; m
 
 export type MeddraFollowUp =
   | { kind: 'lookup'; terms: string[] }
-  | { kind: 'explain'; reply: string; meta: string };
+  | { kind: 'explain'; reply: string; meta: string; record: MeddraChatRecord | null };
 
 /**
  * 같은 보고서·대화의 직전 조회를 이어받을지 결정한다.
@@ -915,16 +932,27 @@ export function resolveMeddraFollowUp(
   const normalized = text.replace(/\s+/g, ' ').trim();
   if (!normalized) return null;
   const lastAi = [...messages].reverse().find((message) => message.sender === 'ai');
-  const record = lastAi ? inferMeddraRecordFromMessage(lastAi) : null;
+  const lastAiRecord = lastAi ? inferMeddraRecordFromMessage(lastAi) : null;
+  const lastAiIsExplanation = Boolean(lastAi && /로컬 MedDRA 실행 안내/.test(lastAi.meta || ''));
+  // 설명 메시지 자체는 조회 기록이 아니므로, 그 앞의 실제 실행 기록을 찾아 같은 결과를 설명한다.
+  const record = lastAiRecord ?? (lastAiIsExplanation
+    ? [...messages].reverse()
+      .map((message) => inferMeddraRecordFromMessage(message))
+      .find((item): item is MeddraChatRecord => Boolean(item)) ?? null
+    : null);
   const recentMeddra = messages.slice(-6).some((message) =>
     Boolean(inferMeddraRecordFromMessage(message)) ||
+    /로컬 MedDRA 실행 안내/.test(message.meta || '') ||
     (message.sender === 'user' && isMeddraTopic(message.text) && /(?:코드|조회|검색|알려|찾아)/.test(message.text)));
   const wantsExplain =
     /(?:왜|어째서|어떻게)[^.\n]{0,24}(?:조회|검색)[^.\n]{0,24}(?:안|못|실패|안\s*돼|안\s*되)/.test(normalized) ||
     /(?:조회|검색)[^.\n]{0,12}(?:안\s*돼|안\s*되|실패)/.test(normalized);
   if (wantsExplain && (recentMeddra || isMeddraTopic(normalized))) {
-    return { kind: 'explain', ...meddraExplainReply(record) };
+    return { kind: 'explain', ...meddraExplainReply(record), record };
   }
+  // "구역 메드라 코드, 오심 메드라 코드 알려줘" 같은 명시적 조회는 직전 대화와 무관하게
+  // 일반 MedDRA 경로가 원문에서 검색어를 모두 추출하게 한다.
+  if (isMeddraLookupRequest(normalized)) return null;
   if (!record) return null;
   if (!isMeddraFollowupRequest(normalized)) return null;
   const terms = extractMeddraFollowupTerms(normalized);

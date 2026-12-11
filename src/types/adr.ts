@@ -98,7 +98,7 @@ export interface KaersCompletenessAudit {
   scorePercent: number;
 }
 
-export type MeddraChatOutcome = 'matched' | 'no-match' | 'no-index' | 'unavailable';
+export type MeddraChatOutcome = 'matched' | 'no-match' | 'no-terms' | 'no-index' | 'unavailable';
 
 /** 실제 로컬 MedDRA 조회 실행 결과. 후속 질문과 실패 안내가 AI 추측이 아니라 이 기록을 근거로 답하게 한다. */
 export interface MeddraChatRecord {

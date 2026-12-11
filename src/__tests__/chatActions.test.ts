@@ -307,11 +307,24 @@ describe('MedDRA follow-up routing', () => {
     expect(resolveMeddraFollowUp('오심은?', messages, { sameCase: true, edited: true })).toBeNull();
   });
 
+  test('does not treat thanks or document requests as MedDRA follow-up lookups', () => {
+    const messages = [lookupMessage()];
+    expect(resolveMeddraFollowUp('고마워', messages, { sameCase: true })).toBeNull();
+    expect(resolveMeddraFollowUp('본문 요약해줘', messages, { sameCase: true })).toBeNull();
+  });
+
+  test('lets an explicit multi-term lookup bypass the prior-context term extractor', () => {
+    const messages = [lookupMessage()];
+    // 명시적 조회 요청은 일반 MedDRA 경로가 두 검색어를 모두 추출하도록 후속 상속을 끊는다.
+    expect(resolveMeddraFollowUp('구역 메드라 코드, 오심 메드라 코드 알려줘', messages, { sameCase: true })).toBeNull();
+  });
+
   test('explains lookup failure from the recorded execution outcome', () => {
-    const explain = (outcome: 'no-index' | 'no-match' | 'matched' | 'unavailable', text = '왜 조회가 안 되지?') =>
-      resolveMeddraFollowUp(text, [lookupMessage({ meddraLookup: { outcome, terms: ['오심'] } })], { sameCase: true });
+    const explain = (outcome: 'no-index' | 'no-terms' | 'no-match' | 'matched' | 'unavailable', text = '왜 조회가 안 되지?') =>
+      resolveMeddraFollowUp(text, [lookupMessage({ meddraLookup: { outcome, terms: outcome === 'no-terms' ? [] : ['오심'] } })], { sameCase: true });
     expect(explain('no-index')).toMatchObject({ kind: 'explain' });
     expect((explain('no-index') as { reply: string }).reply).toContain('등록되어 있지 않아');
+    expect((explain('no-terms') as { reply: string }).reply).toContain('검색어가 없어');
     expect((explain('no-match') as { reply: string }).reply).toContain('일치 항목을 찾지 못했습니다');
     expect((explain('no-match') as { reply: string }).reply).toContain('검색어: 오심');
     expect((explain('matched') as { reply: string }).reply).toContain('결과가 있었습니다');
@@ -323,5 +336,22 @@ describe('MedDRA follow-up routing', () => {
     ], { sameCase: true });
     expect(noRecord).toMatchObject({ kind: 'explain' });
     expect((noRecord as { reply: string }).reply).toContain('실행된 기록을 찾지 못했습니다');
+  });
+
+  test('keeps explaining the same no-match record after its own explanation message', () => {
+    const messages = [lookupMessage({ meddraLookup: { outcome: 'no-match', terms: ['오심'] } })];
+    const first = resolveMeddraFollowUp('왜 조회가 안 되지?', messages, { sameCase: true });
+    expect(first).toMatchObject({ kind: 'explain' });
+    const firstReply = (first as { reply: string }).reply;
+    expect(firstReply).toContain('일치 항목을 찾지 못했습니다');
+    // 실행 안내 메시지는 조회 성공 기록이 아니다. 두 번째 질문도 같은 실행 결과를 설명해야 한다.
+    const afterExplanation: ChatMessage[] = [
+      ...messages,
+      { id: 'a2', sender: 'ai', text: firstReply, meta: '로컬 MedDRA 실행 안내' },
+    ];
+    const second = resolveMeddraFollowUp('왜 조회가 안 되지?', afterExplanation, { sameCase: true });
+    expect(second).toMatchObject({ kind: 'explain' });
+    expect((second as { reply: string }).reply).toContain('일치 항목을 찾지 못했습니다');
+    expect((second as { reply: string }).reply).not.toContain('결과가 있었습니다');
   });
 });

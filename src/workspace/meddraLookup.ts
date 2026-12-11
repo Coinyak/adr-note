@@ -867,7 +867,8 @@ export async function resolveLocalMeddraChat(
     return {
       reply: `로컬 MedDRA DB에 한국어 ${status.koCount.toLocaleString()}건 · 영문 ${status.enCount.toLocaleString()}건이 연결되어 있어요. 조회할 증상이나 질환명을 함께 입력해 주세요.`,
       meta: '로컬 MedDRA 조회',
-      meddra: { outcome: 'no-match', terms: [], fromCurrentCase },
+      // DB는 연결됐지만 실제 검색을 실행하지 않은 경우다. 검색 후 0건(no-match)과 구분한다.
+      meddra: { outcome: 'no-terms', terms: [], fromCurrentCase },
     };
   }
 

@@ -1134,6 +1134,8 @@ export function useAiWorkflow({
           sender: 'ai',
           text: meddraFollowUp.reply,
           meta: meddraFollowUp.meta,
+          // 설명 메시지도 원래 실행 결과를 함께 보관해야 다음 질문이 성공 기록으로 오해하지 않는다.
+          ...(meddraFollowUp.record ? { meddraLookup: meddraFollowUp.record } : {}),
         },
       ]);
       return;

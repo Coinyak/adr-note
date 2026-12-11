@@ -404,4 +404,31 @@ describe('MedDRA follow-up lookup arguments', () => {
     });
     expect(noIndex.meddra).toMatchObject({ outcome: 'no-index' });
   });
+
+  test('separates a no-term guidance response from a searched zero-result response', async () => {
+    const calls: string[] = [];
+    const search = async (query: string) => {
+      calls.push(query);
+      return [];
+    };
+    // DB는 연결됐지만 검색어가 없으면 안내만 하고 조회기는 호출하지 않는다.
+    const noTerms = await resolveLocalMeddraChat('메드라 코드 알려줘', caseWith({}), {
+      getStatus: async () => status,
+      search,
+      terms: [],
+      fromCurrentCase: false,
+    });
+    expect(noTerms.meddra).toMatchObject({ outcome: 'no-terms', terms: [] });
+    expect(calls).toHaveLength(0);
+
+    // 실제 검색을 한 번 실행했지만 0건이면 no-match로 기록한다.
+    const searched = await resolveLocalMeddraChat('없는용어 찾아봐', caseWith({}), {
+      getStatus: async () => status,
+      search,
+      terms: ['없는용어'],
+      fromCurrentCase: false,
+    });
+    expect(searched.meddra).toMatchObject({ outcome: 'no-match', terms: ['없는용어'] });
+    expect(calls).toEqual(['없는용어']);
+  });
 });
