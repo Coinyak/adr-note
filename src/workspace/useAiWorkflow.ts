@@ -45,6 +45,7 @@ import {
   parseInProgressScopeNarrow,
   parseProposalFollowup,
   resolveLocalChatAction,
+  resolveMeddraFollowUp,
 } from '../utils/chatActions';
 import {
   buildCasualSystemPrompt,
@@ -1134,6 +1135,28 @@ export function useAiWorkflow({
       return;
     }
 
+    const meddraFollowUp =
+      attachments.length === 0 && imagesBase64.length === 0
+        ? resolveMeddraFollowUp(text, currentMessages, {
+            sameCase: Boolean(selectedThread?.caseId && selectedThread.caseId === targetCaseId) && historyPlan.kind === 'existing',
+            edited: Boolean(options?.editedMessageId),
+          })
+        : null;
+    if (meddraFollowUp?.kind === 'explain') {
+      commitMessagesToThread(threadId, [
+        ...afterUser,
+        {
+          id: 'meddra_explain_' + Date.now(),
+          sender: 'ai',
+          text: meddraFollowUp.reply,
+          meta: meddraFollowUp.meta,
+          // 설명 메시지도 원래 실행 결과를 함께 보관해야 다음 질문이 성공 기록으로 오해하지 않는다.
+          ...(meddraFollowUp.record ? { meddraLookup: meddraFollowUp.record } : {}),
+        },
+      ]);
+      return;
+    }
+
     // Questions about app-owned data are answered before rule-save or AI
     // routing. They must not change settings or send the report to a model.
     const caseReportRules = reportScopedRulesRef.current[targetCaseSnap.id] ?? [];
@@ -1155,7 +1178,7 @@ export function useAiWorkflow({
       return;
     }
 
-    if (attachments.length === 0 && imagesBase64.length === 0 && isMeddraLookupRequest(text)) {
+    if (attachments.length === 0 && imagesBase64.length === 0 && (isMeddraLookupRequest(text) || meddraFollowUp?.kind === 'lookup')) {
       const controller = new AbortController();
       const stopMascotWork = startMascotWork({
         threadId,
@@ -1169,6 +1192,9 @@ export function useAiWorkflow({
         let phiCancelled = false;
         const meddraAction = await resolveLocalMeddraChat(text, targetCaseSnap, {
           signal: controller.signal,
+          ...(meddraFollowUp?.kind === 'lookup'
+            ? { terms: meddraFollowUp.terms, fromCurrentCase: false }
+            : {}),
           expandUnmatchedWithAi: async (items, status, signal) => {
             const { systemPrompt, userPrompt } = buildMeddraAiExpansionPrompt(items, status);
             let extraMaskTerms: string[] = [];
@@ -1217,6 +1243,7 @@ export function useAiWorkflow({
             sender: 'ai',
             text: meddraAction.reply,
             meta: meddraAction.meta,
+            ...(meddraAction.meddra ? { meddraLookup: meddraAction.meddra } : {}),
           },
         ]);
       } finally {

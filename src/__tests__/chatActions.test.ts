@@ -3,12 +3,16 @@ import { SAMPLE_CASES } from '../data/seedCases';
 import type { ChatMessage, CustomRule } from '../types/adr';
 import {
   buildAmbiguousChatChoice,
+  extractMeddraFollowupTerms,
+  extractMeddraLookupTerms,
   hasExplicitEdgeQuestion,
+  isMeddraFollowupRequest,
   messagesBeforeEditedRequest,
   parseChatRuleCommand,
   parseInProgressScopeNarrow,
   parseProposalFollowup,
   resolveLocalChatAction,
+  resolveMeddraFollowUp,
 } from '../utils/chatActions';
 
 const rules: CustomRule[] = [
@@ -405,3 +409,101 @@ test('recognizes a request to delegate judgment without treating factual answers
   expect(isClarificationJudgmentRequest('평가 보류')).toBe(false);
   expect(isClarificationJudgmentRequest('평가 기준은 존댓말로 해줘')).toBe(false);
 });
+
+describe('MedDRA follow-up routing', () => {
+  const lookupMessage = (overrides: Partial<ChatMessage> = {}): ChatMessage => ({
+    id: 'a1',
+    sender: 'ai',
+    text: '로컬 MedDRA DB 조회 결과 (한국어 100건 · 영문 100건)\n\n1. **구역** → 구역 / Nausea (`LLT 10028813`)',
+    meta: '로컬 MedDRA 조회',
+    meddraLookup: { outcome: 'matched', terms: ['구역'] },
+    ...overrides,
+  });
+
+  test('extracts only the new term from a short follow-up question', () => {
+    expect(extractMeddraFollowupTerms('오심은?')).toEqual(['오심']);
+    expect(extractMeddraFollowupTerms('구역 찾아봐')).toEqual(['구역']);
+    expect(extractMeddraFollowupTerms('오심, 구역 찾아봐')).toEqual(['오심', '구역']);
+    expect(extractMeddraFollowupTerms('오심 메드라 코드 알려줘')).toEqual(['오심']);
+    expect(isMeddraFollowupRequest('오심은?')).toBe(true);
+    expect(isMeddraFollowupRequest('구역 찾아봐')).toBe(true);
+    expect(isMeddraFollowupRequest('발진 원인은?')).toBe(false);
+    expect(isMeddraFollowupRequest('이거 뭐야?')).toBe(false);
+  });
+
+  test('keeps every term in single-line code requests and numbered comma lists', () => {
+    const cur = SAMPLE_CASES[0];
+    expect(extractMeddraLookupTerms('구역 메드라 코드, 오심 메드라 코드 알려줘', cur).terms).toEqual(['구역', '오심']);
+    expect(extractMeddraLookupTerms('1. 구역, 오심\n2. 두통', cur).terms).toEqual(['구역', '오심', '두통']);
+  });
+
+  test('inherits a prior lookup only in the same report and conversation', () => {
+    const messages = [lookupMessage()];
+    expect(resolveMeddraFollowUp('오심은?', messages, { sameCase: true })).toEqual({ kind: 'lookup', terms: ['오심'] });
+    expect(resolveMeddraFollowUp('구역 찾아봐', messages, { sameCase: true })).toEqual({ kind: 'lookup', terms: ['구역'] });
+    expect(resolveMeddraFollowUp('발진 원인은?', messages, { sameCase: true })).toBeNull();
+    expect(resolveMeddraFollowUp('오심은?', [], { sameCase: true })).toBeNull();
+    expect(resolveMeddraFollowUp('오심은?', messages, { sameCase: false })).toBeNull();
+    expect(resolveMeddraFollowUp('오심은?', messages, { sameCase: true, edited: true })).toBeNull();
+  });
+
+  test('does not treat thanks or document requests as MedDRA follow-up lookups', () => {
+    const messages = [lookupMessage()];
+    expect(resolveMeddraFollowUp('고마워', messages, { sameCase: true })).toBeNull();
+    expect(resolveMeddraFollowUp('본문 요약해줘', messages, { sameCase: true })).toBeNull();
+  });
+
+  test('does not decide a lookup from shortness alone for rules or replay requests', () => {
+    const messages = [lookupMessage()];
+    expect(isMeddraFollowupRequest('앞으로 모든 보고서는 존댓말로 해줘')).toBe(false);
+    expect(isMeddraFollowupRequest('이전 답변 다시 보여줘')).toBe(false);
+    expect(resolveMeddraFollowUp('앞으로 모든 보고서는 존댓말로 해줘', messages, { sameCase: true })).toBeNull();
+    expect(resolveMeddraFollowUp('이전 답변 다시 보여줘', messages, { sameCase: true })).toBeNull();
+    // 같은 자리에서 실제 용어 질문은 계속 새 용어 조회로 이어진다.
+    expect(resolveMeddraFollowUp('오심은?', messages, { sameCase: true })).toEqual({ kind: 'lookup', terms: ['오심'] });
+    expect(resolveMeddraFollowUp('구역 찾아봐', messages, { sameCase: true })).toEqual({ kind: 'lookup', terms: ['구역'] });
+  });
+
+  test('lets an explicit multi-term lookup bypass the prior-context term extractor', () => {
+    const messages = [lookupMessage()];
+    // 명시적 조회 요청은 일반 MedDRA 경로가 두 검색어를 모두 추출하도록 후속 상속을 끊는다.
+    expect(resolveMeddraFollowUp('구역 메드라 코드, 오심 메드라 코드 알려줘', messages, { sameCase: true })).toBeNull();
+  });
+
+  test('explains lookup failure from the recorded execution outcome', () => {
+    const explain = (outcome: 'no-index' | 'no-terms' | 'no-match' | 'matched' | 'unavailable', text = '왜 조회가 안 되지?') =>
+      resolveMeddraFollowUp(text, [lookupMessage({ meddraLookup: { outcome, terms: outcome === 'no-terms' ? [] : ['오심'] } })], { sameCase: true });
+    expect(explain('no-index')).toMatchObject({ kind: 'explain' });
+    expect((explain('no-index') as { reply: string }).reply).toContain('등록되어 있지 않아');
+    expect((explain('no-terms') as { reply: string }).reply).toContain('검색어가 없어');
+    expect((explain('no-match') as { reply: string }).reply).toContain('일치 항목을 찾지 못했습니다');
+    expect((explain('no-match') as { reply: string }).reply).toContain('검색어: 오심');
+    expect((explain('matched') as { reply: string }).reply).toContain('결과가 있었습니다');
+    expect((explain('unavailable') as { reply: string }).reply).toContain('웹 미리보기');
+    // 사용자는 조회를 요청했지만 AI 답변에 실행 기록이 없으면 미실행으로 안내한다.
+    const noRecord = resolveMeddraFollowUp('왜 조회가 안 되지?', [
+      { id: 'u1', sender: 'user', text: '오심 메드라 코드 알려줘', meta: '나 · 방금' },
+      { id: 'a1', sender: 'ai', text: '조회 기능이 연결되어 있지 않습니다.', meta: '' },
+    ], { sameCase: true });
+    expect(noRecord).toMatchObject({ kind: 'explain' });
+    expect((noRecord as { reply: string }).reply).toContain('실행된 기록을 찾지 못했습니다');
+  });
+
+  test('keeps explaining the same no-match record after its own explanation message', () => {
+    const messages = [lookupMessage({ meddraLookup: { outcome: 'no-match', terms: ['오심'] } })];
+    const first = resolveMeddraFollowUp('왜 조회가 안 되지?', messages, { sameCase: true });
+    expect(first).toMatchObject({ kind: 'explain' });
+    const firstReply = (first as { reply: string }).reply;
+    expect(firstReply).toContain('일치 항목을 찾지 못했습니다');
+    // 실행 안내 메시지는 조회 성공 기록이 아니다. 두 번째 질문도 같은 실행 결과를 설명해야 한다.
+    const afterExplanation: ChatMessage[] = [
+      ...messages,
+      { id: 'a2', sender: 'ai', text: firstReply, meta: '로컬 MedDRA 실행 안내' },
+    ];
+    const second = resolveMeddraFollowUp('왜 조회가 안 되지?', afterExplanation, { sameCase: true });
+    expect(second).toMatchObject({ kind: 'explain' });
+    expect((second as { reply: string }).reply).toContain('일치 항목을 찾지 못했습니다');
+    expect((second as { reply: string }).reply).not.toContain('결과가 있었습니다');
+  });
+});
+
