@@ -1265,13 +1265,9 @@ describe('useAiWorkflow', () => {
 
       const nextConfig = updateReportConfig.mock.calls[0][0] as ReportConfig;
       const savedTexts = nextConfig.customRules.map((rule) => rule.text);
-      // 새 요청 문구 또는 승격된 직전 규칙이 정확히 1건 저장된다.
-      expect(savedTexts.filter((text) => text === expected)).toHaveLength(1);
-      expect(nextConfig.customRules.find((rule) => rule.text === expected)?.enabled).toBe(true);
-      if (expected !== '짧게 써줘') {
-        // 제외 규칙 요청이 직전 보고서 한정 규칙으로 대체되지 않는다.
-        expect(savedTexts).not.toContain('짧게 써줘');
-      }
+      // 저장 문구 전체가 정확히 1건이며, 다른 절이나 입력 전체가 섞이지 않는다.
+      expect(savedTexts).toEqual([expected]);
+      expect(nextConfig.customRules[0]?.enabled).toBe(true);
     }
   });
 });
