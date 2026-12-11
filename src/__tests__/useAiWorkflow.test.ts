@@ -1223,18 +1223,23 @@ describe('useAiWorkflow', () => {
     ]));
   });
 
-  test('saves new all-report exclusion rules even when a report-only rule exists', async () => {
+  test('applies the same scope judgment to new all-report rules and promotions', async () => {
     vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: { reply: '합성 응답입니다.', providerUsed: 'stub', phiMasked: false },
     } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
 
-    const phrases = [
-      '앞으로 모든 보고서에서 환자 이름은 제외해줘',
-      '앞으로 모든 보고서에서 중복 문장은 제외해줘',
-    ];
-    // 각 요청은 독립된 초기 상태에서 실제 전송 경로로 보낸다.
-    for (const phrase of phrases) {
+    // expected가 null이면 저장 0회, 문자열이면 그 문구가 정확히 1회 저장된다.
+    const cases = [
+      { phrase: '모든 보고서에는 적용하지는 말고 이 환자에게만 그렇게 해줘', expected: null },
+      { phrase: '모든 보고서에는 이 규칙을 적용하지 말고 이 환자에게만 그렇게 해줘', expected: null },
+      { phrase: '앞으로 모든 보고서에서 환자 이름은 제외해줘', expected: '앞으로 모든 보고서에서 환자 이름은 제외해줘' },
+      { phrase: '앞으로 모든 보고서에서 중복 문장은 제외해줘', expected: '앞으로 모든 보고서에서 중복 문장은 제외해줘' },
+      { phrase: '앞으로 모든 보고서에도 그렇게 해줘', expected: '짧게 써줘' },
+    ] as const;
+
+    // 각 요청은 보고서 한정 규칙이 있는 독립된 초기 상태에서 실제 전송 경로로 보낸다.
+    for (const { phrase, expected } of cases) {
       const curCase = makeCase();
       const updateReportConfig = vi.fn();
       const setReportScopedRules = vi.fn();
@@ -1249,16 +1254,19 @@ describe('useAiWorkflow', () => {
         await result.current.handleSendChat(phrase, []);
       });
 
-      expect(updateReportConfig).toHaveBeenCalledTimes(1);
-      const nextConfig = updateReportConfig.mock.calls[0][0] as ReportConfig;
-      expect(nextConfig.customRules).toEqual(expect.arrayContaining([
-        expect.objectContaining({ text: phrase, enabled: true }),
-      ]));
-      // 직전 보고서 한정 규칙이 새 요청 내용으로 승격되지 않아야 한다.
-      expect(
-        nextConfig.customRules.some((rule) => rule.text === '짧게 써줘' && rule.enabled),
-      ).toBe(false);
+      expect(updateReportConfig).toHaveBeenCalledTimes(expected ? 1 : 0);
       expect(setReportScopedRules).not.toHaveBeenCalled();
+      if (!expected) continue;
+
+      const nextConfig = updateReportConfig.mock.calls[0][0] as ReportConfig;
+      const savedTexts = nextConfig.customRules.map((rule) => rule.text);
+      // 새 요청 문구 또는 승격된 직전 규칙이 정확히 1건 저장된다.
+      expect(savedTexts.filter((text) => text === expected)).toHaveLength(1);
+      expect(nextConfig.customRules.find((rule) => rule.text === expected)?.enabled).toBe(true);
+      if (expected !== '짧게 써줘') {
+        // 제외 규칙 요청이 직전 보고서 한정 규칙으로 대체되지 않는다.
+        expect(savedTexts).not.toContain('짧게 써줘');
+      }
     }
   });
 });

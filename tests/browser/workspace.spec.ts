@@ -521,6 +521,19 @@ test('negated all-report scope keeps a report-only rule local and a positive sco
   await expect.poll(calls).toBeGreaterThan(callsBeforeNegation);
   expect(await rules()).toHaveLength(0);
 
+  // 부정 표현이 조금 달라도 최종 적용 대상이 현재 환자에게만이면 저장하지 않는다.
+  const callsBeforeVariant = await calls();
+  await page.locator('#chatInput').fill('모든 보고서에는 적용하지는 말고 이 환자에게만 그렇게 해줘');
+  await page.getByRole('button', { name: '보내기' }).click();
+  await expect.poll(calls).toBeGreaterThan(callsBeforeVariant);
+  expect(await rules()).toHaveLength(0);
+
+  const callsBeforeRuleObject = await calls();
+  await page.locator('#chatInput').fill('모든 보고서에는 이 규칙을 적용하지 말고 이 환자에게만 그렇게 해줘');
+  await page.getByRole('button', { name: '보내기' }).click();
+  await expect.poll(calls).toBeGreaterThan(callsBeforeRuleObject);
+  expect(await rules()).toHaveLength(0);
+
   // 같은 초기 상태에서 전역 범위를 긍정하면 그 규칙을 정확히 한 번 승격한다.
   await page.locator('#chatInput').fill('앞으로 모든 보고서에도 그렇게 해줘');
   await page.getByRole('button', { name: '보내기' }).click();
