@@ -123,6 +123,7 @@ export interface ChatThread {
 }
 
 export interface ChatSendOptions {
+  clarificationJudgment?: boolean;
   editedMessageId?: string;
   choiceMessageId?: string;
   choiceId?: ChatChoiceId;

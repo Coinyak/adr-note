@@ -841,10 +841,11 @@ export const App: React.FC = () => {
       const question = normalizeClarificationQuestions(current.editQuestionItems, current.editQuestions)
         .find(item => item.id === questionId);
       if (!question) return;
+      if (reviewGate) cancelReviewGate();
       setChatOpen(true);
       void handleSendChat(
         `현재 보고서의 확인 질문에 대해 채팅에만 평가해 주세요. 질문: ${question.question}\n기록이 뒷받침하는 판단과 부족한 근거를 설명해 주세요.`,
-        [], [], [], { choiceId: 'summary' },
+        [], [], [], { choiceId: 'summary', clarificationJudgment: true },
       );
       return;
     }

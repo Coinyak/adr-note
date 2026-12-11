@@ -79,6 +79,12 @@ export function clarificationAnswerMatchesCase(q: EditQuestionItem, c: AdrCase):
     if (!row) return q.dateField && name ? false : null;
     return finalDateMatches(answer, row[inferredDateField] ?? '');
   }
+  if (q.slot === 'attribution' && q.status === 'answered') {
+    const selected = q.selectedOptions?.length ? q.selectedOptions : q.selectedOption ? [q.selectedOption] : [];
+    const drugs = c.suspectRows.map(row => normalizedText(row.drug)).filter(Boolean);
+    if (!selected.length || !drugs.length) return null;
+    return selected.every(value => drugs.includes(normalizedText(value)));
+  }
   if (q.slot === 'sae' && q.targetAdr) {
     const row = findUniqueRow(c.adrRows, q.targetAdr);
     if (!row || !('sae' in row)) return false;
@@ -141,17 +147,14 @@ export function reconcileCaseClarifications(
   questions = questions.map(q => {
     const prior = before.find(item => item.id === q.id);
     if (!prior || (prior.status !== 'answered' && prior.status !== 'unknown' && prior.status !== 'not_applicable')) return q;
-    if (appliedIds.has(q.id)) {
+    if (appliedIds.has(q.id) && previous.detail === next.detail && previous.rawEmr === next.rawEmr) {
       // 리뷰가 반영한 답변이라도 최종 문서 값이 답변과 충돌하면 다시 확인한다.
       const match = clarificationAnswerMatchesCase(prior, next);
       if (match === true) return { ...q, status: prior.status, resolved: prior.resolved };
       if (match === false) return { ...q, status: 'reopened' as const, resolved: false };
       // 날짜 질문을 비교할 수 없으면(대상이 여러 개이거나 답변이 날짜가 아님)
       // 기존 행 변경 감지에 맡긴다. 그 외 비교 불가 항목은 답변을 유지한다.
-      const hasDateTarget = prior.dateField ||
-        (prior.slot === 'onset' && prior.targetAdr) ||
-        (prior.slot === 'exposure' && prior.targetDrug);
-      if (!hasDateTarget) {
+      if (!prior.dateField && prior.slot !== 'onset' && prior.slot !== 'exposure') {
         return { ...q, status: prior.status, resolved: prior.resolved };
       }
     }

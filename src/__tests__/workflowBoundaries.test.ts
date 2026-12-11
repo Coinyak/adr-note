@@ -213,3 +213,20 @@ test('review gate distinguishes open questions from deferred or answered questio
  ];
  expect(reviewOpenQuestions(items).map(q => q.id)).toEqual(['a']);
 });
+
+test('changed suspect selection reopens the attribution answer', () => {
+ const source = createBlankCase();
+ source.suspectRows = [{drug:'약 A'}] as typeof source.suspectRows;
+ source.editQuestionItems = [{id:'q',question:'어느 약?',options:[],slot:'attribution',selectedOption:'약 A',selectedOptions:['약 A'],status:'answered',resolved:true}];
+ const ids = normalizeClarificationQuestions(source.editQuestionItems).map(q => q.id);
+ const changed = {...source,suspectRows:[{drug:'약 B'}] as typeof source.suspectRows};
+ expect(reconcileCaseClarifications(source,changed,ids).editQuestionItems?.[0].status).toBe('reopened');
+});
+test('untargeted onset answer reopens when a date changes', () => {
+ const source = createBlankCase();
+ source.adrRows = [{term:'발진',startDate:'2026-12-01'}] as typeof source.adrRows;
+ source.editQuestionItems = [{id:'q',question:'발현일?',options:[],slot:'onset',selectedOption:'2026-12-01',status:'answered',resolved:true}];
+ const ids = normalizeClarificationQuestions(source.editQuestionItems).map(q => q.id);
+ const changed = {...source,adrRows:[{term:'발진',startDate:'2026-12-02'}] as typeof source.adrRows};
+ expect(reconcileCaseClarifications(source,changed,ids).editQuestionItems?.[0].status).toBe('reopened');
+});
