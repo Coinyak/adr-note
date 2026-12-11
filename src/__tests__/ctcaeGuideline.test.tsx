@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { CtcaeGuidelinePanel } from '../components/CtcaeGuidelinePanel';
-import { CTCAE_V6_COMMON_ADR_EXAMPLES } from '../constants/ctcaeGuideline';
+import { CTCAE_V6_COMMON_ADR_EXAMPLES, deriveSaeStatus, formatCtcaeSummary } from '../constants/ctcaeGuideline';
 
 const RASH_TERM = '반구진성 발진 (Rash maculo-papular)';
 
@@ -27,5 +27,28 @@ describe('CTCAE v6.0 rash maculo-papular guide', () => {
     expect(cells[2]).not.toHaveTextContent('ADL');
     expect(cells[3].textContent).toBe('체표면적(BSA) >50% 또는 중등도·중증 증상');
     expect(cells[3]).not.toHaveTextContent('ADL');
+  });
+});
+
+describe('SAE input status', () => {
+  it('distinguishes an untouched new row from an explicitly non-serious row', () => {
+    expect(deriveSaeStatus([{ sae: '' }])).toBe('unconfirmed');
+    expect(deriveSaeStatus([{ sae: '' }, { sae: '비중대' }])).toBe('unconfirmed');
+    expect(deriveSaeStatus([{ sae: '비중대' }, { sae: '비중대' }])).toBe('non-serious');
+    expect(deriveSaeStatus([])).toBe('unconfirmed');
+  });
+
+  it('keeps serious evidence and explicit serious selections ahead of an empty row', () => {
+    expect(deriveSaeStatus([{ sae: '' }], true)).toBe('serious');
+    expect(deriveSaeStatus([{ sae: '' }, { sae: '중대 (입원/연장)' }])).toBe('serious');
+  });
+
+  it('formats unconfirmed SAE without relying on suffix replacement', () => {
+    expect(formatCtcaeSummary(0, 'unconfirmed')).toBe('CTCAE 미평가 · SAE 미확인');
+    expect(formatCtcaeSummary(2, 'unconfirmed')).toBe('CTCAE G2 · SAE 미확인');
+    expect(formatCtcaeSummary(2, 'non-serious')).toBe('CTCAE G2 · 비중대');
+    expect(formatCtcaeSummary(0, 'serious', '중대성(SAE) 해당')).toBe('CTCAE 미평가 · 중대성(SAE) 해당');
+    // 기존 boolean 호출부와도 호환한다.
+    expect(formatCtcaeSummary(1, false)).toBe('CTCAE G1 · 비중대');
   });
 });

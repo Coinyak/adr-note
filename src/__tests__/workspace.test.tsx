@@ -6454,3 +6454,56 @@ describe('checklist lock preservation', () => {
     }
   });
 });
+
+describe('SAE input provenance in the review summary', () => {
+  beforeEach(() => {
+    window.localStorage.setItem('adr_note_settings_v1', JSON.stringify({ onboardingDone: true }));
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  test('an untouched SAE selection is summarized as SAE 미확인 instead of 비중대', async () => {
+    const synthCase = {
+      ...createBlankCase(),
+      id: 'synth_sae_unconfirmed',
+      isBlank: false,
+      lastStep: 3 as const,
+      title: '합성 SAE 미확인 사례',
+      detail: '합성약 A 투여 후 발진. 발현일 2026-12-01.',
+      rawEmr: '합성약 A 투여 후 발진. 발현일 2026-12-01.',
+      suspectRows: [{
+        drug: '합성약 A', kpicQuery: '합성약 A', dose: '1', doseNote: '', freq: '1', interval: '1',
+        startDate: '2026-11-30', endDate: '2026-12-02', indication: '', meddraCode: '', action: '투여중지',
+        rechallenge: '모름', lot: '',
+      }],
+      adrRows: [{
+        term: '발진', meddra: '', startDate: '2026-12-01', endDate: '', timeNote: '',
+        outcome: '회복중', sae: '', action: '',
+      }],
+    };
+    const load = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([JSON.stringify(synthCase)]);
+    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: { reply: '```adr-update\n{}\n```', providerUsed: 'synthetic', phiMasked: false },
+    });
+    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
+    try {
+      await act(async () => { render(<App />); });
+      await screen.findByTestId('doc-card-synth_sae_unconfirmed');
+      fireEvent.click(
+        screen.getByTestId('doc-card-synth_sae_unconfirmed').querySelector('.doc-card-open') as HTMLButtonElement,
+      );
+      fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
+      const rightPane = document.getElementById('rightPane') as HTMLElement;
+      await waitFor(() => expect(within(rightPane).getByText(/SAE 미확인/)).toBeInTheDocument(), { timeout: 5000 });
+      expect(within(rightPane).queryByText('CTCAE 미평가 · 비중대')).not.toBeInTheDocument();
+    } finally {
+      load.mockRestore();
+      chat.mockRestore();
+      evaluate.mockRestore();
+    }
+  });
+});

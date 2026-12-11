@@ -3,7 +3,7 @@ import { EditQuestionsCard } from './components/EditQuestionsCard';
 import { applyClarificationPreview } from './workspace/clarificationApply';
 import { markClarificationNotApplicable, markClarificationUnknown, normalizeClarificationQuestions, setClarificationAnswer } from './workspace/clarification';
 import { applyWritingDraftWithClarifications } from './workspace/writingDraft';
-import { reviewOpenQuestions, clarificationBasis, reviewClarificationGaps } from './workspace/reviewSnapshot';
+import { reviewOpenQuestions, appliedClarificationAnswerIds, clarificationBasis, reviewClarificationGaps } from './workspace/reviewSnapshot';
 import { useChatThreads } from './workspace/useChatThreads';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useCaseWorkspace } from './workspace/useCaseWorkspace';
@@ -60,6 +60,7 @@ import {
   rebuildCaseTexts,
 } from './utils/ruleEngine';
 import {
+  deriveSaeStatus,
   extractCtcaeGradeNumber,
   formatCtcaeSummary,
 } from './constants/ctcaeGuideline';
@@ -623,16 +624,13 @@ export const App: React.FC = () => {
           : objectiveCtcae?.grade || mergedGrade || pairGrade || 0);
     const isSeriousCtcae = facts.saeHospitalization || facts.saeMedicallyImportant || /중대성\(SAE\)/.test(computed.ctcae);
     const seriousLabel = /중대성\(SAE\)\s*해당/.test(computed.ctcae) ? '중대성(SAE) 해당' : '중대성(SAE) 검토';
-    const ctcaeSummary = isCustomRemoteCtcae
+    const saeStatus = deriveSaeStatus(merged.adrRows, isSeriousCtcae);
+    const hasAdrInput = merged.adrRows.some(row => Boolean(row.term?.trim() || row.sae?.trim()));
+    const resolvedCtcae = isCustomRemoteCtcae
       ? computed.ctcae
-      : resolvedGrade > 0
-        ? formatCtcaeSummary(resolvedGrade, isSeriousCtcae, seriousLabel)
+      : resolvedGrade > 0 || hasAdrInput
+        ? formatCtcaeSummary(resolvedGrade, saeStatus, seriousLabel)
         : computed.ctcae;
-    const saeExplicitlyNonSerious = merged.adrRows.length > 0 &&
-      merged.adrRows.every(row => row.sae?.trim() === '비중대');
-    const resolvedCtcae = !isCustomRemoteCtcae && !isSeriousCtcae && !saeExplicitlyNonSerious
-      ? ctcaeSummary.replace(/ · 비중대$/, ' · SAE 미확인')
-      : ctcaeSummary;
     const usingFreshObjective = !remoteGrade && !isManualOrAiSource && Boolean(objectiveCtcae && objectiveCtcae.grade === resolvedGrade);
     const resolvedCtcaeSource: 'ai' | 'auto' | 'manual' | undefined = isCustomRemoteCtcae
       ? prevCtcaeSource
@@ -817,13 +815,6 @@ export const App: React.FC = () => {
       };
     }, true);
     showToast('본문 정리 제안을 원문으로 되돌렸습니다.');
-  };
-
-  const proposalAnswerIds = () => {
-    const current = getCaseById(curCase.id) || curCase;
-    return normalizeClarificationQuestions(current.editQuestionItems, current.editQuestions)
-      .filter(question => question.resolved)
-      .map(question => question.id);
   };
 
   const handleAnswerEditQuestion = (
@@ -1362,7 +1353,7 @@ export const App: React.FC = () => {
                 fixes: nextFixes,
               };
               return applyAllStructuredProposals(withFixes);
-            }, true, proposalAnswerIds());
+            }, true, appliedClarificationAnswerIds);
             showToast('표·문장 첨삭 제안을 모두 적용했습니다. 본문 정리본은 [정리본 적용]으로 따로 반영됩니다.');
           }}
           onUndoAllFixes={() => {
@@ -1384,7 +1375,7 @@ export const App: React.FC = () => {
               const target = (p.pendingProposals || []).find((x) => x.id === id);
               if (!target) return p;
               return applyStructuredProposal(p, target);
-            }, true, proposalAnswerIds());
+            }, true, appliedClarificationAnswerIds);
             if (targetProposal?.kind === 'detail') {
               showToast('정리된 상세내용을 보고서에 반영했습니다. (원문은 ① 쓰기에 보존)');
             }
@@ -1469,7 +1460,7 @@ export const App: React.FC = () => {
                   ? p.adrRows.map((row, idx) => (idx === resolvedIdx ? { ...row, term, meddra: code } : row))
                   : [
                       ...p.adrRows,
-                      { term, meddra: code, startDate: '', endDate: '', timeNote: '', outcome: '회복되지 않음', sae: '비중대', action: '' },
+                      { term, meddra: code, startDate: '', endDate: '', timeNote: '', outcome: '회복되지 않음', sae: '', action: '' },
                     ];
               return { ...p, meddra: nextMeddra, adrRows: nextAdrRows };
             }, true);
@@ -1584,7 +1575,7 @@ export const App: React.FC = () => {
             const nextAdrRows =
               p.adrRows.length > 0
                 ? p.adrRows.map((row, idx) => (idx === 0 ? { ...row, term, meddra: code } : row))
-                : [{ term, meddra: code, startDate: '', endDate: '', timeNote: '', outcome: '회복되지 않음', sae: '비중대', action: '' }];
+                : [{ term, meddra: code, startDate: '', endDate: '', timeNote: '', outcome: '회복되지 않음', sae: '', action: '' }];
             return { ...p, meddra: nextMeddra, adrRows: nextAdrRows };
           }, true);
           showToast(`MedDRA "${term}(${code})"을(를) 이상반응 표에 적용했습니다.`);

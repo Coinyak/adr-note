@@ -937,7 +937,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                       ...p,
                       adrRows: [
                         ...p.adrRows,
-                        { term: '', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '', sae: '비중대', action: '' },
+                        { term: '', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '', sae: '', action: '' },
                       ],
                     }))
                   }

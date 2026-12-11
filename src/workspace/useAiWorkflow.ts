@@ -102,6 +102,7 @@ import {
 } from './meddraLookup';
 import { applyReviewResponse, prepareReviewedCase } from './reviewResult';
 import {
+  appliedClarificationAnswerIds,
   captureReviewSnapshot,
   clarificationBasis,
   reviewOpenQuestions,
@@ -147,7 +148,12 @@ export interface UseAiWorkflowOptions {
   curCase: AdrCase;
   curCaseIdRef: { current: string };
   getCaseById: (id: string) => AdrCase | undefined;
-  updateCaseById: (id: string, updater: (prev: AdrCase) => AdrCase, pushUndo?: boolean, appliedQuestionId?: string | readonly string[]) => void;
+  updateCaseById: (
+    id: string,
+    updater: (prev: AdrCase) => AdrCase,
+    pushUndo?: boolean,
+    appliedQuestionId?: string | readonly string[] | ((previous: AdrCase, next: AdrCase) => readonly string[]),
+  ) => void;
   policy: PolicyMode;
   reportConfig: ReportConfig;
   userRefs: UserRefItem[];
@@ -689,7 +695,10 @@ export function useAiWorkflow({
       });
       recordTime('규칙 판정', ruleStarted);
       for (const pair of working.evalSummary.pairEvals || []) {
-        const candidates = aiPairsBeforeRules.filter(item => item.term === pair.term && drugNameMatches(pair.drug, item.drug));
+        // AI가 등록명의 일부만 돌려주거나 반대로 더 긴 표기를 돌려줘도 같은 쌍으로 본다.
+        const candidates = aiPairsBeforeRules.filter(item =>
+          item.term === pair.term &&
+          (drugNameMatches(pair.drug, item.drug) || drugNameMatches(item.drug, pair.drug)));
         const aiPair = candidates.length === 1 ? candidates[0] : undefined;
         if (aiPair?.who && shortWhoLabel(aiPair.who) !== shortWhoLabel(pair.who)) {
           guardrailWarnings.add(`${pair.drug} — ${pair.term}의 AI 인과성(${shortWhoLabel(aiPair.who)})과 최종 평가표(${shortWhoLabel(pair.who)})가 다릅니다. 검토의견의 등급을 확인하세요.`);
@@ -733,15 +742,13 @@ export function useAiWorkflow({
       finalCase.reviewedHash = computeReviewHash(finalCase);
       finalCase.clarificationCoverage = { ...finalCase.clarificationCoverage, review: { basis: clarificationBasis(finalCase), requestBasis: clarificationBasis(snap), status: reviewQuestionsStatus } };
       finalCase.clarificationEnding = undefined;
-      // 리뷰가 실제로 사용한 답변은 리뷰 결과로 표·본문이 바뀌어도 다시 열지 않는다.
-      const reviewedAnswerIds = normalizeClarificationQuestions(working.editQuestionItems, working.editQuestions)
-        .filter(q => q.status === 'answered' || q.status === 'unknown' || q.status === 'not_applicable')
-        .map(q => q.id);
+      // 리뷰가 실제로 반영한 답변만 변경 감지에서 면제한다. 완료된 답변 전체가 아니라
+      // 리뷰 결과로 대상 행·본문이 달라진 답변을 비교해 충돌 시 다시 연다.
       updateCaseById(snap.id, (current) => (
         isLatestReviewRequest() && !hasReviewSnapshotChanged(current)
           ? { ...finalCase, writingNotes: current.writingNotes }
           : current
-      ), false, reviewedAnswerIds);
+      ), false, appliedClarificationAnswerIds);
 
       const pairEvals = finalCase.evalSummary.pairEvals || [];
       const pairLines = pairEvals.map((p, i) =>
@@ -1218,9 +1225,14 @@ export function useAiWorkflow({
       return;
     }
 
-    // EMR 원문 붙여넣기처럼 긴 문서는 규칙으로 오인하지 않는다.
+    // EMR 원문 붙여넣기처럼 긴 문서와 확인 질문의 판단 요청은 규칙으로 오인하지 않는다.
     const ruleCommand =
-      !isAskScope && !options?.choiceMessageId && attachments.length === 0 && imagesBase64.length === 0
+      !isAskScope &&
+      !readOnlyRequest &&
+      !options?.clarificationJudgment &&
+      !options?.choiceMessageId &&
+      attachments.length === 0 &&
+      imagesBase64.length === 0
         ? parseChatRuleCommand(text, caseReportRules[caseReportRules.length - 1])
         : null;
     if (ruleCommand?.scope === 'report') {

@@ -3,7 +3,7 @@ import { createBlankCase } from '../data/seedCases';
 import { DEFAULT_WRITING_SETTINGS } from '../utils/a4Writing';
 import { buildAiProofreading, buildLocalProofreading } from '../workspace/proofreading';
 import { reviewOpenQuestions } from '../workspace/reviewSnapshot';
-import { captureReviewSnapshot, reconcileCaseClarifications } from '../workspace/reviewSnapshot';
+import { captureReviewSnapshot, appliedClarificationAnswerIds, reconcileCaseClarifications } from '../workspace/reviewSnapshot';
 import { normalizeClarificationQuestions } from '../workspace/clarification';
 import { planChatHistory } from '../workspace/chatHistory';
 import { prepareChatReport } from '../workspace/chatReport';
@@ -229,4 +229,74 @@ test('untargeted onset answer reopens when a date changes', () => {
  const ids = normalizeClarificationQuestions(source.editQuestionItems).map(q => q.id);
  const changed = {...source,adrRows:[{term:'발진',startDate:'2026-12-02'}] as typeof source.adrRows};
  expect(reconcileCaseClarifications(source,changed,ids).editQuestionItems?.[0].status).toBe('reopened');
+});
+
+test('a completed answer reopens when the operation adds the alternative cause it denied', () => {
+ const base = createBlankCase();
+ base.detail = '합성약 A 투여 후 발진. 병용약 B 없음.';
+ base.suspectRows = [{ drug: '합성약 A', startDate: '', endDate: '' }] as typeof base.suspectRows;
+ base.adrRows = [{ term: '발진', startDate: '', endDate: '', sae: '비중대' }] as typeof base.adrRows;
+ base.editQuestionItems = [{
+  id: 'q', question: '발진의 다른 원인으로 병용약 B가 있나요?', options: [],
+  slot: 'alternative_cause', targetDrug: '병용약 B', targetAdr: '발진',
+  selectedOption: '병용약 B 없음', answerValue: { kind: 'alternative_cause', value: 'none' },
+  status: 'answered', resolved: true,
+ }];
+ const withB = { ...base, concomRows: [{ drug: '병용약 B' }] as typeof base.concomRows };
+ const applied = appliedClarificationAnswerIds(base, withB);
+ expect(applied).toHaveLength(1);
+ expect(reconcileCaseClarifications(base, withB, applied).editQuestionItems?.[0].status).toBe('reopened');
+ // 적용 ID를 넘기지 않아도 같은 충돌은 행 변경 감지로 다시 열려야 한다.
+ expect(reconcileCaseClarifications(base, withB).editQuestionItems?.[0].status).toBe('reopened');
+ // 새 병용약이 실제로 답과 일치하면 유지한다.
+ const matching = { ...base, editQuestionItems: [{ ...base.editQuestionItems[0], selectedOption: '병용약 B', answerValue: { kind: 'alternative_cause' as const, value: 'other_drug' as const } }] };
+ const matchingApplied = appliedClarificationAnswerIds(matching, { ...matching, concomRows: [{ drug: '병용약 B' }] as typeof base.concomRows });
+ expect(reconcileCaseClarifications(matching, { ...matching, concomRows: [{ drug: '병용약 B' }] as typeof base.concomRows }, matchingApplied).editQuestionItems?.[0].status).toBe('answered');
+});
+
+test('only answers whose target changed are treated as applied this operation', () => {
+ const base = createBlankCase();
+ base.detail = '합성약 A 투여 후 발진.';
+ base.suspectRows = [{ drug: '합성약 A', startDate: '', endDate: '' }, { drug: '합성약 C', startDate: '', endDate: '' }] as typeof base.suspectRows;
+ base.adrRows = [{ term: '발진', startDate: '2026-12-01', endDate: '', sae: '비중대' }] as typeof base.adrRows;
+ base.editQuestionItems = [
+  { id: 'alt', question: '발진의 다른 원인으로 병용약 B가 있나요?', options: [], slot: 'alternative_cause', targetDrug: '병용약 B', targetAdr: '발진', selectedOption: '병용약 B 없음', answerValue: { kind: 'alternative_cause' as const, value: 'none' as const }, status: 'answered', resolved: true },
+  { id: 'date', question: '발진 발현일?', options: [], slot: 'onset', targetAdr: '발진', selectedOption: '2026-12-01', status: 'answered', resolved: true },
+  { id: 'action', question: '합성약 C 중단?', options: [], slot: 'drug_action', targetDrug: '합성약 C', selectedOption: '유지', answerValue: { kind: 'drug_action' as const, value: 'continued' as const }, status: 'answered', resolved: true },
+ ];
+ const next = {
+  ...base,
+  concomRows: [{ drug: '병용약 B' }] as typeof base.concomRows,
+  // 합성약 C의 조치는 그대로 두고 합성약 A만 바꾼다. 무관한 답변은 적용 대상이 아니다.
+  suspectRows: [{ drug: '합성약 A', startDate: '', endDate: '', action: '투여중지' }, { drug: '합성약 C', startDate: '', endDate: '' }] as typeof base.suspectRows,
+ };
+ const applied = appliedClarificationAnswerIds(base, next);
+ expect(applied).toHaveLength(1);
+ expect(applied[0]).toBe(normalizeClarificationQuestions(base.editQuestionItems).find(q => q.question.includes('병용약 B'))?.id);
+ expect(reconcileCaseClarifications(base, next, applied).editQuestionItems?.map(q => q.status)).toEqual(['reopened', 'answered', 'answered']);
+});
+
+test('matching answers and unrelated edits stay answered while a body-only rewrite is checked', () => {
+ const base = createBlankCase();
+ base.detail = '합성약 A 투여 후 발진. 병용약 B 없음.';
+ base.suspectRows = [{ drug: '합성약 A', startDate: '', endDate: '' }] as typeof base.suspectRows;
+ base.adrRows = [{ term: '발진', startDate: '2026-12-01', endDate: '', sae: '비중대' }] as typeof base.adrRows;
+ base.editQuestionItems = [
+  { id: 'alt', question: '발진의 다른 원인으로 병용약 B가 있나요?', options: [], slot: 'alternative_cause', targetDrug: '병용약 B', targetAdr: '발진', selectedOption: '병용약 B 없음', answerValue: { kind: 'alternative_cause' as const, value: 'none' as const }, status: 'answered', resolved: true },
+  { id: 'date', question: '발진 발현일?', options: [], slot: 'onset', targetAdr: '발진', selectedOption: '2026-12-01', status: 'answered', resolved: true },
+ ];
+ const unrelated = { ...base, title: '합성 제목', rawEmr: '추적 관찰 중.' };
+ expect(appliedClarificationAnswerIds(base, unrelated)).toEqual([]);
+ expect(reconcileCaseClarifications(base, unrelated).editQuestionItems?.map(q => q.status)).toEqual(['answered', 'answered']);
+ const bodyOnly = { ...base, detail: base.detail + ' 2026-12-01 외래에서 확인.' };
+ expect(appliedClarificationAnswerIds(base, bodyOnly)).toEqual([]);
+ expect(reconcileCaseClarifications(base, bodyOnly).editQuestionItems?.map(q => q.status)).toEqual(['answered', 'answered']);
+ // 대상 없는 날짜 질문은 적용 답변으로 넘겨도 행 날짜 변경을 놓치지 않는다.
+ const untargeted = createBlankCase();
+ untargeted.adrRows = [{ term: '발진', startDate: '2026-12-01' }] as typeof untargeted.adrRows;
+ untargeted.editQuestionItems = [{ id: 'u', question: '발현일?', options: [], slot: 'onset', selectedOption: '2026-12-01', status: 'answered', resolved: true }];
+ const dateChanged = { ...untargeted, adrRows: [{ term: '발진', startDate: '2026-12-02' }] as typeof untargeted.adrRows };
+ const untargetedApplied = appliedClarificationAnswerIds(untargeted, dateChanged);
+ expect(untargetedApplied).toHaveLength(1);
+ expect(reconcileCaseClarifications(untargeted, dateChanged, untargetedApplied).editQuestionItems?.[0].status).toBe('reopened');
 });

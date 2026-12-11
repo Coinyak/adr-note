@@ -160,6 +160,9 @@ describe('local chat actions', () => {
     expect(parseChatRuleCommand('규칙은 그대로 두고 요약해줘.')).toBeNull();
     expect(parseChatRuleCommand('이번 보고서만 상세내용 작성해줘.')).toBeNull();
     expect(parseChatRuleCommand('가'.repeat(605) + ' 존댓말로 써줘.')).toBeNull();
+    // '앞으로'가 붙어도 임상 지시는 공통 작성 규칙이 아니다.
+    expect(parseChatRuleCommand('앞으로 합성약 A는 복용하지 말라고 교육해줘.')).toBeNull();
+    expect(parseChatRuleCommand('앞으로 합성약 A는 계속 복용하라고 안내해줘.')).toBeNull();
   });
 
   test('lists report-scoped temporary rules separately in active rule queries', () => {
@@ -270,5 +273,13 @@ test('recognizes a request to delegate judgment without treating factual answers
   const { isClarificationJudgmentRequest } = await import('../utils/chatActions');
   expect(isClarificationJudgmentRequest('너가 알아서 판단해봐')).toBe(true);
   expect(isClarificationJudgmentRequest('기록 보고 평가해줘')).toBe(true);
+  expect(isClarificationJudgmentRequest('판단 좀 해줘')).toBe(true);
+  expect(isClarificationJudgmentRequest('이 질문은 네가 판단해줘')).toBe(true);
+  expect(isClarificationJudgmentRequest('판단해줄래?')).toBe(true);
+  expect(isClarificationJudgmentRequest('이거 네가 평가해줘')).toBe(true);
+  expect(isClarificationJudgmentRequest('검토 좀 부탁해')).toBe(true);
   expect(isClarificationJudgmentRequest('판단 어려움. 입원 이력 있음')).toBe(false);
+  expect(isClarificationJudgmentRequest('담당의가 평가함')).toBe(false);
+  expect(isClarificationJudgmentRequest('평가 보류')).toBe(false);
+  expect(isClarificationJudgmentRequest('평가 기준은 존댓말로 해줘')).toBe(false);
 });

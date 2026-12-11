@@ -51,6 +51,28 @@ function finalDateMatches(answer: { kind: 'date'; value: string } | { kind: 'emp
   return value.slice(5, 10) === answer.value;
 }
 
+function drugNamesMatch(rowName: string, target: string): boolean {
+  const row = normalizedText(rowName);
+  const wanted = normalizedText(target);
+  if (!row || !wanted) return false;
+  if (row === wanted) return true;
+  return wanted.length >= 2 && (row.includes(wanted) || wanted.includes(row));
+}
+
+/**
+ * 대체원인 질문에서 확인하려는 약물명을 찾는다. targetDrug가 의심약이면 질문 문장에서
+ * "병용약 B"처럼 명시된 대체원인 약물을 찾고, 특정할 수 없으면 undefined를 돌려
+ * 호출부가 행 변경 감지로 판단하게 한다.
+ */
+function alternativeCauseTarget(q: EditQuestionItem, c: AdrCase): string | undefined {
+  const target = normalizedText(q.targetDrug);
+  if (target && !c.suspectRows.some(row => normalizedText(row.drug) === target)) return target;
+  const question = q.question.normalize('NFKC');
+  const named = /병용약\s*([A-Za-z0-9가-힣]+)/.exec(question) ??
+    /([A-Za-z0-9가-힣]+)\s*(?:가|이|는)?\s*(?:다른\s*)?(?:원인|대체\s*원인)/.exec(question);
+  return named ? normalizedText(named[0]) : undefined;
+}
+
 /**
  * 적용된 답변이 리뷰 결과와 실제로 같은 값을 가리키는지 확인한다.
  * `false`는 최종 문서가 답변과 충돌한다는 뜻이므로 질문을 다시 연다.
@@ -84,6 +106,24 @@ export function clarificationAnswerMatchesCase(q: EditQuestionItem, c: AdrCase):
     const drugs = c.suspectRows.map(row => normalizedText(row.drug)).filter(Boolean);
     if (!selected.length || !drugs.length) return null;
     return selected.every(value => drugs.includes(normalizedText(value)));
+  }
+  if (q.slot === 'alternative_cause') {
+    // 답변이 문서의 대체원인 상태와 맞는지 비교한다. 대상 약물을 특정할 수 없으면
+    // null을 돌려 호출부가 기존 행 변경 감지로 판단하게 한다.
+    const value = q.answerValue?.kind === 'alternative_cause'
+      ? q.answerValue.value
+      : /없|아니|배제|no\b/i.test(q.selectedOption ?? '')
+        ? 'none'
+        : /병용|다른\s*약|약물/.test(q.selectedOption ?? '')
+          ? 'other_drug'
+          : null;
+    if (!value) return null;
+    const target = alternativeCauseTarget(q, c);
+    if (!target) return null;
+    const exists = [...c.suspectRows, ...c.concomRows].some(row => drugNamesMatch(row.drug, target));
+    if (value === 'none') return !exists;
+    if (value === 'other_drug') return exists;
+    return null;
   }
   if (q.slot === 'sae' && q.targetAdr) {
     const row = findUniqueRow(c.adrRows, q.targetAdr);
@@ -120,6 +160,30 @@ export function clarificationAnswerMatchesCase(q: EditQuestionItem, c: AdrCase):
   return null;
 }
 
+/**
+ * 이번 문서 변경이 실제로 건드린 답변만 고른다. '답변 완료' 전체를 적용 답변으로 넘기면
+ * 관계없는 충돌 답변까지 변경 감지에서 면제되므로, 대상 행·본문 서명이 달라진 답변만 반환한다.
+ */
+export function appliedClarificationAnswerIds(previous: AdrCase, next: AdrCase): string[] {
+  const stripMeddra = (rows: AdrCase['adrRows']) => rows.map(({ meddra: _meddra, meddraLabel: _label, ...rest }) => rest);
+  const signature = (q: EditQuestionItem, c: AdrCase) => {
+    const drug = normalizedText(q.targetDrug);
+    const adr = normalizedText(q.targetAdr);
+    if (drug || adr) {
+      return JSON.stringify([
+        drug ? [...c.suspectRows, ...c.concomRows].filter(row => drugNamesMatch(row.drug, drug)) : [],
+        adr ? c.adrRows.filter(row => normalizedText(row.term) === adr) : [],
+      ]);
+    }
+    // 대상이 없는 질문은 보고서 본문·표 전체를 답변 근거로 본다.
+    return JSON.stringify([c.detail, c.rawEmr, c.suspectRows, c.concomRows, stripMeddra(c.adrRows)]);
+  };
+  return normalizeClarificationQuestions(previous.editQuestionItems, previous.editQuestions)
+    .filter(q => (q.status === 'answered' || q.status === 'unknown' || q.status === 'not_applicable') &&
+      signature(q, previous) !== signature(q, next))
+    .map(q => q.id);
+}
+
 /** Reopen prior answers affected by edits from any document mutation path. */
 export function reconcileCaseClarifications(
   previous: AdrCase,
@@ -140,21 +204,30 @@ export function reconcileCaseClarifications(
     questions = reconcileClarificationsForDocumentChange(questions, previous[field], next[field]).questions;
   }
   const key = (value: string) => value.trim().normalize('NFKC').toLowerCase();
-  const matchingRows = (c: AdrCase, drug: string, adr: string) => JSON.stringify([
-    drug ? [...c.suspectRows, ...c.concomRows].filter(r => key(r.drug) === key(drug)) : [...c.suspectRows, ...c.concomRows],
-    adr ? stripMeddra(c.adrRows).filter(r => key(r.term) === key(adr)) : stripMeddra(c.adrRows),
-  ]);
+  const matchingRows = (c: AdrCase, drug: string, adr: string) => {
+    // 대상이 하나만 지정된 질문은 그 대상 행만 비교한다. 예를 들어 발현일 질문이
+    // 병용약 행 추가만으로 다시 열리거나, 약물 질문이 무관한 이상반응 행 변경으로
+    // 다시 열리지 않게 한다. 둘 다 없을 때만 보고서 전체 행을 비교한다.
+    const drugRows = drug
+      ? [...c.suspectRows, ...c.concomRows].filter(r => key(r.drug) === key(drug))
+      : adr ? [] : [...c.suspectRows, ...c.concomRows];
+    const adrRows = adr
+      ? stripMeddra(c.adrRows).filter(r => key(r.term) === key(adr))
+      : drug ? [] : stripMeddra(c.adrRows);
+    return JSON.stringify([drugRows, adrRows]);
+  };
   questions = questions.map(q => {
     const prior = before.find(item => item.id === q.id);
     if (!prior || (prior.status !== 'answered' && prior.status !== 'unknown' && prior.status !== 'not_applicable')) return q;
-    if (appliedIds.has(q.id) && previous.detail === next.detail && previous.rawEmr === next.rawEmr) {
-      // 리뷰가 반영한 답변이라도 최종 문서 값이 답변과 충돌하면 다시 확인한다.
+    if (appliedIds.has(q.id)) {
+      // 이번 작업이 실제로 반영한 답변은 최종 문서 값과 대조한다. 값이 같으면 유지하고,
+      // 값이 충돌하면 다시 연다. 비교할 수 없는 날짜 질문은 기존 행 변경 감지에 맡긴다.
       const match = clarificationAnswerMatchesCase(prior, next);
-      if (match === true) return { ...q, status: prior.status, resolved: prior.resolved };
       if (match === false) return { ...q, status: 'reopened' as const, resolved: false };
-      // 날짜 질문을 비교할 수 없으면(대상이 여러 개이거나 답변이 날짜가 아님)
-      // 기존 행 변경 감지에 맡긴다. 그 외 비교 불가 항목은 답변을 유지한다.
-      if (!prior.dateField && prior.slot !== 'onset' && prior.slot !== 'exposure') {
+      if (q.status === 'reopened') return q;
+      if (match === null && (prior.dateField || prior.slot === 'onset' || prior.slot === 'exposure')) {
+        // 대상이 없는 날짜 질문처럼 표의 날짜 변화로 확인해야 하는 경우 아래 행 비교로 내려간다.
+      } else {
         return { ...q, status: prior.status, resolved: prior.resolved };
       }
     }

@@ -1,4 +1,5 @@
 import type { AdrCase, ChatScope, PathBCase, ReasoningEffort, ReportConfig, UserRefItem } from '../types/adr';
+import { deriveSaeStatus } from '../constants/ctcaeGuideline';
 import { hasExplicitEdgeQuestion, isMeddraLookupRequest, looksLikeLongClinicalPaste } from './chatActions';
 import { buildDeterministicTemporalFacts } from './clinicalInvariants';
 import { deriveClinicalFacts, hasExplicitRecoveryEvidence } from './evalChecklist';
@@ -390,9 +391,7 @@ export function buildReportSystemPrompt(params: {
     temporalFacts.length > 0 ? `[사전 계산된 시간관계 — 임의 역전 금지]\n${temporalFacts.join('\n')}` : '';
   const derivedFacts = scope === 'review' && !readOnly ? deriveClinicalFacts(curCase) : null;
   const describeDerived = (value: boolean | null) => (value === null ? '미상' : value ? '있음/확인됨' : '없음/확인 안 됨');
-  const explicitNonSerious =
-    curCase.adrRows.some((row) => row.sae.trim() === '비중대') &&
-    !curCase.adrRows.some((row) => Boolean(row.sae.trim()) && row.sae.trim() !== '비중대');
+  const explicitNonSerious = deriveSaeStatus(curCase.adrRows) === 'non-serious';
   const saeFactText = derivedFacts
     ? derivedFacts.saeHospitalization || derivedFacts.saeMedicallyImportant
       ? '중대 이상사례 근거 있음'

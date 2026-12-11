@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Locator } from '@playwright/test';
+import { createBlankCase } from '../../src/data/seedCases';
 
 const original = '합성 사례: 가상약 A 투여 후 약물 보류. 추적보고 확인.';
 const corrected = original.replace('추적보고', '추적 보고');
@@ -75,6 +76,15 @@ async function prepare(page: Page) {
   await page.goto('/');
   await expect(page.getByTestId('home-new-doc')).toBeVisible();
   return unexpected;
+}
+
+async function seedSyntheticCase(page: Page, payload: ReturnType<typeof createBlankCase>) {
+  await page.evaluate((value) => {
+    localStorage.setItem(`adr_browser_case_${value.id}`, JSON.stringify(value));
+  }, payload);
+  await page.reload();
+  await expect(page.getByTestId('home-library')).toBeVisible();
+  await page.locator('.doc-card').filter({ hasText: payload.title }).locator('.doc-card-open').click();
 }
 
 async function insideViewport(locator: Locator) {
@@ -353,4 +363,85 @@ test('linked writing note stays usable in a narrow workspace and survives step c
   await page.getByRole('button', { name: '① 쓰기', exact: true }).click();
   await expect(page.getByRole('textbox', { name: '메모 1' })).toHaveValue('좁은 화면에서도 보이는 긴 합성 메모입니다. 연결된 구절과 내용을 확인합니다.');
   expect(unexpected).toEqual([]);
+});
+
+test('review confirmation keeps judgment requests open and runs one read-only evaluation', async ({ page }, info) => {
+  const unexpected = await prepare(page);
+  const synthetic = createBlankCase();
+  Object.assign(synthetic, {
+    id: 'synth_review_judgment',
+    dateSort: '2026-12-11',
+    shortLabel: '합성 리뷰 판단',
+    title: '합성 리뷰 판단 요청',
+    detail: '합성약 A 투여 후 발진. 발현일 확인 필요.',
+    rawEmr: '합성약 A 투여 후 발진. 발현일 확인 필요.',
+    lastStep: 3,
+    isBlank: false,
+    suspectRows: [{
+      drug: '합성약 A', kpicQuery: '합성약 A', dose: '', doseNote: '', freq: '', interval: '',
+      startDate: '2026-12-01', endDate: '', indication: '', meddraCode: '', action: '', rechallenge: '', lot: '',
+    }],
+    adrRows: [{
+      term: '발진', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '회복중', sae: '', action: '',
+    }],
+    editQuestionItems: [
+      { id: 'q_date', question: '발진의 발현일은 언제인가요?', options: [], slot: 'onset', targetAdr: '발진', targetRowKind: 'adr', status: 'open' },
+      { id: 'q_guide', question: '사용한 평가 지침은 무엇인가요?', options: [], slot: 'record_gap', status: 'open' },
+    ],
+  });
+  await seedSyntheticCase(page, synthetic);
+
+  const calls = () => page.evaluate(() => (window as any).__browserTestCalls?.length ?? 0);
+  const savedStatus = (needle: string) => page.evaluate((text) => {
+    const raw = localStorage.getItem('adr_browser_case_synth_review_judgment');
+    const saved = raw ? JSON.parse(raw) : null;
+    return saved?.editQuestionItems?.find((q: { question: string }) => q.question.includes(text))?.status ?? null;
+  }, needle);
+
+  const reviewButton = page.getByRole('button', { name: '다시 리뷰', exact: true });
+  await expect(reviewButton).toBeEnabled();
+  await reviewButton.click();
+  let dialog = page.getByRole('dialog', { name: '리뷰 전 확인' });
+  await expect(dialog).toBeVisible();
+
+  // 날짜 질문에 판단을 부탁해도 날짜 조회로 흡수하지 않고 읽기 전용 AI 평가를 한 번 실행한다.
+  await dialog.getByLabel('발진의 발현일은 언제인가요? 직접 입력').fill('판단 좀 해줘');
+  await dialog.getByLabel('발진의 발현일은 언제인가요? 직접 입력').press('Enter');
+  await expect.poll(calls).toBe(1);
+  await expect(dialog).toBeHidden();
+  await expect.poll(() => savedStatus('발현일')).toBe('open');
+
+  // 다시 열어 날짜를 정상 답변으로 저장하면 다음 질문이 나타난다.
+  await reviewButton.click();
+  dialog = page.getByRole('dialog', { name: '리뷰 전 확인' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel('발진의 발현일은 언제인가요? 직접 입력').fill('2026-12-01');
+  await dialog.getByLabel('발진의 발현일은 언제인가요? 직접 입력').press('Enter');
+  await expect(dialog.getByText('사용한 평가 지침은 무엇인가요?')).toBeVisible();
+  await expect.poll(() => savedStatus('발현일')).toBe('answered');
+
+  // 평가 지침 질문의 판단 요청도 답변으로 저장하지 않는다.
+  await dialog.getByLabel('사용한 평가 지침은 무엇인가요? 직접 입력').fill('이 질문은 네가 판단해줘');
+  await dialog.getByLabel('사용한 평가 지침은 무엇인가요? 직접 입력').press('Enter');
+  await expect.poll(calls).toBe(2);
+  await expect(dialog).toBeHidden();
+  await expect.poll(() => savedStatus('평가 지침')).toBe('open');
+
+  // 담당자의 진술은 AI 요청이 아니라 사용자 답변으로 저장한다.
+  await reviewButton.click();
+  dialog = page.getByRole('dialog', { name: '리뷰 전 확인' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel('사용한 평가 지침은 무엇인가요? 직접 입력').fill('담당의가 평가함');
+  await dialog.getByLabel('사용한 평가 지침은 무엇인가요? 직접 입력').press('Enter');
+  await expect.poll(() => savedStatus('평가 지침')).toBe('answered');
+  await expect.poll(calls).toBe(2);
+
+  const customRuleCount = await page.evaluate(() => {
+    const raw = localStorage.getItem('adr_note_settings_v1');
+    const saved = raw ? JSON.parse(raw) : null;
+    return saved?.reportConfig?.customRules?.length ?? 0;
+  });
+  expect(customRuleCount).toBe(0);
+  expect(unexpected).toEqual([]);
+  await page.screenshot({ path: info.outputPath('review-judgment-request.png') });
 });

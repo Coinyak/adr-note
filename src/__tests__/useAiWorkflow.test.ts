@@ -88,7 +88,7 @@ function setup(overrides: Partial<UseAiWorkflowOptions> = {}) {
     _id: string,
     _updater: (prev: AdrCase) => AdrCase,
     _pushUndo?: boolean,
-    _appliedQuestionId?: string | readonly string[],
+    _appliedQuestionId?: string | readonly string[] | ((previous: AdrCase, next: AdrCase) => readonly string[]),
   ) => {});
   const showToast = vi.fn((_message: string) => {});
   const fetchEvidenceForCase = vi.fn(async () => ({
@@ -254,8 +254,16 @@ describe('useAiWorkflow', () => {
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ injectStreamReviewBrief: false }));
   });
 
-  test('review passes answered question ids used by the review to the final update', async () => {
+  test('review passes an applied-answer resolver so only changed answers are exempted', async () => {
     const curCase = makeCase({
+      suspectRows: [{
+        drug: '합성약 A', kpicQuery: '', dose: '', doseNote: '', freq: '', interval: '',
+        startDate: '2026-12-01', endDate: '', indication: '', meddraCode: '', action: '', rechallenge: '', lot: '',
+      }],
+      adrRows: [{
+        term: '발진', meddra: '', startDate: '2026-12-01', endDate: '', timeNote: '',
+        outcome: '회복중', sae: '', action: '',
+      }],
       editQuestionItems: [{
         id: 'q_answered',
         question: '중단?',
@@ -276,7 +284,17 @@ describe('useAiWorkflow', () => {
 
     const answeredId = normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions)[0].id;
     const finalCall = updateCaseById.mock.calls.find((call) => call.length >= 4) as unknown[] | undefined;
-    expect(finalCall?.[3]).toEqual(expect.arrayContaining([answeredId]));
+    const resolver = finalCall?.[3];
+    expect(typeof resolver).toBe('function');
+    const changed = {
+      ...curCase,
+      suspectRows: curCase.suspectRows.map((row) => ({ ...row, action: '투여중지' })),
+    };
+    expect((resolver as (previous: AdrCase, next: AdrCase) => readonly string[])(curCase, changed))
+      .toContain(answeredId);
+    // 대상이 바뀌지 않은 수정은 적용 답변으로 넘기지 않는다.
+    expect((resolver as (previous: AdrCase, next: AdrCase) => readonly string[])(curCase, { ...curCase, title: '합성 제목' }))
+      .toEqual([]);
   });
 
   test('ignores a review result after the current case changed', async () => {
