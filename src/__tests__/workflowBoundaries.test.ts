@@ -8,6 +8,8 @@ import { normalizeClarificationQuestions } from '../workspace/clarification';
 import { planChatHistory } from '../workspace/chatHistory';
 import { prepareChatReport } from '../workspace/chatReport';
 import { applyReviewResponse, prepareReviewedCase } from '../workspace/reviewResult';
+import { applyAllStructuredProposals, applyStructuredProposal } from '../utils/adrUpdate';
+import type { StructuredProposal } from '../types/adr';
 import { generateWritingDraft, type WritingDraftRequest } from '../workspace/writingDraft';
 
 describe('workflow boundaries', () => {
@@ -299,4 +301,37 @@ test('matching answers and unrelated edits stay answered while a body-only rewri
  const untargetedApplied = appliedClarificationAnswerIds(untargeted, dateChanged);
  expect(untargetedApplied).toHaveLength(1);
  expect(reconcileCaseClarifications(untargeted, dateChanged, untargetedApplied).editQuestionItems?.[0].status).toBe('reopened');
+});
+
+test('single and bulk structured proposal application reopen the denied alternative cause', () => {
+ const base = createBlankCase();
+ base.detail = '합성약 A 투여 후 발진. 병용약 B 없음.';
+ base.suspectRows = [{ drug: '합성약 A', startDate: '', endDate: '', action: '용량변경없음' }] as typeof base.suspectRows;
+ base.adrRows = [{ term: '발진', startDate: '2026-12-01', endDate: '', sae: '비중대' }] as typeof base.adrRows;
+ base.editQuestionItems = [{
+  id: 'alt', question: '발진의 다른 원인으로 병용약 B가 있나요?', options: [],
+  slot: 'alternative_cause', targetDrug: '병용약 B', targetAdr: '발진',
+  selectedOption: '병용약 B 없음', answerValue: { kind: 'alternative_cause' as const, value: 'none' as const },
+  status: 'answered', resolved: true,
+ }];
+ const proposal: StructuredProposal = {
+  id: 'prop_concom', kind: 'concom', label: '병용약 표', summary: '병용약 B 추가', applied: false,
+  payload: {
+   concomRows: [{
+    drug: '병용약 B', dose: '', freq: '', interval: '', startDate: '', endDate: '',
+    indication: '', action: '용량변경없음', note: '',
+   }],
+  },
+ };
+ const single = applyStructuredProposal({ ...base, pendingProposals: [proposal] }, proposal);
+ const singleApplied = appliedClarificationAnswerIds(base, single);
+ expect(reconcileCaseClarifications(base, single, singleApplied).editQuestionItems?.[0].status).toBe('reopened');
+
+ const extra: StructuredProposal = {
+  id: 'prop_title', kind: 'title', label: '제목', summary: '제목 제안', applied: false,
+  payload: { title: '합성 제목' },
+ };
+ const bulk = applyAllStructuredProposals({ ...base, pendingProposals: [extra, proposal] });
+ const bulkApplied = appliedClarificationAnswerIds(base, bulk);
+ expect(reconcileCaseClarifications(base, bulk, bulkApplied).editQuestionItems?.[0].status).toBe('reopened');
 });
