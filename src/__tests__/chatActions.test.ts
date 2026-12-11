@@ -188,6 +188,25 @@ describe('local chat actions', () => {
       text: '짧게 써줘.',
       promotedFromReport: true,
     });
+    // 현재 환자 지시와 새 전역 규칙이 한 입력에 있어도 전역 규칙 절만 저장한다.
+    expect(
+      parseChatRuleCommand(
+        '이 환자에게만 합성약 B 복용 여부를 기록해줘. 앞으로 모든 보고서는 존댓말로 작성해줘.',
+        '짧게 써줘.',
+      ),
+    ).toEqual({
+      scope: 'global',
+      text: '앞으로 모든 보고서는 존댓말로 작성해줘.',
+    });
+    expect(
+      parseChatRuleCommand(
+        '앞으로 모든 보고서는 존댓말로 작성해줘. 이 환자에게만 합성약 B 복용 여부를 기록해줘.',
+        '짧게 써줘.',
+      ),
+    ).toEqual({
+      scope: 'global',
+      text: '앞으로 모든 보고서는 존댓말로 작성해줘.',
+    });
     // 반대로 모든 보고서에 적용할 제외 규칙은 범위 부정이 아니라 새 전역 규칙이다.
     expect(
       parseChatRuleCommand('앞으로 모든 보고서에서 환자 이름은 제외해줘', '짧게 써줘.'),

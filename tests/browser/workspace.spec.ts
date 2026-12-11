@@ -619,3 +619,46 @@ test('a duplicate-sentence exclusion is saved as a new global rule beside a repo
   expect(unexpected).toEqual([]);
   await page.screenshot({ path: info.outputPath('rule-duplicate-exclusion-chat.png') });
 });
+
+test('a mixed current-patient and all-report request saves only the all-report clause', async ({ page }, info) => {
+  const unexpected = await prepare(page);
+  const rules = () => page.evaluate(() => {
+    const raw = localStorage.getItem('adr_note_settings_v1');
+    const saved = raw ? JSON.parse(raw) : null;
+    return saved?.reportConfig?.customRules ?? [];
+  });
+
+  const phrases = [
+    '이 환자에게만 합성약 B 복용 여부를 기록해줘. 앞으로 모든 보고서는 존댓말로 작성해줘.',
+    '앞으로 모든 보고서는 존댓말로 작성해줘. 이 환자에게만 합성약 B 복용 여부를 기록해줘.',
+  ];
+
+  for (const [index, phrase] of phrases.entries()) {
+    if (index > 0) {
+      await page.evaluate(() => {
+        localStorage.clear();
+        sessionStorage.clear();
+      });
+      await page.reload();
+      await expect(page.getByTestId('home-new-doc')).toBeVisible();
+    }
+
+    await page.getByTestId('home-new-doc').click();
+    const editor = page.locator('[data-asec="detail"] .a4-editor[contenteditable="true"]');
+    await editor.fill('합성 기록: 발진 사진과 복약 시간을 확인해야 함.');
+
+    await page.locator('#chatInput').fill('이번 보고서만 짧게 써줘');
+    await page.getByRole('button', { name: '보내기' }).click();
+    await expect(page.getByText('이 보고서에 한해 다음 작성부터 적용할게요').first()).toBeVisible();
+
+    await page.locator('#chatInput').fill(phrase);
+    await page.getByRole('button', { name: '보내기' }).click();
+    await expect.poll(rules).toHaveLength(1);
+    expect(await rules()).toEqual([
+      expect.objectContaining({ text: '앞으로 모든 보고서는 존댓말로 작성해줘.', enabled: true }),
+    ]);
+  }
+
+  expect(unexpected).toEqual([]);
+  await page.screenshot({ path: info.outputPath('rule-clause-scope-chat.png') });
+});
