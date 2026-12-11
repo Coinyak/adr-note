@@ -347,3 +347,61 @@ describe('채팅 로컬 MedDRA 조회', () => {
     expect(action.reply).toContain('로컬 DB 일치 항목 없음');
   });
 });
+
+describe('MedDRA follow-up lookup arguments', () => {
+  const rows: MeddraSearchHit[] = [
+    { code: '10028813', term: '구역', ptCode: '10028813', currency: 'Y', lang: 'ko' },
+    { code: '10033795', term: '오심', ptCode: '10033795', currency: 'Y', lang: 'ko' },
+  ];
+  const status = { koCount: 2, enCount: 0, totalCount: 2 };
+
+  test('passes the new follow-up term itself to the existing searcher', async () => {
+    const calls: string[] = [];
+    const search = async (query: string) => {
+      calls.push(query);
+      return rows.filter((row) => row.term.includes(query) || row.code === query);
+    };
+    const first = await resolveLocalMeddraChat('오심은?', caseWith({}), {
+      getStatus: async () => status,
+      search,
+      terms: ['오심'],
+      fromCurrentCase: false,
+    });
+    expect(calls[0]).toBe('오심');
+    expect(first.meddra).toMatchObject({
+      outcome: 'matched',
+      terms: ['오심'],
+      items: [{ input: '오심', matched: true }],
+    });
+
+    const secondCalls: string[] = [];
+    const second = await resolveLocalMeddraChat('구역 찾아봐', caseWith({}), {
+      getStatus: async () => status,
+      search: async (query: string) => {
+        secondCalls.push(query);
+        return rows.filter((row) => row.term.includes(query) || row.code === query);
+      },
+      terms: ['구역'],
+      fromCurrentCase: false,
+    });
+    expect(secondCalls[0]).toBe('구역');
+    expect(second.meddra).toMatchObject({ outcome: 'matched', terms: ['구역'] });
+  });
+
+  test('records no-match and no-index outcomes for the failure explanation', async () => {
+    const noMatch = await resolveLocalMeddraChat('없는용어 찾아봐', caseWith({}), {
+      getStatus: async () => status,
+      search: async () => [],
+      terms: ['없는용어'],
+      fromCurrentCase: false,
+    });
+    expect(noMatch.meddra).toMatchObject({ outcome: 'no-match', terms: ['없는용어'] });
+
+    const noIndex = await resolveLocalMeddraChat('오심은?', caseWith({}), {
+      getStatus: async () => ({ koCount: 0, enCount: 0, totalCount: 0 }),
+      search: async () => [],
+      terms: ['오심'],
+    });
+    expect(noIndex.meddra).toMatchObject({ outcome: 'no-index' });
+  });
+});

@@ -644,6 +644,9 @@ export interface LocalMeddraChatDeps {
   search?: MeddraSearcher;
   expandUnmatchedWithAi?: MeddraAiExpander;
   signal?: AbortSignal;
+  /** 후속 질문 라우터가 확인한 검색어. 있으면 메시지 본문 재추출 대신 이 값을 쓴다. */
+  terms?: string[];
+  fromCurrentCase?: boolean;
 }
 
 /**
@@ -844,6 +847,7 @@ export async function resolveLocalMeddraChat(
       reply:
         '현재 웹 미리보기 모드에서는 로컬 MedDRA 데이터베이스에 접근할 수 없어요. 데스크톱 앱에서 공식 MedDRA `llt.asc` 파일을 임포트한 뒤 다시 요청해 주세요.',
       meta: '로컬 MedDRA 안내',
+      meddra: { outcome: 'unavailable', terms: [] },
     };
   }
   if (status.totalCount === 0) {
@@ -851,14 +855,19 @@ export async function resolveLocalMeddraChat(
       reply:
         '이 PC의 작업공간에 공식 MedDRA 데이터(`llt.asc`)가 아직 등록되어 있지 않아요.\n상단 `[참고자료 · 사전 → MedDRA]`에서 한국어/영문 `llt.asc` 파일을 임포트하면 채팅에서 바로 8자리 LLT/PT 코드를 조회해 드립니다.',
       meta: '로컬 MedDRA 미임포트',
+      meddra: { outcome: 'no-index', terms: [] },
     };
   }
 
-  const { terms, fromCurrentCase } = extractMeddraLookupTerms(text, curCase);
+  const extracted = deps.terms
+    ? { terms: deps.terms.filter(Boolean), fromCurrentCase: Boolean(deps.fromCurrentCase) }
+    : extractMeddraLookupTerms(text, curCase);
+  const { terms, fromCurrentCase } = extracted;
   if (terms.length === 0) {
     return {
       reply: `로컬 MedDRA DB에 한국어 ${status.koCount.toLocaleString()}건 · 영문 ${status.enCount.toLocaleString()}건이 연결되어 있어요. 조회할 증상이나 질환명을 함께 입력해 주세요.`,
       meta: '로컬 MedDRA 조회',
+      meddra: { outcome: 'no-match', terms: [], fromCurrentCase },
     };
   }
 
@@ -960,6 +969,13 @@ export async function resolveLocalMeddraChat(
     hasUnmatchedRemaining && status.koCount > 0 && status.enCount === 0
       ? `참고: 현재 로컬 DB에 한국어 MedDRA만 ${status.koCount.toLocaleString()}건 등록되어 있어 영문 전용 용어가 일치하지 않을 수 있습니다. 영문 \`llt.asc\`를 추가 임포트하면 영문 조회도 바로 일치합니다.\n`
       : '';
+  const matchedInputs = new Set<string>();
+  for (const item of results) {
+    if (item.exact) matchedInputs.add(item.input);
+    const concepts = aiResolvedByInput.get(item.input);
+    if (concepts?.some((concept) => Boolean(concept.exact))) matchedInputs.add(item.input);
+  }
+  const items = results.map((item) => ({ input: item.input, matched: matchedInputs.has(item.input) }));
   return {
     reply: [
       `로컬 MedDRA DB 조회 결과 (한국어 ${status.koCount.toLocaleString()}건 · 영문 ${status.enCount.toLocaleString()}건)`,
@@ -969,6 +985,12 @@ export async function resolveLocalMeddraChat(
       `${scopeNote}${englishDbNote}위 코드는 앱에 저장된 공식 MedDRA 인덱스에서 직접 조회했으며, 보고서 본문과 표는 수정하지 않았습니다.`,
     ].join('\n'),
     meta: usedAiInterpretation ? '로컬 MedDRA 조회 · AI 용어 해석' : '로컬 MedDRA 조회',
+    meddra: {
+      outcome: items.some((item) => item.matched) ? 'matched' : 'no-match',
+      terms,
+      fromCurrentCase,
+      items,
+    },
   };
 }
 

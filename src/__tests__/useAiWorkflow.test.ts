@@ -1129,3 +1129,104 @@ describe('useAiWorkflow', () => {
     expect(fetchEvidenceForCase).toHaveBeenCalled();
   });
 });
+
+describe('MedDRA follow-up chat routing', () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  const meddraRows = [
+    { code: '10028813', term: '구역', ptCode: '10028813', currency: 'Y', lang: 'ko' },
+    { code: '10033795', term: '오심', ptCode: '10033795', currency: 'Y', lang: 'ko' },
+  ];
+
+  test('passes the new term of each follow-up question to the local searcher', async () => {
+    const curCase = makeCase();
+    const initialMessages = [
+      { id: 'u1', sender: 'user' as const, text: '구역 메드라 코드 알려줘', meta: '' },
+      {
+        id: 'a1', sender: 'ai' as const, text: '로컬 MedDRA DB 조회 결과\n\n1. **구역** → 구역 (`LLT 10028813`)',
+        meta: '로컬 MedDRA 조회',
+        meddraLookup: { outcome: 'matched' as const, terms: ['구역'] },
+      },
+    ];
+    const thread: ChatThread = {
+      id: 'thread_followup', caseId: curCase.id, title: '합성 MedDRA 대화', updatedAt: '', messages: initialMessages,
+    };
+    const calls: string[] = [];
+    vi.spyOn(bridge, 'getMeddraStatusSafe').mockResolvedValue({ koCount: 2, enCount: 0, totalCount: 2 });
+    vi.spyOn(bridge, 'searchMeddraSafe').mockImplementation(async (query: string) => {
+      calls.push(query);
+      return meddraRows.filter((row) => row.term.includes(query) || row.code === query);
+    });
+    const commitMessagesToThread = vi.fn();
+    const { result } = setup({
+      curCase,
+      chatThreadsRef: { current: [thread] },
+      activeThreadIdRef: { current: thread.id },
+      commitMessagesToThread,
+    });
+
+    await act(async () => {
+      await result.current.handleSendChat('오심은?', []);
+    });
+    expect(calls[0]).toBe('오심');
+    const aiMessages = commitMessagesToThread.mock.calls
+      .flatMap((call) => call[1] as Array<{ sender: string; meddraLookup?: { terms: string[] } }>)
+      .filter((message) => message.sender === 'ai');
+    const firstAi = aiMessages[aiMessages.length - 1];
+    expect(firstAi?.meddraLookup?.terms).toEqual(['오심']);
+
+    thread.messages = [
+      ...initialMessages,
+      ...commitMessagesToThread.mock.calls.flatMap((call) => call[1] as typeof initialMessages),
+    ];
+    calls.length = 0;
+    await act(async () => {
+      await result.current.handleSendChat('구역 찾아봐', []);
+    });
+    expect(calls[0]).toBe('구역');
+  });
+
+  test('does not inherit a lookup across a report switch, new conversation, or edited message', async () => {
+    const curCase = makeCase();
+    const oldThread: ChatThread = {
+      id: 'thread_other_case', caseId: 'other_case', title: '', updatedAt: '',
+      messages: [{
+        id: 'a1', sender: 'ai', text: '로컬 MedDRA DB 조회 결과', meta: '로컬 MedDRA 조회',
+        meddraLookup: { outcome: 'matched', terms: ['구역'] },
+      }],
+    };
+    const search = vi.spyOn(bridge, 'searchMeddraSafe').mockResolvedValue([]);
+    vi.spyOn(bridge, 'getMeddraStatusSafe').mockResolvedValue({ koCount: 2, enCount: 0, totalCount: 2 });
+
+    const switched = setup({
+      curCase,
+      chatThreadsRef: { current: [oldThread] },
+      activeThreadIdRef: { current: oldThread.id },
+    });
+    await act(async () => {
+      await switched.result.current.handleSendChat('오심은?', []);
+    });
+    expect(search).not.toHaveBeenCalled();
+    switched.unmount();
+
+    const sameCaseThread: ChatThread = {
+      id: 'thread_same_case', caseId: curCase.id, title: '', updatedAt: '',
+      messages: [{
+        id: 'a1', sender: 'ai', text: '로컬 MedDRA DB 조회 결과', meta: '로컬 MedDRA 조회',
+        meddraLookup: { outcome: 'matched', terms: ['구역'] },
+      }],
+    };
+    const edited = setup({
+      curCase,
+      chatThreadsRef: { current: [sameCaseThread] },
+      activeThreadIdRef: { current: sameCaseThread.id },
+    });
+    await act(async () => {
+      await edited.result.current.handleSendChat('오심은?', [], [], [], { editedMessageId: 'a1' });
+    });
+    expect(search).not.toHaveBeenCalled();
+  });
+});

@@ -79,6 +79,8 @@ Data is stored locally. The default workspace is `Documents/ADR_Workspace/.adr-n
 
 ## Usage
 
+After a MedDRA lookup, a short follow-up in the same conversation such as `오심은?` or `구역 찾아봐` inherits the lookup context and searches the new term in the local database. A new conversation, another report, an edited previous message, or a topic change does not inherit the prior lookup.
+
 The core flow is **Write → Proofread → Review**. With a synthetic example:
 
 1. **Write**: write a synthetic note, e.g. "Rash appeared after taking synthetic drug A."

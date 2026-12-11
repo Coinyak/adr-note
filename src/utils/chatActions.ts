@@ -1,4 +1,4 @@
-import type { AdrCase, ChatChoicePrompt, ChatFieldJump, ChatMessage, CustomRule } from '../types/adr';
+import type { AdrCase, ChatChoicePrompt, ChatFieldJump, ChatMessage, CustomRule, MeddraChatRecord } from '../types/adr';
 import { getTodayIsoLocal, isEndBeforeStart } from './dateValidation';
 import { isDateValueEmpty, resolveDateField, type DateField, type DateRowKind } from './dateGaps';
 
@@ -6,6 +6,7 @@ export interface LocalChatAction {
   reply: string;
   meta: string;
   fieldJumps?: ChatFieldJump[];
+  meddra?: MeddraChatRecord;
 }
 
 const VAGUE_CLEANUP_TARGET = /(?:이거|이걸|이\s*건|이\s*내용|이\s*자료|이\s*사례|이\s*문서|이\s*보고서)/;
@@ -725,6 +726,19 @@ function isMeddraInstructionOnly(cleaned: string): boolean {
   );
 }
 
+const MEDDRA_CLINICAL_COMMA_QUALIFIER_RE =
+  /(?:^|\s)(?:R\/O|Rt|Lt|b\/l|본원|OS|OL|f\/u|s\/p|C\/C)\b/i;
+
+/** 번호 목록의 "구역, 오심"은 나누되 "LDDD, R/O Lt L5 radiculopathy" 같은 임상 표기는 보존한다. */
+function splitMeddraListTerms(value: string): string[] {
+  if (!/[,;·]/.test(value)) return [value];
+  const parts = value.split(/[,;·]+/).map((part) => part.trim()).filter(Boolean);
+  if (parts.length < 2) return [value];
+  const safeToSplit = parts.every((part) =>
+    part.length <= 24 && !MEDDRA_CLINICAL_COMMA_QUALIFIER_RE.test(part));
+  return safeToSplit ? parts : [value];
+}
+
 /**
  * Extracts clinical terms from a MedDRA chat query, supporting numbered/bulleted lists,
  * single-line comma-separated items, or falling back to the current report's ADR/dx rows.
@@ -756,19 +770,22 @@ export function extractMeddraLookupTerms(
     const sourceLines = firstNumberedIdx >= 0 ? lines.slice(firstNumberedIdx) : lines;
     for (const line of sourceLines) {
       const cleaned = stripMeddraBoilerplate(line);
-      if (!isMeddraInstructionOnly(cleaned)) {
-        push(cleaned);
-      }
+      if (isMeddraInstructionOnly(cleaned)) continue;
+      // 번호 목록 안에서 쉼표로 나열한 용어도 각각 조회한다.
+      for (const part of splitMeddraListTerms(cleaned)) push(part);
     }
   } else if (lines.length === 1) {
-    const cleaned = stripMeddraBoilerplate(lines[0]);
-    if (!isMeddraInstructionOnly(cleaned)) {
-      const parts = cleaned.split(/[,;·]+|\s+\/\s+/);
-      if (parts.length > 1) {
-        for (const part of parts) push(part);
-      } else {
-        push(cleaned);
-      }
+    // "구역 메드라 코드, 오심 메드라 코드 알려줘"처럼 한 줄에 코드 요청이 반복되면
+    // 보일러플레이트를 지우기 전에 쉼표로 나눠야 두 번째 용어가 사라지지 않는다.
+    const rawParts = lines[0]
+      .split(/\s+\/\s+/)
+      .flatMap((part) => splitMeddraListTerms(part))
+      .map((part) => part.trim())
+      .filter(Boolean);
+    const parts = rawParts.length > 1 ? rawParts : [lines[0]];
+    for (const part of parts) {
+      const cleaned = stripMeddraBoilerplate(part);
+      if (!isMeddraInstructionOnly(cleaned)) push(cleaned);
     }
   }
 
@@ -790,4 +807,126 @@ export function extractMeddraLookupTerms(
   }
 
   return { terms: [], fromCurrentCase: false };
+}
+
+const MEDDRA_FOLLOWUP_TOPIC_CHANGE_RE =
+  /(?:원인|왜|어떻게|차이|비교|의미|설명|해석|관련|위험|치료|대처|기전|병태|예후|진단|감별|가능성|영향|적절|권고|문헌|근거|용량|복용|투여|부작용|이상반응)/;
+const MEDDRA_FOLLOWUP_GENERIC_TERM_RE =
+  /^(?:이거|이것|그거|그것|저거|저것|이건|그건|뭐|무엇|어떤|이\s*검사|이\s*약|그\s*약)$/;
+const MEDDRA_FOLLOWUP_REQUEST_SUFFIX_RE =
+  /\s*(?:을|를|이|가|은|는|의|에|에서|으로|로|도|좀)?\s*(?:찾아\s*(?:봐|봐줘|줘|주세요|주십시오)?|조회\s*(?:해\s*(?:봐|줘|주세요|주십시오)|해줘|해주세요)?|검색\s*(?:해\s*(?:봐|줘|주세요|주십시오)|해줘|해주세요)?|알려\s*(?:줘|주세요|주십시오)?|보여\s*(?:줘|주세요)?|매핑\s*(?:해\s*)?(?:줘|주세요)?|변환\s*(?:해\s*)?(?:줘|주세요)?|뭐야|뭔가요|무엇인가요|어때|코드)?\s*[?？!.]*$/;
+
+/**
+ * 직전 MedDRA 조회를 이어받는 짧은 후속 질문에서 새 검색어만 뽑는다.
+ * "오심은?" → "오심", "구역 찾아봐" → "구역"처럼 조사와 요청 표현을 제거한다.
+ */
+export function extractMeddraFollowupTerms(text: string): string[] {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (!normalized) return [];
+  const stripped = stripMeddraBoilerplate(normalized)
+    .replace(MEDDRA_FOLLOWUP_REQUEST_SUFFIX_RE, '')
+    .replace(/[?？!.]+\s*$/, '')
+    .trim();
+  const terms = stripped
+    .split(/[,;·]+|\s+\/\s+/)
+    .map((part) => part.replace(/^(?:그리고|또|그럼|그러면)\s+/, '').trim())
+    .filter((part) => part.length >= 2 && !isMeddraInstructionOnly(part) && !MEDDRA_FOLLOWUP_GENERIC_TERM_RE.test(part));
+  return Array.from(new Set(terms)).slice(0, 30);
+}
+
+/** 직전 조회 주제를 이어받을 수 있는 짧은 용어 질문인지 판단한다. */
+export function isMeddraFollowupRequest(text: string): boolean {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (!normalized || normalized.length > 60 || /[\r\n]/.test(normalized)) return false;
+  if (isMeddraLookupRequest(normalized)) return true;
+  if (MEDDRA_FOLLOWUP_TOPIC_CHANGE_RE.test(normalized)) return false;
+  if (/(?:이거|이것|그거|그것|저거|저것|이건|그건)\s*(?:는|은|이|가|좀|도)?\s*[?？]?$/.test(normalized)) return false;
+  const terms = extractMeddraFollowupTerms(normalized);
+  if (terms.length === 0) return false;
+  const hasLookupCue = /(?:찾아|조회|검색|알려|보여|매핑|변환|코드|뭐야|뭔가요|무엇인가요|어때|궁금)/.test(normalized);
+  const particleQuestion = /(?:은|는|이|가|도)\s*[?？]\s*$/.test(normalized);
+  return hasLookupCue || particleQuestion || normalized.length <= 20;
+}
+
+function inferMeddraRecordFromMessage(message: ChatMessage): MeddraChatRecord | null {
+  if (message.meddraLookup) return message.meddraLookup;
+  const meta = message.meta || '';
+  const text = message.text || '';
+  if (/로컬 MedDRA 미임포트/.test(meta) || (/llt\.asc/.test(text) && /등록되어 있지/.test(text))) {
+    return { outcome: 'no-index', terms: [] };
+  }
+  if (/로컬 MedDRA 안내/.test(meta) || /웹 미리보기 모드에서는 로컬 MedDRA/.test(text)) {
+    return { outcome: 'unavailable', terms: [] };
+  }
+  if (/로컬 MedDRA/.test(meta) || /로컬 MedDRA DB 조회 결과/.test(text)) {
+    const noMatch = /로컬 DB 일치 항목 없음/.test(text) && !/→[^\n]*LLT\s*\d/.test(text);
+    return { outcome: noMatch ? 'no-match' : 'matched', terms: [] };
+  }
+  return null;
+}
+
+function meddraExplainReply(record: MeddraChatRecord | null): { reply: string; meta: string } {
+  const terms = record?.terms?.filter(Boolean) ?? [];
+  const termText = terms.length > 0 ? `검색어: ${terms.join(', ')}\n` : '';
+  if (!record) {
+    return {
+      reply: '이 대화에서 로컬 MedDRA 조회가 실행된 기록을 찾지 못했습니다. 증상이나 질환명과 함께 `메드라 코드 알려줘`처럼 요청하면 로컬 DB 조회를 실행합니다.',
+      meta: '로컬 MedDRA 실행 안내',
+    };
+  }
+  if (record.outcome === 'no-index') {
+    return {
+      reply: '직전 MedDRA 조회는 로컬 DB에 공식 `llt.asc`가 등록되어 있지 않아 검색을 실행하지 못했습니다.\n상단 `[참고자료 · 사전 → MedDRA]`에서 한국어/영문 `llt.asc`를 임포트한 뒤 다시 요청해 주세요.',
+      meta: '로컬 MedDRA 실행 안내',
+    };
+  }
+  if (record.outcome === 'unavailable') {
+    return {
+      reply: '직전 MedDRA 조회는 웹 미리보기 환경이라 로컬 SQLite에 접근하지 못해 실행되지 않았습니다. 데스크톱 앱에서 다시 요청해 주세요.',
+      meta: '로컬 MedDRA 실행 안내',
+    };
+  }
+  if (record.outcome === 'no-match') {
+    return {
+      reply: `직전 MedDRA 조회는 실행됐지만 로컬 DB에서 일치 항목을 찾지 못했습니다.\n${termText}용어를 더 짧게 줄이거나 공식 한국어/영문 LLT 표기로 다시 조회해 주세요.`,
+      meta: '로컬 MedDRA 실행 안내',
+    };
+  }
+  return {
+    reply: `직전 MedDRA 조회는 실행되어 결과가 있었습니다.\n${termText}결과가 보이지 않으면 어떤 용어의 결과가 빠졌는지 알려 주세요.`,
+    meta: '로컬 MedDRA 실행 안내',
+  };
+}
+
+export type MeddraFollowUp =
+  | { kind: 'lookup'; terms: string[] }
+  | { kind: 'explain'; reply: string; meta: string };
+
+/**
+ * 같은 보고서·대화의 직전 조회를 이어받을지 결정한다.
+ * 새 대화, 다른 보고서, 이전 메시지 편집, 주제 전환 질문에는 앞선 조회를 상속하지 않는다.
+ */
+export function resolveMeddraFollowUp(
+  text: string,
+  messages: readonly ChatMessage[],
+  options: { sameCase: boolean; edited?: boolean },
+): MeddraFollowUp | null {
+  if (!options.sameCase || options.edited) return null;
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (!normalized) return null;
+  const lastAi = [...messages].reverse().find((message) => message.sender === 'ai');
+  const record = lastAi ? inferMeddraRecordFromMessage(lastAi) : null;
+  const recentMeddra = messages.slice(-6).some((message) =>
+    Boolean(inferMeddraRecordFromMessage(message)) ||
+    (message.sender === 'user' && isMeddraTopic(message.text) && /(?:코드|조회|검색|알려|찾아)/.test(message.text)));
+  const wantsExplain =
+    /(?:왜|어째서|어떻게)[^.\n]{0,24}(?:조회|검색)[^.\n]{0,24}(?:안|못|실패|안\s*돼|안\s*되)/.test(normalized) ||
+    /(?:조회|검색)[^.\n]{0,12}(?:안\s*돼|안\s*되|실패)/.test(normalized);
+  if (wantsExplain && (recentMeddra || isMeddraTopic(normalized))) {
+    return { kind: 'explain', ...meddraExplainReply(record) };
+  }
+  if (!record) return null;
+  if (!isMeddraFollowupRequest(normalized)) return null;
+  const terms = extractMeddraFollowupTerms(normalized);
+  return terms.length > 0 ? { kind: 'lookup', terms } : null;
 }
