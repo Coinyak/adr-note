@@ -724,6 +724,8 @@ export function parseChatRuleCommand(
   if (CURRENT_PATIENT_SCOPE_RE.test(normalized) && !globalApplicability) return null;
   // '이 환자에게만' 지시는 별도의 긍정 전역 규칙 요청이 없는 한 공통 설정을 바꾸지 않는다.
   if (currentPatientOnly && !globalRuleText) return null;
+  // '이번에만'·'이번 요청에만' 일회성 지시도 별도의 전역 규칙 절이 없으면 저장하지 않는다.
+  if (THIS_REQUEST_ONLY_RE.test(normalized) && !globalRuleText) return null;
   // 전역 범위를 부정한 문장은 새 공통 규칙으로 저장하지 않는다.
   if (globalScopeNegated) return null;
   // 공통 적용 범위나 명시적 규칙 메타, 문체·형식 표현이 없으면 시간 표현만으로

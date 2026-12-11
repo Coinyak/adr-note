@@ -680,3 +680,34 @@ test('new global rules keep same-scope clauses and drop current-patient clauses'
   expect(unexpected).toEqual([]);
   await page.screenshot({ path: info.outputPath('rule-clause-scope-chat.png') });
 });
+
+test('one-time style requests leave common rules unchanged', async ({ page }, info) => {
+  const unexpected = await prepare(page);
+  await page.getByTestId('home-new-doc').click();
+  const editor = page.locator('[data-asec="detail"] .a4-editor[contenteditable="true"]');
+  await editor.fill('합성 기록: 발진 사진과 복약 시간을 확인해야 함.');
+
+  const calls = () => page.evaluate(() => (window as any).__browserTestCalls?.length ?? 0);
+  const rules = () => page.evaluate(() => {
+    const raw = localStorage.getItem('adr_note_settings_v1');
+    const saved = raw ? JSON.parse(raw) : null;
+    return saved?.reportConfig?.customRules ?? [];
+  });
+
+  for (const phrase of ['이번에만 존댓말로 써줘.', '이번 요청에만 존댓말로 써줘.']) {
+    const callsBefore = await calls();
+    await page.locator('#chatInput').fill(phrase);
+    await page.getByRole('button', { name: '보내기' }).click();
+    await expect.poll(calls).toBeGreaterThan(callsBefore);
+    expect(await rules()).toHaveLength(0);
+  }
+
+  await page.locator('#chatInput').fill('앞으로 모든 보고서는 존댓말로 작성해줘.');
+  await page.getByRole('button', { name: '보내기' }).click();
+  await expect.poll(rules).toHaveLength(1);
+  expect(await rules()).toEqual([
+    expect.objectContaining({ text: '앞으로 모든 보고서는 존댓말로 작성해줘.', enabled: true }),
+  ]);
+  expect(unexpected).toEqual([]);
+  await page.screenshot({ path: info.outputPath('one-time-style-rules-chat.png') });
+});

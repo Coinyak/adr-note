@@ -237,6 +237,20 @@ describe('local chat actions', () => {
       scope: 'global',
       text: '앞으로 모든 보고서에서 환자 이름은 쓰지 말고',
     });
+    // '이번에만'·'이번 요청에만' 일회성 문체 지시는 공통 규칙이 아니다.
+    expect(parseChatRuleCommand('이번에만 존댓말로 써줘.')).toBeNull();
+    expect(parseChatRuleCommand('이번 요청에만 존댓말로 써줘.')).toBeNull();
+    // 별도의 명시적 전역 지시가 있으면 그 절만 저장한다.
+    expect(
+      parseChatRuleCommand('이번에만 존댓말로 써줘. 앞으로 모든 보고서는 존댓말로 작성해줘.'),
+    ).toEqual({
+      scope: 'global',
+      text: '앞으로 모든 보고서는 존댓말로 작성해줘.',
+    });
+    expect(parseChatRuleCommand('앞으로 모든 보고서는 존댓말로 작성해줘.')).toEqual({
+      scope: 'global',
+      text: '앞으로 모든 보고서는 존댓말로 작성해줘.',
+    });
     // 반대로 모든 보고서에 적용할 제외 규칙은 범위 부정이 아니라 새 전역 규칙이다.
     expect(
       parseChatRuleCommand('앞으로 모든 보고서에서 환자 이름은 제외해줘', '짧게 써줘.'),
