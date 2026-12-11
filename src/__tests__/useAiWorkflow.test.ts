@@ -1262,6 +1262,66 @@ describe('MedDRA follow-up chat routing', () => {
     expect(search).not.toHaveBeenCalled();
   });
 
+  test('saves a global rule once and keeps a replay request conversational without MedDRA search', async () => {
+    const curCase = makeCase();
+    const initialMessages = [
+      { id: 'u1', sender: 'user' as const, text: '구역 메드라 코드 알려줘', meta: '' },
+      {
+        id: 'a1', sender: 'ai' as const, text: '로컬 MedDRA DB 조회 결과\n\n1. **구역** → 구역 (`LLT 10028813`)',
+        meta: '로컬 MedDRA 조회',
+        meddraLookup: { outcome: 'matched' as const, terms: ['구역'] },
+      },
+    ];
+    const thread: ChatThread = {
+      id: 'thread_rule_replay', caseId: curCase.id, title: '합성 MedDRA 대화', updatedAt: '', messages: initialMessages,
+    };
+    const searchCalls: string[] = [];
+    vi.spyOn(bridge, 'getMeddraStatusSafe').mockResolvedValue({ koCount: 2, enCount: 0, totalCount: 2 });
+    vi.spyOn(bridge, 'searchMeddraSafe').mockImplementation(async (query: string) => {
+      searchCalls.push(query);
+      return meddraRows.filter((row) => row.term.includes(query) || row.code === query);
+    });
+    vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: { reply: '합성 응답입니다.', providerUsed: 'stub', phiMasked: false },
+    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    const updateReportConfig = vi.fn();
+    const { result } = setup({
+      curCase,
+      chatThreadsRef: { current: [thread] },
+      activeThreadIdRef: { current: thread.id },
+      updateReportConfig,
+    });
+
+    await act(async () => {
+      await result.current.handleSendChat('앞으로 모든 보고서는 존댓말로 해줘', []);
+    });
+    expect(searchCalls).toEqual([]);
+    expect(updateReportConfig).toHaveBeenCalledTimes(1);
+    const savedConfig = updateReportConfig.mock.calls[0][0] as ReportConfig;
+    expect(savedConfig.customRules).toEqual(expect.arrayContaining([
+      expect.objectContaining({ text: '앞으로 모든 보고서는 존댓말로 해줘', enabled: true }),
+    ]));
+
+    await act(async () => {
+      await result.current.handleSendChat('이전 답변 다시 보여줘', []);
+    });
+    expect(searchCalls).toEqual([]);
+    expect(updateReportConfig).toHaveBeenCalledTimes(1);
+
+    // 같은 자리에서 용어 질문은 여전히 새 용어를 조회한다.
+    await act(async () => {
+      await result.current.handleSendChat('오심은?', []);
+    });
+    expect(searchCalls[0]).toBe('오심');
+
+    searchCalls.length = 0;
+    await act(async () => {
+      await result.current.handleSendChat('구역 찾아봐', []);
+    });
+    expect(searchCalls[0]).toBe('구역');
+  });
+
   test('sends both terms of an explicit multi-term request even after a prior lookup', async () => {
     const curCase = makeCase();
     const initialMessages = [

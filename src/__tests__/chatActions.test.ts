@@ -313,6 +313,17 @@ describe('MedDRA follow-up routing', () => {
     expect(resolveMeddraFollowUp('본문 요약해줘', messages, { sameCase: true })).toBeNull();
   });
 
+  test('does not decide a lookup from shortness alone for rules or replay requests', () => {
+    const messages = [lookupMessage()];
+    expect(isMeddraFollowupRequest('앞으로 모든 보고서는 존댓말로 해줘')).toBe(false);
+    expect(isMeddraFollowupRequest('이전 답변 다시 보여줘')).toBe(false);
+    expect(resolveMeddraFollowUp('앞으로 모든 보고서는 존댓말로 해줘', messages, { sameCase: true })).toBeNull();
+    expect(resolveMeddraFollowUp('이전 답변 다시 보여줘', messages, { sameCase: true })).toBeNull();
+    // 같은 자리에서 실제 용어 질문은 계속 새 용어 조회로 이어진다.
+    expect(resolveMeddraFollowUp('오심은?', messages, { sameCase: true })).toEqual({ kind: 'lookup', terms: ['오심'] });
+    expect(resolveMeddraFollowUp('구역 찾아봐', messages, { sameCase: true })).toEqual({ kind: 'lookup', terms: ['구역'] });
+  });
+
   test('lets an explicit multi-term lookup bypass the prior-context term extractor', () => {
     const messages = [lookupMessage()];
     // 명시적 조회 요청은 일반 MedDRA 경로가 두 검색어를 모두 추출하도록 후속 상속을 끊는다.

@@ -816,6 +816,9 @@ const MEDDRA_FOLLOWUP_GENERIC_TERM_RE =
 // 감사·요약·작성 요청은 직전 조회의 용어 질문이 아니라 각자의 일반 채팅 경로로 보낸다.
 const MEDDRA_FOLLOWUP_GENERAL_REQUEST_RE =
   /(?:고마워|고맙습니다|감사|알겠|이해했|요약|정리|작성|써\s*줘|번역|다시\s*해|취소|그만)/;
+// 이전 답변·메시지를 다시 보여 달라는 요청도 MedDRA 용어 조회가 아니다.
+const MEDDRA_FOLLOWUP_REPLAY_RE =
+  /(?:(?:이전|직전|앞|위|방금|아까)\s*(?:답변|응답|메시지|내용)|다시\s*(?:보여|말해|설명|요약|출력|읽어)|답변\s*(?:다시|보여))/;
 const MEDDRA_FOLLOWUP_REQUEST_SUFFIX_RE =
   /\s*(?:을|를|이|가|은|는|의|에|에서|으로|로|도|좀)?\s*(?:찾아\s*(?:봐|봐줘|줘|주세요|주십시오)?|조회\s*(?:해\s*(?:봐|줘|주세요|주십시오)|해줘|해주세요)?|검색\s*(?:해\s*(?:봐|줘|주세요|주십시오)|해줘|해주세요)?|알려\s*(?:줘|주세요|주십시오)?|보여\s*(?:줘|주세요)?|매핑\s*(?:해\s*)?(?:줘|주세요)?|변환\s*(?:해\s*)?(?:줘|주세요)?|뭐야|뭔가요|무엇인가요|어때|코드)?\s*[?？!.]*$/;
 
@@ -842,14 +845,20 @@ export function isMeddraFollowupRequest(text: string): boolean {
   const normalized = text.replace(/\s+/g, ' ').trim();
   if (!normalized || normalized.length > 60 || /[\r\n]/.test(normalized)) return false;
   if (isMeddraLookupRequest(normalized)) return true;
+  // 규칙 저장 명령과 대화 재생 요청은 짧더라도 MedDRA 용어 질문이 아니다.
+  if (parseChatRuleCommand(normalized)) return false;
+  if (MEDDRA_FOLLOWUP_REPLAY_RE.test(normalized)) return false;
   if (MEDDRA_FOLLOWUP_GENERAL_REQUEST_RE.test(normalized)) return false;
   if (MEDDRA_FOLLOWUP_TOPIC_CHANGE_RE.test(normalized)) return false;
   if (/(?:이거|이것|그거|그것|저거|저것|이건|그건)\s*(?:는|은|이|가|좀|도)?\s*[?？]?$/.test(normalized)) return false;
   const terms = extractMeddraFollowupTerms(normalized);
   if (terms.length === 0) return false;
-  const hasLookupCue = /(?:찾아|조회|검색|알려|보여|매핑|변환|코드|뭐야|뭔가요|무엇인가요|어때|궁금)/.test(normalized);
+  const hasLookupCue = /(?:찾아|조회|검색|알려|매핑|변환|코드|뭐야|뭔가요|무엇인가요|어때|궁금)/.test(normalized);
   const particleQuestion = /(?:은|는|이|가|도)\s*[?？]\s*$/.test(normalized);
-  return hasLookupCue || particleQuestion || normalized.length <= 20;
+  // 조사 질문·단일 용어 물음표처럼 명시적인 질문 형태만 인정한다. 문장이 짧다는
+  // 이유만으로 조회로 보내면 규칙·대화 요청까지 MedDRA 검색으로 흡수된다.
+  const bareTermQuestion = /^[^\s?!.]{2,20}\s*[?？]$/.test(normalized);
+  return hasLookupCue || particleQuestion || bareTermQuestion;
 }
 
 function inferMeddraRecordFromMessage(message: ChatMessage): MeddraChatRecord | null {
