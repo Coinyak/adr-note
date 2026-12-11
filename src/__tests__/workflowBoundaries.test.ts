@@ -397,3 +397,42 @@ test('single and bulk proposals reopen the denial when targetDrug is absent', ()
  const bulk = applyAllStructuredProposals({ ...base, pendingProposals: [extra, proposal] });
  expect(reconcileCaseClarifications(base, bulk, appliedClarificationAnswerIds(base, bulk)).editQuestionItems?.[0].status).toBe('reopened');
 });
+
+test('reopens a drug-existence denial but keeps a causality-only exclusion', () => {
+ const denied = createBlankCase();
+ denied.detail = '합성약 A 투여 후 발진. 병용약 B 없음.';
+ denied.suspectRows = [{ drug: '합성약 A', startDate: '', endDate: '' }] as typeof denied.suspectRows;
+ denied.adrRows = [{ term: '발진', startDate: '2026-12-01', endDate: '', sae: '비중대' }] as typeof denied.adrRows;
+ denied.editQuestionItems = [{
+  id: 'alt', question: '발진의 다른 원인으로 병용약 B가 있나요?', options: [],
+  slot: 'alternative_cause', targetAdr: '발진',
+  selectedOption: '병용약 B 없음',
+  status: 'answered', resolved: true,
+ }];
+ const deniedWithB = { ...denied, concomRows: [{ drug: '병용약 B' }] as typeof denied.concomRows };
+ // 존재를 부정한 답변은 B가 새로 생기면서 답변 근거가 실제로 달라진다.
+ const deniedApplied = appliedClarificationAnswerIds(denied, deniedWithB);
+ expect(deniedApplied).toHaveLength(1);
+ expect(reconcileCaseClarifications(denied, deniedWithB, deniedApplied).editQuestionItems?.[0].status).toBe('reopened');
+
+ // 이미 B를 복용한 사실을 인정하고 원인에서만 배제한 답변은 존재 근거가 바뀌지 않는다.
+ const excluded = createBlankCase();
+ excluded.detail = '합성약 A 투여 후 발진. 병용약 B는 복용했으나 발진 원인에서는 배제함.';
+ excluded.suspectRows = [{ drug: '합성약 A', startDate: '', endDate: '' }] as typeof excluded.suspectRows;
+ excluded.concomRows = [{ drug: '병용약 B' }] as typeof excluded.concomRows;
+ excluded.adrRows = [{ term: '발진', startDate: '2026-12-01', endDate: '', sae: '비중대' }] as typeof excluded.adrRows;
+ excluded.editQuestionItems = [{
+  id: 'alt', question: '발진의 다른 원인으로 병용약 B가 있나요?', options: [],
+  slot: 'alternative_cause', targetAdr: '발진',
+  selectedOption: '복용했으나 발진 원인에서는 배제함',
+  status: 'answered', resolved: true,
+ }];
+ const excludedWithC = {
+  ...excluded,
+  concomRows: [{ drug: '병용약 B' }, { drug: '병용약 C' }] as typeof excluded.concomRows,
+ };
+ // 무관한 C 추가는 B의 존재 근거를 바꾸지 않으므로 적용 답변으로 잡히지 않는다.
+ expect(appliedClarificationAnswerIds(excluded, excludedWithC)).toEqual([]);
+ expect(reconcileCaseClarifications(excluded, excludedWithC).editQuestionItems?.[0].status).toBe('answered');
+ expect(reconcileCaseClarifications(excluded, excludedWithC, []).editQuestionItems?.[0].status).toBe('answered');
+});

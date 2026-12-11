@@ -164,6 +164,13 @@ describe('local chat actions', () => {
     expect(parseChatRuleCommand('앞으로 합성약 A는 복용하지 말라고 교육해줘.')).toBeNull();
     expect(parseChatRuleCommand('앞으로 합성약 A는 계속 복용하라고 안내해줘.')).toBeNull();
     expect(parseChatRuleCommand('앞으로 합성약 A 복용 시간을 기록해줘.')).toBeNull();
+    // '앞으로'는 시간 범위이고, '이 환자'는 적용 범위가 아니다.
+    expect(parseChatRuleCommand('이 환자의 발진 사진도 앞으로 기록해줘')).toBeNull();
+    // 반대로 명시적인 모든 보고서 범위의 문체 변경은 공통 규칙이다.
+    expect(parseChatRuleCommand('앞으로 모든 보고서는 존댓말로 해줘')).toEqual({
+      scope: 'global',
+      text: '앞으로 모든 보고서는 존댓말로 해줘',
+    });
   });
 
   test('lists report-scoped temporary rules separately in active rule queries', () => {

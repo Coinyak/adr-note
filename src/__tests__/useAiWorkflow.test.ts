@@ -1160,14 +1160,21 @@ describe('useAiWorkflow', () => {
     });
     expect(updateReportConfig).not.toHaveBeenCalled();
 
+    // 현재 환자에 대한 기록 지시는 시간 범위가 '앞으로'여도 공통 규칙이 아니다.
     await act(async () => {
-      await result.current.handleSendChat('앞으로 모든 보고서에서 검토의견은 존댓말로 작성해줘', []);
+      await result.current.handleSendChat('이 환자의 발진 사진도 앞으로 기록해줘', []);
+    });
+    expect(updateReportConfig).not.toHaveBeenCalled();
+
+    // 명시적인 모든 보고서 범위의 문체 변경은 실제 설정 저장으로 이어진다.
+    await act(async () => {
+      await result.current.handleSendChat('앞으로 모든 보고서는 존댓말로 해줘', []);
     });
     expect(updateReportConfig).toHaveBeenCalledTimes(1);
     const nextConfig = updateReportConfig.mock.calls[0][0] as ReportConfig;
     expect(nextConfig.customRules).toEqual(expect.arrayContaining([
       expect.objectContaining({
-        text: '앞으로 모든 보고서에서 검토의견은 존댓말로 작성해줘',
+        text: '앞으로 모든 보고서는 존댓말로 해줘',
         enabled: true,
       }),
     ]));

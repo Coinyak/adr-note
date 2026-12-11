@@ -465,3 +465,33 @@ test('review confirmation keeps judgment requests open and runs one read-only ev
   expect(unexpected).toEqual([]);
   await page.screenshot({ path: info.outputPath('review-judgment-request.png') });
 });
+
+test('current-patient instruction stays local while an all-report style request is saved once', async ({ page }, info) => {
+  const unexpected = await prepare(page);
+  await page.getByTestId('home-new-doc').click();
+  const editor = page.locator('[data-asec="detail"] .a4-editor[contenteditable="true"]');
+  await editor.fill('합성 기록: 발진 사진과 복약 시간을 확인해야 함.');
+
+  const calls = () => page.evaluate(() => (window as any).__browserTestCalls?.length ?? 0);
+  const rules = () => page.evaluate(() => {
+    const raw = localStorage.getItem('adr_note_settings_v1');
+    const saved = raw ? JSON.parse(raw) : null;
+    return saved?.reportConfig?.customRules ?? [];
+  });
+
+  // '앞으로'가 붙어도 현재 환자에 대한 기록 지시는 공통 규칙이 아니다.
+  await page.locator('#chatInput').fill('이 환자의 발진 사진도 앞으로 기록해줘');
+  await page.getByRole('button', { name: '보내기' }).click();
+  await expect.poll(calls).toBeGreaterThan(0);
+  expect(await rules()).toHaveLength(0);
+
+  // 명시적인 모든 보고서 범위의 문체 변경은 한 번만 실제 설정에 저장된다.
+  await page.locator('#chatInput').fill('앞으로 모든 보고서는 존댓말로 해줘');
+  await page.getByRole('button', { name: '보내기' }).click();
+  await expect.poll(rules).toHaveLength(1);
+  expect(await rules()).toEqual([
+    expect.objectContaining({ text: '앞으로 모든 보고서는 존댓말로 해줘', enabled: true }),
+  ]);
+  expect(unexpected).toEqual([]);
+  await page.screenshot({ path: info.outputPath('rule-scope-chat.png') });
+});

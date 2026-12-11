@@ -561,6 +561,15 @@ const CLINICAL_PASTE_CUE_RE =
 // 공통 작성 규칙으로 저장된다. 규칙·문체를 직접 가리키는 표현만 메타로 본다.
 const EXPLICIT_RULE_META_RE =
   /(?:규칙|지침|스타일|가이드|문체|어조|말투|존댓말|반말|평서체|보고체|개조식|서술형)/;
+// '앞으로'는 시간 범위이고, 공통 적용 범위는 '모든 보고서'·'공통' 같은 표현이 정한다.
+const GLOBAL_APPLICABILITY_RE =
+  /(?:모든|전체|공통)\s*(?:보고서|문서|사례|규칙|지침|스타일)/;
+// 현재 환자·사례에 대한 기록 지시는 공통 규칙의 적용 범위가 아니다.
+const CURRENT_PATIENT_SCOPE_RE =
+  /(?:이|현재|해당|본)\s*(?:환자|사례|분|케이스)/;
+// 공통 규칙으로 저장할 수 있는 문체·형식 표현.
+const RULE_STYLE_CUE_RE =
+  /(?:존댓말|반말|문체|어조|말투|평서체|보고체|개조식|서술형|표기|간결|요약|분량|길이|형식|서식)/;
 
 /**
  * Classifies whether a short chat directive sets a report-only temporary rule,
@@ -600,6 +609,19 @@ export function parseChatRuleCommand(
     PROMOTE_VERB_RE.test(normalized)
   ) {
     return { scope: 'global', text: cleanLastReportRule, promotedFromReport: true };
+  }
+
+  // 현재 환자에 대한 기록·사진·교육 지시는 '앞으로'가 붙어도 공통 규칙이 아니다.
+  const globalApplicability = GLOBAL_APPLICABILITY_RE.test(normalized);
+  if (CURRENT_PATIENT_SCOPE_RE.test(normalized) && !globalApplicability) return null;
+  // 공통 적용 범위나 명시적 규칙 메타, 문체·형식 표현이 없으면 시간 표현만으로
+  // 전역 규칙을 만들지 않는다.
+  if (
+    !globalApplicability &&
+    !/(?:규칙|지침|스타일|가이드)/.test(normalized) &&
+    !RULE_STYLE_CUE_RE.test(normalized)
+  ) {
+    return null;
   }
 
   if (GLOBAL_RULE_INTENT_RE.test(normalized)) {

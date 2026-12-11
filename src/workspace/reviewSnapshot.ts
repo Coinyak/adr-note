@@ -74,6 +74,33 @@ function alternativeCauseTarget(q: EditQuestionItem, c: AdrCase): string | undef
 }
 
 /**
+ * 대체원인 답변을 '약물이 없다'와 '약물은 있으나 원인이 아니다'로 구분한다.
+ * 존재 부정은 표에 약물이 생기면 답변 근거가 달라지지만, 인과성 부정은 약물
+ * 존재를 이미 전제하므로 무관한 약물 추가로 다시 열지 않는다.
+ */
+function alternativeCauseAnswerKind(
+  q: EditQuestionItem,
+): 'absent' | 'present_excluded' | 'present_cause' | null {
+  const structured = q.answerValue?.kind === 'alternative_cause' ? q.answerValue.value : undefined;
+  if (structured === 'none') return 'absent';
+  if (structured === 'other_drug') return 'present_cause';
+  if (structured) return null;
+  const text = (q.selectedOption ?? '').normalize('NFKC');
+  if (!text) return null;
+  const causalExclusion =
+    /(?:배제|원인\s*(?:아님|아니|에서\s*제외)|인과(?:성)?\s*(?:없|아님)|관련\s*없|대체\s*원인\s*아님)/.test(text);
+  const presence =
+    /(?:복용|투여|처방|섭취)\s*(?:했|하였|함|중)|복용\s*중|있(?:었|음|으나|지만)/.test(text);
+  if (causalExclusion && presence) return 'present_excluded';
+  if (/(?:없|미복용|복용\s*하지\s*않|복용\s*안|투여\s*하지\s*않|투여\s*안|섭취\s*하지\s*않)/.test(text)) {
+    return 'absent';
+  }
+  if (causalExclusion) return 'present_excluded';
+  if (/(?:병용|다른\s*약|약물)/.test(text)) return 'present_cause';
+  return null;
+}
+
+/**
  * 적용된 답변이 리뷰 결과와 실제로 같은 값을 가리키는지 확인한다.
  * `false`는 최종 문서가 답변과 충돌한다는 뜻이므로 질문을 다시 연다.
  * `null`은 비교할 문서 대상이 없어 기존처럼 답변을 유지한다.
@@ -110,20 +137,15 @@ export function clarificationAnswerMatchesCase(q: EditQuestionItem, c: AdrCase):
   if (q.slot === 'alternative_cause') {
     // 답변이 문서의 대체원인 상태와 맞는지 비교한다. 대상 약물을 특정할 수 없으면
     // null을 돌려 호출부가 기존 행 변경 감지로 판단하게 한다.
-    const value = q.answerValue?.kind === 'alternative_cause'
-      ? q.answerValue.value
-      : /없|아니|배제|no\b/i.test(q.selectedOption ?? '')
-        ? 'none'
-        : /병용|다른\s*약|약물/.test(q.selectedOption ?? '')
-          ? 'other_drug'
-          : null;
-    if (!value) return null;
+    const kind = alternativeCauseAnswerKind(q);
+    if (!kind) return null;
     const target = alternativeCauseTarget(q, c);
     if (!target) return null;
     const exists = [...c.suspectRows, ...c.concomRows].some(row => drugNamesMatch(row.drug, target));
-    if (value === 'none') return !exists;
-    if (value === 'other_drug') return exists;
-    return null;
+    if (kind === 'absent') return !exists;
+    // 약물 존재를 인정하고 원인에서만 배제한 답변은 표의 다른 약물 존재와 충돌하지 않는다.
+    if (kind === 'present_excluded') return true;
+    return exists;
   }
   if (q.slot === 'sae' && q.targetAdr) {
     const row = findUniqueRow(c.adrRows, q.targetAdr);
