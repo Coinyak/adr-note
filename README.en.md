@@ -79,7 +79,7 @@ Data is stored locally. The default workspace is `Documents/ADR_Workspace/.adr-n
 
 ## Usage
 
-Ask the AI assistant to assess a clarification question from the current report, for example `판단 좀 해줘` or `이 질문은 네가 판단해줘`. The request is not stored as an answer; it runs one read-only assessment using the current report's evidence. Enter confirmed content separately, such as `담당의가 평가함`. A new adverse-event row without an SAE selection shows `SAE 미확인` in the review summary.
+Ask the AI assistant to assess a clarification question from the current report, for example `판단 좀 해줘`, `이 질문은 네가 판단해줘`, `이 질문 어떻게 답해야 해?`, or `지침을 보고 판단해줘`. The request is not stored as an answer; it runs one read-only assessment using the current report's evidence. Enter confirmed content separately, such as `담당의가 평가함`. A clinical instruction in general chat, such as `앞으로 합성약 A 복용 시간을 기록해줘`, is not saved as a common writing rule. A new adverse-event row without an SAE selection shows `SAE 미확인` in the review summary.
 
 The core flow is **Write → Proofread → Review**. With a synthetic example:
 

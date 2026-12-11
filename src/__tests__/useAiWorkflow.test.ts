@@ -1146,4 +1146,30 @@ describe('useAiWorkflow', () => {
     });
     expect(fetchEvidenceForCase).toHaveBeenCalled();
   });
+
+  test('does not save a clinical instruction as a common rule but keeps an explicit global style rule', async () => {
+    vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: { reply: '합성 응답입니다.', providerUsed: 'stub', phiMasked: false },
+    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    const updateReportConfig = vi.fn();
+    const { result } = setup({ updateReportConfig });
+
+    await act(async () => {
+      await result.current.handleSendChat('앞으로 합성약 A 복용 시간을 기록해줘', []);
+    });
+    expect(updateReportConfig).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await result.current.handleSendChat('앞으로 모든 보고서에서 검토의견은 존댓말로 작성해줘', []);
+    });
+    expect(updateReportConfig).toHaveBeenCalledTimes(1);
+    const nextConfig = updateReportConfig.mock.calls[0][0] as ReportConfig;
+    expect(nextConfig.customRules).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        text: '앞으로 모든 보고서에서 검토의견은 존댓말로 작성해줘',
+        enabled: true,
+      }),
+    ]));
+  });
 });

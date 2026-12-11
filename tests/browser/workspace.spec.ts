@@ -411,6 +411,16 @@ test('review confirmation keeps judgment requests open and runs one read-only ev
   await expect(dialog).toBeHidden();
   await expect.poll(() => savedStatus('발현일')).toBe('open');
 
+  // 답변 방법을 묻는 표현도 답변으로 저장하지 않고 읽기 전용 평가로 보낸다.
+  await reviewButton.click();
+  dialog = page.getByRole('dialog', { name: '리뷰 전 확인' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel('발진의 발현일은 언제인가요? 직접 입력').fill('이 질문 어떻게 답해야 해?');
+  await dialog.getByLabel('발진의 발현일은 언제인가요? 직접 입력').press('Enter');
+  await expect.poll(calls).toBe(2);
+  await expect(dialog).toBeHidden();
+  await expect.poll(() => savedStatus('발현일')).toBe('open');
+
   // 다시 열어 날짜를 정상 답변으로 저장하면 다음 질문이 나타난다.
   await reviewButton.click();
   dialog = page.getByRole('dialog', { name: '리뷰 전 확인' });
@@ -423,7 +433,17 @@ test('review confirmation keeps judgment requests open and runs one read-only ev
   // 평가 지침 질문의 판단 요청도 답변으로 저장하지 않는다.
   await dialog.getByLabel('사용한 평가 지침은 무엇인가요? 직접 입력').fill('이 질문은 네가 판단해줘');
   await dialog.getByLabel('사용한 평가 지침은 무엇인가요? 직접 입력').press('Enter');
-  await expect.poll(calls).toBe(2);
+  await expect.poll(calls).toBe(3);
+  await expect(dialog).toBeHidden();
+  await expect.poll(() => savedStatus('평가 지침')).toBe('open');
+
+  // 지침을 근거로 판단해 달라는 요청도 읽기 전용 평가로 보낸다.
+  await reviewButton.click();
+  dialog = page.getByRole('dialog', { name: '리뷰 전 확인' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel('사용한 평가 지침은 무엇인가요? 직접 입력').fill('지침을 보고 판단해줘');
+  await dialog.getByLabel('사용한 평가 지침은 무엇인가요? 직접 입력').press('Enter');
+  await expect.poll(calls).toBe(4);
   await expect(dialog).toBeHidden();
   await expect.poll(() => savedStatus('평가 지침')).toBe('open');
 
@@ -434,7 +454,7 @@ test('review confirmation keeps judgment requests open and runs one read-only ev
   await dialog.getByLabel('사용한 평가 지침은 무엇인가요? 직접 입력').fill('담당의가 평가함');
   await dialog.getByLabel('사용한 평가 지침은 무엇인가요? 직접 입력').press('Enter');
   await expect.poll(() => savedStatus('평가 지침')).toBe('answered');
-  await expect.poll(calls).toBe(2);
+  await expect.poll(calls).toBe(4);
 
   const customRuleCount = await page.evaluate(() => {
     const raw = localStorage.getItem('adr_note_settings_v1');

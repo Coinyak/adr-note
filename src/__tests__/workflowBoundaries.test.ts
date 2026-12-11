@@ -335,3 +335,65 @@ test('single and bulk structured proposal application reopen the denied alternat
  const bulkApplied = appliedClarificationAnswerIds(base, bulk);
  expect(reconcileCaseClarifications(base, bulk, bulkApplied).editQuestionItems?.[0].status).toBe('reopened');
 });
+
+test('an alternative-cause denial without targetDrug reopens when the named drug appears', () => {
+ const base = createBlankCase();
+ base.detail = '합성약 A 투여 후 발진. 병용약 B 없음.';
+ base.suspectRows = [{ drug: '합성약 A', startDate: '', endDate: '' }] as typeof base.suspectRows;
+ base.adrRows = [{ term: '발진', startDate: '2026-12-01', endDate: '', sae: '비중대' }] as typeof base.adrRows;
+ base.editQuestionItems = [
+  {
+   id: 'alt', question: '발진의 다른 원인으로 병용약 B가 있나요?', options: [],
+   slot: 'alternative_cause', targetAdr: '발진',
+   selectedOption: '병용약 B 없음', answerValue: { kind: 'alternative_cause', value: 'none' },
+   status: 'answered', resolved: true,
+  },
+  {
+   id: 'date', question: '발진 발현일?', options: [], slot: 'onset', targetAdr: '발진',
+   selectedOption: '2026-12-01', status: 'answered', resolved: true,
+  },
+ ];
+ const withB = { ...base, concomRows: [{ drug: '병용약 B' }] as typeof base.concomRows };
+ const applied = appliedClarificationAnswerIds(base, withB);
+ // 정규화가 질문 ID를 다시 만들 수 있으므로 같은 정규화 결과의 ID와 비교한다.
+ const normalizedIds = normalizeClarificationQuestions(base.editQuestionItems).map(q => q.id);
+ expect(applied).toEqual([normalizedIds[0]]);
+ expect(reconcileCaseClarifications(base, withB, applied).editQuestionItems?.map(q => q.status)).toEqual(['reopened', 'answered']);
+ // 적용 ID를 넘기지 않아도 대체원인 값 비교로 같은 충돌을 잡는다.
+ expect(reconcileCaseClarifications(base, withB).editQuestionItems?.map(q => q.status)).toEqual(['reopened', 'answered']);
+ // 무관한 병용약 C 추가와 값이 일치하는 날짜 답변은 기존 상태를 유지한다.
+ const withC = { ...base, concomRows: [{ drug: '병용약 C' }] as typeof base.concomRows };
+ expect(appliedClarificationAnswerIds(base, withC)).toEqual([]);
+ expect(reconcileCaseClarifications(base, withC).editQuestionItems?.map(q => q.status)).toEqual(['answered', 'answered']);
+});
+
+test('single and bulk proposals reopen the denial when targetDrug is absent', () => {
+ const base = createBlankCase();
+ base.detail = '합성약 A 투여 후 발진. 병용약 B 없음.';
+ base.suspectRows = [{ drug: '합성약 A', startDate: '', endDate: '', action: '용량변경없음' }] as typeof base.suspectRows;
+ base.adrRows = [{ term: '발진', startDate: '2026-12-01', endDate: '', sae: '비중대' }] as typeof base.adrRows;
+ base.editQuestionItems = [{
+  id: 'alt', question: '발진의 다른 원인으로 병용약 B가 있나요?', options: [],
+  slot: 'alternative_cause', targetAdr: '발진',
+  selectedOption: '병용약 B 없음', answerValue: { kind: 'alternative_cause' as const, value: 'none' as const },
+  status: 'answered', resolved: true,
+ }];
+ const proposal: StructuredProposal = {
+  id: 'prop_concom', kind: 'concom', label: '병용약 표', summary: '병용약 B 추가', applied: false,
+  payload: {
+   concomRows: [{
+    drug: '병용약 B', dose: '', freq: '', interval: '', startDate: '', endDate: '',
+    indication: '', action: '용량변경없음', note: '',
+   }],
+  },
+ };
+ const single = applyStructuredProposal({ ...base, pendingProposals: [proposal] }, proposal);
+ expect(reconcileCaseClarifications(base, single, appliedClarificationAnswerIds(base, single)).editQuestionItems?.[0].status).toBe('reopened');
+
+ const extra: StructuredProposal = {
+  id: 'prop_title', kind: 'title', label: '제목', summary: '제목 제안', applied: false,
+  payload: { title: '합성 제목' },
+ };
+ const bulk = applyAllStructuredProposals({ ...base, pendingProposals: [extra, proposal] });
+ expect(reconcileCaseClarifications(base, bulk, appliedClarificationAnswerIds(base, bulk)).editQuestionItems?.[0].status).toBe('reopened');
+});

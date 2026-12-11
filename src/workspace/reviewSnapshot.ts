@@ -167,7 +167,11 @@ export function clarificationAnswerMatchesCase(q: EditQuestionItem, c: AdrCase):
 export function appliedClarificationAnswerIds(previous: AdrCase, next: AdrCase): string[] {
   const stripMeddra = (rows: AdrCase['adrRows']) => rows.map(({ meddra: _meddra, meddraLabel: _label, ...rest }) => rest);
   const signature = (q: EditQuestionItem, c: AdrCase) => {
-    const drug = normalizedText(q.targetDrug);
+    // 대체원인 질문은 targetDrug가 없어도 질문 문장이 지목한 병용약을 비교 대상에 넣는다.
+    // 그렇지 않으면 병용약 B를 추가해도 답변의 서명이 그대로여서 적용 답변으로 잡히지 않는다.
+    const drug = normalizedText(q.targetDrug) ||
+      (q.slot === 'alternative_cause' ? alternativeCauseTarget(q, c) : undefined) ||
+      '';
     const adr = normalizedText(q.targetAdr);
     if (drug || adr) {
       return JSON.stringify([
@@ -219,6 +223,13 @@ export function reconcileCaseClarifications(
   questions = questions.map(q => {
     const prior = before.find(item => item.id === q.id);
     if (!prior || (prior.status !== 'answered' && prior.status !== 'unknown' && prior.status !== 'not_applicable')) return q;
+    // 대체원인 답변은 대상 약물의 존재 여부로 직접 검증한다. 적용 ID가 없어도
+    // 병용약이 새로 생기면 답과 충돌하므로 다시 연다.
+    if (q.slot === 'alternative_cause') {
+      const match = clarificationAnswerMatchesCase(prior, next);
+      if (match === false) return { ...q, status: 'reopened' as const, resolved: false };
+      if (match === true) return q;
+    }
     if (appliedIds.has(q.id)) {
       // 이번 작업이 실제로 반영한 답변은 최종 문서 값과 대조한다. 값이 같으면 유지하고,
       // 값이 충돌하면 다시 연다. 비교할 수 없는 날짜 질문은 기존 행 변경 감지에 맡긴다.
