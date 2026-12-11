@@ -582,17 +582,27 @@ const CURRENT_PATIENT_ONLY_RE =
 const RULE_CLAUSE_BOUNDARY_RE =
   /(?:[!?。！？;\n]+)|(?:\.(?=\s|$))|(?:(?:말고|지만|는데|면서|으나|거나|니까|므로|든지)(?=\s|[,.!?]|$))/g;
 
+type RuleClauseSegment = { text: string; boundary: string };
+
+const RULE_CONNECTIVE_BOUNDARY_RE = /^(?:말고|지만|는데|면서|으나|거나|니까|므로|든지)$/;
+
 // 연결어미는 앞 절의 부정 서술을 완성하므로("적용하지 말고") 경계를 앞 절 끝에 붙인다.
-function splitRuleClauses(text: string): string[] {
-  const clauses: string[] = [];
+function splitRuleClauseSegments(text: string): RuleClauseSegment[] {
+  const segments: RuleClauseSegment[] = [];
   let start = 0;
   for (const match of text.matchAll(RULE_CLAUSE_BOUNDARY_RE)) {
     const end = (match.index ?? 0) + match[0].length;
-    clauses.push(text.slice(start, end).trim());
+    const clause = text.slice(start, end).trim();
+    if (clause) segments.push({ text: clause, boundary: match[0] });
     start = end;
   }
-  clauses.push(text.slice(start).trim());
-  return clauses.filter(Boolean);
+  const tail = text.slice(start).trim();
+  if (tail) segments.push({ text: tail, boundary: '' });
+  return segments;
+}
+
+function splitRuleClauses(text: string): string[] {
+  return splitRuleClauseSegments(text).map((segment) => segment.text);
 }
 
 /**
@@ -613,23 +623,43 @@ function hasExplicitGlobalPromotion(text: string): boolean {
   });
 }
 
-/**
- * Returns the clause that states a positive all-report rule request, or null when the
- * request is negated or limited to the current patient. The returned clause is also
- * the text saved as the new global rule, so the scope decision and the stored text
- * cannot come from different clauses.
- */
-function findExplicitGlobalRuleRequestClause(text: string): string | null {
+function isPositiveGlobalRuleClause(clause: string): boolean {
   return (
-    splitRuleClauses(text).find((clause) => {
-      if (CURRENT_PATIENT_ONLY_RE.test(clause)) return false;
-      return (
-        GLOBAL_APPLICABILITY_RE.test(clause) &&
-        GLOBAL_RULE_INTENT_RE.test(clause) &&
-        !GLOBAL_SCOPE_NEGATION_RE.test(clause)
-      );
-    }) ?? null
+    !CURRENT_PATIENT_ONLY_RE.test(clause) &&
+    GLOBAL_APPLICABILITY_RE.test(clause) &&
+    GLOBAL_RULE_INTENT_RE.test(clause) &&
+    !GLOBAL_SCOPE_NEGATION_RE.test(clause)
   );
+}
+
+/**
+ * Returns the text that belongs to the explicit all-report rule request. Same-scope
+ * sentences and continuations after a connective such as "말고" are kept together;
+ * current-patient-only clauses are removed. The returned text is also what the
+ * command stores, so the scope decision and the stored text stay aligned.
+ */
+function extractExplicitGlobalRuleText(text: string): string | null {
+  const kept: string[] = [];
+  let inGlobalChain = false;
+  let previousBoundary = '';
+  for (const segment of splitRuleClauseSegments(text)) {
+    if (CURRENT_PATIENT_ONLY_RE.test(segment.text)) {
+      inGlobalChain = false;
+    } else if (isPositiveGlobalRuleClause(segment.text)) {
+      kept.push(segment.text);
+      inGlobalChain = true;
+    } else if (
+      inGlobalChain &&
+      RULE_CONNECTIVE_BOUNDARY_RE.test(previousBoundary) &&
+      !GLOBAL_SCOPE_NEGATION_RE.test(segment.text)
+    ) {
+      kept.push(segment.text);
+    } else {
+      inGlobalChain = false;
+    }
+    previousBoundary = segment.boundary;
+  }
+  return kept.length > 0 ? kept.join(' ') : null;
 }
 // 공통 규칙으로 저장할 수 있는 문체·형식 표현.
 const RULE_STYLE_CUE_RE =
@@ -674,8 +704,8 @@ export function parseChatRuleCommand(
   );
   const globalApplicability = GLOBAL_APPLICABILITY_RE.test(normalized) && !globalScopeNegated;
   const currentPatientOnly = CURRENT_PATIENT_ONLY_RE.test(normalized);
-  // 전역 적용을 판정한 절을 그대로 새 공통 규칙의 저장 문구로 쓴다.
-  const globalRuleClause = findExplicitGlobalRuleRequestClause(normalized);
+  // 전역 적용으로 판정한 문장·연결절을 함께 새 공통 규칙의 저장 문구로 쓴다.
+  const globalRuleText = extractExplicitGlobalRuleText(normalized);
   // 승격은 범위·참조·동사가 한 절 안에 있는 명시적 전역 적용 요청일 때만 한다.
   if (cleanLastReportRule && hasExplicitGlobalPromotion(normalized)) {
     return { scope: 'global', text: cleanLastReportRule, promotedFromReport: true };
@@ -684,7 +714,7 @@ export function parseChatRuleCommand(
   // 현재 환자에 대한 기록·사진·교육 지시는 '앞으로'가 붙어도 공통 규칙이 아니다.
   if (CURRENT_PATIENT_SCOPE_RE.test(normalized) && !globalApplicability) return null;
   // '이 환자에게만' 지시는 별도의 긍정 전역 규칙 요청이 없는 한 공통 설정을 바꾸지 않는다.
-  if (currentPatientOnly && !globalRuleClause) return null;
+  if (currentPatientOnly && !globalRuleText) return null;
   // 전역 범위를 부정한 문장은 새 공통 규칙으로 저장하지 않는다.
   if (globalScopeNegated) return null;
   // 공통 적용 범위나 명시적 규칙 메타, 문체·형식 표현이 없으면 시간 표현만으로
@@ -697,8 +727,8 @@ export function parseChatRuleCommand(
     return null;
   }
 
-  if (globalRuleClause) {
-    return { scope: 'global', text: globalRuleClause };
+  if (globalRuleText) {
+    return { scope: 'global', text: globalRuleText };
   }
   if (GLOBAL_RULE_INTENT_RE.test(normalized)) {
     return { scope: 'global', text: trimmed };
