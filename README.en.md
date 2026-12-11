@@ -79,6 +79,8 @@ Data is stored locally. The default workspace is `Documents/ADR_Workspace/.adr-n
 
 ## Usage
 
+After a MedDRA lookup, a short follow-up in the same conversation such as `오심은?` or `구역 찾아봐` inherits the lookup context and searches the new term in the local database. `고마워`, `본문 요약해줘`, `앞으로 모든 보고서는 존댓말로 해줘`, and `이전 답변 다시 보여줘` stay on their normal chat or rule paths without a MedDRA search, while an explicit request such as `구역 메드라 코드, 오심 메드라 코드 알려줘` searches both terms regardless of the prior conversation. Sentence length alone does not trigger a lookup; a particle question or an explicit lookup expression is required. A new conversation, another report, an edited previous message, or a topic change does not inherit the prior lookup. `왜 조회가 안 되지?` distinguishes no search term, a searched zero-result query, a missing local index, and a result based on the actual execution record.
+
 The core flow is **Write → Proofread → Review**. With a synthetic example:
 
 1. **Write**: write a synthetic note, e.g. "Rash appeared after taking synthetic drug A."
