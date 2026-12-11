@@ -152,6 +152,13 @@ describe('local chat actions', () => {
     expect(
       parseChatRuleCommand('모든 보고서에는 적용하지 말고 이 환자에게만 그렇게 해줘.', '짧게 써줘.'),
     ).toBeNull();
+    // 반대로 모든 보고서에 적용할 제외 규칙은 범위 부정이 아니라 새 전역 규칙이다.
+    expect(
+      parseChatRuleCommand('앞으로 모든 보고서에서 환자 이름은 제외해줘', '짧게 써줘.'),
+    ).toEqual({ scope: 'global', text: '앞으로 모든 보고서에서 환자 이름은 제외해줘' });
+    expect(
+      parseChatRuleCommand('앞으로 모든 보고서에서 중복 문장은 제외해줘', '짧게 써줘.'),
+    ).toEqual({ scope: 'global', text: '앞으로 모든 보고서에서 중복 문장은 제외해줘' });
     expect(parseChatRuleCommand('앞으로 모든 보고서에 이 규칙을 추가해.', '존댓말로 써줘.')).toEqual({
       scope: 'global',
       text: '존댓말로 써줘.',

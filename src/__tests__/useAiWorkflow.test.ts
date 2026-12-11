@@ -1222,4 +1222,43 @@ describe('useAiWorkflow', () => {
       expect.objectContaining({ text: '짧게 써줘.', enabled: true }),
     ]));
   });
+
+  test('saves new all-report exclusion rules even when a report-only rule exists', async () => {
+    vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: { reply: '합성 응답입니다.', providerUsed: 'stub', phiMasked: false },
+    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+
+    const phrases = [
+      '앞으로 모든 보고서에서 환자 이름은 제외해줘',
+      '앞으로 모든 보고서에서 중복 문장은 제외해줘',
+    ];
+    // 각 요청은 독립된 초기 상태에서 실제 전송 경로로 보낸다.
+    for (const phrase of phrases) {
+      const curCase = makeCase();
+      const updateReportConfig = vi.fn();
+      const setReportScopedRules = vi.fn();
+      const { result } = setup({
+        curCase,
+        reportScopedRulesRef: { current: { [curCase.id]: ['짧게 써줘'] } },
+        setReportScopedRules,
+        updateReportConfig,
+      });
+
+      await act(async () => {
+        await result.current.handleSendChat(phrase, []);
+      });
+
+      expect(updateReportConfig).toHaveBeenCalledTimes(1);
+      const nextConfig = updateReportConfig.mock.calls[0][0] as ReportConfig;
+      expect(nextConfig.customRules).toEqual(expect.arrayContaining([
+        expect.objectContaining({ text: phrase, enabled: true }),
+      ]));
+      // 직전 보고서 한정 규칙이 새 요청 내용으로 승격되지 않아야 한다.
+      expect(
+        nextConfig.customRules.some((rule) => rule.text === '짧게 써줘' && rule.enabled),
+      ).toBe(false);
+      expect(setReportScopedRules).not.toHaveBeenCalled();
+    }
+  });
 });
