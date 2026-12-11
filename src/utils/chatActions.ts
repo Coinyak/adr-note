@@ -556,9 +556,124 @@ const PROMOTE_VERB_RE =
 const GLOBAL_RULE_INTENT_RE =
   /(?:규칙|지침|스타일|가이드)|(?:앞으로|이제\s*부터|다음\s*부터|이후로는|앞으론|항상|무조건|절대)[^\n]{0,80}(?:하지\s*마|하지마|쓰지|말고|말라|금지|제외|빼|생략|언급|사용|표기|작성|간결|요약|존댓|문체|반영|적용|추가|넣어|고쳐|바꿔|해줘|해주세요)|(?:존댓말|하지\s*마|하지마|빼고\s*작성|생략해|언급하지)/;
 const CLINICAL_PASTE_CUE_RE =
-  /(?:BP\s*\d|HR\s*\d|BT\s*\d|VAS\s*\d|POD\s*#?\d|HD\s*#?\d|\b(?:S|O|A|P)\)|#?\d{2,4}[-./]\d{1,2}[-./]\d{1,2}|복용하지\s*말|금기|투여\s*중단)/i;
+  /(?:BP\s*\d|HR\s*\d|BT\s*\d|VAS\s*\d|POD\s*#?\d|HD\s*#?\d|\b(?:S|O|A|P)\)|#?\d{2,4}[-./]\d{1,2}[-./]\d{1,2}|복용하지\s*말|금기|투여\s*중단|(?:복용|투여|처방|교육|안내)[^.\n]{0,16}(?:하라고|말라고|하도록|하지\s*말|말라|금지)|(?:복용|투여|처방|투약)[^.\n]{0,20}(?:기록|시간|용량|횟수|교육|안내|중단|금지))/i;
+// '앞으로'와 '모든 보고서'는 범위 표현일 뿐 규칙 의도가 아니다. 이 둘을 규칙 메타로 인정하면
+// "앞으로 합성약 A는 복용하지 말라고 교육해줘" 같은 임상 지시가 임상 문장 가드를 통과해
+// 공통 작성 규칙으로 저장된다. 규칙·문체를 직접 가리키는 표현만 메타로 본다.
 const EXPLICIT_RULE_META_RE =
-  /(?:규칙|지침|스타일|가이드|앞으로|모든\s*(?:문서|보고서)|이번\s*(?:문서|보고서|사례|건)(?:만|에만|에서만))/;
+  /(?:규칙|지침|스타일|가이드|문체|어조|말투|존댓말|반말|평서체|보고체|개조식|서술형)/;
+// '앞으로'는 시간 범위이고, 공통 적용 범위는 '모든 보고서'·'공통' 같은 표현이 정한다.
+const GLOBAL_APPLICABILITY_RE =
+  /(?:모든|전체|공통)\s*(?:보고서|문서|사례|규칙|지침|스타일)/;
+// 전역 적용 거부는 범위 표현에 부정 서술이 직접 붙은 경우만 본다. "모든 보고서에서
+// 환자 이름은 제외해줘"처럼 범위 뒤의 다른 대상을 제외하는 규칙과 구분하기 위해,
+// 범위와 부정 서술 사이에는 조사·부사·"이 규칙" 같은 적용 대상만 허용한다.
+const GLOBAL_SCOPE_NEGATION_RE =
+  /(?:모든|전체|공통)\s*(?:보고서|문서|사례|규칙|지침|스타일)\s*(?:에는|에|은|는|이|가|도|만)?\s*(?:(?:(?:앞으로|이제|더|계속|역시|절대|전혀|일절|똑같이|동일하게|같이|모두|전부|또|다시)(?:는|도)?|(?:이|그|위|방금|직전|해당)\s*(?:규칙|지침|스타일|내용|방식)(?:을|를|은|는|이|가)?)\s*)*(?:적용\s*(?:하지(?:는|도|만)?\s*(?:마|말|않)|(?:하라는|한다는|할|하는|한)\s*(?:뜻|의미|생각|것|건|게|거)?\s*(?:은|는|이|가)?\s*(?:아니|아님|아니다)|안\s*(?:돼|됨|함|해|하)|하지\s*말|금지|미적용)|빼고|제외하고|말고|미적용|필요\s*없|안\s*돼)/;
+// 현재 환자·사례에 대한 기록 지시는 공통 규칙의 적용 범위가 아니다.
+const CURRENT_PATIENT_SCOPE_RE =
+  /(?:이|현재|해당|본)\s*(?:환자|사례|분|케이스)/;
+// '이 환자에게만'은 현재 환자에게만 적용하라는 최종 범위다.
+const CURRENT_PATIENT_ONLY_RE =
+  /(?:이|현재|해당|본)\s*(?:환자|사례|분|케이스)(?:에게|한테|에|는|은|가|이|도)?\s*만/;
+// '이번에만'·'이번 요청에만'은 이번 요청으로 범위를 한정한 지시다.
+const THIS_REQUEST_ONLY_RE =
+  /(?:이번|금번|지금)\s*(?:[^\s.,!?]{0,8}\s*)*(?:에만|에서만|만|에는)(?=\s|[.,!?]|$)/;
+
+// 승격 조건은 한 절 안에서만 찾는다. 서로 다른 절의 범위·참조·동사를 합치면
+// "이 환자에게만 그렇게 해줘. 모든 보고서에 적용하라는 뜻은 아니야." 같은 문장이
+// 전역 승격으로 오인된다. 문장부호와 연결어미를 절 경계로 본다.
+const RULE_CLAUSE_BOUNDARY_RE =
+  /(?:[!?。！？;\n]+)|(?:\.(?=\s|$))|(?:(?:말고|지만|는데|면서|으나|거나|니까|므로|든지)(?=\s|[,.!?]|$))/g;
+
+type RuleClauseSegment = { text: string; boundary: string };
+
+const RULE_CONNECTIVE_BOUNDARY_RE = /^(?:말고|지만|는데|면서|으나|거나|니까|므로|든지)$/;
+
+// 연결어미는 앞 절의 부정 서술을 완성하므로("적용하지 말고") 경계를 앞 절 끝에 붙인다.
+function splitRuleClauseSegments(text: string): RuleClauseSegment[] {
+  const segments: RuleClauseSegment[] = [];
+  let start = 0;
+  for (const match of text.matchAll(RULE_CLAUSE_BOUNDARY_RE)) {
+    const end = (match.index ?? 0) + match[0].length;
+    const clause = text.slice(start, end).trim();
+    if (clause) segments.push({ text: clause, boundary: match[0] });
+    start = end;
+  }
+  const tail = text.slice(start).trim();
+  if (tail) segments.push({ text: tail, boundary: '' });
+  return segments;
+}
+
+function splitRuleClauses(text: string): string[] {
+  return splitRuleClauseSegments(text).map((segment) => segment.text);
+}
+
+/**
+ * Returns true only when one clause explicitly asks to apply the previous report-only
+ * rule to all reports. Scope, reference, and verb must come from that same clause,
+ * and the clause must not negate global application or limit itself to the patient.
+ */
+function hasExplicitGlobalPromotion(text: string): boolean {
+  return splitRuleClauses(text).some((clause) => {
+    if (CURRENT_PATIENT_ONLY_RE.test(clause)) return false;
+    return (
+      GLOBAL_APPLICABILITY_RE.test(clause) &&
+      GLOBAL_SCOPE_RE.test(clause) &&
+      PROMOTE_REF_RE.test(clause) &&
+      PROMOTE_VERB_RE.test(clause) &&
+      !GLOBAL_SCOPE_NEGATION_RE.test(clause)
+    );
+  });
+}
+
+function isCurrentPatientLimitedClause(clause: string): boolean {
+  return CURRENT_PATIENT_ONLY_RE.test(clause) || CURRENT_PATIENT_SCOPE_RE.test(clause);
+}
+
+function isPositiveGlobalRuleClause(clause: string): boolean {
+  return (
+    !CURRENT_PATIENT_ONLY_RE.test(clause) &&
+    !THIS_REQUEST_ONLY_RE.test(clause) &&
+    GLOBAL_APPLICABILITY_RE.test(clause) &&
+    GLOBAL_RULE_INTENT_RE.test(clause) &&
+    !GLOBAL_SCOPE_NEGATION_RE.test(clause)
+  );
+}
+
+/**
+ * Returns the text that belongs to the explicit all-report rule request. Same-scope
+ * sentences and continuations after a connective such as "말고" are kept together;
+ * current-patient-only clauses are removed. The returned text is also what the
+ * command stores, so the scope decision and the stored text stay aligned.
+ */
+function extractExplicitGlobalRuleText(text: string): string | null {
+  const kept: string[] = [];
+  let inGlobalChain = false;
+  let previousBoundary = '';
+  for (const segment of splitRuleClauseSegments(text)) {
+    if (isPositiveGlobalRuleClause(segment.text)) {
+      kept.push(segment.text);
+      inGlobalChain = true;
+    } else if (isCurrentPatientLimitedClause(segment.text)) {
+      inGlobalChain = false;
+    } else if (
+      inGlobalChain &&
+      RULE_CONNECTIVE_BOUNDARY_RE.test(previousBoundary) &&
+      !GLOBAL_SCOPE_NEGATION_RE.test(segment.text) &&
+      !THIS_REQUEST_ONLY_RE.test(segment.text)
+    ) {
+      kept.push(segment.text);
+    } else {
+      inGlobalChain = false;
+    }
+    previousBoundary = segment.boundary;
+  }
+  return kept.length > 0 ? kept.join(' ') : null;
+}
+// 공통 규칙으로 저장할 수 있는 문체·형식 표현.
+const RULE_STYLE_CUE_RE =
+  /(?:존댓말|반말|문체|어조|말투|평서체|보고체|개조식|서술형|표기|간결|요약|분량|길이|형식|서식)/;
 
 /**
  * Classifies whether a short chat directive sets a report-only temporary rule,
@@ -591,15 +706,42 @@ export function parseChatRuleCommand(
   }
 
   const cleanLastReportRule = (lastReportRule ?? '').trim();
-  if (
-    cleanLastReportRule &&
-    GLOBAL_SCOPE_RE.test(normalized) &&
-    PROMOTE_REF_RE.test(normalized) &&
-    PROMOTE_VERB_RE.test(normalized)
-  ) {
+  // 승격도 새 전역 규칙과 같은 적용 범위 기준을 쓴다. '앞으로'만 있고 현재 환자
+  // 범위이거나 적용 범위가 없으면 보고서 한정 규칙을 공통 규칙으로 올리지 않는다.
+  // 범위 부정은 범위와 부정 서술이 같은 절에 있을 때만 성립한다.
+  const globalScopeNegated = splitRuleClauses(normalized).some(
+    (clause) => GLOBAL_APPLICABILITY_RE.test(clause) && GLOBAL_SCOPE_NEGATION_RE.test(clause),
+  );
+  const globalApplicability = GLOBAL_APPLICABILITY_RE.test(normalized) && !globalScopeNegated;
+  const currentPatientOnly = CURRENT_PATIENT_ONLY_RE.test(normalized);
+  // 전역 적용으로 판정한 문장·연결절을 함께 새 공통 규칙의 저장 문구로 쓴다.
+  const globalRuleText = extractExplicitGlobalRuleText(normalized);
+  // 승격은 범위·참조·동사가 한 절 안에 있는 명시적 전역 적용 요청일 때만 한다.
+  if (cleanLastReportRule && hasExplicitGlobalPromotion(normalized)) {
     return { scope: 'global', text: cleanLastReportRule, promotedFromReport: true };
   }
 
+  // 현재 환자에 대한 기록·사진·교육 지시는 '앞으로'가 붙어도 공통 규칙이 아니다.
+  if (CURRENT_PATIENT_SCOPE_RE.test(normalized) && !globalApplicability) return null;
+  // '이 환자에게만' 지시는 별도의 긍정 전역 규칙 요청이 없는 한 공통 설정을 바꾸지 않는다.
+  if (currentPatientOnly && !globalRuleText) return null;
+  // '이번에만'·'이번 요청에만' 일회성 지시도 별도의 전역 규칙 절이 없으면 저장하지 않는다.
+  if (THIS_REQUEST_ONLY_RE.test(normalized) && !globalRuleText) return null;
+  // 전역 범위를 부정한 문장은 새 공통 규칙으로 저장하지 않는다.
+  if (globalScopeNegated) return null;
+  // 공통 적용 범위나 명시적 규칙 메타, 문체·형식 표현이 없으면 시간 표현만으로
+  // 전역 규칙을 만들지 않는다.
+  if (
+    !globalApplicability &&
+    !/(?:규칙|지침|스타일|가이드)/.test(normalized) &&
+    !RULE_STYLE_CUE_RE.test(normalized)
+  ) {
+    return null;
+  }
+
+  if (globalRuleText) {
+    return { scope: 'global', text: globalRuleText };
+  }
   if (GLOBAL_RULE_INTENT_RE.test(normalized)) {
     return { scope: 'global', text: trimmed };
   }
@@ -809,6 +951,7 @@ export function extractMeddraLookupTerms(
   return { terms: [], fromCurrentCase: false };
 }
 
+
 const MEDDRA_FOLLOWUP_TOPIC_CHANGE_RE =
   /(?:원인|왜|어떻게|차이|비교|의미|설명|해석|관련|위험|치료|대처|기전|병태|예후|진단|감별|가능성|영향|적절|권고|문헌|근거|용량|복용|투여|부작용|이상반응)/;
 const MEDDRA_FOLLOWUP_GENERIC_TERM_RE =
@@ -966,4 +1109,34 @@ export function resolveMeddraFollowUp(
   if (!isMeddraFollowupRequest(normalized)) return null;
   const terms = extractMeddraFollowupTerms(normalized);
   return terms.length > 0 ? { kind: 'lookup', terms } : null;
+}
+
+/**
+ * 확인 질문 입력창에서 온 짧은 문장이 답변 자체가 아니라 AI에게 판단을 맡기는 요청인지 본다.
+ * 입력 위치가 이미 질문 카드이므로 어미·주어를 전부 열거하는 대신, 판단 동사와 요청 표현이
+ * 함께 있고 사실을 진술하는 답변(예: "담당의가 평가함")이 아닐 때만 요청으로 인정한다.
+ */
+export function isClarificationJudgmentRequest(text: string): boolean {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (!normalized || normalized.length > 160) return false;
+  // 완료·불가·담당자 진술은 사용자의 답변이므로 AI 판단 요청으로 바꾸지 않는다.
+  if (
+    /(?:판단|평가|검토)\s*(?:함|했음|하였음|됨|완료|어려움|불가|보류|못\s*함|안\s*함|하지\s*않)/.test(normalized) ||
+    /(?:담당의|의사|전문의|약사|사용자|제가|내가)\s*(?:가|는|께서)?\s*(?:판단|평가|검토)/.test(normalized)
+  ) {
+    return false;
+  }
+  // 규칙·문체 변경은 판단 요청이 아니다. 다만 "지침을 보고 판단해줘"처럼
+  // 지침을 근거로 판단을 요청하는 문장은 허용한다.
+  if (
+    /(?:규칙|지침|문체|어조|말투|존댓말|반말)/.test(normalized) &&
+    !/(?:보고|따라|근거로|기준으로)\s*(?:판단|평가|검토)/.test(normalized)
+  ) {
+    return false;
+  }
+  // "이 질문 어떻게 답해야 해?"는 답변을 정해 달라는 요청이다.
+  if (/(?:어떻게|어찌)\s*(?:답|응답|작성|입력|처리)/.test(normalized)) return true;
+  if (/(?:답|답변|응답)\s*(?:을|은|를)?\s*(?:어떻게|뭐|무엇)/.test(normalized)) return true;
+  if (!/(?:판단|평가|검토)/.test(normalized)) return false;
+  return /(?:해\s*줘|해줘|해\s*주세요|해주세요|해\s*주십시오|해주십시오|해\s*봐|해봐|해\s*볼래|해볼래|해\s*줄래|해줄래|부탁|맡겨|맡기|알아서|네가|너가|니가|ai가|ai는|ai에게)/i.test(normalized);
 }

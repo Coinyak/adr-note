@@ -1,4 +1,5 @@
 import type { AdrCase, ChatScope, PathBCase, ReasoningEffort, ReportConfig, UserRefItem } from '../types/adr';
+import { deriveSaeStatus } from '../constants/ctcaeGuideline';
 import { hasExplicitEdgeQuestion, isMeddraLookupRequest, looksLikeLongClinicalPaste } from './chatActions';
 import { buildDeterministicTemporalFacts } from './clinicalInvariants';
 import { deriveClinicalFacts, hasExplicitRecoveryEvidence } from './evalChecklist';
@@ -246,6 +247,7 @@ export function buildReportSystemPrompt(params: {
     }));
   const clarificationInstructions = [
     '- 먼저 제공된 원문과 표에서 사실을 추출하고, 기존 검토의견은 별도 비교 자료로만 취급한다. 처방과 실제 투여, 처치와 의심약 중단, 과거력과 현재 사건, 상충 기록을 구분한다. 추정은 추정으로 표시하고 원문에 없는 사실은 만들지 않는다.',
+    '- 명시된 중단일은 종료일에 반영하고 관찰일과 발현일을 구분한다. 전환약과 제형·용량 불일치도 보존한다.',
     '- 의사결정에 의미 있게 영향을 주는 확인 질문만 questions에 담고 없으면 questions: []를 명시한다. 각 질문에 slot(withdrawal|drug_action|dechallenge|dechallenge_result|rechallenge|exposure|sae|attribution|conflict|history|onset|record_gap|alternative_cause), purpose(질문 목적), targetDrug, targetAdr, impact(safety|grade|rationale), whyItMatters, evidenceQuote, supplemental을 가능한 범위에서 적는다. 기록 또는 추론 facts는 slot, value, source, evidence를 포함하고 tags는 선택이다.',
     '- 의심약이 불명확하면 attribution 질문으로 어떤 약물이 의심되는지 직접 묻고 candidates에 개별 약물명 배열을, options에 동일한 개별 약물명 선택지를 제공한다. 여러 후보를 선택할 수 있으므로 A만/B만/모두 같은 조합 선택지는 만들지 않는다. 역할이 확인되기 전에는 해당 약물을 의심약이나 병용약으로 단정하지 않는다.',
     '- 사용자 답변의 사실과 추측, 지시를 구분하고 후속 지시는 따르되 추측이나 지시를 기록 근거로 바꾸지 않는다. 원문 근거와 답변 출처를 구분한다.',
@@ -389,9 +391,7 @@ export function buildReportSystemPrompt(params: {
     temporalFacts.length > 0 ? `[사전 계산된 시간관계 — 임의 역전 금지]\n${temporalFacts.join('\n')}` : '';
   const derivedFacts = scope === 'review' && !readOnly ? deriveClinicalFacts(curCase) : null;
   const describeDerived = (value: boolean | null) => (value === null ? '미상' : value ? '있음/확인됨' : '없음/확인 안 됨');
-  const explicitNonSerious =
-    curCase.adrRows.some((row) => row.sae.trim() === '비중대') &&
-    !curCase.adrRows.some((row) => Boolean(row.sae.trim()) && row.sae.trim() !== '비중대');
+  const explicitNonSerious = deriveSaeStatus(curCase.adrRows) === 'non-serious';
   const saeFactText = derivedFacts
     ? derivedFacts.saeHospitalization || derivedFacts.saeMedicallyImportant
       ? '중대 이상사례 근거 있음'
@@ -422,11 +422,11 @@ export function buildReportSystemPrompt(params: {
       ? ['- 보고서에 들어갈 문장은 그대로 붙여넣을 수 있는 완성된 문장으로 쓴다. 쓰기 단계에서는 제목과 상세내용만 작성하고 환자 정보·표·검토의견을 만들거나 변경하지 않는다.']
       : [
           '- 보고서에 들어갈 문장은 그대로 붙여넣을 수 있는 완성된 문장으로 쓰고, 인과성 근거(시간적 선후관계, 탈중단/재투여, 대체원인, 문헌)를 명확히 정리한다.',
-          '- 중증도(CTCAE)는 NCI CTCAE v6.0(2025-07-22 발표, MedDRA v28.0 연계) 기준으로 평가한다. Grade 1(경증·관찰만 필요), Grade 2(최소·국소/비침습 중재 필요, 수단적 ADL 제한), Grade 3(중증·의학적으로 중요, 입원/입원연장, 자기관리 ADL 제한), Grade 4(생명 위협·긴급 중재), Grade 5(사망) 기준과 해당 항목의 객관적 근거(체온·검사 수치·BSA·ADL 제한·중재 강도 등)를 대조해 causality.ctcae(예: "CTCAE G2")와 causality.ctcaeReason(항목명과 객관적 판정 근거) 및 pairs[].ctcae에 채운다. 임상 경과나 중재 기록이 있더라도 해당 항목의 등급을 구분할 객관적 근거가 부족하면 추정하지 말고 "미평가"로 둔다.',
+          '- 중증도(CTCAE)는 NCI CTCAE v6.0(2025-07-22 발표, MedDRA v28.0 연계) 기준으로 평가한다. Grade 1(경증·관찰만 필요), Grade 2(최소·국소/비침습 중재 필요, 수단적 ADL 제한), Grade 3(중증·의학적으로 중요, 입원/입원연장, 자기관리 ADL 제한), Grade 4(생명 위협·긴급 중재), Grade 5(사망) 기준과 해당 항목의 객관적 근거(체온·검사 수치·BSA·ADL 제한·중재 강도 등)를 대조해 causality.ctcae(예: "CTCAE G2")와 causality.ctcaeReason(항목명과 객관적 판정 근거) 및 pairs[].ctcae에 채운다. 이상반응별 기준을 적용하고 근거 부족 시 해당 반응의 등급을 미평가로 두며 무엇이 부족한지 설명한다. SAE는 독립적으로 평가하고 미기재를 비중대 근거로 삼지 않는다.',
           SHARED_PRESCRIPTION_FACT_RULES,
           '- 상단 약식 표기와 본문 품목명·제형·함량의 불일치가 확인 질문 후에도 남으면 검토의견에서 함께 짚는다.',
-          '- 검토의견(opinion)은 보고서에 바로 실을 수 있는 자연스러운 한국어 줄글 문단으로 풀어 쓴다. 목록(•, -), 번호 나열, "시간적 선후관계: ..." 같은 딱딱한 항목 라벨 나열을 피하고(사용자가 규칙에서 개조식·목록을 직접 지정한 경우만 예외), 투여 및 발현 경과 → 병용약·기저질환·미주신경성 반응 등 대체원인 감별 → 허가사항·문헌 근거 → 최종 인과성 판정과 중대성·향후 조치 순으로 문장이 자연스럽게 이어지게 서술한다.',
-          '- 검토의견(opinion) 본문에는 "WHO-UMC" 같은 판정 도구 약어를 직접 노출하지 않는다. "…가능성을 배제할 수 없으므로 Possible로 평가합니다.", "…Probable로 판단됩니다."처럼 등급과 근거가 자연스럽게 이어지는 한국어 임상 문장으로 서술한다. JSON의 causality.who 키와 화면에 표시되는 등급 값은 기존 형식을 그대로 유지한다.',
+          '- 검토의견(opinion)은 의심약마다 보고된 반응별 판정(pairs[].who와 일치), 시간관계, 중단 후 경과, 대체원인과 한계를 줄글로 쓴다. 유지 성분, 중단 약명 미상과 반응별 회복 차이를 보존한다. 문헌은 관련 근거만 인용하고 새 처방은 제안하지 않는다.',
+          '- 검토의견은 판정 도구 약어 없이 등급과 근거를 자연스럽게 연결한다. JSON의 causality.who 형식은 유지한다.',
           reportConfig.ending === 'polite'
             ? '- 검토의견 문체는 자연스럽고 정중한 임상 서술문(예: ~보입니다, ~판단됩니다, ~권고합니다)으로 통일한다.'
             : '- 검토의견 문체는 지나치게 끊어지는 개조식/보고체 단편을 피하고, 자연스럽게 이어지는 임상 서술문(예: ~하였다, ~보인다, ~판단된다)으로 작성한다.',

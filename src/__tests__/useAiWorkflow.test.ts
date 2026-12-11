@@ -88,7 +88,7 @@ function setup(overrides: Partial<UseAiWorkflowOptions> = {}) {
     _id: string,
     _updater: (prev: AdrCase) => AdrCase,
     _pushUndo?: boolean,
-    _appliedQuestionId?: string | readonly string[],
+    _appliedQuestionId?: string | readonly string[] | ((previous: AdrCase, next: AdrCase) => readonly string[]),
   ) => {});
   const showToast = vi.fn((_message: string) => {});
   const fetchEvidenceForCase = vi.fn(async () => ({
@@ -254,8 +254,16 @@ describe('useAiWorkflow', () => {
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ injectStreamReviewBrief: false }));
   });
 
-  test('review passes answered question ids used by the review to the final update', async () => {
+  test('review passes an applied-answer resolver so only changed answers are exempted', async () => {
     const curCase = makeCase({
+      suspectRows: [{
+        drug: '합성약 A', kpicQuery: '', dose: '', doseNote: '', freq: '', interval: '',
+        startDate: '2026-12-01', endDate: '', indication: '', meddraCode: '', action: '', rechallenge: '', lot: '',
+      }],
+      adrRows: [{
+        term: '발진', meddra: '', startDate: '2026-12-01', endDate: '', timeNote: '',
+        outcome: '회복중', sae: '', action: '',
+      }],
       editQuestionItems: [{
         id: 'q_answered',
         question: '중단?',
@@ -276,7 +284,17 @@ describe('useAiWorkflow', () => {
 
     const answeredId = normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions)[0].id;
     const finalCall = updateCaseById.mock.calls.find((call) => call.length >= 4) as unknown[] | undefined;
-    expect(finalCall?.[3]).toEqual(expect.arrayContaining([answeredId]));
+    const resolver = finalCall?.[3];
+    expect(typeof resolver).toBe('function');
+    const changed = {
+      ...curCase,
+      suspectRows: curCase.suspectRows.map((row) => ({ ...row, action: '투여중지' })),
+    };
+    expect((resolver as (previous: AdrCase, next: AdrCase) => readonly string[])(curCase, changed))
+      .toContain(answeredId);
+    // 대상이 바뀌지 않은 수정은 적용 답변으로 넘기지 않는다.
+    expect((resolver as (previous: AdrCase, next: AdrCase) => readonly string[])(curCase, { ...curCase, title: '합성 제목' }))
+      .toEqual([]);
   });
 
   test('ignores a review result after the current case changed', async () => {
@@ -1127,6 +1145,137 @@ describe('useAiWorkflow', () => {
       await reviewPromise;
     });
     expect(fetchEvidenceForCase).toHaveBeenCalled();
+  });
+
+  test('does not save a clinical instruction as a common rule but keeps an explicit global style rule', async () => {
+    vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: { reply: '합성 응답입니다.', providerUsed: 'stub', phiMasked: false },
+    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    const updateReportConfig = vi.fn();
+    const { result } = setup({ updateReportConfig });
+
+    await act(async () => {
+      await result.current.handleSendChat('앞으로 합성약 A 복용 시간을 기록해줘', []);
+    });
+    expect(updateReportConfig).not.toHaveBeenCalled();
+
+    // 현재 환자에 대한 기록 지시는 시간 범위가 '앞으로'여도 공통 규칙이 아니다.
+    await act(async () => {
+      await result.current.handleSendChat('이 환자의 발진 사진도 앞으로 기록해줘', []);
+    });
+    expect(updateReportConfig).not.toHaveBeenCalled();
+
+    // 명시적인 모든 보고서 범위의 문체 변경은 실제 설정 저장으로 이어진다.
+    await act(async () => {
+      await result.current.handleSendChat('앞으로 모든 보고서는 존댓말로 해줘', []);
+    });
+    expect(updateReportConfig).toHaveBeenCalledTimes(1);
+    const nextConfig = updateReportConfig.mock.calls[0][0] as ReportConfig;
+    expect(nextConfig.customRules).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        text: '앞으로 모든 보고서는 존댓말로 해줘',
+        enabled: true,
+      }),
+    ]));
+  });
+
+  test('promotes a report-only rule only when the request has an all-report scope', async () => {
+    vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: { reply: '합성 응답입니다.', providerUsed: 'stub', phiMasked: false },
+    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    const curCase = makeCase();
+    const updateReportConfig = vi.fn();
+    const setReportScopedRules = vi.fn();
+    const { result } = setup({
+      curCase,
+      reportScopedRulesRef: { current: { [curCase.id]: ['짧게 써줘.'] } },
+      setReportScopedRules,
+      updateReportConfig,
+    });
+
+    // 전역 범위를 부정하고 현재 환자에게만 적용하라고 하면 공통 설정을 저장하지 않는다.
+    await act(async () => {
+      await result.current.handleSendChat(
+        '모든 보고서에는 적용하지 말고 이 환자에게만 그렇게 해줘',
+        [],
+      );
+    });
+    expect(updateReportConfig).not.toHaveBeenCalled();
+    expect(setReportScopedRules).not.toHaveBeenCalled();
+
+    // 현재 환자 범위도 보고서 한정 규칙을 전역으로 승격하지 않는다.
+    await act(async () => {
+      await result.current.handleSendChat('이 환자에게는 앞으로도 그렇게 해줘', []);
+    });
+    expect(updateReportConfig).not.toHaveBeenCalled();
+    expect(setReportScopedRules).not.toHaveBeenCalled();
+
+    // 모든 보고서 범위를 명시하면 같은 규칙을 전역으로 한 번 승격한다.
+    await act(async () => {
+      await result.current.handleSendChat('앞으로 모든 보고서에도 그렇게 해줘', []);
+    });
+    expect(updateReportConfig).toHaveBeenCalledTimes(1);
+    const nextConfig = updateReportConfig.mock.calls[0][0] as ReportConfig;
+    expect(nextConfig.customRules).toEqual(expect.arrayContaining([
+      expect.objectContaining({ text: '짧게 써줘.', enabled: true }),
+    ]));
+  });
+
+  test('applies the same scope judgment to new all-report rules and promotions', async () => {
+    vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: { reply: '합성 응답입니다.', providerUsed: 'stub', phiMasked: false },
+    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+
+    // expected가 null이면 저장 0회, 문자열이면 그 문구가 정확히 1회 저장된다.
+    const cases = [
+      { phrase: '모든 보고서에는 적용하지는 말고 이 환자에게만 그렇게 해줘', expected: null },
+      { phrase: '모든 보고서에는 이 규칙을 적용하지 말고 이 환자에게만 그렇게 해줘', expected: null },
+      { phrase: '모든 보고서에는 똑같이 적용하지 말고 이 환자에게만 그렇게 해줘', expected: null },
+      { phrase: '이 환자에게만 그렇게 해줘. 모든 보고서에 적용하라는 뜻은 아니야.', expected: null },
+      { phrase: '이 환자에게만 그렇게 해줘. 앞으로 모든 보고서에도 그렇게 해줘.', expected: '짧게 써줘' },
+      { phrase: '이 환자에게만 합성약 B 복용 여부를 기록해줘. 앞으로 모든 보고서는 존댓말로 작성해줘.', expected: '앞으로 모든 보고서는 존댓말로 작성해줘.' },
+      { phrase: '앞으로 모든 보고서는 존댓말로 작성해줘. 이 환자에게만 합성약 B 복용 여부를 기록해줘.', expected: '앞으로 모든 보고서는 존댓말로 작성해줘.' },
+      { phrase: '앞으로 모든 보고서는 존댓말로 작성해줘. 앞으로 모든 보고서에서 환자 이름은 제외해줘.', expected: '앞으로 모든 보고서는 존댓말로 작성해줘. 앞으로 모든 보고서에서 환자 이름은 제외해줘.' },
+      { phrase: '앞으로 모든 보고서에서 환자 이름은 쓰지 말고 등록번호도 제외해줘.', expected: '앞으로 모든 보고서에서 환자 이름은 쓰지 말고 등록번호도 제외해줘.' },
+      { phrase: '앞으로 모든 보고서에서 환자 이름은 쓰지 말고 이 환자의 발진 사진은 이번에만 첨부해줘.', expected: '앞으로 모든 보고서에서 환자 이름은 쓰지 말고' },
+      { phrase: '이번에만 존댓말로 써줘.', expected: null },
+      { phrase: '이번 요청에만 존댓말로 써줘.', expected: null },
+      { phrase: '앞으로 모든 보고서는 존댓말로 작성해줘.', expected: '앞으로 모든 보고서는 존댓말로 작성해줘.' },
+      { phrase: '이번에만 존댓말로 써줘. 앞으로 모든 보고서는 존댓말로 작성해줘.', expected: '앞으로 모든 보고서는 존댓말로 작성해줘.' },
+      { phrase: '앞으로 모든 보고서에서 환자 이름은 제외해줘', expected: '앞으로 모든 보고서에서 환자 이름은 제외해줘' },
+      { phrase: '앞으로 모든 보고서에서 중복 문장은 제외해줘', expected: '앞으로 모든 보고서에서 중복 문장은 제외해줘' },
+      { phrase: '앞으로 모든 보고서에도 그렇게 해줘', expected: '짧게 써줘' },
+    ] as const;
+
+    // 각 요청은 보고서 한정 규칙이 있는 독립된 초기 상태에서 실제 전송 경로로 보낸다.
+    for (const { phrase, expected } of cases) {
+      const curCase = makeCase();
+      const updateReportConfig = vi.fn();
+      const setReportScopedRules = vi.fn();
+      const { result } = setup({
+        curCase,
+        reportScopedRulesRef: { current: { [curCase.id]: ['짧게 써줘'] } },
+        setReportScopedRules,
+        updateReportConfig,
+      });
+
+      await act(async () => {
+        await result.current.handleSendChat(phrase, []);
+      });
+
+      expect(updateReportConfig).toHaveBeenCalledTimes(expected ? 1 : 0);
+      expect(setReportScopedRules).not.toHaveBeenCalled();
+      if (!expected) continue;
+
+      const nextConfig = updateReportConfig.mock.calls[0][0] as ReportConfig;
+      const savedTexts = nextConfig.customRules.map((rule) => rule.text);
+      // 저장 문구 전체가 정확히 1건이며, 다른 절이나 입력 전체가 섞이지 않는다.
+      expect(savedTexts).toEqual([expected]);
+      expect(nextConfig.customRules[0]?.enabled).toBe(true);
+    }
   });
 });
 

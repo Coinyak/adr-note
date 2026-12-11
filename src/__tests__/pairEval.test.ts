@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { ParseAdrUpdateResult } from '../utils/adrUpdate';
 import { prepareChatReport } from '../workspace/chatReport';
 import { applyReviewResponse } from '../workspace/reviewResult';
-import { buildPairEvalsForCase } from '../workspace/pairEvaluation';
+import { buildPairEvalsForCase, drugNameMatches } from '../workspace/pairEvaluation';
 import { createBlankCase } from '../data/seedCases';
 import type { AdrCase, AdrRow, ConcomRow, PairEval, SuspectRow } from '../types/adr';
 
@@ -453,4 +453,14 @@ test.each(['review', 'chat'] as const)('%s keeps the manual checklist for the ma
   expect(pair.korItems?.[0]).toMatchObject(locked);
   expect(pair.kor).toContain(`${pair.korItems?.reduce((sum, item) => sum + item.score, 0)}점`);
   expect(pair.kor).not.toBe(aiPair.kor);
+});
+
+describe('pair drug identity comparison', () => {
+  test('matches a registered full name with the AI short name used by pair evaluation', () => {
+    expect(drugNameMatches('합성약 A (SyntheticA)', '합성약 A')).toBe(true);
+    expect(drugNameMatches('합성약 A', '합성약 A (SyntheticA)')).toBe(false);
+    expect(drugNameMatches('합성약 A (SyntheticA)', '합성약 A') || drugNameMatches('합성약 A', '합성약 A (SyntheticA)')).toBe(true);
+    expect(drugNameMatches('합성약 AB', '합성약 A')).toBe(false);
+    expect(drugNameMatches('합성약 A 20mg', '합성약 A')).toBe(true);
+  });
 });

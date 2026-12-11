@@ -151,9 +151,34 @@ export function extractCtcaeGradeNumber(text?: string): number {
   return match ? Number(match[1]) : 0;
 }
 
+export type SaeStatus = 'serious' | 'non-serious' | 'unconfirmed';
+
+/**
+ * 이상반응 행의 중대성 입력 상태를 구분한다.
+ * - '비중대'가 모든 행에 명시된 경우만 non-serious로 본다(기존 저장 보고서 포함).
+ * - 새로 추가한 행은 빈 값으로 시작하므로 unconfirmed가 된다.
+ * - 행이 없으면 중대성 근거도 없다고 단정하지 않는다.
+ */
+export function deriveSaeStatus(
+  rows: ReadonlyArray<{ sae?: string }>,
+  seriousEvidence = false,
+): SaeStatus {
+  if (seriousEvidence) return 'serious';
+  if (rows.length === 0) return 'unconfirmed';
+  const values = rows.map(row => (row.sae ?? '').trim());
+  if (values.some(value => value && value !== '비중대' && /중대|사망|생명|장애|기형|입원/.test(value))) return 'serious';
+  if (values.every(value => value === '비중대')) return 'non-serious';
+  return 'unconfirmed';
+}
+
 /** Formats combined CTCAE grade and SAE status consistently across cards and modals. */
-export function formatCtcaeSummary(grade: number, isSerious: boolean, seriousLabel = '중대성(SAE) 검토'): string {
+export function formatCtcaeSummary(
+  grade: number,
+  sae: boolean | SaeStatus,
+  seriousLabel = '중대성(SAE) 검토',
+): string {
+  const status: SaeStatus = typeof sae === 'boolean' ? (sae ? 'serious' : 'non-serious') : sae;
   const gradeLabel = grade >= 1 && grade <= 5 ? `G${grade}` : '미평가';
-  const saeLabel = isSerious ? seriousLabel : '비중대';
+  const saeLabel = status === 'serious' ? seriousLabel : status === 'non-serious' ? '비중대' : 'SAE 미확인';
   return `CTCAE ${gradeLabel} · ${saeLabel}`;
 }

@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Locator } from '@playwright/test';
+import { createBlankCase } from '../../src/data/seedCases';
 
 const original = '합성 사례: 가상약 A 투여 후 약물 보류. 추적보고 확인.';
 const corrected = original.replace('추적보고', '추적 보고');
@@ -75,6 +76,15 @@ async function prepare(page: Page) {
   await page.goto('/');
   await expect(page.getByTestId('home-new-doc')).toBeVisible();
   return unexpected;
+}
+
+async function seedSyntheticCase(page: Page, payload: ReturnType<typeof createBlankCase>) {
+  await page.evaluate((value) => {
+    localStorage.setItem(`adr_browser_case_${value.id}`, JSON.stringify(value));
+  }, payload);
+  await page.reload();
+  await expect(page.getByTestId('home-library')).toBeVisible();
+  await page.locator('.doc-card').filter({ hasText: payload.title }).locator('.doc-card-open').click();
 }
 
 async function insideViewport(locator: Locator) {
@@ -169,6 +179,9 @@ test('920×680 keeps the review CTA and chat column inside the viewport', async 
   await expect(reviewCta).toBeVisible();
   await insideViewport(reviewCta);
   await insideViewport(page.locator('#chatPane'));
+  const scope = page.getByRole('group', { name: '채팅 실행 모드' });
+  expect(await scope.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await insideViewport(scope.getByRole('button', { name: '리뷰까지 한 번에' }));
   await insideViewport(page.locator('#rightPane'));
   await page.screenshot({ path: info.outputPath('workspace-920x680.png') });
   expect(unexpected).toEqual([]);
@@ -350,4 +363,351 @@ test('linked writing note stays usable in a narrow workspace and survives step c
   await page.getByRole('button', { name: '① 쓰기', exact: true }).click();
   await expect(page.getByRole('textbox', { name: '메모 1' })).toHaveValue('좁은 화면에서도 보이는 긴 합성 메모입니다. 연결된 구절과 내용을 확인합니다.');
   expect(unexpected).toEqual([]);
+});
+
+test('review confirmation keeps judgment requests open and runs one read-only evaluation', async ({ page }, info) => {
+  const unexpected = await prepare(page);
+  const synthetic = createBlankCase();
+  Object.assign(synthetic, {
+    id: 'synth_review_judgment',
+    dateSort: '2026-12-11',
+    shortLabel: '합성 리뷰 판단',
+    title: '합성 리뷰 판단 요청',
+    detail: '합성약 A 투여 후 발진. 발현일 확인 필요.',
+    rawEmr: '합성약 A 투여 후 발진. 발현일 확인 필요.',
+    lastStep: 3,
+    isBlank: false,
+    suspectRows: [{
+      drug: '합성약 A', kpicQuery: '합성약 A', dose: '', doseNote: '', freq: '', interval: '',
+      startDate: '2026-12-01', endDate: '', indication: '', meddraCode: '', action: '', rechallenge: '', lot: '',
+    }],
+    adrRows: [{
+      term: '발진', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '회복중', sae: '', action: '',
+    }],
+    editQuestionItems: [
+      { id: 'q_date', question: '발진의 발현일은 언제인가요?', options: [], slot: 'onset', targetAdr: '발진', targetRowKind: 'adr', status: 'open' },
+      { id: 'q_guide', question: '사용한 평가 지침은 무엇인가요?', options: [], slot: 'record_gap', status: 'open' },
+    ],
+  });
+  await seedSyntheticCase(page, synthetic);
+
+  const calls = () => page.evaluate(() => (window as any).__browserTestCalls?.length ?? 0);
+  const savedStatus = (needle: string) => page.evaluate((text) => {
+    const raw = localStorage.getItem('adr_browser_case_synth_review_judgment');
+    const saved = raw ? JSON.parse(raw) : null;
+    return saved?.editQuestionItems?.find((q: { question: string }) => q.question.includes(text))?.status ?? null;
+  }, needle);
+
+  const reviewButton = page.getByRole('button', { name: '다시 리뷰', exact: true });
+  await expect(reviewButton).toBeEnabled();
+  await reviewButton.click();
+  let dialog = page.getByRole('dialog', { name: '리뷰 전 확인' });
+  await expect(dialog).toBeVisible();
+
+  // 날짜 질문에 판단을 부탁해도 날짜 조회로 흡수하지 않고 읽기 전용 AI 평가를 한 번 실행한다.
+  await dialog.getByLabel('발진의 발현일은 언제인가요? 직접 입력').fill('판단 좀 해줘');
+  await dialog.getByLabel('발진의 발현일은 언제인가요? 직접 입력').press('Enter');
+  await expect.poll(calls).toBe(1);
+  await expect(dialog).toBeHidden();
+  await expect.poll(() => savedStatus('발현일')).toBe('open');
+
+  // 답변 방법을 묻는 표현도 답변으로 저장하지 않고 읽기 전용 평가로 보낸다.
+  await reviewButton.click();
+  dialog = page.getByRole('dialog', { name: '리뷰 전 확인' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel('발진의 발현일은 언제인가요? 직접 입력').fill('이 질문 어떻게 답해야 해?');
+  await dialog.getByLabel('발진의 발현일은 언제인가요? 직접 입력').press('Enter');
+  await expect.poll(calls).toBe(2);
+  await expect(dialog).toBeHidden();
+  await expect.poll(() => savedStatus('발현일')).toBe('open');
+
+  // 다시 열어 날짜를 정상 답변으로 저장하면 다음 질문이 나타난다.
+  await reviewButton.click();
+  dialog = page.getByRole('dialog', { name: '리뷰 전 확인' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel('발진의 발현일은 언제인가요? 직접 입력').fill('2026-12-01');
+  await dialog.getByLabel('발진의 발현일은 언제인가요? 직접 입력').press('Enter');
+  await expect(dialog.getByText('사용한 평가 지침은 무엇인가요?')).toBeVisible();
+  await expect.poll(() => savedStatus('발현일')).toBe('answered');
+
+  // 평가 지침 질문의 판단 요청도 답변으로 저장하지 않는다.
+  await dialog.getByLabel('사용한 평가 지침은 무엇인가요? 직접 입력').fill('이 질문은 네가 판단해줘');
+  await dialog.getByLabel('사용한 평가 지침은 무엇인가요? 직접 입력').press('Enter');
+  await expect.poll(calls).toBe(3);
+  await expect(dialog).toBeHidden();
+  await expect.poll(() => savedStatus('평가 지침')).toBe('open');
+
+  // 지침을 근거로 판단해 달라는 요청도 읽기 전용 평가로 보낸다.
+  await reviewButton.click();
+  dialog = page.getByRole('dialog', { name: '리뷰 전 확인' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel('사용한 평가 지침은 무엇인가요? 직접 입력').fill('지침을 보고 판단해줘');
+  await dialog.getByLabel('사용한 평가 지침은 무엇인가요? 직접 입력').press('Enter');
+  await expect.poll(calls).toBe(4);
+  await expect(dialog).toBeHidden();
+  await expect.poll(() => savedStatus('평가 지침')).toBe('open');
+
+  // 담당자의 진술은 AI 요청이 아니라 사용자 답변으로 저장한다.
+  await reviewButton.click();
+  dialog = page.getByRole('dialog', { name: '리뷰 전 확인' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel('사용한 평가 지침은 무엇인가요? 직접 입력').fill('담당의가 평가함');
+  await dialog.getByLabel('사용한 평가 지침은 무엇인가요? 직접 입력').press('Enter');
+  await expect.poll(() => savedStatus('평가 지침')).toBe('answered');
+  await expect.poll(calls).toBe(4);
+
+  const customRuleCount = await page.evaluate(() => {
+    const raw = localStorage.getItem('adr_note_settings_v1');
+    const saved = raw ? JSON.parse(raw) : null;
+    return saved?.reportConfig?.customRules?.length ?? 0;
+  });
+  expect(customRuleCount).toBe(0);
+  expect(unexpected).toEqual([]);
+  await page.screenshot({ path: info.outputPath('review-judgment-request.png') });
+});
+
+test('current-patient instruction stays local while an all-report style request is saved once', async ({ page }, info) => {
+  const unexpected = await prepare(page);
+  await page.getByTestId('home-new-doc').click();
+  const editor = page.locator('[data-asec="detail"] .a4-editor[contenteditable="true"]');
+  await editor.fill('합성 기록: 발진 사진과 복약 시간을 확인해야 함.');
+
+  const calls = () => page.evaluate(() => (window as any).__browserTestCalls?.length ?? 0);
+  const rules = () => page.evaluate(() => {
+    const raw = localStorage.getItem('adr_note_settings_v1');
+    const saved = raw ? JSON.parse(raw) : null;
+    return saved?.reportConfig?.customRules ?? [];
+  });
+
+  // '앞으로'가 붙어도 현재 환자에 대한 기록 지시는 공통 규칙이 아니다.
+  await page.locator('#chatInput').fill('이 환자의 발진 사진도 앞으로 기록해줘');
+  await page.getByRole('button', { name: '보내기' }).click();
+  await expect.poll(calls).toBeGreaterThan(0);
+  expect(await rules()).toHaveLength(0);
+
+  // 명시적인 모든 보고서 범위의 문체 변경은 한 번만 실제 설정에 저장된다.
+  await page.locator('#chatInput').fill('앞으로 모든 보고서는 존댓말로 해줘');
+  await page.getByRole('button', { name: '보내기' }).click();
+  await expect.poll(rules).toHaveLength(1);
+  expect(await rules()).toEqual([
+    expect.objectContaining({ text: '앞으로 모든 보고서는 존댓말로 해줘', enabled: true }),
+  ]);
+  expect(unexpected).toEqual([]);
+  await page.screenshot({ path: info.outputPath('rule-scope-chat.png') });
+});
+
+test('negated all-report scope keeps a report-only rule local and a positive scope promotes it once', async ({ page }, info) => {
+  const unexpected = await prepare(page);
+  await page.getByTestId('home-new-doc').click();
+  const editor = page.locator('[data-asec="detail"] .a4-editor[contenteditable="true"]');
+  await editor.fill('합성 기록: 발진 사진과 복약 시간을 확인해야 함.');
+
+  const calls = () => page.evaluate(() => (window as any).__browserTestCalls?.length ?? 0);
+  const rules = () => page.evaluate(() => {
+    const raw = localStorage.getItem('adr_note_settings_v1');
+    const saved = raw ? JSON.parse(raw) : null;
+    return saved?.reportConfig?.customRules ?? [];
+  });
+
+  // 현재 보고서에만 임시 규칙을 둔다.
+  await page.locator('#chatInput').fill('이번 보고서만 짧게 써줘');
+  await page.getByRole('button', { name: '보내기' }).click();
+  await expect(page.getByText('이 보고서에 한해 다음 작성부터 적용할게요').first()).toBeVisible();
+
+  // 전역 범위를 부정하면 범위 표현이 있어도 보고서 한정 규칙을 승격하지 않는다.
+  const callsBeforeNegation = await calls();
+  await page.locator('#chatInput').fill('모든 보고서에는 적용하지 말고 이 환자에게만 그렇게 해줘');
+  await page.getByRole('button', { name: '보내기' }).click();
+  await expect.poll(calls).toBeGreaterThan(callsBeforeNegation);
+  expect(await rules()).toHaveLength(0);
+
+  // 부정 표현이 조금 달라도 최종 적용 대상이 현재 환자에게만이면 저장하지 않는다.
+  const callsBeforeVariant = await calls();
+  await page.locator('#chatInput').fill('모든 보고서에는 적용하지는 말고 이 환자에게만 그렇게 해줘');
+  await page.getByRole('button', { name: '보내기' }).click();
+  await expect.poll(calls).toBeGreaterThan(callsBeforeVariant);
+  expect(await rules()).toHaveLength(0);
+
+  const callsBeforeRuleObject = await calls();
+  await page.locator('#chatInput').fill('모든 보고서에는 이 규칙을 적용하지 말고 이 환자에게만 그렇게 해줘');
+  await page.getByRole('button', { name: '보내기' }).click();
+  await expect.poll(calls).toBeGreaterThan(callsBeforeRuleObject);
+  expect(await rules()).toHaveLength(0);
+
+  // 범위와 부정 서술 사이에 부사가 있어도 전역 적용 거부로 본다.
+  const callsBeforeAdverb = await calls();
+  await page.locator('#chatInput').fill('모든 보고서에는 똑같이 적용하지 말고 이 환자에게만 그렇게 해줘');
+  await page.getByRole('button', { name: '보내기' }).click();
+  await expect.poll(calls).toBeGreaterThan(callsBeforeAdverb);
+  expect(await rules()).toHaveLength(0);
+
+  // 범위·참조·동사가 서로 다른 절에 있으면 합쳐서 승격하지 않는다.
+  const callsBeforeSeparateClause = await calls();
+  await page.locator('#chatInput').fill('이 환자에게만 그렇게 해줘. 모든 보고서에 적용하라는 뜻은 아니야.');
+  await page.getByRole('button', { name: '보내기' }).click();
+  await expect.poll(calls).toBeGreaterThan(callsBeforeSeparateClause);
+  expect(await rules()).toHaveLength(0);
+
+  // 같은 초기 상태에서 전역 범위를 긍정하면 그 규칙을 정확히 한 번 승격한다.
+  await page.locator('#chatInput').fill('앞으로 모든 보고서에도 그렇게 해줘');
+  await page.getByRole('button', { name: '보내기' }).click();
+  await expect.poll(rules).toHaveLength(1);
+  expect(await rules()).toEqual([
+    expect.objectContaining({ text: '짧게 써줘', enabled: true }),
+  ]);
+  expect(unexpected).toEqual([]);
+  await page.screenshot({ path: info.outputPath('rule-promotion-scope-chat.png') });
+});
+
+test('negated all-report request stays local while a patient-name exclusion is saved', async ({ page }, info) => {
+  const unexpected = await prepare(page);
+  await page.getByTestId('home-new-doc').click();
+  const editor = page.locator('[data-asec="detail"] .a4-editor[contenteditable="true"]');
+  await editor.fill('합성 기록: 발진 사진과 복약 시간을 확인해야 함.');
+
+  const calls = () => page.evaluate(() => (window as any).__browserTestCalls?.length ?? 0);
+  const rules = () => page.evaluate(() => {
+    const raw = localStorage.getItem('adr_note_settings_v1');
+    const saved = raw ? JSON.parse(raw) : null;
+    return saved?.reportConfig?.customRules ?? [];
+  });
+
+  await page.locator('#chatInput').fill('이번 보고서만 짧게 써줘');
+  await page.getByRole('button', { name: '보내기' }).click();
+  await expect(page.getByText('이 보고서에 한해 다음 작성부터 적용할게요').first()).toBeVisible();
+
+  // 전역 적용을 거부하는 문장은 공통 규칙을 저장하지 않는다.
+  const callsBeforeNegation = await calls();
+  await page.locator('#chatInput').fill('모든 보고서에는 적용하지 말고 이 환자에게만 그렇게 해줘');
+  await page.getByRole('button', { name: '보내기' }).click();
+  await expect.poll(calls).toBeGreaterThan(callsBeforeNegation);
+  expect(await rules()).toHaveLength(0);
+
+  // 모든 보고서에 적용할 제외 규칙은 기존 한정 규칙과 별개로 새 전역 규칙 1건이 된다.
+  await page.locator('#chatInput').fill('앞으로 모든 보고서에서 환자 이름은 제외해줘');
+  await page.getByRole('button', { name: '보내기' }).click();
+  await expect.poll(rules).toHaveLength(1);
+  expect(await rules()).toEqual([
+    expect.objectContaining({ text: '앞으로 모든 보고서에서 환자 이름은 제외해줘', enabled: true }),
+  ]);
+  expect(unexpected).toEqual([]);
+  await page.screenshot({ path: info.outputPath('rule-exclusion-scope-chat.png') });
+});
+
+test('a duplicate-sentence exclusion is saved as a new global rule beside a report-only rule', async ({ page }, info) => {
+  const unexpected = await prepare(page);
+  await page.getByTestId('home-new-doc').click();
+  const editor = page.locator('[data-asec="detail"] .a4-editor[contenteditable="true"]');
+  await editor.fill('합성 기록: 발진 사진과 복약 시간을 확인해야 함.');
+
+  const rules = () => page.evaluate(() => {
+    const raw = localStorage.getItem('adr_note_settings_v1');
+    const saved = raw ? JSON.parse(raw) : null;
+    return saved?.reportConfig?.customRules ?? [];
+  });
+
+  await page.locator('#chatInput').fill('이번 보고서만 짧게 써줘');
+  await page.getByRole('button', { name: '보내기' }).click();
+  await expect(page.getByText('이 보고서에 한해 다음 작성부터 적용할게요').first()).toBeVisible();
+
+  await page.locator('#chatInput').fill('앞으로 모든 보고서에서 중복 문장은 제외해줘');
+  await page.getByRole('button', { name: '보내기' }).click();
+  await expect.poll(rules).toHaveLength(1);
+  expect(await rules()).toEqual([
+    expect.objectContaining({ text: '앞으로 모든 보고서에서 중복 문장은 제외해줘', enabled: true }),
+  ]);
+  expect(unexpected).toEqual([]);
+  await page.screenshot({ path: info.outputPath('rule-duplicate-exclusion-chat.png') });
+});
+
+test('new global rules keep same-scope clauses and drop current-patient clauses', async ({ page }, info) => {
+  const unexpected = await prepare(page);
+  const rules = () => page.evaluate(() => {
+    const raw = localStorage.getItem('adr_note_settings_v1');
+    const saved = raw ? JSON.parse(raw) : null;
+    return saved?.reportConfig?.customRules ?? [];
+  });
+
+  const cases = [
+    {
+      phrase: '앞으로 모든 보고서는 존댓말로 작성해줘. 앞으로 모든 보고서에서 환자 이름은 제외해줘.',
+      expected: '앞으로 모든 보고서는 존댓말로 작성해줘. 앞으로 모든 보고서에서 환자 이름은 제외해줘.',
+    },
+    {
+      phrase: '앞으로 모든 보고서에서 환자 이름은 쓰지 말고 등록번호도 제외해줘.',
+      expected: '앞으로 모든 보고서에서 환자 이름은 쓰지 말고 등록번호도 제외해줘.',
+    },
+    {
+      phrase: '앞으로 모든 보고서에서 환자 이름은 쓰지 말고 이 환자의 발진 사진은 이번에만 첨부해줘.',
+      expected: '앞으로 모든 보고서에서 환자 이름은 쓰지 말고',
+    },
+    {
+      phrase: '이 환자에게만 합성약 B 복용 여부를 기록해줘. 앞으로 모든 보고서는 존댓말로 작성해줘.',
+      expected: '앞으로 모든 보고서는 존댓말로 작성해줘.',
+    },
+    {
+      phrase: '앞으로 모든 보고서는 존댓말로 작성해줘. 이 환자에게만 합성약 B 복용 여부를 기록해줘.',
+      expected: '앞으로 모든 보고서는 존댓말로 작성해줘.',
+    },
+  ];
+
+  for (const [index, testCase] of cases.entries()) {
+    if (index > 0) {
+      await page.evaluate(() => {
+        localStorage.clear();
+        sessionStorage.clear();
+      });
+      await page.reload();
+      await expect(page.getByTestId('home-new-doc')).toBeVisible();
+    }
+
+    await page.getByTestId('home-new-doc').click();
+    const editor = page.locator('[data-asec="detail"] .a4-editor[contenteditable="true"]');
+    await editor.fill('합성 기록: 발진 사진과 복약 시간을 확인해야 함.');
+
+    await page.locator('#chatInput').fill('이번 보고서만 짧게 써줘');
+    await page.getByRole('button', { name: '보내기' }).click();
+    await expect(page.getByText('이 보고서에 한해 다음 작성부터 적용할게요').first()).toBeVisible();
+
+    await page.locator('#chatInput').fill(testCase.phrase);
+    await page.getByRole('button', { name: '보내기' }).click();
+    await expect.poll(rules).toHaveLength(1);
+    expect(await rules()).toEqual([
+      expect.objectContaining({ text: testCase.expected, enabled: true }),
+    ]);
+  }
+
+  expect(unexpected).toEqual([]);
+  await page.screenshot({ path: info.outputPath('rule-clause-scope-chat.png') });
+});
+
+test('one-time style requests leave common rules unchanged', async ({ page }, info) => {
+  const unexpected = await prepare(page);
+  await page.getByTestId('home-new-doc').click();
+  const editor = page.locator('[data-asec="detail"] .a4-editor[contenteditable="true"]');
+  await editor.fill('합성 기록: 발진 사진과 복약 시간을 확인해야 함.');
+
+  const calls = () => page.evaluate(() => (window as any).__browserTestCalls?.length ?? 0);
+  const rules = () => page.evaluate(() => {
+    const raw = localStorage.getItem('adr_note_settings_v1');
+    const saved = raw ? JSON.parse(raw) : null;
+    return saved?.reportConfig?.customRules ?? [];
+  });
+
+  for (const phrase of ['이번에만 존댓말로 써줘.', '이번 요청에만 존댓말로 써줘.']) {
+    const callsBefore = await calls();
+    await page.locator('#chatInput').fill(phrase);
+    await page.getByRole('button', { name: '보내기' }).click();
+    await expect.poll(calls).toBeGreaterThan(callsBefore);
+    expect(await rules()).toHaveLength(0);
+  }
+
+  await page.locator('#chatInput').fill('앞으로 모든 보고서는 존댓말로 작성해줘.');
+  await page.getByRole('button', { name: '보내기' }).click();
+  await expect.poll(rules).toHaveLength(1);
+  expect(await rules()).toEqual([
+    expect.objectContaining({ text: '앞으로 모든 보고서는 존댓말로 작성해줘.', enabled: true }),
+  ]);
+  expect(unexpected).toEqual([]);
+  await page.screenshot({ path: info.outputPath('one-time-style-rules-chat.png') });
 });

@@ -139,7 +139,7 @@ export const EditQuestionsCard: React.FC<{
       if (onComplete) {
         buttons.push(
           <button key="complete" type="button" className="btn-xs" onClick={onComplete}>
-            {preview ? '저장만 하고 완료' : '완료'}
+            {preview ? '저장만 하고 닫기' : '닫기'}
           </button>
         );
       }
@@ -167,7 +167,6 @@ export const EditQuestionsCard: React.FC<{
               </>
             ) : (
               <>
-                <span>접기</span>
                 <span aria-hidden="true">▾</span>
               </>
             )

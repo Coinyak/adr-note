@@ -267,7 +267,6 @@
   @media (max-height: 720px) {
     .row-util { min-height: 32px; padding-block: 2px; }
     .workspace-toolbar { padding-block: 3px; }
-    .a4-clarification-dock .edit-questions { max-height: 38vh; }
   }
 
   /* ================= LEFT CHAT PANE ================= */
@@ -500,7 +499,7 @@
   }
   .ico-btn:hover { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
   .composer-scope-row {
-    display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; overflow-x: auto;
+    display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
     margin: 5px 0 6px; padding-top: 6px; border-top: 1px dashed var(--border);
   }
   .scope-label { font-size: 10.5px; font-weight: 700; color: var(--ink-muted); margin-right: 1px; white-space: nowrap; }
@@ -682,7 +681,7 @@
     position: relative;
   }
   .a4-clarification-dock {
-    position: sticky; bottom: 0; z-index: 4;
+    position: relative;
     margin-top: auto;
     display: flex; justify-content: center;
     width: min(100%, 700px); max-width: 100%;
@@ -690,21 +689,17 @@
   }
   .a4-clarification-dock:empty { display: none; }
   .a4-clarification-dock .edit-questions {
-    width: 100%; max-height: 46vh; overflow: hidden; display: flex; flex-direction: column; position: relative; margin: 0;
+    width: 100%; display: flex; flex-direction: column; position: relative; margin: 0;
     border-radius: 12px; border: 1px solid color-mix(in srgb, var(--border-strong) 85%, var(--ink-muted));
     background: var(--surface);
     box-shadow: 0 8px 24px rgba(15, 23, 42, .14), 0 2px 6px rgba(15, 23, 42, .08);
   }
   .a4-clarification-dock .edit-questions.is-dock > .eq-collapse { position: absolute; top: 8px; right: 10px; float: none; }
-  .a4-clarification-dock .edit-questions.is-dock .eq-dock-content:not([hidden]) { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .a4-clarification-dock .edit-questions.is-dock .eq-dock-content:not([hidden]) { display: flex; flex-direction: column; }
   .a4-clarification-dock .edit-questions.is-dock .eq-q-head { flex-shrink: 0; }
-  .a4-clarification-dock .edit-questions.is-dock .eq-dock-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+  .a4-clarification-dock .edit-questions.is-dock .eq-dock-scroll { display: flex; flex-direction: column; gap: 6px; }
   .a4-clarification-dock .edit-questions.is-dock .eq-footer { flex-shrink: 0; margin-top: 8px; }
   .a4-clarification-dock .edit-questions.is-dock:has(.eq-collapse[aria-expanded="false"]) > .eq-collapse { position: static; float: none; }
-  /* 우측 패널에도 같은 질문이 보일 때는 플로팅 카드를 낮게 줄여 본문 가림을 줄인다. */
-  .a4-clarification-dock.is-duplicate .edit-questions { max-height: 30vh; }
-  /* 플로팅 질문 카드가 마지막 줄을 덮지 않도록 문서 하단에 스크롤 여유를 둔다. */
-  .doc-pane:has(.a4-clarification-dock .edit-questions) { padding-bottom: 34vh; }
   .step-bar-card {
     position: sticky; top: 0; z-index: 3;
     width: 100%; max-width: 760px;
@@ -1201,7 +1196,7 @@
   .eq-collapse:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
   .eq-collapse:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
   .edit-questions:has(.eq-collapse) .eq-q-head { padding-right: 40px; }
-  .a4-clarification-dock .edit-questions:has(.eq-collapse) .eq-q-head { padding-right: 76px; }
+  .a4-clarification-dock .edit-questions:has(.eq-collapse) .eq-q-head { padding-right: 34px; }
   .a4-clarification-dock .edit-questions:has(.eq-collapse[aria-expanded="false"]) { width: max-content; margin: 0 auto; padding: 0; border: 0; background: transparent; box-shadow: none; overflow: visible; }
   .eq-collapse[aria-expanded="false"] { float: none; background: var(--surface); color: var(--ink); border-color: var(--border-strong); box-shadow: 0 4px 12px rgba(15, 23, 42, .14); }
   .eq-collapse.is-summary {
@@ -2173,6 +2168,8 @@
 
 /* 첨삭 카드: 건수와 [모두 적용]을 카드 상단에 고정 */
 .edit-card { padding: 11px 12px 12px; }
+.edit-card-sticky > .card-head { flex-wrap: wrap; }
+.edit-card-sticky .card-title { white-space: normal; min-width: 0; }
 .edit-card-sticky {
   position: sticky; top: -12px; z-index: 5;
   margin: -11px -12px 8px; padding: 11px 12px 8px;

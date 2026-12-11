@@ -150,6 +150,118 @@ describe('local chat actions', () => {
       text: '짧게 써줘.',
       promotedFromReport: true,
     });
+    // 승격도 공통 적용 범위가 있어야 한다. 현재 환자 범위는 전역으로 올리지 않는다.
+    expect(parseChatRuleCommand('이 환자에게는 앞으로도 그렇게 해줘.', '짧게 써줘.')).toBeNull();
+    // 전역 범위 표현이 부정문 안에 있으면 적용 범위가 아니다.
+    expect(
+      parseChatRuleCommand('모든 보고서에는 적용하지 말고 이 환자에게만 그렇게 해줘.', '짧게 써줘.'),
+    ).toBeNull();
+    expect(
+      parseChatRuleCommand(
+        '모든 보고서에는 적용하지는 말고 이 환자에게만 그렇게 해줘.',
+        '짧게 써줘.',
+      ),
+    ).toBeNull();
+    expect(
+      parseChatRuleCommand(
+        '모든 보고서에는 이 규칙을 적용하지 말고 이 환자에게만 그렇게 해줘.',
+        '짧게 써줘.',
+      ),
+    ).toBeNull();
+    expect(
+      parseChatRuleCommand(
+        '모든 보고서에는 똑같이 적용하지 말고 이 환자에게만 그렇게 해줘.',
+        '짧게 써줘.',
+      ),
+    ).toBeNull();
+    // 범위·참조·동사가 서로 다른 절에 있어도 합쳐서 승격하지 않는다.
+    expect(
+      parseChatRuleCommand(
+        '이 환자에게만 그렇게 해줘. 모든 보고서에 적용하라는 뜻은 아니야.',
+        '짧게 써줘.',
+      ),
+    ).toBeNull();
+    // 별도 절에서 모든 보고서 적용을 명시하면 현재 환자 지시와 함께 있어도 승격한다.
+    expect(
+      parseChatRuleCommand(
+        '이 환자에게만 그렇게 해줘. 앞으로 모든 보고서에도 그렇게 해줘.',
+        '짧게 써줘.',
+      ),
+    ).toEqual({
+      scope: 'global',
+      text: '짧게 써줘.',
+      promotedFromReport: true,
+    });
+    // 현재 환자 지시와 새 전역 규칙이 한 입력에 있어도 전역 규칙 절만 저장한다.
+    expect(
+      parseChatRuleCommand(
+        '이 환자에게만 합성약 B 복용 여부를 기록해줘. 앞으로 모든 보고서는 존댓말로 작성해줘.',
+        '짧게 써줘.',
+      ),
+    ).toEqual({
+      scope: 'global',
+      text: '앞으로 모든 보고서는 존댓말로 작성해줘.',
+    });
+    expect(
+      parseChatRuleCommand(
+        '앞으로 모든 보고서는 존댓말로 작성해줘. 이 환자에게만 합성약 B 복용 여부를 기록해줘.',
+        '짧게 써줘.',
+      ),
+    ).toEqual({
+      scope: 'global',
+      text: '앞으로 모든 보고서는 존댓말로 작성해줘.',
+    });
+    // 적용 범위가 같은 두 문장은 함께 보존한다.
+    expect(
+      parseChatRuleCommand(
+        '앞으로 모든 보고서는 존댓말로 작성해줘. 앞으로 모든 보고서에서 환자 이름은 제외해줘.',
+        '짧게 써줘.',
+      ),
+    ).toEqual({
+      scope: 'global',
+      text: '앞으로 모든 보고서는 존댓말로 작성해줘. 앞으로 모든 보고서에서 환자 이름은 제외해줘.',
+    });
+    // '말고' 뒤의 같은 전역 지시도 끝까지 보존한다.
+    expect(
+      parseChatRuleCommand(
+        '앞으로 모든 보고서에서 환자 이름은 쓰지 말고 등록번호도 제외해줘.',
+        '짧게 써줘.',
+      ),
+    ).toEqual({
+      scope: 'global',
+      text: '앞으로 모든 보고서에서 환자 이름은 쓰지 말고 등록번호도 제외해줘.',
+    });
+    // '말고' 뒤 지시가 현재 환자·이번 요청에 한정되면 연결어 앞까지만 저장한다.
+    expect(
+      parseChatRuleCommand(
+        '앞으로 모든 보고서에서 환자 이름은 쓰지 말고 이 환자의 발진 사진은 이번에만 첨부해줘.',
+        '짧게 써줘.',
+      ),
+    ).toEqual({
+      scope: 'global',
+      text: '앞으로 모든 보고서에서 환자 이름은 쓰지 말고',
+    });
+    // '이번에만'·'이번 요청에만' 일회성 문체 지시는 공통 규칙이 아니다.
+    expect(parseChatRuleCommand('이번에만 존댓말로 써줘.')).toBeNull();
+    expect(parseChatRuleCommand('이번 요청에만 존댓말로 써줘.')).toBeNull();
+    // 별도의 명시적 전역 지시가 있으면 그 절만 저장한다.
+    expect(
+      parseChatRuleCommand('이번에만 존댓말로 써줘. 앞으로 모든 보고서는 존댓말로 작성해줘.'),
+    ).toEqual({
+      scope: 'global',
+      text: '앞으로 모든 보고서는 존댓말로 작성해줘.',
+    });
+    expect(parseChatRuleCommand('앞으로 모든 보고서는 존댓말로 작성해줘.')).toEqual({
+      scope: 'global',
+      text: '앞으로 모든 보고서는 존댓말로 작성해줘.',
+    });
+    // 반대로 모든 보고서에 적용할 제외 규칙은 범위 부정이 아니라 새 전역 규칙이다.
+    expect(
+      parseChatRuleCommand('앞으로 모든 보고서에서 환자 이름은 제외해줘', '짧게 써줘.'),
+    ).toEqual({ scope: 'global', text: '앞으로 모든 보고서에서 환자 이름은 제외해줘' });
+    expect(
+      parseChatRuleCommand('앞으로 모든 보고서에서 중복 문장은 제외해줘', '짧게 써줘.'),
+    ).toEqual({ scope: 'global', text: '앞으로 모든 보고서에서 중복 문장은 제외해줘' });
     expect(parseChatRuleCommand('앞으로 모든 보고서에 이 규칙을 추가해.', '존댓말로 써줘.')).toEqual({
       scope: 'global',
       text: '존댓말로 써줘.',
@@ -164,6 +276,17 @@ describe('local chat actions', () => {
     expect(parseChatRuleCommand('규칙은 그대로 두고 요약해줘.')).toBeNull();
     expect(parseChatRuleCommand('이번 보고서만 상세내용 작성해줘.')).toBeNull();
     expect(parseChatRuleCommand('가'.repeat(605) + ' 존댓말로 써줘.')).toBeNull();
+    // '앞으로'가 붙어도 임상 지시는 공통 작성 규칙이 아니다.
+    expect(parseChatRuleCommand('앞으로 합성약 A는 복용하지 말라고 교육해줘.')).toBeNull();
+    expect(parseChatRuleCommand('앞으로 합성약 A는 계속 복용하라고 안내해줘.')).toBeNull();
+    expect(parseChatRuleCommand('앞으로 합성약 A 복용 시간을 기록해줘.')).toBeNull();
+    // '앞으로'는 시간 범위이고, '이 환자'는 적용 범위가 아니다.
+    expect(parseChatRuleCommand('이 환자의 발진 사진도 앞으로 기록해줘')).toBeNull();
+    // 반대로 명시적인 모든 보고서 범위의 문체 변경은 공통 규칙이다.
+    expect(parseChatRuleCommand('앞으로 모든 보고서는 존댓말로 해줘')).toEqual({
+      scope: 'global',
+      text: '앞으로 모든 보고서는 존댓말로 해줘',
+    });
   });
 
   test('lists report-scoped temporary rules separately in active rule queries', () => {
@@ -270,6 +393,23 @@ describe('local chat actions', () => {
   });
 });
 
+test('recognizes a request to delegate judgment without treating factual answers as instructions', async () => {
+  const { isClarificationJudgmentRequest } = await import('../utils/chatActions');
+  expect(isClarificationJudgmentRequest('너가 알아서 판단해봐')).toBe(true);
+  expect(isClarificationJudgmentRequest('기록 보고 평가해줘')).toBe(true);
+  expect(isClarificationJudgmentRequest('판단 좀 해줘')).toBe(true);
+  expect(isClarificationJudgmentRequest('이 질문은 네가 판단해줘')).toBe(true);
+  expect(isClarificationJudgmentRequest('이 질문 어떻게 답해야 해?')).toBe(true);
+  expect(isClarificationJudgmentRequest('지침을 보고 판단해줘')).toBe(true);
+  expect(isClarificationJudgmentRequest('판단해줄래?')).toBe(true);
+  expect(isClarificationJudgmentRequest('이거 네가 평가해줘')).toBe(true);
+  expect(isClarificationJudgmentRequest('검토 좀 부탁해')).toBe(true);
+  expect(isClarificationJudgmentRequest('판단 어려움. 입원 이력 있음')).toBe(false);
+  expect(isClarificationJudgmentRequest('담당의가 평가함')).toBe(false);
+  expect(isClarificationJudgmentRequest('평가 보류')).toBe(false);
+  expect(isClarificationJudgmentRequest('평가 기준은 존댓말로 해줘')).toBe(false);
+});
+
 describe('MedDRA follow-up routing', () => {
   const lookupMessage = (overrides: Partial<ChatMessage> = {}): ChatMessage => ({
     id: 'a1',
@@ -366,3 +506,4 @@ describe('MedDRA follow-up routing', () => {
     expect((second as { reply: string }).reply).not.toContain('결과가 있었습니다');
   });
 });
+
