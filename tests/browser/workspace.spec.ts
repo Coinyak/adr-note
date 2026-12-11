@@ -638,6 +638,10 @@ test('new global rules keep same-scope clauses and drop current-patient clauses'
       expected: '앞으로 모든 보고서에서 환자 이름은 쓰지 말고 등록번호도 제외해줘.',
     },
     {
+      phrase: '앞으로 모든 보고서에서 환자 이름은 쓰지 말고 이 환자의 발진 사진은 이번에만 첨부해줘.',
+      expected: '앞으로 모든 보고서에서 환자 이름은 쓰지 말고',
+    },
+    {
       phrase: '이 환자에게만 합성약 B 복용 여부를 기록해줘. 앞으로 모든 보고서는 존댓말로 작성해줘.',
       expected: '앞으로 모든 보고서는 존댓말로 작성해줘.',
     },

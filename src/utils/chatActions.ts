@@ -575,6 +575,9 @@ const CURRENT_PATIENT_SCOPE_RE =
 // '이 환자에게만'은 현재 환자에게만 적용하라는 최종 범위다.
 const CURRENT_PATIENT_ONLY_RE =
   /(?:이|현재|해당|본)\s*(?:환자|사례|분|케이스)(?:에게|한테|에|는|은|가|이|도)?\s*만/;
+// '이번에만'·'이번 요청에만'은 이번 요청으로 범위를 한정한 지시다.
+const THIS_REQUEST_ONLY_RE =
+  /(?:이번|금번|지금)\s*(?:[^\s.,!?]{0,8}\s*)*(?:에만|에서만|만|에는)(?=\s|[.,!?]|$)/;
 
 // 승격 조건은 한 절 안에서만 찾는다. 서로 다른 절의 범위·참조·동사를 합치면
 // "이 환자에게만 그렇게 해줘. 모든 보고서에 적용하라는 뜻은 아니야." 같은 문장이
@@ -623,9 +626,14 @@ function hasExplicitGlobalPromotion(text: string): boolean {
   });
 }
 
+function isCurrentPatientLimitedClause(clause: string): boolean {
+  return CURRENT_PATIENT_ONLY_RE.test(clause) || CURRENT_PATIENT_SCOPE_RE.test(clause);
+}
+
 function isPositiveGlobalRuleClause(clause: string): boolean {
   return (
     !CURRENT_PATIENT_ONLY_RE.test(clause) &&
+    !THIS_REQUEST_ONLY_RE.test(clause) &&
     GLOBAL_APPLICABILITY_RE.test(clause) &&
     GLOBAL_RULE_INTENT_RE.test(clause) &&
     !GLOBAL_SCOPE_NEGATION_RE.test(clause)
@@ -643,15 +651,16 @@ function extractExplicitGlobalRuleText(text: string): string | null {
   let inGlobalChain = false;
   let previousBoundary = '';
   for (const segment of splitRuleClauseSegments(text)) {
-    if (CURRENT_PATIENT_ONLY_RE.test(segment.text)) {
-      inGlobalChain = false;
-    } else if (isPositiveGlobalRuleClause(segment.text)) {
+    if (isPositiveGlobalRuleClause(segment.text)) {
       kept.push(segment.text);
       inGlobalChain = true;
+    } else if (isCurrentPatientLimitedClause(segment.text)) {
+      inGlobalChain = false;
     } else if (
       inGlobalChain &&
       RULE_CONNECTIVE_BOUNDARY_RE.test(previousBoundary) &&
-      !GLOBAL_SCOPE_NEGATION_RE.test(segment.text)
+      !GLOBAL_SCOPE_NEGATION_RE.test(segment.text) &&
+      !THIS_REQUEST_ONLY_RE.test(segment.text)
     ) {
       kept.push(segment.text);
     } else {
