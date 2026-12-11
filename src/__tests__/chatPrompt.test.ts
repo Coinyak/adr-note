@@ -164,7 +164,7 @@ describe('chatPrompt evidence injection', () => {
       pathBCases: [],
       curCase: syntheticCase,
     });
-    expect(prompt).toContain('"WHO-UMC" 같은 판정 도구 약어를 직접 노출하지 않는다');
+    expect(prompt).toContain('판정 도구 약어 없이 등급과 근거를 자연스럽게 연결한다');
     expect(prompt).toContain('causality.who');
     expect(prompt).not.toContain('인과성(WHO-UMC)');
   });
@@ -178,8 +178,8 @@ describe('chatPrompt evidence injection', () => {
       pathBCases: [],
       curCase: syntheticCase,
     });
-    expect(prompt).toContain('자연스러운 한국어 줄글 문단');
-    expect(prompt).toContain('딱딱한 항목 라벨 나열을 피하고');
+    expect(prompt).toContain('의심약마다 보고된 반응별 판정(pairs[].who와 일치)');
+    expect(prompt).toContain('대체원인과 한계를 줄글로 쓴다');
   });
 
   test('buildReportSystemPrompt in edit scope preserves long EMR context, asks for exact formulation matching, revisedDetail, and choice questions', () => {

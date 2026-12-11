@@ -679,6 +679,7 @@ export function useAiWorkflow({
 
       reportProgress('규칙으로 인과성 평가 중');
       // Quantitative causality via Rust engine (or local fallback)
+      const aiPairsBeforeRules = hasNewAiPairs ? working.evalSummary.pairEvals || [] : [];
       const prevWho = working.evalSummary.who;
       const ruleStarted = performance.now();
       working = await applyCaseCausalityFromFacts(working, policy, undefined, {
@@ -686,6 +687,12 @@ export function useAiWorkflow({
         onProgress: reportProgress,
       });
       recordTime('규칙 판정', ruleStarted);
+      for (const pair of working.evalSummary.pairEvals || []) {
+        const aiPair = aiPairsBeforeRules.find(item => item.drug === pair.drug && item.term === pair.term);
+        if (aiPair?.who && shortWhoLabel(aiPair.who) !== shortWhoLabel(pair.who)) {
+          guardrailWarnings.add(`${pair.drug} — ${pair.term}의 AI 인과성(${shortWhoLabel(aiPair.who)})과 최종 평가표(${shortWhoLabel(pair.who)})가 다릅니다. 검토의견의 등급을 확인하세요.`);
+        }
+      }
       if (working.evalSummary.who !== prevWho && working.evalSummary.who !== '미평가') {
         changedCount += 1;
       }

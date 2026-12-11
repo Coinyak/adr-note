@@ -79,6 +79,8 @@ Data is stored locally. The default workspace is `Documents/ADR_Workspace/.adr-n
 
 ## Usage
 
+Ask the AI assistant to assess a clarification question from the current report. Its reasoning appears in chat. Enter the confirmed answer separately.
+
 The core flow is **Write → Proofread → Review**. With a synthetic example:
 
 1. **Write**: write a synthetic note, e.g. "Rash appeared after taking synthetic drug A."

@@ -791,3 +791,7 @@ export function extractMeddraLookupTerms(
 
   return { terms: [], fromCurrentCase: false };
 }
+
+export function isClarificationJudgmentRequest(text: string): boolean {
+  return /^(?:(?:너가|네가|니가|ai가?)\s*)?(?:(?:기록|원문|본문)(?:을)?\s*(?:보고|바탕으로)\s*)?(?:알아서\s*)?(?:판단|평가|검토)\s*(?:해\s*(?:봐(?:줘)?|줘|주세요|보세요)|부탁(?:해|합니다))\s*[.!?]*$/i.test(text.trim());
+}

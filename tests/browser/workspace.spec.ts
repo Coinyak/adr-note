@@ -169,6 +169,9 @@ test('920×680 keeps the review CTA and chat column inside the viewport', async 
   await expect(reviewCta).toBeVisible();
   await insideViewport(reviewCta);
   await insideViewport(page.locator('#chatPane'));
+  const scope = page.getByRole('group', { name: '채팅 실행 모드' });
+  expect(await scope.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await insideViewport(scope.getByRole('button', { name: '리뷰까지 한 번에' }));
   await insideViewport(page.locator('#rightPane'));
   await page.screenshot({ path: info.outputPath('workspace-920x680.png') });
   expect(unexpected).toEqual([]);

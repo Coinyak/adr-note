@@ -265,3 +265,10 @@ describe('local chat actions', () => {
     expect(hasExplicitEdgeQuestion(clinicalNoteOnly)).toBe(false);
   });
 });
+
+test('recognizes a request to delegate judgment without treating factual answers as instructions', async () => {
+  const { isClarificationJudgmentRequest } = await import('../utils/chatActions');
+  expect(isClarificationJudgmentRequest('너가 알아서 판단해봐')).toBe(true);
+  expect(isClarificationJudgmentRequest('기록 보고 평가해줘')).toBe(true);
+  expect(isClarificationJudgmentRequest('판단 어려움. 입원 이력 있음')).toBe(false);
+});

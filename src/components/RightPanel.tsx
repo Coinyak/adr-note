@@ -380,7 +380,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 <div className="card-head" style={{ marginBottom: 0 }}>
                   <div className="card-title">
                     <span className="dot-ind blue" />
-                    ② 첨삭 (첨삭 {curCase.fixes.length}건 · 구조화 {bulkProposals.length}건{confirmPendingProposals.length ? ` · 확인 ${confirmPendingProposals.length}건` : ''})
+                    ② 첨삭 (첨삭 {curCase.fixes.length}건 · 구조화 {bulkProposals.length}건{confirmPendingProposals.length ? ` · 제안 검토 ${confirmPendingProposals.length}건` : ''})
                   </div>
                   <div style={{ display: 'flex', gap: 4 }}>
                     <button type="button" className="btn-xs" onClick={() => onOpenRefModal('dict')}>

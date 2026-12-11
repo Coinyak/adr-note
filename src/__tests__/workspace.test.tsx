@@ -5155,7 +5155,7 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
       ],
       suspectRows: [{ drug: '합성약' }],
     };
-    const reply2 = { fixes: [], questions: [] };
+    const reply2 = { fixes: [], questions: [], adrRows: [{ term: '발진' }], suspectRows: [{ drug: '합성약' }] };
     const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe')
       .mockResolvedValueOnce({
         ok: true, data: { reply: '```adr-update\n' + JSON.stringify(reply1) + '\n```', providerUsed: '합성 제공자', phiMasked: true },
@@ -5184,12 +5184,15 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
 
       fireEvent.click(within(getDock()).getByRole('button', { name: '재투여하지 않음' }));
       const submitBtn = await within(getDock()).findByRole('button', { name: '답변 제출 · 다시 첨삭' });
-      expect(within(getDock()).getByRole('button', { name: '완료' })).toBeInTheDocument();
+      expect(within(getDock()).getByRole('button', { name: '닫기' })).toBeInTheDocument();
 
       fireEvent.click(submitBtn);
       await waitFor(() => expect(chat).toHaveBeenCalledTimes(2));
       expect(chat.mock.calls[1][0].userPrompt).toContain('[사용자 확인 완료]');
       expect(chat.mock.calls[1][0].userPrompt).toContain('재투여하지 않음');
+      const pane = within(document.getElementById('rightPane') as HTMLElement);
+      fireEvent.click(await pane.findByRole('button', { name: '표·문장 모두 적용 (2)' }));
+      expect(pane.getByRole('button', { name: /확인 질문 2건 \(선택·응답 2\/2\)/ })).toBeVisible();
     } finally {
       chat.mockRestore();
     }

@@ -1,3 +1,4 @@
+import { isClarificationJudgmentRequest } from './utils/chatActions';
 import { EditQuestionsCard } from './components/EditQuestionsCard';
 import { applyClarificationPreview } from './workspace/clarificationApply';
 import { markClarificationNotApplicable, markClarificationUnknown, normalizeClarificationQuestions, setClarificationAnswer } from './workspace/clarification';
@@ -622,11 +623,16 @@ export const App: React.FC = () => {
           : objectiveCtcae?.grade || mergedGrade || pairGrade || 0);
     const isSeriousCtcae = facts.saeHospitalization || facts.saeMedicallyImportant || /중대성\(SAE\)/.test(computed.ctcae);
     const seriousLabel = /중대성\(SAE\)\s*해당/.test(computed.ctcae) ? '중대성(SAE) 해당' : '중대성(SAE) 검토';
-    const resolvedCtcae = isCustomRemoteCtcae
+    const ctcaeSummary = isCustomRemoteCtcae
       ? computed.ctcae
       : resolvedGrade > 0
         ? formatCtcaeSummary(resolvedGrade, isSeriousCtcae, seriousLabel)
         : computed.ctcae;
+    const saeExplicitlyNonSerious = merged.adrRows.length > 0 &&
+      merged.adrRows.every(row => row.sae?.trim() === '비중대');
+    const resolvedCtcae = !isCustomRemoteCtcae && !isSeriousCtcae && !saeExplicitlyNonSerious
+      ? ctcaeSummary.replace(/ · 비중대$/, ' · SAE 미확인')
+      : ctcaeSummary;
     const usingFreshObjective = !remoteGrade && !isManualOrAiSource && Boolean(objectiveCtcae && objectiveCtcae.grade === resolvedGrade);
     const resolvedCtcaeSource: 'ai' | 'auto' | 'manual' | undefined = isCustomRemoteCtcae
       ? prevCtcaeSource
@@ -813,6 +819,13 @@ export const App: React.FC = () => {
     showToast('본문 정리 제안을 원문으로 되돌렸습니다.');
   };
 
+  const proposalAnswerIds = () => {
+    const current = getCaseById(curCase.id) || curCase;
+    return normalizeClarificationQuestions(current.editQuestionItems, current.editQuestions)
+      .filter(question => question.resolved)
+      .map(question => question.id);
+  };
+
   const handleAnswerEditQuestion = (
     questionId: string,
     rawAnswer: string,
@@ -823,6 +836,18 @@ export const App: React.FC = () => {
   ) => {
     const answerValue = rawAnswer;
     if (!answerValue.trim()) return;
+    if (!option && source === 'user' && isClarificationJudgmentRequest(answerValue)) {
+      const current = getCaseById(curCase.id) || curCase;
+      const question = normalizeClarificationQuestions(current.editQuestionItems, current.editQuestions)
+        .find(item => item.id === questionId);
+      if (!question) return;
+      setChatOpen(true);
+      void handleSendChat(
+        `현재 보고서의 확인 질문에 대해 채팅에만 평가해 주세요. 질문: ${question.question}\n기록이 뒷받침하는 판단과 부족한 근거를 설명해 주세요.`,
+        [], [], [], { choiceId: 'summary' },
+      );
+      return;
+    }
     if (option?.focusTargetAriaLabel) {
       handleJumpToField({ label: option.label, targetAriaLabel: option.focusTargetAriaLabel });
       return;
@@ -1212,7 +1237,6 @@ export const App: React.FC = () => {
           onAnswerEditQuestion={handleAnswerEditQuestion}
           onRerunEditWithAnswers={handleRerunEditWithAnswers}
           onApplyAnswer={handleApplyAnswer}
-          compactQuestionDock={rightOpen}
           editBusy={editBusy}
           reviewBusy={reviewBusy}
           onApplyFix={handleApplyFix}
@@ -1337,7 +1361,7 @@ export const App: React.FC = () => {
                 fixes: nextFixes,
               };
               return applyAllStructuredProposals(withFixes);
-            }, true);
+            }, true, proposalAnswerIds());
             showToast('표·문장 첨삭 제안을 모두 적용했습니다. 본문 정리본은 [정리본 적용]으로 따로 반영됩니다.');
           }}
           onUndoAllFixes={() => {
@@ -1359,7 +1383,7 @@ export const App: React.FC = () => {
               const target = (p.pendingProposals || []).find((x) => x.id === id);
               if (!target) return p;
               return applyStructuredProposal(p, target);
-            }, true);
+            }, true, proposalAnswerIds());
             if (targetProposal?.kind === 'detail') {
               showToast('정리된 상세내용을 보고서에 반영했습니다. (원문은 ① 쓰기에 보존)');
             }

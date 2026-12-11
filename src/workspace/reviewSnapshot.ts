@@ -148,7 +148,10 @@ export function reconcileCaseClarifications(
       if (match === false) return { ...q, status: 'reopened' as const, resolved: false };
       // 날짜 질문을 비교할 수 없으면(대상이 여러 개이거나 답변이 날짜가 아님)
       // 기존 행 변경 감지에 맡긴다. 그 외 비교 불가 항목은 답변을 유지한다.
-      if (!prior.dateField && prior.slot !== 'onset' && prior.slot !== 'exposure') {
+      const hasDateTarget = prior.dateField ||
+        (prior.slot === 'onset' && prior.targetAdr) ||
+        (prior.slot === 'exposure' && prior.targetDrug);
+      if (!hasDateTarget) {
         return { ...q, status: prior.status, resolved: prior.resolved };
       }
     }

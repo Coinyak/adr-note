@@ -312,7 +312,7 @@ test('dock shows submit and complete buttons after answering the final question 
   );
   fireEvent.click(screen.getByRole('button', { name: '답변 제출 · 다시 첨삭' }));
   expect(submit).toHaveBeenCalledOnce();
-  fireEvent.click(screen.getByRole('button', { name: '완료' }));
+  fireEvent.click(screen.getByRole('button', { name: '닫기' }));
   expect(complete).toHaveBeenCalledOnce();
 });
 
@@ -333,12 +333,12 @@ test('dock offers save-and-complete beside apply on a final preview question', (
   );
   expect(screen.getByRole('button', { name: '적용' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '답변 제출' })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '저장만 하고 완료' }));
+  fireEvent.click(screen.getByRole('button', { name: '저장만 하고 닫기' }));
   expect(apply).not.toHaveBeenCalled();
   expect(complete).toHaveBeenCalledOnce();
 });
 
-test('dock renders expanded by default with 접기 pill and preserves aria-label on toggle', () => {
+test('dock renders an icon-only collapse control with an accessible label', () => {
   render(
     <EditQuestionsCard
       dock
@@ -351,7 +351,7 @@ test('dock renders expanded by default with 접기 pill and preserves aria-label
   );
   const collapseBtn = screen.getByRole('button', { name: '질문 접기' });
   expect(collapseBtn).toHaveAttribute('aria-expanded', 'true');
-  expect(collapseBtn).toHaveTextContent('접기');
+  expect(collapseBtn).toHaveTextContent('▾');
   expect(screen.getByText('합성 질문?')).toBeVisible();
   fireEvent.click(collapseBtn);
   const expandBtn = screen.getByRole('button', { name: '질문 펼치기' });

@@ -128,7 +128,6 @@ interface A4WorkspaceProps {
   onFetchLiveLiterature: () => void;
   onCopyText: (txt: string, msg: string) => void;
   /** 오른쪽 분석 패널에 같은 확인 질문이 보이면 본문 위 플로팅 카드를 낮게 줄인다. */
-  compactQuestionDock?: boolean;
   /** 첨삭·리뷰·AI 작성이 진행 중일 때 A4 문서 위에 단계·시간·모델을 보여 준다. */
   workStatus?: {
     activity: 'answer' | 'draft' | 'edit' | 'review';
@@ -217,7 +216,6 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   onParsePatientInfo,
   onFetchLiveLiterature,
   onCopyText,
-  compactQuestionDock = false,
   workStatus,
   uiSettings = DEFAULT_UI_SETTINGS,
 }) => {
@@ -782,6 +780,36 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         paneRef={paneRef}
         sheetRef={sheetRef}
       />
+      <div className="a4-clarification-dock">
+      {curStep >= 2 && activeQuestion && <EditQuestionsCard
+        dock
+        collapsible
+        forceCollapsed={editingDetailRaw || detailFocused}
+        evidence={curCase.evidence}
+        showChoicesOnAnswer
+        progress={questionProgress}
+        onNext={hasNextQuestion ? () => setPriorityAnswerId(null) : undefined}
+        onPrevious={canGoPrevious && previousQuestion ? () => setPriorityAnswerId(previousQuestion.id) : undefined}
+        onComplete={!hasNextQuestion ? () => setPriorityAnswerId(null) : undefined}
+        onSubmitAnswers={
+          !hasNextQuestion && curStep === 2 && onRerunEditWithAnswers
+            ? () => { setPriorityAnswerId(null); onRerunEditWithAnswers(); }
+            : !hasNextQuestion && curStep === 3
+              ? () => { setPriorityAnswerId(null); onRunReview(); }
+              : undefined
+        }
+        submitLabel={
+          curStep === 3
+            ? (reviewBusy ? '다시 리뷰 중…' : '답변 제출 · 다시 리뷰')
+            : (editBusy ? '다시 첨삭 중…' : '답변 제출 · 다시 첨삭')
+        }
+        submitBusy={curStep === 3 ? reviewBusy : editBusy}
+        items={[activeQuestion]}
+        editBusy={editBusy}
+        onAnswerEditQuestion={(id, answer, option, source, quote, selectedOptions) => { setPriorityAnswerId(id); onAnswerEditQuestion(id, answer, option, source, quote, selectedOptions); }}
+        onApplyAnswer={id => { const applied = onApplyAnswer(id); if (applied) setPriorityAnswerId(null); return applied; }}
+      />}
+      </div>
       <article
         ref={sheetRef}
         className={sheetClasses}
@@ -2086,36 +2114,6 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         />
       )}
 
-      <div className={`a4-clarification-dock${compactQuestionDock ? ' is-duplicate' : ''}`}>
-      {curStep >= 2 && activeQuestion && <EditQuestionsCard
-        dock
-        collapsible
-        forceCollapsed={editingDetailRaw || detailFocused}
-        evidence={curCase.evidence}
-        showChoicesOnAnswer
-        progress={questionProgress}
-        onNext={hasNextQuestion ? () => setPriorityAnswerId(null) : undefined}
-        onPrevious={canGoPrevious && previousQuestion ? () => setPriorityAnswerId(previousQuestion.id) : undefined}
-        onComplete={!hasNextQuestion ? () => setPriorityAnswerId(null) : undefined}
-        onSubmitAnswers={
-          !hasNextQuestion && curStep === 2 && onRerunEditWithAnswers
-            ? () => { setPriorityAnswerId(null); onRerunEditWithAnswers(); }
-            : !hasNextQuestion && curStep === 3
-              ? () => { setPriorityAnswerId(null); onRunReview(); }
-              : undefined
-        }
-        submitLabel={
-          curStep === 3
-            ? (reviewBusy ? '다시 리뷰 중…' : '답변 제출 · 다시 리뷰')
-            : (editBusy ? '다시 첨삭 중…' : '답변 제출 · 다시 첨삭')
-        }
-        submitBusy={curStep === 3 ? reviewBusy : editBusy}
-        items={[activeQuestion]}
-        editBusy={editBusy}
-        onAnswerEditQuestion={(id, answer, option, source, quote, selectedOptions) => { setPriorityAnswerId(id); onAnswerEditQuestion(id, answer, option, source, quote, selectedOptions); }}
-        onApplyAnswer={id => { const applied = onApplyAnswer(id); if (applied) setPriorityAnswerId(null); return applied; }}
-      />}
-      </div>
     </section>
   );
 };

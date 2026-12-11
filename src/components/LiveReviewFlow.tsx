@@ -233,7 +233,7 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
         <span className="live-review-flow__pulse" aria-hidden="true" />
         <span>{recent ? '최근 흐름' : '실시간 흐름'}</span>
         <span className="live-review-flow__count">
-          {!recent && activityStartedAt !== undefined ? `${formatElapsed(elapsedSeconds)} · ` : ''}{entries.length}/6
+          {!recent && activityStartedAt !== undefined ? `${formatElapsed(elapsedSeconds)} · ` : ''}기록 {entries.length}건
           {!recent && elapsedSeconds >= 30 ? ' · 필요하면 작업을 중단할 수 있습니다.' : ''}
         </span>
       </div>

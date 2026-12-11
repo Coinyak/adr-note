@@ -971,10 +971,10 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
             {activity && !editingMessageId ? (
               <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
                 <button type="button" className="send-btn stop-btn" onClick={cancelCurrentWork} aria-label="작업 중단" title="작업 중단"><span aria-hidden="true">■</span></button>
-                <button type="button" className="send-btn" onClick={submit} aria-label="보내기" title="보내기">↑</button>
+                <button type="button" className="send-btn" onClick={submit} aria-label="보내기" title={chatScope === 'ask' ? '질문 보내기' : chatScope === 'write' ? '초안 작성' : chatScope === 'edit' ? '첨삭까지 실행' : '리뷰까지 실행'}>↑</button>
               </div>
             ) : (
-              <button type="button" className="send-btn" onClick={submit} aria-label="보내기" title="보내기">↑</button>
+              <button type="button" className="send-btn" onClick={submit} aria-label="보내기" title={chatScope === 'ask' ? '질문 보내기' : chatScope === 'write' ? '초안 작성' : chatScope === 'edit' ? '첨삭까지 실행' : '리뷰까지 실행'}>↑</button>
             )}
           </div>
         </div>
