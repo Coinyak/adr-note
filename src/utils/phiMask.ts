@@ -83,6 +83,8 @@ function isAutoExtractedNonName(val: string): boolean {
   return isGenericNonName(trimmed) || GENERIC_NON_NAMES_ASCII.has(trimmed.toLowerCase());
 }
 
+const PATIENT_NAME_KEY_RE = /^(?:환자\s*(?:명|성명)?|성명|이름|patient(?:\s*name)?|name)$/i;
+
 export function collectPatientNames(c: AdrCase, extraText: string): string[] {
   const names = new Set<string>();
   const addIfValid = (raw: string) => {
@@ -91,10 +93,28 @@ export function collectPatientNames(c: AdrCase, extraText: string): string[] {
       names.add(trimmed);
     }
   };
-  if (c.patientName.trim()) addIfValid(c.patientName);
+  const addVariants = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    const variants = new Set<string>([trimmed]);
+    let core = trimmed.replace(/\s*[\(（][^)）]*[\)）]\s*$/, '').trim();
+    variants.add(core);
+    core = core.replace(/\s*(?:남성|여성|남|여|male|female)?\s*\d{1,3}\s*(?:세|살|y|Y)?\s*$/i, '').trim();
+    variants.add(core);
+    core = core.replace(/\s*\d{1,3}\s*\/\s*[FM]\s*$/i, '').trim();
+    variants.add(core);
+    core = core.replace(/\s*(?:남성|여성|남|여|male|female)\s*$/i, '').trim();
+    variants.add(core);
+    for (const variant of variants) {
+      addIfValid(variant);
+      const compact = variant.replace(/\s+/g, '');
+      if (/[가-힣]/.test(variant) && compact !== variant) addIfValid(compact);
+    }
+  };
+  addVariants(c.patientName);
   for (const m of c.meta) {
-    if ((m.k.includes('성명') || m.k.includes('환자')) && m.v.trim()) {
-      addIfValid(m.v);
+    if (PATIENT_NAME_KEY_RE.test(m.k.trim()) && m.v.trim()) {
+      addVariants(m.v);
     }
   }
   const combined = `${c.title}\n${c.rawEmr}\n${c.detail}\n${extraText}`;

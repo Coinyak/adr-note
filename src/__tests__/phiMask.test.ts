@@ -146,6 +146,25 @@ describe('phiMask offline de-identification', () => {
     expect(masked.items).toEqual([]);
   });
 
+  test('collects core and spaced name variants without treating patient age as a name', () => {
+    const c = {
+      ...createBlankCase(),
+      patientName: '이서연 (59/F)',
+      meta: [
+        { k: '환자나이', v: '65' },
+        { k: '환자명', v: '홍 길동 남성 72' },
+        { k: '환자 성명', v: '김철수 (70/F)' },
+      ],
+    };
+    const names = collectPatientNames(c, '');
+    expect(names).toContain('이서연');
+    expect(names).toContain('홍 길동');
+    expect(names).toContain('홍길동');
+    expect(names).toContain('김철수');
+    expect(names).not.toContain('65');
+    expect(previewPhiMaskLocal('65 mg', names, [], []).maskedText).toBe('65 mg');
+  });
+
   test('collects structured identifiers separately from manual words and includes the title in name collection', () => {
     const c = {
       ...createBlankCase(),
