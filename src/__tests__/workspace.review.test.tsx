@@ -1,17 +1,97 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { App } from '../App';
-import { createBlankCase } from '../data/seedCases';
+import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
+import { Modals } from '../components/Modals';
 import * as tauriBridge from '../services/tauriBridge';
 import { buildDefaultKorItems } from '../domain/evalChecklist';
 import { deriveClinicalFacts } from '../domain/evalChecklist';
 import { getMascotStatus, getTopPolicySelect, openNewBlankInEditor, loadSamplesAndOpenFirstFromHome, openReportSettingsFromHeader, openDetailedReportSettings, syntheticProfile, seedEvaluationProfileSettings, installWorkspaceTestHooks } from './support/workspaceTestHarness';
-import type { AdrCase, EvaluationProfile, LiteratureItem } from '../types/adr';
+import type { AdrCase, EvaluationProfile, LiteratureItem, LlmConfig } from '../types/adr';
+
+const modalTestLlmConfig: LlmConfig = {
+  provider: 'auto',
+  model: '',
+  ollamaLocalUrl: 'http://127.0.0.1:11434',
+  ollamaCloudUrl: 'https://ollama.com',
+  customBaseUrl: '',
+  maskPhiForCloud: true,
+  confirmPhiBeforeSend: false,
+  enabledProviders: [],
+  visibleModels: {},
+  reasoningEffort: 'auto',
+};
+
+function renderModalHarness(overrides: Partial<React.ComponentProps<typeof Modals>> = {}) {
+  const closeModal = vi.fn();
+  const props: React.ComponentProps<typeof Modals> = {
+    onUpdateAvailable: vi.fn(),
+    activeModal: 'evidence',
+    evalTab: 'who',
+    setEvalTab: vi.fn(),
+    settingsMode: 'detailed',
+    setSettingsMode: vi.fn(),
+    settingsTab: 'report',
+    setSettingsTab: vi.fn(),
+    subTab: '',
+    setSubTab: vi.fn(),
+    closeModal,
+    onFinishOnboarding: vi.fn(),
+    onSkipOnboarding: vi.fn(),
+    curCase: createBlankCase(),
+    policy: 'clinical',
+    onChangePolicy: vi.fn(),
+    onApplyEvaluationConfig: vi.fn(),
+    reportConfig: DEFAULT_REPORT_CONFIG,
+    setReportConfig: vi.fn(),
+    llmConfig: modalTestLlmConfig,
+    setLlmConfig: vi.fn(),
+    providerStatuses: [],
+    onRefreshProviders: vi.fn(async () => {}),
+    customDict: [],
+    setCustomDict: vi.fn(),
+    userRefs: [],
+    setUserRefs: vi.fn(),
+    pathBCases: [],
+    setPathBCases: vi.fn(),
+    onImportMeddra: vi.fn(),
+    onApplyMeddraTerm: vi.fn(),
+    onCopyText: vi.fn(),
+    onToast: vi.fn(),
+    ...overrides,
+  };
+  const view = render(<Modals {...props} />);
+  return { ...view, closeModal, props };
+}
 
 describe('ADR Note workspace & home library integration', { timeout: 15000 }, () => {
   installWorkspaceTestHooks();
 
-test('상단과 A4 하단의 KAERS 8탭 진입을 제거한다', async () => {
+  test('Escape closes one modal once and ignores an active IME composition', async () => {
+    let harness!: ReturnType<typeof renderModalHarness>;
+    await act(async () => { harness = renderModalHarness(); });
+    const { closeModal, rerender, props } = harness;
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(closeModal).toHaveBeenCalledTimes(1);
+
+    closeModal.mockClear();
+    fireEvent.compositionStart(window);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(closeModal).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: 'Escape', isComposing: true });
+    expect(closeModal).not.toHaveBeenCalled();
+    fireEvent.compositionEnd(window);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(closeModal).toHaveBeenCalledTimes(1);
+
+    closeModal.mockClear();
+    await act(async () => { rerender(<Modals {...props} activeModal="settings" />); });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(closeModal).toHaveBeenCalledTimes(1);
+  });
+
+  test('상단과 A4 하단의 KAERS 8탭 진입을 제거한다', async () => {
     let container!: HTMLElement;
     await act(async () => { ({ container } = render(<App />)); });
     openNewBlankInEditor();
