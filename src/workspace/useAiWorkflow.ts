@@ -80,10 +80,7 @@ import {
 import {
   collectPatientNames,
   collectStructuredPhiTerms,
-  isCloudPhiConfirmNeeded,
-  resolvePhiApprovalRecipient,
 } from '../utils/phiMask';
-import { createPhiAttemptGate } from './phiGate';
 import { resolveChatIntent } from './ai/chatIntent';
 import { reasoningEffortHint } from './ai/effortHint';
 import { buildProposalCardItems } from './ai/proposalCards';
@@ -226,7 +223,6 @@ export function useAiWorkflow({
   setReportScopedRules,
   callAiWithAdrJsonRetry,
   sendChatRequest,
-  requestPhiConfirmationIfNeeded,
   evaluationWorkSeq,
   trackBackgroundWork,
   applyCaseCausalityFromFacts,
@@ -1163,57 +1159,27 @@ export function useAiWorkflow({
             const { systemPrompt, userPrompt } = buildMeddraAiExpansionPrompt(items, status);
             const attemptSignal = signal ?? controller.signal;
             const structuredMaskTerms = collectStructuredPhiTerms(targetCaseSnap);
-            const preSendNeedsConfirmation = isCloudPhiConfirmNeeded(llmConfig, providerStatuses, false);
-            const phiDecision = preSendNeedsConfirmation
-              ? await requestPhiConfirmationIfNeeded({
-                  actionLabel: 'MedDRA 용어 해석',
-                  previewText: `${userPrompt}\n\n${systemPrompt}`,
-                  patientNames: meddraPatientNames,
-                  imagesBase64: [],
-                  structuredMaskTerms,
-                  signal: attemptSignal,
-                })
-              : { proceed: true as const, extraMaskTerms: [] as string[] };
-            if (!phiDecision.proceed || attemptSignal.aborted) {
-              phiCancelled = true;
-              return null;
-            }
-            const approvedRecipient = preSendNeedsConfirmation
-              ? resolvePhiApprovalRecipient(llmConfig, providerStatuses, false)
-              : { provider: undefined, model: '' };
-            const authorizeAttempt = createPhiAttemptGate({
-              llmConfig,
-              requestPhiConfirmation: requestPhiConfirmationIfNeeded,
+            const sent = await sendChatRequest({
               actionLabel: 'MedDRA 용어 해석',
-              patientNames: meddraPatientNames,
-              structuredMaskTerms,
-              signal: attemptSignal,
-              seed: approvedRecipient.provider
-                ? { provider: approvedRecipient.provider, model: approvedRecipient.model, decision: phiDecision }
-                : undefined,
-              initialExtraMaskTerms: phiDecision.extraMaskTerms,
-              initialImagesBase64: [],
-              initialAllowCloudImages: Boolean(phiDecision.allowCloudImages),
-            });
-            const live = await sendLlmChatSafe({
-              config: { ...llmConfig, reasoningEffort: 'low' },
               systemPrompt,
               userPrompt,
               patientNames: meddraPatientNames,
-              extraMaskTerms: phiDecision.extraMaskTerms,
-              structuredMaskTerms,
               imagesBase64: [],
-              allowCloudImages: Boolean(phiDecision.allowCloudImages),
-              authorizeAttempt,
+              structuredMaskTerms,
+              signal: attemptSignal,
+              reasoningEffort: 'low',
               injectStreamReviewBrief: false,
               onAttempt: (attempt) => updateMascotWorkBanner(controller, attempt),
-              signal: attemptSignal,
             });
-            if (!live.ok) {
-              if (!live.offlinePreview && live.phiCancelled) phiCancelled = true;
+            if (!sent) {
+              phiCancelled = true;
               return null;
             }
-            return parseMeddraAiExpansion(live.data.reply);
+            if (!sent.ok) {
+              if (!sent.offlinePreview && sent.phiCancelled) phiCancelled = true;
+              return null;
+            }
+            return parseMeddraAiExpansion(sent.data.reply);
           },
         });
         if (controller.signal.aborted) {
@@ -1501,11 +1467,6 @@ export function useAiWorkflow({
           cleanReply = parsed.cleanReply;
           let reportSource = getCaseById(targetCaseId) || targetCaseSnap;
           let report = prepareChatReport(reportSource, effectiveScope, parsed);
-          const looksLikeWriteRequest =
-            effectiveScope === 'write' &&
-            (forceLongPasteWrite ||
-              fullUserPrompt.length >= 300 ||
-              /(?:보고서|상세내용|초안|작성|정리|EMR|경과기록|원문)/.test(text));
           // 쓰기에서 본문(detail) 없이 채팅 답변만 돌아오면 문서는 빈 채로 "완료"처럼 보인다.
           // 한 번만 자동 재요청하고, 그래도 비면 명시적으로 미반영을 알린다.
           if (shouldRetryEmptyDetail({
@@ -1541,7 +1502,13 @@ export function useAiWorkflow({
           }
           let workingCase = report.working;
           appliedFields.push(...report.appliedFields);
-          if (effectiveScope === 'write' && !workingCase.detail.trim() && looksLikeWriteRequest) {
+          if (shouldRetryEmptyDetail({
+            scope: effectiveScope,
+            forceLongPasteWrite,
+            prompt: fullUserPrompt,
+            text,
+            detail: workingCase.detail,
+          })) {
             latestThreadMsgs = chatThreadsRef.current.find((thread) => thread.id === threadId)?.messages ?? latestThreadMsgs;
             commitMessagesToThread(threadId, [
               ...latestThreadMsgs,
