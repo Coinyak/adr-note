@@ -18,7 +18,7 @@ Node.js 22와 Rust 개발 환경을 준비한다. 처음 한 번과 잠금 파�
 
 Windows x64에서 Rust 테스트는 각 실행 파일을 임시 폴더에 복사해 Common Controls v6 매니페스트와 격리된 홈을 적용한다. 실행에 실패하면 해당 임시 경로를 출력한다. 이 설정은 설치 앱 실행과 Clippy에 적용하지 않는다. PowerShell과 Git Bash 모두 저장소 루트에서 `npm run verify`를 사용한다. Node/Cargo가 PATH에 없으면 `%LOCALAPPDATA%\Programs\nodejs`와 `%USERPROFILE%\.cargo\bin`을 PATH에 추가한다.
 
-문서 수정·삭제·저장은 문서 작업 공간의 액션을 사용한다. 프런트엔드 경계 검사에서 다른 모듈의 저장 브리지 직접 접근과, 별칭·네임스페이스·재수출을 거친 범용 `tauriInvoke('save_case_cmd'|'delete_case_cmd'|'load_cases_cmd')` 우회를 막는다. `src/services/tauri/save.ts` 밖의 문서 명령 호출은 위반으로 보고, 환경 확인·타입 전용 import·다른 서비스 호출은 허용한다.
+문서 수정·삭제·저장은 문서 작업 공간의 액션을 사용한다. 프런트엔드 경계 검사에서 다른 모듈의 저장 브리지 직접 접근과, 별칭·네임스페이스·재수출을 거친 범용 `tauriInvoke('save_case_cmd'|'delete_case_cmd'|'load_cases_cmd')` 우회를 막는다. 브리지 안의 `const call = tauriInvoke` 같은 별칭 변수와 상수로 분리한 문서 명령, 코어 모듈의 `export * as`·동적 import도 위반으로 잡고, 타입 전용 재수출과 기본 import는 오류 없이 허용한다. `src/services/tauri/save.ts` 밖의 문서 명령 호출은 위반으로 보고, 환경 확인·타입 전용 import·다른 서비스 호출은 허용한다.
 작업 공간 모듈에는 화면 컴포넌트나 앱 진입점을 가져오지 않는다. 계산과 데이터 모듈에서 작업 공간과 서비스로의 실행 의존성도 검사한다.
 
 정적 가드레일은 같은 실수를 자연어 지침보다 먼저 막는다. `CLAUDE.md`는 `@AGENTS.md` 한 줄만 두고, `.agents/skills`와 `.claude/skills`의 파일 목록·내용·frontmatter가 다르면 실패한다. `setTimeout`·`setInterval`·`requestAnimationFrame`은 `src/utils/timing.ts`의 `delay()`, 네트워크 타임아웃(`medicalSources.ts`), 자동저장(`useCaseWorkspace.ts`), 디바운스·제공자 점검(`useAppSettings.ts`), 전용 훅(`useTransientValue.ts`, `useElapsedSeconds.ts`) 경로 밖에서 직접 호출할 수 없다. `A4WritingNotes.tsx`의 레이아웃 rAF 2건은 파일별 래칫 상한으로 고정하며, 타이머가 줄면 상한도 낮춘다. 라이선스·JSDoc·지시어가 아닌 변명성 주석이나 주석 처리한 코드도 실패한다. 규칙을 바꾸면 `scripts/quality-check.mjs`에 위반·허용 사례를 함께 둔다.
