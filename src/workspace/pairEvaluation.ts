@@ -1,5 +1,6 @@
 import { applyScopedAnswers } from './clarificationApply';
-import { evaluateCausalitySafe } from '../services/tauriBridge';
+
+import { evaluateCausalitySafe } from '../services/tauri/clinical';
 import type { AdrCase, PairEval, PolicyMode } from '../types/adr';
 import { isPlaceholderText } from '../utils/casePlaceholder';
 import { assessAiCausalityUpgrade } from '../utils/clinicalInvariants';
@@ -11,7 +12,7 @@ import {
   evaluateFactsLocalFallback,
   extractWhoKey,
   mergeLockedChecklistItems,
-} from '../utils/evalChecklist';
+} from '../domain/evalChecklist';
 
 /**
  * 이상반응 각 행을 대응 의심약과 짝지어 쌍별 등급을 계산한다.

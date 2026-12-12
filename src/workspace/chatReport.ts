@@ -5,9 +5,9 @@ import {
   buildStructuredProposals,
   isConfirmOnlyProposal,
   type ParseAdrUpdateResult,
-} from '../utils/adrUpdate';
+} from '../domain/adrUpdate';
 import { parsePatientMetaFromText } from '../utils/ruleEngine';
-import { reconcileOpinionSeverity } from '../utils/evalChecklist';
+import { reconcileOpinionSeverity } from '../domain/evalChecklist';
 import { preserveProposedSymptoms } from './chatProposals';
 import { replaceAiPairEvals } from './pairEvaluation';
 

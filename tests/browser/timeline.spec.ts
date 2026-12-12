@@ -4,7 +4,7 @@ async function prepareTimeline(page: Page) {
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.hostname !== '127.0.0.1' || url.port !== '1421') return route.abort();
-    if (url.pathname.endsWith('/src/services/tauriBridge.ts')) {
+    if (url.pathname.includes('/src/services/tauri/save.ts')) {
       const response = await route.fetch();
       const body = await response.text();
       const marker = 'if (!isTauriEnv()) return null;\n  return tauriInvoke<string[]>(\'load_cases_cmd\');';

@@ -1,8 +1,10 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
+import * as tauriAi from '../services/tauri/ai';
+import { type PersistedSettings } from '../services/tauri/settings';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
-import * as bridge from '../services/tauriBridge';
-import type { PersistedSettings } from '../services/tauriBridge';
+
+
 import type {
   AdrCase,
   LlmConfig,
@@ -247,7 +249,10 @@ describe('useOpinionStyleRules', () => {
   test('falls back to the local preview when the AI reply is unusable', async () => {
     const ai = deferred<AdrJsonRetryResult>();
     const callAi = vi.fn(() => ai.promise);
-    const { result } = setup({ callAiWithAdrJsonRetry: callAi });
+    const { result } = setup({
+      callAiWithAdrJsonRetry: callAi,
+      curCase: makeCase({ regNo: 'AB123456' }),
+    });
     const base = '첫 번째 문장입니다. 두 번째 문장입니다. 세 번째 문장입니다. 네 번째 문장입니다.';
 
     let previewPromise!: Promise<OpinionStylePreviewResult>;
@@ -255,7 +260,10 @@ describe('useOpinionStyleRules', () => {
       previewPromise = result.current.handlePreviewOpinionStyle('3문장 이내로 줄입니다.', base);
     });
     expect(result.current.opinionStyleBusy).toBe(true);
-    expect(callAi).toHaveBeenCalledWith(expect.objectContaining({ injectStreamReviewBrief: false }));
+    expect(callAi).toHaveBeenCalledWith(expect.objectContaining({
+      injectStreamReviewBrief: false,
+      structuredMaskTerms: [{ category: 'reg', value: 'AB123456' }],
+    }));
 
     await act(async () => {
       ai.resolve({
@@ -273,11 +281,11 @@ describe('useOpinionStyleRules', () => {
   });
 
   test('reports a rule-suggestion send failure and clears the busy state', async () => {
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: false,
       offlinePreview: false,
       error: '연결 실패',
-    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
     const { result } = setup();
 
     let response: { candidates: unknown[]; error?: string } | undefined;

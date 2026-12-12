@@ -1,8 +1,13 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import * as tauriMeddra from '../services/tauri/meddra';
+import * as tauriSave from '../services/tauri/save';
+import * as tauriSettings from '../services/tauri/settings';
+import * as tauriAi from '../services/tauri/ai';
+import { type PersistedSettings } from '../services/tauri/settings';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { DEFAULT_REPORT_CONFIG } from '../data/seedCases';
-import * as bridge from '../services/tauriBridge';
-import type { PersistedSettings } from '../services/tauriBridge';
+
+
 import type {
   ChatThread,
   DocStyle,
@@ -103,11 +108,11 @@ afterEach(() => {
 
 describe('useAppSettings', () => {
   test('reads every persisted settings source as one bootstrap bundle', async () => {
-    const rules = vi.spyOn(bridge, 'readStyleRulesSafe').mockResolvedValue('# rules');
-    const dictionary = vi.spyOn(bridge, 'readDictionarySafe').mockResolvedValue(['합성어']);
-    const pathB = vi.spyOn(bridge, 'readPathBCasesSafe').mockResolvedValue(syntheticPathB);
-    const refs = vi.spyOn(bridge, 'readWikiRefsSafe').mockResolvedValue(syntheticRefs);
-    const settings = vi.spyOn(bridge, 'readSettingsSafe').mockResolvedValue(syntheticSettings());
+    const rules = vi.spyOn(tauriSave, 'readStyleRulesSafe').mockResolvedValue('# rules');
+    const dictionary = vi.spyOn(tauriSettings, 'readDictionarySafe').mockResolvedValue(['합성어']);
+    const pathB = vi.spyOn(tauriSettings, 'readPathBCasesSafe').mockResolvedValue(syntheticPathB);
+    const refs = vi.spyOn(tauriSettings, 'readWikiRefsSafe').mockResolvedValue(syntheticRefs);
+    const settings = vi.spyOn(tauriSettings, 'readSettingsSafe').mockResolvedValue(syntheticSettings());
 
     await expect(readSettingsBundle()).resolves.toEqual({
       savedRulesMd: '# rules',
@@ -124,8 +129,8 @@ describe('useAppSettings', () => {
   });
 
   test('applies loaded settings in order and reports that onboarding should open', async () => {
-    const saveSettings = vi.spyOn(bridge, 'saveSettingsSafe').mockResolvedValue(undefined);
-    const detect = vi.spyOn(bridge, 'detectProvidersSafe').mockResolvedValue([providerStatus]);
+    const saveSettings = vi.spyOn(tauriSettings, 'saveSettingsSafe').mockResolvedValue(undefined);
+    const detect = vi.spyOn(tauriAi, 'detectProvidersSafe').mockResolvedValue([providerStatus]);
     const order: string[] = [];
     const setReportConfig = vi.fn(() => { order.push('reportConfig'); });
     const setPolicy = vi.fn(() => { order.push('policy'); });
@@ -194,8 +199,8 @@ describe('useAppSettings', () => {
   });
 
   test('keeps onboarding closed when the persisted flag is set', () => {
-    vi.spyOn(bridge, 'saveSettingsSafe').mockResolvedValue(undefined);
-    vi.spyOn(bridge, 'detectProvidersSafe').mockResolvedValue([]);
+    vi.spyOn(tauriSettings, 'saveSettingsSafe').mockResolvedValue(undefined);
+    vi.spyOn(tauriAi, 'detectProvidersSafe').mockResolvedValue([]);
     const { result } = renderHook(() => useAppSettings({
       initialPolicy: 'clinical',
       initialReportConfig: DEFAULT_REPORT_CONFIG,
@@ -226,10 +231,10 @@ describe('useAppSettings', () => {
   });
 
   test('persists local assets and the latest settings snapshot through their handlers', () => {
-    const saveSettings = vi.spyOn(bridge, 'saveSettingsSafe').mockResolvedValue(undefined);
-    const saveDictionary = vi.spyOn(bridge, 'saveDictionarySafe').mockResolvedValue(undefined);
-    const saveRefs = vi.spyOn(bridge, 'saveWikiRefsSafe').mockResolvedValue(undefined);
-    const savePathB = vi.spyOn(bridge, 'savePathBCasesSafe').mockResolvedValue(undefined);
+    const saveSettings = vi.spyOn(tauriSettings, 'saveSettingsSafe').mockResolvedValue(undefined);
+    const saveDictionary = vi.spyOn(tauriSettings, 'saveDictionarySafe').mockResolvedValue(undefined);
+    const saveRefs = vi.spyOn(tauriSettings, 'saveWikiRefsSafe').mockResolvedValue(undefined);
+    const savePathB = vi.spyOn(tauriSettings, 'savePathBCasesSafe').mockResolvedValue(undefined);
     const { result } = renderHook(() => useAppSettings({
       initialPolicy: 'clinical',
       initialReportConfig: DEFAULT_REPORT_CONFIG,
@@ -272,17 +277,17 @@ describe('useAppSettings', () => {
   test('refreshes provider status and available update from bridge events', async () => {
     let listener: (() => void) | undefined;
     const update = { version: '9.9.9', notes: '합성 업데이트' };
-    vi.spyOn(bridge, 'checkAppUpdateSafe').mockResolvedValue({
+    vi.spyOn(tauriSettings, 'checkAppUpdateSafe').mockResolvedValue({
       supported: true,
       configured: true,
       tokenSaved: true,
       available: update,
     });
-    vi.spyOn(bridge, 'listenCodexRuntimeUpdated').mockImplementation(async (callback) => {
+    vi.spyOn(tauriAi, 'listenCodexRuntimeUpdated').mockImplementation(async (callback) => {
       listener = callback;
       return () => { listener = undefined; };
     });
-    const detect = vi.spyOn(bridge, 'detectProvidersSafe').mockResolvedValue([providerStatus]);
+    const detect = vi.spyOn(tauriAi, 'detectProvidersSafe').mockResolvedValue([providerStatus]);
     const { result } = renderHook(() => useAppSettings({
       initialPolicy: 'clinical',
       initialReportConfig: DEFAULT_REPORT_CONFIG,
@@ -310,7 +315,7 @@ describe('useAppSettings', () => {
 
   test('debounces URL changes and probes immediately when enabled providers change', async () => {
     vi.useFakeTimers();
-    const detect = vi.spyOn(bridge, 'detectProvidersSafe').mockResolvedValue([]);
+    const detect = vi.spyOn(tauriAi, 'detectProvidersSafe').mockResolvedValue([]);
     const { result } = renderHook(() => useAppSettings({
       initialPolicy: 'clinical',
       initialReportConfig: DEFAULT_REPORT_CONFIG,
@@ -343,11 +348,11 @@ describe('useAppSettings', () => {
   });
 
   test('keeps local state and defaults when settings reads or bridge calls fail', async () => {
-    vi.spyOn(bridge, 'checkAppUpdateSafe').mockRejectedValue(new Error('offline'));
-    vi.spyOn(bridge, 'saveSettingsSafe').mockRejectedValue(new Error('disk'));
-    vi.spyOn(bridge, 'saveDictionarySafe').mockRejectedValue(new Error('disk'));
-    const detect = vi.spyOn(bridge, 'detectProvidersSafe').mockRejectedValue(new Error('offline'));
-    const workspacePath = vi.spyOn(bridge, 'getWorkspacePathSafe').mockRejectedValue(new Error('offline'));
+    vi.spyOn(tauriSettings, 'checkAppUpdateSafe').mockRejectedValue(new Error('offline'));
+    vi.spyOn(tauriSettings, 'saveSettingsSafe').mockRejectedValue(new Error('disk'));
+    vi.spyOn(tauriSettings, 'saveDictionarySafe').mockRejectedValue(new Error('disk'));
+    const detect = vi.spyOn(tauriAi, 'detectProvidersSafe').mockRejectedValue(new Error('offline'));
+    const workspacePath = vi.spyOn(tauriSettings, 'getWorkspacePathSafe').mockRejectedValue(new Error('offline'));
     const { result } = renderHook(() => useAppSettings({
       initialPolicy: 'clinical',
       initialReportConfig: DEFAULT_REPORT_CONFIG,
@@ -397,7 +402,7 @@ describe('useAppSettings', () => {
     let resolveFirst!: (value: ProviderStatus[]) => void;
     let resolveSecond!: (value: ProviderStatus[]) => void;
     let resolveCancelled!: (value: ProviderStatus[]) => void;
-    const detect = vi.spyOn(bridge, 'detectProvidersSafe')
+    const detect = vi.spyOn(tauriAi, 'detectProvidersSafe')
       .mockReturnValueOnce(new Promise((resolve) => { resolveFirst = resolve; }))
       .mockReturnValueOnce(new Promise((resolve) => { resolveSecond = resolve; }))
       .mockReturnValueOnce(new Promise((resolve) => { resolveCancelled = resolve; }));
@@ -422,9 +427,9 @@ describe('useAppSettings', () => {
   });
 
   test('loads persisted MedDRA status, guards stale responses, and keeps per-language counts on import', async () => {
-    let resolveFirst!: (value: bridge.MeddraStatus | null) => void;
-    let resolveSecond!: (value: bridge.MeddraStatus | null) => void;
-    const statusSpy = vi.spyOn(bridge, 'getMeddraStatusSafe')
+    let resolveFirst!: (value: tauriMeddra.MeddraStatus | null) => void;
+    let resolveSecond!: (value: tauriMeddra.MeddraStatus | null) => void;
+    const statusSpy = vi.spyOn(tauriMeddra, 'getMeddraStatusSafe')
       .mockReturnValueOnce(new Promise((resolve) => { resolveFirst = resolve; }))
       .mockReturnValueOnce(new Promise((resolve) => { resolveSecond = resolve; }));
 
@@ -467,7 +472,7 @@ describe('useAppSettings', () => {
   });
 
   test('preserves other-language counts in the total when one language is re-imported', async () => {
-    vi.spyOn(bridge, 'getMeddraStatusSafe').mockResolvedValueOnce({
+    vi.spyOn(tauriMeddra, 'getMeddraStatusSafe').mockResolvedValueOnce({
       koCount: 10,
       enCount: 5,
       totalCount: 20,
@@ -490,8 +495,8 @@ describe('useAppSettings', () => {
   });
 
   test('persists and restores uiSettings and desk theme across reloads', () => {
-    const saveSettings = vi.spyOn(bridge, 'saveSettingsSafe').mockResolvedValue(undefined);
-    vi.spyOn(bridge, 'detectProvidersSafe').mockResolvedValue([]);
+    const saveSettings = vi.spyOn(tauriSettings, 'saveSettingsSafe').mockResolvedValue(undefined);
+    vi.spyOn(tauriAi, 'detectProvidersSafe').mockResolvedValue([]);
 
     const { result, unmount } = renderHook(() => useAppSettings({
       initialPolicy: 'clinical',

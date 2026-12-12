@@ -1,9 +1,10 @@
 import { normalizeClarificationQuestions, reconcileClarificationsForDocumentChange } from './clarification';
+import { type sendLlmChatSafe } from '../services/tauri/ai';
 import { applyA4WritingDraft } from '../utils/a4Writing';
 import type { AdrCase, WritingSettings } from '../types/adr';
-import type { sendLlmChatSafe } from '../services/tauriBridge';
+
 import { buildA4WritingSystemPrompt, buildWritingExtractWithSource, type WritingDraftResult } from '../utils/a4Writing';
-import type { ParseAdrUpdateResult } from '../utils/adrUpdate';
+import type { ParseAdrUpdateResult } from '../domain/adrUpdate';
 import { collectPatientNames } from '../utils/phiMask';
 
 export interface WritingDraftRequest {

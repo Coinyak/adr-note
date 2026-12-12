@@ -1,4 +1,6 @@
-import { isClarificationJudgmentRequest } from './utils/chatActions';
+import { isClarificationJudgmentRequest } from './domain/chatActions';
+import { evaluateCausalitySafe } from './services/tauri/clinical';
+import { loadCasesSafe, saveStyleRulesSafe } from './services/tauri/save';
 import { EditQuestionsCard } from './components/EditQuestionsCard';
 import { applyClarificationPreview } from './workspace/clarificationApply';
 import { markClarificationNotApplicable, markClarificationUnknown, normalizeClarificationQuestions, setClarificationAnswer } from './workspace/clarification';
@@ -23,11 +25,14 @@ import { PhiConfirmModal } from './components/PhiConfirmModal';
 import { RightPanel } from './components/RightPanel';
 import { TopHeader } from './components/TopHeader';
 import { createBlankCase, DEFAULT_REPORT_CONFIG, SAMPLE_CASES } from './data/seedCases';
-import { evaluateCausalitySafe, loadCasesSafe, saveStyleRulesSafe } from './services/tauriBridge';
+
 import { appendChatQuote } from './utils/chatComposer';
 import { captureWritingAnchor } from './utils/writingNotes';
 import { useTransientValue } from './workspace/useTransientValue';
 import './styles/app.css';
+import './styles/settings.css';
+import './styles/library.css';
+import './styles/review.css';
 import type {
   AdrCase,
   ChatFieldJump,
@@ -51,9 +56,9 @@ import {
   isPlaceholderText,
   rebaseFixesForDetailEdit,
   undoFixAtOffsetResult,
-} from './utils/adrUpdate';
+} from './domain/adrUpdate';
 import { applyPatientInfoSet } from './utils/patientInfo';
-import { buildCasePhiPreviewText, collectPatientNames } from './utils/phiMask';
+import { buildCasePhiPreviewText, collectPatientNames, collectStructuredPhiTerms } from './utils/phiMask';
 import {
   applySafeAbbrText,
   parsePatientMetaFromText,
@@ -75,7 +80,7 @@ import {
   mergeLockedChecklistItems,
   inferObjectiveCtcaeFromCase,
   reconcileAdrSeverity,
-} from './utils/evalChecklist';
+} from './domain/evalChecklist';
 
 function getSavedWorkflowStep(c: AdrCase): WorkflowStep {
   return c.lastStep ?? (c.isBlank || (c.id.startsWith('blank_') && !c.reviewedAt) ? 1 : 3);
@@ -307,6 +312,7 @@ export const App: React.FC = () => {
     pendingPhiConfirm,
     requestPhiConfirmationIfNeeded,
     callAiWithAdrJsonRetry,
+    sendChatRequest,
     resolvePhiConfirmation,
   } = usePhiGate({ llmConfig, providerStatuses });
 
@@ -785,6 +791,7 @@ export const App: React.FC = () => {
     reportScopedRulesRef,
     setReportScopedRules,
     callAiWithAdrJsonRetry,
+    sendChatRequest,
     requestPhiConfirmationIfNeeded,
     evaluationWorkSeq,
     trackBackgroundWork,
@@ -1607,6 +1614,8 @@ export const App: React.FC = () => {
           providerLabel={pendingPhiConfirm.providerLabel}
           text={pendingPhiConfirm.text}
           patientNames={pendingPhiConfirm.patientNames}
+          structuredMaskTerms={pendingPhiConfirm.structuredMaskTerms}
+          initialExtraTerms={pendingPhiConfirm.initialExtraTerms}
           imagesBase64={pendingPhiConfirm.imagesBase64}
           onCancel={() => resolvePhiConfirmation({ proceed: false, extraMaskTerms: [] })}
           onConfirm={(extraMaskTerms, confirmedImages) =>
@@ -1625,6 +1634,7 @@ export const App: React.FC = () => {
           mode="preview"
           text={buildCasePhiPreviewText(curCase)}
           patientNames={collectPatientNames(curCase, '')}
+          structuredMaskTerms={collectStructuredPhiTerms(curCase)}
           onCancel={() => setPhiPreviewOpen(false)}
         />
       )}

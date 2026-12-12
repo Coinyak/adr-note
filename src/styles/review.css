@@ -1,0 +1,287 @@
+/* ================= PAIR (의심약-이상반응 쌍별) 인과성 평가 ================= */
+.pair-eval-list { display: flex; flex-direction: column; gap: 7px; margin: 10px 0 0; }
+.pair-eval-list-title { font-size: 11.5px; font-weight: 700; color: var(--ink-soft); }
+.pair-drug-group {
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface-sub);
+  overflow: hidden;
+}
+.pair-drug-group-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 10px; border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-sub) 75%, var(--surface));
+}
+.pair-drug-group-name { font-size: 11.5px; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; min-width: 0; }
+.pair-drug-group-count { font-size: 10.5px; font-weight: 600; color: var(--ink-muted); flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.pair-drug-group-rows { display: flex; flex-direction: column; background: var(--surface); }
+.pair-eval-item { border: none; border-radius: 0; border-top: 1px solid var(--border); background: var(--surface); }
+.pair-eval-item:first-child { border-top: none; }
+.pair-eval-item.open { background: color-mix(in srgb, var(--accent-soft) 35%, var(--surface)); }
+.pair-eval-toggle {
+  width: 100%; display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
+  text-align: left; padding: 7px 10px; font-size: 12px; background: transparent;
+}
+.pair-eval-toggle:hover { background: var(--accent-soft); }
+.pair-eval-main {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px;
+}
+.pair-eval-title {
+  font-size: 12px; font-weight: 600; color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.pair-eval-grades {
+  display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap;
+}
+.pair-grade-chip {
+  padding: 1px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 600;
+  color: var(--ink-soft); background: var(--surface-sub); border: 1px solid var(--border);
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.pair-grade-chip.serious { background: var(--red-bg); color: var(--red); border-color: transparent; }
+.pair-grade-chip.ai { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+.pair-grade-chip.warn { background: var(--red-bg); color: var(--red); border-color: transparent; }
+.pair-eval-cell.pair-eval-warn { grid-column: 1 / -1; color: var(--red); font-size: 11px; font-weight: 600; }
+.pair-eval-chevron { color: var(--ink-muted); flex-shrink: 0; font-size: 10px; padding-top: 2px; }
+.pair-eval-body { padding: 8px 10px 9px; border-top: 1px solid var(--border); background: var(--surface); }
+
+/* INLINE CONFIRM PROPOSAL STRIP (분리 · 증상 묶기) */
+.confirm-inline-stack { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.confirm-inline-strip {
+  padding: 9px 11px; border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--amber) 26%, var(--border));
+  border-left: 3px solid var(--amber);
+  background: color-mix(in srgb, var(--amber-bg) 42%, var(--surface));
+  display: flex; flex-direction: column; gap: 6px;
+}
+.confirm-inline-strip.done { opacity: .7; border-left-color: var(--green); }
+.confirm-inline-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.confirm-inline-summary { font-size: 11.5px; color: var(--ink); line-height: 1.45; word-break: keep-all; overflow-wrap: anywhere; }
+.confirm-inline-warn { font-size: 11px; color: var(--red); font-weight: 600; }
+.confirm-more-details summary {
+  cursor: pointer; font-size: 10.5px; font-weight: 600; color: var(--ink-muted);
+  user-select: none;
+}
+.confirm-more-details > div {
+  margin-top: 4px; font-size: 11px; color: var(--ink-soft); line-height: 1.48; word-break: keep-all;
+}
+.pair-eval-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px;
+}
+.pair-eval-cell {
+  background: var(--surface-sub); border: 1px solid var(--border); border-radius: 7px;
+  padding: 5px 8px; display: flex; flex-direction: column; gap: 1px; min-width: 0;
+}
+.pair-eval-lbl { font-size: 10px; font-weight: 800; color: var(--ink-muted); }
+.pair-eval-cell b { font-size: 11.5px; color: var(--ink); overflow-wrap: anywhere; }
+.pair-naranjo { margin-top: 7px; }
+.pair-naranjo summary {
+  cursor: pointer; font-size: 11px; font-weight: 700; color: var(--accent);
+  padding: 3px 2px;
+}
+.naranjo-item-list { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; }
+.naranjo-item-list li {
+  display: grid; grid-template-columns: 20px minmax(0, 42%) 1fr 34px;
+  align-items: start; gap: 5px; padding: 3px 0; border-bottom: 1px dashed var(--border);
+  font-size: 11px;
+}
+.naranjo-item-list li:last-child { border-bottom: none; }
+.naranjo-item-label { font-weight: 700; color: var(--ink); }
+.naranjo-item-note { color: var(--ink-muted); overflow-wrap: anywhere; }
+.naranjo-item-score { text-align: right; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.naranjo-item-score.pos { color: var(--green); }
+.naranjo-item-score.neg { color: var(--red); }
+
+/* ADR 표 행 안의 쌍별 인과성 요약 칩 + 펼침 행 */
+.adr-pair-eval-btn {
+  display: inline-flex; align-items: center; gap: 4px; margin-top: 3px;
+  padding: 1px 6px; border-radius: 5px; border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  background: var(--accent-soft); color: var(--accent);
+  font-size: 10px; font-weight: 700; max-width: 100%;
+}
+.adr-pair-eval-btn span:first-child {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+}
+.adr-pair-eval-btn:hover { background: var(--accent); color: #fff; }
+.adr-pair-eval-row td { background: var(--surface-sub); }
+.adr-pair-eval-body { padding: 6px 2px; }
+
+/* 첨삭 카드: 건수와 [모두 적용]을 카드 상단에 고정 */
+.edit-card { padding: 11px 12px 12px; }
+.edit-card-sticky > .card-head { flex-wrap: wrap; }
+.edit-card-sticky .card-title { white-space: normal; min-width: 0; }
+.edit-card-sticky {
+  position: sticky; top: -12px; z-index: 5;
+  margin: -11px -12px 8px; padding: 11px 12px 8px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  border-radius: 10px 10px 0 0;
+}
+
+/* 채팅 메시지 영역이 입력창 뒤에 묻히지 않게 */
+.chat-messages { overscroll-behavior: contain; }
+
+/* ① KAERS 보고 박스 핵심어(이상반응·의심약제·판정) 강조 */
+.kaers-summary-body { line-height: 1.55; }
+.kaers-hl { font-weight: 800; border-radius: 3px; padding: 0 2px; }
+.kaers-hl-adr { color: var(--red); background: color-mix(in srgb, var(--red-bg) 75%, transparent); }
+.kaers-hl-drug { color: var(--accent); background: color-mix(in srgb, var(--accent-soft) 80%, transparent); }
+.kaers-hl-grade {
+  color: var(--amber, #9a3412);
+  background: color-mix(in srgb, var(--amber-bg, #fef3c7) 85%, transparent);
+  padding: 0 4px;
+}
+
+/* 타임라인: 동시각 그룹화 + 의심약 명확 강조 + 병용약 접기 */
+.tl-day + .tl-day { margin-top: 8px; }
+.tl-day-date {
+  margin: 2px 0 1px; padding: 4px 7px; border-radius: 5px;
+  background: var(--surface-sub); color: var(--ink-soft);
+  font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.tl-time { display: flex; flex-direction: column; gap: 1px; }
+.tl-clock { font-size: 14px; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; }
+.tl-simultaneous-badge {
+  display: inline-block; margin-bottom: 4px; padding: 1px 6px; border-radius: 99px;
+  font-size: 10px; font-weight: 700; color: var(--ink-soft);
+  background: var(--surface-sub); border: 1px solid var(--border);
+}
+.tl-group-list { display: flex; flex-direction: column; gap: 5px; }
+.tl-entry {
+  padding: 2px 5px; border-radius: 6px;
+  background: color-mix(in srgb, var(--surface-sub) 60%, transparent);
+}
+.tl-entry.suspect {
+  background: color-mix(in srgb, var(--accent-soft) 68%, var(--surface));
+}
+.tl-entry.adr {
+  background: color-mix(in srgb, var(--red-bg) 52%, var(--surface));
+}
+.tl-entry.adr.recovered {
+  background: color-mix(in srgb, var(--green-bg) 52%, var(--surface));
+}
+.tl-entry.concom { opacity: .88; }
+.tl-entry-head { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.tl-entry.suspect .tl-entry-lbl { font-weight: 800; color: var(--ink); }
+.tl-entry-detail { font-size: 10.5px; color: var(--ink-muted); margin-top: 2px; }
+.tl-dot.suspect { background: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); width: 10px; height: 10px; border-radius: 2px; transform: rotate(45deg); }
+.tl-dot.concom { background: var(--surface); border: 2px solid var(--ink-muted); box-shadow: none; width: 8px; height: 8px; border-radius: 2px; transform: rotate(45deg); }
+.tl-badge.suspect { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 800; }
+.tl-badge.concom { background: var(--surface); color: var(--ink-muted); border-color: var(--border); }
+.tl-concom-more summary {
+  cursor: pointer; font-size: 10.5px; font-weight: 700; color: var(--accent);
+  padding: 2px 4px; user-select: none;
+}
+.tl-concom-more .tl-group-list { margin-top: 4px; }
+
+/* 가로 차트: 의심약 vs 병용약 구분 */
+.htl-row.suspect { background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface)); }
+.htl-row.suspect .htl-lbl { font-weight: 800; color: var(--accent); }
+.htl-row.concom .htl-lbl { color: var(--ink-soft); font-weight: 600; }
+.tl-pin.drug.suspect {
+  background: var(--accent); border-color: var(--accent);
+  width: 11px; height: 11px;
+}
+.tl-pin.drug.concom {
+  background: var(--surface); border-color: var(--ink-muted); border-width: 2px;
+  width: 8px; height: 8px;
+}
+
+/* 문헌 카드 하단 공식 링크 전용 행 */
+.lit-ref-links {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding: 7px 10px; border-top: 1px dashed var(--border);
+  background: var(--surface-sub); font-size: 11px;
+}
+.lit-ref-links-lbl { font-weight: 600; color: var(--ink-muted); }
+.lit-ref-links-list { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* 설정 하단 버전 · 업데이트 일시 */
+.settings-version-box {
+  margin-top: 14px; padding: 10px 12px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--surface-sub);
+  display: flex; flex-direction: column; gap: 5px; font-size: 12px;
+}
+.settings-version-row { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.settings-version-footer {
+  padding: 9px 18px; border-top: 1px solid var(--border);
+  background: var(--surface-sub); color: var(--ink-muted);
+  font-size: 11.5px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+
+.htl-clock { font-size: 14px; color: var(--ink); font-variant-numeric: tabular-nums; }
+
+.tl-pin.day-only { outline: 2px dashed var(--ink-muted); outline-offset: 3px; }
+
+/* A4 문서 위 진행 상태: 단계·경과 시간·모델/추론 강도를 한 줄로 보여 준다. */
+.a4-work-status {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 12px;
+  margin: 0 0 10px;
+  border: 1px solid color-mix(in srgb, var(--accent, #6d4aff) 28%, var(--border));
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent, #6d4aff) 7%, var(--surface, #fff));
+  font-size: 11.5px;
+  color: var(--ink-soft);
+}
+
+.a4-work-status strong { color: var(--ink); font-size: 12px; }
+
+.a4-work-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent, #6d4aff);
+  animation: a4-work-pulse 1.1s ease-in-out infinite;
+}
+
+.a4-work-elapsed { font-variant-numeric: tabular-nums; }
+.a4-work-model { opacity: 0.8; }
+.a4-work-message { flex-basis: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@keyframes a4-work-pulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .a4-work-dot { animation: none; }
+}
+
+.a4-writing-extract { display: grid; gap: 6px; margin: 4px 0; }
+.a4-writing-check { display: flex; align-items: flex-start; gap: 6px; font-size: 12px; }
+.a4-writing-extract-preview { max-height: 220px; overflow: auto; white-space: pre-wrap; }
+
+.longtext-rule-section {
+  display: grid; gap: 6px; margin-top: 10px; padding: 10px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 28%, var(--border));
+  border-radius: 8px; background: var(--surface-sub);
+}
+.longtext-rule-section h4 { margin: 0; font-size: 12px; color: var(--accent); }
+.longtext-rule-candidate {
+  display: grid; gap: 5px; padding: 7px 8px;
+  border: 1px solid var(--border); border-radius: 7px; background: var(--surface);
+}
+.longtext-rule-candidate textarea { resize: vertical; }
+.criteria-preview summary { cursor: pointer; font-size: 11.5px; color: var(--accent, #6d4aff); }
+.criteria-preview ol { margin: 6px 0 0 18px; padding: 0; display: grid; gap: 3px; }
+.criteria-preview li { font-size: 11.5px; line-height: 1.45; }
+
+.eval-custom-criteria { margin: 0 0 8px; }
+.eval-custom-criteria summary { font-size: 11px; color: var(--ink-soft); }
+.eval-custom-criteria ol,
+.eval-custom-criteria .eval-custom-criteria-body {
+  margin: 6px 0 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+  max-height: 180px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.eval-custom-criteria ol { padding-left: 18px; }

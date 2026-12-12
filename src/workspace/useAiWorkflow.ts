@@ -1,8 +1,11 @@
 import { drugNameMatches } from './pairEvaluation';
+import { auditCitationsSafe, fetchLiteratureSafe } from '../services/tauri/literature';
+import { sendLlmChatSafe, type LlmAttemptInfo } from '../services/tauri/ai';
+import { type PersistedSettings } from '../services/tauri/settings';
 import { useRef, useState } from 'react';
 import type { MascotActivity } from '../components/Mascot';
-import { auditCitationsSafe, fetchLiteratureSafe, sendLlmChatSafe } from '../services/tauriBridge';
-import type { PersistedSettings } from '../services/tauriBridge';
+
+
 import type {
   AdrCase,
   AdrRow,
@@ -15,7 +18,6 @@ import type {
   ChatThread,
   EditQuestionItem,
   FailedLiteratureTarget,
-  FixSuggestion,
   LiteratureItem,
   LlmConfig,
   PathBCase,
@@ -36,8 +38,6 @@ import {
 } from './clarification';
 import {
   buildAmbiguousChatChoice,
-  hasExplicitEdgeQuestion,
-  isChatOnlyRequest,
   isMeddraLookupRequest,
   isMeddraTopic,
   looksLikeLongClinicalPaste,
@@ -46,7 +46,7 @@ import {
   parseProposalFollowup,
   resolveLocalChatAction,
   resolveMeddraFollowUp,
-} from '../utils/chatActions';
+} from '../domain/chatActions';
 import {
   buildCasualSystemPrompt,
   buildQuestionSystemPrompt,
@@ -56,19 +56,17 @@ import {
   reasoningEffortNote,
 } from '../utils/chatPrompt';
 import {
+  resolveAttemptBanner,
   resolveWorkBannerConfig,
   stageReasoningEffort,
-  supportsNativeReasoningEffort,
   type AiStage,
 } from '../utils/stageEffort';
 import {
-  buildTimelineFromCase,
   computeReviewHash,
   getDerivedDrug,
   getTodayIsoLocal,
-  isConfirmOnlyProposal,
   parseAdrUpdateResponse,
-} from '../utils/adrUpdate';
+} from '../domain/adrUpdate';
 import {
   buildLiteratureTargetKey,
   collectCaseLiteratureTargets,
@@ -76,14 +74,19 @@ import {
   hasCitationIdentifier,
 } from '../utils/drugQuery';
 import {
-  collectMedicalSourceTerms,
-  isMedicalQuestion,
   prepareMedicalSources,
   verifyAnswerCitations,
 } from '../utils/medicalSources';
-import { collectPatientNames, isCloudPhiConfirmNeeded } from '../utils/phiMask';
+import {
+  collectPatientNames,
+  collectStructuredPhiTerms,
+} from '../utils/phiMask';
+import { resolveChatIntent } from './ai/chatIntent';
+import { reasoningEffortHint } from './ai/effortHint';
+import { buildProposalCardItems } from './ai/proposalCards';
+import { cancelWorkForScope } from './ai/workCancellation';
 import { buildLocalProseOpinion } from '../utils/ruleEngine';
-import { shortNaranjoScore, shortWhoLabel } from '../utils/evalChecklist';
+import { shortNaranjoScore, shortWhoLabel } from '../domain/evalChecklist';
 import { planChatHistory } from './chatHistory';
 import { prepareChatReport } from './chatReport';
 import {
@@ -115,21 +118,10 @@ import type {
   AdrJsonRetryResult,
   PhiConfirmationRequest,
   PhiDecision,
+  SendChatRequestOptions,
 } from './usePhiGate';
 import { generateWritingDraft } from './writingDraft';
-
-/**
- * 네이티브 effort/thinking 파라미터를 이미 보내는 프로바이더에는 텍스트 부스터를 겹치지 않는다.
- * 폴백 경로에서만 `reasoningEffortNote`의 짧은 힌트를 유지한다(`auto`는 빈 문자열).
- */
-function reasoningEffortHint(
-  llmConfig: LlmConfig,
-  providerStatuses: ProviderStatus[] = [],
-  hasImages = false,
-): string {
-  if (supportsNativeReasoningEffort(llmConfig, providerStatuses, hasImages)) return '';
-  return reasoningEffortNote(llmConfig.reasoningEffort);
-}
+import { finalizeChatReport, shouldRetryEmptyDetail } from './ai/chatResult';
 
 type MascotWork = { activity: MascotActivity; controller: AbortController; lines?: string[]; stage?: AiStage; hasImages?: boolean } &
   ({ threadId: string; caseId?: string } | { caseId: string });
@@ -183,6 +175,7 @@ export interface UseAiWorkflowOptions {
   reportScopedRulesRef: { current: Record<string, string[]> };
   setReportScopedRules: (caseId: string, rules: string[]) => void;
   callAiWithAdrJsonRetry: (opts: AdrJsonRetryOptions) => Promise<AdrJsonRetryResult>;
+  sendChatRequest: (opts: SendChatRequestOptions) => Promise<Awaited<ReturnType<typeof sendLlmChatSafe>> | null>;
   requestPhiConfirmationIfNeeded: (opts: PhiConfirmationRequest) => Promise<PhiDecision>;
   evaluationWorkSeq: { current: number };
   trackBackgroundWork: <T>(work: () => Promise<T>) => Promise<T>;
@@ -229,7 +222,7 @@ export function useAiWorkflow({
   reportScopedRulesRef,
   setReportScopedRules,
   callAiWithAdrJsonRetry,
-  requestPhiConfirmationIfNeeded,
+  sendChatRequest,
   evaluationWorkSeq,
   trackBackgroundWork,
   applyCaseCausalityFromFacts,
@@ -278,6 +271,22 @@ export function useAiWorkflow({
     return () => setPendingMascotWork((pending) => pending.filter((item) => item.controller !== work.controller));
   };
 
+  const updateMascotWorkBanner = (controller: AbortController, attempt: LlmAttemptInfo) => {
+    if (controller.signal.aborted) return;
+    const banner = resolveAttemptBanner({
+      provider: attempt.provider,
+      model: attempt.model,
+      reasoningEffort: attempt.reasoningEffort,
+      providerStatuses,
+      visibleAntigravityModels: llmConfig.visibleModels?.antigravityCli,
+    });
+    setPendingMascotWork((pending) => pending.map((work) => (
+      work.controller === controller
+        ? { ...work, model: banner.model, effort: banner.effort }
+        : work
+    )));
+  };
+
   const showReviewProgress = (controller: AbortController, message: string) => {
     if (controller.signal.aborted) return;
     setPendingMascotWork((pending) => pending.map((work) => {
@@ -288,35 +297,7 @@ export function useAiWorkflow({
     }));
   };
 
-  const buildProposalCardItems = (
-    fixes: FixSuggestion[],
-    proposals: StructuredProposal[],
-  ): ChatProposalCardItem[] => {
-    const items: ChatProposalCardItem[] = [];
-    fixes
-      .filter((fix) => !fix.applied && !fix.dictAdded)
-      .forEach((fix) => {
-        items.push({
-          targetId: fix.id,
-          targetKind: 'fix',
-          order: items.length + 1,
-          title: `${fix.orig} → ${fix.sugg}`,
-          detail: fix.desc || fix.typeLabel || '문장 수정 제안',
-        });
-      });
-    proposals
-      .filter((proposal) => !proposal.applied && !proposal.rejected && !isConfirmOnlyProposal(proposal.kind))
-      .forEach((proposal) => {
-        items.push({
-          targetId: proposal.id,
-          targetKind: 'structured',
-          order: items.length + 1,
-          title: proposal.label,
-          detail: proposal.summary || '구조화 반영 제안',
-        });
-      });
-    return items;
-  };
+
 
   const runEditProofread = async (userPrompt?: string, parentSignal?: AbortSignal): Promise<{
     ok: boolean;
@@ -373,9 +354,11 @@ export function useAiWorkflow({
         todayIso,
       }, (request) => callAiWithAdrJsonRetry({
         ...request,
+        structuredMaskTerms: collectStructuredPhiTerms(snap),
         reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'edit'),
         injectStreamReviewBrief: true,
         effortHint: reasoningEffortNote(llmConfig.reasoningEffort),
+        onAttempt: (attempt) => updateMascotWorkBanner(controller, attempt),
       }));
       const patch = result.patch;
       let isLatestEdit =
@@ -605,11 +588,13 @@ export function useAiWorkflow({
           systemPrompt: effortNote ? `${sys}\n\n${effortNote}` : sys,
           userPrompt: promptText,
           patientNames: collectPatientNames(snap, `${promptText}\n${snap.detail || snap.rawEmr}`),
+          structuredMaskTerms: collectStructuredPhiTerms(working),
           signal,
           onProgress: reportProgress,
           reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'review'),
           injectStreamReviewBrief: true,
           effortHint: reasoningEffortNote(llmConfig.reasoningEffort),
+          onAttempt: (attempt) => updateMascotWorkBanner(controller, attempt),
         });
         if (live.ok || !live.offlinePreview) recordTime('AI', aiStarted);
         if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
@@ -999,34 +984,12 @@ export function useAiWorkflow({
     attachedTexts: string[] = [],
     options?: ChatSendOptions,
   ) => {
-    const effectiveScope: ChatScope = options?.choiceId === 'draft' ? 'write' : chatScope;
-    const isAskScope = effectiveScope === 'ask';
-    const medicalTerms = collectMedicalSourceTerms(text);
-    const medicalQuestion = isMedicalQuestion(text);
-    const quotesReportExcerpt = /["“”「」][^"“”「」\n]{2,}["“”「」]/.test(text);
-    const refersToCurrentReport =
-      /(?:이|현재|지금)\s*(?:보고서|문서|사례|본문|검토의견|표)|(?:본문|검토의견|표)에\s*(?:있는|적힌|나온|기록된)|(?:처방|투약)\s*이력/.test(text);
-    // 인용문이나 현재 보고서의 본문·검토의견·표를 가리키는 질문은 일반 의학 질문이 아니라
-    // 현재 문서 맥락(EMR 원문·본문·표)을 유지한 읽기 전용 질문으로 처리한다.
-    const refersToCase =
-      /EMR|경과기록|이\s*(?:사례|케이스|환자|보고서)/i.test(text) ||
-      quotesReportExcerpt ||
-      refersToCurrentReport;
+    const {
+      effectiveScope, isAskScope, medicalTerms, medicalQuestion, refersToCase,
+      forceLongPasteWrite, readOnlyRequest,
+    } = resolveChatIntent({ text, options, chatScope, detail: curCase.detail });
     const targetCaseId = curCase.id;
     const targetCaseSnap = curCase;
-    const explicitChatOnly =
-      options?.choiceId === 'summary' || options?.choiceId === 'draft' || isChatOnlyRequest(text);
-    // 첫 보고서 쓰기에서 긴 EMR을 붙여넣으면 본문에 섞인 질문형 표현과 무관하게
-    // 반드시 보고서 작성 경로로 보낸다. 단, 질문 모드 또는 명시적 채팅 전용 지시는 존중한다.
-    const forceLongPasteWrite =
-      !isAskScope &&
-      !explicitChatOnly &&
-      !isMeddraLookupRequest(text) &&
-      !hasExplicitEdgeQuestion(text) &&
-      effectiveScope === 'write' &&
-      !targetCaseSnap.detail.trim() &&
-      looksLikeLongClinicalPaste(text);
-    const readOnlyRequest = isAskScope || explicitChatOnly;
     let threadId = activeThreadIdRef.current;
     const selectedThread = chatThreadsRef.current.find((thread) => thread.id === threadId);
     const historyPlan = planChatHistory(selectedThread, targetCaseId, options?.editedMessageId);
@@ -1036,11 +999,8 @@ export function useAiWorkflow({
         showToast('편집할 원래 메시지를 찾지 못했습니다.');
         return;
       }
-      const previousWork = pendingMascotWorkRef.current.filter((work) =>
-        ('threadId' in work && work.threadId === selectedThread?.id) || work.caseId === targetCaseId);
-      if (previousWork.length > 0) {
-        previousWork.forEach((work) => work.controller.abort());
-        const remainingWork = pendingMascotWorkRef.current.filter((work) => !previousWork.includes(work));
+      const remainingWork = cancelWorkForScope(pendingMascotWorkRef.current, selectedThread?.id ?? '', targetCaseId);
+      if (remainingWork.length !== pendingMascotWorkRef.current.length) {
         pendingMascotWorkRef.current = remainingWork;
         setPendingMascotWork(remainingWork);
         showToast('이전 작업을 중단하고 수정한 요청으로 새로 시작합니다.');
@@ -1197,34 +1157,29 @@ export function useAiWorkflow({
             : {}),
           expandUnmatchedWithAi: async (items, status, signal) => {
             const { systemPrompt, userPrompt } = buildMeddraAiExpansionPrompt(items, status);
-            let extraMaskTerms: string[] = [];
-            if (isCloudPhiConfirmNeeded(llmConfig, providerStatuses, false)) {
-              const phiDecision = await requestPhiConfirmationIfNeeded({
-                actionLabel: 'MedDRA 용어 해석',
-                previewText: `${userPrompt}\n\n${systemPrompt}`,
-                patientNames: meddraPatientNames,
-                imagesBase64: [],
-                signal: signal ?? controller.signal,
-              });
-              if (!phiDecision.proceed || (signal ?? controller.signal).aborted) {
-                phiCancelled = true;
-                return null;
-              }
-              extraMaskTerms = phiDecision.extraMaskTerms;
-            }
-            const live = await sendLlmChatSafe({
-              config: { ...llmConfig, reasoningEffort: 'low' },
+            const attemptSignal = signal ?? controller.signal;
+            const structuredMaskTerms = collectStructuredPhiTerms(targetCaseSnap);
+            const sent = await sendChatRequest({
+              actionLabel: 'MedDRA 용어 해석',
               systemPrompt,
               userPrompt,
               patientNames: meddraPatientNames,
-              extraMaskTerms,
               imagesBase64: [],
-              allowCloudImages: false,
+              structuredMaskTerms,
+              signal: attemptSignal,
+              reasoningEffort: 'low',
               injectStreamReviewBrief: false,
-              signal: signal ?? controller.signal,
+              onAttempt: (attempt) => updateMascotWorkBanner(controller, attempt),
             });
-            if (!live.ok) return null;
-            return parseMeddraAiExpansion(live.data.reply);
+            if (!sent) {
+              phiCancelled = true;
+              return null;
+            }
+            if (!sent.ok) {
+              if (!sent.offlinePreview && sent.phiCancelled) phiCancelled = true;
+              return null;
+            }
+            return parseMeddraAiExpansion(sent.data.reply);
           },
         });
         if (controller.signal.aborted) {
@@ -1325,8 +1280,8 @@ export function useAiWorkflow({
             : classifyChatIntent(text, attachments);
     // 인용문·현재 보고서를 가리키는 질문은 의학 용어 포함 여부와 무관하게 문서 맥락을 유지한다.
     const caseContextQuestion = intent === 'question' && refersToCase;
-    const activity = intent !== 'report' || readOnlyRequest ? 'answer' : effectiveScope === 'write' ? 'draft' : effectiveScope;
-    const mascotStage: AiStage = intent === 'report' && !readOnlyRequest ? effectiveScope : 'write';
+    const activity: MascotActivity = intent !== 'report' || readOnlyRequest ? 'answer' : effectiveScope === 'write' ? 'draft' : effectiveScope === 'edit' ? 'edit' : 'review';
+    const mascotStage: AiStage = intent === 'report' && !readOnlyRequest && effectiveScope !== 'ask' ? effectiveScope : 'write';
     const controller = new AbortController();
     const stopMascotWork = startMascotWork({
       threadId,
@@ -1422,6 +1377,7 @@ export function useAiWorkflow({
       const systemPrompt = [basePrompt, sourceResult?.prompt, meddraContext, effortNote].filter(Boolean).join('\n\n');
 
       const chatPatientNames = collectPatientNames(targetCaseSnap, fullUserPrompt);
+      const structuredMaskTerms = collectStructuredPhiTerms(targetCaseSnap);
       let live: Awaited<ReturnType<typeof sendLlmChatSafe>>;
       let parsed: ReturnType<typeof parseAdrUpdateResponse> | null = null;
       if (clinicalRequest) {
@@ -1431,6 +1387,7 @@ export function useAiWorkflow({
           userPrompt: fullUserPrompt,
           patientNames: chatPatientNames,
           imagesBase64,
+          structuredMaskTerms,
           signal: controller.signal,
           onProgress: (message) => showReviewProgress(controller, message),
           reasoningEffort: stageReasoningEffort(
@@ -1439,44 +1396,29 @@ export function useAiWorkflow({
           ),
           injectStreamReviewBrief: true,
           effortHint: reasoningEffortNote(llmConfig.reasoningEffort),
+          onAttempt: (attempt) => updateMascotWorkBanner(controller, attempt),
         });
         live = res.live;
         parsed = res.parsed;
       } else {
-        let extraMaskTerms: string[] = [];
-        let finalImages = imagesBase64;
-        let allowCloudImages = false;
-        if (isCloudPhiConfirmNeeded(llmConfig, providerStatuses, imagesBase64.length > 0)) {
-          const phiDecision = await requestPhiConfirmationIfNeeded({
-            actionLabel: '채팅 요청',
-            previewText: `${fullUserPrompt}\n\n${systemPrompt}`,
-            patientNames: chatPatientNames,
-            imagesBase64,
-            signal: controller.signal,
-          });
-          if (!phiDecision.proceed || controller.signal.aborted) {
-            showToast(controller.signal.aborted ? '작업을 중단했습니다.' : '외부 AI 전송을 취소했습니다.');
-            return;
-          }
-          extraMaskTerms = phiDecision.extraMaskTerms;
-          if (phiDecision.imagesBase64) finalImages = phiDecision.imagesBase64;
-          allowCloudImages = Boolean(phiDecision.allowCloudImages);
-        }
-        live = await sendLlmChatSafe({
-          config: {
-            ...llmConfig,
-            reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'write'),
-          },
+        const sent = await sendChatRequest({
+          actionLabel: '채팅 요청',
           systemPrompt,
           userPrompt: fullUserPrompt,
           patientNames: chatPatientNames,
-          extraMaskTerms,
-          imagesBase64: finalImages,
-          allowCloudImages,
+          imagesBase64,
+          structuredMaskTerms,
+          signal: controller.signal,
+          reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'write'),
           injectStreamReviewBrief: false,
           effortHint: reasoningEffortNote(llmConfig.reasoningEffort),
-          signal: controller.signal,
+          onAttempt: (attempt) => updateMascotWorkBanner(controller, attempt),
         });
+        if (!sent) {
+          showToast(controller.signal.aborted ? '작업을 중단했습니다.' : '외부 AI 전송을 취소했습니다.');
+          return;
+        }
+        live = sent;
       }
 
       if (controller.signal.aborted) { showToast('작업을 중단했습니다.'); return; }
@@ -1525,14 +1467,15 @@ export function useAiWorkflow({
           cleanReply = parsed.cleanReply;
           let reportSource = getCaseById(targetCaseId) || targetCaseSnap;
           let report = prepareChatReport(reportSource, effectiveScope, parsed);
-          const looksLikeWriteRequest =
-            effectiveScope === 'write' &&
-            (forceLongPasteWrite ||
-              fullUserPrompt.length >= 300 ||
-              /(?:보고서|상세내용|초안|작성|정리|EMR|경과기록|원문)/.test(text));
           // 쓰기에서 본문(detail) 없이 채팅 답변만 돌아오면 문서는 빈 채로 "완료"처럼 보인다.
           // 한 번만 자동 재요청하고, 그래도 비면 명시적으로 미반영을 알린다.
-          if (looksLikeWriteRequest && !report.working.detail.trim() && !controller.signal.aborted) {
+          if (shouldRetryEmptyDetail({
+            scope: effectiveScope,
+            forceLongPasteWrite,
+            prompt: fullUserPrompt,
+            text,
+            detail: report.working.detail,
+          }) && !controller.signal.aborted) {
             const retryPrompt = `${fullUserPrompt}\n\n[본문 반영 재요청]\n직전 응답에 보고서 상세내용(detail)이 없어 문서에 반영되지 않았습니다. 원문의 제목과 상세내용을 \`\`\`adr-update JSON 블록의 "title"과 "detail" 필드에 반드시 포함해 다시 작성하세요.`;
             const retry = await callAiWithAdrJsonRetry({
               actionLabel: '본문 반영 재요청',
@@ -1540,11 +1483,13 @@ export function useAiWorkflow({
               userPrompt: retryPrompt,
               patientNames: chatPatientNames,
               imagesBase64,
+              structuredMaskTerms,
               signal: controller.signal,
               onProgress: (message) => showReviewProgress(controller, message),
               reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'write'),
               injectStreamReviewBrief: true,
               effortHint: reasoningEffortNote(llmConfig.reasoningEffort),
+              onAttempt: (attempt) => updateMascotWorkBanner(controller, attempt),
             });
             if (controller.signal.aborted) return;
             if (retry.live.ok && retry.parsed?.ok && retry.parsed.data.detail?.trim()) {
@@ -1557,7 +1502,13 @@ export function useAiWorkflow({
           }
           let workingCase = report.working;
           appliedFields.push(...report.appliedFields);
-          if (effectiveScope === 'write' && !workingCase.detail.trim() && looksLikeWriteRequest) {
+          if (shouldRetryEmptyDetail({
+            scope: effectiveScope,
+            forceLongPasteWrite,
+            prompt: fullUserPrompt,
+            text,
+            detail: workingCase.detail,
+          })) {
             latestThreadMsgs = chatThreadsRef.current.find((thread) => thread.id === threadId)?.messages ?? latestThreadMsgs;
             commitMessagesToThread(threadId, [
               ...latestThreadMsgs,
@@ -1571,11 +1522,16 @@ export function useAiWorkflow({
             showToast('AI 응답에 보고서 본문이 없어 문서에 반영되지 않았습니다.');
             return;
           }
-          if (effectiveScope !== 'write') {
-            workingCase = await applyCaseCausalityFromFacts(workingCase, policy, undefined, { recomputePairs: !parsed.data.causality?.pairs?.length });
-            if (controller.signal.aborted) return;
-            workingCase.timeline = buildTimelineFromCase(workingCase);
-          }
+          const finalized = await finalizeChatReport({
+            working: workingCase,
+            scope: effectiveScope,
+            policy,
+            signal: controller.signal,
+            applyCausality: applyCaseCausalityFromFacts,
+            hasCausalityPairs: Boolean(parsed.data.causality?.pairs?.length),
+          });
+          if (finalized.aborted) return;
+          workingCase = finalized.working;
           updateCaseById(targetCaseId, (current) => ({ ...workingCase, writingNotes: current.writingNotes }), true);
 
           if (appliedFields.length > 0) {
@@ -1600,6 +1556,10 @@ export function useAiWorkflow({
       }
 
       if (!live.offlinePreview) {
+        if (live.phiCancelled) {
+          showToast('외부 AI 전송을 취소했습니다.');
+          return;
+        }
         commitMessagesToThread(threadId, [
           ...latestThreadMsgs,
           {
@@ -1697,15 +1657,11 @@ export function useAiWorkflow({
    * 재시도, 마스코트 작업을 즉시 취소해 다음 입력을 바로 받을 수 있게 한다.
    */
   const cancelAllWork = () => {
-    const threadId = activeThreadIdRef.current;
-    const caseId = curCaseIdRef.current;
-    const remaining: PendingMascotWork[] = [];
-    pendingMascotWorkRef.current.forEach((work) => {
-      const belongsToActive =
-        ('threadId' in work && work.threadId === threadId) || work.caseId === caseId;
-      if (belongsToActive) work.controller.abort();
-      else remaining.push(work);
-    });
+    const remaining = cancelWorkForScope(
+      pendingMascotWorkRef.current,
+      activeThreadIdRef.current,
+      curCaseIdRef.current,
+    );
     pendingMascotWorkRef.current = remaining;
     setPendingMascotWork(remaining);
     cancelReviewGate();
@@ -1722,8 +1678,10 @@ export function useAiWorkflow({
       const res = await trackBackgroundWork(() =>
         generateWritingDraft(body, memo, currentSettings, curCase, workController.signal, (request) => callAiWithAdrJsonRetry({
           ...request,
+          structuredMaskTerms: collectStructuredPhiTerms(curCase),
           reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'write'),
           injectStreamReviewBrief: true,
+          onAttempt: (attempt) => updateMascotWorkBanner(workController, attempt),
         })),
       );
       if (workController.signal.aborted && !signal.aborted) {

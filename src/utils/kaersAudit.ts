@@ -1,5 +1,5 @@
 import type { AdrCase, ChatFieldJump, KaersAuditItem, KaersCompletenessAudit } from '../types/adr';
-import { isPlaceholderText } from './adrUpdate';
+import { isPlaceholderText } from '../domain/adrUpdate';
 import { isDatePlaceholderValue, isEndBeforeStart } from './dateValidation';
 import { resolveDateField, type DateField, type DateFieldResolution, type DateRowKind } from './dateGaps';
 

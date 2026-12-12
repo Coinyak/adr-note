@@ -1,24 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { checkAppUpdateSafe, getWorkspacePathSafe, readDictionarySafe, readPathBCasesSafe, readSettingsSafe, readWikiRefsSafe, saveDictionarySafe, savePathBCasesSafe, saveSettingsSafe, saveWikiRefsSafe, type AppUpdateInfo, type PersistedSettings } from '../services/tauri/settings';
+import { detectProvidersSafe, listenCodexRuntimeUpdated } from '../services/tauri/ai';
+import { getMeddraStatusSafe, type MeddraStatus } from '../services/tauri/meddra';
+import { readStyleRulesSafe } from '../services/tauri/save';
 import { DEFAULT_DOC_STYLE } from '../data/seedCases';
-import {
-  checkAppUpdateSafe,
-  detectProvidersSafe,
-  getMeddraStatusSafe,
-  getWorkspacePathSafe,
-  listenCodexRuntimeUpdated,
-  readDictionarySafe,
-  readPathBCasesSafe,
-  readSettingsSafe,
-  readStyleRulesSafe,
-  readWikiRefsSafe,
-  saveDictionarySafe,
-  savePathBCasesSafe,
-  saveSettingsSafe,
-  saveWikiRefsSafe,
-  type AppUpdateInfo,
-  type MeddraStatus,
-  type PersistedSettings,
-} from '../services/tauriBridge';
+
 import type {
   ChatThread,
   CustomRule,

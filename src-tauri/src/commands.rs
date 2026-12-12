@@ -320,10 +320,11 @@ pub fn preview_phi_mask_cmd(
     text: String,
     patient_names: Vec<String>,
     extra_terms: Vec<String>,
+    structured_terms: Vec<crate::clinical::phi::StructuredPhiTerm>,
 ) -> crate::clinical::phi::PhiMaskResult {
     let names_ref: Vec<&str> = patient_names.iter().map(String::as_str).collect();
     let extra_ref: Vec<&str> = extra_terms.iter().map(String::as_str).collect();
-    crate::clinical::phi::mask_phi_with_extras(&text, &names_ref, &extra_ref)
+    crate::clinical::phi::mask_phi_with_terms(&text, &names_ref, &extra_ref, &structured_terms)
 }
 
 #[tauri::command]

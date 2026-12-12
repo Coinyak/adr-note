@@ -8,7 +8,7 @@ import { normalizeClarificationQuestions, setClarificationAnswer } from '../work
 import { planChatHistory } from '../workspace/chatHistory';
 import { prepareChatReport } from '../workspace/chatReport';
 import { applyReviewResponse, prepareReviewedCase } from '../workspace/reviewResult';
-import { applyAllStructuredProposals, applyStructuredProposal } from '../utils/adrUpdate';
+import { applyAllStructuredProposals, applyStructuredProposal } from '../domain/adrUpdate';
 import type { StructuredProposal } from '../types/adr';
 import { generateWritingDraft, type WritingDraftRequest } from '../workspace/writingDraft';
 

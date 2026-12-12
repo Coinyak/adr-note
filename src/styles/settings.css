@@ -1,0 +1,112 @@
+/* Additional LLM / Ollama / Form polish */
+.key-row { display: flex; gap: 6px; align-items: center; }
+.key-row input { flex: 1; }
+.provider-badge { font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 99px; white-space: nowrap; }
+.provider-badge.ok { background: var(--green-bg); color: var(--green); }
+.provider-badge.off { background: var(--surface-sub); color: var(--ink-muted); border: 1px solid var(--border); }
+
+/* ================= ONBOARDING SINGLE-CARD DECK ================= */
+.modal-backdrop.onboarding-backdrop {
+  background: rgba(15, 23, 42, .42);
+  backdrop-filter: blur(10px);
+}
+.onb-shell {
+  width: 100%; max-width: 620px; min-height: 510px; max-height: 88vh;
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: 20px; box-shadow: 0 28px 80px rgba(15, 23, 42, .22);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.onb-top {
+  padding: 20px 32px 0;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.onb-dots { display: flex; align-items: center; gap: 6px; }
+.onb-dot {
+  width: 7px; height: 7px; border-radius: 99px; padding: 0;
+  background: var(--border-strong);
+  transition: all .3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.onb-dot.active { width: 24px; background: var(--accent); }
+.onb-dot.done { background: color-mix(in srgb, var(--accent) 45%, transparent); }
+
+@keyframes cardSlideNext {
+  from { opacity: 0; transform: translateX(42px) scale(0.985); }
+  to { opacity: 1; transform: translateX(0) scale(1); }
+}
+@keyframes cardSlidePrev {
+  from { opacity: 0; transform: translateX(-42px) scale(0.985); }
+  to { opacity: 1; transform: translateX(0) scale(1); }
+}
+.onb-deck-body {
+  flex: 1; overflow-y: auto; padding: 24px 36px 18px;
+  display: flex; flex-direction: column; justify-content: center;
+}
+.onb-card-stage {
+  display: flex; flex-direction: column; gap: 14px;
+}
+.onb-card-stage.anim-next {
+  animation: cardSlideNext .32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.onb-card-stage.anim-prev {
+  animation: cardSlidePrev .32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.onb-kicker {
+  font-size: 11.5px; font-weight: 700; color: var(--accent); letter-spacing: 0.02em;
+}
+.onb-card-title {
+  font-size: 21px; font-weight: 800; color: var(--ink); letter-spacing: -0.025em; line-height: 1.32;
+}
+.onb-card-desc { font-size: 13px; color: var(--ink-soft); line-height: 1.6; }
+.onb-option-stack { display: flex; flex-direction: column; gap: 9px; }
+.onb-choice-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
+}
+.onb-choice-card {
+  text-align: left; padding: 14px 16px; border-radius: 13px;
+  border: 1.5px solid var(--border); background: var(--surface);
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  transition: all .16s ease;
+}
+.onb-choice-card:hover {
+  transform: translateY(-1px); border-color: var(--border-strong);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, .06);
+}
+.onb-choice-card.active {
+  border-color: var(--accent); background: var(--accent-soft);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.onb-choice-title { display: block; font-size: 13px; font-weight: 800; color: var(--ink); margin-bottom: 2px; }
+.onb-choice-sub { display: block; font-size: 11.5px; color: var(--ink-soft); line-height: 1.45; }
+.onb-check-circle {
+  width: 20px; height: 20px; border-radius: 50%;
+  border: 1.5px solid var(--border-strong); flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 800; margin-top: 2px; color: transparent;
+  transition: all .15s ease;
+}
+.onb-choice-card.active .onb-check-circle {
+  background: var(--accent); border-color: var(--accent); color: #fff;
+}
+.onb-detected-bar {
+  background: var(--green-bg); color: var(--green);
+  border-radius: 10px; padding: 9px 12px; font-size: 12px; font-weight: 600;
+}
+.onb-guide-box {
+  background: var(--surface-sub); border: 1px solid var(--border);
+  border-radius: 12px; padding: 13px 15px; display: flex; flex-direction: column; gap: 8px;
+}
+.onb-guide-steps {
+  padding-left: 18px; font-size: 12px; color: var(--ink-soft); line-height: 1.65;
+}
+.onb-footer {
+  padding: 16px 36px 24px; border-top: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  background: var(--panel);
+}
+.onb-btn-next {
+  height: 38px; padding: 0 20px; border-radius: 10px;
+  background: var(--accent); color: #fff; font-size: 13px; font-weight: 700;
+  display: inline-flex; align-items: center; gap: 6px;
+  transition: background .14s ease;
+}
+.onb-btn-next:hover { background: var(--accent-hover); }

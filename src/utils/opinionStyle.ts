@@ -4,7 +4,7 @@ import {
   checkRecoveryContradiction,
   checkUnanchoredSymptoms,
 } from './clinicalInvariants';
-import { deriveClinicalFacts } from './evalChecklist';
+import { deriveClinicalFacts } from '../domain/evalChecklist';
 
 export interface OpinionMetrics {
   chars: number;
