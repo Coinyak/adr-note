@@ -1,6 +1,7 @@
 import { describe, expect, test, vi } from 'vitest';
+import { type MeddraSearchHit } from '../services/tauri/meddra';
 import { createBlankCase } from '../data/seedCases';
-import type { MeddraSearchHit } from '../services/tauriBridge';
+
 import type { AdrCase } from '../types/adr';
 import { applyStructuredProposal } from '../domain/adrUpdate';
 import {

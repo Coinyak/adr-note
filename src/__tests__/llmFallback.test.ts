@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, expectTypeOf, test, vi } from 'vitest';
+import { sendLlmChatSafe } from '../services/tauri/ai';
 import type { LlmConfig } from '../types/adr';
 
 const mockInvoke = vi.hoisted(() => vi.fn());
@@ -8,7 +9,7 @@ vi.mock('@tauri-apps/api/core', () => ({
     constructor(readonly onmessage: (message: string) => void) {}
   },
 }));
-import { sendLlmChatSafe } from '../services/tauriBridge';
+
 import { resolveAttemptBanner } from '../utils/stageEffort';
 
 const config: LlmConfig = {

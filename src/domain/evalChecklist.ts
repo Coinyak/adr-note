@@ -2,8 +2,9 @@ import {
   CTCAE_V6_GENERAL_GRADES,
   extractCtcaeGradeNumber,
 } from '../constants/ctcaeGuideline';
+import { type ClinicalFactsPayload } from '../services/tauri/clinical';
 import { WHO_OFFICIAL_CATS } from '../constants/kaers';
-import type { ClinicalFactsPayload } from '../services/tauriBridge';
+
 import type {
   AdrCase,
   CausalityChecklistItem,

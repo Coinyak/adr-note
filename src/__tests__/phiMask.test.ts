@@ -7,7 +7,7 @@ import {
   previewPhiMaskLocal,
   unmaskPhiLocal,
 } from '../utils/phiMask';
-import { previewPhiMaskSafe } from '../services/tauriBridge';
+import { previewPhiMaskSafe } from '../services/tauri/ai';
 
 const mockInvoke = vi.hoisted(() => vi.fn());
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mockInvoke }));

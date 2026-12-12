@@ -1,8 +1,12 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import * as tauriAi from '../services/tauri/ai';
+import * as tauriSave from '../services/tauri/save';
+import * as tauriClinical from '../services/tauri/clinical';
+import * as tauriLiterature from '../services/tauri/literature';
 import { expect, test, vi } from 'vitest';
 import { App } from '../App';
 import { createBlankCase } from '../data/seedCases';
-import * as tauriBridge from '../services/tauriBridge';
+
 import { getTopPolicySelect, openNewBlankInEditor, loadSamplesAndOpenFirstFromHome, syntheticProfile, seedEvaluationProfileSettings, installWorkspaceTestHooks } from './support/workspaceTestHarness';
 
 describe('ADR Note workspace & home library integration', { timeout: 15000 }, () => {
@@ -75,7 +79,7 @@ test('쓰기 본문과 AI 초안을 갱신해도 선택하지 않은 표가 생�
       adrRows: [{ term: '어지러움' }], suspectRows: [{ drug: '가상약 A' }],
       concomRows: [{ drug: '가상약 B' }],
     }) + '\n```';
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true, data: { reply, providerUsed: 'test', phiMasked: true },
     });
     try {
@@ -110,7 +114,7 @@ test('A4 쓰기 설정은 AI 작성에만 쓰이며 초안을 확인한 뒤 본�
     const draft = '가상약 투여 후 발진을 기록했으며, 추적 경과는 확인 중이다.';
     const profile = syntheticProfile({ id: 'write-independent', criteria: '합성 평가 기준 표지' });
     seedEvaluationProfileSettings([profile], profile.id);
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: {
         reply: '```adr-update\n' + JSON.stringify({
@@ -179,7 +183,7 @@ test('A4 쓰기 설정은 AI 작성에만 쓰이며 초안을 확인한 뒤 본�
   });
 
 test('A4 AI 작성 중 본문을 편집하면 오래된 초안을 적용하지 않는다', async () => {
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: {
         reply: '```adr-update\n{"detail":"합성 초안"}\n```',
@@ -213,7 +217,7 @@ test('A4 AI 작성 중 본문을 편집하면 오래된 초안을 적용하지 �
   });
 
 test('A4 쓰기에서만 메모를 추가하고 드래그한 구절에 연결한다', async () => {
-    const save = vi.spyOn(tauriBridge, 'saveCaseSafe').mockResolvedValue(undefined);
+    const save = vi.spyOn(tauriSave, 'saveCaseSafe').mockResolvedValue(undefined);
     const selection = window.getSelection()!;
     try {
       const { container } = render(<App />);
@@ -274,7 +278,7 @@ test('A4 쓰기에서만 메모를 추가하고 드래그한 구절에 연결한
   });
 
 test('작업 중 중단 버튼이 요청을 취소하고 미완성 응답을 반영하지 않는다', async () => {
-    const reply = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementation(({ signal }) =>
+    const reply = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementation(({ signal }) =>
       new Promise((resolve) => signal?.addEventListener('abort', () => resolve({ ok: false, offlinePreview: false, error: '중단' }), { once: true }))
     );
     try {
@@ -305,7 +309,7 @@ test('첨삭에서 띄어쓰기와 근거가 있는 임상 표현을 선택 가�
       { orig: '약물 보류', sugg: '가상약 A 일시 보류', type: 'clinical', desc: '본문에 기재된 약물명' },
       { orig: '본문에 없는 구절', sugg: '임의 수정', type: 'clinical' },
     ] }) + '\n```';
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true, data: { reply: response, providerUsed: 'test', phiMasked: true },
     });
     try {
@@ -366,7 +370,7 @@ test('첨삭 구조화 제안을 모두 적용하면 이상반응·의심약·�
         drug: '가상약 B 5mg PO', dose: '5mg', freq: '1', interval: '1일', startDate: '2026-11-24', endDate: '', indication: '합성 기저질환', action: '용량변경없음', note: '기저 복용약',
       }],
     }) + '\n```';
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true, data: { reply: response, providerUsed: 'test', phiMasked: true },
     });
     try {
@@ -406,7 +410,7 @@ test('명시된 의심약과 동시 투여약·처치약을 각각 제안하고 
       suspectRows: [{ drug: '가상진정제 A', dose: '5mg' }],
       concomRows: [{ drug: '가상진통제 B', dose: '50mg' }, { drug: '가상약 C', dose: '5mg' }, { drug: '가상처치약 D', dose: '0.3mg' }],
     }) + '\n```';
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({ ok: true, data: { reply: response, providerUsed: 'test', phiMasked: true } });
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({ ok: true, data: { reply: response, providerUsed: 'test', phiMasked: true } });
     try {
       const { container } = render(<App />);
       openNewBlankInEditor();
@@ -436,7 +440,7 @@ test('AI가 쓰기 단계에서 만든 초안도 첨삭 뒤 쓰기 원문으로 
     const proofreadResponse = '```adr-update\n' + JSON.stringify({
       edits: [{ orig: '추적보고', sugg: '추적 보고', type: 'spell', desc: '띄어쓰기' }],
     }) + '\n```';
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe')
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe')
       .mockResolvedValueOnce({ ok: true, data: { reply: writeResponse, providerUsed: 'test', phiMasked: true } })
       .mockResolvedValueOnce({ ok: true, data: { reply: proofreadResponse, providerUsed: 'test', phiMasked: true } });
     try {
@@ -464,7 +468,7 @@ test('리뷰 응답이 상세내용을 다시 작성해도 쓰기 원문은 바�
       opinion: '합성 검토의견',
       patient: { name: '합성 환자' },
     }) + '\n```';
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true, data: { reply: reviewResponse, providerUsed: 'test', phiMasked: true },
     });
     try {
@@ -491,8 +495,8 @@ test('리뷰 응답이 상세내용을 다시 작성해도 쓰기 원문은 바�
   });
 
 test('가벼운 채팅(hi)에서는 A4 아우라가 켜지지 않고, 첨삭 실행 시에만 A4 아우라가 활성화된다', async () => {
-    const resolvers: Array<(value: tauriBridge.LlmChatSafeResult) => void> = [];
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementation(
+    const resolvers: Array<(value: tauriAi.LlmChatSafeResult) => void> = [];
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementation(
       () => new Promise((resolve) => { resolvers.push(resolve); }),
     );
     try {
@@ -556,7 +560,7 @@ test('renders 7-section KAERS A4 workspace with 한글(숫자) MedDRA and offici
   });
 
 test('strict 로컬 폴백도 backend와 같은 EMR 주의 경고 안내를 표시한다', async () => {
-    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
+    const evaluate = vi.spyOn(tauriClinical, 'evaluateCausalitySafe').mockResolvedValue(null);
     try {
       render(<App />);
       await act(async () => { await Promise.resolve(); });
@@ -574,7 +578,7 @@ test('strict 로컬 폴백도 backend와 같은 EMR 주의 경고 안내를 표�
   });
 
 test('첨삭 단계는 선택지 질문으로 모호한 제품명을 반영해 재첨삭하고 본문 정리 제안을 원문 보존 하에 개별 적용·되돌리기 한다', async () => {
-    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe')
+    const chat = vi.spyOn(tauriAi, 'sendLlmChatSafe')
       .mockResolvedValueOnce({
         ok: true,
         data: {
@@ -717,7 +721,7 @@ test('의심약 후보를 여러 개 선택해 저장하고 다음 질문으로 
       suspectRows: [{ drug: '합성약 A' }],
       concomRows: [{ drug: '합성약 B' }],
     };
-    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValueOnce({
+    const chat = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValueOnce({
       ok: true, data: { reply: '```adr-update\n' + JSON.stringify(reply) + '\n```', providerUsed: '합성 제공자', phiMasked: true },
     });
     try {
@@ -769,7 +773,7 @@ test('마지막 확인 질문에 답하면 플로팅 카드에 답변 제출 버
       suspectRows: [{ drug: '합성약' }],
     };
     const reply2 = { fixes: [], questions: [], adrRows: [{ term: '발진' }], suspectRows: [{ drug: '합성약' }] };
-    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe')
+    const chat = vi.spyOn(tauriAi, 'sendLlmChatSafe')
       .mockResolvedValueOnce({
         ok: true, data: { reply: '```adr-update\n' + JSON.stringify(reply1) + '\n```', providerUsed: '합성 제공자', phiMasked: true },
       })
@@ -891,9 +895,9 @@ it('3단계 수정 차이 기반 AI 규칙 후보 제안 시 등급 고정 규�
       ending: 'concise',
     });
     seedEvaluationProfileSettings([profile], 'phase3_profile_1');
-    const loadSpy = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([JSON.stringify(synthCase)]);
+    const loadSpy = vi.spyOn(tauriSave, 'loadCasesSafe').mockResolvedValue([JSON.stringify(synthCase)]);
     const safeCriteriaRule = '두 약을 동시에 중단한 경우 어느 약의 중단 효과인지 구분 가능 여부를 설명에 포함합니다.';
-    const llmSpy = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValueOnce({
+    const llmSpy = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValueOnce({
       ok: true,
       data: {
         reply:
@@ -990,7 +994,7 @@ test('적용된 제안을 본문에서 직접 지운 뒤 되돌리기를 눌러�
         },
       ],
     };
-    const load = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([JSON.stringify(fixCase)]);
+    const load = vi.spyOn(tauriSave, 'loadCasesSafe').mockResolvedValue([JSON.stringify(fixCase)]);
     try {
       const { container } = render(<App />);
       const card = await screen.findByTestId('doc-card-undo_missing_target_synth');
@@ -1029,9 +1033,9 @@ test('한글 IME 조합 중에는 외부 리렌더가 상세내용 편집 DOM을
         },
       ],
     };
-    const load = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([JSON.stringify(imeCase)]);
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({ ok: false, offlinePreview: true });
-    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([]);
+    const load = vi.spyOn(tauriSave, 'loadCasesSafe').mockResolvedValue([JSON.stringify(imeCase)]);
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({ ok: false, offlinePreview: true });
+    const lookup = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe').mockResolvedValue([]);
     try {
       const { container } = render(<App />);
       const card = await screen.findByTestId('doc-card-ime_guard_synth');

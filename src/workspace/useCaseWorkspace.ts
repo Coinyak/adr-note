@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { deleteCaseSafe, getUnsavedCaseIds, saveCaseSafe } from '../services/tauri/save';
+import { destroyNativeWindowSafe, listenNativeCloseSafe } from '../services/tauri/settings';
 import { createBlankCase } from '../data/seedCases';
-import { deleteCaseSafe, destroyNativeWindowSafe, getUnsavedCaseIds, listenNativeCloseSafe, saveCaseSafe } from '../services/tauriBridge';
+
 import type { AdrCase } from '../types/adr';
 import { getDerivedDrug, getDerivedSeverityRank, isPlaceholderText } from '../domain/adrUpdate';
 

@@ -1,6 +1,7 @@
 import { describe, expect, test, vi } from 'vitest';
+import { type LlmAttemptInfo } from '../services/tauri/ai';
 import type { LlmConfig } from '../types/adr';
-import type { LlmAttemptInfo } from '../services/tauriBridge';
+
 import { createPhiAttemptGate } from '../workspace/phiGate';
 import type { PhiConfirmationRequest, PhiDecision } from '../workspace/usePhiGate';
 

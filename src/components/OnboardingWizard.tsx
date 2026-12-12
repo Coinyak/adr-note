@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
+import { APP_FALLBACK_VERSION, checkAppUpdateSafe, saveSecretSafe, type AppUpdateStatus } from '../services/tauri/settings';
 import { QUICK_RULE_CHIPS } from '../constants/kaers';
-import { APP_FALLBACK_VERSION, checkAppUpdateSafe, saveSecretSafe, type AppUpdateStatus } from '../services/tauriBridge';
+
 import type {
   LlmConfig,
   PathBCase,

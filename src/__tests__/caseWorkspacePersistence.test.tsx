@@ -1,13 +1,14 @@
 import { act, renderHook, waitFor, cleanup } from '@testing-library/react';
+import * as tauriSave from '../services/tauri/save';
 import { afterEach, expect, test, vi } from 'vitest';
 import { createBlankCase } from '../data/seedCases';
-import * as bridge from '../services/tauriBridge';
+
 import { useCaseWorkspace } from '../workspace/useCaseWorkspace';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 test('failed autosave remains visible and retry writes latest edit', async () => {
-  const save = vi.spyOn(bridge, 'saveCaseSafe').mockRejectedValueOnce(new Error('disk')).mockResolvedValue(undefined);
+  const save = vi.spyOn(tauriSave, 'saveCaseSafe').mockRejectedValueOnce(new Error('disk')).mockResolvedValue(undefined);
   const { result } = renderHook(() => useCaseWorkspace({ autosaveOn: true, view: 'editor', showToast: vi.fn() }));
   const item = { ...createBlankCase(), title: '합성 문서' };
   act(() => { result.current.replaceCasesLocal([item]); result.current.setCurCaseId(item.id); });
@@ -20,8 +21,8 @@ test('failed autosave remains visible and retry writes latest edit', async () =>
 });
 
 test('failed restore remains in memory and retry persists it without false success', async () => {
-  vi.spyOn(bridge, 'deleteCaseSafe').mockResolvedValue(undefined);
-  const save = vi.spyOn(bridge, 'saveCaseSafe').mockRejectedValueOnce(new Error('disk')).mockResolvedValue(undefined);
+  vi.spyOn(tauriSave, 'deleteCaseSafe').mockResolvedValue(undefined);
+  const save = vi.spyOn(tauriSave, 'saveCaseSafe').mockRejectedValueOnce(new Error('disk')).mockResolvedValue(undefined);
   const toast = vi.fn();
   const { result } = renderHook(() => useCaseWorkspace({ autosaveOn: true, view: 'home', showToast: toast }));
   const item = { ...createBlankCase(), title: '합성 복구' };
@@ -39,7 +40,7 @@ test('failed restore remains in memory and retry persists it without false succe
 test('a late failed write cannot hide a later successful write', async () => {
   let rejectFirst!: (error: Error) => void;
   const first = new Promise<void>((_resolve, reject) => { rejectFirst = reject; });
-  const save = vi.spyOn(bridge, 'saveCaseSafe').mockReturnValueOnce(first).mockResolvedValue(undefined);
+  const save = vi.spyOn(tauriSave, 'saveCaseSafe').mockReturnValueOnce(first).mockResolvedValue(undefined);
   const { result } = renderHook(() => useCaseWorkspace({ autosaveOn: true, view: 'editor', showToast: vi.fn() }));
   const item = { ...createBlankCase(), title: '합성 문서' };
   act(() => { result.current.replaceCasesLocal([item]); result.current.setCurCaseId(item.id); });
@@ -54,8 +55,8 @@ test('a late failed write cannot hide a later successful write', async () => {
 test('edits during deletion do not save after the document is deleted', async () => {
   let finishDelete!: () => void;
   const deletion = new Promise<void>((resolve) => { finishDelete = resolve; });
-  vi.spyOn(bridge, 'deleteCaseSafe').mockReturnValue(deletion);
-  const save = vi.spyOn(bridge, 'saveCaseSafe').mockResolvedValue(undefined);
+  vi.spyOn(tauriSave, 'deleteCaseSafe').mockReturnValue(deletion);
+  const save = vi.spyOn(tauriSave, 'saveCaseSafe').mockResolvedValue(undefined);
   const { result } = renderHook(() => useCaseWorkspace({ autosaveOn: true, view: 'editor', showToast: vi.fn() }));
   const item = { ...createBlankCase(), title: '합성 문서' };
   act(() => { result.current.replaceCasesLocal([item]); result.current.setCurCaseId(item.id); });
@@ -69,7 +70,7 @@ test('edits during deletion do not save after the document is deleted', async ()
 });
 
 test('Ctrl+S reports failure and a later retry clears it', async () => {
-  vi.spyOn(bridge, 'saveCaseSafe').mockRejectedValueOnce(new Error('disk')).mockResolvedValue(undefined);
+  vi.spyOn(tauriSave, 'saveCaseSafe').mockRejectedValueOnce(new Error('disk')).mockResolvedValue(undefined);
   const toast = vi.fn();
   const { result } = renderHook(() => useCaseWorkspace({ autosaveOn: false, view: 'editor', showToast: toast }));
   const item = { ...createBlankCase(), title: '합성 문서' };
@@ -85,7 +86,7 @@ test('Ctrl+S reports failure and a later retry clears it', async () => {
 
 test('manual save does not claim latest changes were saved when editing during write', async () => {
   let finish!: () => void;
-  vi.spyOn(bridge, 'saveCaseSafe').mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
+  vi.spyOn(tauriSave, 'saveCaseSafe').mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
   const toast = vi.fn();
   const { result } = renderHook(() => useCaseWorkspace({ autosaveOn: false, view: 'editor', showToast: toast }));
   const item = { ...createBlankCase(), title: '합성 문서' };
@@ -101,7 +102,7 @@ test('shows a persistent failure and retry action in the app', async () => {
   const { App } = await import('../App');
   const { render, screen, fireEvent } = await import('@testing-library/react');
   window.localStorage.setItem('adr_note_settings_v1', JSON.stringify({ onboardingDone: true }));
-  vi.spyOn(bridge, 'saveCaseSafe').mockRejectedValueOnce(new Error('disk')).mockResolvedValue(undefined);
+  vi.spyOn(tauriSave, 'saveCaseSafe').mockRejectedValueOnce(new Error('disk')).mockResolvedValue(undefined);
   await act(async () => { render(<App />); });
   fireEvent.click(screen.getByTestId('home-new-doc'));
   await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true })); });
@@ -113,7 +114,7 @@ test('shows a persistent failure and retry action in the app', async () => {
 test('retry cannot clear a failure when local rewrite changes the saved snapshot', async () => {
   let finishRetry!: () => void;
   const retry = new Promise<void>((resolve) => { finishRetry = resolve; });
-  const save = vi.spyOn(bridge, 'saveCaseSafe').mockRejectedValueOnce(new Error('disk')).mockReturnValueOnce(retry).mockResolvedValue(undefined);
+  const save = vi.spyOn(tauriSave, 'saveCaseSafe').mockRejectedValueOnce(new Error('disk')).mockReturnValueOnce(retry).mockResolvedValue(undefined);
   const { result } = renderHook(() => useCaseWorkspace({ autosaveOn: false, view: 'editor', showToast: vi.fn() }));
   const item = { ...createBlankCase(), title: '합성 문서' };
   act(() => { result.current.replaceCasesLocal([item]); result.current.setCurCaseId(item.id); });
@@ -131,7 +132,7 @@ test('retry cannot clear a failure when local rewrite changes the saved snapshot
 test('update flush saves a local rewrite that occurs during the first write', async () => {
   let finish!: () => void;
   const first = new Promise<void>((resolve) => { finish = resolve; });
-  const save = vi.spyOn(bridge, 'saveCaseSafe').mockReturnValueOnce(first).mockResolvedValue(undefined);
+  const save = vi.spyOn(tauriSave, 'saveCaseSafe').mockReturnValueOnce(first).mockResolvedValue(undefined);
   const { result } = renderHook(() => useCaseWorkspace({ autosaveOn: false, view: 'editor', showToast: vi.fn() }));
   const item = { ...createBlankCase(), title: '합성 문서' };
   act(() => { result.current.replaceCasesLocal([item]); result.current.setCurCaseId(item.id); });
@@ -144,15 +145,18 @@ test('update flush saves a local rewrite that occurs during the first write', as
 });
 
 const nativeClose = vi.hoisted(() => ({ handler: undefined as undefined | ((event: { preventDefault: () => void }) => Promise<void>), destroy: vi.fn() }));
-vi.mock('../services/tauriBridge', async (importOriginal) => ({
-  ...await importOriginal<typeof import('../services/tauriBridge')>(),
+vi.mock('../services/tauri/save', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../services/tauri/save')>(),
+}));
+vi.mock('../services/tauri/settings', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../services/tauri/settings')>(),
   listenNativeCloseSafe: async (handler: typeof nativeClose.handler) => { nativeClose.handler = handler; return () => { nativeClose.handler = undefined; }; },
   destroyNativeWindowSafe: nativeClose.destroy,
 }));
 
 test('native close waits for a failed in-flight write and offers an explicit discard', async () => {
   let reject!: (error: Error) => void;
-  vi.spyOn(bridge, 'saveCaseSafe').mockReturnValue(new Promise<void>((_resolve, fail) => { reject = fail; }));
+  vi.spyOn(tauriSave, 'saveCaseSafe').mockReturnValue(new Promise<void>((_resolve, fail) => { reject = fail; }));
   const { result } = renderHook(() => useCaseWorkspace({ autosaveOn: false, view: 'editor', showToast: vi.fn() }));
   const item = { ...createBlankCase(), title: '합성 문서' };
   act(() => { result.current.replaceCasesLocal([item]); result.current.setCurCaseId(item.id); });
@@ -171,7 +175,7 @@ test('native close waits for a failed in-flight write and offers an explicit dis
 
 test('native close waits for an in-flight successful write and closes normally', async () => {
   let resolve!: () => void;
-  vi.spyOn(bridge, 'saveCaseSafe').mockReturnValue(new Promise<void>((done) => { resolve = done; }));
+  vi.spyOn(tauriSave, 'saveCaseSafe').mockReturnValue(new Promise<void>((done) => { resolve = done; }));
   const { result } = renderHook(() => useCaseWorkspace({ autosaveOn: false, view: 'editor', showToast: vi.fn() }));
   const item = { ...createBlankCase(), title: '합성 문서' };
   act(() => { result.current.replaceCasesLocal([item]); result.current.setCurCaseId(item.id); });
@@ -191,7 +195,7 @@ test('blocked native close offers retry and requires explicit confirmation to di
   const { render, screen, fireEvent } = await import('@testing-library/react');
   nativeClose.destroy.mockClear();
   window.localStorage.setItem('adr_note_settings_v1', JSON.stringify({ onboardingDone: true }));
-  vi.spyOn(bridge, 'saveCaseSafe').mockRejectedValue(new Error('disk'));
+  vi.spyOn(tauriSave, 'saveCaseSafe').mockRejectedValue(new Error('disk'));
   await act(async () => { render(<App />); });
   fireEvent.click(screen.getByTestId('home-new-doc'));
   await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true })); });
@@ -210,7 +214,7 @@ test('blocked native close offers retry and requires explicit confirmation to di
 });
 
 test('native close preserves the existing autosave-off policy', async () => {
-  const save = vi.spyOn(bridge, 'saveCaseSafe').mockResolvedValue(undefined);
+  const save = vi.spyOn(tauriSave, 'saveCaseSafe').mockResolvedValue(undefined);
   const { result } = renderHook(() => useCaseWorkspace({ autosaveOn: false, view: 'editor', showToast: vi.fn() }));
   const item = { ...createBlankCase(), title: '합성 문서' };
   act(() => { result.current.replaceCasesLocal([item]); result.current.setCurCaseId(item.id); });
@@ -226,7 +230,7 @@ test('a new close failure requires fresh discard confirmation after recovery', a
   const { App } = await import('../App');
   const { render, screen, fireEvent } = await import('@testing-library/react');
   window.localStorage.setItem('adr_note_settings_v1', JSON.stringify({ onboardingDone: true }));
-  vi.spyOn(bridge, 'saveCaseSafe').mockRejectedValueOnce(new Error('disk')).mockResolvedValueOnce(undefined).mockRejectedValue(new Error('disk'));
+  vi.spyOn(tauriSave, 'saveCaseSafe').mockRejectedValueOnce(new Error('disk')).mockResolvedValueOnce(undefined).mockRejectedValue(new Error('disk'));
   await act(async () => { render(<App />); });
   fireEvent.click(screen.getByTestId('home-new-doc'));
   await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true })); });
@@ -241,7 +245,7 @@ test('a new close failure requires fresh discard confirmation after recovery', a
 
 test('native close attempts an autosave queued before the next render', async () => {
   let finish!: () => void;
-  const save = vi.spyOn(bridge, 'saveCaseSafe').mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
+  const save = vi.spyOn(tauriSave, 'saveCaseSafe').mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
   const { result } = renderHook(() => useCaseWorkspace({ autosaveOn: true, view: 'editor', showToast: vi.fn() }));
   const item = { ...createBlankCase(), title: '합성 문서' };
   act(() => { result.current.replaceCasesLocal([item]); result.current.setCurCaseId(item.id); });

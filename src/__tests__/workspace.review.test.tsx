@@ -1,9 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import * as tauriAi from '../services/tauri/ai';
+import * as tauriClinical from '../services/tauri/clinical';
+import * as tauriLiterature from '../services/tauri/literature';
+import * as tauriSave from '../services/tauri/save';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { App } from '../App';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import { Modals } from '../components/Modals';
-import * as tauriBridge from '../services/tauriBridge';
 import { buildDefaultKorItems } from '../domain/evalChecklist';
 import { deriveClinicalFacts } from '../domain/evalChecklist';
 import { getMascotStatus, getTopPolicySelect, openNewBlankInEditor, loadSamplesAndOpenFirstFromHome, openReportSettingsFromHeader, openDetailedReportSettings, syntheticProfile, seedEvaluationProfileSettings, installWorkspaceTestHooks } from './support/workspaceTestHarness';
@@ -331,8 +334,8 @@ test('Gemini 3 Pro effort popover explains medium is sent as high, while 3.1 Pro
   });
 
 test('renders the latest six timestamped review stages and keeps the finished flow visible', async () => {
-    const finishReplies: Array<(reply: tauriBridge.LlmChatSafeResult) => void> = [];
-    const request = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementation(({ onProgress }) => {
+    const finishReplies: Array<(reply: tauriAi.LlmChatSafeResult) => void> = [];
+    const request = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementation(({ onProgress }) => {
       onProgress?.('연결된 AI와 모델 확인 중');
       onProgress?.('AI 응답 대기 중 · 합성 모델');
       onProgress?.('AI 검토 항목 확인 중 1');
@@ -342,12 +345,12 @@ test('renders the latest six timestamped review stages and keeps the finished fl
     });
     let finishLookup: (items: []) => void = () => {};
     let reportLookup: ((message: string) => void) | undefined;
-    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockImplementation((_, __, ___, ____, onProgress) => {
+    const lookup = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe').mockImplementation((_, __, ___, ____, onProgress) => {
       reportLookup = onProgress;
       return new Promise((resolve) => { finishLookup = resolve; });
     });
     let finishEvaluation: (result: null) => void = () => {};
-    const evaluation = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockImplementationOnce(() =>
+    const evaluation = vi.spyOn(tauriClinical, 'evaluateCausalitySafe').mockImplementationOnce(() =>
       new Promise((resolve) => { finishEvaluation = resolve; }),
     ).mockResolvedValue(null);
 
@@ -356,7 +359,7 @@ test('renders the latest six timestamped review stages and keeps the finished fl
       loadSamplesAndOpenFirstFromHome();
       const status = within(screen.getByRole('complementary', { name: 'AI 도우미' })).getByRole('status');
       const flowEntries = () => within(status).getAllByRole('listitem');
-      const aiResult = (reply: string): tauriBridge.LlmChatSafeResult => ({
+      const aiResult = (reply: string): tauriAi.LlmChatSafeResult => ({
         ok: true, data: { reply, providerUsed: 'test', phiMasked: false },
       });
 
@@ -400,7 +403,7 @@ test('renders the latest six timestamped review stages and keeps the finished fl
   });
 
 test('explains provider rate limits when an AI review receives HTTP 429', async () => {
-    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+    const chat = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: false,
       offlinePreview: false,
       error: 'Ollama 오류 (429 Too Many Requests)',
@@ -562,7 +565,7 @@ test('평가 방식 프로필을 이름으로 저장하고 적용, 편집, 삭�
   });
 
 test('새로 만든 평가 방식을 상단과 리뷰 패널 평가 방식 드롭다운에서 바로 선택해 AI 프롬프트에 반영한다', async () => {
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: {
         reply: '검토 완료\n```adr-update\n{"opinion":"사용자 정의 기준 검토의견"}\n```',
@@ -814,7 +817,7 @@ test('저장된 방식 수정은 이름과 내용만 고치고 닫으면 편집 
   });
 
 test('기존 방식 수정 영역의 저장 후 적용은 프로필 연결을 유지한 채 기준·어미·구성을 함께 저장하고 적용한다', async () => {
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: {
         reply: '검토 완료\n```adr-update\n{"opinion":"편집 적용 의견입니다."}\n```',
@@ -955,7 +958,7 @@ test('분석 패널 평가 방식의 사용자 정의 기준은 기본 접힘 �
   });
 
 test('활성 평가 방식에서 저장만 누르면 기존 기준과 어미를 유지하고, 목록 적용 시 함께 갱신한다', async () => {
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: {
         reply: '검토 완료\n```adr-update\n{"opinion":"검토 결과입니다."}\n```',
@@ -1024,7 +1027,7 @@ test('활성 평가 방식에서 저장만 누르면 기존 기준과 어미를 
   });
 
 test('버튼 리뷰와 채팅 리뷰가 2,075자 본문을 중복 없이 한 번만 보내고 12,000자 초과 시 생략 범위를 안내한다', async () => {
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: {
         reply: '리뷰 완료\n```adr-update\n{"opinion":"최종 검토의견입니다.","questions":[]}\n```',
@@ -1131,7 +1134,7 @@ test('저장된 평가 방식 이름 충돌은 trim 후 대소문자를 무시�
 
 test('평가 방식 재계산 중 수정한 제목을 늦게 도착한 계산 결과가 덮어쓰지 않는다', async () => {
     let finish!: (value: null) => void;
-    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null)
+    const evaluate = vi.spyOn(tauriClinical, 'evaluateCausalitySafe').mockResolvedValue(null)
       .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     try {
       render(<App />);
@@ -1147,11 +1150,11 @@ test('평가 방식 재계산 중 수정한 제목을 늦게 도착한 계산 �
   });
 
 test('평가 방식 재계산 중 evidence만 바뀌어도 늦은 결과를 버리고 다시 리뷰를 안내한다', async () => {
-    let finishEvaluation: ((value: tauriBridge.CausalityEvaluationResult | null) => void) | undefined;
-    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe')
+    let finishEvaluation: ((value: tauriClinical.CausalityEvaluationResult | null) => void) | undefined;
+    const evaluate = vi.spyOn(tauriClinical, 'evaluateCausalitySafe')
       .mockImplementationOnce(() => new Promise((resolve) => { finishEvaluation = resolve; }))
       .mockResolvedValue(null);
-    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([{
+    const lookup = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe').mockResolvedValue([{
       drug: '가상약 A',
       role: '의심약 1순위',
       status: '허가사항 확인',
@@ -1197,7 +1200,7 @@ test('문헌 조회가 역순으로 완료되고 문서를 전환해도 최신 �
     type FinishLookup = (value: LiteratureItem[] | null) => void;
     let finishA: FinishLookup | undefined;
     let finishB: FinishLookup | undefined;
-    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe')
+    const lookup = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe')
       .mockImplementationOnce(() => new Promise((resolve) => { finishA = resolve; }))
       .mockImplementationOnce(() => new Promise((resolve) => { finishB = resolve; }));
     try {
@@ -1254,11 +1257,11 @@ test('문헌 조회가 역순으로 완료되고 문서를 전환해도 최신 �
   });
 
 test('리뷰 중 별도 문헌 조회와 제목 수정이 있으면 최신 상태를 보존하고 다시 리뷰를 안내한다', async () => {
-    let finishReview!: (result: tauriBridge.LlmChatSafeResult) => void;
-    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementationOnce(
+    let finishReview!: (result: tauriAi.LlmChatSafeResult) => void;
+    const chat = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementationOnce(
       () => new Promise((resolve) => { finishReview = resolve; }),
     );
-    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe')
+    const lookup = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe')
       .mockResolvedValueOnce([{
         drug: '합성약 A',
         role: '리뷰 시작 시점',
@@ -1275,7 +1278,7 @@ test('리뷰 중 별도 문헌 조회와 제목 수정이 있으면 최신 상�
         sourceLabel: '합성 출처 최신',
         url: 'https://example.test/synthetic-latest',
       }]);
-    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
+    const evaluate = vi.spyOn(tauriClinical, 'evaluateCausalitySafe').mockResolvedValue(null);
     try {
       render(<App />);
       await act(async () => { await Promise.resolve(); });
@@ -1321,13 +1324,13 @@ test('리뷰 중 별도 문헌 조회와 제목 수정이 있으면 최신 상�
   });
 
 test('오래된 리뷰 요청이 최신 리뷰 결과를 덮어쓰지 않는다', async () => {
-    const finishReviews: Array<(result: tauriBridge.LlmChatSafeResult) => void> = [];
-    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementation(
+    const finishReviews: Array<(result: tauriAi.LlmChatSafeResult) => void> = [];
+    const chat = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementation(
       () => new Promise((resolve) => { finishReviews.push(resolve); }),
     );
-    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([]);
-    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
-    const reviewResult = (title: string, opinion: string): tauriBridge.LlmChatSafeResult => ({
+    const lookup = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe').mockResolvedValue([]);
+    const evaluate = vi.spyOn(tauriClinical, 'evaluateCausalitySafe').mockResolvedValue(null);
+    const reviewResult = (title: string, opinion: string): tauriAi.LlmChatSafeResult => ({
       ok: true,
       data: {
         reply: `\`\`\`adr-update\n${JSON.stringify({ title, opinion })}\n\`\`\``,
@@ -1373,12 +1376,12 @@ test('오래된 리뷰 요청이 최신 리뷰 결과를 덮어쓰지 않는다'
   });
 
 test('리뷰 중 수동 평가를 바꾸면 늦은 리뷰 결과로 덮어쓰지 않는다', async () => {
-    let finishReview!: (result: tauriBridge.LlmChatSafeResult) => void;
-    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementationOnce(
+    let finishReview!: (result: tauriAi.LlmChatSafeResult) => void;
+    const chat = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementationOnce(
       () => new Promise((resolve) => { finishReview = resolve; }),
     );
-    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([]);
-    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
+    const lookup = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe').mockResolvedValue([]);
+    const evaluate = vi.spyOn(tauriClinical, 'evaluateCausalitySafe').mockResolvedValue(null);
     try {
       render(<App />);
       await act(async () => { await Promise.resolve(); });
@@ -1419,15 +1422,15 @@ test('리뷰 중 수동 평가를 바꾸면 늦은 리뷰 결과로 덮어쓰지
   });
 
 test('리뷰보다 나중에 시작한 평가 방식 변경만 반영한다', async () => {
-    let finishReview!: (result: tauriBridge.LlmChatSafeResult) => void;
-    let finishPolicy!: (value: tauriBridge.CausalityEvaluationResult | null) => void;
-    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementationOnce(
+    let finishReview!: (result: tauriAi.LlmChatSafeResult) => void;
+    let finishPolicy!: (value: tauriClinical.CausalityEvaluationResult | null) => void;
+    const chat = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementationOnce(
       () => new Promise((resolve) => { finishReview = resolve; }),
     );
-    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe')
+    const evaluate = vi.spyOn(tauriClinical, 'evaluateCausalitySafe')
       .mockImplementationOnce(() => new Promise((resolve) => { finishPolicy = resolve; }))
       .mockResolvedValue(null);
-    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([]);
+    const lookup = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe').mockResolvedValue([]);
     try {
       render(<App />);
       await act(async () => { await Promise.resolve(); });
@@ -1475,15 +1478,15 @@ test('리뷰보다 나중에 시작한 평가 방식 변경만 반영한다', as
   });
 
 test('평가 방식 변경보다 나중에 시작한 리뷰만 반영한다', async () => {
-    let finishReview!: (result: tauriBridge.LlmChatSafeResult) => void;
-    let finishPolicy!: (value: tauriBridge.CausalityEvaluationResult | null) => void;
-    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe')
+    let finishReview!: (result: tauriAi.LlmChatSafeResult) => void;
+    let finishPolicy!: (value: tauriClinical.CausalityEvaluationResult | null) => void;
+    const evaluate = vi.spyOn(tauriClinical, 'evaluateCausalitySafe')
       .mockImplementationOnce(() => new Promise((resolve) => { finishPolicy = resolve; }))
       .mockResolvedValue(null);
-    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementationOnce(
+    const chat = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementationOnce(
       () => new Promise((resolve) => { finishReview = resolve; }),
     );
-    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([]);
+    const lookup = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe').mockResolvedValue([]);
     try {
       render(<App />);
       await act(async () => { await Promise.resolve(); });
@@ -1530,9 +1533,9 @@ test('평가 방식 변경보다 나중에 시작한 리뷰만 반영한다', as
   });
 
 test('평가 방식 요청이 역순으로 완료되면 최신 요청 결과만 반영한다', async () => {
-    let finishStrict: ((value: tauriBridge.CausalityEvaluationResult | null) => void) | undefined;
-    let finishClinical: ((value: tauriBridge.CausalityEvaluationResult | null) => void) | undefined;
-    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe')
+    let finishStrict: ((value: tauriClinical.CausalityEvaluationResult | null) => void) | undefined;
+    let finishClinical: ((value: tauriClinical.CausalityEvaluationResult | null) => void) | undefined;
+    const evaluate = vi.spyOn(tauriClinical, 'evaluateCausalitySafe')
       .mockImplementationOnce(() => new Promise((resolve) => { finishStrict = resolve; }))
       .mockImplementationOnce(() => new Promise((resolve) => { finishClinical = resolve; }))
       .mockResolvedValue(null);
@@ -1834,7 +1837,7 @@ test('review proposes splitting distinct-diagnosis events only on acceptance and
       }) +
       '\n```';
     const chat = vi
-      .spyOn(tauriBridge, 'sendLlmChatSafe')
+      .spyOn(tauriAi, 'sendLlmChatSafe')
       .mockResolvedValue({ ok: true, data: { reply: reviewReply, providerUsed: 'test', phiMasked: false } });
     try {
       render(<App />);
@@ -1914,7 +1917,7 @@ test('symptom grouping stays a from→to card and only merges ADR rows on apply'
       }) +
       '\n```';
     const chat = vi
-      .spyOn(tauriBridge, 'sendLlmChatSafe')
+      .spyOn(tauriAi, 'sendLlmChatSafe')
       .mockResolvedValue({ ok: true, data: { reply: reviewReply, providerUsed: 'test', phiMasked: false } });
     try {
       render(<App />);
@@ -1980,7 +1983,7 @@ test('rejecting the split keeps multiple events in one report as a normal flow w
       }) +
       '\n```';
     const chat = vi
-      .spyOn(tauriBridge, 'sendLlmChatSafe')
+      .spyOn(tauriAi, 'sendLlmChatSafe')
       .mockResolvedValue({ ok: true, data: { reply: reviewReply, providerUsed: 'test', phiMasked: false } });
     try {
       render(<App />);
@@ -2056,9 +2059,9 @@ test('리뷰 중 거부한 확인 제안을 늦은 리뷰 결과가 되살리지
         },
       }) +
       '\n```';
-    let finishSecondReview!: (result: tauriBridge.LlmChatSafeResult) => void;
+    let finishSecondReview!: (result: tauriAi.LlmChatSafeResult) => void;
     const chat = vi
-      .spyOn(tauriBridge, 'sendLlmChatSafe')
+      .spyOn(tauriAi, 'sendLlmChatSafe')
       .mockResolvedValueOnce({ ok: true, data: { reply: reviewReply, providerUsed: 'test', phiMasked: false } })
       .mockImplementationOnce(() => new Promise((resolve) => { finishSecondReview = resolve; }));
     try {
@@ -2100,7 +2103,7 @@ test('리뷰 중 거부한 확인 제안을 늦은 리뷰 결과가 되살리지
   });
 
 test('문헌 조회 시 괄호 안 영문 성분명과 kpicQuery를 보존해 전달한다', async () => {
-    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([{
+    const lookup = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe').mockResolvedValue([{
       drug: 'daratumumab (PubMed)',
       role: '3순위 · PubMed (NCBI)',
       status: '학술 문헌',
@@ -2131,7 +2134,7 @@ test('문헌 조회 시 괄호 안 영문 성분명과 kpicQuery를 보존해 �
 
 test('리뷰 경로 A: 의심약이 있으면 문헌을 먼저 조회해 AI 프롬프트에 주입하고 새 의심약만 추가 조회한다', async () => {
     const callOrder: string[] = [];
-    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe')
+    const lookup = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe')
       .mockImplementationOnce(async (drugName) => {
         callOrder.push(`lit:${drugName}`);
         return [{
@@ -2154,7 +2157,7 @@ test('리뷰 경로 A: 의심약이 있으면 문헌을 먼저 조회해 AI 프�
           url: 'https://pubmed.ncbi.nlm.nih.gov/99990000/',
         }];
       });
-    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementationOnce(async ({ systemPrompt }) => {
+    const chat = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementationOnce(async ({ systemPrompt }) => {
       callOrder.push('ai');
       expect(systemPrompt).toContain('[조회된 공식 문헌 근거]');
       expect(systemPrompt).toContain('First-dose infusion reactions occur in 37% (Blood, 2024)');
@@ -2167,7 +2170,7 @@ test('리뷰 경로 A: 의심약이 있으면 문헌을 먼저 조회해 AI 프�
         },
       };
     });
-    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
+    const evaluate = vi.spyOn(tauriClinical, 'evaluateCausalitySafe').mockResolvedValue(null);
     try {
       render(<App />);
       await act(async () => { await Promise.resolve(); });
@@ -2188,7 +2191,7 @@ test('리뷰 경로 A: 의심약이 있으면 문헌을 먼저 조회해 AI 프�
 
 test('리뷰 경로 B: 표가 비어 있는 새 보고서는 AI가 의심약을 먼저 추출한 뒤 문헌을 조회한다', async () => {
     const callOrder: string[] = [];
-    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementationOnce(async ({ systemPrompt }) => {
+    const chat = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementationOnce(async ({ systemPrompt }) => {
       callOrder.push('ai');
       expect(systemPrompt).not.toContain('[조회된 공식 문헌 근거]');
       return {
@@ -2200,7 +2203,7 @@ test('리뷰 경로 B: 표가 비어 있는 새 보고서는 AI가 의심약을 
         },
       };
     });
-    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockImplementationOnce(async (drugName, genericEn) => {
+    const lookup = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe').mockImplementationOnce(async (drugName, genericEn) => {
       callOrder.push(`lit:${drugName}:${genericEn}`);
       return [{
         drug: 'acetaminophen (PubMed)',
@@ -2211,7 +2214,7 @@ test('리뷰 경로 B: 표가 비어 있는 새 보고서는 AI가 의심약을 
         url: 'https://pubmed.ncbi.nlm.nih.gov/55554444/',
       }];
     });
-    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
+    const evaluate = vi.spyOn(tauriClinical, 'evaluateCausalitySafe').mockResolvedValue(null);
     try {
       render(<App />);
       openNewBlankInEditor();
@@ -2233,10 +2236,10 @@ test('리뷰 경로 B: 표가 비어 있는 새 보고서는 AI가 의심약을 
 
 test('문헌 선조회 단계에서 작업을 중단하면 AI 호출 없이 멈춘다', async () => {
     let finishLookup: (items: LiteratureItem[] | null) => void = () => {};
-    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockImplementationOnce(
+    const lookup = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe').mockImplementationOnce(
       () => new Promise((resolve) => { finishLookup = resolve; }),
     );
-    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe');
+    const chat = vi.spyOn(tauriAi, 'sendLlmChatSafe');
     try {
       render(<App />);
       await act(async () => { await Promise.resolve(); });
@@ -2257,8 +2260,8 @@ test('문헌 선조회 단계에서 작업을 중단하면 AI 호출 없이 멈�
   });
 
 test('검토의견에 PMID·DOI가 있으면 인용 감사를 실행하고 원문은 수정하지 않으며 재확인 버튼으로 다시 점검한다', async () => {
-    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([]);
-    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+    const lookup = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe').mockResolvedValue([]);
+    const chat = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: {
         reply: '```adr-update\n{"opinion":"근거 문헌 PMID: 11111111, PMID: 22222222, PMID: 99999999 및 10.1056/synthetic.2024 참고"}\n```',
@@ -2266,8 +2269,8 @@ test('검토의견에 PMID·DOI가 있으면 인용 감사를 실행하고 원�
         phiMasked: false,
       },
     });
-    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
-    const audit = vi.spyOn(tauriBridge, 'auditCitationsSafe')
+    const evaluate = vi.spyOn(tauriClinical, 'evaluateCausalitySafe').mockResolvedValue(null);
+    const audit = vi.spyOn(tauriLiterature, 'auditCitationsSafe')
       .mockResolvedValueOnce([
         {
           raw: 'PMID: 11111111',
@@ -2340,8 +2343,8 @@ test('검토의견에 PMID·DOI가 있으면 인용 감사를 실행하고 원�
   });
 
 test('검토의견과 본문에 PMID·DOI가 없으면 인용 감사를 호출하지 않고 감사 영역을 숨긴다', async () => {
-    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([]);
-    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+    const lookup = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe').mockResolvedValue([]);
+    const chat = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: {
         reply: '```adr-update\n{"opinion":"인용 식별자가 없는 일반 합성 검토의견"}\n```',
@@ -2349,8 +2352,8 @@ test('검토의견과 본문에 PMID·DOI가 없으면 인용 감사를 호출�
         phiMasked: false,
       },
     });
-    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
-    const audit = vi.spyOn(tauriBridge, 'auditCitationsSafe');
+    const evaluate = vi.spyOn(tauriClinical, 'evaluateCausalitySafe').mockResolvedValue(null);
+    const audit = vi.spyOn(tauriLiterature, 'auditCitationsSafe');
     try {
       render(<App />);
       await act(async () => { await Promise.resolve(); });
@@ -2385,8 +2388,8 @@ test('리뷰 패널의 KAERS / ICH E2B(R3) 보고 완성도 감사 카드가 충
   });
 
 test('빈 문서 리뷰에서 KAERS 필수 누락을 표시하고 항목 이동으로 표 입력칸에 초점을 옮긴 뒤 실시간 반영한다', async () => {
-    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
-    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([]);
+    const evaluate = vi.spyOn(tauriClinical, 'evaluateCausalitySafe').mockResolvedValue(null);
+    const lookup = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe').mockResolvedValue([]);
     try {
       render(<App />);
       await act(async () => { await Promise.resolve(); });
@@ -2415,8 +2418,8 @@ test('빈 문서 리뷰에서 KAERS 필수 누락을 표시하고 항목 이동�
 
 test('문헌 일부 조회 실패 시 실패한 조회만 재시도 버튼으로 누락 약물만 다시 조회한다', async () => {
     let alphaAttempts = 0;
-    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
-    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockImplementation(async (drugName) => {
+    const evaluate = vi.spyOn(tauriClinical, 'evaluateCausalitySafe').mockResolvedValue(null);
+    const lookup = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe').mockImplementation(async (drugName) => {
       if (drugName.includes('알파') || drugName.includes('alpha')) {
         alphaAttempts += 1;
         if (alphaAttempts === 1) {
@@ -2486,8 +2489,8 @@ test('문헌 일부 조회 실패 시 실패한 조회만 재시도 버튼으로
 
 test('리뷰 진행 중 문헌 제외를 지시하면 규칙 저장 없이 남은 문헌 조회만 건너뛰고 검토를 완료한다', async () => {
     const resolvers: Array<(items: LiteratureItem[] | null) => void> = [];
-    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
-    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockImplementation(
+    const evaluate = vi.spyOn(tauriClinical, 'evaluateCausalitySafe').mockResolvedValue(null);
+    const lookup = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe').mockImplementation(
       () => new Promise<LiteratureItem[] | null>((resolve) => { resolvers.push(resolve); })
     );
     try {
@@ -2533,12 +2536,12 @@ test('리뷰 패널은 인과성·중증도 판정 카드를 최상단에 두고
         ],
       },
     }) + '\n```';
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: { reply: splitResponse, providerUsed: 'test', phiMasked: true },
     });
-    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
-    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([]);
+    const evaluate = vi.spyOn(tauriClinical, 'evaluateCausalitySafe').mockResolvedValue(null);
+    const lookup = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe').mockResolvedValue([]);
     try {
       const { container } = render(<App />);
       await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
@@ -2584,8 +2587,8 @@ test('리뷰 패널은 인과성·중증도 판정 카드를 최상단에 두고
   });
 
 test('참고 문헌 근거 카드는 약품당 한 카드로 묶이고 기본 접힘 상태에서 클릭으로 펼쳐 본문·복사를 표시한다', async () => {
-    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
-    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockImplementation(async (drugName) => {
+    const evaluate = vi.spyOn(tauriClinical, 'evaluateCausalitySafe').mockResolvedValue(null);
+    const lookup = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe').mockImplementation(async (drugName) => {
       if (drugName.includes('알파')) {
         return [
           {
@@ -2674,10 +2677,10 @@ test('예시 사례 c1에서 동일 제품·성분 문헌(KPIC + DailyMed)이 �
 
 test('문헌 조회 버튼은 처리 중 비활성화(조회 중…)되고 완료 후에만 결과 토스트를 띄운다', async () => {
     let resolveLookup!: (items: LiteratureItem[]) => void;
-    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockImplementation(
+    const lookup = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe').mockImplementation(
       () => new Promise<LiteratureItem[]>((resolve) => { resolveLookup = resolve; })
     );
-    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
+    const evaluate = vi.spyOn(tauriClinical, 'evaluateCausalitySafe').mockResolvedValue(null);
     try {
       render(<App />);
       await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
@@ -2746,7 +2749,7 @@ test('합성 타임라인은 실제 동시 투여만 묶고 시각 미기록을 
         event('2026-11-26', '가상약 D', '병용'),
         event('2026-11-26', '가상약 E', '병용'),
       ] };
-    const spy = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([JSON.stringify(synthetic)]);
+    const spy = vi.spyOn(tauriSave, 'loadCasesSafe').mockResolvedValue([JSON.stringify(synthetic)]);
     try {
       render(<App />);
       const card = await screen.findByTestId('doc-card-timeline_synthetic');
@@ -2773,7 +2776,7 @@ test('날짜만 있는 합성 가로 차트는 날짜 축의 마커와 상세를
         { time: '2026-11-26', label: '가상약 A', tag: '병용', adr: false, pct: 50, single: true, detail: '' },
         { time: '2026-11-27', label: '합성 증상', tag: '회복됨', adr: true, pct: 50, single: true, detail: '' },
       ] };
-    const spy = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([JSON.stringify(synthetic)]);
+    const spy = vi.spyOn(tauriSave, 'loadCasesSafe').mockResolvedValue([JSON.stringify(synthetic)]);
     try {
       render(<App />);
       const card = await screen.findByTestId('doc-card-timeline_dates');
@@ -2852,8 +2855,8 @@ test('검토의견 직접 수정 후 이 표현을 규칙으로 저장 → 범�
         ],
       },
     };
-    const loadSpy = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([JSON.stringify(synthCase)]);
-    const llmSpy = vi.spyOn(tauriBridge, 'sendLlmChatSafe');
+    const loadSpy = vi.spyOn(tauriSave, 'loadCasesSafe').mockResolvedValue([JSON.stringify(synthCase)]);
+    const llmSpy = vi.spyOn(tauriAi, 'sendLlmChatSafe');
     try {
       render(<App />);
       const card = await screen.findByTestId('doc-card-synth_aug_manual');
@@ -2946,9 +2949,9 @@ test('문장 다듬기는 등급 변경·미상 누락 응답을 차단하고, �
       ending: 'concise',
     });
     seedEvaluationProfileSettings([profile], 'style_profile_1');
-    const loadSpy = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([JSON.stringify(synthCase)]);
+    const loadSpy = vi.spyOn(tauriSave, 'loadCasesSafe').mockResolvedValue([JSON.stringify(synthCase)]);
     const llmSpy = vi
-      .spyOn(tauriBridge, 'sendLlmChatSafe')
+      .spyOn(tauriAi, 'sendLlmChatSafe')
       // 1회차: Possible 누락 및 미상 삭제 → 가드가 적용 차단해야 함
       .mockResolvedValueOnce({
         ok: true,
@@ -3034,8 +3037,8 @@ it('새 평가 방식 만들기에서 긴 글 후보를 추출해 기존 기준�
       '합성 과거 검토의견 모음입니다. 중단 후 호전 여부가 확인되지 않으면 미상으로 표시하고, 검토의견의 마지막 문장은 평가합니다.로 끝냅니다. '.repeat(3);
     const safeCriteria = '중단 후 호전 여부가 확인되지 않으면 미상으로 표시한다.';
     const safeStyle = '검토의견의 마지막 문장은 "평가합니다."로 끝낸다.';
-    const loadSpy = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([]);
-    const llmSpy = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValueOnce({
+    const loadSpy = vi.spyOn(tauriSave, 'loadCasesSafe').mockResolvedValue([]);
+    const llmSpy = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValueOnce({
       ok: true,
       data: {
         reply:
@@ -3116,8 +3119,8 @@ it('기존 방식 수정에서 긴 글 후보를 채우고 저장 후 적용하�
     const safeStyle = '검토의견의 마지막 문장은 "평가합니다."로 끝낸다.';
     const profile = syntheticProfile({ id: 'profile_default', name: '합성 프로필', criteria: '기존 판정 원칙' });
     seedEvaluationProfileSettings([profile], profile.id);
-    const loadSpy = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([]);
-    const llmSpy = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValueOnce({
+    const loadSpy = vi.spyOn(tauriSave, 'loadCasesSafe').mockResolvedValue([]);
+    const llmSpy = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValueOnce({
       ok: true,
       data: {
         reply:
@@ -3172,8 +3175,8 @@ it('기존 방식 수정에서 긴 글 후보를 채우고 저장 후 적용하�
   });
 
 it('긴 글 추출이 오프라인 미리보기로 실패해도 폼 입력을 유지한다', async () => {
-    const loadSpy = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([]);
-    const llmSpy = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValueOnce({ ok: false, offlinePreview: true });
+    const loadSpy = vi.spyOn(tauriSave, 'loadCasesSafe').mockResolvedValue([]);
+    const llmSpy = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValueOnce({ ok: false, offlinePreview: true });
     try {
       render(<App />);
       await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
@@ -3215,8 +3218,8 @@ it('긴 글 추출의 PHI 전송 확인을 취소해도 폼 입력을 유지한�
         },
       }),
     );
-    const loadSpy = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([]);
-    const llmSpy = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValueOnce({
+    const loadSpy = vi.spyOn(tauriSave, 'loadCasesSafe').mockResolvedValue([]);
+    const llmSpy = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValueOnce({
       ok: true,
       data: {
         reply: '```adr-rule-extraction\n{"criteria":[],"style":[]}\n```',
@@ -3255,9 +3258,9 @@ it('긴 글 추출의 PHI 전송 확인을 취소해도 폼 입력을 유지한�
   });
 
 it('긴 글 추출이 추천 어미만 반환해도 반영 UI를 표시하고 편집 시 환자 실명 입력을 차단한다', async () => {
-    const loadSpy = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([]);
+    const loadSpy = vi.spyOn(tauriSave, 'loadCasesSafe').mockResolvedValue([]);
     const llmSpy = vi
-      .spyOn(tauriBridge, 'sendLlmChatSafe')
+      .spyOn(tauriAi, 'sendLlmChatSafe')
       .mockResolvedValueOnce({
         ok: true,
         data: {
@@ -3338,11 +3341,11 @@ test('리뷰의 CTCAE v6.0 판정 결과와 근거를 유지하고 설정에서 
         ctcaeReason: 'CTCAE v6.0 기준 약물 중단 및 외래 대증 관찰 필요(Grade 2)',
       },
     }) + '\n```';
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: { reply, providerUsed: 'test', phiMasked: true },
     });
-    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([]);
+    const lookup = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe').mockResolvedValue([]);
     try {
       const { container } = render(<App />);
       await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
@@ -3409,12 +3412,12 @@ test('자동 추론된 CTCAE 등급은 본문 객관 근거가 바뀌면 다시 
       adrRows: [{ term: '발열', meddra: '', startDate: '2026-11-01', endDate: '', timeNote: '', outcome: '회복중', sae: '비중대', action: '투여중지' }],
       suspectRows: [{ drug: '합성약 A', kpicQuery: '합성약 A', dose: '10mg', doseNote: '', freq: '1', interval: '1', startDate: '2026-11-01', endDate: '2026-11-01', indication: '', meddraCode: '', action: '투여중지', rechallenge: '모름', lot: '' }],
     };
-    const load = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([JSON.stringify(initialCase)]);
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+    const load = vi.spyOn(tauriSave, 'loadCasesSafe').mockResolvedValue([JSON.stringify(initialCase)]);
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: false,
       offlinePreview: true,
     });
-    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([]);
+    const lookup = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe').mockResolvedValue([]);
     try {
       const { container } = render(<App />);
       const card = await screen.findByTestId('doc-card-blank_ctcae_recalc');
@@ -3506,12 +3509,12 @@ test('KAERS 감사 누락 항목과 임상 확인 항목이 모두 없으면 두
         doubts: [],
       },
     };
-    const load = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([JSON.stringify(completeCase)]);
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+    const load = vi.spyOn(tauriSave, 'loadCasesSafe').mockResolvedValue([JSON.stringify(completeCase)]);
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: false,
       offlinePreview: true,
     });
-    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([]);
+    const lookup = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe').mockResolvedValue([]);
     try {
       render(<App />);
       const card = await screen.findByTestId('doc-card-kaers_all_clear_synth');
@@ -3582,7 +3585,7 @@ describe('checklist lock preservation', () => {
   });
 
   test('keeps a manually locked Korean item when the desktop call fails', async () => {
-    vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockRejectedValueOnce(new Error('desktop failed'));
+    vi.spyOn(tauriClinical, 'evaluateCausalitySafe').mockRejectedValueOnce(new Error('desktop failed'));
     await toggleFirstKorItemAndReevaluate('desktop failure fallback');
   });
 
@@ -3658,7 +3661,7 @@ describe('checklist lock preservation', () => {
       ...base,
       evalSummary: { ...base.evalSummary, korItems: items },
     };
-    const load = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([JSON.stringify(saved)]);
+    const load = vi.spyOn(tauriSave, 'loadCasesSafe').mockResolvedValue([JSON.stringify(saved)]);
     try {
       await act(async () => { render(<App />); });
       await screen.findByTestId('doc-card-blank_lock_saved');
@@ -3707,12 +3710,12 @@ describe('SAE input provenance in the review summary', () => {
         outcome: '회복중', sae: '', action: '',
       }],
     };
-    const load = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([JSON.stringify(synthCase)]);
-    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+    const load = vi.spyOn(tauriSave, 'loadCasesSafe').mockResolvedValue([JSON.stringify(synthCase)]);
+    const chat = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: { reply: '```adr-update\n{}\n```', providerUsed: 'synthetic', phiMasked: false },
     });
-    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
+    const evaluate = vi.spyOn(tauriClinical, 'evaluateCausalitySafe').mockResolvedValue(null);
     try {
       await act(async () => { render(<App />); });
       await screen.findByTestId('doc-card-synth_sae_unconfirmed');

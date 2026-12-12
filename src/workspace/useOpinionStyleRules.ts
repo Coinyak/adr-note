@@ -1,5 +1,7 @@
 import { useRef, useState } from 'react';
-import { sendLlmChatSafe, type PersistedSettings } from '../services/tauriBridge';
+
+import { sendLlmChatSafe } from '../services/tauri/ai';
+import { type PersistedSettings } from '../services/tauri/settings';
 import type {
   AdrCase,
   EvaluationProfile,

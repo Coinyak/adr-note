@@ -1,4 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { APP_FALLBACK_VERSION, checkAppUpdateSafe, checkMfdsApisSafe, hasSecretSafe, registerMcpClientSafe, saveSecretSafe, type AppUpdateStatus } from '../../services/tauri/settings';
+import { importMeddraTextSafe, searchMeddraSafe, type MeddraSearchHit, type MeddraStatus } from '../../services/tauri/meddra';
+import { loginCodexSafe } from '../../services/tauri/ai';
 import {
   CTCAE_MEDDRA_VERSION,
   CTCAE_VERSION_LABEL,
@@ -8,20 +11,7 @@ import {
   BUILTIN_TERM_PACKS,
   QUICK_RULE_CHIPS,
 } from '../../constants/kaers';
-import {
-  APP_FALLBACK_VERSION,
-  checkAppUpdateSafe,
-  checkMfdsApisSafe,
-  hasSecretSafe,
-  importMeddraTextSafe,
-  loginCodexSafe,
-  registerMcpClientSafe,
-  saveSecretSafe,
-  searchMeddraSafe,
-  type AppUpdateStatus,
-  type MeddraSearchHit,
-  type MeddraStatus,
-} from '../../services/tauriBridge';
+
 import type {
   EvaluationProfile,
   LlmConfig,

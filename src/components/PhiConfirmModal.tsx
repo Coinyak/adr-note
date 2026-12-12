@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { previewPhiMaskSafe } from '../services/tauriBridge';
+
+import { previewPhiMaskSafe } from '../services/tauri/ai';
 import type { PhiMaskResult, StructuredPhiTerm } from '../types/adr';
 import { previewPhiMaskLocal } from '../utils/phiMask';
 

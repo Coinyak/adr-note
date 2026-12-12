@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { type AppUpdateInfo } from '../services/tauri/settings';
+import { type MeddraStatus } from '../services/tauri/meddra';
 import type { AdrCase, DeskTheme, EvalTab, LlmConfig, PathBCase, PolicyMode, ProviderStatus, ReportConfig, UiSettings, UserRefItem } from '../types/adr';
-import type { AppUpdateInfo, MeddraStatus } from '../services/tauriBridge';
+
 import type { LongTextRuleExtractionResult } from '../utils/ruleSuggestion';
 import type { SettingsMode, SettingsTab, EvaluationProfileDraft } from './modals/SettingsModal';
 export type { SettingsMode, SettingsTab, EvaluationProfileDraft } from './modals/SettingsModal';

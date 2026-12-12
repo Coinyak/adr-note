@@ -131,7 +131,7 @@ export function filterSelectableProviderModels(
 
 /**
  * `provider === 'auto'`일 때 실제 호출될 후보 프로바이더와 기본 모델을 해석한다.
- * `tauriBridge.ts`의 자동 선택 순서·이미지 제약과 같은 규칙을 사용한다.
+ * `services/tauri/ai.ts`의 자동 선택 순서·이미지 제약과 같은 규칙을 사용한다.
  */
 export function resolveEffectiveProviderConfig(
   llmConfig: LlmConfig,

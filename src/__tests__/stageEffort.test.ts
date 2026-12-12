@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import requestRsSource from '../../src-tauri/src/llm/request.rs?raw';
+import requestRsSource from '../../src-tauri/src/llm/request/providers.rs?raw';
 import {
   ANTHROPIC_EFFORT_MODEL_PREFIXES,
   API_DEFAULT_MODELS,

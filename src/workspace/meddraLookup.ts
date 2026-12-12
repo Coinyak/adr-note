@@ -1,5 +1,6 @@
 import type { AdrCase, MeddraTag } from '../types/adr';
-import { getMeddraStatusSafe, searchMeddraSafe, type MeddraSearchHit, type MeddraStatus } from '../services/tauriBridge';
+
+import { getMeddraStatusSafe, searchMeddraSafe, type MeddraSearchHit, type MeddraStatus } from '../services/tauri/meddra';
 import { extractMeddraLookupTerms, type LocalChatAction } from '../domain/chatActions';
 
 const normalize = (value: string) => value.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();

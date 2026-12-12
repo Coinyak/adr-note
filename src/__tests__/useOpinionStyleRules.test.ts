@@ -1,8 +1,10 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
+import * as tauriAi from '../services/tauri/ai';
+import { type PersistedSettings } from '../services/tauri/settings';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
-import * as bridge from '../services/tauriBridge';
-import type { PersistedSettings } from '../services/tauriBridge';
+
+
 import type {
   AdrCase,
   LlmConfig,
@@ -279,11 +281,11 @@ describe('useOpinionStyleRules', () => {
   });
 
   test('reports a rule-suggestion send failure and clears the busy state', async () => {
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: false,
       offlinePreview: false,
       error: '연결 실패',
-    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
     const { result } = setup();
 
     let response: { candidates: unknown[]; error?: string } | undefined;

@@ -1,8 +1,9 @@
 import { StrictMode } from 'react';
+import { type MfdsApiCheckItem } from '../services/tauri/settings';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { MedicalApiSettings } from '../components/MedicalApiSettings';
-import type { MfdsApiCheckItem } from '../services/tauriBridge';
+
 
 describe('MedicalApiSettings', () => {
   it('shows saved/active API summary and MFDS 3-service status list', () => {

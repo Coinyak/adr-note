@@ -17,14 +17,18 @@ async function prepare(page: Page) {
       unexpected.push(url.href);
       return route.abort();
     }
-    if (url.pathname.endsWith('/src/services/tauriBridge.ts')) {
+    if (url.pathname.includes('/src/services/tauri/ai.ts') || url.pathname.includes('/src/services/tauri/save.ts')) {
       const response = await route.fetch();
       let body = await response.text();
       const marker = 'if (!isTauriEnv()) return { ok: false, offlinePreview: true };';
-      const loadMarker = 'if (!isTauriEnv()) return null;\n  return tauriInvoke("load_cases_cmd");';
-      const saveMarker = 'export async function saveCaseSafe(id, title, updatedAt, payloadJson) {\n  if (!isTauriEnv()) return;';
-      if (!body.includes(marker) || !body.includes(loadMarker) || !body.includes(saveMarker)) {
+      const isAi = url.pathname.includes('/src/services/tauri/ai.ts');
+      const loadMarker = /if \(!isTauriEnv\(\)\) return null;\s*\n\s*return tauriInvoke(?:<[^>]*>)?\(['"]load_cases_cmd['"]\);/;
+      const saveMarker = /export async function saveCaseSafe\([^)]*\)\s*\{\s*\n\s*if \(!isTauriEnv\(\)\) return;/;
+      if (isAi && !body.includes(marker)) {
         throw new Error('Tauri bridge fallback changed; update the synthetic boundary fixture');
+      }
+      if (!isAi && (!loadMarker.test(body) || !saveMarker.test(body))) {
+        throw new Error('Tauri save fallback changed; update the synthetic boundary fixture');
       }
       const replacement = `if (!isTauriEnv()) {
         const longTextRule = /adr-rule-extraction|긴 글/.test(params.systemPrompt || '');
@@ -62,7 +66,9 @@ async function prepare(page: Page) {
       return tauriInvoke("load_cases_cmd");`;
       const saveReplacement = `export async function saveCaseSafe(id, title, updatedAt, payloadJson) {
   if (!isTauriEnv()) { window.localStorage.setItem('adr_browser_case_' + id, payloadJson); return; }`;
-      body = body.replace(marker, replacement).replace(loadMarker, loadReplacement).replace(saveMarker, saveReplacement);
+      body = isAi
+        ? body.replace(marker, replacement)
+        : body.replace(loadMarker, loadReplacement).replace(saveMarker, saveReplacement);
       return route.fulfill({ response, body });
     }
     return route.continue();
