@@ -4,8 +4,11 @@ import {
   ANTHROPIC_EFFORT_MODEL_PREFIXES,
   API_DEFAULT_MODELS,
   effectiveAntigravityModel,
+  effectiveGeminiEffort,
   GEMINI_THINKING_MODEL_PREFIXES,
+  isLegacyGemini3ProModel,
   OPENAI_EFFORT_MODEL_PREFIXES,
+  resolveAttemptBanner,
   resolveEffectiveProviderConfig,
   resolveWorkBannerConfig,
   stageReasoningEffort,
@@ -256,5 +259,68 @@ describe('stageReasoningEffort', () => {
       geminiSection.includes(`starts_with("${p}")`),
     );
     expect(rustGemini).toEqual([...GEMINI_THINKING_MODEL_PREFIXES]);
+  });
+});
+
+describe('Gemini effort display', () => {
+  test('maps only legacy Gemini 3 Pro medium to high and leaves 3.1 Pro alone', () => {
+    expect(isLegacyGemini3ProModel('gemini-3-pro')).toBe(true);
+    expect(isLegacyGemini3ProModel('gemini-3-pro-preview')).toBe(true);
+    expect(isLegacyGemini3ProModel('gemini-3.1-pro')).toBe(false);
+    expect(isLegacyGemini3ProModel('gemini-3.1-pro-preview')).toBe(false);
+
+    expect(effectiveGeminiEffort('gemini-3-pro', 'medium')).toBe('high');
+    expect(effectiveGeminiEffort('gemini-3-pro-preview', 'medium')).toBe('high');
+    expect(effectiveGeminiEffort('gemini-3.1-pro', 'medium')).toBe('medium');
+    expect(effectiveGeminiEffort('gemini-3-pro', 'low')).toBe('low');
+    expect(effectiveGeminiEffort('gemini-3-pro', 'high')).toBe('high');
+  });
+
+  test('shows the actual Gemini model and mapped effort in the work banner', () => {
+    const legacy = { ...BASE_LLM, provider: 'geminiApi' as const, model: 'gemini-3-pro', reasoningEffort: 'medium' as const };
+    expect(resolveWorkBannerConfig({ llmConfig: legacy, providerStatuses: [], stage: 'review' })).toEqual({
+      model: 'gemini-3-pro',
+      effort: 'high',
+    });
+    expect(resolveWorkBannerConfig({
+      llmConfig: { ...legacy, model: 'gemini-3.1-pro' },
+      providerStatuses: [],
+      stage: 'review',
+    })).toEqual({
+      model: 'gemini-3.1-pro',
+      effort: 'medium',
+    });
+    expect(resolveWorkBannerConfig({
+      llmConfig: { ...legacy, model: 'gemini-3-pro-preview' },
+      providerStatuses: [],
+      stage: 'review',
+    })).toEqual({
+      model: 'gemini-3-pro-preview',
+      effort: 'high',
+    });
+    // auto가 끝까지 확정되지 않으면 모델을 단정하지 않는다.
+    expect(resolveWorkBannerConfig({
+      llmConfig: { ...BASE_LLM, provider: 'auto', model: '', reasoningEffort: 'medium' },
+      providerStatuses: [],
+      stage: 'review',
+    })).toEqual({ model: '선택 중', effort: '' });
+  });
+
+  test('resolveAttemptBanner mirrors the actual provider switch for the banner', () => {
+    expect(resolveAttemptBanner({
+      provider: 'geminiApi',
+      model: 'gemini-3-pro',
+      reasoningEffort: 'medium',
+    })).toEqual({ model: 'gemini-3-pro', effort: 'high' });
+    expect(resolveAttemptBanner({
+      provider: 'geminiApi',
+      model: 'gemini-3.1-pro',
+      reasoningEffort: 'medium',
+    })).toEqual({ model: 'gemini-3.1-pro', effort: 'medium' });
+    expect(resolveAttemptBanner({
+      provider: 'openAiApi',
+      model: 'gpt-6.2-sol',
+      reasoningEffort: 'low',
+    })).toEqual({ model: 'gpt-6.2-sol', effort: 'low' });
   });
 });

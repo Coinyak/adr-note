@@ -16,6 +16,7 @@ import type {
 } from '../types/adr';
 import { getVisibleModelsForProvider, PROVIDER_GROUP_META } from '../utils/llmModels';
 import { parseInProgressScopeNarrow } from '../utils/chatActions';
+import { isLegacyGemini3ProModel, resolveEffectiveProviderConfig } from '../utils/stageEffort';
 import { ChatMarkdown } from './ChatMarkdown';
 import { ChatResizeHandle } from './ChatResizeHandle';
 import { LiveReviewFlow } from './LiveReviewFlow';
@@ -353,6 +354,10 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 
   const curEffort = llmConfig.reasoningEffort || 'auto';
   const curEffortMeta = EFFORT_OPTIONS.find((e) => e.id === curEffort) || EFFORT_OPTIONS[0];
+  const effectiveModelConfig = resolveEffectiveProviderConfig(llmConfig, providerStatuses);
+  const legacyGeminiMedium = curEffort === 'medium'
+    && effectiveModelConfig.provider === 'geminiApi'
+    && isLegacyGemini3ProModel(effectiveModelConfig.model);
   const pastThreads = threads.filter((t) => t.messages.length > 0);
   const mascot = activity ? MASCOT_ACTIVITIES[activity] : undefined;
   const editingMessage = editingMessageId ? messages.find((message) => message.id === editingMessageId) : undefined;
@@ -737,6 +742,20 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                   </button>
                 );
               })}
+              {legacyGeminiMedium && (
+                <div
+                  data-testid="gemini-medium-note"
+                  style={{
+                    padding: '7px 10px',
+                    fontSize: 10.5,
+                    lineHeight: 1.5,
+                    color: 'var(--ink-muted)',
+                    borderTop: '1px solid var(--border)',
+                  }}
+                >
+                  선택한 Gemini 3 Pro(구형 ID)는 보통(medium)을 높음(high)으로 전송합니다. Gemini 3.1 Pro는 medium을 그대로 사용합니다.
+                </div>
+              )}
             </div>
           </div>
         )}

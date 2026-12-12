@@ -1085,6 +1085,42 @@ describe('useAiWorkflow', () => {
     expect(send.mock.calls[0][0].config.reasoningEffort).toBe('low');
   });
 
+  test('updates only the matching mascot banner when an attempt lands on legacy Gemini 3 Pro', async () => {
+    const pending = deferred<Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>>();
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockImplementation(() => pending.promise);
+    const { result } = setup({
+      chatScope: 'review',
+      llmConfig: { ...baseLlmConfig, provider: 'openAiApi', model: 'gpt-6.2-sol', reasoningEffort: 'medium' },
+    });
+    let run!: ReturnType<typeof result.current.handleSendChat>;
+    act(() => {
+      run = result.current.handleSendChat('오늘 날씨 좋네', []);
+    });
+    expect(result.current.pendingMascotWork[0]).toMatchObject({ model: 'gpt-6.2-sol', effort: 'medium' });
+
+    await act(async () => {
+      send.mock.calls[0][0].onAttempt?.({
+        provider: 'geminiApi',
+        model: 'gemini-3-pro',
+        external: true,
+        reason: 'fallback',
+        systemPrompt: '',
+        userPrompt: '',
+        imagesBase64: [],
+        reasoningEffort: 'medium',
+      });
+    });
+    expect(result.current.pendingMascotWork[0]).toMatchObject({ model: 'gemini-3-pro', effort: 'high' });
+
+    await act(async () => {
+      pending.resolve({
+        ok: true,
+        data: { reply: '일반 응답입니다.', providerUsed: 'geminiApi', modelUsed: 'gemini-3-pro', phiMasked: false },
+      } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+      await run;
+    });
+  });
+
   test('ask mode never cancels in-flight review literature when asking about literature exclusion', async () => {
     let resolveLit!: (res: { items: []; caseId: string; requestId: number; queriedKeys: string[]; failedTargets: [] }) => void;
     const fetchEvidenceForCase = vi.fn()
