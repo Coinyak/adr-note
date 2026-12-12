@@ -272,6 +272,20 @@
       "mustNotContain": ["등록번호 : 1000"],
       "mustContain": ["123456정 복용"],
       "restore": true
+    },
+    {
+      "name": "overlapping numeric registration numbers are order-independent (long first)",
+      "text": "등록번호: 1000\n차트번호: 10001234",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        { "category": "reg", "value": "10001234" },
+        { "category": "reg", "value": "1000" }
+      ],
+      "expectedShape": "등록번호: [REG]\n차트번호: [REG]",
+      "mustNotContain": ["10001234", "등록번호: 1000"],
+      "mustContain": ["등록번호: [REG", "차트번호: [REG"],
+      "restore": true
     }
   ]
 }
