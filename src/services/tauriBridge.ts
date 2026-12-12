@@ -22,6 +22,7 @@ import type {
 import { PROVIDER_GROUP_META } from '../utils/llmModels';
 import { previewPhiMaskLocal } from '../utils/phiMask';
 import {
+  API_DEFAULT_MODELS,
   filterSelectableProviderModels,
   isOllamaCloudTag,
   isOllamaEmbeddingModel,
@@ -249,6 +250,21 @@ function stripAppEffortHint(systemPrompt: string, hint: string): string {
   return systemPrompt;
 }
 
+/**
+ * The model the bridge will actually expose to the attempt gate and banner.
+ * Rust falls back to the first visible model when `config.model` is empty, so the
+ * bridge must use the same value instead of showing an empty model to the UI.
+ */
+function resolveAttemptModel(config: LlmConfig): string {
+  const configured = config.model?.trim() ?? '';
+  if (configured) return configured;
+  if (config.provider === 'auto') return '';
+  const visible = (config.visibleModels?.[config.provider] ?? [])
+    .map((model) => model.trim())
+    .find(Boolean);
+  return visible || API_DEFAULT_MODELS[config.provider] || '';
+}
+
 function syncEffortHintForAttempt(systemPrompt: string, config: LlmConfig, effortHint?: string): string {
   const hint = effortHint?.trim();
   if (!hint) return systemPrompt;
@@ -316,7 +332,7 @@ export async function sendLlmChatSafe(params: {
         onAttempt: _onAttempt,
         ...request
       } = params;
-      const model = config.model?.trim() ?? '';
+      const model = resolveAttemptModel(config);
       const external = config.provider !== 'ollamaLocal' || isOllamaCloudTag(model);
       const attempt: LlmAttemptInfo = {
         provider: config.provider,
@@ -378,7 +394,7 @@ export async function sendLlmChatSafe(params: {
         progress,
       });
       if (params.signal?.aborted) return cancelled();
-      return { ok: true, data: { ...data, modelUsed: data.modelUsed || config.model || undefined } };
+      return { ok: true, data: { ...data, modelUsed: data.modelUsed || model || undefined } };
     } catch (err) {
       if (params.signal?.aborted) return cancelled();
       const error = typeof err === 'string' ? err : err instanceof Error ? err.message : '알 수 없는 LLM 연결 오류';

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { sendLlmChatSafe } from '../services/tauriBridge';
+import { sendLlmChatSafe, type LlmAttemptInfo } from '../services/tauriBridge';
 import type { LlmConfig, ProviderStatus, StructuredPhiTerm } from '../types/adr';
 import { parseAdrUpdateResponse } from '../utils/adrUpdate';
 import { PROVIDER_GROUP_META } from '../utils/llmModels';
@@ -53,6 +53,8 @@ export interface AdrJsonRetryOptions {
   proofread?: boolean;
   signal?: AbortSignal;
   onProgress?: (message: string) => void;
+  /** 실제 전송 시도(제공자·모델·강도)를 배너에 반영한다. */
+  onAttempt?: (attempt: LlmAttemptInfo) => void;
   /** 단계별 추론 강도. 비우면 사용자가 설정한 값을 그대로 쓴다. */
   reasoningEffort?: LlmConfig['reasoningEffort'];
   /** 스트리밍 중 검토 요지 서두 문구 삽입 의도를 호출부가 명시한다. */
@@ -205,6 +207,7 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
       effortHint: opts.effortHint,
       signal: opts.signal,
       onProgress: opts.onProgress,
+      onAttempt: opts.onAttempt,
     });
     if (!first.ok || opts.signal?.aborted) return { live: first, parsed: null };
     const p1 = parseAdrUpdateResponse(first.data.reply);
@@ -226,6 +229,7 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
       effortHint: opts.effortHint,
       signal: opts.signal,
       onProgress: opts.onProgress,
+      onAttempt: opts.onAttempt,
     });
     if (!retry.ok && 'phiCancelled' in retry && retry.phiCancelled) return { live: retry, parsed: null };
     if (opts.signal?.aborted) return { live: retry, parsed: null };

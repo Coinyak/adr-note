@@ -266,6 +266,55 @@ export function effectiveAntigravityModel(
     : trimmed;
 }
 
+/** Gemini 3 Pro(구형 ID)는 medium을 high로 전송한다. 3.1 Pro는 medium을 그대로 쓴다. */
+export function isLegacyGemini3ProModel(model: string): boolean {
+  return model.trim().toLowerCase().startsWith('gemini-3-pro');
+}
+
+export function effectiveGeminiEffort(model: string, effort: string): string {
+  return isLegacyGemini3ProModel(model) && effort.trim() === 'medium' ? 'high' : effort;
+}
+
+export interface AttemptBanner {
+  model: string;
+  effort: string;
+}
+
+/** 실제 전송 시도 하나를 배너에 표시할 모델·강도로 바꾼다. */
+export function resolveAttemptBanner(params: {
+  provider: LlmConfig['provider'];
+  model: string;
+  reasoningEffort: string;
+  providerStatuses?: ProviderStatus[];
+  visibleAntigravityModels?: string[];
+}): AttemptBanner {
+  const {
+    provider,
+    model,
+    reasoningEffort,
+    providerStatuses = [],
+    visibleAntigravityModels = [],
+  } = params;
+  if (provider === 'geminiApi') {
+    return { model, effort: effectiveGeminiEffort(model, reasoningEffort) };
+  }
+  if (provider === 'antigravityCli') {
+    const visible = visibleAntigravityModels.map((item) => item.trim()).filter(Boolean);
+    const available = visible.length > 0
+      ? visible
+      : (providerStatuses.find((status) => status.id === 'antigravityCli')?.models ?? [])
+        .map((item) => item.trim())
+        .filter(Boolean);
+    const effectiveModel = effectiveAntigravityModel(model, reasoningEffort as ReasoningEffort, available);
+    const suffix = findAntigravitySuffix(effectiveModel);
+    return {
+      model: effectiveModel,
+      effort: suffix ? suffix.slice(1) : reasoningEffort,
+    };
+  }
+  return { model, effort: reasoningEffort };
+}
+
 /** 작업 시작 시점에 A4 상태 배너에 표시할 실제 모델명과 실제 적용 강도를 계산한다. */
 export function resolveWorkBannerConfig(params: {
   llmConfig: LlmConfig;
@@ -292,7 +341,13 @@ export function resolveWorkBannerConfig(params: {
         ''
       : '');
 
-  if (effectiveProvider !== 'antigravityCli' && effectiveProvider !== 'auto') {
+  if (effectiveProvider === 'geminiApi') {
+    return { model: configuredModel, effort: effectiveGeminiEffort(configuredModel, stageEffort) };
+  }
+  if (effectiveProvider === 'auto') {
+    return { model: '선택 중', effort: '' };
+  }
+  if (effectiveProvider !== 'antigravityCli') {
     return { model: configuredModel, effort: stageEffort };
   }
 

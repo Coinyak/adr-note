@@ -1111,6 +1111,45 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
     } finally { vi.useRealTimers(); send.mockRestore(); }
   });
 
+  test('Gemini 3 Pro effort popover explains medium is sent as high, while 3.1 Pro keeps medium', async () => {
+    window.localStorage.setItem('adr_note_settings_v1', JSON.stringify({
+      onboardingDone: true,
+      llmConfig: {
+        provider: 'geminiApi',
+        model: 'gemini-3-pro',
+        reasoningEffort: 'medium',
+        maskPhiForCloud: true,
+        confirmPhiBeforeSend: false,
+        enabledProviders: [],
+        visibleModels: {},
+      },
+    }));
+    const first = render(<App />);
+    await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+    openNewBlankInEditor();
+    fireEvent.click(screen.getByRole('button', { name: '추론 강도 선택' }));
+    expect(screen.getByTestId('gemini-medium-note')).toHaveTextContent('Gemini 3 Pro(구형 ID)');
+    await act(async () => { first.unmount(); });
+
+    window.localStorage.setItem('adr_note_settings_v1', JSON.stringify({
+      onboardingDone: true,
+      llmConfig: {
+        provider: 'geminiApi',
+        model: 'gemini-3.1-pro',
+        reasoningEffort: 'medium',
+        maskPhiForCloud: true,
+        confirmPhiBeforeSend: false,
+        enabledProviders: [],
+        visibleModels: {},
+      },
+    }));
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+    openNewBlankInEditor();
+    fireEvent.click(screen.getByRole('button', { name: '추론 강도 선택' }));
+    expect(screen.queryByTestId('gemini-medium-note')).not.toBeInTheDocument();
+  });
+
   test('A4 상단 배너에 auto에서 실제 적용되는 추론 강도와 Antigravity 티어 모델을 표시한다', async () => {
     window.localStorage.setItem('adr_note_settings_v1', JSON.stringify({
       onboardingDone: true,
