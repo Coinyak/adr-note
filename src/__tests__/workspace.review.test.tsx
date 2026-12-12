@@ -91,6 +91,19 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
     expect(closeModal).toHaveBeenCalledTimes(1);
   });
 
+  test('Escape works after a composition ends while the modal is closed', async () => {
+    let harness!: ReturnType<typeof renderModalHarness>;
+    await act(async () => { harness = renderModalHarness(); });
+    const { closeModal, rerender, props } = harness;
+    closeModal.mockClear();
+
+    fireEvent.compositionStart(window);
+    await act(async () => { rerender(<Modals {...props} activeModal={null} />); });
+    fireEvent.compositionEnd(window);
+    await act(async () => { rerender(<Modals {...props} activeModal="evidence" />); });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(closeModal).toHaveBeenCalledTimes(1);
+  });
   test('상단과 A4 하단의 KAERS 8탭 진입을 제거한다', async () => {
     let container!: HTMLElement;
     await act(async () => { ({ container } = render(<App />)); });
