@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { MeddraStatus } from '../services/tauriBridge';
+
+import { type MeddraStatus } from '../services/tauri/meddra';
 import type { AdrCase, DeskTheme, EvaluationProfile, PolicyMode } from '../types/adr';
 import { getEvaluationSelectionValue, POLICY_MODE_LABELS, PROFILE_SELECT_PREFIX } from '../utils/reportConfig';
 import { Mascot } from './Mascot';

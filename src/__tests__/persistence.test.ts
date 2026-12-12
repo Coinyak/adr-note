@@ -1,5 +1,7 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { deleteCaseSafe, getUnsavedCaseIds, saveCaseSafe, saveSettingsSafe } from '../services/tauriBridge';
+
+import { deleteCaseSafe, getUnsavedCaseIds, saveCaseSafe } from '../services/tauri/save';
+import { saveSettingsSafe } from '../services/tauri/settings';import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
 
 const invoke = vi.fn();
 

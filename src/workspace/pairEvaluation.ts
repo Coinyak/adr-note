@@ -1,5 +1,6 @@
 import { applyScopedAnswers } from './clarificationApply';
-import { evaluateCausalitySafe } from '../services/tauriBridge';
+
+import { evaluateCausalitySafe } from '../services/tauri/clinical';
 import type { AdrCase, PairEval, PolicyMode } from '../types/adr';
 import { isPlaceholderText } from '../utils/casePlaceholder';
 import { assessAiCausalityUpgrade } from '../utils/clinicalInvariants';

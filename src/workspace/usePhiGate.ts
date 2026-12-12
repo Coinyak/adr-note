@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { sendLlmChatSafe, type LlmAttemptInfo } from '../services/tauriBridge';
+
+import { sendLlmChatSafe, type LlmAttemptInfo } from '../services/tauri/ai';
 import type { LlmConfig, ProviderStatus, StructuredPhiTerm } from '../types/adr';
 import { parseAdrUpdateResponse } from '../domain/adrUpdate';
 import { PROVIDER_GROUP_META } from '../utils/llmModels';
@@ -43,7 +44,7 @@ export interface PhiConfirmationRequest {
   signal?: AbortSignal;
 }
 
-export interface AdrJsonRetryOptions {
+export interface SendChatRequestOptions {
   actionLabel?: string;
   systemPrompt: string;
   userPrompt: string;
@@ -61,6 +62,27 @@ export interface AdrJsonRetryOptions {
   injectStreamReviewBrief: boolean;
   /** 폴백 프로바이더로 전환될 때 다시 동기화할 사용자 추론 강도 힌트. */
   effortHint?: string;
+}
+
+export type AdrJsonRetryOptions = SendChatRequestOptions;
+
+interface PreparedChatSend {
+  actionLabel: string;
+  requestConfig: LlmConfig;
+  systemPrompt: string;
+  userPrompt: string;
+  patientNames: string[];
+  extraMaskTerms: string[];
+  structuredMaskTerms?: StructuredPhiTerm[];
+  imagesBase64: string[];
+  allowCloudImages: boolean;
+  authorizeAttempt: ReturnType<typeof createPhiAttemptGate>;
+  proofread?: boolean;
+  injectStreamReviewBrief: boolean;
+  effortHint?: string;
+  signal?: AbortSignal;
+  onProgress?: (message: string) => void;
+  onAttempt?: (attempt: LlmAttemptInfo) => void;
 }
 
 export type LiveChatResult = Awaited<ReturnType<typeof sendLlmChatSafe>>;
@@ -142,32 +164,19 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
     });
   };
 
-  const callAiWithAdrJsonRetry = async (opts: AdrJsonRetryOptions): Promise<AdrJsonRetryResult> => {
+  /**
+   * Resolves the actual recipient and completes the pre-send PHI approval once.
+   * The JSON retry reuses the same attempt gate, so a same-recipient retry does
+   * not ask for approval a second time.
+   */
+  const buildPreparedChatSend = (
+    opts: SendChatRequestOptions,
+    preSendNeedsConfirmation: boolean,
+    phiDecision: PhiDecision,
+  ): PreparedChatSend | null => {
     const actionLabel = opts.actionLabel || '보고서 AI 요청';
     let finalImages = opts.imagesBase64 || [];
-    // auto가 아직 확정되지 않았거나 로컬·확인 OFF 요청은 여기서 기다리지 않는다.
-    // 실제 수신처가 외부로 정해지면 sendLlmChatSafe의 attempt gate가 확인한다.
-    const preSendNeedsConfirmation = isCloudPhiConfirmNeeded(
-      llmConfig,
-      providerStatuses,
-      finalImages.length > 0,
-    );
-    const phiDecision = preSendNeedsConfirmation
-      ? await requestPhiConfirmationIfNeeded({
-          actionLabel,
-          previewText: `${opts.userPrompt}\n\n${opts.systemPrompt}`,
-          patientNames: opts.patientNames,
-          imagesBase64: finalImages,
-          structuredMaskTerms: opts.structuredMaskTerms,
-          signal: opts.signal,
-        })
-      : { proceed: true as const, extraMaskTerms: [] as string[] };
-    if (!phiDecision.proceed || opts.signal?.aborted) {
-      return {
-        live: { ok: false as const, offlinePreview: false as const, error: '사용자가 외부 전송을 취소했습니다.' },
-        parsed: null,
-      };
-    }
+    if (!phiDecision.proceed || opts.signal?.aborted) return null;
     const extraMaskTerms = phiDecision.extraMaskTerms;
     if (phiDecision.imagesBase64) finalImages = phiDecision.imagesBase64;
     const allowCloudImages = Boolean(phiDecision.allowCloudImages);
@@ -177,23 +186,9 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
     const approvedRecipient = preSendNeedsConfirmation
       ? resolvePhiApprovalRecipient(llmConfig, providerStatuses, finalImages.length > 0)
       : { provider: undefined, model: '' };
-    const authorizeAttempt = createPhiAttemptGate({
-      llmConfig,
-      requestPhiConfirmation: requestPhiConfirmationIfNeeded,
+    return {
       actionLabel,
-      patientNames: opts.patientNames,
-      structuredMaskTerms: opts.structuredMaskTerms,
-      signal: opts.signal,
-      seed: approvedRecipient.provider
-        ? { provider: approvedRecipient.provider, model: approvedRecipient.model, decision: phiDecision }
-        : undefined,
-      initialExtraMaskTerms: extraMaskTerms,
-      initialImagesBase64: finalImages,
-      initialAllowCloudImages: allowCloudImages,
-    });
-    const injectStreamReviewBrief = opts.injectStreamReviewBrief;
-    const first = await sendLlmChatSafe({
-      config: requestConfig,
+      requestConfig,
       systemPrompt: opts.systemPrompt,
       userPrompt: opts.userPrompt,
       patientNames: opts.patientNames,
@@ -201,36 +196,98 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
       structuredMaskTerms: opts.structuredMaskTerms,
       imagesBase64: finalImages,
       allowCloudImages,
-      authorizeAttempt,
+      authorizeAttempt: createPhiAttemptGate({
+        llmConfig,
+        requestPhiConfirmation: requestPhiConfirmationIfNeeded,
+        actionLabel,
+        patientNames: opts.patientNames,
+        structuredMaskTerms: opts.structuredMaskTerms,
+        signal: opts.signal,
+        seed: approvedRecipient.provider
+          ? { provider: approvedRecipient.provider, model: approvedRecipient.model, decision: phiDecision }
+          : undefined,
+        initialExtraMaskTerms: extraMaskTerms,
+        initialImagesBase64: finalImages,
+        initialAllowCloudImages: allowCloudImages,
+      }),
       proofread: opts.proofread,
-      injectStreamReviewBrief,
+      injectStreamReviewBrief: opts.injectStreamReviewBrief,
       effortHint: opts.effortHint,
       signal: opts.signal,
       onProgress: opts.onProgress,
       onAttempt: opts.onAttempt,
+    };
+  };
+
+  const prepareChatSend = (
+    opts: SendChatRequestOptions,
+  ): PreparedChatSend | null | Promise<PreparedChatSend | null> => {
+    // auto가 아직 확정되지 않았거나 로컬·확인 OFF 요청은 여기서 기다리지 않는다.
+    // 실제 수신처가 외부로 정해지면 sendLlmChatSafe의 attempt gate가 확인한다.
+    const preSendNeedsConfirmation = isCloudPhiConfirmNeeded(
+      llmConfig,
+      providerStatuses,
+      (opts.imagesBase64?.length ?? 0) > 0,
+    );
+    if (!preSendNeedsConfirmation) {
+      return buildPreparedChatSend(opts, false, { proceed: true, extraMaskTerms: [] });
+    }
+    return requestPhiConfirmationIfNeeded({
+      actionLabel: opts.actionLabel || '보고서 AI 요청',
+      previewText: `${opts.userPrompt}\n\n${opts.systemPrompt}`,
+      patientNames: opts.patientNames,
+      imagesBase64: opts.imagesBase64,
+      structuredMaskTerms: opts.structuredMaskTerms,
+      signal: opts.signal,
+    }).then((decision) => buildPreparedChatSend(opts, true, decision));
+  };
+
+  const dispatchChatSend = (prepared: PreparedChatSend, systemPrompt: string) => {
+    return sendLlmChatSafe({
+      config: prepared.requestConfig,
+      systemPrompt,
+      userPrompt: prepared.userPrompt,
+      patientNames: prepared.patientNames,
+      extraMaskTerms: prepared.extraMaskTerms,
+      structuredMaskTerms: prepared.structuredMaskTerms,
+      imagesBase64: prepared.imagesBase64,
+      allowCloudImages: prepared.allowCloudImages,
+      authorizeAttempt: prepared.authorizeAttempt,
+      proofread: prepared.proofread,
+      injectStreamReviewBrief: prepared.injectStreamReviewBrief,
+      effortHint: prepared.effortHint,
+      signal: prepared.signal,
+      onProgress: prepared.onProgress,
+      onAttempt: prepared.onAttempt,
     });
+  };
+
+  const sendChatRequest = async (opts: SendChatRequestOptions): Promise<LiveChatResult | null> => {
+    const pending = prepareChatSend(opts);
+    const prepared = pending instanceof Promise ? await pending : pending;
+    if (!prepared) return null;
+    return dispatchChatSend(prepared, opts.systemPrompt);
+  };
+
+  const callAiWithAdrJsonRetry = async (opts: AdrJsonRetryOptions): Promise<AdrJsonRetryResult> => {
+    const pending = prepareChatSend(opts);
+    const prepared = pending instanceof Promise ? await pending : pending;
+    if (!prepared) {
+      return {
+        live: { ok: false as const, offlinePreview: false as const, error: '사용자가 외부 전송을 취소했습니다.' },
+        parsed: null,
+      };
+    }
+    const first = await dispatchChatSend(prepared, opts.systemPrompt);
     if (!first.ok || opts.signal?.aborted) return { live: first, parsed: null };
     const p1 = parseAdrUpdateResponse(first.data.reply);
     if (p1.ok) return { live: first, parsed: p1 };
 
     opts.onProgress?.('보고서 응답 형식을 다시 요청하는 중');
-    const retry = await sendLlmChatSafe({
-      config: requestConfig,
-      systemPrompt: `${opts.systemPrompt}\n\n[형식 재요청]\n직전 응답에 올바른 \`\`\`adr-update JSON 블록이 누락되었거나 파싱에 실패했습니다. 반드시 유효한 JSON만 \`\`\`adr-update 코드블록으로 포함하세요.`,
-      userPrompt: opts.userPrompt,
-      patientNames: opts.patientNames,
-      extraMaskTerms,
-      structuredMaskTerms: opts.structuredMaskTerms,
-      imagesBase64: finalImages,
-      allowCloudImages,
-      authorizeAttempt,
-      proofread: opts.proofread,
-      injectStreamReviewBrief,
-      effortHint: opts.effortHint,
-      signal: opts.signal,
-      onProgress: opts.onProgress,
-      onAttempt: opts.onAttempt,
-    });
+    const retry = await dispatchChatSend(
+      prepared,
+      `${opts.systemPrompt}\n\n[형식 재요청]\n직전 응답에 올바른 \`\`\`adr-update JSON 블록이 누락되었거나 파싱에 실패했습니다. 반드시 유효한 JSON만 \`\`\`adr-update 코드블록으로 포함하세요.`,
+    );
     if (!retry.ok && 'phiCancelled' in retry && retry.phiCancelled) return { live: retry, parsed: null };
     if (opts.signal?.aborted) return { live: retry, parsed: null };
     if (retry.ok) {
@@ -249,6 +306,7 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
     pendingPhiConfirm,
     requestPhiConfirmationIfNeeded,
     callAiWithAdrJsonRetry,
+    sendChatRequest,
     resolvePhiConfirmation,
   };
 }

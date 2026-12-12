@@ -1,8 +1,12 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import * as tauriAi from '../services/tauri/ai';
+import * as tauriSave from '../services/tauri/save';
+import * as tauriLiterature from '../services/tauri/literature';
+import * as tauriClinical from '../services/tauri/clinical';
 import { expect, test, vi } from 'vitest';
 import { App } from '../App';
 import { createBlankCase } from '../data/seedCases';
-import * as tauriBridge from '../services/tauriBridge';
+
 import { openNewBlankInEditor, loadSamplesAndOpenFirstFromHome, installWorkspaceTestHooks } from './support/workspaceTestHarness';
 
 describe('ADR Note workspace & home library integration', { timeout: 15000 }, () => {
@@ -69,7 +73,7 @@ test('A4 메모만 있는 보고서는 목록과 예시 사례를 거쳐도 보�
 
 test('keeps a written draft compact and reopens a text-only draft saved before lastStep', async () => {
     const legacy = { ...createBlankCase(), id: 'blank_legacy', isBlank: false, lastStep: undefined, detail: '이전 초안' };
-    const load = vi.spyOn(tauriBridge, 'loadCasesSafe').mockResolvedValue([JSON.stringify(legacy)]);
+    const load = vi.spyOn(tauriSave, 'loadCasesSafe').mockResolvedValue([JSON.stringify(legacy)]);
     try {
       const { container } = render(<App />);
       await screen.findByTestId('doc-card-blank_legacy');
@@ -102,7 +106,7 @@ test('keeps a written draft compact and reopens a text-only draft saved before l
   });
 
 test('inserts editable patient information sets and preserves values when switching sets', async () => {
-    const saveCase = vi.spyOn(tauriBridge, 'saveCaseSafe').mockResolvedValue(undefined);
+    const saveCase = vi.spyOn(tauriSave, 'saveCaseSafe').mockResolvedValue(undefined);
     try {
       render(<App />);
       openNewBlankInEditor();
@@ -193,12 +197,12 @@ test('saves, edits and reloads custom patient information sets without storing p
   });
 
 test('리뷰를 기다리는 동안 쓰기에서 추가한 메모가 리뷰 완료 뒤에도 남는다', async () => {
-    let finishReview!: (result: tauriBridge.LlmChatSafeResult) => void;
-    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementationOnce(
+    let finishReview!: (result: tauriAi.LlmChatSafeResult) => void;
+    const chat = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementationOnce(
       () => new Promise((resolve) => { finishReview = resolve; }),
     );
-    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([]);
-    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
+    const lookup = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe').mockResolvedValue([]);
+    const evaluate = vi.spyOn(tauriClinical, 'evaluateCausalitySafe').mockResolvedValue(null);
 
     try {
       render(<App />);
