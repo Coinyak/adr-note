@@ -7,6 +7,7 @@ import {
   getDerivedSeverityRank,
   isPlaceholderText,
 } from '../utils/adrUpdate';
+import { filterCasesBySearch } from '../utils/caseSearch';
 
 interface HomeLibraryProps {
   cases: AdrCase[];
@@ -33,23 +34,7 @@ export const HomeLibrary: React.FC<HomeLibraryProps> = ({
   const [sortMode, setSortMode] = useState<'date' | 'drug' | 'severity'>('date');
   const [confirmDelete, setConfirmDelete] = useState<{ id: string; title: string } | null>(null);
 
-  const visibleCases = cases
-    .filter((c) => {
-      if (!searchQ.trim()) return true;
-      const hay = [
-        c.title,
-        c.shortLabel,
-        c.patientName,
-        getDerivedDrug(c),
-        c.adrRows.map((a) => a.term).join(' '),
-        c.dept,
-        c.detail,
-      ]
-        .join(' ')
-        .toLowerCase();
-      return hay.includes(searchQ.trim().toLowerCase());
-    })
-    .slice()
+  const visibleCases = filterCasesBySearch(cases, searchQ)
     .sort((a, b) => {
       if (sortMode === 'date') return b.dateSort.localeCompare(a.dateSort);
       if (sortMode === 'drug') {
