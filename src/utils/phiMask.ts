@@ -1,4 +1,4 @@
-import type { AdrCase, LlmConfig, PhiMaskItem, PhiMaskResult, ProviderStatus } from '../types/adr';
+import type { AdrCase, LlmConfig, PhiMaskItem, PhiMaskResult, ProviderKind, ProviderStatus } from '../types/adr';
 import { isOllamaCloudTag, resolveEffectiveProviderConfig } from './stageEffort';
 
 const GENERIC_NON_NAMES = new Set([
@@ -393,21 +393,71 @@ export function unmaskPhiLocal(text: string, tokens: Record<string, string>): st
   return restored;
 }
 
+/** Whether the actual recipient needs the pre-send PHI confirmation. */
+export function isCloudRecipientNeedingConfirmation(
+  config: LlmConfig,
+  provider: ProviderKind | 'auto',
+  model: string,
+  hasImages = false,
+): boolean {
+  if (!config.maskPhiForCloud) return false;
+  if (!config.confirmPhiBeforeSend && !hasImages) return false;
+  if (provider === 'ollamaLocal' && !isOllamaCloudTag(model)) return false;
+  return true;
+}
+
+/** The provider a pre-send approval applies to; undefined when auto is still unresolved. */
+export function resolvePhiApprovalProvider(
+  config: LlmConfig,
+  statuses: ProviderStatus[],
+  hasImages = false,
+): ProviderKind | undefined {
+  return resolvePhiApprovalRecipient(config, statuses, hasImages).provider;
+}
+
+/**
+ * The actual recipient a pre-send approval covers.
+ *
+ * The model intentionally comes from the resolved config, not from the modal's
+ * display fallback. Callers that later detect a model (Codex/Antigravity CLI with
+ * an empty configured model) must let the attempt gate confirm the detected model.
+ */
+export function resolvePhiApprovalRecipient(
+  config: LlmConfig,
+  statuses: ProviderStatus[],
+  hasImages = false,
+): { provider?: ProviderKind; model: string } {
+  const effective = config.provider === 'auto'
+    ? resolveEffectiveProviderConfig(config, statuses, hasImages)
+    : config;
+  return {
+    provider: effective.provider === 'auto' ? undefined : effective.provider,
+    model: effective.model?.trim() || '',
+  };
+}
+
 export function isCloudPhiConfirmNeeded(config: LlmConfig, statuses: ProviderStatus[], hasImages = false): boolean {
   if (!config.maskPhiForCloud) return false;
   if (!config.confirmPhiBeforeSend && !hasImages) return false;
-  if (config.provider === 'ollamaLocal') {
-    const visibleFirst = (config.visibleModels?.ollamaLocal ?? []).map((m) => m.trim()).find(Boolean) ?? '';
-    const configured = config.model.trim() || visibleFirst;
-    return isOllamaCloudTag(configured);
+  const effective = config.provider === 'auto'
+    ? resolveEffectiveProviderConfig(config, statuses, hasImages)
+    : config;
+  // auto가 아직 확정되지 않았으면 실제 전송 시도에서 수신처를 확인한다.
+  if (effective.provider === 'auto') return false;
+  // Codex/Antigravity CLI는 요청 전에 모델을 탐지한다. 빈 모델로 먼저 확인하면
+  // 실제 모델과 다른 대상을 승인하게 되므로 attempt gate가 실제 모델로 확인한다.
+  if (
+    config.provider !== 'auto' &&
+    !effective.model?.trim() &&
+    (effective.provider === 'codexCli' || effective.provider === 'antigravityCli')
+  ) {
+    return false;
   }
-  if (config.provider === 'auto') {
-    const effective = resolveEffectiveProviderConfig(config, statuses, hasImages);
-    if (effective.provider === 'ollamaLocal' && !isOllamaCloudTag(effective.model)) {
-      return false;
-    }
-  }
-  return true;
+  const visibleFirst = (config.visibleModels?.[effective.provider] ?? [])
+    .map((model) => model.trim())
+    .find(Boolean) ?? '';
+  const configuredModel = effective.model?.trim() || visibleFirst;
+  return isCloudRecipientNeedingConfirmation(config, effective.provider, configuredModel, hasImages);
 }
 
 export function buildCasePhiPreviewText(c: AdrCase): string {

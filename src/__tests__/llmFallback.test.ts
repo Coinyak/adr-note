@@ -185,6 +185,112 @@ describe('AI 자동 전환', () => {
     })).ok).toBe(true);
   });
 
+  test('로컬 503 두 번 뒤 외부 전환은 실제 수신처 승인 전에 호출하지 않는다', async () => {
+    (window as any).__TAURI_INTERNALS__ = {};
+    const gate = vi.fn(async (attempt: { provider: string }) => ({
+      proceed: attempt.provider !== 'openAiApi',
+    }));
+    let externalCalls = 0;
+    mockInvoke.mockImplementation(async (cmd, args) => {
+      if (cmd === 'detect_providers_cmd') {
+        return [
+          { id: 'ollamaLocal', label: 'Ollama Local', category: 'local', available: true, models: ['local-model'] },
+          openai,
+        ];
+      }
+      if (cmd === 'send_llm_chat_cmd') {
+        if (args.request.config.provider === 'ollamaLocal') throw 'Ollama 오류 (503)';
+        externalCalls += 1;
+        return { reply: '응답', providerUsed: 'OpenAiApi', phiMasked: true };
+      }
+      return undefined;
+    });
+
+    const result = await sendLlmChatSafe({
+      ...request,
+      config: {
+        ...config,
+        provider: 'ollamaLocal',
+        model: 'local-model',
+        confirmPhiBeforeSend: true,
+      },
+      authorizeAttempt: gate,
+    });
+
+    expect(result).toMatchObject({ ok: false, phiCancelled: true });
+    expect(externalCalls).toBe(0);
+    expect(mockInvoke.mock.calls.filter(([cmd]) => cmd === 'send_llm_chat_cmd')).toHaveLength(2);
+    expect(gate.mock.calls.map(([value]) => value.provider)).toEqual([
+      'ollamaLocal',
+      'ollamaLocal',
+      'openAiApi',
+    ]);
+  });
+
+  test('자동 선택 재탐지에서도 첫 외부 호출 전에 실제 수신처를 확인한다', async () => {
+    (window as any).__TAURI_INTERNALS__ = {};
+    let sends = 0;
+    const onAttempt = vi.fn();
+    const gate = vi.fn(async (attempt: { provider: string }) => {
+      expect(sends).toBe(0);
+      expect(attempt.provider).toBe('geminiApi');
+      return { proceed: true };
+    });
+    mockInvoke.mockImplementation(async (cmd, args) => {
+      if (cmd === 'detect_providers_cmd') {
+        return [{ id: 'geminiApi', label: 'Gemini', category: 'api_key', available: true, models: ['gemini-2.5-flash'] }];
+      }
+      expect(args.request.config.provider).toBe('geminiApi');
+      sends += 1;
+      return { reply: '응답', providerUsed: 'GeminiApi', phiMasked: true };
+    });
+
+    const result = await sendLlmChatSafe({
+      ...request,
+      config: { ...config, provider: 'auto', model: '', confirmPhiBeforeSend: true },
+      authorizeAttempt: gate,
+      onAttempt,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(sends).toBe(1);
+    expect(onAttempt).toHaveBeenCalledWith(expect.objectContaining({
+      provider: 'geminiApi',
+      model: 'gemini-2.5-flash',
+      external: true,
+      reason: 'initial',
+    }));
+  });
+
+  test('자동 전환 시 실제 수신처를 onAttempt로 알린다', async () => {
+    (window as any).__TAURI_INTERNALS__ = {};
+    const seen: string[] = [];
+    mockInvoke.mockImplementation(async (cmd, args) => {
+      if (cmd === 'detect_providers_cmd') {
+        return [
+          { id: 'ollamaLocal', label: 'Ollama Local', category: 'local', available: true, models: ['local-model'] },
+          openai,
+        ];
+      }
+      if (args.request.config.provider === 'ollamaLocal') throw 'Ollama 오류 (503)';
+      return { reply: '응답', providerUsed: 'OpenAiApi', phiMasked: true };
+    });
+
+    const result = await sendLlmChatSafe({
+      ...request,
+      config: { ...config, provider: 'ollamaLocal', model: 'local-model' },
+      authorizeAttempt: async () => ({ proceed: true }),
+      onAttempt: (value) => seen.push(`${value.provider}:${value.model}:${value.reason}`),
+    });
+
+    expect(result.ok).toBe(true);
+    expect(seen).toEqual([
+      'ollamaLocal:local-model:initial',
+      'ollamaLocal:local-model:retry',
+      'openAiApi:gpt-6.2-sol:fallback',
+    ]);
+  });
+
   test('자동 폴백 전환 시 실제 공급자에 맞춰 추론 강도 텍스트 힌트를 다시 동기화하고 injectStreamReviewBrief를 전달한다', async () => {
     (window as any).__TAURI_INTERNALS__ = {};
     const promptsByAttempt: Array<{ provider: string; systemPrompt: string; inject?: boolean }> = [];

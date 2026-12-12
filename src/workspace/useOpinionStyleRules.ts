@@ -17,7 +17,12 @@ import {
   type OpinionStylePreviewResult,
   type StyleInvarianceCheck,
 } from '../utils/opinionStyle';
-import { collectPatientNames, isCloudPhiConfirmNeeded } from '../utils/phiMask';
+import {
+  collectPatientNames,
+  isCloudPhiConfirmNeeded,
+  resolvePhiApprovalRecipient,
+} from '../utils/phiMask';
+import { createPhiAttemptGate } from './phiGate';
 import {
   buildLongTextRuleExtractionPrompt,
   buildRuleSuggestionPrompt,
@@ -29,6 +34,7 @@ import {
 } from '../utils/ruleSuggestion';
 import { rebuildCaseTexts } from '../utils/ruleEngine';
 import { stageReasoningEffort } from '../utils/stageEffort';
+import type { PhiConfirmationRequest, PhiDecision } from './usePhiGate';
 
 type LiveChatResult = Awaited<ReturnType<typeof sendLlmChatSafe>>;
 type ParsedAdrUpdate = ReturnType<typeof parseAdrUpdateResponse>;
@@ -91,12 +97,7 @@ export interface UseOpinionStyleRulesOptions {
     onProgress?: (message: string) => void;
     injectStreamReviewBrief: boolean;
   }) => Promise<AdrJsonRetryResult>;
-  requestPhiConfirmationIfNeeded: (opts: {
-    actionLabel: string;
-    previewText: string;
-    patientNames: string[];
-    signal?: AbortSignal;
-  }) => Promise<{ proceed: boolean; extraMaskTerms: string[] }>;
+  requestPhiConfirmationIfNeeded: (opts: PhiConfirmationRequest) => Promise<PhiDecision>;
   llmConfig: LlmConfig;
   providerStatuses: ProviderStatus[];
   showToast: (message: string) => void;
@@ -348,30 +349,47 @@ export function useOpinionStyleRules({
     const patientNames = collectPatientNames(snap, `${beforeOpinion}\n${afterOpinion}`);
     setRuleSuggestBusy(true);
     try {
-      let extraMaskTerms: string[] = [];
-      if (isCloudPhiConfirmNeeded(llmConfig, providerStatuses)) {
-        const phiDecision = await requestPhiConfirmationIfNeeded({
-          actionLabel: '규칙 후보 AI 제안',
-          previewText: `${beforeOpinion}\n${afterOpinion}`,
-          patientNames,
-        });
-        if (!phiDecision.proceed) {
-          return { candidates: [], error: '사용자가 외부 전송을 취소했습니다.' };
-        }
-        extraMaskTerms = phiDecision.extraMaskTerms;
-      }
       const prompt = buildRuleSuggestionPrompt({
         beforeOpinion,
         afterOpinion,
         drugNames: snap.suspectRows.map((r) => r.drug).filter(Boolean),
+      });
+      const preSendNeedsConfirmation = isCloudPhiConfirmNeeded(llmConfig, providerStatuses, false);
+      const phiDecision = preSendNeedsConfirmation
+        ? await requestPhiConfirmationIfNeeded({
+            actionLabel: '규칙 후보 AI 제안',
+            previewText: `${prompt.user}\n\n${prompt.system}`,
+            patientNames,
+            imagesBase64: [],
+          })
+        : { proceed: true as const, extraMaskTerms: [] as string[] };
+      if (!phiDecision.proceed) {
+        return { candidates: [], error: '사용자가 외부 전송을 취소했습니다.' };
+      }
+      const approvedRecipient = preSendNeedsConfirmation
+        ? resolvePhiApprovalRecipient(llmConfig, providerStatuses, false)
+        : { provider: undefined, model: '' };
+      const authorizeAttempt = createPhiAttemptGate({
+        llmConfig,
+        requestPhiConfirmation: requestPhiConfirmationIfNeeded,
+        actionLabel: '규칙 후보 AI 제안',
+        patientNames,
+        seed: approvedRecipient.provider
+          ? { provider: approvedRecipient.provider, model: approvedRecipient.model, decision: phiDecision }
+          : undefined,
+        initialExtraMaskTerms: phiDecision.extraMaskTerms,
+        initialImagesBase64: [],
+        initialAllowCloudImages: Boolean(phiDecision.allowCloudImages),
       });
       const live = await sendLlmChatSafe({
         config: llmConfig,
         systemPrompt: prompt.system,
         userPrompt: prompt.user,
         patientNames,
-        extraMaskTerms,
+        extraMaskTerms: phiDecision.extraMaskTerms,
         imagesBase64: [],
+        allowCloudImages: Boolean(phiDecision.allowCloudImages),
+        authorizeAttempt,
         injectStreamReviewBrief: false,
       });
       if (!live.ok) {
@@ -413,19 +431,39 @@ export function useOpinionStyleRules({
     const patientNames = collectPatientNames(snap, sourceText);
     setRuleSuggestBusy(true);
     try {
-      const phiDecision = await requestPhiConfirmationIfNeeded({
-        actionLabel: '긴 글 규칙 후보 추출',
-        previewText: sourceText,
-        patientNames,
-        signal: params.signal,
-      });
-      if (!phiDecision.proceed || params.signal?.aborted) {
-        return { candidates: [], excludedCount: 0, excludedReasons: [], error: '사용자가 외부 전송을 취소했습니다.' };
-      }
       const prompt = buildLongTextRuleExtractionPrompt({
         sourceText,
         existingCriteria: params.existingCriteria,
         existingStyleRules: params.existingStyleRules,
+      });
+      const preSendNeedsConfirmation = isCloudPhiConfirmNeeded(llmConfig, providerStatuses, false);
+      const phiDecision = preSendNeedsConfirmation
+        ? await requestPhiConfirmationIfNeeded({
+            actionLabel: '긴 글 규칙 후보 추출',
+            previewText: `${prompt.user}\n\n${prompt.system}`,
+            patientNames,
+            imagesBase64: [],
+            signal: params.signal,
+          })
+        : { proceed: true as const, extraMaskTerms: [] as string[] };
+      if (!phiDecision.proceed || params.signal?.aborted) {
+        return { candidates: [], excludedCount: 0, excludedReasons: [], error: '사용자가 외부 전송을 취소했습니다.' };
+      }
+      const approvedRecipient = preSendNeedsConfirmation
+        ? resolvePhiApprovalRecipient(llmConfig, providerStatuses, false)
+        : { provider: undefined, model: '' };
+      const authorizeAttempt = createPhiAttemptGate({
+        llmConfig,
+        requestPhiConfirmation: requestPhiConfirmationIfNeeded,
+        actionLabel: '긴 글 규칙 후보 추출',
+        patientNames,
+        signal: params.signal,
+        seed: approvedRecipient.provider
+          ? { provider: approvedRecipient.provider, model: approvedRecipient.model, decision: phiDecision }
+          : undefined,
+        initialExtraMaskTerms: phiDecision.extraMaskTerms,
+        initialImagesBase64: [],
+        initialAllowCloudImages: Boolean(phiDecision.allowCloudImages),
       });
       const live = await sendLlmChatSafe({
         config: { ...llmConfig, reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'edit') },
@@ -434,6 +472,8 @@ export function useOpinionStyleRules({
         patientNames,
         extraMaskTerms: phiDecision.extraMaskTerms,
         imagesBase64: [],
+        allowCloudImages: Boolean(phiDecision.allowCloudImages),
+        authorizeAttempt,
         injectStreamReviewBrief: false,
         signal: params.signal,
       });

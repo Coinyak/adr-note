@@ -118,7 +118,31 @@ async function createProgressChannel(onProgress: (message: string) => void) {
 export type LlmChatSafeResult =
   | { ok: true; data: { reply: string; providerUsed: string; phiMasked: boolean; modelUsed?: string } }
   | { ok: false; offlinePreview: true }
-  | { ok: false; offlinePreview: false; error: string };
+  | { ok: false; offlinePreview: false; error: string; phiCancelled?: boolean };
+
+export type LlmAttemptReason = 'initial' | 'retry' | 'fallback';
+
+/** One actual provider/model attempt, after detection has resolved `auto`. */
+export interface LlmAttemptInfo {
+  provider: LlmConfig['provider'];
+  model: string;
+  external: boolean;
+  reason: LlmAttemptReason;
+  systemPrompt: string;
+  userPrompt: string;
+  imagesBase64: string[];
+  reasoningEffort: string;
+}
+
+/** The gate may update the mask terms and redacted images for this attempt. */
+export interface LlmAttemptAuthorization {
+  proceed: boolean;
+  extraMaskTerms?: string[];
+  imagesBase64?: string[];
+  allowCloudImages?: boolean;
+}
+
+export type LlmAttemptGate = (attempt: LlmAttemptInfo) => Promise<LlmAttemptAuthorization>;
 
 export async function listenCodexRuntimeUpdated(callback: () => void): Promise<() => void> {
   if (!isTauriEnv()) return () => {};
@@ -252,10 +276,21 @@ export async function sendLlmChatSafe(params: {
   effortHint?: string;
   signal?: AbortSignal;
   onProgress?: (message: string) => void;
+  /** Called with the resolved provider/model before each real send attempt. */
+  authorizeAttempt?: LlmAttemptGate;
+  /** Observes the actual provider/model used for the banner and progress UI. */
+  onAttempt?: (attempt: LlmAttemptInfo) => void;
 }): Promise<LlmChatSafeResult> {
   if (!isTauriEnv()) return { ok: false, offlinePreview: true };
   const cancelled = (): LlmChatSafeResult => ({ ok: false, offlinePreview: false, error: '사용자가 작업을 중단했습니다.' });
-  const call = async (config: LlmConfig, retrying = false): Promise<LlmChatSafeResult> => {
+  let extraMaskTerms = [...(params.extraMaskTerms ?? [])];
+  let attemptImages = [...params.imagesBase64];
+  let allowCloudImages = Boolean(params.allowCloudImages);
+  const call = async (
+    config: LlmConfig,
+    retrying = false,
+    reason: LlmAttemptReason = 'initial',
+  ): Promise<LlmChatSafeResult> => {
     if (params.signal?.aborted) return cancelled();
     const workId = crypto.randomUUID();
     let registered = false;
@@ -270,15 +305,57 @@ export async function sendLlmChatSafe(params: {
       const {
         signal: _signal,
         onProgress,
-        extraMaskTerms,
-        allowCloudImages,
+        extraMaskTerms: _initialExtraMaskTerms,
+        imagesBase64: _initialImages,
+        allowCloudImages: _initialAllowCloudImages,
         effortHint,
+        authorizeAttempt: _authorizeAttempt,
+        onAttempt: _onAttempt,
         ...request
       } = params;
+      const model = config.model?.trim() ?? '';
+      const external = config.provider !== 'ollamaLocal' || isOllamaCloudTag(model);
+      const attempt: LlmAttemptInfo = {
+        provider: config.provider,
+        model,
+        external,
+        reason,
+        systemPrompt: request.systemPrompt,
+        userPrompt: request.userPrompt,
+        imagesBase64: attemptImages,
+        reasoningEffort: config.reasoningEffort ?? '',
+      };
+      if (params.authorizeAttempt) {
+        let authorization: LlmAttemptAuthorization;
+        try {
+          authorization = await params.authorizeAttempt(attempt);
+        } catch {
+          return {
+            ok: false,
+            offlinePreview: false,
+            error: '전송 전 확인을 완료하지 못해 요청을 중단했습니다.',
+            phiCancelled: true,
+          };
+        }
+        if (!authorization.proceed) {
+          return {
+            ok: false,
+            offlinePreview: false,
+            error: '사용자가 외부 전송을 취소했습니다.',
+            phiCancelled: true,
+          };
+        }
+        if (authorization.extraMaskTerms) extraMaskTerms = authorization.extraMaskTerms;
+        if (authorization.imagesBase64) attemptImages = authorization.imagesBase64;
+        if (typeof authorization.allowCloudImages === 'boolean') {
+          allowCloudImages = authorization.allowCloudImages;
+        }
+      }
+      params.onAttempt?.(attempt);
       const effectivePrompt = syncEffortHintForAttempt(request.systemPrompt, config, effortHint);
-      const provider = config.provider === 'auto' ? '자동 선택' : (PROVIDER_GROUP_META[config.provider]?.company ?? config.provider);
-      const model = config.model ? ` · ${config.model}` : '';
-      onProgress?.(`${retrying ? 'AI 재시도' : 'AI 응답 대기 중'} · ${provider}${model}`);
+      const providerLabel = config.provider === 'auto' ? '자동 선택' : (PROVIDER_GROUP_META[config.provider]?.company ?? config.provider);
+      const modelLabel = model ? ` · ${model}` : '';
+      onProgress?.(`${retrying ? 'AI 재시도' : 'AI 응답 대기 중'} · ${providerLabel}${modelLabel}`);
       const progress = onProgress
         ? await createProgressChannel((message) => {
             if (!params.signal?.aborted) onProgress(message);
@@ -289,8 +366,9 @@ export async function sendLlmChatSafe(params: {
           ...request,
           systemPrompt: effectivePrompt,
           config,
-          extraMaskTerms: extraMaskTerms ?? [],
-          allowCloudImages: Boolean(allowCloudImages),
+          extraMaskTerms,
+          allowCloudImages,
+          imagesBase64: attemptImages,
         },
         workId: registered ? workId : undefined,
         progress,
@@ -322,6 +400,7 @@ export async function sendLlmChatSafe(params: {
   };
 
   const isRetryable = (result: LlmChatSafeResult) => !result.ok && !result.offlinePreview &&
+    !result.phiCancelled &&
     !/\b(?:400|401)\b/.test(result.error) &&
     (/\b(?:429|5\d\d)\b/.test(result.error) || /호출 실패|CLI 실행 오류|구독 CLI 오류.*(?:connection|network|timeout|timed out|연결)/i.test(result.error));
   const defaults = ['ollamaLocal', 'ollamaCloud', 'openAiApi', 'codexCli', 'anthropicApi', 'claudeCli', 'antigravityCli', 'geminiApi', 'geminiCli', 'openRouterApi', 'customOpenAi'];
@@ -338,7 +417,12 @@ export async function sendLlmChatSafe(params: {
     }
     return provider.id === 'antigravityCli' || !provider.id.endsWith('Cli');
   };
-  const allowsCloudImageSend = !params.config.maskPhiForCloud || Boolean(params.allowCloudImages);
+  // When a gate is present, cloud image providers may be selected first because the
+  // gate will either approve the redacted images or stop before the actual send.
+  const allowsCloudImageSend = () =>
+    !params.config.maskPhiForCloud ||
+    Boolean(params.allowCloudImages) ||
+    Boolean(params.authorizeAttempt);
   const canSendImages = (provider: ProviderStatus) => {
     if (provider.id === 'ollamaLocal' && provider.models.length > 0 && !hasImages) {
       const explicitLocal =
@@ -349,7 +433,7 @@ export async function sendLlmChatSafe(params: {
         return false;
       }
     }
-    return !hasImages || (supportsImages(provider) && (provider.id === 'ollamaLocal' || allowsCloudImageSend));
+    return !hasImages || (supportsImages(provider) && (provider.id === 'ollamaLocal' || allowsCloudImageSend()));
   };
   if (params.config.provider === 'auto') {
     const detected = await detect();
@@ -372,10 +456,17 @@ export async function sendLlmChatSafe(params: {
     if (preferred || models[0]) initialConfig = { ...params.config, model: preferred || models[0] };
   }
   if (params.signal?.aborted) return cancelled();
+  if (params.authorizeAttempt && initialConfig.provider === 'auto') {
+    return {
+      ok: false,
+      offlinePreview: false,
+      error: '자동 선택할 AI의 실제 수신처를 확정하지 못했습니다. 연결 상태를 확인한 뒤 다시 시도해 주세요.',
+    };
+  }
   let result = await call(initialConfig);
   if (!isRetryable(result)) return result;
   await delay(700, params.signal);
-  result = await call(initialConfig, true);
+  result = await call(initialConfig, true, 'retry');
   if (!isRetryable(result)) return result;
   const quotaExhausted = (value: LlmChatSafeResult) => !value.ok && !value.offlinePreview &&
     /\b429\b/.test(value.error) && /quota|usage[ _-]?limit|usage.+exceed|limit.+reached/i.test(value.error);
@@ -393,10 +484,10 @@ export async function sendLlmChatSafe(params: {
     for (const model of models) {
       if (id === initialConfig.provider && model === initialConfig.model) continue;
       const config = { ...params.config, provider: provider.id as LlmConfig['provider'], model };
-      result = await call(config, true);
+      result = await call(config, true, 'fallback');
       if (!isRetryable(result)) return result;
       await delay(700, params.signal);
-      result = await call(config, true);
+      result = await call(config, true, 'retry');
       if (!isRetryable(result)) return result;
       if (quotaExhausted(result)) break;
     }
