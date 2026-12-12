@@ -85,7 +85,7 @@ import {
   collectPatientNames,
   collectStructuredPhiTerms,
   isCloudPhiConfirmNeeded,
-  resolvePhiApprovalProvider,
+  resolvePhiApprovalRecipient,
 } from '../utils/phiMask';
 import { createPhiAttemptGate } from './phiGate';
 import { buildLocalProseOpinion } from '../utils/ruleEngine';
@@ -1207,7 +1207,8 @@ export function useAiWorkflow({
             const { systemPrompt, userPrompt } = buildMeddraAiExpansionPrompt(items, status);
             const attemptSignal = signal ?? controller.signal;
             const structuredMaskTerms = collectStructuredPhiTerms(targetCaseSnap);
-            const phiDecision = isCloudPhiConfirmNeeded(llmConfig, providerStatuses, false)
+            const preSendNeedsConfirmation = isCloudPhiConfirmNeeded(llmConfig, providerStatuses, false);
+            const phiDecision = preSendNeedsConfirmation
               ? await requestPhiConfirmationIfNeeded({
                   actionLabel: 'MedDRA 용어 해석',
                   previewText: `${userPrompt}\n\n${systemPrompt}`,
@@ -1221,7 +1222,9 @@ export function useAiWorkflow({
               phiCancelled = true;
               return null;
             }
-            const approvedProvider = resolvePhiApprovalProvider(llmConfig, providerStatuses, false);
+            const approvedRecipient = preSendNeedsConfirmation
+              ? resolvePhiApprovalRecipient(llmConfig, providerStatuses, false)
+              : { provider: undefined, model: '' };
             const authorizeAttempt = createPhiAttemptGate({
               llmConfig,
               requestPhiConfirmation: requestPhiConfirmationIfNeeded,
@@ -1229,7 +1232,9 @@ export function useAiWorkflow({
               patientNames: meddraPatientNames,
               structuredMaskTerms,
               signal: attemptSignal,
-              seed: approvedProvider ? { provider: approvedProvider, decision: phiDecision } : undefined,
+              seed: approvedRecipient.provider
+                ? { provider: approvedRecipient.provider, model: approvedRecipient.model, decision: phiDecision }
+                : undefined,
               initialExtraMaskTerms: phiDecision.extraMaskTerms,
               initialImagesBase64: [],
               initialAllowCloudImages: Boolean(phiDecision.allowCloudImages),
@@ -1247,7 +1252,10 @@ export function useAiWorkflow({
               injectStreamReviewBrief: false,
               signal: attemptSignal,
             });
-            if (!live.ok) return null;
+            if (!live.ok) {
+              if (!live.offlinePreview && live.phiCancelled) phiCancelled = true;
+              return null;
+            }
             return parseMeddraAiExpansion(live.data.reply);
           },
         });
@@ -1469,11 +1477,12 @@ export function useAiWorkflow({
         live = res.live;
         parsed = res.parsed;
       } else {
-        const phiDecision = isCloudPhiConfirmNeeded(
+        const preSendNeedsConfirmation = isCloudPhiConfirmNeeded(
           llmConfig,
           providerStatuses,
           imagesBase64.length > 0,
-        )
+        );
+        const phiDecision = preSendNeedsConfirmation
           ? await requestPhiConfirmationIfNeeded({
               actionLabel: '채팅 요청',
               previewText: `${fullUserPrompt}\n\n${systemPrompt}`,
@@ -1489,11 +1498,9 @@ export function useAiWorkflow({
         }
         const finalImages = phiDecision.imagesBase64 ?? imagesBase64;
         const allowCloudImages = Boolean(phiDecision.allowCloudImages);
-        const approvedProvider = resolvePhiApprovalProvider(
-          llmConfig,
-          providerStatuses,
-          finalImages.length > 0,
-        );
+        const approvedRecipient = preSendNeedsConfirmation
+          ? resolvePhiApprovalRecipient(llmConfig, providerStatuses, finalImages.length > 0)
+          : { provider: undefined, model: '' };
         const authorizeAttempt = createPhiAttemptGate({
           llmConfig,
           requestPhiConfirmation: requestPhiConfirmationIfNeeded,
@@ -1501,7 +1508,9 @@ export function useAiWorkflow({
           patientNames: chatPatientNames,
           structuredMaskTerms,
           signal: controller.signal,
-          seed: approvedProvider ? { provider: approvedProvider, decision: phiDecision } : undefined,
+          seed: approvedRecipient.provider
+            ? { provider: approvedRecipient.provider, model: approvedRecipient.model, decision: phiDecision }
+            : undefined,
           initialExtraMaskTerms: phiDecision.extraMaskTerms,
           initialImagesBase64: finalImages,
           initialAllowCloudImages: allowCloudImages,
@@ -1647,6 +1656,10 @@ export function useAiWorkflow({
       }
 
       if (!live.offlinePreview) {
+        if (live.phiCancelled) {
+          showToast('외부 AI 전송을 취소했습니다.');
+          return;
+        }
         commitMessagesToThread(threadId, [
           ...latestThreadMsgs,
           {

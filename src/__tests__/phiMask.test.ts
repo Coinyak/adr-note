@@ -146,6 +146,23 @@ describe('phiMask offline de-identification', () => {
     expect(masked.items).toEqual([]);
   });
 
+  test('collects 환자이름 and 환자 이름 meta keys but not a generic Patient symptom phrase', () => {
+    const c = {
+      ...createBlankCase(),
+      meta: [
+        { k: '환자이름', v: '합성이름' },
+        { k: '환자 이름', v: '합성둘' },
+        { k: '환자나이', v: '65' },
+      ],
+    };
+    const names = collectPatientNames(c, 'Patient: fever and rash');
+    expect(names).toContain('합성이름');
+    expect(names).toContain('합성둘');
+    expect(names).not.toContain('65');
+    expect(names.join(' ')).not.toContain('fever');
+    expect(previewPhiMaskLocal('환자이름: 합성이름', names).maskedText).toBe('환자이름: [PATIENT_1]');
+  });
+
   test('collects core and spaced name variants without treating patient age as a name', () => {
     const c = {
       ...createBlankCase(),

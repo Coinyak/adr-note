@@ -7,6 +7,7 @@ import type {
   PolicyMode,
   ProviderStatus,
   ReportConfig,
+  StructuredPhiTerm,
   StyleRuleScope,
 } from '../types/adr';
 import { computeReviewHash, parseAdrUpdateResponse } from '../utils/adrUpdate';
@@ -21,7 +22,7 @@ import {
   collectPatientNames,
   collectStructuredPhiTerms,
   isCloudPhiConfirmNeeded,
-  resolvePhiApprovalProvider,
+  resolvePhiApprovalRecipient,
 } from '../utils/phiMask';
 import { createPhiAttemptGate } from './phiGate';
 import {
@@ -93,6 +94,7 @@ export interface UseOpinionStyleRulesOptions {
     userPrompt: string;
     patientNames: string[];
     imagesBase64?: string[];
+    structuredMaskTerms?: StructuredPhiTerm[];
     proofread?: boolean;
     signal?: AbortSignal;
     onProgress?: (message: string) => void;
@@ -301,6 +303,7 @@ export function useOpinionStyleRules({
         systemPrompt: sys,
         userPrompt,
         patientNames: collectPatientNames(snap, `${cleanBase}\n${ruleText}`),
+        structuredMaskTerms: collectStructuredPhiTerms(snap),
         injectStreamReviewBrief: false,
       });
       if (live.ok && parsed?.ok && parsed.data.opinion?.trim()) {
@@ -356,7 +359,8 @@ export function useOpinionStyleRules({
         drugNames: snap.suspectRows.map((r) => r.drug).filter(Boolean),
       });
       const structuredMaskTerms = collectStructuredPhiTerms(snap);
-      const phiDecision = isCloudPhiConfirmNeeded(llmConfig, providerStatuses, false)
+      const preSendNeedsConfirmation = isCloudPhiConfirmNeeded(llmConfig, providerStatuses, false);
+      const phiDecision = preSendNeedsConfirmation
         ? await requestPhiConfirmationIfNeeded({
             actionLabel: '규칙 후보 AI 제안',
             previewText: `${prompt.user}\n\n${prompt.system}`,
@@ -368,14 +372,18 @@ export function useOpinionStyleRules({
       if (!phiDecision.proceed) {
         return { candidates: [], error: '사용자가 외부 전송을 취소했습니다.' };
       }
-      const approvedProvider = resolvePhiApprovalProvider(llmConfig, providerStatuses, false);
+      const approvedRecipient = preSendNeedsConfirmation
+        ? resolvePhiApprovalRecipient(llmConfig, providerStatuses, false)
+        : { provider: undefined, model: '' };
       const authorizeAttempt = createPhiAttemptGate({
         llmConfig,
         requestPhiConfirmation: requestPhiConfirmationIfNeeded,
         actionLabel: '규칙 후보 AI 제안',
         patientNames,
         structuredMaskTerms,
-        seed: approvedProvider ? { provider: approvedProvider, decision: phiDecision } : undefined,
+        seed: approvedRecipient.provider
+          ? { provider: approvedRecipient.provider, model: approvedRecipient.model, decision: phiDecision }
+          : undefined,
         initialExtraMaskTerms: phiDecision.extraMaskTerms,
         initialImagesBase64: [],
         initialAllowCloudImages: Boolean(phiDecision.allowCloudImages),
@@ -437,7 +445,8 @@ export function useOpinionStyleRules({
         existingStyleRules: params.existingStyleRules,
       });
       const structuredMaskTerms = collectStructuredPhiTerms(snap);
-      const phiDecision = isCloudPhiConfirmNeeded(llmConfig, providerStatuses, false)
+      const preSendNeedsConfirmation = isCloudPhiConfirmNeeded(llmConfig, providerStatuses, false);
+      const phiDecision = preSendNeedsConfirmation
         ? await requestPhiConfirmationIfNeeded({
             actionLabel: '긴 글 규칙 후보 추출',
             previewText: `${prompt.user}\n\n${prompt.system}`,
@@ -450,7 +459,9 @@ export function useOpinionStyleRules({
       if (!phiDecision.proceed || params.signal?.aborted) {
         return { candidates: [], excludedCount: 0, excludedReasons: [], error: '사용자가 외부 전송을 취소했습니다.' };
       }
-      const approvedProvider = resolvePhiApprovalProvider(llmConfig, providerStatuses, false);
+      const approvedRecipient = preSendNeedsConfirmation
+        ? resolvePhiApprovalRecipient(llmConfig, providerStatuses, false)
+        : { provider: undefined, model: '' };
       const authorizeAttempt = createPhiAttemptGate({
         llmConfig,
         requestPhiConfirmation: requestPhiConfirmationIfNeeded,
@@ -458,7 +469,9 @@ export function useOpinionStyleRules({
         patientNames,
         structuredMaskTerms,
         signal: params.signal,
-        seed: approvedProvider ? { provider: approvedProvider, decision: phiDecision } : undefined,
+        seed: approvedRecipient.provider
+          ? { provider: approvedRecipient.provider, model: approvedRecipient.model, decision: phiDecision }
+          : undefined,
         initialExtraMaskTerms: phiDecision.extraMaskTerms,
         initialImagesBase64: [],
         initialAllowCloudImages: Boolean(phiDecision.allowCloudImages),

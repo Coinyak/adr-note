@@ -73,13 +73,13 @@ static RE_LABELED_MRN: LazyLock<Regex> = LazyLock::new(|| {
 });
 static RE_STANDALONE_REG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{4}-\d{4}").unwrap());
 static RE_LABELED_ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(?:주소|거주지|Address)\s*[:：=]\s*([^\n]{2,120})").unwrap()
+    Regex::new(r"(?i)(?:주소|거주지|Address)[ \t]*[:：=][ \t]*([^\n]{2,120})").unwrap()
 });
 static RE_LABELED_PATIENT_EXPLICIT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(?:Patient\s*Name|성명|보호자|Guardian)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})").unwrap()
+    Regex::new(r"(?i)(?:Patient\s*Name|환자\s*이름|성명|보호자|Guardian)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})").unwrap()
 });
 static RE_LABELED_PATIENT_GENERIC: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:[Pp]atient|환자(?:성명|명)?)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})").unwrap()
+    Regex::new(r"(?:[Pp]atient|환자(?:성명|명|이름)?)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})").unwrap()
 });
 static RE_LABELED_REPORTER_EXPLICIT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?:Reporter\s*Name|Author\s*Name|성명|Guardian)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})").unwrap()
@@ -219,11 +219,54 @@ fn preceded_by_issn_or_isbn(text: &str, start: usize) -> bool {
         .trim_end()
         .trim_end_matches([':', '：'])
         .trim_end();
-    if before.len() < 4 {
-        return false;
-    }
-    let tail = &before[before.len().saturating_sub(4)..];
+    let tail_start = before
+        .char_indices()
+        .rev()
+        .nth(3)
+        .map(|(idx, _)| idx)
+        .unwrap_or(0);
+    let tail = &before[tail_start..];
     tail.eq_ignore_ascii_case("ISSN") || tail.eq_ignore_ascii_case("ISBN")
+}
+
+const PROMPT_SPLIT: &str = "<<<ADR_NOTE_PROMPT_SPLIT>>>";
+
+fn normalize_full_width_digits_str(input: &str) -> String {
+    input
+        .chars()
+        .map(|ch| {
+            if ('０'..='９').contains(&ch) {
+                char::from_u32(ch as u32 - 0xfee0).unwrap_or(ch)
+            } else {
+                ch
+            }
+        })
+        .collect()
+}
+
+fn is_protected_span(text: &str, start: usize, end: usize) -> bool {
+    if let Some(open) = text[..end].rfind('[') {
+        if let Some(close_rel) = text[open..].find(']') {
+            let close = open + close_rel + 1;
+            if open < end
+                && close > start
+                && RE_TOKEN
+                    .find(&text[open..close])
+                    .is_some_and(|found| found.start() == 0 && found.end() == close - open)
+            {
+                return true;
+            }
+        }
+    }
+    let mut search = 0;
+    while let Some(rel) = text[search..].find(PROMPT_SPLIT) {
+        let idx = search + rel;
+        if idx < end && idx + PROMPT_SPLIT.len() > start {
+            return true;
+        }
+        search = idx + 1;
+    }
+    false
 }
 
 #[derive(Clone, Copy)]
@@ -253,6 +296,9 @@ fn replace_with_mode(
             continue;
         }
         let end = idx + needle.len();
+        if is_protected_span(text, idx, end) {
+            continue;
+        }
         let boundary_ok = match mode {
             BoundaryMode::Exact => true,
             BoundaryMode::Digit => has_digit_boundary(text, idx, end),
@@ -289,14 +335,17 @@ fn has_ascii_word_boundary(text: &str, start: usize, end: usize) -> bool {
 struct NormalizedText {
     text: String,
     char_orig_starts: Vec<usize>,
+    char_norm_starts: Vec<usize>,
 }
 
 impl NormalizedText {
     fn new(original: &str) -> Self {
         let mut text = String::with_capacity(original.len());
         let mut char_orig_starts = Vec::with_capacity(original.chars().count() + 1);
+        let mut char_norm_starts = Vec::with_capacity(original.chars().count() + 1);
         for (idx, ch) in original.char_indices() {
             char_orig_starts.push(idx);
+            char_norm_starts.push(text.len());
             if ('０'..='９').contains(&ch) {
                 text.push(char::from_u32(ch as u32 - 0xfee0).unwrap_or(ch));
             } else {
@@ -304,12 +353,17 @@ impl NormalizedText {
             }
         }
         char_orig_starts.push(original.len());
-        Self { text, char_orig_starts }
+        char_norm_starts.push(text.len());
+        Self {
+            text,
+            char_orig_starts,
+            char_norm_starts,
+        }
     }
 
     fn orig_range(&self, start: usize, end: usize) -> (usize, usize) {
-        let start_char = self.text[..start].chars().count();
-        let end_char = self.text[..end].chars().count();
+        let start_char = self.char_norm_starts.partition_point(|&idx| idx < start);
+        let end_char = self.char_norm_starts.partition_point(|&idx| idx < end);
         self.orig_range_chars(start_char, end_char)
     }
 
@@ -335,15 +389,12 @@ const REG_LABELS: &[&str] = &[
 
 fn preceded_by_any_label(text: &str, start: usize, labels: &[&str]) -> bool {
     let line_start = text[..start].rfind('\n').map_or(0, |idx| idx + 1);
-    let before = text[line_start..start].trim_end().to_lowercase();
-    labels.iter().any(|label| {
-        let label = label.to_lowercase();
-        before.ends_with(&label)
-            || before.ends_with(&format!("{}:", label))
-            || before.ends_with(&format!("{}：", label))
-            || before.ends_with(&format!("{}=", label))
-            || before.ends_with(&format!("{}#", label))
-    })
+    let before = text[line_start..start]
+        .trim_end()
+        .trim_end_matches([':', '：', '=', '#'])
+        .trim_end()
+        .to_lowercase();
+    labels.iter().any(|label| before.ends_with(&label.to_lowercase()))
 }
 
 static RE_CONTEXT_BEFORE: LazyLock<Regex> = LazyLock::new(|| {
@@ -361,6 +412,10 @@ static RE_NEXT_FIELD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\s+(?:연락처|전화|휴대|Phone|Tel|Mobile|이메일|Email|등록번호|환자|비고|Note)\s*[:：=]?")
         .unwrap()
 });
+
+fn is_specific_structured_address(value: &str) -> bool {
+    value.chars().count() >= 8 && value.chars().any(|ch| ch.is_whitespace() || ch.is_ascii_digit())
+}
 
 fn is_clinical_or_literature_context(text: &str, start: usize, end: usize) -> bool {
     let mut before_start = start.saturating_sub(20);
@@ -448,43 +503,86 @@ impl MaskState {
         self.record_mode(spec, val, mode, None)
     }
 
-    fn record_labeled(&mut self, spec: &MaskSpec, val: &str, labels: &[&str]) -> usize {
+    fn record_labeled(
+        &mut self,
+        spec: &MaskSpec,
+        val: &str,
+        labels: &[&str],
+        require_right_boundary: bool,
+    ) -> usize {
         if val.is_empty() {
+            return 0;
+        }
+        let snapshot = self.masked.clone();
+        let normalized = NormalizedText::new(&snapshot);
+        let normalized_val = normalize_full_width_digits_str(val);
+        if normalized_val.is_empty() {
             return 0;
         }
         let mut offsets = Vec::new();
         let mut search = 0;
-        while let Some(rel) = self.masked[search..].find(val) {
+        while let Some(rel) = normalized.text[search..].find(&normalized_val) {
             let start = search + rel;
-            let end = start + val.len();
-            if preceded_by_any_label(&self.masked, start, labels) {
-                offsets.push((start, end));
+            let end = start + normalized_val.len();
+            let right_ok = !require_right_boundary
+                || normalized.text[end..]
+                    .chars()
+                    .next()
+                    .is_none_or(|ch| !is_digit_like(ch) && !ch.is_ascii_alphabetic());
+            if right_ok && preceded_by_any_label(&normalized.text, start, labels) {
+                let (orig_start, orig_end) = normalized.orig_range(start, end);
+                if !is_protected_span(&snapshot, orig_start, orig_end) {
+                    offsets.push((
+                        orig_start,
+                        orig_end,
+                        snapshot[orig_start..orig_end].to_string(),
+                    ));
+                }
             }
             search = end;
         }
-        if offsets.is_empty() {
+        self.record_ranges(spec, offsets)
+    }
+
+    fn record_ranges(
+        &mut self,
+        spec: &MaskSpec,
+        ranges: Vec<(usize, usize, String)>,
+    ) -> usize {
+        if ranges.is_empty() {
             return 0;
         }
-        let (tok, next_idx) = self.next_token(spec.prefix);
-        let mut out = String::with_capacity(self.masked.len());
-        let mut last = 0;
-        for (start, end) in &offsets {
-            out.push_str(&self.masked[last..*start]);
-            out.push_str(&tok);
-            last = *end;
+        let mut groups: Vec<(String, Vec<(usize, usize)>)> = Vec::new();
+        for (start, end, original) in &ranges {
+            if let Some((_, offsets)) = groups.iter_mut().find(|(value, _)| value == original) {
+                offsets.push((*start, *end));
+            } else {
+                groups.push((original.clone(), vec![(*start, *end)]));
+            }
         }
-        out.push_str(&self.masked[last..]);
-        self.masked = out;
-        self.commit_token(spec.prefix, &tok, next_idx);
-        self.tokens.insert(tok.clone(), val.to_string());
-        self.items.push(PhiMaskItem {
-            token: tok,
-            category: spec.category.to_string(),
-            label: spec.label.to_string(),
-            original: val.to_string(),
-            count: offsets.len(),
-        });
-        offsets.len()
+        let mut replacements: Vec<(usize, usize, String)> = Vec::new();
+        for (original, offsets) in groups {
+            let (tok, next_idx) = self.next_token(spec.prefix);
+            self.commit_token(spec.prefix, &tok, next_idx);
+            self.tokens.insert(tok.clone(), original.clone());
+            self.items.push(PhiMaskItem {
+                token: tok.clone(),
+                category: spec.category.to_string(),
+                label: spec.label.to_string(),
+                original,
+                count: offsets.len(),
+            });
+            for (start, end) in offsets {
+                replacements.push((start, end, tok.clone()));
+            }
+        }
+        replacements.sort_by_key(|(start, _, _)| std::cmp::Reverse(*start));
+        let mut masked = self.masked.clone();
+        for (start, end, tok) in replacements {
+            masked.replace_range(start..end, &tok);
+        }
+        self.masked = masked;
+        ranges.len()
     }
 
     fn mask_regex(
@@ -532,6 +630,25 @@ impl MaskState {
         }
     }
 
+    fn mask_capture_ranges(
+        &mut self,
+        re: &Regex,
+        spec: &MaskSpec,
+        filter: fn(&str, usize, usize, &str) -> bool,
+    ) {
+        let snapshot = self.masked.clone();
+        let normalized = NormalizedText::new(&snapshot);
+        let mut ranges = Vec::new();
+        for caps in re.captures_iter(&normalized.text) {
+            let Some(found) = caps.get(1) else { continue };
+            if filter(&normalized.text, found.start(), found.end(), found.as_str()) {
+                let (start, end) = normalized.orig_range(found.start(), found.end());
+                ranges.push((start, end, snapshot[start..end].to_string()));
+            }
+        }
+        self.record_ranges(spec, ranges);
+    }
+
     fn mask_labeled_address(&mut self, spec: &MaskSpec) {
         let snapshot = self.masked.clone();
         let normalized = NormalizedText::new(&snapshot);
@@ -539,7 +656,11 @@ impl MaskState {
         for caps in RE_LABELED_ADDRESS.captures_iter(&normalized.text) {
             let Some(found) = caps.get(1) else { continue };
             let captured = found.as_str();
-            if captured.trim_start().starts_with('[') {
+            let trimmed = captured.trim_start();
+            if RE_TOKEN
+                .find(trimmed)
+                .is_some_and(|token| token.start() == 0)
+            {
                 continue;
             }
             let cut = RE_NEXT_FIELD.find(captured).map_or(captured.len(), |m| m.start());
@@ -640,7 +761,9 @@ pub fn mask_phi_with_terms(
     // 2. Structured identifiers the case already knows. These stay separate from
     // manual extra words so an attached registration number can be masked exactly,
     // while an ambiguous date/number is only masked at its labeled position.
-    for term in structured_terms {
+    let mut ordered_structured: Vec<&StructuredPhiTerm> = structured_terms.iter().collect();
+    ordered_structured.sort_by_key(|term| std::cmp::Reverse(term.value.trim().chars().count()));
+    for term in ordered_structured {
         let value = term.value.trim();
         if value.chars().count() < 2 {
             continue;
@@ -648,20 +771,19 @@ pub fn mask_phi_with_terms(
         match term.category.as_str() {
             "reg" => {
                 let numeric = value.chars().all(|c| c.is_ascii_digit());
-                if numeric {
-                    state.record_labeled(&REG_SPEC, value, REG_LABELS);
-                    if value.chars().count() >= 6 {
-                        let filter = |src: &str, start: usize, end: usize| {
-                            !is_clinical_or_literature_context(src, start, end)
-                        };
-                        state.record_mode(
-                            &REG_SPEC,
-                            value,
-                            BoundaryMode::Digit,
-                            Some(&filter),
-                        );
-                    }
-                } else {
+                let length = value.chars().count();
+                state.record_labeled(&REG_SPEC, value, REG_LABELS, true);
+                if numeric && length >= 6 {
+                    let filter = |src: &str, start: usize, end: usize| {
+                        !is_clinical_or_literature_context(src, start, end)
+                    };
+                    state.record_mode(
+                        &REG_SPEC,
+                        value,
+                        BoundaryMode::Digit,
+                        Some(&filter),
+                    );
+                } else if !numeric && length >= 3 {
                     let filter = |src: &str, start: usize, end: usize| {
                         !is_clinical_or_literature_context(src, start, end)
                     };
@@ -674,10 +796,13 @@ pub fn mask_phi_with_terms(
                 }
             }
             "dob" => {
-                state.record_labeled(&DOB_SPEC, value, DOB_LABELS);
+                state.record_labeled(&DOB_SPEC, value, DOB_LABELS, true);
             }
             "address" => {
-                state.record_labeled(&ADDRESS_SPEC, value, ADDRESS_LABELS);
+                state.record_labeled(&ADDRESS_SPEC, value, ADDRESS_LABELS, false);
+                if is_specific_structured_address(value) {
+                    state.record_mode(&ADDRESS_SPEC, value, BoundaryMode::Exact, None);
+                }
             }
             "phone" => {
                 if value.chars().filter(|c| c.is_ascii_digit()).count() >= 7 {
@@ -723,10 +848,9 @@ pub fn mask_phi_with_terms(
     state.mask_regex(&RE_PHONE_050, &PHONE_SPEC, true, |_, _, _| true);
 
     // 7. Labeled Dates of Birth only (never clinical event dates)
-    state.mask_capture(
+    state.mask_capture_ranges(
         &RE_DOB,
         &DOB_SPEC,
-        |val| val.chars().all(|c| c.is_ascii_digit()),
         |src, start, end, val| {
             !val.chars().all(|c| c.is_ascii_digit()) || has_digit_boundary(src, start, end)
         },
@@ -813,6 +937,17 @@ pub fn unmask_phi(text: &str, tokens: &HashMap<String, String>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn past_case_markers_remain_when_current_case_has_no_structured_terms() {
+        // Characterization for H13 C1: the current case metadata cannot mask
+        // identifiers that exist only in the stored past-case examples.
+        let text = "[사용자의 과거 작성 예시]\nPAST_TITLE_A1\nPAST_EMR_B2\nPAST_DETAIL_C3\nPAST_EVAL_D4";
+        let result = mask_phi_with_terms(text, &[], &[], &[]);
+        for marker in ["PAST_TITLE_A1", "PAST_EMR_B2", "PAST_DETAIL_C3", "PAST_EVAL_D4"] {
+            assert!(result.masked_text.contains(marker), "missing {marker}");
+        }
+    }
 
     #[test]
     fn shared_phi_fixture_matches_rust_shape() {
