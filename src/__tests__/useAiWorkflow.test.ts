@@ -10,6 +10,7 @@ import { DEFAULT_WRITING_SETTINGS } from '../utils/a4Writing';
 import { isChatOnlyRequest } from '../domain/chatActions';
 import { isMedicalQuestion } from '../utils/medicalSources';
 import { normalizeClarificationQuestions } from '../workspace/clarification';
+import { isCloudPhiConfirmNeeded } from '../utils/phiMask';
 import { useAiWorkflow, type UseAiWorkflowOptions } from '../workspace/useAiWorkflow';
 import type { AdrJsonRetryResult } from '../workspace/usePhiGate';
 
@@ -111,7 +112,48 @@ function setup(overrides: Partial<UseAiWorkflowOptions> = {}) {
     extraMaskTerms: [] as string[],
   }));
 
-  const options: UseAiWorkflowOptions = {
+  let options: UseAiWorkflowOptions;
+  const sendChatRequest = vi.fn(async (opts: Parameters<UseAiWorkflowOptions['sendChatRequest']>[0]) => {
+    const needsConfirmation = isCloudPhiConfirmNeeded(
+      options.llmConfig,
+      options.providerStatuses,
+      (opts.imagesBase64?.length ?? 0) > 0,
+    );
+    let extraMaskTerms: string[] = [];
+    let imagesBase64 = opts.imagesBase64 ?? [];
+    if (needsConfirmation) {
+      const decision = await options.requestPhiConfirmationIfNeeded({
+        actionLabel: opts.actionLabel ?? '채팅 요청',
+        previewText: `${opts.userPrompt}\n\n${opts.systemPrompt}`,
+        patientNames: opts.patientNames,
+        imagesBase64,
+        structuredMaskTerms: opts.structuredMaskTerms,
+        signal: opts.signal,
+      });
+      if (!decision.proceed) return null;
+      extraMaskTerms = decision.extraMaskTerms;
+      if (decision.imagesBase64) imagesBase64 = decision.imagesBase64;
+    }
+    return tauriAi.sendLlmChatSafe({
+      config: { ...options.llmConfig, reasoningEffort: opts.reasoningEffort ?? options.llmConfig.reasoningEffort },
+      systemPrompt: opts.systemPrompt,
+      userPrompt: opts.userPrompt,
+      patientNames: opts.patientNames,
+      extraMaskTerms,
+      structuredMaskTerms: opts.structuredMaskTerms,
+      imagesBase64,
+      allowCloudImages: false,
+      authorizeAttempt: async () => true,
+      proofread: opts.proofread,
+      injectStreamReviewBrief: opts.injectStreamReviewBrief,
+      effortHint: opts.effortHint,
+      signal: opts.signal,
+      onProgress: opts.onProgress,
+      onAttempt: opts.onAttempt,
+    } as never);
+  });
+
+  options = {
     curCase,
     curCaseIdRef,
     getCaseById: vi.fn((id: string) => (id === curCase.id ? curCase : undefined)),
@@ -136,6 +178,7 @@ function setup(overrides: Partial<UseAiWorkflowOptions> = {}) {
     reportScopedRulesRef,
     setReportScopedRules: vi.fn(),
     callAiWithAdrJsonRetry,
+    sendChatRequest,
     requestPhiConfirmationIfNeeded,
     evaluationWorkSeq,
     trackBackgroundWork: async <T,>(work: () => Promise<T>) => work(),

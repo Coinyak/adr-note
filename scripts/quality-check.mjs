@@ -99,6 +99,32 @@ test('workspace code can use services but cannot depend on the application shell
   assert.match(checkBoundaries('src/utils/feature.ts', "import '../workspace/useCaseEvidence'")[0] ?? '', /domain runtime/i);
 });
 
+test('generic Tauri invoke cannot bypass the document save boundary', () => {
+  const rejected = [
+    checkBoundaries('src/App.tsx', "import { tauriInvoke } from './services/tauri/core'"),
+    checkBoundaries('src/App.tsx', "import * as core from './services/tauri/core';\ncore.tauriInvoke('save_case_cmd', {})"),
+    checkBoundaries('src/components/View.tsx', "import { tauriInvoke as call } from '../services/tauri/core';\ncall('delete_case_cmd', { id: 'x' })"),
+    checkBoundaries('src/services/tauri/ai.ts', "import { tauriInvoke } from './core';\ntauriInvoke('load_cases_cmd')"),
+    checkBoundaries('src/services/tauri/core.ts', "export { tauriInvoke as invokeRaw } from './core'"),
+    checkBoundaries('src/services/tauri/core.ts', "export * from './core'"),
+  ];
+  for (const errors of rejected) {
+    assert.match(errors.join('\n'), /tauriInvoke|Document commands/i);
+  }
+  assert.deepEqual(
+    checkBoundaries('src/services/tauri/save.ts', "import { tauriInvoke } from './core';\ntauriInvoke('save_case_cmd', {})"),
+    [],
+  );
+  assert.deepEqual(
+    checkBoundaries('src/App.tsx', "import { isTauriEnv } from './services/tauri/core'"),
+    [],
+  );
+  assert.deepEqual(
+    checkBoundaries('src/App.tsx', "import type { tauriInvoke } from './services/tauri/core'"),
+    [],
+  );
+});
+
 test('only the workspace may use the document storage bridge', () => {
   assert.equal(checkBoundaries('src/workspace/useCaseWorkspace.ts', "import { saveCaseSafe } from '../services/tauri/save'").length, 0);
   assert.equal(checkBoundaries('src/App.tsx', "import { readSettingsSafe } from './services/tauri/settings'").length, 0);

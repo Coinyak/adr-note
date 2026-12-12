@@ -57,6 +57,56 @@ describe('usePhiGate', () => {
     });
   });
 
+  test('sendChatRequest returns null when the user rejects the plain-chat confirmation', async () => {
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe');
+    const { result } = renderHook(() => usePhiGate({ llmConfig: cloudLlmConfig, providerStatuses: [] }));
+
+    let request!: ReturnType<typeof result.current.sendChatRequest>;
+    act(() => {
+      request = result.current.sendChatRequest({
+        actionLabel: '채팅 요청',
+        systemPrompt: '합성 시스템',
+        userPrompt: '합성 요청',
+        patientNames: ['합성환자'],
+        injectStreamReviewBrief: false,
+      });
+    });
+    expect(result.current.pendingPhiConfirm).not.toBeNull();
+    await act(async () => {
+      result.current.resolvePhiConfirmation({ proceed: false, extraMaskTerms: [] });
+      await expect(request).resolves.toBeNull();
+    });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  test('sendChatRequest forwards the approved mask terms once', async () => {
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: { reply: '합성 답변', providerUsed: 'openai', phiMasked: true },
+    });
+    const { result } = renderHook(() => usePhiGate({ llmConfig: cloudLlmConfig, providerStatuses: [] }));
+
+    let request!: ReturnType<typeof result.current.sendChatRequest>;
+    act(() => {
+      request = result.current.sendChatRequest({
+        actionLabel: '채팅 요청',
+        systemPrompt: '합성 시스템',
+        userPrompt: '합성 요청',
+        patientNames: [],
+        reasoningEffort: 'low',
+        injectStreamReviewBrief: false,
+      });
+    });
+    await act(async () => {
+      result.current.resolvePhiConfirmation({ proceed: true, extraMaskTerms: ['합성어'] });
+      await request;
+    });
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      config: expect.objectContaining({ reasoningEffort: 'low' }),
+      extraMaskTerms: ['합성어'],
+    }));
+  });
+
   test('forwards extra mask terms when the modal approves the send', async () => {
     const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue(okReply);
     const { result } = renderHook(() => usePhiGate({ llmConfig: cloudLlmConfig, providerStatuses: [] }));
