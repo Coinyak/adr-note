@@ -3,12 +3,21 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { validateArea, checkBoundaries, checkTimers, checkComments, checkClaudeMd, checkSkillSync } from './quality.mjs';
+import { areas, validateArea, checkBoundaries, checkTimers, checkComments, checkClaudeMd, checkSkillSync } from './quality.mjs';
 
 test('quick rejects unknown, stale, and empty targets', () => {
   assert.throws(() => validateArea('unknown', {}, () => true), /unknown/i);
   assert.throws(() => validateArea('writing', { writing: { tests: ['missing.test.ts'], evidence: 'writing' } }, () => false), /missing/i);
   assert.throws(() => validateArea('writing', { writing: { tests: [], evidence: 'writing' } }, () => true), /at least one/i);
+});
+
+test('quick privacy keeps the actual-recipient gate and fallback targets', () => {
+  for (const name of ['phiGate', 'phiGateIntegration', 'llmFallback']) {
+    assert.ok(
+      areas.privacy.tests.some((file) => file.endsWith(`/${name}.test.ts`)),
+      `privacy is missing ${name}`,
+    );
+  }
 });
 
 test('boundary checks reject runtime static and dynamic imports but permit type-only imports', () => {
