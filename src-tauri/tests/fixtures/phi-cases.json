@@ -6,35 +6,22 @@
       "patientNames": [],
       "extraTerms": [],
       "structuredTerms": [
-        {
-          "category": "reg",
-          "value": "AB123456"
-        }
+        { "category": "reg", "value": "AB123456" }
       ],
       "expectedShape": "등록번호 [REG] / ID[REG]",
-      "mustNotContain": [
-        "AB123456"
-      ],
-      "mustContain": [
-        "ID"
-      ],
+      "mustNotContain": ["AB123456"],
+      "mustContain": ["ID"],
       "restore": true
     },
     {
       "name": "manual extra word keeps the ASCII word boundary",
       "text": "등록번호 AB123456 / IDAB123456",
       "patientNames": [],
-      "extraTerms": [
-        "AB123456"
-      ],
+      "extraTerms": ["AB123456"],
       "structuredTerms": [],
       "expectedShape": "등록번호 [MASK] / IDAB123456",
-      "mustNotContain": [
-        "등록번호 AB123456"
-      ],
-      "mustContain": [
-        "IDAB123456"
-      ],
+      "mustNotContain": ["등록번호 AB123456"],
+      "mustContain": ["IDAB123456"],
       "restore": true
     },
     {
@@ -44,9 +31,7 @@
       "extraTerms": [],
       "structuredTerms": [],
       "expectedShape": "주민번호 [RRN]",
-      "mustNotContain": [
-        "９００１０１-５１２３４５６"
-      ],
+      "mustNotContain": ["９００１０１-５１２３４５６"],
       "mustContain": [],
       "restore": true
     },
@@ -56,18 +41,11 @@
       "patientNames": [],
       "extraTerms": [],
       "structuredTerms": [
-        {
-          "category": "dob",
-          "value": "1970-01-01"
-        }
+        { "category": "dob", "value": "1970-01-01" }
       ],
       "expectedShape": "생년월일: [DOB]\n투약일: 1970-01-01",
-      "mustNotContain": [
-        "생년월일: 1970-01-01"
-      ],
-      "mustContain": [
-        "투약일: 1970-01-01"
-      ],
+      "mustNotContain": ["생년월일: 1970-01-01"],
+      "mustContain": ["투약일: 1970-01-01"],
       "restore": true
     },
     {
@@ -76,19 +54,11 @@
       "patientNames": [],
       "extraTerms": [],
       "structuredTerms": [
-        {
-          "category": "reg",
-          "value": "12345678"
-        }
+        { "category": "reg", "value": "12345678" }
       ],
       "expectedShape": "등록번호: [REG]\nPMID: 12345678\nISSN 1234-5678",
-      "mustNotContain": [
-        "등록번호: 12345678"
-      ],
-      "mustContain": [
-        "PMID: 12345678",
-        "ISSN 1234-5678"
-      ],
+      "mustNotContain": ["등록번호: 12345678"],
+      "mustContain": ["PMID: 12345678", "ISSN 1234-5678"],
       "restore": true
     },
     {
@@ -97,34 +67,22 @@
       "patientNames": [],
       "extraTerms": [],
       "structuredTerms": [
-        {
-          "category": "reg",
-          "value": "1000"
-        }
+        { "category": "reg", "value": "1000" }
       ],
       "expectedShape": "등록번호: [REG]\n용량 1000 mg",
-      "mustNotContain": [
-        "등록번호: 1000"
-      ],
-      "mustContain": [
-        "용량 1000 mg"
-      ],
+      "mustNotContain": ["등록번호: 1000"],
+      "mustContain": ["용량 1000 mg"],
       "restore": true
     },
     {
       "name": "existing token in the source text is not reused",
       "text": "원문 [MASK_1], 등록번호 AB123456",
       "patientNames": [],
-      "extraTerms": [
-        "AB123456"
-      ],
+      "extraTerms": ["AB123456"],
       "structuredTerms": [],
       "expectedShape": "원문 [MASK_1], 등록번호 [MASK]",
       "mustNotContain": [],
-      "mustContain": [
-        "[MASK_1]",
-        "[MASK_2]"
-      ],
+      "mustContain": ["[MASK_1]", "[MASK_2]"],
       "restore": true
     },
     {
@@ -134,11 +92,7 @@
       "extraTerms": [],
       "structuredTerms": [],
       "expectedShape": "수진번호: [REG]\n등록 번호 [REG]\nChart No: [REG]",
-      "mustNotContain": [
-        "12345678",
-        "1234-5678",
-        "A1234567"
-      ],
+      "mustNotContain": ["12345678", "1234-5678", "A1234567"],
       "mustContain": [],
       "restore": true
     },
@@ -148,23 +102,12 @@
       "patientNames": [],
       "extraTerms": [],
       "structuredTerms": [
-        {
-          "category": "address",
-          "value": "서울시 합성구 123"
-        },
-        {
-          "category": "phone",
-          "value": "010-1234-5678"
-        }
+        { "category": "address", "value": "서울시 합성구 123" },
+        { "category": "phone", "value": "010-1234-5678" }
       ],
       "expectedShape": "주소: [ADDRESS] 연락처 [PHONE]",
-      "mustNotContain": [
-        "서울시 합성구 123",
-        "010-1234-5678"
-      ],
-      "mustContain": [
-        "연락처"
-      ],
+      "mustNotContain": ["서울시 합성구 123", "010-1234-5678"],
+      "mustContain": ["연락처"],
       "restore": true
     },
     {
@@ -174,11 +117,7 @@
       "extraTerms": [],
       "structuredTerms": [],
       "expectedShape": "연락처 [PHONE], [PHONE], [PHONE]",
-      "mustNotContain": [
-        "+82 10-1234-5678",
-        "(02) 1234-5678",
-        "050-1234-5678"
-      ],
+      "mustNotContain": ["+82 10-1234-5678", "(02) 1234-5678", "050-1234-5678"],
       "mustContain": [],
       "restore": true
     },
@@ -189,11 +128,7 @@
       "extraTerms": [],
       "structuredTerms": [],
       "expectedShape": "보호자: [PATIENT]\n환자명: [PATIENT]\nGuardian: [PATIENT]",
-      "mustNotContain": [
-        "Jane Doe",
-        "김철수",
-        "John Smith"
-      ],
+      "mustNotContain": ["Jane Doe", "김철수", "John Smith"],
       "mustContain": [],
       "restore": true
     },
@@ -203,24 +138,12 @@
       "patientNames": [],
       "extraTerms": [],
       "structuredTerms": [
-        {
-          "category": "reg",
-          "value": "1000"
-        },
-        {
-          "category": "reg",
-          "value": "10001234"
-        }
+        { "category": "reg", "value": "1000" },
+        { "category": "reg", "value": "10001234" }
       ],
       "expectedShape": "등록번호: [REG]\n차트번호: [REG]",
-      "mustNotContain": [
-        "10001234",
-        "등록번호: 1000"
-      ],
-      "mustContain": [
-        "등록번호: [REG",
-        "차트번호: [REG"
-      ],
+      "mustNotContain": ["10001234", "등록번호: 1000"],
+      "mustContain": ["등록번호: [REG", "차트번호: [REG"],
       "restore": true
     },
     {
@@ -229,24 +152,12 @@
       "patientNames": [],
       "extraTerms": [],
       "structuredTerms": [
-        {
-          "category": "reg",
-          "value": "AB123"
-        },
-        {
-          "category": "reg",
-          "value": "AB123456"
-        }
+        { "category": "reg", "value": "AB123" },
+        { "category": "reg", "value": "AB123456" }
       ],
       "expectedShape": "차트번호: [REG]\n등록번호: [REG]",
-      "mustNotContain": [
-        "AB123456",
-        "등록번호: AB123"
-      ],
-      "mustContain": [
-        "차트번호: [REG",
-        "등록번호: [REG"
-      ],
+      "mustNotContain": ["AB123456", "등록번호: AB123"],
+      "mustContain": ["차트번호: [REG", "등록번호: [REG"],
       "restore": true
     },
     {
@@ -256,12 +167,8 @@
       "extraTerms": [],
       "structuredTerms": [],
       "expectedShape": "가나１A [REG]",
-      "mustNotContain": [
-        "1234-5678"
-      ],
-      "mustContain": [
-        "가나１A"
-      ],
+      "mustNotContain": ["1234-5678"],
+      "mustContain": ["가나１A"],
       "restore": true
     },
     {
@@ -270,18 +177,11 @@
       "patientNames": [],
       "extraTerms": [],
       "structuredTerms": [
-        {
-          "category": "dob",
-          "value": "1970-01-01"
-        }
+        { "category": "dob", "value": "1970-01-01" }
       ],
       "expectedShape": "출생: [DOB]\n투약일: １９７０-０１-０１",
-      "mustNotContain": [
-        "출생: １９７０-０１-０１"
-      ],
-      "mustContain": [
-        "투약일: １９７０-０１-０１"
-      ],
+      "mustNotContain": ["출생: １９７０-０１-０１"],
+      "mustContain": ["투약일: １９７０-０１-０１"],
       "restore": true
     },
     {
@@ -292,9 +192,7 @@
       "structuredTerms": [],
       "expectedShape": "주소:\n발진이 호전됨",
       "mustNotContain": [],
-      "mustContain": [
-        "주소:\n발진이 호전됨"
-      ],
+      "mustContain": ["주소:\n발진이 호전됨"],
       "restore": true
     },
     {
@@ -303,19 +201,11 @@
       "patientNames": [],
       "extraTerms": [],
       "structuredTerms": [
-        {
-          "category": "reg",
-          "value": "A1"
-        }
+        { "category": "reg", "value": "A1" }
       ],
       "expectedShape": "HbA1c 7.2, LAB 수치, 등록번호: [REG]",
-      "mustNotContain": [
-        "등록번호: A1"
-      ],
-      "mustContain": [
-        "HbA1c",
-        "LAB"
-      ],
+      "mustNotContain": ["등록번호: A1"],
+      "mustContain": ["HbA1c", "LAB"],
       "restore": true
     },
     {
@@ -324,18 +214,11 @@
       "patientNames": [],
       "extraTerms": [],
       "structuredTerms": [
-        {
-          "category": "reg",
-          "value": "PATIENT"
-        }
+        { "category": "reg", "value": "PATIENT" }
       ],
       "expectedShape": "환자명: [PATIENT_1]\n등록번호: [REG]",
-      "mustNotContain": [
-        "[[REG"
-      ],
-      "mustContain": [
-        "환자명: [PATIENT_1]"
-      ],
+      "mustNotContain": ["[[REG"],
+      "mustContain": ["환자명: [PATIENT_1]"],
       "restore": true
     },
     {
@@ -344,18 +227,11 @@
       "patientNames": [],
       "extraTerms": [],
       "structuredTerms": [
-        {
-          "category": "reg",
-          "value": "PROMPT"
-        }
+        { "category": "reg", "value": "PROMPT" }
       ],
       "expectedShape": "<<<ADR_NOTE_PROMPT_SPLIT>>>\n등록번호: [REG]",
-      "mustNotContain": [
-        "<<<ADR_NOTE_[REG"
-      ],
-      "mustContain": [
-        "<<<ADR_NOTE_PROMPT_SPLIT>>>"
-      ],
+      "mustNotContain": ["<<<ADR_NOTE_[REG"],
+      "mustContain": ["<<<ADR_NOTE_PROMPT_SPLIT>>>"],
       "restore": true
     },
     {
@@ -364,23 +240,12 @@
       "patientNames": [],
       "extraTerms": [],
       "structuredTerms": [
-        {
-          "category": "address",
-          "value": "서울시 합성구 123"
-        },
-        {
-          "category": "phone",
-          "value": "010-1234-5678"
-        }
+        { "category": "address", "value": "서울시 합성구 123" },
+        { "category": "phone", "value": "010-1234-5678" }
       ],
       "expectedShape": "주소: [ADDRESS]\n연락처: [PHONE]\n[ADDRESS] 재방문",
-      "mustNotContain": [
-        "서울시 합성구 １２３",
-        "서울시 합성구 123 재방문"
-      ],
-      "mustContain": [
-        "재방문"
-      ],
+      "mustNotContain": ["서울시 합성구 １２３", "서울시 합성구 123 재방문"],
+      "mustContain": ["재방문"],
       "restore": true
     },
     {
@@ -390,9 +255,7 @@
       "extraTerms": [],
       "structuredTerms": [],
       "expectedShape": "주소: [ADDRESS]",
-      "mustNotContain": [
-        "[우편번호]"
-      ],
+      "mustNotContain": ["[우편번호]"],
       "mustContain": [],
       "restore": true
     },
@@ -402,22 +265,12 @@
       "patientNames": [],
       "extraTerms": [],
       "structuredTerms": [
-        {
-          "category": "reg",
-          "value": "1000"
-        },
-        {
-          "category": "reg",
-          "value": "123456"
-        }
+        { "category": "reg", "value": "1000" },
+        { "category": "reg", "value": "123456" }
       ],
       "expectedShape": "등록번호 : [REG]\n123456정 복용",
-      "mustNotContain": [
-        "등록번호 : 1000"
-      ],
-      "mustContain": [
-        "123456정 복용"
-      ],
+      "mustNotContain": ["등록번호 : 1000"],
+      "mustContain": ["123456정 복용"],
       "restore": true
     },
     {
@@ -426,24 +279,12 @@
       "patientNames": [],
       "extraTerms": [],
       "structuredTerms": [
-        {
-          "category": "reg",
-          "value": "10001234"
-        },
-        {
-          "category": "reg",
-          "value": "1000"
-        }
+        { "category": "reg", "value": "10001234" },
+        { "category": "reg", "value": "1000" }
       ],
       "expectedShape": "등록번호: [REG]\n차트번호: [REG]",
-      "mustNotContain": [
-        "10001234",
-        "등록번호: 1000"
-      ],
-      "mustContain": [
-        "등록번호: [REG",
-        "차트번호: [REG"
-      ],
+      "mustNotContain": ["10001234", "등록번호: 1000"],
+      "mustContain": ["등록번호: [REG", "차트번호: [REG"],
       "restore": true
     }
   ]
