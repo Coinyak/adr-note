@@ -1,6 +1,6 @@
 import type { AdrCase, MeddraTag } from '../types/adr';
 import { getMeddraStatusSafe, searchMeddraSafe, type MeddraSearchHit, type MeddraStatus } from '../services/tauriBridge';
-import { extractMeddraLookupTerms, type LocalChatAction } from '../utils/chatActions';
+import { extractMeddraLookupTerms, type LocalChatAction } from '../domain/chatActions';
 
 const normalize = (value: string) => value.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
 /** 공백 차이(`호중구감소증` ↔ `호중구 감소증`)를 같은 표기로 비교하기 위한 키. */

@@ -24,7 +24,7 @@ import {
   rebaseFixesForDetailEdit,
   undoFixAtOffset,
   undoFixAtOffsetResult,
-} from '../utils/adrUpdate';
+} from '../domain/adrUpdate';
 
 test('서로 다른 체중은 확인을 요청하고 기존 값을 유지한다', () => {
   const c = { ...createBlankCase(), detail: '체중 68 kg', meta: [{ k: '체중', v: '70 kg' }] };

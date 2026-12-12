@@ -1,6 +1,6 @@
 import type { AdrCase, EditQuestionItem, FixSuggestion, StructuredProposal, QuestionsStatus } from '../types/adr';
 import type { sendLlmChatSafe } from '../services/tauriBridge';
-import type { ParseAdrUpdateResult } from '../utils/adrUpdate';
+import type { ParseAdrUpdateResult } from '../domain/adrUpdate';
 import { collectPatientNames } from '../utils/phiMask';
 import { buildAiProofreading, buildLocalProofreading } from './proofreading';
 

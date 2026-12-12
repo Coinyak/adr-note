@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { sendLlmChatSafe, type LlmAttemptInfo } from '../services/tauriBridge';
 import type { LlmConfig, ProviderStatus, StructuredPhiTerm } from '../types/adr';
-import { parseAdrUpdateResponse } from '../utils/adrUpdate';
+import { parseAdrUpdateResponse } from '../domain/adrUpdate';
 import { PROVIDER_GROUP_META } from '../utils/llmModels';
 import {
   isCloudPhiConfirmNeeded,

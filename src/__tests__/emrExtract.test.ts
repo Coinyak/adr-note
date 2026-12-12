@@ -10,7 +10,7 @@ import {
   applySwitchDrugConcomGuardrail,
   hasExplicitLastDoseDate,
 } from '../utils/clinicalRowGuardrails';
-import { buildStructuredProposals } from '../utils/adrUpdate';
+import { buildStructuredProposals } from '../domain/adrUpdate';
 import { createBlankCase } from '../data/seedCases';
 import { buildA4WritingSystemPrompt, DEFAULT_WRITING_SETTINGS } from '../utils/a4Writing';
 import { generateWritingDraft } from '../workspace/writingDraft';

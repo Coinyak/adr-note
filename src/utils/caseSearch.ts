@@ -1,5 +1,5 @@
 import type { AdrCase } from '../types/adr';
-import { getDerivedDrug } from './adrUpdate';
+import { getDerivedDrug } from '../domain/adrUpdate';
 
 /** The visible document fields searched by the home library. */
 export function caseSearchHaystack(item: AdrCase): string {

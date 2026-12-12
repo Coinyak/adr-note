@@ -13,7 +13,7 @@ import type {
   StructuredProposal,
   WorkflowStep,
 } from '../types/adr';
-import { shortNaranjoScore, shortWhoLabel } from '../utils/evalChecklist';
+import { shortNaranjoScore, shortWhoLabel } from '../domain/evalChecklist';
 import {
   getActiveEvaluationProfile,
   getEvaluationSelectionValue,
@@ -21,7 +21,7 @@ import {
   PROFILE_SELECT_PREFIX,
 } from '../utils/reportConfig';
 import { detectForbiddenAbbrsLocal, formatMeddraKoCode } from '../utils/ruleEngine';
-import { groupTimelineEvents, isConfirmOnlyProposal, parseTimelineTime, timelineForDisplay } from '../utils/adrUpdate';
+import { groupTimelineEvents, isConfirmOnlyProposal, parseTimelineTime, timelineForDisplay } from '../domain/adrUpdate';
 import { Mascot } from './Mascot';
 import { NaranjoItemList, PairEvalGrid } from './PairEvalDetail';
 import type { CitationAuditStatus, KaersAuditStatus, TimelineEvent } from '../types/adr';

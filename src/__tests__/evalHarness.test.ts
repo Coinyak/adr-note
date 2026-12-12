@@ -8,7 +8,7 @@ import {
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import { buildReportSystemPrompt } from '../utils/chatPrompt';
 import { assessAiCausalityUpgrade, checkUnverifiedClinicalClaims } from '../utils/clinicalInvariants';
-import { deriveClinicalFacts, evaluateFactsLocalFallback } from '../utils/evalChecklist';
+import { deriveClinicalFacts, evaluateFactsLocalFallback } from '../domain/evalChecklist';
 import { validateStyleOnlyRewrite } from '../utils/opinionStyle';
 
 describe('Promptfoo assertions & synthetic clinical eval harness', () => {

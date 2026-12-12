@@ -35,7 +35,7 @@ ADR Note의 본질(“개별 ADR 사례 평가를 돕는 객관적 보조 도구
 
 - **자동 수정 금지 (Audit-only 원칙)**: 인용 감사 결과(`mismatch`, `fabricated`)나 문헌 근거를 이유로 사용자가 작성한 `detail`, `opinion`, 인용 문자열을 앱이 임의로 교체하거나 삭제하지 않는다.
 - **기존 평가·안전 가드 보존**:
-  - Rust/TS 규칙 평가 엔진([causality.rs](../../../src-tauri/src/clinical/causality.rs), [evalChecklist.ts](../../../src/utils/evalChecklist.ts))과 수동 잠금(`locked`) 항목 보존을 그대로 유지한다.
+  - Rust/TS 규칙 평가 엔진([causality.rs](../../../src-tauri/src/clinical/causality.rs), [evalChecklist.ts](../../../src/domain/evalChecklist.ts))과 수동 잠금(`locked`) 항목 보존을 그대로 유지한다.
   - 다건 이상반응의 쌍별 평가 분리, `detail` 불변성, `reportSplit`/`symptomGroups` 확인 카드 수락 원칙([workspace.md](../../development-wiki/workspace.md))을 유지한다.
   - 리뷰 경합 방지 스냅샷(`computeReviewHash`, `evalSummary`, `pendingProposals`, `evidence`, `reviewRequestSeq`, `evaluationWorkSeq`)을 그대로 유지한다.
 - **하위 호환성**: 기존 저장 문서 JSON에 신규 필드가 없어도 정상 열람·편집되어야 한다(신규 필드는 모두 optional).
@@ -185,4 +185,4 @@ export interface CitationAuditItem {
 ## 7. 후속 작업 순서 (이번 스펙 이후)
 
 1. **2순위 — 오프라인 PHI 비식별화 보강 ([phi.rs](../../../src-tauri/src/clinical/phi.rs))**: 병원별 6~10자리 병록번호, 생년월일·이메일·보고자 실명 패턴 보강 및 클라우드 LLM 전송 전 마스킹 대상 확인 UI.
-2. **3순위 — KAERS / ICH E2B(R3) 보고 완성도 감사 ([evalChecklist.ts](../../../src/utils/evalChecklist.ts))**: 제출 전 필수·권고 항목별 `PRESENT / PARTIAL / MISSING` 상태와 원문 근거 위치 안내 카드.
+2. **3순위 — KAERS / ICH E2B(R3) 보고 완성도 감사 ([evalChecklist.ts](../../../src/domain/evalChecklist.ts))**: 제출 전 필수·권고 항목별 `PRESENT / PARTIAL / MISSING` 상태와 원문 근거 위치 안내 카드.

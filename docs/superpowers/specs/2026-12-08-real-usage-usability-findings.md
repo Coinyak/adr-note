@@ -39,7 +39,7 @@
   - `REPORT_ACTION_RE`에 `정리|요약|수정|반영|작성|평가해|판정` 등이 포함되어 있고, 160자 초과 메시지는 무조건 `report`가 된다.
 - `src/utils/medicalSources.ts:30-44`
   - `isMedicalQuestion`은 `...정리해줘/요약해줘/검토해줘/작성해줘` 형태를 의학 질문에서 제외한다. 그래서 “요약해줘”가 붙은 질문은 의학 질문 보호를 받지 못한다.
-- `src/utils/chatActions.ts:11-41`
+- `src/domain/chatActions.ts:11-41`
   - 모호한 정리 요청을 잡는 선택 카드는 `이거·이 보고서` 같은 좁은 대상 + `정리|요약|초안|다듬|작성` + 80자 이하일 때만 동작한다. `지금까지 대화 내용`, `현재 보고서`, `이 환자 케이스` 같은 표현은 빠진다.
 - `src/workspace/useAiWorkflow.ts:1146-1155`
   - `medicalQuestion`이 아니면 `classifyChatIntent` 결과를 따르고, `report`면 현재 `chatScope`(쓰기/첨삭/리뷰)에 해당하는 무거운 작업을 실행한다.

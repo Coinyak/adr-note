@@ -11,7 +11,7 @@ import {
   evaluateFactsLocalFallback,
   extractWhoKey,
   mergeLockedChecklistItems,
-} from '../utils/evalChecklist';
+} from '../domain/evalChecklist';
 
 /**
  * 이상반응 각 행을 대응 의심약과 짝지어 쌍별 등급을 계산한다.
