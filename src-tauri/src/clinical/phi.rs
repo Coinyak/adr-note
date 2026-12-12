@@ -72,11 +72,9 @@ static RE_LABELED_MRN: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 static RE_STANDALONE_REG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{4}-\d{4}").unwrap());
-static RE_LABELED_ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
-    // A short Hangul prefix covers compound labels such as 배송주소 or
-    // 도로명주소 without letting the scan backtrack over long Hangul runs.
-    Regex::new(r"(?i)(?:[가-힣]{0,8}(?:주소|거주지)|Address)[ \t]*[:：=][ \t]*").unwrap()
-});
+static RE_ADDRESS_LABEL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)(?:주소|거주지|Address)").unwrap());
+const CONFIRMED_COMPOUND_ADDRESS_LABELS: &[&str] = &["배송주소", "도로명주소"];
 static RE_LABELED_PATIENT_EXPLICIT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?:Patient\s*Name|환자\s*이름|환자\s*(?:성명|명)|성명|보호자\s*(?:명|성명|이름)?|Guardian(?:\s*Name)?)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})").unwrap()
 });
@@ -399,6 +397,57 @@ fn preceded_by_any_label(text: &str, start: usize, labels: &[&str]) -> bool {
     labels.iter().any(|label| before.ends_with(&label.to_lowercase()))
 }
 
+/// Where the value starts after a core address label and its `:`/`=` separator.
+fn address_value_start(text: &str, label_end: usize) -> Option<usize> {
+    let mut idx = label_end;
+    while idx < text.len() && matches!(text.as_bytes()[idx], b' ' | b'\t') {
+        idx += 1;
+    }
+    let separator = text.get(idx..)?.chars().next()?;
+    if !matches!(separator, ':' | '：' | '=') {
+        return None;
+    }
+    idx += separator.len_utf8();
+    while idx < text.len() && matches!(text.as_bytes()[idx], b' ' | b'\t') {
+        idx += 1;
+    }
+    Some(idx)
+}
+
+/// After a clear field separator the whole Hangul run belongs to the label
+/// (환자보호자우편물수령주소). Without a separator only a confirmed compound
+/// label may claim a prefix; any other preceding Hangul stays in the address
+/// value and is masked, so an ambiguous prefix is never left exposed.
+fn resolve_address_label_start(text: &str, core_start: usize, core_end: usize) -> usize {
+    let mut run_start = core_start;
+    while run_start > 0 {
+        let prev = text[..run_start].chars().next_back().unwrap();
+        if !('가'..='힣').contains(&prev) {
+            break;
+        }
+        run_start -= prev.len_utf8();
+    }
+    if run_start == core_start {
+        return core_start;
+    }
+    let before = text[..run_start].trim_end_matches([' ', '\t']);
+    if before
+        .chars()
+        .next_back()
+        .is_some_and(|ch| matches!(ch, '/' | ',' | ';' | '|'))
+    {
+        return run_start;
+    }
+    for label in CONFIRMED_COMPOUND_ADDRESS_LABELS {
+        if let Some(label_start) = core_end.checked_sub(label.len()) {
+            if label_start >= run_start && text.get(label_start..core_end) == Some(*label) {
+                return label_start;
+            }
+        }
+    }
+    core_start
+}
+
 static RE_CONTEXT_BEFORE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?:PMID|ISSN|ISBN|DOI|로트|Lot)\s*[:：=#]?\s*$").unwrap()
 });
@@ -707,14 +756,33 @@ impl MaskState {
         let mut ranges = Vec::new();
         // Collect every label against one snapshot before replacing any of them.
         // Replacing per label would shift the offsets of the following ones.
-        let labels: Vec<(usize, usize)> = RE_LABELED_ADDRESS
+        let labels: Vec<(usize, usize)> = RE_ADDRESS_LABEL
             .find_iter(&normalized.text)
-            .map(|found| (found.start(), found.end()))
+            .filter_map(|found| {
+                let core_start = found.start();
+                let core_end = found.end();
+                let value_start = address_value_start(&normalized.text, core_end)?;
+                Some((
+                    resolve_address_label_start(&normalized.text, core_start, core_end),
+                    value_start,
+                ))
+            })
             .collect();
+        let mut next_newline = normalized.text.find('\n');
         for (idx, &(_, value_start)) in labels.iter().enumerate() {
-            let line_end = normalized.text[value_start..]
-                .find('\n')
-                .map_or(normalized.text.len(), |offset| value_start + offset);
+            // Labels are ordered, so the next newline only moves forward.
+            while let Some(newline) = next_newline {
+                if newline >= value_start {
+                    break;
+                }
+                let search_from = newline + 1;
+                next_newline = normalized
+                    .text
+                    .get(search_from..)
+                    .and_then(|rest| rest.find('\n'))
+                    .map(|offset| search_from + offset);
+            }
+            let line_end = next_newline.unwrap_or(normalized.text.len());
             // The value ends at the next field or at the next address label on
             // the same line, whichever comes first. Both bounds come from the
             // same label positions so consecutive and compound labels agree.
@@ -1215,6 +1283,123 @@ mod tests {
             assert!(!without_tokens.contains(']'), "{label}: {}", result.masked_text);
             assert_eq!(unmask_phi(&result.masked_text, &result.tokens), text, "{label}");
         }
+    }
+
+    #[test]
+    fn address_boundary_combinations_separate_values_from_confirmed_labels() {
+        let cases = [
+            (
+                "no separator",
+                "주소: 가상시합성동거주지: 모의시 예제로 34 / 투약량: 50mg",
+                "주소: [ADDRESS]거주지: [ADDRESS] / 투약량: 50mg",
+            ),
+            (
+                "a space",
+                "주소: 가상시 합성동 거주지: 모의시 예제로 34 / 투약량: 50mg",
+                "주소: [ADDRESS] 거주지: [ADDRESS] / 투약량: 50mg",
+            ),
+            (
+                "a tab",
+                "주소: 가상시 합성동\t거주지: 모의시 예제로 34 / 투약량: 50mg",
+                "주소: [ADDRESS]\t거주지: [ADDRESS] / 투약량: 50mg",
+            ),
+            (
+                "a slash",
+                "주소: 가상시 합성동/거주지: 모의시 예제로 34 / 투약량: 50mg",
+                "주소: [ADDRESS]/거주지: [ADDRESS] / 투약량: 50mg",
+            ),
+            (
+                "a comma",
+                "주소: 가상시 합성동,거주지: 모의시 예제로 34 / 투약량: 50mg",
+                "주소: [ADDRESS],거주지: [ADDRESS] / 투약량: 50mg",
+            ),
+            (
+                "a semicolon",
+                "주소: 가상시 합성동;거주지: 모의시 예제로 34 / 투약량: 50mg",
+                "주소: [ADDRESS];거주지: [ADDRESS] / 투약량: 50mg",
+            ),
+            (
+                "a vertical bar",
+                "주소: 가상시 합성동|거주지: 모의시 예제로 34 / 투약량: 50mg",
+                "주소: [ADDRESS]|거주지: [ADDRESS] / 투약량: 50mg",
+            ),
+        ];
+        for (label, text, expected) in cases {
+            let result = mask_phi_with_terms(text, &[], &[], &[]);
+            let mut shape = result.masked_text.clone();
+            for item in &result.items {
+                shape = shape.replace(&item.token, &format!("[{}]", item.category.to_uppercase()));
+            }
+            assert_eq!(shape, expected, "{label}");
+            for leaked in ["가상시", "합성동", "모의시", "예제로"] {
+                assert!(
+                    !result.masked_text.contains(leaked),
+                    "{label}: leaked {leaked} in {}",
+                    result.masked_text
+                );
+            }
+            assert!(result.masked_text.contains("/ 투약량: 50mg"), "{label}");
+            assert_eq!(unmask_phi(&result.masked_text, &result.tokens), text, "{label}");
+        }
+    }
+
+    #[test]
+    fn separated_long_compound_labels_stay_intact() {
+        for label in [
+            "가나다라마바사주소",
+            "가나다라마바사아주소",
+            "가나다라마바사아자주소",
+            "가나다라마바사아자차주소",
+        ] {
+            let text = format!("주소: 가상시 합성로 12 / {label}: 모의시 예제로 34 / 투약량: 50mg");
+            let result = mask_phi_with_terms(&text, &[], &[], &[]);
+            assert!(
+                result.masked_text.contains(&format!(" / {label}: ")),
+                "{label}: {}",
+                result.masked_text
+            );
+            assert!(!result.masked_text.contains("모의시"), "{label}: {}", result.masked_text);
+            assert!(!result.masked_text.contains("예제로"), "{label}");
+            assert!(result.masked_text.contains("/ 투약량: 50mg"), "{label}");
+            assert_eq!(unmask_phi(&result.masked_text, &result.tokens), text, "{label}");
+        }
+    }
+
+    #[test]
+    fn separators_before_crlf_stay_outside_the_address_token() {
+        for separator in ['/', ',', ';', '|'] {
+            let text = format!(
+                "주소: 가상시 합성로 12{separator}\r\n거주지: 모의시 예제로 34 / 투약량: 50mg"
+            );
+            let result = mask_phi_with_terms(&text, &[], &[], &[]);
+            assert!(
+                result.masked_text.contains(&format!("{separator}\r\n거주지: ")),
+                "{separator}: {}",
+                result.masked_text
+            );
+            assert!(!result.masked_text.contains("가상시"), "{separator}");
+            assert!(!result.masked_text.contains("모의시"), "{separator}");
+            assert!(result.masked_text.contains("/ 투약량: 50mg"), "{separator}");
+            assert_eq!(unmask_phi(&result.masked_text, &result.tokens), text, "{separator}");
+        }
+    }
+
+    #[test]
+    fn glued_labels_keep_existing_tokens_and_full_width_units() {
+        let text = "주소: [ADDRESS_1] 합성동거주지: 모의시 예제로 34 １０１동 ２０２호 / 투약량: 50mg";
+        let result = mask_phi_with_terms(text, &[], &[], &[]);
+        assert!(result.masked_text.contains("[ADDRESS_1]"));
+        assert!(!result.tokens.contains_key("[ADDRESS_1]"));
+        for leaked in ["합성동", "모의시", "예제로", "１０１동", "２０２호"] {
+            assert!(
+                !result.masked_text.contains(leaked),
+                "leaked {leaked} in {}",
+                result.masked_text
+            );
+        }
+        assert!(result.masked_text.contains("거주지: "));
+        assert!(result.masked_text.contains(" / 투약량: 50mg"));
+        assert_eq!(unmask_phi(&result.masked_text, &result.tokens), text);
     }
 
     #[test]
