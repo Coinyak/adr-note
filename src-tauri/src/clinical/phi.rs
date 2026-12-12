@@ -73,7 +73,9 @@ static RE_LABELED_MRN: LazyLock<Regex> = LazyLock::new(|| {
 });
 static RE_STANDALONE_REG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{4}-\d{4}").unwrap());
 static RE_LABELED_ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(?:[가-힣]*(?:주소|거주지)|Address)[ \t]*[:：=][ \t]*").unwrap()
+    // A short Hangul prefix covers compound labels such as 배송주소 or
+    // 도로명주소 without letting the scan backtrack over long Hangul runs.
+    Regex::new(r"(?i)(?:[가-힣]{0,8}(?:주소|거주지)|Address)[ \t]*[:：=][ \t]*").unwrap()
 });
 static RE_LABELED_PATIENT_EXPLICIT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?:Patient\s*Name|환자\s*이름|환자\s*(?:성명|명)|성명|보호자\s*(?:명|성명|이름)?|Guardian(?:\s*Name)?)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})").unwrap()
