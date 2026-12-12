@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import phiFixture from '../../src-tauri/tests/fixtures/phi-cases.json';
 import {
   collectPatientNames,
@@ -7,6 +7,10 @@ import {
   previewPhiMaskLocal,
   unmaskPhiLocal,
 } from '../utils/phiMask';
+import { previewPhiMaskSafe } from '../services/tauriBridge';
+
+const mockInvoke = vi.hoisted(() => vi.fn());
+vi.mock('@tauri-apps/api/core', () => ({ invoke: mockInvoke }));
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import { buildReportSystemPrompt } from '../utils/chatPrompt';
 import type { LlmConfig, ProviderStatus } from '../types/adr';
@@ -299,6 +303,84 @@ describe('phiMask offline de-identification', () => {
     }
     expect(result.maskedText).toContain('/ 투약량: 50mg');
     expect(unmaskPhiLocal(result.maskedText, result.tokens)).toBe(combined);
+  });
+
+  test.each([
+    {
+      label: 'slashes',
+      user: '주소: 가상시 합성로 12 / 연락처: 010-0000-0000 / 거주지: 모의시 예제로 34 101동 202호 / 투약량: 50mg',
+      kept: [' / 연락처: ', ' / 거주지: ', ' / 투약량: 50mg'],
+    },
+    {
+      label: 'commas',
+      user: '주소: 가상시 합성로 12, 연락처: 010-0000-0000, 거주지: 모의시 예제로 34 101동 202호, 투약량: 50mg',
+      kept: [', 연락처: ', ', 거주지: ', ', 투약량: 50mg'],
+    },
+    {
+      label: 'semicolons',
+      user: '주소: 가상시 합성로 12; 연락처: 010-0000-0000; 거주지: 모의시 예제로 34 101동 202호; 투약량: 50mg',
+      kept: ['; 연락처: ', '; 거주지: ', '; 투약량: 50mg'],
+    },
+    {
+      label: 'vertical bars',
+      user: '주소: 가상시 합성로 12 | 연락처: 010-0000-0000 | 거주지: 모의시 예제로 34 101동 202호 | 투약량: 50mg',
+      kept: [' | 연락처: ', ' | 거주지: ', ' | 투약량: 50mg'],
+    },
+    {
+      label: 'slashes without spaces',
+      user: '주소: 가상시 합성로 12/연락처: 010-0000-0000/거주지: 모의시 예제로 34 101동 202호/투약량: 50mg',
+      kept: ['/연락처: ', '/거주지: ', '/투약량: 50mg'],
+    },
+    {
+      label: 'a newline and a second address on the same line',
+      user: '주소: 가상시 합성로 12\n연락처: 010-0000-0000 / 거주지: 모의시 예제로 34 101동 202호 / 투약량: 50mg',
+      kept: ['\n연락처: ', ' / 거주지: ', ' / 투약량: 50mg'],
+    },
+    {
+      label: 'a note and full-width unit digits',
+      user: '주소: 가상시 합성로 12 / 비고: 전달 / 거주지: 모의시 예제로 34 １０１동 ２０２호 / 투약량: 50mg',
+      kept: [' / 비고: 전달', ' / 거주지: ', ' / 투약량: 50mg'],
+    },
+  ])('mock cloud request body masks every address joined by $label', ({ user, kept }) => {
+    const combined = `보고서 작성\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n${user}`;
+    const result = previewPhiMaskLocal(combined, [], [], []);
+    for (const leaked of [
+      '가상시',
+      '합성로',
+      '모의시',
+      '예제로',
+      '101동',
+      '202호',
+      '１０１동',
+      '２０２호',
+      '010-0000-0000',
+    ]) {
+      expect(result.maskedText, `leaked ${leaked}`).not.toContain(leaked);
+    }
+    expect(result.maskedText).toContain('보고서 작성\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n');
+    for (const keptValue of kept) {
+      expect(result.maskedText, `missing ${keptValue}`).toContain(keptValue);
+    }
+    expect(result.maskedText).toContain('[ADDRESS_2]');
+    expect(unmaskPhiLocal(result.maskedText, result.tokens)).toBe(combined);
+  });
+
+  test('previewPhiMaskSafe falls back to the local engine when the IPC preview fails', async () => {
+    Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {}, configurable: true });
+    mockInvoke.mockRejectedValueOnce(new Error('ipc unavailable'));
+    const text =
+      '주소: 가상시 합성로 12 / 연락처: 010-0000-0000 / 거주지: 모의시 예제로 34 101동 202호 / 투약량: 50mg';
+    try {
+      const result = await previewPhiMaskSafe({ text, patientNames: [] });
+      expect(result.maskedText).not.toContain('모의시');
+      expect(result.maskedText).not.toContain('101동');
+      expect(result.maskedText).toContain(' / 거주지: ');
+      expect(result.maskedText).toContain(' / 투약량: 50mg');
+      expect(unmaskPhiLocal(result.maskedText, result.tokens)).toBe(text);
+    } finally {
+      delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+      mockInvoke.mockReset();
+    }
   });
 
   test('masks labeled English patient/reporter names while preserving generic/clinical phrases', () => {
