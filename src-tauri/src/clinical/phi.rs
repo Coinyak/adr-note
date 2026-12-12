@@ -73,7 +73,10 @@ static RE_LABELED_MRN: LazyLock<Regex> = LazyLock::new(|| {
 });
 static RE_STANDALONE_REG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{4}-\d{4}").unwrap());
 static RE_LABELED_ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(?:주소|거주지|Address)[ \t]*[:：=][ \t]*([^\n]*)").unwrap()
+    Regex::new(r"(?i)(?:주소|거주지|Address)[ \t]*[:：=][ \t]*").unwrap()
+});
+static RE_NEXT_ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:[ \t]*[/,;|][ \t]*|[ \t]+)(?:주소|거주지|Address)[ \t]*[:：=]").unwrap()
 });
 static RE_LABELED_PATIENT_EXPLICIT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?:Patient\s*Name|환자\s*이름|환자\s*(?:성명|명)|성명|보호자\s*(?:명|성명|이름)?|Guardian(?:\s*Name)?)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})").unwrap()
@@ -687,15 +690,26 @@ impl MaskState {
         let snapshot = self.masked.clone();
         let normalized = NormalizedText::new(&snapshot);
         let mut ranges = Vec::new();
-        for caps in RE_LABELED_ADDRESS.captures_iter(&normalized.text) {
-            let Some(found) = caps.get(1) else { continue };
-            let captured = found.as_str();
-            let cut = RE_NEXT_FIELD.find(captured).map_or(captured.len(), |m| m.start());
-            let full_address = &captured[..cut];
+        // Match only the label. Capturing to the end of the line would hide
+        // every later label on that line from a global scan.
+        for found in RE_LABELED_ADDRESS.find_iter(&normalized.text) {
+            let value_start = found.end();
+            let line_end = normalized.text[value_start..]
+                .find('\n')
+                .map_or(normalized.text.len(), |offset| value_start + offset);
+            let rest = &normalized.text[value_start..line_end];
+            let cut = RE_NEXT_FIELD
+                .find(rest)
+                .map(|m| m.start())
+                .into_iter()
+                .chain(RE_NEXT_ADDRESS.find(rest).map(|m| m.start()))
+                .min()
+                .unwrap_or(rest.len());
+            let full_address = &rest[..cut];
             if full_address.trim().is_empty() {
                 continue;
             }
-            let base_char = normalized.text[..found.start()].chars().count();
+            let base_char = normalized.text[..value_start].chars().count();
             // The metadata value may already contain a token. Keep the token and
             // mask each remaining fragment so a building or unit number after a
             // known address is not left in the request body.

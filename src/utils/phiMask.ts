@@ -425,29 +425,41 @@ export function previewPhiMaskLocal(
     'i',
   );
 
+  // The first address field ends before another address label on the same line,
+  // so the scanner can keep looking for labels after a phone, dose, or note.
+  const addressNextAddress = new RegExp(
+    '(?:[ \\t]*[/,;|][ \\t]*|[ \\t]+)(?:주소|거주지|Address)[ \\t]*[:：=]',
+    'i',
+  );
+
   const maskLabeledAddress = () => {
     const snapshot = masked;
     const normalized = normalizeFullWidthDigits(snapshot);
-    const re = /(?:주소|거주지|Address)[ \t]*[:：=][ \t]*([^\n]*)/gi;
-    // Collect every line's ranges against one snapshot before replacing any of
-    // them. Replacing per line would shift the offsets of the following lines.
+    // Match only the label. Capturing to the end of the line would hide every
+    // later label on that line from a global scan.
+    const re = /(?:주소|거주지|Address)[ \t]*[:：=][ \t]*/gi;
+    // Collect every label's range against one snapshot before replacing any of
+    // them. Replacing per label would shift the offsets of the following ones.
     const ranges: Array<{ start: number; end: number; original: string }> = [];
     for (const m of normalized.matchAll(re)) {
-      const captured = m[1];
-      if (captured === undefined) continue;
-      const cut = captured.search(addressNextField);
-      const fullAddress = cut >= 0 ? captured.slice(0, cut) : captured;
+      const valueStart = (m.index ?? 0) + m[0].length;
+      const lineEnd = normalized.indexOf('\n', valueStart);
+      const lineLimit = lineEnd === -1 ? normalized.length : lineEnd;
+      const rest = normalized.slice(valueStart, lineLimit);
+      const cuts = [rest.search(addressNextField), rest.search(addressNextAddress)]
+        .filter((cut) => cut >= 0);
+      const cut = cuts.length > 0 ? Math.min(...cuts) : rest.length;
+      const fullAddress = rest.slice(0, cut);
       if (!fullAddress.trim()) continue;
-      const addressStart = (m.index ?? 0) + (m[0].length - captured.length);
       // The metadata value may already be tokenized. Keep those tokens and mask
       // every remaining address fragment so building/unit details after a known
       // address are not left in the request body.
       let cursor = 0;
       for (const token of fullAddress.matchAll(/\[[A-Z]+_\d+\]/g)) {
-        pushAddressRange(ranges, snapshot, fullAddress, cursor, token.index ?? cursor, addressStart);
+        pushAddressRange(ranges, snapshot, fullAddress, cursor, token.index ?? cursor, valueStart);
         cursor = (token.index ?? 0) + token[0].length;
       }
-      pushAddressRange(ranges, snapshot, fullAddress, cursor, fullAddress.length, addressStart);
+      pushAddressRange(ranges, snapshot, fullAddress, cursor, fullAddress.length, valueStart);
     }
     recordMaskedRanges('ADDRESS', 'address', '주소', ranges);
   };
