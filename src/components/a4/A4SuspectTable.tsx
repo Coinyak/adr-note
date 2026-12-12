@@ -1,0 +1,208 @@
+import React from 'react';
+import type { AdrCase } from '../../types/adr';
+import { KAERS_DRUG_ACTIONS, KAERS_RECHALLENGE_OPTS, kpicUrl } from '../../constants/kaers';
+import { formatDateDigits, formatMeddraKoCode } from '../../utils/ruleEngine';
+import { isEndBeforeStart, isPlaceholderText, isValidDrugDate } from '../../domain/adrUpdate';
+import { WrappedCellInput, WrappedCellSelect } from './A4Inputs';
+interface A4SuspectTableProps {
+  curCase: AdrCase;
+  onUpdateCase: (updater: (prev: AdrCase) => AdrCase, pushUndo?: boolean) => void;
+}
+
+export const A4SuspectTable: React.FC<A4SuspectTableProps> = ({ curCase, onUpdateCase }) => (
+          <div className="a4-sec a4-sec-kaers" data-asec="suspect" data-testid="sec-suspect">
+            <div className="a4-sec-head">
+              <div className="a4-sec-title">5. 의심의약품</div>
+              <div className="a4-sec-tools">
+                <button
+                  type="button"
+                  className="btn-xs"
+                  onClick={() =>
+                    onUpdateCase((p) => ({
+                      ...p,
+                      suspectRows: [
+                        ...p.suspectRows,
+                        { drug: '', kpicQuery: '', dose: '', doseNote: '', freq: '1', interval: '1', startDate: '', endDate: '', indication: '', meddraCode: '', action: '투여중지', rechallenge: '재투여하지 않음', lot: '' },
+                      ],
+                    }))
+                  }
+                >
+                  + 의심약 추가
+                </button>
+              </div>
+            </div>
+            <div className="tbl-scroll drug-table-container">
+              <table className="a4-tight-tbl drug-table" style={{ minWidth: 640 }}>
+                <thead>
+                  <tr>
+                    <th style={{ width: '17%' }}>의심의약품 (함량·경로)</th>
+                    <th style={{ width: 52, textAlign: 'center' }} title="함량 또는 1회 투여량">용량</th>
+                    <th style={{ width: 38, textAlign: 'center' }} title="1일 투여 횟수">횟수</th>
+                    <th style={{ width: 46, textAlign: 'center' }} title="일 단위 간격 (1일 2회 → 0.5)">투여간격</th>
+                    <th style={{ width: 86 }}>시작일</th>
+                    <th style={{ width: 86 }}>종료일</th>
+                    <th style={{ width: '13%' }}>투여 목적</th>
+                    <th style={{ width: '16%', minWidth: 108 }}>투여 조치</th>
+                    <th style={{ width: '15%' }}>재투여 여부</th>
+                    <th style={{ width: 20 }} />
+                  </tr>
+                </thead>
+                <tbody>
+                  {curCase.suspectRows.length === 0 && (
+                    <tr><td colSpan={10} style={{ color: 'var(--ink-muted)', textAlign: 'center' }}>없음</td></tr>
+                  )}
+                  {curCase.suspectRows.map((r, i) => {
+                    const startInvalid = r.startDate.trim().length > 0 && !isValidDrugDate(r.startDate);
+                    const endInvalid = r.endDate.trim().length > 0 && !isValidDrugDate(r.endDate);
+                    const rangeInvalid = isEndBeforeStart(r.startDate, r.endDate);
+                    const kpicTarget = !isPlaceholderText(r.kpicQuery || r.drug) ? (r.kpicQuery || r.drug).trim() : '';
+                    return (
+                    <tr key={i}>
+                      <td data-label="의심의약품 (함량·경로)">
+                        <WrappedCellInput
+
+                          aria-label={`의심약명 ${i + 1}`}
+                          className="cell-inp cell-inp-bold"
+                          placeholder="의심약명 입력"
+                          value={isPlaceholderText(r.drug) ? '' : r.drug}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            onUpdateCase((p) => ({
+                              ...p,
+                              suspectRows: p.suspectRows.map((x, idx) =>
+                                idx === i ? { ...x, drug: v, kpicQuery: v.split(/[(\s]/)[0] } : x
+                              ),
+                            }));
+                          }}
+                        />
+                        {kpicTarget && (
+                          <a className="drug-kpic-link" href={kpicUrl(kpicTarget)} target="_blank" rel="noopener noreferrer">
+                            약학정보원 ↗
+                          </a>
+                        )}
+                      </td>
+                      <td data-label="용량">
+                        <WrappedCellInput
+
+                          aria-label={`의심약 용량 ${i + 1}`}
+                          className="cell-inp cell-inp-num"
+                          placeholder="용량"
+                          value={r.dose}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.map((x, idx) => (idx === i ? { ...x, dose: v } : x)) }));
+                          }}
+                        />
+                        {r.doseNote && <div className="dose-sub">({r.doseNote})</div>}
+                      </td>
+                      <td data-label="횟수">
+                        <WrappedCellInput
+
+                          aria-label={`의심약 횟수 ${i + 1}`}
+                          className="cell-inp cell-inp-num"
+                          value={r.freq}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.map((x, idx) => (idx === i ? { ...x, freq: v } : x)) }));
+                          }}
+                        />
+                      </td>
+                      <td data-label="투여간격">
+                        <WrappedCellInput
+
+                          aria-label={`의심약 투여간격 ${i + 1}`}
+                          className="cell-inp cell-inp-num"
+                          value={r.interval}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.map((x, idx) => (idx === i ? { ...x, interval: v } : x)) }));
+                          }}
+                        />
+                      </td>
+                      <td data-label="시작일">
+                        <input
+                          aria-label={`의심약 시작일 ${i + 1}`}
+                          className={`date-mask-inp ${startInvalid ? 'date-invalid' : ''}`}
+                          inputMode="numeric"
+                          maxLength={10}
+                          placeholder="YYYY-MM-DD"
+                          value={r.startDate}
+                          onChange={(e) => {
+                            const v = formatDateDigits(e.target.value);
+                            onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.map((x, idx) => (idx === i ? { ...x, startDate: v } : x)) }));
+                          }}
+                        />
+                        {startInvalid && <div className="date-err-msg">날짜 오류</div>}
+                      </td>
+                      <td data-label="종료일">
+                        <input
+                          aria-label={`의심약 종료일 ${i + 1}`}
+                          className={`date-mask-inp ${endInvalid || rangeInvalid ? 'date-invalid' : ''}`}
+                          inputMode="numeric"
+                          maxLength={10}
+                          placeholder=""
+                          value={r.endDate}
+                          onChange={(e) => {
+                            const v = formatDateDigits(e.target.value);
+                            onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.map((x, idx) => (idx === i ? { ...x, endDate: v } : x)) }));
+                          }}
+                        />
+                        {endInvalid ? (
+                          <div className="date-err-msg">날짜 오류</div>
+                        ) : rangeInvalid ? (
+                          <div className="date-err-msg">시작일 이전</div>
+                        ) : null}
+                      </td>
+                      <td data-label="투여 목적">
+                        <WrappedCellInput
+
+                          aria-label={`의심약 투여 목적 ${i + 1}`}
+                          className="cell-inp cell-inp-bold"
+                          placeholder="투여 목적 입력"
+                          value={isPlaceholderText(r.indication) ? '' : r.indication}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.map((x, idx) => (idx === i ? { ...x, indication: v } : x)) }));
+                          }}
+                        />
+                        {r.meddraCode && (
+                          <div className="meddra-sub-code">{formatMeddraKoCode(r.indication, r.meddraCode)}</div>
+                        )}
+                      </td>
+                      <td data-label="투여 조치">
+                        <WrappedCellSelect
+                          aria-label={`의심약 투여 조치 ${i}`}
+                          className="cell-sel"
+                          value={r.action}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.map((x, idx) => (idx === i ? { ...x, action: v } : x)) }));
+                          }}
+                        >
+                          {KAERS_DRUG_ACTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
+                        </WrappedCellSelect>
+                      </td>
+                      <td data-label="재투여 여부">
+                        <WrappedCellSelect
+                          aria-label={`의심약 재투여 여부 ${i}`}
+                          className="cell-sel"
+                          value={r.rechallenge}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.map((x, idx) => (idx === i ? { ...x, rechallenge: v } : x)) }));
+                          }}
+                        >
+                          {KAERS_RECHALLENGE_OPTS.map((o) => <option key={o} value={o}>{o}</option>)}
+                        </WrappedCellSelect>
+                      </td>
+                      <td style={{ textAlign: 'center' }}>
+                        <button type="button" className="tbl-del-btn" aria-label={`의심약 행 삭제 ${i + 1}`} onClick={() => onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.filter((_, idx) => idx !== i) }))}>×</button>
+                      </td>
+                    </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+);
