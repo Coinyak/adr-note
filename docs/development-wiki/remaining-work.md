@@ -13,7 +13,7 @@
 |---|---|---|
 | 1 | H13 PHI 마스킹 | 알려진 구멍 4개가 모두 확인됐고, 구조화 식별값을 활용하지 않는 더 큰 구멍도 있음 |
 | 2 | H21 Gemini 강도 표시 | 선택지를 제한하기보다 실제 전송값을 표시하는 쪽이 가볍고 완전함 |
-| 3 | H16 큰 파일 | 당장 구조를 갈아엎을 상태는 아님. 작은 표시 컴포넌트부터 하나씩 분리 |
+| 3 | H16 리팩토링 | 제한 없는 최대 개선안으로 목표 아키텍처와 9단계 마이그레이션 경로 제시. 단계마다 독립 배포 가능 |
 
 ---
 
@@ -358,174 +358,155 @@ H21 범위에서는 Gemini 3 Pro 보정만 넣고, 나머지는 별도 가설로
 
 ---
 
-# H16 — 큰 파일 구조
+# H16 — 리팩토링: 목표 아키텍처와 마이그레이션 계획
 
-## 현재 줄 수
+이 절은 제한을 두지 않은 최대 개선안이다. 앞 절들(H13·H21)이 "가볍게"를 전제로 했다면, 여기는 도달 가능한 목표 구조를 먼저 그리고 거기까지 가는 단계 경로를 제시한다. 각 단계는 독립적으로 배포 가능해야 하며, 어느 단계에서 멈춰도 그 자체로 이득이 남아야 한다. 채택 여부는 단계마다 따로 판단한다.
 
-`src/` 전체 144개 파일 중 상위 15개다.
+## 현재 구조 실측 (main `72ac938`)
 
-| 순위 | 파일 | 줄 수 |
-|---|---|---:|
-| 1 | `src/__tests__/workspace.test.tsx` | 6,509 |
-| 2 | `src/components/Modals.tsx` | 3,366 |
-| 3 | `src/styles/app.css` | 2,349 |
-| 4 | `src/components/A4Workspace.tsx` | 2,119 |
-| 5 | `src/workspace/useAiWorkflow.ts` | 1,761 |
-| 6 | `src/App.tsx` | 1,656 |
-| 7 | `src/__tests__/useAiWorkflow.test.ts` | 1,563 |
-| 8 | `src/utils/evalChecklist.ts` | 1,517 |
-| 9 | `src/utils/adrUpdate.ts` | 1,401 |
-| 10 | `src/components/RightPanel.tsx` | 1,235 |
-| 11 | `src/utils/chatActions.ts` | 1,142 |
-| 12 | `src/workspace/meddraLookup.ts` | 1,044 |
-| 13 | `src/components/ChatPane.tsx` | 985 |
-| 14 | `src/__tests__/adrUpdate.test.ts` | 770 |
-| 15 | `src/__tests__/evalChecklist.test.ts` | 719 |
+- `src/` 전체 약 36,000줄(테스트 제외). 의존성은 react, react-dom, Tauri API뿐으로 매우 가볍다. 상태 라이브러리, 라우터, CSS 프레임워크가 없다.
+- 폴더는 타입 기준이다: `components/` 26파일, `utils/` 34파일, `workspace/` 22파일, `__tests__/` 52파일, `services/`·`types/`·`styles/` 각 1파일.
+- 큰 파일 상위: `Modals.tsx` 3,366줄, `app.css` 2,349줄, `A4Workspace.tsx` 2,119줄, `useAiWorkflow.ts` 1,761줄, `App.tsx` 1,656줄, `evalChecklist.ts` 1,517줄, `adrUpdate.ts` 1,401줄, `RightPanel.tsx` 1,235줄, `chatActions.ts` 1,142줄, `meddraLookup.ts` 1,044줄, `ChatPane.tsx` 985줄.
+- Rust: `llm/request.rs` 1,366줄, `lit/mod.rs` 1,300줄, `llm/mod.rs` 1,189줄, `llm/discovery.rs` 816줄.
+- 결합 핫스팟(fan-in): `types/adr` 64곳, `adrUpdate` 20곳, `tauriBridge` 19곳, `evalChecklist` 12곳에서 import된다.
+- Props 필드 수: `RightPanelProps` 49개, `A4WorkspaceProps` 43개, `ModalsProps` 42개, `ChatPaneProps` 32개. Context 사용 0건.
+- `tsconfig`는 `strict` + `noUnusedLocals`가 이미 켜져 있다. 기반은 좋다.
 
-2026-12-10 측정과 비교하면 `workspace.test.tsx`는 205줄, `useAiWorkflow.ts`는 49줄, `App.tsx`는 39줄 늘었다. 큰 파일은 줄지 않고 계속 자라고 있다.
+진단: 문제는 파일 크기 자체가 아니라 **경계가 없다는 것**이다. 타입 기준 폴더에서는 기능 하나를 고칠 때 components/utils/workspace/__tests__ 네 곳을 오가야 하고, 상태가 전부 `App.tsx` 합성 루트에 모여 props로 내려가며, 도메인 로직(임상 평가)과 UI와 전송 계층이 같은 층에 섞여 있다.
 
-다만 나머지 파일 대부분은 350줄 이하다. 전체 구조가 무너진 것이 아니라, 상위 몇 개 파일에 문제가 집중돼 있다.
+## 목표 아키텍처
 
-Rust 쪽도 같은 문제가 있다. `src-tauri/src/llm/request.rs` 1,366줄, `lit/mod.rs` 1,300줄, `llm/mod.rs` 1,189줄, `llm/discovery.rs` 816줄 순이다. 하필 H13·H21이 건드리는 파일이 Rust 최대 파일이라, 분리 논의에서 빼면 안 된다. Rust 모듈 분리는 프런트와 같은 원칙(한 번에 하나, 동작 변경 없음)을 따르되, `pub(super)` 경계와 테스트 위치를 먼저 확인한다.
+### 1. 기능 기준 폴더 + 테스트 동거
 
-## 왜 큰가
+```
+src/
+  app/            # 셸, 합성 루트, 전역 레이아웃
+  features/
+    cases/        # 사례 목록·편집·저장
+    writing/      # A4 문서 섹션, 첨삭
+    review/       # 평가 체크리스트, 인과성, 검토의견
+    chat/         # 챗봇 라우팅, 제안, 스레드
+    meddra/       # MedDRA 조회·매핑
+    literature/   # 문헌 조회
+    settings/     # 설정 모달들
+    phi/          # 마스킹, 확인창
+  domain/         # 순수 임상 로직 (React·Tauri 무의존)
+  platform/       # Tauri invoke 래퍼, 저장소, 업데이트
+  shared/         # 공용 UI 부품, 훅, 유틸
+```
 
-### `Modals.tsx` 3,366줄
+- 각 feature는 `components/`, `hooks/`, `model/`(상태·타입), `*.test.tsx`를 안에 둔다. 테스트를 코드 옆에 동거시키면 분리·이동 때 테스트가 같이 움직인다.
+- 의존 방향은 `app → features → domain/platform/shared` 단방향. feature끼리는 직접 import하지 않고 `domain`의 타입이나 이벤트로만 연결한다. 이 규칙은 dependency-cruiser나 eslint-plugin-boundaries로 CI에서 강제한다.
+- `types/adr.ts`(646줄, 64곳 import)는 도메인별 타입으로 쪼개 각 feature/domain에 둔다. 거대 타입 파일이 사라지면 변경 영향 범위가 눈에 보인다.
 
-단일 컴포넌트 하나가 설정 화면 전체와 모달 5종을 모두 담당한다.
+### 2. 상태 아키텍처 — props drilling 제거
 
-- 상태·핸들러: `Modals.tsx:179-760`
-- `useState` 42개, `useRef` 14개, `useEffect` 10개
-- 평가 프로파일 렌더 헬퍼: 약 677줄
-- AI 패널 렌더 헬퍼: 약 533줄
-- 참고자료 렌더 헬퍼: 약 299줄
-- 메인 JSX: 약 920줄
+현재 props 40~49개짜리 인터페이스는 상태가 합성 루트에 몰린 결과다. 목표는 도메인별 스토어 분리다.
 
-핵심 위험은 상태 수명이다. `Modals`는 항상 렌더되고 내부에서 숨기기만 하므로, 모달을 닫아도 입력 상태가 유지된다. 자식 컴포넌트로 쪼개면서 상태까지 옮기면 탭 전환이나 모달 재열기 때 입력값이 초기화될 수 있다.
+- 후보: **Zustand**(작고, Provider 없이, 셀렉터로 리렌더 범위 제어) 또는 Context+useReducer 조합. 솔로 프로젝트 규모에서는 Zustand가 도입 비용 대비 효과가 가장 크다. Redux는 이 규모에 과하다.
+- 스토어 분리안: `caseStore`(현재 사례·목록·undo), `settingsStore`(LLM 설정·표시 설정), `chatStore`(스레드·메시지·제안), `uiStore`(모달 열림·탭·토스트), `evidenceStore`(문헌·MedDRA 상태).
+- 효과: `App.tsx` 1,656줄이 셸 수준(수백 줄)으로 줄고, 컴포넌트 props는 콜백 몇 개 수준이 되며, 상태 전이를 스토어 액션으로 모아 테스트하기 쉬워진다.
+- 주의: 모달 입력 상태 수명(닫아도 유지)이 현재 동작이다. 스토어로 옮기면 이 동작을 명시적으로 재현해야 한다. characterization test로 먼저 고정한다.
 
-따라서 **컴포넌트 추출과 상태 이동을 같은 PR에서 하면 안 된다.**
+### 3. 컴포넌트 분해
 
-### `A4Workspace.tsx` 2,119줄
+- `Modals.tsx` 3,366줄 → 모달 레지스트리 패턴. 공통 껍데기(overlay, focus trap, Esc, 닫기) 1개 + 모달별 파일(설정, AI 패널, 평가 프로파일, 참고자료, MCP·보고서). 열림 상태는 `uiStore`. 모달은 `React.lazy`로 지연 로딩해 초기 번들에서 뺀다.
+- `A4Workspace.tsx` 2,119줄 → 섹션별 컴포넌트(환자정보, 의심약 표, 병용약 표, 이상반응, 상세내용, 검토의견). 상세내용·검토의견의 contentEditable/IME/캐럿 로직은 전용 훅(`useRichTextSection`)으로 분리해 컴포넌트와 분리 테스트한다.
+- `RightPanel.tsx` 1,235줄 → 표시 섹션별 컴포넌트. 상태가 거의 없어 가장 먼저, 가장 안전하게 쪼갤 수 있다.
+- `ChatPane.tsx` 985줄 → 메시지 목록, 입력기, 제안 카드, 강도 팝오버로 분리.
 
-문서 7개 섹션을 한 컴포넌트가 인라인으로 그린다.
+### 4. 훅·워크플로 분해 — 상태 기계화
 
-- 로직 약 429줄
-- JSX 약 1,514줄
-- 검토의견 섹션만 약 396줄
+- `useAiWorkflow.ts` 1,761줄의 핵심 문제는 비동기 순서 가드와 undo ref가 핸들러마다 흩어져 있다는 것이다. 채팅 전송 파이프라인(라우팅 → PHI 게이트 → 전송 → 제안 적용/실행취소)을 명시적 상태 기계로 만들면 순서 버그가 구조적으로 줄어든다. XState 도입 또는 reducer 기반 수제 상태 기계 중 택일. 수제 reducer로 시작해 전이가 복잡해지면 XState를 검토하는 순서가 가볍다.
+- 순수 판정 로직은 전부 `domain/`으로 내린다. 훅은 상태와 부수효과만 담당한다.
+- `meddraLookup.ts` 1,044줄, `useOpinionStyleRules.ts` 687줄도 같은 원칙으로 순수 로직과 훅을 분리한다.
 
-상세내용과 검토의견은 contentEditable 캐럿, IME 조합, 루비 표시, 질문 큐가 얽혀 있다. 이 부분은 함부로 떼면 캐럿 버그가 재발하기 쉽다.
+### 5. 도메인 계층 분리
 
-반면 의심의약품·병용의약품 표는 구조가 반복돼 분리 경계가 비교적 자연스럽다.
+- `evalChecklist.ts` 1,517줄, `adrUpdate.ts` 1,401줄, `chatActions.ts` 1,142줄은 임상·업무 규칙의 핵심이다. `domain/` 아래 주제별 모듈(인과성, CTCAE, KAERS 변환, 챗봇 라우팅 판정)로 나누고, React·Tauri import를 금지해 순수 함수로 유지한다.
+- 임상 로직에는 커버리지 하한을 걸고, 가능하면 mutation testing(Stryker)으로 테스트가 실제로 규칙을 잡는지 검증한다. 규칙이 틀리면 보고서가 틀리는 영역이라 투자 가치가 가장 크다.
 
-### `useAiWorkflow.ts` 1,761줄
+### 6. 플랫폼 계층 분리
 
-단일 훅 안에 큰 핸들러가 모여 있다.
+- `tauriBridge.ts` 651줄 단일 파일을 도메인별 API 모듈(`platform/casesApi.ts`, `platform/llmApi.ts`, `platform/meddraApi.ts` 등)로 나누고, invoke 인자·반환 타입을 한곳에서 정의한다.
+- 테스트용 목(mock) 구현을 같은 인터페이스로 제공하면, 현재 통합 테스트가 실제 Tauri 없이 도는 구조가 더 단단해진다.
 
-- `handleSendChat`: 약 666줄
-- `runReview`: 약 367줄
-- 제안 적용·실행취소: 약 182줄
+### 7. CSS 구조화
 
-여러 핸들러가 비동기 순서 가드, mascot 작업 상태, undo ref를 공유한다. 훅을 여러 개로 나누면 결합은 그대로인데 ref를 인자로 주고받는 구조만 늘어날 수 있다.
+- `app.css` 2,349줄 단일 파일 → 디자인 토큰(색, 간격, 글꼴) 변수 파일 + 컴포넌트별 CSS Modules. 전역 규칙은 리셋과 토큰만 남긴다.
+- 패치 층이 앞 규칙을 덮는 현재 구조는 분리 과정에서 명시적 우선순위로 정리한다. 시각 회귀는 Playwright 스크린샷 비교로 잡는다.
 
-이 파일은 당분간 훅 단위 분리를 하지 않는 편이 낫다. 대신 순수 판정 로직만 `utils/`로 빼는 방식이 안전하다.
+### 8. 테스트 구조
 
-### `App.tsx` 1,656줄
+- `workspace.test.tsx` 6,509줄 → feature별 테스트 파일로 분해하고 코드 옆에 동거시킨다. 공유 setup은 `test.extend` 픽스처로.
+- `@vitest/coverage-v8` 도입, 도메인 계층 커버리지 하한 설정.
+- 기존 Playwright 브라우저 테스트는 유지하고, 모달·섹션 분리 시 시각 회귀 케이스를 추가한다.
 
-합성 루트라 큰 것 자체는 자연스럽다. 이미 커스텀 훅 7개로 위임하고 있다.
+### 9. 도구 체인
 
-남은 덩어리는 조정 로직과 자식 컴포넌트에 props를 나열하는 코드다. 억지로 쪼개면 오히려 흐름을 따라가기 어려워질 수 있다.
+- **knip**: 죽은 코드·미사용 export 탐지. 분리 전에 치우면 범위가 준다.
+- **dependency-cruiser**: 순환 의존과 계층 위반을 CI에서 차단.
+- **React Compiler**: 수동 memo 없이 리렌더 최적화. 도입하면 컴포넌트 분리 기준이 단순해진다. 단, 컴파일러 친화적 코드 규칙(렌더 중 부수효과 금지 등)을 먼저 점검한다.
+- **ESLint `max-lines`**: 목표가 아니라 경보선으로. 500줄 경고부터 시작해 점진적으로 낮춘다. 공식 정량 기준은 없으므로 숫자에 매달리지 않는다.
+- **Biome 또는 Prettier**: 포맷 통일. 기존 ESLint와 역할이 겹치지 않게 설정한다.
+- 번들 분석(rollup-plugin-visualizer)으로 모달 지연 로딩 효과를 측정한다.
 
-### `workspace.test.tsx` 6,509줄
+### 10. Rust 쪽
 
-첫 번째 `describe` 하나가 6,229줄, 테스트 130개다. 홈 라이브러리부터 설정, 리뷰, MedDRA, PHI까지 앱 전체 통합 테스트가 한 파일에 있다.
+- `llm/request.rs` 1,366줄 → 프로바이더별 모듈(gemini, anthropic, openai_compat, ollama, cli) + 공통 전송 파이프라인. H21의 강도 매핑이 프로바이더 모듈 안에 모이면 표시 보정과 동기화 테스트가 쉬워진다.
+- `lit/mod.rs` 1,300줄, `llm/mod.rs` 1,189줄도 같은 방식으로 주제별 분리.
+- clippy 경고 수준 상향, cargo-deny로 의존성 정책 고정.
+- PHI 마스킹 엔진 단일화 검토: Rust 정본을 WASM으로 컴파일해 프런트에서 쓰는 방안, 또는 공유 픽스처로 패리티를 강제하는 방안. 전자는 빌드 복잡도가 늘고, 후자는 중복이 남는다. H13 2단계에서 패리티 테스트를 먼저 깔고 판단한다.
 
-안전망으로는 중요하지만, 실패 위치 파악과 부분 실행이 어렵다. 코드 분리 PR과 테스트 분리 PR을 동시에 진행하면 충돌하고 전후 비교도 어려워진다.
+### 11. H21 확장 — 프로바이더 역량표
 
-## props drilling 현황
+강도 매핑이 Rust 곳곳의 조건문에 흩어져 있는 것이 H21류 버그의 근본 원인이다. 프로바이더·모델별 지원 강도를 데이터 표(capability table) 하나로 만들고, Rust 전송과 프런트 표시가 같은 표를 참조하게 하면 "표시와 실제가 갈라지는" 버그 자체가 구조적으로 사라진다. 표는 Rust에 두고 프런트에는 빌드 시 생성하거나, 공용 JSON을 양쪽이 읽는다.
 
-Context 사용은 0건이다. 상태 라이브러리도 없다.
+## 마이그레이션 단계 (각 단계 독립 배포 가능)
 
-Props 필드 수는 다음과 같다.
+| 단계 | 내용 | 규모 감각 | 리스크 |
+|---|---|---|---|
+| 0 | 안전망: characterization test 보강, knip으로 죽은 코드 제거, 커버리지 측정 시작 | 소 | 낮음 |
+| 1 | 기계적 분리: RightPanel 섹션, Modals 작은 패널, 테스트 파일 주제별 분리 | 소~중 | 낮음 |
+| 2 | 도메인 계층 추출: evalChecklist·adrUpdate·chatActions를 domain/으로, 경계 규칙 CI 강제 | 중 | 중간 (임상 로직) |
+| 3 | 플랫폼 계층 분리: tauriBridge 도메인별 모듈 + 목 인터페이스 | 중 | 낮음 |
+| 4 | 상태 스토어 도입: settingsStore부터 시작해 caseStore, chatStore, uiStore 순으로 이전, props 축소 | 중~대 | 중간 (상태 수명) |
+| 5 | 컴포넌트 전면 분해: 모달 레지스트리, A4 섹션, ChatPane 분리, lazy 로딩 | 중~대 | 중간 (캐럿·IME) |
+| 6 | 워크플로 상태 기계화: useAiWorkflow 파이프라인 재구성 | 대 | 높음 (비동기 순서) |
+| 7 | CSS 모듈화 + 디자인 토큰, React Compiler 도입 | 중 | 중간 (시각 회귀) |
+| 8 | Rust 모듈 분리 + 프로바이더 역량표, 마스킹 엔진 단일화 판단 | 중~대 | 중간 |
 
-- `RightPanelProps`: 49개
-- `A4WorkspaceProps`: 43개
-- `ModalsProps`: 42개
-- `UseAiWorkflowOptions`: 34개
-- `ChatPaneProps`: 32개
-- `TopHeaderProps`: 26개
+원칙은 단계 안에서도 한 번에 하나, 동작 변경과 구조 변경 분리, 각 단계마다 기존 테스트 무수정 통과를 증거로 삼는 것이다. 전면 재작성은 하지 않는다. strangler fig 방식으로 경계를 하나씩 옮긴다.
 
-다만 깊이는 얕다. 주요 컴포넌트는 모두 `App.tsx` 한곳에서만 호출된다. 즉 여러 층을 통과하는 drilling이 아니라, 합성 루트에서 잎 컴포넌트로 넓게 펼쳐지는 props다.
+## 방법론 근거 (1차 소스)
 
-그래서 Context 도입은 지금 권하지 않는다. props 나열이 Provider 값 나열로 바뀔 뿐이고, 의존성이 숨겨지며 리렌더 범위가 넓어질 수 있다.
-
-## 분리 방법론 (공신력 있는 소스)
-
-아래 순서는 React 공식 문서, Dan Abramov, Kent C. Dodds, Martin Fowler, Michael Feathers 등 1차 소스의 공통 권고다.
-
-1. **안전망 먼저**: 기존 테스트를 확인하고, 부족한 곳만 characterization test로 현재 동작을 고정한다. 원하는 동작이 아니라 실제 동작을 고정하며, 구조 변경 커밋에서는 테스트를 수정하지 않는 것이 동작 보존의 증거다 (Feathers).
-2. **기계적 파일 분리**: props·상태 위치를 바꾸지 않고 파일만 나눈다. 모달별 파일, 테스트 `describe` 단위, 훅 안 순수 함수 분리가 여기 해당한다. 전면 교체 대신 seam을 찾아 한 조각씩 바꾸는 strangler fig 방식이다 (Fowler).
-3. **상태 내리기 + composition**: 상태 colocation과 `children`/slots으로 통과용 props를 제거한다. React 공식 순서는 props → children composition → Context이며, "몇 단계 깊이 넘긴다고 Context에 넣을 이유는 아니다" ([react.dev](https://react.dev/learn/passing-data-deeply-with-context)). Abramov의 Move State Down / Lift Content Up은 성능 전에 props 배관을 줄이는 구조 기법이다 ([overreacted.io](https://overreacted.io/before-you-memo/)).
-4. **좁은 Context**: 그래도 필요한 값만, 상태와 dispatch를 분리해 좁게 쓴다.
-5. **reducer 전환**: 상태 전이가 얽힌 덩어리만. 전부 바꿀 필요 없이 섞어 쓰라는 게 공식 권고다 ([react.dev](https://react.dev/learn/extracting-state-logic-into-a-reducer)).
-
-주의점:
-
-- 컴포넌트 분리 기준은 줄 수가 아니라 책임(단일 책임, 데이터 모델 대응)과 상태 위치다. Kent C. Dodds는 실제 통증이 생겼을 때 나누고, 성급한 분할이 prop drilling을 만든다고 경고한다 ([kentcdodds.com](https://kentcdodds.com/blog/when-to-break-up-a-component-into-multiple-components)).
-- 전역 상태 라이브러리는 현 단계에서 과하다. Redux 공식 문서 스스로 "모든 앱에 필요하지 않다"고 하며, 필요한 조건(다인 협업, 이력 추적 등)이 솔로 프로젝트에 맞지 않는다 ([redux.js.org](https://redux.js.org/faq/general)). 모달 열림 같은 UI 상태를 전역 스토어에 넣지 말라는 것도 같은 맥락이다 ([kentcdodds.com](https://kentcdodds.com/blog/application-state-management-with-react)).
-- 훅 분리는 목적 단위로 한다. 순수 함수는 `use` 접두사 없이 분리하고, Effect는 목적별 훅으로 나눈다. lifecycle 훅(`useMount`)은 안티패턴이다 ([react.dev](https://react.dev/learn/reusing-logic-with-custom-hooks)).
-- 테스트 파일은 최상위 `describe` 블록 단위로 기계적으로 나누고, 공유 setup은 규모에 맞게 `beforeEach`/`test.extend`/`setupFiles` 중 고른다 (Vitest 가이드). 사용자 관점 테스트여야 리팩터링 중 테스트를 건드리지 않고 동작 보존을 검증할 수 있다 (Testing Library).
-- **파일 크기의 공식 정량 기준은 없다.** ESLint `max-lines` 문서조차 "객관적 최대치는 없고 권고는 100~500줄, 기본값 300"이라 명시한다. 숫자는 목표가 아니라 경보선으로만 쓴다.
-- 모달은 공통 껍데기(overlay/focus trap/Esc/close) 1개 + 모달별 컴포넌트 파일 + 열림 상태는 트리거 가까이에 둔다. Radix Dialog의 compound 부품 구조가 참고 모델이며, 라이브러리 교체는 동작이 달라질 수 있어 파일 분리와 별도 단계로 분리한다. W3C APG가 모달 계약 체크리스트다.
-
-## 분리 우선순위
-
-| 순위 | 분리 대상 | 규모 | 이유 |
-|---|---|---:|---|
-| 1 | `Modals`의 MCP·보고서 패널 | 약 180줄 | 작고 상태 의존이 적어 패턴 검증용 |
-| 2 | `Modals`의 참고자료 패널 | 약 300줄 | MedDRA 상태가 비교적 전용으로 보임 |
-| 3 | `RightPanel` 표시 섹션 | 각 150~300줄 | 상태가 거의 없는 표시 전용이라 안전 |
-| 4 | `A4Workspace` 약물 표 섹션 | 약 400줄 | 반복 구조라 경계가 자연스러움 |
-| 5 | `adrUpdate.ts` 도메인 분리 | 각 200~430줄 | 순수 함수, re-export 선례 있음 |
-| 6 | `Modals` AI 패널·평가 프로파일 | 합 약 1,200줄 | 효과는 크지만 상태 결합도 큼 |
-| 7 | `workspace.test.tsx` 주제별 분리 | 파일당 800~1,500줄 | 코드 분리와 동시 진행 금지 |
-| 8 | `evalChecklist.ts` 분리 | 각 200~400줄 | 임상 로직이라 가장 보수적으로 |
-
-원칙은 한 번에 하나, 동작 변경 없음, 이동만 하고 로직 수정은 섞지 않는 것이다.
-
-## 쪼개면 안 되는 것
-
-- `useAiWorkflow`를 여러 훅으로 나누기
-- `A4Workspace` 상세내용·검토의견 섹션 분리
-- `Modals` 컴포넌트 추출과 상태 이동을 같은 PR에서 하기
-- `app.css`를 성급히 분리하기 — 뒤쪽 패치 층이 앞쪽 규칙을 덮는 구조로 보임
-- 임상 로직 파일에서 분리와 로직 수정을 섞기
-- 테스트 분리와 코드 분리를 동시에 진행하기
-
-## 테스트 현황
-
-관련 테스트 규모는 충분하다.
-
-- `workspace.test.tsx`: 6,509줄, 135개
-- `useAiWorkflow.test.ts`: 1,563줄
-- `adrUpdate.test.ts`: 770줄
-- `evalChecklist.test.ts`: 719줄
-- `clinicalInvariants.test.ts`: 475줄
-- `workflowBoundaries.test.ts`: 572줄
-
-부족한 것은 테스트 양보다 “한 번에 하나씩 분리한다”는 순서 규율이다.
+- 컴포넌트 분리 기준은 줄 수가 아니라 책임과 상태 위치다. React 공식 순서는 props → children composition → Context이며, 깊이 넘긴다고 Context에 넣을 이유는 아니다 ([react.dev](https://react.dev/learn/passing-data-deeply-with-context)).
+- Abramov의 Move State Down / Lift Content Up은 성능 전에 props 배관을 줄이는 구조 기법이다 ([overreacted.io](https://overreacted.io/before-you-memo/)).
+- Kent C. Dodds는 실제 통증이 생겼을 때 나누고, 성급한 분할이 prop drilling을 만든다고 경고한다 ([kentcdodds.com](https://kentcdodds.com/blog/when-to-break-up-a-component-into-multiple-components)). 모달 열림 같은 UI 상태를 전역 스토어에 넣지 말라는 것도 같은 맥락이다 ([kentcdodds.com](https://kentcdodds.com/blog/application-state-management-with-react)). 위 스토어 설계에서 `uiStore`를 분리한 이유다.
+- Redux 공식 문서 스스로 "모든 앱에 필요하지 않다"고 한다 ([redux.js.org](https://redux.js.org/faq/general)). Zustand를 후보로 둔 근거다.
+- 훅 분리는 목적 단위, 순수 함수는 `use` 접두사 없이, lifecycle 훅은 안티패턴이다 ([react.dev](https://react.dev/learn/reusing-logic-with-custom-hooks)).
+- `useReducer`는 전이가 얽힌 덩어리만, 섞어 쓰라는 게 공식 권고다 ([react.dev](https://react.dev/learn/extracting-state-logic-into-a-reducer)).
+- 테스트는 사용자 관점으로, 리팩토링 중 테스트 무수정이 동작 보존의 증거다 (Testing Library, Feathers의 characterization test).
+- Fowler의 strangler fig: seam을 찾아 한 조각씩 교체하고, 임시 공존 코드에는 제거 시점을 정한다 ([martinfowler.com](https://martinfowler.com/bliki/StranglerFigApplication.html)).
+- 파일 크기의 공식 정량 기준은 없다. ESLint `max-lines` 문서조차 객관적 최대치가 없다고 명시한다. 숫자는 경보선으로만 쓴다.
+- 모달은 공통 껍데기 + 모달별 파일 + 열림 상태는 트리거 가까이에. Radix Dialog의 compound 구조가 참고 모델, W3C APG가 계약 체크리스트다.
 
 ## 확인 못 한 것
 
 - 현재 main 테스트가 실제로 통과하는지
 - `Modals` 입력 상태가 실제 앱에서 유지되는지 실행 확인
 - 테스트 파일 분리 시 전역 상태 의존이 있는지 전수 확인
-- 리렌더 성능과 번들 크기
-- ~~Rust 쪽 파일 규모~~ → 2026-12-12 실측: `request.rs` 1,366줄 등 위 참조.
+- 리렌더 성능과 번들 크기 실측
+- 순환 의존 존재 여부 (dependency-cruiser 미도입 상태라 미측정)
+- React Compiler 도입 시 기존 코드의 규칙 위반 규모
 
 ## 추가 조사 후보
 
-- React Compiler 도입 여부. props·리렌더 논의와 직결되며, 도입하면 수동 memo와 분리 기준이 달라진다.
-- knip 등 데드코드 검사. 분리 전에 죽은 코드를 치우면 분리 범위가 줄어든다.
+- React Compiler 도입 여부와 위반 규모 측정. props·리렌더 논의와 직결된다.
+- knip으로 죽은 코드 규모 측정. 분리 범위를 줄이는 가장 값싼 첫 수다.
+- Zustand vs Context+reducer를 이 코드베이스 상태 형태에 대입한 비교.
+- Stryker mutation testing을 임상 로직에만 적용했을 때의 비용·효과.
+
 
 ---
 
@@ -536,7 +517,7 @@ Props 필드 수는 다음과 같다.
 1. **H13 1단계**: 구조화 식별값 정확 치환. 오탐이 거의 없고, 병록번호·생년월일·주소·연락처 구멍을 한 번에 줄일 수 있다.
 2. **H13 2단계**: 라벨 패턴과 구분자 패턴 확장. Rust와 TS 양쪽에 같은 케이스를 넣고 패리티 테스트를 추가한다.
 3. **H21 표시 보정**: 배너와 채팅 팝오버에 실제 전송 강도를 표시한다. 작고 독립적인 변경이라 H13과 병행해도 충돌 가능성이 낮다.
-4. **H16 작은 분리부터**: `Modals`의 작은 패널이나 `RightPanel` 표시 섹션부터 하나씩 분리한다. 큰 구조 변경은 하지 않는다.
+4. **H16 리팩토링**: 0단계 안전망(특성화 테스트, knip, 커버리지)부터 시작해 기계적 분리 → 도메인/플랫폼 계층 → 상태 스토어 → 컴포넌트 분해 → 상태 기계화 순으로 단계별 진행한다. 각 단계는 독립 배포 가능하고, 어느 단계에서 멈춰도 이득이 남는다.
 
 ## 다음 작업 프롬프트에 넣을 문장
 
@@ -544,4 +525,4 @@ Props 필드 수는 다음과 같다.
 >
 > H21은 선택지를 제한하지 말고 실제 전송 강도를 표시하라. `resolveWorkBannerConfig`에 Gemini 3 Pro medium→high 보정을 추가하고, 채팅 팝오버의 medium 설명에 해당 모델에서는 높음으로 전송된다는 조건부 문구를 넣어라. auto+review 경로와 fallback 착지 경우도 확인하고, TS 보정과 Rust 매핑이 어긋나지 않도록 동기화 테스트를 확장하라. 실제 모델 목록에서 Gemini 모델명이 접두사 검사를 통과하는 형태인지도 확인하라. H13 논의는 `maskPhiForCloud`가 켜져 있다는 전제이며, 이미지 차단 가드(`allowCloudImages`)를 우회하지 마라.
 >
-> H16은 한 번에 하나씩, 동작 변경 없이, 이동만 하는 분리부터 하라. 첫 후보는 `Modals`의 작은 패널 또는 `RightPanel` 표시 섹션이며, 컴포넌트 추출과 상태 이동을 같은 PR에서 하지 마라. `useAiWorkflow` 훅 분리, `A4Workspace` 상세내용·검토의견 분리, Context 도입, 테스트 분리와 코드 분리의 동시 진행은 하지 마라. LICENSE는 건드리지 마라.
+> H16 리팩토링은 문서의 목표 아키텍처(기능 기준 폴더, 도메인/플랫폼 계층, 도메인별 상태 스토어, 모달 레지스트리, 워크플로 상태 기계, CSS 모듈화, Rust 프로바이더별 모듈)를 향해 0단계 안전망부터 단계별로 진행하라. 단계 안에서는 한 번에 하나씩, 동작 변경과 구조 변경을 섞지 말고, 기존 테스트 무수정 통과를 동작 보존의 증거로 삼아라. 전면 재작성은 하지 말고 strangler fig 방식으로 경계를 하나씩 옮겨라. 상태 스토어 도입 시 모달 입력 상태 수명 같은 현재 동작을 특성화 테스트로 먼저 고정하라. LICENSE는 건드리지 마라.
