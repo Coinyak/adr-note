@@ -436,11 +436,27 @@ export function previewPhiMaskLocal(
     'i',
   );
 
-  // An address label may carry a short Hangul prefix (배송주소, 도로명주소).
-  // Match the whole label so it stays in the body and the previous value ends
-  // before the label rather than in the middle of it. The prefix is bounded so
-  // the scan stays linear on long Hangul runs.
-  const addressLabelRe = /(?:[가-힣]{0,8}(?:주소|거주지)|Address)[ \t]*[:：=][ \t]*/gi;
+  // Match only the core label. A Hangul prefix is resolved separately so an
+  // address value glued to the label is not mistaken for part of the label.
+  const addressLabelRe = /(?:주소|거주지|Address)[ \t]*[:：=][ \t]*/gi;
+  const confirmedCompoundAddressLabels = ['배송주소', '도로명주소'];
+
+  // After a clear field separator the whole Hangul run belongs to the label
+  // (환자보호자우편물수령주소). Without a separator only a confirmed compound
+  // label may claim a prefix; any other preceding Hangul stays in the address
+  // value and is masked, so an ambiguous prefix is never left exposed.
+  const resolveAddressLabelStart = (text: string, coreStart: number, coreEnd: number): number => {
+    let runStart = coreStart;
+    while (runStart > 0 && /[가-힣]/.test(text[runStart - 1])) runStart -= 1;
+    if (runStart === coreStart) return coreStart;
+    const before = text.slice(0, runStart).replace(/[ \t]+$/, '');
+    if (/[/,;|]$/.test(before)) return runStart;
+    for (const label of confirmedCompoundAddressLabels) {
+      const labelStart = coreEnd - label.length;
+      if (labelStart >= runStart && text.slice(labelStart, coreEnd) === label) return labelStart;
+    }
+    return coreStart;
+  };
 
   const maskLabeledAddress = () => {
     const snapshot = masked;
@@ -449,14 +465,25 @@ export function previewPhiMaskLocal(
     // Replacing per label would shift the offsets of the following ones.
     const labels: Array<{ matchStart: number; valueStart: number }> = [];
     for (const m of normalized.matchAll(addressLabelRe)) {
-      const matchStart = m.index ?? 0;
-      labels.push({ matchStart, valueStart: matchStart + m[0].length });
+      const coreStart = m.index ?? 0;
+      const coreLabel = m[0].replace(/[ \t]*[:：=][ \t]*$/, '');
+      const coreEnd = coreStart + coreLabel.length;
+      labels.push({
+        matchStart: resolveAddressLabelStart(normalized, coreStart, coreEnd),
+        valueStart: coreStart + m[0].length,
+      });
     }
     const ranges: Array<{ start: number; end: number; original: string }> = [];
+    let lineSearchFrom = 0;
+    let nextNewline = normalized.indexOf('\n');
     for (let i = 0; i < labels.length; i += 1) {
       const { valueStart } = labels[i];
-      const lineEnd = normalized.indexOf('\n', valueStart);
-      const lineLimit = lineEnd === -1 ? normalized.length : lineEnd;
+      // Labels are ordered, so the next newline only moves forward.
+      while (nextNewline !== -1 && nextNewline < valueStart) {
+        lineSearchFrom = nextNewline + 1;
+        nextNewline = normalized.indexOf('\n', lineSearchFrom);
+      }
+      const lineLimit = nextNewline === -1 ? normalized.length : nextNewline;
       // The value ends at the next field or at the next address label on the
       // same line, whichever comes first. Both bounds come from the same label
       // positions so consecutive and compound labels agree.
@@ -465,8 +492,9 @@ export function previewPhiMaskLocal(
       const rest = normalized.slice(valueStart, restLimit);
       const cut = rest.search(addressNextField);
       const valueEnd = cut >= 0 ? valueStart + cut : restLimit;
-      // A trailing separator or whitespace introduces the next field or label.
-      const trimmed = normalized.slice(valueStart, valueEnd).replace(/[ \t/,;|]+$/, '');
+      // A trailing separator or whitespace (including CR before LF) introduces
+      // the next field or label.
+      const trimmed = normalized.slice(valueStart, valueEnd).replace(/[\s/,;|]+$/, '');
       if (Array.from(trimmed).length < 2) continue;
       // The metadata value may already be tokenized. Keep those tokens and mask
       // every remaining address fragment so building/unit details after a known
