@@ -1065,6 +1065,166 @@
         " / 투약량: 50mg"
       ],
       "restore": true
+    },
+    {
+      "name": "a Hangul value immediately before a residence label",
+      "text": "주소: 가상시 합성동거주지: 모의시 예제로 34 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS]거주지: [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "합성동",
+        "모의시",
+        "예제로"
+      ],
+      "mustContain": [
+        "주소: ",
+        "거주지: ",
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "control residence label after a space",
+      "text": "주소: 가상시 합성동 거주지: 모의시 예제로 34 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS] 거주지: [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "합성동",
+        "모의시",
+        "예제로"
+      ],
+      "mustContain": [
+        "주소: ",
+        " 거주지: ",
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "a Hangul value immediately before a shipping address label",
+      "text": "주소: 가상시 합성동배송주소: 모의시 예제로 34 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS]배송주소: [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "합성동",
+        "모의시",
+        "예제로"
+      ],
+      "mustContain": [
+        "주소: ",
+        "배송주소: ",
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "control shipping address after a separator",
+      "text": "주소: 가상시 합성동 / 배송주소: 모의시 예제로 34 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS] / 배송주소: [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "합성동",
+        "모의시",
+        "예제로"
+      ],
+      "mustContain": [
+        "주소: ",
+        " / 배송주소: ",
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "a slash before a CRLF survives in both engines",
+      "text": "주소: 가상시 합성로 12 /\r\n거주지: 모의시 예제로 34 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS] /\r\n거주지: [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "합성로",
+        "모의시",
+        "예제로"
+      ],
+      "mustContain": [
+        "주소: ",
+        " /\r\n거주지: ",
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "keep a separated ten-syllable label prefix intact",
+      "text": "주소: 가상시 합성로 12 / 환자보호자우편물수령주소: 모의시 예제로 34 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS] / 환자보호자우편물수령주소: [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "합성로",
+        "모의시",
+        "예제로"
+      ],
+      "mustContain": [
+        "주소: ",
+        " / 환자보호자우편물수령주소: ",
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "control separated eight-syllable label prefix",
+      "text": "주소: 가상시 합성로 12 / 보호자우편물수령주소: 모의시 예제로 34 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS] / 보호자우편물수령주소: [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "합성로",
+        "모의시",
+        "예제로"
+      ],
+      "mustContain": [
+        "주소: ",
+        " / 보호자우편물수령주소: ",
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "an unspaced first address is not part of the next label",
+      "text": "주소: 가상시합성동거주지: 모의시 예제로 34 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS]거주지: [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "합성동",
+        "모의시",
+        "예제로"
+      ],
+      "mustContain": [
+        "주소: ",
+        "거주지: ",
+        " / 투약량: 50mg"
+      ],
+      "restore": true
     }
   ]
 }
