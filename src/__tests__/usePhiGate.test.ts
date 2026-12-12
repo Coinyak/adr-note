@@ -1,6 +1,7 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import * as tauriAi from '../services/tauri/ai';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import * as bridge from '../services/tauriBridge';
+
 import type { LlmConfig } from '../types/adr';
 import { usePhiGate } from '../workspace/usePhiGate';
 
@@ -29,7 +30,7 @@ afterEach(() => {
 
 describe('usePhiGate', () => {
   test('blocks the AI send when the user rejects the confirmation', async () => {
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe');
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe');
     const { result } = renderHook(() => usePhiGate({ llmConfig: cloudLlmConfig, providerStatuses: [] }));
 
     let request!: ReturnType<typeof result.current.callAiWithAdrJsonRetry>;
@@ -57,7 +58,7 @@ describe('usePhiGate', () => {
   });
 
   test('forwards extra mask terms when the modal approves the send', async () => {
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue(okReply);
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue(okReply);
     const { result } = renderHook(() => usePhiGate({ llmConfig: cloudLlmConfig, providerStatuses: [] }));
 
     let request!: ReturnType<typeof result.current.callAiWithAdrJsonRetry>;
@@ -175,7 +176,7 @@ describe('usePhiGate', () => {
 
   test('preserves confirmed images and allowCloudImages across ADR JSON format retries', async () => {
     const confirmedImg = 'data:image/png;base64,redactedSynthetic';
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe')
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe')
       .mockResolvedValueOnce({
         ok: true,
         data: { reply: 'not valid adr-update json', providerUsed: 'antigravity', phiMasked: true },
@@ -222,7 +223,7 @@ describe('usePhiGate', () => {
   });
 
   test('reuses the approved provider and re-confirms a different fallback recipient', async () => {
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue(okReply);
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue(okReply);
     const { result } = renderHook(() => usePhiGate({
       llmConfig: { ...cloudLlmConfig, model: 'gpt-6.2-sol' },
       providerStatuses: [],
@@ -272,7 +273,7 @@ describe('usePhiGate', () => {
   });
 
   test('forwards an explicit disabled review-brief intent', async () => {
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue(okReply);
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue(okReply);
     const { result } = renderHook(() => usePhiGate({
       llmConfig: { ...cloudLlmConfig, provider: 'ollamaLocal', maskPhiForCloud: false },
       providerStatuses: [],

@@ -1,8 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import * as tauriAi from '../services/tauri/ai';
+import * as tauriLiterature from '../services/tauri/literature';
+import * as tauriClinical from '../services/tauri/clinical';
 import { expect, test, vi } from 'vitest';
 import { App } from '../App';
 import { ChatMarkdown } from '../components/ChatMarkdown';
-import * as tauriBridge from '../services/tauriBridge';
+
 import { getMascotStatus, getTopPolicySelect, openNewBlankInEditor, loadSamplesAndOpenFirstFromHome, openReportSettingsFromHeader, installWorkspaceTestHooks } from './support/workspaceTestHarness';
 
 describe('ADR Note workspace & home library integration', { timeout: 15000 }, () => {
@@ -65,7 +68,7 @@ test('renders clean formatted Markdown in ChatMarkdown without raw asterisks', (
   });
 
 test('새 보고서와 다른 보고서의 이전 대화는 AI 요청에 섞이지 않는다', async () => {
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true, data: { reply: '합성 응답', providerUsed: 'test', phiMasked: false },
     });
     try {
@@ -102,7 +105,7 @@ test('새 보고서와 다른 보고서의 이전 대화는 AI 요청에 섞이�
   });
 
 test('기존에 저장된 문서로 이동해도 이전 문서의 대화가 전송되지 않는다', async () => {
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true, data: { reply: '합성 응답', providerUsed: 'test', phiMasked: false },
     });
     try {
@@ -130,7 +133,7 @@ test('문서 연결 정보가 없는 기존 대화는 보존하되 새로운 요
         { id: 'legacy-message', sender: 'user', text: '오래된 비밀표식 LEGACY', meta: '' },
       ] }],
     }));
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true, data: { reply: '합성 응답', providerUsed: 'test', phiMasked: false },
     });
     try {
@@ -154,8 +157,8 @@ test('문서 연결 정보가 없는 기존 대화는 보존하되 새로운 요
   });
 
 test('오래 걸리는 AI 요청의 경과 시간과 중단 안내를 표시한다', async () => {
-    let finish!: (value: tauriBridge.LlmChatSafeResult) => void;
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    let finish!: (value: tauriAi.LlmChatSafeResult) => void;
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
     try {
       const { container } = render(<App />);
       await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
@@ -184,8 +187,8 @@ test('A4 상단 배너에 auto에서 실제 적용되는 추론 강도와 Antigr
         confirmPhiBeforeSend: false,
       },
     }));
-    let finish!: (value: tauriBridge.LlmChatSafeResult) => void;
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementation(
+    let finish!: (value: tauriAi.LlmChatSafeResult) => void;
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementation(
       () => new Promise((resolve) => { finish = resolve; }),
     );
     try {
@@ -216,8 +219,8 @@ test('A4 상단 배너에 auto에서 실제 적용되는 추론 강도와 Antigr
   });
 
 test('deleting a conversation prevents a pending response from recreating it', async () => {
-    let finish!: (reply: tauriBridge.LlmChatSafeResult) => void;
-    const reply = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementation(
+    let finish!: (reply: tauriAi.LlmChatSafeResult) => void;
+    const reply = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementation(
       () => new Promise((resolve) => { finish = resolve; }),
     );
     try {
@@ -238,8 +241,8 @@ test('deleting a conversation prevents a pending response from recreating it', a
   });
 
 test('shows chatbot activity only in the conversation whose request is pending', async () => {
-    const finishReplies: Array<(reply: tauriBridge.LlmChatSafeResult) => void> = [];
-    const reply = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementation(
+    const finishReplies: Array<(reply: tauriAi.LlmChatSafeResult) => void> = [];
+    const reply = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementation(
       () => new Promise((finish) => { finishReplies.push(finish); })
     );
 
@@ -305,8 +308,8 @@ test('shows chatbot activity only in the conversation whose request is pending',
   });
 
 test('animates the chatbot for document reviews and proofreading begun outside the chat', async () => {
-    const finishReplies: Array<(reply: tauriBridge.LlmChatSafeResult) => void> = [];
-    const request = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementation(
+    const finishReplies: Array<(reply: tauriAi.LlmChatSafeResult) => void> = [];
+    const request = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementation(
       () => new Promise((resolve) => { finishReplies.push(resolve); })
     );
 
@@ -403,7 +406,7 @@ test('규칙 모달을 닫으면 수정 상태를 초기화한다', async () => 
   });
 
 test('작성 규칙 조회는 저장 없이 활성 규칙을 답하고 AI를 호출하지 않는다', async () => {
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe');
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe');
     try {
       const { container } = render(<App />);
       await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
@@ -429,7 +432,7 @@ test('작성 규칙 조회는 저장 없이 활성 규칙을 답하고 AI를 호
   });
 
 test('이번 문서만 규칙은 공통 규칙을 바꾸지 않고 현재 보고서에만 적용되며 요청 시 공통 규칙으로 승격한다', async () => {
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: {
         reply: '초안을 정리했어요.\n```adr-update\n{"detail":"합성 초안 본문입니다."}\n```',
@@ -510,7 +513,7 @@ test('이번 문서만 규칙은 공통 규칙을 바꾸지 않고 현재 보고
   });
 
 test('빈칸 조회는 현재 표를 읽어 답하고 문서와 규칙을 바꾸지 않는다', async () => {
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe');
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe');
     try {
       const { container } = render(<App />);
       await waitFor(() => expect(screen.getByTestId('home-library')).toBeInTheDocument());
@@ -563,7 +566,7 @@ test('대화형 후속 조작은 두 번째 글 위 제안만 적용하고 같�
         { orig: '확인후', sugg: '확인 후', type: 'spell', desc: '띄어쓰기' },
       ],
     }) + '\n```';
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe')
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe')
       .mockResolvedValueOnce({ ok: true, data: { reply: response, providerUsed: 'test', phiMasked: true } })
       .mockResolvedValue({ ok: false, offlinePreview: false, error: '후속 조작은 AI를 호출하면 안 됩니다' });
     try {
@@ -615,7 +618,7 @@ test('대화형 후속 조작은 두 번째 표 제안만 적용하고 해당 �
       adrRows: [{ term: '합성 발진', startDate: '2026-11-30', outcome: '회복중', sae: '비중대', action: '모니터링' }],
       suspectRows: [{ drug: '가상약 A', dose: '10mg', freq: '1', interval: '1일', startDate: '2026-11-30', indication: '합성 적응증', action: '투여중지', rechallenge: '모름' }],
     }) + '\n```';
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe')
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe')
       .mockResolvedValueOnce({ ok: true, data: { reply: response, providerUsed: 'test', phiMasked: true } })
       .mockResolvedValue({ ok: false, offlinePreview: false, error: '후속 조작은 AI를 호출하면 안 됩니다' });
     try {
@@ -794,7 +797,7 @@ test.each([
     'API 키 보관 안내: 기존 키가 평문 파일에 남아 있습니다.',
     'API 키 보관 오류: 키체인 접근이 거부됐습니다.',
   ])('키 보관 상태를 자세한 설정에서 표시한다: %s', async (detail) => {
-    const probe = vi.spyOn(tauriBridge, 'detectProvidersSafe').mockResolvedValue([{
+    const probe = vi.spyOn(tauriAi, 'detectProvidersSafe').mockResolvedValue([{
       id: 'openAiApi', label: 'OpenAI', category: 'api_key', available: false, detail, models: [],
     }]);
     try {
@@ -806,7 +809,7 @@ test.each([
   });
 
 test('이미 ChatGPT에 로그인했어도 앱 연결을 다시 켤 수 있다', async () => {
-    const probe = vi.spyOn(tauriBridge, 'detectProvidersSafe').mockImplementation(async (config) => [{
+    const probe = vi.spyOn(tauriAi, 'detectProvidersSafe').mockImplementation(async (config) => [{
       id: 'codexCli', label: 'ChatGPT / Codex 구독 CLI', category: 'subscription_cli', installed: true,
       authenticated: true, available: (config.enabledProviders || []).includes('codexCli'), detail: 'ChatGPT 로그인됨', models: ['gpt-6.2-sol'],
     }]);
@@ -857,8 +860,8 @@ test('opens the settings cards when an AI provider is already connected', async 
 
 test('로그인 도중 자세한 설정으로 전환해도 개인정보 보호 설정을 보존한다', async () => {
     let finishLogin!: () => void;
-    const login = vi.spyOn(tauriBridge, 'loginCodexSafe').mockImplementation(() => new Promise<void>((resolve) => { finishLogin = resolve; }));
-    const detect = vi.spyOn(tauriBridge, 'detectProvidersSafe').mockResolvedValue([
+    const login = vi.spyOn(tauriAi, 'loginCodexSafe').mockImplementation(() => new Promise<void>((resolve) => { finishLogin = resolve; }));
+    const detect = vi.spyOn(tauriAi, 'detectProvidersSafe').mockResolvedValue([
       { id: 'codexCli', label: 'ChatGPT / Codex', category: 'subscription_cli', installed: true, available: false, detail: '로그인 필요', models: [] },
     ]);
     try {
@@ -992,7 +995,7 @@ test('removes duplicate AI 도우미 button, supports chat history, reasoning ef
   });
 
 test('모호한 정리 요청은 모델 호출 없이 선택 카드를 만들고 확정한 읽기 전용 요청만 전송한다', async () => {
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: { reply: '채팅에만 세 줄로 정리했습니다.', providerUsed: 'test', phiMasked: false },
     });
@@ -1029,7 +1032,7 @@ test('모호한 정리 요청은 모델 호출 없이 선택 카드를 만들고
   });
 
 test('직접 입력은 빈 값과 한글 조합 중 Enter를 무시하고 작성 문장을 그대로 전송한다', async () => {
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: { reply: '직접 요청만 반영한 답변', providerUsed: 'test', phiMasked: false },
     });
@@ -1073,7 +1076,7 @@ test('직접 입력은 빈 값과 한글 조합 중 Enter를 무시하고 작성
   });
 
 test('본문 초안 선택은 채팅에 초안을 제안하고 현재 문서를 수정하지 않는다', async () => {
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: { reply: '제안 초안: 합성 본문입니다.', providerUsed: 'test', phiMasked: false },
     });
@@ -1103,7 +1106,7 @@ test('본문 초안 선택은 채팅에 초안을 제안하고 현재 문서를 
   });
 
 test('과거 요청을 편집하면 원본 대화와 적용된 문서를 남기고 직전 기록만 쓴 새 버전을 만든다', async () => {
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementation(async ({ userPrompt }) => {
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementation(async ({ userPrompt }) => {
       if (userPrompt === '첫 번째 요청') {
         return { ok: true, data: { reply: '첫 응답 OLD_RESPONSE', providerUsed: 'test', phiMasked: false } };
       }
@@ -1167,8 +1170,8 @@ test('과거 요청을 편집하면 원본 대화와 적용된 문서를 남기�
   });
 
 test('실행 중에 과거 요청을 편집해 다시 보내면 이전 작업을 취소하고 늦은 문서 반영을 막는다', async () => {
-    let finishOld!: (result: tauriBridge.LlmChatSafeResult) => void;
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockImplementation(({ userPrompt }) => {
+    let finishOld!: (result: tauriAi.LlmChatSafeResult) => void;
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementation(({ userPrompt }) => {
       if (userPrompt === '과거 명확한 질문') {
         return Promise.resolve({
           ok: true,
@@ -1227,7 +1230,7 @@ test('실행 중에 과거 요청을 편집해 다시 보내면 이전 작업을
   });
 
 test('첨부가 있던 과거 메시지를 편집할 때 파일 내용이 저장되지 않았음을 알린다', async () => {
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: {
         reply: '```adr-update\n{"detail":"첨부 기반 합성 본문"}\n```',
@@ -1296,8 +1299,8 @@ test('전송 전 마스킹 확인이 켜진 클라우드 제공자는 취소 시
         },
       })
     );
-    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([]);
-    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+    const lookup = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe').mockResolvedValue([]);
+    const chat = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: {
         reply: '```adr-update\n{"opinion":"합성 확인 통과 검토의견"}\n```',
@@ -1305,7 +1308,7 @@ test('전송 전 마스킹 확인이 켜진 클라우드 제공자는 취소 시
         phiMasked: true,
       },
     });
-    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
+    const evaluate = vi.spyOn(tauriClinical, 'evaluateCausalitySafe').mockResolvedValue(null);
     try {
       render(<App />);
       await act(async () => { await Promise.resolve(); });
@@ -1344,8 +1347,8 @@ test('전송 전 마스킹 확인이 켜져 있어도 Ollama 로컬 제공자는
         },
       })
     );
-    const lookup = vi.spyOn(tauriBridge, 'fetchLiteratureSafe').mockResolvedValue([]);
-    const chat = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+    const lookup = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe').mockResolvedValue([]);
+    const chat = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: {
         reply: '```adr-update\n{"opinion":"로컬 즉시 전송 검토의견"}\n```',
@@ -1353,7 +1356,7 @@ test('전송 전 마스킹 확인이 켜져 있어도 Ollama 로컬 제공자는
         phiMasked: false,
       },
     });
-    const evaluate = vi.spyOn(tauriBridge, 'evaluateCausalitySafe').mockResolvedValue(null);
+    const evaluate = vi.spyOn(tauriClinical, 'evaluateCausalitySafe').mockResolvedValue(null);
     try {
       render(<App />);
       await act(async () => { await Promise.resolve(); });
@@ -1377,7 +1380,7 @@ test('복잡한 EMR 장문 붙여넣기 접기, 마크다운 표·복사, 임상
       configurable: true,
       value: { writeText },
     });
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValueOnce({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValueOnce({
       ok: true,
       data: {
         reply: [
@@ -1456,7 +1459,7 @@ test('제안 카드는 생성 시점의 제안 ID에 고정되어 앞 제안이 
         { orig: '평가안됨', sugg: '평가 안 됨', type: 'spell', desc: '띄어쓰기 3' },
       ],
     }) + '\n```';
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe')
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe')
       .mockResolvedValueOnce({ ok: true, data: { reply: response, providerUsed: 'test', phiMasked: true } })
       .mockResolvedValue({ ok: false, offlinePreview: false, error: '후속 조작은 AI를 호출하면 안 됩니다' });
     try {
@@ -1521,7 +1524,7 @@ test('화면 · UI/UX 설정 탭에서 AI 작동 효과와 강도를 선택하�
   });
 
 test('질문 버튼으로 전환하면 긴 EMR 붙여넣기도 문서를 수정하지 않고 채팅으로만 답한다', async () => {
-    const send = vi.spyOn(tauriBridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: { reply: '임상 기록의 핵심 경과를 설명해 드렸습니다.', providerUsed: 'test', phiMasked: true },
     });

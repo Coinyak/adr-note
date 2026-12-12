@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
-import type { MfdsApiCheckItem } from '../services/tauriBridge';
+
+import { type MfdsApiCheckItem } from '../services/tauri/settings';import { useEffect, useRef, useState } from 'react';
+
 
 interface MedicalApiKeyField {
   value: string;

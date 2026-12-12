@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
-import { APP_FALLBACK_VERSION, checkAppUpdateSafe, installAppUpdateSafe, saveUpdateTokenSafe, type AppUpdateInfo, type AppUpdateStatus } from '../services/tauriBridge';
+
+import { APP_FALLBACK_VERSION, checkAppUpdateSafe, installAppUpdateSafe, saveUpdateTokenSafe, type AppUpdateInfo, type AppUpdateStatus } from '../services/tauri/settings';import { useCallback, useEffect, useState } from 'react';
+
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 

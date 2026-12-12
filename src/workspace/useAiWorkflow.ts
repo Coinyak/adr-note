@@ -1,13 +1,11 @@
 import { drugNameMatches } from './pairEvaluation';
+import { auditCitationsSafe, fetchLiteratureSafe } from '../services/tauri/literature';
+import { sendLlmChatSafe, type LlmAttemptInfo } from '../services/tauri/ai';
+import { type PersistedSettings } from '../services/tauri/settings';
 import { useRef, useState } from 'react';
 import type { MascotActivity } from '../components/Mascot';
-import {
-  auditCitationsSafe,
-  fetchLiteratureSafe,
-  sendLlmChatSafe,
-  type LlmAttemptInfo,
-} from '../services/tauriBridge';
-import type { PersistedSettings } from '../services/tauriBridge';
+
+
 import type {
   AdrCase,
   AdrRow,
@@ -20,7 +18,6 @@ import type {
   ChatThread,
   EditQuestionItem,
   FailedLiteratureTarget,
-  FixSuggestion,
   LiteratureItem,
   LlmConfig,
   PathBCase,
@@ -41,8 +38,6 @@ import {
 } from './clarification';
 import {
   buildAmbiguousChatChoice,
-  hasExplicitEdgeQuestion,
-  isChatOnlyRequest,
   isMeddraLookupRequest,
   isMeddraTopic,
   looksLikeLongClinicalPaste,
@@ -64,7 +59,6 @@ import {
   resolveAttemptBanner,
   resolveWorkBannerConfig,
   stageReasoningEffort,
-  supportsNativeReasoningEffort,
   type AiStage,
 } from '../utils/stageEffort';
 import {
@@ -72,7 +66,6 @@ import {
   computeReviewHash,
   getDerivedDrug,
   getTodayIsoLocal,
-  isConfirmOnlyProposal,
   parseAdrUpdateResponse,
 } from '../domain/adrUpdate';
 import {
@@ -82,8 +75,6 @@ import {
   hasCitationIdentifier,
 } from '../utils/drugQuery';
 import {
-  collectMedicalSourceTerms,
-  isMedicalQuestion,
   prepareMedicalSources,
   verifyAnswerCitations,
 } from '../utils/medicalSources';
@@ -94,6 +85,10 @@ import {
   resolvePhiApprovalRecipient,
 } from '../utils/phiMask';
 import { createPhiAttemptGate } from './phiGate';
+import { resolveChatIntent } from './ai/chatIntent';
+import { reasoningEffortHint } from './ai/effortHint';
+import { buildProposalCardItems } from './ai/proposalCards';
+import { cancelWorkForScope } from './ai/workCancellation';
 import { buildLocalProseOpinion } from '../utils/ruleEngine';
 import { shortNaranjoScore, shortWhoLabel } from '../domain/evalChecklist';
 import { planChatHistory } from './chatHistory';
@@ -129,19 +124,6 @@ import type {
   PhiDecision,
 } from './usePhiGate';
 import { generateWritingDraft } from './writingDraft';
-
-/**
- * 네이티브 effort/thinking 파라미터를 이미 보내는 프로바이더에는 텍스트 부스터를 겹치지 않는다.
- * 폴백 경로에서만 `reasoningEffortNote`의 짧은 힌트를 유지한다(`auto`는 빈 문자열).
- */
-function reasoningEffortHint(
-  llmConfig: LlmConfig,
-  providerStatuses: ProviderStatus[] = [],
-  hasImages = false,
-): string {
-  if (supportsNativeReasoningEffort(llmConfig, providerStatuses, hasImages)) return '';
-  return reasoningEffortNote(llmConfig.reasoningEffort);
-}
 
 type MascotWork = { activity: MascotActivity; controller: AbortController; lines?: string[]; stage?: AiStage; hasImages?: boolean } &
   ({ threadId: string; caseId?: string } | { caseId: string });
@@ -316,35 +298,7 @@ export function useAiWorkflow({
     }));
   };
 
-  const buildProposalCardItems = (
-    fixes: FixSuggestion[],
-    proposals: StructuredProposal[],
-  ): ChatProposalCardItem[] => {
-    const items: ChatProposalCardItem[] = [];
-    fixes
-      .filter((fix) => !fix.applied && !fix.dictAdded)
-      .forEach((fix) => {
-        items.push({
-          targetId: fix.id,
-          targetKind: 'fix',
-          order: items.length + 1,
-          title: `${fix.orig} → ${fix.sugg}`,
-          detail: fix.desc || fix.typeLabel || '문장 수정 제안',
-        });
-      });
-    proposals
-      .filter((proposal) => !proposal.applied && !proposal.rejected && !isConfirmOnlyProposal(proposal.kind))
-      .forEach((proposal) => {
-        items.push({
-          targetId: proposal.id,
-          targetKind: 'structured',
-          order: items.length + 1,
-          title: proposal.label,
-          detail: proposal.summary || '구조화 반영 제안',
-        });
-      });
-    return items;
-  };
+
 
   const runEditProofread = async (userPrompt?: string, parentSignal?: AbortSignal): Promise<{
     ok: boolean;
@@ -1031,34 +985,12 @@ export function useAiWorkflow({
     attachedTexts: string[] = [],
     options?: ChatSendOptions,
   ) => {
-    const effectiveScope: ChatScope = options?.choiceId === 'draft' ? 'write' : chatScope;
-    const isAskScope = effectiveScope === 'ask';
-    const medicalTerms = collectMedicalSourceTerms(text);
-    const medicalQuestion = isMedicalQuestion(text);
-    const quotesReportExcerpt = /["“”「」][^"“”「」\n]{2,}["“”「」]/.test(text);
-    const refersToCurrentReport =
-      /(?:이|현재|지금)\s*(?:보고서|문서|사례|본문|검토의견|표)|(?:본문|검토의견|표)에\s*(?:있는|적힌|나온|기록된)|(?:처방|투약)\s*이력/.test(text);
-    // 인용문이나 현재 보고서의 본문·검토의견·표를 가리키는 질문은 일반 의학 질문이 아니라
-    // 현재 문서 맥락(EMR 원문·본문·표)을 유지한 읽기 전용 질문으로 처리한다.
-    const refersToCase =
-      /EMR|경과기록|이\s*(?:사례|케이스|환자|보고서)/i.test(text) ||
-      quotesReportExcerpt ||
-      refersToCurrentReport;
+    const {
+      effectiveScope, isAskScope, medicalTerms, medicalQuestion, refersToCase,
+      forceLongPasteWrite, readOnlyRequest,
+    } = resolveChatIntent({ text, options, chatScope, detail: curCase.detail });
     const targetCaseId = curCase.id;
     const targetCaseSnap = curCase;
-    const explicitChatOnly =
-      options?.choiceId === 'summary' || options?.choiceId === 'draft' || isChatOnlyRequest(text);
-    // 첫 보고서 쓰기에서 긴 EMR을 붙여넣으면 본문에 섞인 질문형 표현과 무관하게
-    // 반드시 보고서 작성 경로로 보낸다. 단, 질문 모드 또는 명시적 채팅 전용 지시는 존중한다.
-    const forceLongPasteWrite =
-      !isAskScope &&
-      !explicitChatOnly &&
-      !isMeddraLookupRequest(text) &&
-      !hasExplicitEdgeQuestion(text) &&
-      effectiveScope === 'write' &&
-      !targetCaseSnap.detail.trim() &&
-      looksLikeLongClinicalPaste(text);
-    const readOnlyRequest = isAskScope || explicitChatOnly;
     let threadId = activeThreadIdRef.current;
     const selectedThread = chatThreadsRef.current.find((thread) => thread.id === threadId);
     const historyPlan = planChatHistory(selectedThread, targetCaseId, options?.editedMessageId);
@@ -1068,11 +1000,8 @@ export function useAiWorkflow({
         showToast('편집할 원래 메시지를 찾지 못했습니다.');
         return;
       }
-      const previousWork = pendingMascotWorkRef.current.filter((work) =>
-        ('threadId' in work && work.threadId === selectedThread?.id) || work.caseId === targetCaseId);
-      if (previousWork.length > 0) {
-        previousWork.forEach((work) => work.controller.abort());
-        const remainingWork = pendingMascotWorkRef.current.filter((work) => !previousWork.includes(work));
+      const remainingWork = cancelWorkForScope(pendingMascotWorkRef.current, selectedThread?.id ?? '', targetCaseId);
+      if (remainingWork.length !== pendingMascotWorkRef.current.length) {
         pendingMascotWorkRef.current = remainingWork;
         setPendingMascotWork(remainingWork);
         showToast('이전 작업을 중단하고 수정한 요청으로 새로 시작합니다.');
@@ -1382,8 +1311,8 @@ export function useAiWorkflow({
             : classifyChatIntent(text, attachments);
     // 인용문·현재 보고서를 가리키는 질문은 의학 용어 포함 여부와 무관하게 문서 맥락을 유지한다.
     const caseContextQuestion = intent === 'question' && refersToCase;
-    const activity = intent !== 'report' || readOnlyRequest ? 'answer' : effectiveScope === 'write' ? 'draft' : effectiveScope;
-    const mascotStage: AiStage = intent === 'report' && !readOnlyRequest ? effectiveScope : 'write';
+    const activity: MascotActivity = intent !== 'report' || readOnlyRequest ? 'answer' : effectiveScope === 'write' ? 'draft' : effectiveScope === 'edit' ? 'edit' : 'review';
+    const mascotStage: AiStage = intent === 'report' && !readOnlyRequest && effectiveScope !== 'ask' ? effectiveScope : 'write';
     const controller = new AbortController();
     const stopMascotWork = startMascotWork({
       threadId,
@@ -1785,15 +1714,11 @@ export function useAiWorkflow({
    * 재시도, 마스코트 작업을 즉시 취소해 다음 입력을 바로 받을 수 있게 한다.
    */
   const cancelAllWork = () => {
-    const threadId = activeThreadIdRef.current;
-    const caseId = curCaseIdRef.current;
-    const remaining: PendingMascotWork[] = [];
-    pendingMascotWorkRef.current.forEach((work) => {
-      const belongsToActive =
-        ('threadId' in work && work.threadId === threadId) || work.caseId === caseId;
-      if (belongsToActive) work.controller.abort();
-      else remaining.push(work);
-    });
+    const remaining = cancelWorkForScope(
+      pendingMascotWorkRef.current,
+      activeThreadIdRef.current,
+      curCaseIdRef.current,
+    );
     pendingMascotWorkRef.current = remaining;
     setPendingMascotWork(remaining);
     cancelReviewGate();

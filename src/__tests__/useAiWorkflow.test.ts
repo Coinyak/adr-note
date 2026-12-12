@@ -1,7 +1,10 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
+import * as tauriAi from '../services/tauri/ai';
+import * as tauriMeddra from '../services/tauri/meddra';
+import * as tauriLiterature from '../services/tauri/literature';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
-import * as bridge from '../services/tauriBridge';
+
 import type { AdrCase, ChatScope, ChatThread, LlmConfig, PolicyMode, ReportConfig } from '../types/adr';
 import { DEFAULT_WRITING_SETTINGS } from '../utils/a4Writing';
 import { isChatOnlyRequest } from '../domain/chatActions';
@@ -204,7 +207,7 @@ describe('useAiWorkflow', () => {
   });
 
   test('does not send a chat request when the user rejects the PHI confirmation', async () => {
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe');
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe');
     const requestPhi = vi.fn(async () => ({ proceed: false, extraMaskTerms: [] as string[] }));
     const { result, showToast } = setup({
       llmConfig: cloudLlmConfig,
@@ -221,10 +224,10 @@ describe('useAiWorkflow', () => {
   });
 
   test('forwards extra mask terms when the chat PHI confirmation is approved', async () => {
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: false,
       offlinePreview: true,
-    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
     const requestPhi = vi.fn(async () => ({ proceed: true, extraMaskTerms: ['합성어'] }));
     const { result } = setup({
       llmConfig: cloudLlmConfig,
@@ -241,10 +244,10 @@ describe('useAiWorkflow', () => {
   });
 
   test('a read-only case question quoting adr-update keeps the review brief disabled', async () => {
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: false,
       offlinePreview: true,
-    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
     const { result } = setup();
 
     await act(async () => {
@@ -447,10 +450,10 @@ describe('useAiWorkflow', () => {
   });
 
   test('a quoted report excerpt question keeps current report context instead of a generic medical prompt', async () => {
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: false,
       offlinePreview: true,
-    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
     const { result } = setup();
 
     await act(async () => {
@@ -464,10 +467,10 @@ describe('useAiWorkflow', () => {
   });
 
   test('a quoted question without a medical term keeps the current report context', async () => {
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: false,
       offlinePreview: true,
-    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
     const { result } = setup();
     const text = '"합성약 처방 이력이 확인되지 않습니다" 왜 이렇게 적혔나요?';
     expect(isMedicalQuestion(text)).toBe(false);
@@ -500,7 +503,7 @@ describe('useAiWorkflow', () => {
       },
     } as unknown as AdrJsonRetryResult;
     const callAi = vi.fn(async (_opts: unknown) => applied);
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe');
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe');
     const { result, updateCaseById } = setup({ curCase: blank, callAiWithAdrJsonRetry: callAi });
 
     await act(async () => {
@@ -521,10 +524,10 @@ describe('useAiWorkflow', () => {
   });
 
   test('a short general medical question still uses the question path', async () => {
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: false,
       offlinePreview: true,
-    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
     const callAi = vi.fn();
     const { result } = setup({ callAiWithAdrJsonRetry: callAi });
 
@@ -540,10 +543,10 @@ describe('useAiWorkflow', () => {
   });
 
   test('a chat summary request answers in chat instead of drafting the report', async () => {
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: false,
       offlinePreview: true,
-    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
     const callAi = vi.fn();
     const { result, updateCaseById } = setup({ callAiWithAdrJsonRetry: callAi });
 
@@ -558,10 +561,10 @@ describe('useAiWorkflow', () => {
   });
 
   test('a three-line summary naming the current report stays read-only', async () => {
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: false,
       offlinePreview: true,
-    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
     const callAi = vi.fn();
     const { result, updateCaseById } = setup({ callAiWithAdrJsonRetry: callAi });
 
@@ -576,10 +579,10 @@ describe('useAiWorkflow', () => {
   });
 
   test('a chat summary request in review scope does not run a full review', async () => {
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: false,
       offlinePreview: true,
-    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
     const callAi = vi.fn();
     const fetchEvidenceForCase = vi.fn(async () => ({
       items: [],
@@ -615,7 +618,7 @@ describe('useAiWorkflow', () => {
       },
     } as unknown as AdrJsonRetryResult;
     const callAi = vi.fn(async () => applied);
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe');
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe');
     const { result, updateCaseById } = setup({ callAiWithAdrJsonRetry: callAi });
 
     await act(async () => {
@@ -639,7 +642,7 @@ describe('useAiWorkflow', () => {
       },
     } as unknown as AdrJsonRetryResult;
     const callAi = vi.fn(async () => applied);
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe');
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe');
     const { result, updateCaseById } = setup({ callAiWithAdrJsonRetry: callAi });
 
     await act(async () => {
@@ -653,10 +656,10 @@ describe('useAiWorkflow', () => {
   });
 
   test('a summary of text written in the body stays in chat without changing the report', async () => {
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: false,
       offlinePreview: true,
-    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
     const callAi = vi.fn();
     const { result, updateCaseById } = setup({ callAiWithAdrJsonRetry: callAi });
 
@@ -755,7 +758,7 @@ describe('useAiWorkflow', () => {
 
   test('multi-line MedDRA lookup on a blank write report answers locally without LLM, literature fetch, or A4 edits', async () => {
     const blank = makeCase({ detail: '', title: '', isBlank: true });
-    vi.spyOn(bridge, 'getMeddraStatusSafe').mockResolvedValue({
+    vi.spyOn(tauriMeddra, 'getMeddraStatusSafe').mockResolvedValue({
       koCount: 72000,
       enCount: 72000,
       totalCount: 144000,
@@ -769,11 +772,11 @@ describe('useAiWorkflow', () => {
       { code: '10030124', term: '말초 부종', ptCode: '10030124', currency: 'Y', lang: 'ko' },
       { code: '10047661', term: '성대 마비', ptCode: '10047661', currency: 'Y', lang: 'ko' },
     ];
-    const searchSpy = vi.spyOn(bridge, 'searchMeddraSafe').mockImplementation(async (q) =>
+    const searchSpy = vi.spyOn(tauriMeddra, 'searchMeddraSafe').mockImplementation(async (q) =>
       meddraRows.filter((row) => row.term.toLowerCase().includes(q.toLowerCase()) || row.code === q),
     );
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe');
-    const fetchLit = vi.spyOn(bridge, 'fetchLiteratureSafe');
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe');
+    const fetchLit = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe');
     const callAi = vi.fn();
     const commitMessagesToThread = vi.fn();
     const { result, updateCaseById } = setup({
@@ -811,7 +814,7 @@ describe('useAiWorkflow', () => {
 
   test('unmatched EMR shorthand triggers Stage-2 low-effort AI expansion and verifies every code against local MedDRA DB', async () => {
     const blank = makeCase({ detail: '', title: '', isBlank: true });
-    vi.spyOn(bridge, 'getMeddraStatusSafe').mockResolvedValue({
+    vi.spyOn(tauriMeddra, 'getMeddraStatusSafe').mockResolvedValue({
       koCount: 90099,
       enCount: 0,
       totalCount: 90099,
@@ -822,10 +825,10 @@ describe('useAiWorkflow', () => {
       { code: '10037779', term: '신경근병증', ptCode: '10037779', currency: 'Y', lang: 'ko' },
       { code: '10020772', term: '고혈압', ptCode: '10020772', currency: 'Y', lang: 'ko' },
     ];
-    vi.spyOn(bridge, 'searchMeddraSafe').mockImplementation(async (q) =>
+    vi.spyOn(tauriMeddra, 'searchMeddraSafe').mockImplementation(async (q) =>
       koOnlyRows.filter((row) => row.term.includes(q) || row.code === q),
     );
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: {
         providerUsed: 'GeminiCli',
@@ -848,7 +851,7 @@ describe('useAiWorkflow', () => {
         ].join('\n'),
       },
     });
-    const fetchLit = vi.spyOn(bridge, 'fetchLiteratureSafe');
+    const fetchLit = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe');
     const callAi = vi.fn();
     const commitMessagesToThread = vi.fn();
     const { result, updateCaseById } = setup({
@@ -886,13 +889,13 @@ describe('useAiWorkflow', () => {
 
   test('keeps a gate-stage MedDRA cancellation distinct from a normal no-match result', async () => {
     const blank = makeCase({ detail: '', title: '', isBlank: true });
-    vi.spyOn(bridge, 'getMeddraStatusSafe').mockResolvedValue({
+    vi.spyOn(tauriMeddra, 'getMeddraStatusSafe').mockResolvedValue({
       koCount: 90099,
       enCount: 0,
       totalCount: 90099,
     });
-    vi.spyOn(bridge, 'searchMeddraSafe').mockResolvedValue([]);
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+    vi.spyOn(tauriMeddra, 'searchMeddraSafe').mockResolvedValue([]);
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: false,
       offlinePreview: false,
       error: '사용자가 외부 전송을 취소했습니다.',
@@ -913,10 +916,10 @@ describe('useAiWorkflow', () => {
 
   test('multi-line general drug question on a blank write report stays in read-only chat without drafting A4', async () => {
     const blank = makeCase({ detail: '', title: '', isBlank: true });
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: { reply: '상호작용 설명입니다.', providerUsed: 'stub', phiMasked: false },
-    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
     const callAi = vi.fn();
     const { result, updateCaseById } = setup({ curCase: blank, callAiWithAdrJsonRetry: callAi });
 
@@ -940,20 +943,20 @@ describe('useAiWorkflow', () => {
   });
 
   test('analytical MedDRA comparison question injects local MedDRA DB context without literature fetch or A4 edits', async () => {
-    vi.spyOn(bridge, 'getMeddraStatusSafe').mockResolvedValue({
+    vi.spyOn(tauriMeddra, 'getMeddraStatusSafe').mockResolvedValue({
       koCount: 100,
       enCount: 100,
       totalCount: 200,
     });
-    vi.spyOn(bridge, 'searchMeddraSafe').mockResolvedValue([
+    vi.spyOn(tauriMeddra, 'searchMeddraSafe').mockResolvedValue([
       { code: '10030124', term: 'Oedema peripheral', ptCode: '10030124', currency: 'Y', lang: 'en' },
       { code: '10030124', term: '말초 부종', ptCode: '10030124', currency: 'Y', lang: 'ko' },
     ]);
-    const fetchLit = vi.spyOn(bridge, 'fetchLiteratureSafe');
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+    const fetchLit = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe');
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: { reply: '말초 부종이 적절합니다.', providerUsed: 'stub', phiMasked: false },
-    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
     const curCase = makeCase({
       adrRows: [
         { term: '다리 부종', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '', sae: '', action: '' },
@@ -973,10 +976,10 @@ describe('useAiWorkflow', () => {
   });
 
   test('ask mode keeps pasted clinical notes strictly read-only without drafting or mutating the case', async () => {
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: { reply: '임상 경과 요약 설명입니다.', providerUsed: 'stub', phiMasked: false },
-    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
     const callAi = vi.fn();
     const setPendingStepConfirm = vi.fn();
     const { result, updateCaseById } = setup({
@@ -998,10 +1001,10 @@ describe('useAiWorkflow', () => {
   });
 
   test('trailing 설명만해줘 after long clinical paste answers in chat instead of writing the report', async () => {
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: { reply: '설명 응답입니다.', providerUsed: 'stub', phiMasked: false },
-    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
     const callAi = vi.fn();
     const { result, updateCaseById } = setup({
       curCase: makeCase({ id: 'blank_explain', isBlank: true, detail: '' }),
@@ -1090,8 +1093,8 @@ describe('useAiWorkflow', () => {
   });
 
   test('non-clinical chat resolves auto reasoningEffort via stageReasoningEffort instead of forwarding raw auto', async () => {
-    const pending = deferred<Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>>();
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockImplementation(() => pending.promise);
+    const pending = deferred<Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>>();
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementation(() => pending.promise);
     const { result } = setup({
       chatScope: 'review',
       llmConfig: { ...baseLlmConfig, provider: 'openAiApi', model: 'gpt-6.2-sol', reasoningEffort: 'auto' },
@@ -1105,7 +1108,7 @@ describe('useAiWorkflow', () => {
       pending.resolve({
         ok: true,
         data: { reply: '일반 응답입니다.', providerUsed: 'openAiApi', modelUsed: 'gpt-6.2-sol', phiMasked: false },
-      } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+      } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
       await run;
     });
     expect(send).toHaveBeenCalledTimes(1);
@@ -1113,8 +1116,8 @@ describe('useAiWorkflow', () => {
   });
 
   test('updates only the matching mascot banner when an attempt lands on legacy Gemini 3 Pro', async () => {
-    const pending = deferred<Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>>();
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockImplementation(() => pending.promise);
+    const pending = deferred<Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>>();
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementation(() => pending.promise);
     const { result } = setup({
       chatScope: 'review',
       llmConfig: { ...baseLlmConfig, provider: 'openAiApi', model: 'gpt-6.2-sol', reasoningEffort: 'medium' },
@@ -1143,7 +1146,7 @@ describe('useAiWorkflow', () => {
       pending.resolve({
         ok: true,
         data: { reply: '일반 응답입니다.', providerUsed: 'geminiApi', modelUsed: 'gemini-3-pro', phiMasked: false },
-      } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+      } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
       await run;
     });
   });
@@ -1157,10 +1160,10 @@ describe('useAiWorkflow', () => {
         }),
       )
       .mockResolvedValue({ items: [], caseId: 'c_lit_ask', requestId: 2, queriedKeys: [], failedTargets: [] });
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: { reply: '문헌 없이 평가 시 허가사항 근거 확인이 제한됩니다.', providerUsed: 'stub', phiMasked: false },
-    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
 
     const curCase = makeCase({
       id: 'c_lit_ask',
@@ -1211,10 +1214,10 @@ describe('useAiWorkflow', () => {
   });
 
   test('does not save a clinical instruction as a common rule but keeps an explicit global style rule', async () => {
-    vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+    vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: { reply: '합성 응답입니다.', providerUsed: 'stub', phiMasked: false },
-    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
     const updateReportConfig = vi.fn();
     const { result } = setup({ updateReportConfig });
 
@@ -1244,10 +1247,10 @@ describe('useAiWorkflow', () => {
   });
 
   test('promotes a report-only rule only when the request has an all-report scope', async () => {
-    vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+    vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: { reply: '합성 응답입니다.', providerUsed: 'stub', phiMasked: false },
-    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
     const curCase = makeCase();
     const updateReportConfig = vi.fn();
     const setReportScopedRules = vi.fn();
@@ -1287,10 +1290,10 @@ describe('useAiWorkflow', () => {
   });
 
   test('applies the same scope judgment to new all-report rules and promotions', async () => {
-    vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+    vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: { reply: '합성 응답입니다.', providerUsed: 'stub', phiMasked: false },
-    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
 
     // expected가 null이면 저장 0회, 문자열이면 그 문구가 정확히 1회 저장된다.
     const cases = [
@@ -1367,8 +1370,8 @@ describe('MedDRA follow-up chat routing', () => {
       id: 'thread_followup', caseId: curCase.id, title: '합성 MedDRA 대화', updatedAt: '', messages: initialMessages,
     };
     const calls: string[] = [];
-    vi.spyOn(bridge, 'getMeddraStatusSafe').mockResolvedValue({ koCount: 2, enCount: 0, totalCount: 2 });
-    vi.spyOn(bridge, 'searchMeddraSafe').mockImplementation(async (query: string) => {
+    vi.spyOn(tauriMeddra, 'getMeddraStatusSafe').mockResolvedValue({ koCount: 2, enCount: 0, totalCount: 2 });
+    vi.spyOn(tauriMeddra, 'searchMeddraSafe').mockImplementation(async (query: string) => {
       calls.push(query);
       return meddraRows.filter((row) => row.term.includes(query) || row.code === query);
     });
@@ -1410,8 +1413,8 @@ describe('MedDRA follow-up chat routing', () => {
         meddraLookup: { outcome: 'matched', terms: ['구역'] },
       }],
     };
-    const search = vi.spyOn(bridge, 'searchMeddraSafe').mockResolvedValue([]);
-    vi.spyOn(bridge, 'getMeddraStatusSafe').mockResolvedValue({ koCount: 2, enCount: 0, totalCount: 2 });
+    const search = vi.spyOn(tauriMeddra, 'searchMeddraSafe').mockResolvedValue([]);
+    vi.spyOn(tauriMeddra, 'getMeddraStatusSafe').mockResolvedValue({ koCount: 2, enCount: 0, totalCount: 2 });
 
     const switched = setup({
       curCase,
@@ -1451,12 +1454,12 @@ describe('MedDRA follow-up chat routing', () => {
         meddraLookup: { outcome: 'matched', terms: ['구역'] },
       }],
     };
-    const search = vi.spyOn(bridge, 'searchMeddraSafe').mockResolvedValue([]);
-    vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+    const search = vi.spyOn(tauriMeddra, 'searchMeddraSafe').mockResolvedValue([]);
+    vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: { reply: '합성 응답입니다.', providerUsed: 'stub', phiMasked: false },
-    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
-    vi.spyOn(bridge, 'getMeddraStatusSafe').mockResolvedValue({ koCount: 2, enCount: 0, totalCount: 2 });
+    } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
+    vi.spyOn(tauriMeddra, 'getMeddraStatusSafe').mockResolvedValue({ koCount: 2, enCount: 0, totalCount: 2 });
     const { result } = setup({
       curCase,
       chatThreadsRef: { current: [thread] },
@@ -1488,15 +1491,15 @@ describe('MedDRA follow-up chat routing', () => {
       id: 'thread_rule_replay', caseId: curCase.id, title: '합성 MedDRA 대화', updatedAt: '', messages: initialMessages,
     };
     const searchCalls: string[] = [];
-    vi.spyOn(bridge, 'getMeddraStatusSafe').mockResolvedValue({ koCount: 2, enCount: 0, totalCount: 2 });
-    vi.spyOn(bridge, 'searchMeddraSafe').mockImplementation(async (query: string) => {
+    vi.spyOn(tauriMeddra, 'getMeddraStatusSafe').mockResolvedValue({ koCount: 2, enCount: 0, totalCount: 2 });
+    vi.spyOn(tauriMeddra, 'searchMeddraSafe').mockImplementation(async (query: string) => {
       searchCalls.push(query);
       return meddraRows.filter((row) => row.term.includes(query) || row.code === query);
     });
-    vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+    vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: { reply: '합성 응답입니다.', providerUsed: 'stub', phiMasked: false },
-    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
     const updateReportConfig = vi.fn();
     const { result } = setup({
       curCase,
@@ -1548,16 +1551,16 @@ describe('MedDRA follow-up chat routing', () => {
       id: 'thread_multi', caseId: curCase.id, title: '합성 MedDRA 대화', updatedAt: '', messages: initialMessages,
     };
     const calls: string[] = [];
-    vi.spyOn(bridge, 'getMeddraStatusSafe').mockResolvedValue({ koCount: 2, enCount: 0, totalCount: 2 });
+    vi.spyOn(tauriMeddra, 'getMeddraStatusSafe').mockResolvedValue({ koCount: 2, enCount: 0, totalCount: 2 });
     // 일치 항목이 없어도 각 검색어가 조회기에 한 번씩 도착하는지 본다.
-    vi.spyOn(bridge, 'searchMeddraSafe').mockImplementation(async (query: string) => {
+    vi.spyOn(tauriMeddra, 'searchMeddraSafe').mockImplementation(async (query: string) => {
       calls.push(query);
       return [];
     });
-    vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+    vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: { reply: '{"items":[]}', providerUsed: 'stub', phiMasked: false },
-    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
     const { result } = setup({
       curCase,
       chatThreadsRef: { current: [thread] },
@@ -1584,12 +1587,12 @@ describe('MedDRA follow-up chat routing', () => {
     const thread: ChatThread = {
       id: 'thread_explain', caseId: curCase.id, title: '합성 MedDRA 대화', updatedAt: '', messages: initialMessages,
     };
-    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: { reply: '합성 응답입니다.', providerUsed: 'stub', phiMasked: false },
-    } as unknown as Awaited<ReturnType<typeof bridge.sendLlmChatSafe>>);
+    } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
     const commitMessagesToThread = vi.fn();
-    vi.spyOn(bridge, 'getMeddraStatusSafe').mockResolvedValue({ koCount: 2, enCount: 0, totalCount: 2 });
+    vi.spyOn(tauriMeddra, 'getMeddraStatusSafe').mockResolvedValue({ koCount: 2, enCount: 0, totalCount: 2 });
     const { result } = setup({
       curCase,
       chatThreadsRef: { current: [thread] },

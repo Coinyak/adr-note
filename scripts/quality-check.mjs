@@ -49,12 +49,27 @@ test('non-tsx quick targets keep the .ts extension', () => {
 
 });
 
+test('document storage stays behind the workspace save module', () => {
+  assert.match(
+    checkBoundaries('src/App.tsx', "import { saveCaseSafe } from './services/tauri/save'")[0] ?? '',
+    /document storage/i,
+  );
+  assert.deepEqual(
+    checkBoundaries('src/workspace/useCaseWorkspace.ts', "import { saveCaseSafe } from '../services/tauri/save'"),
+    [],
+  );
+  assert.deepEqual(
+    checkBoundaries('src/services/tauri/save.ts', "import { invoke } from '@tauri-apps/api/core'"),
+    [],
+  );
+});
+
 test('boundary checks reject runtime static and dynamic imports but permit type-only imports', () => {
-  const errors = checkBoundaries('src/utils/example.ts', `import { invoke } from '@tauri-apps/api/core';\nimport('../components/View');\nimport type { T } from '../services/tauriBridge';`);
+  const errors = checkBoundaries('src/utils/example.ts', `import { invoke } from '@tauri-apps/api/core';\nimport('../components/View');\nimport type { T } from '../services/tauri/ai';`);
   assert.equal(errors.length, 2);
   assert.match(errors[0], /:1:/);
   assert.match(errors[1], /:2:/);
-  assert.deepEqual(checkBoundaries('src/services/tauriBridge.ts', `import { invoke } from '@tauri-apps/api/core'`), []);
+  assert.deepEqual(checkBoundaries('src/services/tauri/ai.ts', `import { invoke } from '@tauri-apps/api/core'`), []);
 });
 
 test('nonliteral dynamic imports cannot bypass the runtime boundary', () => {
@@ -78,23 +93,23 @@ test('domain modules reject React and Tauri back-references', () => {
 });
 
 test('workspace code can use services but cannot depend on the application shell', () => {
-  assert.deepEqual(checkBoundaries('src/workspace/feature.ts', "import { readSettingsSafe } from '../services/tauriBridge'"), []);
+  assert.deepEqual(checkBoundaries('src/workspace/feature.ts', "import { readSettingsSafe } from '../services/tauri/settings'"), []);
   assert.match(checkBoundaries('src/workspace/feature.ts', "import '../App'")[0] ?? '', /application shell/);
   assert.match(checkBoundaries('src/workspace/feature.ts', "import('../components/RightPanel')")[0] ?? '', /application shell/);
   assert.match(checkBoundaries('src/utils/feature.ts', "import '../workspace/useCaseEvidence'")[0] ?? '', /domain runtime/i);
 });
 
 test('only the workspace may use the document storage bridge', () => {
-  assert.equal(checkBoundaries('src/workspace/useCaseWorkspace.ts', "import { saveCaseSafe } from '../services/tauriBridge'").length, 0);
-  assert.equal(checkBoundaries('src/App.tsx', "import { readSettingsSafe } from './services/tauriBridge'").length, 0);
+  assert.equal(checkBoundaries('src/workspace/useCaseWorkspace.ts', "import { saveCaseSafe } from '../services/tauri/save'").length, 0);
+  assert.equal(checkBoundaries('src/App.tsx', "import { readSettingsSafe } from './services/tauri/settings'").length, 0);
   for (const source of [
-    "import { saveCaseSafe as save } from './services/tauriBridge'",
-    "import { deleteCaseSafe } from './services/tauriBridge.ts'",
-    "export { getUnsavedCaseIds as pending } from '@/services/tauriBridge'",
-    "import * as storage from './services/tauriBridge'",
-    "export * from './services/tauriBridge'",
-    "import('./services/tauriBridge')",
-    "require('./services/tauriBridge')",
+    "import { saveCaseSafe as save } from './services/tauri/save'",
+    "import { deleteCaseSafe } from './services/tauri/save.ts'",
+    "export { getUnsavedCaseIds as pending } from '@/services/tauri/save'",
+    "import * as storage from './services/tauri/save'",
+    "export * from './services/tauri/save'",
+    "import('./services/tauri/save')",
+    "require('./services/tauri/save')",
   ]) {
     assert.match(checkBoundaries('src/App.tsx', source)[0] ?? '', /document storage/i, source);
   }

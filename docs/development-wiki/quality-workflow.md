@@ -37,7 +37,7 @@ Windows x64에서 Rust 테스트는 각 실행 파일을 임시 폴더에 복사
 | `src/domain/chatActions.ts`, `src/utils/chatPrompt.ts` | `chatActions.test.ts`, `workspace.writing.test.tsx`, `workspace.review.test.tsx`, `workspace.chat.test.tsx`, `workspace.persistence.test.tsx` | 선택 카드 3옵션 순서, 확정 전 호출 0건, 읽기 전용 조회 호출 0건, 메시지 편집 분기 |
 
 | `src/utils/ruleEngine.ts` | `ruleEngine.test.ts` | 로컬 규칙 평가와 한국형/WHO-UMC/Naranjo/CTCAE 계산 |
-| `src/services/tauriBridge.ts`, `src/utils/llmModels.ts` | `llmFallback.test.ts`, `llmModels.test.ts` | 429/5xx 폴백, 400/401 및 사용자 중단 시 재시도 중지 |
+| `src/services/tauri/ai.ts`, `src/utils/llmModels.ts` | `llmFallback.test.ts`, `llmModels.test.ts` | 429/5xx 폴백, 400/401 및 사용자 중단 시 재시도 중지 |
 | `src/components/AppUpdate.tsx` | `appUpdate.test.tsx` | 업데이트 전 문서·설정 저장, 저장 실패·AI 작업 중 설치 보류 |
 | `src-tauri/src/**` | `cargo test`, `cargo clippy` | HTTP 연결 제한 10초, 스트리밍 진행 이벤트, 문헌 라벨 성분 매칭. 데스크톱 경계 변경 시 `adr-release-handoff`도 확인 |
 

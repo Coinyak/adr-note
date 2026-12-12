@@ -1,4 +1,6 @@
 import { isClarificationJudgmentRequest } from './domain/chatActions';
+import { evaluateCausalitySafe } from './services/tauri/clinical';
+import { loadCasesSafe, saveStyleRulesSafe } from './services/tauri/save';
 import { EditQuestionsCard } from './components/EditQuestionsCard';
 import { applyClarificationPreview } from './workspace/clarificationApply';
 import { markClarificationNotApplicable, markClarificationUnknown, normalizeClarificationQuestions, setClarificationAnswer } from './workspace/clarification';
@@ -23,7 +25,7 @@ import { PhiConfirmModal } from './components/PhiConfirmModal';
 import { RightPanel } from './components/RightPanel';
 import { TopHeader } from './components/TopHeader';
 import { createBlankCase, DEFAULT_REPORT_CONFIG, SAMPLE_CASES } from './data/seedCases';
-import { evaluateCausalitySafe, loadCasesSafe, saveStyleRulesSafe } from './services/tauriBridge';
+
 import { appendChatQuote } from './utils/chatComposer';
 import { captureWritingAnchor } from './utils/writingNotes';
 import { useTransientValue } from './workspace/useTransientValue';

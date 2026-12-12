@@ -1,8 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import * as tauriMeddra from '../services/tauri/meddra';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { Modals } from '../components/Modals';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
-import * as bridge from '../services/tauriBridge';
+
 import type { LlmConfig } from '../types/adr';
 
 const baseLlmConfig: LlmConfig = {
@@ -95,7 +96,7 @@ describe('MedDRA import modal', () => {
 
   test('shows loading state while indexing and retains persistent success banner with filename and count', async () => {
     let resolveImport!: (count: number) => void;
-    vi.spyOn(bridge, 'importMeddraTextSafe').mockReturnValueOnce(
+    vi.spyOn(tauriMeddra, 'importMeddraTextSafe').mockReturnValueOnce(
       new Promise<number>((resolve) => {
         resolveImport = resolve;
       }),
@@ -126,7 +127,7 @@ describe('MedDRA import modal', () => {
   });
 
   test('shows persistent error alert banner when Tauri import rejects', async () => {
-    vi.spyOn(bridge, 'importMeddraTextSafe').mockRejectedValueOnce(new Error('SQLite 잠금 오류'));
+    vi.spyOn(tauriMeddra, 'importMeddraTextSafe').mockRejectedValueOnce(new Error('SQLite 잠금 오류'));
 
     const { onImportMeddra, onToast } = renderMeddraModal();
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
@@ -142,7 +143,7 @@ describe('MedDRA import modal', () => {
   });
 
   test('shows persistent error alert banner when file contains zero valid Current(Y) rows', async () => {
-    vi.spyOn(bridge, 'importMeddraTextSafe').mockResolvedValueOnce(null);
+    vi.spyOn(tauriMeddra, 'importMeddraTextSafe').mockResolvedValueOnce(null);
 
     const { onImportMeddra, onToast } = renderMeddraModal();
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
@@ -157,7 +158,7 @@ describe('MedDRA import modal', () => {
   });
 
   test('searches MedDRA terms and applies selected term to the case', async () => {
-    vi.spyOn(bridge, 'searchMeddraSafe').mockResolvedValueOnce([
+    vi.spyOn(tauriMeddra, 'searchMeddraSafe').mockResolvedValueOnce([
       { code: '10028813', term: '구역', ptCode: '', currency: 'Y', lang: 'ko' },
       { code: '10028813', term: 'Nausea', ptCode: '', currency: 'Y', lang: 'en' },
     ]);
@@ -178,9 +179,9 @@ describe('MedDRA import modal', () => {
   });
 
   test('ignores a late response from an earlier search', async () => {
-    let resolveFirst!: (hits: bridge.MeddraSearchHit[]) => void;
-    let resolveSecond!: (hits: bridge.MeddraSearchHit[]) => void;
-    vi.spyOn(bridge, 'searchMeddraSafe')
+    let resolveFirst!: (hits: tauriMeddra.MeddraSearchHit[]) => void;
+    let resolveSecond!: (hits: tauriMeddra.MeddraSearchHit[]) => void;
+    vi.spyOn(tauriMeddra, 'searchMeddraSafe')
       .mockReturnValueOnce(new Promise((resolve) => { resolveFirst = resolve; }))
       .mockReturnValueOnce(new Promise((resolve) => { resolveSecond = resolve; }));
 
@@ -203,8 +204,8 @@ describe('MedDRA import modal', () => {
   });
 
   test('shows the no-match hint only after the search response arrives', async () => {
-    let resolveSearch!: (hits: bridge.MeddraSearchHit[]) => void;
-    vi.spyOn(bridge, 'searchMeddraSafe').mockReturnValueOnce(
+    let resolveSearch!: (hits: tauriMeddra.MeddraSearchHit[]) => void;
+    vi.spyOn(tauriMeddra, 'searchMeddraSafe').mockReturnValueOnce(
       new Promise((resolve) => { resolveSearch = resolve; }),
     );
 

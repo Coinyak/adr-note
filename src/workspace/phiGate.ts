@@ -1,8 +1,6 @@
 import type { LlmConfig, ProviderKind, StructuredPhiTerm } from '../types/adr';
-import type {
-  LlmAttemptGate,
-  LlmAttemptInfo,
-} from '../services/tauriBridge';
+
+import { type LlmAttemptGate, type LlmAttemptInfo } from '../services/tauri/ai';
 import { PROVIDER_GROUP_META } from '../utils/llmModels';
 import { isCloudRecipientNeedingConfirmation } from '../utils/phiMask';
 import type { PhiConfirmationRequest, PhiDecision } from './usePhiGate';

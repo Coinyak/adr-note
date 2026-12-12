@@ -58,7 +58,7 @@ export function checkBoundaries(filename, source) {
   const domain = /^src\/(utils|types|constants|data|domain)\//.test(file);
   const domainLayer = file.startsWith('src/domain/');
   const workspace = file.startsWith('src/workspace/');
-  const bridge = file === 'src/services/tauriBridge.ts';
+  const bridge = file.startsWith('src/services/tauri/');
   const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const errors = [];
   function inspect(specifier, node, typeOnly = false) {
@@ -72,11 +72,11 @@ export function checkBoundaries(filename, source) {
     const resolved = target.startsWith('.') ? path.posix.normalize(path.posix.join(path.posix.dirname(file), target)) : target.replace(/^@\//, 'src/');
     const uiTarget = /^src\/(?:components(?:\/|$)|(?:App|main)(?:\.|$))/.test(resolved);
     let reason;
-    if (!bridge && target.startsWith('@tauri-apps/')) reason = 'Tauri runtime imports belong in src/services/tauriBridge.ts';
+    if (!bridge && target.startsWith('@tauri-apps/')) reason = 'Tauri runtime imports belong in src/services/tauri/';
     else if (domainLayer && /^react(?:-dom)?(?:\/|$)/.test(resolved)) reason = 'Domain modules must stay free of React';
     else if (domain && (uiTarget || /^src\/(services|workspace)(\/|$)/.test(resolved))) reason = 'Domain runtime imports must not depend on UI, workspace or services';
     else if (workspace && uiTarget) reason = 'Workspace modules must be independent from the application shell and UI components';
-    else if (file !== 'src/workspace/useCaseWorkspace.ts' && /^src\/services\/tauriBridge(?:\.[cm]?[jt]s)?$/.test(resolved) && importsDocumentStorage(node)) {
+    else if (file !== 'src/workspace/useCaseWorkspace.ts' && /^src\/services\/tauri\/save(?:\.[cm]?[jt]s)?$/.test(resolved) && importsDocumentStorage(node)) {
       reason = 'Use the workspace actions for document storage, with named imports for other bridge services';
     }
     if (reason) { const pos = ast.getLineAndCharacterOfPosition(node.getStart(ast)); errors.push(`${file}:${pos.line + 1}:${pos.character + 1}: ${reason} (${target})`); }
