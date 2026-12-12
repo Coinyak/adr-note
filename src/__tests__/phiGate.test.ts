@@ -81,6 +81,66 @@ describe('createPhiAttemptGate', () => {
     expect(requestPhi).toHaveBeenCalledTimes(1);
   });
 
+  test('asks again for another model of the same external provider', async () => {
+    const requestPhi = vi.fn(async () => approve({ extraMaskTerms: ['합성어'] }));
+    const gate = createPhiAttemptGate({
+      llmConfig: config,
+      requestPhiConfirmation: requestPhi,
+      actionLabel: '합성 요청',
+      patientNames: [],
+      seed: {
+        provider: 'openAiApi',
+        model: 'gpt-6.2-sol',
+        decision: approve({ extraMaskTerms: ['합성어'] }),
+      },
+    });
+
+    await gate(attempt());
+    expect(requestPhi).not.toHaveBeenCalled();
+
+    await gate(attempt({ model: 'gpt-6.2-luna', reason: 'fallback' }));
+    expect(requestPhi).toHaveBeenCalledTimes(1);
+  });
+
+  test('keeps the current masking state when returning to an approved recipient', async () => {
+    const redacted = 'data:image/png;base64,redactedSynthetic';
+    const seen: string[] = [];
+    const requestPhi = vi.fn(async (opts: PhiConfirmationRequest) => {
+      seen.push(opts.providerLabel ?? '');
+      if ((opts.providerLabel ?? '').includes('Gemini')) {
+        return approve({
+          extraMaskTerms: ['합성병원', '합성부서'],
+          imagesBase64: [redacted],
+          allowCloudImages: true,
+        });
+      }
+      return approve({ extraMaskTerms: ['합성병원'] });
+    });
+    const gate = createPhiAttemptGate({
+      llmConfig: config,
+      requestPhiConfirmation: requestPhi,
+      actionLabel: '합성 요청',
+      patientNames: [],
+    });
+
+    await gate(attempt());
+    await gate(attempt({
+      provider: 'geminiApi',
+      model: 'gemini-2.5-flash',
+      reason: 'fallback',
+      imagesBase64: ['data:image/png;base64,originalSynthetic'],
+    }));
+    const back = await gate(attempt({ reason: 'retry' }));
+
+    expect(seen).toHaveLength(2);
+    expect(back).toMatchObject({
+      proceed: true,
+      extraMaskTerms: ['합성병원', '합성부서'],
+      imagesBase64: [redacted],
+      allowCloudImages: true,
+    });
+  });
+
   test('asks again when the fallback lands on another external provider', async () => {
     const requestPhi = vi.fn(async (opts: PhiConfirmationRequest) =>
       approve({ extraMaskTerms: [opts.providerLabel ?? ''] }));
@@ -111,6 +171,7 @@ describe('createPhiAttemptGate', () => {
       patientNames: [],
       seed: {
         provider: 'openAiApi',
+        model: 'gpt-6.2-sol',
         decision: approve({ extraMaskTerms: ['합성어'] }),
       },
     });
@@ -139,6 +200,7 @@ describe('createPhiAttemptGate', () => {
       patientNames: [],
       seed: {
         provider: 'openAiApi',
+        model: 'gpt-6.2-sol',
         decision: approve({
           extraMaskTerms: ['합성병원'],
           imagesBase64: [redacted],

@@ -5,7 +5,7 @@ import { parseAdrUpdateResponse } from '../utils/adrUpdate';
 import { PROVIDER_GROUP_META } from '../utils/llmModels';
 import {
   isCloudPhiConfirmNeeded,
-  resolvePhiApprovalProvider,
+  resolvePhiApprovalRecipient,
 } from '../utils/phiMask';
 import { resolveEffectiveProviderConfig } from '../utils/stageEffort';
 import { createPhiAttemptGate } from './phiGate';
@@ -36,6 +36,8 @@ export interface PhiConfirmationRequest {
   initialExtraTerms?: string[];
   /** Actual recipient label, e.g. "OpenAI · gpt-6.2-sol". */
   providerLabel?: string;
+  /** The attempt gate already resolved an external recipient; skip the config-level pre-check. */
+  force?: boolean;
   signal?: AbortSignal;
 }
 
@@ -89,7 +91,9 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
 
   const requestPhiConfirmationIfNeeded = (opts: PhiConfirmationRequest): Promise<PhiDecision> => {
     const hasImages = (opts.imagesBase64?.length ?? 0) > 0;
-    if (!isCloudPhiConfirmNeeded(llmConfig, providerStatuses, hasImages)) {
+    // The attempt gate passes the actual resolved recipient. Re-checking the
+    // configured provider here would auto-approve a local -> external fallback.
+    if (!opts.force && !isCloudPhiConfirmNeeded(llmConfig, providerStatuses, hasImages)) {
       return Promise.resolve({ proceed: true, extraMaskTerms: [] });
     }
     if (opts.signal?.aborted) {
@@ -139,7 +143,12 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
     let finalImages = opts.imagesBase64 || [];
     // auto가 아직 확정되지 않았거나 로컬·확인 OFF 요청은 여기서 기다리지 않는다.
     // 실제 수신처가 외부로 정해지면 sendLlmChatSafe의 attempt gate가 확인한다.
-    const phiDecision = isCloudPhiConfirmNeeded(llmConfig, providerStatuses, finalImages.length > 0)
+    const preSendNeedsConfirmation = isCloudPhiConfirmNeeded(
+      llmConfig,
+      providerStatuses,
+      finalImages.length > 0,
+    );
+    const phiDecision = preSendNeedsConfirmation
       ? await requestPhiConfirmationIfNeeded({
           actionLabel,
           previewText: `${opts.userPrompt}\n\n${opts.systemPrompt}`,
@@ -160,18 +169,18 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
     const requestConfig = opts.reasoningEffort
       ? { ...llmConfig, reasoningEffort: opts.reasoningEffort }
       : llmConfig;
-    const approvedProvider = resolvePhiApprovalProvider(
-      llmConfig,
-      providerStatuses,
-      finalImages.length > 0,
-    );
+    const approvedRecipient = preSendNeedsConfirmation
+      ? resolvePhiApprovalRecipient(llmConfig, providerStatuses, finalImages.length > 0)
+      : { provider: undefined, model: '' };
     const authorizeAttempt = createPhiAttemptGate({
       llmConfig,
       requestPhiConfirmation: requestPhiConfirmationIfNeeded,
       actionLabel,
       patientNames: opts.patientNames,
       signal: opts.signal,
-      seed: approvedProvider ? { provider: approvedProvider, decision: phiDecision } : undefined,
+      seed: approvedRecipient.provider
+        ? { provider: approvedRecipient.provider, model: approvedRecipient.model, decision: phiDecision }
+        : undefined,
       initialExtraMaskTerms: extraMaskTerms,
       initialImagesBase64: finalImages,
       initialAllowCloudImages: allowCloudImages,

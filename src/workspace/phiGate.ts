@@ -1,6 +1,5 @@
 import type { LlmConfig, ProviderKind } from '../types/adr';
 import type {
-  LlmAttemptAuthorization,
   LlmAttemptGate,
   LlmAttemptInfo,
 } from '../services/tauriBridge';
@@ -10,6 +9,8 @@ import type { PhiConfirmationRequest, PhiDecision } from './usePhiGate';
 
 export interface PhiGateSeed {
   provider?: ProviderKind;
+  /** The actual model the pre-send confirmation displayed and covered. */
+  model?: string;
   decision: PhiDecision;
 }
 
@@ -32,17 +33,21 @@ function recipientLabel(provider: LlmAttemptInfo['provider'], model: string): st
   return `${company} · ${model || '기본 모델'}`;
 }
 
-function accepted(decision: PhiDecision, fallback: {
-  extraMaskTerms: string[];
-  imagesBase64?: string[];
-  allowCloudImages?: boolean;
-}): LlmAttemptAuthorization {
-  return {
-    proceed: true,
-    extraMaskTerms: decision.extraMaskTerms,
-    imagesBase64: decision.imagesBase64 ?? fallback.imagesBase64,
-    allowCloudImages: Boolean(decision.allowCloudImages ?? fallback.allowCloudImages),
-  };
+function approvalKey(provider: ProviderKind, model: string): string {
+  return `${provider}\u0000${model}`;
+}
+
+function mergeTerms(...groups: Array<string[] | undefined>): string[] {
+  const seen = new Set<string>();
+  const merged: string[] = [];
+  for (const group of groups) {
+    for (const term of group ?? []) {
+      if (!term || seen.has(term)) continue;
+      seen.add(term);
+      merged.push(term);
+    }
+  }
+  return merged;
 }
 
 /**
@@ -54,14 +59,24 @@ function accepted(decision: PhiDecision, fallback: {
  * - Cancelling any prompt stops the bridge from trying further providers.
  */
 export function createPhiAttemptGate(options: PhiAttemptGateOptions): LlmAttemptGate {
-  const approvals = new Map<ProviderKind, PhiDecision>();
-  let extraMaskTerms = options.initialExtraMaskTerms ?? options.seed?.decision.extraMaskTerms ?? [];
-  let imagesBase64 = options.initialImagesBase64 ?? options.seed?.decision.imagesBase64 ?? [];
+  const approvals = new Map<string, PhiDecision>();
+  let extraMaskTerms = mergeTerms(
+    options.initialExtraMaskTerms,
+    options.seed?.decision.extraMaskTerms,
+  );
+  const seedImages = options.seed?.decision.imagesBase64 ?? [];
+  let imagesBase64 = [...(options.initialImagesBase64?.length ? options.initialImagesBase64 : seedImages)];
   let allowCloudImages = Boolean(
     options.initialAllowCloudImages ?? options.seed?.decision.allowCloudImages,
   );
+  // True once a confirmation returned redacted images for this request. Later
+  // approvals must not replace them with an older recipient's image snapshot.
+  let imagesApprovedInThisRequest = false;
   if (options.seed?.provider) {
-    approvals.set(options.seed.provider, options.seed.decision);
+    approvals.set(
+      approvalKey(options.seed.provider, options.seed.model ?? ''),
+      options.seed.decision,
+    );
   }
 
   return async (attempt) => {
@@ -80,12 +95,24 @@ export function createPhiAttemptGate(options: PhiAttemptGateOptions): LlmAttempt
       };
     }
 
-    const cached = attempt.provider === 'auto' ? undefined : approvals.get(attempt.provider);
+    const cached = attempt.provider === 'auto'
+      ? undefined
+      : approvals.get(approvalKey(attempt.provider, attempt.model));
     if (cached) {
-      extraMaskTerms = cached.extraMaskTerms;
-      imagesBase64 = cached.imagesBase64 ?? imagesBase64;
-      allowCloudImages = Boolean(cached.allowCloudImages ?? allowCloudImages);
-      return accepted(cached, { extraMaskTerms, imagesBase64, allowCloudImages });
+      // The approval authorizes this recipient. Current masking state belongs to
+      // the request, so returning to an earlier recipient must not undo terms or
+      // redactions the user added for another recipient in the meantime.
+      extraMaskTerms = mergeTerms(extraMaskTerms, cached.extraMaskTerms);
+      if (!imagesApprovedInThisRequest && cached.imagesBase64?.length) {
+        imagesBase64 = [...cached.imagesBase64];
+      }
+      allowCloudImages = allowCloudImages || Boolean(cached.allowCloudImages);
+      return {
+        proceed: true,
+        extraMaskTerms,
+        imagesBase64,
+        allowCloudImages,
+      };
     }
 
     if (options.signal?.aborted) return { proceed: false };
@@ -98,13 +125,27 @@ export function createPhiAttemptGate(options: PhiAttemptGateOptions): LlmAttempt
       initialExtraTerms: extraMaskTerms,
       providerLabel: recipientLabel(attempt.provider, attempt.model),
       signal: options.signal,
+      // The caller already resolved the actual recipient. Do not re-check the
+      // configured provider, which can still say local after a fallback.
+      force: true,
     });
     if (!decision.proceed) return { proceed: false };
 
-    if (attempt.provider !== 'auto') approvals.set(attempt.provider, decision);
-    extraMaskTerms = decision.extraMaskTerms ?? extraMaskTerms;
-    imagesBase64 = decision.imagesBase64 ?? imagesBase64;
-    allowCloudImages = Boolean(decision.allowCloudImages);
-    return accepted(decision, { extraMaskTerms, imagesBase64, allowCloudImages });
+    extraMaskTerms = mergeTerms(extraMaskTerms, decision.extraMaskTerms);
+    if (decision.imagesBase64?.length) {
+      imagesBase64 = [...decision.imagesBase64];
+      imagesApprovedInThisRequest = true;
+    }
+    allowCloudImages = Boolean(decision.allowCloudImages ?? allowCloudImages);
+    const approval: PhiDecision = {
+      proceed: true,
+      extraMaskTerms: [...extraMaskTerms],
+      imagesBase64: [...imagesBase64],
+      allowCloudImages,
+    };
+    if (attempt.provider !== 'auto') {
+      approvals.set(approvalKey(attempt.provider, attempt.model), approval);
+    }
+    return approval;
   };
 }

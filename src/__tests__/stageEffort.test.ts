@@ -306,6 +306,33 @@ describe('Gemini effort display', () => {
     })).toEqual({ model: '선택 중', effort: '' });
   });
 
+  test('empty model uses the same visible model and effort for start and attempt banners', () => {
+    const llmConfig: LlmConfig = {
+      provider: 'geminiApi',
+      model: '',
+      ollamaLocalUrl: 'http://127.0.0.1:11434',
+      ollamaCloudUrl: 'https://ollama.com',
+      customBaseUrl: '',
+      maskPhiForCloud: true,
+      confirmPhiBeforeSend: false,
+      enabledProviders: [],
+      visibleModels: { geminiApi: ['gemini-3-pro-preview'] },
+      reasoningEffort: 'auto',
+    };
+    const start = resolveWorkBannerConfig({
+      llmConfig,
+      providerStatuses: [],
+      stage: 'review',
+    });
+    const attempt = resolveAttemptBanner({
+      provider: 'geminiApi',
+      model: 'gemini-3-pro-preview',
+      reasoningEffort: 'medium',
+    });
+    expect(start).toEqual({ model: 'gemini-3-pro-preview', effort: 'high' });
+    expect(attempt).toEqual(start);
+  });
+
   test('resolveAttemptBanner mirrors the actual provider switch for the banner', () => {
     expect(resolveAttemptBanner({
       provider: 'geminiApi',
