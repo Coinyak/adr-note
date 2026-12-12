@@ -344,15 +344,16 @@ describe('채팅 로컬 MedDRA 조회', () => {
     const first = await lookupMeddraItemForChat('abcdefg', searcher(rows));
     expect(first.exact).toBeUndefined();
     expect(first.ambiguousCandidates).toBe(true);
-    expect(first.candidates.map((candidate) => candidate.code).sort()).toEqual([
+    expect(first.candidates.map((candidate) => candidate.code)).toEqual([
       '10000001',
       '10000002',
     ]);
 
     const reversed = await lookupMeddraItemForChat('abcdefg', searcher([...rows].reverse()));
-    expect(reversed.candidates.map((candidate) => candidate.code).sort()).toEqual(
-      first.candidates.map((candidate) => candidate.code).sort(),
-    );
+    expect(reversed.candidates.map((candidate) => candidate.code)).toEqual([
+      '10000001',
+      '10000002',
+    ]);
 
     const expand = vi.fn();
     const action = await resolveLocalMeddraChat('abcdefg', caseWith({}), {
