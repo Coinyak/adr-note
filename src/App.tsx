@@ -1607,6 +1607,7 @@ export const App: React.FC = () => {
           providerLabel={pendingPhiConfirm.providerLabel}
           text={pendingPhiConfirm.text}
           patientNames={pendingPhiConfirm.patientNames}
+          initialExtraTerms={pendingPhiConfirm.initialExtraTerms}
           imagesBase64={pendingPhiConfirm.imagesBase64}
           onCancel={() => resolvePhiConfirmation({ proceed: false, extraMaskTerms: [] })}
           onConfirm={(extraMaskTerms, confirmedImages) =>

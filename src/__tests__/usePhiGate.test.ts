@@ -221,6 +221,53 @@ describe('usePhiGate', () => {
     }));
   });
 
+  test('reuses the approved provider and re-confirms a different fallback recipient', async () => {
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue(okReply);
+    const { result } = renderHook(() => usePhiGate({ llmConfig: cloudLlmConfig, providerStatuses: [] }));
+
+    let request!: ReturnType<typeof result.current.callAiWithAdrJsonRetry>;
+    act(() => {
+      request = result.current.callAiWithAdrJsonRetry({
+        systemPrompt: '합성 시스템',
+        userPrompt: '합성 요청',
+        patientNames: [],
+        injectStreamReviewBrief: true,
+      });
+    });
+    await act(async () => {
+      result.current.resolvePhiConfirmation({ proceed: true, extraMaskTerms: ['합성어'] });
+      await request;
+    });
+
+    const gate = send.mock.calls[0][0].authorizeAttempt;
+    expect(gate).toBeTypeOf('function');
+    const attempt = {
+      provider: 'openAiApi' as const,
+      model: 'gpt-6.2-sol',
+      external: true,
+      reason: 'retry' as const,
+      systemPrompt: '합성 시스템',
+      userPrompt: '합성 요청',
+      imagesBase64: [],
+      reasoningEffort: 'medium',
+    };
+
+    await act(async () => {
+      await expect(gate!(attempt)).resolves.toMatchObject({ proceed: true, extraMaskTerms: ['합성어'] });
+    });
+    expect(result.current.pendingPhiConfirm).toBeNull();
+
+    let fallback!: ReturnType<NonNullable<typeof gate>>;
+    act(() => {
+      fallback = gate!({ ...attempt, provider: 'geminiApi', model: 'gemini-2.5-flash', reason: 'fallback' });
+    });
+    expect(result.current.pendingPhiConfirm?.providerLabel).toContain('Google Gemini');
+    await act(async () => {
+      result.current.resolvePhiConfirmation({ proceed: false, extraMaskTerms: [] });
+      await expect(fallback).resolves.toEqual({ proceed: false });
+    });
+  });
+
   test('forwards an explicit disabled review-brief intent', async () => {
     const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue(okReply);
     const { result } = renderHook(() => usePhiGate({

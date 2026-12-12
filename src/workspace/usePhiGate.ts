@@ -3,7 +3,12 @@ import { sendLlmChatSafe } from '../services/tauriBridge';
 import type { LlmConfig, ProviderStatus } from '../types/adr';
 import { parseAdrUpdateResponse } from '../utils/adrUpdate';
 import { PROVIDER_GROUP_META } from '../utils/llmModels';
-import { isCloudPhiConfirmNeeded } from '../utils/phiMask';
+import {
+  isCloudPhiConfirmNeeded,
+  resolvePhiApprovalProvider,
+} from '../utils/phiMask';
+import { resolveEffectiveProviderConfig } from '../utils/stageEffort';
+import { createPhiAttemptGate } from './phiGate';
 
 export interface PhiDecision {
   proceed: boolean;
@@ -19,6 +24,7 @@ export interface PendingPhiConfirm {
   text: string;
   patientNames: string[];
   imagesBase64?: string[];
+  initialExtraTerms?: string[];
 }
 
 export interface PhiConfirmationRequest {
@@ -26,6 +32,10 @@ export interface PhiConfirmationRequest {
   previewText: string;
   patientNames: string[];
   imagesBase64?: string[];
+  /** Terms already approved in this request; shown as editable chips. */
+  initialExtraTerms?: string[];
+  /** Actual recipient label, e.g. "OpenAI · gpt-6.2-sol". */
+  providerLabel?: string;
   signal?: AbortSignal;
 }
 
@@ -87,10 +97,16 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
       pendingPhiResolveRef.current({ proceed: false, extraMaskTerms: [] });
       pendingPhiResolveRef.current = null;
     }
-    const providerLabel =
-      llmConfig.provider === 'auto'
+    const effective = llmConfig.provider === 'auto'
+      ? resolveEffectiveProviderConfig(llmConfig, providerStatuses, hasImages)
+      : llmConfig;
+    const effectiveModel = effective.model?.trim()
+      || (llmConfig.visibleModels?.[effective.provider] ?? []).map((model) => model.trim()).find(Boolean)
+      || '';
+    const providerLabel = opts.providerLabel
+      ?? (effective.provider === 'auto'
         ? '자동 선택 AI'
-        : PROVIDER_GROUP_META[llmConfig.provider]?.company ?? llmConfig.provider;
+        : `${PROVIDER_GROUP_META[effective.provider]?.company ?? effective.provider} · ${effectiveModel || '기본 모델'}`);
     return new Promise((resolve) => {
       let settled = false;
       const finish = (decision: PhiDecision) => {
@@ -111,35 +127,53 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
         text: opts.previewText,
         patientNames: opts.patientNames,
         imagesBase64: opts.imagesBase64,
+        initialExtraTerms: opts.initialExtraTerms,
       });
     });
   };
 
   const callAiWithAdrJsonRetry = async (opts: AdrJsonRetryOptions): Promise<AdrJsonRetryResult> => {
-    let extraMaskTerms: string[] = [];
+    const actionLabel = opts.actionLabel || '보고서 AI 요청';
     let finalImages = opts.imagesBase64 || [];
-    let allowCloudImages = false;
-    if (isCloudPhiConfirmNeeded(llmConfig, providerStatuses, finalImages.length > 0)) {
-      const phiDecision = await requestPhiConfirmationIfNeeded({
-        actionLabel: opts.actionLabel || '보고서 AI 요청',
-        previewText: `${opts.userPrompt}\n\n${opts.systemPrompt}`,
-        patientNames: opts.patientNames,
-        imagesBase64: finalImages,
-        signal: opts.signal,
-      });
-      if (!phiDecision.proceed || opts.signal?.aborted) {
-        return {
-          live: { ok: false as const, offlinePreview: false as const, error: '사용자가 외부 전송을 취소했습니다.' },
-          parsed: null,
-        };
-      }
-      extraMaskTerms = phiDecision.extraMaskTerms;
-      if (phiDecision.imagesBase64) finalImages = phiDecision.imagesBase64;
-      allowCloudImages = Boolean(phiDecision.allowCloudImages);
+    // auto가 아직 확정되지 않았거나 로컬·확인 OFF 요청은 여기서 기다리지 않는다.
+    // 실제 수신처가 외부로 정해지면 sendLlmChatSafe의 attempt gate가 확인한다.
+    const phiDecision = isCloudPhiConfirmNeeded(llmConfig, providerStatuses, finalImages.length > 0)
+      ? await requestPhiConfirmationIfNeeded({
+          actionLabel,
+          previewText: `${opts.userPrompt}\n\n${opts.systemPrompt}`,
+          patientNames: opts.patientNames,
+          imagesBase64: finalImages,
+          signal: opts.signal,
+        })
+      : { proceed: true as const, extraMaskTerms: [] as string[] };
+    if (!phiDecision.proceed || opts.signal?.aborted) {
+      return {
+        live: { ok: false as const, offlinePreview: false as const, error: '사용자가 외부 전송을 취소했습니다.' },
+        parsed: null,
+      };
     }
+    const extraMaskTerms = phiDecision.extraMaskTerms;
+    if (phiDecision.imagesBase64) finalImages = phiDecision.imagesBase64;
+    const allowCloudImages = Boolean(phiDecision.allowCloudImages);
     const requestConfig = opts.reasoningEffort
       ? { ...llmConfig, reasoningEffort: opts.reasoningEffort }
       : llmConfig;
+    const approvedProvider = resolvePhiApprovalProvider(
+      llmConfig,
+      providerStatuses,
+      finalImages.length > 0,
+    );
+    const authorizeAttempt = createPhiAttemptGate({
+      llmConfig,
+      requestPhiConfirmation: requestPhiConfirmationIfNeeded,
+      actionLabel,
+      patientNames: opts.patientNames,
+      signal: opts.signal,
+      seed: approvedProvider ? { provider: approvedProvider, decision: phiDecision } : undefined,
+      initialExtraMaskTerms: extraMaskTerms,
+      initialImagesBase64: finalImages,
+      initialAllowCloudImages: allowCloudImages,
+    });
     const injectStreamReviewBrief = opts.injectStreamReviewBrief;
     const first = await sendLlmChatSafe({
       config: requestConfig,
@@ -149,6 +183,7 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
       extraMaskTerms,
       imagesBase64: finalImages,
       allowCloudImages,
+      authorizeAttempt,
       proofread: opts.proofread,
       injectStreamReviewBrief,
       effortHint: opts.effortHint,
@@ -168,6 +203,7 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
       extraMaskTerms,
       imagesBase64: finalImages,
       allowCloudImages,
+      authorizeAttempt,
       proofread: opts.proofread,
       injectStreamReviewBrief,
       effortHint: opts.effortHint,

@@ -81,7 +81,12 @@ import {
   prepareMedicalSources,
   verifyAnswerCitations,
 } from '../utils/medicalSources';
-import { collectPatientNames, isCloudPhiConfirmNeeded } from '../utils/phiMask';
+import {
+  collectPatientNames,
+  isCloudPhiConfirmNeeded,
+  resolvePhiApprovalProvider,
+} from '../utils/phiMask';
+import { createPhiAttemptGate } from './phiGate';
 import { buildLocalProseOpinion } from '../utils/ruleEngine';
 import { shortNaranjoScore, shortWhoLabel } from '../utils/evalChecklist';
 import { planChatHistory } from './chatHistory';
@@ -1197,31 +1202,43 @@ export function useAiWorkflow({
             : {}),
           expandUnmatchedWithAi: async (items, status, signal) => {
             const { systemPrompt, userPrompt } = buildMeddraAiExpansionPrompt(items, status);
-            let extraMaskTerms: string[] = [];
-            if (isCloudPhiConfirmNeeded(llmConfig, providerStatuses, false)) {
-              const phiDecision = await requestPhiConfirmationIfNeeded({
-                actionLabel: 'MedDRA 용어 해석',
-                previewText: `${userPrompt}\n\n${systemPrompt}`,
-                patientNames: meddraPatientNames,
-                imagesBase64: [],
-                signal: signal ?? controller.signal,
-              });
-              if (!phiDecision.proceed || (signal ?? controller.signal).aborted) {
-                phiCancelled = true;
-                return null;
-              }
-              extraMaskTerms = phiDecision.extraMaskTerms;
+            const attemptSignal = signal ?? controller.signal;
+            const phiDecision = isCloudPhiConfirmNeeded(llmConfig, providerStatuses, false)
+              ? await requestPhiConfirmationIfNeeded({
+                  actionLabel: 'MedDRA 용어 해석',
+                  previewText: `${userPrompt}\n\n${systemPrompt}`,
+                  patientNames: meddraPatientNames,
+                  imagesBase64: [],
+                  signal: attemptSignal,
+                })
+              : { proceed: true as const, extraMaskTerms: [] as string[] };
+            if (!phiDecision.proceed || attemptSignal.aborted) {
+              phiCancelled = true;
+              return null;
             }
+            const approvedProvider = resolvePhiApprovalProvider(llmConfig, providerStatuses, false);
+            const authorizeAttempt = createPhiAttemptGate({
+              llmConfig,
+              requestPhiConfirmation: requestPhiConfirmationIfNeeded,
+              actionLabel: 'MedDRA 용어 해석',
+              patientNames: meddraPatientNames,
+              signal: attemptSignal,
+              seed: approvedProvider ? { provider: approvedProvider, decision: phiDecision } : undefined,
+              initialExtraMaskTerms: phiDecision.extraMaskTerms,
+              initialImagesBase64: [],
+              initialAllowCloudImages: Boolean(phiDecision.allowCloudImages),
+            });
             const live = await sendLlmChatSafe({
               config: { ...llmConfig, reasoningEffort: 'low' },
               systemPrompt,
               userPrompt,
               patientNames: meddraPatientNames,
-              extraMaskTerms,
+              extraMaskTerms: phiDecision.extraMaskTerms,
               imagesBase64: [],
-              allowCloudImages: false,
+              allowCloudImages: Boolean(phiDecision.allowCloudImages),
+              authorizeAttempt,
               injectStreamReviewBrief: false,
-              signal: signal ?? controller.signal,
+              signal: attemptSignal,
             });
             if (!live.ok) return null;
             return parseMeddraAiExpansion(live.data.reply);
@@ -1443,25 +1460,41 @@ export function useAiWorkflow({
         live = res.live;
         parsed = res.parsed;
       } else {
-        let extraMaskTerms: string[] = [];
-        let finalImages = imagesBase64;
-        let allowCloudImages = false;
-        if (isCloudPhiConfirmNeeded(llmConfig, providerStatuses, imagesBase64.length > 0)) {
-          const phiDecision = await requestPhiConfirmationIfNeeded({
-            actionLabel: '채팅 요청',
-            previewText: `${fullUserPrompt}\n\n${systemPrompt}`,
-            patientNames: chatPatientNames,
-            imagesBase64,
-            signal: controller.signal,
-          });
-          if (!phiDecision.proceed || controller.signal.aborted) {
-            showToast(controller.signal.aborted ? '작업을 중단했습니다.' : '외부 AI 전송을 취소했습니다.');
-            return;
-          }
-          extraMaskTerms = phiDecision.extraMaskTerms;
-          if (phiDecision.imagesBase64) finalImages = phiDecision.imagesBase64;
-          allowCloudImages = Boolean(phiDecision.allowCloudImages);
+        const phiDecision = isCloudPhiConfirmNeeded(
+          llmConfig,
+          providerStatuses,
+          imagesBase64.length > 0,
+        )
+          ? await requestPhiConfirmationIfNeeded({
+              actionLabel: '채팅 요청',
+              previewText: `${fullUserPrompt}\n\n${systemPrompt}`,
+              patientNames: chatPatientNames,
+              imagesBase64,
+              signal: controller.signal,
+            })
+          : { proceed: true as const, extraMaskTerms: [] as string[] };
+        if (!phiDecision.proceed || controller.signal.aborted) {
+          showToast(controller.signal.aborted ? '작업을 중단했습니다.' : '외부 AI 전송을 취소했습니다.');
+          return;
         }
+        const finalImages = phiDecision.imagesBase64 ?? imagesBase64;
+        const allowCloudImages = Boolean(phiDecision.allowCloudImages);
+        const approvedProvider = resolvePhiApprovalProvider(
+          llmConfig,
+          providerStatuses,
+          finalImages.length > 0,
+        );
+        const authorizeAttempt = createPhiAttemptGate({
+          llmConfig,
+          requestPhiConfirmation: requestPhiConfirmationIfNeeded,
+          actionLabel: '채팅 요청',
+          patientNames: chatPatientNames,
+          signal: controller.signal,
+          seed: approvedProvider ? { provider: approvedProvider, decision: phiDecision } : undefined,
+          initialExtraMaskTerms: phiDecision.extraMaskTerms,
+          initialImagesBase64: finalImages,
+          initialAllowCloudImages: allowCloudImages,
+        });
         live = await sendLlmChatSafe({
           config: {
             ...llmConfig,
@@ -1470,9 +1503,10 @@ export function useAiWorkflow({
           systemPrompt,
           userPrompt: fullUserPrompt,
           patientNames: chatPatientNames,
-          extraMaskTerms,
+          extraMaskTerms: phiDecision.extraMaskTerms,
           imagesBase64: finalImages,
           allowCloudImages,
+          authorizeAttempt,
           injectStreamReviewBrief: false,
           effortHint: reasoningEffortNote(llmConfig.reasoningEffort),
           signal: controller.signal,

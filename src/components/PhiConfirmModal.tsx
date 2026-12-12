@@ -197,9 +197,10 @@ export const PhiConfirmModal: React.FC<PhiConfirmModalProps> = ({
 
   useEffect(() => {
     setRectsByImage((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+    setExtraTerms(initialExtraTerms);
     setExportError(null);
     imageElsRef.current = {};
-  }, [requestSignature]);
+  }, [requestSignature, initialExtraTerms]);
 
   useEffect(() => {
     const seq = ++seqRef.current;

@@ -1,4 +1,4 @@
-import type { AdrCase, LlmConfig, PhiMaskItem, PhiMaskResult, ProviderStatus } from '../types/adr';
+import type { AdrCase, LlmConfig, PhiMaskItem, PhiMaskResult, ProviderKind, ProviderStatus } from '../types/adr';
 import { isOllamaCloudTag, resolveEffectiveProviderConfig } from './stageEffort';
 
 const GENERIC_NON_NAMES = new Set([
@@ -393,21 +393,43 @@ export function unmaskPhiLocal(text: string, tokens: Record<string, string>): st
   return restored;
 }
 
+/** Whether the actual recipient needs the pre-send PHI confirmation. */
+export function isCloudRecipientNeedingConfirmation(
+  config: LlmConfig,
+  provider: ProviderKind | 'auto',
+  model: string,
+  hasImages = false,
+): boolean {
+  if (!config.maskPhiForCloud) return false;
+  if (!config.confirmPhiBeforeSend && !hasImages) return false;
+  if (provider === 'ollamaLocal' && !isOllamaCloudTag(model)) return false;
+  return true;
+}
+
+/** The provider a pre-send approval applies to; undefined when auto is still unresolved. */
+export function resolvePhiApprovalProvider(
+  config: LlmConfig,
+  statuses: ProviderStatus[],
+  hasImages = false,
+): ProviderKind | undefined {
+  if (config.provider !== 'auto') return config.provider;
+  const effective = resolveEffectiveProviderConfig(config, statuses, hasImages);
+  return effective.provider === 'auto' ? undefined : effective.provider;
+}
+
 export function isCloudPhiConfirmNeeded(config: LlmConfig, statuses: ProviderStatus[], hasImages = false): boolean {
   if (!config.maskPhiForCloud) return false;
   if (!config.confirmPhiBeforeSend && !hasImages) return false;
-  if (config.provider === 'ollamaLocal') {
-    const visibleFirst = (config.visibleModels?.ollamaLocal ?? []).map((m) => m.trim()).find(Boolean) ?? '';
-    const configured = config.model.trim() || visibleFirst;
-    return isOllamaCloudTag(configured);
-  }
-  if (config.provider === 'auto') {
-    const effective = resolveEffectiveProviderConfig(config, statuses, hasImages);
-    if (effective.provider === 'ollamaLocal' && !isOllamaCloudTag(effective.model)) {
-      return false;
-    }
-  }
-  return true;
+  const effective = config.provider === 'auto'
+    ? resolveEffectiveProviderConfig(config, statuses, hasImages)
+    : config;
+  // auto가 아직 확정되지 않았으면 실제 전송 시도에서 수신처를 확인한다.
+  if (effective.provider === 'auto') return false;
+  const visibleFirst = (config.visibleModels?.[effective.provider] ?? [])
+    .map((model) => model.trim())
+    .find(Boolean) ?? '';
+  const configuredModel = effective.model?.trim() || visibleFirst;
+  return isCloudRecipientNeedingConfirmation(config, effective.provider, configuredModel, hasImages);
 }
 
 export function buildCasePhiPreviewText(c: AdrCase): string {
