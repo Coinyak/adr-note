@@ -113,6 +113,20 @@ describe('클라우드 이미지 확인 및 로컬 가리기', () => {
     expect(onConfirm).toHaveBeenCalledWith([], [img2]);
   });
 
+  test('여러 줄 주소 미리보기는 한 원문에서 범위를 모아 모든 줄과 투약량 구분자를 보존한다', async () => {
+    const text = '주소: 가상특별시 합성대로 123번길 45 101동 202호\n거주지: 가상시 모의로 9 / 투약량: 50mg';
+    const { container } = render(
+      <PhiConfirmModal mode="preview" text={text} patientNames={[]} onCancel={vi.fn()} />
+    );
+    const previewText = () => container.querySelector('pre')?.textContent;
+    await waitFor(() =>
+      expect(previewText()).toBe('주소: [ADDRESS_1]\n거주지: [ADDRESS_2] / 투약량: 50mg')
+    );
+    expect(previewText()).not.toContain('모의로');
+    expect(previewText()).not.toContain('101동');
+    expect(previewText()).toContain('/ 투약량: 50mg');
+  });
+
   test('PhiConfirmModal은 첨부 이미지 확인·가리기 UI를 렌더링하고 확인 시 이미지를 전달한다', () => {
     const onConfirm = vi.fn();
     const img = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+8kUAAAAASUVORK5CYII=';

@@ -289,6 +289,18 @@ describe('phiMask offline de-identification', () => {
     }
   });
 
+  test('mock cloud request body masks address lines while keeping the dose delimiter and round-trip', () => {
+    const system = '보고서 작성';
+    const user = '주소: 가상특별시 합성대로 123번길 45 101동 202호\n거주지: 가상시 모의로 9 / 투약량: 50mg';
+    const combined = `${system}\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n${user}`;
+    const result = previewPhiMaskLocal(combined, [], [], []);
+    for (const leaked of ['가상특별시', '101동', '202호', '모의로']) {
+      expect(result.maskedText, `leaked ${leaked}`).not.toContain(leaked);
+    }
+    expect(result.maskedText).toContain('/ 투약량: 50mg');
+    expect(unmaskPhiLocal(result.maskedText, result.tokens)).toBe(combined);
+  });
+
   test('masks labeled English patient/reporter names while preserving generic/clinical phrases', () => {
     const sample = [
       '환자명: Jane Doe',
