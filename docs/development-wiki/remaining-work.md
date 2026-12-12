@@ -462,12 +462,74 @@ src/
 
 강도 매핑이 Rust 곳곳의 조건문에 흩어져 있는 것이 H21류 버그의 근본 원인이다. 프로바이더·모델별 지원 강도를 데이터 표(capability table) 하나로 만들고, Rust 전송과 프런트 표시가 같은 표를 참조하게 하면 "표시와 실제가 갈라지는" 버그 자체가 구조적으로 사라진다. 표는 Rust에 두고 프런트에는 빌드 시 생성하거나, 공용 JSON을 양쪽이 읽는다.
 
+## 파일 축소·분리·dead code 제거 기법 (조사 근거)
+
+2026-12-12 조사, 공식 문서·원저자 글 기준. 어설프게 하면 고장 나지만, 겁먹고 적게 개선하는 것도 피한다는 전제로 골랐다.
+
+### Dead code 제거 — knip 사다리
+
+- 주 도구는 **knip** 하나로 충분하다. 미사용 파일/export/타입/의존성, 순환 의존까지 프로젝트 전체 그래프로 본다. ESLint·tsc는 파일 내부만 보므로 보완 관계이고, 파일 내부 dead code는 knip을 빠져나간다고 knip 공식 FAQ가 명시한다 ([knip.dev](https://knip.dev/reference/faq)).
+- 안전한 삭제 사다리: ① knip 보고 ② `--fix`로 export 키워드만 제거(선언은 남음) ③ tsc/ESLint가 드러내는 미사용 선언 삭제 ④ 반복. 각 단계가 컴파일러 검증을 거치므로 한 번에 지우는 것보다 확신 있게 크게 지울 수 있다 ([knip.dev](https://knip.dev/features/auto-fix)).
+- **configuration hint가 0이 되기 전에는 삭제 금지.** 오탐의 주원인은 설정(진입점 누락)이다. 진입점(`index.html`→`main.tsx`, 직접 실행 스크립트, Playwright/Vitest 설정)을 먼저 확정한다.
+- 기본 모드와 `--production` 모드를 둘 다 돌린다. 테스트 전용 export는 `@internal`, 규정상 남겨야 하는 코드는 `@public`+이유로 의도를 고정한다. `ignore` 패턴은 보고만 숨겨 사각지대를 만들므로 남용하지 않는다.
+- tree-shaking은 번들 최적화일 뿐 소스 삭제 근거가 아니다. Rollup도 정적 분석의 한계를 명시한다.
+
+### 커버리지와의 교집합
+
+- 커버리지 0%는 dead code가 아니라 **미테스트의 증거**다 (Fowler, [martinfowler.com](https://www.martinfowler.com/bliki/TestCoverage.html)). 오류 처리·드문 임상 경계 조건이 먼저 지워지는 함정을 피해야 한다.
+- 삭제 후보 = knip 미사용 ∩ 커버리지 0 ∩ 문자열 참조 없음. knip상 살아 있는데 커버리지 0이면 삭제가 아니라 characterization test 보강 대상이다.
+- Vitest는 `coverage.include`를 명시해야 한 번도 import 안 된 파일이 보고서에 나온다. 안 잡으면 dead 파일이 안 보여 "커버리지 양호"로 착각한다.
+
+### 파일 크기 거버넌스 — ratchet
+
+- ESLint 공식 문서 스스로 객관적 최대치가 없다고 한다(권고 100~500줄, `max-lines` 기본 300, 함수 50, complexity 기본 20). 숫자는 판결이 아니라 트립와이어다.
+- 개수 기반 baseline(ESLint bulk suppressions)은 3,366줄→3,000줄 감소를 못 잡으므로, **파일별 실제 줄 수를 저장하는 ratchet**이 맞다. 프로젝트의 기존 ratchet 방식이 이 형태다.
+- 조임 장치 세 가지: baseline 증가 시 CI 실패, 개선됐는데 baseline을 안 낮추면 실패(prune 강제), 신규 파일에는 baseline 없이 최종 상한 적용. prune 강제가 없으면 baseline은 화석이 된다.
+- 파일 종류별 상한을 다르게 둔다(컴포넌트/훅/타입/테스트). 테스트 파일은 케이스 나열이 본질이라 상한을 따로 둔다.
+- 줄 수보다 나은 우선순위 신호는 중첩 깊이(cognitive complexity)다. 단, Sonar 백서는 자사 지표 제안이므로 방향성만 취한다.
+
+### 파일 쪼개기 기법 선택
+
+- 기본형은 **Parallel Change 축소판**: 새 파일로 이동 + 옛 위치 re-export 병존(expand) → import 점진 교체(migrate) → re-export 제거(contract). 어느 단계에서든 릴리스 가능하다 ([martinfowler.com](https://www.martinfowler.com/bliki/ParallelChange.html)). contract까지가 한 작업 단위다.
+- 순서가 안 보일 만큼 얽혔으면 **Mikado Method**: 직접 떼어 보다 깨지는 지점을 전제조건으로 기록하고 되돌려 green으로 복귀, 잎부터 실행한다. 그래프가 곧 작업 계획이 된다.
+- 구현 자체를 교체할 때만 **Branch by Abstraction**. 단순 파일 분리에는 과하다.
+- codemod(jscodeshift는 타입 무지, ts-morph는 타입 기반)는 같은 패턴이 수십 곳 반복될 때만. 이 규모에서는 IDE rename/move + tsc 에러 추적이 싼 경우가 많다.
+- 커버리지 얇은 경계는 characterization test로 실제 동작을 먼저 고정한다. 버그로 보여도 일단 고정하고, 수정은 별도 동작 변경으로 분리한다.
+
+### Tauri 경계 — 도구가 못 보는 곳
+
+- invoke 문자열 ↔ `generate_handler!` 등록 ↔ `#[tauri::command]` 함수는 knip도 rustc `dead_code` lint도 연결을 검증하지 못한다. 등록된 커맨드는 사용 중으로 취급된다.
+- 자체 경계 검사(`scripts/quality.mjs`의 `checkBoundaries`)에 세 집합의 차집합 검사를 추가하는 것이 dead code 탐지의 마지막 조각이다. 이벤트 이름(emit/listen)도 같은 구조다.
+- Rust 모듈 분리 시 `pub`으로 전부 열지 말고 private → `pub(super)` → `pub(crate)` 최소 공개를 유지해야 `dead_code` lint가 동작한다. 미사용 의존성은 cargo-machete(빠르지만 오탐 있음) 일상 게이트 + cargo-udeps 교차 확인.
+
+## 리팩터링 작업 규칙 제안
+
+기존 작업 규칙(AGENTS.md, adr-correct/adr-quality/adr-ui-regression/adr-release-handoff 스킬, `scripts/quality.mjs` 경계 검사와 ratchet)을 전제로, 리팩터링 국면에 필요한 규칙만 추가 제안한다. adr-correct 순서대로 **결정적 장치 먼저, 산문 규칙은 마지막**이다.
+
+### 결정적 장치로 강제할 것 (산문으로 쓰지 말 것)
+
+1. **knip 게이트**: configuration hint 0을 CI 조건으로. 미사용 파일/export baseline을 커밋하고, baseline 증가 시 실패, 개선 시 prune 강제.
+2. **파일 크기 ratchet 확장**: 파일별 줄 수 baseline + 신규 파일 최종 상한 + prune 강제. 기존 timer ratchet과 같은 패턴으로 `quality.mjs`에 추가하고, `quality-check.mjs`에 실패/통과 케이스를 넣는다(adr-correct 4단계).
+3. **Tauri 경계 차집합 검사**: invoke 문자열, `generate_handler!`, command 함수 세 집합 대조를 `checkBoundaries`에 추가.
+4. **계층 경계 검사 확장**: 도메인 계층 추출(2단계) 이후, `domain/`의 React·Tauri import 금지를 기존 `checkBoundaries` 규칙으로 강제한다. 이미 domain→UI 금지 규칙이 있어 확장만 하면 된다.
+5. **커버리지 하한**: 도메인 계층부터. `coverage.include`를 src 전체로 잡은 뒤에 건다.
+
+### 작업 절차 규칙 (산문 최소)
+
+6. **Two hats**: 커밋 단위로 동작 변경과 구조 변경을 분리한다 (Fowler). 이동 커밋에 버그 수정을 섞지 않는다. 섞고 싶어지는 순간이 커밋을 나눌 신호다.
+7. **테스트 먼저, 별도 커밋**: characterization test 추가는 리팩터링 커밋과 분리해 먼저 넣는다 (Google eng-practices). 리팩터링 커밋에서 테스트 diff는 import 경로 같은 기계적 수정만 허용한다. assertion을 바꿔야 통과하면 동작이 바뀐 것이므로 멈추고 분리한다.
+8. **크기 기준은 diff 종류로**: 수동 편집은 Google 기준 100줄 적정·1,000줄 과다를 스스로 검토 가능한 크기의 기준으로 쓴다. 단, 파일 삭제·순수 이동·신뢰하는 자동 도구(codemod, knip --fix)의 변경은 크게 허용된다. 겁먹고 적게 하지 않아도 되는 근거는 이 예외다. 수동 편집이 섞이면 예외는 사라진다.
+9. **단계마다 green 증거**: 각 단계 전후로 `npm run verify -- quick <area>`와 해당 범위(frontend/ui/rust)를 돌리고, PR 본문에 명령·커밋·미검증 항목을 남긴다(기존 adr-quality·adr-release-handoff 규칙 그대로). UI를 건드린 단계는 데스크톱+좁은 너비 스크린샷 확인(adr-ui-regression).
+10. **임상 로직은 가장 보수적으로, 그러나 멈추지 않는다**: evalChecklist·adrUpdate 등 임상 규칙 파일은 characterization test와 커버리지 하한을 갖춘 뒤에만 분리하고, 분리와 로직 수정을 절대 섞지 않는다. 대신 그 준비가 끝나면 단계 전체를 끝까지 간다. 절반만 쪼개고 re-export를 남긴 채 방치하는 것이 가장 나쁘다(Parallel Change의 contract 누락).
+11. **되돌리기 기준을 먼저 정한다**: 단계 시작 전에 "어떤 신호가 나오면 되돌리는가"(테스트 실패 양상, 스크린샷 차이, 성능 저하)를 적어둔다. Mikado의 되돌리기는 실패가 아니라 학습이다.
+12. **문서 동시 갱신**: 경계·구조가 바뀌면 위키와 이 문서를 같은 PR에서 갱신한다(기존 AGENTS.md 규칙). 단계가 끝날 때마다 이 문서의 해당 단계를 완료로 표시하거나 지운다.
+
 ## 마이그레이션 단계 (각 단계 독립 배포 가능)
 
 | 단계 | 내용 | 규모 감각 | 리스크 |
 |---|---|---|---|
-| 0 | 안전망: characterization test 보강, knip으로 죽은 코드 제거, 커버리지 측정 시작 | 소 | 낮음 |
-| 1 | 기계적 분리: RightPanel 섹션, Modals 작은 패널, 테스트 파일 주제별 분리 | 소~중 | 낮음 |
+| 0 | 안전망: characterization test 보강, knip 도입(hint 0 달성, baseline 커밋), 커버리지 include 설정, Tauri 경계 차집합 검사 | 소 | 낮음 |
+| 1 | 확신 높은 dead code 삭제(교집합 조건) + 기계적 분리: RightPanel 섹션, Modals 작은 패널, 테스트 파일 주제별 분리. Parallel Change 방식 | 소~중 | 낮음 |
 | 2 | 도메인 계층 추출: evalChecklist·adrUpdate·chatActions를 domain/으로, 경계 규칙 CI 강제 | 중 | 중간 (임상 로직) |
 | 3 | 플랫폼 계층 분리: tauriBridge 도메인별 모듈 + 목 인터페이스 | 중 | 낮음 |
 | 4 | 상태 스토어 도입: settingsStore부터 시작해 caseStore, chatStore, uiStore 순으로 이전, props 축소 | 중~대 | 중간 (상태 수명) |
