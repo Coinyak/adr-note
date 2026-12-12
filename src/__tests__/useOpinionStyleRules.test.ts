@@ -247,7 +247,10 @@ describe('useOpinionStyleRules', () => {
   test('falls back to the local preview when the AI reply is unusable', async () => {
     const ai = deferred<AdrJsonRetryResult>();
     const callAi = vi.fn(() => ai.promise);
-    const { result } = setup({ callAiWithAdrJsonRetry: callAi });
+    const { result } = setup({
+      callAiWithAdrJsonRetry: callAi,
+      curCase: makeCase({ regNo: 'AB123456' }),
+    });
     const base = '첫 번째 문장입니다. 두 번째 문장입니다. 세 번째 문장입니다. 네 번째 문장입니다.';
 
     let previewPromise!: Promise<OpinionStylePreviewResult>;
@@ -255,7 +258,10 @@ describe('useOpinionStyleRules', () => {
       previewPromise = result.current.handlePreviewOpinionStyle('3문장 이내로 줄입니다.', base);
     });
     expect(result.current.opinionStyleBusy).toBe(true);
-    expect(callAi).toHaveBeenCalledWith(expect.objectContaining({ injectStreamReviewBrief: false }));
+    expect(callAi).toHaveBeenCalledWith(expect.objectContaining({
+      injectStreamReviewBrief: false,
+      structuredMaskTerms: [{ category: 'reg', value: 'AB123456' }],
+    }));
 
     await act(async () => {
       ai.resolve({

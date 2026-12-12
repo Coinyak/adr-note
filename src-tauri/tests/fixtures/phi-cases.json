@@ -1,0 +1,976 @@
+{
+  "cases": [
+    {
+      "name": "structured registration number attached to a longer identifier",
+      "text": "등록번호 AB123456 / IDAB123456",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        {
+          "category": "reg",
+          "value": "AB123456"
+        }
+      ],
+      "expectedShape": "등록번호 [REG] / ID[REG]",
+      "mustNotContain": [
+        "AB123456"
+      ],
+      "mustContain": [
+        "ID"
+      ],
+      "restore": true
+    },
+    {
+      "name": "manual extra word keeps the ASCII word boundary",
+      "text": "등록번호 AB123456 / IDAB123456",
+      "patientNames": [],
+      "extraTerms": [
+        "AB123456"
+      ],
+      "structuredTerms": [],
+      "expectedShape": "등록번호 [MASK] / IDAB123456",
+      "mustNotContain": [
+        "등록번호 AB123456"
+      ],
+      "mustContain": [
+        "IDAB123456"
+      ],
+      "restore": true
+    },
+    {
+      "name": "full-width RRN is masked and restored in its original notation",
+      "text": "주민번호 ９００１０１-５１２３４５６",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주민번호 [RRN]",
+      "mustNotContain": [
+        "９００１０１-５１２３４５６"
+      ],
+      "mustContain": [],
+      "restore": true
+    },
+    {
+      "name": "DOB label is masked while the same value as a medication date is preserved",
+      "text": "생년월일: 1970-01-01\n투약일: 1970-01-01",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        {
+          "category": "dob",
+          "value": "1970-01-01"
+        }
+      ],
+      "expectedShape": "생년월일: [DOB]\n투약일: 1970-01-01",
+      "mustNotContain": [
+        "생년월일: 1970-01-01"
+      ],
+      "mustContain": [
+        "투약일: 1970-01-01"
+      ],
+      "restore": true
+    },
+    {
+      "name": "registration number equal to a PMID or ISSN value preserves the literature number",
+      "text": "등록번호: 12345678\nPMID: 12345678\nISSN 1234-5678",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        {
+          "category": "reg",
+          "value": "12345678"
+        }
+      ],
+      "expectedShape": "등록번호: [REG]\nPMID: 12345678\nISSN 1234-5678",
+      "mustNotContain": [
+        "등록번호: 12345678"
+      ],
+      "mustContain": [
+        "PMID: 12345678",
+        "ISSN 1234-5678"
+      ],
+      "restore": true
+    },
+    {
+      "name": "short registration number is masked only at its label, not at a matching dose",
+      "text": "등록번호: 1000\n용량 1000 mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        {
+          "category": "reg",
+          "value": "1000"
+        }
+      ],
+      "expectedShape": "등록번호: [REG]\n용량 1000 mg",
+      "mustNotContain": [
+        "등록번호: 1000"
+      ],
+      "mustContain": [
+        "용량 1000 mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "existing token in the source text is not reused",
+      "text": "원문 [MASK_1], 등록번호 AB123456",
+      "patientNames": [],
+      "extraTerms": [
+        "AB123456"
+      ],
+      "structuredTerms": [],
+      "expectedShape": "원문 [MASK_1], 등록번호 [MASK]",
+      "mustNotContain": [],
+      "mustContain": [
+        "[MASK_1]",
+        "[MASK_2]"
+      ],
+      "restore": true
+    },
+    {
+      "name": "spaced and abbreviated registration-number labels",
+      "text": "수진번호: 12345678\n등록 번호 1234-5678\nChart No: A1234567",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "수진번호: [REG]\n등록 번호 [REG]\nChart No: [REG]",
+      "mustNotContain": [
+        "12345678",
+        "1234-5678",
+        "A1234567"
+      ],
+      "mustContain": [],
+      "restore": true
+    },
+    {
+      "name": "structured address and phone on the same line do not swallow the next field",
+      "text": "주소: 서울시 합성구 123 연락처 010-1234-5678",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        {
+          "category": "address",
+          "value": "서울시 합성구 123"
+        },
+        {
+          "category": "phone",
+          "value": "010-1234-5678"
+        }
+      ],
+      "expectedShape": "주소: [ADDRESS] 연락처 [PHONE]",
+      "mustNotContain": [
+        "서울시 합성구 123",
+        "010-1234-5678"
+      ],
+      "mustContain": [
+        "연락처"
+      ],
+      "restore": true
+    },
+    {
+      "name": "country-code, parenthesized-area and 050 phone variants",
+      "text": "연락처 +82 10-1234-5678, (02) 1234-5678, 050-1234-5678",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "연락처 [PHONE], [PHONE], [PHONE]",
+      "mustNotContain": [
+        "+82 10-1234-5678",
+        "(02) 1234-5678",
+        "050-1234-5678"
+      ],
+      "mustContain": [],
+      "restore": true
+    },
+    {
+      "name": "guardian and English name labels",
+      "text": "보호자: Jane Doe\n환자명: 김철수\nGuardian: John Smith",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "보호자: [PATIENT]\n환자명: [PATIENT]\nGuardian: [PATIENT]",
+      "mustNotContain": [
+        "Jane Doe",
+        "김철수",
+        "John Smith"
+      ],
+      "mustContain": [],
+      "restore": true
+    },
+    {
+      "name": "overlapping numeric registration numbers are both masked regardless of input order",
+      "text": "등록번호: 1000\n차트번호: 10001234",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        {
+          "category": "reg",
+          "value": "1000"
+        },
+        {
+          "category": "reg",
+          "value": "10001234"
+        }
+      ],
+      "expectedShape": "등록번호: [REG]\n차트번호: [REG]",
+      "mustNotContain": [
+        "10001234",
+        "등록번호: 1000"
+      ],
+      "mustContain": [
+        "등록번호: [REG",
+        "차트번호: [REG"
+      ],
+      "restore": true
+    },
+    {
+      "name": "overlapping alphanumeric registration numbers are both masked regardless of input order",
+      "text": "차트번호: AB123456\n등록번호: AB123",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        {
+          "category": "reg",
+          "value": "AB123"
+        },
+        {
+          "category": "reg",
+          "value": "AB123456"
+        }
+      ],
+      "expectedShape": "차트번호: [REG]\n등록번호: [REG]",
+      "mustNotContain": [
+        "AB123456",
+        "등록번호: AB123"
+      ],
+      "mustContain": [
+        "차트번호: [REG",
+        "등록번호: [REG"
+      ],
+      "restore": true
+    },
+    {
+      "name": "full-width digit before a standalone number does not panic",
+      "text": "가나１A 1234-5678",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "가나１A [REG]",
+      "mustNotContain": [
+        "1234-5678"
+      ],
+      "mustContain": [
+        "가나１A"
+      ],
+      "restore": true
+    },
+    {
+      "name": "full-width DOB is masked only at the labeled position",
+      "text": "출생: １９７０-０１-０１\n투약일: １９７０-０１-０１",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        {
+          "category": "dob",
+          "value": "1970-01-01"
+        }
+      ],
+      "expectedShape": "출생: [DOB]\n투약일: １９７０-０１-０１",
+      "mustNotContain": [
+        "출생: １９７０-０１-０１"
+      ],
+      "mustContain": [
+        "투약일: １９７０-０１-０１"
+      ],
+      "restore": true
+    },
+    {
+      "name": "an empty address label does not mask the next line",
+      "text": "주소:\n발진이 호전됨",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소:\n발진이 호전됨",
+      "mustNotContain": [],
+      "mustContain": [
+        "주소:\n발진이 호전됨"
+      ],
+      "restore": true
+    },
+    {
+      "name": "a short alphanumeric registration number is masked only with its label",
+      "text": "HbA1c 7.2, LAB 수치, 등록번호: A1",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        {
+          "category": "reg",
+          "value": "A1"
+        }
+      ],
+      "expectedShape": "HbA1c 7.2, LAB 수치, 등록번호: [REG]",
+      "mustNotContain": [
+        "등록번호: A1"
+      ],
+      "mustContain": [
+        "HbA1c",
+        "LAB"
+      ],
+      "restore": true
+    },
+    {
+      "name": "a registration number equal to an existing token name does not corrupt the token",
+      "text": "환자명: [PATIENT_1]\n등록번호: PATIENT",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        {
+          "category": "reg",
+          "value": "PATIENT"
+        }
+      ],
+      "expectedShape": "환자명: [PATIENT_1]\n등록번호: [REG]",
+      "mustNotContain": [
+        "[[REG"
+      ],
+      "mustContain": [
+        "환자명: [PATIENT_1]"
+      ],
+      "restore": true
+    },
+    {
+      "name": "a registration number equal to the prompt delimiter word does not split the prompt",
+      "text": "<<<ADR_NOTE_PROMPT_SPLIT>>>\n등록번호: PROMPT",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        {
+          "category": "reg",
+          "value": "PROMPT"
+        }
+      ],
+      "expectedShape": "<<<ADR_NOTE_PROMPT_SPLIT>>>\n등록번호: [REG]",
+      "mustNotContain": [
+        "<<<ADR_NOTE_[REG"
+      ],
+      "mustContain": [
+        "<<<ADR_NOTE_PROMPT_SPLIT>>>"
+      ],
+      "restore": true
+    },
+    {
+      "name": "a specific structured address is also masked at its unlabeled repeat",
+      "text": "주소: 서울시 합성구 １２３\n연락처: 010-1234-5678\n서울시 합성구 123 재방문",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        {
+          "category": "address",
+          "value": "서울시 합성구 123"
+        },
+        {
+          "category": "phone",
+          "value": "010-1234-5678"
+        }
+      ],
+      "expectedShape": "주소: [ADDRESS]\n연락처: [PHONE]\n[ADDRESS] 재방문",
+      "mustNotContain": [
+        "서울시 합성구 １２３",
+        "서울시 합성구 123 재방문"
+      ],
+      "mustContain": [
+        "재방문"
+      ],
+      "restore": true
+    },
+    {
+      "name": "a bracketed non-token address text is still masked",
+      "text": "주소: [우편번호] 가상시 합성로 12",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS]",
+      "mustNotContain": [
+        "[우편번호]"
+      ],
+      "mustContain": [],
+      "restore": true
+    },
+    {
+      "name": "a spaced registration label and a dose-like number are handled consistently",
+      "text": "등록번호 : 1000\n123456정 복용",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        {
+          "category": "reg",
+          "value": "1000"
+        },
+        {
+          "category": "reg",
+          "value": "123456"
+        }
+      ],
+      "expectedShape": "등록번호 : [REG]\n123456정 복용",
+      "mustNotContain": [
+        "등록번호 : 1000"
+      ],
+      "mustContain": [
+        "123456정 복용"
+      ],
+      "restore": true
+    },
+    {
+      "name": "overlapping numeric registration numbers are order-independent (long first)",
+      "text": "등록번호: 1000\n차트번호: 10001234",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        {
+          "category": "reg",
+          "value": "10001234"
+        },
+        {
+          "category": "reg",
+          "value": "1000"
+        }
+      ],
+      "expectedShape": "등록번호: [REG]\n차트번호: [REG]",
+      "mustNotContain": [
+        "10001234",
+        "등록번호: 1000"
+      ],
+      "mustContain": [
+        "등록번호: [REG",
+        "차트번호: [REG"
+      ],
+      "restore": true
+    },
+    {
+      "name": "half-width body against a full-width structured registration number",
+      "text": "IDAB１２３４５６",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        {
+          "category": "reg",
+          "value": "AB123456"
+        }
+      ],
+      "expectedShape": "ID[REG]",
+      "mustNotContain": [
+        "AB１２３４５６"
+      ],
+      "mustContain": [
+        "ID"
+      ],
+      "restore": true
+    },
+    {
+      "name": "full-width body against a half-width structured registration number",
+      "text": "IDAB123456",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        {
+          "category": "reg",
+          "value": "AB１２３４５６"
+        }
+      ],
+      "expectedShape": "ID[REG]",
+      "mustNotContain": [
+        "AB123456"
+      ],
+      "mustContain": [
+        "ID"
+      ],
+      "restore": true
+    },
+    {
+      "name": "labeled and attached full-width registration numbers share one structured value",
+      "text": "차트번호: １２３４５６, ID１２３４５６",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        {
+          "category": "reg",
+          "value": "123456"
+        }
+      ],
+      "expectedShape": "차트번호: [REG], ID[REG]",
+      "mustNotContain": [
+        "１２３４５６"
+      ],
+      "mustContain": [
+        "차트번호",
+        "ID"
+      ],
+      "restore": true
+    },
+    {
+      "name": "a labeled registration number does not mask the same digits in PMID, dose, or ISSN contexts",
+      "text": "등록번호: 12345678 / PMID: 12345678\n용량 12345678 mg\nISSN 1234-5678 / 연락처 1234-5678",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "등록번호: [REG] / PMID: 12345678\n용량 12345678 mg\nISSN 1234-5678 / 연락처 [REG]",
+      "mustNotContain": [
+        "등록번호: 12345678",
+        "연락처 1234-5678"
+      ],
+      "mustContain": [
+        "PMID: 12345678",
+        "용량 12345678 mg",
+        "ISSN 1234-5678"
+      ],
+      "restore": true
+    },
+    {
+      "name": "guardian-name labels are masked like other name labels",
+      "text": "보호자명: 합성이름\n보호자 이름: 합성보호자",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "보호자명: [PATIENT]\n보호자 이름: [PATIENT]",
+      "mustNotContain": [
+        "합성이름",
+        "합성보호자"
+      ],
+      "mustContain": [
+        "보호자명",
+        "보호자 이름"
+      ],
+      "restore": true
+    },
+    {
+      "name": "a spaced patient-name label is masked without a separate name list",
+      "text": "환자 이름: 합성이름",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "환자 이름: [PATIENT]",
+      "mustNotContain": [
+        "합성이름"
+      ],
+      "mustContain": [
+        "환자 이름"
+      ],
+      "restore": true
+    },
+    {
+      "name": "an address label keeps the following medication dose field",
+      "text": "주소: 가상시 합성로 12 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        {
+          "category": "address",
+          "value": "가상시 합성로 12"
+        }
+      ],
+      "expectedShape": "주소: [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시 합성로 12"
+      ],
+      "mustContain": [
+        "투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "a known address token does not leave the following building and unit number exposed",
+      "text": "주소: 가상시 합성로 12 101동 202호 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        {
+          "category": "address",
+          "value": "가상시 합성로 12"
+        }
+      ],
+      "expectedShape": "주소: [ADDRESS] [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시 합성로 12",
+        "101동 202호"
+      ],
+      "mustContain": [
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "a patient-name token does not leave the following address exposed",
+      "text": "주소: 합성이름 가상시 합성로 12 / 투약량: 50mg",
+      "patientNames": [
+        "합성이름"
+      ],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [PATIENT] [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "합성이름",
+        "가상시 합성로 12"
+      ],
+      "mustContain": [
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "an address label without known structured terms keeps the following medication dose field",
+      "text": "주소: 가상시 합성로 12 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시 합성로 12"
+      ],
+      "mustContain": [
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "a road beginning with the Korean phone prefix is part of the address",
+      "text": "주소: 가상시 전화국로 12 101동 202호 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "전화국로",
+        "101동",
+        "202호"
+      ],
+      "mustContain": [
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "Tel is not a field when it starts Telegraph Road",
+      "text": "Address: 12 Telegraph Road, Exampletown / Dose: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "Address: [ADDRESS] / Dose: 50mg",
+      "mustNotContain": [
+        "Telegraph",
+        "Exampletown"
+      ],
+      "mustContain": [
+        " / Dose: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "a village name starting with the mobile label is still an address",
+      "text": "거주지: 가상시 휴대리 123 101동 202호 / 용량: 20mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "거주지: [ADDRESS] / 용량: 20mg",
+      "mustNotContain": [
+        "휴대리",
+        "101동",
+        "202호"
+      ],
+      "mustContain": [
+        " / 용량: 20mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "an address longer than 120 characters still masks its last unit",
+      "text": "주소: 가상시 합성로 12번길 34 모의아파트 가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가 101동 202호 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "합성로",
+        "101동",
+        "202호"
+      ],
+      "mustContain": [
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "two address lines use one snapshot when the first replacement shrinks the text",
+      "text": "주소: 가상특별시 합성대로 123번길 45 101동 202호\n거주지: 가상시 모의로 9 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS]\n거주지: [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상특별시",
+        "101동",
+        "202호",
+        "모의로"
+      ],
+      "mustContain": [
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "two address lines use one snapshot when the first replacement lengthens the text",
+      "text": "주소: 합성로 1\n거주지: 가상시 합성로 12 101동 202호 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS]\n거주지: [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "합성로",
+        "101동",
+        "202호"
+      ],
+      "mustContain": [
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "a labeled address restores its original full-width digits",
+      "text": "주소: 가상시 합성로 １２ １０１동 ２０２호 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "１０１동",
+        "２０２호"
+      ],
+      "mustContain": [
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "a full-width unit after a known address token restores its original digits",
+      "text": "주소: 가상시 합성로 12 １０１동 ２０２호 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        {
+          "category": "address",
+          "value": "가상시 합성로 12"
+        }
+      ],
+      "expectedShape": "주소: [ADDRESS] [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "１０１동",
+        "２０２호"
+      ],
+      "mustContain": [
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "a slash without surrounding spaces separates the dose",
+      "text": "주소: 가상시 합성로 12/투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS]/투약량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "합성로"
+      ],
+      "mustContain": [
+        "/투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "a comma adjacent to an address belongs to the field separator",
+      "text": "주소: 가상시 합성로 12, 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS], 투약량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "합성로"
+      ],
+      "mustContain": [
+        ", 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "a real phone field with a colon stays separate from the dose",
+      "text": "주소: 가상시 합성로 12 / 전화: 010-0000-0000 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS] / 전화: [PHONE] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "합성로",
+        "010-0000-0000"
+      ],
+      "mustContain": [
+        " / 전화: ",
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "an unpunctuated phone label followed by a phone number still works",
+      "text": "주소: 가상시 합성로 12 연락처 010-0000-0000",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS] 연락처 [PHONE]",
+      "mustNotContain": [
+        "가상시",
+        "합성로",
+        "010-0000-0000"
+      ],
+      "mustContain": [
+        " 연락처 "
+      ],
+      "restore": true
+    },
+    {
+      "name": "a phone between two address labels does not hide the second label from the scanner",
+      "text": "주소: 가상시 합성로 12 / 연락처: 010-0000-0000 / 거주지: 모의시 예제로 34 101동 202호 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS] / 연락처: [PHONE] / 거주지: [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "모의시",
+        "예제로",
+        "101동",
+        "202호",
+        "010-0000-0000"
+      ],
+      "mustContain": [
+        " / 연락처: ",
+        " / 거주지: ",
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "a second known address on the same line does not leave a building number behind",
+      "text": "주소: 가상시 합성로 12 / 연락처: 010-0000-0000 / 거주지: 모의시 예제로 34 101동 202호 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        {
+          "category": "address",
+          "value": "가상시 합성로 12"
+        },
+        {
+          "category": "address",
+          "value": "모의시 예제로 34"
+        }
+      ],
+      "expectedShape": "주소: [ADDRESS] / 연락처: [PHONE] / 거주지: [ADDRESS] [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "모의시",
+        "예제로",
+        "101동",
+        "202호",
+        "010-0000-0000"
+      ],
+      "mustContain": [
+        " / 연락처: ",
+        " / 거주지: ",
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "a dose followed by another address on one line keeps the dose and masks both addresses",
+      "text": "주소: 가상시 합성로 12 / 투약량: 50mg / 주소: 모의시 예제로 34 101동 202호",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS] / 투약량: 50mg / 주소: [ADDRESS]",
+      "mustNotContain": [
+        "가상시",
+        "모의시",
+        "예제로",
+        "101동",
+        "202호"
+      ],
+      "mustContain": [
+        " / 투약량: 50mg / 주소: "
+      ],
+      "restore": true
+    },
+    {
+      "name": "the combined prompt keeps its role separator and protects the second address after a note",
+      "text": "보고서 작성\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n주소: 가상시 합성로 12 / 비고: 전달 / 거주지: 모의시 예제로 34 101동 202호",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "보고서 작성\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n주소: [ADDRESS] / 비고: 전달 / 거주지: [ADDRESS]",
+      "mustNotContain": [
+        "가상시",
+        "모의시",
+        "예제로",
+        "101동",
+        "202호"
+      ],
+      "mustContain": [
+        "보고서 작성\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n",
+        " / 비고: 전달 / 거주지: "
+      ],
+      "restore": true
+    },
+    {
+      "name": "control with the second address on its own line",
+      "text": "주소: 가상시 합성로 12 / 연락처: 010-0000-0000\n거주지: 모의시 예제로 34 101동 202호 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS] / 연락처: [PHONE]\n거주지: [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "모의시",
+        "예제로",
+        "101동",
+        "202호",
+        "010-0000-0000"
+      ],
+      "mustContain": [
+        " / 연락처: ",
+        "\n거주지: ",
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "control with no second address after the phone",
+      "text": "주소: 가상시 합성로 12 / 연락처: 010-0000-0000 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS] / 연락처: [PHONE] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "합성로",
+        "010-0000-0000"
+      ],
+      "mustContain": [
+        " / 연락처: ",
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-import type { LlmConfig, ProviderKind } from '../types/adr';
+import type { LlmConfig, ProviderKind, StructuredPhiTerm } from '../types/adr';
 import type {
   LlmAttemptGate,
   LlmAttemptInfo,
@@ -19,6 +19,7 @@ export interface PhiAttemptGateOptions {
   requestPhiConfirmation: (opts: PhiConfirmationRequest) => Promise<PhiDecision>;
   actionLabel: string;
   patientNames: string[];
+  structuredMaskTerms?: StructuredPhiTerm[];
   signal?: AbortSignal;
   /** The approval the caller already obtained before sendLlmChatSafe. */
   seed?: PhiGateSeed;
@@ -142,6 +143,7 @@ export function createPhiAttemptGate(options: PhiAttemptGateOptions): LlmAttempt
       previewText: `${attempt.userPrompt}\n\n${attempt.systemPrompt}`,
       patientNames: options.patientNames,
       imagesBase64,
+      structuredMaskTerms: options.structuredMaskTerms,
       initialExtraTerms: extraMaskTerms,
       providerLabel: recipientLabel(attempt.provider, attempt.model),
       signal: options.signal,

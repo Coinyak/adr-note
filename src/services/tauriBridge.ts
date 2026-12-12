@@ -14,6 +14,7 @@ import type {
   StoredPolicyMode,
   ProviderStatus,
   ReportConfig,
+  StructuredPhiTerm,
   UiSettings,
   UserRefItem,
   WritingSettings,
@@ -269,6 +270,7 @@ export async function sendLlmChatSafe(params: {
   userPrompt: string;
   patientNames: string[];
   extraMaskTerms?: string[];
+  structuredMaskTerms?: StructuredPhiTerm[];
   imagesBase64: string[];
   allowCloudImages?: boolean;
   proofread?: boolean;
@@ -306,6 +308,7 @@ export async function sendLlmChatSafe(params: {
         signal: _signal,
         onProgress,
         extraMaskTerms: _initialExtraMaskTerms,
+        structuredMaskTerms,
         imagesBase64: _initialImages,
         allowCloudImages: _initialAllowCloudImages,
         effortHint,
@@ -367,6 +370,7 @@ export async function sendLlmChatSafe(params: {
           systemPrompt: effectivePrompt,
           config,
           extraMaskTerms,
+          structuredMaskTerms: structuredMaskTerms ?? [],
           allowCloudImages,
           imagesBase64: attemptImages,
         },
@@ -517,19 +521,22 @@ export async function previewPhiMaskSafe(params: {
   text: string;
   patientNames: string[];
   extraTerms?: string[];
+  structuredTerms?: StructuredPhiTerm[];
 }): Promise<PhiMaskResult> {
   const extraTerms = params.extraTerms ?? [];
+  const structuredTerms = params.structuredTerms ?? [];
   if (!isTauriEnv()) {
-    return previewPhiMaskLocal(params.text, params.patientNames, extraTerms);
+    return previewPhiMaskLocal(params.text, params.patientNames, extraTerms, structuredTerms);
   }
   try {
     return await tauriInvoke<PhiMaskResult>('preview_phi_mask_cmd', {
       text: params.text,
       patientNames: params.patientNames,
       extraTerms,
+      structuredTerms,
     });
   } catch {
-    return previewPhiMaskLocal(params.text, params.patientNames, extraTerms);
+    return previewPhiMaskLocal(params.text, params.patientNames, extraTerms, structuredTerms);
   }
 }
 

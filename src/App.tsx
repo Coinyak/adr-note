@@ -53,7 +53,7 @@ import {
   undoFixAtOffsetResult,
 } from './utils/adrUpdate';
 import { applyPatientInfoSet } from './utils/patientInfo';
-import { buildCasePhiPreviewText, collectPatientNames } from './utils/phiMask';
+import { buildCasePhiPreviewText, collectPatientNames, collectStructuredPhiTerms } from './utils/phiMask';
 import {
   applySafeAbbrText,
   parsePatientMetaFromText,
@@ -1607,6 +1607,7 @@ export const App: React.FC = () => {
           providerLabel={pendingPhiConfirm.providerLabel}
           text={pendingPhiConfirm.text}
           patientNames={pendingPhiConfirm.patientNames}
+          structuredMaskTerms={pendingPhiConfirm.structuredMaskTerms}
           initialExtraTerms={pendingPhiConfirm.initialExtraTerms}
           imagesBase64={pendingPhiConfirm.imagesBase64}
           onCancel={() => resolvePhiConfirmation({ proceed: false, extraMaskTerms: [] })}
@@ -1626,6 +1627,7 @@ export const App: React.FC = () => {
           mode="preview"
           text={buildCasePhiPreviewText(curCase)}
           patientNames={collectPatientNames(curCase, '')}
+          structuredMaskTerms={collectStructuredPhiTerms(curCase)}
           onCancel={() => setPhiPreviewOpen(false)}
         />
       )}

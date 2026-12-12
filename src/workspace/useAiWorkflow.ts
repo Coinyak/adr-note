@@ -83,6 +83,7 @@ import {
 } from '../utils/medicalSources';
 import {
   collectPatientNames,
+  collectStructuredPhiTerms,
   isCloudPhiConfirmNeeded,
   resolvePhiApprovalRecipient,
 } from '../utils/phiMask';
@@ -378,6 +379,7 @@ export function useAiWorkflow({
         todayIso,
       }, (request) => callAiWithAdrJsonRetry({
         ...request,
+        structuredMaskTerms: collectStructuredPhiTerms(snap),
         reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'edit'),
         injectStreamReviewBrief: true,
         effortHint: reasoningEffortNote(llmConfig.reasoningEffort),
@@ -610,6 +612,7 @@ export function useAiWorkflow({
           systemPrompt: effortNote ? `${sys}\n\n${effortNote}` : sys,
           userPrompt: promptText,
           patientNames: collectPatientNames(snap, `${promptText}\n${snap.detail || snap.rawEmr}`),
+          structuredMaskTerms: collectStructuredPhiTerms(working),
           signal,
           onProgress: reportProgress,
           reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'review'),
@@ -1203,6 +1206,7 @@ export function useAiWorkflow({
           expandUnmatchedWithAi: async (items, status, signal) => {
             const { systemPrompt, userPrompt } = buildMeddraAiExpansionPrompt(items, status);
             const attemptSignal = signal ?? controller.signal;
+            const structuredMaskTerms = collectStructuredPhiTerms(targetCaseSnap);
             const preSendNeedsConfirmation = isCloudPhiConfirmNeeded(llmConfig, providerStatuses, false);
             const phiDecision = preSendNeedsConfirmation
               ? await requestPhiConfirmationIfNeeded({
@@ -1210,6 +1214,7 @@ export function useAiWorkflow({
                   previewText: `${userPrompt}\n\n${systemPrompt}`,
                   patientNames: meddraPatientNames,
                   imagesBase64: [],
+                  structuredMaskTerms,
                   signal: attemptSignal,
                 })
               : { proceed: true as const, extraMaskTerms: [] as string[] };
@@ -1225,6 +1230,7 @@ export function useAiWorkflow({
               requestPhiConfirmation: requestPhiConfirmationIfNeeded,
               actionLabel: 'MedDRA 용어 해석',
               patientNames: meddraPatientNames,
+              structuredMaskTerms,
               signal: attemptSignal,
               seed: approvedRecipient.provider
                 ? { provider: approvedRecipient.provider, model: approvedRecipient.model, decision: phiDecision }
@@ -1239,6 +1245,7 @@ export function useAiWorkflow({
               userPrompt,
               patientNames: meddraPatientNames,
               extraMaskTerms: phiDecision.extraMaskTerms,
+              structuredMaskTerms,
               imagesBase64: [],
               allowCloudImages: Boolean(phiDecision.allowCloudImages),
               authorizeAttempt,
@@ -1447,6 +1454,7 @@ export function useAiWorkflow({
       const systemPrompt = [basePrompt, sourceResult?.prompt, meddraContext, effortNote].filter(Boolean).join('\n\n');
 
       const chatPatientNames = collectPatientNames(targetCaseSnap, fullUserPrompt);
+      const structuredMaskTerms = collectStructuredPhiTerms(targetCaseSnap);
       let live: Awaited<ReturnType<typeof sendLlmChatSafe>>;
       let parsed: ReturnType<typeof parseAdrUpdateResponse> | null = null;
       if (clinicalRequest) {
@@ -1456,6 +1464,7 @@ export function useAiWorkflow({
           userPrompt: fullUserPrompt,
           patientNames: chatPatientNames,
           imagesBase64,
+          structuredMaskTerms,
           signal: controller.signal,
           onProgress: (message) => showReviewProgress(controller, message),
           reasoningEffort: stageReasoningEffort(
@@ -1479,6 +1488,7 @@ export function useAiWorkflow({
               previewText: `${fullUserPrompt}\n\n${systemPrompt}`,
               patientNames: chatPatientNames,
               imagesBase64,
+              structuredMaskTerms,
               signal: controller.signal,
             })
           : { proceed: true as const, extraMaskTerms: [] as string[] };
@@ -1496,6 +1506,7 @@ export function useAiWorkflow({
           requestPhiConfirmation: requestPhiConfirmationIfNeeded,
           actionLabel: '채팅 요청',
           patientNames: chatPatientNames,
+          structuredMaskTerms,
           signal: controller.signal,
           seed: approvedRecipient.provider
             ? { provider: approvedRecipient.provider, model: approvedRecipient.model, decision: phiDecision }
@@ -1513,6 +1524,7 @@ export function useAiWorkflow({
           userPrompt: fullUserPrompt,
           patientNames: chatPatientNames,
           extraMaskTerms: phiDecision.extraMaskTerms,
+          structuredMaskTerms,
           imagesBase64: finalImages,
           allowCloudImages,
           authorizeAttempt,
@@ -1583,6 +1595,7 @@ export function useAiWorkflow({
               userPrompt: retryPrompt,
               patientNames: chatPatientNames,
               imagesBase64,
+              structuredMaskTerms,
               signal: controller.signal,
               onProgress: (message) => showReviewProgress(controller, message),
               reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'write'),
@@ -1769,6 +1782,7 @@ export function useAiWorkflow({
       const res = await trackBackgroundWork(() =>
         generateWritingDraft(body, memo, currentSettings, curCase, workController.signal, (request) => callAiWithAdrJsonRetry({
           ...request,
+          structuredMaskTerms: collectStructuredPhiTerms(curCase),
           reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'write'),
           injectStreamReviewBrief: true,
         })),

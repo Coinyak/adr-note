@@ -1,11 +1,18 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
+import phiFixture from '../../src-tauri/tests/fixtures/phi-cases.json';
 import {
   collectPatientNames,
+  collectStructuredPhiTerms,
   isCloudPhiConfirmNeeded,
   previewPhiMaskLocal,
   unmaskPhiLocal,
 } from '../utils/phiMask';
-import { createBlankCase } from '../data/seedCases';
+import { previewPhiMaskSafe } from '../services/tauriBridge';
+
+const mockInvoke = vi.hoisted(() => vi.fn());
+vi.mock('@tauri-apps/api/core', () => ({ invoke: mockInvoke }));
+import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
+import { buildReportSystemPrompt } from '../utils/chatPrompt';
 import type { LlmConfig, ProviderStatus } from '../types/adr';
 
 const baseConfig: LlmConfig = {
@@ -88,6 +95,41 @@ describe('phiMask offline de-identification', () => {
     expect(names).not.toContain('없음');
   });
 
+  test('guardian-name meta reaches the assembled prompt and is masked', () => {
+    const base = createBlankCase();
+    const c = {
+      ...base,
+      meta: [
+        ...base.meta,
+        { k: '보호자명', v: '합성이름' },
+        { k: '보호자 이름', v: '합성보호자' },
+        { k: '환자 이름', v: '합성환자' },
+      ],
+      detail: '보호자명: 합성이름',
+      rawEmr: '환자 이름: 합성환자',
+    };
+    const prompt = buildReportSystemPrompt({
+      history: '',
+      scope: 'review',
+      reportConfig: DEFAULT_REPORT_CONFIG,
+      userRefs: [],
+      pathBCases: [],
+      curCase: c,
+    });
+    expect(prompt).toContain('합성이름');
+    expect(prompt).toContain('합성보호자');
+    const result = previewPhiMaskLocal(
+      prompt,
+      collectPatientNames(c, ''),
+      [],
+      collectStructuredPhiTerms(c),
+    );
+    for (const leaked of ['합성이름', '합성보호자', '합성환자']) {
+      expect(result.maskedText, `leaked ${leaked}`).not.toContain(leaked);
+    }
+    expect(unmaskPhiLocal(result.maskedText, result.tokens)).toBe(prompt);
+  });
+
   test('isCloudPhiConfirmNeeded respects maskPhiForCloud, confirmPhiBeforeSend, ollamaLocal, and auto order', () => {
     const localFirst: ProviderStatus[] = [
       { id: 'ollamaLocal', label: 'Ollama Local', category: 'local', available: true, detail: '', models: ['llama3'] },
@@ -142,6 +184,203 @@ describe('phiMask offline de-identification', () => {
     const masked = previewPhiMaskLocal(promptLines, []);
     expect(masked.maskedText).toBe(promptLines);
     expect(masked.items).toEqual([]);
+  });
+
+  test('collects 환자이름 and 환자 이름 meta keys but not a generic Patient symptom phrase', () => {
+    const c = {
+      ...createBlankCase(),
+      meta: [
+        { k: '환자이름', v: '합성이름' },
+        { k: '환자 이름', v: '합성둘' },
+        { k: '환자나이', v: '65' },
+      ],
+    };
+    const names = collectPatientNames(c, 'Patient: fever and rash');
+    expect(names).toContain('합성이름');
+    expect(names).toContain('합성둘');
+    expect(names).not.toContain('65');
+    expect(names.join(' ')).not.toContain('fever');
+    expect(previewPhiMaskLocal('환자이름: 합성이름', names).maskedText).toBe('환자이름: [PATIENT_1]');
+  });
+
+  test('collects core and spaced name variants without treating patient age as a name', () => {
+    const c = {
+      ...createBlankCase(),
+      patientName: '이서연 (59/F)',
+      meta: [
+        { k: '환자나이', v: '65' },
+        { k: '환자명', v: '홍 길동 남성 72' },
+        { k: '환자 성명', v: '김철수 (70/F)' },
+      ],
+    };
+    const names = collectPatientNames(c, '');
+    expect(names).toContain('이서연');
+    expect(names).toContain('홍 길동');
+    expect(names).toContain('홍길동');
+    expect(names).toContain('김철수');
+    expect(names).not.toContain('65');
+    expect(previewPhiMaskLocal('65 mg', names, [], []).maskedText).toBe('65 mg');
+  });
+
+  test('collects structured identifiers separately from manual words and includes the title in name collection', () => {
+    const c = {
+      ...createBlankCase(),
+      title: '환자명: 이서연',
+      regNo: 'AB123456',
+      meta: [
+        { k: '생년월일', v: '1970-01-01' },
+        { k: '주소', v: '서울시 합성구 123' },
+        { k: '연락처', v: '010-1234-5678' },
+        { k: '보고자', v: '김지훈' },
+        { k: '환자나이', v: '65' },
+      ],
+    };
+    expect(collectStructuredPhiTerms(c)).toEqual([
+      { category: 'reg', value: 'AB123456' },
+      { category: 'dob', value: '1970-01-01' },
+      { category: 'address', value: '서울시 합성구 123' },
+      { category: 'phone', value: '010-1234-5678' },
+      { category: 'reporter', value: '김지훈' },
+    ]);
+    expect(collectPatientNames(c, '')).toContain('이서연');
+  });
+
+  test('shared synthetic PHI cases match the same shape in the offline TS engine', () => {
+    type FixtureCase = {
+      name: string;
+      text: string;
+      patientNames: string[];
+      extraTerms: string[];
+      structuredTerms: Array<{ category: 'reg' | 'dob' | 'phone' | 'address' | 'reporter'; value: string }>;
+      expectedShape: string;
+      mustNotContain: string[];
+      mustContain: string[];
+      restore: boolean;
+    };
+    const fixture = phiFixture as unknown as { cases: FixtureCase[] };
+    const categoryLabels: Record<string, string> = {
+      patient: 'PATIENT',
+      reporter: 'REPORTER',
+      rrn: 'RRN',
+      reg: 'REG',
+      dob: 'DOB',
+      phone: 'PHONE',
+      email: 'EMAIL',
+      address: 'ADDRESS',
+      custom: 'MASK',
+    };
+    for (const item of fixture.cases) {
+      const result = previewPhiMaskLocal(
+        item.text,
+        item.patientNames,
+        item.extraTerms,
+        item.structuredTerms,
+      );
+      let shape = result.maskedText;
+      for (const masked of result.items) {
+        shape = shape.split(masked.token).join(`[${categoryLabels[String(masked.category)] ?? String(masked.category)}]`);
+      }
+      expect(shape, item.name).toBe(item.expectedShape);
+      for (const leaked of item.mustNotContain) {
+        expect(result.maskedText, `${item.name}: leaked ${leaked}`).not.toContain(leaked);
+      }
+      for (const kept of item.mustContain) {
+        expect(result.maskedText, `${item.name}: missing ${kept}`).toContain(kept);
+      }
+      if (item.restore) {
+        expect(unmaskPhiLocal(result.maskedText, result.tokens), item.name).toBe(item.text);
+      }
+    }
+  });
+
+  test('mock cloud request body masks address lines while keeping the dose delimiter and round-trip', () => {
+    const system = '보고서 작성';
+    const user = '주소: 가상특별시 합성대로 123번길 45 101동 202호\n거주지: 가상시 모의로 9 / 투약량: 50mg';
+    const combined = `${system}\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n${user}`;
+    const result = previewPhiMaskLocal(combined, [], [], []);
+    for (const leaked of ['가상특별시', '101동', '202호', '모의로']) {
+      expect(result.maskedText, `leaked ${leaked}`).not.toContain(leaked);
+    }
+    expect(result.maskedText).toContain('/ 투약량: 50mg');
+    expect(unmaskPhiLocal(result.maskedText, result.tokens)).toBe(combined);
+  });
+
+  test.each([
+    {
+      label: 'slashes',
+      user: '주소: 가상시 합성로 12 / 연락처: 010-0000-0000 / 거주지: 모의시 예제로 34 101동 202호 / 투약량: 50mg',
+      kept: [' / 연락처: ', ' / 거주지: ', ' / 투약량: 50mg'],
+    },
+    {
+      label: 'commas',
+      user: '주소: 가상시 합성로 12, 연락처: 010-0000-0000, 거주지: 모의시 예제로 34 101동 202호, 투약량: 50mg',
+      kept: [', 연락처: ', ', 거주지: ', ', 투약량: 50mg'],
+    },
+    {
+      label: 'semicolons',
+      user: '주소: 가상시 합성로 12; 연락처: 010-0000-0000; 거주지: 모의시 예제로 34 101동 202호; 투약량: 50mg',
+      kept: ['; 연락처: ', '; 거주지: ', '; 투약량: 50mg'],
+    },
+    {
+      label: 'vertical bars',
+      user: '주소: 가상시 합성로 12 | 연락처: 010-0000-0000 | 거주지: 모의시 예제로 34 101동 202호 | 투약량: 50mg',
+      kept: [' | 연락처: ', ' | 거주지: ', ' | 투약량: 50mg'],
+    },
+    {
+      label: 'slashes without spaces',
+      user: '주소: 가상시 합성로 12/연락처: 010-0000-0000/거주지: 모의시 예제로 34 101동 202호/투약량: 50mg',
+      kept: ['/연락처: ', '/거주지: ', '/투약량: 50mg'],
+    },
+    {
+      label: 'a newline and a second address on the same line',
+      user: '주소: 가상시 합성로 12\n연락처: 010-0000-0000 / 거주지: 모의시 예제로 34 101동 202호 / 투약량: 50mg',
+      kept: ['\n연락처: ', ' / 거주지: ', ' / 투약량: 50mg'],
+    },
+    {
+      label: 'a note and full-width unit digits',
+      user: '주소: 가상시 합성로 12 / 비고: 전달 / 거주지: 모의시 예제로 34 １０１동 ２０２호 / 투약량: 50mg',
+      kept: [' / 비고: 전달', ' / 거주지: ', ' / 투약량: 50mg'],
+    },
+  ])('mock cloud request body masks every address joined by $label', ({ user, kept }) => {
+    const combined = `보고서 작성\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n${user}`;
+    const result = previewPhiMaskLocal(combined, [], [], []);
+    for (const leaked of [
+      '가상시',
+      '합성로',
+      '모의시',
+      '예제로',
+      '101동',
+      '202호',
+      '１０１동',
+      '２０２호',
+      '010-0000-0000',
+    ]) {
+      expect(result.maskedText, `leaked ${leaked}`).not.toContain(leaked);
+    }
+    expect(result.maskedText).toContain('보고서 작성\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n');
+    for (const keptValue of kept) {
+      expect(result.maskedText, `missing ${keptValue}`).toContain(keptValue);
+    }
+    expect(result.maskedText).toContain('[ADDRESS_2]');
+    expect(unmaskPhiLocal(result.maskedText, result.tokens)).toBe(combined);
+  });
+
+  test('previewPhiMaskSafe falls back to the local engine when the IPC preview fails', async () => {
+    Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {}, configurable: true });
+    mockInvoke.mockRejectedValueOnce(new Error('ipc unavailable'));
+    const text =
+      '주소: 가상시 합성로 12 / 연락처: 010-0000-0000 / 거주지: 모의시 예제로 34 101동 202호 / 투약량: 50mg';
+    try {
+      const result = await previewPhiMaskSafe({ text, patientNames: [] });
+      expect(result.maskedText).not.toContain('모의시');
+      expect(result.maskedText).not.toContain('101동');
+      expect(result.maskedText).toContain(' / 거주지: ');
+      expect(result.maskedText).toContain(' / 투약량: 50mg');
+      expect(unmaskPhiLocal(result.maskedText, result.tokens)).toBe(text);
+    } finally {
+      delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+      mockInvoke.mockReset();
+    }
   });
 
   test('masks labeled English patient/reporter names while preserving generic/clinical phrases', () => {
