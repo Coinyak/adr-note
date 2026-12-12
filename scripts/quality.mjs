@@ -66,6 +66,9 @@ export function checkBoundaries(filename, source) {
   const errors = [];
   const invokeLocals = new Set();
   const invokeNamespaces = new Set();
+  // `const call = tauriInvoke` and `const CMD = 'save_case_cmd'` are easy ways
+  // to hide a document command behind a name, so resolve both forms.
+  const commandConstants = new Map();
   const resolveSpecifier = (target) => target.startsWith('.')
     ? path.posix.normalize(path.posix.join(path.posix.dirname(file), target))
     : target.replace(/^@\//, 'src/');
@@ -98,7 +101,7 @@ export function checkBoundaries(filename, source) {
     const clause = node.importClause;
     if (!clause || clause.isTypeOnly) return;
     const bindings = clause.namedBindings;
-    if (ts.isNamedImports(bindings)) {
+    if (bindings && ts.isNamedImports(bindings)) {
       for (const element of bindings.elements) {
         if (element.isTypeOnly || (element.propertyName ?? element.name).text !== 'tauriInvoke') continue;
         if (!bridge) {
@@ -107,13 +110,28 @@ export function checkBoundaries(filename, source) {
           invokeLocals.add(element.name.text);
         }
       }
-    } else if (ts.isNamespaceImport(bindings)) {
+    } else if (bindings && ts.isNamespaceImport(bindings)) {
       if (!bridge) {
         report(bindings, `tauriInvoke must stay inside src/services/tauri/ (${node.moduleSpecifier.text})`);
       } else {
         invokeNamespaces.add(bindings.name.text);
       }
     }
+  }
+  function trackInvokeAlias(node) {
+    if (!ts.isVariableDeclaration(node) || !ts.isIdentifier(node.name) || !node.initializer) return;
+    const init = node.initializer;
+    if (ts.isIdentifier(init) && invokeLocals.has(init.text)) {
+      invokeLocals.add(node.name.text);
+    } else if (
+      ts.isPropertyAccessExpression(init)
+      && init.name.text === 'tauriInvoke'
+      && ts.isIdentifier(init.expression)
+      && invokeNamespaces.has(init.expression.text)
+    ) {
+      invokeLocals.add(node.name.text);
+    }
+    if (ts.isStringLiteralLike(init)) commandConstants.set(node.name.text, init.text);
   }
   function checkDocumentCommandCall(node) {
     if (!ts.isCallExpression(node) || node.arguments.length === 0) return;
@@ -124,10 +142,13 @@ export function checkBoundaries(filename, source) {
         && invokeNamespaces.has(node.expression.expression.text)
         && node.expression.name.text === 'tauriInvoke') targetsInvoke = true;
     if (!targetsInvoke) return;
-    const command = node.arguments[0];
-    if (!ts.isStringLiteralLike(command) || !documentCommands.has(command.text)) return;
+    const argument = node.arguments[0];
+    const command = ts.isStringLiteralLike(argument)
+      ? argument.text
+      : ts.isIdentifier(argument) ? commandConstants.get(argument.text) : undefined;
+    if (!command || !documentCommands.has(command)) return;
     if (file !== 'src/services/tauri/save.ts') {
-      report(node, `Document commands must stay in src/services/tauri/save.ts (${command.text})`);
+      report(node, `Document commands must stay in src/services/tauri/save.ts (${command})`);
     }
   }
   function visit(node) {
@@ -137,20 +158,33 @@ export function checkBoundaries(filename, source) {
       inspect(node.moduleSpecifier, node, typeOnly);
       trackInvokeImport(node);
     }
+    if (ts.isVariableDeclaration(node)) trackInvokeAlias(node);
     if (ts.isExportDeclaration(node) && node.moduleSpecifier) {
       inspect(node.moduleSpecifier, node, node.isTypeOnly);
       if (!node.isTypeOnly && ts.isStringLiteralLike(node.moduleSpecifier)
           && isTauriCoreModule(resolveSpecifier(node.moduleSpecifier.text))) {
-        if (node.exportClause && ts.isNamedExports(node.exportClause)
-            && node.exportClause.elements.some(e => (e.propertyName ?? e.name).text === 'tauriInvoke')) {
-          report(node, 'tauriInvoke cannot be re-exported outside src/services/tauri/core.ts');
-        } else if (!node.exportClause) {
+        const clause = node.exportClause;
+        if (clause && ts.isNamedExports(clause)) {
+          if (clause.elements.some(e => !e.isTypeOnly && (e.propertyName ?? e.name).text === 'tauriInvoke')) {
+            report(node, 'tauriInvoke cannot be re-exported outside src/services/tauri/core.ts');
+          }
+        } else if (!clause) {
           report(node, 'export * from the Tauri core module would re-export tauriInvoke');
+        } else if (clause.kind === ts.SyntaxKind.NamespaceExport) {
+          report(node, 'export * as a namespace from the Tauri core module would re-export tauriInvoke');
         }
       }
     }
     if (ts.isCallExpression(node)) {
-      if ((node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === 'require')) && node.arguments[0]) inspect(node.arguments[0], node);
+      const dynamicLoad = node.expression.kind === ts.SyntaxKind.ImportKeyword
+        || (ts.isIdentifier(node.expression) && node.expression.text === 'require');
+      if (dynamicLoad && node.arguments[0]) {
+        inspect(node.arguments[0], node);
+        if (!bridge && ts.isStringLiteralLike(node.arguments[0])
+            && isTauriCoreModule(resolveSpecifier(node.arguments[0].text))) {
+          report(node, 'Dynamic import of the Tauri core module would expose tauriInvoke outside src/services/tauri/');
+        }
+      }
       checkDocumentCommandCall(node);
     }
     ts.forEachChild(node, visit);
