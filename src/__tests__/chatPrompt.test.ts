@@ -232,3 +232,22 @@ test('review asks safety and other separate concerns without inventing clinical 
  for (const slot of ['sae', 'attribution', 'conflict', 'history', 'onset', 'record_gap']) expect(prompt).toContain(slot);
  expect(prompt).toContain('단회 투여 완료'); expect(prompt).toContain('활력징후'); expect(prompt).toContain('중대성은 빈 문자열'); expect(prompt).toContain('재투여는 모름');
 });
+
+test('characterizes past-case example text in the external prompt pending a product decision', () => {
+ const past = {
+  id: 'past-synthetic',
+  title: '과거 합성 사례 PAST_MARK_91',
+  emr: 'PAST_MARK_91 합성 EMR',
+  detail: 'PAST_MARK_91 합성 상세',
+  evalText: 'PAST_MARK_91 합성 평가',
+ };
+ const prompt = buildReportSystemPrompt({
+  history: '',
+  scope: 'review',
+  reportConfig: DEFAULT_REPORT_CONFIG,
+  userRefs: [],
+  pathBCases: [past],
+  curCase: syntheticCase,
+ });
+ expect(prompt).toContain('PAST_MARK_91');
+});
