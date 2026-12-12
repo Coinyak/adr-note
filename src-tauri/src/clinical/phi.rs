@@ -76,17 +76,17 @@ static RE_LABELED_ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?:주소|거주지|Address)[ \t]*[:：=][ \t]*([^\n]{2,120})").unwrap()
 });
 static RE_LABELED_PATIENT_EXPLICIT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(?:Patient\s*Name|환자\s*이름|성명|보호자|Guardian)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})").unwrap()
+    Regex::new(r"(?i)(?:Patient\s*Name|환자\s*이름|환자\s*(?:성명|명)|성명|보호자\s*(?:명|성명|이름)?|Guardian(?:\s*Name)?)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})").unwrap()
 });
 static RE_LABELED_PATIENT_GENERIC: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?:[Pp]atient|환자(?:성명|명|이름)?)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})").unwrap()
 });
 static RE_LABELED_REPORTER_EXPLICIT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(?:Reporter\s*Name|Author\s*Name|성명|Guardian)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})").unwrap()
+    Regex::new(r"(?i)(?:Reporter\s*Name|Author\s*Name|성명|보호자\s*(?:명|성명|이름)?|Guardian(?:\s*Name)?)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})").unwrap()
 });
 static RE_LABELED_REPORTER_GENERIC: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?:[Rr]eporter|[Aa]uthor|[Pp]harmacist|[Pp]hysician|보고자|작성자|평가자|담당자|담당의|주치의|처방의|진료의|담당약사|평가약사|보고약사|간호사)(?:[ \t]*(?:[Nn]ame|성명|이름))?\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})",
+        r"(?:[Rr]eporter|[Aa]uthor|[Pp]harmacist|[Pp]hysician|보고자|작성자|평가자|담당자|담당의|주치의|처방의|진료의|담당약사|평가약사|보고약사|간호사|보호자|Guardian)(?:[ \t]*(?:[Nn]ame|성명|이름))?\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})",
     )
     .unwrap()
 });
@@ -544,6 +544,40 @@ impl MaskState {
         self.record_ranges(spec, offsets)
     }
 
+    fn record_normalized_occurrences(
+        &mut self,
+        spec: &MaskSpec,
+        value: &str,
+        require_right_boundary: bool,
+        filter: fn(&str, usize, usize) -> bool,
+    ) -> usize {
+        let snapshot = self.masked.clone();
+        let normalized = NormalizedText::new(&snapshot);
+        let normalized_val = normalize_full_width_digits_str(value);
+        if normalized_val.is_empty() {
+            return 0;
+        }
+        let mut ranges = Vec::new();
+        let mut search = 0;
+        while let Some(rel) = normalized.text[search..].find(&normalized_val) {
+            let start = search + rel;
+            let end = start + normalized_val.len();
+            let right_ok = !require_right_boundary
+                || normalized.text[end..]
+                    .chars()
+                    .next()
+                    .is_none_or(|ch| !is_digit_like(ch) && !ch.is_ascii_alphabetic());
+            if right_ok && filter(&normalized.text, start, end) {
+                let (orig_start, orig_end) = normalized.orig_range(start, end);
+                if !is_protected_span(&snapshot, orig_start, orig_end) {
+                    ranges.push((orig_start, orig_end, snapshot[orig_start..orig_end].to_string()));
+                }
+            }
+            search = end;
+        }
+        self.record_ranges(spec, ranges)
+    }
+
     fn record_ranges(
         &mut self,
         spec: &MaskSpec,
@@ -600,12 +634,10 @@ impl MaskState {
                 && filter(&normalized.text, found.start(), found.end())
             {
                 let (start, end) = normalized.orig_range(found.start(), found.end());
-                collected.push(snapshot[start..end].to_string());
+                collected.push((start, end, snapshot[start..end].to_string()));
             }
         }
-        for val in collected {
-            self.record(spec, &val, digit_boundary);
-        }
+        self.record_ranges(spec, collected);
     }
 
     fn mask_capture(
@@ -774,24 +806,18 @@ pub fn mask_phi_with_terms(
                 let length = value.chars().count();
                 state.record_labeled(&REG_SPEC, value, REG_LABELS, true);
                 if numeric && length >= 6 {
-                    let filter = |src: &str, start: usize, end: usize| {
-                        !is_clinical_or_literature_context(src, start, end)
-                    };
-                    state.record_mode(
+                    state.record_normalized_occurrences(
                         &REG_SPEC,
                         value,
-                        BoundaryMode::Digit,
-                        Some(&filter),
+                        true,
+                        |src, start, end| !is_clinical_or_literature_context(src, start, end),
                     );
                 } else if !numeric && length >= 3 {
-                    let filter = |src: &str, start: usize, end: usize| {
-                        !is_clinical_or_literature_context(src, start, end)
-                    };
-                    state.record_mode(
+                    state.record_normalized_occurrences(
                         &REG_SPEC,
                         value,
-                        BoundaryMode::Exact,
-                        Some(&filter),
+                        true,
+                        |src, start, end| !is_clinical_or_literature_context(src, start, end),
                     );
                 }
             }
@@ -857,10 +883,9 @@ pub fn mask_phi_with_terms(
     );
 
     // 8a. Labeled MRN / Hospital registration / Chart number variations
-    state.mask_capture(
+    state.mask_capture_ranges(
         &RE_LABELED_MRN,
         &REG_SPEC,
-        |_| true,
         |src, start, end, _| has_digit_boundary(src, start, end),
     );
 

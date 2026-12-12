@@ -7,7 +7,8 @@ import {
   previewPhiMaskLocal,
   unmaskPhiLocal,
 } from '../utils/phiMask';
-import { createBlankCase } from '../data/seedCases';
+import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
+import { buildReportSystemPrompt } from '../utils/chatPrompt';
 import type { LlmConfig, ProviderStatus } from '../types/adr';
 
 const baseConfig: LlmConfig = {
@@ -88,6 +89,41 @@ describe('phiMask offline de-identification', () => {
     expect(names).toContain('최OO');
     expect(names).not.toContain('미상');
     expect(names).not.toContain('없음');
+  });
+
+  test('guardian-name meta reaches the assembled prompt and is masked', () => {
+    const base = createBlankCase();
+    const c = {
+      ...base,
+      meta: [
+        ...base.meta,
+        { k: '보호자명', v: '합성이름' },
+        { k: '보호자 이름', v: '합성보호자' },
+        { k: '환자 이름', v: '합성환자' },
+      ],
+      detail: '보호자명: 합성이름',
+      rawEmr: '환자 이름: 합성환자',
+    };
+    const prompt = buildReportSystemPrompt({
+      history: '',
+      scope: 'review',
+      reportConfig: DEFAULT_REPORT_CONFIG,
+      userRefs: [],
+      pathBCases: [],
+      curCase: c,
+    });
+    expect(prompt).toContain('합성이름');
+    expect(prompt).toContain('합성보호자');
+    const result = previewPhiMaskLocal(
+      prompt,
+      collectPatientNames(c, ''),
+      [],
+      collectStructuredPhiTerms(c),
+    );
+    for (const leaked of ['합성이름', '합성보호자', '합성환자']) {
+      expect(result.maskedText, `leaked ${leaked}`).not.toContain(leaked);
+    }
+    expect(unmaskPhiLocal(result.maskedText, result.tokens)).toBe(prompt);
   });
 
   test('isCloudPhiConfirmNeeded respects maskPhiForCloud, confirmPhiBeforeSend, ollamaLocal, and auto order', () => {
