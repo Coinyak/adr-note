@@ -83,7 +83,7 @@ function isAutoExtractedNonName(val: string): boolean {
   return isGenericNonName(trimmed) || GENERIC_NON_NAMES_ASCII.has(trimmed.toLowerCase());
 }
 
-const PATIENT_NAME_KEY_RE = /^(?:환자\s*(?:명|성명|이름)?|성명|이름|patient(?:\s*name)?|name)$/i;
+const PATIENT_NAME_KEY_RE = /^(?:환자\s*(?:명|성명|이름)?|보호자\s*(?:명|성명|이름)?|성명|이름|patient(?:\s*name)?|name)$/i;
 
 export function collectPatientNames(c: AdrCase, extraText: string): string[] {
   const names = new Set<string>();
@@ -118,7 +118,7 @@ export function collectPatientNames(c: AdrCase, extraText: string): string[] {
     }
   }
   const combined = `${c.title}\n${c.rawEmr}\n${c.detail}\n${extraText}`;
-  const reLabelExplicit = /(?:Patient\s*Name|성명|보호자|Guardian)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})/gi;
+  const reLabelExplicit = /(?:Patient\s*Name|성명|보호자\s*(?:명|성명|이름)?|Guardian(?:\s*Name)?|환자\s*(?:성명|명|이름))\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})/gi;
   const reLabelGeneric = /(?:Patient|환자(?:성명|명|이름)?)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})/g;
   for (const match of combined.matchAll(reLabelExplicit)) {
     if (match[1] && !isAutoExtractedNonName(match[1])) addIfValid(match[1]);
@@ -387,6 +387,31 @@ export function previewPhiMaskLocal(
     ranges: Array<{ start: number; end: number; original: string }>,
   ): number => applyTokenRanges(prefix, category, label, ranges);
 
+  const recordNormalizedOccurrences = (
+    prefix: string,
+    category: PhiMaskItem['category'],
+    label: string,
+    value: string,
+    requireRightBoundary: boolean,
+    filter: (snapshot: string, start: number, end: number) => boolean,
+  ): number => {
+    const normalized = normalizeFullWidthDigits(masked);
+    const normalizedValue = normalizeFullWidthDigits(value);
+    if (!normalizedValue) return 0;
+    const ranges: Array<{ start: number; end: number; original: string }> = [];
+    let idx = normalized.indexOf(normalizedValue);
+    while (idx !== -1) {
+      const end = idx + normalizedValue.length;
+      const next = normalized[end];
+      const rightOk = !requireRightBoundary || (!isDigitLike(next) && !/[A-Za-z]/.test(next ?? ''));
+      if (rightOk && !isProtectedSpan(masked, idx, end) && filter(normalized, idx, end)) {
+        ranges.push({ start: idx, end, original: masked.slice(idx, end) });
+      }
+      idx = normalized.indexOf(normalizedValue, end);
+    }
+    return recordMaskedRanges(prefix, category, label, ranges);
+  };
+
   const maskLabeledAddress = () => {
     const snapshot = masked;
     const normalized = normalizeFullWidthDigits(snapshot);
@@ -412,17 +437,15 @@ export function previewPhiMaskLocal(
   ) => {
     const snapshot = masked;
     const normalized = normalizeFullWidthDigits(snapshot);
-    const collected: string[] = [];
+    const collected: Array<{ start: number; end: number; original: string }> = [];
     for (const m of normalized.matchAll(re)) {
       const start = m.index ?? 0;
       const end = start + m[0].length;
       if ((!digitBoundary || hasDigitBoundary(normalized, start, end)) && filter(normalized, start, end)) {
-        collected.push(snapshot.slice(start, end));
+        collected.push({ start, end, original: snapshot.slice(start, end) });
       }
     }
-    for (const val of collected) {
-      recordMasked(prefix, category, label, val, digitBoundary);
-    }
+    recordMaskedRanges(prefix, category, label, collected);
   };
 
   const maskCaptureMatches = (
@@ -493,23 +516,14 @@ export function previewPhiMaskLocal(
       const length = Array.from(value).length;
       recordLabeled('REG', 'reg', '등록·병록번호', value, REG_LABELS, true);
       if (numeric && length >= 6) {
-        recordMasked(
-          'REG',
-          'reg',
-          '등록·병록번호',
-          value,
-          true,
-          (start, end) => !isClinicalOrLiteratureContext(masked, start, end),
+        recordNormalizedOccurrences(
+          'REG', 'reg', '등록·병록번호', value, true,
+          (snapshot, start, end) => !isClinicalOrLiteratureContext(snapshot, start, end),
         );
       } else if (!numeric && length >= 3) {
-        recordMasked(
-          'REG',
-          'reg',
-          '등록·병록번호',
-          value,
-          false,
-          (start, end) => !isClinicalOrLiteratureContext(masked, start, end),
-          'exact',
+        recordNormalizedOccurrences(
+          'REG', 'reg', '등록·병록번호', value, true,
+          (snapshot, start, end) => !isClinicalOrLiteratureContext(snapshot, start, end),
         );
       }
     } else if (term.category === 'dob') {
@@ -577,7 +591,8 @@ export function previewPhiMaskLocal(
     'reg',
     '등록·병록번호',
     () => true,
-    (snapshot, start, end) => hasDigitBoundary(snapshot, start, end)
+    (snapshot, start, end) => hasDigitBoundary(snapshot, start, end),
+    true
   );
 
   // 7b. Standalone legacy 4-4 registration numbers (skipping ISSN / ISBN)
@@ -592,7 +607,7 @@ export function previewPhiMaskLocal(
 
   // 9a. Explicit name labels may use lowercase English names.
   maskCaptureMatches(
-    /(?:Patient\s*Name|성명|보호자|Guardian)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})/gi,
+    /(?:Patient\s*Name|성명|보호자\s*(?:명|성명|이름)?|Guardian(?:\s*Name)?|환자\s*(?:성명|명|이름))\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})/gi,
     'PATIENT',
     'patient',
     '환자 성명',
@@ -604,7 +619,7 @@ export function previewPhiMaskLocal(
   // 9b. A bare Patient/환자 label needs a capitalized English name so a clinical
   // phrase such as "Patient: fever and rash" is not treated as a name.
   maskCaptureMatches(
-    /(?:[Pp]atient|환자(?:성명|명)?)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})/g,
+    /(?:[Pp]atient|환자\s*(?:성명|명|이름)?)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})/g,
     'PATIENT',
     'patient',
     '환자 성명',
@@ -615,7 +630,7 @@ export function previewPhiMaskLocal(
 
   // 10a. Explicit reporter name labels may use lowercase English names.
   maskCaptureMatches(
-    /(?:Reporter\s*Name|Author\s*Name|성명|Guardian)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})/gi,
+    /(?:Reporter\s*Name|Author\s*Name|성명|보호자\s*(?:명|성명|이름)?|Guardian(?:\s*Name)?)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})/gi,
     'REPORTER',
     'reporter',
     '보고자·의료진 성명',
@@ -626,7 +641,7 @@ export function previewPhiMaskLocal(
 
   // 10b. Generic reporter labels keep the capitalized-name rule.
   maskCaptureMatches(
-    /(?:[Rr]eporter|[Aa]uthor|[Pp]harmacist|[Pp]hysician|보고자|작성자|평가자|담당자|담당의|주치의|처방의|진료의|담당약사|평가약사|보고약사|간호사)(?:[ \t]*(?:[Nn]ame|성명|이름))?\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})/g,
+    /(?:[Rr]eporter|[Aa]uthor|[Pp]harmacist|[Pp]hysician|보고자|작성자|평가자|담당자|담당의|주치의|처방의|진료의|담당약사|평가약사|보고약사|간호사|보호자|Guardian)(?:[ \t]*(?:[Nn]ame|성명|이름))?\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})/g,
     'REPORTER',
     'reporter',
     '보고자·의료진 성명',
@@ -642,7 +657,7 @@ const REG_KEY_RE = /(등록\s*번호|병록|차트\s*번호|환자\s*번호|수�
 const DOB_KEY_RE = /(생년월일|생일|출생|DOB|D\.O\.B\.?|Birth|Born)/i;
 const ADDRESS_KEY_RE = /(주소|거주지|address)/i;
 const PHONE_KEY_RE = /(연락처|전화|휴대|phone|tel|mobile)/i;
-const REPORTER_KEY_RE = /(보고자|작성자|담당자|reporter|author|guardian)/i;
+const REPORTER_KEY_RE = /(보고자|작성자|담당자|보호자|reporter|author|guardian)/i;
 
 /** Collects identifier values the case already knows, keeping them separate from manual extra words. */
 export function collectStructuredPhiTerms(c: AdrCase): StructuredPhiTerm[] {

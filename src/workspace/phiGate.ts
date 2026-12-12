@@ -99,19 +99,26 @@ export function createPhiAttemptGate(options: PhiAttemptGateOptions): LlmAttempt
     const exactKey = attempt.provider === 'auto'
       ? ''
       : approvalKey(attempt.provider, attempt.model);
+    const emptyModelKey = attempt.provider === 'auto'
+      ? ''
+      : approvalKey(attempt.provider, '');
     const cached = attempt.provider === 'auto'
       ? undefined
       : approvals.get(exactKey)
         // A pre-send confirmation may have run before the provider resolved its
         // first actual model (for example, an empty configured model). That
-        // approval covers the initial attempt only; a later fallback model must
-        // still be confirmed.
+        // approval covers the first resolved initial attempt only; it is
+        // consumed here so a re-detected or fallback model must still be
+        // confirmed even when the JSON format retry starts a new initial send.
         ?? (attempt.reason === 'initial'
-          ? approvals.get(approvalKey(attempt.provider, ''))
+          ? approvals.get(emptyModelKey)
           : undefined);
     if (cached) {
       if (attempt.provider !== 'auto' && attempt.model && !approvals.has(exactKey)) {
         approvals.set(exactKey, cached);
+        if (exactKey !== emptyModelKey && approvals.get(emptyModelKey) === cached) {
+          approvals.delete(emptyModelKey);
+        }
       }
       // The approval authorizes this recipient. Current masking state belongs to
       // the request, so returning to an earlier recipient must not undo terms or
