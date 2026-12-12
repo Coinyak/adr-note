@@ -436,10 +436,11 @@ export function previewPhiMaskLocal(
     'i',
   );
 
-  // An address label may carry a Hangul prefix (배송주소, 도로명주소). Match the
-  // whole label so it stays in the body and the previous value ends before the
-  // label rather than in the middle of it.
-  const addressLabelRe = /(?:[가-힣]*(?:주소|거주지)|Address)[ \t]*[:：=][ \t]*/gi;
+  // An address label may carry a short Hangul prefix (배송주소, 도로명주소).
+  // Match the whole label so it stays in the body and the previous value ends
+  // before the label rather than in the middle of it. The prefix is bounded so
+  // the scan stays linear on long Hangul runs.
+  const addressLabelRe = /(?:[가-힣]{0,8}(?:주소|거주지)|Address)[ \t]*[:：=][ \t]*/gi;
 
   const maskLabeledAddress = () => {
     const snapshot = masked;
