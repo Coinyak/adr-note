@@ -13,7 +13,7 @@ import {
   parseProposalFollowup,
   resolveLocalChatAction,
   resolveMeddraFollowUp,
-} from '../utils/chatActions';
+} from '../domain/chatActions';
 
 const rules: CustomRule[] = [
   { id: 'active-1', text: '검토의견은 존댓말로 쓴다.', enabled: true },
@@ -394,7 +394,7 @@ describe('local chat actions', () => {
 });
 
 test('recognizes a request to delegate judgment without treating factual answers as instructions', async () => {
-  const { isClarificationJudgmentRequest } = await import('../utils/chatActions');
+  const { isClarificationJudgmentRequest } = await import('../domain/chatActions');
   expect(isClarificationJudgmentRequest('너가 알아서 판단해봐')).toBe(true);
   expect(isClarificationJudgmentRequest('기록 보고 평가해줘')).toBe(true);
   expect(isClarificationJudgmentRequest('판단 좀 해줘')).toBe(true);

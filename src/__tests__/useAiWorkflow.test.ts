@@ -4,7 +4,7 @@ import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import * as bridge from '../services/tauriBridge';
 import type { AdrCase, ChatScope, ChatThread, LlmConfig, PolicyMode, ReportConfig } from '../types/adr';
 import { DEFAULT_WRITING_SETTINGS } from '../utils/a4Writing';
-import { isChatOnlyRequest } from '../utils/chatActions';
+import { isChatOnlyRequest } from '../domain/chatActions';
 import { isMedicalQuestion } from '../utils/medicalSources';
 import { normalizeClarificationQuestions } from '../workspace/clarification';
 import { useAiWorkflow, type UseAiWorkflowOptions } from '../workspace/useAiWorkflow';

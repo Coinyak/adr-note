@@ -1,4 +1,4 @@
-import { isClarificationJudgmentRequest } from './utils/chatActions';
+import { isClarificationJudgmentRequest } from './domain/chatActions';
 import { EditQuestionsCard } from './components/EditQuestionsCard';
 import { applyClarificationPreview } from './workspace/clarificationApply';
 import { markClarificationNotApplicable, markClarificationUnknown, normalizeClarificationQuestions, setClarificationAnswer } from './workspace/clarification';
@@ -51,7 +51,7 @@ import {
   isPlaceholderText,
   rebaseFixesForDetailEdit,
   undoFixAtOffsetResult,
-} from './utils/adrUpdate';
+} from './domain/adrUpdate';
 import { applyPatientInfoSet } from './utils/patientInfo';
 import { buildCasePhiPreviewText, collectPatientNames } from './utils/phiMask';
 import {
@@ -75,7 +75,7 @@ import {
   mergeLockedChecklistItems,
   inferObjectiveCtcaeFromCase,
   reconcileAdrSeverity,
-} from './utils/evalChecklist';
+} from './domain/evalChecklist';
 
 function getSavedWorkflowStep(c: AdrCase): WorkflowStep {
   return c.lastStep ?? (c.isBlank || (c.id.startsWith('blank_') && !c.reviewedAt) ? 1 : 3);

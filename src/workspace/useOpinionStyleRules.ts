@@ -9,7 +9,7 @@ import type {
   ReportConfig,
   StyleRuleScope,
 } from '../types/adr';
-import { computeReviewHash, parseAdrUpdateResponse } from '../utils/adrUpdate';
+import { computeReviewHash, parseAdrUpdateResponse } from '../domain/adrUpdate';
 import {
   applyDeterministicOpinionStyle,
   buildOpinionStyleSystemPrompt,

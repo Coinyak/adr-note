@@ -13,6 +13,7 @@ Node.js 22와 Rust 개발 환경을 준비한다. 처음 한 번과 잠금 파�
 | `npm run verify -- ui` | 격리된 Chromium에서 합성 문서 조작, 화면 크기별 배치, 스크린샷 |
 | `npm run verify -- rust` | Rust 테스트와 Clippy |
 | `npm run verify -- all` | 프런트엔드, 브라우저, Rust 전체 검사 |
+| `npm run test:coverage` | 도메인(`src/domain/`) 순수 계산의 실측 커버리지와 하한(문장 78·분기 70·함수 78·줄 82)을 확인한다. |
 | `node --test scripts/quality-check.mjs` | `CLAUDE.md` 포인터, 스킬 동기화, 타이머, 주석 가드레일의 위반/허용 단위 테스트 |
 
 Windows x64에서 Rust 테스트는 각 실행 파일을 임시 폴더에 복사해 Common Controls v6 매니페스트와 격리된 홈을 적용한다. 실행에 실패하면 해당 임시 경로를 출력한다. 이 설정은 설치 앱 실행과 Clippy에 적용하지 않는다. PowerShell과 Git Bash 모두 저장소 루트에서 `npm run verify`를 사용한다. Node/Cargo가 PATH에 없으면 `%LOCALAPPDATA%\Programs\nodejs`와 `%USERPROFILE%\.cargo\bin`을 PATH에 추가한다.
@@ -31,9 +32,9 @@ Windows x64에서 Rust 테스트는 각 실행 파일을 임시 폴더에 복사
 | `src/App.tsx`, `src/components/A4Workspace.tsx`, `src/components/RightPanel.tsx`, `src/components/ChatPane.tsx`, `src/styles/app.css` | `workspace.test.tsx` | 1단계 쓰기 원문과 2·3단계 첨삭본 분리, 제안 적용 전 원문 보존, 리뷰의 본문 무변경, 좁은 폭 줄바꿈 |
 | `src/components/OnboardingWizard.tsx`, `src/components/Modals.tsx` | `workspace.test.tsx` | AI 연결 여부와 무관하게 설정이 간편 설정 카드를 열기, 타임라인 동시 사건·회복됨 구분 |
 | `src/components/PatientInfoSets.tsx` | `workspace.test.tsx` | 세트 선택 시 접힌 오른쪽 패널 열기, 기존 입력값 보존, 등록번호 입력 가능 |
-| `src/utils/adrUpdate.ts`, `src/constants/kaers.ts` | `adrUpdate.test.ts`, `confirmProposals.test.ts` | `YYYY-MM` 허용, `YYYY-MM-DD` 자리표시 정규화, KAERS 옵션 정규화, 분리·증상 묶기 수동 적용 |
-| `src/utils/evalChecklist.ts`, `src/components/PairEvalDetail.tsx` | `evalChecklist.test.ts`, `pairEval.test.ts` | 4개 판정 카드 단일 대표값, 의심약–이상반응 쌍별 등급 유지, 혼합 사례 중대 보고 |
-| `src/utils/chatActions.ts`, `src/utils/chatPrompt.ts` | `chatActions.test.ts`, `workspace.test.tsx` | 선택 카드 3옵션 순서, 확정 전 호출 0건, 읽기 전용 조회 호출 0건, 메시지 편집 분기 |
+| `src/domain/adrUpdate.ts`, `src/constants/kaers.ts` | `adrUpdate.test.ts`, `confirmProposals.test.ts` | `YYYY-MM` 허용, `YYYY-MM-DD` 자리표시 정규화, KAERS 옵션 정규화, 분리·증상 묶기 수동 적용 |
+| `src/domain/evalChecklist.ts`, `src/components/PairEvalDetail.tsx` | `evalChecklist.test.ts`, `pairEval.test.ts` | 4개 판정 카드 단일 대표값, 의심약–이상반응 쌍별 등급 유지, 혼합 사례 중대 보고 |
+| `src/domain/chatActions.ts`, `src/utils/chatPrompt.ts` | `chatActions.test.ts`, `workspace.test.tsx` | 선택 카드 3옵션 순서, 확정 전 호출 0건, 읽기 전용 조회 호출 0건, 메시지 편집 분기 |
 | `src/utils/ruleEngine.ts` | `ruleEngine.test.ts` | 로컬 규칙 평가와 한국형/WHO-UMC/Naranjo/CTCAE 계산 |
 | `src/services/tauriBridge.ts`, `src/utils/llmModels.ts` | `llmFallback.test.ts`, `llmModels.test.ts` | 429/5xx 폴백, 400/401 및 사용자 중단 시 재시도 중지 |
 | `src/components/AppUpdate.tsx` | `appUpdate.test.tsx` | 업데이트 전 문서·설정 저장, 저장 실패·AI 작업 중 설치 보류 |

@@ -16,7 +16,7 @@ import type {
   WhoCheckItem,
 } from '../types/adr';
 import { getDerivedSeverityRank, isPlaceholderText } from './adrUpdate';
-import { comparePartialDates, isDatePlaceholderValue } from './dateValidation';
+import { comparePartialDates, isDatePlaceholderValue } from '../utils/dateValidation';
 
 export const WHO_SELECT_OPTIONS = [
   '미평가',

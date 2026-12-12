@@ -15,7 +15,7 @@ import type {
   ReasoningEffort,
 } from '../types/adr';
 import { getVisibleModelsForProvider, PROVIDER_GROUP_META } from '../utils/llmModels';
-import { parseInProgressScopeNarrow } from '../utils/chatActions';
+import { parseInProgressScopeNarrow } from '../domain/chatActions';
 import { ChatMarkdown } from './ChatMarkdown';
 import { ChatResizeHandle } from './ChatResizeHandle';
 import { LiveReviewFlow } from './LiveReviewFlow';

@@ -32,6 +32,13 @@ test('all Tauri packages are restricted to the bridge', () => {
   assert.equal(checkBoundaries('src/App.tsx', "import '@tauri-apps/custom-runtime'").length, 1);
 });
 
+test('domain modules reject React and Tauri back-references', () => {
+  assert.match(checkBoundaries('src/domain/eval.ts', "import React from 'react'")[0] ?? '', /free of React/i);
+  assert.match(checkBoundaries('src/domain/eval.ts', "import { invoke } from '@tauri-apps/api/core'")[0] ?? '', /Tauri runtime imports/i);
+  assert.match(checkBoundaries('src/domain/eval.ts', "import { RightPanel } from '../components/RightPanel'")[0] ?? '', /UI, workspace or services/i);
+  assert.deepEqual(checkBoundaries('src/domain/eval.ts', "import { comparePartialDates } from '../utils/dateValidation'"), []);
+});
+
 test('workspace code can use services but cannot depend on the application shell', () => {
   assert.deepEqual(checkBoundaries('src/workspace/feature.ts', "import { readSettingsSafe } from '../services/tauriBridge'"), []);
   assert.match(checkBoundaries('src/workspace/feature.ts', "import '../App'")[0] ?? '', /application shell/);

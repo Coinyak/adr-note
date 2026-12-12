@@ -19,8 +19,8 @@ import {
   isPlaceholderText,
   isValidDrugDate,
   rebaseFixesForDetailEdit,
-} from '../utils/adrUpdate';
-import { shortNaranjoScore, shortWhoLabel } from '../utils/evalChecklist';
+} from '../domain/adrUpdate';
+import { shortNaranjoScore, shortWhoLabel } from '../domain/evalChecklist';
 import {
   suggestEndingRuleFromDiff,
   validateStyleOnlyRewrite,

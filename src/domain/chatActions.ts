@@ -1,6 +1,6 @@
 import type { AdrCase, ChatChoicePrompt, ChatFieldJump, ChatMessage, CustomRule, MeddraChatRecord } from '../types/adr';
-import { getTodayIsoLocal, isEndBeforeStart } from './dateValidation';
-import { isDateValueEmpty, resolveDateField, type DateField, type DateRowKind } from './dateGaps';
+import { getTodayIsoLocal, isEndBeforeStart } from '../utils/dateValidation';
+import { isDateValueEmpty, resolveDateField, type DateField, type DateRowKind } from '../utils/dateGaps';
 
 export interface LocalChatAction {
   reply: string;

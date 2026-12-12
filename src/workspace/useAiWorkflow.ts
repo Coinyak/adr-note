@@ -46,7 +46,7 @@ import {
   parseProposalFollowup,
   resolveLocalChatAction,
   resolveMeddraFollowUp,
-} from '../utils/chatActions';
+} from '../domain/chatActions';
 import {
   buildCasualSystemPrompt,
   buildQuestionSystemPrompt,
@@ -68,7 +68,7 @@ import {
   getTodayIsoLocal,
   isConfirmOnlyProposal,
   parseAdrUpdateResponse,
-} from '../utils/adrUpdate';
+} from '../domain/adrUpdate';
 import {
   buildLiteratureTargetKey,
   collectCaseLiteratureTargets,
@@ -83,7 +83,7 @@ import {
 } from '../utils/medicalSources';
 import { collectPatientNames, isCloudPhiConfirmNeeded } from '../utils/phiMask';
 import { buildLocalProseOpinion } from '../utils/ruleEngine';
-import { shortNaranjoScore, shortWhoLabel } from '../utils/evalChecklist';
+import { shortNaranjoScore, shortWhoLabel } from '../domain/evalChecklist';
 import { planChatHistory } from './chatHistory';
 import { prepareChatReport } from './chatReport';
 import {
