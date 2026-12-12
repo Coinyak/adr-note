@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { type AppUpdateInfo } from '../services/tauri/settings';
 import { type MeddraStatus } from '../services/tauri/meddra';
 import type { AdrCase, DeskTheme, EvalTab, LlmConfig, PathBCase, PolicyMode, ProviderStatus, ReportConfig, UiSettings, UserRefItem } from '../types/adr';
@@ -73,18 +73,29 @@ export const Modals: React.FC<ModalsProps> = ({
   }, [activeModal, curCase.id]);
 
   const settingsActive = Boolean(activeModal && ['settings', 'llm', 'quiz', 'reportConfig', 'rules', 'ref', 'mcp'].includes(activeModal));
+  const composingRef = useRef(false);
 
+  // Modals owns the Escape listener for every modal, including SettingsModal.
+  // The latter stays mounted while another modal is open to keep its local
+  // draft state, so it must not register a second listener.
   useEffect(() => {
-    if (!activeModal || settingsActive) return;
+    if (!activeModal) return;
+    const onCompositionStart = () => { composingRef.current = true; };
+    const onCompositionEnd = () => { composingRef.current = false; };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.isComposing) {
-        e.preventDefault();
-        closeModal();
-      }
+      if (e.key !== 'Escape' || e.isComposing || composingRef.current || e.keyCode === 229) return;
+      e.preventDefault();
+      closeModal();
     };
+    window.addEventListener('compositionstart', onCompositionStart, true);
+    window.addEventListener('compositionend', onCompositionEnd, true);
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeModal, closeModal, settingsActive]);
+    return () => {
+      window.removeEventListener('compositionstart', onCompositionStart, true);
+      window.removeEventListener('compositionend', onCompositionEnd, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [activeModal, closeModal]);
 
   if (!activeModal) return null;
 
