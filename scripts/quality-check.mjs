@@ -34,9 +34,6 @@ test('quick registry keeps the case-search target in persistence', () => {
   );
 });
 
-  );
-});
-
 test('boundary checks reject runtime static and dynamic imports but permit type-only imports', () => {
   const errors = checkBoundaries('src/utils/example.ts', `import { invoke } from '@tauri-apps/api/core';\nimport('../components/View');\nimport type { T } from '../services/tauriBridge';`);
   assert.equal(errors.length, 2);
