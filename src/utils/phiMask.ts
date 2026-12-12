@@ -416,15 +416,41 @@ export function previewPhiMaskLocal(
     const snapshot = masked;
     const normalized = normalizeFullWidthDigits(snapshot);
     const re = /(?:주소|거주지|Address)[ \t]*[:：=][ \t]*([^\n]{2,120})/gi;
+    const nextField = /\s+(?:[/,;|]\s*)?(?:(?:연락처|전화|휴대|Phone|Tel|Mobile|이메일|Email|등록번호|환자|비고|Note)\s*[:：=]?|(?:투약량|용량|복용량|처방량|Dose|Dosage)\s*[:：=])/i;
     for (const m of normalized.matchAll(re)) {
       const captured = m[1];
-      if (!captured || /^\s*\[[A-Z]+_\d+\]/.test(captured)) continue;
-      const cut = captured.search(/\s+(?:연락처|전화|휴대|Phone|Tel|Mobile|이메일|Email|등록번호|환자|비고|Note)\s*[:：=]?/i);
-      const address = (cut >= 0 ? captured.slice(0, cut) : captured).trim();
-      if (Array.from(address).length < 2) continue;
-      const start = (m.index ?? 0) + m[0].lastIndexOf(captured);
-      recordMasked('ADDRESS', 'address', '주소', snapshot.slice(start, start + address.length), false, undefined, 'exact');
+      if (!captured) continue;
+      const cut = captured.search(nextField);
+      const fullAddress = cut >= 0 ? captured.slice(0, cut) : captured;
+      if (!fullAddress.trim()) continue;
+      const addressStart = (m.index ?? 0) + m[0].lastIndexOf(captured);
+      // The metadata value may already be tokenized. Keep those tokens and mask
+      // every remaining address fragment so building/unit details after a known
+      // address are not left in the request body.
+      const ranges: Array<{ start: number; end: number; original: string }> = [];
+      let cursor = 0;
+      for (const token of fullAddress.matchAll(/\[[A-Z]+_\d+\]/g)) {
+        pushAddressRange(ranges, fullAddress, cursor, token.index ?? cursor, addressStart);
+        cursor = (token.index ?? 0) + token[0].length;
+      }
+      pushAddressRange(ranges, fullAddress, cursor, fullAddress.length, addressStart);
+      recordMaskedRanges('ADDRESS', 'address', '주소', ranges);
     }
+  };
+
+  const pushAddressRange = (
+    ranges: Array<{ start: number; end: number; original: string }>,
+    address: string,
+    from: number,
+    to: number,
+    base: number,
+  ) => {
+    const segment = address.slice(from, to);
+    const value = segment.trim();
+    if (Array.from(value).length < 2) return;
+    const leading = segment.length - segment.trimStart().length;
+    const start = base + from + leading;
+    ranges.push({ start, end: start + value.length, original: value });
   };
 
   const maskRegexMatches = (
