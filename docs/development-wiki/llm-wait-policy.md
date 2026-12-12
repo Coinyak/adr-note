@@ -4,7 +4,7 @@
 
 ## 현행 정책
 
-- HTTP 클라이언트는 연결 제한만 10초로 두고 생성 전체의 고정 제한 시간은 두지 않는다([request.rs](../../src-tauri/src/llm/request.rs)).
+- HTTP 클라이언트는 연결 제한만 10초로 두고 생성 전체의 고정 제한 시간은 두지 않는다([request.rs](../../src-tauri/src/llm/request/mod.rs)).
 - 구독 CLI는 자식 프로세스를 띄우고 스트림 이벤트를 읽는다. 중단 시 `kill_on_drop`과 Windows Job Object로 자식 프로세스를 종료한다.
 - `cli_progress.rs`의 1초 제한은 테스트가 진행 이벤트를 기다리는 시간이며 요청 제한 시간이 아니다.
 - 사용자 중단은 `send_llm_chat_cmd`의 watch 채널 `select!`가 같은 문서·대화의 진행 중 요청을 즉시 취소한다.
