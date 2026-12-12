@@ -103,6 +103,28 @@ describe('createPhiAttemptGate', () => {
     expect(requestPhi).toHaveBeenCalledTimes(1);
   });
 
+  test('consumes an empty-model approval so a re-detected initial model asks again', async () => {
+    const requestPhi = vi.fn(async () => approve());
+    const gate = createPhiAttemptGate({
+      llmConfig: config,
+      requestPhiConfirmation: requestPhi,
+      actionLabel: '합성 요청',
+      patientNames: [],
+      seed: {
+        provider: 'openAiApi',
+        model: '',
+        decision: approve({ extraMaskTerms: ['합성어'] }),
+      },
+    });
+
+    await expect(gate(attempt({ model: 'gpt-6.2-sol', reason: 'initial' })))
+      .resolves.toMatchObject({ proceed: true, extraMaskTerms: ['합성어'] });
+    expect(requestPhi).not.toHaveBeenCalled();
+
+    await gate(attempt({ model: 'gpt-6.2-luna', reason: 'initial' }));
+    expect(requestPhi).toHaveBeenCalledTimes(1);
+  });
+
   test('asks again for another model of the same external provider', async () => {
     const requestPhi = vi.fn(async () => approve({ extraMaskTerms: ['합성어'] }));
     const gate = createPhiAttemptGate({

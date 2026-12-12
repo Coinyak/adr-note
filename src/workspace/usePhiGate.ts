@@ -223,6 +223,7 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
       onProgress: opts.onProgress,
       onAttempt: opts.onAttempt,
     });
+    if (!retry.ok && 'phiCancelled' in retry && retry.phiCancelled) return { live: retry, parsed: null };
     if (opts.signal?.aborted) return { live: retry, parsed: null };
     if (retry.ok) {
       const p2 = parseAdrUpdateResponse(retry.data.reply);
