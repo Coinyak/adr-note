@@ -10,7 +10,7 @@ export const areas = Object.fromEntries(Object.entries({
   chat: ['채팅 입력', ['workspace', 'chatActions', 'chatPrompt', 'workflowBoundaries', 'useAiWorkflow', 'medicalSources', 'meddraLookup']],
   privacy: ['오프라인 PHI 비식별화 · 전송 전 확인', ['phiMask', 'workspace', 'usePhiGate', 'phiGate', 'phiGateIntegration', 'llmFallback']],
   settings: ['간편 설정', ['reportConfig', 'workspace', 'useAppSettings', 'useOpinionStyleRules']],
-  persistence: ['저장과 업데이트', ['workspace', 'reportConfig', 'persistence', 'caseWorkspacePersistence']],
+  persistence: ['저장과 업데이트', ['workspace', 'reportConfig', 'persistence', 'caseWorkspacePersistence', 'caseSearch']],
   clinical: ['평가 방식과 근거', ['evalChecklist', 'pairEval', 'ruleEngine', 'clinicalRowGuardrails', 'clinicalInvariants', 'evalHarness']],
   timeline: ['타임라인과 문헌', ['adrUpdate']],
 }).map(([area, [evidence, names]]) => [area, { evidence, tests: names.map(n => `src/__tests__/${n}.test.${['workspace', 'caseWorkspacePersistence', 'editQuestionsCard', 'questionSourceLinks'].includes(n) ? 'tsx' : 'ts'}`) }]));

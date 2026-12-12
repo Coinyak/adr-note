@@ -27,6 +27,16 @@ test('quick chat keeps the MedDRA typo-tie tests', () => {
   );
 });
 
+test('quick registry keeps the case-search target in persistence', () => {
+  assert.ok(
+    areas.persistence.tests.some((file) => file.endsWith('/caseSearch.test.ts')),
+    'persistence is missing caseSearch',
+  );
+});
+
+  );
+});
+
 test('boundary checks reject runtime static and dynamic imports but permit type-only imports', () => {
   const errors = checkBoundaries('src/utils/example.ts', `import { invoke } from '@tauri-apps/api/core';\nimport('../components/View');\nimport type { T } from '../services/tauriBridge';`);
   assert.equal(errors.length, 2);
