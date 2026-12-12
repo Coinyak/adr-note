@@ -73,7 +73,7 @@ static RE_LABELED_MRN: LazyLock<Regex> = LazyLock::new(|| {
 });
 static RE_STANDALONE_REG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{4}-\d{4}").unwrap());
 static RE_LABELED_ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(?:주소|거주지|Address)[ \t]*[:：=][ \t]*([^\n]{2,120})").unwrap()
+    Regex::new(r"(?i)(?:주소|거주지|Address)[ \t]*[:：=][ \t]*([^\n]*)").unwrap()
 });
 static RE_LABELED_PATIENT_EXPLICIT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?:Patient\s*Name|환자\s*이름|환자\s*(?:성명|명)|성명|보호자\s*(?:명|성명|이름)?|Guardian(?:\s*Name)?)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})").unwrap()
@@ -410,7 +410,7 @@ static RE_DATE_BEFORE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\d{2,4}\s*[-./년월]\s*$").unwrap());
 static RE_NEXT_FIELD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)\s+(?:[/,;|]\s*)?(?:(?:연락처|전화|휴대|Phone|Tel|Mobile|이메일|Email|등록번호|환자|비고|Note)\s*[:：=]?|(?:투약량|용량|복용량|처방량|Dose|Dosage)\s*[:：=])",
+        r"(?i)(?:[ \t]*[/,;|][ \t]*|[ \t]+)(?:(?:연락처|전화|휴대|Phone|Tel|Mobile|이메일|Email|등록번호|환자|비고|Note|투약량|용량|복용량|처방량|Dose|Dosage)[ \t]*[:：=]|(?:연락처|전화|휴대|Phone|Tel|Mobile|이메일|Email)[ \t]+(?:\[[A-Z]+_\d+\]|\+?\d|\(0?\d|[A-Za-z0-9._%+-]+@))",
     )
     .unwrap()
 });
@@ -1057,6 +1057,26 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn cloud_request_body_has_no_exposed_address_tail() {
+        // Mirrors the combined system/user body assembled before a cloud send.
+        let combined = concat!(
+            "보고서 작성",
+            "\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n",
+            "주소: 가상특별시 합성대로 123번길 45 101동 202호\n거주지: 가상시 모의로 9 / 투약량: 50mg"
+        );
+        let result = mask_phi_with_terms(combined, &[], &[], &[]);
+        for leaked in ["가상특별시", "101동", "202호", "모의로"] {
+            assert!(
+                !result.masked_text.contains(leaked),
+                "leaked {leaked} in {}",
+                result.masked_text
+            );
+        }
+        assert!(result.masked_text.contains("/ 투약량: 50mg"));
+        assert_eq!(unmask_phi(&result.masked_text, &result.tokens), combined);
     }
 
     #[test]

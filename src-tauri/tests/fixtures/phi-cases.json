@@ -630,6 +630,215 @@
         " / 투약량: 50mg"
       ],
       "restore": true
+    },
+    {
+      "name": "a road beginning with the Korean phone prefix is part of the address",
+      "text": "주소: 가상시 전화국로 12 101동 202호 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "전화국로",
+        "101동",
+        "202호"
+      ],
+      "mustContain": [
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "Tel is not a field when it starts Telegraph Road",
+      "text": "Address: 12 Telegraph Road, Exampletown / Dose: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "Address: [ADDRESS] / Dose: 50mg",
+      "mustNotContain": [
+        "Telegraph",
+        "Exampletown"
+      ],
+      "mustContain": [
+        " / Dose: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "a village name starting with the mobile label is still an address",
+      "text": "거주지: 가상시 휴대리 123 101동 202호 / 용량: 20mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "거주지: [ADDRESS] / 용량: 20mg",
+      "mustNotContain": [
+        "휴대리",
+        "101동",
+        "202호"
+      ],
+      "mustContain": [
+        " / 용량: 20mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "an address longer than 120 characters still masks its last unit",
+      "text": "주소: 가상시 합성로 12번길 34 모의아파트 가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가 101동 202호 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "합성로",
+        "101동",
+        "202호"
+      ],
+      "mustContain": [
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "two address lines use one snapshot when the first replacement shrinks the text",
+      "text": "주소: 가상특별시 합성대로 123번길 45 101동 202호\n거주지: 가상시 모의로 9 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS]\n거주지: [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상특별시",
+        "101동",
+        "202호",
+        "모의로"
+      ],
+      "mustContain": [
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "two address lines use one snapshot when the first replacement lengthens the text",
+      "text": "주소: 합성로 1\n거주지: 가상시 합성로 12 101동 202호 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS]\n거주지: [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "합성로",
+        "101동",
+        "202호"
+      ],
+      "mustContain": [
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "a labeled address restores its original full-width digits",
+      "text": "주소: 가상시 합성로 １２ １０１동 ２０２호 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "１０１동",
+        "２０２호"
+      ],
+      "mustContain": [
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "a full-width unit after a known address token restores its original digits",
+      "text": "주소: 가상시 합성로 12 １０１동 ２０２호 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        {
+          "category": "address",
+          "value": "가상시 합성로 12"
+        }
+      ],
+      "expectedShape": "주소: [ADDRESS] [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "１０１동",
+        "２０２호"
+      ],
+      "mustContain": [
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "a slash without surrounding spaces separates the dose",
+      "text": "주소: 가상시 합성로 12/투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS]/투약량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "합성로"
+      ],
+      "mustContain": [
+        "/투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "a comma adjacent to an address belongs to the field separator",
+      "text": "주소: 가상시 합성로 12, 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS], 투약량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "합성로"
+      ],
+      "mustContain": [
+        ", 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "a real phone field with a colon stays separate from the dose",
+      "text": "주소: 가상시 합성로 12 / 전화: 010-0000-0000 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS] / 전화: [PHONE] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "합성로",
+        "010-0000-0000"
+      ],
+      "mustContain": [
+        " / 전화: ",
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "an unpunctuated phone label followed by a phone number still works",
+      "text": "주소: 가상시 합성로 12 연락처 010-0000-0000",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS] 연락처 [PHONE]",
+      "mustNotContain": [
+        "가상시",
+        "합성로",
+        "010-0000-0000"
+      ],
+      "mustContain": [
+        " 연락처 "
+      ],
+      "restore": true
     }
   ]
 }

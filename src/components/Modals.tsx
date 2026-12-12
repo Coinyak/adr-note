@@ -75,6 +75,12 @@ export const Modals: React.FC<ModalsProps> = ({
   const settingsActive = Boolean(activeModal && ['settings', 'llm', 'quiz', 'reportConfig', 'rules', 'ref', 'mcp'].includes(activeModal));
   const composingRef = useRef(false);
 
+  // Closing or switching a modal tears down any composition that was in
+  // progress; a plain re-render with the same modal must keep it.
+  useEffect(() => {
+    composingRef.current = false;
+  }, [activeModal]);
+
   // Modals owns the Escape listener for every modal, including SettingsModal.
   // The latter stays mounted while another modal is open to keep its local
   // draft state, so it must not register a second listener.
