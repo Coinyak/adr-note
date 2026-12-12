@@ -409,8 +409,10 @@ static RE_DATE_AFTER: LazyLock<Regex> =
 static RE_DATE_BEFORE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\d{2,4}\s*[-./년월]\s*$").unwrap());
 static RE_NEXT_FIELD: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\s+(?:연락처|전화|휴대|Phone|Tel|Mobile|이메일|Email|등록번호|환자|비고|Note)\s*[:：=]?")
-        .unwrap()
+    Regex::new(
+        r"(?i)\s+(?:[/,;|]\s*)?(?:(?:연락처|전화|휴대|Phone|Tel|Mobile|이메일|Email|등록번호|환자|비고|Note)\s*[:：=]?|(?:투약량|용량|복용량|처방량|Dose|Dosage)\s*[:：=])",
+    )
+    .unwrap()
 });
 
 fn is_specific_structured_address(value: &str) -> bool {
@@ -684,30 +686,40 @@ impl MaskState {
     fn mask_labeled_address(&mut self, spec: &MaskSpec) {
         let snapshot = self.masked.clone();
         let normalized = NormalizedText::new(&snapshot);
-        let mut collected = Vec::new();
+        let mut ranges = Vec::new();
         for caps in RE_LABELED_ADDRESS.captures_iter(&normalized.text) {
             let Some(found) = caps.get(1) else { continue };
             let captured = found.as_str();
-            let trimmed = captured.trim_start();
-            if RE_TOKEN
-                .find(trimmed)
-                .is_some_and(|token| token.start() == 0)
-            {
-                continue;
-            }
             let cut = RE_NEXT_FIELD.find(captured).map_or(captured.len(), |m| m.start());
-            let address = captured[..cut].trim_end();
-            if address.chars().count() < 2 {
+            let full_address = &captured[..cut];
+            if full_address.trim().is_empty() {
                 continue;
             }
-            let start_char = normalized.text[..found.start()].chars().count();
-            let end_char = start_char + address.chars().count();
-            let (start, end) = normalized.orig_range_chars(start_char, end_char);
-            collected.push(snapshot[start..end].to_string());
+            let base_char = normalized.text[..found.start()].chars().count();
+            // The metadata value may already contain a token. Keep the token and
+            // mask each remaining fragment so a building or unit number after a
+            // known address is not left in the request body.
+            let mut push_segment = |segment: &str, from: usize| {
+                let value = segment.trim();
+                if value.chars().count() < 2 {
+                    return;
+                }
+                let leading = segment.len() - segment.trim_start().len();
+                let start_char = base_char
+                    + full_address[..from].chars().count()
+                    + segment[..leading].chars().count();
+                let end_char = start_char + value.chars().count();
+                let (start, end) = normalized.orig_range_chars(start_char, end_char);
+                ranges.push((start, end, snapshot[start..end].to_string()));
+            };
+            let mut cursor = 0;
+            for token in RE_TOKEN.find_iter(full_address) {
+                push_segment(&full_address[cursor..token.start()], cursor);
+                cursor = token.end();
+            }
+            push_segment(&full_address[cursor..], cursor);
         }
-        for val in collected {
-            self.record_mode(spec, &val, BoundaryMode::Exact, None);
-        }
+        self.record_ranges(spec, ranges);
     }
 }
 
