@@ -62,7 +62,6 @@ import {
   type AiStage,
 } from '../utils/stageEffort';
 import {
-  buildTimelineFromCase,
   computeReviewHash,
   getDerivedDrug,
   getTodayIsoLocal,
@@ -122,8 +121,10 @@ import type {
   AdrJsonRetryResult,
   PhiConfirmationRequest,
   PhiDecision,
+  SendChatRequestOptions,
 } from './usePhiGate';
 import { generateWritingDraft } from './writingDraft';
+import { finalizeChatReport, shouldRetryEmptyDetail } from './ai/chatResult';
 
 type MascotWork = { activity: MascotActivity; controller: AbortController; lines?: string[]; stage?: AiStage; hasImages?: boolean } &
   ({ threadId: string; caseId?: string } | { caseId: string });
@@ -177,6 +178,7 @@ export interface UseAiWorkflowOptions {
   reportScopedRulesRef: { current: Record<string, string[]> };
   setReportScopedRules: (caseId: string, rules: string[]) => void;
   callAiWithAdrJsonRetry: (opts: AdrJsonRetryOptions) => Promise<AdrJsonRetryResult>;
+  sendChatRequest: (opts: SendChatRequestOptions) => Promise<Awaited<ReturnType<typeof sendLlmChatSafe>> | null>;
   requestPhiConfirmationIfNeeded: (opts: PhiConfirmationRequest) => Promise<PhiDecision>;
   evaluationWorkSeq: { current: number };
   trackBackgroundWork: <T>(work: () => Promise<T>) => Promise<T>;
@@ -223,6 +225,7 @@ export function useAiWorkflow({
   reportScopedRulesRef,
   setReportScopedRules,
   callAiWithAdrJsonRetry,
+  sendChatRequest,
   requestPhiConfirmationIfNeeded,
   evaluationWorkSeq,
   trackBackgroundWork,
@@ -1432,62 +1435,24 @@ export function useAiWorkflow({
         live = res.live;
         parsed = res.parsed;
       } else {
-        const preSendNeedsConfirmation = isCloudPhiConfirmNeeded(
-          llmConfig,
-          providerStatuses,
-          imagesBase64.length > 0,
-        );
-        const phiDecision = preSendNeedsConfirmation
-          ? await requestPhiConfirmationIfNeeded({
-              actionLabel: '채팅 요청',
-              previewText: `${fullUserPrompt}\n\n${systemPrompt}`,
-              patientNames: chatPatientNames,
-              imagesBase64,
-              structuredMaskTerms,
-              signal: controller.signal,
-            })
-          : { proceed: true as const, extraMaskTerms: [] as string[] };
-        if (!phiDecision.proceed || controller.signal.aborted) {
-          showToast(controller.signal.aborted ? '작업을 중단했습니다.' : '외부 AI 전송을 취소했습니다.');
-          return;
-        }
-        const finalImages = phiDecision.imagesBase64 ?? imagesBase64;
-        const allowCloudImages = Boolean(phiDecision.allowCloudImages);
-        const approvedRecipient = preSendNeedsConfirmation
-          ? resolvePhiApprovalRecipient(llmConfig, providerStatuses, finalImages.length > 0)
-          : { provider: undefined, model: '' };
-        const authorizeAttempt = createPhiAttemptGate({
-          llmConfig,
-          requestPhiConfirmation: requestPhiConfirmationIfNeeded,
+        const sent = await sendChatRequest({
           actionLabel: '채팅 요청',
-          patientNames: chatPatientNames,
-          structuredMaskTerms,
-          signal: controller.signal,
-          seed: approvedRecipient.provider
-            ? { provider: approvedRecipient.provider, model: approvedRecipient.model, decision: phiDecision }
-            : undefined,
-          initialExtraMaskTerms: phiDecision.extraMaskTerms,
-          initialImagesBase64: finalImages,
-          initialAllowCloudImages: allowCloudImages,
-        });
-        live = await sendLlmChatSafe({
-          config: {
-            ...llmConfig,
-            reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'write'),
-          },
           systemPrompt,
           userPrompt: fullUserPrompt,
           patientNames: chatPatientNames,
-          extraMaskTerms: phiDecision.extraMaskTerms,
+          imagesBase64,
           structuredMaskTerms,
-          imagesBase64: finalImages,
-          allowCloudImages,
-          authorizeAttempt,
+          signal: controller.signal,
+          reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'write'),
           injectStreamReviewBrief: false,
           effortHint: reasoningEffortNote(llmConfig.reasoningEffort),
           onAttempt: (attempt) => updateMascotWorkBanner(controller, attempt),
-          signal: controller.signal,
         });
+        if (!sent) {
+          showToast(controller.signal.aborted ? '작업을 중단했습니다.' : '외부 AI 전송을 취소했습니다.');
+          return;
+        }
+        live = sent;
       }
 
       if (controller.signal.aborted) { showToast('작업을 중단했습니다.'); return; }
@@ -1543,7 +1508,13 @@ export function useAiWorkflow({
               /(?:보고서|상세내용|초안|작성|정리|EMR|경과기록|원문)/.test(text));
           // 쓰기에서 본문(detail) 없이 채팅 답변만 돌아오면 문서는 빈 채로 "완료"처럼 보인다.
           // 한 번만 자동 재요청하고, 그래도 비면 명시적으로 미반영을 알린다.
-          if (looksLikeWriteRequest && !report.working.detail.trim() && !controller.signal.aborted) {
+          if (shouldRetryEmptyDetail({
+            scope: effectiveScope,
+            forceLongPasteWrite,
+            prompt: fullUserPrompt,
+            text,
+            detail: report.working.detail,
+          }) && !controller.signal.aborted) {
             const retryPrompt = `${fullUserPrompt}\n\n[본문 반영 재요청]\n직전 응답에 보고서 상세내용(detail)이 없어 문서에 반영되지 않았습니다. 원문의 제목과 상세내용을 \`\`\`adr-update JSON 블록의 "title"과 "detail" 필드에 반드시 포함해 다시 작성하세요.`;
             const retry = await callAiWithAdrJsonRetry({
               actionLabel: '본문 반영 재요청',
@@ -1584,11 +1555,16 @@ export function useAiWorkflow({
             showToast('AI 응답에 보고서 본문이 없어 문서에 반영되지 않았습니다.');
             return;
           }
-          if (effectiveScope !== 'write') {
-            workingCase = await applyCaseCausalityFromFacts(workingCase, policy, undefined, { recomputePairs: !parsed.data.causality?.pairs?.length });
-            if (controller.signal.aborted) return;
-            workingCase.timeline = buildTimelineFromCase(workingCase);
-          }
+          const finalized = await finalizeChatReport({
+            working: workingCase,
+            scope: effectiveScope,
+            policy,
+            signal: controller.signal,
+            applyCausality: applyCaseCausalityFromFacts,
+            hasCausalityPairs: Boolean(parsed.data.causality?.pairs?.length),
+          });
+          if (finalized.aborted) return;
+          workingCase = finalized.working;
           updateCaseById(targetCaseId, (current) => ({ ...workingCase, writingNotes: current.writingNotes }), true);
 
           if (appliedFields.length > 0) {

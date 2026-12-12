@@ -312,6 +312,7 @@ export const App: React.FC = () => {
     pendingPhiConfirm,
     requestPhiConfirmationIfNeeded,
     callAiWithAdrJsonRetry,
+    sendChatRequest,
     resolvePhiConfirmation,
   } = usePhiGate({ llmConfig, providerStatuses });
 
@@ -790,6 +791,7 @@ export const App: React.FC = () => {
     reportScopedRulesRef,
     setReportScopedRules,
     callAiWithAdrJsonRetry,
+    sendChatRequest,
     requestPhiConfirmationIfNeeded,
     evaluationWorkSeq,
     trackBackgroundWork,

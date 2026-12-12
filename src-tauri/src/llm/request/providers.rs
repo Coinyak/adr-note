@@ -312,3 +312,82 @@ pub(crate) fn preferred_visible_model(cfg: &LlmConfig, provider: &ProviderKind) 
             if trimmed.is_empty() { None } else { Some(trimmed.to_string()) }
         }))
 }
+
+/// OpenAI 호환 Chat Completions 요청 본문을 만든다.
+pub(super) fn build_openai_request_body(
+    model: &str,
+    system: &str,
+    user_content: &serde_json::Value,
+    reasoning_effort: &str,
+    streaming: bool,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut body = serde_json::Map::new();
+    body.insert("model".into(), serde_json::json!(model));
+    body.insert(
+        "messages".into(),
+        serde_json::json!([
+            { "role": "system", "content": system },
+            { "role": "user", "content": user_content }
+        ]),
+    );
+    if let Some(effort) = openai_reasoning_effort(model, reasoning_effort) {
+        body.insert("reasoning_effort".into(), serde_json::json!(effort));
+    }
+    if streaming {
+        body.insert("stream".into(), serde_json::json!(true));
+    }
+    body
+}
+
+/// Ollama `/api/chat` 요청 본문을 만든다. 이미지와 로컬 문맥 예산은
+/// 제공자별 규칙이므로 호출부에서 계산한 값을 그대로 받는다.
+pub(super) fn build_ollama_request_body(
+    provider: &ProviderKind,
+    model: &str,
+    system: &str,
+    user_message: &serde_json::Value,
+    streaming: bool,
+    reasoning_effort: &str,
+    prompt_chars: usize,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut body = serde_json::Map::new();
+    body.insert("model".into(), serde_json::json!(model));
+    body.insert("stream".into(), serde_json::json!(streaming));
+    body.insert(
+        "messages".into(),
+        serde_json::json!([
+            { "role": "system", "content": system },
+            user_message
+        ]),
+    );
+    if let Some(options) = ollama_local_options(provider, model, prompt_chars) {
+        body.insert("options".into(), options);
+    }
+    match reasoning_effort.trim() {
+        "high" | "medium" => {
+            body.insert("think".into(), serde_json::json!(true));
+        }
+        "low" => {
+            body.insert("think".into(), serde_json::json!(false));
+        }
+        _ => {}
+    }
+    body
+}
+
+/// Gemini `generateContent` 요청 본문을 만든다.
+pub(super) fn build_gemini_request_body(
+    system: &str,
+    parts: Vec<serde_json::Value>,
+    reasoning_effort: &str,
+    model: &str,
+) -> serde_json::Value {
+    let mut body = serde_json::json!({
+        "systemInstruction": { "parts": [{ "text": system }] },
+        "contents": [{ "role": "user", "parts": parts }]
+    });
+    if let Some(thinking) = gemini_thinking_config(model, reasoning_effort) {
+        body["generationConfig"] = serde_json::json!({ "thinkingConfig": thinking });
+    }
+    body
+}

@@ -573,33 +573,16 @@ pub async fn send_llm_chat(
                 let imgs: Vec<String> = req.images_base64.iter().map(|s| strip_data_url_prefix(s)).collect();
                 serde_json::json!({ "role": "user", "content": masked_user, "images": imgs })
             };
-            let mut body_map = serde_json::Map::new();
-            body_map.insert("model".into(), serde_json::json!(model));
-            body_map.insert("stream".into(), serde_json::json!(streaming));
-            body_map.insert(
-                "messages".into(),
-                serde_json::json!([
-                    { "role": "system", "content": masked_system },
-                    user_msg
-                ]),
+            let body = build_ollama_request_body(
+                &effective,
+                &model,
+                &masked_system,
+                &user_msg,
+                streaming,
+                &req.config.reasoning_effort,
+                full_prompt.chars().count(),
             );
-            if let Some(options) =
-                ollama_local_options(&effective, &model, full_prompt.chars().count())
-            {
-                body_map.insert("options".into(), options);
-            }
-            match req.config.reasoning_effort.trim() {
-                "high" | "medium" => {
-                    body_map.insert("think".into(), serde_json::json!(true));
-                }
-                "low" => {
-                    body_map.insert("think".into(), serde_json::json!(false));
-                }
-                _ => {}
-            }
-            let mut builder = client
-                .post(&endpoint)
-                .json(&serde_json::Value::Object(body_map));
+            let mut builder = client.post(&endpoint).json(&body);
             if effective == ProviderKind::OllamaCloud {
                 let key = load_secret("ollama_cloud_key")?
                     .ok_or("Ollama Cloud API 키가 설정되지 않았습니다. LLM·구독 설정에서 키를 입력하세요.")?;
@@ -643,21 +626,13 @@ pub async fn send_llm_chat(
                 }
                 serde_json::Value::Array(parts)
             };
-            let mut body_map = serde_json::Map::new();
-            body_map.insert("model".into(), serde_json::json!(model));
-            body_map.insert(
-                "messages".into(),
-                serde_json::json!([
-                    { "role": "system", "content": masked_system },
-                    { "role": "user", "content": user_content }
-                ]),
+            let mut body_map = build_openai_request_body(
+                &model,
+                &masked_system,
+                &user_content,
+                &req.config.reasoning_effort,
+                streaming,
             );
-            if let Some(effort) = openai_reasoning_effort(&model, &req.config.reasoning_effort) {
-                body_map.insert("reasoning_effort".into(), serde_json::json!(effort));
-            }
-            if streaming {
-                body_map.insert("stream".into(), serde_json::json!(true));
-            }
             let post = |body: &serde_json::Map<String, serde_json::Value>| {
                 let mut builder = client.post(&url);
                 if let Some(key) = &optional_key {
@@ -759,16 +734,12 @@ pub async fn send_llm_chat(
             let resp = client
                 .post(&url)
                 .header("x-goog-api-key", key)
-                .json(&{
-                    let mut body = serde_json::json!({
-                        "systemInstruction": { "parts": [{ "text": masked_system }] },
-                        "contents": [{ "role": "user", "parts": parts }]
-                    });
-                    if let Some(thinking) = gemini_thinking_config(&model, &req.config.reasoning_effort) {
-                        body["generationConfig"] = serde_json::json!({ "thinkingConfig": thinking });
-                    }
-                    body
-                })
+                .json(&build_gemini_request_body(
+                    &masked_system,
+                    parts,
+                    &req.config.reasoning_effort,
+                    &model,
+                ))
                 .send()
                 .await
                 .map_err(|e| format!("Gemini 호출 실패: {}", error_with_sources(&e)))?;
@@ -801,7 +772,8 @@ pub async fn send_llm_chat(
 #[cfg(test)]
 mod tests {
     use super::{
-        anthropic_effort_beta_header, build_anthropic_request_body, choose_auto_provider,
+        anthropic_effort_beta_header, build_anthropic_request_body, build_gemini_request_body,
+        build_ollama_request_body, build_openai_request_body, choose_auto_provider,
         gemini_thinking_config, ollama_local_options, openai_reasoning_effort,
         select_ollama_local_model, should_inject_stream_review_brief,
     };
@@ -989,6 +961,52 @@ mod tests {
         assert_eq!(openai_reasoning_effort("GPT-6.2-sol", "low"), Some("low"));
         assert_eq!(openai_reasoning_effort("O3-mini", "high"), Some("high"));
         assert_eq!(openai_reasoning_effort("gpt-4o", "high"), None);
+    }
+
+    #[test]
+    fn provider_request_bodies_keep_their_native_shape() {
+        let openai = build_openai_request_body(
+            "gpt-6.2-sol",
+            "system",
+            &serde_json::json!("user"),
+            "auto",
+            true,
+        );
+        assert_eq!(openai["stream"], serde_json::json!(true));
+        assert_eq!(openai["messages"][0]["content"], serde_json::json!("system"));
+        assert_eq!(openai["messages"][1]["content"], serde_json::json!("user"));
+        assert_eq!(openai["reasoning_effort"], serde_json::json!("medium"));
+        assert!(openai.get("think").is_none());
+
+        let ollama = build_ollama_request_body(
+            &ProviderKind::OllamaLocal,
+            "gemma4:e4b",
+            "system",
+            &serde_json::json!({ "role": "user", "content": "user", "images": ["abc"] }),
+            false,
+            "high",
+            20_000,
+        );
+        assert_eq!(ollama["stream"], serde_json::json!(false));
+        assert_eq!(ollama["messages"][1]["images"], serde_json::json!(["abc"]));
+        assert_eq!(ollama["think"], serde_json::json!(true));
+        assert!(ollama["options"]["num_ctx"].as_u64().unwrap() >= 16_384);
+
+        let gemini = build_gemini_request_body(
+            "system",
+            vec![serde_json::json!({ "text": "user" })],
+            "medium",
+            "gemini-3-pro-preview",
+        );
+        assert_eq!(
+            gemini["systemInstruction"]["parts"][0]["text"],
+            serde_json::json!("system")
+        );
+        assert_eq!(
+            gemini["contents"][0]["parts"][0]["text"],
+            serde_json::json!("user")
+        );
+        assert!(gemini["generationConfig"]["thinkingConfig"].is_object());
 
         let user = serde_json::json!("합성 요청");
         let opus45 = build_anthropic_request_body("Claude-Opus-4-5-20251101", "sys", &user, false, "high");
