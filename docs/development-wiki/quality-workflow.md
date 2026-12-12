@@ -30,7 +30,7 @@ Windows x64에서 Rust 테스트는 각 실행 파일을 임시 폴더에 복사
 | 수정 파일 | 우선 테스트 | 확인할 불변 조건 |
 | --- | --- | --- |
 | `src/App.tsx`, `src/components/A4Workspace.tsx`, `src/components/RightPanel.tsx`, `src/components/ChatPane.tsx`, `src/styles/app.css` | `workspace.test.tsx` | 1단계 쓰기 원문과 2·3단계 첨삭본 분리, 제안 적용 전 원문 보존, 리뷰의 본문 무변경, 좁은 폭 줄바꿈 |
-| `src/components/OnboardingWizard.tsx`, `src/components/Modals.tsx` | `workspace.test.tsx` | AI 연결 여부와 무관하게 설정이 간편 설정 카드를 열기, 타임라인 동시 사건·회복됨 구분 |
+| `src/components/OnboardingWizard.tsx`, `src/components/modals/SettingsModal.tsx` | `workspace.test.tsx` | AI 연결 여부와 무관하게 설정이 간편 설정 카드를 열기, 타임라인 동시 사건·회복됨 구분 |
 | `src/components/PatientInfoSets.tsx` | `workspace.test.tsx` | 세트 선택 시 접힌 오른쪽 패널 열기, 기존 입력값 보존, 등록번호 입력 가능 |
 | `src/domain/adrUpdate.ts`, `src/constants/kaers.ts` | `adrUpdate.test.ts`, `confirmProposals.test.ts` | `YYYY-MM` 허용, `YYYY-MM-DD` 자리표시 정규화, KAERS 옵션 정규화, 분리·증상 묶기 수동 적용 |
 | `src/domain/evalChecklist.ts`, `src/components/PairEvalDetail.tsx` | `evalChecklist.test.ts`, `pairEval.test.ts` | 4개 판정 카드 단일 대표값, 의심약–이상반응 쌍별 등급 유지, 혼합 사례 중대 보고 |

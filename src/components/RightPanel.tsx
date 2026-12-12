@@ -21,11 +21,12 @@ import {
   PROFILE_SELECT_PREFIX,
 } from '../utils/reportConfig';
 import { detectForbiddenAbbrsLocal, formatMeddraKoCode } from '../utils/ruleEngine';
-import { groupTimelineEvents, isConfirmOnlyProposal, parseTimelineTime, timelineForDisplay } from '../domain/adrUpdate';
+import { isConfirmOnlyProposal } from '../domain/adrUpdate';
 import { Mascot } from './Mascot';
 import { NaranjoItemList, PairEvalGrid } from './PairEvalDetail';
-import type { CitationAuditStatus, KaersAuditStatus, TimelineEvent } from '../types/adr';
-import { groupLiteratureByDrug, hasCitationIdentifier, isLinkOnlyLiteratureItem } from '../utils/drugQuery';
+import type { KaersAuditStatus } from '../types/adr';
+import { TimelineSection } from './rightpanel/TimelineSection';
+import { LiteratureSection } from './rightpanel/LiteratureSection';
 import { auditKaersCompleteness } from '../utils/kaersAudit';
 import { tokenizeKaersSummary } from '../utils/kaersHighlight';
 
@@ -941,258 +942,17 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               </div>
             )}
 
-            <div className="card">
-              <div className="card-head">
-                <div className="card-title"><span className="dot-ind blue" />투약 · 증상 타임라인</div>
-                {onOpenTimelineModal && (
-                  <button type="button" className="btn-xs" onClick={onOpenTimelineModal}>가로 차트</button>
-                )}
-              </div>
-              {curCase.timeline.length > 0 ? (() => {
-                const inferRole = (t: TimelineEvent): 'suspect' | 'concom' | 'adr' =>
-                  t.role || (t.adr ? 'adr' : /의심약|투약 개시|투여중지|용량/.test(t.tag) ? 'suspect' : 'concom');
-                const roleRank = (r: 'suspect' | 'concom' | 'adr') => (r === 'suspect' ? 0 : r === 'adr' ? 1 : 2);
-                const groups = groupTimelineEvents(timelineForDisplay(curCase));
-                const days = new Map<string, typeof groups>();
-                for (const group of groups) {
-                  const date = parseTimelineTime(group.time)?.date || '';
-                  const day = days.get(date) || [];
-                  day.push(group);
-                  days.set(date, day);
-                }
-                const renderTimelineEntry = (t: TimelineEvent, key: string) => {
-                  const role = inferRole(t);
-                  const isSuspect = role === 'suspect';
-                  const isConcom = role === 'concom';
-                  const isRecovered = t.tag === '회복됨';
-                  return (
-                    <div
-                      key={key}
-                      className={`tl-entry ${isSuspect ? 'suspect' : isConcom ? 'concom' : 'adr'} ${isRecovered ? 'recovered' : ''}`}
-                    >
-                      <div className="tl-entry-head">
-                        <b className="tl-entry-lbl">{t.label}</b>
-                        <span className={`tl-badge ${isRecovered ? 'recovered' : t.adr ? 'adr' : isSuspect ? 'suspect' : 'concom'}`}>
-                          {t.tag}
-                        </span>
-                      </div>
-                      {t.detail && <div className="tl-entry-detail">{t.detail}</div>}
-                    </div>
-                  );
-                };
-                return (
-                  <div className="tl-vert" data-testid="vertical-timeline">
-                    {[...days].sort(([left], [right]) => left && right ? left.localeCompare(right) : Number(!left) - Number(!right)).map(([date, day]) => (
-                      <section className="tl-day" key={date || 'undated'}>
-                        <h4 className="tl-day-date">{date || '날짜 확인 필요'}</h4>
-                        {day.map((grp, gi) => {
-                      const sortedItems = [...grp.items].sort((a, b) => roleRank(inferRole(a)) - roleRank(inferRole(b)));
-                      const parsed = parseTimelineTime(grp.time);
-                      const datePart = parsed?.date || grp.time;
-                      const clockPart = parsed?.clock;
-                      const drugCount = sortedItems.length;
-                      const primaryItems = sortedItems.filter((x) => inferRole(x) !== 'concom');
-                      const concomItems = sortedItems.filter((x) => inferRole(x) === 'concom');
-                      const visibleConcom = concomItems.length > 3 ? concomItems.slice(0, 2) : concomItems;
-                      const hiddenConcom = concomItems.length > 3 ? concomItems.slice(2) : [];
-                      const hasSuspect = sortedItems.some((x) => inferRole(x) === 'suspect');
-                      const hasAdr = sortedItems.some((x) => x.adr);
-                      const allRecovered = sortedItems.every((x) => x.tag === '회복됨');
-                      return (
-                        <div key={`${grp.time}_${gi}`} className="tl-node tl-group">
-                          <div className="tl-time" role="group" aria-label={clockPart ? `${datePart} ${clockPart}` : `${datePart} 시각 미기록`}>
-                            <span className="tl-clock">{clockPart || '시각 미기록'}</span>
-                            {!parsed && <span>{datePart}</span>}
-                          </div>
-                          <div
-                            className={`tl-dot ${
-                              allRecovered ? 'recovered' : hasAdr ? 'adr' : hasSuspect ? 'suspect' : 'concom'
-                            }`}
-                          />
-                          <div className="tl-body">
-                            {drugCount >= 2 && (
-                              <div className="tl-simultaneous-badge">
-                                동시 투여 {drugCount}건
-                              </div>
-                            )}
-                            <div className="tl-group-list">
-                              {primaryItems.map((t, pi) => renderTimelineEntry(t, `p_${gi}_${pi}`))}
-                              {visibleConcom.map((t, ci) => renderTimelineEntry(t, `c_${gi}_${ci}`))}
-                              {hiddenConcom.length > 0 && (
-                                <details className="tl-concom-more">
-                                  <summary>병용약 +{hiddenConcom.length}건 더보기</summary>
-                                  <div className="tl-group-list">
-                                    {hiddenConcom.map((t, hi) => renderTimelineEntry(t, `h_${gi}_${hi}`))}
-                                  </div>
-                                </details>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                        })}
-                      </section>
-                    ))}
-                  </div>
-                );
-              })() : (
-                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>기록 없음</div>
-              )}
-            </div>
+            <TimelineSection curCase={curCase} onOpenTimelineModal={onOpenTimelineModal} />
 
-            <div className="card">
-              <div className="card-head">
-                <div className="card-title"><span className="dot-ind green" />의심약 · 병용약 문헌 근거</div>
-                <div style={{ display: 'flex', gap: 4 }}>
-                  {onFetchLiveLiterature && (
-                    <button type="button" className="btn-xs" disabled={litBusy} onClick={onFetchLiveLiterature}>
-                      {litBusy ? '조회 중…' : '문헌 조회'}
-                    </button>
-                  )}
-                  {onOpenEvidenceModal && (
-                    <button type="button" className="btn-xs" onClick={onOpenEvidenceModal}>전체 근거표</button>
-                  )}
-                </div>
-              </div>
-              {curCase.evidence.length > 0 ? (() => {
-                const groups = groupLiteratureByDrug(curCase.evidence, [
-                  ...curCase.suspectRows.map((r) => ({ drug: r.drug, kpicQuery: r.kpicQuery, isSuspect: true })),
-                  ...curCase.concomRows.map((r) => ({ drug: r.drug, kpicQuery: r.kpicQuery, isSuspect: false })),
-                ]);
-                return (
-                  <div className="lit-stack">
-                    {groups.map((grp) => {
-                      const excerptItems = grp.items.filter(({ item }) => !isLinkOnlyLiteratureItem(item));
-                      const linkOnlyItems = grp.items.filter(({ item }) => isLinkOnlyLiteratureItem(item));
-                      const summarySource = excerptItems.length > 0 ? excerptItems : linkOnlyItems;
-                      const sourcesSummary = Array.from(
-                        new Set(summarySource.map(({ item }) => item.sourceLabel?.trim()).filter(Boolean))
-                      )
-                        .slice(0, 3)
-                        .join(' · ');
-                      const isPrimarySuspect = grp.role.includes('1순위') || grp.role.includes('의심');
-                      return (
-                        <details key={grp.key} className="lit-drug-group">
-                          <summary className="lit-drug-group-head">
-                            <span className="lit-drug-group-head-main">
-                              <span className="lit-drug-group-head-top">
-                                <span className="lit-drug">{grp.displayTitle}</span>
-                                <span className={`lit-role-tag ${isPrimarySuspect ? '' : 'concom'}`}>{grp.role}</span>
-                              </span>
-                              {sourcesSummary && <span className="lit-group-meta">{sourcesSummary}</span>}
-                            </span>
-                            <span className="lit-group-right">
-                              <span className="lit-group-count">
-                                {excerptItems.length > 0 ? `${excerptItems.length}건` : '공식 링크'}
-                              </span>
-                              <span className="lit-chevron" aria-hidden="true">▾</span>
-                            </span>
-                          </summary>
-                          <div className="lit-drug-group-body">
-                            {excerptItems.map(({ item, matchKind }, idx) => (
-                              <div key={`${grp.key}_${idx}`} className="lit-entry">
-                                <div className="lit-entry-top">
-                                  <div className="lit-status">{item.status}</div>
-                                  <span className={`lit-match-tag ${matchKind}`}>
-                                    {matchKind === 'product' ? '동일 제품' : '성분 공통'}
-                                  </span>
-                                </div>
-                                <div className="lit-quote">{item.quote}</div>
-                                <div className="lit-foot">
-                                  <a href={item.url} target="_blank" rel="noopener noreferrer">{item.sourceLabel}</a>
-                                  <button
-                                    type="button"
-                                    className="ico-btn"
-                                    title="문헌 인용 복사"
-                                    onClick={() => onCopyText(item.quote, '문헌 인용문을 복사했습니다.')}
-                                  >
-                                    <svg className="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
-                                  </button>
-                                </div>
-                              </div>
-                            ))}
-                            {linkOnlyItems.length > 0 && (
-                              <div className="lit-ref-links">
-                                <span className="lit-ref-links-lbl">
-                                  {excerptItems.length > 0 ? '국내 허가사항 확인' : '공식 허가사항 직접 확인'}
-                                </span>
-                                <div className="lit-ref-links-list">
-                                  {linkOnlyItems.map(({ item }, idx) => (
-                                    <a key={`${grp.key}_link_${idx}`} href={item.url} target="_blank" rel="noopener noreferrer">
-                                      {item.sourceLabel || `${item.drug} ↗`}
-                                    </a>
-                                  ))}
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        </details>
-                      );
-                    })}
-                  </div>
-                );
-              })() : (
-                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                  약물명이 식별되면 약학정보원·허가사항 근거를 표시합니다.
-                </div>
-              )}
-
-              {(() => {
-                const citationAudits = curCase.citationAudits || [];
-                const hasCitationsInText = hasCitationIdentifier(`${curCase.opinion}\n${curCase.detail}`);
-                if (citationAudits.length === 0 && !hasCitationsInText) return null;
-                const auditStatusLabels: Record<CitationAuditStatus, string> = {
-                  ok: '확인됨',
-                  mismatch: '불일치',
-                  unverified: '확인 불가',
-                  fabricated: '미존재 (환각 의심)',
-                };
-                return (
-                <section className="citation-audit-box" aria-label="검토의견 인용 확인">
-                  <div className="citation-audit-head">
-                    <span className="citation-audit-title">검토의견 인용 확인 (감사 전용)</span>
-                    {onAuditCitations && (
-                      <button type="button" className="btn-xs" disabled={citationAuditBusy} onClick={onAuditCitations}>
-                        {citationAuditBusy ? '확인 중…' : '인용 다시 확인'}
-                      </button>
-                    )}
-                  </div>
-                  {citationAudits.length > 0 ? (
-                    <div className="citation-audit-list">
-                      {citationAudits.map((item) => (
-                        <div key={`${item.kind}:${item.normalizedId}`} className="citation-audit-item">
-                          <div className="citation-audit-top">
-                            <span className="citation-audit-raw">{item.raw}</span>
-                            <span className={`citation-badge ${item.status}`}>
-                              {auditStatusLabels[item.status]}
-                            </span>
-                          </div>
-                          {item.resolvedTitle && (
-                            <div className="citation-audit-meta">
-                              {item.resolvedTitle}
-                              {item.resolvedYear ? ` (${item.resolvedYear})` : ''}
-                            </div>
-                          )}
-                          <div className="citation-audit-reason">{item.reason}</div>
-                          {item.url && (
-                            <div className="lit-foot">
-                              <a href={item.url} target="_blank" rel="noopener noreferrer">
-                                공식 서지 확인 ↗
-                              </a>
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="citation-audit-reason">
-                      PMID·DOI 인용이 감지되었습니다. [인용 다시 확인]을 눌러 실존 여부를 점검할 수 있습니다.
-                    </div>
-                  )}
-                </section>
-                );
-              })()}
-            </div>
+            <LiteratureSection
+              curCase={curCase}
+              litBusy={litBusy}
+              citationAuditBusy={citationAuditBusy}
+              onFetchLiveLiterature={onFetchLiveLiterature}
+              onOpenEvidenceModal={onOpenEvidenceModal}
+              onAuditCitations={onAuditCitations}
+              onCopyText={onCopyText}
+            />
 
             <div className="card">
               <div className="card-head">
