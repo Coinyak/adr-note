@@ -9,6 +9,7 @@ vi.mock('@tauri-apps/api/core', () => ({
   },
 }));
 import { sendLlmChatSafe } from '../services/tauriBridge';
+import { resolveAttemptBanner } from '../utils/stageEffort';
 
 const config: LlmConfig = {
   provider: 'ollamaCloud', model: 'old-model', ollamaLocalUrl: 'http://127.0.0.1:11434',
@@ -58,6 +59,40 @@ describe('AI 자동 전환', () => {
       'AI 재시도 · OpenAI · gpt-6.2-sol',
     ]);
     expect(mockInvoke.mock.calls.filter(([cmd]) => cmd === 'send_llm_chat_cmd')).toHaveLength(3);
+  });
+
+  test('설정 모델이 비어 있으면 표시 목록의 실제 모델을 배너와 승인 게이트에 전달한다', async () => {
+    (window as any).__TAURI_INTERNALS__ = {};
+    const seen: Array<{ model: string; reasoningEffort: string }> = [];
+    mockInvoke.mockImplementation(async (cmd, args) => {
+      if (cmd === 'send_llm_chat_cmd') {
+        expect(args.request.config.model).toBe('');
+        return { reply: '응답', providerUsed: 'GeminiApi', phiMasked: true };
+      }
+      return undefined;
+    });
+    const result = await sendLlmChatSafe({
+      ...request,
+      config: {
+        ...config,
+        provider: 'geminiApi',
+        model: '',
+        visibleModels: { geminiApi: ['gemini-3-pro-preview'] },
+        reasoningEffort: 'medium',
+      },
+      onAttempt: (attempt) => seen.push({
+        model: attempt.model,
+        reasoningEffort: attempt.reasoningEffort,
+      }),
+    });
+
+    expect(result.ok).toBe(true);
+    expect(seen).toEqual([{ model: 'gemini-3-pro-preview', reasoningEffort: 'medium' }]);
+    expect(resolveAttemptBanner({
+      provider: 'geminiApi',
+      model: seen[0].model,
+      reasoningEffort: seen[0].reasoningEffort,
+    })).toEqual({ model: 'gemini-3-pro-preview', effort: 'high' });
   });
 
   test('Codex의 이전 기본 모델이 현재 목록에 없으면 검색된 모델을 사용한다', async () => {

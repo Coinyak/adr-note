@@ -1,7 +1,12 @@
 import { drugNameMatches } from './pairEvaluation';
 import { useRef, useState } from 'react';
 import type { MascotActivity } from '../components/Mascot';
-import { auditCitationsSafe, fetchLiteratureSafe, sendLlmChatSafe } from '../services/tauriBridge';
+import {
+  auditCitationsSafe,
+  fetchLiteratureSafe,
+  sendLlmChatSafe,
+  type LlmAttemptInfo,
+} from '../services/tauriBridge';
 import type { PersistedSettings } from '../services/tauriBridge';
 import type {
   AdrCase,
@@ -56,6 +61,7 @@ import {
   reasoningEffortNote,
 } from '../utils/chatPrompt';
 import {
+  resolveAttemptBanner,
   resolveWorkBannerConfig,
   stageReasoningEffort,
   supportsNativeReasoningEffort,
@@ -283,6 +289,22 @@ export function useAiWorkflow({
     return () => setPendingMascotWork((pending) => pending.filter((item) => item.controller !== work.controller));
   };
 
+  const updateMascotWorkBanner = (controller: AbortController, attempt: LlmAttemptInfo) => {
+    if (controller.signal.aborted) return;
+    const banner = resolveAttemptBanner({
+      provider: attempt.provider,
+      model: attempt.model,
+      reasoningEffort: attempt.reasoningEffort,
+      providerStatuses,
+      visibleAntigravityModels: llmConfig.visibleModels?.antigravityCli,
+    });
+    setPendingMascotWork((pending) => pending.map((work) => (
+      work.controller === controller
+        ? { ...work, model: banner.model, effort: banner.effort }
+        : work
+    )));
+  };
+
   const showReviewProgress = (controller: AbortController, message: string) => {
     if (controller.signal.aborted) return;
     setPendingMascotWork((pending) => pending.map((work) => {
@@ -381,6 +403,7 @@ export function useAiWorkflow({
         reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'edit'),
         injectStreamReviewBrief: true,
         effortHint: reasoningEffortNote(llmConfig.reasoningEffort),
+        onAttempt: (attempt) => updateMascotWorkBanner(controller, attempt),
       }));
       const patch = result.patch;
       let isLatestEdit =
@@ -615,6 +638,7 @@ export function useAiWorkflow({
           reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'review'),
           injectStreamReviewBrief: true,
           effortHint: reasoningEffortNote(llmConfig.reasoningEffort),
+          onAttempt: (attempt) => updateMascotWorkBanner(controller, attempt),
         });
         if (live.ok || !live.offlinePreview) recordTime('AI', aiStarted);
         if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
@@ -1243,6 +1267,7 @@ export function useAiWorkflow({
               allowCloudImages: Boolean(phiDecision.allowCloudImages),
               authorizeAttempt,
               injectStreamReviewBrief: false,
+              onAttempt: (attempt) => updateMascotWorkBanner(controller, attempt),
               signal: attemptSignal,
             });
             if (!live.ok) {
@@ -1464,6 +1489,7 @@ export function useAiWorkflow({
           ),
           injectStreamReviewBrief: true,
           effortHint: reasoningEffortNote(llmConfig.reasoningEffort),
+          onAttempt: (attempt) => updateMascotWorkBanner(controller, attempt),
         });
         live = res.live;
         parsed = res.parsed;
@@ -1518,6 +1544,7 @@ export function useAiWorkflow({
           authorizeAttempt,
           injectStreamReviewBrief: false,
           effortHint: reasoningEffortNote(llmConfig.reasoningEffort),
+          onAttempt: (attempt) => updateMascotWorkBanner(controller, attempt),
           signal: controller.signal,
         });
       }
@@ -1588,6 +1615,7 @@ export function useAiWorkflow({
               reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'write'),
               injectStreamReviewBrief: true,
               effortHint: reasoningEffortNote(llmConfig.reasoningEffort),
+              onAttempt: (attempt) => updateMascotWorkBanner(controller, attempt),
             });
             if (controller.signal.aborted) return;
             if (retry.live.ok && retry.parsed?.ok && retry.parsed.data.detail?.trim()) {
@@ -1771,6 +1799,7 @@ export function useAiWorkflow({
           ...request,
           reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'write'),
           injectStreamReviewBrief: true,
+          onAttempt: (attempt) => updateMascotWorkBanner(workController, attempt),
         })),
       );
       if (workController.signal.aborted && !signal.aborted) {
