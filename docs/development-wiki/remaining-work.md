@@ -47,7 +47,7 @@
 |---|---:|---|
 | #98 | 54파일 749건 | `quick privacy` 185건, 게이트 통합 7건 |
 | #99 | 54파일 754건 | Rust 108건, Clippy, 공유 fixture 22건 |
-| #100 | 54파일 755건 | `chatPrompt` 42건, 통합 #100+#101 763건 |
+| #100 | 54파일 755건 | `chatPrompt` 42건, Rust 109건, 통합 #100+#101 763건 |
 | #101 | 54파일 757건 | Playwright 18건, `stageEffort` 13건 |
 | #102 | 52파일 729건 | `quick chat` 290건 |
 | #103 | 문서 전용 | `check-docs`, `git diff --check` |
