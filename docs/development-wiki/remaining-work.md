@@ -54,7 +54,7 @@
 | #104 | 53파일 731건 | `quick persistence` 163건 |
 | #105 | 54파일 735건 | 실험 4건, HomeLibrary 미연결 |
 
-`node --test scripts/quality-check.mjs`는 #98·#99·#100·#101·#102·#104·#105에서 14건이 통과했다. #100과 #101을 임시 통합한 트리에서는 `usePhiGate`의 `structuredMaskTerms`와 `onAttempt`, CHANGELOG 충돌을 합친 뒤 프런트엔드 763건과 타입 검사가 통과했다. 실제 외부 AI·설치된 WebView2 화면·이미지 픽셀·대량 성능은 이 검증에 포함하지 않았다.
+`node --test scripts/quality-check.mjs`는 #98·#99·#100·#101·#102·#104·#105에서 14건이 통과했다. #100과 #101을 임시 통합한 트리에서는 `usePhiGate`의 `structuredMaskTerms`와 `onAttempt`, CHANGELOG 충돌을 합친 뒤 프런트엔드 763건과 타입 검사가 통과했다. #98과 #102를 임시 통합한 트리에서는 CHANGELOG·quick 레지스트리 충돌을 합친 뒤 게이트·MedDRA 관련 58건과 `quality-check` 15건이 통과했다. 실제 외부 AI·설치된 WebView2 화면·이미지 픽셀·대량 성능은 이 검증에 포함하지 않았다.
 
 ## 추가 아이디어 판정 (2026-12-12)
 
