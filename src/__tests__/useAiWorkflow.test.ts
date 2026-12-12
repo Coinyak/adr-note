@@ -957,6 +957,72 @@ describe('useAiWorkflow', () => {
     expect(showToast).toHaveBeenCalledWith('외부 AI 전송을 취소했습니다.');
   });
 
+  test('MedDRA AI expansion asks the PHI gate and reuses the common low-effort send', async () => {
+    const blank = makeCase({ detail: '', title: '', isBlank: true });
+    vi.spyOn(tauriMeddra, 'getMeddraStatusSafe').mockResolvedValue({
+      koCount: 90099,
+      enCount: 0,
+      totalCount: 90099,
+    });
+    vi.spyOn(tauriMeddra, 'searchMeddraSafe').mockResolvedValue([]);
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: {
+        providerUsed: 'OpenAI',
+        modelUsed: 'gpt-synthetic',
+        phiMasked: true,
+        reply: '```json\n{"items":[]}\n```',
+      },
+    } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
+    const requestPhi = vi.fn(async () => ({ proceed: true, extraMaskTerms: ['합성병원'] }));
+    const { result } = setup({
+      curCase: blank,
+      llmConfig: cloudLlmConfig,
+      requestPhiConfirmationIfNeeded: requestPhi,
+    });
+
+    await act(async () => {
+      await result.current.handleSendChat([
+        '#1. 합성약 A 복용 후 발생한 두드러기',
+        '메드라 코드 알려줘',
+      ].join('\n'), []);
+    });
+
+    expect(requestPhi).toHaveBeenCalledWith(expect.objectContaining({ actionLabel: 'MedDRA 용어 해석' }));
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]?.[0]?.config?.reasoningEffort).toBe('low');
+    expect(send.mock.calls[0]?.[0]?.extraMaskTerms).toEqual(['합성병원']);
+    expect(send.mock.calls[0]?.[0]?.injectStreamReviewBrief).toBe(false);
+  });
+
+  test('MedDRA AI expansion stops when the PHI approval is declined', async () => {
+    const blank = makeCase({ detail: '', title: '', isBlank: true });
+    vi.spyOn(tauriMeddra, 'getMeddraStatusSafe').mockResolvedValue({
+      koCount: 90099,
+      enCount: 0,
+      totalCount: 90099,
+    });
+    vi.spyOn(tauriMeddra, 'searchMeddraSafe').mockResolvedValue([]);
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe');
+    const requestPhi = vi.fn(async () => ({ proceed: false, extraMaskTerms: [] as string[] }));
+    const { result, showToast } = setup({
+      curCase: blank,
+      llmConfig: cloudLlmConfig,
+      requestPhiConfirmationIfNeeded: requestPhi,
+    });
+
+    await act(async () => {
+      await result.current.handleSendChat([
+        '#1. 합성약 A 복용 후 발생한 두드러기',
+        '메드라 코드 알려줘',
+      ].join('\n'), []);
+    });
+
+    expect(requestPhi).toHaveBeenCalledTimes(1);
+    expect(send).not.toHaveBeenCalled();
+    expect(showToast).toHaveBeenCalledWith('외부 AI 전송을 취소했습니다.');
+  });
+
   test('multi-line general drug question on a blank write report stays in read-only chat without drafting A4', async () => {
     const blank = makeCase({ detail: '', title: '', isBlank: true });
     const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({

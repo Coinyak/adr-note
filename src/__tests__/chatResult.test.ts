@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
 import { createBlankCase } from '../data/seedCases';
+import type { ChatScope } from '../types/adr';
 import { finalizeChatReport, shouldRetryEmptyDetail } from '../workspace/ai/chatResult';
 
 describe('chat result application', () => {
@@ -25,6 +26,23 @@ describe('chat result application', () => {
       text: '안녕',
       detail: '이미 반영된 본문',
     })).toBe(false);
+  });
+
+  test('derives the empty-detail retry from the one write-request rule', () => {
+    const base = { scope: 'write' as const, forceLongPasteWrite: false, prompt: '보고서를 작성해줘', text: '보고서를 작성해줘' };
+    const retry = (over: Partial<{
+      scope: ChatScope;
+      forceLongPasteWrite: boolean;
+      prompt: string;
+      text: string;
+      detail: string;
+    }> = {}) => shouldRetryEmptyDetail({ ...base, detail: '', ...over });
+    expect(retry()).toBe(true);
+    expect(retry({ detail: '반영된 본문' })).toBe(false);
+    expect(retry({ scope: 'review' })).toBe(false);
+    expect(retry({ text: '안녕', prompt: '안녕' })).toBe(false);
+    expect(retry({ forceLongPasteWrite: true, text: '안녕', prompt: '안녕' })).toBe(true);
+    expect(retry({ text: '안녕', prompt: '가'.repeat(300) })).toBe(true);
   });
 
   test('recomputes causality and timeline for review but not for a write draft', async () => {
