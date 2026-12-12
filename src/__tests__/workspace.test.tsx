@@ -2,9 +2,10 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { App } from '../App';
 import { ChatMarkdown } from '../components/ChatMarkdown';
-import { createBlankCase } from '../data/seedCases';
+import { Modals } from '../components/Modals';
+import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import * as tauriBridge from '../services/tauriBridge';
-import type { AdrCase, EvaluationProfile, LiteratureItem } from '../types/adr';
+import type { AdrCase, EvaluationProfile, LiteratureItem, LlmConfig } from '../types/adr';
 import { buildDefaultKorItems, deriveClinicalFacts } from '../utils/evalChecklist';
 
 function getMascotStatus() {
@@ -55,6 +56,61 @@ function syntheticProfile(overrides: Partial<EvaluationProfile> = {}): Evaluatio
     ending: 'concise',
     ...overrides,
   };
+}
+
+const modalTestLlmConfig: LlmConfig = {
+  provider: 'auto',
+  model: '',
+  ollamaLocalUrl: 'http://127.0.0.1:11434',
+  ollamaCloudUrl: 'https://ollama.com',
+  customBaseUrl: '',
+  maskPhiForCloud: true,
+  confirmPhiBeforeSend: false,
+  enabledProviders: [],
+  visibleModels: {},
+  reasoningEffort: 'auto',
+};
+
+function renderModalHarness(overrides: Partial<React.ComponentProps<typeof Modals>> = {}) {
+  const closeModal = vi.fn();
+  const props: React.ComponentProps<typeof Modals> = {
+    onUpdateAvailable: vi.fn(),
+    activeModal: 'evidence',
+    evalTab: 'who',
+    setEvalTab: vi.fn(),
+    settingsMode: 'detailed',
+    setSettingsMode: vi.fn(),
+    settingsTab: 'report',
+    setSettingsTab: vi.fn(),
+    subTab: '',
+    setSubTab: vi.fn(),
+    closeModal,
+    onFinishOnboarding: vi.fn(),
+    onSkipOnboarding: vi.fn(),
+    curCase: createBlankCase(),
+    policy: 'clinical',
+    onChangePolicy: vi.fn(),
+    onApplyEvaluationConfig: vi.fn(),
+    reportConfig: DEFAULT_REPORT_CONFIG,
+    setReportConfig: vi.fn(),
+    llmConfig: modalTestLlmConfig,
+    setLlmConfig: vi.fn(),
+    providerStatuses: [],
+    onRefreshProviders: vi.fn(async () => {}),
+    customDict: [],
+    setCustomDict: vi.fn(),
+    userRefs: [],
+    setUserRefs: vi.fn(),
+    pathBCases: [],
+    setPathBCases: vi.fn(),
+    onImportMeddra: vi.fn(),
+    onApplyMeddraTerm: vi.fn(),
+    onCopyText: vi.fn(),
+    onToast: vi.fn(),
+    ...overrides,
+  };
+  const view = render(<Modals {...props} />);
+  return { ...view, closeModal, props };
 }
 
 function seedEvaluationProfileSettings(profiles: EvaluationProfile[], activeId: string | null = null) {
@@ -140,6 +196,44 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
     expect(sheet.style.getPropertyValue('--doc-size')).toBe('14px');
     expect(sheet.style.getPropertyValue('--doc-lh')).toBe('2.1');
     expect(sheet.style.getPropertyValue('--doc-align')).toBe('justify');
+  });
+
+  test('Escape closes one modal once and ignores an active IME composition', async () => {
+    let harness!: ReturnType<typeof renderModalHarness>;
+    await act(async () => { harness = renderModalHarness(); });
+    const { closeModal, rerender, props } = harness;
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(closeModal).toHaveBeenCalledTimes(1);
+
+    closeModal.mockClear();
+    fireEvent.compositionStart(window);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(closeModal).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: 'Escape', isComposing: true });
+    expect(closeModal).not.toHaveBeenCalled();
+    fireEvent.compositionEnd(window);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(closeModal).toHaveBeenCalledTimes(1);
+
+    closeModal.mockClear();
+    await act(async () => { rerender(<Modals {...props} activeModal="settings" />); });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(closeModal).toHaveBeenCalledTimes(1);
+  });
+
+  test('Escape works after a composition ends while the modal is closed', async () => {
+    let harness!: ReturnType<typeof renderModalHarness>;
+    await act(async () => { harness = renderModalHarness(); });
+    const { closeModal, rerender, props } = harness;
+    closeModal.mockClear();
+
+    fireEvent.compositionStart(window);
+    await act(async () => { rerender(<Modals {...props} activeModal={null} />); });
+    fireEvent.compositionEnd(window);
+    await act(async () => { rerender(<Modals {...props} activeModal="evidence" />); });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(closeModal).toHaveBeenCalledTimes(1);
   });
 
   test('상단과 검토의견의 평가 방식 · 규칙 버튼이 같은 설정 모달을 연다', async () => {
