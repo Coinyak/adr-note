@@ -286,15 +286,25 @@ export function resolveAttemptBanner(params: {
   model: string;
   reasoningEffort: string;
   providerStatuses?: ProviderStatus[];
+  visibleAntigravityModels?: string[];
 }): AttemptBanner {
-  const { provider, model, reasoningEffort, providerStatuses = [] } = params;
+  const {
+    provider,
+    model,
+    reasoningEffort,
+    providerStatuses = [],
+    visibleAntigravityModels = [],
+  } = params;
   if (provider === 'geminiApi') {
     return { model, effort: effectiveGeminiEffort(model, reasoningEffort) };
   }
   if (provider === 'antigravityCli') {
-    const available = (providerStatuses.find((status) => status.id === 'antigravityCli')?.models ?? [])
-      .map((item) => item.trim())
-      .filter(Boolean);
+    const visible = visibleAntigravityModels.map((item) => item.trim()).filter(Boolean);
+    const available = visible.length > 0
+      ? visible
+      : (providerStatuses.find((status) => status.id === 'antigravityCli')?.models ?? [])
+        .map((item) => item.trim())
+        .filter(Boolean);
     const effectiveModel = effectiveAntigravityModel(model, reasoningEffort as ReasoningEffort, available);
     const suffix = findAntigravitySuffix(effectiveModel);
     return {

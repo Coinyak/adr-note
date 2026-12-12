@@ -322,5 +322,11 @@ describe('Gemini effort display', () => {
       model: 'gpt-6.2-sol',
       reasoningEffort: 'low',
     })).toEqual({ model: 'gpt-6.2-sol', effort: 'low' });
+    expect(resolveAttemptBanner({
+      provider: 'antigravityCli',
+      model: 'gemini-4-hydrogen-high',
+      reasoningEffort: 'low',
+      visibleAntigravityModels: ['gemini-4-hydrogen-low'],
+    })).toEqual({ model: 'gemini-4-hydrogen-low', effort: 'low' });
   });
 });

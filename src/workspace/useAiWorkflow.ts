@@ -296,6 +296,7 @@ export function useAiWorkflow({
       model: attempt.model,
       reasoningEffort: attempt.reasoningEffort,
       providerStatuses,
+      visibleAntigravityModels: llmConfig.visibleModels?.antigravityCli,
     });
     setPendingMascotWork((pending) => pending.map((work) => (
       work.controller === controller
