@@ -412,9 +412,28 @@ export function resolvePhiApprovalProvider(
   statuses: ProviderStatus[],
   hasImages = false,
 ): ProviderKind | undefined {
-  if (config.provider !== 'auto') return config.provider;
-  const effective = resolveEffectiveProviderConfig(config, statuses, hasImages);
-  return effective.provider === 'auto' ? undefined : effective.provider;
+  return resolvePhiApprovalRecipient(config, statuses, hasImages).provider;
+}
+
+/**
+ * The actual recipient a pre-send approval covers.
+ *
+ * The model intentionally comes from the resolved config, not from the modal's
+ * display fallback. Callers that later detect a model (Codex/Antigravity CLI with
+ * an empty configured model) must let the attempt gate confirm the detected model.
+ */
+export function resolvePhiApprovalRecipient(
+  config: LlmConfig,
+  statuses: ProviderStatus[],
+  hasImages = false,
+): { provider?: ProviderKind; model: string } {
+  const effective = config.provider === 'auto'
+    ? resolveEffectiveProviderConfig(config, statuses, hasImages)
+    : config;
+  return {
+    provider: effective.provider === 'auto' ? undefined : effective.provider,
+    model: effective.model?.trim() || '',
+  };
 }
 
 export function isCloudPhiConfirmNeeded(config: LlmConfig, statuses: ProviderStatus[], hasImages = false): boolean {
@@ -425,6 +444,15 @@ export function isCloudPhiConfirmNeeded(config: LlmConfig, statuses: ProviderSta
     : config;
   // auto가 아직 확정되지 않았으면 실제 전송 시도에서 수신처를 확인한다.
   if (effective.provider === 'auto') return false;
+  // Codex/Antigravity CLI는 요청 전에 모델을 탐지한다. 빈 모델로 먼저 확인하면
+  // 실제 모델과 다른 대상을 승인하게 되므로 attempt gate가 실제 모델로 확인한다.
+  if (
+    config.provider !== 'auto' &&
+    !effective.model?.trim() &&
+    (effective.provider === 'codexCli' || effective.provider === 'antigravityCli')
+  ) {
+    return false;
+  }
   const visibleFirst = (config.visibleModels?.[effective.provider] ?? [])
     .map((model) => model.trim())
     .find(Boolean) ?? '';
