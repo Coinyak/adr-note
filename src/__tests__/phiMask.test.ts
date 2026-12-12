@@ -383,6 +383,79 @@ describe('phiMask offline de-identification', () => {
     }
   });
 
+  test('consecutive and compound address labels replace each value exactly once', () => {
+    const cases: Array<[string, string, string]> = [
+      [
+        'empty address before a residence label',
+        '주소: 거주지: 모의시 예제로 34 101동 202호 / 투약량: 50mg',
+        '주소: 거주지: [ADDRESS] / 투약량: 50mg',
+      ],
+      [
+        'empty address before a second address',
+        '주소: 주소: 가상시 합성로 12',
+        '주소: 주소: [ADDRESS]',
+      ],
+      [
+        'shipping address label',
+        '주소: 가상시 합성로 12 / 배송주소: 모의시 예제로 34 / 용량: 50mg',
+        '주소: [ADDRESS] / 배송주소: [ADDRESS] / 용량: 50mg',
+      ],
+    ];
+    for (const [label, text, expected] of cases) {
+      const result = previewPhiMaskLocal(text, [], [], []);
+      let shape = result.maskedText;
+      for (const item of result.items) {
+        shape = shape.split(item.token).join(`[${String(item.category).toUpperCase()}]`);
+      }
+      expect(shape, label).toBe(expected);
+      // A leftover or nested bracket would mean two replacements overlapped.
+      const withoutTokens = result.maskedText.replace(/\[[A-Z]+_\d+\]/g, '');
+      expect(withoutTokens, label).not.toContain('[');
+      expect(withoutTokens, label).not.toContain(']');
+      expect(unmaskPhiLocal(result.maskedText, result.tokens), label).toBe(text);
+    }
+  });
+
+  test('address masking keeps an existing token and full-width unit digits', () => {
+    const text = '주소: [ADDRESS_1] １０１동 ２０２호 / 배송주소: 모의시 예제로 34 / 용량: 50mg';
+    const result = previewPhiMaskLocal(text, [], [], []);
+    expect(result.maskedText).toContain('[ADDRESS_1]');
+    expect(result.tokens['[ADDRESS_1]']).toBeUndefined();
+    for (const leaked of ['１０１동', '２０２호', '모의시', '예제로']) {
+      expect(result.maskedText).not.toContain(leaked);
+    }
+    expect(result.maskedText).toContain(' / 배송주소: ');
+    expect(result.maskedText).toContain(' / 용량: 50mg');
+    expect(unmaskPhiLocal(result.maskedText, result.tokens)).toBe(text);
+  });
+
+  test('mock cloud request body keeps a shipping address label and dose', () => {
+    const user = '주소: 가상시 합성로 12 / 배송주소: 모의시 예제로 34 / 용량: 50mg';
+    const combined = `보고서 작성\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n${user}`;
+    const result = previewPhiMaskLocal(combined, [], [], []);
+    for (const leaked of ['가상시', '합성로', '모의시', '예제로']) {
+      expect(result.maskedText, `leaked ${leaked}`).not.toContain(leaked);
+    }
+    expect(result.maskedText).toContain('주소: [ADDRESS_1] / 배송주소: [ADDRESS_2] / 용량: 50mg');
+    expect(unmaskPhiLocal(result.maskedText, result.tokens)).toBe(combined);
+  });
+
+  test('consecutive address labels are masked on the IPC fallback path', async () => {
+    Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {}, configurable: true });
+    try {
+      const text = '주소: 거주지: 모의시 예제로 34 101동 202호 / 투약량: 50mg';
+      mockInvoke.mockRejectedValueOnce(new Error('ipc unavailable'));
+      const result = await previewPhiMaskSafe({ text, patientNames: [] });
+      expect(result.maskedText).toContain('주소: 거주지: [ADDRESS_1] / 투약량: 50mg');
+      expect(result.maskedText).not.toContain('모의시');
+      expect(result.maskedText).not.toContain('101동');
+      expect(unmaskPhiLocal(result.maskedText, result.tokens)).toBe(text);
+    } finally {
+      delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+      mockInvoke.mockReset();
+    }
+  });
+
   test('masks labeled English patient/reporter names while preserving generic/clinical phrases', () => {
     const sample = [
       '환자명: Jane Doe',

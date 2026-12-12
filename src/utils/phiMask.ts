@@ -329,8 +329,19 @@ export function previewPhiMaskLocal(
     ranges: Array<{ start: number; end: number; original: string }>,
   ): number => {
     if (ranges.length === 0) return 0;
+    // Replacing overlapping or duplicate ranges would shift the offsets of the
+    // later replacements and corrupt the text (the Rust mirror panics). Keep one
+    // non-overlapping range per address value.
+    const kept: Array<{ start: number; end: number; original: string }> = [];
+    let lastEnd = -1;
+    for (const range of [...ranges].sort((a, b) => a.start - b.start || a.end - b.end)) {
+      if (range.end <= range.start || range.start < lastEnd) continue;
+      kept.push(range);
+      lastEnd = range.end;
+    }
+    if (kept.length === 0) return 0;
     const groups = new Map<string, Array<{ start: number; end: number }>>();
-    for (const range of ranges) {
+    for (const range of kept) {
       const group = groups.get(range.original) ?? [];
       group.push({ start: range.start, end: range.end });
       groups.set(range.original, group);
@@ -347,7 +358,7 @@ export function previewPhiMaskLocal(
     for (const replacement of replacements) {
       masked = `${masked.slice(0, replacement.start)}${replacement.token}${masked.slice(replacement.end)}`;
     }
-    return ranges.length;
+    return kept.length;
   };
 
   const recordLabeled = (
@@ -425,41 +436,46 @@ export function previewPhiMaskLocal(
     'i',
   );
 
-  // The first address field ends before another address label on the same line,
-  // so the scanner can keep looking for labels after a phone, dose, or note.
-  const addressNextAddress = new RegExp(
-    '(?:[ \\t]*[/,;|][ \\t]*|[ \\t]+)(?:주소|거주지|Address)[ \\t]*[:：=]',
-    'i',
-  );
+  // An address label may carry a Hangul prefix (배송주소, 도로명주소). Match the
+  // whole label so it stays in the body and the previous value ends before the
+  // label rather than in the middle of it.
+  const addressLabelRe = /(?:[가-힣]*(?:주소|거주지)|Address)[ \t]*[:：=][ \t]*/gi;
 
   const maskLabeledAddress = () => {
     const snapshot = masked;
     const normalized = normalizeFullWidthDigits(snapshot);
-    // Match only the label. Capturing to the end of the line would hide every
-    // later label on that line from a global scan.
-    const re = /(?:주소|거주지|Address)[ \t]*[:：=][ \t]*/gi;
-    // Collect every label's range against one snapshot before replacing any of
-    // them. Replacing per label would shift the offsets of the following ones.
+    // Collect every label against one snapshot before replacing any of them.
+    // Replacing per label would shift the offsets of the following ones.
+    const labels: Array<{ matchStart: number; valueStart: number }> = [];
+    for (const m of normalized.matchAll(addressLabelRe)) {
+      const matchStart = m.index ?? 0;
+      labels.push({ matchStart, valueStart: matchStart + m[0].length });
+    }
     const ranges: Array<{ start: number; end: number; original: string }> = [];
-    for (const m of normalized.matchAll(re)) {
-      const valueStart = (m.index ?? 0) + m[0].length;
+    for (let i = 0; i < labels.length; i += 1) {
+      const { valueStart } = labels[i];
       const lineEnd = normalized.indexOf('\n', valueStart);
       const lineLimit = lineEnd === -1 ? normalized.length : lineEnd;
-      const rest = normalized.slice(valueStart, lineLimit);
-      const cuts = [rest.search(addressNextField), rest.search(addressNextAddress)]
-        .filter((cut) => cut >= 0);
-      const cut = cuts.length > 0 ? Math.min(...cuts) : rest.length;
-      const fullAddress = rest.slice(0, cut);
-      if (!fullAddress.trim()) continue;
+      // The value ends at the next field or at the next address label on the
+      // same line, whichever comes first. Both bounds come from the same label
+      // positions so consecutive and compound labels agree.
+      const nextLabel = labels[i + 1]?.matchStart ?? lineLimit;
+      const restLimit = Math.min(lineLimit, nextLabel);
+      const rest = normalized.slice(valueStart, restLimit);
+      const cut = rest.search(addressNextField);
+      const valueEnd = cut >= 0 ? valueStart + cut : restLimit;
+      // A trailing separator or whitespace introduces the next field or label.
+      const trimmed = normalized.slice(valueStart, valueEnd).replace(/[ \t/,;|]+$/, '');
+      if (Array.from(trimmed).length < 2) continue;
       // The metadata value may already be tokenized. Keep those tokens and mask
       // every remaining address fragment so building/unit details after a known
       // address are not left in the request body.
       let cursor = 0;
-      for (const token of fullAddress.matchAll(/\[[A-Z]+_\d+\]/g)) {
-        pushAddressRange(ranges, snapshot, fullAddress, cursor, token.index ?? cursor, valueStart);
+      for (const token of trimmed.matchAll(/\[[A-Z]+_\d+\]/g)) {
+        pushAddressRange(ranges, snapshot, trimmed, cursor, token.index ?? cursor, valueStart);
         cursor = (token.index ?? 0) + token[0].length;
       }
-      pushAddressRange(ranges, snapshot, fullAddress, cursor, fullAddress.length, valueStart);
+      pushAddressRange(ranges, snapshot, trimmed, cursor, trimmed.length, valueStart);
     }
     recordMaskedRanges('ADDRESS', 'address', '주소', ranges);
   };

@@ -971,6 +971,100 @@
         " / 투약량: 50mg"
       ],
       "restore": true
+    },
+    {
+      "name": "control - two consecutive address fields with a separator",
+      "text": "주소: 가상시 합성로 12 / 거주지: 모의시 예제로 34 / 용량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS] / 거주지: [ADDRESS] / 용량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "합성로",
+        "모의시",
+        "예제로"
+      ],
+      "mustContain": [
+        " / 거주지: ",
+        " / 용량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "an empty address before a residence label keeps a dose field intact",
+      "text": "주소: 거주지: 모의시 예제로 34 101동 202호 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: 거주지: [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "모의시",
+        "예제로",
+        "101동",
+        "202호"
+      ],
+      "mustContain": [
+        "주소: 거주지: ",
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "an empty address before a second address does not double replace",
+      "text": "주소: 주소: 가상시 합성로 12",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: 주소: [ADDRESS]",
+      "mustNotContain": [
+        "가상시",
+        "합성로"
+      ],
+      "mustContain": [
+        "주소: 주소: "
+      ],
+      "restore": true
+    },
+    {
+      "name": "a second address in a shipping address field is replaced only once",
+      "text": "주소: 가상시 합성로 12 / 배송주소: 모의시 예제로 34 / 용량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS] / 배송주소: [ADDRESS] / 용량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "합성로",
+        "모의시",
+        "예제로"
+      ],
+      "mustContain": [
+        " / 배송주소: ",
+        " / 용량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "control - phone and dose between and after two address fields",
+      "text": "주소: 가상시 합성로 12 | 연락처: 010-0000-0000 | 거주지: 모의시 예제로 34 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS] | 연락처: [PHONE] | 거주지: [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "합성로",
+        "모의시",
+        "예제로",
+        "010-0000-0000"
+      ],
+      "mustContain": [
+        " | 연락처: ",
+        " | 거주지: ",
+        " / 투약량: 50mg"
+      ],
+      "restore": true
     }
   ]
 }

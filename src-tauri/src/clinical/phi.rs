@@ -73,10 +73,7 @@ static RE_LABELED_MRN: LazyLock<Regex> = LazyLock::new(|| {
 });
 static RE_STANDALONE_REG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{4}-\d{4}").unwrap());
 static RE_LABELED_ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(?:주소|거주지|Address)[ \t]*[:：=][ \t]*").unwrap()
-});
-static RE_NEXT_ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(?:[ \t]*[/,;|][ \t]*|[ \t]+)(?:주소|거주지|Address)[ \t]*[:：=]").unwrap()
+    Regex::new(r"(?i)(?:[가-힣]*(?:주소|거주지)|Address)[ \t]*[:：=][ \t]*").unwrap()
 });
 static RE_LABELED_PATIENT_EXPLICIT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?:Patient\s*Name|환자\s*이름|환자\s*(?:성명|명)|성명|보호자\s*(?:명|성명|이름)?|Guardian(?:\s*Name)?)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})").unwrap()
@@ -586,13 +583,29 @@ impl MaskState {
     fn record_ranges(
         &mut self,
         spec: &MaskSpec,
-        ranges: Vec<(usize, usize, String)>,
+        mut ranges: Vec<(usize, usize, String)>,
     ) -> usize {
         if ranges.is_empty() {
             return 0;
         }
+        // Replacing overlapping or duplicate ranges would shift the offsets of
+        // the later replacements and corrupt the text, so keep one
+        // non-overlapping range per value before grouping them.
+        ranges.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+        let mut kept: Vec<(usize, usize, String)> = Vec::new();
+        let mut last_end = 0;
+        for range in ranges {
+            if range.1 <= range.0 || range.0 < last_end {
+                continue;
+            }
+            last_end = range.1;
+            kept.push(range);
+        }
+        if kept.is_empty() {
+            return 0;
+        }
         let mut groups: Vec<(String, Vec<(usize, usize)>)> = Vec::new();
-        for (start, end, original) in &ranges {
+        for (start, end, original) in &kept {
             if let Some((_, offsets)) = groups.iter_mut().find(|(value, _)| value == original) {
                 offsets.push((*start, *end));
             } else {
@@ -621,7 +634,7 @@ impl MaskState {
             masked.replace_range(start..end, &tok);
         }
         self.masked = masked;
-        ranges.len()
+        kept.len()
     }
 
     fn mask_regex(
@@ -690,48 +703,63 @@ impl MaskState {
         let snapshot = self.masked.clone();
         let normalized = NormalizedText::new(&snapshot);
         let mut ranges = Vec::new();
-        // Match only the label. Capturing to the end of the line would hide
-        // every later label on that line from a global scan.
-        for found in RE_LABELED_ADDRESS.find_iter(&normalized.text) {
-            let value_start = found.end();
+        // Collect every label against one snapshot before replacing any of them.
+        // Replacing per label would shift the offsets of the following ones.
+        let labels: Vec<(usize, usize)> = RE_LABELED_ADDRESS
+            .find_iter(&normalized.text)
+            .map(|found| (found.start(), found.end()))
+            .collect();
+        for (idx, &(_, value_start)) in labels.iter().enumerate() {
             let line_end = normalized.text[value_start..]
                 .find('\n')
                 .map_or(normalized.text.len(), |offset| value_start + offset);
-            let rest = &normalized.text[value_start..line_end];
+            // The value ends at the next field or at the next address label on
+            // the same line, whichever comes first. Both bounds come from the
+            // same label positions so consecutive and compound labels agree.
+            let rest_limit = labels
+                .get(idx + 1)
+                .map_or(line_end, |&(next_start, _)| next_start.min(line_end));
+            let rest = &normalized.text[value_start..rest_limit];
             let cut = RE_NEXT_FIELD
                 .find(rest)
-                .map(|m| m.start())
-                .into_iter()
-                .chain(RE_NEXT_ADDRESS.find(rest).map(|m| m.start()))
-                .min()
-                .unwrap_or(rest.len());
-            let full_address = &rest[..cut];
-            if full_address.trim().is_empty() {
+                .map_or(rest.len(), |m| m.start());
+            // A trailing separator or whitespace introduces the next field or
+            // label, so it stays out of the address value.
+            let raw = rest[..cut].trim_end_matches(|ch: char| {
+                ch.is_whitespace() || matches!(ch, '/' | ',' | ';' | '|')
+            });
+            let value = raw.trim();
+            if value.chars().count() < 2 {
                 continue;
             }
+            let leading = raw.len() - raw.trim_start().len();
+            let value_start_idx = leading;
+            let value_end_idx = leading + value.len();
             let base_char = normalized.text[..value_start].chars().count();
             // The metadata value may already contain a token. Keep the token and
             // mask each remaining fragment so a building or unit number after a
             // known address is not left in the request body.
-            let mut push_segment = |segment: &str, from: usize| {
-                let value = segment.trim();
-                if value.chars().count() < 2 {
+            let mut push_segment = |from: usize, to: usize| {
+                let segment = &raw[from..to];
+                let segment_value = segment.trim();
+                if segment_value.chars().count() < 2 {
                     return;
                 }
-                let leading = segment.len() - segment.trim_start().len();
+                let segment_leading = segment.len() - segment.trim_start().len();
                 let start_char = base_char
-                    + full_address[..from].chars().count()
-                    + segment[..leading].chars().count();
-                let end_char = start_char + value.chars().count();
+                    + raw[..from].chars().count()
+                    + segment[..segment_leading].chars().count();
+                let end_char = start_char + segment_value.chars().count();
                 let (start, end) = normalized.orig_range_chars(start_char, end_char);
                 ranges.push((start, end, snapshot[start..end].to_string()));
             };
-            let mut cursor = 0;
-            for token in RE_TOKEN.find_iter(full_address) {
-                push_segment(&full_address[cursor..token.start()], cursor);
-                cursor = token.end();
+            let mut cursor = value_start_idx;
+            for token in RE_TOKEN.find_iter(&raw[value_start_idx..value_end_idx]) {
+                let token_start = value_start_idx + token.start();
+                push_segment(cursor, token_start);
+                cursor = value_start_idx + token.end();
             }
-            push_segment(&full_address[cursor..], cursor);
+            push_segment(cursor, value_end_idx);
         }
         self.record_ranges(spec, ranges);
     }
@@ -1151,6 +1179,58 @@ mod tests {
             );
             assert_eq!(unmask_phi(&result.masked_text, &result.tokens), text, "{label}");
         }
+    }
+
+    #[test]
+    fn consecutive_and_compound_address_labels_replace_once() {
+        let cases = [
+            (
+                "empty address before a residence label",
+                "주소: 거주지: 모의시 예제로 34 101동 202호 / 투약량: 50mg",
+                "주소: 거주지: [ADDRESS] / 투약량: 50mg",
+            ),
+            (
+                "empty address before a second address",
+                "주소: 주소: 가상시 합성로 12",
+                "주소: 주소: [ADDRESS]",
+            ),
+            (
+                "shipping address label",
+                "주소: 가상시 합성로 12 / 배송주소: 모의시 예제로 34 / 용량: 50mg",
+                "주소: [ADDRESS] / 배송주소: [ADDRESS] / 용량: 50mg",
+            ),
+        ];
+        for (label, text, expected) in cases {
+            let result = mask_phi_with_terms(text, &[], &[], &[]);
+            let mut shape = result.masked_text.clone();
+            for item in &result.items {
+                shape = shape.replace(&item.token, &format!("[{}]", item.category.to_uppercase()));
+            }
+            assert_eq!(shape, expected, "{label}");
+            // A leftover or nested bracket would mean two replacements overlapped.
+            let without_tokens = RE_TOKEN.replace_all(&result.masked_text, "");
+            assert!(!without_tokens.contains('['), "{label}: {}", result.masked_text);
+            assert!(!without_tokens.contains(']'), "{label}: {}", result.masked_text);
+            assert_eq!(unmask_phi(&result.masked_text, &result.tokens), text, "{label}");
+        }
+    }
+
+    #[test]
+    fn address_masking_keeps_an_existing_token_and_full_width_units() {
+        let text = "주소: [ADDRESS_1] １０１동 ２０２호 / 배송주소: 모의시 예제로 34 / 용량: 50mg";
+        let result = mask_phi_with_terms(text, &[], &[], &[]);
+        assert!(result.masked_text.contains("[ADDRESS_1]"));
+        assert!(!result.tokens.contains_key("[ADDRESS_1]"));
+        for leaked in ["１０１동", "２０２호", "모의시", "예제로"] {
+            assert!(
+                !result.masked_text.contains(leaked),
+                "leaked {leaked} in {}",
+                result.masked_text
+            );
+        }
+        assert!(result.masked_text.contains(" / 배송주소: "));
+        assert!(result.masked_text.contains(" / 용량: 50mg"));
+        assert_eq!(unmask_phi(&result.masked_text, &result.tokens), text);
     }
 
     #[test]
