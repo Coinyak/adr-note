@@ -51,6 +51,13 @@ describe('case search initial-consonant experiment', () => {
     expect(hangul.experimental.map((item) => item.id)).toEqual(['urticaria', 'recurrence']);
   });
 
+  test('documents the field-boundary false positive for a normal Hangul query', () => {
+    const boundary = caseWith({ id: 'boundary', title: '비', shortLabel: '지' });
+    const result = compareCaseSearch([boundary], '발진');
+    expect(result.baseline).toEqual([]);
+    expect(result.added.map((item) => item.id)).toEqual(['boundary']);
+  });
+
   test('keeps input order and ignores one-consonant or non-Hangul queries', () => {
     expect(compareCaseSearch(all, 'ㄷ').added).toEqual([]);
     expect(compareCaseSearch(all, 'rash').experimental.map((item) => item.id)).toEqual(['english']);
