@@ -1069,6 +1069,88 @@ mod tests {
     }
 
     #[test]
+    fn same_line_address_labels_keep_delimiters_and_restore() {
+        let cases = [
+            (
+                "slashes",
+                "주소: 가상시 합성로 12 / 연락처: 010-0000-0000 / 거주지: 모의시 예제로 34 101동 202호 / 투약량: 50mg",
+            ),
+            (
+                "commas",
+                "주소: 가상시 합성로 12, 연락처: 010-0000-0000, 거주지: 모의시 예제로 34 101동 202호, 투약량: 50mg",
+            ),
+            (
+                "semicolons",
+                "주소: 가상시 합성로 12; 연락처: 010-0000-0000; 거주지: 모의시 예제로 34 101동 202호; 투약량: 50mg",
+            ),
+            (
+                "vertical bars",
+                "주소: 가상시 합성로 12 | 연락처: 010-0000-0000 | 거주지: 모의시 예제로 34 101동 202호 | 투약량: 50mg",
+            ),
+            (
+                "slashes without spaces",
+                "주소: 가상시 합성로 12/연락처: 010-0000-0000/거주지: 모의시 예제로 34 101동 202호/투약량: 50mg",
+            ),
+            (
+                "a newline and a second address on the same line",
+                "주소: 가상시 합성로 12\n연락처: 010-0000-0000 / 거주지: 모의시 예제로 34 101동 202호 / 투약량: 50mg",
+            ),
+        ];
+        for (label, text) in cases {
+            let result = mask_phi_with_terms(text, &[], &[], &[]);
+            for leaked in [
+                "가상시",
+                "합성로",
+                "모의시",
+                "예제로",
+                "101동",
+                "202호",
+                "010-0000-0000",
+            ] {
+                assert!(
+                    !result.masked_text.contains(leaked),
+                    "{label}: leaked {leaked} in {}",
+                    result.masked_text
+                );
+            }
+            assert_eq!(
+                result.masked_text.matches("[ADDRESS_").count(),
+                2,
+                "{label}: {}",
+                result.masked_text
+            );
+            assert!(
+                result.masked_text.contains("투약량: 50mg"),
+                "{label}: missing dose in {}",
+                result.masked_text
+            );
+            assert_eq!(unmask_phi(&result.masked_text, &result.tokens), text, "{label}");
+        }
+    }
+
+    #[test]
+    fn same_line_address_labels_survive_a_combined_prompt_body() {
+        let combined = concat!(
+            "보고서 작성",
+            "\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n",
+            "주소: 가상시 합성로 12 / 비고: 전달 / 거주지: 모의시 예제로 34 １０１동 ２０２호 / 투약량: 50mg"
+        );
+        let result = mask_phi_with_terms(combined, &[], &[], &[]);
+        for leaked in ["가상시", "모의시", "예제로", "１０１동", "２０２호"] {
+            assert!(
+                !result.masked_text.contains(leaked),
+                "leaked {leaked} in {}",
+                result.masked_text
+            );
+        }
+        assert!(result.masked_text.contains("\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n"));
+        assert!(result.masked_text.contains(" / 비고: 전달"));
+        assert!(result.masked_text.contains(" / 투약량: 50mg"));
+        assert_eq!(unmask_phi(&result.masked_text, &result.tokens), combined);
+    }
+
+
+    #[test]
     fn masks_and_restores_patient_names_and_reg_numbers() {
         let raw = "환자 박OO (2405-8831) 59세 여성에게 다잘렉스주 투여, 박OO 회복됨";
         let res = mask_phi(raw, &["박OO"]);
