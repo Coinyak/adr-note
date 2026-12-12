@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { sendLlmChatSafe } from '../services/tauriBridge';
 import type { LlmConfig, ProviderStatus } from '../types/adr';
-import { parseAdrUpdateResponse } from '../utils/adrUpdate';
+import { parseAdrUpdateResponse } from '../domain/adrUpdate';
 import { PROVIDER_GROUP_META } from '../utils/llmModels';
 import { isCloudPhiConfirmNeeded } from '../utils/phiMask';
 

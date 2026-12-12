@@ -39,7 +39,8 @@ function importsDocumentStorage(node) {
 export function checkBoundaries(filename, source) {
   const file = filename.replaceAll('\\', '/');
   if (!file.startsWith('src/') || file.startsWith('src/__tests__/')) return [];
-  const domain = /^src\/(utils|types|constants|data)\//.test(file);
+  const domain = /^src\/(utils|types|constants|data|domain)\//.test(file);
+  const domainLayer = file.startsWith('src/domain/');
   const workspace = file.startsWith('src/workspace/');
   const bridge = file === 'src/services/tauriBridge.ts';
   const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
@@ -56,6 +57,7 @@ export function checkBoundaries(filename, source) {
     const uiTarget = /^src\/(?:components(?:\/|$)|(?:App|main)(?:\.|$))/.test(resolved);
     let reason;
     if (!bridge && target.startsWith('@tauri-apps/')) reason = 'Tauri runtime imports belong in src/services/tauriBridge.ts';
+    else if (domainLayer && /^react(?:-dom)?(?:\/|$)/.test(resolved)) reason = 'Domain modules must stay free of React';
     else if (domain && (uiTarget || /^src\/(services|workspace)(\/|$)/.test(resolved))) reason = 'Domain runtime imports must not depend on UI, workspace or services';
     else if (workspace && uiTarget) reason = 'Workspace modules must be independent from the application shell and UI components';
     else if (file !== 'src/workspace/useCaseWorkspace.ts' && /^src\/services\/tauriBridge(?:\.[cm]?[jt]s)?$/.test(resolved) && importsDocumentStorage(node)) {

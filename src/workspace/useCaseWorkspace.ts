@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createBlankCase } from '../data/seedCases';
 import { deleteCaseSafe, destroyNativeWindowSafe, getUnsavedCaseIds, listenNativeCloseSafe, saveCaseSafe } from '../services/tauriBridge';
 import type { AdrCase } from '../types/adr';
-import { getDerivedDrug, getDerivedSeverityRank, isPlaceholderText } from '../utils/adrUpdate';
+import { getDerivedDrug, getDerivedSeverityRank, isPlaceholderText } from '../domain/adrUpdate';
 
 interface CaseWorkspaceOptions {
   autosaveOn: boolean;

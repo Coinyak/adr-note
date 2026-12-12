@@ -6,7 +6,7 @@ import {
   getDerivedDrug,
   getDerivedSeverityRank,
   isPlaceholderText,
-} from '../utils/adrUpdate';
+} from '../domain/adrUpdate';
 
 interface HomeLibraryProps {
   cases: AdrCase[];

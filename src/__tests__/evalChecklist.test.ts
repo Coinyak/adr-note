@@ -14,7 +14,7 @@ import {
   shortCtcaeLabel,
   shortNaranjoScore,
   shortWhoLabel,
-} from '../utils/evalChecklist';
+} from '../domain/evalChecklist';
 
 function adrRow(over: Partial<AdrRow>): AdrRow {
   return {

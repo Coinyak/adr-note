@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import type { ParseAdrUpdateResult } from '../utils/adrUpdate';
+import type { ParseAdrUpdateResult } from '../domain/adrUpdate';
 import { prepareChatReport } from '../workspace/chatReport';
 import { applyReviewResponse } from '../workspace/reviewResult';
 import { buildPairEvalsForCase, drugNameMatches } from '../workspace/pairEvaluation';

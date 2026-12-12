@@ -5,7 +5,7 @@ import { ChatMarkdown } from '../components/ChatMarkdown';
 import { createBlankCase } from '../data/seedCases';
 import * as tauriBridge from '../services/tauriBridge';
 import type { AdrCase, EvaluationProfile, LiteratureItem } from '../types/adr';
-import { buildDefaultKorItems, deriveClinicalFacts } from '../utils/evalChecklist';
+import { buildDefaultKorItems, deriveClinicalFacts } from '../domain/evalChecklist';
 
 function getMascotStatus() {
   return document.querySelector('.chat-mascot-status') as HTMLElement;

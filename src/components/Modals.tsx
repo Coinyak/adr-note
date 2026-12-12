@@ -1,4 +1,4 @@
-import { groupTimelineEvents, parseTimelineTime, timelineForDisplay } from '../utils/adrUpdate';
+import { groupTimelineEvents, parseTimelineTime, timelineForDisplay } from '../domain/adrUpdate';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   CTCAE_MEDDRA_VERSION,
@@ -82,7 +82,7 @@ import {
   getCaseNaranjoItems,
   normalizeWhoSelectValue,
   WHO_SELECT_OPTIONS,
-} from '../utils/evalChecklist';
+} from '../domain/evalChecklist';
 
 export type SettingsMode = 'card' | 'detailed';
 export type SettingsTab = 'ai' | 'medicalApi' | 'report' | 'uiux' | 'ref' | 'mcp' | 'update';

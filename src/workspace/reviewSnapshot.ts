@@ -1,9 +1,9 @@
 import { continuedActionState } from './clarificationApply';
 import { clarificationCoverageFingerprint, deriveDateGapQuestions, mergeDerivedClarifications, normalizeClarificationQuestions, reconcileClarificationsForDocumentChange } from './clarification';
 import type { AdrCase, EditQuestionItem } from '../types/adr';
-import { computeReviewHash } from '../utils/adrUpdate';
+import { computeReviewHash } from '../domain/adrUpdate';
 import { getTodayIsoLocal } from '../utils/dateValidation';
-import { deriveDechallengeImproved } from '../utils/evalChecklist';
+import { deriveDechallengeImproved } from '../domain/evalChecklist';
 
 /** Capture all user-editable inputs that a review may otherwise overwrite. */
 export function captureReviewSnapshot(source: AdrCase): (current: AdrCase) => boolean {
