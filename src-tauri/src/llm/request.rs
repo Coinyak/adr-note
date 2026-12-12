@@ -8,7 +8,7 @@ use super::{
     strip_data_url_prefix, validate_provider_url, LlmChatRequest, LlmChatResponse, LlmConfig,
     ProviderKind, ProviderStatus,
 };
-use crate::clinical::phi::{mask_phi_with_extras, unmask_phi};
+use crate::clinical::phi::{mask_phi_with_terms, unmask_phi};
 use base64::Engine;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -620,7 +620,12 @@ pub async fn send_llm_chat(
     const PROMPT_SPLIT: &str = "\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n";
     let (mut masked_system, masked_user, mask_tokens) = if phi_active {
         let combined = format!("{}{PROMPT_SPLIT}{}", req.system_prompt, req.user_prompt);
-        let masked = mask_phi_with_extras(&combined, &names_ref, &extra_ref);
+        let masked = mask_phi_with_terms(
+            &combined,
+            &names_ref,
+            &extra_ref,
+            &req.structured_mask_terms,
+        );
         let (sys_part, usr_part) = masked
             .masked_text
             .split_once(PROMPT_SPLIT)
@@ -642,7 +647,13 @@ pub async fn send_llm_chat(
     let report = |message: String| {
         if let Some(channel) = &progress {
             let message = if phi_active {
-                mask_phi_with_extras(&message, &names_ref, &extra_ref).masked_text
+                mask_phi_with_terms(
+                    &message,
+                    &names_ref,
+                    &extra_ref,
+                    &req.structured_mask_terms,
+                )
+                .masked_text
             } else {
                 message
             };

@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'vitest';
+import phiFixture from '../../src-tauri/tests/fixtures/phi-cases.json';
 import {
   collectPatientNames,
+  collectStructuredPhiTerms,
   isCloudPhiConfirmNeeded,
   previewPhiMaskLocal,
   unmaskPhiLocal,
@@ -142,6 +144,77 @@ describe('phiMask offline de-identification', () => {
     const masked = previewPhiMaskLocal(promptLines, []);
     expect(masked.maskedText).toBe(promptLines);
     expect(masked.items).toEqual([]);
+  });
+
+  test('collects structured identifiers separately from manual words and includes the title in name collection', () => {
+    const c = {
+      ...createBlankCase(),
+      title: '환자명: 이서연',
+      regNo: 'AB123456',
+      meta: [
+        { k: '생년월일', v: '1970-01-01' },
+        { k: '주소', v: '서울시 합성구 123' },
+        { k: '연락처', v: '010-1234-5678' },
+        { k: '보고자', v: '김지훈' },
+        { k: '환자나이', v: '65' },
+      ],
+    };
+    expect(collectStructuredPhiTerms(c)).toEqual([
+      { category: 'reg', value: 'AB123456' },
+      { category: 'dob', value: '1970-01-01' },
+      { category: 'address', value: '서울시 합성구 123' },
+      { category: 'phone', value: '010-1234-5678' },
+      { category: 'reporter', value: '김지훈' },
+    ]);
+    expect(collectPatientNames(c, '')).toContain('이서연');
+  });
+
+  test('shared synthetic PHI cases match the same shape in the offline TS engine', () => {
+    type FixtureCase = {
+      name: string;
+      text: string;
+      patientNames: string[];
+      extraTerms: string[];
+      structuredTerms: Array<{ category: 'reg' | 'dob' | 'phone' | 'address' | 'reporter'; value: string }>;
+      expectedShape: string;
+      mustNotContain: string[];
+      mustContain: string[];
+      restore: boolean;
+    };
+    const fixture = phiFixture as unknown as { cases: FixtureCase[] };
+    const categoryLabels: Record<string, string> = {
+      patient: 'PATIENT',
+      reporter: 'REPORTER',
+      rrn: 'RRN',
+      reg: 'REG',
+      dob: 'DOB',
+      phone: 'PHONE',
+      email: 'EMAIL',
+      address: 'ADDRESS',
+      custom: 'MASK',
+    };
+    for (const item of fixture.cases) {
+      const result = previewPhiMaskLocal(
+        item.text,
+        item.patientNames,
+        item.extraTerms,
+        item.structuredTerms,
+      );
+      let shape = result.maskedText;
+      for (const masked of result.items) {
+        shape = shape.split(masked.token).join(`[${categoryLabels[String(masked.category)] ?? String(masked.category)}]`);
+      }
+      expect(shape, item.name).toBe(item.expectedShape);
+      for (const leaked of item.mustNotContain) {
+        expect(result.maskedText, `${item.name}: leaked ${leaked}`).not.toContain(leaked);
+      }
+      for (const kept of item.mustContain) {
+        expect(result.maskedText, `${item.name}: missing ${kept}`).toContain(kept);
+      }
+      if (item.restore) {
+        expect(unmaskPhiLocal(result.maskedText, result.tokens), item.name).toBe(item.text);
+      }
+    }
   });
 
   test('masks labeled English patient/reporter names while preserving generic/clinical phrases', () => {

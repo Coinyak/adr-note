@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { sendLlmChatSafe } from '../services/tauriBridge';
-import type { LlmConfig, ProviderStatus } from '../types/adr';
+import type { LlmConfig, ProviderStatus, StructuredPhiTerm } from '../types/adr';
 import { parseAdrUpdateResponse } from '../utils/adrUpdate';
 import { PROVIDER_GROUP_META } from '../utils/llmModels';
 import {
@@ -24,6 +24,7 @@ export interface PendingPhiConfirm {
   text: string;
   patientNames: string[];
   imagesBase64?: string[];
+  structuredMaskTerms?: StructuredPhiTerm[];
   initialExtraTerms?: string[];
 }
 
@@ -32,6 +33,7 @@ export interface PhiConfirmationRequest {
   previewText: string;
   patientNames: string[];
   imagesBase64?: string[];
+  structuredMaskTerms?: StructuredPhiTerm[];
   /** Terms already approved in this request; shown as editable chips. */
   initialExtraTerms?: string[];
   /** Actual recipient label, e.g. "OpenAI · gpt-6.2-sol". */
@@ -45,6 +47,7 @@ export interface AdrJsonRetryOptions {
   userPrompt: string;
   patientNames: string[];
   imagesBase64?: string[];
+  structuredMaskTerms?: StructuredPhiTerm[];
   proofread?: boolean;
   signal?: AbortSignal;
   onProgress?: (message: string) => void;
@@ -127,6 +130,7 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
         text: opts.previewText,
         patientNames: opts.patientNames,
         imagesBase64: opts.imagesBase64,
+        structuredMaskTerms: opts.structuredMaskTerms,
         initialExtraTerms: opts.initialExtraTerms,
       });
     });
@@ -143,6 +147,7 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
           previewText: `${opts.userPrompt}\n\n${opts.systemPrompt}`,
           patientNames: opts.patientNames,
           imagesBase64: finalImages,
+          structuredMaskTerms: opts.structuredMaskTerms,
           signal: opts.signal,
         })
       : { proceed: true as const, extraMaskTerms: [] as string[] };
@@ -168,6 +173,7 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
       requestPhiConfirmation: requestPhiConfirmationIfNeeded,
       actionLabel,
       patientNames: opts.patientNames,
+      structuredMaskTerms: opts.structuredMaskTerms,
       signal: opts.signal,
       seed: approvedProvider ? { provider: approvedProvider, decision: phiDecision } : undefined,
       initialExtraMaskTerms: extraMaskTerms,
@@ -181,6 +187,7 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
       userPrompt: opts.userPrompt,
       patientNames: opts.patientNames,
       extraMaskTerms,
+      structuredMaskTerms: opts.structuredMaskTerms,
       imagesBase64: finalImages,
       allowCloudImages,
       authorizeAttempt,
@@ -201,6 +208,7 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
       userPrompt: opts.userPrompt,
       patientNames: opts.patientNames,
       extraMaskTerms,
+      structuredMaskTerms: opts.structuredMaskTerms,
       imagesBase64: finalImages,
       allowCloudImages,
       authorizeAttempt,

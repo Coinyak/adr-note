@@ -19,6 +19,7 @@ import {
 } from '../utils/opinionStyle';
 import {
   collectPatientNames,
+  collectStructuredPhiTerms,
   isCloudPhiConfirmNeeded,
   resolvePhiApprovalProvider,
 } from '../utils/phiMask';
@@ -354,12 +355,14 @@ export function useOpinionStyleRules({
         afterOpinion,
         drugNames: snap.suspectRows.map((r) => r.drug).filter(Boolean),
       });
+      const structuredMaskTerms = collectStructuredPhiTerms(snap);
       const phiDecision = isCloudPhiConfirmNeeded(llmConfig, providerStatuses, false)
         ? await requestPhiConfirmationIfNeeded({
             actionLabel: '규칙 후보 AI 제안',
             previewText: `${prompt.user}\n\n${prompt.system}`,
             patientNames,
             imagesBase64: [],
+            structuredMaskTerms,
           })
         : { proceed: true as const, extraMaskTerms: [] as string[] };
       if (!phiDecision.proceed) {
@@ -371,6 +374,7 @@ export function useOpinionStyleRules({
         requestPhiConfirmation: requestPhiConfirmationIfNeeded,
         actionLabel: '규칙 후보 AI 제안',
         patientNames,
+        structuredMaskTerms,
         seed: approvedProvider ? { provider: approvedProvider, decision: phiDecision } : undefined,
         initialExtraMaskTerms: phiDecision.extraMaskTerms,
         initialImagesBase64: [],
@@ -382,6 +386,7 @@ export function useOpinionStyleRules({
         userPrompt: prompt.user,
         patientNames,
         extraMaskTerms: phiDecision.extraMaskTerms,
+        structuredMaskTerms,
         imagesBase64: [],
         allowCloudImages: Boolean(phiDecision.allowCloudImages),
         authorizeAttempt,
@@ -431,12 +436,14 @@ export function useOpinionStyleRules({
         existingCriteria: params.existingCriteria,
         existingStyleRules: params.existingStyleRules,
       });
+      const structuredMaskTerms = collectStructuredPhiTerms(snap);
       const phiDecision = isCloudPhiConfirmNeeded(llmConfig, providerStatuses, false)
         ? await requestPhiConfirmationIfNeeded({
             actionLabel: '긴 글 규칙 후보 추출',
             previewText: `${prompt.user}\n\n${prompt.system}`,
             patientNames,
             imagesBase64: [],
+            structuredMaskTerms,
             signal: params.signal,
           })
         : { proceed: true as const, extraMaskTerms: [] as string[] };
@@ -449,6 +456,7 @@ export function useOpinionStyleRules({
         requestPhiConfirmation: requestPhiConfirmationIfNeeded,
         actionLabel: '긴 글 규칙 후보 추출',
         patientNames,
+        structuredMaskTerms,
         signal: params.signal,
         seed: approvedProvider ? { provider: approvedProvider, decision: phiDecision } : undefined,
         initialExtraMaskTerms: phiDecision.extraMaskTerms,
@@ -461,6 +469,7 @@ export function useOpinionStyleRules({
         userPrompt: prompt.user,
         patientNames,
         extraMaskTerms: phiDecision.extraMaskTerms,
+        structuredMaskTerms,
         imagesBase64: [],
         allowCloudImages: Boolean(phiDecision.allowCloudImages),
         authorizeAttempt,

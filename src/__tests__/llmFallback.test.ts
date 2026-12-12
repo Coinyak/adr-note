@@ -24,6 +24,25 @@ describe('AI 자동 전환', () => {
 
   afterEach(() => { mockInvoke.mockReset(); delete (window as any).__TAURI_INTERNALS__; });
 
+  test('구조화 식별값을 수동 추가 단어와 별도 필드로 Tauri 요청에 전달한다', async () => {
+    (window as any).__TAURI_INTERNALS__ = {};
+    const structuredMaskTerms = [{ category: 'reg' as const, value: 'AB123456' }];
+    mockInvoke.mockImplementation(async (cmd, args) => {
+      if (cmd === 'send_llm_chat_cmd') {
+        expect(args.request.extraMaskTerms).toEqual(['수동단어']);
+        expect(args.request.structuredMaskTerms).toEqual(structuredMaskTerms);
+        return { reply: '응답', providerUsed: 'OpenAiApi', phiMasked: true };
+      }
+      return undefined;
+    });
+    const result = await sendLlmChatSafe({
+      ...request,
+      extraMaskTerms: ['수동단어'],
+      structuredMaskTerms,
+    });
+    expect(result.ok).toBe(true);
+  });
+
   test('자동 선택 시 이전 제공자의 모델 대신 감지된 모델을 사용한다', async () => {
     (window as any).__TAURI_INTERNALS__ = {};
     mockInvoke.mockImplementation(async (cmd, args) => {

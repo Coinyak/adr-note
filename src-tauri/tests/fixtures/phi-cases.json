@@ -1,0 +1,136 @@
+{
+  "cases": [
+    {
+      "name": "structured registration number attached to a longer identifier",
+      "text": "등록번호 AB123456 / IDAB123456",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        { "category": "reg", "value": "AB123456" }
+      ],
+      "expectedShape": "등록번호 [REG] / ID[REG]",
+      "mustNotContain": ["AB123456"],
+      "mustContain": ["ID"],
+      "restore": true
+    },
+    {
+      "name": "manual extra word keeps the ASCII word boundary",
+      "text": "등록번호 AB123456 / IDAB123456",
+      "patientNames": [],
+      "extraTerms": ["AB123456"],
+      "structuredTerms": [],
+      "expectedShape": "등록번호 [MASK] / IDAB123456",
+      "mustNotContain": ["등록번호 AB123456"],
+      "mustContain": ["IDAB123456"],
+      "restore": true
+    },
+    {
+      "name": "full-width RRN is masked and restored in its original notation",
+      "text": "주민번호 ９００１０１-５１２３４５６",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주민번호 [RRN]",
+      "mustNotContain": ["９００１０１-５１２３４５６"],
+      "mustContain": [],
+      "restore": true
+    },
+    {
+      "name": "DOB label is masked while the same value as a medication date is preserved",
+      "text": "생년월일: 1970-01-01\n투약일: 1970-01-01",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        { "category": "dob", "value": "1970-01-01" }
+      ],
+      "expectedShape": "생년월일: [DOB]\n투약일: 1970-01-01",
+      "mustNotContain": ["생년월일: 1970-01-01"],
+      "mustContain": ["투약일: 1970-01-01"],
+      "restore": true
+    },
+    {
+      "name": "registration number equal to a PMID or ISSN value preserves the literature number",
+      "text": "등록번호: 12345678\nPMID: 12345678\nISSN 1234-5678",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        { "category": "reg", "value": "12345678" }
+      ],
+      "expectedShape": "등록번호: [REG]\nPMID: 12345678\nISSN 1234-5678",
+      "mustNotContain": ["등록번호: 12345678"],
+      "mustContain": ["PMID: 12345678", "ISSN 1234-5678"],
+      "restore": true
+    },
+    {
+      "name": "short registration number is masked only at its label, not at a matching dose",
+      "text": "등록번호: 1000\n용량 1000 mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        { "category": "reg", "value": "1000" }
+      ],
+      "expectedShape": "등록번호: [REG]\n용량 1000 mg",
+      "mustNotContain": ["등록번호: 1000"],
+      "mustContain": ["용량 1000 mg"],
+      "restore": true
+    },
+    {
+      "name": "existing token in the source text is not reused",
+      "text": "원문 [MASK_1], 등록번호 AB123456",
+      "patientNames": [],
+      "extraTerms": ["AB123456"],
+      "structuredTerms": [],
+      "expectedShape": "원문 [MASK_1], 등록번호 [MASK]",
+      "mustNotContain": [],
+      "mustContain": ["[MASK_1]", "[MASK_2]"],
+      "restore": true
+    },
+    {
+      "name": "spaced and abbreviated registration-number labels",
+      "text": "수진번호: 12345678\n등록 번호 1234-5678\nChart No: A1234567",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "수진번호: [REG]\n등록 번호 [REG]\nChart No: [REG]",
+      "mustNotContain": ["12345678", "1234-5678", "A1234567"],
+      "mustContain": [],
+      "restore": true
+    },
+    {
+      "name": "structured address and phone on the same line do not swallow the next field",
+      "text": "주소: 서울시 합성구 123 연락처 010-1234-5678",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        { "category": "address", "value": "서울시 합성구 123" },
+        { "category": "phone", "value": "010-1234-5678" }
+      ],
+      "expectedShape": "주소: [ADDRESS] 연락처 [PHONE]",
+      "mustNotContain": ["서울시 합성구 123", "010-1234-5678"],
+      "mustContain": ["연락처"],
+      "restore": true
+    },
+    {
+      "name": "country-code, parenthesized-area and 050 phone variants",
+      "text": "연락처 +82 10-1234-5678, (02) 1234-5678, 050-1234-5678",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "연락처 [PHONE], [PHONE], [PHONE]",
+      "mustNotContain": ["+82 10-1234-5678", "(02) 1234-5678", "050-1234-5678"],
+      "mustContain": [],
+      "restore": true
+    },
+    {
+      "name": "guardian and English name labels",
+      "text": "보호자: Jane Doe\n환자명: 김철수\nGuardian: John Smith",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "보호자: [PATIENT]\n환자명: [PATIENT]\nGuardian: [PATIENT]",
+      "mustNotContain": ["Jane Doe", "김철수", "John Smith"],
+      "mustContain": [],
+      "restore": true
+    }
+  ]
+}

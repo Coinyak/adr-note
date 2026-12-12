@@ -150,6 +150,8 @@ pub struct LlmChatRequest {
     pub patient_names: Vec<String>,
     #[serde(default)]
     pub extra_mask_terms: Vec<String>,
+    #[serde(default)]
+    pub structured_mask_terms: Vec<crate::clinical::phi::StructuredPhiTerm>,
     pub images_base64: Vec<String>,
     #[serde(default)]
     pub proofread: bool,
@@ -932,6 +934,7 @@ mod tests {
             user_prompt: "usr".into(),
             patient_names: vec![],
             extra_mask_terms: vec![],
+            structured_mask_terms: vec![],
             images_base64: vec!["iVBORw0KGgo=".into()],
             proofread: false,
             allow_cloud_images: false,
@@ -962,6 +965,7 @@ mod tests {
             user_prompt: "usr".into(),
             patient_names: vec![],
             extra_mask_terms: vec![],
+            structured_mask_terms: vec![],
             images_base64: vec!["iVBORw0KGgo=".into()],
             proofread: false,
             allow_cloud_images: false,
