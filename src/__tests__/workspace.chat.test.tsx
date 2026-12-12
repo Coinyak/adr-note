@@ -8,6 +8,13 @@ import { ChatMarkdown } from '../components/ChatMarkdown';
 
 import { getMascotStatus, getTopPolicySelect, openNewBlankInEditor, loadSamplesAndOpenFirstFromHome, openReportSettingsFromHeader, installWorkspaceTestHooks } from './support/workspaceTestHarness';
 
+async function flushChatSend() {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
 describe('ADR Note workspace & home library integration', { timeout: 15000 }, () => {
   installWorkspaceTestHooks();
 
@@ -170,6 +177,8 @@ test('오래 걸리는 AI 요청의 경과 시간과 중단 안내를 표시한�
       act(() => { vi.advanceTimersByTime(31_000); });
       expect(getMascotStatus()).toHaveTextContent('0분 31초');
       expect(getMascotStatus()).toHaveTextContent('필요하면 작업을 중단할 수 있습니다');
+      await flushChatSend();
+      expect(send).toHaveBeenCalledTimes(1);
       await act(async () => { finish({ ok: true, data: { reply: '완료', providerUsed: 'test', phiMasked: false } }); });
       expect(getMascotStatus()).toBeEmptyDOMElement();
     } finally { vi.useRealTimers(); send.mockRestore(); }
@@ -230,6 +239,7 @@ test('deleting a conversation prevents a pending response from recreating it', a
       fireEvent.click(screen.getByRole('button', { name: '보내기' }));
       fireEvent.click(screen.getByRole('button', { name: '이전 대화' }));
       fireEvent.click(within(screen.getByTestId('chat-history-popover')).getByRole('button', { name: '합성 삭제 대화 삭제' }));
+      await flushChatSend();
       await act(async () => {
         finish({ ok: true, data: { reply: '늦은 합성 응답', providerUsed: 'test', phiMasked: false } });
       });
@@ -266,6 +276,8 @@ test('shows chatbot activity only in the conversation whose request is pending',
       fireEvent.click(screen.getByRole('button', { name: '보내기' }));
       expect(getMascotStatus()).toHaveTextContent('답변 준비 중…');
       expect(mascot).toHaveAttribute('src', '/mascot/thinking.svg');
+      await flushChatSend();
+      expect(finishReplies).toHaveLength(1);
 
       fireEvent.click(screen.getByRole('button', { name: '새 대화' }));
       expect(getMascotStatus()).toBeEmptyDOMElement();
@@ -274,6 +286,8 @@ test('shows chatbot activity only in the conversation whose request is pending',
       fireEvent.click(screen.getByRole('button', { name: '보내기' }));
       expect(getMascotStatus()).toHaveTextContent('보고서 작업 중…');
       expect(mascot).toHaveAttribute('src', '/mascot/writing.svg');
+      await flushChatSend();
+      expect(finishReplies).toHaveLength(2);
 
       await act(async () => {
         finishReplies[0]({ ok: true, data: { reply: '테스트 응답', providerUsed: 'test', phiMasked: false } });
@@ -330,6 +344,8 @@ test('animates the chatbot for document reviews and proofreading begun outside t
       fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
       expect(status).toHaveTextContent('첨삭 중…');
       expect(mascot).toHaveAttribute('src', '/mascot/writing.svg');
+      await flushChatSend();
+      expect(finishReplies.length).toBeGreaterThan(0);
 
       await act(async () => { finishReplies[0]({ ok: false, offlinePreview: false, error: '합성 연결 오류' }); });
       expect(status).toHaveTextContent('첨삭 중…');
