@@ -267,6 +267,99 @@ describe('actual PHI recipient gate integration', () => {
     await expect(request).resolves.toMatchObject({ live: { ok: true }, parsed: { ok: true } });
   });
 
+  test('asks again when a JSON format retry re-detects another initial model', async () => {
+    (window as any).__TAURI_INTERNALS__ = {};
+    let detectCount = 0;
+    mockInvoke.mockImplementation(async (cmd) => {
+      if (cmd === 'detect_providers_cmd') {
+        detectCount += 1;
+        return [{ ...gemini, models: detectCount === 1 ? ['gemini-2.5-flash'] : ['gemini-3.1-pro-preview'] }];
+      }
+      if (cmd === 'send_llm_chat_cmd') {
+        return sends().length === 1
+          ? { reply: '형식이 아닌 합성 응답', providerUsed: 'GeminiApi', phiMasked: true }
+          : okReply;
+      }
+      return undefined;
+    });
+    const { result } = renderHook(() => usePhiGate({
+      llmConfig: { ...baseConfig, provider: 'auto', model: '' },
+      providerStatuses: [{ ...gemini, models: [] }],
+    }));
+
+    let request!: ReturnType<typeof result.current.callAiWithAdrJsonRetry>;
+    act(() => {
+      request = result.current.callAiWithAdrJsonRetry({
+        systemPrompt: '합성 시스템',
+        userPrompt: '합성 요청',
+        patientNames: [],
+        injectStreamReviewBrief: true,
+      });
+    });
+
+    await waitFor(() => expect(result.current.pendingPhiConfirm).not.toBeNull());
+    expect(result.current.pendingPhiConfirm?.providerLabel).toContain('기본 모델');
+    await act(async () => {
+      result.current.resolvePhiConfirmation({ proceed: true, extraMaskTerms: [] });
+    });
+
+    await waitFor(() => expect(result.current.pendingPhiConfirm).not.toBeNull());
+    expect(result.current.pendingPhiConfirm?.providerLabel).toContain('gemini-3.1-pro-preview');
+    expect(sends()).toHaveLength(1);
+
+    await act(async () => {
+      result.current.resolvePhiConfirmation({ proceed: true, extraMaskTerms: [] });
+      await request;
+    });
+    expect(sends()).toHaveLength(2);
+    expect(sends()[1]?.config.model).toBe('gemini-3.1-pro-preview');
+    await expect(request).resolves.toMatchObject({ live: { ok: true }, parsed: { ok: true } });
+  });
+
+  test('a cancelled JSON format retry keeps phiCancelled instead of returning the first reply', async () => {
+    (window as any).__TAURI_INTERNALS__ = {};
+    let detectCount = 0;
+    mockInvoke.mockImplementation(async (cmd) => {
+      if (cmd === 'detect_providers_cmd') {
+        detectCount += 1;
+        return [{ ...gemini, models: detectCount === 1 ? ['gemini-2.5-flash'] : ['gemini-3.1-pro-preview'] }];
+      }
+      if (cmd === 'send_llm_chat_cmd') {
+        return { reply: '형식이 아닌 합성 응답', providerUsed: 'GeminiApi', phiMasked: true };
+      }
+      return undefined;
+    });
+    const { result } = renderHook(() => usePhiGate({
+      llmConfig: { ...baseConfig, provider: 'auto', model: '' },
+      providerStatuses: [{ ...gemini, models: [] }],
+    }));
+
+    let request!: ReturnType<typeof result.current.callAiWithAdrJsonRetry>;
+    act(() => {
+      request = result.current.callAiWithAdrJsonRetry({
+        systemPrompt: '합성 시스템',
+        userPrompt: '합성 요청',
+        patientNames: [],
+        injectStreamReviewBrief: true,
+      });
+    });
+
+    await waitFor(() => expect(result.current.pendingPhiConfirm).not.toBeNull());
+    await act(async () => {
+      result.current.resolvePhiConfirmation({ proceed: true, extraMaskTerms: [] });
+    });
+
+    await waitFor(() => expect(result.current.pendingPhiConfirm).not.toBeNull());
+    expect(sends()).toHaveLength(1);
+    await act(async () => {
+      result.current.resolvePhiConfirmation({ proceed: false, extraMaskTerms: [] });
+      await request;
+    });
+
+    expect(sends()).toHaveLength(1);
+    await expect(request).resolves.toMatchObject({ live: { ok: false, phiCancelled: true }, parsed: null });
+  });
+
   test('does not fall back after a local 401', async () => {
     (window as any).__TAURI_INTERNALS__ = {};
     mockInvoke.mockImplementation(async (cmd, args) => {
