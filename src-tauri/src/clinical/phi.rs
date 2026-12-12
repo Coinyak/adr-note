@@ -73,7 +73,10 @@ static RE_LABELED_MRN: LazyLock<Regex> = LazyLock::new(|| {
 });
 static RE_STANDALONE_REG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{4}-\d{4}").unwrap());
 static RE_LABELED_ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(?:주소|거주지|Address)[ \t]*[:：=][ \t]*([^\n]*)").unwrap()
+    Regex::new(r"(?i)(?:주소|거주지|Address)[ \t]*[:：=][ \t]*").unwrap()
+});
+static RE_NEXT_ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:[ \t]*[/,;|][ \t]*|[ \t]+)(?:주소|거주지|Address)[ \t]*[:：=]").unwrap()
 });
 static RE_LABELED_PATIENT_EXPLICIT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?:Patient\s*Name|환자\s*이름|환자\s*(?:성명|명)|성명|보호자\s*(?:명|성명|이름)?|Guardian(?:\s*Name)?)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})").unwrap()
@@ -687,15 +690,26 @@ impl MaskState {
         let snapshot = self.masked.clone();
         let normalized = NormalizedText::new(&snapshot);
         let mut ranges = Vec::new();
-        for caps in RE_LABELED_ADDRESS.captures_iter(&normalized.text) {
-            let Some(found) = caps.get(1) else { continue };
-            let captured = found.as_str();
-            let cut = RE_NEXT_FIELD.find(captured).map_or(captured.len(), |m| m.start());
-            let full_address = &captured[..cut];
+        // Match only the label. Capturing to the end of the line would hide
+        // every later label on that line from a global scan.
+        for found in RE_LABELED_ADDRESS.find_iter(&normalized.text) {
+            let value_start = found.end();
+            let line_end = normalized.text[value_start..]
+                .find('\n')
+                .map_or(normalized.text.len(), |offset| value_start + offset);
+            let rest = &normalized.text[value_start..line_end];
+            let cut = RE_NEXT_FIELD
+                .find(rest)
+                .map(|m| m.start())
+                .into_iter()
+                .chain(RE_NEXT_ADDRESS.find(rest).map(|m| m.start()))
+                .min()
+                .unwrap_or(rest.len());
+            let full_address = &rest[..cut];
             if full_address.trim().is_empty() {
                 continue;
             }
-            let base_char = normalized.text[..found.start()].chars().count();
+            let base_char = normalized.text[..value_start].chars().count();
             // The metadata value may already contain a token. Keep the token and
             // mask each remaining fragment so a building or unit number after a
             // known address is not left in the request body.
@@ -1078,6 +1092,88 @@ mod tests {
         assert!(result.masked_text.contains("/ 투약량: 50mg"));
         assert_eq!(unmask_phi(&result.masked_text, &result.tokens), combined);
     }
+
+    #[test]
+    fn same_line_address_labels_keep_delimiters_and_restore() {
+        let cases = [
+            (
+                "slashes",
+                "주소: 가상시 합성로 12 / 연락처: 010-0000-0000 / 거주지: 모의시 예제로 34 101동 202호 / 투약량: 50mg",
+            ),
+            (
+                "commas",
+                "주소: 가상시 합성로 12, 연락처: 010-0000-0000, 거주지: 모의시 예제로 34 101동 202호, 투약량: 50mg",
+            ),
+            (
+                "semicolons",
+                "주소: 가상시 합성로 12; 연락처: 010-0000-0000; 거주지: 모의시 예제로 34 101동 202호; 투약량: 50mg",
+            ),
+            (
+                "vertical bars",
+                "주소: 가상시 합성로 12 | 연락처: 010-0000-0000 | 거주지: 모의시 예제로 34 101동 202호 | 투약량: 50mg",
+            ),
+            (
+                "slashes without spaces",
+                "주소: 가상시 합성로 12/연락처: 010-0000-0000/거주지: 모의시 예제로 34 101동 202호/투약량: 50mg",
+            ),
+            (
+                "a newline and a second address on the same line",
+                "주소: 가상시 합성로 12\n연락처: 010-0000-0000 / 거주지: 모의시 예제로 34 101동 202호 / 투약량: 50mg",
+            ),
+        ];
+        for (label, text) in cases {
+            let result = mask_phi_with_terms(text, &[], &[], &[]);
+            for leaked in [
+                "가상시",
+                "합성로",
+                "모의시",
+                "예제로",
+                "101동",
+                "202호",
+                "010-0000-0000",
+            ] {
+                assert!(
+                    !result.masked_text.contains(leaked),
+                    "{label}: leaked {leaked} in {}",
+                    result.masked_text
+                );
+            }
+            assert_eq!(
+                result.masked_text.matches("[ADDRESS_").count(),
+                2,
+                "{label}: {}",
+                result.masked_text
+            );
+            assert!(
+                result.masked_text.contains("투약량: 50mg"),
+                "{label}: missing dose in {}",
+                result.masked_text
+            );
+            assert_eq!(unmask_phi(&result.masked_text, &result.tokens), text, "{label}");
+        }
+    }
+
+    #[test]
+    fn same_line_address_labels_survive_a_combined_prompt_body() {
+        let combined = concat!(
+            "보고서 작성",
+            "\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n",
+            "주소: 가상시 합성로 12 / 비고: 전달 / 거주지: 모의시 예제로 34 １０１동 ２０２호 / 투약량: 50mg"
+        );
+        let result = mask_phi_with_terms(combined, &[], &[], &[]);
+        for leaked in ["가상시", "모의시", "예제로", "１０１동", "２０２호"] {
+            assert!(
+                !result.masked_text.contains(leaked),
+                "leaked {leaked} in {}",
+                result.masked_text
+            );
+        }
+        assert!(result.masked_text.contains("\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n"));
+        assert!(result.masked_text.contains(" / 비고: 전달"));
+        assert!(result.masked_text.contains(" / 투약량: 50mg"));
+        assert_eq!(unmask_phi(&result.masked_text, &result.tokens), combined);
+    }
+
 
     #[test]
     fn masks_and_restores_patient_names_and_reg_numbers() {

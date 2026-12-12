@@ -839,6 +839,138 @@
         " 연락처 "
       ],
       "restore": true
+    },
+    {
+      "name": "a phone between two address labels does not hide the second label from the scanner",
+      "text": "주소: 가상시 합성로 12 / 연락처: 010-0000-0000 / 거주지: 모의시 예제로 34 101동 202호 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS] / 연락처: [PHONE] / 거주지: [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "모의시",
+        "예제로",
+        "101동",
+        "202호",
+        "010-0000-0000"
+      ],
+      "mustContain": [
+        " / 연락처: ",
+        " / 거주지: ",
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "a second known address on the same line does not leave a building number behind",
+      "text": "주소: 가상시 합성로 12 / 연락처: 010-0000-0000 / 거주지: 모의시 예제로 34 101동 202호 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        {
+          "category": "address",
+          "value": "가상시 합성로 12"
+        },
+        {
+          "category": "address",
+          "value": "모의시 예제로 34"
+        }
+      ],
+      "expectedShape": "주소: [ADDRESS] / 연락처: [PHONE] / 거주지: [ADDRESS] [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "모의시",
+        "예제로",
+        "101동",
+        "202호",
+        "010-0000-0000"
+      ],
+      "mustContain": [
+        " / 연락처: ",
+        " / 거주지: ",
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "a dose followed by another address on one line keeps the dose and masks both addresses",
+      "text": "주소: 가상시 합성로 12 / 투약량: 50mg / 주소: 모의시 예제로 34 101동 202호",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS] / 투약량: 50mg / 주소: [ADDRESS]",
+      "mustNotContain": [
+        "가상시",
+        "모의시",
+        "예제로",
+        "101동",
+        "202호"
+      ],
+      "mustContain": [
+        " / 투약량: 50mg / 주소: "
+      ],
+      "restore": true
+    },
+    {
+      "name": "the combined prompt keeps its role separator and protects the second address after a note",
+      "text": "보고서 작성\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n주소: 가상시 합성로 12 / 비고: 전달 / 거주지: 모의시 예제로 34 101동 202호",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "보고서 작성\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n주소: [ADDRESS] / 비고: 전달 / 거주지: [ADDRESS]",
+      "mustNotContain": [
+        "가상시",
+        "모의시",
+        "예제로",
+        "101동",
+        "202호"
+      ],
+      "mustContain": [
+        "보고서 작성\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n",
+        " / 비고: 전달 / 거주지: "
+      ],
+      "restore": true
+    },
+    {
+      "name": "control with the second address on its own line",
+      "text": "주소: 가상시 합성로 12 / 연락처: 010-0000-0000\n거주지: 모의시 예제로 34 101동 202호 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS] / 연락처: [PHONE]\n거주지: [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "모의시",
+        "예제로",
+        "101동",
+        "202호",
+        "010-0000-0000"
+      ],
+      "mustContain": [
+        " / 연락처: ",
+        "\n거주지: ",
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "control with no second address after the phone",
+      "text": "주소: 가상시 합성로 12 / 연락처: 010-0000-0000 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS] / 연락처: [PHONE] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시",
+        "합성로",
+        "010-0000-0000"
+      ],
+      "mustContain": [
+        " / 연락처: ",
+        " / 투약량: 50mg"
+      ],
+      "restore": true
     }
   ]
 }
