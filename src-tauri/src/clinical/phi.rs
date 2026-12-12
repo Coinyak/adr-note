@@ -990,6 +990,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn past_case_markers_remain_when_current_case_has_no_structured_terms() {
+        // Characterization for H13 C1: the current case metadata cannot mask
+        // identifiers that exist only in the stored past-case examples.
+        let text = "[사용자의 과거 작성 예시]\nPAST_TITLE_A1\nPAST_EMR_B2\nPAST_DETAIL_C3\nPAST_EVAL_D4";
+        let result = mask_phi_with_terms(text, &[], &[], &[]);
+        for marker in ["PAST_TITLE_A1", "PAST_EMR_B2", "PAST_DETAIL_C3", "PAST_EVAL_D4"] {
+            assert!(result.masked_text.contains(marker), "missing {marker}");
+        }
+    }
+
+    #[test]
     fn shared_phi_fixture_matches_rust_shape() {
         let fixture: serde_json::Value = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
