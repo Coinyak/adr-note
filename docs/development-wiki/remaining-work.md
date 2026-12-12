@@ -186,6 +186,7 @@ Rust 마스킹 자체는 적용되므로 무마스킹 전송은 아니다. 하�
 - 이름 값에서 괄호·연령·성별 표기를 제거한 핵심 이름도 함께 등록
 - 띄어 쓴 이름 변형도 함께 등록
 - 수집한 값을 확인창 여부와 관계없이 항상 마스킹 경로에 전달 (단, `extraMaskTerms` 전달 경로가 현재 확인창 상태와 무관하게 동작하는지는 미검증이다. Phase 0에서 먼저 확인한다)
+- 구조화 값의 치환 경계 처리: 영문+숫자 형태의 `regNo`는 현재 `extraMaskTerms` 치환이 ASCII 단어 경계 검사를 써서(`phiMask.ts`의 `recordMasked`), 더 긴 식별값 안에 붙어 있으면 가려지지 않는다. 값 전달만으로는 부족하므로 구조화 값에 맞는 경계 처리와 합성 회귀 사례를 함께 넣는다. 최소 길이·형식 가드는 유지한다. (CodeRabbit PR #97 지적, 코드 확인 완료)
 
 ### 2단계 — 라벨 패턴 확장
 
@@ -307,6 +308,7 @@ H21 본체는 `request.rs:357-362`다. `gemini-3-pro`로 시작하는 모델에�
    - 이미 effective provider/model이 계산돼 있어 조건 추가는 5~10줄 수준이다.
    - Antigravity 보정과 같은 자리, 같은 방식이라 구조 변경이 없다.
    - 단, provider가 `auto`이면 배너 계산이 Antigravity 분기로 빠지므로, 보정을 양쪽 분기에 넣어야 하는지 Phase 0에서 확인한다. 이 경우 규모 추정은 조금 늘어난다.
+   - 폴백 착지 시 배너 갱신도 함께 넣는다. 배너 모델·강도는 `startMascotWork`(`useAiWorkflow.ts:262-279`)가 시작 시점에 한 번 저장하고 폴백 중에는 갱신하지 않으므로, 매핑 보정만으로는 폴백 후 배너가 이전 모델 기준으로 남는다. 폴백 시 실제 모델·강도를 배너에 전달하는 변경과 테스트를 포함한다. (CodeRabbit PR #97 지적, 코드 확인 완료)
 2. `ChatPane`에서 현재 모델이 Gemini 3 Pro일 때 medium 설명에 “이 모델에서는 높음으로 전송” 같은 조건부 문구를 넣는다.
    - 이미 `llmConfig`와 `providerStatuses`를 props로 받고 있다.
    - 약 5~15줄 수준이다.
@@ -353,7 +355,7 @@ H21 범위에서는 Gemini 3 Pro 보정만 넣고, 나머지는 별도 가설로
 - ~~Gemini API가 실제로 medium을 지원하지 않는지~~ → 2026-12-12 외부 문서로 확인: 3 Pro는 low·high만, medium은 Flash·3.1 Pro만. 단 Google Cloud 공식 문서 내부 모순 주의.
 - 각 CLI의 기본 effort 값
 - 저장 설정에 타입 외 값이 들어올 수 있는지
-- fallback 착지 후 진행 표시가 갱신되는지 전수 확인하지 않았다.
+- ~~fallback 착지 후 진행 표시가 갱신되는지~~ → 2026-12-12 CodeRabbit 지적 + 코드 확인: 갱신되지 않는다. 안 A에 폴백 배너 갱신을 포함했다.
 - 실제 모델 목록에서 Gemini 모델명이 어떤 형태로 들어오는지 (접두사 검사 통과 여부)
 
 ---
@@ -438,7 +440,7 @@ src/
 
 ### 8. 테스트 구조
 
-- `workspace.test.tsx` 6,509줄 → feature별 테스트 파일로 분해하고 코드 옆에 동거시킨다. 공유 setup은 `test.extend` 픽스처로.
+- `workspace.test.tsx` 6,509줄 → feature별 테스트 파일로 분해하고 코드 옆에 동거시킨다. 공유 setup은 `test.extend` 픽스처로. 단, `scripts/quality.mjs`의 quick 영역 레지스트리가 테스트 경로를 `src/__tests__/` 아래로 고정하고 있으므로, 같은 단계에서 레지스트리와 검증 문서의 경로를 새 위치로 갱신해야 한다. 안 그러면 quick·frontend 검사가 삭제된 파일을 참조해 실패한다. (CodeRabbit PR #97 지적, 코드 확인 완료)
 - `@vitest/coverage-v8` 도입, 도메인 계층 커버리지 하한 설정.
 - 기존 Playwright 브라우저 테스트는 유지하고, 모달·섹션 분리 시 시각 회귀 케이스를 추가한다.
 
