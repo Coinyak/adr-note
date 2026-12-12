@@ -107,12 +107,33 @@ test('generic Tauri invoke cannot bypass the document save boundary', () => {
     checkBoundaries('src/services/tauri/ai.ts', "import { tauriInvoke } from './core';\ntauriInvoke('load_cases_cmd')"),
     checkBoundaries('src/services/tauri/core.ts', "export { tauriInvoke as invokeRaw } from './core'"),
     checkBoundaries('src/services/tauri/core.ts', "export * from './core'"),
+    checkBoundaries('src/services/tauri/ai.ts', "export * as core from './core'"),
+    checkBoundaries('src/components/View.tsx', "const core = await import('../services/tauri/core');\ncore.tauriInvoke('save_case_cmd', {})"),
+    checkBoundaries('src/services/tauri/ai.ts', "import { tauriInvoke } from './core';\nconst call = tauriInvoke;\ncall('save_case_cmd', {})"),
+    checkBoundaries('src/services/tauri/ai.ts', "import { tauriInvoke } from './core';\nconst CMD = 'save_case_cmd';\ntauriInvoke(CMD, {})"),
   ];
   for (const errors of rejected) {
     assert.match(errors.join('\n'), /tauriInvoke|Document commands/i);
   }
   assert.deepEqual(
     checkBoundaries('src/services/tauri/save.ts', "import { tauriInvoke } from './core';\ntauriInvoke('save_case_cmd', {})"),
+    [],
+  );
+  assert.deepEqual(
+    checkBoundaries('src/services/tauri/save.ts', "import { tauriInvoke } from './core';\nconst call = tauriInvoke;\ncall('save_case_cmd', {})"),
+    [],
+  );
+  assert.deepEqual(
+    checkBoundaries('src/services/tauri/save.ts', "import { tauriInvoke } from './core';\nconst CMD = 'save_case_cmd';\ntauriInvoke(CMD, {})"),
+    [],
+  );
+  // Type-only re-exports and default imports are valid and must not throw.
+  assert.deepEqual(
+    checkBoundaries('src/App.tsx', "export { type tauriInvoke } from './services/tauri/core'"),
+    [],
+  );
+  assert.deepEqual(
+    checkBoundaries('src/App.tsx', "import core from './services/tauri/core'"),
     [],
   );
   assert.deepEqual(
