@@ -884,6 +884,33 @@ describe('useAiWorkflow', () => {
     expect(aiReply?.text).not.toContain('**#2.');
   });
 
+  test('keeps a gate-stage MedDRA cancellation distinct from a normal no-match result', async () => {
+    const blank = makeCase({ detail: '', title: '', isBlank: true });
+    vi.spyOn(bridge, 'getMeddraStatusSafe').mockResolvedValue({
+      koCount: 90099,
+      enCount: 0,
+      totalCount: 90099,
+    });
+    vi.spyOn(bridge, 'searchMeddraSafe').mockResolvedValue([]);
+    const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({
+      ok: false,
+      offlinePreview: false,
+      error: '사용자가 외부 전송을 취소했습니다.',
+      phiCancelled: true,
+    });
+    const { result, showToast } = setup({ curCase: blank });
+
+    await act(async () => {
+      await result.current.handleSendChat([
+        '#1. 합성약 A 복용 후 발생한 두드러기',
+        '메드라 코드 알려줘',
+      ].join('\n'), []);
+    });
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(showToast).toHaveBeenCalledWith('외부 AI 전송을 취소했습니다.');
+  });
+
   test('multi-line general drug question on a blank write report stays in read-only chat without drafting A4', async () => {
     const blank = makeCase({ detail: '', title: '', isBlank: true });
     const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue({

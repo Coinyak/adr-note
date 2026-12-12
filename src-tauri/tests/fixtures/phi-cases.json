@@ -131,6 +131,147 @@
       "mustNotContain": ["Jane Doe", "김철수", "John Smith"],
       "mustContain": [],
       "restore": true
+    },
+    {
+      "name": "overlapping numeric registration numbers are both masked regardless of input order",
+      "text": "등록번호: 1000\n차트번호: 10001234",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        { "category": "reg", "value": "1000" },
+        { "category": "reg", "value": "10001234" }
+      ],
+      "expectedShape": "등록번호: [REG]\n차트번호: [REG]",
+      "mustNotContain": ["10001234", "등록번호: 1000"],
+      "mustContain": ["등록번호: [REG", "차트번호: [REG"],
+      "restore": true
+    },
+    {
+      "name": "overlapping alphanumeric registration numbers are both masked regardless of input order",
+      "text": "차트번호: AB123456\n등록번호: AB123",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        { "category": "reg", "value": "AB123" },
+        { "category": "reg", "value": "AB123456" }
+      ],
+      "expectedShape": "차트번호: [REG]\n등록번호: [REG]",
+      "mustNotContain": ["AB123456", "등록번호: AB123"],
+      "mustContain": ["차트번호: [REG", "등록번호: [REG"],
+      "restore": true
+    },
+    {
+      "name": "full-width digit before a standalone number does not panic",
+      "text": "가나１A 1234-5678",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "가나１A [REG]",
+      "mustNotContain": ["1234-5678"],
+      "mustContain": ["가나１A"],
+      "restore": true
+    },
+    {
+      "name": "full-width DOB is masked only at the labeled position",
+      "text": "출생: １９７０-０１-０１\n투약일: １９７０-０１-０１",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        { "category": "dob", "value": "1970-01-01" }
+      ],
+      "expectedShape": "출생: [DOB]\n투약일: １９７０-０１-０１",
+      "mustNotContain": ["출생: １９７０-０１-０１"],
+      "mustContain": ["투약일: １９７０-０１-０１"],
+      "restore": true
+    },
+    {
+      "name": "an empty address label does not mask the next line",
+      "text": "주소:\n발진이 호전됨",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소:\n발진이 호전됨",
+      "mustNotContain": [],
+      "mustContain": ["주소:\n발진이 호전됨"],
+      "restore": true
+    },
+    {
+      "name": "a short alphanumeric registration number is masked only with its label",
+      "text": "HbA1c 7.2, LAB 수치, 등록번호: A1",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        { "category": "reg", "value": "A1" }
+      ],
+      "expectedShape": "HbA1c 7.2, LAB 수치, 등록번호: [REG]",
+      "mustNotContain": ["등록번호: A1"],
+      "mustContain": ["HbA1c", "LAB"],
+      "restore": true
+    },
+    {
+      "name": "a registration number equal to an existing token name does not corrupt the token",
+      "text": "환자명: [PATIENT_1]\n등록번호: PATIENT",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        { "category": "reg", "value": "PATIENT" }
+      ],
+      "expectedShape": "환자명: [PATIENT_1]\n등록번호: [REG]",
+      "mustNotContain": ["[[REG"],
+      "mustContain": ["환자명: [PATIENT_1]"],
+      "restore": true
+    },
+    {
+      "name": "a registration number equal to the prompt delimiter word does not split the prompt",
+      "text": "<<<ADR_NOTE_PROMPT_SPLIT>>>\n등록번호: PROMPT",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        { "category": "reg", "value": "PROMPT" }
+      ],
+      "expectedShape": "<<<ADR_NOTE_PROMPT_SPLIT>>>\n등록번호: [REG]",
+      "mustNotContain": ["<<<ADR_NOTE_[REG"],
+      "mustContain": ["<<<ADR_NOTE_PROMPT_SPLIT>>>"],
+      "restore": true
+    },
+    {
+      "name": "a specific structured address is also masked at its unlabeled repeat",
+      "text": "주소: 서울시 합성구 １２３\n연락처: 010-1234-5678\n서울시 합성구 123 재방문",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        { "category": "address", "value": "서울시 합성구 123" },
+        { "category": "phone", "value": "010-1234-5678" }
+      ],
+      "expectedShape": "주소: [ADDRESS]\n연락처: [PHONE]\n[ADDRESS] 재방문",
+      "mustNotContain": ["서울시 합성구 １２３", "서울시 합성구 123 재방문"],
+      "mustContain": ["재방문"],
+      "restore": true
+    },
+    {
+      "name": "a bracketed non-token address text is still masked",
+      "text": "주소: [우편번호] 가상시 합성로 12",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS]",
+      "mustNotContain": ["[우편번호]"],
+      "mustContain": [],
+      "restore": true
+    },
+    {
+      "name": "a spaced registration label and a dose-like number are handled consistently",
+      "text": "등록번호 : 1000\n123456정 복용",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        { "category": "reg", "value": "1000" },
+        { "category": "reg", "value": "123456" }
+      ],
+      "expectedShape": "등록번호 : [REG]\n123456정 복용",
+      "mustNotContain": ["등록번호 : 1000"],
+      "mustContain": ["123456정 복용"],
+      "restore": true
     }
   ]
 }

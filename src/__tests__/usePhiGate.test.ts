@@ -223,7 +223,10 @@ describe('usePhiGate', () => {
 
   test('reuses the approved provider and re-confirms a different fallback recipient', async () => {
     const send = vi.spyOn(bridge, 'sendLlmChatSafe').mockResolvedValue(okReply);
-    const { result } = renderHook(() => usePhiGate({ llmConfig: cloudLlmConfig, providerStatuses: [] }));
+    const { result } = renderHook(() => usePhiGate({
+      llmConfig: { ...cloudLlmConfig, model: 'gpt-6.2-sol' },
+      providerStatuses: [],
+    }));
 
     let request!: ReturnType<typeof result.current.callAiWithAdrJsonRetry>;
     act(() => {

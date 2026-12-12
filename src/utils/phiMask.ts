@@ -83,7 +83,7 @@ function isAutoExtractedNonName(val: string): boolean {
   return isGenericNonName(trimmed) || GENERIC_NON_NAMES_ASCII.has(trimmed.toLowerCase());
 }
 
-const PATIENT_NAME_KEY_RE = /^(?:환자\s*(?:명|성명)?|성명|이름|patient(?:\s*name)?|name)$/i;
+const PATIENT_NAME_KEY_RE = /^(?:환자\s*(?:명|성명|이름)?|성명|이름|patient(?:\s*name)?|name)$/i;
 
 export function collectPatientNames(c: AdrCase, extraText: string): string[] {
   const names = new Set<string>();
@@ -118,8 +118,12 @@ export function collectPatientNames(c: AdrCase, extraText: string): string[] {
     }
   }
   const combined = `${c.title}\n${c.rawEmr}\n${c.detail}\n${extraText}`;
-  const reLabel = /(?:Patient(?:\s*Name)?|환자(?:성명|명)?|성명|보호자|Guardian)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})/gi;
-  for (const match of combined.matchAll(reLabel)) {
+  const reLabelExplicit = /(?:Patient\s*Name|성명|보호자|Guardian)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})/gi;
+  const reLabelGeneric = /(?:Patient|환자(?:성명|명|이름)?)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})/g;
+  for (const match of combined.matchAll(reLabelExplicit)) {
+    if (match[1] && !isAutoExtractedNonName(match[1])) addIfValid(match[1]);
+  }
+  for (const match of combined.matchAll(reLabelGeneric)) {
     if (match[1] && !isAutoExtractedNonName(match[1])) addIfValid(match[1]);
   }
   const reMask = /([가-힣][OO○*]{2})/g;
@@ -201,7 +205,7 @@ function replaceWithMode(
     const end = idx + needle.length;
     const boundaryOk = mode === 'exact'
       || (mode === 'digit' ? hasDigitBoundary(text, idx, end) : hasAsciiWordBoundary(text, idx, end));
-    if (boundaryOk && (!filter || filter(idx, end))) {
+    if (!isProtectedSpan(text, idx, end) && boundaryOk && (!filter || filter(idx, end))) {
       out += text.slice(last, idx) + replacement;
       last = end;
       count += 1;
@@ -219,25 +223,47 @@ const REG_LABELS = ['환자 등록번호', '등록번호', '등록 번호', '병
 
 function precededByAnyLabel(text: string, start: number, labels: string[]): boolean {
   const lineStart = text.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
-  const before = text.slice(lineStart, start).trimEnd();
-  return labels.some((label) => {
-    const lowerBefore = before.toLowerCase();
-    const lowerLabel = label.toLowerCase();
-    return lowerBefore.endsWith(lowerLabel)
-      || lowerBefore.endsWith(`${lowerLabel}:`)
-      || lowerBefore.endsWith(`${lowerLabel}：`)
-      || lowerBefore.endsWith(`${lowerLabel}=`)
-      || lowerBefore.endsWith(`${lowerLabel}#`);
-  });
+  const before = text
+    .slice(lineStart, start)
+    .trimEnd()
+    .replace(/[:：=#]\s*$/, '')
+    .trimEnd()
+    .toLowerCase();
+  return labels.some((label) => before.endsWith(label.toLowerCase()));
+}
+
+function isSpecificStructuredAddress(value: string): boolean {
+  return Array.from(value).length >= 8 && /[\s\d]/.test(value);
 }
 
 function isClinicalOrLiteratureContext(text: string, start: number, end: number): boolean {
   const before = text.slice(Math.max(0, start - 20), start);
   const after = text.slice(end, Math.min(text.length, end + 14));
   if (/(?:PMID|ISSN|ISBN|DOI|로트|Lot)\s*[:：=#]?\s*$/i.test(before)) return true;
-  if (/^(?:\s*(?:mg|g|kg|mL|ml|L|IU|unit|units|정|캡슐|tab|밀리그램|그램|밀리리터)\b)/i.test(after)) return true;
+  if (/^(?:\s*(?:mg|g|kg|mL|ml|L|IU|unit|units|정|캡슐|tab|밀리그램|그램|밀리리터)(?![\p{L}\p{N}_]))/iu.test(after)) return true;
   if (/^\s*[-./년월]\s*\d/.test(after) || /\d{2,4}\s*[-./년월]\s*$/.test(before)) return true;
   return false;
+}
+
+const PROMPT_SPLIT = '<<<ADR_NOTE_PROMPT_SPLIT>>>';
+const PHI_TOKEN_RE = /^\[[A-Z]+_\d+\]$/;
+
+/** True when a candidate overlaps an existing token or the prompt role delimiter. */
+function isProtectedSpan(text: string, start: number, end: number): boolean {
+  const open = text.lastIndexOf('[', end);
+  if (open !== -1) {
+    const close = text.indexOf(']', open);
+    if (
+      close !== -1 &&
+      open < end &&
+      close + 1 > start &&
+      PHI_TOKEN_RE.test(text.slice(open, close + 1))
+    ) {
+      return true;
+    }
+  }
+  const split = text.lastIndexOf(PROMPT_SPLIT, end);
+  return split !== -1 && split < end && split + PROMPT_SPLIT.length > start;
 }
 
 /**
@@ -296,41 +322,75 @@ export function previewPhiMaskLocal(
     return res.count;
   };
 
+  const applyTokenRanges = (
+    prefix: string,
+    category: PhiMaskItem['category'],
+    label: string,
+    ranges: Array<{ start: number; end: number; original: string }>,
+  ): number => {
+    if (ranges.length === 0) return 0;
+    const groups = new Map<string, Array<{ start: number; end: number }>>();
+    for (const range of ranges) {
+      const group = groups.get(range.original) ?? [];
+      group.push({ start: range.start, end: range.end });
+      groups.set(range.original, group);
+    }
+    const replacements: Array<{ start: number; end: number; token: string }> = [];
+    for (const [original, offsets] of groups) {
+      const { tok, nextIdx } = tokenCandidate(prefix);
+      commitToken(prefix, tok, nextIdx);
+      tokens[tok] = original;
+      items.push({ token: tok, category, label, original, count: offsets.length });
+      for (const offset of offsets) replacements.push({ ...offset, token: tok });
+    }
+    replacements.sort((a, b) => b.start - a.start);
+    for (const replacement of replacements) {
+      masked = `${masked.slice(0, replacement.start)}${replacement.token}${masked.slice(replacement.end)}`;
+    }
+    return ranges.length;
+  };
+
   const recordLabeled = (
     prefix: string,
     category: PhiMaskItem['category'],
     label: string,
     val: string,
     labels: string[],
+    requireRightBoundary = false,
   ): number => {
     if (!val) return 0;
-    const offsets: Array<[number, number]> = [];
-    let idx = masked.indexOf(val);
+    const normalized = normalizeFullWidthDigits(masked);
+    const normalizedVal = normalizeFullWidthDigits(val);
+    const ranges: Array<{ start: number; end: number; original: string }> = [];
+    let idx = normalized.indexOf(normalizedVal);
     while (idx !== -1) {
-      const end = idx + val.length;
-      if (precededByAnyLabel(masked, idx, labels)) offsets.push([idx, end]);
-      idx = masked.indexOf(val, end);
+      const end = idx + normalizedVal.length;
+      const next = normalized[end];
+      const rightOk = !requireRightBoundary
+        || (!isDigitLike(next) && !/[A-Za-z]/.test(next ?? ''));
+      if (
+        rightOk &&
+        precededByAnyLabel(normalized, idx, labels) &&
+        !isProtectedSpan(masked, idx, end)
+      ) {
+        ranges.push({ start: idx, end, original: masked.slice(idx, end) });
+      }
+      idx = normalized.indexOf(normalizedVal, end);
     }
-    if (offsets.length === 0) return 0;
-    const { tok, nextIdx } = tokenCandidate(prefix);
-    let out = '';
-    let last = 0;
-    for (const [start, end] of offsets) {
-      out += masked.slice(last, start) + tok;
-      last = end;
-    }
-    out += masked.slice(last);
-    masked = out;
-    commitToken(prefix, tok, nextIdx);
-    tokens[tok] = val;
-    items.push({ token: tok, category, label, original: val, count: offsets.length });
-    return offsets.length;
+    return applyTokenRanges(prefix, category, label, ranges);
   };
+
+  const recordMaskedRanges = (
+    prefix: string,
+    category: PhiMaskItem['category'],
+    label: string,
+    ranges: Array<{ start: number; end: number; original: string }>,
+  ): number => applyTokenRanges(prefix, category, label, ranges);
 
   const maskLabeledAddress = () => {
     const snapshot = masked;
     const normalized = normalizeFullWidthDigits(snapshot);
-    const re = /(?:주소|거주지|Address)\s*[:：=]\s*([^\n]{2,120})/gi;
+    const re = /(?:주소|거주지|Address)[ \t]*[:：=][ \t]*([^\n]{2,120})/gi;
     for (const m of normalized.matchAll(re)) {
       const captured = m[1];
       if (!captured || /^\s*\[[A-Z]+_\d+\]/.test(captured)) continue;
@@ -371,11 +431,12 @@ export function previewPhiMaskLocal(
     category: PhiMaskItem['category'],
     label: string,
     digitBoundaryFn: (val: string) => boolean,
-    filter: (snapshot: string, start: number, end: number, val: string) => boolean
+    filter: (snapshot: string, start: number, end: number, val: string) => boolean,
+    positionOnly = false,
   ) => {
     const snapshot = masked;
     const normalized = normalizeFullWidthDigits(snapshot);
-    const collected: Array<{ original: string; digitBoundary: boolean }> = [];
+    const collected: Array<{ original: string; digitBoundary: boolean; start: number; end: number }> = [];
     for (const m of normalized.matchAll(re)) {
       const val = m[1];
       if (!val) continue;
@@ -384,8 +445,22 @@ export function previewPhiMaskLocal(
       const start = fullStart + (rel >= 0 ? rel : 0);
       const end = start + val.length;
       if (filter(normalized, start, end, val)) {
-        collected.push({ original: snapshot.slice(start, end), digitBoundary: digitBoundaryFn(val) });
+        collected.push({
+          original: snapshot.slice(start, end),
+          digitBoundary: digitBoundaryFn(val),
+          start,
+          end,
+        });
       }
+    }
+    if (positionOnly) {
+      recordMaskedRanges(
+        prefix,
+        category,
+        label,
+        collected.map((entry) => ({ start: entry.start, end: entry.end, original: entry.original })),
+      );
+      return;
     }
     for (const entry of collected) {
       recordMasked(prefix, category, label, entry.original, entry.digitBoundary);
@@ -407,24 +482,26 @@ export function previewPhiMaskLocal(
   // 2. Structured identifiers the case already knows. These are kept separate from
   // manual extra words so an attached registration number can be masked exactly,
   // while an ambiguous date/number is only masked at its labeled position.
-  for (const term of structuredTerms) {
+  const orderedStructuredTerms = [...structuredTerms].sort(
+    (a, b) => Array.from(b.value.trim()).length - Array.from(a.value.trim()).length,
+  );
+  for (const term of orderedStructuredTerms) {
     const value = term.value.trim();
     if (Array.from(value).length < 2) continue;
     if (term.category === 'reg') {
       const numeric = /^\d+$/.test(value);
-      if (numeric) {
-        recordLabeled('REG', 'reg', '등록·병록번호', value, REG_LABELS);
-        if (Array.from(value).length >= 6) {
-          recordMasked(
-            'REG',
-            'reg',
-            '등록·병록번호',
-            value,
-            true,
-            (start, end) => !isClinicalOrLiteratureContext(masked, start, end),
-          );
-        }
-      } else {
+      const length = Array.from(value).length;
+      recordLabeled('REG', 'reg', '등록·병록번호', value, REG_LABELS, true);
+      if (numeric && length >= 6) {
+        recordMasked(
+          'REG',
+          'reg',
+          '등록·병록번호',
+          value,
+          true,
+          (start, end) => !isClinicalOrLiteratureContext(masked, start, end),
+        );
+      } else if (!numeric && length >= 3) {
         recordMasked(
           'REG',
           'reg',
@@ -436,9 +513,12 @@ export function previewPhiMaskLocal(
         );
       }
     } else if (term.category === 'dob') {
-      recordLabeled('DOB', 'dob', '생년월일', value, DOB_LABELS);
+      recordLabeled('DOB', 'dob', '생년월일', value, DOB_LABELS, true);
     } else if (term.category === 'address') {
       recordLabeled('ADDRESS', 'address', '주소', value, ADDRESS_LABELS);
+      if (isSpecificStructuredAddress(value)) {
+        recordMasked('ADDRESS', 'address', '주소', value, false, undefined, 'exact');
+      }
     } else if (term.category === 'phone') {
       if (value.replace(/\D/g, '').length >= 7) {
         recordMasked('PHONE', 'phone', '연락처', value, true);
@@ -486,7 +566,8 @@ export function previewPhiMaskLocal(
     'dob',
     '생년월일',
     (val) => /^\d+$/.test(val),
-    (snapshot, start, end, val) => !/^\d+$/.test(val) || hasDigitBoundary(snapshot, start, end)
+    (snapshot, start, end, val) => !/^\d+$/.test(val) || hasDigitBoundary(snapshot, start, end),
+    true,
   );
 
   // 8a. Labeled MRN / Hospital registration / Chart number variations
@@ -614,9 +695,28 @@ export function resolvePhiApprovalProvider(
   statuses: ProviderStatus[],
   hasImages = false,
 ): ProviderKind | undefined {
-  if (config.provider !== 'auto') return config.provider;
-  const effective = resolveEffectiveProviderConfig(config, statuses, hasImages);
-  return effective.provider === 'auto' ? undefined : effective.provider;
+  return resolvePhiApprovalRecipient(config, statuses, hasImages).provider;
+}
+
+/**
+ * The actual recipient a pre-send approval covers.
+ *
+ * The model intentionally comes from the resolved config, not from the modal's
+ * display fallback. Callers that later detect a model (Codex/Antigravity CLI with
+ * an empty configured model) must let the attempt gate confirm the detected model.
+ */
+export function resolvePhiApprovalRecipient(
+  config: LlmConfig,
+  statuses: ProviderStatus[],
+  hasImages = false,
+): { provider?: ProviderKind; model: string } {
+  const effective = config.provider === 'auto'
+    ? resolveEffectiveProviderConfig(config, statuses, hasImages)
+    : config;
+  return {
+    provider: effective.provider === 'auto' ? undefined : effective.provider,
+    model: effective.model?.trim() || '',
+  };
 }
 
 export function isCloudPhiConfirmNeeded(config: LlmConfig, statuses: ProviderStatus[], hasImages = false): boolean {
@@ -627,6 +727,15 @@ export function isCloudPhiConfirmNeeded(config: LlmConfig, statuses: ProviderSta
     : config;
   // auto가 아직 확정되지 않았으면 실제 전송 시도에서 수신처를 확인한다.
   if (effective.provider === 'auto') return false;
+  // Codex/Antigravity CLI는 요청 전에 모델을 탐지한다. 빈 모델로 먼저 확인하면
+  // 실제 모델과 다른 대상을 승인하게 되므로 attempt gate가 실제 모델로 확인한다.
+  if (
+    config.provider !== 'auto' &&
+    !effective.model?.trim() &&
+    (effective.provider === 'codexCli' || effective.provider === 'antigravityCli')
+  ) {
+    return false;
+  }
   const visibleFirst = (config.visibleModels?.[effective.provider] ?? [])
     .map((model) => model.trim())
     .find(Boolean) ?? '';
