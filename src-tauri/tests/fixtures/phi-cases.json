@@ -576,6 +576,60 @@
         "투약량: 50mg"
       ],
       "restore": true
+    },
+    {
+      "name": "a known address token does not leave the following building and unit number exposed",
+      "text": "주소: 가상시 합성로 12 101동 202호 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [
+        {
+          "category": "address",
+          "value": "가상시 합성로 12"
+        }
+      ],
+      "expectedShape": "주소: [ADDRESS] [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시 합성로 12",
+        "101동 202호"
+      ],
+      "mustContain": [
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "a patient-name token does not leave the following address exposed",
+      "text": "주소: 합성이름 가상시 합성로 12 / 투약량: 50mg",
+      "patientNames": [
+        "합성이름"
+      ],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [PATIENT] [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "합성이름",
+        "가상시 합성로 12"
+      ],
+      "mustContain": [
+        " / 투약량: 50mg"
+      ],
+      "restore": true
+    },
+    {
+      "name": "an address label without known structured terms keeps the following medication dose field",
+      "text": "주소: 가상시 합성로 12 / 투약량: 50mg",
+      "patientNames": [],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "주소: [ADDRESS] / 투약량: 50mg",
+      "mustNotContain": [
+        "가상시 합성로 12"
+      ],
+      "mustContain": [
+        " / 투약량: 50mg"
+      ],
+      "restore": true
     }
   ]
 }
