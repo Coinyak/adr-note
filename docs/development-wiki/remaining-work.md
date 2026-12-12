@@ -94,7 +94,7 @@
 - ISSN/ISBN을 제외한 단독 4-4 등록번호
 - 월·일 유효성 검사를 통과한 주민등록번호(하이픈 또는 구분자 없음)
 
-## 코드 근거로 확인된 실패 패턴 (실행 재현은 미완)
+## 코드 근거로 확인된 실패 패턴 (구현 PR에서 합성 재현)
 
 ### 1. 라벨 없는 이름 — 조건부로 통과
 
@@ -288,7 +288,7 @@ Rust·TS 양쪽 패턴 추가와 공유 합성 테스트가 필요하다. 패턴
 ## 테스트 현황
 
 - 최초 감사 시점: `phiMask.test.ts` 7건, `phiConfirmModal.test.tsx` 3건, `usePhiGate.test.ts` 9건, Rust `phi.rs` 내부 테스트 5건.
-- 위 검증표의 A·B·C 사례를 구현 PR에서 Vitest와 Rust 테스트로 추가한다.
+- 구현 후: `phiMask.test.ts` 10건, `phiGate.test.ts` 7건, `usePhiGate.test.ts` 10건, Rust `phi.rs` 6건(공유 fixture 포함). A·B·C 사례를 Vitest와 Rust 테스트로 추가했다.
 - 공유 합성 픽스처 하나를 Rust와 Vitest가 각각 읽고, 마스킹 구간·분류·횟수·복원값을 검사한다. 두 엔진이 같이 틀리는 경우도 검출할 수 있게 기대값은 엔진과 독립적으로 적는다.
 - 패리티 테스트가 없는 상태를 "두 엔진이 같다"는 근거로 쓰지 않는다.
 
@@ -415,18 +415,18 @@ H21 범위에서는 구형 Gemini 3 Pro 보정과 실제 수신처 갱신만 넣
 
 ## 테스트 현황
 
-- `stageEffort.test.ts`: 9건
+- `stageEffort.test.ts`: 12건(구현 PR #101에서 Gemini 매핑·배너·attempt 전환 테스트 추가)
 - Rust effort 관련 테스트: Anthropic, Gemini, OpenAI 등 존재
 - Gemini medium→high 자체는 Rust 테스트에서 의도된 동작으로 고정돼 있다: `request.rs:1226` 부근
-- UI 테스트는 effort 선택 후 트리거 라벨만 확인한다: `workspace.test.tsx:2107-2112`
-- **Gemini 3 Pro에서 배너가 high로 표시되는지 확인하는 테스트는 없다.**
+- UI 테스트는 effort 선택 후 트리거 라벨과 구형 Gemini medium 안내를 확인한다: `workspace.test.tsx`.
+- 구현 PR #101에서 구형 Gemini 3 Pro 배너 high 표시, 3.1 Pro medium 유지, `resolveAttemptBanner` 전환 테스트를 추가했다. 실제 화면의 육안 확인은 미검증이다.
 
 ## 확인 못 한 것
 
 - ~~Gemini API가 실제로 medium을 지원하지 않는지~~ → 2026-12-12 외부 문서로 확인: 3 Pro는 low·high만, medium은 Flash·3.1 Pro만. 단 Google Cloud 공식 문서 내부 모순 주의.
 - 각 CLI의 기본 effort 값
 - 저장 설정에 타입 외 값이 들어올 수 있는지
-- ~~fallback 착지 후 진행 표시가 갱신되는지~~ → 2026-12-12 CodeRabbit 지적 + 코드 확인: 갱신되지 않는다. 안 A에 폴백 배너 갱신을 포함했다.
+- ~~fallback 착지 후 진행 표시가 갱신되는지~~ → 2026-12-12 CodeRabbit 지적 + 코드 확인: 기존에는 갱신되지 않았다. PR #101에서 `onAttempt`로 해당 작업 배너만 갱신하도록 구현·테스트했다. 실제 제공자 전환 화면은 미검증이다.
 - 실제 모델 목록에서 Gemini 모델명이 어떤 형태로 들어오는지 (접두사 검사 통과 여부)
 
 ---
@@ -628,7 +628,7 @@ src/
 
 ## 확인 못 한 것
 
-- 최초 감사 시점에는 현재 main 테스트의 전체 통과 여부를 확인하지 않았다. 이번 검증에서 일부 영역(`quick privacy`, 관련 Vitest)만 실행했으며, 전체 `frontend`·`rust`·`ui`는 각 구현 PR의 CI와 최종 검증에서 확인한다.
+- 최초 감사 시점에는 현재 main 테스트의 전체 통과 여부를 확인하지 않았다. 이번 구현 PR에서 `frontend`·`rust`·Playwright workspace 검사를 실행했고, PR CI의 `adr-quality`가 통과했다. 전체 `npm run verify -- all`을 한 번에 실행하지는 않았다.
 - `Modals` 입력 상태가 실제 앱에서 유지되는지 실행 확인
 - 테스트 파일 분리 시 전역 상태 의존이 있는지 전수 확인
 - 리렌더 성능과 번들 크기 실측
@@ -696,7 +696,7 @@ src/
 - `src-tauri/src/main.rs:1`: 릴리스 빌드에 `windows_subsystem = "windows"` 적용.
 - `src-tauri/src/background_process.rs`: 모든 자식 프로세스를 `CREATE_NO_WINDOW`가 설정된 helper로만 만들도록 강제하고, 이를 어기는 코드가 있으면 실패하는 테스트까지 있다.
 
-따라서 남은 후보는 다음이다. 전부 가설이며, 어떤 실행 경로(설치본/개발 빌드, 시작 직후/기능 실행 시)에서 보이는지 먼저 특정해야 한다.
+따라서 남은 후보는 다음이다. 2026-12-12 설치본 0.1.24 조사에서는 `agy.exe`가 `conhost`와 MCP·Python 손자 프로세스를 만드는 경로를 확인했지만, 보이는 콘솔 창은 재현하지 못했다([검증 기록](verification-history.md)). 나머지 후보는 여전히 가설이며, 어떤 실행 경로(설치본/개발 빌드, 시작 직후/기능 실행 시)에서 보이는지 먼저 특정해야 한다.
 
 1. **손자 프로세스의 콘솔 할당**: 직접 자식(CLI 런처)은 숨겨지지만, 그 CLI(node 기반 .cmd shim 등)가 다시 셸 명령을 띄우면, 부모에 콘솔이 없어 손자 콘솔 앱이 새 콘솔 창을 할당할 수 있다. 프로바이더 탐지(discovery) 경로가 CLI를 여러 개 띄우는 구조라, 탐지가 도는 시점의 깜빡임과 맞을 수 있다. 다만 손자 프로세스가 원인이라는 증거는 아직 없다.
 2. **개발 빌드 실행**: debug 빌드는 `windows_subsystem`이 적용되지 않아 콘솔이 뜨는 것이 정상 동작이다. 설치본에서도 보이는지 구분이 필요하다.
