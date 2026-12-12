@@ -28,6 +28,9 @@ import { appendChatQuote } from './utils/chatComposer';
 import { captureWritingAnchor } from './utils/writingNotes';
 import { useTransientValue } from './workspace/useTransientValue';
 import './styles/app.css';
+import './styles/settings.css';
+import './styles/library.css';
+import './styles/review.css';
 import type {
   AdrCase,
   ChatFieldJump,
