@@ -11,7 +11,7 @@
 
 | 순위 | 항목 | 판단 |
 |---|---|---|
-| 1 | H13 PHI 마스킹 | 알려진 구멍 4개가 모두 확인됐고, 구조화 식별값을 활용하지 않는 더 큰 구멍도 있음 |
+| 1 | H13 PHI 마스킹 | 코드 근거상 알려진 구멍 4개가 확인됐고(실행 재현은 미완), 구조화 식별값을 활용하지 않는 더 큰 구멍도 있음 |
 | 2 | H21 Gemini 강도 표시 | 선택지를 제한하기보다 실제 전송값을 표시하는 쪽이 가볍고 완전함 |
 | 3 | H16 리팩토링 | 제한 없는 최대 개선안으로 목표 아키텍처와 9단계 마이그레이션 경로 제시. 단계마다 독립 배포 가능 |
 
@@ -50,7 +50,7 @@
 - ISSN/ISBN을 제외한 단독 4-4 등록번호
 - 월·일 유효성 검사를 통과한 주민등록번호(하이픈 또는 구분자 없음)
 
-## 확인된 실패 패턴
+## 코드 근거로 확인된 실패 패턴 (실행 재현은 미완)
 
 ### 1. 라벨 없는 이름 — 조건부로 통과
 
@@ -169,7 +169,7 @@
 로컬 모델로 시작하면 PHI 확인창이 뜨지 않는다. 그런데 로컬 호출이 실패해 클라우드로 폴백하면, 다시 묻지 않고 전송될 수 있다.
 
 - 확인창 판정: `phiMask.ts:396-411`
-- 폴백: `tauriBridge.ts:328`, `385-406`
+- 폴백: `src/services/tauriBridge.ts:328`, `385-406`
 
 Rust 마스킹 자체는 적용되므로 무마스킹 전송은 아니다. 하지만 사용자는 “클라우드로 간다”는 사실을 모르고, 추가 마스킹 단어를 넣을 기회도 없다.
 
@@ -185,7 +185,7 @@ Rust 마스킹 자체는 적용되므로 무마스킹 전송은 아니다. 하�
 - meta의 등록번호·병록번호·생년월일·주소·연락처·보고자 값 수집
 - 이름 값에서 괄호·연령·성별 표기를 제거한 핵심 이름도 함께 등록
 - 띄어 쓴 이름 변형도 함께 등록
-- 수집한 값을 확인창 여부와 관계없이 항상 마스킹 경로에 전달
+- 수집한 값을 확인창 여부와 관계없이 항상 마스킹 경로에 전달 (단, `extraMaskTerms` 전달 경로가 현재 확인창 상태와 무관하게 동작하는지는 미검증이다. Phase 0에서 먼저 확인한다)
 
 ### 2단계 — 라벨 패턴 확장
 
@@ -334,7 +334,7 @@ Gemini 3 Pro일 때 medium을 비활성화하는 방법이다.
 
 ## 판단
 
-**안 A가 가볍고 완전하다.**
+**안 A가 가볍고, H21 범위에서는 완전하다.** 위 표의 나머지 불일치(미지원 모델, Ollama, Gemini CLI 등)는 범위 밖이다.
 
 다만 미지원 모델 탈락, Ollama medium/high 붕괴, Gemini CLI 무전송까지 한 번에 고치려 하면 배너가 프로바이더별 실제값 전체를 복제해야 한다. 그건 무거워진다.
 
@@ -396,7 +396,7 @@ src/
 ```
 
 - 각 feature는 `components/`, `hooks/`, `model/`(상태·타입), `*.test.tsx`를 안에 둔다. 테스트를 코드 옆에 동거시키면 분리·이동 때 테스트가 같이 움직인다.
-- 의존 방향은 `app → features → domain/platform/shared` 단방향. feature끼리는 직접 import하지 않고 `domain`의 타입이나 이벤트로만 연결한다. 이 규칙은 dependency-cruiser나 eslint-plugin-boundaries로 CI에서 강제한다.
+- 의존 방향은 `app → features → domain/platform/shared` 단방향. feature끼리는 직접 import하지 않고 `domain`의 타입이나 이벤트로만 연결한다. 이 규칙은 새 도구를 들이지 않고 기존 `scripts/quality.mjs`의 `checkBoundaries`를 확장해 CI에서 강제한다. 검사가 두 곳으로 갈라지면 어느 쪽이 정본인지 흐려진다.
 - `types/adr.ts`(646줄, 64곳 import)는 도메인별 타입으로 쪼개 각 feature/domain에 둔다. 거대 타입 파일이 사라지면 변경 영향 범위가 눈에 보인다.
 
 ### 2. 상태 아키텍처 — props drilling 제거
@@ -404,13 +404,13 @@ src/
 현재 props 40~49개짜리 인터페이스는 상태가 합성 루트에 몰린 결과다. 목표는 도메인별 스토어 분리다.
 
 - 후보: **Zustand**(작고, Provider 없이, 셀렉터로 리렌더 범위 제어) 또는 Context+useReducer 조합. 솔로 프로젝트 규모에서는 Zustand가 도입 비용 대비 효과가 가장 크다. Redux는 이 규모에 과하다.
-- 스토어 분리안: `caseStore`(현재 사례·목록·undo), `settingsStore`(LLM 설정·표시 설정), `chatStore`(스레드·메시지·제안), `uiStore`(모달 열림·탭·토스트), `evidenceStore`(문헌·MedDRA 상태).
+- 스토어 분리안: `caseStore`(현재 사례·목록·undo), `settingsStore`(LLM 설정·표시 설정), `chatStore`(스레드·메시지·제안), `evidenceStore`(문헌·MedDRA 상태). 모달 열림·탭 같은 UI 상태는 전역 스토어에 넣지 않고 트리거 가까이 또는 좁은 Context에 둔다(Kent C. Dodds의 경고, 아래 방법론 근거 참조). 토스트처럼 진짜 전역인 것만 작은 `uiStore` 후보로 남긴다.
 - 효과: `App.tsx` 1,656줄이 셸 수준(수백 줄)으로 줄고, 컴포넌트 props는 콜백 몇 개 수준이 되며, 상태 전이를 스토어 액션으로 모아 테스트하기 쉬워진다.
 - 주의: 모달 입력 상태 수명(닫아도 유지)이 현재 동작이다. 스토어로 옮기면 이 동작을 명시적으로 재현해야 한다. characterization test로 먼저 고정한다.
 
 ### 3. 컴포넌트 분해
 
-- `Modals.tsx` 3,366줄 → 모달 레지스트리 패턴. 공통 껍데기(overlay, focus trap, Esc, 닫기) 1개 + 모달별 파일(설정, AI 패널, 평가 프로파일, 참고자료, MCP·보고서). 열림 상태는 `uiStore`. 모달은 `React.lazy`로 지연 로딩해 초기 번들에서 뺀다.
+- `Modals.tsx` 3,366줄 → 모달 레지스트리 패턴. 공통 껍데기(overlay, focus trap, Esc, 닫기) 1개 + 모달별 파일(설정, AI 패널, 평가 프로파일, 참고자료, MCP·보고서). 열림 상태는 전역 스토어가 아니라 트리거 가까이 또는 좁은 Context에 둔다. 모달은 `React.lazy`로 지연 로딩해 초기 번들에서 뺀다.
 - `A4Workspace.tsx` 2,119줄 → 섹션별 컴포넌트(환자정보, 의심약 표, 병용약 표, 이상반응, 상세내용, 검토의견). 상세내용·검토의견의 contentEditable/IME/캐럿 로직은 전용 훅(`useRichTextSection`)으로 분리해 컴포넌트와 분리 테스트한다.
 - `RightPanel.tsx` 1,235줄 → 표시 섹션별 컴포넌트. 상태가 거의 없어 가장 먼저, 가장 안전하게 쪼갤 수 있다.
 - `ChatPane.tsx` 985줄 → 메시지 목록, 입력기, 제안 카드, 강도 팝오버로 분리.
@@ -445,8 +445,8 @@ src/
 ### 9. 도구 체인
 
 - **knip**: 죽은 코드·미사용 export 탐지. 분리 전에 치우면 범위가 준다.
-- **dependency-cruiser**: 순환 의존과 계층 위반을 CI에서 차단.
-- **React Compiler**: 수동 memo 없이 리렌더 최적화. 도입하면 컴포넌트 분리 기준이 단순해진다. 단, 컴파일러 친화적 코드 규칙(렌더 중 부수효과 금지 등)을 먼저 점검한다.
+- **경계 검사 확장**: 순환 의존과 계층 위반은 기존 `checkBoundaries` 확장으로 차단한다. dependency-cruiser 같은 별도 도구는 기존 검사가 못 잡는 요구가 생길 때만 검토한다.
+- **React Compiler**: 수동 memo 없이 리렌더 최적화. 도입하면 컴포넌트 분리 기준이 단순해진다. 단, 컴파일러 친화적 코드 규칙(렌더 중 부수효과 금지 등)을 먼저 점검한다. 컴파일러가 들어가면 Zustand 셀렉터의 리렌더 이득이 줄어들므로, 스토어 도입(4단계)과 컴파일러 도입(7단계) 중 어느 쪽이 먼저인지에 따라 스토어 설계의 무게중심이 달라진다.
 - **ESLint `max-lines`**: 목표가 아니라 경보선으로. 500줄 경고부터 시작해 점진적으로 낮춘다. 공식 정량 기준은 없으므로 숫자에 매달리지 않는다.
 - **Biome 또는 Prettier**: 포맷 통일. 기존 ESLint와 역할이 겹치지 않게 설정한다.
 - 번들 분석(rollup-plugin-visualizer)으로 모달 지연 로딩 효과를 측정한다.
@@ -522,17 +522,17 @@ src/
 9. **단계마다 green 증거**: 각 단계 전후로 `npm run verify -- quick <area>`와 해당 범위(frontend/ui/rust)를 돌리고, PR 본문에 명령·커밋·미검증 항목을 남긴다(기존 adr-quality·adr-release-handoff 규칙 그대로). UI를 건드린 단계는 데스크톱+좁은 너비 스크린샷 확인(adr-ui-regression).
 10. **임상 로직은 가장 보수적으로, 그러나 멈추지 않는다**: evalChecklist·adrUpdate 등 임상 규칙 파일은 characterization test와 커버리지 하한을 갖춘 뒤에만 분리하고, 분리와 로직 수정을 절대 섞지 않는다. 대신 그 준비가 끝나면 단계 전체를 끝까지 간다. 절반만 쪼개고 re-export를 남긴 채 방치하는 것이 가장 나쁘다(Parallel Change의 contract 누락).
 11. **되돌리기 기준을 먼저 정한다**: 단계 시작 전에 "어떤 신호가 나오면 되돌리는가"(테스트 실패 양상, 스크린샷 차이, 성능 저하)를 적어둔다. Mikado의 되돌리기는 실패가 아니라 학습이다.
-12. **문서 동시 갱신**: 경계·구조가 바뀌면 위키와 이 문서를 같은 PR에서 갱신한다(기존 AGENTS.md 규칙). 단계가 끝날 때마다 이 문서의 해당 단계를 완료로 표시하거나 지운다.
+12. **문서 동시 갱신**: 경계·구조가 바뀌면 위키와 이 문서를 같은 PR에서 갱신한다(기존 AGENTS.md 규칙).
 
 ## 마이그레이션 단계 (각 단계 독립 배포 가능)
 
 | 단계 | 내용 | 규모 감각 | 리스크 |
 |---|---|---|---|
-| 0 | 안전망: characterization test 보강, knip 도입(hint 0 달성, baseline 커밋), 커버리지 include 설정, Tauri 경계 차집합 검사 | 소 | 낮음 |
+| 0 | 안전망: characterization test 보강, knip 도입(hint 0 달성, baseline 커밋), 커버리지 include 설정, Tauri 경계 차집합 검사. hint 0 달성이 진입점 문제로 길어질 수 있음 | 소~중 | 낮음 |
 | 1 | 확신 높은 dead code 삭제(교집합 조건) + 기계적 분리: RightPanel 섹션, Modals 작은 패널, 테스트 파일 주제별 분리. Parallel Change 방식 | 소~중 | 낮음 |
-| 2 | 도메인 계층 추출: evalChecklist·adrUpdate·chatActions를 domain/으로, 경계 규칙 CI 강제 | 중 | 중간 (임상 로직) |
+| 2 | 도메인 계층 추출: evalChecklist·adrUpdate·chatActions를 domain/으로, 경계 규칙 CI 강제. 진입 조건: 해당 영역 characterization test와 커버리지 하한이 먼저 갖춰질 것(작업 규칙 10) | 중 | 중간 (임상 로직) |
 | 3 | 플랫폼 계층 분리: tauriBridge 도메인별 모듈 + 목 인터페이스 | 중 | 낮음 |
-| 4 | 상태 스토어 도입: settingsStore부터 시작해 caseStore, chatStore, uiStore 순으로 이전, props 축소 | 중~대 | 중간 (상태 수명) |
+| 4 | 상태 스토어 도입: settingsStore부터 시작해 caseStore, chatStore, evidenceStore 순으로 이전, props 축소. UI 상태는 전역 스토어 제외 | 중~대 | 중간 (상태 수명) |
 | 5 | 컴포넌트 전면 분해: 모달 레지스트리, A4 섹션, ChatPane 분리, lazy 로딩 | 중~대 | 중간 (캐럿·IME) |
 | 6 | 워크플로 상태 기계화: useAiWorkflow 파이프라인 재구성 | 대 | 높음 (비동기 순서) |
 | 7 | CSS 모듈화 + 디자인 토큰, React Compiler 도입 | 중 | 중간 (시각 회귀) |
@@ -544,7 +544,7 @@ src/
 
 - 컴포넌트 분리 기준은 줄 수가 아니라 책임과 상태 위치다. React 공식 순서는 props → children composition → Context이며, 깊이 넘긴다고 Context에 넣을 이유는 아니다 ([react.dev](https://react.dev/learn/passing-data-deeply-with-context)).
 - Abramov의 Move State Down / Lift Content Up은 성능 전에 props 배관을 줄이는 구조 기법이다 ([overreacted.io](https://overreacted.io/before-you-memo/)).
-- Kent C. Dodds는 실제 통증이 생겼을 때 나누고, 성급한 분할이 prop drilling을 만든다고 경고한다 ([kentcdodds.com](https://kentcdodds.com/blog/when-to-break-up-a-component-into-multiple-components)). 모달 열림 같은 UI 상태를 전역 스토어에 넣지 말라는 것도 같은 맥락이다 ([kentcdodds.com](https://kentcdodds.com/blog/application-state-management-with-react)). 위 스토어 설계에서 `uiStore`를 분리한 이유다.
+- Kent C. Dodds는 실제 통증이 생겼을 때 나누고, 성급한 분할이 prop drilling을 만든다고 경고한다 ([kentcdodds.com](https://kentcdodds.com/blog/when-to-break-up-a-component-into-multiple-components)). 모달 열림 같은 UI 상태를 전역 스토어에 넣지 말라는 것도 같은 맥락이다 ([kentcdodds.com](https://kentcdodds.com/blog/application-state-management-with-react)). 위 스토어 설계에서 모달 열림을 전역 스토어에서 제외한 이유다.
 - Redux 공식 문서 스스로 "모든 앱에 필요하지 않다"고 한다 ([redux.js.org](https://redux.js.org/faq/general)). Zustand를 후보로 둔 근거다.
 - 훅 분리는 목적 단위, 순수 함수는 `use` 접두사 없이, lifecycle 훅은 안티패턴이다 ([react.dev](https://react.dev/learn/reusing-logic-with-custom-hooks)).
 - `useReducer`는 전이가 얽힌 덩어리만, 섞어 쓰라는 게 공식 권고다 ([react.dev](https://react.dev/learn/extracting-state-logic-into-a-reducer)).
@@ -559,7 +559,7 @@ src/
 - `Modals` 입력 상태가 실제 앱에서 유지되는지 실행 확인
 - 테스트 파일 분리 시 전역 상태 의존이 있는지 전수 확인
 - 리렌더 성능과 번들 크기 실측
-- 순환 의존 존재 여부 (dependency-cruiser 미도입 상태라 미측정)
+- 순환 의존 존재 여부 (미측정. 0단계 knip 도입 시 함께 측정된다)
 - React Compiler 도입 시 기존 코드의 규칙 위반 규모
 
 ## 추가 조사 후보
@@ -587,4 +587,4 @@ src/
 >
 > H21은 선택지를 제한하지 말고 실제 전송 강도를 표시하라. `resolveWorkBannerConfig`에 Gemini 3 Pro medium→high 보정을 추가하고, 채팅 팝오버의 medium 설명에 해당 모델에서는 높음으로 전송된다는 조건부 문구를 넣어라. auto+review 경로와 fallback 착지 경우도 확인하고, TS 보정과 Rust 매핑이 어긋나지 않도록 동기화 테스트를 확장하라. 실제 모델 목록에서 Gemini 모델명이 접두사 검사를 통과하는 형태인지도 확인하라. H13 논의는 `maskPhiForCloud`가 켜져 있다는 전제이며, 이미지 차단 가드(`allowCloudImages`)를 우회하지 마라.
 >
-> H16 리팩토링은 문서의 목표 아키텍처(기능 기준 폴더, 도메인/플랫폼 계층, 도메인별 상태 스토어, 모달 레지스트리, 워크플로 상태 기계, CSS 모듈화, Rust 프로바이더별 모듈)를 향해 0단계 안전망부터 단계별로 진행하라. 단계 안에서는 한 번에 하나씩, 동작 변경과 구조 변경을 섞지 말고, 기존 테스트 무수정 통과를 동작 보존의 증거로 삼아라. 전면 재작성은 하지 말고 strangler fig 방식으로 경계를 하나씩 옮겨라. 상태 스토어 도입 시 모달 입력 상태 수명 같은 현재 동작을 특성화 테스트로 먼저 고정하라. LICENSE는 건드리지 마라.
+> H16 리팩토링은 문서의 목표 아키텍처(기능 기준 폴더, 도메인/플랫폼 계층, 도메인별 상태 스토어, 모달 레지스트리, 워크플로 상태 기계, CSS 모듈화, Rust 프로바이더별 모듈)를 향해 0단계 안전망부터 단계별로 진행하라. 파일 축소·분리·dead code 제거는 문서의 기법 섹션(knip 사다리, 커버리지 교집합, 줄 수 ratchet, Parallel Change/Mikado 선택 기준, Tauri 경계 차집합 검사)을 따르고, 리팩터링 작업 규칙 제안 12개를 작업 전제로 삼아라. 단계 안에서는 한 번에 하나씩, 동작 변경과 구조 변경을 섞지 말고, 기존 테스트 무수정 통과를 동작 보존의 증거로 삼아라. 전면 재작성은 하지 말고 strangler fig 방식으로 경계를 하나씩 옮겨라. 상태 스토어 도입 시 모달 입력 상태 수명 같은 현재 동작을 특성화 테스트로 먼저 고정하라. LICENSE는 건드리지 마라.
