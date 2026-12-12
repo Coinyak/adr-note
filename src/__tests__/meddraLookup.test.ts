@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { createBlankCase } from '../data/seedCases';
 import type { MeddraSearchHit } from '../services/tauriBridge';
 import type { AdrCase } from '../types/adr';
@@ -7,6 +7,7 @@ import {
   buildMeddraPromptContext,
   enrichCaseMeddra,
   lookupMeddraForTerms,
+  lookupMeddraItemForChat,
   pickAutoMeddraHit,
   resolveLocalMeddraChat,
 } from '../workspace/meddraLookup';
@@ -328,6 +329,44 @@ describe('채팅 로컬 MedDRA 조회', () => {
     expect(action.reply).toContain('10037779');
     expect(action.reply).toContain('10033661');
     expect(action.reply).toContain('**pancytopenia** (해석: 범혈구감소증)');
+  });
+
+  test('typo ties present every distinct code in a stable order without AI expansion', async () => {
+    const rows: MeddraSearchHit[] = [
+      { code: '10000001', term: 'abcdeff', ptCode: '10000001', currency: 'Y', lang: 'en' },
+      { code: '10000002', term: 'abcdegg', ptCode: '10000002', currency: 'Y', lang: 'en' },
+    ];
+    const searcher = (source: MeddraSearchHit[]) => async (query: string) =>
+      source.filter(
+        (row) => row.term.toLowerCase().includes(query.toLowerCase()) || row.code === query,
+      );
+
+    const first = await lookupMeddraItemForChat('abcdefg', searcher(rows));
+    expect(first.exact).toBeUndefined();
+    expect(first.ambiguousCandidates).toBe(true);
+    expect(first.candidates.map((candidate) => candidate.code)).toEqual([
+      '10000001',
+      '10000002',
+    ]);
+
+    const reversed = await lookupMeddraItemForChat('abcdefg', searcher([...rows].reverse()));
+    expect(reversed.candidates.map((candidate) => candidate.code)).toEqual([
+      '10000001',
+      '10000002',
+    ]);
+
+    const expand = vi.fn();
+    const action = await resolveLocalMeddraChat('abcdefg', caseWith({}), {
+      getStatus: async () => ({ koCount: 2, enCount: 0, totalCount: 2 }),
+      search: searcher(rows),
+      terms: ['abcdefg'],
+      fromCurrentCase: false,
+      expandUnmatchedWithAi: expand,
+    });
+    expect(expand).not.toHaveBeenCalled();
+    expect(action.meta).toBe('로컬 MedDRA 조회');
+    expect(action.reply).toContain('10000001');
+    expect(action.reply).toContain('10000002');
   });
 
   test('Stage-2 AI 확장이 실패해도 Stage-1 로컬 조회 결과는 유지된다', async () => {

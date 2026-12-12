@@ -464,6 +464,8 @@ export interface ChatMeddraLookupItem {
   input: string;
   exact?: BilingualMeddraHit;
   candidates: BilingualMeddraHit[];
+  /** Multiple distinct codes share the minimum typo distance; do not auto-resolve with AI. */
+  ambiguousCandidates?: boolean;
 }
 
 async function pairBilingualMeddraHit(
@@ -498,7 +500,7 @@ async function searchWithTypoFallback(
   rawTerm: string,
   search: MeddraSearcher,
   signal?: AbortSignal,
-): Promise<{ exactHit?: MeddraSearchHit; candidateHits: MeddraSearchHit[] }> {
+): Promise<{ exactHit?: MeddraSearchHit; candidateHits: MeddraSearchHit[]; ambiguous?: boolean }> {
   const words = rawTerm
     .trim()
     .split(/\s+/)
@@ -537,10 +539,21 @@ async function searchWithTypoFallback(
     .filter((entry) => entry.dist <= maxDist)
     .sort((a, b) => a.dist - b.dist || a.hit.term.length - b.hit.term.length);
   if (scored.length === 0) return { candidateHits: [] };
-  if (scored[0].dist <= 1) {
-    return { exactHit: scored[0].hit, candidateHits: [] };
+  const minDist = scored[0].dist;
+  const nearestByCode = new Map<string, MeddraSearchHit>();
+  for (const entry of scored) {
+    if (entry.dist !== minDist) break;
+    if (!nearestByCode.has(entry.hit.code)) nearestByCode.set(entry.hit.code, entry.hit);
   }
-  return { candidateHits: scored.slice(0, 3).map((entry) => entry.hit) };
+  const nearest = Array.from(nearestByCode.values())
+    .sort((a, b) => a.code.localeCompare(b.code, 'en'));
+  if (nearest.length === 1 && minDist <= 1) {
+    return { exactHit: nearest[0], candidateHits: [] };
+  }
+  return {
+    candidateHits: nearest,
+    ambiguous: nearest.length > 1,
+  };
 }
 
 /** Queries local MedDRA DB for one chat term using spelling, clinical modifier, abbreviation, and typo fallbacks. */
@@ -594,7 +607,11 @@ export async function lookupMeddraItemForChat(
       const paired = await Promise.all(
         typo.candidateHits.map((hit) => pairBilingualMeddraHit(hit, search, signal)),
       );
-      return { input: rawTerm, candidates: paired };
+      return {
+        input: rawTerm,
+        candidates: paired,
+        ...(typo.ambiguous ? { ambiguousCandidates: true } : {}),
+      };
     }
   }
 
@@ -875,7 +892,9 @@ export async function resolveLocalMeddraChat(
   const results = await Promise.all(
     terms.map((term) => lookupMeddraItemForChat(term, search, deps.signal)),
   );
-  const unmatched = results.filter((item) => !item.exact);
+  // A minimum-distance tie between distinct codes is shown as candidates and is not
+  // sent to the AI expander; there is no single term the model should confirm.
+  const unmatched = results.filter((item) => !item.exact && !item.ambiguousCandidates);
   const aiResolvedByInput = new Map<string, ResolvedMeddraConcept[]>();
   let usedAiInterpretation = false;
 

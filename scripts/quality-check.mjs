@@ -20,6 +20,13 @@ test('quick privacy keeps the actual-recipient gate and fallback targets', () =>
   }
 });
 
+test('quick chat keeps the MedDRA typo-tie tests', () => {
+  assert.ok(
+    areas.chat.tests.some((file) => file.endsWith('/meddraLookup.test.ts')),
+    'chat is missing meddraLookup',
+  );
+});
+
 test('boundary checks reject runtime static and dynamic imports but permit type-only imports', () => {
   const errors = checkBoundaries('src/utils/example.ts', `import { invoke } from '@tauri-apps/api/core';\nimport('../components/View');\nimport type { T } from '../services/tauriBridge';`);
   assert.equal(errors.length, 2);
