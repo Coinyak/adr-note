@@ -3,12 +3,26 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { validateArea, checkBoundaries, checkTimers, checkComments, checkClaudeMd, checkSkillSync } from './quality.mjs';
+import { areas, testPathFor, validateArea, workspaceTestTargets, checkBoundaries, checkTimers, checkComments, checkClaudeMd, checkSkillSync } from './quality.mjs';
 
 test('quick rejects unknown, stale, and empty targets', () => {
   assert.throws(() => validateArea('unknown', {}, () => true), /unknown/i);
   assert.throws(() => validateArea('writing', { writing: { tests: ['missing.test.ts'], evidence: 'writing' } }, () => false), /missing/i);
   assert.throws(() => validateArea('writing', { writing: { tests: [], evidence: 'writing' } }, () => true), /at least one/i);
+});
+
+test('split workspace targets resolve to tsx files and stay in the quick registry', () => {
+  const registered = new Set(Object.values(areas).flatMap(area => area.tests));
+  for (const target of workspaceTestTargets) {
+    const file = testPathFor(target);
+    assert.equal(file, `src/__tests__/${target}.test.tsx`);
+    assert.ok(registered.has(file), `${target} is missing from the quick registry`);
+    assert.ok(fs.existsSync(file), `${file} is missing`);
+  }
+});
+
+test('non-tsx quick targets keep the .ts extension', () => {
+  assert.equal(testPathFor('phiMask'), 'src/__tests__/phiMask.test.ts');
 });
 
 test('boundary checks reject runtime static and dynamic imports but permit type-only imports', () => {

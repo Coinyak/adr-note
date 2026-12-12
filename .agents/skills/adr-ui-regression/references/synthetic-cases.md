@@ -13,7 +13,7 @@ Use when changing proofreading prompts, inline suggestions, table proposals, or 
   2026-08-12 전신 발진 및 가려움증이 발생하여 가상항생제A정 투여중지 후 항히스타민제 처치로 회복됨.
   추적보고상 재발은 없었음.
   ```
-- **Coverage note**: the Playwright web fallback in `tests/browser/workspace.spec.ts` returns inline text edits only. Table proposal display and `모두 적용` are covered by `src/__tests__/workspace.test.tsx`; confirm them in the installed app when the table-proposal UI changes. Do not treat a browser pass as table-proposal coverage.
+- **Coverage note**: the Playwright web fallback in `tests/browser/workspace.spec.ts` returns inline text edits only. Table proposal display and `모두 적용` are covered by `src/__tests__/workspace.writing.test.tsx`; confirm them in the installed app when the table-proposal UI changes. Do not treat a browser pass as table-proposal coverage.
 - **Checks**:
   1. In `① 쓰기`, document stays in compact blank form (`blank-mode`, `hide-meta`, `hide-opinion`).
   2. In `② 첨삭`, the spacing suggestion (`추적보고` → `추적 보고`) appears without modifying body text until applied. Table proposals (suspect/concom/ADR) need the unit/installed-app path above.
