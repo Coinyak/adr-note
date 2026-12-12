@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { areas, validateArea, checkBoundaries, checkTimers, checkComments, checkClaudeMd, checkSkillSync } from './quality.mjs';
+import { areas, testPathFor, validateArea, workspaceTestTargets, checkBoundaries, checkTimers, checkComments, checkClaudeMd, checkSkillSync } from './quality.mjs';
 
 test('quick rejects unknown, stale, and empty targets', () => {
   assert.throws(() => validateArea('unknown', {}, () => true), /unknown/i);
@@ -32,6 +32,21 @@ test('quick registry keeps the case-search target in persistence', () => {
     areas.persistence.tests.some((file) => file.endsWith('/caseSearch.test.ts')),
     'persistence is missing caseSearch',
   );
+});
+
+test('split workspace targets resolve to tsx files and stay in the quick registry', () => {
+  const registered = new Set(Object.values(areas).flatMap(area => area.tests));
+  for (const target of workspaceTestTargets) {
+    const file = testPathFor(target);
+    assert.equal(file, `src/__tests__/${target}.test.tsx`);
+    assert.ok(registered.has(file), `${target} is missing from the quick registry`);
+    assert.ok(fs.existsSync(file), `${file} is missing`);
+  }
+});
+
+test('non-tsx quick targets keep the .ts extension', () => {
+  assert.equal(testPathFor('phiMask'), 'src/__tests__/phiMask.test.ts');
+
 });
 
 test('boundary checks reject runtime static and dynamic imports but permit type-only imports', () => {

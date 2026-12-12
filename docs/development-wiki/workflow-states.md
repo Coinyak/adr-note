@@ -49,7 +49,7 @@ stateDiagram-v2
 - 첨삭에서 단계 버튼과 채팅으로 리뷰를 요청할 때 열린 질문이 있으면 확인창을 연다. 질문을 확인하거나 미확인 상태로 진행할 수 있고, 창 닫기·취소·문서 이동·이전 단계는 대기 중인 요청을 중단한다. 리뷰 결과의 질문 검토 범위가 현재 보고서에 유효하고 미해결 충돌이 없을 때만 확인 완료로 종료한다. 실패·오프라인·누락·부분 응답이나 보류가 남으면 미확인 종료를 저장하며 이후 변경 시 현재 기준으로 다시 확인한다.
 - 기록에 정확히 일치하는 모델 사실만 보관하고, 유일하게 대응하는 약물·이상반응과 확인된 유형의 답변만 쌍별 평가에 사용한다. 동일 쌍에서 계속 투여와 중단 근거가 충돌하면 확정하지 않는다.
 - 리뷰는 시작 시 문서·평가·문헌·대기 제안을 확인한다. 작업 중 이 값이 바뀌거나 더 나중 작업이 시작되면 이전 결과를 그대로 덮어쓰지 않는다. 최신 상태에서 다시 리뷰한다. 리뷰 응답의 본문은 쓰기 원문을 덮어쓰지 않는다.
-- [쓰기 초안](../../src/workspace/writingDraft.ts), [첨삭 실행](../../src/workspace/proofreadingRun.ts), [리뷰 응답과 최종 문서](../../src/workspace/reviewResult.ts)를 개별 모듈에서 처리한다. [작업 공간 테스트](../../src/__tests__/workspace.test.tsx)와 [작업 흐름 테스트](../../src/__tests__/workflowBoundaries.test.ts)에서 원문 보존과 결과 반영을 확인한다. `npm run verify -- quick writing`, `quick proofreading`, `quick review`를 변경 범위에 맞춰 실행한다.
+- [쓰기 초안](../../src/workspace/writingDraft.ts), [첨삭 실행](../../src/workspace/proofreadingRun.ts), [리뷰 응답과 최종 문서](../../src/workspace/reviewResult.ts)를 개별 모듈에서 처리한다. [쓰기·첨삭 테스트](../../src/__tests__/workspace.writing.test.tsx), [리뷰 테스트](../../src/__tests__/workspace.review.test.tsx)와 [작업 흐름 테스트](../../src/__tests__/workflowBoundaries.test.ts)에서 원문 보존과 결과 반영을 확인한다. `npm run verify -- quick writing`, `quick proofreading`, `quick review`를 변경 범위에 맞춰 실행한다.
 
 ## 채팅 제안 적용 · 되돌리기
 
@@ -65,4 +65,4 @@ stateDiagram-v2
 
 - 제안 카드는 생성 시점의 대상 ID를 가리킨다. 앞 제안을 처리해 표시 순서가 달라져도 다른 제안에 적용되지 않아야 한다. 원문을 찾지 못하거나 이미 처리된 제안은 적용하지 않는다. 확인 전용 제안은 오른쪽 카드에서 직접 확인한다.
 - 채팅의 마지막 적용을 되돌릴 때 적용 직후의 관련 필드와 현재 값을 비교한다. 이후 해당 필드를 수정했다면 자동 복원을 막고 현재 값을 확인하도록 안내한다. 일반 문서 undo/redo는 문서별 별도 기록이다.
-- [채팅 이력](../../src/workspace/chatHistory.ts)은 문서별 대화와 질문을 수정하기 전의 문맥을 구분한다. [채팅 제안 적용](../../src/workspace/chatProposals.ts)과 [응답에서 보고서를 만드는 경로](../../src/workspace/chatReport.ts)는 [작업 공간 테스트](../../src/__tests__/workspace.test.tsx)와 [작업 흐름 테스트](../../src/__tests__/workflowBoundaries.test.ts)로 확인한다. `npm run verify -- quick chat`을 실행한다.
+- [채팅 이력](../../src/workspace/chatHistory.ts)은 문서별 대화와 질문을 수정하기 전의 문맥을 구분한다. [채팅 제안 적용](../../src/workspace/chatProposals.ts)과 [응답에서 보고서를 만드는 경로](../../src/workspace/chatReport.ts)는 [채팅 테스트](../../src/__tests__/workspace.chat.test.tsx)와 [작업 흐름 테스트](../../src/__tests__/workflowBoundaries.test.ts)로 확인한다. `npm run verify -- quick chat`을 실행한다.
