@@ -274,7 +274,12 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
     const prepared = pending instanceof Promise ? await pending : pending;
     if (!prepared) {
       return {
-        live: { ok: false as const, offlinePreview: false as const, error: '사용자가 외부 전송을 취소했습니다.' },
+        live: {
+          ok: false as const,
+          offlinePreview: false as const,
+          ...(!opts.signal?.aborted ? { phiCancelled: true } : {}),
+          error: '사용자가 외부 전송을 취소했습니다.',
+        },
         parsed: null,
       };
     }

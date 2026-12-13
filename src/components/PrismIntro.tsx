@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { getCanvas2dContext } from '../utils/aiEffects';
 import { delay } from '../utils/timing';
 import { useAnimationFrame } from '../workspace/useAnimationFrame';
 import './PrismIntro.css';
@@ -114,12 +115,7 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
     const layer = layerRef.current;
     const canvas = canvasRef.current;
     const spot = wordRef.current;
-    let ctx: CanvasRenderingContext2D | null = null;
-    try {
-      ctx = canvas?.getContext('2d') ?? null;
-    } catch {
-      ctx = null;
-    }
+    const ctx = getCanvas2dContext(canvas);
 
     const reduced =
       typeof window.matchMedia === 'function'

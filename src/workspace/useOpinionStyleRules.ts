@@ -520,16 +520,29 @@ export function useOpinionStyleRules({
   const handleApplyOpinionStyle = (params: {
     nextOpinion: string;
     prevOpinion: string;
+    expectedCaseId?: string;
+    expectedCurrentOpinion?: string;
     ruleText: string;
     scope: StyleRuleScope;
     ruleKind?: SuggestedRuleKind;
     check: StyleInvarianceCheck;
-  }) => {
+  }): boolean => {
     if (!params.check.ok) {
       showToast(params.check.violations[0] || '사실 또는 인과성 등급이 달라져 적용할 수 없습니다.');
-      return;
+      return false;
     }
     const snap = getCaseById(curCase.id) || curCase;
+    if (params.expectedCaseId && snap.id !== params.expectedCaseId) {
+      showToast('보고서가 전환되어 미리보기와 규칙을 적용하지 않았습니다.');
+      return false;
+    }
+    if (
+      params.expectedCurrentOpinion !== undefined &&
+      snap.opinion !== params.expectedCurrentOpinion
+    ) {
+      showToast('검토의견이 변경되어 미리보기와 규칙을 적용하지 않았습니다. 다시 미리보기를 실행해 주세요.');
+      return false;
+    }
     const cleanRule = params.ruleText.trim();
     const ruleKind: SuggestedRuleKind = params.ruleKind ?? 'style';
     const nextOpinion = params.nextOpinion.trim();
@@ -659,6 +672,7 @@ export function useOpinionStyleRules({
         ? '평가 확인 질문 규칙과 검토의견을 적용했습니다.'
         : '검토의견 표현과 규칙을 적용했습니다.',
     );
+    return true;
   };
 
   /** 방금 적용한 표현 수정과 해당 범위에 저장된 규칙을 함께 되돌린다. */

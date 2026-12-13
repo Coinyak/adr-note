@@ -20,6 +20,30 @@ test('failed autosave remains visible and retry writes latest edit', async () =>
   expect(JSON.parse(save.mock.calls[1][3]).detail).toBe('최신 편집');
 });
 
+test('autosaves every document changed in one React batch', async () => {
+  const save = vi.spyOn(tauriSave, 'saveCaseSafe').mockResolvedValue(undefined);
+  const { result } = renderHook(() => useCaseWorkspace({ autosaveOn: true, view: 'home', showToast: vi.fn() }));
+  const items = Array.from({ length: 21 }, (_, index) => ({
+    ...createBlankCase(),
+    id: `합성_일괄_${index + 1}`,
+    title: `합성 문서 ${index + 1}`,
+  }));
+  act(() => result.current.replaceCasesLocal(items));
+  act(() => {
+    for (const item of items) {
+      result.current.updateCaseById(item.id, (c) => ({ ...c, detail: `${item.title} 편집` }));
+    }
+  });
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(21));
+  const savedIds = new Set(save.mock.calls.map((call) => call[0]));
+  expect(savedIds).toEqual(new Set(items.map((item) => item.id)));
+  for (const call of save.mock.calls) {
+    expect(JSON.parse(call[3]).detail).toBe(
+      `${items.find((item) => item.id === call[0])!.title} 편집`,
+    );
+  }
+});
+
 test('failed restore remains in memory and retry persists it without false success', async () => {
   vi.spyOn(tauriSave, 'deleteCaseSafe').mockResolvedValue(undefined);
   const save = vi.spyOn(tauriSave, 'saveCaseSafe').mockRejectedValueOnce(new Error('disk')).mockResolvedValue(undefined);
@@ -241,6 +265,56 @@ test('a new close failure requires fresh discard confirmation after recovery', a
   await act(async () => { await nativeClose.handler!({ preventDefault: vi.fn() }); });
   expect(screen.getByRole('button', { name: '저장하지 않고 종료' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '변경 사항 버리고 종료' })).not.toBeInTheDocument();
+});
+
+test('native close saves an early edit and repeated later edits batched together', async () => {
+  const save = vi.spyOn(tauriSave, 'saveCaseSafe').mockResolvedValue(undefined);
+  const { result } = renderHook(() => useCaseWorkspace({ autosaveOn: true, view: 'editor', showToast: vi.fn() }));
+  const first = { ...createBlankCase(), id: '합성_A', title: '합성 문서 A' };
+  const second = { ...createBlankCase(), id: '합성_B', title: '합성 문서 B' };
+  act(() => {
+    result.current.replaceCasesLocal([first, second]);
+    result.current.setCurCaseId(first.id);
+  });
+  await waitFor(() => expect(nativeClose.handler).toBeDefined());
+  const event = { preventDefault: vi.fn() };
+  let closing!: Promise<void>;
+  act(() => {
+    result.current.updateCaseById(first.id, (c) => ({ ...c, detail: 'A 최신 편집' }));
+    for (let index = 0; index < 20; index += 1) {
+      result.current.updateCaseById(second.id, (c) => ({ ...c, detail: `B 최신 편집 ${index + 1}` }));
+    }
+    closing = nativeClose.handler!(event);
+  });
+  await act(async () => { await closing; });
+  expect(event.preventDefault).not.toHaveBeenCalled();
+  const latestById = new Map(save.mock.calls.map((call) => [call[0], JSON.parse(call[3])]));
+  expect(latestById.get(first.id)?.detail).toBe('A 최신 편집');
+  expect(latestById.get(second.id)?.detail).toBe('B 최신 편집 20');
+});
+
+test('native close waits for a queued edit to commit before deciding', async () => {
+  const save = vi.spyOn(tauriSave, 'saveCaseSafe').mockResolvedValue(undefined);
+  const { result } = renderHook(() => useCaseWorkspace({ autosaveOn: true, view: 'editor', showToast: vi.fn() }));
+  const item = { ...createBlankCase(), id: '합성_커밋전', title: '합성 문서' };
+  act(() => { result.current.replaceCasesLocal([item]); result.current.setCurCaseId(item.id); });
+  await waitFor(() => expect(nativeClose.handler).toBeDefined());
+  const event = { preventDefault: vi.fn() };
+  let closing!: Promise<void>;
+  let closed = false;
+  await act(async () => {
+    result.current.updateCurCase((c) => ({ ...c, detail: '커밋 전 편집' }));
+    closing = nativeClose.handler!(event).then(() => { closed = true; });
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(closed).toBe(false);
+    expect(save).not.toHaveBeenCalled();
+  });
+  await act(async () => { await closing; });
+  expect(save).toHaveBeenCalled();
+  expect(JSON.parse(save.mock.calls[save.mock.calls.length - 1][3]).detail).toBe('커밋 전 편집');
+  expect(event.preventDefault).not.toHaveBeenCalled();
 });
 
 test('native close attempts an autosave queued before the next render', async () => {

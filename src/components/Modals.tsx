@@ -39,6 +39,7 @@ export interface ModalsProps {
   setReportConfig: (next: ReportConfig) => void;
   llmConfig: LlmConfig;
   setLlmConfig: (next: LlmConfig) => void;
+  onToggleEnabledProvider?: (id: string, enable: boolean) => Promise<void> | void;
   providerStatuses: ProviderStatus[];
   onRefreshProviders: (overrideCfg?: LlmConfig) => Promise<void>;
   customDict: string[];

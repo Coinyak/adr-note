@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { deleteCaseSafe, getUnsavedCaseIds, saveCaseSafe } from '../services/tauri/save';
 import { destroyNativeWindowSafe, listenNativeCloseSafe } from '../services/tauri/settings';
 import { createBlankCase } from '../data/seedCases';
@@ -12,13 +12,63 @@ interface CaseWorkspaceOptions {
   showToast: (message: string) => void;
 }
 
+interface DirtyEntry {
+  id: string;
+  seq: number;
+}
+
+// One pending entry per document keeps every unsaved id even when React batches many
+// updates; the latest seq marks the write that still has to be read by the layout effect.
+function queueDirtyWrite(queue: DirtyEntry[], id: string, seq: number): DirtyEntry[] {
+  return [...queue.filter((entry) => entry.id !== id), { id, seq }];
+}
+
 export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceOptions) {
-  const [cases, setCases] = useState<AdrCase[]>([]);
+  const [history, setHistory] = useState<{
+    cases: AdrCase[];
+    undoByCase: Record<string, AdrCase[]>;
+    redoByCase: Record<string, AdrCase[]>;
+    dirtySeq: number;
+    dirtyQueue: DirtyEntry[];
+  }>({
+    cases: [],
+    undoByCase: {},
+    redoByCase: {},
+    dirtySeq: 0,
+    dirtyQueue: [],
+  });
+  const { cases, undoByCase, redoByCase } = history;
+  const processedDirtySeqRef = useRef(0);
+  const pendingCommitRef = useRef(0);
+  const commitWaitersRef = useRef<Array<() => void>>([]);
   const [curCaseId, setCurCaseId] = useState<string>('');
-  const [undoByCase, setUndoByCase] = useState<Record<string, AdrCase[]>>({});
-  const [redoByCase, setRedoByCase] = useState<Record<string, AdrCase[]>>({});
   const [deleteUndo, setDeleteUndo] = useState<{ item: AdrCase; timerId: number } | null>(null);
   const pendingSaveIdsRef = useRef<Set<string>>(new Set());
+  useLayoutEffect(() => {
+    if (history.dirtySeq <= processedDirtySeqRef.current) return;
+    for (const entry of history.dirtyQueue) {
+      if (entry.seq > processedDirtySeqRef.current) {
+        pendingSaveIdsRef.current.add(entry.id);
+      }
+    }
+    const processedSeq = history.dirtySeq;
+    processedDirtySeqRef.current = processedSeq;
+    // Drop the entries this pass consumed. The updater stays pure: it filters against the
+    // committed seq and keeps writes enqueued after that commit.
+    setHistory((prev) => {
+      const remaining = prev.dirtyQueue.filter((entry) => entry.seq > processedSeq);
+      if (remaining.length === prev.dirtyQueue.length) return prev;
+      return { ...prev, dirtyQueue: remaining };
+    });
+  }, [history.dirtySeq, history.dirtyQueue]);
+  useLayoutEffect(() => {
+    // Any history update queued before this commit has been applied now.
+    pendingCommitRef.current = 0;
+    const waiters = commitWaitersRef.current;
+    if (waiters.length === 0) return;
+    commitWaitersRef.current = [];
+    for (const resolve of waiters) resolve();
+  });
   const [saveFailures, setSaveFailures] = useState<string[]>([]);
   const saveFailuresRef = useRef(new Set<string>());
   const [closeBlocked, setCloseBlocked] = useState(false);
@@ -36,11 +86,16 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
   const fallbackBlankCase = useMemo(() => createBlankCase(), []);
   const curCase = cases.find((c) => c.id === curCaseId) || cases[0] || fallbackBlankCase;
   const getCaseById = useCallback((id: string) => casesRef.current.find((item) => item.id === id), []);
-  const replaceCasesLocal = (items: AdrCase[]) => setCases(items);
-  const rewriteCasesLocal = (rewrite: (item: AdrCase) => AdrCase) => setCases((prev) => prev.map(rewrite));
+  const setCasesOnly = (updater: AdrCase[] | ((prev: AdrCase[]) => AdrCase[])) =>
+    setHistory((prev) => ({
+      ...prev,
+      cases: typeof updater === 'function' ? updater(prev.cases) : updater,
+    }));
+  const replaceCasesLocal = (items: AdrCase[]) => setCasesOnly(items);
+  const rewriteCasesLocal = (rewrite: (item: AdrCase) => AdrCase) => setCasesOnly((prev) => prev.map(rewrite));
   const prependCases = (items: AdrCase[], persist = false) => {
     if (persist) for (const item of items) pendingSaveIdsRef.current.add(item.id);
-    setCases((prev) => [...items, ...prev]);
+    setCasesOnly((prev) => [...items, ...prev]);
   };
   const persistCase = useCallback(async (item: AdrCase) => {
     if (deletingIds.current.has(item.id)) return false;
@@ -74,9 +129,12 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
       if (closeInProgress.current) { event.preventDefault(); return; }
       closeInProgress.current = true;
       try {
-        // Let a queued React update commit before examining its autosave snapshot.
-        if (autosaveOnRef.current && pendingSaveIdsRef.current.size > 0) {
-          await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+        // Let queued history updates commit before examining their autosave snapshot.
+        for (let waitPass = 0; autosaveOnRef.current && pendingCommitRef.current > 0 && waitPass < 3; waitPass += 1) {
+          await new Promise<void>((resolve) => {
+            commitWaitersRef.current.push(resolve);
+            setHistory((prev) => ({ ...prev }));
+          });
         }
         let pass = 0;
         while (true) {
@@ -168,21 +226,17 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
     pushUndo = false,
     appliedQuestionId?: string | readonly string[] | ((previous: AdrCase, next: AdrCase) => readonly string[])
   ) => {
-    if (pushUndo) {
-      const currentTarget = casesRef.current.find((c) => c.id === targetId);
-      if (currentTarget) {
-        setUndoByCase((u) => ({
-          ...u,
-          [targetId]: [...(u[targetId] || []).slice(-29), currentTarget],
-        }));
-        setRedoByCase((r) => ({ ...r, [targetId]: [] }));
-      }
-    }
-    pendingSaveIdsRef.current.add(targetId);
-    setCases((prev) =>
-      prev.map((c) => {
+    pendingCommitRef.current += 1;
+    setHistory((prev) => {
+      let changed = false;
+      let snapshotBefore: AdrCase | undefined;
+      const nextCases = prev.cases.map((c) => {
         if (c.id !== targetId) return c;
-        const updated = invalidateChangedClarificationFacts(c, updater(c));
+        const rawUpdated = updater(c);
+        if (rawUpdated === c) return c;
+        changed = true;
+        snapshotBefore = c;
+        const updated = invalidateChangedClarificationFacts(c, rawUpdated);
         const applied: string | readonly string[] | undefined =
           typeof appliedQuestionId === 'function' ? appliedQuestionId(c, updated) : appliedQuestionId;
         const next = reconcileCaseClarifications(c, updated, applied);
@@ -202,8 +256,21 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
           suspectedDrug: derivedDrug || next.suspectedDrug,
           severityRank: derivedRank || next.severityRank,
         };
-      })
-    );
+      });
+      if (!changed) return prev;
+      const nextSeq = prev.dirtySeq + 1;
+      return {
+        cases: nextCases,
+        undoByCase: pushUndo && snapshotBefore
+          ? { ...prev.undoByCase, [targetId]: [...(prev.undoByCase[targetId] || []).slice(-29), snapshotBefore] }
+          : prev.undoByCase,
+        redoByCase: pushUndo && snapshotBefore
+          ? { ...prev.redoByCase, [targetId]: [] }
+          : prev.redoByCase,
+        dirtySeq: nextSeq,
+        dirtyQueue: queueDirtyWrite(prev.dirtyQueue, targetId, nextSeq),
+      };
+    });
   };
 
   const updateCurCase = (
@@ -258,7 +325,7 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
         setDeleteUndo((cur) => (cur?.item.id === id ? null : cur));
       }, 8000);
       setDeleteUndo({ item: getCaseById(id) || target, timerId });
-      setCases((prev) => prev.filter((c) => c.id !== id));
+      setCasesOnly((prev) => prev.filter((c) => c.id !== id));
       if (curCaseId === id) setCurCaseId('');
     } catch (err) {
       showToast(`삭제 실패: ${err instanceof Error ? err.message : String(err)}`);
@@ -274,14 +341,14 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
 
   const discardCases = (predicate: (item: AdrCase) => boolean) => {
     const discarded = casesRef.current.filter(predicate);
-    setCases((prev) => prev.filter((item) => !predicate(item)));
+    setCasesOnly((prev) => prev.filter((item) => !predicate(item)));
     for (const item of discarded) {
       deletingIds.current.add(item.id);
       void deleteCaseSafe(item.id).then(() => {
         pendingSaveIdsRef.current.delete(item.id);
         if (saveFailuresRef.current.delete(item.id)) setSaveFailures((ids) => ids.filter((id) => id !== item.id));
       }).catch(() => {
-        setCases((prev) => prev.some((candidate) => candidate.id === item.id) ? prev : [item, ...prev]);
+        setCasesOnly((prev) => prev.some((candidate) => candidate.id === item.id) ? prev : [item, ...prev]);
         showToast('빈 문서를 삭제하지 못했습니다. 다시 시도해 주세요.');
       }).finally(() => deletingIds.current.delete(item.id));
     }
@@ -292,7 +359,7 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
     window.clearTimeout(deleteUndo.timerId);
     const restored = deleteUndo.item;
     setDeleteUndo(null);
-    setCases((prev) => (prev.some((c) => c.id === restored.id) ? prev : [restored, ...prev]));
+    setCasesOnly((prev) => (prev.some((c) => c.id === restored.id) ? prev : [restored, ...prev]));
     const save = persistCase(restored);
     const version = saveVersions.current.get(restored.id);
     if (await save && saveVersions.current.get(restored.id) === version && !pendingSaveIdsRef.current.has(restored.id)) {
@@ -302,35 +369,41 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
 
   const onUndo = () => {
     const targetId = curCase.id;
-    const stack = undoByCase[targetId] || [];
-    if (!stack.length) { showToast('되돌릴 기록이 없습니다.'); return; }
-    const last = stack[stack.length - 1];
-    setRedoByCase((prev) => ({
-      ...prev,
-      [targetId]: [...(prev[targetId] || []), curCase],
-    }));
-    setUndoByCase((prev) => ({
-      ...prev,
-      [targetId]: stack.slice(0, -1),
-    }));
-    pendingSaveIdsRef.current.add(targetId);
-    setCases((prev) => prev.map((c) => (c.id === targetId ? last : c)));
+    if (!(undoByCase[targetId]?.length)) { showToast('되돌릴 기록이 없습니다.'); return; }
+    pendingCommitRef.current += 1;
+    setHistory((prev) => {
+      const stack = prev.undoByCase[targetId] || [];
+      const current = prev.cases.find((c) => c.id === targetId);
+      if (!stack.length || !current) return prev;
+      const last = stack[stack.length - 1];
+      const nextSeq = prev.dirtySeq + 1;
+      return {
+        cases: prev.cases.map((c) => (c.id === targetId ? last : c)),
+        undoByCase: { ...prev.undoByCase, [targetId]: stack.slice(0, -1) },
+        redoByCase: { ...prev.redoByCase, [targetId]: [...(prev.redoByCase[targetId] || []), current] },
+        dirtySeq: nextSeq,
+        dirtyQueue: queueDirtyWrite(prev.dirtyQueue, targetId, nextSeq),
+      };
+    });
   };
   const onRedo = () => {
     const targetId = curCase.id;
-    const stack = redoByCase[targetId] || [];
-    if (!stack.length) { showToast('다시 실행할 항목이 없습니다.'); return; }
-    const next = stack[stack.length - 1];
-    setUndoByCase((prev) => ({
-      ...prev,
-      [targetId]: [...(prev[targetId] || []), curCase],
-    }));
-    setRedoByCase((prev) => ({
-      ...prev,
-      [targetId]: stack.slice(0, -1),
-    }));
-    pendingSaveIdsRef.current.add(targetId);
-    setCases((prev) => prev.map((c) => (c.id === targetId ? next : c)));
+    if (!(redoByCase[targetId]?.length)) { showToast('다시 실행할 항목이 없습니다.'); return; }
+    pendingCommitRef.current += 1;
+    setHistory((prev) => {
+      const stack = prev.redoByCase[targetId] || [];
+      const current = prev.cases.find((c) => c.id === targetId);
+      if (!stack.length || !current) return prev;
+      const next = stack[stack.length - 1];
+      const nextSeq = prev.dirtySeq + 1;
+      return {
+        cases: prev.cases.map((c) => (c.id === targetId ? next : c)),
+        undoByCase: { ...prev.undoByCase, [targetId]: [...(prev.undoByCase[targetId] || []), current] },
+        redoByCase: { ...prev.redoByCase, [targetId]: stack.slice(0, -1) },
+        dirtySeq: nextSeq,
+        dirtyQueue: queueDirtyWrite(prev.dirtyQueue, targetId, nextSeq),
+      };
+    });
   };
   return {
     cases, replaceCasesLocal, rewriteCasesLocal, prependCases, discardCases, getCaseById, setCurCaseId, curCase,

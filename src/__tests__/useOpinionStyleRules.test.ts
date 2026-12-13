@@ -366,4 +366,40 @@ describe('useOpinionStyleRules', () => {
 
     expect(updateCaseById).not.toHaveBeenCalled();
   });
+
+  test('blocks applying stale preview and rule when opinion changed after previewing', () => {
+    const showToast = vi.fn();
+    let cur = makeCase({ id: 'case_stale_opinion', opinion: '최신 직접 수정 의견입니다.' });
+    const persistSettings = vi.fn();
+    const { result, updateCaseById } = setup({
+      curCase: cur,
+      getCaseById: () => cur,
+      persistSettings,
+      showToast,
+    });
+
+    let applied: boolean | undefined;
+    act(() => {
+      applied = result.current.handleApplyOpinionStyle({
+        nextOpinion: '미리보기로 바꾼 의견입니다.',
+        prevOpinion: '초기 검토의견입니다.',
+        expectedCurrentOpinion: '초기 검토의견입니다.',
+        expectedCaseId: 'case_stale_opinion',
+        ruleText: '마지막 문장은 평가합니다.로 끝냅니다.',
+        scope: 'global',
+        ruleKind: 'style',
+        check: {
+          ok: true,
+          violations: [],
+          warnings: [],
+          metrics: { beforeChars: 10, afterChars: 12, beforeSentences: 1, afterSentences: 1 },
+        },
+      });
+    });
+
+    expect(applied).toBe(false);
+    expect(updateCaseById).not.toHaveBeenCalled();
+    expect(persistSettings).not.toHaveBeenCalled();
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('검토의견이 변경되어'));
+  });
 });

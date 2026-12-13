@@ -1,7 +1,9 @@
-import { describe, expect, test, vi } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { createBlankCase } from '../data/seedCases';
 import type { ChatScope } from '../types/adr';
-import { finalizeChatReport, shouldRetryEmptyDetail } from '../workspace/ai/chatResult';
+import { shouldRetryEmptyDetail } from '../workspace/ai/chatResult';
+import { prepareChatReport } from '../workspace/chatReport';
+import { prepareReviewedCase } from '../workspace/reviewResult';
 
 describe('chat result application', () => {
   test('retries only a write request whose response has no detail', () => {
@@ -45,53 +47,37 @@ describe('chat result application', () => {
     expect(retry({ text: '안녕', prompt: '가'.repeat(300) })).toBe(true);
   });
 
-  test('recomputes causality and timeline for review but not for a write draft', async () => {
-    const source = createBlankCase();
-    const applyCausality = vi.fn(async (target: typeof source) => ({
-      ...target,
-      evalSummary: { ...target.evalSummary, who: '합성 판정' },
-    }));
-
-    const reviewed = await finalizeChatReport({
-      working: source,
-      scope: 'review',
-      policy: 'clinical',
-      signal: new AbortController().signal,
-      applyCausality,
-      hasCausalityPairs: false,
+  test('prepares write drafts without touching causality/timeline while review builds timeline', () => {
+    const source = {
+      ...createBlankCase(),
+      suspectRows: [{
+        drug: '합성약 A',
+        kpicQuery: '',
+        dose: '10mg',
+        doseNote: '',
+        freq: '1',
+        interval: '1',
+        startDate: '2026-11-01',
+        endDate: '',
+        indication: '',
+        meddraCode: '',
+        action: '',
+        rechallenge: '',
+        lot: '',
+      }],
+    };
+    const written = prepareChatReport(source, {
+      ok: true,
+      data: { title: '합성 제목', detail: '합성 초안', opinion: '무시될 의견' },
+      cleanReply: '',
+      warnings: [],
     });
-    expect(applyCausality).toHaveBeenCalledWith(source, 'clinical', undefined, { recomputePairs: true });
-    expect(reviewed.aborted).toBe(false);
-    expect(reviewed.working.evalSummary.who).toBe('합성 판정');
-    expect(reviewed.working.timeline).toEqual(expect.any(Array));
+    expect(written.working.evalSummary).toBe(source.evalSummary);
+    expect(written.working.timeline).toBe(source.timeline);
+    expect(written.working.opinion).toBe(source.opinion);
 
-    applyCausality.mockClear();
-    const written = await finalizeChatReport({
-      working: source,
-      scope: 'write',
-      policy: 'clinical',
-      signal: new AbortController().signal,
-      applyCausality,
-      hasCausalityPairs: true,
-    });
-    expect(applyCausality).not.toHaveBeenCalled();
-    expect(written.working).toBe(source);
-  });
-
-  test('reports an abort after applying an in-flight result', async () => {
-    const source = createBlankCase();
-    const controller = new AbortController();
-    const result = await finalizeChatReport({
-      working: source,
-      scope: 'review',
-      policy: 'clinical',
-      signal: controller.signal,
-      applyCausality: async () => {
-        controller.abort();
-        return source;
-      },
-      hasCausalityPairs: true,
-    });
-    expect(result.aborted).toBe(true);
+    const reviewed = prepareReviewedCase(source, [], '2026-12-03T00:00:00Z', '2026-12-03');
+    expect(reviewed.timeline).toHaveLength(1);
+    expect(reviewed.timeline[0]?.label).toBe('합성약 A');
   });
 });

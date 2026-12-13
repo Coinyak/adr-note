@@ -1,4 +1,8 @@
+import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { A4OpinionStyleEditor, useOpinionStyleDrawer } from '../components/a4/A4OpinionStyleEditor';
+import type { OpinionStylePreviewResult } from '../utils/opinionStyle';
+import type { RuleSuggestionCandidate } from '../utils/ruleSuggestion';
 import * as tauriAi from '../services/tauri/ai';
 import * as tauriClinical from '../services/tauri/clinical';
 import * as tauriLiterature from '../services/tauri/literature';
@@ -3735,5 +3739,192 @@ describe('SAE input provenance in the review summary', () => {
       chat.mockRestore();
       evaluate.mockRestore();
     }
+  });
+});
+
+describe('A4OpinionStyleEditor async race and stale-opinion guards', () => {
+  function EditorHarness({
+    casesById,
+    onPreviewOpinionStyle,
+    onSuggestRulesFromDiff,
+    onApplyOpinionStyle,
+  }: {
+    casesById: Record<string, AdrCase>;
+    onPreviewOpinionStyle?: (ruleText: string, baseOpinion: string) => Promise<OpinionStylePreviewResult>;
+    onSuggestRulesFromDiff?: (before: string, after: string) => Promise<{ candidates: RuleSuggestionCandidate[]; error?: string }>;
+    onApplyOpinionStyle: (params: Record<string, unknown>) => boolean | void;
+  }) {
+    const [caseId, setCaseId] = useState(Object.keys(casesById)[0]);
+    const [updatedCases, setUpdatedCases] = useState(casesById);
+    const curCase = updatedCases[caseId];
+    const drawer = useOpinionStyleDrawer({ curCase, reportConfig: DEFAULT_REPORT_CONFIG });
+    return (
+      <div>
+        {Object.keys(updatedCases).map((id) => (
+          <button key={id} type="button" onClick={() => setCaseId(id)}>{`switch-${id}`}</button>
+        ))}
+        <button
+          type="button"
+          onClick={() =>
+            setUpdatedCases((prev) => ({
+              ...prev,
+              [caseId]: { ...prev[caseId], opinion: '직접 추가 수정된 최신 검토의견입니다.' },
+            }))
+          }
+        >
+          edit-opinion-directly
+        </button>
+        <button type="button" onClick={drawer.togglePolishDrawer}>
+          문장 다듬기
+        </button>
+        <button
+          type="button"
+          onClick={() => drawer.setManualEditDiff({ before: '수동 전 의견입니다.', after: curCase.opinion })}
+        >
+          set-manual-diff
+        </button>
+        <A4OpinionStyleEditor
+          drawer={drawer}
+          curCase={curCase}
+          activeProfile={null}
+          opinionStyleBusy={false}
+          ruleSuggestBusy={false}
+          canUndoOpinionStyle={false}
+          onPreviewOpinionStyle={onPreviewOpinionStyle}
+          onSuggestRulesFromDiff={onSuggestRulesFromDiff}
+          onApplyOpinionStyle={onApplyOpinionStyle as never}
+        />
+      </div>
+    );
+  }
+
+  test('discards late preview from previous case after switching cases', async () => {
+    let resolvePreview!: (res: OpinionStylePreviewResult) => void;
+    const onPreview = vi.fn(() => new Promise<OpinionStylePreviewResult>((resolve) => {
+      resolvePreview = resolve;
+    }));
+    const caseA = { ...createBlankCase(), id: 'case_a', opinion: '보고서 A 검토의견입니다.' };
+    const caseB = { ...createBlankCase(), id: 'case_b', opinion: '보고서 B 검토의견입니다.' };
+
+    render(
+      <EditorHarness
+        casesById={{ case_a: caseA, case_b: caseB }}
+        onPreviewOpinionStyle={onPreview}
+        onApplyOpinionStyle={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /문장 다듬기/ }));
+    const drawer = screen.getByRole('region', { name: '문장 미리보기 · 규칙 저장' });
+    fireEvent.change(within(drawer).getByRole('textbox', { name: '표현 규칙 내용' }), {
+      target: { value: '간결한 어미' },
+    });
+    fireEvent.click(within(drawer).getByRole('button', { name: '미리보기' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'switch-case_b' }));
+    fireEvent.click(screen.getByRole('button', { name: /문장 다듬기/ }));
+
+    await act(async () => {
+      resolvePreview({
+        ok: true,
+        beforeOpinion: '보고서 A 검토의견입니다.',
+        afterOpinion: '늦게 도착한 보고서 A 결과입니다.',
+        source: 'ai',
+        check: { ok: true, violations: [], warnings: [], metrics: { beforeChars: 15, afterChars: 17, beforeSentences: 1, afterSentences: 1 } },
+      });
+    });
+
+    expect(screen.queryByText('늦게 도착한 보고서 A 결과입니다.')).not.toBeInTheDocument();
+  });
+
+  test('preserves user rule input edited while AI rule suggestion is in flight', async () => {
+    let resolveSuggest!: (res: { candidates: RuleSuggestionCandidate[]; error?: string }) => void;
+    const caseA = { ...createBlankCase(), id: 'case_suggest', opinion: '수동 후 의견입니다.' };
+
+    render(
+      <EditorHarness
+        casesById={{ case_suggest: caseA }}
+        onSuggestRulesFromDiff={() => new Promise((resolve) => { resolveSuggest = resolve; })}
+        onApplyOpinionStyle={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'set-manual-diff' }));
+    fireEvent.click(screen.getByRole('button', { name: '이 표현을 규칙으로 저장' }));
+    const drawer = screen.getByRole('region', { name: '문장 미리보기 · 규칙 저장' });
+    fireEvent.click(within(drawer).getByRole('button', { name: 'AI로 규칙 후보 제안' }));
+
+    const ruleInput = within(drawer).getByRole('textbox', { name: '표현 규칙 내용' }) as HTMLInputElement;
+    fireEvent.change(ruleInput, { target: { value: '사용자가 수정 중인 규칙' } });
+
+    await act(async () => {
+      resolveSuggest({
+        candidates: [{ id: 'c1', kind: 'style', rule: 'AI 제안 규칙', rationale: '사유', source: 'ai' }],
+      });
+    });
+
+    expect(ruleInput.value).toBe('사용자가 수정 중인 규칙');
+    expect(within(drawer).getByRole('button', { name: /AI 제안 규칙/ })).toBeInTheDocument();
+  });
+
+  test('passes manual diff saved opinion baseline so stale opinion edits are blocked before applying', () => {
+    const caseA = { ...createBlankCase(), id: 'case_manual', opinion: '수동 편집 직후 의견입니다.' };
+    const onApply = vi.fn(() => true);
+
+    render(
+      <EditorHarness
+        casesById={{ case_manual: caseA }}
+        onApplyOpinionStyle={onApply}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'set-manual-diff' }));
+    fireEvent.click(screen.getByRole('button', { name: '이 표현을 규칙으로 저장' }));
+    const drawer = screen.getByRole('region', { name: '문장 미리보기 · 규칙 저장' });
+    fireEvent.click(within(drawer).getByRole('button', { name: /문장 적용/ }));
+
+    expect(onApply).toHaveBeenCalledWith(expect.objectContaining({
+      expectedCaseId: 'case_manual',
+      expectedCurrentOpinion: '수동 편집 직후 의견입니다.',
+      prevOpinion: '수동 전 의견입니다.',
+      nextOpinion: '수동 편집 직후 의견입니다.',
+    }));
+  });
+
+  test('re-preview after rejected stale manual apply uses latest opinion instead of outdated manualEditDiff.before', async () => {
+    const caseA = { ...createBlankCase(), id: 'case_retry_preview', opinion: '1차 수동 편집 의견입니다.' };
+    const onPreview = vi.fn(async (_rule: string, base: string): Promise<OpinionStylePreviewResult> => ({
+      ok: true,
+      beforeOpinion: base,
+      afterOpinion: `${base} (다듬음)`,
+      source: 'local',
+      check: { ok: true, violations: [], warnings: [], metrics: { beforeChars: base.length, afterChars: base.length + 6, beforeSentences: 1, afterSentences: 1 } },
+    }));
+    const onApply = vi.fn(() => false);
+
+    render(
+      <EditorHarness
+        casesById={{ case_retry_preview: caseA }}
+        onPreviewOpinionStyle={onPreview}
+        onApplyOpinionStyle={onApply}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'set-manual-diff' }));
+    fireEvent.click(screen.getByRole('button', { name: '이 표현을 규칙으로 저장' }));
+    fireEvent.click(screen.getByRole('button', { name: 'edit-opinion-directly' }));
+
+    const drawer = screen.getByRole('region', { name: '문장 미리보기 · 규칙 저장' });
+    fireEvent.click(within(drawer).getByRole('button', { name: /문장 적용/ }));
+    expect(onApply).toHaveBeenCalledTimes(1);
+    expect(within(drawer).getByRole('button', { name: '미리보기' })).toBeInTheDocument();
+
+    fireEvent.change(within(drawer).getByRole('textbox', { name: '표현 규칙 내용' }), {
+      target: { value: '간결하게 끝냅니다.' },
+    });
+    await act(async () => {
+      fireEvent.click(within(drawer).getByRole('button', { name: '미리보기' }));
+    });
+    expect(onPreview).toHaveBeenCalledWith('간결하게 끝냅니다.', '직접 추가 수정된 최신 검토의견입니다.');
   });
 });

@@ -52,7 +52,7 @@ describe('usePhiGate', () => {
     await waitFor(() => expect(result.current.pendingPhiConfirm).toBeNull());
     expect(send).not.toHaveBeenCalled();
     await expect(request).resolves.toEqual({
-      live: { ok: false, offlinePreview: false, error: '사용자가 외부 전송을 취소했습니다.' },
+      live: { ok: false, offlinePreview: false, phiCancelled: true, error: '사용자가 외부 전송을 취소했습니다.' },
       parsed: null,
     });
   });
