@@ -39,6 +39,8 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
   });
   const { cases, undoByCase, redoByCase } = history;
   const processedDirtySeqRef = useRef(0);
+  const pendingCommitRef = useRef(0);
+  const commitWaitersRef = useRef<Array<() => void>>([]);
   const [curCaseId, setCurCaseId] = useState<string>('');
   const [deleteUndo, setDeleteUndo] = useState<{ item: AdrCase; timerId: number } | null>(null);
   const pendingSaveIdsRef = useRef<Set<string>>(new Set());
@@ -59,6 +61,14 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
       return { ...prev, dirtyQueue: remaining };
     });
   }, [history.dirtySeq, history.dirtyQueue]);
+  useLayoutEffect(() => {
+    // Any history update queued before this commit has been applied now.
+    pendingCommitRef.current = 0;
+    const waiters = commitWaitersRef.current;
+    if (waiters.length === 0) return;
+    commitWaitersRef.current = [];
+    for (const resolve of waiters) resolve();
+  });
   const [saveFailures, setSaveFailures] = useState<string[]>([]);
   const saveFailuresRef = useRef(new Set<string>());
   const [closeBlocked, setCloseBlocked] = useState(false);
@@ -119,9 +129,12 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
       if (closeInProgress.current) { event.preventDefault(); return; }
       closeInProgress.current = true;
       try {
-        // Let a queued React update commit before examining its autosave snapshot.
-        if (autosaveOnRef.current && pendingSaveIdsRef.current.size > 0) {
-          await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+        // Let queued history updates commit before examining their autosave snapshot.
+        for (let waitPass = 0; autosaveOnRef.current && pendingCommitRef.current > 0 && waitPass < 3; waitPass += 1) {
+          await new Promise<void>((resolve) => {
+            commitWaitersRef.current.push(resolve);
+            setHistory((prev) => ({ ...prev }));
+          });
         }
         let pass = 0;
         while (true) {
@@ -213,6 +226,7 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
     pushUndo = false,
     appliedQuestionId?: string | readonly string[] | ((previous: AdrCase, next: AdrCase) => readonly string[])
   ) => {
+    pendingCommitRef.current += 1;
     setHistory((prev) => {
       let changed = false;
       let snapshotBefore: AdrCase | undefined;
@@ -356,6 +370,7 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
   const onUndo = () => {
     const targetId = curCase.id;
     if (!(undoByCase[targetId]?.length)) { showToast('되돌릴 기록이 없습니다.'); return; }
+    pendingCommitRef.current += 1;
     setHistory((prev) => {
       const stack = prev.undoByCase[targetId] || [];
       const current = prev.cases.find((c) => c.id === targetId);
@@ -374,6 +389,7 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
   const onRedo = () => {
     const targetId = curCase.id;
     if (!(redoByCase[targetId]?.length)) { showToast('다시 실행할 항목이 없습니다.'); return; }
+    pendingCommitRef.current += 1;
     setHistory((prev) => {
       const stack = prev.redoByCase[targetId] || [];
       const current = prev.cases.find((c) => c.id === targetId);
