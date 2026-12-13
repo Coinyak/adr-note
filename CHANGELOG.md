@@ -5,6 +5,11 @@
 
 ## [Unreleased]
 
+- 수정(채팅·쓰기 안전성):
+  - `useChatSendWorkflow`에서 AI 쓰기 응답(본문 1회 재요청 포함) 반영 직전에 요청 시점 기준값과 현재 문서의 `title`·`detail`을 비교(`applyChatReportWithConflictGuard`)해, 요청 중 사용자가 직접 수정한 필드는 덮어쓰지 않고 보존하며 `writingNotes` 유지와 함께 미반영 사실을 안내합니다.
+  - 읽기 전용 질문·일반 의학 질문·로컬 MedDRA 조회 중 다른 문서로 이동해도 늦게 도착한 응답은 원래 대화(`threadId`)에 저장하며(삭제된 대화 복구 금지, `■ 중단`, 이전 메시지 편집 재요청 취소, 임상 쓰기·첨삭·리뷰의 늦은 문서 반영 차단 유지), 현재 열린 문서와 대화는 바꾸지 않습니다.
+  - 빈 본문 1회 재요청(`본문 반영 재요청`)에서 두 번째 PHI 전송 확인이 거절(`phiCancelled`)되면 본문 누락 오류 대신 외부 AI 전송 취소를 안내하고 문서를 변경하거나 추가 재시도하지 않습니다.
+  - `chat.css`·`modals.css` 끝 불필요한 빈 줄을 제거해 `git diff --check` 공백 검사를 통과하도록 정리했습니다.
 - 구조: 유지보수성을 위해 `SettingsModal`의 패널·상태 훅을 `components/modals/settings/`로, `useAiWorkflow`의 채팅 전송·첨삭·리뷰·진행 표시·제안 조작과 공통 최신 요청 판정(`isLatestScopedRequest`)을 `workspace/ai/`로 분리했습니다. 사례 인과성 조합·대표 등급 선택(`applyCaseCausalityFromFacts`, `selectRepresentativeCausalitySummary`)은 `workspace/caseCausality.ts`로, 타임라인 생성·시각 보완·정렬은 `domain/timeline.ts`로 추출하고, A4 검토의견 스타일 편집기(`components/a4/A4OpinionStyleEditor.tsx`)와 `chat.css`·`a4.css`·`modals.css` 스타일시트를 분리했습니다. 기능·기본값·저장 형식·임상 계산 결과는 그대로 유지하며 `useAiWorkflow`의 리뷰 중단·전환·질문·재시도 회귀 테스트와 Canvas/React `act` 경고 원인 수정을 함께 반영했습니다.
 - UI/UX: 단일 Glass 크롬 테마(`clean` 단일화 및 예전 `warm`/`sage` 자동 정규화), 홈 화면 좌측 라일락 폴더 상세 미리보기·우측 목록 배치 전환 및 최초 실행 프리즘 오프닝(`adr_note_intro_seen_v1`), `<select>` 드롭다운 화살표 중앙 정렬·한글 단어 줄바꿈(`keep-all`), `#popCases` 버튼 기준 앵커링, `[질문 | 실행]` 2-way 토글, 캐릭터·상태 캡슐 통합(`최근 흐름` 문구 제거 및 완료 시 1줄 접힘), 회색 AI 말풍선(`#f2f4f8`), `확인 상태 검토 필요`·`reviewGate`·간편 설정 카드 상단 잘림 및 중복 버튼 정리를 반영했습니다.
 - 구조: `tauriBridge.ts`를 `services/tauri/`의 저장·설정·AI·문헌·MedDRA·임상 모듈로 분리하고 모든 호출부를 전환했습니다. 문서 저장은 `services/tauri/save.ts`로 제한하고, 별칭·네임스페이스·재수출을 포함한 범용 `tauriInvoke` 우회도 경계 검사에서 막습니다. Rust `llm/request.rs`는 제공자별 요청 본문 조립(`request/providers.rs`)과 전송 파이프라인으로 나눴고, `useAiWorkflow`의 준비·취소 판정과 채팅 결과 적용을 `workspace/ai/`로 분리했습니다. 브리지 안의 별칭 변수와 상수로 분리한 문서 명령, 코어 모듈의 `export * as`·동적 import도 경계 검사에서 잡고, 타입 전용 재수출과 기본 import는 허용합니다.
