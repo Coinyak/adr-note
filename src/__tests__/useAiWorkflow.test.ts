@@ -1755,3 +1755,260 @@ describe('MedDRA follow-up chat routing', () => {
     expect(send).not.toHaveBeenCalled();
   });
 });
+
+describe('useAiWorkflow H18 regression invariants', () => {
+  test('ask mode keeps write-like phrasing read-only without mutating the document', async () => {
+    const updateCaseById = vi.fn();
+    const callAiWithAdrJsonRetry = vi.fn();
+    const sendChatRequest = vi.fn(async () => ({
+      ok: true as const,
+      data: {
+        reply: '```adr-update\n{"detail":"질문 모드에서 문서에 쓰여선 안 됨"}\n```\n설명입니다.',
+        providerUsed: 'OpenAI',
+        phiMasked: true,
+      },
+    }));
+
+    const { result } = setup({
+      chatScope: 'ask',
+      updateCaseById,
+      callAiWithAdrJsonRetry,
+      sendChatRequest,
+    });
+
+    await act(async () => {
+      await result.current.handleSendChat('이 내용을 보고서 상세내용에 바로 작성해줘', [], [], []);
+    });
+
+    expect(callAiWithAdrJsonRetry).not.toHaveBeenCalled();
+    expect(sendChatRequest).toHaveBeenCalledTimes(1);
+    expect(updateCaseById).not.toHaveBeenCalled();
+  });
+
+  test('blocks A4 mutation and notifies cancellation when clinical send is declined before PHI approval', async () => {
+    const updateCaseById = vi.fn();
+    const showToast = vi.fn();
+    const callAiWithAdrJsonRetry = vi.fn(async (): Promise<AdrJsonRetryResult> => ({
+      live: {
+        ok: false,
+        offlinePreview: false,
+        phiCancelled: true,
+        error: '외부 전송 취소',
+      },
+      parsed: null,
+    }));
+
+    const { result } = setup({
+      chatScope: 'write',
+      updateCaseById,
+      showToast,
+      callAiWithAdrJsonRetry,
+    });
+
+    await act(async () => {
+      await result.current.handleSendChat('보고서 상세내용을 새로 작성해줘', [], [], []);
+    });
+
+    expect(updateCaseById).not.toHaveBeenCalled();
+    expect(showToast).toHaveBeenCalledWith('외부 AI 전송을 취소했습니다.');
+  });
+
+  test('blocks late clinical chat write result after switching to another document', async () => {
+    let resolveAi!: (value: AdrJsonRetryResult) => void;
+    const callAiWithAdrJsonRetry = vi.fn(
+      () => new Promise<AdrJsonRetryResult>((resolve) => { resolveAi = resolve; }),
+    );
+    const updateCaseById = vi.fn();
+    const commitMessagesToThread = vi.fn();
+    const showToast = vi.fn();
+    const blankCase = createBlankCase();
+    const curCaseIdRef = { current: blankCase.id };
+
+    const { result } = setup({
+      curCase: blankCase,
+      curCaseIdRef,
+      chatScope: 'write',
+      updateCaseById,
+      commitMessagesToThread,
+      showToast,
+      callAiWithAdrJsonRetry,
+    });
+
+    let pendingSend!: Promise<void>;
+    act(() => {
+      pendingSend = result.current.handleSendChat('보고서 상세내용을 새로 작성해줘', [], [], []);
+    });
+    expect(callAiWithAdrJsonRetry).toHaveBeenCalledTimes(1);
+    expect(commitMessagesToThread).toHaveBeenCalledTimes(1);
+
+    curCaseIdRef.current = 'other_case';
+    await act(async () => {
+      resolveAi({
+        live: {
+          ok: true,
+          data: {
+            reply: '```adr-update\n{"detail":"다른 문서로 간 뒤 도착한 본문"}\n```\n완료',
+            providerUsed: 'OpenAI',
+            phiMasked: true,
+          },
+        },
+        parsed: {
+          ok: true,
+          cleanReply: '작성 완료',
+          data: { detail: '다른 문서로 간 뒤 도착한 본문' },
+          warnings: [],
+        },
+      });
+      await pendingSend;
+    });
+
+    expect(updateCaseById).not.toHaveBeenCalled();
+    expect(commitMessagesToThread).toHaveBeenCalledTimes(1);
+    expect(showToast).not.toHaveBeenCalledWith(expect.stringContaining('A4 보고서'));
+  });
+
+  test('blocks late clinical chat write result after switching conversation thread', async () => {
+    let resolveAi!: (value: AdrJsonRetryResult) => void;
+    const callAiWithAdrJsonRetry = vi.fn(
+      () => new Promise<AdrJsonRetryResult>((resolve) => { resolveAi = resolve; }),
+    );
+    const updateCaseById = vi.fn();
+    const commitMessagesToThread = vi.fn();
+    const blankCase = createBlankCase();
+    const activeThreadIdRef = { current: 't_first' };
+
+    const { result } = setup({
+      curCase: blankCase,
+      activeThreadIdRef,
+      chatScope: 'write',
+      updateCaseById,
+      commitMessagesToThread,
+      callAiWithAdrJsonRetry,
+    });
+
+    let pendingSend!: Promise<void>;
+    act(() => {
+      pendingSend = result.current.handleSendChat('보고서 상세내용을 새로 작성해줘', [], [], []);
+    });
+    expect(callAiWithAdrJsonRetry).toHaveBeenCalledTimes(1);
+    expect(commitMessagesToThread).toHaveBeenCalledTimes(1);
+
+    activeThreadIdRef.current = 't_second';
+    await act(async () => {
+      resolveAi({
+        live: {
+          ok: true,
+          data: {
+            reply: '```adr-update\n{"detail":"다른 대화로 전환된 뒤 도착한 본문"}\n```\n완료',
+            providerUsed: 'OpenAI',
+            phiMasked: true,
+          },
+        },
+        parsed: {
+          ok: true,
+          cleanReply: '작성 완료',
+          data: { detail: '다른 대화로 전환된 뒤 도착한 본문' },
+          warnings: [],
+        },
+      });
+      await pendingSend;
+    });
+
+    expect(updateCaseById).not.toHaveBeenCalled();
+    expect(commitMessagesToThread).toHaveBeenCalledTimes(1);
+  });
+
+  test('blocks late review-mode chat result after switching conversation thread', async () => {
+    let resolveCausality!: (next: AdrCase) => void;
+    const applyCaseCausalityFromFacts = vi.fn(
+      () => new Promise<AdrCase>((resolve) => { resolveCausality = resolve; }),
+    );
+    const updateCaseById = vi.fn();
+    const commitMessagesToThread = vi.fn();
+    const setPendingStepConfirm = vi.fn();
+    const activeThreadIdRef = { current: 't_review_1' };
+
+    const { result, curCase } = setup({
+      activeThreadIdRef,
+      chatScope: 'review',
+      updateCaseById,
+      commitMessagesToThread,
+      setPendingStepConfirm,
+      applyCaseCausalityFromFacts,
+      callAiWithAdrJsonRetry: vi.fn(async (): Promise<AdrJsonRetryResult> => ({
+        live: { ok: false, offlinePreview: true },
+        parsed: null,
+      })),
+    });
+
+    let pendingSend!: Promise<void>;
+    await act(async () => {
+      pendingSend = result.current.handleSendChat('현재 보고서를 리뷰해줘', [], [], []);
+      await vi.waitFor(() => expect(applyCaseCausalityFromFacts).toHaveBeenCalledTimes(1));
+    });
+
+    activeThreadIdRef.current = 't_review_2';
+    await act(async () => {
+      resolveCausality(curCase);
+      await pendingSend;
+    });
+
+    expect(updateCaseById).not.toHaveBeenCalled();
+    expect(setPendingStepConfirm).not.toHaveBeenCalled();
+    expect(commitMessagesToThread).toHaveBeenCalledTimes(1);
+  });
+
+  test('blocks late edit-mode chat commit and step confirm after switching document', async () => {
+    let resolveAi!: (value: AdrJsonRetryResult) => void;
+    const callAiWithAdrJsonRetry = vi.fn(
+      () => new Promise<AdrJsonRetryResult>((resolve) => { resolveAi = resolve; }),
+    );
+    const updateCaseById = vi.fn();
+    const commitMessagesToThread = vi.fn();
+    const setPendingStepConfirm = vi.fn();
+    const curCaseIdRef = { current: '' };
+
+    const { result, curCase } = setup({
+      curCaseIdRef,
+      chatScope: 'edit',
+      curStep: 1,
+      updateCaseById,
+      commitMessagesToThread,
+      setPendingStepConfirm,
+      callAiWithAdrJsonRetry,
+    });
+    curCaseIdRef.current = curCase.id;
+
+    let pendingSend!: Promise<void>;
+    act(() => {
+      pendingSend = result.current.handleSendChat('보고서 본문을 첨삭해줘', [], [], []);
+    });
+    expect(callAiWithAdrJsonRetry).toHaveBeenCalledTimes(1);
+    expect(commitMessagesToThread).toHaveBeenCalledTimes(1);
+
+    curCaseIdRef.current = 'other_case';
+    await act(async () => {
+      resolveAi({
+        live: {
+          ok: true,
+          data: {
+            reply: '```adr-update\n{"detail":"다른 문서로 전환 뒤 도착한 첨삭"}\n```\n첨삭 완료',
+            providerUsed: 'OpenAI',
+            phiMasked: true,
+          },
+        },
+        parsed: {
+          ok: true,
+          cleanReply: '첨삭 완료',
+          data: { detail: '다른 문서로 전환 뒤 도착한 첨삭' },
+          warnings: [],
+        },
+      });
+      await pendingSend;
+    });
+
+    expect(updateCaseById).not.toHaveBeenCalled();
+    expect(setPendingStepConfirm).not.toHaveBeenCalled();
+    expect(commitMessagesToThread).toHaveBeenCalledTimes(1);
+  });
+});

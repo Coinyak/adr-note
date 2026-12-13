@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { cancelWorkForScope, isWorkForScope } from '../workspace/ai/workCancellation';
+import { cancelWorkForScope, isLatestScopedRequest, isWorkForScope } from '../workspace/ai/workCancellation';
 import { resolveChatIntent } from '../workspace/ai/chatIntent';
 
 function work(scope: { threadId: string; caseId?: string } | { caseId: string }) {
@@ -42,5 +42,66 @@ describe('AI work scope isolation', () => {
     expect(intent.isAskScope).toBe(true);
     expect(intent.readOnlyRequest).toBe(true);
     expect(intent.forceLongPasteWrite).toBe(false);
+  });
+});
+
+describe('isLatestScopedRequest', () => {
+  test('checks abort signal, case id, sequence refs, and optional thread scope uniformly', () => {
+    const controller = new AbortController();
+    const curCaseIdRef = { current: 'case_1' };
+    const latestSeqRef = { current: 2 };
+    const evalSeqRef = { current: 5 };
+    const activeThreadIdRef = { current: 'thread_1' };
+
+    expect(isLatestScopedRequest({
+      signal: controller.signal,
+      caseId: 'case_1',
+      curCaseIdRef,
+      requestId: 2,
+      latestRequestSeqRef: latestSeqRef,
+      evaluationWorkId: 5,
+      evaluationWorkSeqRef: evalSeqRef,
+      threadId: 'thread_1',
+      activeThreadIdRef,
+    })).toBe(true);
+
+    expect(isLatestScopedRequest({
+      signal: controller.signal,
+      caseId: 'case_1',
+      curCaseIdRef: { current: 'case_2' },
+      requestId: 2,
+      latestRequestSeqRef: latestSeqRef,
+    })).toBe(false);
+
+    expect(isLatestScopedRequest({
+      signal: controller.signal,
+      caseId: 'case_1',
+      curCaseIdRef,
+      requestId: 1,
+      latestRequestSeqRef: latestSeqRef,
+    })).toBe(false);
+
+    expect(isLatestScopedRequest({
+      signal: controller.signal,
+      caseId: 'case_1',
+      curCaseIdRef,
+      evaluationWorkId: 4,
+      evaluationWorkSeqRef: evalSeqRef,
+    })).toBe(false);
+
+    expect(isLatestScopedRequest({
+      signal: controller.signal,
+      caseId: 'case_1',
+      curCaseIdRef,
+      threadId: 'thread_1',
+      activeThreadIdRef: { current: 'thread_2' },
+    })).toBe(false);
+
+    controller.abort();
+    expect(isLatestScopedRequest({
+      signal: controller.signal,
+      caseId: 'case_1',
+      curCaseIdRef,
+    })).toBe(false);
   });
 });
