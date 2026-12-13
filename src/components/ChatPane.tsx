@@ -165,6 +165,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     if (composerRef.current) {
       composerRef.current.textContent = content.text;
       composerRef.current.focus();
+      composerRef.current.dispatchEvent(new Event('input', { bubbles: true }));
       const range = document.createRange();
       range.selectNodeContents(composerRef.current);
       range.collapse(false);
@@ -181,6 +182,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     if (composerRef.current) {
       composerRef.current.innerHTML = draftBeforeEditRef.current;
       composerRef.current.focus();
+      composerRef.current.dispatchEvent(new Event('input', { bubbles: true }));
     }
   };
 
@@ -195,7 +197,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 
   const submit = () => {
     const raw = (composerRef.current?.innerText || composerRef.current?.textContent || '').trim();
-    if (activity && !editingMessageId && !parseInProgressScopeNarrow(raw)) return;
+    if (activity && !editingMessageId && !(attachments.length === 0 && parseInProgressScopeNarrow(raw))) return;
     if (!raw && attachments.length === 0) return;
     const labels = attachments.map((a) => a.label);
     const images = attachments.map((a) => a.imageBase64).filter((x): x is string => Boolean(x));

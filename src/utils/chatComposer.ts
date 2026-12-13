@@ -10,6 +10,7 @@ export function appendChatQuote(composer: HTMLElement, quote: string): void {
   composer.appendChild(span);
   composer.appendChild(document.createTextNode(' '));
   composer.focus();
+  composer.dispatchEvent(new Event('input', { bubbles: true }));
 
   const selection = window.getSelection();
   if (!selection) return;

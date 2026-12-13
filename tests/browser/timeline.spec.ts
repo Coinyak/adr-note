@@ -44,6 +44,9 @@ test('synthetic timeline remains readable in wide and narrow views', async ({ pa
   for (const width of [1440, 1024]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/');
+    const arrival = page.locator('#arrival');
+    if (await arrival.isVisible().catch(() => false)) await arrival.click({ timeout: 2000 }).catch(() => {});
+    await expect(arrival).toBeHidden();
     await page.getByTestId('doc-card-browser_timeline').locator('.doc-card-open').click();
     const timeline = page.getByTestId('vertical-timeline');
     await expect(timeline.getByRole('heading', { name: '2026-11-26', exact: true })).toHaveCount(1);
@@ -74,6 +77,9 @@ test('record clocks survive in a saved timeline and days have a single heading',
   for (const width of [1440, 1024]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/');
+    const arrival = page.locator('#arrival');
+    if (await arrival.isVisible().catch(() => false)) await arrival.click({ timeout: 2000 }).catch(() => {});
+    await expect(arrival).toBeHidden();
     await page.getByTestId('doc-card-browser_timeline_record').locator('.doc-card-open').click();
     const timeline = page.getByTestId('vertical-timeline');
     await expect(timeline.getByRole('heading')).toHaveText(['2026-10-19', '2026-10-20', '날짜 확인 필요']);

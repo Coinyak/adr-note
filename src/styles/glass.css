@@ -140,11 +140,19 @@
     }
 
     .chat-mascot-dock:has(.live-review-flow) {
-      background: color-mix(in srgb, var(--panel) 74%, transparent);
-      -webkit-backdrop-filter: saturate(145%) blur(18px);
-      backdrop-filter: saturate(145%) blur(18px);
-      border-color: #ffffffdc;
-      box-shadow: inset 0 1px #ffffffed, 0 3px 12px #2622440e;
+      background: linear-gradient(135deg, rgba(24, 26, 50, 0.84), rgba(38, 36, 74, 0.78));
+      -webkit-backdrop-filter: saturate(190%) blur(28px);
+      backdrop-filter: saturate(190%) blur(28px);
+      border-color: rgba(255, 255, 255, 0.26);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), inset 0 -1px 0 rgba(10, 12, 26, 0.35), 0 8px 22px -10px rgba(15, 18, 40, 0.48);
+    }
+
+    .a4-work-status {
+      background: var(--ice), color-mix(in srgb, var(--panel) 66%, transparent);
+      -webkit-backdrop-filter: saturate(175%) blur(24px);
+      backdrop-filter: saturate(175%) blur(24px);
+      border: 1px solid rgba(255, 255, 255, 0.86);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94), inset 0 -1px 0 rgba(255, 255, 255, 0.55), 0 10px 24px -12px rgba(34, 30, 72, 0.3), 0 1px 3px rgba(34, 30, 72, 0.08);
     }
 
     .modal-body,
@@ -170,8 +178,10 @@
   .onb-shell,
   .modal,
   .toast,
-  .chat-mascot-dock:has(.live-review-flow) {
+  .chat-mascot-dock:has(.live-review-flow),
+  .a4-work-status {
     background: Canvas;
+    color: CanvasText;
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
     box-shadow: none;

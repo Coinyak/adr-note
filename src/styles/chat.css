@@ -43,20 +43,41 @@
   }
   .chat-mascot-dock:has(.live-review-flow) {
     margin: 0 10px 6px;
-    padding: 6px 9px;
+    padding: 5px 10px 5px 7px;
+    max-height: 76px;
+    overflow: hidden;
     border-radius: 14px;
-    border: 1px solid var(--border);
-    background: color-mix(in srgb, var(--panel) 86%, var(--surface-sub));
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: linear-gradient(135deg, rgba(26, 28, 52, 0.9), rgba(40, 38, 74, 0.84));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 -1px 0 rgba(10, 12, 26, 0.35), 0 8px 20px -10px rgba(15, 18, 40, 0.42);
+    color: #f5f7ff;
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     gap: 8px;
+    transform-origin: left center;
+    animation: dock-island-in 420ms cubic-bezier(0.22, 1.28, 0.36, 1) both;
+    transition: max-height .42s cubic-bezier(0.22, 1.26, 0.36, 1), border-radius .38s cubic-bezier(0.22, 1.26, 0.36, 1), padding .36s cubic-bezier(0.22, 1.26, 0.36, 1), box-shadow .32s ease, transform .38s cubic-bezier(0.22, 1.26, 0.36, 1);
+  }
+  .chat-mascot-dock:has(.live-review-flow):not(:has(.live-review-flow__entries)) {
+    border-radius: 24px;
+    max-height: 54px;
+    padding: 4px 11px 4px 7px;
+  }
+  .chat-mascot-dock:has(.live-review-flow):has(.live-review-flow__entries) {
+    border-radius: 16px;
+    max-height: 76px;
+    padding: 5px 10px 5px 7px;
+  }
+  @keyframes dock-island-in {
+    0% { opacity: 0; transform: translate3d(0, 5px, 0) scale(0.84, 0.78); }
+    65% { opacity: 1; transform: translate3d(0, -1px, 0) scale(1.02, 1.03); }
+    100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1, 1); }
   }
   .chat-state-mascot { display: block; width: 76px; aspect-ratio: 10 / 9; flex: none; }
   .chat-mascot-dock:has(.live-review-flow) .chat-state-mascot {
-    width: 34px;
-    margin: 1px 0 0;
+    width: 48px;
+    margin: 0;
   }
-  .stop-btn { border-radius: 50%; }
   .chat-mascot-status { min-width: 0; line-height: 16px; font-size: 11.5px; color: var(--ink-soft); }
   .chat-progress { border-left: 1px solid var(--border); padding-left: 8px; }
   .chat-progress-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-muted); }
@@ -318,13 +339,15 @@
   .send-btn:hover { background: var(--accent-hover); transform: translateY(-0.5px); }
   .composer-box.is-ask-mode .send-btn { background: #0f766e; }
   .composer-box.is-ask-mode .send-btn:hover { background: #115e59; }
+  .composer-box .send-btn.stop-btn { background: var(--red); border-radius: 8px; }
+  .composer-box .send-btn.stop-btn:hover { background: #a83939; }
 
   .cmp-btn.llm-trigger { min-width: 44px; max-width: 132px; flex: 1 1 auto; padding: 0 5px; font-size: 10.5px; }
   .cmp-btn.llm-trigger > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   @container (max-width: 285px) {
-    .chat-mascot-dock:has(.live-review-flow) { margin: 0 8px 6px; padding: 6px 8px; gap: 6px; }
-    .chat-mascot-dock:has(.live-review-flow) .chat-state-mascot { width: 30px; }
+    .chat-mascot-dock:has(.live-review-flow) { margin: 0 8px 6px; padding: 4px 8px 4px 6px; max-height: 70px; gap: 6px; }
+    .chat-mascot-dock:has(.live-review-flow) .chat-state-mascot { width: 40px; }
     .scope-range-track .scope-pill { padding: 3px 5px; font-size: 10.5px; }
   }
   @container (max-width: 245px) {
@@ -437,4 +460,9 @@
   .llm-empty {
     padding: 14px 10px; font-size: 11.5px; color: var(--ink-muted);
     text-align: center; line-height: 1.5;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .chat-mascot-dock:has(.live-review-flow) {
+      animation: none; transition: none;
+    }
   }

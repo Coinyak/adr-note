@@ -1,4 +1,5 @@
 import React from 'react';
+import { parseInProgressScopeNarrow } from '../../domain/chatActions';
 import type { ChatScope, LlmConfig, ProviderKind, ProviderStatus, ReasoningEffort } from '../../types/adr';
 import { getVisibleModelsForProvider, PROVIDER_GROUP_META } from '../../utils/llmModels';
 import { isLegacyGemini3ProModel, resolveEffectiveProviderConfig } from '../../utils/stageEffort';
@@ -50,9 +51,24 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   onRefreshProviders, onOpenLlmSettings, onOpenWiki, workspacePath,
 }) => {
   const lastExecRef = React.useRef<Exclude<ChatScope, 'ask'>>('edit');
+  const [draftText, setDraftText] = React.useState('');
+  const syncDraftText = React.useCallback(() => {
+    setDraftText((composerRef.current?.textContent ?? '').trim());
+  }, [composerRef]);
   React.useEffect(() => {
     if (chatScope !== 'ask') lastExecRef.current = chatScope;
   }, [chatScope]);
+  React.useEffect(() => {
+    syncDraftText();
+  }, [activity, editingMessageId, syncDraftText]);
+  const handleSubmit = () => {
+    submit();
+    syncDraftText();
+  };
+  const canSubmitWhileBusy =
+    Boolean(editingMessageId) ||
+    (attachments.length === 0 && Boolean(parseInProgressScopeNarrow(draftText)));
+  const showStop = Boolean(activity) && !canSubmitWhileBusy;
   const connectedProviders = providerStatuses.filter((p) => p.available);
   const firstConnected = connectedProviders[0];
   const firstCompany = firstConnected
@@ -290,6 +306,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                 ? '문서를 수정하지 않고 질문·설명만 받습니다…'
                 : '메시지나 EMR 내용을 입력하세요…'
             }
+            onInput={syncDraftText}
             onPaste={async (e) => {
               const items = e.clipboardData?.items;
               if (!items) return;
@@ -313,7 +330,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                 e.preventDefault();
-                submit();
+                handleSubmit();
               }
             }}
           />
@@ -465,13 +482,26 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                 </svg>
               </button>
             </div>
-            {activity && !editingMessageId ? (
-              <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
-                <button type="button" className="send-btn stop-btn" onClick={cancelCurrentWork} aria-label="작업 중단" title="작업 중단"><span aria-hidden="true">■</span></button>
-                <button type="button" className="send-btn" onClick={submit} aria-label="보내기" title={chatScope === 'ask' ? '질문 보내기' : chatScope === 'write' ? '초안 작성' : chatScope === 'edit' ? '첨삭까지 실행' : '리뷰까지 실행'}>↑</button>
-              </div>
+            {showStop ? (
+              <button
+                type="button"
+                className="send-btn stop-btn"
+                onClick={cancelCurrentWork}
+                aria-label="작업 중단"
+                title="작업 중단"
+              >
+                <span aria-hidden="true">■</span>
+              </button>
             ) : (
-              <button type="button" className="send-btn" onClick={submit} aria-label="보내기" title={chatScope === 'ask' ? '질문 보내기' : chatScope === 'write' ? '초안 작성' : chatScope === 'edit' ? '첨삭까지 실행' : '리뷰까지 실행'}>↑</button>
+              <button
+                type="button"
+                className="send-btn"
+                onClick={handleSubmit}
+                aria-label="보내기"
+                title={chatScope === 'ask' ? '질문 보내기' : chatScope === 'write' ? '초안 작성' : chatScope === 'edit' ? '첨삭까지 실행' : '리뷰까지 실행'}
+              >
+                ↑
+              </button>
             )}
           </div>
         </div>

@@ -1,63 +1,26 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { HomeLibrary } from '../components/HomeLibrary';
 import {
-  INTRO_SEEN_STORAGE_KEY,
   PrismIntro,
-  readIntroSeenSafe,
   shouldPlayPrismIntro,
 } from '../components/PrismIntro';
 import { ChatComposer } from '../components/chat/ChatComposer';
 import { createBlankCase } from '../data/seedCases';
+import { diffFixText } from '../utils/fixDiff';
+import { computeSingleBendConnector } from '../utils/jumpConnector';
+import { appendChatQuote } from '../utils/chatComposer';
 import type { ChatScope, LlmConfig } from '../types/adr';
 
 afterEach(cleanup);
 
 describe('H17 Glass UI enhancements', () => {
-  test('shouldPlayPrismIntro only allows brand-new profile with motion enabled', () => {
-    expect(
-      shouldPlayPrismIntro({
-        introSeen: false,
-        onboardingDone: false,
-        hasSavedCases: false,
-        reducedMotion: false,
-      }),
-    ).toBe(true);
-    expect(
-      shouldPlayPrismIntro({
-        introSeen: true,
-        onboardingDone: false,
-        hasSavedCases: false,
-        reducedMotion: false,
-      }),
-    ).toBe(false);
-    expect(
-      shouldPlayPrismIntro({
-        introSeen: false,
-        onboardingDone: true,
-        hasSavedCases: false,
-        reducedMotion: false,
-      }),
-    ).toBe(false);
-    expect(
-      shouldPlayPrismIntro({
-        introSeen: false,
-        onboardingDone: false,
-        hasSavedCases: true,
-        reducedMotion: false,
-      }),
-    ).toBe(false);
-    expect(
-      shouldPlayPrismIntro({
-        introSeen: false,
-        onboardingDone: false,
-        hasSavedCases: false,
-        reducedMotion: true,
-      }),
-    ).toBe(false);
+  test('shouldPlayPrismIntro plays on every launch unless reduced motion is enabled', () => {
+    expect(shouldPlayPrismIntro({ reducedMotion: false })).toBe(true);
+    expect(shouldPlayPrismIntro({ reducedMotion: true })).toBe(false);
   });
 
-  test('HomeLibrary shows left detailed folder preview without opening and removes 3-theme dots', () => {
+  test('HomeLibrary opens previewed case by clicking folder without extra open button and toggles pop phase on hover', () => {
     const c1 = {
       ...createBlankCase(),
       id: 'c_synth_1',
@@ -90,18 +53,31 @@ describe('H17 Glass UI enhancements', () => {
     );
 
     expect(screen.queryByRole('button', { name: /테마 / })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '이 문서 열기 →' })).not.toBeInTheDocument();
 
     const preview = screen.getByRole('complementary', { name: '선택한 보고서 미리보기' });
+    const folder = within(preview).getByRole('button', { name: '합성 첫 보고서 열기' });
     expect(within(preview).getByText('합성 첫 보고서')).toBeInTheDocument();
     expect(within(preview).getByText(/약물 중단 후 호전되었다/)).toBeInTheDocument();
+    expect(folder).toHaveAttribute('data-pop', 'idle');
 
     fireEvent.mouseEnter(screen.getByTestId('doc-card-c_synth_2'));
     expect(within(preview).getByText('합성 둘째 보고서')).toBeInTheDocument();
     expect(within(preview).getByText(/조영제 투여 직후 구역감을 호소했다/)).toBeInTheDocument();
+    expect(folder).toHaveAttribute('data-pop', 'a');
     expect(onOpenCase).not.toHaveBeenCalled();
 
-    fireEvent.click(within(preview).getByRole('button', { name: '이 문서 열기 →' }));
+    fireEvent.mouseEnter(screen.getByTestId('doc-card-c_synth_1'));
+    expect(folder).toHaveAttribute('data-pop', 'b');
+
+    fireEvent.mouseEnter(screen.getByTestId('doc-card-c_synth_2'));
+    expect(folder).toHaveAttribute('data-pop', 'a');
+
+    fireEvent.click(within(preview).getByRole('button', { name: '합성 둘째 보고서 열기' }));
     expect(onOpenCase).toHaveBeenCalledWith('c_synth_2');
+
+    fireEvent.keyDown(folder, { key: 'Enter' });
+    expect(onOpenCase).toHaveBeenCalledTimes(2);
   });
 
   test('ChatComposer toggles cleanly between 질문 and 실행 scopes', () => {
@@ -156,10 +132,60 @@ describe('H17 Glass UI enhancements', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '실행' }));
     expect(setChatScope).toHaveBeenLastCalledWith('review');
+    expect(screen.getByRole('button', { name: '보내기' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '작업 중단' })).not.toBeInTheDocument();
+
+    rerender(
+      <ChatComposer
+        {...baseProps}
+        chatScope={currentScope}
+        setChatScope={setChatScope}
+        activity="review"
+      />,
+    );
+    expect(screen.getByRole('button', { name: '작업 중단' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '보내기' })).not.toBeInTheDocument();
+
+    const chatInput = document.getElementById('chatInput')!;
+    chatInput.textContent = '추가 설명을 해줘';
+    fireEvent.input(chatInput);
+    expect(screen.getByRole('button', { name: '작업 중단' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '보내기' })).not.toBeInTheDocument();
+
+    chatInput.textContent = '문헌 조회 제외';
+    fireEvent.input(chatInput);
+    expect(screen.getByRole('button', { name: '보내기' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '작업 중단' })).not.toBeInTheDocument();
+
+    rerender(
+      <ChatComposer
+        {...baseProps}
+        chatScope={currentScope}
+        setChatScope={setChatScope}
+        activity="review"
+        attachments={[{ label: '파일: note.txt' }]}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '작업 중단' })).toBeInTheDocument();
+
+    rerender(<ChatComposer {...baseProps} chatScope={currentScope} setChatScope={setChatScope} activity="review" />);
+    chatInput.textContent = '';
+    fireEvent.input(chatInput);
+    expect(screen.getByRole('button', { name: '작업 중단' })).toBeInTheDocument();
+
+    act(() => {
+      appendChatQuote(chatInput, '문헌 조회 제외');
+    });
+    expect(screen.getByRole('button', { name: '보내기' })).toBeInTheDocument();
+
+    rerender(
+      <ChatComposer {...baseProps} chatScope={currentScope} setChatScope={setChatScope} activity="review" editingMessageId="m1" />,
+    );
+    expect(screen.getByRole('button', { name: '보내기' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '작업 중단' })).not.toBeInTheDocument();
   });
 
-  test('PrismIntro records seen flag when reduced motion skips playback', () => {
-    window.localStorage.removeItem(INTRO_SEEN_STORAGE_KEY);
+  test('PrismIntro completes immediately when reduced motion skips playback', () => {
     const prevMatchMedia = window.matchMedia;
     window.matchMedia = vi.fn().mockImplementation((query: string) => ({
       matches: query === '(prefers-reduced-motion: reduce)',
@@ -175,10 +201,44 @@ describe('H17 Glass UI enhancements', () => {
     try {
       render(<PrismIntro onComplete={onComplete} />);
       expect(onComplete).toHaveBeenCalledTimes(1);
-      expect(readIntroSeenSafe()).toBe(true);
     } finally {
       window.matchMedia = prevMatchMedia;
-      window.localStorage.removeItem(INTRO_SEEN_STORAGE_KEY);
     }
+  });
+
+  test('diffFixText isolates changed tokens in a sentence and handles spacing edits', () => {
+    const sentence = diffFixText(
+      'vancomycin 1g 투여 후 발진 발생해 중단햇고',
+      'vancomycin 1g 투여 후 발진 발생해 중단하였고',
+    );
+    expect(sentence.origParts.filter((p) => p.changed).map((p) => p.text)).toEqual(['중단햇고']);
+    expect(sentence.suggParts.filter((p) => p.changed).map((p) => p.text)).toEqual(['중단하였고']);
+
+    const spacing = diffFixText('추적보고', '추적 보고');
+    expect(spacing.origParts).toEqual([{ text: '추적보고', changed: true }]);
+    expect(spacing.suggParts).toEqual([{ text: '추적 보고', changed: true }]);
+
+    const identical = diffFixText('동일 문장', '동일 문장');
+    expect(identical.origParts).toEqual([{ text: '동일 문장', changed: false }]);
+    expect(identical.suggParts).toEqual([{ text: '동일 문장', changed: false }]);
+  });
+
+  test('computeSingleBendConnector draws a single-bend dashed polyline between pin and target', () => {
+    const rect = (left: number, top: number, width: number, height: number): DOMRect =>
+      ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) });
+
+    const bent = computeSingleBendConnector(rect(900, 300, 26, 24), rect(400, 180, 180, 28));
+    expect(bent).toEqual({
+      points: '900,312 580,312 580,194',
+      startX: 900,
+      startY: 312,
+      endX: 580,
+      endY: 194,
+    });
+
+    const flat = computeSingleBendConnector(rect(900, 182, 26, 24), rect(400, 180, 180, 28));
+    expect(flat?.points).toBe('900,194 580,194');
+
+    expect(computeSingleBendConnector(rect(0, 0, 0, 0), rect(400, 180, 180, 28))).toBeNull();
   });
 });

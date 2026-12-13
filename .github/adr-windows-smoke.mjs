@@ -104,6 +104,7 @@ try {
   page.setDefaultTimeout(15000);
   page.on('pageerror', (error) => console.log('WebView page error: ' + error.message));
   await page.getByTestId('home-new-doc').waitFor();
+  await page.locator('#arrival').waitFor({ state: 'hidden', timeout: 10000 }).catch(() => {});
   assert.equal(await page.evaluate(() => typeof window.__TAURI_INTERNALS__?.invoke), 'function');
   console.log('Installed app loaded ADR Note in native WebView2');
 
@@ -287,6 +288,7 @@ try {
     const reopened = browser.contexts()[0].pages()[0] ?? await browser.contexts()[0].waitForEvent('page', { timeout: 20000 });
     reopened.setDefaultTimeout(15000);
     await reopened.getByTestId('home-new-doc').waitFor();
+    await reopened.locator('#arrival').waitFor({ state: 'hidden', timeout: 10000 }).catch(() => {});
     const settings = JSON.parse(await reopened.evaluate(() => window.__TAURI_INTERNALS__.invoke('read_settings_cmd')));
     assert.equal(settings.llmConfig.customBaseUrl, baseUrl + '/v1');
     await reopened.locator('button.doc-card-open').filter({ hasText: '합성 저장 확인 문서' }).click();

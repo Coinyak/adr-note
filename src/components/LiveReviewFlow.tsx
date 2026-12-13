@@ -252,7 +252,7 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
           </span>
         </button>
         {!recent && elapsedSeconds >= 30 && (
-          <div className="live-review-flow__hint">필요하면 작업을 중단할 수 있습니다.</div>
+          <div className="live-review-flow__hint" title="필요하면 작업을 중단할 수 있습니다.">필요하면 작업을 중단할 수 있습니다.</div>
         )}
         {showList && (
           <ol className="live-review-flow__entries" ref={listRef}>

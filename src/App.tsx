@@ -22,17 +22,13 @@ import { HomeLibrary } from './components/HomeLibrary';
 import { Modals, type SettingsMode, type SettingsTab } from './components/Modals';
 import { PatientInfoSets } from './components/PatientInfoSets';
 import { PhiConfirmModal } from './components/PhiConfirmModal';
-import {
-  PrismIntro,
-  markIntroSeenSafe,
-  readIntroSeenSafe,
-  shouldPlayPrismIntro,
-} from './components/PrismIntro';
+import { PrismIntro, shouldPlayPrismIntro } from './components/PrismIntro';
 import { RightPanel } from './components/RightPanel';
 import { TopHeader } from './components/TopHeader';
 import { createBlankCase, DEFAULT_REPORT_CONFIG, SAMPLE_CASES } from './data/seedCases';
 
 import { appendChatQuote } from './utils/chatComposer';
+import { findJumpTargetElement } from './utils/jumpConnector';
 import { captureWritingAnchor } from './utils/writingNotes';
 import { useTransientValue } from './workspace/useTransientValue';
 import './styles/app.css';
@@ -188,24 +184,12 @@ export const App: React.FC = () => {
         if (!saved.savedSettings?.llmConfig) {
           probeInitialProviders(() => cancelled);
         }
-        const hasPriorSettings = Boolean(saved.savedSettings);
-        const hasSavedCases = Boolean(savedJsons && savedJsons.length > 0);
-        const introSeen = readIntroSeenSafe();
         const reducedMotion =
           typeof window.matchMedia === 'function' &&
           window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        if (!introSeen && !hasPriorSettings && !hasSavedCases && reducedMotion) {
-          // 동작 줄이기로 건너뛴 첫 실행도 오프닝 1회 기회를 소진한다(온보딩 완료와는 분리).
-          markIntroSeenSafe();
-        }
         const playIntro =
           viewRef.current === 'home' &&
-          shouldPlayPrismIntro({
-            introSeen,
-            onboardingDone: !shouldOpenOnboarding || hasPriorSettings,
-            hasSavedCases,
-            reducedMotion,
-          });
+          shouldPlayPrismIntro({ reducedMotion });
         if (playIntro) {
           setPendingOnboardingAfterIntro(shouldOpenOnboarding);
           setShowPrismIntro(true);
@@ -820,56 +804,15 @@ export const App: React.FC = () => {
   };
 
   const handleJumpToField = (jump: ChatFieldJump) => {
-    const sheet = document.getElementById('a4Sheet');
-    if (!sheet) {
+    const target = findJumpTargetElement(jump);
+    if (!target) {
       showToast('해당 표 입력칸이 현재 화면에 표시되어 있지 않습니다.');
       return;
     }
-    if (jump.targetTestId) {
-      const byTestId = sheet.querySelector<HTMLElement>(`[data-testid="${jump.targetTestId}"]`);
-      if (byTestId) {
-        byTestId.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-        byTestId.focus();
-        return;
-      }
-    }
-    const controls = Array.from(
-      sheet.querySelectorAll<HTMLElement>('input[aria-label], textarea[aria-label], select[aria-label], [contenteditable="true"][aria-label]')
-    );
-    const wantedLabels =
-      jump.targetAriaLabel === '상세내용' ? ['상세내용', '쓰기 원문'] : [jump.targetAriaLabel];
-    const target = controls.find((el) => wantedLabels.includes(el.getAttribute('aria-label') || ''));
-    if (target && target.style.display !== 'none') {
-      target.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    target.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    if (target.dataset.testid !== 'ruby-inline-editor') {
       target.focus();
-      return;
     }
-    if (jump.targetAriaLabel === '상세내용') {
-      const rubyEditor = sheet.querySelector<HTMLElement>('[data-testid="ruby-inline-editor"]');
-      if (rubyEditor) {
-        rubyEditor.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-        return;
-      }
-    }
-    const buttons = Array.from(sheet.querySelectorAll<HTMLButtonElement>('button'));
-    const fallbackText = jump.targetAriaLabel.startsWith('이상반응')
-      ? '+ 이상반응 행 추가'
-      : jump.targetAriaLabel.startsWith('의심약')
-        ? '+ 의심약 추가'
-        : jump.targetAriaLabel === '환자 정보'
-          ? '+ 항목 추가'
-          : '';
-    if (fallbackText) {
-      const fallbackBtn =
-        buttons.find((btn) => btn.textContent?.trim() === fallbackText) ||
-        (fallbackText === '+ 항목 추가' ? buttons.find((btn) => btn.textContent?.trim() === '+ 환자 정보') : undefined);
-      if (fallbackBtn) {
-        fallbackBtn.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-        fallbackBtn.focus();
-        return;
-      }
-    }
-    showToast('해당 표 입력칸이 현재 화면에 표시되어 있지 않습니다.');
   };
 
   const handleApplyFix = (id: string) => {
@@ -1262,6 +1205,7 @@ export const App: React.FC = () => {
               ...p,
               fixes: p.fixes.map((x) => (x.id === id ? { ...x, dictAdded: true } : x)),
             }));
+            showToast(`"${fx.orig}"을(를) 의학사전에 추가했습니다.`);
           }}
           onApplySafeAbbr={(orig, safe) => {
             updateCurCase((p) => ({
@@ -1276,6 +1220,7 @@ export const App: React.FC = () => {
             if (composerRef.current) {
               composerRef.current.innerText = `"${txt}" 확인해줘`;
               composerRef.current.focus();
+              composerRef.current.dispatchEvent(new Event('input', { bubbles: true }));
             }
           }}
           onToggleDoubt={(id) =>
