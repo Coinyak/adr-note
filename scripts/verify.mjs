@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { areas, validateArea, scanSource, checkAgentDocs } from './quality.mjs';
+import { areas, validateArea, scanSource, checkAgentDocs, checkRustWindowsConsole } from './quality.mjs';
 import { validateVitestReport } from './vitest-report.mjs';
 
 function run(command, args) {
@@ -14,7 +14,7 @@ function run(command, args) {
 }
 function nodeScript(file, args = []) { run(process.execPath, [file, ...args]); }
 function staticChecks() {
-  const failures = [...scanSource(), ...checkAgentDocs()];
+  const failures = [...scanSource(), ...checkAgentDocs(), ...checkRustWindowsConsole()];
   if (failures.length) throw new Error(`Static guardrails failed:\n${failures.join('\n')}`);
   nodeScript('node_modules/eslint/bin/eslint.js', ['src']);
   nodeScript('node_modules/typescript/bin/tsc');

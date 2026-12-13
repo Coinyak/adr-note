@@ -195,7 +195,7 @@ describe('useAppSettings', () => {
     await waitFor(() => expect(result.current.providerStatuses).toEqual([providerStatus]));
     expect(detect).toHaveBeenCalledWith(expect.objectContaining({
       ollamaLocalUrl: 'http://127.0.0.1:9999',
-    }));
+    }), { probeCliModels: false });
   });
 
   test('keeps onboarding closed when the persisted flag is set', async () => {
@@ -303,10 +303,38 @@ describe('useAppSettings', () => {
     await waitFor(() => expect(listener).toBeDefined());
     act(() => result.current.probeInitialProviders(() => false));
     await waitFor(() => expect(result.current.providerStatuses).toEqual([providerStatus]));
-    expect(detect).toHaveBeenLastCalledWith(baseLlmConfig);
+    expect(detect).toHaveBeenLastCalledWith(baseLlmConfig, { probeCliModels: false });
 
     await act(async () => { listener?.(); });
     await waitFor(() => expect(detect).toHaveBeenCalledTimes(2));
+    expect(detect).toHaveBeenLastCalledWith(baseLlmConfig);
+  });
+
+  test('defers startup provider probe and app update check while deferStartupProbes is true', async () => {
+    const checkUpdate = vi.spyOn(tauriSettings, 'checkAppUpdateSafe').mockResolvedValue({
+      supported: true,
+      configured: true,
+      tokenSaved: true,
+      available: null,
+    });
+    const detect = vi.spyOn(tauriAi, 'detectProvidersSafe').mockResolvedValue([providerStatus]);
+    let deferStartupProbes = true;
+    const { result, rerender } = renderHook(() => useAppSettings({
+      initialPolicy: 'clinical',
+      initialReportConfig: DEFAULT_REPORT_CONFIG,
+      deferStartupProbes,
+    }));
+
+    act(() => result.current.probeInitialProviders(() => false));
+    await Promise.resolve();
+    expect(detect).not.toHaveBeenCalled();
+    expect(checkUpdate).not.toHaveBeenCalled();
+
+    deferStartupProbes = false;
+    rerender();
+    await waitFor(() => expect(checkUpdate).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(detect).toHaveBeenCalledTimes(1));
+    expect(detect).toHaveBeenCalledWith(baseLlmConfig, { probeCliModels: false });
   });
 
   test('updates the document theme attribute', () => {

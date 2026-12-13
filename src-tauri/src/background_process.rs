@@ -4,11 +4,14 @@ use tokio::process::Command;
 /// Run CLI helpers without opening a console window in the Windows GUI app.
 /// Standard input/output and browser-based authentication are unaffected.
 pub(crate) fn command(program: impl AsRef<OsStr>) -> Command {
-    let command = Command::new(program);
+    let mut command = Command::new(program);
     #[cfg(windows)]
     {
-        let mut command = command;
         command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+        command
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
         command
     }
     #[cfg(not(windows))]
@@ -103,6 +106,37 @@ mod tests {
         assert!(
             violations.is_empty(),
             "All subprocess commands must use background_process::command: {violations:?}"
+        );
+    }
+
+    #[test]
+    fn no_console_bypass_flags_or_inherited_stdio_outside_background_process() {
+        fn check_dir(dir: &std::path::Path, violations: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    check_dir(&path, violations);
+                } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs")
+                    && path.file_name().and_then(|name| name.to_str()) != Some("background_process.rs")
+                {
+                    let source = std::fs::read_to_string(&path).unwrap();
+                    if source.contains(".creation_flags(")
+                        || source.contains("Stdio::inherit")
+                        || source.contains("CREATE_NEW_CONSOLE")
+                        || source.contains("DETACHED_PROCESS")
+                    {
+                        violations.push(path.display().to_string());
+                    }
+                }
+            }
+        }
+
+        let mut violations = Vec::new();
+        let src_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        check_dir(&src_dir, &mut violations);
+        assert!(
+            violations.is_empty(),
+            "No direct creation_flags, Stdio::inherit, or console flags outside background_process.rs: {violations:?}"
         );
     }
 

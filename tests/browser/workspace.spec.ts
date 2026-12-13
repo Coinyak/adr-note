@@ -817,7 +817,7 @@ test('H17 glass UI, swapped home preview, anchored picker, toggle, dock capsule,
     localStorage.setItem(`adr_browser_case_${a.id}`, JSON.stringify(a));
     localStorage.setItem(`adr_browser_case_${b.id}`, JSON.stringify(b));
   }, [syntheticHomeCaseA, syntheticHomeCaseB]);
-  await page.reload();
+  await page.reload({ waitUntil: 'domcontentloaded' });
 
   await expect(page.locator('#arrival')).toBeVisible();
   await dismissIntro(page);

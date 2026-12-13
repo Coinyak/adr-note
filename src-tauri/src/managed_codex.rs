@@ -126,6 +126,25 @@ impl Drop for StagingDir {
     fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
 }
 
+fn cleanup_stale_downloads_before(root: &Path, max_age: Duration) {
+    let Ok(entries) = fs::read_dir(root) else { return; };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|v| v.to_str()) else { continue; };
+        if !name.starts_with(".download-") { continue; }
+        let is_stale = entry
+            .metadata()
+            .ok()
+            .and_then(|meta| meta.modified().ok())
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age > max_age);
+        if !is_stale { continue; }
+        let _ = if path.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };
+    }
+}
+
+fn cleanup_stale_downloads(root: &Path) { cleanup_stale_downloads_before(root, Duration::from_secs(600)); }
+
 async fn install_latest(root: &Path, version: &Version, package: &str, triple: &str, client: &reqwest::Client) -> Result<PathBuf, String> {
     let metadata_url = format!("https://registry.npmjs.org/@openai%2Fcodex/{version}-{package}");
     let metadata: serde_json::Value = client.get(metadata_url).timeout(Duration::from_secs(15)).send().await.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
@@ -137,6 +156,7 @@ async fn install_latest(root: &Path, version: &Version, package: &str, triple: &
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
     #[cfg(unix)]
     { use std::os::unix::fs::PermissionsExt; fs::set_permissions(root, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?; }
+    cleanup_stale_downloads(root);
     let stage = root.join(format!(".download-{}", uuid::Uuid::new_v4()));
     fs::create_dir(&stage).map_err(|e| e.to_string())?;
     let cleanup = Arc::new(StagingDir(stage.clone()));
@@ -209,7 +229,10 @@ pub fn set_app_handle(app: tauri::AppHandle) { let _ = APP.set(app); }
 pub async fn select_local(system: Option<PathBuf>) -> Option<PathBuf> {
     if std::env::var_os("ADR_TEST_WINDOWS_CLI").is_some() { return system; }
     let Some((_, triple)) = platform() else { return system; };
-    let cached = root_dir().and_then(|root| latest_cached_binary(&root, triple));
+    let cached = root_dir().and_then(|root| {
+        cleanup_stale_downloads(&root);
+        latest_cached_binary(&root, triple)
+    });
     match (system, cached) {
         (None, Some((_, path))) => Some(path),
         (Some(system), Some((version, path))) => {
@@ -229,9 +252,19 @@ pub fn start_background_update(system: Option<PathBuf>) {
     state.running = true;
     drop(state);
     tauri::async_runtime::spawn(async move {
-        let (_, failed) = select(system, true).await;
+        let (prev_selected, prev_failed) = if let Some(runtime_lock) = STATE.get() {
+            let runtime = runtime_lock.lock().await;
+            (runtime.selected.clone(), runtime.update_failed)
+        } else {
+            (None, false)
+        };
+        let (next_selected, failed) = select(system, true).await;
         if let Ok(mut state) = lock.lock() { state.running = false; state.failed = failed; state.last_check = Some(Instant::now()); }
-        if let Some(app) = APP.get() { let _ = app.emit("codex-runtime-updated", ()); }
+        if next_selected != prev_selected || (next_selected.is_some() && failed != prev_failed) {
+            if let Some(app) = APP.get() {
+                let _ = app.emit("codex-runtime-updated", ());
+            }
+        }
     });
 }
 
@@ -318,5 +351,21 @@ mod tests {
         assert!(valid_download_url("https://registry.npmjs.org/@openai/codex/-/codex-0.172.0-darwin-arm64.tgz", &v, "darwin-arm64"));
         assert!(!valid_download_url("https://evil.example/@openai/codex/-/codex-0.172.0-darwin-arm64.tgz", &v, "darwin-arm64"));
         assert!(!valid_download_url("https://registry.npmjs.org/@openai/codex/-/codex-0.1.0-darwin-arm64.tgz", &v, "darwin-arm64"));
+    }
+
+    #[test]
+    fn cleanup_stale_downloads_keeps_fresh_dirs() {
+        let root = tempfile::tempdir().unwrap();
+        let fresh_dir = root.path().join(".download-fresh");
+        let normal_dir = root.path().join("0.172.0");
+        fs::create_dir_all(&fresh_dir).unwrap();
+        fs::create_dir_all(&normal_dir).unwrap();
+        fs::write(fresh_dir.join("package.tgz"), b"partial").unwrap();
+        cleanup_stale_downloads_before(root.path(), Duration::from_secs(600));
+        assert!(fresh_dir.exists());
+        assert!(normal_dir.exists());
+        cleanup_stale_downloads_before(root.path(), Duration::ZERO);
+        assert!(!fresh_dir.exists());
+        assert!(normal_dir.exists());
     }
 }

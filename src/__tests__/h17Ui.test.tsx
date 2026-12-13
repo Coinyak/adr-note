@@ -7,6 +7,7 @@ import {
 } from '../components/PrismIntro';
 import { ChatComposer } from '../components/chat/ChatComposer';
 import { createBlankCase } from '../data/seedCases';
+import * as aiEffects from '../utils/aiEffects';
 import { diffFixText } from '../utils/fixDiff';
 import { computeSingleBendConnector } from '../utils/jumpConnector';
 import { appendChatQuote } from '../utils/chatComposer';
@@ -203,6 +204,41 @@ describe('H17 Glass UI enhancements', () => {
       expect(onComplete).toHaveBeenCalledTimes(1);
     } finally {
       window.matchMedia = prevMatchMedia;
+    }
+  });
+
+  test('PrismIntro starts drawing immediately without waiting for fonts and closes on Escape', () => {
+    const prevRaf = window.requestAnimationFrame;
+    const prevCancel = window.cancelAnimationFrame;
+    const stubCtx = new Proxy(
+      {
+        createLinearGradient: () => ({ addColorStop: vi.fn() }),
+        createRadialGradient: () => ({ addColorStop: vi.fn() }),
+      } as Record<string, unknown>,
+      {
+        get(target, prop) {
+          if (typeof prop === 'string' && prop in target) return target[prop];
+          return vi.fn();
+        },
+      },
+    );
+    let rafScheduled = 0;
+    window.requestAnimationFrame = vi.fn(() => ++rafScheduled);
+    window.cancelAnimationFrame = vi.fn();
+    const ctxSpy = vi
+      .spyOn(aiEffects, 'getCanvas2dContext')
+      .mockReturnValue(stubCtx as unknown as CanvasRenderingContext2D);
+    const onComplete = vi.fn();
+    try {
+      render(<PrismIntro onComplete={onComplete} />);
+      expect(onComplete).not.toHaveBeenCalled();
+      expect(rafScheduled).toBeGreaterThan(0);
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(onComplete).toHaveBeenCalledTimes(1);
+    } finally {
+      window.requestAnimationFrame = prevRaf;
+      window.cancelAnimationFrame = prevCancel;
+      ctxSpy.mockRestore();
     }
   });
 

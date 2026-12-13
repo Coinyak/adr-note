@@ -3,7 +3,7 @@ mod discovery;
 mod request;
 mod stream_progress;
 
-pub use discovery::{detect_providers, login_codex};
+pub use discovery::{detect_providers, detect_providers_with_options, login_codex};
 pub use request::send_llm_chat;
 #[cfg(test)]
 use discovery::filter_openai_models;

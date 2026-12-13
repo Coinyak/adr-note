@@ -107,7 +107,7 @@ pub async fn login_codex() -> Result<(), String> {
 async fn fetch_codex_models(binary: &Path) -> Vec<String> {
     let run = async {
         let mut command = crate::background_process::command(binary);
-        command.arg("app-server")
+        command.args(["--disable", "plugins", "--disable", "apps", "app-server"])
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
             .kill_on_drop(true);
         #[cfg(windows)]
@@ -249,11 +249,56 @@ pub(super) async fn fetch_antigravity_models(binary: &Path) -> Result<Vec<String
             String::from_utf8_lossy(&output.stderr)
         );
         if is_antigravity_auth_error(&err) {
+            clear_cached_antigravity_models();
             return Err("auth_required".into());
         }
         return Err("failed".into());
     }
-    Ok(parse_antigravity_models_output(&String::from_utf8_lossy(&output.stdout)))
+    let models = parse_antigravity_models_output(&String::from_utf8_lossy(&output.stdout));
+    if !models.is_empty() {
+        write_cached_antigravity_models(&models);
+    }
+    Ok(models)
+}
+
+fn antigravity_cache_path() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .map(|p| p.join("ADR Note").join("antigravity-models.json"))
+    }
+    #[cfg(not(windows))]
+    {
+        dirs::cache_dir().map(|p| p.join("adr-note").join("antigravity-models.json"))
+    }
+}
+
+fn read_cached_antigravity_models() -> Vec<String> {
+    let Some(path) = antigravity_cache_path() else { return Vec::new(); };
+    let Ok(raw) = fs::read_to_string(path) else { return Vec::new(); };
+    serde_json::from_str::<Vec<String>>(&raw)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn write_cached_antigravity_models(models: &[String]) {
+    let Some(path) = antigravity_cache_path() else { return; };
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_vec(models) {
+        let _ = fs::write(path, json);
+    }
+}
+
+fn clear_cached_antigravity_models() {
+    if let Some(path) = antigravity_cache_path() {
+        let _ = fs::remove_file(path);
+    }
 }
 
 fn parse_gemini_cli_model(raw: &str) -> Option<String> {
@@ -326,6 +371,32 @@ fn read_cli_configured_model(id: &str) -> Vec<String> {
             }
         }
         _ => {}
+    }
+    Vec::new()
+}
+
+pub(super) fn cached_antigravity_models(cfg: &LlmConfig) -> Vec<String> {
+    if let Some(configured) = cfg.visible_models.get("antigravityCli") {
+        let list: Vec<String> = configured
+            .iter()
+            .map(|item| item.trim())
+            .filter(|item| !item.is_empty())
+            .map(ToString::to_string)
+            .collect();
+        if !list.is_empty() {
+            return list;
+        }
+    }
+    let from_settings = read_cli_configured_model("antigravityCli");
+    if !from_settings.is_empty() {
+        return from_settings;
+    }
+    let from_cache = read_cached_antigravity_models();
+    if !from_cache.is_empty() {
+        return from_cache;
+    }
+    if cfg.provider == ProviderKind::AntigravityCli && !cfg.model.trim().is_empty() {
+        return vec![cfg.model.trim().to_string()];
     }
     Vec::new()
 }
@@ -514,6 +585,10 @@ async fn fetch_live_api_models(
 }
 
 pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
+    detect_providers_with_options(cfg, true).await
+}
+
+pub async fn detect_providers_with_options(cfg: &LlmConfig, probe_cli_models: bool) -> Vec<ProviderStatus> {
     let mut list = Vec::new();
     for (id, bin, label) in [
         ("codexCli", "codex", "ChatGPT / Codex 구독 CLI"),
@@ -546,10 +621,19 @@ pub async fn detect_providers(cfg: &LlmConfig) -> Vec<ProviderStatus> {
                 _ => (false, Some(false), None),
             }
         } else if id == "antigravityCli" && installed && enabled {
-            match fetch_antigravity_models(binary.as_ref().expect("installed binary")).await {
-                Ok(models) => (true, Some(!models.is_empty()), Some(models)),
-                Err(err) if err == "auth_required" => (false, Some(false), Some(Vec::new())),
-                Err(_) => (true, None, None),
+            let cached_models = if probe_cli_models { Vec::new() } else { cached_antigravity_models(cfg) };
+            if !cached_models.is_empty() {
+                (true, Some(true), Some(cached_models))
+            } else if !probe_cli_models
+                && !matches!(cfg.provider, ProviderKind::Auto | ProviderKind::AntigravityCli)
+            {
+                (true, None, None)
+            } else {
+                match fetch_antigravity_models(binary.as_ref().expect("installed binary")).await {
+                    Ok(models) => (true, Some(!models.is_empty()), Some(models)),
+                    Err(err) if err == "auth_required" => (false, Some(false), Some(Vec::new())),
+                    Err(_) => (true, None, None),
+                }
             }
         } else {
             (installed, if id == "codexCli" { Some(false) } else { None }, None)
@@ -812,5 +896,20 @@ claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)
         ] {
             assert!(is_antigravity_auth_error(msg), "expected auth error for {msg}");
         }
+    }
+
+    #[test]
+    fn cached_antigravity_models_prefers_visible_models_and_selected_model() {
+        let mut cfg = LlmConfig::default();
+        cfg.visible_models.insert(
+            "antigravityCli".into(),
+            vec!["  gemini-4-neon-high  ".into(), "".into(), "gemini-4-hydrogen-medium".into()],
+        );
+        assert_eq!(
+            cached_antigravity_models(&cfg),
+            vec!["gemini-4-neon-high", "gemini-4-hydrogen-medium"]
+        );
+        let fallback = LlmConfig { provider: ProviderKind::AntigravityCli, model: "gemini-4-carbon-medium".into(), ..LlmConfig::default() };
+        assert_eq!(cached_antigravity_models(&fallback), vec!["gemini-4-carbon-medium"]);
     }
 }

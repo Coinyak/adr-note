@@ -74,6 +74,7 @@ export interface ApplyLoadedSettingsArgs {
 export interface UseAppSettingsOptions {
   initialPolicy: PolicyMode;
   initialReportConfig: ReportConfig;
+  deferStartupProbes?: boolean;
 }
 
 const EMPTY_MEDDRA_STATUS: MeddraStatus = { koCount: 0, enCount: 0, totalCount: 0 };
@@ -82,7 +83,7 @@ const EMPTY_MEDDRA_STATUS: MeddraStatus = { koCount: 0, enCount: 0, totalCount: 
  * Owns persisted app settings, local reference assets, provider probing, and update checks.
  * Case/document storage stays in useCaseWorkspace; evaluation policy state stays in App.
  */
-export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSettingsOptions) {
+export function useAppSettings({ initialPolicy, initialReportConfig, deferStartupProbes = false }: UseAppSettingsOptions) {
   const [theme, setTheme] = useState<DeskTheme>('clean');
   const [autosaveOn, setAutosaveOn] = useState(true);
   const [patientInfoSets, setPatientInfoSets] = useState<PatientInfoSet[]>([]);
@@ -128,6 +129,9 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
   const providerProbeSeqRef = useRef(0);
   const meddraStatusSeqRef = useRef(0);
   const urlProbeTimerRef = useRef<number | null>(null);
+  const deferStartupProbesRef = useRef(deferStartupProbes);
+  deferStartupProbesRef.current = deferStartupProbes;
+  const pendingStartupProbeRef = useRef<{ config: LlmConfig; isCancelled: () => boolean } | null>(null);
 
   const updateCustomDict = (next: string[]) => {
     setCustomDict(next);
@@ -161,17 +165,30 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
     }
   };
 
-  const probeProviders = (config: LlmConfig, isCancelled: () => boolean) => {
+  const probeProviders = useCallback((
+    config: LlmConfig,
+    isCancelled: () => boolean,
+    options?: { probeCliModels?: boolean },
+  ) => {
     const seq = ++providerProbeSeqRef.current;
-    detectProvidersSafe(config)
+    detectProvidersSafe(config, options)
       .then((list) => {
         if (!isCancelled() && seq === providerProbeSeqRef.current) setProviderStatuses(list);
       })
       .catch(() => {});
+  }, []);
+
+  const scheduleInitialProbe = (config: LlmConfig, isCancelled: () => boolean) => {
+    if (deferStartupProbesRef.current) {
+      pendingStartupProbeRef.current = { config, isCancelled };
+      return;
+    }
+    pendingStartupProbeRef.current = null;
+    probeProviders(config, isCancelled, { probeCliModels: false });
   };
 
   const probeInitialProviders = (isCancelled: () => boolean) => {
-    probeProviders(llmConfig, isCancelled);
+    scheduleInitialProbe(llmConfigRef.current, isCancelled);
   };
 
   const loadWorkspacePath = (isCancelled: () => boolean) => {
@@ -326,7 +343,7 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
     if (savedSettings?.llmConfig) {
       loadedLlm = { ...llmConfig, ...savedSettings.llmConfig };
       setLlmConfig(loadedLlm);
-      probeProviders(loadedLlm, isCancelled);
+      scheduleInitialProbe(loadedLlm, isCancelled);
     }
     const loadedPolicy = normalizedEvaluation.policy;
     setPolicy(loadedPolicy);
@@ -391,10 +408,19 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
   };
 
   useEffect(() => {
+    if (deferStartupProbes) return;
+    const pending = pendingStartupProbeRef.current;
+    if (!pending) return;
+    pendingStartupProbeRef.current = null;
+    probeProviders(pending.config, pending.isCancelled, { probeCliModels: false });
+  }, [deferStartupProbes, probeProviders]);
+
+  useEffect(() => {
+    if (deferStartupProbes) return;
     let cancelled = false;
     void checkAppUpdateSafe().then((status) => { if (!cancelled && status.available) setAvailableUpdate(status.available); }).catch(() => {});
     return () => { cancelled = true; };
-  }, []);
+  }, [deferStartupProbes]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);

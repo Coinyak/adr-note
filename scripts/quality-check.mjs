@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { areas, testPathFor, validateArea, workspaceTestTargets, checkBoundaries, checkTimers, checkComments, checkClaudeMd, checkSkillSync } from './quality.mjs';
+import { areas, testPathFor, validateArea, workspaceTestTargets, checkBoundaries, checkTimers, checkComments, checkClaudeMd, checkSkillSync, checkRustWindowsConsole } from './quality.mjs';
+import { CONSOLE_WINDOW_CLASSES, parseWatcherLine } from '../.github/windows-console-watcher.mjs';
 
 test('quick rejects unknown, stale, and empty targets', () => {
   assert.throws(() => validateArea('unknown', {}, () => true), /unknown/i);
@@ -267,4 +268,82 @@ test('Vitest reports must contain a runnable test for every selected file', asyn
   assert.throws(() => validateVitestReport(report, ['src/two.test.ts'], root), /no runnable tests/i);
   assert.throws(() => validateVitestReport(report, ['src/missing.test.ts'], root), /missing.*report/i);
   assert.doesNotThrow(() => validateVitestReport(report, ['src/one.test.ts'], root));
+});
+
+test('Rust Windows no-console guardrail passes on repo and blocks console popup regressions', () => {
+  assert.deepEqual(checkRustWindowsConsole(), []);
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'adr-rust-console-'));
+  const write = (relative, content) => {
+    const file = path.join(root, relative);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  };
+  const validMain = '#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]\nfn main() {}\n';
+  const validBg = [
+    'pub(crate) fn command(program: &str) -> tokio::process::Command {',
+    '    let mut command = tokio::process::Command::new(program);',
+    '    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);',
+    '    command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());',
+    '    command',
+    '}',
+    'pub(crate) fn wrap_job(command: tokio::process::Command) {',
+    '    let mut wrapped = CommandWrap::from(command);',
+    '    wrapped.wrap(CreationFlags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW));',
+    '}',
+    '#[cfg(test)] mod tests {}',
+  ].join('\n');
+
+  try {
+    write('src-tauri/src/main.rs', validMain);
+    write('src-tauri/src/background_process.rs', validBg);
+    write('src-tauri/src/worker.rs', '// Command::new("allowed inside comment")\n/* Stdio::inherit() */\npub fn ok() { let _ = r#"Stdio::inherit()"#; }\n');
+    assert.deepEqual(checkRustWindowsConsole(root), []);
+
+    write('src-tauri/src/main.rs', 'fn main() {}\n');
+    assert.match(checkRustWindowsConsole(root).join('\n'), /windows_subsystem/i);
+
+    write('src-tauri/src/main.rs', validMain);
+    write('src-tauri/src/background_process.rs', 'pub(crate) fn command() {}\n');
+    const bgErrors = checkRustWindowsConsole(root).join('\n');
+    assert.match(bgErrors, /CREATE_NO_WINDOW/);
+    assert.match(bgErrors, /Stdio::null/);
+    assert.match(bgErrors, /CreationFlags/);
+
+    write('src-tauri/src/background_process.rs', validBg);
+    write('src-tauri/src/worker.rs', [
+      'fn a() { Command::new("cmd"); }',
+      'fn b() { std::process::Command::new("cmd"); }',
+      'fn c(x: tokio::process::Command) { CommandWrap::from(x); }',
+      'fn d(x: &mut tokio::process::Command) { x.creation_flags(0); }',
+      'fn e(x: &mut tokio::process::Command) { x.stdin(std::process::Stdio::inherit()); }',
+      'const F: u32 = CREATE_NEW_CONSOLE;',
+      'const G: u32 = DETACHED_PROCESS;',
+    ].join('\n'));
+    const workerErrors = checkRustWindowsConsole(root);
+    assert.equal(workerErrors.length, 7, workerErrors.join('\n'));
+    assert.match(workerErrors[0], /worker\.rs:1:/);
+    assert.match(workerErrors[6], /worker\.rs:7:/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Windows console watcher line parser recognizes console popup events and ignores noise', () => {
+  assert.ok(CONSOLE_WINDOW_CLASSES.has('ConsoleWindowClass'));
+  assert.ok(CONSOLE_WINDOW_CLASSES.has('CASCADIA_HOSTING_WINDOW_CLASS'));
+  assert.ok(CONSOLE_WINDOW_CLASSES.has('VirtualConsoleClass'));
+
+  assert.equal(parseWatcherLine('READY'), null);
+  assert.equal(parseWatcherLine('POPUP:{not-json'), null);
+  assert.deepEqual(
+    parseWatcherLine('POPUP:{"hwnd":123,"className":"CASCADIA_HOSTING_WINDOW_CLASS","pid":42,"processName":"WindowsTerminal","title":"agy.exe"}'),
+    {
+      hwnd: 123,
+      className: 'CASCADIA_HOSTING_WINDOW_CLASS',
+      pid: 42,
+      processName: 'WindowsTerminal',
+      title: 'agy.exe',
+    },
+  );
 });

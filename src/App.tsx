@@ -82,7 +82,15 @@ export const App: React.FC = () => {
   const [policy, setPolicy] = useState<PolicyMode>('clinical');
   const [reportConfig, setReportConfig] = useState<ReportConfig>(DEFAULT_REPORT_CONFIG);
   const [toastMsg, showToast] = useTransientValue<string>('', 2600);
-  const [showPrismIntro, setShowPrismIntro] = useState(false);
+  const [showPrismIntro, setShowPrismIntro] = useState(() => {
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    return shouldPlayPrismIntro({ reducedMotion });
+  });
+  const showPrismIntroRef = useRef(showPrismIntro);
+  showPrismIntroRef.current = showPrismIntro;
   const [pendingOnboardingAfterIntro, setPendingOnboardingAfterIntro] = useState(false);
 
   const {
@@ -104,7 +112,7 @@ export const App: React.FC = () => {
     onboardingDoneRef, latestSettingsRef,
     persistSettings, saveSettingsSnapshot,
     applyLoadedSettings, probeInitialProviders, clearUrlProbeTimer,
-  } = useAppSettings({ initialPolicy: policy, initialReportConfig: reportConfig });
+  } = useAppSettings({ initialPolicy: policy, initialReportConfig: reportConfig, deferStartupProbes: showPrismIntro });
 
   const {
     cases, replaceCasesLocal, rewriteCasesLocal, prependCases, discardCases, getCaseById, setCurCaseId, curCase,
@@ -184,18 +192,13 @@ export const App: React.FC = () => {
         if (!saved.savedSettings?.llmConfig) {
           probeInitialProviders(() => cancelled);
         }
-        const reducedMotion =
-          typeof window.matchMedia === 'function' &&
-          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        const playIntro =
-          viewRef.current === 'home' &&
-          shouldPlayPrismIntro({ reducedMotion });
-        if (playIntro) {
-          setPendingOnboardingAfterIntro(shouldOpenOnboarding);
-          setShowPrismIntro(true);
-        } else if (shouldOpenOnboarding) {
-          setSettingsMode('card');
-          setActiveModal((prev) => prev ?? 'settings');
+        if (shouldOpenOnboarding) {
+          if (showPrismIntroRef.current && viewRef.current === 'home') {
+            setPendingOnboardingAfterIntro(true);
+          } else {
+            setSettingsMode('card');
+            setActiveModal((prev) => prev ?? 'settings');
+          }
         }
         if (savedJsons && savedJsons.length > 0) {
           const parsedCases: AdrCase[] = [];
