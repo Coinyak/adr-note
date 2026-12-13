@@ -1575,4 +1575,52 @@ test('질문 버튼으로 전환하면 긴 EMR 붙여넣기도 문서를 수정�
       send.mockRestore();
     }
   });
+
+test('질문 모드에서 다른 문서로 이동한 뒤 늦게 도착한 응답은 원래 대화에만 남고 현재 문서·대화를 바꾸지 않는다', async () => {
+    let finishFirstReply!: (reply: tauriAi.LlmChatSafeResult) => void;
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementation(
+      () => new Promise((resolve) => { finishFirstReply = resolve; }),
+    );
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+
+      openNewBlankInEditor();
+      const firstTitle = container.querySelector('.a4-doc-title') as HTMLDivElement;
+      firstTitle.textContent = '첫 번째 합성 문서';
+      fireEvent.blur(firstTitle);
+      fireEvent.click(screen.getByRole('button', { name: '질문' }));
+
+      const composer = container.querySelector('#chatInput') as HTMLDivElement;
+      composer.textContent = '이 첫 번째 문서의 질문에 답해줘';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+
+      // Switch to a brand new second document while the read-only question is still in flight.
+      fireEvent.click(screen.getByRole('button', { name: '문서 목록' }));
+      openNewBlankInEditor();
+      const secondTitle = container.querySelector('.a4-doc-title') as HTMLDivElement;
+      secondTitle.textContent = '두 번째 합성 문서';
+      fireEvent.blur(secondTitle);
+      const secondEditor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      expect(secondEditor.textContent).toBe('');
+
+      await act(async () => {
+        finishFirstReply({ ok: true, data: { reply: '원래 문서 대화에만 도착해야 하는 합성 답변', providerUsed: 'test', phiMasked: true } });
+      });
+
+      // Active second document and its active conversation remain untouched.
+      expect(screen.queryByText('원래 문서 대화에만 도착해야 하는 합성 답변')).not.toBeInTheDocument();
+      expect((container.querySelector('.a4-doc-title') as HTMLDivElement).textContent).toBe('두 번째 합성 문서');
+      expect(secondEditor.textContent).toBe('');
+
+      // Opening the original thread from history shows the background reply saved there.
+      fireEvent.click(screen.getByRole('button', { name: '이전 대화' }));
+      const history = await screen.findByTestId('chat-history-popover');
+      fireEvent.click(within(history).getByText('이 첫 번째 문서의 질문에 답해줘'));
+      expect(await screen.findByText('원래 문서 대화에만 도착해야 하는 합성 답변')).toBeInTheDocument();
+    } finally {
+      send.mockRestore();
+    }
+  });
 });

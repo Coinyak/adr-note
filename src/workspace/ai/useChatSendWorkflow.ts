@@ -41,7 +41,7 @@ import { collectPatientNames, collectStructuredPhiTerms } from '../../utils/phiM
 import { stageReasoningEffort, type AiStage } from '../../utils/stageEffort';
 import type { MascotActivity } from '../../components/Mascot';
 import { planChatHistory } from '../chatHistory';
-import { prepareChatReport } from '../chatReport';
+import { applyChatReportWithConflictGuard } from '../chatReport';
 import {
   buildMeddraAiExpansionPrompt,
   buildMeddraPromptContext,
@@ -198,8 +198,10 @@ export function useChatSendWorkflow({
     handled: boolean;
     live: Awaited<ReturnType<typeof sendLlmChatSafe>>;
     workingCase?: AdrCase;
+    parsed?: Extract<ReturnType<typeof parseAdrUpdateResponse>, { ok: true }>;
     cleanReply: string;
     appliedFields: string[];
+    conflictedFields: string[];
   }> => {
     const isCurrentWrite = () =>
       isLatestScopedRequest({
@@ -231,15 +233,13 @@ export function useChatSendWorkflow({
         onAttempt: (attempt) => updateMascotWorkBanner(controller, attempt),
       });
 
-    let res = await invokeJson(fullUserPrompt, '채팅 요청');
-    let live = res.live;
-    let parsed = res.parsed;
+    let { live, parsed } = await invokeJson(fullUserPrompt, '채팅 요청');
 
     if (!isCurrentWrite()) {
-      return { handled: true, live, cleanReply: '', appliedFields: [] };
+      return { handled: true, live, cleanReply: '', appliedFields: [], conflictedFields: [] };
     }
     if (!live.ok) {
-      return { handled: false, live, cleanReply: '', appliedFields: [] };
+      return { handled: false, live, cleanReply: '', appliedFields: [], conflictedFields: [] };
     }
 
     let latestThreadMsgs = chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? fallbackMessages;
@@ -254,16 +254,17 @@ export function useChatSendWorkflow({
         },
       ]);
       showToast('AI 응답 형식 오류로 문서에 반영되지 않았습니다.');
-      return { handled: true, live, cleanReply: '', appliedFields: [] };
+      return { handled: true, live, cleanReply: '', appliedFields: [], conflictedFields: [] };
     }
 
     let cleanReply = parsed.cleanReply;
-    let reportSource = getCaseById(targetCaseId) || targetCaseSnap;
-    let report = prepareChatReport(reportSource, parsed);
+    let latestCaseBeforeApply = getCaseById(targetCaseId) || targetCaseSnap;
+    let report = applyChatReportWithConflictGuard(latestCaseBeforeApply, targetCaseSnap, parsed);
 
     // 쓰기에서 본문(detail) 없이 채팅 답변만 돌아오면 문서는 빈 채로 "완료"처럼 보인다.
     // 한 번만 자동 재요청하고, 그래도 비면 명시적으로 미반영을 알린다.
     if (
+      !report.conflictedFields.includes('상세내용') &&
       shouldRetryEmptyDetail({
         scope: effectiveScope,
         forceLongPasteWrite,
@@ -276,20 +277,24 @@ export function useChatSendWorkflow({
       const retryPrompt = `${fullUserPrompt}\n\n[본문 반영 재요청]\n직전 응답에 보고서 상세내용(detail)이 없어 문서에 반영되지 않았습니다. 원문의 제목과 상세내용을 \`\`\`adr-update JSON 블록의 "title"과 "detail" 필드에 반드시 포함해 다시 작성하세요.`;
       const retry = await invokeJson(retryPrompt, '본문 반영 재요청');
       if (!isCurrentWrite()) {
-        return { handled: true, live, cleanReply: '', appliedFields: [] };
+        return { handled: true, live, cleanReply: '', appliedFields: [], conflictedFields: [] };
+      }
+      if (!retry.live.ok && !retry.live.offlinePreview && retry.live.phiCancelled) {
+        showToast('외부 AI 전송을 취소했습니다.');
+        return { handled: true, live: retry.live, cleanReply: '', appliedFields: [], conflictedFields: [] };
       }
       if (retry.live.ok && retry.parsed?.ok && retry.parsed.data.detail?.trim()) {
-        res = retry;
         live = retry.live;
         parsed = retry.parsed;
         cleanReply = retry.parsed.cleanReply;
-        reportSource = getCaseById(targetCaseId) || targetCaseSnap;
-        report = prepareChatReport(reportSource, parsed);
+        latestCaseBeforeApply = getCaseById(targetCaseId) || targetCaseSnap;
+        report = applyChatReportWithConflictGuard(latestCaseBeforeApply, targetCaseSnap, parsed);
       }
     }
 
     const workingCase = report.working;
     if (
+      !report.conflictedFields.includes('상세내용') &&
       shouldRetryEmptyDetail({
         scope: effectiveScope,
         forceLongPasteWrite,
@@ -309,15 +314,17 @@ export function useChatSendWorkflow({
         },
       ]);
       showToast('AI 응답에 보고서 본문이 없어 문서에 반영되지 않았습니다.');
-      return { handled: true, live, cleanReply, appliedFields: [] };
+      return { handled: true, live, cleanReply, appliedFields: [], conflictedFields: [] };
     }
 
     return {
       handled: false,
       live,
-      workingCase,
+      ...(report.appliedFields.length > 0 ? { workingCase } : {}),
+      parsed,
       cleanReply,
       appliedFields: [...report.appliedFields],
+      conflictedFields: [...report.conflictedFields],
     };
   };
 
@@ -542,9 +549,6 @@ export function useChatSendWorkflow({
           showToast('작업을 중단했습니다.');
           return;
         }
-        if (!isLatestScopedRequest({ signal: controller.signal, caseId: targetCaseId, curCaseIdRef })) {
-          return;
-        }
         if (phiCancelled) {
           showToast('외부 AI 전송을 취소했습니다.');
         }
@@ -756,14 +760,14 @@ export function useChatSendWorkflow({
         ? await prepareMedicalSources(medicalTerms, fetchLiteratureSafe, controller.signal)
         : null;
       if (controller.signal.aborted) return;
-      if (!isLatestScopedRequest({ signal: controller.signal, caseId: targetCaseId, curCaseIdRef })) return;
+      if (clinicalRequest && !isLatestScopedRequest({ signal: controller.signal, caseId: targetCaseId, curCaseIdRef })) return;
 
       const meddraContext =
         (intent === 'question' || readOnlyRequest) && meddraTopic
           ? await buildMeddraPromptContext(text, targetCaseSnap, controller.signal)
           : '';
       if (controller.signal.aborted) return;
-      if (!isLatestScopedRequest({ signal: controller.signal, caseId: targetCaseId, curCaseIdRef })) return;
+      if (clinicalRequest && !isLatestScopedRequest({ signal: controller.signal, caseId: targetCaseId, curCaseIdRef })) return;
 
       const effortNote = reasoningEffortHint(llmConfig, providerStatuses, imagesBase64.length > 0);
       const systemPrompt = [basePrompt, sourceResult?.prompt, meddraContext, effortNote].filter(Boolean).join('\n\n');
@@ -773,6 +777,7 @@ export function useChatSendWorkflow({
       let live: Awaited<ReturnType<typeof sendLlmChatSafe>>;
       let cleanReply = '';
       const appliedFields: string[] = [];
+      const conflictedFields: string[] = [];
       let writeRequestId: number | undefined;
 
       if (clinicalRequest) {
@@ -801,24 +806,33 @@ export function useChatSendWorkflow({
         live = writeRes.live;
         cleanReply = writeRes.cleanReply;
         appliedFields.push(...writeRes.appliedFields);
-        if (writeRes.workingCase) {
-          const workingCase = writeRes.workingCase;
-          updateCaseById(targetCaseId, (current) => (
-            isLatestScopedRequest({
-              signal: controller.signal,
-              caseId: targetCaseId,
-              curCaseIdRef,
-              requestId: writeRequestId,
-              latestRequestSeqRef: chatWriteSeqRef,
-              threadId,
-              activeThreadIdRef,
-            })
-              ? { ...workingCase, writingNotes: current.writingNotes }
-              : current
-          ), true);
-          if (appliedFields.length > 0) {
-            showToast(`A4 보고서(${appliedFields.join(', ')})에 반영했습니다.`);
-          }
+        conflictedFields.push(...writeRes.conflictedFields);
+        if (writeRes.workingCase && writeRes.parsed) {
+          const finalParsed = writeRes.parsed;
+          updateCaseById(targetCaseId, (current) => {
+            if (
+              !isLatestScopedRequest({
+                signal: controller.signal,
+                caseId: targetCaseId,
+                curCaseIdRef,
+                requestId: writeRequestId,
+                latestRequestSeqRef: chatWriteSeqRef,
+                threadId,
+                activeThreadIdRef,
+              })
+            ) {
+              return current;
+            }
+            const guarded = applyChatReportWithConflictGuard(current, targetCaseSnap, finalParsed);
+            return guarded.appliedFields.length > 0 ? guarded.working : current;
+          }, true);
+        }
+        if (appliedFields.length > 0 && conflictedFields.length > 0) {
+          showToast(`A4 보고서(${appliedFields.join(', ')})에 반영했고, 직접 수정한 ${conflictedFields.join(', ')} 항목은 유지했습니다.`);
+        } else if (appliedFields.length > 0) {
+          showToast(`A4 보고서(${appliedFields.join(', ')})에 반영했습니다.`);
+        } else if (conflictedFields.length > 0) {
+          showToast(`직접 수정한 ${conflictedFields.join(', ')} 항목이 있어 AI 결과를 문서에 반영하지 않았습니다.`);
         }
       } else {
         const sent = await sendChatRequest({
@@ -846,18 +860,15 @@ export function useChatSendWorkflow({
         return;
       }
       if (
+        clinicalRequest &&
         !isLatestScopedRequest({
           signal: controller.signal,
           caseId: targetCaseId,
           curCaseIdRef,
-          ...(clinicalRequest
-            ? {
-                requestId: writeRequestId,
-                latestRequestSeqRef: chatWriteSeqRef,
-                threadId,
-                activeThreadIdRef,
-              }
-            : {}),
+          requestId: writeRequestId,
+          latestRequestSeqRef: chatWriteSeqRef,
+          threadId,
+          activeThreadIdRef,
         })
       ) {
         return;
@@ -875,7 +886,7 @@ export function useChatSendWorkflow({
             )
           : [];
         if (controller.signal.aborted) return;
-        if (!isLatestScopedRequest({ signal: controller.signal, caseId: targetCaseId, curCaseIdRef })) return;
+        if (clinicalRequest && !isLatestScopedRequest({ signal: controller.signal, caseId: targetCaseId, curCaseIdRef })) return;
 
         latestThreadMsgs = chatThreadsRef.current.find((thread) => thread.id === threadId)?.messages ?? latestThreadMsgs;
         const medicalSources = sourceResult
@@ -896,17 +907,28 @@ export function useChatSendWorkflow({
           return;
         }
         if (!clinicalRequest) cleanReply = live.data.reply;
+        const replyBody =
+          appliedFields.length > 0 && conflictedFields.length > 0
+            ? `${appliedFields.join(', ')} 항목을 보고서에 반영했습니다. 직접 수정한 ${conflictedFields.join(', ')} 항목은 덮어쓰지 않고 유지해 미반영했습니다.${cleanReply ? `\n\n${cleanReply}` : ''}`
+            : appliedFields.length > 0
+              ? `${appliedFields.join(', ')} 항목을 보고서에 반영했습니다.${cleanReply ? `\n\n${cleanReply}` : ''}`
+              : conflictedFields.length > 0
+                ? `요청 처리 중 직접 수정하신 ${conflictedFields.join(', ')} 항목을 보존하기 위해 AI 결과를 문서에 반영하지 않았습니다.${cleanReply ? `\n\n${cleanReply}` : ''}`
+                : cleanReply || '응답을 확인했습니다.';
+        const conflictMetaSuffix =
+          conflictedFields.length > 0
+            ? appliedFields.length > 0
+              ? ' · 일부 수정 유지'
+              : ' · 수정 충돌 미반영'
+            : '';
         commitMessagesToThread(threadId, [
           ...latestThreadMsgs,
           {
             id: `a_${Date.now()}`,
             sender: 'ai',
-            text:
-              appliedFields.length > 0
-                ? `${appliedFields.join(', ')} 항목을 보고서에 반영했습니다.${cleanReply ? `\n\n${cleanReply}` : ''}`
-                : cleanReply || '응답을 확인했습니다.',
+            text: replyBody,
             ...(medicalSources ? { medicalSources } : {}),
-            meta: `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`,
+            meta: `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''}${live.data.phiMasked ? ' · PHI 보호됨' : ''}${conflictMetaSuffix}`,
           },
         ]);
         return;
@@ -960,7 +982,18 @@ export function useChatSendWorkflow({
         effectiveScope === 'write'
           ? '웹 미리보기 모드여서 AI 초안 생성은 실행되지 않습니다. 데스크톱 앱에서 AI를 연결해 사용해 주세요.'
           : '리뷰 단계로 전환하려면 아래 [리뷰로 이동]을 누르거나 데스크톱 앱에서 AI를 연결해 주세요.';
-      if (curStep !== 1) setPendingStepConfirm({ targetStep: 1, label: '쓰기' });
+      if (
+        curStep !== 1 &&
+        isLatestScopedRequest({
+          signal: controller.signal,
+          caseId: targetCaseId,
+          curCaseIdRef,
+          threadId,
+          activeThreadIdRef,
+        })
+      ) {
+        setPendingStepConfirm({ targetStep: 1, label: '쓰기' });
+      }
       commitMessagesToThread(threadId, [
         ...latestThreadMsgs,
         {
