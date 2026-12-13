@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AdrCase, EvaluationProfile, ReportConfig } from '../../../types/adr';
 import { collectPatientNames } from '../../../utils/phiMask';
 import {
@@ -71,11 +71,7 @@ export function useEvaluationSettingsState({
   const restoreSaveEvaluationProfileFocusRef = useRef(false);
   const restoreEvaluationProfileEditFocusRef = useRef<string | null>(null);
 
-  useEffect(() => {
-    setEvaluationProfileName('');
-    setShowEvaluationProfileForm(false);
-    setEditingEvaluationProfileId(null);
-    setEvaluationProfileDraft(null);
+  const resetLongTextExtraction = useCallback(() => {
     longTextAbortRef.current?.abort();
     longTextAbortRef.current = null;
     setLongTextSource('');
@@ -85,9 +81,17 @@ export function useEvaluationSettingsState({
     setLongTextExcluded({ count: 0, reasons: [] });
     setLongTextEnding(undefined);
     setLongTextApplyEnding(false);
+  }, []);
+
+  useEffect(() => {
+    setEvaluationProfileName('');
+    setShowEvaluationProfileForm(false);
+    setEditingEvaluationProfileId(null);
+    setEvaluationProfileDraft(null);
+    resetLongTextExtraction();
     restoreSaveEvaluationProfileFocusRef.current = false;
     restoreEvaluationProfileEditFocusRef.current = null;
-  }, [activeModal, curCase.id]);
+  }, [activeModal, curCase.id, resetLongTextExtraction]);
 
   useEffect(() => () => {
     longTextAbortRef.current?.abort();
@@ -131,18 +135,6 @@ export function useEvaluationSettingsState({
   }, [isReportPanelVisible, editingRuleId]);
 
   const evaluationProfiles = reportConfig.evaluationProfiles || [];
-
-  const resetLongTextExtraction = () => {
-    longTextAbortRef.current?.abort();
-    longTextAbortRef.current = null;
-    setLongTextSource('');
-    setLongTextCandidates([]);
-    setLongTextBusy(false);
-    setLongTextError('');
-    setLongTextExcluded({ count: 0, reasons: [] });
-    setLongTextEnding(undefined);
-    setLongTextApplyEnding(false);
-  };
 
   const addCustomRule = (txt: string) => {
     const clean = txt.trim();

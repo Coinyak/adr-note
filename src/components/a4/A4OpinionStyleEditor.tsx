@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import type { AdrCase, EvaluationProfile, ReportConfig, StyleRuleScope } from '../../types/adr';
 import {
   suggestEndingRuleFromDiff,
@@ -42,12 +42,33 @@ export function useOpinionStyleDrawer({
   const [suggestedCandidates, setSuggestedCandidates] = useState<RuleSuggestionCandidate[]>([]);
   const [suggestNote, setSuggestNote] = useState('');
   const [stylePreview, setStylePreview] = useState<OpinionStylePreviewResult | null>(null);
+  const [previewExpectedOpinion, setPreviewExpectedOpinion] = useState<string | null>(null);
   const [manualEditDiff, setManualEditDiff] = useState<ManualOpinionDiff | null>(null);
 
+  const curCaseIdRef = useRef(curCase.id);
+  curCaseIdRef.current = curCase.id;
+  const styleRuleTextRef = useRef(styleRuleText);
+  styleRuleTextRef.current = styleRuleText;
+  const ruleKindRef = useRef(ruleKind);
+  ruleKindRef.current = ruleKind;
+  const drawerGenRef = useRef(0);
+  const previewSeqRef = useRef(0);
+  const suggestSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    drawerGenRef.current += 1;
     setStyleDrawerOpen(false);
     setStyleRuleText('');
     setStylePreview(null);
+    setPreviewExpectedOpinion(null);
     setManualEditDiff(null);
   }, [curCase.id]);
 
@@ -65,15 +86,18 @@ export function useOpinionStyleDrawer({
         : styleScope;
 
   const togglePolishDrawer = () => {
+    drawerGenRef.current += 1;
     setRuleKind('style');
     setSuggestedCandidates([]);
     setSuggestNote('');
     setStylePreview(null);
+    setPreviewExpectedOpinion(null);
     setStyleDrawerOpen((prev) => !prev);
   };
 
   const openFromManualDiff = () => {
     if (!manualEditDiff) return;
+    drawerGenRef.current += 1;
     const detCandidates = extractDeterministicRuleSuggestions(
       manualEditDiff.before,
       manualEditDiff.after,
@@ -102,12 +126,15 @@ export function useOpinionStyleDrawer({
       source: 'manual',
       check,
     });
+    setPreviewExpectedOpinion(manualEditDiff.after);
     setStyleDrawerOpen(true);
   };
 
   const resetAfterApply = () => {
+    drawerGenRef.current += 1;
     setStyleDrawerOpen(false);
     setStylePreview(null);
+    setPreviewExpectedOpinion(null);
     setManualEditDiff(null);
     setSuggestedCandidates([]);
     setSuggestNote('');
@@ -115,11 +142,85 @@ export function useOpinionStyleDrawer({
   };
 
   const closeDrawer = () => {
+    drawerGenRef.current += 1;
     setStyleDrawerOpen(false);
     setStylePreview(null);
+    setPreviewExpectedOpinion(null);
     setSuggestedCandidates([]);
     setSuggestNote('');
     setRuleKind('style');
+  };
+
+  const runPreview = async (
+    onPreviewOpinionStyle: (ruleText: string, baseOpinion: string) => Promise<OpinionStylePreviewResult>,
+    baseText: string,
+    savedOpinion: string,
+  ) => {
+    const reqCaseId = curCase.id;
+    const reqGen = drawerGenRef.current;
+    const reqSeq = ++previewSeqRef.current;
+    const preview = await onPreviewOpinionStyle(styleRuleText, baseText);
+    if (
+      !mountedRef.current ||
+      curCaseIdRef.current !== reqCaseId ||
+      drawerGenRef.current !== reqGen ||
+      previewSeqRef.current !== reqSeq
+    ) {
+      return;
+    }
+    setStylePreview(preview);
+    setPreviewExpectedOpinion(savedOpinion);
+  };
+
+  const runSuggestRulesFromDiff = async (
+    onSuggestRulesFromDiff: (
+      beforeOpinion: string,
+      afterOpinion: string,
+    ) => Promise<{ candidates: RuleSuggestionCandidate[]; error?: string }>,
+  ) => {
+    if (!manualEditDiff) return;
+    const reqCaseId = curCase.id;
+    const reqGen = drawerGenRef.current;
+    const reqSeq = ++suggestSeqRef.current;
+    const startRuleText = styleRuleText;
+    const startRuleKind = ruleKind;
+    setSuggestNote('');
+    const res = await onSuggestRulesFromDiff(
+      manualEditDiff.before,
+      manualEditDiff.after,
+    );
+    if (
+      !mountedRef.current ||
+      curCaseIdRef.current !== reqCaseId ||
+      drawerGenRef.current !== reqGen ||
+      suggestSeqRef.current !== reqSeq
+    ) {
+      return;
+    }
+    if (res.error) setSuggestNote(res.error);
+    if (res.candidates.length > 0) {
+      const det = extractDeterministicRuleSuggestions(
+        manualEditDiff.before,
+        manualEditDiff.after,
+      );
+      const merged = [...res.candidates, ...det];
+      const seen = new Set<string>();
+      const deduped = merged.filter((item) => {
+        const key = `${item.kind}::${item.rule.toLowerCase()}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+      setSuggestedCandidates(deduped);
+      if (styleRuleTextRef.current === startRuleText && ruleKindRef.current === startRuleKind) {
+        const preferred = res.candidates[0];
+        setRuleKind(preferred.kind);
+        setStyleRuleText(preferred.rule);
+        if (preferred.kind === 'criteria' && activeProfile) {
+          setStyleScope('profile');
+        }
+      }
+    }
   };
 
   return {
@@ -138,12 +239,16 @@ export function useOpinionStyleDrawer({
     setSuggestNote,
     stylePreview,
     setStylePreview,
+    previewExpectedOpinion,
+    setPreviewExpectedOpinion,
     manualEditDiff,
     setManualEditDiff,
     togglePolishDrawer,
     openFromManualDiff,
     resetAfterApply,
     closeDrawer,
+    runPreview,
+    runSuggestRulesFromDiff,
   };
 }
 
@@ -164,11 +269,13 @@ interface A4OpinionStyleEditorProps {
   onApplyOpinionStyle?: (params: {
     nextOpinion: string;
     prevOpinion: string;
+    expectedCaseId?: string;
+    expectedCurrentOpinion?: string;
     ruleText: string;
     scope: StyleRuleScope;
     ruleKind?: SuggestedRuleKind;
     check: StyleInvarianceCheck;
-  }) => void;
+  }) => boolean | void;
   onUndoOpinionStyle?: () => void;
 }
 
@@ -199,15 +306,17 @@ export const A4OpinionStyleEditor: React.FC<A4OpinionStyleEditorProps> = ({
     ruleKind,
     setRuleKind,
     suggestedCandidates,
-    setSuggestedCandidates,
     suggestNote,
-    setSuggestNote,
     stylePreview,
     setStylePreview,
+    previewExpectedOpinion,
+    setPreviewExpectedOpinion,
     manualEditDiff,
     openFromManualDiff,
     resetAfterApply,
     closeDrawer,
+    runPreview,
+    runSuggestRulesFromDiff,
   } = drawer;
 
   return (
@@ -306,6 +415,7 @@ export const A4OpinionStyleEditor: React.FC<A4OpinionStyleEditorProps> = ({
                   });
                 } else if (stylePreview) {
                   setStylePreview(null);
+                  setPreviewExpectedOpinion(null);
                 }
               }}
             />
@@ -376,8 +486,7 @@ export const A4OpinionStyleEditor: React.FC<A4OpinionStyleEditorProps> = ({
                   stylePreview?.source === 'manual' && manualEditDiff
                     ? manualEditDiff.before
                     : curCase.opinion;
-                const preview = await onPreviewOpinionStyle(styleRuleText, baseText);
-                setStylePreview(preview);
+                await runPreview(onPreviewOpinionStyle, baseText, curCase.opinion);
               }}
             >
               {opinionStyleBusy ? '미리보기 생성 중…' : '미리보기'}
@@ -388,33 +497,7 @@ export const A4OpinionStyleEditor: React.FC<A4OpinionStyleEditorProps> = ({
                 className="btn-xs"
                 disabled={opinionStyleBusy || ruleSuggestBusy}
                 onClick={async () => {
-                  setSuggestNote('');
-                  const res = await onSuggestRulesFromDiff(
-                    manualEditDiff.before,
-                    manualEditDiff.after,
-                  );
-                  if (res.error) setSuggestNote(res.error);
-                  if (res.candidates.length > 0) {
-                    const det = extractDeterministicRuleSuggestions(
-                      manualEditDiff.before,
-                      manualEditDiff.after,
-                    );
-                    const merged = [...res.candidates, ...det];
-                    const seen = new Set<string>();
-                    const deduped = merged.filter((item) => {
-                      const key = `${item.kind}::${item.rule.toLowerCase()}`;
-                      if (seen.has(key)) return false;
-                      seen.add(key);
-                      return true;
-                    });
-                    setSuggestedCandidates(deduped);
-                    const preferred = res.candidates[0];
-                    setRuleKind(preferred.kind);
-                    setStyleRuleText(preferred.rule);
-                    if (preferred.kind === 'criteria' && activeProfile) {
-                      setStyleScope('profile');
-                    }
-                  }
+                  await runSuggestRulesFromDiff(onSuggestRulesFromDiff);
                 }}
               >
                 {ruleSuggestBusy ? '후보 추출 중…' : 'AI로 규칙 후보 제안'}
@@ -432,15 +515,22 @@ export const A4OpinionStyleEditor: React.FC<A4OpinionStyleEditorProps> = ({
               }
               onClick={() => {
                 if (!stylePreview || !onApplyOpinionStyle) return;
-                onApplyOpinionStyle({
+                const expectedCurrentOpinion =
+                  previewExpectedOpinion ??
+                  (stylePreview.source === 'manual' && manualEditDiff
+                    ? manualEditDiff.after
+                    : stylePreview.beforeOpinion);
+                const applied = onApplyOpinionStyle({
                   nextOpinion: stylePreview.afterOpinion,
                   prevOpinion: stylePreview.beforeOpinion,
+                  expectedCaseId: curCase.id,
+                  expectedCurrentOpinion,
                   ruleText: styleRuleText,
                   scope: effectiveStyleScope,
                   ruleKind,
                   check: stylePreview.check,
                 });
-                resetAfterApply();
+                if (applied !== false) resetAfterApply();
               }}
             >
               {styleRuleText.trim() ? '문장 적용 및 규칙 저장' : '문장 적용'}

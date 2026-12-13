@@ -53,7 +53,51 @@ describe('domain/timeline', () => {
       ['의심약 · 투여중지', '2026-11-26 11:30'],
       ['회복됨', '2026-11-26 14:20'],
     ]);
+    expect(events.map((ev) => ev.pct)).toEqual([6, 18, 51, 90]);
     expect(events.every((ev) => ev.pct >= 0 && ev.pct <= 100)).toBe(true);
+  });
+
+  test('builds separate end events even when only endDate is recorded on suspect and adr rows', () => {
+    const base = createBlankCase();
+    const endOnlyCase = {
+      ...base,
+      isBlank: false,
+      suspectRows: [
+        {
+          drug: '가상약 Gamma',
+          kpicQuery: '',
+          dose: '',
+          doseNote: '',
+          freq: '',
+          interval: '',
+          startDate: '',
+          endDate: '2026-11-28',
+          indication: '',
+          meddraCode: '',
+          action: '투여중지',
+          rechallenge: '',
+          lot: '',
+        },
+      ],
+      adrRows: [
+        {
+          term: '소양증',
+          meddra: '',
+          startDate: '',
+          endDate: '2026-11-29',
+          timeNote: '18:10 소실',
+          outcome: '회복됨',
+          sae: '비중대',
+          action: '투여중지',
+        },
+      ],
+    };
+
+    const events = buildTimelineFromCase(endOnlyCase);
+    expect(events.map((ev) => [ev.tag, ev.time])).toEqual([
+      ['의심약 · 투여중지', '2026-11-28'],
+      ['회복됨', '2026-11-29 18:10'],
+    ]);
   });
 
   test('enriches saved date-only records with unambiguous structured clock and sorts without mutating saved data', () => {

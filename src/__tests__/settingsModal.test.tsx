@@ -5,7 +5,7 @@ import { Modals, type SettingsMode, type SettingsTab } from '../components/Modal
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import * as tauriMeddra from '../services/tauri/meddra';
 import * as tauriSettings from '../services/tauri/settings';
-import type { EvaluationProfile, LlmConfig, ReportConfig } from '../types/adr';
+import type { EvaluationProfile, LlmConfig, ProviderStatus, ReportConfig } from '../types/adr';
 
 const baseLlmConfig: LlmConfig = {
   provider: 'auto',
@@ -26,8 +26,11 @@ function TestModalsHarness({
   initialSettingsTab = 'report',
   initialSubTab = 'wiki',
   initialReportConfig = DEFAULT_REPORT_CONFIG,
+  providerStatuses = [],
   onApplyEvaluationConfig = vi.fn(() => {}),
   onExtractRulesFromLongText,
+  onRefreshProviders = vi.fn(async () => {}),
+  setLlmConfigSpy,
   onToast = vi.fn(() => {}),
   closeModalSpy = vi.fn(() => {}),
 }: {
@@ -36,8 +39,11 @@ function TestModalsHarness({
   initialSettingsTab?: SettingsTab;
   initialSubTab?: string;
   initialReportConfig?: ReportConfig;
+  providerStatuses?: ProviderStatus[];
   onApplyEvaluationConfig?: (draft: React.ComponentProps<typeof Modals>['onApplyEvaluationConfig'] extends (d: infer D) => void ? D : never) => void;
   onExtractRulesFromLongText?: React.ComponentProps<typeof Modals>['onExtractRulesFromLongText'];
+  onRefreshProviders?: (overrideCfg?: LlmConfig) => Promise<void>;
+  setLlmConfigSpy?: (next: LlmConfig) => void;
   onToast?: (msg: string) => void;
   closeModalSpy?: () => void;
 }) {
@@ -74,9 +80,12 @@ function TestModalsHarness({
       reportConfig={reportConfig}
       setReportConfig={setReportConfig}
       llmConfig={llmConfig}
-      setLlmConfig={setLlmConfig}
-      providerStatuses={[]}
-      onRefreshProviders={vi.fn(async () => {})}
+      setLlmConfig={(next) => {
+        setLlmConfigSpy?.(next);
+        setLlmConfig(next);
+      }}
+      providerStatuses={providerStatuses}
+      onRefreshProviders={onRefreshProviders}
       customDict={[]}
       setCustomDict={vi.fn()}
       userRefs={[]}
@@ -202,6 +211,7 @@ describe('SettingsModal split panels and state invariants', () => {
     await waitFor(() => expect(editProfileBtn).toHaveFocus());
 
     fireEvent.click(editProfileBtn);
+    expect(within(modal).getByRole('textbox', { name: '수정할 평가 기준' })).toHaveValue('저장만 할 기준');
     fireEvent.change(within(modal).getByRole('textbox', { name: '수정할 평가 기준' }), {
       target: { value: '적용까지 할 기준' },
     });
@@ -210,6 +220,9 @@ describe('SettingsModal split panels and state invariants', () => {
       profileId: 'prof_1',
       criteria: '적용까지 할 기준',
       policy: 'strict',
+      evaluationProfiles: expect.arrayContaining([
+        expect.objectContaining({ id: 'prof_1', criteria: '적용까지 할 기준' }),
+      ]),
     }));
     await waitFor(() => expect(editProfileBtn).toHaveFocus());
 
@@ -242,8 +255,28 @@ describe('SettingsModal split panels and state invariants', () => {
 
     const modal = screen.getByTestId('detailed-settings-modal');
     fireEvent.click(within(modal).getByRole('button', { name: '새 방식 만들기' }));
+    const nameInput = within(modal).getByRole('textbox', { name: '새 방식 이름' });
+    fireEvent.change(nameInput, { target: { value: '조합 중 방식' } });
+    fireEvent.keyDown(nameInput, { key: 'Enter', keyCode: 229 });
+    expect(within(modal).getByRole('textbox', { name: '새 방식 이름' })).toHaveValue('조합 중 방식');
+
     const longInput = within(modal).getByRole('textbox', { name: '규칙 후보를 뽑을 긴 글' });
     fireEvent.change(longInput, { target: { value: '중단 후 호전 여부가 불명확하면 미상으로 둡니다. '.repeat(4) } });
+    fireEvent.click(within(modal).getByRole('button', { name: 'AI로 규칙 후보 추출' }));
+    const firstSignal = capturedSignal;
+    expect(firstSignal?.aborted).toBe(false);
+
+    // Clicking form cancel aborts only the in-flight extraction while keeping the modal open.
+    fireEvent.click(within(modal).getByRole('button', { name: '취소' }));
+    expect(firstSignal?.aborted).toBe(true);
+    expect(closeModalSpy).not.toHaveBeenCalled();
+    expect(screen.getByTestId('detailed-settings-modal')).toBeInTheDocument();
+
+    // Restart extraction to test Escape IME guard and modal-close abort.
+    fireEvent.click(within(modal).getByRole('button', { name: '새 방식 만들기' }));
+    fireEvent.change(within(modal).getByRole('textbox', { name: '규칙 후보를 뽑을 긴 글' }), {
+      target: { value: '중단 후 호전 여부가 불명확하면 미상으로 둡니다. '.repeat(4) },
+    });
     fireEvent.click(within(modal).getByRole('button', { name: 'AI로 규칙 후보 추출' }));
     expect(capturedSignal?.aborted).toBe(false);
 
@@ -286,5 +319,132 @@ describe('SettingsModal split panels and state invariants', () => {
     await act(async () => {
       resolveSearch([{ code: '10033795', term: '오심', ptCode: '10033795', currency: 'Y', lang: 'ko' }]);
     });
+  });
+
+  test('drops slower MedDRA search responses when a newer search completes first', async () => {
+    let resolveSlow!: (hits: tauriMeddra.MeddraSearchHit[]) => void;
+    let resolveFast!: (hits: tauriMeddra.MeddraSearchHit[]) => void;
+    vi.spyOn(tauriMeddra, 'searchMeddraSafe')
+      .mockReturnValueOnce(new Promise((resolve) => { resolveSlow = resolve; }))
+      .mockReturnValueOnce(new Promise((resolve) => { resolveFast = resolve; }));
+
+    await act(async () => {
+      render(<TestModalsHarness initialSettingsTab="ref" initialSubTab="meddra" />);
+    });
+
+    const searchInput = screen.getByLabelText('MedDRA 용어 검색');
+    fireEvent.change(searchInput, { target: { value: '오심' } });
+    fireEvent.click(screen.getByRole('button', { name: '검색' }));
+
+    fireEvent.change(searchInput, { target: { value: '발진' } });
+    fireEvent.click(screen.getByRole('button', { name: '검색' }));
+
+    await act(async () => {
+      resolveFast([{ code: '10037844', term: '발진', ptCode: '10037844', currency: 'Y', lang: 'ko' }]);
+    });
+    expect(screen.getByText(/발진/)).toBeInTheDocument();
+
+    await act(async () => {
+      resolveSlow([{ code: '10028813', term: '오심', ptCode: '10028813', currency: 'Y', lang: 'ko' }]);
+    });
+    expect(screen.getByText(/10037844/)).toBeInTheDocument();
+    expect(screen.queryByText(/10028813/)).not.toBeInTheDocument();
+  });
+
+  test('preserves reference title typed by user while async file.text() resolves', async () => {
+    await act(async () => {
+      render(<TestModalsHarness initialSettingsTab="ref" initialSubTab="wiki" />);
+    });
+
+    let resolveFileText!: (txt: string) => void;
+    const mockFile = {
+      name: 'sop-guide.txt',
+      text: () => new Promise<string>((resolve) => { resolveFileText = resolve; }),
+    } as unknown as File;
+
+    const modal = screen.getByTestId('detailed-settings-modal');
+    const titleInput = within(modal).getByPlaceholderText('새 참고자료 이름 또는 문서 제목') as HTMLInputElement;
+    const fileInput = modal.querySelector('input[type="file"][accept=".txt,.md"]') as HTMLInputElement;
+
+    fireEvent.change(fileInput, { target: { files: [mockFile] } });
+    fireEvent.change(titleInput, { target: { value: '직접 입력한 참고 제목' } });
+
+    await act(async () => {
+      resolveFileText('파일 본문 요약입니다.');
+    });
+
+    expect(titleInput).toHaveValue('직접 입력한 참고 제목');
+    expect(within(modal).getByPlaceholderText(/원내 SOP 핵심 기준/)).toHaveValue('파일 본문 요약입니다.');
+  });
+
+  test('completes Ollama Cloud provider toggle and refresh even if modal unmounts while saving or removing secret', async () => {
+    let resolveSave!: () => void;
+    let resolveRemove!: () => void;
+    vi.spyOn(tauriSettings, 'saveSecretSafe')
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { resolveSave = resolve; }))
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { resolveRemove = resolve; }));
+    const onRefreshProviders = vi.fn(async () => {});
+    const setLlmConfigSpy = vi.fn();
+
+    let unmountFirst!: () => void;
+    await act(async () => {
+      ({ unmount: unmountFirst } = render(
+        <TestModalsHarness
+          initialSettingsTab="ai"
+          setLlmConfigSpy={setLlmConfigSpy}
+          onRefreshProviders={onRefreshProviders}
+        />,
+      ));
+    });
+
+    const modal = screen.getByTestId('detailed-settings-modal');
+    fireEvent.change(within(modal).getByLabelText('Ollama Cloud API 키'), {
+      target: { value: 'synthetic-ollama-cloud-key' },
+    });
+    const saveBtns = within(modal).getAllByRole('button', { name: '저장' });
+    fireEvent.click(saveBtns[0]);
+    unmountFirst();
+
+    await act(async () => {
+      resolveSave();
+    });
+    expect(setLlmConfigSpy).toHaveBeenCalledWith(expect.objectContaining({
+      enabledProviders: expect.arrayContaining(['ollamaCloud']),
+    }));
+    expect(onRefreshProviders).toHaveBeenCalled();
+
+    const cloudAvailable: ProviderStatus[] = [{
+      id: 'ollamaCloud',
+      label: 'Ollama Cloud',
+      category: 'ollama',
+      installed: true,
+      available: true,
+      detail: '연결됨',
+      models: ['synthetic-cloud'],
+    }];
+    const refreshAfterDisconnect = vi.fn(async () => {});
+    const setCfgAfterDisconnect = vi.fn();
+    let unmountSecond!: () => void;
+    await act(async () => {
+      ({ unmount: unmountSecond } = render(
+        <TestModalsHarness
+          initialSettingsTab="ai"
+          providerStatuses={cloudAvailable}
+          setLlmConfigSpy={setCfgAfterDisconnect}
+          onRefreshProviders={refreshAfterDisconnect}
+        />,
+      ));
+    });
+    const modal2 = screen.getByTestId('detailed-settings-modal');
+    fireEvent.click(within(modal2).getByRole('button', { name: '연결 해제' }));
+    unmountSecond();
+
+    await act(async () => {
+      resolveRemove();
+    });
+    expect(setCfgAfterDisconnect).toHaveBeenCalledWith(expect.objectContaining({
+      enabledProviders: expect.not.arrayContaining(['ollamaCloud']),
+    }));
+    expect(refreshAfterDisconnect).toHaveBeenCalled();
   });
 });

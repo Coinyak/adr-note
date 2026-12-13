@@ -123,6 +123,8 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
     theme,
     chatThreads: [],
   });
+  const llmConfigRef = useRef(llmConfig);
+  llmConfigRef.current = llmConfig;
   const providerProbeSeqRef = useRef(0);
   const meddraStatusSeqRef = useRef(0);
   const urlProbeTimerRef = useRef<number | null>(null);
@@ -210,7 +212,7 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
   }, []);
 
   const refreshProviders = useCallback(async (overrideCfg?: LlmConfig) => {
-    const target = overrideCfg ?? llmConfig;
+    const target = overrideCfg ?? llmConfigRef.current;
     const seq = ++providerProbeSeqRef.current;
     try {
       const next = await detectProvidersSafe(target);
@@ -218,15 +220,17 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
     } catch {
       // Keep the last status when the provider probe fails.
     }
-  }, [llmConfig]);
+  }, []);
 
   const updateLlmConfig = (nextLlm: LlmConfig) => {
+    const prev = llmConfigRef.current;
     const enabledChanged =
-      JSON.stringify(nextLlm.enabledProviders || []) !== JSON.stringify(llmConfig.enabledProviders || []);
+      JSON.stringify(nextLlm.enabledProviders || []) !== JSON.stringify(prev.enabledProviders || []);
     const urlChanged =
-      nextLlm.ollamaLocalUrl !== llmConfig.ollamaLocalUrl ||
-      nextLlm.ollamaCloudUrl !== llmConfig.ollamaCloudUrl ||
-      nextLlm.customBaseUrl !== llmConfig.customBaseUrl;
+      nextLlm.ollamaLocalUrl !== prev.ollamaLocalUrl ||
+      nextLlm.ollamaCloudUrl !== prev.ollamaCloudUrl ||
+      nextLlm.customBaseUrl !== prev.customBaseUrl;
+    llmConfigRef.current = nextLlm;
     setLlmConfig(nextLlm);
     persistSettings({ llmConfig: nextLlm });
     if (enabledChanged) {
@@ -240,6 +244,25 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
       }, 450);
     }
   };
+
+  const toggleEnabledProvider = useCallback(async (id: string, enable: boolean) => {
+    const current = llmConfigRef.current;
+    const cur = current.enabledProviders || [];
+    const nextEnabled = enable
+      ? Array.from(new Set([...cur, id]))
+      : cur.filter((x) => x !== id);
+    const resetActive = !enable && current.provider === id;
+    const nextCfg: LlmConfig = {
+      ...current,
+      enabledProviders: nextEnabled,
+      ...(resetActive ? { provider: 'auto', model: '' } : {}),
+    };
+    llmConfigRef.current = nextCfg;
+    setLlmConfig(nextCfg);
+    persistSettings({ llmConfig: nextCfg });
+    clearUrlProbeTimer();
+    await refreshProviders(nextCfg);
+  }, [refreshProviders]);
 
   const updateDocStyle = (next: DocStyle) => {
     setDocStyle(next);
@@ -419,6 +442,7 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
     loadWorkspacePath,
     llmConfig,
     updateLlmConfig,
+    toggleEnabledProvider,
     providerStatuses,
     refreshProviders,
     workspaceLoaded,

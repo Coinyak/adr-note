@@ -28,11 +28,9 @@ export function createSecretKeyHandlers(
     }
     try {
       await saveSecretSafe(secretName, trimmed);
-      if (!isMounted()) return;
-      clearDraft();
+      if (isMounted()) clearDraft();
       await afterSave();
-      if (!isMounted()) return;
-      onToast(successMsg);
+      if (isMounted()) onToast(successMsg);
     } catch (err) {
       if (isMounted()) {
         onToast(`저장 실패: ${err instanceof Error ? err.message : String(err)}`);
@@ -47,10 +45,8 @@ export function createSecretKeyHandlers(
   ) => {
     try {
       await saveSecretSafe(secretName, '');
-      if (!isMounted()) return;
       await afterRemove();
-      if (!isMounted()) return;
-      onToast(successMsg);
+      if (isMounted()) onToast(successMsg);
     } catch (err) {
       if (isMounted()) {
         onToast(`해제 실패: ${err instanceof Error ? err.message : String(err)}`);

@@ -72,11 +72,13 @@ interface A4WorkspaceProps {
   onApplyOpinionStyle?: (params: {
     nextOpinion: string;
     prevOpinion: string;
+    expectedCaseId?: string;
+    expectedCurrentOpinion?: string;
     ruleText: string;
     scope: StyleRuleScope;
     ruleKind?: SuggestedRuleKind;
     check: StyleInvarianceCheck;
-  }) => void;
+  }) => boolean | void;
   onUndoOpinionStyle?: () => void;
   onOpenKaers?: () => void;
   onOpenEvidence: () => void;

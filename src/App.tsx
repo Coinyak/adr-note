@@ -101,7 +101,7 @@ export const App: React.FC = () => {
     pathBCases, updatePathBCases,
     meddraCount, meddraStatus, loadMeddraStatus, refreshMeddraStatus, applyMeddraImportCount,
     workspacePath, loadWorkspacePath,
-    llmConfig, updateLlmConfig,
+    llmConfig, updateLlmConfig, toggleEnabledProvider,
     providerStatuses, refreshProviders,
     workspaceLoaded, setWorkspaceLoaded,
     availableUpdate, setAvailableUpdate,
@@ -1469,6 +1469,7 @@ export const App: React.FC = () => {
         setReportConfig={updateReportConfig}
         llmConfig={llmConfig}
         setLlmConfig={updateLlmConfig}
+        onToggleEnabledProvider={toggleEnabledProvider}
         providerStatuses={providerStatuses}
         onRefreshProviders={refreshProviders}
         customDict={customDict}

@@ -575,4 +575,29 @@ describe('useAppSettings', () => {
     expect(reloaded.result.current.theme).toBe('clean');
     expect(document.documentElement.getAttribute('data-theme')).toBe('clean');
   });
+
+  test('toggleEnabledProvider computes next enabledProviders from the latest llmConfig state', async () => {
+    const detect = vi.spyOn(tauriAi, 'detectProvidersSafe').mockResolvedValue([]);
+    vi.spyOn(tauriSettings, 'saveSettingsSafe').mockResolvedValue(undefined);
+    const { result } = renderHook(() => useAppSettings({
+      initialPolicy: 'clinical',
+      initialReportConfig: DEFAULT_REPORT_CONFIG,
+    }));
+
+    act(() => {
+      result.current.updateLlmConfig({
+        ...result.current.llmConfig,
+        enabledProviders: ['openAiApi'],
+      });
+    });
+
+    await act(async () => {
+      await result.current.toggleEnabledProvider('ollamaCloud', true);
+    });
+
+    expect(result.current.llmConfig.enabledProviders).toEqual(['openAiApi', 'ollamaCloud']);
+    expect(detect).toHaveBeenCalledWith(expect.objectContaining({
+      enabledProviders: ['openAiApi', 'ollamaCloud'],
+    }));
+  });
 });

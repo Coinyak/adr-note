@@ -7,6 +7,7 @@ interface UseAiConnectionStateOptions {
   isAiPanelActive: boolean;
   llmConfig: LlmConfig;
   setLlmConfig: (next: LlmConfig) => void;
+  onToggleEnabledProvider?: (id: string, enable: boolean) => Promise<void> | void;
   providerStatuses: ProviderStatus[];
   onRefreshProviders: (overrideCfg?: LlmConfig) => Promise<void>;
   onToast: (message: string) => void;
@@ -20,19 +21,22 @@ export function useAiConnectionState({
   isAiPanelActive,
   llmConfig,
   setLlmConfig,
+  onToggleEnabledProvider,
   providerStatuses,
   onRefreshProviders,
   onToast,
 }: UseAiConnectionStateOptions) {
   const llmConfigRef = useRef(llmConfig);
   const setLlmConfigRef = useRef(setLlmConfig);
+  const onToggleEnabledProviderRef = useRef(onToggleEnabledProvider);
   const onRefreshProvidersRef = useRef(onRefreshProviders);
   const mountedRef = useRef(true);
   useLayoutEffect(() => {
     llmConfigRef.current = llmConfig;
     setLlmConfigRef.current = setLlmConfig;
+    onToggleEnabledProviderRef.current = onToggleEnabledProvider;
     onRefreshProvidersRef.current = onRefreshProviders;
-  }, [llmConfig, setLlmConfig, onRefreshProviders]);
+  }, [llmConfig, setLlmConfig, onToggleEnabledProvider, onRefreshProviders]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -68,6 +72,10 @@ export function useAiConnectionState({
   const toggleEnabledProvider = useCallback(async (id: string, enable: boolean) => {
     setBusyProviderIds((prev) => ({ ...prev, [id]: true }));
     try {
+      if (onToggleEnabledProviderRef.current) {
+        await onToggleEnabledProviderRef.current(id, enable);
+        return;
+      }
       const current = llmConfigRef.current;
       const cur = current.enabledProviders || [];
       const nextEnabled = enable
@@ -79,6 +87,7 @@ export function useAiConnectionState({
         enabledProviders: nextEnabled,
         ...(resetActive ? { provider: 'auto', model: '' } : {}),
       };
+      llmConfigRef.current = nextCfg;
       setLlmConfigRef.current(nextCfg);
       await onRefreshProvidersRef.current(nextCfg);
     } finally {

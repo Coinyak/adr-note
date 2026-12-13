@@ -231,24 +231,25 @@ export function buildTimelineFromCase(c: AdrCase): TimelineEvent[] {
     const drugLabel = s.drug.split('(')[0].trim() || s.drug;
     const rawStart = s.startDate.trim();
     const rawEnd = s.endDate.trim();
+    const drugMatchGroups = buildDrugMatchGroups(s.drug, s.kpicQuery);
+    const endInfo = rawEnd
+      ? extractClockTimeFromCase(c, rawEnd, drugMatchGroups, s.action, 'drugEnd')
+      : undefined;
+    const endDisplay = endInfo
+      ? endInfo.clockTime
+        ? `${endInfo.date} ${endInfo.clockTime}`
+        : endInfo.date
+      : '';
     if (rawStart) {
       const startInfo = extractClockTimeFromCase(
         c,
         rawStart,
-        buildDrugMatchGroups(s.drug, s.kpicQuery),
+        drugMatchGroups,
         s.doseNote,
         'drugStart',
         s.drug,
       );
-      const endInfo = rawEnd
-        ? extractClockTimeFromCase(c, rawEnd, buildDrugMatchGroups(s.drug, s.kpicQuery), s.action, 'drugEnd')
-        : undefined;
       const timeDisplay = startInfo.clockTime ? `${startInfo.date} ${startInfo.clockTime}` : startInfo.date;
-      const endDisplay = endInfo
-        ? endInfo.clockTime
-          ? `${endInfo.date} ${endInfo.clockTime}`
-          : endInfo.date
-        : '';
       const clockSort = startInfo.clockTime || '00:00';
       raw.push({
         sortKey: `${startInfo.date}_${clockSort}_0_${drugLabel}`,
@@ -263,15 +264,7 @@ export function buildTimelineFromCase(c: AdrCase): TimelineEvent[] {
           .join(' · ') || '의심약 투여 시작',
       });
     }
-    if (rawEnd) {
-      const endInfo = extractClockTimeFromCase(
-        c,
-        rawEnd,
-        buildDrugMatchGroups(s.drug, s.kpicQuery),
-        s.action,
-        'drugEnd',
-      );
-      const endDisplay = endInfo.clockTime ? `${endInfo.date} ${endInfo.clockTime}` : endInfo.date;
+    if (endInfo) {
       const clockSort = endInfo.clockTime || '23:59';
       raw.push({
         sortKey: `${endInfo.date}_${clockSort}_3_${drugLabel}`,
@@ -321,15 +314,15 @@ export function buildTimelineFromCase(c: AdrCase): TimelineEvent[] {
     const rawStart = a.startDate.trim();
     const rawEnd = a.endDate.trim();
     const symptomKw = [buildSymptomKeywords(a.term)];
+    const endInfo = rawEnd ? extractClockTimeFromCase(c, rawEnd, symptomKw, a.timeNote, 'adrEnd') : undefined;
+    const endDisplay = endInfo
+      ? endInfo.clockTime
+        ? `${endInfo.date} ${endInfo.clockTime}`
+        : endInfo.date
+      : '';
     if (rawStart) {
       const onsetInfo = extractClockTimeFromCase(c, rawStart, symptomKw, a.timeNote, 'adrOnset');
-      const endInfo = rawEnd ? extractClockTimeFromCase(c, rawEnd, symptomKw, a.timeNote, 'adrEnd') : undefined;
       const timeDisplay = onsetInfo.clockTime ? `${onsetInfo.date} ${onsetInfo.clockTime}` : onsetInfo.date;
-      const endDisplay = endInfo
-        ? endInfo.clockTime
-          ? `${endInfo.date} ${endInfo.clockTime}`
-          : endInfo.date
-        : '';
       const clockSort = onsetInfo.clockTime || '00:00';
       raw.push({
         sortKey: `${onsetInfo.date}_${clockSort}_2_${a.term}`,
@@ -342,9 +335,7 @@ export function buildTimelineFromCase(c: AdrCase): TimelineEvent[] {
         detail: [rawEnd ? `${onsetInfo.date} ~ ${endInfo?.date || rawEnd}` : '', a.sae, a.action].filter(Boolean).join(' · ') || '이상반응 발생',
       });
     }
-    if (rawEnd) {
-      const endInfo = extractClockTimeFromCase(c, rawEnd, symptomKw, a.timeNote, 'adrEnd');
-      const endDisplay = endInfo.clockTime ? `${endInfo.date} ${endInfo.clockTime}` : endInfo.date;
+    if (endInfo) {
       const clockSort = endInfo.clockTime || '23:59';
       raw.push({
         sortKey: `${endInfo.date}_${clockSort}_4_${a.term}`,
