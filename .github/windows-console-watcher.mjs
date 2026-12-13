@@ -52,6 +52,9 @@ public static class AdrConsoleWatcher {
     private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
 
     [DllImport("user32.dll")]
+    private static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(IntPtr hWnd);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -63,7 +66,7 @@ public static class AdrConsoleWatcher {
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
-    [DllImport("user32.dll")]
+    [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr SetWinEventHook(
         uint eventMin, uint eventMax, IntPtr hmodWinEventProc,
         WinEventDelegate lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
@@ -113,8 +116,9 @@ public static class AdrConsoleWatcher {
         return len > 0 ? buf.ToString() : "";
     }
 
-    private static void CheckWindow(IntPtr hwnd) {
-        if (hwnd == IntPtr.Zero || !IsWindowVisible(hwnd)) return;
+    private static void CheckWindow(IntPtr hwnd, bool requireVisible) {
+        if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return;
+        if (requireVisible && !IsWindowVisible(hwnd)) return;
         long key = hwnd.ToInt64();
         if (Baseline.Contains(key) || Reported.Contains(key)) return;
         string className = ReadClassName(hwnd);
@@ -143,7 +147,7 @@ public static class AdrConsoleWatcher {
         IntPtr hook, uint eventType, IntPtr hwnd,
         int idObject, int idChild, uint dwEventThread, uint dwmsEventTime) {
         if (idObject == 0 && hwnd != IntPtr.Zero) {
-            CheckWindow(hwnd);
+            CheckWindow(hwnd, false);
         }
     }
 
@@ -157,6 +161,9 @@ public static class AdrConsoleWatcher {
 
         ActiveHookDelegate = new WinEventDelegate(WinEventCallback);
         IntPtr hook = SetWinEventHook(0x8002u, 0x8002u, IntPtr.Zero, ActiveHookDelegate, 0u, 0u, 0u);
+        if (hook == IntPtr.Zero) {
+            throw new InvalidOperationException("SetWinEventHook failed with Win32 error " + Marshal.GetLastWin32Error());
+        }
 
         var stdinThread = new Thread(delegate() {
             try {
@@ -178,13 +185,13 @@ public static class AdrConsoleWatcher {
                     DispatchMessage(ref msg);
                 }
                 EnumWindows(delegate(IntPtr hwnd, IntPtr lParam) {
-                    CheckWindow(hwnd);
+                    CheckWindow(hwnd, true);
                     return true;
                 }, IntPtr.Zero);
                 Thread.Sleep(20);
             }
             EnumWindows(delegate(IntPtr hwnd, IntPtr lParam) {
-                CheckWindow(hwnd);
+                CheckWindow(hwnd, true);
                 return true;
             }, IntPtr.Zero);
         } finally {
@@ -215,7 +222,9 @@ export async function startWindowsConsoleWatcher({ timeoutMs = 15000 } = {}) {
   child.stderr.on('data', (chunk) => stderrChunks.push(chunk.toString('utf8')));
 
   let stopped = false;
+  let stopRequested = false;
   let readyResolved = false;
+  let exitInfo = null;
   let resolveReady;
   let rejectReady;
   const readyPromise = new Promise((resolve, reject) => {
@@ -224,6 +233,7 @@ export async function startWindowsConsoleWatcher({ timeoutMs = 15000 } = {}) {
   });
 
   const rl = createInterface({ input: child.stdout, crlfDelay: Infinity });
+  const rlClosed = new Promise((resolve) => rl.once('close', resolve));
   rl.on('line', (line) => {
     const trimmed = line.trim();
     if (trimmed === 'READY' && !readyResolved) {
@@ -238,16 +248,19 @@ export async function startWindowsConsoleWatcher({ timeoutMs = 15000 } = {}) {
   });
 
   const exitPromise = new Promise((resolve) => {
-    child.once('exit', (code, signal) => resolve({ code, signal }));
+    child.once('exit', (code, signal) => {
+      exitInfo = { code, signal };
+      resolve(exitInfo);
+    });
   });
 
   child.once('error', (error) => {
     if (!readyResolved) rejectReady(error);
   });
-  child.once('exit', (code) => {
+  child.once('exit', (code, signal) => {
     if (!readyResolved && !stopped) {
       const detail = stderrChunks.join('').trim();
-      rejectReady(new Error(`Windows console watcher exited prematurely (${code}): ${detail}`));
+      rejectReady(new Error(`Windows console watcher exited prematurely (${code ?? signal}): ${detail}`));
     }
   });
 
@@ -262,6 +275,7 @@ export async function startWindowsConsoleWatcher({ timeoutMs = 15000 } = {}) {
   } catch (error) {
     stopped = true;
     try { child.kill(); } catch { /* ignore cleanup failure */ }
+    rl.close();
     throw error;
   } finally {
     clearTimeout(timer);
@@ -271,6 +285,8 @@ export async function startWindowsConsoleWatcher({ timeoutMs = 15000 } = {}) {
     stop: async () => {
       if (stopped) return [...events];
       stopped = true;
+      const exitedBeforeStop = exitInfo !== null;
+      stopRequested = true;
       try {
         if (!child.stdin.destroyed) child.stdin.end();
       } catch { /* ignore pipe close error */ }
@@ -279,11 +295,28 @@ export async function startWindowsConsoleWatcher({ timeoutMs = 15000 } = {}) {
         new Promise((resolve) => setTimeout(() => resolve('timeout'), 5000)),
       ]);
       const outcome = await exitWait;
+      let timedOutOnStop = false;
       if (outcome === 'timeout' && child.exitCode === null) {
+        timedOutOnStop = true;
         try { child.kill(); } catch { /* ignore kill failure */ }
         await exitPromise;
       }
+      await Promise.race([
+        rlClosed,
+        new Promise((resolve) => setTimeout(resolve, 2000)),
+      ]);
       rl.close();
+      const detail = stderrChunks.join('').trim();
+      if (exitedBeforeStop) {
+        throw new Error(
+          `Windows console watcher exited prematurely before stop (${exitInfo?.code ?? exitInfo?.signal})${detail ? `: ${detail}` : ''}`,
+        );
+      }
+      if (stopRequested && !timedOutOnStop && exitInfo && (exitInfo.code !== 0 || exitInfo.signal !== null)) {
+        throw new Error(
+          `Windows console watcher exited abnormally (${exitInfo.code ?? exitInfo.signal})${detail ? `: ${detail}` : ''}`,
+        );
+      }
       return [...events];
     },
   };

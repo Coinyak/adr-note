@@ -113,7 +113,7 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
     if (homeShell) homeShell.inert = true;
     const dock = document.querySelector<HTMLElement>('.home-header .brand');
     const stack = document.querySelector<HTMLElement>('.home-grid');
-    const leaf = document.querySelector<HTMLElement>('.folio');
+    let leaf = document.querySelector<HTMLElement>('.folio');
 
     const { PI, sin, cos, sqrt, abs, min, max, pow } = Math;
     const TAU = 2 * PI;
@@ -397,6 +397,9 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
         stack.style.opacity = String(smooth(t, 2.04, 2.56));
         stack.style.transform = `translate3d(${-22 * (1 - reveal)}px,0,0)`;
       }
+      if (t >= 2.08 && !leaf) {
+        leaf = document.querySelector<HTMLElement>('.folio');
+      }
       if (leaf) {
         const open = 1 - (1 - lin(t, 2.08, 2.74)) ** 3;
         leaf.style.transform = `translate3d(0,${(1 - open) * 46}px,0) rotate(${(1 - open) * -6}deg)`;
@@ -409,7 +412,7 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
       active = false;
       renderFrameRef.current = null;
       closeRef.current = null;
-      for (const el of [dock, stack, leaf]) {
+      for (const el of [dock, stack, leaf ?? document.querySelector<HTMLElement>('.folio')]) {
         if (!el) continue;
         el.style.removeProperty('opacity');
         el.style.removeProperty('transform');
@@ -451,7 +454,7 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
   }, []);
 
   useAnimationFrame(running && ready, (dt) => {
-    const nextT = animTimeRef.current + (dt > 0 ? Math.min(dt, 0.04) : 1.2);
+    const nextT = animTimeRef.current + Math.min(Math.max(0, dt), 0.04);
     animTimeRef.current = nextT;
     if (nextT >= 2.76) {
       closeRef.current?.();

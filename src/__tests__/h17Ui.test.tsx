@@ -207,7 +207,7 @@ describe('H17 Glass UI enhancements', () => {
     }
   });
 
-  test('PrismIntro starts drawing immediately without waiting for fonts and closes on Escape', () => {
+  test('PrismIntro starts drawing immediately from t=0, animates late-mounted .folio, and closes cleanly on Escape', () => {
     const prevRaf = window.requestAnimationFrame;
     const prevCancel = window.cancelAnimationFrame;
     const stubCtx = new Proxy(
@@ -222,20 +222,43 @@ describe('H17 Glass UI enhancements', () => {
         },
       },
     );
-    let rafScheduled = 0;
-    window.requestAnimationFrame = vi.fn(() => ++rafScheduled);
+    let rafId = 0;
+    let nextFrame: FrameRequestCallback | undefined;
+    window.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
+      nextFrame = cb;
+      return ++rafId;
+    });
     window.cancelAnimationFrame = vi.fn();
     const ctxSpy = vi
       .spyOn(aiEffects, 'getCanvas2dContext')
       .mockReturnValue(stubCtx as unknown as CanvasRenderingContext2D);
     const onComplete = vi.fn();
+    const leaf = document.createElement('div');
+    leaf.className = 'folio';
     try {
-      render(<PrismIntro onComplete={onComplete} />);
+      const { container } = render(<PrismIntro onComplete={onComplete} />);
       expect(onComplete).not.toHaveBeenCalled();
-      expect(rafScheduled).toBeGreaterThan(0);
+      expect(rafId).toBeGreaterThan(0);
+
+      // First rAF tick arrives with dt = 0; intro must stay at t = 0 rather than skipping ahead.
+      act(() => { nextFrame?.(1000); });
+      const word = container.querySelector<HTMLElement>('#word');
+      expect(word?.style.opacity).toBe('0');
+
+      // Dynamically mount .folio after async case loading and advance past t = 2.08s.
+      document.body.appendChild(leaf);
+      for (let ts = 1040; ts <= 3240; ts += 40) {
+        act(() => { nextFrame?.(ts); });
+      }
+      expect(leaf.style.transform).not.toBe('');
+      expect(leaf.style.opacity).not.toBe('');
+
       fireEvent.keyDown(window, { key: 'Escape' });
       expect(onComplete).toHaveBeenCalledTimes(1);
+      expect(leaf.style.transform).toBe('');
+      expect(leaf.style.opacity).toBe('');
     } finally {
+      leaf.remove();
       window.requestAnimationFrame = prevRaf;
       window.cancelAnimationFrame = prevCancel;
       ctxSpy.mockRestore();

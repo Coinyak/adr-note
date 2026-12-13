@@ -429,11 +429,13 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | undefined;
-    void listenCodexRuntimeUpdated(() => { void refreshProviders(); }).then((cleanup) => {
+    void listenCodexRuntimeUpdated(() => {
+      probeProviders(llmConfigRef.current, () => disposed, { probeCliModels: false });
+    }).then((cleanup) => {
       if (disposed) cleanup(); else unlisten = cleanup;
     }).catch(() => {});
     return () => { disposed = true; unlisten?.(); };
-  }, [refreshProviders]);
+  }, [probeProviders]);
 
   useEffect(() => {
     const timer = window.setInterval(() => { void refreshProviders(); }, 24 * 60 * 60 * 1000);

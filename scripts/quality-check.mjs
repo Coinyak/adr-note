@@ -297,13 +297,32 @@ test('Rust Windows no-console guardrail passes on repo and blocks console popup 
   try {
     write('src-tauri/src/main.rs', validMain);
     write('src-tauri/src/background_process.rs', validBg);
-    write('src-tauri/src/worker.rs', '// Command::new("allowed inside comment")\n/* Stdio::inherit() */\npub fn ok() { let _ = r#"Stdio::inherit()"#; }\n');
+    write(
+      'src-tauri/src/worker.rs',
+      '// Command::new("allowed inside comment")\n/* Stdio::inherit() */\npub fn ok() { let _ = r#"Stdio::inherit()"#; let _ = br#"Example: "Stdio::inherit()""#; }\n',
+    );
     assert.deepEqual(checkRustWindowsConsole(root), []);
 
     write('src-tauri/src/main.rs', 'fn main() {}\n');
     assert.match(checkRustWindowsConsole(root).join('\n'), /windows_subsystem/i);
 
     write('src-tauri/src/main.rs', validMain);
+    write('src-tauri/src/background_process.rs', [
+      'pub(crate) fn command(program: &str) -> tokio::process::Command {',
+      '    let mut command = tokio::process::Command::new(program);',
+      '    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);',
+      '    command',
+      '}',
+      'pub(crate) fn wrap_job(command: tokio::process::Command) {',
+      '    let mut wrapped = CommandWrap::from(command);',
+      '    wrapped.wrap(CreationFlags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW));',
+      '}',
+      'pub(crate) async fn output(mut command: tokio::process::Command) {',
+      '    command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());',
+      '}',
+    ].join('\n'));
+    assert.match(checkRustWindowsConsole(root).join('\n'), /command\(\) must set explicit default Stdio::null/i);
+
     write('src-tauri/src/background_process.rs', 'pub(crate) fn command() {}\n');
     const bgErrors = checkRustWindowsConsole(root).join('\n');
     assert.match(bgErrors, /CREATE_NO_WINDOW/);
@@ -319,11 +338,12 @@ test('Rust Windows no-console guardrail passes on repo and blocks console popup 
       'fn e(x: &mut tokio::process::Command) { x.stdin(std::process::Stdio::inherit()); }',
       'const F: u32 = CREATE_NEW_CONSOLE;',
       'const G: u32 = DETACHED_PROCESS;',
+      'fn h(x: &mut tokio::process::Command) { let _ = br#"Example: "ok""#; x.stdin(std::process::Stdio::inherit()); }',
     ].join('\n'));
     const workerErrors = checkRustWindowsConsole(root);
-    assert.equal(workerErrors.length, 7, workerErrors.join('\n'));
+    assert.equal(workerErrors.length, 8, workerErrors.join('\n'));
     assert.match(workerErrors[0], /worker\.rs:1:/);
-    assert.match(workerErrors[6], /worker\.rs:7:/);
+    assert.match(workerErrors[7], /worker\.rs:8:/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

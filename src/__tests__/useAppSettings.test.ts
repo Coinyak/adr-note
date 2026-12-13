@@ -307,6 +307,10 @@ describe('useAppSettings', () => {
 
     await act(async () => { listener?.(); });
     await waitFor(() => expect(detect).toHaveBeenCalledTimes(2));
+    expect(detect).toHaveBeenLastCalledWith(baseLlmConfig, { probeCliModels: false });
+
+    await act(async () => { await result.current.refreshProviders(); });
+    expect(detect).toHaveBeenCalledTimes(3);
     expect(detect).toHaveBeenLastCalledWith(baseLlmConfig);
   });
 

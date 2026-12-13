@@ -375,7 +375,11 @@ fn read_cli_configured_model(id: &str) -> Vec<String> {
     Vec::new()
 }
 
-pub(super) fn cached_antigravity_models(cfg: &LlmConfig) -> Vec<String> {
+pub(super) fn cached_antigravity_models_from(
+    cfg: &LlmConfig,
+    cli_settings_models: Vec<String>,
+    disk_cached_models: Vec<String>,
+) -> Vec<String> {
     if let Some(configured) = cfg.visible_models.get("antigravityCli") {
         let list: Vec<String> = configured
             .iter()
@@ -387,18 +391,24 @@ pub(super) fn cached_antigravity_models(cfg: &LlmConfig) -> Vec<String> {
             return list;
         }
     }
-    let from_settings = read_cli_configured_model("antigravityCli");
-    if !from_settings.is_empty() {
-        return from_settings;
+    if !cli_settings_models.is_empty() {
+        return cli_settings_models;
     }
-    let from_cache = read_cached_antigravity_models();
-    if !from_cache.is_empty() {
-        return from_cache;
+    if !disk_cached_models.is_empty() {
+        return disk_cached_models;
     }
     if cfg.provider == ProviderKind::AntigravityCli && !cfg.model.trim().is_empty() {
         return vec![cfg.model.trim().to_string()];
     }
     Vec::new()
+}
+
+pub(super) fn cached_antigravity_models(cfg: &LlmConfig) -> Vec<String> {
+    cached_antigravity_models_from(
+        cfg,
+        read_cli_configured_model("antigravityCli"),
+        read_cached_antigravity_models(),
+    )
 }
 
 const OPENAI_FALLBACK_MODELS: &[&str] = &[
@@ -623,7 +633,7 @@ pub async fn detect_providers_with_options(cfg: &LlmConfig, probe_cli_models: bo
         } else if id == "antigravityCli" && installed && enabled {
             let cached_models = if probe_cli_models { Vec::new() } else { cached_antigravity_models(cfg) };
             if !cached_models.is_empty() {
-                (true, Some(true), Some(cached_models))
+                (true, None, Some(cached_models))
             } else if !probe_cli_models
                 && !matches!(cfg.provider, ProviderKind::Auto | ProviderKind::AntigravityCli)
             {
@@ -660,10 +670,16 @@ pub async fn detect_providers_with_options(cfg: &LlmConfig, probe_cli_models: bo
         let detail = if id == "geminiCli" && installed && is_legacy_gemini_personal_oauth() {
             "개인 Google OAuth 지원 종료 · Antigravity CLI(agy) 또는 Gemini API 사용 권장".into()
         } else if available && id == "antigravityCli" {
-            if models.is_empty() {
-                "연결됨 (모델 목록 조회 실패 · 직접 추가 가능)".into()
+            if authenticated == Some(true) {
+                if models.is_empty() {
+                    "연결됨 (모델 목록 조회 실패 · 직접 추가 가능)".into()
+                } else {
+                    format!("연결됨 ({}개 모델)", models.len())
+                }
+            } else if models.is_empty() {
+                "연결 확인 전 (새로고침으로 모델 조회)".into()
             } else {
-                format!("연결됨 ({}개 모델)", models.len())
+                format!("저장된 모델 {}개 (연결 확인 전 · 새로고침 가능)", models.len())
             }
         } else if available && authenticated == Some(true) {
             if update_failed { "ChatGPT 로그인됨 · 최신 버전 확인 실패".into() } else if update_running { "ChatGPT 로그인됨 · 최신 버전 확인 중".into() } else { "ChatGPT 로그인됨 · 연결됨".into() }
@@ -906,10 +922,17 @@ claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)
             vec!["  gemini-4-neon-high  ".into(), "".into(), "gemini-4-hydrogen-medium".into()],
         );
         assert_eq!(
-            cached_antigravity_models(&cfg),
+            cached_antigravity_models_from(
+                &cfg,
+                vec!["cli-model".into()],
+                vec!["cache-model".into()],
+            ),
             vec!["gemini-4-neon-high", "gemini-4-hydrogen-medium"]
         );
         let fallback = LlmConfig { provider: ProviderKind::AntigravityCli, model: "gemini-4-carbon-medium".into(), ..LlmConfig::default() };
-        assert_eq!(cached_antigravity_models(&fallback), vec!["gemini-4-carbon-medium"]);
+        assert_eq!(
+            cached_antigravity_models_from(&fallback, Vec::new(), Vec::new()),
+            vec!["gemini-4-carbon-medium"]
+        );
     }
 }

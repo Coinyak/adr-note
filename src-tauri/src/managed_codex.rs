@@ -252,18 +252,10 @@ pub fn start_background_update(system: Option<PathBuf>) {
     state.running = true;
     drop(state);
     tauri::async_runtime::spawn(async move {
-        let (prev_selected, prev_failed) = if let Some(runtime_lock) = STATE.get() {
-            let runtime = runtime_lock.lock().await;
-            (runtime.selected.clone(), runtime.update_failed)
-        } else {
-            (None, false)
-        };
-        let (next_selected, failed) = select(system, true).await;
+        let (_selected, failed) = select(system, true).await;
         if let Ok(mut state) = lock.lock() { state.running = false; state.failed = failed; state.last_check = Some(Instant::now()); }
-        if next_selected != prev_selected || (next_selected.is_some() && failed != prev_failed) {
-            if let Some(app) = APP.get() {
-                let _ = app.emit("codex-runtime-updated", ());
-            }
+        if let Some(app) = APP.get() {
+            let _ = app.emit("codex-runtime-updated", ());
         }
     });
 }

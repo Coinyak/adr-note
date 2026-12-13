@@ -427,8 +427,11 @@ export function stripRustComments(source, { stripStrings = false } = {}) {
       }
       continue;
     }
-    if (ch === 'r' && (i === 0 || !/[A-Za-z0-9_]/.test(source[i - 1]))) {
-      const rawMatch = source.slice(i).match(/^r(#*)"/);
+    if (
+      (ch === 'r' || ((ch === 'b' || ch === 'c') && next === 'r'))
+      && (i === 0 || !/[A-Za-z0-9_]/.test(source[i - 1]))
+    ) {
+      const rawMatch = source.slice(i).match(/^(?:[bc])?r(#*)"/);
       if (rawMatch) {
         const closing = `"${rawMatch[1]}`;
         const startLen = rawMatch[0].length;
@@ -498,6 +501,23 @@ const forbiddenRustSubprocessRules = [
   },
 ];
 
+function extractRustFunctionBody(source, fnName) {
+  const signature = new RegExp(`\\bfn\\s+${fnName}\\b`);
+  const match = signature.exec(source);
+  if (!match) return '';
+  const openIndex = source.indexOf('{', match.index);
+  if (openIndex === -1) return '';
+  let depth = 0;
+  for (let i = openIndex; i < source.length; i += 1) {
+    if (source[i] === '{') depth += 1;
+    else if (source[i] === '}') {
+      depth -= 1;
+      if (depth === 0) return source.slice(openIndex, i + 1);
+    }
+  }
+  return source.slice(openIndex);
+}
+
 export function checkRustWindowsConsole(root = process.cwd()) {
   const errors = [];
   const srcRoot = path.join(root, 'src-tauri', 'src');
@@ -508,7 +528,7 @@ export function checkRustWindowsConsole(root = process.cwd()) {
     errors.push('src-tauri/src/main.rs: missing main entrypoint');
   } else {
     const mainClean = stripRustComments(fs.readFileSync(mainPath, 'utf8'));
-    if (!/#!\[\s*cfg_attr\s*\(\s*not\s*\(\s*debug_assertions\s*\)\s*,\s*windows_subsystem\s*=\s*"windows"\s*\)\s*\]/.test(mainClean)) {
+    if (!/#!\[\s*cfg_attr\s*\(\s*not\s*\(\s*debug_assertions\s*\)\s*,\s*windows_subsystem\s*=\s*"windows"\s*\)\s*]/.test(mainClean)) {
       errors.push('src-tauri/src/main.rs: must keep #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")] so release builds never open a console window.');
     }
   }
@@ -518,19 +538,21 @@ export function checkRustWindowsConsole(root = process.cwd()) {
     errors.push('src-tauri/src/background_process.rs: missing Windows background_process helper module');
   } else {
     const bgClean = stripRustComments(fs.readFileSync(bgPath, 'utf8'));
-    const prodSection = bgClean.split(/#\[\s*cfg\s*\(\s*test\s*\)\s*\]/)[0] ?? bgClean;
-    const compact = prodSection.replace(/\s+/g, '');
-    if (!compact.includes('creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)')) {
+    const prodSection = bgClean.split(/#\[\s*cfg\s*\(\s*test\s*\)\s*]/)[0] ?? bgClean;
+    const commandBody = extractRustFunctionBody(prodSection, 'command');
+    const commandCompact = commandBody.replace(/\s+/g, '');
+    if (!commandCompact.includes('creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)')) {
       errors.push('src-tauri/src/background_process.rs: command() must set CREATE_NO_WINDOW via .creation_flags(...) on Windows.');
     }
     if (
-      !compact.includes('.stdin(std::process::Stdio::null())')
-      || !compact.includes('.stdout(std::process::Stdio::piped())')
-      || !compact.includes('.stderr(std::process::Stdio::piped())')
+      !commandCompact.includes('.stdin(std::process::Stdio::null())')
+      || !commandCompact.includes('.stdout(std::process::Stdio::piped())')
+      || !commandCompact.includes('.stderr(std::process::Stdio::piped())')
     ) {
       errors.push('src-tauri/src/background_process.rs: command() must set explicit default Stdio::null()/piped() handles on Windows.');
     }
-    if (!/CreationFlags\s*\(\s*windows_sys::Win32::System::Threading::CREATE_NO_WINDOW\s*,?\s*\)/.test(prodSection)) {
+    const wrapJobBody = extractRustFunctionBody(prodSection, 'wrap_job');
+    if (!/CreationFlags\s*\(\s*windows_sys::Win32::System::Threading::CREATE_NO_WINDOW\s*,?\s*\)/.test(wrapJobBody)) {
       errors.push('src-tauri/src/background_process.rs: wrap_job() must wrap CreationFlags(CREATE_NO_WINDOW) on Windows.');
     }
   }

@@ -8,7 +8,7 @@
 ## [0.1.28] - 2026-12-13
 
 - 수정(Windows 콘솔 팝업 · 오프닝 부드러움):
-  - Windows 백그라운드 CLI 명령 생성(`background_process::command`)에 기본 `Stdio::null()`·파이프 핸들을 지정하고, `codex app-server` 모델 조회 시 `--disable plugins --disable apps`를 전달해 불필요한 MCP 래퍼 실행을 차단했습니다. 또한 `managed_codex`가 상태 변경 없이 중복 `"codex-runtime-updated"` 이벤트를 발행하지 않도록 보완하고 오래된 `.download-*` 임시 폴더를 정리하며, 초기 구동 시 저장·캐시된 `antigravityCli` 모델 목록을 우선 사용해 매 실행 불필요한 `agy.exe models` 및 중복 프로브 호출을 줄였습니다.
+  - Windows 백그라운드 CLI 명령 생성(`background_process::command`)에 기본 `Stdio::null()`·파이프 핸들을 지정하고, `codex app-server` 모델 조회 시 `--disable plugins --disable apps`를 전달해 불필요한 MCP 래퍼 실행을 차단했습니다. 또한 `managed_codex`가 오래된 `.download-*` 임시 폴더를 정리하며, 초기 구동 및 런타임 갱신 프로브 시 저장·캐시된 `antigravityCli` 모델 목록을 우선 사용해 매 실행 불필요한 `agy.exe models` 호출을 줄였습니다.
   - `index.html` 배경과 첫 프레임의 `showPrismIntro` 초기 상태를 `#faf9f7` 오프닝 레이어로 동기화해 앱 실행 직후 홈 화면이 잠깐 비친 뒤 오프닝으로 덮이던 깜빡임을 제거했습니다.
   - `PrismIntro`의 350ms 폰트 대기 지연을 없애고, 첫 실행 시 백그라운드 프로브·업데이트 확인을 오프닝 종료 후로 미루며, 캔버스 경로 분할·스파크 수·레티나 해상도 캡과 `dt` 보정으로 오프닝 재생을 부드럽게 개선했습니다.
   - Windows 콘솔 팝업 회귀를 자동으로 차단하기 위해 `scripts/quality.mjs`(`checkRustWindowsConsole`)와 `background_process` 테스트에 `windows_subsystem = "windows"`, `CREATE_NO_WINDOW`, `Stdio::inherit` 금지 등 정적 가드레일을 추가하고, Windows 설치 앱 스모크 테스트(`.github/adr-windows-smoke.mjs` · `.github/windows-console-watcher.mjs`)에서 `ConsoleWindowClass`·`CASCADIA_HOSTING_WINDOW_CLASS`·`VirtualConsoleClass` 창이 한 번이라도 나타나면 실패하도록 검증을 추가했습니다.
