@@ -1,6 +1,6 @@
 import React from 'react';
 import type { AdrCase } from '../../types/adr';
-import { groupTimelineEvents, parseTimelineTime, timelineForDisplay } from '../../domain/adrUpdate';
+import { groupTimelineEvents, parseTimelineTime, timelineForDisplay } from '../../domain/timeline';
 
 interface TimelineModalProps {
   curCase: AdrCase;

@@ -28,7 +28,7 @@ export const areas = Object.fromEntries(Object.entries({
   persistence: ['저장과 업데이트', ['workspace.persistence', 'reportConfig', 'persistence', 'caseWorkspacePersistence', 'caseSearch']],
 
   clinical: ['평가 방식과 근거', ['evalChecklist', 'pairEval', 'caseCausality', 'ruleEngine', 'clinicalRowGuardrails', 'clinicalInvariants', 'evalHarness']],
-  timeline: ['타임라인과 문헌', ['adrUpdate', 'workspace.review']],
+  timeline: ['타임라인과 문헌', ['timeline', 'adrUpdate', 'workspace.review']],
 }).map(([area, [evidence, names]]) => [area, { evidence, tests: names.map(testPathFor) }]));
 
 export function validateArea(name, registry = areas, exists = fs.existsSync, wiki = fs.readFileSync(wikiPath, 'utf8')) {

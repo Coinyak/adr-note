@@ -58,12 +58,12 @@ import {
   applyAllStructuredProposals,
   applyFixAtOffset,
   applyStructuredProposal,
-  buildTimelineFromCase,
   getDerivedSeverityRank,
   isPlaceholderText,
   rebaseFixesForDetailEdit,
   undoFixAtOffsetResult,
 } from './domain/adrUpdate';
+import { buildTimelineFromCase } from './domain/timeline';
 import { applyPatientInfoSet } from './utils/patientInfo';
 import { buildCasePhiPreviewText, collectPatientNames, collectStructuredPhiTerms } from './utils/phiMask';
 import {
