@@ -84,7 +84,7 @@ export function useReferenceMeddraState({
     setMeddraImportState({ kind: 'loading', fileName: file.name, lang: targetLang });
     try {
       const txt = await file.text();
-      if (!mountedRef.current || importSeq !== meddraImportSeqRef.current) return;
+      if (importSeq !== meddraImportSeqRef.current) return;
       const imported = await importMeddraTextSafe(txt, targetLang);
       if (importSeq !== meddraImportSeqRef.current) return;
       const count =

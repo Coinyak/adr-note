@@ -539,6 +539,46 @@ describe('SettingsModal split panels and state invariants', () => {
     expect(onRefreshMeddraStatus).toHaveBeenCalled();
   });
 
+  test('completes MedDRA import when the modal unmounts while the file is still being read', async () => {
+    let resolveText!: (text: string) => void;
+    const fileText = new Promise<string>((resolve) => { resolveText = resolve; });
+    const importSpy = vi.spyOn(tauriMeddra, 'importMeddraTextSafe').mockResolvedValue(5);
+    const onImportMeddra = vi.fn();
+    const onToast = vi.fn();
+    const onRefreshMeddraStatus = vi.fn(async () => ({ koCount: 5, enCount: 0, totalCount: 5 }));
+
+    let unmount!: () => void;
+    await act(async () => {
+      ({ unmount } = render(
+        <TestModalsHarness
+          initialSettingsTab="ref"
+          initialSubTab="meddra"
+          onImportMeddra={onImportMeddra}
+          onRefreshMeddraStatus={onRefreshMeddraStatus}
+          onToast={onToast}
+        />,
+      ));
+    });
+
+    const modal = screen.getByTestId('detailed-settings-modal');
+    const meddraInput = modal.querySelector('input[type="file"][accept=".asc,.csv,.txt"]') as HTMLInputElement;
+    const mockAsc = {
+      name: 'llt.asc',
+      text: () => fileText,
+    } as unknown as File;
+    await act(async () => {
+      fireEvent.change(meddraInput, { target: { files: [mockAsc] } });
+    });
+    unmount();
+
+    resolveText('10037844$Rash$');
+    await waitFor(() => expect(onImportMeddra).toHaveBeenCalledWith('ko', 5));
+
+    expect(importSpy).toHaveBeenCalledWith('10037844$Rash$', 'ko');
+    expect(onRefreshMeddraStatus).toHaveBeenCalled();
+    expect(onToast).toHaveBeenCalledWith(expect.stringContaining('인덱싱했습니다'));
+  });
+
   test('preserves last MCP registration result across SettingsModal tab switches', async () => {
     vi.spyOn(tauriSettings, 'registerMcpClientSafe').mockResolvedValue({
       configPath: 'C:/synthetic/mcp.json',
