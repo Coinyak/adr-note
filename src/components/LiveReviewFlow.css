@@ -54,7 +54,15 @@
   margin-top: 1px;
   padding-left: 12px;
   font-size: 10px;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: rgba(226, 232, 252, 0.76);
+}
+
+.live-review-flow:has(.live-review-flow__hint) .live-review-flow__entries {
+  max-height: 24px;
 }
 
 .live-review-flow__entries {

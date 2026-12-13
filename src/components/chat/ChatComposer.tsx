@@ -1,4 +1,5 @@
 import React from 'react';
+import { parseInProgressScopeNarrow } from '../../domain/chatActions';
 import type { ChatScope, LlmConfig, ProviderKind, ProviderStatus, ReasoningEffort } from '../../types/adr';
 import { getVisibleModelsForProvider, PROVIDER_GROUP_META } from '../../utils/llmModels';
 import { isLegacyGemini3ProModel, resolveEffectiveProviderConfig } from '../../utils/stageEffort';
@@ -50,18 +51,24 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   onRefreshProviders, onOpenLlmSettings, onOpenWiki, workspacePath,
 }) => {
   const lastExecRef = React.useRef<Exclude<ChatScope, 'ask'>>('edit');
-  const [hasDraftText, setHasDraftText] = React.useState(false);
+  const [draftText, setDraftText] = React.useState('');
+  const syncDraftText = React.useCallback(() => {
+    setDraftText((composerRef.current?.textContent ?? '').trim());
+  }, [composerRef]);
   React.useEffect(() => {
     if (chatScope !== 'ask') lastExecRef.current = chatScope;
   }, [chatScope]);
   React.useEffect(() => {
-    setHasDraftText(Boolean((composerRef.current?.textContent ?? '').trim()));
-  }, [activity, editingMessageId, composerRef]);
+    syncDraftText();
+  }, [activity, editingMessageId, syncDraftText]);
   const handleSubmit = () => {
     submit();
-    setHasDraftText(Boolean((composerRef.current?.textContent ?? '').trim()));
+    syncDraftText();
   };
-  const showStop = Boolean(activity) && !editingMessageId && !hasDraftText && attachments.length === 0;
+  const canSubmitWhileBusy =
+    Boolean(editingMessageId) ||
+    (attachments.length === 0 && Boolean(parseInProgressScopeNarrow(draftText)));
+  const showStop = Boolean(activity) && !canSubmitWhileBusy;
   const connectedProviders = providerStatuses.filter((p) => p.available);
   const firstConnected = connectedProviders[0];
   const firstCompany = firstConnected
@@ -299,9 +306,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                 ? '문서를 수정하지 않고 질문·설명만 받습니다…'
                 : '메시지나 EMR 내용을 입력하세요…'
             }
-            onInput={(e) => {
-              setHasDraftText(Boolean((e.currentTarget.textContent ?? '').trim()));
-            }}
+            onInput={syncDraftText}
             onPaste={async (e) => {
               const items = e.clipboardData?.items;
               if (!items) return;

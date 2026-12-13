@@ -27,6 +27,21 @@ export function findJumpTargetElement(jump: ChatFieldJump): HTMLElement | null {
   if (jump.targetAriaLabel === '상세내용') {
     return sheet.querySelector<HTMLElement>('[data-testid="ruby-inline-editor"]');
   }
+  const buttons = Array.from(sheet.querySelectorAll<HTMLButtonElement>('button'));
+  const fallbackText = jump.targetAriaLabel.startsWith('이상반응')
+    ? '+ 이상반응 행 추가'
+    : jump.targetAriaLabel.startsWith('의심약')
+      ? '+ 의심약 추가'
+      : jump.targetAriaLabel === '환자 정보'
+        ? '+ 항목 추가'
+        : '';
+  if (fallbackText) {
+    return (
+      buttons.find((btn) => btn.textContent?.trim() === fallbackText) ??
+      (fallbackText === '+ 항목 추가' ? buttons.find((btn) => btn.textContent?.trim() === '+ 환자 정보') : undefined) ??
+      null
+    );
+  }
   return null;
 }
 

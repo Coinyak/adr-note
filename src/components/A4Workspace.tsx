@@ -327,7 +327,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
     if (caret !== null) focusDetailAtOffset(caret);
   }, [editingDetailRaw]);
 
-  const a4PointerStartRef = React.useRef<{ x: number; y: number } | null>(null);
+  const a4PointerStartRef = React.useRef<{ x: number; y: number; dragged: boolean } | null>(null);
   const [priorityAnswerId, setPriorityAnswerId] = React.useState<string | null>(null);
   const [questionQueue, setQuestionQueue] = React.useState<{ caseId: string; ids: string[] }>({ caseId: '', ids: [] });
   const orderedQuestions = normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions);
@@ -933,16 +933,24 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                 data-testid="ruby-inline-editor"
                 style={{ whiteSpace: 'pre-wrap' }}
                 onMouseDown={(e) => {
-                  a4PointerStartRef.current = { x: e.clientX, y: e.clientY };
+                  a4PointerStartRef.current = { x: e.clientX, y: e.clientY, dragged: false };
+                }}
+                onMouseMove={(e) => {
+                  const start = a4PointerStartRef.current;
+                  if (start && (e.buttons & 1) !== 0 && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4) {
+                    start.dragged = true;
+                  }
                 }}
                 onDoubleClick={(e) => {
                   if ((e.target as HTMLElement).closest('.hl-issue')) return;
                   const start = a4PointerStartRef.current;
                   a4PointerStartRef.current = null;
-                  // 드래그로 글자를 선택한 경우에는 편집 모드로 전환하지 않는다.
-                  if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4) return;
-                  const selection = window.getSelection();
-                  if (selection && !selection.isCollapsed && selection.toString().trim()) return;
+                  if (start) {
+                    if (start.dragged || Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4) return;
+                  } else {
+                    const selection = window.getSelection();
+                    if (selection && !selection.isCollapsed && selection.toString().trim()) return;
+                  }
                   beginDetailEdit();
                 }}
                 title="본문을 더블클릭하거나 [본문 수정] 버튼으로 직접 수정할 수 있습니다"

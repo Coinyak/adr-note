@@ -1635,7 +1635,24 @@ test('supports full pharmacist workflow: editable KAERS tables, date validation,
     fireEvent.click(screen.getByRole('button', { name: /분석 패널/ }));
     expect(document.getElementById('workspaceGrid')).toHaveClass('right-hidden');
     const revisedBody = 'vancomycin 1g 투여 후 발진 발생해 중단햇음. 숨 안참.';
-    fireEvent.doubleClick(screen.getByTestId('ruby-inline-editor'));
+    const inlineForDrag = screen.getByTestId('ruby-inline-editor');
+    fireEvent.mouseDown(inlineForDrag, { clientX: 20, clientY: 20, buttons: 1 });
+    fireEvent.mouseMove(inlineForDrag, { clientX: 90, clientY: 20, buttons: 1 });
+    fireEvent.doubleClick(inlineForDrag, { clientX: 90, clientY: 20 });
+    expect(screen.getByTestId('ruby-inline-editor')).toBeInTheDocument();
+
+    const inlineTextNode = inlineForDrag.firstChild;
+    if (inlineTextNode && inlineTextNode.nodeType === Node.TEXT_NODE) {
+      const wordRange = document.createRange();
+      wordRange.setStart(inlineTextNode, 0);
+      wordRange.setEnd(inlineTextNode, Math.min(4, inlineTextNode.textContent?.length ?? 0));
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(wordRange);
+    }
+    fireEvent.mouseDown(inlineForDrag, { clientX: 20, clientY: 20, buttons: 1 });
+    fireEvent.doubleClick(inlineForDrag, { clientX: 20, clientY: 20 });
+    window.getSelection()?.removeAllRanges();
     detailEditor.textContent = revisedBody;
     fireEvent.input(detailEditor);
     fireEvent.blur(detailEditor);
@@ -2408,9 +2425,25 @@ test('빈 문서 리뷰에서 KAERS 필수 누락을 표시하고 항목 이동�
       expect(within(auditSection).getByText('필수 누락 4건')).toBeInTheDocument();
       expect(within(auditSection).getAllByText('MISSING · 누락').length).toBeGreaterThanOrEqual(4);
 
-      fireEvent.click(within(auditSection).getByRole('button', { name: '이상사례명 · MedDRA · 중대성 이동' }));
       const addAdrBtn = screen.getByRole('button', { name: '+ 이상반응 행 추가' });
+      const jumpBtn = within(auditSection).getByRole('button', { name: '이상사례명 · MedDRA · 중대성 이동' });
+      const btnRectSpy = vi.spyOn(jumpBtn, 'getBoundingClientRect').mockReturnValue({
+        x: 900, y: 300, top: 300, left: 900, right: 926, bottom: 324, width: 26, height: 24, toJSON: () => ({}),
+      });
+      const targetRectSpy = vi.spyOn(addAdrBtn, 'getBoundingClientRect').mockReturnValue({
+        x: 200, y: 420, top: 420, left: 200, right: 320, bottom: 450, width: 120, height: 30, toJSON: () => ({}),
+      });
+      fireEvent.mouseEnter(jumpBtn);
+      expect(document.querySelector('.kaers-jump-connector')).toBeInTheDocument();
+      fireEvent.click(jumpBtn);
       expect(addAdrBtn).toHaveFocus();
+      fireEvent.blur(jumpBtn);
+      fireEvent.mouseLeave(jumpBtn);
+      await waitFor(() => {
+        expect(document.querySelector('.kaers-jump-connector')).not.toBeInTheDocument();
+      });
+      btnRectSpy.mockRestore();
+      targetRectSpy.mockRestore();
 
       fireEvent.click(addAdrBtn);
       const adrTermInput = screen.getByLabelText('이상반응명 1');

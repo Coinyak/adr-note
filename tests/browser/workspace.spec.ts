@@ -124,6 +124,11 @@ test('write, preview and apply one suggestion; review preserves both versions', 
   const inline = page.getByTestId('ruby-inline-editor');
   await expect(inline.getByRole('button', { name: '추적 보고 적용' })).toBeVisible();
   await expect(editor).toHaveText(original);
+  await inline.dblclick({ position: { x: 14, y: 12 } });
+  await expect(editor).toBeVisible();
+  await expect(editor).toBeFocused();
+  await editor.blur();
+  await expect(inline).toBeVisible();
   await page.screenshot({ path: info.outputPath('proofreading-preview.png') });
   await inline.getByRole('button', { name: '추적 보고 적용' }).click();
   await expect(editor).toHaveText(corrected);

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { HomeLibrary } from '../components/HomeLibrary';
 import {
@@ -9,6 +9,7 @@ import { ChatComposer } from '../components/chat/ChatComposer';
 import { createBlankCase } from '../data/seedCases';
 import { diffFixText } from '../utils/fixDiff';
 import { computeSingleBendConnector } from '../utils/jumpConnector';
+import { appendChatQuote } from '../utils/chatComposer';
 import type { ChatScope, LlmConfig } from '../types/adr';
 
 afterEach(cleanup);
@@ -146,15 +147,36 @@ describe('H17 Glass UI enhancements', () => {
     expect(screen.queryByRole('button', { name: '보내기' })).not.toBeInTheDocument();
 
     const chatInput = document.getElementById('chatInput')!;
+    chatInput.textContent = '추가 설명을 해줘';
+    fireEvent.input(chatInput);
+    expect(screen.getByRole('button', { name: '작업 중단' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '보내기' })).not.toBeInTheDocument();
+
     chatInput.textContent = '문헌 조회 제외';
     fireEvent.input(chatInput);
     expect(screen.getByRole('button', { name: '보내기' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '작업 중단' })).not.toBeInTheDocument();
 
+    rerender(
+      <ChatComposer
+        {...baseProps}
+        chatScope={currentScope}
+        setChatScope={setChatScope}
+        activity="review"
+        attachments={[{ label: '파일: note.txt' }]}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '작업 중단' })).toBeInTheDocument();
+
+    rerender(<ChatComposer {...baseProps} chatScope={currentScope} setChatScope={setChatScope} activity="review" />);
     chatInput.textContent = '';
     fireEvent.input(chatInput);
     expect(screen.getByRole('button', { name: '작업 중단' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '보내기' })).not.toBeInTheDocument();
+
+    act(() => {
+      appendChatQuote(chatInput, '문헌 조회 제외');
+    });
+    expect(screen.getByRole('button', { name: '보내기' })).toBeInTheDocument();
 
     rerender(
       <ChatComposer {...baseProps} chatScope={currentScope} setChatScope={setChatScope} activity="review" editingMessageId="m1" />,

@@ -945,11 +945,27 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                               className="btn-xs kaers-jump-btn"
                               aria-label={`${item.title} 이동`}
                               title={`${item.title} 이동`}
-                              onMouseEnter={(e) => setActiveJump({ jump: item.jumpTarget!, sourceEl: e.currentTarget })}
-                              onMouseLeave={(e) => setActiveJump((prev) => (prev?.sourceEl === e.currentTarget ? null : prev))}
-                              onFocus={(e) => setActiveJump({ jump: item.jumpTarget!, sourceEl: e.currentTarget })}
-                              onBlur={(e) => setActiveJump((prev) => (prev?.sourceEl === e.currentTarget ? null : prev))}
-                              onClick={(e) => { setActiveJump({ jump: item.jumpTarget!, sourceEl: e.currentTarget }); onJumpToField(item.jumpTarget!); }}
+                              onMouseEnter={(e) => {
+                                const sourceEl = e.currentTarget;
+                                setActiveJump({ jump: item.jumpTarget!, sourceEl });
+                              }}
+                              onMouseLeave={(e) => {
+                                const sourceEl = e.currentTarget;
+                                setActiveJump((prev) => (prev?.sourceEl === sourceEl ? null : prev));
+                              }}
+                              onFocus={(e) => {
+                                const sourceEl = e.currentTarget;
+                                setActiveJump({ jump: item.jumpTarget!, sourceEl });
+                              }}
+                              onBlur={(e) => {
+                                const sourceEl = e.currentTarget;
+                                setActiveJump((prev) => (prev?.sourceEl === sourceEl ? null : prev));
+                              }}
+                              onClick={(e) => {
+                                const sourceEl = e.currentTarget;
+                                setActiveJump({ jump: item.jumpTarget!, sourceEl });
+                                onJumpToField(item.jumpTarget!);
+                              }}
                             >
                               <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                                 <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
