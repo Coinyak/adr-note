@@ -6,7 +6,7 @@
 ## [Unreleased]
 
 - 수정(채팅·쓰기 안전성):
-  - `useChatSendWorkflow`에서 AI 쓰기 응답(본문 1회 재요청 포함) 반영 직전에 요청 시점 기준값과 현재 문서의 `title`·`detail`을 비교(`applyChatReportWithConflictGuard`)해, 요청 중 사용자가 직접 수정한 필드는 덮어쓰지 않고 보존하며 `writingNotes` 유지와 함께 미반영 사실을 안내합니다.
+  - `useChatSendWorkflow`에서 AI 쓰기 응답(본문 1회 재요청 포함) 반영 직전 및 `updateCaseById` updater 내부에서 요청 시점 기준값과 현재 문서의 `title`·`detail`을 비교(`applyChatReportWithConflictGuard`)해, 요청 중 사용자가 직접 수정한 필드는 덮어쓰지 않고 보존합니다. `getCaseById` 확인 이후 updater 실행 전 사용자 편집이 끼어들어도 React updater 내부 부수효과 없이 커밋 후 최종 결과(`reconcileCommittedChatWrite`·`formatChatWriteOutcome`)를 대조해 `writingNotes` 유지와 토스트·채팅 안내를 일치시킵니다.
   - 읽기 전용 질문·일반 의학 질문·로컬 MedDRA 조회 중 다른 문서로 이동해도 늦게 도착한 응답은 원래 대화(`threadId`)에 저장하며(삭제된 대화 복구 금지, `■ 중단`, 이전 메시지 편집 재요청 취소, 임상 쓰기·첨삭·리뷰의 늦은 문서 반영 차단 유지), 현재 열린 문서와 대화는 바꾸지 않습니다.
   - 빈 본문 1회 재요청(`본문 반영 재요청`)에서 두 번째 PHI 전송 확인이 거절(`phiCancelled`)되면 본문 누락 오류 대신 외부 AI 전송 취소를 안내하고 문서를 변경하거나 추가 재시도하지 않습니다.
   - `chat.css`·`modals.css` 끝 불필요한 빈 줄을 제거해 `git diff --check` 공백 검사를 통과하도록 정리했습니다.
