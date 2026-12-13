@@ -30,9 +30,10 @@ Windows x64에서 Rust 테스트는 각 실행 파일을 임시 폴더에 복사
 | 수정 파일 | 우선 테스트 | 확인할 불변 조건 |
 | --- | --- | --- |
 | `src/App.tsx`, `src/components/A4Workspace.tsx`, `src/components/a4/A4OpinionStyleEditor.tsx`, `src/components/RightPanel.tsx`, `src/components/ChatPane.tsx`, `src/styles/app.css`·`chat.css`·`a4.css`·`modals.css` | `workspace.writing.test.tsx`, `workspace.review.test.tsx`, `workspace.chat.test.tsx` | 1단계 쓰기 원문과 2·3단계 첨삭본 분리, 제안 적용 전 원문 보존, 리뷰의 본문 무변경, 좁은 폭 줄바꿈 |
-| `src/components/OnboardingWizard.tsx`, `src/components/modals/SettingsModal.tsx`, `src/components/modals/settings/` | `workspace.review.test.tsx`, `workspace.chat.test.tsx`, `settingsModal.test.tsx` | AI 연결 여부와 무관하게 설정이 간편 설정 카드를 열기, 타임라인 동시 사건·회복됨 구분 |
+| `src/components/OnboardingWizard.tsx`, `src/components/modals/SettingsModal.tsx`, `src/components/modals/settings/` | `workspace.review.test.tsx`, `workspace.chat.test.tsx`, `settingsModal.test.tsx` | AI 연결 여부와 무관하게 설정이 간편 설정 카드를 열기, 탭 전환 초안·저장/적용·포커스 복원·IME Esc·모달 종료 후 Ollama Cloud 키 동기화 |
 | `src/components/PatientInfoSets.tsx` | `workspace.persistence.test.tsx` | 세트 선택 시 접힌 오른쪽 패널 열기, 기존 입력값 보존, 등록번호 입력 가능 |
-| `src/domain/adrUpdate.ts`, `src/domain/timeline.ts`, `src/constants/kaers.ts` | `adrUpdate.test.ts`, `timeline.test.ts`, `confirmProposals.test.ts` | `YYYY-MM` 허용, `YYYY-MM-DD` 자리표시 정규화, KAERS 옵션 정규화, 분리·증상 묶기 수동 적용 |
+| `src/domain/adrUpdate.ts`, `src/constants/kaers.ts` | `adrUpdate.test.ts`, `confirmProposals.test.ts` | `YYYY-MM` 허용, `YYYY-MM-DD` 자리표시 정규화, KAERS 옵션 정규화, 분리·증상 묶기 수동 적용 |
+| `src/domain/timeline.ts`, `src/components/modals/TimelineModal.tsx`, `src/components/rightpanel/TimelineSection.tsx` | `timeline.test.ts`, `adrUpdate.test.ts`, `workspace.review.test.tsx` (`npm run verify -- quick timeline`) | 타임라인 동시 투여 묶음·시각 보완·`회복됨` 구분, [화면 회귀 비교](#화면-회귀-비교) |
 | `src/domain/evalChecklist.ts`, `src/workspace/caseCausality.ts`, `src/components/PairEvalDetail.tsx` | `evalChecklist.test.ts`, `pairEval.test.ts`, `caseCausality.test.ts` | 4개 판정 카드 단일 대표값, 의심약–이상반응 쌍별 등급 유지, 혼합 사례 중대 보고 |
 | `src/domain/chatActions.ts`, `src/utils/chatPrompt.ts` | `chatActions.test.ts`, `workspace.writing.test.tsx`, `workspace.review.test.tsx`, `workspace.chat.test.tsx`, `workspace.persistence.test.tsx` | 선택 카드 3옵션 순서, 확정 전 호출 0건, 읽기 전용 조회 호출 0건, 메시지 편집 분기 |
 
