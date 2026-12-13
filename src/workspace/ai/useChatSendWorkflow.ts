@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { auditCitationsSafe, fetchLiteratureSafe } from '../../services/tauri/literature';
 import type { LlmAttemptInfo, sendLlmChatSafe } from '../../services/tauri/ai';
 import type { PersistedSettings } from '../../services/tauri/settings';
@@ -36,12 +36,16 @@ import {
   classifyChatIntent,
   reasoningEffortNote,
 } from '../../utils/chatPrompt';
-import { prepareMedicalSources, verifyAnswerCitations } from '../../utils/medicalSources';
+import { prepareMedicalSources, verifyAnswerCitations, type MedicalSource } from '../../utils/medicalSources';
 import { collectPatientNames, collectStructuredPhiTerms } from '../../utils/phiMask';
 import { stageReasoningEffort, type AiStage } from '../../utils/stageEffort';
 import type { MascotActivity } from '../../components/Mascot';
 import { planChatHistory } from '../chatHistory';
-import { applyChatReportWithConflictGuard } from '../chatReport';
+import {
+  applyChatReportWithConflictGuard,
+  formatChatWriteOutcome,
+  reconcileCommittedChatWrite,
+} from '../chatReport';
 import {
   buildMeddraAiExpansionPrompt,
   buildMeddraPromptContext,
@@ -163,6 +167,99 @@ export function useChatSendWorkflow({
   handleProposalFollowup,
 }: UseChatSendWorkflowOptions) {
   const chatWriteSeqRef = useRef(0);
+  interface PendingChatWriteNotice {
+    id: string;
+    targetCaseId: string;
+    baseline: Pick<AdrCase, 'title' | 'detail'>;
+    parsed: Extract<ReturnType<typeof parseAdrUpdateResponse>, { ok: true }>;
+    fallbackApplied: string[];
+    fallbackConflicted: string[];
+    cleanReply: string;
+    live: Extract<Awaited<ReturnType<typeof sendLlmChatSafe>>, { ok: true }>;
+    medicalSources?: MedicalSource[];
+    threadId: string;
+    writeRequestId: number;
+    controller: AbortController;
+    fallbackMessages: ChatMessage[];
+  }
+  const [pendingWriteNotices, setPendingWriteNotices] = useState<PendingChatWriteNotice[]>([]);
+  const processedWriteNoticeIdsRef = useRef(new Set<string>());
+  const latestWriteDepsRef = useRef({
+    getCaseById,
+    showToast,
+    commitMessagesToThread,
+    curCaseIdRef,
+    activeThreadIdRef,
+    chatThreadsRef,
+  });
+  latestWriteDepsRef.current = {
+    getCaseById,
+    showToast,
+    commitMessagesToThread,
+    curCaseIdRef,
+    activeThreadIdRef,
+    chatThreadsRef,
+  };
+
+  useEffect(() => {
+    if (pendingWriteNotices.length === 0) return;
+    const batch = pendingWriteNotices.filter((item) => !processedWriteNoticeIdsRef.current.has(item.id));
+    for (const item of batch) processedWriteNoticeIdsRef.current.add(item.id);
+    const batchIds = new Set(pendingWriteNotices.map((item) => item.id));
+    if (processedWriteNoticeIdsRef.current.size > 100) {
+      for (const id of processedWriteNoticeIdsRef.current) {
+        if (!batchIds.has(id)) processedWriteNoticeIdsRef.current.delete(id);
+      }
+    }
+    setPendingWriteNotices((prev) => prev.filter((item) => !batchIds.has(item.id)));
+
+    const deps = latestWriteDepsRef.current;
+    for (const pending of batch) {
+      if (
+        !isLatestScopedRequest({
+          signal: pending.controller.signal,
+          caseId: pending.targetCaseId,
+          curCaseIdRef: deps.curCaseIdRef,
+          requestId: pending.writeRequestId,
+          latestRequestSeqRef: chatWriteSeqRef,
+          threadId: pending.threadId,
+          activeThreadIdRef: deps.activeThreadIdRef,
+        })
+      ) {
+        continue;
+      }
+      const committedCase = deps.getCaseById(pending.targetCaseId);
+      const { appliedFields, conflictedFields } = reconcileCommittedChatWrite({
+        committed: committedCase,
+        baseline: pending.baseline,
+        parsed: pending.parsed,
+        fallbackApplied: pending.fallbackApplied,
+        fallbackConflicted: pending.fallbackConflicted,
+      });
+      const outcome = formatChatWriteOutcome({
+        appliedFields,
+        conflictedFields,
+        cleanReply: pending.cleanReply,
+        providerUsed: pending.live.data.providerUsed,
+        modelUsed: pending.live.data.modelUsed,
+        phiMasked: pending.live.data.phiMasked,
+      });
+      if (outcome.toast) deps.showToast(outcome.toast);
+      const latestThreadMsgs =
+        deps.chatThreadsRef.current.find((thread) => thread.id === pending.threadId)?.messages ??
+        pending.fallbackMessages;
+      deps.commitMessagesToThread(pending.threadId, [
+        ...latestThreadMsgs,
+        {
+          id: `a_${Date.now()}`,
+          sender: 'ai',
+          text: outcome.text,
+          ...(pending.medicalSources ? { medicalSources: pending.medicalSources } : {}),
+          meta: outcome.meta,
+        },
+      ]);
+    }
+  }, [pendingWriteNotices]);
 
   const sendClinicalChatWithRetry = async ({
     systemPrompt,
@@ -778,6 +875,7 @@ export function useChatSendWorkflow({
       let cleanReply = '';
       const appliedFields: string[] = [];
       const conflictedFields: string[] = [];
+      let parsedForCommit: Extract<ReturnType<typeof parseAdrUpdateResponse>, { ok: true }> | undefined;
       let writeRequestId: number | undefined;
 
       if (clinicalRequest) {
@@ -809,6 +907,7 @@ export function useChatSendWorkflow({
         conflictedFields.push(...writeRes.conflictedFields);
         if (writeRes.workingCase && writeRes.parsed) {
           const finalParsed = writeRes.parsed;
+          parsedForCommit = finalParsed;
           updateCaseById(targetCaseId, (current) => {
             if (
               !isLatestScopedRequest({
@@ -826,13 +925,16 @@ export function useChatSendWorkflow({
             const guarded = applyChatReportWithConflictGuard(current, targetCaseSnap, finalParsed);
             return guarded.appliedFields.length > 0 ? guarded.working : current;
           }, true);
-        }
-        if (appliedFields.length > 0 && conflictedFields.length > 0) {
-          showToast(`A4 보고서(${appliedFields.join(', ')})에 반영했고, 직접 수정한 ${conflictedFields.join(', ')} 항목은 유지했습니다.`);
-        } else if (appliedFields.length > 0) {
-          showToast(`A4 보고서(${appliedFields.join(', ')})에 반영했습니다.`);
         } else if (conflictedFields.length > 0) {
-          showToast(`직접 수정한 ${conflictedFields.join(', ')} 항목이 있어 AI 결과를 문서에 반영하지 않았습니다.`);
+          const conflictOutcome = formatChatWriteOutcome({
+            appliedFields: [],
+            conflictedFields,
+            cleanReply,
+            providerUsed: live.ok ? live.data.providerUsed : '',
+            modelUsed: live.ok ? live.data.modelUsed : undefined,
+            phiMasked: live.ok ? live.data.phiMasked : undefined,
+          });
+          if (conflictOutcome.toast) showToast(conflictOutcome.toast);
         }
       } else {
         const sent = await sendChatRequest({
@@ -907,28 +1009,44 @@ export function useChatSendWorkflow({
           return;
         }
         if (!clinicalRequest) cleanReply = live.data.reply;
-        const replyBody =
-          appliedFields.length > 0 && conflictedFields.length > 0
-            ? `${appliedFields.join(', ')} 항목을 보고서에 반영했습니다. 직접 수정한 ${conflictedFields.join(', ')} 항목은 덮어쓰지 않고 유지해 미반영했습니다.${cleanReply ? `\n\n${cleanReply}` : ''}`
-            : appliedFields.length > 0
-              ? `${appliedFields.join(', ')} 항목을 보고서에 반영했습니다.${cleanReply ? `\n\n${cleanReply}` : ''}`
-              : conflictedFields.length > 0
-                ? `요청 처리 중 직접 수정하신 ${conflictedFields.join(', ')} 항목을 보존하기 위해 AI 결과를 문서에 반영하지 않았습니다.${cleanReply ? `\n\n${cleanReply}` : ''}`
-                : cleanReply || '응답을 확인했습니다.';
-        const conflictMetaSuffix =
-          conflictedFields.length > 0
-            ? appliedFields.length > 0
-              ? ' · 일부 수정 유지'
-              : ' · 수정 충돌 미반영'
-            : '';
+        if (clinicalRequest && parsedForCommit && appliedFields.length > 0 && writeRequestId !== undefined) {
+          const noticeId = `wn_${crypto.randomUUID()}`;
+          setPendingWriteNotices((prev) => [
+            ...prev,
+            {
+              id: noticeId,
+              targetCaseId,
+              baseline: { title: targetCaseSnap.title, detail: targetCaseSnap.detail },
+              parsed: parsedForCommit,
+              fallbackApplied: [...appliedFields],
+              fallbackConflicted: [...conflictedFields],
+              cleanReply,
+              live,
+              medicalSources,
+              threadId,
+              writeRequestId,
+              controller,
+              fallbackMessages: latestThreadMsgs,
+            },
+          ]);
+          return;
+        }
+        const immediateOutcome = formatChatWriteOutcome({
+          appliedFields,
+          conflictedFields,
+          cleanReply,
+          providerUsed: live.data.providerUsed,
+          modelUsed: live.data.modelUsed,
+          phiMasked: live.data.phiMasked,
+        });
         commitMessagesToThread(threadId, [
           ...latestThreadMsgs,
           {
             id: `a_${Date.now()}`,
             sender: 'ai',
-            text: replyBody,
+            text: immediateOutcome.text,
             ...(medicalSources ? { medicalSources } : {}),
-            meta: `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''}${live.data.phiMasked ? ' · PHI 보호됨' : ''}${conflictMetaSuffix}`,
+            meta: immediateOutcome.meta,
           },
         ]);
         return;

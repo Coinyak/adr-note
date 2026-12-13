@@ -2412,4 +2412,130 @@ describe('useAiWorkflow H18 regression invariants', () => {
     expect(caseStore.writingNotes).toEqual(notes);
     expect(showToast).toHaveBeenCalledWith(expect.stringMatching(/상세내용.*제목|제목/));
   });
+
+  test('reconciles toast and chat reply when user edits detail after getCaseById check and before updateCaseById updater runs', async () => {
+    const aiDeferred = deferred<AdrJsonRetryResult>();
+    const callAiWithAdrJsonRetry = vi.fn(() => aiDeferred.promise);
+    const notes = [{ id: 'note_race', text: '업데이터 경합 시 메모 유지' }];
+    let caseStore = makeCase({
+      id: 'case_updater_race_partial',
+      title: '요청 시 제목',
+      detail: '요청 시 본문',
+      writingNotes: notes,
+    });
+    const updateCaseById = vi.fn((_id: string, updater: (prev: AdrCase) => AdrCase) => {
+      // User edit lands right after sendClinicalChatWithRetry's getCaseById check
+      // and right before updateCaseById's updater executes.
+      caseStore = { ...caseStore, detail: '직전에 직접 수정한 본문' };
+      caseStore = updater(caseStore);
+    });
+    const commitMessagesToThread = vi.fn();
+    const showToast = vi.fn();
+
+    const { result } = setup({
+      curCase: caseStore,
+      getCaseById: () => caseStore,
+      updateCaseById,
+      commitMessagesToThread,
+      showToast,
+      callAiWithAdrJsonRetry,
+      chatScope: 'write',
+    });
+
+    let pendingSend!: Promise<void>;
+    act(() => {
+      pendingSend = result.current.handleSendChat('보고서 제목과 상세내용을 새로 작성해줘', [], [], []);
+    });
+
+    await act(async () => {
+      aiDeferred.resolve({
+        live: {
+          ok: true,
+          data: {
+            reply: '```adr-update\n{"title":"AI 새 제목","detail":"AI 새 본문"}\n```\n완료',
+            providerUsed: 'OpenAI',
+            phiMasked: true,
+          },
+        },
+        parsed: {
+          ok: true,
+          cleanReply: '완료',
+          data: { title: 'AI 새 제목', detail: 'AI 새 본문' },
+          warnings: [],
+        },
+      });
+      await pendingSend;
+    });
+
+    expect(caseStore.title).toBe('AI 새 제목');
+    expect(caseStore.detail).toBe('직전에 직접 수정한 본문');
+    expect(caseStore.writingNotes).toEqual(notes);
+    expect(showToast).not.toHaveBeenCalledWith('A4 보고서(제목, 상세내용)에 반영했습니다.');
+    expect(showToast).toHaveBeenCalledWith('A4 보고서(제목)에 반영했고, 직접 수정한 상세내용 항목은 유지했습니다.');
+
+    const aiReply = commitMessagesToThread.mock.calls.flatMap((call) => call[1]).find((m) => m.sender === 'ai');
+    expect(aiReply?.text).not.toContain('제목, 상세내용 항목을 보고서에 반영했습니다.');
+    expect(aiReply?.text).toContain('제목 항목을 보고서에 반영했습니다.');
+    expect(aiReply?.text).toContain('상세내용');
+    expect(aiReply?.text).toMatch(/미반영|유지/);
+  });
+
+  test('reconciles toast and chat reply when all targeted fields conflict right before updateCaseById updater runs', async () => {
+    const aiDeferred = deferred<AdrJsonRetryResult>();
+    const callAiWithAdrJsonRetry = vi.fn(() => aiDeferred.promise);
+    let caseStore = makeCase({
+      id: 'case_updater_race_all',
+      title: '요청 시 제목',
+      detail: '요청 시 본문',
+    });
+    const updateCaseById = vi.fn((_id: string, updater: (prev: AdrCase) => AdrCase) => {
+      caseStore = { ...caseStore, detail: '업데이터 직전 직접 수정한 본문' };
+      caseStore = updater(caseStore);
+    });
+    const commitMessagesToThread = vi.fn();
+    const showToast = vi.fn();
+
+    const { result } = setup({
+      curCase: caseStore,
+      getCaseById: () => caseStore,
+      updateCaseById,
+      commitMessagesToThread,
+      showToast,
+      callAiWithAdrJsonRetry,
+      chatScope: 'write',
+    });
+
+    let pendingSend!: Promise<void>;
+    act(() => {
+      pendingSend = result.current.handleSendChat('보고서 본문을 새로 작성해줘', [], [], []);
+    });
+
+    await act(async () => {
+      aiDeferred.resolve({
+        live: {
+          ok: true,
+          data: {
+            reply: '```adr-update\n{"detail":"AI 새 본문"}\n```\n완료',
+            providerUsed: 'OpenAI',
+            phiMasked: true,
+          },
+        },
+        parsed: {
+          ok: true,
+          cleanReply: '완료',
+          data: { detail: 'AI 새 본문' },
+          warnings: [],
+        },
+      });
+      await pendingSend;
+    });
+
+    expect(caseStore.detail).toBe('업데이터 직전 직접 수정한 본문');
+    expect(showToast).not.toHaveBeenCalledWith(expect.stringContaining('A4 보고서'));
+    expect(showToast).toHaveBeenCalledWith('직접 수정한 상세내용 항목이 있어 AI 결과를 문서에 반영하지 않았습니다.');
+
+    const aiReply = commitMessagesToThread.mock.calls.flatMap((call) => call[1]).find((m) => m.sender === 'ai');
+    expect(aiReply?.text).toContain('직접 수정하신 상세내용');
+    expect(aiReply?.text).toContain('반영하지 않았습니다');
+  });
 });

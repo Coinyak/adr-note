@@ -55,3 +55,89 @@ export function applyChatReportWithConflictGuard(
     conflictedFields,
   };
 }
+
+/**
+ * Reconciles the intended write fields against the actual committed case after
+ * `updateCaseById` runs, so user edits arriving between `getCaseById` and the
+ * updater execution are never reported as applied.
+ */
+export function reconcileCommittedChatWrite(params: {
+  committed: AdrCase | undefined;
+  baseline: Pick<AdrCase, 'title' | 'detail'>;
+  parsed: ParsedChatReportSuccess;
+  fallbackApplied: readonly string[];
+  fallbackConflicted: readonly string[];
+}): {
+  appliedFields: string[];
+  conflictedFields: string[];
+} {
+  const { committed, baseline, parsed, fallbackApplied, fallbackConflicted } = params;
+  if (!committed) {
+    return {
+      appliedFields: [...fallbackApplied],
+      conflictedFields: [...fallbackConflicted],
+    };
+  }
+  const appliedFields: string[] = [];
+  const conflictedFields: string[] = [];
+  const classifyField = (
+    label: '제목' | '상세내용',
+    wanted: string | undefined,
+    committedValue: string,
+    baselineValue: string,
+  ) => {
+    if (!wanted) return;
+    if (fallbackConflicted.includes(label)) {
+      conflictedFields.push(label);
+      return;
+    }
+    if (!fallbackApplied.includes(label)) return;
+    if (committedValue !== wanted && committedValue !== baselineValue) {
+      conflictedFields.push(label);
+      return;
+    }
+    appliedFields.push(label);
+  };
+  classifyField('제목', parsed.data.title, committed.title, baseline.title);
+  classifyField('상세내용', parsed.data.detail, committed.detail, baseline.detail);
+  return { appliedFields, conflictedFields };
+}
+
+/** Formats consistent toast and assistant reply text for final write outcomes. */
+export function formatChatWriteOutcome(params: {
+  appliedFields: readonly string[];
+  conflictedFields: readonly string[];
+  cleanReply: string;
+  providerUsed: string;
+  modelUsed?: string;
+  phiMasked?: boolean;
+}): { toast?: string; text: string; meta: string } {
+  const { appliedFields, conflictedFields, cleanReply, providerUsed, modelUsed, phiMasked } = params;
+  const suffix = cleanReply ? `\n\n${cleanReply}` : '';
+  const baseMeta = `${providerUsed}${modelUsed ? ` (${modelUsed})` : ''}${phiMasked ? ' · PHI 보호됨' : ''}`;
+  if (appliedFields.length > 0 && conflictedFields.length > 0) {
+    return {
+      toast: `A4 보고서(${appliedFields.join(', ')})에 반영했고, 직접 수정한 ${conflictedFields.join(', ')} 항목은 유지했습니다.`,
+      text: `${appliedFields.join(', ')} 항목을 보고서에 반영했습니다. 직접 수정한 ${conflictedFields.join(', ')} 항목은 덮어쓰지 않고 유지해 미반영했습니다.${suffix}`,
+      meta: `${baseMeta} · 일부 수정 유지`,
+    };
+  }
+  if (appliedFields.length > 0) {
+    return {
+      toast: `A4 보고서(${appliedFields.join(', ')})에 반영했습니다.`,
+      text: `${appliedFields.join(', ')} 항목을 보고서에 반영했습니다.${suffix}`,
+      meta: baseMeta,
+    };
+  }
+  if (conflictedFields.length > 0) {
+    return {
+      toast: `직접 수정한 ${conflictedFields.join(', ')} 항목이 있어 AI 결과를 문서에 반영하지 않았습니다.`,
+      text: `요청 처리 중 직접 수정하신 ${conflictedFields.join(', ')} 항목을 보존하기 위해 AI 결과를 문서에 반영하지 않았습니다.${suffix}`,
+      meta: `${baseMeta} · 수정 충돌 미반영`,
+    };
+  }
+  return {
+    text: cleanReply || '응답을 확인했습니다.',
+    meta: baseMeta,
+  };
+}
