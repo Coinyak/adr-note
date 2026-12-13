@@ -35,8 +35,7 @@ export function useMascotWorkState({
   providerStatuses,
 }: UseMascotWorkStateOptions) {
   const [pendingMascotWork, setPendingMascotWork] = useState<PendingMascotWork[]>([]);
-  const pendingMascotWorkRef = useRef<PendingMascotWork[]>(pendingMascotWork);
-  pendingMascotWorkRef.current = pendingMascotWork;
+  const activeWorkRef = useRef<PendingMascotWork[]>([]);
 
   const startMascotWork = (work: MascotWork) => {
     const stage: AiStage = work.stage ?? (
@@ -58,17 +57,13 @@ export function useMascotWorkState({
       model: snapshot.model,
       effort: snapshot.effort,
     };
-    setPendingMascotWork((pending) => {
-      const next = [...pending, startedWork];
-      pendingMascotWorkRef.current = next;
-      return next;
-    });
+    const nextStarted = [...activeWorkRef.current, startedWork];
+    activeWorkRef.current = nextStarted;
+    setPendingMascotWork(nextStarted);
     return () => {
-      setPendingMascotWork((pending) => {
-        const next = pending.filter((item) => item.controller !== work.controller);
-        pendingMascotWorkRef.current = next;
-        return next;
-      });
+      const nextStopped = activeWorkRef.current.filter((item) => item.controller !== work.controller);
+      activeWorkRef.current = nextStopped;
+      setPendingMascotWork(nextStopped);
     };
   };
 
@@ -81,31 +76,31 @@ export function useMascotWorkState({
       providerStatuses,
       visibleAntigravityModels: llmConfig.visibleModels?.antigravityCli,
     });
-    setPendingMascotWork((pending) =>
-      pending.map((work) => (
-        work.controller === controller
-          ? { ...work, model: banner.model, effort: banner.effort }
-          : work
-      )),
-    );
+    const next = activeWorkRef.current.map((work) => (
+      work.controller === controller
+        ? { ...work, model: banner.model, effort: banner.effort }
+        : work
+    ));
+    activeWorkRef.current = next;
+    setPendingMascotWork(next);
   };
 
   const showReviewProgress = (controller: AbortController, message: string) => {
     if (controller.signal.aborted) return;
-    setPendingMascotWork((pending) =>
-      pending.map((work) => {
-        if (work.controller !== controller) return work;
-        const lines = work.lines || [];
-        if (lines[lines.length - 1] === message) return work;
-        return { ...work, lines: [...lines.slice(-5), message] };
-      }),
-    );
+    const next = activeWorkRef.current.map((work) => {
+      if (work.controller !== controller) return work;
+      const lines = work.lines || [];
+      if (lines[lines.length - 1] === message) return work;
+      return { ...work, lines: [...lines.slice(-5), message] };
+    });
+    activeWorkRef.current = next;
+    setPendingMascotWork(next);
   };
 
   const cancelScopedWork = (threadId: string, caseId: string): boolean => {
-    const remaining = cancelWorkForScope(pendingMascotWorkRef.current, threadId, caseId);
-    if (remaining.length === pendingMascotWorkRef.current.length) return false;
-    pendingMascotWorkRef.current = remaining;
+    const remaining = cancelWorkForScope(activeWorkRef.current, threadId, caseId);
+    if (remaining.length === activeWorkRef.current.length) return false;
+    activeWorkRef.current = remaining;
     setPendingMascotWork(remaining);
     return true;
   };

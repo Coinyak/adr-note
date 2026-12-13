@@ -432,16 +432,19 @@ export function useReviewWorkflow({
           reportProgress('요청에 따라 남은 문헌 조회를 건너뛰고 검토를 계속합니다.');
         } else {
           recordTime(queriedTargetKeys.size > 0 ? '추가 문헌 조회' : '문헌 조회', postLitStarted);
-          if (isLatestEvidenceRequest(postEvidence)) {
-            for (const failed of postEvidence.failedTargets) failedMap.set(failed.key, failed);
-            if (postEvidence.items.length > 0) {
-              const mergedEvidence =
-                preFetchAttempted && preFetchedItems.length > 0
-                  ? [...preFetchedItems, ...postEvidence.items]
-                  : postEvidence.items;
-              working = { ...working, evidence: mergedEvidence };
-              changedCount += 1;
+          const remainingKeySet = new Set(remainingTargets.map((t) => buildLiteratureTargetKey(t)));
+          for (const failed of postEvidence.failedTargets) {
+            if (isLatestEvidenceRequest(postEvidence) || remainingKeySet.has(failed.key)) {
+              failedMap.set(failed.key, failed);
             }
+          }
+          if (isLatestEvidenceRequest(postEvidence) && postEvidence.items.length > 0) {
+            const mergedEvidence =
+              preFetchAttempted && preFetchedItems.length > 0
+                ? [...preFetchedItems, ...postEvidence.items]
+                : postEvidence.items;
+            working = { ...working, evidence: mergedEvidence };
+            changedCount += 1;
           }
         }
       }

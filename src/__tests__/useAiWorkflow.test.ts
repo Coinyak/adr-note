@@ -12,6 +12,7 @@ import { isMedicalQuestion } from '../utils/medicalSources';
 import { normalizeClarificationQuestions } from '../workspace/clarification';
 import { isCloudPhiConfirmNeeded } from '../utils/phiMask';
 import { useAiWorkflow, type UseAiWorkflowOptions } from '../workspace/useAiWorkflow';
+import { useCaseWorkspace } from '../workspace/useCaseWorkspace';
 import { useChatThreads } from '../workspace/useChatThreads';
 import { usePhiGate, type AdrJsonRetryResult } from '../workspace/usePhiGate';
 
@@ -2538,6 +2539,100 @@ describe('useAiWorkflow H18 regression invariants', () => {
     const aiReply = commitMessagesToThread.mock.calls.flatMap((call) => call[1]).find((m) => m.sender === 'ai');
     expect(aiReply?.text).toContain('직접 수정하신 상세내용');
     expect(aiReply?.text).toContain('반영하지 않았습니다');
+    expect(aiReply?.text).toContain('> 완료');
+    expect(aiReply?.text).not.toContain('\n\n완료');
+  });
+
+  test('skipped conflicting AI write preserves existing workspace undo/redo history', async () => {
+    const aiDeferred = deferred<AdrJsonRetryResult>();
+    const callAiWithAdrJsonRetry = vi.fn(() => aiDeferred.promise);
+    const seedCase = makeCase({ id: 'case_undo_redo_conflict', title: '초기 제목', detail: '초기 본문' });
+    const showToast = vi.fn();
+
+    const { result } = renderHook(() => {
+      const ws = useCaseWorkspace({ autosaveOn: false, view: 'editor', showToast });
+      const curCaseIdRef = { current: ws.curCase.id };
+      const updateCaseById: UseAiWorkflowOptions['updateCaseById'] = (id, updater, pushUndo, appliedQuestionId) => {
+        if (pushUndo) {
+          // Simulate a synchronous user edit batched right before updateCaseById's updater executes.
+          ws.updateCaseById(id, (prev) => ({ ...prev, detail: 'AI 대기 중 업데이터 직전 사용자 수정' }), false);
+        }
+        ws.updateCaseById(id, updater, pushUndo, appliedQuestionId);
+      };
+      const workflow = useAiWorkflow({
+        curCase: ws.curCase,
+        curCaseIdRef,
+        getCaseById: ws.getCaseById,
+        updateCaseById,
+        policy: 'clinical',
+        reportConfig: makeConfig(),
+        userRefs: [],
+        pathBCases: [],
+        customDict: [],
+        llmConfig: baseLlmConfig,
+        providerStatuses: [],
+        latestSettingsRef: { current: { writingSettings: DEFAULT_WRITING_SETTINGS, reportConfig: makeConfig() } },
+        writingSettings: DEFAULT_WRITING_SETTINGS,
+        fetchEvidenceForCase: vi.fn(async () => ({ items: [], caseId: ws.curCase.id, requestId: 0, queriedKeys: [], failedTargets: [] })),
+        isLatestEvidenceRequest: () => true,
+        chatThreadsRef: { current: [{ id: 't_undo', caseId: seedCase.id, title: '대화', updatedAt: '', messages: [] }] },
+        activeThreadIdRef: { current: 't_undo' },
+        messages: [],
+        commitMessagesToThread: vi.fn(),
+        activateThread: vi.fn(),
+        pendingChoicePayloadsRef: { current: new Map() },
+        reportScopedRulesRef: { current: {} },
+        setReportScopedRules: vi.fn(),
+        callAiWithAdrJsonRetry,
+        sendChatRequest: vi.fn(),
+        requestPhiConfirmationIfNeeded: vi.fn(async () => ({ proceed: true, extraMaskTerms: [] })),
+        evaluationWorkSeq: { current: 0 },
+        trackBackgroundWork: async (work) => work(),
+        applyCaseCausalityFromFacts: async (target) => target,
+        curStep: 1,
+        chatScope: 'write',
+        changeStep: vi.fn(),
+        setPendingStepConfirm: vi.fn(),
+        updateReportConfig: vi.fn(),
+        showToast,
+      });
+      return { ws, workflow };
+    });
+
+    act(() => {
+      result.current.ws.replaceCasesLocal([seedCase]);
+      result.current.ws.setCurCaseId(seedCase.id);
+    });
+    act(() => {
+      result.current.ws.updateCaseById(seedCase.id, (prev) => ({ ...prev, detail: '이전 편집 1' }), true);
+    });
+    act(() => {
+      result.current.ws.updateCaseById(seedCase.id, (prev) => ({ ...prev, detail: '다시실행 대상 편집 2' }), true);
+    });
+    act(() => {
+      result.current.ws.onUndo();
+    });
+    expect(result.current.ws.curCase.detail).toBe('이전 편집 1');
+
+    let pendingSend!: Promise<void>;
+    act(() => {
+      pendingSend = result.current.workflow.handleSendChat('본문만 새로 작성해줘', [], [], []);
+    });
+
+    await act(async () => {
+      aiDeferred.resolve({
+        live: { ok: true, data: { reply: 'ok', providerUsed: 'OpenAI', phiMasked: false } } as unknown as AdrJsonRetryResult['live'],
+        parsed: { ok: true as const, cleanReply: '완료', data: { detail: 'AI 덮어쓰기 시도' }, warnings: [] },
+      });
+      await pendingSend;
+    });
+
+    expect(result.current.ws.curCase.detail).toBe('AI 대기 중 업데이터 직전 사용자 수정');
+    act(() => {
+      result.current.ws.onRedo();
+    });
+    expect(result.current.ws.curCase.detail).toBe('다시실행 대상 편집 2');
+    expect(showToast).not.toHaveBeenCalledWith('다시 실행할 항목이 없습니다.');
   });
 
   test('prioritizes phiCancelled via real usePhiGate when 2nd confirmation on empty-detail retry is rejected', async () => {
@@ -2860,15 +2955,15 @@ describe('useAiWorkflow H18 regression invariants', () => {
           items: [{ role: '의심약', status: 'matched', quote: 'stale', sourceLabel: 'OpenFDA', url: 'https://example.invalid', drug: '합성약 A' }],
           caseId: caseLit.id,
           requestId: 1,
-          queriedKeys: ['drug:합성약 a'],
-          failedTargets: [{ key: 'drug:합성약 a', drugQuery: '합성약 A', displayDrug: '합성약 A', reactionHint: '발진' }],
+          queriedKeys: ['합성약 a::'],
+          failedTargets: [{ key: '합성약 a::', drugQuery: '합성약 A', displayDrug: '합성약 A', reactionHint: '발진' }],
         };
       }
       return {
         items: [{ role: '의심약', status: 'matched', quote: 'fresh', sourceLabel: 'OpenFDA', url: 'https://example.invalid/fresh', drug: '합성약 A' }],
         caseId: caseLit.id,
         requestId: 2,
-        queriedKeys: ['drug:합성약 a'],
+        queriedKeys: ['합성약 a::'],
         failedTargets: [],
       };
     });
@@ -2889,5 +2984,44 @@ describe('useAiWorkflow H18 regression invariants', () => {
 
     expect(fetchEvidenceForCase).toHaveBeenCalledTimes(2);
     expect(fetchEvidenceForCase.mock.calls[1][3]).toBeUndefined();
+  });
+
+  test('keeps failedTargets from invalidated post-evidence for retry when still needed', async () => {
+    const casePostFail = makeCase({
+      id: 'case_post_fail_retry',
+      suspectRows: [{
+        drug: '합성약 B', kpicQuery: '', dose: '1', doseNote: '', freq: '', interval: '',
+        startDate: '2026-11-01', endDate: '', indication: '', meddraCode: '', action: '투여중지', rechallenge: '', lot: '',
+      }],
+      adrRows: [{
+        term: '두드러기', meddra: '', startDate: '2026-11-02', endDate: '', timeNote: '',
+        outcome: '회복중', sae: '비중대', action: '',
+      }],
+    });
+    const fetchEvidenceForCase = vi.fn(async () => ({
+      items: [{ role: '의심약', status: 'matched', quote: 'stale', sourceLabel: 'OpenFDA', url: 'https://example.invalid', drug: '합성약 B' }],
+      caseId: casePostFail.id,
+      requestId: 1,
+      queriedKeys: [],
+      failedTargets: [{ key: '합성약 b::', drugQuery: '합성약 B', displayDrug: '합성약 B', reactionHint: '두드러기' }],
+    }));
+    const { result } = setup({
+      curCase: casePostFail,
+      fetchEvidenceForCase,
+      isLatestEvidenceRequest: () => false,
+      callAiWithAdrJsonRetry: vi.fn(async () => ({
+        live: { ok: true, data: { reply: '```adr-update\n{}\n```', providerUsed: 'stub', phiMasked: false } } as unknown as AdrJsonRetryResult['live'],
+        parsed: { ok: true as const, cleanReply: '검토 완료', data: {}, warnings: [] },
+      })),
+    });
+
+    let reviewRes!: Awaited<ReturnType<typeof result.current.runReview>>;
+    await act(async () => {
+      reviewRes = await result.current.runReview({ userPrompt: '리뷰' });
+    });
+
+    expect(reviewRes.failedTargets).toEqual([
+      expect.objectContaining({ key: '합성약 b::' }),
+    ]);
   });
 });

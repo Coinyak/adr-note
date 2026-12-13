@@ -103,6 +103,16 @@ export function reconcileCommittedChatWrite(params: {
   return { appliedFields, conflictedFields };
 }
 
+function formatConflictModelQuote(cleanReply: string): string {
+  const trimmed = cleanReply.trim();
+  if (!trimmed) return '';
+  const quoted = trimmed
+    .split(/\r?\n/)
+    .map((line) => (line.trim() ? `> ${line}` : '>'))
+    .join('\n');
+  return `\n\n**[모델 원문 응답 (직접 수정 충돌 항목 미반영)]**\n${quoted}`;
+}
+
 /** Formats consistent toast and assistant reply text for final write outcomes. */
 export function formatChatWriteOutcome(params: {
   appliedFields: readonly string[];
@@ -118,7 +128,7 @@ export function formatChatWriteOutcome(params: {
   if (appliedFields.length > 0 && conflictedFields.length > 0) {
     return {
       toast: `A4 보고서(${appliedFields.join(', ')})에 반영했고, 직접 수정한 ${conflictedFields.join(', ')} 항목은 유지했습니다.`,
-      text: `${appliedFields.join(', ')} 항목을 보고서에 반영했습니다. 직접 수정한 ${conflictedFields.join(', ')} 항목은 덮어쓰지 않고 유지해 미반영했습니다.${suffix}`,
+      text: `${appliedFields.join(', ')} 항목을 보고서에 반영했습니다. 직접 수정한 ${conflictedFields.join(', ')} 항목은 덮어쓰지 않고 유지해 미반영했습니다.${formatConflictModelQuote(cleanReply)}`,
       meta: `${baseMeta} · 일부 수정 유지`,
     };
   }
@@ -132,7 +142,7 @@ export function formatChatWriteOutcome(params: {
   if (conflictedFields.length > 0) {
     return {
       toast: `직접 수정한 ${conflictedFields.join(', ')} 항목이 있어 AI 결과를 문서에 반영하지 않았습니다.`,
-      text: `요청 처리 중 직접 수정하신 ${conflictedFields.join(', ')} 항목을 보존하기 위해 AI 결과를 문서에 반영하지 않았습니다.${suffix}`,
+      text: `요청 처리 중 직접 수정하신 ${conflictedFields.join(', ')} 항목을 보존하기 위해 AI 결과를 문서에 반영하지 않았습니다.${formatConflictModelQuote(cleanReply)}`,
       meta: `${baseMeta} · 수정 충돌 미반영`,
     };
   }
