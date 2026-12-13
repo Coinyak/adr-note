@@ -12,13 +12,24 @@ interface CaseWorkspaceOptions {
   showToast: (message: string) => void;
 }
 
+interface DirtyEntry {
+  id: string;
+  seq: number;
+}
+
+// One pending entry per document keeps every unsaved id even when React batches many
+// updates; the latest seq marks the write that still has to be read by the layout effect.
+function queueDirtyWrite(queue: DirtyEntry[], id: string, seq: number): DirtyEntry[] {
+  return [...queue.filter((entry) => entry.id !== id), { id, seq }];
+}
+
 export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceOptions) {
   const [history, setHistory] = useState<{
     cases: AdrCase[];
     undoByCase: Record<string, AdrCase[]>;
     redoByCase: Record<string, AdrCase[]>;
     dirtySeq: number;
-    dirtyQueue: Array<{ id: string; seq: number }>;
+    dirtyQueue: DirtyEntry[];
   }>({
     cases: [],
     undoByCase: {},
@@ -38,7 +49,15 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
         pendingSaveIdsRef.current.add(entry.id);
       }
     }
-    processedDirtySeqRef.current = history.dirtySeq;
+    const processedSeq = history.dirtySeq;
+    processedDirtySeqRef.current = processedSeq;
+    // Drop the entries this pass consumed. The updater stays pure: it filters against the
+    // committed seq and keeps writes enqueued after that commit.
+    setHistory((prev) => {
+      const remaining = prev.dirtyQueue.filter((entry) => entry.seq > processedSeq);
+      if (remaining.length === prev.dirtyQueue.length) return prev;
+      return { ...prev, dirtyQueue: remaining };
+    });
   }, [history.dirtySeq, history.dirtyQueue]);
   const [saveFailures, setSaveFailures] = useState<string[]>([]);
   const saveFailuresRef = useRef(new Set<string>());
@@ -235,7 +254,7 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
           ? { ...prev.redoByCase, [targetId]: [] }
           : prev.redoByCase,
         dirtySeq: nextSeq,
-        dirtyQueue: [...prev.dirtyQueue.slice(-19), { id: targetId, seq: nextSeq }],
+        dirtyQueue: queueDirtyWrite(prev.dirtyQueue, targetId, nextSeq),
       };
     });
   };
@@ -348,7 +367,7 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
         undoByCase: { ...prev.undoByCase, [targetId]: stack.slice(0, -1) },
         redoByCase: { ...prev.redoByCase, [targetId]: [...(prev.redoByCase[targetId] || []), current] },
         dirtySeq: nextSeq,
-        dirtyQueue: [...prev.dirtyQueue.slice(-19), { id: targetId, seq: nextSeq }],
+        dirtyQueue: queueDirtyWrite(prev.dirtyQueue, targetId, nextSeq),
       };
     });
   };
@@ -366,7 +385,7 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
         undoByCase: { ...prev.undoByCase, [targetId]: [...(prev.undoByCase[targetId] || []), current] },
         redoByCase: { ...prev.redoByCase, [targetId]: stack.slice(0, -1) },
         dirtySeq: nextSeq,
-        dirtyQueue: [...prev.dirtyQueue.slice(-19), { id: targetId, seq: nextSeq }],
+        dirtyQueue: queueDirtyWrite(prev.dirtyQueue, targetId, nextSeq),
       };
     });
   };
