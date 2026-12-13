@@ -67,7 +67,8 @@ test('A4 메모만 있는 보고서는 목록과 예시 사례를 거쳐도 보�
     expect(screen.getByTestId('home-doc-count')).toHaveTextContent('1건');
 
     fireEvent.click(screen.getByRole('button', { name: '예시 사례 불러오기' }));
-    fireEvent.click(screen.getByText('새 보고서', { exact: true }));
+    const homeGrid = screen.getByTestId('home-library').querySelector('.home-grid') as HTMLElement;
+    fireEvent.click(within(homeGrid).getByText('새 보고서', { exact: true }));
     expect(screen.getByRole('textbox', { name: '메모 1' })).toHaveValue('메모로 시작한 합성 보고서');
   });
 
@@ -96,7 +97,8 @@ test('keeps a written draft compact and reopens a text-only draft saved before l
       expect(body).toHaveTextContent('가');
 
       fireEvent.click(screen.getByRole('button', { name: '문서 목록' }));
-      expect(screen.getByText('가')).toBeInTheDocument();
+      const homeGrid = screen.getByTestId('home-library').querySelector('.home-grid') as HTMLElement;
+      expect(within(homeGrid).getByText('가')).toBeInTheDocument();
       fireEvent.click(screen.getByTestId('doc-card-blank_legacy').querySelector('.doc-card-open')!);
       expect(container.querySelector('#a4Sheet')).toHaveClass('blank-mode', 'hide-meta', 'hide-opinion');
       expect(container.querySelector('[data-asec="detail"] .a4-editor')).toHaveTextContent('이전 초안');
@@ -146,7 +148,8 @@ test('inserts editable patient information sets and preserves values when switch
         expect(saved.meta.find((field: { k: string }) => field.k === '추가 메모')?.v).toBe('');
       });
       fireEvent.click(screen.getByRole('button', { name: '문서 목록' }));
-      fireEvent.click(screen.getByText('새 보고서', { exact: true }));
+      const homeGrid = screen.getByTestId('home-library').querySelector('.home-grid') as HTMLElement;
+      fireEvent.click(within(homeGrid).getByText('새 보고서', { exact: true }));
       expect(screen.getByRole('textbox', { name: '진료과' })).toHaveValue('합성 진료과');
     } finally {
       saveCase.mockRestore();

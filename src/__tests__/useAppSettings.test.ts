@@ -310,7 +310,7 @@ describe('useAppSettings', () => {
     }));
 
     act(() => result.current.setTheme('sage'));
-    expect(document.documentElement.getAttribute('data-theme')).toBe('sage');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('clean');
   });
 
   test('debounces URL changes and probes immediately when enabled providers change', async () => {
@@ -513,7 +513,7 @@ describe('useAppSettings', () => {
 
     expect(saveSettings).toHaveBeenLastCalledWith(expect.objectContaining({
       uiSettings: { aiAuraStyle: 'shards', aiAuraIntensity: 'vivid' },
-      theme: 'sage',
+      theme: 'clean',
     }));
     unmount();
 
@@ -549,7 +549,7 @@ describe('useAppSettings', () => {
       aiAuraStyle: 'wave',
       aiAuraIntensity: 'vivid',
     });
-    expect(reloaded.result.current.theme).toBe('warm');
-    expect(document.documentElement.getAttribute('data-theme')).toBe('warm');
+    expect(reloaded.result.current.theme).toBe('clean');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('clean');
   });
 });

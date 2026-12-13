@@ -22,6 +22,7 @@ import { HomeLibrary } from './components/HomeLibrary';
 import { Modals, type SettingsMode, type SettingsTab } from './components/Modals';
 import { PatientInfoSets } from './components/PatientInfoSets';
 import { PhiConfirmModal } from './components/PhiConfirmModal';
+import { PrismIntro, readIntroSeenSafe, shouldPlayPrismIntro } from './components/PrismIntro';
 import { RightPanel } from './components/RightPanel';
 import { TopHeader } from './components/TopHeader';
 import { createBlankCase, DEFAULT_REPORT_CONFIG, SAMPLE_CASES } from './data/seedCases';
@@ -33,6 +34,7 @@ import './styles/app.css';
 import './styles/settings.css';
 import './styles/library.css';
 import './styles/review.css';
+import './styles/glass.css';
 import type {
   AdrCase,
   ChatFieldJump,
@@ -91,6 +93,8 @@ export const App: React.FC = () => {
   const [policy, setPolicy] = useState<PolicyMode>('clinical');
   const [reportConfig, setReportConfig] = useState<ReportConfig>(DEFAULT_REPORT_CONFIG);
   const [toastMsg, showToast] = useTransientValue<string>('', 2600);
+  const [showPrismIntro, setShowPrismIntro] = useState(false);
+  const [pendingOnboardingAfterIntro, setPendingOnboardingAfterIntro] = useState(false);
 
   const {
     theme, setTheme,
@@ -191,7 +195,19 @@ export const App: React.FC = () => {
         if (!saved.savedSettings?.llmConfig) {
           probeInitialProviders(() => cancelled);
         }
-        if (shouldOpenOnboarding) {
+        const reducedMotion =
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const playIntro = shouldPlayPrismIntro({
+          introSeen: readIntroSeenSafe(),
+          onboardingDone: !shouldOpenOnboarding,
+          hasSavedCases: Boolean(savedJsons && savedJsons.length > 0),
+          reducedMotion,
+        });
+        if (playIntro) {
+          setPendingOnboardingAfterIntro(shouldOpenOnboarding);
+          setShowPrismIntro(true);
+        } else if (shouldOpenOnboarding) {
           setSettingsMode('card');
           setActiveModal((prev) => prev ?? 'settings');
         }
@@ -1520,16 +1536,80 @@ export const App: React.FC = () => {
         </>
       )}
 
-      {reviewGate && reviewGate.caseId === curCase.id && (
-        <div className="modal-backdrop open" role="presentation">
-          <div className="modal modal-body" role="dialog" aria-modal="true" aria-label="리뷰 전 확인">
-            <EditQuestionsCard bare evidence={curCase.evidence} progress={(() => { const open = reviewOpenQuestions(normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions)); return open.length ? { current: Math.max(1, reviewGate.questions.findIndex(q => q.id === open[0].id) + 1), total: reviewGate.questions.length } : undefined; })()} items={reviewOpenQuestions(normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions)).slice(0, 1)} editBusy={editBusy} onAnswerEditQuestion={handleAnswerEditQuestion} onApplyAnswer={handleApplyAnswer} />
-            <button type="button" aria-label="확인 창 닫기" onClick={cancelReviewGate}>×</button>
-            <button type="button" onClick={() => { cancelReviewGate(); setRightOpen(true); }}>질문 확인하기</button>
-            <button type="button" onClick={() => { resolveReviewGate(true); }}>{normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions).some(q => q.status === 'open' || q.status === 'reopened' || q.status === 'deferred') ? '미확인 상태로 리뷰' : '확인 후 리뷰'}</button>
-          </div>
-        </div>
+      {view === 'home' && showPrismIntro && (
+        <PrismIntro
+          onComplete={() => {
+            setShowPrismIntro(false);
+            if (pendingOnboardingAfterIntro) {
+              setPendingOnboardingAfterIntro(false);
+              setSettingsMode('card');
+              setActiveModal((prev) => prev ?? 'settings');
+            }
+          }}
+        />
       )}
+
+      {reviewGate && reviewGate.caseId === curCase.id && (() => {
+        const allNormalized = normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions);
+        const openQs = reviewOpenQuestions(allNormalized);
+        const deferredCount = allNormalized.filter((q) => q.status === 'deferred').length;
+        const hasUnresolved = allNormalized.some(
+          (q) => q.status === 'open' || q.status === 'reopened' || q.status === 'deferred',
+        );
+        return (
+          <div className="modal-backdrop open" role="presentation">
+            <div className="modal review-gate-modal" role="dialog" aria-modal="true" aria-label="리뷰 전 확인">
+              <div className="modal-head">
+                <h3>리뷰 전 확인</h3>
+                <button type="button" className="icon-xs" aria-label="확인 창 닫기" onClick={cancelReviewGate}>×</button>
+              </div>
+              <div className="modal-body">
+                {openQs.length > 0 ? (
+                  <EditQuestionsCard
+                    bare
+                    evidence={curCase.evidence}
+                    progress={{
+                      current: Math.max(1, reviewGate.questions.findIndex((q) => q.id === openQs[0].id) + 1),
+                      total: reviewGate.questions.length,
+                    }}
+                    items={openQs.slice(0, 1)}
+                    editBusy={editBusy}
+                    onAnswerEditQuestion={handleAnswerEditQuestion}
+                    onApplyAnswer={handleApplyAnswer}
+                  />
+                ) : (
+                  <div className="review-gate-summary">
+                    <strong>
+                      {deferredCount > 0 ? `보류한 질문 ${deferredCount}건이 있습니다.` : '남은 질문이 없습니다.'}
+                    </strong>
+                    <p>
+                      {deferredCount > 0
+                        ? '보류한 질문을 확인하거나 미확인 상태로 리뷰를 진행할 수 있습니다.'
+                        : '현재 근거를 바탕으로 리뷰를 시작할 수 있습니다.'}
+                    </p>
+                  </div>
+                )}
+              </div>
+              <div className="review-gate-foot">
+                <button
+                  type="button"
+                  className="btn-ghost-sm"
+                  onClick={() => { cancelReviewGate(); setRightOpen(true); }}
+                >
+                  질문 확인하기
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary-sm"
+                  onClick={() => { resolveReviewGate(true); }}
+                >
+                  {hasUnresolved ? '미확인 상태로 리뷰' : '확인 후 리뷰'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
       {availableUpdate && <UpdatePrompt update={availableUpdate} ready={workspaceLoaded} workInProgress={pendingMascotWork.length > 0 || backgroundWork > 0}
         onClose={() => setAvailableUpdate(null)} beforeInstall={async () => {
           await flushPendingSaves();

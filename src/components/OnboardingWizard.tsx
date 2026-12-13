@@ -118,7 +118,7 @@ const API_GUIDES: Array<{
 export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   onClose,
   onFinish,
-  onSkipAll,
+  onSkipAll: _onSkipAll,
   onSwitchToDetailed,
   llmConfig,
   setLlmConfig,
@@ -218,9 +218,6 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
               자세한 설정
             </button>
           )}
-          <button type="button" className="util-link-btn" onClick={onSkipAll}>
-            건너뛰기
-          </button>
           <button type="button" className="icon-xs" aria-label="초기 세팅 닫기" onClick={onClose}>
             ✕
           </button>
@@ -624,13 +621,6 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
               ← 이전
             </button>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <button
-                type="button"
-                className="util-link-btn"
-                onClick={() => (step < STEP_KICKERS.length - 1 ? goStep(step + 1) : onSkipAll())}
-              >
-                이 단계 건너뛰기
-              </button>
               {step < STEP_KICKERS.length - 1 ? (
                 <button type="button" className="onb-btn-next" onClick={() => goStep(step + 1)}>
                   다음 →

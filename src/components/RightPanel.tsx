@@ -926,11 +926,39 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               onAnswerEditQuestion={onAnswerEditQuestion}
               onApplyAnswer={onApplyAnswer}
             />
-            <div className="card">
-              {curCase.clarificationEnding?.basis === clarificationBasis(curCase) ? <strong>{curCase.clarificationEnding.status === 'verified' ? '확인 완료' : '미확인 항목을 남기고 종료'}</strong> : <strong>확인 상태 검토 필요</strong>}
-              {reviewClarificationGaps(curCase).length > 0 && <ul>{reviewClarificationGaps(curCase).map((gap, i) => <li key={i}>{gap}</li>)}</ul>}
-              <button type="button" className="btn-xs" onClick={onFinishClarifications}>{reviewClarificationGaps(curCase).length ? '미확인 항목을 남기고 종료' : '확인 완료'}</button>
-            </div>
+            {(() => {
+              const gaps = reviewClarificationGaps(curCase);
+              const synced = curCase.clarificationEnding?.basis === clarificationBasis(curCase);
+              const verified = synced && curCase.clarificationEnding?.status === 'verified';
+              const heading = synced
+                ? (verified ? '확인 완료' : '미확인 항목을 남기고 종료')
+                : '확인 상태 검토 필요';
+              const pill = synced ? (verified ? '완료' : '미확인 남김') : '미완료';
+              const tone = verified ? 'ok' : 'warn';
+              return (
+                <div className="card clarification-status-card">
+                  <div className="card-head">
+                    <div className="card-title">
+                      <span className={`dot-ind ${tone === 'ok' ? 'green' : 'amber'}`} />
+                      <span>{heading}</span>
+                    </div>
+                    <span className={`clarification-status-pill is-${tone}`}>{pill}</span>
+                  </div>
+                  {gaps.length > 0 ? (
+                    <ul className="clarification-gap-list">
+                      {gaps.map((gap, i) => <li key={i}>{gap}</li>)}
+                    </ul>
+                  ) : (
+                    <p className="clarification-empty-note">남은 미확인 질문이 없습니다.</p>
+                  )}
+                  <div className="clarification-status-foot">
+                    <button type="button" className="btn-ghost-sm" onClick={onFinishClarifications}>
+                      {gaps.length ? '미확인 항목을 남기고 종료' : '확인 완료'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
             {reviewError && (
               <div className="card" style={{ borderColor: 'var(--red)', background: 'var(--red-bg)' }}>
                 <div style={{ fontSize: 11.5, color: 'var(--red)', fontWeight: 600, marginBottom: 6 }}>

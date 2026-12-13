@@ -56,8 +56,9 @@ describe('aiEffects', () => {
     expect(normalizeUiSettings({ aiAuraStyle: 'unknown' as never, aiAuraIntensity: 'bad' as never })).toEqual(
       DEFAULT_UI_SETTINGS,
     );
-    expect(normalizeDeskTheme('warm')).toBe('warm');
-    expect(normalizeDeskTheme('sage')).toBe('sage');
+    expect(normalizeDeskTheme('clean')).toBe('clean');
+    expect(normalizeDeskTheme('warm')).toBe('clean');
+    expect(normalizeDeskTheme('sage')).toBe('clean');
     expect(normalizeDeskTheme('invalid')).toBeNull();
   });
 
@@ -90,17 +91,16 @@ describe('aiEffects', () => {
     }
   });
 
-  test('UiUxSettingsTab switches styles, intensity, and desk theme', () => {
+  test('UiUxSettingsTab switches styles and intensity under single Glass theme', () => {
     const onChangeUiSettings = vi.fn();
-    const onChangeTheme = vi.fn();
     const { rerender } = render(
       <UiUxSettingsTab
         uiSettings={DEFAULT_UI_SETTINGS}
         onChangeUiSettings={onChangeUiSettings}
-        theme="clean"
-        onChangeTheme={onChangeTheme}
       />,
     );
+
+    expect(screen.queryByRole('radiogroup', { name: '화면 배경 톤' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('radio', { name: /3D 프리즘 파편/ }));
     expect(onChangeUiSettings).toHaveBeenCalledWith({
@@ -114,15 +114,10 @@ describe('aiEffects', () => {
       aiAuraIntensity: 'vivid',
     });
 
-    fireEvent.click(screen.getByRole('radio', { name: '따뜻한 종이' }));
-    expect(onChangeTheme).toHaveBeenCalledWith('warm');
-
     rerender(
       <UiUxSettingsTab
         uiSettings={{ aiAuraStyle: 'off', aiAuraIntensity: 'subtle' }}
         onChangeUiSettings={onChangeUiSettings}
-        theme="warm"
-        onChangeTheme={onChangeTheme}
       />,
     );
     expect(screen.getByRole('radio', { name: '선명함' })).toBeDisabled();
@@ -131,13 +126,10 @@ describe('aiEffects', () => {
 
   test('UiUxSettingsTab supports arrow-key navigation in radiogroups', () => {
     const onChangeUiSettings = vi.fn();
-    const onChangeTheme = vi.fn();
     render(
       <UiUxSettingsTab
         uiSettings={DEFAULT_UI_SETTINGS}
         onChangeUiSettings={onChangeUiSettings}
-        theme="clean"
-        onChangeTheme={onChangeTheme}
       />,
     );
 
@@ -150,10 +142,6 @@ describe('aiEffects', () => {
       aiAuraStyle: 'shards',
       aiAuraIntensity: 'subtle',
     });
-
-    const cleanTheme = screen.getByRole('radio', { name: '깔끔' });
-    fireEvent.keyDown(cleanTheme, { key: 'ArrowLeft' });
-    expect(onChangeTheme).toHaveBeenCalledWith('sage');
   });
 
   test('A4AiAura renders only when active and style is not off', () => {
