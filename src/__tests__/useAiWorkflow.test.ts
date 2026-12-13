@@ -5,7 +5,7 @@ import * as tauriLiterature from '../services/tauri/literature';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 
-import type { AdrCase, ChatScope, ChatThread, LlmConfig, PolicyMode, ReportConfig } from '../types/adr';
+import type { AdrCase, ChatThread, LlmConfig, PolicyMode, ReportConfig } from '../types/adr';
 import { DEFAULT_WRITING_SETTINGS } from '../utils/a4Writing';
 import { isChatOnlyRequest } from '../domain/chatActions';
 import { isMedicalQuestion } from '../utils/medicalSources';
@@ -764,14 +764,21 @@ describe('useAiWorkflow', () => {
     });
   });
 
-  test('does not update the case when the chat request is aborted during causality evaluation', async () => {
+  test('does not update the case when a review-mode chat request is aborted during causality evaluation', async () => {
     const ai = deferred<AdrJsonRetryResult>();
     const applied = deferred<AdrCase>();
-    const apply = vi.fn(() => applied.promise);
+    let targetAtCausality: AdrCase | undefined;
+    const apply = vi.fn((target: AdrCase) => {
+      targetAtCausality = target;
+      return applied.promise;
+    });
+    const auditCitations = vi.spyOn(tauriLiterature, 'auditCitationsSafe').mockResolvedValue([]);
+    const commitMessagesToThread = vi.fn();
     const { result, curCase, updateCaseById } = setup({
-      chatScope: 'other' as unknown as ChatScope,
+      chatScope: 'review',
       callAiWithAdrJsonRetry: vi.fn(() => ai.promise),
       applyCaseCausalityFromFacts: apply,
+      commitMessagesToThread,
     });
 
     let run!: Promise<void>;
@@ -779,24 +786,36 @@ describe('useAiWorkflow', () => {
 
     await act(async () => {
       ai.resolve({
-        live: { ok: true, data: { reply: '', providerUsed: 'stub', phiMasked: false } } as unknown as AdrJsonRetryResult['live'],
-        parsed: { ok: true, cleanReply: '', data: {}, warnings: [] } as unknown as AdrJsonRetryResult['parsed'],
+        live: { ok: true, data: { reply: '검토 완료', providerUsed: 'stub', phiMasked: false } } as unknown as AdrJsonRetryResult['live'],
+        parsed: {
+          ok: true,
+          cleanReply: '검토 완료',
+          data: { opinion: '합성 검토의견입니다. (PMID: 12345678)' },
+          warnings: [],
+        } as unknown as AdrJsonRetryResult['parsed'],
       });
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(apply).toHaveBeenCalled();
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(targetAtCausality?.opinion).toContain('PMID: 12345678');
 
-    const work = result.current.pendingMascotWork.find((item) => 'threadId' in item);
+    const work = result.current.pendingMascotWork.find((item) => 'threadId' in item && item.activity === 'review');
     expect(work).toBeDefined();
-    act(() => work!.controller.abort());
+    act(() => result.current.cancelAllWork());
+    expect(work!.controller.signal.aborted).toBe(true);
+    expect(result.current.pendingMascotWork).toHaveLength(0);
 
     await act(async () => {
-      applied.resolve(curCase);
+      applied.resolve(targetAtCausality ?? curCase);
       await run;
     });
 
+    expect(auditCitations).not.toHaveBeenCalled();
     expect(updateCaseById).not.toHaveBeenCalled();
+    expect(result.current.reviewBusy).toBe(false);
+    const committed = commitMessagesToThread.mock.calls.flatMap((call) => call[1] as Array<{ sender: string }>);
+    expect(committed.filter((msg) => msg.sender === 'ai')).toHaveLength(0);
   });
 
   test('multi-line MedDRA lookup on a blank write report answers locally without LLM, literature fetch, or A4 edits', async () => {

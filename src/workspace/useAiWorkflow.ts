@@ -121,7 +121,7 @@ import type {
   SendChatRequestOptions,
 } from './usePhiGate';
 import { generateWritingDraft } from './writingDraft';
-import { finalizeChatReport, shouldRetryEmptyDetail } from './ai/chatResult';
+import { shouldRetryEmptyDetail } from './ai/chatResult';
 
 type MascotWork = { activity: MascotActivity; controller: AbortController; lines?: string[]; stage?: AiStage; hasImages?: boolean } &
   ({ threadId: string; caseId?: string } | { caseId: string });
@@ -679,6 +679,8 @@ export function useAiWorkflow({
         recomputePairs: !hasNewAiPairs,
         onProgress: reportProgress,
       });
+      if (signal.aborted) return { ok: false, summary: '작업을 중단했습니다.', meta: '중단됨', error: '작업을 중단했습니다.' };
+      if (!isLatestReviewRequest()) return supersededResult();
       recordTime('규칙 판정', ruleStarted);
       for (const pair of working.evalSummary.pairEvals || []) {
         // AI가 등록명의 일부만 돌려주거나 반대로 더 긴 표기를 돌려줘도 같은 쌍으로 본다.
@@ -1466,7 +1468,7 @@ export function useAiWorkflow({
           }
           cleanReply = parsed.cleanReply;
           let reportSource = getCaseById(targetCaseId) || targetCaseSnap;
-          let report = prepareChatReport(reportSource, effectiveScope, parsed);
+          let report = prepareChatReport(reportSource, parsed);
           // 쓰기에서 본문(detail) 없이 채팅 답변만 돌아오면 문서는 빈 채로 "완료"처럼 보인다.
           // 한 번만 자동 재요청하고, 그래도 비면 명시적으로 미반영을 알린다.
           if (shouldRetryEmptyDetail({
@@ -1497,10 +1499,10 @@ export function useAiWorkflow({
               parsed = retry.parsed;
               cleanReply = retry.parsed.cleanReply;
               reportSource = getCaseById(targetCaseId) || targetCaseSnap;
-              report = prepareChatReport(reportSource, effectiveScope, parsed);
+              report = prepareChatReport(reportSource, parsed);
             }
           }
-          let workingCase = report.working;
+          const workingCase = report.working;
           appliedFields.push(...report.appliedFields);
           if (shouldRetryEmptyDetail({
             scope: effectiveScope,
@@ -1522,16 +1524,6 @@ export function useAiWorkflow({
             showToast('AI 응답에 보고서 본문이 없어 문서에 반영되지 않았습니다.');
             return;
           }
-          const finalized = await finalizeChatReport({
-            working: workingCase,
-            scope: effectiveScope,
-            policy,
-            signal: controller.signal,
-            applyCausality: applyCaseCausalityFromFacts,
-            hasCausalityPairs: Boolean(parsed.data.causality?.pairs?.length),
-          });
-          if (finalized.aborted) return;
-          workingCase = finalized.working;
           updateCaseById(targetCaseId, (current) => ({ ...workingCase, writingNotes: current.writingNotes }), true);
 
           if (appliedFields.length > 0) {

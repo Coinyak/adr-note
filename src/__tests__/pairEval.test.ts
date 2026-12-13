@@ -1,10 +1,17 @@
-import { describe, expect, test } from 'vitest';
+import { act, cleanup, renderHook } from '@testing-library/react';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { ParseAdrUpdateResult } from '../domain/adrUpdate';
-import { prepareChatReport } from '../workspace/chatReport';
+import { DEFAULT_WRITING_SETTINGS } from '../utils/a4Writing';
 import { applyReviewResponse } from '../workspace/reviewResult';
+import { useAiWorkflow } from '../workspace/useAiWorkflow';
 import { buildPairEvalsForCase, drugNameMatches } from '../workspace/pairEvaluation';
-import { createBlankCase } from '../data/seedCases';
-import type { AdrCase, AdrRow, ConcomRow, PairEval, SuspectRow } from '../types/adr';
+import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
+import type { AdrCase, AdrRow, ChatThread, ConcomRow, LlmConfig, PairEval, SuspectRow } from '../types/adr';
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 function adrRow(over: Partial<AdrRow>): AdrRow {
   return {
@@ -446,9 +453,79 @@ test.each(['review', 'chat'] as const)('%s keeps the manual checklist for the ma
   const response: Extract<ParseAdrUpdateResult, { ok: true }> = {
     ok: true, data: { causality: { pairs: [aiPair] } }, cleanReply: '', warnings: [],
   };
-  const { working } = flow === 'review'
-    ? applyReviewResponse(source, response)
-    : prepareChatReport(source, 'review', response);
+  let working: AdrCase;
+  if (flow === 'review') {
+    working = applyReviewResponse(source, response).working;
+  } else {
+    let captured: AdrCase | undefined;
+    const thread: ChatThread = {
+      id: 'thread_pair_lock',
+      caseId: source.id,
+      title: '합성 대화',
+      updatedAt: '2026-12-05',
+      messages: [],
+    };
+    const llmConfig: LlmConfig = {
+      provider: 'auto',
+      model: '',
+      ollamaLocalUrl: 'http://127.0.0.1:11434',
+      ollamaCloudUrl: 'https://ollama.com',
+      customBaseUrl: '',
+      maskPhiForCloud: true,
+      confirmPhiBeforeSend: false,
+      enabledProviders: [],
+      visibleModels: {},
+      reasoningEffort: 'auto',
+    };
+    const { result } = renderHook(() => useAiWorkflow({
+      curCase: source,
+      curCaseIdRef: { current: source.id },
+      getCaseById: (id) => (id === source.id ? source : undefined),
+      updateCaseById: vi.fn(),
+      policy: 'clinical',
+      reportConfig: DEFAULT_REPORT_CONFIG,
+      userRefs: [],
+      pathBCases: [],
+      customDict: [],
+      llmConfig,
+      providerStatuses: [],
+      latestSettingsRef: { current: { writingSettings: DEFAULT_WRITING_SETTINGS, reportConfig: DEFAULT_REPORT_CONFIG } },
+      writingSettings: DEFAULT_WRITING_SETTINGS,
+      fetchEvidenceForCase: vi.fn(async () => ({ items: [], caseId: source.id, requestId: 0, queriedKeys: [], failedTargets: [] })),
+      isLatestEvidenceRequest: () => true,
+      chatThreadsRef: { current: [thread] },
+      activeThreadIdRef: { current: thread.id },
+      messages: [],
+      commitMessagesToThread: vi.fn(),
+      activateThread: vi.fn(),
+      pendingChoicePayloadsRef: { current: new Map() },
+      reportScopedRulesRef: { current: {} },
+      setReportScopedRules: vi.fn(),
+      callAiWithAdrJsonRetry: vi.fn(async () => ({
+        live: { ok: true, data: { reply: '검토 완료', providerUsed: 'stub', phiMasked: false } } as never,
+        parsed: response,
+      })),
+      sendChatRequest: vi.fn(async () => null),
+      requestPhiConfirmationIfNeeded: vi.fn(async () => ({ proceed: true, extraMaskTerms: [] })),
+      evaluationWorkSeq: { current: 0 },
+      trackBackgroundWork: async (work) => work(),
+      applyCaseCausalityFromFacts: async (target) => {
+        captured = target;
+        return target;
+      },
+      curStep: 3,
+      chatScope: 'review',
+      changeStep: vi.fn(),
+      setPendingStepConfirm: vi.fn(),
+      updateReportConfig: vi.fn(),
+      showToast: vi.fn(),
+    }));
+    await act(async () => {
+      await result.current.handleSendChat('보고서를 검토해 주세요', []);
+    });
+    expect(captured).toBeDefined();
+    working = captured!;
+  }
   const [pair] = await buildPairEvalsForCase(working, 'clinical', working.evalSummary.pairEvals);
   expect(pair.korItems?.[0]).toMatchObject(locked);
   expect(pair.kor).toContain(`${pair.korItems?.reduce((sum, item) => sum + item.score, 0)}점`);
