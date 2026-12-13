@@ -242,7 +242,10 @@ describe('useAiWorkflow', () => {
     } as unknown as AdrJsonRetryResult));
     const { result, updateCaseById } = setup({ callAiWithAdrJsonRetry: callAi });
 
-    const draft = await result.current.generateA4WritingDraft('기존 본문', '추가 메모', new AbortController().signal);
+    let draft!: Awaited<ReturnType<typeof result.current.generateA4WritingDraft>>;
+    await act(async () => {
+      draft = await result.current.generateA4WritingDraft('기존 본문', '추가 메모', new AbortController().signal);
+    });
 
     expect(draft).toEqual({ ok: false, message: '연결 실패' });
     expect(updateCaseById).not.toHaveBeenCalled();

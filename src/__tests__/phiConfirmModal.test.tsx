@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
 import { PhiConfirmModal } from '../components/PhiConfirmModal';
 import type { LlmConfig, ProviderStatus } from '../types/adr';
@@ -170,21 +170,23 @@ describe('클라우드 이미지 확인 및 로컬 가리기', () => {
     expect(previewText()).toContain('투약량: 50mg');
   });
 
-  test('PhiConfirmModal은 첨부 이미지 확인·가리기 UI를 렌더링하고 확인 시 이미지를 전달한다', () => {
+  test('PhiConfirmModal은 첨부 이미지 확인·가리기 UI를 렌더링하고 확인 시 이미지를 전달한다', async () => {
     const onConfirm = vi.fn();
     const img = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+8kUAAAAASUVORK5CYII=';
-    render(
-      <PhiConfirmModal
-        mode="confirm"
-        actionLabel="채팅 요청"
-        providerLabel="Google Antigravity CLI"
-        text="합성 환자 본문"
-        patientNames={[]}
-        imagesBase64={[img]}
-        onCancel={vi.fn()}
-        onConfirm={onConfirm}
-      />
-    );
+    await act(async () => {
+      render(
+        <PhiConfirmModal
+          mode="confirm"
+          actionLabel="채팅 요청"
+          providerLabel="Google Antigravity CLI"
+          text="합성 환자 본문"
+          patientNames={[]}
+          imagesBase64={[img]}
+          onCancel={vi.fn()}
+          onConfirm={onConfirm}
+        />
+      );
+    });
     const modal = screen.getByTestId('phi-confirm-modal');
     expect(within(modal).getByText('첨부 이미지 개인정보 확인 · 직접 가리기')).toBeInTheDocument();
     expect(within(modal).getByLabelText('첨부 이미지 1 개인정보 가리기')).toBeInTheDocument();

@@ -198,16 +198,21 @@ describe('useAppSettings', () => {
     }));
   });
 
-  test('keeps onboarding closed when the persisted flag is set', () => {
+  test('keeps onboarding closed when the persisted flag is set', async () => {
     vi.spyOn(tauriSettings, 'saveSettingsSafe').mockResolvedValue(undefined);
     vi.spyOn(tauriAi, 'detectProvidersSafe').mockResolvedValue([]);
-    const { result } = renderHook(() => useAppSettings({
-      initialPolicy: 'clinical',
-      initialReportConfig: DEFAULT_REPORT_CONFIG,
-    }));
+    let rendered!: ReturnType<typeof renderHook<ReturnType<typeof useAppSettings>, unknown>>;
+    await act(async () => {
+      rendered = renderHook(() => useAppSettings({
+        initialPolicy: 'clinical',
+        initialReportConfig: DEFAULT_REPORT_CONFIG,
+      }));
+      await Promise.resolve();
+    });
+    const { result } = rendered;
 
     let shouldOpenOnboarding = true;
-    act(() => {
+    await act(async () => {
       shouldOpenOnboarding = result.current.applyLoadedSettings({
         saved: {
           savedRulesMd: null,
@@ -223,6 +228,7 @@ describe('useAppSettings', () => {
         setPolicy: vi.fn(),
         isCancelled: () => false,
       }).shouldOpenOnboarding;
+      await Promise.resolve();
     });
 
     expect(shouldOpenOnboarding).toBe(false);
@@ -316,10 +322,15 @@ describe('useAppSettings', () => {
   test('debounces URL changes and probes immediately when enabled providers change', async () => {
     vi.useFakeTimers();
     const detect = vi.spyOn(tauriAi, 'detectProvidersSafe').mockResolvedValue([]);
-    const { result } = renderHook(() => useAppSettings({
-      initialPolicy: 'clinical',
-      initialReportConfig: DEFAULT_REPORT_CONFIG,
-    }));
+    let rendered!: ReturnType<typeof renderHook<ReturnType<typeof useAppSettings>, unknown>>;
+    await act(async () => {
+      rendered = renderHook(() => useAppSettings({
+        initialPolicy: 'clinical',
+        initialReportConfig: DEFAULT_REPORT_CONFIG,
+      }));
+      await Promise.resolve();
+    });
+    const { result } = rendered;
 
     act(() => {
       result.current.updateLlmConfig({ ...baseLlmConfig, ollamaLocalUrl: 'http://127.0.0.1:9999' });
@@ -339,8 +350,9 @@ describe('useAppSettings', () => {
     }));
 
     detect.mockClear();
-    act(() => {
+    await act(async () => {
       result.current.updateLlmConfig({ ...baseLlmConfig, enabledProviders: ['ollamaLocal'] });
+      await Promise.resolve();
     });
     expect(detect).toHaveBeenCalledWith(expect.objectContaining({
       enabledProviders: ['ollamaLocal'],
@@ -494,14 +506,19 @@ describe('useAppSettings', () => {
     expect(result.current.meddraStatus).toEqual({ koCount: 3, enCount: 5, totalCount: 13 });
   });
 
-  test('persists and restores uiSettings and desk theme across reloads', () => {
+  test('persists and restores uiSettings and desk theme across reloads', async () => {
     const saveSettings = vi.spyOn(tauriSettings, 'saveSettingsSafe').mockResolvedValue(undefined);
     vi.spyOn(tauriAi, 'detectProvidersSafe').mockResolvedValue([]);
 
-    const { result, unmount } = renderHook(() => useAppSettings({
-      initialPolicy: 'clinical',
-      initialReportConfig: DEFAULT_REPORT_CONFIG,
-    }));
+    let rendered!: ReturnType<typeof renderHook<ReturnType<typeof useAppSettings>, unknown>>;
+    await act(async () => {
+      rendered = renderHook(() => useAppSettings({
+        initialPolicy: 'clinical',
+        initialReportConfig: DEFAULT_REPORT_CONFIG,
+      }));
+      await Promise.resolve();
+    });
+    const { result, unmount } = rendered;
 
     expect(result.current.uiSettings).toEqual({ aiAuraStyle: 'mist', aiAuraIntensity: 'subtle' });
     expect(result.current.theme).toBe('clean');
@@ -517,12 +534,17 @@ describe('useAppSettings', () => {
     }));
     unmount();
 
-    const reloaded = renderHook(() => useAppSettings({
-      initialPolicy: 'clinical',
-      initialReportConfig: DEFAULT_REPORT_CONFIG,
-    }));
+    let reloadedRendered!: ReturnType<typeof renderHook<ReturnType<typeof useAppSettings>, unknown>>;
+    await act(async () => {
+      reloadedRendered = renderHook(() => useAppSettings({
+        initialPolicy: 'clinical',
+        initialReportConfig: DEFAULT_REPORT_CONFIG,
+      }));
+      await Promise.resolve();
+    });
+    const reloaded = reloadedRendered;
 
-    act(() => {
+    await act(async () => {
       reloaded.result.current.applyLoadedSettings({
         saved: {
           savedRulesMd: null,
@@ -543,6 +565,7 @@ describe('useAppSettings', () => {
         setPolicy: vi.fn(),
         isCancelled: () => false,
       });
+      await Promise.resolve();
     });
 
     expect(reloaded.result.current.uiSettings).toEqual({
