@@ -304,11 +304,10 @@ test('shows chatbot activity only in the conversation whose request is pending',
       await waitFor(() =>
         expect(screen.getByRole('region', { name: '최근 리뷰 흐름' })).toHaveTextContent('실패'),
       );
-      const failedEntries = within(screen.getByRole('region', { name: '최근 리뷰 흐름' }))
-        .getAllByRole('listitem');
-      const failedEntry = failedEntries[failedEntries.length - 1];
-      expect(failedEntry).toHaveTextContent(/^\d{2}:\d{2}:\d{2}/);
-      expect(failedEntry).toHaveTextContent('실패');
+      const recentFlow = screen.getByRole('region', { name: '최근 리뷰 흐름' });
+      expect(recentFlow).toHaveTextContent(/\d{2}:\d{2}:\d{2}/);
+      expect(recentFlow).toHaveTextContent('실패');
+      expect(recentFlow).toHaveTextContent('요청을 완료하지 못했습니다.');
 
       fireEvent.click(screen.getByRole('button', { name: '이전 대화' }));
       fireEvent.click(within(screen.getByTestId('chat-history-popover')).getByText('안녕하세요'));

@@ -415,6 +415,15 @@ export function useReviewWorkflow({
         );
         if (signal.aborted) return abortedResult();
         if (!isLatestReviewRequest()) return supersededResult();
+        if (meddraMap.size > 0) {
+          const matchedPreview = Array.from(meddraMap.entries())
+            .slice(0, 3)
+            .map(([term, hit]) => `${term} → ${hit.term} (${hit.code})`)
+            .join(', ');
+          if (matchedPreview) {
+            reportProgress(`MedDRA 매핑 · ${matchedPreview}`);
+          }
+        }
         working = enrichCaseMeddra(working, meddraMap);
       }
 
@@ -488,11 +497,13 @@ export function useReviewWorkflow({
 
       const auditText = [working.opinion, working.detail].filter(Boolean).join('\n');
       if (hasCitationIdentifier(auditText)) {
+        reportProgress('인용 문헌 실존 여부 확인 중');
         const audits = await auditCitationsSafe(auditText, collectCitationExpectedTerms(working)).catch(() => null);
         if (signal.aborted) return abortedResult();
         if (!isLatestReviewRequest()) return supersededResult();
         if (audits) {
           working = { ...working, citationAudits: audits };
+          reportProgress(`인용 감사 완료 · ${audits.length}건 확인`);
         }
       } else if (working.citationAudits?.length) {
         working = { ...working, citationAudits: undefined };

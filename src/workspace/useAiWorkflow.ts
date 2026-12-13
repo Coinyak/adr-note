@@ -157,6 +157,7 @@ export function useAiWorkflow({
     callAiWithAdrJsonRetry,
     startMascotWork,
     updateMascotWorkBanner,
+    showReviewProgress,
   });
 
   const {
