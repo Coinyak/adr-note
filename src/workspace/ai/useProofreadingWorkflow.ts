@@ -100,14 +100,14 @@ export function useProofreadingWorkflow({
     const snap = getCaseById(curCase.id) || curCase;
     const todayIso = getTodayIsoLocal();
     const sourceText = snap.detail.trim() || snap.rawEmr.trim();
-    const editId = ++editRequestSeq.current;
-    const changed = captureReviewSnapshot(snap);
-    const fixesSnapshot = JSON.stringify(snap.fixes);
     if (!sourceText) {
       const msg = '첨삭할 본문이나 EMR 내용이 없습니다.';
       setEditStatusMsg(msg);
       return { ok: false, fixCount: 0, proposalCount: 0, cleanReply: msg, meta: '첨삭 안내', error: msg };
     }
+    const editId = ++editRequestSeq.current;
+    const changed = captureReviewSnapshot(snap);
+    const fixesSnapshot = JSON.stringify(snap.fixes);
 
     const controller = new AbortController();
     const signal = parentSignal || controller.signal;
@@ -176,6 +176,23 @@ export function useProofreadingWorkflow({
         isLatestEdit = checkLatest();
       }
       if (patch && isLatestEdit) {
+        const latestBeforeCommit = getCaseById(snap.id);
+        if (
+          !latestBeforeCommit ||
+          changed(latestBeforeCommit) ||
+          JSON.stringify(latestBeforeCommit.fixes) !== fixesSnapshot
+        ) {
+          const conflictMsg =
+            '첨삭 중 문서 또는 제안이 변경되어 새 제안을 반영하지 않았습니다. 최신 본문으로 다시 첨삭해 주세요.';
+          setEditStatusMsg(conflictMsg);
+          return {
+            ok: false,
+            fixCount: 0,
+            proposalCount: 0,
+            cleanReply: conflictMsg,
+            meta: '변경 감지로 미반영',
+          };
+        }
         updateCaseById(snap.id, (prev) => {
           if (changed(prev) || JSON.stringify(prev.fixes) !== fixesSnapshot) return prev;
           const derived = deriveDateGapQuestions(prev, todayIso);

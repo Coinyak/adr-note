@@ -12,7 +12,8 @@ import { isMedicalQuestion } from '../utils/medicalSources';
 import { normalizeClarificationQuestions } from '../workspace/clarification';
 import { isCloudPhiConfirmNeeded } from '../utils/phiMask';
 import { useAiWorkflow, type UseAiWorkflowOptions } from '../workspace/useAiWorkflow';
-import type { AdrJsonRetryResult } from '../workspace/usePhiGate';
+import { useChatThreads } from '../workspace/useChatThreads';
+import { usePhiGate, type AdrJsonRetryResult } from '../workspace/usePhiGate';
 
 const baseLlmConfig: LlmConfig = {
   provider: 'auto',
@@ -2537,5 +2538,356 @@ describe('useAiWorkflow H18 regression invariants', () => {
     const aiReply = commitMessagesToThread.mock.calls.flatMap((call) => call[1]).find((m) => m.sender === 'ai');
     expect(aiReply?.text).toContain('직접 수정하신 상세내용');
     expect(aiReply?.text).toContain('반영하지 않았습니다');
+  });
+
+  test('prioritizes phiCancelled via real usePhiGate when 2nd confirmation on empty-detail retry is rejected', async () => {
+    const sendSpy = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValueOnce({
+      ok: true,
+      data: {
+        reply: '```adr-update\n{"opinion":"본문 없이 검토의견만 응답"}\n```\n요약',
+        providerUsed: 'OpenAI',
+        phiMasked: true,
+      },
+    });
+    const blank = makeCase({ detail: '', title: '', isBlank: true });
+    const showToast = vi.fn();
+    const updateCaseById = vi.fn();
+    const commitMessagesToThread = vi.fn();
+    const thread: ChatThread = {
+      id: 'thread_real_phi',
+      caseId: blank.id,
+      title: '합성 대화',
+      updatedAt: '2026-12-05',
+      messages: [],
+    };
+    const { result } = renderHook(() => {
+      const phiGate = usePhiGate({ llmConfig: cloudLlmConfig, providerStatuses: [] });
+      const workflow = useAiWorkflow({
+        curCase: blank,
+        curCaseIdRef: { current: blank.id },
+        getCaseById: (id) => (id === blank.id ? blank : undefined),
+        updateCaseById,
+        policy: 'clinical',
+        reportConfig: makeConfig(),
+        userRefs: [],
+        pathBCases: [],
+        customDict: [],
+        llmConfig: cloudLlmConfig,
+        providerStatuses: [],
+        latestSettingsRef: { current: { writingSettings: DEFAULT_WRITING_SETTINGS, reportConfig: makeConfig() } },
+        writingSettings: DEFAULT_WRITING_SETTINGS,
+        fetchEvidenceForCase: vi.fn(async () => ({ items: [], caseId: blank.id, requestId: 0, queriedKeys: [], failedTargets: [] })),
+        isLatestEvidenceRequest: () => true,
+        chatThreadsRef: { current: [thread] },
+        activeThreadIdRef: { current: thread.id },
+        messages: [],
+        commitMessagesToThread,
+        activateThread: vi.fn(),
+        pendingChoicePayloadsRef: { current: new Map() },
+        reportScopedRulesRef: { current: {} },
+        setReportScopedRules: vi.fn(),
+        callAiWithAdrJsonRetry: phiGate.callAiWithAdrJsonRetry,
+        sendChatRequest: phiGate.sendChatRequest,
+        requestPhiConfirmationIfNeeded: phiGate.requestPhiConfirmationIfNeeded,
+        evaluationWorkSeq: { current: 0 },
+        trackBackgroundWork: async (work) => work(),
+        applyCaseCausalityFromFacts: async (target) => target,
+        curStep: 1,
+        chatScope: 'write',
+        changeStep: vi.fn(),
+        setPendingStepConfirm: vi.fn(),
+        updateReportConfig: vi.fn(),
+        showToast,
+      });
+      return { phiGate, workflow };
+    });
+
+    let sendPromise!: Promise<void>;
+    act(() => {
+      sendPromise = result.current.workflow.handleSendChat('가'.repeat(350), []);
+    });
+    expect(result.current.phiGate.pendingPhiConfirm).not.toBeNull();
+
+    await act(async () => {
+      result.current.phiGate.resolvePhiConfirmation({ proceed: true, extraMaskTerms: [] });
+      await Promise.resolve();
+    });
+    expect(result.current.phiGate.pendingPhiConfirm).not.toBeNull();
+
+    await act(async () => {
+      result.current.phiGate.resolvePhiConfirmation({ proceed: false, extraMaskTerms: [] });
+      await sendPromise;
+    });
+
+    expect(sendSpy).toHaveBeenCalledTimes(1);
+    expect(updateCaseById).not.toHaveBeenCalled();
+    expect(showToast).toHaveBeenCalledWith('외부 AI 전송을 취소했습니다.');
+    expect(showToast).not.toHaveBeenCalledWith(expect.stringContaining('문서에 반영되지 않았습니다'));
+  });
+
+  test('preserves follow-up messages and parent metadata when a thread evicted at 20 receives a late read-only reply', async () => {
+    const slowAsk = deferred<tauriAi.LlmChatSafeResult>();
+    vi.spyOn(tauriAi, 'sendLlmChatSafe').mockReturnValueOnce(slowAsk.promise);
+
+    const caseA = makeCase({ id: 'case_thread_evict' });
+    const persist = vi.fn();
+    const { result } = renderHook(() => {
+      const threads = useChatThreads(caseA.id, persist);
+      const workflow = useAiWorkflow({
+        curCase: caseA,
+        curCaseIdRef: { current: caseA.id },
+        getCaseById: () => caseA,
+        updateCaseById: vi.fn(),
+        policy: 'clinical',
+        reportConfig: makeConfig(),
+        userRefs: [],
+        pathBCases: [],
+        customDict: [],
+        llmConfig: baseLlmConfig,
+        providerStatuses: [],
+        latestSettingsRef: { current: { writingSettings: DEFAULT_WRITING_SETTINGS, reportConfig: makeConfig() } },
+        writingSettings: DEFAULT_WRITING_SETTINGS,
+        fetchEvidenceForCase: vi.fn(async () => ({ items: [], caseId: caseA.id, requestId: 0, queriedKeys: [], failedTargets: [] })),
+        isLatestEvidenceRequest: () => true,
+        chatThreadsRef: threads.chatThreadsRef,
+        activeThreadIdRef: threads.activeThreadIdRef,
+        messages: threads.messages,
+        commitMessagesToThread: threads.commitMessagesToThread,
+        activateThread: threads.activateThread,
+        pendingChoicePayloadsRef: threads.pendingChoicePayloadsRef,
+        reportScopedRulesRef: { current: {} },
+        setReportScopedRules: vi.fn(),
+        callAiWithAdrJsonRetry: vi.fn(),
+        sendChatRequest: vi.fn(async () => tauriAi.sendLlmChatSafe({
+          config: baseLlmConfig,
+          systemPrompt: 's',
+          userPrompt: 'u',
+          patientNames: [],
+          extraMaskTerms: [],
+          allowCloudImages: false,
+          imagesBase64: [],
+          injectStreamReviewBrief: false,
+          authorizeAttempt: async () => ({ proceed: true }),
+        })),
+        requestPhiConfirmationIfNeeded: vi.fn(async () => ({ proceed: true, extraMaskTerms: [] })),
+        evaluationWorkSeq: { current: 0 },
+        trackBackgroundWork: async (work) => work(),
+        applyCaseCausalityFromFacts: async (target) => target,
+        curStep: 3,
+        chatScope: 'ask',
+        changeStep: vi.fn(),
+        setPendingStepConfirm: vi.fn(),
+        updateReportConfig: vi.fn(),
+        showToast: vi.fn(),
+      });
+      return { threads, workflow };
+    });
+
+    const editedThreadId = 'thread_fork_1';
+    act(() => {
+      result.current.threads.activateThread(editedThreadId, []);
+      result.current.threads.commitMessagesToThread(
+        editedThreadId,
+        [{ id: 'u_seed', sender: 'user', text: '시드 메시지', meta: '나 · 방금' }],
+        { parentThreadId: 'parent_thread_0', sourceMessageId: 'msg_0', title: '수정본 원본 제목' },
+      );
+    });
+
+    let slowSend!: Promise<void>;
+    act(() => {
+      slowSend = result.current.workflow.handleSendChat('첫 번째 읽기 전용 질문입니다.', []);
+    });
+    act(() => {
+      result.current.threads.commitMessagesToThread(editedThreadId, [
+        ...result.current.threads.chatThreadsRef.current.find((t) => t.id === editedThreadId)!.messages,
+        { id: 'u_followup', sender: 'user', text: '대기 중 추가한 후속 질문', meta: '나 · 방금' },
+      ]);
+    });
+
+    // Send 20 newer threads so editedThreadId drops out of the 20-thread list.
+    act(() => {
+      for (let i = 1; i <= 20; i += 1) {
+        result.current.threads.commitMessagesToThread(`thread_other_${i}`, [
+          { id: `u_${i}`, sender: 'user', text: `다른 대화 ${i}`, meta: '나 · 방금' },
+        ]);
+      }
+    });
+    expect(result.current.threads.chatThreadsRef.current.some((t) => t.id === editedThreadId)).toBe(false);
+
+    await act(async () => {
+      slowAsk.resolve({
+        ok: true,
+        data: { reply: '늦게 도착한 읽기 전용 답변입니다.', providerUsed: 'stub', phiMasked: false },
+      });
+      await slowSend;
+    });
+
+    const restored = result.current.threads.chatThreadsRef.current.find((t) => t.id === editedThreadId);
+    expect(restored).toBeDefined();
+    expect(restored?.parentThreadId).toBe('parent_thread_0');
+    expect(restored?.sourceMessageId).toBe('msg_0');
+    expect(restored?.messages.some((m) => m.text === '대기 중 추가한 후속 질문')).toBe(true);
+    expect(restored?.messages.some((m) => m.text === '늦게 도착한 읽기 전용 답변입니다.')).toBe(true);
+  });
+
+  test('does not strand editBusy when a concurrent empty-case proofreading call returns early', async () => {
+    const first = deferred<AdrJsonRetryResult>();
+    const nonEmpty = makeCase({ id: 'case_nonempty', detail: '합성 약물 투여 후 발진.' });
+    const emptyCase = makeCase({ id: 'case_empty', detail: '', rawEmr: '' });
+    let activeCase = nonEmpty;
+    const { result, rerender } = renderHook(
+      ({ cur }: { cur: AdrCase }) =>
+        useAiWorkflow({
+          curCase: cur,
+          curCaseIdRef: { current: cur.id },
+          getCaseById: () => cur,
+          updateCaseById: vi.fn(),
+          policy: 'clinical',
+          reportConfig: makeConfig(),
+          userRefs: [],
+          pathBCases: [],
+          customDict: [],
+          llmConfig: baseLlmConfig,
+          providerStatuses: [],
+          latestSettingsRef: { current: { writingSettings: DEFAULT_WRITING_SETTINGS, reportConfig: makeConfig() } },
+          writingSettings: DEFAULT_WRITING_SETTINGS,
+          fetchEvidenceForCase: vi.fn(async () => ({ items: [], caseId: cur.id, requestId: 0, queriedKeys: [], failedTargets: [] })),
+          isLatestEvidenceRequest: () => true,
+          chatThreadsRef: { current: [] },
+          activeThreadIdRef: { current: 'thread_edit_empty' },
+          messages: [],
+          commitMessagesToThread: vi.fn(),
+          activateThread: vi.fn(),
+          pendingChoicePayloadsRef: { current: new Map() },
+          reportScopedRulesRef: { current: {} },
+          setReportScopedRules: vi.fn(),
+          callAiWithAdrJsonRetry: vi.fn(() => first.promise),
+          sendChatRequest: vi.fn(),
+          requestPhiConfirmationIfNeeded: vi.fn(async () => ({ proceed: true, extraMaskTerms: [] })),
+          evaluationWorkSeq: { current: 0 },
+          trackBackgroundWork: async (work) => work(),
+          applyCaseCausalityFromFacts: async (target) => target,
+          curStep: 2,
+          chatScope: 'edit',
+          changeStep: vi.fn(),
+          setPendingStepConfirm: vi.fn(),
+          updateReportConfig: vi.fn(),
+          showToast: vi.fn(),
+        }),
+      { initialProps: { cur: activeCase } },
+    );
+
+    let firstRun!: ReturnType<typeof result.current.runEditProofread>;
+    act(() => {
+      firstRun = result.current.runEditProofread();
+    });
+    expect(result.current.editBusy).toBe(true);
+
+    rerender({ cur: emptyCase });
+    let emptyRun!: ReturnType<typeof result.current.runEditProofread>;
+    await act(async () => {
+      emptyRun = result.current.runEditProofread('채팅 첨삭', new AbortController().signal);
+      await emptyRun;
+    });
+
+    await act(async () => {
+      first.resolve({
+        live: { ok: false, offlinePreview: false, error: '완료' } as unknown as AdrJsonRetryResult['live'],
+        parsed: null,
+      });
+      await firstRun;
+    });
+
+    expect(result.current.editBusy).toBe(false);
+  });
+
+  test('does not return unregistered proofreading proposalCards when the case detail changed before commit', async () => {
+    const aiDeferred = deferred<AdrJsonRetryResult>();
+    const initialCase = makeCase({ id: 'case_edit_race', detail: '초기 합성 본문입니다.' });
+    let storeCase = initialCase;
+    const updateCaseById = vi.fn();
+    const { result } = setup({
+      curCase: initialCase,
+      getCaseById: () => storeCase,
+      updateCaseById,
+      callAiWithAdrJsonRetry: vi.fn(() => aiDeferred.promise),
+    });
+
+    let editRun!: ReturnType<typeof result.current.runEditProofread>;
+    act(() => {
+      editRun = result.current.runEditProofread();
+    });
+
+    // User modifies detail while proofreading is in flight.
+    storeCase = { ...initialCase, detail: '사용자가 수정한 최신 본문입니다.' };
+
+    let editResult!: Awaited<ReturnType<typeof result.current.runEditProofread>>;
+    await act(async () => {
+      aiDeferred.resolve({
+        live: { ok: true, data: { reply: 'ok', providerUsed: 'stub', phiMasked: false } } as unknown as AdrJsonRetryResult['live'],
+        parsed: {
+          ok: true,
+          cleanReply: '첨삭 완료',
+          data: {
+            edits: [{ orig: '초기 합성', sugg: '교정된 합성', type: 'spell', desc: '맞춤법' }],
+          },
+          warnings: [],
+        },
+      });
+      editResult = await editRun;
+    });
+
+    expect(updateCaseById).not.toHaveBeenCalled();
+    expect(editResult.proposalCards).toBeUndefined();
+    expect(editResult.cleanReply).toContain('다시 첨삭');
+  });
+
+  test('does not exclude pre-evidence target keys when the pre-evidence response was superseded', async () => {
+    const caseLit = makeCase({
+      id: 'case_lit_superseded',
+      suspectRows: [{
+        drug: '합성약 A', kpicQuery: '', dose: '1', doseNote: '', freq: '', interval: '',
+        startDate: '2026-11-01', endDate: '', indication: '', meddraCode: '', action: '투여중지', rechallenge: '', lot: '',
+      }],
+      adrRows: [{
+        term: '발진', meddra: '', startDate: '2026-11-02', endDate: '', timeNote: '',
+        outcome: '회복중', sae: '비중대', action: '',
+      }],
+    });
+    const fetchEvidenceForCase = vi.fn(async (_t: AdrCase, _s?: AbortSignal, _p?: unknown, excludeKeys?: Set<string>) => {
+      if (excludeKeys === undefined && fetchEvidenceForCase.mock.calls.length === 1) {
+        return {
+          items: [{ role: '의심약', status: 'matched', quote: 'stale', sourceLabel: 'OpenFDA', url: 'https://example.invalid', drug: '합성약 A' }],
+          caseId: caseLit.id,
+          requestId: 1,
+          queriedKeys: ['drug:합성약 a'],
+          failedTargets: [{ key: 'drug:합성약 a', drugQuery: '합성약 A', displayDrug: '합성약 A', reactionHint: '발진' }],
+        };
+      }
+      return {
+        items: [{ role: '의심약', status: 'matched', quote: 'fresh', sourceLabel: 'OpenFDA', url: 'https://example.invalid/fresh', drug: '합성약 A' }],
+        caseId: caseLit.id,
+        requestId: 2,
+        queriedKeys: ['drug:합성약 a'],
+        failedTargets: [],
+      };
+    });
+    const isLatestEvidenceRequest = vi.fn((res: { requestId: number }) => res.requestId === 2);
+    const { result } = setup({
+      curCase: caseLit,
+      fetchEvidenceForCase,
+      isLatestEvidenceRequest,
+      callAiWithAdrJsonRetry: vi.fn(async () => ({
+        live: { ok: true, data: { reply: '```adr-update\n{}\n```', providerUsed: 'stub', phiMasked: false } } as unknown as AdrJsonRetryResult['live'],
+        parsed: { ok: true as const, cleanReply: '검토 완료', data: {}, warnings: [] },
+      })),
+    });
+
+    await act(async () => {
+      await result.current.runReview({ userPrompt: '리뷰' });
+    });
+
+    expect(fetchEvidenceForCase).toHaveBeenCalledTimes(2);
+    expect(fetchEvidenceForCase.mock.calls[1][3]).toBeUndefined();
   });
 });

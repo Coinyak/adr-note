@@ -245,21 +245,34 @@ export function useChatSendWorkflow({
         phiMasked: pending.live.data.phiMasked,
       });
       if (outcome.toast) deps.showToast(outcome.toast);
+      const replyMessage: ChatMessage = {
+        id: `a_${crypto.randomUUID()}`,
+        sender: 'ai',
+        text: outcome.text,
+        ...(pending.medicalSources ? { medicalSources: pending.medicalSources } : {}),
+        meta: outcome.meta,
+      };
       const latestThreadMsgs =
         deps.chatThreadsRef.current.find((thread) => thread.id === pending.threadId)?.messages ??
         pending.fallbackMessages;
-      deps.commitMessagesToThread(pending.threadId, [
-        ...latestThreadMsgs,
-        {
-          id: `a_${Date.now()}`,
-          sender: 'ai',
-          text: outcome.text,
-          ...(pending.medicalSources ? { medicalSources: pending.medicalSources } : {}),
-          meta: outcome.meta,
-        },
-      ]);
+      deps.commitMessagesToThread(
+        pending.threadId,
+        [...latestThreadMsgs, replyMessage],
+        { appendedMessages: [replyMessage] },
+      );
     }
   }, [pendingWriteNotices]);
+
+  const appendReplyToThread = (
+    targetThreadId: string,
+    fallbackBase: ChatMessage[],
+    replyMessage: ChatMessage,
+  ) => {
+    const latest = chatThreadsRef.current.find((t) => t.id === targetThreadId)?.messages ?? fallbackBase;
+    commitMessagesToThread(targetThreadId, [...latest, replyMessage], {
+      appendedMessages: [replyMessage],
+    });
+  };
 
   const sendClinicalChatWithRetry = async ({
     systemPrompt,
@@ -339,17 +352,13 @@ export function useChatSendWorkflow({
       return { handled: false, live, cleanReply: '', appliedFields: [], conflictedFields: [] };
     }
 
-    let latestThreadMsgs = chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? fallbackMessages;
     if (!parsed || !parsed.ok) {
-      commitMessagesToThread(threadId, [
-        ...latestThreadMsgs,
-        {
-          id: `a_${Date.now()}`,
-          sender: 'ai',
-          text: 'AI가 문서에 반영할 변경을 만들지 못했습니다(형식 오류). 아래 내용을 확인하거나 다시 시도해 주세요.',
-          meta: `${live.data.providerUsed} · 형식 오류`,
-        },
-      ]);
+      appendReplyToThread(threadId, fallbackMessages, {
+        id: `a_${crypto.randomUUID()}`,
+        sender: 'ai',
+        text: 'AI가 문서에 반영할 변경을 만들지 못했습니다(형식 오류). 아래 내용을 확인하거나 다시 시도해 주세요.',
+        meta: `${live.data.providerUsed} · 형식 오류`,
+      });
       showToast('AI 응답 형식 오류로 문서에 반영되지 않았습니다.');
       return { handled: true, live, cleanReply: '', appliedFields: [], conflictedFields: [] };
     }
@@ -400,16 +409,12 @@ export function useChatSendWorkflow({
         detail: workingCase.detail,
       })
     ) {
-      latestThreadMsgs = chatThreadsRef.current.find((thread) => thread.id === threadId)?.messages ?? latestThreadMsgs;
-      commitMessagesToThread(threadId, [
-        ...latestThreadMsgs,
-        {
-          id: `a_${Date.now()}`,
-          sender: 'ai',
-          text: 'AI가 채팅 답변만 만들고 보고서 본문(상세내용)에는 반영하지 않았습니다. 같은 요청을 다시 보내거나 본문을 직접 붙여넣어 주세요. 문제가 계속되면 [모델 관리…]에서 AI 연결을 확인하세요.',
-          meta: `${live.data.providerUsed} · 본문 미반영`,
-        },
-      ]);
+      appendReplyToThread(threadId, fallbackMessages, {
+        id: `a_${crypto.randomUUID()}`,
+        sender: 'ai',
+        text: 'AI가 채팅 답변만 만들고 보고서 본문(상세내용)에는 반영하지 않았습니다. 같은 요청을 다시 보내거나 본문을 직접 붙여넣어 주세요. 문제가 계속되면 [모델 관리…]에서 AI 연결을 확인하세요.',
+        meta: `${live.data.providerUsed} · 본문 미반영`,
+      });
       showToast('AI 응답에 보고서 본문이 없어 문서에 반영되지 않았습니다.');
       return { handled: true, live, cleanReply, appliedFields: [], conflictedFields: [] };
     }
@@ -486,7 +491,7 @@ export function useChatSendWorkflow({
       ...(attachments.length > 0 ? { attachmentLabels: [...attachments] } : {}),
     };
     const afterUser = [...currentMessages, userMsg];
-    commitMessagesToThread(threadId, afterUser, commitMeta);
+    commitMessagesToThread(threadId, afterUser, { ...commitMeta, appendedMessages: [userMsg] });
 
     const scopeNarrow =
       !isAskScope && !options?.choiceMessageId && attachments.length === 0 && imagesBase64.length === 0
@@ -500,15 +505,12 @@ export function useChatSendWorkflow({
     ) {
       activeReviewScopeControlRef.current.skipLiterature = true;
       activeReviewScopeControlRef.current.abortLiterature();
-      commitMessagesToThread(threadId, [
-        ...afterUser,
-        {
-          id: `a_${Date.now()}`,
-          sender: 'ai',
-          text: '진행 중인 리뷰에서 남은 문헌 조회를 제외하고 AI·규칙 검토를 계속합니다.',
-          meta: '범위 조정',
-        },
-      ]);
+      appendReplyToThread(threadId, afterUser, {
+        id: `a_${crypto.randomUUID()}`,
+        sender: 'ai',
+        text: '진행 중인 리뷰에서 남은 문헌 조회를 제외하고 AI·규칙 검토를 계속합니다.',
+        meta: '범위 조정',
+      });
       showToast('문헌 조회를 제외하고 리뷰를 이어갑니다.');
       return;
     }
@@ -522,19 +524,17 @@ export function useChatSendWorkflow({
           imagesBase64: [...imagesBase64],
           attachedTexts: [...attachedTexts],
         });
+        const choiceMessage: ChatMessage = {
+          id: choiceMessageId,
+          sender: 'ai',
+          text: choicePrompt.question,
+          meta: '선택 필요',
+          choicePrompt,
+        };
         commitMessagesToThread(
           threadId,
-          [
-            ...afterUser,
-            {
-              id: choiceMessageId,
-              sender: 'ai',
-              text: choicePrompt.question,
-              meta: '선택 필요',
-              choicePrompt,
-            },
-          ],
-          commitMeta,
+          [...afterUser, choiceMessage],
+          { ...commitMeta, appendedMessages: [choiceMessage] },
         );
         return;
       }
@@ -559,17 +559,14 @@ export function useChatSendWorkflow({
           })
         : null;
     if (meddraFollowUp?.kind === 'explain') {
-      commitMessagesToThread(threadId, [
-        ...afterUser,
-        {
-          id: `meddra_explain_${Date.now()}`,
-          sender: 'ai',
-          text: meddraFollowUp.reply,
-          meta: meddraFollowUp.meta,
-          // 설명 메시지도 원래 실행 결과를 함께 보관해야 다음 질문이 성공 기록으로 오해하지 않는다.
-          ...(meddraFollowUp.record ? { meddraLookup: meddraFollowUp.record } : {}),
-        },
-      ]);
+      appendReplyToThread(threadId, afterUser, {
+        id: `meddra_explain_${crypto.randomUUID()}`,
+        sender: 'ai',
+        text: meddraFollowUp.reply,
+        meta: meddraFollowUp.meta,
+        // 설명 메시지도 원래 실행 결과를 함께 보관해야 다음 질문이 성공 기록으로 오해하지 않는다.
+        ...(meddraFollowUp.record ? { meddraLookup: meddraFollowUp.record } : {}),
+      });
       return;
     }
 
@@ -581,16 +578,13 @@ export function useChatSendWorkflow({
         ? resolveLocalChatAction(text, reportConfig.customRules, targetCaseSnap, caseReportRules)
         : null;
     if (localAction) {
-      commitMessagesToThread(threadId, [
-        ...afterUser,
-        {
-          id: `read_${Date.now()}`,
-          sender: 'ai',
-          text: localAction.reply,
-          meta: localAction.meta,
-          ...(localAction.fieldJumps?.length ? { fieldJumps: localAction.fieldJumps } : {}),
-        },
-      ]);
+      appendReplyToThread(threadId, afterUser, {
+        id: `read_${crypto.randomUUID()}`,
+        sender: 'ai',
+        text: localAction.reply,
+        meta: localAction.meta,
+        ...(localAction.fieldJumps?.length ? { fieldJumps: localAction.fieldJumps } : {}),
+      });
       return;
     }
 
@@ -649,17 +643,13 @@ export function useChatSendWorkflow({
         if (phiCancelled) {
           showToast('외부 AI 전송을 취소했습니다.');
         }
-        const latestMsgs = chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
-        commitMessagesToThread(threadId, [
-          ...latestMsgs,
-          {
-            id: `meddra_${Date.now()}`,
-            sender: 'ai',
-            text: meddraAction.reply,
-            meta: meddraAction.meta,
-            ...(meddraAction.meddra ? { meddraLookup: meddraAction.meddra } : {}),
-          },
-        ]);
+        appendReplyToThread(threadId, afterUser, {
+          id: `meddra_${crypto.randomUUID()}`,
+          sender: 'ai',
+          text: meddraAction.reply,
+          meta: meddraAction.meta,
+          ...(meddraAction.meddra ? { meddraLookup: meddraAction.meddra } : {}),
+        });
       } finally {
         stopMascotWork();
       }
@@ -681,15 +671,12 @@ export function useChatSendWorkflow({
         ? caseReportRules
         : [...caseReportRules, ruleCommand.text];
       setReportScopedRules(targetCaseSnap.id, nextCaseRules);
-      commitMessagesToThread(threadId, [
-        ...afterUser,
-        {
-          id: `a_${Date.now()}`,
-          sender: 'ai',
-          text: `이 보고서에 한해 다음 작성부터 적용할게요. 공통 작성 규칙은 그대로 두었어요.\n> ${ruleCommand.text}`,
-          meta: '이번 보고서 규칙',
-        },
-      ]);
+      appendReplyToThread(threadId, afterUser, {
+        id: `a_${crypto.randomUUID()}`,
+        sender: 'ai',
+        text: `이 보고서에 한해 다음 작성부터 적용할게요. 공통 작성 규칙은 그대로 두었어요.\n> ${ruleCommand.text}`,
+        meta: '이번 보고서 규칙',
+      });
       showToast('이 보고서에만 임시 규칙을 적용했습니다.');
       return;
     }
@@ -703,15 +690,12 @@ export function useChatSendWorkflow({
         customRules: nextCustomRules,
       };
       updateReportConfig(nextCfg);
-      commitMessagesToThread(threadId, [
-        ...afterUser,
-        {
-          id: `a_${Date.now()}`,
-          sender: 'ai',
-          text: `작성 규칙에 추가했습니다. 저장된 규칙은 총 ${nextCfg.customRules.filter((r) => r.enabled).length}건이고, 아래 [규칙] 버튼으로 확인·수정할 수 있습니다.\n> ${ruleCommand.text}`,
-          meta: '규칙',
-        },
-      ]);
+      appendReplyToThread(threadId, afterUser, {
+        id: `a_${crypto.randomUUID()}`,
+        sender: 'ai',
+        text: `작성 규칙에 추가했습니다. 저장된 규칙은 총 ${nextCfg.customRules.filter((r) => r.enabled).length}건이고, 아래 [규칙] 버튼으로 확인·수정할 수 있습니다.\n> ${ruleCommand.text}`,
+        meta: '규칙',
+      });
       showToast('작성 규칙에 추가했습니다.');
       return;
     }
@@ -775,17 +759,13 @@ export function useChatSendWorkflow({
         ) {
           return;
         }
-        const latestMsgs = chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
-        commitMessagesToThread(threadId, [
-          ...latestMsgs,
-          {
-            id: `a_${Date.now()}`,
-            sender: 'ai',
-            text: res.cleanReply,
-            meta: res.meta,
-            ...(res.proposalCards?.length ? { proposalCards: res.proposalCards } : {}),
-          },
-        ]);
+        appendReplyToThread(threadId, afterUser, {
+          id: `a_${crypto.randomUUID()}`,
+          sender: 'ai',
+          text: res.cleanReply,
+          meta: res.meta,
+          ...(res.proposalCards?.length ? { proposalCards: res.proposalCards } : {}),
+        });
         if (curStep !== 2) setPendingStepConfirm({ targetStep: 2, label: '첨삭' });
         return;
       }
@@ -804,7 +784,6 @@ export function useChatSendWorkflow({
         ) {
           return;
         }
-        const latestMsgs = chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
         const replyText = res.offlinePreview
           ? '웹 미리보기 모드에서는 규칙 엔진으로 인과성을 판정했습니다. AI 검토의견은 데스크톱 앱에서 연결 후 생성됩니다.'
           : res.formatError
@@ -812,18 +791,15 @@ export function useChatSendWorkflow({
             : res.error
               ? `AI 리뷰에 실패해(${res.error}) 규칙 엔진 평가와 문헌 조회만 반영했습니다.${/\b429\b/.test(res.error) ? ' 제공자의 사용량 또는 요청 빈도 제한을 확인해 주세요.' : ' 원인을 확인한 후 [다시 리뷰]로 재시도해 주세요.'}`
               : res.summary;
-        commitMessagesToThread(threadId, [
-          ...latestMsgs,
-          {
-            id: `a_${Date.now()}`,
-            sender: 'ai',
-            text: replyText,
-            meta: res.meta,
-            ...(res.failedTargets?.length
-              ? { literatureRetry: { caseId: targetCaseId, failedTargets: res.failedTargets } }
-              : {}),
-          },
-        ]);
+        appendReplyToThread(threadId, afterUser, {
+          id: `a_${crypto.randomUUID()}`,
+          sender: 'ai',
+          text: replyText,
+          meta: res.meta,
+          ...(res.failedTargets?.length
+            ? { literatureRetry: { caseId: targetCaseId, failedTargets: res.failedTargets } }
+            : {}),
+        });
         if (curStep !== 3) setPendingStepConfirm({ targetStep: 3, label: '리뷰' });
         return;
       }
@@ -976,8 +952,6 @@ export function useChatSendWorkflow({
         return;
       }
 
-      let latestThreadMsgs = chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
-
       if (live.ok) {
         const citationSources = sourceRequest
           ? await verifyAnswerCitations(
@@ -990,25 +964,22 @@ export function useChatSendWorkflow({
         if (controller.signal.aborted) return;
         if (clinicalRequest && !isLatestScopedRequest({ signal: controller.signal, caseId: targetCaseId, curCaseIdRef })) return;
 
-        latestThreadMsgs = chatThreadsRef.current.find((thread) => thread.id === threadId)?.messages ?? latestThreadMsgs;
         const medicalSources = sourceResult
           ? [...sourceResult.sources, ...citationSources]
           : undefined;
         if (readOnlyRequest || caseContextQuestion) {
           const readOnlyReply = parseAdrUpdateResponse(live.data.reply).cleanReply || '응답을 확인했습니다.';
-          commitMessagesToThread(threadId, [
-            ...latestThreadMsgs,
-            {
-              id: `a_${crypto.randomUUID()}`,
-              sender: 'ai',
-              text: readOnlyReply,
-              ...(medicalSources ? { medicalSources } : {}),
-              meta: `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''} · ${isAskScope ? '질문 · 채팅에만 표시' : '채팅에만 표시'}`,
-            },
-          ]);
+          appendReplyToThread(threadId, afterUser, {
+            id: `a_${crypto.randomUUID()}`,
+            sender: 'ai',
+            text: readOnlyReply,
+            ...(medicalSources ? { medicalSources } : {}),
+            meta: `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''} · ${isAskScope ? '질문 · 채팅에만 표시' : '채팅에만 표시'}`,
+          });
           return;
         }
         if (!clinicalRequest) cleanReply = live.data.reply;
+        const latestThreadMsgs = chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
         if (clinicalRequest && parsedForCommit && appliedFields.length > 0 && writeRequestId !== undefined) {
           const noticeId = `wn_${crypto.randomUUID()}`;
           setPendingWriteNotices((prev) => [
@@ -1039,16 +1010,13 @@ export function useChatSendWorkflow({
           modelUsed: live.data.modelUsed,
           phiMasked: live.data.phiMasked,
         });
-        commitMessagesToThread(threadId, [
-          ...latestThreadMsgs,
-          {
-            id: `a_${Date.now()}`,
-            sender: 'ai',
-            text: immediateOutcome.text,
-            ...(medicalSources ? { medicalSources } : {}),
-            meta: immediateOutcome.meta,
-          },
-        ]);
+        appendReplyToThread(threadId, afterUser, {
+          id: `a_${crypto.randomUUID()}`,
+          sender: 'ai',
+          text: immediateOutcome.text,
+          ...(medicalSources ? { medicalSources } : {}),
+          meta: immediateOutcome.meta,
+        });
         return;
       }
 
@@ -1057,42 +1025,33 @@ export function useChatSendWorkflow({
           showToast('외부 AI 전송을 취소했습니다.');
           return;
         }
-        commitMessagesToThread(threadId, [
-          ...latestThreadMsgs,
-          {
-            id: `a_${Date.now()}`,
-            sender: 'ai',
-            text: `AI 호출에 실패했습니다: ${live.error}\n하단 모델 선택 → [모델 관리…]에서 AI 연결을 확인하세요.`,
-            meta: 'AI 연결 오류',
-          },
-        ]);
+        appendReplyToThread(threadId, afterUser, {
+          id: `a_${crypto.randomUUID()}`,
+          sender: 'ai',
+          text: `AI 호출에 실패했습니다: ${live.error}\n하단 모델 선택 → [모델 관리…]에서 AI 연결을 확인하세요.`,
+          meta: 'AI 연결 오류',
+        });
         showToast(`AI 호출 실패: ${live.error}`);
         return;
       }
 
       if (intent === 'casual') {
-        commitMessagesToThread(threadId, [
-          ...latestThreadMsgs,
-          {
-            id: `a_${Date.now()}`,
-            sender: 'ai',
-            text: '안녕하세요. 무엇을 도와드릴까요?',
-            meta: 'AI 도우미',
-          },
-        ]);
+        appendReplyToThread(threadId, afterUser, {
+          id: `a_${crypto.randomUUID()}`,
+          sender: 'ai',
+          text: '안녕하세요. 무엇을 도와드릴까요?',
+          meta: 'AI 도우미',
+        });
         return;
       }
 
       if (intent === 'question' || isAskScope) {
-        commitMessagesToThread(threadId, [
-          ...latestThreadMsgs,
-          {
-            id: `a_${Date.now()}`,
-            sender: 'ai',
-            text: '웹 미리보기 모드입니다. 데스크톱 앱에서 AI를 연결하면 답변합니다.',
-            meta: 'AI 도우미',
-          },
-        ]);
+        appendReplyToThread(threadId, afterUser, {
+          id: `a_${crypto.randomUUID()}`,
+          sender: 'ai',
+          text: '웹 미리보기 모드입니다. 데스크톱 앱에서 AI를 연결하면 답변합니다.',
+          meta: 'AI 도우미',
+        });
         return;
       }
 
@@ -1112,15 +1071,12 @@ export function useChatSendWorkflow({
       ) {
         setPendingStepConfirm({ targetStep: 1, label: '쓰기' });
       }
-      commitMessagesToThread(threadId, [
-        ...latestThreadMsgs,
-        {
-          id: `a_${Date.now()}`,
-          sender: 'ai',
-          text: offlineReply,
-          meta: '웹 미리보기 안내',
-        },
-      ]);
+      appendReplyToThread(threadId, afterUser, {
+        id: `a_${crypto.randomUUID()}`,
+        sender: 'ai',
+        text: offlineReply,
+        meta: '웹 미리보기 안내',
+      });
     } finally {
       stopMascotWork();
     }

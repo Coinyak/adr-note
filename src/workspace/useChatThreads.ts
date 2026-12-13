@@ -5,7 +5,11 @@ export type ChatThreadCommitMeta = {
   parentThreadId?: string;
   sourceMessageId?: string;
   title?: string;
+  appendedMessages?: ChatMessage[];
 };
+
+const MAX_PERSISTED_THREADS = 20;
+const MAX_ARCHIVED_THREADS = 100;
 
 /** Owns conversation history and keeps async responses attached to their originating thread. */
 export function useChatThreads(caseId: string, persist: (threads: ChatThread[]) => void) {
@@ -18,6 +22,8 @@ export function useChatThreads(caseId: string, persist: (threads: ChatThread[]) 
   chatThreadsRef.current = chatThreads;
   // Retain deletions for this mounted session so any number of late callbacks stay inert.
   const deletedThreadIds = useRef(new Set<string>());
+  // Keep threads displaced by the 20-thread cap so delayed replies keep follow-ups and lineage.
+  const archivedThreadsRef = useRef(new Map<string, ChatThread>());
   const pendingChoicePayloadsRef = useRef(new Map<string, {
     attachmentLabels: string[];
     imagesBase64: string[];
@@ -25,6 +31,7 @@ export function useChatThreads(caseId: string, persist: (threads: ChatThread[]) 
   }>());
 
   const loadThreads = (threads: ChatThread[]) => {
+    for (const thread of threads) archivedThreadsRef.current.delete(thread.id);
     chatThreadsRef.current = threads;
     setChatThreads(threads);
   };
@@ -37,10 +44,17 @@ export function useChatThreads(caseId: string, persist: (threads: ChatThread[]) 
 
   const commitMessagesToThread = (threadId: string, nextMessages: ChatMessage[], meta: ChatThreadCommitMeta = {}) => {
     if (deletedThreadIds.current.has(threadId)) return;
-    if (activeThreadIdRef.current === threadId) setMessages(nextMessages);
-    if (nextMessages.length === 0) return;
-    const firstUser = nextMessages.find((m) => m.sender === 'user');
-    const previous = chatThreadsRef.current.find((t) => t.id === threadId);
+    const previous = chatThreadsRef.current.find((t) => t.id === threadId) ?? archivedThreadsRef.current.get(threadId);
+    let resolvedMessages = nextMessages;
+    if (meta.appendedMessages?.length && previous) {
+      const seenIds = new Set(previous.messages.map((m) => m.id));
+      const additions = meta.appendedMessages.filter((m) => !seenIds.has(m.id));
+      resolvedMessages = [...previous.messages, ...additions];
+    }
+    if (activeThreadIdRef.current === threadId) setMessages(resolvedMessages);
+    if (resolvedMessages.length === 0) return;
+    archivedThreadsRef.current.delete(threadId);
+    const firstUser = resolvedMessages.find((m) => m.sender === 'user');
     const derivedTitle = (firstUser?.text || '대화').replace(/^\[[^\]]+\]\s*/, '').slice(0, 34) || '대화';
     const title = meta.title || (previous?.parentThreadId ? previous.title : derivedTitle);
     const updatedAt = new Date().toISOString().slice(0, 10);
@@ -54,9 +68,19 @@ export function useChatThreads(caseId: string, persist: (threads: ChatThread[]) 
       ...(meta.sourceMessageId ? { sourceMessageId: meta.sourceMessageId } : {}),
       title,
       updatedAt,
-      messages: nextMessages,
+      messages: resolvedMessages,
     };
-    const next = [nextThread, ...rest].slice(0, 20);
+    const combined = [nextThread, ...rest];
+    const next = combined.slice(0, MAX_PERSISTED_THREADS);
+    for (const evicted of combined.slice(MAX_PERSISTED_THREADS)) {
+      archivedThreadsRef.current.delete(evicted.id);
+      archivedThreadsRef.current.set(evicted.id, evicted);
+    }
+    while (archivedThreadsRef.current.size > MAX_ARCHIVED_THREADS) {
+      const oldestKey = archivedThreadsRef.current.keys().next().value;
+      if (oldestKey === undefined) break;
+      archivedThreadsRef.current.delete(oldestKey);
+    }
     loadThreads(next);
     persist(next);
   };
@@ -68,7 +92,9 @@ export function useChatThreads(caseId: string, persist: (threads: ChatThread[]) 
   };
   const handleDeleteThread = (id: string) => {
     deletedThreadIds.current.add(id);
-    const deletedThread = chatThreadsRef.current.find((thread) => thread.id === id);
+    const deletedThread =
+      chatThreadsRef.current.find((thread) => thread.id === id) ?? archivedThreadsRef.current.get(id);
+    archivedThreadsRef.current.delete(id);
     deletedThread?.messages.forEach((message) => pendingChoicePayloadsRef.current.delete(message.id));
     const next = chatThreadsRef.current.filter((t) => t.id !== id);
     loadThreads(next);

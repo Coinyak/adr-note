@@ -312,12 +312,14 @@ export function useReviewWorkflow({
           reportProgress('요청에 따라 남은 문헌 조회를 건너뛰고 검토를 계속합니다.');
         } else {
           recordTime('문헌 조회', literatureStarted);
-          for (const key of preEvidence.queriedKeys) queriedTargetKeys.add(key);
-          for (const failed of preEvidence.failedTargets) failedMap.set(failed.key, failed);
-          if (isLatestEvidenceRequest(preEvidence) && preEvidence.items.length > 0) {
-            preFetchedItems = preEvidence.items;
-            working = { ...working, evidence: preEvidence.items };
-            changedCount += 1;
+          if (isLatestEvidenceRequest(preEvidence)) {
+            for (const key of preEvidence.queriedKeys) queriedTargetKeys.add(key);
+            for (const failed of preEvidence.failedTargets) failedMap.set(failed.key, failed);
+            if (preEvidence.items.length > 0) {
+              preFetchedItems = preEvidence.items;
+              working = { ...working, evidence: preEvidence.items };
+              changedCount += 1;
+            }
           }
         }
       }
@@ -421,7 +423,7 @@ export function useReviewWorkflow({
       const remainingTargets = postTargets.filter((t) => !queriedTargetKeys.has(buildLiteratureTargetKey(t)));
       if (!scopeControl.skipLiterature && remainingTargets.length > 0) {
         const postLitStarted = performance.now();
-        const postEvidence = await runLiteratureFetch(working, preFetchAttempted ? queriedTargetKeys : undefined);
+        const postEvidence = await runLiteratureFetch(working, queriedTargetKeys.size > 0 ? queriedTargetKeys : undefined);
         if (signal.aborted) return abortedResult();
         if (!isLatestReviewRequest()) return supersededResult();
         if (scopeControl.skipLiterature || litAbortController.signal.aborted) {
@@ -429,15 +431,17 @@ export function useReviewWorkflow({
           timings.push('추가 문헌 제외됨');
           reportProgress('요청에 따라 남은 문헌 조회를 건너뛰고 검토를 계속합니다.');
         } else {
-          recordTime(preFetchAttempted ? '추가 문헌 조회' : '문헌 조회', postLitStarted);
-          for (const failed of postEvidence.failedTargets) failedMap.set(failed.key, failed);
-          if (isLatestEvidenceRequest(postEvidence) && postEvidence.items.length > 0) {
-            const mergedEvidence =
-              preFetchAttempted && preFetchedItems.length > 0
-                ? [...preFetchedItems, ...postEvidence.items]
-                : postEvidence.items;
-            working = { ...working, evidence: mergedEvidence };
-            changedCount += 1;
+          recordTime(queriedTargetKeys.size > 0 ? '추가 문헌 조회' : '문헌 조회', postLitStarted);
+          if (isLatestEvidenceRequest(postEvidence)) {
+            for (const failed of postEvidence.failedTargets) failedMap.set(failed.key, failed);
+            if (postEvidence.items.length > 0) {
+              const mergedEvidence =
+                preFetchAttempted && preFetchedItems.length > 0
+                  ? [...preFetchedItems, ...postEvidence.items]
+                  : postEvidence.items;
+              working = { ...working, evidence: mergedEvidence };
+              changedCount += 1;
+            }
           }
         }
       }
@@ -563,16 +567,18 @@ export function useReviewWorkflow({
         failedTargets.length > 0 ? { caseId: finalCase.id, failedTargets } : undefined;
       if (!opts?.userPrompt) {
         const threadMessages = chatThreadsRef.current.find((t) => t.id === reviewThread)?.messages || [];
-        commitMessagesToThread(reviewThread, [
-          ...threadMessages,
-          {
-            id: `review_${Date.now()}`,
-            sender: 'ai',
-            text: reviewSummary,
-            meta: reviewMeta,
-            ...(literatureRetry ? { literatureRetry } : {}),
-          },
-        ]);
+        const reviewReply: ChatMessage = {
+          id: `review_${crypto.randomUUID()}`,
+          sender: 'ai',
+          text: reviewSummary,
+          meta: reviewMeta,
+          ...(literatureRetry ? { literatureRetry } : {}),
+        };
+        commitMessagesToThread(
+          reviewThread,
+          [...threadMessages, reviewReply],
+          { appendedMessages: [reviewReply] },
+        );
       }
       showToast(
         guardrailWarnings.size > 0
