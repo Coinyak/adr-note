@@ -31,6 +31,7 @@ export const HomeLibrary: React.FC<HomeLibraryProps> = ({
   const [searchQ, setSearchQ] = useState('');
   const [sortMode, setSortMode] = useState<'date' | 'drug' | 'severity'>('date');
   const [previewId, setPreviewId] = useState<string | null>(null);
+  const [folioPopPhase, setFolioPopPhase] = useState<'idle' | 'a' | 'b'>('idle');
   const [confirmDelete, setConfirmDelete] = useState<{ id: string; title: string } | null>(null);
 
   const visibleCases = useMemo(
@@ -60,6 +61,14 @@ export const HomeLibrary: React.FC<HomeLibraryProps> = ({
     : '';
   const previewStep = previewCase ? getCaseStepLabel(previewCase) : '';
   const previewDate = previewCase?.dateSort ? `${previewCase.dateSort.replaceAll('-', '. ')}.` : '';
+
+  const triggerFolioPreview = (id: string, alwaysBounce: boolean) => {
+    const changing = previewCase?.id !== id;
+    setPreviewId(id);
+    if (alwaysBounce || changing) {
+      setFolioPopPhase((prev) => (prev === 'a' ? 'b' : 'a'));
+    }
+  };
 
   return (
     <div className="home-shell" data-testid="home-library">
@@ -94,7 +103,20 @@ export const HomeLibrary: React.FC<HomeLibraryProps> = ({
       <main className="home-main">
         {previewCase && (
           <aside className="folio" aria-label="선택한 보고서 미리보기">
-            <div className="folder">
+            <div
+              className="folder"
+              data-pop={folioPopPhase}
+              role="button"
+              tabIndex={0}
+              aria-label={`${previewTitle} 열기`}
+              onClick={() => onOpenCase(previewCase.id)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onOpenCase(previewCase.id);
+                }
+              }}
+            >
               <div className="sheet">
                 <div className="sheet-meta">
                   <span>{previewCase.dept || ''}</span>
@@ -113,15 +135,6 @@ export const HomeLibrary: React.FC<HomeLibraryProps> = ({
                 <p className="sheet-detail">
                   {previewCase.detail.trim() || '작성된 본문이 없습니다.'}
                 </p>
-                <div className="sheet-foot">
-                  <button
-                    type="button"
-                    className="btn-primary-sm"
-                    onClick={() => onOpenCase(previewCase.id)}
-                  >
-                    이 문서 열기 →
-                  </button>
-                </div>
               </div>
               <div className="front">ADR Note</div>
             </div>
@@ -203,8 +216,8 @@ export const HomeLibrary: React.FC<HomeLibraryProps> = ({
                 <article
                   className={`doc-card ${isPreviewing ? 'is-previewing' : ''}`}
                   data-testid={`doc-card-${c.id}`}
-                  onMouseEnter={() => setPreviewId(c.id)}
-                  onFocus={() => setPreviewId(c.id)}
+                  onMouseEnter={() => triggerFolioPreview(c.id, true)}
+                  onFocus={() => triggerFolioPreview(c.id, false)}
                 >
                   <button
                     type="button"

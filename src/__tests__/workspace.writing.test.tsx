@@ -322,21 +322,34 @@ test('첨삭에서 띄어쓰기와 근거가 있는 임상 표현을 선택 가�
       fireEvent.input(editor);
       fireEvent.blur(editor);
       fireEvent.click(screen.getByRole('button', { name: '첨삭으로 →' }));
-      await waitFor(() => expect(screen.getByRole('button', { name: '추적 보고 (적용)' })).toBeInTheDocument());
-      expect(screen.getByRole('button', { name: '가상약 A 일시 보류 (적용)' })).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: '임의 수정 (적용)' })).not.toBeInTheDocument();
+      const rightPane = document.getElementById('rightPane')!;
+      await waitFor(() => expect(within(rightPane).getByRole('button', { name: '추적 보고' })).toBeInTheDocument());
+      expect(within(rightPane).getByRole('button', { name: '"추적보고" 의학사전 추가' })).toBeInTheDocument();
+      expect(within(rightPane).getByRole('button', { name: '가상약 A 일시 보류' })).toBeInTheDocument();
+      expect(within(rightPane).queryByRole('button', { name: '임의 수정' })).not.toBeInTheDocument();
+      expect(within(rightPane).queryByRole('button', { name: /\(적용\)/ })).not.toBeInTheDocument();
       expect(editor.textContent).toBe(original);
       expect(send.mock.calls[0][0].proofread).toBe(true);
       expect(send.mock.calls[0][0].systemPrompt).toContain('원문이나 표에 없는 진단');
       const inline = screen.getByTestId('ruby-inline-editor');
       expect(screen.getByText('현재 첨삭본')).toBeInTheDocument();
-      fireEvent.click(within(inline).getByRole('button', { name: '추적 보고 적용' }));
+      // 강조된 원문 단어 자체를 눌러도 제안을 유지한 채 즉시 적용된다.
+      fireEvent.click(within(inline).getByText('추적보고'));
       expect(editor.textContent).toContain('추적 보고');
+      expect(screen.getByTestId('ruby-inline-editor')).toBeInTheDocument();
       fireEvent.click(within(inline).getByRole('button', { name: '추적보고 되돌리기' }));
 
-      // 제안 문구는 적용 버튼이고, 강조된 본문 자체를 누르면 첨삭 단계에서 직접 편집한다.
       fireEvent.click(within(inline).getByRole('button', { name: '추적 보고 적용' }));
-      fireEvent.click(within(inline).getByText('추적 보고'));
+      expect(editor.textContent).toContain('추적 보고');
+      expect(within(rightPane).getByText('적용됨')).toBeInTheDocument();
+      expect(within(rightPane).getByText('반영됨 ✓')).toBeInTheDocument();
+      expect(within(rightPane.querySelector('.fix-applied-result') as HTMLElement).getByText('추적 보고')).toBeInTheDocument();
+      fireEvent.click(within(inline).getByRole('button', { name: '추적보고 되돌리기' }));
+      expect(within(rightPane).queryByText('적용됨')).not.toBeInTheDocument();
+
+      // 제안 문구나 강조 단어를 누르면 적용되고, 적용된 본문을 더블클릭하면 첨삭 단계에서 직접 편집한다.
+      fireEvent.click(within(inline).getByRole('button', { name: '추적 보고 적용' }));
+      fireEvent.doubleClick(within(inline).getByText('추적 보고'));
       await waitFor(() => expect(screen.queryByTestId('ruby-inline-editor')).not.toBeInTheDocument());
       expect(document.activeElement).toBe(editor);
       const manuallyEdited = '합성 수정본: 가상약 A 투여 후 약물 보류. 추적 보고 확인.';
@@ -657,7 +670,8 @@ test('첨삭 단계는 선택지 질문으로 모호한 제품명을 반영해 �
       expect(rightExpand).toHaveAttribute('aria-expanded', 'false');
       expect(within(rightPane).getByText('상단 의심약 표기와 본문 처방 중 어떤 제품명이 맞나요?')).not.toBeVisible();
       fireEvent.click(rightExpand);
-      expect(await within(rightPane).findByRole('button', { name: '합성진통서방정 세미' })).toBeVisible();
+      const rightQuestions = rightPane.querySelector('.edit-questions') as HTMLElement;
+      expect(await within(rightQuestions).findByRole('button', { name: '합성진통서방정 세미' })).toBeVisible();
       expect(within(rightPane).getByText('상단 의심약 표기와 본문 처방 중 어떤 제품명이 맞나요?')).toBeVisible();
       const dock = container.querySelector('.a4-clarification-dock') as HTMLElement;
       expect(dock).not.toBeNull();

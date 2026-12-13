@@ -1,6 +1,12 @@
 import { clarificationBasis, reviewClarificationGaps } from '../workspace/reviewSnapshot';
 import { normalizeClarificationQuestions, orderClarificationQuestions } from '../workspace/clarification';
 import { EditQuestionsCard } from './EditQuestionsCard';
+import { diffFixText } from '../utils/fixDiff';
+import {
+  computeSingleBendConnector,
+  findJumpTargetElement,
+  type JumpConnectorGeometry,
+} from '../utils/jumpConnector';
 import React from 'react';
 import { BUILTIN_MEDICAL_TERMS } from '../constants/kaers';
 import type {
@@ -100,7 +106,7 @@ const ConfirmProposalCard: React.FC<{
         <div className="confirm-inline-summary">증상 행: &quot;{symptoms.join(' · ')}&quot;</div>
         {!applied && (
           <div className="fix-btns">
-            <button type="button" className="fix-sugg" onClick={() => onApplyProposal(proposal.id)}>{diagnosis} (적용)</button>
+            <button type="button" className="fix-sugg" title="클릭하여 표에 적용" onClick={() => onApplyProposal(proposal.id)}>{diagnosis}</button>
             <button type="button" className="btn-xs" onClick={() => onRejectProposal(proposal.id)}>거부</button>
           </div>
         )}
@@ -134,7 +140,7 @@ const ConfirmProposalCard: React.FC<{
       </div>
       {!applied && (
         <div className="fix-btns">
-          <button type="button" className="fix-sugg" onClick={() => onApplyProposal(proposal.id)}>사건별 문서로 분리 (적용)</button>
+          <button type="button" className="fix-sugg" title="클릭하여 사건별 문서로 분리" onClick={() => onApplyProposal(proposal.id)}>사건별 문서로 분리</button>
           <button type="button" className="btn-xs" onClick={() => onRejectProposal(proposal.id)}>거부</button>
         </div>
       )}
@@ -299,6 +305,31 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const pairEvals = curCase.evalSummary.pairEvals || [];
   const [expandedPair, setExpandedPair] = React.useState<number | null>(null);
   const [kaersAuditFilter, setKaersAuditFilter] = React.useState<'gaps' | 'all'>('gaps');
+  const [activeJump, setActiveJump] = React.useState<{ jump: ChatFieldJump; sourceEl: HTMLElement } | null>(null);
+  const [jumpLine, setJumpLine] = React.useState<JumpConnectorGeometry | null>(null);
+  React.useEffect(() => {
+    setActiveJump(null);
+  }, [curCase.id, curStep]);
+  React.useEffect(() => {
+    if (!activeJump) {
+      setJumpLine(null);
+      return;
+    }
+    const updateLine = () => {
+      const targetEl = findJumpTargetElement(activeJump.jump);
+      if (!targetEl) { setJumpLine(null); return; }
+      const targetRect = targetEl.getBoundingClientRect();
+      if (targetRect.bottom <= 0 || targetRect.top >= window.innerHeight) { setJumpLine(null); return; }
+      setJumpLine(computeSingleBendConnector(activeJump.sourceEl.getBoundingClientRect(), targetRect));
+    };
+    updateLine();
+    window.addEventListener('scroll', updateLine, true);
+    window.addEventListener('resize', updateLine);
+    return () => {
+      window.removeEventListener('scroll', updateLine, true);
+      window.removeEventListener('resize', updateLine);
+    };
+  }, [activeJump]);
   const kaersAudit = React.useMemo(() => auditKaersCompleteness(curCase), [curCase]);
   const kaersGapItems = React.useMemo(
     () => kaersAudit.items.filter((item) => item.status !== 'present'),
@@ -434,7 +465,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             </div>
 
             {openQuestionCount > 0 && onDeferOpenQuestions && (
-              <div className="card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 11.5 }}>
+              <div className="card eq-defer-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 11.5 }}>
                 <span>남은 확인 질문 {openQuestionCount}건</span>
                 <button type="button" className="btn-xs" onClick={onDeferOpenQuestions}>모두 보류하고 계속</button>
               </div>
@@ -476,18 +507,59 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
             {curCase.fixes.map((fx) => {
               const done = fx.applied || fx.dictAdded;
+              const { origParts, suggParts } = diffFixText(fx.orig, fx.sugg);
+              const dictTerm = fx.orig.trim();
+              const dictShort = dictTerm.length > 18 ? `${dictTerm.slice(0, 18)}…` : dictTerm;
               return (
                 <div key={fx.id} className={`fix-card ${done ? 'done' : ''}`}>
                   <div className="fix-head">
                     <div className="fix-title"><span className={`dot-ind ${fx.type === 'spell' ? 'blue' : 'amber'}`} /><span>{fx.typeLabel}</span></div>
                     <span className="fix-state">{fx.applied ? '반영됨 ✓' : fx.dictAdded ? '사전 제외 ✓' : '검토 필요'}</span>
                   </div>
-                  <div className="fix-orig">원문: "{fx.orig}"</div>
+                  {fx.dictAdded ? (
+                    <div className="fix-orig">
+                      <span className="fix-label">예외 단어</span>
+                      <span className="fix-diff-text">&ldquo;{fx.orig}&rdquo;</span>
+                    </div>
+                  ) : (
+                    <div className={`fix-orig ${fx.applied ? 'is-applied' : ''}`}>
+                      <span className="fix-label">원문</span>
+                      <span className="fix-diff-text">
+                        {origParts.map((part, idx) =>
+                          part.changed ? <mark key={idx} className="fix-diff-del">{part.text}</mark> : <React.Fragment key={idx}>{part.text}</React.Fragment>
+                        )}
+                      </span>
+                    </div>
+                  )}
+                  {fx.applied && (
+                    <div className="fix-applied-result">
+                      <span className="fix-label is-applied">적용됨</span>
+                      <span className="fix-diff-text">
+                        {suggParts.map((part, idx) =>
+                          part.changed ? <mark key={idx} className="fix-diff-applied">{part.text}</mark> : <React.Fragment key={idx}>{part.text}</React.Fragment>
+                        )}
+                      </span>
+                    </div>
+                  )}
                   <div className="fix-btns">
                     {!done ? (
                       <>
-                        <button type="button" className="fix-sugg" onClick={() => onApplyFix(fx.id)}>{fx.sugg} (적용)</button>
-                        {fx.type === 'spell' && <button type="button" className="btn-xs" onClick={() => onAddDictWord(fx.id)}>의학사전 추가</button>}
+                        <button type="button" className="fix-sugg" title="클릭하여 본문에 적용" onClick={() => onApplyFix(fx.id)}>
+                          {suggParts.map((part, idx) =>
+                            part.changed ? <mark key={idx} className="fix-diff-ins">{part.text}</mark> : <React.Fragment key={idx}>{part.text}</React.Fragment>
+                          )}
+                        </button>
+                        {fx.type === 'spell' && dictTerm && (
+                          <button
+                            type="button"
+                            className="btn-xs fix-dict-btn"
+                            title={`원문 "${dictTerm}"을(를) 의학사전 예외 단어로 등록해 다음 첨삭에서 제외합니다`}
+                            aria-label={`"${dictTerm}" 의학사전 추가`}
+                            onClick={() => onAddDictWord(fx.id)}
+                          >
+                            &ldquo;{dictShort}&rdquo; 의학사전 추가
+                          </button>
+                        )}
                       </>
                     ) : (
                       <button type="button" className="btn-xs" onClick={() => onUndoFix(fx.id)}>↶ 되돌리기</button>
@@ -872,9 +944,17 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                               type="button"
                               className="btn-xs kaers-jump-btn"
                               aria-label={`${item.title} 이동`}
-                              onClick={() => onJumpToField(item.jumpTarget!)}
+                              title={`${item.title} 이동`}
+                              onMouseEnter={(e) => setActiveJump({ jump: item.jumpTarget!, sourceEl: e.currentTarget })}
+                              onMouseLeave={(e) => setActiveJump((prev) => (prev?.sourceEl === e.currentTarget ? null : prev))}
+                              onFocus={(e) => setActiveJump({ jump: item.jumpTarget!, sourceEl: e.currentTarget })}
+                              onBlur={(e) => setActiveJump((prev) => (prev?.sourceEl === e.currentTarget ? null : prev))}
+                              onClick={(e) => { setActiveJump({ jump: item.jumpTarget!, sourceEl: e.currentTarget }); onJumpToField(item.jumpTarget!); }}
                             >
-                              항목 이동
+                              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+                                <circle cx="12" cy="10" r="3" />
+                              </svg>
                             </button>
                           )}
                         </div>
@@ -911,7 +991,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             </section>
 
             {openQuestionCount > 0 && onDeferOpenQuestions && (
-              <div className="card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 11.5 }}>
+              <div className="card eq-defer-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 11.5 }}>
                 <span>남은 확인 질문 {openQuestionCount}건</span>
                 <button type="button" className="btn-xs" onClick={onDeferOpenQuestions}>모두 보류하고 계속</button>
               </div>
@@ -1018,6 +1098,13 @@ export const RightPanel: React.FC<RightPanelProps> = ({
           </>
         )}
       </div>
+      {jumpLine && (
+        <svg className="kaers-jump-connector" aria-hidden="true">
+          <polyline points={jumpLine.points} />
+          <circle cx={jumpLine.startX} cy={jumpLine.startY} r="2.5" />
+          <circle cx={jumpLine.endX} cy={jumpLine.endY} r="3.5" />
+        </svg>
+      )}
     </aside>
   );
 };

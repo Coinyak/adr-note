@@ -1600,8 +1600,9 @@ test('supports full pharmacist workflow: editable KAERS tables, date validation,
     fireEvent.blur(detailEditor);
 
     fireEvent.click(screen.getByRole('button', { name: '첨삭으로 →' }));
+    const rightPane = document.getElementById('rightPane')!;
     await waitFor(() => {
-      expect(screen.getByText('중단하였고 (적용)')).toBeInTheDocument();
+      expect(within(rightPane).getByRole('button', { name: '중단하였고' })).toBeInTheDocument();
     });
     // Original detail must remain intact before applying, and inline above-text ruby renders in-place
     expect(detailEditor.textContent).toContain('중단햇고');
@@ -1629,13 +1630,12 @@ test('supports full pharmacist workflow: editable KAERS tables, date validation,
     expect(detailEditor.textContent).toContain('중단햇고');
 
     const workspaceToolbar = screen.getByRole('toolbar', { name: '문서 서식' }).parentElement!;
-    const rightPane = document.getElementById('rightPane')!;
     const rerunEdit = within(workspaceToolbar).getByRole('button', { name: '다시 첨삭' });
     expect(within(rightPane).queryByRole('button', { name: '다시 첨삭' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /분석 패널/ }));
     expect(document.getElementById('workspaceGrid')).toHaveClass('right-hidden');
     const revisedBody = 'vancomycin 1g 투여 후 발진 발생해 중단햇음. 숨 안참.';
-    fireEvent.click(screen.getByTestId('ruby-inline-editor'));
+    fireEvent.doubleClick(screen.getByTestId('ruby-inline-editor'));
     detailEditor.textContent = revisedBody;
     fireEvent.input(detailEditor);
     fireEvent.blur(detailEditor);
@@ -1861,7 +1861,7 @@ test('review proposes splitting distinct-diagnosis events only on acceptance and
       await waitFor(() => {
         expect(within(rightPane).getByText('보고서 분리 제안')).toBeInTheDocument();
       });
-      expect(within(rightPane).getByRole('button', { name: /사건별 문서로 분리 \(적용\)/ })).toBeInTheDocument();
+      expect(within(rightPane).getByRole('button', { name: '사건별 문서로 분리' })).toBeInTheDocument();
       expect(within(rightPane).getByRole('button', { name: '거부' })).toBeInTheDocument();
 
       // 평가 카드는 카드마다 값 하나만 보여준다 (쌍별 나열 없음), 쌍별 목록은 유지된다
@@ -1875,7 +1875,7 @@ test('review proposes splitting distinct-diagnosis events only on acceptance and
       expect(screen.getByLabelText('이상반응명 3')).toBeInTheDocument();
 
       // 수락하면 사건마다 새 문서가 생긴다
-      fireEvent.click(within(rightPane).getByRole('button', { name: /사건별 문서로 분리 \(적용\)/ }));
+      fireEvent.click(within(rightPane).getByRole('button', { name: '사건별 문서로 분리' }));
       await waitFor(() => {
         expect(screen.getByText(/사건 3건으로 보고서를 분리했습니다/)).toBeInTheDocument();
       });
@@ -1941,9 +1941,9 @@ test('symptom grouping stays a from→to card and only merges ADR rows on apply'
       await waitFor(() => {
         expect(within(rightPane).getByText('증상 묶기 제안 (진단명으로 보고)')).toBeInTheDocument();
       });
-      // from→to 카드 형태: 증상 나열 → 진단명 (적용)
+      // from→to 카드 형태: 증상 나열 → 진단명
       expect(within(rightPane).getByText(/증상 행: "발열 · 오한 · 저혈압"/)).toBeInTheDocument();
-      expect(within(rightPane).getByRole('button', { name: '주입관련반응 (적용)' })).toBeInTheDocument();
+      expect(within(rightPane).getByRole('button', { name: '주입관련반응' })).toBeInTheDocument();
 
       // 적용 전에는 자동 묶음 없이 증상 3행이 그대로다
       expect((screen.getByLabelText('이상반응명 1') as HTMLInputElement).value).toBe('발열');
@@ -1951,7 +1951,7 @@ test('symptom grouping stays a from→to card and only merges ADR rows on apply'
       expect((screen.getByLabelText('이상반응명 3') as HTMLInputElement).value).toBe('저혈압');
 
       // 적용을 눌렀을 때만 증상 행이 진단명 한 행으로 묶인다
-      fireEvent.click(within(rightPane).getByRole('button', { name: '주입관련반응 (적용)' }));
+      fireEvent.click(within(rightPane).getByRole('button', { name: '주입관련반응' }));
       await waitFor(() => {
         expect((screen.getByLabelText('이상반응명 1') as HTMLInputElement).value).toBe('주입관련반응');
       });
@@ -2516,6 +2516,7 @@ test('리뷰 진행 중 문헌 제외를 지시하면 규칙 저장 없이 남�
 
       const composer = container.querySelector('#chatInput')!;
       composer.textContent = '잠깐, 문헌은 빼줘';
+      fireEvent.input(composer);
       fireEvent.click(screen.getByRole('button', { name: '보내기' }));
 
       expect(

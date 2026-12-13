@@ -402,7 +402,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         .filter((x): x is { el: HTMLElement; baseEl: HTMLElement; rtEl: HTMLElement } => x !== null)
         .map((item) => ({
           ...item,
-          baseRect: item.baseEl.getBoundingClientRect(),
+          baseRect: item.baseEl.getClientRects?.()[0] ?? item.baseEl.getBoundingClientRect(),
           natWidth: getRubyNaturalWidth(
             item.rtEl.scrollWidth,
             item.rtEl.getBoundingClientRect().width,
@@ -935,7 +935,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                 onMouseDown={(e) => {
                   a4PointerStartRef.current = { x: e.clientX, y: e.clientY };
                 }}
-                onClick={(e) => {
+                onDoubleClick={(e) => {
                   if ((e.target as HTMLElement).closest('.hl-issue')) return;
                   const start = a4PointerStartRef.current;
                   a4PointerStartRef.current = null;
@@ -945,7 +945,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                   if (selection && !selection.isCollapsed && selection.toString().trim()) return;
                   beginDetailEdit();
                 }}
-                title="본문을 누르면 바로 수정할 수 있습니다"
+                title="본문을 더블클릭하거나 [본문 수정] 버튼으로 직접 수정할 수 있습니다"
               >
                 {buildRubySegments(displayedDetail, visibleFixes).map((seg, idx) => {
                   if (seg.kind === 'text') {
@@ -970,7 +970,17 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                         >
                           ↶
                         </span>
-                        <span className="hl-base" title="클릭해서 직접 수정" onClick={(e) => { e.stopPropagation(); beginDetailEdit(fixEditOffset(fx)); }}>{seg.text}</span>
+                        <span
+                          className="hl-base"
+                          title="더블클릭해서 직접 수정"
+                          onClick={(e) => { e.stopPropagation(); }}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            beginDetailEdit(fixEditOffset(fx));
+                          }}
+                        >
+                          {seg.text}
+                        </span>
                       </span>
                     );
                   }
@@ -1000,8 +1010,12 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                       </span>
                       <span
                         className="hl-base"
-                        title="클릭해서 직접 수정"
+                        title={`${fx.sugg} 적용 (더블클릭으로 직접 수정)`}
                         onClick={(e) => {
+                          e.stopPropagation();
+                          onApplyFix?.(fx.id);
+                        }}
+                        onDoubleClick={(e) => {
                           e.stopPropagation();
                           beginDetailEdit(fixEditOffset(fx));
                         }}

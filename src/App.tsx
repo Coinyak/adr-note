@@ -22,12 +22,7 @@ import { HomeLibrary } from './components/HomeLibrary';
 import { Modals, type SettingsMode, type SettingsTab } from './components/Modals';
 import { PatientInfoSets } from './components/PatientInfoSets';
 import { PhiConfirmModal } from './components/PhiConfirmModal';
-import {
-  PrismIntro,
-  markIntroSeenSafe,
-  readIntroSeenSafe,
-  shouldPlayPrismIntro,
-} from './components/PrismIntro';
+import { PrismIntro, shouldPlayPrismIntro } from './components/PrismIntro';
 import { RightPanel } from './components/RightPanel';
 import { TopHeader } from './components/TopHeader';
 import { createBlankCase, DEFAULT_REPORT_CONFIG, SAMPLE_CASES } from './data/seedCases';
@@ -188,24 +183,12 @@ export const App: React.FC = () => {
         if (!saved.savedSettings?.llmConfig) {
           probeInitialProviders(() => cancelled);
         }
-        const hasPriorSettings = Boolean(saved.savedSettings);
-        const hasSavedCases = Boolean(savedJsons && savedJsons.length > 0);
-        const introSeen = readIntroSeenSafe();
         const reducedMotion =
           typeof window.matchMedia === 'function' &&
           window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        if (!introSeen && !hasPriorSettings && !hasSavedCases && reducedMotion) {
-          // 동작 줄이기로 건너뛴 첫 실행도 오프닝 1회 기회를 소진한다(온보딩 완료와는 분리).
-          markIntroSeenSafe();
-        }
         const playIntro =
           viewRef.current === 'home' &&
-          shouldPlayPrismIntro({
-            introSeen,
-            onboardingDone: !shouldOpenOnboarding || hasPriorSettings,
-            hasSavedCases,
-            reducedMotion,
-          });
+          shouldPlayPrismIntro({ reducedMotion });
         if (playIntro) {
           setPendingOnboardingAfterIntro(shouldOpenOnboarding);
           setShowPrismIntro(true);
@@ -1262,6 +1245,7 @@ export const App: React.FC = () => {
               ...p,
               fixes: p.fixes.map((x) => (x.id === id ? { ...x, dictAdded: true } : x)),
             }));
+            showToast(`"${fx.orig}"을(를) 의학사전에 추가했습니다.`);
           }}
           onApplySafeAbbr={(orig, safe) => {
             updateCurCase((p) => ({

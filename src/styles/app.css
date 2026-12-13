@@ -618,8 +618,20 @@
   .kaers-audit-summary-txt { font-size: 11.5px; color: var(--ink-soft); line-height: 1.42; overflow-wrap: anywhere; }
   .kaers-audit-foot-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; margin-top: 2px; }
   .kaers-audit-evidence { font-size: 10.5px; font-weight: 500; color: var(--ink-muted); line-height: 1.35; overflow-wrap: anywhere; min-width: 0; }
-  .kaers-jump-btn { background: transparent; color: var(--accent); border-color: var(--border); }
+  .kaers-jump-btn {
+    width: 26px; height: 24px; padding: 0; border-radius: 7px;
+    background: transparent; color: var(--accent); border-color: var(--border);
+  }
   .kaers-jump-btn:hover { background: var(--accent-soft); border-color: var(--accent); }
+  .kaers-jump-connector {
+    position: fixed; inset: 0; width: 100vw; height: 100vh;
+    z-index: 40; pointer-events: none; overflow: visible;
+  }
+  .kaers-jump-connector polyline {
+    fill: none; stroke: #b45309; stroke-width: 1.75;
+    stroke-dasharray: 5 4; stroke-linecap: round; stroke-linejoin: round;
+  }
+  .kaers-jump-connector circle { fill: #b45309; }
   .review-doubt-sub { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
   .review-doubt-sub-title { font-size: 11.5px; font-weight: 700; color: var(--ink); margin-bottom: 6px; }
   .review-check-empty-ok { font-size: 11.5px; color: var(--green); font-weight: 600; line-height: 1.45; }
@@ -665,17 +677,61 @@
     border-radius: 12px; padding: 11px 12px; display: flex; flex-direction: column; gap: 7px;
     box-shadow: 0 2px 8px #27245905;
   }
-  .fix-card.done { background: var(--surface-sub); opacity: .88; }
+  .fix-card.done {
+    background: color-mix(in srgb, var(--green-bg) 32%, var(--surface));
+    border-color: color-mix(in srgb, var(--green) 32%, var(--border));
+    opacity: 1;
+  }
   .fix-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; line-height: 1.45; }
   .fix-title { font-size: 13px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
   .fix-state { font-size: 12px; font-weight: 700; color: var(--green); }
-  .fix-orig { font-size: 12.5px; color: var(--ink-soft); }
+  .fix-orig {
+    display: flex; align-items: baseline; gap: 6px;
+    font-size: 12.5px; color: var(--ink-soft); line-height: 1.5;
+  }
+  .fix-orig.is-applied { color: var(--ink-muted); }
+  .fix-orig.is-applied .fix-diff-text {
+    text-decoration: line-through;
+    text-decoration-color: rgba(185, 28, 28, .45);
+  }
+  .fix-applied-result {
+    display: flex; align-items: baseline; gap: 6px;
+    padding: 6px 9px; border-radius: 7px;
+    background: var(--green-bg);
+    border: 1px solid color-mix(in srgb, var(--green) 28%, transparent);
+    font-size: 12.5px; color: var(--ink); line-height: 1.5;
+  }
+  .fix-label {
+    flex-shrink: 0; font-size: 10.5px; font-weight: 700; padding: 1px 5px; border-radius: 4px;
+    background: var(--surface-sub); color: var(--ink-muted); border: 1px solid var(--border);
+  }
+  .fix-label.is-applied {
+    background: color-mix(in srgb, var(--green) 14%, transparent);
+    color: var(--green); border-color: transparent;
+  }
+  .fix-diff-text { min-width: 0; overflow-wrap: anywhere; }
+  .fix-diff-del {
+    background: #fee2e2; color: #991b1b; padding: 0 2px; border-radius: 3px;
+    text-decoration: line-through; text-decoration-thickness: 1.5px;
+  }
+  .fix-diff-ins {
+    background: #fde68a; color: #472d04; padding: 0 2px; border-radius: 3px;
+    text-decoration: underline; text-decoration-color: #c28718; text-underline-offset: 2px;
+  }
+  .fix-diff-applied {
+    background: #bbf7d0; color: #14532d; font-weight: 700; padding: 0 3px; border-radius: 3px;
+  }
   .fix-btns { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
   .fix-sugg {
     padding: 5px 10px; border-radius: 6px; font-size: 12.5px; font-weight: 700;
-    background: var(--accent-soft); color: var(--accent); border: 0;
+    text-align: left; line-height: 1.45; max-width: 100%;
+    background: #fef7d6; color: #5c3c07; border: 1px solid #edd682;
   }
-  .fix-sugg:hover { background: var(--accent); color: #fff; }
+  .fix-sugg:hover { background: #fcedae; border-color: #d6b148; color: #472d04; }
+  .fix-dict-btn {
+    text-align: left; white-space: normal; max-width: 100%;
+    line-height: 1.35; justify-content: flex-start;
+  }
 
 
   @media (min-width: 1130px) {

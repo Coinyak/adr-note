@@ -4,41 +4,17 @@ import { delay } from '../utils/timing';
 import { useAnimationFrame } from '../workspace/useAnimationFrame';
 import './PrismIntro.css';
 
-export const INTRO_SEEN_STORAGE_KEY = 'adr_note_intro_seen_v1';
-
 export interface IntroGateInput {
-  introSeen: boolean;
-  onboardingDone: boolean;
-  hasSavedCases: boolean;
   reducedMotion: boolean;
 }
 
 /**
- * 첫 실행(기존 설정·저장 문서·재실행 이력 없음, 동작 줄이기 꺼짐)일 때만 1회 오프닝을 허용한다.
+ * 동작 줄이기가 꺼져 있으면 앱을 켤 때마다 오프닝을 재생한다(클릭 또는 Esc로 건너뛸 수 있다).
  */
 export function shouldPlayPrismIntro({
-  introSeen,
-  onboardingDone,
-  hasSavedCases,
   reducedMotion,
 }: IntroGateInput): boolean {
-  return !introSeen && !onboardingDone && !hasSavedCases && !reducedMotion;
-}
-
-export function readIntroSeenSafe(): boolean {
-  try {
-    return Boolean(window.localStorage.getItem(INTRO_SEEN_STORAGE_KEY));
-  } catch {
-    return true;
-  }
-}
-
-export function markIntroSeenSafe(): void {
-  try {
-    window.localStorage.setItem(INTRO_SEEN_STORAGE_KEY, '1');
-  } catch {
-    // ignore storage errors
-  }
+  return !reducedMotion;
 }
 
 interface PrismIntroProps {
@@ -98,7 +74,7 @@ function tint(z: number, v = 0): string {
 }
 
 /**
- * 첫 실행 시 종이 위 무지개 프리즘 잉크 궤적이 로고와 문서 화면으로 이어지는 1회 오프닝.
+ * 앱 시작 시 종이 위 무지개 프리즘 잉크 궤적이 로고와 문서 화면으로 이어지는 오프닝.
  */
 export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
   const layerRef = useRef<HTMLDivElement | null>(null);
@@ -123,12 +99,9 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
         : null;
 
     if (!layer || !canvas || !spot || !ctx || reduced?.matches) {
-      if (reduced?.matches) markIntroSeenSafe();
       onCompleteRef.current();
       return;
     }
-
-    markIntroSeenSafe();
 
     let active = true;
     const abortController = new AbortController();

@@ -4,6 +4,14 @@ import { createBlankCase } from '../../src/data/seedCases';
 const original = '합성 사례: 가상약 A 투여 후 약물 보류. 추적보고 확인.';
 const corrected = original.replace('추적보고', '추적 보고');
 
+async function dismissIntro(page: Page) {
+  const arrival = page.locator('#arrival');
+  if (await arrival.isVisible().catch(() => false)) {
+    await arrival.click({ timeout: 2000 }).catch(() => {});
+  }
+  await expect(arrival).toBeHidden();
+}
+
 // Intercept only the web fallback at the Tauri bridge; never call an AI or clinical service.
 async function prepare(page: Page) {
   const unexpected: string[] = [];
@@ -81,6 +89,7 @@ async function prepare(page: Page) {
   });
   await page.goto('/');
   await expect(page.getByTestId('home-new-doc')).toBeVisible();
+  await dismissIntro(page);
   return unexpected;
 }
 
@@ -90,6 +99,7 @@ async function seedSyntheticCase(page: Page, payload: ReturnType<typeof createBl
   }, payload);
   await page.reload();
   await expect(page.getByTestId('home-library')).toBeVisible();
+  await dismissIntro(page);
   await page.locator('.doc-card').filter({ hasText: payload.title }).locator('.doc-card-open').click();
 }
 
@@ -231,6 +241,7 @@ test('saved synthetic document reopens after a reload', async ({ page }, info) =
   await page.screenshot({ path: info.outputPath('save-before-reload.png') });
   await page.reload();
   await expect(page.getByTestId('home-library')).toBeVisible();
+  await dismissIntro(page);
   const card = page.locator('.doc-card').filter({ hasText: text });
   await expect(card).toBeVisible();
   await card.locator('.doc-card-open').click();
@@ -665,6 +676,7 @@ test('new global rules keep same-scope clauses and drop current-patient clauses'
       });
       await page.reload();
       await expect(page.getByTestId('home-new-doc')).toBeVisible();
+      await dismissIntro(page);
     }
 
     await page.getByTestId('home-new-doc').click();
@@ -802,6 +814,8 @@ test('H17 glass UI, swapped home preview, anchored picker, toggle, dock capsule,
   }, [syntheticHomeCaseA, syntheticHomeCaseB]);
   await page.reload();
 
+  await expect(page.locator('#arrival')).toBeVisible();
+  await dismissIntro(page);
   await expect(page.getByTestId('home-library')).toBeVisible();
   await expect(page.locator('.folio')).toBeVisible();
   await expect.poll(() =>
@@ -811,8 +825,15 @@ test('H17 glass UI, swapped home preview, anchored picker, toggle, dock capsule,
 
   await expect(page.locator('#paper-title')).toHaveText('합성 약물 A 발진 추적 보고');
   await expect(page.locator('.sheet-detail')).toContainText('전신 홍반성 발진');
-  const openDocBtn = page.getByRole('button', { name: '이 문서 열기 →' });
-  await expect(openDocBtn).toBeVisible();
+  await expect(page.getByRole('button', { name: '이 문서 열기 →' })).toHaveCount(0);
+  const folderBtn = page.locator('.folio .folder');
+  await expect(folderBtn).toBeVisible();
+  await page.getByTestId('doc-card-h17_case_b').hover();
+  await expect(page.locator('#paper-title')).toHaveText('합성 약물 B 간수치 상승 보고');
+  await expect(folderBtn).toHaveAttribute('data-pop', 'a');
+  await page.getByTestId('doc-card-h17_case_a').hover();
+  await expect(page.locator('#paper-title')).toHaveText('합성 약물 A 발진 추적 보고');
+  await expect(folderBtn).toHaveAttribute('data-pop', 'b');
   await page.screenshot({ path: info.outputPath('h17-home-1440.png') });
 
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -824,10 +845,10 @@ test('H17 glass UI, swapped home preview, anchored picker, toggle, dock capsule,
   await page.screenshot({ path: info.outputPath('h17-home-1280.png') });
 
   await page.setViewportSize({ width: 920, height: 680 });
-  await expect(openDocBtn).toBeVisible();
+  await expect(folderBtn).toBeVisible();
   await page.screenshot({ path: info.outputPath('h17-home-920.png') });
 
-  await openDocBtn.click();
+  await folderBtn.click();
   await expect(page.locator('.theme-sw')).toHaveCount(0);
 
   const pickerBtn = page.locator('.case-picker-btn');

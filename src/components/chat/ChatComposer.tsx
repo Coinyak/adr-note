@@ -50,9 +50,18 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   onRefreshProviders, onOpenLlmSettings, onOpenWiki, workspacePath,
 }) => {
   const lastExecRef = React.useRef<Exclude<ChatScope, 'ask'>>('edit');
+  const [hasDraftText, setHasDraftText] = React.useState(false);
   React.useEffect(() => {
     if (chatScope !== 'ask') lastExecRef.current = chatScope;
   }, [chatScope]);
+  React.useEffect(() => {
+    setHasDraftText(Boolean((composerRef.current?.textContent ?? '').trim()));
+  }, [activity, editingMessageId, composerRef]);
+  const handleSubmit = () => {
+    submit();
+    setHasDraftText(Boolean((composerRef.current?.textContent ?? '').trim()));
+  };
+  const showStop = Boolean(activity) && !editingMessageId && !hasDraftText && attachments.length === 0;
   const connectedProviders = providerStatuses.filter((p) => p.available);
   const firstConnected = connectedProviders[0];
   const firstCompany = firstConnected
@@ -290,6 +299,9 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                 ? '문서를 수정하지 않고 질문·설명만 받습니다…'
                 : '메시지나 EMR 내용을 입력하세요…'
             }
+            onInput={(e) => {
+              setHasDraftText(Boolean((e.currentTarget.textContent ?? '').trim()));
+            }}
             onPaste={async (e) => {
               const items = e.clipboardData?.items;
               if (!items) return;
@@ -313,7 +325,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                 e.preventDefault();
-                submit();
+                handleSubmit();
               }
             }}
           />
@@ -465,13 +477,26 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                 </svg>
               </button>
             </div>
-            {activity && !editingMessageId ? (
-              <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
-                <button type="button" className="send-btn stop-btn" onClick={cancelCurrentWork} aria-label="작업 중단" title="작업 중단"><span aria-hidden="true">■</span></button>
-                <button type="button" className="send-btn" onClick={submit} aria-label="보내기" title={chatScope === 'ask' ? '질문 보내기' : chatScope === 'write' ? '초안 작성' : chatScope === 'edit' ? '첨삭까지 실행' : '리뷰까지 실행'}>↑</button>
-              </div>
+            {showStop ? (
+              <button
+                type="button"
+                className="send-btn stop-btn"
+                onClick={cancelCurrentWork}
+                aria-label="작업 중단"
+                title="작업 중단"
+              >
+                <span aria-hidden="true">■</span>
+              </button>
             ) : (
-              <button type="button" className="send-btn" onClick={submit} aria-label="보내기" title={chatScope === 'ask' ? '질문 보내기' : chatScope === 'write' ? '초안 작성' : chatScope === 'edit' ? '첨삭까지 실행' : '리뷰까지 실행'}>↑</button>
+              <button
+                type="button"
+                className="send-btn"
+                onClick={handleSubmit}
+                aria-label="보내기"
+                title={chatScope === 'ask' ? '질문 보내기' : chatScope === 'write' ? '초안 작성' : chatScope === 'edit' ? '첨삭까지 실행' : '리뷰까지 실행'}
+              >
+                ↑
+              </button>
             )}
           </div>
         </div>
