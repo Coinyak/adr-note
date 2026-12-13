@@ -576,13 +576,15 @@ describe('useAppSettings', () => {
     expect(document.documentElement.getAttribute('data-theme')).toBe('clean');
   });
 
-  test('toggleEnabledProvider computes next enabledProviders from the latest llmConfig state', async () => {
+  test('toggleEnabledProvider captured before config updates still reads latest llmConfig', async () => {
     const detect = vi.spyOn(tauriAi, 'detectProvidersSafe').mockResolvedValue([]);
-    vi.spyOn(tauriSettings, 'saveSettingsSafe').mockResolvedValue(undefined);
+    const saveSettings = vi.spyOn(tauriSettings, 'saveSettingsSafe').mockResolvedValue(undefined);
     const { result } = renderHook(() => useAppSettings({
       initialPolicy: 'clinical',
       initialReportConfig: DEFAULT_REPORT_CONFIG,
     }));
+
+    const staleToggle = result.current.toggleEnabledProvider;
 
     act(() => {
       result.current.updateLlmConfig({
@@ -592,10 +594,15 @@ describe('useAppSettings', () => {
     });
 
     await act(async () => {
-      await result.current.toggleEnabledProvider('ollamaCloud', true);
+      await staleToggle('ollamaCloud', true);
     });
 
     expect(result.current.llmConfig.enabledProviders).toEqual(['openAiApi', 'ollamaCloud']);
+    expect(saveSettings).toHaveBeenLastCalledWith(expect.objectContaining({
+      llmConfig: expect.objectContaining({
+        enabledProviders: ['openAiApi', 'ollamaCloud'],
+      }),
+    }));
     expect(detect).toHaveBeenCalledWith(expect.objectContaining({
       enabledProviders: ['openAiApi', 'ollamaCloud'],
     }));

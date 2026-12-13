@@ -44,11 +44,9 @@ export function useReferenceMeddraState({
   useEffect(() => {
     mountedRef.current = true;
     const searchSeqRef = meddraSearchSeqRef;
-    const importSeqRef = meddraImportSeqRef;
     return () => {
       mountedRef.current = false;
       searchSeqRef.current += 1;
-      importSeqRef.current += 1;
     };
   }, []);
 
@@ -88,7 +86,7 @@ export function useReferenceMeddraState({
       const txt = await file.text();
       if (!mountedRef.current || importSeq !== meddraImportSeqRef.current) return;
       const imported = await importMeddraTextSafe(txt, targetLang);
-      if (!mountedRef.current || importSeq !== meddraImportSeqRef.current) return;
+      if (importSeq !== meddraImportSeqRef.current) return;
       const count =
         imported !== null
           ? imported
@@ -100,28 +98,36 @@ export function useReferenceMeddraState({
               }).length;
       if (count > 0) {
         onImportMeddra(targetLang, count);
-        meddraSearchSeqRef.current += 1;
-        setMeddraHits([]);
-        setMeddraSearchedQuery('');
+        if (mountedRef.current) {
+          meddraSearchSeqRef.current += 1;
+          setMeddraHits([]);
+          setMeddraSearchedQuery('');
+        }
         if (imported !== null) {
           await onRefreshMeddraStatus?.();
-          if (!mountedRef.current || importSeq !== meddraImportSeqRef.current) return;
+          if (importSeq !== meddraImportSeqRef.current) return;
         }
-        setMeddraImportState({ kind: 'success', fileName: file.name, lang: targetLang, count });
+        if (mountedRef.current) {
+          setMeddraImportState({ kind: 'success', fileName: file.name, lang: targetLang, count });
+        }
         onToast(`MedDRA ${targetLang.toUpperCase()} ${count.toLocaleString()}건을 인덱싱했습니다.`);
       } else {
-        setMeddraImportState({
-          kind: 'error',
-          fileName: file.name,
-          lang: targetLang,
-          message: '유효한 MedDRA Current(Y) 행을 찾지 못했습니다. ($ 구분 llt.asc 형식을 확인하세요.)',
-        });
+        if (mountedRef.current) {
+          setMeddraImportState({
+            kind: 'error',
+            fileName: file.name,
+            lang: targetLang,
+            message: '유효한 MedDRA Current(Y) 행을 찾지 못했습니다. ($ 구분 llt.asc 형식을 확인하세요.)',
+          });
+        }
         onToast('유효한 MedDRA 행을 찾지 못했습니다.');
       }
     } catch (err) {
-      if (!mountedRef.current || importSeq !== meddraImportSeqRef.current) return;
+      if (importSeq !== meddraImportSeqRef.current) return;
       const message = err instanceof Error ? err.message : String(err);
-      setMeddraImportState({ kind: 'error', fileName: file.name, lang: targetLang, message });
+      if (mountedRef.current) {
+        setMeddraImportState({ kind: 'error', fileName: file.name, lang: targetLang, message });
+      }
       onToast(`MedDRA 임포트 실패: ${message}`);
     } finally {
       inputEl.value = '';

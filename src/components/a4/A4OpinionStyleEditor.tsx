@@ -483,7 +483,9 @@ export const A4OpinionStyleEditor: React.FC<A4OpinionStyleEditorProps> = ({
               onClick={async () => {
                 if (!onPreviewOpinionStyle) return;
                 const baseText =
-                  stylePreview?.source === 'manual' && manualEditDiff
+                  stylePreview?.source === 'manual' &&
+                  manualEditDiff &&
+                  curCase.opinion === manualEditDiff.after
                     ? manualEditDiff.before
                     : curCase.opinion;
                 await runPreview(onPreviewOpinionStyle, baseText, curCase.opinion);

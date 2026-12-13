@@ -3755,13 +3755,25 @@ describe('A4OpinionStyleEditor async race and stale-opinion guards', () => {
     onApplyOpinionStyle: (params: Record<string, unknown>) => boolean | void;
   }) {
     const [caseId, setCaseId] = useState(Object.keys(casesById)[0]);
-    const curCase = casesById[caseId];
+    const [updatedCases, setUpdatedCases] = useState(casesById);
+    const curCase = updatedCases[caseId];
     const drawer = useOpinionStyleDrawer({ curCase, reportConfig: DEFAULT_REPORT_CONFIG });
     return (
       <div>
-        {Object.keys(casesById).map((id) => (
+        {Object.keys(updatedCases).map((id) => (
           <button key={id} type="button" onClick={() => setCaseId(id)}>{`switch-${id}`}</button>
         ))}
+        <button
+          type="button"
+          onClick={() =>
+            setUpdatedCases((prev) => ({
+              ...prev,
+              [caseId]: { ...prev[caseId], opinion: '직접 추가 수정된 최신 검토의견입니다.' },
+            }))
+          }
+        >
+          edit-opinion-directly
+        </button>
         <button type="button" onClick={drawer.togglePolishDrawer}>
           문장 다듬기
         </button>
@@ -3877,5 +3889,42 @@ describe('A4OpinionStyleEditor async race and stale-opinion guards', () => {
       prevOpinion: '수동 전 의견입니다.',
       nextOpinion: '수동 편집 직후 의견입니다.',
     }));
+  });
+
+  test('re-preview after rejected stale manual apply uses latest opinion instead of outdated manualEditDiff.before', async () => {
+    const caseA = { ...createBlankCase(), id: 'case_retry_preview', opinion: '1차 수동 편집 의견입니다.' };
+    const onPreview = vi.fn(async (_rule: string, base: string): Promise<OpinionStylePreviewResult> => ({
+      ok: true,
+      beforeOpinion: base,
+      afterOpinion: `${base} (다듬음)`,
+      source: 'local',
+      check: { ok: true, violations: [], warnings: [], metrics: { beforeChars: base.length, afterChars: base.length + 6, beforeSentences: 1, afterSentences: 1 } },
+    }));
+    const onApply = vi.fn(() => false);
+
+    render(
+      <EditorHarness
+        casesById={{ case_retry_preview: caseA }}
+        onPreviewOpinionStyle={onPreview}
+        onApplyOpinionStyle={onApply}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'set-manual-diff' }));
+    fireEvent.click(screen.getByRole('button', { name: '이 표현을 규칙으로 저장' }));
+    fireEvent.click(screen.getByRole('button', { name: 'edit-opinion-directly' }));
+
+    const drawer = screen.getByRole('region', { name: '문장 미리보기 · 규칙 저장' });
+    fireEvent.click(within(drawer).getByRole('button', { name: /문장 적용/ }));
+    expect(onApply).toHaveBeenCalledTimes(1);
+    expect(within(drawer).getByRole('button', { name: '미리보기' })).toBeInTheDocument();
+
+    fireEvent.change(within(drawer).getByRole('textbox', { name: '표현 규칙 내용' }), {
+      target: { value: '간결하게 끝냅니다.' },
+    });
+    await act(async () => {
+      fireEvent.click(within(drawer).getByRole('button', { name: '미리보기' }));
+    });
+    expect(onPreview).toHaveBeenCalledWith('간결하게 끝냅니다.', '직접 추가 수정된 최신 검토의견입니다.');
   });
 });

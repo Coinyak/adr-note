@@ -378,8 +378,9 @@ describe('useOpinionStyleRules', () => {
       showToast,
     });
 
+    let applied: boolean | undefined;
     act(() => {
-      result.current.handleApplyOpinionStyle({
+      applied = result.current.handleApplyOpinionStyle({
         nextOpinion: '미리보기로 바꾼 의견입니다.',
         prevOpinion: '초기 검토의견입니다.',
         expectedCurrentOpinion: '초기 검토의견입니다.',
@@ -396,6 +397,7 @@ describe('useOpinionStyleRules', () => {
       });
     });
 
+    expect(applied).toBe(false);
     expect(updateCaseById).not.toHaveBeenCalled();
     expect(persistSettings).not.toHaveBeenCalled();
     expect(showToast).toHaveBeenCalledWith(expect.stringContaining('검토의견이 변경되어'));

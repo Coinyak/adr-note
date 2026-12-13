@@ -54,6 +54,8 @@ describe('domain/timeline', () => {
       ['회복됨', '2026-11-26 14:20'],
     ]);
     expect(events.map((ev) => ev.pct)).toEqual([6, 18, 51, 90]);
+    expect(events[0]).toMatchObject({ endPct: 51, single: false });
+    expect(events[1]).toMatchObject({ endPct: 90, single: false });
     expect(events.every((ev) => ev.pct >= 0 && ev.pct <= 100)).toBe(true);
   });
 

@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { Modals, type SettingsMode, type SettingsTab } from '../components/Modals';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
+import * as tauriAi from '../services/tauri/ai';
 import * as tauriMeddra from '../services/tauri/meddra';
 import * as tauriSettings from '../services/tauri/settings';
 import type { EvaluationProfile, LlmConfig, ProviderStatus, ReportConfig } from '../types/adr';
@@ -30,6 +31,8 @@ function TestModalsHarness({
   onApplyEvaluationConfig = vi.fn(() => {}),
   onExtractRulesFromLongText,
   onRefreshProviders = vi.fn(async () => {}),
+  onImportMeddra = vi.fn(() => {}),
+  onRefreshMeddraStatus = vi.fn(async () => null),
   setLlmConfigSpy,
   onToast = vi.fn(() => {}),
   closeModalSpy = vi.fn(() => {}),
@@ -43,6 +46,8 @@ function TestModalsHarness({
   onApplyEvaluationConfig?: (draft: React.ComponentProps<typeof Modals>['onApplyEvaluationConfig'] extends (d: infer D) => void ? D : never) => void;
   onExtractRulesFromLongText?: React.ComponentProps<typeof Modals>['onExtractRulesFromLongText'];
   onRefreshProviders?: (overrideCfg?: LlmConfig) => Promise<void>;
+  onImportMeddra?: (lang: 'ko' | 'en', count: number) => void;
+  onRefreshMeddraStatus?: () => Promise<tauriMeddra.MeddraStatus | null>;
   setLlmConfigSpy?: (next: LlmConfig) => void;
   onToast?: (msg: string) => void;
   closeModalSpy?: () => void;
@@ -93,8 +98,8 @@ function TestModalsHarness({
       pathBCases={[]}
       setPathBCases={vi.fn()}
       meddraStatus={{ koCount: 0, enCount: 0, totalCount: 0 }}
-      onRefreshMeddraStatus={vi.fn(async () => null)}
-      onImportMeddra={vi.fn()}
+      onRefreshMeddraStatus={onRefreshMeddraStatus}
+      onImportMeddra={onImportMeddra}
       onApplyMeddraTerm={vi.fn()}
       onCopyText={vi.fn()}
       onToast={onToast}
@@ -446,5 +451,112 @@ describe('SettingsModal split panels and state invariants', () => {
       enabledProviders: expect.not.arrayContaining(['ollamaCloud']),
     }));
     expect(refreshAfterDisconnect).toHaveBeenCalled();
+  });
+
+  test('reports secret save/remove and Codex login errors even after modal unmounts', async () => {
+    let rejectSave!: (err: Error) => void;
+    let rejectCodex!: (err: Error) => void;
+    vi.spyOn(tauriSettings, 'saveSecretSafe').mockImplementationOnce(
+      () => new Promise<void>((_, reject) => { rejectSave = reject; }),
+    );
+    vi.spyOn(tauriAi, 'loginCodexSafe').mockImplementationOnce(
+      () => new Promise<void>((_, reject) => { rejectCodex = reject; }),
+    );
+    const onToast = vi.fn();
+
+    let unmount!: () => void;
+    await act(async () => {
+      ({ unmount } = render(
+        <TestModalsHarness
+          initialSettingsTab="ai"
+          onToast={onToast}
+          providerStatuses={[{
+            id: 'codexCli',
+            label: 'ChatGPT CLI',
+            category: 'subscription_cli',
+            installed: true,
+            available: false,
+            detail: '미연결',
+            models: [],
+          }]}
+        />,
+      ));
+    });
+
+    const modal = screen.getByTestId('detailed-settings-modal');
+    fireEvent.change(within(modal).getByLabelText('Ollama Cloud API 키'), {
+      target: { value: 'synthetic-key' },
+    });
+    fireEvent.click(within(modal).getAllByRole('button', { name: '저장' })[0]);
+    fireEvent.click(within(modal).getByRole('button', { name: 'ChatGPT 로그인' }));
+    unmount();
+
+    await act(async () => {
+      rejectSave(new Error('keychain failed'));
+      rejectCodex(new Error('oauth failed'));
+    });
+
+    expect(onToast).toHaveBeenCalledWith('저장 실패: keychain failed');
+    expect(onToast).toHaveBeenCalledWith(expect.stringContaining('ChatGPT 로그인 실패: Error: oauth failed'));
+  });
+
+  test('updates global MedDRA import count and status even after modal unmounts', async () => {
+    let resolveImport!: (count: number) => void;
+    vi.spyOn(tauriMeddra, 'importMeddraTextSafe').mockReturnValueOnce(
+      new Promise<number>((resolve) => { resolveImport = resolve; }),
+    );
+    const onImportMeddra = vi.fn();
+    const onRefreshMeddraStatus = vi.fn(async () => ({ koCount: 5, enCount: 0, totalCount: 5 }));
+
+    let unmount!: () => void;
+    await act(async () => {
+      ({ unmount } = render(
+        <TestModalsHarness
+          initialSettingsTab="ref"
+          initialSubTab="meddra"
+          onImportMeddra={onImportMeddra}
+          onRefreshMeddraStatus={onRefreshMeddraStatus}
+        />,
+      ));
+    });
+
+    const modal = screen.getByTestId('detailed-settings-modal');
+    const meddraInput = modal.querySelector('input[type="file"][accept=".asc,.csv,.txt"]') as HTMLInputElement;
+    const mockAsc = {
+      name: 'llt.asc',
+      text: async () => '10037844$Rash$',
+    } as unknown as File;
+    await act(async () => {
+      fireEvent.change(meddraInput, { target: { files: [mockAsc] } });
+    });
+    unmount();
+
+    await act(async () => {
+      resolveImport(5);
+    });
+
+    expect(onImportMeddra).toHaveBeenCalledWith('ko', 5);
+    expect(onRefreshMeddraStatus).toHaveBeenCalled();
+  });
+
+  test('preserves last MCP registration result across SettingsModal tab switches', async () => {
+    vi.spyOn(tauriSettings, 'registerMcpClientSafe').mockResolvedValue({
+      configPath: 'C:/synthetic/mcp.json',
+      command: 'adr-note',
+    } as never);
+
+    await act(async () => {
+      render(<TestModalsHarness initialSettingsTab="mcp" />);
+    });
+
+    const modal = screen.getByTestId('detailed-settings-modal');
+    await act(async () => {
+      fireEvent.click(within(modal).getAllByRole('button', { name: '사용 설정 저장' })[0]);
+    });
+    expect(within(modal).getByText(/C:\/synthetic\/mcp\.json/)).toBeInTheDocument();
+
+    fireEvent.click(within(modal).getByRole('button', { name: 'AI · 모델' }));
+    fireEvent.click(within(modal).getByRole('button', { name: '다른 앱에서 사용 (MCP)' }));
+    expect(within(modal).getByText(/C:\/synthetic\/mcp\.json/)).toBeInTheDocument();
   });
 });

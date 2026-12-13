@@ -88,6 +88,7 @@ export const SettingsModal: React.FC<ModalsProps> = ({
     ncbi: false,
   });
   const [appVersionStatus, setAppVersionStatus] = useState<AppUpdateStatus | null>(null);
+  const [mcpLog, setMcpLog] = useState('등록 상태는 이 화면에서 확인할 수 없습니다.');
 
   const isSettingsOpen = activeModal === 'settings' || activeModal === 'llm' || activeModal === 'quiz';
   const effectiveSettingsMode: SettingsMode =
@@ -322,7 +323,7 @@ export const SettingsModal: React.FC<ModalsProps> = ({
               />
             )}
             {settingsTab === 'ref' && renderRefBody()}
-            {settingsTab === 'mcp' && <McpSettingsPanel onToast={onToast} />}
+            {settingsTab === 'mcp' && <McpSettingsPanel onToast={onToast} mcpLog={mcpLog} setMcpLog={setMcpLog} />}
             {settingsTab === 'update' && <UpdateSettings onAvailable={onUpdateAvailable} />}
           </div>
           <div className="settings-version-footer" data-testid="settings-version-footer">

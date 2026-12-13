@@ -127,9 +127,9 @@ export function useAiConnectionState({
       };
       setLlmConfigRef.current(next);
       await onRefreshProvidersRef.current(next);
-      if (mountedRef.current) onToast('ChatGPT 연결을 완료했습니다.');
+      onToast('ChatGPT 연결을 완료했습니다.');
     } catch (error) {
-      if (mountedRef.current) onToast(`ChatGPT 로그인 실패: ${String(error)}`);
+      onToast(`ChatGPT 로그인 실패: ${String(error)}`);
     } finally {
       codexLoginBusyRef.current = false;
       if (mountedRef.current) setCodexLoginBusy(false);

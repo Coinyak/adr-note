@@ -3,8 +3,14 @@ import { registerMcpClientSafe } from '../../../services/tauri/settings';
 
 const MCP_CLIENTS = ['ChatGPT Desktop (Codex)', 'Claude Desktop', 'Antigravity / Cursor'] as const;
 
-export const McpSettingsPanel: React.FC<{ onToast: (message: string) => void }> = ({ onToast }) => {
-  const [mcpLog, setMcpLog] = useState('등록 상태는 이 화면에서 확인할 수 없습니다.');
+export const McpSettingsPanel: React.FC<{
+  onToast: (message: string) => void;
+  mcpLog?: string;
+  setMcpLog?: (msg: string) => void;
+}> = ({ onToast, mcpLog: controlledLog, setMcpLog: setControlledLog }) => {
+  const [localLog, setLocalLog] = useState('등록 상태는 이 화면에서 확인할 수 없습니다.');
+  const mcpLog = controlledLog ?? localLog;
+  const setMcpLog = setControlledLog ?? setLocalLog;
 
   return (
     <>

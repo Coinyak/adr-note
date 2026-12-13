@@ -32,9 +32,7 @@ export function createSecretKeyHandlers(
       await afterSave();
       if (isMounted()) onToast(successMsg);
     } catch (err) {
-      if (isMounted()) {
-        onToast(`저장 실패: ${err instanceof Error ? err.message : String(err)}`);
-      }
+      onToast(`저장 실패: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
@@ -48,9 +46,7 @@ export function createSecretKeyHandlers(
       await afterRemove();
       if (isMounted()) onToast(successMsg);
     } catch (err) {
-      if (isMounted()) {
-        onToast(`해제 실패: ${err instanceof Error ? err.message : String(err)}`);
-      }
+      onToast(`해제 실패: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
