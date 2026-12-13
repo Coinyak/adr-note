@@ -390,3 +390,186 @@ export function scanSource(dir = 'src') {
   }
   return failures;
 }
+
+export function stripRustComments(source, { stripStrings = false } = {}) {
+  let out = '';
+  let i = 0;
+  const blank = (segment) => (stripStrings ? segment.replace(/[^\r\n]/g, ' ') : segment);
+  while (i < source.length) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (ch === '/' && next === '/') {
+      out += '  ';
+      i += 2;
+      while (i < source.length && source[i] !== '\n' && source[i] !== '\r') {
+        out += ' ';
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      let depth = 1;
+      out += '  ';
+      i += 2;
+      while (i < source.length && depth > 0) {
+        if (source[i] === '/' && source[i + 1] === '*') {
+          depth += 1;
+          out += '  ';
+          i += 2;
+        } else if (source[i] === '*' && source[i + 1] === '/') {
+          depth -= 1;
+          out += '  ';
+          i += 2;
+        } else {
+          out += source[i] === '\n' || source[i] === '\r' ? source[i] : ' ';
+          i += 1;
+        }
+      }
+      continue;
+    }
+    if (
+      (ch === 'r' || ((ch === 'b' || ch === 'c') && next === 'r'))
+      && (i === 0 || !/[A-Za-z0-9_]/.test(source[i - 1]))
+    ) {
+      const rawMatch = source.slice(i).match(/^(?:[bc])?r(#*)"/);
+      if (rawMatch) {
+        const closing = `"${rawMatch[1]}`;
+        const startLen = rawMatch[0].length;
+        const end = source.indexOf(closing, i + startLen);
+        if (end !== -1) {
+          out += blank(source.slice(i, end + closing.length));
+          i = end + closing.length;
+          continue;
+        }
+      }
+    }
+    if (ch === '"') {
+      const start = i;
+      i += 1;
+      while (i < source.length) {
+        if (source[i] === '\\' && i + 1 < source.length) {
+          i += 2;
+          continue;
+        }
+        const done = source[i] === '"';
+        i += 1;
+        if (done) break;
+      }
+      out += blank(source.slice(start, i));
+      continue;
+    }
+    if (ch === "'") {
+      if (next === '\\') {
+        const endQuote = source.indexOf("'", i + 2);
+        if (endQuote !== -1 && endQuote - i <= 10 && !/[\r\n]/.test(source.slice(i, endQuote))) {
+          out += source.slice(i, endQuote + 1);
+          i = endQuote + 1;
+          continue;
+        }
+      } else if (i + 2 < source.length && source[i + 2] === "'" && next !== '\r' && next !== '\n') {
+        out += source.slice(i, i + 3);
+        i += 3;
+        continue;
+      }
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+const forbiddenRustSubprocessRules = [
+  {
+    pattern: /\bCommand::new\s*\(|\bstd::process::Command\b|\btokio::process::Command::new\b/,
+    message: 'Direct Command instantiation bypasses Windows CREATE_NO_WINDOW + Stdio::null() guards; use crate::background_process::command(...) instead.',
+  },
+  {
+    pattern: /\bCommandWrap::(?:from|with_new)\b/,
+    message: 'Direct CommandWrap bypasses Windows JobObject + CREATE_NO_WINDOW wrapper; use crate::background_process::wrap_job(...) instead.',
+  },
+  {
+    pattern: /\.creation_flags\s*\(/,
+    message: 'Overwriting creation_flags outside background_process.rs can clear CREATE_NO_WINDOW and pop up a Windows console.',
+  },
+  {
+    pattern: /\bStdio::inherit\b/,
+    message: 'Stdio::inherit can attach or allocate a Windows console window in a GUI subprocess; use Stdio::null() or Stdio::piped().',
+  },
+  {
+    pattern: /\b(?:CREATE_NEW_CONSOLE|DETACHED_PROCESS)\b/,
+    message: 'CREATE_NEW_CONSOLE / DETACHED_PROCESS must not be used in GUI background subprocesses on Windows.',
+  },
+];
+
+function extractRustFunctionBody(source, fnName) {
+  const signature = new RegExp(`\\bfn\\s+${fnName}\\b`);
+  const match = signature.exec(source);
+  if (!match) return '';
+  const openIndex = source.indexOf('{', match.index);
+  if (openIndex === -1) return '';
+  let depth = 0;
+  for (let i = openIndex; i < source.length; i += 1) {
+    if (source[i] === '{') depth += 1;
+    else if (source[i] === '}') {
+      depth -= 1;
+      if (depth === 0) return source.slice(openIndex, i + 1);
+    }
+  }
+  return source.slice(openIndex);
+}
+
+export function checkRustWindowsConsole(root = process.cwd()) {
+  const errors = [];
+  const srcRoot = path.join(root, 'src-tauri', 'src');
+  if (!fs.existsSync(srcRoot)) return [`${path.relative(root, srcRoot).replaceAll('\\', '/') || 'src-tauri/src'}: Rust source directory is missing`];
+
+  const mainPath = path.join(srcRoot, 'main.rs');
+  if (!fs.existsSync(mainPath)) {
+    errors.push('src-tauri/src/main.rs: missing main entrypoint');
+  } else {
+    const mainClean = stripRustComments(fs.readFileSync(mainPath, 'utf8'));
+    if (!/#!\[\s*cfg_attr\s*\(\s*not\s*\(\s*debug_assertions\s*\)\s*,\s*windows_subsystem\s*=\s*"windows"\s*\)\s*]/.test(mainClean)) {
+      errors.push('src-tauri/src/main.rs: must keep #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")] so release builds never open a console window.');
+    }
+  }
+
+  const bgPath = path.join(srcRoot, 'background_process.rs');
+  if (!fs.existsSync(bgPath)) {
+    errors.push('src-tauri/src/background_process.rs: missing Windows background_process helper module');
+  } else {
+    const bgClean = stripRustComments(fs.readFileSync(bgPath, 'utf8'));
+    const prodSection = bgClean.split(/#\[\s*cfg\s*\(\s*test\s*\)\s*]/)[0] ?? bgClean;
+    const commandBody = extractRustFunctionBody(prodSection, 'command');
+    const commandCompact = commandBody.replace(/\s+/g, '');
+    if (!commandCompact.includes('creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)')) {
+      errors.push('src-tauri/src/background_process.rs: command() must set CREATE_NO_WINDOW via .creation_flags(...) on Windows.');
+    }
+    if (
+      !commandCompact.includes('.stdin(std::process::Stdio::null())')
+      || !commandCompact.includes('.stdout(std::process::Stdio::piped())')
+      || !commandCompact.includes('.stderr(std::process::Stdio::piped())')
+    ) {
+      errors.push('src-tauri/src/background_process.rs: command() must set explicit default Stdio::null()/piped() handles on Windows.');
+    }
+    const wrapJobBody = extractRustFunctionBody(prodSection, 'wrap_job');
+    if (!/CreationFlags\s*\(\s*windows_sys::Win32::System::Threading::CREATE_NO_WINDOW\s*,?\s*\)/.test(wrapJobBody)) {
+      errors.push('src-tauri/src/background_process.rs: wrap_job() must wrap CreationFlags(CREATE_NO_WINDOW) on Windows.');
+    }
+  }
+
+  for (const rel of listFiles(srcRoot)) {
+    if (!rel.endsWith('.rs') || rel === 'background_process.rs') continue;
+    const clean = stripRustComments(fs.readFileSync(path.join(srcRoot, rel), 'utf8'), { stripStrings: true });
+    const lines = clean.split(/\r?\n/);
+    for (let idx = 0; idx < lines.length; idx += 1) {
+      const line = lines[idx];
+      for (const rule of forbiddenRustSubprocessRules) {
+        if (rule.pattern.test(line)) {
+          errors.push(`src-tauri/src/${rel}:${idx + 1}: ${rule.message}`);
+        }
+      }
+    }
+  }
+
+  return errors;
+}

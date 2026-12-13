@@ -9,7 +9,7 @@ if (provider === 'codex' && args[0] === 'login') {
   console.log('Logged in with ChatGPT (test fixture)');
   process.exit(0);
 }
-if (provider === 'codex' && args[0] === 'app-server') {
+if (provider === 'codex' && args.includes('app-server')) {
   let buffer = '';
   for await (const chunk of process.stdin) {
     buffer += chunk.toString('utf8');

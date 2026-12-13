@@ -84,6 +84,7 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
   onCompleteRef.current = onComplete;
   const renderFrameRef = useRef<((t: number) => void) | null>(null);
   const closeRef = useRef<(() => void) | null>(null);
+  const animTimeRef = useRef(0);
   const [ready, setReady] = useState(false);
   const [running, setRunning] = useState(true);
 
@@ -105,13 +106,14 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
 
     let active = true;
     const abortController = new AbortController();
+    animTimeRef.current = 0;
 
     const homeShell = document.querySelector<HTMLElement>('.home-shell');
     const prevHomeInert = homeShell?.inert ?? false;
     if (homeShell) homeShell.inert = true;
     const dock = document.querySelector<HTMLElement>('.home-header .brand');
     const stack = document.querySelector<HTMLElement>('.home-grid');
-    const leaf = document.querySelector<HTMLElement>('.folio');
+    let leaf = document.querySelector<HTMLElement>('.folio');
 
     const { PI, sin, cos, sqrt, abs, min, max, pow } = Math;
     const TAU = 2 * PI;
@@ -136,7 +138,7 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
       }
     }
 
-    const N = 610;
+    const N = 220;
     let rawIdx = 1;
     const path = Array.from({ length: N + 1 }, (_, i) => {
       const s = i / N;
@@ -158,7 +160,7 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
       };
     });
 
-    const sparks = Array.from({ length: 480 }, (_, i) => ({
+    const sparks = Array.from({ length: 180 }, (_, i) => ({
       s: 0.07 + 0.92 * rnd(),
       v: (rnd() - 0.5) * 2,
       dx: rnd() - 0.5,
@@ -176,12 +178,13 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
     let scaleRatio = 1;
     let px = 1;
     let station = dock?.getBoundingClientRect();
+    let stationRefreshed = false;
 
     const resize = () => {
       width = window.innerWidth;
       height = window.innerHeight;
       scaleRatio = Math.min(width / 1440, height / 810);
-      px = Math.min(window.devicePixelRatio || 1, 1.75, 2100 / Math.max(1, width));
+      px = Math.min(window.devicePixelRatio || 1, 1.35, 1600 / Math.max(1, width));
       canvas.width = Math.round(width * px);
       canvas.height = Math.round(height * px);
       station = dock?.getBoundingClientRect();
@@ -219,6 +222,10 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
 
     const render = (t: number) => {
       if (!ctx) return;
+      if (!stationRefreshed && t >= 1.75) {
+        station = dock?.getBoundingClientRect();
+        stationRefreshed = true;
+      }
       const head = clamp(0.038 + 0.962 * (1 - (1 - lin(t, 0, 1.29)) ** 1.17));
       const tail = smooth(t, 1.008, 1.584);
       ctx.setTransform(px, 0, 0, px, 0, 0);
@@ -253,12 +260,12 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
           ctx.globalAlpha = alpha * back;
           ctx.lineJoin = 'round';
           ctx.lineCap = 'round';
-          for (let i = 0; i < points.length - 1; i += 5) {
+          for (let i = 0; i < points.length - 1; i += 7) {
             const p = points[i];
             const [x, y] = calc(p);
             ctx.beginPath();
             ctx.moveTo(x, y);
-            for (let j = i + 1; j <= min(i + 5, points.length - 1); j += 1) {
+            for (let j = i + 1; j <= min(i + 7, points.length - 1); j += 1) {
               const [nx, ny] = calc(points[j]);
               ctx.lineTo(nx, ny);
             }
@@ -282,8 +289,7 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
           const g = ctx.createLinearGradient(a[0], a[1], b[0], b[1]);
           const u = p.s + 0.028 * sin(12 * p.s - 3.7 * t);
           for (const [pos, light] of [
-            [0, -0.1], [0.03, 0.4], [0.07, 0.02], [0.19, 0.28], [0.4, 0.66],
-            [0.51, 0.79], [0.63, 0.29], [0.86, -0.04], [0.974, 0.22], [1, 0.66],
+            [0, -0.1], [0.08, 0.36], [0.28, 0.45], [0.51, 0.78], [0.78, 0.02], [1, 0.64],
           ] as const) {
             const z = u + (pos - 0.5) * 0.112 + 0.016 * sin(13 * p.s + pos * 3 - t * 2);
             g.addColorStop(pos, tint(z, light + 0.052 * sin(48 * p.s - 2.9 * t + pos * 7)));
@@ -307,7 +313,7 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
         band(0.24, 0.82, -0.095, 1, 0.4, 2);
         band(-0.45, 0.7, 1.25, 1, 0.17, 3);
         band(0.42, 0.5, 1.6, 0.08, 0.17, 0.2);
-        for (let i = 0; i < 9; i += 1) band((i - 4) / 3.7, 0.4, 0.85, i % 2 ? 0.91 : -0.07, 0.08, i * 0.71, 5);
+        for (let i = 0; i < 5; i += 1) band((i - 2) / 1.9, 0.42, 0.85, i % 2 ? 0.91 : -0.07, 0.08, i * 0.71, 5);
 
         for (const [s, z, r] of GLOWS) {
           const idx = Math.round(s * N) - i0;
@@ -336,23 +342,25 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
           shine(x, y, r * 2.2 + 1, c, alpha * 0.97, 0.7 * u - 0.31);
           continue;
         }
+        if (!sp.chip) {
+          ctx.globalAlpha = alpha * 0.73;
+          ctx.fillStyle = c;
+          ctx.beginPath();
+          ctx.arc(x, y, r * 0.42, 0, TAU);
+          ctx.fill();
+          continue;
+        }
         ctx.save();
         ctx.translate(x, y);
-        ctx.globalAlpha = alpha * (sp.chip ? 0.83 : 0.73);
+        ctx.globalAlpha = alpha * 0.83;
         ctx.rotate(sp.a + u * 3);
         ctx.fillStyle = c;
-        if (sp.chip) {
-          ctx.beginPath();
-          ctx.moveTo(-0.58 * r, 0);
-          ctx.lineTo(0, -0.94 * r);
-          ctx.lineTo(0.55 * r, 0);
-          ctx.lineTo(0, 0.94 * r);
-          ctx.fill();
-        } else {
-          ctx.beginPath();
-          ctx.arc(0, 0, r * 0.42, 0, TAU);
-          ctx.fill();
-        }
+        ctx.beginPath();
+        ctx.moveTo(-0.58 * r, 0);
+        ctx.lineTo(0, -0.94 * r);
+        ctx.lineTo(0.55 * r, 0);
+        ctx.lineTo(0, 0.94 * r);
+        ctx.fill();
         ctx.restore();
       }
 
@@ -389,6 +397,9 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
         stack.style.opacity = String(smooth(t, 2.04, 2.56));
         stack.style.transform = `translate3d(${-22 * (1 - reveal)}px,0,0)`;
       }
+      if (t >= 2.08 && !leaf) {
+        leaf = document.querySelector<HTMLElement>('.folio');
+      }
       if (leaf) {
         const open = 1 - (1 - lin(t, 2.08, 2.74)) ** 3;
         leaf.style.transform = `translate3d(0,${(1 - open) * 46}px,0) rotate(${(1 - open) * -6}deg)`;
@@ -401,7 +412,7 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
       active = false;
       renderFrameRef.current = null;
       closeRef.current = null;
-      for (const el of [dock, stack, leaf]) {
+      for (const el of [dock, stack, leaf ?? document.querySelector<HTMLElement>('.folio')]) {
         if (!el) continue;
         el.style.removeProperty('opacity');
         el.style.removeProperty('transform');
@@ -434,14 +445,7 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
     window.addEventListener('resize', resize);
     reduced?.addEventListener('change', close);
     resize();
-
-    const fontsReady = document.fonts?.ready ?? Promise.resolve();
-    void Promise.race([fontsReady, delay(350, abortController.signal)]).then(() => {
-      if (active) {
-        resize();
-        setReady(true);
-      }
-    });
+    setReady(true);
     void delay(4900, abortController.signal).then(() => {
       if (active) close();
     });
@@ -449,12 +453,14 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
     return cleanupAnimation;
   }, []);
 
-  useAnimationFrame(running && ready, (_dt, elapsedSeconds) => {
-    if (elapsedSeconds >= 2.76) {
+  useAnimationFrame(running && ready, (dt) => {
+    const nextT = animTimeRef.current + Math.min(Math.max(0, dt), 0.04);
+    animTimeRef.current = nextT;
+    if (nextT >= 2.76) {
       closeRef.current?.();
       return;
     }
-    renderFrameRef.current?.(elapsedSeconds);
+    renderFrameRef.current?.(nextT);
   });
 
   return (

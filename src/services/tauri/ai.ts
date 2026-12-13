@@ -40,7 +40,10 @@ export async function listenCodexRuntimeUpdated(callback: () => void): Promise<(
   return listen('codex-runtime-updated', callback);
 }
 
-export async function detectProvidersSafe(config: LlmConfig): Promise<ProviderStatus[]> {
+export async function detectProvidersSafe(
+  config: LlmConfig,
+  options?: { probeCliModels?: boolean },
+): Promise<ProviderStatus[]> {
   if (!isTauriEnv()) {
     const enabled = config.enabledProviders ?? [];
     const isEnabled = (id: string) => enabled.includes(id);
@@ -58,7 +61,10 @@ export async function detectProvidersSafe(config: LlmConfig): Promise<ProviderSt
       { id: 'customOpenAi', label: '사내 · 사용자 지정 OpenAI 호환 API', category: 'api_key', installed: Boolean(config.customBaseUrl.trim()), available: Boolean(config.customBaseUrl.trim()), detail: config.customBaseUrl.trim() ? '연결됨 (사용자 지정 URL)' : '키 미입력', models: [] },
     ];
   }
-  return tauriInvoke<ProviderStatus[]>('detect_providers_cmd', { config });
+  return tauriInvoke<ProviderStatus[]>(
+    'detect_providers_cmd',
+    options?.probeCliModels === false ? { config, probeCliModels: false } : { config },
+  );
 }
 
 export async function loginCodexSafe(): Promise<void> {

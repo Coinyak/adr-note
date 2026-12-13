@@ -7,6 +7,7 @@ import {
 } from '../components/PrismIntro';
 import { ChatComposer } from '../components/chat/ChatComposer';
 import { createBlankCase } from '../data/seedCases';
+import * as aiEffects from '../utils/aiEffects';
 import { diffFixText } from '../utils/fixDiff';
 import { computeSingleBendConnector } from '../utils/jumpConnector';
 import { appendChatQuote } from '../utils/chatComposer';
@@ -203,6 +204,64 @@ describe('H17 Glass UI enhancements', () => {
       expect(onComplete).toHaveBeenCalledTimes(1);
     } finally {
       window.matchMedia = prevMatchMedia;
+    }
+  });
+
+  test('PrismIntro starts drawing immediately from t=0, animates late-mounted .folio, and closes cleanly on Escape', () => {
+    const prevRaf = window.requestAnimationFrame;
+    const prevCancel = window.cancelAnimationFrame;
+    const stubCtx = new Proxy(
+      {
+        createLinearGradient: () => ({ addColorStop: vi.fn() }),
+        createRadialGradient: () => ({ addColorStop: vi.fn() }),
+      } as Record<string, unknown>,
+      {
+        get(target, prop) {
+          if (typeof prop === 'string' && prop in target) return target[prop];
+          return vi.fn();
+        },
+      },
+    );
+    let rafId = 0;
+    let nextFrame: FrameRequestCallback | undefined;
+    window.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
+      nextFrame = cb;
+      return ++rafId;
+    });
+    window.cancelAnimationFrame = vi.fn();
+    const ctxSpy = vi
+      .spyOn(aiEffects, 'getCanvas2dContext')
+      .mockReturnValue(stubCtx as unknown as CanvasRenderingContext2D);
+    const onComplete = vi.fn();
+    const leaf = document.createElement('div');
+    leaf.className = 'folio';
+    try {
+      const { container } = render(<PrismIntro onComplete={onComplete} />);
+      expect(onComplete).not.toHaveBeenCalled();
+      expect(rafId).toBeGreaterThan(0);
+
+      // First rAF tick arrives with dt = 0; intro must stay at t = 0 rather than skipping ahead.
+      act(() => { nextFrame?.(1000); });
+      const word = container.querySelector<HTMLElement>('#word');
+      expect(word?.style.opacity).toBe('0');
+
+      // Dynamically mount .folio after async case loading and advance past t = 2.08s.
+      document.body.appendChild(leaf);
+      for (let ts = 1040; ts <= 3240; ts += 40) {
+        act(() => { nextFrame?.(ts); });
+      }
+      expect(leaf.style.transform).not.toBe('');
+      expect(leaf.style.opacity).not.toBe('');
+
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(onComplete).toHaveBeenCalledTimes(1);
+      expect(leaf.style.transform).toBe('');
+      expect(leaf.style.opacity).toBe('');
+    } finally {
+      leaf.remove();
+      window.requestAnimationFrame = prevRaf;
+      window.cancelAnimationFrame = prevCancel;
+      ctxSpy.mockRestore();
     }
   });
 
