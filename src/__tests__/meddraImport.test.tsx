@@ -40,7 +40,6 @@ function renderMeddraModal(overrides: Partial<React.ComponentProps<typeof Modals
       setSubTab={vi.fn()}
       closeModal={closeModal}
       onFinishOnboarding={vi.fn()}
-      onSkipOnboarding={vi.fn()}
       curCase={createBlankCase()}
       policy="clinical"
       onChangePolicy={vi.fn()}

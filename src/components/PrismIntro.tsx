@@ -127,6 +127,7 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
         : null;
 
     if (!layer || !canvas || !spot || !ctx || reduced?.matches) {
+      if (reduced?.matches) markIntroSeenSafe();
       onCompleteRef.current();
       return;
     }
@@ -136,12 +137,12 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
     let active = true;
     const abortController = new AbortController();
 
-    const root = document.getElementById('root');
+    const homeShell = document.querySelector<HTMLElement>('.home-shell');
+    const prevHomeInert = homeShell?.inert ?? false;
+    if (homeShell) homeShell.inert = true;
     const dock = document.querySelector<HTMLElement>('.home-header .brand');
     const stack = document.querySelector<HTMLElement>('.home-grid');
     const leaf = document.querySelector<HTMLElement>('.folio');
-
-    if (root) root.inert = false;
 
     const { PI, sin, cos, sqrt, abs, min, max, pow } = Math;
     const TAU = 2 * PI;
@@ -436,6 +437,7 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
         el.style.removeProperty('opacity');
         el.style.removeProperty('transform');
       }
+      if (homeShell) homeShell.inert = prevHomeInert;
       window.removeEventListener('keydown', keyListener, true);
       window.removeEventListener('resize', resize);
       reduced?.removeEventListener('change', close);

@@ -22,7 +22,12 @@ import { HomeLibrary } from './components/HomeLibrary';
 import { Modals, type SettingsMode, type SettingsTab } from './components/Modals';
 import { PatientInfoSets } from './components/PatientInfoSets';
 import { PhiConfirmModal } from './components/PhiConfirmModal';
-import { PrismIntro, readIntroSeenSafe, shouldPlayPrismIntro } from './components/PrismIntro';
+import {
+  PrismIntro,
+  markIntroSeenSafe,
+  readIntroSeenSafe,
+  shouldPlayPrismIntro,
+} from './components/PrismIntro';
 import { RightPanel } from './components/RightPanel';
 import { TopHeader } from './components/TopHeader';
 import { createBlankCase, DEFAULT_REPORT_CONFIG, SAMPLE_CASES } from './data/seedCases';
@@ -90,6 +95,8 @@ function getSavedWorkflowStep(c: AdrCase): WorkflowStep {
 
 export const App: React.FC = () => {
   const [view, setView] = useState<'home' | 'editor'>('home');
+  const viewRef = useRef(view);
+  viewRef.current = view;
   const [policy, setPolicy] = useState<PolicyMode>('clinical');
   const [reportConfig, setReportConfig] = useState<ReportConfig>(DEFAULT_REPORT_CONFIG);
   const [toastMsg, showToast] = useTransientValue<string>('', 2600);
@@ -195,15 +202,24 @@ export const App: React.FC = () => {
         if (!saved.savedSettings?.llmConfig) {
           probeInitialProviders(() => cancelled);
         }
+        const hasPriorSettings = Boolean(saved.savedSettings);
+        const hasSavedCases = Boolean(savedJsons && savedJsons.length > 0);
+        const introSeen = readIntroSeenSafe();
         const reducedMotion =
           typeof window.matchMedia === 'function' &&
           window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        const playIntro = shouldPlayPrismIntro({
-          introSeen: readIntroSeenSafe(),
-          onboardingDone: !shouldOpenOnboarding,
-          hasSavedCases: Boolean(savedJsons && savedJsons.length > 0),
-          reducedMotion,
-        });
+        if (!introSeen && !hasPriorSettings && !hasSavedCases && reducedMotion) {
+          // 동작 줄이기로 건너뛴 첫 실행도 오프닝 1회 기회를 소진한다(온보딩 완료와는 분리).
+          markIntroSeenSafe();
+        }
+        const playIntro =
+          viewRef.current === 'home' &&
+          shouldPlayPrismIntro({
+            introSeen,
+            onboardingDone: !shouldOpenOnboarding || hasPriorSettings,
+            hasSavedCases,
+            reducedMotion,
+          });
         if (playIntro) {
           setPendingOnboardingAfterIntro(shouldOpenOnboarding);
           setShowPrismIntro(true);
@@ -1634,7 +1650,6 @@ export const App: React.FC = () => {
           setActiveModal(null);
         }}
         onFinishOnboarding={() => completeOnboarding(false)}
-        onSkipOnboarding={() => completeOnboarding(true)}
         curCase={curCase}
         policy={policy}
         onChangePolicy={(p) => { void handleChangePolicy(p); }}

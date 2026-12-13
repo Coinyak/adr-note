@@ -77,9 +77,13 @@
     overflow-wrap: break-word;
   }
   .right-pane :is(p, span, div, button, a, strong),
-  .chat-pane :is(p, span, div, button, a, strong) {
+  .chat-pane :is(p, span, div:not(.msg-user-text), button, a, strong) {
     word-break: keep-all;
     overflow-wrap: break-word;
+  }
+  .chat-pane .msg-user-text {
+    word-break: break-word;
+    overflow-wrap: anywhere;
   }
   .btn-xs, .btn-primary-sm, .btn-ghost-sm, .ruby-switch, .btn-kaers-crimson, .sort-pill, .scope-pill {
     white-space: nowrap;

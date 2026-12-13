@@ -14,7 +14,6 @@ import type {
 interface OnboardingWizardProps {
   onClose: () => void;
   onFinish: () => void;
-  onSkipAll: () => void;
   onSwitchToDetailed?: () => void;
   llmConfig: LlmConfig;
   setLlmConfig: (next: LlmConfig) => void;
@@ -118,7 +117,6 @@ const API_GUIDES: Array<{
 export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   onClose,
   onFinish,
-  onSkipAll: _onSkipAll,
   onSwitchToDetailed,
   llmConfig,
   setLlmConfig,

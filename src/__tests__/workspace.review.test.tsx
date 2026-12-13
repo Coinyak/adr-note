@@ -40,7 +40,6 @@ function renderModalHarness(overrides: Partial<React.ComponentProps<typeof Modal
     setSubTab: vi.fn(),
     closeModal,
     onFinishOnboarding: vi.fn(),
-    onSkipOnboarding: vi.fn(),
     curCase: createBlankCase(),
     policy: 'clinical',
     onChangePolicy: vi.fn(),

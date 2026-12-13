@@ -100,7 +100,6 @@ export const SettingsModal: React.FC<ModalsProps> = ({
   setSubTab,
   closeModal,
   onFinishOnboarding,
-  onSkipOnboarding,
   curCase,
   policy,
   onChangePolicy,
@@ -2353,7 +2352,6 @@ export const SettingsModal: React.FC<ModalsProps> = ({
         <OnboardingWizard
           onClose={closeModal}
           onFinish={onFinishOnboarding}
-          onSkipAll={onSkipOnboarding}
           onSwitchToDetailed={() => setSettingsMode('detailed')}
           llmConfig={llmConfig}
           setLlmConfig={setLlmConfig}

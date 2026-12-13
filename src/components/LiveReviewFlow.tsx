@@ -136,6 +136,7 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
     lastActivityRef.current = undefined;
     previousLinesRef.current = [];
     setEntries([]);
+    setExpanded(false);
   }, [contextKey]);
 
   useEffect(() => {
@@ -144,6 +145,7 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
       previousLinesRef.current = [];
       lastActivityRef.current = activity;
       startCancellationSerialRef.current = cancellationSerial;
+      setExpanded(false);
       const startMessage = label || ACTIVITY_LABELS[activity];
       setEntries(makeEntries([startMessage], activity));
     } else if (!activity && previous) {

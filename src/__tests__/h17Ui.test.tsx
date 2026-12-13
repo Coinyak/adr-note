@@ -1,7 +1,12 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { HomeLibrary } from '../components/HomeLibrary';
-import { shouldPlayPrismIntro } from '../components/PrismIntro';
+import {
+  INTRO_SEEN_STORAGE_KEY,
+  PrismIntro,
+  readIntroSeenSafe,
+  shouldPlayPrismIntro,
+} from '../components/PrismIntro';
 import { ChatComposer } from '../components/chat/ChatComposer';
 import { createBlankCase } from '../data/seedCases';
 import type { ChatScope, LlmConfig } from '../types/adr';
@@ -151,5 +156,29 @@ describe('H17 Glass UI enhancements', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '실행' }));
     expect(setChatScope).toHaveBeenLastCalledWith('review');
+  });
+
+  test('PrismIntro records seen flag when reduced motion skips playback', () => {
+    window.localStorage.removeItem(INTRO_SEEN_STORAGE_KEY);
+    const prevMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)',
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as typeof window.matchMedia;
+    const onComplete = vi.fn();
+    try {
+      render(<PrismIntro onComplete={onComplete} />);
+      expect(onComplete).toHaveBeenCalledTimes(1);
+      expect(readIntroSeenSafe()).toBe(true);
+    } finally {
+      window.matchMedia = prevMatchMedia;
+      window.localStorage.removeItem(INTRO_SEEN_STORAGE_KEY);
+    }
   });
 });

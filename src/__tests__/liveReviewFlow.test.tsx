@@ -79,4 +79,24 @@ test('정상 완료 후에는 최근 흐름 헤더 없이 1줄 요약으로 접�
   fireEvent.click(toggle);
   expect(toggle).toHaveAttribute('aria-expanded', 'true');
   expect(region.querySelectorAll('.live-review-flow__entry').length).toBeGreaterThan(0);
+
+  rerender(
+    <LiveReviewFlow
+      {...baseProps}
+      activity={'edit' as MascotActivity}
+      activityLines={['두 번째 첨삭 중']}
+      cancelledActivity={undefined}
+      cancellationSerial={0}
+    />,
+  );
+  rerender(
+    <LiveReviewFlow
+      {...baseProps}
+      activity={undefined}
+      activityLines={[]}
+      cancelledActivity={undefined}
+      cancellationSerial={0}
+    />,
+  );
+  expect(screen.getByRole('button', { expanded: false })).toBeInTheDocument();
 });
