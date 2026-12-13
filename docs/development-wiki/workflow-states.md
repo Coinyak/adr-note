@@ -65,4 +65,4 @@ stateDiagram-v2
 
 - 제안 카드는 생성 시점의 대상 ID를 가리킨다. 앞 제안을 처리해 표시 순서가 달라져도 다른 제안에 적용되지 않아야 한다. 원문을 찾지 못하거나 이미 처리된 제안은 적용하지 않는다. 확인 전용 제안은 오른쪽 카드에서 직접 확인한다.
 - 채팅의 마지막 적용을 되돌릴 때 적용 직후의 관련 필드와 현재 값을 비교한다. 이후 해당 필드를 수정했다면 자동 복원을 막고 현재 값을 확인하도록 안내한다. 일반 문서 undo/redo는 문서별 별도 기록이다.
-- [채팅 이력](../../src/workspace/chatHistory.ts)은 문서별 대화와 질문을 수정하기 전의 문맥을 구분한다. [채팅 제안 적용](../../src/workspace/chatProposals.ts)과 [응답에서 보고서를 만드는 경로](../../src/workspace/chatReport.ts)는 [채팅 테스트](../../src/__tests__/workspace.chat.test.tsx)와 [작업 흐름 테스트](../../src/__tests__/workflowBoundaries.test.ts)로 확인한다. `npm run verify -- quick chat`을 실행한다.
+- [채팅 이력](../../src/workspace/chatHistory.ts)은 문서별 대화와 질문을 수정하기 전의 문맥을 구분한다. [채팅 제안 적용](../../src/workspace/chatProposals.ts), [응답에서 보고서를 만드는 경로](../../src/workspace/chatReport.ts), [역할별 AI 훅·공통 취소](../../src/workspace/useAiWorkflow.ts)(`src/workspace/ai/`) 및 [사례 인과성](../../src/workspace/caseCausality.ts)·[타임라인 도메인](../../src/domain/timeline.ts)은 [채팅 테스트](../../src/__tests__/workspace.chat.test.tsx)와 [작업 흐름 테스트](../../src/__tests__/workflowBoundaries.test.ts)로 확인한다. `npm run verify -- quick chat`을 실행한다.
