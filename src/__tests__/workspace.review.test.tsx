@@ -40,7 +40,6 @@ function renderModalHarness(overrides: Partial<React.ComponentProps<typeof Modal
     setSubTab: vi.fn(),
     closeModal,
     onFinishOnboarding: vi.fn(),
-    onSkipOnboarding: vi.fn(),
     curCase: createBlankCase(),
     policy: 'clinical',
     onChangePolicy: vi.fn(),
@@ -391,6 +390,8 @@ test('renders the latest six timestamped review stages and keeps the finished fl
       await act(async () => { finishEvaluation(null); });
       expect(status).toBeEmptyDOMElement();
       const recentFlow = screen.getByRole('region', { name: '최근 리뷰 흐름' });
+      const recentToggle = within(recentFlow).getByRole('button', { expanded: false });
+      fireEvent.click(recentToggle);
       expect(within(recentFlow).getAllByRole('listitem')).toHaveLength(6);
       expect(recentFlow).toHaveTextContent(/로컬 규칙/);
       expect(recentFlow).toHaveTextContent(/완료/);
@@ -1682,8 +1683,9 @@ test('supports full pharmacist workflow: editable KAERS tables, date validation,
 
     // 4. Return Home -> verifies no placeholder tag, search empty state + count, confirm + undo delete
     fireEvent.click(screen.getByRole('button', { name: '문서 목록' }));
+    const homeGrid = screen.getByTestId('home-library').querySelector('.home-grid') as HTMLElement;
     expect(screen.queryByText('이상반응 입력')).not.toBeInTheDocument();
-    expect(screen.getByText('Vancomycin 1g IV')).toBeInTheDocument();
+    expect(within(homeGrid).getByText('Vancomycin 1g IV')).toBeInTheDocument();
 
     const searchInp = screen.getByLabelText('문서 검색') as HTMLInputElement;
     fireEvent.change(searchInp, { target: { value: '존재하지않는단어XYZ' } });
@@ -1701,7 +1703,8 @@ test('supports full pharmacist workflow: editable KAERS tables, date validation,
 
     fireEvent.click(screen.getByRole('button', { name: '실행 취소' }));
     await waitFor(() => {
-      expect(screen.getByText('Vancomycin 1g IV')).toBeInTheDocument();
+      const restoredGrid = screen.getByTestId('home-library').querySelector('.home-grid') as HTMLElement;
+      expect(within(restoredGrid).getByText('Vancomycin 1g IV')).toBeInTheDocument();
     });
   });
 
@@ -1875,10 +1878,11 @@ test('review proposes splitting distinct-diagnosis events only on acceptance and
 
       fireEvent.click(screen.getByRole('button', { name: '문서 목록' }));
       expect(screen.getByTestId('home-doc-count')).toHaveTextContent('4건');
-      expect(screen.getByText('합성 다중 사례 보고서 — 저혈당')).toBeInTheDocument();
+      const homeGrid = screen.getByTestId('home-library').querySelector('.home-grid') as HTMLElement;
+      expect(within(homeGrid).getByText('합성 다중 사례 보고서 — 저혈당')).toBeInTheDocument();
 
       // 저혈당 문서는 그 사건의 의심약·평가만 따로 갖고 공통 정보는 복사된다
-      const hypoglycemiaCard = screen.getByText('합성 다중 사례 보고서 — 저혈당').closest('article')!;
+      const hypoglycemiaCard = within(homeGrid).getByText('합성 다중 사례 보고서 — 저혈당').closest('article')!;
       fireEvent.click(hypoglycemiaCard.querySelector('.doc-card-open') as HTMLButtonElement);
       expect((screen.getByLabelText('이상반응명 1') as HTMLInputElement).value).toBe('저혈당');
       expect(screen.queryByLabelText('이상반응명 2')).not.toBeInTheDocument();

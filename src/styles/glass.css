@@ -1,0 +1,179 @@
+@supports ((backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px))) {
+  @media not (prefers-reduced-transparency: reduce) {
+    #root {
+      --ice: linear-gradient(114deg, #d6e2fa85 0%, #f9f9ff47 26%, #eadffa8c 61%, #f9f2f854 79%, #cbedea6b 100%);
+      --fog: color-mix(in srgb, var(--panel) 72%, transparent);
+      --edge: inset 0 1px #ffffffed, inset 0 -1px #ffffffba, 0 1px 1px #34305b0d, 0 5px 16px #28255606;
+      background:
+        radial-gradient(ellipse 42% 32% at 76% -9%, #c7baf8aa, transparent),
+        radial-gradient(ellipse 42% 36% at 0 12%, #d3e0f9b0, transparent),
+        var(--desk);
+    }
+
+    .top-shell,
+    .home-header,
+    .workspace-toolbar,
+    .case-popover,
+    .onb-shell,
+    .modal,
+    .llm-popover {
+      background: var(--fog);
+      -webkit-backdrop-filter: saturate(150%) blur(24px);
+      backdrop-filter: saturate(150%) blur(24px);
+      box-shadow: var(--edge);
+    }
+
+    .home-shell {
+      background: radial-gradient(ellipse 43% 37% at 22% 55%, #e6e2fa80, transparent), var(--surface);
+    }
+
+    .home-header,
+    .top-shell {
+      background: var(--ice), color-mix(in srgb, var(--panel) 72%, transparent);
+    }
+
+    .workspace-toolbar {
+      background: color-mix(in srgb, var(--panel) 65%, transparent);
+    }
+
+    .home-header .home-search,
+    .top-shell :is(.case-picker-btn, .policy-select) {
+      background-color: color-mix(in srgb, var(--panel) 72%, transparent);
+      border-color: #ffffffbb;
+      box-shadow: inset 0 1px #ffffffea, 0 1px 5px #3b395412;
+    }
+
+    .top-shell .row-util {
+      border: 0;
+    }
+
+    .top-shell .ribbon-btn.active,
+    .workspace-toolbar .ruby-switch.on {
+      background: #ffffffb8;
+      box-shadow: 0 1px 3px #33385a12;
+      border-color: #ffffffc9;
+    }
+
+    .top-shell .ribbon-btn:hover,
+    .top-shell .util-icon-btn:hover,
+    .home-header .util-link-btn:hover {
+      background: #ffffffbf;
+    }
+
+    .case-popover,
+    .onb-shell,
+    .modal,
+    .llm-popover {
+      background:
+        linear-gradient(140deg, #ffffff90, transparent 50%, #f3efff50),
+        color-mix(in srgb, var(--panel) 80%, transparent);
+      border: 1px solid #ffffffde;
+      box-shadow: var(--edge), 0 28px 80px -22px #26224452, 0 3px 14px #26224410;
+    }
+
+    .modal-backdrop.open {
+      background: #2422422e;
+      -webkit-backdrop-filter: blur(7px);
+      backdrop-filter: blur(7px);
+    }
+
+    .modal-backdrop.onboarding-backdrop {
+      background: #2422422e;
+      -webkit-backdrop-filter: blur(4px);
+      backdrop-filter: blur(4px);
+    }
+
+    .onb-top,
+    .modal-head {
+      background: var(--ice);
+      border: 0;
+    }
+
+    .onb-shell {
+      border-radius: 22px;
+    }
+
+    .onb-choice-card:not(.active) {
+      background: var(--panel);
+      border: 1px solid #fff;
+      box-shadow: 0 2px 7px #3d3f6809;
+    }
+
+    .onb-choice-card.active {
+      background: var(--accent-soft);
+    }
+
+    .case-item:not(.active) {
+      background: var(--panel);
+    }
+
+    .case-item:hover {
+      background: var(--surface-sub);
+    }
+
+    .toast.show {
+      background: #202338ed;
+      color: #fff;
+      border-radius: 14px;
+      border: 1px solid #ffffff35;
+      box-shadow: inset 0 1px #ffffff1a, 0 6px 28px #14162b26;
+      line-height: 1.65;
+      -webkit-backdrop-filter: blur(14px);
+      backdrop-filter: blur(14px);
+    }
+
+    .home-header .home-search:focus {
+      border-color: var(--accent);
+    }
+
+    .home-main .doc-card {
+      background: transparent;
+    }
+
+    .home-main .doc-card-new {
+      background: var(--accent-soft);
+    }
+
+    .home-main .doc-card:hover,
+    .home-main .doc-card:focus-within {
+      background: var(--surface-sub);
+    }
+
+    .chat-mascot-dock:has(.live-review-flow) {
+      background: color-mix(in srgb, var(--panel) 74%, transparent);
+      -webkit-backdrop-filter: saturate(145%) blur(18px);
+      backdrop-filter: saturate(145%) blur(18px);
+      border-color: #ffffffdc;
+      box-shadow: inset 0 1px #ffffffed, 0 3px 12px #2622440e;
+    }
+
+    .modal-body,
+    .onb-deck-body {
+      color: var(--ink);
+    }
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .modal-backdrop.open {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: #26233d59;
+  }
+}
+
+@media (forced-colors: active) {
+  .top-shell,
+  .workspace-toolbar,
+  .home-header,
+  .case-popover,
+  .onb-shell,
+  .modal,
+  .toast,
+  .chat-mascot-dock:has(.live-review-flow) {
+    background: Canvas;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: none;
+  }
+}

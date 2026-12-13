@@ -100,7 +100,6 @@ export const SettingsModal: React.FC<ModalsProps> = ({
   setSubTab,
   closeModal,
   onFinishOnboarding,
-  onSkipOnboarding,
   curCase,
   policy,
   onChangePolicy,
@@ -1523,37 +1522,40 @@ export const SettingsModal: React.FC<ModalsProps> = ({
         </div>
       </div>
 
-      <div className="card">
-        <div className="card-head"><strong>자동 전환 순서</strong></div>
-        {(() => {
-          const available = providerStatuses.filter((provider) => provider.available);
-          const saved = llmConfig.fallbackOrder || ['ollamaLocal', 'ollamaCloud', 'openAiApi', 'codexCli', 'anthropicApi', 'claudeCli', 'antigravityCli', 'geminiApi', 'geminiCli', 'openRouterApi', 'customOpenAi'];
-          const ordered = [...available].sort((a, b) => {
-            const left = saved.indexOf(a.id);
-            const right = saved.indexOf(b.id);
-            return (left < 0 ? 999 : left) - (right < 0 ? 999 : right);
-          });
-          return ordered.map((provider, index) => (
-            <div key={provider.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ flex: 1 }}>{provider.label}</span>
-              <button type="button" className="btn-xs" aria-label={`${provider.label} 순서 올리기`} disabled={index === 0} onClick={() => {
-                const ids = Array.from(new Set([...saved, ...ordered.map((item) => item.id)]));
-                const a = ids.indexOf(ordered[index - 1].id);
-                const b = ids.indexOf(provider.id);
-                [ids[a], ids[b]] = [ids[b], ids[a]];
-                setLlmConfig({ ...llmConfig, fallbackOrder: ids });
-              }}>↑</button>
-              <button type="button" className="btn-xs" aria-label={`${provider.label} 순서 내리기`} disabled={index === ordered.length - 1} onClick={() => {
-                const ids = Array.from(new Set([...saved, ...ordered.map((item) => item.id)]));
-                const a = ids.indexOf(provider.id);
-                const b = ids.indexOf(ordered[index + 1].id);
-                [ids[a], ids[b]] = [ids[b], ids[a]];
-                setLlmConfig({ ...llmConfig, fallbackOrder: ids });
-              }}>↓</button>
-            </div>
-          ));
-        })()}
-      </div>
+      {(() => {
+        const available = providerStatuses.filter((provider) => provider.available);
+        if (available.length === 0) return null;
+        const saved = llmConfig.fallbackOrder || ['ollamaLocal', 'ollamaCloud', 'openAiApi', 'codexCli', 'anthropicApi', 'claudeCli', 'antigravityCli', 'geminiApi', 'geminiCli', 'openRouterApi', 'customOpenAi'];
+        const ordered = [...available].sort((a, b) => {
+          const left = saved.indexOf(a.id);
+          const right = saved.indexOf(b.id);
+          return (left < 0 ? 999 : left) - (right < 0 ? 999 : right);
+        });
+        return (
+          <div className="card">
+            <div className="card-head"><strong>자동 전환 순서</strong></div>
+            {ordered.map((provider, index) => (
+              <div key={provider.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span style={{ flex: 1 }}>{provider.label}</span>
+                <button type="button" className="btn-xs" aria-label={`${provider.label} 순서 올리기`} disabled={index === 0} onClick={() => {
+                  const ids = Array.from(new Set([...saved, ...ordered.map((item) => item.id)]));
+                  const a = ids.indexOf(ordered[index - 1].id);
+                  const b = ids.indexOf(provider.id);
+                  [ids[a], ids[b]] = [ids[b], ids[a]];
+                  setLlmConfig({ ...llmConfig, fallbackOrder: ids });
+                }}>↑</button>
+                <button type="button" className="btn-xs" aria-label={`${provider.label} 순서 내리기`} disabled={index === ordered.length - 1} onClick={() => {
+                  const ids = Array.from(new Set([...saved, ...ordered.map((item) => item.id)]));
+                  const a = ids.indexOf(provider.id);
+                  const b = ids.indexOf(ordered[index + 1].id);
+                  [ids[a], ids[b]] = [ids[b], ids[a]];
+                  setLlmConfig({ ...llmConfig, fallbackOrder: ids });
+                }}>↓</button>
+              </div>
+            ))}
+          </div>
+        );
+      })()}
 
       {providerStatuses.find((p) => p.detail.startsWith('API 키 보관')) && (
         <div role="alert" className="card" style={{ color: 'var(--ink)' }}>
@@ -2350,7 +2352,6 @@ export const SettingsModal: React.FC<ModalsProps> = ({
         <OnboardingWizard
           onClose={closeModal}
           onFinish={onFinishOnboarding}
-          onSkipAll={onSkipOnboarding}
           onSwitchToDetailed={() => setSettingsMode('detailed')}
           llmConfig={llmConfig}
           setLlmConfig={setLlmConfig}

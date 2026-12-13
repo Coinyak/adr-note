@@ -49,6 +49,10 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   cancelCurrentWork, submit, llmConfig, providerStatuses, onSelectLlm, onChangeReasoningEffort,
   onRefreshProviders, onOpenLlmSettings, onOpenWiki, workspacePath,
 }) => {
+  const lastExecRef = React.useRef<Exclude<ChatScope, 'ask'>>('edit');
+  React.useEffect(() => {
+    if (chatScope !== 'ask') lastExecRef.current = chatScope;
+  }, [chatScope]);
   const connectedProviders = providerStatuses.filter((p) => p.available);
   const firstConnected = connectedProviders[0];
   const firstCompany = firstConnected
@@ -349,33 +353,44 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
           />
 
           <div className="composer-scope-row" role="group" aria-label="채팅 실행 모드">
-            <button
-              type="button"
-              className={`scope-pill scope-pill-ask ${chatScope === 'ask' ? 'active' : ''}`}
-              aria-pressed={chatScope === 'ask'}
-              title="문서를 수정하지 않고 질문·설명만 받습니다"
-              onClick={() => setChatScope('ask')}
-            >
-              <svg className="scope-pill-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="9.5" />
-                <path d="M9.5 9.25a2.6 2.6 0 0 1 5 1c0 1.6-2.5 2.1-2.5 3.6" />
-                <circle cx="12" cy="17.2" r="0.7" fill="currentColor" stroke="none" />
-              </svg>
-              <span>질문</span>
-            </button>
-            <span className="scope-divider" aria-hidden="true" />
-            <span className="scope-label">실행</span>
-            {(['write', 'edit', 'review'] as Exclude<ChatScope, 'ask'>[]).map((sc) => (
-              <button
-                key={sc}
-                type="button"
-                className={`scope-pill ${chatScope === sc ? 'active' : ''}`}
-                aria-pressed={chatScope === sc}
-                onClick={() => setChatScope(sc)}
-              >
-                {sc === 'write' ? '쓰기만' : sc === 'edit' ? '첨삭까지' : '리뷰까지 한 번에'}
-              </button>
-            ))}
+            <div className="mode-head-row">
+              <div className="mode-toggle" role="presentation">
+                <button
+                  type="button"
+                  className={`mode-seg mode-seg-ask ${chatScope === 'ask' ? 'active' : ''}`}
+                  aria-pressed={chatScope === 'ask'}
+                  title="문서를 수정하지 않고 질문·설명만 받습니다"
+                  onClick={() => setChatScope('ask')}
+                >
+                  질문
+                </button>
+                <button
+                  type="button"
+                  className={`mode-seg mode-seg-run ${chatScope !== 'ask' ? 'active' : ''}`}
+                  aria-pressed={chatScope !== 'ask'}
+                  title="문서 작성·첨삭·리뷰를 실행합니다"
+                  onClick={() => { if (chatScope === 'ask') setChatScope(lastExecRef.current); }}
+                >
+                  실행
+                </button>
+              </div>
+              {chatScope === 'ask' && <span className="mode-ask-hint">문서 수정 없이 답변만</span>}
+            </div>
+            {chatScope !== 'ask' && (
+              <div className="scope-range-track">
+                {(['write', 'edit', 'review'] as Exclude<ChatScope, 'ask'>[]).map((sc) => (
+                  <button
+                    key={sc}
+                    type="button"
+                    className={`scope-pill ${chatScope === sc ? 'active' : ''}`}
+                    aria-pressed={chatScope === sc}
+                    onClick={() => setChatScope(sc)}
+                  >
+                    {sc === 'write' ? '쓰기만' : sc === 'edit' ? '첨삭까지' : '리뷰까지 한 번에'}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="composer-bar">

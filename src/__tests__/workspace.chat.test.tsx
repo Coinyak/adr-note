@@ -925,7 +925,9 @@ test('auto-opens single-card deck onboarding on first launch without noisy uncon
     expect(within(wizard).getByText('개인정보(PHI) 보호 설정')).toBeInTheDocument();
     expect(within(wizard).queryByText(/1차 IRR/)).not.toBeInTheDocument();
 
-    fireEvent.click(within(wizard).getByRole('button', { name: '건너뛰기' }));
+    expect(within(wizard).queryByRole('button', { name: '건너뛰기' })).not.toBeInTheDocument();
+    expect(within(wizard).queryByRole('button', { name: '이 단계 건너뛰기' })).not.toBeInTheDocument();
+    fireEvent.click(within(wizard).getByRole('button', { name: '초기 세팅 닫기' }));
     expect(screen.queryByTestId('onboarding-wizard')).not.toBeInTheDocument();
     expect(JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}').onboardingDone).toBe(true);
 
@@ -1528,14 +1530,14 @@ test('화면 · UI/UX 설정 탭에서 AI 작동 효과와 강도를 선택하�
     fireEvent.click(within(modal).getByRole('button', { name: '화면 · UI/UX' }));
 
     expect(within(modal).getByTestId('uiux-aura-preview')).toBeInTheDocument();
+    expect(within(modal).queryByRole('radio', { name: '세이지' })).not.toBeInTheDocument();
     fireEvent.click(within(modal).getByRole('radio', { name: /3D 프리즘 파편/ }));
     fireEvent.click(within(modal).getByRole('radio', { name: '선명함' }));
-    fireEvent.click(within(modal).getByRole('radio', { name: '세이지' }));
 
     await waitFor(() => {
       const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
       expect(saved.uiSettings).toEqual({ aiAuraStyle: 'shards', aiAuraIntensity: 'vivid' });
-      expect(saved.theme).toBe('sage');
+      expect(saved.theme).toBe('clean');
     });
   });
 

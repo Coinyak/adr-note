@@ -25,7 +25,6 @@ export interface ModalsProps {
   setSubTab: (t: string) => void;
   closeModal: () => void;
   onFinishOnboarding: () => void;
-  onSkipOnboarding: () => void;
   curCase: AdrCase;
   policy: PolicyMode;
   onChangePolicy: (p: PolicyMode) => void;
