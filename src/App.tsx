@@ -31,6 +31,7 @@ import { appendChatQuote } from './utils/chatComposer';
 import { findJumpTargetElement } from './utils/jumpConnector';
 import { captureSelectionOffsets, captureWritingAnchor } from './utils/writingNotes';
 import { visibleChatAppliedChange } from './workspace/ai/chatContext';
+import { selectCompletedMascotWork } from './workspace/ai/useMascotWorkState';
 import { useTransientValue } from './workspace/useTransientValue';
 import './styles/app.css';
 import './styles/chat.css';
@@ -600,6 +601,7 @@ export const App: React.FC = () => {
     cancelAllWork,
     resolveReviewGate,
     pendingMascotWork,
+    completedMascotLines,
     startMascotWork,
     showReviewProgress,
     generateA4WritingDraft,
@@ -655,6 +657,8 @@ export const App: React.FC = () => {
     const visible = 'threadId' in work ? work.threadId === activeThreadId : work.caseId === curCase.id;
     return visible ? work : current;
   }, undefined);
+
+  const visibleCompletedWork = selectCompletedMascotWork(completedMascotLines, activeThreadId, curCase.id);
 
   const handleUndoDetailProposal = (proposalId: string) => {
     updateCurCase((p) => {
@@ -1002,7 +1006,8 @@ export const App: React.FC = () => {
           onResize={chatOpen ? setChatWidth : undefined}
           activity={visibleMascotWork?.activity}
           activityStartedAt={visibleMascotWork?.startedAt}
-          activityLines={visibleMascotWork?.lines}
+          activityLines={visibleMascotWork ? visibleMascotWork.lines : visibleCompletedWork?.lines}
+          completedWork={visibleMascotWork ? undefined : visibleCompletedWork}
           activityError={reviewError}
           onCancel={() => {
             cancelAllWork();

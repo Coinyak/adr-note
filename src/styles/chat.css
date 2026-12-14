@@ -38,35 +38,27 @@
     padding: 12px; display: flex; flex-direction: column; gap: 10px;
   }
   .chat-mascot-dock {
+    position: relative;
+    z-index: 20;
     display: flex; align-items: center; gap: 7px; flex-shrink: 0;
     padding: 0 10px 2px 4px;
   }
   .chat-mascot-dock:has(.live-review-flow) {
     margin: 0 10px 6px;
-    padding: 5px 10px 5px 7px;
-    max-height: 76px;
-    overflow: hidden;
-    border-radius: 14px;
-    border: 1px solid rgba(255, 255, 255, 0.22);
-    background: linear-gradient(135deg, rgba(26, 28, 52, 0.9), rgba(40, 38, 74, 0.84));
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 -1px 0 rgba(10, 12, 26, 0.35), 0 8px 20px -10px rgba(15, 18, 40, 0.42);
-    color: #f5f7ff;
+    padding: 7px 12px 7px 8px;
+    max-height: 60px;
+    overflow: visible;
+    border-radius: 18px;
+    border: 1px solid rgba(15, 23, 42, 0.1);
+    background: rgba(255, 255, 255, 0.86);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 8px 22px -12px rgba(15, 23, 42, 0.16), 0 1px 3px rgba(15, 23, 42, 0.06);
+    color: var(--ink);
     display: flex;
     align-items: center;
     gap: 8px;
     transform-origin: left center;
     animation: dock-island-in 420ms cubic-bezier(0.22, 1.28, 0.36, 1) both;
-    transition: max-height .42s cubic-bezier(0.22, 1.26, 0.36, 1), border-radius .38s cubic-bezier(0.22, 1.26, 0.36, 1), padding .36s cubic-bezier(0.22, 1.26, 0.36, 1), box-shadow .32s ease, transform .38s cubic-bezier(0.22, 1.26, 0.36, 1);
-  }
-  .chat-mascot-dock:has(.live-review-flow):not(:has(.live-review-flow__entries)) {
-    border-radius: 24px;
-    max-height: 54px;
-    padding: 4px 11px 4px 7px;
-  }
-  .chat-mascot-dock:has(.live-review-flow):has(.live-review-flow__entries) {
-    border-radius: 16px;
-    max-height: 76px;
-    padding: 5px 10px 5px 7px;
+    transition: padding .32s cubic-bezier(0.22, 1.26, 0.36, 1), box-shadow .32s ease, transform .38s cubic-bezier(0.22, 1.26, 0.36, 1);
   }
   @keyframes dock-island-in {
     0% { opacity: 0; transform: translate3d(0, 5px, 0) scale(0.84, 0.78); }
@@ -75,7 +67,7 @@
   }
   .chat-state-mascot { display: block; width: 76px; aspect-ratio: 10 / 9; flex: none; }
   .chat-mascot-dock:has(.live-review-flow) .chat-state-mascot {
-    width: 48px;
+    width: 44px;
     margin: 0;
   }
   .chat-mascot-status { min-width: 0; line-height: 16px; font-size: 11.5px; color: var(--ink-soft); }
@@ -346,7 +338,7 @@
   .cmp-btn.llm-trigger > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   @container (max-width: 285px) {
-    .chat-mascot-dock:has(.live-review-flow) { margin: 0 8px 6px; padding: 4px 8px 4px 6px; max-height: 70px; gap: 6px; }
+    .chat-mascot-dock:has(.live-review-flow) { margin: 0 8px 6px; padding: 6px 10px 6px 7px; max-height: 58px; gap: 6px; }
     .chat-mascot-dock:has(.live-review-flow) .chat-state-mascot { width: 40px; }
     .scope-range-track .scope-pill { padding: 3px 5px; font-size: 10.5px; }
   }

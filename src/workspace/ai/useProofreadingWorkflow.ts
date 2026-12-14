@@ -61,6 +61,7 @@ interface UseProofreadingWorkflowOptions {
   callAiWithAdrJsonRetry: (opts: AdrJsonRetryOptions) => Promise<AdrJsonRetryResult>;
   startMascotWork: (work: MascotWork) => () => void;
   updateMascotWorkBanner: (controller: AbortController, attempt: LlmAttemptInfo) => void;
+  showReviewProgress?: (controller: AbortController, message: string) => void;
 }
 
 /**
@@ -83,6 +84,7 @@ export function useProofreadingWorkflow({
   callAiWithAdrJsonRetry,
   startMascotWork,
   updateMascotWorkBanner,
+  showReviewProgress,
 }: UseProofreadingWorkflowOptions) {
   const editRequestSeq = useRef(0);
   const [editBusy, setEditBusy] = useState(false);
@@ -91,7 +93,7 @@ export function useProofreadingWorkflow({
   const runEditProofread = async (
     userPrompt?: string,
     parentSignal?: AbortSignal,
-    opts?: { expectedThreadId?: string },
+    opts?: { expectedThreadId?: string; controller?: AbortController },
   ): Promise<EditProofreadResult> => {
     if (!parentSignal && editBusy) {
       const msg = '맞춤법·임상 표현 첨삭을 이미 진행하고 있습니다.';
@@ -109,9 +111,9 @@ export function useProofreadingWorkflow({
     const changed = captureReviewSnapshot(snap);
     const fixesSnapshot = JSON.stringify(snap.fixes);
 
-    const controller = new AbortController();
+    const controller = opts?.controller ?? new AbortController();
     const signal = parentSignal || controller.signal;
-    const stopMascotWork = !parentSignal
+    const stopMascotWork = !parentSignal && !opts?.controller
       ? startMascotWork({ caseId: snap.id, activity: 'edit', controller })
       : undefined;
     setEditBusy(true);
@@ -145,6 +147,7 @@ export function useProofreadingWorkflow({
             injectStreamReviewBrief: true,
             effortHint: reasoningEffortNote(llmConfig.reasoningEffort),
             onAttempt: (attempt) => updateMascotWorkBanner(controller, attempt),
+            onProgress: (message) => showReviewProgress?.(controller, message),
           }),
       );
 
@@ -160,6 +163,9 @@ export function useProofreadingWorkflow({
         });
 
       const patch = result.patch;
+      if (patch) {
+        showReviewProgress?.(controller, `첨삭 제안 ${patch.fixes?.length ?? 0}건 정리`);
+      }
       let isLatestEdit = checkLatest();
       // 로컬 MedDRA 인덱스가 로드되어 있으면 첨삭 결과의 이상반응 용어를 자동 조회한다.
       // 웹 미리보기·인덱스 미로드에서는 null을 받아 그대로 no-op 된다.

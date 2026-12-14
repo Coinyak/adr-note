@@ -467,11 +467,15 @@ export function useReviewWorkflow({
         if (signal.aborted) return abortedResult();
         if (!isLatestReviewRequest()) return supersededResult();
         if (meddraMap.size > 0) {
-          const matchedLines = Array.from(meddraMap.entries())
-            .map(([term, hit]) => `${term} → ${hit.term} (${hit.code})`);
-          reportProgress(`MedDRA 매핑 · ${matchedLines.join(', ')}`);
+          const matchedPreview = Array.from(meddraMap.entries())
+            .slice(0, 3)
+            .map(([term, hit]) => `${term} → ${hit.term} (${hit.code})`)
+            .join(', ');
+          if (matchedPreview) {
+            reportProgress(`MedDRA 매핑 · ${matchedPreview}`);
+          }
         }
-                working = enrichCaseMeddra(working, meddraMap);
+        working = enrichCaseMeddra(working, meddraMap);
       }
 
       // Path B (빈 표에서 AI가 의심약을 추출한 경우) 또는 Path A에서 새 의심약이 추가된 경우 차집합 조회

@@ -119,6 +119,23 @@ export function useCaseEvidence({ currentCaseId, trackBackgroundWork, updateCase
         continue;
       }
       sawNonNull = true;
+      const seenUrls = new Set<string>();
+      let loggedSources = 0;
+      for (const entry of lit) {
+        const cleanUrl = entry.url?.trim() || '';
+        if (/^https?:\/\//i.test(cleanUrl)) {
+          if (seenUrls.has(cleanUrl)) continue;
+          seenUrls.add(cleanUrl);
+          if (seenUrls.size <= 5) {
+            onProgress?.(
+              `근거 링크 · ${entry.sourceLabel || item.displayDrug}${entry.status ? ` (${entry.status})` : ''} · ${cleanUrl}`,
+            );
+          }
+        } else if (entry.sourceLabel?.trim() && loggedSources < 2) {
+          loggedSources += 1;
+          onProgress?.(`근거 확인 · ${entry.sourceLabel.trim()} · ${item.displayDrug}`);
+        }
+      }
       onProgress?.(`조회 완료 · ${item.displayDrug} · 결과 ${lit.length}건`);
       if (lit.length) collected.push(...lit);
     }

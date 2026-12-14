@@ -297,9 +297,9 @@ test('작업 중 중단 버튼이 요청을 취소하고 미완성 응답을 반
         expect(screen.getByRole('region', { name: '최근 리뷰 흐름' })).toHaveTextContent('취소'),
       );
       const recentFlow = screen.getByRole('region', { name: '최근 리뷰 흐름' });
-      const recentEntries = within(recentFlow).getAllByRole('listitem');
-      expect(recentEntries[recentEntries.length - 1]).toHaveTextContent(/^\d{2}:\d{2}:\d{2}/);
-      expect(recentEntries[recentEntries.length - 1]).toHaveTextContent('취소');
+      expect(recentFlow).toHaveTextContent(/\d{2}:\d{2}:\d{2}/);
+      expect(recentFlow).toHaveTextContent('취소');
+      expect(recentFlow).toHaveTextContent('사용자가 작업을 중단했습니다.');
     } finally { reply.mockRestore(); }
   });
 
