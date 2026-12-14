@@ -267,4 +267,45 @@ test('초기 문서 목록 조회가 실패해도 설정은 반영되고 다시 
       load.mockRestore();
     }
   });
+
+test('느린 초기 문서 로드 중 작성한 새 문서와 선택이 저장 문서 도착 후에도 보존된다', async () => {
+    const savedOld = {
+      ...createBlankCase(),
+      id: 'startup_old',
+      title: '이전 저장 문서',
+      isBlank: false,
+      detail: 'STARTUP_OLD',
+    };
+    let resolveLoad!: (rows: string[]) => void;
+    const load = vi.spyOn(tauriSave, 'loadCasesSafe').mockImplementationOnce(
+      () => new Promise((resolve) => { resolveLoad = resolve; }),
+    );
+
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(load).toHaveBeenCalledOnce());
+
+      openNewBlankInEditor();
+      const body = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLElement;
+      body.textContent = 'STARTUP_NEW';
+      fireEvent.input(body);
+      expect(body).toHaveTextContent('STARTUP_NEW');
+
+      await act(async () => {
+        resolveLoad([JSON.stringify(savedOld)]);
+        await Promise.resolve();
+      });
+
+      expect(document.getElementById('workspaceGrid')).toBeInTheDocument();
+      expect(container.querySelector('[data-asec="detail"] .a4-editor')).toHaveTextContent('STARTUP_NEW');
+
+      fireEvent.click(screen.getByRole('button', { name: '문서 목록' }));
+      expect(screen.getByTestId('doc-card-startup_old')).toBeInTheDocument();
+      const homeGrid = screen.getByTestId('home-library').querySelector('.home-grid') as HTMLElement;
+      expect(within(homeGrid).getByText('STARTUP_NEW')).toBeInTheDocument();
+      expect(within(homeGrid).getByText('이전 저장 문서')).toBeInTheDocument();
+    } finally {
+      load.mockRestore();
+    }
+  });
 });

@@ -139,7 +139,7 @@ export const App: React.FC = () => {
   } = useAppSettings({ initialPolicy: policy, initialReportConfig: reportConfig, deferStartupProbes: showPrismIntro });
 
   const {
-    cases, replaceCasesLocal, rewriteCasesLocal, prependCases, discardCases, getCaseById, setCurCaseId, curCase,
+    cases, replaceCasesLocal, hasLocalCases, mergeLoadedCasesLocal, rewriteCasesLocal, prependCases, discardCases, getCaseById, setCurCaseId, curCase,
     updateCaseById, updateCurCase, onUndo, onRedo, deleteUndo, handleDeleteDoc,
     handleUndoDelete, saveCurrentCase, saveFailures, retryFailedSaves, flushPendingSaves, closeBlocked, discardAndClose,
   } = useCaseWorkspace({ autosaveOn, view, showToast });
@@ -239,9 +239,12 @@ export const App: React.FC = () => {
           setLoadCasesError(null);
           const parsedCases = parseSavedCases(casesResult.value, loadedCfg);
           if (parsedCases.length > 0) {
-            replaceCasesLocal(parsedCases);
-            setCurCaseId(parsedCases[0].id);
-            setCurStep(getSavedWorkflowStep(parsedCases[0]));
+            const shouldSelectLoaded = !hasLocalCases() && viewRef.current === 'home';
+            mergeLoadedCasesLocal(parsedCases);
+            if (shouldSelectLoaded) {
+              setCurCaseId(parsedCases[0].id);
+              setCurStep(getSavedWorkflowStep(parsedCases[0]));
+            }
           } else if (loadedCfg !== reportConfig) {
             rewriteCasesLocal((c) => rebuildCaseTexts(c, loadedCfg, false));
           }
@@ -268,9 +271,12 @@ export const App: React.FC = () => {
       const parsedCases = parseSavedCases(savedJsons, activeCfg);
       setLoadCasesError(null);
       if (parsedCases.length > 0) {
-        replaceCasesLocal(parsedCases);
-        setCurCaseId(parsedCases[0].id);
-        setCurStep(getSavedWorkflowStep(parsedCases[0]));
+        const shouldSelectLoaded = !hasLocalCases() && viewRef.current === 'home';
+        mergeLoadedCasesLocal(parsedCases);
+        if (shouldSelectLoaded) {
+          setCurCaseId(parsedCases[0].id);
+          setCurStep(getSavedWorkflowStep(parsedCases[0]));
+        }
       }
       showToast('저장된 문서를 다시 불러왔습니다.');
     } catch {
