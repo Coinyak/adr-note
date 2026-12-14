@@ -8,10 +8,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+type WorkspaceLockMap = Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>;
+
 static INITIALIZED_FILE_ROOTS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
 static INITIALIZED_DB_PATHS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
-static WORKSPACE_FILE_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
-static WORKSPACE_DB_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+static WORKSPACE_FILE_LOCKS: OnceLock<WorkspaceLockMap> = OnceLock::new();
+static WORKSPACE_DB_LOCKS: OnceLock<WorkspaceLockMap> = OnceLock::new();
 static TEMP_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn initialized_file_roots() -> &'static Mutex<HashSet<PathBuf>> {
@@ -22,10 +24,7 @@ fn initialized_db_paths() -> &'static Mutex<HashSet<PathBuf>> {
     INITIALIZED_DB_PATHS.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
-fn workspace_lock(
-    map_cell: &OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
-    key: &Path,
-) -> Arc<Mutex<()>> {
+fn workspace_lock(map_cell: &OnceLock<WorkspaceLockMap>, key: &Path) -> Arc<Mutex<()>> {
     let map = map_cell.get_or_init(|| Mutex::new(HashMap::new()));
     let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
     Arc::clone(
