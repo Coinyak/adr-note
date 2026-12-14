@@ -59,6 +59,7 @@ import type { ChatThreadCommitMeta } from '../useChatThreads';
 import type { AdrJsonRetryOptions, AdrJsonRetryResult, SendChatRequestOptions } from '../usePhiGate';
 import { generateWritingDraft } from '../writingDraft';
 import { prepareChatRequestContext } from './chatRequestContext';
+import { hasRecentMeddraMessages, meddraTopicForRequest } from '../../domain/meddraChatBoundary';
 import { shouldRetryEmptyDetail } from './chatResult';
 import { reasoningEffortHint } from './effortHint';
 import type { MascotWork } from './useMascotWorkState';
@@ -856,7 +857,14 @@ export function useChatSendWorkflow({
                 reportRules: caseReportRules,
                 policy: ruleApplicationPolicy,
               });
-      const meddraTopic = isMeddraTopic(text);
+      const hasRecentMeddra = hasRecentMeddraMessages(currentMessages);
+      // A generic word such as "차이" is not a MedDRA reference. Only a
+      // MedDRA-specific cue in the current message may inherit the recent
+      // lookup context; literature questions keep their own source path.
+      const meddraTopic = meddraTopicForRequest(text, {
+        directTopic: isMeddraTopic(text),
+        recentMeddra: hasRecentMeddra,
+      });
       const sourceRequest = (intent === 'question' || readOnlyRequest) && medicalTerms.medical && !meddraTopic;
       const sourceResult = sourceRequest
         ? await prepareMedicalSources(medicalTerms, fetchLiteratureSafe, controller.signal)
@@ -866,7 +874,9 @@ export function useChatSendWorkflow({
 
       const meddraContext =
         (intent === 'question' || readOnlyRequest) && meddraTopic
-          ? await buildMeddraPromptContext(text, targetCaseSnap, controller.signal)
+          ? await buildMeddraPromptContext(text, targetCaseSnap, controller.signal, {
+              recentMessages: currentMessages.slice(-8),
+            })
           : '';
       if (controller.signal.aborted) return;
       if (clinicalRequest && !isLatestScopedRequest({ signal: controller.signal, caseId: targetCaseId, curCaseIdRef })) return;

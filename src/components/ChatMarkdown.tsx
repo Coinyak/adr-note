@@ -69,7 +69,7 @@ export const ChatMarkdown: React.FC<{ text: string }> = ({ text }) => {
   const lines = (text || '').replace(/\r\n/g, '\n').split('\n');
   const blocks: React.ReactNode[] = [];
   let para: string[] = [];
-  let list: { ordered: boolean; items: string[] } | null = null;
+  let list: { ordered: boolean; start?: number; items: string[] } | null = null;
   let quote: string[] = [];
   let code: string[] | null = null;
   let k = 0;
@@ -83,7 +83,13 @@ export const ChatMarkdown: React.FC<{ text: string }> = ({ text }) => {
   const flushList = () => {
     if (list) {
       const items = list.items.map((it, i) => <li key={i}>{renderInline(it, `li${k}-${i}`)}</li>);
-      blocks.push(list.ordered ? <ol key={`l${k++}`}>{items}</ol> : <ul key={`l${k++}`}>{items}</ul>);
+      blocks.push(
+        list.ordered ? (
+          <ol key={`l${k++}`} start={list.start && list.start > 1 ? list.start : undefined}>{items}</ol>
+        ) : (
+          <ul key={`l${k++}`}>{items}</ul>
+        ),
+      );
       list = null;
     }
   };
@@ -191,7 +197,7 @@ export const ChatMarkdown: React.FC<{ text: string }> = ({ text }) => {
       const content = (bullet ? bullet[1] : ordered![2]) || '';
       if (!list || list.ordered !== isOrdered) {
         flushList();
-        list = { ordered: isOrdered, items: [] };
+        list = { ordered: isOrdered, ...(ordered ? { start: Number(ordered[1]) } : {}), items: [] };
       }
       list.items.push(content);
       continue;

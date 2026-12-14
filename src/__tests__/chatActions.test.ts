@@ -7,6 +7,8 @@ import {
   extractMeddraLookupTerms,
   hasExplicitEdgeQuestion,
   isMeddraFollowupRequest,
+  isMeddraLookupRequest,
+  isMeddraTopic,
   messagesBeforeEditedRequest,
   parseChatRuleCommand,
   parseInProgressScopeNarrow,
@@ -523,5 +525,64 @@ describe('MedDRA follow-up routing', () => {
     expect((second as { reply: string }).reply).toContain('일치 항목을 찾지 못했습니다');
     expect((second as { reply: string }).reply).not.toContain('결과가 있었습니다');
   });
-});
 
+  test('filters EMR section headers and leading labels from MedDRA term extraction', () => {
+    const cur = SAMPLE_CASES[0];
+    const prompt = ['Past History', '당뇨', '기타  BPH, EGC', '메드라 코드 알려줘'].join('\n');
+    expect(extractMeddraLookupTerms(prompt, cur).terms).toEqual(['당뇨', 'BPH', 'EGC']);
+    const qualified = ['Past History', '당뇨', '기타  BPH, EGC IIc WD, s/p ESD(2026.06.17)', '메드라 코드 알려줘'].join('\n');
+    expect(extractMeddraLookupTerms(qualified, cur).terms).toEqual([
+      '당뇨',
+      'BPH, EGC IIc WD, s/p ESD(2026.06.17)',
+    ]);
+    expect(extractMeddraLookupTerms('과거력: 고혈압\n메드라 코드 알려줘', cur).terms).toEqual(['고혈압']);
+  });
+
+  test('recognizes 8-digit MedDRA codes, DB existence checks, bare terms, and recheck follow-ups', () => {
+    const formattedLookup = lookupMessage({
+      text: '로컬 MedDRA DB 조회 결과 (한국어 100건 · 영문 100건)\n\n1. **구역** → 구역 (10028813) | Nausea',
+    });
+    const messages = [formattedLookup];
+
+    expect(isMeddraTopic('가려움 (10023084) 이거는?')).toBe(true);
+    expect(isMeddraLookupRequest('가려움 (10023084) 이거는?')).toBe(true);
+    expect(isMeddraLookupRequest('근데 우리 자료에 가려움 (10023084) 있지 않아?')).toBe(true);
+    expect(isMeddraLookupRequest('10023084')).toBe(true);
+    // 비교 질문은 로컬 단순 조회 대신 DB 컨텍스트가 주입되는 LLM 경로로 보낸다.
+    expect(isMeddraTopic('10023084랑 10037087 차이 알려줘')).toBe(true);
+    expect(isMeddraLookupRequest('10023084랑 10037087 차이 알려줘')).toBe(false);
+
+    expect(extractMeddraFollowupTerms('가려움 (10023084) 이거는?')).toEqual(['가려움 (10023084)']);
+    expect(extractMeddraFollowupTerms('근데 우리 자료에 가려움 (10023084) 있지 않아?')).toEqual(['가려움 (10023084)']);
+    expect(resolveMeddraFollowUp('가려움증', messages, { sameCase: true })).toEqual({ kind: 'lookup', terms: ['가려움증'] });
+    expect(resolveMeddraFollowUp('가려움증 이거는?', messages, { sameCase: true })).toEqual({ kind: 'lookup', terms: ['가려움증'] });
+
+    const afterCodeQuestion: ChatMessage[] = [
+      formattedLookup,
+      { id: 'u2', sender: 'user', text: '근데 우리 자료에 가려움 (10023084) 있지 않아?', meta: '나 · 방금' },
+      { id: 'a2', sender: 'ai', text: '이전 LLM 답변', meta: 'stub · 질문' },
+    ];
+    expect(resolveMeddraFollowUp('확인해보라고', afterCodeQuestion, { sameCase: true })).toEqual({
+      kind: 'lookup',
+      terms: ['가려움 (10023084)'],
+    });
+
+    // 단독 감탄·응답·메타 질문은 MedDRA 용어 조회로 오인하지 않는다.
+    expect(resolveMeddraFollowUp('뭐래??', messages, { sameCase: true })).toBeNull();
+    expect(resolveMeddraFollowUp('네', messages, { sameCase: true })).toBeNull();
+    expect(resolveMeddraFollowUp('알겠어', messages, { sameCase: true })).toBeNull();
+    // 새 형식(한글 (코드) | 영문)도 matched 기록으로 복원된다.
+    expect(
+      resolveMeddraFollowUp(
+        '왜 조회가 안 되지?',
+        [
+          lookupMessage({
+            meddraLookup: undefined,
+            text: '로컬 MedDRA DB 조회 결과\n\n1. **없는용어** → 로컬 DB 일치 항목 없음\n2. **구역** → 구역 (10028813) | Nausea',
+          }),
+        ],
+        { sameCase: true },
+      ),
+    ).toMatchObject({ kind: 'explain', record: { outcome: 'matched' } });
+  });
+});

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { resolveMeddraFollowUp } from '../domain/chatActions';
+import { SAMPLE_CASES } from '../data/seedCases';
+import { extractMeddraLookupTerms, resolveMeddraFollowUp } from '../domain/chatActions';
 import type { ChatMessage } from '../types/adr';
 
 function lookupMessage(): ChatMessage {
@@ -13,6 +14,12 @@ function lookupMessage(): ChatMessage {
 }
 
 describe('MedDRA chat topic boundary', () => {
+  test('splits multiple standalone codes into independent lookup terms', () => {
+    const cur = SAMPLE_CASES[0];
+    expect(extractMeddraLookupTerms('10023084랑 10037087 조회해줘', cur).terms).toEqual(['10023084', '10037087']);
+    expect(extractMeddraLookupTerms('10023084, 10037087 조회해줘', cur).terms).toEqual(['10023084', '10037087']);
+  });
+
   test('does not answer an unrelated literature question with an older MedDRA record', () => {
     const unrelated: ChatMessage[] = Array.from({ length: 8 }, (_, index) => ({
       id: `filler_${index}`,
