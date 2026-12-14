@@ -1832,6 +1832,92 @@ describe('MedDRA follow-up chat routing', () => {
   });
 });
 
+describe('MedDRA topic-boundary follow-up', () => {
+  test('an unrelated drug-difference question after eight messages uses literature, not the old lookup', async () => {
+    const curCase = makeCase({ id: 'case_meddra_boundary', title: '합성 경계', detail: '합성 본문' });
+    const thread: ChatThread = {
+      id: 'thread_meddra_boundary', caseId: curCase.id, title: '경계 대화', updatedAt: '',
+      messages: [
+        {
+          id: 'a_old', sender: 'ai',
+          text: '로컬 MedDRA DB 조회 결과\n1. **가려움** → 가려움 (10023084) | Itching',
+          meta: '로컬 MedDRA 조회',
+          meddraLookup: { outcome: 'matched', terms: ['가려움'] },
+        },
+        ...Array.from({ length: 8 }, (_, index) => ({
+          id: `filler_${index}`,
+          sender: index % 2 === 0 ? 'user' as const : 'ai' as const,
+          text: index % 2 === 0 ? '오늘 날씨 어때?' : '일반 답변입니다.',
+          meta: '',
+        })),
+      ],
+    };
+    const statusSpy = vi.spyOn(tauriMeddra, 'getMeddraStatusSafe').mockResolvedValue({
+      koCount: 90099, enCount: 0, totalCount: 90099,
+    });
+    const fetchLit = vi.spyOn(tauriLiterature, 'fetchLiteratureSafe');
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: { reply: '문헌 근거를 확인했습니다.', providerUsed: 'stub', phiMasked: false },
+    } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
+    const { result } = setup({
+      curCase,
+      chatThreadsRef: { current: [thread] },
+      activeThreadIdRef: { current: thread.id },
+    });
+
+    await act(async () => {
+      await result.current.handleSendChat('ibuprofen과 aspirin 부작용 차이를 알려줘', []);
+    });
+
+    expect(statusSpy).not.toHaveBeenCalled();
+    expect(fetchLit).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(1);
+    const prompt = send.mock.calls[0][0].systemPrompt;
+    expect(prompt).toContain('[의학 출처 확인]');
+    expect(prompt).not.toContain('[로컬 MedDRA DB 조회 결과');
+  });
+
+  test('an immediate MedDRA comparison keeps the local lookup context', async () => {
+    const curCase = makeCase({ id: 'case_meddra_compare', title: '합성 비교', detail: '합성 본문' });
+    const thread: ChatThread = {
+      id: 'thread_meddra_compare', caseId: curCase.id, title: '비교 대화', updatedAt: '',
+      messages: [{
+        id: 'a_old', sender: 'ai',
+        text: '로컬 MedDRA DB 조회 결과\n1. **가려움** → 가려움 (10023084) | Itching',
+        meta: '로컬 MedDRA 조회',
+        meddraLookup: { outcome: 'matched', terms: ['가려움'] },
+      }],
+    };
+    const statusSpy = vi.spyOn(tauriMeddra, 'getMeddraStatusSafe').mockResolvedValue({
+      koCount: 90099, enCount: 0, totalCount: 90099,
+    });
+    vi.spyOn(tauriMeddra, 'searchMeddraSafe').mockResolvedValue([
+      { code: '10023084', term: '가려움', ptCode: '10037087', currency: 'Y', lang: 'ko' },
+      { code: '10037087', term: '소양감', ptCode: '10037087', currency: 'Y', lang: 'ko' },
+    ]);
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: { reply: '비교 답변입니다.', providerUsed: 'stub', phiMasked: false },
+    } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
+    const { result, updateCaseById } = setup({
+      curCase,
+      chatThreadsRef: { current: [thread] },
+      activeThreadIdRef: { current: thread.id },
+    });
+
+    await act(async () => {
+      await result.current.handleSendChat('둘 중 어느 쪽이 더 적절해?', []);
+    });
+
+    expect(statusSpy).toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0].systemPrompt).toContain('[로컬 MedDRA DB 조회 결과');
+    expect(send.mock.calls[0][0].systemPrompt).toContain('10023084');
+    expect(updateCaseById).not.toHaveBeenCalled();
+  });
+});
+
 describe('useAiWorkflow H18 regression invariants', () => {
   test('ask mode keeps write-like phrasing read-only without mutating the document', async () => {
     const updateCaseById = vi.fn();

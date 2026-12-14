@@ -999,7 +999,14 @@ export async function resolveLocalMeddraChat(
   );
   // A minimum-distance tie between distinct codes is shown as candidates and is not
   // sent to the AI expander; there is no single term the model should confirm.
-  const unmatched = results.filter((item) => !item.exact && !item.ambiguousCandidates);
+  // Explicit 8-digit codes are validated against the local DB only. Sending an
+  // unmatched code to the AI term expander would invent a different concept.
+  const unmatched = results.filter(
+    (item) =>
+      !item.exact &&
+      !item.ambiguousCandidates &&
+      extractMeddraCodes(item.input).length === 0,
+  );
   const aiResolvedByInput = new Map<string, ResolvedMeddraConcept[]>();
   let usedAiInterpretation = false;
 
