@@ -1,6 +1,5 @@
 import { useRef, useState } from 'react';
 import { auditCitationsSafe } from '../../services/tauri/literature';
-import { formatMeddraMappingProgress, runCitationAudit } from './reviewProgress';
 import type { LlmAttemptInfo } from '../../services/tauri/ai';
 import type {
   AdrCase,
@@ -20,9 +19,12 @@ import type {
   UserRefItem,
   WorkflowStep,
 } from '../../types/adr';
-import { computeReviewHash, getDerivedDrug, getTodayIsoLocal } from '../../domain/adrUpdate';
+import { getDerivedDrug, getTodayIsoLocal } from '../../domain/adrUpdate';
 import { shortNaranjoScore, shortWhoLabel } from '../../domain/evalChecklist';
 import { buildReportSystemPrompt, getPromptTruncationNotice, reasoningEffortNote } from '../../utils/chatPrompt';
+import { finalizeEvaluationMetadata } from '../evaluationHistory';
+import { fetchReviewEvidence } from './reviewLiterature';
+import { analyzeRuleApplicationPlan } from '../../utils/ruleApplication';
 import {
   buildLiteratureTargetKey,
   collectCaseLiteratureTargets,
@@ -30,11 +32,20 @@ import {
 import { collectPatientNames, collectStructuredPhiTerms } from '../../utils/phiMask';
 import { buildLocalProseOpinion } from '../../utils/ruleEngine';
 import { stageReasoningEffort } from '../../utils/stageEffort';
-import { mergeClarificationQuestions, normalizeClarificationQuestions } from '../clarification';
+import { normalizeClarificationQuestions } from '../clarification';
 import { enrichCaseMeddra, lookupMeddraForTerms } from '../meddraLookup';
 import { drugNameMatches } from '../pairEvaluation';
-import { applyReviewResponse, prepareReviewedCase } from '../reviewResult';
-import { appliedClarificationAnswerIds, captureReviewSnapshot, clarificationBasis, reviewOpenQuestions } from '../reviewSnapshot';
+import { applyParsedReview, buildReviewReplyMessage, createReviewRunResults, prepareReviewedCase } from '../reviewResult';
+import {
+  appliedClarificationAnswerIds,
+  captureReviewSnapshot,
+  clarificationBasis,
+  cloneReviewConfig,
+  createReviewBaseline,
+  createReviewCheckpointGuard,
+  reviewOpenQuestions,
+} from '../reviewSnapshot';
+import { createTimingRecorder, finalizeReviewHash, formatMeddraMappingProgress, resolveReviewModel, runCitationAudit } from './reviewProgress';
 import type { EvidenceFetchResult } from '../useCaseEvidence';
 import type { ChatThreadCommitMeta } from '../useChatThreads';
 import type { AdrJsonRetryOptions, AdrJsonRetryResult } from '../usePhiGate';
@@ -75,6 +86,7 @@ interface UseReviewWorkflowOptions {
     pushUndo?: boolean,
     appliedQuestionId?: string | readonly string[] | ((previous: AdrCase, next: AdrCase) => readonly string[]),
   ) => void;
+  createCheckpoint?: (targetId: string, reason: 'ai_full_review', label: string) => string | undefined;
   policy: PolicyMode;
   reportConfig: ReportConfig;
   userRefs: UserRefItem[];
@@ -118,6 +130,7 @@ export function useReviewWorkflow({
   curCaseIdRef,
   getCaseById,
   updateCaseById,
+  createCheckpoint,
   policy,
   reportConfig,
   userRefs,
@@ -198,7 +211,15 @@ export function useReviewWorkflow({
     }
 
     const snap = getCaseById(requestedCaseId) || curCase;
+    // Freeze the request-time settings. A style preview or settings change during
+    // the AI call must not be recorded as if it were sent with this evaluation.
+    const reviewConfigSnapshot = cloneReviewConfig(reportConfig);
+    const reviewPolicy = policy;
+    const reviewCaseRulesSnapshot = [...(reportScopedRulesRef.current[snap.id] ?? [])];
     if (!opts?.userPrompt) changeStep(3);
+    if (!createReviewCheckpointGuard(createCheckpoint, snap.id, showToast)) {
+      return { ok: false, summary: '복원 지점 생성 실패', meta: '리뷰 중단', error: '복원 지점 생성 실패' };
+    }
     const reviewRequestId = ++reviewRequestSeq.current;
     const evaluationWorkId = ++evaluationWorkSeq.current;
     const hasReviewSnapshotChanged = captureReviewSnapshot(snap);
@@ -216,19 +237,9 @@ export function useReviewWorkflow({
         threadId: opts?.expectedThreadId,
         activeThreadIdRef,
       });
+    const reviewBaseline = createReviewBaseline(snap);
 
-    const supersededResult = (): ReviewRunResult => ({
-      ok: false,
-      summary: '새 평가·리뷰 요청으로 이전 결과를 반영하지 않았습니다.',
-      meta: '이전 요청 무시',
-      superseded: true,
-    });
-    const abortedResult = (): ReviewRunResult => ({
-      ok: false,
-      summary: '작업을 중단했습니다.',
-      meta: '중단됨',
-      error: '작업을 중단했습니다.',
-    });
+    const { supersededResult, abortedResult } = createReviewRunResults();
 
     const reviewThread = activeThreadIdRef.current;
     const litAbortController = new AbortController();
@@ -244,16 +255,18 @@ export function useReviewWorkflow({
       : startMascotWork({ caseId: snap.id, activity: 'review', controller });
     const reportProgress = (message: string) => showReviewProgress(controller, message);
     const timings: string[] = [];
-    const recordTime = (stage: string, start: number) => {
-      const elapsed = (performance.now() - start) / 1000;
-      timings.push(`${stage} ${elapsed < 0.01 ? '<0.01' : elapsed.toFixed(2)}초`);
-    };
+    const recordTime = createTimingRecorder(timings);
 
     setReviewBusy(true);
     setReviewError('');
     try {
       let working = snap;
       let aiMeta = '규칙 엔진';
+      // Offline, failed, and parsed-out AI responses are rule-only evaluations.
+      let actualModel: { provider: string; model: string } = {
+        provider: 'rules',
+        model: 'local',
+      };
       let aiFormatError = false;
       let aiOfflinePreview = false;
       let aiConnError = '';
@@ -266,32 +279,9 @@ export function useReviewWorkflow({
       const failedMap = new Map<string, FailedLiteratureTarget>();
 
       const runLiteratureFetch = (targetCase: AdrCase, excludeKeys?: Set<string>) =>
-        new Promise<EvidenceFetchResult>((resolve) => {
-          const empty = (): EvidenceFetchResult => ({
-            items: [],
-            caseId: targetCase.id,
-            requestId: -1,
-            queriedKeys: [],
-            failedTargets: [],
-          });
-          const litFetchController = new AbortController();
-          const abort = () => {
-            litFetchController.abort();
-            done(empty());
-          };
-          const done = (result: EvidenceFetchResult) => {
-            signal.removeEventListener('abort', abort);
-            litAbortController.signal.removeEventListener('abort', abort);
-            resolve(result);
-          };
-          signal.addEventListener('abort', abort, { once: true });
-          litAbortController.signal.addEventListener('abort', abort, { once: true });
-          if (signal.aborted || litAbortController.signal.aborted) {
-            abort();
-            return;
-          }
-          void fetchEvidenceForCase(targetCase, litFetchController.signal, reportProgress, excludeKeys)
-            .then(done, () => done(empty()));
+        fetchReviewEvidence({
+          targetCase, excludeKeys, signal, literatureSignal: litAbortController.signal,
+          reportProgress, fetchEvidenceForCase,
         });
 
       const initialTargets = collectCaseLiteratureTargets(working, getDerivedDrug(working));
@@ -334,13 +324,14 @@ export function useReviewWorkflow({
         const sys = buildReportSystemPrompt({
           history: '',
           scope: 'review',
-          reportConfig,
+          reportConfig: reviewConfigSnapshot,
           userRefs,
           pathBCases,
           curCase: working,
-          reportRules: reportScopedRulesRef.current[snap.id] ?? [],
+          reportRules: reviewCaseRulesSnapshot,
           evidence: preFetchedItems,
           confirmedAnswers: normalizeClarificationQuestions(working.editQuestionItems, working.editQuestions),
+          policy: reviewPolicy,
         });
         const effortNote = reasoningEffortHint(llmConfig, providerStatuses);
         const { live, parsed } = await callAiWithAdrJsonRetry({
@@ -361,30 +352,20 @@ export function useReviewWorkflow({
         if (!isLatestReviewRequest()) return supersededResult();
 
         if (live.ok) {
+          actualModel = resolveReviewModel(live.data.providerUsed, live.data.modelUsed, {
+            provider: llmConfig.provider || 'unknown', model: llmConfig.model || 'default',
+          });
           aiMeta = `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`;
           if (parsed && parsed.ok) {
-            const opinionLine = parsed.data.opinion?.trim().split(/\r?\n/, 1)[0];
-            if (opinionLine) reportProgress(`AI 검토의견 수신 · ${opinionLine}`);
-            reviewQuestionsStatus = parsed.data.questionsStatus || 'omitted';
-            const questions = mergeClarificationQuestions(
-              normalizeClarificationQuestions(working.editQuestionItems, working.editQuestions),
-              parsed.data.questionItems || [],
-            );
-            const boundedSource = [snap.detail.slice(0, 12000), snap.rawEmr.slice(0, 12000)].join('\n');
-            working = {
-              ...working,
-              editQuestionItems: questions,
-              editQuestions: questions.map((q) => q.question),
-              clarificationFacts: [...(working.clarificationFacts || []), ...(parsed.data.facts || [])].filter(
-                (f) => !!f.evidence && boundedSource.includes(f.evidence),
-              ),
-            };
-            const review = applyReviewResponse(working, parsed);
-            working = review.working;
-            review.guardrailWarnings.forEach((warning) => guardrailWarnings.add(warning));
-            changedCount += review.changedCount;
-            confirmProposals = review.confirmProposals;
-            hasNewAiPairs = review.hasNewAiPairs;
+            const applied = applyParsedReview({
+              working, parsed, sourceDetail: snap.detail, sourceRawEmr: snap.rawEmr, reportProgress,
+            });
+            working = applied.working;
+            reviewQuestionsStatus = applied.questionsStatus;
+            applied.guardrailWarnings.forEach((warning) => guardrailWarnings.add(warning));
+            changedCount += applied.changedCount;
+            confirmProposals = applied.confirmProposals;
+            hasNewAiPairs = applied.hasNewAiPairs;
           } else {
             aiFormatError = true;
             reportProgress('AI 응답 형식 오류 · 규칙 평가로 계속');
@@ -497,17 +478,26 @@ export function useReviewWorkflow({
       }
 
       if (signal.aborted) return abortedResult();
-      const finalCase = prepareReviewedCase(working, confirmProposals, new Date().toISOString(), todayIso);
+      const preparedReview = finalizeReviewHash(prepareReviewedCase(working, confirmProposals, new Date().toISOString(), todayIso));
+      const finalCase = finalizeEvaluationMetadata(
+        preparedReview,
+        {
+          reportConfig: reviewConfigSnapshot,
+          caseRules: reviewCaseRulesSnapshot,
+          policy: reviewPolicy,
+          provider: actualModel.provider,
+          model: actualModel.model,
+        },
+      );
       if (finalCase.timeline.length !== working.timeline.length) changedCount += 1;
       if (!isLatestReviewRequest()) return supersededResult();
       const latestCase = getCaseById(snap.id);
-      if (!latestCase || hasReviewSnapshotChanged(latestCase)) {
+      if (!latestCase || (!reviewBaseline.onlyMetadataChanged(latestCase) && hasReviewSnapshotChanged(latestCase))) {
         const message = '리뷰 중 문서·평가·문헌 또는 제안이 변경되어 결과를 반영하지 않았습니다. 최신 상태로 다시 리뷰해 주세요.';
         setReviewError(message);
         showToast(message);
         return { ok: false, summary: message, meta: '변경 감지로 반영 중단' };
       }
-      finalCase.reviewedHash = computeReviewHash(finalCase);
       finalCase.clarificationCoverage = {
         ...finalCase.clarificationCoverage,
         review: {
@@ -522,8 +512,15 @@ export function useReviewWorkflow({
       updateCaseById(
         snap.id,
         (current) =>
-          isLatestReviewRequest() && !hasReviewSnapshotChanged(current)
-            ? { ...finalCase, writingNotes: current.writingNotes }
+          isLatestReviewRequest() &&
+            (reviewBaseline.onlyMetadataChanged(current) || !hasReviewSnapshotChanged(current))
+            ? {
+                ...finalCase,
+                writingNotes: current.writingNotes,
+                // The review itself created a pre-review checkpoint. Keep it after
+                // the result is committed so the user can still restore that state.
+                checkpoints: current.checkpoints,
+              }
             : current,
         false,
         appliedClarificationAnswerIds,
@@ -568,13 +565,15 @@ export function useReviewWorkflow({
         failedTargets.length > 0 ? { caseId: finalCase.id, failedTargets } : undefined;
       if (!opts?.userPrompt) {
         const threadMessages = chatThreadsRef.current.find((t) => t.id === reviewThread)?.messages || [];
-        const reviewReply: ChatMessage = {
-          id: `review_${crypto.randomUUID()}`,
-          sender: 'ai',
-          text: reviewSummary,
+        const reviewReply = buildReviewReplyMessage({
+          summary: reviewSummary,
           meta: reviewMeta,
-          ...(literatureRetry ? { literatureRetry } : {}),
-        };
+          context: [
+            analyzeRuleApplicationPlan({ reportConfig: reviewConfigSnapshot, caseRules: reviewCaseRulesSnapshot, policy: reviewPolicy }).modelContextLines.join('\n'),
+            `모델: ${actualModel.provider} · ${actualModel.model}`,
+          ].filter(Boolean).join('\n\n'),
+          literatureRetry,
+        });
         commitMessagesToThread(
           reviewThread,
           [...threadMessages, reviewReply],

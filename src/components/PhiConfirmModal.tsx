@@ -196,7 +196,7 @@ export const PhiConfirmModal: React.FC<PhiConfirmModalProps> = ({
   const seqRef = useRef(0);
 
   const imagesSignature = imagesBase64
-    .map((src) => `${src.length}:${src.slice(0, 32)}:${src.slice(-32)}`)
+    .map((src) => `${src.length}:${src}`)
     .join('|');
   const requestSignature = `${mode}\0${actionLabel ?? ''}\0${providerLabel ?? ''}\0${text}\0${imagesSignature}`;
 
@@ -446,7 +446,7 @@ export const PhiConfirmModal: React.FC<PhiConfirmModalProps> = ({
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {imagesBase64.map((src, idx) => (
                   <ImageRedactor
-                    key={`${idx}_${src.slice(0, 32)}`}
+                    key={`${idx}_${src}`}
                     index={idx}
                     src={src}
                     rects={rectsByImage[idx] || []}

@@ -942,19 +942,19 @@ export function extractMeddraLookupTerms(
   }
 
   if (extracted.length > 0) {
-    return { terms: extracted.slice(0, 30), fromCurrentCase: false };
+    return { terms: extracted, fromCurrentCase: false };
   }
 
   const adrTerms = curCase.adrRows.map((row) => row.term.trim()).filter(Boolean);
   if (adrTerms.length > 0) {
     for (const term of adrTerms) push(term);
-    return { terms: extracted.slice(0, 30), fromCurrentCase: true };
+    return { terms: extracted, fromCurrentCase: true };
   }
 
   if (curCase.dx.trim()) {
     for (const part of curCase.dx.split(/[,;·]+|\s+\/\s+/)) push(part);
     if (extracted.length > 0) {
-      return { terms: extracted.slice(0, 30), fromCurrentCase: true };
+      return { terms: extracted, fromCurrentCase: true };
     }
   }
 

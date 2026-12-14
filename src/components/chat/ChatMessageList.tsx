@@ -177,6 +177,21 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
                     })}</ul>
                   </div>
                 )}
+                {m.sender === 'ai' && m.contextSnapshot && (
+                  <details className="msg-context-snapshot">
+                    <summary>적용한 규칙·맥락 보기</summary>
+                    {onCopyText && (
+                      <button
+                        type="button"
+                        className="btn-xs"
+                        onClick={() => onCopyText(m.contextSnapshot!)}
+                      >
+                        규칙·맥락 복사
+                      </button>
+                    )}
+                    <pre>{m.contextSnapshot}</pre>
+                  </details>
+                )}
                 {m.choicePrompt && (
                   <ChatChoiceCard messageId={m.id} prompt={m.choicePrompt} onResolve={onResolveChoice} />
                 )}

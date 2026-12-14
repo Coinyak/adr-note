@@ -66,7 +66,7 @@ export const ReferenceMeddraPanel: React.FC<ReferenceMeddraPanelProps> = ({
                     if (!file) return;
                     const txt = await file.text();
                     state.setNewRefName((current) => (current.trim() ? current : file.name));
-                    state.setNewRefSummary(txt.slice(0, 1500));
+                    state.setNewRefSummary(txt);
                   }}
                 />
               </label>

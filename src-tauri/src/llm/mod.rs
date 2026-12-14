@@ -1,3 +1,6 @@
+mod cli_stdin;
+use cli_stdin::prepare_cli_stdin;
+
 mod cli_progress;
 mod discovery;
 mod request;
@@ -362,17 +365,6 @@ fn antigravity_model_has_effort_suffix(model: &str) -> bool {
         .any(|suffix| lower.ends_with(suffix))
 }
 
-fn prepare_windows_cli_stdin(kind: &ProviderKind, args: &mut Vec<String>, windows: bool, batch: bool) -> bool {
-    if !windows || (!batch && *kind != ProviderKind::CodexCli) { return false; }
-    match kind {
-        ProviderKind::CodexCli => *args.last_mut().expect("Codex prompt argument") = "-".into(),
-        ProviderKind::ClaudeCli => args.truncate(args.len() - 2),
-        ProviderKind::GeminiCli => *args.last_mut().expect("Gemini prompt argument") = "Follow the request supplied on standard input.".into(),
-        _ => return false,
-    }
-    true
-}
-
 fn is_loopback_url(parsed: &url::Url) -> bool {
     match parsed.host() {
         Some(url::Host::Domain(host)) => host.eq_ignore_ascii_case("localhost"),
@@ -687,11 +679,11 @@ mod tests {
     fn windows_managed_codex_sends_long_prompts_via_stdin() {
         let prompt = "가".repeat(34_000);
         let (_, mut args) = build_cli_args(&ProviderKind::CodexCli, &prompt).unwrap();
-        assert!(prepare_windows_cli_stdin(&ProviderKind::CodexCli, &mut args, true, false));
+        assert!(prepare_cli_stdin(&ProviderKind::CodexCli, &mut args, true, false));
         assert_eq!(args.last().map(String::as_str), Some("-"));
         assert!(!args.iter().any(|arg| arg == &prompt));
         let (_, mut native_args) = build_cli_args(&ProviderKind::ClaudeCli, &prompt).unwrap();
-        assert!(!prepare_windows_cli_stdin(&ProviderKind::ClaudeCli, &mut native_args, true, false));
+        assert!(!prepare_cli_stdin(&ProviderKind::ClaudeCli, &mut native_args, true, false));
         assert_eq!(native_args.last(), Some(&prompt));
     }
 
@@ -845,7 +837,7 @@ mod tests {
             "medium",
         )
         .unwrap();
-        assert!(prepare_windows_cli_stdin(
+        assert!(prepare_cli_stdin(
             &ProviderKind::ClaudeCli,
             &mut args,
             true,

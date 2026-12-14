@@ -13,7 +13,7 @@ import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import { Modals } from '../components/Modals';
 import { buildDefaultKorItems } from '../domain/evalChecklist';
 import { deriveClinicalFacts } from '../domain/evalChecklist';
-import { getMascotStatus, getTopPolicySelect, openNewBlankInEditor, loadSamplesAndOpenFirstFromHome, openReportSettingsFromHeader, openDetailedReportSettings, syntheticProfile, seedEvaluationProfileSettings, installWorkspaceTestHooks } from './support/workspaceTestHarness';
+import { getMascotStatus, getTopPolicySelect, openNewBlankInEditor, loadSamplesAndOpenFirstFromHome, openReportSettingsFromHeader, openDetailedReportSettings, syntheticProfile, seedEvaluationProfileSettings, installWorkspaceTestHooks, waitForChatPaneTextGone } from './support/workspaceTestHarness';
 import type { AdrCase, EvaluationProfile, LiteratureItem, LlmConfig } from '../types/adr';
 
 const modalTestLlmConfig: LlmConfig = {
@@ -336,7 +336,7 @@ test('Gemini 3 Pro effort popover explains medium is sent as high, while 3.1 Pro
     expect(screen.queryByTestId('gemini-medium-note')).not.toBeInTheDocument();
   });
 
-test('renders the latest six timestamped review stages and keeps the finished flow visible', async () => {
+test('renders every timestamped review stage and keeps the finished flow visible', async () => {
     const finishReplies: Array<(reply: tauriAi.LlmChatSafeResult) => void> = [];
     const request = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementation(({ onProgress }) => {
       onProgress?.('연결된 AI와 모델 확인 중');
@@ -605,7 +605,7 @@ test('새로 만든 평가 방식을 상단과 리뷰 패널 평가 방식 드�
       // 우측 패널 드롭다운에서 사용자 정의 방식을 선택하면 상단 드롭다운과 동기화되고 기준이 표시된다.
       fireEvent.change(rightSelect, { target: { value: customOption!.value } });
       await waitFor(() => expect(topSelect.value).toBe(customOption!.value));
-      expect(within(rightPane).getByText(/재투여력이 없으면 불확실성을 명시/)).toBeInTheDocument();
+      expect(within(rightPane).getAllByText(/재투여력이 없으면 불확실성을 명시/).length).toBeGreaterThanOrEqual(1);
 
       fireEvent.click(within(rightPane).getByRole('button', { name: '자동 판정' }));
       await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
@@ -615,7 +615,7 @@ test('새로 만든 평가 방식을 상단과 리뷰 패널 평가 방식 드�
       // 기본 방식(표준 보고)으로 되돌리면 사용자 정의 방식이 해제되고 프롬프트에서도 빠진다.
       fireEvent.change(topSelect, { target: { value: 'clinical' } });
       await waitFor(() => expect(rightSelect.value).toBe('clinical'));
-      expect(within(rightPane).queryByText(/재투여력이 없으면 불확실성을 명시/)).not.toBeInTheDocument();
+      expect(within(rightPane).queryAllByText(/재투여력이 없으면 불확실성을 명시/)).toHaveLength(0);
 
       fireEvent.click(within(rightPane).getByRole('button', { name: '자동 판정' }));
       await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
@@ -1029,7 +1029,7 @@ test('활성 평가 방식에서 저장만 누르면 기존 기준과 어미를 
     }
   });
 
-test('버튼 리뷰와 채팅 리뷰가 2,075자 본문을 중복 없이 한 번만 보내고 12,000자 초과 시 생략 범위를 안내한다', async () => {
+test('버튼 리뷰와 채팅 리뷰가 긴 본문을 중복 없이 끝까지 한 번씩 전송한다', async () => {
     const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: {
@@ -1068,11 +1068,13 @@ test('버튼 리뷰와 채팅 리뷰가 2,075자 본문을 중복 없이 한 번
       await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
       await screen.findByRole('button', { name: '다시 리뷰' });
       const chatCall = send.mock.calls[1][0];
-      expect(chatCall.userPrompt).toBe('현재 보고서를 리뷰해 주세요.');
+      expect(chatCall.userPrompt).toContain('현재 보고서를 리뷰해 주세요.');
+      expect(chatCall.userPrompt).toContain('[구조화된 대화 맥락]');
+      expect(chatCall.userPrompt.split(tailMarker)).toHaveLength(1);
       expect(chatCall.systemPrompt).toContain(tailMarker);
       expect(chatCall.systemPrompt.split(tailMarker)).toHaveLength(2);
 
-      // 12,000자 초과 시 생략된 문자 범위를 프롬프트와 응답 안내에 표시한다.
+      // 앱 자체 길이 상한 없이 12,000자 이후의 꼬리 표식까지 전달한다.
       const overLimitBody = `${'A'.repeat(12000)}${'B'.repeat(250)}`;
       editor.textContent = overLimitBody;
       fireEvent.input(editor);
@@ -1080,11 +1082,9 @@ test('버튼 리뷰와 채팅 리뷰가 2,075자 본문을 중복 없이 한 번
 
       fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
       await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
-      expect(send.mock.calls[2][0].systemPrompt).toContain('12,001~12,250자(250자)는 생략되었습니다.');
-      const chatPane = document.getElementById('chatPane') as HTMLElement;
-      await waitFor(() => {
-        expect(within(chatPane).getAllByText(/12,001~12,250자 생략/).length).toBeGreaterThanOrEqual(1);
-      });
+      expect(send.mock.calls[2][0].systemPrompt).toContain(overLimitBody);
+      expect(send.mock.calls[2][0].systemPrompt).not.toContain('입력 길이 제한');
+      await waitForChatPaneTextGone(/12,001~12,250자 생략/);
     } finally {
       send.mockRestore();
     }

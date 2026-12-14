@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import type {
   AdrCase,
   ChatMessage,
@@ -9,6 +9,7 @@ import { parseProposalFollowup } from '../../domain/chatActions';
 import {
   applyProposalTarget,
   markProposalCardApplied,
+  summarizeChatProposalChange,
   type ChatProposalUndo,
 } from '../chatProposals';
 import type { ChatThreadCommitMeta } from '../useChatThreads';
@@ -22,6 +23,11 @@ interface UseChatProposalActionsOptions {
     updater: (prev: AdrCase) => AdrCase,
     pushUndo?: boolean,
   ) => void;
+  createCheckpoint?: (
+    targetId: string,
+    reason: 'ai_detail_apply',
+    label: string,
+  ) => string | undefined;
   chatThreadsRef: { current: ChatThread[] };
   activeThreadIdRef: { current: string };
   messages: ChatMessage[];
@@ -38,6 +44,7 @@ export function useChatProposalActions({
   curCaseIdRef,
   getCaseById,
   updateCaseById,
+  createCheckpoint,
   chatThreadsRef,
   activeThreadIdRef,
   messages,
@@ -45,6 +52,17 @@ export function useChatProposalActions({
   showToast,
 }: UseChatProposalActionsOptions) {
   const lastChatProposalUndoRef = useRef<ChatProposalUndo | null>(null);
+  const [lastAppliedChange, setLastAppliedChange] = useState<{
+    actionId: string;
+    caseId: string;
+    threadId?: string;
+    label: string;
+    summaryBefore: string;
+    summaryAfter: string;
+    undoAvailable: boolean;
+    targetFields: string[];
+    appliedAt: string;
+  } | null>(null);
 
   const applyAndCommitProposal = (
     targetCase: AdrCase,
@@ -67,7 +85,28 @@ export function useChatProposalActions({
       return;
     }
     lastChatProposalUndoRef.current = result.undo;
-    updateCaseById(targetCase.id, () => result.next, true);
+    const changeSummary = summarizeChatProposalChange(
+      result.undo.before,
+      { ...targetCase, ...result.next },
+      Object.keys(result.undo.before),
+    );
+    setLastAppliedChange({
+      actionId: result.undo.targetId || `action_${Date.now()}`,
+      caseId: targetCase.id,
+      threadId,
+      label: result.label,
+      summaryBefore: changeSummary.summaryBefore,
+      summaryAfter: changeSummary.summaryAfter,
+      undoAvailable: true,
+      targetFields: changeSummary.targetFields,
+      appliedAt: new Date().toISOString(),
+    });
+    createCheckpoint?.(targetCase.id, 'ai_detail_apply', `채팅 제안 적용 전 · ${result.label}`);
+    updateCaseById(targetCase.id, (current) => ({
+      ...result.next,
+      checkpoints: current.checkpoints,
+      writingNotes: current.writingNotes ?? result.next.writingNotes,
+    }), true);
     const updatedMsgs = targetIdToMark
       ? markProposalCardApplied(baseMessages, targetIdToMark, true)
       : baseMessages;
@@ -112,6 +151,7 @@ export function useChatProposalActions({
     }
     updateCaseById(targetCase.id, (prev) => ({ ...prev, ...undo.before }), true);
     lastChatProposalUndoRef.current = null;
+    setLastAppliedChange((current) => current ? { ...current, undoAvailable: false } : current);
     let updatedMsgs = undo.targetId
       ? markProposalCardApplied(baseMessages, undo.targetId, false)
       : baseMessages;
@@ -225,5 +265,6 @@ export function useChatProposalActions({
     handleApplyProposalCard,
     handleUndoChatProposal,
     handleProposalFollowup,
+    lastAppliedChange,
   };
 }

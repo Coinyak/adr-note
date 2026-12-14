@@ -1,4 +1,6 @@
 use serde::{Deserialize, Serialize};
+mod openfda;
+use openfda::{openfda_label_search_url, select_openfda_label};
 use super::{
     build_kpic_item_from_body, build_pubmed_queries, drug_dict, encode_data_go_kr_service_key,
     is_link_only_placeholder, kpic_direct_url, openfda_brand_matches,
@@ -437,33 +439,28 @@ pub async fn fetch_live_literature(
             .map(|k| format!("&api_key={}", urlencoding::encode(k.trim())))
             .unwrap_or_default();
         for en in &english_ingredients {
-            let query_url = format!(
-                "https://api.fda.gov/drug/label.json?search=openfda.generic_name:%22{}%22&limit=3{}",
-                urlencoding::encode(en),
-                fda_key_param
-            );
+            let query_url = openfda_label_search_url("generic_name", en, &fda_key_param);
             report(format!("OpenFDA 성분 라벨 조회 · {en}"));
             if let Ok(resp) = client.get(&query_url).send().await {
                 if resp.status().is_success() {
                     if let Ok(json) = resp.json::<serde_json::Value>().await {
                         if let Some(results) = json["results"].as_array() {
-                            for label in results {
-                                if openfda_generic_matches_ingredient(label, en) && label["id"].is_string() {
-                                    if let Some(paragraph) = select_reaction_paragraph(label, reaction_hint) {
-                                        let clean: String = paragraph.chars().take(420).collect();
-                                        return Some(LiteratureItem {
-                                            drug: format!("{en} (OpenFDA)"),
-                                            role: "2순위 · FDA 라벨".into(),
-                                            status: "외부 공신력 문헌 ✓".into(),
-                                            quote: format!("“{clean}”"),
-                                            source_label: format!("OpenFDA ({en}) ↗"),
-                                            url: format!(
-                                                "https://api.fda.gov/drug/label.json?search=id:%22{}%22",
-                                                urlencoding::encode(label["id"].as_str().unwrap_or_default())
-                                            ),
-                                        });
-                                    }
-                                }
+                            if let Some((label, clean)) = select_openfda_label(
+                                results,
+                                |label| openfda_generic_matches_ingredient(label, en) && label["id"].is_string(),
+                                reaction_hint,
+                            ) {
+                                return Some(LiteratureItem {
+                                    drug: format!("{en} (OpenFDA)"),
+                                    role: "2순위 · FDA 라벨".into(),
+                                    status: "외부 공신력 문헌 ✓".into(),
+                                    quote: format!("“{clean}”"),
+                                    source_label: format!("OpenFDA ({en}) ↗"),
+                                    url: format!(
+                                        "https://api.fda.gov/drug/label.json?search=id:%22{}%22",
+                                        urlencoding::encode(label["id"].as_str().unwrap_or_default())
+                                    ),
+                                });
                             }
                         }
                     }
@@ -471,33 +468,28 @@ pub async fn fetch_live_literature(
             }
         }
         if let Some(brand) = brand_candidate.as_deref() {
-            let brand_url = format!(
-                "https://api.fda.gov/drug/label.json?search=openfda.brand_name:%22{}%22&limit=3{}",
-                urlencoding::encode(brand),
-                fda_key_param
-            );
+            let brand_url = openfda_label_search_url("brand_name", brand, &fda_key_param);
             report(format!("OpenFDA 상품명 폴백 조회 · {brand}"));
             if let Ok(resp) = client.get(&brand_url).send().await {
                 if resp.status().is_success() {
                     if let Ok(json) = resp.json::<serde_json::Value>().await {
                         if let Some(results) = json["results"].as_array() {
-                            for label in results {
-                                if openfda_brand_matches(label, brand) && label["id"].is_string() {
-                                    if let Some(paragraph) = select_reaction_paragraph(label, reaction_hint) {
-                                        let clean: String = paragraph.chars().take(420).collect();
-                                        return Some(LiteratureItem {
-                                            drug: format!("{brand} (OpenFDA)"),
-                                            role: "2순위 · FDA 라벨".into(),
-                                            status: "외부 공신력 문헌 ✓".into(),
-                                            quote: format!("“{clean}”"),
-                                            source_label: format!("OpenFDA ({brand}) ↗"),
-                                            url: format!(
-                                                "https://api.fda.gov/drug/label.json?search=id:%22{}%22",
-                                                urlencoding::encode(label["id"].as_str().unwrap_or_default())
-                                            ),
-                                        });
-                                    }
-                                }
+                            if let Some((label, clean)) = select_openfda_label(
+                                results,
+                                |label| openfda_brand_matches(label, brand) && label["id"].is_string(),
+                                reaction_hint,
+                            ) {
+                                return Some(LiteratureItem {
+                                    drug: format!("{brand} (OpenFDA)"),
+                                    role: "2순위 · FDA 라벨".into(),
+                                    status: "외부 공신력 문헌 ✓".into(),
+                                    quote: format!("“{clean}”"),
+                                    source_label: format!("OpenFDA ({brand}) ↗"),
+                                    url: format!(
+                                        "https://api.fda.gov/drug/label.json?search=id:%22{}%22",
+                                        urlencoding::encode(label["id"].as_str().unwrap_or_default())
+                                    ),
+                                });
                             }
                         }
                     }
@@ -537,7 +529,7 @@ pub async fn fetch_live_literature(
         let mut pmids: Vec<String> = Vec::new();
         for term in queries {
             let esearch_url = format!(
-                "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&term={}&retmax=3&retmode=json{}",
+                "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&term={}&retmode=json{}",
                 urlencoding::encode(&term),
                 ncbi_key_param
             );

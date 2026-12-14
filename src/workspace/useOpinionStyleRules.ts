@@ -12,7 +12,7 @@ import type {
   StructuredPhiTerm,
   StyleRuleScope,
 } from '../types/adr';
-import { computeReviewHash, parseAdrUpdateResponse } from '../domain/adrUpdate';
+import { parseAdrUpdateResponse } from '../domain/adrUpdate';
 import {
   applyDeterministicOpinionStyle,
   buildOpinionStyleSystemPrompt,
@@ -37,6 +37,7 @@ import {
   type SuggestedRuleKind,
 } from '../utils/ruleSuggestion';
 import { rebuildCaseTexts } from '../utils/ruleEngine';
+import { evaluationSnapshot, evaluationSnapshotMatches, rebuildCaseWithRuleHistory } from './evaluationHistory';
 import { stageReasoningEffort } from '../utils/stageEffort';
 import type { PhiConfirmationRequest, PhiDecision } from './usePhiGate';
 
@@ -170,9 +171,7 @@ export function useOpinionStyleRules({
 
     const requestSeq = ++policyRequestSeq.current;
     const evaluationWorkId = ++evaluationWorkSeq.current;
-    const snapshotHash = computeReviewHash(rewrittenTarget);
-    const snapshotEval = JSON.stringify(rewrittenTarget.evalSummary);
-    const snapshotEvidence = JSON.stringify(rewrittenTarget.evidence);
+    const snapshot = evaluationSnapshot(rewrittenTarget);
     const nextCase = await trackBackgroundWork(() => applyCaseCausalityFromFacts(
       rewrittenTarget,
       draft.policy,
@@ -184,9 +183,7 @@ export function useOpinionStyleRules({
     const latestCase = getCaseById(targetId);
     if (!latestCase) return;
     if (
-      computeReviewHash(latestCase) !== snapshotHash ||
-      JSON.stringify(latestCase.evalSummary) !== snapshotEval ||
-      JSON.stringify(latestCase.evidence) !== snapshotEvidence
+      !evaluationSnapshotMatches(snapshot, latestCase)
     ) {
       showToast('평가 중 문서가 변경되어 결과를 반영하지 않았습니다. 다시 리뷰해 주세요.');
       return;
@@ -194,11 +191,12 @@ export function useOpinionStyleRules({
     updateCaseById(targetId, (current) => {
       if (
         evaluationWorkId !== evaluationWorkSeq.current ||
-        computeReviewHash(current) !== snapshotHash ||
-        JSON.stringify(current.evalSummary) !== snapshotEval ||
-        JSON.stringify(current.evidence) !== snapshotEvidence
+        !evaluationSnapshotMatches(snapshot, current)
       ) return current;
-      return rebuildCaseTexts({ ...current, adrRows: nextCase.adrRows, evalSummary: nextCase.evalSummary, aiCausalityNote: undefined }, nextConfig, false);
+      return rebuildCaseWithRuleHistory({
+        current, nextCase, reportConfig: nextConfig,
+        caseRules: reportScopedRulesRef.current[targetId] ?? [], policy: draft.policy,
+      });
     });
   };
 
@@ -240,29 +238,27 @@ export function useOpinionStyleRules({
     const targetId = curCase.id;
     const requestSeq = ++policyRequestSeq.current;
     const evaluationWorkId = ++evaluationWorkSeq.current;
-    const snapshotHash = computeReviewHash(curCase);
-    const snapshotEval = JSON.stringify(curCase.evalSummary);
-    const snapshotEvidence = JSON.stringify(curCase.evidence);
+    const snapshot = evaluationSnapshot(curCase);
     const nextCase = await trackBackgroundWork(() => applyCaseCausalityFromFacts(curCase, p, undefined, { recomputePairs: true }));
     if (requestSeq !== policyRequestSeq.current || evaluationWorkId !== evaluationWorkSeq.current) return;
     const latestCase = getCaseById(targetId);
     if (!latestCase) return;
     if (
-      computeReviewHash(latestCase) !== snapshotHash ||
-      JSON.stringify(latestCase.evalSummary) !== snapshotEval ||
-      JSON.stringify(latestCase.evidence) !== snapshotEvidence
+      !evaluationSnapshotMatches(snapshot, latestCase)
     ) {
       showToast('평가 중 문서가 변경되어 결과를 반영하지 않았습니다. 다시 리뷰해 주세요.');
       return;
     }
+    const commitConfig = latestSettingsRef.current.reportConfig ?? nextConfig;
     updateCaseById(targetId, (current) => {
       if (
         evaluationWorkId !== evaluationWorkSeq.current ||
-        computeReviewHash(current) !== snapshotHash ||
-        JSON.stringify(current.evalSummary) !== snapshotEval ||
-        JSON.stringify(current.evidence) !== snapshotEvidence
+        !evaluationSnapshotMatches(snapshot, current)
       ) return current;
-      return rebuildCaseTexts({ ...current, adrRows: nextCase.adrRows, evalSummary: nextCase.evalSummary, aiCausalityNote: undefined }, latestSettingsRef.current.reportConfig ?? nextConfig, false);
+      return rebuildCaseWithRuleHistory({
+        current, nextCase, reportConfig: commitConfig,
+        caseRules: reportScopedRulesRef.current[targetId] ?? [], policy: p,
+      });
     });
   };
 

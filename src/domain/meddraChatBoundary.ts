@@ -144,7 +144,7 @@ export function extractMeddraFollowupTerms(text: string): string[] {
     .split(/[,;·]+|\s+\/\s+/)
     .map((part) => part.replace(/^(?:그리고|또|그럼|그러면)\s+/, '').trim())
     .filter((part) => part.length >= 2 && !isMeddraInstructionOnly(part) && !MEDDRA_FOLLOWUP_GENERIC_TERM_RE.test(part));
-  return Array.from(new Set(terms)).slice(0, 30);
+  return Array.from(new Set(terms));
 }
 
 export function inferMeddraRecordFromMessage(message: ChatMessage): MeddraChatRecord | null {

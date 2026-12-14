@@ -30,9 +30,9 @@ import { createBlankCase, DEFAULT_REPORT_CONFIG, SAMPLE_CASES } from './data/see
 
 import { appendChatQuote } from './utils/chatComposer';
 import { findJumpTargetElement } from './utils/jumpConnector';
-import { captureWritingAnchor } from './utils/writingNotes';
 import { selectVisibleMascotWork } from './workspace/ai/useMascotWorkState';
 import { useTransientValue } from './workspace/useTransientValue';
+import { useSelectionQuote } from './workspace/useSelectionQuote';
 import './styles/app.css';
 import './styles/chat.css';
 import './styles/a4.css';
@@ -114,7 +114,7 @@ export const App: React.FC = () => {
 
   const {
     cases, replaceCasesLocal, hasLocalCases, mergeLoadedCasesLocal, rewriteCasesLocal, prependCases, discardCases, getCaseById, setCurCaseId, curCase,
-    updateCaseById, updateCurCase, onUndo, onRedo, deleteUndo, handleDeleteDoc,
+    updateCaseById, updateCurCase, createCheckpoint, restoreCheckpoint, onUndo, onRedo, deleteUndo, handleDeleteDoc,
     handleUndoDelete, saveCurrentCase, saveFailures, retryFailedSaves, flushPendingSaves, closeBlocked, discardAndClose,
   } = useCaseWorkspace({ autosaveOn, view, showToast });
   const [confirmDiscardOnClose, setConfirmDiscardOnClose] = useState(false);
@@ -143,13 +143,6 @@ export const App: React.FC = () => {
   const [modalSubTab, setModalSubTab] = useState<string>('wiki');
   const [pendingStepConfirm, setPendingStepConfirm] = useState<{ targetStep: WorkflowStep; label: string } | null>(null);
   const [phiPreviewOpen, setPhiPreviewOpen] = useState(false);
-  const [selectionQuote, setSelectionQuote] = useState<{
-    text: string;
-    left: number;
-    top: number;
-    caseId: string;
-    noteAnchor: WritingNoteAnchor | null;
-  } | null>(null);
 
   const composerRef = useRef<HTMLDivElement | null>(null);
   const patientTableRef = useRef<HTMLTableElement>(null);
@@ -210,45 +203,6 @@ export const App: React.FC = () => {
     };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
-  }, []);
-
-  useEffect(() => {
-    const syncSelectionQuote = () => {
-      const sel = window.getSelection();
-      const txt = sel ? sel.toString().trim() : '';
-      const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
-      const writingEditor = document.querySelector<HTMLElement>('[data-a4-writing-body]');
-      const noteAnchor = writingEditor && range ? captureWritingAnchor(writingEditor, range) : null;
-      if (range && (txt.length >= 2 || noteAnchor)) {
-        const rect = range.getBoundingClientRect();
-        if (rect.width === 0 && rect.height === 0) {
-          setSelectionQuote(null);
-          return;
-        }
-        const actionWidth = noteAnchor && txt.length >= 2 ? 210 : 110;
-        setSelectionQuote({
-          text: txt.slice(0, 120),
-          left: Math.max(16, Math.min(window.innerWidth - actionWidth - 16, rect.left + rect.width / 2 - actionWidth / 2)),
-          top: Math.max(54, rect.top - 36),
-          caseId: curCaseIdRef.current,
-          noteAnchor,
-        });
-      } else {
-        setSelectionQuote(null);
-      }
-    };
-    const onSelChange = () => {
-      const sel = window.getSelection();
-      if (!sel || sel.isCollapsed || !sel.toString().trim()) {
-        setSelectionQuote(null);
-      }
-    };
-    document.addEventListener('mouseup', syncSelectionQuote);
-    document.addEventListener('selectionchange', onSelChange);
-    return () => {
-      document.removeEventListener('mouseup', syncSelectionQuote);
-      document.removeEventListener('selectionchange', onSelChange);
-    };
   }, []);
 
   const addWritingNote = (anchor?: WritingNoteAnchor) => {
@@ -549,6 +503,7 @@ export const App: React.FC = () => {
     runReview,
     handleApplyProposalCard,
     handleUndoChatProposal,
+    lastAppliedChange,
     handleSendChat,
     handleResolveChatChoice,
     setEditStatusMsg,
@@ -558,6 +513,7 @@ export const App: React.FC = () => {
     curCaseIdRef,
     getCaseById,
     updateCaseById,
+    createCheckpoint,
     policy,
     reportConfig,
     userRefs,
@@ -607,6 +563,10 @@ export const App: React.FC = () => {
     }, true);
     showToast('본문 정리 제안을 원문으로 되돌렸습니다.');
   };
+
+  const { selectionQuote, structuredChatContextRef, clearSelection, dismissSelectionQuote, rememberSelection } = useSelectionQuote({
+    curCase, curStep, activeThreadId, curCaseIdRef, lastAppliedChange,
+  });
 
   const handleAnswerEditQuestion = (
     questionId: string,
@@ -780,6 +740,7 @@ export const App: React.FC = () => {
       showToast(`원문에서 "${curFx.orig}" 부분을 찾지 못해 반영할 수 없습니다.`);
       return;
     }
+    createCheckpoint(curCase.id, 'ai_detail_apply', 'AI 첨삭 적용 전');
     updateCurCase((p) => {
       const fx = p.fixes.find((x) => x.id === id);
       if (!fx || fx.applied) return p;
@@ -895,6 +856,7 @@ export const App: React.FC = () => {
       >
         <ChatPane
           messages={messages}
+          structuredContextRef={structuredChatContextRef}
           onResize={chatOpen ? setChatWidth : undefined}
           activity={visibleMascotWork?.activity}
           activityStartedAt={visibleMascotWork?.startedAt}
@@ -918,7 +880,10 @@ export const App: React.FC = () => {
           onRefreshProviders={refreshProviders}
           workspacePath={workspacePath}
           composerRef={composerRef}
-          onSend={handleSendChat}
+          onSend={(text, attachments, images, texts, options) => {
+            clearSelection();
+            return handleSendChat(text, attachments, images, texts, options);
+          }}
           onResolveChoice={handleResolveChatChoice}
           onJumpToField={handleJumpToField}
           onRetryLiterature={handleRetryFailedLiterature}
@@ -969,6 +934,7 @@ export const App: React.FC = () => {
           onApplyWritingDraft={(body, draft) => {
             const current = getCaseById(curCase.id);
             if (!current || curCaseIdRef.current !== current.id || (current.originalDetail ?? current.detail) !== body) return false;
+            createCheckpoint(current.id, 'ai_large_write', 'AI 본문 초안 적용 전');
             updateCaseById(current.id, (item) => (
               (item.originalDetail ?? item.detail) === body ? applyWritingDraftWithClarifications(item, draft) : item
             ), true);
@@ -1081,6 +1047,7 @@ export const App: React.FC = () => {
           onApplyFix={handleApplyFix}
           onUndoFix={handleUndoFix}
           onApplyAllFixes={() => {
+            createCheckpoint(curCase.id, 'ai_detail_apply', '표·문장 일괄 적용 전');
             updateCurCase((p) => {
               let nextDetail = p.detail;
               const sorted = [...p.fixes].sort((a, b) => (b.offset ?? 0) - (a.offset ?? 0));
@@ -1122,6 +1089,7 @@ export const App: React.FC = () => {
               handleApplyReportSplit(id);
               return;
             }
+            createCheckpoint(curCase.id, 'ai_detail_apply', `AI 제안 적용 전 · ${targetProposal?.label || id}`);
             updateCurCase((p) => {
               const target = (p.pendingProposals || []).find((x) => x.id === id);
               if (!target) return p;
@@ -1224,6 +1192,9 @@ export const App: React.FC = () => {
             showToast(msg);
           }}
           onJumpToField={handleJumpToField}
+          reportConfig={reportConfig}
+          reportScopedRules={reportScopedRulesByCase[curCase.id] ?? []}
+          onRestoreCheckpoint={(checkpointId) => { restoreCheckpoint(checkpointId); }}
         />
       </main>
 
@@ -1239,7 +1210,8 @@ export const App: React.FC = () => {
                 if (composerRef.current) {
                   appendChatQuote(composerRef.current, selectionQuote.text);
                 }
-                setSelectionQuote(null);
+                rememberSelection(selectionQuote);
+                dismissSelectionQuote();
               }}
             >
               채팅에 추가
@@ -1254,7 +1226,7 @@ export const App: React.FC = () => {
                 if (!selectionQuote.noteAnchor) return;
                 addWritingNote(selectionQuote.noteAnchor);
                 window.getSelection()?.removeAllRanges();
-                setSelectionQuote(null);
+                dismissSelectionQuote();
               }}
             >
               메모에 추가

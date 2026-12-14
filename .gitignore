@@ -19,5 +19,6 @@ src-tauri/gen/
 .DS_Store
 Thumbs.db
 *.swp
+.tmp-*
 .vscode/
 .idea/

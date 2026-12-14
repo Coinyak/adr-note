@@ -6,6 +6,7 @@ import type {
   ChatProposalCardItem,
   ChatScope,
   ChatSendOptions,
+  ChatStructuredContext,
   ChatThread,
   LlmConfig,
   ProviderKind,
@@ -60,6 +61,7 @@ interface ChatPaneProps {
   onOpenWiki: () => void;
   onOpenRules: () => void;
   onOpenLlmSettings: () => void;
+  structuredContextRef?: React.MutableRefObject<ChatStructuredContext>;
 }
 
 const MASCOT_ACTIVITIES = {
@@ -107,6 +109,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   onOpenWiki,
   onOpenRules,
   onOpenLlmSettings,
+  structuredContextRef,
 }) => {
   const [pop, setPop] = useState<'model' | 'effort' | 'folder' | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -204,7 +207,10 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
     const labels = attachments.map((a) => a.label);
     const images = attachments.map((a) => a.imageBase64).filter((x): x is string => Boolean(x));
     const texts = attachments.map((a) => a.textContent).filter((x): x is string => Boolean(x));
-    onSend(raw, labels, images, texts, editingMessageId ? { editedMessageId: editingMessageId } : undefined);
+    onSend(raw, labels, images, texts, {
+      ...(editingMessageId ? { editedMessageId: editingMessageId } : {}),
+      ...(structuredContextRef?.current ? { structuredContext: structuredContextRef.current } : {}),
+    });
     if (composerRef.current) composerRef.current.innerHTML = '';
     setAttachments([]);
     setEditingMessageId(null);
@@ -354,6 +360,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         onOpenLlmSettings={onOpenLlmSettings}
         onOpenWiki={onOpenWiki}
         workspacePath={workspacePath}
+        structuredContext={structuredContextRef?.current}
       />
 
       {onResize && <ChatResizeHandle onResize={onResize} />}

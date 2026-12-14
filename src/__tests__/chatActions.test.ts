@@ -439,6 +439,24 @@ describe('MedDRA follow-up routing', () => {
     expect(extractMeddraLookupTerms('1. 구역, 오심\n2. 두통', cur).terms).toEqual(['구역', '오심', '두통']);
   });
 
+  test('keeps more than thirty MedDRA terms and finds a lookup older than the last six messages', () => {
+    const cur = SAMPLE_CASES[0];
+    const numbered = Array.from({ length: 35 }, (_, index) => `${index + 1}. 합성증상${index + 1}`).join('\n');
+    expect(extractMeddraLookupTerms(numbered, cur).terms).toHaveLength(35);
+
+    const messages = [
+      lookupMessage(),
+      ...Array.from({ length: 8 }, (_, index) => ({
+        id: `a_${index}`,
+        sender: 'ai' as const,
+        text: `합성 후속 답변 ${index}`,
+        meta: '합성 응답',
+      })),
+    ];
+    expect(resolveMeddraFollowUp('왜 이전 조회가 실패한 것처럼 보여?', messages, { sameCase: true }))
+      .toMatchObject({ kind: 'explain', record: { outcome: 'matched' } });
+  });
+
   test('inherits a prior lookup only in the same report and conversation', () => {
     const messages = [lookupMessage()];
     expect(resolveMeddraFollowUp('오심은?', messages, { sameCase: true })).toEqual({ kind: 'lookup', terms: ['오심'] });

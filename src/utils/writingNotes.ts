@@ -27,6 +27,58 @@ export function captureWritingAnchor(editor: HTMLElement, range: Range): Writing
   };
 }
 
+/** Captures a DOM selection as plain-text offsets within one A4 editor root. */
+export function captureSelectionOffsets(
+  editor: HTMLElement,
+  range: Range,
+): { start: number; end: number } | null {
+  if (!editor.contains(range.startContainer) || !editor.contains(range.endContainer)) return null;
+  return {
+    start: plainTextOffset(editor, range.startContainer, range.startOffset),
+    end: plainTextOffset(editor, range.endContainer, range.endOffset),
+  };
+}
+
+const BLOCK_SELECTOR = 'div,p,li,blockquote,pre,tr';
+
+function plainTextOffset(editor: HTMLElement, container: Node, offset: number): number {
+  let total = 0;
+  let hasBlockContent = false;
+  let stopped = false;
+  const visit = (node: Node) => {
+    if (stopped) return;
+    if (node.nodeType === Node.TEXT_NODE) {
+      const text = node.textContent ?? '';
+      if (node === container) {
+        total += Math.min(Math.max(0, offset), text.length);
+        stopped = true;
+        return;
+      }
+      total += text.length;
+      if (text.length > 0) hasBlockContent = true;
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const element = node as HTMLElement;
+    if (element.tagName === 'BR') {
+      total += 1;
+      hasBlockContent = true;
+      return;
+    }
+    const isBlock = element.matches(BLOCK_SELECTOR);
+    if (isBlock && hasBlockContent) total += 1;
+    if (element === container) {
+      for (const child of Array.from(element.childNodes).slice(0, offset)) visit(child);
+      stopped = true;
+      return;
+    }
+    for (const child of Array.from(element.childNodes)) visit(child);
+    if (isBlock && (element.textContent ?? '').length > 0) hasBlockContent = true;
+  };
+  visit(editor);
+  return total;
+}
+
 export function findWritingAnchor(rawBody: string, anchor: WritingNoteAnchor): number | null {
   if (!anchor.text) return null;
   const body = anchorText(rawBody);

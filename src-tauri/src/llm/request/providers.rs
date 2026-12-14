@@ -110,7 +110,7 @@ pub(super) fn gemini_thinking_config(model: &str, effort: &str) -> Option<serde_
 /// 로컬 Ollama(로컬 가중치) 요청에 적용할 `options`를 만든다.
 ///
 /// Ollama 기본 컨텍스트(4K)는 한국어 첨삭·리뷰 프롬프트를 잘라낼 수 있으므로
-/// 16GB RAM에서 KV 캐시가 과도하게 커지지 않는 16K~32K 범위로 직접 지정한다.
+/// 앱 자체 상한 없이 입력 길이에 맞춰 4K 단위로 키우며, 최소 16K를 지정한다.
 /// 서버 측 대형 컨텍스트를 쓰는 Ollama Cloud와 `*:cloud`·`*-cloud` 모델에는
 /// 아무 값도 보내지 않는다.
 pub(super) fn ollama_local_options(
@@ -126,7 +126,6 @@ pub(super) fn ollama_local_options(
         return None;
     }
     const MIN_CTX: usize = 16_384;
-    const MAX_CTX: usize = 32_768;
     const CTX_STEP: usize = 4_096;
     const OUTPUT_RESERVE_TOKENS: usize = 4_096;
     // Gemma·Qwen 계열 토크나이저에서 한국어·영문 혼합 임상 문장은 대략 1.5~2자당
@@ -134,7 +133,7 @@ pub(super) fn ollama_local_options(
     let estimated_tokens = prompt_chars.saturating_mul(5) / 8;
     let required = estimated_tokens.saturating_add(OUTPUT_RESERVE_TOKENS);
     let rounded = required.max(MIN_CTX).div_ceil(CTX_STEP) * CTX_STEP;
-    let num_ctx = rounded.min(MAX_CTX);
+    let num_ctx = rounded;
     Some(serde_json::json!({ "num_ctx": num_ctx }))
 }
 

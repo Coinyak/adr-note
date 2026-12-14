@@ -1,6 +1,11 @@
-import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, vi } from 'vitest';
 import type { EvaluationProfile } from '../../types/adr';
+
+export async function waitForChatPaneTextGone(pattern: RegExp) {
+  const chatPane = document.getElementById('chatPane') as HTMLElement;
+  await waitFor(() => expect(within(chatPane).queryByText(pattern)).not.toBeInTheDocument());
+}
 
 export async function flushChatSend() {
   await act(async () => {

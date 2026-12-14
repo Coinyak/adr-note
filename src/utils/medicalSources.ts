@@ -85,8 +85,8 @@ export async function prepareMedicalSources(terms: ReturnType<typeof collectMedi
     try { items = await withDeadline(lookup(terms.drug, terms.drug, undefined, terms.reaction), signal) ?? []; } catch { /* Offline lookup is non-blocking. */ }
   }
   const verified = items.filter((item) => safeMedicalSourceUrl(item.url) && /실시간 확인됨|외부 공신력 문헌|학술 문헌|캐시 조회/.test(item.status) && item.quote && !/본문 미추출/.test(item.status));
-  const sources: MedicalSource[] = verified.slice(0, 3).map((item) => ({ label: `성분 문헌 · ${item.sourceLabel.replace(/\s*↗/g, '')}`, url: safeMedicalSourceUrl(item.url) }));
-  const evidence = verified.slice(0, 3).map((item) => `${item.sourceLabel}: ${item.quote.slice(0, 350)}\n${safeMedicalSourceUrl(item.url)}`).join('\n');
+  const sources: MedicalSource[] = verified.map((item) => ({ label: `성분 문헌 · ${item.sourceLabel.replace(/\s*↗/g, '')}`, url: safeMedicalSourceUrl(item.url) }));
+  const evidence = verified.map((item) => `${item.sourceLabel}: ${item.quote}\n${safeMedicalSourceUrl(item.url)}`).join('\n');
   const topicPages: Record<string, MedicalSource> = {
     headache: { label: 'MedlinePlus · 두통', url: 'https://medlineplus.gov/headache.html' },
     rash: { label: 'MedlinePlus · 발진', url: 'https://medlineplus.gov/rashes.html' },
@@ -103,7 +103,7 @@ export async function prepareMedicalSources(terms: ReturnType<typeof collectMedi
 
 type Audit = (text: string, expectedTerms: string[]) => Promise<CitationAuditItem[] | null>;
 export async function verifyAnswerCitations(answer: string, expectedTerms: string[], audit: Audit, signal?: AbortSignal): Promise<MedicalSource[]> {
-  const identifiers = answer.match(/\bPMID\s*[:#]?\s*\d{5,9}\b|\b10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+/gi)?.slice(0, 10) ?? [];
+  const identifiers = Array.from(new Set(answer.match(/\bPMID\s*[:#]?\s*\d{5,9}\b|\b10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+/gi) ?? []));
   if (!identifiers.length) return [];
   try {
     const results = await withDeadline(audit(identifiers.join('\n'), expectedTerms), signal);

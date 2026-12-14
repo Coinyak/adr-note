@@ -30,11 +30,14 @@ import { detectForbiddenAbbrsLocal, formatMeddraKoCode } from '../utils/ruleEngi
 import { isConfirmOnlyProposal } from '../domain/adrUpdate';
 import { Mascot } from './Mascot';
 import { NaranjoItemList, PairEvalGrid } from './PairEvalDetail';
-import type { KaersAuditStatus } from '../types/adr';
 import { TimelineSection } from './rightpanel/TimelineSection';
 import { LiteratureSection } from './rightpanel/LiteratureSection';
-import { auditKaersCompleteness } from '../utils/kaersAudit';
+import { auditKaersCompleteness, KAERS_AUDIT_STATUS_LABELS } from '../utils/kaersAudit';
 import { tokenizeKaersSummary } from '../utils/kaersHighlight';
+import { EvaluationHistoryCompare } from './rightpanel/EvaluationHistoryCompare';
+import { CheckpointSection } from './rightpanel/CheckpointSection';
+import { RuleApplicationSection } from './rightpanel/RuleApplicationSection';
+import { ForbiddenAbbrWarnings } from './rightpanel/ForbiddenAbbrWarnings';
 
 function formatShortSae(sae: string): string {
   const trimmed = (sae || '').trim();
@@ -208,6 +211,9 @@ interface RightPanelProps {
   onApplyMeddraTerm: (term: string, code: string, targetRowIdx?: number) => void;
   onCopyText: (txt: string, msg: string) => void;
   onJumpToField?: (jump: ChatFieldJump) => void;
+  reportConfig?: import('../types/adr').ReportConfig;
+  reportScopedRules?: readonly string[];
+  onRestoreCheckpoint?: (checkpointId: string) => void;
 }
 
 export const RightPanel: React.FC<RightPanelProps> = ({
@@ -260,6 +266,9 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   onApplyMeddraTerm,
   onCopyText,
   onJumpToField,
+  reportConfig,
+  reportScopedRules = [],
+  onRestoreCheckpoint,
 }) => {
   const fullText = `${curCase.detail} ${curCase.opinion}`;
   const kopsWarns = detectForbiddenAbbrsLocal(fullText);
@@ -336,11 +345,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
     [kaersAudit]
   );
   const visibleKaersAuditItems = kaersAuditFilter === 'all' ? kaersAudit.items : kaersGapItems;
-  const auditStatusLabels: Record<KaersAuditStatus, { text: string; badgeClass: string }> = {
-    present: { text: 'PRESENT · 충족', badgeClass: 'ok' },
-    partial: { text: 'PARTIAL · 부분', badgeClass: 'mismatch' },
-    missing: { text: 'MISSING · 누락', badgeClass: 'fabricated' },
-  };
 
   const activeProfile = getActiveEvaluationProfile(evaluationProfiles, activeEvaluationProfileId);
 
@@ -492,24 +496,12 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               />
             ))}
 
-            {kopsWarns.map((w) => (
-              <div key={w.orig} className="fix-card" style={{ borderColor: 'var(--red)', background: 'var(--red-bg)' }}>
-                <div className="fix-head">
-                  <div className="fix-title"><span className="dot-ind red" /><span>오류 유발 금지약어 경고 (KOPS·ISMP)</span></div>
-                </div>
-                <div className="fix-orig" style={{ color: 'var(--ink)' }}>감지된 표기: <b>"{w.orig}"</b></div>
-                <div style={{ fontSize: 11, color: 'var(--ink-soft)' }}>{w.reason}</div>
-                <button type="button" className="btn-xs primary" onClick={() => onApplySafeAbbr(w.orig, w.safe)}>
-                  안전 표기 "{w.safe}"(으)로 치환
-                </button>
-              </div>
-            ))}
-
+            <ForbiddenAbbrWarnings warnings={kopsWarns} onApplySafeAbbr={onApplySafeAbbr} />
             {curCase.fixes.map((fx) => {
               const done = fx.applied || fx.dictAdded;
               const { origParts, suggParts } = diffFixText(fx.orig, fx.sugg);
               const dictTerm = fx.orig.trim();
-              const dictShort = dictTerm.length > 18 ? `${dictTerm.slice(0, 18)}…` : dictTerm;
+              const dictShort = dictTerm;
               return (
                 <div key={fx.id} className={`fix-card ${done ? 'done' : ''}`}>
                   <div className="fix-head">
@@ -669,6 +661,13 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
         {curStep === 3 && (
           <>
+            <CheckpointSection checkpoints={curCase.checkpoints ?? []} onRestoreCheckpoint={onRestoreCheckpoint} />
+            <EvaluationHistoryCompare curCase={curCase} />
+            <RuleApplicationSection
+              reportConfig={reportConfig}
+              reportScopedRules={reportScopedRules}
+              policy={policy}
+            />
             <div className="card review-causality-card">
               <div className="card-head">
                 <div className="card-title"><span className="dot-ind amber" />인과성 · 중증도 판정</div>
@@ -755,7 +754,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 <div className="mini-box" data-testid="kaers-summary-box">
                   <div className="mini-box-lbl">① KAERS 보고</div>
                   <div className="kaers-summary-body">
-                    {curCase.evalSummary.kaersBox
+                      {curCase.evalSummary.kaersBox
                       ? tokenizeKaersSummary(curCase.evalSummary.kaersBox, curCase).map((tok, ti) =>
                           tok.kind === 'plain' ? (
                             <React.Fragment key={ti}>{tok.text}</React.Fragment>
@@ -919,7 +918,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               {visibleKaersAuditItems.length > 0 ? (
                 <div className="kaers-audit-list">
                   {visibleKaersAuditItems.map((item) => {
-                    const statusMeta = auditStatusLabels[item.status];
+                    const statusMeta = KAERS_AUDIT_STATUS_LABELS[item.status];
                     return (
                       <div key={item.id} className="kaers-audit-item">
                         <div className="kaers-audit-top">

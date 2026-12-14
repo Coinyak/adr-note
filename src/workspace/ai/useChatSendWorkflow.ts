@@ -18,7 +18,6 @@ import type {
   WritingSettings,
 } from '../../types/adr';
 import type { WritingDraftResult } from '../../utils/a4Writing';
-import { resolveChatMeddraFollowUp } from './chatMeddraRouting';
 import {
   buildAmbiguousChatChoice,
   isMeddraLookupRequest,
@@ -29,17 +28,17 @@ import {
 } from '../../domain/chatActions';
 import { parseAdrUpdateResponse } from '../../domain/adrUpdate';
 import {
-  buildCasualSystemPrompt,
-  buildQuestionSystemPrompt,
-  buildReportSystemPrompt,
   classifyChatIntent,
   reasoningEffortNote,
 } from '../../utils/chatPrompt';
-import { prepareMedicalSources, verifyAnswerCitations, type MedicalSource } from '../../utils/medicalSources';
+import {
+  formatChatContextBlock,
+  withChatContext,
+} from './chatContext';
+import { verifyAnswerCitations, type MedicalSource } from '../../utils/medicalSources';
 import { collectPatientNames, collectStructuredPhiTerms } from '../../utils/phiMask';
 import { stageReasoningEffort, type AiStage } from '../../utils/stageEffort';
 import type { MascotActivity } from '../../components/Mascot';
-import { planChatHistory } from '../chatHistory';
 import {
   applyChatReportWithConflictGuard,
   formatChatWriteOutcome,
@@ -53,16 +52,12 @@ import {
 import type { ChatThreadCommitMeta } from '../useChatThreads';
 import type { AdrJsonRetryOptions, AdrJsonRetryResult, SendChatRequestOptions } from '../usePhiGate';
 import { generateWritingDraft } from '../writingDraft';
-import { resolveChatIntent } from './chatIntent';
-import { decideMeddraSource } from '../../domain/meddraChatBoundary';
-import { getMeddraPromptContext } from './meddraPromptContext';
+import { resolveChatMeddraFollowUp, prepareChatRequestContext, assembleChatPrompt } from './chatPipeline';
 import { shouldRetryEmptyDetail } from './chatResult';
-import { reasoningEffortHint } from './effortHint';
 import type { MascotWork } from './useMascotWorkState';
 import type { EditProofreadResult } from './useProofreadingWorkflow';
 import type { ReviewRunResult, ReviewScopeControl } from './useReviewWorkflow';
 import { isLatestScopedRequest } from './workCancellation';
-
 export interface PendingStepConfirm {
   targetStep: WorkflowStep;
   label: string;
@@ -123,6 +118,7 @@ interface UseChatSendWorkflowOptions {
     afterUser: ChatMessage[],
     text: string,
   ) => boolean;
+  lastAppliedChange?: import('../../types/adr').ChatAppliedChangeContext | null;
 }
 
 /**
@@ -165,6 +161,7 @@ export function useChatSendWorkflow({
   runEditProofread,
   runReview,
   handleProposalFollowup,
+  lastAppliedChange,
 }: UseChatSendWorkflowOptions) {
   const chatWriteSeqRef = useRef(0);
   interface PendingChatWriteNotice {
@@ -181,6 +178,7 @@ export function useChatSendWorkflow({
     writeRequestId: number;
     controller: AbortController;
     fallbackMessages: ChatMessage[];
+    contextSnapshot?: string;
   }
   const [pendingWriteNotices, setPendingWriteNotices] = useState<PendingChatWriteNotice[]>([]);
   const processedWriteNoticeIdsRef = useRef(new Set<string>());
@@ -250,6 +248,7 @@ export function useChatSendWorkflow({
         sender: 'ai',
         text: outcome.text,
         ...(pending.medicalSources ? { medicalSources: pending.medicalSources } : {}),
+        ...(pending.contextSnapshot ? { contextSnapshot: pending.contextSnapshot } : {}),
         meta: outcome.meta,
       };
       const latestThreadMsgs =
@@ -437,6 +436,19 @@ export function useChatSendWorkflow({
     attachedTexts: string[] = [],
     options?: ChatSendOptions,
   ) => {
+    const targetCaseId = curCase.id;
+    const targetCaseSnap = curCase;
+    let threadId = activeThreadIdRef.current;
+    const selectedThread = chatThreadsRef.current.find((thread) => thread.id === threadId);
+    const { historyPlan, intent: requestIntent, structuredContext } = prepareChatRequestContext({
+      text,
+      options,
+      chatScope,
+      curCase,
+      activeThreadId: threadId,
+      selectedThread,
+      fallbackAppliedChange: lastAppliedChange,
+    });
     const {
       effectiveScope,
       isAskScope,
@@ -445,12 +457,8 @@ export function useChatSendWorkflow({
       refersToCase,
       forceLongPasteWrite,
       readOnlyRequest,
-    } = resolveChatIntent({ text, options, chatScope, detail: curCase.detail });
-    const targetCaseId = curCase.id;
-    const targetCaseSnap = curCase;
-    let threadId = activeThreadIdRef.current;
-    const selectedThread = chatThreadsRef.current.find((thread) => thread.id === threadId);
-    const historyPlan = planChatHistory(selectedThread, targetCaseId, options?.editedMessageId);
+      contextPlan,
+    } = requestIntent;
 
     if (options?.editedMessageId) {
       if (historyPlan.kind === 'invalid-edit') {
@@ -740,9 +748,14 @@ export function useChatSendWorkflow({
     });
     try {
       const fullUserPrompt = `${text}${attachedBlock}`;
+      // The same structured selection/change context that accompanies report
+      // requests must reach proofreading and review branches too; they return
+      // before the common prompt assembly below.
+      const contextPrompt = formatChatContextBlock(structuredContext, contextPlan);
+      const contextualUserPrompt = withChatContext(fullUserPrompt, structuredContext, contextPlan);
 
       if (intent === 'report' && effectiveScope === 'edit' && !readOnlyRequest) {
-        const res = await runEditProofread(fullUserPrompt, controller.signal, { expectedThreadId: threadId, controller });
+        const res = await runEditProofread(contextualUserPrompt, controller.signal, { expectedThreadId: threadId, controller });
         if (
           res.superseded ||
           !isLatestScopedRequest({
@@ -767,7 +780,7 @@ export function useChatSendWorkflow({
       }
 
       if (intent === 'report' && effectiveScope === 'review' && !readOnlyRequest) {
-        const res = await runReview({ userPrompt: fullUserPrompt, controller, expectedThreadId: threadId });
+        const res = await runReview({ userPrompt: contextualUserPrompt, controller, expectedThreadId: threadId });
         if (
           res.superseded ||
           !isLatestScopedRequest({
@@ -800,47 +813,31 @@ export function useChatSendWorkflow({
         return;
       }
 
-      const historyBlock = currentMessages
-        .slice(-6)
-        .map((m) => `${m.sender === 'user' ? '사용자' : 'AI'}: ${m.text.slice(0, 600)}`)
-        .join('\n');
-      const clinicalRequest = intent === 'report' && !readOnlyRequest;
-      const activeRules = reportConfig.customRules.filter((r) => r.enabled).map((r) => `- ${r.text}`).join('\n');
-      const activeReportRules = caseReportRules.map((r) => `- ${r}`).join('\n');
-
-      const basePrompt =
-        intent === 'casual'
-          ? buildCasualSystemPrompt(historyBlock)
-          : intent === 'question' && !caseContextQuestion
-            ? buildQuestionSystemPrompt(historyBlock, activeRules, activeReportRules)
-            : buildReportSystemPrompt({
-                history: historyBlock,
-                scope: effectiveScope === 'ask' ? 'write' : effectiveScope,
-                reportConfig,
-                userRefs,
-                pathBCases,
-                curCase: targetCaseSnap,
-                readOnly: readOnlyRequest || caseContextQuestion,
-                reportRules: caseReportRules,
-              });
-      const { meddraTopic, refersToEarlierLookup } = decideMeddraSource(text, currentMessages);
-      const sourceResult = (intent === 'question' || readOnlyRequest) && medicalTerms.medical && !meddraTopic
-        ? await prepareMedicalSources(medicalTerms, fetchLiteratureSafe, controller.signal)
-        : null;
-      if (controller.signal.aborted) return;
-      if (clinicalRequest && !isLatestScopedRequest({ signal: controller.signal, caseId: targetCaseId, curCaseIdRef })) return;
-
-      const meddraContext = meddraTopic
-        ? await getMeddraPromptContext({
-            text, curCase: targetCaseSnap, messages: currentMessages, earlier: refersToEarlierLookup, signal: controller.signal,
-          })
-        : '';
-      if (controller.signal.aborted) return;
-      if (clinicalRequest && !isLatestScopedRequest({ signal: controller.signal, caseId: targetCaseId, curCaseIdRef })) return;
-
-      const effortNote = reasoningEffortHint(llmConfig, providerStatuses, imagesBase64.length > 0);
-      const systemPrompt = [basePrompt, sourceResult?.prompt, meddraContext, effortNote].filter(Boolean).join('\n\n');
-
+      const pendingPrompt = assembleChatPrompt({
+        text,
+        intent,
+        readOnlyRequest,
+        caseContextQuestion,
+        effectiveScope,
+        reportConfig,
+        policy: latestSettingsRef.current.policy === 'strict' ? 'strict' : 'clinical',
+        caseReportRules,
+        targetCaseSnap,
+        currentMessages,
+        medicalTerms,
+        userRefs,
+        pathBCases,
+        fetchLiteratureSafe,
+        signal: controller.signal,
+        llmConfig,
+        providerStatuses,
+        hasImages: imagesBase64.length > 0,
+        contextPrompt,
+        shouldContinue: () => intent !== 'report' || readOnlyRequest || isLatestScopedRequest({ signal: controller.signal, caseId: targetCaseId, curCaseIdRef }),
+      });
+      const prompt = pendingPrompt instanceof Promise ? await pendingPrompt : pendingPrompt;
+      if (!prompt) return;
+      const { systemPrompt, ruleContextSnapshot, sourceResult, clinicalRequest } = prompt;
       const chatPatientNames = collectPatientNames(targetCaseSnap, fullUserPrompt);
       const structuredMaskTerms = collectStructuredPhiTerms(targetCaseSnap);
       let live: Awaited<ReturnType<typeof sendLlmChatSafe>>;
@@ -971,6 +968,7 @@ export function useChatSendWorkflow({
             sender: 'ai',
             text: readOnlyReply,
             ...(medicalSources ? { medicalSources } : {}),
+            ...(ruleContextSnapshot ? { contextSnapshot: ruleContextSnapshot } : {}),
             meta: `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''} · ${isAskScope ? '질문 · 채팅에만 표시' : '채팅에만 표시'}`,
           });
           return;
@@ -995,6 +993,7 @@ export function useChatSendWorkflow({
               writeRequestId,
               controller,
               fallbackMessages: latestThreadMsgs,
+              contextSnapshot: ruleContextSnapshot,
             },
           ]);
           return;
@@ -1012,6 +1011,7 @@ export function useChatSendWorkflow({
           sender: 'ai',
           text: immediateOutcome.text,
           ...(medicalSources ? { medicalSources } : {}),
+          ...(ruleContextSnapshot ? { contextSnapshot: ruleContextSnapshot } : {}),
           meta: immediateOutcome.meta,
         });
         return;

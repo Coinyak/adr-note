@@ -1,4 +1,4 @@
-import type { AdrCase, ChatFieldJump, KaersAuditItem, KaersCompletenessAudit } from '../types/adr';
+import type { KaersAuditStatus, AdrCase, ChatFieldJump, KaersAuditItem, KaersCompletenessAudit } from '../types/adr';
 import { isPlaceholderText } from '../domain/adrUpdate';
 import { isDatePlaceholderValue, isEndBeforeStart } from './dateValidation';
 import { resolveDateField, type DateField, type DateFieldResolution, type DateRowKind } from './dateGaps';
@@ -527,3 +527,9 @@ export function auditKaersCompleteness(curCase: AdrCase, _todayIso?: string): Ka
     scorePercent,
   };
 }
+
+export const KAERS_AUDIT_STATUS_LABELS: Record<KaersAuditStatus, { text: string; badgeClass: string }> = {
+  present: { text: 'PRESENT · 충족', badgeClass: 'ok' },
+  partial: { text: 'PARTIAL · 부분', badgeClass: 'mismatch' },
+  missing: { text: 'MISSING · 누락', badgeClass: 'fabricated' },
+};

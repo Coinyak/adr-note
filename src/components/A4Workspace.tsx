@@ -782,7 +782,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
           />
         )}
 
-        <div className="a4-doc-head">
+        <div className="a4-doc-head" data-asec="title">
           <div style={{ flex: 1, minWidth: 0 }}>
             <div
               ref={titleRef}

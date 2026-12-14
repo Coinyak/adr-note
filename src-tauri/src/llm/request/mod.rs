@@ -4,16 +4,15 @@ use super::{
     antigravity_effort_suffix, antigravity_tier_model, build_antigravity_args_with_available,
     build_cli_args_with_options, build_ollama_chat_endpoint, cli_progress, ensure_data_url,
     error_with_sources, is_ollama_cloud_tag,
-    load_secret, parse_data_url_image, prepare_windows_cli_stdin, stream_progress,
+    load_secret, parse_data_url_image, prepare_cli_stdin, stream_progress,
     strip_data_url_prefix, validate_provider_url, LlmChatRequest, LlmChatResponse, ProviderKind,
 };
 use crate::clinical::phi::{mask_phi_with_terms, unmask_phi};
+use std::process::Stdio;
 use base64::Engine;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
-#[cfg(windows)]
-use tokio::io::AsyncWriteExt;
 
+mod cli_process;
 mod providers;
 pub(super) use providers::*;
 
@@ -421,7 +420,7 @@ pub async fn send_llm_chat(
             && bin.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
                 ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat")
             });
-        let _use_stdin = prepare_windows_cli_stdin(&effective, &mut args, cfg!(windows), is_windows_batch);
+        let _use_stdin = prepare_cli_stdin(&effective, &mut args, cfg!(windows), is_windows_batch);
 
         let mut command = crate::background_process::command(bin);
         command.stdin(Stdio::null()).kill_on_drop(true);
@@ -475,29 +474,8 @@ pub async fn send_llm_chat(
             cli_progress::run(command, _use_stdin.then_some(full_prompt.as_str()), &effective, report).await?
         } else {
             command.args(&args);
-            let run = async {
-                #[cfg(not(windows))]
-                {
-                    command.output().await
-                }
-                #[cfg(windows)]
-                {
-                    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-                    let mut child = crate::background_process::wrap_job(command).spawn()?;
-                    let mut stdin = child.stdin().take().expect("piped CLI stdin");
-                    let prompt = if _use_stdin { full_prompt.as_bytes() } else { b"" };
-                    let (write_result, output) = tokio::join!(
-                        async move { stdin.write_all(prompt).await },
-                        Box::into_pin(child.wait_with_output()),
-                    );
-                    let output = output?;
-                    if output.status.success() {
-                        write_result?;
-                    }
-                    Ok::<_, std::io::Error>(output)
-                }
-            };
-            let output = run.await
+            let prompt = if _use_stdin { full_prompt.as_bytes() } else { b"" };
+            let output = cli_process::execute(command, prompt).await
                 .map_err(|e| format!("CLI 실행 오류: {e}"))?;
             if !output.status.success() {
                 let err = String::from_utf8_lossy(&output.stderr);
@@ -939,9 +917,9 @@ mod tests {
         let medium = ollama_local_options(&ProviderKind::OllamaLocal, "gemma4:e4b", 20_000).unwrap();
         assert_eq!(medium["num_ctx"], 20_480);
 
-        // 상한은 32K를 넘지 않는다.
+        // 앱 자체 상한 없이 입력이 길어질수록 컨텍스트도 커진다.
         let long = ollama_local_options(&ProviderKind::OllamaLocal, "gemma4:e4b", 200_000).unwrap();
-        assert_eq!(long["num_ctx"], 32_768);
+        assert_eq!(long["num_ctx"], 131_072);
 
         // 서버 측 대형 컨텍스트를 쓰는 클라우드 모델에는 options를 보내지 않는다.
         for model in ["gemma4:31b-cloud", "gpt-oss:120b:cloud", "qwen3:cloud"] {

@@ -429,9 +429,7 @@ describe('Promptfoo assertions & synthetic clinical eval harness', () => {
       lengths[scope] = prompt.length;
       expect(lengths[scope], scope).toBeGreaterThan(1000);
     }
-    expect(lengths.write).toBeLessThanOrEqual(4200);
-    expect(lengths.edit).toBeLessThanOrEqual(6000);
-    expect(lengths.review).toBeLessThanOrEqual(7900);
+    // User-authored rule text intentionally has no prompt-length cap.
   });
 
   it('keeps the WHO-UMC abbreviation out of golden opinions while preserving the grade', () => {

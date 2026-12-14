@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { captureWritingAnchor, findWritingAnchor, makeWritingAnchorRange } from '../utils/writingNotes';
+import { captureSelectionOffsets, captureWritingAnchor, findWritingAnchor, makeWritingAnchorRange } from '../utils/writingNotes';
 
 describe('A4 본문 메모 위치', () => {
   test('앞에 문장을 추가해도 같은 구절의 올바른 반복 위치를 찾는다', () => {
@@ -72,5 +72,17 @@ describe('A4 본문 메모 위치', () => {
     const recovered = findWritingAnchor(editor.textContent, anchor);
     expect(recovered).toBe('앞 문장. '.length);
     expect(makeWritingAnchorRange(editor, recovered!, anchor.text.length)?.toString()).toBe('여러 줄\n에 걸친 구절');
+  });
+
+  test('selected DOM range keeps exact plain-text offsets across multiple lines', () => {
+    const editor = document.createElement('div');
+    editor.innerHTML = '<div>첫째 줄</div><div>둘째 줄 선택</div><div>셋째 줄</div>';
+    const selection = document.createRange();
+    selection.setStart(editor.children[1].firstChild!, 0);
+    selection.setEnd(editor.children[1].firstChild!, '둘째 줄'.length);
+    expect(captureSelectionOffsets(editor, selection)).toEqual({
+      start: '첫째 줄\n'.length,
+      end: '첫째 줄\n둘째 줄'.length,
+    });
   });
 });

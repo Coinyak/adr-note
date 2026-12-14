@@ -3,7 +3,6 @@ import type { AdrCase, EvaluationProfile, ReportConfig } from '../../../types/ad
 import { collectPatientNames } from '../../../utils/phiMask';
 import {
   filterUnsafeRuleSuggestions,
-  LONG_TEXT_RULE_MAX_CHARS,
   LONG_TEXT_RULE_MIN_CHARS,
   type LongTextRuleExtractionResult,
   type RuleSuggestionCandidate,
@@ -159,11 +158,6 @@ export function useEvaluationSettingsState({
       setLongTextError(`긴 글을 ${LONG_TEXT_RULE_MIN_CHARS}자 이상 붙여넣어 주세요.`);
       return;
     }
-    if (sourceText.length > LONG_TEXT_RULE_MAX_CHARS) {
-      setLongTextError(`긴 글은 ${LONG_TEXT_RULE_MAX_CHARS.toLocaleString()}자까지 분석할 수 있습니다.`);
-      return;
-    }
-
     longTextAbortRef.current?.abort();
     const controller = new AbortController();
     longTextAbortRef.current = controller;
