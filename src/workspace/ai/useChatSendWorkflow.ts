@@ -109,7 +109,7 @@ interface UseChatSendWorkflowOptions {
   runEditProofread: (
     userPrompt?: string,
     parentSignal?: AbortSignal,
-    opts?: { expectedThreadId?: string },
+    opts?: { expectedThreadId?: string; controller?: AbortController },
   ) => Promise<EditProofreadResult>;
   runReview: (opts?: {
     userPrompt?: string;
@@ -746,7 +746,10 @@ export function useChatSendWorkflow({
       const fullUserPrompt = `${text}${attachedBlock}`;
 
       if (intent === 'report' && effectiveScope === 'edit' && !readOnlyRequest) {
-        const res = await runEditProofread(fullUserPrompt, controller.signal, { expectedThreadId: threadId });
+        const res = await runEditProofread(fullUserPrompt, controller.signal, {
+          expectedThreadId: threadId,
+          controller,
+        });
         if (
           res.superseded ||
           !isLatestScopedRequest({

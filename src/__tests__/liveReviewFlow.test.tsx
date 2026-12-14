@@ -5,7 +5,7 @@ import type { MascotActivity } from '../components/Mascot';
 
 afterEach(cleanup);
 
-test('취소 후에는 진행 중 상태 없이 취소 2줄 요약으로 마감한다', () => {
+test('취소 또는 실패 시 상세 로그가 자동으로 펼쳐지고 사용자가 닫으면 유지된다', () => {
   const baseProps = {
     activityStartedAt: Date.now(),
     label: '보고서 작업 중…',
@@ -40,7 +40,23 @@ test('취소 후에는 진행 중 상태 없이 취소 2줄 요약으로 마감�
   const region = screen.getByRole('region', { name: '최근 리뷰 흐름' });
   expect(region).toHaveTextContent('취소');
   expect(region).toHaveTextContent('사용자가 작업을 중단했습니다.');
-  expect(region.querySelectorAll('ol, li')).toHaveLength(0);
+  const autoDrawer = screen.getByRole('region', { name: '작업 상세 로그' });
+  expect(autoDrawer).toHaveTextContent('취소');
+  expect(autoDrawer).toHaveTextContent('사용자가 작업을 중단했습니다.');
+
+  fireEvent.click(within(autoDrawer).getByRole('button', { name: '작업 로그 닫기' }));
+  expect(screen.queryByRole('region', { name: '작업 상세 로그' })).not.toBeInTheDocument();
+
+  rerender(
+    <LiveReviewFlow
+      {...baseProps}
+      activity={undefined}
+      activityLines={[]}
+      cancelledActivity={'draft' as MascotActivity}
+      cancellationSerial={1}
+    />,
+  );
+  expect(screen.queryByRole('region', { name: '작업 상세 로그' })).not.toBeInTheDocument();
 });
 
 test('기본 카드는 스크롤 없이 최신 활동만 2줄로 보여주고 클릭하면 상세 로그와 링크를 펼친다', () => {

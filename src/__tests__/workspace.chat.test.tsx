@@ -1668,4 +1668,54 @@ test('getCaseById 확인 이후 updater 실행 전 본문 편집이 발생하면
       send.mockRestore();
     }
   });
+
+  test('채팅에서 첨삭을 요청하면 부모 작업 진행 로그와 제안 건수가 상태 카드에 기록된다', async () => {
+    let finishEdit!: (reply: tauriAi.LlmChatSafeResult) => void;
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementation(({ onProgress }) => {
+      onProgress?.('AI 첨삭 원문 대조 중');
+      return new Promise((resolve) => { finishEdit = resolve; });
+    });
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+
+      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
+      editor.textContent = '추적보고 기록입니다.';
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+
+      fireEvent.click(screen.getByRole('button', { name: '실행' }));
+      fireEvent.click(screen.getByRole('button', { name: '첨삭까지' }));
+
+      const composer = container.querySelector('#chatInput') as HTMLDivElement;
+      composer.textContent = '본문 첨삭해줘';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      const status = getMascotStatus();
+      expect(status).toHaveTextContent('AI 첨삭 원문 대조 중');
+
+      await act(async () => {
+        finishEdit({
+          ok: true,
+          data: {
+            reply: '```adr-update\n{"edits":[{"orig":"추적보고","sugg":"추적 보고","type":"spell","desc":"띄어쓰기"}]}\n```',
+            providerUsed: 'test',
+            phiMasked: false,
+          },
+        });
+      });
+
+      const recentFlow = await screen.findByRole('region', { name: '최근 리뷰 흐름' });
+      expect(recentFlow).toHaveTextContent('AI 첨삭 완료');
+      expect(recentFlow).toHaveTextContent('첨삭 제안 1건 정리');
+      fireEvent.click(within(recentFlow).getByRole('button', { expanded: false }));
+      const drawer = screen.getByRole('region', { name: '작업 상세 로그' });
+      expect(drawer).toHaveTextContent('AI 첨삭 원문 대조 중');
+      expect(drawer).toHaveTextContent('첨삭 제안 1건 정리');
+    } finally {
+      send.mockRestore();
+    }
+  });
 });

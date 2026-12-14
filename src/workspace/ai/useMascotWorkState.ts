@@ -29,15 +29,30 @@ interface UseMascotWorkStateOptions {
  * Tracks in-flight AI work entries for the mascot progress dock, live attempt
  * model/effort updates, and scoped cancellation across active threads and cases.
  */
+export type CompletedMascotLines = Record<string, { lines: string[]; seq: number }>;
+
+function workScopeKey(work: Pick<MascotWork, 'caseId'> & { threadId?: string }): string {
+  return 'threadId' in work && work.threadId ? `thread:${work.threadId}` : `case:${work.caseId}`;
+}
+
 export function useMascotWorkState({
   chatScope,
   llmConfig,
   providerStatuses,
 }: UseMascotWorkStateOptions) {
   const [pendingMascotWork, setPendingMascotWork] = useState<PendingMascotWork[]>([]);
+  const [completedMascotLines, setCompletedMascotLines] = useState<CompletedMascotLines>({});
   const activeWorkRef = useRef<PendingMascotWork[]>([]);
+  const completedSeqRef = useRef(0);
 
   const startMascotWork = (work: MascotWork) => {
+    const scopeKey = workScopeKey(work);
+    setCompletedMascotLines((prev) => {
+      if (!(scopeKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[scopeKey];
+      return next;
+    });
     const stage: AiStage = work.stage ?? (
       work.activity === 'answer'
         ? (chatScope === 'ask' ? 'write' : chatScope)
@@ -61,6 +76,12 @@ export function useMascotWorkState({
     activeWorkRef.current = nextStarted;
     setPendingMascotWork(nextStarted);
     return () => {
+      const finished = activeWorkRef.current.find((item) => item.controller === work.controller);
+      if (finished?.lines?.length) {
+        const lines = [...finished.lines];
+        const seq = ++completedSeqRef.current;
+        setCompletedMascotLines((prev) => ({ ...prev, [scopeKey]: { lines, seq } }));
+      }
       const nextStopped = activeWorkRef.current.filter((item) => item.controller !== work.controller);
       activeWorkRef.current = nextStopped;
       setPendingMascotWork(nextStopped);
@@ -107,6 +128,7 @@ export function useMascotWorkState({
 
   return {
     pendingMascotWork,
+    completedMascotLines,
     startMascotWork,
     updateMascotWorkBanner,
     showReviewProgress,

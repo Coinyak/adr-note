@@ -93,7 +93,7 @@ export function useProofreadingWorkflow({
   const runEditProofread = async (
     userPrompt?: string,
     parentSignal?: AbortSignal,
-    opts?: { expectedThreadId?: string },
+    opts?: { expectedThreadId?: string; controller?: AbortController },
   ): Promise<EditProofreadResult> => {
     if (!parentSignal && editBusy) {
       const msg = '맞춤법·임상 표현 첨삭을 이미 진행하고 있습니다.';
@@ -111,9 +111,9 @@ export function useProofreadingWorkflow({
     const changed = captureReviewSnapshot(snap);
     const fixesSnapshot = JSON.stringify(snap.fixes);
 
-    const controller = new AbortController();
+    const controller = opts?.controller ?? new AbortController();
     const signal = parentSignal || controller.signal;
-    const stopMascotWork = !parentSignal
+    const stopMascotWork = !parentSignal && !opts?.controller
       ? startMascotWork({ caseId: snap.id, activity: 'edit', controller })
       : undefined;
     setEditBusy(true);

@@ -584,6 +584,7 @@ export const App: React.FC = () => {
     cancelAllWork,
     resolveReviewGate,
     pendingMascotWork,
+    completedMascotLines,
     startMascotWork,
     showReviewProgress,
     generateA4WritingDraft,
@@ -637,6 +638,13 @@ export const App: React.FC = () => {
     const visible = 'threadId' in work ? work.threadId === activeThreadId : work.caseId === curCase.id;
     return visible ? work : current;
   }, undefined);
+
+  const visibleCompletedLines = (() => {
+    const threadEntry = completedMascotLines[`thread:${activeThreadId}`];
+    const caseEntry = completedMascotLines[`case:${curCase.id}`];
+    if (threadEntry && caseEntry) return threadEntry.seq >= caseEntry.seq ? threadEntry : caseEntry;
+    return threadEntry ?? caseEntry;
+  })();
 
   const handleUndoDetailProposal = (proposalId: string) => {
     updateCurCase((p) => {
@@ -943,7 +951,7 @@ export const App: React.FC = () => {
           onResize={chatOpen ? setChatWidth : undefined}
           activity={visibleMascotWork?.activity}
           activityStartedAt={visibleMascotWork?.startedAt}
-          activityLines={visibleMascotWork?.lines}
+          activityLines={visibleMascotWork ? visibleMascotWork.lines : visibleCompletedLines?.lines}
           activityError={reviewError}
           onCancel={() => {
             cancelAllWork();

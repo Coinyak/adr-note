@@ -130,6 +130,7 @@ export function useAiWorkflow({
 }: UseAiWorkflowOptions) {
   const {
     pendingMascotWork,
+    completedMascotLines,
     startMascotWork,
     updateMascotWorkBanner,
     showReviewProgress,
@@ -274,6 +275,7 @@ export function useAiWorkflow({
     cancelAllWork,
     resolveReviewGate,
     pendingMascotWork,
+    completedMascotLines,
     startMascotWork,
     showReviewProgress,
     generateA4WritingDraft,

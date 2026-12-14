@@ -159,6 +159,7 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
   const previousContextRef = useRef(contextKey);
   const lastActivityRef = useRef<MascotActivity | undefined>(activity);
   const startLabelRef = useRef<string>('');
+  const lastTerminalStageRef = useRef<'취소' | '실패' | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const logRef = useRef<HTMLOListElement | null>(null);
 
@@ -180,6 +181,7 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
     lastActivityRef.current = undefined;
     previousLinesRef.current = [];
     startLabelRef.current = '';
+    lastTerminalStageRef.current = null;
     setEntries([]);
     setCompletion(null);
     setExpanded(false);
@@ -193,7 +195,9 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
       startCancellationSerialRef.current = cancellationSerial;
       const startMessage = label || ACTIVITY_LABELS[activity];
       startLabelRef.current = startMessage;
+      lastTerminalStageRef.current = null;
       setCompletion(null);
+      setExpanded(false);
       setEntries(makeEntries([startMessage], activity));
     } else if (!activity && previous) {
       const now = Date.now();
@@ -201,8 +205,14 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
         cancelledActivity === previous && cancellationSerial > startCancellationSerialRef.current;
       const failed =
         (previous === 'review' && Boolean(errorMessage?.trim())) || isFailedMessage(latestMessage);
+      const trailingFresh = newMessagesSince(previousLinesRef.current, activityLines || []);
+      previousLinesRef.current = activityLines || [];
       setEntries((current) => {
-        const settled = settleRunningEntries(current, cancelled || failed ? 'error' : 'success');
+        const withTrailing =
+          trailingFresh.length > 0
+            ? [...current, ...makeEntries(trailingFresh, previous)].slice(-MAX_LOG_ENTRIES)
+            : current;
+        const settled = settleRunningEntries(withTrailing, cancelled || failed ? 'error' : 'success');
         if (cancelled) {
           const entry: FlowEntry = {
             id: nextIdRef.current++,
@@ -239,9 +249,13 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
         });
         return settled;
       });
+      if (cancelled || failed) {
+        lastTerminalStageRef.current = cancelled ? '취소' : '실패';
+        setExpanded(true);
+      }
     }
     previousActivityRef.current = activity;
-  }, [activity, cancellationSerial, cancelledActivity, errorMessage, label, latestMessage]);
+  }, [activity, activityLines, cancellationSerial, cancelledActivity, errorMessage, label, latestMessage]);
 
   useEffect(() => {
     const incoming = activityLines || [];
@@ -259,8 +273,10 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
     if (
       activity ||
       !cancelledActivity ||
-      cancellationSerial <= startCancellationSerialRef.current
+      cancellationSerial <= startCancellationSerialRef.current ||
+      lastTerminalStageRef.current === '취소'
     ) return;
+    lastTerminalStageRef.current = '취소';
     const now = Date.now();
     setEntries((current) => {
       const settled = settleRunningEntries(current, 'error');
@@ -276,11 +292,17 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
       setCompletion({ title: entry.stage, detail: entry.summary, at: now, tone: 'error' });
       return [...settled, entry].slice(-MAX_LOG_ENTRIES);
     });
+    setExpanded(true);
   }, [activity, cancellationSerial, cancelledActivity]);
 
   useEffect(() => {
     const reviewFailed = lastActivityRef.current === 'review' && Boolean(errorMessage?.trim());
-    if (activity || (!reviewFailed && !isFailedMessage(latestMessage))) return;
+    if (
+      activity ||
+      (!reviewFailed && !isFailedMessage(latestMessage)) ||
+      lastTerminalStageRef.current === '실패'
+    ) return;
+    lastTerminalStageRef.current = '실패';
     const now = Date.now();
     setEntries((current) => {
       const settled = settleRunningEntries(current, 'error');
@@ -296,6 +318,7 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
       setCompletion({ title: entry.stage, detail: entry.summary, at: now, tone: 'error' });
       return [...settled, entry].slice(-MAX_LOG_ENTRIES);
     });
+    setExpanded(true);
   }, [activity, errorMessage, latestMessage]);
 
   useEffect(() => {
