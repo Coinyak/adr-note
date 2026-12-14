@@ -4,13 +4,15 @@ import ts from 'typescript';
 
 const wikiPath = 'docs/development-wiki/workspace.md';
 
-const tsxTests = new Set(['caseWorkspacePersistence', 'editQuestionsCard', 'questionSourceLinks', 'settingsModal', 'workspace.selectionContext', 'chatMarkdown', 'workspace.mascotLog']);
+const tsxTests = new Set(['caseWorkspacePersistence', 'editQuestionsCard', 'questionSourceLinks', 'settingsModal', 'workspace.selectionContext', 'appUpdate', 'appUpdateGate', 'chatMarkdown', 'workspace.mascotLog']);
 const workspaceTests = {
   'workspace.persistence': 'src/__tests__/workspace.persistence.test.tsx',
   'workspace.writing': 'src/__tests__/workspace.writing.test.tsx',
   'workspace.review': 'src/__tests__/workspace.review.test.tsx',
   'workspace.chat': 'src/__tests__/workspace.chat.test.tsx',
   'workspace.selectionContext': 'src/__tests__/workspace.selectionContext.test.tsx',
+  'appUpdate': 'src/__tests__/appUpdate.test.tsx',
+  'appUpdateGate': 'src/__tests__/appUpdateGate.test.tsx',
   'workspace.mascotLog': 'src/__tests__/workspace.mascotLog.test.tsx',
 };
 
@@ -26,7 +28,7 @@ export const areas = Object.fromEntries(Object.entries({
   review: ['평가 방식과 근거', ['workspace.review', 'evalChecklist', 'pairEval', 'caseCausality', 'workflowBoundaries', 'clinicalRowGuardrails', 'clinicalInvariants', 'evalHarness', 'workspace.mascotLog']],
   chat: ['채팅 입력', ['workspace.chat', 'chatActions', 'chatPrompt', 'workflowBoundaries', 'useAiWorkflow', 'chatResult', 'medicalSources', 'meddraLookup', 'meddraChatBoundary', 'meddraChatSources', 'chatMarkdown', 'workspace.selectionContext', 'workspace.mascotLog']],
   privacy: ['오프라인 PHI 비식별화 · 전송 전 확인', ['phiMask', 'workspace.chat', 'usePhiGate', 'phiGate', 'phiGateIntegration', 'llmFallback']],
-  settings: ['간편 설정', ['reportConfig', 'workspace.chat', 'useAppSettings', 'useOpinionStyleRules', 'settingsModal']],
+  settings: ['간편 설정', ['reportConfig', 'workspace.chat', 'useAppSettings', 'useOpinionStyleRules', 'settingsModal', 'appUpdate', 'appUpdateGate']],
   persistence: ['저장과 업데이트', ['workspace.persistence', 'reportConfig', 'persistence', 'caseWorkspacePersistence', 'caseSearch']],
 
   clinical: ['평가 방식과 근거', ['evalChecklist', 'pairEval', 'caseCausality', 'ruleEngine', 'clinicalRowGuardrails', 'clinicalInvariants', 'evalHarness']],

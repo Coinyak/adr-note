@@ -1,0 +1,434 @@
+use super::*;
+use crate::clinical::meddra::MeddraLltEntry;
+use rusqlite::Connection;
+use tempfile::tempdir;
+
+#[test]
+fn initializes_adr_note_dir_and_roundtrips_case_and_meddra() {
+    let dir = tempdir().unwrap();
+    let mut store = AdrStorage::open(dir.path()).unwrap();
+    assert!(store.paths.dot_dir.exists());
+
+    store.save_case_json("c1", "박OO IRR", "2026-05-22", "{\"id\":\"c1\"}").unwrap();
+    let list = store.list_cases_json().unwrap();
+    assert_eq!(list.len(), 1);
+
+    let entries = vec![MeddraLltEntry {
+        code: "10051792".into(),
+        term: "주입관련반응".into(),
+        pt_code: "10051792".into(),
+        currency: "Y".into(),
+        lang: "ko".into(),
+    }];
+    let inserted = store.import_meddra_entries(&entries).unwrap();
+    assert_eq!(inserted, 1);
+    let hits = store.search_meddra("주입", 10).unwrap();
+    assert_eq!(hits[0].code, "10051792");
+
+    // Re-importing same entries should not duplicate rows or break search
+    store.import_meddra_entries(&entries).unwrap();
+    let hits2 = store.search_meddra("100%", 10).unwrap();
+    assert!(hits2.is_empty());
+
+    // Duplicate (code, lang) rows in the same import batch upsert cleanly without rolling back.
+    let duplicate_batch = vec![
+        MeddraLltEntry {
+            code: "10051792".into(),
+            term: "주입관련반응".into(),
+            pt_code: "10051792".into(),
+            currency: "Y".into(),
+            lang: "ko".into(),
+        },
+        MeddraLltEntry {
+            code: "10051792".into(),
+            term: "주입관련반응(갱신)".into(),
+            pt_code: "10051792".into(),
+            currency: "Y".into(),
+            lang: "ko".into(),
+        },
+    ];
+    assert_eq!(store.import_meddra_entries(&duplicate_batch).unwrap(), 1);
+    let dedup_hits = store.search_meddra("주입", 10).unwrap();
+    assert_eq!(dedup_hits.len(), 1);
+    assert_eq!(dedup_hits[0].term, "주입관련반응(갱신)");
+
+    // Replacement import removing a previously Y term (now N) deletes it cleanly
+    let replacement = vec![MeddraLltEntry {
+        code: "10028228".into(),
+        term: "다발성골수종".into(),
+        pt_code: "10028228".into(),
+        currency: "Y".into(),
+        lang: "ko".into(),
+    }];
+    store.replace_meddra_for_lang("ko", &replacement).unwrap();
+    assert!(store.search_meddra("주입", 10).unwrap().is_empty());
+    assert_eq!(store.search_meddra("다발성", 10).unwrap().len(), 1);
+
+    store.save_settings_json("{\"onboardingDone\":true}").unwrap();
+    assert_eq!(store.read_settings_json().unwrap(), "{\"onboardingDone\":true}");
+
+    store.delete_case("c1").unwrap();
+    assert!(store.list_cases_json().unwrap().is_empty());
+}
+
+#[test]
+fn reports_meddra_counts_by_language_and_total() {
+    let dir = tempdir().unwrap();
+    let mut store = AdrStorage::open(dir.path()).unwrap();
+
+    assert_eq!(
+        store.get_meddra_status().unwrap(),
+        MeddraStatus {
+            ko_count: 0,
+            en_count: 0,
+            total_count: 0,
+        }
+    );
+
+    let ko_entries = vec![
+        MeddraLltEntry {
+            code: "10051792".into(),
+            term: "주입관련반응".into(),
+            pt_code: "".into(),
+            currency: "Y".into(),
+            lang: "ko".into(),
+        },
+        MeddraLltEntry {
+            code: "10028813".into(),
+            term: "구역".into(),
+            pt_code: "".into(),
+            currency: "Y".into(),
+            lang: "ko".into(),
+        },
+    ];
+    store.replace_meddra_for_lang("ko", &ko_entries).unwrap();
+    assert_eq!(
+        store.get_meddra_status().unwrap(),
+        MeddraStatus {
+            ko_count: 2,
+            en_count: 0,
+            total_count: 2,
+        }
+    );
+
+    let en_entries = vec![MeddraLltEntry {
+        code: "10028813".into(),
+        term: "Nausea".into(),
+        pt_code: "".into(),
+        currency: "Y".into(),
+        lang: "en".into(),
+    }];
+    store.replace_meddra_for_lang("en", &en_entries).unwrap();
+    assert_eq!(
+        store.get_meddra_status().unwrap(),
+        MeddraStatus {
+            ko_count: 2,
+            en_count: 1,
+            total_count: 3,
+        }
+    );
+
+    let ko_replacement = vec![MeddraLltEntry {
+        code: "10021097".into(),
+        term: "저혈압".into(),
+        pt_code: "".into(),
+        currency: "Y".into(),
+        lang: "ko".into(),
+    }];
+    store.replace_meddra_for_lang("ko", &ko_replacement).unwrap();
+    assert_eq!(
+        store.get_meddra_status().unwrap(),
+        MeddraStatus {
+            ko_count: 1,
+            en_count: 1,
+            total_count: 2,
+        }
+    );
+}
+
+#[test]
+fn search_meddra_prefers_exact_then_prefix_then_partial() {
+    let dir = tempdir().unwrap();
+    let mut store = AdrStorage::open(dir.path()).unwrap();
+    let entry = |code: &str, term: &str, lang: &str| MeddraLltEntry {
+        code: code.into(),
+        term: term.into(),
+        pt_code: code.into(),
+        currency: "Y".into(),
+        lang: lang.into(),
+    };
+    store
+        .replace_meddra_for_lang(
+            "ko",
+            &[
+                entry("10000001", "전신두드러기", "ko"),
+                entry("10000002", "두드러기성 발진", "ko"),
+                entry("10000003", "두드러기", "ko"),
+                entry("10000004", "만성 두드러기", "ko"),
+            ],
+        )
+        .unwrap();
+
+    let hits = store.search_meddra("두드러기", 10).unwrap();
+    assert_eq!(hits[0].term, "두드러기");
+    assert_eq!(hits[0].code, "10000003");
+    assert_eq!(hits[1].term, "두드러기성 발진");
+
+    // 접두 일치가 부분 일치보다 앞선다.
+    let prefix_hits = store.search_meddra("두드러기성", 10).unwrap();
+    assert_eq!(prefix_hits[0].term, "두드러기성 발진");
+}
+
+#[test]
+fn search_meddra_falls_back_to_order_insensitive_multi_word_matching() {
+    let dir = tempdir().unwrap();
+    let mut store = AdrStorage::open(dir.path()).unwrap();
+    let entry = |code: &str, term: &str, lang: &str| MeddraLltEntry {
+        code: code.into(),
+        term: term.into(),
+        pt_code: code.into(),
+        currency: "Y".into(),
+        lang: lang.into(),
+    };
+    store
+        .replace_meddra_for_lang(
+            "en",
+            &[
+                entry("10003212", "Arteriosclerosis coronary artery", "en"),
+                entry("10030124", "Oedema peripheral", "en"),
+            ],
+        )
+        .unwrap();
+
+    let hits = store.search_meddra("coronary arteriosclerosis", 10).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].code, "10003212");
+
+    let leg_hits = store.search_meddra("peripheral oedema", 10).unwrap();
+    assert_eq!(leg_hits.len(), 1);
+    assert_eq!(leg_hits[0].code, "10030124");
+}
+
+#[test]
+fn meddra_search_handles_korean_spacing_variants() {
+    let dir = tempdir().unwrap();
+    let mut store = AdrStorage::open(dir.path()).unwrap();
+    let entry = |code: &str, term: &str, lang: &str| MeddraLltEntry {
+        code: code.into(),
+        term: term.into(),
+        pt_code: code.into(),
+        currency: "Y".into(),
+        lang: lang.into(),
+    };
+    let count = store
+        .replace_meddra_for_lang(
+            "ko",
+            &[
+                entry("10013950", "연하 곤란", "ko"),
+                entry("10047661", "성대 마비", "ko"),
+                entry("10010952", "만성폐쇄성폐질환", "ko"),
+            ],
+        )
+        .unwrap();
+    assert_eq!(count, 3);
+
+    let dysphagia_hits = store.search_meddra("연하곤란", 10).unwrap();
+    assert_eq!(dysphagia_hits.len(), 1);
+    assert_eq!(dysphagia_hits[0].code, "10013950");
+
+    let vf_hits = store.search_meddra("성대마비", 10).unwrap();
+    assert_eq!(vf_hits.len(), 1);
+    assert_eq!(vf_hits[0].code, "10047661");
+
+    let copd_hits = store.search_meddra("만성 폐쇄성 폐질환", 10).unwrap();
+    assert_eq!(copd_hits.len(), 1);
+    assert_eq!(copd_hits[0].code, "10010952");
+}
+
+#[test]
+fn file_only_readers_initialize_defaults_and_read_saved_content_without_db() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join(".adr-note").join("adr-note.sqlite");
+
+    assert!(AdrStorage::read_style_rules_md_at(dir.path())
+        .unwrap()
+        .contains("ADR Note"));
+    assert_eq!(AdrStorage::read_path_b_json_at(dir.path()).unwrap(), "[]");
+    assert!(AdrStorage::read_dictionary_json_at(dir.path())
+        .unwrap()
+        .contains("추적보고"));
+    assert_eq!(AdrStorage::read_wiki_refs_json_at(dir.path()).unwrap(), "");
+    assert_eq!(AdrStorage::read_settings_json_at(dir.path()).unwrap(), "");
+    assert!(!db_path.exists());
+
+    let store = AdrStorage::open(dir.path()).unwrap();
+    store.save_settings_json("{\"theme\":\"clean\"}").unwrap();
+    assert_eq!(
+        AdrStorage::read_settings_json_at(dir.path()).unwrap(),
+        "{\"theme\":\"clean\"}"
+    );
+}
+
+#[test]
+fn reopening_storage_after_deleting_db_recreates_schema() {
+    let dir = tempdir().unwrap();
+    let store = AdrStorage::open(dir.path()).unwrap();
+    store.save_case_json("c1", "제목", "2026-12-14", "{\"id\":\"c1\"}").unwrap();
+    let db_path = store.paths.db_path.clone();
+    drop(store);
+
+    let reopened = AdrStorage::open(dir.path()).unwrap();
+    assert_eq!(reopened.list_cases_json().unwrap().len(), 1);
+    drop(reopened);
+
+    fs::remove_file(&db_path).unwrap();
+    let recreated = AdrStorage::open(dir.path()).unwrap();
+    assert!(recreated.list_cases_json().unwrap().is_empty());
+}
+
+#[test]
+fn concurrent_open_lists_cases_and_meddra_status_without_lock_errors() {
+    use std::sync::{Arc, Barrier};
+    for iter in 0..100 {
+        let dir = tempdir().unwrap();
+        let root_a = dir.path().to_path_buf();
+        let root_b = dir.path().to_path_buf();
+        let barrier = Arc::new(Barrier::new(2));
+        let ba = Arc::clone(&barrier);
+        let bb = Arc::clone(&barrier);
+
+        let ta = std::thread::spawn(move || {
+            ba.wait();
+            let store = AdrStorage::open(&root_a)?;
+            store.list_cases_json()
+        });
+        let tb = std::thread::spawn(move || {
+            bb.wait();
+            let store = AdrStorage::open(&root_b)?;
+            store.get_meddra_status()
+        });
+
+        let res_a = ta.join().unwrap();
+        let res_b = tb.join().unwrap();
+        assert!(
+            res_a.is_ok() && res_b.is_ok(),
+            "iter {iter}: cases={res_a:?}, meddra={res_b:?}"
+        );
+    }
+}
+
+#[test]
+fn concurrent_default_file_reads_never_see_empty_or_overwrite_existing() {
+    use std::sync::{Arc, Barrier};
+    for iter in 0..30 {
+        let dir = tempdir().unwrap();
+        let barrier = Arc::new(Barrier::new(4));
+        let r1 = dir.path().to_path_buf();
+        let r2 = dir.path().to_path_buf();
+        let r3 = dir.path().to_path_buf();
+        let r4 = dir.path().to_path_buf();
+        let b1 = Arc::clone(&barrier);
+        let b2 = Arc::clone(&barrier);
+        let b3 = Arc::clone(&barrier);
+        let b4 = Arc::clone(&barrier);
+
+        let t1 = std::thread::spawn(move || {
+            b1.wait();
+            AdrStorage::read_style_rules_md_at(&r1)
+        });
+        let t2 = std::thread::spawn(move || {
+            b2.wait();
+            AdrStorage::read_dictionary_json_at(&r2)
+        });
+        let t3 = std::thread::spawn(move || {
+            b3.wait();
+            AdrStorage::read_path_b_json_at(&r3)
+        });
+        let t4 = std::thread::spawn(move || {
+            b4.wait();
+            AdrStorage::read_settings_json_at(&r4)
+        });
+
+        let rules = t1.join().unwrap().unwrap();
+        let dict = t2.join().unwrap().unwrap();
+        let path_b = t3.join().unwrap().unwrap();
+        let settings = t4.join().unwrap().unwrap();
+        assert!(rules.contains("ADR Note"), "iter {iter}: rules={rules:?}");
+        assert!(dict.contains("추적보고"), "iter {iter}: dict={dict:?}");
+        assert_eq!(path_b, "[]", "iter {iter}");
+        assert_eq!(settings, "", "iter {iter}");
+    }
+
+    let custom_dir = tempdir().unwrap();
+    let dot_dir = custom_dir.path().join(".adr-note");
+    fs::create_dir_all(&dot_dir).unwrap();
+    fs::write(dot_dir.join("dictionary.json"), "[\"사용자사전\"]").unwrap();
+    assert_eq!(
+        AdrStorage::read_dictionary_json_at(custom_dir.path()).unwrap(),
+        "[\"사용자사전\"]"
+    );
+}
+
+#[test]
+fn same_path_db_deletion_empty_file_and_legacy_schema_recover_without_data_loss() {
+    let dir = tempdir().unwrap();
+    let store = AdrStorage::open(dir.path()).unwrap();
+    store.save_case_json("c1", "제목", "2026-12-14", "{\"id\":\"c1\"}").unwrap();
+    let db_path = store.paths.db_path.clone();
+    drop(store);
+
+    let reopened = AdrStorage::open(dir.path()).unwrap();
+    assert_eq!(reopened.list_cases_json().unwrap().len(), 1);
+    drop(reopened);
+
+    fs::remove_file(&db_path).unwrap();
+    let deleted_reopened = AdrStorage::open(dir.path()).unwrap();
+    assert!(deleted_reopened.list_cases_json().unwrap().is_empty());
+    drop(deleted_reopened);
+
+    fs::write(&db_path, b"").unwrap();
+    let empty_reopened = AdrStorage::open(dir.path()).unwrap();
+    assert!(empty_reopened.list_cases_json().unwrap().is_empty());
+    drop(empty_reopened);
+
+    fs::remove_file(&db_path).unwrap();
+    {
+        let legacy_conn = Connection::open(&db_path).unwrap();
+        legacy_conn
+            .execute_batch(
+                "
+                CREATE TABLE cases (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    payload_json TEXT NOT NULL
+                );
+                CREATE TABLE meddra_fts (term TEXT);
+                INSERT INTO cases (id, title, updated_at, payload_json)
+                VALUES ('legacy_1', '기존 문서', '2026-12-01', '{\"id\":\"legacy_1\"}');
+                ",
+            )
+            .unwrap();
+    }
+    let legacy_reopened = AdrStorage::open(dir.path()).unwrap();
+    assert_eq!(
+        legacy_reopened.list_cases_json().unwrap(),
+        vec!["{\"id\":\"legacy_1\"}".to_string()]
+    );
+    assert_eq!(legacy_reopened.get_meddra_status().unwrap().total_count, 0);
+    assert!(schema_is_ready(&legacy_reopened.conn).unwrap());
+}
+
+#[test]
+fn failed_db_initialization_retries_cleanly_after_blocker_is_removed() {
+    let dir = tempdir().unwrap();
+    let dot_dir = dir.path().join(".adr-note");
+    let db_path = dot_dir.join("adr-note.sqlite");
+    fs::create_dir_all(&db_path).unwrap();
+
+    assert!(AdrStorage::open(dir.path()).is_err());
+
+    fs::remove_dir_all(&db_path).unwrap();
+    let recovered = AdrStorage::open(dir.path()).unwrap();
+    assert!(recovered.list_cases_json().unwrap().is_empty());
+}
