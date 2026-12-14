@@ -23,24 +23,29 @@ pub(super) async fn execute(
     let mut child = crate::background_process::wrap_job(command).spawn()?;
 
     #[cfg(not(windows))]
-    let output = {
+    let result = {
         let mut stdin = child.stdin.take().expect("piped CLI stdin");
-        let (write_result, output) = tokio::join!(
-            stdin.write_all(prompt),
-            child.wait_with_output(),
-        );
+        let prompt = prompt.to_vec();
+        let write = async move {
+            stdin.write_all(&prompt).await?;
+            stdin.shutdown().await
+        };
+        let (write_result, output) = tokio::join!(write, child.wait_with_output());
         (write_result, output)
     };
     #[cfg(windows)]
-    let output = {
+    let result = {
         let mut stdin = child.stdin().take().expect("piped CLI stdin");
-        let (write_result, output) = tokio::join!(
-            stdin.write_all(prompt),
-            Box::into_pin(child.wait_with_output()),
-        );
+        let prompt = prompt.to_vec();
+        let write = async move {
+            stdin.write_all(&prompt).await?;
+            stdin.shutdown().await
+        };
+        let wait = Box::into_pin(child.wait_with_output());
+        let (write_result, output) = tokio::join!(write, wait);
         (write_result, output)
     };
-    let (write_result, output) = output;
+    let (write_result, output) = result;
     let output = output?;
     if output.status.success() {
         write_result?;
@@ -59,56 +64,70 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn non_windows_non_streaming_child_receives_prompt_through_stdin() {
-        let executable = std::env::current_exe().expect("current test executable");
-        let mut command = crate::background_process::command(executable);
-        command.args(["--list"]);
-        command.env("ADR_TEST_CHILD_HELPER", "1");
-        let output = execute(command, b"synthetic prompt\n")
-            .await
-            .expect("run stdin probe");
-        assert!(output.status.success());
-        assert!(!output.stdout.is_empty());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn unix_child_stdin_probe_is_not_a_test() {
-        if std::env::var_os("ADR_TEST_CHILD_HELPER").is_none() {
-            return;
+        let directory = tempfile::tempdir().expect("temporary test directory");
+        let script = directory.path().join("probe.sh");
+        let output_path = directory.path().join("stdout");
+        std::fs::write(
+            &script,
+            format!("#!/bin/sh\ncat > '{}'\n", output_path.display()),
+        )
+        .expect("write stdin probe");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut permissions = std::fs::metadata(&script).expect("probe metadata").permissions();
+            permissions.set_mode(0o755);
+            std::fs::set_permissions(&script, permissions).expect("probe permissions");
         }
-        use std::io::Read;
-        let mut input = String::new();
-        std::io::stdin().read_to_string(&mut input).expect("read prompt");
-        print!("{input}");
+
+        let output = execute(
+            crate::background_process::command(script),
+            b"synthetic prompt\n",
+        )
+        .await
+        .expect("run stdin probe");
+        assert!(output.status.success());
+        assert_eq!(
+            std::fs::read(output_path).expect("read stdin probe output"),
+            b"synthetic prompt\n"
+        );
     }
 
     #[cfg(windows)]
     #[tokio::test]
-    async fn windows_non_streaming_child_receives_prompt_through_stdin() {
-        let executable = std::env::current_exe().expect("current test executable");
-        let mut command = crate::background_process::command(executable);
-        command.args(["--list"]);
-        command.env("ADR_TEST_CHILD_HELPER", "1");
-        let output = execute(command, b"synthetic prompt\n")
-            .await
-            .expect("run stdin probe");
+    async fn windows_batch_wrapper_receives_prompt_through_stdin() {
+        let directory = tempfile::tempdir().expect("temporary test directory");
+        let script = directory.path().join("probe.cmd");
+        let helper = directory.path().join("probe.mjs");
+        let output_path = directory.path().join("stdout");
+        std::fs::write(
+            &helper,
+            "import { writeFileSync } from 'node:fs';\n\
+             const chunks = [];\n\
+             for await (const chunk of process.stdin) chunks.push(chunk);\n\
+             writeFileSync(process.argv[2], Buffer.concat(chunks));\n",
+        )
+        .expect("write stdin helper");
+        std::fs::write(
+            &script,
+            "@echo off\r\nnode \"%~dp0probe.mjs\" \"%~dp0stdout\"\r\n",
+        )
+        .expect("write batch wrapper");
+
+        let output = execute(
+            crate::background_process::command(script),
+            b"synthetic prompt\n",
+        )
+        .await
+        .expect("run stdin probe");
         assert!(
             output.status.success(),
             "stderr: {}",
             String::from_utf8_lossy(&output.stderr)
         );
-        assert!(!output.stdout.is_empty());
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn child_stdin_probe_is_not_a_test() {
-        if std::env::var_os("ADR_TEST_CHILD_HELPER").is_none() {
-            return;
-        }
-        use std::io::Read;
-        let mut input = String::new();
-        std::io::stdin().read_to_string(&mut input).expect("read prompt");
-        print!("{input}");
+        assert_eq!(
+            std::fs::read(output_path).expect("read stdin probe output"),
+            b"synthetic prompt\n"
+        );
     }
 }
