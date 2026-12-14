@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChatMessage } from '../types/adr';
 import type { MascotActivity } from './Mascot';
+import type { CompletedMascotWork } from '../workspace/ai/useMascotWorkState';
 import { useElapsedSeconds } from '../workspace/useElapsedSeconds';
 import './LiveReviewFlow.css';
 
@@ -30,6 +31,7 @@ interface ParsedLogMessage {
 interface LiveReviewFlowProps {
   activity?: MascotActivity;
   activityLines?: string[];
+  completedWork?: CompletedMascotWork;
   activityStartedAt?: number;
   label?: string;
   cancelledActivity?: MascotActivity;
@@ -140,6 +142,7 @@ function parseLogMessage(raw: string): ParsedLogMessage {
 export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
   activity,
   activityLines,
+  completedWork,
   activityStartedAt,
   label,
   cancelledActivity,
@@ -160,6 +163,7 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
   const lastActivityRef = useRef<MascotActivity | undefined>(activity);
   const startLabelRef = useRef<string>('');
   const lastTerminalStageRef = useRef<'취소' | '실패' | null>(null);
+  const hydratedWorkIdRef = useRef<string | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const logRef = useRef<HTMLOListElement | null>(null);
 
@@ -174,18 +178,75 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
     }));
   };
 
+  const restoreCompletedWork = useCallback((work: CompletedMascotWork) => {
+    const cancelled = work.status === 'cancelled';
+    const failed = work.status === 'failed' || isFailedMessage(latestMessage);
+    const tone: FlowTone = cancelled || failed ? 'error' : 'success';
+    const restored = work.lines.map((summary) => ({
+      id: nextIdRef.current++,
+      at: work.completedAt,
+      stage: stageFor(summary, work.activity),
+      summary,
+      tone: toneFor(summary),
+    }));
+    if (cancelled || failed) {
+      restored.push({
+        id: nextIdRef.current++,
+        at: work.completedAt,
+        stage: cancelled ? '취소' : '실패',
+        summary: cancelled ? '사용자가 작업을 중단했습니다.' : '요청을 완료하지 못했습니다.',
+        tone: 'error',
+      });
+    }
+    hydratedWorkIdRef.current = work.workId;
+    lastActivityRef.current = work.activity;
+    lastTerminalStageRef.current = cancelled ? '취소' : failed ? '실패' : null;
+    setEntries(settleRunningEntries(restored.slice(-MAX_LOG_ENTRIES), tone === 'error' ? 'error' : 'success'));
+    const lastMeaningful = [...work.lines].reverse().find((line) => line.trim());
+    setCompletion({
+      title: cancelled ? '취소' : failed ? '실패' : `${ACTIVITY_LABELS[work.activity]} 완료`,
+      detail: cancelled
+        ? '사용자가 작업을 중단했습니다.'
+        : failed
+          ? '요청을 완료하지 못했습니다.'
+          : lastMeaningful || COMPLETION_DETAILS[work.activity],
+      at: work.completedAt,
+      tone,
+    });
+    setExpanded(cancelled || failed);
+  }, [latestMessage]);
+
   useEffect(() => {
-    if (previousContextRef.current === contextKey) return;
+    const contextChanged = previousContextRef.current !== contextKey;
+    if (!contextChanged) {
+      if (
+        !activity &&
+        completedWork &&
+        hydratedWorkIdRef.current !== completedWork.workId &&
+        entries.length === 0 &&
+        !completion
+      ) {
+        restoreCompletedWork(completedWork);
+      }
+      return;
+    }
     previousContextRef.current = contextKey;
     previousActivityRef.current = undefined;
     lastActivityRef.current = undefined;
     previousLinesRef.current = [];
     startLabelRef.current = '';
     lastTerminalStageRef.current = null;
+    hydratedWorkIdRef.current = null;
+    if (!activity && completedWork) {
+      // Returning to a conversation restores its own title, time, and status
+      // instead of borrowing another scope's completed lines.
+      restoreCompletedWork(completedWork);
+      return;
+    }
     setEntries([]);
     setCompletion(null);
     setExpanded(false);
-  }, [contextKey]);
+  }, [activity, completedWork, completion, contextKey, entries.length, restoreCompletedWork]);
 
   useEffect(() => {
     const previous = previousActivityRef.current;
@@ -432,7 +493,7 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
     return (
       <>
         <div className="chat-mascot-status" role="status" />
-        {entries.length > 0 && (
+        {(entries.length > 0 || completion) && (
           <section
             className={`live-review-flow live-review-flow--recent is-${completion?.tone ?? entries[entries.length - 1]?.tone ?? 'success'}`}
             aria-label="최근 리뷰 흐름"

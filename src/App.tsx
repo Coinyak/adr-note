@@ -639,11 +639,11 @@ export const App: React.FC = () => {
     return visible ? work : current;
   }, undefined);
 
-  const visibleCompletedLines = (() => {
+  const visibleCompletedWork = (() => {
     const threadEntry = completedMascotLines[`thread:${activeThreadId}`];
+    if (threadEntry) return threadEntry;
     const caseEntry = completedMascotLines[`case:${curCase.id}`];
-    if (threadEntry && caseEntry) return threadEntry.seq >= caseEntry.seq ? threadEntry : caseEntry;
-    return threadEntry ?? caseEntry;
+    return caseEntry;
   })();
 
   const handleUndoDetailProposal = (proposalId: string) => {
@@ -951,7 +951,8 @@ export const App: React.FC = () => {
           onResize={chatOpen ? setChatWidth : undefined}
           activity={visibleMascotWork?.activity}
           activityStartedAt={visibleMascotWork?.startedAt}
-          activityLines={visibleMascotWork ? visibleMascotWork.lines : visibleCompletedLines?.lines}
+          activityLines={visibleMascotWork ? visibleMascotWork.lines : visibleCompletedWork?.lines}
+          completedWork={visibleMascotWork ? undefined : visibleCompletedWork}
           activityError={reviewError}
           onCancel={() => {
             cancelAllWork();

@@ -135,7 +135,7 @@ export function useAiWorkflow({
     updateMascotWorkBanner,
     showReviewProgress,
     cancelScopedWork,
-  } = useMascotWorkState({ chatScope, llmConfig, providerStatuses });
+  } = useMascotWorkState({ chatScope, llmConfig, providerStatuses, activeThreadIdRef });
 
   const {
     editBusy,

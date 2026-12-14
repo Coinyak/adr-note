@@ -927,6 +927,7 @@ export function useChatSendWorkflow({
           reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'write'),
           injectStreamReviewBrief: false,
           effortHint: reasoningEffortNote(llmConfig.reasoningEffort),
+          onProgress: (message) => showReviewProgress(controller, message),
           onAttempt: (attempt) => updateMascotWorkBanner(controller, attempt),
         });
         if (!sent) {
