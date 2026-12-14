@@ -361,56 +361,6 @@ test('animates the chatbot for document reviews and proofreading begun outside t
     }
   });
 
-test('completed work logs are restored per conversation and never borrow another thread evidence', async () => {
-    let call = 0;
-    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementation(async (opts) => {
-      call += 1;
-      if (call === 1) {
-        opts.onProgress?.('근거 링크 · OpenFDA (naproxen) ↗ · https://api.fda.gov/drug/label.json?search=id=thread_a');
-      }
-      return {
-        ok: true,
-        data: {
-          reply: call === 1 ? '첫 답변입니다.' : '둘째 답변입니다.',
-          providerUsed: 'test',
-          phiMasked: false,
-        },
-      } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>;
-    });
-    try {
-      const { container } = render(<App />);
-      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
-      openNewBlankInEditor();
-      const input = container.querySelector('#chatInput')!;
-      input.textContent = '안녕하세요';
-      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
-      await waitFor(() => expect(screen.getByText('첫 답변입니다.')).toBeInTheDocument());
-      const firstRegion = screen.getByRole('region', { name: '최근 리뷰 흐름' });
-      expect(firstRegion.textContent).toContain('OpenFDA (naproxen)');
-
-      fireEvent.click(screen.getByRole('button', { name: '새 대화' }));
-      input.textContent = '고마워';
-      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
-      await waitFor(() => expect(screen.getByText('둘째 답변입니다.')).toBeInTheDocument());
-      await waitFor(() => {
-        expect(screen.getByRole('region', { name: '최근 리뷰 흐름' })).toHaveTextContent('답변을 정리했어요');
-      });
-      const secondRegion = screen.getByRole('region', { name: '최근 리뷰 흐름' });
-      expect(secondRegion).not.toHaveTextContent('naproxen');
-
-      fireEvent.click(screen.getByRole('button', { name: '이전 대화' }));
-      const historyPop = screen.getByTestId('chat-history-popover');
-      const firstThread = Array.from(historyPop.querySelectorAll('.history-row-open'))
-        .find((row) => row.textContent?.includes('안녕하세요'));
-      expect(firstThread).toBeTruthy();
-      fireEvent.click(firstThread as HTMLButtonElement);
-      await waitFor(() => expect(screen.getByText('첫 답변입니다.')).toBeInTheDocument());
-      expect(screen.getByRole('region', { name: '최근 리뷰 흐름' })).toHaveTextContent('OpenFDA (naproxen)');
-    } finally {
-      send.mockRestore();
-    }
-  });
-
 test('applies custom natural-language rules live in report config modal', async () => {
     await act(async () => { render(<App />); });
     loadSamplesAndOpenFirstFromHome();

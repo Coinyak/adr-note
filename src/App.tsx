@@ -30,6 +30,7 @@ import { createBlankCase, DEFAULT_REPORT_CONFIG, SAMPLE_CASES } from './data/see
 import { appendChatQuote } from './utils/chatComposer';
 import { findJumpTargetElement } from './utils/jumpConnector';
 import { captureWritingAnchor } from './utils/writingNotes';
+import { selectCompletedMascotWork } from './workspace/ai/useMascotWorkState';
 import { useTransientValue } from './workspace/useTransientValue';
 import './styles/app.css';
 import './styles/chat.css';
@@ -639,12 +640,7 @@ export const App: React.FC = () => {
     return visible ? work : current;
   }, undefined);
 
-  const visibleCompletedWork = (() => {
-    const threadEntry = completedMascotLines[`thread:${activeThreadId}`];
-    if (threadEntry) return threadEntry;
-    const caseEntry = completedMascotLines[`case:${curCase.id}`];
-    return caseEntry;
-  })();
+  const visibleCompletedWork = selectCompletedMascotWork(completedMascotLines, activeThreadId, curCase.id);
 
   const handleUndoDetailProposal = (proposalId: string) => {
     updateCurCase((p) => {

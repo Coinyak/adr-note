@@ -51,6 +51,15 @@ function workScopeKey(work: Pick<MascotWork, 'caseId'> & { threadId?: string }):
   return 'threadId' in work && work.threadId ? `thread:${work.threadId}` : `case:${work.caseId}`;
 }
 
+/** Completed work is shown only in its own conversation; case scope is a fallback. */
+export function selectCompletedMascotWork(
+  completed: CompletedMascotLines,
+  threadId: string,
+  caseId: string,
+): CompletedMascotWork | undefined {
+  return completed[`thread:${threadId}`] ?? completed[`case:${caseId}`];
+}
+
 export function useMascotWorkState({
   chatScope,
   llmConfig,
