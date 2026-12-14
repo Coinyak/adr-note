@@ -44,7 +44,6 @@ import { prepareMedicalSources, verifyAnswerCitations, type MedicalSource } from
 import { collectPatientNames, collectStructuredPhiTerms } from '../../utils/phiMask';
 import { stageReasoningEffort, type AiStage } from '../../utils/stageEffort';
 import type { MascotActivity } from '../../components/Mascot';
-import { planChatHistory } from '../chatHistory';
 import {
   applyChatReportWithConflictGuard,
   formatChatWriteOutcome,
@@ -59,8 +58,7 @@ import {
 import type { ChatThreadCommitMeta } from '../useChatThreads';
 import type { AdrJsonRetryOptions, AdrJsonRetryResult, SendChatRequestOptions } from '../usePhiGate';
 import { generateWritingDraft } from '../writingDraft';
-import { resolveChatIntent } from './chatIntent';
-import { visibleChatAppliedChange } from './chatContext';
+import { prepareChatRequestContext } from './chatRequestContext';
 import { shouldRetryEmptyDetail } from './chatResult';
 import { reasoningEffortHint } from './effortHint';
 import type { MascotWork } from './useMascotWorkState';
@@ -450,10 +448,15 @@ export function useChatSendWorkflow({
     const targetCaseSnap = curCase;
     let threadId = activeThreadIdRef.current;
     const selectedThread = chatThreadsRef.current.find((thread) => thread.id === threadId);
-    const historyPlan = planChatHistory(selectedThread, targetCaseId, options?.editedMessageId);
-    // Only the branch that this request actually continues may contribute drugs and
-    // conditions. Edited requests use their prefix; other reports contribute nothing.
-    const visibleHistoryMessages = historyPlan.kind === 'invalid-edit' ? [] : historyPlan.messages;
+    const { historyPlan, intent: requestIntent, structuredContext } = prepareChatRequestContext({
+      text,
+      options,
+      chatScope,
+      curCase,
+      activeThreadId: threadId,
+      selectedThread,
+      fallbackAppliedChange: lastAppliedChange,
+    });
     const {
       effectiveScope,
       isAskScope,
@@ -463,33 +466,7 @@ export function useChatSendWorkflow({
       forceLongPasteWrite,
       readOnlyRequest,
       contextPlan,
-      structuredContext: intentContext,
-    } = resolveChatIntent({
-      text,
-      options,
-      chatScope,
-      detail: curCase.detail,
-      messages: visibleHistoryMessages,
-    });
-    const {
-      lastAppliedChange: requestedAppliedChange,
-      ...intentContextRest
-    } = intentContext;
-    const visibleAppliedChange =
-      visibleChatAppliedChange(requestedAppliedChange, {
-        caseId: targetCaseId,
-        threadId,
-        edited: Boolean(options?.editedMessageId),
-      }) ??
-      visibleChatAppliedChange(lastAppliedChange, {
-        caseId: targetCaseId,
-        threadId,
-        edited: Boolean(options?.editedMessageId),
-      });
-    const structuredContext = {
-      ...intentContextRest,
-      ...(visibleAppliedChange ? { lastAppliedChange: visibleAppliedChange } : {}),
-    };
+    } = requestIntent;
 
     if (options?.editedMessageId) {
       if (historyPlan.kind === 'invalid-edit') {
