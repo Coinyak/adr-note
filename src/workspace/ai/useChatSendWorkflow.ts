@@ -827,7 +827,16 @@ export function useChatSendWorkflow({
                 readOnly: readOnlyRequest || caseContextQuestion,
                 reportRules: caseReportRules,
               });
-      const meddraTopic = isMeddraTopic(text);
+      const hasRecentMeddra = currentMessages.some(
+        (m) =>
+          Boolean(m.meddraLookup) ||
+          /로컬 MedDRA/.test(m.meta || '') ||
+          isMeddraTopic(m.text),
+      );
+      const meddraTopic =
+        isMeddraTopic(text) ||
+        (hasRecentMeddra &&
+          /(?:코드|llt|pt|후보|둘\s*중|어느\s*쪽|어떤\s*걸|어떤\s*게|차이|계층|등재|있지\s*않|확인)/i.test(text));
       const sourceRequest = (intent === 'question' || readOnlyRequest) && medicalTerms.medical && !meddraTopic;
       const sourceResult = sourceRequest
         ? await prepareMedicalSources(medicalTerms, fetchLiteratureSafe, controller.signal)
@@ -837,7 +846,9 @@ export function useChatSendWorkflow({
 
       const meddraContext =
         (intent === 'question' || readOnlyRequest) && meddraTopic
-          ? await buildMeddraPromptContext(text, targetCaseSnap, controller.signal)
+          ? await buildMeddraPromptContext(text, targetCaseSnap, controller.signal, {
+              recentMessages: currentMessages,
+            })
           : '';
       if (controller.signal.aborted) return;
       if (clinicalRequest && !isLatestScopedRequest({ signal: controller.signal, caseId: targetCaseId, curCaseIdRef })) return;

@@ -1759,6 +1759,77 @@ describe('MedDRA follow-up chat routing', () => {
     expect(secondAi?.text).not.toContain('결과가 있었습니다');
     expect(send).not.toHaveBeenCalled();
   });
+
+  test('handles multi-turn MedDRA follow-ups, 8-digit code verification, recheck, and comparative LLM context', async () => {
+    const curCase = makeCase({ id: 'case_meddra_multiturn' });
+    const thread: ChatThread = {
+      id: 'thread_meddra_multiturn',
+      caseId: curCase.id,
+      title: '합성 MedDRA 연속 대화',
+      updatedAt: '',
+      messages: [],
+    };
+    const dbRows = [
+      { code: '10018473', term: '당뇨', ptCode: '10018473', currency: 'Y', lang: 'ko' },
+      { code: '10018473', term: 'Glycosuria', ptCode: '10018473', currency: 'Y', lang: 'en' },
+      { code: '10012601', term: '당뇨병', ptCode: '10012601', currency: 'Y', lang: 'ko' },
+      { code: '10012601', term: 'Diabetes mellitus', ptCode: '10012601', currency: 'Y', lang: 'en' },
+      { code: '10037087', term: '소양감', ptCode: '10037087', currency: 'Y', lang: 'ko' },
+      { code: '10037087', term: 'Pruritus', ptCode: '10037087', currency: 'Y', lang: 'en' },
+      { code: '10023084', term: '가려움', ptCode: '10037087', currency: 'Y', lang: 'ko' },
+      { code: '10023084', term: 'Itching', ptCode: '10037087', currency: 'Y', lang: 'en' },
+    ];
+    vi.spyOn(tauriMeddra, 'getMeddraStatusSafe').mockResolvedValue({ koCount: 90099, enCount: 90099, totalCount: 180198 });
+    vi.spyOn(tauriMeddra, 'searchMeddraSafe').mockImplementation(async (q: string) =>
+      dbRows.filter((row) => row.term.toLowerCase().includes(q.toLowerCase()) || row.code === q),
+    );
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: { reply: '10023084는 10037087의 LLT입니다.', providerUsed: 'stub', phiMasked: false },
+    } as unknown as Awaited<ReturnType<typeof tauriAi.sendLlmChatSafe>>);
+    const commitMessagesToThread = vi.fn((_tid: string, nextMessages: ChatThread['messages']) => {
+      thread.messages = nextMessages;
+    });
+    const { result } = setup({
+      curCase,
+      chatThreadsRef: { current: [thread] },
+      activeThreadIdRef: { current: thread.id },
+      commitMessagesToThread,
+    });
+
+    const lastMsg = () => thread.messages[thread.messages.length - 1];
+
+    await act(async () => {
+      await result.current.handleSendChat('Past History\n당뇨\n메드라 코드 알려줘', []);
+    });
+    expect(lastMsg()?.text).toContain('당뇨병 (10012601) | Diabetes mellitus');
+    expect(lastMsg()?.text).toContain('당뇨 (10018473) | Glycosuria');
+    expect(lastMsg()?.text).not.toContain('Past History');
+
+    await act(async () => {
+      await result.current.handleSendChat('가려움증', []);
+    });
+    expect(lastMsg()?.meta).toBe('로컬 MedDRA 조회');
+    expect(lastMsg()?.text).toContain('10023084');
+    expect(lastMsg()?.text).toContain('10037087');
+
+    await act(async () => {
+      await result.current.handleSendChat('가려움 (10023084) 이거는?', []);
+    });
+    expect(lastMsg()?.text).toContain('가려움 (10023084) | Itching');
+
+    await act(async () => {
+      await result.current.handleSendChat('확인해보라고', []);
+    });
+    expect(lastMsg()?.text).toContain('가려움 (10023084) | Itching');
+    expect(send).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await result.current.handleSendChat('10023084랑 10037087 차이 알려줘', []);
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0].systemPrompt).toContain('가려움 (10023084) | Itching [상위 PT: 10037087]');
+  });
 });
 
 describe('useAiWorkflow H18 regression invariants', () => {
