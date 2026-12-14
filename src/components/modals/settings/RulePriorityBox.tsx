@@ -1,5 +1,5 @@
 import type { PolicyMode, ReportConfig } from '../../../types/adr';
-import { analyzeRuleApplicationPlan } from '../../../utils/ruleApplication';
+import { analyzeRuleApplicationPlan, RULE_SCOPE_LABELS } from '../../../utils/ruleApplication';
 
 const DESCRIPTION_STYLE = { fontSize: 11, color: 'var(--ink-soft)', margin: '0 0 6px' } as const;
 
@@ -17,6 +17,19 @@ export function RulePriorityBox({ reportConfig, policy }: { reportConfig: Report
           <p style={DESCRIPTION_STYLE}>
             적용 {plan.applied.length}건 · 적용하지 못함 {plan.notApplied.length}건 · 충돌 {plan.conflicts.length}건
           </p>
+          {plan.notApplied.length > 0 && (
+            <details>
+              <summary>적용하지 못한 규칙과 사유</summary>
+              <ul>
+                {plan.notApplied.map((item) => (
+                  <li key={item.id}>
+                    {item.text}
+                    <span> — {RULE_SCOPE_LABELS[item.scope]} · {item.reason}</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
         </div>
   );
 }
