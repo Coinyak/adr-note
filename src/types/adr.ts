@@ -121,6 +121,8 @@ export interface ChatMessage {
   proposalCards?: ChatProposalCardItem[];
   undoAction?: ChatUndoAction;
   meddraLookup?: MeddraChatRecord;
+  /** Exact rule/context block sent to the model for this answer. */
+  contextSnapshot?: string;
 }
 
 export interface ChatThread {
@@ -138,6 +140,60 @@ export interface ChatSendOptions {
   editedMessageId?: string;
   choiceMessageId?: string;
   choiceId?: ChatChoiceId;
+  structuredContext?: ChatStructuredContext;
+}
+
+export type ChatContextAction =
+  | 'explain_reasoning'
+  | 'previous_drug'
+  | 'apply_ordinal'
+  | 'undo_last_change'
+  | 'style_only'
+  | 'selected_scope'
+  | 'exclude_condition'
+  | 'alternative_drug'
+  | 'humanize'
+  | 'general';
+
+export interface ChatSelectionContext {
+  caseId: string;
+  source: 'title' | 'detail' | 'opinion' | 'table';
+  text: string;
+  start?: number;
+  end?: number;
+  fieldLabel?: string;
+  rowKey?: string;
+  capturedAt: string;
+}
+
+export interface ChatAppliedChangeContext {
+  actionId: string;
+  label: string;
+  summaryBefore: string;
+  summaryAfter: string;
+  undoAvailable: boolean;
+  targetFields: string[];
+  appliedAt: string;
+}
+
+export interface ChatDocumentContext {
+  title: string;
+  stage: WorkflowStep;
+  detailLength: number;
+  suspectCount: number;
+  adrCount: number;
+  concomCount: number;
+  reviewStale: boolean;
+}
+
+/** Structured state assembled per request from the active document and conversation. */
+export interface ChatStructuredContext {
+  selection?: ChatSelectionContext;
+  lastAppliedChange?: ChatAppliedChangeContext;
+  mentionedDrugs: string[];
+  mentionedConditions: string[];
+  document?: ChatDocumentContext;
+  threadId?: string;
 }
 
 export interface DocStyle {
@@ -513,6 +569,49 @@ export interface WritingNote {
   anchor?: WritingNoteAnchor;
 }
 
+export type CheckpointReason = 'ai_detail_apply' | 'ai_full_review' | 'ai_large_write' | 'manual';
+
+export interface CaseCheckpoint {
+  id: string;
+  caseId: string;
+  createdAt: string;
+  restoredAt?: string;
+  label: string;
+  reason: CheckpointReason;
+  snapshot: AdrCase;
+}
+
+export interface EvaluationRuleSetSnapshot {
+  profileId?: string | null;
+  profileName?: string;
+  commonRuleIds: string[];
+  caseRules: string[];
+  profileRuleIds: string[];
+}
+
+export interface EvaluationPairSnapshot {
+  key: string;
+  term: string;
+  drug: string;
+  who: string;
+  sae: string;
+  ctcae?: string;
+}
+
+export interface EvaluationHistoryEntry {
+  id: string;
+  evaluatedAt: string;
+  model: {
+    provider: string;
+    model: string;
+  };
+  ruleSet: EvaluationRuleSetSnapshot;
+  pairs: EvaluationPairSnapshot[];
+  severity: string;
+  opinion: string;
+  reviewedHash?: string;
+}
+
 export interface AdrCase {
   id: string;
   dateSort: string;
@@ -555,6 +654,11 @@ export interface AdrCase {
   lastStep?: WorkflowStep;
   reviewedAt?: string;
   reviewedHash?: string;
+  lastReviewModel?: {
+    provider: string;
+    model: string;
+  };
+  reviewRuleSetLabel?: string;
   editQuestions?: string[];
   editQuestionItems?: EditQuestionItem[];
   clarificationCoverage?: { edit?: { basis: string; status: QuestionsStatus | 'offline' | 'failed' }; review?: { basis: string; requestBasis?: string; status: QuestionsStatus | 'offline' | 'failed' } };
@@ -562,6 +666,8 @@ export interface AdrCase {
   clarificationEnding?: { basis: string; status: 'verified' | 'unconfirmed'; gaps: string[] };
   pendingProposals?: StructuredProposal[];
   aiCausalityNote?: string;
+  checkpoints?: CaseCheckpoint[];
+  evaluationHistory?: EvaluationHistoryEntry[];
 }
 
 export interface CustomRule {

@@ -29,7 +29,7 @@ import { createBlankCase, DEFAULT_REPORT_CONFIG, SAMPLE_CASES } from './data/see
 
 import { appendChatQuote } from './utils/chatComposer';
 import { findJumpTargetElement } from './utils/jumpConnector';
-import { captureWritingAnchor } from './utils/writingNotes';
+import { captureSelectionOffsets, captureWritingAnchor } from './utils/writingNotes';
 import { useTransientValue } from './workspace/useTransientValue';
 import './styles/app.css';
 import './styles/chat.css';
@@ -57,6 +57,7 @@ import {
   applyAllStructuredProposals,
   applyFixAtOffset,
   applyStructuredProposal,
+  computeReviewHash,
   getDerivedSeverityRank,
   isPlaceholderText,
   rebaseFixesForDetailEdit,
@@ -116,7 +117,7 @@ export const App: React.FC = () => {
 
   const {
     cases, replaceCasesLocal, rewriteCasesLocal, prependCases, discardCases, getCaseById, setCurCaseId, curCase,
-    updateCaseById, updateCurCase, onUndo, onRedo, deleteUndo, handleDeleteDoc,
+    updateCaseById, updateCurCase, createCheckpoint, restoreCheckpoint, onUndo, onRedo, deleteUndo, handleDeleteDoc,
     handleUndoDelete, saveCurrentCase, saveFailures, retryFailedSaves, flushPendingSaves, closeBlocked, discardAndClose,
   } = useCaseWorkspace({ autosaveOn, view, showToast });
   const [confirmDiscardOnClose, setConfirmDiscardOnClose] = useState(false);
@@ -151,6 +152,9 @@ export const App: React.FC = () => {
     top: number;
     caseId: string;
     noteAnchor: WritingNoteAnchor | null;
+    source?: 'detail';
+    start?: number;
+    end?: number;
   } | null>(null);
 
   const composerRef = useRef<HTMLDivElement | null>(null);
@@ -261,6 +265,8 @@ export const App: React.FC = () => {
       const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
       const writingEditor = document.querySelector<HTMLElement>('[data-a4-writing-body]');
       const noteAnchor = writingEditor && range ? captureWritingAnchor(writingEditor, range) : null;
+      const detailEditor = range?.commonAncestorContainer.parentElement?.closest<HTMLElement>('[data-asec="detail"] .a4-editor');
+      const selectionOffsets = detailEditor && range ? captureSelectionOffsets(detailEditor, range) : null;
       if (range && (txt.length >= 2 || noteAnchor)) {
         const rect = range.getBoundingClientRect();
         if (rect.width === 0 && rect.height === 0) {
@@ -269,11 +275,18 @@ export const App: React.FC = () => {
         }
         const actionWidth = noteAnchor && txt.length >= 2 ? 210 : 110;
         setSelectionQuote({
-          text: txt.slice(0, 120),
+          text: txt,
           left: Math.max(16, Math.min(window.innerWidth - actionWidth - 16, rect.left + rect.width / 2 - actionWidth / 2)),
           top: Math.max(54, rect.top - 36),
           caseId: curCaseIdRef.current,
           noteAnchor,
+          ...(detailEditor && selectionOffsets
+            ? {
+                source: 'detail' as const,
+                start: selectionOffsets.start,
+                end: selectionOffsets.end,
+              }
+            : {}),
         });
       } else {
         setSelectionQuote(null);
@@ -591,6 +604,7 @@ export const App: React.FC = () => {
     runReview,
     handleApplyProposalCard,
     handleUndoChatProposal,
+    lastAppliedChange,
     handleSendChat,
     handleResolveChatChoice,
     setEditStatusMsg,
@@ -600,6 +614,7 @@ export const App: React.FC = () => {
     curCaseIdRef,
     getCaseById,
     updateCaseById,
+    createCheckpoint,
     policy,
     reportConfig,
     userRefs,
@@ -651,6 +666,40 @@ export const App: React.FC = () => {
       };
     }, true);
     showToast('본문 정리 제안을 원문으로 되돌렸습니다.');
+  };
+
+  const structuredChatContextRef = useRef<import('./types/adr').ChatStructuredContext>({
+    mentionedDrugs: [],
+    mentionedConditions: [],
+  });
+  structuredChatContextRef.current = {
+    ...(selectionQuote?.caseId === curCase.id
+      ? {
+          selection: {
+            caseId: selectionQuote.caseId,
+            text: selectionQuote.text,
+            source: selectionQuote.source || 'detail',
+            start: selectionQuote.start,
+            end: selectionQuote.end,
+            capturedAt: new Date().toISOString(),
+          },
+        }
+      : {}),
+    ...(lastAppliedChange ? { lastAppliedChange } : {}),
+    mentionedDrugs: [
+      ...curCase.suspectRows.map((row) => row.drug.trim()),
+      ...curCase.concomRows.map((row) => row.drug.trim()),
+    ].filter(Boolean),
+    mentionedConditions: [curCase.dx.trim()].filter(Boolean),
+    document: {
+      title: curCase.title,
+      stage: curStep,
+      detailLength: curCase.detail.length,
+      suspectCount: curCase.suspectRows.length,
+      adrCount: curCase.adrRows.length,
+      concomCount: curCase.concomRows.length,
+      reviewStale: Boolean(curCase.reviewedHash && computeReviewHash(curCase) !== curCase.reviewedHash),
+    },
   };
 
   const handleAnswerEditQuestion = (
@@ -825,6 +874,7 @@ export const App: React.FC = () => {
       showToast(`원문에서 "${curFx.orig}" 부분을 찾지 못해 반영할 수 없습니다.`);
       return;
     }
+    createCheckpoint(curCase.id, 'ai_detail_apply', 'AI 첨삭 적용 전');
     updateCurCase((p) => {
       const fx = p.fixes.find((x) => x.id === id);
       if (!fx || fx.applied) return p;
@@ -940,6 +990,7 @@ export const App: React.FC = () => {
       >
         <ChatPane
           messages={messages}
+          structuredContextRef={structuredChatContextRef}
           onResize={chatOpen ? setChatWidth : undefined}
           activity={visibleMascotWork?.activity}
           activityStartedAt={visibleMascotWork?.startedAt}
@@ -1013,6 +1064,7 @@ export const App: React.FC = () => {
           onApplyWritingDraft={(body, draft) => {
             const current = getCaseById(curCase.id);
             if (!current || curCaseIdRef.current !== current.id || (current.originalDetail ?? current.detail) !== body) return false;
+            createCheckpoint(current.id, 'ai_large_write', 'AI 본문 초안 적용 전');
             updateCaseById(current.id, (item) => (
               (item.originalDetail ?? item.detail) === body ? applyWritingDraftWithClarifications(item, draft) : item
             ), true);
@@ -1125,6 +1177,7 @@ export const App: React.FC = () => {
           onApplyFix={handleApplyFix}
           onUndoFix={handleUndoFix}
           onApplyAllFixes={() => {
+            createCheckpoint(curCase.id, 'ai_detail_apply', '표·문장 일괄 적용 전');
             updateCurCase((p) => {
               let nextDetail = p.detail;
               const sorted = [...p.fixes].sort((a, b) => (b.offset ?? 0) - (a.offset ?? 0));
@@ -1166,6 +1219,7 @@ export const App: React.FC = () => {
               handleApplyReportSplit(id);
               return;
             }
+            createCheckpoint(curCase.id, 'ai_detail_apply', `AI 제안 적용 전 · ${targetProposal?.label || id}`);
             updateCurCase((p) => {
               const target = (p.pendingProposals || []).find((x) => x.id === id);
               if (!target) return p;
@@ -1268,6 +1322,9 @@ export const App: React.FC = () => {
             showToast(msg);
           }}
           onJumpToField={handleJumpToField}
+          reportConfig={reportConfig}
+          reportScopedRules={reportScopedRulesByCase[curCase.id] ?? []}
+          onRestoreCheckpoint={(checkpointId) => { restoreCheckpoint(checkpointId); }}
         />
       </main>
 

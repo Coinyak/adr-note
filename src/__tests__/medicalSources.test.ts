@@ -57,4 +57,27 @@ describe('medical source lookup', () => {
     expect(result[0].label).toContain('불일치');
     expect(result[0].url).toBeUndefined();
   });
+
+  it('keeps every verified source, excerpt, and citation identifier without app-level caps', async () => {
+    const items = Array.from({ length: 4 }, (_, index) => ({
+      drug: 'acetaminophen',
+      role: `후보 ${index}`,
+      status: '학술 문헌',
+      quote: `합성 근거 ${index} ${'상세 '.repeat(200)}`,
+      sourceLabel: `Synthetic ${index}`,
+      url: `https://pubmed.ncbi.nlm.nih.gov/${12345670 + index}/`,
+    }));
+    const prepared = await prepareMedicalSources(
+      collectMedicalSourceTerms('acetaminophen rash'),
+      vi.fn().mockResolvedValue(items),
+    );
+    expect(prepared.sources.filter((source) => source.label.startsWith('성분 문헌'))).toHaveLength(4);
+    expect(prepared.prompt).toContain('Synthetic 3');
+    expect(prepared.prompt).toContain('상세 '.repeat(200).trim());
+
+    const identifiers = Array.from({ length: 12 }, (_, index) => `PMID:${12345670 + index}`).join(' ');
+    const audit = vi.fn().mockResolvedValue([]);
+    await verifyAnswerCitations(identifiers, ['acetaminophen'], audit);
+    expect(audit.mock.calls[0][0].split('\n')).toHaveLength(12);
+  });
 });

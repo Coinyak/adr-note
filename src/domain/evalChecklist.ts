@@ -150,7 +150,7 @@ function extractCaseContext(c?: AdrCase): CaseSummaryContext {
     rechallengeText: realSuspects[0]?.rechallenge || '',
     outcomeText: realAdrs.map((a) => a.outcome).filter(Boolean).join(', '),
     adrActionText: realAdrs.map((a) => a.action).filter(Boolean).join(', '),
-    evidenceSources: c.evidence.map((e) => e.sourceLabel.replace(/\s*↗$/, '')).slice(0, 2).join(' · '),
+    evidenceSources: c.evidence.map((e) => e.sourceLabel.replace(/\s*↗$/, '')).join(' · '),
   };
 }
 
@@ -1424,7 +1424,7 @@ export function buildDynamicConditions(
       result: '엄격 규제 시 1단계 하향',
     });
   }
-  return out.slice(0, 3);
+  return out;
 }
 
 export function formatKorSummary(items: CausalityChecklistItem[]): string {

@@ -254,7 +254,7 @@ describe('drugQuery', () => {
         { ...emptyRow, drug: 'Drug6 (isoniazid)' },
       ],
     });
-    expect(manyTargets).toHaveLength(8);
+    expect(manyTargets.length).toBeGreaterThan(8);
     expect(manyTargets.slice(0, 6).map((t) => t.genericEn)).toEqual([
       'amlodipine',
       'olmesartan',

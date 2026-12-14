@@ -115,6 +115,15 @@ describe('ruleSuggestion', () => {
     expect(prompt.user).toContain('합성 과거 검토의견');
   });
 
+  it('does not truncate user-authored long text or limit extracted candidates', () => {
+    const tailMarker = 'SYNTHETIC_RULE_SOURCE_TAIL_AFTER_TWENTY_THOUSAND_CHARS';
+    const sourceText = `${'합성 규칙 원문 '.repeat(2200)}${tailMarker}`;
+    const prompt = buildLongTextRuleExtractionPrompt({ sourceText });
+    expect(prompt.user).toContain(tailMarker);
+    expect(prompt.user).not.toContain('이하 생략');
+    expect(prompt.user).not.toMatch(/최대\s*\d+개/);
+  });
+
   it('parses long-text criteria/style candidates, reports excluded unsafe items, and keeps a valid ending', () => {
     const reply = [
       '설명입니다.',

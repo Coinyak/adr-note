@@ -841,7 +841,7 @@ async function resolveExpandedConcept(
   return {
     label: concept.label,
     exact,
-    candidates: exact ? [] : Array.from(candidateMap.values()).slice(0, 3),
+    candidates: exact ? [] : Array.from(candidateMap.values()),
   };
 }
 
@@ -1036,7 +1036,7 @@ export async function buildMeddraPromptContext(
   }
 
   const { terms } = extractMeddraLookupTerms(text, curCase);
-  const queryTerms = terms.slice(0, 10);
+  const queryTerms = terms;
   if (queryTerms.length === 0) {
     return `[로컬 MedDRA DB 연결됨] 한국어 ${status.koCount.toLocaleString()}건 · 영문 ${status.enCount.toLocaleString()}건이 등록되어 있습니다. 조회 결과가 없는 8자리 숫자를 임의로 만들지 마세요.`;
   }

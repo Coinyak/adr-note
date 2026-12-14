@@ -3,7 +3,7 @@ import { deleteCaseSafe, getUnsavedCaseIds, saveCaseSafe } from '../services/tau
 import { destroyNativeWindowSafe, listenNativeCloseSafe } from '../services/tauri/settings';
 import { createBlankCase } from '../data/seedCases';
 
-import type { AdrCase } from '../types/adr';
+import type { AdrCase, CaseCheckpoint, CheckpointReason } from '../types/adr';
 import { getDerivedDrug, getDerivedSeverityRank, isPlaceholderText } from '../domain/adrUpdate';
 
 interface CaseWorkspaceOptions {
@@ -262,7 +262,7 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
       return {
         cases: nextCases,
         undoByCase: pushUndo && snapshotBefore
-          ? { ...prev.undoByCase, [targetId]: [...(prev.undoByCase[targetId] || []).slice(-29), snapshotBefore] }
+          ? { ...prev.undoByCase, [targetId]: [...(prev.undoByCase[targetId] || []), snapshotBefore] }
           : prev.undoByCase,
         redoByCase: pushUndo && snapshotBefore
           ? { ...prev.redoByCase, [targetId]: [] }
@@ -279,6 +279,54 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
     appliedQuestionId?: string | readonly string[] | ((previous: AdrCase, next: AdrCase) => readonly string[])
   ) => {
     updateCaseById(curCase.id, updater, pushUndo, appliedQuestionId);
+  };
+
+  const createCheckpoint = (
+    targetId: string,
+    reason: CheckpointReason,
+    label: string,
+  ): string | undefined => {
+    const target = getCaseById(targetId);
+    if (!target) return undefined;
+    const idBase = `checkpoint_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
+    let checkpointId = idBase;
+    let suffix = 1;
+    while (target.checkpoints?.some((item) => item.id === checkpointId)) {
+      checkpointId = `${idBase}_${suffix++}`;
+    }
+    const checkpoint: CaseCheckpoint = {
+      id: checkpointId,
+      caseId: targetId,
+      createdAt: new Date().toISOString(),
+      label,
+      reason,
+      snapshot: target,
+    };
+    updateCaseById(targetId, (current) => ({
+      ...current,
+      checkpoints: [checkpoint, ...(current.checkpoints || [])],
+    }));
+    return checkpointId;
+  };
+
+  const restoreCheckpoint = (checkpointId: string) => {
+    const targetId = curCase.id;
+    const target = getCaseById(targetId);
+    const checkpoint = target?.checkpoints?.find((item) => item.id === checkpointId);
+    if (!target || !checkpoint || checkpoint.caseId !== targetId) {
+      showToast('이 문서에서 복원 지점을 찾지 못했습니다.');
+      return false;
+    }
+    updateCaseById(targetId, (current) => ({
+      ...checkpoint.snapshot,
+      id: current.id,
+      checkpoints: (current.checkpoints || []).map((item) =>
+        item.id === checkpointId ? { ...item, restoredAt: new Date().toISOString() } : item,
+      ),
+      writingNotes: current.writingNotes ?? checkpoint.snapshot.writingNotes,
+    }), true);
+    showToast(`복원 지점 '${checkpoint.label}'으로 되돌렸습니다.`);
+    return true;
   };
 
   const saveCurrentCase = useCallback(async () => {
@@ -407,7 +455,7 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
   };
   return {
     cases, replaceCasesLocal, rewriteCasesLocal, prependCases, discardCases, getCaseById, setCurCaseId, curCase,
-    updateCaseById, updateCurCase, onUndo, onRedo, deleteUndo, handleDeleteDoc,
+    updateCaseById, updateCurCase, createCheckpoint, restoreCheckpoint, onUndo, onRedo, deleteUndo, handleDeleteDoc,
     handleUndoDelete, saveCurrentCase, saveFailures, retryFailedSaves, flushPendingSaves, closeBlocked, discardAndClose,
   };
 }

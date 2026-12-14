@@ -31,6 +31,7 @@
 A desktop app that helps clinical pharmacists write ADR reports, refine them, and review them: draft from charts (Step 1: Write), narrow down ambiguous suspect drugs with confirmation questions (Step 2: Proofread), and calculate causality against official criteria with literature audit (Step 3: Review).
 
 - **3-step A4 workspace**: direct typing, Hangul IME-safe ruby replacement and restore, drag-to-chat quoting
+- **Chat context and rule transparency**: selected A4 text, the last AI change and undo target, drugs and conditions mentioned in the conversation, and current document/table state are supplied as structured context. The review panel lists applied rules and rules that could not be applied, with reasons. Clinical-fact preservation and safety rules always take precedence over style rules.
 - **Proofreading flow**: per-candidate confirmation questions for ambiguous suspect drugs, and a review step that holds back table suggestions when evidence conflicts
 - **KAERS / ICH E2B(R3) official forms**: 7 core tables, split date entry, numeric `dose | frequency | interval`, official option values, local SQLite MedDRA index search · synonym mapping · two-step `MedDRA standard term` cards (`Korean(number)` notation) and user `llt.asc` import
 - **Deterministic Rust clinical & safety core**: WHO-UMC · Korean algorithm v2.0 · Naranjo · CTCAE v6.0 / SAE calculation (objective severity guards such as ANC `< 500/uL` and prolonged hospitalization, per-event pair-wise causality consistency), KOPS · ISMP banned-abbreviation warnings
@@ -73,7 +74,8 @@ Installers are available on [GitHub Releases](https://github.com/Coinyak/adr-not
 1. On first launch, a setup card appears. You can open the document list and editor without connecting any AI.
 2. **Step 1: Write** — write the report title and body. Patient info, tables, and opinions appear from **Step 2: Proofread** onward.
 3. **Step 2: Proofread** — answer confirmation questions and apply inline suggestions. The original draft is preserved until you apply a change.
-4. **Step 3: Review** — check causality and literature review results, then apply the opinion to the document.
+4. **Step 3: Review** — check causality and literature review results, then apply the opinion to the document. Re-evaluation compares previous and current pair grades, severity, opinion, model, and rules side by side.
+5. Automatic checkpoints are saved before AI body rewrites, draft application, and full reviews. Restore one from **Pre-edit restore points** in the right analysis panel.
 
 Data is stored locally. The default workspace is `Documents/ADR_Workspace/.adr-note/`; an existing `.adr-note` workspace takes priority. Back up by copying that folder.
 

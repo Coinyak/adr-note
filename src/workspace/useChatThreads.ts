@@ -8,9 +8,6 @@ export type ChatThreadCommitMeta = {
   appendedMessages?: ChatMessage[];
 };
 
-const MAX_PERSISTED_THREADS = 20;
-const MAX_ARCHIVED_THREADS = 100;
-
 /** Owns conversation history and keeps async responses attached to their originating thread. */
 export function useChatThreads(caseId: string, persist: (threads: ChatThread[]) => void) {
   const [chatThreads, setChatThreads] = useState<ChatThread[]>([]);
@@ -22,7 +19,7 @@ export function useChatThreads(caseId: string, persist: (threads: ChatThread[]) 
   chatThreadsRef.current = chatThreads;
   // Retain deletions for this mounted session so any number of late callbacks stay inert.
   const deletedThreadIds = useRef(new Set<string>());
-  // Keep threads displaced by the 20-thread cap so delayed replies keep follow-ups and lineage.
+  // Keep deleted-or-pending threads available for delayed replies and lineage.
   const archivedThreadsRef = useRef(new Map<string, ChatThread>());
   const pendingChoicePayloadsRef = useRef(new Map<string, {
     attachmentLabels: string[];
@@ -70,17 +67,7 @@ export function useChatThreads(caseId: string, persist: (threads: ChatThread[]) 
       updatedAt,
       messages: resolvedMessages,
     };
-    const combined = [nextThread, ...rest];
-    const next = combined.slice(0, MAX_PERSISTED_THREADS);
-    for (const evicted of combined.slice(MAX_PERSISTED_THREADS)) {
-      archivedThreadsRef.current.delete(evicted.id);
-      archivedThreadsRef.current.set(evicted.id, evicted);
-    }
-    while (archivedThreadsRef.current.size > MAX_ARCHIVED_THREADS) {
-      const oldestKey = archivedThreadsRef.current.keys().next().value;
-      if (oldestKey === undefined) break;
-      archivedThreadsRef.current.delete(oldestKey);
-    }
+    const next = [nextThread, ...rest];
     loadThreads(next);
     persist(next);
   };

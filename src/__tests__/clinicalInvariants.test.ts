@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import {
-  MAX_DETERMINISTIC_TEMPORAL_FACTS,
   assessAiCausalityUpgrade,
   buildDeterministicTemporalFacts,
   checkDosageInvariants,
@@ -353,7 +352,7 @@ describe('clinicalInvariants P0 guardrails', () => {
     ).toBeGreaterThan(0);
   });
 
-  it('deduplicates and caps deterministic temporal facts', () => {
+  it('deduplicates every deterministic temporal fact without a cap', () => {
     const adrRows = Array.from({ length: 10 }, (_, index) => ({
       term: `합성 증상 ${index}`,
       meddra: '',
@@ -386,8 +385,7 @@ describe('clinicalInvariants P0 guardrails', () => {
     };
     const facts = buildDeterministicTemporalFacts(curCase);
     expect(new Set(facts).size).toBe(facts.length);
-    expect(facts.length).toBeLessThanOrEqual(MAX_DETERMINISTIC_TEMPORAL_FACTS);
-    expect(facts.length).toBeGreaterThan(0);
+    expect(facts.length).toBe(10);
   });
 
   it('blocks AI Probable/Certain upgrades when local evidence supports only Possible', () => {

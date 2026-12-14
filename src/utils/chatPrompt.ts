@@ -4,13 +4,11 @@ import { hasExplicitEdgeQuestion, isMeddraLookupRequest, looksLikeLongClinicalPa
 import { buildDeterministicTemporalFacts } from './clinicalInvariants';
 import { deriveClinicalFacts, hasExplicitRecoveryEvidence } from '../domain/evalChecklist';
 import { getActiveEvaluationProfile } from './reportConfig';
-
-export const MAX_PROMPT_DETAIL_CHARS = 12000;
+import { analyzeRuleApplicationPlan, buildRuleApplicationPrompt } from './ruleApplication';
 
 export function formatBoundedReportText(
   label: string,
   text: string,
-  limit = MAX_PROMPT_DETAIL_CHARS,
 ): {
   block: string;
   truncated: boolean;
@@ -23,56 +21,20 @@ export function formatBoundedReportText(
   if (!trimmed) {
     return { block: '', truncated: false, totalChars: 0, includedChars: 0, omittedChars: 0 };
   }
-  if (totalChars <= limit) {
-    return {
-      block: `${label}:\n${trimmed}`,
-      truncated: false,
-      totalChars,
-      includedChars: totalChars,
-      omittedChars: 0,
-    };
-  }
-  const omittedChars = totalChars - limit;
-  const startOmitted = (limit + 1).toLocaleString();
-  const endOmitted = totalChars.toLocaleString();
   return {
-    block: `${label}:\n${trimmed.slice(0, limit)}\n[입력 길이 안내: ${label} 전체 ${totalChars.toLocaleString()}자 중 앞 ${limit.toLocaleString()}자만 전달되었고, ${startOmitted}~${endOmitted}자(${omittedChars.toLocaleString()}자)는 생략되었습니다.]`,
-    truncated: true,
+    block: `${label}:\n${trimmed}`,
+    truncated: false,
     totalChars,
-    includedChars: limit,
-    omittedChars,
+    includedChars: totalChars,
+    omittedChars: 0,
   };
 }
 
 export function getPromptTruncationNotice(
-  curCase: AdrCase,
-  scope: ChatScope,
-  limit = MAX_PROMPT_DETAIL_CHARS,
+  _curCase: AdrCase,
+  _scope: ChatScope,
 ): string | null {
-  const parts: string[] = [];
-  const detailTrimmed = curCase.detail.trim();
-  const rawTrimmed = curCase.rawEmr.trim();
-  const includeRawEmr =
-    (scope === 'edit' && Boolean(rawTrimmed) && rawTrimmed !== detailTrimmed) ||
-    (scope === 'review' && !detailTrimmed && Boolean(rawTrimmed));
-  if (includeRawEmr) {
-    const rawRes = formatBoundedReportText('EMR 원문', rawTrimmed, limit);
-    if (rawRes.truncated) {
-      parts.push(
-        `EMR 원문(${rawRes.totalChars.toLocaleString()}자 중 ${(limit + 1).toLocaleString()}~${rawRes.totalChars.toLocaleString()}자 생략)`,
-      );
-    }
-  }
-  if (detailTrimmed) {
-    const detailRes = formatBoundedReportText('상세내용', detailTrimmed, limit);
-    if (detailRes.truncated) {
-      parts.push(
-        `상세내용(${detailRes.totalChars.toLocaleString()}자 중 ${(limit + 1).toLocaleString()}~${detailRes.totalChars.toLocaleString()}자 생략)`,
-      );
-    }
-  }
-  if (parts.length === 0) return null;
-  return `⚠ 입력 길이 제한(${limit.toLocaleString()}자)으로 ${parts.join(', ')} 범위는 AI 요청에서 제외되었습니다.`;
+  return null;
 }
 
 export function reasoningEffortNote(effort?: ReasoningEffort): string {
@@ -153,7 +115,20 @@ export function buildCasualSystemPrompt(history: string): string {
     .join('\n\n');
 }
 
-export function buildQuestionSystemPrompt(history: string, rules: string, reportRules = ''): string {
+export function buildQuestionSystemPrompt(
+  history: string,
+  rules: string,
+  reportRules = '',
+  reportConfig?: ReportConfig,
+  policy: import('../types/adr').PolicyMode = 'clinical',
+): string {
+  const ruleApplicationBlock = reportConfig
+    ? buildRuleApplicationPrompt(analyzeRuleApplicationPlan({
+        reportConfig,
+        caseRules: reportRules.split('\n').map((rule) => rule.replace(/^-\s*/, '').trim()).filter(Boolean),
+        policy,
+      }))
+    : '';
   return [
     '너는 약물이상반응(ADR) 보고서 작성 도구 "ADR Note"에 들어 있는 임상약학 AI 도우미다.',
     CHAT_STYLE_RULES,
@@ -161,6 +136,7 @@ export function buildQuestionSystemPrompt(history: string, rules: string, report
     '- 약물·이상반응에 관한 일반 질문이다. 핵심 답을 먼저 쓰고, 필요한 근거만 짧게 덧붙인다.',
     '- 근거로 삼은 허가사항이나 문헌이 있으면 출처 이름만 괄호로 짧게 적는다.',
     '- 사용자가 요청하지 않았다면 화면의 보고서를 분석하거나 수정하지 않는다.',
+    ruleApplicationBlock,
     rules ? `[사용자 작성 규칙]\n${rules}` : '',
     reportRules ? `[이번 보고서 임시 규칙]\n${reportRules}` : '',
     history ? `[최근 대화]\n${history}` : '',
@@ -176,7 +152,6 @@ export function buildQuestionSystemPrompt(history: string, rules: string, report
 export function formatOfficialEvidenceBlock(evidence: AdrCase['evidence']): string {
   if (!evidence.length) return '';
   return evidence
-    .slice(0, 8)
     .map((item) => {
       const status = item.status || '';
       const isLinkOnly =
@@ -187,7 +162,7 @@ export function formatOfficialEvidenceBlock(evidence: AdrCase['evidence']): stri
         return `- [${item.role}] ${item.drug}: 공식 페이지 링크만 연결됨(허가사항 본문 미추출 — 인용 문구를 추정하지 말 것)`;
       }
       const sourceLabel = item.sourceLabel.replace(/\s*↗$/, '').trim();
-      const excerpt = item.quote.trim().slice(0, 350);
+      const excerpt = item.quote.trim();
       const urlSuffix = item.url ? ` [${item.url}]` : '';
       return `- [${item.role}] ${item.drug} (${sourceLabel}): ${excerpt}${urlSuffix}`;
     })
@@ -231,8 +206,9 @@ export function buildReportSystemPrompt(params: {
   reportRules?: string[];
   evidence?: AdrCase['evidence'];
   confirmedAnswers?: import('../types/adr').EditQuestionItem[];
+  policy?: import('../types/adr').PolicyMode;
 }): string {
-  const { history, scope, reportConfig, userRefs, pathBCases, curCase, readOnly = false, reportRules = [], evidence = [] } = params;
+  const { history, scope, reportConfig, userRefs, pathBCases, curCase, readOnly = false, reportRules = [], evidence = [], policy = 'clinical' } = params;
   const confirmed = (params.confirmedAnswers ?? [])
     .filter(q => (q.status === 'answered' && q.selectedOption) || q.status === 'unknown' || q.status === 'not_applicable')
     .map(q => ({
@@ -268,6 +244,12 @@ export function buildReportSystemPrompt(params: {
           : '리뷰 (인과성·문헌 검토)';
   const rules = reportConfig.customRules.filter((r) => r.enabled).map((r) => `- ${r.text}`).join('\n');
   const tempRules = reportRules.map((r) => r.trim()).filter(Boolean).map((r) => `- ${r}`).join('\n');
+  const ruleApplicationPlan = analyzeRuleApplicationPlan({
+    reportConfig,
+    caseRules: reportRules,
+    policy,
+  });
+  const ruleApplicationBlock = buildRuleApplicationPrompt(ruleApplicationPlan);
   const activeProfile = getActiveEvaluationProfile(
     reportConfig.evaluationProfiles,
     reportConfig.activeEvaluationProfileId,
@@ -297,11 +279,10 @@ export function buildReportSystemPrompt(params: {
     .join('\n\n');
   const refs = userRefs
     .filter((r) => r.summary.trim())
-    .map((r) => `- [${r.role}] ${r.name}: ${r.summary.slice(0, 400)}`)
+    .map((r) => `- [${r.role}] ${r.name}: ${r.summary}`)
     .join('\n');
   const examples = pathBCases
-    .slice(0, 3)
-    .map((pb) => `- ${pb.title}\n  EMR: ${pb.emr.slice(0, 220)}\n  상세: ${pb.detail.slice(0, 220)}\n  평가: ${pb.evalText.slice(0, 220)}`)
+    .map((pb) => `- ${pb.title}\n  EMR: ${pb.emr}\n  상세: ${pb.detail}\n  평가: ${pb.evalText}`)
     .join('\n');
   const isEmpty = curCase.isBlank && !curCase.detail.trim() && curCase.suspectRows.length === 0;
   const caseBlock = isEmpty
@@ -318,12 +299,12 @@ export function buildReportSystemPrompt(params: {
         curCase.adrRows.length ? `이상반응 표: ${JSON.stringify(curCase.adrRows)}` : '',
         ((scope === 'edit' && curCase.rawEmr.trim() && curCase.rawEmr.trim() !== curCase.detail.trim()) ||
           (scope === 'review' && !curCase.detail.trim() && curCase.rawEmr.trim()))
-          ? formatBoundedReportText('EMR 원문', curCase.rawEmr, MAX_PROMPT_DETAIL_CHARS).block
+          ? formatBoundedReportText('EMR 원문', curCase.rawEmr).block
           : '',
         curCase.detail.trim()
-          ? formatBoundedReportText('상세내용', curCase.detail, MAX_PROMPT_DETAIL_CHARS).block
+          ? formatBoundedReportText('상세내용', curCase.detail).block
           : '',
-        scope === 'write' && curCase.opinion.trim() ? `검토의견:\n${curCase.opinion.slice(0, 1000)}` : '',
+        scope === 'write' && curCase.opinion.trim() ? `검토의견:\n${curCase.opinion}` : '',
       ]
         .filter(Boolean)
         .join('\n');
@@ -376,6 +357,7 @@ export function buildReportSystemPrompt(params: {
       '{"title":"보고서 제목","patient":{"name":"","regNo":"","sexAge":"","dept":"","dx":"","height":"","reporter":""},"edits":[{"orig":"원문 구절","sugg":"수정 제안","type":"spell|clinical","desc":"간단한 사유"}],"revisedDetail":"(EMR 원문을 ADR 보고서용 상세내용으로 다듬을 필요가 있을 때만 작성, 불필요 시 생략)","questions":[{"question":"확인 질문","reason":"확인이 필요한 근거","options":[{"label":"선택지 1","value":"반영할 값 1","replaceOrig":"치환할 원문(선택)","target":"suspect|concom|adr|patient|detail"}]}],"adrRows":[{"term":"이상반응명","startDate":"YYYY-MM-DD 또는 YYYY-MM 또는 빈 문자열","endDate":"","outcome":"회복됨|회복중|회복되지 않음|회복되었으나 후유증 남음|치명적(사망)|알 수 없음","sae":"비중대|중대 (입원/연장)|중대 (의학적으로 중요)|중대 (생명위협)|중대 (사망)|중대 (장애/기능저하)|중대 (선천적 기형)","action":"..."}],"suspectRows":[{"drug":"성분/제품명 (함량·경로)","dose":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"투여중지|용량감소|용량증가|용량변경없음|알 수 없음|해당사항 없음","rechallenge":"재투여함 - 이상사례 재발|재투여함 - 재발 안됨|재투여함 - 결과 모름|재투여하지 않음|모름"}],"concomRows":[{"drug":"병용약명","dose":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"용량변경없음","note":""}],"reportSplit":{"reason":"...","events":[{"term":"...","drug":"..."}]},"symptomGroups":[{"symptoms":["..."],"diagnosis":"...","reason":"..."}]}',
       '```',
       sharedDateFactRules,
+      ruleApplicationBlock,
       customEvaluationBlock,
       rules ? `[사용자 작성 규칙]\n${rules}` : '',
       tempRules ? `[이번 보고서 임시 규칙]\n${tempRules}` : '',
@@ -442,6 +424,7 @@ export function buildReportSystemPrompt(params: {
     `- 보고서 작업 요청이다. 실행 범위: ${scopeLabel}. 요청받은 범위만 수행한다.`,
     ...scopeRule,
     sharedDateFactRules,
+    ruleApplicationBlock,
     'ADR과 관계없는 신기능 조정은 이상반응에 따른 투여 조치로 추정하지 않는다.',
     '원문에서 확인되는 환자명·등록번호·체중(weight)·키(height)·병동(ward)·보고일(reportDate)·보고자(reporter)를 patient에 포함한다. patient.dx는 입원 주진단(기저질환)만 넣고 이번 약물 이상반응(예: 약물 유발 CDI)은 제외한다. 새로 투여한 의심약과 상호작용 상대약을 구별한다. 상대약은 concomRows에 담고 note에 역할을 적는다. 기저 복용약과 ICU·응급에서 일시 투여한 승압제·진통제·수액·조영제도 빠짐없이 포함한다. 완전 회복과 날짜가 명시되면 회복됨과 해당 종료일을 기록하고, 호전만 기록되면 회복중으로 표시한다. 신기능·간기능·체중 등 임상 상태에 따른 용량 조정은 이상반응 조치가 아니므로 action을 "용량변경없음"으로 두고 조정 사유를 doseNote나 note에 적는다.',
     '- 이상반응이 여러 건이면 각 이상반응을 원문에 근거한 약물 각각과 짝지어 인과성을 매기고, 관련 병용약도 별도 쌍으로 포함하며, 근거가 없는 약물은 추측하지 않고, 한 등급으로 합치지 않는다. adrRows의 sae·outcome과 causality.pairs의 sae·outcome은 반드시 같은 값으로 쓴다.',

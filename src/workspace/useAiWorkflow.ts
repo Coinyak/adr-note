@@ -42,6 +42,7 @@ export interface UseAiWorkflowOptions {
     pushUndo?: boolean,
     appliedQuestionId?: string | readonly string[] | ((previous: AdrCase, next: AdrCase) => readonly string[]),
   ) => void;
+  createCheckpoint?: (targetId: string, reason: 'ai_detail_apply' | 'ai_full_review' | 'ai_large_write' | 'manual', label: string) => string | undefined;
   policy: PolicyMode;
   reportConfig: ReportConfig;
   userRefs: UserRefItem[];
@@ -97,6 +98,7 @@ export function useAiWorkflow({
   curCaseIdRef,
   getCaseById,
   updateCaseById,
+  createCheckpoint,
   policy,
   reportConfig,
   userRefs,
@@ -173,6 +175,7 @@ export function useAiWorkflow({
     curCaseIdRef,
     getCaseById,
     updateCaseById,
+    createCheckpoint,
     policy,
     reportConfig,
     userRefs,
@@ -199,6 +202,7 @@ export function useAiWorkflow({
     handleApplyProposalCard,
     handleUndoChatProposal,
     handleProposalFollowup,
+    lastAppliedChange,
   } = useChatProposalActions({
     curCase,
     curCaseIdRef,
@@ -250,6 +254,7 @@ export function useAiWorkflow({
     runEditProofread,
     runReview,
     handleProposalFollowup,
+    lastAppliedChange,
   });
 
   /**
@@ -280,6 +285,7 @@ export function useAiWorkflow({
     runReview,
     handleApplyProposalCard,
     handleUndoChatProposal,
+    lastAppliedChange,
     handleSendChat,
     handleResolveChatChoice,
   };

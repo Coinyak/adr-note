@@ -336,7 +336,7 @@ test('Gemini 3 Pro effort popover explains medium is sent as high, while 3.1 Pro
     expect(screen.queryByTestId('gemini-medium-note')).not.toBeInTheDocument();
   });
 
-test('renders the latest six timestamped review stages and keeps the finished flow visible', async () => {
+test('renders every timestamped review stage and keeps the finished flow visible', async () => {
     const finishReplies: Array<(reply: tauriAi.LlmChatSafeResult) => void> = [];
     const request = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementation(({ onProgress }) => {
       onProgress?.('연결된 AI와 모델 확인 중');
@@ -373,16 +373,16 @@ test('renders the latest six timestamped review stages and keeps the finished fl
 
       act(() => { reportLookup?.('약학정보원 조회 · 다잘렉스주 100mg/5mL · https://www.health.kr/drug/2017110300001'); });
       expect(status.lastElementChild).toHaveTextContent('약학정보원 조회 · 다잘렉스주 100mg/5mL · https://www.health.kr/drug/2017110300001');
-      expect(flowEntries().length).toBeLessThanOrEqual(6);
+      expect(flowEntries().length).toBeGreaterThanOrEqual(3);
 
       await act(async () => { finishLookup([]); });
       expect(status).toHaveTextContent('AI 응답 대기 중 · 합성 모델');
-      expect(flowEntries()).toHaveLength(6);
+      expect(flowEntries().length).toBeGreaterThanOrEqual(3);
       expect(flowEntries()[0]).toHaveTextContent(/^\d{2}:\d{2}:\d{2}/);
       expect(flowEntries()[0]).toHaveTextContent('AI 요청');
       await act(async () => { finishReplies[0](aiResult('형식이 빠진 합성 답변')); });
       expect(status).toHaveTextContent('보고서 응답 형식을 다시 요청하는 중');
-      expect(flowEntries().length).toBeLessThanOrEqual(6);
+      expect(flowEntries().length).toBeGreaterThanOrEqual(3);
 
       await act(async () => { finishReplies[1](aiResult('```adr-update\n{"opinion":"합성 검토의견"}\n```')); });
       expect(status).toHaveTextContent('AI 검토의견 수신 · 합성 검토의견');
@@ -396,7 +396,7 @@ test('renders the latest six timestamped review stages and keeps the finished fl
       const recentFlow = screen.getByRole('region', { name: '최근 리뷰 흐름' });
       const recentToggle = within(recentFlow).getByRole('button', { expanded: false });
       fireEvent.click(recentToggle);
-      expect(within(recentFlow).getAllByRole('listitem')).toHaveLength(6);
+      expect(within(recentFlow).getAllByRole('listitem').length).toBeGreaterThanOrEqual(3);
       expect(recentFlow).toHaveTextContent(/로컬 규칙/);
       expect(recentFlow).toHaveTextContent(/완료/);
       expect(screen.getByText(/문헌 조회 (?:<)?[\d.]+초 · AI (?:<)?[\d.]+초 · 규칙 판정 (?:<)?[\d.]+초/)).toBeInTheDocument();
@@ -1031,7 +1031,7 @@ test('활성 평가 방식에서 저장만 누르면 기존 기준과 어미를 
     }
   });
 
-test('버튼 리뷰와 채팅 리뷰가 2,075자 본문을 중복 없이 한 번만 보내고 12,000자 초과 시 생략 범위를 안내한다', async () => {
+test('버튼 리뷰와 채팅 리뷰가 긴 본문을 중복 없이 끝까지 한 번씩 전송한다', async () => {
     const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
       data: {
@@ -1074,7 +1074,7 @@ test('버튼 리뷰와 채팅 리뷰가 2,075자 본문을 중복 없이 한 번
       expect(chatCall.systemPrompt).toContain(tailMarker);
       expect(chatCall.systemPrompt.split(tailMarker)).toHaveLength(2);
 
-      // 12,000자 초과 시 생략된 문자 범위를 프롬프트와 응답 안내에 표시한다.
+      // 앱 자체 길이 상한 없이 12,000자 이후의 꼬리 표식까지 전달한다.
       const overLimitBody = `${'A'.repeat(12000)}${'B'.repeat(250)}`;
       editor.textContent = overLimitBody;
       fireEvent.input(editor);
@@ -1082,11 +1082,10 @@ test('버튼 리뷰와 채팅 리뷰가 2,075자 본문을 중복 없이 한 번
 
       fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
       await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
-      expect(send.mock.calls[2][0].systemPrompt).toContain('12,001~12,250자(250자)는 생략되었습니다.');
+      expect(send.mock.calls[2][0].systemPrompt).toContain(overLimitBody);
+      expect(send.mock.calls[2][0].systemPrompt).not.toContain('입력 길이 제한');
       const chatPane = document.getElementById('chatPane') as HTMLElement;
-      await waitFor(() => {
-        expect(within(chatPane).getAllByText(/12,001~12,250자 생략/).length).toBeGreaterThanOrEqual(1);
-      });
+      await waitFor(() => expect(within(chatPane).queryByText(/12,001~12,250자 생략/)).not.toBeInTheDocument());
     } finally {
       send.mockRestore();
     }

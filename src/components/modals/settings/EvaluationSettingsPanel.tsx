@@ -8,10 +8,11 @@ import {
   POLICY_MODE_LABELS,
   PROFILE_SELECT_PREFIX,
 } from '../../../utils/reportConfig';
-import { LONG_TEXT_RULE_MAX_CHARS, LONG_TEXT_RULE_MIN_CHARS } from '../../../utils/ruleSuggestion';
+import { LONG_TEXT_RULE_MIN_CHARS } from '../../../utils/ruleSuggestion';
 import { CtcaeGuidelinePanel } from '../../CtcaeGuidelinePanel';
 import { isImeComposing, type EvaluationProfileDraft } from './settingsUtils';
 import type { EvaluationSettingsState } from './useEvaluationSettingsState';
+import { analyzeRuleApplicationPlan } from '../../../utils/ruleApplication';
 
 const EVALUATION_TOOLS = [
   ['who', 'WHO-UMC'],
@@ -99,7 +100,6 @@ function LongTextRuleSection({ state }: { state: EvaluationSettingsState }) {
   if (!state.evaluationProfileDraft) return null;
   const charCount = state.longTextSource.trim().length;
   const tooShort = charCount > 0 && charCount < LONG_TEXT_RULE_MIN_CHARS;
-  const tooLong = charCount > LONG_TEXT_RULE_MAX_CHARS;
   return (
     <section className="longtext-rule-section" aria-label="긴 글·예시에서 규칙 후보 뽑기">
       <h4>긴 글·예시에서 규칙 후보 뽑기</h4>
@@ -113,7 +113,6 @@ function LongTextRuleSection({ state }: { state: EvaluationSettingsState }) {
           className="field-inp"
           aria-label="규칙 후보를 뽑을 긴 글"
           rows={6}
-          maxLength={LONG_TEXT_RULE_MAX_CHARS}
           placeholder="예: 과거 검토의견 여러 건, 약물안전센터 판정 기준, 검토의견 작성 가이드라인을 붙여넣으세요. (합성 예시: 중단 후 호전 여부가 확인되지 않으면 미상으로 표시하고, 마지막 문장은 ‘평가합니다.’로 끝냅니다.)"
           value={state.longTextSource}
           onChange={(e) => {
@@ -124,16 +123,15 @@ function LongTextRuleSection({ state }: { state: EvaluationSettingsState }) {
       </label>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', fontSize: 11, color: 'var(--ink-soft)' }}>
         <span>
-          {charCount.toLocaleString()}자 · 최소 {LONG_TEXT_RULE_MIN_CHARS}자 · 최대 {LONG_TEXT_RULE_MAX_CHARS.toLocaleString()}자
+          {charCount.toLocaleString()}자 · 최소 {LONG_TEXT_RULE_MIN_CHARS}자 · 앱 자체 길이 상한 없음
         </span>
         {tooShort && <span style={{ color: 'var(--danger)' }}>최소 {LONG_TEXT_RULE_MIN_CHARS}자 이상 입력해 주세요.</span>}
-        {tooLong && <span style={{ color: 'var(--danger)' }}>최대 {LONG_TEXT_RULE_MAX_CHARS.toLocaleString()}자까지 분석합니다.</span>}
       </div>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
         <button
           type="button"
           className="btn-primary-sm"
-          disabled={state.longTextBusy || charCount < LONG_TEXT_RULE_MIN_CHARS || tooLong}
+          disabled={state.longTextBusy || charCount < LONG_TEXT_RULE_MIN_CHARS}
           onClick={() => { void state.extractLongTextRules(); }}
         >
           {state.longTextBusy ? 'AI가 후보를 추출하는 중…' : 'AI로 규칙 후보 추출'}
@@ -281,6 +279,23 @@ export const EvaluationSettingsPanel: React.FC<EvaluationSettingsPanelProps> = (
         <p style={{ ...DESCRIPTION_STYLE, marginBottom: 8 }}>
           기본 방식은 인과성 판정 기준을, 세부 구성은 리뷰에서 사용할 도구와 검토의견을 정합니다.
         </p>
+        <div className="cfg-box" role="region" aria-label="규칙 적용 우선순위">
+          <h4>규칙 적용 순서</h4>
+          <p style={DESCRIPTION_STYLE}>
+            임상 사실 보존 &gt; 안전성/규칙 엔진 &gt; 문서별 규칙 &gt; 공통 스타일 규칙
+          </p>
+          <p style={DESCRIPTION_STYLE}>
+            스타일 규칙은 표현만 바꿀 수 있으며 약물·용량·날짜·검사값·인과성 등급·불확실성·안전성 판정을 변경할 수 없습니다.
+          </p>
+          {(() => {
+            const plan = analyzeRuleApplicationPlan({ reportConfig, policy });
+            return (
+              <p style={DESCRIPTION_STYLE}>
+                적용 {plan.applied.length}건 · 적용하지 못함 {plan.notApplied.length}건 · 충돌 {plan.conflicts.length}건
+              </p>
+            );
+          })()}
+        </div>
         <h4 style={{ color: 'var(--accent)', fontSize: 12, margin: '0 0 6px' }}>세부 구성</h4>
         <div className="cfg-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))' }}>
           <div className="cfg-box">

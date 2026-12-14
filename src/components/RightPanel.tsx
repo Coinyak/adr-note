@@ -35,6 +35,8 @@ import { TimelineSection } from './rightpanel/TimelineSection';
 import { LiteratureSection } from './rightpanel/LiteratureSection';
 import { auditKaersCompleteness } from '../utils/kaersAudit';
 import { tokenizeKaersSummary } from '../utils/kaersHighlight';
+import { analyzeRuleApplicationPlan } from '../utils/ruleApplication';
+import { EvaluationHistoryCompare } from './rightpanel/EvaluationHistoryCompare';
 
 function formatShortSae(sae: string): string {
   const trimmed = (sae || '').trim();
@@ -208,6 +210,9 @@ interface RightPanelProps {
   onApplyMeddraTerm: (term: string, code: string, targetRowIdx?: number) => void;
   onCopyText: (txt: string, msg: string) => void;
   onJumpToField?: (jump: ChatFieldJump) => void;
+  reportConfig?: import('../types/adr').ReportConfig;
+  reportScopedRules?: readonly string[];
+  onRestoreCheckpoint?: (checkpointId: string) => void;
 }
 
 export const RightPanel: React.FC<RightPanelProps> = ({
@@ -260,6 +265,9 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   onApplyMeddraTerm,
   onCopyText,
   onJumpToField,
+  reportConfig,
+  reportScopedRules = [],
+  onRestoreCheckpoint,
 }) => {
   const fullText = `${curCase.detail} ${curCase.opinion}`;
   const kopsWarns = detectForbiddenAbbrsLocal(fullText);
@@ -343,6 +351,14 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   };
 
   const activeProfile = getActiveEvaluationProfile(evaluationProfiles, activeEvaluationProfileId);
+  const rulePlan = reportConfig
+    ? analyzeRuleApplicationPlan({
+        reportConfig,
+        caseRules: reportScopedRules,
+        policy,
+      })
+    : null;
+  const checkpoints = curCase.checkpoints ?? [];
 
   const titleLabel =
     curStep === 1 ? '① 작성 가이드' : curStep === 2 ? '② 첨삭 · 표준 용어' : '③ 인과성 · 문헌 리뷰';
@@ -509,7 +525,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               const done = fx.applied || fx.dictAdded;
               const { origParts, suggParts } = diffFixText(fx.orig, fx.sugg);
               const dictTerm = fx.orig.trim();
-              const dictShort = dictTerm.length > 18 ? `${dictTerm.slice(0, 18)}…` : dictTerm;
+              const dictShort = dictTerm;
               return (
                 <div key={fx.id} className={`fix-card ${done ? 'done' : ''}`}>
                   <div className="fix-head">
@@ -669,6 +685,71 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
         {curStep === 3 && (
           <>
+            {checkpoints.length > 0 && (
+              <section className="card checkpoint-card phase4-review-card" role="region" aria-label="수정 전 복원 지점">
+                <div className="card-head">
+                  <div className="card-title"><span className="dot-ind blue" />수정 전 복원 지점</div>
+                  <span className="rule-badge-pill">{checkpoints.length}개</span>
+                </div>
+                <div className="checkpoint-list">
+                  {checkpoints.map((checkpoint) => (
+                    <div className="checkpoint-row" key={checkpoint.id}>
+                      <div>
+                        <strong>{checkpoint.label}</strong>
+                        <span>{new Date(checkpoint.createdAt).toLocaleString('ko-KR')}{checkpoint.restoredAt ? ' · 복원됨' : ''}</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-xs"
+                        disabled={!onRestoreCheckpoint}
+                        onClick={() => onRestoreCheckpoint?.(checkpoint.id)}
+                        aria-label={`복원 지점 ${checkpoint.label}로 되돌리기`}
+                      >
+                        되돌리기
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+            <EvaluationHistoryCompare curCase={curCase} />
+            {rulePlan && (
+              <section className="card rule-application-card phase4-review-card" role="region" aria-label="사용자 규칙 적용 결과">
+                <div className="card-head">
+                  <div className="card-title"><span className="dot-ind green" />규칙 적용 결과</div>
+                  <span className="rule-badge-pill">적용 {rulePlan.applied.length} · 미적용 {rulePlan.notApplied.length}</span>
+                </div>
+                <p className="rule-priority-line">
+                  임상 사실 보존 &gt; 안전성/규칙 엔진 &gt; 문서별 규칙 &gt; 공통 스타일 규칙
+                </p>
+                <details className="rule-status-details" open={rulePlan.conflicts.length > 0}>
+                  <summary>적용한 규칙</summary>
+                  <ul>
+                    {rulePlan.applied
+                      .filter((item) => !(item.scope === 'profile' && activeProfile?.criteria?.includes(item.text)))
+                      .map((item) => <li key={item.id}><span>{item.scope}</span>{item.text}</li>)}
+                  </ul>
+                </details>
+                {rulePlan.applied.length === 2 && (
+                  <p className="rule-priority-line">현재 별도 사용자 규칙은 없고 임상 사실·안전성 기준만 적용 중입니다.</p>
+                )}
+                {rulePlan.notApplied.length > 0 && (
+                  <details className="rule-status-details">
+                    <summary>적용하지 못한 규칙</summary>
+                    <ul>
+                      {rulePlan.notApplied.map((item) => (
+                        <li key={item.id}><span>{item.scope}</span>{item.text}<em>{item.reason}</em></li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+                {rulePlan.conflicts.length > 0 && (
+                  <div role="status" className="rule-conflict-note">
+                    충돌 {rulePlan.conflicts.length}건 · {rulePlan.conflicts[0].reason}
+                  </div>
+                )}
+              </section>
+            )}
             <div className="card review-causality-card">
               <div className="card-head">
                 <div className="card-title"><span className="dot-ind amber" />인과성 · 중증도 판정</div>
@@ -755,7 +836,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 <div className="mini-box" data-testid="kaers-summary-box">
                   <div className="mini-box-lbl">① KAERS 보고</div>
                   <div className="kaers-summary-body">
-                    {curCase.evalSummary.kaersBox
+                      {curCase.evalSummary.kaersBox
                       ? tokenizeKaersSummary(curCase.evalSummary.kaersBox, curCase).map((tok, ti) =>
                           tok.kind === 'plain' ? (
                             <React.Fragment key={ti}>{tok.text}</React.Fragment>

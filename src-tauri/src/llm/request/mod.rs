@@ -939,9 +939,9 @@ mod tests {
         let medium = ollama_local_options(&ProviderKind::OllamaLocal, "gemma4:e4b", 20_000).unwrap();
         assert_eq!(medium["num_ctx"], 20_480);
 
-        // 상한은 32K를 넘지 않는다.
+        // 앱 자체 상한 없이 입력이 길어질수록 컨텍스트도 커진다.
         let long = ollama_local_options(&ProviderKind::OllamaLocal, "gemma4:e4b", 200_000).unwrap();
-        assert_eq!(long["num_ctx"], 32_768);
+        assert_eq!(long["num_ctx"], 131_072);
 
         // 서버 측 대형 컨텍스트를 쓰는 클라우드 모델에는 options를 보내지 않는다.
         for model in ["gemma4:31b-cloud", "gpt-oss:120b:cloud", "qwen3:cloud"] {

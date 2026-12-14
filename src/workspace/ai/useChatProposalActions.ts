@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import type {
   AdrCase,
   ChatMessage,
@@ -45,6 +45,15 @@ export function useChatProposalActions({
   showToast,
 }: UseChatProposalActionsOptions) {
   const lastChatProposalUndoRef = useRef<ChatProposalUndo | null>(null);
+  const [lastAppliedChange, setLastAppliedChange] = useState<{
+    actionId: string;
+    label: string;
+    summaryBefore: string;
+    summaryAfter: string;
+    undoAvailable: boolean;
+    targetFields: string[];
+    appliedAt: string;
+  } | null>(null);
 
   const applyAndCommitProposal = (
     targetCase: AdrCase,
@@ -67,6 +76,15 @@ export function useChatProposalActions({
       return;
     }
     lastChatProposalUndoRef.current = result.undo;
+    setLastAppliedChange({
+      actionId: result.undo.targetId || `action_${Date.now()}`,
+      label: result.label,
+      summaryBefore: JSON.stringify(result.undo.before),
+      summaryAfter: JSON.stringify({ ...targetCase, ...result.next }),
+      undoAvailable: true,
+      targetFields: Object.keys(result.undo.before),
+      appliedAt: new Date().toISOString(),
+    });
     updateCaseById(targetCase.id, () => result.next, true);
     const updatedMsgs = targetIdToMark
       ? markProposalCardApplied(baseMessages, targetIdToMark, true)
@@ -112,6 +130,7 @@ export function useChatProposalActions({
     }
     updateCaseById(targetCase.id, (prev) => ({ ...prev, ...undo.before }), true);
     lastChatProposalUndoRef.current = null;
+    setLastAppliedChange((current) => current ? { ...current, undoAvailable: false } : current);
     let updatedMsgs = undo.targetId
       ? markProposalCardApplied(baseMessages, undo.targetId, false)
       : baseMessages;
@@ -225,5 +244,6 @@ export function useChatProposalActions({
     handleApplyProposalCard,
     handleUndoChatProposal,
     handleProposalFollowup,
+    lastAppliedChange,
   };
 }

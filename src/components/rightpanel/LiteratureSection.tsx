@@ -43,9 +43,7 @@ export const LiteratureSection: React.FC<LiteratureSectionProps> = ({
                       const summarySource = excerptItems.length > 0 ? excerptItems : linkOnlyItems;
                       const sourcesSummary = Array.from(
                         new Set(summarySource.map(({ item }) => item.sourceLabel?.trim()).filter(Boolean))
-                      )
-                        .slice(0, 3)
-                        .join(' · ');
+                      ).join(' · ');
                       const isPrimarySuspect = grp.role.includes('1순위') || grp.role.includes('의심');
                       return (
                         <details key={grp.key} className="lit-drug-group">

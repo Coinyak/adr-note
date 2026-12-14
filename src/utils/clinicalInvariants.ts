@@ -267,24 +267,20 @@ function isoDayDiff(startIso: string, endIso: string): number | null {
   return Math.round((e - s) / 86_400_000);
 }
 
-export const MAX_DETERMINISTIC_TEMPORAL_FACTS = 16;
-
 /** 의심약 투약 시작일과 이상반응 발현일의 시간적 선후관계와 일수 차이를 결정론적으로 계산한다. */
 export function buildDeterministicTemporalFacts(curCase: AdrCase): string[] {
   const facts: string[] = [];
   const seen = new Set<string>();
   const add = (fact: string) => {
-    if (facts.length >= MAX_DETERMINISTIC_TEMPORAL_FACTS || seen.has(fact)) return;
+    if (seen.has(fact)) return;
     seen.add(fact);
     facts.push(fact);
   };
   for (const suspect of curCase.suspectRows) {
-    if (facts.length >= MAX_DETERMINISTIC_TEMPORAL_FACTS) break;
     const drug = suspect.drug.trim();
     const drugStart = suspect.startDate.trim();
     if (!drug || !drugStart) continue;
     for (const adr of curCase.adrRows) {
-      if (facts.length >= MAX_DETERMINISTIC_TEMPORAL_FACTS) break;
       const term = adr.term.trim();
       const adrStart = adr.startDate.trim();
       if (!term || !adrStart) continue;

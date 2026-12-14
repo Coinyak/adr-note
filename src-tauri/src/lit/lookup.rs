@@ -438,7 +438,7 @@ pub async fn fetch_live_literature(
             .unwrap_or_default();
         for en in &english_ingredients {
             let query_url = format!(
-                "https://api.fda.gov/drug/label.json?search=openfda.generic_name:%22{}%22&limit=3{}",
+                "https://api.fda.gov/drug/label.json?search=openfda.generic_name:%22{}%22{}",
                 urlencoding::encode(en),
                 fda_key_param
             );
@@ -472,7 +472,7 @@ pub async fn fetch_live_literature(
         }
         if let Some(brand) = brand_candidate.as_deref() {
             let brand_url = format!(
-                "https://api.fda.gov/drug/label.json?search=openfda.brand_name:%22{}%22&limit=3{}",
+                "https://api.fda.gov/drug/label.json?search=openfda.brand_name:%22{}%22{}",
                 urlencoding::encode(brand),
                 fda_key_param
             );
@@ -536,7 +536,7 @@ pub async fn fetch_live_literature(
         let mut pmids: Vec<String> = Vec::new();
         for term in queries {
             let esearch_url = format!(
-                "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&term={}&retmax=3&retmode=json{}",
+                "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&term={}&retmode=json{}",
                 urlencoding::encode(&term),
                 ncbi_key_param
             );
