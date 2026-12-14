@@ -25,6 +25,7 @@ interface ChatPaneProps {
   activity?: MascotActivity;
   activityStartedAt?: number;
   activityLines?: string[];
+  completedWork?: import('../workspace/ai/useMascotWorkState').CompletedMascotWork;
   activityError?: string;
   onCancel?: () => void;
   onResize?: (width: number) => void;
@@ -77,6 +78,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   activity,
   activityStartedAt,
   activityLines,
+  completedWork,
   activityError,
   onCancel,
   onResize,
@@ -316,6 +318,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         <LiveReviewFlow
           activity={activity}
           activityLines={activityLines}
+          completedWork={completedWork}
           activityStartedAt={activityStartedAt}
           label={mascot?.label}
           cancelledActivity={cancelledActivity}

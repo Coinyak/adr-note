@@ -397,7 +397,7 @@ pub async fn fetch_live_literature(
     let domestic_label = async {
         if let Some(query) = kpic.strip_prefix("https://nedrug.mfds.go.kr/searchDrug?itemName=") {
             let query = urlencoding::decode(query).unwrap_or(query.into());
-            report(format!("의약품안전나라 검색 · {query}"));
+            report(format!("의약품안전나라 검색 · {query} · {kpic}"));
         } else {
             report(format!("약학정보원 조회 · {drug_name} · {kpic}"));
         }
@@ -514,6 +514,7 @@ pub async fn fetch_live_literature(
                 if resp.status().is_success() {
                     if let Ok(json) = resp.json::<serde_json::Value>().await {
                         if let Some(item) = parse_dailymed_spl_summary(en, &json) {
+                            report(format!("DailyMed 라벨 발견 · {en} · {}", item.url));
                             return Some(item);
                         }
                     }
@@ -561,9 +562,7 @@ pub async fn fetch_live_literature(
                 }
             }
         }
-        if pmids.is_empty() {
-            return Vec::new();
-        }
+        if !super::progress::report_pubmed_found(&report, &pmids) { return Vec::new(); }
         let ids_joined = pmids.join(",");
         let esum_url = format!(
             "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&id={ids_joined}&retmode=json{ncbi_key_param}"
