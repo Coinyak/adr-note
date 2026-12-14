@@ -189,6 +189,10 @@ export function useWorkspaceBootstrap(options: WorkspaceBootstrapOptions) {
       setWorkspaceReady(ready);
       setWorkspaceLoadError(buildWorkspaceLoadError(casesOk, settingsFailures));
       if (ready) current.showToast('저장된 문서와 설정을 다시 불러왔습니다.');
+      if (!ready && settingsFailures.includes('settings') && current.viewRef.current === 'home') {
+        current.setSettingsMode('card');
+        current.setActiveModal((prev) => prev ?? 'settings');
+      }
     } catch {
       setWorkspaceLoadError('저장된 문서와 설정을 불러오지 못했습니다. 업데이트 전에 다시 불러와 주세요.');
     } finally {

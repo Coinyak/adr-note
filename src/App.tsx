@@ -101,6 +101,7 @@ export const App: React.FC = () => {
     customDict, updateCustomDict,
     userRefs, updateUserRefs,
     pathBCases, updatePathBCases, updateStyleRules,
+    applyLoadedReferences,
     meddraCount, meddraStatus, loadMeddraStatus, refreshMeddraStatus, applyMeddraImportCount,
     workspacePath, loadWorkspacePath,
     llmConfig, updateLlmConfig, toggleEnabledProvider,
@@ -108,7 +109,7 @@ export const App: React.FC = () => {
     availableUpdate, setAvailableUpdate,
     onboardingDoneRef, latestSettingsRef,
     persistSettings, saveSettingsSnapshot,
-    applyLoadedSettings, applyLoadedReferences, probeInitialProviders, clearUrlProbeTimer,
+    applyLoadedSettings, probeInitialProviders, clearUrlProbeTimer,
   } = useAppSettings({ initialPolicy: policy, initialReportConfig: reportConfig, deferStartupProbes: showPrismIntro, waitForPersistedSettings: true });
 
   const {
@@ -1339,7 +1340,7 @@ export const App: React.FC = () => {
           </div>
         );
       })()}
-      {availableUpdate && <UpdatePrompt update={availableUpdate} ready={workspaceReady} workInProgress={pendingMascotWork.length > 0 || backgroundWork > 0}
+      {availableUpdate && <UpdatePrompt update={availableUpdate} ready={workspaceReady} loadError={workspaceLoadError} workInProgress={pendingMascotWork.length > 0 || backgroundWork > 0}
         onClose={() => setAvailableUpdate(null)} onRetry={() => { void retryWorkspaceLoad(); }} retrying={retryingWorkspaceLoad} beforeInstall={async () => {
           if (!workspaceReadyRef.current) {
             throw new Error('문서와 설정을 모두 불러온 뒤 업데이트할 수 있습니다.');

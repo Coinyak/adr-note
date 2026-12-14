@@ -1,6 +1,6 @@
 
-import { APP_FALLBACK_VERSION, checkAppUpdateSafe, installAppUpdateSafe, saveUpdateTokenSafe, type AppUpdateInfo, type AppUpdateStatus } from '../services/tauri/settings';import { useCallback, useEffect, useState } from 'react';
-
+import { useCallback, useEffect, useState } from 'react';
+import { APP_FALLBACK_VERSION, checkAppUpdateSafe, installAppUpdateSafe, saveUpdateTokenSafe, type AppUpdateInfo, type AppUpdateStatus } from '../services/tauri/settings';
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -67,7 +67,7 @@ export function UpdateSettings({ onAvailable }: { onAvailable: (update: AppUpdat
   </section>;
 }
 
-export function UpdatePrompt({ update, ready, workInProgress, onClose, onRetry, retrying = false, beforeInstall }: { update: AppUpdateInfo; ready: boolean; workInProgress: boolean; onClose: () => void; onRetry?: () => void; retrying?: boolean; beforeInstall: () => Promise<void> }) {
+export function UpdatePrompt({ update, ready, loadError, workInProgress, onClose, onRetry, retrying = false, beforeInstall }: { update: AppUpdateInfo; ready: boolean; loadError?: string | null; workInProgress: boolean; onClose: () => void; onRetry?: () => void; retrying?: boolean; beforeInstall: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const install = async () => {
@@ -82,9 +82,10 @@ export function UpdatePrompt({ update, ready, workInProgress, onClose, onRetry, 
       {update.notes && <p style={{ whiteSpace: 'pre-wrap', maxHeight: 180, overflow: 'auto' }}>{update.notes}</p>}
       <p>업데이트 전에 문서와 설정을 저장합니다. 설치 중 앱이 종료될 수 있습니다.</p>
       {!ready && <p>기존 문서와 설정을 불러온 뒤 업데이트할 수 있습니다. 불러오지 못했다면 다시 불러와 주세요.</p>}
+      {loadError && <p role="alert" className="update-retry-guidance">{loadError}</p>}
       {workInProgress && <p>진행 중인 AI 작업이 끝나거나 중단된 후 업데이트할 수 있습니다.</p>}
       {error && <p role="alert">업데이트 실패: {error}</p>}
-      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         {!ready && onRetry && <button type="button" disabled={busy || retrying} onClick={onRetry}>{retrying ? '다시 불러오는 중…' : '문서·설정 다시 불러오기'}</button>}
         <button type="button" disabled={busy} onClick={onClose}>나중에</button>
         <button type="button" className="btn-primary" disabled={busy || !ready || workInProgress} onClick={() => void install()}>{busy ? '설치 중…' : '업데이트'}</button>

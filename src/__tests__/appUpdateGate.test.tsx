@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import * as tauriSave from '../services/tauri/save';
 import * as tauriSettings from '../services/tauri/settings';
 import type { PersistedSettings } from '../services/tauri/settings';
@@ -55,7 +55,8 @@ describe('update installation waits for a complete workspace load', () => {
     vi.spyOn(tauriSave, 'loadCasesSafe').mockResolvedValue([]);
 
     await renderAppAndFinishIntro();
-    expect(screen.getByText(/일부 설정을 불러오지 못했습니다/)).toBeInTheDocument();
+    const dialog = screen.getByRole('dialog', { name: '업데이트가 있습니다' });
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(/일부 설정을 불러오지 못했습니다/);
     expect(updateButton()).toBeDisabled();
     fireEvent.click(updateButton());
     await act(async () => { await Promise.resolve(); });
@@ -69,7 +70,8 @@ describe('update installation waits for a complete workspace load', () => {
     vi.spyOn(tauriSave, 'loadCasesSafe').mockRejectedValue(new Error('문서 읽기 실패'));
 
     await renderAppAndFinishIntro();
-    expect(screen.getByText(/저장된 문서를 불러오지 못했습니다/)).toBeInTheDocument();
+    const dialog = screen.getByRole('dialog', { name: '업데이트가 있습니다' });
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(/저장된 문서를 불러오지 못했습니다/);
     expect(updateButton()).toBeDisabled();
     fireEvent.click(updateButton());
     await act(async () => { await Promise.resolve(); });
@@ -83,12 +85,25 @@ describe('update installation waits for a complete workspace load', () => {
     vi.spyOn(tauriSave, 'loadCasesSafe').mockResolvedValue([]);
 
     await renderAppAndFinishIntro();
-    expect(screen.getByText(/저장된 설정을 불러오지 못했습니다/)).toBeInTheDocument();
+    const dialog = screen.getByRole('dialog', { name: '업데이트가 있습니다' });
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(/저장된 설정을 불러오지 못했습니다/);
     expect(updateButton()).toBeDisabled();
     fireEvent.click(updateButton());
     await act(async () => { await Promise.resolve(); });
     expect(tauriSettings.saveSettingsSafe).not.toHaveBeenCalled();
     expect(tauriSettings.installAppUpdateSafe).not.toHaveBeenCalled();
+  });
+
+  test('shows the reference load error with retry guidance inside the update prompt', async () => {
+    mockUpdateAvailable();
+    vi.spyOn(tauriSettings, 'readDictionarySafe').mockRejectedValue(new Error('사전 읽기 실패'));
+    vi.spyOn(tauriSettings, 'readSettingsSafe').mockResolvedValue(savedSettings);
+    vi.spyOn(tauriSave, 'loadCasesSafe').mockResolvedValue([]);
+
+    await renderAppAndFinishIntro();
+    const dialog = screen.getByRole('dialog', { name: '업데이트가 있습니다' });
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(/일부 설정을 불러오지 못했습니다/);
+    expect(within(dialog).getByRole('button', { name: '문서·설정 다시 불러오기' })).toBeInTheDocument();
   });
 
   test('allows a normal empty workspace to update', async () => {

@@ -526,6 +526,8 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
     pathBCases,
     updatePathBCases,
     updateStyleRules,
+    applyLoadedReferences,
+    loadedRulesRef,
     meddraCount,
     meddraStatus,
     loadMeddraStatus,
@@ -545,8 +547,6 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
     persistSettings,
     saveSettingsSnapshot,
     applyLoadedSettings,
-    applyLoadedReferences,
-    loadedRulesRef,
     probeInitialProviders,
     clearUrlProbeTimer,
   };
