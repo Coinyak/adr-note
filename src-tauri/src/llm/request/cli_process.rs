@@ -75,7 +75,9 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mut permissions = std::fs::metadata(&script).expect("probe metadata").permissions();
+            let mut permissions = std::fs::metadata(&script)
+                .expect("probe metadata")
+                .permissions();
             permissions.set_mode(0o755);
             std::fs::set_permissions(&script, permissions).expect("probe permissions");
         }
