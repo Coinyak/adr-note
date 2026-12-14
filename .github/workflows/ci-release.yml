@@ -29,6 +29,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -42,6 +44,10 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
       - run: npm ci
       - run: node --test .github/adr-quality-gate-check.mjs .github/adr-release-barrier-check.mjs
+      - name: Check file size ratchet against the merge result
+        env:
+          ADR_SIZE_BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/') && github.event.before) || '' }}
+        run: node scripts/file-size-guard.mjs --mode merge-result
       - run: npm run verify -- frontend
       - run: npm run verify -- rust
 

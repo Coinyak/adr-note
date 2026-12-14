@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { areas, validateArea, scanSource, checkAgentDocs, checkRustWindowsConsole } from './quality.mjs';
 import { validateVitestReport } from './vitest-report.mjs';
+import { checkFileSizes } from './file-size-guard.mjs';
 
 function run(command, args) {
   console.log(`\n> ${command} ${args.join(' ')}`);
@@ -15,6 +16,13 @@ function run(command, args) {
 function nodeScript(file, args = []) { run(process.execPath, [file, ...args]); }
 function staticChecks() {
   const failures = [...scanSource(), ...checkAgentDocs(), ...checkRustWindowsConsole()];
+  try {
+    const sizes = checkFileSizes();
+    for (const warning of sizes.formattedWarnings) console.warn(warning);
+    failures.push(...sizes.formattedViolations);
+  } catch (error) {
+    failures.push(`File size guard: ${error instanceof Error ? error.message : String(error)}`);
+  }
   if (failures.length) throw new Error(`Static guardrails failed:\n${failures.join('\n')}`);
   nodeScript('node_modules/eslint/bin/eslint.js', ['src']);
   nodeScript('node_modules/typescript/bin/tsc');
