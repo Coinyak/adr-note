@@ -514,6 +514,87 @@ test('A4 zoom keeps inline proposal geometry and writing-note connector coordina
   await expect(notes).toBeVisible();
   await notes.getByRole('textbox', { name: '메모 1' }).fill('배율 70% 연결 메모');
   await expect.poll(() => page.locator('svg.a4-note-connectors').count()).toBeGreaterThan(0);
+  const geometry = await page.evaluate(() => {
+    const svg = document.querySelector<SVGSVGElement>('svg.a4-note-connectors');
+    const polyline = svg?.querySelector('polyline');
+    const pane = document.getElementById('docPane')?.getBoundingClientRect();
+    const card = document.querySelector('aside[aria-label="본문 메모"] section')?.getBoundingClientRect();
+    const mention = document.querySelector('.a4-sticky-mention')?.getBoundingClientRect();
+    const editor = document.querySelector<HTMLElement>('[data-asec="detail"] .a4-editor');
+    let anchor: { left: number; right: number; top: number; bottom: number; height: number } | null = null;
+    const anchorText = '합성 메모 대상 문장';
+    if (editor) {
+      const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+      const nodes: Text[] = [];
+      let node: Node | null = walker.nextNode();
+      while (node) {
+        nodes.push(node as Text);
+        node = walker.nextNode();
+      }
+      const fullText = nodes.map((item) => item.data).join('');
+      const start = fullText.indexOf(anchorText);
+      if (start >= 0) {
+        let offset = 0;
+        let startNode: Text | undefined;
+        let endNode: Text | undefined;
+        let startOffset = 0;
+        let endOffset = 0;
+        for (const item of nodes) {
+          const next = offset + item.data.length;
+          if (!startNode && start >= offset && start < next) {
+            startNode = item;
+            startOffset = start - offset;
+          }
+          const end = start + anchorText.length;
+          if (end > offset && end <= next) {
+            endNode = item;
+            endOffset = end - offset;
+            break;
+          }
+          offset = next;
+        }
+        if (startNode && endNode) {
+          const range = document.createRange();
+          range.setStart(startNode, startOffset);
+          range.setEnd(endNode, endOffset);
+          const rects = Array.from(range.getClientRects());
+          const rect = rects[rects.length - 1];
+          if (rect) {
+            anchor = {
+              left: rect.left, right: rect.right, top: rect.top,
+              bottom: rect.bottom, height: rect.height,
+            };
+          }
+        }
+      }
+    }
+    const points = (polyline?.getAttribute('points') || '')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((pair) => pair.split(',').map(Number));
+    return { pane, card, mention, anchor, points };
+  });
+  expect(geometry.pane).not.toBeUndefined();
+  expect(geometry.card).not.toBeUndefined();
+  expect(geometry.mention).not.toBeUndefined();
+  expect(geometry.anchor).not.toBeNull();
+  expect(geometry.points).toHaveLength(3);
+  const [first, , last] = geometry.points;
+  const firstX = geometry.pane!.left + first[0];
+  const firstY = geometry.pane!.top + first[1];
+  const lastX = geometry.pane!.left + last[0];
+  const lastY = geometry.pane!.top + last[1];
+  // Start at the highlighted sentence's right edge and end at the note card edge,
+  // vertically centered on the mention. This catches zoom-related drift.
+  expect(Math.abs(firstX - Math.min(geometry.anchor!.right, geometry.pane!.right - 4))).toBeLessThan(4);
+  expect(Math.abs(firstY - (geometry.anchor!.top + geometry.anchor!.height / 2))).toBeLessThan(4);
+  const edgeDistance = Math.min(
+    Math.abs(lastX - geometry.card!.left),
+    Math.abs(lastX - geometry.card!.right),
+  );
+  expect(edgeDistance).toBeLessThan(4);
+  expect(Math.abs(lastY - (geometry.mention!.top + geometry.mention!.height / 2))).toBeLessThan(4);
   await page.screenshot({ path: info.outputPath('phase4-a4-zoom-geometry.png') });
   expect(unexpected).toEqual([]);
 });

@@ -35,7 +35,7 @@ import { TimelineSection } from './rightpanel/TimelineSection';
 import { LiteratureSection } from './rightpanel/LiteratureSection';
 import { auditKaersCompleteness } from '../utils/kaersAudit';
 import { tokenizeKaersSummary } from '../utils/kaersHighlight';
-import { analyzeRuleApplicationPlan } from '../utils/ruleApplication';
+import { analyzeRuleApplicationPlan, RULE_SCOPE_LABELS } from '../utils/ruleApplication';
 import { EvaluationHistoryCompare } from './rightpanel/EvaluationHistoryCompare';
 
 function formatShortSae(sae: string): string {
@@ -727,7 +727,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   <ul>
                     {rulePlan.applied
                       .filter((item) => !(item.scope === 'profile' && activeProfile?.criteria?.includes(item.text)))
-                      .map((item) => <li key={item.id}><span>{item.scope}</span>{item.text}</li>)}
+                      .map((item) => <li key={item.id}><span>{RULE_SCOPE_LABELS[item.scope]}</span>{item.text}</li>)}
                   </ul>
                 </details>
                 {rulePlan.applied.length === 2 && (
@@ -738,7 +738,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                     <summary>적용하지 못한 규칙</summary>
                     <ul>
                       {rulePlan.notApplied.map((item) => (
-                        <li key={item.id}><span>{item.scope}</span>{item.text}<em>{item.reason}</em></li>
+                        <li key={item.id}><span>{RULE_SCOPE_LABELS[item.scope]}</span>{item.text}<em>{item.reason}</em></li>
                       ))}
                     </ul>
                   </details>

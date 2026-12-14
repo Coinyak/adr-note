@@ -208,6 +208,7 @@ export function useAiWorkflow({
     curCaseIdRef,
     getCaseById,
     updateCaseById,
+    createCheckpoint,
     chatThreadsRef,
     activeThreadIdRef,
     messages,

@@ -300,7 +300,12 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
       createdAt: new Date().toISOString(),
       label,
       reason,
-      snapshot: target,
+      // A checkpoint must not contain earlier checkpoints. Otherwise every new
+      // snapshot duplicates the full history and autosave grows exponentially.
+      snapshot: (() => {
+        const { checkpoints: _previousCheckpoints, ...caseSnapshot } = target;
+        return caseSnapshot as AdrCase;
+      })(),
     };
     updateCaseById(targetId, (current) => ({
       ...current,

@@ -52,7 +52,9 @@ function gradeText(curCase: AdrCase): string {
 export const EvaluationHistoryCompare: React.FC<{ curCase: AdrCase }> = ({ curCase }) => {
   const latest = latestHistory(curCase);
   const previous = curCase.evaluationHistory?.[curCase.evaluationHistory.length - 2];
-  const currentPairsForHistory = latest?.pairs ?? currentPairs(curCase);
+  // The document's evalSummary is the source of truth for "current". The latest
+  // stored history entry can lag behind a profile/policy recalculation.
+  const currentPairsForHistory = currentPairs(curCase);
   const previousPairs = previous?.pairs ?? [];
   const allKeys = Array.from(new Set([
     ...previousPairs.map((pair) => pair.key),
@@ -63,8 +65,8 @@ export const EvaluationHistoryCompare: React.FC<{ curCase: AdrCase }> = ({ curCa
     : curCase.lastReviewModel
       ? modelLabel(curCase.lastReviewModel)
       : '현재 리뷰 모델 기록 없음';
-  const currentSeverity = latest?.severity || gradeText(curCase);
-  const currentOpinion = latest?.opinion ?? curCase.opinion;
+  const currentSeverity = gradeText(curCase);
+  const currentOpinion = curCase.opinion;
   const currentRuleText = latest ? ruleLabel(latest) : curCase.reviewRuleSetLabel || '현재 적용 규칙';
 
   return (
@@ -76,7 +78,7 @@ export const EvaluationHistoryCompare: React.FC<{ curCase: AdrCase }> = ({ curCa
       {!previous ? (
         <p style={{ margin: 0, fontSize: 11.5, color: 'var(--ink-muted)' }}>
           {latest
-            ? `최근 평가: ${modelLabel(latest.model)} · ${latest.severity || 'G 미상'} · ${ruleLabel(latest)}. 모델이나 규칙을 바꿔 재평가하면 직전 결과와 나란히 비교합니다.`
+            ? `최근 저장 평가: ${modelLabel(latest.model)} · ${currentSeverity || 'G 미상'} · ${ruleLabel(latest)}. 모델이나 규칙을 바꿔 재평가하면 직전 결과와 나란히 비교합니다.`
             : '모델이나 규칙을 바꿔 재평가하면 직전 결과와 현재 결과를 나란히 표시합니다.'}
         </p>
       ) : (

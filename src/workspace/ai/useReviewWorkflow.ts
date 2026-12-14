@@ -203,6 +203,21 @@ export function useReviewWorkflow({
     }
 
     const snap = getCaseById(requestedCaseId) || curCase;
+    // Freeze the request-time settings. A style preview or settings change during
+    // the AI call must not be recorded as if it were sent with this evaluation.
+    const reviewConfigSnapshot: ReportConfig = {
+      ...reportConfig,
+      customRules: reportConfig.customRules.map((rule) => ({ ...rule })),
+      evaluationProfiles: reportConfig.evaluationProfiles?.map((profile) => ({
+        ...profile,
+        styleRules: profile.styleRules ? [...profile.styleRules] : profile.styleRules,
+      })),
+      activeEvaluationStyleRules: reportConfig.activeEvaluationStyleRules
+        ? [...reportConfig.activeEvaluationStyleRules]
+        : reportConfig.activeEvaluationStyleRules,
+    };
+    const reviewPolicy = policy;
+    const reviewCaseRulesSnapshot = [...(reportScopedRulesRef.current[snap.id] ?? [])];
     if (!opts?.userPrompt) changeStep(3);
     if (createCheckpoint) {
       const checkpointId = createCheckpoint(snap.id, 'ai_full_review', 'AI 전체 리뷰 반영 전');
@@ -214,6 +229,7 @@ export function useReviewWorkflow({
     const reviewRequestId = ++reviewRequestSeq.current;
     const evaluationWorkId = ++evaluationWorkSeq.current;
     const hasReviewSnapshotChanged = captureReviewSnapshot(snap);
+    const initialRawEmr = snap.rawEmr;
     const controller = opts?.controller ?? new AbortController();
     const signal = controller.signal;
 
@@ -236,6 +252,7 @@ export function useReviewWorkflow({
       questions: JSON.stringify([snap.editQuestionItems || [], snap.editQuestions || []]),
     };
     const onlyReviewMetadataChanged = (current: AdrCase): boolean =>
+      current.rawEmr === initialRawEmr &&
       computeReviewHash(current) === reviewBaseline.hash &&
       JSON.stringify(current.evalSummary) === reviewBaseline.evalSummary &&
       JSON.stringify(current.evidence) === reviewBaseline.evidence &&
@@ -279,9 +296,10 @@ export function useReviewWorkflow({
     try {
       let working = snap;
       let aiMeta = '규칙 엔진';
+      // Offline, failed, and parsed-out AI responses are rule-only evaluations.
       let actualModel: { provider: string; model: string } = {
-        provider: llmConfig.provider || 'rules',
-        model: llmConfig.model || 'local',
+        provider: 'rules',
+        model: 'local',
       };
       let aiFormatError = false;
       let aiOfflinePreview = false;
@@ -363,14 +381,14 @@ export function useReviewWorkflow({
         const sys = buildReportSystemPrompt({
           history: '',
           scope: 'review',
-          reportConfig,
+          reportConfig: reviewConfigSnapshot,
           userRefs,
           pathBCases,
           curCase: working,
-          reportRules: reportScopedRulesRef.current[snap.id] ?? [],
+          reportRules: reviewCaseRulesSnapshot,
           evidence: preFetchedItems,
           confirmedAnswers: normalizeClarificationQuestions(working.editQuestionItems, working.editQuestions),
-          policy,
+          policy: reviewPolicy,
         });
         const effortNote = reasoningEffortHint(llmConfig, providerStatuses);
         const { live, parsed } = await callAiWithAdrJsonRetry({
@@ -561,17 +579,18 @@ export function useReviewWorkflow({
       finalCase.clarificationEnding = undefined;
       const evaluationHistoryEntry = buildEvaluationHistoryEntry({
         curCase: finalCase,
-        reportConfig,
-        caseRules: reportScopedRulesRef.current[snap.id] ?? [],
+        reportConfig: reviewConfigSnapshot,
+        caseRules: reviewCaseRulesSnapshot,
+        policy: reviewPolicy,
         provider: actualModel.provider,
         model: actualModel.model,
         reviewedAt: finalCase.reviewedAt,
         reviewedHash: finalCase.reviewedHash,
       });
       const ruleSummary = analyzeRuleApplicationPlan({
-        reportConfig,
-        caseRules: reportScopedRulesRef.current[snap.id] ?? [],
-        policy,
+        reportConfig: reviewConfigSnapshot,
+        caseRules: reviewCaseRulesSnapshot,
+        policy: reviewPolicy,
       });
       finalCase.lastReviewModel = actualModel;
       finalCase.reviewRuleSetLabel = [
@@ -590,7 +609,13 @@ export function useReviewWorkflow({
         (current) =>
           isLatestReviewRequest() &&
             (onlyReviewMetadataChanged(current) || !hasReviewSnapshotChanged(current))
-            ? { ...finalCase, writingNotes: current.writingNotes }
+            ? {
+                ...finalCase,
+                writingNotes: current.writingNotes,
+                // The review itself created a pre-review checkpoint. Keep it after
+                // the result is committed so the user can still restore that state.
+                checkpoints: current.checkpoints,
+              }
             : current,
         false,
         appliedClarificationAnswerIds,
@@ -641,7 +666,7 @@ export function useReviewWorkflow({
           text: reviewSummary,
           meta: reviewMeta,
           contextSnapshot: [
-            analyzeRuleApplicationPlan({ reportConfig, caseRules: reportScopedRulesRef.current[snap.id] ?? [], policy }).modelContextLines.join('\n'),
+            analyzeRuleApplicationPlan({ reportConfig: reviewConfigSnapshot, caseRules: reviewCaseRulesSnapshot, policy: reviewPolicy }).modelContextLines.join('\n'),
             `모델: ${actualModel.provider} · ${actualModel.model}`,
           ].filter(Boolean).join('\n\n'),
           ...(literatureRetry ? { literatureRetry } : {}),

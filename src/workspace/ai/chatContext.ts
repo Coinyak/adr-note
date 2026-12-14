@@ -1,8 +1,22 @@
 import type {
+  ChatAppliedChangeContext,
   ChatContextAction,
   ChatStructuredContext,
   ChatThread,
 } from '../../types/adr';
+
+/**
+ * A prior applied change is only visible to the same document and conversation
+ * branch. Edited requests start a new branch, so they never inherit it.
+ */
+export function visibleChatAppliedChange(
+  change: ChatAppliedChangeContext | null | undefined,
+  params: { caseId: string; threadId?: string; edited?: boolean },
+): ChatAppliedChangeContext | undefined {
+  if (!change || change.caseId !== params.caseId || params.edited) return undefined;
+  if (change.threadId && change.threadId !== params.threadId) return undefined;
+  return change;
+}
 
 export interface ChatContextPlan {
   primaryAction: ChatContextAction;

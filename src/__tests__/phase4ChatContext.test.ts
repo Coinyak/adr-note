@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'vitest';
-import { SAMPLE_CASES } from '../data/seedCases';
+import { createBlankCase, SAMPLE_CASES } from '../data/seedCases';
 import { resolveChatIntent } from '../workspace/ai/chatIntent';
-import { formatChatContextBlock } from '../workspace/ai/chatContext';
+import { formatChatContextBlock, visibleChatAppliedChange } from '../workspace/ai/chatContext';
+import { summarizeChatProposalChange } from '../workspace/chatProposals';
+import type { AdrCase } from '../types/adr';
 
 const structuredContext = {
   selection: {
@@ -10,6 +12,8 @@ const structuredContext = {
   },
   lastAppliedChange: {
     actionId: 'apply_2',
+    caseId: 'synthetic_case',
+    threadId: 'thread_synthetic',
     label: '확인후 → 확인 후',
     summaryBefore: '확인후',
     summaryAfter: '확인 후',
@@ -88,5 +92,56 @@ describe('Phase 4 structured chat context', () => {
       options: { structuredContext: { mentionedDrugs: [], mentionedConditions: [] } },
     });
     expect(intent.structuredContext.mentionedDrugs).toContain('합성약 D');
+  });
+
+  test('applied change is visible only for the same document and conversation branch', () => {
+    const change = {
+      actionId: 'apply_1', caseId: 'case_a', threadId: 'thread_a', label: '합성 변경',
+      summaryBefore: '이전', summaryAfter: '이후', undoAvailable: true,
+      targetFields: ['detail'], appliedAt: '2026-12-14T00:00:00Z',
+    };
+    expect(visibleChatAppliedChange(change, { caseId: 'case_a', threadId: 'thread_a' })).toBe(change);
+    expect(visibleChatAppliedChange(change, { caseId: 'case_b', threadId: 'thread_a' })).toBeUndefined();
+    expect(visibleChatAppliedChange(change, { caseId: 'case_a', threadId: 'thread_b' })).toBeUndefined();
+    expect(visibleChatAppliedChange(change, { caseId: 'case_a', threadId: 'thread_a', edited: true })).toBeUndefined();
+  });
+
+  test('applied-change summary keeps only changed fields and never serializes raw EMR, checkpoints, or history', () => {
+    const blank = createBlankCase();
+    const before = {
+      ...blank,
+      detail: '원문',
+      title: '이전 제목',
+      rawEmr: 'RAW_EMR_SECRET_MARKER',
+      checkpoints: [{
+        id: 'checkpoint_secret', caseId: blank.id, createdAt: '2026-12-14T00:00:00Z',
+        label: '이전 복원 지점', reason: 'manual' as const, snapshot: blank,
+      }],
+      evaluationHistory: [{
+        id: 'eval_secret', evaluatedAt: '2026-12-14T00:00:00Z',
+        model: { provider: 'rules', model: 'local' },
+        ruleSet: { commonRuleIds: [], caseRules: [], profileRuleIds: [] },
+        pairs: [], severity: '미평가', opinion: '이전 의견',
+      }],
+    } as AdrCase;
+    const after = {
+      ...before,
+      detail: '수정된 본문',
+      title: '새 제목',
+    };
+    const summary = summarizeChatProposalChange(
+      before,
+      after,
+      ['detail', 'title', 'rawEmr', 'checkpoints', 'evaluationHistory'],
+    );
+    expect(summary.targetFields).toEqual(['detail', 'title']);
+    expect(summary.summaryBefore).toContain('상세내용: 2자');
+    expect(summary.summaryAfter).toContain('상세내용: 6자');
+    expect(summary.summaryBefore).toContain('제목: 변경됨');
+    const serialized = JSON.stringify(summary);
+    expect(serialized).not.toContain('RAW_EMR_SECRET_MARKER');
+    expect(serialized).not.toContain('checkpoint_secret');
+    expect(serialized).not.toContain('eval_secret');
+    expect(serialized).not.toContain('이전 의견');
   });
 });

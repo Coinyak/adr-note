@@ -37,6 +37,7 @@ import {
   type SuggestedRuleKind,
 } from '../utils/ruleSuggestion';
 import { rebuildCaseTexts } from '../utils/ruleEngine';
+import { buildEvaluationHistoryEntry } from './evaluationHistory';
 import { stageReasoningEffort } from '../utils/stageEffort';
 import type { PhiConfirmationRequest, PhiDecision } from './usePhiGate';
 
@@ -198,7 +199,19 @@ export function useOpinionStyleRules({
         JSON.stringify(current.evalSummary) !== snapshotEval ||
         JSON.stringify(current.evidence) !== snapshotEvidence
       ) return current;
-      return rebuildCaseTexts({ ...current, adrRows: nextCase.adrRows, evalSummary: nextCase.evalSummary, aiCausalityNote: undefined }, nextConfig, false);
+      const rebuilt = rebuildCaseTexts({ ...current, adrRows: nextCase.adrRows, evalSummary: nextCase.evalSummary, aiCausalityNote: undefined }, nextConfig, false);
+      const historyEntry = buildEvaluationHistoryEntry({
+        curCase: rebuilt,
+        reportConfig: nextConfig,
+        caseRules: reportScopedRulesRef.current[targetId] ?? [],
+        policy: draft.policy,
+        provider: 'rules',
+        model: 'local',
+      });
+      return {
+        ...rebuilt,
+        evaluationHistory: [...(rebuilt.evaluationHistory || []), historyEntry],
+      };
     });
   };
 
@@ -255,6 +268,7 @@ export function useOpinionStyleRules({
       showToast('평가 중 문서가 변경되어 결과를 반영하지 않았습니다. 다시 리뷰해 주세요.');
       return;
     }
+    const commitConfig = latestSettingsRef.current.reportConfig ?? nextConfig;
     updateCaseById(targetId, (current) => {
       if (
         evaluationWorkId !== evaluationWorkSeq.current ||
@@ -262,7 +276,19 @@ export function useOpinionStyleRules({
         JSON.stringify(current.evalSummary) !== snapshotEval ||
         JSON.stringify(current.evidence) !== snapshotEvidence
       ) return current;
-      return rebuildCaseTexts({ ...current, adrRows: nextCase.adrRows, evalSummary: nextCase.evalSummary, aiCausalityNote: undefined }, latestSettingsRef.current.reportConfig ?? nextConfig, false);
+      const rebuilt = rebuildCaseTexts({ ...current, adrRows: nextCase.adrRows, evalSummary: nextCase.evalSummary, aiCausalityNote: undefined }, commitConfig, false);
+      const historyEntry = buildEvaluationHistoryEntry({
+        curCase: rebuilt,
+        reportConfig: commitConfig,
+        caseRules: reportScopedRulesRef.current[targetId] ?? [],
+        policy: p,
+        provider: 'rules',
+        model: 'local',
+      });
+      return {
+        ...rebuilt,
+        evaluationHistory: [...(rebuilt.evaluationHistory || []), historyEntry],
+      };
     });
   };
 

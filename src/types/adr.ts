@@ -168,6 +168,8 @@ export interface ChatSelectionContext {
 
 export interface ChatAppliedChangeContext {
   actionId: string;
+  caseId: string;
+  threadId?: string;
   label: string;
   summaryBefore: string;
   summaryAfter: string;
@@ -587,6 +589,11 @@ export interface EvaluationRuleSetSnapshot {
   commonRuleIds: string[];
   caseRules: string[];
   profileRuleIds: string[];
+  /** Evaluation criteria and policy actually sent with this evaluation. */
+  criteria?: string;
+  policy?: 'clinical' | 'strict';
+  /** Common rule texts are snapshotted because ids can be edited or reused later. */
+  commonRules?: { id: string; text: string }[];
 }
 
 export interface EvaluationPairSnapshot {

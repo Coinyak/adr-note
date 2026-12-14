@@ -59,6 +59,7 @@ import type { ChatThreadCommitMeta } from '../useChatThreads';
 import type { AdrJsonRetryOptions, AdrJsonRetryResult, SendChatRequestOptions } from '../usePhiGate';
 import { generateWritingDraft } from '../writingDraft';
 import { resolveChatIntent } from './chatIntent';
+import { visibleChatAppliedChange } from './chatContext';
 import { shouldRetryEmptyDetail } from './chatResult';
 import { reasoningEffortHint } from './effortHint';
 import type { MascotWork } from './useMascotWorkState';
@@ -444,6 +445,14 @@ export function useChatSendWorkflow({
     attachedTexts: string[] = [],
     options?: ChatSendOptions,
   ) => {
+    const targetCaseId = curCase.id;
+    const targetCaseSnap = curCase;
+    let threadId = activeThreadIdRef.current;
+    const selectedThread = chatThreadsRef.current.find((thread) => thread.id === threadId);
+    const historyPlan = planChatHistory(selectedThread, targetCaseId, options?.editedMessageId);
+    // Only the branch that this request actually continues may contribute drugs and
+    // conditions. Edited requests use their prefix; other reports contribute nothing.
+    const visibleHistoryMessages = historyPlan.kind === 'invalid-edit' ? [] : historyPlan.messages;
     const {
       effectiveScope,
       isAskScope,
@@ -459,19 +468,27 @@ export function useChatSendWorkflow({
       options,
       chatScope,
       detail: curCase.detail,
-      messages: chatThreadsRef.current.find((thread) => thread.id === activeThreadIdRef.current)?.messages ?? [],
+      messages: visibleHistoryMessages,
     });
+    const {
+      lastAppliedChange: requestedAppliedChange,
+      ...intentContextRest
+    } = intentContext;
+    const visibleAppliedChange =
+      visibleChatAppliedChange(requestedAppliedChange, {
+        caseId: targetCaseId,
+        threadId,
+        edited: Boolean(options?.editedMessageId),
+      }) ??
+      visibleChatAppliedChange(lastAppliedChange, {
+        caseId: targetCaseId,
+        threadId,
+        edited: Boolean(options?.editedMessageId),
+      });
     const structuredContext = {
-      ...intentContext,
-      ...(intentContext.lastAppliedChange || !lastAppliedChange
-        ? {}
-        : { lastAppliedChange }),
+      ...intentContextRest,
+      ...(visibleAppliedChange ? { lastAppliedChange: visibleAppliedChange } : {}),
     };
-    const targetCaseId = curCase.id;
-    const targetCaseSnap = curCase;
-    let threadId = activeThreadIdRef.current;
-    const selectedThread = chatThreadsRef.current.find((thread) => thread.id === threadId);
-    const historyPlan = planChatHistory(selectedThread, targetCaseId, options?.editedMessageId);
 
     if (options?.editedMessageId) {
       if (historyPlan.kind === 'invalid-edit') {

@@ -4,7 +4,7 @@ use super::{
     antigravity_effort_suffix, antigravity_tier_model, build_antigravity_args_with_available,
     build_cli_args_with_options, build_ollama_chat_endpoint, cli_progress, ensure_data_url,
     error_with_sources, is_ollama_cloud_tag,
-    load_secret, parse_data_url_image, prepare_windows_cli_stdin, stream_progress,
+    load_secret, parse_data_url_image, prepare_cli_stdin, stream_progress,
     strip_data_url_prefix, validate_provider_url, LlmChatRequest, LlmChatResponse, ProviderKind,
 };
 use crate::clinical::phi::{mask_phi_with_terms, unmask_phi};
@@ -421,7 +421,7 @@ pub async fn send_llm_chat(
             && bin.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
                 ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat")
             });
-        let _use_stdin = prepare_windows_cli_stdin(&effective, &mut args, cfg!(windows), is_windows_batch);
+        let _use_stdin = prepare_cli_stdin(&effective, &mut args, cfg!(windows), is_windows_batch);
 
         let mut command = crate::background_process::command(bin);
         command.stdin(Stdio::null()).kill_on_drop(true);

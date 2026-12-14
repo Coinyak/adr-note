@@ -84,6 +84,70 @@ test('stores each evaluation model and rule snapshot with that evaluation result
   expect(appendEvaluationHistory(before, next).evaluationHistory?.[0].id).toBe(next.id);
 });
 
+test('evaluation history records the criteria, policy, and common rule texts used for that run', () => {
+  const blank = createBlankCase();
+  const entry = buildEvaluationHistoryEntry({
+    curCase: blank,
+    reportConfig: {
+      ...DEFAULT_REPORT_CONFIG,
+      activeEvaluationProfileId: 'profile_snapshot',
+      activeEvaluationProfileName: '합성 스냅샷 방식',
+      activeEvaluationCriteria: '중단 후 호전이 확인되지 않으면 미상으로 유지한다.',
+      activeEvaluationStyleRules: ['검토의견은 존댓말로 쓴다.'],
+      customRules: [{ id: 'rule_snapshot', text: '문장은 한 문단으로 쓴다.', enabled: true }],
+    },
+    caseRules: ['이번 문서에서는 간결체로 쓴다.'],
+    policy: 'strict',
+    provider: 'rules',
+    model: 'local',
+  });
+  expect(entry.ruleSet.criteria).toBe('중단 후 호전이 확인되지 않으면 미상으로 유지한다.');
+  expect(entry.ruleSet.policy).toBe('strict');
+  expect(entry.ruleSet.commonRules).toEqual([{ id: 'rule_snapshot', text: '문장은 한 문단으로 쓴다.' }]);
+  expect(entry.ruleSet.profileRuleIds).toEqual(['검토의견은 존댓말로 쓴다.']);
+  expect(entry.ruleSet.caseRules).toEqual(['이번 문서에서는 간결체로 쓴다.']);
+  expect(entry.model).toEqual({ provider: 'rules', model: 'local' });
+});
+
+test('compare card uses the current evalSummary even when the latest stored history lags behind', () => {
+  const blank = createBlankCase();
+  const curCase = {
+    ...blank,
+    id: 'synthetic_recalc',
+    evalSummary: {
+      ...blank.evalSummary,
+      who: 'Probable (상당히 확실함)',
+      ctcae: 'CTCAE G3',
+      pairEvals: [{
+        id: 'pair_recalc', term: '발진', drug: '합성약 A', who: 'Probable (상당히 확실함)',
+        kor: '7점 (Probable)', naranjo: '6점 (Probable)', ctcae: 'CTCAE G3',
+        sae: '중대 (입원/연장)', outcome: '회복중',
+      }],
+    },
+    opinion: '재계산된 현재 검토의견입니다.',
+    evaluationHistory: [{
+      id: 'eval_older', evaluatedAt: '2026-12-12T00:00:00.000Z',
+      model: { provider: 'rules', model: 'local' },
+      ruleSet: { commonRuleIds: [], caseRules: [], profileRuleIds: [] },
+      pairs: [{ key: '합성약 A::발진', term: '발진', drug: '합성약 A', who: 'Possible', sae: '비중대' }],
+      severity: 'G2', opinion: '오래된 검토의견입니다.',
+    }, {
+      id: 'eval_old', evaluatedAt: '2026-12-13T00:00:00.000Z',
+      model: { provider: 'rules', model: 'local' },
+      ruleSet: { commonRuleIds: [], caseRules: [], profileRuleIds: [] },
+      pairs: [{ key: '합성약 A::발진', term: '발진', drug: '합성약 A', who: 'Possible', sae: '비중대' }],
+      severity: 'G2', opinion: '오래된 검토의견입니다.',
+    }],
+  } as unknown as import('../types/adr').AdrCase;
+
+  render(<EvaluationHistoryCompare curCase={curCase} />);
+  expect(screen.getByText('재계산된 현재 검토의견입니다.', { selector: '.evaluation-history-opinions p' })).toBeInTheDocument();
+  expect(screen.getByText(/G2.*CTCAE G3/)).toBeInTheDocument();
+  const pair = screen.getByTestId(/^evaluation-history-pair-/);
+  expect(pair).toHaveTextContent(/Possible.*Probable/);
+  expect(pair).toHaveTextContent(/비중대.*중대/);
+});
+
 test('history append remains a pure helper for callers that already confirmed success', () => {
   const blank = createBlankCase();
   expect(appendEvaluationHistory(blank, {

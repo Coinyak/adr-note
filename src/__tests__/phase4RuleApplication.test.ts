@@ -27,6 +27,31 @@ describe('rule application transparency', () => {
     expect(plan.applied.some((item) => item.scope === 'clinical_facts')).toBe(true);
     expect(plan.applied.some((item) => item.scope === 'safety_engine')).toBe(true);
     expect(plan.applied.some((item) => item.scope === 'profile')).toBe(true);
+    // The outranked global rule must not remain active as well.
+    expect(plan.applied.some((item) => item.text === '검토의견은 간결체로 쓴다.')).toBe(false);
+    expect(plan.notApplied).toEqual(expect.arrayContaining([
+      expect.objectContaining({ text: '검토의견은 간결체로 쓴다.' }),
+    ]));
+    const notAppliedStart = plan.modelContextLines.indexOf('[적용하지 않는 규칙]');
+    const activeLines = plan.modelContextLines.slice(0, notAppliedStart).join('\n');
+    expect(activeLines).not.toContain('검토의견은 간결체로 쓴다.');
+  });
+
+  test('evidence sufficiency is not treated as a length conflict', () => {
+    const plan = analyzeRuleApplicationPlan({
+      reportConfig: {
+        ...DEFAULT_REPORT_CONFIG,
+        activeEvaluationProfileId: 'profile_synthetic',
+        activeEvaluationStyleRules: ['검토의견은 간결체로 쓴다.'],
+        customRules: [
+          { id: 'evidence', text: '검토의견은 충분한 근거를 검토한 뒤 간결하게 쓴다.', enabled: true },
+        ],
+      },
+      caseRules: [],
+      policy: 'clinical',
+    });
+    expect(plan.conflicts).toHaveLength(0);
+    expect(plan.applied.some((item) => item.text === '검토의견은 충분한 근거를 검토한 뒤 간결하게 쓴다.')).toBe(true);
   });
 
   test('reports disabled rules as not applied and keeps the same set for every model', () => {

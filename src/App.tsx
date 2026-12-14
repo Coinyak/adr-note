@@ -6,7 +6,7 @@ import { markClarificationNotApplicable, markClarificationUnknown, normalizeClar
 import { applyWritingDraftWithClarifications } from './workspace/writingDraft';
 import { reviewOpenQuestions, appliedClarificationAnswerIds, clarificationBasis, reviewClarificationGaps } from './workspace/reviewSnapshot';
 import { useChatThreads } from './workspace/useChatThreads';
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useCaseWorkspace } from './workspace/useCaseWorkspace';
 import { useCaseEvidence } from './workspace/useCaseEvidence';
 import { readSettingsBundle, useAppSettings } from './workspace/useAppSettings';
@@ -30,6 +30,7 @@ import { createBlankCase, DEFAULT_REPORT_CONFIG, SAMPLE_CASES } from './data/see
 import { appendChatQuote } from './utils/chatComposer';
 import { findJumpTargetElement } from './utils/jumpConnector';
 import { captureSelectionOffsets, captureWritingAnchor } from './utils/writingNotes';
+import { visibleChatAppliedChange } from './workspace/ai/chatContext';
 import { useTransientValue } from './workspace/useTransientValue';
 import './styles/app.css';
 import './styles/chat.css';
@@ -156,12 +157,14 @@ export const App: React.FC = () => {
     start?: number;
     end?: number;
   } | null>(null);
+  const [pendingSelectionContext, setPendingSelectionContext] = useState<import('./types/adr').ChatSelectionContext | null>(null);
 
   const composerRef = useRef<HTMLDivElement | null>(null);
   const patientTableRef = useRef<HTMLTableElement>(null);
   const patientSetPanelRef = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
+  useEffect(() => {
     curCaseIdRef.current = curCase.id;
+    setPendingSelectionContext(null);
   }, [curCase.id]);
   useEffect(() => {
     setPatientSetTrigger(null);
@@ -672,20 +675,25 @@ export const App: React.FC = () => {
     mentionedDrugs: [],
     mentionedConditions: [],
   });
-  structuredChatContextRef.current = {
-    ...(selectionQuote?.caseId === curCase.id
+  const visibleAppliedChange = visibleChatAppliedChange(lastAppliedChange, {
+    caseId: curCase.id,
+    threadId: activeThreadId,
+  });
+  const visibleSelection = pendingSelectionContext?.caseId === curCase.id
+    ? pendingSelectionContext
+    : selectionQuote?.caseId === curCase.id
       ? {
-          selection: {
-            caseId: selectionQuote.caseId,
-            text: selectionQuote.text,
-            source: selectionQuote.source || 'detail',
-            start: selectionQuote.start,
-            end: selectionQuote.end,
-            capturedAt: new Date().toISOString(),
-          },
+          caseId: selectionQuote.caseId,
+          text: selectionQuote.text,
+          source: selectionQuote.source || 'detail',
+          start: selectionQuote.start,
+          end: selectionQuote.end,
+          capturedAt: new Date().toISOString(),
         }
-      : {}),
-    ...(lastAppliedChange ? { lastAppliedChange } : {}),
+      : undefined;
+  structuredChatContextRef.current = {
+    ...(visibleSelection ? { selection: visibleSelection } : {}),
+    ...(visibleAppliedChange ? { lastAppliedChange: visibleAppliedChange } : {}),
     mentionedDrugs: [
       ...curCase.suspectRows.map((row) => row.drug.trim()),
       ...curCase.concomRows.map((row) => row.drug.trim()),
@@ -1013,7 +1021,11 @@ export const App: React.FC = () => {
           onRefreshProviders={refreshProviders}
           workspacePath={workspacePath}
           composerRef={composerRef}
-          onSend={handleSendChat}
+          onSend={(text, attachments, images, texts, options) => {
+            setPendingSelectionContext(null);
+            setSelectionQuote(null);
+            return handleSendChat(text, attachments, images, texts, options);
+          }}
           onResolveChoice={handleResolveChatChoice}
           onJumpToField={handleJumpToField}
           onRetryLiterature={handleRetryFailedLiterature}
@@ -1340,6 +1352,14 @@ export const App: React.FC = () => {
                 if (composerRef.current) {
                   appendChatQuote(composerRef.current, selectionQuote.text);
                 }
+                setPendingSelectionContext({
+                  caseId: selectionQuote.caseId,
+                  text: selectionQuote.text,
+                  source: selectionQuote.source || 'detail',
+                  start: selectionQuote.start,
+                  end: selectionQuote.end,
+                  capturedAt: new Date().toISOString(),
+                });
                 setSelectionQuote(null);
               }}
             >

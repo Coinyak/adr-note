@@ -11,6 +11,15 @@ export const RULE_PRECEDENCE = [
 
 export type RuleApplicationScope = (typeof RULE_PRECEDENCE)[number];
 
+/** User-facing names; internal enum values stay in stored data and prompts. */
+export const RULE_SCOPE_LABELS: Record<RuleApplicationScope | 'case', string> = {
+  clinical_facts: '임상 사실 보존',
+  safety_engine: '안전성/규칙 엔진',
+  profile: '문서별 규칙',
+  case: '이번 보고서 규칙',
+  global: '공통 규칙',
+};
+
 export interface AppliedRuleStatus {
   id: string;
   text: string;
@@ -44,9 +53,20 @@ export interface RuleApplicationPlan {
 }
 
 const MAX_OPTIONS_RE = /(?:\d+\s*(?:문장|자)|한\s*문단|간결|짧게|분량|길이)/;
-const MIN_OPTIONS_RE = /(?:상세|충분|길게|자세|풍부|늘려|줄\s*바꿈)/;
+// "충분한 근거를 검토한 뒤 간결하게" is evidence guidance, not a request for a
+// longer document. Only treat explicit length language as a minimum.
+const MIN_OPTIONS_RE = /(?:상세|길게|자세|풍부|늘려|줄\s*바꿈|충분(?:한|히)\s*(?:설명|분량|서술|길이|문장))/;
 const TONE_POLITE_RE = /(?:존댓말|정중|높임|습니다체|합니다체)/;
 const TONE_CONCISE_RE = /(?:간결체|보고체|평서체|한다체|반말|개조식)/;
+
+function lengthDirection(text: string): 'max' | 'min' | 'mixed' | null {
+  const max = MAX_OPTIONS_RE.test(text);
+  const min = MIN_OPTIONS_RE.test(text);
+  if (max && min) return 'mixed';
+  if (max) return 'max';
+  if (min) return 'min';
+  return null;
+}
 
 function clean(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
@@ -62,9 +82,13 @@ function conflictKey(a: string, b: string): [string, string] {
 
 function textConflict(a: string, b: string): boolean {
   if (!a || !b) return false;
+  const aLength = lengthDirection(a);
+  const bLength = lengthDirection(b);
+  // Two rules that both mention a length bound agree even if one also asks for
+  // sufficient evidence; only a pure maximum vs a pure minimum conflict.
   const lengthConflict =
-    (MAX_OPTIONS_RE.test(a) && MIN_OPTIONS_RE.test(b)) ||
-    (MAX_OPTIONS_RE.test(b) && MIN_OPTIONS_RE.test(a));
+    (aLength === 'max' && bLength === 'min') ||
+    (aLength === 'min' && bLength === 'max');
   const toneConflict =
     (TONE_POLITE_RE.test(a) && TONE_CONCISE_RE.test(b)) ||
     (TONE_POLITE_RE.test(b) && TONE_CONCISE_RE.test(a));
@@ -193,7 +217,7 @@ export function analyzeRuleApplicationPlan(params: {
           higherScope: higher,
           lowerScope: lower,
           ruleIds: conflictKey(high.id, low.id),
-          reason: `${higher} 규칙을 우선하고 ${lower} 규칙은 충돌 항목에 적용하지 않습니다.`,
+          reason: `${RULE_SCOPE_LABELS[higher]} 규칙을 우선하고 ${RULE_SCOPE_LABELS[lower]} 규칙은 충돌 항목에 적용하지 않습니다.`,
         });
       });
     });
@@ -204,11 +228,32 @@ export function analyzeRuleApplicationPlan(params: {
   compare('clinical_facts', 'profile', applied.filter((item) => item.scope === 'clinical_facts'), applied.filter((item) => item.scope === 'profile'));
   compare('clinical_facts', 'global', applied.filter((item) => item.scope === 'clinical_facts'), applied.filter((item) => item.scope === 'global'));
 
+  // A conflict must remove the lower rule from the active instruction list.
+  // Leaving it in both "applied" and "not applied" would send the model the
+  // exact instruction the UI says was outranked.
+  const conflictingLowerIds = new Set<string>();
+  for (const conflict of conflicts) {
+    const lowerRule = applied.find(
+      (item) => item.scope === conflict.lowerScope && conflict.ruleIds.includes(item.id),
+    );
+    if (!lowerRule || conflictingLowerIds.has(lowerRule.id)) continue;
+    conflictingLowerIds.add(lowerRule.id);
+    if (!notApplied.some((item) => item.id === lowerRule.id)) {
+      notApplied.push({
+        id: lowerRule.id,
+        text: lowerRule.text,
+        scope: lowerRule.scope === 'profile' ? 'profile' : 'global',
+        reason: `상위 ${RULE_SCOPE_LABELS[conflict.higherScope]} 규칙과 충돌 · ${RULE_SCOPE_LABELS[conflict.higherScope]} 규칙을 우선함`,
+      });
+    }
+  }
+  const effectiveApplied = applied.filter((item) => !conflictingLowerIds.has(item.id));
+
   const modelContextLines = [
     '[규칙 적용 우선순위]',
     ...RULE_PRECEDENCE.map((scope, index) => `${index + 1}. ${scope}`),
     '[적용할 규칙]',
-    ...applied.map((item) => `- [${item.scope}] ${item.text}`),
+    ...effectiveApplied.map((item) => `- [${item.scope}] ${item.text}`),
     ...(notApplied.length > 0
       ? ['[적용하지 않는 규칙]', ...notApplied.map((item) => `- [${item.scope}] ${item.text} — ${item.reason}`)]
       : []),
@@ -219,7 +264,7 @@ export function analyzeRuleApplicationPlan(params: {
 
   return {
     priority: RULE_PRECEDENCE,
-    applied,
+    applied: effectiveApplied,
     notApplied,
     conflicts,
     modelContextLines,

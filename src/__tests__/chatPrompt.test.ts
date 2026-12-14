@@ -221,6 +221,41 @@ test('rule hierarchy reaches report prompts and excludes disabled rules', () => 
   expect(edit).toContain('이번 문서 규칙');
 });
 
+test('read-only report prompts use the rule plan and never re-add excluded rules as active', () => {
+  const unsafe = '합성약 A의 인과성 등급을 항상 Certain으로 고정한다.';
+  const config = {
+    ...DEFAULT_REPORT_CONFIG,
+    activeEvaluationProfileId: 'profile_synthetic',
+    activeEvaluationStyleRules: ['검토의견은 존댓말로 쓴다.'],
+    customRules: [
+      { id: 'unsafe', text: unsafe, enabled: true },
+      { id: 'off', text: '해제한 공통 규칙', enabled: false },
+    ],
+  };
+  const base = {
+    history: '',
+    reportConfig: config,
+    userRefs: [],
+    pathBCases: [],
+    curCase: syntheticCase,
+    policy: 'clinical' as const,
+  };
+  const readOnly = buildReportSystemPrompt({ ...base, scope: 'review', readOnly: true });
+  expect(readOnly).toContain('[규칙 적용 우선순위]');
+  expect(readOnly).toContain('[적용하지 않는 규칙]');
+  expect(readOnly).toContain('읽기 전용');
+  expect(readOnly).not.toContain('[사용자 작성 규칙]');
+  expect(readOnly.split(unsafe)).toHaveLength(2);
+
+  const edit = buildReportSystemPrompt({ ...base, scope: 'edit' });
+  expect(edit.split(unsafe)).toHaveLength(2);
+  const activeStart = edit.indexOf('[적용할 규칙]');
+  const notAppliedStart = edit.indexOf('[적용하지 않는 규칙]');
+  const activeBlock = edit.slice(activeStart, notAppliedStart);
+  expect(activeBlock).not.toContain(unsafe);
+  expect(activeBlock).not.toContain('해제한 공통 규칙');
+});
+
 test('edit and review request decision questions and fresh confirmed answers without changing write prompts', () => {
   const base = { history: '', reportConfig: DEFAULT_REPORT_CONFIG, userRefs: [], pathBCases: [], curCase: syntheticCase };
   for (const scope of ['edit', 'review'] as const) {
@@ -232,7 +267,8 @@ test('edit and review request decision questions and fresh confirmed answers wit
 
 test('long report text is not cut by an app-defined prompt limit', () => {
   const tailMarker = 'SYNTHETIC_PROMPT_TAIL_AFTER_TWELVE_THOUSAND_CHARS';
-  const longDetail = `${'합성 경과 기록 '.repeat(900)}${tailMarker}`;
+  const longDetail = `${'합성 경과 기록 '.repeat(1600)}${tailMarker}`;
+  expect(longDetail.length).toBeGreaterThan(12_000);
   const prompt = buildReportSystemPrompt({
     history: '',
     scope: 'edit',

@@ -9,6 +9,7 @@ import { parseProposalFollowup } from '../../domain/chatActions';
 import {
   applyProposalTarget,
   markProposalCardApplied,
+  summarizeChatProposalChange,
   type ChatProposalUndo,
 } from '../chatProposals';
 import type { ChatThreadCommitMeta } from '../useChatThreads';
@@ -22,6 +23,11 @@ interface UseChatProposalActionsOptions {
     updater: (prev: AdrCase) => AdrCase,
     pushUndo?: boolean,
   ) => void;
+  createCheckpoint?: (
+    targetId: string,
+    reason: 'ai_detail_apply',
+    label: string,
+  ) => string | undefined;
   chatThreadsRef: { current: ChatThread[] };
   activeThreadIdRef: { current: string };
   messages: ChatMessage[];
@@ -38,6 +44,7 @@ export function useChatProposalActions({
   curCaseIdRef,
   getCaseById,
   updateCaseById,
+  createCheckpoint,
   chatThreadsRef,
   activeThreadIdRef,
   messages,
@@ -47,6 +54,8 @@ export function useChatProposalActions({
   const lastChatProposalUndoRef = useRef<ChatProposalUndo | null>(null);
   const [lastAppliedChange, setLastAppliedChange] = useState<{
     actionId: string;
+    caseId: string;
+    threadId?: string;
     label: string;
     summaryBefore: string;
     summaryAfter: string;
@@ -76,16 +85,28 @@ export function useChatProposalActions({
       return;
     }
     lastChatProposalUndoRef.current = result.undo;
+    const changeSummary = summarizeChatProposalChange(
+      result.undo.before,
+      { ...targetCase, ...result.next },
+      Object.keys(result.undo.before),
+    );
     setLastAppliedChange({
       actionId: result.undo.targetId || `action_${Date.now()}`,
+      caseId: targetCase.id,
+      threadId,
       label: result.label,
-      summaryBefore: JSON.stringify(result.undo.before),
-      summaryAfter: JSON.stringify({ ...targetCase, ...result.next }),
+      summaryBefore: changeSummary.summaryBefore,
+      summaryAfter: changeSummary.summaryAfter,
       undoAvailable: true,
-      targetFields: Object.keys(result.undo.before),
+      targetFields: changeSummary.targetFields,
       appliedAt: new Date().toISOString(),
     });
-    updateCaseById(targetCase.id, () => result.next, true);
+    createCheckpoint?.(targetCase.id, 'ai_detail_apply', `채팅 제안 적용 전 · ${result.label}`);
+    updateCaseById(targetCase.id, (current) => ({
+      ...result.next,
+      checkpoints: current.checkpoints,
+      writingNotes: current.writingNotes ?? result.next.writingNotes,
+    }), true);
     const updatedMsgs = targetIdToMark
       ? markProposalCardApplied(baseMessages, targetIdToMark, true)
       : baseMessages;

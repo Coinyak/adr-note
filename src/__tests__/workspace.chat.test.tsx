@@ -399,6 +399,49 @@ test('chat request receives selected text, prior AI change, current tables, and 
     }
   });
 
+test('채팅에 추가 keeps the structured selection until send and clears it afterwards', async () => {
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: { reply: '선택 범위를 확인했습니다.', providerUsed: 'test', phiMasked: true },
+    });
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+      const editor = container.querySelector<HTMLDivElement>('[data-asec="detail"] .a4-editor')!;
+      editor.textContent = '합성약 A 투여 후 발진.';
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+      const textNode = editor.firstChild!;
+      const range = document.createRange();
+      range.setStart(textNode, 0);
+      range.setEnd(textNode, 7);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      const rect = { x: 10, y: 10, width: 10, height: 20, top: 10, right: 20, bottom: 30, left: 10, toJSON: () => ({}) } as DOMRect;
+      range.getBoundingClientRect = () => rect;
+      await act(async () => {
+        document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      });
+      fireEvent.click(screen.getByRole('button', { name: '채팅에 추가' }));
+
+      const chat = screen.getByRole('complementary', { name: 'AI 도우미' });
+      expect(within(chat).getByText(/선택 영역 7자/)).toBeInTheDocument();
+      const composer = container.querySelector('#chatInput')!;
+      composer.textContent = '이 부분만 다시 봐줘';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      expect(send.mock.calls[0][0].systemPrompt).toContain('선택 영역(detail): 합성약 A');
+      await waitFor(() => {
+        const composerSummary = chat.querySelector('.composer-context-summary');
+        expect(composerSummary?.textContent || '').not.toContain('선택 영역');
+      });
+    } finally {
+      send.mockRestore();
+    }
+  });
+
 test('applies custom natural-language rules live in report config modal', async () => {
     await act(async () => { render(<App />); });
     loadSamplesAndOpenFirstFromHome();
