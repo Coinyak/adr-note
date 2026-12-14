@@ -105,4 +105,3 @@ export const CHAT_MEDDRA_SYNONYM_GROUPS: readonly (readonly string[])[] = [
 export const CHAT_MEDDRA_PREFERRED_OVER_LITERAL: Record<string, readonly string[]> = {
   당뇨: ['당뇨병', 'diabetesmellitus'],
 };
-
