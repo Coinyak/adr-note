@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { auditCitationsSafe } from '../../services/tauri/literature';
+import { formatMeddraMappingProgress, runCitationAudit } from './reviewProgress';
 import type { LlmAttemptInfo } from '../../services/tauri/ai';
 import type {
   AdrCase,
@@ -25,8 +26,6 @@ import { buildReportSystemPrompt, getPromptTruncationNotice, reasoningEffortNote
 import {
   buildLiteratureTargetKey,
   collectCaseLiteratureTargets,
-  collectCitationExpectedTerms,
-  hasCitationIdentifier,
 } from '../../utils/drugQuery';
 import { collectPatientNames, collectStructuredPhiTerms } from '../../utils/phiMask';
 import { buildLocalProseOpinion } from '../../utils/ruleEngine';
@@ -415,15 +414,8 @@ export function useReviewWorkflow({
         );
         if (signal.aborted) return abortedResult();
         if (!isLatestReviewRequest()) return supersededResult();
-        if (meddraMap.size > 0) {
-          const matchedPreview = Array.from(meddraMap.entries())
-            .slice(0, 3)
-            .map(([term, hit]) => `${term} → ${hit.term} (${hit.code})`)
-            .join(', ');
-          if (matchedPreview) {
-            reportProgress(`MedDRA 매핑 · ${matchedPreview}`);
-          }
-        }
+        const meddraProgress = formatMeddraMappingProgress(meddraMap);
+        if (meddraProgress) reportProgress(meddraProgress);
         working = enrichCaseMeddra(working, meddraMap);
       }
 
@@ -495,17 +487,12 @@ export function useReviewWorkflow({
         }
       }
 
-      const auditText = [working.opinion, working.detail].filter(Boolean).join('\n');
-      if (hasCitationIdentifier(auditText)) {
-        reportProgress('인용 문헌 실존 여부 확인 중');
-        const audits = await auditCitationsSafe(auditText, collectCitationExpectedTerms(working)).catch(() => null);
-        if (signal.aborted) return abortedResult();
-        if (!isLatestReviewRequest()) return supersededResult();
-        if (audits) {
-          working = { ...working, citationAudits: audits };
-          reportProgress(`인용 감사 완료 · ${audits.length}건 확인`);
-        }
-      } else if (working.citationAudits?.length) {
+      const citationAudit = await runCitationAudit({ caseItem: working, audit: auditCitationsSafe, reportProgress });
+      if (signal.aborted) return abortedResult();
+      if (!isLatestReviewRequest()) return supersededResult();
+      if (citationAudit.audits) {
+        working = { ...working, citationAudits: citationAudit.audits };
+      } else if (!citationAudit.audited && working.citationAudits?.length) {
         working = { ...working, citationAudits: undefined };
       }
 

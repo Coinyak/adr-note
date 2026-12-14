@@ -60,6 +60,24 @@ export function selectCompletedMascotWork(
   return completed[`thread:${threadId}`] ?? completed[`case:${caseId}`];
 }
 
+export function selectVisibleMascotWork(
+  pending: readonly PendingMascotWork[],
+  completed: CompletedMascotLines,
+  activeThreadId: string,
+  caseId: string,
+) {
+  const visibleWork = pending.reduce<PendingMascotWork | undefined>((current, work) => {
+    const visible = 'threadId' in work ? work.threadId === activeThreadId : work.caseId === caseId;
+    return visible ? work : current;
+  }, undefined);
+  const completedWork = selectCompletedMascotWork(completed, activeThreadId, caseId);
+  return {
+    visibleWork,
+    activityLines: visibleWork ? visibleWork.lines : completedWork?.lines,
+    completedWork: visibleWork ? undefined : completedWork,
+  };
+}
+
 export function useMascotWorkState({
   chatScope,
   llmConfig,

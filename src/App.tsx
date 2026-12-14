@@ -11,7 +11,7 @@ import { useCaseWorkspace } from './workspace/useCaseWorkspace';
 import { useCaseEvidence } from './workspace/useCaseEvidence';
 import { readSettingsBundle, useAppSettings } from './workspace/useAppSettings';
 import { useOpinionStyleRules } from './workspace/useOpinionStyleRules';
-import { useAiWorkflow, type PendingMascotWork } from './workspace/useAiWorkflow';
+import { useAiWorkflow } from './workspace/useAiWorkflow';
 import { usePhiGate } from './workspace/usePhiGate';
 import { applyCaseCausalityFromFacts as evaluateCaseCausalityFromFacts } from './workspace/caseCausality';
 import { drugNameMatches } from './workspace/pairEvaluation';
@@ -30,7 +30,7 @@ import { createBlankCase, DEFAULT_REPORT_CONFIG, SAMPLE_CASES } from './data/see
 import { appendChatQuote } from './utils/chatComposer';
 import { findJumpTargetElement } from './utils/jumpConnector';
 import { captureWritingAnchor } from './utils/writingNotes';
-import { selectCompletedMascotWork } from './workspace/ai/useMascotWorkState';
+import { selectVisibleMascotWork } from './workspace/ai/useMascotWorkState';
 import { useTransientValue } from './workspace/useTransientValue';
 import './styles/app.css';
 import './styles/chat.css';
@@ -635,12 +635,7 @@ export const App: React.FC = () => {
     showToast,
   });
 
-  const visibleMascotWork = pendingMascotWork.reduce<PendingMascotWork | undefined>((current, work) => {
-    const visible = 'threadId' in work ? work.threadId === activeThreadId : work.caseId === curCase.id;
-    return visible ? work : current;
-  }, undefined);
-
-  const visibleCompletedWork = selectCompletedMascotWork(completedMascotLines, activeThreadId, curCase.id);
+  const { visibleWork: visibleMascotWork, activityLines, completedWork } = selectVisibleMascotWork(pendingMascotWork, completedMascotLines, activeThreadId, curCase.id);
 
   const handleUndoDetailProposal = (proposalId: string) => {
     updateCurCase((p) => {
@@ -947,8 +942,8 @@ export const App: React.FC = () => {
           onResize={chatOpen ? setChatWidth : undefined}
           activity={visibleMascotWork?.activity}
           activityStartedAt={visibleMascotWork?.startedAt}
-          activityLines={visibleMascotWork ? visibleMascotWork.lines : visibleCompletedWork?.lines}
-          completedWork={visibleMascotWork ? undefined : visibleCompletedWork}
+          activityLines={activityLines}
+          completedWork={completedWork}
           activityError={reviewError}
           onCancel={() => {
             cancelAllWork();

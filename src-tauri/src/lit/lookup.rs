@@ -562,14 +562,7 @@ pub async fn fetch_live_literature(
                 }
             }
         }
-        if pmids.is_empty() {
-            return Vec::new();
-        }
-        for pmid in pmids.iter().take(3) {
-            report(format!(
-                "PubMed 문헌 발견 · PMID {pmid} · https://pubmed.ncbi.nlm.nih.gov/{pmid}/"
-            ));
-        }
+        if !super::progress::report_pubmed_found(&report, &pmids) { return Vec::new(); }
         let ids_joined = pmids.join(",");
         let esum_url = format!(
             "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&id={ids_joined}&retmode=json{ncbi_key_param}"

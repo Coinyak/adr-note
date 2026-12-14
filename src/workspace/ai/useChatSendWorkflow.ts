@@ -18,6 +18,7 @@ import type {
   WritingSettings,
 } from '../../types/adr';
 import type { WritingDraftResult } from '../../utils/a4Writing';
+import { resolveChatMeddraFollowUp } from './chatMeddraRouting';
 import {
   buildAmbiguousChatChoice,
   isMeddraLookupRequest,
@@ -26,7 +27,6 @@ import {
   parseChatRuleCommand,
   parseInProgressScopeNarrow,
   resolveLocalChatAction,
-  resolveMeddraFollowUp,
 } from '../../domain/chatActions';
 import { parseAdrUpdateResponse } from '../../domain/adrUpdate';
 import {
@@ -549,15 +549,11 @@ export function useChatSendWorkflow({
       return;
     }
 
-    const meddraFollowUp =
-      attachments.length === 0 && imagesBase64.length === 0
-        ? resolveMeddraFollowUp(text, currentMessages, {
-            sameCase:
-              Boolean(selectedThread?.caseId && selectedThread.caseId === targetCaseId) &&
-              historyPlan.kind === 'existing',
-            edited: Boolean(options?.editedMessageId),
-          })
-        : null;
+    const meddraFollowUp = resolveChatMeddraFollowUp({
+      text, messages: currentMessages, selectedThreadCaseId: selectedThread?.caseId, targetCaseId,
+      existingHistory: historyPlan.kind === 'existing', edited: Boolean(options?.editedMessageId),
+      hasAttachments: attachments.length > 0 || imagesBase64.length > 0,
+    });
     if (meddraFollowUp?.kind === 'explain') {
       appendReplyToThread(threadId, afterUser, {
         id: `meddra_explain_${crypto.randomUUID()}`,
@@ -746,10 +742,7 @@ export function useChatSendWorkflow({
       const fullUserPrompt = `${text}${attachedBlock}`;
 
       if (intent === 'report' && effectiveScope === 'edit' && !readOnlyRequest) {
-        const res = await runEditProofread(fullUserPrompt, controller.signal, {
-          expectedThreadId: threadId,
-          controller,
-        });
+        const res = await runEditProofread(fullUserPrompt, controller.signal, { expectedThreadId: threadId, controller });
         if (
           res.superseded ||
           !isLatestScopedRequest({

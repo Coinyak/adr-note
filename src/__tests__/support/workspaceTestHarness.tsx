@@ -2,6 +2,13 @@ import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, vi } from 'vitest';
 import type { EvaluationProfile } from '../../types/adr';
 
+export async function flushChatSend() {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
 export function getMascotStatus() {
   return document.querySelector('.chat-mascot-status') as HTMLElement;
 }
