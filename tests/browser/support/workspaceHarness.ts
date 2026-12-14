@@ -93,7 +93,7 @@ export async function prepare(page: Page) {
   return unexpected;
 }
 
-async function seedSyntheticCase(page: Page, payload: ReturnType<typeof createBlankCase>) {
+export async function seedSyntheticCase(page: Page, payload: ReturnType<typeof createBlankCase>) {
   await page.evaluate((value) => {
     localStorage.setItem(`adr_browser_case_${value.id}`, JSON.stringify(value));
   }, payload);
