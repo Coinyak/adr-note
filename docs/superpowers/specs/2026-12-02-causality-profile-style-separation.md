@@ -22,7 +22,7 @@
 ## 2. 1단계 설계 (임상 계산 · 입력 · 프로필 · 파서)
 
 ### 2-1. 중단(Dechallenge)과 호전(Improvement) 3상태 분리 및 Rust/TS 점수 일치
-- **문제**: 기존 [evalChecklist.ts](../../../src/utils/evalChecklist.ts)는 약물 중단(`투여중지`/`용량감소` 등)만 확인되면 이상반응 회복 여부(`outcome`)가 `'모름'`이거나 비어 있어도 `dechallengeImproved: true`로 처리해 WHO-UMC `Probable`, 한국형 `+3`, Naranjo `+1`을 부여했다. 또한 TS 로컬 대체 계산([App.tsx](../../../src/App.tsx)의 `evaluateFactsLocalFallback`)이 `dechallengeImproved === false`일 때 한국형 `-2`점을 반영하지 않았다.
+- **문제**: 기존 [evalChecklist.ts](../../../src/domain/evalChecklist.ts)는 약물 중단(`투여중지`/`용량감소` 등)만 확인되면 이상반응 회복 여부(`outcome`)가 `'모름'`이거나 비어 있어도 `dechallengeImproved: true`로 처리해 WHO-UMC `Probable`, 한국형 `+3`, Naranjo `+1`을 부여했다. 또한 TS 로컬 대체 계산([App.tsx](../../../src/App.tsx)의 `evaluateFactsLocalFallback`)이 `dechallengeImproved === false`일 때 한국형 `-2`점을 반영하지 않았다.
 - **설계**:
   1. `deriveDechallengeImproved(hasStopped, outcome, detail)`를 3상태(`true | false | null`)로 분리한다.
      - `hasStopped === false` → `null`
@@ -32,7 +32,7 @@
      - `outcome`이 `'후유증 남음'`·`'사망'` → `null`
      - `outcome`이 빈 문자열일 때는 `detail`의 중단 후 호전/비호전/미상 문구만 보수적으로 판별하고, 근거가 없으면 `null`을 반환한다.
   2. `action === '알 수 없음'`일 때는 본문의 일반 `'중단'` 단어만으로 `hasStopped = true`를 추정하지 않는다.
-  3. `evaluateFactsLocalFallback`을 [evalChecklist.ts](../../../src/utils/evalChecklist.ts)로 단일화하고 `buildDefaultKorItems` / `buildDefaultNaranjoItems` 합계를 그대로 사용해 Rust [causality.rs](../../../src-tauri/src/clinical/causality.rs)와 100% 일치시킨다(`dechallengeImproved === false` → 한국형 `-2`, `null` → `0`, `true` → `+3`; WHO-UMC는 `true`일 때만 `Probable` 이상 가능, `false`/`null`은 `Possible`).
+  3. `evaluateFactsLocalFallback`을 [evalChecklist.ts](../../../src/domain/evalChecklist.ts)로 단일화하고 `buildDefaultKorItems` / `buildDefaultNaranjoItems` 합계를 그대로 사용해 Rust [causality.rs](../../../src-tauri/src/clinical/causality.rs)와 100% 일치시킨다(`dechallengeImproved === false` → 한국형 `-2`, `null` → `0`, `true` → `+3`; WHO-UMC는 `true`일 때만 `Probable` 이상 가능, `false`/`null`은 `Possible`).
   4. WHO-UMC 세부 항목(`buildDefaultWhoChecks`)에서도 `dechallengeImproved === false`이면 `['no', '투여 중단 후 호전 없음 확인']`으로 표시한다.
 
 ### 2-2. 리뷰 입력 12,000자 통일, 단일 전송, 절단 범위 안내
@@ -54,7 +54,7 @@
     - 목록의 **`적용`** 버튼도 `profileId`, `profileName`, `criteria`를 함께 넘겨 동일 경로로 동기화한다.
 
 ### 2-4. 로컬 검토의견 ‘핵심만’ 판정 문장 보존 및 코드 펜스 복구
-- **문제**: [ruleEngine.ts](../../../src/utils/ruleEngine.ts)의 `shortSummary`가 `segs.slice(0, 2)`로 앞 2문장만 남겨 마지막 인과성 등급 문장을 잘랐다. 또한 [adrUpdate.ts](../../../src/utils/adrUpdate.ts)의 `parseAdrUpdateResponse`가 닫는 펜스(```` ``` ````) 오타 시 유효한 JSON 전체를 버렸다.
+- **문제**: [ruleEngine.ts](../../../src/utils/ruleEngine.ts)의 `shortSummary`가 `segs.slice(0, 2)`로 앞 2문장만 남겨 마지막 인과성 등급 문장을 잘랐다. 또한 [adrUpdate.ts](../../../src/domain/adrUpdate.ts)의 `parseAdrUpdateResponse`가 닫는 펜스(```` ``` ````) 오타 시 유효한 JSON 전체를 버렸다.
 - **설계**:
   - `shortSummary`가 활성화되고 문장 조각이 3개 이상이면 첫 문장과 마지막(판정) 문장(`[segs[0], segs[segs.length - 1]]`)을 유지한다.
   - `parseAdrUpdateResponse`는 정규 펜스 매칭 실패 시 여는 펜스(```` ```adr-update ```` / ```` ```json ````) 뒤 첫 `{`부터 문자열·이스케이프 상태를 추적하는 균형 중괄호 스캐너로 JSON을 복구한다.

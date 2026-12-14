@@ -1,10 +1,17 @@
-import { describe, expect, test } from 'vitest';
-import type { ParseAdrUpdateResult } from '../utils/adrUpdate';
-import { prepareChatReport } from '../workspace/chatReport';
+import { act, cleanup, renderHook } from '@testing-library/react';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import type { ParseAdrUpdateResult } from '../domain/adrUpdate';
+import { DEFAULT_WRITING_SETTINGS } from '../utils/a4Writing';
 import { applyReviewResponse } from '../workspace/reviewResult';
+import { useAiWorkflow } from '../workspace/useAiWorkflow';
 import { buildPairEvalsForCase, drugNameMatches } from '../workspace/pairEvaluation';
-import { createBlankCase } from '../data/seedCases';
-import type { AdrCase, AdrRow, ConcomRow, PairEval, SuspectRow } from '../types/adr';
+import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
+import type { AdrCase, AdrRow, ChatThread, ConcomRow, LlmConfig, PairEval, SuspectRow } from '../types/adr';
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 function adrRow(over: Partial<AdrRow>): AdrRow {
   return {
@@ -431,7 +438,7 @@ test.each(['review', 'chat'] as const)('%s keeps the manual checklist for the ma
   const base = createBlankCase();
   const locked = { label: '1. 시간적 선후관계', state: 'no' as const, score: -3, note: '수동 근거', locked: true };
   const aiPair = {
-    drug: '합성약 A', term: '발진', who: '', kor: '15점 (Certain)', naranjo: '', ctcae: '', sae: '', outcome: '',
+    drug: '합성약 A', term: '발진', who: 'Probable (상당히 확실함)', kor: '15점 (Certain)', naranjo: '7점 (Probable)', ctcae: 'Grade 2', sae: '비중대', outcome: '회복됨',
   };
   const source: AdrCase = {
     ...base,
@@ -440,15 +447,91 @@ test.each(['review', 'chat'] as const)('%s keeps the manual checklist for the ma
     adrRows: [adrRow({ term: '발진', startDate: '2026-11-02' })],
     evalSummary: {
       ...base.evalSummary,
-      pairEvals: [{ ...aiPair, id: 'old_pair', korItems: [locked] }],
+      pairEvals: [{ ...aiPair, id: 'old_pair', who: 'Possible (가능함)', kor: '5점 (Possible)', naranjo: '', ctcae: '', korItems: [locked] }],
     },
   };
   const response: Extract<ParseAdrUpdateResult, { ok: true }> = {
     ok: true, data: { causality: { pairs: [aiPair] } }, cleanReply: '', warnings: [],
   };
-  const { working } = flow === 'review'
-    ? applyReviewResponse(source, response)
-    : prepareChatReport(source, 'review', response);
+  let working: AdrCase;
+  if (flow === 'review') {
+    working = applyReviewResponse(source, response).working;
+  } else {
+    let captured: AdrCase | undefined;
+    const thread: ChatThread = {
+      id: 'thread_pair_lock',
+      caseId: source.id,
+      title: '합성 대화',
+      updatedAt: '2026-12-05',
+      messages: [],
+    };
+    const llmConfig: LlmConfig = {
+      provider: 'auto',
+      model: '',
+      ollamaLocalUrl: 'http://127.0.0.1:11434',
+      ollamaCloudUrl: 'https://ollama.com',
+      customBaseUrl: '',
+      maskPhiForCloud: true,
+      confirmPhiBeforeSend: false,
+      enabledProviders: [],
+      visibleModels: {},
+      reasoningEffort: 'auto',
+    };
+    const { result } = renderHook(() => useAiWorkflow({
+      curCase: source,
+      curCaseIdRef: { current: source.id },
+      getCaseById: (id) => (id === source.id ? source : undefined),
+      updateCaseById: vi.fn(),
+      policy: 'clinical',
+      reportConfig: DEFAULT_REPORT_CONFIG,
+      userRefs: [],
+      pathBCases: [],
+      customDict: [],
+      llmConfig,
+      providerStatuses: [],
+      latestSettingsRef: { current: { writingSettings: DEFAULT_WRITING_SETTINGS, reportConfig: DEFAULT_REPORT_CONFIG } },
+      writingSettings: DEFAULT_WRITING_SETTINGS,
+      fetchEvidenceForCase: vi.fn(async () => ({ items: [], caseId: source.id, requestId: 0, queriedKeys: [], failedTargets: [] })),
+      isLatestEvidenceRequest: () => true,
+      chatThreadsRef: { current: [thread] },
+      activeThreadIdRef: { current: thread.id },
+      messages: [],
+      commitMessagesToThread: vi.fn(),
+      activateThread: vi.fn(),
+      pendingChoicePayloadsRef: { current: new Map() },
+      reportScopedRulesRef: { current: {} },
+      setReportScopedRules: vi.fn(),
+      callAiWithAdrJsonRetry: vi.fn(async () => ({
+        live: { ok: true, data: { reply: '검토 완료', providerUsed: 'stub', phiMasked: false } } as never,
+        parsed: response,
+      })),
+      sendChatRequest: vi.fn(async () => null),
+      requestPhiConfirmationIfNeeded: vi.fn(async () => ({ proceed: true, extraMaskTerms: [] })),
+      evaluationWorkSeq: { current: 0 },
+      trackBackgroundWork: async (work) => work(),
+      applyCaseCausalityFromFacts: async (target) => {
+        captured = target;
+        return target;
+      },
+      curStep: 3,
+      chatScope: 'review',
+      changeStep: vi.fn(),
+      setPendingStepConfirm: vi.fn(),
+      updateReportConfig: vi.fn(),
+      showToast: vi.fn(),
+    }));
+    await act(async () => {
+      await result.current.handleSendChat('보고서를 검토해 주세요', []);
+    });
+    expect(captured).toBeDefined();
+    working = captured!;
+  }
+  const mergedAiPair = working.evalSummary.pairEvals?.find((item) => item.drug === '합성약 A' && item.term === '발진');
+  expect(mergedAiPair).toMatchObject({
+    ctcae: 'Grade 2',
+    naranjo: '7점 (Probable)',
+    korItems: [locked],
+  });
   const [pair] = await buildPairEvalsForCase(working, 'clinical', working.evalSummary.pairEvals);
   expect(pair.korItems?.[0]).toMatchObject(locked);
   expect(pair.kor).toContain(`${pair.korItems?.reduce((sum, item) => sum + item.score, 0)}점`);

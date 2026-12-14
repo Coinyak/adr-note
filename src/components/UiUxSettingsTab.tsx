@@ -3,7 +3,6 @@ import type { DeskTheme, UiSettings } from '../types/adr';
 import {
   AI_AURA_INTENSITY_OPTIONS,
   AI_AURA_STYLE_OPTIONS,
-  DESK_THEME_OPTIONS,
   createAuraPools,
   getCanvas2dContext,
   renderAuraFrame,
@@ -15,8 +14,8 @@ import './UiUxSettingsTab.css';
 interface UiUxSettingsTabProps {
   uiSettings: UiSettings;
   onChangeUiSettings: (next: UiSettings) => void;
-  theme: DeskTheme;
-  onChangeTheme: (next: DeskTheme) => void;
+  theme?: DeskTheme;
+  onChangeTheme?: (next: DeskTheme) => void;
 }
 
 const PREVIEW_ACTIVITY_LABELS: Record<Exclude<AuraActivity, 'answer'>, string> = {
@@ -51,12 +50,10 @@ function handleRadioKeyDown<T extends string>(
   radios?.[nextIndex]?.focus();
 }
 
-/** 설정 모달의 `화면 · UI/UX` 탭. AI 작동 시각 효과와 배경 톤을 선택하고 즉시 미리 본다. */
+/** 설정 모달의 `화면 · UI/UX` 탭. AI 작동 시각 효과를 선택하고 즉시 미리 본다. */
 export const UiUxSettingsTab: React.FC<UiUxSettingsTabProps> = ({
   uiSettings,
   onChangeUiSettings,
-  theme,
-  onChangeTheme,
 }) => {
   const [previewActivity, setPreviewActivity] = useState<Exclude<AuraActivity, 'answer'>>('review');
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -67,7 +64,6 @@ export const UiUxSettingsTab: React.FC<UiUxSettingsTabProps> = ({
   const previewActive = uiSettings.aiAuraStyle !== 'off';
   const styleIds = useMemo(() => AI_AURA_STYLE_OPTIONS.map((item) => item.id), []);
   const intensityIds = useMemo(() => AI_AURA_INTENSITY_OPTIONS.map((item) => item.id), []);
-  const themeIds = useMemo(() => DESK_THEME_OPTIONS.map((item) => item.id), []);
 
   useEffect(() => {
     if (previewActive) return;
@@ -223,33 +219,6 @@ export const UiUxSettingsTab: React.FC<UiUxSettingsTabProps> = ({
             <div className="uiux-preview-line" />
           </div>
           <canvas ref={frontCanvasRef} className="uiux-preview-canvas uiux-preview-canvas--front" />
-        </div>
-      </section>
-
-      <section className="uiux-card" aria-label="화면 배경 톤">
-        <div className="uiux-card-head">
-          <h3>화면 배경 톤</h3>
-          <p className="uiux-card-desc">작업 공간 배경 색상을 고릅니다. 상단 테마 버튼과 함께 저장됩니다.</p>
-        </div>
-        <div className="uiux-segmented" role="radiogroup" aria-label="화면 배경 톤">
-          {DESK_THEME_OPTIONS.map((item, index) => {
-            const selected = theme === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                tabIndex={selected ? 0 : -1}
-                className={`uiux-pill ${selected ? 'active' : ''}`}
-                onClick={() => onChangeTheme(item.id)}
-                onKeyDown={(event) => handleRadioKeyDown(event, themeIds, index, onChangeTheme)}
-              >
-                <span className="uiux-theme-swatch" style={{ background: item.swatch }} aria-hidden="true" />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
         </div>
       </section>
 

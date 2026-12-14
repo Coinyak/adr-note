@@ -36,6 +36,7 @@ fn request(config: LlmConfig) -> LlmChatRequest {
         user_prompt: "합성 사용자 요청".into(),
         patient_names: vec![],
         extra_mask_terms: vec![],
+        structured_mask_terms: vec![],
         images_base64: vec![],
         proofread: false,
         allow_cloud_images: false,

@@ -1,6 +1,6 @@
 import type { AdrCase, KopsWarning, MetaField, ReportConfig } from '../types/adr';
 import { classifyChatIntent } from './chatPrompt';
-import { hasExplicitRecoveryEvidence } from './evalChecklist';
+import { hasExplicitRecoveryEvidence } from '../domain/evalChecklist';
 
 export function formatDateDigits(raw: string): string {
   const digits = (raw || '').replace(/\D/g, '').slice(0, 8);

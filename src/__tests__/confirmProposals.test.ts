@@ -8,7 +8,7 @@ import {
   buildStructuredProposals,
   isConfirmOnlyProposal,
   parseAdrUpdateResponse,
-} from '../utils/adrUpdate';
+} from '../domain/adrUpdate';
 
 function adrRow(over: Partial<AdrRow>): AdrRow {
   return {

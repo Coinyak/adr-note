@@ -2,8 +2,9 @@ import {
   CTCAE_V6_GENERAL_GRADES,
   extractCtcaeGradeNumber,
 } from '../constants/ctcaeGuideline';
+import { type ClinicalFactsPayload } from '../services/tauri/clinical';
 import { WHO_OFFICIAL_CATS } from '../constants/kaers';
-import type { ClinicalFactsPayload } from '../services/tauriBridge';
+
 import type {
   AdrCase,
   CausalityChecklistItem,
@@ -16,7 +17,7 @@ import type {
   WhoCheckItem,
 } from '../types/adr';
 import { getDerivedSeverityRank, isPlaceholderText } from './adrUpdate';
-import { comparePartialDates, isDatePlaceholderValue } from './dateValidation';
+import { comparePartialDates, isDatePlaceholderValue } from '../utils/dateValidation';
 
 export const WHO_SELECT_OPTIONS = [
   '미평가',

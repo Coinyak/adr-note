@@ -1,12 +1,13 @@
-import React, { useEffect, useRef, useState } from 'react';
-import type { MeddraStatus } from '../services/tauriBridge';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+
+import { type MeddraStatus } from '../services/tauri/meddra';
 import type { AdrCase, DeskTheme, EvaluationProfile, PolicyMode } from '../types/adr';
 import { getEvaluationSelectionValue, POLICY_MODE_LABELS, PROFILE_SELECT_PREFIX } from '../utils/reportConfig';
 import { Mascot } from './Mascot';
 
 interface TopHeaderProps {
-  theme: DeskTheme;
-  setTheme: (t: DeskTheme) => void;
+  theme?: DeskTheme;
+  setTheme?: (t: DeskTheme) => void;
   autosaveOn: boolean;
   setAutosaveOn: (v: boolean) => void;
   chatOpen: boolean;
@@ -34,8 +35,6 @@ interface TopHeaderProps {
 }
 
 export const TopHeader: React.FC<TopHeaderProps> = ({
-  theme,
-  setTheme,
   autosaveOn,
   setAutosaveOn,
   chatOpen,
@@ -64,7 +63,26 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   const [popOpen, setPopOpen] = useState(false);
   const [searchQ, setSearchQ] = useState('');
   const [sortMode, setSortMode] = useState<'date' | 'patient' | 'drug' | 'severity'>('date');
+  const [popPos, setPopPos] = useState<{ top: number; left: number } | null>(null);
   const headerRef = useRef<HTMLElement | null>(null);
+  const pickerBtnRef = useRef<HTMLButtonElement | null>(null);
+  const popRef = useRef<HTMLDivElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (!popOpen) return;
+    const syncPosition = () => {
+      const btn = pickerBtnRef.current;
+      const pop = popRef.current;
+      if (!btn || !pop) return;
+      const rect = btn.getBoundingClientRect();
+      const width = pop.offsetWidth || 410;
+      const left = Math.max(12, Math.min(Math.round(rect.left), window.innerWidth - width - 12));
+      setPopPos({ top: Math.round(rect.bottom + 6), left });
+    };
+    syncPosition();
+    window.addEventListener('resize', syncPosition);
+    return () => window.removeEventListener('resize', syncPosition);
+  }, [popOpen]);
 
   useEffect(() => {
     if (!popOpen) return;
@@ -157,19 +175,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             </svg>
             설정
           </button>
-          <span className="sep-v" />
-          <div className="theme-sw" title="배경 톤">
-            {(['clean', 'warm', 'sage'] as DeskTheme[]).map((t) => (
-              <button
-                key={t}
-                type="button"
-                aria-label={`테마 ${t}`}
-                className={`theme-dot ${theme === t ? 'active' : ''}`}
-                data-t={t}
-                onClick={() => setTheme(t)}
-              />
-            ))}
-          </div>
         </div>
       </div>
 
@@ -197,6 +202,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
         <div className="actions-right">
           <button
+            ref={pickerBtnRef}
             type="button"
             className="case-picker-btn"
             onClick={() => setPopOpen(!popOpen)}
@@ -256,7 +262,12 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
       </div>
 
       {popOpen && (
-        <div className="case-popover open" id="popCases">
+        <div
+          ref={popRef}
+          className="case-popover open"
+          id="popCases"
+          style={popPos ? { top: popPos.top, left: popPos.left, right: 'auto' } : undefined}
+        >
           <input
             className="case-pop-search"
             placeholder="환자명, 등록번호, 의심약물, 증상으로 검색…"

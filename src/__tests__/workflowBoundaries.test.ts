@@ -8,7 +8,7 @@ import { normalizeClarificationQuestions, setClarificationAnswer } from '../work
 import { planChatHistory } from '../workspace/chatHistory';
 import { prepareChatReport } from '../workspace/chatReport';
 import { applyReviewResponse, prepareReviewedCase } from '../workspace/reviewResult';
-import { applyAllStructuredProposals, applyStructuredProposal } from '../utils/adrUpdate';
+import { applyAllStructuredProposals, applyStructuredProposal } from '../domain/adrUpdate';
 import type { StructuredProposal } from '../types/adr';
 import { generateWritingDraft, type WritingDraftRequest } from '../workspace/writingDraft';
 
@@ -94,7 +94,7 @@ describe('workflow boundaries', () => {
 
   test('writing chat response edits the draft without applying clinical report fields', () => {
     const source = { ...createBlankCase(), detail: '기존 본문', opinion: '기존 검토의견' };
-    const result = prepareChatReport(source, 'write', {
+    const result = prepareChatReport(source, {
       ok: true, data: { title: '새 제목', detail: '새 본문', opinion: '모델 검토의견' }, cleanReply: '', warnings: [],
     });
     expect(result.working).toMatchObject({ title: '새 제목', detail: '새 본문', opinion: '기존 검토의견' });

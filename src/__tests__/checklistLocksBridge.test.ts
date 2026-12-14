@@ -1,11 +1,13 @@
-import { afterEach, describe, expect, test, vi } from 'vitest';
-import type { ClinicalFactsPayload } from '../services/tauriBridge';
+
+import { type ClinicalFactsPayload } from '../services/tauri/clinical';
+import { evaluateCausalitySafe } from '../services/tauri/clinical';import { afterEach, describe, expect, test, vi } from 'vitest';
+
 
 const mockInvoke = vi.hoisted(() => vi.fn());
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: mockInvoke,
 }));
-import { evaluateCausalitySafe } from '../services/tauriBridge';
+
 
 const facts: ClinicalFactsPayload = {
   temporalOk: true,

@@ -56,9 +56,7 @@ export const AI_AURA_INTENSITY_OPTIONS: ReadonlyArray<{ id: AiAuraIntensity; lab
 ];
 
 export const DESK_THEME_OPTIONS: ReadonlyArray<{ id: DeskTheme; label: string; swatch: string }> = [
-  { id: 'clean', label: '깔끔', swatch: '#f0f1f4' },
-  { id: 'warm', label: '따뜻한 종이', swatch: '#efede8' },
-  { id: 'sage', label: '세이지', swatch: '#e8f0eb' },
+  { id: 'clean', label: '글래스', swatch: '#eef0f6' },
 ];
 
 /** 저장된 화면·효과 설정을 정규화하고 알 수 없는 값은 기본값으로 되돌린다. */
@@ -75,9 +73,9 @@ export function normalizeUiSettings(saved?: Partial<UiSettings> | null): UiSetti
   return { aiAuraStyle, aiAuraIntensity };
 }
 
-/** 저장된 배경 테마 값을 검증해 유효한 테마만 돌려준다. */
+/** 저장된 배경 테마 값을 단일 글래스 테마(`clean`)로 안전하게 정규화한다. */
 export function normalizeDeskTheme(saved?: unknown): DeskTheme | null {
-  return saved === 'clean' || saved === 'warm' || saved === 'sage' ? saved : null;
+  return saved === 'clean' || saved === 'warm' || saved === 'sage' ? 'clean' : null;
 }
 
 const AURA_PALETTES: Record<AuraActivity, ReadonlyArray<readonly [number, number, number]>> = {

@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { previewPhiMaskSafe } from '../services/tauriBridge';
-import type { PhiMaskResult } from '../types/adr';
+
+import { previewPhiMaskSafe } from '../services/tauri/ai';
+import type { PhiMaskResult, StructuredPhiTerm } from '../types/adr';
+import { getCanvas2dContext } from '../utils/aiEffects';
 import { previewPhiMaskLocal } from '../utils/phiMask';
 
 export interface RedactRect {
@@ -35,7 +37,7 @@ const ImageRedactor: React.FC<{
       canvas.width = width;
       canvas.height = height;
     }
-    const ctx = canvas.getContext('2d');
+    const ctx = getCanvas2dContext(canvas);
     if (!ctx) return;
     ctx.clearRect(0, 0, width, height);
     ctx.drawImage(img, 0, 0, width, height);
@@ -160,6 +162,7 @@ export interface PhiConfirmModalProps {
   providerLabel?: string;
   text: string;
   patientNames: string[];
+  structuredMaskTerms?: StructuredPhiTerm[];
   initialExtraTerms?: string[];
   imagesBase64?: string[];
   onCancel: () => void;
@@ -167,6 +170,7 @@ export interface PhiConfirmModalProps {
 }
 
 const EMPTY_STRINGS: string[] = [];
+const EMPTY_TERMS: StructuredPhiTerm[] = [];
 
 export const PhiConfirmModal: React.FC<PhiConfirmModalProps> = ({
   mode,
@@ -174,6 +178,7 @@ export const PhiConfirmModal: React.FC<PhiConfirmModalProps> = ({
   providerLabel,
   text,
   patientNames,
+  structuredMaskTerms = EMPTY_TERMS,
   initialExtraTerms = EMPTY_STRINGS,
   imagesBase64 = EMPTY_STRINGS,
   onCancel,
@@ -182,7 +187,7 @@ export const PhiConfirmModal: React.FC<PhiConfirmModalProps> = ({
   const [extraTerms, setExtraTerms] = useState<string[]>(initialExtraTerms);
   const [termInput, setTermInput] = useState('');
   const [preview, setPreview] = useState<PhiMaskResult>(() =>
-    previewPhiMaskLocal(text, patientNames, initialExtraTerms)
+    previewPhiMaskLocal(text, patientNames, initialExtraTerms, structuredMaskTerms)
   );
   const [showMaskedText, setShowMaskedText] = useState(true);
   const [rectsByImage, setRectsByImage] = useState<Record<number, RedactRect[]>>({});
@@ -197,17 +202,22 @@ export const PhiConfirmModal: React.FC<PhiConfirmModalProps> = ({
 
   useEffect(() => {
     setRectsByImage((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+    setExtraTerms(initialExtraTerms);
     setExportError(null);
     imageElsRef.current = {};
-  }, [requestSignature]);
+  }, [requestSignature, initialExtraTerms]);
 
   useEffect(() => {
+    let active = true;
     const seq = ++seqRef.current;
-    setPreview(previewPhiMaskLocal(text, patientNames, extraTerms));
-    void previewPhiMaskSafe({ text, patientNames, extraTerms }).then((res) => {
-      if (seq === seqRef.current) setPreview(res);
+    setPreview(previewPhiMaskLocal(text, patientNames, extraTerms, structuredMaskTerms));
+    void previewPhiMaskSafe({ text, patientNames, extraTerms, structuredTerms: structuredMaskTerms }).then((res) => {
+      if (active && seq === seqRef.current) setPreview(res);
     });
-  }, [text, patientNames, extraTerms]);
+    return () => {
+      active = false;
+    };
+  }, [text, patientNames, extraTerms, structuredMaskTerms]);
 
   const addExtraTerm = () => {
     const trimmed = termInput.trim();
@@ -242,7 +252,7 @@ export const PhiConfirmModal: React.FC<PhiConfirmModalProps> = ({
       const canvas = document.createElement('canvas');
       canvas.width = img.naturalWidth;
       canvas.height = img.naturalHeight;
-      const ctx = canvas.getContext('2d');
+      const ctx = getCanvas2dContext(canvas);
       if (!ctx) {
         return { ok: false };
       }

@@ -1,7 +1,8 @@
 import { useRef, useState, type RefObject } from 'react';
-import { auditCitationsSafe, fetchLiteratureSafe } from '../services/tauriBridge';
+
+import { auditCitationsSafe, fetchLiteratureSafe } from '../services/tauri/literature';
 import type { AdrCase, FailedLiteratureTarget, LiteratureItem } from '../types/adr';
-import { getDerivedDrug } from '../utils/adrUpdate';
+import { getDerivedDrug } from '../domain/adrUpdate';
 import { buildLiteratureTargetKey, collectCaseLiteratureTargets, collectCitationExpectedTerms, extractEnglishGeneric, hasCitationIdentifier } from '../utils/drugQuery';
 
 export type EvidenceFetchResult = {

@@ -8,7 +8,7 @@ use crate::lit::{
     MfdsApiCheckItem,
 };
 use crate::llm::{
-    detect_providers, load_secret, send_llm_chat, store_secret, LlmChatRequest, LlmChatResponse,
+    detect_providers_with_options, load_secret, send_llm_chat, store_secret, LlmChatRequest, LlmChatResponse,
     LlmConfig, ProviderStatus,
 };
 use crate::mcp::{register_client_mcp, McpRegisterResult};
@@ -320,15 +320,16 @@ pub fn preview_phi_mask_cmd(
     text: String,
     patient_names: Vec<String>,
     extra_terms: Vec<String>,
+    structured_terms: Vec<crate::clinical::phi::StructuredPhiTerm>,
 ) -> crate::clinical::phi::PhiMaskResult {
     let names_ref: Vec<&str> = patient_names.iter().map(String::as_str).collect();
     let extra_ref: Vec<&str> = extra_terms.iter().map(String::as_str).collect();
-    crate::clinical::phi::mask_phi_with_extras(&text, &names_ref, &extra_ref)
+    crate::clinical::phi::mask_phi_with_terms(&text, &names_ref, &extra_ref, &structured_terms)
 }
 
 #[tauri::command]
-pub async fn detect_providers_cmd(config: LlmConfig) -> Vec<ProviderStatus> {
-    detect_providers(&config).await
+pub async fn detect_providers_cmd(config: LlmConfig, probe_cli_models: Option<bool>) -> Vec<ProviderStatus> {
+    detect_providers_with_options(&config, probe_cli_models.unwrap_or(true)).await
 }
 
 #[tauri::command]

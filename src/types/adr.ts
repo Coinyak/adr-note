@@ -184,7 +184,16 @@ export type PhiMaskCategory =
   | 'dob'
   | 'phone'
   | 'email'
+  | 'address'
   | 'custom';
+
+/** A value the case already knows is an identifier, as opposed to a manual extra word. */
+export type StructuredPhiCategory = 'reg' | 'dob' | 'phone' | 'address' | 'reporter';
+
+export interface StructuredPhiTerm {
+  category: StructuredPhiCategory;
+  value: string;
+}
 
 export interface PhiMaskItem {
   token: string;
