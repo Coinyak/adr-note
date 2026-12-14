@@ -9,12 +9,12 @@ Node.js 22와 Rust 개발 환경을 준비한다. 처음 한 번과 잠금 파�
 | 명령 | 확인 범위 |
 | --- | --- |
 | `npm run verify -- quick writing` | 쓰기 관련 테스트, 타입, 린트 및 코드 경계. 다른 기능은 `npm run verify -- help`에서 찾는다. |
-| `npm run verify -- frontend` | 버전 일치, 프런트엔드 린트·코드 경계·전체 테스트·빌드 |
+| `npm run verify -- frontend` | 버전 일치, 프런트엔드 린트·코드 경계·파일 크기 가드레일·전체 테스트·빌드 |
 | `npm run verify -- ui` | 격리된 Chromium에서 합성 문서 조작, 화면 크기별 배치, 스크린샷 |
 | `npm run verify -- rust` | Rust 테스트와 Clippy |
 | `npm run verify -- all` | 프런트엔드, 브라우저, Rust 전체 검사 |
 | `npm run test:coverage` | 도메인(`src/domain/`) 순수 계산의 실측 커버리지와 하한(문장 78·분기 70·함수 78·줄 82)을 확인한다. |
-| `node --test scripts/quality-check.mjs` | `CLAUDE.md` 포인터, 스킬 동기화, 타이머, 주석, Windows 무콘솔 정적 가드레일의 위반/허용 단위 테스트 |
+| `node --test scripts/quality-check.mjs` | `CLAUDE.md` 포인터, 스킬 동기화, 타이머, 주석, 파일 크기, Windows 무콘솔 정적 가드레일의 위반/허용 단위 테스트 |
 
 Windows x64에서 Rust 테스트는 각 실행 파일을 임시 폴더에 복사해 Common Controls v6 매니페스트와 격리된 홈을 적용한다. 실행에 실패하면 해당 임시 경로를 출력한다. 이 설정은 설치 앱 실행과 Clippy에 적용하지 않는다. PowerShell과 Git Bash 모두 저장소 루트에서 `npm run verify`를 사용한다. Node/Cargo가 PATH에 없으면 `%LOCALAPPDATA%\Programs\nodejs`와 `%USERPROFILE%\.cargo\bin`을 PATH에 추가한다.
 
@@ -51,6 +51,26 @@ Windows x64에서 Rust 테스트는 각 실행 파일을 임시 폴더에 복사
 의도한 화면 변경이면 CI와 동일한 Ubuntu·한글 글꼴·Chromium 환경에서 `ADR_VISUAL_SNAPSHOTS=1 npx playwright test tests/browser/timeline.spec.ts --update-snapshots=changed`를 실행한다. 변경 전후 이미지를 검토하고 같은 PR에 기준 이미지를 넣는다. 평소 검사에서 기준 이미지를 자동 갱신하지 않는다.
 
 세로 차트는 날짜 제목을 하루에 한 번 표시하며 그 아래에는 개별 시각을 둔다. 가로 차트가 하루의 시각을 표시하는 경우 공통 날짜를 차트 위에 둔다. 여러 날이 섞인 합성 기록, 날짜 미상 기록과 옛 저장본의 시각 보완도 브라우저에서 확인한다.
+
+## 파일 크기 가드레일
+
+파일이 다시 비대해지지 않도록 `scripts/file-size-guard.mjs`가 실제 기준 Git 트리와 현재 파일의 물리적 줄 수를 비교한다. 아래 숫자는 2026-12-14 이 작업에서 제안한 기본값이며, 저장소에 이미 합의된 값이 아니다. 기준을 바꾸려면 정책 표와 테스트를 같은 PR에서 갱신하고 PR 본문에 근거를 남긴다.
+
+| 종류 | 분리 검토 경고 | 일반 상한 |
+| --- | ---: | ---: |
+| 앱 TS·TSX, 도메인, 훅, Rust 제품 코드, 직접 작성한 JS·MJS 검사 스크립트 (`src/`, `src-tauri/src/`, `scripts/`, `.github/`의 해당 확장자) | 500 | 600 |
+| 타입 전용 파일(`src/types/`, `*.d.ts`, `*.types.ts`), CSS | 500 | 800 |
+| 단위·통합·브라우저·Rust 전용 테스트 파일(`src/__tests__/`, `tests/`, `*.test.*`, `*.spec.*`, `scripts/quality-check.mjs`) | 500 | 800 |
+
+- 빈 줄과 주석을 포함한 물리적 줄 수를 센다. LF·CRLF와 마지막 개행 유무는 같은 결과를 내고 빈 파일은 0줄이다. `scripts/file-size-guard.mjs`의 `countPhysicalLines()`가 유일한 계산기다.
+- 대상 루트는 `src/`, `src-tauri/src/`, `tests/`, `scripts/`, `.github/`다. 생성물·의존성·빌드 결과(`src-tauri/gen/`, `node_modules/`, `dist/`, `coverage/`, `.artifacts/`, `windows-release-*` 등)만 좁게 제외하며 일반 소스나 테스트 디렉터리를 통째로 예외 처리하지 않는다.
+- 일반 상한보다 이미 큰 파일은 **기준 트리의 실제 줄 수**가 상한이 된다. 예: 기준 1,520줄이면 1,521줄은 실패하고 1,450줄은 통과한다. 그 뒤 기준 브랜치가 1,450줄이 되면 1,451줄부터 실패한다. 580줄로 줄어든 제품 파일에는 다시 일반 상한 600줄이 적용된다. 파일별로 판단하며 다른 파일의 감소로 상쇄하지 않는다.
+- 새 파일과 상한 이하 파일은 일반 상한을 넘으면 실패한다. 경고선(500줄) 이상이면서 새로 생기거나 커진 파일은 분리 검토 안내만 출력하고, 경고선을 넘었다는 이유만으로 실패시키지 않는다.
+- 순수 이동은 증가 없이 허용한다. 이름을 바꾸면서 늘리거나, 큰 파일을 복제해 새 경로에서 상한을 다시 받는 것은 실패한다. 같은 파일을 더 작은 상한의 종류로 옮겨 상한을 늘리는 것도 막는다. 미추적 새 소스도 검사한다.
+- 기준 상한을 별도 허용 목록에 적지 않고 기준 Git 트리에서 계산한다. 기준이 필요한데 이력이 없으면 조용히 건너뛰지 않고 `git fetch origin <base>` 같은 해결 명령과 함께 실패한다.
+- `npm run verify -- frontend`와 `npm run verify -- quick <area>`의 정적 검사가 같은 검사기를 실행한다. `node scripts/quality-check.mjs`는 합성 임시 Git 저장소에서 상한・ratchet・이동・복사・CRLF・미추적・제외 경로・CLI 종료 코드를 검증한다.
+- PR 변경량은 실제 merge-base → head로 비교한다. `node scripts/file-size-guard.mjs --base <target> --head <sha> --mode pr-head`를 쓰면 merge-base를 자동으로 구한다. 병합 결과는 대상 브랜치의 정확한 base SHA → GitHub의 테스트 병합 결과로 비교하며, CI는 `ADR_SIZE_BASE_SHA`와 체크아웃된 병합 트리로 `--mode merge-result`를 실행한다. PR head와 병합 결과 중 하나만 통과한 상태를 완료로 부르지 않는다.
+- 실패 출력에는 경로·종류·기준 SHA·기존 줄 수·현재 줄 수·증가분·허용 상한·분리 지침이 나온다. 예외 주석, 기준 자동 상향, 무관한 코드 삭제, 줄 합치기, `part1`/`part2`나 범용 `utils`로의 단순 이동으로 통과시키지 않는다. 새 책임은 상태·화면·도메인 판단·저장·외부 호출 경계로 나누고, PR 본문 표에 기준/변경 후 줄 수와 분리한 책임을 적는다.
 
 ## PR과 인수인계
 
