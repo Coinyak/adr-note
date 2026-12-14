@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { createBlankCase, SAMPLE_CASES } from '../data/seedCases';
 import { resolveChatIntent } from '../workspace/ai/chatIntent';
-import { formatChatContextBlock, visibleChatAppliedChange } from '../workspace/ai/chatContext';
+import { formatChatContextBlock, visibleChatAppliedChange, withChatContext } from '../workspace/ai/chatContext';
 import { summarizeChatProposalChange } from '../workspace/chatProposals';
 import type { AdrCase } from '../types/adr';
 
@@ -104,6 +104,19 @@ describe('Phase 4 structured chat context', () => {
     expect(visibleChatAppliedChange(change, { caseId: 'case_b', threadId: 'thread_a' })).toBeUndefined();
     expect(visibleChatAppliedChange(change, { caseId: 'case_a', threadId: 'thread_b' })).toBeUndefined();
     expect(visibleChatAppliedChange(change, { caseId: 'case_a', threadId: 'thread_a', edited: true })).toBeUndefined();
+  });
+
+  test('proofreading and review branches can receive the same structured context block', () => {
+    const intent = resolveChatIntent({
+      text: '방금 수정한 거 다시 돌려줘.',
+      chatScope: 'edit',
+      detail: SAMPLE_CASES[0].detail,
+      options: { structuredContext },
+    });
+    const prompt = withChatContext('원래 요청', structuredContext, intent.contextPlan);
+    expect(prompt).toContain('원래 요청');
+    expect(prompt).toContain('[구조화된 대화 맥락]');
+    expect(prompt).toContain('확인후 → 확인 후');
   });
 
   test('applied-change summary keeps only changed fields and never serializes raw EMR, checkpoints, or history', () => {

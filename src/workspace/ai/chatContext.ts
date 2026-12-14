@@ -231,8 +231,7 @@ export function planChatContext(params: {
   };
 }
 
-export function formatChatContextBlock(context: ChatStructuredContext, plan: ChatContextPlan): string {
-  const selection = context.selection
+export function formatChatContextBlock(context: ChatStructuredContext, plan: ChatContextPlan): string {  const selection = context.selection
     ? [
         `선택 영역(${context.selection.source}): ${context.selection.text}`,
         `선택 위치: ${context.selection.start ?? '?'}~${context.selection.end ?? '?'}`,
@@ -265,6 +264,15 @@ export function formatChatContextBlock(context: ChatStructuredContext, plan: Cha
     '- 되돌리기 요청은 직전 AI 수정 기록이 있고 되돌리기 가능할 때만 실행하며, 대상이 달라졌으면 적용하지 않고 이유를 말한다.',
     '- 문체만 다듬으라는 요청에서는 약물·용량·날짜·인과성 등급·불확실성을 바꾸지 않는다.',
   ].join('\n');
+}
+
+/** Attach the structured context to prompts that return before common assembly. */
+export function withChatContext(
+  base: string,
+  context: ChatStructuredContext,
+  plan: ChatContextPlan,
+): string {
+  return [base, formatChatContextBlock(context, plan)].filter(Boolean).join('\n\n');
 }
 
 export function formatChatHistoryWithContext(history: string, context: ChatStructuredContext, plan: ChatContextPlan): string {

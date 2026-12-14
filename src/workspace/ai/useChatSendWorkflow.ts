@@ -38,6 +38,7 @@ import {
 } from '../../utils/chatPrompt';
 import {
   formatChatContextBlock,
+  withChatContext,
 } from './chatContext';
 import { prepareMedicalSources, verifyAnswerCitations, type MedicalSource } from '../../utils/medicalSources';
 import { collectPatientNames, collectStructuredPhiTerms } from '../../utils/phiMask';
@@ -782,9 +783,14 @@ export function useChatSendWorkflow({
     });
     try {
       const fullUserPrompt = `${text}${attachedBlock}`;
+      // The same structured selection/change context that accompanies report
+      // requests must reach proofreading and review branches too; they return
+      // before the common prompt assembly below.
+      const contextPrompt = formatChatContextBlock(structuredContext, contextPlan);
+      const contextualUserPrompt = withChatContext(fullUserPrompt, structuredContext, contextPlan);
 
       if (intent === 'report' && effectiveScope === 'edit' && !readOnlyRequest) {
-        const res = await runEditProofread(fullUserPrompt, controller.signal, { expectedThreadId: threadId });
+        const res = await runEditProofread(contextualUserPrompt, controller.signal, { expectedThreadId: threadId });
         if (
           res.superseded ||
           !isLatestScopedRequest({
@@ -809,7 +815,7 @@ export function useChatSendWorkflow({
       }
 
       if (intent === 'report' && effectiveScope === 'review' && !readOnlyRequest) {
-        const res = await runReview({ userPrompt: fullUserPrompt, controller, expectedThreadId: threadId });
+        const res = await runReview({ userPrompt: contextualUserPrompt, controller, expectedThreadId: threadId });
         if (
           res.superseded ||
           !isLatestScopedRequest({
@@ -873,7 +879,6 @@ export function useChatSendWorkflow({
                 reportRules: caseReportRules,
                 policy: ruleApplicationPolicy,
               });
-      const contextPrompt = formatChatContextBlock(structuredContext, contextPlan);
       const meddraTopic = isMeddraTopic(text);
       const sourceRequest = (intent === 'question' || readOnlyRequest) && medicalTerms.medical && !meddraTopic;
       const sourceResult = sourceRequest

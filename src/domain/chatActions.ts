@@ -1004,6 +1004,9 @@ export function isMeddraFollowupRequest(text: string): boolean {
 }
 
 function inferMeddraRecordFromMessage(message: ChatMessage): MeddraChatRecord | null {
+  // Only an AI reply can be an execution record. A user message may quote the
+  // result phrase without any lookup having run.
+  if (message.sender !== 'ai') return null;
   if (message.meddraLookup) return message.meddraLookup;
   const meta = message.meta || '';
   const text = message.text || '';
@@ -1095,7 +1098,11 @@ export function resolveMeddraFollowUp(
   const wantsExplain =
     /(?:왜|어째서|어떻게)[^.\n]{0,24}(?:조회|검색)[^.\n]{0,24}(?:안|못|실패|안\s*돼|안\s*되)/.test(normalized) ||
     /(?:조회|검색)[^.\n]{0,12}(?:안\s*돼|안\s*되|실패)/.test(normalized);
-  if (wantsExplain && (recentMeddra || isMeddraTopic(normalized))) {
+  // "왜 문헌 검색이 안 돼?" must not be answered with an older MedDRA record.
+  const namesOtherSource = /(?:문헌|논문|pubmed|openfda|dailymed|식약처|라벨)/i.test(normalized);
+  const currentMeddraContext = isMeddraTopic(normalized) ||
+    (recentMeddra && !namesOtherSource && /(?:메드라|meddra|llt|pt|코드|후보|등재|조회|검색)/i.test(normalized));
+  if (wantsExplain && currentMeddraContext) {
     return { kind: 'explain', ...meddraExplainReply(record), record };
   }
   // "구역 메드라 코드, 오심 메드라 코드 알려줘" 같은 명시적 조회는 직전 대화와 무관하게
