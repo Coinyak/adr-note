@@ -75,6 +75,30 @@ function getSavedWorkflowStep(c: AdrCase): WorkflowStep {
   return c.lastStep ?? (c.isBlank || (c.id.startsWith('blank_') && !c.reviewedAt) ? 1 : 3);
 }
 
+function parseSavedCases(savedJsons: string[] | null, cfg: ReportConfig): AdrCase[] {
+  if (!savedJsons || savedJsons.length === 0) return [];
+  const parsedCases: AdrCase[] = [];
+  for (const raw of savedJsons) {
+    try {
+      const parsed = JSON.parse(raw) as AdrCase;
+      const sampleMatch = SAMPLE_CASES.find((s) => s.id === parsed.id);
+      parsedCases.push(
+        rebuildCaseTexts(
+          {
+            ...parsed,
+            detailTimeline: sampleMatch?.detailTimeline,
+            detailProse: sampleMatch?.detailProse,
+          },
+          cfg,
+          false,
+        ),
+      );
+    } catch {
+    }
+  }
+  return parsedCases;
+}
+
 export const App: React.FC = () => {
   const [view, setView] = useState<'home' | 'editor'>('home');
   const viewRef = useRef(view);
@@ -120,6 +144,9 @@ export const App: React.FC = () => {
     handleUndoDelete, saveCurrentCase, saveFailures, retryFailedSaves, flushPendingSaves, closeBlocked, discardAndClose,
   } = useCaseWorkspace({ autosaveOn, view, showToast });
   const [confirmDiscardOnClose, setConfirmDiscardOnClose] = useState(false);
+  const [loadCasesError, setLoadCasesError] = useState<string | null>(null);
+  const [retryingCaseLoad, setRetryingCaseLoad] = useState(false);
+  const retryingCaseLoadRef = useRef(false);
   useEffect(() => { if (saveFailures.length === 0) setConfirmDiscardOnClose(false); }, [saveFailures.length]);
   const [chatOpen, setChatOpen] = useState(() => (typeof window !== 'undefined' ? window.innerWidth > 820 : true));
   const [chatWidth, setChatWidth] = useState<number>();
@@ -177,67 +204,81 @@ export const App: React.FC = () => {
     let cancelled = false;
     loadWorkspacePath(() => cancelled);
     loadMeddraStatus(() => cancelled);
-    Promise.all([loadCasesSafe(), readSettingsBundle()])
-      .then(([savedJsons, saved]) => {
+    Promise.allSettled([loadCasesSafe(), readSettingsBundle()])
+      .then(([casesResult, settingsResult]) => {
         if (cancelled) return;
-        const { loadedCfg, shouldOpenOnboarding } = applyLoadedSettings({
-          saved,
-          currentReportConfig: reportConfig,
-          currentChatThreads: chatThreads,
-          loadThreads,
-          setReportConfig,
-          setPolicy,
-          isCancelled: () => cancelled,
-        });
-        if (!saved.savedSettings?.llmConfig) {
-          probeInitialProviders(() => cancelled);
-        }
-        if (shouldOpenOnboarding) {
-          if (showPrismIntroRef.current && viewRef.current === 'home') {
-            setPendingOnboardingAfterIntro(true);
-          } else {
-            setSettingsMode('card');
-            setActiveModal((prev) => prev ?? 'settings');
+        let loadedCfg = reportConfig;
+        if (settingsResult.status === 'fulfilled') {
+          const saved = settingsResult.value;
+          const applied = applyLoadedSettings({
+            saved,
+            currentReportConfig: reportConfig,
+            currentChatThreads: chatThreads,
+            loadThreads,
+            setReportConfig,
+            setPolicy,
+            isCancelled: () => cancelled,
+          });
+          loadedCfg = applied.loadedCfg;
+          if (!saved.savedSettings?.llmConfig) {
+            probeInitialProviders(() => cancelled);
           }
-        }
-        if (savedJsons && savedJsons.length > 0) {
-          const parsedCases: AdrCase[] = [];
-          for (const raw of savedJsons) {
-            try {
-              const parsed = JSON.parse(raw) as AdrCase;
-              const sampleMatch = SAMPLE_CASES.find((s) => s.id === parsed.id);
-              parsedCases.push(
-                rebuildCaseTexts(
-                  {
-                    ...parsed,
-                    detailTimeline: sampleMatch?.detailTimeline,
-                    detailProse: sampleMatch?.detailProse,
-                  },
-                  loadedCfg,
-                  false
-                )
-              );
-            } catch {
-              // ignore corrupted record
+          if (applied.shouldOpenOnboarding) {
+            if (showPrismIntroRef.current && viewRef.current === 'home') {
+              setPendingOnboardingAfterIntro(true);
+            } else {
+              setSettingsMode('card');
+              setActiveModal((prev) => prev ?? 'settings');
             }
           }
+        } else {
+          probeInitialProviders(() => cancelled);
+        }
+
+        if (casesResult.status === 'fulfilled') {
+          setLoadCasesError(null);
+          const parsedCases = parseSavedCases(casesResult.value, loadedCfg);
           if (parsedCases.length > 0) {
             replaceCasesLocal(parsedCases);
             setCurCaseId(parsedCases[0].id);
             setCurStep(getSavedWorkflowStep(parsedCases[0]));
+          } else if (loadedCfg !== reportConfig) {
+            rewriteCasesLocal((c) => rebuildCaseTexts(c, loadedCfg, false));
           }
-        } else if (loadedCfg !== reportConfig) {
-          rewriteCasesLocal((c) => rebuildCaseTexts(c, loadedCfg, false));
+        } else {
+          setLoadCasesError('저장된 문서를 불러오지 못했습니다. 다시 시도해 주세요.');
+          if (loadedCfg !== reportConfig) {
+            rewriteCasesLocal((c) => rebuildCaseTexts(c, loadedCfg, false));
+          }
         }
         setWorkspaceLoaded(true);
-      })
-      .catch(() => {
-        if (!cancelled) probeInitialProviders(() => cancelled);
       });
     return () => {
       cancelled = true;
       clearUrlProbeTimer();
     };
+  };
+  const retryLoadCases = async () => {
+    if (retryingCaseLoadRef.current) return;
+    retryingCaseLoadRef.current = true;
+    setRetryingCaseLoad(true);
+    try {
+      const savedJsons = await loadCasesSafe();
+      const activeCfg = latestSettingsRef.current.reportConfig || reportConfig;
+      const parsedCases = parseSavedCases(savedJsons, activeCfg);
+      setLoadCasesError(null);
+      if (parsedCases.length > 0) {
+        replaceCasesLocal(parsedCases);
+        setCurCaseId(parsedCases[0].id);
+        setCurStep(getSavedWorkflowStep(parsedCases[0]));
+      }
+      showToast('저장된 문서를 다시 불러왔습니다.');
+    } catch {
+      setLoadCasesError('저장된 문서를 불러오지 못했습니다. 다시 시도해 주세요.');
+    } finally {
+      retryingCaseLoadRef.current = false;
+      setRetryingCaseLoad(false);
+    }
   };
   const initializeWorkspaceRef = useRef(initializeWorkspace);
   useEffect(() => {
@@ -1493,6 +1534,19 @@ export const App: React.FC = () => {
         />
       )}
 
+      {loadCasesError && (
+        <div role="alert" className="toast show" style={{ bottom: saveFailures.length > 0 ? '8.5rem' : '5rem' }}>
+          <span>{loadCasesError}</span>
+          <button
+            type="button"
+            className="toast-undo-btn"
+            disabled={retryingCaseLoad}
+            onClick={() => { void retryLoadCases(); }}
+          >
+            {retryingCaseLoad ? '다시 불러오는 중…' : '다시 불러오기'}
+          </button>
+        </div>
+      )}
       {saveFailures.length > 0 && (
         <div role="alert" className="toast show" style={{ bottom: '5rem' }}>
           <span>문서 {saveFailures.length}건을 저장하지 못했습니다. 현재 내용은 열려 있는 동안 유지됩니다.</span>

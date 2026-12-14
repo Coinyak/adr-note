@@ -6,8 +6,8 @@
 ## [Unreleased]
 
 - 성능(오프닝 · 초기 로딩):
-  - 프리즘 오프닝(`PrismIntro`)의 리본 6-스톱 단면과 별빛 글로우(`shine`)를 마운트 시 오프스크린 캔버스 텍스처·스프라이트로 1회 프리렌더링하고, `tintCached` 색상 캐시·경로/스파크 경량화·GPU 합성 배경 페이드(`.prism-backdrop`)·`offsetWidth`/`offsetHeight` 리사이즈 시점 캐싱으로 프레임당 그라디언트 생성 및 강제 리플로우를 제거했습니다. 또한 재생 배속(`PRISM_INTRO_TIME_SCALE = 1.42`)으로 기존 비주얼 스타일을 유지하면서 오프닝 길이를 약 1.94초로 단축했습니다.
-  - 앱 시작 시 호출되는 7개 스토리지 조회 커맨드(`load_cases_cmd`, `get_meddra_status_cmd`, `read_style_rules_cmd`, `read_dictionary_cmd`, `read_path_b_cmd`, `read_wiki_refs_cmd`, `read_settings_cmd`)를 `async fn` + `spawn_blocking`으로 옮겨 Windows WebView2 메인 UI 스레드 블로킹을 제거하고, 워크스페이스·SQLite 초기화 중복 실행 방지 캐시 및 파일 전용 리더(`read_*_at`)를 추가했습니다.
+  - 프리즘 오프닝(`PrismIntro`)의 리본 6-스톱 단면과 별빛 글로우(`shine`)를 마운트 시 오프스크린 캔버스 텍스처·스프라이트로 1회 프리렌더링(`prismIntroRenderer`)하고, `tintCached` 색상 캐시·경로/스파크 경량화·GPU 합성 배경 페이드(`.prism-backdrop`)·`offsetWidth`/`offsetHeight` 리사이즈 시점 캐싱으로 프레임당 그라디언트 생성 및 강제 리플로우를 제거했습니다. 또한 재생 배속(`PRISM_INTRO_TIME_SCALE = 1.42`)과 전용 `maxDtSeconds = 0.1` 옵션으로 기존 비주얼 스타일을 유지하면서 오프닝 길이를 약 1.94초로 단축했습니다.
+  - 앱 시작 시 호출되는 7개 스토리지 조회 커맨드(`load_cases_cmd`, `get_meddra_status_cmd`, `read_style_rules_cmd`, `read_dictionary_cmd`, `read_path_b_cmd`, `read_wiki_refs_cmd`, `read_settings_cmd`)를 `async fn` + `spawn_blocking`으로 옮겨 Windows WebView2 메인 UI 스레드 블로킹을 제거했습니다. 또한 작업공간별 초기화 직렬화 잠금·원자적 기본 파일 생성·동일 경로 DB 스키마 재확인 및 파일 전용 리더(`read_*_at`)를 적용하고, 초기 문서 목록 조회 실패 시 `다시 불러오기` 재시도 안내를 추가했습니다.
 
 ## [0.1.28] - 2026-12-13
 

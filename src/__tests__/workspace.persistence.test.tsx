@@ -240,4 +240,31 @@ test('리뷰를 기다리는 동안 쓰기에서 추가한 메모가 리뷰 완�
       evaluate.mockRestore();
     }
   });
+
+test('초기 문서 목록 조회가 실패해도 설정은 반영되고 다시 불러오기로 문서를 복구한다', async () => {
+    const recovered = {
+      ...createBlankCase(),
+      id: 'recovered_1',
+      title: '재시도 복구 합성 문서',
+      isBlank: false,
+      detail: '다시 불러온 합성 본문',
+    };
+    const load = vi
+      .spyOn(tauriSave, 'loadCasesSafe')
+      .mockRejectedValueOnce(new Error('sqlite lock'))
+      .mockResolvedValueOnce([JSON.stringify(recovered)]);
+
+    try {
+      render(<App />);
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent('저장된 문서를 불러오지 못했습니다.');
+      const retryBtn = within(alert).getByRole('button', { name: '다시 불러오기' });
+      fireEvent.click(retryBtn);
+
+      await screen.findByTestId('doc-card-recovered_1');
+      expect(screen.queryByText(/저장된 문서를 불러오지 못했습니다/)).not.toBeInTheDocument();
+    } finally {
+      load.mockRestore();
+    }
+  });
 });

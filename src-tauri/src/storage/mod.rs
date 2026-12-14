@@ -1,13 +1,18 @@
 use crate::clinical::meddra::MeddraLltEntry;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 static INITIALIZED_FILE_ROOTS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
 static INITIALIZED_DB_PATHS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+static WORKSPACE_FILE_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+static WORKSPACE_DB_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+static TEMP_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn initialized_file_roots() -> &'static Mutex<HashSet<PathBuf>> {
     INITIALIZED_FILE_ROOTS.get_or_init(|| Mutex::new(HashSet::new()))
@@ -15,6 +20,19 @@ fn initialized_file_roots() -> &'static Mutex<HashSet<PathBuf>> {
 
 fn initialized_db_paths() -> &'static Mutex<HashSet<PathBuf>> {
     INITIALIZED_DB_PATHS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn workspace_lock(
+    map_cell: &OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
+    key: &Path,
+) -> Arc<Mutex<()>> {
+    let map = map_cell.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    Arc::clone(
+        guard
+            .entry(key.to_path_buf())
+            .or_insert_with(|| Arc::new(Mutex::new(()))),
+    )
 }
 
 fn workspace_paths(workspace_root: &Path) -> WorkspacePaths {
@@ -31,20 +49,55 @@ fn workspace_paths(workspace_root: &Path) -> WorkspacePaths {
     }
 }
 
-fn ensure_workspace_files(workspace_root: &Path) -> Result<WorkspacePaths, String> {
-    let paths = workspace_paths(workspace_root);
-    let root_key = workspace_root.to_path_buf();
-    let already_initialized = initialized_file_roots()
+fn fast_files_ready(paths: &WorkspacePaths, root_key: &Path) -> bool {
+    let in_cache = initialized_file_roots()
         .lock()
-        .map(|set| set.contains(&root_key))
+        .map(|set| set.contains(root_key))
         .unwrap_or(false);
-    if already_initialized
+    in_cache
         && paths.dot_dir.exists()
         && paths.style_rules_path.exists()
         && paths.path_b_path.exists()
         && paths.dict_path.exists()
         && paths.wiki_index_path.exists()
-    {
+}
+
+fn ensure_default_file_atomic(path: &Path, content: &str) -> Result<(), String> {
+    if path.exists() {
+        return Ok(());
+    }
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("default");
+    let seq = TEMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_file_name(format!(".{file_name}.tmp.{}.{seq}", std::process::id()));
+    fs::write(&tmp, content).map_err(|e| e.to_string())?;
+    let publish_res = match fs::hard_link(&tmp, path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == ErrorKind::AlreadyExists => Ok(()),
+        Err(err) => {
+            if path.exists() {
+                Ok(())
+            } else {
+                fs::rename(&tmp, path).map_err(|rename_err| format!("{err}; {rename_err}"))
+            }
+        }
+    };
+    let _ = fs::remove_file(&tmp);
+    publish_res
+}
+
+fn ensure_workspace_files(workspace_root: &Path) -> Result<WorkspacePaths, String> {
+    let paths = workspace_paths(workspace_root);
+    let root_key = workspace_root.to_path_buf();
+    if fast_files_ready(&paths, &root_key) {
+        return Ok(paths);
+    }
+
+    let file_lock = workspace_lock(&WORKSPACE_FILE_LOCKS, workspace_root);
+    let _guard = file_lock.lock().unwrap_or_else(|e| e.into_inner());
+    if fast_files_ready(&paths, &root_key) {
         return Ok(paths);
     }
 
@@ -54,28 +107,37 @@ fn ensure_workspace_files(workspace_root: &Path) -> Result<WorkspacePaths, Strin
     fs::create_dir_all(&pages_dir).map_err(|e| e.to_string())?;
     fs::create_dir_all(&sources_dir).map_err(|e| e.to_string())?;
 
-    if !paths.style_rules_path.exists() {
-        fs::write(&paths.style_rules_path, "# ADR Note 자유 작성 규칙\n").map_err(|e| e.to_string())?;
-    }
-    if !paths.path_b_path.exists() {
-        fs::write(&paths.path_b_path, "[]").map_err(|e| e.to_string())?;
-    }
-    if !paths.dict_path.exists() {
-        fs::write(&paths.dict_path, "[\"추적보고\",\"재투여\",\"전처치\",\"탈감작\"]")
-            .map_err(|e| e.to_string())?;
-    }
-    if !paths.wiki_index_path.exists() {
-        fs::write(
-            &paths.wiki_index_path,
-            "# ADR Note LLM Wiki 인덱스\n\n등록된 원내 SOP · 임상지침 요약 목차입니다.\n",
-        )
-        .map_err(|e| e.to_string())?;
-    }
+    ensure_default_file_atomic(&paths.style_rules_path, "# ADR Note 자유 작성 규칙\n")?;
+    ensure_default_file_atomic(&paths.path_b_path, "[]")?;
+    ensure_default_file_atomic(
+        &paths.dict_path,
+        "[\"추적보고\",\"재투여\",\"전처치\",\"탈감작\"]",
+    )?;
+    ensure_default_file_atomic(
+        &paths.wiki_index_path,
+        "# ADR Note LLM Wiki 인덱스\n\n등록된 원내 SOP · 임상지침 요약 목차입니다.\n",
+    )?;
 
     if let Ok(mut set) = initialized_file_roots().lock() {
         set.insert(root_key);
     }
     Ok(paths)
+}
+
+fn schema_is_ready(conn: &Connection) -> Result<bool, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT
+                 COALESCE(SUM(CASE WHEN name IN ('cases', 'causality_pairs', 'literature_cache', 'meddra_llt') THEN 1 ELSE 0 END), 0),
+                 COALESCE(SUM(CASE WHEN name = 'meddra_fts' THEN 1 ELSE 0 END), 0)
+             FROM sqlite_master
+             WHERE type = 'table'",
+        )
+        .map_err(|e| e.to_string())?;
+    let (required_count, legacy_fts_count): (i64, i64) = stmt
+        .query_row([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(|e| e.to_string())?;
+    Ok(required_count == 4 && legacy_fts_count == 0)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -106,17 +168,43 @@ pub struct AdrStorage {
 impl AdrStorage {
     pub fn open(workspace_root: &Path) -> Result<Self, String> {
         let paths = ensure_workspace_files(workspace_root)?;
-        let db_existed = paths.db_path.exists();
-        let already_initialized_db = db_existed
+        let db_non_empty = fs::metadata(&paths.db_path)
+            .map(|m| m.is_file() && m.len() > 0)
+            .unwrap_or(false);
+        let fast_cached = db_non_empty
             && initialized_db_paths()
                 .lock()
                 .map(|set| set.contains(&paths.db_path))
                 .unwrap_or(false);
+        if fast_cached {
+            let conn = Connection::open(&paths.db_path).map_err(|e| e.to_string())?;
+            conn.busy_timeout(std::time::Duration::from_secs(5))
+                .map_err(|e| e.to_string())?;
+            if matches!(schema_is_ready(&conn), Ok(true)) {
+                return Ok(Self { paths, conn });
+            }
+            drop(conn);
+            if let Ok(mut set) = initialized_db_paths().lock() {
+                set.remove(&paths.db_path);
+            }
+        }
+
+        let db_lock = workspace_lock(&WORKSPACE_DB_LOCKS, &paths.db_path);
+        let _guard = db_lock.lock().unwrap_or_else(|e| e.into_inner());
 
         let conn = Connection::open(&paths.db_path).map_err(|e| e.to_string())?;
         conn.busy_timeout(std::time::Duration::from_secs(5))
             .map_err(|e| e.to_string())?;
-        if !already_initialized_db {
+        let db_non_empty = fs::metadata(&paths.db_path)
+            .map(|m| m.is_file() && m.len() > 0)
+            .unwrap_or(false);
+        let cached = db_non_empty
+            && initialized_db_paths()
+                .lock()
+                .map(|set| set.contains(&paths.db_path))
+                .unwrap_or(false);
+        let needs_init = !cached || !schema_is_ready(&conn)?;
+        if needs_init {
             conn.execute_batch(
                 "
                 PRAGMA journal_mode=WAL;
@@ -795,5 +883,152 @@ mod tests {
         fs::remove_file(&db_path).unwrap();
         let recreated = AdrStorage::open(dir.path()).unwrap();
         assert!(recreated.list_cases_json().unwrap().is_empty());
+    }
+
+    #[test]
+    fn concurrent_open_lists_cases_and_meddra_status_without_lock_errors() {
+        use std::sync::{Arc, Barrier};
+        for iter in 0..100 {
+            let dir = tempdir().unwrap();
+            let root_a = dir.path().to_path_buf();
+            let root_b = dir.path().to_path_buf();
+            let barrier = Arc::new(Barrier::new(2));
+            let ba = Arc::clone(&barrier);
+            let bb = Arc::clone(&barrier);
+
+            let ta = std::thread::spawn(move || {
+                ba.wait();
+                let store = AdrStorage::open(&root_a)?;
+                store.list_cases_json()
+            });
+            let tb = std::thread::spawn(move || {
+                bb.wait();
+                let store = AdrStorage::open(&root_b)?;
+                store.get_meddra_status()
+            });
+
+            let res_a = ta.join().unwrap();
+            let res_b = tb.join().unwrap();
+            assert!(
+                res_a.is_ok() && res_b.is_ok(),
+                "iter {iter}: cases={res_a:?}, meddra={res_b:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn concurrent_default_file_reads_never_see_empty_or_overwrite_existing() {
+        use std::sync::{Arc, Barrier};
+        for iter in 0..30 {
+            let dir = tempdir().unwrap();
+            let barrier = Arc::new(Barrier::new(4));
+            let r1 = dir.path().to_path_buf();
+            let r2 = dir.path().to_path_buf();
+            let r3 = dir.path().to_path_buf();
+            let r4 = dir.path().to_path_buf();
+            let b1 = Arc::clone(&barrier);
+            let b2 = Arc::clone(&barrier);
+            let b3 = Arc::clone(&barrier);
+            let b4 = Arc::clone(&barrier);
+
+            let t1 = std::thread::spawn(move || {
+                b1.wait();
+                AdrStorage::read_style_rules_md_at(&r1)
+            });
+            let t2 = std::thread::spawn(move || {
+                b2.wait();
+                AdrStorage::read_dictionary_json_at(&r2)
+            });
+            let t3 = std::thread::spawn(move || {
+                b3.wait();
+                AdrStorage::read_path_b_json_at(&r3)
+            });
+            let t4 = std::thread::spawn(move || {
+                b4.wait();
+                AdrStorage::read_settings_json_at(&r4)
+            });
+
+            let rules = t1.join().unwrap().unwrap();
+            let dict = t2.join().unwrap().unwrap();
+            let path_b = t3.join().unwrap().unwrap();
+            let settings = t4.join().unwrap().unwrap();
+            assert!(rules.contains("ADR Note"), "iter {iter}: rules={rules:?}");
+            assert!(dict.contains("추적보고"), "iter {iter}: dict={dict:?}");
+            assert_eq!(path_b, "[]", "iter {iter}");
+            assert_eq!(settings, "", "iter {iter}");
+        }
+
+        let custom_dir = tempdir().unwrap();
+        let dot_dir = custom_dir.path().join(".adr-note");
+        fs::create_dir_all(&dot_dir).unwrap();
+        fs::write(dot_dir.join("dictionary.json"), "[\"사용자사전\"]").unwrap();
+        assert_eq!(
+            AdrStorage::read_dictionary_json_at(custom_dir.path()).unwrap(),
+            "[\"사용자사전\"]"
+        );
+    }
+
+    #[test]
+    fn same_path_db_deletion_empty_file_and_legacy_schema_recover_without_data_loss() {
+        let dir = tempdir().unwrap();
+        let store = AdrStorage::open(dir.path()).unwrap();
+        store.save_case_json("c1", "제목", "2026-12-14", "{\"id\":\"c1\"}").unwrap();
+        let db_path = store.paths.db_path.clone();
+        drop(store);
+
+        let reopened = AdrStorage::open(dir.path()).unwrap();
+        assert_eq!(reopened.list_cases_json().unwrap().len(), 1);
+        drop(reopened);
+
+        fs::remove_file(&db_path).unwrap();
+        let deleted_reopened = AdrStorage::open(dir.path()).unwrap();
+        assert!(deleted_reopened.list_cases_json().unwrap().is_empty());
+        drop(deleted_reopened);
+
+        fs::write(&db_path, b"").unwrap();
+        let empty_reopened = AdrStorage::open(dir.path()).unwrap();
+        assert!(empty_reopened.list_cases_json().unwrap().is_empty());
+        drop(empty_reopened);
+
+        fs::remove_file(&db_path).unwrap();
+        {
+            let legacy_conn = Connection::open(&db_path).unwrap();
+            legacy_conn
+                .execute_batch(
+                    "
+                    CREATE TABLE cases (
+                        id TEXT PRIMARY KEY,
+                        title TEXT NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        payload_json TEXT NOT NULL
+                    );
+                    CREATE TABLE meddra_fts (term TEXT);
+                    INSERT INTO cases (id, title, updated_at, payload_json)
+                    VALUES ('legacy_1', '기존 문서', '2026-12-01', '{\"id\":\"legacy_1\"}');
+                    ",
+                )
+                .unwrap();
+        }
+        let legacy_reopened = AdrStorage::open(dir.path()).unwrap();
+        assert_eq!(
+            legacy_reopened.list_cases_json().unwrap(),
+            vec!["{\"id\":\"legacy_1\"}".to_string()]
+        );
+        assert_eq!(legacy_reopened.get_meddra_status().unwrap().total_count, 0);
+        assert!(schema_is_ready(&legacy_reopened.conn).unwrap());
+    }
+
+    #[test]
+    fn failed_db_initialization_retries_cleanly_after_blocker_is_removed() {
+        let dir = tempdir().unwrap();
+        let dot_dir = dir.path().join(".adr-note");
+        let db_path = dot_dir.join("adr-note.sqlite");
+        fs::create_dir_all(&db_path).unwrap();
+
+        assert!(AdrStorage::open(dir.path()).is_err());
+
+        fs::remove_dir_all(&db_path).unwrap();
+        let recovered = AdrStorage::open(dir.path()).unwrap();
+        assert!(recovered.list_cases_json().unwrap().is_empty());
     }
 }
