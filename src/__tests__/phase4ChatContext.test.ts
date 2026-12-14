@@ -94,6 +94,18 @@ describe('Phase 4 structured chat context', () => {
     expect(intent.structuredContext.mentionedDrugs).toContain('합성약 D');
   });
 
+  test('selected-range actions keep entities from the allowed thread history', () => {
+    const intent = resolveChatIntent({
+      text: '내가 드래그한 부분만 다시 봐줘.',
+      chatScope: 'edit',
+      detail: SAMPLE_CASES[0].detail,
+      messages: [{ id: 'm1', sender: 'user', text: '합성약 E 복용 뒤 발진이 발생했어.', meta: '' }],
+      options: { structuredContext },
+    });
+    expect(intent.contextPlan.primaryAction).toBe('selected_scope');
+    expect(intent.structuredContext.mentionedDrugs).toContain('합성약 E');
+  });
+
   test('applied change is visible only for the same document and conversation branch', () => {
     const change = {
       actionId: 'apply_1', caseId: 'case_a', threadId: 'thread_a', label: '합성 변경',

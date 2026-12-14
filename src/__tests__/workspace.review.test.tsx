@@ -1070,7 +1070,7 @@ test('버튼 리뷰와 채팅 리뷰가 긴 본문을 중복 없이 끝까지 �
       const chatCall = send.mock.calls[1][0];
       expect(chatCall.userPrompt).toContain('현재 보고서를 리뷰해 주세요.');
       expect(chatCall.userPrompt).toContain('[구조화된 대화 맥락]');
-      expect(chatCall.userPrompt).not.toContain(tailMarker);
+      expect(chatCall.userPrompt.split(tailMarker)).toHaveLength(1);
       expect(chatCall.systemPrompt).toContain(tailMarker);
       expect(chatCall.systemPrompt.split(tailMarker)).toHaveLength(2);
 

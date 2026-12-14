@@ -165,7 +165,6 @@ export const App: React.FC = () => {
   const patientSetPanelRef = useRef<HTMLElement>(null);
   useEffect(() => {
     curCaseIdRef.current = curCase.id;
-    setPendingSelectionContext(null);
   }, [curCase.id]);
   useEffect(() => {
     setPatientSetTrigger(null);
