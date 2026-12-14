@@ -57,4 +57,44 @@ describe('MedDRA chat topic boundary', () => {
     );
     expect(result).toMatchObject({ kind: 'explain', record: { outcome: 'matched' } });
   });
+
+  function literatureFailureConversation(): ChatMessage[] {
+    const messages: ChatMessage[] = [lookupMessage()];
+    for (let i = 0; i < 4; i += 1) {
+      messages.push({
+        id: `u_lit_${i}`,
+        sender: 'user',
+        text: '문헌을 검색해줘',
+        meta: '',
+      });
+      messages.push({
+        id: `a_lit_${i}`,
+        sender: 'ai',
+        text: '문헌을 찾지 못했어요.',
+        meta: '',
+      });
+    }
+    return messages;
+  }
+
+  test.each([
+    '왜 아까 검색한 문헌 조회가 실패했어?',
+    '왜 이전 검색에서 논문 조회가 안 돼?',
+  ])('keeps an explicit literature question on its own path: %s', (question) => {
+    expect(resolveMeddraFollowUp(question, literatureFailureConversation(), { sameCase: true })).toBeNull();
+  });
+
+  test('does not look up "문헌" as a MedDRA term for a bare recheck after literature failures', () => {
+    const result = resolveMeddraFollowUp('확인해봐', literatureFailureConversation(), { sameCase: true });
+    expect(result).toBeNull();
+  });
+
+  test('keeps rechecking right after a real MedDRA result', () => {
+    const messages: ChatMessage[] = [
+      lookupMessage(),
+      { id: 'u_recheck', sender: 'user', text: '가려움증', meta: '' },
+      lookupMessage(),
+    ];
+    expect(resolveMeddraFollowUp('확인해봐', messages, { sameCase: true })).toMatchObject({ kind: 'lookup' });
+  });
 });
