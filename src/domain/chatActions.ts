@@ -1,6 +1,12 @@
 import type { AdrCase, ChatChoicePrompt, ChatFieldJump, ChatMessage, CustomRule, MeddraChatRecord } from '../types/adr';
 import { getTodayIsoLocal, isEndBeforeStart } from '../utils/dateValidation';
 import { isDateValueEmpty, resolveDateField, type DateField, type DateRowKind } from '../utils/dateGaps';
+import {
+  hasRecentMeddraMessages,
+  isMeddraInstructionOnly,
+  meddraTopicForRequest,
+  splitStandaloneMeddraCodes,
+} from './meddraChatBoundary';
 
 export interface LocalChatAction {
   reply: string;
@@ -906,13 +912,6 @@ function stripMeddraBoilerplate(line: string): string {
     .trim();
 }
 
-function isMeddraInstructionOnly(cleaned: string): boolean {
-  if (!cleaned) return true;
-  return /^(?:meddra|메드라|llt|pt|코드|표준|용어|항목|목록|아래|다음|위|이|현재|해당|보고서|문서|사례|케이스|이상반응|증상|질환|조회|검색|알려|찾아|매핑|변환|보여|확인|해주세요|해줘|주세요|줘|만|좀|들|의|은|는|이|가|을|를|에|에서|대한|및|와|과|\s|[?？.,:~!()[\]])+$/i.test(
-    cleaned,
-  );
-}
-
 const MEDDRA_CLINICAL_COMMA_QUALIFIER_RE =
   /(?:^|\s)(?:R\/O|Rt|Lt|b\/l|본원|OS|OL|f\/u|s\/p|C\/C)\b/i;
 
@@ -924,22 +923,6 @@ function splitMeddraListTerms(value: string): string[] {
   const safeToSplit = parts.every((part) =>
     part.length <= 24 && !MEDDRA_CLINICAL_COMMA_QUALIFIER_RE.test(part));
   return safeToSplit ? parts : [value];
-}
-
-/**
- * "10023084랑 10037087 조회해줘"처럼 한 문장에 여러 8자리 코드만 나열하면
- * 코드별로 독립 조회한다. 코드 사이에 비교·설명 문장이 남아 있으면 원문을 유지한다.
- */
-function splitStandaloneMeddraCodes(value: string): string[] {
-  const codes = extractMeddraCodes(value);
-  if (codes.length < 2) return [value];
-  const residue = value
-    .replace(MEDDRA_CODE_GLOBAL_RE, ' ')
-    .replace(/(?:랑|이랑|하고|와|과|and|및|[,、;])/gi, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (residue && !isMeddraInstructionOnly(residue)) return [value];
-  return codes;
 }
 
 /**
@@ -1215,19 +1198,15 @@ export function resolveMeddraFollowUp(
       .map((message) => inferMeddraRecordFromMessage(message))
       .find((item): item is MeddraChatRecord => Boolean(item)) ??
       null);
-  const recentMeddra = messages.slice(-6).some((message) =>
-    Boolean(inferMeddraRecordFromMessage(message)) ||
-    /로컬 MedDRA 실행 안내/.test(message.meta || '') ||
-    (message.sender === 'user' && isMeddraTopic(message.text) && /(?:코드|조회|검색|알려|찾아)/.test(message.text)));
+  const recentMeddra = hasRecentMeddraMessages(messages);
   const wantsExplain =
     /(?:왜|어째서|어떻게)[^.\n]{0,24}(?:조회|검색)[^.\n]{0,24}(?:안|못|실패|안\s*돼|안\s*되)/.test(normalized) ||
     /(?:조회|검색)[^.\n]{0,12}(?:안\s*돼|안\s*되|실패)/.test(normalized);
   // "왜 문헌 검색이 안 돼?" must not be answered with an older MedDRA record.
-  // Require the current question to name MedDRA or a MedDRA-specific cue, and
-  // never override an explicit literature/label topic.
-  const namesOtherSource = /(?:문헌|논문|pubmed|openfda|dailymed|식약처|라벨)/i.test(normalized);
-  const currentMeddraContext = isMeddraTopic(normalized) ||
-    (recentMeddra && !namesOtherSource && /(?:메드라|meddra|llt|pt|코드|후보|등재|조회|검색)/i.test(normalized));
+  const currentMeddraContext = meddraTopicForRequest(normalized, {
+    directTopic: isMeddraTopic(normalized),
+    recentMeddra,
+  });
   if (wantsExplain && currentMeddraContext) {
     return { kind: 'explain', ...meddraExplainReply(record), record };
   }

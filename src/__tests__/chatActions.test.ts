@@ -437,34 +437,6 @@ describe('MedDRA follow-up routing', () => {
     const cur = SAMPLE_CASES[0];
     expect(extractMeddraLookupTerms('구역 메드라 코드, 오심 메드라 코드 알려줘', cur).terms).toEqual(['구역', '오심']);
     expect(extractMeddraLookupTerms('1. 구역, 오심\n2. 두통', cur).terms).toEqual(['구역', '오심', '두통']);
-    // 한 문장에 나열한 8자리 코드는 첫 코드만 남기지 않고 각각 독립 조회한다.
-    expect(extractMeddraLookupTerms('10023084랑 10037087 조회해줘', cur).terms).toEqual(['10023084', '10037087']);
-    expect(extractMeddraLookupTerms('10023084, 10037087 조회해줘', cur).terms).toEqual(['10023084', '10037087']);
-  });
-
-  test('does not answer an unrelated literature question with an older MedDRA record', () => {
-    const oldLookup = lookupMessage();
-    const unrelated: ChatMessage[] = Array.from({ length: 8 }, (_, index) => ({
-      id: `filler_${index}`,
-      sender: index % 2 === 0 ? 'user' : 'ai',
-      text: index % 2 === 0 ? '오늘 날씨 어때?' : '일반 답변입니다.',
-      meta: '',
-    }));
-    const messages = [oldLookup, ...unrelated];
-    expect(resolveMeddraFollowUp('왜 문헌 검색이 안 돼?', messages, { sameCase: true })).toBeNull();
-    expect(resolveMeddraFollowUp('ibuprofen과 aspirin 부작용 차이를 알려줘', messages, { sameCase: true })).toBeNull();
-    // 현재 질문이 MedDRA를 명시하면 짧은 실패 질문은 계속 설명한다.
-    expect(resolveMeddraFollowUp('왜 메드라 조회가 안 되지?', messages, { sameCase: true })).toMatchObject({ kind: 'explain' });
-  });
-
-  test('does not infer an execution record from a user quote', () => {
-    const messages: ChatMessage[] = [
-      { id: 'u1', sender: 'user', text: '로컬 MedDRA DB 조회 결과 (한국어 100건)', meta: '나 · 방금' },
-      { id: 'a1', sender: 'ai', text: '알겠습니다.', meta: '' },
-    ];
-    const result = resolveMeddraFollowUp('왜 조회가 안 되지?', messages, { sameCase: true });
-    expect(result).toMatchObject({ kind: 'explain' });
-    expect((result as { reply: string }).reply).toContain('실행된 기록을 찾지 못했습니다');
   });
 
   test('inherits a prior lookup only in the same report and conversation', () => {

@@ -56,6 +56,7 @@ import type { ChatThreadCommitMeta } from '../useChatThreads';
 import type { AdrJsonRetryOptions, AdrJsonRetryResult, SendChatRequestOptions } from '../usePhiGate';
 import { generateWritingDraft } from '../writingDraft';
 import { resolveChatIntent } from './chatIntent';
+import { hasRecentMeddraMessages, meddraTopicForRequest } from '../../domain/meddraChatBoundary';
 import { shouldRetryEmptyDetail } from './chatResult';
 import { reasoningEffortHint } from './effortHint';
 import type { MascotWork } from './useMascotWorkState';
@@ -827,22 +828,14 @@ export function useChatSendWorkflow({
                 readOnly: readOnlyRequest || caseContextQuestion,
                 reportRules: caseReportRules,
               });
-      const recentMessages = currentMessages.slice(-6);
-      const hasRecentMeddra = recentMessages.some(
-        (m) =>
-          Boolean(m.meddraLookup) ||
-          /로컬 MedDRA/.test(m.meta || '') ||
-          (m.sender === 'user' && isMeddraTopic(m.text)),
-      );
+      const hasRecentMeddra = hasRecentMeddraMessages(currentMessages);
       // A generic word such as "차이" is not a MedDRA reference. Only a
       // MedDRA-specific cue in the current message may inherit the recent
       // lookup context; literature questions keep their own source path.
-      const namesOtherSource = /(?:문헌|논문|pubmed|openfda|dailymed|식약처|라벨)/i.test(text);
-      const meddraCue =
-        /(?:메드라|meddra|llt|pt|코드|후보|등재|계층|상위\s*pt|둘\s*중|어느\s*쪽|어떤\s*걸|어떤\s*게|(?:직전|아까|이전|방금|앞서)\s*(?:조회|검색))/i.test(text);
-      const meddraTopic =
-        isMeddraTopic(text) ||
-        (hasRecentMeddra && !namesOtherSource && meddraCue);
+      const meddraTopic = meddraTopicForRequest(text, {
+        directTopic: isMeddraTopic(text),
+        recentMeddra: hasRecentMeddra,
+      });
       const sourceRequest = (intent === 'question' || readOnlyRequest) && medicalTerms.medical && !meddraTopic;
       const sourceResult = sourceRequest
         ? await prepareMedicalSources(medicalTerms, fetchLiteratureSafe, controller.signal)
