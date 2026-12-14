@@ -22,22 +22,30 @@ import type {
 import { computeReviewHash, getDerivedDrug, getTodayIsoLocal } from '../../domain/adrUpdate';
 import { shortNaranjoScore, shortWhoLabel } from '../../domain/evalChecklist';
 import { buildReportSystemPrompt, getPromptTruncationNotice, reasoningEffortNote } from '../../utils/chatPrompt';
+import { finalizeEvaluationMetadata } from '../evaluationHistory';
+import { fetchReviewEvidence } from './reviewLiterature';
 import { analyzeRuleApplicationPlan } from '../../utils/ruleApplication';
-import { buildEvaluationHistoryEntry } from '../evaluationHistory';
 import {
   buildLiteratureTargetKey,
   collectCaseLiteratureTargets,
-  collectCitationExpectedTerms,
-  hasCitationIdentifier,
 } from '../../utils/drugQuery';
 import { collectPatientNames, collectStructuredPhiTerms } from '../../utils/phiMask';
 import { buildLocalProseOpinion } from '../../utils/ruleEngine';
 import { stageReasoningEffort } from '../../utils/stageEffort';
-import { mergeClarificationQuestions, normalizeClarificationQuestions } from '../clarification';
+import { normalizeClarificationQuestions } from '../clarification';
 import { enrichCaseMeddra, lookupMeddraForTerms } from '../meddraLookup';
 import { drugNameMatches } from '../pairEvaluation';
-import { applyReviewResponse, prepareReviewedCase } from '../reviewResult';
-import { appliedClarificationAnswerIds, captureReviewSnapshot, clarificationBasis, reviewOpenQuestions } from '../reviewSnapshot';
+import { applyParsedReview, buildReviewReplyMessage, createReviewRunResults, prepareReviewedCase } from '../reviewResult';
+import {
+  appliedClarificationAnswerIds,
+  captureReviewSnapshot,
+  clarificationBasis,
+  cloneReviewConfig,
+  createReviewBaseline,
+  createReviewCheckpointGuard,
+  reviewOpenQuestions,
+} from '../reviewSnapshot';
+import { createTimingRecorder, formatMeddraMappingProgress, resolveReviewModel, runCitationAudit } from './reviewProgress';
 import type { EvidenceFetchResult } from '../useCaseEvidence';
 import type { ChatThreadCommitMeta } from '../useChatThreads';
 import type { AdrJsonRetryOptions, AdrJsonRetryResult } from '../usePhiGate';
@@ -205,31 +213,16 @@ export function useReviewWorkflow({
     const snap = getCaseById(requestedCaseId) || curCase;
     // Freeze the request-time settings. A style preview or settings change during
     // the AI call must not be recorded as if it were sent with this evaluation.
-    const reviewConfigSnapshot: ReportConfig = {
-      ...reportConfig,
-      customRules: reportConfig.customRules.map((rule) => ({ ...rule })),
-      evaluationProfiles: reportConfig.evaluationProfiles?.map((profile) => ({
-        ...profile,
-        styleRules: profile.styleRules ? [...profile.styleRules] : profile.styleRules,
-      })),
-      activeEvaluationStyleRules: reportConfig.activeEvaluationStyleRules
-        ? [...reportConfig.activeEvaluationStyleRules]
-        : reportConfig.activeEvaluationStyleRules,
-    };
+    const reviewConfigSnapshot = cloneReviewConfig(reportConfig);
     const reviewPolicy = policy;
     const reviewCaseRulesSnapshot = [...(reportScopedRulesRef.current[snap.id] ?? [])];
     if (!opts?.userPrompt) changeStep(3);
-    if (createCheckpoint) {
-      const checkpointId = createCheckpoint(snap.id, 'ai_full_review', 'AI 전체 리뷰 반영 전');
-      if (!checkpointId) {
-        showToast('복원 지점을 저장하지 못해 리뷰를 시작하지 않았습니다.');
-        return { ok: false, summary: '복원 지점 생성 실패', meta: '리뷰 중단', error: '복원 지점 생성 실패' };
-      }
+    if (!createReviewCheckpointGuard(createCheckpoint, snap.id, showToast)) {
+      return { ok: false, summary: '복원 지점 생성 실패', meta: '리뷰 중단', error: '복원 지점 생성 실패' };
     }
     const reviewRequestId = ++reviewRequestSeq.current;
     const evaluationWorkId = ++evaluationWorkSeq.current;
     const hasReviewSnapshotChanged = captureReviewSnapshot(snap);
-    const initialRawEmr = snap.rawEmr;
     const controller = opts?.controller ?? new AbortController();
     const signal = controller.signal;
 
@@ -244,33 +237,9 @@ export function useReviewWorkflow({
         threadId: opts?.expectedThreadId,
         activeThreadIdRef,
       });
-    const reviewBaseline = {
-      hash: computeReviewHash(snap),
-      evalSummary: JSON.stringify(snap.evalSummary),
-      evidence: JSON.stringify(snap.evidence),
-      proposals: JSON.stringify(snap.pendingProposals || []),
-      questions: JSON.stringify([snap.editQuestionItems || [], snap.editQuestions || []]),
-    };
-    const onlyReviewMetadataChanged = (current: AdrCase): boolean =>
-      current.rawEmr === initialRawEmr &&
-      computeReviewHash(current) === reviewBaseline.hash &&
-      JSON.stringify(current.evalSummary) === reviewBaseline.evalSummary &&
-      JSON.stringify(current.evidence) === reviewBaseline.evidence &&
-      JSON.stringify(current.pendingProposals || []) === reviewBaseline.proposals &&
-      JSON.stringify([current.editQuestionItems || [], current.editQuestions || []]) === reviewBaseline.questions;
+    const reviewBaseline = createReviewBaseline(snap);
 
-    const supersededResult = (): ReviewRunResult => ({
-      ok: false,
-      summary: '새 평가·리뷰 요청으로 이전 결과를 반영하지 않았습니다.',
-      meta: '이전 요청 무시',
-      superseded: true,
-    });
-    const abortedResult = (): ReviewRunResult => ({
-      ok: false,
-      summary: '작업을 중단했습니다.',
-      meta: '중단됨',
-      error: '작업을 중단했습니다.',
-    });
+    const { supersededResult, abortedResult } = createReviewRunResults();
 
     const reviewThread = activeThreadIdRef.current;
     const litAbortController = new AbortController();
@@ -286,10 +255,7 @@ export function useReviewWorkflow({
       : startMascotWork({ caseId: snap.id, activity: 'review', controller });
     const reportProgress = (message: string) => showReviewProgress(controller, message);
     const timings: string[] = [];
-    const recordTime = (stage: string, start: number) => {
-      const elapsed = (performance.now() - start) / 1000;
-      timings.push(`${stage} ${elapsed < 0.01 ? '<0.01' : elapsed.toFixed(2)}초`);
-    };
+    const recordTime = createTimingRecorder(timings);
 
     setReviewBusy(true);
     setReviewError('');
@@ -313,32 +279,9 @@ export function useReviewWorkflow({
       const failedMap = new Map<string, FailedLiteratureTarget>();
 
       const runLiteratureFetch = (targetCase: AdrCase, excludeKeys?: Set<string>) =>
-        new Promise<EvidenceFetchResult>((resolve) => {
-          const empty = (): EvidenceFetchResult => ({
-            items: [],
-            caseId: targetCase.id,
-            requestId: -1,
-            queriedKeys: [],
-            failedTargets: [],
-          });
-          const litFetchController = new AbortController();
-          const abort = () => {
-            litFetchController.abort();
-            done(empty());
-          };
-          const done = (result: EvidenceFetchResult) => {
-            signal.removeEventListener('abort', abort);
-            litAbortController.signal.removeEventListener('abort', abort);
-            resolve(result);
-          };
-          signal.addEventListener('abort', abort, { once: true });
-          litAbortController.signal.addEventListener('abort', abort, { once: true });
-          if (signal.aborted || litAbortController.signal.aborted) {
-            abort();
-            return;
-          }
-          void fetchEvidenceForCase(targetCase, litFetchController.signal, reportProgress, excludeKeys)
-            .then(done, () => done(empty()));
+        fetchReviewEvidence({
+          targetCase, excludeKeys, signal, literatureSignal: litAbortController.signal,
+          reportProgress, fetchEvidenceForCase,
         });
 
       const initialTargets = collectCaseLiteratureTargets(working, getDerivedDrug(working));
@@ -409,34 +352,20 @@ export function useReviewWorkflow({
         if (!isLatestReviewRequest()) return supersededResult();
 
         if (live.ok) {
-          actualModel = {
-            provider: live.data.providerUsed || llmConfig.provider || 'unknown',
-            model: live.data.modelUsed || llmConfig.model || 'default',
-          };
+          actualModel = resolveReviewModel(live.data.providerUsed, live.data.modelUsed, {
+            provider: llmConfig.provider || 'unknown', model: llmConfig.model || 'default',
+          });
           aiMeta = `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''}${live.data.phiMasked ? ' · PHI 보호됨' : ''}`;
           if (parsed && parsed.ok) {
-            const opinionLine = parsed.data.opinion?.trim().split(/\r?\n/, 1)[0];
-            if (opinionLine) reportProgress(`AI 검토의견 수신 · ${opinionLine}`);
-            reviewQuestionsStatus = parsed.data.questionsStatus || 'omitted';
-            const questions = mergeClarificationQuestions(
-              normalizeClarificationQuestions(working.editQuestionItems, working.editQuestions),
-              parsed.data.questionItems || [],
-            );
-            const boundedSource = [snap.detail, snap.rawEmr].join('\n');
-            working = {
-              ...working,
-              editQuestionItems: questions,
-              editQuestions: questions.map((q) => q.question),
-              clarificationFacts: [...(working.clarificationFacts || []), ...(parsed.data.facts || [])].filter(
-                (f) => !!f.evidence && boundedSource.includes(f.evidence),
-              ),
-            };
-            const review = applyReviewResponse(working, parsed);
-            working = review.working;
-            review.guardrailWarnings.forEach((warning) => guardrailWarnings.add(warning));
-            changedCount += review.changedCount;
-            confirmProposals = review.confirmProposals;
-            hasNewAiPairs = review.hasNewAiPairs;
+            const applied = applyParsedReview({
+              working, parsed, sourceDetail: snap.detail, sourceRawEmr: snap.rawEmr, reportProgress,
+            });
+            working = applied.working;
+            reviewQuestionsStatus = applied.questionsStatus;
+            applied.guardrailWarnings.forEach((warning) => guardrailWarnings.add(warning));
+            changedCount += applied.changedCount;
+            confirmProposals = applied.confirmProposals;
+            hasNewAiPairs = applied.hasNewAiPairs;
           } else {
             aiFormatError = true;
             reportProgress('AI 응답 형식 오류 · 규칙 평가로 계속');
@@ -466,12 +395,9 @@ export function useReviewWorkflow({
         );
         if (signal.aborted) return abortedResult();
         if (!isLatestReviewRequest()) return supersededResult();
-        if (meddraMap.size > 0) {
-          const matchedLines = Array.from(meddraMap.entries())
-            .map(([term, hit]) => `${term} → ${hit.term} (${hit.code})`);
-          reportProgress(`MedDRA 매핑 · ${matchedLines.join(', ')}`);
-        }
-                working = enrichCaseMeddra(working, meddraMap);
+        const meddraProgress = formatMeddraMappingProgress(meddraMap);
+        if (meddraProgress) reportProgress(meddraProgress);
+        working = enrichCaseMeddra(working, meddraMap);
       }
 
       // Path B (빈 표에서 AI가 의심약을 추출한 경우) 또는 Path A에서 새 의심약이 추가된 경우 차집합 조회
@@ -542,26 +468,30 @@ export function useReviewWorkflow({
         }
       }
 
-      const auditText = [working.opinion, working.detail].filter(Boolean).join('\n');
-      if (hasCitationIdentifier(auditText)) {
-        reportProgress('인용 문헌 실존 여부 확인 중');
-        const audits = await auditCitationsSafe(auditText, collectCitationExpectedTerms(working)).catch(() => null);
-        if (signal.aborted) return abortedResult();
-        if (!isLatestReviewRequest()) return supersededResult();
-        if (audits) {
-          working = { ...working, citationAudits: audits };
-          reportProgress(`인용 감사 완료 · ${audits.length}건 확인`);
-        }
-      } else if (working.citationAudits?.length) {
+      const citationAudit = await runCitationAudit({ caseItem: working, audit: auditCitationsSafe, reportProgress });
+      if (signal.aborted) return abortedResult();
+      if (!isLatestReviewRequest()) return supersededResult();
+      if (citationAudit.audits) {
+        working = { ...working, citationAudits: citationAudit.audits };
+      } else if (!citationAudit.audited && working.citationAudits?.length) {
         working = { ...working, citationAudits: undefined };
       }
 
       if (signal.aborted) return abortedResult();
-      const finalCase = prepareReviewedCase(working, confirmProposals, new Date().toISOString(), todayIso);
+      const finalCase = finalizeEvaluationMetadata(
+        prepareReviewedCase(working, confirmProposals, new Date().toISOString(), todayIso),
+        {
+          reportConfig: reviewConfigSnapshot,
+          caseRules: reviewCaseRulesSnapshot,
+          policy: reviewPolicy,
+          provider: actualModel.provider,
+          model: actualModel.model,
+        },
+      );
       if (finalCase.timeline.length !== working.timeline.length) changedCount += 1;
       if (!isLatestReviewRequest()) return supersededResult();
       const latestCase = getCaseById(snap.id);
-      if (!latestCase || (!onlyReviewMetadataChanged(latestCase) && hasReviewSnapshotChanged(latestCase))) {
+      if (!latestCase || (!reviewBaseline.onlyMetadataChanged(latestCase) && hasReviewSnapshotChanged(latestCase))) {
         const message = '리뷰 중 문서·평가·문헌 또는 제안이 변경되어 결과를 반영하지 않았습니다. 최신 상태로 다시 리뷰해 주세요.';
         setReviewError(message);
         showToast(message);
@@ -577,38 +507,13 @@ export function useReviewWorkflow({
         },
       };
       finalCase.clarificationEnding = undefined;
-      const evaluationHistoryEntry = buildEvaluationHistoryEntry({
-        curCase: finalCase,
-        reportConfig: reviewConfigSnapshot,
-        caseRules: reviewCaseRulesSnapshot,
-        policy: reviewPolicy,
-        provider: actualModel.provider,
-        model: actualModel.model,
-        reviewedAt: finalCase.reviewedAt,
-        reviewedHash: finalCase.reviewedHash,
-      });
-      const ruleSummary = analyzeRuleApplicationPlan({
-        reportConfig: reviewConfigSnapshot,
-        caseRules: reviewCaseRulesSnapshot,
-        policy: reviewPolicy,
-      });
-      finalCase.lastReviewModel = actualModel;
-      finalCase.reviewRuleSetLabel = [
-        reportConfig.activeEvaluationProfileName || '평가 방식 없음',
-        `적용 ${ruleSummary.applied.length}건`,
-        ...(ruleSummary.notApplied.length ? [`미적용 ${ruleSummary.notApplied.length}건`] : []),
-      ].join(' · ');
-      finalCase.evaluationHistory = [
-        ...(finalCase.evaluationHistory || []),
-        evaluationHistoryEntry,
-      ];
       // 리뷰가 실제로 반영한 답변만 변경 감지에서 면제한다. 완료된 답변 전체가 아니라
       // 리뷰 결과로 대상 행·본문이 달라진 답변을 비교해 충돌 시 다시 연다.
       updateCaseById(
         snap.id,
         (current) =>
           isLatestReviewRequest() &&
-            (onlyReviewMetadataChanged(current) || !hasReviewSnapshotChanged(current))
+            (reviewBaseline.onlyMetadataChanged(current) || !hasReviewSnapshotChanged(current))
             ? {
                 ...finalCase,
                 writingNotes: current.writingNotes,
@@ -660,17 +565,15 @@ export function useReviewWorkflow({
         failedTargets.length > 0 ? { caseId: finalCase.id, failedTargets } : undefined;
       if (!opts?.userPrompt) {
         const threadMessages = chatThreadsRef.current.find((t) => t.id === reviewThread)?.messages || [];
-        const reviewReply: ChatMessage = {
-          id: `review_${crypto.randomUUID()}`,
-          sender: 'ai',
-          text: reviewSummary,
+        const reviewReply = buildReviewReplyMessage({
+          summary: reviewSummary,
           meta: reviewMeta,
-          contextSnapshot: [
+          context: [
             analyzeRuleApplicationPlan({ reportConfig: reviewConfigSnapshot, caseRules: reviewCaseRulesSnapshot, policy: reviewPolicy }).modelContextLines.join('\n'),
             `모델: ${actualModel.provider} · ${actualModel.model}`,
           ].filter(Boolean).join('\n\n'),
-          ...(literatureRetry ? { literatureRetry } : {}),
-        };
+          literatureRetry,
+        });
         commitMessagesToThread(
           reviewThread,
           [...threadMessages, reviewReply],

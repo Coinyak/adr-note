@@ -1,4 +1,5 @@
 import type { AdrCase, ChatChoicePrompt, ChatFieldJump, ChatMessage, CustomRule, MeddraChatRecord } from '../types/adr';
+import { inferMeddraRecordFromMessage } from './meddraRecords';
 import { getTodayIsoLocal, isEndBeforeStart } from '../utils/dateValidation';
 import { isDateValueEmpty, resolveDateField, type DateField, type DateRowKind } from '../utils/dateGaps';
 
@@ -1001,33 +1002,6 @@ export function isMeddraFollowupRequest(text: string): boolean {
   // 이유만으로 조회로 보내면 규칙·대화 요청까지 MedDRA 검색으로 흡수된다.
   const bareTermQuestion = /^[^\s?!.]{2,20}\s*[?？]$/.test(normalized);
   return hasLookupCue || particleQuestion || bareTermQuestion;
-}
-
-function inferMeddraRecordFromMessage(message: ChatMessage): MeddraChatRecord | null {
-  // Only an AI reply can be an execution record. A user message may quote the
-  // result phrase without any lookup having run.
-  if (message.sender !== 'ai') return null;
-  if (message.meddraLookup) return message.meddraLookup;
-  const meta = message.meta || '';
-  const text = message.text || '';
-  // "실행 안내"는 실제 조회 기록이 아니라 설명 메시지다. 이 메시지만 보고 성공/실패를
-  // 추정하면 두 번째 "왜 조회가 안 되지?"가 조회 성공으로 둔갑한다.
-  if (/로컬 MedDRA 실행 안내/.test(meta)) return null;
-  if (/로컬 MedDRA 미임포트/.test(meta) || (/llt\.asc/.test(text) && /등록되어 있지/.test(text))) {
-    return { outcome: 'no-index', terms: [] };
-  }
-  if (/로컬 MedDRA 안내/.test(meta) || /웹 미리보기 모드에서는 로컬 MedDRA/.test(text)) {
-    return { outcome: 'unavailable', terms: [] };
-  }
-  // DB 연결 안내만 하고 실제 검색을 하지 않은 경우. 검색 후 0건(no-match)과 구분한다.
-  if (/조회할 증상이나 질환명/.test(text)) {
-    return { outcome: 'no-terms', terms: [] };
-  }
-  if (/로컬 MedDRA/.test(meta) || /로컬 MedDRA DB 조회 결과/.test(text)) {
-    const noMatch = /로컬 DB 일치 항목 없음/.test(text) && !/→[^\n]*LLT\s*\d/.test(text);
-    return { outcome: noMatch ? 'no-match' : 'matched', terms: [] };
-  }
-  return null;
 }
 
 function meddraExplainReply(record: MeddraChatRecord | null): { reply: string; meta: string } {

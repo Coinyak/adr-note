@@ -13,7 +13,7 @@ import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import { Modals } from '../components/Modals';
 import { buildDefaultKorItems } from '../domain/evalChecklist';
 import { deriveClinicalFacts } from '../domain/evalChecklist';
-import { getMascotStatus, getTopPolicySelect, openNewBlankInEditor, loadSamplesAndOpenFirstFromHome, openReportSettingsFromHeader, openDetailedReportSettings, syntheticProfile, seedEvaluationProfileSettings, installWorkspaceTestHooks } from './support/workspaceTestHarness';
+import { getMascotStatus, getTopPolicySelect, openNewBlankInEditor, loadSamplesAndOpenFirstFromHome, openReportSettingsFromHeader, openDetailedReportSettings, syntheticProfile, seedEvaluationProfileSettings, installWorkspaceTestHooks, waitForChatPaneTextGone } from './support/workspaceTestHarness';
 import type { AdrCase, EvaluationProfile, LiteratureItem, LlmConfig } from '../types/adr';
 
 const modalTestLlmConfig: LlmConfig = {
@@ -1086,8 +1086,7 @@ test('버튼 리뷰와 채팅 리뷰가 긴 본문을 중복 없이 끝까지 �
       await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
       expect(send.mock.calls[2][0].systemPrompt).toContain(overLimitBody);
       expect(send.mock.calls[2][0].systemPrompt).not.toContain('입력 길이 제한');
-      const chatPane = document.getElementById('chatPane') as HTMLElement;
-      await waitFor(() => expect(within(chatPane).queryByText(/12,001~12,250자 생략/)).not.toBeInTheDocument());
+      await waitForChatPaneTextGone(/12,001~12,250자 생략/);
     } finally {
       send.mockRestore();
     }

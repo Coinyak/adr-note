@@ -21,18 +21,13 @@ import type { WritingDraftResult } from '../../utils/a4Writing';
 import {
   buildAmbiguousChatChoice,
   isMeddraLookupRequest,
-  isMeddraTopic,
   looksLikeLongClinicalPaste,
   parseChatRuleCommand,
   parseInProgressScopeNarrow,
   resolveLocalChatAction,
-  resolveMeddraFollowUp,
 } from '../../domain/chatActions';
 import { parseAdrUpdateResponse } from '../../domain/adrUpdate';
 import {
-  buildCasualSystemPrompt,
-  buildQuestionSystemPrompt,
-  buildReportSystemPrompt,
   classifyChatIntent,
   reasoningEffortNote,
 } from '../../utils/chatPrompt';
@@ -40,7 +35,7 @@ import {
   formatChatContextBlock,
   withChatContext,
 } from './chatContext';
-import { prepareMedicalSources, verifyAnswerCitations, type MedicalSource } from '../../utils/medicalSources';
+import { verifyAnswerCitations, type MedicalSource } from '../../utils/medicalSources';
 import { collectPatientNames, collectStructuredPhiTerms } from '../../utils/phiMask';
 import { stageReasoningEffort, type AiStage } from '../../utils/stageEffort';
 import type { MascotActivity } from '../../components/Mascot';
@@ -51,16 +46,16 @@ import {
 } from '../chatReport';
 import {
   buildMeddraAiExpansionPrompt,
-  buildMeddraPromptContext,
   parseMeddraAiExpansion,
   resolveLocalMeddraChat,
 } from '../meddraLookup';
 import type { ChatThreadCommitMeta } from '../useChatThreads';
 import type { AdrJsonRetryOptions, AdrJsonRetryResult, SendChatRequestOptions } from '../usePhiGate';
 import { generateWritingDraft } from '../writingDraft';
+import { resolveChatMeddraFollowUp } from './chatMeddraRouting';
 import { prepareChatRequestContext } from './chatRequestContext';
+import { assembleChatPrompt } from './chatPromptAssembly';
 import { shouldRetryEmptyDetail } from './chatResult';
-import { reasoningEffortHint } from './effortHint';
 import type { MascotWork } from './useMascotWorkState';
 import type { EditProofreadResult } from './useProofreadingWorkflow';
 import type { ReviewRunResult, ReviewScopeControl } from './useReviewWorkflow';
@@ -565,15 +560,11 @@ export function useChatSendWorkflow({
       return;
     }
 
-    const meddraFollowUp =
-      attachments.length === 0 && imagesBase64.length === 0
-        ? resolveMeddraFollowUp(text, currentMessages, {
-            sameCase:
-              Boolean(selectedThread?.caseId && selectedThread.caseId === targetCaseId) &&
-              historyPlan.kind === 'existing',
-            edited: Boolean(options?.editedMessageId),
-          })
-        : null;
+    const meddraFollowUp = resolveChatMeddraFollowUp({
+      text, messages: currentMessages, selectedThreadCaseId: selectedThread?.caseId, targetCaseId,
+      existingHistory: historyPlan.kind === 'existing', edited: Boolean(options?.editedMessageId),
+      hasAttachments: attachments.length > 0 || imagesBase64.length > 0,
+    });
     if (meddraFollowUp?.kind === 'explain') {
       appendReplyToThread(threadId, afterUser, {
         id: `meddra_explain_${crypto.randomUUID()}`,
@@ -825,65 +816,31 @@ export function useChatSendWorkflow({
         return;
       }
 
-      const historyBlock = currentMessages
-        .map((m) => `${m.sender === 'user' ? '사용자' : 'AI'}: ${m.text}`)
-        .join('\n');
-      const clinicalRequest = intent === 'report' && !readOnlyRequest;
-      const ruleApplicationPolicy: import('../../types/adr').PolicyMode =
-        latestSettingsRef.current.policy === 'strict' ? 'strict' : 'clinical';
-      const activeRules = reportConfig.customRules.filter((r) => r.enabled).map((r) => `- ${r.text}`).join('\n');
-      const activeReportRules = caseReportRules.map((r) => `- ${r}`).join('\n');
-
-      const basePrompt =
-        intent === 'casual'
-          ? buildCasualSystemPrompt(historyBlock)
-          : intent === 'question' && !caseContextQuestion
-            ? buildQuestionSystemPrompt(
-                historyBlock,
-                activeRules,
-                activeReportRules,
-                reportConfig,
-                ruleApplicationPolicy,
-              )
-            : buildReportSystemPrompt({
-                history: historyBlock,
-                scope: effectiveScope === 'ask' ? 'write' : effectiveScope,
-                reportConfig,
-                userRefs,
-                pathBCases,
-                curCase: targetCaseSnap,
-                readOnly: readOnlyRequest || caseContextQuestion,
-                reportRules: caseReportRules,
-                policy: ruleApplicationPolicy,
-              });
-      const meddraTopic = isMeddraTopic(text);
-      const sourceRequest = (intent === 'question' || readOnlyRequest) && medicalTerms.medical && !meddraTopic;
-      const sourceResult = sourceRequest
-        ? await prepareMedicalSources(medicalTerms, fetchLiteratureSafe, controller.signal)
-        : null;
-      if (controller.signal.aborted) return;
-      if (clinicalRequest && !isLatestScopedRequest({ signal: controller.signal, caseId: targetCaseId, curCaseIdRef })) return;
-
-      const meddraContext =
-        (intent === 'question' || readOnlyRequest) && meddraTopic
-          ? await buildMeddraPromptContext(text, targetCaseSnap, controller.signal)
-          : '';
-      if (controller.signal.aborted) return;
-      if (clinicalRequest && !isLatestScopedRequest({ signal: controller.signal, caseId: targetCaseId, curCaseIdRef })) return;
-
-      const effortNote = reasoningEffortHint(llmConfig, providerStatuses, imagesBase64.length > 0);
-      const systemPrompt = [
-        basePrompt,
+      const pendingPrompt = assembleChatPrompt({
+        text,
+        intent,
+        readOnlyRequest,
+        caseContextQuestion,
+        effectiveScope,
+        reportConfig,
+        policy: latestSettingsRef.current.policy === 'strict' ? 'strict' : 'clinical',
+        caseReportRules,
+        targetCaseSnap,
+        currentMessages,
+        medicalTerms,
+        userRefs,
+        pathBCases,
+        fetchLiteratureSafe,
+        signal: controller.signal,
+        llmConfig,
+        providerStatuses,
+        hasImages: imagesBase64.length > 0,
         contextPrompt,
-        sourceResult?.prompt,
-        meddraContext,
-        effortNote,
-      ].filter(Boolean).join('\n\n');
-      const ruleContextSnapshot = [
-        contextPrompt,
-        basePrompt.match(/\[사용자 규칙 적용 계층[\s\S]*?(?=\n\n|$)/)?.[0] || '',
-      ].filter(Boolean).join('\n\n');
-
+        shouldContinue: () => intent !== 'report' || readOnlyRequest || isLatestScopedRequest({ signal: controller.signal, caseId: targetCaseId, curCaseIdRef }),
+      });
+      const prompt = pendingPrompt instanceof Promise ? await pendingPrompt : pendingPrompt;
+      if (!prompt) return;
+      const { systemPrompt, ruleContextSnapshot, sourceResult, clinicalRequest } = prompt;
       const chatPatientNames = collectPatientNames(targetCaseSnap, fullUserPrompt);
       const structuredMaskTerms = collectStructuredPhiTerms(targetCaseSnap);
       let live: Awaited<ReturnType<typeof sendLlmChatSafe>>;
@@ -992,7 +949,7 @@ export function useChatSendWorkflow({
       }
 
       if (live.ok) {
-        const citationSources = sourceRequest
+        const citationSources = sourceResult
           ? await verifyAnswerCitations(
               live.data.reply,
               [medicalTerms.drug, medicalTerms.reaction].filter((term): term is string => Boolean(term)),

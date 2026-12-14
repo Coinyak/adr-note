@@ -7,7 +7,10 @@ import type {
   ReportConfig,
 } from '../types/adr';
 import { shortWhoLabel } from '../domain/evalChecklist';
+import { computeReviewHash } from '../domain/adrUpdate';
 import { getActiveEvaluationProfile } from '../utils/reportConfig';
+import { analyzeRuleApplicationPlan } from '../utils/ruleApplication';
+import { rebuildCaseTexts } from '../utils/ruleEngine';
 
 function pairKey(drug: string, term: string): string {
   return `${drug.trim()}::${term.trim()}`;
@@ -77,4 +80,94 @@ export function appendEvaluationHistory(
     ...curCase,
     evaluationHistory: [...(curCase.evaluationHistory || []), entry],
   };
+}
+
+/** Applies the evaluation-history entry, model, and applied-rule label after a review. */
+export function finalizeEvaluationMetadata(
+  curCase: AdrCase,
+  params: {
+    reportConfig: ReportConfig;
+    caseRules: readonly string[];
+    policy?: PolicyMode;
+    provider: string;
+    model: string;
+  },
+): AdrCase {
+  const entry = buildEvaluationHistoryEntry({
+    curCase,
+    reportConfig: params.reportConfig,
+    caseRules: params.caseRules,
+    policy: params.policy,
+    provider: params.provider,
+    model: params.model,
+    reviewedAt: curCase.reviewedAt,
+    reviewedHash: curCase.reviewedHash,
+  });
+  const ruleSummary = analyzeRuleApplicationPlan({
+    reportConfig: params.reportConfig,
+    caseRules: params.caseRules,
+    policy: params.policy,
+  });
+  return {
+    ...curCase,
+    lastReviewModel: { provider: params.provider, model: params.model },
+    reviewRuleSetLabel: [
+      params.reportConfig.activeEvaluationProfileName || '평가 방식 없음',
+      `적용 ${ruleSummary.applied.length}건`,
+      ...(ruleSummary.notApplied.length ? [`미적용 ${ruleSummary.notApplied.length}건`] : []),
+    ].join(' · '),
+    evaluationHistory: [...(curCase.evaluationHistory || []), entry],
+  };
+}
+
+/** Rebuilds a rule-evaluated case and records the evaluation history entry in one step. */
+export function rebuildCaseWithRuleHistory(params: {
+  current: AdrCase;
+  nextCase: AdrCase;
+  reportConfig: ReportConfig;
+  caseRules: readonly string[];
+  policy?: PolicyMode;
+}): AdrCase {
+  const rebuilt = rebuildCaseTexts(
+    {
+      ...params.current,
+      adrRows: params.nextCase.adrRows,
+      evalSummary: params.nextCase.evalSummary,
+      aiCausalityNote: undefined,
+    },
+    params.reportConfig,
+    false,
+  );
+  const historyEntry = buildEvaluationHistoryEntry({
+    curCase: rebuilt,
+    reportConfig: params.reportConfig,
+    caseRules: params.caseRules,
+    policy: params.policy,
+    provider: 'rules',
+    model: 'local',
+  });
+  return {
+    ...rebuilt,
+    evaluationHistory: [...(rebuilt.evaluationHistory || []), historyEntry],
+  };
+}
+
+export interface EvaluationSnapshot {
+  hash: string;
+  evalSummary: string;
+  evidence: string;
+}
+
+export function evaluationSnapshot(source: AdrCase): EvaluationSnapshot {
+  return {
+    hash: computeReviewHash(source),
+    evalSummary: JSON.stringify(source.evalSummary),
+    evidence: JSON.stringify(source.evidence),
+  };
+}
+
+export function evaluationSnapshotMatches(snapshot: EvaluationSnapshot, current: AdrCase): boolean {
+  return computeReviewHash(current) === snapshot.hash &&
+    JSON.stringify(current.evalSummary) === snapshot.evalSummary &&
+    JSON.stringify(current.evidence) === snapshot.evidence;
 }

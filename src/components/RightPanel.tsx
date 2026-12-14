@@ -30,13 +30,14 @@ import { detectForbiddenAbbrsLocal, formatMeddraKoCode } from '../utils/ruleEngi
 import { isConfirmOnlyProposal } from '../domain/adrUpdate';
 import { Mascot } from './Mascot';
 import { NaranjoItemList, PairEvalGrid } from './PairEvalDetail';
-import type { KaersAuditStatus } from '../types/adr';
 import { TimelineSection } from './rightpanel/TimelineSection';
 import { LiteratureSection } from './rightpanel/LiteratureSection';
-import { auditKaersCompleteness } from '../utils/kaersAudit';
+import { auditKaersCompleteness, KAERS_AUDIT_STATUS_LABELS } from '../utils/kaersAudit';
 import { tokenizeKaersSummary } from '../utils/kaersHighlight';
-import { analyzeRuleApplicationPlan, RULE_SCOPE_LABELS } from '../utils/ruleApplication';
 import { EvaluationHistoryCompare } from './rightpanel/EvaluationHistoryCompare';
+import { CheckpointSection } from './rightpanel/CheckpointSection';
+import { RuleApplicationSection } from './rightpanel/RuleApplicationSection';
+import { ForbiddenAbbrWarnings } from './rightpanel/ForbiddenAbbrWarnings';
 
 function formatShortSae(sae: string): string {
   const trimmed = (sae || '').trim();
@@ -344,21 +345,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
     [kaersAudit]
   );
   const visibleKaersAuditItems = kaersAuditFilter === 'all' ? kaersAudit.items : kaersGapItems;
-  const auditStatusLabels: Record<KaersAuditStatus, { text: string; badgeClass: string }> = {
-    present: { text: 'PRESENT · 충족', badgeClass: 'ok' },
-    partial: { text: 'PARTIAL · 부분', badgeClass: 'mismatch' },
-    missing: { text: 'MISSING · 누락', badgeClass: 'fabricated' },
-  };
 
   const activeProfile = getActiveEvaluationProfile(evaluationProfiles, activeEvaluationProfileId);
-  const rulePlan = reportConfig
-    ? analyzeRuleApplicationPlan({
-        reportConfig,
-        caseRules: reportScopedRules,
-        policy,
-      })
-    : null;
-  const checkpoints = curCase.checkpoints ?? [];
 
   const titleLabel =
     curStep === 1 ? '① 작성 가이드' : curStep === 2 ? '② 첨삭 · 표준 용어' : '③ 인과성 · 문헌 리뷰';
@@ -508,19 +496,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               />
             ))}
 
-            {kopsWarns.map((w) => (
-              <div key={w.orig} className="fix-card" style={{ borderColor: 'var(--red)', background: 'var(--red-bg)' }}>
-                <div className="fix-head">
-                  <div className="fix-title"><span className="dot-ind red" /><span>오류 유발 금지약어 경고 (KOPS·ISMP)</span></div>
-                </div>
-                <div className="fix-orig" style={{ color: 'var(--ink)' }}>감지된 표기: <b>"{w.orig}"</b></div>
-                <div style={{ fontSize: 11, color: 'var(--ink-soft)' }}>{w.reason}</div>
-                <button type="button" className="btn-xs primary" onClick={() => onApplySafeAbbr(w.orig, w.safe)}>
-                  안전 표기 "{w.safe}"(으)로 치환
-                </button>
-              </div>
-            ))}
-
+            <ForbiddenAbbrWarnings warnings={kopsWarns} onApplySafeAbbr={onApplySafeAbbr} />
             {curCase.fixes.map((fx) => {
               const done = fx.applied || fx.dictAdded;
               const { origParts, suggParts } = diffFixText(fx.orig, fx.sugg);
@@ -685,71 +661,14 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
         {curStep === 3 && (
           <>
-            {checkpoints.length > 0 && (
-              <section className="card checkpoint-card phase4-review-card" role="region" aria-label="수정 전 복원 지점">
-                <div className="card-head">
-                  <div className="card-title"><span className="dot-ind blue" />수정 전 복원 지점</div>
-                  <span className="rule-badge-pill">{checkpoints.length}개</span>
-                </div>
-                <div className="checkpoint-list">
-                  {checkpoints.map((checkpoint) => (
-                    <div className="checkpoint-row" key={checkpoint.id}>
-                      <div>
-                        <strong>{checkpoint.label}</strong>
-                        <span>{new Date(checkpoint.createdAt).toLocaleString('ko-KR')}{checkpoint.restoredAt ? ' · 복원됨' : ''}</span>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn-xs"
-                        disabled={!onRestoreCheckpoint}
-                        onClick={() => onRestoreCheckpoint?.(checkpoint.id)}
-                        aria-label={`복원 지점 ${checkpoint.label}로 되돌리기`}
-                      >
-                        되돌리기
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            )}
+            <CheckpointSection checkpoints={curCase.checkpoints ?? []} onRestoreCheckpoint={onRestoreCheckpoint} />
             <EvaluationHistoryCompare curCase={curCase} />
-            {rulePlan && (
-              <section className="card rule-application-card phase4-review-card" role="region" aria-label="사용자 규칙 적용 결과">
-                <div className="card-head">
-                  <div className="card-title"><span className="dot-ind green" />규칙 적용 결과</div>
-                  <span className="rule-badge-pill">적용 {rulePlan.applied.length} · 미적용 {rulePlan.notApplied.length}</span>
-                </div>
-                <p className="rule-priority-line">
-                  임상 사실 보존 &gt; 안전성/규칙 엔진 &gt; 문서별 규칙 &gt; 공통 스타일 규칙
-                </p>
-                <details className="rule-status-details" open={rulePlan.conflicts.length > 0}>
-                  <summary>적용한 규칙</summary>
-                  <ul>
-                    {rulePlan.applied
-                      .filter((item) => !(item.scope === 'profile' && activeProfile?.criteria?.includes(item.text)))
-                      .map((item) => <li key={item.id}><span>{RULE_SCOPE_LABELS[item.scope]}</span>{item.text}</li>)}
-                  </ul>
-                </details>
-                {rulePlan.applied.length === 2 && (
-                  <p className="rule-priority-line">현재 별도 사용자 규칙은 없고 임상 사실·안전성 기준만 적용 중입니다.</p>
-                )}
-                {rulePlan.notApplied.length > 0 && (
-                  <details className="rule-status-details">
-                    <summary>적용하지 못한 규칙</summary>
-                    <ul>
-                      {rulePlan.notApplied.map((item) => (
-                        <li key={item.id}><span>{RULE_SCOPE_LABELS[item.scope]}</span>{item.text}<em>{item.reason}</em></li>
-                      ))}
-                    </ul>
-                  </details>
-                )}
-                {rulePlan.conflicts.length > 0 && (
-                  <div role="status" className="rule-conflict-note">
-                    충돌 {rulePlan.conflicts.length}건 · {rulePlan.conflicts[0].reason}
-                  </div>
-                )}
-              </section>
-            )}
+            <RuleApplicationSection
+              reportConfig={reportConfig}
+              reportScopedRules={reportScopedRules}
+              policy={policy}
+              activeProfile={activeProfile}
+            />
             <div className="card review-causality-card">
               <div className="card-head">
                 <div className="card-title"><span className="dot-ind amber" />인과성 · 중증도 판정</div>
@@ -1000,7 +919,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               {visibleKaersAuditItems.length > 0 ? (
                 <div className="kaers-audit-list">
                   {visibleKaersAuditItems.map((item) => {
-                    const statusMeta = auditStatusLabels[item.status];
+                    const statusMeta = KAERS_AUDIT_STATUS_LABELS[item.status];
                     return (
                       <div key={item.id} className="kaers-audit-item">
                         <div className="kaers-audit-top">

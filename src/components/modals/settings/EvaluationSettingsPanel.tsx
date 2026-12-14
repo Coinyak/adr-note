@@ -12,7 +12,7 @@ import { LONG_TEXT_RULE_MIN_CHARS } from '../../../utils/ruleSuggestion';
 import { CtcaeGuidelinePanel } from '../../CtcaeGuidelinePanel';
 import { isImeComposing, type EvaluationProfileDraft } from './settingsUtils';
 import type { EvaluationSettingsState } from './useEvaluationSettingsState';
-import { analyzeRuleApplicationPlan } from '../../../utils/ruleApplication';
+import { RulePriorityBox } from './RulePriorityBox';
 
 const EVALUATION_TOOLS = [
   ['who', 'WHO-UMC'],
@@ -279,23 +279,7 @@ export const EvaluationSettingsPanel: React.FC<EvaluationSettingsPanelProps> = (
         <p style={{ ...DESCRIPTION_STYLE, marginBottom: 8 }}>
           기본 방식은 인과성 판정 기준을, 세부 구성은 리뷰에서 사용할 도구와 검토의견을 정합니다.
         </p>
-        <div className="cfg-box" role="region" aria-label="규칙 적용 우선순위">
-          <h4>규칙 적용 순서</h4>
-          <p style={DESCRIPTION_STYLE}>
-            임상 사실 보존 &gt; 안전성/규칙 엔진 &gt; 문서별 규칙 &gt; 공통 스타일 규칙
-          </p>
-          <p style={DESCRIPTION_STYLE}>
-            스타일 규칙은 표현만 바꿀 수 있으며 약물·용량·날짜·검사값·인과성 등급·불확실성·안전성 판정을 변경할 수 없습니다.
-          </p>
-          {(() => {
-            const plan = analyzeRuleApplicationPlan({ reportConfig, policy });
-            return (
-              <p style={DESCRIPTION_STYLE}>
-                적용 {plan.applied.length}건 · 적용하지 못함 {plan.notApplied.length}건 · 충돌 {plan.conflicts.length}건
-              </p>
-            );
-          })()}
-        </div>
+        <RulePriorityBox reportConfig={reportConfig} policy={policy} />
         <h4 style={{ color: 'var(--accent)', fontSize: 12, margin: '0 0 6px' }}>세부 구성</h4>
         <div className="cfg-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))' }}>
           <div className="cfg-box">

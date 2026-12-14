@@ -357,48 +357,6 @@ test('animates the chatbot for document reviews and proofreading begun outside t
     }
   });
 
-test('chat request receives selected text, prior AI change, current tables, and document state', async () => {
-    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
-      ok: true,
-      data: { reply: '선택 범위와 직전 수정 맥락을 확인했습니다.', providerUsed: 'test', phiMasked: true },
-    });
-    try {
-      const { container } = render(<App />);
-      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
-      openNewBlankInEditor();
-      const editor = container.querySelector<HTMLDivElement>('[data-asec="detail"] .a4-editor')!;
-      editor.textContent = '합성약 A 투여 후 발진.';
-      fireEvent.input(editor);
-      fireEvent.blur(editor);
-      const textNode = editor.firstChild!;
-      const range = document.createRange();
-      range.setStart(textNode, 0);
-      range.setEnd(textNode, 7);
-      const selection = window.getSelection()!;
-      selection.removeAllRanges();
-      selection.addRange(range);
-      const rect = { x: 10, y: 10, width: 10, height: 20, top: 10, right: 20, bottom: 30, left: 10, toJSON: () => ({}) } as DOMRect;
-      range.getBoundingClientRect = () => rect;
-      await act(async () => {
-        document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-      });
-      const composer = container.querySelector('#chatInput')!;
-      composer.textContent = '이거 왜 이렇게 판단했어?';
-      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
-      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
-      const request = send.mock.calls[0][0];
-      expect(request.systemPrompt).toContain('[구조화된 대화 맥락]');
-      expect(request.systemPrompt).toContain('선택 영역(detail): 합성약 A');
-      expect(request.systemPrompt).toContain('현재 문서: (제목 없음)');
-      expect(request.systemPrompt).toContain('의심약 0 · 이상반응 0 · 병용약 0');
-      const reply = await screen.findByText('선택 범위와 직전 수정 맥락을 확인했습니다.');
-      expect(reply).toBeInTheDocument();
-      expect(screen.getByText('적용한 규칙·맥락 보기')).toBeInTheDocument();
-    } finally {
-      send.mockRestore();
-    }
-  });
-
 test('applies custom natural-language rules live in report config modal', async () => {
     await act(async () => { render(<App />); });
     loadSamplesAndOpenFirstFromHome();

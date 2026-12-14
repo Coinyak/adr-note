@@ -1,6 +1,6 @@
 import { continuedActionState } from './clarificationApply';
 import { clarificationCoverageFingerprint, deriveDateGapQuestions, mergeDerivedClarifications, normalizeClarificationQuestions, reconcileClarificationsForDocumentChange } from './clarification';
-import type { AdrCase, EditQuestionItem } from '../types/adr';
+import type { AdrCase, EditQuestionItem, ReportConfig } from '../types/adr';
 import { computeReviewHash } from '../domain/adrUpdate';
 import { getTodayIsoLocal } from '../utils/dateValidation';
 import { deriveDechallengeImproved } from '../domain/evalChecklist';
@@ -305,4 +305,62 @@ export function reviewClarificationGaps(c: AdrCase): string[] {
   if (!coverage || coverage.basis !== clarificationBasis(c)) gaps.unshift('현재 보고서 기준의 리뷰가 필요합니다.');
   else if (coverage.status !== 'present' && coverage.status !== 'explicit_empty') gaps.unshift('확인 질문 검토가 완전하지 않습니다.');
   return gaps;
+}
+
+/** Clones mutable review settings so later edits cannot change a sent request. */
+export function cloneReviewConfig(config: ReportConfig): ReportConfig {
+  return {
+    ...config,
+    customRules: config.customRules.map((rule) => ({ ...rule })),
+    evaluationProfiles: config.evaluationProfiles?.map((profile) => ({
+      ...profile,
+      styleRules: profile.styleRules ? [...profile.styleRules] : profile.styleRules,
+    })),
+    activeEvaluationStyleRules: config.activeEvaluationStyleRules
+      ? [...config.activeEvaluationStyleRules]
+      : config.activeEvaluationStyleRules,
+  };
+}
+
+export interface ReviewBaseline {
+  hash: string;
+  evalSummary: string;
+  evidence: string;
+  proposals: string;
+  questions: string;
+}
+
+/** Freezes the review's own metadata so only review results may change it. */
+export function createReviewBaseline(source: AdrCase): {
+  baseline: ReviewBaseline;
+  onlyMetadataChanged: (current: AdrCase) => boolean;
+} {
+  const initialRawEmr = source.rawEmr;
+  const baseline: ReviewBaseline = {
+    hash: computeReviewHash(source),
+    evalSummary: JSON.stringify(source.evalSummary),
+    evidence: JSON.stringify(source.evidence),
+    proposals: JSON.stringify(source.pendingProposals || []),
+    questions: JSON.stringify([source.editQuestionItems || [], source.editQuestions || []]),
+  };
+  const onlyMetadataChanged = (current: AdrCase): boolean =>
+    current.rawEmr === initialRawEmr &&
+    computeReviewHash(current) === baseline.hash &&
+    JSON.stringify(current.evalSummary) === baseline.evalSummary &&
+    JSON.stringify(current.evidence) === baseline.evidence &&
+    JSON.stringify(current.pendingProposals || []) === baseline.proposals &&
+    JSON.stringify([current.editQuestionItems || [], current.editQuestions || []]) === baseline.questions;
+  return { baseline, onlyMetadataChanged };
+}
+
+/** Returns false when the user asked for a checkpoint and it could not be stored. */
+export function createReviewCheckpointGuard(
+  createCheckpoint: ((targetId: string, reason: 'ai_full_review', label: string) => string | undefined) | undefined,
+  caseId: string,
+  showToast: (message: string) => void,
+): boolean {
+  if (!createCheckpoint) return true;
+  if (createCheckpoint(caseId, 'ai_full_review', 'AI 전체 리뷰 반영 전')) return true;
+  showToast('복원 지점을 저장하지 못해 리뷰를 시작하지 않았습니다.');
+  return false;
 }

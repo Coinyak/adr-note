@@ -1,5 +1,6 @@
 import { extractCtcaeGradeNumber } from '../constants/ctcaeGuideline';
-import type { AdrCase, StructuredProposal } from '../types/adr';
+import type { AdrCase, ChatLiteratureRetry, ChatMessage, StructuredProposal } from '../types/adr';
+import { mergeClarificationQuestions } from './clarification';
 import {
   applyStructuredProposal,
   buildStructuredProposals,
@@ -123,5 +124,74 @@ export function prepareReviewedCase(working: AdrCase, confirmProposals: Structur
       ...working.evalSummary,
       doubts: [...preservedDoubts, ...validationDoubts],
     },
+  };
+}
+
+/** Applies the AI review payload and returns the review-only bookkeeping it changed. */
+export function applyParsedReview(args: {
+  working: AdrCase;
+  parsed: Extract<ParseAdrUpdateResult, { ok: true }>;
+  sourceDetail: string;
+  sourceRawEmr: string;
+  reportProgress: (message: string) => void;
+}) {
+  const opinionLine = args.parsed.data.opinion?.trim().split(/\r?\n/, 1)[0];
+  if (opinionLine) args.reportProgress(`AI 검토의견 수신 · ${opinionLine}`);
+  const questions = mergeClarificationQuestions(
+    normalizeClarificationQuestions(args.working.editQuestionItems, args.working.editQuestions),
+    args.parsed.data.questionItems || [],
+  );
+  const boundedSource = [args.sourceDetail, args.sourceRawEmr].join('\n');
+  const working: AdrCase = {
+    ...args.working,
+    editQuestionItems: questions,
+    editQuestions: questions.map((q) => q.question),
+    clarificationFacts: [...(args.working.clarificationFacts || []), ...(args.parsed.data.facts || [])].filter(
+      (fact) => !!fact.evidence && boundedSource.includes(fact.evidence),
+    ),
+  };
+  const review = applyReviewResponse(working, args.parsed);
+  return {
+    working: review.working,
+    questionsStatus: args.parsed.data.questionsStatus || 'omitted',
+    guardrailWarnings: review.guardrailWarnings,
+    changedCount: review.changedCount,
+    confirmProposals: review.confirmProposals,
+    hasNewAiPairs: review.hasNewAiPairs,
+  };
+}
+
+/** Builds the chat reply that accompanies a finished review. */
+export function buildReviewReplyMessage(args: {
+  summary: string;
+  meta: string;
+  context: string;
+  literatureRetry?: ChatLiteratureRetry;
+}): ChatMessage {
+  return {
+    id: `review_${crypto.randomUUID()}`,
+    sender: 'ai',
+    text: args.summary,
+    meta: args.meta,
+    contextSnapshot: args.context,
+    ...(args.literatureRetry ? { literatureRetry: args.literatureRetry } : {}),
+  };
+}
+
+/** Standard non-success results for a review that was superseded or aborted. */
+export function createReviewRunResults() {
+  return {
+    supersededResult: () => ({
+      ok: false as const,
+      summary: '새 평가·리뷰 요청으로 이전 결과를 반영하지 않았습니다.',
+      meta: '이전 요청 무시',
+      superseded: true,
+    }),
+    abortedResult: () => ({
+      ok: false as const,
+      summary: '작업을 중단했습니다.',
+      meta: '중단됨',
+      error: '작업을 중단했습니다.',
+    }),
   };
 }
