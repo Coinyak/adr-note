@@ -80,6 +80,7 @@ test('file classification uses path and extension, with narrow exclusions', () =
   assert.equal(classifySourceFile('tests/browser/workspace.spec.ts').kind, 'test');
   assert.equal(classifySourceFile('tests/helpers.ts').kind, 'test');
   assert.equal(classifySourceFile('scripts/quality-check.mjs').kind, 'test');
+  assert.equal(classifySourceFile('scripts/example-checks.mjs').kind, 'test');
   assert.equal(classifySourceFile('src-tauri/gen/schema.ts'), null);
   assert.equal(classifySourceFile('dist/assets/app.js'), null);
   assert.equal(classifySourceFile('docs/development-wiki/index.md'), null);

@@ -35,7 +35,7 @@ export const EXCLUDED_PATHS = Object.freeze([
 ]);
 
 const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.css']);
-const TEST_FILE_RE = /(?:^|\/)(?:[^/]+\.(?:test|spec)\.[cm]?[jt]sx?|quality-check\.mjs)$/;
+const TEST_FILE_RE = /(?:^|\/)(?:[^/]+\.(?:test|spec)\.[cm]?[jt]sx?|quality-check\.mjs|[^/]+-checks\.mjs)$/;
 const TYPE_PATH_RE = /(?:^src\/types\/|(?:^|\/)types\.[cm]?[jt]sx?$|\.types\.[cm]?[jt]sx?$|\.d\.[cm]?[jt]s$)/;
 
 export function normalizePath(filePath) {
