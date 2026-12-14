@@ -4,6 +4,79 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+
+static INITIALIZED_FILE_ROOTS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+static INITIALIZED_DB_PATHS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+
+fn initialized_file_roots() -> &'static Mutex<HashSet<PathBuf>> {
+    INITIALIZED_FILE_ROOTS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn initialized_db_paths() -> &'static Mutex<HashSet<PathBuf>> {
+    INITIALIZED_DB_PATHS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn workspace_paths(workspace_root: &Path) -> WorkspacePaths {
+    let dot_dir = workspace_root.join(".adr-note");
+    let wiki_dir = dot_dir.join("wiki");
+    WorkspacePaths {
+        root: workspace_root.to_path_buf(),
+        dot_dir: dot_dir.clone(),
+        db_path: dot_dir.join("adr-note.sqlite"),
+        style_rules_path: dot_dir.join("style_rules.md"),
+        path_b_path: dot_dir.join("path_b_cases.json"),
+        dict_path: dot_dir.join("dictionary.json"),
+        wiki_index_path: wiki_dir.join("index.md"),
+    }
+}
+
+fn ensure_workspace_files(workspace_root: &Path) -> Result<WorkspacePaths, String> {
+    let paths = workspace_paths(workspace_root);
+    let root_key = workspace_root.to_path_buf();
+    let already_initialized = initialized_file_roots()
+        .lock()
+        .map(|set| set.contains(&root_key))
+        .unwrap_or(false);
+    if already_initialized
+        && paths.dot_dir.exists()
+        && paths.style_rules_path.exists()
+        && paths.path_b_path.exists()
+        && paths.dict_path.exists()
+        && paths.wiki_index_path.exists()
+    {
+        return Ok(paths);
+    }
+
+    let wiki_dir = paths.dot_dir.join("wiki");
+    let pages_dir = wiki_dir.join("pages");
+    let sources_dir = wiki_dir.join("sources");
+    fs::create_dir_all(&pages_dir).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&sources_dir).map_err(|e| e.to_string())?;
+
+    if !paths.style_rules_path.exists() {
+        fs::write(&paths.style_rules_path, "# ADR Note 자유 작성 규칙\n").map_err(|e| e.to_string())?;
+    }
+    if !paths.path_b_path.exists() {
+        fs::write(&paths.path_b_path, "[]").map_err(|e| e.to_string())?;
+    }
+    if !paths.dict_path.exists() {
+        fs::write(&paths.dict_path, "[\"추적보고\",\"재투여\",\"전처치\",\"탈감작\"]")
+            .map_err(|e| e.to_string())?;
+    }
+    if !paths.wiki_index_path.exists() {
+        fs::write(
+            &paths.wiki_index_path,
+            "# ADR Note LLM Wiki 인덱스\n\n등록된 원내 SOP · 임상지침 요약 목차입니다.\n",
+        )
+        .map_err(|e| e.to_string())?;
+    }
+
+    if let Ok(mut set) = initialized_file_roots().lock() {
+        set.insert(root_key);
+    }
+    Ok(paths)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,79 +105,57 @@ pub struct AdrStorage {
 
 impl AdrStorage {
     pub fn open(workspace_root: &Path) -> Result<Self, String> {
-        let dot_dir = workspace_root.join(".adr-note");
-        let wiki_dir = dot_dir.join("wiki");
-        let pages_dir = wiki_dir.join("pages");
-        let sources_dir = wiki_dir.join("sources");
-        fs::create_dir_all(&pages_dir).map_err(|e| e.to_string())?;
-        fs::create_dir_all(&sources_dir).map_err(|e| e.to_string())?;
-
-        let paths = WorkspacePaths {
-            root: workspace_root.to_path_buf(),
-            dot_dir: dot_dir.clone(),
-            db_path: dot_dir.join("adr-note.sqlite"),
-            style_rules_path: dot_dir.join("style_rules.md"),
-            path_b_path: dot_dir.join("path_b_cases.json"),
-            dict_path: dot_dir.join("dictionary.json"),
-            wiki_index_path: wiki_dir.join("index.md"),
-        };
-
-        if !paths.style_rules_path.exists() {
-            fs::write(&paths.style_rules_path, "# ADR Note 자유 작성 규칙\n").map_err(|e| e.to_string())?;
-        }
-        if !paths.path_b_path.exists() {
-            fs::write(&paths.path_b_path, "[]").map_err(|e| e.to_string())?;
-        }
-        if !paths.dict_path.exists() {
-            fs::write(&paths.dict_path, "[\"추적보고\",\"재투여\",\"전처치\",\"탈감작\"]")
-                .map_err(|e| e.to_string())?;
-        }
-        if !paths.wiki_index_path.exists() {
-            fs::write(
-                &paths.wiki_index_path,
-                "# ADR Note LLM Wiki 인덱스\n\n등록된 원내 SOP · 임상지침 요약 목차입니다.\n",
-            )
-            .map_err(|e| e.to_string())?;
-        }
+        let paths = ensure_workspace_files(workspace_root)?;
+        let db_existed = paths.db_path.exists();
+        let already_initialized_db = db_existed
+            && initialized_db_paths()
+                .lock()
+                .map(|set| set.contains(&paths.db_path))
+                .unwrap_or(false);
 
         let conn = Connection::open(&paths.db_path).map_err(|e| e.to_string())?;
         conn.busy_timeout(std::time::Duration::from_secs(5))
             .map_err(|e| e.to_string())?;
-        conn.execute_batch(
-            "
-            PRAGMA journal_mode=WAL;
-            CREATE TABLE IF NOT EXISTS cases (
-                id TEXT PRIMARY KEY,
-                title TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                payload_json TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS causality_pairs (
-                case_id TEXT NOT NULL,
-                drug_name TEXT NOT NULL,
-                adr_term TEXT NOT NULL,
-                who_grade TEXT NOT NULL,
-                kor_score INTEGER NOT NULL,
-                naranjo_score INTEGER NOT NULL,
-                PRIMARY KEY (case_id, drug_name, adr_term)
-            );
-            CREATE TABLE IF NOT EXISTS literature_cache (
-                cache_key TEXT PRIMARY KEY,
-                url TEXT NOT NULL,
-                excerpt TEXT NOT NULL,
-                fetched_at TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS meddra_llt (
-                code TEXT NOT NULL,
-                term TEXT NOT NULL,
-                pt_code TEXT NOT NULL,
-                lang TEXT NOT NULL,
-                PRIMARY KEY (code, lang)
-            );
-            DROP TABLE IF EXISTS meddra_fts;
-            ",
-        )
-        .map_err(|e| e.to_string())?;
+        if !already_initialized_db {
+            conn.execute_batch(
+                "
+                PRAGMA journal_mode=WAL;
+                CREATE TABLE IF NOT EXISTS cases (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    payload_json TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS causality_pairs (
+                    case_id TEXT NOT NULL,
+                    drug_name TEXT NOT NULL,
+                    adr_term TEXT NOT NULL,
+                    who_grade TEXT NOT NULL,
+                    kor_score INTEGER NOT NULL,
+                    naranjo_score INTEGER NOT NULL,
+                    PRIMARY KEY (case_id, drug_name, adr_term)
+                );
+                CREATE TABLE IF NOT EXISTS literature_cache (
+                    cache_key TEXT PRIMARY KEY,
+                    url TEXT NOT NULL,
+                    excerpt TEXT NOT NULL,
+                    fetched_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS meddra_llt (
+                    code TEXT NOT NULL,
+                    term TEXT NOT NULL,
+                    pt_code TEXT NOT NULL,
+                    lang TEXT NOT NULL,
+                    PRIMARY KEY (code, lang)
+                );
+                DROP TABLE IF EXISTS meddra_fts;
+                ",
+            )
+            .map_err(|e| e.to_string())?;
+            if let Ok(mut set) = initialized_db_paths().lock() {
+                set.insert(paths.db_path.clone());
+            }
+        }
 
         Ok(Self { paths, conn })
     }
@@ -370,6 +421,39 @@ impl AdrStorage {
 
     pub fn read_settings_json(&self) -> Result<String, String> {
         let settings_path = self.paths.dot_dir.join("settings.json");
+        if !settings_path.exists() {
+            return Ok(String::new());
+        }
+        fs::read_to_string(&settings_path).map_err(|e| e.to_string())
+    }
+
+    pub fn read_style_rules_md_at(workspace_root: &Path) -> Result<String, String> {
+        let paths = ensure_workspace_files(workspace_root)?;
+        fs::read_to_string(&paths.style_rules_path).map_err(|e| e.to_string())
+    }
+
+    pub fn read_dictionary_json_at(workspace_root: &Path) -> Result<String, String> {
+        let paths = ensure_workspace_files(workspace_root)?;
+        fs::read_to_string(&paths.dict_path).map_err(|e| e.to_string())
+    }
+
+    pub fn read_path_b_json_at(workspace_root: &Path) -> Result<String, String> {
+        let paths = ensure_workspace_files(workspace_root)?;
+        fs::read_to_string(&paths.path_b_path).map_err(|e| e.to_string())
+    }
+
+    pub fn read_wiki_refs_json_at(workspace_root: &Path) -> Result<String, String> {
+        let paths = ensure_workspace_files(workspace_root)?;
+        let refs_path = paths.dot_dir.join("wiki").join("refs.json");
+        if !refs_path.exists() {
+            return Ok(String::new());
+        }
+        fs::read_to_string(&refs_path).map_err(|e| e.to_string())
+    }
+
+    pub fn read_settings_json_at(workspace_root: &Path) -> Result<String, String> {
+        let paths = ensure_workspace_files(workspace_root)?;
+        let settings_path = paths.dot_dir.join("settings.json");
         if !settings_path.exists() {
             return Ok(String::new());
         }
@@ -670,5 +754,46 @@ mod tests {
         let copd_hits = store.search_meddra("만성 폐쇄성 폐질환", 10).unwrap();
         assert_eq!(copd_hits.len(), 1);
         assert_eq!(copd_hits[0].code, "10010952");
+    }
+
+    #[test]
+    fn file_only_readers_initialize_defaults_and_read_saved_content_without_db() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join(".adr-note").join("adr-note.sqlite");
+
+        assert!(AdrStorage::read_style_rules_md_at(dir.path())
+            .unwrap()
+            .contains("ADR Note"));
+        assert_eq!(AdrStorage::read_path_b_json_at(dir.path()).unwrap(), "[]");
+        assert!(AdrStorage::read_dictionary_json_at(dir.path())
+            .unwrap()
+            .contains("추적보고"));
+        assert_eq!(AdrStorage::read_wiki_refs_json_at(dir.path()).unwrap(), "");
+        assert_eq!(AdrStorage::read_settings_json_at(dir.path()).unwrap(), "");
+        assert!(!db_path.exists());
+
+        let store = AdrStorage::open(dir.path()).unwrap();
+        store.save_settings_json("{\"theme\":\"clean\"}").unwrap();
+        assert_eq!(
+            AdrStorage::read_settings_json_at(dir.path()).unwrap(),
+            "{\"theme\":\"clean\"}"
+        );
+    }
+
+    #[test]
+    fn reopening_storage_after_deleting_db_recreates_schema() {
+        let dir = tempdir().unwrap();
+        let store = AdrStorage::open(dir.path()).unwrap();
+        store.save_case_json("c1", "제목", "2026-12-14", "{\"id\":\"c1\"}").unwrap();
+        let db_path = store.paths.db_path.clone();
+        drop(store);
+
+        let reopened = AdrStorage::open(dir.path()).unwrap();
+        assert_eq!(reopened.list_cases_json().unwrap().len(), 1);
+        drop(reopened);
+
+        fs::remove_file(&db_path).unwrap();
+        let recreated = AdrStorage::open(dir.path()).unwrap();
+        assert!(recreated.list_cases_json().unwrap().is_empty());
     }
 }

@@ -8,6 +8,9 @@ export interface IntroGateInput {
   reducedMotion: boolean;
 }
 
+export const PRISM_INTRO_STORY_DURATION = 2.76;
+export const PRISM_INTRO_TIME_SCALE = 1.42;
+
 /**
  * 동작 줄이기가 꺼져 있으면 앱을 켤 때마다 오프닝을 재생한다(클릭 또는 Esc로 건너뛸 수 있다).
  */
@@ -78,6 +81,7 @@ function tint(z: number, v = 0): string {
  */
 export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
   const layerRef = useRef<HTMLDivElement | null>(null);
+  const backdropRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const wordRef = useRef<HTMLDivElement | null>(null);
   const onCompleteRef = useRef(onComplete);
@@ -90,6 +94,7 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
 
   useEffect(() => {
     const layer = layerRef.current;
+    const backdrop = backdropRef.current;
     const canvas = canvasRef.current;
     const spot = wordRef.current;
     const ctx = getCanvas2dContext(canvas);
@@ -111,12 +116,97 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
     const homeShell = document.querySelector<HTMLElement>('.home-shell');
     const prevHomeInert = homeShell?.inert ?? false;
     if (homeShell) homeShell.inert = true;
+    homeShell?.classList.add('prism-intro-active');
     const dock = document.querySelector<HTMLElement>('.home-header .brand');
     const stack = document.querySelector<HTMLElement>('.home-grid');
     let leaf = document.querySelector<HTMLElement>('.folio');
+    if (dock) dock.style.opacity = '0';
+    if (stack) stack.style.opacity = '0';
+    spot.style.opacity = '0';
 
     const { PI, sin, cos, sqrt, abs, min, max, pow } = Math;
     const TAU = 2 * PI;
+
+    const TINT_Z_BUCKETS = 128;
+    const TINT_V_BUCKETS = 33;
+    const tintCache = new Array<string>(TINT_Z_BUCKETS * TINT_V_BUCKETS);
+    const tintCached = (z: number, v = 0): string => {
+      const zi = Math.min(TINT_Z_BUCKETS - 1, Math.max(0, (clamp(z) * (TINT_Z_BUCKETS - 1) + 0.5) | 0));
+      const vi = Math.min(
+        TINT_V_BUCKETS - 1,
+        Math.max(0, (clamp((v + 0.25) / 1.25) * (TINT_V_BUCKETS - 1) + 0.5) | 0),
+      );
+      const key = zi * TINT_V_BUCKETS + vi;
+      let hit = tintCache[key];
+      if (!hit) {
+        hit = tint(zi / (TINT_Z_BUCKETS - 1), (vi / (TINT_V_BUCKETS - 1)) * 1.25 - 0.25);
+        tintCache[key] = hit;
+      }
+      return hit;
+    };
+
+    const TEX_W = 256;
+    const TEX_H = 64;
+    const ribbonCanvas = document.createElement('canvas');
+    ribbonCanvas.width = TEX_W;
+    ribbonCanvas.height = TEX_H;
+    const ribbonTexCtx = getCanvas2dContext(ribbonCanvas);
+    const ribbonTex = ribbonTexCtx ? ribbonCanvas : null;
+    if (ribbonTexCtx) {
+      const stops = [
+        [0, -0.1], [0.08, 0.36], [0.28, 0.45], [0.51, 0.78], [0.78, 0.02], [1, 0.64],
+      ] as const;
+      for (let col = 0; col < TEX_W; col += 1) {
+        const s = col / (TEX_W - 1);
+        const g = ribbonTexCtx.createLinearGradient(0, 0, 0, TEX_H);
+        for (const [pos, light] of stops) {
+          g.addColorStop(pos, tint(s + (pos - 0.5) * 0.112, light));
+        }
+        ribbonTexCtx.fillStyle = g;
+        ribbonTexCtx.fillRect(col, 0, 1, TEX_H);
+      }
+    }
+
+    const SHINE_SIZE = 96;
+    const SHINE_R = 18;
+    const SHINE_BUCKETS = 12;
+    const buildShineSprite = (color: string): HTMLCanvasElement | null => {
+      const sprite = document.createElement('canvas');
+      sprite.width = SHINE_SIZE;
+      sprite.height = SHINE_SIZE;
+      const sctx = getCanvas2dContext(sprite);
+      if (!sctx) return null;
+      const half = SHINE_SIZE / 2;
+      sctx.translate(half, half);
+      const g = sctx.createRadialGradient(0, 0, 0, 0, 0, SHINE_R * 2.5);
+      g.addColorStop(0, 'white');
+      g.addColorStop(0.13, color);
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      sctx.fillStyle = g;
+      sctx.globalAlpha = 0.48;
+      sctx.fillRect(-half, -half, SHINE_SIZE, SHINE_SIZE);
+      const star = (rad: number, fill: string) => {
+        sctx.beginPath();
+        sctx.moveTo(0, -rad * 1.36);
+        sctx.bezierCurveTo(0.11 * rad, -0.21 * rad, 0.12 * rad, -0.08 * rad, rad, 0);
+        sctx.bezierCurveTo(0.12 * rad, 0.08 * rad, 0.11 * rad, 0.21 * rad, 0, rad * 1.36);
+        sctx.bezierCurveTo(-0.11 * rad, 0.21 * rad, -0.12 * rad, 0.08 * rad, -rad, 0);
+        sctx.bezierCurveTo(-0.12 * rad, -0.08 * rad, -0.11 * rad, -0.21 * rad, 0, -rad * 1.36);
+        sctx.fillStyle = fill;
+        sctx.fill();
+      };
+      sctx.globalAlpha = 1;
+      star(SHINE_R, color);
+      star(SHINE_R * 0.69, 'white');
+      return sprite;
+    };
+    const shineSprites = Array.from({ length: SHINE_BUCKETS }, (_, i) =>
+      buildShineSprite(tint(i / (SHINE_BUCKETS - 1), 0.1)),
+    );
+    const purpleShineSprite = buildShineSprite('#9475fa');
+    const amberShineSprite = buildShineSprite('#f19e60');
+    const shineSpriteFor = (z: number) =>
+      shineSprites[Math.min(SHINE_BUCKETS - 1, Math.max(0, Math.floor(clamp(z) * (SHINE_BUCKETS - 1) + 0.5)))] ?? null;
 
     let seed = 7678;
     const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
@@ -138,7 +228,7 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
       }
     }
 
-    const N = 220;
+    const N = 120;
     let rawIdx = 1;
     const path = Array.from({ length: N + 1 }, (_, i) => {
       const s = i / N;
@@ -160,63 +250,66 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
       };
     });
 
-    const sparks = Array.from({ length: 180 }, (_, i) => ({
-      s: 0.07 + 0.92 * rnd(),
-      v: (rnd() - 0.5) * 2,
-      dx: rnd() - 0.5,
-      dy: rnd() - 0.5,
-      speed: 30 + rnd() * 130,
-      r: 1.2 + pow(rnd(), 3) * 4.4,
-      life: 0.36 + rnd() * 0.61,
-      glint: i % 11 === 0,
-      chip: i % 3 === 0,
-      a: rnd() * TAU,
-    }));
+    const sparks = Array.from({ length: 110 }, (_, i) => {
+      const s = 0.07 + 0.92 * rnd();
+      return {
+        s,
+        born: 1.29 * (1 - (1 - clamp((s - 0.038) / 0.962)) ** (1 / 1.17)),
+        v: (rnd() - 0.5) * 2,
+        dx: rnd() - 0.5,
+        dy: rnd() - 0.5,
+        speed: 30 + rnd() * 130,
+        r: 1.3 + pow(rnd(), 3) * 4.5,
+        life: 0.36 + rnd() * 0.61,
+        glint: i % 11 === 0,
+        chip: i % 3 === 0,
+        a: rnd() * TAU,
+      };
+    });
 
     let width = window.innerWidth;
     let height = window.innerHeight;
     let scaleRatio = 1;
     let px = 1;
+    let wordW = 320;
+    let wordH = 72;
     let station = dock?.getBoundingClientRect();
     let stationRefreshed = false;
+    let canvasClearedAfterInk = false;
+    let lastReveal = -1;
+
+    const measureWord = () => {
+      wordW = spot.offsetWidth || 320;
+      wordH = spot.offsetHeight || 72;
+    };
 
     const resize = () => {
       width = window.innerWidth;
       height = window.innerHeight;
       scaleRatio = Math.min(width / 1440, height / 810);
-      px = Math.min(window.devicePixelRatio || 1, 1.35, 1600 / Math.max(1, width));
+      px = Math.min(window.devicePixelRatio || 1, 1.25, 1440 / Math.max(1, width));
       canvas.width = Math.round(width * px);
       canvas.height = Math.round(height * px);
       station = dock?.getBoundingClientRect();
       spot.style.fontSize = `${72 * scaleRatio}px`;
+      measureWord();
     };
 
-    const shine = (x: number, y: number, r: number, color: string, opacity: number, rotation: number) => {
-      if (!ctx || opacity < 0.01 || r < 0.05) return;
+    const shine = (
+      x: number,
+      y: number,
+      r: number,
+      sprite: HTMLCanvasElement | null,
+      opacity: number,
+      rotation: number,
+    ) => {
+      if (!ctx || !sprite || opacity < 0.01 || r < 0.05) return;
+      const size = r * (SHINE_SIZE / SHINE_R);
       ctx.save();
       ctx.translate(x, y);
+      if (rotation) ctx.rotate(rotation);
       ctx.globalAlpha = opacity;
-      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, r * 2.5);
-      g.addColorStop(0, 'white');
-      g.addColorStop(0.13, color);
-      g.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = g;
-      ctx.globalAlpha *= 0.48;
-      ctx.fillRect(-r * 2.5, -r * 2.5, 5 * r, 5 * r);
-      ctx.rotate(rotation);
-      const star = (rad: number, fill: string) => {
-        ctx.beginPath();
-        ctx.moveTo(0, -rad * 1.36);
-        ctx.bezierCurveTo(0.11 * rad, -0.21 * rad, 0.12 * rad, -0.08 * rad, rad, 0);
-        ctx.bezierCurveTo(0.12 * rad, 0.08 * rad, 0.11 * rad, 0.21 * rad, 0, rad * 1.36);
-        ctx.bezierCurveTo(-0.11 * rad, 0.21 * rad, -0.12 * rad, 0.08 * rad, -rad, 0);
-        ctx.bezierCurveTo(-0.12 * rad, -0.08 * rad, -0.11 * rad, -0.21 * rad, 0, -rad * 1.36);
-        ctx.fillStyle = fill;
-        ctx.fill();
-      };
-      ctx.globalAlpha = opacity;
-      star(r, color);
-      star(r * 0.69, 'white');
+      ctx.drawImage(sprite, -size / 2, -size / 2, size, size);
       ctx.restore();
     };
 
@@ -226,184 +319,216 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
         station = dock?.getBoundingClientRect();
         stationRefreshed = true;
       }
-      const head = clamp(0.038 + 0.962 * (1 - (1 - lin(t, 0, 1.29)) ** 1.17));
-      const tail = smooth(t, 1.008, 1.584);
-      ctx.setTransform(px, 0, 0, px, 0, 0);
-      ctx.clearRect(0, 0, width, height);
-      ctx.translate(width / 2 - 720 * scaleRatio, height / 2 - 405 * scaleRatio);
-      ctx.scale(scaleRatio, scaleRatio);
+      if (t <= 1.90) {
+        canvasClearedAfterInk = false;
+        const head = clamp(0.038 + 0.962 * (1 - (1 - lin(t, 0, 1.29)) ** 1.17));
+        const tail = smooth(t, 1.008, 1.584);
+        const baseS = px * scaleRatio;
+        const baseOx = px * (width / 2 - 720 * scaleRatio);
+        const baseOy = px * (height / 2 - 405 * scaleRatio);
+        ctx.setTransform(px, 0, 0, px, 0, 0);
+        ctx.clearRect(0, 0, width, height);
+        ctx.setTransform(baseS, 0, 0, baseS, baseOx, baseOy);
 
-      const i0 = max(0, Math.floor(tail * N));
-      const i1 = min(N, Math.ceil(head * N));
-      const points: Array<{ x: number; y: number; nx: number; ny: number; w: number; s: number; thick: number; face: number }> = [];
+        const i0 = max(0, Math.floor(tail * N));
+        const i1 = min(N, Math.ceil(head * N));
+        const points: Array<{ x: number; y: number; nx: number; ny: number; w: number; s: number; thick: number; face: number }> = [];
 
-      if (i1 > i0) {
-        for (let i = i0; i <= i1; i += 1) {
-          const p = path[i];
-          const thick = (0.04 + 0.96 * smooth(p.s, tail, tail + 0.18)) * (0.035 + 0.965 * smooth(p.s, head, head - 0.114));
-          const w = p.w * thick;
-          const wind = sin(12 * p.s - 4 * t) * 11 * sin(PI * p.s);
-          points.push({ x: p.x + p.nx * wind, y: p.y + p.ny * wind, nx: p.nx, ny: p.ny, w, s: p.s, thick, face: p.face });
-        }
-        const anchor = (p: (typeof points)[number], z: number): [number, number] => {
-          const r = p.w * z;
-          return [p.x + p.nx * r, p.y + p.ny * r];
-        };
-        const back = smooth(t, 0.02, 0.15) * (1 - smooth(t, 1.315, 1.582));
-
-        const band = (z: number, alpha: number, thick: number, light: number, offset: number, phase: number, texture = 0) => {
-          const calc = (p: (typeof points)[number]): [number, number] => {
-            const q = z + sin(p.s * 13 - 3 * t + phase) * offset;
-            const r = p.w * q + (texture ? sin(19 * p.s + phase - 2.3 * t) * texture * p.thick : 0);
+        if (i1 > i0) {
+          for (let i = i0; i <= i1; i += 1) {
+            const p = path[i];
+            const thick = (0.04 + 0.96 * smooth(p.s, tail, tail + 0.18)) * (0.035 + 0.965 * smooth(p.s, head, head - 0.114));
+            const w = p.w * thick;
+            const wind = sin(12 * p.s - 4 * t) * 11 * sin(PI * p.s);
+            points.push({ x: p.x + p.nx * wind, y: p.y + p.ny * wind, nx: p.nx, ny: p.ny, w, s: p.s, thick, face: p.face });
+          }
+          const anchor = (p: (typeof points)[number], z: number): [number, number] => {
+            const r = p.w * z;
             return [p.x + p.nx * r, p.y + p.ny * r];
           };
-          ctx.globalAlpha = alpha * back;
-          ctx.lineJoin = 'round';
-          ctx.lineCap = 'round';
-          for (let i = 0; i < points.length - 1; i += 7) {
-            const p = points[i];
-            const [x, y] = calc(p);
-            ctx.beginPath();
-            ctx.moveTo(x, y);
-            for (let j = i + 1; j <= min(i + 7, points.length - 1); j += 1) {
-              const [nx, ny] = calc(points[j]);
-              ctx.lineTo(nx, ny);
+          const back = smooth(t, 0.02, 0.15) * (1 - smooth(t, 1.315, 1.582));
+
+          const band = (z: number, alpha: number, thick: number, light: number, offset: number, phase: number, texture = 0) => {
+            const calc = (p: (typeof points)[number]): [number, number] => {
+              const q = z + sin(p.s * 13 - 3 * t + phase) * offset;
+              const r = p.w * q + (texture ? sin(19 * p.s + phase - 2.3 * t) * texture * p.thick : 0);
+              return [p.x + p.nx * r, p.y + p.ny * r];
+            };
+            const step = light === 1 && thick > 0 ? 18 : 10;
+            ctx.globalAlpha = alpha * back;
+            ctx.lineJoin = 'round';
+            ctx.lineCap = 'round';
+            for (let i = 0; i < points.length - 1; i += step) {
+              const p = points[i];
+              const [x, y] = calc(p);
+              ctx.beginPath();
+              ctx.moveTo(x, y);
+              for (let j = i + 1; j <= min(i + step, points.length - 1); j += 1) {
+                const [nx, ny] = calc(points[j]);
+                ctx.lineTo(nx, ny);
+              }
+              ctx.lineWidth = max(0.18, (thick > 0 ? thick : -thick * (0.88 + abs(p.w))) * (0.06 + 0.94 * sqrt(p.thick)));
+              ctx.strokeStyle = light === 1 ? '#fff' : tintCached(p.s + 0.052 * z + 0.038 * sin(11 * p.s - 3 * t), light);
+              ctx.stroke();
             }
-            ctx.lineWidth = max(0.18, (thick > 0 ? thick : -thick * (0.88 + abs(p.w))) * (0.06 + 0.94 * sqrt(p.thick)));
-            ctx.strokeStyle = light === 1 ? '#fff' : tint(p.s + 0.052 * z + 0.038 * sin(11 * p.s - 3 * t), light);
-            ctx.stroke();
-          }
-        };
+          };
 
-        band(-1.42, 0.34, 1.15, 0.12, 0.16, 1, 24);
-        band(1.62, 0.5, 1.12, 0.24, 0.1, 5, 31);
-        band(1.2, 0.5, 2.3, 0.28, 0.06, 0.9, 12);
+          band(-1.42, 0.34, 1.15, 0.12, 0.16, 1, 24);
+          band(1.62, 0.5, 1.12, 0.24, 0.1, 5, 31);
+          band(1.2, 0.5, 2.3, 0.28, 0.06, 0.9, 12);
 
-        for (let i = 0; i < points.length - 1; i += 1) {
-          const p = points[i];
-          const q = points[i + 1];
-          const a = anchor(p, -1);
-          const b = anchor(p, 1);
-          const c = anchor(q, 1);
-          const d = anchor(q, -1);
-          const g = ctx.createLinearGradient(a[0], a[1], b[0], b[1]);
-          const u = p.s + 0.028 * sin(12 * p.s - 3.7 * t);
-          for (const [pos, light] of [
-            [0, -0.1], [0.08, 0.36], [0.28, 0.45], [0.51, 0.78], [0.78, 0.02], [1, 0.64],
-          ] as const) {
-            const z = u + (pos - 0.5) * 0.112 + 0.016 * sin(13 * p.s + pos * 3 - t * 2);
-            g.addColorStop(pos, tint(z, light + 0.052 * sin(48 * p.s - 2.9 * t + pos * 7)));
-          }
           ctx.globalAlpha = 0.987 * back;
-          const dx = (q.x - p.x) * 0.62;
-          const dy = (q.y - p.y) * 0.62;
-          ctx.fillStyle = g;
+          if (ribbonTex) {
+            for (let i = 0; i < points.length - 1; i += 1) {
+              const p = points[i];
+              const q = points[i + 1];
+              const tx = (q.x - p.x) * 1.62;
+              const ty = (q.y - p.y) * 1.62;
+              const avgW = 0.5 * (p.w + q.w);
+              if (abs(avgW) < 0.08 || tx * tx + ty * ty < 0.01) continue;
+              ctx.setTransform(
+                baseS * tx,
+                baseS * ty,
+                baseS * p.nx * avgW,
+                baseS * p.ny * avgW,
+                baseOx + baseS * p.x,
+                baseOy + baseS * p.y,
+              );
+              const u = clamp(p.s + 0.028 * sin(12 * p.s - 3.7 * t));
+              const sx = Math.min(TEX_W - 2, Math.floor(u * (TEX_W - 2)));
+              ctx.drawImage(ribbonTex, sx, 0, 2, TEX_H, 0, -1, 1, 2);
+            }
+            ctx.setTransform(baseS, 0, 0, baseS, baseOx, baseOy);
+          } else {
+            for (let i = 0; i < points.length - 1; i += 1) {
+              const p = points[i];
+              const q = points[i + 1];
+              const a = anchor(p, -1);
+              const b = anchor(p, 1);
+              const c = anchor(q, 1);
+              const d = anchor(q, -1);
+              const dx = (q.x - p.x) * 0.62;
+              const dy = (q.y - p.y) * 0.62;
+              ctx.fillStyle = tintCached(p.s + 0.028 * sin(12 * p.s - 3.7 * t), 0.25);
+              ctx.beginPath();
+              ctx.moveTo(a[0], a[1]);
+              ctx.lineTo(b[0], b[1]);
+              ctx.lineTo(c[0] + dx, c[1] + dy);
+              ctx.lineTo(d[0] + dx, d[1] + dy);
+              ctx.closePath();
+              ctx.fill();
+            }
+          }
+
+          band(-0.97, 0.84, 1.65, -0.05, 0, 0);
+          band(0.88, 0.86, 1.4, 1, 0.07, 1);
+          band(0.98, 0.84, 1.4, -0.1, 0.03, 0);
+          band(0.24, 0.82, -0.095, 1, 0.4, 2);
+          band(-0.45, 0.7, 1.25, 1, 0.17, 3);
+          band(0.42, 0.5, 1.6, 0.08, 0.17, 0.2);
+          for (let i = 0; i < 3; i += 1) {
+            band((i - 1) / 1.1, 0.48, 0.85, i % 2 ? 0.91 : -0.07, 0.08, i * 0.85, 5);
+          }
+
+          for (const [s, z, r] of GLOWS) {
+            const idx = Math.round(s * N) - i0;
+            const pt = points[idx];
+            if (!pt) continue;
+            const u = clamp(1 - abs((head - s) - 0.21) / 0.245);
+            const [gx, gy] = anchor(pt, z);
+            shine(gx, gy, r * (0.2 + 0.94 * u), shineSpriteFor(s), pt.thick * back, 0.14 * sin(t * 4 + s * 30));
+          }
+          const tip = points[points.length - 1];
+          shine(tip.x, tip.y, 21 + sin(t * 16) * 3, shineSpriteFor(tip.s), back, 0.45 * t);
+        }
+
+        for (const sp of sparks) {
+          const u = (t - sp.born) / sp.life;
+          if (u <= 0 || u >= 1) continue;
+          const p = path[Math.round(sp.s * N)];
+          const rad = sp.v * (11 + abs(p.w) + sp.speed * u);
+          const x = p.x + p.nx * rad + sp.dx * u * 120;
+          const y = p.y + p.ny * rad + sp.dy * u * 145 + 24 * u * u;
+          const alpha = sin(PI * u) ** 0.9 * (1 - smooth(t, 1.36, 1.81));
+          const r = sp.r * alpha;
+          if (sp.glint) {
+            shine(x, y, r * 2.2 + 1, shineSpriteFor(p.s + 0.07 * sp.v), alpha * 0.97, 0.7 * u - 0.31);
+            continue;
+          }
+          const c = tintCached(p.s + 0.07 * sp.v, 0.015);
+          if (!sp.chip) {
+            ctx.globalAlpha = alpha * 0.73;
+            ctx.fillStyle = c;
+            ctx.beginPath();
+            ctx.arc(x, y, r * 0.42, 0, TAU);
+            ctx.fill();
+            continue;
+          }
+          const ang = sp.a + u * 3;
+          const cosA = cos(ang);
+          const sinA = sin(ang);
+          const rx = 0.56 * r;
+          const ry = 0.94 * r;
+          ctx.globalAlpha = alpha * 0.83;
+          ctx.fillStyle = c;
           ctx.beginPath();
-          ctx.moveTo(a[0], a[1]);
-          ctx.lineTo(b[0], b[1]);
-          ctx.lineTo(c[0] + dx, c[1] + dy);
-          ctx.lineTo(d[0] + dx, d[1] + dy);
+          ctx.moveTo(x - rx * cosA, y - rx * sinA);
+          ctx.lineTo(x + ry * sinA, y - ry * cosA);
+          ctx.lineTo(x + rx * cosA, y + rx * sinA);
+          ctx.lineTo(x - ry * sinA, y + ry * cosA);
           ctx.closePath();
           ctx.fill();
         }
 
-        band(-0.97, 0.84, 1.65, -0.05, 0, 0);
-        band(0.88, 0.86, 1.4, 1, 0.07, 1);
-        band(0.98, 0.84, 1.4, -0.1, 0.03, 0);
-        band(0.24, 0.82, -0.095, 1, 0.4, 2);
-        band(-0.45, 0.7, 1.25, 1, 0.17, 3);
-        band(0.42, 0.5, 1.6, 0.08, 0.17, 0.2);
-        for (let i = 0; i < 5; i += 1) band((i - 2) / 1.9, 0.42, 0.85, i % 2 ? 0.91 : -0.07, 0.08, i * 0.71, 5);
-
-        for (const [s, z, r] of GLOWS) {
-          const idx = Math.round(s * N) - i0;
-          const pt = points[idx];
-          if (!pt) continue;
-          const u = clamp(1 - abs((head - s) - 0.21) / 0.245);
-          const [gx, gy] = anchor(pt, z);
-          shine(gx, gy, r * (0.2 + 0.94 * u), tint(s, 0.1), pt.thick * back, 0.14 * sin(t * 4 + s * 30));
+        if (t > 1.24 && t < 1.88) {
+          const f = sin(PI * lin(t, 1.24, 1.88));
+          shine(720 - wordW / 2 / Math.max(0.2, scaleRatio) + 23, 405 - 29, 16 * f, purpleShineSprite, f, 0.22);
+          shine(720 + wordW / 2 / Math.max(0.2, scaleRatio) + 9, 405 - 17, 8 * f, amberShineSprite, f, -0.2);
         }
-        const tip = points[points.length - 1];
-        shine(tip.x, tip.y, 21 + sin(t * 16) * 3, tint(tip.s), back, 0.45 * t);
+      } else if (!canvasClearedAfterInk) {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        canvasClearedAfterInk = true;
       }
 
-      for (const sp of sparks) {
-        const born = 1.29 * (1 - (1 - clamp((sp.s - 0.038) / 0.962)) ** (1 / 1.17));
-        const u = (t - born) / sp.life;
-        if (u <= 0 || u >= 1) continue;
-        const p = path[Math.round(sp.s * N)];
-        const rad = sp.v * (11 + abs(p.w) + sp.speed * u);
-        const x = p.x + p.nx * rad + sp.dx * u * 120;
-        const y = p.y + p.ny * rad + sp.dy * u * 145 + 24 * u * u;
-        const alpha = sin(PI * u) ** 0.9 * (1 - smooth(t, 1.36, 1.81));
-        const r = sp.r * alpha;
-        const c = tint(p.s + 0.07 * sp.v, 0.015);
-        if (sp.glint) {
-          shine(x, y, r * 2.2 + 1, c, alpha * 0.97, 0.7 * u - 0.31);
-          continue;
+      if (t >= 1.24) {
+        const enter = 1 - (1 - lin(t, 1.255, 1.65)) ** 3;
+        const move = ease(t, 1.87, 2.62);
+        const targetLeft = station?.left ?? 40;
+        const targetTop = station?.top ?? 16;
+        const targetW = station?.width || 136;
+        const targetH = station?.height || 32;
+        const scale1 = targetW / wordW;
+        const x = mix(width * 0.5, targetLeft + targetW / 2, move);
+        const y = mix(height * 0.5 + 12 * scaleRatio * (1 - enter), targetTop + targetH / 2, move);
+        spot.style.opacity = String(smooth(t, 1.35, 1.585) * (1 - smooth(t, 2.51, 2.62)));
+        const scale = mix(0.92 + 0.08 * enter + 0.01 * sin(enter * PI), scale1, move);
+        spot.style.transform = `translate3d(${x - wordW / 2}px,${y - wordH / 2}px,0) scale(${scale})`;
+        const mascotImg = spot.firstElementChild as HTMLElement | null;
+        if (mascotImg) {
+          mascotImg.style.transform = `rotate(${-13 * (1 - enter)}deg)`;
         }
-        if (!sp.chip) {
-          ctx.globalAlpha = alpha * 0.73;
-          ctx.fillStyle = c;
-          ctx.beginPath();
-          ctx.arc(x, y, r * 0.42, 0, TAU);
-          ctx.fill();
-          continue;
-        }
-        ctx.save();
-        ctx.translate(x, y);
-        ctx.globalAlpha = alpha * 0.83;
-        ctx.rotate(sp.a + u * 3);
-        ctx.fillStyle = c;
-        ctx.beginPath();
-        ctx.moveTo(-0.58 * r, 0);
-        ctx.lineTo(0, -0.94 * r);
-        ctx.lineTo(0.55 * r, 0);
-        ctx.lineTo(0, 0.94 * r);
-        ctx.fill();
-        ctx.restore();
-      }
-
-      ctx.globalAlpha = 1;
-      const enter = 1 - (1 - lin(t, 1.255, 1.65)) ** 3;
-      const move = ease(t, 1.87, 2.62);
-      const wordW = spot.offsetWidth || 320;
-      const wordH = spot.offsetHeight || 72;
-      const targetLeft = station?.left ?? 40;
-      const targetTop = station?.top ?? 16;
-      const targetW = station?.width || 136;
-      const targetH = station?.height || 32;
-      const scale1 = targetW / wordW;
-      const x = mix(width * 0.5, targetLeft + targetW / 2, move);
-      const y = mix(height * 0.5 + 12 * scaleRatio * (1 - enter), targetTop + targetH / 2, move);
-      spot.style.opacity = String(smooth(t, 1.35, 1.585) * (1 - smooth(t, 2.51, 2.62)));
-      const scale = mix(0.92 + 0.08 * enter + 0.01 * sin(enter * PI), scale1, move);
-      spot.style.transform = `translate3d(${x - wordW / 2}px,${y - wordH / 2}px,0) scale(${scale})`;
-      const mascotImg = spot.firstElementChild as HTMLElement | null;
-      if (mascotImg) {
-        mascotImg.style.transform = `rotate(${-13 * (1 - enter)}deg)`;
-      }
-
-      if (t > 1.24 && t < 1.88) {
-        const f = sin(PI * lin(t, 1.24, 1.88));
-        shine(720 - wordW / 2 / Math.max(0.2, scaleRatio) + 23, 405 - 29, 16 * f, '#9475fa', f, 0.22);
-        shine(720 + wordW / 2 / Math.max(0.2, scaleRatio) + 9, 405 - 17, 8 * f, '#f19e60', f, -0.2);
       }
 
       const reveal = smooth(t, 2.035, 2.58);
-      layer.style.backgroundColor = `rgba(250,249,247,${1 - reveal})`;
-      if (dock) dock.style.opacity = String(smooth(t, 2.53, 2.63));
-      if (stack) {
-        stack.style.opacity = String(smooth(t, 2.04, 2.56));
-        stack.style.transform = `translate3d(${-22 * (1 - reveal)}px,0,0)`;
+      if (reveal !== lastReveal) {
+        lastReveal = reveal;
+        if (backdrop) backdrop.style.opacity = String(1 - reveal);
       }
-      if (t >= 2.08 && !leaf) {
-        leaf = document.querySelector<HTMLElement>('.folio');
-      }
-      if (leaf) {
-        const open = 1 - (1 - lin(t, 2.08, 2.74)) ** 3;
-        leaf.style.transform = `translate3d(0,${(1 - open) * 46}px,0) rotate(${(1 - open) * -6}deg)`;
-        leaf.style.opacity = String(clamp(open * 1.45));
+      if (t >= 2.035) {
+        if (dock) dock.style.opacity = String(smooth(t, 2.53, 2.63));
+        if (stack) {
+          stack.style.opacity = String(smooth(t, 2.04, 2.56));
+          stack.style.transform = `translate3d(${-22 * (1 - reveal)}px,0,0)`;
+        }
+        if (t >= 2.08 && !leaf) {
+          leaf = document.querySelector<HTMLElement>('.folio');
+        }
+        if (leaf) {
+          const open = 1 - (1 - lin(t, 2.08, 2.74)) ** 3;
+          leaf.style.transform = `translate3d(0,${(1 - open) * 46}px,0) rotate(${(1 - open) * -6}deg)`;
+          leaf.style.opacity = String(clamp(open * 1.45));
+        }
       }
     };
 
@@ -412,6 +537,7 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
       active = false;
       renderFrameRef.current = null;
       closeRef.current = null;
+      homeShell?.classList.remove('prism-intro-active');
       for (const el of [dock, stack, leaf ?? document.querySelector<HTMLElement>('.folio')]) {
         if (!el) continue;
         el.style.removeProperty('opacity');
@@ -445,8 +571,11 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
     window.addEventListener('resize', resize);
     reduced?.addEventListener('change', close);
     resize();
+    void document.fonts?.ready?.then(() => {
+      if (active) measureWord();
+    });
     setReady(true);
-    void delay(4900, abortController.signal).then(() => {
+    void delay(3600, abortController.signal).then(() => {
       if (active) close();
     });
 
@@ -454,9 +583,10 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
   }, []);
 
   useAnimationFrame(running && ready, (dt) => {
-    const nextT = animTimeRef.current + Math.min(Math.max(0, dt), 0.04);
+    const dtSec = Math.min(Math.max(0, dt), 0.1);
+    const nextT = animTimeRef.current + dtSec * PRISM_INTRO_TIME_SCALE;
     animTimeRef.current = nextT;
-    if (nextT >= 2.76) {
+    if (nextT >= PRISM_INTRO_STORY_DURATION) {
       closeRef.current?.();
       return;
     }
@@ -475,6 +605,7 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
         else onCompleteRef.current();
       }}
     >
+      <div ref={backdropRef} className="prism-backdrop" />
       <div id="word" ref={wordRef} className="prism-word">
         <img alt="" src="/mascot/icon.svg" />
         <span>ADR Note</span>

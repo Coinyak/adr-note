@@ -2,11 +2,22 @@
   position: fixed;
   inset: 0;
   z-index: 200;
-  background: #faf9f7;
+  background: transparent;
+  contain: strict;
   cursor: pointer;
 }
 
+.prism-backdrop {
+  position: absolute;
+  inset: 0;
+  background: #faf9f7;
+  pointer-events: none;
+  will-change: opacity;
+}
+
 .prism-arrival canvas {
+  position: relative;
+  z-index: 1;
   display: block;
   width: 100%;
   height: 100%;
@@ -16,6 +27,7 @@
   position: fixed;
   top: 0;
   left: 0;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
   gap: 0.16em;
@@ -35,6 +47,17 @@
   height: 1.08em;
   flex: none;
   will-change: transform;
+}
+
+.home-shell.prism-intro-active .home-header {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.home-shell.prism-intro-active .home-header .brand,
+.home-shell.prism-intro-active .home-grid,
+.home-shell.prism-intro-active .folio {
+  will-change: transform, opacity;
 }
 
 @media (prefers-reduced-motion: reduce) {
