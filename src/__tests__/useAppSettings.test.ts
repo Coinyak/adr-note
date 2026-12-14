@@ -115,17 +115,51 @@ describe('useAppSettings', () => {
     const settings = vi.spyOn(tauriSettings, 'readSettingsSafe').mockResolvedValue(syntheticSettings());
 
     await expect(readSettingsBundle()).resolves.toEqual({
-      savedRulesMd: '# rules',
-      savedDict: ['합성어'],
-      savedPathB: syntheticPathB,
-      savedRefs: syntheticRefs,
-      savedSettings: syntheticSettings(),
+      bundle: {
+        savedRulesMd: '# rules',
+        savedDict: ['합성어'],
+        savedPathB: syntheticPathB,
+        savedRefs: syntheticRefs,
+        savedSettings: syntheticSettings(),
+      },
+      failures: [],
     });
     expect(rules).toHaveBeenCalledTimes(1);
     expect(dictionary).toHaveBeenCalledTimes(1);
     expect(pathB).toHaveBeenCalledTimes(1);
     expect(refs).toHaveBeenCalledTimes(1);
     expect(settings).toHaveBeenCalledTimes(1);
+  });
+
+  test('keeps the readable settings when a reference source fails', async () => {
+    vi.spyOn(tauriSave, 'readStyleRulesSafe').mockResolvedValue('# rules');
+    vi.spyOn(tauriSettings, 'readDictionarySafe').mockRejectedValue(new Error('사전 읽기 실패'));
+    vi.spyOn(tauriSettings, 'readPathBCasesSafe').mockResolvedValue(syntheticPathB);
+    vi.spyOn(tauriSettings, 'readWikiRefsSafe').mockResolvedValue(syntheticRefs);
+    vi.spyOn(tauriSettings, 'readSettingsSafe').mockResolvedValue(syntheticSettings());
+
+    await expect(readSettingsBundle()).resolves.toEqual({
+      bundle: {
+        savedRulesMd: '# rules',
+        savedDict: null,
+        savedPathB: syntheticPathB,
+        savedRefs: syntheticRefs,
+        savedSettings: syntheticSettings(),
+      },
+      failures: ['dictionary'],
+    });
+  });
+
+  test('reports a settings JSON read failure without substituting defaults', async () => {
+    vi.spyOn(tauriSave, 'readStyleRulesSafe').mockResolvedValue(null);
+    vi.spyOn(tauriSettings, 'readDictionarySafe').mockResolvedValue(null);
+    vi.spyOn(tauriSettings, 'readPathBCasesSafe').mockResolvedValue(null);
+    vi.spyOn(tauriSettings, 'readWikiRefsSafe').mockResolvedValue(null);
+    vi.spyOn(tauriSettings, 'readSettingsSafe').mockRejectedValue(new Error('설정 읽기 실패'));
+
+    const result = await readSettingsBundle();
+    expect(result.bundle.savedSettings).toBeNull();
+    expect(result.failures).toEqual(['settings']);
   });
 
   test('applies loaded settings in order and reports that onboarding should open', async () => {
@@ -278,6 +312,99 @@ describe('useAppSettings', () => {
       writingSettings: expect.objectContaining({ instructions: '합성 지시' }),
       patientInfoSets: syntheticPatientSets,
     }));
+  });
+
+  test('refuses to save a settings snapshot before persisted settings load', async () => {
+    const saveSettings = vi.spyOn(tauriSettings, 'saveSettingsSafe').mockResolvedValue(undefined);
+    const { result } = renderHook(() => useAppSettings({
+      initialPolicy: 'clinical',
+      initialReportConfig: DEFAULT_REPORT_CONFIG,
+      waitForPersistedSettings: true,
+    }));
+
+    await expect(result.current.saveSettingsSnapshot()).rejects.toThrow(/불러오지 못해/);
+    expect(saveSettings).not.toHaveBeenCalled();
+  });
+
+  test('defers settings writes until hydration and then saves saved data plus the pending change', async () => {
+    const saveSettings = vi.spyOn(tauriSettings, 'saveSettingsSafe').mockResolvedValue(undefined);
+    vi.spyOn(tauriAi, 'detectProvidersSafe').mockResolvedValue([]);
+    const { result } = renderHook(() => useAppSettings({
+      initialPolicy: 'clinical',
+      initialReportConfig: DEFAULT_REPORT_CONFIG,
+      waitForPersistedSettings: true,
+    }));
+
+    act(() => result.current.updateDocStyle(syntheticDocStyle));
+    expect(saveSettings).not.toHaveBeenCalled();
+
+    await act(async () => {
+      result.current.applyLoadedSettings({
+        saved: {
+          savedRulesMd: null,
+          savedDict: null,
+          savedPathB: null,
+          savedRefs: null,
+          savedSettings: syntheticSettings({ onboardingDone: true, policy: 'clinical' }),
+        },
+        currentReportConfig: DEFAULT_REPORT_CONFIG,
+        currentChatThreads: [],
+        loadThreads: vi.fn(),
+        setReportConfig: vi.fn(),
+        setPolicy: vi.fn(),
+        isCancelled: () => false,
+      });
+      await Promise.resolve();
+    });
+
+    expect(saveSettings).toHaveBeenCalledTimes(1);
+    expect(saveSettings).toHaveBeenLastCalledWith(expect.objectContaining({
+      docStyle: syntheticDocStyle,
+      chatThreads: syntheticThreads,
+    }));
+    expect(result.current.latestSettingsRef.current.chatThreads).toEqual(syntheticThreads);
+    await act(async () => { await result.current.saveSettingsSnapshot(); });
+    expect(saveSettings).toHaveBeenCalledTimes(2);
+  });
+
+  test('merges conversations created before hydration with the saved conversations', async () => {
+    vi.spyOn(tauriSettings, 'saveSettingsSafe').mockResolvedValue(undefined);
+    vi.spyOn(tauriAi, 'detectProvidersSafe').mockResolvedValue([]);
+    const loadThreads = vi.fn();
+    const newThread: ChatThread = {
+      id: 'thread_new_synthetic',
+      caseId: 'case_new_synthetic',
+      title: '시작 중 새 대화',
+      updatedAt: '2026-12-14',
+      messages: [],
+    };
+    const { result } = renderHook(() => useAppSettings({
+      initialPolicy: 'clinical',
+      initialReportConfig: DEFAULT_REPORT_CONFIG,
+      waitForPersistedSettings: true,
+    }));
+
+    await act(async () => {
+      result.current.applyLoadedSettings({
+        saved: {
+          savedRulesMd: null,
+          savedDict: null,
+          savedPathB: null,
+          savedRefs: null,
+          savedSettings: syntheticSettings({ onboardingDone: true, policy: 'clinical' }),
+        },
+        currentReportConfig: DEFAULT_REPORT_CONFIG,
+        currentChatThreads: [newThread],
+        loadThreads,
+        setReportConfig: vi.fn(),
+        setPolicy: vi.fn(),
+        isCancelled: () => false,
+      });
+      await Promise.resolve();
+    });
+
+    expect(loadThreads).toHaveBeenCalledWith([newThread, ...syntheticThreads]);
+    expect(result.current.latestSettingsRef.current.chatThreads).toEqual([newThread, ...syntheticThreads]);
   });
 
   test('refreshes provider status and available update from bridge events', async () => {
