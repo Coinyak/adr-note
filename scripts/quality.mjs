@@ -4,7 +4,7 @@ import ts from 'typescript';
 
 const wikiPath = 'docs/development-wiki/workspace.md';
 
-const tsxTests = new Set(['caseWorkspacePersistence', 'editQuestionsCard', 'questionSourceLinks', 'settingsModal']);
+const tsxTests = new Set(['caseWorkspacePersistence', 'editQuestionsCard', 'questionSourceLinks', 'settingsModal', 'chatMarkdown']);
 const workspaceTests = {
   'workspace.persistence': 'src/__tests__/workspace.persistence.test.tsx',
   'workspace.writing': 'src/__tests__/workspace.writing.test.tsx',
@@ -22,7 +22,7 @@ export const areas = Object.fromEntries(Object.entries({
   writing: ['쓰기 원문과 첨삭본', ['workspace.persistence', 'workspace.writing', 'workflowBoundaries']],
   proofreading: ['첨삭과 글 위 표시', ['workspace.writing', 'adrUpdate', 'confirmProposals', 'proofreadingRun', 'workflowBoundaries', 'editQuestionsCard', 'questionSourceLinks', 'clarification', 'dateGaps', 'clinicalRowGuardrails', 'clinicalInvariants']],
   review: ['평가 방식과 근거', ['workspace.review', 'evalChecklist', 'pairEval', 'caseCausality', 'workflowBoundaries', 'clinicalRowGuardrails', 'clinicalInvariants', 'evalHarness']],
-  chat: ['채팅 입력', ['workspace.chat', 'chatActions', 'chatPrompt', 'workflowBoundaries', 'useAiWorkflow', 'chatResult', 'medicalSources', 'meddraLookup']],
+  chat: ['채팅 입력', ['workspace.chat', 'chatActions', 'chatPrompt', 'workflowBoundaries', 'useAiWorkflow', 'chatResult', 'medicalSources', 'meddraLookup', 'meddraChatBoundary', 'meddraChatSources', 'chatMarkdown']],
   privacy: ['오프라인 PHI 비식별화 · 전송 전 확인', ['phiMask', 'workspace.chat', 'usePhiGate', 'phiGate', 'phiGateIntegration', 'llmFallback']],
   settings: ['간편 설정', ['reportConfig', 'workspace.chat', 'useAppSettings', 'useOpinionStyleRules', 'settingsModal']],
   persistence: ['저장과 업데이트', ['workspace.persistence', 'reportConfig', 'persistence', 'caseWorkspacePersistence', 'caseSearch']],
