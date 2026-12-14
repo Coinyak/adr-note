@@ -23,18 +23,24 @@ pub(super) async fn execute(
     let mut child = crate::background_process::wrap_job(command).spawn()?;
 
     #[cfg(not(windows))]
-    let (mut stdin, output) = {
-        let stdin = child.stdin.take().expect("piped CLI stdin");
-        let output = Box::into_pin(child.wait_with_output());
-        (stdin, output)
+    let output = {
+        let mut stdin = child.stdin.take().expect("piped CLI stdin");
+        let (write_result, output) = tokio::join!(
+            stdin.write_all(prompt),
+            child.wait_with_output(),
+        );
+        (write_result, output)
     };
     #[cfg(windows)]
-    let (mut stdin, output) = {
-        let stdin = child.stdin().take().expect("piped CLI stdin");
-        let output = Box::into_pin(child.wait_with_output());
-        (stdin, output)
+    let output = {
+        let mut stdin = child.stdin().take().expect("piped CLI stdin");
+        let (write_result, output) = tokio::join!(
+            stdin.write_all(prompt),
+            Box::into_pin(child.wait_with_output()),
+        );
+        (write_result, output)
     };
-    let (write_result, output) = tokio::join!(stdin.write_all(prompt), output);
+    let (write_result, output) = output;
     let output = output?;
     if output.status.success() {
         write_result?;
