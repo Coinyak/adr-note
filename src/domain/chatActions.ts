@@ -5,6 +5,7 @@ import {
   hasRecentMeddraMessages,
   isMeddraInstructionOnly,
   meddraTopicForRequest,
+  refersToPreviousMeddraLookup,
   splitStandaloneMeddraCodes,
 } from './meddraChatBoundary';
 
@@ -1202,10 +1203,11 @@ export function resolveMeddraFollowUp(
     /(?:왜|어째서|어떻게)[^.\n]{0,24}(?:조회|검색)[^.\n]{0,24}(?:안|못|실패|안\s*돼|안\s*되)/.test(normalized) ||
     /(?:조회|검색)[^.\n]{0,12}(?:안\s*돼|안\s*되|실패)/.test(normalized);
   // "왜 문헌 검색이 안 돼?" must not be answered with an older MedDRA record.
-  const currentMeddraContext = meddraTopicForRequest(normalized, {
-    directTopic: isMeddraTopic(normalized),
-    recentMeddra,
-  });
+  const currentMeddraContext = refersToPreviousMeddraLookup(normalized) ||
+    meddraTopicForRequest(normalized, {
+      directTopic: isMeddraTopic(normalized),
+      recentMeddra,
+    });
   if (wantsExplain && currentMeddraContext) {
     return { kind: 'explain', ...meddraExplainReply(record), record };
   }

@@ -59,7 +59,7 @@ import type { ChatThreadCommitMeta } from '../useChatThreads';
 import type { AdrJsonRetryOptions, AdrJsonRetryResult, SendChatRequestOptions } from '../usePhiGate';
 import { generateWritingDraft } from '../writingDraft';
 import { prepareChatRequestContext } from './chatRequestContext';
-import { hasRecentMeddraMessages, meddraTopicForRequest } from '../../domain/meddraChatBoundary';
+import { hasRecentMeddraMessages, meddraTopicForRequest, refersToPreviousMeddraLookup } from '../../domain/meddraChatBoundary';
 import { shouldRetryEmptyDetail } from './chatResult';
 import { reasoningEffortHint } from './effortHint';
 import type { MascotWork } from './useMascotWorkState';
@@ -861,10 +861,12 @@ export function useChatSendWorkflow({
                 policy: ruleApplicationPolicy,
               });
       const hasRecentMeddra = hasRecentMeddraMessages(currentMessages);
+      const refersToEarlierLookup = refersToPreviousMeddraLookup(text) &&
+        currentMessages.some((message) => Boolean(message.meddraLookup) || /로컬 MedDRA/.test(message.meta || ''));
       // A generic word such as "차이" is not a MedDRA reference. Only a
       // MedDRA-specific cue in the current message may inherit the recent
       // lookup context; literature questions keep their own source path.
-      const meddraTopic = meddraTopicForRequest(text, {
+      const meddraTopic = refersToEarlierLookup || meddraTopicForRequest(text, {
         directTopic: isMeddraTopic(text),
         recentMeddra: hasRecentMeddra,
       });
@@ -878,7 +880,7 @@ export function useChatSendWorkflow({
       const meddraContext =
         (intent === 'question' || readOnlyRequest) && meddraTopic
           ? await buildMeddraPromptContext(text, targetCaseSnap, controller.signal, {
-              recentMessages: currentMessages.slice(-8),
+              recentMessages: refersToEarlierLookup ? currentMessages : currentMessages.slice(-8),
             })
           : '';
       if (controller.signal.aborted) return;

@@ -34,6 +34,11 @@ export function splitStandaloneMeddraCodes(value: string): string[] {
   return codes;
 }
 
+/** True when the user explicitly points at an earlier lookup, even if it is old. */
+export function refersToPreviousMeddraLookup(text: string): boolean {
+  return /(?:이전|직전|아까|앞서|방금|마지막)\s*(?:메드라|meddra|조회|검색)/i.test(text);
+}
+
 /** True when the last messages in this conversation contain a real MedDRA lookup. */
 export function hasRecentMeddraMessages(messages: readonly ChatMessage[], window = 6): boolean {
   return messages.slice(-window).some(
