@@ -17,6 +17,43 @@ import type { ChatScope, LlmConfig } from '../types/adr';
 afterEach(cleanup);
 
 describe('H17 Glass UI enhancements', () => {
+  test('PrismIntro bounds backing-store resolution at 1.25x and 1440px CSS width', () => {
+    const previousWidth = window.innerWidth;
+    const previousRatio = window.devicePixelRatio;
+    const setViewport = (width: number, ratio: number) => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+      Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: ratio });
+    };
+    const stubCtx = new Proxy(
+      {
+        createLinearGradient: () => ({ addColorStop: vi.fn() }),
+        createRadialGradient: () => ({ addColorStop: vi.fn() }),
+      } as Record<string, unknown>,
+      {
+        get(target, prop) {
+          if (typeof prop === 'string' && prop in target) return target[prop];
+          return vi.fn();
+        },
+      },
+    );
+    const ctxSpy = vi
+      .spyOn(aiEffects, 'getCanvas2dContext')
+      .mockReturnValue(stubCtx as unknown as CanvasRenderingContext2D);
+    setViewport(1280, 2);
+    try {
+      const { container } = render(<PrismIntro onComplete={vi.fn()} />);
+      const canvas = container.querySelector('canvas') as HTMLCanvasElement;
+      expect(canvas.width).toBe(1440);
+      expect(canvas.width).toBeLessThanOrEqual(1440);
+      expect(canvas.width / Math.max(1, window.innerWidth)).toBeLessThanOrEqual(1.25);
+      expect(canvas.height).toBeGreaterThan(0);
+    } finally {
+      setViewport(previousWidth, previousRatio);
+      ctxSpy.mockRestore();
+    }
+  });
+
+
   test('shouldPlayPrismIntro plays on every launch unless reduced motion is enabled', () => {
     expect(shouldPlayPrismIntro({ reducedMotion: false })).toBe(true);
     expect(shouldPlayPrismIntro({ reducedMotion: true })).toBe(false);
@@ -416,10 +453,13 @@ describe('H17 Glass UI enhancements', () => {
       expect(onComplete).not.toHaveBeenCalled();
 
       let ts = 2500;
-      for (let i = 0; i < 60 && onComplete.mock.calls.length === 0; i += 1) {
+      for (let i = 1; i <= 46; i += 1) {
         ts += 40;
         act(() => { nextFrame?.(ts); });
+        expect(onComplete).not.toHaveBeenCalled();
       }
+      ts += 40;
+      act(() => { nextFrame?.(ts); });
       expect(onComplete).toHaveBeenCalledTimes(1);
     } finally {
       window.requestAnimationFrame = prevRaf;

@@ -1,5 +1,4 @@
 import { isClarificationJudgmentRequest } from './domain/chatActions';
-import { saveStyleRulesSafe } from './services/tauri/save';
 import { EditQuestionsCard } from './components/EditQuestionsCard';
 import { applyClarificationPreview } from './workspace/clarificationApply';
 import { markClarificationNotApplicable, markClarificationUnknown, normalizeClarificationQuestions, setClarificationAnswer } from './workspace/clarification';
@@ -13,7 +12,7 @@ import { useAppSettings } from './workspace/useAppSettings';
 import { useWorkspaceBootstrap } from './workspace/useWorkspaceBootstrap';
 import { getSavedWorkflowStep } from './workspace/workspaceBootstrap';
 import { useOpinionStyleRules } from './workspace/useOpinionStyleRules';
-import { useAiWorkflow, type PendingMascotWork } from './workspace/useAiWorkflow';
+import { useAiWorkflow } from './workspace/useAiWorkflow';
 import { usePhiGate } from './workspace/usePhiGate';
 import { applyCaseCausalityFromFacts as evaluateCaseCausalityFromFacts } from './workspace/caseCausality';
 import { drugNameMatches } from './workspace/pairEvaluation';
@@ -32,6 +31,7 @@ import { createBlankCase, DEFAULT_REPORT_CONFIG, SAMPLE_CASES } from './data/see
 import { appendChatQuote } from './utils/chatComposer';
 import { findJumpTargetElement } from './utils/jumpConnector';
 import { captureWritingAnchor } from './utils/writingNotes';
+import { selectVisibleMascotWork } from './workspace/ai/useMascotWorkState';
 import { useTransientValue } from './workspace/useTransientValue';
 import './styles/app.css';
 import './styles/chat.css';
@@ -100,7 +100,7 @@ export const App: React.FC = () => {
     uiSettings, updateUiSettings,
     customDict, updateCustomDict,
     userRefs, updateUserRefs,
-    pathBCases, updatePathBCases,
+    pathBCases, updatePathBCases, updateStyleRules,
     meddraCount, meddraStatus, loadMeddraStatus, refreshMeddraStatus, applyMeddraImportCount,
     workspacePath, loadWorkspacePath,
     llmConfig, updateLlmConfig, toggleEnabledProvider,
@@ -302,8 +302,7 @@ export const App: React.FC = () => {
   const updateReportConfig = (nextCfg: ReportConfig) => {
     setReportConfig(nextCfg);
     rewriteCasesLocal((c) => rebuildCaseTexts(c, nextCfg, false));
-    const md = nextCfg.customRules.map((r) => `- [${r.enabled ? 'x' : ' '}] ${r.text}`).join('\n');
-    saveStyleRulesSafe(`# ADR Note 자유 작성 규칙\n${md}`).catch(() => {});
+    updateStyleRules(nextCfg.customRules);
     persistSettings({ reportConfig: nextCfg });
   };
 
@@ -541,6 +540,7 @@ export const App: React.FC = () => {
     cancelAllWork,
     resolveReviewGate,
     pendingMascotWork,
+    completedMascotLines,
     startMascotWork,
     showReviewProgress,
     generateA4WritingDraft,
@@ -590,10 +590,7 @@ export const App: React.FC = () => {
     showToast,
   });
 
-  const visibleMascotWork = pendingMascotWork.reduce<PendingMascotWork | undefined>((current, work) => {
-    const visible = 'threadId' in work ? work.threadId === activeThreadId : work.caseId === curCase.id;
-    return visible ? work : current;
-  }, undefined);
+  const { visibleWork: visibleMascotWork, activityLines, completedWork } = selectVisibleMascotWork(pendingMascotWork, completedMascotLines, activeThreadId, curCase.id);
 
   const handleUndoDetailProposal = (proposalId: string) => {
     updateCurCase((p) => {
@@ -900,7 +897,8 @@ export const App: React.FC = () => {
           onResize={chatOpen ? setChatWidth : undefined}
           activity={visibleMascotWork?.activity}
           activityStartedAt={visibleMascotWork?.startedAt}
-          activityLines={visibleMascotWork?.lines}
+          activityLines={activityLines}
+          completedWork={completedWork}
           activityError={reviewError}
           onCancel={() => {
             cancelAllWork();

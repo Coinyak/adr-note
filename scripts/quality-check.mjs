@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { areas, testPathFor, validateArea, workspaceTestTargets, checkBoundaries, checkTimers, checkComments, checkClaudeMd, checkSkillSync, checkRustWindowsConsole } from './quality.mjs';
 import { CONSOLE_WINDOW_CLASSES, parseWatcherLine } from '../.github/windows-console-watcher.mjs';
+import './file-size-guard-checks.mjs';
 
 test('quick rejects unknown, stale, and empty targets', () => {
   assert.throws(() => validateArea('unknown', {}, () => true), /unknown/i);

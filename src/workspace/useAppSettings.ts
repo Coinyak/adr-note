@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { checkAppUpdateSafe, getWorkspacePathSafe, readDictionarySafe, readPathBCasesSafe, readSettingsSafe, readWikiRefsSafe, saveDictionarySafe, savePathBCasesSafe, saveSettingsSafe, saveWikiRefsSafe, type AppUpdateInfo, type PersistedSettings } from '../services/tauri/settings';
+import { checkAppUpdateSafe, getWorkspacePathSafe, readDictionarySafe, readPathBCasesSafe, readSettingsSafe, readWikiRefsSafe, saveSettingsSafe, type AppUpdateInfo, type PersistedSettings } from '../services/tauri/settings';
 import { detectProvidersSafe, listenCodexRuntimeUpdated } from '../services/tauri/ai';
 import { getMeddraStatusSafe, type MeddraStatus } from '../services/tauri/meddra';
 import { readStyleRulesSafe } from '../services/tauri/save';
+import { useReferencePersistence } from './useReferencePersistence';
 import { DEFAULT_DOC_STYLE } from '../data/seedCases';
 
 import type {
@@ -77,23 +78,10 @@ function mergeById<T extends { id: string }>(primary: T[], secondary: T[]): T[] 
   return [...primary, ...secondary.filter((item) => !seen.has(item.id))];
 }
 
-function parseStyleRulesMd(md: string): CustomRule[] {
-  const rules: CustomRule[] = [];
-  for (const line of md.split(/\r?\n/)) {
-    const m = line.match(/^\s*-\s*\[( |x|X)\]\s+(.+?)\s*$/);
-    if (m) {
-      rules.push({
-        id: `cr_disk_${rules.length}`,
-        enabled: m[1].toLowerCase() === 'x',
-        text: m[2],
-      });
-    }
-  }
-  return rules;
-}
 
 export interface ApplyLoadedSettingsArgs {
   saved: SettingsBundle;
+  failures?: readonly SettingsReadFailure[];
   /** App-owned evaluation state, read only to normalize and migrate persisted settings. */
   currentReportConfig: ReportConfig;
   currentChatThreads: ChatThread[];
@@ -128,9 +116,17 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
   const [docStyle, setDocStyle] = useState<DocStyle>(DEFAULT_DOC_STYLE);
   const [writingSettings, setWritingSettings] = useState<WritingSettings>(DEFAULT_WRITING_SETTINGS);
   const [uiSettings, setUiSettings] = useState<UiSettings>(DEFAULT_UI_SETTINGS);
-  const [customDict, setCustomDict] = useState<string[]>([]);
-  const [userRefs, setUserRefs] = useState<UserRefItem[]>([]);
-  const [pathBCases, setPathBCases] = useState<PathBCase[]>([]);
+  const {
+    customDict,
+    userRefs,
+    pathBCases,
+    loadedRulesRef,
+    updateCustomDict,
+    updateUserRefs,
+    updatePathBCases,
+    updateStyleRules,
+    applyLoadedReferences: applyReferenceBundle,
+  } = useReferencePersistence({ waitForPersistedSettings });
   const [meddraStatus, setMeddraStatus] = useState<MeddraStatus>(EMPTY_MEDDRA_STATUS);
   const meddraCount = meddraStatus.totalCount;
   const [workspacePath, setWorkspacePath] = useState('~/Documents/ADR_Workspace');
@@ -173,21 +169,6 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
   const deferStartupProbesRef = useRef(deferStartupProbes);
   deferStartupProbesRef.current = deferStartupProbes;
   const pendingStartupProbeRef = useRef<{ config: LlmConfig; isCancelled: () => boolean } | null>(null);
-
-  const updateCustomDict = (next: string[]) => {
-    setCustomDict(next);
-    saveDictionarySafe(next).catch(() => {});
-  };
-
-  const updateUserRefs = (next: UserRefItem[]) => {
-    setUserRefs(next);
-    saveWikiRefsSafe(next).catch(() => {});
-  };
-
-  const updatePathBCases = (next: PathBCase[]) => {
-    setPathBCases(next);
-    savePathBCasesSafe(next).catch(() => {});
-  };
 
   const persistSettings = (patch: Partial<PersistedSettings> = {}) => {
     if (!settingsLoadedRef.current) {
@@ -366,12 +347,15 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
     });
   };
 
-  /** Applies reference collections that were read successfully on a retry. */
-  const applyLoadedReferences = (saved: SettingsBundle) => {
-    if (saved.savedDict && saved.savedDict.length > 0) setCustomDict(saved.savedDict);
-    if (saved.savedPathB && saved.savedPathB.length > 0) setPathBCases(saved.savedPathB);
-    if (saved.savedRefs && saved.savedRefs.length > 0) setUserRefs(saved.savedRefs);
-  };
+  /** Applies each successfully read reference source without overwriting local edits. */
+  const applyLoadedReferences = useCallback((saved: SettingsBundle, failures: readonly SettingsReadFailure[]) => {
+    const { loadedRules } = applyReferenceBundle(saved, failures ?? []);
+    if (loadedRules) {
+      const nextCfg = { ...(latestSettingsRef.current.reportConfig ?? initialReportConfig), customRules: loadedRules };
+      latestSettingsRef.current = { ...latestSettingsRef.current, reportConfig: nextCfg };
+    }
+    return loadedRules;
+  }, [applyReferenceBundle, initialReportConfig]);
 
   /**
    * Applies the persisted settings payload at the bootstrap effect's original position.
@@ -379,15 +363,23 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
    */
   const applyLoadedSettings = ({
     saved,
+    failures,
     currentReportConfig,
     currentChatThreads,
     loadThreads,
     setReportConfig,
     setPolicy,
     isCancelled,
-  }: ApplyLoadedSettingsArgs): { loadedCfg: ReportConfig; shouldOpenOnboarding: boolean } => {
-    applyLoadedReferences(saved);
-
+  }: ApplyLoadedSettingsArgs): {
+    loadedCfg: ReportConfig;
+    shouldOpenOnboarding: boolean;
+    references: {
+      customDict: string[];
+      userRefs: UserRefItem[];
+      pathBCases: PathBCase[];
+      loadedRules: CustomRule[] | null;
+    };
+  } => {
     const savedSettings = saved.savedSettings;
     const pending = pendingSettingsPatchesRef.current;
     pendingSettingsPatchesRef.current = {};
@@ -461,14 +453,12 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
     };
     // From here on a user-visible settings change can be persisted without replacing saved data.
     settingsLoadedRef.current = true;
-
-    if (saved.savedRulesMd) {
-      const parsedRules = parseStyleRulesMd(saved.savedRulesMd);
-      if (parsedRules.length > 0) {
-        loadedCfg = { ...loadedCfg, customRules: parsedRules };
-        latestSettingsRef.current = { ...latestSettingsRef.current, reportConfig: loadedCfg };
-        setReportConfig(loadedCfg);
-      }
+    const references = applyReferenceBundle(saved, failures ?? []);
+    const loadedRules = references.loadedRules;
+    if (loadedRules) {
+      loadedCfg = { ...loadedCfg, customRules: loadedRules };
+      latestSettingsRef.current = { ...latestSettingsRef.current, reportConfig: loadedCfg };
+      setReportConfig(loadedCfg);
     }
     if (Object.keys(pending).length > 0 || normalizedEvaluation.migratedLegacyAcademic) {
       const normalizedSettings: PersistedSettings = {
@@ -478,7 +468,7 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
       latestSettingsRef.current = normalizedSettings;
       saveSettingsSafe(normalizedSettings).catch(() => {});
     }
-    return { loadedCfg, shouldOpenOnboarding };
+    return { loadedCfg, shouldOpenOnboarding, references };
   };
 
   useEffect(() => {
@@ -535,6 +525,7 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
     updateUserRefs,
     pathBCases,
     updatePathBCases,
+    updateStyleRules,
     meddraCount,
     meddraStatus,
     loadMeddraStatus,
@@ -555,6 +546,7 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
     saveSettingsSnapshot,
     applyLoadedSettings,
     applyLoadedReferences,
+    loadedRulesRef,
     probeInitialProviders,
     clearUrlProbeTimer,
   };

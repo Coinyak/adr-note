@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AdrCase, ChatThread, PolicyMode, ReportConfig, WorkflowStep } from '../types/adr';
+import type { AdrCase, ChatThread, CustomRule, PolicyMode, ReportConfig, WorkflowStep } from '../types/adr';
 import type { PersistedSettings } from '../services/tauri/settings';
 import { loadCasesSafe } from '../services/tauri/save';
 import { rebuildCaseTexts } from '../utils/ruleEngine';
@@ -20,7 +20,7 @@ export interface WorkspaceBootstrapOptions {
   loadWorkspacePath: (isCancelled: () => boolean) => void;
   loadMeddraStatus: (isCancelled: () => boolean) => void;
   applyLoadedSettings: (args: ApplyLoadedSettingsArgs) => { loadedCfg: ReportConfig; shouldOpenOnboarding: boolean };
-  applyLoadedReferences: (bundle: SettingsBundle) => void;
+  applyLoadedReferences: (bundle: SettingsBundle, failures: readonly SettingsReadFailure[]) => CustomRule[] | null;
   probeInitialProviders: (isCancelled: () => boolean) => void;
   clearUrlProbeTimer: () => void;
   loadThreads: (threads: ChatThread[]) => void;
@@ -67,6 +67,19 @@ export function useWorkspaceBootstrap(options: WorkspaceBootstrapOptions) {
     }
   };
 
+  const applyReferencePart = (
+    current: WorkspaceBootstrapOptions,
+    bundle: SettingsBundle,
+    failures: SettingsReadFailure[],
+    loadedCfg: ReportConfig,
+  ): ReportConfig => {
+    const loadedRules = current.applyLoadedReferences(bundle, failures);
+    if (!loadedRules) return loadedCfg;
+    const next = { ...loadedCfg, customRules: loadedRules };
+    current.setReportConfig(next);
+    return next;
+  };
+
   useEffect(() => {
     const cancelled = { value: false };
     const current = optionsRef.current;
@@ -84,6 +97,7 @@ export function useWorkspaceBootstrap(options: WorkspaceBootstrapOptions) {
             settingsCoreLoadedRef.current = true;
             const applied = current.applyLoadedSettings({
               saved,
+              failures,
               currentReportConfig: current.reportConfig,
               currentChatThreads: current.chatThreads,
               loadThreads: current.loadThreads,
@@ -104,6 +118,7 @@ export function useWorkspaceBootstrap(options: WorkspaceBootstrapOptions) {
               }
             }
           } else {
+            loadedCfg = applyReferencePart(current, saved, failures, loadedCfg);
             current.probeInitialProviders(() => cancelled.value);
           }
         } else {
@@ -140,25 +155,26 @@ export function useWorkspaceBootstrap(options: WorkspaceBootstrapOptions) {
       if (settingsResult.status === 'fulfilled') {
         const { bundle, failures } = settingsResult.value;
         settingsFailures = failures;
-        if (!failures.includes('settings')) {
-          if (!settingsCoreLoadedRef.current) {
-            settingsCoreLoadedRef.current = true;
-            const applied = current.applyLoadedSettings({
-              saved: bundle,
-              currentReportConfig: current.reportConfig,
-              currentChatThreads: current.chatThreads,
-              loadThreads: current.loadThreads,
-              setReportConfig: current.setReportConfig,
-              setPolicy: current.setPolicy,
-              isCancelled: () => false,
-            });
-            if (applied.shouldOpenOnboarding && current.viewRef.current === 'home' && !current.showPrismIntroRef.current) {
-              current.setSettingsMode('card');
-              current.setActiveModal((prev) => prev ?? 'settings');
-            }
-          } else if (failures.length === 0) {
-            current.applyLoadedReferences(bundle);
+        if (!failures.includes('settings') && !settingsCoreLoadedRef.current) {
+          settingsCoreLoadedRef.current = true;
+          const applied = current.applyLoadedSettings({
+            saved: bundle,
+            failures,
+            currentReportConfig: current.reportConfig,
+            currentChatThreads: current.chatThreads,
+            loadThreads: current.loadThreads,
+            setReportConfig: current.setReportConfig,
+            setPolicy: current.setPolicy,
+            isCancelled: () => false,
+          });
+          if (applied.shouldOpenOnboarding && current.viewRef.current === 'home' && !current.showPrismIntroRef.current) {
+            current.setSettingsMode('card');
+            current.setActiveModal((prev) => prev ?? 'settings');
           }
+        } else if (failures.includes('settings')) {
+          applyReferencePart(current, bundle, failures, current.latestSettingsRef.current.reportConfig || current.reportConfig);
+        } else {
+          current.applyLoadedReferences(bundle, failures);
         }
       }
       if (casesResult.status === 'fulfilled') {

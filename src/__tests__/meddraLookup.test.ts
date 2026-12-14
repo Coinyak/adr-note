@@ -5,13 +5,14 @@ import { createBlankCase } from '../data/seedCases';
 import type { AdrCase } from '../types/adr';
 import { applyStructuredProposal } from '../domain/adrUpdate';
 import {
-  buildMeddraPromptContext,
   enrichCaseMeddra,
   lookupMeddraForTerms,
   lookupMeddraItemForChat,
   pickAutoMeddraHit,
   resolveLocalMeddraChat,
 } from '../workspace/meddraLookup';
+import { buildMeddraPromptContext } from '../workspace/meddraPromptContext';
+import { formatBilingualMeddraLlt } from '../workspace/meddraFormat';
 
 const hits = [
   { code: '10028813', term: '구역', ptCode: '10028813', currency: 'Y', lang: 'ko' },
@@ -470,5 +471,87 @@ describe('MedDRA follow-up lookup arguments', () => {
     });
     expect(searched.meddra).toMatchObject({ outcome: 'no-match', terms: ['없는용어'] });
     expect(calls).toEqual(['없는용어']);
+  });
+
+  test('formats LLT as 한글 (코드) | 영문, recommends alternative candidates, and verifies 8-digit codes directly', async () => {
+    expect(
+      formatBilingualMeddraLlt({
+        code: '10023084',
+        ptCode: '10037087',
+        koTerm: '가려움',
+        enTerm: 'Itching',
+        primaryTerm: '가려움',
+      }),
+    ).toBe('가려움 (10023084) | Itching');
+    expect(
+      formatBilingualMeddraLlt({ code: '10023084', ptCode: '10037087', koTerm: '가려움', primaryTerm: '가려움' }),
+    ).toBe('가려움 (10023084)');
+    expect(
+      formatBilingualMeddraLlt({ code: '10023084', ptCode: '10037087', enTerm: 'Itching', primaryTerm: 'Itching' }),
+    ).toBe('Itching (10023084)');
+
+    const dbRows: MeddraSearchHit[] = [
+      { code: '10018473', term: '당뇨', ptCode: '10018473', currency: 'Y', lang: 'ko' },
+      { code: '10018473', term: 'Glycosuria', ptCode: '10018473', currency: 'Y', lang: 'en' },
+      { code: '10012601', term: '당뇨병', ptCode: '10012601', currency: 'Y', lang: 'ko' },
+      { code: '10012601', term: 'Diabetes mellitus', ptCode: '10012601', currency: 'Y', lang: 'en' },
+      { code: '10045242', term: '제2형 당뇨병', ptCode: '10045242', currency: 'Y', lang: 'ko' },
+      { code: '10045242', term: 'Type 2 diabetes mellitus', ptCode: '10045242', currency: 'Y', lang: 'en' },
+      { code: '10037087', term: '소양감', ptCode: '10037087', currency: 'Y', lang: 'ko' },
+      { code: '10037087', term: 'Pruritus', ptCode: '10037087', currency: 'Y', lang: 'en' },
+      { code: '10023084', term: '가려움', ptCode: '10037087', currency: 'Y', lang: 'ko' },
+      { code: '10023084', term: 'Itching', ptCode: '10037087', currency: 'Y', lang: 'en' },
+    ];
+    const searchDb = async (query: string) =>
+      dbRows.filter((row) => row.term.toLowerCase().includes(query.toLowerCase()) || row.code === query);
+    const dbStatus = { koCount: 90099, enCount: 90099, totalCount: 180198 };
+
+    // 1. "당뇨"는 임상적으로 당뇨병(Diabetes mellitus)을 우선 추천하고 요당(Glycosuria)도 후보로 제시한다.
+    const dm = await resolveLocalMeddraChat('당뇨 메드라 코드 알려줘', caseWith({}), {
+      getStatus: async () => dbStatus,
+      search: searchDb,
+    });
+    expect(dm.reply).toContain('1. **당뇨** → 당뇨병 (10012601) | Diabetes mellitus');
+    expect(dm.reply).toContain('다른 후보:');
+    expect(dm.reply).toContain('당뇨 (10018473) | Glycosuria');
+
+    // 2. "가려움증"도 대표 일치 외에 다른 후보(가려움 10023084, 소양감 10037087)를 함께 추천한다.
+    const itch = await resolveLocalMeddraChat('가려움증', caseWith({}), {
+      getStatus: async () => dbStatus,
+      search: searchDb,
+      terms: ['가려움증'],
+      fromCurrentCase: false,
+    });
+    expect(itch.reply).toContain('10023084');
+    expect(itch.reply).toContain('10037087');
+    expect(itch.reply).toContain('다른 후보:');
+
+    // 3. 8자리 코드 직접 조회 시 정확히 해당 코드를 확인하고 상위 PT LLT도 후보로 포함한다.
+    const codeHit = await lookupMeddraItemForChat('가려움 (10023084)', searchDb);
+    expect(codeHit.exact?.code).toBe('10023084');
+    expect(formatBilingualMeddraLlt(codeHit.exact!)).toBe('가려움 (10023084) | Itching');
+    expect(codeHit.candidates.map((c) => c.code)).toContain('10037087');
+
+    // 4. DB에 없는 8자리 코드는 용어가 맞더라도 exact로 거짓 확정하지 않는다.
+    const missingCode = await lookupMeddraItemForChat('가려움 (10999999)', searchDb);
+    expect(missingCode.exact).toBeUndefined();
+    expect(missingCode.candidates.map((c) => c.code)).toContain('10023084');
+
+    // 5. 비교 질문 컨텍스트는 최근 대화의 코드까지 조회해 상위 PT 정보를 포함한다.
+    const ctx = await buildMeddraPromptContext('둘 중 어느 쪽을 써야 해?', caseWith({}), undefined, {
+      getStatus: async () => dbStatus,
+      search: searchDb,
+      recentMessages: [
+        {
+          id: 'a1',
+          sender: 'ai',
+          text: '1. **가려움 (10023084)** → 가려움 (10023084) | Itching\n   - 다른 후보: 소양감 (10037087) | Pruritus',
+          meta: '로컬 MedDRA 조회',
+        },
+      ],
+    });
+    expect(ctx).toContain('가려움 (10023084) | Itching [상위 PT: 10037087]');
+    expect(ctx).toContain('소양감 (10037087) | Pruritus');
+    expect(ctx).toContain('한글 (코드번호) | 영문');
   });
 });

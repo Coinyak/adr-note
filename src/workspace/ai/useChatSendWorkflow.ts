@@ -18,15 +18,14 @@ import type {
   WritingSettings,
 } from '../../types/adr';
 import type { WritingDraftResult } from '../../utils/a4Writing';
+import { resolveChatMeddraFollowUp } from './chatMeddraRouting';
 import {
   buildAmbiguousChatChoice,
   isMeddraLookupRequest,
-  isMeddraTopic,
   looksLikeLongClinicalPaste,
   parseChatRuleCommand,
   parseInProgressScopeNarrow,
   resolveLocalChatAction,
-  resolveMeddraFollowUp,
 } from '../../domain/chatActions';
 import { parseAdrUpdateResponse } from '../../domain/adrUpdate';
 import {
@@ -48,7 +47,6 @@ import {
 } from '../chatReport';
 import {
   buildMeddraAiExpansionPrompt,
-  buildMeddraPromptContext,
   parseMeddraAiExpansion,
   resolveLocalMeddraChat,
 } from '../meddraLookup';
@@ -56,6 +54,8 @@ import type { ChatThreadCommitMeta } from '../useChatThreads';
 import type { AdrJsonRetryOptions, AdrJsonRetryResult, SendChatRequestOptions } from '../usePhiGate';
 import { generateWritingDraft } from '../writingDraft';
 import { resolveChatIntent } from './chatIntent';
+import { decideMeddraSource } from '../../domain/meddraChatBoundary';
+import { getMeddraPromptContext } from './meddraPromptContext';
 import { shouldRetryEmptyDetail } from './chatResult';
 import { reasoningEffortHint } from './effortHint';
 import type { MascotWork } from './useMascotWorkState';
@@ -109,7 +109,7 @@ interface UseChatSendWorkflowOptions {
   runEditProofread: (
     userPrompt?: string,
     parentSignal?: AbortSignal,
-    opts?: { expectedThreadId?: string },
+    opts?: { expectedThreadId?: string; controller?: AbortController },
   ) => Promise<EditProofreadResult>;
   runReview: (opts?: {
     userPrompt?: string;
@@ -549,15 +549,11 @@ export function useChatSendWorkflow({
       return;
     }
 
-    const meddraFollowUp =
-      attachments.length === 0 && imagesBase64.length === 0
-        ? resolveMeddraFollowUp(text, currentMessages, {
-            sameCase:
-              Boolean(selectedThread?.caseId && selectedThread.caseId === targetCaseId) &&
-              historyPlan.kind === 'existing',
-            edited: Boolean(options?.editedMessageId),
-          })
-        : null;
+    const meddraFollowUp = resolveChatMeddraFollowUp({
+      text, messages: currentMessages, selectedThreadCaseId: selectedThread?.caseId, targetCaseId,
+      existingHistory: historyPlan.kind === 'existing', edited: Boolean(options?.editedMessageId),
+      hasAttachments: attachments.length > 0 || imagesBase64.length > 0,
+    });
     if (meddraFollowUp?.kind === 'explain') {
       appendReplyToThread(threadId, afterUser, {
         id: `meddra_explain_${crypto.randomUUID()}`,
@@ -746,7 +742,7 @@ export function useChatSendWorkflow({
       const fullUserPrompt = `${text}${attachedBlock}`;
 
       if (intent === 'report' && effectiveScope === 'edit' && !readOnlyRequest) {
-        const res = await runEditProofread(fullUserPrompt, controller.signal, { expectedThreadId: threadId });
+        const res = await runEditProofread(fullUserPrompt, controller.signal, { expectedThreadId: threadId, controller });
         if (
           res.superseded ||
           !isLatestScopedRequest({
@@ -827,18 +823,18 @@ export function useChatSendWorkflow({
                 readOnly: readOnlyRequest || caseContextQuestion,
                 reportRules: caseReportRules,
               });
-      const meddraTopic = isMeddraTopic(text);
-      const sourceRequest = (intent === 'question' || readOnlyRequest) && medicalTerms.medical && !meddraTopic;
-      const sourceResult = sourceRequest
+      const { meddraTopic, refersToEarlierLookup } = decideMeddraSource(text, currentMessages);
+      const sourceResult = (intent === 'question' || readOnlyRequest) && medicalTerms.medical && !meddraTopic
         ? await prepareMedicalSources(medicalTerms, fetchLiteratureSafe, controller.signal)
         : null;
       if (controller.signal.aborted) return;
       if (clinicalRequest && !isLatestScopedRequest({ signal: controller.signal, caseId: targetCaseId, curCaseIdRef })) return;
 
-      const meddraContext =
-        (intent === 'question' || readOnlyRequest) && meddraTopic
-          ? await buildMeddraPromptContext(text, targetCaseSnap, controller.signal)
-          : '';
+      const meddraContext = meddraTopic
+        ? await getMeddraPromptContext({
+            text, curCase: targetCaseSnap, messages: currentMessages, earlier: refersToEarlierLookup, signal: controller.signal,
+          })
+        : '';
       if (controller.signal.aborted) return;
       if (clinicalRequest && !isLatestScopedRequest({ signal: controller.signal, caseId: targetCaseId, curCaseIdRef })) return;
 
@@ -924,6 +920,7 @@ export function useChatSendWorkflow({
           reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'write'),
           injectStreamReviewBrief: false,
           effortHint: reasoningEffortNote(llmConfig.reasoningEffort),
+          onProgress: (message) => showReviewProgress(controller, message),
           onAttempt: (attempt) => updateMascotWorkBanner(controller, attempt),
         });
         if (!sent) {
@@ -953,7 +950,7 @@ export function useChatSendWorkflow({
       }
 
       if (live.ok) {
-        const citationSources = sourceRequest
+        const citationSources = sourceResult
           ? await verifyAnswerCitations(
               live.data.reply,
               [medicalTerms.drug, medicalTerms.reaction].filter((term): term is string => Boolean(term)),

@@ -174,9 +174,10 @@ describe('useAppSettings', () => {
       initialReportConfig: DEFAULT_REPORT_CONFIG,
     }));
 
-    let outcome!: { loadedCfg: typeof DEFAULT_REPORT_CONFIG; shouldOpenOnboarding: boolean };
-    act(() => {
+    let outcome!: ReturnType<typeof result.current.applyLoadedSettings>;
+    await act(async () => {
       outcome = result.current.applyLoadedSettings({
+        failures: [],
         saved: {
           savedRulesMd: '# ADR Note 자유 작성 규칙\n- [x] 합성 규칙',
           savedDict: ['합성어'],
@@ -191,11 +192,12 @@ describe('useAppSettings', () => {
         setPolicy,
         isCancelled: () => false,
       });
+      await Promise.resolve();
     });
 
-    expect(result.current.customDict).toEqual(['합성어']);
-    expect(result.current.pathBCases).toEqual(syntheticPathB);
-    expect(result.current.userRefs).toEqual(syntheticRefs);
+    expect(outcome.references.customDict).toEqual(['합성어']);
+    expect(outcome.references.pathBCases).toEqual(syntheticPathB);
+    expect(outcome.references.userRefs).toEqual(syntheticRefs);
     expect(setPolicy).toHaveBeenCalledWith('clinical');
     expect(setReportConfig).toHaveBeenCalledWith(expect.objectContaining({ ending: 'polite' }));
     expect(setReportConfig).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -248,6 +250,7 @@ describe('useAppSettings', () => {
     let shouldOpenOnboarding = true;
     await act(async () => {
       shouldOpenOnboarding = result.current.applyLoadedSettings({
+        failures: [],
         saved: {
           savedRulesMd: null,
           savedDict: null,
@@ -340,6 +343,7 @@ describe('useAppSettings', () => {
 
     await act(async () => {
       result.current.applyLoadedSettings({
+        failures: [],
         saved: {
           savedRulesMd: null,
           savedDict: null,
@@ -386,6 +390,7 @@ describe('useAppSettings', () => {
 
     await act(async () => {
       result.current.applyLoadedSettings({
+        failures: [],
         saved: {
           savedRulesMd: null,
           savedDict: null,
@@ -545,6 +550,7 @@ describe('useAppSettings', () => {
     let shouldOpenOnboarding = false;
     act(() => {
       shouldOpenOnboarding = result.current.applyLoadedSettings({
+        failures: [],
         saved: {
           savedRulesMd: null,
           savedDict: null,
@@ -705,6 +711,7 @@ describe('useAppSettings', () => {
 
     await act(async () => {
       reloaded.result.current.applyLoadedSettings({
+        failures: [],
         saved: {
           savedRulesMd: null,
           savedDict: null,
@@ -766,4 +773,5 @@ describe('useAppSettings', () => {
       enabledProviders: ['openAiApi', 'ollamaCloud'],
     }));
   });
+
 });

@@ -91,12 +91,12 @@ export async function saveDictionarySafe(words: string[]): Promise<void> {
 export async function readDictionarySafe(): Promise<string[] | null> {
   if (!isTauriEnv()) return null;
   const raw = await tauriInvoke<string>('read_dictionary_cmd');
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : null;
-  } catch {
-    return null;
+  if (!raw.trim()) return [];
+  const parsed: unknown = JSON.parse(raw);
+  if (!Array.isArray(parsed) || parsed.some((item) => typeof item !== 'string')) {
+    throw new Error('사전 파일 형식이 올바르지 않습니다.');
   }
+  return parsed;
 }
 
 export async function savePathBCasesSafe(items: PathBCase[]): Promise<void> {
@@ -107,13 +107,10 @@ export async function savePathBCasesSafe(items: PathBCase[]): Promise<void> {
 export async function readPathBCasesSafe(): Promise<PathBCase[] | null> {
   if (!isTauriEnv()) return null;
   const raw = await tauriInvoke<string>('read_path_b_cmd');
-  if (!raw.trim()) return null;
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
+  if (!raw.trim()) return [];
+  const parsed: unknown = JSON.parse(raw);
+  if (!Array.isArray(parsed)) throw new Error('Path B 파일 형식이 올바르지 않습니다.');
+  return parsed as PathBCase[];
 }
 
 export async function saveWikiRefsSafe(items: UserRefItem[]): Promise<void> {
@@ -124,13 +121,10 @@ export async function saveWikiRefsSafe(items: UserRefItem[]): Promise<void> {
 export async function readWikiRefsSafe(): Promise<UserRefItem[] | null> {
   if (!isTauriEnv()) return null;
   const raw = await tauriInvoke<string>('read_wiki_refs_cmd');
-  if (!raw.trim()) return null;
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
+  if (!raw.trim()) return [];
+  const parsed: unknown = JSON.parse(raw);
+  if (!Array.isArray(parsed)) throw new Error('참고자료 파일 형식이 올바르지 않습니다.');
+  return parsed as UserRefItem[];
 }
 
 const LOCAL_SETTINGS_KEY = 'adr_note_settings_v1';
