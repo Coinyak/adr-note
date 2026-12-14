@@ -1,5 +1,4 @@
 import { isClarificationJudgmentRequest } from './domain/chatActions';
-import { loadCasesSafe, saveStyleRulesSafe } from './services/tauri/save';
 import { EditQuestionsCard } from './components/EditQuestionsCard';
 import { applyClarificationPreview } from './workspace/clarificationApply';
 import { markClarificationNotApplicable, markClarificationUnknown, normalizeClarificationQuestions, setClarificationAnswer } from './workspace/clarification';
@@ -9,7 +8,9 @@ import { useChatThreads } from './workspace/useChatThreads';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useCaseWorkspace } from './workspace/useCaseWorkspace';
 import { useCaseEvidence } from './workspace/useCaseEvidence';
-import { readSettingsBundle, useAppSettings } from './workspace/useAppSettings';
+import { useAppSettings } from './workspace/useAppSettings';
+import { useWorkspaceBootstrap } from './workspace/useWorkspaceBootstrap';
+import { getSavedWorkflowStep } from './workspace/workspaceBootstrap';
 import { useOpinionStyleRules } from './workspace/useOpinionStyleRules';
 import { useAiWorkflow } from './workspace/useAiWorkflow';
 import { usePhiGate } from './workspace/usePhiGate';
@@ -72,10 +73,6 @@ import {
   rebuildCaseTexts,
 } from './utils/ruleEngine';
 
-function getSavedWorkflowStep(c: AdrCase): WorkflowStep {
-  return c.lastStep ?? (c.isBlank || (c.id.startsWith('blank_') && !c.reviewedAt) ? 1 : 3);
-}
-
 export const App: React.FC = () => {
   const [view, setView] = useState<'home' | 'editor'>('home');
   const viewRef = useRef(view);
@@ -103,20 +100,20 @@ export const App: React.FC = () => {
     uiSettings, updateUiSettings,
     customDict, updateCustomDict,
     userRefs, updateUserRefs,
-    pathBCases, updatePathBCases,
+    pathBCases, updatePathBCases, updateStyleRules,
+    applyLoadedReferences,
     meddraCount, meddraStatus, loadMeddraStatus, refreshMeddraStatus, applyMeddraImportCount,
     workspacePath, loadWorkspacePath,
     llmConfig, updateLlmConfig, toggleEnabledProvider,
     providerStatuses, refreshProviders,
-    workspaceLoaded, setWorkspaceLoaded,
     availableUpdate, setAvailableUpdate,
     onboardingDoneRef, latestSettingsRef,
     persistSettings, saveSettingsSnapshot,
     applyLoadedSettings, probeInitialProviders, clearUrlProbeTimer,
-  } = useAppSettings({ initialPolicy: policy, initialReportConfig: reportConfig, deferStartupProbes: showPrismIntro });
+  } = useAppSettings({ initialPolicy: policy, initialReportConfig: reportConfig, deferStartupProbes: showPrismIntro, waitForPersistedSettings: true });
 
   const {
-    cases, replaceCasesLocal, rewriteCasesLocal, prependCases, discardCases, getCaseById, setCurCaseId, curCase,
+    cases, replaceCasesLocal, hasLocalCases, mergeLoadedCasesLocal, rewriteCasesLocal, prependCases, discardCases, getCaseById, setCurCaseId, curCase,
     updateCaseById, updateCurCase, onUndo, onRedo, deleteUndo, handleDeleteDoc,
     handleUndoDelete, saveCurrentCase, saveFailures, retryFailedSaves, flushPendingSaves, closeBlocked, discardAndClose,
   } = useCaseWorkspace({ autosaveOn, view, showToast });
@@ -174,77 +171,37 @@ export const App: React.FC = () => {
     patientTableRef.current?.querySelector('textarea')?.focus();
   }, [focusPatientAfterSet]);
 
-  const initializeWorkspace = () => {
-    let cancelled = false;
-    loadWorkspacePath(() => cancelled);
-    loadMeddraStatus(() => cancelled);
-    Promise.all([loadCasesSafe(), readSettingsBundle()])
-      .then(([savedJsons, saved]) => {
-        if (cancelled) return;
-        const { loadedCfg, shouldOpenOnboarding } = applyLoadedSettings({
-          saved,
-          currentReportConfig: reportConfig,
-          currentChatThreads: chatThreads,
-          loadThreads,
-          setReportConfig,
-          setPolicy,
-          isCancelled: () => cancelled,
-        });
-        if (!saved.savedSettings?.llmConfig) {
-          probeInitialProviders(() => cancelled);
-        }
-        if (shouldOpenOnboarding) {
-          if (showPrismIntroRef.current && viewRef.current === 'home') {
-            setPendingOnboardingAfterIntro(true);
-          } else {
-            setSettingsMode('card');
-            setActiveModal((prev) => prev ?? 'settings');
-          }
-        }
-        if (savedJsons && savedJsons.length > 0) {
-          const parsedCases: AdrCase[] = [];
-          for (const raw of savedJsons) {
-            try {
-              const parsed = JSON.parse(raw) as AdrCase;
-              const sampleMatch = SAMPLE_CASES.find((s) => s.id === parsed.id);
-              parsedCases.push(
-                rebuildCaseTexts(
-                  {
-                    ...parsed,
-                    detailTimeline: sampleMatch?.detailTimeline,
-                    detailProse: sampleMatch?.detailProse,
-                  },
-                  loadedCfg,
-                  false
-                )
-              );
-            } catch {
-              // ignore corrupted record
-            }
-          }
-          if (parsedCases.length > 0) {
-            replaceCasesLocal(parsedCases);
-            setCurCaseId(parsedCases[0].id);
-            setCurStep(getSavedWorkflowStep(parsedCases[0]));
-          }
-        } else if (loadedCfg !== reportConfig) {
-          rewriteCasesLocal((c) => rebuildCaseTexts(c, loadedCfg, false));
-        }
-        setWorkspaceLoaded(true);
-      })
-      .catch(() => {
-        if (!cancelled) probeInitialProviders(() => cancelled);
-      });
-    return () => {
-      cancelled = true;
-      clearUrlProbeTimer();
-    };
-  };
-  const initializeWorkspaceRef = useRef(initializeWorkspace);
-  useEffect(() => {
-    initializeWorkspaceRef.current = initializeWorkspace;
+  const {
+    workspaceReady,
+    workspaceReadyRef,
+    workspaceLoadError,
+    retryingWorkspaceLoad,
+    retryWorkspaceLoad,
+  } = useWorkspaceBootstrap({
+    reportConfig,
+    chatThreads,
+    latestSettingsRef,
+    viewRef,
+    showPrismIntroRef,
+    loadWorkspacePath,
+    loadMeddraStatus,
+    applyLoadedSettings,
+    applyLoadedReferences,
+    probeInitialProviders,
+    clearUrlProbeTimer,
+    loadThreads,
+    setReportConfig,
+    setPolicy,
+    setPendingOnboardingAfterIntro,
+    setSettingsMode,
+    setActiveModal,
+    showToast,
+    mergeLoadedCasesLocal,
+    hasLocalCases,
+    rewriteCasesLocal,
+    setCurCaseId,
+    setCurStep,
   });
-  useEffect(() => initializeWorkspaceRef.current(), []);
 
   useEffect(() => {
     const onResize = () => {
@@ -346,8 +303,7 @@ export const App: React.FC = () => {
   const updateReportConfig = (nextCfg: ReportConfig) => {
     setReportConfig(nextCfg);
     rewriteCasesLocal((c) => rebuildCaseTexts(c, nextCfg, false));
-    const md = nextCfg.customRules.map((r) => `- [${r.enabled ? 'x' : ' '}] ${r.text}`).join('\n');
-    saveStyleRulesSafe(`# ADR Note 자유 작성 규칙\n${md}`).catch(() => {});
+    updateStyleRules(nextCfg.customRules);
     persistSettings({ reportConfig: nextCfg });
   };
 
@@ -1384,8 +1340,11 @@ export const App: React.FC = () => {
           </div>
         );
       })()}
-      {availableUpdate && <UpdatePrompt update={availableUpdate} ready={workspaceLoaded} workInProgress={pendingMascotWork.length > 0 || backgroundWork > 0}
-        onClose={() => setAvailableUpdate(null)} beforeInstall={async () => {
+      {availableUpdate && <UpdatePrompt update={availableUpdate} ready={workspaceReady} loadError={workspaceLoadError} workInProgress={pendingMascotWork.length > 0 || backgroundWork > 0}
+        onClose={() => setAvailableUpdate(null)} onRetry={() => { void retryWorkspaceLoad(); }} retrying={retryingWorkspaceLoad} beforeInstall={async () => {
+          if (!workspaceReadyRef.current) {
+            throw new Error('문서와 설정을 모두 불러온 뒤 업데이트할 수 있습니다.');
+          }
           await flushPendingSaves();
           await saveSettingsSnapshot();
         }} />}
@@ -1493,6 +1452,19 @@ export const App: React.FC = () => {
         />
       )}
 
+      {workspaceLoadError && (
+        <div role="alert" className="toast show" style={{ bottom: saveFailures.length > 0 ? '8.5rem' : '5rem' }}>
+          <span>{workspaceLoadError}</span>
+          <button
+            type="button"
+            className="toast-undo-btn"
+            disabled={retryingWorkspaceLoad}
+            onClick={() => { void retryWorkspaceLoad(); }}
+          >
+            {retryingWorkspaceLoad ? '다시 불러오는 중…' : '다시 불러오기'}
+          </button>
+        </div>
+      )}
       {saveFailures.length > 0 && (
         <div role="alert" className="toast show" style={{ bottom: '5rem' }}>
           <span>문서 {saveFailures.length}건을 저장하지 못했습니다. 현재 내용은 열려 있는 동안 유지됩니다.</span>

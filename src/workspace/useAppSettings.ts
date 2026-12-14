@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { checkAppUpdateSafe, getWorkspacePathSafe, readDictionarySafe, readPathBCasesSafe, readSettingsSafe, readWikiRefsSafe, saveDictionarySafe, savePathBCasesSafe, saveSettingsSafe, saveWikiRefsSafe, type AppUpdateInfo, type PersistedSettings } from '../services/tauri/settings';
+import { checkAppUpdateSafe, getWorkspacePathSafe, readDictionarySafe, readPathBCasesSafe, readSettingsSafe, readWikiRefsSafe, saveSettingsSafe, type AppUpdateInfo, type PersistedSettings } from '../services/tauri/settings';
 import { detectProvidersSafe, listenCodexRuntimeUpdated } from '../services/tauri/ai';
 import { getMeddraStatusSafe, type MeddraStatus } from '../services/tauri/meddra';
 import { readStyleRulesSafe } from '../services/tauri/save';
+import { useReferencePersistence } from './useReferencePersistence';
 import { DEFAULT_DOC_STYLE } from '../data/seedCases';
 
 import type {
@@ -32,35 +33,55 @@ export interface SettingsBundle {
   savedSettings: PersistedSettings | null;
 }
 
-/** Reads every persisted app setting in the same order as the workspace bootstrap. */
-export async function readSettingsBundle(): Promise<SettingsBundle> {
-  const [savedRulesMd, savedDict, savedPathB, savedRefs, savedSettings] = await Promise.all([
+export type SettingsReadFailure = 'rules' | 'dictionary' | 'pathB' | 'refs' | 'settings';
+
+export interface SettingsBundleReadResult {
+  bundle: SettingsBundle;
+  /** Persisted sources that could not be read. Empty means the bundle is complete. */
+  failures: SettingsReadFailure[];
+}
+
+/**
+ * Reads every persisted app setting in the same order as the workspace bootstrap.
+ * A single failed source must not discard the values that were read successfully, so each
+ * source is settled independently and callers decide whether a partial bundle is safe.
+ */
+export async function readSettingsBundle(): Promise<SettingsBundleReadResult> {
+  const [rules, dictionary, pathB, refs, settings] = await Promise.allSettled([
     readStyleRulesSafe(),
     readDictionarySafe(),
     readPathBCasesSafe(),
     readWikiRefsSafe(),
     readSettingsSafe(),
   ]);
-  return { savedRulesMd, savedDict, savedPathB, savedRefs, savedSettings };
+  const failures: SettingsReadFailure[] = [];
+  const take = <T>(result: PromiseSettledResult<T>, label: SettingsReadFailure, fallback: T): T => {
+    if (result.status === 'fulfilled') return result.value;
+    failures.push(label);
+    return fallback;
+  };
+  return {
+    bundle: {
+      savedRulesMd: take(rules, 'rules', null),
+      savedDict: take(dictionary, 'dictionary', null),
+      savedPathB: take(pathB, 'pathB', null),
+      savedRefs: take(refs, 'refs', null),
+      savedSettings: take(settings, 'settings', null),
+    },
+    failures,
+  };
 }
 
-function parseStyleRulesMd(md: string): CustomRule[] {
-  const rules: CustomRule[] = [];
-  for (const line of md.split(/\r?\n/)) {
-    const m = line.match(/^\s*-\s*\[( |x|X)\]\s+(.+?)\s*$/);
-    if (m) {
-      rules.push({
-        id: `cr_disk_${rules.length}`,
-        enabled: m[1].toLowerCase() === 'x',
-        text: m[2],
-      });
-    }
-  }
-  return rules;
+/** Keeps the newer copy of a thread/set and appends items that only exist in the other list. */
+function mergeById<T extends { id: string }>(primary: T[], secondary: T[]): T[] {
+  const seen = new Set(primary.map((item) => item.id));
+  return [...primary, ...secondary.filter((item) => !seen.has(item.id))];
 }
+
 
 export interface ApplyLoadedSettingsArgs {
   saved: SettingsBundle;
+  failures?: readonly SettingsReadFailure[];
   /** App-owned evaluation state, read only to normalize and migrate persisted settings. */
   currentReportConfig: ReportConfig;
   currentChatThreads: ChatThread[];
@@ -75,6 +96,11 @@ export interface UseAppSettingsOptions {
   initialPolicy: PolicyMode;
   initialReportConfig: ReportConfig;
   deferStartupProbes?: boolean;
+  /**
+   * The app bootstrap reads settings outside this hook. Until applyLoadedSettings
+   * runs, user changes are queued instead of overwriting saved data with defaults.
+   */
+  waitForPersistedSettings?: boolean;
 }
 
 const EMPTY_MEDDRA_STATUS: MeddraStatus = { koCount: 0, enCount: 0, totalCount: 0 };
@@ -83,16 +109,24 @@ const EMPTY_MEDDRA_STATUS: MeddraStatus = { koCount: 0, enCount: 0, totalCount: 
  * Owns persisted app settings, local reference assets, provider probing, and update checks.
  * Case/document storage stays in useCaseWorkspace; evaluation policy state stays in App.
  */
-export function useAppSettings({ initialPolicy, initialReportConfig, deferStartupProbes = false }: UseAppSettingsOptions) {
+export function useAppSettings({ initialPolicy, initialReportConfig, deferStartupProbes = false, waitForPersistedSettings = false }: UseAppSettingsOptions) {
   const [theme, setTheme] = useState<DeskTheme>('clean');
   const [autosaveOn, setAutosaveOn] = useState(true);
   const [patientInfoSets, setPatientInfoSets] = useState<PatientInfoSet[]>([]);
   const [docStyle, setDocStyle] = useState<DocStyle>(DEFAULT_DOC_STYLE);
   const [writingSettings, setWritingSettings] = useState<WritingSettings>(DEFAULT_WRITING_SETTINGS);
   const [uiSettings, setUiSettings] = useState<UiSettings>(DEFAULT_UI_SETTINGS);
-  const [customDict, setCustomDict] = useState<string[]>([]);
-  const [userRefs, setUserRefs] = useState<UserRefItem[]>([]);
-  const [pathBCases, setPathBCases] = useState<PathBCase[]>([]);
+  const {
+    customDict,
+    userRefs,
+    pathBCases,
+    loadedRulesRef,
+    updateCustomDict,
+    updateUserRefs,
+    updatePathBCases,
+    updateStyleRules,
+    applyLoadedReferences: applyReferenceBundle,
+  } = useReferencePersistence({ waitForPersistedSettings });
   const [meddraStatus, setMeddraStatus] = useState<MeddraStatus>(EMPTY_MEDDRA_STATUS);
   const meddraCount = meddraStatus.totalCount;
   const [workspacePath, setWorkspacePath] = useState('~/Documents/ADR_Workspace');
@@ -109,10 +143,13 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
     reasoningEffort: 'auto',
   });
   const [providerStatuses, setProviderStatuses] = useState<ProviderStatus[]>([]);
-  const [workspaceLoaded, setWorkspaceLoaded] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
 
   const onboardingDoneRef = useRef(false);
+  /** Becomes true only after the persisted settings JSON was read (or confirmed absent). */
+  const settingsLoadedRef = useRef(!waitForPersistedSettings);
+  /** Settings changed before hydration are replayed instead of overwriting disk with defaults. */
+  const pendingSettingsPatchesRef = useRef<Partial<PersistedSettings>>({});
   const latestSettingsRef = useRef<PersistedSettings>({
     onboardingDone: false,
     policy: initialPolicy,
@@ -133,22 +170,13 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
   deferStartupProbesRef.current = deferStartupProbes;
   const pendingStartupProbeRef = useRef<{ config: LlmConfig; isCancelled: () => boolean } | null>(null);
 
-  const updateCustomDict = (next: string[]) => {
-    setCustomDict(next);
-    saveDictionarySafe(next).catch(() => {});
-  };
-
-  const updateUserRefs = (next: UserRefItem[]) => {
-    setUserRefs(next);
-    saveWikiRefsSafe(next).catch(() => {});
-  };
-
-  const updatePathBCases = (next: PathBCase[]) => {
-    setPathBCases(next);
-    savePathBCasesSafe(next).catch(() => {});
-  };
-
   const persistSettings = (patch: Partial<PersistedSettings> = {}) => {
+    if (!settingsLoadedRef.current) {
+      // Keep the user's change in memory and replay it after the persisted settings load.
+      // Writing now would replace saved conversations and preferences with bootstrap defaults.
+      pendingSettingsPatchesRef.current = { ...pendingSettingsPatchesRef.current, ...patch };
+      return;
+    }
     const next: PersistedSettings = {
       ...latestSettingsRef.current,
       onboardingDone: onboardingDoneRef.current,
@@ -309,10 +337,25 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
     persistSettings({ patientInfoSets: next });
   };
 
-  const saveSettingsSnapshot = () => saveSettingsSafe({
-    ...latestSettingsRef.current,
-    onboardingDone: onboardingDoneRef.current,
-  });
+  const saveSettingsSnapshot = () => {
+    if (!settingsLoadedRef.current) {
+      return Promise.reject(new Error('설정을 아직 불러오지 못해 저장할 수 없습니다.'));
+    }
+    return saveSettingsSafe({
+      ...latestSettingsRef.current,
+      onboardingDone: onboardingDoneRef.current,
+    });
+  };
+
+  /** Applies each successfully read reference source without overwriting local edits. */
+  const applyLoadedReferences = useCallback((saved: SettingsBundle, failures: readonly SettingsReadFailure[]) => {
+    const { loadedRules } = applyReferenceBundle(saved, failures ?? []);
+    if (loadedRules) {
+      const nextCfg = { ...(latestSettingsRef.current.reportConfig ?? initialReportConfig), customRules: loadedRules };
+      latestSettingsRef.current = { ...latestSettingsRef.current, reportConfig: nextCfg };
+    }
+    return loadedRules;
+  }, [applyReferenceBundle, initialReportConfig]);
 
   /**
    * Applies the persisted settings payload at the bootstrap effect's original position.
@@ -320,59 +363,81 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
    */
   const applyLoadedSettings = ({
     saved,
+    failures,
     currentReportConfig,
     currentChatThreads,
     loadThreads,
     setReportConfig,
     setPolicy,
     isCancelled,
-  }: ApplyLoadedSettingsArgs): { loadedCfg: ReportConfig; shouldOpenOnboarding: boolean } => {
-    if (saved.savedDict && saved.savedDict.length > 0) setCustomDict(saved.savedDict);
-    if (saved.savedPathB && saved.savedPathB.length > 0) setPathBCases(saved.savedPathB);
-    if (saved.savedRefs && saved.savedRefs.length > 0) setUserRefs(saved.savedRefs);
-
+  }: ApplyLoadedSettingsArgs): {
+    loadedCfg: ReportConfig;
+    shouldOpenOnboarding: boolean;
+    references: {
+      customDict: string[];
+      userRefs: UserRefItem[];
+      pathBCases: PathBCase[];
+      loadedRules: CustomRule[] | null;
+    };
+  } => {
     const savedSettings = saved.savedSettings;
+    const pending = pendingSettingsPatchesRef.current;
+    pendingSettingsPatchesRef.current = {};
+    const patched = <K extends keyof PersistedSettings>(key: K, loaded: PersistedSettings[K]): PersistedSettings[K] =>
+      Object.prototype.hasOwnProperty.call(pending, key) ? (pending[key] as PersistedSettings[K]) : loaded;
+
     const normalizedEvaluation = normalizeStoredEvaluationSettings(
       savedSettings?.policy,
       savedSettings?.reportConfig,
       currentReportConfig,
     );
-    let loadedCfg = normalizedEvaluation.reportConfig;
+    let loadedCfg = patched('reportConfig', normalizedEvaluation.reportConfig) ?? normalizedEvaluation.reportConfig;
     setReportConfig(loadedCfg);
     let loadedLlm = llmConfig;
+    const settingsLlm = savedSettings?.llmConfig
+      ? { ...llmConfig, ...savedSettings.llmConfig }
+      : llmConfig;
     if (savedSettings?.llmConfig) {
-      loadedLlm = { ...llmConfig, ...savedSettings.llmConfig };
-      setLlmConfig(loadedLlm);
+      loadedLlm = settingsLlm;
       scheduleInitialProbe(loadedLlm, isCancelled);
+    }
+    if (savedSettings?.llmConfig || pending.llmConfig) {
+      loadedLlm = patched('llmConfig', settingsLlm) ?? settingsLlm;
+      setLlmConfig(loadedLlm);
     }
     const loadedPolicy = normalizedEvaluation.policy;
     setPolicy(loadedPolicy);
-    const loadedDocStyle = savedSettings?.docStyle ? { ...DEFAULT_DOC_STYLE, ...savedSettings.docStyle } : docStyle;
-    if (savedSettings?.docStyle) {
+    const loadedDocStyle = patched('docStyle', savedSettings?.docStyle ? { ...DEFAULT_DOC_STYLE, ...savedSettings.docStyle } : docStyle) ?? docStyle;
+    if (savedSettings?.docStyle || pending.docStyle) {
       setDocStyle(loadedDocStyle);
     }
-    const loadedWritingSettings = normalizeWritingSettings(savedSettings?.writingSettings);
+    const loadedWritingSettings = normalizeWritingSettings(patched('writingSettings', savedSettings?.writingSettings));
     setWritingSettings(loadedWritingSettings);
-    const loadedUiSettings = normalizeUiSettings(savedSettings?.uiSettings);
+    const loadedUiSettings = normalizeUiSettings(patched('uiSettings', savedSettings?.uiSettings));
     setUiSettings(loadedUiSettings);
-    const loadedTheme = normalizeDeskTheme(savedSettings?.theme);
+    const loadedTheme = normalizeDeskTheme(patched('theme', savedSettings?.theme));
     if (loadedTheme) {
       setTheme(loadedTheme);
     }
-    const loadedThreads =
-      savedSettings?.chatThreads && Array.isArray(savedSettings.chatThreads)
-        ? savedSettings.chatThreads
-        : currentChatThreads;
-    if (savedSettings?.chatThreads && Array.isArray(savedSettings.chatThreads)) {
-      loadThreads(savedSettings.chatThreads);
+    const savedThreads = savedSettings?.chatThreads && Array.isArray(savedSettings.chatThreads) ? savedSettings.chatThreads : [];
+    const pendingThreads = Array.isArray(pending.chatThreads) ? pending.chatThreads : [];
+    const threadsWereLoaded = Boolean(savedSettings?.chatThreads) || pendingThreads.length > 0;
+    const loadedThreads = threadsWereLoaded
+      ? mergeById(mergeById(pendingThreads, currentChatThreads), savedThreads)
+      : currentChatThreads;
+    if (threadsWereLoaded) {
+      loadThreads(loadedThreads);
     }
     let shouldOpenOnboarding = false;
-    if (savedSettings?.onboardingDone) {
+    if (patched('onboardingDone', Boolean(savedSettings?.onboardingDone))) {
       onboardingDoneRef.current = true;
     } else {
       shouldOpenOnboarding = true;
     }
-    const loadedPatientInfoSets = Array.isArray(savedSettings?.patientInfoSets) ? savedSettings.patientInfoSets : [];
+    const savedPatientInfoSets = Array.isArray(savedSettings?.patientInfoSets) ? savedSettings.patientInfoSets : [];
+    const loadedPatientInfoSets = Array.isArray(pending.patientInfoSets)
+      ? mergeById(pending.patientInfoSets, savedPatientInfoSets)
+      : savedPatientInfoSets;
     setPatientInfoSets(loadedPatientInfoSets);
     latestSettingsRef.current = {
       patientInfoSets: loadedPatientInfoSets,
@@ -386,25 +451,24 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
       theme: loadedTheme ?? latestSettingsRef.current.theme ?? 'clean',
       chatThreads: loadedThreads,
     };
-
-    if (saved.savedRulesMd) {
-      const parsedRules = parseStyleRulesMd(saved.savedRulesMd);
-      if (parsedRules.length > 0) {
-        loadedCfg = { ...loadedCfg, customRules: parsedRules };
-        latestSettingsRef.current = { ...latestSettingsRef.current, reportConfig: loadedCfg };
-        setReportConfig(loadedCfg);
-      }
+    // From here on a user-visible settings change can be persisted without replacing saved data.
+    settingsLoadedRef.current = true;
+    const references = applyReferenceBundle(saved, failures ?? []);
+    const loadedRules = references.loadedRules;
+    if (loadedRules) {
+      loadedCfg = { ...loadedCfg, customRules: loadedRules };
+      latestSettingsRef.current = { ...latestSettingsRef.current, reportConfig: loadedCfg };
+      setReportConfig(loadedCfg);
     }
-    if (normalizedEvaluation.migratedLegacyAcademic) {
+    if (Object.keys(pending).length > 0 || normalizedEvaluation.migratedLegacyAcademic) {
       const normalizedSettings: PersistedSettings = {
         ...latestSettingsRef.current,
-        policy: loadedPolicy,
-        reportConfig: loadedCfg,
+        onboardingDone: onboardingDoneRef.current,
       };
       latestSettingsRef.current = normalizedSettings;
       saveSettingsSafe(normalizedSettings).catch(() => {});
     }
-    return { loadedCfg, shouldOpenOnboarding };
+    return { loadedCfg, shouldOpenOnboarding, references };
   };
 
   useEffect(() => {
@@ -461,6 +525,9 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
     updateUserRefs,
     pathBCases,
     updatePathBCases,
+    updateStyleRules,
+    applyLoadedReferences,
+    loadedRulesRef,
     meddraCount,
     meddraStatus,
     loadMeddraStatus,
@@ -473,8 +540,6 @@ export function useAppSettings({ initialPolicy, initialReportConfig, deferStartu
     toggleEnabledProvider,
     providerStatuses,
     refreshProviders,
-    workspaceLoaded,
-    setWorkspaceLoaded,
     availableUpdate,
     setAvailableUpdate,
     onboardingDoneRef,

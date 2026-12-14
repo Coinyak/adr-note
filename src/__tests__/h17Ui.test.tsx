@@ -5,6 +5,7 @@ import {
   PrismIntro,
   shouldPlayPrismIntro,
 } from '../components/PrismIntro';
+import { useAnimationFrame } from '../workspace/useAnimationFrame';
 import { ChatComposer } from '../components/chat/ChatComposer';
 import { createBlankCase } from '../data/seedCases';
 import * as aiEffects from '../utils/aiEffects';
@@ -16,6 +17,43 @@ import type { ChatScope, LlmConfig } from '../types/adr';
 afterEach(cleanup);
 
 describe('H17 Glass UI enhancements', () => {
+  test('PrismIntro bounds backing-store resolution at 1.25x and 1440px CSS width', () => {
+    const previousWidth = window.innerWidth;
+    const previousRatio = window.devicePixelRatio;
+    const setViewport = (width: number, ratio: number) => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+      Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: ratio });
+    };
+    const stubCtx = new Proxy(
+      {
+        createLinearGradient: () => ({ addColorStop: vi.fn() }),
+        createRadialGradient: () => ({ addColorStop: vi.fn() }),
+      } as Record<string, unknown>,
+      {
+        get(target, prop) {
+          if (typeof prop === 'string' && prop in target) return target[prop];
+          return vi.fn();
+        },
+      },
+    );
+    const ctxSpy = vi
+      .spyOn(aiEffects, 'getCanvas2dContext')
+      .mockReturnValue(stubCtx as unknown as CanvasRenderingContext2D);
+    setViewport(1280, 2);
+    try {
+      const { container } = render(<PrismIntro onComplete={vi.fn()} />);
+      const canvas = container.querySelector('canvas') as HTMLCanvasElement;
+      expect(canvas.width).toBe(1440);
+      expect(canvas.width).toBeLessThanOrEqual(1440);
+      expect(canvas.width / Math.max(1, window.innerWidth)).toBeLessThanOrEqual(1.25);
+      expect(canvas.height).toBeGreaterThan(0);
+    } finally {
+      setViewport(previousWidth, previousRatio);
+      ctxSpy.mockRestore();
+    }
+  });
+
+
   test('shouldPlayPrismIntro plays on every launch unless reduced motion is enabled', () => {
     expect(shouldPlayPrismIntro({ reducedMotion: false })).toBe(true);
     expect(shouldPlayPrismIntro({ reducedMotion: true })).toBe(false);
@@ -233,35 +271,219 @@ describe('H17 Glass UI enhancements', () => {
       .spyOn(aiEffects, 'getCanvas2dContext')
       .mockReturnValue(stubCtx as unknown as CanvasRenderingContext2D);
     const onComplete = vi.fn();
+    const homeShell = document.createElement('div');
+    homeShell.className = 'home-shell';
     const leaf = document.createElement('div');
     leaf.className = 'folio';
     try {
+      document.body.appendChild(homeShell);
       const { container } = render(<PrismIntro onComplete={onComplete} />);
       expect(onComplete).not.toHaveBeenCalled();
       expect(rafId).toBeGreaterThan(0);
+      expect(homeShell.classList.contains('prism-intro-active')).toBe(true);
 
       // First rAF tick arrives with dt = 0; intro must stay at t = 0 rather than skipping ahead.
       act(() => { nextFrame?.(1000); });
       const word = container.querySelector<HTMLElement>('#word');
       expect(word?.style.opacity).toBe('0');
 
-      // Dynamically mount .folio after async case loading and advance past t = 2.08s.
+      // Dynamically mount .folio after async case loading and advance into the reveal window (~1.6s wall-clock).
       document.body.appendChild(leaf);
-      for (let ts = 1040; ts <= 3240; ts += 40) {
+      for (let ts = 1040; ts <= 2640; ts += 40) {
         act(() => { nextFrame?.(ts); });
       }
+      expect(onComplete).not.toHaveBeenCalled();
       expect(leaf.style.transform).not.toBe('');
       expect(leaf.style.opacity).not.toBe('');
 
       fireEvent.keyDown(window, { key: 'Escape' });
       expect(onComplete).toHaveBeenCalledTimes(1);
+      expect(homeShell.classList.contains('prism-intro-active')).toBe(false);
       expect(leaf.style.transform).toBe('');
       expect(leaf.style.opacity).toBe('');
     } finally {
+      homeShell.remove();
       leaf.remove();
       window.requestAnimationFrame = prevRaf;
       window.cancelAnimationFrame = prevCancel;
       ctxSpy.mockRestore();
+    }
+  });
+
+  test('PrismIntro completes within ~2s without per-frame gradient allocations', () => {
+    const prevRaf = window.requestAnimationFrame;
+    const prevCancel = window.cancelAnimationFrame;
+    const createLinearGradient = vi.fn(() => ({ addColorStop: vi.fn() }));
+    const createRadialGradient = vi.fn(() => ({ addColorStop: vi.fn() }));
+    const drawImage = vi.fn();
+    const stubCtx = new Proxy(
+      {
+        createLinearGradient,
+        createRadialGradient,
+        drawImage,
+      } as Record<string, unknown>,
+      {
+        get(target, prop) {
+          if (typeof prop === 'string' && prop in target) return target[prop];
+          return vi.fn();
+        },
+      },
+    );
+    let nextFrame: FrameRequestCallback | undefined;
+    window.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
+      nextFrame = cb;
+      return 1;
+    });
+    window.cancelAnimationFrame = vi.fn();
+    const ctxSpy = vi
+      .spyOn(aiEffects, 'getCanvas2dContext')
+      .mockReturnValue(stubCtx as unknown as CanvasRenderingContext2D);
+    const onComplete = vi.fn();
+    try {
+      render(<PrismIntro onComplete={onComplete} />);
+      createLinearGradient.mockClear();
+      createRadialGradient.mockClear();
+      drawImage.mockClear();
+
+      act(() => { nextFrame?.(1000); });
+      for (let ts = 1040; ts <= 3040; ts += 40) {
+        if (onComplete.mock.calls.length > 0) break;
+        act(() => { nextFrame?.(ts); });
+      }
+      expect(onComplete).toHaveBeenCalledTimes(1);
+      expect(createLinearGradient).not.toHaveBeenCalled();
+      expect(createRadialGradient).not.toHaveBeenCalled();
+      expect(drawImage).toHaveBeenCalled();
+    } finally {
+      window.requestAnimationFrame = prevRaf;
+      window.cancelAnimationFrame = prevCancel;
+      ctxSpy.mockRestore();
+    }
+  });
+
+  test.each([16, 40, 100])(
+    'PrismIntro completes normally around ~2s at %ims frame intervals and skips cleanly on click',
+    (stepMs) => {
+      const prevRaf = window.requestAnimationFrame;
+      const prevCancel = window.cancelAnimationFrame;
+      const stubCtx = new Proxy(
+        {
+          createLinearGradient: () => ({ addColorStop: vi.fn() }),
+          createRadialGradient: () => ({ addColorStop: vi.fn() }),
+        } as Record<string, unknown>,
+        {
+          get(target, prop) {
+            if (typeof prop === 'string' && prop in target) return target[prop];
+            return vi.fn();
+          },
+        },
+      );
+      let nextFrame: FrameRequestCallback | undefined;
+      window.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
+        nextFrame = cb;
+        return 1;
+      });
+      window.cancelAnimationFrame = vi.fn();
+      const ctxSpy = vi
+        .spyOn(aiEffects, 'getCanvas2dContext')
+        .mockReturnValue(stubCtx as unknown as CanvasRenderingContext2D);
+      const onComplete = vi.fn();
+      try {
+        render(<PrismIntro onComplete={onComplete} />);
+        let ts = 1000;
+        act(() => { nextFrame?.(ts); });
+        while (ts < 3200 && onComplete.mock.calls.length === 0) {
+          ts += stepMs;
+          act(() => { nextFrame?.(ts); });
+        }
+        expect(onComplete).toHaveBeenCalledTimes(1);
+        expect(ts - 1000).toBeGreaterThanOrEqual(1900);
+        expect(ts - 1000).toBeLessThanOrEqual(2100);
+      } finally {
+        window.requestAnimationFrame = prevRaf;
+        window.cancelAnimationFrame = prevCancel;
+        ctxSpy.mockRestore();
+      }
+
+      const clickComplete = vi.fn();
+      const ctxSpy2 = vi
+        .spyOn(aiEffects, 'getCanvas2dContext')
+        .mockReturnValue(stubCtx as unknown as CanvasRenderingContext2D);
+      try {
+        const { container } = render(<PrismIntro onComplete={clickComplete} />);
+        fireEvent.click(container.querySelector('#arrival')!);
+        expect(clickComplete).toHaveBeenCalledTimes(1);
+      } finally {
+        window.requestAnimationFrame = prevRaf;
+        window.cancelAnimationFrame = prevCancel;
+        ctxSpy2.mockRestore();
+      }
+    },
+  );
+
+  test('PrismIntro caps a long mid-animation pause at 0.1s per tick and useAnimationFrame keeps its 0.05s default cap', () => {
+    const prevRaf = window.requestAnimationFrame;
+    const prevCancel = window.cancelAnimationFrame;
+    const stubCtx = new Proxy(
+      {
+        createLinearGradient: () => ({ addColorStop: vi.fn() }),
+        createRadialGradient: () => ({ addColorStop: vi.fn() }),
+      } as Record<string, unknown>,
+      {
+        get(target, prop) {
+          if (typeof prop === 'string' && prop in target) return target[prop];
+          return vi.fn();
+        },
+      },
+    );
+    let nextFrame: FrameRequestCallback | undefined;
+    window.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
+      nextFrame = cb;
+      return 1;
+    });
+    window.cancelAnimationFrame = vi.fn();
+    const ctxSpy = vi
+      .spyOn(aiEffects, 'getCanvas2dContext')
+      .mockReturnValue(stubCtx as unknown as CanvasRenderingContext2D);
+    const onComplete = vi.fn();
+    try {
+      render(<PrismIntro onComplete={onComplete} />);
+      act(() => { nextFrame?.(1000); });
+      act(() => { nextFrame?.(2500); });
+      expect(onComplete).not.toHaveBeenCalled();
+
+      let ts = 2500;
+      for (let i = 1; i <= 46; i += 1) {
+        ts += 40;
+        act(() => { nextFrame?.(ts); });
+        expect(onComplete).not.toHaveBeenCalled();
+      }
+      ts += 40;
+      act(() => { nextFrame?.(ts); });
+      expect(onComplete).toHaveBeenCalledTimes(1);
+    } finally {
+      window.requestAnimationFrame = prevRaf;
+      window.cancelAnimationFrame = prevCancel;
+      ctxSpy.mockRestore();
+    }
+
+    const dts: number[] = [];
+    const Probe: React.FC = () => {
+      useAnimationFrame(true, (dt) => { dts.push(dt); });
+      return null;
+    };
+    window.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
+      nextFrame = cb;
+      return 1;
+    });
+    try {
+      render(<Probe />);
+      act(() => { nextFrame?.(1000); });
+      act(() => { nextFrame?.(2500); });
+      expect(dts).toEqual([0, 0.05]);
+    } finally {
+      window.requestAnimationFrame = prevRaf;
+      window.cancelAnimationFrame = prevCancel;
     }
   });
 

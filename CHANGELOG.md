@@ -5,6 +5,11 @@
 
 ## [Unreleased]
 
+- 성능(오프닝 · 초기 로딩):
+  - 프리즘 오프닝(`PrismIntro`)의 리본 6-스톱 단면과 별빛 글로우(`shine`)를 마운트 시 오프스크린 캔버스 텍스처·스프라이트로 1회 프리렌더링(`prismIntroRenderer`)하고, `tintCached` 색상 캐시·경로/스파크 경량화·GPU 합성 배경 페이드(`.prism-backdrop`)·`offsetWidth`/`offsetHeight` 리사이즈 시점 캐싱으로 프레임당 그라디언트 생성 및 강제 리플로우를 제거했습니다. 캔버스 backing store는 CSS 너비의 1.25배와 1440px 중 작은 값으로 제한했습니다. 재생 배속(`PRISM_INTRO_TIME_SCALE = 1.42`)과 전용 `maxDtSeconds = 0.1` 옵션으로 기존 비주얼 스타일을 유지하면서 오프닝 길이를 약 1.94초로 단축했습니다.
+  - 앱 시작 시 호출되는 7개 스토리지 조회 커맨드(`load_cases_cmd`, `get_meddra_status_cmd`, `read_style_rules_cmd`, `read_dictionary_cmd`, `read_path_b_cmd`, `read_wiki_refs_cmd`, `read_settings_cmd`)를 `async fn` + `spawn_blocking`으로 옮겨 Windows WebView2 메인 UI 스레드 블로킹을 제거했습니다. 또한 작업공간별 초기화 직렬화 잠금·원자적 기본 파일 생성·동일 경로 DB 스키마 재확인 및 파일 전용 리더(`read_*_at`)를 적용하고, 초기 문서 목록 조회 실패 시 `다시 불러오기` 재시도 안내를 추가했습니다.
+  - 사전(`dictionary.json`)·참고자료(`refs.json`)·PathB 사례(`path_b.json`)·작성 규칙(`style_rules.md`)은 각각의 첫 읽기 성공 여부를 따로 관리합니다. 초기 읽기 중 편집은 메모리와 대기 목록에 보존하며, 읽기 실패 상태에서는 기존 파일을 빈 목록이나 새 항목만으로 덮어쓰지 않습니다. 같은 소스의 읽기 성공 뒤 디스크 항목과 사용자 편집을 병합해 한 번 저장하고, 재시도 성공 시 `다시 불러오기` 안내를 제거합니다.
+
 - UI/UX(무채색 리퀴드 글래스 · 작업 상세 로그):
   - AI 도우미 상태 도크(`.chat-mascot-dock`)와 A4 상단 진행 배너(`.a4-work-status`)의 색조(남색·보라색 그라데이션, 초록 점, 무지개 점)를 제거하고 무채색 투명 리퀴드 글래스로 통일했습니다.
   - 기본 도크 카드는 스크롤 목록과 `"작업을 완료했습니다."` 문구 없이 최신 활동만 2줄로 간결하게 표시하고, 카드를 클릭하면 위쪽으로 무채색 리퀴드 글래스 상세 작업 로그가 열려 검색 출처, 발견한 공개 근거 링크(클릭 이동), MedDRA 매핑·인용 감사·추론 단계를 확인할 수 있습니다.

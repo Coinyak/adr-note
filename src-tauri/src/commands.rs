@@ -97,10 +97,11 @@ pub fn set_workspace_path(state: State<AppState>, path: String) -> Result<String
 }
 
 #[tauri::command]
-pub fn load_cases_cmd(state: State<AppState>) -> Result<Vec<String>, String> {
+pub async fn load_cases_cmd(state: State<'_, AppState>) -> Result<Vec<String>, String> {
     let root = lock_workspace(&state)?;
-    let store = AdrStorage::open(&root)?;
-    store.list_cases_json()
+    tauri::async_runtime::spawn_blocking(move || AdrStorage::open(&root)?.list_cases_json())
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -176,10 +177,11 @@ pub fn search_meddra_cmd(state: State<AppState>, query: String) -> Result<Vec<Me
 }
 
 #[tauri::command]
-pub fn get_meddra_status_cmd(state: State<AppState>) -> Result<MeddraStatus, String> {
+pub async fn get_meddra_status_cmd(state: State<'_, AppState>) -> Result<MeddraStatus, String> {
     let root = lock_workspace(&state)?;
-    let store = AdrStorage::open(&root)?;
-    store.get_meddra_status()
+    tauri::async_runtime::spawn_blocking(move || AdrStorage::open(&root)?.get_meddra_status())
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 pub fn is_cache_entry_fresh(fetched_at: &str, max_age_days: i64) -> bool {
@@ -404,10 +406,11 @@ pub fn save_style_rules_cmd(state: State<AppState>, content: String) -> Result<(
 }
 
 #[tauri::command]
-pub fn read_style_rules_cmd(state: State<AppState>) -> Result<String, String> {
+pub async fn read_style_rules_cmd(state: State<'_, AppState>) -> Result<String, String> {
     let root = lock_workspace(&state)?;
-    let store = AdrStorage::open(&root)?;
-    store.read_style_rules_md()
+    tauri::async_runtime::spawn_blocking(move || AdrStorage::read_style_rules_md_at(&root))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -417,9 +420,11 @@ pub fn save_dictionary_cmd(state: State<AppState>, content: String) -> Result<()
 }
 
 #[tauri::command]
-pub fn read_dictionary_cmd(state: State<AppState>) -> Result<String, String> {
+pub async fn read_dictionary_cmd(state: State<'_, AppState>) -> Result<String, String> {
     let root = lock_workspace(&state)?;
-    AdrStorage::open(&root)?.read_dictionary_json()
+    tauri::async_runtime::spawn_blocking(move || AdrStorage::read_dictionary_json_at(&root))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -429,9 +434,11 @@ pub fn save_path_b_cmd(state: State<AppState>, content: String) -> Result<(), St
 }
 
 #[tauri::command]
-pub fn read_path_b_cmd(state: State<AppState>) -> Result<String, String> {
+pub async fn read_path_b_cmd(state: State<'_, AppState>) -> Result<String, String> {
     let root = lock_workspace(&state)?;
-    AdrStorage::open(&root)?.read_path_b_json()
+    tauri::async_runtime::spawn_blocking(move || AdrStorage::read_path_b_json_at(&root))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -441,9 +448,11 @@ pub fn save_wiki_refs_cmd(state: State<AppState>, content: String) -> Result<(),
 }
 
 #[tauri::command]
-pub fn read_wiki_refs_cmd(state: State<AppState>) -> Result<String, String> {
+pub async fn read_wiki_refs_cmd(state: State<'_, AppState>) -> Result<String, String> {
     let root = lock_workspace(&state)?;
-    AdrStorage::open(&root)?.read_wiki_refs_json()
+    tauri::async_runtime::spawn_blocking(move || AdrStorage::read_wiki_refs_json_at(&root))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -453,9 +462,11 @@ pub fn save_settings_cmd(state: State<AppState>, content: String) -> Result<(), 
 }
 
 #[tauri::command]
-pub fn read_settings_cmd(state: State<AppState>) -> Result<String, String> {
+pub async fn read_settings_cmd(state: State<'_, AppState>) -> Result<String, String> {
     let root = lock_workspace(&state)?;
-    AdrStorage::open(&root)?.read_settings_json()
+    tauri::async_runtime::spawn_blocking(move || AdrStorage::read_settings_json_at(&root))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

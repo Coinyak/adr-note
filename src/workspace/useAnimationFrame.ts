@@ -35,10 +35,12 @@ export function useAnimationFrame(
   active: boolean,
   onFrame: (dtSeconds: number, elapsedSeconds: number) => void,
   redrawKey?: string | number,
+  options?: { maxDtSeconds?: number },
 ): boolean {
   const reducedMotion = usePrefersReducedMotion();
   const callbackRef = useRef(onFrame);
   callbackRef.current = onFrame;
+  const maxDtSeconds = options?.maxDtSeconds ?? 0.05;
 
   useEffect(() => {
     if (!active) return;
@@ -58,7 +60,7 @@ export function useAnimationFrame(
         firstTimestamp = now;
         prevTimestamp = now;
       }
-      const dt = Math.min(0.05, Math.max(0, (now - prevTimestamp) / 1000));
+      const dt = Math.min(maxDtSeconds, Math.max(0, (now - prevTimestamp) / 1000));
       const elapsed = Math.max(0, (now - firstTimestamp) / 1000);
       prevTimestamp = now;
       callbackRef.current(dt, elapsed);
@@ -70,7 +72,7 @@ export function useAnimationFrame(
       cancelled = true;
       window.cancelAnimationFrame(rafId);
     };
-  }, [active, reducedMotion]);
+  }, [active, reducedMotion, maxDtSeconds]);
 
   useEffect(() => {
     if (!active || !reducedMotion) return;
