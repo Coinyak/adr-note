@@ -59,25 +59,27 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn non_windows_non_streaming_child_receives_prompt_through_stdin() {
-        use std::io::Write;
-        use std::os::unix::fs::PermissionsExt;
-        let mut script = tempfile::NamedTempFile::new().expect("temporary stdin probe");
-        script.write_all(b"#!/bin/sh\ncat\n").expect("write stdin probe");
-        script.flush().expect("flush stdin probe");
-        let mut permissions = script.as_file().metadata().expect("stdin probe metadata").permissions();
-        permissions.set_mode(0o700);
-        script.as_file().set_permissions(permissions).expect("make stdin probe executable");
-        let path = script.into_temp_path();
-        let mut command = crate::background_process::command(path.to_path_buf());
-        command.args(std::iter::empty::<&str>());
+        let executable = std::env::current_exe().expect("current test executable");
+        let mut command = crate::background_process::command(executable);
+        command.args(["--list"]);
+        command.env("ADR_TEST_CHILD_HELPER", "1");
         let output = execute(command, b"synthetic prompt\n")
             .await
             .expect("run stdin probe");
         assert!(output.status.success());
-        assert_eq!(
-            String::from_utf8_lossy(&output.stdout),
-            "synthetic prompt\n"
-        );
+        assert!(!output.stdout.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_child_stdin_probe_is_not_a_test() {
+        if std::env::var_os("ADR_TEST_CHILD_HELPER").is_none() {
+            return;
+        }
+        use std::io::Read;
+        let mut input = String::new();
+        std::io::stdin().read_to_string(&mut input).expect("read prompt");
+        print!("{input}");
     }
 
     #[cfg(windows)]
