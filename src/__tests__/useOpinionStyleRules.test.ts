@@ -13,6 +13,7 @@ import type {
   ReportConfig,
 } from '../types/adr';
 import type { OpinionStylePreviewResult, StyleInvarianceCheck } from '../utils/opinionStyle';
+import { buildReportSystemPrompt } from '../utils/chatPrompt';
 import {
   useOpinionStyleRules,
   type AdrJsonRetryResult,
@@ -244,6 +245,27 @@ describe('useOpinionStyleRules', () => {
       (persistSettings.mock.calls[1][0] as Partial<PersistedSettings>).reportConfig?.customRules
         .map((rule) => rule.text),
     ).toEqual(['기존 규칙']);
+  });
+
+  test('the latest configured rule set replaces a removed global rule on the next evaluation', () => {
+    const initial = makeConfig({ customRules: [{ id: 'cr_old', text: '해제할 규칙', enabled: true }] });
+    const settingsRef = { current: makeSettings(initial) };
+    const { result, props } = setup({ latestSettingsRef: settingsRef });
+    const removed = makeConfig({ customRules: [{ id: 'cr_old', text: '해제할 규칙', enabled: false }] });
+    settingsRef.current = makeSettings(removed);
+    props.reportConfig = removed;
+
+    const prompt = buildReportSystemPrompt({
+      history: '',
+      scope: 'review',
+      reportConfig: removed,
+      userRefs: [],
+      pathBCases: [],
+      curCase: makeCase(),
+      reportRules: result.current.reportScopedRulesByCase['case_synthetic'] ?? [],
+    });
+    expect(prompt).not.toContain('- 해제할 규칙');
+    expect(prompt).toContain('해제할 규칙 — 사용자 지정 해제');
   });
 
   test('falls back to the local preview when the AI reply is unusable', async () => {

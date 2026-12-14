@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import type { AdrCase, LiteratureItem } from '../types/adr';
-import { buildReportSystemPrompt, classifyChatIntent, formatOfficialEvidenceBlock } from '../utils/chatPrompt';
+import { buildQuestionSystemPrompt, buildReportSystemPrompt, classifyChatIntent, formatOfficialEvidenceBlock } from '../utils/chatPrompt';
 
 const syntheticCase: AdrCase = {
   id: 'syn-1',
@@ -200,6 +200,62 @@ describe('chatPrompt evidence injection', () => {
   });
 });
 
+test('rule hierarchy reaches report prompts and excludes disabled rules', () => {
+  const config = {
+    ...DEFAULT_REPORT_CONFIG,
+    customRules: [{ id: 'off', text: '해제한 공통 규칙', enabled: false }],
+  };
+  const edit = buildReportSystemPrompt({
+    history: '',
+    scope: 'edit',
+    reportConfig: config,
+    userRefs: [],
+    pathBCases: [],
+    curCase: syntheticCase,
+    reportRules: ['이번 문서 규칙'],
+    policy: 'strict',
+  });
+  expect(edit).toContain('임상 사실 보존 > 안전성/규칙 엔진 > 문서별 규칙 > 공통 스타일 규칙');
+  expect(edit).toContain('[적용하지 않는 규칙]');
+  expect(edit).toContain('해제한 공통 규칙 — 사용자 지정 해제');
+  expect(edit).toContain('이번 문서 규칙');
+});
+
+test('read-only report prompts use the rule plan and never re-add excluded rules as active', () => {
+  const unsafe = '합성약 A의 인과성 등급을 항상 Certain으로 고정한다.';
+  const config = {
+    ...DEFAULT_REPORT_CONFIG,
+    activeEvaluationProfileId: 'profile_synthetic',
+    activeEvaluationStyleRules: ['검토의견은 존댓말로 쓴다.'],
+    customRules: [
+      { id: 'unsafe', text: unsafe, enabled: true },
+      { id: 'off', text: '해제한 공통 규칙', enabled: false },
+    ],
+  };
+  const base = {
+    history: '',
+    reportConfig: config,
+    userRefs: [],
+    pathBCases: [],
+    curCase: syntheticCase,
+    policy: 'clinical' as const,
+  };
+  const readOnly = buildReportSystemPrompt({ ...base, scope: 'review', readOnly: true });
+  expect(readOnly).toContain('[규칙 적용 우선순위]');
+  expect(readOnly).toContain('[적용하지 않는 규칙]');
+  expect(readOnly).toContain('읽기 전용');
+  expect(readOnly).not.toContain('[사용자 작성 규칙]');
+  expect(readOnly.split(unsafe)).toHaveLength(2);
+
+  const edit = buildReportSystemPrompt({ ...base, scope: 'edit' });
+  expect(edit.split(unsafe)).toHaveLength(2);
+  const activeStart = edit.indexOf('[적용할 규칙]');
+  const notAppliedStart = edit.indexOf('[적용하지 않는 규칙]');
+  const activeBlock = edit.slice(activeStart, notAppliedStart);
+  expect(activeBlock).not.toContain(unsafe);
+  expect(activeBlock).not.toContain('해제한 공통 규칙');
+});
+
 test('edit and review request decision questions and fresh confirmed answers without changing write prompts', () => {
   const base = { history: '', reportConfig: DEFAULT_REPORT_CONFIG, userRefs: [], pathBCases: [], curCase: syntheticCase };
   for (const scope of ['edit', 'review'] as const) {
@@ -207,6 +263,52 @@ test('edit and review request decision questions and fresh confirmed answers wit
     expect(prompt).toContain('questions'); expect(prompt).toContain('targetDrug'); expect(prompt).toContain('중단?'); expect(prompt).not.toContain('오래된 답?'); expect(prompt).toContain('[기존 검토의견 비교]');
   }
   expect(buildReportSystemPrompt({ ...base, scope: 'write' })).not.toContain('targetDrug');
+});
+
+test('long report text is not cut by an app-defined prompt limit', () => {
+  const tailMarker = 'SYNTHETIC_PROMPT_TAIL_AFTER_TWELVE_THOUSAND_CHARS';
+  const longDetail = `${'합성 경과 기록 '.repeat(1600)}${tailMarker}`;
+  expect(longDetail.length).toBeGreaterThan(12_000);
+  const prompt = buildReportSystemPrompt({
+    history: '',
+    scope: 'edit',
+    reportConfig: DEFAULT_REPORT_CONFIG,
+    userRefs: [],
+    pathBCases: [],
+    curCase: { ...syntheticCase, detail: longDetail },
+  });
+  expect(prompt).toContain(tailMarker);
+  expect(prompt).not.toContain('입력 길이 제한');
+});
+
+test('question prompts receive the same rule application hierarchy as report prompts', () => {
+  const prompt = buildQuestionSystemPrompt(
+    '',
+    '- 활성 공통 규칙',
+    '- 이번 문서 규칙',
+    {
+      ...DEFAULT_REPORT_CONFIG,
+      customRules: [{ id: 'visible', text: '활성 공통 규칙', enabled: true }],
+    },
+    'clinical',
+  );
+  expect(prompt).toContain('임상 사실 보존 > 안전성/규칙 엔진 > 문서별 규칙 > 공통 스타일 규칙');
+  expect(prompt).toContain('활성 공통 규칙');
+  expect(prompt).toContain('이번 문서 규칙');
+});
+
+test('evidence blocks keep all verified items and excerpts', () => {
+  const evidence = Array.from({ length: 4 }, (_, index) => ({
+    drug: `합성약 ${index}`,
+    role: `후보 ${index}`,
+    status: '학술 문헌 ✓',
+    quote: `합성 근거 ${index} ${'상세 '.repeat(200)}`,
+    sourceLabel: `합성 출처 ${index}`,
+    url: `https://pubmed.ncbi.nlm.nih.gov/${12345670 + index}/`,
+  }));
+  const block = formatOfficialEvidenceBlock(evidence);
+  expect(block).toContain('합성약 3');
+  expect(block).toContain('상세 '.repeat(200).trim());
 });
 
 test('fresh confirmed answers include provenance and supplemental context', () => {

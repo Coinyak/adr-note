@@ -1,4 +1,4 @@
-import type { ChatScope, ChatSendOptions } from '../../types/adr';
+import type { ChatScope, ChatSendOptions, ChatStructuredContext, ChatThread } from '../../types/adr';
 import {
   hasExplicitEdgeQuestion,
   isChatOnlyRequest,
@@ -6,6 +6,7 @@ import {
   looksLikeLongClinicalPaste,
 } from '../../domain/chatActions';
 import { collectMedicalSourceTerms, isMedicalQuestion } from '../../utils/medicalSources';
+import { planChatContext, type ChatContextPlan } from './chatContext';
 
 export interface ChatIntent {
   effectiveScope: ChatScope;
@@ -16,6 +17,8 @@ export interface ChatIntent {
   explicitChatOnly: boolean;
   forceLongPasteWrite: boolean;
   readOnlyRequest: boolean;
+  contextPlan: ChatContextPlan;
+  structuredContext: ChatStructuredContext;
 }
 
 export function resolveChatIntent(params: {
@@ -23,8 +26,19 @@ export function resolveChatIntent(params: {
   options?: ChatSendOptions;
   chatScope: ChatScope;
   detail: string;
+  messages?: ChatThread['messages'];
 }): ChatIntent {
-  const { text, options, chatScope, detail } = params;
+  const { text, options, chatScope, detail, messages = [] } = params;
+  const contextPlan = planChatContext({
+    text,
+    context: options?.structuredContext ?? { mentionedDrugs: [], mentionedConditions: [] },
+    messages,
+  });
+  const structuredContext: ChatStructuredContext = {
+    ...(options?.structuredContext ?? {}),
+    mentionedDrugs: contextPlan.mentionedDrugs,
+    mentionedConditions: contextPlan.mentionedConditions,
+  };
   const effectiveScope: ChatScope = options?.choiceId === 'draft' ? 'write' : chatScope;
   const isAskScope = effectiveScope === 'ask';
   const quotesReportExcerpt = /["“”「」][^"“”「」\n]{2,}["“”「」]/.test(text);
@@ -53,5 +67,7 @@ export function resolveChatIntent(params: {
     explicitChatOnly,
     forceLongPasteWrite,
     readOnlyRequest: isAskScope || explicitChatOnly,
+    contextPlan,
+    structuredContext,
   };
 }

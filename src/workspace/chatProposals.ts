@@ -9,6 +9,107 @@ export type ChatProposalUndo = {
   expected: Partial<AdrCase>;
 };
 
+const CHANGE_SUMMARY_SKIP_FIELDS = new Set<string>([
+  'rawEmr',
+  'checkpoints',
+  'evaluationHistory',
+]);
+
+const CHANGE_FIELD_LABELS: Record<string, string> = {
+  detail: '상세내용',
+  originalDetail: '쓰기 원문',
+  opinion: '검토의견',
+  title: '제목',
+  fixes: '교정 제안',
+  pendingProposals: '구조화 제안',
+  adrRows: '이상반응 표',
+  suspectRows: '의심약 표',
+  concomRows: '병용약 표',
+  evalSummary: '평가 결과',
+  timeline: '타임라인',
+  meta: '환자 정보',
+  patientName: '환자 정보',
+  regNo: '환자 정보',
+  sexAge: '환자 정보',
+  dept: '환자 정보',
+  dx: '진단',
+  showMeta: '환자 정보 표시',
+  showOpinion: '검토의견 표시',
+  isBlank: '빈 문서 상태',
+  customDetailEdited: '본문 직접 편집',
+  customOpinionEdited: '검토의견 직접 편집',
+  suspectedDrug: '대표 의심약',
+  shortLabel: '문서 약칭',
+  severityRank: '중대성 요약',
+};
+
+function excerpt(text: string, limit = 60): string {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  return normalized.length > limit ? `${normalized.slice(0, limit)}…` : normalized;
+}
+
+function countLabel(count: number, unit = '건'): string {
+  return `${count}${unit}`;
+}
+
+function summarizeFieldValue(field: string, value: unknown): string {
+  if (value === undefined || value === null) return '없음';
+  if (field === 'detail' || field === 'originalDetail') {
+    return typeof value === 'string' ? `${countLabel(value.length, '자')}` : '변경됨';
+  }
+  if (field === 'opinion') {
+    return typeof value === 'string' ? `${countLabel(value.length, '자')}${value.trim() ? ` · ${excerpt(value)}` : ''}` : '변경됨';
+  }
+  if (field === 'title' || field === 'patientName' || field === 'regNo' || field === 'sexAge' || field === 'dept' || field === 'meta') {
+    return '변경됨';
+  }
+  if (field === 'adrRows' || field === 'suspectRows' || field === 'concomRows' || field === 'timeline') {
+    return Array.isArray(value) ? countLabel(value.length) : '변경됨';
+  }
+  if (field === 'fixes') {
+    if (!Array.isArray(value)) return '변경됨';
+    const applied = value.filter((item) => Boolean((item as { applied?: boolean }).applied || (item as { dictAdded?: boolean }).dictAdded)).length;
+    return `${countLabel(value.length)} (적용 ${applied})`;
+  }
+  if (field === 'pendingProposals') {
+    if (!Array.isArray(value)) return '변경됨';
+    const applied = value.filter((item) => Boolean((item as { applied?: boolean }).applied)).length;
+    return `${countLabel(value.length)} (적용 ${applied})`;
+  }
+  if (field === 'evalSummary' && typeof value === 'object') {
+    const summary = value as { who?: string; pairEvals?: unknown[] };
+    return [summary.who ? `WHO-UMC ${summary.who}` : '', summary.pairEvals?.length ? `쌍별 ${summary.pairEvals.length}건` : '']
+      .filter(Boolean)
+      .join(' · ') || '변경됨';
+  }
+  if (typeof value === 'string') return excerpt(value, 40) || '빈 값';
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (Array.isArray(value)) return countLabel(value.length);
+  if (typeof value === 'object') return '변경됨';
+  return String(value);
+}
+
+/**
+ * Chat context must not carry the whole previous document between reports.
+ * Serialize only the fields the applied proposal actually changed, and never raw
+ * EMR, checkpoint history, or evaluation history.
+ */
+export function summarizeChatProposalChange(
+  before: Partial<AdrCase>,
+  after: Partial<AdrCase>,
+  targetFields: readonly string[],
+): { summaryBefore: string; summaryAfter: string; targetFields: string[] } {
+  const fields = Array.from(new Set(targetFields)).filter((field) => {
+    if (CHANGE_SUMMARY_SKIP_FIELDS.has(field)) return false;
+    return JSON.stringify(before[field as keyof AdrCase]) !== JSON.stringify(after[field as keyof AdrCase]);
+  });
+  const line = (source: Partial<AdrCase>) =>
+    fields
+      .map((field) => `${CHANGE_FIELD_LABELS[field] || field}: ${summarizeFieldValue(field, source[field as keyof AdrCase])}`)
+      .join(' · ') || '변경 필드 없음';
+  return { summaryBefore: line(before), summaryAfter: line(after), targetFields: fields };
+}
+
 const CHAT_FIX_UNDO_FIELDS: readonly (keyof AdrCase)[] = ['detail', 'fixes', 'originalDetail'];
 const CHAT_STRUCTURED_UNDO_FIELDS: Record<StructuredProposal['kind'], readonly (keyof AdrCase)[]> = {
   title: ['title', 'isBlank', 'pendingProposals'],

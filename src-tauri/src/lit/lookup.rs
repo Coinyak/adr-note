@@ -285,6 +285,36 @@ async fn rxnorm_resolve_ingredients(
     parse_rxnorm_ingredients(&rel_json)
 }
 
+/// OpenFDA returns a single label unless a page size is requested. Several labels
+/// can match one ingredient and only a later one may contain a parsed reaction
+/// paragraph, so always request a small page explicitly.
+fn openfda_label_search_url(field: &str, value: &str, key_param: &str) -> String {
+    format!(
+        "https://api.fda.gov/drug/label.json?search=openfda.{field}:%22{}%22&limit=3{}",
+        urlencoding::encode(value),
+        key_param
+    )
+}
+
+/// Choose the first matching label that actually has a reaction paragraph.
+/// The caller controls field matching because generic and brand fallbacks differ.
+fn select_openfda_label<'a>(
+    results: &'a [serde_json::Value],
+    matches: impl Fn(&serde_json::Value) -> bool,
+    reaction_hint: Option<&str>,
+) -> Option<(&'a serde_json::Value, String)> {
+    for label in results {
+        if !matches(label) {
+            continue;
+        }
+        if let Some(paragraph) = select_reaction_paragraph(label, reaction_hint) {
+            let clean: String = paragraph.chars().take(420).collect();
+            return Some((label, clean));
+        }
+    }
+    None
+}
+
 pub async fn fetch_live_literature(
     drug_name: &str,
     generic_en: Option<&str>,
@@ -437,33 +467,28 @@ pub async fn fetch_live_literature(
             .map(|k| format!("&api_key={}", urlencoding::encode(k.trim())))
             .unwrap_or_default();
         for en in &english_ingredients {
-            let query_url = format!(
-                "https://api.fda.gov/drug/label.json?search=openfda.generic_name:%22{}%22&limit=3{}",
-                urlencoding::encode(en),
-                fda_key_param
-            );
+            let query_url = openfda_label_search_url("generic_name", en, &fda_key_param);
             report(format!("OpenFDA 성분 라벨 조회 · {en}"));
             if let Ok(resp) = client.get(&query_url).send().await {
                 if resp.status().is_success() {
                     if let Ok(json) = resp.json::<serde_json::Value>().await {
                         if let Some(results) = json["results"].as_array() {
-                            for label in results {
-                                if openfda_generic_matches_ingredient(label, en) && label["id"].is_string() {
-                                    if let Some(paragraph) = select_reaction_paragraph(label, reaction_hint) {
-                                        let clean: String = paragraph.chars().take(420).collect();
-                                        return Some(LiteratureItem {
-                                            drug: format!("{en} (OpenFDA)"),
-                                            role: "2순위 · FDA 라벨".into(),
-                                            status: "외부 공신력 문헌 ✓".into(),
-                                            quote: format!("“{clean}”"),
-                                            source_label: format!("OpenFDA ({en}) ↗"),
-                                            url: format!(
-                                                "https://api.fda.gov/drug/label.json?search=id:%22{}%22",
-                                                urlencoding::encode(label["id"].as_str().unwrap_or_default())
-                                            ),
-                                        });
-                                    }
-                                }
+                            if let Some((label, clean)) = select_openfda_label(
+                                results,
+                                |label| openfda_generic_matches_ingredient(label, en) && label["id"].is_string(),
+                                reaction_hint,
+                            ) {
+                                return Some(LiteratureItem {
+                                    drug: format!("{en} (OpenFDA)"),
+                                    role: "2순위 · FDA 라벨".into(),
+                                    status: "외부 공신력 문헌 ✓".into(),
+                                    quote: format!("“{clean}”"),
+                                    source_label: format!("OpenFDA ({en}) ↗"),
+                                    url: format!(
+                                        "https://api.fda.gov/drug/label.json?search=id:%22{}%22",
+                                        urlencoding::encode(label["id"].as_str().unwrap_or_default())
+                                    ),
+                                });
                             }
                         }
                     }
@@ -471,33 +496,28 @@ pub async fn fetch_live_literature(
             }
         }
         if let Some(brand) = brand_candidate.as_deref() {
-            let brand_url = format!(
-                "https://api.fda.gov/drug/label.json?search=openfda.brand_name:%22{}%22&limit=3{}",
-                urlencoding::encode(brand),
-                fda_key_param
-            );
+            let brand_url = openfda_label_search_url("brand_name", brand, &fda_key_param);
             report(format!("OpenFDA 상품명 폴백 조회 · {brand}"));
             if let Ok(resp) = client.get(&brand_url).send().await {
                 if resp.status().is_success() {
                     if let Ok(json) = resp.json::<serde_json::Value>().await {
                         if let Some(results) = json["results"].as_array() {
-                            for label in results {
-                                if openfda_brand_matches(label, brand) && label["id"].is_string() {
-                                    if let Some(paragraph) = select_reaction_paragraph(label, reaction_hint) {
-                                        let clean: String = paragraph.chars().take(420).collect();
-                                        return Some(LiteratureItem {
-                                            drug: format!("{brand} (OpenFDA)"),
-                                            role: "2순위 · FDA 라벨".into(),
-                                            status: "외부 공신력 문헌 ✓".into(),
-                                            quote: format!("“{clean}”"),
-                                            source_label: format!("OpenFDA ({brand}) ↗"),
-                                            url: format!(
-                                                "https://api.fda.gov/drug/label.json?search=id:%22{}%22",
-                                                urlencoding::encode(label["id"].as_str().unwrap_or_default())
-                                            ),
-                                        });
-                                    }
-                                }
+                            if let Some((label, clean)) = select_openfda_label(
+                                results,
+                                |label| openfda_brand_matches(label, brand) && label["id"].is_string(),
+                                reaction_hint,
+                            ) {
+                                return Some(LiteratureItem {
+                                    drug: format!("{brand} (OpenFDA)"),
+                                    role: "2순위 · FDA 라벨".into(),
+                                    status: "외부 공신력 문헌 ✓".into(),
+                                    quote: format!("“{clean}”"),
+                                    source_label: format!("OpenFDA ({brand}) ↗"),
+                                    url: format!(
+                                        "https://api.fda.gov/drug/label.json?search=id:%22{}%22",
+                                        urlencoding::encode(label["id"].as_str().unwrap_or_default())
+                                    ),
+                                });
                             }
                         }
                     }
@@ -536,7 +556,7 @@ pub async fn fetch_live_literature(
         let mut pmids: Vec<String> = Vec::new();
         for term in queries {
             let esearch_url = format!(
-                "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&term={}&retmax=3&retmode=json{}",
+                "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&term={}&retmode=json{}",
                 urlencoding::encode(&term),
                 ncbi_key_param
             );
@@ -609,8 +629,34 @@ pub async fn fetch_live_literature(
 mod tests {
     use super::{
         classify_mfds_probe_response, clean_ascii_brand_candidate, mfds_dur_url,
-        mfds_permission_detail_urls, resolve_mfds_korean_query,
+        mfds_permission_detail_urls, openfda_label_search_url, resolve_mfds_korean_query,
+        select_openfda_label,
     };
+
+    #[test]
+    fn openfda_requests_three_labels_and_skips_unparsable_candidates() {
+        let url = openfda_label_search_url("generic_name", "ibuprofen", "&api_key=test");
+        assert!(url.contains("limit=3"));
+        assert!(url.contains("openfda.generic_name"));
+
+        let results = vec![
+            serde_json::json!({ "id": "first", "openfda": { "generic_name": ["ibuprofen"] } }),
+            serde_json::json!({
+                "id": "second",
+                "openfda": { "generic_name": ["ibuprofen"] },
+                "adverse_reactions": [],
+            }),
+            serde_json::json!({
+                "id": "third",
+                "openfda": { "generic_name": ["ibuprofen"] },
+                "adverse_reactions": ["Synthetic rash after ibuprofen."],
+            }),
+        ];
+        let (label, quote) = select_openfda_label(&results, |label| label["id"].is_string(), None)
+            .expect("third label has a parsable paragraph");
+        assert_eq!(label["id"], "third");
+        assert!(quote.contains("Synthetic rash after ibuprofen."));
+    }
 
     #[test]
     fn classifies_mfds_probe_responses_accurately() {

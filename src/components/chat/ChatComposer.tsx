@@ -42,13 +42,14 @@ interface ChatComposerProps {
   onOpenLlmSettings: () => void;
   onOpenWiki: () => void;
   workspacePath: string;
+  structuredContext?: import('../../types/adr').ChatStructuredContext;
 }
 
 export const ChatComposer: React.FC<ChatComposerProps> = ({
   composerRef, composerWrapRef, fileInputRef, imageInputRef, pop, setPop, chatScope, setChatScope,
   attachments, setAttachments, editingMessageId, editingAttachments, cancelEditing, activity,
   cancelCurrentWork, submit, llmConfig, providerStatuses, onSelectLlm, onChangeReasoningEffort,
-  onRefreshProviders, onOpenLlmSettings, onOpenWiki, workspacePath,
+  onRefreshProviders, onOpenLlmSettings, onOpenWiki, workspacePath, structuredContext,
 }) => {
   const lastExecRef = React.useRef<Exclude<ChatScope, 'ask'>>('edit');
   const [draftText, setDraftText] = React.useState('');
@@ -280,6 +281,29 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
           </div>
         )}
 
+        {structuredContext && (
+          <div className="composer-context-summary" aria-label="AI에 전달할 현재 맥락">
+            {structuredContext.selection?.text && (
+              <details>
+                <summary>선택 영역 {structuredContext.selection.text.length}자</summary>
+                <p>{structuredContext.selection.text}</p>
+              </details>
+            )}
+            {structuredContext.lastAppliedChange && (
+              <details>
+                <summary>직전 AI 수정 · {structuredContext.lastAppliedChange.label}</summary>
+                <p>{structuredContext.lastAppliedChange.summaryBefore} → {structuredContext.lastAppliedChange.summaryAfter}</p>
+              </details>
+            )}
+            {structuredContext.mentionedDrugs.length > 0 && (
+              <span>언급 약물 {structuredContext.mentionedDrugs.length}</span>
+            )}
+            {structuredContext.mentionedConditions.length > 0 && (
+              <span>언급 조건 {structuredContext.mentionedConditions.length}</span>
+            )}
+          </div>
+        )}
+
         <div
           className={`composer-box${chatScope === 'ask' ? ' is-ask-mode' : ''}`}
           title="입력창 — 여백을 눌러도 입력 위치로 이동합니다"
@@ -344,7 +368,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
               const file = e.target.files?.[0];
               if (!file) return;
               const isText = /\.(txt|md|csv|json|xml|asc)$/i.test(file.name);
-              const textContent = isText ? (await file.text()).slice(0, 12000) : undefined;
+              const textContent = isText ? await file.text() : undefined;
               setAttachments((prev) => [
                 ...prev,
                 {

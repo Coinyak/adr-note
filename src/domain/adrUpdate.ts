@@ -656,7 +656,7 @@ export function buildStructuredProposals(
       id: `sp_detail_${Date.now()}`,
       kind: 'detail',
       label: '본문 정리 제안 (EMR → ADR 보고서)',
-      summary: polished.slice(0, 140) + (polished.length > 140 ? '…' : ''),
+      summary: polished,
       payload: { revisedDetail: polished },
       applied: false,
     });
@@ -729,7 +729,7 @@ export function buildStructuredProposals(
       id: `sp_opinion_${Date.now()}`,
       kind: 'opinion',
       label: '4. 검토의견 제안',
-      summary: data.opinion.slice(0, 110) + (data.opinion.length > 110 ? '…' : ''),
+      summary: data.opinion,
       payload: { opinion: data.opinion },
       applied: false,
     });

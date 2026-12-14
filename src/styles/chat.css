@@ -466,3 +466,22 @@
       animation: none; transition: none;
     }
   }
+
+.msg-context-snapshot {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border);
+  color: var(--ink-soft);
+  font-size: 11px;
+}
+.msg-context-snapshot summary { cursor: pointer; font-weight: 600; }
+.msg-context-snapshot pre {
+  margin: 6px 0 0;
+  padding: 7px 8px;
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 10.5px;
+  background: var(--surface);
+}

@@ -19,8 +19,6 @@ const SPECIFIC_DATE_RE =
 const IDENTIFIER_NUMBER_RE = /(?:\b\d{6,}\b|\d{6}\s*-\s*\d{7})/;
 
 export const LONG_TEXT_RULE_MIN_CHARS = 80;
-export const LONG_TEXT_RULE_MAX_CHARS = 20_000;
-const LONG_TEXT_RULE_PROMPT_MAX_CHARS = 18_000;
 
 export type SuggestedEnding = 'concise' | 'polite';
 
@@ -48,7 +46,6 @@ function normalizeRuleText(rule: string): string {
 
 function stableCandidateId(prefix: string, kind: SuggestedRuleKind, rule: string, idx: number): string {
   const clean = normalizeRuleText(rule)
-    .slice(0, 24)
     .replace(/[^a-zA-Z0-9가-힣]+/g, '-')
     .replace(/^-+|-+$/g, '');
   return `${prefix}-${kind}-${idx}-${clean || 'rule'}`;
@@ -269,7 +266,7 @@ export function buildRuleSuggestionPrompt(params: {
     '[수정 후 검토의견]',
     params.afterOpinion.trim() || '(없음)',
     '',
-    '위 수정 차이에서 다음 사례에도 재사용할 만한 규칙 후보를 최대 4개까지 제안해 주세요.',
+    '위 수정 차이에서 다음 사례에도 재사용할 만한 규칙 후보를 빠짐없이 제안해 주세요.',
   ].join('\n');
 
   return { system, user };
@@ -306,10 +303,6 @@ export function buildLongTextRuleExtractionPrompt(params: {
   ].join('\n');
 
   const source = params.sourceText.trim();
-  const clippedSource =
-    source.length > LONG_TEXT_RULE_PROMPT_MAX_CHARS
-      ? `${source.slice(0, LONG_TEXT_RULE_PROMPT_MAX_CHARS)}\n…(이하 생략)`
-      : source;
   const existingCriteria = (params.existingCriteria || '').trim();
   const existingStyleRules = (params.existingStyleRules || [])
     .map((rule) => rule.trim())
@@ -323,9 +316,9 @@ export function buildLongTextRuleExtractionPrompt(params: {
     existingStyleRules.length > 0 ? existingStyleRules.map((rule) => `- ${rule}`).join('\n') : '(없음)',
     '',
     '[긴 글 원문]',
-    clippedSource || '(없음)',
+    source || '(없음)',
     '',
-    '위 글에서 재사용할 만한 후보를 criteria 최대 8개, style 최대 6개까지 추출해 주세요.',
+    '위 글에서 재사용할 만한 criteria와 style 후보를 빠짐없이 추출해 주세요.',
   ].join('\n');
 
   return { system, user };

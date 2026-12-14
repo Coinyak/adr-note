@@ -504,7 +504,6 @@ fn push_prioritized_ingredients(mut list: Vec<String>) -> Vec<String> {
             }
         }
     }
-    list.truncate(2);
     list
 }
 
@@ -532,7 +531,7 @@ fn push_unique_ingredient(out: &mut Vec<String>, candidate: String) {
     }
 }
 
-/// 복합제를 포함해 OpenFDA·PubMed 조회에 사용할 영문 성분명 목록(최대 2종, 주성분 우선)을 추출한다.
+/// 복합제를 포함해 OpenFDA·PubMed 조회에 사용할 영문 성분명 목록을 추출한다.
 pub fn resolve_english_ingredients(drug_name: &str, generic_en: Option<&str>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     if let Some(en_raw) = generic_en {
@@ -875,14 +874,14 @@ fn extract_year_from_pubdate(pubdate: &str) -> Option<&str> {
     None
 }
 
-/// PubMed esummary JSON에서 최대 3건의 문헌 항목을 추출한다.
+/// PubMed esummary JSON에서 모든 문헌 항목을 추출한다.
 pub fn parse_pubmed_summaries(
     en: &str,
     pmids: &[String],
     summary: &serde_json::Value,
 ) -> Vec<LiteratureItem> {
     let mut items = Vec::new();
-    for pmid in pmids.iter().take(3) {
+    for pmid in pmids {
         let entry = &summary["result"][pmid];
         let Some(title) = entry["title"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
             continue;

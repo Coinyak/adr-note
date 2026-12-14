@@ -2720,7 +2720,7 @@ describe('useAiWorkflow H18 regression invariants', () => {
     expect(showToast).not.toHaveBeenCalledWith(expect.stringContaining('문서에 반영되지 않았습니다'));
   });
 
-  test('preserves follow-up messages and parent metadata when a thread evicted at 20 receives a late read-only reply', async () => {
+  test('preserves every conversation and late reply without a persisted thread cap', async () => {
     const slowAsk = deferred<tauriAi.LlmChatSafeResult>();
     vi.spyOn(tauriAi, 'sendLlmChatSafe').mockReturnValueOnce(slowAsk.promise);
 
@@ -2799,7 +2799,7 @@ describe('useAiWorkflow H18 regression invariants', () => {
       ]);
     });
 
-    // Send 20 newer threads so editedThreadId drops out of the 20-thread list.
+    // Send many newer threads; the originating thread must remain persisted.
     act(() => {
       for (let i = 1; i <= 20; i += 1) {
         result.current.threads.commitMessagesToThread(`thread_other_${i}`, [
@@ -2807,7 +2807,7 @@ describe('useAiWorkflow H18 regression invariants', () => {
         ]);
       }
     });
-    expect(result.current.threads.chatThreadsRef.current.some((t) => t.id === editedThreadId)).toBe(false);
+    expect(result.current.threads.chatThreadsRef.current.some((t) => t.id === editedThreadId)).toBe(true);
 
     await act(async () => {
       slowAsk.resolve({

@@ -26,8 +26,6 @@ interface LiveReviewFlowProps {
   contextKey: string;
 }
 
-const MAX_ENTRIES = 6;
-
 const ACTIVITY_LABELS: Record<MascotActivity, string> = {
   answer: 'AI 요청',
   draft: 'AI 작성',
@@ -115,7 +113,7 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
 
   const append = (newEntries: FlowEntry[]) => {
     if (newEntries.length === 0) return;
-    setEntries((previous) => [...previous, ...newEntries].slice(-MAX_ENTRIES));
+    setEntries((previous) => [...previous, ...newEntries]);
   };
 
   const makeEntries = (messages: string[], workActivity: MascotActivity): FlowEntry[] => {
@@ -169,7 +167,7 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
           tone: cancelled || failed ? 'error' : 'success',
         };
         const settled = settleRunningEntries(current, cancelled || failed ? 'error' : 'success');
-        return [...settled, finished].slice(-MAX_ENTRIES);
+        return [...settled, finished];
       });
     }
     previousActivityRef.current = activity;
@@ -203,7 +201,7 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
         summary: '사용자가 작업을 중단했습니다.',
         tone: 'error',
       };
-      return [...withoutCompletion, cancelled].slice(-MAX_ENTRIES);
+      return [...withoutCompletion, cancelled];
     });
   }, [activity, cancellationSerial, cancelledActivity]);
 
@@ -221,7 +219,7 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
         summary: '요청을 완료하지 못했습니다.',
         tone: 'error',
       };
-      return [...withoutCompletion, failed].slice(-MAX_ENTRIES);
+      return [...withoutCompletion, failed];
     });
   }, [activity, errorMessage, latestMessage]);
 

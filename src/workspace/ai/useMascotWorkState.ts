@@ -91,7 +91,7 @@ export function useMascotWorkState({
       if (work.controller !== controller) return work;
       const lines = work.lines || [];
       if (lines[lines.length - 1] === message) return work;
-      return { ...work, lines: [...lines.slice(-5), message] };
+      return { ...work, lines: [...lines, message] };
     });
     activeWorkRef.current = next;
     setPendingMascotWork(next);

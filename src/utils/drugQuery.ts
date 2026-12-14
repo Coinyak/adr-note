@@ -228,7 +228,7 @@ export function buildLiteratureTargetKey(target: LiteratureTarget): string {
 }
 
 /**
- * 사례의 의심약 표(최대 8종·복합제 보조 성분 포함) 또는 파생 약물명에서 문헌 조회 대상 목록을 추출한다.
+ * 사례의 의심약 표(복합제 보조 성분 포함) 또는 파생 약물명에서 문헌 조회 대상 목록을 추출한다.
  */
 export function collectCaseLiteratureTargets(
   target: Pick<AdrCase, 'suspectRows'>,
@@ -247,9 +247,8 @@ export function collectCaseLiteratureTargets(
     if (!targetMap.has(dedupKey)) {
       targetMap.set(dedupKey, resolved);
     }
-    if (targetMap.size >= 8) break;
   }
-  if (targetMap.size < 8) {
+  {
     for (const { row, resolved, rowIndex } of validRows) {
       const allGenerics = extractEnglishGenerics(row.drug, row.kpicQuery);
       for (const secondary of allGenerics) {
@@ -264,9 +263,7 @@ export function collectCaseLiteratureTargets(
         if (!targetMap.has(secKey)) {
           targetMap.set(secKey, secondaryTarget);
         }
-        if (targetMap.size >= 8) break;
       }
-      if (targetMap.size >= 8) break;
     }
   }
   if (targetMap.size > 0) {

@@ -413,7 +413,6 @@ function dateCheckAction(curCase: AdrCase): LocalChatAction {
       if (!matched) {
         const sameMonth = narrativeDates.filter((nd) => nd.month === item.parsed.month);
         const candidates = (sameMonth.length > 0 ? sameMonth : narrativeDates)
-          .slice(0, 3)
           .map((nd) => nd.display)
           .join(', ');
         findings.push(
@@ -932,19 +931,19 @@ export function extractMeddraLookupTerms(
   }
 
   if (extracted.length > 0) {
-    return { terms: extracted.slice(0, 30), fromCurrentCase: false };
+    return { terms: extracted, fromCurrentCase: false };
   }
 
   const adrTerms = curCase.adrRows.map((row) => row.term.trim()).filter(Boolean);
   if (adrTerms.length > 0) {
     for (const term of adrTerms) push(term);
-    return { terms: extracted.slice(0, 30), fromCurrentCase: true };
+    return { terms: extracted, fromCurrentCase: true };
   }
 
   if (curCase.dx.trim()) {
     for (const part of curCase.dx.split(/[,;·]+|\s+\/\s+/)) push(part);
     if (extracted.length > 0) {
-      return { terms: extracted.slice(0, 30), fromCurrentCase: true };
+      return { terms: extracted, fromCurrentCase: true };
     }
   }
 
@@ -980,7 +979,7 @@ export function extractMeddraFollowupTerms(text: string): string[] {
     .split(/[,;·]+|\s+\/\s+/)
     .map((part) => part.replace(/^(?:그리고|또|그럼|그러면)\s+/, '').trim())
     .filter((part) => part.length >= 2 && !isMeddraInstructionOnly(part) && !MEDDRA_FOLLOWUP_GENERIC_TERM_RE.test(part));
-  return Array.from(new Set(terms)).slice(0, 30);
+  return Array.from(new Set(terms));
 }
 
 /** 직전 조회 주제를 이어받을 수 있는 짧은 용어 질문인지 판단한다. */
@@ -1005,6 +1004,9 @@ export function isMeddraFollowupRequest(text: string): boolean {
 }
 
 function inferMeddraRecordFromMessage(message: ChatMessage): MeddraChatRecord | null {
+  // Only an AI reply can be an execution record. A user message may quote the
+  // result phrase without any lookup having run.
+  if (message.sender !== 'ai') return null;
   if (message.meddraLookup) return message.meddraLookup;
   const meta = message.meta || '';
   const text = message.text || '';
@@ -1085,21 +1087,22 @@ export function resolveMeddraFollowUp(
   if (!normalized) return null;
   const lastAi = [...messages].reverse().find((message) => message.sender === 'ai');
   const lastAiRecord = lastAi ? inferMeddraRecordFromMessage(lastAi) : null;
-  const lastAiIsExplanation = Boolean(lastAi && /로컬 MedDRA 실행 안내/.test(lastAi.meta || ''));
-  // 설명 메시지 자체는 조회 기록이 아니므로, 그 앞의 실제 실행 기록을 찾아 같은 결과를 설명한다.
-  const record = lastAiRecord ?? (lastAiIsExplanation
-    ? [...messages].reverse()
-      .map((message) => inferMeddraRecordFromMessage(message))
-      .find((item): item is MeddraChatRecord => Boolean(item)) ?? null
-    : null);
-  const recentMeddra = messages.slice(-6).some((message) =>
+  // 일반 후속 답변이 끼어도 가장 가까운 실제 조회 실행 기록을 찾아 실패 원인과 결과를 설명한다.
+  const record = lastAiRecord ?? [...messages].reverse()
+    .map((message) => inferMeddraRecordFromMessage(message))
+    .find((item): item is MeddraChatRecord => Boolean(item)) ?? null;
+  const recentMeddra = messages.some((message) =>
     Boolean(inferMeddraRecordFromMessage(message)) ||
     /로컬 MedDRA 실행 안내/.test(message.meta || '') ||
     (message.sender === 'user' && isMeddraTopic(message.text) && /(?:코드|조회|검색|알려|찾아)/.test(message.text)));
   const wantsExplain =
     /(?:왜|어째서|어떻게)[^.\n]{0,24}(?:조회|검색)[^.\n]{0,24}(?:안|못|실패|안\s*돼|안\s*되)/.test(normalized) ||
     /(?:조회|검색)[^.\n]{0,12}(?:안\s*돼|안\s*되|실패)/.test(normalized);
-  if (wantsExplain && (recentMeddra || isMeddraTopic(normalized))) {
+  // "왜 문헌 검색이 안 돼?" must not be answered with an older MedDRA record.
+  const namesOtherSource = /(?:문헌|논문|pubmed|openfda|dailymed|식약처|라벨)/i.test(normalized);
+  const currentMeddraContext = isMeddraTopic(normalized) ||
+    (recentMeddra && !namesOtherSource && /(?:메드라|meddra|llt|pt|코드|후보|등재|조회|검색)/i.test(normalized));
+  if (wantsExplain && currentMeddraContext) {
     return { kind: 'explain', ...meddraExplainReply(record), record };
   }
   // "구역 메드라 코드, 오심 메드라 코드 알려줘" 같은 명시적 조회는 직전 대화와 무관하게
