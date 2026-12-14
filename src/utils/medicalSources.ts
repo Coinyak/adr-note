@@ -1,5 +1,5 @@
 import type { CitationAuditItem, LiteratureItem } from '../types/adr';
-import { hasExplicitEdgeQuestion, looksLikeLongClinicalPaste } from './chatActions';
+import { hasExplicitEdgeQuestion, looksLikeLongClinicalPaste } from '../domain/chatActions';
 import { BUILTIN_KO_EN_GENERIC_MAP } from './drugQuery';
 
 export interface MedicalSource { label: string; url?: string }

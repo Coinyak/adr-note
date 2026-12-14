@@ -1,4 +1,5 @@
-import { isClarificationJudgmentRequest } from './utils/chatActions';
+import { isClarificationJudgmentRequest } from './domain/chatActions';
+import { loadCasesSafe, saveStyleRulesSafe } from './services/tauri/save';
 import { EditQuestionsCard } from './components/EditQuestionsCard';
 import { applyClarificationPreview } from './workspace/clarificationApply';
 import { markClarificationNotApplicable, markClarificationUnknown, normalizeClarificationQuestions, setClarificationAnswer } from './workspace/clarification';
@@ -12,7 +13,8 @@ import { readSettingsBundle, useAppSettings } from './workspace/useAppSettings';
 import { useOpinionStyleRules } from './workspace/useOpinionStyleRules';
 import { useAiWorkflow, type PendingMascotWork } from './workspace/useAiWorkflow';
 import { usePhiGate } from './workspace/usePhiGate';
-import { buildPairEvalsForCase, drugNameMatches, representativePairForPanel } from './workspace/pairEvaluation';
+import { applyCaseCausalityFromFacts as evaluateCaseCausalityFromFacts } from './workspace/caseCausality';
+import { drugNameMatches } from './workspace/pairEvaluation';
 import { UpdatePrompt } from './components/AppUpdate';
 import { A4Workspace } from './components/A4Workspace';
 import { ChatPane } from './components/ChatPane';
@@ -20,14 +22,23 @@ import { HomeLibrary } from './components/HomeLibrary';
 import { Modals, type SettingsMode, type SettingsTab } from './components/Modals';
 import { PatientInfoSets } from './components/PatientInfoSets';
 import { PhiConfirmModal } from './components/PhiConfirmModal';
+import { PrismIntro, shouldPlayPrismIntro } from './components/PrismIntro';
 import { RightPanel } from './components/RightPanel';
 import { TopHeader } from './components/TopHeader';
 import { createBlankCase, DEFAULT_REPORT_CONFIG, SAMPLE_CASES } from './data/seedCases';
-import { evaluateCausalitySafe, loadCasesSafe, saveStyleRulesSafe } from './services/tauriBridge';
+
 import { appendChatQuote } from './utils/chatComposer';
+import { findJumpTargetElement } from './utils/jumpConnector';
 import { captureWritingAnchor } from './utils/writingNotes';
 import { useTransientValue } from './workspace/useTransientValue';
 import './styles/app.css';
+import './styles/chat.css';
+import './styles/a4.css';
+import './styles/modals.css';
+import './styles/settings.css';
+import './styles/library.css';
+import './styles/review.css';
+import './styles/glass.css';
 import type {
   AdrCase,
   ChatFieldJump,
@@ -46,36 +57,19 @@ import {
   applyAllStructuredProposals,
   applyFixAtOffset,
   applyStructuredProposal,
-  buildTimelineFromCase,
   getDerivedSeverityRank,
   isPlaceholderText,
   rebaseFixesForDetailEdit,
   undoFixAtOffsetResult,
-} from './utils/adrUpdate';
+} from './domain/adrUpdate';
+import { buildTimelineFromCase } from './domain/timeline';
 import { applyPatientInfoSet } from './utils/patientInfo';
-import { buildCasePhiPreviewText, collectPatientNames } from './utils/phiMask';
+import { buildCasePhiPreviewText, collectPatientNames, collectStructuredPhiTerms } from './utils/phiMask';
 import {
   applySafeAbbrText,
   parsePatientMetaFromText,
   rebuildCaseTexts,
 } from './utils/ruleEngine';
-import {
-  deriveSaeStatus,
-  extractCtcaeGradeNumber,
-  formatCtcaeSummary,
-} from './constants/ctcaeGuideline';
-import {
-  buildDefaultKorItems,
-  buildDefaultNaranjoItems,
-  buildDynamicConditions,
-  deriveClinicalFacts,
-  enrichChecklistItems,
-  evaluateFactsLocalFallback,
-  extractWhoKey,
-  mergeLockedChecklistItems,
-  inferObjectiveCtcaeFromCase,
-  reconcileAdrSeverity,
-} from './utils/evalChecklist';
 
 function getSavedWorkflowStep(c: AdrCase): WorkflowStep {
   return c.lastStep ?? (c.isBlank || (c.id.startsWith('blank_') && !c.reviewedAt) ? 1 : 3);
@@ -83,9 +77,21 @@ function getSavedWorkflowStep(c: AdrCase): WorkflowStep {
 
 export const App: React.FC = () => {
   const [view, setView] = useState<'home' | 'editor'>('home');
+  const viewRef = useRef(view);
+  viewRef.current = view;
   const [policy, setPolicy] = useState<PolicyMode>('clinical');
   const [reportConfig, setReportConfig] = useState<ReportConfig>(DEFAULT_REPORT_CONFIG);
   const [toastMsg, showToast] = useTransientValue<string>('', 2600);
+  const [showPrismIntro, setShowPrismIntro] = useState(() => {
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    return shouldPlayPrismIntro({ reducedMotion });
+  });
+  const showPrismIntroRef = useRef(showPrismIntro);
+  showPrismIntroRef.current = showPrismIntro;
+  const [pendingOnboardingAfterIntro, setPendingOnboardingAfterIntro] = useState(false);
 
   const {
     theme, setTheme,
@@ -99,14 +105,14 @@ export const App: React.FC = () => {
     pathBCases, updatePathBCases,
     meddraCount, meddraStatus, loadMeddraStatus, refreshMeddraStatus, applyMeddraImportCount,
     workspacePath, loadWorkspacePath,
-    llmConfig, updateLlmConfig,
+    llmConfig, updateLlmConfig, toggleEnabledProvider,
     providerStatuses, refreshProviders,
     workspaceLoaded, setWorkspaceLoaded,
     availableUpdate, setAvailableUpdate,
     onboardingDoneRef, latestSettingsRef,
     persistSettings, saveSettingsSnapshot,
     applyLoadedSettings, probeInitialProviders, clearUrlProbeTimer,
-  } = useAppSettings({ initialPolicy: policy, initialReportConfig: reportConfig });
+  } = useAppSettings({ initialPolicy: policy, initialReportConfig: reportConfig, deferStartupProbes: showPrismIntro });
 
   const {
     cases, replaceCasesLocal, rewriteCasesLocal, prependCases, discardCases, getCaseById, setCurCaseId, curCase,
@@ -187,8 +193,12 @@ export const App: React.FC = () => {
           probeInitialProviders(() => cancelled);
         }
         if (shouldOpenOnboarding) {
-          setSettingsMode('card');
-          setActiveModal((prev) => prev ?? 'settings');
+          if (showPrismIntroRef.current && viewRef.current === 'home') {
+            setPendingOnboardingAfterIntro(true);
+          } else {
+            setSettingsMode('card');
+            setActiveModal((prev) => prev ?? 'settings');
+          }
         }
         if (savedJsons && savedJsons.length > 0) {
           const parsedCases: AdrCase[] = [];
@@ -307,6 +317,7 @@ export const App: React.FC = () => {
     pendingPhiConfirm,
     requestPhiConfirmationIfNeeded,
     callAiWithAdrJsonRetry,
+    sendChatRequest,
     resolvePhiConfirmation,
   } = usePhiGate({ llmConfig, providerStatuses });
 
@@ -520,189 +531,13 @@ export const App: React.FC = () => {
     showToast('예시 사례 3건을 불러왔습니다.');
   };
 
-  const applyCaseCausalityFromFacts = async (
+  const applyCaseCausalityFromFacts = (
     targetCase: AdrCase,
     targetPolicy: PolicyMode,
     extraPatch?: Partial<AdrCase>,
     opts?: { recomputePairs?: boolean; onProgress?: (message: string) => void }
-  ): Promise<AdrCase> => {
-    // 표의 비중대 표기가 본문의 객관적 중대성 근거(ANC<500·무과립구증·역격리 등)와
-    // 어긋나면 규칙 평가 전에 행 값을 먼저 맞춘다.
-    const merged: AdrCase = reconcileAdrSeverity({ ...targetCase, ...extraPatch });
-    const facts = deriveClinicalFacts(merged);
-    if (!facts) {
-      return {
-        ...merged,
-        evalSummary: {
-          ...merged.evalSummary,
-          who: '미평가',
-          kor: '미평가',
-          naranjo: '미평가',
-          pairEvals: [],
-        },
-      };
-    }
-    if (opts?.onProgress) {
-      const describe = (value: boolean | null) => value === null ? '미상' : value ? '있음' : '없음';
-      const checks = [
-        `시간관계 ${describe(facts.temporalOk)}`,
-        `중단 후 호전 ${describe(facts.dechallengeImproved)}`,
-        `대체 원인 ${describe(facts.nonDrugExplain)}`,
-      ];
-      opts.onProgress(`규칙 평가 · ${checks.join(' / ')}`);
-    }
-    const existingLocked = {
-      korItems: merged.evalSummary.korItems,
-      naranjoItems: merged.evalSummary.naranjoItems,
-    };
-    const remoteEval = await evaluateCausalitySafe(facts, targetPolicy, existingLocked).catch(() => null);
-    const computed = remoteEval
-      ? {
-          who: remoteEval.whoGrade,
-          kor: `${remoteEval.korScore}점 (${remoteEval.korGrade})`,
-          naranjo: `${remoteEval.naranjoScore}점 (${remoteEval.naranjoGrade})`,
-          ctcae: remoteEval.ctcaeSummary || merged.evalSummary.ctcae,
-          emrBox: remoteEval.emrLabelAdvice || merged.evalSummary.emrBox,
-          korItems: remoteEval.korItems?.length
-            ? enrichChecklistItems(remoteEval.korItems, 'kor')
-            : mergeLockedChecklistItems(
-                buildDefaultKorItems(facts, merged),
-                merged.evalSummary.korItems,
-              ),
-          naranjoItems: remoteEval.naranjoItems?.length
-            ? enrichChecklistItems(remoteEval.naranjoItems, 'naranjo')
-            : mergeLockedChecklistItems(
-                buildDefaultNaranjoItems(facts, merged),
-                merged.evalSummary.naranjoItems,
-              ),
-        }
-      : evaluateFactsLocalFallback(facts, targetPolicy, merged);
-    const nextConditions =
-      merged.evalSummary.conditions.length > 0
-        ? merged.evalSummary.conditions
-        : buildDynamicConditions(merged, facts);
-    const nextPairEvals = await buildPairEvalsForCase(
-      merged,
-      targetPolicy,
-      opts?.recomputePairs
-        ? merged.evalSummary.pairEvals?.map((pair) => ({
-            ...pair,
-            who: '',
-            kor: '',
-            naranjo: '',
-            ctcae: '',
-            korItems: pair.korItems?.filter((item) => item.locked),
-            naranjoItems: pair.naranjoItems?.filter((item) => item.locked),
-          }))
-        : merged.evalSummary.pairEvals
-    );
-    // 상단 판정 카드는 사례 대표값 하나를 보여 준다. 쌍별 등급이 있는데 카드가 규칙 계산값을
-    // 그대로 쓰면 같은 보고서에서 상단과 쌍별 표가 다른 등급으로 보인다.
-    // 단일 쌍이거나 모든 쌍의 등급이 같으면 대표 쌍을 쓰고, 등급이 섞이면 선택한
-    // 평가 기준으로 계산한 사례 대표값을 유지하고 쌍별 값은 목록에서 따로 본다.
-    // 단, 사례 규칙 판정이 평가불가(Unassessable)이면 이전 쌍 등급으로 덮어쓰지 않고
-    // CTCAE·중대성 요약은 전체 사건 계산값을 유지하며, 총점과 문항 출처를 일치시킨다.
-    const objectiveCtcae = inferObjectiveCtcaeFromCase(merged);
-    const remoteCtcaeRaw = remoteEval?.ctcaeSummary?.trim() || '';
-    const isCustomRemoteCtcae = Boolean(remoteCtcaeRaw && !/^CTCAE\s/i.test(remoteCtcaeRaw));
-    const remoteGrade = extractCtcaeGradeNumber(remoteCtcaeRaw);
-    const mergedGrade = extractCtcaeGradeNumber(merged.evalSummary.ctcae);
-    const pairGrade = nextPairEvals.reduce((max, pair) => Math.max(max, extractCtcaeGradeNumber(pair.ctcae)), 0);
-    const aiPairGrade = nextPairEvals.reduce(
-      (max, pair) => (pair.source === 'ai' ? Math.max(max, extractCtcaeGradeNumber(pair.ctcae)) : max),
-      0,
-    );
-    const prevCtcaeSource = merged.evalSummary.ctcaeSource;
-    const isManualOrAiSource = prevCtcaeSource === 'manual' || prevCtcaeSource === 'ai';
-    const isAutoSource = prevCtcaeSource === 'auto';
-    const resolvedGrade =
-      remoteGrade ||
-      (isManualOrAiSource
-        ? mergedGrade || pairGrade || objectiveCtcae?.grade || 0
-        : isAutoSource
-          ? objectiveCtcae?.grade || aiPairGrade || 0
-          : objectiveCtcae?.grade || mergedGrade || pairGrade || 0);
-    const isSeriousCtcae = facts.saeHospitalization || facts.saeMedicallyImportant || /중대성\(SAE\)/.test(computed.ctcae);
-    const seriousLabel = /중대성\(SAE\)\s*해당/.test(computed.ctcae) ? '중대성(SAE) 해당' : '중대성(SAE) 검토';
-    const saeStatus = deriveSaeStatus(merged.adrRows, isSeriousCtcae);
-    const hasAdrInput = merged.adrRows.some(row => Boolean(row.term?.trim() || row.sae?.trim()));
-    const resolvedCtcae = isCustomRemoteCtcae
-      ? computed.ctcae
-      : resolvedGrade > 0 || hasAdrInput
-        ? formatCtcaeSummary(resolvedGrade, saeStatus, seriousLabel)
-        : computed.ctcae;
-    const usingFreshObjective = !remoteGrade && !isManualOrAiSource && Boolean(objectiveCtcae && objectiveCtcae.grade === resolvedGrade);
-    const resolvedCtcaeSource: 'ai' | 'auto' | 'manual' | undefined = isCustomRemoteCtcae
-      ? prevCtcaeSource
-      : usingFreshObjective
-        ? 'auto'
-        : isManualOrAiSource && mergedGrade > 0
-          ? prevCtcaeSource
-          : resolvedGrade > 0
-            ? (objectiveCtcae?.grade === resolvedGrade ? 'auto' : isManualOrAiSource ? prevCtcaeSource : 'ai')
-            : undefined;
-    const resolvedCtcaeReason =
-      resolvedGrade === 0
-        ? undefined
-        : usingFreshObjective
-          ? objectiveCtcae?.reason
-          : merged.evalSummary.ctcaeReason?.trim() ||
-            (objectiveCtcae?.grade === resolvedGrade ? objectiveCtcae.reason : undefined);
-    const computedWhoKey = extractWhoKey(computed.who);
-    const rawRepresentative = computedWhoKey !== null ? representativePairForPanel(nextPairEvals) : null;
-    const representative =
-      rawRepresentative && (computedWhoKey !== 'Unassessable' || extractWhoKey(rawRepresentative.who) === 'Unassessable')
-        ? rawRepresentative
-        : null;
-    const hasCaseKorLock = existingLocked.korItems?.some((item) => item.locked);
-    const hasCaseNaranjoLock = existingLocked.naranjoItems?.some((item) => item.locked);
-    const panelSummary = representative
-      ? {
-          who: representative.who,
-          kor: hasCaseKorLock ? computed.kor : representative.kor,
-          naranjo: hasCaseNaranjoLock ? computed.naranjo : representative.naranjo,
-          ctcae: resolvedCtcae,
-          ctcaeReason: resolvedCtcaeReason,
-          ctcaeSource: resolvedCtcaeSource,
-          emrBox: computed.emrBox,
-          korItems: hasCaseKorLock
-            ? computed.korItems
-            : representative.korItems?.length
-              ? representative.korItems
-              : representative.source !== 'ai' || representative.kor === computed.kor
-                ? computed.korItems
-                : undefined,
-          naranjoItems: hasCaseNaranjoLock
-            ? computed.naranjoItems
-            : representative.naranjoItems?.length
-              ? representative.naranjoItems
-              : representative.source !== 'ai' || representative.naranjo === computed.naranjo
-                ? computed.naranjoItems
-                : undefined,
-        }
-      : {
-          ...computed,
-          ctcae: resolvedCtcae,
-          ctcaeReason: resolvedCtcaeReason,
-          ctcaeSource: resolvedCtcaeSource,
-        };
-    return rebuildCaseTexts(
-      {
-        ...merged,
-        evalSummary: {
-          ...merged.evalSummary,
-          ...panelSummary,
-          conditions: nextConditions,
-          pairEvals: nextPairEvals,
-          whoChecks: undefined,
-          ctcaeGrades: undefined,
-          saeItems: undefined,
-        },
-      },
-      reportConfig,
-      false
-    );
-  };
+  ): Promise<AdrCase> =>
+    evaluateCaseCausalityFromFacts(targetCase, targetPolicy, reportConfig, extraPatch, opts);
 
   const {
     reportScopedRulesByCase,
@@ -785,6 +620,7 @@ export const App: React.FC = () => {
     reportScopedRulesRef,
     setReportScopedRules,
     callAiWithAdrJsonRetry,
+    sendChatRequest,
     requestPhiConfirmationIfNeeded,
     evaluationWorkSeq,
     trackBackgroundWork,
@@ -971,56 +807,15 @@ export const App: React.FC = () => {
   };
 
   const handleJumpToField = (jump: ChatFieldJump) => {
-    const sheet = document.getElementById('a4Sheet');
-    if (!sheet) {
+    const target = findJumpTargetElement(jump);
+    if (!target) {
       showToast('해당 표 입력칸이 현재 화면에 표시되어 있지 않습니다.');
       return;
     }
-    if (jump.targetTestId) {
-      const byTestId = sheet.querySelector<HTMLElement>(`[data-testid="${jump.targetTestId}"]`);
-      if (byTestId) {
-        byTestId.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-        byTestId.focus();
-        return;
-      }
-    }
-    const controls = Array.from(
-      sheet.querySelectorAll<HTMLElement>('input[aria-label], textarea[aria-label], select[aria-label], [contenteditable="true"][aria-label]')
-    );
-    const wantedLabels =
-      jump.targetAriaLabel === '상세내용' ? ['상세내용', '쓰기 원문'] : [jump.targetAriaLabel];
-    const target = controls.find((el) => wantedLabels.includes(el.getAttribute('aria-label') || ''));
-    if (target && target.style.display !== 'none') {
-      target.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    target.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    if (target.dataset.testid !== 'ruby-inline-editor') {
       target.focus();
-      return;
     }
-    if (jump.targetAriaLabel === '상세내용') {
-      const rubyEditor = sheet.querySelector<HTMLElement>('[data-testid="ruby-inline-editor"]');
-      if (rubyEditor) {
-        rubyEditor.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-        return;
-      }
-    }
-    const buttons = Array.from(sheet.querySelectorAll<HTMLButtonElement>('button'));
-    const fallbackText = jump.targetAriaLabel.startsWith('이상반응')
-      ? '+ 이상반응 행 추가'
-      : jump.targetAriaLabel.startsWith('의심약')
-        ? '+ 의심약 추가'
-        : jump.targetAriaLabel === '환자 정보'
-          ? '+ 항목 추가'
-          : '';
-    if (fallbackText) {
-      const fallbackBtn =
-        buttons.find((btn) => btn.textContent?.trim() === fallbackText) ||
-        (fallbackText === '+ 항목 추가' ? buttons.find((btn) => btn.textContent?.trim() === '+ 환자 정보') : undefined);
-      if (fallbackBtn) {
-        fallbackBtn.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-        fallbackBtn.focus();
-        return;
-      }
-    }
-    showToast('해당 표 입력칸이 현재 화면에 표시되어 있지 않습니다.');
   };
 
   const handleApplyFix = (id: string) => {
@@ -1413,6 +1208,7 @@ export const App: React.FC = () => {
               ...p,
               fixes: p.fixes.map((x) => (x.id === id ? { ...x, dictAdded: true } : x)),
             }));
+            showToast(`"${fx.orig}"을(를) 의학사전에 추가했습니다.`);
           }}
           onApplySafeAbbr={(orig, safe) => {
             updateCurCase((p) => ({
@@ -1427,6 +1223,7 @@ export const App: React.FC = () => {
             if (composerRef.current) {
               composerRef.current.innerText = `"${txt}" 확인해줘`;
               composerRef.current.focus();
+              composerRef.current.dispatchEvent(new Event('input', { bubbles: true }));
             }
           }}
           onToggleDoubt={(id) =>
@@ -1513,16 +1310,80 @@ export const App: React.FC = () => {
         </>
       )}
 
-      {reviewGate && reviewGate.caseId === curCase.id && (
-        <div className="modal-backdrop open" role="presentation">
-          <div className="modal modal-body" role="dialog" aria-modal="true" aria-label="리뷰 전 확인">
-            <EditQuestionsCard bare evidence={curCase.evidence} progress={(() => { const open = reviewOpenQuestions(normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions)); return open.length ? { current: Math.max(1, reviewGate.questions.findIndex(q => q.id === open[0].id) + 1), total: reviewGate.questions.length } : undefined; })()} items={reviewOpenQuestions(normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions)).slice(0, 1)} editBusy={editBusy} onAnswerEditQuestion={handleAnswerEditQuestion} onApplyAnswer={handleApplyAnswer} />
-            <button type="button" aria-label="확인 창 닫기" onClick={cancelReviewGate}>×</button>
-            <button type="button" onClick={() => { cancelReviewGate(); setRightOpen(true); }}>질문 확인하기</button>
-            <button type="button" onClick={() => { resolveReviewGate(true); }}>{normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions).some(q => q.status === 'open' || q.status === 'reopened' || q.status === 'deferred') ? '미확인 상태로 리뷰' : '확인 후 리뷰'}</button>
-          </div>
-        </div>
+      {view === 'home' && showPrismIntro && (
+        <PrismIntro
+          onComplete={() => {
+            setShowPrismIntro(false);
+            if (pendingOnboardingAfterIntro) {
+              setPendingOnboardingAfterIntro(false);
+              setSettingsMode('card');
+              setActiveModal((prev) => prev ?? 'settings');
+            }
+          }}
+        />
       )}
+
+      {reviewGate && reviewGate.caseId === curCase.id && (() => {
+        const allNormalized = normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions);
+        const openQs = reviewOpenQuestions(allNormalized);
+        const deferredCount = allNormalized.filter((q) => q.status === 'deferred').length;
+        const hasUnresolved = allNormalized.some(
+          (q) => q.status === 'open' || q.status === 'reopened' || q.status === 'deferred',
+        );
+        return (
+          <div className="modal-backdrop open" role="presentation">
+            <div className="modal review-gate-modal" role="dialog" aria-modal="true" aria-label="리뷰 전 확인">
+              <div className="modal-head">
+                <h3>리뷰 전 확인</h3>
+                <button type="button" className="icon-xs" aria-label="확인 창 닫기" onClick={cancelReviewGate}>×</button>
+              </div>
+              <div className="modal-body">
+                {openQs.length > 0 ? (
+                  <EditQuestionsCard
+                    bare
+                    evidence={curCase.evidence}
+                    progress={{
+                      current: Math.max(1, reviewGate.questions.findIndex((q) => q.id === openQs[0].id) + 1),
+                      total: reviewGate.questions.length,
+                    }}
+                    items={openQs.slice(0, 1)}
+                    editBusy={editBusy}
+                    onAnswerEditQuestion={handleAnswerEditQuestion}
+                    onApplyAnswer={handleApplyAnswer}
+                  />
+                ) : (
+                  <div className="review-gate-summary">
+                    <strong>
+                      {deferredCount > 0 ? `보류한 질문 ${deferredCount}건이 있습니다.` : '남은 질문이 없습니다.'}
+                    </strong>
+                    <p>
+                      {deferredCount > 0
+                        ? '보류한 질문을 확인하거나 미확인 상태로 리뷰를 진행할 수 있습니다.'
+                        : '현재 근거를 바탕으로 리뷰를 시작할 수 있습니다.'}
+                    </p>
+                  </div>
+                )}
+              </div>
+              <div className="review-gate-foot">
+                <button
+                  type="button"
+                  className="btn-ghost-sm"
+                  onClick={() => { cancelReviewGate(); setRightOpen(true); }}
+                >
+                  질문 확인하기
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary-sm"
+                  onClick={() => { resolveReviewGate(true); }}
+                >
+                  {hasUnresolved ? '미확인 상태로 리뷰' : '확인 후 리뷰'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
       {availableUpdate && <UpdatePrompt update={availableUpdate} ready={workspaceLoaded} workInProgress={pendingMascotWork.length > 0 || backgroundWork > 0}
         onClose={() => setAvailableUpdate(null)} beforeInstall={async () => {
           await flushPendingSaves();
@@ -1547,7 +1408,6 @@ export const App: React.FC = () => {
           setActiveModal(null);
         }}
         onFinishOnboarding={() => completeOnboarding(false)}
-        onSkipOnboarding={() => completeOnboarding(true)}
         curCase={curCase}
         policy={policy}
         onChangePolicy={(p) => { void handleChangePolicy(p); }}
@@ -1557,6 +1417,7 @@ export const App: React.FC = () => {
         setReportConfig={updateReportConfig}
         llmConfig={llmConfig}
         setLlmConfig={updateLlmConfig}
+        onToggleEnabledProvider={toggleEnabledProvider}
         providerStatuses={providerStatuses}
         onRefreshProviders={refreshProviders}
         customDict={customDict}
@@ -1607,6 +1468,8 @@ export const App: React.FC = () => {
           providerLabel={pendingPhiConfirm.providerLabel}
           text={pendingPhiConfirm.text}
           patientNames={pendingPhiConfirm.patientNames}
+          structuredMaskTerms={pendingPhiConfirm.structuredMaskTerms}
+          initialExtraTerms={pendingPhiConfirm.initialExtraTerms}
           imagesBase64={pendingPhiConfirm.imagesBase64}
           onCancel={() => resolvePhiConfirmation({ proceed: false, extraMaskTerms: [] })}
           onConfirm={(extraMaskTerms, confirmedImages) =>
@@ -1625,6 +1488,7 @@ export const App: React.FC = () => {
           mode="preview"
           text={buildCasePhiPreviewText(curCase)}
           patientNames={collectPatientNames(curCase, '')}
+          structuredMaskTerms={collectStructuredPhiTerms(curCase)}
           onCancel={() => setPhiPreviewOpen(false)}
         />
       )}

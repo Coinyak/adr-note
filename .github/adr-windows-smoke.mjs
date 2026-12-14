@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { setTimeout } from 'node:timers/promises';
+import { startWindowsConsoleWatcher } from './windows-console-watcher.mjs';
 
 const [exe, modules] = process.argv.slice(2);
 const { chromium } = await import(pathToFileURL(resolve(modules, 'playwright-core', 'index.mjs')));
@@ -53,7 +54,7 @@ function requestNativeClose(child) {
   execFileSync('powershell.exe', [
     '-NoProfile', '-NonInteractive', '-Command',
     `$proc = Get-Process -Id ${child.pid} -ErrorAction Stop; if (!$proc.CloseMainWindow()) { exit 1 }`,
-  ], { stdio: 'ignore' });
+  ], { stdio: 'ignore', windowsHide: true });
 }
 
 async function stopApp(child) {
@@ -80,6 +81,13 @@ async function closeApp(child) {
     assert.equal(code, 0, 'App exited unsuccessfully after the Windows close request');
   } finally { timer.abort(); }
 }
+const consoleWatcher = await startWindowsConsoleWatcher();
+let watcherStopped = false;
+const stopConsoleWatcher = async () => {
+  if (watcherStopped) return [];
+  watcherStopped = true;
+  return consoleWatcher.stop();
+};
 let app = spawn(exe, [], {
   env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + port },
   stdio: 'ignore',
@@ -93,7 +101,7 @@ try {
     if (ready) break;
     if (attempts >= 25) {
       const diagnostic = "Get-Process -Name adr-note,msedgewebview2 -ErrorAction SilentlyContinue | Select-Object Id,ProcessName,MainWindowHandle,MainWindowTitle | Format-Table -AutoSize";
-      console.log(execFileSync('powershell.exe', ['-NoProfile', '-Command', diagnostic], { encoding: 'utf8' }));
+      console.log(execFileSync('powershell.exe', ['-NoProfile', '-Command', diagnostic], { encoding: 'utf8', windowsHide: true }));
       throw new Error('The installed app WebView2 debugger did not respond');
     }
     await setTimeout(1000);
@@ -104,6 +112,7 @@ try {
   page.setDefaultTimeout(15000);
   page.on('pageerror', (error) => console.log('WebView page error: ' + error.message));
   await page.getByTestId('home-new-doc').waitFor();
+  await page.locator('#arrival').waitFor({ state: 'hidden', timeout: 10000 }).catch(() => {});
   assert.equal(await page.evaluate(() => typeof window.__TAURI_INTERNALS__?.invoke), 'function');
   console.log('Installed app loaded ADR Note in native WebView2');
 
@@ -287,6 +296,7 @@ try {
     const reopened = browser.contexts()[0].pages()[0] ?? await browser.contexts()[0].waitForEvent('page', { timeout: 20000 });
     reopened.setDefaultTimeout(15000);
     await reopened.getByTestId('home-new-doc').waitFor();
+    await reopened.locator('#arrival').waitFor({ state: 'hidden', timeout: 10000 }).catch(() => {});
     const settings = JSON.parse(await reopened.evaluate(() => window.__TAURI_INTERNALS__.invoke('read_settings_cmd')));
     assert.equal(settings.llmConfig.customBaseUrl, baseUrl + '/v1');
     await reopened.locator('button.doc-card-open').filter({ hasText: '합성 저장 확인 문서' }).click();
@@ -295,7 +305,15 @@ try {
     await screenshot(reopened, 'reopened-document.png');
     console.log('Fresh installed app reopened a synthetic document and setting after restart with SQLite');
   }
+  const consolePopups = await stopConsoleWatcher();
+  assert.deepEqual(
+    consolePopups,
+    [],
+    `Visible Windows console/terminal window appeared during installed-app smoke test: ${JSON.stringify(consolePopups)}`,
+  );
+  console.log('No visible Windows console/terminal windows appeared during app launch and CLI workflows');
 } finally {
+  await stopConsoleWatcher().catch(() => {});
   await browser?.close();
   await stopApp(app);
   server.close();

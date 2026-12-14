@@ -7,12 +7,12 @@ import {
   collectCaseDateAndFieldWarnings,
   isConfirmOnlyProposal,
   type ParseAdrUpdateResult,
-} from '../utils/adrUpdate';
+} from '../domain/adrUpdate';
 import { parsePatientMetaFromText } from '../utils/ruleEngine';
 import { getTodayIsoLocal } from '../utils/dateValidation';
 import { applyRecordedDrugActionGuardrail } from '../utils/clinicalRowGuardrails';
 import { checkRecoveryContradiction, checkUnverifiedClinicalClaims } from '../utils/clinicalInvariants';
-import { deriveClinicalFacts, reconcileOpinionSeverity } from '../utils/evalChecklist';
+import { deriveClinicalFacts, reconcileOpinionSeverity } from '../domain/evalChecklist';
 import { preserveProposedSymptoms } from './chatProposals';
 import { replaceAiPairEvals } from './pairEvaluation';
 import { deriveDateGapQuestions, mergeDerivedClarifications, normalizeClarificationQuestions } from './clarification';

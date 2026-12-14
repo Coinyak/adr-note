@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { validateArea, checkBoundaries, checkTimers, checkComments, checkClaudeMd, checkSkillSync } from './quality.mjs';
+import { areas, testPathFor, validateArea, workspaceTestTargets, checkBoundaries, checkTimers, checkComments, checkClaudeMd, checkSkillSync, checkRustWindowsConsole } from './quality.mjs';
+import { CONSOLE_WINDOW_CLASSES, parseWatcherLine } from '../.github/windows-console-watcher.mjs';
 
 test('quick rejects unknown, stale, and empty targets', () => {
   assert.throws(() => validateArea('unknown', {}, () => true), /unknown/i);
@@ -11,12 +12,65 @@ test('quick rejects unknown, stale, and empty targets', () => {
   assert.throws(() => validateArea('writing', { writing: { tests: [], evidence: 'writing' } }, () => true), /at least one/i);
 });
 
+test('quick privacy keeps the actual-recipient gate and fallback targets', () => {
+  for (const name of ['phiGate', 'phiGateIntegration', 'llmFallback']) {
+    assert.ok(
+      areas.privacy.tests.some((file) => file.endsWith(`/${name}.test.ts`)),
+      `privacy is missing ${name}`,
+    );
+  }
+});
+
+test('quick chat keeps the MedDRA typo-tie tests', () => {
+  assert.ok(
+    areas.chat.tests.some((file) => file.endsWith('/meddraLookup.test.ts')),
+    'chat is missing meddraLookup',
+  );
+});
+
+test('quick registry keeps the case-search target in persistence', () => {
+  assert.ok(
+    areas.persistence.tests.some((file) => file.endsWith('/caseSearch.test.ts')),
+    'persistence is missing caseSearch',
+  );
+});
+
+test('split workspace targets resolve to tsx files and stay in the quick registry', () => {
+  const registered = new Set(Object.values(areas).flatMap(area => area.tests));
+  for (const target of workspaceTestTargets) {
+    const file = testPathFor(target);
+    assert.equal(file, `src/__tests__/${target}.test.tsx`);
+    assert.ok(registered.has(file), `${target} is missing from the quick registry`);
+    assert.ok(fs.existsSync(file), `${file} is missing`);
+  }
+});
+
+test('non-tsx quick targets keep the .ts extension', () => {
+  assert.equal(testPathFor('phiMask'), 'src/__tests__/phiMask.test.ts');
+
+});
+
+test('document storage stays behind the workspace save module', () => {
+  assert.match(
+    checkBoundaries('src/App.tsx', "import { saveCaseSafe } from './services/tauri/save'")[0] ?? '',
+    /document storage/i,
+  );
+  assert.deepEqual(
+    checkBoundaries('src/workspace/useCaseWorkspace.ts', "import { saveCaseSafe } from '../services/tauri/save'"),
+    [],
+  );
+  assert.deepEqual(
+    checkBoundaries('src/services/tauri/save.ts', "import { invoke } from '@tauri-apps/api/core'"),
+    [],
+  );
+});
+
 test('boundary checks reject runtime static and dynamic imports but permit type-only imports', () => {
-  const errors = checkBoundaries('src/utils/example.ts', `import { invoke } from '@tauri-apps/api/core';\nimport('../components/View');\nimport type { T } from '../services/tauriBridge';`);
+  const errors = checkBoundaries('src/utils/example.ts', `import { invoke } from '@tauri-apps/api/core';\nimport('../components/View');\nimport type { T } from '../services/tauri/ai';`);
   assert.equal(errors.length, 2);
   assert.match(errors[0], /:1:/);
   assert.match(errors[1], /:2:/);
-  assert.deepEqual(checkBoundaries('src/services/tauriBridge.ts', `import { invoke } from '@tauri-apps/api/core'`), []);
+  assert.deepEqual(checkBoundaries('src/services/tauri/ai.ts', `import { invoke } from '@tauri-apps/api/core'`), []);
 });
 
 test('nonliteral dynamic imports cannot bypass the runtime boundary', () => {
@@ -32,24 +86,78 @@ test('all Tauri packages are restricted to the bridge', () => {
   assert.equal(checkBoundaries('src/App.tsx', "import '@tauri-apps/custom-runtime'").length, 1);
 });
 
+test('domain modules reject React and Tauri back-references', () => {
+  assert.match(checkBoundaries('src/domain/eval.ts', "import React from 'react'")[0] ?? '', /free of React/i);
+  assert.match(checkBoundaries('src/domain/eval.ts', "import { invoke } from '@tauri-apps/api/core'")[0] ?? '', /Tauri runtime imports/i);
+  assert.match(checkBoundaries('src/domain/eval.ts', "import { RightPanel } from '../components/RightPanel'")[0] ?? '', /UI, workspace or services/i);
+  assert.deepEqual(checkBoundaries('src/domain/eval.ts', "import { comparePartialDates } from '../utils/dateValidation'"), []);
+});
+
 test('workspace code can use services but cannot depend on the application shell', () => {
-  assert.deepEqual(checkBoundaries('src/workspace/feature.ts', "import { readSettingsSafe } from '../services/tauriBridge'"), []);
+  assert.deepEqual(checkBoundaries('src/workspace/feature.ts', "import { readSettingsSafe } from '../services/tauri/settings'"), []);
   assert.match(checkBoundaries('src/workspace/feature.ts', "import '../App'")[0] ?? '', /application shell/);
   assert.match(checkBoundaries('src/workspace/feature.ts', "import('../components/RightPanel')")[0] ?? '', /application shell/);
   assert.match(checkBoundaries('src/utils/feature.ts', "import '../workspace/useCaseEvidence'")[0] ?? '', /domain runtime/i);
 });
 
+test('generic Tauri invoke cannot bypass the document save boundary', () => {
+  const rejected = [
+    checkBoundaries('src/App.tsx', "import { tauriInvoke } from './services/tauri/core'"),
+    checkBoundaries('src/App.tsx', "import * as core from './services/tauri/core';\ncore.tauriInvoke('save_case_cmd', {})"),
+    checkBoundaries('src/components/View.tsx', "import { tauriInvoke as call } from '../services/tauri/core';\ncall('delete_case_cmd', { id: 'x' })"),
+    checkBoundaries('src/services/tauri/ai.ts', "import { tauriInvoke } from './core';\ntauriInvoke('load_cases_cmd')"),
+    checkBoundaries('src/services/tauri/core.ts', "export { tauriInvoke as invokeRaw } from './core'"),
+    checkBoundaries('src/services/tauri/core.ts', "export * from './core'"),
+    checkBoundaries('src/services/tauri/ai.ts', "export * as core from './core'"),
+    checkBoundaries('src/components/View.tsx', "const core = await import('../services/tauri/core');\ncore.tauriInvoke('save_case_cmd', {})"),
+    checkBoundaries('src/services/tauri/ai.ts', "import { tauriInvoke } from './core';\nconst call = tauriInvoke;\ncall('save_case_cmd', {})"),
+    checkBoundaries('src/services/tauri/ai.ts', "import { tauriInvoke } from './core';\nconst CMD = 'save_case_cmd';\ntauriInvoke(CMD, {})"),
+  ];
+  for (const errors of rejected) {
+    assert.match(errors.join('\n'), /tauriInvoke|Document commands/i);
+  }
+  assert.deepEqual(
+    checkBoundaries('src/services/tauri/save.ts', "import { tauriInvoke } from './core';\ntauriInvoke('save_case_cmd', {})"),
+    [],
+  );
+  assert.deepEqual(
+    checkBoundaries('src/services/tauri/save.ts', "import { tauriInvoke } from './core';\nconst call = tauriInvoke;\ncall('save_case_cmd', {})"),
+    [],
+  );
+  assert.deepEqual(
+    checkBoundaries('src/services/tauri/save.ts', "import { tauriInvoke } from './core';\nconst CMD = 'save_case_cmd';\ntauriInvoke(CMD, {})"),
+    [],
+  );
+  // Type-only re-exports and default imports are valid and must not throw.
+  assert.deepEqual(
+    checkBoundaries('src/App.tsx', "export { type tauriInvoke } from './services/tauri/core'"),
+    [],
+  );
+  assert.deepEqual(
+    checkBoundaries('src/App.tsx', "import core from './services/tauri/core'"),
+    [],
+  );
+  assert.deepEqual(
+    checkBoundaries('src/App.tsx', "import { isTauriEnv } from './services/tauri/core'"),
+    [],
+  );
+  assert.deepEqual(
+    checkBoundaries('src/App.tsx', "import type { tauriInvoke } from './services/tauri/core'"),
+    [],
+  );
+});
+
 test('only the workspace may use the document storage bridge', () => {
-  assert.equal(checkBoundaries('src/workspace/useCaseWorkspace.ts', "import { saveCaseSafe } from '../services/tauriBridge'").length, 0);
-  assert.equal(checkBoundaries('src/App.tsx', "import { readSettingsSafe } from './services/tauriBridge'").length, 0);
+  assert.equal(checkBoundaries('src/workspace/useCaseWorkspace.ts', "import { saveCaseSafe } from '../services/tauri/save'").length, 0);
+  assert.equal(checkBoundaries('src/App.tsx', "import { readSettingsSafe } from './services/tauri/settings'").length, 0);
   for (const source of [
-    "import { saveCaseSafe as save } from './services/tauriBridge'",
-    "import { deleteCaseSafe } from './services/tauriBridge.ts'",
-    "export { getUnsavedCaseIds as pending } from '@/services/tauriBridge'",
-    "import * as storage from './services/tauriBridge'",
-    "export * from './services/tauriBridge'",
-    "import('./services/tauriBridge')",
-    "require('./services/tauriBridge')",
+    "import { saveCaseSafe as save } from './services/tauri/save'",
+    "import { deleteCaseSafe } from './services/tauri/save.ts'",
+    "export { getUnsavedCaseIds as pending } from '@/services/tauri/save'",
+    "import * as storage from './services/tauri/save'",
+    "export * from './services/tauri/save'",
+    "import('./services/tauri/save')",
+    "require('./services/tauri/save')",
   ]) {
     assert.match(checkBoundaries('src/App.tsx', source)[0] ?? '', /document storage/i, source);
   }
@@ -160,4 +268,102 @@ test('Vitest reports must contain a runnable test for every selected file', asyn
   assert.throws(() => validateVitestReport(report, ['src/two.test.ts'], root), /no runnable tests/i);
   assert.throws(() => validateVitestReport(report, ['src/missing.test.ts'], root), /missing.*report/i);
   assert.doesNotThrow(() => validateVitestReport(report, ['src/one.test.ts'], root));
+});
+
+test('Rust Windows no-console guardrail passes on repo and blocks console popup regressions', () => {
+  assert.deepEqual(checkRustWindowsConsole(), []);
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'adr-rust-console-'));
+  const write = (relative, content) => {
+    const file = path.join(root, relative);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  };
+  const validMain = '#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]\nfn main() {}\n';
+  const validBg = [
+    'pub(crate) fn command(program: &str) -> tokio::process::Command {',
+    '    let mut command = tokio::process::Command::new(program);',
+    '    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);',
+    '    command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());',
+    '    command',
+    '}',
+    'pub(crate) fn wrap_job(command: tokio::process::Command) {',
+    '    let mut wrapped = CommandWrap::from(command);',
+    '    wrapped.wrap(CreationFlags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW));',
+    '}',
+    '#[cfg(test)] mod tests {}',
+  ].join('\n');
+
+  try {
+    write('src-tauri/src/main.rs', validMain);
+    write('src-tauri/src/background_process.rs', validBg);
+    write(
+      'src-tauri/src/worker.rs',
+      '// Command::new("allowed inside comment")\n/* Stdio::inherit() */\npub fn ok() { let _ = r#"Stdio::inherit()"#; let _ = br#"Example: "Stdio::inherit()""#; }\n',
+    );
+    assert.deepEqual(checkRustWindowsConsole(root), []);
+
+    write('src-tauri/src/main.rs', 'fn main() {}\n');
+    assert.match(checkRustWindowsConsole(root).join('\n'), /windows_subsystem/i);
+
+    write('src-tauri/src/main.rs', validMain);
+    write('src-tauri/src/background_process.rs', [
+      'pub(crate) fn command(program: &str) -> tokio::process::Command {',
+      '    let mut command = tokio::process::Command::new(program);',
+      '    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);',
+      '    command',
+      '}',
+      'pub(crate) fn wrap_job(command: tokio::process::Command) {',
+      '    let mut wrapped = CommandWrap::from(command);',
+      '    wrapped.wrap(CreationFlags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW));',
+      '}',
+      'pub(crate) async fn output(mut command: tokio::process::Command) {',
+      '    command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());',
+      '}',
+    ].join('\n'));
+    assert.match(checkRustWindowsConsole(root).join('\n'), /command\(\) must set explicit default Stdio::null/i);
+
+    write('src-tauri/src/background_process.rs', 'pub(crate) fn command() {}\n');
+    const bgErrors = checkRustWindowsConsole(root).join('\n');
+    assert.match(bgErrors, /CREATE_NO_WINDOW/);
+    assert.match(bgErrors, /Stdio::null/);
+    assert.match(bgErrors, /CreationFlags/);
+
+    write('src-tauri/src/background_process.rs', validBg);
+    write('src-tauri/src/worker.rs', [
+      'fn a() { Command::new("cmd"); }',
+      'fn b() { std::process::Command::new("cmd"); }',
+      'fn c(x: tokio::process::Command) { CommandWrap::from(x); }',
+      'fn d(x: &mut tokio::process::Command) { x.creation_flags(0); }',
+      'fn e(x: &mut tokio::process::Command) { x.stdin(std::process::Stdio::inherit()); }',
+      'const F: u32 = CREATE_NEW_CONSOLE;',
+      'const G: u32 = DETACHED_PROCESS;',
+      'fn h(x: &mut tokio::process::Command) { let _ = br#"Example: "ok""#; x.stdin(std::process::Stdio::inherit()); }',
+    ].join('\n'));
+    const workerErrors = checkRustWindowsConsole(root);
+    assert.equal(workerErrors.length, 8, workerErrors.join('\n'));
+    assert.match(workerErrors[0], /worker\.rs:1:/);
+    assert.match(workerErrors[7], /worker\.rs:8:/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Windows console watcher line parser recognizes console popup events and ignores noise', () => {
+  assert.ok(CONSOLE_WINDOW_CLASSES.has('ConsoleWindowClass'));
+  assert.ok(CONSOLE_WINDOW_CLASSES.has('CASCADIA_HOSTING_WINDOW_CLASS'));
+  assert.ok(CONSOLE_WINDOW_CLASSES.has('VirtualConsoleClass'));
+
+  assert.equal(parseWatcherLine('READY'), null);
+  assert.equal(parseWatcherLine('POPUP:{not-json'), null);
+  assert.deepEqual(
+    parseWatcherLine('POPUP:{"hwnd":123,"className":"CASCADIA_HOSTING_WINDOW_CLASS","pid":42,"processName":"WindowsTerminal","title":"agy.exe"}'),
+    {
+      hwnd: 123,
+      className: 'CASCADIA_HOSTING_WINDOW_CLASS',
+      pid: 42,
+      processName: 'WindowsTerminal',
+      title: 'agy.exe',
+    },
+  );
 });

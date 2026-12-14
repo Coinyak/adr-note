@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import type { AdrCase, DeskTheme } from '../types/adr';
 import { Mascot } from './Mascot';
 import {
@@ -6,12 +6,13 @@ import {
   getDerivedDrug,
   getDerivedSeverityRank,
   isPlaceholderText,
-} from '../utils/adrUpdate';
+} from '../domain/adrUpdate';
+import { filterCasesBySearch } from '../utils/caseSearch';
 
 interface HomeLibraryProps {
   cases: AdrCase[];
-  theme: DeskTheme;
-  setTheme: (t: DeskTheme) => void;
+  theme?: DeskTheme;
+  setTheme?: (t: DeskTheme) => void;
   onCreateNew: () => void;
   onOpenCase: (id: string) => void;
   onDeleteCase: (id: string) => void;
@@ -21,8 +22,6 @@ interface HomeLibraryProps {
 
 export const HomeLibrary: React.FC<HomeLibraryProps> = ({
   cases,
-  theme,
-  setTheme,
   onCreateNew,
   onOpenCase,
   onDeleteCase,
@@ -31,37 +30,45 @@ export const HomeLibrary: React.FC<HomeLibraryProps> = ({
 }) => {
   const [searchQ, setSearchQ] = useState('');
   const [sortMode, setSortMode] = useState<'date' | 'drug' | 'severity'>('date');
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const [folioPopPhase, setFolioPopPhase] = useState<'idle' | 'a' | 'b'>('idle');
   const [confirmDelete, setConfirmDelete] = useState<{ id: string; title: string } | null>(null);
 
-  const visibleCases = cases
-    .filter((c) => {
-      if (!searchQ.trim()) return true;
-      const hay = [
-        c.title,
-        c.shortLabel,
-        c.patientName,
-        getDerivedDrug(c),
-        c.adrRows.map((a) => a.term).join(' '),
-        c.dept,
-        c.detail,
-      ]
-        .join(' ')
-        .toLowerCase();
-      return hay.includes(searchQ.trim().toLowerCase());
-    })
-    .slice()
-    .sort((a, b) => {
-      if (sortMode === 'date') return b.dateSort.localeCompare(a.dateSort);
-      if (sortMode === 'drug') {
-        const da = getDerivedDrug(a) || 'ㅎ';
-        const db = getDerivedDrug(b) || 'ㅎ';
-        return da.localeCompare(db, 'ko');
-      }
-      return getDerivedSeverityRank(b) - getDerivedSeverityRank(a);
-    });
+  const visibleCases = useMemo(
+    () =>
+      filterCasesBySearch(cases, searchQ).sort((a, b) => {
+        if (sortMode === 'date') return b.dateSort.localeCompare(a.dateSort);
+        if (sortMode === 'drug') {
+          const da = getDerivedDrug(a) || 'ㅎ';
+          const db = getDerivedDrug(b) || 'ㅎ';
+          return da.localeCompare(db, 'ko');
+        }
+        return getDerivedSeverityRank(b) - getDerivedSeverityRank(a);
+      }),
+    [cases, searchQ, sortMode],
+  );
 
   const isSearching = searchQ.trim().length > 0;
   let lastGroupKey = '';
+
+  const previewCase =
+    (previewId ? visibleCases.find((c) => c.id === previewId) : undefined) ?? visibleCases[0] ?? null;
+
+  const previewTitle = previewCase ? previewCase.title || previewCase.shortLabel || '제목 없는 보고서' : '';
+  const previewDrug = previewCase ? getDerivedDrug(previewCase) : '';
+  const previewAdr = previewCase
+    ? previewCase.adrRows.find((a) => !isPlaceholderText(a.term))?.term || ''
+    : '';
+  const previewStep = previewCase ? getCaseStepLabel(previewCase) : '';
+  const previewDate = previewCase?.dateSort ? `${previewCase.dateSort.replaceAll('-', '. ')}.` : '';
+
+  const triggerFolioPreview = (id: string, alwaysBounce: boolean) => {
+    const changing = previewCase?.id !== id;
+    setPreviewId(id);
+    if (alwaysBounce || changing) {
+      setFolioPopPhase((prev) => (prev === 'a' ? 'b' : 'a'));
+    }
+  };
 
   return (
     <div className="home-shell" data-testid="home-library">
@@ -90,23 +97,50 @@ export const HomeLibrary: React.FC<HomeLibraryProps> = ({
             </svg>
             설정
           </button>
-          <span className="sep-v" />
-          <div className="theme-sw" title="배경 톤">
-            {(['clean', 'warm', 'sage'] as DeskTheme[]).map((t) => (
-              <button
-                key={t}
-                type="button"
-                aria-label={`테마 ${t}`}
-                className={`theme-dot ${theme === t ? 'active' : ''}`}
-                data-t={t}
-                onClick={() => setTheme(t)}
-              />
-            ))}
-          </div>
         </div>
       </header>
 
       <main className="home-main">
+        {previewCase && (
+          <aside className="folio" aria-label="선택한 보고서 미리보기">
+            <div
+              className="folder"
+              data-pop={folioPopPhase}
+              role="button"
+              tabIndex={0}
+              aria-label={`${previewTitle} 열기`}
+              onClick={() => onOpenCase(previewCase.id)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onOpenCase(previewCase.id);
+                }
+              }}
+            >
+              <div className="sheet">
+                <div className="sheet-meta">
+                  <span>{previewCase.dept || ''}</span>
+                  <div className="sheet-meta-right">
+                    <span>{previewDate}</span>
+                    <span className="sheet-status" data-step={previewStep}>{previewStep}</span>
+                  </div>
+                </div>
+                <h2 id="paper-title">{previewTitle}</h2>
+                <div className="sheet-info">
+                  <span>의심 약물</span>
+                  <b>{previewDrug || '미입력'}</b>
+                  <span>이상반응</span>
+                  <b>{previewAdr || '미입력'}</b>
+                </div>
+                <p className="sheet-detail">
+                  {previewCase.detail.trim() || '작성된 본문이 없습니다.'}
+                </p>
+              </div>
+              <div className="front">ADR Note</div>
+            </div>
+          </aside>
+        )}
+
         <div className="home-toolbar">
           <div className="home-title-row">
             <h2>문서</h2>
@@ -147,7 +181,7 @@ export const HomeLibrary: React.FC<HomeLibraryProps> = ({
             onClick={onCreateNew}
           >
             <div className="doc-new-box">
-              <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.8">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8">
                 <line x1="12" y1="5" x2="12" y2="19" />
                 <line x1="5" y1="12" x2="19" y2="12" />
               </svg>
@@ -170,6 +204,7 @@ export const HomeLibrary: React.FC<HomeLibraryProps> = ({
                   : '';
             const showGroup = Boolean(groupKey && groupKey !== lastGroupKey);
             if (groupKey) lastGroupKey = groupKey;
+            const isPreviewing = previewCase?.id === c.id;
 
             return (
               <React.Fragment key={c.id}>
@@ -178,7 +213,12 @@ export const HomeLibrary: React.FC<HomeLibraryProps> = ({
                     {groupKey}
                   </div>
                 )}
-                <article className="doc-card" data-testid={`doc-card-${c.id}`}>
+                <article
+                  className={`doc-card ${isPreviewing ? 'is-previewing' : ''}`}
+                  data-testid={`doc-card-${c.id}`}
+                  onMouseEnter={() => triggerFolioPreview(c.id, true)}
+                  onFocus={() => triggerFolioPreview(c.id, false)}
+                >
                   <button
                     type="button"
                     className="doc-card-open"
@@ -186,20 +226,24 @@ export const HomeLibrary: React.FC<HomeLibraryProps> = ({
                   >
                     <div className="doc-card-preview">
                       <div className="doc-card-title">{docTitle}</div>
+                      <span className="doc-card-step" data-step={stepLabel}>{stepLabel}</span>
+                      <div className="doc-card-tags">
+                        {drugTag && (
+                          <span className="doc-card-tag" data-label="의심 약물">{drugTag}</span>
+                        )}
+                        {adrTag && (
+                          <span className="doc-card-tag" data-label="이상반응">{adrTag}</span>
+                        )}
+                      </div>
                       <p className="doc-card-excerpt">
                         {excerpt || '작성된 본문이 없습니다.'}
                       </p>
-                      <div className="doc-card-tags">
-                        <span className="doc-card-step">{stepLabel}</span>
-                        {drugTag && <span className="doc-card-tag">{drugTag}</span>}
-                        {adrTag && <span className="doc-card-tag">{adrTag}</span>}
-                      </div>
                     </div>
                   </button>
                   <div className="doc-card-foot">
                     <span className="doc-card-meta">
-                      {c.dateSort}
-                      {c.dept ? ` · ${c.dept}` : ''}
+                      <span style={{ whiteSpace: 'nowrap' }}>{c.dateSort}</span>
+                      {c.dept ? <span style={{ display: 'block' }}>{c.dept}</span> : null}
                     </span>
                     <button
                       type="button"
@@ -238,7 +282,7 @@ export const HomeLibrary: React.FC<HomeLibraryProps> = ({
 
         {cases.length === 0 && !isSearching && (
           <div className="home-empty-hint">
-            저장된 문서가 없습니다. 왼쪽 위 <b>새 문서</b>를 눌러 보고서를 시작하거나 예시 사례를 불러오세요.
+            저장된 문서가 없습니다. <b>새 문서</b>를 눌러 보고서를 시작하거나 예시 사례를 불러오세요.
           </div>
         )}
       </main>

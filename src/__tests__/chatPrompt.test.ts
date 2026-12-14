@@ -232,3 +232,29 @@ test('review asks safety and other separate concerns without inventing clinical 
  for (const slot of ['sae', 'attribution', 'conflict', 'history', 'onset', 'record_gap']) expect(prompt).toContain(slot);
  expect(prompt).toContain('단회 투여 완료'); expect(prompt).toContain('활력징후'); expect(prompt).toContain('중대성은 빈 문자열'); expect(prompt).toContain('재투여는 모름');
 });
+
+test('characterizes four past-case example fields in write, edit, review, and read-only prompts', () => {
+ const past = {
+  id: 'past-synthetic',
+  title: '과거 합성 제목 PAST_TITLE_A1',
+  emr: '과거 합성 EMR PAST_EMR_B2',
+  detail: '과거 합성 상세 PAST_DETAIL_C3',
+  evalText: '과거 합성 평가 PAST_EVAL_D4',
+ };
+ const markers = ['PAST_TITLE_A1', 'PAST_EMR_B2', 'PAST_DETAIL_C3', 'PAST_EVAL_D4'];
+ const build = (scope: 'write' | 'edit' | 'review', readOnly = false) => buildReportSystemPrompt({
+  history: '',
+  scope,
+  reportConfig: DEFAULT_REPORT_CONFIG,
+  userRefs: [],
+  pathBCases: [past],
+  curCase: syntheticCase,
+  readOnly,
+ });
+ for (const scope of ['write', 'edit', 'review'] as const) {
+  const prompt = build(scope);
+  for (const marker of markers) expect(prompt, `${scope} ${marker}`).toContain(marker);
+ }
+ const readOnlyPrompt = build('review', true);
+ for (const marker of markers) expect(readOnlyPrompt).not.toContain(marker);
+});

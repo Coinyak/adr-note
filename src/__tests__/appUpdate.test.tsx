@@ -1,12 +1,13 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import * as tauriSettings from '../services/tauri/settings';
 import { afterEach, expect, test, vi } from 'vitest';
 import { UpdatePrompt, UpdateSettings } from '../components/AppUpdate';
-import * as bridge from '../services/tauriBridge';
+
 
 afterEach(() => vi.restoreAllMocks());
 
 test('confirms before installation, and waits for successful save', async () => {
-  const install = vi.spyOn(bridge, 'installAppUpdateSafe').mockResolvedValue(undefined);
+  const install = vi.spyOn(tauriSettings, 'installAppUpdateSafe').mockResolvedValue(undefined);
   const save = vi.fn().mockRejectedValueOnce(new Error('저장 오류')).mockResolvedValueOnce(undefined);
   const close = vi.fn();
   render(<UpdatePrompt ready update={{ version: '1.2.3', notes: '새 버전' }} workInProgress={false} onClose={close} beforeInstall={save} />);
@@ -20,7 +21,7 @@ test('confirms before installation, and waits for successful save', async () => 
 
 test('postpones or blocks update during active AI work', () => {
   const close = vi.fn();
-  const install = vi.spyOn(bridge, 'installAppUpdateSafe');
+  const install = vi.spyOn(tauriSettings, 'installAppUpdateSafe');
   render(<UpdatePrompt ready update={{ version: '1.2.3', notes: '' }} workInProgress onClose={close} beforeInstall={vi.fn()} />);
   expect(screen.getByRole('button', { name: '업데이트' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: '나중에' }));
@@ -29,9 +30,9 @@ test('postpones or blocks update during active AI work', () => {
 });
 
 test('validates and saves token only on user action and shows update without installing it', async () => {
-  vi.spyOn(bridge, 'checkAppUpdateSafe').mockResolvedValueOnce({ supported: true, configured: true, tokenSaved: false, available: null })
+  vi.spyOn(tauriSettings, 'checkAppUpdateSafe').mockResolvedValueOnce({ supported: true, configured: true, tokenSaved: false, available: null })
     .mockResolvedValueOnce({ supported: true, configured: true, tokenSaved: true, available: { version: '1.2.3', notes: '' } });
-  const save = vi.spyOn(bridge, 'saveUpdateTokenSafe').mockResolvedValue(undefined);
+  const save = vi.spyOn(tauriSettings, 'saveUpdateTokenSafe').mockResolvedValue(undefined);
   const found = vi.fn();
   render(<UpdateSettings onAvailable={found} />);
   await screen.findByText('GitHub 미연결');
@@ -44,8 +45,8 @@ test('validates and saves token only on user action and shows update without ins
 });
 
 test('shows expired-token error while allowing the connection to be removed', async () => {
-  vi.spyOn(bridge, 'checkAppUpdateSafe').mockResolvedValue({ supported: true, configured: true, tokenSaved: true, available: null, error: 'GitHub 업데이트 조회 실패 (HTTP 401)' });
-  const save = vi.spyOn(bridge, 'saveUpdateTokenSafe').mockResolvedValue(undefined);
+  vi.spyOn(tauriSettings, 'checkAppUpdateSafe').mockResolvedValue({ supported: true, configured: true, tokenSaved: true, available: null, error: 'GitHub 업데이트 조회 실패 (HTTP 401)' });
+  const save = vi.spyOn(tauriSettings, 'saveUpdateTokenSafe').mockResolvedValue(undefined);
   render(<UpdateSettings onAvailable={vi.fn()} />);
   expect(await screen.findByRole('status')).toHaveTextContent('HTTP 401');
   fireEvent.click(screen.getByRole('button', { name: '연결 해제' }));

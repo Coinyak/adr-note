@@ -3,37 +3,12 @@ import { useElapsedSeconds } from '../workspace/useElapsedSeconds';
 import { EditQuestionsCard } from './EditQuestionsCard';
 import type { EditQuestionOption } from '../types/adr';
 import { clarificationQueue, normalizeClarificationQuestions, reconcileClarificationsForDocumentChange } from '../workspace/clarification';
-import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import {
-  KAERS_DRUG_ACTIONS,
-  KAERS_OUTCOMES,
-  KAERS_RECHALLENGE_OPTS,
-  KAERS_SAE_OPTS,
-  kpicUrl,
-} from '../constants/kaers';
 import type { AdrCase, DocFont, DocStyle, FixSuggestion, ReportConfig, StyleRuleScope, UiSettings, WorkflowStep, WritingNote, WritingSettings } from '../types/adr';
-import {
-  computeReviewHash,
-  isEndBeforeStart,
-  isPlaceholderText,
-  isValidDrugDate,
-  rebaseFixesForDetailEdit,
-} from '../utils/adrUpdate';
-import { shortNaranjoScore, shortWhoLabel } from '../utils/evalChecklist';
-import {
-  suggestEndingRuleFromDiff,
-  validateStyleOnlyRewrite,
-  type OpinionStylePreviewResult,
-  type StyleInvarianceCheck,
-} from '../utils/opinionStyle';
-import {
-  extractDeterministicRuleSuggestions,
-  type RuleSuggestionCandidate,
-  type SuggestedRuleKind,
-} from '../utils/ruleSuggestion';
-import { getActiveEvaluationProfile } from '../utils/reportConfig';
-import { formatDateDigits, formatMeddraKoCode } from '../utils/ruleEngine';
+import { computeReviewHash, rebaseFixesForDetailEdit } from '../domain/adrUpdate';
+import type { OpinionStylePreviewResult, StyleInvarianceCheck } from '../utils/opinionStyle';
+import type { RuleSuggestionCandidate, SuggestedRuleKind } from '../utils/ruleSuggestion';
 import { updatePatientInfoValue } from '../utils/patientInfo';
 import { calculateRubyLabelLayout, getRubyNaturalWidth, toRubyCssPixels } from '../utils/rubyLayout';
 import type { WritingDraftResult } from '../utils/a4Writing';
@@ -41,7 +16,11 @@ import { DEFAULT_UI_SETTINGS, isDocumentAuraActivity } from '../utils/aiEffects'
 import { A4AiAura } from './A4AiAura';
 import { A4WritingNotes } from './A4WritingNotes';
 import { A4WritingTools } from './A4WritingTools';
-import { NaranjoItemList, PairEvalGrid } from './PairEvalDetail';
+import { WrappedCellInput } from './a4/A4Inputs';
+import { A4AdrTable } from './a4/A4AdrTable';
+import { A4OpinionStyleEditor, useOpinionStyleDrawer } from './a4/A4OpinionStyleEditor';
+import { A4SuspectTable } from './a4/A4SuspectTable';
+import { A4ConcomTable } from './a4/A4ConcomTable';
 
 export const DOC_FONT_STACKS: Record<DocFont, { label: string; stack: string }> = {
   gothic: { label: '고딕', stack: "'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" },
@@ -51,29 +30,6 @@ export const DOC_FONT_STACKS: Record<DocFont, { label: string; stack: string }> 
 };
 
 const EMPTY_WRITING_NOTES: WritingNote[] = [];
-
-const OPINION_STYLE_SCOPE_DESCRIPTIONS: Record<StyleRuleScope, string> = {
-  case: '앱을 열어 둔 동안 이 보고서에서만 규칙을 사용합니다.',
-  profile: '이 평가 방식에 규칙을 저장하고, 이 방식을 사용할 때 적용합니다.',
-  global: '평가 방식과 관계없이 사용합니다. 평가 방식 · 규칙에서 수정할 수 있습니다.',
-};
-
-function WrappedCellInput(props: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { value: string }) {
-  return (
-    <span className="cell-wrap" data-value={props.value || props.placeholder || ''}>
-      <textarea {...props} rows={1} />
-    </span>
-  );
-}
-
-function WrappedCellSelect(props: React.SelectHTMLAttributes<HTMLSelectElement> & { value: string }) {
-  return (
-    <span className="cell-select-wrap">
-      <span className="cell-select-text" aria-hidden="true">{props.value}</span>
-      <select {...props} />
-    </span>
-  );
-}
 
 interface A4WorkspaceProps {
   toolbarHost: HTMLElement | null;
@@ -116,11 +72,13 @@ interface A4WorkspaceProps {
   onApplyOpinionStyle?: (params: {
     nextOpinion: string;
     prevOpinion: string;
+    expectedCaseId?: string;
+    expectedCurrentOpinion?: string;
     ruleText: string;
     scope: StyleRuleScope;
     ruleKind?: SuggestedRuleKind;
     check: StyleInvarianceCheck;
-  }) => void;
+  }) => boolean | void;
   onUndoOpinionStyle?: () => void;
   onOpenKaers?: () => void;
   onOpenEvidence: () => void;
@@ -223,15 +181,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const [patientFieldName, setPatientFieldName] = useState('');
   const [editingDetailRaw, setEditingDetailRaw] = useState(false);
   const [detailFocused, setDetailFocused] = useState(false);
-  const opinionStyleId = useId();
-  const [styleDrawerOpen, setStyleDrawerOpen] = useState(false);
-  const [styleRuleText, setStyleRuleText] = useState('');
-  const [styleScope, setStyleScope] = useState<StyleRuleScope>('case');
-  const [ruleKind, setRuleKind] = useState<SuggestedRuleKind>('style');
-  const [suggestedCandidates, setSuggestedCandidates] = useState<RuleSuggestionCandidate[]>([]);
-  const [suggestNote, setSuggestNote] = useState('');
-  const [stylePreview, setStylePreview] = useState<OpinionStylePreviewResult | null>(null);
-  const [manualEditDiff, setManualEditDiff] = useState<{ before: string; after: string } | null>(null);
+  const opinionStyle = useOpinionStyleDrawer({ curCase, reportConfig });
   const opinionFocusSnapshotRef = useRef<string>('');
   const [expandedAdrEval, setExpandedAdrEval] = useState<number | null>(null);
   const [zoom, setZoom] = useState(100);
@@ -311,10 +261,6 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
     setEditingDetailRaw(false);
     setAddingPatientField(false);
     setPatientFieldName('');
-    setStyleDrawerOpen(false);
-    setStyleRuleText('');
-    setStylePreview(null);
-    setManualEditDiff(null);
   }, [curCase.id]);
 
   // 등록번호는 값이 있으면 항목 설정과 무관하게 보여 준다. 제안값이 칸에 들어와야 하기 때문이다.
@@ -323,10 +269,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
     .filter((m) => reportConfig.showRegNo || m.k !== '등록번호' || m.manual || m.v.trim() !== '');
 
   const pairEvals = curCase.evalSummary.pairEvals || [];
-  const activeProfile = getActiveEvaluationProfile(
-    reportConfig.evaluationProfiles,
-    reportConfig.activeEvaluationProfileId,
-  );
+  const activeProfile = opinionStyle.activeProfile;
   const appliedProfileStyleRules = activeProfile
     ? (reportConfig.activeEvaluationStyleRules ?? activeProfile.styleRules ?? [])
     : [];
@@ -334,14 +277,6 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
     (reportConfig.customRules || []).filter((r) => r.enabled).length +
     reportScopedRules.length +
     appliedProfileStyleRules.length;
-  const effectiveStyleScope: StyleRuleScope =
-    ruleKind === 'criteria'
-      ? styleScope === 'global' || !activeProfile
-        ? 'global'
-        : 'profile'
-      : styleScope === 'profile' && !activeProfile
-        ? 'case'
-        : styleScope;
   // Keep a new document's writing layout even after text makes it non-empty.
   // Older documents created by the blank-document flow have the same ID prefix.
   const simpleWrite = curCase.simpleWrite ?? curCase.id.startsWith('blank_');
@@ -392,7 +327,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
     if (caret !== null) focusDetailAtOffset(caret);
   }, [editingDetailRaw]);
 
-  const a4PointerStartRef = React.useRef<{ x: number; y: number } | null>(null);
+  const a4PointerStartRef = React.useRef<{ x: number; y: number; dragged: boolean } | null>(null);
   const [priorityAnswerId, setPriorityAnswerId] = React.useState<string | null>(null);
   const [questionQueue, setQuestionQueue] = React.useState<{ caseId: string; ids: string[] }>({ caseId: '', ids: [] });
   const orderedQuestions = normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions);
@@ -467,7 +402,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         .filter((x): x is { el: HTMLElement; baseEl: HTMLElement; rtEl: HTMLElement } => x !== null)
         .map((item) => ({
           ...item,
-          baseRect: item.baseEl.getBoundingClientRect(),
+          baseRect: item.baseEl.getClientRects?.()[0] ?? item.baseEl.getBoundingClientRect(),
           natWidth: getRubyNaturalWidth(
             item.rtEl.scrollWidth,
             item.rtEl.getBoundingClientRect().width,
@@ -925,187 +860,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
 
         {/* 2. 이상반응 */}
         {reportConfig.sections.adr && (
-          <div className="a4-sec a4-sec-kaers" data-asec="adr">
-            <div className="a4-sec-head">
-              <div className="a4-sec-title">2. 이상반응</div>
-              <div className="a4-sec-tools">
-                <button
-                  type="button"
-                  className="btn-xs"
-                  onClick={() =>
-                    onUpdateCase((p) => ({
-                      ...p,
-                      adrRows: [
-                        ...p.adrRows,
-                        { term: '', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '', sae: '', action: '' },
-                      ],
-                    }))
-                  }
-                >
-                  + 이상반응 행 추가
-                </button>
-              </div>
-            </div>
-            <div className="tbl-scroll">
-              <table className="a4-tight-tbl" style={{ minWidth: 640 }}>
-                <thead>
-                  <tr>
-                    <th style={{ width: '22%' }}>이상반응명</th>
-                    <th style={{ width: 100 }}>발현일</th>
-                    <th style={{ width: 100 }}>종료일</th>
-                    <th style={{ width: '15%' }}>회복여부(결과)</th>
-                    <th style={{ width: '17%' }}>중대성</th>
-                    <th>조치 · 처치</th>
-                    <th style={{ width: 22 }} />
-                  </tr>
-                </thead>
-                <tbody>
-                  {curCase.adrRows.length === 0 && (
-                    <tr><td colSpan={7} style={{ color: 'var(--ink-muted)', textAlign: 'center' }}>없음</td></tr>
-                  )}
-                  {curCase.adrRows.map((r, i) => {
-                    const startInvalid = r.startDate.trim().length > 0 && !isValidDrugDate(r.startDate);
-                    const endInvalid = r.endDate.trim().length > 0 && !isValidDrugDate(r.endDate);
-                    const rangeInvalid = isEndBeforeStart(r.startDate, r.endDate);
-                    const rowPairEval = !isPlaceholderText(r.term)
-                      ? pairEvals.find((pe) => pe.term.trim() === r.term.trim())
-                      : undefined;
-                    const rowEvalOpen = expandedAdrEval === i && rowPairEval;
-                    return (
-                    <React.Fragment key={i}>
-                    <tr>
-                      <td data-label="이상반응명">
-                        <WrappedCellInput
-                          aria-label={`이상반응명 ${i + 1}`}
-                          className="cell-inp cell-inp-bold"
-                          placeholder="이상반응명 입력"
-                          value={isPlaceholderText(r.term) ? '' : r.term}
-                          onChange={(e) => {
-                            const v = e.target.value;
-                            onUpdateCase((p) => ({ ...p, adrRows: p.adrRows.map((x, idx) => (idx === i ? { ...x, term: v } : x)) }));
-                          }}
-                        />
-                        {r.meddra && (
-                          <div className="meddra-sub-code">{formatMeddraKoCode(r.term, r.meddra)}</div>
-                        )}
-                        {r.timeNote && (
-                          <div style={{ fontSize: 10, color: 'var(--ink-muted)' }}>{r.timeNote}</div>
-                        )}
-                        {rowPairEval && (
-                          <button
-                            type="button"
-                            className="adr-pair-eval-btn"
-                            aria-expanded={Boolean(rowEvalOpen)}
-                            title="이 반응의 쌍별 인과성 평가(WHO-UMC · 한국형 · Naranjo · CTCAE)를 펼칩니다"
-                            onClick={() => setExpandedAdrEval(expandedAdrEval === i ? null : i)}
-                          >
-                            <span>인과성 {shortWhoLabel(rowPairEval.who)} · Naranjo {shortNaranjoScore(rowPairEval.naranjo)} · {rowPairEval.sae}{rowPairEval.source === 'ai' ? ' · AI 추정, 확인 필요' : ''}{rowPairEval.gradeConflict ? ' · AI 상향 근거 불일치, 규칙 등급 유지' : ''}</span>
-                            <span aria-hidden="true">{rowEvalOpen ? '▴' : '▾'}</span>
-                          </button>
-                        )}
-                      </td>
-                      <td data-label="발현일">
-                        <input
-                          aria-label={`이상반응 발현일 ${i + 1}`}
-                          className={`date-mask-inp ${startInvalid ? 'date-invalid' : ''}`}
-                          inputMode="numeric"
-                          maxLength={10}
-                          placeholder="YYYY-MM-DD"
-                          value={r.startDate}
-                          onChange={(e) => {
-                            const v = formatDateDigits(e.target.value);
-                            onUpdateCase((p) => ({ ...p, adrRows: p.adrRows.map((x, idx) => (idx === i ? { ...x, startDate: v } : x)) }));
-                          }}
-                        />
-                        {startInvalid && <div className="date-err-msg">날짜 오류</div>}
-                      </td>
-                      <td data-label="종료일">
-                        <input
-                          aria-label={`이상반응 종료일 ${i + 1}`}
-                          className={`date-mask-inp ${endInvalid || rangeInvalid ? 'date-invalid' : ''}`}
-                          inputMode="numeric"
-                          maxLength={10}
-                          placeholder=""
-                          value={r.endDate}
-                          onChange={(e) => {
-                            const v = formatDateDigits(e.target.value);
-                            onUpdateCase((p) => ({ ...p, adrRows: p.adrRows.map((x, idx) => (idx === i ? { ...x, endDate: v } : x)) }));
-                          }}
-                        />
-                        {endInvalid ? (
-                          <div className="date-err-msg">날짜 오류</div>
-                        ) : rangeInvalid ? (
-                          <div className="date-err-msg">발현일 이전</div>
-                        ) : null}
-                      </td>
-                      <td data-label="회복여부(결과)">
-                        <WrappedCellSelect
-                          aria-label={`이상반응 회복여부 ${i + 1}`}
-                          className="cell-sel"
-                          value={r.outcome}
-                          onChange={(e) => {
-                            const v = e.target.value;
-                            onUpdateCase((p) => ({ ...p, adrRows: p.adrRows.map((x, idx) => (idx === i ? { ...x, outcome: v } : x)) }));
-                          }}
-                        >
-                          <option value="">선택 안 함</option>
-                          {KAERS_OUTCOMES.map((o) => <option key={o} value={o}>{o}</option>)}
-                        </WrappedCellSelect>
-                      </td>
-                      <td data-label="중대성">
-                        <WrappedCellSelect
-                          aria-label={`이상반응 중대성 ${i + 1}`}
-                          className="cell-sel"
-                          value={r.sae}
-                          onChange={(e) => {
-                            const v = e.target.value;
-                            onUpdateCase((p) => ({ ...p, adrRows: p.adrRows.map((x, idx) => (idx === i ? { ...x, sae: v } : x)) }));
-                          }}
-                        >
-                          <option value="">선택 안 함</option>
-                          {KAERS_SAE_OPTS.map((o) => <option key={o} value={o}>{o}</option>)}
-                        </WrappedCellSelect>
-                      </td>
-                      <td data-label="조치 · 처치">
-                        <WrappedCellInput
-                          aria-label={`이상반응 조치 ${i + 1}`}
-                          className="cell-inp"
-                          placeholder="조치 · 처치 입력"
-                          value={r.action}
-                          onChange={(e) => {
-                            const v = e.target.value;
-                            onUpdateCase((p) => ({ ...p, adrRows: p.adrRows.map((x, idx) => (idx === i ? { ...x, action: v } : x)) }));
-                          }}
-                        />
-                      </td>
-                      <td style={{ textAlign: 'center' }}>
-                        <button
-                          type="button"
-                          className="tbl-del-btn"
-                          aria-label={`이상반응 행 삭제 ${i + 1}`}
-                          onClick={() => onUpdateCase((p) => ({ ...p, adrRows: p.adrRows.filter((_, idx) => idx !== i) }))}
-                        >
-                          ×
-                        </button>
-                      </td>
-                    </tr>
-                    {rowEvalOpen && rowPairEval && (
-                      <tr className="adr-pair-eval-row">
-                        <td colSpan={7}>
-                          <div className="adr-pair-eval-body">
-                            <PairEvalGrid pe={rowPairEval} />
-                            <NaranjoItemList items={rowPairEval.naranjoItems} />
-                          </div>
-                        </td>
-                      </tr>
-                    )}
-                    </React.Fragment>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
+          <A4AdrTable curCase={curCase} onUpdateCase={onUpdateCase} pairEvals={pairEvals || []} expandedAdrEval={expandedAdrEval} setExpandedAdrEval={setExpandedAdrEval} />
         )}
 
         {/* 3. 상세내용 */}
@@ -1178,19 +933,27 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                 data-testid="ruby-inline-editor"
                 style={{ whiteSpace: 'pre-wrap' }}
                 onMouseDown={(e) => {
-                  a4PointerStartRef.current = { x: e.clientX, y: e.clientY };
+                  a4PointerStartRef.current = { x: e.clientX, y: e.clientY, dragged: false };
                 }}
-                onClick={(e) => {
+                onMouseMove={(e) => {
+                  const start = a4PointerStartRef.current;
+                  if (start && (e.buttons & 1) !== 0 && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4) {
+                    start.dragged = true;
+                  }
+                }}
+                onDoubleClick={(e) => {
                   if ((e.target as HTMLElement).closest('.hl-issue')) return;
                   const start = a4PointerStartRef.current;
                   a4PointerStartRef.current = null;
-                  // 드래그로 글자를 선택한 경우에는 편집 모드로 전환하지 않는다.
-                  if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4) return;
-                  const selection = window.getSelection();
-                  if (selection && !selection.isCollapsed && selection.toString().trim()) return;
+                  if (start) {
+                    if (start.dragged || Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4) return;
+                  } else {
+                    const selection = window.getSelection();
+                    if (selection && !selection.isCollapsed && selection.toString().trim()) return;
+                  }
                   beginDetailEdit();
                 }}
-                title="본문을 누르면 바로 수정할 수 있습니다"
+                title="본문을 더블클릭하거나 [본문 수정] 버튼으로 직접 수정할 수 있습니다"
               >
                 {buildRubySegments(displayedDetail, visibleFixes).map((seg, idx) => {
                   if (seg.kind === 'text') {
@@ -1215,7 +978,17 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                         >
                           ↶
                         </span>
-                        <span className="hl-base" title="클릭해서 직접 수정" onClick={(e) => { e.stopPropagation(); beginDetailEdit(fixEditOffset(fx)); }}>{seg.text}</span>
+                        <span
+                          className="hl-base"
+                          title="더블클릭해서 직접 수정"
+                          onClick={(e) => { e.stopPropagation(); }}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            beginDetailEdit(fixEditOffset(fx));
+                          }}
+                        >
+                          {seg.text}
+                        </span>
                       </span>
                     );
                   }
@@ -1245,8 +1018,12 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                       </span>
                       <span
                         className="hl-base"
-                        title="클릭해서 직접 수정"
+                        title={`${fx.sugg} 적용 (더블클릭으로 직접 수정)`}
                         onClick={(e) => {
+                          e.stopPropagation();
+                          onApplyFix?.(fx.id);
+                        }}
+                        onDoubleClick={(e) => {
                           e.stopPropagation();
                           beginDetailEdit(fixEditOffset(fx));
                         }}
@@ -1278,13 +1055,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                   <button
                     type="button"
                     className="btn-xs"
-                    onClick={() => {
-                      setRuleKind('style');
-                      setSuggestedCandidates([]);
-                      setSuggestNote('');
-                      setStylePreview(null);
-                      setStyleDrawerOpen((prev) => !prev);
-                    }}
+                    onClick={opinionStyle.togglePolishDrawer}
                   >
                     문장 다듬기
                   </button>
@@ -1295,342 +1066,18 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                 </button>
               </div>
             </div>
-            {manualEditDiff && !styleDrawerOpen && onApplyOpinionStyle && (
-              <div className="opinion-style-bar">
-                <span style={{ fontSize: 11.5, color: 'var(--ink-soft)' }}>
-                  고친 검토의견 표현을 규칙으로 남길 수 있습니다.
-                </span>
-                <button
-                  type="button"
-                  className="btn-xs primary"
-                  onClick={() => {
-                    const detCandidates = extractDeterministicRuleSuggestions(
-                      manualEditDiff.before,
-                      manualEditDiff.after,
-                    );
-                    const first = detCandidates[0];
-                    const initialRule =
-                      first?.rule || suggestEndingRuleFromDiff(manualEditDiff.before, manualEditDiff.after);
-                    const initialKind: SuggestedRuleKind = first?.kind ?? 'style';
-                    const check = validateStyleOnlyRewrite({
-                      beforeCase: curCase,
-                      beforeOpinion: manualEditDiff.before,
-                      afterOpinion: manualEditDiff.after,
-                      ruleText: initialRule,
-                    });
-                    setRuleKind(initialKind);
-                    setSuggestedCandidates(detCandidates);
-                    setSuggestNote('');
-                    if (initialKind === 'criteria' && activeProfile) {
-                      setStyleScope('profile');
-                    }
-                    setStyleRuleText(initialRule);
-                    setStylePreview({
-                      ok: true,
-                      beforeOpinion: manualEditDiff.before,
-                      afterOpinion: manualEditDiff.after,
-                      source: 'manual',
-                      check,
-                    });
-                    setStyleDrawerOpen(true);
-                  }}
-                >
-                  이 표현을 규칙으로 저장
-                </button>
-              </div>
-            )}
-            {canUndoOpinionStyle && onUndoOpinionStyle && (
-              <div className="opinion-style-bar">
-                <span style={{ fontSize: 11.5, color: 'var(--ink-soft)' }}>
-                  방금 적용한 표현과 규칙을 한 번에 되돌릴 수 있습니다.
-                </span>
-                <button type="button" className="btn-xs" onClick={onUndoOpinionStyle}>
-                  되돌리기
-                </button>
-              </div>
-            )}
-            {styleDrawerOpen && (
-              <section className="opinion-style-panel" aria-labelledby={`${opinionStyleId}-heading`}>
-                <h4 className="opinion-style-heading" id={`${opinionStyleId}-heading`}>문장 미리보기 · 규칙 저장</h4>
-                <p className="opinion-style-note">
-                  {ruleKind === 'criteria'
-                    ? '저장한 질문은 다음 리뷰에서 사용합니다.'
-                    : '검토의견의 문체, 어미, 분량을 조정합니다.'}
-                </p>
-                {suggestedCandidates.length > 0 && (
-                  <div className="rule-candidate-list" aria-label="추천 규칙 후보">
-                    {suggestedCandidates.map((cand) => (
-                      <button
-                        key={cand.id}
-                        type="button"
-                        className={`rule-candidate-chip${styleRuleText.trim() === cand.rule && ruleKind === cand.kind ? ' active' : ''}`}
-                        title={cand.rationale}
-                        onClick={() => {
-                          setRuleKind(cand.kind);
-                          setStyleRuleText(cand.rule);
-                          if (cand.kind === 'criteria' && activeProfile) {
-                            setStyleScope('profile');
-                          }
-                          if (stylePreview?.source === 'manual') {
-                            setStylePreview({
-                              ...stylePreview,
-                              check: validateStyleOnlyRewrite({
-                                beforeCase: curCase,
-                                beforeOpinion: stylePreview.beforeOpinion,
-                                afterOpinion: stylePreview.afterOpinion,
-                                ruleText: cand.rule,
-                              }),
-                            });
-                          }
-                        }}
-                      >
-                        <span className={`rule-kind-tag ${cand.kind}`}>
-                          {cand.kind === 'criteria' ? '평가 질문' : '표현'}
-                        </span>
-                        <span>{cand.rule}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {suggestNote && (
-                  <p className="opinion-style-note" style={{ color: 'var(--danger)' }}>
-                    {suggestNote}
-                  </p>
-                )}
-                <div className="opinion-style-row">
-                  <input
-                    type="text"
-                    className="field-inp"
-                    aria-label={ruleKind === 'criteria' ? '평가 확인 질문 내용' : '표현 규칙 내용'}
-                    placeholder={
-                      ruleKind === 'criteria'
-                        ? '예: 동시 중단 약물이 있으면 구분 가능 여부를 설명에 포함합니다.'
-                        : "예: 검토의견의 마지막 문장을 '평가합니다.'로 끝냅니다."
-                    }
-                    value={styleRuleText}
-                    onChange={(e) => {
-                      const nextVal = e.target.value;
-                      setStyleRuleText(nextVal);
-                      if (stylePreview?.source === 'manual') {
-                        setStylePreview({
-                          ...stylePreview,
-                          check: validateStyleOnlyRewrite({
-                            beforeCase: curCase,
-                            beforeOpinion: stylePreview.beforeOpinion,
-                            afterOpinion: stylePreview.afterOpinion,
-                            ruleText: nextVal,
-                          }),
-                        });
-                      } else if (stylePreview) {
-                        setStylePreview(null);
-                      }
-                    }}
-                  />
-                </div>
-                <div className="opinion-style-scopes" role="radiogroup" aria-label="규칙 종류">
-                  {(
-                    [
-                      ['style', '표현 규칙'],
-                      ['criteria', '평가 확인 질문'],
-                    ] as const
-                  ).map(([val, label]) => (
-                    <label key={val} className="opinion-style-scope-opt">
-                      <input
-                        type="radio"
-                        name={`opinionRuleKind_${curCase.id}`}
-                        value={val}
-                        checked={ruleKind === val}
-                        onChange={() => {
-                          setRuleKind(val);
-                          if (val === 'criteria' && styleScope === 'case') {
-                            setStyleScope(activeProfile ? 'profile' : 'global');
-                          }
-                        }}
-                      />
-                      <span>{label}</span>
-                    </label>
-                  ))}
-                </div>
-                <fieldset className="opinion-style-storage" aria-describedby={`${opinionStyleId}-scope-help`}>
-                  <legend>저장 범위</legend>
-                  <div className="opinion-style-scopes">
-                    {(
-                      [
-                        ['case', '이 보고서', ruleKind === 'criteria', '평가 확인 질문은 평가 방식이나 공통 작성 규칙에 저장할 수 있습니다.'],
-                        ['profile', '현재 평가 방식', !activeProfile, '사용자 정의 평가 방식을 선택하면 이 범위에 저장할 수 있습니다.'],
-                        ['global', '공통 작성 규칙', false, ''],
-                      ] as const
-                    ).map(([val, label, disabled, disabledReason]) => (
-                      <label
-                        key={val}
-                        className={`opinion-style-scope-opt${disabled ? ' disabled' : ''}`}
-                        title={disabled ? disabledReason : undefined}
-                      >
-                        <input
-                          type="radio"
-                          name={`opinionStyleScope_${curCase.id}`}
-                          value={val}
-                          checked={effectiveStyleScope === val}
-                          disabled={disabled}
-                          onChange={() => setStyleScope(val)}
-                        />
-                        <span>{label}</span>
-                      </label>
-                    ))}
-                  </div>
-                  <p className="opinion-style-note" id={`${opinionStyleId}-scope-help`}>
-                    {OPINION_STYLE_SCOPE_DESCRIPTIONS[effectiveStyleScope]}
-                  </p>
-                </fieldset>
-                <div className="opinion-style-actions">
-                  <button
-                    type="button"
-                    className="btn-xs"
-                    disabled={opinionStyleBusy || ruleSuggestBusy || !styleRuleText.trim() || !curCase.opinion.trim() || !onPreviewOpinionStyle}
-                    onClick={async () => {
-                      if (!onPreviewOpinionStyle) return;
-                      const baseText =
-                        stylePreview?.source === 'manual' && manualEditDiff
-                          ? manualEditDiff.before
-                          : curCase.opinion;
-                      const preview = await onPreviewOpinionStyle(styleRuleText, baseText);
-                      setStylePreview(preview);
-                    }}
-                  >
-                    {opinionStyleBusy ? '미리보기 생성 중…' : '미리보기'}
-                  </button>
-                  {manualEditDiff && onSuggestRulesFromDiff && (
-                    <button
-                      type="button"
-                      className="btn-xs"
-                      disabled={opinionStyleBusy || ruleSuggestBusy}
-                      onClick={async () => {
-                        setSuggestNote('');
-                        const res = await onSuggestRulesFromDiff(
-                          manualEditDiff.before,
-                          manualEditDiff.after,
-                        );
-                        if (res.error) setSuggestNote(res.error);
-                        if (res.candidates.length > 0) {
-                          const det = extractDeterministicRuleSuggestions(
-                            manualEditDiff.before,
-                            manualEditDiff.after,
-                          );
-                          const merged = [...res.candidates, ...det];
-                          const seen = new Set<string>();
-                          const deduped = merged.filter((item) => {
-                            const key = `${item.kind}::${item.rule.toLowerCase()}`;
-                            if (seen.has(key)) return false;
-                            seen.add(key);
-                            return true;
-                          });
-                          setSuggestedCandidates(deduped);
-                          const preferred = res.candidates[0];
-                          setRuleKind(preferred.kind);
-                          setStyleRuleText(preferred.rule);
-                          if (preferred.kind === 'criteria' && activeProfile) {
-                            setStyleScope('profile');
-                          }
-                        }
-                      }}
-                    >
-                      {ruleSuggestBusy ? '후보 추출 중…' : 'AI로 규칙 후보 제안'}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="btn-xs primary"
-                    disabled={
-                      opinionStyleBusy ||
-                      ruleSuggestBusy ||
-                      !stylePreview ||
-                      !stylePreview.check.ok ||
-                      !onApplyOpinionStyle
-                    }
-                    onClick={() => {
-                      if (!stylePreview || !onApplyOpinionStyle) return;
-                      onApplyOpinionStyle({
-                        nextOpinion: stylePreview.afterOpinion,
-                        prevOpinion: stylePreview.beforeOpinion,
-                        ruleText: styleRuleText,
-                        scope: effectiveStyleScope,
-                        ruleKind,
-                        check: stylePreview.check,
-                      });
-                      setStyleDrawerOpen(false);
-                      setStylePreview(null);
-                      setManualEditDiff(null);
-                      setSuggestedCandidates([]);
-                      setSuggestNote('');
-                      setRuleKind('style');
-                    }}
-                  >
-                    {styleRuleText.trim() ? '문장 적용 및 규칙 저장' : '문장 적용'}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-xs"
-                    onClick={() => {
-                      setStyleDrawerOpen(false);
-                      setStylePreview(null);
-                      setSuggestedCandidates([]);
-                      setSuggestNote('');
-                      setRuleKind('style');
-                    }}
-                  >
-                    닫기
-                  </button>
-                </div>
-                {!stylePreview && (
-                  <p className="opinion-style-note">
-                    [미리보기]를 먼저 눌러 변경 후 문장을 확인해야 [문장 적용 및 규칙 저장]이 활성화됩니다.
-                  </p>
-                )}
-                {stylePreview && !stylePreview.check.ok && (
-                  <p className="opinion-style-note" style={{ color: 'var(--red)' }}>
-                    {stylePreview.check.violations?.[0] || '변경 후 문장이 안전성 검사를 통과하지 못해 적용할 수 없습니다.'}
-                  </p>
-                )}
-                {stylePreview && (
-                  <div className="opinion-style-diff">
-                    <div className="opinion-style-diff-col">
-                      <div className="opinion-style-diff-head">
-                        <strong>변경 전</strong>
-                        <span>
-                          {stylePreview.check.metrics.beforeSentences}문장 · {stylePreview.check.metrics.beforeChars}자
-                        </span>
-                      </div>
-                      <p>{stylePreview.beforeOpinion}</p>
-                    </div>
-                    <div className="opinion-style-diff-col">
-                      <div className="opinion-style-diff-head">
-                        <strong>변경 후</strong>
-                        <span>
-                          {stylePreview.check.metrics.afterSentences}문장 · {stylePreview.check.metrics.afterChars}자
-                        </span>
-                      </div>
-                      <p>{stylePreview.afterOpinion}</p>
-                    </div>
-                    <div
-                      role="status"
-                      className={`opinion-style-status ${stylePreview.check.ok ? 'ok' : 'err'}`}
-                    >
-                      {stylePreview.check.ok ? (
-                        <>
-                          사실·약물별 등급·불확실성 유지 확인됨
-                          {stylePreview.check.warnings.length > 0 && (
-                            <span> ({stylePreview.check.warnings.join(' · ')})</span>
-                          )}
-                          {stylePreview.error && <span> · {stylePreview.error}</span>}
-                        </>
-                      ) : (
-                        <>적용 차단: {stylePreview.check.violations.join(' / ')}</>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </section>
-            )}
+            <A4OpinionStyleEditor
+              drawer={opinionStyle}
+              curCase={curCase}
+              activeProfile={activeProfile}
+              opinionStyleBusy={opinionStyleBusy}
+              ruleSuggestBusy={ruleSuggestBusy}
+              canUndoOpinionStyle={canUndoOpinionStyle}
+              onPreviewOpinionStyle={onPreviewOpinionStyle}
+              onSuggestRulesFromDiff={onSuggestRulesFromDiff}
+              onApplyOpinionStyle={onApplyOpinionStyle}
+              onUndoOpinionStyle={onUndoOpinionStyle}
+            />
             <div
               ref={opinionRef}
               data-testid="opinion-editor"
@@ -1649,7 +1096,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                   const beforeText = opinionFocusSnapshotRef.current || curCase.opinion;
                   onUpdateCase((p) => ({ ...p, opinion: txt, customOpinionEdited: true }), true);
                   if (beforeText.trim() && txt.trim()) {
-                    setManualEditDiff({ before: beforeText, after: txt });
+                    opinionStyle.setManualEditDiff({ before: beforeText, after: txt });
                   }
                 }
               }}
@@ -1659,401 +1106,11 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
 
         {/* 5. 의심의약품 */}
         {reportConfig.sections.suspect && (
-          <div className="a4-sec a4-sec-kaers" data-asec="suspect" data-testid="sec-suspect">
-            <div className="a4-sec-head">
-              <div className="a4-sec-title">5. 의심의약품</div>
-              <div className="a4-sec-tools">
-                <button
-                  type="button"
-                  className="btn-xs"
-                  onClick={() =>
-                    onUpdateCase((p) => ({
-                      ...p,
-                      suspectRows: [
-                        ...p.suspectRows,
-                        { drug: '', kpicQuery: '', dose: '', doseNote: '', freq: '1', interval: '1', startDate: '', endDate: '', indication: '', meddraCode: '', action: '투여중지', rechallenge: '재투여하지 않음', lot: '' },
-                      ],
-                    }))
-                  }
-                >
-                  + 의심약 추가
-                </button>
-              </div>
-            </div>
-            <div className="tbl-scroll drug-table-container">
-              <table className="a4-tight-tbl drug-table" style={{ minWidth: 640 }}>
-                <thead>
-                  <tr>
-                    <th style={{ width: '17%' }}>의심의약품 (함량·경로)</th>
-                    <th style={{ width: 52, textAlign: 'center' }} title="함량 또는 1회 투여량">용량</th>
-                    <th style={{ width: 38, textAlign: 'center' }} title="1일 투여 횟수">횟수</th>
-                    <th style={{ width: 46, textAlign: 'center' }} title="일 단위 간격 (1일 2회 → 0.5)">투여간격</th>
-                    <th style={{ width: 86 }}>시작일</th>
-                    <th style={{ width: 86 }}>종료일</th>
-                    <th style={{ width: '13%' }}>투여 목적</th>
-                    <th style={{ width: '16%', minWidth: 108 }}>투여 조치</th>
-                    <th style={{ width: '15%' }}>재투여 여부</th>
-                    <th style={{ width: 20 }} />
-                  </tr>
-                </thead>
-                <tbody>
-                  {curCase.suspectRows.length === 0 && (
-                    <tr><td colSpan={10} style={{ color: 'var(--ink-muted)', textAlign: 'center' }}>없음</td></tr>
-                  )}
-                  {curCase.suspectRows.map((r, i) => {
-                    const startInvalid = r.startDate.trim().length > 0 && !isValidDrugDate(r.startDate);
-                    const endInvalid = r.endDate.trim().length > 0 && !isValidDrugDate(r.endDate);
-                    const rangeInvalid = isEndBeforeStart(r.startDate, r.endDate);
-                    const kpicTarget = !isPlaceholderText(r.kpicQuery || r.drug) ? (r.kpicQuery || r.drug).trim() : '';
-                    return (
-                    <tr key={i}>
-                      <td data-label="의심의약품 (함량·경로)">
-                        <WrappedCellInput
-
-                          aria-label={`의심약명 ${i + 1}`}
-                          className="cell-inp cell-inp-bold"
-                          placeholder="의심약명 입력"
-                          value={isPlaceholderText(r.drug) ? '' : r.drug}
-                          onChange={(e) => {
-                            const v = e.target.value;
-                            onUpdateCase((p) => ({
-                              ...p,
-                              suspectRows: p.suspectRows.map((x, idx) =>
-                                idx === i ? { ...x, drug: v, kpicQuery: v.split(/[(\s]/)[0] } : x
-                              ),
-                            }));
-                          }}
-                        />
-                        {kpicTarget && (
-                          <a className="drug-kpic-link" href={kpicUrl(kpicTarget)} target="_blank" rel="noopener noreferrer">
-                            약학정보원 ↗
-                          </a>
-                        )}
-                      </td>
-                      <td data-label="용량">
-                        <WrappedCellInput
-
-                          aria-label={`의심약 용량 ${i + 1}`}
-                          className="cell-inp cell-inp-num"
-                          placeholder="용량"
-                          value={r.dose}
-                          onChange={(e) => {
-                            const v = e.target.value;
-                            onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.map((x, idx) => (idx === i ? { ...x, dose: v } : x)) }));
-                          }}
-                        />
-                        {r.doseNote && <div className="dose-sub">({r.doseNote})</div>}
-                      </td>
-                      <td data-label="횟수">
-                        <WrappedCellInput
-
-                          aria-label={`의심약 횟수 ${i + 1}`}
-                          className="cell-inp cell-inp-num"
-                          value={r.freq}
-                          onChange={(e) => {
-                            const v = e.target.value;
-                            onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.map((x, idx) => (idx === i ? { ...x, freq: v } : x)) }));
-                          }}
-                        />
-                      </td>
-                      <td data-label="투여간격">
-                        <WrappedCellInput
-
-                          aria-label={`의심약 투여간격 ${i + 1}`}
-                          className="cell-inp cell-inp-num"
-                          value={r.interval}
-                          onChange={(e) => {
-                            const v = e.target.value;
-                            onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.map((x, idx) => (idx === i ? { ...x, interval: v } : x)) }));
-                          }}
-                        />
-                      </td>
-                      <td data-label="시작일">
-                        <input
-                          aria-label={`의심약 시작일 ${i + 1}`}
-                          className={`date-mask-inp ${startInvalid ? 'date-invalid' : ''}`}
-                          inputMode="numeric"
-                          maxLength={10}
-                          placeholder="YYYY-MM-DD"
-                          value={r.startDate}
-                          onChange={(e) => {
-                            const v = formatDateDigits(e.target.value);
-                            onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.map((x, idx) => (idx === i ? { ...x, startDate: v } : x)) }));
-                          }}
-                        />
-                        {startInvalid && <div className="date-err-msg">날짜 오류</div>}
-                      </td>
-                      <td data-label="종료일">
-                        <input
-                          aria-label={`의심약 종료일 ${i + 1}`}
-                          className={`date-mask-inp ${endInvalid || rangeInvalid ? 'date-invalid' : ''}`}
-                          inputMode="numeric"
-                          maxLength={10}
-                          placeholder=""
-                          value={r.endDate}
-                          onChange={(e) => {
-                            const v = formatDateDigits(e.target.value);
-                            onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.map((x, idx) => (idx === i ? { ...x, endDate: v } : x)) }));
-                          }}
-                        />
-                        {endInvalid ? (
-                          <div className="date-err-msg">날짜 오류</div>
-                        ) : rangeInvalid ? (
-                          <div className="date-err-msg">시작일 이전</div>
-                        ) : null}
-                      </td>
-                      <td data-label="투여 목적">
-                        <WrappedCellInput
-
-                          aria-label={`의심약 투여 목적 ${i + 1}`}
-                          className="cell-inp cell-inp-bold"
-                          placeholder="투여 목적 입력"
-                          value={isPlaceholderText(r.indication) ? '' : r.indication}
-                          onChange={(e) => {
-                            const v = e.target.value;
-                            onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.map((x, idx) => (idx === i ? { ...x, indication: v } : x)) }));
-                          }}
-                        />
-                        {r.meddraCode && (
-                          <div className="meddra-sub-code">{formatMeddraKoCode(r.indication, r.meddraCode)}</div>
-                        )}
-                      </td>
-                      <td data-label="투여 조치">
-                        <WrappedCellSelect
-                          aria-label={`의심약 투여 조치 ${i}`}
-                          className="cell-sel"
-                          value={r.action}
-                          onChange={(e) => {
-                            const v = e.target.value;
-                            onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.map((x, idx) => (idx === i ? { ...x, action: v } : x)) }));
-                          }}
-                        >
-                          {KAERS_DRUG_ACTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
-                        </WrappedCellSelect>
-                      </td>
-                      <td data-label="재투여 여부">
-                        <WrappedCellSelect
-                          aria-label={`의심약 재투여 여부 ${i}`}
-                          className="cell-sel"
-                          value={r.rechallenge}
-                          onChange={(e) => {
-                            const v = e.target.value;
-                            onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.map((x, idx) => (idx === i ? { ...x, rechallenge: v } : x)) }));
-                          }}
-                        >
-                          {KAERS_RECHALLENGE_OPTS.map((o) => <option key={o} value={o}>{o}</option>)}
-                        </WrappedCellSelect>
-                      </td>
-                      <td style={{ textAlign: 'center' }}>
-                        <button type="button" className="tbl-del-btn" aria-label={`의심약 행 삭제 ${i + 1}`} onClick={() => onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.filter((_, idx) => idx !== i) }))}>×</button>
-                      </td>
-                    </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
+          <A4SuspectTable curCase={curCase} onUpdateCase={onUpdateCase} />
         )}
 
-        {/* 6. 병용의약품 */}
         {reportConfig.sections.concom && (
-          <div className="a4-sec a4-sec-kaers" data-asec="concom">
-            <div className="a4-sec-head">
-              <div className="a4-sec-title">6. 병용의약품</div>
-              <div className="a4-sec-tools">
-                <button
-                  type="button"
-                  className="btn-xs"
-                  onClick={() =>
-                    onUpdateCase((p) => ({
-                      ...p,
-                      concomRows: [
-                        ...p.concomRows,
-                        { drug: '', kpicQuery: '', dose: '', doseNote: '', freq: '1', interval: '1', startDate: '', endDate: '', indication: '', meddraCode: '', action: '용량변경없음', note: '' },
-                      ],
-                    }))
-                  }
-                >
-                  + 병용약 추가
-                </button>
-              </div>
-            </div>
-            <div className="tbl-scroll drug-table-container">
-              <table className="a4-tight-tbl drug-table concom-table" style={{ minWidth: 900 }}>
-                <thead>
-                  <tr>
-                    <th style={{ width: '17%' }}>병용의약품 (함량·경로)</th>
-                    <th style={{ width: 52, textAlign: 'center' }} title="함량 또는 1회 투여량">용량</th>
-                    <th style={{ width: 38, textAlign: 'center' }} title="1일 투여 횟수">횟수</th>
-                    <th style={{ width: 46, textAlign: 'center' }} title="일 단위 간격 (1일 2회 → 0.5)">투여간격</th>
-                    <th style={{ width: 86 }}>시작일</th>
-                    <th style={{ width: 86 }}>종료일</th>
-                    <th style={{ width: '13%' }}>투여 목적</th>
-                    <th style={{ width: '16%', minWidth: 108 }}>투여 조치</th>
-                    <th style={{ minWidth: 160 }}>비고 (감별 사유)</th>
-                    <th style={{ width: 20 }} />
-                  </tr>
-                </thead>
-                <tbody>
-                  {curCase.concomRows.length === 0 ? (
-                    <tr><td colSpan={10} style={{ color: 'var(--ink-muted)', textAlign: 'center' }}>없음</td></tr>
-                  ) : (
-                    curCase.concomRows.map((r, i) => {
-                      const startInvalid = r.startDate.trim().length > 0 && !isValidDrugDate(r.startDate);
-                      const endInvalid = r.endDate.trim().length > 0 && !isValidDrugDate(r.endDate);
-                      const rangeInvalid = isEndBeforeStart(r.startDate, r.endDate);
-                      const kpicTarget = !isPlaceholderText(r.kpicQuery || r.drug) ? (r.kpicQuery || r.drug).trim() : '';
-                      return (
-                      <tr key={i}>
-                        <td data-label="병용의약품 (함량·경로)">
-                          <WrappedCellInput
-
-                            aria-label={`병용약명 ${i + 1}`}
-                            className="cell-inp cell-inp-bold"
-                            placeholder="병용약명 입력"
-                            value={isPlaceholderText(r.drug) ? '' : r.drug}
-                            onChange={(e) => {
-                              const v = e.target.value;
-                              onUpdateCase((p) => ({
-                                ...p,
-                                concomRows: p.concomRows.map((x, idx) =>
-                                  idx === i ? { ...x, drug: v, kpicQuery: v.split(/[(\s]/)[0] } : x
-                                ),
-                              }));
-                            }}
-                          />
-                          {kpicTarget && (
-                            <a className="drug-kpic-link" href={kpicUrl(kpicTarget)} target="_blank" rel="noopener noreferrer">
-                              약학정보원 ↗
-                            </a>
-                          )}
-                        </td>
-                        <td data-label="용량">
-                          <WrappedCellInput
-
-                            aria-label={`병용약 용량 ${i + 1}`}
-                            className="cell-inp cell-inp-num"
-                            placeholder="용량"
-                            value={r.dose}
-                            onChange={(e) => {
-                              const v = e.target.value;
-                              onUpdateCase((p) => ({ ...p, concomRows: p.concomRows.map((x, idx) => (idx === i ? { ...x, dose: v } : x)) }));
-                            }}
-                          />
-                          {r.doseNote && <div className="dose-sub">({r.doseNote})</div>}
-                        </td>
-                        <td data-label="횟수">
-                          <WrappedCellInput
-
-                            aria-label={`병용약 횟수 ${i + 1}`}
-                            className="cell-inp cell-inp-num"
-                            value={r.freq}
-                            onChange={(e) => {
-                              const v = e.target.value;
-                              onUpdateCase((p) => ({ ...p, concomRows: p.concomRows.map((x, idx) => (idx === i ? { ...x, freq: v } : x)) }));
-                            }}
-                          />
-                        </td>
-                        <td data-label="투여간격">
-                          <WrappedCellInput
-
-                            aria-label={`병용약 투여간격 ${i + 1}`}
-                            className="cell-inp cell-inp-num"
-                            value={r.interval}
-                            onChange={(e) => {
-                              const v = e.target.value;
-                              onUpdateCase((p) => ({ ...p, concomRows: p.concomRows.map((x, idx) => (idx === i ? { ...x, interval: v } : x)) }));
-                            }}
-                          />
-                        </td>
-                        <td data-label="시작일">
-                          <input
-                            aria-label={`병용약 시작일 ${i + 1}`}
-                            className={`date-mask-inp ${startInvalid ? 'date-invalid' : ''}`}
-                            inputMode="numeric"
-                            maxLength={10}
-                            placeholder="YYYY-MM-DD"
-                            value={r.startDate}
-                            onChange={(e) => {
-                              const v = formatDateDigits(e.target.value);
-                              onUpdateCase((p) => ({ ...p, concomRows: p.concomRows.map((x, idx) => (idx === i ? { ...x, startDate: v } : x)) }));
-                            }}
-                          />
-                          {startInvalid && <div className="date-err-msg">날짜 오류</div>}
-                        </td>
-                        <td data-label="종료일">
-                          <input
-                            aria-label={`병용약 종료일 ${i + 1}`}
-                            className={`date-mask-inp ${endInvalid || rangeInvalid ? 'date-invalid' : ''}`}
-                            inputMode="numeric"
-                            maxLength={10}
-                            placeholder=""
-                            value={r.endDate}
-                            onChange={(e) => {
-                              const v = formatDateDigits(e.target.value);
-                              onUpdateCase((p) => ({ ...p, concomRows: p.concomRows.map((x, idx) => (idx === i ? { ...x, endDate: v } : x)) }));
-                            }}
-                          />
-                          {endInvalid ? (
-                            <div className="date-err-msg">날짜 오류</div>
-                          ) : rangeInvalid ? (
-                            <div className="date-err-msg">시작일 이전</div>
-                          ) : null}
-                        </td>
-                        <td data-label="투여 목적">
-                          <WrappedCellInput
-
-                            aria-label={`병용약 투여 목적 ${i + 1}`}
-                            className="cell-inp cell-inp-bold"
-                            placeholder="투여 목적 입력"
-                            value={isPlaceholderText(r.indication) ? '' : r.indication}
-                            onChange={(e) => {
-                              const v = e.target.value;
-                              onUpdateCase((p) => ({ ...p, concomRows: p.concomRows.map((x, idx) => (idx === i ? { ...x, indication: v } : x)) }));
-                            }}
-                          />
-                          {r.meddraCode && (
-                            <div className="meddra-sub-code">{formatMeddraKoCode(r.indication, r.meddraCode)}</div>
-                          )}
-                        </td>
-                        <td data-label="투여 조치">
-                          <WrappedCellSelect
-                            aria-label={`병용약 투여 조치 ${i + 1}`}
-                            className="cell-sel"
-                            value={r.action}
-                            onChange={(e) => {
-                              const v = e.target.value;
-                              onUpdateCase((p) => ({ ...p, concomRows: p.concomRows.map((x, idx) => (idx === i ? { ...x, action: v } : x)) }));
-                            }}
-                          >
-                            {KAERS_DRUG_ACTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
-                          </WrappedCellSelect>
-                        </td>
-                        <td data-label="비고 (감별 사유)">
-                          <WrappedCellInput
-
-                            aria-label={`병용약 비고 ${i + 1}`}
-                            className="cell-inp"
-                            placeholder="감별 사유 입력"
-                            value={r.note}
-                            onChange={(e) => {
-                              const v = e.target.value;
-                              onUpdateCase((p) => ({ ...p, concomRows: p.concomRows.map((x, idx) => (idx === i ? { ...x, note: v } : x)) }));
-                            }}
-                          />
-                        </td>
-                        <td style={{ textAlign: 'center' }}>
-                          <button type="button" className="tbl-del-btn" aria-label={`병용약 행 삭제 ${i + 1}`} onClick={() => onUpdateCase((p) => ({ ...p, concomRows: p.concomRows.filter((_, idx) => idx !== i) }))}>×</button>
-                        </td>
-                      </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
+          <A4ConcomTable curCase={curCase} onUpdateCase={onUpdateCase} />
         )}
 
         {/* 7. 참고 문헌 */}

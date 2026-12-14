@@ -1,8 +1,8 @@
 import type { AdrCase, ChatScope, PathBCase, ReasoningEffort, ReportConfig, UserRefItem } from '../types/adr';
 import { deriveSaeStatus } from '../constants/ctcaeGuideline';
-import { hasExplicitEdgeQuestion, isMeddraLookupRequest, looksLikeLongClinicalPaste } from './chatActions';
+import { hasExplicitEdgeQuestion, isMeddraLookupRequest, looksLikeLongClinicalPaste } from '../domain/chatActions';
 import { buildDeterministicTemporalFacts } from './clinicalInvariants';
-import { deriveClinicalFacts, hasExplicitRecoveryEvidence } from './evalChecklist';
+import { deriveClinicalFacts, hasExplicitRecoveryEvidence } from '../domain/evalChecklist';
 import { getActiveEvaluationProfile } from './reportConfig';
 
 export const MAX_PROMPT_DETAIL_CHARS = 12000;

@@ -6,10 +6,10 @@ import {
   collectCaseDateAndFieldWarnings,
   isEndBeforeStart,
   isValidDrugDate,
-} from '../utils/adrUpdate';
+} from '../domain/adrUpdate';
 import { isAfterToday, deriveDateGapQuestions } from '../utils/dateGaps';
 import { formatDateDigits } from '../utils/ruleEngine';
-import { resolveLocalChatAction } from '../utils/chatActions';
+import { resolveLocalChatAction } from '../domain/chatActions';
 import { buildReportSystemPrompt } from '../utils/chatPrompt';
 import {
   markClarificationNotApplicable,

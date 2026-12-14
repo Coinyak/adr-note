@@ -1,5 +1,5 @@
 import type { ChatMessage, ChatThread } from '../types/adr';
-import { messagesBeforeEditedRequest } from '../utils/chatActions';
+import { messagesBeforeEditedRequest } from '../domain/chatActions';
 
 export type ChatHistoryPlan =
   | { kind: 'invalid-edit' }

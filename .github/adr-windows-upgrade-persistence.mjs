@@ -24,6 +24,7 @@ try {
   const page = context.pages()[0] ?? await context.waitForEvent('page', { timeout: 20000 });
   page.setDefaultTimeout(15000);
   await page.getByTestId('home-new-doc').waitFor();
+  await page.locator('#arrival').waitFor({ state: 'hidden', timeout: 10000 }).catch(() => {});
   if (phase === 'seed') {
     await page.getByTestId('onboarding-wizard').getByRole('button', { name: '건너뛰기', exact: true }).click();
     await page.getByTestId('home-new-doc').click();

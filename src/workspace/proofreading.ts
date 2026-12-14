@@ -1,6 +1,6 @@
 import type { AdrCase } from '../types/adr';
 import { deriveDateGapQuestions, mergeClarificationQuestions } from './clarification';
-import { buildFixSuggestionsFromDiff, buildStructuredProposals, detectDrugVariantMismatchQuestions, detectLocalStyleAndTypoFixes, type ParseAdrUpdateResult } from '../utils/adrUpdate';
+import { buildFixSuggestionsFromDiff, buildStructuredProposals, detectDrugVariantMismatchQuestions, detectLocalStyleAndTypoFixes, type ParseAdrUpdateResult } from '../domain/adrUpdate';
 import { getTodayIsoLocal } from '../utils/dateValidation';
 
 export function buildLocalProofreading(source: string, snapshot: AdrCase, dictionary: string[], todayIso: string = getTodayIsoLocal()) {

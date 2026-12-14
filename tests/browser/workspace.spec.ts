@@ -4,6 +4,14 @@ import { createBlankCase } from '../../src/data/seedCases';
 const original = '합성 사례: 가상약 A 투여 후 약물 보류. 추적보고 확인.';
 const corrected = original.replace('추적보고', '추적 보고');
 
+async function dismissIntro(page: Page) {
+  const arrival = page.locator('#arrival');
+  if (await arrival.isVisible().catch(() => false)) {
+    await arrival.click({ timeout: 2000 }).catch(() => {});
+  }
+  await expect(arrival).toBeHidden();
+}
+
 // Intercept only the web fallback at the Tauri bridge; never call an AI or clinical service.
 async function prepare(page: Page) {
   const unexpected: string[] = [];
@@ -17,14 +25,18 @@ async function prepare(page: Page) {
       unexpected.push(url.href);
       return route.abort();
     }
-    if (url.pathname.endsWith('/src/services/tauriBridge.ts')) {
+    if (url.pathname.includes('/src/services/tauri/ai.ts') || url.pathname.includes('/src/services/tauri/save.ts')) {
       const response = await route.fetch();
       let body = await response.text();
       const marker = 'if (!isTauriEnv()) return { ok: false, offlinePreview: true };';
-      const loadMarker = 'if (!isTauriEnv()) return null;\n  return tauriInvoke("load_cases_cmd");';
-      const saveMarker = 'export async function saveCaseSafe(id, title, updatedAt, payloadJson) {\n  if (!isTauriEnv()) return;';
-      if (!body.includes(marker) || !body.includes(loadMarker) || !body.includes(saveMarker)) {
+      const isAi = url.pathname.includes('/src/services/tauri/ai.ts');
+      const loadMarker = /if \(!isTauriEnv\(\)\) return null;\s*\n\s*return tauriInvoke(?:<[^>]*>)?\(['"]load_cases_cmd['"]\);/;
+      const saveMarker = /export async function saveCaseSafe\([^)]*\)\s*\{\s*\n\s*if \(!isTauriEnv\(\)\) return;/;
+      if (isAi && !body.includes(marker)) {
         throw new Error('Tauri bridge fallback changed; update the synthetic boundary fixture');
+      }
+      if (!isAi && (!loadMarker.test(body) || !saveMarker.test(body))) {
+        throw new Error('Tauri save fallback changed; update the synthetic boundary fixture');
       }
       const replacement = `if (!isTauriEnv()) {
         const longTextRule = /adr-rule-extraction|긴 글/.test(params.systemPrompt || '');
@@ -62,7 +74,9 @@ async function prepare(page: Page) {
       return tauriInvoke("load_cases_cmd");`;
       const saveReplacement = `export async function saveCaseSafe(id, title, updatedAt, payloadJson) {
   if (!isTauriEnv()) { window.localStorage.setItem('adr_browser_case_' + id, payloadJson); return; }`;
-      body = body.replace(marker, replacement).replace(loadMarker, loadReplacement).replace(saveMarker, saveReplacement);
+      body = isAi
+        ? body.replace(marker, replacement)
+        : body.replace(loadMarker, loadReplacement).replace(saveMarker, saveReplacement);
       return route.fulfill({ response, body });
     }
     return route.continue();
@@ -75,6 +89,7 @@ async function prepare(page: Page) {
   });
   await page.goto('/');
   await expect(page.getByTestId('home-new-doc')).toBeVisible();
+  await dismissIntro(page);
   return unexpected;
 }
 
@@ -84,6 +99,7 @@ async function seedSyntheticCase(page: Page, payload: ReturnType<typeof createBl
   }, payload);
   await page.reload();
   await expect(page.getByTestId('home-library')).toBeVisible();
+  await dismissIntro(page);
   await page.locator('.doc-card').filter({ hasText: payload.title }).locator('.doc-card-open').click();
 }
 
@@ -108,6 +124,11 @@ test('write, preview and apply one suggestion; review preserves both versions', 
   const inline = page.getByTestId('ruby-inline-editor');
   await expect(inline.getByRole('button', { name: '추적 보고 적용' })).toBeVisible();
   await expect(editor).toHaveText(original);
+  await inline.dblclick({ position: { x: 14, y: 12 } });
+  await expect(editor).toBeVisible();
+  await expect(editor).toBeFocused();
+  await editor.blur();
+  await expect(inline).toBeVisible();
   await page.screenshot({ path: info.outputPath('proofreading-preview.png') });
   await inline.getByRole('button', { name: '추적 보고 적용' }).click();
   await expect(editor).toHaveText(corrected);
@@ -225,6 +246,7 @@ test('saved synthetic document reopens after a reload', async ({ page }, info) =
   await page.screenshot({ path: info.outputPath('save-before-reload.png') });
   await page.reload();
   await expect(page.getByTestId('home-library')).toBeVisible();
+  await dismissIntro(page);
   const card = page.locator('.doc-card').filter({ hasText: text });
   await expect(card).toBeVisible();
   await card.locator('.doc-card-open').click();
@@ -659,6 +681,7 @@ test('new global rules keep same-scope clauses and drop current-patient clauses'
       });
       await page.reload();
       await expect(page.getByTestId('home-new-doc')).toBeVisible();
+      await dismissIntro(page);
     }
 
     await page.getByTestId('home-new-doc').click();
@@ -710,4 +733,251 @@ test('one-time style requests leave common rules unchanged', async ({ page }, in
   ]);
   expect(unexpected).toEqual([]);
   await page.screenshot({ path: info.outputPath('one-time-style-rules-chat.png') });
+});
+
+test('H17 glass UI, swapped home preview, anchored picker, toggle, dock capsule, and 920x680 bounds', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const unexpected = await prepare(page);
+
+  const syntheticHomeCaseA = {
+    ...createBlankCase(),
+    id: 'h17_case_a',
+    isBlank: false,
+    title: '합성 약물 A 발진 추적 보고',
+    dept: '알레르기내과',
+    suspectedDrug: '합성약 A 500mg PO',
+    lastStep: 2 as const,
+    dateSort: '2026-12-13',
+    dateBadge: '12/13',
+    detail: '가상약 A 500mg 투여 3일 후 전신 홍반성 발진이 발생하여 투여를 중단하였고, 보존적 처치 후 5일 이내 호전되었습니다. 재투여는 시행하지 않았으며 병용약 변화는 없었습니다.',
+    suspectRows: [{
+      drug: '합성약 A 500mg PO',
+      kpicQuery: '합성약A',
+      dose: '500',
+      doseNote: '500mg',
+      freq: '1',
+      interval: '1',
+      startDate: '2026-12-01',
+      endDate: '2026-12-03',
+      indication: '합성 적응증',
+      meddraCode: '',
+      action: '투여중지',
+      rechallenge: '재투여 안함',
+      lot: '',
+    }],
+    adrRows: [{
+      term: '전신 발진',
+      meddra: '',
+      startDate: '2026-12-03',
+      endDate: '2026-12-08',
+      timeNote: '',
+      outcome: '회복됨',
+      sae: '비중대',
+      action: '대증 처치',
+    }],
+  };
+  const syntheticHomeCaseB = {
+    ...createBlankCase(),
+    id: 'h17_case_b',
+    isBlank: false,
+    title: '합성 약물 B 간수치 상승 보고',
+    dept: '소화기내과',
+    suspectedDrug: '합성약 B 20mg PO',
+    lastStep: 3 as const,
+    dateSort: '2026-12-12',
+    dateBadge: '12/12',
+    detail: '가상약 B 복용 2주 후 간효소 수치 상승이 관찰되어 추적 검사 중입니다.',
+    suspectRows: [{
+      drug: '합성약 B 20mg PO',
+      kpicQuery: '합성약B',
+      dose: '20',
+      doseNote: '20mg',
+      freq: '1',
+      interval: '1',
+      startDate: '2026-11-20',
+      endDate: '2026-12-04',
+      indication: '합성 적응증',
+      meddraCode: '',
+      action: '투여중지',
+      rechallenge: '재투여 안함',
+      lot: '',
+    }],
+    adrRows: [{
+      term: '간효소 수치 상승',
+      meddra: '',
+      startDate: '2026-12-04',
+      endDate: '',
+      timeNote: '',
+      outcome: '회복중',
+      sae: '비중대',
+      action: '추적 관찰',
+    }],
+  };
+  await page.evaluate(([a, b]) => {
+    localStorage.setItem(`adr_browser_case_${a.id}`, JSON.stringify(a));
+    localStorage.setItem(`adr_browser_case_${b.id}`, JSON.stringify(b));
+  }, [syntheticHomeCaseA, syntheticHomeCaseB]);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+
+  await expect(page.locator('#arrival')).toBeVisible();
+  await dismissIntro(page);
+  await expect(page.getByTestId('home-library')).toBeVisible();
+  await expect(page.locator('.folio')).toBeVisible();
+  await expect.poll(() =>
+    page.evaluate(() => document.querySelector('[data-theme]')?.getAttribute('data-theme')),
+  ).toBe('clean');
+  await expect(page.locator('.theme-sw')).toHaveCount(0);
+
+  await expect(page.locator('#paper-title')).toHaveText('합성 약물 A 발진 추적 보고');
+  await expect(page.locator('.sheet-detail')).toContainText('전신 홍반성 발진');
+  await expect(page.getByRole('button', { name: '이 문서 열기 →' })).toHaveCount(0);
+  const folderBtn = page.locator('.folio .folder');
+  await expect(folderBtn).toBeVisible();
+  await page.getByTestId('doc-card-h17_case_b').hover();
+  await expect(page.locator('#paper-title')).toHaveText('합성 약물 B 간수치 상승 보고');
+  await expect(folderBtn).toHaveAttribute('data-pop', 'a');
+  await page.getByTestId('doc-card-h17_case_a').hover();
+  await expect(page.locator('#paper-title')).toHaveText('합성 약물 A 발진 추적 보고');
+  await expect(folderBtn).toHaveAttribute('data-pop', 'b');
+  await page.screenshot({ path: info.outputPath('h17-home-1440.png') });
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const folioBox = await page.locator('.folio').boundingBox();
+  const gridBox = await page.locator('.home-grid').boundingBox();
+  expect(folioBox).not.toBeNull();
+  expect(gridBox).not.toBeNull();
+  expect(folioBox!.x + folioBox!.width).toBeLessThanOrEqual(gridBox!.x + 16);
+  await page.screenshot({ path: info.outputPath('h17-home-1280.png') });
+
+  await page.setViewportSize({ width: 920, height: 680 });
+  await expect(folderBtn).toBeVisible();
+  await page.screenshot({ path: info.outputPath('h17-home-920.png') });
+
+  await folderBtn.click();
+  await expect(page.locator('.theme-sw')).toHaveCount(0);
+
+  const pickerBtn = page.locator('.case-picker-btn');
+  await expect(pickerBtn).toBeVisible();
+  const btnBox = await pickerBtn.boundingBox();
+  await pickerBtn.click();
+  const popCases = page.locator('#popCases');
+  await insideViewport(popCases);
+  const popBox = await popCases.boundingBox();
+  expect(btnBox).not.toBeNull();
+  expect(popBox).not.toBeNull();
+  expect(popBox!.y).toBeGreaterThanOrEqual(btnBox!.y + btnBox!.height - 6);
+  expect(Math.abs(popBox!.x - btnBox!.x)).toBeLessThanOrEqual(140);
+  await page.screenshot({ path: info.outputPath('h17-picker-920.png') });
+  await page.keyboard.press('Escape');
+  await expect(popCases).toBeHidden();
+
+  const askBtn = page.getByRole('button', { name: '질문', exact: true });
+  const execBtn = page.getByRole('button', { name: '실행', exact: true });
+  await expect(askBtn).toBeVisible();
+  await expect(execBtn).toBeVisible();
+  await askBtn.click();
+  await expect(page.getByText('문서 수정 없이 답변만')).toBeVisible();
+  await insideViewport(page.locator('.composer-bar'));
+  await insideViewport(page.getByRole('button', { name: '보내기' }));
+  await insideViewport(page.locator('.llm-trigger'));
+  await page.screenshot({ path: info.outputPath('h17-proofreading-ask-920.png') });
+
+  await execBtn.click();
+  await expect(page.getByRole('button', { name: '쓰기만', exact: true })).toBeVisible();
+  await page.evaluate(() => {
+    (window as unknown as { __browserTestWriting?: boolean }).__browserTestWriting = true;
+  });
+  await page.locator('#chatInput').fill('합성 경과를 작성해줘.');
+  await page.getByRole('button', { name: '보내기' }).click();
+  const aiBubble = page.locator('.msg.ai .msg-bubble').first();
+  await expect(aiBubble).toBeVisible();
+  const aiBg = await aiBubble.evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(aiBg).toBe('rgb(242, 244, 248)');
+
+  const dockFlow = page.locator('.chat-mascot-dock .live-review-flow');
+  await expect(dockFlow).toBeVisible();
+  await expect(dockFlow).not.toContainText('최근 흐름');
+  await expect(dockFlow).not.toContainText('실시간 흐름');
+  await insideViewport(page.locator('.composer-bar'));
+  await insideViewport(page.locator('.llm-trigger'));
+  await insideViewport(page.getByRole('button', { name: '보내기' }));
+  const checkComposerNonOverlap = async () => {
+    const sendBox = await page.getByRole('button', { name: '보내기' }).boundingBox();
+    expect(sendBox).not.toBeNull();
+    const icons = page.locator('.composer-bar .cmp-icon-btn');
+    const iconCount = await icons.count();
+    expect(iconCount).toBe(3);
+    for (let i = 0; i < iconCount; i++) {
+      const iconBox = await icons.nth(i).boundingBox();
+      expect(iconBox).not.toBeNull();
+      const horizontalClear = sendBox!.x >= iconBox!.x + iconBox!.width - 1 || iconBox!.x >= sendBox!.x + sendBox!.width - 1;
+      const verticalClear = sendBox!.y >= iconBox!.y + iconBox!.height - 1 || iconBox!.y >= sendBox!.y + sendBox!.height - 1;
+      expect(horizontalClear || verticalClear).toBe(true);
+    }
+  };
+  await checkComposerNonOverlap();
+  await expect.poll(() =>
+    page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
+  ).toBe(true);
+  await page.screenshot({ path: info.outputPath('h17-proofreading-exec-920.png') });
+
+  await page.setViewportSize({ width: 820, height: 640 });
+  await expect(page.locator('#workspaceGrid')).toHaveClass(/chat-hidden/);
+  await page.getByRole('button', { name: 'AI 도우미' }).click();
+  await expect(page.locator('#workspaceGrid')).not.toHaveClass(/chat-hidden/);
+  await insideViewport(page.locator('.composer-bar'));
+  await insideViewport(page.locator('.llm-trigger'));
+  await insideViewport(page.getByRole('button', { name: '보내기' }));
+  await checkComposerNonOverlap();
+  await expect.poll(() =>
+    page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
+  ).toBe(true);
+  await page.screenshot({ path: info.outputPath('h17-proofreading-820.png') });
+
+  await page.setViewportSize({ width: 920, height: 680 });
+  if (await page.locator('#workspaceGrid').evaluate((el) => el.classList.contains('chat-hidden'))) {
+    await page.getByRole('button', { name: 'AI 도우미' }).click();
+  }
+  await page.getByRole('button', { name: '③ 리뷰', exact: true }).click();
+  await expect(page.getByRole('button', { name: '다시 리뷰', exact: true })).toBeVisible();
+  await page.screenshot({ path: info.outputPath('h17-review-920.png') });
+
+  await page.getByRole('button', { name: '설정', exact: true }).first().click();
+  const wizard = page.getByTestId('onboarding-wizard');
+  await expect(wizard).toBeVisible();
+  await expect(wizard.getByRole('button', { name: /건너뛰기/ })).toHaveCount(0);
+  const card1Heading = wizard.getByRole('heading', { name: '어떤 방식으로 AI를 연결할까요?' });
+  await expect(card1Heading).toBeVisible();
+  const card1Box = await wizard.boundingBox();
+  const h1Box = await card1Heading.boundingBox();
+  expect(card1Box).not.toBeNull();
+  expect(h1Box).not.toBeNull();
+  expect(card1Box!.y).toBeGreaterThanOrEqual(0);
+  expect(h1Box!.y).toBeGreaterThanOrEqual(0);
+  await insideViewport(wizard);
+  await page.screenshot({ path: info.outputPath('h17-settings-step1-920.png') });
+
+  await wizard.getByRole('button', { name: /^다음/ }).click();
+  const card2Heading = wizard.getByRole('heading').first();
+  await expect(card2Heading).toBeVisible();
+  const card2Box = await wizard.boundingBox();
+  const h2Box = await card2Heading.boundingBox();
+  expect(card2Box).not.toBeNull();
+  expect(h2Box).not.toBeNull();
+  expect(card2Box!.y).toBeGreaterThanOrEqual(0);
+  expect(h2Box!.y).toBeGreaterThanOrEqual(0);
+  await insideViewport(wizard);
+  await page.screenshot({ path: info.outputPath('h17-settings-step2-920.png') });
+
+  await wizard.getByRole('button', { name: '자세한 설정' }).click();
+  const detailedModal = page.getByTestId('detailed-settings-modal');
+  await expect(detailedModal).toBeVisible();
+  await detailedModal.getByRole('button', { name: 'AI · 모델' }).click();
+  await page.screenshot({ path: info.outputPath('h17-detail-ai-920.png') });
+  await detailedModal.getByRole('button', { name: '화면 · UI/UX' }).click();
+  await expect(detailedModal.getByText('화면 배경 톤')).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('h17-detail-uiux-920.png') });
+  await detailedModal.getByRole('button', { name: '설정 닫기' }).click();
+  await expect(detailedModal).toBeHidden();
+  expect(unexpected).toEqual([]);
 });

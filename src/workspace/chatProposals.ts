@@ -1,5 +1,5 @@
 import type { AdrCase, AdrRow, ChatMessage, StructuredProposal } from '../types/adr';
-import { applyFixAtOffset, applyStructuredProposal, isConfirmOnlyProposal, isPlaceholderText } from '../utils/adrUpdate';
+import { applyFixAtOffset, applyStructuredProposal, isConfirmOnlyProposal, isPlaceholderText } from '../domain/adrUpdate';
 
 export type ChatProposalUndo = {
   caseId: string;

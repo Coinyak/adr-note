@@ -103,6 +103,7 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
   contextKey,
 }) => {
   const [entries, setEntries] = useState<FlowEntry[]>([]);
+  const [expanded, setExpanded] = useState(false);
   const elapsedSeconds = useElapsedSeconds(activityStartedAt);
   const previousActivityRef = useRef<MascotActivity | undefined>(activity);
   const previousLinesRef = useRef<string[]>([]);
@@ -135,6 +136,7 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
     lastActivityRef.current = undefined;
     previousLinesRef.current = [];
     setEntries([]);
+    setExpanded(false);
   }, [contextKey]);
 
   useEffect(() => {
@@ -143,6 +145,7 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
       previousLinesRef.current = [];
       lastActivityRef.current = activity;
       startCancellationSerialRef.current = cancellationSerial;
+      setExpanded(false);
       const startMessage = label || ACTIVITY_LABELS[activity];
       setEntries(makeEntries([startMessage], activity));
     } else if (!activity && previous) {
@@ -227,27 +230,44 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
     if (list) list.scrollTop = list.scrollHeight;
   }, [entries]);
 
-  const flowBody = (recent: boolean) => (
-    <>
-      <div className="live-review-flow__head">
-        <span className="live-review-flow__pulse" aria-hidden="true" />
-        <span>{recent ? '최근 흐름' : '실시간 흐름'}</span>
-        <span className="live-review-flow__count">
-          {!recent && activityStartedAt !== undefined ? `${formatElapsed(elapsedSeconds)} · ` : ''}기록 {entries.length}건
-          {!recent && elapsedSeconds >= 30 ? ' · 필요하면 작업을 중단할 수 있습니다.' : ''}
-        </span>
-      </div>
-      <ol className="live-review-flow__entries" ref={listRef}>
-        {entries.map((entry) => (
-          <li className={`live-review-flow__entry is-${entry.tone}`} key={entry.id}>
-            <time dateTime={new Date(entry.at).toISOString()}>{formatTime(entry.at)}</time>
-            <span className="live-review-flow__stage">{entry.stage}</span>
-            <span className="live-review-flow__summary" title={entry.summary}>{entry.summary}</span>
-          </li>
-        ))}
-      </ol>
-    </>
-  );
+  const flowBody = (recent: boolean) => {
+    const latest = entries[entries.length - 1];
+    const hasIssue = entries.some((entry) => entry.tone === 'error');
+    // 진행 중(!recent)이나 오류·중단(hasIssue)은 단계 목록을 바로 펼치고, 정상 완료 후에는 1줄 요약으로 접는다.
+    const showList = expanded || !recent || hasIssue;
+    return (
+      <>
+        <button
+          type="button"
+          className="live-review-flow__toggle"
+          aria-expanded={showList}
+          onClick={() => setExpanded((prev) => !prev)}
+        >
+          <span className="live-review-flow__pulse" aria-hidden="true" />
+          <span className="live-review-flow__summary-top">
+            {latest?.summary || (recent ? '작업을 완료했습니다.' : '보고서를 검토하고 있어요')}
+          </span>
+          <span className="live-review-flow__count">
+            {!recent && activityStartedAt !== undefined ? `${formatElapsed(elapsedSeconds)} · ` : ''}{entries.length}단계 {showList ? '▴' : '▾'}
+          </span>
+        </button>
+        {!recent && elapsedSeconds >= 30 && (
+          <div className="live-review-flow__hint" title="필요하면 작업을 중단할 수 있습니다.">필요하면 작업을 중단할 수 있습니다.</div>
+        )}
+        {showList && (
+          <ol className="live-review-flow__entries" ref={listRef}>
+            {entries.map((entry) => (
+              <li className={`live-review-flow__entry is-${entry.tone}`} key={entry.id}>
+                <time dateTime={new Date(entry.at).toISOString()}>{formatTime(entry.at)}</time>
+                <span className="live-review-flow__stage">{entry.stage}</span>
+                <span className="live-review-flow__summary" title={entry.summary}>{entry.summary}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </>
+    );
+  };
 
   if (!activity) {
     return (

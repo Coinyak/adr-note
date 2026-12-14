@@ -1,5 +1,5 @@
 import type { AdrCase, LiteratureItem } from '../types/adr';
-import { isPlaceholderText } from './adrUpdate';
+import { isPlaceholderText } from '../domain/adrUpdate';
 
 export const BUILTIN_KO_EN_GENERIC_MAP: Array<[readonly string[], string]> = [
   [['알피트', '알피트주사', 'alpit'], 'cimetropium bromide'],

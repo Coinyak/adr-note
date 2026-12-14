@@ -10,7 +10,7 @@ import {
   hasObjectiveSevereEvidence,
   reconcileAdrSeverity,
   reconcileOpinionSeverity,
-} from '../utils/evalChecklist';
+} from '../domain/evalChecklist';
 import { buildPairEvalsForCase, representativePairEval, representativePairForPanel } from '../workspace/pairEvaluation';
 import { buildReportSystemPrompt } from '../utils/chatPrompt';
 

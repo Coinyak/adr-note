@@ -1,24 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { checkAppUpdateSafe, getWorkspacePathSafe, readDictionarySafe, readPathBCasesSafe, readSettingsSafe, readWikiRefsSafe, saveDictionarySafe, savePathBCasesSafe, saveSettingsSafe, saveWikiRefsSafe, type AppUpdateInfo, type PersistedSettings } from '../services/tauri/settings';
+import { detectProvidersSafe, listenCodexRuntimeUpdated } from '../services/tauri/ai';
+import { getMeddraStatusSafe, type MeddraStatus } from '../services/tauri/meddra';
+import { readStyleRulesSafe } from '../services/tauri/save';
 import { DEFAULT_DOC_STYLE } from '../data/seedCases';
-import {
-  checkAppUpdateSafe,
-  detectProvidersSafe,
-  getMeddraStatusSafe,
-  getWorkspacePathSafe,
-  listenCodexRuntimeUpdated,
-  readDictionarySafe,
-  readPathBCasesSafe,
-  readSettingsSafe,
-  readStyleRulesSafe,
-  readWikiRefsSafe,
-  saveDictionarySafe,
-  savePathBCasesSafe,
-  saveSettingsSafe,
-  saveWikiRefsSafe,
-  type AppUpdateInfo,
-  type MeddraStatus,
-  type PersistedSettings,
-} from '../services/tauriBridge';
+
 import type {
   ChatThread,
   CustomRule,
@@ -88,6 +74,7 @@ export interface ApplyLoadedSettingsArgs {
 export interface UseAppSettingsOptions {
   initialPolicy: PolicyMode;
   initialReportConfig: ReportConfig;
+  deferStartupProbes?: boolean;
 }
 
 const EMPTY_MEDDRA_STATUS: MeddraStatus = { koCount: 0, enCount: 0, totalCount: 0 };
@@ -96,7 +83,7 @@ const EMPTY_MEDDRA_STATUS: MeddraStatus = { koCount: 0, enCount: 0, totalCount: 
  * Owns persisted app settings, local reference assets, provider probing, and update checks.
  * Case/document storage stays in useCaseWorkspace; evaluation policy state stays in App.
  */
-export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSettingsOptions) {
+export function useAppSettings({ initialPolicy, initialReportConfig, deferStartupProbes = false }: UseAppSettingsOptions) {
   const [theme, setTheme] = useState<DeskTheme>('clean');
   const [autosaveOn, setAutosaveOn] = useState(true);
   const [patientInfoSets, setPatientInfoSets] = useState<PatientInfoSet[]>([]);
@@ -137,9 +124,14 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
     theme,
     chatThreads: [],
   });
+  const llmConfigRef = useRef(llmConfig);
+  llmConfigRef.current = llmConfig;
   const providerProbeSeqRef = useRef(0);
   const meddraStatusSeqRef = useRef(0);
   const urlProbeTimerRef = useRef<number | null>(null);
+  const deferStartupProbesRef = useRef(deferStartupProbes);
+  deferStartupProbesRef.current = deferStartupProbes;
+  const pendingStartupProbeRef = useRef<{ config: LlmConfig; isCancelled: () => boolean } | null>(null);
 
   const updateCustomDict = (next: string[]) => {
     setCustomDict(next);
@@ -173,17 +165,30 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
     }
   };
 
-  const probeProviders = (config: LlmConfig, isCancelled: () => boolean) => {
+  const probeProviders = useCallback((
+    config: LlmConfig,
+    isCancelled: () => boolean,
+    options?: { probeCliModels?: boolean },
+  ) => {
     const seq = ++providerProbeSeqRef.current;
-    detectProvidersSafe(config)
+    detectProvidersSafe(config, options)
       .then((list) => {
         if (!isCancelled() && seq === providerProbeSeqRef.current) setProviderStatuses(list);
       })
       .catch(() => {});
+  }, []);
+
+  const scheduleInitialProbe = (config: LlmConfig, isCancelled: () => boolean) => {
+    if (deferStartupProbesRef.current) {
+      pendingStartupProbeRef.current = { config, isCancelled };
+      return;
+    }
+    pendingStartupProbeRef.current = null;
+    probeProviders(config, isCancelled, { probeCliModels: false });
   };
 
   const probeInitialProviders = (isCancelled: () => boolean) => {
-    probeProviders(llmConfig, isCancelled);
+    scheduleInitialProbe(llmConfigRef.current, isCancelled);
   };
 
   const loadWorkspacePath = (isCancelled: () => boolean) => {
@@ -224,7 +229,7 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
   }, []);
 
   const refreshProviders = useCallback(async (overrideCfg?: LlmConfig) => {
-    const target = overrideCfg ?? llmConfig;
+    const target = overrideCfg ?? llmConfigRef.current;
     const seq = ++providerProbeSeqRef.current;
     try {
       const next = await detectProvidersSafe(target);
@@ -232,15 +237,17 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
     } catch {
       // Keep the last status when the provider probe fails.
     }
-  }, [llmConfig]);
+  }, []);
 
   const updateLlmConfig = (nextLlm: LlmConfig) => {
+    const prev = llmConfigRef.current;
     const enabledChanged =
-      JSON.stringify(nextLlm.enabledProviders || []) !== JSON.stringify(llmConfig.enabledProviders || []);
+      JSON.stringify(nextLlm.enabledProviders || []) !== JSON.stringify(prev.enabledProviders || []);
     const urlChanged =
-      nextLlm.ollamaLocalUrl !== llmConfig.ollamaLocalUrl ||
-      nextLlm.ollamaCloudUrl !== llmConfig.ollamaCloudUrl ||
-      nextLlm.customBaseUrl !== llmConfig.customBaseUrl;
+      nextLlm.ollamaLocalUrl !== prev.ollamaLocalUrl ||
+      nextLlm.ollamaCloudUrl !== prev.ollamaCloudUrl ||
+      nextLlm.customBaseUrl !== prev.customBaseUrl;
+    llmConfigRef.current = nextLlm;
     setLlmConfig(nextLlm);
     persistSettings({ llmConfig: nextLlm });
     if (enabledChanged) {
@@ -254,6 +261,25 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
       }, 450);
     }
   };
+
+  const toggleEnabledProvider = useCallback(async (id: string, enable: boolean) => {
+    const current = llmConfigRef.current;
+    const cur = current.enabledProviders || [];
+    const nextEnabled = enable
+      ? Array.from(new Set([...cur, id]))
+      : cur.filter((x) => x !== id);
+    const resetActive = !enable && current.provider === id;
+    const nextCfg: LlmConfig = {
+      ...current,
+      enabledProviders: nextEnabled,
+      ...(resetActive ? { provider: 'auto', model: '' } : {}),
+    };
+    llmConfigRef.current = nextCfg;
+    setLlmConfig(nextCfg);
+    persistSettings({ llmConfig: nextCfg });
+    clearUrlProbeTimer();
+    await refreshProviders(nextCfg);
+  }, [refreshProviders]);
 
   const updateDocStyle = (next: DocStyle) => {
     setDocStyle(next);
@@ -317,7 +343,7 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
     if (savedSettings?.llmConfig) {
       loadedLlm = { ...llmConfig, ...savedSettings.llmConfig };
       setLlmConfig(loadedLlm);
-      probeProviders(loadedLlm, isCancelled);
+      scheduleInitialProbe(loadedLlm, isCancelled);
     }
     const loadedPolicy = normalizedEvaluation.policy;
     setPolicy(loadedPolicy);
@@ -382,10 +408,19 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
   };
 
   useEffect(() => {
+    if (deferStartupProbes) return;
+    const pending = pendingStartupProbeRef.current;
+    if (!pending) return;
+    pendingStartupProbeRef.current = null;
+    probeProviders(pending.config, pending.isCancelled, { probeCliModels: false });
+  }, [deferStartupProbes, probeProviders]);
+
+  useEffect(() => {
+    if (deferStartupProbes) return;
     let cancelled = false;
     void checkAppUpdateSafe().then((status) => { if (!cancelled && status.available) setAvailableUpdate(status.available); }).catch(() => {});
     return () => { cancelled = true; };
-  }, []);
+  }, [deferStartupProbes]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -394,11 +429,13 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | undefined;
-    void listenCodexRuntimeUpdated(() => { void refreshProviders(); }).then((cleanup) => {
+    void listenCodexRuntimeUpdated(() => {
+      probeProviders(llmConfigRef.current, () => disposed, { probeCliModels: false });
+    }).then((cleanup) => {
       if (disposed) cleanup(); else unlisten = cleanup;
     }).catch(() => {});
     return () => { disposed = true; unlisten?.(); };
-  }, [refreshProviders]);
+  }, [probeProviders]);
 
   useEffect(() => {
     const timer = window.setInterval(() => { void refreshProviders(); }, 24 * 60 * 60 * 1000);
@@ -433,6 +470,7 @@ export function useAppSettings({ initialPolicy, initialReportConfig }: UseAppSet
     loadWorkspacePath,
     llmConfig,
     updateLlmConfig,
+    toggleEnabledProvider,
     providerStatuses,
     refreshProviders,
     workspaceLoaded,
