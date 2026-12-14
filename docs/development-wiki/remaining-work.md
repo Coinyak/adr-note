@@ -598,7 +598,7 @@ src/
 ### 결정적 장치로 강제할 후보 (채택은 별도 결정)
 
 1. **knip 게이트**: configuration hint 0을 CI 조건으로 두는 안. 미사용 파일/export baseline을 커밋하고, baseline 증가 시 실패, 개선 시 prune 강제. 도입 전에 보고서와 오탐을 먼저 확인한다.
-2. **파일 크기 ratchet 확장**: 파일별 줄 수 baseline + 신규 파일 최종 상한 + prune 강제. 기존 timer ratchet과 같은 패턴으로 `quality.mjs`에 추가하고, `quality-check.mjs`에 실패/통과 케이스를 넣는 안(adr-correct 4단계). 기존 파일의 실제 줄 수를 먼저 측정한다.
+2. **파일 크기 ratchet 확장**: 파일별 줄 수 baseline + 신규 파일 최종 상한 + prune 강제. 기존 timer ratchet과 같은 패턴으로 `quality.mjs`에 추가하고, `quality-check.mjs`에 실패/통과 케이스를 넣는 안(adr-correct 4단계). 기존 파일의 실제 줄 수를 먼저 측정한다. **2026-12-14 이행 상태**: 별도 [PR #120](https://github.com/Coinyak/adr-note/pull/120)에 계산·분류·기준 트리 ratchet·CI 연결을 draft로 구현했다. 숫자(경고 500, 일반 600·800)는 그 PR의 제안 기본값이며 아직 main에 병합되지 않았다. #97은 제안과 구현·병합 상태를 구분해 기록하고, 병합 전에는 각 PR에서 같은 검사기를 별도 실행한 결과를 남긴다.
 3. **Tauri 경계 차집합 검사**: invoke 문자열, `generate_handler!`, command 함수 세 집합 대조를 `checkBoundaries`에 추가하는 안. 조건부 등록·별칭을 먼저 확인한다.
 4. **계층 경계 검사 확장**: 도메인 계층 추출(2단계) 이후, `domain/`의 React·Tauri import 금지를 기존 `checkBoundaries` 규칙으로 강제하는 안. 이미 domain→UI 금지 규칙이 있어 확장만 하면 된다.
 5. **커버리지 하한**: 도메인 계층부터. `coverage.include`를 src 전체로 잡은 뒤에 거는 안. 측정 없이 수치를 정하지 않는다.
@@ -753,5 +753,5 @@ src/
 - 확인창 OFF일 때의 새 전송 정책, 마스킹 기본값 변경.
 - 모델 기본값·저장 형식 변경, LICENSE 변경.
 - 과거 학습 예시의 로컬용/외부용 분리.
-- H16의 대규모 리팩토링, 상태 스토어·도구 도입, 파일 크기 상한 강제.
+- H16의 대규모 리팩토링, 상태 스토어·도구 도입은 보류한다. 파일 크기 가드레일은 [PR #120](https://github.com/Coinyak/adr-note/pull/120)의 제안 범위로만 검토하며, 병합 전에는 제품 기본값이나 확정 기준이 아니다.
 - H17의 전면 글래스·다크 모드·라이브러리 교체.
