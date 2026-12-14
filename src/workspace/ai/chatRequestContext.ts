@@ -33,28 +33,34 @@ export function prepareChatRequestContext(params: {
   const { text, options, chatScope, curCase, activeThreadId, selectedThread, fallbackAppliedChange } = params;
   const historyPlan = planChatHistory(selectedThread, curCase.id, options?.editedMessageId);
   const visibleHistoryMessages = historyPlan.kind === 'invalid-edit' ? [] : historyPlan.messages;
-  const intent = resolveChatIntent({
-    text,
-    options,
-    chatScope,
-    detail: curCase.detail,
-    messages: visibleHistoryMessages,
-  });
-  const { lastAppliedChange: requestedAppliedChange, ...intentContextRest } = intent.structuredContext;
   const scope = {
     caseId: curCase.id,
     threadId: activeThreadId,
     edited: Boolean(options?.editedMessageId),
   };
+  const requestedAppliedChange = options?.structuredContext?.lastAppliedChange;
   const visibleAppliedChange =
     visibleChatAppliedChange(requestedAppliedChange, scope) ??
     visibleChatAppliedChange(fallbackAppliedChange, scope);
+  const visibleOptions = {
+    ...(options ?? {}),
+    structuredContext: {
+      ...(options?.structuredContext ?? { mentionedDrugs: [], mentionedConditions: [] }),
+      ...(visibleAppliedChange
+        ? { lastAppliedChange: visibleAppliedChange }
+        : { lastAppliedChange: undefined }),
+    },
+  };
+  const intent = resolveChatIntent({
+    text,
+    options: visibleOptions,
+    chatScope,
+    detail: curCase.detail,
+    messages: visibleHistoryMessages,
+  });
   return {
     historyPlan,
     intent,
-    structuredContext: {
-      ...intentContextRest,
-      ...(visibleAppliedChange ? { lastAppliedChange: visibleAppliedChange } : {}),
-    },
+    structuredContext: intent.structuredContext,
   };
 }

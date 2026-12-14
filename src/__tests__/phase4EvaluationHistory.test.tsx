@@ -2,7 +2,9 @@ import { render, screen } from '@testing-library/react';
 import { expect, test } from 'vitest';
 import { createBlankCase } from '../data/seedCases';
 import { EvaluationHistoryCompare } from '../components/rightpanel/EvaluationHistoryCompare';
-import { buildEvaluationHistoryEntry, appendEvaluationHistory } from '../workspace/evaluationHistory';
+import { buildEvaluationHistoryEntry, appendEvaluationHistory, finalizeEvaluationMetadata } from '../workspace/evaluationHistory';
+import { finalizeReviewHash } from '../workspace/ai/reviewProgress';
+import { computeReviewHash } from '../domain/adrUpdate';
 import { DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 
 test('evaluation history compares previous and current model, rules, pair grade, severity, and opinion', () => {
@@ -15,6 +17,7 @@ test('evaluation history compares previous and current model, rules, pair grade,
     evalSummary: {
       ...blank.evalSummary,
       who: 'Possible (가능함)',
+      ctcae: 'CTCAE G2',
       pairEvals: [{
         id: 'pair_synthetic', term: '발진', drug: '합성약 A', who: 'Possible (가능함)',
         kor: '5점 (Possible)', naranjo: '4점 (Possible)', ctcae: 'CTCAE G2',
@@ -148,6 +151,33 @@ test('compare card uses the current evalSummary even when the latest stored hist
   expect(pair).toHaveTextContent(/비중대.*중대/);
 });
 
+test('same grade is not highlighted while a real severity change still is', () => {
+  const blank = createBlankCase();
+  const makeHistory = (severity: string, ctcae: string) => {
+    const value = {
+      ...blank,
+      evalSummary: { ...blank.evalSummary, ctcae, pairEvals: [] },
+      evaluationHistory: [{
+        id: 'before', evaluatedAt: '2026-12-13T00:00:00Z',
+        model: { provider: 'rules', model: 'local' },
+        ruleSet: { commonRuleIds: [], caseRules: [], profileRuleIds: [] },
+        pairs: [], severity, opinion: '이전',
+      }, {
+        id: 'after', evaluatedAt: '2026-12-14T00:00:00Z',
+        model: { provider: 'rules', model: 'local' },
+        ruleSet: { commonRuleIds: [], caseRules: [], profileRuleIds: [] },
+        pairs: [], severity: ctcae, opinion: '현재',
+      }],
+    } as unknown as import('../types/adr').AdrCase;
+    return value;
+  };
+  const { unmount } = render(<EvaluationHistoryCompare curCase={makeHistory('G3', 'CTCAE G3')} />);
+  expect(screen.getByText('G3 → CTCAE G3').closest('.evaluation-history-severity')?.querySelector('.is-changed')).toBeNull();
+  unmount();
+  render(<EvaluationHistoryCompare curCase={makeHistory('G2', 'CTCAE G3')} />);
+  expect(screen.getByText('G2 → CTCAE G3')).toHaveClass('is-changed');
+});
+
 test('history append remains a pure helper for callers that already confirmed success', () => {
   const blank = createBlankCase();
   expect(appendEvaluationHistory(blank, {
@@ -159,4 +189,20 @@ test('history append remains a pure helper for callers that already confirmed su
     severity: '미평가',
     opinion: '',
   }).evaluationHistory).toHaveLength(1);
+});
+
+
+test('review hash is computed from the completed review before the history entry copies it', () => {
+  const blank = createBlankCase();
+  const completed = { ...blank, opinion: '완성된 새 검토의견입니다.', evalSummary: { ...blank.evalSummary, ctcae: 'CTCAE G3' } };
+  const finalized = finalizeReviewHash(completed);
+  const withHistory = finalizeEvaluationMetadata(finalized, {
+    reportConfig: DEFAULT_REPORT_CONFIG,
+    caseRules: [],
+    provider: 'rules',
+    model: 'local',
+  });
+  expect(withHistory.reviewedHash).toBe(computeReviewHash(completed));
+  expect(withHistory.evaluationHistory?.[(withHistory.evaluationHistory?.length || 0) - 1]?.reviewedHash).toBe(withHistory.reviewedHash);
+  expect(withHistory.reviewedHash).not.toBe(blank.reviewedHash);
 });

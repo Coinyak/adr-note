@@ -37,12 +37,18 @@ function ruleLabel(entry: EvaluationHistoryEntry | undefined): string {
   ].join(' · ');
 }
 
+function severityGrade(value: string | undefined): string {
+  const text = (value || '').trim();
+  const match = text.match(/(?:CTCAE\s*)?(G[1-5])/i);
+  return match ? match[1].toUpperCase() : text || 'G 미상';
+}
+
 function changed(before: string, after: string): boolean {
-  return before.trim() !== after.trim();
+  return severityGrade(before) !== severityGrade(after);
 }
 
 function gradeText(curCase: AdrCase): string {
-  const value = curCase.evalSummary.pairEvals?.[0]?.ctcae || curCase.evalSummary.ctcae || '';
+  const value = curCase.evalSummary.ctcae || curCase.evalSummary.pairEvals?.[0]?.ctcae || '';
   const match = value.match(/(CTCAE\s*)?(G[1-5])/i);
   if (!match) return value || 'G 미상';
   const grade = match[2].toUpperCase();

@@ -7,6 +7,13 @@ export async function waitForChatPaneTextGone(pattern: RegExp) {
   await waitFor(() => expect(within(chatPane).queryByText(pattern)).not.toBeInTheDocument());
 }
 
+export async function flushChatSend() {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
 export function getMascotStatus() {
   return document.querySelector('.chat-mascot-status') as HTMLElement;
 }

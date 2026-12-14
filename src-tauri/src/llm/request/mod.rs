@@ -8,12 +8,11 @@ use super::{
     strip_data_url_prefix, validate_provider_url, LlmChatRequest, LlmChatResponse, ProviderKind,
 };
 use crate::clinical::phi::{mask_phi_with_terms, unmask_phi};
+use std::process::Stdio;
 use base64::Engine;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
-#[cfg(windows)]
-use tokio::io::AsyncWriteExt;
 
+mod cli_process;
 mod providers;
 pub(super) use providers::*;
 
@@ -475,29 +474,8 @@ pub async fn send_llm_chat(
             cli_progress::run(command, _use_stdin.then_some(full_prompt.as_str()), &effective, report).await?
         } else {
             command.args(&args);
-            let run = async {
-                #[cfg(not(windows))]
-                {
-                    command.output().await
-                }
-                #[cfg(windows)]
-                {
-                    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-                    let mut child = crate::background_process::wrap_job(command).spawn()?;
-                    let mut stdin = child.stdin().take().expect("piped CLI stdin");
-                    let prompt = if _use_stdin { full_prompt.as_bytes() } else { b"" };
-                    let (write_result, output) = tokio::join!(
-                        async move { stdin.write_all(prompt).await },
-                        Box::into_pin(child.wait_with_output()),
-                    );
-                    let output = output?;
-                    if output.status.success() {
-                        write_result?;
-                    }
-                    Ok::<_, std::io::Error>(output)
-                }
-            };
-            let output = run.await
+            let prompt = if _use_stdin { full_prompt.as_bytes() } else { b"" };
+            let output = cli_process::execute(command, prompt).await
                 .map_err(|e| format!("CLI 실행 오류: {e}"))?;
             if !output.status.success() {
                 let err = String::from_utf8_lossy(&output.stderr);

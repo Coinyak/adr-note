@@ -361,44 +361,42 @@ test('renders every timestamped review stage and keeps the finished flow visible
       render(<App />);
       loadSamplesAndOpenFirstFromHome();
       const status = within(screen.getByRole('complementary', { name: 'AI 도우미' })).getByRole('status');
-      const flowEntries = () => within(status).getAllByRole('listitem');
       const aiResult = (reply: string): tauriAi.LlmChatSafeResult => ({
         ok: true, data: { reply, providerUsed: 'test', phiMasked: false },
       });
 
       fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
-      expect(status.lastElementChild).toHaveTextContent('문헌 조회 (1/1) · 다잘렉스주 100mg/5mL · 주입관련반응');
+      expect(status).toHaveTextContent('문헌 조회 (1/1) · 다잘렉스주 100mg/5mL · 주입관련반응');
       expect(lookup).toHaveBeenCalledOnce();
       expect(request).not.toHaveBeenCalled();
 
       act(() => { reportLookup?.('약학정보원 조회 · 다잘렉스주 100mg/5mL · https://www.health.kr/drug/2017110300001'); });
-      expect(status.lastElementChild).toHaveTextContent('약학정보원 조회 · 다잘렉스주 100mg/5mL · https://www.health.kr/drug/2017110300001');
-      expect(flowEntries().length).toBeGreaterThanOrEqual(3);
+      expect(status).toHaveTextContent('약학정보원 조회 · 다잘렉스주 100mg/5mL');
+      expect(status).toHaveTextContent('health.kr/drug/2017110300001');
+      expect(within(status).queryAllByRole('listitem')).toHaveLength(0);
 
       await act(async () => { finishLookup([]); });
-      expect(status).toHaveTextContent('AI 응답 대기 중 · 합성 모델');
-      expect(flowEntries().length).toBeGreaterThanOrEqual(3);
-      expect(flowEntries()[0]).toHaveTextContent(/^\d{2}:\d{2}:\d{2}/);
-      expect(flowEntries()[0]).toHaveTextContent('AI 요청');
+      expect(status).toHaveTextContent('AI 요청');
+      expect(status).toHaveTextContent('AI 검토 항목 확인 중 3');
+      expect(status).not.toHaveTextContent('연결된 AI와 모델 확인 중');
+      expect(within(status).queryAllByRole('listitem')).toHaveLength(0);
       await act(async () => { finishReplies[0](aiResult('형식이 빠진 합성 답변')); });
-      expect(status).toHaveTextContent('보고서 응답 형식을 다시 요청하는 중');
-      expect(flowEntries().length).toBeGreaterThanOrEqual(3);
+      fireEvent.click(within(status).getByRole('button', { expanded: false }));
+      const liveDrawer = screen.getByRole('region', { name: '작업 상세 로그' });
+      expect(liveDrawer).toHaveTextContent('보고서 응답 형식을 다시 요청하는 중');
+      expect(within(liveDrawer).getByRole('link')).toHaveAttribute('href', 'https://www.health.kr/drug/2017110300001');
 
       await act(async () => { finishReplies[1](aiResult('```adr-update\n{"opinion":"합성 검토의견"}\n```')); });
-      expect(status).toHaveTextContent('AI 검토의견 수신 · 합성 검토의견');
-      expect(status.lastElementChild).toHaveTextContent(/규칙 평가 · 시간관계 .*중단 후 호전 .*대체 원인/);
-      const ruleEvaluationEntry = flowEntries().find((entry) =>
-        entry.textContent?.includes('규칙 평가 · 시간관계'),
-      );
-      expect(ruleEvaluationEntry).toHaveTextContent('로컬 규칙');
+      expect(status).toHaveTextContent('로컬 규칙');
+      expect(status).toHaveTextContent(/규칙 평가 · 시간관계 .*중단 후 호전 .*대체 원인/);
       await act(async () => { finishEvaluation(null); });
       expect(status).toBeEmptyDOMElement();
       const recentFlow = screen.getByRole('region', { name: '최근 리뷰 흐름' });
-      const recentToggle = within(recentFlow).getByRole('button', { expanded: false });
-      fireEvent.click(recentToggle);
-      expect(within(recentFlow).getAllByRole('listitem').length).toBeGreaterThanOrEqual(3);
-      expect(recentFlow).toHaveTextContent(/로컬 규칙/);
-      expect(recentFlow).toHaveTextContent(/완료/);
+      expect(recentFlow).toHaveTextContent('로컬 규칙 완료');
+      expect(recentFlow).toHaveTextContent(/규칙 평가 · 시간관계 .*중단 후 호전 .*대체 원인/);
+      const completedDrawer = screen.getByRole('region', { name: '작업 상세 로그' });
+      expect(completedDrawer).toHaveTextContent('AI 검토의견 수신 · 합성 검토의견');
+      expect(completedDrawer).toHaveTextContent('로컬 규칙');
       expect(screen.getByText(/문헌 조회 (?:<)?[\d.]+초 · AI (?:<)?[\d.]+초 · 규칙 판정 (?:<)?[\d.]+초/)).toBeInTheDocument();
     } finally {
       request.mockRestore();
@@ -426,10 +424,10 @@ test('explains provider rate limits when an AI review receives HTTP 429', async 
       await waitFor(() =>
         expect(screen.getByRole('region', { name: '최근 리뷰 흐름' })).toHaveTextContent('실패'),
       );
-      const failedFlowEntry = within(screen.getByRole('region', { name: '최근 리뷰 흐름' }))
-        .getAllByRole('listitem')
-        .find((entry) => entry.textContent?.includes('실패'));
-      expect(failedFlowEntry).toHaveTextContent(/^\d{2}:\d{2}:\d{2}/);
+      const recentFlow = screen.getByRole('region', { name: '최근 리뷰 흐름' });
+      expect(recentFlow).toHaveTextContent(/\d{2}:\d{2}:\d{2}/);
+      expect(recentFlow).toHaveTextContent('실패');
+      expect(recentFlow).toHaveTextContent('요청을 완료하지 못했습니다.');
 
       chat.mockResolvedValue({
         ok: true,
@@ -607,7 +605,7 @@ test('새로 만든 평가 방식을 상단과 리뷰 패널 평가 방식 드�
       // 우측 패널 드롭다운에서 사용자 정의 방식을 선택하면 상단 드롭다운과 동기화되고 기준이 표시된다.
       fireEvent.change(rightSelect, { target: { value: customOption!.value } });
       await waitFor(() => expect(topSelect.value).toBe(customOption!.value));
-      expect(within(rightPane).getByText(/재투여력이 없으면 불확실성을 명시/)).toBeInTheDocument();
+      expect(within(rightPane).getAllByText(/재투여력이 없으면 불확실성을 명시/).length).toBeGreaterThanOrEqual(1);
 
       fireEvent.click(within(rightPane).getByRole('button', { name: '자동 판정' }));
       await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
@@ -617,7 +615,7 @@ test('새로 만든 평가 방식을 상단과 리뷰 패널 평가 방식 드�
       // 기본 방식(표준 보고)으로 되돌리면 사용자 정의 방식이 해제되고 프롬프트에서도 빠진다.
       fireEvent.change(topSelect, { target: { value: 'clinical' } });
       await waitFor(() => expect(rightSelect.value).toBe('clinical'));
-      expect(within(rightPane).queryByText(/재투여력이 없으면 불확실성을 명시/)).not.toBeInTheDocument();
+      expect(within(rightPane).queryAllByText(/재투여력이 없으면 불확실성을 명시/)).toHaveLength(0);
 
       fireEvent.click(within(rightPane).getByRole('button', { name: '자동 판정' }));
       await waitFor(() => expect(send).toHaveBeenCalledTimes(2));

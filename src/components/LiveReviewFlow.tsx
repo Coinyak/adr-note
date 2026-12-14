@@ -1,22 +1,33 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChatMessage } from '../types/adr';
 import type { MascotActivity } from './Mascot';
+import type { CompletedMascotWork } from '../workspace/ai/useMascotWorkState';
 import { useElapsedSeconds } from '../workspace/useElapsedSeconds';
+import {
+  ACTIVITY_LABELS,
+  COMPLETION_DETAILS,
+  MAX_LOG_ENTRIES,
+  buildRestoredFlow,
+  isFailedMessage,
+  settleRunningEntries,
+  stageFor,
+  toneFor,
+  type CompletionSummary,
+  type FlowEntry,
+  type FlowTone,
+} from './liveReviewFlowModel';
 import './LiveReviewFlow.css';
 
-type FlowTone = 'running' | 'success' | 'error';
-
-interface FlowEntry {
-  id: number;
-  at: number;
-  stage: string;
-  summary: string;
-  tone: FlowTone;
+interface ParsedLogMessage {
+  text: string;
+  url?: string;
+  linkLabel?: string;
 }
 
 interface LiveReviewFlowProps {
   activity?: MascotActivity;
   activityLines?: string[];
+  completedWork?: CompletedMascotWork;
   activityStartedAt?: number;
   label?: string;
   cancelledActivity?: MascotActivity;
@@ -26,51 +37,11 @@ interface LiveReviewFlowProps {
   contextKey: string;
 }
 
-const ACTIVITY_LABELS: Record<MascotActivity, string> = {
-  answer: 'AI 요청',
-  draft: 'AI 작성',
-  edit: 'AI 첨삭',
-  review: 'AI 요청',
-};
-
 function formatTime(timestamp: number): string {
   const date = new Date(timestamp);
   return [date.getHours(), date.getMinutes(), date.getSeconds()]
     .map((part) => String(part).padStart(2, '0'))
     .join(':');
-}
-
-function stageFor(message: string, activity: MascotActivity): string {
-  if (/(실패|오류)/.test(message)) return '오류';
-  if (/(문헌|조회|약학정보원|OpenFDA|FDA)/i.test(message)) return '문헌 조회';
-  if (/(규칙|인과성 평가|평가 완료)/.test(message)) return '로컬 규칙';
-  if (/(AI|모델|검토의견|응답)/i.test(message)) return 'AI 요청';
-  return ACTIVITY_LABELS[activity];
-}
-
-function toneFor(message: string): FlowTone {
-  if (/(실패|오류)/.test(message)) return 'error';
-  if (/(완료|수신|결과|0건)/.test(message)) return 'success';
-  return 'running';
-}
-
-function isFailedMessage(message?: Pick<ChatMessage, 'sender' | 'text' | 'meta'>): boolean {
-  if (!message || message.sender !== 'ai') return false;
-  return /(AI 연결 오류|AI 호출에 실패했습니다|AI 리뷰에 실패했습니다|형식 오류|작업을 중단했습니다)/.test(
-    `${message.meta} ${message.text}`,
-  );
-}
-
-function lastEntry(entries: FlowEntry[]): FlowEntry | undefined {
-  return entries[entries.length - 1];
-}
-
-/**
- * 작업이 끝난 뒤 이전 진행 문구가 계속 `진행 중`처럼 보이지 않도록
- * 남아 있는 running 항목을 완료/실패/취소 상태로 마감한다.
- */
-function settleRunningEntries(entries: FlowEntry[], tone: Exclude<FlowTone, 'running'>): FlowEntry[] {
-  return entries.map((entry) => (entry.tone === 'running' ? { ...entry, tone } : entry));
 }
 
 function formatElapsed(totalSeconds: number): string {
@@ -89,9 +60,39 @@ function newMessagesSince(previous: string[], current: string[]): string[] {
   return current;
 }
 
+function parseLogMessage(raw: string): ParsedLogMessage {
+  const match = raw.match(/https?:\/\/[^\s<>"']+/i);
+  if (!match) return { text: raw };
+  const candidate = match[0].replace(/[).,;]+$/, '');
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return { text: raw };
+    }
+    const host = parsed.hostname.replace(/^www\./i, '');
+    const pathPart = `${parsed.pathname === '/' ? '' : parsed.pathname}${parsed.search}`;
+    const fullLabel = `${host}${pathPart}`;
+    const linkLabel = fullLabel.length > 36 ? `${fullLabel.slice(0, 35)}…` : fullLabel;
+    const text = raw
+      .replace(match[0], '')
+      .replace(/\s*[·-]\s*$/g, '')
+      .replace(/^\s*[·-]\s*/g, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+    return {
+      text: text || linkLabel,
+      url: parsed.href,
+      linkLabel,
+    };
+  } catch {
+    return { text: raw };
+  }
+}
+
 export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
   activity,
   activityLines,
+  completedWork,
   activityStartedAt,
   label,
   cancelledActivity,
@@ -101,6 +102,7 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
   contextKey,
 }) => {
   const [entries, setEntries] = useState<FlowEntry[]>([]);
+  const [completion, setCompletion] = useState<CompletionSummary | null>(null);
   const [expanded, setExpanded] = useState(false);
   const elapsedSeconds = useElapsedSeconds(activityStartedAt);
   const previousActivityRef = useRef<MascotActivity | undefined>(activity);
@@ -109,12 +111,11 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
   const startCancellationSerialRef = useRef(cancellationSerial);
   const previousContextRef = useRef(contextKey);
   const lastActivityRef = useRef<MascotActivity | undefined>(activity);
-  const listRef = useRef<HTMLOListElement | null>(null);
-
-  const append = (newEntries: FlowEntry[]) => {
-    if (newEntries.length === 0) return;
-    setEntries((previous) => [...previous, ...newEntries]);
-  };
+  const startLabelRef = useRef<string>('');
+  const lastTerminalStageRef = useRef<'취소' | '실패' | null>(null);
+  const hydratedWorkIdRef = useRef<string | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const logRef = useRef<HTMLOListElement | null>(null);
 
   const makeEntries = (messages: string[], workActivity: MascotActivity): FlowEntry[] => {
     const now = Date.now();
@@ -127,15 +128,47 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
     }));
   };
 
+  const restoreCompletedWork = useCallback((work: CompletedMascotWork) => {
+    const restored = buildRestoredFlow(work, latestMessage, () => nextIdRef.current++);
+    hydratedWorkIdRef.current = work.workId;
+    lastActivityRef.current = work.activity;
+    lastTerminalStageRef.current = restored.terminalStage;
+    setEntries(restored.entries);
+    setCompletion(restored.completion);
+    setExpanded(restored.expanded);
+  }, [latestMessage]);
+
   useEffect(() => {
-    if (previousContextRef.current === contextKey) return;
+    const contextChanged = previousContextRef.current !== contextKey;
+    if (!contextChanged) {
+      if (
+        !activity &&
+        completedWork &&
+        hydratedWorkIdRef.current !== completedWork.workId &&
+        entries.length === 0 &&
+        !completion
+      ) {
+        restoreCompletedWork(completedWork);
+      }
+      return;
+    }
     previousContextRef.current = contextKey;
     previousActivityRef.current = undefined;
     lastActivityRef.current = undefined;
     previousLinesRef.current = [];
+    startLabelRef.current = '';
+    lastTerminalStageRef.current = null;
+    hydratedWorkIdRef.current = null;
+    if (!activity && completedWork) {
+      // Returning to a conversation restores its own title, time, and status
+      // instead of borrowing another scope's completed lines.
+      restoreCompletedWork(completedWork);
+      return;
+    }
     setEntries([]);
+    setCompletion(null);
     setExpanded(false);
-  }, [contextKey]);
+  }, [activity, completedWork, completion, contextKey, entries.length, restoreCompletedWork]);
 
   useEffect(() => {
     const previous = previousActivityRef.current;
@@ -143,35 +176,69 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
       previousLinesRef.current = [];
       lastActivityRef.current = activity;
       startCancellationSerialRef.current = cancellationSerial;
-      setExpanded(false);
       const startMessage = label || ACTIVITY_LABELS[activity];
+      startLabelRef.current = startMessage;
+      lastTerminalStageRef.current = null;
+      setCompletion(null);
+      setExpanded(false);
       setEntries(makeEntries([startMessage], activity));
     } else if (!activity && previous) {
+      const now = Date.now();
+      const cancelled =
+        cancelledActivity === previous && cancellationSerial > startCancellationSerialRef.current;
+      const failed =
+        (previous === 'review' && Boolean(errorMessage?.trim())) || isFailedMessage(latestMessage);
+      const trailingFresh = newMessagesSince(previousLinesRef.current, activityLines || []);
+      previousLinesRef.current = activityLines || [];
       setEntries((current) => {
-        const cancelled =
-          cancelledActivity === previous && cancellationSerial > startCancellationSerialRef.current;
-        const failed =
-          (previous === 'review' && Boolean(errorMessage?.trim())) || isFailedMessage(latestMessage);
-        const localRuleRan = current.some((entry) => entry.stage === '로컬 규칙');
-        const finished: FlowEntry = {
-          id: nextIdRef.current++,
-          at: Date.now(),
-          stage: cancelled ? '취소' : failed ? '실패' : localRuleRan ? '로컬 규칙' : ACTIVITY_LABELS[previous],
-          summary: cancelled
-            ? '사용자가 작업을 중단했습니다.'
-            : failed
-              ? '요청을 완료하지 못했습니다.'
-              : localRuleRan
-                ? '규칙 평가를 완료했습니다.'
-                : '작업을 완료했습니다.',
-          tone: cancelled || failed ? 'error' : 'success',
-        };
-        const settled = settleRunningEntries(current, cancelled || failed ? 'error' : 'success');
-        return [...settled, finished];
+        const withTrailing =
+          trailingFresh.length > 0
+            ? [...current, ...makeEntries(trailingFresh, previous)].slice(-MAX_LOG_ENTRIES)
+            : current;
+        const settled = settleRunningEntries(withTrailing, cancelled || failed ? 'error' : 'success');
+        if (cancelled) {
+          const entry: FlowEntry = {
+            id: nextIdRef.current++,
+            at: now,
+            stage: '취소',
+            summary: '사용자가 작업을 중단했습니다.',
+            tone: 'error',
+          };
+          setCompletion({ title: entry.stage, detail: entry.summary, at: now, tone: 'error' });
+          return [...settled, entry].slice(-MAX_LOG_ENTRIES);
+        }
+        if (failed) {
+          const entry: FlowEntry = {
+            id: nextIdRef.current++,
+            at: now,
+            stage: '실패',
+            summary: '요청을 완료하지 못했습니다.',
+            tone: 'error',
+          };
+          setCompletion({ title: entry.stage, detail: entry.summary, at: now, tone: 'error' });
+          return [...settled, entry].slice(-MAX_LOG_ENTRIES);
+        }
+        const localRuleRan = settled.some((entry) => entry.stage === '로컬 규칙');
+        const baseStage = localRuleRan ? '로컬 규칙' : ACTIVITY_LABELS[previous];
+        const lastMeaningful = [...settled]
+          .reverse()
+          .find((entry) => entry.summary.trim() && entry.summary.trim() !== startLabelRef.current)
+          ?.summary;
+        setCompletion({
+          title: `${baseStage} 완료`,
+          detail: lastMeaningful || COMPLETION_DETAILS[previous],
+          at: now,
+          tone: 'success',
+        });
+        return settled;
       });
+      if (cancelled || failed) {
+        lastTerminalStageRef.current = cancelled ? '취소' : '실패';
+        setExpanded(true);
+      }
     }
     previousActivityRef.current = activity;
-  }, [activity, cancellationSerial, cancelledActivity, errorMessage, label, latestMessage]);
+  }, [activity, activityLines, cancellationSerial, cancelledActivity, errorMessage, label, latestMessage]);
 
   useEffect(() => {
     const incoming = activityLines || [];
@@ -180,90 +247,167 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
       return;
     }
     const fresh = newMessagesSince(previousLinesRef.current, incoming);
-    append(makeEntries(fresh, activity));
     previousLinesRef.current = incoming;
+    if (fresh.length === 0) return;
+    setEntries((previous) => [...previous, ...makeEntries(fresh, activity)].slice(-MAX_LOG_ENTRIES));
   }, [activity, activityLines]);
 
   useEffect(() => {
     if (
       activity ||
       !cancelledActivity ||
-      cancellationSerial <= startCancellationSerialRef.current
+      cancellationSerial <= startCancellationSerialRef.current ||
+      lastTerminalStageRef.current === '취소'
     ) return;
+    lastTerminalStageRef.current = '취소';
+    const now = Date.now();
     setEntries((current) => {
       const settled = settleRunningEntries(current, 'error');
-      if (lastEntry(settled)?.stage === '취소') return settled;
-      const withoutCompletion = lastEntry(settled)?.tone === 'success' ? settled.slice(0, -1) : settled;
-      const cancelled: FlowEntry = {
+      const last = settled[settled.length - 1];
+      if (last?.stage === '취소') return settled;
+      const entry: FlowEntry = {
         id: nextIdRef.current++,
-        at: Date.now(),
+        at: now,
         stage: '취소',
         summary: '사용자가 작업을 중단했습니다.',
         tone: 'error',
       };
-      return [...withoutCompletion, cancelled];
+      setCompletion({ title: entry.stage, detail: entry.summary, at: now, tone: 'error' });
+      return [...settled, entry].slice(-MAX_LOG_ENTRIES);
     });
+    setExpanded(true);
   }, [activity, cancellationSerial, cancelledActivity]);
 
   useEffect(() => {
     const reviewFailed = lastActivityRef.current === 'review' && Boolean(errorMessage?.trim());
-    if (activity || (!reviewFailed && !isFailedMessage(latestMessage))) return;
+    if (
+      activity ||
+      (!reviewFailed && !isFailedMessage(latestMessage)) ||
+      lastTerminalStageRef.current === '실패'
+    ) return;
+    lastTerminalStageRef.current = '실패';
+    const now = Date.now();
     setEntries((current) => {
       const settled = settleRunningEntries(current, 'error');
-      if (lastEntry(settled)?.stage === '실패') return settled;
-      const withoutCompletion = lastEntry(settled)?.tone === 'success' ? settled.slice(0, -1) : settled;
-      const failed: FlowEntry = {
+      const last = settled[settled.length - 1];
+      if (last?.stage === '실패') return settled;
+      const entry: FlowEntry = {
         id: nextIdRef.current++,
-        at: Date.now(),
+        at: now,
         stage: '실패',
         summary: '요청을 완료하지 못했습니다.',
         tone: 'error',
       };
-      return [...withoutCompletion, failed];
+      setCompletion({ title: entry.stage, detail: entry.summary, at: now, tone: 'error' });
+      return [...settled, entry].slice(-MAX_LOG_ENTRIES);
     });
+    setExpanded(true);
   }, [activity, errorMessage, latestMessage]);
 
   useEffect(() => {
-    const list = listRef.current;
+    if (!expanded) return;
+    const list = logRef.current;
     if (list) list.scrollTop = list.scrollHeight;
-  }, [entries]);
+  }, [expanded, entries]);
+
+  useEffect(() => {
+    if (!expanded) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (rootRef.current && event.target instanceof Node && !rootRef.current.contains(event.target)) {
+        setExpanded(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.key !== 'Escape') return;
+      setExpanded(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [expanded]);
 
   const flowBody = (recent: boolean) => {
     const latest = entries[entries.length - 1];
-    const hasIssue = entries.some((entry) => entry.tone === 'error');
-    // 진행 중(!recent)이나 오류·중단(hasIssue)은 단계 목록을 바로 펼치고, 정상 완료 후에는 1줄 요약으로 접는다.
-    const showList = expanded || !recent || hasIssue;
+    if (!latest && !completion) return null;
+    const activeTone: FlowTone = recent && completion ? completion.tone : (latest?.tone ?? 'running');
+    const titleText = recent && completion ? completion.title : (latest?.stage ?? 'AI 요청');
+    const rawDetail = recent && completion ? completion.detail : (latest?.summary ?? '');
+    const parsedDetail = parseLogMessage(rawDetail);
+    const baseDetail = parsedDetail.url ? `${parsedDetail.text} (${parsedDetail.linkLabel})` : parsedDetail.text;
+    const detailText =
+      !recent && elapsedSeconds >= 30
+        ? `${baseDetail} · 필요하면 작업을 중단할 수 있습니다.`
+        : baseDetail;
+    const metaText = !recent && activityStartedAt !== undefined
+      ? formatElapsed(elapsedSeconds)
+      : formatTime((recent && completion ? completion.at : latest?.at) ?? Date.now());
+
     return (
-      <>
+      <div className={`live-review-flow__wrap is-${activeTone}`} ref={rootRef}>
+        {expanded && entries.length > 0 && (
+          <div className="live-review-flow__drawer" role="region" aria-label="작업 상세 로그">
+            <div className="live-review-flow__drawer-head">
+              <div className="live-review-flow__drawer-title">
+                <span>{recent ? '작업 로그' : '진행 로그'}</span>
+                <span className="live-review-flow__drawer-count">{entries.length}</span>
+              </div>
+              <button
+                type="button"
+                className="live-review-flow__drawer-close"
+                aria-label="작업 로그 닫기"
+                onClick={() => setExpanded(false)}
+              >
+                ✕
+              </button>
+            </div>
+            <ol className="live-review-flow__log" ref={logRef}>
+              {entries.map((entry) => {
+                const parsed = parseLogMessage(entry.summary);
+                return (
+                  <li className={`live-review-flow__log-item is-${entry.tone}`} key={entry.id}>
+                    <div className="live-review-flow__log-top">
+                      <span className="live-review-flow__log-stage">{entry.stage}</span>
+                      <time dateTime={new Date(entry.at).toISOString()}>{formatTime(entry.at)}</time>
+                    </div>
+                    <div className="live-review-flow__log-text">{parsed.text || entry.summary}</div>
+                    {parsed.url && (
+                      <a
+                        className="live-review-flow__link"
+                        href={parsed.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={parsed.url}
+                      >
+                        {parsed.linkLabel} ↗
+                      </a>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
+        )}
         <button
           type="button"
-          className="live-review-flow__toggle"
-          aria-expanded={showList}
+          className="live-review-flow__trigger"
+          aria-expanded={expanded}
           onClick={() => setExpanded((prev) => !prev)}
         >
-          <span className="live-review-flow__pulse" aria-hidden="true" />
-          <span className="live-review-flow__summary-top">
-            {latest?.summary || (recent ? '작업을 완료했습니다.' : '보고서를 검토하고 있어요')}
+          <span className="live-review-flow__head">
+            <span className="live-review-flow__title">{titleText}</span>
+            <span className="live-review-flow__meta">
+              {metaText}
+              <span className={`live-review-flow__chevron${expanded ? ' is-open' : ''}`} aria-hidden="true">▾</span>
+            </span>
           </span>
-          <span className="live-review-flow__count">
-            {!recent && activityStartedAt !== undefined ? `${formatElapsed(elapsedSeconds)} · ` : ''}{entries.length}단계 {showList ? '▴' : '▾'}
+          <span className="live-review-flow__detail" title={detailText}>
+            {detailText}
           </span>
         </button>
-        {!recent && elapsedSeconds >= 30 && (
-          <div className="live-review-flow__hint" title="필요하면 작업을 중단할 수 있습니다.">필요하면 작업을 중단할 수 있습니다.</div>
-        )}
-        {showList && (
-          <ol className="live-review-flow__entries" ref={listRef}>
-            {entries.map((entry) => (
-              <li className={`live-review-flow__entry is-${entry.tone}`} key={entry.id}>
-                <time dateTime={new Date(entry.at).toISOString()}>{formatTime(entry.at)}</time>
-                <span className="live-review-flow__stage">{entry.stage}</span>
-                <span className="live-review-flow__summary" title={entry.summary}>{entry.summary}</span>
-              </li>
-            ))}
-          </ol>
-        )}
-      </>
+      </div>
     );
   };
 
@@ -271,9 +415,9 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
     return (
       <>
         <div className="chat-mascot-status" role="status" />
-        {entries.length > 0 && (
+        {(entries.length > 0 || completion) && (
           <section
-            className="live-review-flow live-review-flow--recent"
+            className={`live-review-flow live-review-flow--recent is-${completion?.tone ?? entries[entries.length - 1]?.tone ?? 'success'}`}
             aria-label="최근 리뷰 흐름"
           >
             {flowBody(true)}

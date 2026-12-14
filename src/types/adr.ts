@@ -157,6 +157,7 @@ export type ChatContextAction =
 
 export interface ChatSelectionContext {
   caseId: string;
+  threadId?: string;
   source: 'title' | 'detail' | 'opinion' | 'table';
   text: string;
   start?: number;

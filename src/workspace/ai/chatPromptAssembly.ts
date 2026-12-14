@@ -5,8 +5,9 @@ import {
   buildReportSystemPrompt,
 } from '../../utils/chatPrompt';
 import { prepareMedicalSources, type MedicalSource } from '../../utils/medicalSources';
-import { buildMeddraPromptContext } from '../meddraLookup';
-import { isMeddraTopic } from '../../domain/chatActions';
+import { getMeddraPromptContext } from './meddraPromptContext';
+import { decideMeddraSource } from '../../domain/meddraChatBoundary';
+import { analyzeRuleApplicationPlan, buildRuleApplicationPrompt } from '../../utils/ruleApplication';
 import { reasoningEffortHint } from './effortHint';
 
 interface ChatMedicalTerms {
@@ -66,6 +67,13 @@ export function assembleChatPrompt(args: {
             reportRules: args.caseReportRules,
             policy: args.policy,
           });
+  const rulePlan = analyzeRuleApplicationPlan({
+    reportConfig: args.reportConfig,
+    caseRules: args.caseReportRules,
+    policy: args.policy,
+  });
+  const ruleBlock = buildRuleApplicationPrompt(rulePlan);
+  const ruleContext = [args.contextPrompt, ruleBlock].filter(Boolean).join('\n\n');
   const finish = (
     sourceResult: ChatPromptResult['sourceResult'],
     meddraContext: string,
@@ -73,12 +81,9 @@ export function assembleChatPrompt(args: {
     sourceResult,
     clinicalRequest: args.intent === 'report' && !args.readOnlyRequest,
     systemPrompt: [basePrompt, args.contextPrompt, sourceResult?.prompt, meddraContext, reasoningEffortHint(args.llmConfig, args.providerStatuses, args.hasImages)].filter(Boolean).join('\n\n'),
-    ruleContextSnapshot: [
-      args.contextPrompt,
-      basePrompt.match(/\[사용자 규칙 적용 계층[\s\S]*?(?=\n\n|$)/)?.[0] || '',
-    ].filter(Boolean).join('\n\n'),
+    ruleContextSnapshot: ruleContext,
   });
-  const meddraTopic = isMeddraTopic(args.text);
+  const { meddraTopic } = decideMeddraSource(args.text, args.currentMessages);
   const sourceRequest = (args.intent === 'question' || args.readOnlyRequest) && args.medicalTerms.medical && !meddraTopic;
   const needsMeddraContext = (args.intent === 'question' || args.readOnlyRequest) && meddraTopic;
   if (!sourceRequest && !needsMeddraContext) return finish(null, '');
@@ -88,7 +93,13 @@ export function assembleChatPrompt(args: {
       : null;
     if (args.signal.aborted || !args.shouldContinue()) return null;
     const meddraContext = needsMeddraContext
-      ? await buildMeddraPromptContext(args.text, args.targetCaseSnap, args.signal)
+      ? await getMeddraPromptContext({
+          text: args.text,
+          curCase: args.targetCaseSnap,
+          messages: args.currentMessages,
+          earlier: false,
+          signal: args.signal,
+        })
       : '';
     if (args.signal.aborted || !args.shouldContinue()) return null;
     return finish(sourceResult, meddraContext);

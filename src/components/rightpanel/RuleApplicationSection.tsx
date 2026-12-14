@@ -5,12 +5,10 @@ export function RuleApplicationSection({
   reportConfig,
   reportScopedRules,
   policy,
-  activeProfile,
 }: {
   reportConfig?: ReportConfig;
   reportScopedRules: readonly string[];
   policy: PolicyMode;
-  activeProfile?: { criteria?: string } | null;
 }) {
   if (!reportConfig) return null;
   const rulePlan = analyzeRuleApplicationPlan({
@@ -30,9 +28,7 @@ export function RuleApplicationSection({
                 <details className="rule-status-details" open={rulePlan.conflicts.length > 0}>
                   <summary>적용한 규칙</summary>
                   <ul>
-                    {rulePlan.applied
-                      .filter((item) => !(item.scope === 'profile' && activeProfile?.criteria?.includes(item.text)))
-                      .map((item) => <li key={item.id}><span>{RULE_SCOPE_LABELS[item.scope]}</span>{item.text}</li>)}
+                    {rulePlan.applied.map((item) => <li key={item.id}><span>{RULE_SCOPE_LABELS[item.scope]}</span>{item.text}</li>)}
                   </ul>
                 </details>
                 {rulePlan.applied.length === 2 && (

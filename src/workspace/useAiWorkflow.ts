@@ -132,11 +132,12 @@ export function useAiWorkflow({
 }: UseAiWorkflowOptions) {
   const {
     pendingMascotWork,
+    completedMascotLines,
     startMascotWork,
     updateMascotWorkBanner,
     showReviewProgress,
     cancelScopedWork,
-  } = useMascotWorkState({ chatScope, llmConfig, providerStatuses });
+  } = useMascotWorkState({ chatScope, llmConfig, providerStatuses, activeThreadIdRef });
 
   const {
     editBusy,
@@ -159,6 +160,7 @@ export function useAiWorkflow({
     callAiWithAdrJsonRetry,
     startMascotWork,
     updateMascotWorkBanner,
+    showReviewProgress,
   });
 
   const {
@@ -279,6 +281,7 @@ export function useAiWorkflow({
     cancelAllWork,
     resolveReviewGate,
     pendingMascotWork,
+    completedMascotLines,
     startMascotWork,
     showReviewProgress,
     generateA4WritingDraft,

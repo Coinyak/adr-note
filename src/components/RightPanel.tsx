@@ -667,7 +667,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               reportConfig={reportConfig}
               reportScopedRules={reportScopedRules}
               policy={policy}
-              activeProfile={activeProfile}
             />
             <div className="card review-causality-card">
               <div className="card-head">

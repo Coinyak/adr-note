@@ -265,7 +265,7 @@ describe('useOpinionStyleRules', () => {
       reportRules: result.current.reportScopedRulesByCase['case_synthetic'] ?? [],
     });
     expect(prompt).not.toContain('- 해제할 규칙');
-    expect(prompt).toContain('해제할 규칙 — 사용자 지정 해제');
+    expect(prompt).not.toContain('해제할 규칙 — 사용자 지정 해제');
   });
 
   test('falls back to the local preview when the AI reply is unusable', async () => {

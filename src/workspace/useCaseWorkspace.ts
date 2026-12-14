@@ -303,7 +303,7 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
       // A checkpoint must not contain earlier checkpoints. Otherwise every new
       // snapshot duplicates the full history and autosave grows exponentially.
       snapshot: (() => {
-        const { checkpoints: _previousCheckpoints, ...caseSnapshot } = target;
+        const { checkpoints: _previousCheckpoints, evaluationHistory: _evaluationHistory, ...caseSnapshot } = target;
         return caseSnapshot as AdrCase;
       })(),
     };
@@ -329,6 +329,7 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
         item.id === checkpointId ? { ...item, restoredAt: new Date().toISOString() } : item,
       ),
       writingNotes: current.writingNotes ?? checkpoint.snapshot.writingNotes,
+      evaluationHistory: current.evaluationHistory,
     }), true);
     showToast(`복원 지점 '${checkpoint.label}'으로 되돌렸습니다.`);
     return true;

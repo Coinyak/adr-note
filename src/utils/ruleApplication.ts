@@ -52,16 +52,19 @@ export interface RuleApplicationPlan {
   signature: string;
 }
 
-const MAX_OPTIONS_RE = /(?:\d+\s*(?:문장|자)|한\s*문단|간결|짧게|분량|길이)/;
-// "충분한 근거를 검토한 뒤 간결하게" is evidence guidance, not a request for a
-// longer document. Only treat explicit length language as a minimum.
-const MIN_OPTIONS_RE = /(?:상세|길게|자세|풍부|늘려|줄\s*바꿈|충분(?:한|히)\s*(?:설명|분량|서술|길이|문장))/;
 const TONE_POLITE_RE = /(?:존댓말|정중|높임|습니다체|합니다체)/;
 const TONE_CONCISE_RE = /(?:간결체|보고체|평서체|한다체|반말|개조식)/;
 
 function lengthDirection(text: string): 'max' | 'min' | 'mixed' | null {
-  const max = MAX_OPTIONS_RE.test(text);
-  const min = MIN_OPTIONS_RE.test(text);
+  const explicitMax = /(?:\d+\s*(?:문장|자)\s*(?:이내|이하|내외|로\s*(?:줄|제한))|한\s*문단|간결|짧게|분량(?:을|은|를)?\s*(?:줄|축소)|길이(?:를|는)?\s*(?:줄|축소))/;
+  const explicitMin = /(?:\d+\s*(?:문장|자)\s*(?:이상|넘게|초과)|상세(?:하게|히|한|도)|자세(?:하게|히|한|도)|길게|풍부(?:하게|히)?|늘려|줄\s*바꿔|충분(?:한|히)?\s*(?:설명|분량|서술|길이|문장))/;
+  const max = explicitMax.test(text);
+  const min = explicitMin.test(text);
+  const minCount = text.match(/(?:최소\s*)?(\d+)\s*(?:문장|자)\s*(?:이상|넘게|초과)/);
+  const maxCount = text.match(/(?:최대\s*)?(\d+)\s*(?:문장|자)\s*(?:이내|이하|내외)/);
+  if (minCount && maxCount) {
+    return Number(minCount[1]) > Number(maxCount[1]) ? 'mixed' : 'min';
+  }
   if (max && min) return 'mixed';
   if (max) return 'max';
   if (min) return 'min';
@@ -88,7 +91,9 @@ function textConflict(a: string, b: string): boolean {
   // sufficient evidence; only a pure maximum vs a pure minimum conflict.
   const lengthConflict =
     (aLength === 'max' && bLength === 'min') ||
-    (aLength === 'min' && bLength === 'max');
+    (aLength === 'min' && bLength === 'max') ||
+    (aLength === 'mixed' && bLength !== null) ||
+    (bLength === 'mixed' && aLength !== null);
   const toneConflict =
     (TONE_POLITE_RE.test(a) && TONE_CONCISE_RE.test(b)) ||
     (TONE_POLITE_RE.test(b) && TONE_CONCISE_RE.test(a));
@@ -141,6 +146,16 @@ export function analyzeRuleApplicationPlan(params: {
       : profile?.criteria ?? ''
   ).trim();
   profileRules.forEach((text, index) => {
+    const unsafeReason = getUnsafeRuleReason(text);
+    if (unsafeReason) {
+      notApplied.push({
+        id: ruleId('profile', index),
+        text,
+        scope: 'profile',
+        reason: `안전성 규칙이 우선함 · ${unsafeReason}`,
+      });
+      return;
+    }
     applied.push({
       id: ruleId('profile', index),
       text,
@@ -149,6 +164,8 @@ export function analyzeRuleApplicationPlan(params: {
       priority: 2,
     });
   });
+  // Profile criteria are the evaluation decision basis, not style instructions,
+  // so the unsafe-expression filter intentionally does not remove them.
   if (profileCriteria) {
     applied.push({
       id: 'profile-criteria',
@@ -161,6 +178,16 @@ export function analyzeRuleApplicationPlan(params: {
 
   const caseApplied = Array.from(new Set(caseRules.map(clean).filter(Boolean)));
   caseApplied.forEach((text, index) => {
+    const unsafeReason = getUnsafeRuleReason(text);
+    if (unsafeReason) {
+      notApplied.push({
+        id: ruleId('case', index),
+        text,
+        scope: 'case',
+        reason: `안전성 규칙이 우선함 · ${unsafeReason}`,
+      });
+      return;
+    }
     applied.push({
       id: ruleId('case', index),
       text,
@@ -254,9 +281,6 @@ export function analyzeRuleApplicationPlan(params: {
     ...RULE_PRECEDENCE.map((scope, index) => `${index + 1}. ${scope}`),
     '[적용할 규칙]',
     ...effectiveApplied.map((item) => `- [${item.scope}] ${item.text}`),
-    ...(notApplied.length > 0
-      ? ['[적용하지 않는 규칙]', ...notApplied.map((item) => `- [${item.scope}] ${item.text} — ${item.reason}`)]
-      : []),
     ...(conflicts.length > 0
       ? ['[규칙 충돌]', ...conflicts.map((item) => `- ${item.reason}`)]
       : []),
@@ -281,7 +305,7 @@ export function buildRuleApplicationPrompt(plan: RuleApplicationPlan): string {
   return [
     '[사용자 규칙 적용 계층 — 반드시 이 순서를 따른다]',
     '임상 사실 보존 > 안전성/규칙 엔진 > 문서별 규칙 > 공통 스타일 규칙',
-    ...plan.modelContextLines,
+    ...plan.modelContextLines.filter((line) => line !== '[적용하지 않는 규칙]'),
     '- 어떤 스타일 규칙도 약물·용량·날짜·검사값·인과성 등급·불확실성이나 안전성 판정을 변경할 수 없다.',
   ].join('\n');
 }

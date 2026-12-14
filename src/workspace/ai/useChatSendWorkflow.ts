@@ -52,15 +52,12 @@ import {
 import type { ChatThreadCommitMeta } from '../useChatThreads';
 import type { AdrJsonRetryOptions, AdrJsonRetryResult, SendChatRequestOptions } from '../usePhiGate';
 import { generateWritingDraft } from '../writingDraft';
-import { resolveChatMeddraFollowUp } from './chatMeddraRouting';
-import { prepareChatRequestContext } from './chatRequestContext';
-import { assembleChatPrompt } from './chatPromptAssembly';
+import { resolveChatMeddraFollowUp, prepareChatRequestContext, assembleChatPrompt } from './chatPipeline';
 import { shouldRetryEmptyDetail } from './chatResult';
 import type { MascotWork } from './useMascotWorkState';
 import type { EditProofreadResult } from './useProofreadingWorkflow';
 import type { ReviewRunResult, ReviewScopeControl } from './useReviewWorkflow';
 import { isLatestScopedRequest } from './workCancellation';
-
 export interface PendingStepConfirm {
   targetStep: WorkflowStep;
   label: string;
@@ -107,7 +104,7 @@ interface UseChatSendWorkflowOptions {
   runEditProofread: (
     userPrompt?: string,
     parentSignal?: AbortSignal,
-    opts?: { expectedThreadId?: string },
+    opts?: { expectedThreadId?: string; controller?: AbortController },
   ) => Promise<EditProofreadResult>;
   runReview: (opts?: {
     userPrompt?: string;
@@ -758,7 +755,7 @@ export function useChatSendWorkflow({
       const contextualUserPrompt = withChatContext(fullUserPrompt, structuredContext, contextPlan);
 
       if (intent === 'report' && effectiveScope === 'edit' && !readOnlyRequest) {
-        const res = await runEditProofread(contextualUserPrompt, controller.signal, { expectedThreadId: threadId });
+        const res = await runEditProofread(contextualUserPrompt, controller.signal, { expectedThreadId: threadId, controller });
         if (
           res.superseded ||
           !isLatestScopedRequest({
@@ -920,6 +917,7 @@ export function useChatSendWorkflow({
           reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'write'),
           injectStreamReviewBrief: false,
           effortHint: reasoningEffortNote(llmConfig.reasoningEffort),
+          onProgress: (message) => showReviewProgress(controller, message),
           onAttempt: (attempt) => updateMascotWorkBanner(controller, attempt),
         });
         if (!sent) {

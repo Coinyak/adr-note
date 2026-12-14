@@ -3,6 +3,7 @@ import { createBlankCase, SAMPLE_CASES } from '../data/seedCases';
 import { resolveChatIntent } from '../workspace/ai/chatIntent';
 import { formatChatContextBlock, visibleChatAppliedChange, withChatContext } from '../workspace/ai/chatContext';
 import { summarizeChatProposalChange } from '../workspace/chatProposals';
+import { prepareChatRequestContext } from '../workspace/ai/chatRequestContext';
 import type { AdrCase } from '../types/adr';
 
 const structuredContext = {
@@ -169,4 +170,50 @@ describe('Phase 4 structured chat context', () => {
     expect(serialized).not.toContain('eval_secret');
     expect(serialized).not.toContain('이전 의견');
   });
+});
+
+
+test('fallback change is visible after filtering for a normal same-thread request', () => {
+  const curCase = createBlankCase();
+  const thread = { id: 'thread_visibility', caseId: curCase.id, title: '합성', updatedAt: '', messages: [] };
+  const prepared = prepareChatRequestContext({
+    text: '현재 보고서 내용을 세 줄로 요약해줘',
+    chatScope: 'write',
+    curCase,
+    activeThreadId: thread.id,
+    selectedThread: thread,
+    fallbackAppliedChange: {
+      actionId: 'apply_visible', caseId: curCase.id, threadId: thread.id,
+      label: '적용한 변경', summaryBefore: '이전', summaryAfter: '이후', undoAvailable: true,
+      targetFields: ['detail'], appliedAt: '2026-12-14T00:00:00Z',
+    },
+  });
+  expect(prepared.structuredContext.lastAppliedChange?.label).toBe('적용한 변경');
+  const contextBlock = formatChatContextBlock(prepared.structuredContext, prepared.intent.contextPlan);
+  expect(contextBlock).toContain('변경 후: 이후');
+});
+
+test('visibility filtering happens before intent planning for an edited request', () => {
+  const curCase = createBlankCase();
+  const thread = { id: 'thread_visibility', caseId: curCase.id, title: '합성', updatedAt: '', messages: [] };
+  const prepared = prepareChatRequestContext({
+    text: '방금 수정한 거 다시 돌려줘',
+    options: {
+      editedMessageId: 'message_previous',
+      structuredContext: {
+        lastAppliedChange: {
+          actionId: 'apply_visibility', caseId: curCase.id, threadId: thread.id,
+          label: '숨겨질 변경', summaryBefore: '이전', summaryAfter: '이후', undoAvailable: true,
+          targetFields: ['detail'], appliedAt: '2026-12-14T00:00:00Z',
+        },
+        mentionedDrugs: [], mentionedConditions: [],
+      },
+    },
+    chatScope: 'ask',
+    curCase,
+    activeThreadId: thread.id,
+    selectedThread: thread,
+  });
+  expect(prepared.structuredContext.lastAppliedChange).toBeUndefined();
+  expect(prepared.intent.contextPlan.primaryAction).not.toBe('undo_last_change');
 });

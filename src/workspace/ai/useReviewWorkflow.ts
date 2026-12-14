@@ -19,7 +19,7 @@ import type {
   UserRefItem,
   WorkflowStep,
 } from '../../types/adr';
-import { computeReviewHash, getDerivedDrug, getTodayIsoLocal } from '../../domain/adrUpdate';
+import { getDerivedDrug, getTodayIsoLocal } from '../../domain/adrUpdate';
 import { shortNaranjoScore, shortWhoLabel } from '../../domain/evalChecklist';
 import { buildReportSystemPrompt, getPromptTruncationNotice, reasoningEffortNote } from '../../utils/chatPrompt';
 import { finalizeEvaluationMetadata } from '../evaluationHistory';
@@ -45,7 +45,7 @@ import {
   createReviewCheckpointGuard,
   reviewOpenQuestions,
 } from '../reviewSnapshot';
-import { createTimingRecorder, formatMeddraMappingProgress, resolveReviewModel, runCitationAudit } from './reviewProgress';
+import { createTimingRecorder, finalizeReviewHash, formatMeddraMappingProgress, resolveReviewModel, runCitationAudit } from './reviewProgress';
 import type { EvidenceFetchResult } from '../useCaseEvidence';
 import type { ChatThreadCommitMeta } from '../useChatThreads';
 import type { AdrJsonRetryOptions, AdrJsonRetryResult } from '../usePhiGate';
@@ -478,8 +478,9 @@ export function useReviewWorkflow({
       }
 
       if (signal.aborted) return abortedResult();
+      const preparedReview = finalizeReviewHash(prepareReviewedCase(working, confirmProposals, new Date().toISOString(), todayIso));
       const finalCase = finalizeEvaluationMetadata(
-        prepareReviewedCase(working, confirmProposals, new Date().toISOString(), todayIso),
+        preparedReview,
         {
           reportConfig: reviewConfigSnapshot,
           caseRules: reviewCaseRulesSnapshot,
@@ -497,7 +498,6 @@ export function useReviewWorkflow({
         showToast(message);
         return { ok: false, summary: message, meta: '변경 감지로 반영 중단' };
       }
-      finalCase.reviewedHash = computeReviewHash(finalCase);
       finalCase.clarificationCoverage = {
         ...finalCase.clarificationCoverage,
         review: {

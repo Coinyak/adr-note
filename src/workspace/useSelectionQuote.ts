@@ -16,7 +16,8 @@ export interface SelectionQuote {
   top: number;
   caseId: string;
   noteAnchor: ReturnType<typeof captureWritingAnchor>;
-  source?: 'detail';
+  source?: ChatSelectionContext['source'];
+  threadId: string;
   start?: number;
   end?: number;
 }
@@ -40,7 +41,14 @@ export function useSelectionQuote(args: {
       const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
       const writingEditor = document.querySelector<HTMLElement>('[data-a4-writing-body]');
       const noteAnchor = writingEditor && range ? captureWritingAnchor(writingEditor, range) : null;
-      const detailEditor = range?.commonAncestorContainer.parentElement?.closest<HTMLElement>('[data-asec="detail"] .a4-editor');
+      const element = range?.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
+        ? range.commonAncestorContainer as Element
+        : range?.commonAncestorContainer.parentElement;
+      const detailEditor = element?.closest<HTMLElement>('[data-asec="detail"] .a4-editor');
+      const titledSection = element?.closest<HTMLElement>('[data-asec="title"]');
+      const opinionSection = element?.closest<HTMLElement>('[data-asec="opinion"]');
+      const tableSection = element?.closest<HTMLElement>('table, [data-asec="adr"], [data-asec="suspect"], [data-asec="concom"]');
+      const source = detailEditor ? 'detail' as const : titledSection ? 'title' as const : opinionSection ? 'opinion' as const : tableSection ? 'table' as const : undefined;
       const selectionOffsets = detailEditor && range ? captureSelectionOffsets(detailEditor, range) : null;
       if (range && (txt.length >= 2 || noteAnchor)) {
         const rect = range.getBoundingClientRect();
@@ -54,9 +62,11 @@ export function useSelectionQuote(args: {
           left: Math.max(16, Math.min(window.innerWidth - actionWidth - 16, rect.left + rect.width / 2 - actionWidth / 2)),
           top: Math.max(54, rect.top - 36),
           caseId: args.curCaseIdRef.current,
+          threadId: args.activeThreadId,
           noteAnchor,
+          ...(source ? { source } : {}),
           ...(detailEditor && selectionOffsets
-            ? { source: 'detail' as const, start: selectionOffsets.start, end: selectionOffsets.end }
+            ? { start: selectionOffsets.start, end: selectionOffsets.end }
             : {}),
         });
       } else {
@@ -73,25 +83,30 @@ export function useSelectionQuote(args: {
       document.removeEventListener('mouseup', syncSelectionQuote);
       document.removeEventListener('selectionchange', onSelChange);
     };
-  }, [args.curCaseIdRef]);
+  }, [args.activeThreadId, args.curCaseIdRef]);
 
   const visibleAppliedChange = visibleChatAppliedChange(args.lastAppliedChange, {
     caseId: args.curCase.id,
     threadId: args.activeThreadId,
   });
-  const visibleSelection = pendingSelectionContext?.caseId === args.curCase.id
+  const visibleSelection = pendingSelectionContext?.caseId === args.curCase.id &&
+    (!pendingSelectionContext.threadId || pendingSelectionContext.threadId === args.activeThreadId)
     ? pendingSelectionContext
     : selectionQuote?.caseId === args.curCase.id
-      ? {
+      ? selectionQuote.source
+        ? {
           caseId: selectionQuote.caseId,
+          threadId: selectionQuote.threadId,
           text: selectionQuote.text,
-          source: selectionQuote.source || 'detail',
+          source: selectionQuote.source,
           start: selectionQuote.start,
           end: selectionQuote.end,
           capturedAt: new Date().toISOString(),
         }
+        : undefined
       : undefined;
   structuredChatContextRef.current = {
+    threadId: args.activeThreadId,
     ...(visibleSelection ? { selection: visibleSelection } : {}),
     ...(visibleAppliedChange ? { lastAppliedChange: visibleAppliedChange } : {}),
     mentionedDrugs: [
@@ -116,10 +131,12 @@ export function useSelectionQuote(args: {
   };
   const dismissSelectionQuote = () => setSelectionQuote(null);
   const rememberSelection = (quote: SelectionQuote) => {
+    if (!quote.source) return;
     setPendingSelectionContext({
       caseId: quote.caseId,
+      threadId: quote.threadId,
       text: quote.text,
-      source: quote.source || 'detail',
+      source: quote.source,
       start: quote.start,
       end: quote.end,
       capturedAt: new Date().toISOString(),

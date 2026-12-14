@@ -1,10 +1,20 @@
 import type { AdrCase, CitationAuditItem } from '../../types/adr';
 import { collectCitationExpectedTerms, hasCitationIdentifier } from '../../utils/drugQuery';
+import { computeReviewHash } from '../../domain/adrUpdate';
 
+/** Formats the first mapped MedDRA terms without exposing the raw map to the review UI. */
 export function formatMeddraMappingProgress(entries: ReadonlyMap<string, { term: string; code: string }>): string | null {
   if (entries.size === 0) return null;
-  const matchedLines = Array.from(entries.entries()).map(([term, hit]) => `${term} → ${hit.term} (${hit.code})`);
-  return matchedLines.length > 0 ? `MedDRA 매핑 · ${matchedLines.join(', ')}` : null;
+  const preview = Array.from(entries.entries())
+    .slice(0, 3)
+    .map(([term, hit]) => `${term} → ${hit.term} (${hit.code})`)
+    .join(', ');
+  return preview ? `MedDRA 매핑 · ${preview}` : null;
+}
+
+/** Hashes the completed review exactly once before metadata is appended. */
+export function finalizeReviewHash(caseItem: AdrCase): AdrCase {
+  return { ...caseItem, reviewedHash: computeReviewHash(caseItem) };
 }
 
 export interface CitationAuditOutcome {
@@ -12,6 +22,7 @@ export interface CitationAuditOutcome {
   audits: CitationAuditItem[] | null;
 }
 
+/** Runs the citation existence audit and reports its start/end through the review progress hook. */
 export async function runCitationAudit(args: {
   caseItem: AdrCase;
   audit: (text: string, terms: string[]) => Promise<CitationAuditItem[] | null>;
@@ -24,6 +35,7 @@ export async function runCitationAudit(args: {
   if (audits) args.reportProgress(`인용 감사 완료 · ${audits.length}건 확인`);
   return { audited: true, audits };
 }
+
 
 export function resolveReviewModel(
   providerUsed: string | undefined,

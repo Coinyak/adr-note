@@ -6,14 +6,7 @@ import { expect, test, vi } from 'vitest';
 import { App } from '../App';
 import { ChatMarkdown } from '../components/ChatMarkdown';
 
-import { getMascotStatus, getTopPolicySelect, openNewBlankInEditor, loadSamplesAndOpenFirstFromHome, openReportSettingsFromHeader, installWorkspaceTestHooks } from './support/workspaceTestHarness';
-
-async function flushChatSend() {
-  await act(async () => {
-    await Promise.resolve();
-    await Promise.resolve();
-  });
-}
+import { flushChatSend, getMascotStatus, getTopPolicySelect, openNewBlankInEditor, loadSamplesAndOpenFirstFromHome, openReportSettingsFromHeader, installWorkspaceTestHooks } from './support/workspaceTestHarness';
 
 describe('ADR Note workspace & home library integration', { timeout: 15000 }, () => {
   installWorkspaceTestHooks();
@@ -245,77 +238,6 @@ test('deleting a conversation prevents a pending response from recreating it', a
       });
       expect(screen.queryByText('늦은 합성 응답')).not.toBeInTheDocument();
       expect(within(screen.getByTestId('chat-history-popover')).queryByText('합성 삭제 대화')).not.toBeInTheDocument();
-    } finally {
-      reply.mockRestore();
-    }
-  });
-
-test('shows chatbot activity only in the conversation whose request is pending', async () => {
-    const finishReplies: Array<(reply: tauriAi.LlmChatSafeResult) => void> = [];
-    const reply = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementation(
-      () => new Promise((finish) => { finishReplies.push(finish); })
-    );
-
-    try {
-      const { container } = render(<App />);
-      openNewBlankInEditor();
-
-      const header = container.querySelector('.util-left')!;
-      expect(header.firstElementChild).toHaveTextContent('ADR Note');
-      expect(header.firstElementChild?.querySelector('img')).toHaveAttribute('src', '/mascot/icon.svg');
-      const chatPane = screen.getByRole('complementary', { name: 'AI 도우미' });
-      expect(chatPane.querySelector('.chat-head-title, .chat-head img')).not.toBeInTheDocument();
-      const mascot = chatPane.querySelector('.chat-mascot-dock img')!;
-      expect(mascot).toHaveAttribute('src', '/mascot/idle.svg');
-      expect(mascot.parentElement?.nextElementSibling).toHaveClass('chat-composer-wrap');
-      expect(screen.queryByRole('heading', { name: '무엇을 도와드릴까요?' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'EMR 정리해 초안 작성' })).not.toBeInTheDocument();
-
-      const composer = container.querySelector('#chatInput')!;
-      composer.textContent = '안녕하세요';
-      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
-      expect(getMascotStatus()).toHaveTextContent('답변 준비 중…');
-      expect(mascot).toHaveAttribute('src', '/mascot/thinking.svg');
-      await flushChatSend();
-      expect(finishReplies).toHaveLength(1);
-
-      fireEvent.click(screen.getByRole('button', { name: '새 대화' }));
-      expect(getMascotStatus()).toBeEmptyDOMElement();
-      expect(mascot).toHaveAttribute('src', '/mascot/idle.svg');
-      composer.textContent = 'EMR 정리해 초안 작성';
-      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
-      expect(getMascotStatus()).toHaveTextContent('보고서 작업 중…');
-      expect(mascot).toHaveAttribute('src', '/mascot/writing.svg');
-      await flushChatSend();
-      expect(finishReplies).toHaveLength(2);
-
-      await act(async () => {
-        finishReplies[0]({ ok: true, data: { reply: '테스트 응답', providerUsed: 'test', phiMasked: false } });
-      });
-      expect(screen.queryByText('테스트 응답')).not.toBeInTheDocument();
-      expect(getMascotStatus()).toHaveTextContent('보고서 작업 중…');
-
-      await act(async () => {
-        finishReplies[1]({ ok: false, offlinePreview: false, error: '테스트 연결 오류' });
-      });
-      expect(screen.getByText(/AI 호출에 실패했습니다/)).toBeInTheDocument();
-      expect(getMascotStatus()).toBeEmptyDOMElement();
-      expect(mascot).toHaveAttribute('src', '/mascot/idle.svg');
-      await waitFor(() =>
-        expect(screen.getByRole('region', { name: '최근 리뷰 흐름' })).toHaveTextContent('실패'),
-      );
-      const failedEntries = within(screen.getByRole('region', { name: '최근 리뷰 흐름' }))
-        .getAllByRole('listitem');
-      const failedEntry = failedEntries[failedEntries.length - 1];
-      expect(failedEntry).toHaveTextContent(/^\d{2}:\d{2}:\d{2}/);
-      expect(failedEntry).toHaveTextContent('실패');
-
-      fireEvent.click(screen.getByRole('button', { name: '이전 대화' }));
-      fireEvent.click(within(screen.getByTestId('chat-history-popover')).getByText('안녕하세요'));
-      expect(screen.getByText('테스트 응답')).toBeInTheDocument();
-      expect(getMascotStatus()).toBeEmptyDOMElement();
-      expect(screen.queryByRole('region', { name: '최근 리뷰 흐름' })).not.toBeInTheDocument();
-      expect(mascot).toHaveAttribute('src', '/mascot/idle.svg');
     } finally {
       reply.mockRestore();
     }
@@ -1669,4 +1591,6 @@ test('getCaseById 확인 이후 updater 실행 전 본문 편집이 발생하면
       send.mockRestore();
     }
   });
+
+
 });

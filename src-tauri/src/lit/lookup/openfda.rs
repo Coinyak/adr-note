@@ -23,8 +23,7 @@ pub(super) fn select_openfda_label<'a>(
             continue;
         }
         if let Some(paragraph) = select_reaction_paragraph(label, reaction_hint) {
-            let clean: String = paragraph.chars().take(420).collect();
-            return Some((label, clean));
+            return Some((label, paragraph));
         }
     }
     None
@@ -33,6 +32,19 @@ pub(super) fn select_openfda_label<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn openfda_returns_the_selected_paragraph_without_truncation() {
+        let long_paragraph = "Synthetic evidence ".repeat(50);
+        let results = vec![serde_json::json!({
+            "id": "long",
+            "openfda": { "generic_name": ["synthetic"] },
+            "adverse_reactions": [long_paragraph],
+        })];
+        let (_, quote) = select_openfda_label(&results, |_| true, None).unwrap();
+        assert!(quote.len() > 420);
+        assert!(quote.ends_with("Synthetic evidence "));
+    }
 
     #[test]
     fn openfda_requests_three_labels_and_skips_unparsable_candidates() {
