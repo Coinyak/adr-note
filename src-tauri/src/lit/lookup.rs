@@ -601,8 +601,7 @@ pub async fn fetch_live_literature(
 mod tests {
     use super::{
         classify_mfds_probe_response, clean_ascii_brand_candidate, mfds_dur_url,
-        mfds_permission_detail_urls, openfda_label_search_url, resolve_mfds_korean_query,
-        select_openfda_label,
+        mfds_permission_detail_urls, resolve_mfds_korean_query,
     };
 
     #[test]

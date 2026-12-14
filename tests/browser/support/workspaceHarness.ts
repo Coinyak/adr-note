@@ -103,7 +103,7 @@ async function seedSyntheticCase(page: Page, payload: ReturnType<typeof createBl
   await page.locator('.doc-card').filter({ hasText: payload.title }).locator('.doc-card-open').click();
 }
 
-async function insideViewport(locator: Locator) {
+export async function insideViewport(locator: Locator) {
   await expect(locator).toBeVisible();
   const box = await locator.boundingBox();
   const viewport = locator.page().viewportSize();

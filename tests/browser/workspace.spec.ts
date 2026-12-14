@@ -1,5 +1,6 @@
 import { expect, test, type Locator } from '@playwright/test';
-import { corrected, dismissIntro, original, prepare } from './support/workspaceHarness';
+import { createBlankCase } from '../../src/data/seedCases';
+import { corrected, dismissIntro, insideViewport, original, prepare } from './support/workspaceHarness';
 
 test('write, preview and apply one suggestion; review preserves both versions', async ({ page }, info) => {
   const unexpected = await prepare(page);
