@@ -59,14 +59,16 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn non_windows_non_streaming_child_receives_prompt_through_stdin() {
+        use std::io::Write;
         use std::os::unix::fs::PermissionsExt;
-        let script = tempfile::NamedTempFile::new().expect("temporary stdin probe");
-        let path = script.path().to_path_buf();
-        std::fs::write(&path, "#!/bin/sh\ncat\n").expect("write stdin probe");
-        let mut permissions = std::fs::metadata(&path).expect("stdin probe metadata").permissions();
+        let mut script = tempfile::NamedTempFile::new().expect("temporary stdin probe");
+        script.write_all(b"#!/bin/sh\ncat\n").expect("write stdin probe");
+        script.flush().expect("flush stdin probe");
+        let mut permissions = script.as_file().metadata().expect("stdin probe metadata").permissions();
         permissions.set_mode(0o700);
-        std::fs::set_permissions(&path, permissions).expect("make stdin probe executable");
-        let mut command = crate::background_process::command(path);
+        script.as_file().set_permissions(permissions).expect("make stdin probe executable");
+        let path = script.into_temp_path();
+        let mut command = crate::background_process::command(path.to_path_buf());
         command.args(std::iter::empty::<&str>());
         let output = execute(command, b"synthetic prompt\n")
             .await
