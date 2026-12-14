@@ -7,6 +7,47 @@ import { installWorkspaceTestHooks, openNewBlankInEditor } from './support/works
 describe('Phase 4 quoted selection context', { timeout: 15000 }, () => {
   installWorkspaceTestHooks();
 
+  test('document switch does not carry a pending selection into a different report', async () => {
+    window.localStorage.setItem('adr_note_settings_v1', JSON.stringify({
+      onboardingDone: true,
+      chatThreads: [],
+    }));
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: { reply: '다른 문서 응답', providerUsed: 'test', phiMasked: true },
+    });
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+      const editor = container.querySelector<HTMLDivElement>('[data-asec="detail"] .a4-editor')!;
+      editor.textContent = '첫 문서 전용 선택 문장.';
+      fireEvent.input(editor);
+      fireEvent.blur(editor);
+      const range = document.createRange();
+      range.setStart(editor.firstChild!, 0);
+      range.setEnd(editor.firstChild!, 6);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      range.getBoundingClientRect = () => ({
+        x: 10, y: 10, width: 10, height: 20, top: 10, right: 20, bottom: 30, left: 10, toJSON: () => ({}),
+      } as DOMRect);
+      await act(async () => {
+        document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      });
+      fireEvent.click(screen.getByRole('button', { name: '채팅에 추가' }));
+      fireEvent.click(screen.getByRole('button', { name: '+ 새 보고서' }));
+      const composer = container.querySelector('#chatInput')!;
+      composer.textContent = '새 문서 질문';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      expect(send.mock.calls[0][0].systemPrompt).not.toContain('첫 문서 전용 선택 문장');
+      expect(send.mock.calls[0][0].systemPrompt).toContain('선택 영역: 없음');
+    } finally {
+      send.mockRestore();
+    }
+  });
   test('채팅에 추가 keeps the structured selection until send and clears it afterwards', async () => {
     const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
       ok: true,
