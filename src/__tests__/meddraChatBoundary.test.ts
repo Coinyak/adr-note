@@ -42,4 +42,19 @@ describe('MedDRA chat topic boundary', () => {
     expect(result).toMatchObject({ kind: 'explain' });
     expect((result as { reply: string }).reply).toContain('실행된 기록을 찾지 못했습니다');
   });
+
+  test('explains an explicitly referenced older lookup beyond the recent window', () => {
+    const unrelated: ChatMessage[] = Array.from({ length: 8 }, (_, index) => ({
+      id: `filler_${index}`,
+      sender: index % 2 === 0 ? 'user' : 'ai',
+      text: index % 2 === 0 ? '오늘 날씨 어때?' : '일반 답변입니다.',
+      meta: '',
+    }));
+    const result = resolveMeddraFollowUp(
+      '왜 이전 조회가 실패한 것처럼 보여?',
+      [lookupMessage(), ...unrelated],
+      { sameCase: true },
+    );
+    expect(result).toMatchObject({ kind: 'explain', record: { outcome: 'matched' } });
+  });
 });
