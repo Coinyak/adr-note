@@ -26,7 +26,7 @@ export { continuedActionState } from '../utils/continuedAction';
 
 /** Apply only explicit user answers whose target and typed option are unambiguous. */
 export function applyScopedAnswers<T extends { dechallengeImproved?: boolean | null; rechallengeRecurred?: boolean | null; nonDrugExplain?: boolean | null; concomCanExplain?: boolean | null }>(c: AdrCase, drug: string, adr: string, facts: T): T {
-  const clean = (value: string) => value.trim().normalize('NFKC').toLowerCase();
+  const clean = (value: string) => value.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
   if (!drug || !adr || c.suspectRows.filter(r => clean(r.drug) === clean(drug)).length !== 1 || c.adrRows.filter(r => clean(r.term) === clean(adr)).length !== 1) return facts;
   const scoped = (c.editQuestionItems || []).filter(q => clean(q.targetDrug || '') === clean(drug) && clean(q.targetAdr || '') === clean(adr));
   const candidates = scoped.filter(q => q.status === 'answered' && q.answerValue && q.options.some(o => o.value === q.selectedOption && JSON.stringify(o.structuredValue) === JSON.stringify(q.answerValue)));

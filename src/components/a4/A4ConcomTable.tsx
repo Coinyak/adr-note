@@ -1,8 +1,8 @@
 import React from 'react';
 import type { AdrCase } from '../../types/adr';
 import { KAERS_DRUG_ACTIONS, kpicUrl } from '../../constants/kaers';
-import { formatDateDigits, formatMeddraKoCode } from '../../utils/ruleEngine';
-import { isEndBeforeStart, isPlaceholderText, isValidDrugDate } from '../../domain/adrUpdate';
+import { formatDateInputValue, formatMeddraKoCode } from '../../utils/ruleEngine';
+import { isEndBeforeStart, isPlaceholderText, isValidDrugDate, isYearlessPartialDate } from '../../domain/adrUpdate';
 import { WrappedCellInput, WrappedCellSelect } from './A4Inputs';
 interface A4ConcomTableProps {
   curCase: AdrCase;
@@ -52,8 +52,10 @@ export const A4ConcomTable: React.FC<A4ConcomTableProps> = ({ curCase, onUpdateC
                     <tr><td colSpan={10} style={{ color: 'var(--ink-muted)', textAlign: 'center' }}>없음</td></tr>
                   ) : (
                     curCase.concomRows.map((r, i) => {
-                      const startInvalid = r.startDate.trim().length > 0 && !isValidDrugDate(r.startDate);
-                      const endInvalid = r.endDate.trim().length > 0 && !isValidDrugDate(r.endDate);
+                      const startPartial = isYearlessPartialDate(r.startDate);
+                      const endPartial = isYearlessPartialDate(r.endDate);
+                      const startInvalid = r.startDate.trim().length > 0 && !isValidDrugDate(r.startDate) && !startPartial;
+                      const endInvalid = r.endDate.trim().length > 0 && !isValidDrugDate(r.endDate) && !endPartial;
                       const rangeInvalid = isEndBeforeStart(r.startDate, r.endDate);
                       const kpicTarget = !isPlaceholderText(r.kpicQuery || r.drug) ? (r.kpicQuery || r.drug).trim() : '';
                       return (
@@ -122,28 +124,32 @@ export const A4ConcomTable: React.FC<A4ConcomTableProps> = ({ curCase, onUpdateC
                         <td data-label="시작일">
                           <input
                             aria-label={`병용약 시작일 ${i + 1}`}
-                            className={`date-mask-inp ${startInvalid ? 'date-invalid' : ''}`}
+                            className={`date-mask-inp ${startInvalid ? 'date-invalid' : startPartial ? 'date-partial' : ''}`}
                             inputMode="numeric"
-                            maxLength={10}
+                            maxLength={14}
                             placeholder="YYYY-MM-DD"
                             value={r.startDate}
                             onChange={(e) => {
-                              const v = formatDateDigits(e.target.value);
+                              const v = formatDateInputValue(e.target.value, r.startDate);
                               onUpdateCase((p) => ({ ...p, concomRows: p.concomRows.map((x, idx) => (idx === i ? { ...x, startDate: v } : x)) }));
                             }}
                           />
-                          {startInvalid && <div className="date-err-msg">날짜 오류</div>}
+                          {startInvalid ? (
+                            <div className="date-err-msg">날짜 오류</div>
+                          ) : startPartial ? (
+                            <div className="date-warn-msg">연도 확인 필요</div>
+                          ) : null}
                         </td>
                         <td data-label="종료일">
                           <input
                             aria-label={`병용약 종료일 ${i + 1}`}
-                            className={`date-mask-inp ${endInvalid || rangeInvalid ? 'date-invalid' : ''}`}
+                            className={`date-mask-inp ${endInvalid || rangeInvalid ? 'date-invalid' : endPartial ? 'date-partial' : ''}`}
                             inputMode="numeric"
-                            maxLength={10}
+                            maxLength={14}
                             placeholder=""
                             value={r.endDate}
                             onChange={(e) => {
-                              const v = formatDateDigits(e.target.value);
+                              const v = formatDateInputValue(e.target.value, r.endDate);
                               onUpdateCase((p) => ({ ...p, concomRows: p.concomRows.map((x, idx) => (idx === i ? { ...x, endDate: v } : x)) }));
                             }}
                           />
@@ -151,6 +157,8 @@ export const A4ConcomTable: React.FC<A4ConcomTableProps> = ({ curCase, onUpdateC
                             <div className="date-err-msg">날짜 오류</div>
                           ) : rangeInvalid ? (
                             <div className="date-err-msg">시작일 이전</div>
+                          ) : endPartial ? (
+                            <div className="date-warn-msg">연도 확인 필요</div>
                           ) : null}
                         </td>
                         <td data-label="투여 목적">

@@ -1,5 +1,6 @@
-import type { ClarificationValue, EditQuestionItem } from '../types/adr';
+import type { AdrCase, ClarificationPreview, ClarificationValue, EditQuestionItem } from '../types/adr';
 import { isDirectEntryOption } from '../utils/clarificationOptions';
+import { applyClarificationPreview } from './clarificationApply';
 export { deriveDateGapQuestions } from '../utils/dateGaps';
 
 const clean = (s?: string) => (s ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -12,14 +13,76 @@ export function clarificationCoverageFingerprint(text: string): string {
   for (const ch of clean(text)) { a = Math.imul(a ^ ch.charCodeAt(0), 16777619); b = Math.imul(b ^ ch.charCodeAt(0), 2246822519); }
   return `${(a >>> 0).toString(36)}-${(b >>> 0).toString(36)}`;
 }
+const STATUS_PRIORITY: Record<NonNullable<EditQuestionItem['status']>, number> = {
+  answered: 5,
+  unknown: 4,
+  not_applicable: 4,
+  deferred: 3,
+  reopened: 2,
+  open: 1,
+};
+
 function identity(q: EditQuestionItem): string {
   if (q.key && q.key.trim()) return clarificationCoverageFingerprint(`key\u0000${clean(q.key)}`);
+  const slot = clean(q.slot);
+  if (slot === 'attribution') {
+    const candidateValues = Array.from(
+      new Set((q.options || []).filter((opt) => !isDirectEntryOption(opt)).map((opt) => clean(opt.value)).filter(Boolean)),
+    ).sort();
+    const anchor = candidateValues.length > 0 ? candidateValues.join('|') : clean(drug(q));
+    if (anchor || adr(q)) {
+      const targetScope = clean(adr(q)) || (candidateValues.length > 0 ? clean(q.question) : '');
+      return clarificationCoverageFingerprint(['attribution', anchor, targetScope].join('\u0000'));
+    }
+  }
   const scoped = q.slot && (drug(q) || adr(q)) && evidence(q);
   return clarificationCoverageFingerprint(scoped ? [q.slot, drug(q), adr(q), evidence(q), q.purpose || q.question].map(clean).join('\u0000') : [q.question, evidence(q)].map(clean).join('\u0000'));
 }
 export function normalizeClarificationQuestions(items: EditQuestionItem[] = [], legacyStrings: string[] = []): EditQuestionItem[] {
   const all: EditQuestionItem[] = [...items.filter(q => q && typeof q.question === 'string' && q.question.trim() && Array.isArray(q.options)), ...legacyStrings.filter(s => typeof s === 'string' && s.trim() && !items.some(q => clean(q.question) === clean(s))).map(question => ({ id: '', question, options: [] }))];
-  return all.map(q => ({ ...q, options: q.options.filter(option => !isDirectEntryOption(option)), id: `cq_${identity(q)}`, status: q.status || (q.resolved ? 'answered' : 'open') }));
+  const out: EditQuestionItem[] = [];
+  const semanticIndex = new Map<string, number>();
+  for (const raw of all) {
+    // "직접 입력"은 UI가 소유하는 열기 동작이므로 선택지·저장 답변 어디에도 남기지 않는다.
+    const cleanedOptions = raw.options.filter(option => !isDirectEntryOption(option));
+    const cleanedRaw: EditQuestionItem = { ...raw, options: cleanedOptions };
+    // 직접 입력 선택지 유무만 다른 중복 attribution 질문도 같은 id로 합쳐지도록
+    // 선택지 정리 뒤에 identity를 계산한다.
+    const id = `cq_${identity(cleanedRaw)}`;
+    const directEntrySelected =
+      !!raw.selectedOption && isDirectEntryOption({ label: raw.selectedOption, value: raw.selectedOption });
+    const status = directEntrySelected ? 'open' : (raw.status || (raw.resolved ? 'answered' : 'open'));
+    const normalized: EditQuestionItem = {
+      ...cleanedRaw,
+      id,
+      status,
+      ...(directEntrySelected
+        ? { resolved: false, selectedOption: undefined, selectedOptions: undefined, answerValue: undefined }
+        : {}),
+    };
+    const dedupeKey = raw.key?.trim() || clean(raw.slot) === 'attribution' ? id : '';
+    if (!dedupeKey) {
+      out.push(normalized);
+      continue;
+    }
+    const existingIdx = semanticIndex.get(dedupeKey);
+    if (existingIdx === undefined) {
+      semanticIndex.set(dedupeKey, out.length);
+      out.push(normalized);
+      continue;
+    }
+    const prev = out[existingIdx];
+    const prevRank = STATUS_PRIORITY[prev.status || 'open'] ?? 0;
+    const nextRank = STATUS_PRIORITY[status] ?? 0;
+    const primary = nextRank > prevRank ? normalized : prev;
+    const secondary = nextRank > prevRank ? prev : normalized;
+    const mergedOptions = [...primary.options];
+    for (const opt of secondary.options) {
+      if (!mergedOptions.some(existing => existing.value === opt.value)) mergedOptions.push(opt);
+    }
+    out[existingIdx] = { ...secondary, ...primary, options: mergedOptions };
+  }
+  return out;
 }
 export function mergeClarificationQuestions(previous: EditQuestionItem[], incoming: EditQuestionItem[]): EditQuestionItem[] {
   const old = normalizeClarificationQuestions(previous), fresh = normalizeClarificationQuestions(incoming);
@@ -48,6 +111,8 @@ function update(items: EditQuestionItem[], id: string, patch: Partial<EditQuesti
 export function setClarificationAnswer(items: EditQuestionItem[], id: string, selectedOption: string, answerValue?: ClarificationValue, selectedOptions?: string[]): EditQuestionItem[] {
   return items.map(q => {
     if (q.id !== id) return q;
+    // 직접 입력 동작 자체를 답변으로 저장하면 적용 대상 미리보기가 오염된다.
+    if (isDirectEntryOption({ label: selectedOption, value: selectedOption })) return q;
     const validated = q.options.find(o => o.value === selectedOption && o.structuredValue && answerValue && o.structuredValue.kind === answerValue.kind && o.structuredValue.value === answerValue.value)?.structuredValue;
     const choices = q.slot === 'attribution' && q.allowMultiple && selectedOptions?.length ? [...new Set(selectedOptions.filter(value => q.options.some(option => option.value === value)))] : undefined;
     return { ...q, status: 'answered', resolved: true, selectedOption, selectedOptions: choices?.length ? choices : undefined, answerValue: validated, answerSource: 'user' };
@@ -110,4 +175,78 @@ export function reconcileClarificationsForDocumentChange(items: EditQuestionItem
     return q;
   });
   return { questions, staleFacts: affected || needsReview, staleEvaluation: affected || needsReview, needsReview };
+}
+
+export function previewForQuestion(question: EditQuestionItem): ClarificationPreview | undefined {
+  if (question.status !== 'answered') return undefined;
+  if (
+    question.selectedOption &&
+    isDirectEntryOption({ label: question.selectedOption, value: question.selectedOption })
+  ) {
+    return undefined;
+  }
+  const matches = question.options.filter((opt) => opt.value === question.selectedOption);
+  if (matches.length !== 1) return undefined;
+  const opt = matches[0];
+  if (opt.preview) return opt.preview;
+  if (!opt.replaceOrig) return undefined;
+  if (!opt.target || opt.target === 'detail') {
+    return { target: 'detail', field: 'detail', before: opt.replaceOrig, after: opt.value };
+  }
+  if (opt.target === 'suspect' || opt.target === 'concom' || opt.target === 'adr') {
+    return {
+      target: opt.target,
+      field: opt.target === 'adr' ? 'term' : 'drug',
+      rowKey: opt.replaceOrig,
+      before: opt.replaceOrig,
+      after: opt.value,
+    };
+  }
+  return undefined;
+}
+
+function isPreviewAlreadyApplied(c: AdrCase, preview: ClarificationPreview): boolean {
+  if (preview.before === preview.after) return false;
+  const map = { suspect: ['suspectRows', 'drug'], concom: ['concomRows', 'drug'], adr: ['adrRows', 'term'] } as const;
+  if (!preview.after) {
+    if (!preview.before) return false;
+    if (preview.target === 'detail' || preview.target === 'opinion') {
+      return !c[preview.target].includes(preview.before) && applyClarificationPreview(c, preview) === c;
+    }
+    const entry = map[preview.target as keyof typeof map];
+    if (!entry || !preview.rowKey) return false;
+    const [collection, keyField] = entry;
+    const rows = c[collection] as unknown as Record<string, string>[];
+    const row = rows.find((item) => item[keyField] === preview.rowKey);
+    return Boolean(row && row[preview.field] === '');
+  }
+  if (preview.target === 'detail' || preview.target === 'opinion') {
+    const text = c[preview.target];
+    if (!text.includes(preview.after)) return false;
+    if (preview.before && text.includes(preview.before)) return false;
+    return applyClarificationPreview(c, preview) === c;
+  }
+  const entry = map[preview.target as keyof typeof map];
+  if (!entry) return false;
+  const [collection, keyField] = entry;
+  const rows = c[collection] as unknown as Record<string, string>[];
+  if (preview.field === keyField) {
+    const hasAfter = rows.some((row) => row[keyField] === preview.after);
+    const stillHasBefore = Boolean(preview.before && rows.some((row) => row[keyField] === preview.before));
+    return hasAfter && !stillHasBefore;
+  }
+  return rows.some((row) => row[keyField] === preview.rowKey && row[preview.field] === preview.after);
+}
+
+/** Returns IDs of answered clarification questions whose preview change is already reflected in the case. */
+export function appliedClarificationQuestionIds(curCase: AdrCase): Set<string> {
+  const normalized = normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions);
+  const applied = new Set<string>();
+  for (const question of normalized) {
+    const preview = previewForQuestion(question);
+    if (preview && isPreviewAlreadyApplied(curCase, preview)) {
+      applied.add(question.id);
+    }
+  }
+  return applied;
 }

@@ -66,7 +66,7 @@ export interface UseAiWorkflowOptions {
   commitMessagesToThread: (threadId: string, nextMessages: ChatMessage[], meta?: ChatThreadCommitMeta) => void;
   activateThread: (id: string, nextMessages: ChatMessage[]) => void;
   pendingChoicePayloadsRef: {
-    current: Map<string, { attachmentLabels: string[]; imagesBase64: string[]; attachedTexts: string[] }>;
+    current: Map<string, { attachmentLabels: string[]; imagesBase64: string[]; attachedTexts: string[]; emrCandidateText?: string; caseId?: string }>;
   };
   reportScopedRulesRef: { current: Record<string, string[]> };
   setReportScopedRules: (caseId: string, rules: string[]) => void;

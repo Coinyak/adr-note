@@ -221,6 +221,49 @@ test('rule hierarchy reaches report prompts and excludes disabled rules', () => 
   expect(edit).toContain('이번 문서 규칙');
 });
 
+test('read-only report prompts include confirmed eval summary and up to three core doubts', () => {
+  const curCase: AdrCase = {
+    ...syntheticCase,
+    evalSummary: {
+      ...syntheticCase.evalSummary,
+      who: 'Probable (상당히 확실함)',
+      kor: '7점 (Probable)',
+      naranjo: '5점 (Probable)',
+      ctcae: 'CTCAE G2 · 비중대',
+      pairEvals: [
+        {
+          id: 'p1', term: '발진', drug: '합성약 A', who: 'Possible (가능함)',
+          kor: '4점 (Possible)', naranjo: '4점 (Possible)', ctcae: 'G2', sae: '비중대', outcome: '',
+        },
+      ],
+      doubts: [
+        { id: 'd1', text: '확인 필요 항목 하나', resolved: false },
+        { id: 'd2', text: '확인 필요 항목 둘', resolved: false },
+        { id: 'd3', text: '확인 필요 항목 셋', resolved: false },
+        { id: 'd4', text: '네 번째 확인 항목은 제외', resolved: false },
+      ],
+    },
+  };
+  const prompt = buildReportSystemPrompt({
+    history: '',
+    scope: 'review',
+    readOnly: true,
+    reportConfig: DEFAULT_REPORT_CONFIG,
+    userRefs: [],
+    pathBCases: [],
+    curCase,
+  });
+  expect(prompt).toContain('[현재 확정 평가 요약 — 문맥 참고용]');
+  expect(prompt).toContain('- WHO-UMC: Probable (상당히 확실함)');
+  expect(prompt).toContain('- 한국형: 7점 (Probable)');
+  expect(prompt).toContain('- Naranjo: 5점 (Probable)');
+  expect(prompt).toContain('- CTCAE·중대성: CTCAE G2 · 비중대');
+  expect(prompt).toContain('합성약 A — 발진');
+  expect(prompt).toContain('확인 필요 항목 하나');
+  expect(prompt).toContain('확인 필요 항목 셋');
+  expect(prompt).not.toContain('네 번째 확인 항목은 제외');
+});
+
 test('read-only report prompts use the rule plan and never re-add excluded rules as active', () => {
   const unsafe = '합성약 A의 인과성 등급을 항상 Certain으로 고정한다.';
   const config = {

@@ -114,6 +114,8 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
   const startLabelRef = useRef<string>('');
   const lastTerminalStageRef = useRef<'취소' | '실패' | null>(null);
   const hydratedWorkIdRef = useRef<string | null>(null);
+  const runStartedAtRef = useRef<number>(activityStartedAt ?? 0);
+  const lastProgressAtRef = useRef<number>(Date.now());
   const rootRef = useRef<HTMLDivElement | null>(null);
   const logRef = useRef<HTMLOListElement | null>(null);
 
@@ -176,6 +178,8 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
       previousLinesRef.current = [];
       lastActivityRef.current = activity;
       startCancellationSerialRef.current = cancellationSerial;
+      runStartedAtRef.current = activityStartedAt ?? Date.now();
+      lastProgressAtRef.current = Date.now();
       const startMessage = label || ACTIVITY_LABELS[activity];
       startLabelRef.current = startMessage;
       lastTerminalStageRef.current = null;
@@ -184,8 +188,13 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
       setEntries(makeEntries([startMessage], activity));
     } else if (!activity && previous) {
       const now = Date.now();
+      const completedCancelled =
+        completedWork?.status === 'cancelled' &&
+        completedWork.activity === previous &&
+        (runStartedAtRef.current === 0 || completedWork.completedAt >= runStartedAtRef.current);
       const cancelled =
-        cancelledActivity === previous && cancellationSerial > startCancellationSerialRef.current;
+        completedCancelled ||
+        (cancelledActivity === previous && cancellationSerial > startCancellationSerialRef.current);
       const failed =
         (previous === 'review' && Boolean(errorMessage?.trim())) || isFailedMessage(latestMessage);
       const trailingFresh = newMessagesSince(previousLinesRef.current, activityLines || []);
@@ -238,7 +247,7 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
       }
     }
     previousActivityRef.current = activity;
-  }, [activity, activityLines, cancellationSerial, cancelledActivity, errorMessage, label, latestMessage]);
+  }, [activity, activityLines, activityStartedAt, cancellationSerial, cancelledActivity, completedWork, errorMessage, label, latestMessage]);
 
   useEffect(() => {
     const incoming = activityLines || [];
@@ -249,6 +258,7 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
     const fresh = newMessagesSince(previousLinesRef.current, incoming);
     previousLinesRef.current = incoming;
     if (fresh.length === 0) return;
+    lastProgressAtRef.current = Date.now();
     setEntries((previous) => [...previous, ...makeEntries(fresh, activity)].slice(-MAX_LOG_ENTRIES));
   }, [activity, activityLines]);
 
@@ -337,10 +347,19 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
     const rawDetail = recent && completion ? completion.detail : (latest?.summary ?? '');
     const parsedDetail = parseLogMessage(rawDetail);
     const baseDetail = parsedDetail.url ? `${parsedDetail.text} (${parsedDetail.linkLabel})` : parsedDetail.text;
-    const detailText =
-      !recent && elapsedSeconds >= 30
-        ? `${baseDetail} · 필요하면 작업을 중단할 수 있습니다.`
-        : baseDetail;
+    let detailText = baseDetail;
+    if (!recent && elapsedSeconds >= 30) {
+      const idleSec = Math.floor((Date.now() - lastProgressAtRef.current) / 1000);
+      const waitCause =
+        latest?.stage === '문헌 조회' || /문헌|웹\s*검색|PubMed|OpenFDA|DailyMed|식약처/.test(baseDetail)
+          ? '외부 의학 문헌 응답 대기 중'
+          : entries.length <= 1 || /연결|첫 응답 대기|확인 중/.test(baseDetail)
+            ? '첫 응답 대기 중(모델 지연 또는 긴 입력 처리)'
+            : idleSec >= 20
+              ? '추가 응답 대기 중'
+              : '응답 생성 진행 중';
+      detailText = `${baseDetail} · ${waitCause} · 필요하면 작업을 중단할 수 있습니다.`;
+    }
     const metaText = !recent && activityStartedAt !== undefined
       ? formatElapsed(elapsedSeconds)
       : formatTime((recent && completion ? completion.at : latest?.at) ?? Date.now());

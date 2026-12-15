@@ -11,6 +11,7 @@ import {
   enrichChecklistItems,
   evaluateFactsLocalFallback,
   extractWhoKey,
+  formatCausalityScaleSummary,
   mergeLockedChecklistItems,
 } from '../domain/evalChecklist';
 
@@ -19,9 +20,13 @@ import {
  * AI가 준 등급이 있으면 그 값으로 덮되, 중대성·결과는 항상 adrRows의 값을 써서
  * 표·타임라인·채팅·검토의견이 한 값으로 일치하게 한다.
  */
-function pairKey(term: string, drug: string): string {
-  const norm = (value: string) => value.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
-  return `${norm(term)}::${norm(drug)}`;
+/** 표·AI 응답·기존 쌍 평가가 같은 (이상반응, 의심약) 쌍을 가리키도록 하나의 키로 정규화한다. */
+export function normalizePairPart(value: string): string {
+  return (value || '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+export function pairKey(term: string, drug: string): string {
+  return `${normalizePairPart(term)}::${normalizePairPart(drug)}`;
 }
 
 /**
@@ -83,10 +88,15 @@ function koreanGradeKey(kor: string): string {
   return match ? match[1].toLowerCase() : (kor || '').trim().toLowerCase();
 }
 
+function naranjoGradeKey(naranjo: string): string {
+  const match = (naranjo || '').match(/(Definite|Probable|Possible|Doubtful|Unassessable|평가불가)/i);
+  return match ? match[1].toLowerCase() : (naranjo || '').trim().toLowerCase();
+}
+
 /**
  * 상단 판정 카드는 대표값 하나만 보여 준다.
  * - 쌍이 하나면 그 쌍의 등급을 그대로 쓴다.
- * - 여러 쌍이어도 WHO-UMC·한국형 등급이 모두 같으면(만장일치) 대표 쌍을 쓴다.
+ * - 여러 쌍이어도 WHO-UMC·한국형·Naranjo 등급이 모두 같으면(만장일치) 대표 쌍을 쓴다.
  * - 등급이 섞여 있으면 null을 돌려 호출부가 선택한 기준 계산값을 유지하게 한다.
  */
 export function representativePairForPanel(pairs: PairEval[]): PairEval | null {
@@ -96,7 +106,8 @@ export function representativePairForPanel(pairs: PairEval[]): PairEval | null {
   if (whoKeys.some((key) => key === null)) return null;
   const uniformWho = new Set(whoKeys).size === 1;
   const uniformKor = new Set(pairs.map((pair) => koreanGradeKey(pair.kor))).size === 1;
-  return uniformWho && uniformKor ? representativePairEval(pairs) : null;
+  const uniformNaranjo = new Set(pairs.map((pair) => naranjoGradeKey(pair.naranjo))).size === 1;
+  return uniformWho && uniformKor && uniformNaranjo ? representativePairEval(pairs) : null;
 }
 
 export function drugNameMatches(name: string, query: string): boolean {
@@ -125,15 +136,16 @@ export async function buildPairEvalsForCase(
   const out: PairEval[] = [];
   for (let i = 0; i < rows.length; i += 1) {
     const adr = rows[i];
-    const termPairs = prevList.filter((p) => p.term.trim() === adr.term.trim());
+    const adrKey = normalizePairPart(adr.term);
+    const termPairs = prevList.filter((p) => normalizePairPart(p.term) === adrKey);
     for (const candidate of termPairs.length ? termPairs : [undefined]) {
-      const pairDrug = candidate?.drug.trim().toLowerCase();
+      const pairDrug = candidate?.drug ? normalizePairPart(candidate.drug) : '';
       const drugs = [...suspects, ...c.concomRows.map((row) => ({ ...row, meddraCode: '', rechallenge: '', lot: '' }))];
-      const exact = pairDrug ? drugs.filter((s) => s.drug.trim().toLowerCase() === pairDrug) : [];
+      const exact = pairDrug ? drugs.filter((s) => normalizePairPart(s.drug) === pairDrug) : [];
       const matches = pairDrug && exact.length === 0 ? drugs.filter((s) => drugNameMatches(s.drug, pairDrug)) : exact;
       const matchedSuspect = matches.length === 1 ? matches[0] : undefined;
       const suspect = matchedSuspect ?? (!pairDrug && suspects.length === 1 ? suspects[0] : null);
-      const scopedQuestions = (c.editQuestionItems || []).filter(q => q.targetDrug?.trim().toLowerCase() === suspect?.drug.trim().toLowerCase() && q.targetAdr?.trim().toLowerCase() === adr.term.trim().toLowerCase());
+      const scopedQuestions = (c.editQuestionItems || []).filter(q => normalizePairPart(q.targetDrug || '') === normalizePairPart(suspect?.drug || '') && normalizePairPart(q.targetAdr || '') === adrKey);
       const aiPair = (pairDrug && !matchedSuspect) || scopedQuestions.length ? undefined : candidate;
       const facts = applyScopedAnswers(c, suspect?.drug || '', adr.term, deriveClinicalFactsForPair(c, adr, suspect));
       const sliceCase: AdrCase = {
@@ -149,8 +161,8 @@ export async function buildPairEvalsForCase(
       const computed = remoteEval
         ? {
             who: remoteEval.whoGrade,
-            kor: `${remoteEval.korScore}점 (${remoteEval.korGrade})`,
-            naranjo: `${remoteEval.naranjoScore}점 (${remoteEval.naranjoGrade})`,
+            kor: formatCausalityScaleSummary(remoteEval.korScore, remoteEval.korGrade),
+            naranjo: formatCausalityScaleSummary(remoteEval.naranjoScore, remoteEval.naranjoGrade),
             ctcae: remoteEval.ctcaeSummary,
             korItems: remoteEval.korItems?.length
               ? enrichChecklistItems(remoteEval.korItems, 'kor')
@@ -164,16 +176,18 @@ export async function buildPairEvalsForCase(
           }
         : evaluateFactsLocalFallback(facts, policy, sliceCase, existingLocked);
       // '미평가'는 AI가 값을 주지 않았다는 뜻이고, 전언·기록 미확인 사례(Unassessable)에서는
-      // 이전 저장된 일반 등급을 재사용하지 않는다.
-      const unassessablePair = facts.temporalOk === null && facts.objectiveEvidence === false && extractWhoKey(computed.who) === 'Unassessable';
-      const aiWho = !unassessablePair && aiPair?.who && aiPair.who !== '미평가' ? aiPair.who : '';
-      const aiKor = !unassessablePair && aiPair?.kor && aiPair.kor !== '미평가' ? aiPair.kor : '';
-      const aiNaranjo = !unassessablePair && aiPair?.naranjo && aiPair.naranjo !== '미평가' ? aiPair.naranjo : '';
-      const aiCtcae = aiPair?.ctcae && aiPair.ctcae !== '미평가' ? aiPair.ctcae : '';
+      // 이전 저장된 일반 등급을 재사용하지 않는다. 다만 AI가 Possible 이상으로 올린 경우에는
+      // 등급을 채택하지 않더라도 상향 불일치(gradeConflict)는 표시해야 한다.
+      const unassessablePair = extractWhoKey(computed.who) === 'Unassessable';
+      const rawAiWho = aiPair?.who && aiPair.who !== '미평가' ? aiPair.who : '';
       // 로컬 규칙이 Possible 이하로 본 근거가 명확한데 AI가 Probable/Certain으로 올리면
       // 조용히 확정하지 않고 규칙 등급을 유지하며 근거 불일치를 표시한다.
-      const upgradeGuard = aiWho ? assessAiCausalityUpgrade(computed.who, aiWho, facts) : null;
+      const upgradeGuard = rawAiWho ? assessAiCausalityUpgrade(computed.who, rawAiWho, facts) : null;
       const blockedUpgrade = Boolean(upgradeGuard?.blocked);
+      const aiWho = !unassessablePair && !blockedUpgrade ? rawAiWho : '';
+      const aiKor = !unassessablePair && !blockedUpgrade && aiPair?.kor && aiPair.kor !== '미평가' ? aiPair.kor : '';
+      const aiNaranjo = !unassessablePair && !blockedUpgrade && aiPair?.naranjo && aiPair.naranjo !== '미평가' ? aiPair.naranjo : '';
+      const aiCtcae = aiPair?.ctcae && aiPair.ctcae !== '미평가' ? aiPair.ctcae : '';
       const acceptedAiWho = blockedUpgrade ? '' : aiWho;
       const acceptedAiKor = blockedUpgrade || existingLocked.korItems?.some((item) => item.locked) ? '' : aiKor;
       const acceptedAiNaranjo = blockedUpgrade || existingLocked.naranjoItems?.some((item) => item.locked) ? '' : aiNaranjo;
@@ -187,7 +201,7 @@ export async function buildPairEvalsForCase(
         ctcae: aiCtcae || computed.ctcae,
         sae: adr.sae,
         outcome: adr.outcome,
-        source: acceptedAiWho || acceptedAiKor || acceptedAiNaranjo || (!blockedUpgrade && aiCtcae) ? 'ai' : 'rule',
+        source: acceptedAiWho || acceptedAiKor || acceptedAiNaranjo || (!unassessablePair && !blockedUpgrade && aiCtcae) ? 'ai' : 'rule',
         ...(blockedUpgrade && upgradeGuard?.message ? { gradeConflict: upgradeGuard.message } : {}),
         korItems: acceptedAiKor ? (aiPair?.korItems?.length ? aiPair.korItems : undefined) : (!suspect ? undefined : computed.korItems),
         naranjoItems: acceptedAiNaranjo ? (aiPair?.naranjoItems?.length ? aiPair.naranjoItems : undefined) : (!suspect ? undefined : computed.naranjoItems),

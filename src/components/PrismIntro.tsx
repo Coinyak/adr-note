@@ -28,12 +28,13 @@ export function shouldPlayPrismIntro({
 
 interface PrismIntroProps {
   onComplete: () => void;
+  readyToPlay?: boolean;
 }
 
 /**
  * 앱 시작 시 종이 위 무지개 프리즘 잉크 궤적이 로고와 문서 화면으로 이어지는 오프닝.
  */
-export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
+export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete, readyToPlay = true }) => {
   const layerRef = useRef<HTMLDivElement | null>(null);
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -63,6 +64,46 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
       return;
     }
 
+    const homeShell = document.querySelector<HTMLElement>('.home-shell');
+    const prevHomeInert = homeShell?.inert ?? false;
+    if (homeShell) homeShell.inert = true;
+    homeShell?.classList.add('prism-intro-active');
+    const restoreHomeShell = () => {
+      if (homeShell) homeShell.inert = prevHomeInert;
+      homeShell?.classList.remove('prism-intro-active');
+    };
+
+    const keyListener = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.isComposing) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        closeEarly();
+      }
+    };
+    let closedEarly = false;
+    let cleanupBody: (() => void) | null = null;
+    const closeEarly = () => {
+      if (closedEarly) return;
+      closedEarly = true;
+      cleanupBody?.();
+      restoreHomeShell();
+      window.removeEventListener('keydown', keyListener, true);
+      reduced?.removeEventListener('change', closeEarly);
+      setRunning(false);
+      onCompleteRef.current();
+    };
+    window.addEventListener('keydown', keyListener, true);
+    reduced?.addEventListener('change', closeEarly);
+
+    if (!readyToPlay) {
+      setReady(false);
+      return () => {
+        restoreHomeShell();
+        window.removeEventListener('keydown', keyListener, true);
+        reduced?.removeEventListener('change', closeEarly);
+      };
+    }
+
     let active = true;
     const abortController = new AbortController();
     animTimeRef.current = 0;
@@ -75,10 +116,12 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
       renderFrameRef.current = null;
       closeRef.current = null;
       renderer.cleanup();
-      window.removeEventListener('keydown', keyListener, true);
       window.removeEventListener('resize', renderer.resize);
-      reduced?.removeEventListener('change', close);
+      restoreHomeShell();
+      window.removeEventListener('keydown', keyListener, true);
+      reduced?.removeEventListener('change', closeEarly);
     };
+    cleanupBody = cleanupAnimation;
 
     const close = () => {
       if (!active) return;
@@ -87,20 +130,10 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
       onCompleteRef.current();
     };
 
-    const keyListener = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.isComposing) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        close();
-      }
-    };
-
     renderFrameRef.current = renderer.render;
     closeRef.current = close;
 
-    window.addEventListener('keydown', keyListener, true);
     window.addEventListener('resize', renderer.resize);
-    reduced?.addEventListener('change', close);
     renderer.resize();
     void document.fonts?.ready?.then(() => {
       if (active) renderer.measureWord();
@@ -111,10 +144,10 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
     });
 
     return cleanupAnimation;
-  }, []);
+  }, [readyToPlay]);
 
   useAnimationFrame(
-    running && ready,
+    running && ready && readyToPlay,
     (dt) => {
       const dtSec = Math.min(Math.max(0, dt), PRISM_INTRO_MAX_DT);
       const nextT = animTimeRef.current + dtSec * PRISM_INTRO_TIME_SCALE;

@@ -110,13 +110,13 @@ describe('auditKaersCompleteness (KAERS / ICH E2B(R3))', () => {
     ];
     const firstAudit = auditKaersCompleteness(c);
     expect(firstAudit.items.find((i) => i.id === 'suspect_regimen')?.jumpTarget?.targetAriaLabel).toBe(
-      '의심약 투여 조치 0'
+      '의심약 투여 조치 1'
     );
 
     c.suspectRows[0].action = '투여중지';
     const secondAudit = auditKaersCompleteness(c);
     expect(secondAudit.items.find((i) => i.id === 'suspect_regimen')?.jumpTarget?.targetAriaLabel).toBe(
-      '의심약 재투여 여부 0'
+      '의심약 재투여 여부 1'
     );
   });
 

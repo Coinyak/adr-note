@@ -522,4 +522,40 @@ describe('H17 Glass UI enhancements', () => {
 
     expect(computeSingleBendConnector(rect(0, 0, 0, 0), rect(400, 180, 180, 28))).toBeNull();
   });
+
+  test('PrismIntro holds playback while readyToPlay is false and starts cleanly when readyToPlay becomes true', () => {
+    const prevRaf = window.requestAnimationFrame;
+    const prevCancel = window.cancelAnimationFrame;
+    const stubCtx = new Proxy(
+      {
+        createLinearGradient: () => ({ addColorStop: vi.fn() }),
+        createRadialGradient: () => ({ addColorStop: vi.fn() }),
+      } as Record<string, unknown>,
+      {
+        get(target, prop) {
+          if (typeof prop === 'string' && prop in target) return target[prop];
+          return vi.fn();
+        },
+      },
+    );
+    const rafSpy = vi.fn(() => 1);
+    window.requestAnimationFrame = rafSpy;
+    window.cancelAnimationFrame = vi.fn();
+    const ctxSpy = vi
+      .spyOn(aiEffects, 'getCanvas2dContext')
+      .mockReturnValue(stubCtx as unknown as CanvasRenderingContext2D);
+    const onComplete = vi.fn();
+    try {
+      const { rerender } = render(<PrismIntro onComplete={onComplete} readyToPlay={false} />);
+      expect(rafSpy).not.toHaveBeenCalled();
+      expect(onComplete).not.toHaveBeenCalled();
+
+      rerender(<PrismIntro onComplete={onComplete} readyToPlay={true} />);
+      expect(rafSpy).toHaveBeenCalled();
+    } finally {
+      window.requestAnimationFrame = prevRaf;
+      window.cancelAnimationFrame = prevCancel;
+      ctxSpy.mockRestore();
+    }
+  });
 });

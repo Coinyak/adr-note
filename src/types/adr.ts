@@ -14,7 +14,7 @@ export type ChatScope = 'ask' | 'write' | 'edit' | 'review';
 export type DocFont = 'gothic' | 'myeongjo' | 'nanum' | 'mono';
 export type ReasoningEffort = 'auto' | 'low' | 'medium' | 'high';
 
-export type ChatChoiceId = 'summary' | 'draft' | 'custom';
+export type ChatChoiceId = 'summary' | 'draft' | 'adopt_emr_edit' | 'adopt_emr_write' | 'custom';
 
 export interface ChatChoiceOption {
   id: ChatChoiceId;
@@ -140,6 +140,7 @@ export interface ChatSendOptions {
   editedMessageId?: string;
   choiceMessageId?: string;
   choiceId?: ChatChoiceId;
+  emrCandidateText?: string;
   structuredContext?: ChatStructuredContext;
 }
 
@@ -220,6 +221,12 @@ export type ProviderKind =
   | 'openRouterApi'
   | 'customOpenAi';
 
+/** Native multi-turn history sent to API/Ollama providers and serialized for CLIs. */
+export interface LlmChatTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
 export interface LlmConfig {
   provider: ProviderKind;
   model: string;
@@ -230,6 +237,8 @@ export interface LlmConfig {
   confirmPhiBeforeSend?: boolean;
   enabledProviders?: string[];
   visibleModels?: Record<string, string[]>;
+  /** 사용자가 직접 입력해 추가한 모델. 서버 목록이 오래됐거나 비공개 배포여도 유지한다. */
+  customModels?: Record<string, string[]>;
   visibleModelModes?: Record<string, 'auto' | 'manual'>;
   fallbackOrder?: string[];
   reasoningEffort?: ReasoningEffort;

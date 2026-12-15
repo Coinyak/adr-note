@@ -299,7 +299,9 @@
   .date-mask-inp:focus { border-color: var(--accent); background: var(--accent-soft); }
   .date-mask-inp::placeholder { color: var(--ink-muted); letter-spacing: .04em; }
   .date-mask-inp.date-invalid { border-color: var(--red); background: var(--red-bg); color: var(--red); }
+  .date-mask-inp.date-partial { border-color: var(--amber); background: var(--amber-bg); color: var(--amber); }
   .date-err-msg { font-size: 9.5px; font-weight: 700; color: var(--red); text-align: center; margin-top: 1px; }
+  .date-warn-msg { font-size: 9.5px; font-weight: 700; color: var(--amber); text-align: center; margin-top: 1px; }
   .review-stale-badge {
     font-size: 10.5px; font-weight: 700; color: var(--amber); background: var(--amber-bg);
     border: 1px solid var(--amber); border-radius: 99px; padding: 2px 8px;

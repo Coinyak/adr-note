@@ -317,8 +317,13 @@ describe('합성 점수 경계와 조합 불변식', () => {
         const naranjo = tri(temporal, 2, -1) + (improved === true ? 1 : 0) + tri(rechallenge, 2, -1) + alternative;
         expect(result.korItems.reduce((sum, item) => sum + item.score, 0), label).toBe(kor);
         expect(result.naranjoItems.reduce((sum, item) => sum + item.score, 0), label).toBe(naranjo);
-        expect(result.kor, label).toBe(formatKorSummary(result.korItems));
-        expect(result.naranjo, label).toBe(formatNaranjoSummary(result.naranjoItems));
+        if (temporal === null) {
+          expect(result.kor, label).toBe('평가불가 (정보 부족)');
+          expect(result.naranjo, label).toBe('평가불가 (정보 부족)');
+        } else {
+          expect(result.kor, label).toBe(formatKorSummary(result.korItems));
+          expect(result.naranjo, label).toBe(formatNaranjoSummary(result.naranjoItems));
+        }
       }
     }
   });
@@ -716,4 +721,34 @@ describe('ANC upper-bound parsing', () => {
     });
     expect(result?.grade ?? null).toBe(expected);
   });
+});
+
+test('Rust causality.rs와 같은 CTCAE·SAE·EMR 라벨 문구와 분기를 쓴다', () => {
+  const blank = createBlankCase();
+  const facts = {
+    ...(deriveClinicalFacts({
+      ...blank,
+      isBlank: false,
+      detail: '합성약 A 투여 후 발진이 발생하였다.',
+      adrRows: [adrRow({ term: '발진', sae: '중대 (의학적으로 중요)' })],
+    }) as NonNullable<ReturnType<typeof deriveClinicalFacts>>),
+    firstDoseIrr: false,
+    rechallengeRecurred: true,
+  };
+  const strict = evaluateFactsLocalFallback(facts, 'strict');
+  expect(strict.ctcae).toBe('CTCAE 미평가 · 중대성(SAE) 검토');
+  expect(strict.emrBox).toBe('주의 경고 라벨 등록 검토 (보수적 규제 기준)');
+
+  const irr = evaluateFactsLocalFallback(
+    { ...facts, firstDoseIrr: true, rechallengeRecurred: null },
+    'clinical',
+  );
+  expect(irr.emrBox).toContain('영구 금기 등록 지양');
+  expect(irr.emrBox).toContain('1차 주입 특이 IRR');
+
+  const plain = evaluateFactsLocalFallback(
+    { ...facts, firstDoseIrr: false, rechallengeRecurred: null },
+    'clinical',
+  );
+  expect(plain.emrBox).toBe('임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단');
 });

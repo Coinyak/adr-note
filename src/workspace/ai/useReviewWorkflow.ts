@@ -20,10 +20,12 @@ import type {
   WorkflowStep,
 } from '../../types/adr';
 import { getDerivedDrug, getTodayIsoLocal } from '../../domain/adrUpdate';
+import { formatModelNotFoundHint, isModelNotFoundError } from '../../utils/llmModels';
 import { shortNaranjoScore, shortWhoLabel } from '../../domain/evalChecklist';
 import { buildReportSystemPrompt, getPromptTruncationNotice, reasoningEffortNote } from '../../utils/chatPrompt';
 import { finalizeEvaluationMetadata } from '../evaluationHistory';
 import { fetchReviewEvidence } from './reviewLiterature';
+import { applyReviewCausalityGuardrails } from './reviewCausalityGuard';
 import { analyzeRuleApplicationPlan } from '../../utils/ruleApplication';
 import {
   buildLiteratureTargetKey,
@@ -34,7 +36,6 @@ import { buildLocalProseOpinion } from '../../utils/ruleEngine';
 import { stageReasoningEffort } from '../../utils/stageEffort';
 import { normalizeClarificationQuestions } from '../clarification';
 import { enrichCaseMeddra, lookupMeddraForTerms } from '../meddraLookup';
-import { drugNameMatches } from '../pairEvaluation';
 import { applyParsedReview, buildReviewReplyMessage, createReviewRunResults, prepareReviewedCase } from '../reviewResult';
 import {
   appliedClarificationAnswerIds,
@@ -176,6 +177,8 @@ export function useReviewWorkflow({
     skipAi?: boolean;
     controller?: AbortController;
     expectedThreadId?: string;
+    history?: string;
+    reportConfigOverride?: ReportConfig;
   }): Promise<ReviewRunResult> => {
     const requestedCaseId = curCase.id;
     const initial = getCaseById(requestedCaseId) || curCase;
@@ -213,7 +216,7 @@ export function useReviewWorkflow({
     const snap = getCaseById(requestedCaseId) || curCase;
     // Freeze the request-time settings. A style preview or settings change during
     // the AI call must not be recorded as if it were sent with this evaluation.
-    const reviewConfigSnapshot = cloneReviewConfig(reportConfig);
+    const reviewConfigSnapshot = cloneReviewConfig(opts?.reportConfigOverride ?? reportConfig);
     const reviewPolicy = policy;
     const reviewCaseRulesSnapshot = [...(reportScopedRulesRef.current[snap.id] ?? [])];
     if (!opts?.userPrompt) changeStep(3);
@@ -322,7 +325,7 @@ export function useReviewWorkflow({
           opts?.userPrompt ||
           '현재 보고서 내용을 바탕으로 의심약/이상반응 표, 인과성 평가, 검토의견을 최종 리뷰해 주세요.';
         const sys = buildReportSystemPrompt({
-          history: '',
+          history: opts?.history?.trim() || '',
           scope: 'review',
           reportConfig: reviewConfigSnapshot,
           userRefs,
@@ -379,7 +382,9 @@ export function useReviewWorkflow({
           reportProgress(`AI 리뷰 실패 · ${live.error}`);
           const limitHint = /\b429\b/.test(live.error)
             ? ' 제공자의 사용량 또는 요청 빈도 제한을 확인해 주세요.'
-            : '';
+            : isModelNotFoundError(live.error)
+              ? formatModelNotFoundHint()
+              : '';
           setReviewError(
             `AI 리뷰에 실패했습니다(${live.error}). 규칙 평가와 문헌 조회만 반영했습니다.${limitHint}`,
           );
@@ -442,24 +447,10 @@ export function useReviewWorkflow({
       if (signal.aborted) return abortedResult();
       if (!isLatestReviewRequest()) return supersededResult();
       recordTime('규칙 판정', ruleStarted);
-      for (const pair of working.evalSummary.pairEvals || []) {
-        // AI가 등록명의 일부만 돌려주거나 반대로 더 긴 표기를 돌려줘도 같은 쌍으로 본다.
-        const candidates = aiPairsBeforeRules.filter(
-          (item) =>
-            item.term === pair.term &&
-            (drugNameMatches(pair.drug, item.drug) || drugNameMatches(item.drug, pair.drug)),
-        );
-        const aiPair = candidates.length === 1 ? candidates[0] : undefined;
-        if (aiPair?.who && shortWhoLabel(aiPair.who) !== shortWhoLabel(pair.who)) {
-          guardrailWarnings.add(
-            `${pair.drug} — ${pair.term}의 AI 인과성(${shortWhoLabel(aiPair.who)})과 최종 평가표(${shortWhoLabel(pair.who)})가 다릅니다. 검토의견의 등급을 확인하세요.`,
-          );
-        }
-      }
       if (working.evalSummary.who !== prevWho && working.evalSummary.who !== '미평가') {
         changedCount += 1;
       }
-
+      working = applyReviewCausalityGuardrails(working, aiPairsBeforeRules, guardrailWarnings);
       if (!working.opinion.trim() && !working.customOpinionEdited && working.evalSummary.who !== '미평가') {
         const localOpinion = buildLocalProseOpinion(working, reportConfig);
         if (localOpinion) {

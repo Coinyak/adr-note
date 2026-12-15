@@ -138,7 +138,13 @@ export function createPhiAttemptGate(options: PhiAttemptGateOptions): LlmAttempt
 
     const decision = await options.requestPhiConfirmation({
       actionLabel: options.actionLabel,
-      previewText: `${attempt.userPrompt}\n\n${attempt.systemPrompt}`,
+      previewText: [
+        ...(attempt.messages || []).map(
+          (turn) => `${turn.role === 'user' ? '사용자' : 'AI'}: ${turn.content}`,
+        ),
+        attempt.userPrompt,
+        attempt.systemPrompt,
+      ].filter(Boolean).join('\n\n'),
       patientNames: options.patientNames,
       imagesBase64,
       structuredMaskTerms: options.structuredMaskTerms,

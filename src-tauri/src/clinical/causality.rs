@@ -147,9 +147,14 @@ pub fn evaluate_causality(
         build_item("7. 재투약", r_st, r_s, r_n),
         build_item("8. 특이적인 검사", sp_st, sp_s, sp_n),
     ];
+    // 시간적 선후관계가 없으면 WHO-UMC는 Unassessable이므로 한국형·Naranjo 수치 점수도 남기지 않는다.
+    // 중단 후 호전만 확인된 경우에도 세 척도를 같은 정책(평가불가)으로 맞춘다.
+    let insufficient_info = facts.temporal_ok.is_none();
     let kor_items = merge_locked(kor_generated, existing_locked.map(|e| &e.kor_items));
     let kor_score: i32 = kor_items.iter().map(|i| i.score).sum();
-    let kor_grade = if kor_score >= 12 {
+    let kor_grade = if insufficient_info {
+        "Unassessable"
+    } else if kor_score >= 12 {
         "Certain"
     } else if kor_score >= 6 {
         "Probable"
@@ -221,7 +226,9 @@ pub fn evaluate_causality(
     ];
     let naranjo_items = merge_locked(naranjo_generated, existing_locked.map(|e| &e.naranjo_items));
     let naranjo_score: i32 = naranjo_items.iter().map(|i| i.score).sum();
-    let naranjo_grade = if naranjo_score >= 9 {
+    let naranjo_grade = if insufficient_info {
+        "Unassessable"
+    } else if naranjo_score >= 9 {
         "Definite"
     } else if naranjo_score >= 5 {
         "Probable"
@@ -453,5 +460,64 @@ mod tests {
             let eval = evaluate_causality(&facts, "clinical", None);
             assert_eq!(eval.ctcae_summary, "CTCAE 미평가 · 중대성(SAE) 검토");
         }
+    }
+
+    #[test]
+    fn missing_temporal_relation_is_unassessable_for_all_scales_even_with_dechallenge() {
+        let mut facts = sample_irr_facts();
+        facts.temporal_ok = None;
+        facts.dechallenge_improved = Some(true);
+        let eval = evaluate_causality(&facts, "clinical", None);
+        assert_eq!(eval.who_grade, "Unassessable (평가불가)");
+        assert_eq!(eval.kor_grade, "Unassessable");
+        assert_eq!(eval.naranjo_grade, "Unassessable");
+        // 문항 점수 합은 유지하지만 등급은 수치 등급으로 남기지 않는다.
+        assert_eq!(eval.kor_score, eval.kor_items.iter().map(|i| i.score).sum::<i32>());
+        assert_eq!(eval.naranjo_score, eval.naranjo_items.iter().map(|i| i.score).sum::<i32>());
+    }
+
+    #[test]
+    fn insufficient_info_returns_unassessable_instead_of_numeric_grade() {
+        let mut facts = sample_irr_facts();
+        facts.temporal_ok = None;
+        facts.dechallenge_improved = None;
+        let eval = evaluate_causality(&facts, "clinical", None);
+        assert_eq!(eval.who_grade, "Unassessable (평가불가)");
+        assert_eq!(eval.kor_grade, "Unassessable");
+        assert_eq!(eval.naranjo_grade, "Unassessable");
+
+        facts.temporal_ok = Some(false);
+        facts.dechallenge_improved = Some(false);
+        let negative_eval = evaluate_causality(&facts, "clinical", None);
+        assert_eq!(negative_eval.who_grade, "Unlikely (가능성 적음)");
+        assert_ne!(negative_eval.kor_grade, "Unassessable");
+        assert_ne!(negative_eval.naranjo_grade, "Unassessable");
+    }
+
+    #[test]
+    fn locked_unrelated_item_keeps_unassessable_when_temporal_missing() {
+        let mut facts = sample_irr_facts();
+        facts.temporal_ok = None;
+        facts.dechallenge_improved = Some(true);
+        let baseline = evaluate_causality(&facts, "clinical", None);
+        let mut kor_locked = baseline.kor_items.clone();
+        if let Some(last) = kor_locked.last_mut() {
+            last.locked = true;
+        }
+        let mut nar_locked = baseline.naranjo_items.clone();
+        if let Some(first) = nar_locked.first_mut() {
+            first.locked = true;
+        }
+        let eval = evaluate_causality(
+            &facts,
+            "clinical",
+            Some(&ExistingLockedItems {
+                kor_items: kor_locked,
+                naranjo_items: nar_locked,
+            }),
+        );
+        assert_eq!(eval.who_grade, "Unassessable (평가불가)");
+        assert_eq!(eval.kor_grade, "Unassessable");
+        assert_eq!(eval.naranjo_grade, "Unassessable");
     }
 }

@@ -39,7 +39,12 @@ export function resolveChatIntent(params: {
     mentionedDrugs: contextPlan.mentionedDrugs,
     mentionedConditions: contextPlan.mentionedConditions,
   };
-  const effectiveScope: ChatScope = options?.choiceId === 'draft' ? 'write' : chatScope;
+  const effectiveScope: ChatScope =
+    options?.choiceId === 'draft' || options?.choiceId === 'adopt_emr_write'
+      ? 'write'
+      : options?.choiceId === 'adopt_emr_edit'
+        ? 'edit'
+        : chatScope;
   const isAskScope = effectiveScope === 'ask';
   const quotesReportExcerpt = /["“”「」][^"“”「」\n]{2,}["“”「」]/.test(text);
   const refersToCurrentReport =

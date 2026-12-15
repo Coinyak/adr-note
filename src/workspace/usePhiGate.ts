@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { sendLlmChatSafe, type LlmAttemptInfo } from '../services/tauri/ai';
-import type { LlmConfig, ProviderStatus, StructuredPhiTerm } from '../types/adr';
+import type { LlmChatTurn, LlmConfig, ProviderStatus, StructuredPhiTerm } from '../types/adr';
 import { parseAdrUpdateResponse } from '../domain/adrUpdate';
 import { PROVIDER_GROUP_META } from '../utils/llmModels';
 import {
@@ -48,6 +48,7 @@ export interface SendChatRequestOptions {
   actionLabel?: string;
   systemPrompt: string;
   userPrompt: string;
+  messages?: LlmChatTurn[];
   patientNames: string[];
   imagesBase64?: string[];
   structuredMaskTerms?: StructuredPhiTerm[];
@@ -71,6 +72,7 @@ interface PreparedChatSend {
   requestConfig: LlmConfig;
   systemPrompt: string;
   userPrompt: string;
+  messages?: LlmChatTurn[];
   patientNames: string[];
   extraMaskTerms: string[];
   structuredMaskTerms?: StructuredPhiTerm[];
@@ -191,6 +193,7 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
       requestConfig,
       systemPrompt: opts.systemPrompt,
       userPrompt: opts.userPrompt,
+      messages: opts.messages,
       patientNames: opts.patientNames,
       extraMaskTerms,
       structuredMaskTerms: opts.structuredMaskTerms,
@@ -234,7 +237,11 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
     }
     return requestPhiConfirmationIfNeeded({
       actionLabel: opts.actionLabel || '보고서 AI 요청',
-      previewText: `${opts.userPrompt}\n\n${opts.systemPrompt}`,
+      previewText: [
+        ...(opts.messages || []).map((turn) => `${turn.role === 'user' ? '사용자' : 'AI'}: ${turn.content}`),
+        opts.userPrompt,
+        opts.systemPrompt,
+      ].filter(Boolean).join('\n\n'),
       patientNames: opts.patientNames,
       imagesBase64: opts.imagesBase64,
       structuredMaskTerms: opts.structuredMaskTerms,
@@ -247,6 +254,7 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
       config: prepared.requestConfig,
       systemPrompt,
       userPrompt: prepared.userPrompt,
+      messages: prepared.messages,
       patientNames: prepared.patientNames,
       extraMaskTerms: prepared.extraMaskTerms,
       structuredMaskTerms: prepared.structuredMaskTerms,

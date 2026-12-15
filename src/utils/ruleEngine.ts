@@ -1,12 +1,41 @@
 import type { AdrCase, KopsWarning, MetaField, ReportConfig } from '../types/adr';
 import { classifyChatIntent } from './chatPrompt';
-import { hasExplicitRecoveryEvidence } from '../domain/evalChecklist';
+import { isYearlessPartialDate, parseKoreanDateValue } from './dateValidation';
+import { extractWhoKey, hasExplicitRecoveryEvidence } from '../domain/evalChecklist';
 
 export function formatDateDigits(raw: string): string {
   const digits = (raw || '').replace(/\D/g, '').slice(0, 8);
   if (digits.length > 6) return `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6)}`;
   if (digits.length > 4) return `${digits.slice(0, 4)}-${digits.slice(4)}`;
   return digits;
+}
+
+/**
+ * A4 날짜 입력용 포맷터. `6월`, `2025년 6월` 같은 한글 부분 날짜는 그대로 보존하고,
+ * `2월 31일`처럼 달력에 없는 완성 날짜는 직전 값을 유지해 입력을 거부한다.
+ * 아직 조합 중인 `2025년 6`, `2월 3` 같은 중간 문자열은 버리지 않는다.
+ */
+export function formatDateInputValue(raw: string, previous = ''): string {
+  const original = raw ?? '';
+  const trimmed = original.trim();
+  if (!trimmed) return '';
+  const fullKorean = /^\d{4}\s*년\s*\d{1,2}\s*월(?:\s*(?:초|중순|말|\d{1,2}\s*일))?$/.test(trimmed);
+  const yearlessKorean = /^\d{1,2}\s*월(?:\s*(?:초|중순|말|\d{1,2}\s*일))?$/.test(trimmed);
+  if (fullKorean || yearlessKorean) {
+    return parseKoreanDateValue(trimmed) || isYearlessPartialDate(trimmed) ? trimmed : previous;
+  }
+  if (/[년월일가-힣]/.test(trimmed)) {
+    // IME 조합 중 글자(`6월 3이` 등)를 버리지 않도록 숫자 시작 날짜 조합 문자열은 유지한다.
+    return /^\d[\d\s가-힣]*$/.test(trimmed) ? trimmed : previous;
+  }
+  const mdPartial = trimmed.match(/^(\d{1,2})[./-](\d{0,2})$/);
+  if (mdPartial) {
+    const month = Number(mdPartial[1]);
+    if (month < 1 || month > 12) return previous;
+    if (!mdPartial[2] || mdPartial[2] === '0') return trimmed;
+    return isYearlessPartialDate(trimmed) ? trimmed : previous;
+  }
+  return formatDateDigits(original);
 }
 
 export function formatMeddraKoCode(term: string, code?: string): string {
@@ -110,6 +139,19 @@ function buildCausalitySentence(
   hideWhoWord: boolean,
   hasLeadingContext: boolean
 ): string {
+  const whoKey = extractWhoKey(evalSummary.who);
+  const anyCausalityTool =
+    reportConfig.evalTools.who || reportConfig.evalTools.kor || reportConfig.evalTools.naranjo;
+  if (
+    anyCausalityTool &&
+    whoKey === 'Unassessable' &&
+    (!evalSummary.kor || evalSummary.kor.includes('평가불가')) &&
+    (!evalSummary.naranjo || evalSummary.naranjo.includes('평가불가'))
+  ) {
+    return hideWhoWord
+      ? `${hasLeadingContext ? '이를 종합하면 ' : ''}핵심 투약·경과 정보 부족으로 평가불가(Unassessable)로 판단함`
+      : `${hasLeadingContext ? '이를 종합해 ' : ''}핵심 투약·경과 정보 부족으로 인과성은 평가불가(Unassessable)로 판단함`;
+  }
   const parts: string[] = [];
   if (reportConfig.evalTools.who && evalSummary.who && evalSummary.who !== '미평가') {
     parts.push(hideWhoWord ? `인과관계 기준상 '${evalSummary.who}'` : `WHO-UMC '${evalSummary.who.split(' ')[0]}'`);
@@ -156,6 +198,10 @@ export function buildLocalProseOpinion(c: AdrCase, reportConfig: ReportConfig): 
     } else if (anyImproving) {
       segs.push(
         `${suspectText} 투여 후 ${reactionText} 증상이 발현하였고 이후 호전 경과가 확인되어 시간적 선후관계가 타당함`
+      );
+    } else if (extractWhoKey(ev.who) === 'Unassessable') {
+      segs.push(
+        `${suspectText} 투여 후 ${reactionText}이 보고되었으나 투약 시점·중단 후 경과 등 핵심 정보가 부족하여 시간적 선후관계를 확인하기 어려움`
       );
     } else {
       segs.push(
@@ -293,8 +339,8 @@ export function parsePatientMetaFromText(text: string, existing: MetaField[]): M
     if (f) f.v = clean;
     else next.push({ k, v: clean });
   };
-  const labelNameM = text.match(/(?:성명|환자(?:명)?)\s*[:：]\s*([가-힣][가-힣OO○*]{1,5})/);
-  const maskNameM = text.match(/([가-힣][OO○*]{2})/);
+  const labelNameM = text.match(/(?:성명|환자(?:명)?)\s*[:：]\s*([가-힣][가-힣O○*]{1,5})/);
+  const maskNameM = text.match(/([가-힣][O○*]{2})/);
   const regM = text.match(/(\d{4}-\d{4})/);
   const ageM =
     text.match(/(\d{2,3})\s*세/) ||

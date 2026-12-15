@@ -1,5 +1,5 @@
 import { clarificationBasis, reviewClarificationGaps } from '../workspace/reviewSnapshot';
-import { normalizeClarificationQuestions, orderClarificationQuestions } from '../workspace/clarification';
+import { appliedClarificationQuestionIds, normalizeClarificationQuestions, orderClarificationQuestions } from '../workspace/clarification';
 import { EditQuestionsCard } from './EditQuestionsCard';
 import { diffFixText } from '../utils/fixDiff';
 import {
@@ -34,10 +34,10 @@ import { TimelineSection } from './rightpanel/TimelineSection';
 import { LiteratureSection } from './rightpanel/LiteratureSection';
 import { auditKaersCompleteness, KAERS_AUDIT_STATUS_LABELS } from '../utils/kaersAudit';
 import { tokenizeKaersSummary } from '../utils/kaersHighlight';
-import { EvaluationHistoryCompare } from './rightpanel/EvaluationHistoryCompare';
-import { CheckpointSection } from './rightpanel/CheckpointSection';
-import { RuleApplicationSection } from './rightpanel/RuleApplicationSection';
 import { ForbiddenAbbrWarnings } from './rightpanel/ForbiddenAbbrWarnings';
+import { ApplySummaryCard } from './rightpanel/ApplySummaryCard';
+import { ReviewAuxDetails } from './rightpanel/ReviewAuxDetails';
+import { DeferQuestionsNotice } from './rightpanel/DeferQuestionsNotice';
 
 function formatShortSae(sae: string): string {
   const trimmed = (sae || '').trim();
@@ -306,6 +306,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const reviewConfirmProposals = confirmPendingProposals.filter((p) => p.kind === 'split' || p.kind === 'symptomGroup');
   const normalizedEditQuestions = orderClarificationQuestions(normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions));
   const openQuestionCount = normalizedEditQuestions.filter((q) => q.status === 'open' || q.status === 'reopened').length;
+  const deferredQuestionCount = normalizedEditQuestions.filter((q) => q.status === 'deferred').length;
+  const appliedQuestionIds = React.useMemo(() => appliedClarificationQuestionIds(curCase), [curCase]);
   const unresolvedFixCount = curCase.fixes.filter((f) => !f.applied && !f.dictAdded).length;
   const unresolvedPropCount = bulkProposals.filter((p) => !p.applied).length;
   const totalUnresolved = unresolvedFixCount + unresolvedPropCount + kopsWarns.length + confirmPendingProposals.filter((p) => !p.applied).length;
@@ -468,15 +470,11 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               )}
             </div>
 
-            {openQuestionCount > 0 && onDeferOpenQuestions && (
-              <div className="card eq-defer-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 11.5 }}>
-                <span>남은 확인 질문 {openQuestionCount}건</span>
-                <button type="button" className="btn-xs" onClick={onDeferOpenQuestions}>모두 보류하고 계속</button>
-              </div>
-            )}
+            <DeferQuestionsNotice openQuestionCount={openQuestionCount} deferredQuestionCount={deferredQuestionCount} onDeferOpenQuestions={onDeferOpenQuestions} />
             <EditQuestionsCard
               evidence={curCase.evidence}
               items={normalizedEditQuestions}
+              appliedQuestionIds={appliedQuestionIds}
               collapsible
               defaultCollapsed
               resetCollapseKey={curCase.id}
@@ -485,6 +483,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               onRerunEditWithAnswers={onRerunEditWithAnswers}
               onApplyAnswer={onApplyAnswer}
             />
+            <ApplySummaryCard curCase={curCase} onRestoreCheckpoint={onRestoreCheckpoint} />
 
             {detailProposals.map((sp) => (
               <ConfirmProposalCard
@@ -501,7 +500,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               const done = fx.applied || fx.dictAdded;
               const { origParts, suggParts } = diffFixText(fx.orig, fx.sugg);
               const dictTerm = fx.orig.trim();
-              const dictShort = dictTerm;
               return (
                 <div key={fx.id} className={`fix-card ${done ? 'done' : ''}`}>
                   <div className="fix-head">
@@ -549,7 +547,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                             aria-label={`"${dictTerm}" 의학사전 추가`}
                             onClick={() => onAddDictWord(fx.id)}
                           >
-                            &ldquo;{dictShort}&rdquo; 의학사전 추가
+                            &ldquo;{dictTerm}&rdquo; 의학사전 추가
                           </button>
                         )}
                       </>
@@ -661,13 +659,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
         {curStep === 3 && (
           <>
-            <CheckpointSection checkpoints={curCase.checkpoints ?? []} onRestoreCheckpoint={onRestoreCheckpoint} />
-            <EvaluationHistoryCompare curCase={curCase} />
-            <RuleApplicationSection
-              reportConfig={reportConfig}
-              reportScopedRules={reportScopedRules}
-              policy={policy}
-            />
             <div className="card review-causality-card">
               <div className="card-head">
                 <div className="card-title"><span className="dot-ind amber" />인과성 · 중증도 판정</div>
@@ -825,7 +816,10 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                                 {isOpen && (
                                   <div className="pair-eval-body">
                                     <PairEvalGrid pe={pe} />
-                                    <NaranjoItemList items={pe.naranjoItems} />
+                                    <NaranjoItemList
+                                      items={pe.naranjoItems}
+                                      unassessable={pe.naranjo.includes('평가불가') || pe.naranjo === '미평가'}
+                                    />
                                   </div>
                                 )}
                               </div>
@@ -869,6 +863,17 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 </div>
               )}
             </div>
+
+            {reviewError && (
+              <div className="card" style={{ borderColor: 'var(--red)', background: 'var(--red-bg)' }}>
+                <div style={{ fontSize: 11.5, color: 'var(--red)', fontWeight: 600, marginBottom: 6 }}>
+                  {reviewError}
+                </div>
+                <button type="button" className="btn-xs primary" disabled={reviewBusy} onClick={onRunReview}>
+                  다시 시도
+                </button>
+              </div>
+            )}
 
             <section className="card review-check-card" aria-label="KAERS / ICH E2B(R3) 보고 완성도 감사">
               <div className="review-check-head">
@@ -1005,15 +1010,11 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               ) : null}
             </section>
 
-            {openQuestionCount > 0 && onDeferOpenQuestions && (
-              <div className="card eq-defer-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 11.5 }}>
-                <span>남은 확인 질문 {openQuestionCount}건</span>
-                <button type="button" className="btn-xs" onClick={onDeferOpenQuestions}>모두 보류하고 계속</button>
-              </div>
-            )}
+            <DeferQuestionsNotice openQuestionCount={openQuestionCount} deferredQuestionCount={deferredQuestionCount} onDeferOpenQuestions={onDeferOpenQuestions} />
             <EditQuestionsCard
               evidence={curCase.evidence}
               items={normalizedEditQuestions}
+              appliedQuestionIds={appliedQuestionIds}
               collapsible
               defaultCollapsed
               resetCollapseKey={curCase.id}
@@ -1054,16 +1055,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 </div>
               );
             })()}
-            {reviewError && (
-              <div className="card" style={{ borderColor: 'var(--red)', background: 'var(--red-bg)' }}>
-                <div style={{ fontSize: 11.5, color: 'var(--red)', fontWeight: 600, marginBottom: 6 }}>
-                  {reviewError}
-                </div>
-                <button type="button" className="btn-xs primary" disabled={reviewBusy} onClick={onRunReview}>
-                  다시 시도
-                </button>
-              </div>
-            )}
 
             <TimelineSection curCase={curCase} onOpenTimelineModal={onOpenTimelineModal} />
 
@@ -1110,6 +1101,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                 <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>감지된 용어 없음</div>
               )}
             </div>
+
+            <ReviewAuxDetails curCase={curCase} reportConfig={reportConfig} reportScopedRules={reportScopedRules} policy={policy} onRestoreCheckpoint={onRestoreCheckpoint} />
           </>
         )}
       </div>

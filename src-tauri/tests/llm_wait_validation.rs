@@ -34,6 +34,7 @@ fn request(config: LlmConfig) -> LlmChatRequest {
         config,
         system_prompt: "합성 시스템 프롬프트".into(),
         user_prompt: "합성 사용자 요청".into(),
+        messages: vec![],
         patient_names: vec![],
         extra_mask_terms: vec![],
         structured_mask_terms: vec![],

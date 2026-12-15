@@ -11,6 +11,7 @@ import {
   enrichChecklistItems,
   evaluateFactsLocalFallback,
   extractWhoKey,
+  formatCausalityScaleSummary,
   inferObjectiveCtcaeFromCase,
   mergeLockedChecklistItems,
   reconcileAdrSeverity,
@@ -217,8 +218,8 @@ export async function applyCaseCausalityFromFacts(
   const computed: ComputedCaseCausality = remoteEval
     ? {
         who: remoteEval.whoGrade,
-        kor: `${remoteEval.korScore}점 (${remoteEval.korGrade})`,
-        naranjo: `${remoteEval.naranjoScore}점 (${remoteEval.naranjoGrade})`,
+        kor: formatCausalityScaleSummary(remoteEval.korScore, remoteEval.korGrade),
+        naranjo: formatCausalityScaleSummary(remoteEval.naranjoScore, remoteEval.naranjoGrade),
         ctcae: remoteEval.ctcaeSummary || merged.evalSummary.ctcae,
         emrBox: remoteEval.emrLabelAdvice || merged.evalSummary.emrBox,
         korItems: remoteEval.korItems?.length

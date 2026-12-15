@@ -53,6 +53,7 @@ function setup(params: {
       config: llmConfig,
       systemPrompt: opts.systemPrompt,
       userPrompt: opts.userPrompt,
+      messages: opts.messages,
       patientNames: opts.patientNames,
       extraMaskTerms: [],
       structuredMaskTerms: opts.structuredMaskTerms,
@@ -207,9 +208,10 @@ test('edited request extracts drug entities only from the retained prefix', asyn
   await act(async () => {
     await result.current.handleSendChat('현재 보고서의 내용을 세 줄로 요약해줘', [], [], [], { editedMessageId: 'm2' });
   });
-  const prompt = send.mock.calls[0][0].systemPrompt;
-  expect(prompt).toContain('PREFIXMARKER');
-  expect(prompt).not.toContain('FUTUREMARKER');
+  const request = send.mock.calls[0][0];
+  const sent = `${request.systemPrompt}\n${JSON.stringify(request.messages ?? [])}`;
+  expect(sent).toContain('PREFIXMARKER');
+  expect(sent).not.toContain('FUTUREMARKER');
 });
 
 test('review commits preserve the new checkpoint and ignore a rawEmr edit at the final updater', async () => {

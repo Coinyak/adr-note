@@ -337,7 +337,7 @@ const whoChecks = curCase.evalSummary.whoChecks || buildDefaultWhoChecks(curCase
                 return (
                   <>
                     <div className="card" style={{ background: 'var(--accent-soft)', padding: '9px 12px', marginBottom: 10 }}>
-                      <strong>{summary} ({guide})</strong>
+                      <strong>{summary.includes('평가불가') ? `${summary} — 투약 시점·중단 경과를 보완한 뒤 [자동 판정] 또는 [다시 리뷰]를 실행하세요` : `${summary} (${guide})`}</strong>
                     </div>
                     <table className="wide-tbl">
                       <thead>

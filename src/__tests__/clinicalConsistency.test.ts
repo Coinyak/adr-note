@@ -9,9 +9,16 @@ import {
   hasNoLocalTreatmentRecord,
   hasObjectiveSevereEvidence,
   reconcileAdrSeverity,
+  reconcileOpinionCausality,
   reconcileOpinionSeverity,
 } from '../domain/evalChecklist';
-import { buildPairEvalsForCase, representativePairEval, representativePairForPanel } from '../workspace/pairEvaluation';
+import {
+  buildPairEvalsForCase,
+  normalizePairPart,
+  pairKey,
+  representativePairEval,
+  representativePairForPanel,
+} from '../workspace/pairEvaluation';
 import { buildReportSystemPrompt } from '../utils/chatPrompt';
 
 function caseWith(over: Partial<AdrCase>): AdrCase {
@@ -38,8 +45,20 @@ describe('임상 판정 일관성 가드', () => {
     expect(deriveClinicalFactsForPair(c, c.adrRows[0], c.suspectRows[0]).objectiveEvidence).toBe(false);
     const localEval = evaluateFactsLocalFallback(facts!, 'clinical', c);
     expect(localEval.who).toBe('Unassessable (평가불가)');
-    expect(localEval.naranjo).toBe('0점 (Doubtful)');
+    expect(localEval.kor).toBe('평가불가 (정보 부족)');
+    expect(localEval.naranjo).toBe('평가불가 (정보 부족)');
     expect(localEval.naranjo).not.toContain('Possible');
+    expect(localEval.naranjo).not.toContain('0점');
+
+    // 실제 부정 근거(투여 전 발현 등)는 정보 부족이 아니라 낮은 인과성 점수로 계산한다.
+    const negativeEval = evaluateFactsLocalFallback(
+      { ...facts!, temporalOk: false, dechallengeImproved: false },
+      'clinical',
+      c,
+    );
+    expect(negativeEval.who).toBe('Unlikely (가능성 적음)');
+    expect(negativeEval.kor).toMatch(/^-?\d+점 \(Unlikely\)$/);
+    expect(negativeEval.naranjo).toMatch(/^-?\d+점 \(Doubtful\)$/);
   });
 
   test('ANC<500·무과립구증 같은 객관적 근거가 있으면 비중대 행을 중대로 올린다', () => {
@@ -200,5 +219,165 @@ describe('임상 판정 일관성 가드', () => {
       adrRows: [{ term: '아나필락시스', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '사망', sae: '', action: '' }],
     });
     expect(reconcileOpinionSeverity('[중대한 이상사례] 합성약 A 투여 후 사망하였다.', fatalCase)).toContain('[중대한 이상사례]');
+  });
+
+  test('표의 최종 인과성(Unassessable · Naranjo 1점 등)과 검토의견의 상충 등급·점수를 일치시킨다', async () => {
+    const mod = await import('../domain/evalChecklist');
+    const reconcile = (mod as Record<string, unknown>).reconcileOpinionCausality as
+      | ((opinion: string, evalSummary: AdrCase['evalSummary']) => { opinion: string; warnings: string[] })
+      | undefined;
+    expect(typeof reconcile).toBe('function');
+
+    const conflictCase = caseWith({
+      evalSummary: {
+        ...createBlankCase().evalSummary,
+        who: 'Unassessable (평가불가)',
+        kor: '평가불가 (정보 부족)',
+        naranjo: '평가불가 (정보 부족)',
+      },
+    });
+    const r1 = reconcile!(
+      '시간적 관계가 불명확하나 WHO-UMC Possible로 판단되며 Naranjo 4점으로 평가됨.',
+      conflictCase.evalSummary,
+    );
+    expect(r1.opinion).toContain('Unassessable');
+    expect(r1.opinion).not.toMatch(/WHO-UMC\s*Possible/i);
+    expect(r1.opinion).toContain('평가불가');
+    expect(r1.opinion).not.toMatch(/Naranjo\s*4점/i);
+    expect(r1.warnings.length).toBeGreaterThan(0);
+
+    const scoreCase = caseWith({
+      evalSummary: {
+        ...createBlankCase().evalSummary,
+        who: 'Possible (가능함)',
+        kor: '3점 (Possible)',
+        naranjo: '1점 (Possible)',
+      },
+    });
+    const r2 = reconcile!(
+      'WHO-UMC Possible이며 Naranjo 4점(Possible)으로 평가하였다.',
+      scoreCase.evalSummary,
+    );
+    expect(r2.opinion).toContain('Naranjo 1점');
+    expect(r2.opinion).not.toContain('4점');
+    expect(r2.warnings.length).toBeGreaterThan(0);
+  });
+
+  test('등급을 동기화할 때 한글 괄호를 함께 바꾸고 다중 쌍 등급은 덮어쓰지 않는다', () => {
+    const unassessable = {
+      ...createBlankCase().evalSummary,
+      who: 'Unassessable (평가불가)',
+      kor: '평가불가 (정보 부족)',
+      naranjo: '평가불가 (정보 부족)',
+    };
+    const synced = reconcileOpinionCausality(
+      'WHO-UMC Possible (가능함)로 판단되며 Naranjo 4점(Possible)이다.',
+      unassessable,
+    );
+    expect(synced.opinion).toContain('Unassessable (평가불가)');
+    expect(synced.opinion).not.toContain('(가능함)');
+    expect(synced.opinion).not.toMatch(/Naranjo\s*4점/);
+
+    const mixedPairs = [
+      {
+        id: 'p1', term: '발진', drug: '합성약 A', who: 'Certain (확실함)', kor: '13점 (Certain)',
+        naranjo: '9점 (Definite)', ctcae: 'G3', sae: '비중대', outcome: '',
+      },
+      {
+        id: 'p2', term: '두통', drug: '합성약 B', who: 'Possible (가능함)', kor: '3점 (Possible)',
+        naranjo: '3점 (Possible)', ctcae: 'G1', sae: '비중대', outcome: '',
+      },
+    ];
+    const mixed = reconcileOpinionCausality(
+      'WHO-UMC Probable (상당히 확실함)과 Naranjo 5점(Probable)으로 판단하였다.',
+      { ...unassessable, who: 'Possible (가능함)', kor: '3점 (Possible)', naranjo: '3점 (Possible)', pairEvals: mixedPairs },
+    );
+    expect(mixed.opinion).toContain('WHO-UMC Probable (상당히 확실함)');
+    expect(mixed.opinion).toContain('Naranjo 5점(Probable)');
+    expect(mixed.warnings.join(' ')).toContain('쌍별 인과성 등급이 서로 달라');
+  });
+
+  test('한국형·Naranjo 동기화는 평가불가 쌍과 점수 쌍이 섞이면 덮어쓰지 않는다', () => {
+    const pairs = [
+      {
+        id: 'p1', term: '발진', drug: '합성약 A', who: 'Unassessable (평가불가)',
+        kor: '평가불가 (정보 부족)', naranjo: '평가불가 (정보 부족)', ctcae: '미평가', sae: '비중대', outcome: '',
+      },
+      {
+        id: 'p2', term: '두통', drug: '합성약 B', who: 'Possible (가능함)',
+        kor: '4점 (Possible)', naranjo: '4점 (Possible)', ctcae: 'G1', sae: '비중대', outcome: '',
+      },
+    ];
+    const summary = {
+      ...createBlankCase().evalSummary,
+      who: 'Possible (가능함)',
+      kor: '4점 (Possible)',
+      naranjo: '4점 (Possible)',
+      pairEvals: pairs,
+    };
+    const result = reconcileOpinionCausality(
+      'WHO-UMC Possible (가능함)이며 한국형 6점 (Probable), Naranjo 3점 (Possible)으로 평가했다.',
+      summary,
+    );
+    expect(result.opinion).toContain('한국형 6점 (Probable)');
+    expect(result.opinion).toContain('Naranjo 3점 (Possible)');
+    expect(result.warnings.join(' ')).toContain('쌍별 인과성 등급이 서로 달라');
+  });
+
+  test('시간적 선후관계가 없고 중단 후 호전만 확인되면 TS와 Rust 모두 세 척도를 평가불가로 맞춘다', () => {
+    const base = {
+      temporalOk: null as boolean | null,
+      dechallengeImproved: true as boolean | null,
+      priorExposureAdr: null,
+      concomCanExplain: null,
+      nonDrugExplain: null,
+      labelStatus: 'unknown' as const,
+      rechallengeRecurred: null,
+      specificTestPositive: null,
+      placeboRecurred: null,
+      toxicLevelDetected: null,
+      doseDependent: null,
+      objectiveEvidence: false,
+      delayedAfterStop: false,
+      firstDoseIrr: false,
+      ctcaeGrade: 0,
+      saeHospitalization: false,
+      saeMedicallyImportant: false,
+    };
+    const result = evaluateFactsLocalFallback(base, 'clinical');
+    expect(result.who).toBe('Unassessable (평가불가)');
+    expect(result.kor).toBe('평가불가 (정보 부족)');
+    expect(result.naranjo).toBe('평가불가 (정보 부족)');
+    expect(result.kor).not.toContain('3점');
+    expect(result.naranjo).not.toContain('1점');
+  });
+
+  test('평가 불가 쌍에서도 AI 상향 등급은 규칙 등급을 유지한 채 불일치로 표시한다', async () => {
+    const c = caseWith({
+      detail: '환자가 과거 타병원에서 합성약 A 복용 후 두드러기가 발생했다고 진술하였다. 본원 처방 및 투약 기록은 없다.',
+      adrRows: [{ term: '두드러기', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '', sae: '', action: '' }],
+      suspectRows: [
+        {
+          drug: '합성약 A', kpicQuery: '', dose: '', doseNote: '', freq: '', interval: '',
+          startDate: '', endDate: '', indication: '', meddraCode: '', action: '알 수 없음',
+          rechallenge: '모름', lot: '',
+        },
+      ],
+    });
+    const pairs = await buildPairEvalsForCase(c, 'clinical', [
+      {
+        id: 'ai_pair', term: '두드러기', drug: '합성약 A', who: 'Probable (상당히 확실함)',
+        kor: '7점 (Probable)', naranjo: '5점 (Probable)', ctcae: 'G2', sae: '', outcome: '',
+      },
+    ]);
+    expect(pairs).toHaveLength(1);
+    expect(pairs[0].who).toBe('Unassessable (평가불가)');
+    expect(pairs[0].gradeConflict).toContain('시간적 선후관계 미확인');
+    expect(pairs[0].source).toBe('rule');
+  });
+
+  test('쌍 키는 전각·공백·대소문자 차이를 정규화해 같은 쌍으로 묶는다', () => {
+    expect(normalizePairPart('  합성약  Ａ  ')).toBe('합성약 a');
+    expect(pairKey('발진 ', '합성약  A')).toBe(pairKey('발진', '합성약 a'));
   });
 });

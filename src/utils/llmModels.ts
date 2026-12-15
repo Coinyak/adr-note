@@ -14,25 +14,67 @@ export const PROVIDER_GROUP_META: Record<Exclude<ProviderKind, 'auto'>, { compan
   customOpenAi: { company: '사내 API', badge: '커스텀' },
 };
 
-/** Returns user-selected visible models for a provider, or all detected models if not explicitly filtered yet. */
+/** 사용자가 직접 입력해 추가한 모델 목록. 서버 감지 목록과 별도로 보존한다. */
+export function getCustomModelsForProvider(llmConfig: LlmConfig, providerId: string): string[] {
+  return Array.from(new Set((llmConfig.customModels?.[providerId] || []).map((model) => model.trim()).filter(Boolean)));
+}
+
+/** Returns user-selected visible models for a provider, intersecting with live available models when known. */
 export function getVisibleModelsForProvider(p: ProviderStatus, llmConfig: LlmConfig): string[] {
   const vm = llmConfig.visibleModels;
   const mode = llmConfig.visibleModelModes?.[p.id];
+  const liveModels = Array.from(new Set(p.models || []));
   if (mode === 'auto' || (!mode && (p.id === 'codexCli' || p.id === 'antigravityCli'))) {
-    return Array.from(new Set(p.models || []));
+    return liveModels;
   }
   if (vm && Object.prototype.hasOwnProperty.call(vm, p.id)) {
     const selected = Array.from(new Set(vm[p.id] || []));
-    if (selected.length && p.models?.length) {
-      return selected.some((model) => p.models.includes(model)) ? selected : Array.from(new Set([...selected, ...p.models]));
+    if (selected.length && liveModels.length) {
+      const liveSet = new Set(liveModels);
+      // 직접 추가한 모델은 서버 감지 목록에 없어도 사용자가 고른 모델이므로 유지한다.
+      const custom = new Set(getCustomModelsForProvider(llmConfig, p.id));
+      const validSelected = selected.filter((model) => liveSet.has(model) || custom.has(model));
+      return validSelected.length > 0 ? validSelected : liveModels;
     }
     return selected;
   }
-  return Array.from(new Set(p.models || []));
+  return liveModels;
 }
 
 /** Returns all selectable/filterable model candidates for the provider in settings. */
 export function getAllCandidateModelsForProvider(p: ProviderStatus, llmConfig: LlmConfig): string[] {
   const saved = llmConfig.visibleModels?.[p.id] || [];
-  return Array.from(new Set([...(p.models || []), ...saved]));
+  const custom = getCustomModelsForProvider(llmConfig, p.id);
+  return Array.from(new Set([...(p.models || []), ...saved, ...custom]));
+}
+
+/** Returns saved visible models that no longer exist in the provider's live model list. */
+export function getUnavailableSavedModels(p: ProviderStatus, llmConfig: LlmConfig): string[] {
+  if (!p.available || !p.models?.length) return [];
+  const liveSet = new Set(p.models);
+  const custom = new Set(getCustomModelsForProvider(llmConfig, p.id));
+  const saved = llmConfig.visibleModels?.[p.id] || [];
+  return Array.from(new Set(saved.filter((model) => !liveSet.has(model) && !custom.has(model))));
+}
+
+/** True when an explicitly selected model is absent from the connected provider's live models and customModels. */
+export function isSelectedModelUnavailable(
+  p: ProviderStatus | undefined,
+  model: string,
+  customModels: string[] = [],
+): boolean {
+  const trimmed = (model || '').trim();
+  if (!trimmed || !p?.available || !p.models?.length) return false;
+  if (customModels.includes(trimmed)) return false;
+  return !p.models.includes(trimmed);
+}
+
+export function isModelNotFoundError(error?: string): boolean {
+  const text = (error || '').trim();
+  if (!text) return false;
+  return /\b404\b[^\n]{0,80}(?:model|모델)|model\s+["']?[^"'\s]+["']?\s+not\s+found|not_found_error|The model\s+[^\n]+\s+does not exist/i.test(text);
+}
+
+export function formatModelNotFoundHint(): string {
+  return ' 선택한 모델을 현재 공급자에서 찾을 수 없습니다(404). [모델 관리…]에서 모델 목록을 새로 고침하고 사용 가능한 모델로 다시 선택하세요.';
 }

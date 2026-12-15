@@ -2,7 +2,7 @@ import { reviewOpenQuestions } from '../workspace/reviewSnapshot';
 import { useElapsedSeconds } from '../workspace/useElapsedSeconds';
 import { EditQuestionsCard } from './EditQuestionsCard';
 import type { EditQuestionOption } from '../types/adr';
-import { clarificationQueue, normalizeClarificationQuestions, reconcileClarificationsForDocumentChange } from '../workspace/clarification';
+import { appliedClarificationQuestionIds, clarificationQueue, normalizeClarificationQuestions, reconcileClarificationsForDocumentChange } from '../workspace/clarification';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { AdrCase, DocFont, DocStyle, FixSuggestion, ReportConfig, StyleRuleScope, UiSettings, WorkflowStep, WritingNote, WritingSettings } from '../types/adr';
@@ -720,7 +720,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         dock
         collapsible
         forceCollapsed={editingDetailRaw || detailFocused}
-        evidence={curCase.evidence}
+        evidence={curCase.evidence} appliedQuestionIds={appliedClarificationQuestionIds(curCase)}
         showChoicesOnAnswer
         progress={questionProgress}
         onNext={hasNextQuestion ? () => setPriorityAnswerId(null) : undefined}

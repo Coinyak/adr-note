@@ -1,4 +1,4 @@
-import type { AdrCase, ChatChoicePrompt, ChatFieldJump, ChatMessage, CustomRule, MeddraChatRecord } from '../types/adr';
+import type { AdrCase, ChatFieldJump, ChatMessage, CustomRule, MeddraChatRecord } from '../types/adr';
 import { getTodayIsoLocal, isEndBeforeStart } from '../utils/dateValidation';
 import { isDateValueEmpty, resolveDateField, type DateField, type DateRowKind } from '../utils/dateGaps';
 import {
@@ -19,45 +19,18 @@ import {
 } from './meddraChatBoundary';
 
 export { extractMeddraCodes, extractMeddraFollowupTerms } from './meddraChatBoundary';
+import { hasClinicalAnalysisIntent } from './chatClinicalIntent';
+import { looksLikeLongClinicalPaste } from './chatPaste';
+export { buildAmbiguousChatChoice, isClarificationJudgmentRequest } from './chatClarificationCards';
+export { buildEmptyA4ProofreadChoice, extractChatEmrCandidate, looksLikeLongClinicalPaste } from './chatPaste';
+export { parseProposalFollowup, type ProposalFollowupAction } from './chatProposalFollowup';
+export { hasClinicalAnalysisIntent } from './chatClinicalIntent';
 
 export interface LocalChatAction {
   reply: string;
   meta: string;
   fieldJumps?: ChatFieldJump[];
   meddra?: MeddraChatRecord;
-}
-
-const VAGUE_CLEANUP_TARGET = /(?:이거|이걸|이\s*건|이\s*내용|이\s*자료|이\s*사례|이\s*문서|이\s*보고서)/;
-const CLEANUP_ACTION = /(?:정리|요약|초안|다듬|작성)/;
-const EXPLICIT_CHAT_OR_DOCUMENT_TARGET =
-  /(?:채팅(?:에서|에만|으로)|대화(?:에서|에만|로)|세\s*줄|두\s*줄|한\s*줄|시간\s*순|목록으로|표로|본문(?:으로|에)|보고서\s*본문|첨삭|리뷰|빈칸|규칙)/;
-
-/** Creates one local clarification card when a short cleanup request has no clear destination. */
-export function buildAmbiguousChatChoice(text: string, attachmentLabels: string[] = []): ChatChoicePrompt | null {
-  const normalized = text.replace(/\s+/g, ' ').trim();
-  if (!normalized || normalized.length > 80) return null;
-  if (!VAGUE_CLEANUP_TARGET.test(normalized) || !CLEANUP_ACTION.test(normalized)) return null;
-  if (EXPLICIT_CHAT_OR_DOCUMENT_TARGET.test(normalized)) return null;
-
-  const reference = attachmentLabels.length > 0 ? '현재 보고서와 첨부 내용' : '현재 보고서 내용';
-  return {
-    question: '어디에 쓸 내용으로 정리할까요?',
-    originalRequest: normalized,
-    attachmentLabels: [...attachmentLabels],
-    options: [
-      {
-        id: 'summary',
-        label: '채팅에서 세 줄로 요약',
-        request: `${reference}을 채팅에서 세 줄로 요약해줘. 보고서와 규칙은 수정하지 마.`,
-      },
-      {
-        id: 'draft',
-        label: '현재 보고서의 본문 초안 제안',
-        request: '현재 보고서를 바탕으로 본문 초안을 채팅에 제안해줘. 보고서는 수정하지 마.',
-      },
-      { id: 'custom', label: '직접 입력' },
-    ],
-  };
 }
 
 /** Returns the exact conversation prefix a re-request is allowed to see. */
@@ -104,6 +77,19 @@ function asksForDateCheck(text: string): boolean {
   const asksVerification = /(맞는지|맞아|일치|불일치|안\s*맞|다른지|틀린|오류|확인|봐\s*줘|봐줘|점검|대조|비교|체크|짚어)/.test(text);
   const requestsMutation = /(바꿔|고쳐|수정해|채워|넣어|입력해|적용해|반영해|추가해|삭제해)/.test(text);
   return mentionsDate && asksVerification && !requestsMutation;
+}
+
+/** LLM 요청에 자동으로 첨부할 로컬 조회 종류(passive RAG). 정적 단답으로 끝나지 않은 요청에 쓴다. */
+export function passiveLocalLookupKinds(text: string): { blanks: boolean; dates: boolean; meddra: boolean } {
+  const normalized = (text || '').replace(/\s+/g, ' ').trim();
+  if (!normalized || looksLikeLongClinicalPaste(text)) {
+    return { blanks: false, dates: false, meddra: false };
+  }
+  return {
+    blanks: asksForBlankFields(normalized),
+    dates: asksForDateCheck(normalized),
+    meddra: isMeddraTopic(normalized),
+  };
 }
 
 function ruleListReply(rules: CustomRule[], reportRules: string[] = []): string {
@@ -184,8 +170,8 @@ function collectBlankFields(curCase: AdrCase): BlankField[] {
     addDate(label, '투여 시작일', row.startDate, `의심약 시작일 ${n}`, 'suspect', index, 'startDate');
     addDate(label, '투여 종료일', row.endDate, `의심약 종료일 ${n}`, 'suspect', index, 'endDate');
     add(label, '투여 목적', row.indication, `의심약 투여 목적 ${n}`);
-    add(label, '투여 조치', row.action, `의심약 투여 조치 ${index}`);
-    add(label, '재투여 여부', row.rechallenge, `의심약 재투여 여부 ${index}`);
+    add(label, '투여 조치', row.action, `의심약 투여 조치 ${n}`);
+    add(label, '재투여 여부', row.rechallenge, `의심약 재투여 여부 ${n}`);
   }
 
   for (const [index, row] of curCase.concomRows.entries()) {
@@ -474,23 +460,6 @@ function dedupeFieldJumps(jumps: ChatFieldJump[]): ChatFieldJump[] {
   return out;
 }
 
-const LOCAL_LOOKUP_MAX_CHARS = 300;
-const LOCAL_LOOKUP_MAX_LINES = 4;
-const LOCAL_PASTE_CLINICAL_CUE_RE =
-  /(?:BP\s*\d|HR\s*\d|BT\s*\d|VAS\s*\d|POD\s*#?\d|HD\s*#?\d|\b(?:S|O|A|P)\)|#?\d{2,4}[-./]\d{1,2}[-./]\d{1,2}|복용하지\s*말|금기|투여\s*중단|입원|퇴원|외래|경과기록)/i;
-
-/**
- * Long pasted EMR/clinical notes must reach the report model instead of matching a
- * short read-only lookup just because words like 시점/확인 appear inside them.
- */
-export function looksLikeLongClinicalPaste(text: string): boolean {
-  const normalized = text.replace(/\s+/g, ' ').trim();
-  if (!normalized) return false;
-  const lineCount = (text.match(/\n/g)?.length ?? 0) + 1;
-  if (normalized.length > LOCAL_LOOKUP_MAX_CHARS || lineCount > LOCAL_LOOKUP_MAX_LINES) return true;
-  return normalized.length > 80 && LOCAL_PASTE_CLINICAL_CUE_RE.test(normalized);
-}
-
 /**
  * Handles read-only questions with data that already exists in the app.
  * Call this before rule-save and LLM routing so a lookup never mutates settings.
@@ -510,6 +479,11 @@ export function resolveLocalChatAction(
 
   const wantsBlanks = asksForBlankFields(normalized);
   const wantsDates = asksForDateCheck(normalized);
+  // 임상 질문·분석 의도가 섞여 있으면 정적 단답으로 가로채지 않고
+  // 워크플로가 로컬 조회 결과를 문맥으로 첨부해 LLM이 답하게 한다.
+  if ((wantsBlanks || wantsDates) && hasClinicalAnalysisIntent(normalized)) {
+    return null;
+  }
   if (wantsBlanks && wantsDates) {
     const blanks = blankFieldsAction(curCase);
     const dates = dateCheckAction(curCase);
@@ -554,8 +528,16 @@ export function parseInProgressScopeNarrow(text: string): InProgressScopeNarrow 
 }
 
 export type ChatRuleCommand =
-  | { scope: 'report'; text: string }
-  | { scope: 'global'; text: string; promotedFromReport?: boolean };
+  | { scope: 'report'; text: string; remainingRequest?: string }
+  | {
+      scope: 'global';
+      text: string;
+      promotedFromReport?: boolean;
+      /** 한 입력에 이번 보고서 한정 규칙이 함께 있으면 같이 저장한다. */
+      reportText?: string;
+      /** 규칙 저장과 함께 들어온 남은 본문·질문 요청. */
+      remainingRequest?: string;
+    };
 
 const KEEP_RULES_UNCHANGED_RE =
   /(?:규칙|지침|스타일|가이드)[^.\n]{0,20}(?:그대로|유지|수정하지\s*마|바꾸지\s*마|건드리지\s*마)/;
@@ -693,6 +675,22 @@ function extractExplicitGlobalRuleText(text: string): string | null {
 const RULE_STYLE_CUE_RE =
   /(?:존댓말|반말|문체|어조|말투|평서체|보고체|개조식|서술형|표기|간결|요약|분량|길이|형식|서식)/;
 
+// 규칙 지시와 함께 들어온 본문·작성·첨삭·질문 요청을 분리한다.
+const RULE_COMPOUND_CONNECTIVE_RE =
+  /^(.+)\s*(?:작성해\s*주고|작성하고|써\s*주고|쓰고|하면서|하며|한\s*(?:뒤|후)|하고)\s+(.+)$/;
+const RULE_COMPOUND_REQUEST_RE =
+  /(?:(?:초안|본문|보고서|문서|상세내용|검토의견|내용|표)[^.\n]{0,16}(?:작성|만들|써|쓰|정리|요약|첨삭|리뷰|반영)|(?:작성|만들|써|쓰|정리|요약|첨삭|리뷰|질문|답변|검토|반영)\s*(?:해|하|을|를)?\s*(?:줘|주세요|볼래|줄래))/;
+
+function splitCompoundRuleRequest(source: string): { rule: string; remainingRequest: string } | null {
+  const match = source.trim().match(RULE_COMPOUND_CONNECTIVE_RE);
+  if (!match) return null;
+  const rule = match[1].trim();
+  const remainingRequest = match[2].trim();
+  if (!rule || !remainingRequest) return null;
+  if (!RULE_COMPOUND_REQUEST_RE.test(remainingRequest)) return null;
+  return { rule, remainingRequest };
+}
+
 /**
  * Classifies whether a short chat directive sets a report-only temporary rule,
  * promotes the previous report-only rule to global rules, or adds a new global rule.
@@ -717,9 +715,31 @@ export function parseChatRuleCommand(
     return null;
   }
 
+  const globalRuleCandidate = extractExplicitGlobalRuleText(normalized);
   if (REPORT_ONLY_SCOPE_RE.test(normalized)) {
     if (!REPORT_STYLE_CUE_RE.test(normalized)) return null;
     const stripped = trimmed.replace(REPORT_ONLY_PREFIX_RE, '').trim();
+    // 복합 명령: "이번 보고서만 짧게. 앞으로 모든 보고서는 존댓말로."처럼
+    // 보고서 한정 지시와 전역 규칙이 함께 오면 둘 다 보존한다.
+    if (globalRuleCandidate) {
+      const compoundGlobal = splitCompoundRuleRequest(globalRuleCandidate);
+      const effectiveGlobal = compoundGlobal ? compoundGlobal.rule : globalRuleCandidate;
+      const reportOnly = stripped
+        .replace(/\s+/g, ' ')
+        .replace(globalRuleCandidate, '')
+        .replace(/^[\s,.!?。]+/, '')
+        .trim();
+      return {
+        scope: 'global',
+        text: effectiveGlobal,
+        ...(reportOnly.length >= 2 ? { reportText: reportOnly } : {}),
+        ...(compoundGlobal ? { remainingRequest: compoundGlobal.remainingRequest } : {}),
+      };
+    }
+    const compound = splitCompoundRuleRequest(stripped);
+    if (compound && REPORT_STYLE_CUE_RE.test(compound.rule)) {
+      return { scope: 'report', text: compound.rule, remainingRequest: compound.remainingRequest };
+    }
     return { scope: 'report', text: stripped.length >= 2 ? stripped : trimmed };
   }
 
@@ -758,44 +778,22 @@ export function parseChatRuleCommand(
   }
 
   if (globalRuleText) {
+    const compound = splitCompoundRuleRequest(globalRuleText);
+    if (compound) {
+      return { scope: 'global', text: compound.rule, remainingRequest: compound.remainingRequest };
+    }
     return { scope: 'global', text: globalRuleText };
   }
   if (GLOBAL_RULE_INTENT_RE.test(normalized)) {
+    const compound = splitCompoundRuleRequest(trimmed);
+    if (compound) {
+      return { scope: 'global', text: compound.rule, remainingRequest: compound.remainingRequest };
+    }
     return { scope: 'global', text: trimmed };
   }
 
   return null;
 }
-export type ProposalFollowupAction =
-  | { kind: 'apply'; index: number }
-  | { kind: 'undo' };
-
-const ORDINAL_PATTERNS: ReadonlyArray<readonly [number, RegExp]> = [
-  [0, /(?:첫째|첫\s*번째|1\s*(?:번째|번))/],
-  [1, /(?:둘째|두\s*번째|2\s*(?:번째|번))/],
-  [2, /(?:셋째|세\s*번째|3\s*(?:번째|번))/],
-  [3, /(?:넷째|네\s*번째|4\s*(?:번째|번))/],
-  [4, /(?:다섯째|다섯\s*번째|5\s*(?:번째|번))/],
-];
-
-/** Recognizes a chat command that targets an existing visible proposal. */
-export function parseProposalFollowup(text: string): ProposalFollowupAction | null {
-  const normalized = text.replace(/\s+/g, ' ').trim();
-  if (!normalized) return null;
-
-  const undoFirst = /(?:아까|방금|직전|마지막|조금\s*전)[^.\n]{0,30}(?:되돌|취소|원래)/;
-  const undoLast = /(?:되돌|취소|원래)[^.\n]{0,30}(?:아까|방금|직전|마지막|조금\s*전)/;
-  if (undoFirst.test(normalized) || undoLast.test(normalized)) {
-    return { kind: 'undo' };
-  }
-
-  if (!/(적용|반영)/.test(normalized) || /(모두|전부|한꺼번에)/.test(normalized)) {
-    return null;
-  }
-  const ordinal = ORDINAL_PATTERNS.find(([, pattern]) => pattern.test(normalized));
-  return ordinal ? { kind: 'apply', index: ordinal[0] } : null;
-}
-
 const MEDDRA_TOPIC_RE = /(?:meddra|메드라|\bllt\s*코드|\bpt\s*코드|표준\s*용어\s*코드)/i;
 const MEDDRA_CODE_RE = /(?<![\d-])(10\d{6})(?![\d-])/;
 const EXPLICIT_DOCUMENT_WRITE_RE =
@@ -803,7 +801,12 @@ const EXPLICIT_DOCUMENT_WRITE_RE =
 const MEDDRA_DOC_MUTATION_RE =
   /(?:(?:보고서|본문|상세내용|검토의견|문서|표|이상반응)(?:에|으로|를|을)[^.\n]{0,20}(?:작성|반영|적용|넣|수정|채워|입력|추가)|(?:초안|보고서)[^.\n]{0,10}(?:작성|만들)|(?:첨삭|리뷰)(?:를|을)?\s*(?:해|진행|실행|시작|돌려))/;
 const MEDDRA_META_QUESTION_RE =
-  /(?:어떻게\s*(?:임포트|등록|연결|설치|사용|올려)|왜\s*[^.\n]{0,30}(?:조회|검색|안\s*했|못\s*했|안\s*돼|안\s*되|작성)|(?:meddra|메드라)(?:가|는|란|이란)\s*(?:뭐|무엇|어떤)|임포트\s*방법|연결\s*방법)/i;
+  /(?:어떻게\s*(?:임포트|등록|연결|설치|사용|올려)|왜\s*[^.\n]{0,30}(?:조회|검색|안\s*했|못\s*했|안\s*돼|안\s*되|작성)|(?:meddra|메드라)(?:\s*(?:llt|pt|표준\s*용어|코드))?\s*(?:가|는|란|이란|의)?\s*(?:뭐|뭔지|무엇|무슨|어떤|뜻|의미|설명|기준)|임포트\s*방법|연결\s*방법)/i;
+// "코드는 빼고 문헌만"처럼 조회를 명시적으로 제외한 요청은 로컬 조회로 가로채지 않는다.
+const MEDDRA_LOOKUP_EXCLUSION_RE =
+  /(?:메드라|meddra|llt|pt|코드|용어)[^.\n]{0,20}(?:말고|빼고|제외|하지\s*마|하지마|필요\s*없)/i;
+// MedDRA와 문헌을 함께 묻는 질문은 로컬 조회로 끝내지 않고 AI가 두 근거를 함께 쓰게 한다.
+const MEDDRA_LITERATURE_RE = /(?:문헌|논문|pubmed|허가사항|라벨|출처|근거|openfda|dailymed)/i;
 const MEDDRA_COMPARATIVE_RE =
   /(?:(?:둘|이|그)\s*중\s*(?:어느|어떤|무엇|뭐)|(?:어느|어떤)\s*(?:쪽|걸|게)|중\s*(?:어느|어떤|무엇|뭐)[^.\n]{0,12}(?:적절|맞|나아|좋|써)|차이|비교|구분해|계층|상위\s*pt)/i;
 const MEDDRA_LOOKUP_CUE_RE =
@@ -826,9 +829,13 @@ export function isMeddraTopic(text: string): boolean {
 export function isMeddraLookupRequest(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed || !isMeddraTopic(trimmed)) return false;
+  // 임상 판단·분석이 함께 들어온 요청은 로컬 단답으로 끝내지 않고 문맥으로 전달한다.
+  if (!looksLikeLongClinicalPaste(trimmed) && hasClinicalAnalysisIntent(trimmed)) return false;
   if (MEDDRA_DOC_MUTATION_RE.test(trimmed)) return false;
   if (MEDDRA_META_QUESTION_RE.test(trimmed)) return false;
   if (MEDDRA_COMPARATIVE_RE.test(trimmed)) return false;
+  if (MEDDRA_LOOKUP_EXCLUSION_RE.test(trimmed)) return false;
+  if (MEDDRA_LITERATURE_RE.test(trimmed)) return false;
   if (MEDDRA_LOOKUP_CUE_RE.test(trimmed)) return true;
   if (!looksLikeLongClinicalPaste(trimmed) && MEDDRA_CODE_RE.test(trimmed)) {
     if (
@@ -973,7 +980,9 @@ const MEDDRA_FOLLOWUP_REPLAY_RE =
 const MEDDRA_FOLLOWUP_CASUAL_RE =
   /^(?:안녕|하이|헬로|hi|hello|hey|ㅎㅇ|네|넵|응|아니|아니요|오케이|ok|okay|ㅇㅋ|좋아|좋네|알겠어|알겠어요|알았어|맞아|맞아요|틀려|뭐래|잠깐|그냥|확인|조회|검색|찾아|다시|계속|ㅎㅎ|ㅋㅋ|ㄱㅅ)[?？!.~]*$/i;
 const MEDDRA_FOLLOWUP_CONVERSATIONAL_ENDING_RE =
-  /(?:해\s*줘|해요|합니다|할게|했어|했음|인데|거야|세요|군요|네요|잖아|라니까|보라고|라고|할래|줄래|볼래|나요|까요|어때|인가요|신가요)[?？!.]*$/;
+  /(?:해\s*줘|해요|합니다|할게|했어|했음|인데|거야|세요|군요|네요|잖아|라니까|보라고|라고|할래|줄래|볼래|나요|까요|어때|인가요|신가요|없어|없나|없지|있어|있나|인지|거든|같아|볼까|할까|줘요)[?？!.]*$/;
+const MEDDRA_FOLLOWUP_SIMILARITY_RE =
+  /(?:비슷한|유사한|가까운|대체할|대신할|관련된|추천|다른\s*(?:거|것|표현|용어|코드|후보)|없어|없나|없나요|없을까|있을까|있나요|뭐가\s*(?:있|좋|맞)|어울리|쓸\s*수\s*있)/;
 
 function isBareMeddraFollowupTerm(normalized: string): boolean {
   if (normalized.length > 40) return false;
@@ -982,8 +991,7 @@ function isBareMeddraFollowupTerm(normalized: string): boolean {
   if (MEDDRA_FOLLOWUP_CASUAL_RE.test(normalized)) return false;
   if (MEDDRA_FOLLOWUP_CONVERSATIONAL_ENDING_RE.test(normalized)) return false;
   if (/(?:빈칸|빈\s*칸|날짜|작성\s*규칙|규칙|지침)/.test(normalized)) return false;
-  if (MEDDRA_DOC_MUTATION_RE.test(normalized) || EXPLICIT_DOCUMENT_WRITE_RE.test(normalized)) return false;
-  return true;
+  return !(MEDDRA_DOC_MUTATION_RE.test(normalized) || EXPLICIT_DOCUMENT_WRITE_RE.test(normalized));
 }
 
 function hasExplicitMeddraFollowupCue(normalized: string): boolean {
@@ -1005,6 +1013,7 @@ export function isMeddraFollowupRequest(text: string): boolean {
   if (MEDDRA_FOLLOWUP_REPLAY_RE.test(normalized)) return false;
   if (MEDDRA_FOLLOWUP_GENERAL_REQUEST_RE.test(normalized)) return false;
   if (MEDDRA_FOLLOWUP_TOPIC_CHANGE_RE.test(normalized)) return false;
+  if (MEDDRA_FOLLOWUP_SIMILARITY_RE.test(normalized)) return false;
   if (/^(?:이거|이것|그거|그것|저거|저것|이건|그건)\s*(?:는|은|이|가|좀|도)?\s*(?:뭐야|뭔가요|무엇인가요|어때)?\s*[?？]?$/.test(normalized)) {
     return false;
   }
@@ -1080,34 +1089,4 @@ export function resolveMeddraFollowUp(
   if (!hasExplicitMeddraFollowupCue(normalized) && !lastAiRecord) return null;
   const terms = extractMeddraFollowupTerms(normalized);
   return terms.length > 0 ? { kind: 'lookup', terms } : null;
-}
-
-/**
- * 확인 질문 입력창에서 온 짧은 문장이 답변 자체가 아니라 AI에게 판단을 맡기는 요청인지 본다.
- * 입력 위치가 이미 질문 카드이므로 어미·주어를 전부 열거하는 대신, 판단 동사와 요청 표현이
- * 함께 있고 사실을 진술하는 답변(예: "담당의가 평가함")이 아닐 때만 요청으로 인정한다.
- */
-export function isClarificationJudgmentRequest(text: string): boolean {
-  const normalized = text.replace(/\s+/g, ' ').trim();
-  if (!normalized || normalized.length > 160) return false;
-  // 완료·불가·담당자 진술은 사용자의 답변이므로 AI 판단 요청으로 바꾸지 않는다.
-  if (
-    /(?:판단|평가|검토)\s*(?:함|했음|하였음|됨|완료|어려움|불가|보류|못\s*함|안\s*함|하지\s*않)/.test(normalized) ||
-    /(?:담당의|의사|전문의|약사|사용자|제가|내가)\s*(?:가|는|께서)?\s*(?:판단|평가|검토)/.test(normalized)
-  ) {
-    return false;
-  }
-  // 규칙·문체 변경은 판단 요청이 아니다. 다만 "지침을 보고 판단해줘"처럼
-  // 지침을 근거로 판단을 요청하는 문장은 허용한다.
-  if (
-    /(?:규칙|지침|문체|어조|말투|존댓말|반말)/.test(normalized) &&
-    !/(?:보고|따라|근거로|기준으로)\s*(?:판단|평가|검토)/.test(normalized)
-  ) {
-    return false;
-  }
-  // "이 질문 어떻게 답해야 해?"는 답변을 정해 달라는 요청이다.
-  if (/(?:어떻게|어찌)\s*(?:답|응답|작성|입력|처리)/.test(normalized)) return true;
-  if (/(?:답|답변|응답)\s*(?:을|은|를)?\s*(?:어떻게|뭐|무엇)/.test(normalized)) return true;
-  if (!/(?:판단|평가|검토)/.test(normalized)) return false;
-  return /(?:해\s*줘|해줘|해\s*주세요|해주세요|해\s*주십시오|해주십시오|해\s*봐|해봐|해\s*볼래|해볼래|해\s*줄래|해줄래|부탁|맡겨|맡기|알아서|네가|너가|니가|ai가|ai는|ai에게)/i.test(normalized);
 }

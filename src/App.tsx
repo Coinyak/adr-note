@@ -33,6 +33,7 @@ import { findJumpTargetElement } from './utils/jumpConnector';
 import { selectVisibleMascotWork } from './workspace/ai/useMascotWorkState';
 import { useTransientValue } from './workspace/useTransientValue';
 import { useSelectionQuote } from './workspace/useSelectionQuote';
+import { useAppEffects } from './workspace/useAppEffects';
 import './styles/app.css';
 import './styles/chat.css';
 import './styles/a4.css';
@@ -196,6 +197,7 @@ export const App: React.FC = () => {
     setCurStep,
   });
 
+  const setPendingAskDoubt = useAppEffects(composerRef, chatOpen, showPrismIntro, workspaceReady, workspaceLoadError);
   useEffect(() => {
     const onResize = () => {
       if (window.innerWidth <= 820) setChatOpen(false);
@@ -584,7 +586,7 @@ export const App: React.FC = () => {
         .find(item => item.id === questionId);
       if (!question) return;
       if (reviewGate) cancelReviewGate();
-      setChatOpen(true);
+      setChatOpen(true); setChatScope('ask');
       void handleSendChat(
         `현재 보고서의 확인 질문에 대해 채팅에만 평가해 주세요. 질문: ${question.question}\n기록이 뒷받침하는 판단과 부족한 근거를 설명해 주세요.`,
         [], [], [], { choiceId: 'summary', clarificationJudgment: true },
@@ -616,6 +618,7 @@ export const App: React.FC = () => {
     const option = question?.status === 'answered' && selected.length === 1 ? selected[0] : undefined;
     const preview = option?.preview || (option?.replaceOrig && (!option.target || option.target === 'detail') ? { target: 'detail' as const, field: 'detail', before: option.replaceOrig, after: option.value } : option?.replaceOrig && (option.target === 'suspect' || option.target === 'concom' || option.target === 'adr') ? { target: option.target, field: option.target === 'adr' ? 'term' : 'drug', rowKey: option.replaceOrig, before: option.replaceOrig, after: option.value } : undefined);
     if (!preview || applyClarificationPreview(current, preview) === current) { showToast('변경할 위치가 달라졌거나 답변을 다시 확인해야 합니다.'); return false; }
+    createCheckpoint(current.id, 'ai_detail_apply', '확인 질문 변경 적용 전');
     updateCurCase(p => {
     const q = normalizeClarificationQuestions(p.editQuestionItems, p.editQuestions).find(item => item.id === id);
     const matching = q?.options.filter(item => item.value === q.selectedOption) || [];
@@ -927,7 +930,7 @@ export const App: React.FC = () => {
           workStatus={visibleMascotWork ? {
             activity: visibleMascotWork.activity,
             startedAt: visibleMascotWork.startedAt,
-            message: visibleMascotWork.activity === 'edit' ? editStatusMsg : undefined,
+            message: visibleMascotWork.activity === 'edit' ? editStatusMsg || visibleMascotWork.lines?.[visibleMascotWork.lines.length - 1] : visibleMascotWork.lines?.[visibleMascotWork.lines.length - 1],
             model: visibleMascotWork.model,
             effort: visibleMascotWork.effort,
           } : undefined}
@@ -1143,12 +1146,8 @@ export const App: React.FC = () => {
             showToast(`"${orig}" → "${safe}" 안전 치환 완료`);
           }}
           onAskDoubt={(txt) => {
-            setChatOpen(true);
-            if (composerRef.current) {
-              composerRef.current.innerText = `"${txt}" 확인해줘`;
-              composerRef.current.focus();
-              composerRef.current.dispatchEvent(new Event('input', { bubbles: true }));
-            }
+            // 판단 근거를 묻는 확인은 문서를 수정하지 않는 읽기 전용 질문으로 보낸다.
+            setChatOpen(true); setChatScope('ask'); setPendingAskDoubt(txt);
           }}
           onToggleDoubt={(id) =>
             updateCurCase((p) => ({
@@ -1240,6 +1239,7 @@ export const App: React.FC = () => {
 
       {view === 'home' && showPrismIntro && (
         <PrismIntro
+          readyToPlay={workspaceReady || Boolean(workspaceLoadError)}
           onComplete={() => {
             setShowPrismIntro(false);
             if (pendingOnboardingAfterIntro) {

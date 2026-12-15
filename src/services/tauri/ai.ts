@@ -1,4 +1,4 @@
-import type { LlmConfig, PhiMaskResult, ProviderStatus, StructuredPhiTerm } from '../../types/adr';
+import type { LlmChatTurn, LlmConfig, PhiMaskResult, ProviderStatus, StructuredPhiTerm } from '../../types/adr';
 import { API_DEFAULT_MODELS, filterSelectableProviderModels, isOllamaCloudTag, isOllamaEmbeddingModel, isOllamaVisionModel, supportsNativeReasoningEffort } from '../../utils/stageEffort';
 import { PROVIDER_GROUP_META } from '../../utils/llmModels';
 import { previewPhiMaskLocal } from '../../utils/phiMask';
@@ -20,6 +20,7 @@ export interface LlmAttemptInfo {
   reason: LlmAttemptReason;
   systemPrompt: string;
   userPrompt: string;
+  messages?: LlmChatTurn[];
   imagesBase64: string[];
   reasoningEffort: string;
 }
@@ -121,6 +122,7 @@ export async function sendLlmChatSafe(params: {
   config: LlmConfig;
   systemPrompt: string;
   userPrompt: string;
+  messages?: LlmChatTurn[];
   patientNames: string[];
   extraMaskTerms?: string[];
   structuredMaskTerms?: StructuredPhiTerm[];
@@ -178,6 +180,7 @@ export async function sendLlmChatSafe(params: {
         reason,
         systemPrompt: request.systemPrompt,
         userPrompt: request.userPrompt,
+        messages: request.messages,
         imagesBase64: attemptImages,
         reasoningEffort: config.reasoningEffort ?? '',
       };
@@ -221,6 +224,7 @@ export async function sendLlmChatSafe(params: {
         request: {
           ...request,
           systemPrompt: effectivePrompt,
+          messages: request.messages ?? [],
           config,
           extraMaskTerms,
           structuredMaskTerms: structuredMaskTerms ?? [],

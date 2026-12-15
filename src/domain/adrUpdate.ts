@@ -19,11 +19,11 @@ import {
   getTodayIsoLocal,
   isDatePlaceholderValue,
   isEndBeforeStart,
-  isValidDrugDate,
+  appendDateIssueWarning,
 } from '../utils/dateValidation';
 import { buildTimelineFromCase } from './timeline';
 import { collectDateGapWarnings } from '../utils/dateGaps';
-export { getTodayIsoLocal, isEndBeforeStart, isValidDrugDate, isValidIsoDate } from '../utils/dateValidation';
+export { getTodayIsoLocal, isEndBeforeStart, isValidDrugDate, isValidIsoDate, isYearlessPartialDate } from '../utils/dateValidation';
 export { buildTimelineFromCase, groupTimelineEvents, parseTimelineTime, timelineForDisplay } from './timeline';
 
 export function collectCaseDateAndFieldWarnings(c: AdrCase, todayIso: string = getTodayIsoLocal()): string[] {
@@ -34,12 +34,8 @@ export function collectCaseDateAndFieldWarnings(c: AdrCase, todayIso: string = g
   if (new Set(weights).size > 1) warns.push('체중 값이 서로 달라 확인이 필요합니다.');
   c.adrRows.forEach((r, idx) => {
     const label = !isPlaceholderText(r.term) ? r.term : `이상반응 ${idx + 1}행`;
-    if (r.startDate.trim() && !isDatePlaceholderValue(r.startDate) && !isValidDrugDate(r.startDate)) {
-      warns.push(`${label} 발현일("${r.startDate}") 형식이 유효하지 않습니다.`);
-    }
-    if (r.endDate.trim() && !isDatePlaceholderValue(r.endDate) && !isValidDrugDate(r.endDate)) {
-      warns.push(`${label} 종료일("${r.endDate}") 형식이 유효하지 않습니다.`);
-    }
+    appendDateIssueWarning(warns, label, '발현일', r.startDate, true);
+    appendDateIssueWarning(warns, label, '종료일', r.endDate, true);
     if (isEndBeforeStart(r.startDate, r.endDate)) {
       warns.push(`${label} 종료일(${r.endDate})이 발현일(${r.startDate})보다 빠릅니다.`);
     }
@@ -49,24 +45,16 @@ export function collectCaseDateAndFieldWarnings(c: AdrCase, todayIso: string = g
   });
   c.suspectRows.forEach((r, idx) => {
     const label = !isPlaceholderText(r.drug) ? r.drug : `의심약 ${idx + 1}행`;
-    if (r.startDate.trim() && !isDatePlaceholderValue(r.startDate) && !isValidDrugDate(r.startDate)) {
-      warns.push(`${label} 시작일("${r.startDate}") 형식이 유효하지 않습니다.`);
-    }
-    if (r.endDate.trim() && !isDatePlaceholderValue(r.endDate) && !isValidDrugDate(r.endDate)) {
-      warns.push(`${label} 종료일("${r.endDate}") 형식이 유효하지 않습니다.`);
-    }
+    appendDateIssueWarning(warns, label, '시작일', r.startDate, true);
+    appendDateIssueWarning(warns, label, '종료일', r.endDate, true);
     if (isEndBeforeStart(r.startDate, r.endDate)) {
       warns.push(`${label} 종료일(${r.endDate})이 시작일(${r.startDate})보다 빠릅니다.`);
     }
   });
   c.concomRows.forEach((r, idx) => {
     const label = !isPlaceholderText(r.drug) ? r.drug : `병용약 ${idx + 1}행`;
-    if (r.startDate.trim() && !isDatePlaceholderValue(r.startDate) && !isValidDrugDate(r.startDate)) {
-      warns.push(`${label} 시작일("${r.startDate}") 형식이 유효하지 않습니다.`);
-    }
-    if (r.endDate.trim() && !isDatePlaceholderValue(r.endDate) && !isValidDrugDate(r.endDate)) {
-      warns.push(`${label} 종료일("${r.endDate}") 형식이 유효하지 않습니다.`);
-    }
+    appendDateIssueWarning(warns, label, '시작일', r.startDate);
+    appendDateIssueWarning(warns, label, '종료일', r.endDate);
     if (isEndBeforeStart(r.startDate, r.endDate)) {
       warns.push(`${label} 종료일(${r.endDate})이 시작일(${r.startDate})보다 빠릅니다.`);
     }
@@ -368,13 +356,11 @@ export function detectDrugVariantMismatchQuestions(
 
   if (chartMatches.length === 0) return [];
   const primaryChart = chartMatches[0];
-  const primaryMods = extractVariantModifiers(primaryChart);
-  const modRegex = /(er|sr|xr|cr|semi|이알|서방|세미|제형|함량)/i;
+  const normalizeVariant = (value: string) => value.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
+  const expectedValues = new Set([...chartMatches, headerMention].map(normalizeVariant).filter(Boolean));
   const alreadyAsked = existingQuestions.some((q) => {
-    const qAll = `${q.question} ${q.reason || ''} ${q.options.map((o) => `${o.label} ${o.value}`).join(' ')}`.toLowerCase();
-    const mentionsBrand = brandAliases.some((a) => qAll.includes(a));
-    const mentionsVariant = modRegex.test(qAll) && primaryMods.some((m) => qAll.includes(m) || (m === 'er' && /서방|이알/.test(qAll)) || (m === 'semi' && /세미/.test(qAll)));
-    return mentionsBrand && mentionsVariant;
+    const optValues = new Set(q.options.map((o) => normalizeVariant(o.value)).filter(Boolean));
+    return expectedValues.size > 0 && optValues.size === expectedValues.size && Array.from(expectedValues).every((v) => optValues.has(v));
   });
   if (alreadyAsked) return [];
 

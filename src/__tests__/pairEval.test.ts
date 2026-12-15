@@ -349,6 +349,32 @@ describe('쌍별(의심약 × 이상반응) 인과성 계산', () => {
     expect(pairs[0].who).toBe(computed[0].who);
     expect(pairs[0].naranjo).toBe(computed[0].naranjo);
   });
+
+  test('시간관계가 미확인(Unassessable)이면 객관적 검사 근거가 있어도 AI의 Possible 상향을 차단한다', async () => {
+    const c = {
+      ...createBlankCase(),
+      id: 'guard_unassessable_obj',
+      detail: '합성약 A 관련 두드러기가 보고되었으나 투여일과 발현일 정보 없음. CK 420 측정됨.',
+      adrRows: [adrRow({ term: '두드러기', startDate: '', outcome: '모름' })],
+      suspectRows: [suspectRow({ drug: '합성약 A', startDate: '', action: '알 수 없음' })],
+    };
+    const result = await buildPairEvalsForCase(c, 'clinical', [
+      {
+        id: 'ai_possible',
+        term: '두드러기',
+        drug: '합성약 A',
+        who: 'Possible (가능함)',
+        kor: '3점 (Possible)',
+        naranjo: '4점 (Possible)',
+        ctcae: 'CTCAE G1 · 비중대',
+        sae: '비중대',
+        outcome: '모름',
+      },
+    ]);
+    expect(result[0].who).toBe('Unassessable (평가불가)');
+    expect(result[0].naranjo).toBe('평가불가 (정보 부족)');
+    expect(result[0].source).toBe('rule');
+  });
 });
 
 test('preserves locked pair items without leaking them to another drug pair', async () => {

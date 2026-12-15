@@ -276,12 +276,12 @@ export function auditKaersCompleteness(curCase: AdrCase, _todayIso?: string): Ka
         } else if (missingAction) {
           jumpTarget = {
             label: `의심약 투여 조치 ${missingAction.index + 1} 이동`,
-            targetAriaLabel: `의심약 투여 조치 ${missingAction.index}`,
+            targetAriaLabel: `의심약 투여 조치 ${missingAction.index + 1}`,
           };
         } else if (missingRechallenge) {
           jumpTarget = {
             label: `의심약 재투여 여부 ${missingRechallenge.index + 1} 이동`,
-            targetAriaLabel: `의심약 재투여 여부 ${missingRechallenge.index}`,
+            targetAriaLabel: `의심약 재투여 여부 ${missingRechallenge.index + 1}`,
           };
         }
       } else {

@@ -566,8 +566,8 @@ test('renders 7-section KAERS A4 workspace with 한글(숫자) MedDRA and offici
     expect(screen.queryByText(/MedDRA 10051792/i)).not.toBeInTheDocument();
 
     const suspectSection = screen.getByTestId('sec-suspect');
-    const actionSelect = within(suspectSection).getByLabelText('의심약 투여 조치 0') as HTMLSelectElement;
-    const rechallengeSelect = within(suspectSection).getByLabelText('의심약 재투여 여부 0') as HTMLSelectElement;
+    const actionSelect = within(suspectSection).getByLabelText('의심약 투여 조치 1') as HTMLSelectElement;
+    const rechallengeSelect = within(suspectSection).getByLabelText('의심약 재투여 여부 1') as HTMLSelectElement;
     expect(actionSelect.value).toBe('용량변경없음');
     expect(rechallengeSelect.value).toBe('재투여함 - 재발 안됨');
   });

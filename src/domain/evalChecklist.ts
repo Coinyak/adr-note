@@ -18,6 +18,8 @@ import type {
 } from '../types/adr';
 import { getDerivedSeverityRank, isPlaceholderText } from './adrUpdate';
 import { comparePartialDates, isDatePlaceholderValue } from '../utils/dateValidation';
+import { extractWhoKey, isInsufficientCausalityFacts } from './evalChecklistOpinion';
+export { extractWhoKey, formatCausalityScaleSummary, isInsufficientCausalityFacts, reconcileOpinionCausality, shortWhoLabel } from './evalChecklistOpinion';
 
 export const WHO_SELECT_OPTIONS = [
   '미평가',
@@ -78,19 +80,6 @@ const SAE_CRITERIA_LABELS: string[] = [
   '④ 선천적 기형 또는 이상',
   '⑤ 기타 의학적으로 중요한 상태',
 ];
-
-/** Extracts canonical WHO-UMC key from English/Korean label strings. */
-export function extractWhoKey(whoText: string): string | null {
-  const s = (whoText || '').trim();
-  if (!s || s === '미평가') return null;
-  if (/unassessable/i.test(s) || /평가불가/.test(s)) return 'Unassessable';
-  if (/conditional/i.test(s) || /평가곤란|조건부/.test(s)) return 'Conditional';
-  if (/unlikely/i.test(s) || /가능성\s*적음/.test(s)) return 'Unlikely';
-  if (/probable/i.test(s) || /상당히\s*확실함/.test(s)) return 'Probable';
-  if (/possible/i.test(s) || /가능함/.test(s)) return 'Possible';
-  if (/certain/i.test(s) || /확실함/.test(s)) return 'Certain';
-  return null;
-}
 
 export function formatWhoLabelFromKey(key: string): string {
   return WHO_KEY_TO_OPTION[key] || '미평가';
@@ -1439,20 +1428,15 @@ export function formatNaranjoSummary(items: CausalityChecklistItem[]): string {
   return `${total}점 (${grade})`;
 }
 
-/** "Possible (가능함)" → "Possible" 처럼 등급 표기를 짧게 줄인다. */
-export function shortWhoLabel(whoText: string): string {
-  const key = extractWhoKey(whoText);
-  return key || (whoText || '미평가').trim();
-}
-
-/** "CTCAE G3 · 중대성(SAE) 해당" → "G3" */
+/** "CTCAE G3 · 중대성(SAE) 검토" → "G3" */
 export function shortCtcaeLabel(ctcaeText: string): string {
   const m = (ctcaeText || '').match(/G([1-5])/i);
   return m ? `G${m[1]}` : (ctcaeText || '').trim() || '미평가';
 }
 
-/** "4점 (Possible)" → "4점" */
+/** "4점 (Possible)" → "4점", "평가불가 (정보 부족)" → "평가불가" */
 export function shortNaranjoScore(naranjoText: string): string {
+  if ((naranjoText || '').includes('평가불가')) return '평가불가';
   const m = (naranjoText || '').match(/(-?\d+)\s*점/);
   return m ? `${m[1]}점` : (naranjoText || '미평가').trim();
 }
@@ -1471,8 +1455,15 @@ export function evaluateFactsLocalFallback(
   const previousNaranjo = existingLocked ? existingLocked.naranjoItems : curCase?.evalSummary.naranjoItems;
   const korItems = mergeLockedChecklistItems(buildDefaultKorItems(facts, curCase), previousKor);
   const naranjoItems = mergeLockedChecklistItems(buildDefaultNaranjoItems(facts, curCase), previousNaranjo);
-  const kor = formatKorSummary(korItems);
-  const naranjo = formatNaranjoSummary(naranjoItems);
+  const insufficient = isInsufficientCausalityFacts(facts);
+  const kor =
+    insufficient
+      ? '평가불가 (정보 부족)'
+      : formatKorSummary(korItems);
+  const naranjo =
+    insufficient
+      ? '평가불가 (정보 부족)'
+      : formatNaranjoSummary(naranjoItems);
   const strictDowngrade = p === 'strict' && facts.delayedAfterStop;
   const who =
     facts.temporalOk === false
@@ -1492,20 +1483,22 @@ export function evaluateFactsLocalFallback(
           : facts.temporalOk === true
             ? 'Possible (가능함)'
             : 'Unassessable (평가불가)';
+  // causality.rs의 ctcae_summary와 같은 표기를 쓴다.
   const saeText =
     facts.saeHospitalization || facts.saeMedicallyImportant
-      ? '중대성(SAE) 해당'
+      ? '중대성(SAE) 검토'
       : '비중대';
   const validCtcaeGrade =
     Number.isInteger(facts.ctcaeGrade) && facts.ctcaeGrade >= 1 && facts.ctcaeGrade <= 5
       ? facts.ctcaeGrade
       : 0;
+  // causality.rs의 emr_label_advice와 같은 분기·문구를 쓴다.
   const emrBox =
-    p === 'strict'
+    p === 'strict' || (!facts.firstDoseIrr && facts.rechallengeRecurred === true)
       ? '주의 경고 라벨 등록 검토 (보수적 규제 기준)'
-      : who.startsWith('Certain') || who.startsWith('Probable')
-        ? 'EMR 이상반응 알레르기 등록 권고'
-        : '경과 관찰 및 재노출 주의';
+      : facts.firstDoseIrr && facts.rechallengeRecurred !== true
+        ? '영구 금기 등록 지양 → "1차 주입 특이 IRR (전처치 하 재투여 가능)" 기록'
+        : '임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단';
   return {
     who,
     kor,

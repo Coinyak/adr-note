@@ -1,5 +1,7 @@
 mod cli_stdin;
 use cli_stdin::prepare_cli_stdin;
+mod codex_cli_args;
+use codex_cli_args::build_codex_cli_args;
 
 mod cli_progress;
 mod discovery;
@@ -144,12 +146,23 @@ pub(super) fn is_ollama_vision_model(model: &str) -> bool {
         && !name.starts_with("gemma3:270m")
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LlmChatMessage {
+    pub role: String,
+    pub content: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LlmChatRequest {
     pub config: LlmConfig,
     pub system_prompt: String,
     pub user_prompt: String,
+    /// 최근 대화 턴. API/Ollama에는 네이티브 messages[]로, CLI에는 경계에서
+    /// 하나의 프롬프트로 직렬화해 전달한다.
+    #[serde(default)]
+    pub messages: Vec<LlmChatMessage>,
     pub patient_names: Vec<String>,
     #[serde(default)]
     pub extra_mask_terms: Vec<String>,
@@ -197,31 +210,7 @@ pub fn build_cli_args_with_options(
     let m = model.trim();
     let effort = reasoning_effort.trim();
     match kind {
-        ProviderKind::CodexCli => {
-            let mut args = vec![
-                "exec".into(),
-                "--sandbox".into(),
-                "read-only".into(),
-                "--skip-git-repo-check".into(),
-                // 보고서 검토에는 셸·통합 실행 도구가 필요 없다. 이 도구가 명령을
-                // 실행하면 Windows에서 콘솔 창이 열릴 수 있으므로 모든 호출에서 끈다.
-                "--disable".into(),
-                "shell_tool".into(),
-                "--disable".into(),
-                "unified_exec".into(),
-            ];
-            if !m.is_empty() {
-                args.push("-m".into());
-                args.push(m.into());
-            }
-            if matches!(effort, "low" | "medium" | "high") {
-                args.push("-c".into());
-                args.push(format!("model_reasoning_effort={effort}"));
-            }
-            args.push("--".into());
-            args.push(prompt.into());
-            Some(("codex".into(), args))
-        }
+        ProviderKind::CodexCli => Some(("codex".into(), build_codex_cli_args(m, effort, prompt))),
         ProviderKind::ClaudeCli => {
             let mut args = vec![
                 "-p".into(),
@@ -671,8 +660,12 @@ mod tests {
         assert!(args.iter().any(|a| a.contains("tools")));
 
         let (_, codex_args) = build_cli_args(&ProviderKind::CodexCli, "hello").unwrap();
+        assert!(codex_args.iter().any(|a| a == "--ephemeral"));
         assert!(codex_args.windows(2).any(|w| w == ["--disable", "shell_tool"]));
         assert!(codex_args.windows(2).any(|w| w == ["--disable", "unified_exec"]));
+        assert!(codex_args.windows(2).any(|w| w == ["--disable", "apps"]));
+        assert!(codex_args.windows(2).any(|w| w == ["--disable", "plugins"]));
+        assert!(codex_args.windows(2).any(|w| w == ["--disable", "code_mode_host"]));
     }
 
     #[test]
@@ -924,6 +917,7 @@ mod tests {
             },
             system_prompt: "sys".into(),
             user_prompt: "usr".into(),
+            messages: vec![],
             patient_names: vec![],
             extra_mask_terms: vec![],
             structured_mask_terms: vec![],
@@ -955,6 +949,7 @@ mod tests {
             },
             system_prompt: "sys".into(),
             user_prompt: "usr".into(),
+            messages: vec![],
             patient_names: vec![],
             extra_mask_terms: vec![],
             structured_mask_terms: vec![],

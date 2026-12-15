@@ -1,7 +1,43 @@
 use super::super::{
-    is_ollama_cloud_tag, is_ollama_embedding_model, is_ollama_vision_model, LlmConfig,
-    ProviderKind, ProviderStatus,
+    is_ollama_cloud_tag, is_ollama_embedding_model, is_ollama_vision_model, LlmChatMessage,
+    LlmConfig, ProviderKind, ProviderStatus,
 };
+
+const MAX_HISTORY_MESSAGES: usize = 40;
+
+/// 역할이 올바른 user/assistant 메시지만 남기고 연속 같은 역할은 합친다.
+/// Anthropic·Gemini는 user/model 교대를 요구하므로 이 정규화가 필요하다.
+fn normalized_chat_turns(messages: &[LlmChatMessage]) -> Vec<(String, String)> {
+    let mut turns: Vec<(String, String)> = Vec::new();
+    for message in messages.iter().take(MAX_HISTORY_MESSAGES) {
+        let role = message.role.trim().to_ascii_lowercase();
+        if role != "user" && role != "assistant" {
+            continue;
+        }
+        let content = message.content.trim();
+        if content.is_empty() {
+            continue;
+        }
+        if let Some((last_role, last_content)) = turns.last_mut() {
+            if *last_role == role {
+                last_content.push_str("\n\n");
+                last_content.push_str(content);
+                continue;
+            }
+        }
+        turns.push((role, content.to_string()));
+    }
+    turns
+}
+
+/// 마지막 history가 user면 최종 user 메시지와 같은 역할이 연속되므로 하나로 합친다.
+fn split_trailing_user(mut turns: Vec<(String, String)>) -> (Vec<(String, String)>, Option<String>) {
+    if turns.last().is_some_and(|(role, _)| role == "user") {
+        let (_, content) = turns.pop().expect("checked last");
+        return (turns, Some(content));
+    }
+    (turns, None)
+}
 
 pub(super) fn select_ollama_local_model(models: &[String], has_images: bool) -> Option<String> {
     if has_images {
@@ -241,6 +277,7 @@ pub(super) fn anthropic_effort_beta_header(
 /// `max_tokens`를 모델별 상한으로 올리고, 지원 모델에만 `effort`(최신 모델은
 /// adaptive thinking 포함)를 붙인다. `auto`·빈 값이나 미지원 모델에는 필드를
 /// 보내지 않아 400을 피한다.
+#[cfg(test)]
 pub(super) fn build_anthropic_request_body(
     model: &str,
     system: &str,
@@ -248,12 +285,51 @@ pub(super) fn build_anthropic_request_body(
     streaming: bool,
     reasoning_effort: &str,
 ) -> serde_json::Value {
+    build_anthropic_request_body_with_history(
+        model,
+        system,
+        &[],
+        user_content,
+        streaming,
+        reasoning_effort,
+    )
+}
+
+/// 과거 대화를 Anthropic `messages[]`로 전달한다. 마지막 history가 user면
+/// 최종 user content에 텍스트 블록으로 합쳐 역할 교대를 지킨다.
+pub(super) fn build_anthropic_request_body_with_history(
+    model: &str,
+    system: &str,
+    history: &[LlmChatMessage],
+    user_content: &serde_json::Value,
+    streaming: bool,
+    reasoning_effort: &str,
+) -> serde_json::Value {
+    let (turns, trailing_user) = split_trailing_user(normalized_chat_turns(history));
+    let final_content = if let Some(extra) = trailing_user {
+        match user_content {
+            serde_json::Value::String(text) => serde_json::Value::String(format!("{extra}\n\n{text}")),
+            serde_json::Value::Array(parts) => {
+                let mut merged = vec![serde_json::json!({ "type": "text", "text": extra })];
+                merged.extend(parts.iter().cloned());
+                serde_json::Value::Array(merged)
+            }
+            other => other.clone(),
+        }
+    } else {
+        user_content.clone()
+    };
+    let mut messages: Vec<serde_json::Value> = turns
+        .into_iter()
+        .map(|(role, content)| serde_json::json!({ "role": role, "content": content }))
+        .collect();
+    messages.push(serde_json::json!({ "role": "user", "content": final_content }));
     let mut body = serde_json::json!({
         "model": model,
         "max_tokens": anthropic_max_tokens(model),
         "stream": streaming,
         "system": system,
-        "messages": [{ "role": "user", "content": user_content }]
+        "messages": messages
     });
     if let Some(effort) = anthropic_effort_level(reasoning_effort) {
         if anthropic_model_starts_with(model, ANTHROPIC_EFFORT_MODELS) {
@@ -313,6 +389,7 @@ pub(crate) fn preferred_visible_model(cfg: &LlmConfig, provider: &ProviderKind) 
 }
 
 /// OpenAI 호환 Chat Completions 요청 본문을 만든다.
+#[cfg(test)]
 pub(super) fn build_openai_request_body(
     model: &str,
     system: &str,
@@ -320,15 +397,33 @@ pub(super) fn build_openai_request_body(
     reasoning_effort: &str,
     streaming: bool,
 ) -> serde_json::Map<String, serde_json::Value> {
+    build_openai_request_body_with_history(
+        model,
+        system,
+        &[],
+        user_content,
+        reasoning_effort,
+        streaming,
+    )
+}
+
+/// 과거 대화를 OpenAI 호환 `messages[]`로 전달한다.
+pub(super) fn build_openai_request_body_with_history(
+    model: &str,
+    system: &str,
+    history: &[LlmChatMessage],
+    user_content: &serde_json::Value,
+    reasoning_effort: &str,
+    streaming: bool,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut messages = vec![serde_json::json!({ "role": "system", "content": system })];
+    for (role, content) in normalized_chat_turns(history) {
+        messages.push(serde_json::json!({ "role": role, "content": content }));
+    }
+    messages.push(serde_json::json!({ "role": "user", "content": user_content }));
     let mut body = serde_json::Map::new();
     body.insert("model".into(), serde_json::json!(model));
-    body.insert(
-        "messages".into(),
-        serde_json::json!([
-            { "role": "system", "content": system },
-            { "role": "user", "content": user_content }
-        ]),
-    );
+    body.insert("messages".into(), serde_json::Value::Array(messages));
     if let Some(effort) = openai_reasoning_effort(model, reasoning_effort) {
         body.insert("reasoning_effort".into(), serde_json::json!(effort));
     }
@@ -340,6 +435,7 @@ pub(super) fn build_openai_request_body(
 
 /// Ollama `/api/chat` 요청 본문을 만든다. 이미지와 로컬 문맥 예산은
 /// 제공자별 규칙이므로 호출부에서 계산한 값을 그대로 받는다.
+#[cfg(test)]
 pub(super) fn build_ollama_request_body(
     provider: &ProviderKind,
     model: &str,
@@ -349,17 +445,38 @@ pub(super) fn build_ollama_request_body(
     reasoning_effort: &str,
     prompt_chars: usize,
 ) -> serde_json::Map<String, serde_json::Value> {
+    let options = ollama_local_options(provider, model, prompt_chars);
+    build_ollama_request_body_with_history(
+        model,
+        system,
+        &[],
+        user_message,
+        streaming,
+        reasoning_effort,
+        options,
+    )
+}
+
+/// 과거 대화를 Ollama `/api/chat`의 `messages[]`로 전달한다.
+pub(super) fn build_ollama_request_body_with_history(
+    model: &str,
+    system: &str,
+    history: &[LlmChatMessage],
+    user_message: &serde_json::Value,
+    streaming: bool,
+    reasoning_effort: &str,
+    options: Option<serde_json::Value>,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut messages = vec![serde_json::json!({ "role": "system", "content": system })];
+    for (role, content) in normalized_chat_turns(history) {
+        messages.push(serde_json::json!({ "role": role, "content": content }));
+    }
+    messages.push(user_message.clone());
     let mut body = serde_json::Map::new();
     body.insert("model".into(), serde_json::json!(model));
     body.insert("stream".into(), serde_json::json!(streaming));
-    body.insert(
-        "messages".into(),
-        serde_json::json!([
-            { "role": "system", "content": system },
-            user_message
-        ]),
-    );
-    if let Some(options) = ollama_local_options(provider, model, prompt_chars) {
+    body.insert("messages".into(), serde_json::Value::Array(messages));
+    if let Some(options) = options {
         body.insert("options".into(), options);
     }
     match reasoning_effort.trim() {
@@ -375,15 +492,43 @@ pub(super) fn build_ollama_request_body(
 }
 
 /// Gemini `generateContent` 요청 본문을 만든다.
+#[cfg(test)]
 pub(super) fn build_gemini_request_body(
     system: &str,
     parts: Vec<serde_json::Value>,
     reasoning_effort: &str,
     model: &str,
 ) -> serde_json::Value {
+    build_gemini_request_body_with_history(system, &[], parts, reasoning_effort, model)
+}
+
+/// 과거 대화를 Gemini `contents[]`(user/model 교대)로 전달한다.
+pub(super) fn build_gemini_request_body_with_history(
+    system: &str,
+    history: &[LlmChatMessage],
+    parts: Vec<serde_json::Value>,
+    reasoning_effort: &str,
+    model: &str,
+) -> serde_json::Value {
+    let (turns, trailing_user) = split_trailing_user(normalized_chat_turns(history));
+    let mut final_parts = Vec::new();
+    if let Some(extra) = trailing_user {
+        final_parts.push(serde_json::json!({ "text": extra }));
+    }
+    final_parts.extend(parts);
+    let mut contents: Vec<serde_json::Value> = turns
+        .into_iter()
+        .map(|(role, content)| {
+            serde_json::json!({
+                "role": if role == "user" { "user" } else { "model" },
+                "parts": [{ "text": content }]
+            })
+        })
+        .collect();
+    contents.push(serde_json::json!({ "role": "user", "parts": final_parts }));
     let mut body = serde_json::json!({
         "systemInstruction": { "parts": [{ "text": system }] },
-        "contents": [{ "role": "user", "parts": parts }]
+        "contents": contents
     });
     if let Some(thinking) = gemini_thinking_config(model, reasoning_effort) {
         body["generationConfig"] = serde_json::json!({ "thinkingConfig": thinking });

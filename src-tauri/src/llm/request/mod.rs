@@ -1,4 +1,4 @@
-use super::discovery::{detect_providers, fetch_antigravity_models, proofread_mcp_names, resolve_binary};
+use super::discovery::{detect_providers, fetch_antigravity_models, resolve_binary};
 use super::stream_progress::ApiFormat;
 use super::{
     antigravity_effort_suffix, antigravity_tier_model, build_antigravity_args_with_available,
@@ -15,6 +15,9 @@ use std::path::{Path, PathBuf};
 mod cli_process;
 mod providers;
 pub(super) use providers::*;
+mod chat_history;
+use chat_history::{history_prompt_block, prepare_masked_history};
+#[cfg(test)] mod history_tests;
 
 const MAX_TEMP_IMAGES: usize = 10;
 const MAX_TEMP_IMAGE_BYTES: usize = 15 * 1024 * 1024;
@@ -307,23 +310,10 @@ pub async fn send_llm_chat(
     }
     let names_ref: Vec<&str> = req.patient_names.iter().map(String::as_str).collect();
     let extra_ref: Vec<&str> = req.extra_mask_terms.iter().map(String::as_str).collect();
-    const PROMPT_SPLIT: &str = "\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n";
-    let (mut masked_system, masked_user, mask_tokens) = if phi_active {
-        let combined = format!("{}{PROMPT_SPLIT}{}", req.system_prompt, req.user_prompt);
-        let masked = mask_phi_with_terms(
-            &combined,
-            &names_ref,
-            &extra_ref,
-            &req.structured_mask_terms,
-        );
-        let (sys_part, usr_part) = masked
-            .masked_text
-            .split_once(PROMPT_SPLIT)
-            .unwrap_or(("", masked.masked_text.as_str()));
-        (sys_part.to_string(), usr_part.to_string(), masked.tokens)
-    } else {
-        (req.system_prompt.clone(), req.user_prompt.clone(), Default::default())
-    };
+    let (mut masked_system, masked_history, masked_user, mask_tokens) = prepare_masked_history(
+        &req.system_prompt, &req.user_prompt, &req.messages, &names_ref, &extra_ref,
+        &req.structured_mask_terms, phi_active,
+    );
 
     let streaming = progress.is_some();
     if should_inject_stream_review_brief(
@@ -365,7 +355,8 @@ pub async fn send_llm_chat(
     } else {
         ""
     };
-    let full_prompt = format!("{masked_system}\n\n[사용자 요청]\n{masked_user}{cli_guard}");
+    let history_block = history_prompt_block(&masked_history);
+    let full_prompt = format!("{masked_system}{history_block}\n\n[사용자 요청]\n{masked_user}{cli_guard}");
 
     let resolved_model = if !req.config.model.trim().is_empty() {
         req.config.model.trim().to_string()
@@ -411,10 +402,8 @@ pub async fn send_llm_chat(
             crate::managed_codex::select_local(resolve_binary(&bin_name)).await
         } else { resolve_binary(&bin_name) }
             .ok_or_else(|| format!("'{bin_name}' 구독 CLI가 설치되어 있지 않습니다. 터미널에서 로그인하거나 API/Ollama를 선택하세요."))?;
-        if effective == ProviderKind::CodexCli && req.proofread {
-            let names = proofread_mcp_names(&bin).await?;
-            crate::codex_proofread::configure(&mut args, &req.config.reasoning_effort, &names)
-                .map_err(str::to_owned)?;
+        if effective == ProviderKind::CodexCli {
+            crate::codex_proofread::apply_codex_mcp_args(&mut args, req.proofread, &req.config.reasoning_effort)?;
         }
         let is_windows_batch = cfg!(windows)
             && bin.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
@@ -551,14 +540,19 @@ pub async fn send_llm_chat(
                 let imgs: Vec<String> = req.images_base64.iter().map(|s| strip_data_url_prefix(s)).collect();
                 serde_json::json!({ "role": "user", "content": masked_user, "images": imgs })
             };
-            let body = build_ollama_request_body(
+            let ollama_options = ollama_local_options(
                 &effective,
                 &model,
+                full_prompt.chars().count(),
+            );
+            let body = build_ollama_request_body_with_history(
+                &model,
                 &masked_system,
+                &masked_history,
                 &user_msg,
                 streaming,
                 &req.config.reasoning_effort,
-                full_prompt.chars().count(),
+                ollama_options,
             );
             let mut builder = client.post(&endpoint).json(&body);
             if effective == ProviderKind::OllamaCloud {
@@ -604,9 +598,10 @@ pub async fn send_llm_chat(
                 }
                 serde_json::Value::Array(parts)
             };
-            let mut body_map = build_openai_request_body(
+            let mut body_map = build_openai_request_body_with_history(
                 &model,
                 &masked_system,
+                &masked_history,
                 &user_content,
                 &req.config.reasoning_effort,
                 streaming,
@@ -665,9 +660,10 @@ pub async fn send_llm_chat(
                 parts.push(serde_json::json!({ "type": "text", "text": masked_user }));
                 serde_json::Value::Array(parts)
             };
-            let body = build_anthropic_request_body(
+            let body = build_anthropic_request_body_with_history(
                 &model,
                 &masked_system,
+                &masked_history,
                 &user_content,
                 streaming,
                 &req.config.reasoning_effort,
@@ -712,8 +708,9 @@ pub async fn send_llm_chat(
             let resp = client
                 .post(&url)
                 .header("x-goog-api-key", key)
-                .json(&build_gemini_request_body(
+                .json(&build_gemini_request_body_with_history(
                     &masked_system,
+                    &masked_history,
                     parts,
                     &req.config.reasoning_effort,
                     &model,
@@ -750,10 +747,10 @@ pub async fn send_llm_chat(
 #[cfg(test)]
 mod tests {
     use super::{
-        anthropic_effort_beta_header, build_anthropic_request_body, build_gemini_request_body,
-        build_ollama_request_body, build_openai_request_body, choose_auto_provider,
-        gemini_thinking_config, ollama_local_options, openai_reasoning_effort,
-        select_ollama_local_model, should_inject_stream_review_brief,
+        anthropic_effort_beta_header, build_anthropic_request_body,
+        build_gemini_request_body, build_ollama_request_body, build_openai_request_body,
+        choose_auto_provider, gemini_thinking_config, ollama_local_options,
+        openai_reasoning_effort, select_ollama_local_model, should_inject_stream_review_brief,
     };
     use crate::llm::{ProviderKind, ProviderStatus};
 

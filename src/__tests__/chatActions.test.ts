@@ -16,6 +16,7 @@ import {
   resolveLocalChatAction,
   resolveMeddraFollowUp,
 } from '../domain/chatActions';
+import { meddraTopicForRequest } from '../domain/meddraChatBoundary';
 
 const rules: CustomRule[] = [
   { id: 'active-1', text: '검토의견은 존댓말로 쓴다.', enabled: true },
@@ -571,6 +572,11 @@ describe('MedDRA follow-up routing', () => {
     expect(resolveMeddraFollowUp('뭐래??', messages, { sameCase: true })).toBeNull();
     expect(resolveMeddraFollowUp('네', messages, { sameCase: true })).toBeNull();
     expect(resolveMeddraFollowUp('알겠어', messages, { sameCase: true })).toBeNull();
+    // 유사 용어 추천·대화형 후속 질문은 로컬 DB 리터럴 검색어로 흡수하지 않고 LLM 맥락으로 넘긴다.
+    expect(isMeddraFollowupRequest('비슷한거는 없어?')).toBe(false);
+    expect(resolveMeddraFollowUp('비슷한거는 없어?', messages, { sameCase: true })).toBeNull();
+    expect(resolveMeddraFollowUp('유사한 표현 추천해줘', messages, { sameCase: true })).toBeNull();
+    expect(meddraTopicForRequest('비슷한거는 없어?', { directTopic: false, recentMeddra: true })).toBe(true);
     // 새 형식(한글 (코드) | 영문)도 matched 기록으로 복원된다.
     expect(
       resolveMeddraFollowUp(
@@ -584,5 +590,94 @@ describe('MedDRA follow-up routing', () => {
         { sameCase: true },
       ),
     ).toMatchObject({ kind: 'explain', record: { outcome: 'matched' } });
+  });
+
+  test('offers explicit A4 adoption choice when proofreading is requested on an empty A4 with chat EMR text', async () => {
+    const mod = await import('../domain/chatActions');
+    const fn = (mod as Record<string, unknown>).buildEmptyA4ProofreadChoice as
+      | ((text: string, attachedTexts?: string[], attachmentLabels?: string[]) => {
+          question: string;
+          options: Array<{ id: string; label: string; request?: string }>;
+        } | null)
+      | undefined;
+    expect(typeof fn).toBe('function');
+    expect(fn!('첨삭해줘')).toBeNull();
+    expect(fn!('본문 첨삭해줘.')).toBeNull();
+
+    const emrPaste = [
+      '2026-11-01 합성약 A 100mg 투여 시작',
+      '2026-11-03 전신 발진 및 가려움 발생, BP 110/70, HR 82',
+      '투약 중단 후 증상 호전됨',
+      '위 EMR 내용 첨삭해줘.',
+    ].join('\n');
+    const prompt = fn!(emrPaste, [], []);
+    expect(prompt).not.toBeNull();
+    expect(prompt?.options.map((option) => option.id)).toEqual([
+      'adopt_emr_edit',
+      'adopt_emr_write',
+      'custom',
+    ]);
+    expect(prompt?.options[0].label).toContain('채팅 내용을 A4 초안으로 반영');
+  });
+});
+
+describe('채팅 로컬 조회·규칙 회귀', () => {
+  test('MedDRA와 문헌을 함께 묻는 질문은 로컬 조회로 끝내지 않는다', () => {
+    expect(isMeddraLookupRequest('오심 메드라 코드랑 PubMed 문헌 근거도 알려줘')).toBe(false);
+    expect(isMeddraLookupRequest('메드라 코드는 빼고 문헌만 알려줘')).toBe(false);
+    expect(isMeddraLookupRequest('메드라 코드가 뭔지 설명해줘')).toBe(false);
+    expect(isMeddraLookupRequest('오심 메드라 코드 알려줘')).toBe(true);
+  });
+
+  test('한 입력의 보고서 한정 규칙과 전역 규칙을 함께 보존한다', () => {
+    expect(
+      parseChatRuleCommand('이번 보고서만 짧게 써줘. 앞으로 모든 보고서는 존댓말로 작성해줘.'),
+    ).toEqual({
+      scope: 'global',
+      text: '앞으로 모든 보고서는 존댓말로 작성해줘.',
+      reportText: '짧게 써줘.',
+    });
+    expect(parseChatRuleCommand('이번 보고서만 짧게 써줘.')).toEqual({
+      scope: 'report',
+      text: '짧게 써줘.',
+    });
+  });
+
+  test('임상 분석이 섞인 날짜·빈칸 요청은 로컬 정적 단답으로 가로채지 않는다', () => {
+    const sample = SAMPLE_CASES[2];
+    expect(resolveLocalChatAction('발현일이 투여 종료 후인데 인과성 확인해줘', [], sample)).toBeNull();
+    expect(resolveLocalChatAction('빈칸이 많은데 원인 분석해줘', [], sample)).toBeNull();
+    // 순수 단답 로컬 조회는 기존대로 즉시 응답한다.
+    expect(resolveLocalChatAction('날짜가 맞는지도 봐줘.', [], sample)?.meta).toBe('날짜 확인');
+    expect(resolveLocalChatAction('이 보고서에서 빈칸만 알려줘.', [], sample)?.meta).toBe('빈칸 확인');
+    expect(isMeddraLookupRequest('오심 MedDRA 코드 확인하고 인과성이 어떤지 설명해줘')).toBe(false);
+    expect(isMeddraLookupRequest('오심 메드라 코드 알려줘')).toBe(true);
+  });
+
+  test('규칙 저장과 본문 요청이 함께 들어온 복합 요청은 규칙과 남은 요청을 분리한다', () => {
+    expect(parseChatRuleCommand('이번 보고서만 간결하게 쓰고 초안 만들어줘')).toEqual({
+      scope: 'report',
+      text: '간결하게',
+      remainingRequest: '초안 만들어줘',
+    });
+    expect(parseChatRuleCommand('이번 보고서만 짧게 써줘.')).toEqual({
+      scope: 'report',
+      text: '짧게 써줘.',
+    });
+  });
+
+  test('빈칸 이동 버튼은 1부터 시작하는 행 번호를 쓴다', () => {
+    const sample = SAMPLE_CASES[2];
+    const blanked = {
+      ...sample,
+      suspectRows: sample.suspectRows.map((row) => ({ ...row, action: '', rechallenge: '' })),
+    };
+    const action = resolveLocalChatAction('빈칸만 알려줘', [], blanked);
+    expect(action?.fieldJumps).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ targetAriaLabel: '의심약 투여 조치 1' }),
+        expect.objectContaining({ targetAriaLabel: '의심약 재투여 여부 1' }),
+      ]),
+    );
   });
 });

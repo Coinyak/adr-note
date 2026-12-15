@@ -4,7 +4,7 @@ import ts from 'typescript';
 
 const wikiPath = 'docs/development-wiki/workspace.md';
 
-const tsxTests = new Set(['caseWorkspacePersistence', 'editQuestionsCard', 'questionSourceLinks', 'settingsModal', 'workspace.selectionContext', 'appUpdate', 'appUpdateGate', 'chatMarkdown', 'workspace.mascotLog']);
+const tsxTests = new Set(['caseWorkspacePersistence', 'editQuestionsCard', 'questionSourceLinks', 'settingsModal', 'workspace.selectionContext', 'appUpdate', 'appUpdateGate', 'chatMarkdown', 'workspace.mascotLog', 'workspace.chatRegressions', 'workspace.writingDock']);
 const workspaceTests = {
   'workspace.persistence': 'src/__tests__/workspace.persistence.test.tsx',
   'workspace.writing': 'src/__tests__/workspace.writing.test.tsx',
@@ -23,16 +23,16 @@ export function testPathFor(name) {
 }
 
 export const areas = Object.fromEntries(Object.entries({
-  writing: ['쓰기 원문과 첨삭본', ['workspace.persistence', 'workspace.writing', 'workflowBoundaries']],
-  proofreading: ['첨삭과 글 위 표시', ['workspace.writing', 'adrUpdate', 'confirmProposals', 'proofreadingRun', 'workflowBoundaries', 'editQuestionsCard', 'questionSourceLinks', 'clarification', 'dateGaps', 'clinicalRowGuardrails', 'clinicalInvariants']],
+  writing: ['쓰기 원문과 첨삭본', ['workspace.persistence', 'workspace.writing', 'workspace.writingDock', 'workflowBoundaries']],
+  proofreading: ['첨삭과 글 위 표시', ['workspace.writing', 'workspace.writingDock', 'adrUpdate', 'adrUpdate.partialDate', 'confirmProposals', 'proofreadingRun', 'workflowBoundaries', 'editQuestionsCard', 'questionSourceLinks', 'clarification', 'dateGaps', 'clinicalRowGuardrails', 'clinicalInvariants']],
   review: ['평가 방식과 근거', ['workspace.review', 'evalChecklist', 'pairEval', 'caseCausality', 'workflowBoundaries', 'clinicalRowGuardrails', 'clinicalInvariants', 'evalHarness', 'workspace.mascotLog']],
-  chat: ['채팅 입력', ['workspace.chat', 'chatActions', 'chatPrompt', 'workflowBoundaries', 'useAiWorkflow', 'chatResult', 'medicalSources', 'meddraLookup', 'meddraChatBoundary', 'meddraChatSources', 'chatMarkdown', 'workspace.selectionContext', 'workspace.mascotLog']],
+  chat: ['채팅 입력', ['workspace.chat', 'workspace.chatRegressions', 'chatActions', 'chatPrompt', 'workflowBoundaries', 'useAiWorkflow', 'useAiWorkflow.regressions', 'chatResult', 'medicalSources', 'meddraLookup', 'meddraChatBoundary', 'meddraChatSources', 'chatMarkdown', 'workspace.selectionContext', 'workspace.mascotLog']],
   privacy: ['오프라인 PHI 비식별화 · 전송 전 확인', ['phiMask', 'workspace.chat', 'usePhiGate', 'phiGate', 'phiGateIntegration', 'llmFallback']],
   settings: ['간편 설정', ['reportConfig', 'workspace.chat', 'useAppSettings', 'useOpinionStyleRules', 'settingsModal', 'appUpdate', 'appUpdateGate']],
   persistence: ['저장과 업데이트', ['workspace.persistence', 'reportConfig', 'persistence', 'caseWorkspacePersistence', 'caseSearch']],
 
   clinical: ['평가 방식과 근거', ['evalChecklist', 'pairEval', 'caseCausality', 'ruleEngine', 'clinicalRowGuardrails', 'clinicalInvariants', 'evalHarness']],
-  timeline: ['타임라인과 문헌', ['timeline', 'adrUpdate', 'workspace.review']],
+  timeline: ['타임라인과 문헌', ['timeline', 'adrUpdate', 'adrUpdate.partialDate', 'workspace.review']],
 }).map(([area, [evidence, names]]) => [area, { evidence, tests: names.map(testPathFor) }]));
 
 export function validateArea(name, registry = areas, exists = fs.existsSync, wiki = fs.readFileSync(wikiPath, 'utf8')) {

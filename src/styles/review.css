@@ -298,6 +298,64 @@
 }
 .eval-custom-criteria ol { padding-left: 18px; }
 
+.review-aux-details,
+.review-aux-body,
+.phase4-review-card,
+.evaluation-history-card,
+.checkpoint-card {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.review-aux-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.review-aux-summary::-webkit-details-marker { display: none; }
+.review-aux-summary::after {
+  content: '▾';
+  font-size: 11px;
+  color: var(--ink-muted);
+  margin-left: auto;
+}
+.review-aux-details[open] > .review-aux-summary::after { content: '▴'; }
+.review-aux-summary-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.review-aux-body {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.review-aux-body > .card {
+  padding: 8px 0;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+}
+.review-aux-body > .card:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.evaluation-history-card .card-title,
+.checkpoint-card .card-title,
+.review-aux-summary .card-title {
+  min-width: 0;
+  white-space: normal;
+}
+
 .phase4-review-card,
 .composer-context-summary,
 .checkpoint-list,
@@ -312,8 +370,12 @@
 .checkpoint-row,
 .evaluation-history-meta > div,
 .evaluation-history-pair,
+.evaluation-history-pair-title,
+.evaluation-history-values,
+.evaluation-history-severity,
 .rule-status-details li {
   min-width: 0;
+  max-width: 100%;
   overflow-wrap: anywhere;
   word-break: keep-all;
 }
@@ -324,9 +386,10 @@
   justify-content: space-between;
   gap: 8px;
 }
+.checkpoint-row button { flex-shrink: 0; }
 .checkpoint-row > div,
 .evaluation-history-meta > div,
-.evaluation-history-opinions > div { display: grid; gap: 2px; }
+.evaluation-history-opinions > div { display: grid; gap: 2px; min-width: 0; }
 .checkpoint-row span,
 .evaluation-history-meta span,
 .evaluation-history-opinions span,
@@ -342,8 +405,17 @@
   background: color-mix(in srgb, var(--amber) 12%, transparent);
   color: var(--ink);
 }
-.evaluation-history-opinions { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
-.evaluation-history-opinions p { margin: 2px 0 0; color: var(--ink-soft); font-size: 11.5px; line-height: 1.5; }
+.evaluation-history-opinions { grid-template-columns: minmax(0, 1fr); }
+.evaluation-history-opinions p {
+  margin: 2px 0 0;
+  color: var(--ink-soft);
+  font-size: 11.5px;
+  line-height: 1.5;
+  max-height: 120px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
 .rule-priority-line { margin: 0 0 8px; color: var(--ink-soft); font-size: 11px; line-height: 1.45; }
 .rule-status-details { margin-top: 6px; }
 .rule-status-details summary { cursor: pointer; font-size: 11.5px; font-weight: 600; }
@@ -357,3 +429,11 @@
 .composer-context-summary summary,
 .composer-context-summary > span { padding: 2px 6px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-sub); cursor: pointer; }
 .composer-context-summary p { margin: 4px 0 0; max-height: 140px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 채팅 입력창: 1줄 맥락 요약 */
+.composer-context-summary { display: block; padding: 4px 10px 6px; border-bottom: 0; }
+.composer-context-summary > span.composer-context-line {
+  display: block; max-width: 100%; padding: 0; border: 0; border-radius: 0;
+  background: transparent; cursor: default;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.composer-context-summary details { margin-top: 3px; }

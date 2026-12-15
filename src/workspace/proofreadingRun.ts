@@ -3,6 +3,7 @@ import type { AdrCase, EditQuestionItem, FixSuggestion, StructuredProposal, Ques
 import { type sendLlmChatSafe } from '../services/tauri/ai';
 import type { ParseAdrUpdateResult } from '../domain/adrUpdate';
 import { collectPatientNames } from '../utils/phiMask';
+import { formatModelNotFoundHint, isModelNotFoundError } from '../utils/llmModels';
 import { buildAiProofreading, buildLocalProofreading } from './proofreading';
 
 interface ProofreadingInput {
@@ -55,7 +56,10 @@ export async function runProofreading(input: ProofreadingInput, call: Proofreadi
       const message = local.fixes.length > 0 ? `제안 ${local.fixes.length}건을 생성했습니다. (원문은 적용 전까지 유지)` : 'AI가 수정할 부분을 찾지 못했습니다. (오타·구어체 규칙 검사 완료)';
       return { ok: true, cleanReply: message, meta: '규칙 첨삭', patch: fallback, cards: 'always', offlinePreview: true };
     }
-    const message = local.fixes.length > 0 ? `규칙 제안 ${local.fixes.length}건 생성 (AI 연결 오류: ${live.error})` : `AI 첨삭 실패: ${live.error}`;
+    const notFoundHint = isModelNotFoundError(live.error) ? formatModelNotFoundHint() : '';
+    const message = local.fixes.length > 0
+      ? `규칙 제안 ${local.fixes.length}건 생성 (AI 연결 오류: ${live.error}${notFoundHint})`
+      : `AI 첨삭 실패: ${live.error}${notFoundHint}`;
     return { ok: local.fixes.length > 0, cleanReply: message, meta: 'AI 연결 오류', patch: fallback, cards: 'if-fixes', error: live.error };
   }
   if (!parsed || !parsed.ok) {

@@ -5,6 +5,7 @@ import {
   getVisibleModelsForProvider,
   PROVIDER_GROUP_META,
 } from '../../../utils/llmModels';
+import { createModelVisibilityLookup, resolveModelVisibilityItem, selectAllVisibleModels, toggleVisibleModel } from '../../../utils/modelVisibilityUi';
 import { isImeComposing } from './settingsUtils';
 import type { AiConnectionState } from './useAiConnectionState';
 
@@ -523,6 +524,7 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({
               const meta = PROVIDER_GROUP_META[p.id as Exclude<ProviderKind, 'auto'>];
               const allModels = getAllCandidateModelsForProvider(p, llmConfig);
               const selected = getVisibleModelsForProvider(p, llmConfig);
+              const { unavailableSet, customSet } = createModelVisibilityLookup(p, llmConfig);
               const filteredModels = state.modelFilterQ.trim()
                 ? allModels.filter((m) => m.toLowerCase().includes(state.modelFilterQ.trim().toLowerCase()))
                 : allModels;
@@ -551,7 +553,7 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({
                       <button
                         type="button"
                         className="btn-xs"
-                        onClick={() => state.setProviderVisibleModels(p.id, allModels)}
+                        onClick={() => state.setProviderVisibleModels(p.id, selectAllVisibleModels(p, customSet))}
                       >
                         전체 선택
                       </button>
@@ -571,20 +573,15 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({
                   )}
                   <div className="model-picker-list">
                     {filteredModels.map((m) => {
-                      const checked = selected.includes(m);
+                      const { checked, suffix } = resolveModelVisibilityItem({ provider: p, model: m, llmConfig, selected, unavailableSet, customSet });
                       return (
                         <label key={m} className={`model-check-chip ${checked ? 'checked' : ''}`}>
                           <input
                             type="checkbox"
                             checked={checked}
-                            onChange={(e) => {
-                              const next = e.target.checked
-                                ? [...selected, m]
-                                : selected.filter((x) => x !== m);
-                              state.setProviderVisibleModels(p.id, next);
-                            }}
+                            onChange={(e) => state.setProviderVisibleModels(p.id, toggleVisibleModel({ model: m, checked: e.target.checked, selected, unavailableSet }), m)}
                           />
-                          <span>{m}</span>
+                          <span>{m}{suffix}</span>
                         </label>
                       );
                     })}
@@ -599,7 +596,7 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' && !isImeComposing(e) && draft.trim()) {
                           e.preventDefault();
-                          state.setProviderVisibleModels(p.id, [...selected, draft.trim()]);
+                          state.addProviderCustomModel(p.id, draft.trim());
                           state.setCustomModelDrafts({ ...state.customModelDrafts, [p.id]: '' });
                         }
                       }}
@@ -609,7 +606,7 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({
                       className="btn-xs"
                       onClick={() => {
                         if (!draft.trim()) return;
-                        state.setProviderVisibleModels(p.id, [...selected, draft.trim()]);
+                        state.addProviderCustomModel(p.id, draft.trim());
                         state.setCustomModelDrafts({ ...state.customModelDrafts, [p.id]: '' });
                       }}
                     >

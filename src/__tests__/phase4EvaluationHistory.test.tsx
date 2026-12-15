@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { expect, test } from 'vitest';
 import { createBlankCase } from '../data/seedCases';
+import { RightPanel } from '../components/RightPanel';
 import { EvaluationHistoryCompare } from '../components/rightpanel/EvaluationHistoryCompare';
 import { buildEvaluationHistoryEntry, appendEvaluationHistory, finalizeEvaluationMetadata } from '../workspace/evaluationHistory';
 import { finalizeReviewHash } from '../workspace/ai/reviewProgress';
@@ -191,6 +192,81 @@ test('history append remains a pure helper for callers that already confirmed su
   }).evaluationHistory).toHaveLength(1);
 });
 
+
+test('step 3 places 인과성 · 중증도 판정 before auxiliary history/restore/rules and keeps them collapsed by default', () => {
+  const blank = createBlankCase();
+  const noop = () => {};
+  const curCase = {
+    ...blank,
+    id: 'synthetic_step3_order',
+    checkpoints: [{
+      id: 'cp_1',
+      caseId: 'synthetic_step3_order',
+      createdAt: '2026-12-15T07:52:15.000Z',
+      reason: 'manual' as const,
+      label: 'AI 전체 리뷰 반영 전',
+      snapshot: blank,
+    }],
+    evaluationHistory: [{
+      id: 'eval_1',
+      evaluatedAt: '2026-12-15T07:51:00.000Z',
+      model: { provider: 'rules', model: 'local' },
+      ruleSet: { commonRuleIds: [], caseRules: [], profileRuleIds: [] },
+      pairs: [],
+      severity: '미평가',
+      opinion: '이전',
+    }, {
+      id: 'eval_2',
+      evaluatedAt: '2026-12-15T07:52:00.000Z',
+      model: { provider: 'CodexCli', model: 'synthetic-model' },
+      ruleSet: { commonRuleIds: [], caseRules: [], profileRuleIds: [] },
+      pairs: [],
+      severity: '미평가',
+      opinion: '현재',
+    }],
+  } as unknown as import('../types/adr').AdrCase;
+
+  const { container } = render(
+    <RightPanel
+      curCase={curCase}
+      curStep={3}
+      policy="clinical"
+      onChangePolicy={noop}
+      customDict={[]}
+      setStep={noop}
+      onClose={noop}
+      onRunEdit={noop}
+      onRunReview={noop}
+      onOpenReportConfig={noop}
+      onOpenEvalModal={noop}
+      onOpenRefModal={noop}
+      onApplyFix={noop}
+      onUndoFix={noop}
+      onApplyAllFixes={noop}
+      onUndoAllFixes={noop}
+      onApplyProposal={noop}
+      onRejectProposal={noop}
+      onAddDictWord={noop}
+      onApplySafeAbbr={noop}
+      onAskDoubt={noop}
+      onToggleDoubt={noop}
+      onApplyMeddraTerm={noop}
+      onCopyText={noop}
+      reportConfig={DEFAULT_REPORT_CONFIG}
+    />,
+  );
+
+  const causalityCard = container.querySelector('.review-causality-card');
+  const auxDetails = container.querySelector('details.review-aux-details') as HTMLDetailsElement | null;
+  const checkpointRegion = screen.getByRole('region', { name: '수정 전 복원 지점' });
+  const compareRegion = screen.getByRole('region', { name: '평가 이력 비교' });
+
+  expect(causalityCard).not.toBeNull();
+  expect(auxDetails).not.toBeNull();
+  expect(auxDetails?.open).toBe(false);
+  expect(Boolean(causalityCard!.compareDocumentPosition(checkpointRegion) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+  expect(Boolean(causalityCard!.compareDocumentPosition(compareRegion) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+});
 
 test('review hash is computed from the completed review before the history entry copies it', () => {
   const blank = createBlankCase();

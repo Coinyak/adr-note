@@ -84,19 +84,19 @@ test('새 보고서와 다른 보고서의 이전 대화는 AI 요청에 섞이�
       };
       await submit('첫 문서 비밀표식 ALPHA', 1);
       await submit('같은 문서 후속 질문', 2);
-      expect(send.mock.calls[1][0].systemPrompt).toContain('첫 문서 비밀표식 ALPHA');
+      expect(`${send.mock.calls[1][0].systemPrompt}${JSON.stringify(send.mock.calls[1][0].messages ?? [])}`).toContain('첫 문서 비밀표식 ALPHA');
 
       fireEvent.click(screen.getByRole('button', { name: '+ 새 보고서' }));
       expect(screen.queryByText('첫 문서 비밀표식 ALPHA')).not.toBeInTheDocument();
       await submit('두 번째 문서 질문', 3);
-      expect(send.mock.calls[2][0].systemPrompt).not.toContain('첫 문서 비밀표식 ALPHA');
+      expect(`${send.mock.calls[2][0].systemPrompt}${JSON.stringify(send.mock.calls[2][0].messages ?? [])}`).not.toContain('첫 문서 비밀표식 ALPHA');
       expect(send.mock.calls[2][0].userPrompt).not.toContain('첫 문서 비밀표식 ALPHA');
 
       fireEvent.click(screen.getByRole('button', { name: '이전 대화' }));
       fireEvent.click(within(screen.getByTestId('chat-history-popover')).getByText('첫 문서 비밀표식 ALPHA'));
       expect(screen.getByText('첫 문서 비밀표식 ALPHA')).toBeInTheDocument();
       await submit('다른 문서에서 보낸 질문', 4);
-      expect(send.mock.calls[3][0].systemPrompt).not.toContain('첫 문서 비밀표식 ALPHA');
+      expect(`${send.mock.calls[3][0].systemPrompt}${JSON.stringify(send.mock.calls[3][0].messages ?? [])}`).not.toContain('첫 문서 비밀표식 ALPHA');
       expect(send.mock.calls[3][0].userPrompt).not.toContain('첫 문서 비밀표식 ALPHA');
       expect(screen.queryByText('첫 문서 비밀표식 ALPHA')).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: '이전 대화' }));
@@ -122,7 +122,7 @@ test('기존에 저장된 문서로 이동해도 이전 문서의 대화가 전�
       (container.querySelector('#chatInput') as HTMLDivElement).textContent = '둘째 사례의 질문';
       fireEvent.click(screen.getByRole('button', { name: '보내기' }));
       await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
-      expect(send.mock.calls[1][0].systemPrompt).not.toContain('첫 사례 대화 ALPHA');
+      expect(`${send.mock.calls[1][0].systemPrompt}${JSON.stringify(send.mock.calls[1][0].messages ?? [])}`).not.toContain('첫 사례 대화 ALPHA');
     } finally { send.mockRestore(); }
   });
 

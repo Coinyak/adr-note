@@ -44,9 +44,11 @@ export function assembleChatPrompt(args: {
   providerStatuses: ProviderStatus[];
   hasImages: boolean;
   contextPrompt: string;
+  historyBlock?: string;
+  passiveRagBlocks?: string[];
   shouldContinue: () => boolean;
 }): ChatPromptResult | null | Promise<ChatPromptResult | null> {
-  const historyBlock = args.currentMessages
+  const historyBlock = args.historyBlock ?? args.currentMessages
     .map((m) => `${m.sender === 'user' ? '사용자' : 'AI'}: ${m.text}`)
     .join('\n');
   const activeRules = args.reportConfig.customRules.filter((r) => r.enabled).map((r) => `- ${r.text}`).join('\n');
@@ -80,12 +82,12 @@ export function assembleChatPrompt(args: {
   ): ChatPromptResult => ({
     sourceResult,
     clinicalRequest: args.intent === 'report' && !args.readOnlyRequest,
-    systemPrompt: [basePrompt, args.contextPrompt, sourceResult?.prompt, meddraContext, reasoningEffortHint(args.llmConfig, args.providerStatuses, args.hasImages)].filter(Boolean).join('\n\n'),
+    systemPrompt: [basePrompt, args.contextPrompt, sourceResult?.prompt, meddraContext, ...(args.passiveRagBlocks ?? []), reasoningEffortHint(args.llmConfig, args.providerStatuses, args.hasImages)].filter(Boolean).join('\n\n'),
     ruleContextSnapshot: ruleContext,
   });
-  const { meddraTopic } = decideMeddraSource(args.text, args.currentMessages);
-  const sourceRequest = (args.intent === 'question' || args.readOnlyRequest) && args.medicalTerms.medical && !meddraTopic;
-  const needsMeddraContext = (args.intent === 'question' || args.readOnlyRequest) && meddraTopic;
+  const { meddraTopic, refersToEarlierLookup } = decideMeddraSource(args.text, args.currentMessages);
+  const sourceRequest = (args.intent === 'question' || args.readOnlyRequest) && args.medicalTerms.medical;
+  const needsMeddraContext = meddraTopic;
   if (!sourceRequest && !needsMeddraContext) return finish(null, '');
   return (async () => {
     const sourceResult = sourceRequest
@@ -97,7 +99,7 @@ export function assembleChatPrompt(args: {
           text: args.text,
           curCase: args.targetCaseSnap,
           messages: args.currentMessages,
-          earlier: false,
+          earlier: refersToEarlierLookup,
           signal: args.signal,
         })
       : '';

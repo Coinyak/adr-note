@@ -554,4 +554,43 @@ describe('MedDRA follow-up lookup arguments', () => {
     expect(ctx).toContain('소양감 (10037087) | Pruritus');
     expect(ctx).toContain('한글 (코드번호) | 영문');
   });
+
+  test('미일치 용어("위장 보호")에서도 어근 토큰 유사 후보를 찾고, 후속 질문("비슷한거는 없어?")에 직전 조회 맥락의 유사 후보를 LLM 컨텍스트로 주입한다', async () => {
+    const dbRows: MeddraSearchHit[] = [
+      { code: '10017944', term: '위장관 장애', ptCode: '10017944', currency: 'Y', lang: 'ko' },
+      { code: '10017944', term: 'Gastrointestinal disorder', ptCode: '10017944', currency: 'Y', lang: 'en' },
+      { code: '10017977', term: '위장관 통증', ptCode: '10017977', currency: 'Y', lang: 'ko' },
+      { code: '10017977', term: 'Gastrointestinal pain', ptCode: '10017977', currency: 'Y', lang: 'en' },
+    ];
+    const searchDb = async (query: string) => {
+      const q = query.trim().toLowerCase();
+      return dbRows.filter((row) => row.term.toLowerCase().includes(q) || row.code === q);
+    };
+
+    const firstLookup = await resolveLocalMeddraChat('위장 보호 메드라 코드좀', caseWith({}), {
+      getStatus: async () => ({ koCount: 90099, enCount: 90099, totalCount: 180198 }),
+      search: searchDb,
+    });
+    expect(firstLookup.meddra?.outcome).toBe('no-match');
+    expect(firstLookup.reply).toContain('유사 후보');
+    expect(firstLookup.reply).toContain('10017944');
+
+    const followUpCtx = await buildMeddraPromptContext('비슷한거는 없어?', caseWith({}), undefined, {
+      getStatus: async () => ({ koCount: 90099, enCount: 90099, totalCount: 180198 }),
+      search: searchDb,
+      recentMessages: [
+        { id: 'u1', sender: 'user', text: '위장 보호 메드라 코드좀', meta: '나' },
+        {
+          id: 'a1',
+          sender: 'ai',
+          text: firstLookup.reply,
+          meta: firstLookup.meta,
+          meddraLookup: firstLookup.meddra,
+        },
+      ],
+    });
+    expect(followUpCtx).toContain('위장 보호');
+    expect(followUpCtx).toContain('10017944');
+    expect(followUpCtx).not.toContain('- 비슷한거는 없어?:');
+  });
 });

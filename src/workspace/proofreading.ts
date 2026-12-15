@@ -18,7 +18,10 @@ export function buildAiProofreading(source: string, snapshot: AdrCase, dictionar
       : fix);
   const questions = [
     ...(parsed.data.questionItems || []),
-    ...detectDrugVariantMismatchQuestions(source, snapshot.rawEmr, parsed.data.questionItems || []),
+    ...detectDrugVariantMismatchQuestions(source, snapshot.rawEmr, [
+      ...(snapshot.editQuestionItems || []),
+      ...(parsed.data.questionItems || []),
+    ]),
     ...deriveDateGapQuestions(snapshot, todayIso),
   ];
   const attribution = mergeClarificationQuestions(snapshot.editQuestionItems || [], questions).filter(q => q.slot === 'attribution');
