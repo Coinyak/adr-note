@@ -155,26 +155,6 @@ async fn fetch_codex_models(binary: &Path) -> Vec<String> {
     tokio::time::timeout(std::time::Duration::from_secs(20), run).await.ok().and_then(Result::ok).unwrap_or_default()
 }
 
-pub(super) async fn proofread_mcp_names(binary: &Path) -> Result<Vec<String>, String> {
-    let mut command = crate::background_process::command(binary);
-    command.args(["--disable", "plugins", "--disable", "apps", "mcp", "list", "--json"])
-        .stdin(Stdio::null()).kill_on_drop(true);
-    let output = tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        crate::background_process::output(command),
-    )
-    .await
-        .map_err(|_| "Codex 도구 설정 확인 시간이 초과되어 첨삭을 시작하지 않았습니다.".to_string())?
-        .map_err(|_| "Codex 도구 설정을 확인하지 못해 첨삭을 시작하지 않았습니다.".to_string())?;
-    if !output.status.success() {
-        return Err("Codex 도구 설정을 확인하지 못해 첨삭을 시작하지 않았습니다.".into());
-    }
-    let servers: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout)
-        .map_err(|_| "Codex 도구 목록을 읽지 못해 첨삭을 시작하지 않았습니다.".to_string())?;
-    servers.into_iter().map(|server| server.get("name").and_then(|name| name.as_str())
-        .map(str::to_owned).ok_or_else(|| "Codex 도구 이름을 확인하지 못해 첨삭을 시작하지 않았습니다.".to_string())).collect()
-}
-
 fn parse_antigravity_models_output(stdout: &str) -> Vec<String> {
     let mut models = Vec::new();
     for line in stdout.lines() {

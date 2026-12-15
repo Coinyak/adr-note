@@ -99,7 +99,8 @@
   z-index: 30;
   border-radius: 16px;
   overflow: hidden;
-  background: rgba(255, 255, 255, 0.94);
+  /* 펼친 작업 로그만 불투명하게 유지하고, 접힌 상태 캡슐은 투명 글래스로 둔다. */
+  background: #ffffff;
   border: 1px solid rgba(15, 23, 42, 0.1);
   box-shadow: 0 14px 36px -12px rgba(15, 23, 42, 0.18), 0 2px 8px rgba(15, 23, 42, 0.06);
   transform-origin: bottom center;

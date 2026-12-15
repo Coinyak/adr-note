@@ -26,7 +26,7 @@ function identity(q: EditQuestionItem): string {
   const slot = clean(q.slot);
   if (slot === 'attribution') {
     const candidateValues = Array.from(
-      new Set((q.options || []).map((opt) => clean(opt.value)).filter(Boolean)),
+      new Set((q.options || []).filter((opt) => !isDirectEntryOption(opt)).map((opt) => clean(opt.value)).filter(Boolean)),
     ).sort();
     const anchor = candidateValues.length > 0 ? candidateValues.join('|') : clean(drug(q));
     if (anchor || adr(q)) {
@@ -41,13 +41,22 @@ export function normalizeClarificationQuestions(items: EditQuestionItem[] = [], 
   const out: EditQuestionItem[] = [];
   const semanticIndex = new Map<string, number>();
   for (const raw of all) {
-    const id = `cq_${identity(raw)}`;
-    const status = raw.status || (raw.resolved ? 'answered' : 'open');
+    // "직접 입력"은 UI가 소유하는 열기 동작이므로 선택지·저장 답변 어디에도 남기지 않는다.
+    const cleanedOptions = raw.options.filter(option => !isDirectEntryOption(option));
+    const cleanedRaw: EditQuestionItem = { ...raw, options: cleanedOptions };
+    // 직접 입력 선택지 유무만 다른 중복 attribution 질문도 같은 id로 합쳐지도록
+    // 선택지 정리 뒤에 identity를 계산한다.
+    const id = `cq_${identity(cleanedRaw)}`;
+    const directEntrySelected =
+      !!raw.selectedOption && isDirectEntryOption({ label: raw.selectedOption, value: raw.selectedOption });
+    const status = directEntrySelected ? 'open' : (raw.status || (raw.resolved ? 'answered' : 'open'));
     const normalized: EditQuestionItem = {
-      ...raw,
-      options: raw.options.filter(option => !isDirectEntryOption(option)),
+      ...cleanedRaw,
       id,
       status,
+      ...(directEntrySelected
+        ? { resolved: false, selectedOption: undefined, selectedOptions: undefined, answerValue: undefined }
+        : {}),
     };
     const dedupeKey = raw.key?.trim() || clean(raw.slot) === 'attribution' ? id : '';
     if (!dedupeKey) {
@@ -100,6 +109,8 @@ function update(items: EditQuestionItem[], id: string, patch: Partial<EditQuesti
 export function setClarificationAnswer(items: EditQuestionItem[], id: string, selectedOption: string, answerValue?: ClarificationValue, selectedOptions?: string[]): EditQuestionItem[] {
   return items.map(q => {
     if (q.id !== id) return q;
+    // 직접 입력 동작 자체를 답변으로 저장하면 적용 대상 미리보기가 오염된다.
+    if (isDirectEntryOption({ label: selectedOption, value: selectedOption })) return q;
     const validated = q.options.find(o => o.value === selectedOption && o.structuredValue && answerValue && o.structuredValue.kind === answerValue.kind && o.structuredValue.value === answerValue.value)?.structuredValue;
     const choices = q.slot === 'attribution' && q.allowMultiple && selectedOptions?.length ? [...new Set(selectedOptions.filter(value => q.options.some(option => option.value === value)))] : undefined;
     return { ...q, status: 'answered', resolved: true, selectedOption, selectedOptions: choices?.length ? choices : undefined, answerValue: validated, answerSource: 'user' };

@@ -301,3 +301,52 @@ describe('date gap classification and questions', () => {
     expect(futureQuestions.some((q) => q.targetRowKind === 'adr' && q.key?.includes('future'))).toBe(true);
   });
 });
+
+describe('A4 한글 부분 날짜 입력과 타임라인 정렬', () => {
+  test('6월·2025년 6월은 보존하고 2월 31일은 거부한다', async () => {
+    const { formatDateInputValue } = await import('../utils/ruleEngine');
+    expect(formatDateInputValue('6월', '')).toBe('6월');
+    expect(formatDateInputValue('2025년 6월', '')).toBe('2025년 6월');
+    expect(formatDateInputValue('2028년 2월 29일', '')).toBe('2028년 2월 29일');
+    expect(formatDateInputValue('2월 31일', '2월 3')).toBe('2월 3');
+    expect(formatDateInputValue('2025년 2월 31일', '2025년 2월 3')).toBe('2025년 2월 3');
+    expect(formatDateInputValue('6/15', '')).toBe('6/15');
+    expect(formatDateInputValue('2/31', '2/3')).toBe('2/3');
+    expect(formatDateInputValue('2025년 6', '')).toBe('2025년 6');
+    expect(formatDateInputValue('2025년 6월 초', '')).toBe('2025년 6월 초');
+    expect(formatDateInputValue('2025년 6월 중순', '')).toBe('2025년 6월 중순');
+    expect(formatDateInputValue('2025년 6월 말', '')).toBe('2025년 6월 말');
+    expect(formatDateInputValue('2025년 13월 말', '2025년 6월')).toBe('2025년 6월');
+
+    const { parseKoreanDateValue, isValidDrugDate, normalizeKoreanDateToIso } = await import('../utils/dateValidation');
+    expect(parseKoreanDateValue('2025년 6월 초')).toEqual({ year: 2025, month: 6, precision: 7 });
+    expect(parseKoreanDateValue('2025년 6월 중순')).toEqual({ year: 2025, month: 6, precision: 7 });
+    expect(isValidDrugDate('2025년 6월 말')).toBe(true);
+    expect(normalizeKoreanDateToIso('2025년 6월 초')).toBe('2025-06');
+  });
+
+  test('한글 연·월 부분 날짜도 공통 정밀도로 비교한다', async () => {
+    const { comparePartialDates } = await import('../utils/dateValidation');
+    expect(comparePartialDates('2025년 6월', '2025-06-15')).toBe(0);
+    expect(comparePartialDates('2025년 6월', '2025-07')).toBe(-1);
+    expect(comparePartialDates('2025년 6월', '6월')).toBeNull();
+  });
+
+  test('이상반응 부분 날짜 경고는 adrUpdate와 dateGaps에서 한 번만 나온다', () => {
+    const c = makeCase();
+    c.suspectRows[0] = suspectRow({ startDate: '2026-05-01' });
+    c.adrRows[0] = adrRow({ startDate: '6월', endDate: '' });
+    const warnings = collectCaseDateAndFieldWarnings(c, '2026-12-05');
+    expect(warnings.filter((warning) => warning.includes('연도')).length).toBe(1);
+  });
+
+  test('연도 없는 날짜가 섞여도 타임라인 정렬이 날짜 순서를 유지한다', async () => {
+    const { buildTimelineFromCase } = await import('../domain/timeline');
+    const c = makeCase();
+    c.suspectRows[0] = suspectRow({ drug: '합성약 B', startDate: '2026-07-01' });
+    c.adrRows[0] = adrRow({ term: '발진', startDate: '6월' });
+    const timeline = buildTimelineFromCase(c);
+    expect(timeline.map((event) => event.time)).toEqual(['2026-07-01', '6월']);
+    expect(timeline.every((event) => Number.isFinite(event.pct))).toBe(true);
+  });
+});

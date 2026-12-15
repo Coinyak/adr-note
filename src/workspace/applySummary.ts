@@ -1,6 +1,7 @@
 import { isConfirmOnlyProposal } from '../domain/adrUpdate';
 import type { AdrCase, ClarificationPreview, EditQuestionItem } from '../types/adr';
 import { isPlaceholderText } from '../utils/casePlaceholder';
+import { isDirectEntryOption } from '../utils/clarificationOptions';
 import { normalizeClarificationQuestions } from './clarification';
 import { applyClarificationPreview } from './clarificationApply';
 
@@ -34,6 +35,12 @@ export interface CaseApplyStatusSummary {
 
 function previewForQuestion(question: EditQuestionItem): ClarificationPreview | undefined {
   if (question.status !== 'answered') return undefined;
+  if (
+    question.selectedOption &&
+    isDirectEntryOption({ label: question.selectedOption, value: question.selectedOption })
+  ) {
+    return undefined;
+  }
   const matches = question.options.filter((opt) => opt.value === question.selectedOption);
   if (matches.length !== 1) return undefined;
   const opt = matches[0];

@@ -138,15 +138,38 @@ export function useAiConnectionState({
 
   const setProviderVisibleModels = useCallback((providerId: string, nextModels: string[]) => {
     const current = llmConfigRef.current;
+    const uniqueNext = Array.from(new Set(nextModels.map((model) => model.trim()).filter(Boolean)));
     const resetModel =
-      current.provider === providerId && current.model && !nextModels.includes(current.model);
+      current.provider === providerId && current.model && !uniqueNext.includes(current.model);
+    // 직접 추가 목록도 함께 정리해, 사용자가 해제한 모델이 다시 나타나지 않게 한다.
+    const nextCustom = (current.customModels?.[providerId] || []).filter((model) => uniqueNext.includes(model));
     setLlmConfigRef.current({
       ...current,
       ...(resetModel ? { model: '' } : {}),
       visibleModels: {
         ...(current.visibleModels || {}),
-        [providerId]: Array.from(new Set(nextModels)),
+        [providerId]: uniqueNext,
       },
+      customModels: {
+        ...(current.customModels || {}),
+        [providerId]: nextCustom,
+      },
+      visibleModelModes: { ...(current.visibleModelModes || {}), [providerId]: 'manual' },
+    });
+  }, []);
+
+  /** 직접 입력한 모델명을 표시 목록과 별도 보존 목록에 함께 추가한다. */
+  const addProviderCustomModel = useCallback((providerId: string, model: string) => {
+    const trimmed = model.trim();
+    if (!trimmed) return;
+    const current = llmConfigRef.current;
+    const currentVisible = current.visibleModels?.[providerId] || [];
+    const nextVisible = Array.from(new Set([...currentVisible, trimmed]));
+    const nextCustom = Array.from(new Set([...(current.customModels?.[providerId] || []), trimmed]));
+    setLlmConfigRef.current({
+      ...current,
+      visibleModels: { ...(current.visibleModels || {}), [providerId]: nextVisible },
+      customModels: { ...(current.customModels || {}), [providerId]: nextCustom },
       visibleModelModes: { ...(current.visibleModelModes || {}), [providerId]: 'manual' },
     });
   }, []);
@@ -184,6 +207,7 @@ export function useAiConnectionState({
     refreshProvidersWithState,
     connectCodex,
     setProviderVisibleModels,
+    addProviderCustomModel,
   };
 }
 

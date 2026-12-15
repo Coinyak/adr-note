@@ -133,6 +133,33 @@ function planChatContextFromStructuredState(
   return null;
 }
 
+/** 문장에 흔히 섞이는 영단어를 약물명으로 오인하지 않기 위한 최소 목록. */
+const LATIN_NON_DRUG_WORDS = new Set([
+  'the', 'this', 'that', 'these', 'those', 'and', 'but', 'for', 'from', 'with', 'without',
+  'summary', 'please', 'report', 'patient', 'data', 'result', 'results', 'question', 'answer',
+  'note', 'notes', 'test', 'tests', 'drug', 'drugs', 'dose', 'doses', 'hello', 'hi', 'okay',
+  'check', 'review', 'edit', 'detail', 'details', 'opinion', 'meddra', 'adverse', 'reaction',
+  'reactions', 'case', 'clinical', 'history', 'today', 'yesterday', 'yes', 'no', 'good', 'bad',
+  'certain', 'probable', 'possible', 'unlikely', 'conditional', 'unassessable', 'naranjo',
+  'who', 'umc', 'ctcae', 'sae', 'llt', 'pt', 'kpic', 'emr', 'adr', 'json', 'ai',
+]);
+
+const LATIN_DRUG_SUFFIX_RE =
+  /(?:mab|nib|mycin|micin|cillin|cycline|prazole|tidine|sartan|pril|olol|dipine|statin|azepam|azolam|oxetine|triptan|gliptin|gliflozin|parin|vir|platin|rubicin|taxel|salazine|sulfone)$/i;
+
+function isLikelyLatinDrug(value: string): boolean {
+  const token = value.trim();
+  if (token.length < 3 || token.length > 40) return false;
+  const words = token.split(/\s+/);
+  if (words.length > 3) return false;
+  const head = words[0];
+  if (LATIN_NON_DRUG_WORDS.has(head.toLowerCase())) return false;
+  if (LATIN_DRUG_SUFFIX_RE.test(head.replace(/[),.;\]]+$/, ''))) return true;
+  // 용량·횟수 단위가 붙거나 제품명처럼 대문자로 시작하는 단어만 후보로 본다.
+  if (/\d/.test(token) || /\b(?:mg|mcg|g|ml|iu|tab|cap|정|캡슐|주)\b/i.test(token)) return true;
+  return /^[A-Z][a-z]+(?:[A-Z][a-z]+)?$/.test(head);
+}
+
 function mentionedEntities(messages: ChatThread['messages'] = [], current: string): {
   drugs: string[];
   conditions: string[];
@@ -140,15 +167,18 @@ function mentionedEntities(messages: ChatThread['messages'] = [], current: strin
   const text = [current, ...messages.map((message) => message.text)].join('\n');
   const drugs = new Set<string>();
   const conditions = new Set<string>();
-  const drugPatterns = [
-    /(?:합성약|가상약|[A-Za-z][A-Za-z0-9-]{2,})\s*(?:[A-Z]|[0-9]+)?/g,
-    /(?:약물|약|성분)[:：]?\s*([가-힣A-Za-z0-9 -]{2,24})/g,
-  ];
-  for (const pattern of drugPatterns) {
-    for (const match of text.matchAll(pattern)) {
-      const value = (match[1] || match[0]).trim();
-      if (value.length >= 2 && value.length <= 40) drugs.add(value);
-    }
+  const pushDrug = (raw: string) => {
+    const value = raw.replace(/^[\s:：]+|[\s,.;:]+$/g, '').trim();
+    if (value.length >= 2 && value.length <= 40) drugs.add(value);
+  };
+  for (const match of text.matchAll(/(?:합성약|가상약)\s*([A-Za-z0-9-]{1,})/g)) {
+    pushDrug(`합성약 ${match[1].trim()}`.trim());
+  }
+  for (const match of text.matchAll(/(?:약물|성분|약)\s*[:：]\s*([가-힣A-Za-z0-9 -]{2,24})/g)) {
+    pushDrug(match[1]);
+  }
+  for (const match of text.matchAll(/\b([A-Za-z][A-Za-z0-9-]{2,})\b/g)) {
+    if (isLikelyLatinDrug(match[1])) pushDrug(match[1]);
   }
   const conditionPatterns = [
     /(?:신장기능|간기능|고혈압|저혈압|신부전|간부전|당뇨|천식|알레르기|기저질환|조건)[^.\n]{0,24}/g,

@@ -1,7 +1,7 @@
 import React from 'react';
 import type { AdrCase } from '../../types/adr';
 import { KAERS_OUTCOMES, KAERS_SAE_OPTS } from '../../constants/kaers';
-import { formatDateDigits, formatMeddraKoCode } from '../../utils/ruleEngine';
+import { formatDateInputValue, formatMeddraKoCode } from '../../utils/ruleEngine';
 import { isEndBeforeStart, isPlaceholderText, isValidDrugDate, isYearlessPartialDate } from '../../domain/adrUpdate';
 import { shortNaranjoScore, shortWhoLabel } from '../../domain/evalChecklist';
 import { NaranjoItemList, PairEvalGrid } from '../PairEvalDetail';
@@ -101,11 +101,11 @@ export const A4AdrTable: React.FC<A4AdrTableProps> = ({ curCase, onUpdateCase, p
                           aria-label={`이상반응 발현일 ${i + 1}`}
                           className={`date-mask-inp ${startInvalid ? 'date-invalid' : startPartial ? 'date-partial' : ''}`}
                           inputMode="numeric"
-                          maxLength={10}
+                          maxLength={14}
                           placeholder="YYYY-MM-DD"
                           value={r.startDate}
                           onChange={(e) => {
-                            const v = formatDateDigits(e.target.value);
+                            const v = formatDateInputValue(e.target.value, r.startDate);
                             onUpdateCase((p) => ({ ...p, adrRows: p.adrRows.map((x, idx) => (idx === i ? { ...x, startDate: v } : x)) }));
                           }}
                         />
@@ -120,11 +120,11 @@ export const A4AdrTable: React.FC<A4AdrTableProps> = ({ curCase, onUpdateCase, p
                           aria-label={`이상반응 종료일 ${i + 1}`}
                           className={`date-mask-inp ${endInvalid || rangeInvalid ? 'date-invalid' : endPartial ? 'date-partial' : ''}`}
                           inputMode="numeric"
-                          maxLength={10}
+                          maxLength={14}
                           placeholder=""
                           value={r.endDate}
                           onChange={(e) => {
-                            const v = formatDateDigits(e.target.value);
+                            const v = formatDateInputValue(e.target.value, r.endDate);
                             onUpdateCase((p) => ({ ...p, adrRows: p.adrRows.map((x, idx) => (idx === i ? { ...x, endDate: v } : x)) }));
                           }}
                         />

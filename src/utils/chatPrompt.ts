@@ -68,8 +68,16 @@ const CHAT_QUESTION_RE =
 const CLINICAL_TOPIC_RE =
   /(약|약물|의약품|부작용|이상반응|이상사례|ADR|용량|투여|상호작용|금기|MedDRA|KAERS|WHO|UMC|Naranjo|나란조|한국형|CTCAE|SAE|중대성|인과성|허가사항|문헌|증상|발현|간독성|아나필락시스|발진)/i;
 
+/** 이전 대화를 가리키거나 작업을 이어가라는 짧은 후속 지시. */
+const SHORT_FOLLOW_UP_RE =
+  /(?:그거|그건|그것|그\s*부분|그럼|그러면|아까|방금|직전|이전|마지막|다시|첫\s*번째|두\s*번째|세\s*번째|적용|반영|보여|빼|제외|넣어|고쳐|수정|요약|설명|봐\s*줘|해\s*줘|해줘)/;
+
 /** Decides how much report context the assistant should receive. */
-export function classifyChatIntent(text: string, attachments: string[] = []): ChatIntent {
+export function classifyChatIntent(
+  text: string,
+  attachments: string[] = [],
+  options: { hasHistory?: boolean } = {},
+): ChatIntent {
   const t = (text || '').trim();
   if (attachments.length > 0) return 'report';
   if (!t) return 'casual';
@@ -83,7 +91,16 @@ export function classifyChatIntent(text: string, attachments: string[] = []): Ch
   if (REPORT_ACTION_RE.test(t)) return 'report';
   if (CLINICAL_TOPIC_RE.test(t)) return 'question';
   if (t.length <= 20 && CASUAL_RE.test(t)) return 'casual';
-  return t.length <= 30 ? 'casual' : 'question';
+  // "그거 두 번째로 해줘"처럼 30자 이하 후속 지시를 인사말로 오인해
+  // 문서 맥락 없는 잡담 프롬프트로 보내지 않는다.
+  if (t.length <= 30 && SHORT_FOLLOW_UP_RE.test(t)) return 'question';
+  if (t.length <= 30) {
+    // 이전 대화 이력이 있는 스레드에서는 순수 인사·잡담이 아닌 짧은 후속 발화
+    // ("좀 더 자세히", "이어서", "영어로" 등)를 잡담 프롬프트로 보내지 않는다.
+    if (options.hasHistory) return CASUAL_RE.test(t) ? 'casual' : 'question';
+    return 'casual';
+  }
+  return 'question';
 }
 
 /**
@@ -205,6 +222,45 @@ const SHARED_PRESCRIPTION_FACT_RULES = [
   SHARED_PAST_HISTORY_RULE,
   SHARED_TIMING_RULE,
 ].join('\n');
+
+/** 문서에 저장된 최종 평가를 짧게 요약해 채팅·첨삭·리뷰가 같은 값을 참조하게 한다. */
+function buildLightEvalSummary(curCase: AdrCase): string {
+  const summary = curCase.evalSummary;
+  if (!summary) return '';
+  const pairs = summary.pairEvals || [];
+  const lines: string[] = [];
+  if (summary.who && summary.who !== '미평가') lines.push(`- WHO-UMC: ${summary.who}`);
+  if (summary.kor && summary.kor !== '미평가') lines.push(`- 한국형: ${summary.kor}`);
+  if (summary.naranjo && summary.naranjo !== '미평가') lines.push(`- Naranjo: ${summary.naranjo}`);
+  if (summary.ctcae?.trim()) lines.push(`- CTCAE·중대성: ${summary.ctcae.trim()}`);
+  if (summary.emrBox?.trim() && summary.emrBox.trim() !== '-') {
+    lines.push(`- EMR 라벨: ${summary.emrBox.trim()}`);
+  }
+  if (pairs.length > 0) {
+    lines.push(`- 쌍별 평가 ${pairs.length}쌍`);
+    for (const pair of pairs.slice(0, 3)) {
+      const pairLine = `${pair.drug || '의심약 미상'} — ${pair.term}: ${pair.who} · ${pair.naranjo} · ${pair.ctcae}`;
+      lines.push(`  · ${pairLine.length > 120 ? `${pairLine.slice(0, 119)}…` : pairLine}`);
+    }
+  }
+  const doubts = (summary.doubts || [])
+    .filter((doubt) => doubt.text.trim())
+    .sort((a, b) => Number(a.resolved) - Number(b.resolved));
+  if (doubts.length > 0) {
+    lines.push(`- 확인 필요 항목 ${doubts.length}건`);
+    for (const doubt of doubts.slice(0, 3)) {
+      const doubtText = doubt.text.trim();
+      const clipped = doubtText.length > 120 ? `${doubtText.slice(0, 119)}…` : doubtText;
+      lines.push(`  · ${doubt.resolved ? '[확인됨] ' : ''}${clipped}`);
+    }
+  }
+  if (lines.length === 0) return '';
+  return [
+    '[현재 확정 평가 요약 — 문맥 참고용]',
+    ...lines,
+    '- 새 근거가 없으면 위 최종 등급을 임의로 다른 값으로 바꾸지 않는다.',
+  ].join('\n');
+}
 
 export function buildReportSystemPrompt(params: {
   history: string;
@@ -346,6 +402,7 @@ export function buildReportSystemPrompt(params: {
     '투약 시작일이나 종료일이 연도와 월까지만 확인되면 YYYY-MM으로 기록하고 일을 추정하지 않는다.',
   ].join('\n');
 
+  const lightEvalSummary = buildLightEvalSummary(curCase);
   if (readOnly) {
     return [
       '너는 약물이상반응(ADR) 보고서 작성 도구 "ADR Note"에 들어 있는 임상약학 AI 도우미다.',
@@ -356,6 +413,7 @@ export function buildReportSystemPrompt(params: {
       '- 문서·표·환자 정보·검토의견·평가·규칙을 수정하거나 JSON 블록(`adr-update`)을 출력하지 않는다.',
       ruleApplicationBlock,
       refs ? `[참고자료]\n${refs}` : '',
+      lightEvalSummary,
       `[현재 보고서]\n${caseBlock}`,
       history ? `[최근 대화]\n${history}` : '',
     ].filter(Boolean).join('\n\n');
@@ -395,6 +453,7 @@ export function buildReportSystemPrompt(params: {
       activeTempRuleLines ? `[이번 보고서 임시 규칙]\n${activeTempRuleLines}` : '',
       refs ? `[참고자료]\n${refs}` : '',
       examples ? `[과거 작성 예시 — 문체만 참고]\n${examples}` : '',
+      lightEvalSummary,
       `[현재 보고서]\n${caseBlock}`,
       history ? `[최근 대화]\n${history}` : '',
     ].filter(Boolean).join('\n\n');
@@ -484,6 +543,7 @@ export function buildReportSystemPrompt(params: {
     temporalFactsBlock,
     derivedFactsBlock,
     reportStateBlock,
+    lightEvalSummary,
     `[현재 보고서]\n${caseBlock}`,
     history ? `[최근 대화]\n${history}` : '',
   ]

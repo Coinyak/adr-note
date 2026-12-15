@@ -134,6 +134,7 @@ export const App: React.FC = () => {
   const evaluationWorkSeq = useRef(0);
   const curCaseIdRef = useRef('');
   const [chatScope, setChatScope] = useState<ChatScope>('write');
+  const [pendingAskDoubt, setPendingAskDoubt] = useState<string | null>(null);
   const [patientSetTrigger, setPatientSetTrigger] = useState<HTMLButtonElement | null>(null);
   const [focusPatientAfterSet, setFocusPatientAfterSet] = useState(false);
   const { chatThreads, activeThreadId, activeThreadIdRef, chatThreadsRef, messages,
@@ -162,6 +163,16 @@ export const App: React.FC = () => {
   const [pendingSelectionContext, setPendingSelectionContext] = useState<import('./types/adr').ChatSelectionContext | null>(null);
 
   const composerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!pendingAskDoubt) return;
+    const composer = composerRef.current;
+    if (!composer) return;
+    composer.textContent = `"${pendingAskDoubt}" 확인해줘`;
+    composer.focus();
+    composer.dispatchEvent(new Event('input', { bubbles: true }));
+    setPendingAskDoubt(null);
+  }, [chatOpen, pendingAskDoubt]);
   const patientTableRef = useRef<HTMLTableElement>(null);
   const patientSetPanelRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -740,6 +751,7 @@ export const App: React.FC = () => {
       if (!question) return;
       if (reviewGate) cancelReviewGate();
       setChatOpen(true);
+      setChatScope('ask');
       void handleSendChat(
         `현재 보고서의 확인 질문에 대해 채팅에만 평가해 주세요. 질문: ${question.question}\n기록이 뒷받침하는 판단과 부족한 근거를 설명해 주세요.`,
         [], [], [], { choiceId: 'summary', clarificationJudgment: true },
@@ -1304,11 +1316,9 @@ export const App: React.FC = () => {
           }}
           onAskDoubt={(txt) => {
             setChatOpen(true);
-            if (composerRef.current) {
-              composerRef.current.innerText = `"${txt}" 확인해줘`;
-              composerRef.current.focus();
-              composerRef.current.dispatchEvent(new Event('input', { bubbles: true }));
-            }
+            // 판단 근거를 묻는 확인은 문서를 수정하지 않는 읽기 전용 질문으로 보낸다.
+            setChatScope('ask');
+            setPendingAskDoubt(txt);
           }}
           onToggleDoubt={(id) =>
             updateCurCase((p) => ({

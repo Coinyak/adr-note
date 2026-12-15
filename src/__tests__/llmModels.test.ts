@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { LlmConfig, ProviderStatus } from '../types/adr';
-import { getVisibleModelsForProvider, PROVIDER_GROUP_META } from '../utils/llmModels';
+import { getAllCandidateModelsForProvider, getUnavailableSavedModels, getVisibleModelsForProvider, PROVIDER_GROUP_META } from '../utils/llmModels';
 
 const provider: ProviderStatus = { id: 'codexCli', label: 'Codex', category: 'subscription_cli', detail: '', available: true, models: ['gpt-6.2-sol', 'gpt-7-future'] };
 const config: LlmConfig = { provider: 'codexCli', model: '', ollamaLocalUrl: '', ollamaCloudUrl: '', customBaseUrl: '', maskPhiForCloud: true };
@@ -29,6 +29,23 @@ describe('자동 모델 표시', () => {
     };
     expect(PROVIDER_GROUP_META.antigravityCli).toEqual({ company: 'Antigravity', badge: '구독' });
     expect(getVisibleModelsForProvider(agyProvider, { ...config, provider: 'antigravityCli', visibleModels: { antigravityCli: [] } })).toEqual(agyProvider.models);
+  });
+
+  test('직접 추가한 커스텀 모델은 서버 목록에 없어도 선택 목록에 유지한다', () => {
+    const ollama: ProviderStatus = {
+      id: 'ollamaLocal', label: 'Ollama', category: 'local', detail: '연결됨',
+      available: true, models: ['qwen3.5:4b'],
+    };
+    const withCustom: LlmConfig = {
+      ...config,
+      provider: 'ollamaLocal',
+      visibleModels: { ollamaLocal: ['my-private-model', 'qwen3.5:4b'] },
+      customModels: { ollamaLocal: ['my-private-model'] },
+      visibleModelModes: { ollamaLocal: 'manual' },
+    };
+    expect(getVisibleModelsForProvider(ollama, withCustom)).toEqual(['my-private-model', 'qwen3.5:4b']);
+    expect(getAllCandidateModelsForProvider(ollama, withCustom)).toContain('my-private-model');
+    expect(getUnavailableSavedModels(ollama, withCustom)).not.toContain('my-private-model');
   });
 
   test('실제 사용 가능한 모델 목록에 없는 저장 모델(예: gemma4:12b)은 표시 목록에서 제외하고 404 오류를 식별한다', async () => {

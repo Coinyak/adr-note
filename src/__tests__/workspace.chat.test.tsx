@@ -91,19 +91,25 @@ test('새 보고서와 다른 보고서의 이전 대화는 AI 요청에 섞이�
       };
       await submit('첫 문서 비밀표식 ALPHA', 1);
       await submit('같은 문서 후속 질문', 2);
-      expect(send.mock.calls[1][0].systemPrompt).toContain('첫 문서 비밀표식 ALPHA');
+      expect(
+        `${send.mock.calls[1][0].systemPrompt}\n${JSON.stringify(send.mock.calls[1][0].messages ?? [])}`,
+      ).toContain('첫 문서 비밀표식 ALPHA');
 
       fireEvent.click(screen.getByRole('button', { name: '+ 새 보고서' }));
       expect(screen.queryByText('첫 문서 비밀표식 ALPHA')).not.toBeInTheDocument();
       await submit('두 번째 문서 질문', 3);
-      expect(send.mock.calls[2][0].systemPrompt).not.toContain('첫 문서 비밀표식 ALPHA');
+      expect(
+        `${send.mock.calls[2][0].systemPrompt}\n${JSON.stringify(send.mock.calls[2][0].messages ?? [])}`,
+      ).not.toContain('첫 문서 비밀표식 ALPHA');
       expect(send.mock.calls[2][0].userPrompt).not.toContain('첫 문서 비밀표식 ALPHA');
 
       fireEvent.click(screen.getByRole('button', { name: '이전 대화' }));
       fireEvent.click(within(screen.getByTestId('chat-history-popover')).getByText('첫 문서 비밀표식 ALPHA'));
       expect(screen.getByText('첫 문서 비밀표식 ALPHA')).toBeInTheDocument();
       await submit('다른 문서에서 보낸 질문', 4);
-      expect(send.mock.calls[3][0].systemPrompt).not.toContain('첫 문서 비밀표식 ALPHA');
+      expect(
+        `${send.mock.calls[3][0].systemPrompt}\n${JSON.stringify(send.mock.calls[3][0].messages ?? [])}`,
+      ).not.toContain('첫 문서 비밀표식 ALPHA');
       expect(send.mock.calls[3][0].userPrompt).not.toContain('첫 문서 비밀표식 ALPHA');
       expect(screen.queryByText('첫 문서 비밀표식 ALPHA')).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: '이전 대화' }));
@@ -129,7 +135,9 @@ test('기존에 저장된 문서로 이동해도 이전 문서의 대화가 전�
       (container.querySelector('#chatInput') as HTMLDivElement).textContent = '둘째 사례의 질문';
       fireEvent.click(screen.getByRole('button', { name: '보내기' }));
       await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
-      expect(send.mock.calls[1][0].systemPrompt).not.toContain('첫 사례 대화 ALPHA');
+      expect(
+        `${send.mock.calls[1][0].systemPrompt}\n${JSON.stringify(send.mock.calls[1][0].messages ?? [])}`,
+      ).not.toContain('첫 사례 대화 ALPHA');
     } finally { send.mockRestore(); }
   });
 
@@ -1822,5 +1830,85 @@ test('getCaseById 확인 이후 updater 실행 전 본문 편집이 발생하면
     } finally {
       send.mockRestore();
     }
+  });
+
+  test('수동 로컬 조회 칩 없이 임상 질문에 로컬 날짜 조회 결과를 자동 첨부한다', async () => {
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true, data: { reply: '날짜 조회를 참고해 답변했습니다.', providerUsed: 'test', phiMasked: false },
+    });
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+      const composerWrap = container.querySelector('.chat-composer-wrap') as HTMLElement;
+      expect(within(composerWrap).queryByRole('group', { name: '로컬 조회 첨부' })).not.toBeInTheDocument();
+      expect(within(composerWrap).queryByRole('button', { name: '빈칸' })).not.toBeInTheDocument();
+      expect(within(composerWrap).queryByRole('button', { name: '날짜' })).not.toBeInTheDocument();
+      expect(within(composerWrap).queryByRole('button', { name: 'MedDRA' })).not.toBeInTheDocument();
+      const composer = container.querySelector('#chatInput') as HTMLDivElement;
+      composer.textContent = '발현일이 투여 종료 후인데 인과성 확인해줘';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      expect(send.mock.calls[0][0].systemPrompt).toContain('[로컬 조회 · 날짜 확인]');
+      expect(await screen.findByText(/날짜 조회를 참고해 답변했습니다/)).toBeInTheDocument();
+    } finally {
+      send.mockRestore();
+    }
+  });
+
+  test('서버에서 사라진 stale 모델만 저장돼 있어도 라이브 모델 체크 해제가 정상 저장된다', async () => {
+    window.localStorage.setItem('adr_note_settings_v1', JSON.stringify({
+      onboardingDone: true,
+      llmConfig: {
+        provider: 'auto', model: '', ollamaLocalUrl: 'http://127.0.0.1:11434',
+        ollamaCloudUrl: 'https://ollama.com', customBaseUrl: '', maskPhiForCloud: true,
+        confirmPhiBeforeSend: false, enabledProviders: ['ollamaLocal'],
+        visibleModels: { ollamaLocal: ['stale-model:7b'] },
+        visibleModelModes: { ollamaLocal: 'manual' }, reasoningEffort: 'auto',
+      },
+    }));
+    await act(async () => { render(<App />); });
+    openNewBlankInEditor();
+    const trigger = await screen.findByRole('button', { name: '모델 선택 열기' });
+    await waitFor(() => expect(trigger.textContent).toContain('Ollama'));
+    fireEvent.click(trigger);
+    await act(async () => {
+      fireEvent.click(within(screen.getByTestId('llm-model-popover')).getByRole('button', { name: '모델 관리…' }));
+    });
+    const visibilityCard = await screen.findByTestId('model-visibility-card');
+    expect(within(visibilityCard).getByText(/stale-model:7b.*서버 미확인/)).toBeInTheDocument();
+    const qwen = within(visibilityCard).getByLabelText('qwen3.5:4b') as HTMLInputElement;
+    const gemma = within(visibilityCard).getByLabelText('gemma4:12b') as HTMLInputElement;
+    expect(qwen.checked).toBe(true);
+    expect(gemma.checked).toBe(true);
+
+    await act(async () => { fireEvent.click(qwen); });
+
+    await waitFor(() => {
+      const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
+      expect(saved.llmConfig.visibleModels.ollamaLocal).toEqual(['gemma4:12b']);
+      expect(saved.llmConfig.visibleModelModes.ollamaLocal).toBe('manual');
+    });
+    expect((within(visibilityCard).getByLabelText('qwen3.5:4b') as HTMLInputElement).checked).toBe(false);
+    expect((within(visibilityCard).getByLabelText('gemma4:12b') as HTMLInputElement).checked).toBe(true);
+  });
+
+  test('챗봇에 질문은 읽기 전용 질문 모드로 전환한다', async () => {
+    const { container } = render(<App />);
+    await waitFor(() => expect(screen.getByTestId('home-library')).toBeInTheDocument());
+    loadSamplesAndOpenFirstFromHome();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+    });
+    const rightPanel = screen.getByRole('complementary', { name: 'AI 도우미' }).parentElement!
+      .querySelector('.right-panel') as HTMLElement | null;
+    const panel = rightPanel ?? document.body;
+    const doubtButton = await waitFor(() => within(panel).getAllByRole('button', { name: '챗봇에 질문' })[0]);
+    fireEvent.click(doubtButton);
+    const askButton = screen.getByRole('button', { name: '질문' });
+    expect(askButton).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() =>
+      expect(container.querySelector('#chatInput')?.textContent || '').toContain('확인해줘'),
+    );
   });
 });

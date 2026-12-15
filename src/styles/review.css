@@ -429,3 +429,11 @@
 .composer-context-summary summary,
 .composer-context-summary > span { padding: 2px 6px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-sub); cursor: pointer; }
 .composer-context-summary p { margin: 4px 0 0; max-height: 140px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 채팅 입력창: 1줄 맥락 요약 */
+.composer-context-summary { display: block; padding: 4px 10px 6px; border-bottom: 0; }
+.composer-context-summary > span.composer-context-line {
+  display: block; max-width: 100%; padding: 0; border: 0; border-radius: 0;
+  background: transparent; cursor: default;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.composer-context-summary details { margin-top: 3px; }

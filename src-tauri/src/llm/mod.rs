@@ -141,12 +141,23 @@ pub(super) fn is_ollama_vision_model(model: &str) -> bool {
         && !name.starts_with("gemma3:270m")
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LlmChatMessage {
+    pub role: String,
+    pub content: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LlmChatRequest {
     pub config: LlmConfig,
     pub system_prompt: String,
     pub user_prompt: String,
+    /// 최근 대화 턴. API/Ollama에는 네이티브 messages[]로, CLI에는 경계에서
+    /// 하나의 프롬프트로 직렬화해 전달한다.
+    #[serde(default)]
+    pub messages: Vec<LlmChatMessage>,
     pub patient_names: Vec<String>,
     #[serde(default)]
     pub extra_mask_terms: Vec<String>,
@@ -975,6 +986,7 @@ mod tests {
             },
             system_prompt: "sys".into(),
             user_prompt: "usr".into(),
+            messages: vec![],
             patient_names: vec![],
             extra_mask_terms: vec![],
             structured_mask_terms: vec![],
@@ -1006,6 +1018,7 @@ mod tests {
             },
             system_prompt: "sys".into(),
             user_prompt: "usr".into(),
+            messages: vec![],
             patient_names: vec![],
             extra_mask_terms: vec![],
             structured_mask_terms: vec![],

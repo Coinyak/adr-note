@@ -1,15 +1,42 @@
 import type { AdrCase, TimelineEvent } from '../types/adr';
 import { isPlaceholderText } from '../utils/casePlaceholder';
-import { isValidIsoDate } from '../utils/dateValidation';
+import { isValidIsoDate, normalizeKoreanDateToIso } from '../utils/dateValidation';
 
 function parseIsoTimestamp(raw: string): number | null {
-  const m = (raw || '').trim().match(/^(\d{4}-\d{2}-\d{2})(?:\s+(\d{1,2}):(\d{2}))?/);
+  const source = (raw || '').trim();
+  const normalized = normalizeKoreanDateToIso(source) ?? source;
+  const m = normalized.match(/^(\d{4})-(\d{2})(?:-(\d{2}))?(?:\s+(\d{1,2}):(\d{2}))?/);
   if (!m) return null;
-  const date = m[1];
-  const hh = m[2] ? m[2].padStart(2, '0') : '00';
-  const mm = m[3] || '00';
+  // 월 단위 부분 날짜는 그 달 1일로 배치하되 표시 문자열은 원문을 유지한다.
+  const date = m[3] ? `${m[1]}-${m[2]}-${m[3]}` : `${m[1]}-${m[2]}-01`;
+  const hh = m[4] ? m[4].padStart(2, '0') : '00';
+  const mm = m[5] || '00';
   const ts = Date.parse(`${date}T${hh}:${mm}:00Z`);
   return Number.isFinite(ts) ? ts : null;
+}
+
+/**
+ * 타임라인 정렬 키는 `날짜_시각_역할_라벨` 형태다. ISO/한글 연도·월 날짜는
+ * 날짜·시각 순으로 비교하고, 연도를 알 수 없는 `6월` 같은 표기는 억지로
+ * 연도 사이에 끼워 넣지 않고 원래 순서를 유지한 채 뒤에 둔다.
+ */
+function compareTimelineSortKeys(a: string, b: string): number {
+  const split = (key: string) => {
+    const parts = key.split('_');
+    const date = parts[0] || '';
+    const clock = parts[1] || '';
+    const normalized = normalizeKoreanDateToIso(date);
+    const iso = normalized ?? (/^\d{4}(?:-\d{2}){0,2}$/.test(date) ? date : '');
+    return { iso, clock, sortable: Boolean(iso) };
+  };
+  const left = split(a);
+  const right = split(b);
+  if (left.sortable && right.sortable) {
+    if (left.iso !== right.iso) return left.iso < right.iso ? -1 : 1;
+    return left.clock.localeCompare(right.clock);
+  }
+  if (left.sortable !== right.sortable) return left.sortable ? -1 : 1;
+  return 0;
 }
 
 const SYMPTOM_TIMELINE_ALIASES: Array<[string[], string[]]> = [
@@ -349,7 +376,7 @@ export function buildTimelineFromCase(c: AdrCase): TimelineEvent[] {
     }
   }
 
-  raw.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+  raw.sort((a, b) => compareTimelineSortKeys(a.sortKey, b.sortKey));
   if (raw.length === 0) return c.timeline;
 
   const timestamps = raw

@@ -1,4 +1,4 @@
-use super::discovery::{detect_providers, fetch_antigravity_models, proofread_mcp_names, resolve_binary};
+use super::discovery::{detect_providers, fetch_antigravity_models, resolve_binary};
 use super::stream_progress::ApiFormat;
 use super::{
     antigravity_effort_suffix, antigravity_tier_model, build_antigravity_args_with_available,
@@ -273,6 +273,48 @@ pub(super) fn write_temp_images(images: &[String]) -> Result<(TempImageDir, Vec<
     Ok((guard, filenames))
 }
 
+/// 시스템·모든 대화 턴·현재 사용자 요청을 하나의 마스킹 토큰 집합으로 치환한다.
+/// 턴마다 따로 마스킹하면 `[MASK_1]`이 서로 다른 원문을 가리켜 복원이 틀어지므로,
+/// 고유 구분자로 합쳐 한 번에 마스킹한 뒤 다시 나눈다.
+fn mask_chat_parts(
+    system: &str,
+    history: &[super::LlmChatMessage],
+    user: &str,
+    names: &[&str],
+    extra: &[&str],
+    structured: &[crate::clinical::phi::StructuredPhiTerm],
+) -> (String, Vec<super::LlmChatMessage>, String, std::collections::HashMap<String, String>) {
+    let separator = format!("\n\u{1e}ADR_NOTE_TURN_{}\u{1e}\n", uuid::Uuid::new_v4().simple());
+    let mut parts: Vec<String> = Vec::with_capacity(history.len() + 2);
+    parts.push(system.to_string());
+    parts.extend(history.iter().map(|message| message.content.clone()));
+    parts.push(user.to_string());
+    let masked = mask_phi_with_terms(&parts.join(&separator), names, extra, structured);
+    let split: Vec<&str> = masked.masked_text.split(&separator).collect();
+    if split.len() == parts.len() {
+        let masked_system = split.first().copied().unwrap_or_default().to_string();
+        let masked_user = split.last().copied().unwrap_or_default().to_string();
+        let masked_history = history
+            .iter()
+            .enumerate()
+            .map(|(index, message)| super::LlmChatMessage {
+                role: message.role.clone(),
+                content: split.get(index + 1).copied().unwrap_or_default().to_string(),
+            })
+            .collect();
+        return (masked_system, masked_history, masked_user, masked.tokens);
+    }
+    // 구분자가 원문과 충돌한 드문 경우에는 턴을 포기하고 기존 단일 프롬프트로
+    // 마스킹한다. 원문이 그대로 전송되는 것보다 안전하다.
+    let combined = format!("{system}\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n{user}");
+    let masked = mask_phi_with_terms(&combined, names, extra, structured);
+    let (sys_part, usr_part) = masked
+        .masked_text
+        .split_once("\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n")
+        .unwrap_or(("", masked.masked_text.as_str()));
+    (sys_part.to_string(), Vec::new(), usr_part.to_string(), masked.tokens)
+}
+
 pub async fn send_llm_chat(
     req: LlmChatRequest,
     progress: Option<tauri::ipc::Channel<String>>,
@@ -308,22 +350,34 @@ pub async fn send_llm_chat(
     }
     let names_ref: Vec<&str> = req.patient_names.iter().map(String::as_str).collect();
     let extra_ref: Vec<&str> = req.extra_mask_terms.iter().map(String::as_str).collect();
-    const PROMPT_SPLIT: &str = "\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n";
-    let (mut masked_system, masked_user, mask_tokens) = if phi_active {
-        let combined = format!("{}{PROMPT_SPLIT}{}", req.system_prompt, req.user_prompt);
-        let masked = mask_phi_with_terms(
-            &combined,
+    // 모든 대화 턴을 같은 마스킹 토큰 집합으로 치환해 API·CLI 어느 경로로도
+    // 이전 턴의 환자 정보가 원문 그대로 나가지 않게 한다.
+    let history_input: Vec<super::LlmChatMessage> = req
+        .messages
+        .iter()
+        .filter(|message| {
+            let role = message.role.trim().to_ascii_lowercase();
+            (role == "user" || role == "assistant") && !message.content.trim().is_empty()
+        })
+        .take(40)
+        .cloned()
+        .collect();
+    let (mut masked_system, masked_history, masked_user, mask_tokens) = if phi_active {
+        mask_chat_parts(
+            &req.system_prompt,
+            &history_input,
+            &req.user_prompt,
             &names_ref,
             &extra_ref,
             &req.structured_mask_terms,
-        );
-        let (sys_part, usr_part) = masked
-            .masked_text
-            .split_once(PROMPT_SPLIT)
-            .unwrap_or(("", masked.masked_text.as_str()));
-        (sys_part.to_string(), usr_part.to_string(), masked.tokens)
+        )
     } else {
-        (req.system_prompt.clone(), req.user_prompt.clone(), Default::default())
+        (
+            req.system_prompt.clone(),
+            history_input.clone(),
+            req.user_prompt.clone(),
+            Default::default(),
+        )
     };
 
     let streaming = progress.is_some();
@@ -366,7 +420,23 @@ pub async fn send_llm_chat(
     } else {
         ""
     };
-    let full_prompt = format!("{masked_system}\n\n[사용자 요청]\n{masked_user}{cli_guard}");
+    let history_transcript = masked_history
+        .iter()
+        .map(|message| {
+            format!(
+                "{}: {}",
+                if message.role.eq_ignore_ascii_case("user") { "사용자" } else { "AI" },
+                message.content
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let history_block = if history_transcript.is_empty() {
+        String::new()
+    } else {
+        format!("\n\n[이전 대화]\n{history_transcript}")
+    };
+    let full_prompt = format!("{masked_system}{history_block}\n\n[사용자 요청]\n{masked_user}{cli_guard}");
 
     let resolved_model = if !req.config.model.trim().is_empty() {
         req.config.model.trim().to_string()
@@ -418,7 +488,8 @@ pub async fn send_llm_chat(
                 .map_err(str::to_owned)?;
         }
         if effective == ProviderKind::CodexCli && req.proofread {
-            let names = proofread_mcp_names(&bin).await?;
+            // `codex mcp list` 서브프로세스 없이 로컬 config.toml에서 읽은 이름을 쓴다.
+            let names = crate::codex_proofread::configured_codex_mcp_server_names();
             crate::codex_proofread::configure(&mut args, &req.config.reasoning_effort, &names)
                 .map_err(str::to_owned)?;
         }
@@ -578,14 +649,19 @@ pub async fn send_llm_chat(
                 let imgs: Vec<String> = req.images_base64.iter().map(|s| strip_data_url_prefix(s)).collect();
                 serde_json::json!({ "role": "user", "content": masked_user, "images": imgs })
             };
-            let body = build_ollama_request_body(
+            let ollama_options = ollama_local_options(
                 &effective,
                 &model,
+                full_prompt.chars().count(),
+            );
+            let body = build_ollama_request_body_with_history(
+                &model,
                 &masked_system,
+                &masked_history,
                 &user_msg,
                 streaming,
                 &req.config.reasoning_effort,
-                full_prompt.chars().count(),
+                ollama_options,
             );
             let mut builder = client.post(&endpoint).json(&body);
             if effective == ProviderKind::OllamaCloud {
@@ -631,9 +707,10 @@ pub async fn send_llm_chat(
                 }
                 serde_json::Value::Array(parts)
             };
-            let mut body_map = build_openai_request_body(
+            let mut body_map = build_openai_request_body_with_history(
                 &model,
                 &masked_system,
+                &masked_history,
                 &user_content,
                 &req.config.reasoning_effort,
                 streaming,
@@ -692,9 +769,10 @@ pub async fn send_llm_chat(
                 parts.push(serde_json::json!({ "type": "text", "text": masked_user }));
                 serde_json::Value::Array(parts)
             };
-            let body = build_anthropic_request_body(
+            let body = build_anthropic_request_body_with_history(
                 &model,
                 &masked_system,
+                &masked_history,
                 &user_content,
                 streaming,
                 &req.config.reasoning_effort,
@@ -739,8 +817,9 @@ pub async fn send_llm_chat(
             let resp = client
                 .post(&url)
                 .header("x-goog-api-key", key)
-                .json(&build_gemini_request_body(
+                .json(&build_gemini_request_body_with_history(
                     &masked_system,
+                    &masked_history,
                     parts,
                     &req.config.reasoning_effort,
                     &model,
@@ -777,12 +856,15 @@ pub async fn send_llm_chat(
 #[cfg(test)]
 mod tests {
     use super::{
-        anthropic_effort_beta_header, build_anthropic_request_body, build_gemini_request_body,
-        build_ollama_request_body, build_openai_request_body, choose_auto_provider,
-        gemini_thinking_config, ollama_local_options, openai_reasoning_effort,
+        anthropic_effort_beta_header, build_anthropic_request_body,
+        build_anthropic_request_body_with_history, build_gemini_request_body,
+        build_gemini_request_body_with_history, build_ollama_request_body,
+        build_ollama_request_body_with_history, build_openai_request_body,
+        build_openai_request_body_with_history, choose_auto_provider, gemini_thinking_config,
+        mask_chat_parts, ollama_local_options, openai_reasoning_effort,
         select_ollama_local_model, should_inject_stream_review_brief,
     };
-    use crate::llm::{ProviderKind, ProviderStatus};
+    use crate::llm::{LlmChatMessage, ProviderKind, ProviderStatus};
 
     #[test]
     fn raises_anthropic_max_tokens_and_maps_effort_only_for_supported_models() {
@@ -1021,6 +1103,97 @@ mod tests {
         );
         let sonnet55 = build_anthropic_request_body("claude-sonnet-5-5", "sys", &user, false, "high");
         assert_eq!(anthropic_effort_beta_header("claude-sonnet-5-5", &sonnet55), None);
+    }
+
+    #[test]
+    fn native_provider_bodies_include_history_and_keep_alignment() {
+        let history = vec![
+            LlmChatMessage { role: "user".into(), content: "첫 질문".into() },
+            LlmChatMessage { role: "assistant".into(), content: "첫 답변".into() },
+            LlmChatMessage { role: "user".into(), content: "후속 질문".into() },
+        ];
+        let openai = build_openai_request_body_with_history(
+            "gpt-6.2-sol",
+            "system",
+            &history,
+            &serde_json::json!("이번 요청"),
+            "auto",
+            false,
+        );
+        let messages = openai["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 5);
+        assert_eq!(messages[1]["content"], serde_json::json!("첫 질문"));
+        assert_eq!(messages[2]["content"], serde_json::json!("첫 답변"));
+        assert_eq!(messages[4]["content"], serde_json::json!("이번 요청"));
+
+        let ollama = build_ollama_request_body_with_history(
+            "gemma4:e4b",
+            "system",
+            &history,
+            &serde_json::json!({ "role": "user", "content": "이번 요청" }),
+            false,
+            "medium",
+            Some(serde_json::json!({ "num_ctx": 16_384 })),
+        );
+        assert_eq!(ollama["messages"].as_array().unwrap().len(), 5);
+
+        // Anthropic·Gemini는 user/model 교대가 필요하므로 마지막 user history를
+        // 현재 user 메시지와 합친다.
+        let anthropic = build_anthropic_request_body_with_history(
+            "claude-sonnet-5-5",
+            "system",
+            &history,
+            &serde_json::json!("이번 요청"),
+            false,
+            "auto",
+        );
+        let anthropic_messages = anthropic["messages"].as_array().unwrap();
+        assert_eq!(anthropic_messages.len(), 3);
+        assert_eq!(anthropic_messages[2]["role"], serde_json::json!("user"));
+        assert!(anthropic_messages[2]["content"].as_str().unwrap().contains("후속 질문"));
+        assert!(anthropic_messages[2]["content"].as_str().unwrap().contains("이번 요청"));
+
+        let gemini = build_gemini_request_body_with_history(
+            "system",
+            &history,
+            vec![serde_json::json!({ "text": "이번 요청" })],
+            "auto",
+            "gemini-4-hydrogen",
+        );
+        let contents = gemini["contents"].as_array().unwrap();
+        assert_eq!(contents.len(), 3);
+        assert_eq!(contents[1]["role"], serde_json::json!("model"));
+        assert_eq!(contents[2]["parts"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn masks_patient_identifiers_in_every_history_turn() {
+        let history = vec![
+            LlmChatMessage {
+                role: "user".into(),
+                content: "환자 박민수 등록번호 2405-8831".into(),
+            },
+            LlmChatMessage {
+                role: "assistant".into(),
+                content: "박민수님의 2405-8831 기록을 확인했습니다.".into(),
+            },
+        ];
+        let (system, masked_history, user, tokens) = mask_chat_parts(
+            "system",
+            &history,
+            "박민수 이번 요청",
+            &["박민수"],
+            &[],
+            &[],
+        );
+        assert!(!system.contains("박민수"));
+        assert_eq!(masked_history.len(), 2);
+        for turn in &masked_history {
+            assert!(!turn.content.contains("박민수"), "{}", turn.content);
+            assert!(!turn.content.contains("2405-8831"), "{}", turn.content);
+        }
+        assert!(!user.contains("박민수"));
+        assert!(!tokens.is_empty());
     }
 
     #[test]

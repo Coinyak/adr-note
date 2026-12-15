@@ -14,6 +14,11 @@ export const PROVIDER_GROUP_META: Record<Exclude<ProviderKind, 'auto'>, { compan
   customOpenAi: { company: '사내 API', badge: '커스텀' },
 };
 
+/** 사용자가 직접 입력해 추가한 모델 목록. 서버 감지 목록과 별도로 보존한다. */
+export function getCustomModelsForProvider(llmConfig: LlmConfig, providerId: string): string[] {
+  return Array.from(new Set((llmConfig.customModels?.[providerId] || []).map((model) => model.trim()).filter(Boolean)));
+}
+
 /** Returns user-selected visible models for a provider, intersecting with live available models when known. */
 export function getVisibleModelsForProvider(p: ProviderStatus, llmConfig: LlmConfig): string[] {
   const vm = llmConfig.visibleModels;
@@ -26,7 +31,9 @@ export function getVisibleModelsForProvider(p: ProviderStatus, llmConfig: LlmCon
     const selected = Array.from(new Set(vm[p.id] || []));
     if (selected.length && liveModels.length) {
       const liveSet = new Set(liveModels);
-      const validSelected = selected.filter((model) => liveSet.has(model));
+      // 직접 추가한 모델은 서버 감지 목록에 없어도 사용자가 고른 모델이므로 유지한다.
+      const custom = new Set(getCustomModelsForProvider(llmConfig, p.id));
+      const validSelected = selected.filter((model) => liveSet.has(model) || custom.has(model));
       return validSelected.length > 0 ? validSelected : liveModels;
     }
     return selected;
@@ -37,15 +44,17 @@ export function getVisibleModelsForProvider(p: ProviderStatus, llmConfig: LlmCon
 /** Returns all selectable/filterable model candidates for the provider in settings. */
 export function getAllCandidateModelsForProvider(p: ProviderStatus, llmConfig: LlmConfig): string[] {
   const saved = llmConfig.visibleModels?.[p.id] || [];
-  return Array.from(new Set([...(p.models || []), ...saved]));
+  const custom = getCustomModelsForProvider(llmConfig, p.id);
+  return Array.from(new Set([...(p.models || []), ...saved, ...custom]));
 }
 
 /** Returns saved visible models that no longer exist in the provider's live model list. */
 export function getUnavailableSavedModels(p: ProviderStatus, llmConfig: LlmConfig): string[] {
   if (!p.available || !p.models?.length) return [];
   const liveSet = new Set(p.models);
+  const custom = new Set(getCustomModelsForProvider(llmConfig, p.id));
   const saved = llmConfig.visibleModels?.[p.id] || [];
-  return Array.from(new Set(saved.filter((model) => !liveSet.has(model))));
+  return Array.from(new Set(saved.filter((model) => !liveSet.has(model) && !custom.has(model))));
 }
 
 /** True when an explicitly selected model is absent from the connected provider's live models. */

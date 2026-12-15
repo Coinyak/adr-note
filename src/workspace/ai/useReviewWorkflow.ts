@@ -169,6 +169,7 @@ export function useReviewWorkflow({
     skipAi?: boolean;
     controller?: AbortController;
     expectedThreadId?: string;
+    history?: string;
   }): Promise<ReviewRunResult> => {
     const requestedCaseId = curCase.id;
     const initial = getCaseById(requestedCaseId) || curCase;
@@ -380,7 +381,7 @@ export function useReviewWorkflow({
           opts?.userPrompt ||
           '현재 보고서 내용을 바탕으로 의심약/이상반응 표, 인과성 평가, 검토의견을 최종 리뷰해 주세요.';
         const sys = buildReportSystemPrompt({
-          history: '',
+          history: opts?.history?.trim() || '',
           scope: 'review',
           reportConfig: reviewConfigSnapshot,
           userRefs,

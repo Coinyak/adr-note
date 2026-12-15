@@ -49,7 +49,9 @@ it('removes model and saved direct-entry commands while retaining a saved answer
  const legacy = { ...question, options: [...question.options, {label:'직접 입력',value:'직접 입력'}], status:'answered' as const, selectedOption:'직접 입력' };
  const [restored] = normalizeClarificationQuestions([legacy]);
  expect(restored.options.map(x => x.value)).toEqual(['합성약 A','합성약 B']);
- expect(restored.selectedOption).toBe('직접 입력');
+ // '직접 입력'은 UI 동작이므로 저장 답변으로 복원하지 않고 다시 열어 둔다.
+ expect(restored.selectedOption).toBeUndefined();
+ expect(restored.status).toBe('open');
 });
 it('recognizes one exact target candidate without guessing ambiguous options', () => {
  const parse = (options: string[]) => parseAdrUpdateResponse('```adr-update\n' + JSON.stringify({questions:[{question:'의심약?',slot:'attribution',targetDrug:'합성약 A',options}]}) + '\n```');

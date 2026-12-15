@@ -1,5 +1,6 @@
 import type { AdrCase, KopsWarning, MetaField, ReportConfig } from '../types/adr';
 import { classifyChatIntent } from './chatPrompt';
+import { isYearlessPartialDate, parseKoreanDateValue } from './dateValidation';
 import { extractWhoKey, hasExplicitRecoveryEvidence } from '../domain/evalChecklist';
 
 export function formatDateDigits(raw: string): string {
@@ -7,6 +8,30 @@ export function formatDateDigits(raw: string): string {
   if (digits.length > 6) return `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6)}`;
   if (digits.length > 4) return `${digits.slice(0, 4)}-${digits.slice(4)}`;
   return digits;
+}
+
+/**
+ * A4 날짜 입력용 포맷터. `6월`, `2025년 6월` 같은 한글 부분 날짜는 그대로 보존하고,
+ * `2월 31일`처럼 달력에 없는 완성 날짜는 직전 값을 유지해 입력을 거부한다.
+ * 아직 조합 중인 `2025년 6`, `2월 3` 같은 중간 문자열은 버리지 않는다.
+ */
+export function formatDateInputValue(raw: string, previous = ''): string {
+  const original = raw ?? '';
+  const trimmed = original.trim();
+  if (!trimmed) return '';
+  const fullKorean = /^\d{4}\s*년\s*\d{1,2}\s*월(?:\s*(?:초|중순|말|\d{1,2}\s*일))?$/.test(trimmed);
+  const yearlessKorean = /^\d{1,2}\s*월(?:\s*(?:초|중순|말|\d{1,2}\s*일))?$/.test(trimmed);
+  if (fullKorean || yearlessKorean) {
+    return parseKoreanDateValue(trimmed) || isYearlessPartialDate(trimmed) ? trimmed : previous;
+  }
+  if (/[년월일]/.test(trimmed)) {
+    // 한글 날짜 조합 중간값은 허용하되 날짜에 쓰이지 않는 문자는 거부한다.
+    return /^[\d\s년월일초중순말]+$/.test(trimmed) ? trimmed : previous;
+  }
+  if (/^\d{1,2}[./-]\d{1,2}$/.test(trimmed)) {
+    return isYearlessPartialDate(trimmed) ? trimmed : previous;
+  }
+  return formatDateDigits(original);
 }
 
 export function formatMeddraKoCode(term: string, code?: string): string {

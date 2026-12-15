@@ -1,7 +1,7 @@
 import React from 'react';
 import type { AdrCase } from '../../types/adr';
 import { KAERS_DRUG_ACTIONS, kpicUrl } from '../../constants/kaers';
-import { formatDateDigits, formatMeddraKoCode } from '../../utils/ruleEngine';
+import { formatDateInputValue, formatMeddraKoCode } from '../../utils/ruleEngine';
 import { isEndBeforeStart, isPlaceholderText, isValidDrugDate, isYearlessPartialDate } from '../../domain/adrUpdate';
 import { WrappedCellInput, WrappedCellSelect } from './A4Inputs';
 interface A4ConcomTableProps {
@@ -126,11 +126,11 @@ export const A4ConcomTable: React.FC<A4ConcomTableProps> = ({ curCase, onUpdateC
                             aria-label={`병용약 시작일 ${i + 1}`}
                             className={`date-mask-inp ${startInvalid ? 'date-invalid' : startPartial ? 'date-partial' : ''}`}
                             inputMode="numeric"
-                            maxLength={10}
+                            maxLength={14}
                             placeholder="YYYY-MM-DD"
                             value={r.startDate}
                             onChange={(e) => {
-                              const v = formatDateDigits(e.target.value);
+                              const v = formatDateInputValue(e.target.value, r.startDate);
                               onUpdateCase((p) => ({ ...p, concomRows: p.concomRows.map((x, idx) => (idx === i ? { ...x, startDate: v } : x)) }));
                             }}
                           />
@@ -145,11 +145,11 @@ export const A4ConcomTable: React.FC<A4ConcomTableProps> = ({ curCase, onUpdateC
                             aria-label={`병용약 종료일 ${i + 1}`}
                             className={`date-mask-inp ${endInvalid || rangeInvalid ? 'date-invalid' : endPartial ? 'date-partial' : ''}`}
                             inputMode="numeric"
-                            maxLength={10}
+                            maxLength={14}
                             placeholder=""
                             value={r.endDate}
                             onChange={(e) => {
-                              const v = formatDateDigits(e.target.value);
+                              const v = formatDateInputValue(e.target.value, r.endDate);
                               onUpdateCase((p) => ({ ...p, concomRows: p.concomRows.map((x, idx) => (idx === i ? { ...x, endDate: v } : x)) }));
                             }}
                           />

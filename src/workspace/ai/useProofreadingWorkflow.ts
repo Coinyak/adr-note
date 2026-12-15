@@ -93,7 +93,7 @@ export function useProofreadingWorkflow({
   const runEditProofread = async (
     userPrompt?: string,
     parentSignal?: AbortSignal,
-    opts?: { expectedThreadId?: string; controller?: AbortController; snapshotOverride?: AdrCase },
+    opts?: { expectedThreadId?: string; controller?: AbortController; snapshotOverride?: AdrCase; history?: string },
   ): Promise<EditProofreadResult> => {
     if (!parentSignal && editBusy) {
       const msg = '맞춤법·임상 표현 첨삭을 이미 진행하고 있습니다.';
@@ -120,7 +120,7 @@ export function useProofreadingWorkflow({
     setEditStatusMsg('맞춤법·임상 표현 첨삭 제안을 생성하는 중입니다…');
     try {
       const sys = buildReportSystemPrompt({
-        history: '',
+        history: opts?.history?.trim() || '',
         scope: 'edit',
         reportConfig,
         userRefs,
