@@ -126,6 +126,8 @@ describe('KAERS constants & rule engine', () => {
     expect(kpicUrl('미등록신약')).toContain('nedrug.mfds.go.kr/searchDrug?itemName=');
     expect(formatMeddraKoCode('주입관련반응', '10051792')).toBe('주입관련반응(10051792)');
     expect(formatMeddraKoCode('주입관련반응(10051792)', '10051792')).toBe('주입관련반응(10051792)');
+    expect(formatMeddraKoCode('발진', '발진 (10037844)')).toBe('발진(10037844)');
+    expect(formatMeddraKoCode('가려움증', '발진 (10037844)')).toBe('가려움증 · 발진(10037844)');
   });
 
   test('formats YYYY-MM-DD numeric mask dates and extracts patient metadata', () => {

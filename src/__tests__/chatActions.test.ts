@@ -3,6 +3,7 @@ import { SAMPLE_CASES } from '../data/seedCases';
 import type { ChatMessage, CustomRule } from '../types/adr';
 import {
   buildAmbiguousChatChoice,
+  extractChatEmrCandidate,
   extractMeddraFollowupTerms,
   extractMeddraLookupTerms,
   hasExplicitEdgeQuestion,
@@ -16,6 +17,7 @@ import {
   resolveLocalChatAction,
   resolveMeddraFollowUp,
 } from '../domain/chatActions';
+import { resolveRuleRemainingScope } from '../workspace/ai/chatRuleCommand';
 import { meddraTopicForRequest } from '../domain/meddraChatBoundary';
 
 const rules: CustomRule[] = [
@@ -679,5 +681,14 @@ describe('채팅 로컬 조회·규칙 회귀', () => {
         expect.objectContaining({ targetAriaLabel: '의심약 재투여 여부 1' }),
       ]),
     );
+  });
+
+  test('빈 A4 EMR 첨삭 시 앞줄 명령어 문구를 제거하고, 3단계 복합 규칙의 초안 요청은 쓰기로 낮춘다', () => {
+    expect(
+      extractChatEmrCandidate('아래 EMR 내용으로 첨삭해줘.\n2026-08-10 가상항생제A정 500mg PO 복용 시작'),
+    ).toBe('2026-08-10 가상항생제A정 500mg PO 복용 시작');
+    expect(resolveRuleRemainingScope('초안 만들어줘', 'review')).toBe('write');
+    expect(resolveRuleRemainingScope('초안 만들고 검토해줘', 'review')).toBe('review');
+    expect(resolveRuleRemainingScope('리뷰해줘', 'review')).toBe('review');
   });
 });

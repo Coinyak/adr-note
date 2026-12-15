@@ -1,5 +1,9 @@
 import React from 'react';
 import type { AdrCase } from '../../types/adr';
+import { isPlaceholderText } from '../../domain/adrUpdate';
+import { formatMeddraKoCode } from '../../utils/ruleEngine';
+
+const normPairKey = (s: string) => s.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
 
 interface KaersModalProps {
   curCase: AdrCase;
@@ -8,7 +12,8 @@ interface KaersModalProps {
 }
 
 export const KaersModal: React.FC<KaersModalProps> = ({ curCase, onCopyText, onClose }) => {
-const patientTxt = curCase.meta.map((m) => `${m.k}: ${m.v}`).join(' / ') || `${curCase.patientName || '-'} / ${curCase.sexAge || '-'}`;
+        const metaTxt = curCase.meta.filter((m) => m.v.trim()).map((m) => `${m.k}: ${m.v}`).join(' / ');
+        const patientTxt = metaTxt || `${curCase.patientName || '-'} / ${curCase.sexAge || '-'}`;
         const drugTxt =
           [
             ...curCase.suspectRows.map((s) => `[의심약] ${s.drug} | 용량:${s.dose} 횟수:${s.freq} 간격:${s.interval} | ${s.startDate}~${s.endDate} | 조치:${s.action} | 재투여:${s.rechallenge}`),
@@ -16,9 +21,28 @@ const patientTxt = curCase.meta.map((m) => `${m.k}: ${m.v}`).join(' / ') || `${c
           ].join('\n') || '입력된 의약품 없음';
         const adrTxt =
           curCase.adrRows
-            .map((a) => `${a.term}${a.meddra ? `(${a.meddra})` : ''} | 발현:${a.startDate} 종료:${a.endDate} | 결과:${a.outcome || '미선택'} | 중대성:${a.sae} | 조치:${a.action}`)
+            .map((a) => `${formatMeddraKoCode(a.term, a.meddra)} | 발현:${a.startDate} 종료:${a.endDate} | 결과:${a.outcome || '미선택'} | 중대성:${a.sae} | 조치:${a.action}`)
             .join('\n') || '입력된 이상반응 없음';
-        const evalOpinionTxt = `WHO-UMC: ${curCase.evalSummary.who} / 한국형: ${curCase.evalSummary.kor} / Naranjo: ${curCase.evalSummary.naranjo}\n\n${curCase.opinion}`;
+        const activeAdrTerms = new Set(curCase.adrRows.map((r) => normPairKey(r.term)).filter((t) => t && !isPlaceholderText(t)));
+        const activeSuspectDrugs = new Set(curCase.suspectRows.map((r) => normPairKey(r.drug)).filter((d) => d && !isPlaceholderText(d)));
+        const validPairEvals = (curCase.evalSummary.pairEvals || []).filter((pe) => {
+          const termKey = normPairKey(pe.term || '');
+          const drugKey = normPairKey(pe.drug || '');
+          if (!termKey || !activeAdrTerms.has(termKey)) return false;
+          if (activeSuspectDrugs.size > 0) return Boolean(drugKey && activeSuspectDrugs.has(drugKey));
+          return !drugKey;
+        });
+        const ctcaePart = curCase.evalSummary.ctcae && curCase.evalSummary.ctcae !== '미평가' ? ` / CTCAE: ${curCase.evalSummary.ctcae}` : '';
+        const pairLines = validPairEvals
+          .map((pe) => {
+            const drugLabel = pe.drug?.trim() || '의심약 미지정';
+            const ctcaeCell = pe.ctcae ? ` / CTCAE ${pe.ctcae}` : '';
+            const aiNotice = pe.source === 'ai' ? ' / AI 추정·근거 확인 필요' : '';
+            const conflictNotice = pe.gradeConflict ? ` / ${pe.gradeConflict}` : '';
+            return `- ${drugLabel} — ${pe.term}: WHO-UMC ${pe.who} / 한국형 ${pe.kor} / Naranjo ${pe.naranjo}${ctcaeCell}${aiNotice}${conflictNotice}`;
+          })
+          .join('\n');
+        const evalOpinionTxt = `WHO-UMC: ${curCase.evalSummary.who} / 한국형: ${curCase.evalSummary.kor} / Naranjo: ${curCase.evalSummary.naranjo}${ctcaePart}${pairLines ? `\n${pairLines}` : ''}\n\n${curCase.opinion}`;
         const refsTxt = curCase.evidence.map((e) => `[${e.drug}] ${e.sourceLabel}: ${e.quote}`).join('\n') || '없음';
         const allText = [
           `[탭 1 · 기본정보] 제목: ${curCase.title || '-'} / 보고일: ${curCase.dateSort}`,

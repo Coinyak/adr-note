@@ -1,10 +1,26 @@
-import type { AdrCase, ChatMessage, ReportConfig } from '../../types/adr';
+import type { AdrCase, ChatMessage, ChatScope, ReportConfig } from '../../types/adr';
 import type { ChatRuleCommand } from '../../domain/chatActions';
 
 export interface ChatRuleCommandResult {
   activeReportConfig: ReportConfig;
   activeCaseReportRules: string[];
   remainingRequest?: string;
+}
+
+const DRAFT_ONLY_REMAINING_RE = /(?:초안|본문|보고서)\s*(?:을|를)?\s*(?:만들|작성|써|생성)/;
+const REVIEW_OR_EDIT_TERM_RE = /(?:리뷰|인과성|WHO|Naranjo|CTCAE|검토|평가|첨삭|교정|다듬)/i;
+
+/**
+ * When a composite rule command in Step 3 (`review` scope) ends with a pure draft-writing
+ * request ("...쓰고 초안 만들어줘"), run that remaining request as `write` so pre-review
+ * confirmation modals do not block generating the requested draft.
+ */
+export function resolveRuleRemainingScope(remainingRequest: string | undefined, currentScope: ChatScope): ChatScope {
+  if (!remainingRequest || currentScope !== 'review') return currentScope;
+  if (DRAFT_ONLY_REMAINING_RE.test(remainingRequest) && !REVIEW_OR_EDIT_TERM_RE.test(remainingRequest)) {
+    return 'write';
+  }
+  return currentScope;
 }
 
 /** Applies report-scoped or global rule commands and returns the live same-turn rule state. */
