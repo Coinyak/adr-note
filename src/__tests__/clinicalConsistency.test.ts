@@ -38,8 +38,20 @@ describe('임상 판정 일관성 가드', () => {
     expect(deriveClinicalFactsForPair(c, c.adrRows[0], c.suspectRows[0]).objectiveEvidence).toBe(false);
     const localEval = evaluateFactsLocalFallback(facts!, 'clinical', c);
     expect(localEval.who).toBe('Unassessable (평가불가)');
-    expect(localEval.naranjo).toBe('0점 (Doubtful)');
+    expect(localEval.kor).toBe('평가불가 (정보 부족)');
+    expect(localEval.naranjo).toBe('평가불가 (정보 부족)');
     expect(localEval.naranjo).not.toContain('Possible');
+    expect(localEval.naranjo).not.toContain('0점');
+
+    // 실제 부정 근거(투여 전 발현 등)는 정보 부족이 아니라 낮은 인과성 점수로 계산한다.
+    const negativeEval = evaluateFactsLocalFallback(
+      { ...facts!, temporalOk: false, dechallengeImproved: false },
+      'clinical',
+      c,
+    );
+    expect(negativeEval.who).toBe('Unlikely (가능성 적음)');
+    expect(negativeEval.kor).toMatch(/^-?\d+점 \(Unlikely\)$/);
+    expect(negativeEval.naranjo).toMatch(/^-?\d+점 \(Doubtful\)$/);
   });
 
   test('ANC<500·무과립구증 같은 객관적 근거가 있으면 비중대 행을 중대로 올린다', () => {
@@ -200,5 +212,47 @@ describe('임상 판정 일관성 가드', () => {
       adrRows: [{ term: '아나필락시스', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '사망', sae: '', action: '' }],
     });
     expect(reconcileOpinionSeverity('[중대한 이상사례] 합성약 A 투여 후 사망하였다.', fatalCase)).toContain('[중대한 이상사례]');
+  });
+
+  test('표의 최종 인과성(Unassessable · Naranjo 1점 등)과 검토의견의 상충 등급·점수를 일치시킨다', async () => {
+    const mod = await import('../domain/evalChecklist');
+    const reconcile = (mod as Record<string, unknown>).reconcileOpinionCausality as
+      | ((opinion: string, evalSummary: AdrCase['evalSummary']) => { opinion: string; warnings: string[] })
+      | undefined;
+    expect(typeof reconcile).toBe('function');
+
+    const conflictCase = caseWith({
+      evalSummary: {
+        ...createBlankCase().evalSummary,
+        who: 'Unassessable (평가불가)',
+        kor: '평가불가 (정보 부족)',
+        naranjo: '평가불가 (정보 부족)',
+      },
+    });
+    const r1 = reconcile!(
+      '시간적 관계가 불명확하나 WHO-UMC Possible로 판단되며 Naranjo 4점으로 평가됨.',
+      conflictCase.evalSummary,
+    );
+    expect(r1.opinion).toContain('Unassessable');
+    expect(r1.opinion).not.toMatch(/WHO-UMC\s*Possible/i);
+    expect(r1.opinion).toContain('평가불가');
+    expect(r1.opinion).not.toMatch(/Naranjo\s*4점/i);
+    expect(r1.warnings.length).toBeGreaterThan(0);
+
+    const scoreCase = caseWith({
+      evalSummary: {
+        ...createBlankCase().evalSummary,
+        who: 'Possible (가능함)',
+        kor: '3점 (Possible)',
+        naranjo: '1점 (Possible)',
+      },
+    });
+    const r2 = reconcile!(
+      'WHO-UMC Possible이며 Naranjo 4점(Possible)으로 평가하였다.',
+      scoreCase.evalSummary,
+    );
+    expect(r2.opinion).toContain('Naranjo 1점');
+    expect(r2.opinion).not.toContain('4점');
+    expect(r2.warnings.length).toBeGreaterThan(0);
   });
 });

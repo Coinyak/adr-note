@@ -16,6 +16,7 @@ import {
   resolveLocalChatAction,
   resolveMeddraFollowUp,
 } from '../domain/chatActions';
+import { meddraTopicForRequest } from '../domain/meddraChatBoundary';
 
 const rules: CustomRule[] = [
   { id: 'active-1', text: '검토의견은 존댓말로 쓴다.', enabled: true },
@@ -571,6 +572,11 @@ describe('MedDRA follow-up routing', () => {
     expect(resolveMeddraFollowUp('뭐래??', messages, { sameCase: true })).toBeNull();
     expect(resolveMeddraFollowUp('네', messages, { sameCase: true })).toBeNull();
     expect(resolveMeddraFollowUp('알겠어', messages, { sameCase: true })).toBeNull();
+    // 유사 용어 추천·대화형 후속 질문은 로컬 DB 리터럴 검색어로 흡수하지 않고 LLM 맥락으로 넘긴다.
+    expect(isMeddraFollowupRequest('비슷한거는 없어?')).toBe(false);
+    expect(resolveMeddraFollowUp('비슷한거는 없어?', messages, { sameCase: true })).toBeNull();
+    expect(resolveMeddraFollowUp('유사한 표현 추천해줘', messages, { sameCase: true })).toBeNull();
+    expect(meddraTopicForRequest('비슷한거는 없어?', { directTopic: false, recentMeddra: true })).toBe(true);
     // 새 형식(한글 (코드) | 영문)도 matched 기록으로 복원된다.
     expect(
       resolveMeddraFollowUp(
@@ -584,5 +590,33 @@ describe('MedDRA follow-up routing', () => {
         { sameCase: true },
       ),
     ).toMatchObject({ kind: 'explain', record: { outcome: 'matched' } });
+  });
+
+  test('offers explicit A4 adoption choice when proofreading is requested on an empty A4 with chat EMR text', async () => {
+    const mod = await import('../domain/chatActions');
+    const fn = (mod as Record<string, unknown>).buildEmptyA4ProofreadChoice as
+      | ((text: string, attachedTexts?: string[], attachmentLabels?: string[]) => {
+          question: string;
+          options: Array<{ id: string; label: string; request?: string }>;
+        } | null)
+      | undefined;
+    expect(typeof fn).toBe('function');
+    expect(fn!('첨삭해줘')).toBeNull();
+    expect(fn!('본문 첨삭해줘.')).toBeNull();
+
+    const emrPaste = [
+      '2026-11-01 합성약 A 100mg 투여 시작',
+      '2026-11-03 전신 발진 및 가려움 발생, BP 110/70, HR 82',
+      '투약 중단 후 증상 호전됨',
+      '위 EMR 내용 첨삭해줘.',
+    ].join('\n');
+    const prompt = fn!(emrPaste, [], []);
+    expect(prompt).not.toBeNull();
+    expect(prompt?.options.map((option) => option.id)).toEqual([
+      'adopt_emr_edit',
+      'adopt_emr_write',
+      'custom',
+    ]);
+    expect(prompt?.options[0].label).toContain('채팅 내용을 A4 초안으로 반영');
   });
 });

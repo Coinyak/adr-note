@@ -25,6 +25,7 @@ export function useChatThreads(caseId: string, persist: (threads: ChatThread[]) 
     attachmentLabels: string[];
     imagesBase64: string[];
     attachedTexts: string[];
+    emrCandidateText?: string;
   }>());
 
   const loadThreads = (threads: ChatThread[]) => {

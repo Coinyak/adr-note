@@ -14,7 +14,7 @@ export type ChatScope = 'ask' | 'write' | 'edit' | 'review';
 export type DocFont = 'gothic' | 'myeongjo' | 'nanum' | 'mono';
 export type ReasoningEffort = 'auto' | 'low' | 'medium' | 'high';
 
-export type ChatChoiceId = 'summary' | 'draft' | 'custom';
+export type ChatChoiceId = 'summary' | 'draft' | 'adopt_emr_edit' | 'adopt_emr_write' | 'custom';
 
 export interface ChatChoiceOption {
   id: ChatChoiceId;
@@ -140,6 +140,7 @@ export interface ChatSendOptions {
   editedMessageId?: string;
   choiceMessageId?: string;
   choiceId?: ChatChoiceId;
+  emrCandidateText?: string;
   structuredContext?: ChatStructuredContext;
 }
 

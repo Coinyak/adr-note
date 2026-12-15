@@ -49,6 +49,60 @@ export function buildAmbiguousChatChoice(text: string, attachmentLabels: string[
   };
 }
 
+const PURE_EDIT_COMMAND_LINE_RE =
+  /^(?:(?:이|위|아래|다음|해당)\s*)?(?:(?:EMR|emr|경과기록|내용|본문|자료|초안|문서|보고서)(?:을|를|도|만|좀)?\s*)?(?:첨삭|교정|다듬기|다듬어|검토)(?:\s*제안)?(?:\s*(?:만들어|생성해|실행해|진행해|해)\s*(?:줘|주세요|주십시오|줄래)?|\s*부탁(?:해|합니다))?[.\s!]*$/i;
+
+/**
+ * Extracts adoptable clinical/EMR source text from a chat message or attachments
+ * when the A4 editor is empty, ignoring bare proofreading command phrases.
+ */
+export function extractChatEmrCandidate(text: string, attachedTexts: string[] = []): string {
+  const cleanedAttached = attachedTexts.map((item) => item.trim()).filter(Boolean);
+  const rawLines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const filteredLines = rawLines.filter((line) => !PURE_EDIT_COMMAND_LINE_RE.test(line));
+  const bodyFromText = filteredLines.join('\n').trim();
+  const combined = [...cleanedAttached, ...(bodyFromText ? [bodyFromText] : [])].join('\n\n').trim();
+  if (!combined) return '';
+  if (cleanedAttached.length > 0) return combined;
+  if (PURE_EDIT_COMMAND_LINE_RE.test(combined)) return '';
+  if (looksLikeLongClinicalPaste(combined)) return combined;
+  return combined.length >= 20 ? combined : '';
+}
+
+/**
+ * When the A4 document is empty during proofreading scope and the user includes EMR/clinical text
+ * in chat, offers explicit options instead of failing with "empty document" or silently overwriting.
+ */
+export function buildEmptyA4ProofreadChoice(
+  text: string,
+  attachedTexts: string[] = [],
+  attachmentLabels: string[] = [],
+): ChatChoicePrompt | null {
+  const candidate = extractChatEmrCandidate(text, attachedTexts);
+  if (!candidate) return null;
+  return {
+    question: 'A4 본문이 비어 있습니다. 채팅에 입력한 내용을 어떻게 반영할까요?',
+    originalRequest: text.trim(),
+    attachmentLabels: [...attachmentLabels],
+    options: [
+      {
+        id: 'adopt_emr_edit',
+        label: '채팅 내용을 A4 초안으로 반영하고 첨삭',
+        request: '채팅에 입력한 내용을 A4 초안으로 반영하고 첨삭해줘.',
+      },
+      {
+        id: 'adopt_emr_write',
+        label: '채팅 내용으로 A4 보고서 초안 먼저 작성',
+        request: '채팅에 입력한 EMR 내용을 바탕으로 A4 보고서 초안을 작성해줘.',
+      },
+      { id: 'custom', label: '직접 입력' },
+    ],
+  };
+}
+
 /** Returns the exact conversation prefix a re-request is allowed to see. */
 export function messagesBeforeEditedRequest(messages: ChatMessage[], messageId: string): ChatMessage[] | null {
   const index = messages.findIndex((message) => message.id === messageId && message.sender === 'user');
@@ -1016,7 +1070,9 @@ const MEDDRA_FOLLOWUP_RECHECK_RE =
 const MEDDRA_FOLLOWUP_CASUAL_RE =
   /^(?:안녕|하이|헬로|hi|hello|hey|ㅎㅇ|네|넵|응|아니|아니요|오케이|ok|okay|ㅇㅋ|좋아|좋네|알겠어|알겠어요|알았어|맞아|맞아요|틀려|뭐래|잠깐|그냥|확인|조회|검색|찾아|다시|계속|ㅎㅎ|ㅋㅋ|ㄱㅅ)[?？!.~]*$/i;
 const MEDDRA_FOLLOWUP_CONVERSATIONAL_ENDING_RE =
-  /(?:해\s*줘|해요|합니다|할게|했어|했음|인데|거야|세요|군요|네요|잖아|라니까|보라고|라고|할래|줄래|볼래|나요|까요|어때|인가요|신가요)[?？!.]*$/;
+  /(?:해\s*줘|해요|합니다|할게|했어|했음|인데|거야|세요|군요|네요|잖아|라니까|보라고|라고|할래|줄래|볼래|나요|까요|어때|인가요|신가요|없어|없나|없지|있어|있나|인지|거든|같아|볼까|할까|줘요)[?？!.]*$/;
+const MEDDRA_FOLLOWUP_SIMILARITY_RE =
+  /(?:비슷한|유사한|가까운|대체할|대신할|관련된|추천|다른\s*(?:거|것|표현|용어|코드|후보)|없어|없나|없나요|없을까|있을까|있나요|뭐가\s*(?:있|좋|맞)|어울리|쓸\s*수\s*있)/;
 
 /**
  * 직전 MedDRA 조회를 이어받는 짧은 후속 질문에서 새 검색어만 뽑는다.
@@ -1066,6 +1122,7 @@ export function isMeddraFollowupRequest(text: string): boolean {
   if (MEDDRA_FOLLOWUP_REPLAY_RE.test(normalized)) return false;
   if (MEDDRA_FOLLOWUP_GENERAL_REQUEST_RE.test(normalized)) return false;
   if (MEDDRA_FOLLOWUP_TOPIC_CHANGE_RE.test(normalized)) return false;
+  if (MEDDRA_FOLLOWUP_SIMILARITY_RE.test(normalized)) return false;
   if (/^(?:이거|이것|그거|그것|저거|저것|이건|그건)\s*(?:는|은|이|가|좀|도)?\s*(?:뭐야|뭔가요|무엇인가요|어때)?\s*[?？]?$/.test(normalized)) {
     return false;
   }

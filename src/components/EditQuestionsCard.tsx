@@ -11,6 +11,7 @@ export const EditQuestionsCard: React.FC<{
   onAnswerEditQuestion?: (questionId: string, answerValue: string, option?: EditQuestionOption, source?: EditQuestionItem['answerSource'], quote?: string, selectedOptions?: string[]) => void;
   onRerunEditWithAnswers?: () => void;
   onApplyAnswer?: (id: string) => boolean | void;
+  appliedQuestionIds?: Set<string>;
   progress?: { current: number; total: number };
   bare?: boolean;
   dock?: boolean;
@@ -27,7 +28,7 @@ export const EditQuestionsCard: React.FC<{
   /** 같은 질문이 오른쪽 패널에 보이거나 본문을 편집할 때 카드를 접어 문서를 가리지 않는다. */
   forceCollapsed?: boolean;
   evidence?: AdrCase['evidence'];
-}> = ({ items, editBusy, onAnswerEditQuestion, onRerunEditWithAnswers, onApplyAnswer, progress, bare = false, dock = false, onNext, onPrevious, onComplete, onSubmitAnswers, submitLabel, submitBusy = false, showChoicesOnAnswer = false, collapsible = false, defaultCollapsed = false, resetCollapseKey, forceCollapsed = false, evidence }) => {
+}> = ({ items, editBusy, onAnswerEditQuestion, onRerunEditWithAnswers, onApplyAnswer, appliedQuestionIds, progress, bare = false, dock = false, onNext, onPrevious, onComplete, onSubmitAnswers, submitLabel, submitBusy = false, showChoicesOnAnswer = false, collapsible = false, defaultCollapsed = false, resetCollapseKey, forceCollapsed = false, evidence }) => {
   const [customDrafts, setCustomDrafts] = React.useState<Record<string, string>>({});
   const [multiDrafts, setMultiDrafts] = React.useState<Record<string, string[]>>({});
   // forceCollapsed는 기본 접힘 상태를 정하되, 사용자가 펼치면 그 선택을 존중한다.
@@ -50,9 +51,12 @@ export const EditQuestionsCard: React.FC<{
   const [customOpen, setCustomOpen] = React.useState<Record<string, boolean>>({});
   const [editing, setEditing] = React.useState<Record<string, boolean>>({});
   if (items.length === 0) return null;
+  const deferredCount = items.filter(q => q.status === 'deferred').length;
   const unresolvedCount = items.filter(q => q.status !== 'answered' && q.status !== 'unknown' && q.status !== 'not_applicable' && !(q.status === undefined && q.resolved)).length;
   const resolvedCount = items.length - unresolvedCount;
-  const summaryLabel = `확인 질문 ${items.length}건 (선택·응답 ${resolvedCount}/${items.length})`;
+  const summaryLabel = deferredCount > 0
+    ? `확인 질문 ${items.length}건 (선택·응답 ${resolvedCount}/${items.length} · 보류 ${deferredCount}건)`
+    : `확인 질문 ${items.length}건 (선택·응답 ${resolvedCount}/${items.length})`;
 
   const renderItem = (item: EditQuestionItem) => {
     const resolvedStatus = item.status === 'unknown' || item.status === 'not_applicable';
@@ -81,8 +85,23 @@ export const EditQuestionsCard: React.FC<{
       save(option.value, option);
       if (dock && !previewFor(option) && !option.focusTargetAriaLabel) onNext?.();
     };
+    const statusBadge = answered
+      ? '완료'
+      : item.status === 'deferred'
+        ? '보류'
+        : item.status === 'reopened'
+          ? '재확인'
+          : '미확인';
     const head = (
-      <div className="eq-q-head"><span className="eq-q">{item.question}</span>{progress && <span className="eq-progress">{progress.current}/{progress.total}</span>}</div>
+      <div className="eq-q-head">
+        <span className="eq-q">{item.question}</span>
+        {!dock && (
+          <span className={`eq-status-pill is-${answered ? 'done' : item.status || 'open'}`}>
+            {statusBadge}
+          </span>
+        )}
+        {progress && <span className="eq-progress">{progress.current}/{progress.total}</span>}
+      </div>
     );
     const body = (
       <>
@@ -101,7 +120,17 @@ export const EditQuestionsCard: React.FC<{
             <button type="submit" className="btn-xs" disabled={!draft.trim()}>저장</button>
           </form>}
         </>}
-        {answered && preview && <div className="eq-preview"><div>변경 전: {preview.before}</div><div>변경 후: {preview.after}</div>{!dock && <button type="button" className="btn-xs" onClick={() => onApplyAnswer?.(item.id)}>변경 적용</button>}</div>}
+        {answered && preview && (
+          <div className="eq-preview">
+            <div>변경 전: {preview.before}</div>
+            <div>변경 후: {preview.after}</div>
+            {appliedQuestionIds?.has(item.id) ? (
+              <span className="eq-applied-badge">반영됨</span>
+            ) : (
+              !dock && <button type="button" className="btn-xs" onClick={() => onApplyAnswer?.(item.id)}>변경 적용</button>
+            )}
+          </div>
+        )}
       </>
     );
     return { item, answered, preview, head, body };

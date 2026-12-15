@@ -2,7 +2,7 @@ import React from 'react';
 import type { AdrCase } from '../../types/adr';
 import { KAERS_DRUG_ACTIONS, KAERS_RECHALLENGE_OPTS, kpicUrl } from '../../constants/kaers';
 import { formatDateDigits, formatMeddraKoCode } from '../../utils/ruleEngine';
-import { isEndBeforeStart, isPlaceholderText, isValidDrugDate } from '../../domain/adrUpdate';
+import { isEndBeforeStart, isPlaceholderText, isValidDrugDate, isYearlessPartialDate } from '../../domain/adrUpdate';
 import { WrappedCellInput, WrappedCellSelect } from './A4Inputs';
 interface A4SuspectTableProps {
   curCase: AdrCase;
@@ -52,8 +52,10 @@ export const A4SuspectTable: React.FC<A4SuspectTableProps> = ({ curCase, onUpdat
                     <tr><td colSpan={10} style={{ color: 'var(--ink-muted)', textAlign: 'center' }}>없음</td></tr>
                   )}
                   {curCase.suspectRows.map((r, i) => {
-                    const startInvalid = r.startDate.trim().length > 0 && !isValidDrugDate(r.startDate);
-                    const endInvalid = r.endDate.trim().length > 0 && !isValidDrugDate(r.endDate);
+                    const startPartial = isYearlessPartialDate(r.startDate);
+                    const endPartial = isYearlessPartialDate(r.endDate);
+                    const startInvalid = r.startDate.trim().length > 0 && !isValidDrugDate(r.startDate) && !startPartial;
+                    const endInvalid = r.endDate.trim().length > 0 && !isValidDrugDate(r.endDate) && !endPartial;
                     const rangeInvalid = isEndBeforeStart(r.startDate, r.endDate);
                     const kpicTarget = !isPlaceholderText(r.kpicQuery || r.drug) ? (r.kpicQuery || r.drug).trim() : '';
                     return (
@@ -122,7 +124,7 @@ export const A4SuspectTable: React.FC<A4SuspectTableProps> = ({ curCase, onUpdat
                       <td data-label="시작일">
                         <input
                           aria-label={`의심약 시작일 ${i + 1}`}
-                          className={`date-mask-inp ${startInvalid ? 'date-invalid' : ''}`}
+                          className={`date-mask-inp ${startInvalid ? 'date-invalid' : startPartial ? 'date-partial' : ''}`}
                           inputMode="numeric"
                           maxLength={10}
                           placeholder="YYYY-MM-DD"
@@ -132,12 +134,16 @@ export const A4SuspectTable: React.FC<A4SuspectTableProps> = ({ curCase, onUpdat
                             onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.map((x, idx) => (idx === i ? { ...x, startDate: v } : x)) }));
                           }}
                         />
-                        {startInvalid && <div className="date-err-msg">날짜 오류</div>}
+                        {startInvalid ? (
+                          <div className="date-err-msg">날짜 오류</div>
+                        ) : startPartial ? (
+                          <div className="date-warn-msg">연도 확인 필요</div>
+                        ) : null}
                       </td>
                       <td data-label="종료일">
                         <input
                           aria-label={`의심약 종료일 ${i + 1}`}
-                          className={`date-mask-inp ${endInvalid || rangeInvalid ? 'date-invalid' : ''}`}
+                          className={`date-mask-inp ${endInvalid || rangeInvalid ? 'date-invalid' : endPartial ? 'date-partial' : ''}`}
                           inputMode="numeric"
                           maxLength={10}
                           placeholder=""
@@ -149,6 +155,8 @@ export const A4SuspectTable: React.FC<A4SuspectTableProps> = ({ curCase, onUpdat
                         />
                         {endInvalid ? (
                           <div className="date-err-msg">날짜 오류</div>
+                        ) : endPartial ? (
+                          <div className="date-warn-msg">연도 확인 필요</div>
                         ) : rangeInvalid ? (
                           <div className="date-err-msg">시작일 이전</div>
                         ) : null}

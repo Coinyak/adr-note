@@ -1,5 +1,6 @@
 import { isClarificationJudgmentRequest } from './domain/chatActions';
 import { loadCasesSafe, saveStyleRulesSafe } from './services/tauri/save';
+import { showMainWindow } from './services/tauri/core';
 import { EditQuestionsCard } from './components/EditQuestionsCard';
 import { applyClarificationPreview } from './workspace/clarificationApply';
 import { markClarificationNotApplicable, markClarificationUnknown, normalizeClarificationQuestions, setClarificationAnswer } from './workspace/clarification';
@@ -239,7 +240,10 @@ export const App: React.FC = () => {
         setWorkspaceLoaded(true);
       })
       .catch(() => {
-        if (!cancelled) probeInitialProviders(() => cancelled);
+        if (!cancelled) {
+          probeInitialProviders(() => cancelled);
+          setWorkspaceLoaded(true);
+        }
       });
     return () => {
       cancelled = true;
@@ -251,6 +255,12 @@ export const App: React.FC = () => {
     initializeWorkspaceRef.current = initializeWorkspace;
   });
   useEffect(() => initializeWorkspaceRef.current(), []);
+
+  useEffect(() => {
+    if (workspaceLoaded || !showPrismIntro) {
+      void showMainWindow();
+    }
+  }, [workspaceLoaded, showPrismIntro]);
 
   useEffect(() => {
     const onResize = () => {
@@ -761,6 +771,7 @@ export const App: React.FC = () => {
     const option = question?.status === 'answered' && selected.length === 1 ? selected[0] : undefined;
     const preview = option?.preview || (option?.replaceOrig && (!option.target || option.target === 'detail') ? { target: 'detail' as const, field: 'detail', before: option.replaceOrig, after: option.value } : option?.replaceOrig && (option.target === 'suspect' || option.target === 'concom' || option.target === 'adr') ? { target: option.target, field: option.target === 'adr' ? 'term' : 'drug', rowKey: option.replaceOrig, before: option.replaceOrig, after: option.value } : undefined);
     if (!preview || applyClarificationPreview(current, preview) === current) { showToast('변경할 위치가 달라졌거나 답변을 다시 확인해야 합니다.'); return false; }
+    createCheckpoint(current.id, 'ai_detail_apply', '확인 질문 변경 적용 전');
     updateCurCase(p => {
     const q = normalizeClarificationQuestions(p.editQuestionItems, p.editQuestions).find(item => item.id === id);
     const matching = q?.options.filter(item => item.value === q.selectedOption) || [];
@@ -1073,7 +1084,10 @@ export const App: React.FC = () => {
           workStatus={visibleMascotWork ? {
             activity: visibleMascotWork.activity,
             startedAt: visibleMascotWork.startedAt,
-            message: visibleMascotWork.activity === 'edit' ? editStatusMsg : undefined,
+            message:
+              visibleMascotWork.activity === 'edit'
+                ? editStatusMsg || visibleMascotWork.lines?.[visibleMascotWork.lines.length - 1]
+                : visibleMascotWork.lines?.[visibleMascotWork.lines.length - 1],
             model: visibleMascotWork.model,
             effort: visibleMascotWork.effort,
           } : undefined}
@@ -1393,6 +1407,7 @@ export const App: React.FC = () => {
 
       {view === 'home' && showPrismIntro && (
         <PrismIntro
+          readyToPlay={workspaceLoaded}
           onComplete={() => {
             setShowPrismIntro(false);
             if (pendingOnboardingAfterIntro) {

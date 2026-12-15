@@ -1439,6 +1439,81 @@ export function formatNaranjoSummary(items: CausalityChecklistItem[]): string {
   return `${total}점 (${grade})`;
 }
 
+export function isInsufficientCausalityFacts(facts: ClinicalFactsPayload): boolean {
+  return facts.temporalOk === null && facts.dechallengeImproved === null;
+}
+
+export function formatCausalityScaleSummary(score: number, grade: string): string {
+  const clean = (grade || '').trim();
+  if (!clean || clean === 'Unassessable' || clean === '평가불가') {
+    return '평가불가 (정보 부족)';
+  }
+  return `${score}점 (${clean})`;
+}
+
+/**
+ * 표·쌍별 계산에서 확정된 최종 인과성 등급/점수와 AI가 작성한 검토의견 내
+ * WHO-UMC·한국형·Naranjo 표기가 충돌하면 최종 평가표 값으로 동기화한다.
+ */
+export function reconcileOpinionCausality(
+  opinion: string,
+  evalSummary: AdrCase['evalSummary'],
+): { opinion: string; warnings: string[] } {
+  const original = (opinion || '').trim();
+  if (!original || !evalSummary.who || evalSummary.who === '미평가') {
+    return { opinion, warnings: [] };
+  }
+  const targetWho = shortWhoLabel(evalSummary.who);
+  const warnings: string[] = [];
+  let next = opinion;
+
+  if (targetWho) {
+    const whoMentionRe = /\b(WHO[-\s]?UMC)\s*(?:기준상?|등급|판정|:|은|는)?\s*['"‘“]?(Certain|Probable|Possible|Unlikely|Conditional|Unassessable)(?:\s*\([^)'"’”]+\))?['"’”]?/gi;
+    next = next.replace(whoMentionRe, (full, _prefix: string, foundGrade: string) => {
+      if (foundGrade.toLowerCase() === targetWho.toLowerCase()) return full;
+      warnings.push(`검토의견의 WHO-UMC(${foundGrade})가 최종 평가표(${targetWho})와 달라 일치시켰습니다.`);
+      const replacement = full.replace(new RegExp(foundGrade, 'i'), targetWho);
+      return replacement;
+    });
+  }
+
+  const targetKor = (evalSummary.kor || '').trim();
+  if (targetKor && targetKor !== '미평가') {
+    const targetKorScore = targetKor.match(/(-?\d+)\s*점/)?.[1];
+    const korMentionRe = /(한국형(?:\s*v?2\.0)?)\s*(?:체크(?:리스트)?|기준|점수|:)?\s*(-?\d+)\s*점(?:\s*\([^)]+\))?/gi;
+    next = next.replace(korMentionRe, (full, label: string, foundScore: string) => {
+      if (targetKor.includes('평가불가')) {
+        warnings.push(`검토의견의 한국형 점수(${foundScore}점)가 최종 평가표(${targetKor})와 달라 일치시켰습니다.`);
+        return `${label} ${targetKor}`;
+      }
+      if (targetKorScore !== undefined && foundScore !== targetKorScore) {
+        warnings.push(`검토의견의 한국형 점수(${foundScore}점)가 최종 평가표(${targetKor})와 달라 일치시켰습니다.`);
+        return `${label} ${targetKor}`;
+      }
+      return full;
+    });
+  }
+
+  const targetNaranjo = (evalSummary.naranjo || '').trim();
+  if (targetNaranjo && targetNaranjo !== '미평가') {
+    const targetNaranjoScore = targetNaranjo.match(/(-?\d+)\s*점/)?.[1];
+    const naranjoMentionRe = /(Naranjo|나란조)\s*(?:척도|알고리즘|점수|:)?\s*(-?\d+)\s*점(?:\s*\([^)]+\))?/gi;
+    next = next.replace(naranjoMentionRe, (full, label: string, foundScore: string) => {
+      if (targetNaranjo.includes('평가불가')) {
+        warnings.push(`검토의견의 Naranjo 점수(${foundScore}점)가 최종 평가표(${targetNaranjo})와 달라 일치시켰습니다.`);
+        return `${label} ${targetNaranjo}`;
+      }
+      if (targetNaranjoScore !== undefined && foundScore !== targetNaranjoScore) {
+        warnings.push(`검토의견의 Naranjo 점수(${foundScore}점)가 최종 평가표(${targetNaranjo})와 달라 일치시켰습니다.`);
+        return `${label} ${targetNaranjo}`;
+      }
+      return full;
+    });
+  }
+
+  return { opinion: next, warnings: Array.from(new Set(warnings)) };
+}
+
 /** "Possible (가능함)" → "Possible" 처럼 등급 표기를 짧게 줄인다. */
 export function shortWhoLabel(whoText: string): string {
   const key = extractWhoKey(whoText);
@@ -1451,8 +1526,9 @@ export function shortCtcaeLabel(ctcaeText: string): string {
   return m ? `G${m[1]}` : (ctcaeText || '').trim() || '미평가';
 }
 
-/** "4점 (Possible)" → "4점" */
+/** "4점 (Possible)" → "4점", "평가불가 (정보 부족)" → "평가불가" */
 export function shortNaranjoScore(naranjoText: string): string {
+  if ((naranjoText || '').includes('평가불가')) return '평가불가';
   const m = (naranjoText || '').match(/(-?\d+)\s*점/);
   return m ? `${m[1]}점` : (naranjoText || '미평가').trim();
 }
@@ -1471,8 +1547,15 @@ export function evaluateFactsLocalFallback(
   const previousNaranjo = existingLocked ? existingLocked.naranjoItems : curCase?.evalSummary.naranjoItems;
   const korItems = mergeLockedChecklistItems(buildDefaultKorItems(facts, curCase), previousKor);
   const naranjoItems = mergeLockedChecklistItems(buildDefaultNaranjoItems(facts, curCase), previousNaranjo);
-  const kor = formatKorSummary(korItems);
-  const naranjo = formatNaranjoSummary(naranjoItems);
+  const insufficient = isInsufficientCausalityFacts(facts);
+  const kor =
+    insufficient && !korItems.some((item) => item.locked)
+      ? '평가불가 (정보 부족)'
+      : formatKorSummary(korItems);
+  const naranjo =
+    insufficient && !naranjoItems.some((item) => item.locked)
+      ? '평가불가 (정보 부족)'
+      : formatNaranjoSummary(naranjoItems);
   const strictDowngrade = p === 'strict' && facts.delayedAfterStop;
   const who =
     facts.temporalOk === false

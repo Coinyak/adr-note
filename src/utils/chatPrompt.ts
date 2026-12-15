@@ -2,7 +2,7 @@ import type { AdrCase, ChatScope, PathBCase, ReasoningEffort, ReportConfig, User
 import { deriveSaeStatus } from '../constants/ctcaeGuideline';
 import { hasExplicitEdgeQuestion, isMeddraLookupRequest, looksLikeLongClinicalPaste } from '../domain/chatActions';
 import { buildDeterministicTemporalFacts } from './clinicalInvariants';
-import { deriveClinicalFacts, hasExplicitRecoveryEvidence } from '../domain/evalChecklist';
+import { deriveClinicalFacts, evaluateFactsLocalFallback, hasExplicitRecoveryEvidence } from '../domain/evalChecklist';
 import { getActiveEvaluationProfile } from './reportConfig';
 import { analyzeRuleApplicationPlan, buildRuleApplicationPrompt } from './ruleApplication';
 
@@ -243,7 +243,21 @@ export function buildReportSystemPrompt(params: {
     '- 질문은 각각 한 가지 확인 사항만 묻고 question과 options를 반드시 포함한다. 메타데이터만 있는 객체는 만들지 않는다. 응답 JSON 예시: { "questions": [{ "question": "의심약을 중단했나요?", "slot": "withdrawal", "purpose": "투여 조치", "targetDrug": "합성약 A", "targetAdr": "발진", "impact": "grade", "whyItMatters": "평가에 영향", "evidenceQuote": "합성약 A 투여 후 발진", "options": [{ "label": "중단함", "value": "중단함", "structuredValue": { "kind": "drug_action", "value": "stopped" } }] }] }. 질문이 없으면 반드시 questions: []를 반환한다.',
     '- 선택지는 label, value와 가능한 경우 structuredValue {kind,value}를 담는다. kind는 drug_action(continued|stopped|reduced), dechallenge 또는 rechallenge(yes|no), alternative_cause(disease|other_drug|procedure|other|none)이다. 본문·의견 변경 미리보기는 preview {target,field,before,after}, 표는 정확한 rowKey와 field를 포함한다. 명확한 적용 위치가 없으면 미리보기를 생략한다.',
   ].join('\n');
-  const answerBlock = confirmed.length ? `[현재 확인된 답변]\n${JSON.stringify(confirmed)}` : '';
+  const deferredQuestions = (params.confirmedAnswers ?? [])
+    .filter(q => q.status === 'deferred')
+    .map(q => ({
+      question: q.question,
+      status: '보류됨',
+      slot: q.slot,
+      targetDrug: q.targetDrug,
+      targetAdr: q.targetAdr,
+    }));
+  const answerBlock = [
+    confirmed.length ? `[현재 확인된 답변]\n${JSON.stringify(confirmed)}` : '',
+    deferredQuestions.length
+      ? `[보류된 확인 질문 — 동일 의미 질문 중복 생성 금지]\n${JSON.stringify(deferredQuestions)}`
+      : '',
+  ].filter(Boolean).join('\n\n');
   const opinionBlock = `[기존 검토의견 비교]\n${curCase.opinion.trim() || '(없음)'}`;
   const scopeLabel =
     scope === 'ask'
@@ -390,6 +404,9 @@ export function buildReportSystemPrompt(params: {
   const temporalFactsBlock =
     temporalFacts.length > 0 ? `[사전 계산된 시간관계 — 임의 역전 금지]\n${temporalFacts.join('\n')}` : '';
   const derivedFacts = scope === 'review' && !readOnly ? deriveClinicalFacts(curCase) : null;
+  const deterministicEval = derivedFacts
+    ? evaluateFactsLocalFallback(derivedFacts, policy ?? 'clinical', curCase)
+    : null;
   const describeDerived = (value: boolean | null) => (value === null ? '미상' : value ? '있음/확인됨' : '없음/확인 안 됨');
   const explicitNonSerious = deriveSaeStatus(curCase.adrRows) === 'non-serious';
   const saeFactText = derivedFacts
@@ -405,6 +422,11 @@ export function buildReportSystemPrompt(params: {
         `- 중단·감량 후 호전: ${describeDerived(derivedFacts.dechallengeImproved)}`,
         `- 본문·표의 회복 단서: ${hasExplicitRecoveryEvidence(curCase.detail) || curCase.adrRows.some((row) => row.outcome.trim() === '회복됨' || row.outcome.trim() === '회복중') ? '있음' : '없음'}`,
         `- 중대성 근거: ${saeFactText}`,
+        ...(deterministicEval
+          ? [
+              `- 규칙 엔진 기준 인과성 요약(검토의견·표 일치 필수): WHO-UMC ${deterministicEval.who} · 한국형 v2.0 ${deterministicEval.kor} · Naranjo ${deterministicEval.naranjo}`,
+            ]
+          : []),
       ].join('\n')
     : '';
   const hasDetailText = Boolean(curCase.detail.trim());

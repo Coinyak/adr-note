@@ -395,3 +395,49 @@ test('defaultCollapsed keeps full panel list collapsed with summary count until 
   expect(screen.getByRole('button', { name: '확인 질문 1건 (선택·응답 0/1) 펼치기' })).toHaveAttribute('aria-expanded', 'false');
   expect(screen.getByText('두 번째 확인 질문?')).not.toBeVisible();
 });
+
+test('appliedQuestionIds가 전달되면 미리보기 영역에 반영됨 배지를 표시한다', () => {
+  const qApplied: EditQuestionItem = {
+    ...question,
+    id: 'q_applied',
+    status: 'answered',
+    resolved: true,
+    selectedOption: '합성약 알파',
+    options: [
+      {
+        label: '합성약 알파',
+        value: '합성약 알파',
+        preview: { target: 'detail', field: 'detail', before: '약물 A', after: '합성약 알파' },
+      },
+    ],
+  };
+  render(
+    <EditQuestionsCard
+      items={[qApplied]}
+      appliedQuestionIds={new Set(['q_applied'])}
+      editBusy={false}
+      onAnswerEditQuestion={vi.fn()}
+      onApplyAnswer={vi.fn()}
+    />
+  );
+  expect(screen.getByText('반영됨')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '변경 적용' })).not.toBeInTheDocument();
+});
+
+test('확인 질문 목록에서 미확인·보류·완료 상태 배지를 명확히 구분한다', () => {
+  const openQ: EditQuestionItem = { ...question, id: 'q_open', question: '미확인 질문?', status: 'open', resolved: false };
+  const deferredQ: EditQuestionItem = { ...question, id: 'q_def', question: '보류한 질문?', status: 'deferred', resolved: false };
+  const doneQ: EditQuestionItem = { ...question, id: 'q_done', question: '완료한 질문?', status: 'answered', resolved: true, selectedOption: '중단함' };
+  render(
+    <EditQuestionsCard
+      items={[openQ, deferredQ, doneQ]}
+      collapsible
+      editBusy={false}
+      onAnswerEditQuestion={vi.fn()}
+    />
+  );
+  expect(screen.getByRole('button', { name: '확인 질문 3건 (선택·응답 1/3 · 보류 1건) 접기' })).toBeInTheDocument();
+  expect(screen.getByText('미확인')).toBeInTheDocument();
+  expect(screen.getByText('보류')).toBeInTheDocument();
+  expect(screen.getByText('완료')).toBeInTheDocument();
+});

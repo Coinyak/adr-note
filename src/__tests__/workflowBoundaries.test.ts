@@ -4,7 +4,7 @@ import { DEFAULT_WRITING_SETTINGS } from '../utils/a4Writing';
 import { buildAiProofreading, buildLocalProofreading } from '../workspace/proofreading';
 import { reviewOpenQuestions } from '../workspace/reviewSnapshot';
 import { captureReviewSnapshot, appliedClarificationAnswerIds, reconcileCaseClarifications } from '../workspace/reviewSnapshot';
-import { normalizeClarificationQuestions, setClarificationAnswer } from '../workspace/clarification';
+import { mergeClarificationQuestions, normalizeClarificationQuestions, setClarificationAnswer } from '../workspace/clarification';
 import { planChatHistory } from '../workspace/chatHistory';
 import { prepareChatReport } from '../workspace/chatReport';
 import { applyReviewResponse, prepareReviewedCase } from '../workspace/reviewResult';
@@ -569,4 +569,40 @@ test('reads relation-only absence as causality exclusion, not drug absence', () 
  };
  const deniedWithB = { ...denied, concomRows: [{ drug: '병용약 B' }] as typeof denied.concomRows };
  expect(reconcileCaseClarifications(denied, deniedWithB).editQuestionItems?.[0].status).toBe('reopened');
+});
+
+test('표현이 조금 다른 동일 의미 의심약 attribution 질문은 병합·정규화 시 중복 생성되지 않고 보류·답변 상태를 유지한다', () => {
+ const first = {
+  id: '',
+  question: '이 사례에서 주 의심약은 어느 약물인가요?',
+  slot: 'attribution',
+  targetAdr: '발진',
+  evidenceQuote: '합성약 A, 합성약 B 투여 후 발진',
+  status: 'deferred' as const,
+  resolved: false,
+  options: [
+   { label: '합성약 A', value: '합성약 A' },
+   { label: '합성약 B', value: '합성약 B' },
+  ],
+ };
+ const rephrased = {
+  id: '',
+  question: '발진의 원인 의심약을 선택해 주세요.',
+  slot: 'attribution',
+  targetAdr: '발진',
+  evidenceQuote: '발진 발생 전 투여 약물',
+  status: 'open' as const,
+  resolved: false,
+  options: [
+   { label: '합성약 B (200mg)', value: '합성약 B' },
+   { label: '합성약 A (100mg)', value: '합성약 A' },
+  ],
+ };
+ const merged = mergeClarificationQuestions([first], [rephrased]);
+ expect(merged).toHaveLength(1);
+ expect(merged[0].status).toBe('deferred');
+
+ const normalized = normalizeClarificationQuestions([first, rephrased]);
+ expect(normalized).toHaveLength(1);
+ expect(normalized[0].status).toBe('deferred');
 });

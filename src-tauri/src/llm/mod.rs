@@ -197,15 +197,22 @@ pub fn build_cli_args_with_options(
         ProviderKind::CodexCli => {
             let mut args = vec![
                 "exec".into(),
+                "--ephemeral".into(),
                 "--sandbox".into(),
                 "read-only".into(),
                 "--skip-git-repo-check".into(),
-                // 보고서 검토에는 셸·통합 실행 도구가 필요 없다. 이 도구가 명령을
-                // 실행하면 Windows에서 콘솔 창이 열릴 수 있으므로 모든 호출에서 끈다.
+                // 보고서 검토·채팅에는 셸·통합 실행·플러그인·앱·코드모드 호스트가 필요 없다.
+                // Windows에서 하위 콘솔 창이 뜨는 경로를 막기 위해 모든 호출에서 끈다.
                 "--disable".into(),
                 "shell_tool".into(),
                 "--disable".into(),
                 "unified_exec".into(),
+                "--disable".into(),
+                "apps".into(),
+                "--disable".into(),
+                "plugins".into(),
+                "--disable".into(),
+                "code_mode_host".into(),
             ];
             if !m.is_empty() {
                 args.push("-m".into());
@@ -691,8 +698,12 @@ mod tests {
         assert!(args.iter().any(|a| a.contains("tools")));
 
         let (_, codex_args) = build_cli_args(&ProviderKind::CodexCli, "hello").unwrap();
+        assert!(codex_args.iter().any(|a| a == "--ephemeral"));
         assert!(codex_args.windows(2).any(|w| w == ["--disable", "shell_tool"]));
         assert!(codex_args.windows(2).any(|w| w == ["--disable", "unified_exec"]));
+        assert!(codex_args.windows(2).any(|w| w == ["--disable", "apps"]));
+        assert!(codex_args.windows(2).any(|w| w == ["--disable", "plugins"]));
+        assert!(codex_args.windows(2).any(|w| w == ["--disable", "code_mode_host"]));
     }
 
     #[test]

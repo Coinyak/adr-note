@@ -22,6 +22,7 @@ export function shouldPlayPrismIntro({
 
 interface PrismIntroProps {
   onComplete: () => void;
+  readyToPlay?: boolean;
 }
 
 const CTRL = [
@@ -79,7 +80,7 @@ function tint(z: number, v = 0): string {
 /**
  * 앱 시작 시 종이 위 무지개 프리즘 잉크 궤적이 로고와 문서 화면으로 이어지는 오프닝.
  */
-export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
+export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete, readyToPlay = true }) => {
   const layerRef = useRef<HTMLDivElement | null>(null);
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -109,6 +110,11 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
       return;
     }
 
+    if (!readyToPlay) {
+      setReady(false);
+      return;
+    }
+
     let active = true;
     const abortController = new AbortController();
     animTimeRef.current = 0;
@@ -123,6 +129,7 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
     if (dock) dock.style.opacity = '0';
     if (stack) stack.style.opacity = '0';
     spot.style.opacity = '0';
+    const mascotImg = spot.firstElementChild as HTMLElement | null;
 
     const { PI, sin, cos, sqrt, abs, min, max, pow } = Math;
     const TAU = 2 * PI;
@@ -146,7 +153,7 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
     };
 
     const TEX_W = 256;
-    const TEX_H = 64;
+    const TEX_H = 96;
     const ribbonCanvas = document.createElement('canvas');
     ribbonCanvas.width = TEX_W;
     ribbonCanvas.height = TEX_H;
@@ -154,7 +161,8 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
     const ribbonTex = ribbonTexCtx ? ribbonCanvas : null;
     if (ribbonTexCtx) {
       const stops = [
-        [0, -0.1], [0.08, 0.36], [0.28, 0.45], [0.51, 0.78], [0.78, 0.02], [1, 0.64],
+        [0, -0.1], [0.03, 0.4], [0.07, 0.02], [0.19, 0.28], [0.4, 0.66],
+        [0.51, 0.79], [0.63, 0.29], [0.86, -0.04], [0.974, 0.22], [1, 0.66],
       ] as const;
       for (let col = 0; col < TEX_W; col += 1) {
         const s = col / (TEX_W - 1);
@@ -215,9 +223,9 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
     let travel = 0;
     let lastPt: { x: number; y: number; l: number } | undefined;
     for (const p of CTRL) {
-      for (let i = 0; i <= 170; i += 1) {
+      for (let i = 0; i <= 200; i += 1) {
         if (!i && raw.length) continue;
-        const u = i / 170;
+        const u = i / 200;
         const v = 1 - u;
         const d = (j: number) => v ** 3 * p[j] + 3 * v * v * u * p[j + 2] + 3 * v * u * u * p[j + 4] + u ** 3 * p[j + 6];
         const x = d(0);
@@ -228,7 +236,7 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
       }
     }
 
-    const N = 120;
+    const N = 280;
     let rawIdx = 1;
     const path = Array.from({ length: N + 1 }, (_, i) => {
       const s = i / N;
@@ -278,6 +286,11 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
     let canvasClearedAfterInk = false;
     let lastReveal = -1;
 
+    let lastDockOpacity = '';
+    let lastStackOpacity = '';
+    let lastStackTransform = '';
+    let lastSpotOpacity = '';
+
     const measureWord = () => {
       wordW = spot.offsetWidth || 320;
       wordH = spot.offsetHeight || 72;
@@ -287,7 +300,7 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
       width = window.innerWidth;
       height = window.innerHeight;
       scaleRatio = Math.min(width / 1440, height / 810);
-      px = Math.min(window.devicePixelRatio || 1, 1.25, 1440 / Math.max(1, width));
+      px = Math.min(window.devicePixelRatio || 1, 1.5, 1920 / Math.max(1, width));
       canvas.width = Math.round(width * px);
       canvas.height = Math.round(height * px);
       station = dock?.getBoundingClientRect();
@@ -316,7 +329,9 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
     const render = (t: number) => {
       if (!ctx) return;
       if (!stationRefreshed && t >= 1.75) {
-        station = dock?.getBoundingClientRect();
+        if (!station || station.width === 0) {
+          station = dock?.getBoundingClientRect();
+        }
         stationRefreshed = true;
       }
       if (t <= 1.90) {
@@ -349,23 +364,36 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
           const back = smooth(t, 0.02, 0.15) * (1 - smooth(t, 1.315, 1.582));
 
           const band = (z: number, alpha: number, thick: number, light: number, offset: number, phase: number, texture = 0) => {
+            const effectiveAlpha = alpha * back;
+            if (effectiveAlpha < 0.015) return;
             const calc = (p: (typeof points)[number]): [number, number] => {
               const q = z + sin(p.s * 13 - 3 * t + phase) * offset;
               const r = p.w * q + (texture ? sin(19 * p.s + phase - 2.3 * t) * texture * p.thick : 0);
               return [p.x + p.nx * r, p.y + p.ny * r];
             };
-            const step = light === 1 && thick > 0 ? 18 : 10;
-            ctx.globalAlpha = alpha * back;
+            const step = light === 1 && thick > 0 ? 12 : 8;
+            ctx.globalAlpha = effectiveAlpha;
             ctx.lineJoin = 'round';
             ctx.lineCap = 'round';
             for (let i = 0; i < points.length - 1; i += step) {
+              const end = min(i + step, points.length - 1);
               const p = points[i];
               const [x, y] = calc(p);
               ctx.beginPath();
               ctx.moveTo(x, y);
-              for (let j = i + 1; j <= min(i + step, points.length - 1); j += 1) {
-                const [nx, ny] = calc(points[j]);
-                ctx.lineTo(nx, ny);
+              if (end === i + 1) {
+                const [ex, ey] = calc(points[end]);
+                ctx.lineTo(ex, ey);
+              } else {
+                let [cx, cy] = calc(points[i + 1]);
+                for (let j = i + 1; j < end - 1; j += 1) {
+                  const [nx, ny] = calc(points[j + 1]);
+                  ctx.quadraticCurveTo(cx, cy, 0.5 * (cx + nx), 0.5 * (cy + ny));
+                  cx = nx;
+                  cy = ny;
+                }
+                const [ex, ey] = calc(points[end]);
+                ctx.quadraticCurveTo(cx, cy, ex, ey);
               }
               ctx.lineWidth = max(0.18, (thick > 0 ? thick : -thick * (0.88 + abs(p.w))) * (0.06 + 0.94 * sqrt(p.thick)));
               ctx.strokeStyle = light === 1 ? '#fff' : tintCached(p.s + 0.052 * z + 0.038 * sin(11 * p.s - 3 * t), light);
@@ -382,8 +410,8 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
             for (let i = 0; i < points.length - 1; i += 1) {
               const p = points[i];
               const q = points[i + 1];
-              const tx = (q.x - p.x) * 1.62;
-              const ty = (q.y - p.y) * 1.62;
+              const tx = (q.x - p.x) * 1.2;
+              const ty = (q.y - p.y) * 1.2;
               const avgW = 0.5 * (p.w + q.w);
               if (abs(avgW) < 0.08 || tx * tx + ty * ty < 0.01) continue;
               ctx.setTransform(
@@ -501,10 +529,13 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
         const scale1 = targetW / wordW;
         const x = mix(width * 0.5, targetLeft + targetW / 2, move);
         const y = mix(height * 0.5 + 12 * scaleRatio * (1 - enter), targetTop + targetH / 2, move);
-        spot.style.opacity = String(smooth(t, 1.35, 1.585) * (1 - smooth(t, 2.51, 2.62)));
+        const spotOpacity = String(smooth(t, 1.35, 1.585) * (1 - smooth(t, 2.51, 2.62)));
+        if (spotOpacity !== lastSpotOpacity) {
+          lastSpotOpacity = spotOpacity;
+          spot.style.opacity = spotOpacity;
+        }
         const scale = mix(0.92 + 0.08 * enter + 0.01 * sin(enter * PI), scale1, move);
         spot.style.transform = `translate3d(${x - wordW / 2}px,${y - wordH / 2}px,0) scale(${scale})`;
-        const mascotImg = spot.firstElementChild as HTMLElement | null;
         if (mascotImg) {
           mascotImg.style.transform = `rotate(${-13 * (1 - enter)}deg)`;
         }
@@ -516,10 +547,24 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
         if (backdrop) backdrop.style.opacity = String(1 - reveal);
       }
       if (t >= 2.035) {
-        if (dock) dock.style.opacity = String(smooth(t, 2.53, 2.63));
+        if (dock) {
+          const nextDockOpacity = String(smooth(t, 2.53, 2.63));
+          if (nextDockOpacity !== lastDockOpacity) {
+            lastDockOpacity = nextDockOpacity;
+            dock.style.opacity = nextDockOpacity;
+          }
+        }
         if (stack) {
-          stack.style.opacity = String(smooth(t, 2.04, 2.56));
-          stack.style.transform = `translate3d(${-22 * (1 - reveal)}px,0,0)`;
+          const nextStackOpacity = String(smooth(t, 2.04, 2.56));
+          if (nextStackOpacity !== lastStackOpacity) {
+            lastStackOpacity = nextStackOpacity;
+            stack.style.opacity = nextStackOpacity;
+          }
+          const nextStackTransform = `translate3d(${-22 * (1 - reveal)}px,0,0)`;
+          if (nextStackTransform !== lastStackTransform) {
+            lastStackTransform = nextStackTransform;
+            stack.style.transform = nextStackTransform;
+          }
         }
         if (t >= 2.08 && !leaf) {
           leaf = document.querySelector<HTMLElement>('.folio');
@@ -580,9 +625,9 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete }) => {
     });
 
     return cleanupAnimation;
-  }, []);
+  }, [readyToPlay]);
 
-  useAnimationFrame(running && ready, (dt) => {
+  useAnimationFrame(running && ready && readyToPlay, (dt) => {
     const dtSec = Math.min(Math.max(0, dt), 0.1);
     const nextT = animTimeRef.current + dtSec * PRISM_INTRO_TIME_SCALE;
     animTimeRef.current = nextT;

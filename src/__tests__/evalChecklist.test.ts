@@ -317,8 +317,13 @@ describe('합성 점수 경계와 조합 불변식', () => {
         const naranjo = tri(temporal, 2, -1) + (improved === true ? 1 : 0) + tri(rechallenge, 2, -1) + alternative;
         expect(result.korItems.reduce((sum, item) => sum + item.score, 0), label).toBe(kor);
         expect(result.naranjoItems.reduce((sum, item) => sum + item.score, 0), label).toBe(naranjo);
-        expect(result.kor, label).toBe(formatKorSummary(result.korItems));
-        expect(result.naranjo, label).toBe(formatNaranjoSummary(result.naranjoItems));
+        if (temporal === null && improved === null) {
+          expect(result.kor, label).toBe('평가불가 (정보 부족)');
+          expect(result.naranjo, label).toBe('평가불가 (정보 부족)');
+        } else {
+          expect(result.kor, label).toBe(formatKorSummary(result.korItems));
+          expect(result.naranjo, label).toBe(formatNaranjoSummary(result.naranjoItems));
+        }
       }
     }
   });

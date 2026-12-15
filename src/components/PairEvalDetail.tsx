@@ -16,12 +16,15 @@ export const PairEvalGrid: React.FC<{ pe: PairEval }> = ({ pe }) => (
 );
 
 /** Naranjo 문항별 점수를 펼쳐 보는 목록. */
-export const NaranjoItemList: React.FC<{ items?: CausalityChecklistItem[] }> = ({ items }) => {
+export const NaranjoItemList: React.FC<{ items?: CausalityChecklistItem[]; unassessable?: boolean }> = ({ items, unassessable }) => {
   if (!items?.length) return null;
   const total = items.reduce((sum, it) => sum + (it.score || 0), 0);
+  const summaryText = unassessable
+    ? 'Naranjo 문항별 참고 항목 (정보 부족 · 평가불가)'
+    : `Naranjo 문항별 점수 (총 ${total}점)`;
   return (
     <details className="pair-naranjo">
-      <summary>Naranjo 문항별 점수 (총 {total}점)</summary>
+      <summary>{summaryText}</summary>
       <ul className="naranjo-item-list">
         {items.map((it) => (
           <li key={it.label}>

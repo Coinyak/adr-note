@@ -11,6 +11,7 @@ import {
   enrichChecklistItems,
   evaluateFactsLocalFallback,
   extractWhoKey,
+  formatCausalityScaleSummary,
   mergeLockedChecklistItems,
 } from '../domain/evalChecklist';
 
@@ -83,10 +84,15 @@ function koreanGradeKey(kor: string): string {
   return match ? match[1].toLowerCase() : (kor || '').trim().toLowerCase();
 }
 
+function naranjoGradeKey(naranjo: string): string {
+  const match = (naranjo || '').match(/(Definite|Probable|Possible|Doubtful|Unassessable|평가불가)/i);
+  return match ? match[1].toLowerCase() : (naranjo || '').trim().toLowerCase();
+}
+
 /**
  * 상단 판정 카드는 대표값 하나만 보여 준다.
  * - 쌍이 하나면 그 쌍의 등급을 그대로 쓴다.
- * - 여러 쌍이어도 WHO-UMC·한국형 등급이 모두 같으면(만장일치) 대표 쌍을 쓴다.
+ * - 여러 쌍이어도 WHO-UMC·한국형·Naranjo 등급이 모두 같으면(만장일치) 대표 쌍을 쓴다.
  * - 등급이 섞여 있으면 null을 돌려 호출부가 선택한 기준 계산값을 유지하게 한다.
  */
 export function representativePairForPanel(pairs: PairEval[]): PairEval | null {
@@ -96,7 +102,8 @@ export function representativePairForPanel(pairs: PairEval[]): PairEval | null {
   if (whoKeys.some((key) => key === null)) return null;
   const uniformWho = new Set(whoKeys).size === 1;
   const uniformKor = new Set(pairs.map((pair) => koreanGradeKey(pair.kor))).size === 1;
-  return uniformWho && uniformKor ? representativePairEval(pairs) : null;
+  const uniformNaranjo = new Set(pairs.map((pair) => naranjoGradeKey(pair.naranjo))).size === 1;
+  return uniformWho && uniformKor && uniformNaranjo ? representativePairEval(pairs) : null;
 }
 
 export function drugNameMatches(name: string, query: string): boolean {
@@ -149,8 +156,8 @@ export async function buildPairEvalsForCase(
       const computed = remoteEval
         ? {
             who: remoteEval.whoGrade,
-            kor: `${remoteEval.korScore}점 (${remoteEval.korGrade})`,
-            naranjo: `${remoteEval.naranjoScore}점 (${remoteEval.naranjoGrade})`,
+            kor: formatCausalityScaleSummary(remoteEval.korScore, remoteEval.korGrade),
+            naranjo: formatCausalityScaleSummary(remoteEval.naranjoScore, remoteEval.naranjoGrade),
             ctcae: remoteEval.ctcaeSummary,
             korItems: remoteEval.korItems?.length
               ? enrichChecklistItems(remoteEval.korItems, 'kor')
@@ -165,7 +172,7 @@ export async function buildPairEvalsForCase(
         : evaluateFactsLocalFallback(facts, policy, sliceCase, existingLocked);
       // '미평가'는 AI가 값을 주지 않았다는 뜻이고, 전언·기록 미확인 사례(Unassessable)에서는
       // 이전 저장된 일반 등급을 재사용하지 않는다.
-      const unassessablePair = facts.temporalOk === null && facts.objectiveEvidence === false && extractWhoKey(computed.who) === 'Unassessable';
+      const unassessablePair = extractWhoKey(computed.who) === 'Unassessable';
       const aiWho = !unassessablePair && aiPair?.who && aiPair.who !== '미평가' ? aiPair.who : '';
       const aiKor = !unassessablePair && aiPair?.kor && aiPair.kor !== '미평가' ? aiPair.kor : '';
       const aiNaranjo = !unassessablePair && aiPair?.naranjo && aiPair.naranjo !== '미평가' ? aiPair.naranjo : '';
@@ -187,7 +194,7 @@ export async function buildPairEvalsForCase(
         ctcae: aiCtcae || computed.ctcae,
         sae: adr.sae,
         outcome: adr.outcome,
-        source: acceptedAiWho || acceptedAiKor || acceptedAiNaranjo || (!blockedUpgrade && aiCtcae) ? 'ai' : 'rule',
+        source: acceptedAiWho || acceptedAiKor || acceptedAiNaranjo || (!unassessablePair && !blockedUpgrade && aiCtcae) ? 'ai' : 'rule',
         ...(blockedUpgrade && upgradeGuard?.message ? { gradeConflict: upgradeGuard.message } : {}),
         korItems: acceptedAiKor ? (aiPair?.korItems?.length ? aiPair.korItems : undefined) : (!suspect ? undefined : computed.korItems),
         naranjoItems: acceptedAiNaranjo ? (aiPair?.naranjoItems?.length ? aiPair.naranjoItems : undefined) : (!suspect ? undefined : computed.naranjoItems),

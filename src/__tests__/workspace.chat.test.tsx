@@ -1779,4 +1779,48 @@ test('getCaseById 확인 이후 updater 실행 전 본문 편집이 발생하면
       send.mockRestore();
     }
   });
+
+  test('빈 A4 문서에서 첨삭까지 모드로 EMR 원문을 채팅에 입력하면 A4 반영 선택 카드를 제시하고 선택 시 첨삭을 실행한다', async () => {
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: {
+        reply: '```adr-update\n{"edits":[{"orig":"발진발생","sugg":"발진 발생","type":"spell","desc":"띄어쓰기"}]}\n```',
+        providerUsed: 'test',
+        phiMasked: false,
+      },
+    });
+    try {
+      const { container } = render(<App />);
+      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
+      openNewBlankInEditor();
+
+      fireEvent.click(screen.getByRole('button', { name: '실행' }));
+      fireEvent.click(screen.getByRole('button', { name: '첨삭까지' }));
+
+      const composer = container.querySelector('#chatInput') as HTMLDivElement;
+      composer.textContent = '본문 첨삭해줘';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      const chatPane = document.getElementById('chatPane') as HTMLElement;
+      await waitFor(() =>
+        expect(within(chatPane).getByText('첨삭할 본문이나 EMR 내용이 없습니다.')).toBeInTheDocument(),
+      );
+      expect(send).not.toHaveBeenCalled();
+
+      composer.textContent =
+        '2026-11-01 합성약 A 100mg 투여 시작\n2026-11-03 전신 발진발생, 투여 중단 후 호전됨\n첨삭해줘';
+      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+
+      const choiceCard = await screen.findByTestId('chat-choice-card');
+      expect(within(choiceCard).getByText('채팅 내용을 A4 초안으로 반영하고 첨삭')).toBeInTheDocument();
+      expect(send).not.toHaveBeenCalled();
+
+      fireEvent.click(within(choiceCard).getByRole('button', { name: '선택한 요청 보내기' }));
+
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      const detailEditor = container.querySelector('[data-asec="detail"]') as HTMLElement;
+      expect(detailEditor.textContent).toContain('발진발생');
+    } finally {
+      send.mockRestore();
+    }
+  });
 });

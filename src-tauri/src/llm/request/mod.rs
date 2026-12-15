@@ -412,6 +412,11 @@ pub async fn send_llm_chat(
             crate::managed_codex::select_local(resolve_binary(&bin_name)).await
         } else { resolve_binary(&bin_name) }
             .ok_or_else(|| format!("'{bin_name}' 구독 CLI가 설치되어 있지 않습니다. 터미널에서 로그인하거나 API/Ollama를 선택하세요."))?;
+        if effective == ProviderKind::CodexCli {
+            let local_mcps = crate::codex_proofread::configured_codex_mcp_server_names();
+            crate::codex_proofread::disable_configured_mcp_servers(&mut args, &local_mcps)
+                .map_err(str::to_owned)?;
+        }
         if effective == ProviderKind::CodexCli && req.proofread {
             let names = proofread_mcp_names(&bin).await?;
             crate::codex_proofread::configure(&mut args, &req.config.reasoning_effort, &names)

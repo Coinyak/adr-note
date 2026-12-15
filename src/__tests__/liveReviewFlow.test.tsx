@@ -123,3 +123,77 @@ test('기본 카드는 스크롤 없이 최신 활동만 2줄로 보여주고 �
   expect(completedDrawer).toHaveTextContent('OpenFDA (naproxen)');
   expect(completedDrawer).toHaveTextContent('표현을 점검하는 중');
 });
+
+test('외부 취소 경로(completedWork.status === cancelled)로 종료되어도 완료가 아닌 취소로 표시한다', () => {
+  const startedAt = Date.now() - 5000;
+  const { rerender } = render(
+    <LiveReviewFlow
+      activity={'draft' as MascotActivity}
+      activityLines={['AI 연결 · 첫 응답 대기']}
+      activityStartedAt={startedAt}
+      label="보고서 작업 중…"
+      cancelledActivity={undefined}
+      cancellationSerial={0}
+      latestMessage={undefined}
+      errorMessage={undefined}
+      contextKey="thread_external_cancel"
+    />,
+  );
+
+  rerender(
+    <LiveReviewFlow
+      activity={undefined}
+      activityLines={[]}
+      activityStartedAt={undefined}
+      completedWork={{
+        workId: 'w_cancel_1',
+        activity: 'draft',
+        lines: ['AI 연결 · 첫 응답 대기'],
+        seq: 1,
+        startedAt,
+        completedAt: Date.now(),
+        status: 'cancelled',
+        threadId: 'thread_external_cancel',
+      }}
+      label={undefined}
+      cancelledActivity={undefined}
+      cancellationSerial={0}
+      latestMessage={undefined}
+      errorMessage={undefined}
+      contextKey="thread_external_cancel"
+    />,
+  );
+
+  const region = screen.getByRole('region', { name: '최근 리뷰 흐름' });
+  expect(region).toHaveTextContent('취소');
+  expect(region).toHaveTextContent('사용자가 작업을 중단했습니다.');
+  expect(region).not.toHaveTextContent('보고서 작성 완료');
+});
+
+test('30초 이상 대기 시 현재 단계(첫 응답 대기 / 문헌 조회)의 원인을 함께 표시한다', () => {
+  const startedAt = Date.now() - 35_000;
+  const { rerender } = render(
+    <LiveReviewFlow
+      activity={'review' as MascotActivity}
+      activityLines={['AI 연결 · 첫 응답 대기']}
+      activityStartedAt={startedAt}
+      label="리뷰 중…"
+      contextKey="thread_wait_cause"
+    />,
+  );
+
+  const live = screen.getByRole('status', { name: '실시간 리뷰 흐름' });
+  expect(live).toHaveTextContent('첫 응답 대기 중');
+  expect(live).toHaveTextContent('필요하면 작업을 중단할 수 있습니다.');
+
+  rerender(
+    <LiveReviewFlow
+      activity={'review' as MascotActivity}
+      activityLines={['OpenFDA 문헌 조회 중']}
+      activityStartedAt={startedAt}
+      label="리뷰 중…"
+      contextKey="thread_wait_cause"
+    />,
+  );
+  expect(live).toHaveTextContent('외부 의학 문헌 응답 대기 중');
+});

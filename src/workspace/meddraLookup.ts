@@ -791,7 +791,8 @@ export function buildMeddraAiExpansionPrompt(
     '2. 웹 검색이나 외부 도구 호출, 보고서 작성 없이 입력 항목만 임상적으로 해석하세요.',
     '3. 한 줄에 쉼표나 슬래시로 여러 질환·소견이 묶여 있으면 개념(concepts)별로 분리하세요.',
     '4. R/O, Rt/Lt, 본원/OS/OL, f/u loss 같은 병원 경과·방향 표기는 제거하고 핵심 의학 개념만 queries에 1~4개 넣으세요.',
-    '5. 아래 JSON 스키마만 단독으로 출력하세요.',
+    '5. 입력이 약물 목적·보호 표현처럼 정확한 LLT가 없을 가능성이 크면(예: "위장 보호") 원문을 그대로 반복하지 말고 가장 관련 있는 상위/인접 공식 MedDRA LLT·PT 검색어(예: 위장관 장애, 소화불량, 위염 등) 2~4개를 queries에 함께 제시하세요.',
+    '6. 아래 JSON 스키마만 단독으로 출력하세요.',
     '{"items":[{"input":"원문 항목","concepts":[{"label":"임상 개념명","queries":["공식 MedDRA LLT 검색어1","검색어2"]}]}]}',
   ].join('\n');
 
@@ -949,6 +950,44 @@ async function resolveExpandedConcept(
   };
 }
 
+const STEM_GENERIC_STOPWORDS = new Set([
+  '보호', '예방', '목적', '치료', '관리', '관련', '유발', '증상', '질환', '장애', '약물', '투여', '복용', '없음', '있음', '확인', '이상', '반응',
+  'syndrome', 'disease', 'disorder', 'unknown', 'rare', 'protection',
+]);
+
+async function findStemMeddraCandidates(
+  rawTerm: string,
+  search: MeddraSearcher,
+  signal?: AbortSignal,
+): Promise<BilingualMeddraHit[]> {
+  const fullNormalized = rawTerm.normalize('NFKC').trim().toLowerCase();
+  const tokens = rawTerm
+    .normalize('NFKC')
+    .split(/[\s,;/·+()（）]+/)
+    .map((token) => token.trim())
+    .filter(
+      (token) =>
+        token.length >= 2 &&
+        token.toLowerCase() !== fullNormalized &&
+        !STEM_GENERIC_STOPWORDS.has(token.toLowerCase()),
+    );
+  if (tokens.length === 0) return [];
+  const pool: MeddraSearchHit[] = [];
+  const seenCodes = new Set<string>();
+  for (const token of tokens.slice(0, 3)) {
+    if (signal?.aborted) break;
+    const hits = await search(token);
+    for (const hit of hits ?? []) {
+      if (seenCodes.has(hit.code)) continue;
+      seenCodes.add(hit.code);
+      pool.push(hit);
+      if (pool.length >= 5) break;
+    }
+    if (pool.length >= 5) break;
+  }
+  return Promise.all(pool.slice(0, 4).map((hit) => pairBilingualMeddraHit(hit, search, signal)));
+}
+
 /**
  * Resolves a direct MedDRA code lookup chat request against the local SQLite `meddra_llt` table
  * without calling web search or modifying the active report. Unmatched EMR abbreviations or
@@ -1047,6 +1086,17 @@ export async function resolveLocalMeddraChat(
     }
   }
 
+  const stemFallbackByInput = new Map<string, BilingualMeddraHit[]>();
+  for (const item of unmatched) {
+    if (deps.signal?.aborted) break;
+    const concepts = aiResolvedByInput.get(item.input);
+    const hasAiHit = concepts?.some((c) => Boolean(c.exact) || c.candidates.length > 0);
+    if (!hasAiHit && item.candidates.length === 0) {
+      const stemHits = await findStemMeddraCandidates(item.input, search, deps.signal);
+      if (stemHits.length > 0) stemFallbackByInput.set(item.input, stemHits);
+    }
+  }
+
   let hasUnmatchedRemaining = false;
   const notFoundHint = '키워드를 줄여 `[참고자료 · 사전 → MedDRA]`에서 검색해 보세요';
   const lines = results.map((item, idx) => {
@@ -1057,6 +1107,7 @@ export async function resolveLocalMeddraChat(
         : primary;
     }
     const aiConcepts = aiResolvedByInput.get(item.input);
+    const stemFallback = stemFallbackByInput.get(item.input) ?? [];
     if (aiConcepts && aiConcepts.length === 1) {
       const only = aiConcepts[0];
       if (only.exact) {
@@ -1068,6 +1119,10 @@ export async function resolveLocalMeddraChat(
       if (only.candidates.length > 0) {
         hasUnmatchedRemaining = true;
         return `${idx + 1}. **${item.input}** (해석: ${only.label}) → 유사 후보: ${formatCandidateList(only.candidates)}`;
+      }
+      if (stemFallback.length > 0) {
+        hasUnmatchedRemaining = true;
+        return `${idx + 1}. **${item.input}** (해석: ${only.label}) → 유사 후보: ${formatCandidateList(stemFallback)}`;
       }
       hasUnmatchedRemaining = true;
       return `${idx + 1}. **${item.input}** (해석: ${only.label}) → 로컬 DB 일치 항목 없음 (${notFoundHint})`;
@@ -1090,6 +1145,9 @@ export async function resolveLocalMeddraChat(
     hasUnmatchedRemaining = true;
     if (item.candidates.length > 0) {
       return `${idx + 1}. **${item.input}** → 유사 후보: ${formatCandidateList(item.candidates)}`;
+    }
+    if (stemFallback.length > 0) {
+      return `${idx + 1}. **${item.input}** → 유사 후보: ${formatCandidateList(stemFallback)}`;
     }
     return `${idx + 1}. **${item.input}** → 로컬 DB 일치 항목 없음 (${notFoundHint})`;
   });
@@ -1160,25 +1218,48 @@ export async function buildMeddraPromptContext(
     return recentCodes;
   };
 
+  const collectRecentLookupTerms = (): string[] => {
+    if (!deps.recentMessages?.length) return [];
+    const found: string[] = [];
+    const seenTerms = new Set<string>();
+    for (let i = deps.recentMessages.length - 1; i >= 0; i -= 1) {
+      const msg = deps.recentMessages[i];
+      for (const term of msg.meddraLookup?.terms ?? []) {
+        const clean = term.trim();
+        if (clean && !seenTerms.has(clean)) {
+          seenTerms.add(clean);
+          found.push(clean);
+        }
+      }
+      if (found.length >= 4) break;
+    }
+    return found;
+  };
+
+  const isSimilarityFollowUp = /(?:비슷|유사|추천|대체|대신|어울리|다른\s*(?:거|것|표현|용어|코드|후보)|없어|없나|있을까)/i.test(text);
   const explicitCodes = extractMeddraCodes(text);
   const extracted = extractMeddraLookupTerms(text, curCase);
+  const filteredExtractedTerms = isSimilarityFollowUp
+    ? []
+    : extracted.terms.filter((term) => !/(?:비슷한|유사한|없어|추천|다른\s*거)/.test(term));
   let queryTerms: string[] = [];
   if (explicitCodes.length > 0) {
     queryTerms = [...explicitCodes];
     if (!extracted.fromCurrentCase) {
-      for (const term of extracted.terms) {
+      for (const term of filteredExtractedTerms) {
         if (!queryTerms.some((code) => term.includes(code))) {
           queryTerms.push(term);
         }
       }
     }
-  } else if (!extracted.fromCurrentCase && extracted.terms.length > 0) {
-    queryTerms = extracted.terms;
+  } else if (!extracted.fromCurrentCase && filteredExtractedTerms.length > 0) {
+    queryTerms = filteredExtractedTerms;
   } else if (deps.recentMessages?.length) {
     const recentCodes = collectRecentCodes();
-    queryTerms = recentCodes.length > 0 ? recentCodes : extracted.terms;
+    const recentTerms = recentCodes.length === 0 ? collectRecentLookupTerms() : [];
+    queryTerms = recentCodes.length > 0 ? recentCodes : (recentTerms.length > 0 ? recentTerms : filteredExtractedTerms);
   } else {
-    queryTerms = extracted.terms;
+    queryTerms = filteredExtractedTerms;
   }
   queryTerms = queryTerms.slice(0, 10);
 
@@ -1199,8 +1280,25 @@ export async function buildMeddraPromptContext(
       items = await Promise.all(
         recentCodes.map((code) => lookupMeddraItemForChat(code, search, signal)),
       );
+    } else {
+      const recentTerms = collectRecentLookupTerms();
+      const targetTerms = recentTerms.length > 0 ? recentTerms : queryTerms;
+      const stemAugmented = await Promise.all(
+        targetTerms.map(async (term) => {
+          const direct = await lookupMeddraItemForChat(term, search, signal);
+          if (direct.exact || direct.candidates.length > 0) return direct;
+          const stemCandidates = await findStemMeddraCandidates(term, search, signal);
+          return { ...direct, candidates: stemCandidates };
+        }),
+      );
+      items = stemAugmented;
     }
   }
+  const recentUnmatchedTerms = collectRecentLookupTerms();
+  const hasRecentNoMatch = Boolean(
+    deps.recentMessages?.some((msg) => msg.meddraLookup?.outcome === 'no-match'),
+  );
+  const hasAnyExact = !hasRecentNoMatch && items.some((item) => Boolean(item.exact));
   const lines = items.map((item) => {
     if (item.exact) {
       const altNote =
@@ -1210,7 +1308,7 @@ export async function buildMeddraPromptContext(
       return `- ${item.input}: ${formatBilingualMeddraLltWithPt(item.exact)}${altNote}`;
     }
     if (item.candidates.length > 0) {
-      return `- ${item.input} (후보): ${item.candidates
+      return `- ${item.input} (유사 후보): ${item.candidates
         .map((c) => formatBilingualMeddraLltWithPt(c))
         .join(' · ')}`;
     }
@@ -1219,8 +1317,14 @@ export async function buildMeddraPromptContext(
 
   return [
     `[로컬 MedDRA DB 조회 결과 (한국어 ${status.koCount.toLocaleString()}건 · 영문 ${status.enCount.toLocaleString()}건)]`,
+    ...(hasRecentNoMatch && recentUnmatchedTerms.length > 0
+      ? [`- 직전 미일치 검색어: ${recentUnmatchedTerms.join(', ')} (아래는 연관 어근으로 찾은 유사 후보)`]
+      : []),
     ...lines,
     '답변 시 공식 LLT 코드는 반드시 `한글 (코드번호) | 영문` 형식으로 표기하고, 다른 후보도 함께 안내하세요.',
+    ...(!hasAnyExact
+      ? ['직전 조회에서 정확히 일치하는 MedDRA 용어가 없었습니다. 위 유사 후보와 대화 맥락을 바탕으로 왜 일치 항목이 없었는지(예: 예방·보호 목적 표현 vs 이상반응/질환명) 자연스럽게 설명하고, 목적에 가장 가까운 검증된 후보 코드를 추천하세요.']
+      : []),
     '위 결과에 [상위 PT: ...]가 표시된 코드는 해당 PT 아래의 LLT이므로 별도의 PT로 혼동하지 마세요.',
     '위 로컬 MedDRA DB 결과에 없는 8자리 숫자 코드를 임의로 생성하거나 웹 검색을 호출하지 마세요.',
   ].join('\n');

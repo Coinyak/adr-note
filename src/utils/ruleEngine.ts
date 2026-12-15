@@ -1,6 +1,6 @@
 import type { AdrCase, KopsWarning, MetaField, ReportConfig } from '../types/adr';
 import { classifyChatIntent } from './chatPrompt';
-import { hasExplicitRecoveryEvidence } from '../domain/evalChecklist';
+import { extractWhoKey, hasExplicitRecoveryEvidence } from '../domain/evalChecklist';
 
 export function formatDateDigits(raw: string): string {
   const digits = (raw || '').replace(/\D/g, '').slice(0, 8);
@@ -110,6 +110,16 @@ function buildCausalitySentence(
   hideWhoWord: boolean,
   hasLeadingContext: boolean
 ): string {
+  const whoKey = extractWhoKey(evalSummary.who);
+  if (
+    whoKey === 'Unassessable' &&
+    (!evalSummary.kor || evalSummary.kor.includes('평가불가')) &&
+    (!evalSummary.naranjo || evalSummary.naranjo.includes('평가불가'))
+  ) {
+    return hideWhoWord
+      ? `${hasLeadingContext ? '이를 종합하면 ' : ''}핵심 투약·경과 정보 부족으로 평가불가(Unassessable)로 판단함`
+      : `${hasLeadingContext ? '이를 종합해 ' : ''}핵심 투약·경과 정보 부족으로 인과성은 평가불가(Unassessable)로 판단함`;
+  }
   const parts: string[] = [];
   if (reportConfig.evalTools.who && evalSummary.who && evalSummary.who !== '미평가') {
     parts.push(hideWhoWord ? `인과관계 기준상 '${evalSummary.who}'` : `WHO-UMC '${evalSummary.who.split(' ')[0]}'`);
@@ -156,6 +166,10 @@ export function buildLocalProseOpinion(c: AdrCase, reportConfig: ReportConfig): 
     } else if (anyImproving) {
       segs.push(
         `${suspectText} 투여 후 ${reactionText} 증상이 발현하였고 이후 호전 경과가 확인되어 시간적 선후관계가 타당함`
+      );
+    } else if (extractWhoKey(ev.who) === 'Unassessable') {
+      segs.push(
+        `${suspectText} 투여 후 ${reactionText}이 보고되었으나 투약 시점·중단 후 경과 등 핵심 정보가 부족하여 시간적 선후관계를 확인하기 어려움`
       );
     } else {
       segs.push(

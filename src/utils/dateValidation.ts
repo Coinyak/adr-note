@@ -38,6 +38,28 @@ export function isValidDrugDate(val: string): boolean {
 }
 
 /**
+ * Recognizes yearless partial date expressions (e.g., "6월", "6월 초", "6월 15일", "06-15", "6/15")
+ * so tables preserve raw text with a year-confirmation notice instead of flagging them as format errors.
+ */
+export function isYearlessPartialDate(val: string): boolean {
+  const trimmed = (val ?? '').trim();
+  if (!trimmed || isValidDrugDate(trimmed)) return false;
+  const koMonth = trimmed.match(/^(\d{1,2})\s*월(?:\s*(?:초|중순|말|(\d{1,2})\s*일))?$/);
+  if (koMonth) {
+    const month = Number(koMonth[1]);
+    const day = koMonth[2] ? Number(koMonth[2]) : null;
+    return month >= 1 && month <= 12 && (day === null || (day >= 1 && day <= 31));
+  }
+  const md = trimmed.match(/^(\d{1,2})[./-](\d{1,2})$/);
+  if (md) {
+    const month = Number(md[1]);
+    const day = Number(md[2]);
+    return month >= 1 && month <= 12 && day >= 1 && day <= 31;
+  }
+  return false;
+}
+
+/**
  * Compares two valid partial dates only up to the precision they share.
  * Returns -1 when a < b, 0 when equal at that precision, 1 when a > b,
  * and null when either value is empty or not a supported date.

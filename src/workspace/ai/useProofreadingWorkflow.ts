@@ -93,13 +93,13 @@ export function useProofreadingWorkflow({
   const runEditProofread = async (
     userPrompt?: string,
     parentSignal?: AbortSignal,
-    opts?: { expectedThreadId?: string; controller?: AbortController },
+    opts?: { expectedThreadId?: string; controller?: AbortController; snapshotOverride?: AdrCase },
   ): Promise<EditProofreadResult> => {
     if (!parentSignal && editBusy) {
       const msg = '맞춤법·임상 표현 첨삭을 이미 진행하고 있습니다.';
       return { ok: false, fixCount: 0, proposalCount: 0, cleanReply: msg, meta: '첨삭 진행 중', error: msg };
     }
-    const snap = getCaseById(curCase.id) || curCase;
+    const snap = opts?.snapshotOverride || getCaseById(curCase.id) || curCase;
     const todayIso = getTodayIsoLocal();
     const sourceText = snap.detail.trim() || snap.rawEmr.trim();
     if (!sourceText) {

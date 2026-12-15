@@ -8,6 +8,7 @@ import {
   isDatePlaceholderValue,
   isEndBeforeStart,
   isValidDrugDate,
+  isYearlessPartialDate,
 } from './dateValidation';
 
 export { isAfterToday } from './dateValidation';
@@ -113,6 +114,7 @@ export function resolveDateField(c: AdrCase, kind: DateRowKind, index: number, f
 
 type DateIssue =
   | { kind: 'gap'; rowKind: DateRowKind; index: number; field: DateField; rowKey: string; value: string }
+  | { kind: 'partial_year'; rowKind: DateRowKind; index: number; field: DateField; rowKey: string; value: string }
   | { kind: 'future'; rowKind: DateRowKind; index: number; field: DateField; rowKey: string; value: string }
   | { kind: 'order'; suspectIndex: number; adrIndex: number; suspectStart: string; adrStart: string }
   | { kind: 'death_sae'; adrIndex: number; term: string; sae: string };
@@ -138,6 +140,18 @@ function collectDateIssues(c: AdrCase, todayIso: string): DateIssue[] {
       if (isDateValueEmpty(value)) {
         if (resolveDateField(c, rowKind, index, field) === 'open') {
           issues.push({ kind: 'gap', rowKind, index, field, rowKey: key, value });
+        }
+        continue;
+      }
+      if (isYearlessPartialDate(value)) {
+        const keyPattern = `date-partial:${key}:${field}:`;
+        const resolved = (c.editQuestionItems || []).some(
+          (q) =>
+            (q.key?.startsWith(keyPattern) || (q.dateField === field && (q.targetRowKey === key || sameTarget(q, rowKind, rowName(row))))) &&
+            (q.status === 'unknown' || q.status === 'not_applicable' || q.status === 'answered'),
+        );
+        if (!resolved) {
+          issues.push({ kind: 'partial_year', rowKind, index, field, rowKey: key, value: value.trim() });
         }
         continue;
       }
@@ -220,6 +234,33 @@ export function deriveDateGapQuestions(c: AdrCase, todayIso: string = getTodayIs
         targetRowKey: issue.rowKey,
         dateField: issue.field,
         key: dateGapKey(issue.rowKey, issue.field),
+        derived: true,
+      };
+    }
+
+    if (issue.kind === 'partial_year') {
+      const row = issue.rowKind === 'suspect' ? c.suspectRows[issue.index] : c.adrRows[issue.index];
+      const name = rowName(row);
+      return {
+        id: '',
+        question: `${name}의 ${fieldLabel(issue.rowKind, issue.field)}("${issue.value}")에 연도가 없습니다. 원문 연도를 확인해 주세요.`,
+        reason: '연도 없는 부분 날짜가 기록되어 있어 임의로 연도를 추정하지 않았습니다.',
+        whyItMatters: '투약 시작일·발현일의 연도 확인이 시간관계 및 타임라인 정확도에 영향을 줍니다.',
+        options: [
+          { label: '날짜 입력', value: '날짜 입력', focusTargetAriaLabel: ariaLabel(issue.rowKind, issue.field, issue.index) },
+          { label: '원문 표기 유지(연도 미상)', value: '원문 표기 유지(연도 미상)', resolution: 'unknown' },
+        ],
+        status: 'open',
+        resolved: false,
+        slot: slotFor(issue.rowKind, issue.field),
+        purpose: '부분 날짜 연도 확인',
+        impact: 'safety',
+        targetDrug: issue.rowKind === 'suspect' ? name : undefined,
+        targetAdr: issue.rowKind === 'adr' ? name : undefined,
+        targetRowKind: issue.rowKind,
+        targetRowKey: issue.rowKey,
+        dateField: issue.field,
+        key: `date-partial:${issue.rowKey}:${issue.field}:${issue.value}`,
         derived: true,
       };
     }
@@ -320,6 +361,11 @@ export function collectDateGapWarnings(c: AdrCase, todayIso: string = getTodayIs
       const row = issue.rowKind === 'suspect' ? c.suspectRows[issue.index] : c.adrRows[issue.index];
       const label = rowName(row) || (issue.rowKind === 'suspect' ? `의심약 ${issue.index + 1}행` : `이상반응 ${issue.index + 1}행`);
       return `${label} ${fieldLabel(issue.rowKind, issue.field)}이 비어 있고 확인이 필요합니다.`;
+    }
+    if (issue.kind === 'partial_year') {
+      const row = issue.rowKind === 'suspect' ? c.suspectRows[issue.index] : c.adrRows[issue.index];
+      const label = rowName(row) || (issue.rowKind === 'suspect' ? `의심약 ${issue.index + 1}행` : `이상반응 ${issue.index + 1}행`);
+      return `${label} ${fieldLabel(issue.rowKind, issue.field)}("${issue.value}")의 연도 확인이 필요합니다.`;
     }
     if (issue.kind === 'future') {
       const row = issue.rowKind === 'suspect' ? c.suspectRows[issue.index] : c.adrRows[issue.index];

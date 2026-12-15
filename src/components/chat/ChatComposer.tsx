@@ -1,7 +1,7 @@
 import React from 'react';
 import { parseInProgressScopeNarrow } from '../../domain/chatActions';
 import type { ChatScope, LlmConfig, ProviderKind, ProviderStatus, ReasoningEffort } from '../../types/adr';
-import { getVisibleModelsForProvider, PROVIDER_GROUP_META } from '../../utils/llmModels';
+import { getVisibleModelsForProvider, isSelectedModelUnavailable, PROVIDER_GROUP_META } from '../../utils/llmModels';
 import { isLegacyGemini3ProModel, resolveEffectiveProviderConfig } from '../../utils/stageEffort';
 
 export interface ChatAttachment {
@@ -71,6 +71,8 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
     (attachments.length === 0 && Boolean(parseInProgressScopeNarrow(draftText)));
   const showStop = Boolean(activity) && !canSubmitWhileBusy;
   const connectedProviders = providerStatuses.filter((p) => p.available);
+  const activeProviderStatus = connectedProviders.find((p) => p.id === llmConfig.provider);
+  const selectedModelUnavailable = isSelectedModelUnavailable(activeProviderStatus, llmConfig.model);
   const firstConnected = connectedProviders[0];
   const firstCompany = firstConnected
     ? PROVIDER_GROUP_META[firstConnected.id as Exclude<ProviderKind, 'auto'>]?.company ?? firstConnected.label
@@ -105,6 +107,11 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
             <div className="llm-pop-scroll">
               {connectedProviders.length > 0 ? (
                 <>
+                  {selectedModelUnavailable && (
+                    <div className="llm-unavailable-warn" role="alert" style={{ fontSize: 11, color: 'var(--red)', padding: '6px 8px', marginBottom: 4, background: 'var(--red-bg)', borderRadius: 6 }}>
+                      선택한 모델({llmConfig.model})을 현재 서버에서 찾을 수 없습니다. 아래 사용 가능한 모델로 변경하세요.
+                    </div>
+                  )}
                   <button
                     type="button"
                     className={`llm-auto-row ${llmConfig.provider === 'auto' ? 'active' : ''}`}

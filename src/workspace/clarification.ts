@@ -12,14 +12,66 @@ export function clarificationCoverageFingerprint(text: string): string {
   for (const ch of clean(text)) { a = Math.imul(a ^ ch.charCodeAt(0), 16777619); b = Math.imul(b ^ ch.charCodeAt(0), 2246822519); }
   return `${(a >>> 0).toString(36)}-${(b >>> 0).toString(36)}`;
 }
+const STATUS_PRIORITY: Record<NonNullable<EditQuestionItem['status']>, number> = {
+  answered: 5,
+  unknown: 4,
+  not_applicable: 4,
+  deferred: 3,
+  reopened: 2,
+  open: 1,
+};
+
 function identity(q: EditQuestionItem): string {
   if (q.key && q.key.trim()) return clarificationCoverageFingerprint(`key\u0000${clean(q.key)}`);
+  const slot = clean(q.slot);
+  if (slot === 'attribution') {
+    const candidateValues = Array.from(
+      new Set((q.options || []).map((opt) => clean(opt.value)).filter(Boolean)),
+    ).sort();
+    const anchor = candidateValues.length > 0 ? candidateValues.join('|') : clean(drug(q));
+    if (anchor || adr(q)) {
+      return clarificationCoverageFingerprint(['attribution', anchor, adr(q)].map(clean).join('\u0000'));
+    }
+  }
   const scoped = q.slot && (drug(q) || adr(q)) && evidence(q);
   return clarificationCoverageFingerprint(scoped ? [q.slot, drug(q), adr(q), evidence(q), q.purpose || q.question].map(clean).join('\u0000') : [q.question, evidence(q)].map(clean).join('\u0000'));
 }
 export function normalizeClarificationQuestions(items: EditQuestionItem[] = [], legacyStrings: string[] = []): EditQuestionItem[] {
   const all: EditQuestionItem[] = [...items.filter(q => q && typeof q.question === 'string' && q.question.trim() && Array.isArray(q.options)), ...legacyStrings.filter(s => typeof s === 'string' && s.trim() && !items.some(q => clean(q.question) === clean(s))).map(question => ({ id: '', question, options: [] }))];
-  return all.map(q => ({ ...q, options: q.options.filter(option => !isDirectEntryOption(option)), id: `cq_${identity(q)}`, status: q.status || (q.resolved ? 'answered' : 'open') }));
+  const out: EditQuestionItem[] = [];
+  const semanticIndex = new Map<string, number>();
+  for (const raw of all) {
+    const id = `cq_${identity(raw)}`;
+    const status = raw.status || (raw.resolved ? 'answered' : 'open');
+    const normalized: EditQuestionItem = {
+      ...raw,
+      options: raw.options.filter(option => !isDirectEntryOption(option)),
+      id,
+      status,
+    };
+    const dedupeKey = raw.key?.trim() || clean(raw.slot) === 'attribution' ? id : '';
+    if (!dedupeKey) {
+      out.push(normalized);
+      continue;
+    }
+    const existingIdx = semanticIndex.get(dedupeKey);
+    if (existingIdx === undefined) {
+      semanticIndex.set(dedupeKey, out.length);
+      out.push(normalized);
+      continue;
+    }
+    const prev = out[existingIdx];
+    const prevRank = STATUS_PRIORITY[prev.status || 'open'] ?? 0;
+    const nextRank = STATUS_PRIORITY[status] ?? 0;
+    const primary = nextRank > prevRank ? normalized : prev;
+    const secondary = nextRank > prevRank ? prev : normalized;
+    const mergedOptions = [...primary.options];
+    for (const opt of secondary.options) {
+      if (!mergedOptions.some(existing => existing.value === opt.value)) mergedOptions.push(opt);
+    }
+    out[existingIdx] = { ...secondary, ...primary, options: mergedOptions };
+  }
+  return out;
 }
 export function mergeClarificationQuestions(previous: EditQuestionItem[], incoming: EditQuestionItem[]): EditQuestionItem[] {
   const old = normalizeClarificationQuestions(previous), fresh = normalizeClarificationQuestions(incoming);

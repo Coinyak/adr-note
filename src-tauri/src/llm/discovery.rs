@@ -107,7 +107,11 @@ pub async fn login_codex() -> Result<(), String> {
 async fn fetch_codex_models(binary: &Path) -> Vec<String> {
     let run = async {
         let mut command = crate::background_process::command(binary);
-        command.args(["--disable", "plugins", "--disable", "apps", "app-server"])
+        command.args(["--disable", "plugins", "--disable", "apps", "--disable", "code_mode_host"]);
+        for name in crate::codex_proofread::configured_codex_mcp_server_names() {
+            command.args(["-c", &format!("mcp_servers.{name}.enabled=false")]);
+        }
+        command.arg("app-server")
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
             .kill_on_drop(true);
         #[cfg(windows)]

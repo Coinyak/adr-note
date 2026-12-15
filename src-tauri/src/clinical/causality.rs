@@ -147,9 +147,12 @@ pub fn evaluate_causality(
         build_item("7. 재투약", r_st, r_s, r_n),
         build_item("8. 특이적인 검사", sp_st, sp_s, sp_n),
     ];
+    let insufficient_info = facts.temporal_ok.is_none() && facts.dechallenge_improved.is_none();
     let kor_items = merge_locked(kor_generated, existing_locked.map(|e| &e.kor_items));
     let kor_score: i32 = kor_items.iter().map(|i| i.score).sum();
-    let kor_grade = if kor_score >= 12 {
+    let kor_grade = if insufficient_info && !kor_items.iter().any(|i| i.locked) {
+        "Unassessable"
+    } else if kor_score >= 12 {
         "Certain"
     } else if kor_score >= 6 {
         "Probable"
@@ -221,7 +224,9 @@ pub fn evaluate_causality(
     ];
     let naranjo_items = merge_locked(naranjo_generated, existing_locked.map(|e| &e.naranjo_items));
     let naranjo_score: i32 = naranjo_items.iter().map(|i| i.score).sum();
-    let naranjo_grade = if naranjo_score >= 9 {
+    let naranjo_grade = if insufficient_info && !naranjo_items.iter().any(|i| i.locked) {
+        "Unassessable"
+    } else if naranjo_score >= 9 {
         "Definite"
     } else if naranjo_score >= 5 {
         "Probable"
@@ -453,5 +458,23 @@ mod tests {
             let eval = evaluate_causality(&facts, "clinical", None);
             assert_eq!(eval.ctcae_summary, "CTCAE 미평가 · 중대성(SAE) 검토");
         }
+    }
+
+    #[test]
+    fn insufficient_info_returns_unassessable_instead_of_numeric_grade() {
+        let mut facts = sample_irr_facts();
+        facts.temporal_ok = None;
+        facts.dechallenge_improved = None;
+        let eval = evaluate_causality(&facts, "clinical", None);
+        assert_eq!(eval.who_grade, "Unassessable (평가불가)");
+        assert_eq!(eval.kor_grade, "Unassessable");
+        assert_eq!(eval.naranjo_grade, "Unassessable");
+
+        facts.temporal_ok = Some(false);
+        facts.dechallenge_improved = Some(false);
+        let negative_eval = evaluate_causality(&facts, "clinical", None);
+        assert_eq!(negative_eval.who_grade, "Unlikely (가능성 적음)");
+        assert_ne!(negative_eval.kor_grade, "Unassessable");
+        assert_ne!(negative_eval.naranjo_grade, "Unassessable");
     }
 }

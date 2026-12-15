@@ -2,7 +2,7 @@ import React from 'react';
 import type { AdrCase } from '../../types/adr';
 import { KAERS_OUTCOMES, KAERS_SAE_OPTS } from '../../constants/kaers';
 import { formatDateDigits, formatMeddraKoCode } from '../../utils/ruleEngine';
-import { isEndBeforeStart, isPlaceholderText, isValidDrugDate } from '../../domain/adrUpdate';
+import { isEndBeforeStart, isPlaceholderText, isValidDrugDate, isYearlessPartialDate } from '../../domain/adrUpdate';
 import { shortNaranjoScore, shortWhoLabel } from '../../domain/evalChecklist';
 import { NaranjoItemList, PairEvalGrid } from '../PairEvalDetail';
 import { WrappedCellInput, WrappedCellSelect } from './A4Inputs';
@@ -54,8 +54,10 @@ export const A4AdrTable: React.FC<A4AdrTableProps> = ({ curCase, onUpdateCase, p
                     <tr><td colSpan={7} style={{ color: 'var(--ink-muted)', textAlign: 'center' }}>없음</td></tr>
                   )}
                   {curCase.adrRows.map((r, i) => {
-                    const startInvalid = r.startDate.trim().length > 0 && !isValidDrugDate(r.startDate);
-                    const endInvalid = r.endDate.trim().length > 0 && !isValidDrugDate(r.endDate);
+                    const startPartial = isYearlessPartialDate(r.startDate);
+                    const endPartial = isYearlessPartialDate(r.endDate);
+                    const startInvalid = r.startDate.trim().length > 0 && !isValidDrugDate(r.startDate) && !startPartial;
+                    const endInvalid = r.endDate.trim().length > 0 && !isValidDrugDate(r.endDate) && !endPartial;
                     const rangeInvalid = isEndBeforeStart(r.startDate, r.endDate);
                     const rowPairEval = !isPlaceholderText(r.term)
                       ? pairEvals.find((pe) => pe.term.trim() === r.term.trim())
@@ -97,7 +99,7 @@ export const A4AdrTable: React.FC<A4AdrTableProps> = ({ curCase, onUpdateCase, p
                       <td data-label="발현일">
                         <input
                           aria-label={`이상반응 발현일 ${i + 1}`}
-                          className={`date-mask-inp ${startInvalid ? 'date-invalid' : ''}`}
+                          className={`date-mask-inp ${startInvalid ? 'date-invalid' : startPartial ? 'date-partial' : ''}`}
                           inputMode="numeric"
                           maxLength={10}
                           placeholder="YYYY-MM-DD"
@@ -107,12 +109,16 @@ export const A4AdrTable: React.FC<A4AdrTableProps> = ({ curCase, onUpdateCase, p
                             onUpdateCase((p) => ({ ...p, adrRows: p.adrRows.map((x, idx) => (idx === i ? { ...x, startDate: v } : x)) }));
                           }}
                         />
-                        {startInvalid && <div className="date-err-msg">날짜 오류</div>}
+                        {startInvalid ? (
+                          <div className="date-err-msg">날짜 오류</div>
+                        ) : startPartial ? (
+                          <div className="date-warn-msg">연도 확인 필요</div>
+                        ) : null}
                       </td>
                       <td data-label="종료일">
                         <input
                           aria-label={`이상반응 종료일 ${i + 1}`}
-                          className={`date-mask-inp ${endInvalid || rangeInvalid ? 'date-invalid' : ''}`}
+                          className={`date-mask-inp ${endInvalid || rangeInvalid ? 'date-invalid' : endPartial ? 'date-partial' : ''}`}
                           inputMode="numeric"
                           maxLength={10}
                           placeholder=""
@@ -124,6 +130,8 @@ export const A4AdrTable: React.FC<A4AdrTableProps> = ({ curCase, onUpdateCase, p
                         />
                         {endInvalid ? (
                           <div className="date-err-msg">날짜 오류</div>
+                        ) : endPartial ? (
+                          <div className="date-warn-msg">연도 확인 필요</div>
                         ) : rangeInvalid ? (
                           <div className="date-err-msg">발현일 이전</div>
                         ) : null}
@@ -184,7 +192,10 @@ export const A4AdrTable: React.FC<A4AdrTableProps> = ({ curCase, onUpdateCase, p
                         <td colSpan={7}>
                           <div className="adr-pair-eval-body">
                             <PairEvalGrid pe={rowPairEval} />
-                            <NaranjoItemList items={rowPairEval.naranjoItems} />
+                            <NaranjoItemList
+                              items={rowPairEval.naranjoItems}
+                              unassessable={rowPairEval.naranjo.includes('평가불가') || rowPairEval.naranjo === '미평가'}
+                            />
                           </div>
                         </td>
                       </tr>

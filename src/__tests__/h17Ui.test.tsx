@@ -323,6 +323,42 @@ describe('H17 Glass UI enhancements', () => {
     }
   });
 
+  test('PrismIntro holds playback while readyToPlay is false and starts cleanly when readyToPlay becomes true', () => {
+    const prevRaf = window.requestAnimationFrame;
+    const prevCancel = window.cancelAnimationFrame;
+    const stubCtx = new Proxy(
+      {
+        createLinearGradient: () => ({ addColorStop: vi.fn() }),
+        createRadialGradient: () => ({ addColorStop: vi.fn() }),
+      } as Record<string, unknown>,
+      {
+        get(target, prop) {
+          if (typeof prop === 'string' && prop in target) return target[prop];
+          return vi.fn();
+        },
+      },
+    );
+    const rafSpy = vi.fn(() => 1);
+    window.requestAnimationFrame = rafSpy;
+    window.cancelAnimationFrame = vi.fn();
+    const ctxSpy = vi
+      .spyOn(aiEffects, 'getCanvas2dContext')
+      .mockReturnValue(stubCtx as unknown as CanvasRenderingContext2D);
+    const onComplete = vi.fn();
+    try {
+      const { rerender } = render(<PrismIntro onComplete={onComplete} readyToPlay={false} />);
+      expect(rafSpy).not.toHaveBeenCalled();
+      expect(onComplete).not.toHaveBeenCalled();
+
+      rerender(<PrismIntro onComplete={onComplete} readyToPlay={true} />);
+      expect(rafSpy).toHaveBeenCalled();
+    } finally {
+      window.requestAnimationFrame = prevRaf;
+      window.cancelAnimationFrame = prevCancel;
+      ctxSpy.mockRestore();
+    }
+  });
+
   test('diffFixText isolates changed tokens in a sentence and handles spacing edits', () => {
     const sentence = diffFixText(
       'vancomycin 1g 투여 후 발진 발생해 중단햇고',

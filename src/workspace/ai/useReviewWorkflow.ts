@@ -20,7 +20,8 @@ import type {
   WorkflowStep,
 } from '../../types/adr';
 import { computeReviewHash, getDerivedDrug, getTodayIsoLocal } from '../../domain/adrUpdate';
-import { shortNaranjoScore, shortWhoLabel } from '../../domain/evalChecklist';
+import { formatModelNotFoundHint, isModelNotFoundError } from '../../utils/llmModels';
+import { reconcileOpinionCausality, shortNaranjoScore, shortWhoLabel } from '../../domain/evalChecklist';
 import { buildReportSystemPrompt, getPromptTruncationNotice, reasoningEffortNote } from '../../utils/chatPrompt';
 import { analyzeRuleApplicationPlan } from '../../utils/ruleApplication';
 import { buildEvaluationHistoryEntry } from '../evaluationHistory';
@@ -450,7 +451,9 @@ export function useReviewWorkflow({
           reportProgress(`AI 리뷰 실패 · ${live.error}`);
           const limitHint = /\b429\b/.test(live.error)
             ? ' 제공자의 사용량 또는 요청 빈도 제한을 확인해 주세요.'
-            : '';
+            : isModelNotFoundError(live.error)
+              ? formatModelNotFoundHint()
+              : '';
           setReviewError(
             `AI 리뷰에 실패했습니다(${live.error}). 규칙 평가와 문헌 조회만 반영했습니다.${limitHint}`,
           );
@@ -536,6 +539,33 @@ export function useReviewWorkflow({
       }
       if (working.evalSummary.who !== prevWho && working.evalSummary.who !== '미평가') {
         changedCount += 1;
+      }
+      for (const pair of working.evalSummary.pairEvals || []) {
+        const candidates = aiPairsBeforeRules.filter(
+          (item) =>
+            item.term === pair.term &&
+            (drugNameMatches(pair.drug, item.drug) || drugNameMatches(item.drug, pair.drug)),
+        );
+        const aiPair = candidates.length === 1 ? candidates[0] : undefined;
+        if (aiPair?.naranjo && aiPair.naranjo !== '미평가' && shortNaranjoScore(aiPair.naranjo) !== shortNaranjoScore(pair.naranjo)) {
+          guardrailWarnings.add(
+            `${pair.drug} — ${pair.term}의 AI Naranjo(${shortNaranjoScore(aiPair.naranjo)})와 최종 평가표(${shortNaranjoScore(pair.naranjo)})가 다릅니다.`,
+          );
+        }
+      }
+
+      if (working.opinion.trim()) {
+        const pairList = working.evalSummary.pairEvals || [];
+        const hasUniformWho =
+          pairList.length <= 1 ||
+          new Set(pairList.map((pair) => shortWhoLabel(pair.who))).size === 1;
+        if (hasUniformWho || working.evalSummary.who.includes('Unassessable')) {
+          const reconciled = reconcileOpinionCausality(working.opinion, working.evalSummary);
+          if (reconciled.warnings.length > 0) {
+            working = { ...working, opinion: reconciled.opinion };
+            reconciled.warnings.forEach((warning) => guardrailWarnings.add(warning));
+          }
+        }
       }
 
       if (!working.opinion.trim() && !working.customOpinionEdited && working.evalSummary.who !== '미평가') {

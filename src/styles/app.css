@@ -37,9 +37,12 @@
     flex-direction: column;
     overflow: hidden;
   }
+  #root:not(:empty) {
+    background: var(--desk);
+  }
   body {
     font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', sans-serif;
-    background: var(--desk);
+    background: #faf9f7;
     color: var(--ink);
     display: flex;
     flex-direction: column;

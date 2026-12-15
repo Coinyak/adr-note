@@ -139,6 +139,16 @@ export function assessAiCausalityUpgrade(
   const localRank = WHO_GRADE_RANK[localGrade];
   const aiRank = WHO_GRADE_RANK[aiGrade];
   if (localRank >= WHO_GRADE_RANK.Probable) return { blocked: false };
+  if (localGrade === 'Unassessable' && facts.temporalOk !== true) {
+    if (aiRank < WHO_GRADE_RANK.Possible) return { blocked: false };
+    return {
+      blocked: true,
+      localGrade,
+      aiGrade,
+      reason: '시간적 선후관계 미확인',
+      message: `AI가 제시한 ${aiGrade} 등급은 로컬 규칙의 ${localGrade} 판정과 근거가 맞지 않습니다(시간적 선후관계 미확인). 규칙 등급을 유지했습니다.`,
+    };
+  }
   if (aiRank < WHO_GRADE_RANK.Probable) return { blocked: false };
 
   const reasons: string[] = [];

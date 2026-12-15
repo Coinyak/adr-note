@@ -20,6 +20,8 @@ import type {
 import type { WritingDraftResult } from '../../utils/a4Writing';
 import {
   buildAmbiguousChatChoice,
+  buildEmptyA4ProofreadChoice,
+  extractChatEmrCandidate,
   isMeddraLookupRequest,
   isMeddraTopic,
   looksLikeLongClinicalPaste,
@@ -65,6 +67,7 @@ import { reasoningEffortHint } from './effortHint';
 import type { MascotWork } from './useMascotWorkState';
 import type { EditProofreadResult } from './useProofreadingWorkflow';
 import type { ReviewRunResult, ReviewScopeControl } from './useReviewWorkflow';
+import { formatModelNotFoundHint, isModelNotFoundError } from '../../utils/llmModels';
 import { isLatestScopedRequest } from './workCancellation';
 
 export interface PendingStepConfirm {
@@ -93,7 +96,7 @@ interface UseChatSendWorkflowOptions {
   commitMessagesToThread: (threadId: string, nextMessages: ChatMessage[], meta?: ChatThreadCommitMeta) => void;
   activateThread: (id: string, nextMessages: ChatMessage[]) => void;
   pendingChoicePayloadsRef: {
-    current: Map<string, { attachmentLabels: string[]; imagesBase64: string[]; attachedTexts: string[] }>;
+    current: Map<string, { attachmentLabels: string[]; imagesBase64: string[]; attachedTexts: string[]; emrCandidateText?: string }>;
   };
   reportScopedRulesRef: { current: Record<string, string[]> };
   setReportScopedRules: (caseId: string, rules: string[]) => void;
@@ -113,7 +116,7 @@ interface UseChatSendWorkflowOptions {
   runEditProofread: (
     userPrompt?: string,
     parentSignal?: AbortSignal,
-    opts?: { expectedThreadId?: string; controller?: AbortController },
+    opts?: { expectedThreadId?: string; controller?: AbortController; snapshotOverride?: AdrCase },
   ) => Promise<EditProofreadResult>;
   runReview: (opts?: {
     userPrompt?: string;
@@ -641,6 +644,7 @@ export function useChatSendWorkflow({
               reasoningEffort: 'low',
               injectStreamReviewBrief: false,
               onAttempt: (attempt) => updateMascotWorkBanner(controller, attempt),
+              onProgress: (message) => showReviewProgress(controller, message),
             });
             if (!sent) {
               phiCancelled = true;
@@ -760,7 +764,11 @@ export function useChatSendWorkflow({
       controller,
     });
     try {
-      const fullUserPrompt = `${text}${attachedBlock}`;
+      const candidateBlock =
+        options?.emrCandidateText?.trim() && options.choiceId !== 'adopt_emr_edit'
+          ? `\n\n${options.emrCandidateText.trim()}`
+          : '';
+      const fullUserPrompt = `${text}${attachedBlock}${candidateBlock}`;
       // The same structured selection/change context that accompanies report
       // requests must reach proofreading and review branches too; they return
       // before the common prompt assembly below.
@@ -768,9 +776,62 @@ export function useChatSendWorkflow({
       const contextualUserPrompt = withChatContext(fullUserPrompt, structuredContext, contextPlan);
 
       if (intent === 'report' && effectiveScope === 'edit' && !readOnlyRequest) {
+        let editSnapshotOverride: AdrCase | undefined;
+        const emptyTarget = !targetCaseSnap.detail.trim() && !targetCaseSnap.rawEmr.trim();
+        if (emptyTarget && !options?.choiceMessageId) {
+          const emptyChoice = buildEmptyA4ProofreadChoice(text, attachedTexts, attachments);
+          const candidateText = extractChatEmrCandidate(text, attachedTexts);
+          if (emptyChoice && candidateText) {
+            const choiceMessageId = `choice_${crypto.randomUUID()}`;
+            pendingChoicePayloadsRef.current.set(choiceMessageId, {
+              attachmentLabels: [...attachments],
+              imagesBase64: [...imagesBase64],
+              attachedTexts: [...attachedTexts],
+              emrCandidateText: candidateText,
+            });
+            const choiceMessage: ChatMessage = {
+              id: choiceMessageId,
+              sender: 'ai',
+              text: emptyChoice.question,
+              meta: '선택 필요',
+              choicePrompt: emptyChoice,
+            };
+            commitMessagesToThread(
+              threadId,
+              [...afterUser, choiceMessage],
+              { ...commitMeta, appendedMessages: [choiceMessage] },
+            );
+            return;
+          }
+        }
+        if (emptyTarget && options?.choiceId === 'adopt_emr_edit' && options.emrCandidateText?.trim()) {
+          const adoptedText = options.emrCandidateText.trim();
+          editSnapshotOverride = {
+            ...targetCaseSnap,
+            isBlank: false,
+            detail: adoptedText,
+            originalDetail: targetCaseSnap.originalDetail ?? adoptedText,
+            rawEmr: targetCaseSnap.rawEmr.trim() ? targetCaseSnap.rawEmr : adoptedText,
+          };
+          updateCaseById(
+            targetCaseId,
+            (prev) =>
+              prev.detail.trim() || prev.rawEmr.trim()
+                ? prev
+                : {
+                    ...prev,
+                    isBlank: false,
+                    detail: adoptedText,
+                    originalDetail: prev.originalDetail ?? adoptedText,
+                    rawEmr: prev.rawEmr.trim() ? prev.rawEmr : adoptedText,
+                  },
+            true,
+          );
+        }
         const res = await runEditProofread(contextualUserPrompt, controller.signal, {
           expectedThreadId: threadId,
           controller,
+          snapshotOverride: editSnapshotOverride,
         });
         if (
           res.superseded ||
@@ -791,7 +852,7 @@ export function useChatSendWorkflow({
           meta: res.meta,
           ...(res.proposalCards?.length ? { proposalCards: res.proposalCards } : {}),
         });
-        if (curStep !== 2) setPendingStepConfirm({ targetStep: 2, label: '첨삭' });
+        if (res.ok && curStep !== 2) setPendingStepConfirm({ targetStep: 2, label: '첨삭' });
         return;
       }
 
@@ -1083,10 +1144,11 @@ export function useChatSendWorkflow({
           showToast('외부 AI 전송을 취소했습니다.');
           return;
         }
+        const notFoundHint = isModelNotFoundError(live.error) ? `\n${formatModelNotFoundHint().trim()}` : '';
         appendReplyToThread(threadId, afterUser, {
           id: `a_${crypto.randomUUID()}`,
           sender: 'ai',
-          text: `AI 호출에 실패했습니다: ${live.error}\n하단 모델 선택 → [모델 관리…]에서 AI 연결을 확인하세요.`,
+          text: `AI 호출에 실패했습니다: ${live.error}${notFoundHint}\n하단 모델 선택 → [모델 관리…]에서 AI 연결을 확인하세요.`,
           meta: 'AI 연결 오류',
         });
         showToast(`AI 호출 실패: ${live.error}`);
@@ -1169,7 +1231,11 @@ export function useChatSendWorkflow({
       attachmentLabels,
       payload?.imagesBase64 ?? [],
       payload?.attachedTexts ?? [],
-      { choiceMessageId: messageId, choiceId: optionId },
+      {
+        choiceMessageId: messageId,
+        choiceId: optionId,
+        ...(payload?.emrCandidateText ? { emrCandidateText: payload.emrCandidateText } : {}),
+      },
     );
   };
 
@@ -1194,6 +1260,7 @@ export function useChatSendWorkflow({
             reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'write'),
             injectStreamReviewBrief: true,
             onAttempt: (attempt) => updateMascotWorkBanner(workController, attempt),
+            onProgress: (message) => showReviewProgress(workController, message),
           }),
         ),
       );

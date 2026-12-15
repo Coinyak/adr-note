@@ -2,6 +2,7 @@ import React from 'react';
 import type { LlmConfig, ProviderKind, ProviderStatus, ReasoningEffort } from '../../../types/adr';
 import {
   getAllCandidateModelsForProvider,
+  getUnavailableSavedModels,
   getVisibleModelsForProvider,
   PROVIDER_GROUP_META,
 } from '../../../utils/llmModels';
@@ -523,6 +524,7 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({
               const meta = PROVIDER_GROUP_META[p.id as Exclude<ProviderKind, 'auto'>];
               const allModels = getAllCandidateModelsForProvider(p, llmConfig);
               const selected = getVisibleModelsForProvider(p, llmConfig);
+              const unavailableSet = new Set(getUnavailableSavedModels(p, llmConfig));
               const filteredModels = state.modelFilterQ.trim()
                 ? allModels.filter((m) => m.toLowerCase().includes(state.modelFilterQ.trim().toLowerCase()))
                 : allModels;
@@ -551,7 +553,7 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({
                       <button
                         type="button"
                         className="btn-xs"
-                        onClick={() => state.setProviderVisibleModels(p.id, allModels)}
+                        onClick={() => state.setProviderVisibleModels(p.id, p.models?.length ? [...p.models] : allModels)}
                       >
                         전체 선택
                       </button>
@@ -571,20 +573,24 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({
                   )}
                   <div className="model-picker-list">
                     {filteredModels.map((m) => {
-                      const checked = selected.includes(m);
+                      const savedChecked = (llmConfig.visibleModels?.[p.id] || []).includes(m);
+                      const checked = selected.includes(m) || (savedChecked && unavailableSet.has(m));
+                      const isMissingOnServer = unavailableSet.has(m) || (p.available && p.models.length > 0 && !p.models.includes(m));
                       return (
                         <label key={m} className={`model-check-chip ${checked ? 'checked' : ''}`}>
                           <input
                             type="checkbox"
                             checked={checked}
+                            disabled={isMissingOnServer && !checked}
                             onChange={(e) => {
+                              const currentVisible = llmConfig.visibleModels?.[p.id] ?? selected;
                               const next = e.target.checked
-                                ? [...selected, m]
-                                : selected.filter((x) => x !== m);
+                                ? [...currentVisible.filter((item) => !unavailableSet.has(item)), m]
+                                : currentVisible.filter((x) => x !== m);
                               state.setProviderVisibleModels(p.id, next);
                             }}
                           />
-                          <span>{m}</span>
+                          <span>{m}{isMissingOnServer ? ' (서버 미확인)' : ''}</span>
                         </label>
                       );
                     })}
