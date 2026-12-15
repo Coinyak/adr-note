@@ -141,4 +141,38 @@ describe('useAiWorkflow regressions', () => {
     expect(callAi.mock.calls[0][0].userPrompt).toContain('초안 만들어줘');
     expect(callAi.mock.calls[0][0].userPrompt).not.toContain('앞으로 모든 보고서는');
   });
+
+  test('빈 A4 선택 카드 제시 단계에서는 완료 배너(completedMascotLines)를 띄우지 않는다', async () => {
+    const blank = makeCase({ isBlank: true, detail: '', rawEmr: '' });
+    const { result } = setup({
+      curCase: blank,
+      chatScope: 'edit',
+    });
+
+    await act(async () => {
+      await result.current.handleSendChat('아래 EMR 내용으로 첨삭해줘.\n2026-08-10 가상항생제A정 500mg PO 복용 후 발진', []);
+    });
+
+    expect(Object.keys(result.current.completedMascotLines)).toHaveLength(0);
+  });
+
+  test('3단계 리뷰 스코프에서도 복합 규칙의 순수 초안 요청은 리뷰 대신 쓰기로 이어간다', async () => {
+    const callAi = vi.fn().mockResolvedValue({
+      live: { ok: true, data: { reply: '초안 완료', providerUsed: 'stub', phiMasked: false } },
+      parsed: { ok: true, cleanReply: '초안 완료', data: { detail: '합성 초안 본문' }, warnings: [] },
+    } as unknown as AdrJsonRetryResult);
+    const { result, updateCaseById, applyCaseCausalityFromFacts } = setup({
+      chatScope: 'review',
+      callAiWithAdrJsonRetry: callAi,
+    });
+
+    await act(async () => {
+      await result.current.handleSendChat('이번 보고서만 간결하게 쓰고 초안 만들어줘', []);
+    });
+
+    expect(applyCaseCausalityFromFacts).not.toHaveBeenCalled();
+    expect(callAi).toHaveBeenCalledTimes(1);
+    expect(callAi.mock.calls[0][0].systemPrompt).toContain('간결하게');
+    expect(updateCaseById).toHaveBeenCalledTimes(1);
+  });
 });

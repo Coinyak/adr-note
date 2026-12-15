@@ -41,8 +41,16 @@ export function formatDateInputValue(raw: string, previous = ''): string {
 export function formatMeddraKoCode(term: string, code?: string): string {
   const t = (term || '').trim();
   const c = (code || '').trim();
-  if (!c || t.includes(c)) return t;
-  return `${t}(${c})`;
+  if (!c) return t;
+  const codeMatch = c.match(/^(.+?)\s*\((\d{8})\)$/);
+  if (codeMatch) {
+    const [, innerTerm, digits] = codeMatch;
+    if (t.includes(digits)) return t;
+    if (!t || t === innerTerm.trim()) return `${innerTerm.trim()}(${digits})`;
+    return `${t} · ${innerTerm.trim()}(${digits})`;
+  }
+  if (t.includes(c)) return t;
+  return t ? `${t}(${c})` : c;
 }
 
 export function toPoliteSentence(s: string): string {

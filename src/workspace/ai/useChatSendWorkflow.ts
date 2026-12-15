@@ -53,7 +53,7 @@ import { prepareChatRequestContext } from './chatRequestContext';
 import { buildChatWindow, formatRecentHistory } from './chatHistoryWindow';
 import { resolveChatMeddraFollowUp, assembleChatPrompt } from './chatPipeline';
 import { guardConcurrentEmrAdoptWrite, prepareEmptyA4EditProofread, validateEmrAdoptChoice, type PendingChoicePayload } from './chatEmptyA4';
-import { applyChatRuleCommand } from './chatRuleCommand';
+import { applyChatRuleCommand, resolveRuleRemainingScope } from './chatRuleCommand';
 import { buildPassiveRagBlocks } from './chatPassiveRag';
 import { buildStructuredContextPrompts } from './chatContextPrompt';
 import { shouldRetryEmptyDetail } from './chatResult';
@@ -456,16 +456,8 @@ export function useChatSendWorkflow({
       selectedThread,
       fallbackAppliedChange: lastAppliedChange,
     });
-    const {
-      effectiveScope,
-      isAskScope,
-      medicalTerms,
-      medicalQuestion,
-      refersToCase,
-      forceLongPasteWrite,
-      readOnlyRequest,
-      contextPlan,
-    } = requestIntent;
+    let effectiveScope = requestIntent.effectiveScope;
+    const { isAskScope, medicalTerms, medicalQuestion, refersToCase, forceLongPasteWrite, readOnlyRequest, contextPlan } = requestIntent;
 
     if (options?.editedMessageId) {
       if (historyPlan.kind === 'invalid-edit') {
@@ -694,6 +686,7 @@ export function useChatSendWorkflow({
       activeCaseReportRules = nextRules.activeCaseReportRules;
       if (!nextRules.remainingRequest) return;
       requestText = nextRules.remainingRequest;
+      effectiveScope = resolveRuleRemainingScope(nextRules.remainingRequest, effectiveScope);
     }
 
     const attachedBlock = attachedTexts.length ? `\n\n${attachedTexts.join('\n\n')}` : '';
@@ -717,6 +710,12 @@ export function useChatSendWorkflow({
           : readOnlyRequest
             ? 'report'
             : classifyChatIntent(requestText, attachments, { hasHistory: currentMessages.length > 0 });
+    // 선택 카드 제시나 동시 편집 보호로 즉시 종료할 때는 AI 작업 배너(완료 포함)를 띄우지 않는다.
+    if (guardConcurrentEmrAdoptWrite({ options, targetCaseId, targetCaseSnap, threadId, afterUser, getCaseById, appendReplyToThread, showToast })) return;
+    const emptyA4 = intent === 'report' && effectiveScope === 'edit' && !readOnlyRequest
+      ? prepareEmptyA4EditProofread({ targetCaseId, targetCaseSnap, requestText, attachedTexts, attachments, imagesBase64, options, pendingChoicePayloadsRef, threadId, afterUser, commitMeta, commitMessagesToThread, getCaseById, updateCaseById, appendReplyToThread, showToast })
+      : { handled: false as const };
+    if (emptyA4.handled) return;
     // 인용문·현재 보고서를 가리키는 질문은 의학 용어 포함 여부와 무관하게 문서 맥락을 유지한다.
     const caseContextQuestion = intent === 'question' && refersToCase;
     const activity: MascotActivity =
@@ -745,10 +744,7 @@ export function useChatSendWorkflow({
       const passiveRagBlocks = buildPassiveRagBlocks(requestText, activeReportConfig, targetCaseSnap, activeCaseReportRules);
       if (controller.signal.aborted) return;
       const isStillScoped = () => isLatestScopedRequest({ signal: controller.signal, caseId: targetCaseId, curCaseIdRef, threadId, activeThreadIdRef });
-      if (guardConcurrentEmrAdoptWrite({ options, targetCaseId, targetCaseSnap, threadId, afterUser, getCaseById, appendReplyToThread, showToast })) return;
       if (intent === 'report' && effectiveScope === 'edit' && !readOnlyRequest) {
-        const emptyA4 = prepareEmptyA4EditProofread({ targetCaseId, targetCaseSnap, requestText, attachedTexts, attachments, imagesBase64, options, pendingChoicePayloadsRef, threadId, afterUser, commitMeta, commitMessagesToThread, getCaseById, updateCaseById, appendReplyToThread, showToast });
-        if (emptyA4.handled) return;
         const res = await runEditProofread(contextualUserPrompt, controller.signal, { expectedThreadId: threadId, controller, snapshotOverride: emptyA4.editSnapshotOverride, history: recentHistory, reportConfigOverride: activeReportConfig });
         if (res.superseded || !isStillScoped()) return;
         const verifiedEditReply = await verifyChatMeddraReply(res.cleanReply, controller.signal);

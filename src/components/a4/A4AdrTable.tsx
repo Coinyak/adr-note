@@ -74,7 +74,18 @@ export const A4AdrTable: React.FC<A4AdrTableProps> = ({ curCase, onUpdateCase, p
                           value={isPlaceholderText(r.term) ? '' : r.term}
                           onChange={(e) => {
                             const v = e.target.value;
-                            onUpdateCase((p) => ({ ...p, adrRows: p.adrRows.map((x, idx) => (idx === i ? { ...x, term: v } : x)) }));
+                            onUpdateCase((p) => ({
+                              ...p,
+                              adrRows: p.adrRows.map((x, idx) =>
+                                idx === i
+                                  ? {
+                                      ...x,
+                                      term: v,
+                                      ...(v.trim() !== x.term.trim() ? { meddra: '', meddraLabel: undefined } : {}),
+                                    }
+                                  : x
+                              ),
+                            }));
                           }}
                         />
                         {r.meddra && (

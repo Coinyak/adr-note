@@ -4,7 +4,7 @@ import ts from 'typescript';
 
 const wikiPath = 'docs/development-wiki/workspace.md';
 
-const tsxTests = new Set(['caseWorkspacePersistence', 'editQuestionsCard', 'questionSourceLinks', 'settingsModal', 'workspace.selectionContext', 'appUpdate', 'appUpdateGate', 'chatMarkdown', 'workspace.mascotLog', 'workspace.chatRegressions', 'workspace.writingDock']);
+const tsxTests = new Set(['caseWorkspacePersistence', 'editQuestionsCard', 'questionSourceLinks', 'settingsModal', 'workspace.selectionContext', 'appUpdate', 'appUpdateGate', 'chatMarkdown', 'workspace.mascotLog', 'workspace.chatRegressions', 'workspace.writingDock', 'kaersAndAdrMeddra']);
 const workspaceTests = {
   'workspace.persistence': 'src/__tests__/workspace.persistence.test.tsx',
   'workspace.writing': 'src/__tests__/workspace.writing.test.tsx',
@@ -31,7 +31,7 @@ export const areas = Object.fromEntries(Object.entries({
   settings: ['간편 설정', ['reportConfig', 'workspace.chat', 'useAppSettings', 'useOpinionStyleRules', 'settingsModal', 'appUpdate', 'appUpdateGate']],
   persistence: ['저장과 업데이트', ['workspace.persistence', 'reportConfig', 'persistence', 'caseWorkspacePersistence', 'caseSearch']],
 
-  clinical: ['평가 방식과 근거', ['evalChecklist', 'pairEval', 'caseCausality', 'ruleEngine', 'clinicalRowGuardrails', 'clinicalInvariants', 'evalHarness']],
+  clinical: ['평가 방식과 근거', ['evalChecklist', 'pairEval', 'caseCausality', 'ruleEngine', 'clinicalRowGuardrails', 'clinicalInvariants', 'evalHarness', 'kaersAndAdrMeddra']],
   timeline: ['타임라인과 문헌', ['timeline', 'adrUpdate', 'adrUpdate.partialDate', 'workspace.review']],
 }).map(([area, [evidence, names]]) => [area, { evidence, tests: names.map(testPathFor) }]));
 
