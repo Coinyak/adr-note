@@ -21,6 +21,9 @@ describe('KaersModal and A4AdrTable MedDRA consistency', () => {
         { k: '등록번호', v: '   ' },
         { k: '성별/연령', v: '남/65세' },
       ],
+      suspectRows: [
+        { drug: '가상약A', kpicQuery: '', dose: '10mg', doseNote: '', freq: '1', interval: '1', startDate: '2026-06-30', endDate: '', indication: '', meddraCode: '', action: '중단', rechallenge: '모름', lot: '' },
+      ],
       adrRows: [
         { term: '발진', meddra: '발진 (10037844)', startDate: '2026-07-01', endDate: '', timeNote: '', outcome: '회복됨', sae: '비중대', action: '중단' },
       ],
@@ -35,7 +38,8 @@ describe('KaersModal and A4AdrTable MedDRA consistency', () => {
         emrBox: '-',
         doubts: [],
         pairEvals: [
-          { id: 'p1', drug: '가상약A', term: '발진', who: 'Possible (가능함)', kor: '가능함', naranjo: '3', ctcae: '2', sae: '비중대', outcome: '회복됨' },
+          { id: 'p1', drug: '가상약A', term: '발진', who: 'Possible (가능함)', kor: '가능함', naranjo: '3', ctcae: '2', sae: '비중대', outcome: '회복됨', source: 'ai', gradeConflict: 'AI 상향 근거 불일치, 규칙 등급 유지' },
+          { id: 'p_stale', drug: '가상약A', term: '삭제된이상반응', who: 'Probable (상당히 확실함)', kor: '상당히 확실함', naranjo: '6', ctcae: '', sae: '비중대', outcome: '회복됨', source: 'rule' },
         ],
       },
     };
@@ -49,11 +53,16 @@ describe('KaersModal and A4AdrTable MedDRA consistency', () => {
     expect(modalText).not.toContain('등록번호:');
     expect(modalText).toContain('CTCAE Grade 2');
     expect(modalText).toContain('가상약A — 발진');
+    expect(modalText).toContain('AI 추정·근거 확인 필요');
+    expect(modalText).toContain('AI 상향 근거 불일치, 규칙 등급 유지');
+    expect(modalText).not.toContain('삭제된이상반응');
 
     fireEvent.click(screen.getByRole('button', { name: '전체 복사' }));
     expect(onCopyText).toHaveBeenCalledTimes(1);
     expect(onCopyText.mock.calls[0][0]).toContain('발진(10037844)');
     expect(onCopyText.mock.calls[0][0]).toContain('CTCAE: CTCAE Grade 2');
+    expect(onCopyText.mock.calls[0][0]).toContain('AI 추정·근거 확인 필요');
+    expect(onCopyText.mock.calls[0][0]).not.toContain('삭제된이상반응');
   });
 
   test('A4AdrTable에서 이상반응명을 변경하면 이전 MedDRA 코드가 지워지고, 공백만 바뀌면 유지된다', () => {

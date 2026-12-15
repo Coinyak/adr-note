@@ -688,6 +688,7 @@ describe('채팅 로컬 조회·규칙 회귀', () => {
       extractChatEmrCandidate('아래 EMR 내용으로 첨삭해줘.\n2026-08-10 가상항생제A정 500mg PO 복용 시작'),
     ).toBe('2026-08-10 가상항생제A정 500mg PO 복용 시작');
     expect(resolveRuleRemainingScope('초안 만들어줘', 'review')).toBe('write');
+    expect(resolveRuleRemainingScope('초안 만들고 검토해줘', 'review')).toBe('review');
     expect(resolveRuleRemainingScope('리뷰해줘', 'review')).toBe('review');
   });
 });

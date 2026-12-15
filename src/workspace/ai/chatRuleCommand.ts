@@ -8,7 +8,7 @@ export interface ChatRuleCommandResult {
 }
 
 const DRAFT_ONLY_REMAINING_RE = /(?:초안|본문|보고서)\s*(?:을|를)?\s*(?:만들|작성|써|생성)/;
-const REVIEW_OR_EDIT_TERM_RE = /(?:리뷰|인과성|WHO|Naranjo|CTCAE|검토의견|평가|첨삭|교정|다듬)/i;
+const REVIEW_OR_EDIT_TERM_RE = /(?:리뷰|인과성|WHO|Naranjo|CTCAE|검토|평가|첨삭|교정|다듬)/i;
 
 /**
  * When a composite rule command in Step 3 (`review` scope) ends with a pure draft-writing
