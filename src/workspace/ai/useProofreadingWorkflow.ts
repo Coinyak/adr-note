@@ -142,6 +142,7 @@ export function useProofreadingWorkflow({
         (request) =>
           callAiWithAdrJsonRetry({
             ...request,
+            actionLabel: 'AI 첨삭',
             structuredMaskTerms: collectStructuredPhiTerms(snap),
             reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'edit'),
             injectStreamReviewBrief: true,

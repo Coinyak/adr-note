@@ -179,3 +179,19 @@ export function isEndBeforeStart(start: string, end: string): boolean {
 export function isAfterToday(value: string, todayIso: string): boolean {
   return comparePartialDates(value, todayIso) === 1;
 }
+
+/** Adds one date-format warning while distinguishing yearless partial dates. */
+export function appendDateIssueWarning(
+  warnings: string[],
+  label: string,
+  fieldName: string,
+  raw: string,
+  skipPartial = false,
+): void {
+  if (!raw.trim() || isDatePlaceholderValue(raw) || isValidDrugDate(raw)) return;
+  if (isYearlessPartialDate(raw)) {
+    if (!skipPartial) warnings.push(`${label} ${fieldName}("${raw}")에 연도가 없어 확인이 필요합니다.`);
+    return;
+  }
+  warnings.push(`${label} ${fieldName}("${raw}") 형식이 유효하지 않습니다.`);
+}

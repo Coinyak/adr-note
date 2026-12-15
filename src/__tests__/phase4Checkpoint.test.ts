@@ -69,6 +69,33 @@ test('checkpoint snapshots exclude earlier checkpoints and stored size grows lin
   expect(size40).toBeLessThan(size12 * 4.5);
 });
 
+test('restoring an earlier checkpoint preserves later evaluation history', () => {
+  const { result } = renderHook(() => useCaseWorkspace({ autosaveOn: false, view: 'editor', showToast: vi.fn() }));
+  const item = { ...createBlankCase(), title: '합성 재평가 보존', detail: '복원 전 본문' };
+  act(() => { result.current.replaceCasesLocal([item]); result.current.setCurCaseId(item.id); });
+  let checkpointId = '';
+  act(() => { checkpointId = result.current.createCheckpoint(item.id, 'manual', 'E1 이전') ?? ''; });
+  const history = [{
+    id: 'eval_e1', evaluatedAt: '2026-12-14T00:00:00Z',
+    model: { provider: 'rules', model: 'local' },
+    ruleSet: { commonRuleIds: [], caseRules: [], profileRuleIds: [] },
+    pairs: [], severity: '미평가', opinion: 'E1',
+  }, {
+    id: 'eval_e2', evaluatedAt: '2026-12-14T01:00:00Z',
+    model: { provider: 'rules', model: 'local' },
+    ruleSet: { commonRuleIds: [], caseRules: [], profileRuleIds: [] },
+    pairs: [], severity: '미평가', opinion: 'E2',
+  }];
+  act(() => {
+    result.current.updateCurCase((prev) => ({ ...prev, detail: 'E2 이후 본문', evaluationHistory: history }));
+  });
+  act(() => { expect(result.current.restoreCheckpoint(checkpointId)).toBe(true); });
+  expect(result.current.curCase.detail).toBe('복원 전 본문');
+  expect(result.current.curCase.evaluationHistory?.map((entry) => entry.id)).toEqual(['eval_e1', 'eval_e2']);
+  const checkpoint = result.current.curCase.checkpoints?.find((entry) => entry.id === checkpointId);
+  expect(checkpoint?.snapshot.evaluationHistory).toBeUndefined();
+});
+
 test('forty checkpoints survive JSON reopen and restore with undo/redo', () => {
   const { result } = renderHook(() => useCaseWorkspace({ autosaveOn: false, view: 'editor', showToast: vi.fn() }));
   const item = { ...createBlankCase(), title: '합성 재열기', detail: '복원 전 본문' };

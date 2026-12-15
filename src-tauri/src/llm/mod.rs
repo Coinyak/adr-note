@@ -1,3 +1,8 @@
+mod cli_stdin;
+use cli_stdin::prepare_cli_stdin;
+mod codex_cli_args;
+use codex_cli_args::build_codex_cli_args;
+
 mod cli_progress;
 mod discovery;
 mod request;
@@ -205,38 +210,7 @@ pub fn build_cli_args_with_options(
     let m = model.trim();
     let effort = reasoning_effort.trim();
     match kind {
-        ProviderKind::CodexCli => {
-            let mut args = vec![
-                "exec".into(),
-                "--ephemeral".into(),
-                "--sandbox".into(),
-                "read-only".into(),
-                "--skip-git-repo-check".into(),
-                // 보고서 검토·채팅에는 셸·통합 실행·플러그인·앱·코드모드 호스트가 필요 없다.
-                // Windows에서 하위 콘솔 창이 뜨는 경로를 막기 위해 모든 호출에서 끈다.
-                "--disable".into(),
-                "shell_tool".into(),
-                "--disable".into(),
-                "unified_exec".into(),
-                "--disable".into(),
-                "apps".into(),
-                "--disable".into(),
-                "plugins".into(),
-                "--disable".into(),
-                "code_mode_host".into(),
-            ];
-            if !m.is_empty() {
-                args.push("-m".into());
-                args.push(m.into());
-            }
-            if matches!(effort, "low" | "medium" | "high") {
-                args.push("-c".into());
-                args.push(format!("model_reasoning_effort={effort}"));
-            }
-            args.push("--".into());
-            args.push(prompt.into());
-            Some(("codex".into(), args))
-        }
+        ProviderKind::CodexCli => Some(("codex".into(), build_codex_cli_args(m, effort, prompt))),
         ProviderKind::ClaudeCli => {
             let mut args = vec![
                 "-p".into(),
@@ -378,29 +352,6 @@ fn antigravity_model_has_effort_suffix(model: &str) -> bool {
     ["-low", "-medium", "-high", "-xhigh", "-max"]
         .iter()
         .any(|suffix| lower.ends_with(suffix))
-}
-
-fn prepare_cli_stdin(kind: &ProviderKind, args: &mut Vec<String>, windows: bool, batch: bool) -> bool {
-    match kind {
-        // Codex reads the prompt from stdin when the prompt argument is "-". Use
-        // that on every OS so a long EMR cannot exceed the OS argument limit.
-        ProviderKind::CodexCli => {
-            *args.last_mut().expect("Codex prompt argument") = "-".into();
-            true
-        }
-        // Claude and Gemini keep the native argument path on Windows unless the
-        // binary is a batch shim. Elsewhere, pipe the prompt for the same reason.
-        ProviderKind::ClaudeCli if !windows || batch => {
-            args.truncate(args.len() - 2);
-            true
-        }
-        ProviderKind::GeminiCli if !windows || batch => {
-            *args.last_mut().expect("Gemini prompt argument") =
-                "Follow the request supplied on standard input.".into();
-            true
-        }
-        _ => false,
-    }
 }
 
 fn is_loopback_url(parsed: &url::Url) -> bool {
@@ -727,26 +678,6 @@ mod tests {
         let (_, mut native_args) = build_cli_args(&ProviderKind::ClaudeCli, &prompt).unwrap();
         assert!(!prepare_cli_stdin(&ProviderKind::ClaudeCli, &mut native_args, true, false));
         assert_eq!(native_args.last(), Some(&prompt));
-    }
-
-    #[test]
-    fn non_windows_cli_prompts_use_stdin_to_avoid_argument_limits() {
-        let prompt = "가".repeat(200_000);
-        for kind in [
-            ProviderKind::CodexCli,
-            ProviderKind::ClaudeCli,
-            ProviderKind::GeminiCli,
-        ] {
-            let (_, mut args) = build_cli_args(&kind, &prompt).unwrap();
-            assert!(
-                prepare_cli_stdin(&kind, &mut args, false, false),
-                "{kind:?} should use stdin"
-            );
-            assert!(
-                !args.iter().any(|arg| arg == &prompt),
-                "{kind:?} must not keep the full prompt in argv"
-            );
-        }
     }
 
     #[test]

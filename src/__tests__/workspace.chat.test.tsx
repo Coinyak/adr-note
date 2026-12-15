@@ -6,14 +6,7 @@ import { expect, test, vi } from 'vitest';
 import { App } from '../App';
 import { ChatMarkdown } from '../components/ChatMarkdown';
 
-import { getMascotStatus, getTopPolicySelect, openNewBlankInEditor, loadSamplesAndOpenFirstFromHome, openReportSettingsFromHeader, installWorkspaceTestHooks } from './support/workspaceTestHarness';
-
-async function flushChatSend() {
-  await act(async () => {
-    await Promise.resolve();
-    await Promise.resolve();
-  });
-}
+import { flushChatSend, getMascotStatus, getTopPolicySelect, openNewBlankInEditor, loadSamplesAndOpenFirstFromHome, openReportSettingsFromHeader, installWorkspaceTestHooks } from './support/workspaceTestHarness';
 
 describe('ADR Note workspace & home library integration', { timeout: 15000 }, () => {
   installWorkspaceTestHooks();
@@ -91,25 +84,19 @@ test('새 보고서와 다른 보고서의 이전 대화는 AI 요청에 섞이�
       };
       await submit('첫 문서 비밀표식 ALPHA', 1);
       await submit('같은 문서 후속 질문', 2);
-      expect(
-        `${send.mock.calls[1][0].systemPrompt}\n${JSON.stringify(send.mock.calls[1][0].messages ?? [])}`,
-      ).toContain('첫 문서 비밀표식 ALPHA');
+      expect(`${send.mock.calls[1][0].systemPrompt}${JSON.stringify(send.mock.calls[1][0].messages ?? [])}`).toContain('첫 문서 비밀표식 ALPHA');
 
       fireEvent.click(screen.getByRole('button', { name: '+ 새 보고서' }));
       expect(screen.queryByText('첫 문서 비밀표식 ALPHA')).not.toBeInTheDocument();
       await submit('두 번째 문서 질문', 3);
-      expect(
-        `${send.mock.calls[2][0].systemPrompt}\n${JSON.stringify(send.mock.calls[2][0].messages ?? [])}`,
-      ).not.toContain('첫 문서 비밀표식 ALPHA');
+      expect(`${send.mock.calls[2][0].systemPrompt}${JSON.stringify(send.mock.calls[2][0].messages ?? [])}`).not.toContain('첫 문서 비밀표식 ALPHA');
       expect(send.mock.calls[2][0].userPrompt).not.toContain('첫 문서 비밀표식 ALPHA');
 
       fireEvent.click(screen.getByRole('button', { name: '이전 대화' }));
       fireEvent.click(within(screen.getByTestId('chat-history-popover')).getByText('첫 문서 비밀표식 ALPHA'));
       expect(screen.getByText('첫 문서 비밀표식 ALPHA')).toBeInTheDocument();
       await submit('다른 문서에서 보낸 질문', 4);
-      expect(
-        `${send.mock.calls[3][0].systemPrompt}\n${JSON.stringify(send.mock.calls[3][0].messages ?? [])}`,
-      ).not.toContain('첫 문서 비밀표식 ALPHA');
+      expect(`${send.mock.calls[3][0].systemPrompt}${JSON.stringify(send.mock.calls[3][0].messages ?? [])}`).not.toContain('첫 문서 비밀표식 ALPHA');
       expect(send.mock.calls[3][0].userPrompt).not.toContain('첫 문서 비밀표식 ALPHA');
       expect(screen.queryByText('첫 문서 비밀표식 ALPHA')).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: '이전 대화' }));
@@ -135,9 +122,7 @@ test('기존에 저장된 문서로 이동해도 이전 문서의 대화가 전�
       (container.querySelector('#chatInput') as HTMLDivElement).textContent = '둘째 사례의 질문';
       fireEvent.click(screen.getByRole('button', { name: '보내기' }));
       await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
-      expect(
-        `${send.mock.calls[1][0].systemPrompt}\n${JSON.stringify(send.mock.calls[1][0].messages ?? [])}`,
-      ).not.toContain('첫 사례 대화 ALPHA');
+      expect(`${send.mock.calls[1][0].systemPrompt}${JSON.stringify(send.mock.calls[1][0].messages ?? [])}`).not.toContain('첫 사례 대화 ALPHA');
     } finally { send.mockRestore(); }
   });
 
@@ -258,81 +243,6 @@ test('deleting a conversation prevents a pending response from recreating it', a
     }
   });
 
-test('shows chatbot activity only in the conversation whose request is pending', async () => {
-    const finishReplies: Array<(reply: tauriAi.LlmChatSafeResult) => void> = [];
-    const reply = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementation(
-      () => new Promise((finish) => { finishReplies.push(finish); })
-    );
-
-    try {
-      const { container } = render(<App />);
-      openNewBlankInEditor();
-
-      const header = container.querySelector('.util-left')!;
-      expect(header.firstElementChild).toHaveTextContent('ADR Note');
-      expect(header.firstElementChild?.querySelector('img')).toHaveAttribute('src', '/mascot/icon.svg');
-      const chatPane = screen.getByRole('complementary', { name: 'AI 도우미' });
-      expect(chatPane.querySelector('.chat-head-title, .chat-head img')).not.toBeInTheDocument();
-      const mascot = chatPane.querySelector('.chat-mascot-dock img')!;
-      expect(mascot).toHaveAttribute('src', '/mascot/idle.svg');
-      expect(mascot.parentElement?.nextElementSibling).toHaveClass('chat-composer-wrap');
-      expect(screen.queryByRole('heading', { name: '무엇을 도와드릴까요?' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'EMR 정리해 초안 작성' })).not.toBeInTheDocument();
-
-      const composer = container.querySelector('#chatInput')!;
-      composer.textContent = '안녕하세요';
-      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
-      expect(getMascotStatus()).toHaveTextContent('답변 준비 중…');
-      expect(mascot).toHaveAttribute('src', '/mascot/thinking.svg');
-      await flushChatSend();
-      expect(finishReplies).toHaveLength(1);
-
-      fireEvent.click(screen.getByRole('button', { name: '새 대화' }));
-      expect(getMascotStatus()).toBeEmptyDOMElement();
-      expect(mascot).toHaveAttribute('src', '/mascot/idle.svg');
-      composer.textContent = 'EMR 정리해 초안 작성';
-      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
-      expect(getMascotStatus()).toHaveTextContent('보고서 작업 중…');
-      expect(mascot).toHaveAttribute('src', '/mascot/writing.svg');
-      await flushChatSend();
-      expect(finishReplies).toHaveLength(2);
-
-      await act(async () => {
-        finishReplies[0]({ ok: true, data: { reply: '테스트 응답', providerUsed: 'test', phiMasked: false } });
-      });
-      expect(screen.queryByText('테스트 응답')).not.toBeInTheDocument();
-      expect(getMascotStatus()).toHaveTextContent('보고서 작업 중…');
-
-      await act(async () => {
-        finishReplies[1]({ ok: false, offlinePreview: false, error: '테스트 연결 오류' });
-      });
-      expect(screen.getByText(/AI 호출에 실패했습니다/)).toBeInTheDocument();
-      expect(getMascotStatus()).toBeEmptyDOMElement();
-      expect(mascot).toHaveAttribute('src', '/mascot/idle.svg');
-      await waitFor(() =>
-        expect(screen.getByRole('region', { name: '최근 리뷰 흐름' })).toHaveTextContent('실패'),
-      );
-      const recentFlow = screen.getByRole('region', { name: '최근 리뷰 흐름' });
-      expect(recentFlow).toHaveTextContent(/\d{2}:\d{2}:\d{2}/);
-      expect(recentFlow).toHaveTextContent('실패');
-      expect(recentFlow).toHaveTextContent('요청을 완료하지 못했습니다.');
-
-      fireEvent.click(screen.getByRole('button', { name: '이전 대화' }));
-      fireEvent.click(within(screen.getByTestId('chat-history-popover')).getByText('안녕하세요'));
-      expect(screen.getByText('테스트 응답')).toBeInTheDocument();
-      expect(getMascotStatus()).toBeEmptyDOMElement();
-      // Returning to the first conversation restores its own completion, not the
-      // failure that happened in the second conversation.
-      await waitFor(() => {
-        expect(screen.getByRole('region', { name: '최근 리뷰 흐름' })).toHaveTextContent('답변을 정리했어요');
-      });
-      expect(screen.getByRole('region', { name: '최근 리뷰 흐름' })).not.toHaveTextContent('실패');
-      expect(mascot).toHaveAttribute('src', '/mascot/idle.svg');
-    } finally {
-      reply.mockRestore();
-    }
-  });
-
 test('animates the chatbot for document reviews and proofreading begun outside the chat', async () => {
     const finishReplies: Array<(reply: tauriAi.LlmChatSafeResult) => void> = [];
     const request = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementation(
@@ -366,48 +276,6 @@ test('animates the chatbot for document reviews and proofreading begun outside t
       expect(mascot).toHaveAttribute('src', '/mascot/idle.svg');
     } finally {
       request.mockRestore();
-    }
-  });
-
-test('chat request receives selected text, prior AI change, current tables, and document state', async () => {
-    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
-      ok: true,
-      data: { reply: '선택 범위와 직전 수정 맥락을 확인했습니다.', providerUsed: 'test', phiMasked: true },
-    });
-    try {
-      const { container } = render(<App />);
-      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
-      openNewBlankInEditor();
-      const editor = container.querySelector<HTMLDivElement>('[data-asec="detail"] .a4-editor')!;
-      editor.textContent = '합성약 A 투여 후 발진.';
-      fireEvent.input(editor);
-      fireEvent.blur(editor);
-      const textNode = editor.firstChild!;
-      const range = document.createRange();
-      range.setStart(textNode, 0);
-      range.setEnd(textNode, 7);
-      const selection = window.getSelection()!;
-      selection.removeAllRanges();
-      selection.addRange(range);
-      const rect = { x: 10, y: 10, width: 10, height: 20, top: 10, right: 20, bottom: 30, left: 10, toJSON: () => ({}) } as DOMRect;
-      range.getBoundingClientRect = () => rect;
-      await act(async () => {
-        document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-      });
-      const composer = container.querySelector('#chatInput')!;
-      composer.textContent = '이거 왜 이렇게 판단했어?';
-      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
-      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
-      const request = send.mock.calls[0][0];
-      expect(request.systemPrompt).toContain('[구조화된 대화 맥락]');
-      expect(request.systemPrompt).toContain('선택 영역(detail): 합성약 A');
-      expect(request.systemPrompt).toContain('현재 문서: (제목 없음)');
-      expect(request.systemPrompt).toContain('의심약 0 · 이상반응 0 · 병용약 0');
-      const reply = await screen.findByText('선택 범위와 직전 수정 맥락을 확인했습니다.');
-      expect(reply).toBeInTheDocument();
-      expect(screen.getByText('적용한 규칙·맥락 보기')).toBeInTheDocument();
-    } finally {
-      send.mockRestore();
     }
   });
 
@@ -1724,191 +1592,5 @@ test('getCaseById 확인 이후 updater 실행 전 본문 편집이 발생하면
     }
   });
 
-  test('ChatMarkdown preserves ordered list numbering after nested alternative-candidate bullets', () => {
-    const markdown = [
-      '1. **당뇨** → 당뇨병 (10012601) | Diabetes mellitus',
-      '   - 다른 후보: 당뇨 (10018473) | Glycosuria',
-      '2. **가려움증** → 가려움 (10023084) | Itching',
-    ].join('\n');
 
-    const { container } = render(<ChatMarkdown text={markdown} />);
-    const orderedLists = Array.from(container.querySelectorAll('ol'));
-    expect(orderedLists).toHaveLength(2);
-    expect(orderedLists[0]).not.toHaveAttribute('start');
-    expect(orderedLists[1]).toHaveAttribute('start', '2');
-  });
-
-  test('채팅에서 첨삭을 요청하면 부모 작업 진행 로그와 제안 건수가 상태 카드에 기록된다', async () => {
-    let finishEdit!: (reply: tauriAi.LlmChatSafeResult) => void;
-    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementation(({ onProgress }) => {
-      onProgress?.('AI 첨삭 원문 대조 중');
-      return new Promise((resolve) => { finishEdit = resolve; });
-    });
-    try {
-      const { container } = render(<App />);
-      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
-      openNewBlankInEditor();
-
-      const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
-      editor.textContent = '추적보고 기록입니다.';
-      fireEvent.input(editor);
-      fireEvent.blur(editor);
-
-      fireEvent.click(screen.getByRole('button', { name: '실행' }));
-      fireEvent.click(screen.getByRole('button', { name: '첨삭까지' }));
-
-      const composer = container.querySelector('#chatInput') as HTMLDivElement;
-      composer.textContent = '본문 첨삭해줘';
-      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
-
-      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
-      const status = getMascotStatus();
-      expect(status).toHaveTextContent('AI 첨삭 원문 대조 중');
-
-      await act(async () => {
-        finishEdit({
-          ok: true,
-          data: {
-            reply: '```adr-update\n{"edits":[{"orig":"추적보고","sugg":"추적 보고","type":"spell","desc":"띄어쓰기"}]}\n```',
-            providerUsed: 'test',
-            phiMasked: false,
-          },
-        });
-      });
-
-      const recentFlow = await screen.findByRole('region', { name: '최근 리뷰 흐름' });
-      expect(recentFlow).toHaveTextContent('AI 첨삭 완료');
-      expect(recentFlow).toHaveTextContent('첨삭 제안 1건 정리');
-      fireEvent.click(within(recentFlow).getByRole('button', { expanded: false }));
-      const drawer = screen.getByRole('region', { name: '작업 상세 로그' });
-      expect(drawer).toHaveTextContent('AI 첨삭 원문 대조 중');
-      expect(drawer).toHaveTextContent('첨삭 제안 1건 정리');
-    } finally {
-      send.mockRestore();
-    }
-  });
-
-  test('빈 A4 문서에서 첨삭까지 모드로 EMR 원문을 채팅에 입력하면 A4 반영 선택 카드를 제시하고 선택 시 첨삭을 실행한다', async () => {
-    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
-      ok: true,
-      data: {
-        reply: '```adr-update\n{"edits":[{"orig":"발진발생","sugg":"발진 발생","type":"spell","desc":"띄어쓰기"}]}\n```',
-        providerUsed: 'test',
-        phiMasked: false,
-      },
-    });
-    try {
-      const { container } = render(<App />);
-      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
-      openNewBlankInEditor();
-
-      fireEvent.click(screen.getByRole('button', { name: '실행' }));
-      fireEvent.click(screen.getByRole('button', { name: '첨삭까지' }));
-
-      const composer = container.querySelector('#chatInput') as HTMLDivElement;
-      composer.textContent = '본문 첨삭해줘';
-      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
-      const chatPane = document.getElementById('chatPane') as HTMLElement;
-      await waitFor(() =>
-        expect(within(chatPane).getByText('첨삭할 본문이나 EMR 내용이 없습니다.')).toBeInTheDocument(),
-      );
-      expect(send).not.toHaveBeenCalled();
-
-      composer.textContent =
-        '2026-11-01 합성약 A 100mg 투여 시작\n2026-11-03 전신 발진발생, 투여 중단 후 호전됨\n첨삭해줘';
-      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
-
-      const choiceCard = await screen.findByTestId('chat-choice-card');
-      expect(within(choiceCard).getByText('채팅 내용을 A4 초안으로 반영하고 첨삭')).toBeInTheDocument();
-      expect(send).not.toHaveBeenCalled();
-
-      fireEvent.click(within(choiceCard).getByRole('button', { name: '선택한 요청 보내기' }));
-
-      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
-      const detailEditor = container.querySelector('[data-asec="detail"]') as HTMLElement;
-      expect(detailEditor.textContent).toContain('발진발생');
-    } finally {
-      send.mockRestore();
-    }
-  });
-
-  test('수동 로컬 조회 칩 없이 임상 질문에 로컬 날짜 조회 결과를 자동 첨부한다', async () => {
-    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
-      ok: true, data: { reply: '날짜 조회를 참고해 답변했습니다.', providerUsed: 'test', phiMasked: false },
-    });
-    try {
-      const { container } = render(<App />);
-      await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
-      openNewBlankInEditor();
-      const composerWrap = container.querySelector('.chat-composer-wrap') as HTMLElement;
-      expect(within(composerWrap).queryByRole('group', { name: '로컬 조회 첨부' })).not.toBeInTheDocument();
-      expect(within(composerWrap).queryByRole('button', { name: '빈칸' })).not.toBeInTheDocument();
-      expect(within(composerWrap).queryByRole('button', { name: '날짜' })).not.toBeInTheDocument();
-      expect(within(composerWrap).queryByRole('button', { name: 'MedDRA' })).not.toBeInTheDocument();
-      const composer = container.querySelector('#chatInput') as HTMLDivElement;
-      composer.textContent = '발현일이 투여 종료 후인데 인과성 확인해줘';
-      fireEvent.click(screen.getByRole('button', { name: '보내기' }));
-      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
-      expect(send.mock.calls[0][0].systemPrompt).toContain('[로컬 조회 · 날짜 확인]');
-      expect(await screen.findByText(/날짜 조회를 참고해 답변했습니다/)).toBeInTheDocument();
-    } finally {
-      send.mockRestore();
-    }
-  });
-
-  test('서버에서 사라진 stale 모델만 저장돼 있어도 라이브 모델 체크 해제가 정상 저장된다', async () => {
-    window.localStorage.setItem('adr_note_settings_v1', JSON.stringify({
-      onboardingDone: true,
-      llmConfig: {
-        provider: 'auto', model: '', ollamaLocalUrl: 'http://127.0.0.1:11434',
-        ollamaCloudUrl: 'https://ollama.com', customBaseUrl: '', maskPhiForCloud: true,
-        confirmPhiBeforeSend: false, enabledProviders: ['ollamaLocal'],
-        visibleModels: { ollamaLocal: ['stale-model:7b'] },
-        visibleModelModes: { ollamaLocal: 'manual' }, reasoningEffort: 'auto',
-      },
-    }));
-    await act(async () => { render(<App />); });
-    openNewBlankInEditor();
-    const trigger = await screen.findByRole('button', { name: '모델 선택 열기' });
-    await waitFor(() => expect(trigger.textContent).toContain('Ollama'));
-    fireEvent.click(trigger);
-    await act(async () => {
-      fireEvent.click(within(screen.getByTestId('llm-model-popover')).getByRole('button', { name: '모델 관리…' }));
-    });
-    const visibilityCard = await screen.findByTestId('model-visibility-card');
-    expect(within(visibilityCard).getByText(/stale-model:7b.*서버 미확인/)).toBeInTheDocument();
-    const qwen = within(visibilityCard).getByLabelText('qwen3.5:4b') as HTMLInputElement;
-    const gemma = within(visibilityCard).getByLabelText('gemma4:12b') as HTMLInputElement;
-    expect(qwen.checked).toBe(true);
-    expect(gemma.checked).toBe(true);
-
-    await act(async () => { fireEvent.click(qwen); });
-
-    await waitFor(() => {
-      const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
-      expect(saved.llmConfig.visibleModels.ollamaLocal).toEqual(['gemma4:12b']);
-      expect(saved.llmConfig.visibleModelModes.ollamaLocal).toBe('manual');
-    });
-    expect((within(visibilityCard).getByLabelText('qwen3.5:4b') as HTMLInputElement).checked).toBe(false);
-    expect((within(visibilityCard).getByLabelText('gemma4:12b') as HTMLInputElement).checked).toBe(true);
-  });
-
-  test('챗봇에 질문은 읽기 전용 질문 모드로 전환한다', async () => {
-    const { container } = render(<App />);
-    await waitFor(() => expect(screen.getByTestId('home-library')).toBeInTheDocument());
-    loadSamplesAndOpenFirstFromHome();
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
-    });
-    const rightPanel = screen.getByRole('complementary', { name: 'AI 도우미' }).parentElement!
-      .querySelector('.right-panel') as HTMLElement | null;
-    const panel = rightPanel ?? document.body;
-    const doubtButton = await waitFor(() => within(panel).getAllByRole('button', { name: '챗봇에 질문' })[0]);
-    fireEvent.click(doubtButton);
-    const askButton = screen.getByRole('button', { name: '질문' });
-    expect(askButton).toHaveAttribute('aria-pressed', 'true');
-    await waitFor(() =>
-      expect(container.querySelector('#chatInput')?.textContent || '').toContain('확인해줘'),
-    );
-  });
 });

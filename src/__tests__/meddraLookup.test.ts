@@ -5,14 +5,14 @@ import { createBlankCase } from '../data/seedCases';
 import type { AdrCase } from '../types/adr';
 import { applyStructuredProposal } from '../domain/adrUpdate';
 import {
-  buildMeddraPromptContext,
   enrichCaseMeddra,
-  formatBilingualMeddraLlt,
   lookupMeddraForTerms,
   lookupMeddraItemForChat,
   pickAutoMeddraHit,
   resolveLocalMeddraChat,
 } from '../workspace/meddraLookup';
+import { buildMeddraPromptContext } from '../workspace/meddraPromptContext';
+import { formatBilingualMeddraLlt } from '../workspace/meddraFormat';
 
 const hits = [
   { code: '10028813', term: '구역', ptCode: '10028813', currency: 'Y', lang: 'ko' },

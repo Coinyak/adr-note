@@ -2,8 +2,7 @@ import { reviewOpenQuestions } from '../workspace/reviewSnapshot';
 import { useElapsedSeconds } from '../workspace/useElapsedSeconds';
 import { EditQuestionsCard } from './EditQuestionsCard';
 import type { EditQuestionOption } from '../types/adr';
-import { clarificationQueue, normalizeClarificationQuestions, reconcileClarificationsForDocumentChange } from '../workspace/clarification';
-import { appliedClarificationQuestionIds } from '../workspace/applySummary';
+import { appliedClarificationQuestionIds, clarificationQueue, normalizeClarificationQuestions, reconcileClarificationsForDocumentChange } from '../workspace/clarification';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { AdrCase, DocFont, DocStyle, FixSuggestion, ReportConfig, StyleRuleScope, UiSettings, WorkflowStep, WritingNote, WritingSettings } from '../types/adr';
@@ -332,7 +331,6 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const [priorityAnswerId, setPriorityAnswerId] = React.useState<string | null>(null);
   const [questionQueue, setQuestionQueue] = React.useState<{ caseId: string; ids: string[] }>({ caseId: '', ids: [] });
   const orderedQuestions = normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions);
-  const appliedQuestionIds = React.useMemo(() => appliedClarificationQuestionIds(curCase), [curCase]);
   const { ids: queueIds, active: activeQuestion, progress: questionProgress } = clarificationQueue(orderedQuestions, questionQueue.caseId === curCase.id ? questionQueue.ids : [], questionQueue.caseId === curCase.id ? priorityAnswerId : null);
   const hasNextQuestion = Boolean(activeQuestion && orderedQuestions.some(q => (q.status === 'open' || q.status === 'reopened') && q.id !== activeQuestion.id));
   const activeQuestionIndex = activeQuestion ? queueIds.indexOf(activeQuestion.id) : -1;
@@ -722,8 +720,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         dock
         collapsible
         forceCollapsed={editingDetailRaw || detailFocused}
-        evidence={curCase.evidence}
-        appliedQuestionIds={appliedQuestionIds}
+        evidence={curCase.evidence} appliedQuestionIds={appliedClarificationQuestionIds(curCase)}
         showChoicesOnAnswer
         progress={questionProgress}
         onNext={hasNextQuestion ? () => setPriorityAnswerId(null) : undefined}
@@ -785,7 +782,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
           />
         )}
 
-        <div className="a4-doc-head">
+        <div className="a4-doc-head" data-asec="title">
           <div style={{ flex: 1, minWidth: 0 }}>
             <div
               ref={titleRef}

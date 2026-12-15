@@ -2,11 +2,10 @@ import React from 'react';
 import type { LlmConfig, ProviderKind, ProviderStatus, ReasoningEffort } from '../../../types/adr';
 import {
   getAllCandidateModelsForProvider,
-  getCustomModelsForProvider,
-  getUnavailableSavedModels,
   getVisibleModelsForProvider,
   PROVIDER_GROUP_META,
 } from '../../../utils/llmModels';
+import { createModelVisibilityLookup, resolveModelVisibilityItem, selectAllVisibleModels, toggleVisibleModel } from '../../../utils/modelVisibilityUi';
 import { isImeComposing } from './settingsUtils';
 import type { AiConnectionState } from './useAiConnectionState';
 
@@ -525,8 +524,7 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({
               const meta = PROVIDER_GROUP_META[p.id as Exclude<ProviderKind, 'auto'>];
               const allModels = getAllCandidateModelsForProvider(p, llmConfig);
               const selected = getVisibleModelsForProvider(p, llmConfig);
-              const unavailableSet = new Set(getUnavailableSavedModels(p, llmConfig));
-              const customSet = new Set(getCustomModelsForProvider(llmConfig, p.id));
+              const { unavailableSet, customSet } = createModelVisibilityLookup(p, llmConfig);
               const filteredModels = state.modelFilterQ.trim()
                 ? allModels.filter((m) => m.toLowerCase().includes(state.modelFilterQ.trim().toLowerCase()))
                 : allModels;
@@ -555,7 +553,7 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({
                       <button
                         type="button"
                         className="btn-xs"
-                        onClick={() => state.setProviderVisibleModels(p.id, Array.from(new Set([...(p.models || []), ...customSet])))}
+                        onClick={() => state.setProviderVisibleModels(p.id, selectAllVisibleModels(p, customSet))}
                       >
                         전체 선택
                       </button>
@@ -575,26 +573,15 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({
                   )}
                   <div className="model-picker-list">
                     {filteredModels.map((m) => {
-                      const savedChecked = (llmConfig.visibleModels?.[p.id] || []).includes(m);
-                      const isCustom = customSet.has(m);
-                      const checked = selected.includes(m) || savedChecked;
-                      const isMissingOnServer = !isCustom && (unavailableSet.has(m) || (p.available && p.models.length > 0 && !p.models.includes(m)));
+                      const { checked, suffix } = resolveModelVisibilityItem({ provider: p, model: m, llmConfig, selected, unavailableSet, customSet });
                       return (
                         <label key={m} className={`model-check-chip ${checked ? 'checked' : ''}`}>
                           <input
                             type="checkbox"
                             checked={checked}
-                            onChange={(e) => {
-                              // 서버에서 사라진 stale 모델만 남아 selected가 라이브 목록으로
-                              // 폴백된 상태에서도 현재 체크된 기준(selected)에서 토글한다.
-                              const currentVisible = selected;
-                              const next = e.target.checked
-                                ? [...currentVisible.filter((item) => !unavailableSet.has(item)), m]
-                                : currentVisible.filter((x) => x !== m);
-                              state.setProviderVisibleModels(p.id, next);
-                            }}
+                            onChange={(e) => state.setProviderVisibleModels(p.id, toggleVisibleModel({ model: m, checked: e.target.checked, selected, unavailableSet }))}
                           />
-                          <span>{m}{isCustom ? ' (직접 추가)' : isMissingOnServer ? ' (서버 미확인)' : ''}</span>
+                          <span>{m}{suffix}</span>
                         </label>
                       );
                     })}

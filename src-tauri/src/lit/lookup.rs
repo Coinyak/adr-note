@@ -1,4 +1,6 @@
 use serde::{Deserialize, Serialize};
+mod openfda;
+use openfda::{openfda_label_search_url, select_openfda_label};
 use super::{
     build_kpic_item_from_body, build_pubmed_queries, drug_dict, encode_data_go_kr_service_key,
     is_link_only_placeholder, kpic_direct_url, openfda_brand_matches,
@@ -285,36 +287,6 @@ async fn rxnorm_resolve_ingredients(
     parse_rxnorm_ingredients(&rel_json)
 }
 
-/// OpenFDA returns a single label unless a page size is requested. Several labels
-/// can match one ingredient and only a later one may contain a parsed reaction
-/// paragraph, so always request a small page explicitly.
-fn openfda_label_search_url(field: &str, value: &str, key_param: &str) -> String {
-    format!(
-        "https://api.fda.gov/drug/label.json?search=openfda.{field}:%22{}%22&limit=3{}",
-        urlencoding::encode(value),
-        key_param
-    )
-}
-
-/// Choose the first matching label that actually has a reaction paragraph.
-/// The caller controls field matching because generic and brand fallbacks differ.
-fn select_openfda_label<'a>(
-    results: &'a [serde_json::Value],
-    matches: impl Fn(&serde_json::Value) -> bool,
-    reaction_hint: Option<&str>,
-) -> Option<(&'a serde_json::Value, String)> {
-    for label in results {
-        if !matches(label) {
-            continue;
-        }
-        if let Some(paragraph) = select_reaction_paragraph(label, reaction_hint) {
-            let clean: String = paragraph.chars().take(420).collect();
-            return Some((label, clean));
-        }
-    }
-    None
-}
-
 pub async fn fetch_live_literature(
     drug_name: &str,
     generic_en: Option<&str>,
@@ -582,14 +554,7 @@ pub async fn fetch_live_literature(
                 }
             }
         }
-        if pmids.is_empty() {
-            return Vec::new();
-        }
-        for pmid in pmids.iter().take(3) {
-            report(format!(
-                "PubMed 문헌 발견 · PMID {pmid} · https://pubmed.ncbi.nlm.nih.gov/{pmid}/"
-            ));
-        }
+        if !super::progress::report_pubmed_found(&report, &pmids) { return Vec::new(); }
         let ids_joined = pmids.join(",");
         let esum_url = format!(
             "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&id={ids_joined}&retmode=json{ncbi_key_param}"
@@ -635,34 +600,8 @@ pub async fn fetch_live_literature(
 mod tests {
     use super::{
         classify_mfds_probe_response, clean_ascii_brand_candidate, mfds_dur_url,
-        mfds_permission_detail_urls, openfda_label_search_url, resolve_mfds_korean_query,
-        select_openfda_label,
+        mfds_permission_detail_urls, resolve_mfds_korean_query,
     };
-
-    #[test]
-    fn openfda_requests_three_labels_and_skips_unparsable_candidates() {
-        let url = openfda_label_search_url("generic_name", "ibuprofen", "&api_key=test");
-        assert!(url.contains("limit=3"));
-        assert!(url.contains("openfda.generic_name"));
-
-        let results = vec![
-            serde_json::json!({ "id": "first", "openfda": { "generic_name": ["ibuprofen"] } }),
-            serde_json::json!({
-                "id": "second",
-                "openfda": { "generic_name": ["ibuprofen"] },
-                "adverse_reactions": [],
-            }),
-            serde_json::json!({
-                "id": "third",
-                "openfda": { "generic_name": ["ibuprofen"] },
-                "adverse_reactions": ["Synthetic rash after ibuprofen."],
-            }),
-        ];
-        let (label, quote) = select_openfda_label(&results, |label| label["id"].is_string(), None)
-            .expect("third label has a parsable paragraph");
-        assert_eq!(label["id"], "third");
-        assert!(quote.contains("Synthetic rash after ibuprofen."));
-    }
 
     #[test]
     fn classifies_mfds_probe_responses_accurately() {

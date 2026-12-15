@@ -216,8 +216,8 @@ test('rule hierarchy reaches report prompts and excludes disabled rules', () => 
     policy: 'strict',
   });
   expect(edit).toContain('임상 사실 보존 > 안전성/규칙 엔진 > 문서별 규칙 > 공통 스타일 규칙');
-  expect(edit).toContain('[적용하지 않는 규칙]');
-  expect(edit).toContain('해제한 공통 규칙 — 사용자 지정 해제');
+  expect(edit).not.toContain('[적용하지 않는 규칙]');
+  expect(edit).not.toContain('해제한 공통 규칙');
   expect(edit).toContain('이번 문서 규칙');
 });
 
@@ -285,16 +285,15 @@ test('read-only report prompts use the rule plan and never re-add excluded rules
   };
   const readOnly = buildReportSystemPrompt({ ...base, scope: 'review', readOnly: true });
   expect(readOnly).toContain('[규칙 적용 우선순위]');
-  expect(readOnly).toContain('[적용하지 않는 규칙]');
+  expect(readOnly).not.toContain('[적용하지 않는 규칙]');
   expect(readOnly).toContain('읽기 전용');
   expect(readOnly).not.toContain('[사용자 작성 규칙]');
-  expect(readOnly.split(unsafe)).toHaveLength(2);
+  expect(readOnly).not.toContain(unsafe);
 
   const edit = buildReportSystemPrompt({ ...base, scope: 'edit' });
-  expect(edit.split(unsafe)).toHaveLength(2);
+  expect(edit).not.toContain(unsafe);
   const activeStart = edit.indexOf('[적용할 규칙]');
-  const notAppliedStart = edit.indexOf('[적용하지 않는 규칙]');
-  const activeBlock = edit.slice(activeStart, notAppliedStart);
+  const activeBlock = edit.slice(activeStart);
   expect(activeBlock).not.toContain(unsafe);
   expect(activeBlock).not.toContain('해제한 공통 규칙');
 });

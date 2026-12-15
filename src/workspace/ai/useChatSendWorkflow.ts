@@ -20,30 +20,18 @@ import type {
 import type { WritingDraftResult } from '../../utils/a4Writing';
 import {
   buildAmbiguousChatChoice,
-  buildEmptyA4ProofreadChoice,
-  extractChatEmrCandidate,
   isMeddraLookupRequest,
-  isMeddraTopic,
   looksLikeLongClinicalPaste,
   parseChatRuleCommand,
   parseInProgressScopeNarrow,
-  passiveLocalLookupKinds,
   resolveLocalChatAction,
-  resolveMeddraFollowUp,
 } from '../../domain/chatActions';
 import { parseAdrUpdateResponse } from '../../domain/adrUpdate';
 import {
-  buildCasualSystemPrompt,
-  buildQuestionSystemPrompt,
-  buildReportSystemPrompt,
   classifyChatIntent,
   reasoningEffortNote,
 } from '../../utils/chatPrompt';
-import {
-  formatChatContextBlock,
-  withChatContext,
-} from './chatContext';
-import { prepareMedicalSources, verifyAnswerCitations, type MedicalSource } from '../../utils/medicalSources';
+import { verifyAnswerCitations, type MedicalSource } from '../../utils/medicalSources';
 import { collectPatientNames, collectStructuredPhiTerms } from '../../utils/phiMask';
 import { stageReasoningEffort, type AiStage } from '../../utils/stageEffort';
 import type { MascotActivity } from '../../components/Mascot';
@@ -54,26 +42,26 @@ import {
 } from '../chatReport';
 import {
   buildMeddraAiExpansionPrompt,
-  buildMeddraPromptContext,
-  formatMeddraVerificationNote,
   parseMeddraAiExpansion,
   resolveLocalMeddraChat,
-  verifyMeddraCodesInReply,
 } from '../meddraLookup';
+import { verifyChatMeddraReply } from '../meddraVerification';
 import type { ChatThreadCommitMeta } from '../useChatThreads';
 import type { AdrJsonRetryOptions, AdrJsonRetryResult, SendChatRequestOptions } from '../usePhiGate';
 import { generateWritingDraft } from '../writingDraft';
 import { prepareChatRequestContext } from './chatRequestContext';
 import { buildChatWindow, formatRecentHistory } from './chatHistoryWindow';
-import { hasRecentMeddraMessages, meddraTopicForRequest, refersToPreviousMeddraLookup } from '../../domain/meddraChatBoundary';
+import { resolveChatMeddraFollowUp, assembleChatPrompt } from './chatPipeline';
+import { prepareEmptyA4EditProofread } from './chatEmptyA4';
+import { applyChatRuleCommand } from './chatRuleCommand';
+import { buildPassiveRagBlocks } from './chatPassiveRag';
+import { buildStructuredContextPrompts } from './chatContextPrompt';
 import { shouldRetryEmptyDetail } from './chatResult';
-import { reasoningEffortHint } from './effortHint';
 import type { MascotWork } from './useMascotWorkState';
 import type { EditProofreadResult } from './useProofreadingWorkflow';
 import type { ReviewRunResult, ReviewScopeControl } from './useReviewWorkflow';
 import { formatModelNotFoundHint, isModelNotFoundError } from '../../utils/llmModels';
 import { isLatestScopedRequest } from './workCancellation';
-
 export interface PendingStepConfirm {
   targetStep: WorkflowStep;
   label: string;
@@ -581,15 +569,11 @@ export function useChatSendWorkflow({
       return;
     }
 
-    const meddraFollowUp =
-      attachments.length === 0 && imagesBase64.length === 0
-        ? resolveMeddraFollowUp(text, currentMessages, {
-            sameCase:
-              Boolean(selectedThread?.caseId && selectedThread.caseId === targetCaseId) &&
-              historyPlan.kind === 'existing',
-            edited: Boolean(options?.editedMessageId),
-          })
-        : null;
+    const meddraFollowUp = resolveChatMeddraFollowUp({
+      text, messages: currentMessages, selectedThreadCaseId: selectedThread?.caseId, targetCaseId,
+      existingHistory: historyPlan.kind === 'existing', edited: Boolean(options?.editedMessageId),
+      hasAttachments: attachments.length > 0 || imagesBase64.length > 0,
+    });
     if (meddraFollowUp?.kind === 'explain') {
       appendReplyToThread(threadId, afterUser, {
         id: `meddra_explain_${crypto.randomUUID()}`,
@@ -603,7 +587,6 @@ export function useChatSendWorkflow({
     }
 
     // 복합 규칙 명령은 같은 호출 안에서 저장한 규칙을 남은 요청에도 즉시 적용한다.
-    // React 상태 갱신을 기다리면 아래 프롬프트·로컬 조회가 이전 규칙을 보게 된다.
     let activeReportConfig = reportConfig;
     let activeCaseReportRules = reportScopedRulesRef.current[targetCaseSnap.id] ?? [];
     // Questions about app-owned data are answered before rule-save or AI
@@ -702,68 +685,18 @@ export function useChatSendWorkflow({
       imagesBase64.length === 0
         ? parseChatRuleCommand(text, activeCaseReportRules[activeCaseReportRules.length - 1])
         : null;
-    if (ruleCommand?.scope === 'report') {
-      const nextCaseRules = activeCaseReportRules.includes(ruleCommand.text)
-        ? activeCaseReportRules
-        : [...activeCaseReportRules, ruleCommand.text];
-      activeCaseReportRules = nextCaseRules;
-      reportScopedRulesRef.current = {
-        ...reportScopedRulesRef.current,
-        [targetCaseSnap.id]: nextCaseRules,
-      };
-      setReportScopedRules(targetCaseSnap.id, nextCaseRules);
-      appendReplyToThread(threadId, afterUser, {
-        id: `a_${crypto.randomUUID()}`,
-        sender: 'ai',
-        text: `이 보고서에 한해 다음 작성부터 적용할게요. 공통 작성 규칙은 그대로 두었어요.\n> ${ruleCommand.text}`,
-        meta: '이번 보고서 규칙',
+    if (ruleCommand) {
+      const nextRules = applyChatRuleCommand({
+        ruleCommand, targetCaseSnap, activeReportConfig, activeCaseReportRules, reportScopedRulesRef,
+        setReportScopedRules, updateReportConfig, threadId, afterUser, appendReplyToThread, showToast,
       });
-      showToast('이 보고서에만 임시 규칙을 적용했습니다.');
-      if (!ruleCommand.remainingRequest) return;
-      requestText = ruleCommand.remainingRequest;
-    }
-    if (ruleCommand?.scope === 'global') {
-      const existingRule = activeReportConfig.customRules.find((r) => r.text.trim() === ruleCommand.text);
-      const nextCustomRules = existingRule
-        ? activeReportConfig.customRules.map((r) => (r.id === existingRule.id ? { ...r, enabled: true } : r))
-        : [{ id: `cr_${Date.now()}`, text: ruleCommand.text, enabled: true }, ...activeReportConfig.customRules];
-      const nextCfg: ReportConfig = {
-        ...activeReportConfig,
-        customRules: nextCustomRules,
-      };
-      activeReportConfig = nextCfg;
-      updateReportConfig(nextCfg);
-      if (ruleCommand.reportText) {
-        const nextReportRules = activeCaseReportRules.includes(ruleCommand.reportText)
-          ? activeCaseReportRules
-          : [...activeCaseReportRules, ruleCommand.reportText];
-        activeCaseReportRules = nextReportRules;
-        reportScopedRulesRef.current = {
-          ...reportScopedRulesRef.current,
-          [targetCaseSnap.id]: nextReportRules,
-        };
-        setReportScopedRules(targetCaseSnap.id, nextReportRules);
-      }
-      const compoundNote = ruleCommand.reportText
-        ? `\n> 이번 보고서에만: ${ruleCommand.reportText}`
-        : '';
-      appendReplyToThread(threadId, afterUser, {
-        id: `a_${crypto.randomUUID()}`,
-        sender: 'ai',
-        text: `작성 규칙에 추가했습니다. 저장된 규칙은 총 ${nextCfg.customRules.filter((r) => r.enabled).length}건이고, 아래 [규칙] 버튼으로 확인·수정할 수 있습니다.\n> ${ruleCommand.text}${compoundNote}`,
-        meta: '규칙',
-      });
-      showToast(
-        ruleCommand.reportText
-          ? '공통 작성 규칙과 이번 보고서 임시 규칙을 함께 저장했습니다.'
-          : '작성 규칙에 추가했습니다.',
-      );
-      if (!ruleCommand.remainingRequest) return;
-      requestText = ruleCommand.remainingRequest;
+      activeReportConfig = nextRules.activeReportConfig;
+      activeCaseReportRules = nextRules.activeCaseReportRules;
+      if (!nextRules.remainingRequest) return;
+      requestText = nextRules.remainingRequest;
     }
 
     const attachedBlock = attachedTexts.length ? `\n\n${attachedTexts.join('\n\n')}` : '';
-    const hasConversationHistory = currentMessages.length > 0;
     const askNeedsReportContext =
       isAskScope &&
       (refersToCase ||
@@ -778,12 +711,12 @@ export function useChatSendWorkflow({
           ? 'question'
           : askNeedsReportContext
             ? 'report'
-            : classifyChatIntent(requestText, attachments, { hasHistory: hasConversationHistory }))
+            : classifyChatIntent(requestText, attachments, { hasHistory: currentMessages.length > 0 }))
         : medicalQuestion
           ? 'question'
           : readOnlyRequest
             ? 'report'
-            : classifyChatIntent(requestText, attachments, { hasHistory: hasConversationHistory });
+            : classifyChatIntent(requestText, attachments, { hasHistory: currentMessages.length > 0 });
     // 인용문·현재 보고서를 가리키는 질문은 의학 용어 포함 여부와 무관하게 문서 맥락을 유지한다.
     const caseContextQuestion = intent === 'question' && refersToCase;
     const activity: MascotActivity =
@@ -806,135 +739,16 @@ export function useChatSendWorkflow({
       controller,
     });
     try {
-      const candidateBlock =
-        options?.emrCandidateText?.trim() && options.choiceId !== 'adopt_emr_edit'
-          ? `\n\n${options.emrCandidateText.trim()}`
-          : '';
+      const candidateBlock = options?.emrCandidateText?.trim() && options.choiceId !== 'adopt_emr_edit' ? `\n\n${options.emrCandidateText.trim()}` : '';
       const fullUserPrompt = `${requestText}${attachedBlock}${candidateBlock}`;
-      // The same structured selection/change context that accompanies report
-      // requests must reach proofreading and review branches too; they return
-      // before the common prompt assembly below. 일반 약리 질문에는 현재 문서
-      // 제목·선택 영역 같은 보고서 맥락을 주입하지 않는다.
-      // 순수 일반 약리 질문에는 현재 문서 제목·선택 영역을 주입하지 않는다.
-      // 선택 범위·직전 수정을 가리키는 후속 지시와 보고서 작업은 기존대로 포함한다.
-      const generalPharmacologyQuestion =
-        intent === 'question' && medicalTerms.medical && !refersToCase;
-      const includeStructuredContext =
-        !generalPharmacologyQuestion ||
-        readOnlyRequest ||
-        caseContextQuestion ||
-        contextPlan.usesSelection ||
-        contextPlan.usesAppliedChange;
-      const contextPrompt = includeStructuredContext
-        ? formatChatContextBlock(structuredContext, contextPlan)
-        : '';
-      const contextualUserPrompt = includeStructuredContext
-        ? withChatContext(fullUserPrompt, structuredContext, contextPlan)
-        : fullUserPrompt;
-      // 별도 칩 없이도 빈칸·날짜 조회가 필요한 임상 질문에는 로컬 조회 결과를
-      // 문맥으로 자동 첨부(passive RAG)해 LLM이 근거와 함께 답하게 한다.
-      const passiveRagBlocks: string[] = [];
-      const passiveKinds = passiveLocalLookupKinds(requestText);
-      if (passiveKinds.blanks) {
-        const action = resolveLocalChatAction(
-          '이 보고서에서 빈칸만 알려줘.',
-          activeReportConfig.customRules,
-          targetCaseSnap,
-          activeCaseReportRules,
-        );
-        if (action) passiveRagBlocks.push(`[로컬 조회 · 빈칸 확인]
-${action.reply}`);
-      }
-      if (passiveKinds.dates) {
-        const action = resolveLocalChatAction(
-          '날짜가 맞는지도 봐줘.',
-          activeReportConfig.customRules,
-          targetCaseSnap,
-          activeCaseReportRules,
-        );
-        if (action) passiveRagBlocks.push(`[로컬 조회 · 날짜 확인]
-${action.reply}`);
-      }
+      const { contextPrompt, contextualUserPrompt } = buildStructuredContextPrompts({ fullUserPrompt, structuredContext, contextPlan, intent, medicalTerms, refersToCase, readOnlyRequest, caseContextQuestion });
+      const passiveRagBlocks = buildPassiveRagBlocks(requestText, activeReportConfig, targetCaseSnap, activeCaseReportRules);
       if (controller.signal.aborted) return;
-      const withMeddraVerification = async (replyText: string): Promise<string> => {
-        if (!replyText.trim()) return replyText;
-        const checks = await verifyMeddraCodesInReply(replyText, controller.signal).catch(() => []);
-        const note = formatMeddraVerificationNote(checks);
-        return note ? `${replyText}\n\n${note}` : replyText;
-      };
-
       if (intent === 'report' && effectiveScope === 'edit' && !readOnlyRequest) {
-        let editSnapshotOverride: AdrCase | undefined;
-        const emptyTarget = !targetCaseSnap.detail.trim() && !targetCaseSnap.rawEmr.trim();
-        if (emptyTarget && !options?.choiceMessageId) {
-          const emptyChoice = buildEmptyA4ProofreadChoice(requestText, attachedTexts, attachments);
-          const candidateText = extractChatEmrCandidate(requestText, attachedTexts);
-          if (emptyChoice && candidateText) {
-            const choiceMessageId = `choice_${crypto.randomUUID()}`;
-            pendingChoicePayloadsRef.current.set(choiceMessageId, {
-              attachmentLabels: [...attachments],
-              imagesBase64: [...imagesBase64],
-              attachedTexts: [...attachedTexts],
-              emrCandidateText: candidateText,
-            });
-            const choiceMessage: ChatMessage = {
-              id: choiceMessageId,
-              sender: 'ai',
-              text: emptyChoice.question,
-              meta: '선택 필요',
-              choicePrompt: emptyChoice,
-            };
-            commitMessagesToThread(
-              threadId,
-              [...afterUser, choiceMessage],
-              { ...commitMeta, appendedMessages: [choiceMessage] },
-            );
-            return;
-          }
-        }
-        if (options?.choiceId === 'adopt_emr_edit' && options.emrCandidateText?.trim()) {
-          const adoptedText = options.emrCandidateText.trim();
-          // 선택 카드를 띄운 뒤 사용자가 A4를 먼저 편집했을 수 있다. 그 경우 채팅 내용으로
-          // 덮어쓰지 않고, 원래 채팅 내용은 대화에 남긴 채 현재 A4를 기준으로 계속한다.
-          const liveBeforeAdopt = getCaseById(targetCaseId) || targetCaseSnap;
-          if (liveBeforeAdopt.detail.trim() || liveBeforeAdopt.rawEmr.trim()) {
-            appendReplyToThread(threadId, afterUser, {
-              id: `a_${crypto.randomUUID()}`,
-              sender: 'ai',
-              text: 'A4에 이미 작성된 내용이 있어 채팅에 붙여넣은 내용으로 덮어쓰지 않았습니다. 기존 본문을 그대로 두었으니, 채팅 내용을 반영하려면 A4 본문을 비우거나 직접 붙여넣어 주세요.',
-              meta: '동시 편집 보호',
-            });
-            showToast('A4에 이미 내용이 있어 채팅 내용을 덮어쓰지 않았습니다.');
-            return;
-          }
-          editSnapshotOverride = {
-            ...targetCaseSnap,
-            isBlank: false,
-            detail: adoptedText,
-            originalDetail: targetCaseSnap.originalDetail ?? adoptedText,
-            rawEmr: targetCaseSnap.rawEmr.trim() ? targetCaseSnap.rawEmr : adoptedText,
-          };
-          updateCaseById(
-            targetCaseId,
-            (prev) =>
-              prev.detail.trim() || prev.rawEmr.trim()
-                ? prev
-                : {
-                    ...prev,
-                    isBlank: false,
-                    detail: adoptedText,
-                    originalDetail: prev.originalDetail ?? adoptedText,
-                    rawEmr: prev.rawEmr.trim() ? prev.rawEmr : adoptedText,
-                  },
-            true,
-          );
-        }
-        const res = await runEditProofread(contextualUserPrompt, controller.signal, {
-          expectedThreadId: threadId,
-          controller,
-          snapshotOverride: editSnapshotOverride,
-          history: recentHistory,
-        });
+        const emptyA4 = prepareEmptyA4EditProofread({ targetCaseId, targetCaseSnap, requestText, attachedTexts, attachments, imagesBase64, options, pendingChoicePayloadsRef, threadId, afterUser, commitMeta, commitMessagesToThread, getCaseById, updateCaseById, appendReplyToThread, showToast });
+        if (emptyA4.handled) return;
+        const editSnapshotOverride = emptyA4.editSnapshotOverride;
+        const res = await runEditProofread(contextualUserPrompt, controller.signal, { expectedThreadId: threadId, controller, snapshotOverride: editSnapshotOverride, history: recentHistory });
         if (
           res.superseded ||
           !isLatestScopedRequest({
@@ -950,7 +764,7 @@ ${action.reply}`);
         appendReplyToThread(threadId, afterUser, {
           id: `a_${crypto.randomUUID()}`,
           sender: 'ai',
-          text: await withMeddraVerification(res.cleanReply),
+          text: await verifyChatMeddraReply(res.cleanReply, controller.signal),
           meta: res.meta,
           ...(res.proposalCards?.length ? { proposalCards: res.proposalCards } : {}),
         });
@@ -959,12 +773,7 @@ ${action.reply}`);
       }
 
       if (intent === 'report' && effectiveScope === 'review' && !readOnlyRequest) {
-        const res = await runReview({
-          userPrompt: contextualUserPrompt,
-          controller,
-          expectedThreadId: threadId,
-          history: recentHistory,
-        });
+        const res = await runReview({ userPrompt: contextualUserPrompt, controller, expectedThreadId: threadId, history: recentHistory });
         if (
           res.superseded ||
           !isLatestScopedRequest({
@@ -987,7 +796,7 @@ ${action.reply}`);
         appendReplyToThread(threadId, afterUser, {
           id: `a_${crypto.randomUUID()}`,
           sender: 'ai',
-          text: await withMeddraVerification(replyText),
+          text: await verifyChatMeddraReply(replyText, controller.signal),
           meta: res.meta,
           ...(res.failedTargets?.length
             ? { literatureRetry: { caseId: targetCaseId, failedTargets: res.failedTargets } }
@@ -997,75 +806,33 @@ ${action.reply}`);
         return;
       }
 
-      const historyBlock = chatWindow.summary;
-      const clinicalRequest = intent === 'report' && !readOnlyRequest;
-      const ruleApplicationPolicy: import('../../types/adr').PolicyMode =
-        latestSettingsRef.current.policy === 'strict' ? 'strict' : 'clinical';
-      const activeRules = activeReportConfig.customRules.filter((r) => r.enabled).map((r) => `- ${r.text}`).join('\n');
-      const activeReportRules = activeCaseReportRules.map((r) => `- ${r}`).join('\n');
-
-      const basePrompt =
-        intent === 'casual'
-          ? buildCasualSystemPrompt(historyBlock)
-          : intent === 'question' && !caseContextQuestion
-            ? buildQuestionSystemPrompt(
-                historyBlock,
-                activeRules,
-                activeReportRules,
-                activeReportConfig,
-                ruleApplicationPolicy,
-              )
-            : buildReportSystemPrompt({
-                history: historyBlock,
-                scope: effectiveScope === 'ask' ? 'write' : effectiveScope,
-                reportConfig: activeReportConfig,
-                userRefs,
-                pathBCases,
-                curCase: targetCaseSnap,
-                readOnly: readOnlyRequest || caseContextQuestion,
-                reportRules: activeCaseReportRules,
-                policy: ruleApplicationPolicy,
-              });
-      const hasRecentMeddra = hasRecentMeddraMessages(currentMessages);
-      const refersToEarlierLookup = refersToPreviousMeddraLookup(requestText) &&
-        currentMessages.some((message) => Boolean(message.meddraLookup) || /로컬 MedDRA/.test(message.meta || ''));
-      // A generic word such as "차이" is not a MedDRA reference. Only a
-      // MedDRA-specific cue in the current message may inherit the recent
-      // lookup context; literature questions keep their own source path.
-      const meddraTopic = refersToEarlierLookup || meddraTopicForRequest(requestText, {
-        directTopic: isMeddraTopic(requestText),
-        recentMeddra: hasRecentMeddra,
+      const pendingPrompt = assembleChatPrompt({
+        text: requestText,
+        intent,
+        readOnlyRequest,
+        caseContextQuestion,
+        effectiveScope,
+        reportConfig: activeReportConfig,
+        policy: latestSettingsRef.current.policy === 'strict' ? 'strict' : 'clinical',
+        caseReportRules: activeCaseReportRules,
+        targetCaseSnap,
+        currentMessages,
+        medicalTerms,
+        userRefs,
+        pathBCases,
+        fetchLiteratureSafe,
+        signal: controller.signal,
+        llmConfig,
+        providerStatuses,
+        hasImages: imagesBase64.length > 0,
+        contextPrompt,
+        historyBlock: chatWindow.summary,
+        passiveRagBlocks,
+        shouldContinue: () => intent !== 'report' || readOnlyRequest || isLatestScopedRequest({ signal: controller.signal, caseId: targetCaseId, curCaseIdRef }),
       });
-      // MedDRA 주제라도 문헌·허가사항 질문이면 공식 근거 조회를 함께 진행한다.
-      const sourceRequest = (intent === 'question' || readOnlyRequest) && medicalTerms.medical;
-      const sourceResult = sourceRequest
-        ? await prepareMedicalSources(medicalTerms, fetchLiteratureSafe, controller.signal)
-        : null;
-      if (controller.signal.aborted) return;
-      if (clinicalRequest && !isLatestScopedRequest({ signal: controller.signal, caseId: targetCaseId, curCaseIdRef })) return;
-
-      const meddraContext = meddraTopic
-        ? await buildMeddraPromptContext(requestText, targetCaseSnap, controller.signal, {
-            recentMessages: refersToEarlierLookup ? currentMessages : currentMessages.slice(-8),
-          })
-        : '';
-      if (controller.signal.aborted) return;
-      if (clinicalRequest && !isLatestScopedRequest({ signal: controller.signal, caseId: targetCaseId, curCaseIdRef })) return;
-
-      const effortNote = reasoningEffortHint(llmConfig, providerStatuses, imagesBase64.length > 0);
-      const systemPrompt = [
-        basePrompt,
-        contextPrompt,
-        sourceResult?.prompt,
-        meddraContext,
-        ...passiveRagBlocks,
-        effortNote,
-      ].filter(Boolean).join('\n\n');
-      const ruleContextSnapshot = [
-        contextPrompt,
-        basePrompt.match(/\[사용자 규칙 적용 계층[\s\S]*?(?=\n\n|$)/)?.[0] || '',
-      ].filter(Boolean).join('\n\n');
-
+      const prompt = pendingPrompt instanceof Promise ? await pendingPrompt : pendingPrompt;
+      if (!prompt) return;
+      const { systemPrompt, ruleContextSnapshot, sourceResult, clinicalRequest } = prompt;
       const chatPatientNames = collectPatientNames(targetCaseSnap, fullUserPrompt);
       const structuredMaskTerms = collectStructuredPhiTerms(targetCaseSnap);
       let live: Awaited<ReturnType<typeof sendLlmChatSafe>>;
@@ -1100,7 +867,7 @@ ${action.reply}`);
         }
         if (writeRes.handled) return;
         live = writeRes.live;
-        cleanReply = await withMeddraVerification(writeRes.cleanReply);
+        cleanReply = await verifyChatMeddraReply(writeRes.cleanReply, controller.signal);
         appliedFields.push(...writeRes.appliedFields);
         conflictedFields.push(...writeRes.conflictedFields);
         if (writeRes.workingCase && writeRes.parsed) {
@@ -1177,7 +944,7 @@ ${action.reply}`);
       }
 
       if (live.ok) {
-        const citationSources = sourceRequest
+        const citationSources = sourceResult
           ? await verifyAnswerCitations(
               live.data.reply,
               [medicalTerms.drug, medicalTerms.reaction].filter((term): term is string => Boolean(term)),
@@ -1192,9 +959,7 @@ ${action.reply}`);
           ? [...sourceResult.sources, ...citationSources]
           : undefined;
         if (readOnlyRequest || caseContextQuestion) {
-          const readOnlyReply = await withMeddraVerification(
-            parseAdrUpdateResponse(live.data.reply).cleanReply || '응답을 확인했습니다.',
-          );
+          const readOnlyReply = await verifyChatMeddraReply(parseAdrUpdateResponse(live.data.reply).cleanReply || '응답을 확인했습니다.', controller.signal);
           appendReplyToThread(threadId, afterUser, {
             id: `a_${crypto.randomUUID()}`,
             sender: 'ai',
@@ -1205,7 +970,7 @@ ${action.reply}`);
           });
           return;
         }
-        if (!clinicalRequest) cleanReply = await withMeddraVerification(live.data.reply);
+        if (!clinicalRequest) cleanReply = await verifyChatMeddraReply(live.data.reply, controller.signal);
         const latestThreadMsgs = chatThreadsRef.current.find((t) => t.id === threadId)?.messages ?? afterUser;
         if (clinicalRequest && parsedForCommit && appliedFields.length > 0 && writeRequestId !== undefined) {
           const noticeId = `wn_${crypto.randomUUID()}`;
@@ -1341,11 +1106,7 @@ ${action.reply}`);
       attachmentLabels,
       payload?.imagesBase64 ?? [],
       payload?.attachedTexts ?? [],
-      {
-        choiceMessageId: messageId,
-        choiceId: optionId,
-        ...(payload?.emrCandidateText ? { emrCandidateText: payload.emrCandidateText } : {}),
-      },
+      { choiceMessageId: messageId, choiceId: optionId, ...(payload?.emrCandidateText ? { emrCandidateText: payload.emrCandidateText } : {}) },
     );
   };
 

@@ -3,92 +3,12 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::path::Path;
 
-static INITIALIZED_FILE_ROOTS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
-static INITIALIZED_DB_PATHS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+mod workspace_fs;
 
-fn initialized_file_roots() -> &'static Mutex<HashSet<PathBuf>> {
-    INITIALIZED_FILE_ROOTS.get_or_init(|| Mutex::new(HashSet::new()))
-}
-
-fn initialized_db_paths() -> &'static Mutex<HashSet<PathBuf>> {
-    INITIALIZED_DB_PATHS.get_or_init(|| Mutex::new(HashSet::new()))
-}
-
-fn workspace_paths(workspace_root: &Path) -> WorkspacePaths {
-    let dot_dir = workspace_root.join(".adr-note");
-    let wiki_dir = dot_dir.join("wiki");
-    WorkspacePaths {
-        root: workspace_root.to_path_buf(),
-        dot_dir: dot_dir.clone(),
-        db_path: dot_dir.join("adr-note.sqlite"),
-        style_rules_path: dot_dir.join("style_rules.md"),
-        path_b_path: dot_dir.join("path_b_cases.json"),
-        dict_path: dot_dir.join("dictionary.json"),
-        wiki_index_path: wiki_dir.join("index.md"),
-    }
-}
-
-fn ensure_workspace_files(workspace_root: &Path) -> Result<WorkspacePaths, String> {
-    let paths = workspace_paths(workspace_root);
-    let root_key = workspace_root.to_path_buf();
-    let already_initialized = initialized_file_roots()
-        .lock()
-        .map(|set| set.contains(&root_key))
-        .unwrap_or(false);
-    if already_initialized
-        && paths.dot_dir.exists()
-        && paths.style_rules_path.exists()
-        && paths.path_b_path.exists()
-        && paths.dict_path.exists()
-        && paths.wiki_index_path.exists()
-    {
-        return Ok(paths);
-    }
-
-    let wiki_dir = paths.dot_dir.join("wiki");
-    let pages_dir = wiki_dir.join("pages");
-    let sources_dir = wiki_dir.join("sources");
-    fs::create_dir_all(&pages_dir).map_err(|e| e.to_string())?;
-    fs::create_dir_all(&sources_dir).map_err(|e| e.to_string())?;
-
-    if !paths.style_rules_path.exists() {
-        fs::write(&paths.style_rules_path, "# ADR Note 자유 작성 규칙\n").map_err(|e| e.to_string())?;
-    }
-    if !paths.path_b_path.exists() {
-        fs::write(&paths.path_b_path, "[]").map_err(|e| e.to_string())?;
-    }
-    if !paths.dict_path.exists() {
-        fs::write(&paths.dict_path, "[\"추적보고\",\"재투여\",\"전처치\",\"탈감작\"]")
-            .map_err(|e| e.to_string())?;
-    }
-    if !paths.wiki_index_path.exists() {
-        fs::write(
-            &paths.wiki_index_path,
-            "# ADR Note LLM Wiki 인덱스\n\n등록된 원내 SOP · 임상지침 요약 목차입니다.\n",
-        )
-        .map_err(|e| e.to_string())?;
-    }
-
-    if let Ok(mut set) = initialized_file_roots().lock() {
-        set.insert(root_key);
-    }
-    Ok(paths)
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspacePaths {
-    pub root: PathBuf,
-    pub dot_dir: PathBuf,
-    pub db_path: PathBuf,
-    pub style_rules_path: PathBuf,
-    pub path_b_path: PathBuf,
-    pub dict_path: PathBuf,
-    pub wiki_index_path: PathBuf,
-}
+pub use workspace_fs::WorkspacePaths;
+use workspace_fs::{ensure_workspace_files, initialized_db_paths, schema_is_ready, workspace_lock, WORKSPACE_DB_LOCKS};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -106,17 +26,43 @@ pub struct AdrStorage {
 impl AdrStorage {
     pub fn open(workspace_root: &Path) -> Result<Self, String> {
         let paths = ensure_workspace_files(workspace_root)?;
-        let db_existed = paths.db_path.exists();
-        let already_initialized_db = db_existed
+        let db_non_empty = fs::metadata(&paths.db_path)
+            .map(|m| m.is_file() && m.len() > 0)
+            .unwrap_or(false);
+        let fast_cached = db_non_empty
             && initialized_db_paths()
                 .lock()
                 .map(|set| set.contains(&paths.db_path))
                 .unwrap_or(false);
+        if fast_cached {
+            let conn = Connection::open(&paths.db_path).map_err(|e| e.to_string())?;
+            conn.busy_timeout(std::time::Duration::from_secs(5))
+                .map_err(|e| e.to_string())?;
+            if matches!(schema_is_ready(&conn), Ok(true)) {
+                return Ok(Self { paths, conn });
+            }
+            drop(conn);
+            if let Ok(mut set) = initialized_db_paths().lock() {
+                set.remove(&paths.db_path);
+            }
+        }
+
+        let db_lock = workspace_lock(&WORKSPACE_DB_LOCKS, &paths.db_path);
+        let _guard = db_lock.lock().unwrap_or_else(|e| e.into_inner());
 
         let conn = Connection::open(&paths.db_path).map_err(|e| e.to_string())?;
         conn.busy_timeout(std::time::Duration::from_secs(5))
             .map_err(|e| e.to_string())?;
-        if !already_initialized_db {
+        let db_non_empty = fs::metadata(&paths.db_path)
+            .map(|m| m.is_file() && m.len() > 0)
+            .unwrap_or(false);
+        let cached = db_non_empty
+            && initialized_db_paths()
+                .lock()
+                .map(|set| set.contains(&paths.db_path))
+                .unwrap_or(false);
+        let needs_init = !cached || !schema_is_ready(&conn)?;
+        if needs_init {
             conn.execute_batch(
                 "
                 PRAGMA journal_mode=WAL;
@@ -366,100 +312,6 @@ impl AdrStorage {
         Ok(status)
     }
 
-    pub fn save_style_rules_md(&self, content: &str) -> Result<(), String> {
-        fs::write(&self.paths.style_rules_path, content).map_err(|e| e.to_string())
-    }
-
-    pub fn read_style_rules_md(&self) -> Result<String, String> {
-        fs::read_to_string(&self.paths.style_rules_path).map_err(|e| e.to_string())
-    }
-
-    pub fn save_dictionary_json(&self, content: &str) -> Result<(), String> {
-        fs::write(&self.paths.dict_path, content).map_err(|e| e.to_string())
-    }
-
-    pub fn read_dictionary_json(&self) -> Result<String, String> {
-        fs::read_to_string(&self.paths.dict_path).map_err(|e| e.to_string())
-    }
-
-    pub fn save_path_b_json(&self, content: &str) -> Result<(), String> {
-        fs::write(&self.paths.path_b_path, content).map_err(|e| e.to_string())
-    }
-
-    pub fn read_path_b_json(&self) -> Result<String, String> {
-        fs::read_to_string(&self.paths.path_b_path).map_err(|e| e.to_string())
-    }
-
-    pub fn save_wiki_refs_json(&self, content: &str) -> Result<(), String> {
-        let refs_path = self.paths.dot_dir.join("wiki").join("refs.json");
-        fs::write(&refs_path, content).map_err(|e| e.to_string())?;
-        if let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(content) {
-            let mut idx = String::from("# ADR Note LLM Wiki 인덱스\n\n");
-            for it in items {
-                let name = it["name"].as_str().unwrap_or("");
-                let role = it["role"].as_str().unwrap_or("");
-                let summary = it["summary"].as_str().unwrap_or("");
-                idx.push_str(&format!("- **[{role}] {name}**: {summary}\n"));
-            }
-            fs::write(&self.paths.wiki_index_path, idx).map_err(|e| e.to_string())?;
-        }
-        Ok(())
-    }
-
-    pub fn read_wiki_refs_json(&self) -> Result<String, String> {
-        let refs_path = self.paths.dot_dir.join("wiki").join("refs.json");
-        if !refs_path.exists() {
-            return Ok(String::new());
-        }
-        fs::read_to_string(&refs_path).map_err(|e| e.to_string())
-    }
-
-    pub fn save_settings_json(&self, content: &str) -> Result<(), String> {
-        let settings_path = self.paths.dot_dir.join("settings.json");
-        fs::write(&settings_path, content).map_err(|e| e.to_string())
-    }
-
-    pub fn read_settings_json(&self) -> Result<String, String> {
-        let settings_path = self.paths.dot_dir.join("settings.json");
-        if !settings_path.exists() {
-            return Ok(String::new());
-        }
-        fs::read_to_string(&settings_path).map_err(|e| e.to_string())
-    }
-
-    pub fn read_style_rules_md_at(workspace_root: &Path) -> Result<String, String> {
-        let paths = ensure_workspace_files(workspace_root)?;
-        fs::read_to_string(&paths.style_rules_path).map_err(|e| e.to_string())
-    }
-
-    pub fn read_dictionary_json_at(workspace_root: &Path) -> Result<String, String> {
-        let paths = ensure_workspace_files(workspace_root)?;
-        fs::read_to_string(&paths.dict_path).map_err(|e| e.to_string())
-    }
-
-    pub fn read_path_b_json_at(workspace_root: &Path) -> Result<String, String> {
-        let paths = ensure_workspace_files(workspace_root)?;
-        fs::read_to_string(&paths.path_b_path).map_err(|e| e.to_string())
-    }
-
-    pub fn read_wiki_refs_json_at(workspace_root: &Path) -> Result<String, String> {
-        let paths = ensure_workspace_files(workspace_root)?;
-        let refs_path = paths.dot_dir.join("wiki").join("refs.json");
-        if !refs_path.exists() {
-            return Ok(String::new());
-        }
-        fs::read_to_string(&refs_path).map_err(|e| e.to_string())
-    }
-
-    pub fn read_settings_json_at(workspace_root: &Path) -> Result<String, String> {
-        let paths = ensure_workspace_files(workspace_root)?;
-        let settings_path = paths.dot_dir.join("settings.json");
-        if !settings_path.exists() {
-            return Ok(String::new());
-        }
-        fs::read_to_string(&settings_path).map_err(|e| e.to_string())
-    }
-
     pub fn upsert_literature_cache(&self, key: &str, url: &str, excerpt: &str, fetched_at: &str) -> Result<(), String> {
         self.conn
             .execute(
@@ -510,290 +362,4 @@ impl AdrStorage {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use tempfile::tempdir;
-
-    #[test]
-    fn initializes_adr_note_dir_and_roundtrips_case_and_meddra() {
-        let dir = tempdir().unwrap();
-        let mut store = AdrStorage::open(dir.path()).unwrap();
-        assert!(store.paths.dot_dir.exists());
-
-        store.save_case_json("c1", "박OO IRR", "2026-05-22", "{\"id\":\"c1\"}").unwrap();
-        let list = store.list_cases_json().unwrap();
-        assert_eq!(list.len(), 1);
-
-        let entries = vec![MeddraLltEntry {
-            code: "10051792".into(),
-            term: "주입관련반응".into(),
-            pt_code: "10051792".into(),
-            currency: "Y".into(),
-            lang: "ko".into(),
-        }];
-        let inserted = store.import_meddra_entries(&entries).unwrap();
-        assert_eq!(inserted, 1);
-        let hits = store.search_meddra("주입", 10).unwrap();
-        assert_eq!(hits[0].code, "10051792");
-
-        // Re-importing same entries should not duplicate rows or break search
-        store.import_meddra_entries(&entries).unwrap();
-        let hits2 = store.search_meddra("100%", 10).unwrap();
-        assert!(hits2.is_empty());
-
-        // Duplicate (code, lang) rows in the same import batch upsert cleanly without rolling back.
-        let duplicate_batch = vec![
-            MeddraLltEntry {
-                code: "10051792".into(),
-                term: "주입관련반응".into(),
-                pt_code: "10051792".into(),
-                currency: "Y".into(),
-                lang: "ko".into(),
-            },
-            MeddraLltEntry {
-                code: "10051792".into(),
-                term: "주입관련반응(갱신)".into(),
-                pt_code: "10051792".into(),
-                currency: "Y".into(),
-                lang: "ko".into(),
-            },
-        ];
-        assert_eq!(store.import_meddra_entries(&duplicate_batch).unwrap(), 1);
-        let dedup_hits = store.search_meddra("주입", 10).unwrap();
-        assert_eq!(dedup_hits.len(), 1);
-        assert_eq!(dedup_hits[0].term, "주입관련반응(갱신)");
-
-        // Replacement import removing a previously Y term (now N) deletes it cleanly
-        let replacement = vec![MeddraLltEntry {
-            code: "10028228".into(),
-            term: "다발성골수종".into(),
-            pt_code: "10028228".into(),
-            currency: "Y".into(),
-            lang: "ko".into(),
-        }];
-        store.replace_meddra_for_lang("ko", &replacement).unwrap();
-        assert!(store.search_meddra("주입", 10).unwrap().is_empty());
-        assert_eq!(store.search_meddra("다발성", 10).unwrap().len(), 1);
-
-        store.save_settings_json("{\"onboardingDone\":true}").unwrap();
-        assert_eq!(store.read_settings_json().unwrap(), "{\"onboardingDone\":true}");
-
-        store.delete_case("c1").unwrap();
-        assert!(store.list_cases_json().unwrap().is_empty());
-    }
-
-    #[test]
-    fn reports_meddra_counts_by_language_and_total() {
-        let dir = tempdir().unwrap();
-        let mut store = AdrStorage::open(dir.path()).unwrap();
-
-        assert_eq!(
-            store.get_meddra_status().unwrap(),
-            MeddraStatus {
-                ko_count: 0,
-                en_count: 0,
-                total_count: 0,
-            }
-        );
-
-        let ko_entries = vec![
-            MeddraLltEntry {
-                code: "10051792".into(),
-                term: "주입관련반응".into(),
-                pt_code: "".into(),
-                currency: "Y".into(),
-                lang: "ko".into(),
-            },
-            MeddraLltEntry {
-                code: "10028813".into(),
-                term: "구역".into(),
-                pt_code: "".into(),
-                currency: "Y".into(),
-                lang: "ko".into(),
-            },
-        ];
-        store.replace_meddra_for_lang("ko", &ko_entries).unwrap();
-        assert_eq!(
-            store.get_meddra_status().unwrap(),
-            MeddraStatus {
-                ko_count: 2,
-                en_count: 0,
-                total_count: 2,
-            }
-        );
-
-        let en_entries = vec![MeddraLltEntry {
-            code: "10028813".into(),
-            term: "Nausea".into(),
-            pt_code: "".into(),
-            currency: "Y".into(),
-            lang: "en".into(),
-        }];
-        store.replace_meddra_for_lang("en", &en_entries).unwrap();
-        assert_eq!(
-            store.get_meddra_status().unwrap(),
-            MeddraStatus {
-                ko_count: 2,
-                en_count: 1,
-                total_count: 3,
-            }
-        );
-
-        let ko_replacement = vec![MeddraLltEntry {
-            code: "10021097".into(),
-            term: "저혈압".into(),
-            pt_code: "".into(),
-            currency: "Y".into(),
-            lang: "ko".into(),
-        }];
-        store.replace_meddra_for_lang("ko", &ko_replacement).unwrap();
-        assert_eq!(
-            store.get_meddra_status().unwrap(),
-            MeddraStatus {
-                ko_count: 1,
-                en_count: 1,
-                total_count: 2,
-            }
-        );
-    }
-
-    #[test]
-    fn search_meddra_prefers_exact_then_prefix_then_partial() {
-        let dir = tempdir().unwrap();
-        let mut store = AdrStorage::open(dir.path()).unwrap();
-        let entry = |code: &str, term: &str, lang: &str| MeddraLltEntry {
-            code: code.into(),
-            term: term.into(),
-            pt_code: code.into(),
-            currency: "Y".into(),
-            lang: lang.into(),
-        };
-        store
-            .replace_meddra_for_lang(
-                "ko",
-                &[
-                    entry("10000001", "전신두드러기", "ko"),
-                    entry("10000002", "두드러기성 발진", "ko"),
-                    entry("10000003", "두드러기", "ko"),
-                    entry("10000004", "만성 두드러기", "ko"),
-                ],
-            )
-            .unwrap();
-
-        let hits = store.search_meddra("두드러기", 10).unwrap();
-        assert_eq!(hits[0].term, "두드러기");
-        assert_eq!(hits[0].code, "10000003");
-        assert_eq!(hits[1].term, "두드러기성 발진");
-
-        // 접두 일치가 부분 일치보다 앞선다.
-        let prefix_hits = store.search_meddra("두드러기성", 10).unwrap();
-        assert_eq!(prefix_hits[0].term, "두드러기성 발진");
-    }
-
-    #[test]
-    fn search_meddra_falls_back_to_order_insensitive_multi_word_matching() {
-        let dir = tempdir().unwrap();
-        let mut store = AdrStorage::open(dir.path()).unwrap();
-        let entry = |code: &str, term: &str, lang: &str| MeddraLltEntry {
-            code: code.into(),
-            term: term.into(),
-            pt_code: code.into(),
-            currency: "Y".into(),
-            lang: lang.into(),
-        };
-        store
-            .replace_meddra_for_lang(
-                "en",
-                &[
-                    entry("10003212", "Arteriosclerosis coronary artery", "en"),
-                    entry("10030124", "Oedema peripheral", "en"),
-                ],
-            )
-            .unwrap();
-
-        let hits = store.search_meddra("coronary arteriosclerosis", 10).unwrap();
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].code, "10003212");
-
-        let leg_hits = store.search_meddra("peripheral oedema", 10).unwrap();
-        assert_eq!(leg_hits.len(), 1);
-        assert_eq!(leg_hits[0].code, "10030124");
-    }
-
-    #[test]
-    fn meddra_search_handles_korean_spacing_variants() {
-        let dir = tempdir().unwrap();
-        let mut store = AdrStorage::open(dir.path()).unwrap();
-        let entry = |code: &str, term: &str, lang: &str| MeddraLltEntry {
-            code: code.into(),
-            term: term.into(),
-            pt_code: code.into(),
-            currency: "Y".into(),
-            lang: lang.into(),
-        };
-        let count = store
-            .replace_meddra_for_lang(
-                "ko",
-                &[
-                    entry("10013950", "연하 곤란", "ko"),
-                    entry("10047661", "성대 마비", "ko"),
-                    entry("10010952", "만성폐쇄성폐질환", "ko"),
-                ],
-            )
-            .unwrap();
-        assert_eq!(count, 3);
-
-        let dysphagia_hits = store.search_meddra("연하곤란", 10).unwrap();
-        assert_eq!(dysphagia_hits.len(), 1);
-        assert_eq!(dysphagia_hits[0].code, "10013950");
-
-        let vf_hits = store.search_meddra("성대마비", 10).unwrap();
-        assert_eq!(vf_hits.len(), 1);
-        assert_eq!(vf_hits[0].code, "10047661");
-
-        let copd_hits = store.search_meddra("만성 폐쇄성 폐질환", 10).unwrap();
-        assert_eq!(copd_hits.len(), 1);
-        assert_eq!(copd_hits[0].code, "10010952");
-    }
-
-    #[test]
-    fn file_only_readers_initialize_defaults_and_read_saved_content_without_db() {
-        let dir = tempdir().unwrap();
-        let db_path = dir.path().join(".adr-note").join("adr-note.sqlite");
-
-        assert!(AdrStorage::read_style_rules_md_at(dir.path())
-            .unwrap()
-            .contains("ADR Note"));
-        assert_eq!(AdrStorage::read_path_b_json_at(dir.path()).unwrap(), "[]");
-        assert!(AdrStorage::read_dictionary_json_at(dir.path())
-            .unwrap()
-            .contains("추적보고"));
-        assert_eq!(AdrStorage::read_wiki_refs_json_at(dir.path()).unwrap(), "");
-        assert_eq!(AdrStorage::read_settings_json_at(dir.path()).unwrap(), "");
-        assert!(!db_path.exists());
-
-        let store = AdrStorage::open(dir.path()).unwrap();
-        store.save_settings_json("{\"theme\":\"clean\"}").unwrap();
-        assert_eq!(
-            AdrStorage::read_settings_json_at(dir.path()).unwrap(),
-            "{\"theme\":\"clean\"}"
-        );
-    }
-
-    #[test]
-    fn reopening_storage_after_deleting_db_recreates_schema() {
-        let dir = tempdir().unwrap();
-        let store = AdrStorage::open(dir.path()).unwrap();
-        store.save_case_json("c1", "제목", "2026-12-14", "{\"id\":\"c1\"}").unwrap();
-        let db_path = store.paths.db_path.clone();
-        drop(store);
-
-        let reopened = AdrStorage::open(dir.path()).unwrap();
-        assert_eq!(reopened.list_cases_json().unwrap().len(), 1);
-        drop(reopened);
-
-        fs::remove_file(&db_path).unwrap();
-        let recreated = AdrStorage::open(dir.path()).unwrap();
-        assert!(recreated.list_cases_json().unwrap().is_empty());
-    }
-}
+mod tests;

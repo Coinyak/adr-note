@@ -19,8 +19,7 @@ import {
   getTodayIsoLocal,
   isDatePlaceholderValue,
   isEndBeforeStart,
-  isValidDrugDate,
-  isYearlessPartialDate,
+  appendDateIssueWarning,
 } from '../utils/dateValidation';
 import { buildTimelineFromCase } from './timeline';
 import { collectDateGapWarnings } from '../utils/dateGaps';
@@ -33,23 +32,10 @@ export function collectCaseDateAndFieldWarnings(c: AdrCase, todayIso: string = g
   const savedWeight = c.meta.find((field) => field.k === '체중')?.v.match(/\d{1,3}(?:\.\d+)?/);
   if (savedWeight) weights.push(Number(savedWeight[0]));
   if (new Set(weights).size > 1) warns.push('체중 값이 서로 달라 확인이 필요합니다.');
-  // 이상반응·의심약의 연도 없는 부분 날짜는 dateGaps가 상세 질문과 함께 보고하므로
-  // 여기서는 형식 오류만 남기고 중복 경고를 만들지 않는다. 병용약은 dateGaps 대상이
-  // 아니므로 이 함수에서 계속 표시한다.
-  const pushDateIssue = (label: string, fieldName: string, raw: string, skipPartial = false) => {
-    if (!raw.trim() || isDatePlaceholderValue(raw) || isValidDrugDate(raw)) return;
-    if (isYearlessPartialDate(raw)) {
-      if (!skipPartial) {
-        warns.push(`${label} ${fieldName}("${raw}")에 연도가 없어 확인이 필요합니다.`);
-      }
-    } else {
-      warns.push(`${label} ${fieldName}("${raw}") 형식이 유효하지 않습니다.`);
-    }
-  };
   c.adrRows.forEach((r, idx) => {
     const label = !isPlaceholderText(r.term) ? r.term : `이상반응 ${idx + 1}행`;
-    pushDateIssue(label, '발현일', r.startDate, true);
-    pushDateIssue(label, '종료일', r.endDate, true);
+    appendDateIssueWarning(warns, label, '발현일', r.startDate, true);
+    appendDateIssueWarning(warns, label, '종료일', r.endDate, true);
     if (isEndBeforeStart(r.startDate, r.endDate)) {
       warns.push(`${label} 종료일(${r.endDate})이 발현일(${r.startDate})보다 빠릅니다.`);
     }
@@ -59,16 +45,16 @@ export function collectCaseDateAndFieldWarnings(c: AdrCase, todayIso: string = g
   });
   c.suspectRows.forEach((r, idx) => {
     const label = !isPlaceholderText(r.drug) ? r.drug : `의심약 ${idx + 1}행`;
-    pushDateIssue(label, '시작일', r.startDate, true);
-    pushDateIssue(label, '종료일', r.endDate, true);
+    appendDateIssueWarning(warns, label, '시작일', r.startDate, true);
+    appendDateIssueWarning(warns, label, '종료일', r.endDate, true);
     if (isEndBeforeStart(r.startDate, r.endDate)) {
       warns.push(`${label} 종료일(${r.endDate})이 시작일(${r.startDate})보다 빠릅니다.`);
     }
   });
   c.concomRows.forEach((r, idx) => {
     const label = !isPlaceholderText(r.drug) ? r.drug : `병용약 ${idx + 1}행`;
-    pushDateIssue(label, '시작일', r.startDate);
-    pushDateIssue(label, '종료일', r.endDate);
+    appendDateIssueWarning(warns, label, '시작일', r.startDate);
+    appendDateIssueWarning(warns, label, '종료일', r.endDate);
     if (isEndBeforeStart(r.startDate, r.endDate)) {
       warns.push(`${label} 종료일(${r.endDate})이 시작일(${r.startDate})보다 빠릅니다.`);
     }

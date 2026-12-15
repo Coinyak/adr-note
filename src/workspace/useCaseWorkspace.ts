@@ -23,6 +23,22 @@ function queueDirtyWrite(queue: DirtyEntry[], id: string, seq: number): DirtyEnt
   return [...queue.filter((entry) => entry.id !== id), { id, seq }];
 }
 
+/**
+ * 초기 문서 로드 응답이 도착했을 때 이미 작성·선택 중인 로컬 문서를 덮어쓰지 않고 병합한다.
+ */
+export function mergeLoadedCases(currentCases: AdrCase[], loadedCases: AdrCase[]): AdrCase[] {
+  if (currentCases.length === 0) return loadedCases;
+  const seen = new Set(currentCases.map((item) => item.id));
+  const merged = [...currentCases];
+  for (const item of loadedCases) {
+    if (!seen.has(item.id)) {
+      seen.add(item.id);
+      merged.push(item);
+    }
+  }
+  return merged;
+}
+
 export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceOptions) {
   const [history, setHistory] = useState<{
     cases: AdrCase[];
@@ -92,6 +108,8 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
       cases: typeof updater === 'function' ? updater(prev.cases) : updater,
     }));
   const replaceCasesLocal = (items: AdrCase[]) => setCasesOnly(items);
+  const hasLocalCases = () => casesRef.current.length > 0;
+  const mergeLoadedCasesLocal = (items: AdrCase[]) => setCasesOnly((prev) => mergeLoadedCases(prev, items));
   const rewriteCasesLocal = (rewrite: (item: AdrCase) => AdrCase) => setCasesOnly((prev) => prev.map(rewrite));
   const prependCases = (items: AdrCase[], persist = false) => {
     if (persist) for (const item of items) pendingSaveIdsRef.current.add(item.id);
@@ -303,7 +321,7 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
       // A checkpoint must not contain earlier checkpoints. Otherwise every new
       // snapshot duplicates the full history and autosave grows exponentially.
       snapshot: (() => {
-        const { checkpoints: _previousCheckpoints, ...caseSnapshot } = target;
+        const { checkpoints: _previousCheckpoints, evaluationHistory: _evaluationHistory, ...caseSnapshot } = target;
         return caseSnapshot as AdrCase;
       })(),
     };
@@ -329,6 +347,7 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
         item.id === checkpointId ? { ...item, restoredAt: new Date().toISOString() } : item,
       ),
       writingNotes: current.writingNotes ?? checkpoint.snapshot.writingNotes,
+      evaluationHistory: current.evaluationHistory,
     }), true);
     showToast(`복원 지점 '${checkpoint.label}'으로 되돌렸습니다.`);
     return true;
@@ -459,7 +478,7 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
     });
   };
   return {
-    cases, replaceCasesLocal, rewriteCasesLocal, prependCases, discardCases, getCaseById, setCurCaseId, curCase,
+    cases, replaceCasesLocal, hasLocalCases, mergeLoadedCasesLocal, rewriteCasesLocal, prependCases, discardCases, getCaseById, setCurCaseId, curCase,
     updateCaseById, updateCurCase, createCheckpoint, restoreCheckpoint, onUndo, onRedo, deleteUndo, handleDeleteDoc,
     handleUndoDelete, saveCurrentCase, saveFailures, retryFailedSaves, flushPendingSaves, closeBlocked, discardAndClose,
   };

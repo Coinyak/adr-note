@@ -1,6 +1,5 @@
-import { appliedClarificationQuestionIds, summarizeCaseApplyStatus } from '../workspace/applySummary';
 import { clarificationBasis, reviewClarificationGaps } from '../workspace/reviewSnapshot';
-import { normalizeClarificationQuestions, orderClarificationQuestions } from '../workspace/clarification';
+import { appliedClarificationQuestionIds, normalizeClarificationQuestions, orderClarificationQuestions } from '../workspace/clarification';
 import { EditQuestionsCard } from './EditQuestionsCard';
 import { diffFixText } from '../utils/fixDiff';
 import {
@@ -31,13 +30,14 @@ import { detectForbiddenAbbrsLocal, formatMeddraKoCode } from '../utils/ruleEngi
 import { isConfirmOnlyProposal } from '../domain/adrUpdate';
 import { Mascot } from './Mascot';
 import { NaranjoItemList, PairEvalGrid } from './PairEvalDetail';
-import type { KaersAuditStatus } from '../types/adr';
 import { TimelineSection } from './rightpanel/TimelineSection';
 import { LiteratureSection } from './rightpanel/LiteratureSection';
-import { auditKaersCompleteness } from '../utils/kaersAudit';
+import { auditKaersCompleteness, KAERS_AUDIT_STATUS_LABELS } from '../utils/kaersAudit';
 import { tokenizeKaersSummary } from '../utils/kaersHighlight';
-import { analyzeRuleApplicationPlan, RULE_SCOPE_LABELS } from '../utils/ruleApplication';
-import { EvaluationHistoryCompare } from './rightpanel/EvaluationHistoryCompare';
+import { ForbiddenAbbrWarnings } from './rightpanel/ForbiddenAbbrWarnings';
+import { ApplySummaryCard } from './rightpanel/ApplySummaryCard';
+import { ReviewAuxDetails } from './rightpanel/ReviewAuxDetails';
+import { DeferQuestionsNotice } from './rightpanel/DeferQuestionsNotice';
 
 function formatShortSae(sae: string): string {
   const trimmed = (sae || '').trim();
@@ -308,7 +308,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const openQuestionCount = normalizedEditQuestions.filter((q) => q.status === 'open' || q.status === 'reopened').length;
   const deferredQuestionCount = normalizedEditQuestions.filter((q) => q.status === 'deferred').length;
   const appliedQuestionIds = React.useMemo(() => appliedClarificationQuestionIds(curCase), [curCase]);
-  const applyStatusSummary = React.useMemo(() => summarizeCaseApplyStatus(curCase), [curCase]);
   const unresolvedFixCount = curCase.fixes.filter((f) => !f.applied && !f.dictAdded).length;
   const unresolvedPropCount = bulkProposals.filter((p) => !p.applied).length;
   const totalUnresolved = unresolvedFixCount + unresolvedPropCount + kopsWarns.length + confirmPendingProposals.filter((p) => !p.applied).length;
@@ -348,21 +347,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
     [kaersAudit]
   );
   const visibleKaersAuditItems = kaersAuditFilter === 'all' ? kaersAudit.items : kaersGapItems;
-  const auditStatusLabels: Record<KaersAuditStatus, { text: string; badgeClass: string }> = {
-    present: { text: 'PRESENT · 충족', badgeClass: 'ok' },
-    partial: { text: 'PARTIAL · 부분', badgeClass: 'mismatch' },
-    missing: { text: 'MISSING · 누락', badgeClass: 'fabricated' },
-  };
 
   const activeProfile = getActiveEvaluationProfile(evaluationProfiles, activeEvaluationProfileId);
-  const rulePlan = reportConfig
-    ? analyzeRuleApplicationPlan({
-        reportConfig,
-        caseRules: reportScopedRules,
-        policy,
-      })
-    : null;
-  const checkpoints = curCase.checkpoints ?? [];
 
   const titleLabel =
     curStep === 1 ? '① 작성 가이드' : curStep === 2 ? '② 첨삭 · 표준 용어' : '③ 인과성 · 문헌 리뷰';
@@ -484,16 +470,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               )}
             </div>
 
-            {openQuestionCount > 0 && onDeferOpenQuestions ? (
-              <div className="card eq-defer-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 11.5 }}>
-                <span>남은 확인 질문 {openQuestionCount}건</span>
-                <button type="button" className="btn-xs" onClick={onDeferOpenQuestions}>모두 보류하고 계속</button>
-              </div>
-            ) : deferredQuestionCount > 0 ? (
-              <div className="card eq-defer-card" style={{ fontSize: 11.5, color: 'var(--ink-soft)' }}>
-                보류된 확인 질문 {deferredQuestionCount}건 (아래 확인 질문 카드에서 언제든 다시 응답할 수 있습니다)
-              </div>
-            ) : null}
+            <DeferQuestionsNotice openQuestionCount={openQuestionCount} deferredQuestionCount={deferredQuestionCount} onDeferOpenQuestions={onDeferOpenQuestions} />
             <EditQuestionsCard
               evidence={curCase.evidence}
               items={normalizedEditQuestions}
@@ -506,70 +483,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               onRerunEditWithAnswers={onRerunEditWithAnswers}
               onApplyAnswer={onApplyAnswer}
             />
-            {(applyStatusSummary.sentenceFixes.total > 0 ||
-              applyStatusSummary.tableProposals.total > 0 ||
-              applyStatusSummary.revisedDetail.total > 0 ||
-              applyStatusSummary.clarifications.total > 0 ||
-              checkpoints.length > 0) && (
-              <details className="card apply-summary-card review-aux-details" aria-label="반영 현황 · 적용 이력" style={{ fontSize: 11.5 }}>
-                <summary className="review-aux-summary">
-                  <span className="card-title"><span className="dot-ind blue" />반영 현황 · 적용 이력</span>
-                  <span className="review-aux-summary-badges">
-                    {(applyStatusSummary.sentenceFixes.pending + applyStatusSummary.tableProposals.pending + applyStatusSummary.revisedDetail.pending + applyStatusSummary.clarifications.pendingApply) > 0 && (
-                      <span className="rule-badge-pill">
-                        대기 {applyStatusSummary.sentenceFixes.pending + applyStatusSummary.tableProposals.pending + applyStatusSummary.revisedDetail.pending + applyStatusSummary.clarifications.pendingApply}
-                      </span>
-                    )}
-                    {checkpoints.length > 0 && (
-                      <span className="rule-badge-pill">복원 {checkpoints.length}</span>
-                    )}
-                    {applyStatusSummary.restoredCheckpointCount > 0 && (
-                      <span className="rule-badge-pill">되돌림 {applyStatusSummary.restoredCheckpointCount}회</span>
-                    )}
-                  </span>
-                </summary>
-                <div className="review-aux-body">
-                  <div style={{ display: 'grid', gap: 4, color: 'var(--ink-soft)' }}>
-                    {applyStatusSummary.sentenceFixes.total > 0 && (
-                      <div>문장 첨삭: 반영 {applyStatusSummary.sentenceFixes.applied}/{applyStatusSummary.sentenceFixes.total} · 대기 {applyStatusSummary.sentenceFixes.pending}</div>
-                    )}
-                    {applyStatusSummary.tableProposals.total > 0 && (
-                      <div>표 구조화: 반영 {applyStatusSummary.tableProposals.applied}/{applyStatusSummary.tableProposals.total} · 대기 {applyStatusSummary.tableProposals.pending}</div>
-                    )}
-                    {applyStatusSummary.revisedDetail.total > 0 && (
-                      <div>본문 정리본: 반영 {applyStatusSummary.revisedDetail.applied}/{applyStatusSummary.revisedDetail.total} · 대기 {applyStatusSummary.revisedDetail.pending}</div>
-                    )}
-                    {(applyStatusSummary.suspectSelection.selectedDrugs.length > 0 || applyStatusSummary.suspectSelection.openAttributionCount > 0) && (
-                      <div>의심약 선택: 확정 {applyStatusSummary.suspectSelection.selectedDrugs.length}건{applyStatusSummary.suspectSelection.openAttributionCount > 0 ? ` · 미확인 질문 ${applyStatusSummary.suspectSelection.openAttributionCount}건` : ''}</div>
-                    )}
-                    {applyStatusSummary.clarifications.total > 0 && (
-                      <div>확인 질문 변경: 반영됨 {applyStatusSummary.clarifications.applied} · 적용 대기 {applyStatusSummary.clarifications.pendingApply} · 보류 {applyStatusSummary.clarifications.deferred}</div>
-                    )}
-                  </div>
-                  {checkpoints.length > 0 && (
-                    <div className="checkpoint-list" style={{ marginTop: 8 }}>
-                      {checkpoints.slice(0, 3).map((checkpoint) => (
-                        <div className="checkpoint-row" key={checkpoint.id}>
-                          <div>
-                            <strong>{checkpoint.label}</strong>
-                            <span>{new Date(checkpoint.createdAt).toLocaleString('ko-KR')}{checkpoint.restoredAt ? ' · 복원됨' : ''}</span>
-                          </div>
-                          <button
-                            type="button"
-                            className="btn-xs"
-                            disabled={!onRestoreCheckpoint}
-                            onClick={() => onRestoreCheckpoint?.(checkpoint.id)}
-                            aria-label={`첨삭 복원 지점 ${checkpoint.label}로 되돌리기`}
-                          >
-                            되돌리기
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </details>
-            )}
+            <ApplySummaryCard curCase={curCase} onRestoreCheckpoint={onRestoreCheckpoint} />
 
             {detailProposals.map((sp) => (
               <ConfirmProposalCard
@@ -581,19 +495,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               />
             ))}
 
-            {kopsWarns.map((w) => (
-              <div key={w.orig} className="fix-card" style={{ borderColor: 'var(--red)', background: 'var(--red-bg)' }}>
-                <div className="fix-head">
-                  <div className="fix-title"><span className="dot-ind red" /><span>오류 유발 금지약어 경고 (KOPS·ISMP)</span></div>
-                </div>
-                <div className="fix-orig" style={{ color: 'var(--ink)' }}>감지된 표기: <b>"{w.orig}"</b></div>
-                <div style={{ fontSize: 11, color: 'var(--ink-soft)' }}>{w.reason}</div>
-                <button type="button" className="btn-xs primary" onClick={() => onApplySafeAbbr(w.orig, w.safe)}>
-                  안전 표기 "{w.safe}"(으)로 치환
-                </button>
-              </div>
-            ))}
-
+            <ForbiddenAbbrWarnings warnings={kopsWarns} onApplySafeAbbr={onApplySafeAbbr} />
             {curCase.fixes.map((fx) => {
               const done = fx.applied || fx.dictAdded;
               const { origParts, suggParts } = diffFixText(fx.orig, fx.sugg);
@@ -1022,7 +924,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               {visibleKaersAuditItems.length > 0 ? (
                 <div className="kaers-audit-list">
                   {visibleKaersAuditItems.map((item) => {
-                    const statusMeta = auditStatusLabels[item.status];
+                    const statusMeta = KAERS_AUDIT_STATUS_LABELS[item.status];
                     return (
                       <div key={item.id} className="kaers-audit-item">
                         <div className="kaers-audit-top">
@@ -1109,16 +1011,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               ) : null}
             </section>
 
-            {openQuestionCount > 0 && onDeferOpenQuestions ? (
-              <div className="card eq-defer-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 11.5 }}>
-                <span>남은 확인 질문 {openQuestionCount}건</span>
-                <button type="button" className="btn-xs" onClick={onDeferOpenQuestions}>모두 보류하고 계속</button>
-              </div>
-            ) : deferredQuestionCount > 0 ? (
-              <div className="card eq-defer-card" style={{ fontSize: 11.5, color: 'var(--ink-soft)' }}>
-                보류된 확인 질문 {deferredQuestionCount}건 (아래 확인 질문 카드에서 언제든 다시 응답할 수 있습니다)
-              </div>
-            ) : null}
+            <DeferQuestionsNotice openQuestionCount={openQuestionCount} deferredQuestionCount={deferredQuestionCount} onDeferOpenQuestions={onDeferOpenQuestions} />
             <EditQuestionsCard
               evidence={curCase.evidence}
               items={normalizedEditQuestions}
@@ -1210,83 +1103,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               )}
             </div>
 
-            <details className="card review-aux-details">
-              <summary className="review-aux-summary">
-                <span className="card-title"><span className="dot-ind blue" />이력 · 복원 · 규칙</span>
-                <span className="review-aux-summary-badges">
-                  {checkpoints.length > 0 && <span className="rule-badge-pill">복원 {checkpoints.length}</span>}
-                  {(curCase.evaluationHistory?.length ?? 0) >= 2 && <span className="rule-badge-pill">비교</span>}
-                  {rulePlan && rulePlan.conflicts.length > 0 && <span className="rule-badge-pill">규칙 충돌 {rulePlan.conflicts.length}</span>}
-                </span>
-              </summary>
-              <div className="review-aux-body">
-                {checkpoints.length > 0 && (
-                  <section className="card checkpoint-card phase4-review-card" role="region" aria-label="수정 전 복원 지점">
-                    <div className="card-head">
-                      <div className="card-title"><span className="dot-ind blue" />수정 전 복원 지점</div>
-                      <span className="rule-badge-pill">{checkpoints.length}개</span>
-                    </div>
-                    <div className="checkpoint-list">
-                      {checkpoints.map((checkpoint) => (
-                        <div className="checkpoint-row" key={checkpoint.id}>
-                          <div>
-                            <strong>{checkpoint.label}</strong>
-                            <span>{new Date(checkpoint.createdAt).toLocaleString('ko-KR')}{checkpoint.restoredAt ? ' · 복원됨' : ''}</span>
-                          </div>
-                          <button
-                            type="button"
-                            className="btn-xs"
-                            disabled={!onRestoreCheckpoint}
-                            onClick={() => onRestoreCheckpoint?.(checkpoint.id)}
-                            aria-label={`복원 지점 ${checkpoint.label}로 되돌리기`}
-                          >
-                            되돌리기
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-                )}
-                <EvaluationHistoryCompare curCase={curCase} />
-                {rulePlan && (
-                  <section className="card rule-application-card phase4-review-card" role="region" aria-label="사용자 규칙 적용 결과">
-                    <div className="card-head">
-                      <div className="card-title"><span className="dot-ind green" />규칙 적용 결과</div>
-                      <span className="rule-badge-pill">적용 {rulePlan.applied.length} · 미적용 {rulePlan.notApplied.length}</span>
-                    </div>
-                    <p className="rule-priority-line">
-                      임상 사실 보존 &gt; 안전성/규칙 엔진 &gt; 문서별 규칙 &gt; 공통 스타일 규칙
-                    </p>
-                    <details className="rule-status-details" open={rulePlan.conflicts.length > 0}>
-                      <summary>적용한 규칙</summary>
-                      <ul>
-                        {rulePlan.applied
-                          .filter((item) => !(item.scope === 'profile' && activeProfile?.criteria?.includes(item.text)))
-                          .map((item) => <li key={item.id}><span>{RULE_SCOPE_LABELS[item.scope]}</span>{item.text}</li>)}
-                      </ul>
-                    </details>
-                    {rulePlan.applied.length === 2 && (
-                      <p className="rule-priority-line">현재 별도 사용자 규칙은 없고 임상 사실·안전성 기준만 적용 중입니다.</p>
-                    )}
-                    {rulePlan.notApplied.length > 0 && (
-                      <details className="rule-status-details">
-                        <summary>적용하지 못한 규칙</summary>
-                        <ul>
-                          {rulePlan.notApplied.map((item) => (
-                            <li key={item.id}><span>{RULE_SCOPE_LABELS[item.scope]}</span>{item.text}<em>{item.reason}</em></li>
-                          ))}
-                        </ul>
-                      </details>
-                    )}
-                    {rulePlan.conflicts.length > 0 && (
-                      <div role="status" className="rule-conflict-note">
-                        충돌 {rulePlan.conflicts.length}건 · {rulePlan.conflicts[0].reason}
-                      </div>
-                    )}
-                  </section>
-                )}
-              </div>
-            </details>
+            <ReviewAuxDetails curCase={curCase} reportConfig={reportConfig} reportScopedRules={reportScopedRules} policy={policy} onRestoreCheckpoint={onRestoreCheckpoint} />
           </>
         )}
       </div>

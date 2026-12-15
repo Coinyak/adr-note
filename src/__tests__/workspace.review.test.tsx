@@ -13,7 +13,7 @@ import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import { Modals } from '../components/Modals';
 import { buildDefaultKorItems } from '../domain/evalChecklist';
 import { deriveClinicalFacts } from '../domain/evalChecklist';
-import { getMascotStatus, getTopPolicySelect, openNewBlankInEditor, loadSamplesAndOpenFirstFromHome, openReportSettingsFromHeader, openDetailedReportSettings, syntheticProfile, seedEvaluationProfileSettings, installWorkspaceTestHooks } from './support/workspaceTestHarness';
+import { getMascotStatus, getTopPolicySelect, openNewBlankInEditor, loadSamplesAndOpenFirstFromHome, openReportSettingsFromHeader, openDetailedReportSettings, syntheticProfile, seedEvaluationProfileSettings, installWorkspaceTestHooks, waitForChatPaneTextGone } from './support/workspaceTestHarness';
 import type { AdrCase, EvaluationProfile, LiteratureItem, LlmConfig } from '../types/adr';
 
 const modalTestLlmConfig: LlmConfig = {
@@ -605,7 +605,7 @@ test('새로 만든 평가 방식을 상단과 리뷰 패널 평가 방식 드�
       // 우측 패널 드롭다운에서 사용자 정의 방식을 선택하면 상단 드롭다운과 동기화되고 기준이 표시된다.
       fireEvent.change(rightSelect, { target: { value: customOption!.value } });
       await waitFor(() => expect(topSelect.value).toBe(customOption!.value));
-      expect(within(rightPane).getByText(/재투여력이 없으면 불확실성을 명시/)).toBeInTheDocument();
+      expect(within(rightPane).getAllByText(/재투여력이 없으면 불확실성을 명시/).length).toBeGreaterThanOrEqual(1);
 
       fireEvent.click(within(rightPane).getByRole('button', { name: '자동 판정' }));
       await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
@@ -615,7 +615,7 @@ test('새로 만든 평가 방식을 상단과 리뷰 패널 평가 방식 드�
       // 기본 방식(표준 보고)으로 되돌리면 사용자 정의 방식이 해제되고 프롬프트에서도 빠진다.
       fireEvent.change(topSelect, { target: { value: 'clinical' } });
       await waitFor(() => expect(rightSelect.value).toBe('clinical'));
-      expect(within(rightPane).queryByText(/재투여력이 없으면 불확실성을 명시/)).not.toBeInTheDocument();
+      expect(within(rightPane).queryAllByText(/재투여력이 없으면 불확실성을 명시/)).toHaveLength(0);
 
       fireEvent.click(within(rightPane).getByRole('button', { name: '자동 판정' }));
       await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
@@ -1084,8 +1084,7 @@ test('버튼 리뷰와 채팅 리뷰가 긴 본문을 중복 없이 끝까지 �
       await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
       expect(send.mock.calls[2][0].systemPrompt).toContain(overLimitBody);
       expect(send.mock.calls[2][0].systemPrompt).not.toContain('입력 길이 제한');
-      const chatPane = document.getElementById('chatPane') as HTMLElement;
-      await waitFor(() => expect(within(chatPane).queryByText(/12,001~12,250자 생략/)).not.toBeInTheDocument());
+      await waitForChatPaneTextGone(/12,001~12,250자 생략/);
     } finally {
       send.mockRestore();
     }

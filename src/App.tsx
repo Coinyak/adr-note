@@ -1,18 +1,18 @@
 import { isClarificationJudgmentRequest } from './domain/chatActions';
-import { loadCasesSafe, saveStyleRulesSafe } from './services/tauri/save';
-import { showMainWindow } from './services/tauri/core';
 import { EditQuestionsCard } from './components/EditQuestionsCard';
 import { applyClarificationPreview } from './workspace/clarificationApply';
 import { markClarificationNotApplicable, markClarificationUnknown, normalizeClarificationQuestions, setClarificationAnswer } from './workspace/clarification';
 import { applyWritingDraftWithClarifications } from './workspace/writingDraft';
 import { reviewOpenQuestions, appliedClarificationAnswerIds, clarificationBasis, reviewClarificationGaps } from './workspace/reviewSnapshot';
 import { useChatThreads } from './workspace/useChatThreads';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useCaseWorkspace } from './workspace/useCaseWorkspace';
 import { useCaseEvidence } from './workspace/useCaseEvidence';
-import { readSettingsBundle, useAppSettings } from './workspace/useAppSettings';
+import { useAppSettings } from './workspace/useAppSettings';
+import { useWorkspaceBootstrap } from './workspace/useWorkspaceBootstrap';
+import { getSavedWorkflowStep } from './workspace/workspaceBootstrap';
 import { useOpinionStyleRules } from './workspace/useOpinionStyleRules';
-import { useAiWorkflow, type PendingMascotWork } from './workspace/useAiWorkflow';
+import { useAiWorkflow } from './workspace/useAiWorkflow';
 import { usePhiGate } from './workspace/usePhiGate';
 import { applyCaseCausalityFromFacts as evaluateCaseCausalityFromFacts } from './workspace/caseCausality';
 import { drugNameMatches } from './workspace/pairEvaluation';
@@ -30,10 +30,10 @@ import { createBlankCase, DEFAULT_REPORT_CONFIG, SAMPLE_CASES } from './data/see
 
 import { appendChatQuote } from './utils/chatComposer';
 import { findJumpTargetElement } from './utils/jumpConnector';
-import { captureSelectionOffsets, captureWritingAnchor } from './utils/writingNotes';
-import { visibleChatAppliedChange } from './workspace/ai/chatContext';
-import { selectCompletedMascotWork } from './workspace/ai/useMascotWorkState';
+import { selectVisibleMascotWork } from './workspace/ai/useMascotWorkState';
 import { useTransientValue } from './workspace/useTransientValue';
+import { useSelectionQuote } from './workspace/useSelectionQuote';
+import { useAppEffects } from './workspace/useAppEffects';
 import './styles/app.css';
 import './styles/chat.css';
 import './styles/a4.css';
@@ -60,7 +60,6 @@ import {
   applyAllStructuredProposals,
   applyFixAtOffset,
   applyStructuredProposal,
-  computeReviewHash,
   getDerivedSeverityRank,
   isPlaceholderText,
   rebaseFixesForDetailEdit,
@@ -74,10 +73,6 @@ import {
   parsePatientMetaFromText,
   rebuildCaseTexts,
 } from './utils/ruleEngine';
-
-function getSavedWorkflowStep(c: AdrCase): WorkflowStep {
-  return c.lastStep ?? (c.isBlank || (c.id.startsWith('blank_') && !c.reviewedAt) ? 1 : 3);
-}
 
 export const App: React.FC = () => {
   const [view, setView] = useState<'home' | 'editor'>('home');
@@ -106,20 +101,20 @@ export const App: React.FC = () => {
     uiSettings, updateUiSettings,
     customDict, updateCustomDict,
     userRefs, updateUserRefs,
-    pathBCases, updatePathBCases,
+    pathBCases, updatePathBCases, updateStyleRules,
+    applyLoadedReferences,
     meddraCount, meddraStatus, loadMeddraStatus, refreshMeddraStatus, applyMeddraImportCount,
     workspacePath, loadWorkspacePath,
     llmConfig, updateLlmConfig, toggleEnabledProvider,
     providerStatuses, refreshProviders,
-    workspaceLoaded, setWorkspaceLoaded,
     availableUpdate, setAvailableUpdate,
     onboardingDoneRef, latestSettingsRef,
     persistSettings, saveSettingsSnapshot,
     applyLoadedSettings, probeInitialProviders, clearUrlProbeTimer,
-  } = useAppSettings({ initialPolicy: policy, initialReportConfig: reportConfig, deferStartupProbes: showPrismIntro });
+  } = useAppSettings({ initialPolicy: policy, initialReportConfig: reportConfig, deferStartupProbes: showPrismIntro, waitForPersistedSettings: true });
 
   const {
-    cases, replaceCasesLocal, rewriteCasesLocal, prependCases, discardCases, getCaseById, setCurCaseId, curCase,
+    cases, replaceCasesLocal, hasLocalCases, mergeLoadedCasesLocal, rewriteCasesLocal, prependCases, discardCases, getCaseById, setCurCaseId, curCase,
     updateCaseById, updateCurCase, createCheckpoint, restoreCheckpoint, onUndo, onRedo, deleteUndo, handleDeleteDoc,
     handleUndoDelete, saveCurrentCase, saveFailures, retryFailedSaves, flushPendingSaves, closeBlocked, discardAndClose,
   } = useCaseWorkspace({ autosaveOn, view, showToast });
@@ -134,7 +129,6 @@ export const App: React.FC = () => {
   const evaluationWorkSeq = useRef(0);
   const curCaseIdRef = useRef('');
   const [chatScope, setChatScope] = useState<ChatScope>('write');
-  const [pendingAskDoubt, setPendingAskDoubt] = useState<string | null>(null);
   const [patientSetTrigger, setPatientSetTrigger] = useState<HTMLButtonElement | null>(null);
   const [focusPatientAfterSet, setFocusPatientAfterSet] = useState(false);
   const { chatThreads, activeThreadId, activeThreadIdRef, chatThreadsRef, messages,
@@ -150,32 +144,11 @@ export const App: React.FC = () => {
   const [modalSubTab, setModalSubTab] = useState<string>('wiki');
   const [pendingStepConfirm, setPendingStepConfirm] = useState<{ targetStep: WorkflowStep; label: string } | null>(null);
   const [phiPreviewOpen, setPhiPreviewOpen] = useState(false);
-  const [selectionQuote, setSelectionQuote] = useState<{
-    text: string;
-    left: number;
-    top: number;
-    caseId: string;
-    noteAnchor: WritingNoteAnchor | null;
-    source?: 'detail';
-    start?: number;
-    end?: number;
-  } | null>(null);
-  const [pendingSelectionContext, setPendingSelectionContext] = useState<import('./types/adr').ChatSelectionContext | null>(null);
 
   const composerRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!pendingAskDoubt) return;
-    const composer = composerRef.current;
-    if (!composer) return;
-    composer.textContent = `"${pendingAskDoubt}" 확인해줘`;
-    composer.focus();
-    composer.dispatchEvent(new Event('input', { bubbles: true }));
-    setPendingAskDoubt(null);
-  }, [chatOpen, pendingAskDoubt]);
   const patientTableRef = useRef<HTMLTableElement>(null);
   const patientSetPanelRef = useRef<HTMLElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     curCaseIdRef.current = curCase.id;
   }, [curCase.id]);
   useEffect(() => {
@@ -192,87 +165,39 @@ export const App: React.FC = () => {
     patientTableRef.current?.querySelector('textarea')?.focus();
   }, [focusPatientAfterSet]);
 
-  const initializeWorkspace = () => {
-    let cancelled = false;
-    loadWorkspacePath(() => cancelled);
-    loadMeddraStatus(() => cancelled);
-    Promise.all([loadCasesSafe(), readSettingsBundle()])
-      .then(([savedJsons, saved]) => {
-        if (cancelled) return;
-        const { loadedCfg, shouldOpenOnboarding } = applyLoadedSettings({
-          saved,
-          currentReportConfig: reportConfig,
-          currentChatThreads: chatThreads,
-          loadThreads,
-          setReportConfig,
-          setPolicy,
-          isCancelled: () => cancelled,
-        });
-        if (!saved.savedSettings?.llmConfig) {
-          probeInitialProviders(() => cancelled);
-        }
-        if (shouldOpenOnboarding) {
-          if (showPrismIntroRef.current && viewRef.current === 'home') {
-            setPendingOnboardingAfterIntro(true);
-          } else {
-            setSettingsMode('card');
-            setActiveModal((prev) => prev ?? 'settings');
-          }
-        }
-        if (savedJsons && savedJsons.length > 0) {
-          const parsedCases: AdrCase[] = [];
-          for (const raw of savedJsons) {
-            try {
-              const parsed = JSON.parse(raw) as AdrCase;
-              const sampleMatch = SAMPLE_CASES.find((s) => s.id === parsed.id);
-              parsedCases.push(
-                rebuildCaseTexts(
-                  {
-                    ...parsed,
-                    detailTimeline: sampleMatch?.detailTimeline,
-                    detailProse: sampleMatch?.detailProse,
-                  },
-                  loadedCfg,
-                  false
-                )
-              );
-            } catch {
-              // ignore corrupted record
-            }
-          }
-          if (parsedCases.length > 0) {
-            replaceCasesLocal(parsedCases);
-            setCurCaseId(parsedCases[0].id);
-            setCurStep(getSavedWorkflowStep(parsedCases[0]));
-          }
-        } else if (loadedCfg !== reportConfig) {
-          rewriteCasesLocal((c) => rebuildCaseTexts(c, loadedCfg, false));
-        }
-        setWorkspaceLoaded(true);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          probeInitialProviders(() => cancelled);
-          setWorkspaceLoaded(true);
-        }
-      });
-    return () => {
-      cancelled = true;
-      clearUrlProbeTimer();
-    };
-  };
-  const initializeWorkspaceRef = useRef(initializeWorkspace);
-  useEffect(() => {
-    initializeWorkspaceRef.current = initializeWorkspace;
+  const {
+    workspaceReady,
+    workspaceReadyRef,
+    workspaceLoadError,
+    retryingWorkspaceLoad,
+    retryWorkspaceLoad,
+  } = useWorkspaceBootstrap({
+    reportConfig,
+    chatThreads,
+    latestSettingsRef,
+    viewRef,
+    showPrismIntroRef,
+    loadWorkspacePath,
+    loadMeddraStatus,
+    applyLoadedSettings,
+    applyLoadedReferences,
+    probeInitialProviders,
+    clearUrlProbeTimer,
+    loadThreads,
+    setReportConfig,
+    setPolicy,
+    setPendingOnboardingAfterIntro,
+    setSettingsMode,
+    setActiveModal,
+    showToast,
+    mergeLoadedCasesLocal,
+    hasLocalCases,
+    rewriteCasesLocal,
+    setCurCaseId,
+    setCurStep,
   });
-  useEffect(() => initializeWorkspaceRef.current(), []);
 
-  useEffect(() => {
-    if (workspaceLoaded || !showPrismIntro) {
-      void showMainWindow();
-    }
-  }, [workspaceLoaded, showPrismIntro]);
-
+  const setPendingAskDoubt = useAppEffects(composerRef, chatOpen, showPrismIntro, workspaceReady, workspaceLoadError);
   useEffect(() => {
     const onResize = () => {
       if (window.innerWidth <= 820) setChatOpen(false);
@@ -280,54 +205,6 @@ export const App: React.FC = () => {
     };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
-  }, []);
-
-  useEffect(() => {
-    const syncSelectionQuote = () => {
-      const sel = window.getSelection();
-      const txt = sel ? sel.toString().trim() : '';
-      const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
-      const writingEditor = document.querySelector<HTMLElement>('[data-a4-writing-body]');
-      const noteAnchor = writingEditor && range ? captureWritingAnchor(writingEditor, range) : null;
-      const detailEditor = range?.commonAncestorContainer.parentElement?.closest<HTMLElement>('[data-asec="detail"] .a4-editor');
-      const selectionOffsets = detailEditor && range ? captureSelectionOffsets(detailEditor, range) : null;
-      if (range && (txt.length >= 2 || noteAnchor)) {
-        const rect = range.getBoundingClientRect();
-        if (rect.width === 0 && rect.height === 0) {
-          setSelectionQuote(null);
-          return;
-        }
-        const actionWidth = noteAnchor && txt.length >= 2 ? 210 : 110;
-        setSelectionQuote({
-          text: txt,
-          left: Math.max(16, Math.min(window.innerWidth - actionWidth - 16, rect.left + rect.width / 2 - actionWidth / 2)),
-          top: Math.max(54, rect.top - 36),
-          caseId: curCaseIdRef.current,
-          noteAnchor,
-          ...(detailEditor && selectionOffsets
-            ? {
-                source: 'detail' as const,
-                start: selectionOffsets.start,
-                end: selectionOffsets.end,
-              }
-            : {}),
-        });
-      } else {
-        setSelectionQuote(null);
-      }
-    };
-    const onSelChange = () => {
-      const sel = window.getSelection();
-      if (!sel || sel.isCollapsed || !sel.toString().trim()) {
-        setSelectionQuote(null);
-      }
-    };
-    document.addEventListener('mouseup', syncSelectionQuote);
-    document.addEventListener('selectionchange', onSelChange);
-    return () => {
-      document.removeEventListener('mouseup', syncSelectionQuote);
-      document.removeEventListener('selectionchange', onSelChange);
-    };
   }, []);
 
   const addWritingNote = (anchor?: WritingNoteAnchor) => {
@@ -382,8 +259,7 @@ export const App: React.FC = () => {
   const updateReportConfig = (nextCfg: ReportConfig) => {
     setReportConfig(nextCfg);
     rewriteCasesLocal((c) => rebuildCaseTexts(c, nextCfg, false));
-    const md = nextCfg.customRules.map((r) => `- [${r.enabled ? 'x' : ' '}] ${r.text}`).join('\n');
-    saveStyleRulesSafe(`# ADR Note 자유 작성 규칙\n${md}`).catch(() => {});
+    updateStyleRules(nextCfg.customRules);
     persistSettings({ reportConfig: nextCfg });
   };
 
@@ -673,12 +549,7 @@ export const App: React.FC = () => {
     showToast,
   });
 
-  const visibleMascotWork = pendingMascotWork.reduce<PendingMascotWork | undefined>((current, work) => {
-    const visible = 'threadId' in work ? work.threadId === activeThreadId : work.caseId === curCase.id;
-    return visible ? work : current;
-  }, undefined);
-
-  const visibleCompletedWork = selectCompletedMascotWork(completedMascotLines, activeThreadId, curCase.id);
+  const { visibleWork: visibleMascotWork, activityLines, completedWork } = selectVisibleMascotWork(pendingMascotWork, completedMascotLines, activeThreadId, curCase.id);
 
   const handleUndoDetailProposal = (proposalId: string) => {
     updateCurCase((p) => {
@@ -695,44 +566,9 @@ export const App: React.FC = () => {
     showToast('본문 정리 제안을 원문으로 되돌렸습니다.');
   };
 
-  const structuredChatContextRef = useRef<import('./types/adr').ChatStructuredContext>({
-    mentionedDrugs: [],
-    mentionedConditions: [],
+  const { selectionQuote, structuredChatContextRef, clearSelection, dismissSelectionQuote, rememberSelection } = useSelectionQuote({
+    curCase, curStep, activeThreadId, curCaseIdRef, lastAppliedChange,
   });
-  const visibleAppliedChange = visibleChatAppliedChange(lastAppliedChange, {
-    caseId: curCase.id,
-    threadId: activeThreadId,
-  });
-  const visibleSelection = pendingSelectionContext?.caseId === curCase.id
-    ? pendingSelectionContext
-    : selectionQuote?.caseId === curCase.id
-      ? {
-          caseId: selectionQuote.caseId,
-          text: selectionQuote.text,
-          source: selectionQuote.source || 'detail',
-          start: selectionQuote.start,
-          end: selectionQuote.end,
-          capturedAt: new Date().toISOString(),
-        }
-      : undefined;
-  structuredChatContextRef.current = {
-    ...(visibleSelection ? { selection: visibleSelection } : {}),
-    ...(visibleAppliedChange ? { lastAppliedChange: visibleAppliedChange } : {}),
-    mentionedDrugs: [
-      ...curCase.suspectRows.map((row) => row.drug.trim()),
-      ...curCase.concomRows.map((row) => row.drug.trim()),
-    ].filter(Boolean),
-    mentionedConditions: [curCase.dx.trim()].filter(Boolean),
-    document: {
-      title: curCase.title,
-      stage: curStep,
-      detailLength: curCase.detail.length,
-      suspectCount: curCase.suspectRows.length,
-      adrCount: curCase.adrRows.length,
-      concomCount: curCase.concomRows.length,
-      reviewStale: Boolean(curCase.reviewedHash && computeReviewHash(curCase) !== curCase.reviewedHash),
-    },
-  };
 
   const handleAnswerEditQuestion = (
     questionId: string,
@@ -750,8 +586,7 @@ export const App: React.FC = () => {
         .find(item => item.id === questionId);
       if (!question) return;
       if (reviewGate) cancelReviewGate();
-      setChatOpen(true);
-      setChatScope('ask');
+      setChatOpen(true); setChatScope('ask');
       void handleSendChat(
         `현재 보고서의 확인 질문에 대해 채팅에만 평가해 주세요. 질문: ${question.question}\n기록이 뒷받침하는 판단과 부족한 근거를 설명해 주세요.`,
         [], [], [], { choiceId: 'summary', clarificationJudgment: true },
@@ -1028,8 +863,8 @@ export const App: React.FC = () => {
           onResize={chatOpen ? setChatWidth : undefined}
           activity={visibleMascotWork?.activity}
           activityStartedAt={visibleMascotWork?.startedAt}
-          activityLines={visibleMascotWork ? visibleMascotWork.lines : visibleCompletedWork?.lines}
-          completedWork={visibleMascotWork ? undefined : visibleCompletedWork}
+          activityLines={activityLines}
+          completedWork={completedWork}
           activityError={reviewError}
           onCancel={() => {
             cancelAllWork();
@@ -1049,8 +884,7 @@ export const App: React.FC = () => {
           workspacePath={workspacePath}
           composerRef={composerRef}
           onSend={(text, attachments, images, texts, options) => {
-            setPendingSelectionContext(null);
-            setSelectionQuote(null);
+            clearSelection();
             return handleSendChat(text, attachments, images, texts, options);
           }}
           onResolveChoice={handleResolveChatChoice}
@@ -1096,10 +930,7 @@ export const App: React.FC = () => {
           workStatus={visibleMascotWork ? {
             activity: visibleMascotWork.activity,
             startedAt: visibleMascotWork.startedAt,
-            message:
-              visibleMascotWork.activity === 'edit'
-                ? editStatusMsg || visibleMascotWork.lines?.[visibleMascotWork.lines.length - 1]
-                : visibleMascotWork.lines?.[visibleMascotWork.lines.length - 1],
+            message: visibleMascotWork.activity === 'edit' ? editStatusMsg || visibleMascotWork.lines?.[visibleMascotWork.lines.length - 1] : visibleMascotWork.lines?.[visibleMascotWork.lines.length - 1],
             model: visibleMascotWork.model,
             effort: visibleMascotWork.effort,
           } : undefined}
@@ -1315,10 +1146,8 @@ export const App: React.FC = () => {
             showToast(`"${orig}" → "${safe}" 안전 치환 완료`);
           }}
           onAskDoubt={(txt) => {
-            setChatOpen(true);
             // 판단 근거를 묻는 확인은 문서를 수정하지 않는 읽기 전용 질문으로 보낸다.
-            setChatScope('ask');
-            setPendingAskDoubt(txt);
+            setChatOpen(true); setChatScope('ask'); setPendingAskDoubt(txt);
           }}
           onToggleDoubt={(id) =>
             updateCurCase((p) => ({
@@ -1380,15 +1209,8 @@ export const App: React.FC = () => {
                 if (composerRef.current) {
                   appendChatQuote(composerRef.current, selectionQuote.text);
                 }
-                setPendingSelectionContext({
-                  caseId: selectionQuote.caseId,
-                  text: selectionQuote.text,
-                  source: selectionQuote.source || 'detail',
-                  start: selectionQuote.start,
-                  end: selectionQuote.end,
-                  capturedAt: new Date().toISOString(),
-                });
-                setSelectionQuote(null);
+                rememberSelection(selectionQuote);
+                dismissSelectionQuote();
               }}
             >
               채팅에 추가
@@ -1403,7 +1225,7 @@ export const App: React.FC = () => {
                 if (!selectionQuote.noteAnchor) return;
                 addWritingNote(selectionQuote.noteAnchor);
                 window.getSelection()?.removeAllRanges();
-                setSelectionQuote(null);
+                dismissSelectionQuote();
               }}
             >
               메모에 추가
@@ -1417,7 +1239,7 @@ export const App: React.FC = () => {
 
       {view === 'home' && showPrismIntro && (
         <PrismIntro
-          readyToPlay={workspaceLoaded}
+          readyToPlay={workspaceReady || Boolean(workspaceLoadError)}
           onComplete={() => {
             setShowPrismIntro(false);
             if (pendingOnboardingAfterIntro) {
@@ -1490,8 +1312,11 @@ export const App: React.FC = () => {
           </div>
         );
       })()}
-      {availableUpdate && <UpdatePrompt update={availableUpdate} ready={workspaceLoaded} workInProgress={pendingMascotWork.length > 0 || backgroundWork > 0}
-        onClose={() => setAvailableUpdate(null)} beforeInstall={async () => {
+      {availableUpdate && <UpdatePrompt update={availableUpdate} ready={workspaceReady} loadError={workspaceLoadError} workInProgress={pendingMascotWork.length > 0 || backgroundWork > 0}
+        onClose={() => setAvailableUpdate(null)} onRetry={() => { void retryWorkspaceLoad(); }} retrying={retryingWorkspaceLoad} beforeInstall={async () => {
+          if (!workspaceReadyRef.current) {
+            throw new Error('문서와 설정을 모두 불러온 뒤 업데이트할 수 있습니다.');
+          }
           await flushPendingSaves();
           await saveSettingsSnapshot();
         }} />}
@@ -1599,6 +1424,19 @@ export const App: React.FC = () => {
         />
       )}
 
+      {workspaceLoadError && (
+        <div role="alert" className="toast show" style={{ bottom: saveFailures.length > 0 ? '8.5rem' : '5rem' }}>
+          <span>{workspaceLoadError}</span>
+          <button
+            type="button"
+            className="toast-undo-btn"
+            disabled={retryingWorkspaceLoad}
+            onClick={() => { void retryWorkspaceLoad(); }}
+          >
+            {retryingWorkspaceLoad ? '다시 불러오는 중…' : '다시 불러오기'}
+          </button>
+        </div>
+      )}
       {saveFailures.length > 0 && (
         <div role="alert" className="toast show" style={{ bottom: '5rem' }}>
           <span>문서 {saveFailures.length}건을 저장하지 못했습니다. 현재 내용은 열려 있는 동안 유지됩니다.</span>

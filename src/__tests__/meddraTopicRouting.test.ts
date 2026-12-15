@@ -140,7 +140,7 @@ test('an unrelated drug-difference question after eight messages uses literature
   expect(prompt).not.toContain('[로컬 MedDRA DB 조회 결과');
 });
 
-test('an immediate MedDRA comparison keeps the local lookup context without changing the document', async () => {
+test('an immediate MedDRA comparison asks the AI with prior-code prompt context without changing the document', async () => {
   const curCase = makeCase({ id: 'case_meddra_compare', title: '합성 비교', detail: '합성 본문' });
   const thread: ChatThread = {
     id: 'thread_meddra_compare', caseId: curCase.id, title: '비교 대화', updatedAt: '',

@@ -1,5 +1,6 @@
-import type { ClarificationValue, EditQuestionItem } from '../types/adr';
+import type { AdrCase, ClarificationPreview, ClarificationValue, EditQuestionItem } from '../types/adr';
 import { isDirectEntryOption } from '../utils/clarificationOptions';
+import { applyClarificationPreview } from './clarificationApply';
 export { deriveDateGapQuestions } from '../utils/dateGaps';
 
 const clean = (s?: string) => (s ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -173,4 +174,66 @@ export function reconcileClarificationsForDocumentChange(items: EditQuestionItem
     return q;
   });
   return { questions, staleFacts: affected || needsReview, staleEvaluation: affected || needsReview, needsReview };
+}
+
+export function previewForQuestion(question: EditQuestionItem): ClarificationPreview | undefined {
+  if (question.status !== 'answered') return undefined;
+  if (
+    question.selectedOption &&
+    isDirectEntryOption({ label: question.selectedOption, value: question.selectedOption })
+  ) {
+    return undefined;
+  }
+  const matches = question.options.filter((opt) => opt.value === question.selectedOption);
+  if (matches.length !== 1) return undefined;
+  const opt = matches[0];
+  if (opt.preview) return opt.preview;
+  if (!opt.replaceOrig) return undefined;
+  if (!opt.target || opt.target === 'detail') {
+    return { target: 'detail', field: 'detail', before: opt.replaceOrig, after: opt.value };
+  }
+  if (opt.target === 'suspect' || opt.target === 'concom' || opt.target === 'adr') {
+    return {
+      target: opt.target,
+      field: opt.target === 'adr' ? 'term' : 'drug',
+      rowKey: opt.replaceOrig,
+      before: opt.replaceOrig,
+      after: opt.value,
+    };
+  }
+  return undefined;
+}
+
+function isPreviewAlreadyApplied(c: AdrCase, preview: ClarificationPreview): boolean {
+  if (!preview.after || preview.before === preview.after) return false;
+  if (preview.target === 'detail' || preview.target === 'opinion') {
+    const text = c[preview.target];
+    return text.includes(preview.after) && applyClarificationPreview(c, preview) === c;
+  }
+  const map = {
+    suspect: ['suspectRows', 'drug'],
+    concom: ['concomRows', 'drug'],
+    adr: ['adrRows', 'term'],
+  } as const;
+  const entry = map[preview.target as keyof typeof map];
+  if (!entry) return false;
+  const [collection, keyField] = entry;
+  const rows = c[collection] as unknown as Record<string, string>[];
+  return rows.some((row) => {
+    if (preview.field === keyField) return row[keyField] === preview.after;
+    return row[keyField] === preview.rowKey && row[preview.field] === preview.after;
+  });
+}
+
+/** Returns IDs of answered clarification questions whose preview change is already reflected in the case. */
+export function appliedClarificationQuestionIds(curCase: AdrCase): Set<string> {
+  const normalized = normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions);
+  const applied = new Set<string>();
+  for (const question of normalized) {
+    const preview = previewForQuestion(question);
+    if (preview && isPreviewAlreadyApplied(curCase, preview)) {
+      applied.add(question.id);
+    }
+  }
+  return applied;
 }

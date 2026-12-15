@@ -351,11 +351,9 @@ export function buildReportSystemPrompt(params: {
   const appliedProfileName = activeProfile
     ? reportConfig.activeEvaluationProfileName?.trim() || activeProfile.name
     : '';
-  const appliedStyleRules = activeProfile
-    ? (reportConfig.activeEvaluationStyleRules ?? activeProfile.styleRules ?? [])
-        .map((r) => r.trim())
-        .filter(Boolean)
-    : [];
+  const appliedStyleRules = ruleApplicationPlan.applied
+    .filter((item) => item.source === 'profile' && item.id !== 'profile-criteria')
+    .map((item) => item.text);
   const customEvaluationBlock = [
     appliedCriteria ? `[선택한 평가 방식: ${appliedProfileName}]\n${appliedCriteria}` : '',
     appliedStyleRules.length > 0

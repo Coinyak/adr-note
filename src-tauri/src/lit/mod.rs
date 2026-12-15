@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod audit;
 pub mod drug_dict;
-mod lookup;
+mod lookup; mod progress;
 pub use lookup::{check_mfds_apis, fetch_live_literature, MfdsApiCheckItem};
 pub use audit::{audit_citations, CitationAuditItem};
 

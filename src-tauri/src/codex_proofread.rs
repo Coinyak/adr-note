@@ -268,6 +268,17 @@ pub(crate) fn configure(args: &mut Vec<String>, effort: &str, mcp_names: &[Strin
     Ok(())
 }
 
+
+/// Adds Codex CLI MCP-server disable args and proofread configuration from local config.toml.
+pub fn apply_codex_mcp_args(args: &mut Vec<String>, proofread: bool, effort: &str) -> Result<(), String> {
+    let local_mcps = configured_codex_mcp_server_names();
+    disable_configured_mcp_servers(args, &local_mcps)?;
+    if proofread {
+        configure(args, effort, &local_mcps)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{configure, disable_configured_mcp_servers, parse_codex_config_mcp_names};

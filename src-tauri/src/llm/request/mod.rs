@@ -8,14 +8,16 @@ use super::{
     strip_data_url_prefix, validate_provider_url, LlmChatRequest, LlmChatResponse, ProviderKind,
 };
 use crate::clinical::phi::{mask_phi_with_terms, unmask_phi};
+use std::process::Stdio;
 use base64::Engine;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
-#[cfg(windows)]
-use tokio::io::AsyncWriteExt;
 
+mod cli_process;
 mod providers;
 pub(super) use providers::*;
+mod chat_history;
+use chat_history::{history_prompt_block, prepare_masked_history};
+#[cfg(test)] mod history_tests;
 
 const MAX_TEMP_IMAGES: usize = 10;
 const MAX_TEMP_IMAGE_BYTES: usize = 15 * 1024 * 1024;
@@ -273,48 +275,6 @@ pub(super) fn write_temp_images(images: &[String]) -> Result<(TempImageDir, Vec<
     Ok((guard, filenames))
 }
 
-/// 시스템·모든 대화 턴·현재 사용자 요청을 하나의 마스킹 토큰 집합으로 치환한다.
-/// 턴마다 따로 마스킹하면 `[MASK_1]`이 서로 다른 원문을 가리켜 복원이 틀어지므로,
-/// 고유 구분자로 합쳐 한 번에 마스킹한 뒤 다시 나눈다.
-fn mask_chat_parts(
-    system: &str,
-    history: &[super::LlmChatMessage],
-    user: &str,
-    names: &[&str],
-    extra: &[&str],
-    structured: &[crate::clinical::phi::StructuredPhiTerm],
-) -> (String, Vec<super::LlmChatMessage>, String, std::collections::HashMap<String, String>) {
-    let separator = format!("\n\u{1e}ADR_NOTE_TURN_{}\u{1e}\n", uuid::Uuid::new_v4().simple());
-    let mut parts: Vec<String> = Vec::with_capacity(history.len() + 2);
-    parts.push(system.to_string());
-    parts.extend(history.iter().map(|message| message.content.clone()));
-    parts.push(user.to_string());
-    let masked = mask_phi_with_terms(&parts.join(&separator), names, extra, structured);
-    let split: Vec<&str> = masked.masked_text.split(&separator).collect();
-    if split.len() == parts.len() {
-        let masked_system = split.first().copied().unwrap_or_default().to_string();
-        let masked_user = split.last().copied().unwrap_or_default().to_string();
-        let masked_history = history
-            .iter()
-            .enumerate()
-            .map(|(index, message)| super::LlmChatMessage {
-                role: message.role.clone(),
-                content: split.get(index + 1).copied().unwrap_or_default().to_string(),
-            })
-            .collect();
-        return (masked_system, masked_history, masked_user, masked.tokens);
-    }
-    // 구분자가 원문과 충돌한 드문 경우에는 턴을 포기하고 기존 단일 프롬프트로
-    // 마스킹한다. 원문이 그대로 전송되는 것보다 안전하다.
-    let combined = format!("{system}\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n{user}");
-    let masked = mask_phi_with_terms(&combined, names, extra, structured);
-    let (sys_part, usr_part) = masked
-        .masked_text
-        .split_once("\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n")
-        .unwrap_or(("", masked.masked_text.as_str()));
-    (sys_part.to_string(), Vec::new(), usr_part.to_string(), masked.tokens)
-}
-
 pub async fn send_llm_chat(
     req: LlmChatRequest,
     progress: Option<tauri::ipc::Channel<String>>,
@@ -350,35 +310,10 @@ pub async fn send_llm_chat(
     }
     let names_ref: Vec<&str> = req.patient_names.iter().map(String::as_str).collect();
     let extra_ref: Vec<&str> = req.extra_mask_terms.iter().map(String::as_str).collect();
-    // 모든 대화 턴을 같은 마스킹 토큰 집합으로 치환해 API·CLI 어느 경로로도
-    // 이전 턴의 환자 정보가 원문 그대로 나가지 않게 한다.
-    let history_input: Vec<super::LlmChatMessage> = req
-        .messages
-        .iter()
-        .filter(|message| {
-            let role = message.role.trim().to_ascii_lowercase();
-            (role == "user" || role == "assistant") && !message.content.trim().is_empty()
-        })
-        .take(40)
-        .cloned()
-        .collect();
-    let (mut masked_system, masked_history, masked_user, mask_tokens) = if phi_active {
-        mask_chat_parts(
-            &req.system_prompt,
-            &history_input,
-            &req.user_prompt,
-            &names_ref,
-            &extra_ref,
-            &req.structured_mask_terms,
-        )
-    } else {
-        (
-            req.system_prompt.clone(),
-            history_input.clone(),
-            req.user_prompt.clone(),
-            Default::default(),
-        )
-    };
+    let (mut masked_system, masked_history, masked_user, mask_tokens) = prepare_masked_history(
+        &req.system_prompt, &req.user_prompt, &req.messages, &names_ref, &extra_ref,
+        &req.structured_mask_terms, phi_active,
+    );
 
     let streaming = progress.is_some();
     if should_inject_stream_review_brief(
@@ -420,22 +355,7 @@ pub async fn send_llm_chat(
     } else {
         ""
     };
-    let history_transcript = masked_history
-        .iter()
-        .map(|message| {
-            format!(
-                "{}: {}",
-                if message.role.eq_ignore_ascii_case("user") { "사용자" } else { "AI" },
-                message.content
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let history_block = if history_transcript.is_empty() {
-        String::new()
-    } else {
-        format!("\n\n[이전 대화]\n{history_transcript}")
-    };
+    let history_block = history_prompt_block(&masked_history);
     let full_prompt = format!("{masked_system}{history_block}\n\n[사용자 요청]\n{masked_user}{cli_guard}");
 
     let resolved_model = if !req.config.model.trim().is_empty() {
@@ -483,15 +403,7 @@ pub async fn send_llm_chat(
         } else { resolve_binary(&bin_name) }
             .ok_or_else(|| format!("'{bin_name}' 구독 CLI가 설치되어 있지 않습니다. 터미널에서 로그인하거나 API/Ollama를 선택하세요."))?;
         if effective == ProviderKind::CodexCli {
-            let local_mcps = crate::codex_proofread::configured_codex_mcp_server_names();
-            crate::codex_proofread::disable_configured_mcp_servers(&mut args, &local_mcps)
-                .map_err(str::to_owned)?;
-        }
-        if effective == ProviderKind::CodexCli && req.proofread {
-            // `codex mcp list` 서브프로세스 없이 로컬 config.toml에서 읽은 이름을 쓴다.
-            let names = crate::codex_proofread::configured_codex_mcp_server_names();
-            crate::codex_proofread::configure(&mut args, &req.config.reasoning_effort, &names)
-                .map_err(str::to_owned)?;
+            crate::codex_proofread::apply_codex_mcp_args(&mut args, req.proofread, &req.config.reasoning_effort)?;
         }
         let is_windows_batch = cfg!(windows)
             && bin.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
@@ -551,29 +463,8 @@ pub async fn send_llm_chat(
             cli_progress::run(command, _use_stdin.then_some(full_prompt.as_str()), &effective, report).await?
         } else {
             command.args(&args);
-            let run = async {
-                #[cfg(not(windows))]
-                {
-                    command.output().await
-                }
-                #[cfg(windows)]
-                {
-                    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-                    let mut child = crate::background_process::wrap_job(command).spawn()?;
-                    let mut stdin = child.stdin().take().expect("piped CLI stdin");
-                    let prompt = if _use_stdin { full_prompt.as_bytes() } else { b"" };
-                    let (write_result, output) = tokio::join!(
-                        async move { stdin.write_all(prompt).await },
-                        Box::into_pin(child.wait_with_output()),
-                    );
-                    let output = output?;
-                    if output.status.success() {
-                        write_result?;
-                    }
-                    Ok::<_, std::io::Error>(output)
-                }
-            };
-            let output = run.await
+            let prompt = if _use_stdin { full_prompt.as_bytes() } else { b"" };
+            let output = cli_process::execute(command, prompt).await
                 .map_err(|e| format!("CLI 실행 오류: {e}"))?;
             if !output.status.success() {
                 let err = String::from_utf8_lossy(&output.stderr);
@@ -857,14 +748,11 @@ pub async fn send_llm_chat(
 mod tests {
     use super::{
         anthropic_effort_beta_header, build_anthropic_request_body,
-        build_anthropic_request_body_with_history, build_gemini_request_body,
-        build_gemini_request_body_with_history, build_ollama_request_body,
-        build_ollama_request_body_with_history, build_openai_request_body,
-        build_openai_request_body_with_history, choose_auto_provider, gemini_thinking_config,
-        mask_chat_parts, ollama_local_options, openai_reasoning_effort,
-        select_ollama_local_model, should_inject_stream_review_brief,
+        build_gemini_request_body, build_ollama_request_body, build_openai_request_body,
+        choose_auto_provider, gemini_thinking_config, ollama_local_options,
+        openai_reasoning_effort, select_ollama_local_model, should_inject_stream_review_brief,
     };
-    use crate::llm::{LlmChatMessage, ProviderKind, ProviderStatus};
+    use crate::llm::{ProviderKind, ProviderStatus};
 
     #[test]
     fn raises_anthropic_max_tokens_and_maps_effort_only_for_supported_models() {
@@ -1103,97 +991,6 @@ mod tests {
         );
         let sonnet55 = build_anthropic_request_body("claude-sonnet-5-5", "sys", &user, false, "high");
         assert_eq!(anthropic_effort_beta_header("claude-sonnet-5-5", &sonnet55), None);
-    }
-
-    #[test]
-    fn native_provider_bodies_include_history_and_keep_alignment() {
-        let history = vec![
-            LlmChatMessage { role: "user".into(), content: "첫 질문".into() },
-            LlmChatMessage { role: "assistant".into(), content: "첫 답변".into() },
-            LlmChatMessage { role: "user".into(), content: "후속 질문".into() },
-        ];
-        let openai = build_openai_request_body_with_history(
-            "gpt-6.2-sol",
-            "system",
-            &history,
-            &serde_json::json!("이번 요청"),
-            "auto",
-            false,
-        );
-        let messages = openai["messages"].as_array().unwrap();
-        assert_eq!(messages.len(), 5);
-        assert_eq!(messages[1]["content"], serde_json::json!("첫 질문"));
-        assert_eq!(messages[2]["content"], serde_json::json!("첫 답변"));
-        assert_eq!(messages[4]["content"], serde_json::json!("이번 요청"));
-
-        let ollama = build_ollama_request_body_with_history(
-            "gemma4:e4b",
-            "system",
-            &history,
-            &serde_json::json!({ "role": "user", "content": "이번 요청" }),
-            false,
-            "medium",
-            Some(serde_json::json!({ "num_ctx": 16_384 })),
-        );
-        assert_eq!(ollama["messages"].as_array().unwrap().len(), 5);
-
-        // Anthropic·Gemini는 user/model 교대가 필요하므로 마지막 user history를
-        // 현재 user 메시지와 합친다.
-        let anthropic = build_anthropic_request_body_with_history(
-            "claude-sonnet-5-5",
-            "system",
-            &history,
-            &serde_json::json!("이번 요청"),
-            false,
-            "auto",
-        );
-        let anthropic_messages = anthropic["messages"].as_array().unwrap();
-        assert_eq!(anthropic_messages.len(), 3);
-        assert_eq!(anthropic_messages[2]["role"], serde_json::json!("user"));
-        assert!(anthropic_messages[2]["content"].as_str().unwrap().contains("후속 질문"));
-        assert!(anthropic_messages[2]["content"].as_str().unwrap().contains("이번 요청"));
-
-        let gemini = build_gemini_request_body_with_history(
-            "system",
-            &history,
-            vec![serde_json::json!({ "text": "이번 요청" })],
-            "auto",
-            "gemini-4-hydrogen",
-        );
-        let contents = gemini["contents"].as_array().unwrap();
-        assert_eq!(contents.len(), 3);
-        assert_eq!(contents[1]["role"], serde_json::json!("model"));
-        assert_eq!(contents[2]["parts"].as_array().unwrap().len(), 2);
-    }
-
-    #[test]
-    fn masks_patient_identifiers_in_every_history_turn() {
-        let history = vec![
-            LlmChatMessage {
-                role: "user".into(),
-                content: "환자 박민수 등록번호 2405-8831".into(),
-            },
-            LlmChatMessage {
-                role: "assistant".into(),
-                content: "박민수님의 2405-8831 기록을 확인했습니다.".into(),
-            },
-        ];
-        let (system, masked_history, user, tokens) = mask_chat_parts(
-            "system",
-            &history,
-            "박민수 이번 요청",
-            &["박민수"],
-            &[],
-            &[],
-        );
-        assert!(!system.contains("박민수"));
-        assert_eq!(masked_history.len(), 2);
-        for turn in &masked_history {
-            assert!(!turn.content.contains("박민수"), "{}", turn.content);
-            assert!(!turn.content.contains("2405-8831"), "{}", turn.content);
-        }
-        assert!(!user.contains("박민수"));
-        assert!(!tokens.is_empty());
     }
 
     #[test]
