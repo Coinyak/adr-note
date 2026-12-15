@@ -159,13 +159,8 @@ export function comparePartialDates(a: string, b: string): number | null {
   const left = toComparableDate(a);
   const right = toComparableDate(b);
   if (!left || !right) return null;
-  // 연도 없는 표기는 연도가 있는 값과 선후관계를 확정할 수 없다.
-  if (left.yearless !== right.yearless) return null;
-  if (left.yearless) {
-    const leftMonthDay = left.iso.slice(5);
-    const rightMonthDay = right.iso.slice(5);
-    return leftMonthDay < rightMonthDay ? -1 : leftMonthDay > rightMonthDay ? 1 : 0;
-  }
+  // 연도 없는 표기는 같은 연도 여부가 불명이므로 선후관계를 확정하지 않는다.
+  if (left.yearless || right.yearless) return null;
   const precision = Math.min(left.precision, right.precision);
   const l = left.iso.slice(0, precision);
   const r = right.iso.slice(0, precision);

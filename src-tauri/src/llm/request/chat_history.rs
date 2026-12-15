@@ -38,7 +38,14 @@ pub(super) fn mask_chat_parts(
     extra: &[&str],
     structured: &[StructuredPhiTerm],
 ) -> (String, Vec<LlmChatMessage>, String, HashMap<String, String>) {
-    let separator = format!("\n\u{1e}ADR_NOTE_TURN_{}\u{1e}\n", uuid::Uuid::new_v4().simple());
+    // ASCII 영문자·숫자를 포함하지 않는 제어문자 구분자를 사용해 추가 마스킹어("ADR" 등)와 충돌하지 않게 한다.
+    let mut separator = "\n\u{1e}\u{1f}\u{1d}\n".to_string();
+    while system.contains(&separator)
+        || user.contains(&separator)
+        || history.iter().any(|message| message.content.contains(&separator))
+    {
+        separator.push('\u{1f}');
+    }
     let mut parts: Vec<String> = Vec::with_capacity(history.len() + 2);
     parts.push(system.to_string());
     parts.extend(history.iter().map(|message| message.content.clone()));
@@ -60,11 +67,15 @@ pub(super) fn mask_chat_parts(
     }
     // 구분자가 원문과 충돌한 드문 경우에는 턴을 포기하고 기존 단일 프롬프트로
     // 마스킹한다. 원문이 그대로 전송되는 것보다 안전하다.
-    let combined = format!("{system}\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n{user}");
+    let mut fallback_sep = "\n\u{1e}\u{1d}\u{1e}\n".to_string();
+    while system.contains(&fallback_sep) || user.contains(&fallback_sep) {
+        fallback_sep.push('\u{1d}');
+    }
+    let combined = format!("{system}{fallback_sep}{user}");
     let masked = mask_phi_with_terms(&combined, names, extra, structured);
     let (sys_part, usr_part) = masked
         .masked_text
-        .split_once("\n<<<ADR_NOTE_PROMPT_SPLIT>>>\n")
+        .split_once(&fallback_sep)
         .unwrap_or(("", masked.masked_text.as_str()));
     (sys_part.to_string(), Vec::new(), usr_part.to_string(), masked.tokens)
 }

@@ -7,7 +7,7 @@ const MEDDRA_CONTEXT_CUE_RE =
   /(?:메드라|meddra|llt|pt|코드|후보|등재|계층|상위\s*pt|둘\s*중|어느\s*쪽|어떤\s*걸|어떤\s*게|비슷|유사|추천|대체|대신|어울리|다른\s*(?:거|것|표현|용어)|(?:직전|아까|이전|방금|앞서)\s*(?:조회|검색)|조회|검색)/i;
 const OTHER_SOURCE_RE = /(?:문헌|논문|pubmed|openfda|dailymed|식약처|라벨)/i;
 const MEDDRA_INSTRUCTION_ONLY_RE =
-  /^(?:meddra|메드라|llt|pt|코드|표준|용어|항목|목록|아래|다음|위|이|현재|해당|보고서|문서|사례|케이스|이상반응|증상|질환|조회|검색|알려|찾아|매핑|변환|보여|확인|해주세요|해줘|주세요|줘|만|좀|들|의|은|는|이|가|을|를|에|에서|대한|및|와|과|\s|[?？.,:~!()[\]])+$/i;
+  /^(?:meddra|메드라|llt|pt|코드|표준|용어|항목|목록|아래|다음|위|이|현재|해당|보고서|문서|사례|케이스|이상반응|증상|질환|조회|검색|알려|찾아|매핑|변환|보여|확인|해주세요|해줘|주세요|줘|만|좀|들|의|은|는|가|을|를|에|에서|대한|및|와|과|\s|[?？.,:~!()[\]])+$/i;
 
 /** A direct topic mention, used where long-paste heuristics are not needed. */
 export function isDirectMeddraTopic(text: string): boolean {

@@ -147,7 +147,8 @@ function collectDateIssues(c: AdrCase, todayIso: string): DateIssue[] {
         const keyPattern = `date-partial:${key}:${field}:`;
         const resolved = (c.editQuestionItems || []).some(
           (q) =>
-            (q.key?.startsWith(keyPattern) || (q.dateField === field && (q.targetRowKey === key || sameTarget(q, rowKind, rowName(row))))) &&
+            (q.key?.startsWith(keyPattern) ||
+              (q.dateField === field && (q.targetRowKey ? q.targetRowKey === key : sameTarget(q, rowKind, rowName(row))))) &&
             (q.status === 'unknown' || q.status === 'not_applicable' || q.status === 'answered'),
         );
         if (!resolved) {

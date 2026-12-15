@@ -41,12 +41,13 @@ export async function buildMeddraPromptContext(
     return recentCodes;
   };
 
-  const collectRecentLookupTerms = (): string[] => {
+  const collectRecentLookupTerms = (onlyNoMatch = false): string[] => {
     if (!deps.recentMessages?.length) return [];
     const found: string[] = [];
     const seenTerms = new Set<string>();
     for (let i = deps.recentMessages.length - 1; i >= 0; i -= 1) {
       const msg = deps.recentMessages[i];
+      if (onlyNoMatch && msg.meddraLookup?.outcome !== 'no-match') continue;
       for (const term of msg.meddraLookup?.terms ?? []) {
         const clean = term.trim();
         if (clean && !seenTerms.has(clean)) {
@@ -59,13 +60,12 @@ export async function buildMeddraPromptContext(
     return found;
   };
 
-  const isSimilarityFollowUp = /(?:비슷|유사|추천|대체|대신|어울리|다른\s*(?:거|것|표현|용어|코드|후보)|없어|없나|있을까)/i.test(text);
   const explicitCodes = extractMeddraCodes(text);
   const extracted = extractMeddraLookupTerms(text, curCase);
-  const filteredExtractedTerms = isSimilarityFollowUp
-    ? []
-    : extracted.terms.filter((term) => !/(?:비슷한|유사한|없어|추천|다른\s*거)/.test(term));
-  let queryTerms: string[] = [];
+  const filteredExtractedTerms = extracted.terms.filter(
+    (term) => !/(?:비슷한|유사한|없어|추천|다른\s*거)/.test(term),
+  );
+  let queryTerms: string[];
   if (explicitCodes.length > 0) {
     queryTerms = [...explicitCodes];
     if (!extracted.fromCurrentCase) {
@@ -106,7 +106,7 @@ export async function buildMeddraPromptContext(
     } else {
       const recentTerms = collectRecentLookupTerms();
       const targetTerms = recentTerms.length > 0 ? recentTerms : queryTerms;
-      const stemAugmented = await Promise.all(
+      items = await Promise.all(
         targetTerms.map(async (term) => {
           const direct = await lookupMeddraItemForChat(term, search, signal);
           if (direct.exact || direct.candidates.length > 0) return direct;
@@ -114,14 +114,10 @@ export async function buildMeddraPromptContext(
           return { ...direct, candidates: stemCandidates };
         }),
       );
-      items = stemAugmented;
     }
   }
-  const recentUnmatchedTerms = collectRecentLookupTerms();
-  const hasRecentNoMatch = Boolean(
-    deps.recentMessages?.some((msg) => msg.meddraLookup?.outcome === 'no-match'),
-  );
-  const hasAnyExact = !hasRecentNoMatch && items.some((item) => Boolean(item.exact));
+  const recentUnmatchedTerms = collectRecentLookupTerms(true);
+  const hasAnyExact = items.some((item) => Boolean(item.exact));
   const lines = items.map((item) => {
     if (item.exact) {
       const altNote =
@@ -140,7 +136,7 @@ export async function buildMeddraPromptContext(
 
   return [
     `[로컬 MedDRA DB 조회 결과 (한국어 ${status.koCount.toLocaleString()}건 · 영문 ${status.enCount.toLocaleString()}건)]`,
-    ...(hasRecentNoMatch && recentUnmatchedTerms.length > 0
+    ...(recentUnmatchedTerms.length > 0
       ? [`- 직전 미일치 검색어: ${recentUnmatchedTerms.join(', ')} (아래는 연관 어근으로 찾은 유사 후보)`]
       : []),
     ...lines,

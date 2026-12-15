@@ -1,7 +1,7 @@
 import React from 'react';
 import { parseInProgressScopeNarrow } from '../../domain/chatActions';
 import type { ChatScope, LlmConfig, ProviderKind, ProviderStatus, ReasoningEffort } from '../../types/adr';
-import { getVisibleModelsForProvider, isSelectedModelUnavailable, PROVIDER_GROUP_META } from '../../utils/llmModels';
+import { getCustomModelsForProvider, getVisibleModelsForProvider, isSelectedModelUnavailable, PROVIDER_GROUP_META } from '../../utils/llmModels';
 import { isLegacyGemini3ProModel, resolveEffectiveProviderConfig } from '../../utils/stageEffort';
 
 export interface ChatAttachment {
@@ -72,7 +72,11 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   const showStop = Boolean(activity) && !canSubmitWhileBusy;
   const connectedProviders = providerStatuses.filter((p) => p.available);
   const activeProviderStatus = connectedProviders.find((p) => p.id === llmConfig.provider);
-  const selectedModelUnavailable = isSelectedModelUnavailable(activeProviderStatus, llmConfig.model);
+  const selectedModelUnavailable = isSelectedModelUnavailable(
+    activeProviderStatus,
+    llmConfig.model,
+    getCustomModelsForProvider(llmConfig, activeProviderStatus?.id || ''),
+  );
   const firstConnected = connectedProviders[0];
   const firstCompany = firstConnected
     ? PROVIDER_GROUP_META[firstConnected.id as Exclude<ProviderKind, 'auto'>]?.company ?? firstConnected.label

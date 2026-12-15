@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'vitest';
+import { createBlankCase } from '../data/seedCases';
 import type { ChatMessage } from '../types/adr';
+import { hasClinicalAnalysisIntent, parseChatRuleCommand } from '../domain/chatActions';
+import { reconcileOpinionCausality } from '../domain/evalChecklist';
 import { classifyChatIntent } from '../utils/chatPrompt';
 import { planChatContext } from '../workspace/ai/chatContext';
 import { buildChatWindow, formatRecentHistory } from '../workspace/ai/chatHistoryWindow';
@@ -65,5 +68,40 @@ describe('채팅 맥락·이력 윈도우', () => {
       { code: '10999999', found: false },
     ]);
     expect(formatMeddraVerificationNote(checks)).toContain('10999999');
+
+    const unavailable = await verifyMeddraCodesInReply('가려움 (10023084)', undefined, {
+      status: { koCount: 0, enCount: 0, totalCount: 0 },
+    });
+    expect(unavailable[0]?.dbUnavailable).toBe(true);
+    expect(formatMeddraVerificationNote(unavailable)).toContain('임포트되지 않아');
+  });
+
+  test('복합 규칙 접속어·조회 전용 재투여 질문·동일 점수 오등급 동기화를 정확히 처리한다', () => {
+    expect(parseChatRuleCommand('앞으로 모든 보고서는 간결하고 정확하게 쓰고 초안 만들어줘')).toMatchObject({
+      scope: 'global',
+      text: '앞으로 모든 보고서는 간결하고 정확하게',
+      remainingRequest: '초안 만들어줘',
+    });
+    expect(parseChatRuleCommand('이번 보고서만 간결하게. 앞으로 모든 보고서는 존댓말로 쓰고 초안 만들어줘')).toMatchObject({
+      scope: 'global',
+      text: '앞으로 모든 보고서는 존댓말로',
+      reportText: '간결하게.',
+      remainingRequest: '초안 만들어줘',
+    });
+    expect(hasClinicalAnalysisIntent('빈칸 중 재투여 여부만 알려줘')).toBe(false);
+    expect(hasClinicalAnalysisIntent('재투여 메드라 코드 알려줘')).toBe(false);
+    expect(hasClinicalAnalysisIntent('재투여 가능 여부 평가해줘')).toBe(true);
+
+    const c = createBlankCase();
+    c.evalSummary = {
+      ...c.evalSummary,
+      who: 'Possible (가능함)',
+      kor: '3점 (Possible)',
+      naranjo: '4점 (Possible)',
+    };
+    const synced = reconcileOpinionCausality('한국형 3점 (Probable), Naranjo 4점 (Probable)', c.evalSummary);
+    expect(synced.opinion).toContain('한국형 3점 (Possible)');
+    expect(synced.opinion).toContain('Naranjo 4점 (Possible)');
+    expect(synced.warnings.length).toBeGreaterThanOrEqual(2);
   });
 });

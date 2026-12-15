@@ -500,7 +500,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               const done = fx.applied || fx.dictAdded;
               const { origParts, suggParts } = diffFixText(fx.orig, fx.sugg);
               const dictTerm = fx.orig.trim();
-              const dictShort = dictTerm;
               return (
                 <div key={fx.id} className={`fix-card ${done ? 'done' : ''}`}>
                   <div className="fix-head">
@@ -548,7 +547,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                             aria-label={`"${dictTerm}" 의학사전 추가`}
                             onClick={() => onAddDictWord(fx.id)}
                           >
-                            &ldquo;{dictShort}&rdquo; 의학사전 추가
+                            &ldquo;{dictTerm}&rdquo; 의학사전 추가
                           </button>
                         )}
                       </>

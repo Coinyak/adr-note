@@ -481,7 +481,9 @@ export function buildReportSystemPrompt(params: {
         `- 중대성 근거: ${saeFactText}`,
         ...(deterministicEval
           ? [
-              `- 규칙 엔진 기준 인과성 요약(검토의견·표 일치 필수): WHO-UMC ${deterministicEval.who} · 한국형 v2.0 ${deterministicEval.kor} · Naranjo ${deterministicEval.naranjo}`,
+              curCase.evalSummary.pairEvals && curCase.evalSummary.pairEvals.length > 1
+                ? `- 규칙 엔진 사례 요약(각 쌍은 개별 시간관계·근거를 따름): WHO-UMC ${deterministicEval.who} · 한국형 v2.0 ${deterministicEval.kor} · Naranjo ${deterministicEval.naranjo}`
+                : `- 규칙 엔진 기준 인과성 요약(검토의견·표 일치 필수): WHO-UMC ${deterministicEval.who} · 한국형 v2.0 ${deterministicEval.kor} · Naranjo ${deterministicEval.naranjo}`,
             ]
           : []),
       ].join('\n')

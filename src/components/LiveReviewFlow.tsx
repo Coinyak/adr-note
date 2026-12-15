@@ -351,7 +351,7 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
     if (!recent && elapsedSeconds >= 30) {
       const idleSec = Math.floor((Date.now() - lastProgressAtRef.current) / 1000);
       const waitCause =
-        latest?.stage === '문헌' || /문헌|PubMed|OpenFDA|DailyMed|식약처/.test(baseDetail)
+        latest?.stage === '문헌 조회' || /문헌|웹\s*검색|PubMed|OpenFDA|DailyMed|식약처/.test(baseDetail)
           ? '외부 의학 문헌 응답 대기 중'
           : entries.length <= 1 || /연결|첫 응답 대기|확인 중/.test(baseDetail)
             ? '첫 응답 대기 중(모델 지연 또는 긴 입력 처리)'

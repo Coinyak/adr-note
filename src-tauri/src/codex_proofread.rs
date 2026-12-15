@@ -1,31 +1,97 @@
-/// MCP 서버 이름은 TOML에서 인용된 점 포함 이름(`"my.server"`)도 허용한다.
+/// MCP 서버 이름은 인용된 점·슬래시 포함 이름(`"my.server"`, `"org/tool"`)도 허용한다.
 fn valid_mcp_name(name: &str) -> bool {
     !name.is_empty()
         && !name.starts_with('.')
         && !name.ends_with('.')
         && name
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/'))
 }
 
-fn strip_toml_comment(line: &str) -> &str {
+#[derive(Clone, Copy, PartialEq)]
+enum MultilineDelim {
+    Basic,
+    Literal,
+}
+
+/// TOML 다중 행 문자열(`"""`, `'''`)과 주석을 고려해 비문자열 구간을 추출한다.
+fn strip_toml_comments_and_multiline(line: &str, multiline: &mut Option<MultilineDelim>) -> String {
+    let mut out = String::new();
+    let chars: Vec<(usize, char)> = line.char_indices().collect();
+    let mut i = 0usize;
     let mut quote: Option<char> = None;
     let mut escaped = false;
-    for (idx, ch) in line.char_indices() {
+    while i < chars.len() {
+        let (byte_idx, ch) = chars[i];
+        let rest = &line[byte_idx..];
+        if let Some(kind) = *multiline {
+            match kind {
+                MultilineDelim::Basic => {
+                    if ch == '\\' {
+                        i += 2;
+                        continue;
+                    }
+                    if rest.starts_with(r#"""""#) {
+                        *multiline = None;
+                        out.push('"');
+                        i += 3;
+                        continue;
+                    }
+                }
+                MultilineDelim::Literal => {
+                    if rest.starts_with("'''") {
+                        *multiline = None;
+                        out.push('\'');
+                        i += 3;
+                        continue;
+                    }
+                }
+            }
+            i += 1;
+            continue;
+        }
         if escaped {
+            out.push(ch);
             escaped = false;
+            i += 1;
             continue;
         }
         match quote {
-            Some('"') if ch == '\\' => escaped = true,
-            Some(q) if ch == q => quote = None,
-            Some(_) => {}
-            None if ch == '"' || ch == '\'' => quote = Some(ch),
-            None if ch == '#' => return &line[..idx],
-            None => {}
+            Some('"') if ch == '\\' => {
+                out.push(ch);
+                escaped = true;
+            }
+            Some(q) if ch == q => {
+                quote = None;
+                out.push(ch);
+            }
+            Some(_) => out.push(ch),
+            None => {
+                if rest.starts_with(r#"""""#) {
+                    *multiline = Some(MultilineDelim::Basic);
+                    out.push('"');
+                    i += 3;
+                    continue;
+                }
+                if rest.starts_with("'''") {
+                    *multiline = Some(MultilineDelim::Literal);
+                    out.push('\'');
+                    i += 3;
+                    continue;
+                }
+                if ch == '"' || ch == '\'' {
+                    quote = Some(ch);
+                    out.push(ch);
+                } else if ch == '#' {
+                    break;
+                } else {
+                    out.push(ch);
+                }
+            }
         }
+        i += 1;
     }
-    line
+    out
 }
 
 /// 점으로 구분된 TOML 키를 인용 구간을 보존해 나눈다. `mcp_servers."my.server".env` → [mcp_servers, my.server, env]
@@ -123,7 +189,7 @@ fn parse_inline_table_keys(value: &str) -> Vec<String> {
             let segments = parse_key_segments(&key);
             segments.first().cloned().unwrap_or(key)
         })
-        .filter(|key| valid_mcp_name(key))
+        .filter(|key| !key.is_empty())
         .collect()
 }
 
@@ -140,13 +206,15 @@ enum TomlSection {
 pub(crate) fn parse_codex_config_mcp_names(toml_text: &str) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     let mut section = TomlSection::Other;
+    let mut multiline = None;
     let mut push = |name: String| {
-        if valid_mcp_name(&name) && !names.iter().any(|existing| existing == &name) {
+        if !name.is_empty() && !names.iter().any(|existing| existing == &name) {
             names.push(name);
         }
     };
     for raw_line in toml_text.strip_prefix('\u{feff}').unwrap_or(toml_text).lines() {
-        let line = strip_toml_comment(raw_line).trim();
+        let stripped = strip_toml_comments_and_multiline(raw_line, &mut multiline);
+        let line = stripped.trim();
         if line.is_empty() {
             continue;
         }
@@ -218,15 +286,19 @@ pub(crate) fn disable_configured_mcp_servers(
         return Err("Codex 도구 설정을 안전하게 비활성화할 수 없습니다.");
     }
     let mut options = Vec::new();
-    for name in mcp_names {
-        // TOML 점 포함 키는 인용해야 정확한 서버를 가리킨다.
-        let setting = if name.contains('.') {
-            format!("mcp_servers.\"{name}\".enabled=false")
-        } else {
-            format!("mcp_servers.{name}.enabled=false")
-        };
-        if !args.iter().any(|arg| arg == &setting) && !options.iter().any(|arg| arg == &setting) {
-            options.extend(["-c".into(), setting]);
+    // Codex `-c`는 경로를 `.` 기준으로 분할하므로 점·슬래시 포함 서버 이름이 있으면
+    // 키 인용 대신 `mcp_servers={}`로 테이블 전체를 한 번에 비활성화한다.
+    if mcp_names.iter().any(|name| name.contains('.') || name.contains('/')) {
+        let table_disable = "mcp_servers={}";
+        if !args.iter().any(|arg| arg == table_disable) {
+            options.extend(["-c".into(), table_disable.into()]);
+        }
+    } else {
+        for name in mcp_names {
+            let setting = format!("mcp_servers.{name}.enabled=false");
+            if !args.iter().any(|arg| arg == &setting) && !options.iter().any(|arg| arg == &setting) {
+                options.extend(["-c".into(), setting]);
+            }
         }
     }
     if options.is_empty() {
@@ -328,12 +400,23 @@ filesystem = { command = "npx", args = ["."] }
     }
 
     #[test]
-    fn dotted_server_names_are_disabled_with_quoted_toml_keys() {
+    fn dotted_and_slashed_server_names_disable_mcp_servers_table() {
         let mut args = vec!["exec".into(), "--".into(), "-".into()];
-        disable_configured_mcp_servers(&mut args, &["my.server".into()]).unwrap();
-        assert!(args
-            .iter()
-            .any(|arg| arg == "mcp_servers.\"my.server\".enabled=false"));
+        disable_configured_mcp_servers(&mut args, &["my.server".into(), "org/tool".into()]).unwrap();
+        assert!(args.windows(2).any(|w| w == ["-c", "mcp_servers={}"]));
+    }
+
+    #[test]
+    fn ignores_mcp_headers_inside_multiline_strings() {
+        let toml = r#"
+developer_instructions = """
+[mcp_servers.fake_multiline]
+command = "bad"
+"""
+[mcp_servers."org/tool"]
+command = "npx"
+"#;
+        assert_eq!(parse_codex_config_mcp_names(toml), vec!["org/tool"]);
     }
 
     #[test]

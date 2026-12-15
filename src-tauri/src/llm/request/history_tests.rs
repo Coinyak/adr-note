@@ -95,3 +95,31 @@ use crate::llm::LlmChatMessage;
         assert!(!user.contains("박민수"));
         assert!(!tokens.is_empty());
     }
+
+    #[test]
+    fn custom_phi_term_adr_does_not_corrupt_turn_separator() {
+        let history = vec![
+            LlmChatMessage {
+                role: "user".into(),
+                content: "ADR 보고 관련 첫 질문".into(),
+            },
+            LlmChatMessage {
+                role: "assistant".into(),
+                content: "ADR 평가 기준 답변".into(),
+            },
+        ];
+        let (system, masked_history, user, tokens) = mask_chat_parts(
+            "system ADR",
+            &history,
+            "ADR 후속 요청",
+            &[],
+            &["ADR"],
+            &[],
+        );
+        assert!(!system.contains("ADR"));
+        assert_eq!(masked_history.len(), 2);
+        assert!(!masked_history[0].content.contains("ADR"));
+        assert!(!masked_history[1].content.contains("ADR"));
+        assert!(!user.contains("ADR"));
+        assert!(!tokens.is_empty());
+    }

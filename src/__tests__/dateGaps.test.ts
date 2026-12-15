@@ -316,6 +316,9 @@ describe('A4 한글 부분 날짜 입력과 타임라인 정렬', () => {
     expect(formatDateInputValue('2025년 6월 초', '')).toBe('2025년 6월 초');
     expect(formatDateInputValue('2025년 6월 중순', '')).toBe('2025년 6월 중순');
     expect(formatDateInputValue('2025년 6월 말', '')).toBe('2025년 6월 말');
+    expect(formatDateInputValue('6/', '6')).toBe('6/');
+    expect(formatDateInputValue('6/15', '6/1')).toBe('6/15');
+    expect(formatDateInputValue('6월 3이', '6월 3')).toBe('6월 3이');
     expect(formatDateInputValue('2025년 13월 말', '2025년 6월')).toBe('2025년 6월');
 
     const { parseKoreanDateValue, isValidDrugDate, normalizeKoreanDateToIso } = await import('../utils/dateValidation');
@@ -330,6 +333,7 @@ describe('A4 한글 부분 날짜 입력과 타임라인 정렬', () => {
     expect(comparePartialDates('2025년 6월', '2025-06-15')).toBe(0);
     expect(comparePartialDates('2025년 6월', '2025-07')).toBe(-1);
     expect(comparePartialDates('2025년 6월', '6월')).toBeNull();
+    expect(comparePartialDates('12월 31일', '1월 1일')).toBeNull();
   });
 
   test('이상반응 부분 날짜 경고는 adrUpdate와 dateGaps에서 한 번만 나온다', () => {

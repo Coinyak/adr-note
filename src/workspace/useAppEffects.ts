@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { showMainWindow } from '../services/tauri/core';
 
 /** Connects the chat composer's question prompt and native window visibility to startup state. */
@@ -19,8 +19,11 @@ export function useAppEffects(
     composer.dispatchEvent(new Event('input', { bubbles: true }));
     setPendingAskDoubt(null);
   }, [chatOpen, composerRef, pendingAskDoubt]);
+  const revealedRef = useRef(false);
   useEffect(() => {
+    if (revealedRef.current) return;
     if (workspaceReady || workspaceLoadError || !showPrismIntro) {
+      revealedRef.current = true;
       void showMainWindow();
     }
   }, [workspaceReady, workspaceLoadError, showPrismIntro]);

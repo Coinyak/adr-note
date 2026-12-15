@@ -52,7 +52,7 @@ import { generateWritingDraft } from '../writingDraft';
 import { prepareChatRequestContext } from './chatRequestContext';
 import { buildChatWindow, formatRecentHistory } from './chatHistoryWindow';
 import { resolveChatMeddraFollowUp, assembleChatPrompt } from './chatPipeline';
-import { prepareEmptyA4EditProofread } from './chatEmptyA4';
+import { guardConcurrentEmrAdoptWrite, prepareEmptyA4EditProofread, validateEmrAdoptChoice, type PendingChoicePayload } from './chatEmptyA4';
 import { applyChatRuleCommand } from './chatRuleCommand';
 import { buildPassiveRagBlocks } from './chatPassiveRag';
 import { buildStructuredContextPrompts } from './chatContextPrompt';
@@ -87,9 +87,7 @@ interface UseChatSendWorkflowOptions {
   activeThreadIdRef: { current: string };
   commitMessagesToThread: (threadId: string, nextMessages: ChatMessage[], meta?: ChatThreadCommitMeta) => void;
   activateThread: (id: string, nextMessages: ChatMessage[]) => void;
-  pendingChoicePayloadsRef: {
-    current: Map<string, { attachmentLabels: string[]; imagesBase64: string[]; attachedTexts: string[]; emrCandidateText?: string }>;
-  };
+  pendingChoicePayloadsRef: { current: Map<string, PendingChoicePayload> };
   reportScopedRulesRef: { current: Record<string, string[]> };
   setReportScopedRules: (caseId: string, rules: string[]) => void;
   callAiWithAdrJsonRetry: (opts: AdrJsonRetryOptions) => Promise<AdrJsonRetryResult>;
@@ -108,7 +106,7 @@ interface UseChatSendWorkflowOptions {
   runEditProofread: (
     userPrompt?: string,
     parentSignal?: AbortSignal,
-    opts?: { expectedThreadId?: string; controller?: AbortController; snapshotOverride?: AdrCase; history?: string },
+    opts?: { expectedThreadId?: string; controller?: AbortController; snapshotOverride?: AdrCase; history?: string; reportConfigOverride?: ReportConfig },
   ) => Promise<EditProofreadResult>;
   runReview: (opts?: {
     userPrompt?: string;
@@ -116,6 +114,7 @@ interface UseChatSendWorkflowOptions {
     controller?: AbortController;
     expectedThreadId?: string;
     history?: string;
+    reportConfigOverride?: ReportConfig;
   }) => Promise<ReviewRunResult>;
   handleProposalFollowup: (
     targetCase: AdrCase,
@@ -543,6 +542,7 @@ export function useChatSendWorkflow({
           attachmentLabels: [...attachments],
           imagesBase64: [...imagesBase64],
           attachedTexts: [...attachedTexts],
+          caseId: targetCaseId,
         });
         const choiceMessage: ChatMessage = {
           id: choiceMessageId,
@@ -744,27 +744,19 @@ export function useChatSendWorkflow({
       const { contextPrompt, contextualUserPrompt } = buildStructuredContextPrompts({ fullUserPrompt, structuredContext, contextPlan, intent, medicalTerms, refersToCase, readOnlyRequest, caseContextQuestion });
       const passiveRagBlocks = buildPassiveRagBlocks(requestText, activeReportConfig, targetCaseSnap, activeCaseReportRules);
       if (controller.signal.aborted) return;
+      const isStillScoped = () => isLatestScopedRequest({ signal: controller.signal, caseId: targetCaseId, curCaseIdRef, threadId, activeThreadIdRef });
+      if (guardConcurrentEmrAdoptWrite({ options, targetCaseId, targetCaseSnap, threadId, afterUser, getCaseById, appendReplyToThread, showToast })) return;
       if (intent === 'report' && effectiveScope === 'edit' && !readOnlyRequest) {
         const emptyA4 = prepareEmptyA4EditProofread({ targetCaseId, targetCaseSnap, requestText, attachedTexts, attachments, imagesBase64, options, pendingChoicePayloadsRef, threadId, afterUser, commitMeta, commitMessagesToThread, getCaseById, updateCaseById, appendReplyToThread, showToast });
         if (emptyA4.handled) return;
-        const editSnapshotOverride = emptyA4.editSnapshotOverride;
-        const res = await runEditProofread(contextualUserPrompt, controller.signal, { expectedThreadId: threadId, controller, snapshotOverride: editSnapshotOverride, history: recentHistory });
-        if (
-          res.superseded ||
-          !isLatestScopedRequest({
-            signal: controller.signal,
-            caseId: targetCaseId,
-            curCaseIdRef,
-            threadId,
-            activeThreadIdRef,
-          })
-        ) {
-          return;
-        }
+        const res = await runEditProofread(contextualUserPrompt, controller.signal, { expectedThreadId: threadId, controller, snapshotOverride: emptyA4.editSnapshotOverride, history: recentHistory, reportConfigOverride: activeReportConfig });
+        if (res.superseded || !isStillScoped()) return;
+        const verifiedEditReply = await verifyChatMeddraReply(res.cleanReply, controller.signal);
+        if (!isStillScoped()) return;
         appendReplyToThread(threadId, afterUser, {
           id: `a_${crypto.randomUUID()}`,
           sender: 'ai',
-          text: await verifyChatMeddraReply(res.cleanReply, controller.signal),
+          text: verifiedEditReply,
           meta: res.meta,
           ...(res.proposalCards?.length ? { proposalCards: res.proposalCards } : {}),
         });
@@ -773,19 +765,8 @@ export function useChatSendWorkflow({
       }
 
       if (intent === 'report' && effectiveScope === 'review' && !readOnlyRequest) {
-        const res = await runReview({ userPrompt: contextualUserPrompt, controller, expectedThreadId: threadId, history: recentHistory });
-        if (
-          res.superseded ||
-          !isLatestScopedRequest({
-            signal: controller.signal,
-            caseId: targetCaseId,
-            curCaseIdRef,
-            threadId,
-            activeThreadIdRef,
-          })
-        ) {
-          return;
-        }
+        const res = await runReview({ userPrompt: contextualUserPrompt, controller, expectedThreadId: threadId, history: recentHistory, reportConfigOverride: activeReportConfig });
+        if (res.superseded || !isStillScoped()) return;
         const replyText = res.offlinePreview
           ? '웹 미리보기 모드에서는 규칙 엔진으로 인과성을 판정했습니다. AI 검토의견은 데스크톱 앱에서 연결 후 생성됩니다.'
           : res.formatError
@@ -793,10 +774,12 @@ export function useChatSendWorkflow({
             : res.error
               ? `AI 리뷰에 실패해(${res.error}) 규칙 엔진 평가와 문헌 조회만 반영했습니다.${/\b429\b/.test(res.error) ? ' 제공자의 사용량 또는 요청 빈도 제한을 확인해 주세요.' : ' 원인을 확인한 후 [다시 리뷰]로 재시도해 주세요.'}`
               : res.summary;
+        const verifiedReviewReply = await verifyChatMeddraReply(replyText, controller.signal);
+        if (!isStillScoped()) return;
         appendReplyToThread(threadId, afterUser, {
           id: `a_${crypto.randomUUID()}`,
           sender: 'ai',
-          text: await verifyChatMeddraReply(replyText, controller.signal),
+          text: verifiedReviewReply,
           meta: res.meta,
           ...(res.failedTargets?.length
             ? { literatureRetry: { caseId: targetCaseId, failedTargets: res.failedTargets } }
@@ -1084,6 +1067,9 @@ export function useChatSendWorkflow({
     const choiceMessage = owner?.messages.find((message) => message.id === messageId);
     if (!owner || !choiceMessage?.choicePrompt || choiceMessage.choicePrompt.resolvedOptionId) return;
 
+    const payload = pendingChoicePayloadsRef.current.get(messageId);
+    if (!validateEmrAdoptChoice({ optionId, owner, activeCaseId: curCaseIdRef.current, payload, appendReplyToThread, showToast })) return;
+    pendingChoicePayloadsRef.current.delete(messageId);
     const nextMessages = owner.messages.map((message) =>
       message.id === messageId
         ? {
@@ -1097,9 +1083,6 @@ export function useChatSendWorkflow({
         : message,
     );
     commitMessagesToThread(owner.id, nextMessages);
-
-    const payload = pendingChoicePayloadsRef.current.get(messageId);
-    pendingChoicePayloadsRef.current.delete(messageId);
     const attachmentLabels = payload?.attachmentLabels ?? choiceMessage.choicePrompt.attachmentLabels;
     void handleSendChat(
       request,

@@ -18,8 +18,10 @@ export function resolveModelVisibilityItem(args: {
 }) {
   const { provider, model, llmConfig, selected, unavailableSet, customSet } = args;
   const savedChecked = (llmConfig.visibleModels?.[provider.id] || []).includes(model);
+  const mode = llmConfig.visibleModelModes?.[provider.id];
+  const isAutoMode = mode === 'auto' || (!mode && (provider.id === 'codexCli' || provider.id === 'antigravityCli'));
   const isCustom = customSet.has(model);
-  const checked = selected.includes(model) || savedChecked;
+  const checked = selected.includes(model) || (!isAutoMode && savedChecked);
   const isMissingOnServer = !isCustom && (unavailableSet.has(model) || (provider.available && provider.models.length > 0 && !provider.models.includes(model)));
   return {
     checked,

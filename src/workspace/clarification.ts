@@ -31,7 +31,8 @@ function identity(q: EditQuestionItem): string {
     ).sort();
     const anchor = candidateValues.length > 0 ? candidateValues.join('|') : clean(drug(q));
     if (anchor || adr(q)) {
-      return clarificationCoverageFingerprint(['attribution', anchor, adr(q)].map(clean).join('\u0000'));
+      const targetScope = clean(adr(q)) || (candidateValues.length > 0 ? clean(q.question) : '');
+      return clarificationCoverageFingerprint(['attribution', anchor, targetScope].join('\u0000'));
     }
   }
   const scoped = q.slot && (drug(q) || adr(q)) && evidence(q);
@@ -205,24 +206,36 @@ export function previewForQuestion(question: EditQuestionItem): ClarificationPre
 }
 
 function isPreviewAlreadyApplied(c: AdrCase, preview: ClarificationPreview): boolean {
-  if (!preview.after || preview.before === preview.after) return false;
+  if (preview.before === preview.after) return false;
+  const map = { suspect: ['suspectRows', 'drug'], concom: ['concomRows', 'drug'], adr: ['adrRows', 'term'] } as const;
+  if (!preview.after) {
+    if (!preview.before) return false;
+    if (preview.target === 'detail' || preview.target === 'opinion') {
+      return !c[preview.target].includes(preview.before) && applyClarificationPreview(c, preview) === c;
+    }
+    const entry = map[preview.target as keyof typeof map];
+    if (!entry || !preview.rowKey) return false;
+    const [collection, keyField] = entry;
+    const rows = c[collection] as unknown as Record<string, string>[];
+    const row = rows.find((item) => item[keyField] === preview.rowKey);
+    return Boolean(row && row[preview.field] === '');
+  }
   if (preview.target === 'detail' || preview.target === 'opinion') {
     const text = c[preview.target];
-    return text.includes(preview.after) && applyClarificationPreview(c, preview) === c;
+    if (!text.includes(preview.after)) return false;
+    if (preview.before && text.includes(preview.before)) return false;
+    return applyClarificationPreview(c, preview) === c;
   }
-  const map = {
-    suspect: ['suspectRows', 'drug'],
-    concom: ['concomRows', 'drug'],
-    adr: ['adrRows', 'term'],
-  } as const;
   const entry = map[preview.target as keyof typeof map];
   if (!entry) return false;
   const [collection, keyField] = entry;
   const rows = c[collection] as unknown as Record<string, string>[];
-  return rows.some((row) => {
-    if (preview.field === keyField) return row[keyField] === preview.after;
-    return row[keyField] === preview.rowKey && row[preview.field] === preview.after;
-  });
+  if (preview.field === keyField) {
+    const hasAfter = rows.some((row) => row[keyField] === preview.after);
+    const stillHasBefore = Boolean(preview.before && rows.some((row) => row[keyField] === preview.before));
+    return hasAfter && !stillHasBefore;
+  }
+  return rows.some((row) => row[keyField] === preview.rowKey && row[preview.field] === preview.after);
 }
 
 /** Returns IDs of answered clarification questions whose preview change is already reflected in the case. */

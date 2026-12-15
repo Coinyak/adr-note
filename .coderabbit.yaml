@@ -10,10 +10,6 @@ reviews:
   auto_review:
     enabled: true
     drafts: false
-  path_filters:
-    - "**"
-    - "!src/__tests__/**"
-    - "!tests/browser/snapshots/**"
   path_instructions:
     - path: "src-tauri/**/*.rs"
       instructions: |

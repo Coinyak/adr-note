@@ -155,10 +155,10 @@ export const A4ConcomTable: React.FC<A4ConcomTableProps> = ({ curCase, onUpdateC
                           />
                           {endInvalid ? (
                             <div className="date-err-msg">날짜 오류</div>
-                          ) : endPartial ? (
-                            <div className="date-warn-msg">연도 확인 필요</div>
                           ) : rangeInvalid ? (
                             <div className="date-err-msg">시작일 이전</div>
+                          ) : endPartial ? (
+                            <div className="date-warn-msg">연도 확인 필요</div>
                           ) : null}
                         </td>
                         <td data-label="투여 목적">

@@ -155,10 +155,10 @@ export const A4SuspectTable: React.FC<A4SuspectTableProps> = ({ curCase, onUpdat
                         />
                         {endInvalid ? (
                           <div className="date-err-msg">날짜 오류</div>
-                        ) : endPartial ? (
-                          <div className="date-warn-msg">연도 확인 필요</div>
                         ) : rangeInvalid ? (
                           <div className="date-err-msg">시작일 이전</div>
+                        ) : endPartial ? (
+                          <div className="date-warn-msg">연도 확인 필요</div>
                         ) : null}
                       </td>
                       <td data-label="투여 목적">
@@ -179,7 +179,7 @@ export const A4SuspectTable: React.FC<A4SuspectTableProps> = ({ curCase, onUpdat
                       </td>
                       <td data-label="투여 조치">
                         <WrappedCellSelect
-                          aria-label={`의심약 투여 조치 ${i}`}
+                          aria-label={`의심약 투여 조치 ${i + 1}`}
                           className="cell-sel"
                           value={r.action}
                           onChange={(e) => {
@@ -192,7 +192,7 @@ export const A4SuspectTable: React.FC<A4SuspectTableProps> = ({ curCase, onUpdat
                       </td>
                       <td data-label="재투여 여부">
                         <WrappedCellSelect
-                          aria-label={`의심약 재투여 여부 ${i}`}
+                          aria-label={`의심약 재투여 여부 ${i + 1}`}
                           className="cell-sel"
                           value={r.rechallenge}
                           onChange={(e) => {

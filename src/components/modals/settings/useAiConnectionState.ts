@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { loginCodexSafe } from '../../../services/tauri/ai';
 import type { LlmConfig, ProviderStatus } from '../../../types/adr';
+import { getVisibleModelsForProvider } from '../../../utils/llmModels';
 import { createSecretKeyHandlers } from './settingsUtils';
 
 interface UseAiConnectionStateOptions {
@@ -27,16 +28,18 @@ export function useAiConnectionState({
   onToast,
 }: UseAiConnectionStateOptions) {
   const llmConfigRef = useRef(llmConfig);
+  const providerStatusesRef = useRef(providerStatuses);
   const setLlmConfigRef = useRef(setLlmConfig);
   const onToggleEnabledProviderRef = useRef(onToggleEnabledProvider);
   const onRefreshProvidersRef = useRef(onRefreshProviders);
   const mountedRef = useRef(true);
   useLayoutEffect(() => {
     llmConfigRef.current = llmConfig;
+    providerStatusesRef.current = providerStatuses;
     setLlmConfigRef.current = setLlmConfig;
     onToggleEnabledProviderRef.current = onToggleEnabledProvider;
     onRefreshProvidersRef.current = onRefreshProviders;
-  }, [llmConfig, setLlmConfig, onToggleEnabledProvider, onRefreshProviders]);
+  }, [llmConfig, providerStatuses, setLlmConfig, onToggleEnabledProvider, onRefreshProviders]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -136,13 +139,16 @@ export function useAiConnectionState({
     }
   }, [onToast]);
 
-  const setProviderVisibleModels = useCallback((providerId: string, nextModels: string[]) => {
+  const setProviderVisibleModels = useCallback((providerId: string, nextModels: string[], toggledModel?: string) => {
     const current = llmConfigRef.current;
     const uniqueNext = Array.from(new Set(nextModels.map((model) => model.trim()).filter(Boolean)));
     const resetModel =
       current.provider === providerId && current.model && !uniqueNext.includes(current.model);
-    // 직접 추가 목록도 함께 정리해, 사용자가 해제한 모델이 다시 나타나지 않게 한다.
-    const nextCustom = (current.customModels?.[providerId] || []).filter((model) => uniqueNext.includes(model));
+    // 다른 라이브 모델을 해제하거나 자동 모드에서 토글할 때 직접 추가 모델이 함께 지워지지 않게 한다.
+    const prevCustom = current.customModels?.[providerId] || [];
+    const nextCustom = toggledModel
+      ? prevCustom.filter((model) => model !== toggledModel || uniqueNext.includes(model))
+      : prevCustom.filter((model) => uniqueNext.includes(model));
     setLlmConfigRef.current({
       ...current,
       ...(resetModel ? { model: '' } : {}),
@@ -163,7 +169,15 @@ export function useAiConnectionState({
     const trimmed = model.trim();
     if (!trimmed) return;
     const current = llmConfigRef.current;
-    const currentVisible = current.visibleModels?.[providerId] || [];
+    const hasExplicitVisible = Boolean(
+      current.visibleModels && Object.prototype.hasOwnProperty.call(current.visibleModels, providerId),
+    );
+    const providerStatus = providerStatusesRef.current.find((p) => p.id === providerId);
+    const currentVisible = hasExplicitVisible
+      ? current.visibleModels?.[providerId] || []
+      : providerStatus
+        ? getVisibleModelsForProvider(providerStatus, current)
+        : [];
     const nextVisible = Array.from(new Set([...currentVisible, trimmed]));
     const nextCustom = Array.from(new Set([...(current.customModels?.[providerId] || []), trimmed]));
     setLlmConfigRef.current({

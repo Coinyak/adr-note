@@ -734,7 +734,7 @@ export function parseMeddraAiExpansion(raw: string): MeddraAiExpansionSuggestion
       }
       if (items.length > 0) return items;
     } catch {
-      continue;
+      /* ignore malformed JSON expansion candidate */
     }
   }
   return null;

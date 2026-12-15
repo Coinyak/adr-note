@@ -152,7 +152,7 @@ pub fn evaluate_causality(
     let insufficient_info = facts.temporal_ok.is_none();
     let kor_items = merge_locked(kor_generated, existing_locked.map(|e| &e.kor_items));
     let kor_score: i32 = kor_items.iter().map(|i| i.score).sum();
-    let kor_grade = if insufficient_info && !kor_items.iter().any(|i| i.locked) {
+    let kor_grade = if insufficient_info {
         "Unassessable"
     } else if kor_score >= 12 {
         "Certain"
@@ -226,7 +226,7 @@ pub fn evaluate_causality(
     ];
     let naranjo_items = merge_locked(naranjo_generated, existing_locked.map(|e| &e.naranjo_items));
     let naranjo_score: i32 = naranjo_items.iter().map(|i| i.score).sum();
-    let naranjo_grade = if insufficient_info && !naranjo_items.iter().any(|i| i.locked) {
+    let naranjo_grade = if insufficient_info {
         "Unassessable"
     } else if naranjo_score >= 9 {
         "Definite"
@@ -492,5 +492,32 @@ mod tests {
         assert_eq!(negative_eval.who_grade, "Unlikely (가능성 적음)");
         assert_ne!(negative_eval.kor_grade, "Unassessable");
         assert_ne!(negative_eval.naranjo_grade, "Unassessable");
+    }
+
+    #[test]
+    fn locked_unrelated_item_keeps_unassessable_when_temporal_missing() {
+        let mut facts = sample_irr_facts();
+        facts.temporal_ok = None;
+        facts.dechallenge_improved = Some(true);
+        let baseline = evaluate_causality(&facts, "clinical", None);
+        let mut kor_locked = baseline.kor_items.clone();
+        if let Some(last) = kor_locked.last_mut() {
+            last.locked = true;
+        }
+        let mut nar_locked = baseline.naranjo_items.clone();
+        if let Some(first) = nar_locked.first_mut() {
+            first.locked = true;
+        }
+        let eval = evaluate_causality(
+            &facts,
+            "clinical",
+            Some(&ExistingLockedItems {
+                kor_items: kor_locked,
+                naranjo_items: nar_locked,
+            }),
+        );
+        assert_eq!(eval.who_grade, "Unassessable (평가불가)");
+        assert_eq!(eval.kor_grade, "Unassessable");
+        assert_eq!(eval.naranjo_grade, "Unassessable");
     }
 }

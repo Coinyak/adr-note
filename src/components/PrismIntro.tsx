@@ -64,9 +64,44 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete, readyToPlay 
       return;
     }
 
+    const homeShell = document.querySelector<HTMLElement>('.home-shell');
+    const prevHomeInert = homeShell?.inert ?? false;
+    if (homeShell) homeShell.inert = true;
+    homeShell?.classList.add('prism-intro-active');
+    const restoreHomeShell = () => {
+      if (homeShell) homeShell.inert = prevHomeInert;
+      homeShell?.classList.remove('prism-intro-active');
+    };
+
+    const keyListener = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.isComposing) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        closeEarly();
+      }
+    };
+    let closedEarly = false;
+    let cleanupBody: (() => void) | null = null;
+    const closeEarly = () => {
+      if (closedEarly) return;
+      closedEarly = true;
+      cleanupBody?.();
+      restoreHomeShell();
+      window.removeEventListener('keydown', keyListener, true);
+      reduced?.removeEventListener('change', closeEarly);
+      setRunning(false);
+      onCompleteRef.current();
+    };
+    window.addEventListener('keydown', keyListener, true);
+    reduced?.addEventListener('change', closeEarly);
+
     if (!readyToPlay) {
       setReady(false);
-      return;
+      return () => {
+        restoreHomeShell();
+        window.removeEventListener('keydown', keyListener, true);
+        reduced?.removeEventListener('change', closeEarly);
+      };
     }
 
     let active = true;
@@ -81,10 +116,12 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete, readyToPlay 
       renderFrameRef.current = null;
       closeRef.current = null;
       renderer.cleanup();
-      window.removeEventListener('keydown', keyListener, true);
       window.removeEventListener('resize', renderer.resize);
-      reduced?.removeEventListener('change', close);
+      restoreHomeShell();
+      window.removeEventListener('keydown', keyListener, true);
+      reduced?.removeEventListener('change', closeEarly);
     };
+    cleanupBody = cleanupAnimation;
 
     const close = () => {
       if (!active) return;
@@ -93,20 +130,10 @@ export const PrismIntro: React.FC<PrismIntroProps> = ({ onComplete, readyToPlay 
       onCompleteRef.current();
     };
 
-    const keyListener = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.isComposing) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        close();
-      }
-    };
-
     renderFrameRef.current = renderer.render;
     closeRef.current = close;
 
-    window.addEventListener('keydown', keyListener, true);
     window.addEventListener('resize', renderer.resize);
-    reduced?.addEventListener('change', close);
     renderer.resize();
     void document.fonts?.ready?.then(() => {
       if (active) renderer.measureWord();

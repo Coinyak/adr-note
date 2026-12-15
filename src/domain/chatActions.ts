@@ -677,7 +677,7 @@ const RULE_STYLE_CUE_RE =
 
 // 규칙 지시와 함께 들어온 본문·작성·첨삭·질문 요청을 분리한다.
 const RULE_COMPOUND_CONNECTIVE_RE =
-  /^(.+?)\s*(?:작성해\s*주고|작성하고|써\s*주고|쓰고|하면서|하며|한\s*(?:뒤|후)|하고)\s+(.+)$/;
+  /^(.+)\s*(?:작성해\s*주고|작성하고|써\s*주고|쓰고|하면서|하며|한\s*(?:뒤|후)|하고)\s+(.+)$/;
 const RULE_COMPOUND_REQUEST_RE =
   /(?:(?:초안|본문|보고서|문서|상세내용|검토의견|내용|표)[^.\n]{0,16}(?:작성|만들|써|쓰|정리|요약|첨삭|리뷰|반영)|(?:작성|만들|써|쓰|정리|요약|첨삭|리뷰|질문|답변|검토|반영)\s*(?:해|하|을|를)?\s*(?:줘|주세요|볼래|줄래))/;
 
@@ -722,6 +722,8 @@ export function parseChatRuleCommand(
     // 복합 명령: "이번 보고서만 짧게. 앞으로 모든 보고서는 존댓말로."처럼
     // 보고서 한정 지시와 전역 규칙이 함께 오면 둘 다 보존한다.
     if (globalRuleCandidate) {
+      const compoundGlobal = splitCompoundRuleRequest(globalRuleCandidate);
+      const effectiveGlobal = compoundGlobal ? compoundGlobal.rule : globalRuleCandidate;
       const reportOnly = stripped
         .replace(/\s+/g, ' ')
         .replace(globalRuleCandidate, '')
@@ -729,8 +731,9 @@ export function parseChatRuleCommand(
         .trim();
       return {
         scope: 'global',
-        text: globalRuleCandidate,
+        text: effectiveGlobal,
         ...(reportOnly.length >= 2 ? { reportText: reportOnly } : {}),
+        ...(compoundGlobal ? { remainingRequest: compoundGlobal.remainingRequest } : {}),
       };
     }
     const compound = splitCompoundRuleRequest(stripped);
@@ -988,8 +991,7 @@ function isBareMeddraFollowupTerm(normalized: string): boolean {
   if (MEDDRA_FOLLOWUP_CASUAL_RE.test(normalized)) return false;
   if (MEDDRA_FOLLOWUP_CONVERSATIONAL_ENDING_RE.test(normalized)) return false;
   if (/(?:빈칸|빈\s*칸|날짜|작성\s*규칙|규칙|지침)/.test(normalized)) return false;
-  if (MEDDRA_DOC_MUTATION_RE.test(normalized) || EXPLICIT_DOCUMENT_WRITE_RE.test(normalized)) return false;
-  return true;
+  return !(MEDDRA_DOC_MUTATION_RE.test(normalized) || EXPLICIT_DOCUMENT_WRITE_RE.test(normalized));
 }
 
 function hasExplicitMeddraFollowupCue(normalized: string): boolean {

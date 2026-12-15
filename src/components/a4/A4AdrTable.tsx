@@ -130,10 +130,10 @@ export const A4AdrTable: React.FC<A4AdrTableProps> = ({ curCase, onUpdateCase, p
                         />
                         {endInvalid ? (
                           <div className="date-err-msg">날짜 오류</div>
-                        ) : endPartial ? (
-                          <div className="date-warn-msg">연도 확인 필요</div>
                         ) : rangeInvalid ? (
                           <div className="date-err-msg">발현일 이전</div>
+                        ) : endPartial ? (
+                          <div className="date-warn-msg">연도 확인 필요</div>
                         ) : null}
                       </td>
                       <td data-label="회복여부(결과)">

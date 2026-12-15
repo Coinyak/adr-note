@@ -4,7 +4,10 @@ import { isValidIsoDate, normalizeKoreanDateToIso } from '../utils/dateValidatio
 
 function parseIsoTimestamp(raw: string): number | null {
   const source = (raw || '').trim();
-  const normalized = normalizeKoreanDateToIso(source) ?? source;
+  const clockMatch = source.match(/^(.+?)\s+(\d{1,2}:\d{2})$/);
+  const normalized = clockMatch
+    ? `${normalizeKoreanDateToIso(clockMatch[1]) ?? clockMatch[1]} ${clockMatch[2]}`
+    : (normalizeKoreanDateToIso(source) ?? source);
   const m = normalized.match(/^(\d{4})-(\d{2})(?:-(\d{2}))?(?:\s+(\d{1,2}):(\d{2}))?/);
   if (!m) return null;
   // 월 단위 부분 날짜는 그 달 1일로 배치하되 표시 문자열은 원문을 유지한다.

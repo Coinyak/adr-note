@@ -579,7 +579,7 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({
                           <input
                             type="checkbox"
                             checked={checked}
-                            onChange={(e) => state.setProviderVisibleModels(p.id, toggleVisibleModel({ model: m, checked: e.target.checked, selected, unavailableSet }))}
+                            onChange={(e) => state.setProviderVisibleModels(p.id, toggleVisibleModel({ model: m, checked: e.target.checked, selected, unavailableSet }), m)}
                           />
                           <span>{m}{suffix}</span>
                         </label>

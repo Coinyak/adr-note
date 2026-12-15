@@ -11,6 +11,7 @@ export interface MeddraReplyCodeCheck {
   code: string;
   found: boolean;
   term?: string;
+  dbUnavailable?: boolean;
 }
 
 /**
@@ -27,7 +28,9 @@ export async function verifyMeddraCodesInReply(
   const status = deps.status !== undefined
     ? deps.status
     : await getMeddraStatusSafe().catch(() => null);
-  if (!status || status.totalCount === 0) return [];
+  if (!status || status.totalCount === 0) {
+    return codes.map((code) => ({ code, found: false, dbUnavailable: true }));
+  }
   const search = deps.search ?? searchMeddraSafe;
   const checks = await Promise.all(
     codes.map(async (code) => {
@@ -44,6 +47,11 @@ export async function verifyMeddraCodesInReply(
 export function formatMeddraVerificationNote(checks: MeddraReplyCodeCheck[]): string {
   const invalid = checks.filter((check) => !check.found);
   if (invalid.length === 0) return '';
+  if (invalid.every((check) => check.dbUnavailable)) {
+    return `MedDRA 코드 확인: 로컬 MedDRA DB가 연결·임포트되지 않아 코드 ${invalid
+      .map((check) => check.code)
+      .join(', ')}의 공식 등재 여부를 검증하지 못했습니다.`;
+  }
   return `MedDRA 코드 확인: 로컬 DB에서 확인되지 않은 코드 ${invalid.length}건 — ${invalid
     .map((check) => check.code)
     .join(', ')}. 코드를 다시 확인하세요.`;

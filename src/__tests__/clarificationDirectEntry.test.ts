@@ -72,4 +72,52 @@ describe('확인 질문 직접 입력 필터', () => {
     };
     expect(appliedClarificationQuestionIds(c).size).toBe(0);
   });
+
+  test('targetAdr 없는 다른 이상반응 attribution 질문은 별도 ID를 유지하고 삭제/미반영 변경을 구분한다', () => {
+    const q1: EditQuestionItem = {
+      id: '',
+      question: '발진의 의심약은?',
+      slot: 'attribution',
+      options: [{ label: 'A', value: 'A' }, { label: 'B', value: 'B' }],
+      status: 'open',
+    };
+    const q2: EditQuestionItem = { ...q1, question: '구역의 의심약은?' };
+    expect(normalizeClarificationQuestions([q1, q2])).toHaveLength(2);
+
+    const deletePreviewQ: EditQuestionItem = {
+      id: 'q_del',
+      question: '비고 삭제?',
+      status: 'answered',
+      resolved: true,
+      selectedOption: '삭제',
+      options: [{
+        label: '삭제',
+        value: '삭제',
+        preview: { target: 'concom', field: 'note', rowKey: '비타민C', before: '임시 메모', after: '' },
+      }],
+    };
+    const refusedRenameQ: EditQuestionItem = {
+      id: 'q_refused',
+      question: '약물명 변경?',
+      status: 'answered',
+      resolved: true,
+      selectedOption: '약물 B',
+      options: [{
+        label: '약물 B',
+        value: '약물 B',
+        preview: { target: 'detail', field: 'detail', before: '약물 A', after: '약물 B' },
+      }],
+    };
+    const c = {
+      ...createBlankCase(),
+      detail: '약물 A 투여 후 약물 A 중단; 약물 B 병용',
+      concomRows: [{ drug: '비타민C', kpicQuery: '', dose: '', doseNote: '', freq: '', interval: '', startDate: '', endDate: '', indication: '', meddraCode: '', note: '', action: '' }],
+      editQuestionItems: [deletePreviewQ, refusedRenameQ],
+    };
+    const applied = appliedClarificationQuestionIds(c);
+    const delId = normalizeClarificationQuestions([deletePreviewQ])[0].id;
+    const refusedId = normalizeClarificationQuestions([refusedRenameQ])[0].id;
+    expect(applied.has(delId)).toBe(true);
+    expect(applied.has(refusedId)).toBe(false);
+  });
 });

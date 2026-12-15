@@ -1457,11 +1457,11 @@ export function evaluateFactsLocalFallback(
   const naranjoItems = mergeLockedChecklistItems(buildDefaultNaranjoItems(facts, curCase), previousNaranjo);
   const insufficient = isInsufficientCausalityFacts(facts);
   const kor =
-    insufficient && !korItems.some((item) => item.locked)
+    insufficient
       ? '평가불가 (정보 부족)'
       : formatKorSummary(korItems);
   const naranjo =
-    insufficient && !naranjoItems.some((item) => item.locked)
+    insufficient
       ? '평가불가 (정보 부족)'
       : formatNaranjoSummary(naranjoItems);
   const strictDowngrade = p === 'strict' && facts.delayedAfterStop;

@@ -138,6 +138,7 @@ export function reconcileOpinionCausality(
   const targetKor = (evalSummary.kor || '').trim();
   if (targetKor && targetKor !== '미평가') {
     const targetKorScore = targetKor.match(/(-?\d+)\s*점/)?.[1];
+    const targetKorGrade = targetKor.match(/\(([^)]+)\)/)?.[1]?.trim();
     const pairKor = pairScaleKeys(evalSummary, 'kor');
     const korGuard = canSyncDimension(
       targetKor.includes('평가불가') ? '평가불가' : targetKorScore || targetKor,
@@ -146,14 +147,19 @@ export function reconcileOpinionCausality(
     if (!korGuard.allowed) {
       if (korGuard.warning) warnings.push(korGuard.warning);
     } else {
-      const korMentionRe = /(한국형(?:\s*v?2\.0)?)\s*(?:체크(?:리스트)?|기준|점수|:)?\s*(-?\d+)\s*점(?:\s*\([^)]+\))?/gi;
-      next = next.replace(korMentionRe, (full, label: string, foundScore: string) => {
+      const korMentionRe = /(한국형(?:\s*v?2\.0)?)\s*(?:체크(?:리스트)?|기준|점수|:)?\s*(-?\d+)\s*점(?:\s*\(([^)]+)\))?/gi;
+      next = next.replace(korMentionRe, (full, label: string, foundScore: string, foundGrade?: string) => {
         if (targetKor.includes('평가불가')) {
           warnings.push(`검토의견의 한국형 점수(${foundScore}점)가 최종 평가표(${targetKor})와 달라 일치시켰습니다.`);
           return `${label} ${targetKor}`;
         }
-        if (targetKorScore !== undefined && foundScore !== targetKorScore) {
-          warnings.push(`검토의견의 한국형 점수(${foundScore}점)가 최종 평가표(${targetKor})와 달라 일치시켰습니다.`);
+        const gradeMismatch = Boolean(
+          foundGrade &&
+            targetKorGrade &&
+            foundGrade.trim().toLowerCase() !== targetKorGrade.toLowerCase(),
+        );
+        if ((targetKorScore !== undefined && foundScore !== targetKorScore) || gradeMismatch) {
+          warnings.push(`검토의견의 한국형 표기(${foundScore}점${foundGrade ? ` ${foundGrade.trim()}` : ''})가 최종 평가표(${targetKor})와 달라 일치시켰습니다.`);
           return `${label} ${targetKor}`;
         }
         return full;
@@ -164,6 +170,7 @@ export function reconcileOpinionCausality(
   const targetNaranjo = (evalSummary.naranjo || '').trim();
   if (targetNaranjo && targetNaranjo !== '미평가') {
     const targetNaranjoScore = targetNaranjo.match(/(-?\d+)\s*점/)?.[1];
+    const targetNaranjoGrade = targetNaranjo.match(/\(([^)]+)\)/)?.[1]?.trim();
     const pairNaranjo = pairScaleKeys(evalSummary, 'naranjo');
     const naranjoGuard = canSyncDimension(
       targetNaranjo.includes('평가불가') ? '평가불가' : targetNaranjoScore || targetNaranjo,
@@ -172,14 +179,19 @@ export function reconcileOpinionCausality(
     if (!naranjoGuard.allowed) {
       if (naranjoGuard.warning) warnings.push(naranjoGuard.warning);
     } else {
-      const naranjoMentionRe = /(Naranjo|나란조)\s*(?:척도|알고리즘|점수|:)?\s*(-?\d+)\s*점(?:\s*\([^)]+\))?/gi;
-      next = next.replace(naranjoMentionRe, (full, label: string, foundScore: string) => {
+      const naranjoMentionRe = /(Naranjo|나란조)\s*(?:척도|알고리즘|점수|:)?\s*(-?\d+)\s*점(?:\s*\(([^)]+)\))?/gi;
+      next = next.replace(naranjoMentionRe, (full, label: string, foundScore: string, foundGrade?: string) => {
         if (targetNaranjo.includes('평가불가')) {
           warnings.push(`검토의견의 Naranjo 점수(${foundScore}점)가 최종 평가표(${targetNaranjo})와 달라 일치시켰습니다.`);
           return `${label} ${targetNaranjo}`;
         }
-        if (targetNaranjoScore !== undefined && foundScore !== targetNaranjoScore) {
-          warnings.push(`검토의견의 Naranjo 점수(${foundScore}점)가 최종 평가표(${targetNaranjo})와 달라 일치시켰습니다.`);
+        const gradeMismatch = Boolean(
+          foundGrade &&
+            targetNaranjoGrade &&
+            foundGrade.trim().toLowerCase() !== targetNaranjoGrade.toLowerCase(),
+        );
+        if ((targetNaranjoScore !== undefined && foundScore !== targetNaranjoScore) || gradeMismatch) {
+          warnings.push(`검토의견의 Naranjo 표기(${foundScore}점${foundGrade ? ` ${foundGrade.trim()}` : ''})가 최종 평가표(${targetNaranjo})와 달라 일치시켰습니다.`);
           return `${label} ${targetNaranjo}`;
         }
         return full;

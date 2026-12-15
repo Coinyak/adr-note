@@ -178,6 +178,7 @@ export function useReviewWorkflow({
     controller?: AbortController;
     expectedThreadId?: string;
     history?: string;
+    reportConfigOverride?: ReportConfig;
   }): Promise<ReviewRunResult> => {
     const requestedCaseId = curCase.id;
     const initial = getCaseById(requestedCaseId) || curCase;
@@ -215,7 +216,7 @@ export function useReviewWorkflow({
     const snap = getCaseById(requestedCaseId) || curCase;
     // Freeze the request-time settings. A style preview or settings change during
     // the AI call must not be recorded as if it were sent with this evaluation.
-    const reviewConfigSnapshot = cloneReviewConfig(reportConfig);
+    const reviewConfigSnapshot = cloneReviewConfig(opts?.reportConfigOverride ?? reportConfig);
     const reviewPolicy = policy;
     const reviewCaseRulesSnapshot = [...(reportScopedRulesRef.current[snap.id] ?? [])];
     if (!opts?.userPrompt) changeStep(3);

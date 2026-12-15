@@ -57,17 +57,22 @@ export function getUnavailableSavedModels(p: ProviderStatus, llmConfig: LlmConfi
   return Array.from(new Set(saved.filter((model) => !liveSet.has(model) && !custom.has(model))));
 }
 
-/** True when an explicitly selected model is absent from the connected provider's live models. */
-export function isSelectedModelUnavailable(p: ProviderStatus | undefined, model: string): boolean {
+/** True when an explicitly selected model is absent from the connected provider's live models and customModels. */
+export function isSelectedModelUnavailable(
+  p: ProviderStatus | undefined,
+  model: string,
+  customModels: string[] = [],
+): boolean {
   const trimmed = (model || '').trim();
   if (!trimmed || !p?.available || !p.models?.length) return false;
+  if (customModels.includes(trimmed)) return false;
   return !p.models.includes(trimmed);
 }
 
 export function isModelNotFoundError(error?: string): boolean {
   const text = (error || '').trim();
   if (!text) return false;
-  return /\b404\b|model\s+["']?[^"'\s]+["']?\s+not\s+found|not_found_error/i.test(text);
+  return /\b404\b[^\n]{0,80}(?:model|모델)|model\s+["']?[^"'\s]+["']?\s+not\s+found|not_found_error|The model\s+[^\n]+\s+does not exist/i.test(text);
 }
 
 export function formatModelNotFoundHint(): string {

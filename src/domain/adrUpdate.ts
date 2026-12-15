@@ -356,13 +356,11 @@ export function detectDrugVariantMismatchQuestions(
 
   if (chartMatches.length === 0) return [];
   const primaryChart = chartMatches[0];
-  const primaryMods = extractVariantModifiers(primaryChart);
-  const modRegex = /(er|sr|xr|cr|semi|이알|서방|세미|제형|함량)/i;
+  const normalizeVariant = (value: string) => value.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
+  const expectedValues = new Set([...chartMatches, headerMention].map(normalizeVariant).filter(Boolean));
   const alreadyAsked = existingQuestions.some((q) => {
-    const qAll = `${q.question} ${q.reason || ''} ${q.options.map((o) => `${o.label} ${o.value}`).join(' ')}`.toLowerCase();
-    const mentionsBrand = brandAliases.some((a) => qAll.includes(a));
-    const mentionsVariant = modRegex.test(qAll) && primaryMods.some((m) => qAll.includes(m) || (m === 'er' && /서방|이알/.test(qAll)) || (m === 'semi' && /세미/.test(qAll)));
-    return mentionsBrand && mentionsVariant;
+    const optValues = new Set(q.options.map((o) => normalizeVariant(o.value)).filter(Boolean));
+    return expectedValues.size > 0 && optValues.size === expectedValues.size && Array.from(expectedValues).every((v) => optValues.has(v));
   });
   if (alreadyAsked) return [];
 

@@ -24,11 +24,15 @@ export function formatDateInputValue(raw: string, previous = ''): string {
   if (fullKorean || yearlessKorean) {
     return parseKoreanDateValue(trimmed) || isYearlessPartialDate(trimmed) ? trimmed : previous;
   }
-  if (/[년월일]/.test(trimmed)) {
-    // 한글 날짜 조합 중간값은 허용하되 날짜에 쓰이지 않는 문자는 거부한다.
-    return /^[\d\s년월일초중순말]+$/.test(trimmed) ? trimmed : previous;
+  if (/[년월일가-힣]/.test(trimmed)) {
+    // IME 조합 중 글자(`6월 3이` 등)를 버리지 않도록 숫자 시작 날짜 조합 문자열은 유지한다.
+    return /^\d[\d\s가-힣]*$/.test(trimmed) ? trimmed : previous;
   }
-  if (/^\d{1,2}[./-]\d{1,2}$/.test(trimmed)) {
+  const mdPartial = trimmed.match(/^(\d{1,2})[./-](\d{0,2})$/);
+  if (mdPartial) {
+    const month = Number(mdPartial[1]);
+    if (month < 1 || month > 12) return previous;
+    if (!mdPartial[2] || mdPartial[2] === '0') return trimmed;
     return isYearlessPartialDate(trimmed) ? trimmed : previous;
   }
   return formatDateDigits(original);
@@ -136,7 +140,10 @@ function buildCausalitySentence(
   hasLeadingContext: boolean
 ): string {
   const whoKey = extractWhoKey(evalSummary.who);
+  const anyCausalityTool =
+    reportConfig.evalTools.who || reportConfig.evalTools.kor || reportConfig.evalTools.naranjo;
   if (
+    anyCausalityTool &&
     whoKey === 'Unassessable' &&
     (!evalSummary.kor || evalSummary.kor.includes('평가불가')) &&
     (!evalSummary.naranjo || evalSummary.naranjo.includes('평가불가'))
@@ -332,8 +339,8 @@ export function parsePatientMetaFromText(text: string, existing: MetaField[]): M
     if (f) f.v = clean;
     else next.push({ k, v: clean });
   };
-  const labelNameM = text.match(/(?:성명|환자(?:명)?)\s*[:：]\s*([가-힣][가-힣OO○*]{1,5})/);
-  const maskNameM = text.match(/([가-힣][OO○*]{2})/);
+  const labelNameM = text.match(/(?:성명|환자(?:명)?)\s*[:：]\s*([가-힣][가-힣O○*]{1,5})/);
+  const maskNameM = text.match(/([가-힣][O○*]{2})/);
   const regM = text.match(/(\d{4}-\d{4})/);
   const ageM =
     text.match(/(\d{2,3})\s*세/) ||

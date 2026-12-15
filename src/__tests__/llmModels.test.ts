@@ -76,7 +76,7 @@ describe('자동 모델 표시', () => {
     ).toEqual(['qwen3.5:4b']);
 
     const isUnavailable = (mod as Record<string, unknown>).isSelectedModelUnavailable as
-      | ((p: ProviderStatus | undefined, model: string) => boolean)
+      | ((p: ProviderStatus | undefined, model: string, customModels?: string[]) => boolean)
       | undefined;
     const isNotFound = (mod as Record<string, unknown>).isModelNotFoundError as
       | ((err?: string) => boolean)
@@ -85,7 +85,9 @@ describe('자동 모델 표시', () => {
     expect(typeof isNotFound).toBe('function');
     expect(isUnavailable!(ollama, 'gemma4:12b')).toBe(true);
     expect(isUnavailable!(ollama, 'qwen3.5:4b')).toBe(false);
+    expect(isUnavailable!(ollama, 'my-private-model', ['my-private-model'])).toBe(false);
     expect(isNotFound!('Ollama 오류 (404): model "gemma4:12b" not found')).toBe(true);
+    expect(isNotFound!('HTTP 404 Not Found from custom endpoint')).toBe(false);
     expect(isNotFound!('429 Too Many Requests')).toBe(false);
   });
 });
