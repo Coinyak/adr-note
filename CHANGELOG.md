@@ -5,7 +5,9 @@
 
 ## [Unreleased]
 
+## [0.1.30] - 2026-12-15
 
+- 릴리스: `0.1.30`으로 앱/인스톨러 버전을 올리고 PR #123(인과성 · 부분 날짜 · 작업 로그 · 다중 턴 채팅 개선 및 CodeRabbit/WebStorm 리뷰 후속 보완)을 반영한 `personal-v0.1.30` Windows 배포를 준비했습니다.
 - 수정·개선(인과성 · 부분 날짜 · 작업 로그 · 다중 턴 채팅):
   - 펼친 작업 로그 드로어(`.live-review-flow__drawer`)만 불투명 흰색(`#ffffff`)으로 바꾸고 접힌 상태 캡슐은 투명 글래스를 유지하며, 강제 색상(`forced-colors`) 대응을 보존했습니다.
   - 검토의견 인과성 동기화가 WHO-UMC 등급의 한국어 괄호를 함께 고치고, 쌍별 등급이 서로 다른 다중 쌍 보고서에서는 등급 문장을 덮어쓰지 않습니다. `평가불가` 쌍과 점수 쌍이 섞여도 한국형·Naranjo 문장을 덮어쓰지 않으며, 시간적 선후관계가 없고 중단 후 호전만 확인된 경우 TS·Rust 모두 WHO-UMC·한국형·Naranjo를 평가 불가로 맞춥니다. 평가 불가(`Unassessable`) 쌍에서도 AI 상향 등급은 규칙 등급을 유지한 채 `gradeConflict`로 표시하고, 쌍 정규화 키를 통일했습니다. TS 로컬 폴백의 SAE 표기(`중대성(SAE) 검토`)와 EMR 라벨 문구(`emrBox`)를 Rust `causality.rs`와 일치시켰습니다.
@@ -14,7 +16,7 @@
   - 채팅·첨삭·리뷰 프롬프트와 읽기 전용 질문에 저장된 확정 평가 요약(`who`·`kor`·`naranjo`·`ctcae`·`pairEvals`·핵심 `doubts` 최대 3건)을 경량으로 추가하고, 첨삭·리뷰 요청에 최근 제한 대화 이력을 전달합니다. 이전 대화 이력이 있는 스레드에서는 30자 이하 후속 발화를 순수 인사·잡담이 아닌 한 `casual`로 떨어뜨리지 않게 하고, `챗봇에 질문`은 읽기 전용 `질문` 모드로 전환합니다. 영단어 약물 오추출, 빈칸 이동 버튼의 0 기반 행 번호, MedDRA 과도 가로채기와 복합 규칙 명령을 수정했으며, 일반 약리 질문에는 현재 문서 맥락을 주입하지 않습니다.
   - `LlmChatRequest`에 `messages[]`를 추가해 클라우드 자동 마스킹이 켜져 있을 때(기본값) 모든 대화 턴에 PHI 마스킹을 적용하고, OpenAI 호환·Anthropic·Gemini·Ollama는 네이티브 다중 턴 메시지로, 구독 CLI는 경계에서 하나의 프롬프트로 직렬화해 전달합니다. 프런트엔드는 최근 턴 슬라이딩 윈도우와 결정론적 요약을 사용합니다.
   - 채팅 입력창의 수동 `로컬 조회` 칩 행을 제거하고 `AI에 전달할 맥락: …` 1줄 요약만 남겼습니다. `발현일이 투여 종료 후인데 인과성 확인해줘`처럼 임상 질문·분석 의도가 섞이면 `resolveLocalChatAction` 정적 단답으로 가로채지 않고 로컬 빈칸·날짜·MedDRA 조회 결과를 문맥으로 자동 첨부(passive RAG)하며, 순수 단답 로컬 조회 요청만 즉시 응답합니다. `이번 보고서만 간결하게 쓰고 초안 만들어줘`처럼 규칙 저장과 작성·첨삭·질문이 함께 들어오면 규칙 저장 뒤 남은 요청을 이어서 실행합니다. AI 응답의 모든 8자리 MedDRA 코드를 로컬 SQLite에서 사후 검증하고, MedDRA와 문헌을 함께 묻는 질문은 로컬 조회와 공식 문헌 근거를 함께 사용합니다.
-  - 검증: Windows 11 x64, Node.js 22.23.5에서 `npm run verify -- frontend`(91개 파일 1040건, 타입·린트·경계·파일 크기 검사·빌드), `npm run verify -- rust`(141건 통과, 무시 6건, Clippy `-D warnings`), `npx playwright test --workers=1`(21건), `node --test scripts/quality-check.mjs`(40건), `node scripts/check-docs.mjs`, `git diff --check`를 통과했습니다. 실제 설치된 WebView2·실제 AI/CLI 호출 화면은 이번 변경에서 직접 확인하지 않았습니다.
+  - 검증: Windows 11 x64, Node.js 22.23.5에서 `npm run verify -- frontend`(91개 파일 1042건, 타입·린트·경계·파일 크기 검사·빌드), `npm run verify -- rust`(144건 통과, 무시 6건, Clippy `-D warnings`), `npx playwright test --workers=1`(21건), `node --test scripts/quality-check.mjs`(48건), `node scripts/check-docs.mjs`, `git diff --check`를 통과했습니다. 실제 설치된 WebView2·실제 AI/CLI 호출 화면은 이번 변경에서 직접 확인하지 않았습니다.
 
 - 수정(인과성 일치 · 부분 날짜 · 빈 A4 첨삭 · 확인 질문):
   - 빈 A4 문서에서 `첨삭까지` 모드로 EMR 원문을 채팅에 입력하면 즉시 실패하지 않고 채팅 내용을 A4 초안으로 반영해 첨삭하거나 초안 작성으로 전환할 수 있는 선택 카드를 제시합니다.
