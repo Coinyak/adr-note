@@ -350,7 +350,7 @@ describe('쌍별(의심약 × 이상반응) 인과성 계산', () => {
     expect(pairs[0].naranjo).toBe(computed[0].naranjo);
   });
 
-  test('시간관계가 미확인(Unassessable)이면 객관적 검사 근거가 있어도 AI의 Possible 상향을 차단한다', async () => {
+  test('추가 확인 가능한 시간 공백(Conditional)이면 AI의 Possible 상향을 차단하고 점수는 보존한다', async () => {
     const c = {
       ...createBlankCase(),
       id: 'guard_unassessable_obj',
@@ -371,8 +371,8 @@ describe('쌍별(의심약 × 이상반응) 인과성 계산', () => {
         outcome: '모름',
       },
     ]);
-    expect(result[0].who).toBe('Unassessable (평가불가)');
-    expect(result[0].naranjo).toBe('평가불가 (정보 부족)');
+    expect(result[0].who).toBe('Conditional (평가곤란)');
+    expect(result[0].naranjo).toBe('1점 (Possible)');
     expect(result[0].source).toBe('rule');
   });
 });

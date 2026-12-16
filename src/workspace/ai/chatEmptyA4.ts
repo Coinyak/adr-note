@@ -1,6 +1,7 @@
 import type { AdrCase, ChatChoiceId, ChatMessage, ChatSendOptions, ChatThread } from '../../types/adr';
 import type { ChatThreadCommitMeta } from '../useChatThreads';
 import { buildEmptyA4ProofreadChoice, extractChatEmrCandidate } from '../../domain/chatActions';
+import { applyEmrIndexStamp, stampForRawEmr } from '../emrIndexSync';
 
 export interface PendingChoicePayload {
   attachmentLabels: string[];
@@ -143,25 +144,33 @@ export function prepareEmptyA4EditProofread(args: {
             showToast('A4에 이미 내용이 있어 채팅 내용을 덮어쓰지 않았습니다.');
             return { handled: true };
           }
-          editSnapshotOverride = {
+          const rawCandidate = targetCaseSnap.rawEmr.trim() ? targetCaseSnap.rawEmr : adoptedText;
+          const rawStamp = stampForRawEmr(targetCaseId, rawCandidate, {
+            primaryDept: targetCaseSnap.dept,
+            referenceDate: targetCaseSnap.dateSort,
+          });
+          const nextCase = applyEmrIndexStamp({
             ...targetCaseSnap,
             isBlank: false,
             detail: adoptedText,
             originalDetail: targetCaseSnap.originalDetail ?? adoptedText,
-            rawEmr: targetCaseSnap.rawEmr.trim() ? targetCaseSnap.rawEmr : adoptedText,
-          };
+            rawEmr: rawCandidate,
+            rawEmrLocked: true,
+          }, rawStamp);
+          editSnapshotOverride = nextCase;
           updateCaseById(
             targetCaseId,
             (prev) =>
               prev.detail.trim() || prev.rawEmr.trim()
                 ? prev
-                : {
+                : applyEmrIndexStamp({
                     ...prev,
                     isBlank: false,
                     detail: adoptedText,
                     originalDetail: prev.originalDetail ?? adoptedText,
                     rawEmr: prev.rawEmr.trim() ? prev.rawEmr : adoptedText,
-                  },
+                    rawEmrLocked: true,
+                  }, rawStamp),
             true,
           );
         }

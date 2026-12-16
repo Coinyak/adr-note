@@ -42,6 +42,7 @@ fn request(config: LlmConfig) -> LlmChatRequest {
         proofread: false,
         allow_cloud_images: false,
         inject_stream_review_brief: Some(false),
+        case_id: None,
     }
 }
 

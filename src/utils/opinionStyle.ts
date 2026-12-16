@@ -1,10 +1,11 @@
-import type { AdrCase, ReportConfig } from '../types/adr';
+import type { AdrCase, PolicyMode, ReportConfig, WritingSettings } from '../types/adr';
 import {
   checkDosageInvariants,
   checkRecoveryContradiction,
   checkUnanchoredSymptoms,
 } from './clinicalInvariants';
 import { deriveClinicalFacts } from '../domain/evalChecklist';
+import { compileRules } from '../domain/governance/ruleCompiler';
 
 export interface OpinionMetrics {
   chars: number;
@@ -472,6 +473,60 @@ export function validateStyleOnlyRewrite(params: {
   };
 }
 
+export interface OpinionStyleRuleContext {
+  reportConfig: ReportConfig;
+  reportRules?: readonly string[];
+  ruleText: string;
+  policy?: PolicyMode;
+  writingSettings?: WritingSettings;
+  patientNames?: readonly string[];
+}
+
+function compileOpinionStyleRules(params: OpinionStyleRuleContext) {
+  return compileRules({
+    reportConfig: params.reportConfig,
+    caseRules: [params.ruleText, ...(params.reportRules ?? [])],
+    policy: params.policy ?? 'clinical',
+    writingSettings: params.writingSettings,
+    patientNames: params.patientNames ?? [],
+  });
+}
+
+/** 새 표현 규칙이 RuleCompiler의 Tier 1 안전 필터와 우선순위 충돌을 통과하는지 확인한다. */
+export function getOpinionStyleRuleBlockReason(params: OpinionStyleRuleContext): string | null {
+  const compiled = compileOpinionStyleRules(params);
+  const cleanRule = params.ruleText.replace(/\s+/g, ' ').trim();
+  const blocked = compiled.notApplied.find((item) => item.scope === 'case' && item.text === cleanRule);
+  if (blocked) return blocked.reason;
+  const applied = compiled.applied.some((item) => item.scope === 'case' && item.text === cleanRule);
+  return applied ? null : '상위 규칙과 충돌해 이 표현 규칙을 적용할 수 없습니다.';
+}
+
+/** 안전 필터·우선순위에서 차단된 표현 규칙 미리보기 결과를 만든다. */
+export function buildBlockedOpinionStylePreview(
+  baseOpinion: string,
+  violation: string,
+): OpinionStylePreviewResult {
+  const metrics = countOpinionMetrics(baseOpinion);
+  return {
+    ok: true,
+    beforeOpinion: baseOpinion,
+    afterOpinion: baseOpinion,
+    source: 'local',
+    check: {
+      ok: false,
+      violations: [violation],
+      warnings: [],
+      metrics: {
+        beforeChars: metrics.chars,
+        afterChars: metrics.chars,
+        beforeSentences: metrics.sentences,
+        afterSentences: metrics.sentences,
+      },
+    },
+  };
+}
+
 /** 표·등급 재평가 없이 검토의견 표현만 다시 쓰는 전용 시스템 프롬프트를 생성한다. */
 export function buildOpinionStyleSystemPrompt(params: {
   curCase: AdrCase;
@@ -479,17 +534,17 @@ export function buildOpinionStyleSystemPrompt(params: {
   ruleText: string;
   reportConfig: ReportConfig;
   reportRules?: string[];
+  policy?: PolicyMode;
+  writingSettings?: WritingSettings;
+  patientNames?: string[];
 }): string {
-  const { curCase, baseOpinion, ruleText, reportConfig, reportRules = [] } = params;
+  const { curCase, baseOpinion, ruleText } = params;
   const fixedPairs = (curCase.evalSummary.pairEvals || [])
     .filter((pair) => pair.drug || pair.term)
     .map((pair) => `- ${pair.drug || '(약물)'} × ${pair.term || '(이상반응)'}: ${pair.who || '미평가'}`)
     .join('\n');
-  const existingGlobalRules = reportConfig.customRules
-    .filter((r) => r.enabled)
-    .map((r) => `- ${r.text}`)
-    .join('\n');
-  const existingScoped = reportRules.map((r) => `- ${r.trim()}`).filter((r) => r !== '-').join('\n');
+  const compiled = compileOpinionStyleRules(params);
+  const ruleBlock = compiled.promptBlock;
 
   return [
     '너는 약물이상반응(ADR) 보고서의 한국어 검토의견 문체·분량 편집기다.',
@@ -501,8 +556,7 @@ export function buildOpinionStyleSystemPrompt(params: {
     `사례 대표 WHO-UMC: ${curCase.evalSummary.who || '미평가'}`,
     fixedPairs ? `쌍별 판정:\n${fixedPairs}` : '',
     `[적용할 새 표현 규칙]\n- ${ruleText.trim()}`,
-    existingGlobalRules ? `[기존 공통 작성 규칙]\n${existingGlobalRules}` : '',
-    existingScoped ? `[이번 보고서 임시 규칙]\n${existingScoped}` : '',
+    ruleBlock,
     `[원본 검토의견]\n${baseOpinion.trim()}`,
     '답변 끝에는 반드시 아래 형식의 JSON 블록 하나만 붙인다.\n```adr-update\n{"opinion":"수정된 검토의견"}\n```',
   ]

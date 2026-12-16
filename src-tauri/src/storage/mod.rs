@@ -6,6 +6,8 @@ use std::fs;
 use std::path::Path;
 
 mod workspace_fs;
+pub mod emr_store;
+mod emr_search;
 
 pub use workspace_fs::WorkspacePaths;
 use workspace_fs::{ensure_workspace_files, initialized_db_paths, schema_is_ready, workspace_lock, WORKSPACE_DB_LOCKS};
@@ -39,6 +41,7 @@ impl AdrStorage {
             conn.busy_timeout(std::time::Duration::from_secs(5))
                 .map_err(|e| e.to_string())?;
             if matches!(schema_is_ready(&conn), Ok(true)) {
+                emr_store::ensure_schema(&conn)?;
                 return Ok(Self { paths, conn });
             }
             drop(conn);
@@ -98,6 +101,7 @@ impl AdrStorage {
                 ",
             )
             .map_err(|e| e.to_string())?;
+            emr_store::ensure_schema(&conn)?;
             if let Ok(mut set) = initialized_db_paths().lock() {
                 set.insert(paths.db_path.clone());
             }
@@ -140,7 +144,67 @@ impl AdrStorage {
         tx.execute("DELETE FROM cases WHERE id = ?1", params![id])
             .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
-        Ok(())
+        emr_store::delete_emr_for_case(&self.conn, id)
+    }
+
+    pub fn index_emr_document(
+        &self,
+        raw_text: &str,
+        case_id: &str,
+        source_id: Option<&str>,
+        primary_dept: Option<&str>,
+        reference_date: Option<&str>,
+    ) -> Result<crate::clinical::emr_index::EmrIndexDocument, String> {
+        let doc = crate::clinical::emr_index::index_emr(
+            raw_text,
+            case_id,
+            source_id,
+            primary_dept,
+            reference_date,
+        );
+        emr_store::ensure_schema(&self.conn)?;
+        emr_store::persist_emr_index(&self.conn, &doc)?;
+        Ok(doc)
+    }
+
+    pub fn load_emr_index(
+        &self,
+        case_id: &str,
+    ) -> Result<Option<crate::clinical::emr_index::EmrIndexDocument>, String> {
+        emr_store::load_emr_index(&self.conn, case_id)
+    }
+
+    pub fn search_emr_spans(
+        &self,
+        case_id: &str,
+        query: &str,
+        pool: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<crate::clinical::emr_index::EmrSpanSearchHit>, String> {
+        emr_store::search_emr_spans(&self.conn, case_id, query, pool, limit)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_emr_span_pool(
+        &self,
+        case_id: &str,
+        source_id: &str,
+        span_id: &str,
+        pool: &str,
+        reason_code: &str,
+        reason_label: &str,
+        promoted_by: &str,
+    ) -> Result<(), String> {
+        emr_store::update_span_pool(
+            &self.conn,
+            case_id,
+            source_id,
+            span_id,
+            pool,
+            reason_code,
+            reason_label,
+            promoted_by,
+        )
     }
 
     fn insert_meddra_batch(tx: &rusqlite::Transaction<'_>, entries: &[MeddraLltEntry]) -> Result<usize, String> {

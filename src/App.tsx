@@ -26,7 +26,7 @@ import { PhiConfirmModal } from './components/PhiConfirmModal';
 import { PrismIntro, shouldPlayPrismIntro } from './components/PrismIntro';
 import { RightPanel } from './components/RightPanel';
 import { TopHeader } from './components/TopHeader';
-import { createBlankCase, DEFAULT_REPORT_CONFIG, SAMPLE_CASES } from './data/seedCases';
+import { createBlankCase, DEFAULT_REPORT_CONFIG } from './data/seedCases';
 
 import { appendChatQuote } from './utils/chatComposer';
 import { findJumpTargetElement } from './utils/jumpConnector';
@@ -37,6 +37,7 @@ import { useAppEffects } from './workspace/useAppEffects';
 import './styles/app.css';
 import './styles/chat.css';
 import './styles/a4.css';
+import './styles/emrFlip.css';
 import './styles/modals.css';
 import './styles/settings.css';
 import './styles/library.css';
@@ -68,12 +69,18 @@ import {
 import { buildTimelineFromCase } from './domain/timeline';
 import { applyPatientInfoSet } from './utils/patientInfo';
 import { buildCasePhiPreviewText, collectPatientNames, collectStructuredPhiTerms } from './utils/phiMask';
+import { useCasePhiSessionCleanup } from './workspace/useCasePhiSessionCleanup';
+import { buildRerunEditWithAnswersPrompt } from './workspace/editAnswerPrompt';
+import { isDiscardedBlankCase } from './workspace/caseBlank';
+import { useEmrRepullUi } from './workspace/useEmrRepullUi';
+import { applyEmrIndexStamp, stampForRawEmr } from './workspace/emrIndexSync';
+import { loadSampleCasesIntoCases } from './workspace/sampleCases';
+import { applyUndoDetailProposal } from './workspace/undoDetailProposal';
 import {
   applySafeAbbrText,
   parsePatientMetaFromText,
   rebuildCaseTexts,
 } from './utils/ruleEngine';
-
 export const App: React.FC = () => {
   const [view, setView] = useState<'home' | 'editor'>('home');
   const viewRef = useRef(view);
@@ -230,10 +237,12 @@ export const App: React.FC = () => {
   const {
     pendingPhiConfirm,
     requestPhiConfirmationIfNeeded,
+    prepareChatSession,
     callAiWithAdrJsonRetry,
     sendChatRequest,
     resolvePhiConfirmation,
   } = usePhiGate({ llmConfig, providerStatuses });
+  const { focusRequest, docVersion, openEmrSpan } = useEmrRepullUi({ caseId: curCase.id, showToast });
 
   const openUnifiedModal = (m: string, sub?: string) => {
     if (m === 'settings') {
@@ -278,6 +287,7 @@ export const App: React.FC = () => {
       });
     }
   };
+  useCasePhiSessionCleanup(curCase.id, view);
   const handleCreateNewDoc = () => {
     cancelReviewGate();
     invalidateEvidenceRequests();
@@ -393,11 +403,15 @@ export const App: React.FC = () => {
         pendingProposals: [],
         lastStep: 3,
       };
-      return {
+      const stampedSplit = {
         ...splitCase,
         severityRank: getDerivedSeverityRank(splitCase),
         timeline: buildTimelineFromCase(splitCase),
       };
+      return applyEmrIndexStamp(stampedSplit, stampForRawEmr(stampedSplit.id, stampedSplit.rawEmr, {
+        primaryDept: stampedSplit.dept,
+        referenceDate: stampedSplit.dateSort,
+      }));
     });
 
     prependCases(newCases, true);
@@ -415,32 +429,14 @@ export const App: React.FC = () => {
   const handleGoHome = () => {
     cancelReviewGate();
     invalidateEvidenceRequests();
-    const isDiscardedBlank = (c: AdrCase) =>
-      c.isBlank &&
-      !c.title.trim() &&
-      !c.detail.trim() &&
-      !c.opinion.trim() &&
-      !c.writingNotes?.length &&
-      c.meta.length === 0 &&
-      c.adrRows.length === 0 &&
-      c.suspectRows.length === 0;
-    discardCases(isDiscardedBlank);
+    discardCases(isDiscardedBlankCase);
     setView('home');
   };
 
   const loadSampleCases = () => {
-    const existing = new Set(cases.map((c) => c.id));
-    const samples = SAMPLE_CASES.filter((s) => !existing.has(s.id)).map((s) => rebuildCaseTexts(s, reportConfig, true));
-    const nextCases = [
-      ...samples,
-      ...cases.filter((c) => !(c.isBlank && !c.detail.trim() && !c.title.trim() && !c.writingNotes?.length)),
-    ];
-    replaceCasesLocal(nextCases.length ? nextCases : cases);
-    if (view === 'editor') {
-      const first = samples[0] || SAMPLE_CASES.find((s) => existing.has(s.id));
-      if (first) setCurCaseId(first.id);
-      setCurStep(3);
-    }
+    const { nextCases, openedId } = loadSampleCasesIntoCases({ cases, reportConfig });
+    replaceCasesLocal(nextCases);
+    if (view === 'editor') { if (openedId) setCurCaseId(openedId); setCurStep(3); }
     showToast('예시 사례 3건을 불러왔습니다.');
   };
 
@@ -478,6 +474,8 @@ export const App: React.FC = () => {
     updateCaseById,
     rewriteCasesLocal,
     evaluationWorkSeq,
+    policy,
+    writingSettings,
     trackBackgroundWork,
     applyCaseCausalityFromFacts,
     callAiWithAdrJsonRetry,
@@ -496,6 +494,8 @@ export const App: React.FC = () => {
     cancelReviewGate,
     cancelAllWork,
     resolveReviewGate,
+    reviewVerification,
+    applyReviewCausalityFix,
     pendingMascotWork,
     completedMascotLines,
     startMascotWork,
@@ -537,6 +537,7 @@ export const App: React.FC = () => {
     setReportScopedRules,
     callAiWithAdrJsonRetry,
     sendChatRequest,
+    prepareChatSession,
     requestPhiConfirmationIfNeeded,
     evaluationWorkSeq,
     trackBackgroundWork,
@@ -552,17 +553,7 @@ export const App: React.FC = () => {
   const { visibleWork: visibleMascotWork, activityLines, completedWork } = selectVisibleMascotWork(pendingMascotWork, completedMascotLines, activeThreadId, curCase.id);
 
   const handleUndoDetailProposal = (proposalId: string) => {
-    updateCurCase((p) => {
-      const target = (p.pendingProposals || []).find((x) => x.id === proposalId && x.kind === 'detail');
-      if (!target || !target.applied) return p;
-      return {
-        ...p,
-        detail: p.originalDetail !== undefined ? p.originalDetail : p.detail,
-        pendingProposals: (p.pendingProposals || []).map((x) =>
-          x.id === proposalId ? { ...x, applied: false } : x
-        ),
-      };
-    }, true);
+    updateCurCase((p) => applyUndoDetailProposal(p, proposalId) ?? p, true);
     showToast('본문 정리 제안을 원문으로 되돌렸습니다.');
   };
 
@@ -631,16 +622,7 @@ export const App: React.FC = () => {
     const snap = getCaseById(curCase.id) || curCase;
     const sourceText = snap.detail.trim() || snap.rawEmr.trim();
     if (!sourceText) return;
-    const resolved = (snap.editQuestionItems || []).filter((q) => q.resolved && q.selectedOption?.trim());
-    const confirmedBlock = resolved.length ? JSON.stringify(resolved.map(q => ({ question: q.question, answer: q.selectedOption, selectedOptions: q.selectedOptions, answerSource: q.answerSource, supplementalQuote: q.supplementalQuote }))) : '';
-    const promptText = [
-      '다음 내용과 사용자 답변을 바탕으로 첨삭과 구조화 제안을 작성하세요. 답변의 사실, 추측, 사용자의 후속 지시를 구분하고 지시는 따르되 추측이나 지시를 근거로 확정 사실을 만들지 마세요. 원문 근거와 답변 출처도 구분하세요.',
-      confirmedBlock ? `[사용자 확인 완료]\n${confirmedBlock}` : '',
-      `[현재 상세내용]\n${sourceText}`,
-    ]
-      .filter(Boolean)
-      .join('\n\n');
-    void runEditProofread(promptText);
+    void runEditProofread(buildRerunEditWithAnswersPrompt(snap));
   };
 
   const completeOnboarding = (skipped: boolean) => {
@@ -892,6 +874,7 @@ export const App: React.FC = () => {
           onRetryLiterature={handleRetryFailedLiterature}
           onApplyProposalCard={handleApplyProposalCard}
           onUndoChatAction={handleUndoChatProposal}
+          onOpenSpan={openEmrSpan}
           onCopyText={(copyText) => {
             void navigator.clipboard?.writeText(copyText).then(
               () => showToast('응답을 복사했습니다.'),
@@ -938,8 +921,12 @@ export const App: React.FC = () => {
             const current = getCaseById(curCase.id);
             if (!current || curCaseIdRef.current !== current.id || (current.originalDetail ?? current.detail) !== body) return false;
             createCheckpoint(current.id, 'ai_large_write', 'AI 본문 초안 적용 전');
+            const preservedRaw = current.rawEmr.trim() ? current.rawEmr : current.detail.trim() ? current.detail : current.originalDetail ?? '';
+            const stamp = stampForRawEmr(current.id, preservedRaw, { primaryDept: current.dept, referenceDate: current.dateSort });
             updateCaseById(current.id, (item) => (
-              (item.originalDetail ?? item.detail) === body ? applyWritingDraftWithClarifications(item, draft) : item
+              (item.originalDetail ?? item.detail) === body
+                ? applyEmrIndexStamp(applyWritingDraftWithClarifications(item, draft), stamp)
+                : item
             ), true);
             return true;
           }}
@@ -993,6 +980,10 @@ export const App: React.FC = () => {
           }}
           litBusy={litBusy}
           onFetchLiveLiterature={() => { void handleFetchLiveLiterature(curCase); }}
+          onOpenSpan={openEmrSpan}
+          focusSpanId={focusRequest?.spanId ?? null}
+          focusSpanNonce={focusRequest?.nonce}
+          emrDocVersion={docVersion}
           onCopyText={(txt, msg) => {
             navigator.clipboard?.writeText(txt).catch(() => {});
             showToast(msg);
@@ -1020,6 +1011,10 @@ export const App: React.FC = () => {
           )}
           policy={policy}
           onChangePolicy={(p) => { void handleChangePolicy(p); }}
+          writingSettings={writingSettings}
+          reviewVerification={reviewVerification}
+          onApplyReviewCausalityFix={applyReviewCausalityFix}
+          onOpenSpan={openEmrSpan}
           evaluationProfiles={reportConfig.evaluationProfiles}
           activeEvaluationProfileId={reportConfig.activeEvaluationProfileId}
           onSelectEvaluationProfile={(profileId) => { void handleSelectEvaluationProfile(profileId); }}
@@ -1346,6 +1341,8 @@ export const App: React.FC = () => {
         onExtractRulesFromLongText={handleExtractRulesFromLongText}
         reportConfig={reportConfig}
         setReportConfig={updateReportConfig}
+        writingSettings={writingSettings}
+        caseRules={reportScopedRulesByCase[curCase.id] ?? []}
         llmConfig={llmConfig}
         setLlmConfig={updateLlmConfig}
         onToggleEnabledProvider={toggleEnabledProvider}
@@ -1395,6 +1392,7 @@ export const App: React.FC = () => {
         <PhiConfirmModal
           key={pendingPhiConfirm.requestId ?? 'confirm'}
           mode="confirm"
+          caseId={pendingPhiConfirm.caseId}
           actionLabel={pendingPhiConfirm.actionLabel}
           providerLabel={pendingPhiConfirm.providerLabel}
           text={pendingPhiConfirm.text}
@@ -1417,6 +1415,7 @@ export const App: React.FC = () => {
       {!pendingPhiConfirm && phiPreviewOpen && (
         <PhiConfirmModal
           mode="preview"
+          caseId={curCase.id}
           text={buildCasePhiPreviewText(curCase)}
           patientNames={collectPatientNames(curCase, '')}
           structuredMaskTerms={collectStructuredPhiTerms(curCase)}

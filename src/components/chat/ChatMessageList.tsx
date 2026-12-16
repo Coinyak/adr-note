@@ -8,6 +8,7 @@ import type {
 } from '../../types/adr';
 import { safeMedicalSourceUrl } from '../../utils/medicalSources';
 import { ChatMarkdown } from '../ChatMarkdown';
+import { EmrRepullHitList } from '../emr/EmrRepullHitList';
 import { editableMessageContent } from './editableMessage';
 
 interface ChatChoiceCardProps {
@@ -121,6 +122,7 @@ interface ChatMessageListProps {
   onApplyProposalCard?: (messageId: string, card: ChatProposalCardItem) => void;
   onUndoChatAction?: (messageId: string) => void;
   onCopyText?: (text: string) => void;
+  onOpenSpan?: (spanId: string) => void;
   onOpenRules: () => void;
   beginEditing: (message: ChatMessage) => void;
 }
@@ -128,7 +130,7 @@ interface ChatMessageListProps {
 export const ChatMessageList: React.FC<ChatMessageListProps> = ({
   messages, messagesRef, expandedMessages, setExpandedMessages, editingMessageId,
   onResolveChoice, onJumpToField, onRetryLiterature, onApplyProposalCard, onUndoChatAction,
-  onCopyText, onOpenRules, beginEditing,
+  onCopyText, onOpenSpan, onOpenRules, beginEditing,
 }) => (
       <div className="chat-messages" ref={messagesRef}>
         {messages.map((m) => {
@@ -191,6 +193,9 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
                     )}
                     <pre>{m.contextSnapshot}</pre>
                   </details>
+                )}
+                {m.sender === 'ai' && m.emrRepullHits && m.emrRepullHits.length > 0 && (
+                  <EmrRepullHitList hits={m.emrRepullHits} onOpenSpan={onOpenSpan} />
                 )}
                 {m.choicePrompt && (
                   <ChatChoiceCard messageId={m.id} prompt={m.choicePrompt} onResolve={onResolveChoice} />

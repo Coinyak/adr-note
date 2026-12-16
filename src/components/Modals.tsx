@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { type AppUpdateInfo } from '../services/tauri/settings';
 import { type MeddraStatus } from '../services/tauri/meddra';
-import type { AdrCase, DeskTheme, EvalTab, LlmConfig, PathBCase, PolicyMode, ProviderStatus, ReportConfig, UiSettings, UserRefItem } from '../types/adr';
+import type { AdrCase, DeskTheme, EvalTab, LlmConfig, PathBCase, PolicyMode, ProviderStatus, ReportConfig, UiSettings, UserRefItem, WritingSettings } from '../types/adr';
 
 import type { LongTextRuleExtractionResult } from '../utils/ruleSuggestion';
 import type { SettingsMode, SettingsTab, EvaluationProfileDraft } from './modals/SettingsModal';
@@ -37,6 +37,8 @@ export interface ModalsProps {
   }) => Promise<LongTextRuleExtractionResult & { error?: string }>;
   reportConfig: ReportConfig;
   setReportConfig: (next: ReportConfig) => void;
+  writingSettings?: WritingSettings;
+  caseRules?: readonly string[];
   llmConfig: LlmConfig;
   setLlmConfig: (next: LlmConfig) => void;
   onToggleEnabledProvider?: (id: string, enable: boolean) => Promise<void> | void;

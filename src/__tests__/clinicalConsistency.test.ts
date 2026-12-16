@@ -45,10 +45,10 @@ describe('임상 판정 일관성 가드', () => {
     expect(deriveClinicalFactsForPair(c, c.adrRows[0], c.suspectRows[0]).objectiveEvidence).toBe(false);
     const localEval = evaluateFactsLocalFallback(facts!, 'clinical', c);
     expect(localEval.who).toBe('Unassessable (평가불가)');
-    expect(localEval.kor).toBe('평가불가 (정보 부족)');
-    expect(localEval.naranjo).toBe('평가불가 (정보 부족)');
-    expect(localEval.naranjo).not.toContain('Possible');
-    expect(localEval.naranjo).not.toContain('0점');
+    expect(localEval.temporalState).toBe('missing_unverifiable');
+    expect(localEval.dataSufficiency).toBe('insufficient');
+    expect(localEval.kor).toBe('0점 (Unlikely)');
+    expect(localEval.naranjo).toBe('0점 (Doubtful)');
 
     // 실제 부정 근거(투여 전 발현 등)는 정보 부족이 아니라 낮은 인과성 점수로 계산한다.
     const negativeEval = evaluateFactsLocalFallback(
@@ -121,7 +121,7 @@ describe('임상 판정 일관성 가드', () => {
     expect(kept).toContain('[중대한 이상사례]');
   });
 
-  test('본문의 해소·회복 단서를 리뷰 프롬프트의 사전 확인 사실에 전달한다', () => {
+  test('리뷰 프롬프트는 사전 규칙 앵커링 없이 원문과 공식 문헌으로 자유 추론하게 한다', () => {
     const detail = '합성약 D 복용 후 두드러기가 발생하였으나 10:45경 증상이 해소되었다.';
     expect(hasExplicitRecoveryEvidence(detail)).toBe(true);
     const prompt = buildReportSystemPrompt({
@@ -135,7 +135,10 @@ describe('임상 판정 일관성 가드', () => {
         adrRows: [{ term: '두드러기', meddra: '', startDate: '2026-11-01', endDate: '', timeNote: '', outcome: '', sae: '비중대', action: '' }],
       }),
     });
-    expect(prompt).toContain('본문·표의 회복 단서: 있음');
+    expect(prompt).not.toContain('이 값과 반대로 서술하지 말 것');
+    expect(prompt).not.toContain('[규칙 엔진 사전 확인');
+    expect(prompt).not.toContain('[사전 계산된 시간관계');
+    expect(prompt).toContain('두드러기');
     expect(prompt).toContain('본문이 비어 있다고 서술하지 말고');
   });
 
@@ -324,7 +327,7 @@ describe('임상 판정 일관성 가드', () => {
     expect(result.warnings.join(' ')).toContain('쌍별 인과성 등급이 서로 달라');
   });
 
-  test('시간적 선후관계가 없고 중단 후 호전만 확인되면 TS와 Rust 모두 세 척도를 평가불가로 맞춘다', () => {
+  test('시간적 선후관계가 없어도 한국형·Naranjo 공식 0점 합산 점수를 보존하고 자료 충분도를 분리한다', () => {
     const base = {
       temporalOk: null as boolean | null,
       dechallengeImproved: true as boolean | null,
@@ -346,10 +349,10 @@ describe('임상 판정 일관성 가드', () => {
     };
     const result = evaluateFactsLocalFallback(base, 'clinical');
     expect(result.who).toBe('Unassessable (평가불가)');
-    expect(result.kor).toBe('평가불가 (정보 부족)');
-    expect(result.naranjo).toBe('평가불가 (정보 부족)');
-    expect(result.kor).not.toContain('3점');
-    expect(result.naranjo).not.toContain('1점');
+    expect(result.temporalState).toBe('missing_unverifiable');
+    expect(result.dataSufficiency).toBe('insufficient');
+    expect(result.kor).toBe('3점 (Possible)');
+    expect(result.naranjo).toBe('1점 (Possible)');
   });
 
   test('평가 불가 쌍에서도 AI 상향 등급은 규칙 등급을 유지한 채 불일치로 표시한다', async () => {

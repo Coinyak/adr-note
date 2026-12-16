@@ -1,21 +1,20 @@
 import { useRef, useState } from 'react';
 
 import { sendLlmChatSafe } from '../services/tauri/ai';
-import { type PersistedSettings } from '../services/tauri/settings';
 import type {
-  AdrCase,
   EvaluationProfile,
-  LlmConfig,
   PolicyMode,
-  ProviderStatus,
   ReportConfig,
-  StructuredPhiTerm,
   StyleRuleScope,
 } from '../types/adr';
+import type { UseOpinionStyleRulesOptions } from './opinionStyleRulesTypes';
+export type { UseOpinionStyleRulesOptions } from './opinionStyleRulesTypes';
 import { parseAdrUpdateResponse } from '../domain/adrUpdate';
 import {
   applyDeterministicOpinionStyle,
+  buildBlockedOpinionStylePreview,
   buildOpinionStyleSystemPrompt,
+  getOpinionStyleRuleBlockReason,
   validateStyleOnlyRewrite,
   type OpinionStylePreviewResult,
   type StyleInvarianceCheck,
@@ -39,7 +38,6 @@ import {
 import { rebuildCaseTexts } from '../utils/ruleEngine';
 import { evaluationSnapshot, evaluationSnapshotMatches, rebuildCaseWithRuleHistory } from './evaluationHistory';
 import { stageReasoningEffort } from '../utils/stageEffort';
-import type { PhiConfirmationRequest, PhiDecision } from './usePhiGate';
 
 type LiveChatResult = Awaited<ReturnType<typeof sendLlmChatSafe>>;
 type ParsedAdrUpdate = ReturnType<typeof parseAdrUpdateResponse>;
@@ -73,42 +71,6 @@ export interface StyleRuleUndo {
   prevActiveCriteria?: string;
 }
 
-export interface UseOpinionStyleRulesOptions {
-  reportConfig: ReportConfig;
-  setPolicy: (policy: PolicyMode) => void;
-  setReportConfig: (config: ReportConfig) => void;
-  latestSettingsRef: { current: PersistedSettings };
-  persistSettings: (patch?: Partial<PersistedSettings>) => void;
-  curCase: AdrCase;
-  getCaseById: (id: string) => AdrCase | undefined;
-  updateCaseById: (targetId: string, updater: (prev: AdrCase) => AdrCase, pushUndo?: boolean) => void;
-  rewriteCasesLocal: (rewrite: (item: AdrCase) => AdrCase) => void;
-  evaluationWorkSeq: { current: number };
-  trackBackgroundWork: <T>(work: () => Promise<T>) => Promise<T>;
-  applyCaseCausalityFromFacts: (
-    targetCase: AdrCase,
-    targetPolicy: PolicyMode,
-    extraPatch?: Partial<AdrCase>,
-    opts?: { recomputePairs?: boolean; onProgress?: (message: string) => void },
-  ) => Promise<AdrCase>;
-  callAiWithAdrJsonRetry: (opts: {
-    actionLabel?: string;
-    systemPrompt: string;
-    userPrompt: string;
-    patientNames: string[];
-    imagesBase64?: string[];
-    structuredMaskTerms?: StructuredPhiTerm[];
-    proofread?: boolean;
-    signal?: AbortSignal;
-    onProgress?: (message: string) => void;
-    injectStreamReviewBrief: boolean;
-  }) => Promise<AdrJsonRetryResult>;
-  requestPhiConfirmationIfNeeded: (opts: PhiConfirmationRequest) => Promise<PhiDecision>;
-  llmConfig: LlmConfig;
-  providerStatuses: ProviderStatus[];
-  showToast: (message: string) => void;
-}
-
 /**
  * Owns evaluation-profile commands, per-report rules, and opinion-style preview/apply/undo.
  * Policy and report config state stay in App so every mutation keeps using persistSettings.
@@ -124,6 +86,8 @@ export function useOpinionStyleRules({
   updateCaseById,
   rewriteCasesLocal,
   evaluationWorkSeq,
+  policy,
+  writingSettings,
   trackBackgroundWork,
   applyCaseCausalityFromFacts,
   callAiWithAdrJsonRetry,
@@ -196,6 +160,7 @@ export function useOpinionStyleRules({
       return rebuildCaseWithRuleHistory({
         current, nextCase, reportConfig: nextConfig,
         caseRules: reportScopedRulesRef.current[targetId] ?? [], policy: draft.policy,
+        writingSettings,
       });
     });
   };
@@ -258,6 +223,7 @@ export function useOpinionStyleRules({
       return rebuildCaseWithRuleHistory({
         current, nextCase, reportConfig: commitConfig,
         caseRules: reportScopedRulesRef.current[targetId] ?? [], policy: p,
+        writingSettings,
       });
     });
   };
@@ -269,6 +235,17 @@ export function useOpinionStyleRules({
   ): Promise<OpinionStylePreviewResult> => {
     const snap = getCaseById(curCase.id) || curCase;
     const cleanBase = baseOpinion.trim();
+    const latestConfig = latestSettingsRef.current.reportConfig ?? reportConfig;
+    const patientNames = collectPatientNames(snap, `${cleanBase}\n${ruleText}`);
+    const ruleBlockReason = getOpinionStyleRuleBlockReason({
+      reportConfig: latestConfig,
+      reportRules: reportScopedRulesRef.current[snap.id] ?? [],
+      ruleText,
+      policy,
+      writingSettings,
+      patientNames,
+    });
+    if (ruleBlockReason) return buildBlockedOpinionStylePreview(cleanBase, ruleBlockReason);
     const local = applyDeterministicOpinionStyle(cleanBase, ruleText);
     if (!local.needsAi || !cleanBase) {
       return {
@@ -287,20 +264,23 @@ export function useOpinionStyleRules({
 
     setOpinionStyleBusy(true);
     try {
-      const latestConfig = latestSettingsRef.current.reportConfig ?? reportConfig;
       const sys = buildOpinionStyleSystemPrompt({
         curCase: snap,
         baseOpinion: cleanBase,
         ruleText,
         reportConfig: latestConfig,
         reportRules: reportScopedRulesRef.current[snap.id] ?? [],
+        policy,
+        writingSettings,
+        patientNames,
       });
       const userPrompt = `원본 검토의견의 사실·약물별 등급·미상 표현을 유지한 채 다음 표현 규칙만 적용해 주세요.\n- ${ruleText.trim()}`;
       const { live, parsed } = await callAiWithAdrJsonRetry({
         actionLabel: '표현 다듬기',
+        caseId: snap.id,
         systemPrompt: sys,
         userPrompt,
-        patientNames: collectPatientNames(snap, `${cleanBase}\n${ruleText}`),
+        patientNames,
         structuredMaskTerms: collectStructuredPhiTerms(snap),
         injectStreamReviewBrief: false,
       });
@@ -377,6 +357,7 @@ export function useOpinionStyleRules({
         llmConfig,
         requestPhiConfirmation: requestPhiConfirmationIfNeeded,
         actionLabel: '규칙 후보 AI 제안',
+        caseId: snap.id,
         patientNames,
         structuredMaskTerms,
         seed: approvedRecipient.provider
@@ -464,6 +445,7 @@ export function useOpinionStyleRules({
         llmConfig,
         requestPhiConfirmation: requestPhiConfirmationIfNeeded,
         actionLabel: '긴 글 규칙 후보 추출',
+        caseId: snap.id,
         patientNames,
         structuredMaskTerms,
         signal: params.signal,

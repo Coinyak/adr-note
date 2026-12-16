@@ -162,7 +162,7 @@ test('A4 쓰기 설정은 AI 작성에만 쓰이며 초안을 확인한 뒤 본�
       expect(request.systemPrompt).toContain('경과 확인 여부를 명시합니다.');
       expect(request.systemPrompt).toContain('문단형');
       expect(request.systemPrompt).toContain('짧게');
-      expect(request.systemPrompt).not.toContain('합성 평가 기준 표지');
+      expect(request.systemPrompt).toContain('합성 평가 기준 표지');
       expect(request.userPrompt).toContain(source);
       expect(request.userPrompt).toContain(memo);
 

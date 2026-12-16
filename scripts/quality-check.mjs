@@ -233,6 +233,7 @@ test('timer guard blocks direct scheduling and enforces the per-file ratchet', (
     'src/workspace/useTransientValue.ts',
     'src/workspace/useElapsedSeconds.ts',
     'src/workspace/useAnimationFrame.ts',
+    'src/workspace/useA4DetailCommit.ts',
   ]) {
     assert.deepEqual(checkTimers(file, 'setTimeout(() => {}, 1);'), [], file);
   }

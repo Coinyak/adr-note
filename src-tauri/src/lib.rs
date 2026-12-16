@@ -1,6 +1,7 @@
 mod app_update;
 pub mod clinical;
 pub mod commands;
+mod emr_commands;
 pub mod lit;
 pub mod llm;
 pub mod mcp;
@@ -49,7 +50,7 @@ pub fn run() {
             commands::get_meddra_status_cmd,
             commands::fetch_literature_cmd,
             commands::audit_citations_cmd,
-            commands::preview_phi_mask_cmd,
+            emr_commands::preview_phi_mask_cmd,
             commands::detect_providers_cmd,
             commands::login_codex_cmd,
             commands::save_secret_cmd,
@@ -70,6 +71,11 @@ pub fn run() {
             commands::save_settings_cmd,
             commands::read_settings_cmd,
             commands::register_mcp_client_cmd,
+            emr_commands::clear_phi_session_cmd,
+            emr_commands::index_emr_cmd,
+            emr_commands::get_emr_index_cmd,
+            emr_commands::search_emr_spans_cmd,
+            emr_commands::update_emr_span_pool_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

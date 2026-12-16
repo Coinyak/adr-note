@@ -4,12 +4,14 @@ import { KAERS_DRUG_ACTIONS, kpicUrl } from '../../constants/kaers';
 import { formatDateInputValue, formatMeddraKoCode } from '../../utils/ruleEngine';
 import { isEndBeforeStart, isPlaceholderText, isValidDrugDate, isYearlessPartialDate } from '../../domain/adrUpdate';
 import { WrappedCellInput, WrappedCellSelect } from './A4Inputs';
+import { SpanEvidenceChip } from '../emr/SpanEvidenceChip';
 interface A4ConcomTableProps {
   curCase: AdrCase;
   onUpdateCase: (updater: (prev: AdrCase) => AdrCase, pushUndo?: boolean) => void;
+  onOpenSpan?: (spanId: string) => void;
 }
 
-export const A4ConcomTable: React.FC<A4ConcomTableProps> = ({ curCase, onUpdateCase }) => (
+export const A4ConcomTable: React.FC<A4ConcomTableProps> = ({ curCase, onUpdateCase, onOpenSpan }) => (
           <div className="a4-sec a4-sec-kaers" data-asec="concom">
             <div className="a4-sec-head">
               <div className="a4-sec-title">6. 병용의약품</div>
@@ -81,6 +83,13 @@ export const A4ConcomTable: React.FC<A4ConcomTableProps> = ({ curCase, onUpdateC
                             <a className="drug-kpic-link" href={kpicUrl(kpicTarget)} target="_blank" rel="noopener noreferrer">
                               약학정보원 ↗
                             </a>
+                          )}
+                          {r.evidenceSpans && r.evidenceSpans.length > 0 && (
+                            <div className="span-evidence-list">
+                              {r.evidenceSpans.map((ref, refIdx) => (
+                                <SpanEvidenceChip key={`${ref.spanId}-${refIdx}`} spanId={ref.spanId} quote={ref.quote} onClick={onOpenSpan} />
+                              ))}
+                            </div>
                           )}
                         </td>
                         <td data-label="용량">

@@ -54,6 +54,7 @@ interface ChatPaneProps {
   onApplyProposalCard?: (messageId: string, card: ChatProposalCardItem) => void;
   onUndoChatAction?: (messageId: string) => void;
   onCopyText?: (text: string) => void;
+  onOpenSpan?: (spanId: string) => void;
   onNewThread: () => void;
   onSelectThread: (id: string) => void;
   onDeleteThread: (id: string) => void;
@@ -102,6 +103,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   onApplyProposalCard,
   onUndoChatAction,
   onCopyText,
+  onOpenSpan,
   onNewThread,
   onSelectThread,
   onDeleteThread,
@@ -315,6 +317,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         onApplyProposalCard={onApplyProposalCard}
         onUndoChatAction={onUndoChatAction}
         onCopyText={onCopyText}
+        onOpenSpan={onOpenSpan}
         onOpenRules={onOpenRules}
         beginEditing={beginEditing}
       />

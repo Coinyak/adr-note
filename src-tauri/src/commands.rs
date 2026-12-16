@@ -8,8 +8,8 @@ use crate::lit::{
     MfdsApiCheckItem,
 };
 use crate::llm::{
-    detect_providers_with_options, load_secret, send_llm_chat, store_secret, LlmChatRequest, LlmChatResponse,
-    LlmConfig, ProviderStatus,
+    detect_providers_with_options, load_secret, send_llm_chat_with_session,
+    store_secret, LlmChatRequest, LlmChatResponse, LlmConfig, ProviderStatus,
 };
 use crate::mcp::{register_client_mcp, McpRegisterResult};
 use crate::storage::{AdrStorage, MeddraStatus};
@@ -21,6 +21,7 @@ use tauri::{ipc::JavaScriptChannelId, State, Webview};
 pub struct AppState {
     pub workspace_root: Mutex<PathBuf>,
     pub llm_cancellations: Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
+    pub phi_sessions: Mutex<crate::clinical::phi_session::PhiSessionStore>,
 }
 
 const ALLOWED_SECRETS: &[&str] = &[
@@ -74,6 +75,7 @@ impl Default for AppState {
         Self {
             workspace_root: Mutex::new(workspace),
             llm_cancellations: Mutex::new(HashMap::new()),
+            phi_sessions: Mutex::new(crate::clinical::phi_session::PhiSessionStore::default()),
         }
     }
 }
@@ -121,7 +123,9 @@ pub fn save_case_cmd(
 pub fn delete_case_cmd(state: State<AppState>, id: String) -> Result<(), String> {
     let root = lock_workspace(&state)?;
     let store = AdrStorage::open(&root)?;
-    store.delete_case(&id)
+    store.delete_case(&id)?;
+    state.phi_sessions.lock().map(|mut store| { store.remove(&id); }).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -318,18 +322,6 @@ pub async fn audit_citations_cmd(
 }
 
 #[tauri::command]
-pub fn preview_phi_mask_cmd(
-    text: String,
-    patient_names: Vec<String>,
-    extra_terms: Vec<String>,
-    structured_terms: Vec<crate::clinical::phi::StructuredPhiTerm>,
-) -> crate::clinical::phi::PhiMaskResult {
-    let names_ref: Vec<&str> = patient_names.iter().map(String::as_str).collect();
-    let extra_ref: Vec<&str> = extra_terms.iter().map(String::as_str).collect();
-    crate::clinical::phi::mask_phi_with_terms(&text, &names_ref, &extra_ref, &structured_terms)
-}
-
-#[tauri::command]
 pub async fn detect_providers_cmd(config: LlmConfig, probe_cli_models: Option<bool>) -> Vec<ProviderStatus> {
     detect_providers_with_options(&config, probe_cli_models.unwrap_or(true)).await
 }
@@ -387,14 +379,18 @@ pub async fn send_llm_chat_cmd(
     progress: Option<JavaScriptChannelId>,
 ) -> Result<LlmChatResponse, String> {
     let progress = progress.map(|id| id.channel_on(webview));
-    let Some(id) = work_id else { return send_llm_chat(request, progress).await; };
+    let phi_session = crate::clinical::phi_session::session_for_case(
+        &state.phi_sessions,
+        request.case_id.as_deref(),
+    );
+    let Some(id) = work_id else { return send_llm_chat_with_session(request, progress, phi_session).await; };
     let mut cancelled = state.llm_cancellations.lock().map_err(|e| e.to_string())?
         .get(&id).ok_or("작업이 종료되었습니다.")?.subscribe();
     if *cancelled.borrow() { return Err("사용자가 작업을 중단했습니다.".into()); }
     tokio::select! {
         biased;
         _ = cancelled.changed() => Err("사용자가 작업을 중단했습니다.".into()),
-        result = send_llm_chat(request, progress) => result,
+        result = send_llm_chat_with_session(request, progress, phi_session) => result,
     }
 }
 

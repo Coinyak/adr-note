@@ -1,20 +1,23 @@
-import type { PolicyMode, ReportConfig } from '../../types/adr';
+import type { PolicyMode, ReportConfig, WritingSettings } from '../../types/adr';
 import { analyzeRuleApplicationPlan, RULE_SCOPE_LABELS } from '../../utils/ruleApplication';
 
 export function RuleApplicationSection({
   reportConfig,
   reportScopedRules,
   policy,
+  writingSettings,
 }: {
   reportConfig?: ReportConfig;
   reportScopedRules: readonly string[];
   policy: PolicyMode;
+  writingSettings?: WritingSettings;
 }) {
   if (!reportConfig) return null;
   const rulePlan = analyzeRuleApplicationPlan({
     reportConfig,
     caseRules: reportScopedRules,
     policy,
+    writingSettings,
   });
   return (
               <section className="card rule-application-card phase4-review-card" role="region" aria-label="사용자 규칙 적용 결과">
@@ -23,7 +26,7 @@ export function RuleApplicationSection({
                   <span className="rule-badge-pill">적용 {rulePlan.applied.length} · 미적용 {rulePlan.notApplied.length}</span>
                 </div>
                 <p className="rule-priority-line">
-                  임상 사실 보존 &gt; 안전성/규칙 엔진 &gt; 문서별 규칙 &gt; 공통 스타일 규칙
+                  {rulePlan.priority.map((scope) => RULE_SCOPE_LABELS[scope]).join(' > ')}
                 </p>
                 <details className="rule-status-details" open={rulePlan.conflicts.length > 0}>
                   <summary>적용한 규칙</summary>

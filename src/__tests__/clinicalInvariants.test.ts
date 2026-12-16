@@ -147,8 +147,9 @@ describe('clinicalInvariants P0 guardrails', () => {
       pathBCases: [],
       curCase,
     });
-    expect(prompt).toContain('[사전 계산된 시간관계 — 임의 역전 금지]');
-    expect(prompt).toContain('+3일');
+    expect(prompt).not.toContain('[사전 계산된 시간관계 — 임의 역전 금지]');
+    expect(prompt).not.toContain('이 값과 반대로 서술하지 말 것');
+    expect(prompt).toContain('두통');
   });
 
   it('does not treat dates, blood pressure, or VAS ratios as compound strengths', () => {

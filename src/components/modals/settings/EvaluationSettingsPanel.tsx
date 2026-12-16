@@ -1,7 +1,7 @@
 import React from 'react';
 import { CTCAE_MEDDRA_VERSION, CTCAE_VERSION_LABEL } from '../../../constants/ctcaeGuideline';
 import { QUICK_RULE_CHIPS } from '../../../constants/kaers';
-import type { AdrCase, PolicyMode, ReportConfig } from '../../../types/adr';
+import type { AdrCase, PolicyMode, ReportConfig, WritingSettings } from '../../../types/adr';
 import {
   getActiveEvaluationProfile,
   getEvaluationSelectionValue,
@@ -215,23 +215,16 @@ function LongTextRuleSection({ state }: { state: EvaluationSettingsState }) {
 }
 
 interface EvaluationSettingsPanelProps {
-  state: EvaluationSettingsState;
-  curCase?: AdrCase;
-  policy: PolicyMode;
+  state: EvaluationSettingsState; curCase?: AdrCase; policy: PolicyMode;
   onChangePolicy: (policy: PolicyMode) => void;
   onApplyEvaluationConfig?: (draft: EvaluationProfileDraft) => void;
-  reportConfig: ReportConfig;
-  setReportConfig: (next: ReportConfig) => void;
+  reportConfig: ReportConfig; setReportConfig: (next: ReportConfig) => void;
+  writingSettings?: WritingSettings; caseRules?: readonly string[];
   onToast: (message: string) => void;
 }
 
 export const EvaluationSettingsPanel: React.FC<EvaluationSettingsPanelProps> = ({
-  state,
-  policy,
-  onChangePolicy,
-  reportConfig,
-  setReportConfig,
-  onToast,
+  state, policy, onChangePolicy, reportConfig, setReportConfig, onToast, writingSettings, caseRules,
 }) => {
   const { evaluationProfiles } = state;
   const activeProfile = getActiveEvaluationProfile(evaluationProfiles, reportConfig.activeEvaluationProfileId);
@@ -279,7 +272,7 @@ export const EvaluationSettingsPanel: React.FC<EvaluationSettingsPanelProps> = (
         <p style={{ ...DESCRIPTION_STYLE, marginBottom: 8 }}>
           기본 방식은 인과성 판정 기준을, 세부 구성은 리뷰에서 사용할 도구와 검토의견을 정합니다.
         </p>
-        <RulePriorityBox reportConfig={reportConfig} policy={policy} />
+        <RulePriorityBox reportConfig={reportConfig} policy={policy} writingSettings={writingSettings} caseRules={caseRules} />
         <h4 style={{ color: 'var(--accent)', fontSize: 12, margin: '0 0 6px' }}>세부 구성</h4>
         <div className="cfg-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))' }}>
           <div className="cfg-box">

@@ -129,6 +129,7 @@ export async function sendLlmChatSafe(params: {
   imagesBase64: string[];
   allowCloudImages?: boolean;
   proofread?: boolean;
+  caseId?: string;
   injectStreamReviewBrief: boolean;
   effortHint?: string;
   signal?: AbortSignal;
@@ -361,6 +362,8 @@ export async function previewPhiMaskSafe(params: {
   patientNames: string[];
   extraTerms?: string[];
   structuredTerms?: StructuredPhiTerm[];
+  /** 이미 마스킹된 토큰 세션의 케이스 ID. 세션 토큰을 읽기 전용으로 반영한다. */
+  caseId?: string;
 }): Promise<PhiMaskResult> {
   const extraTerms = params.extraTerms ?? [];
   const structuredTerms = params.structuredTerms ?? [];
@@ -369,6 +372,7 @@ export async function previewPhiMaskSafe(params: {
   }
   try {
     return await tauriInvoke<PhiMaskResult>('preview_phi_mask_cmd', {
+      caseId: params.caseId ?? null,
       text: params.text,
       patientNames: params.patientNames,
       extraTerms,

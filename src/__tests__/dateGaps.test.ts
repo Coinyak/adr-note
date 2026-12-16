@@ -257,7 +257,7 @@ describe('date gap classification and questions', () => {
     expect(documentChanged.questions[0].status).toBe('reopened');
   });
 
-  test('asks about future dates and unique suspect/ADR start-order inversions without ambiguous pairs', () => {
+  test('asks about future dates and detects suspect/ADR start-order inversions across multiple pairs', () => {
     const future = makeCase();
     future.suspectRows[0] = suspectRow({ startDate: '2027-01-01' });
     future.adrRows[0] = adrRow({ startDate: '2027-01-02' });
@@ -274,9 +274,9 @@ describe('date gap classification and questions', () => {
       ...inverted,
       suspectRows: [...inverted.suspectRows, suspectRow({ drug: '합성약B', startDate: '2026-05-11', endDate: '2026-05-11' })],
     };
-    expect(
-      normalizeClarificationQuestions(deriveDateGapQuestions(ambiguous, '2026-12-05')).some((q) => q.key?.includes('order'))
-    ).toBe(false);
+    const ambiguousQuestions = normalizeClarificationQuestions(deriveDateGapQuestions(ambiguous, '2026-12-05')).filter((q) => q.key?.includes('order'));
+    expect(ambiguousQuestions.length).toBeGreaterThan(0);
+    expect(ambiguousQuestions.some((q) => q.targetDrug === '합성약B')).toBe(true);
   });
 
   test('merges derived date questions in proofreading and review completion', () => {

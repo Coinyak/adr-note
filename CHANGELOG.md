@@ -5,6 +5,55 @@
 
 ## [Unreleased]
 
+- 수정(실사용 결과 점검 후속 — 시간 선후관계 추출 · 쌍별 약물 매칭 · 일시 검증 · CTCAE 오탐 방어):
+  - `temporalFacts.ts`가 `처방받은 뒤`/`추가 후` 등 한국어 처방-발현 경과와 `adr.timeNote` 관찰 일자를 반영하되 시간 불명 부정 절을 제외해 `Conditional` 오판을 막고, 분해 리뷰 Step B 판정이 최종 평가와 같은 본문·문헌(`provisional`)을 사용하도록 통일했습니다.
+  - `pairEvaluation.ts`가 괄호 성분·제형 수식어가 포함된 약물명(`약물A (generic)` ↔ `약물A 10mg`)을 부분 문자열·용량 충돌 가드를 유지한 채 정확히 짝짓고, `buildStepAPrompt`/`buildParsedReview`가 다제 의심약·이상반응 쌍 연결(`causality.pairs`)을 전달해 행별 `미평가` 누락을 방지합니다.
+  - `dateValidation.ts`가 `YYYY-MM-DD HH:MM` 일시 형식을 약물/발현 일시로 유효 인정·비교하고(`isValidIsoDate`는 기존 `YYYY-MM-DD` 엄격 검사 유지), `severityInference.ts`는 과거력/`r/o` 문맥의 에피네프린·아나필락시스 언급으로 현 사안이 `CTCAE G4`로 오분류되지 않게 가드했으며, `longEmrPipeline.ts`는 Step C 검토의견에 누출된 `(S....)` 내부 스팬 ID를 제거합니다.
+
+- 수정(CodeRabbit 리뷰 후속 — 원문 보기 접근성 · 비동기 경합 · 검증·규칙 건전성 보강):
+  - A4 뒤집기에서 비활성 면을 `inert`로 Tab 탐색에서 제외하고 전환 시 해당 면으로 포커스를 옮기며, 원문 뒷면은 400개 초과 항목을 더 볼 수 있고 문서 전환 뒤 이전 큐레이션·재조회 완료가 새 문서 UI를 갱신하지 않게 했습니다. 검증 요약의 등급 충돌 항목은 약물과 이상반응을 함께 표시합니다.
+  - 보완 원문 스팬 매칭에 영문 단어 경계와 부정 약물 스팬 제외를 적용하고, 단문 리뷰 근거 복원이 보고서 파서와 같은 `adr-update` 블록을 선택하며 null 행·근거 항목을 검증하게 했습니다. 장문 파이프라인은 수리 후 V1 차단 행을 Step B 전에 제외하고, 보완 근거 추가 뒤 최종 V1을 재검증하며, 의견 합성 실패를 오류로 전달하고 사용자 리뷰 지시·문헌 조회 건너뛰기를 단계 프롬프트와 조회에 반영합니다.
+  - V5 불변식을 등급 범주 직접 비교·대체 원인 미상·검토의견 명시 등급까지 확장했고, V6는 정규화 인용 ID 일치, 불일치·미존재 감사 위반, MedDRA 부분 조회 실패 구분(미등록 오탐 방지)을 적용했습니다. 규칙 컴파일러는 겹치는 분량 범위·다른 대상 포함/제외 비교·금지 목록 분류·극단 분량 경계를 보정하고, 같은 목록에서 충돌한 상위 규칙이 하위 규칙을 제거하지 않게 하며 추가 지시가 있는 규칙은 가려짐으로 버리지 않습니다. 기본 슬롯은 명시적 사용자 지정 서식을 우선하고 활성 평가 도구만 안내합니다. 규칙 기본값 생성은 `ruleDefaults.ts`로 분리했습니다.
+  - 시간·중대성 추론의 부정 중단/호전 표현, 같은 월 부분 날짜 선후 미확정, 전언 기록 존재 시 시간 불확실 유지, 쌍별 문장 범위·라벨 약물 식별자 일치, 예정 G-CSF·발열 지속 시간 문맥, 비중대 행만 있는 SAE 비활성화와 의견 서식 보존을 적용했고, Step A는 활성 스팬 끝까지 전달하며 컴파일된 추출 범위와 본문 미추출 문헌 상태를 반영합니다. Rust Windows 테스트의 `cmd.exe` 호출에는 `/D`를 추가했습니다.
+
+- 검증(CodeRabbit 리뷰 후속, Windows 11 Enterprise x64 · Node.js 22.23.5):
+  - `node scripts/file-size-guard.mjs` 통과(430개 파일, `ruleCompiler.ts` 485줄·`ruleDefaults.ts` 신규 분리), `node scripts/check-docs.mjs` 통과, `VITEST_MAX_WORKERS=1 npm run verify -- frontend`(108개 파일 1,160건, 타입·린트·경계·파일 크기·빌드), `npm run verify -- rust`(Rust 175건 통과·기존 무시 6건, `causality_state_space` 5건 포함, Clippy `-D warnings`), `npm run verify -- ui`(Playwright 21건), `VITEST_MAX_WORKERS=1 npm run test:coverage`(108개 파일 1,160건, 문장 90.55%·분기 82.47%·함수 91.7%·줄 94.36%), `node --test scripts/quality-check.mjs`(40건), JetBrains MCP `lint_files` 오류 0건, `git diff --check`를 통과했습니다.
+
+- 개선(A4 원문 보기 3D 뒤집기 · 간결한 검증 UI · KrLaw 원리 결정론 검증):
+  - A4 앞면 위의 원문 풀 드로어를 제거하고, `rawEmr`이 있을 때만 상단 중앙 `[⇄ 원문 보기]` 버튼으로 세로축 3D 뒤집어 뒷면 `원문 · AI 반영 현황`을 엽니다. 빈 백지(`① 쓰기`)에서는 버튼을 숨기고, 뒷면은 원문 흐름 그대로 반영됨·확인 필요·제외됨을 자연어 사유와 검색·필터로 읽게 하며 항목별 편입/접기 버튼 대신 선택한 제외·확인 필요 항목에만 단일 보조 토글을 둡니다. 영문 내부 코드와 `[S....]` 표기를 UI에서 제거하고 표에는 인쇄에서 숨겨지는 작은 `원문` 링크만 남겼습니다.
+  - `VerificationSummaryCard`는 확인 사항이 없으면 렌더링하지 않고 자연어 1~2줄 요약과 1단계 상세만 표시하며 `공식 기준(규칙 확정)`과 `임상 판단 필요(AI 추정)`을 구분합니다. Re-pull은 `원문에서 추가로 확인한 내용 N건`과 원문 이동 링크로 간결화하고, 클릭 시 A4 뒷면의 해당 위치로 뒤집혀 스크롤합니다. `rawEmr` 표기 변형(조사·영문 병기 등)이 있는 단문(≤8K) 패스트패스 리뷰에서도 긍정 문맥 원문 스팬을 표 행에 결정론적으로 보완해 `원문` 링크가 누락되지 않게 했고, 문서 전환 시 이전 문서의 스팬 점프 요청을 초기화하며, 뒤집힌 뒷면의 상단 바를 스크롤에 고정했습니다.
+  - 인과성 시간 상태를 `effective_temporal_ok`/`effectiveTemporalOk` 기준으로 Rust·TS에서 통일하고 `causality_temporal.rs`의 도달 불가 분기를 제거했습니다. V5는 재투여 재발 미확인 Certain, Conditional 상태의 Possible 이상, Unassessable 불변식을 차단합니다. Rust 전수 테스트로 WHO-UMC 1,701·한국형 6,561·Naranjo 13,122 상태를 순회하고 대표 골든 벡터로 Rust↔TS 일치를 확인합니다.
+  - 사용자 규칙 건전성 검사로 같은 목록 내부 모순, 상위 슬롯에 완전히 가려진 `shadowedRules`, 극단적 분량 제한과 5개 이상 필수 검토의견 구성의 이행 불가 조합을 탐지하고 설정 화면 `RulePriorityBox`에만 조용한 인라인 안내를 표시합니다. V6 팩트 증명 커널은 허가사항·첨부문서 언급과 선조회 문헌 quote의 대상 이상반응·약물 근거를 대조(`words_ok`)하고, 로컬 MedDRA 사전이 있을 때 LLT 코드의 `currency=Y`를 검증(`refs_ok`)합니다. Windows 하위 프로세스에는 `AGY_CLI_DISABLE_AUTO_UPDATE=true`를 설정해 Antigravity CLI 자동 업데이트 워커가 별도 콘솔 창을 띄우지 않게 했습니다.
+- 검증(A4 원문 보기 · 검증 UI · KrLaw 결정론 검증, Windows 11 Enterprise x64 · Node.js 22.23.5):
+  - `node scripts/file-size-guard.mjs` 통과(A4Workspace 1133→1128줄, reviewAiCall 575→559줄로 축소, 신규 CSS·테스트 분리), `node scripts/check-docs.mjs` 통과, `VITEST_MAX_WORKERS=1 npm run verify -- frontend`(105개 파일 1,137건, 타입·린트·경계·파일 크기·빌드), `npm run verify -- rust`(Rust 175건 통과·기존 무시 6건, `causality_state_space` 5건·Antigravity 자동 업데이트 차단 테스트 포함, Clippy `-D warnings`), `npm run verify -- ui`(Playwright 21건), `VITEST_MAX_WORKERS=1 npm run test:coverage`(105개 파일 1,137건, 문장 90.40%·분기 82.58%·함수 91.49%·줄 94.29%), `node --test scripts/quality-check.mjs`(40건), `git diff --check b0db40b..HEAD`를 통과했습니다. JetBrains MCP `lint_files`·`get_file_problems` 오류 0건(기존 스타일 경고만 존재)입니다.
+- 수정(독립 코드 감사 후속 — PHI 세션 · EMR 인덱스 · 중립 리뷰 파이프라인 · 원문 복원 UI):
+  - `CasePhiSession::mask_text`를 단일 패스 토큰 치환으로 고쳐 패스 간 등장 순서 역전과 신규 엔티티에서도 가명 토큰이 충돌하지 않게 했고, 케이스 PHI 세션을 LRU 20개 상한 `PhiSessionStore`로 분리했습니다. `preview_phi_mask_cmd`는 기존 세션 토큰을 읽기 전용으로 반영하며, 프론트는 케이스 전환·새 문서·홈 복귀 시 `clearPhiSessionSafe`로 이전 세션을 정리합니다.
+  - EMR 태거의 불릿 부정·`이전` 시제·빈 MAR 토큰·`작성자` 서명 오탐을 Rust/TS에서 함께 수정하고, SQLite `emr_search`는 최신 `source_id`와 풀 필터를 SQL에 적용하며 Unicode 스니펫 경계를 클램핑합니다. `emr_spans.starts_doc` 마이그레이션과 UTF-16 오프셋으로 재로딩 후에도 PageIndex·오프셋을 보존하고, 식약처 매칭은 밀리그램/밀리리터 농도 표기를 복합제로 오분류하지 않습니다.
+  - `RuleCompiler`를 거치지 않던 평가 기준 프롬프트 주입을 제거하고 Step C의 `opinionParts`/`toolMention` 모순, 첨삭 `WritingSettings.format`, 의견 스타일 미리보기, 규칙 우선순위 UI·평가 이력을 일관되게 연결했습니다. 분해 리뷰는 `prepareChatSession`으로 PHI 승인을 1회만 받아 모든 단계·폴백이 공유하고, Step B는 기존 인덱스 큐레이션을 보존하며 `fetchEvidence`·`evaluateRules`를 실제로 호출합니다. Step C JSON의 `causality.who`로 V5 비교 카드를 생성하고 V4~V6 치명 오류 시 1회 Targeted Repair를 실행합니다. 단문 리뷰도 V1~V6를 실행하며, 장문·단문 모두 우측 `교차검증 결과` 카드에 위반(V1 차단 행 포함)·비교 카드·What-If·질문·Re-pull 스팬을 표시합니다.
+  - 혼합 다중 쌍에서도 검토의견 등급 불일치를 경고와 선택 적용(`평가표 등급으로 검토의견 동기화`)으로 노출하고 `Conditional (평가곤란)` 표기를 통일했습니다. A4 `① 쓰기`의 `rawEmr`는 AI 요약·정리본 적용 전까지 최신 입력을 추적하고 디바운스 인덱싱한 뒤 적용 시점부터 잠그며, 채팅 write·`.txt` 첨부·`adopt_emr_write`·보고서 분리 문서도 `rawEmr`와 인덱스를 연동합니다. 원문 풀 드로어는 `rawText` 변경 시 재인덱싱하고 표·채팅·리뷰 `[S....]` 스팬 칩에서 해당 스팬으로 열어 스크롤·하이라이트하며, Re-pull 스팬의 `[보고서에 편입]`은 SQLite·드로어 상태를 갱신합니다.
+- 검증(감사 후속, Windows 11 Enterprise x64 · Node.js 22.23.5):
+  - `node scripts/file-size-guard.mjs` 통과, `node scripts/check-docs.mjs` 통과, `VITEST_MAX_WORKERS=1 npm run verify -- frontend`(100개 파일 1,104건, 타입·린트·경계·품질 검사·파일 크기·빌드), `npm run verify -- rust`(Rust 169건 통과·기존 무시 2건, `llm_wait_validation` 4건 ignored, Clippy `-D warnings`), `npm run verify -- ui`(Playwright 21건), `VITEST_MAX_WORKERS=1 npm run test:coverage`(100개 파일 1,104건, 문장 89.92%·분기 81.58%·함수 91.36%·줄 93.93%), `node --test scripts/quality-check.mjs`(40건), `git diff --check b0db40b..HEAD`를 통과했습니다.
+  - JetBrains MCP `lint_files`·`get_file_problems` 오류 0건, `analyze_calls`로 프로덕션 호출 연결을 확인했습니다(WebStorm 호출 계층은 Rust 심볼을 지원하지 않아 `clear_phi_session_cmd`는 검색·테스트로 확인). 실제 Windows 설치본 EXE/MSI 스모크와 실제 외부 AI·CLI 라이브 호출은 실행하지 않았습니다.
+- 추가·수정(Phase 0A — 안정성 · 10× 기반 · 실사용 핫픽스):
+  - Windows 네이티브 Claude·Gemini CLI도 표준 입력(stdin)으로 프롬프트를 전달해 32KB `argv` 제한을 피하고, Antigravity CLI(`agy`)는 `background_process`의 `CREATE_NO_WINDOW` 경로로 실행합니다. 로컬 Ollama `num_ctx`는 32,768에서 안전하게 상한을 두며, `--effort`를 지원하지 않는 Antigravity 모델에는 플래그를 보내지 않습니다.
+  - 식약처 제품 매칭을 `mfds_match.rs`로 분리해 `&nbsp;` 등 HTML 엔티티를 디코딩하고 단일제·함량 일치 후보를 복합제보다 우선합니다.
+  - 첨삭 기본 프롬프트의 본문 중복 전송을 제거하고, A4에 직접 붙여넣은 원문을 `rawEmr`로 자동 보존하며, `② 첨삭 > 정리본 적용` 버튼 반응성을 보강하고 `clarification` 문장 비교를 `O(N)` 집합 비교로 경량화했습니다. A4 `AI 작성` 완료가 이전 채팅 실패 배지를 물려받지 않도록 작업 출처를 구분했습니다.
+- 추가·수정(Phase 0B — Tier 3 중립 거버넌스 `RuleCompiler`):
+  - `src/types/governance.ts`, `src/domain/governance/ruleCompiler.ts`·`ruleConflicts.ts`를 신설해 `Tier 1 안전 > Tier 1 가이드라인 > caseRules > EvaluationProfile > WritingSettings > customRules > Fallback` 우선순위, 7축 충돌 탐지, 슬롯 컴파일(사용자 지정 슬롯의 앱 기본 문구 미방출), `profile.criteria` 등급 고정 안전 필터를 구현했습니다.
+  - `reportConfig.evalTools`·`opinionParts` 6종을 AI 리뷰 프롬프트에 반영하고, `WritingSettings`를 A4 AI 작성·채팅 쓰기·첨삭 프롬프트에 일관 적용했습니다. 코어의 `줄글`·`도구 약어 생략`·CTCAE 강제 문구는 폴백 슬롯으로 내렸습니다.
+- 추가·수정(Phase 0C — Tier 1 공식 가이드라인 · Exoskeleton 검증 · V2~V4):
+  - `evalChecklist.ts`를 `temporalFacts.ts`·`severityInference.ts`·`evalContext.ts`로 분리하고 `c1` 데모 분기를 시드 데이터(`seedWhoChecks.ts`)로 옮겼습니다. `unknownOnsetOutcome` 억지 결합을 제거해 시간 선후관계와 회복 결과를 분리하고, `missing_supplementable`/`missing_window_only`의 `Conditional (평가곤란)`을 복원했습니다.
+  - 시간 정보가 없어도 한국형·Naranjo 공식 0점 합산 점수와 등급을 보존하며 `temporalState`·`dataSufficiency`를 분리 표시하고, 수동 잠금(`locked: true`) 문항을 최우선으로 존중합니다. `strict`의 `delayed_after_stop` 일괄 감점과 `first_dose_irr` 편향을 제거하고 Rust `causality_temporal.rs`와 TS `causalityRules.ts`·`assessAiCausalityUpgrade` 기준을 통일했습니다.
+  - 리뷰 프롬프트의 사전 `"이 값과 반대로 서술하지 말 것"` 앵커링을 제거하고 `crossVerify.ts`의 V1~V6(동일 스팬 수치 대조, 다중 쌍·병용약 시간 역전, 표↔의견 정합성, Tier 1 위반 차단과 비교 카드·What-If 민감도, 인용 감사)를 구현했습니다. `reconcileOpinionCausality`는 다중 쌍 문장 매핑 불일치를 경고·선택 적용으로 전환하고, `dateGaps.ts`는 모든 의심약·병용약 × 이상반응 시간 역전을 검사합니다.
+- 추가·수정(Phase 1 — 비파괴 원문 DB · ConText/MAR 태깅 · 복구 UI · V1):
+  - SQLite에 `emr_sources`·`emr_spans`·`emr_span_annotations`·`emr_spans_fts`(trigram)·`emr_curation_state`를 추가하고(`storage/emr_store.rs`·`emr_search.rs`), `AdrCase.emrSourceId`·`emrStats`와 체크포인트 `rawEmr` 경량 스냅샷을 연동했습니다.
+  - Rust `clinical/emr_index`와 TS 폴백이 `concat(spans) === raw_text` 무손실 분절, PageIndex 목차 트리, ConText/NegEx/MAR/시제 태깅을 수행하고 타과 신규약·알레르기력·이상 검사/활력징후·SAE 단서·MAR 상충을 자동 `Flagged`로 보존합니다. `원문 풀` 드로어(`EmrSourceDrawer.tsx`)와 `SpanEvidenceChip.tsx`를 추가해 FTS5 검색·필터·1클릭 편입/접기·원문 오프셋 점프를 제공합니다.
+  - `emrExtract.ts`가 `Assessment(A])` 섹션과 비날짜 Plan 줄을 보존하고, 반복 정상 혈압만 접으며 이상 혈압·접두사가 같은 다른 과거 소견을 보존하고, 검사희망일·예약일 등 미래 예정 오더를 제외합니다.
+- 추가·수정(Phase 2 — 10× 초장문 다중 패스 · 추론/표현 분해 · Re-pull):
+  - `CasePhiSession`(`clinical/phi_session.rs`)을 `AppState`에 연결해 케이스 단위 메모리 전용 가명 토큰을 다중 패스·채팅 간 유지하고, 모든 AI 요청(`caseId`)이 세션 키를 전달하도록 연결했습니다. `longEmrPipeline.ts`·`promptStages.ts`·`targetedRepair.ts`로 12K 초과 EMR의 청크 Map → Step A → V1~V3/1회 Targeted Repair → Step B → Step C → V4~V6 분해 파이프라인과 8K 이하 패스트패스를 구현했으며, `reviewAiCall.ts`가 실제 리뷰 경로에서 8K 초과 원문을 분해 파이프라인으로 라우팅하고 실패 시 기존 경로로 폴백합니다.
+  - `emrRepull.ts`가 채팅·리뷰에서 FTS5/PageIndex로 접힌 원문 스팬을 동적으로 재조회하고 출처 스팬과 1클릭 편입을 제공하며, 100K+ 합성 다중 문서 EMR 회귀 테스트(`neutralGuidelineLongEmr.test.ts`, `phase1Phase2Integrations.test.ts`)를 추가했습니다.
+- 검증: Windows 11 Enterprise x64, Node.js 22.23.5에서 `VITEST_MAX_WORKERS=1 npm run verify -- frontend`(94개 파일 1,071건, 타입·린트·경계·파일 크기 가드레일·빌드), `npm run verify -- rust`(160건 통과, 기존 무시 6건, Clippy `-D warnings`), `npm run verify -- ui`(Playwright 21건), `VITEST_MAX_WORKERS=1 npm run test:coverage`(문장 88.61%·분기 80.14%·함수 89.67%·줄 92.53%), `node --test scripts/quality-check.mjs`(40건), `node scripts/check-docs.mjs`를 통과했습니다. 초기 구현 중 JetBrains MCP 서버는 연결 실패(ECONNREFUSED)로 정적 검증 스크립트를 사용했고, 이후 WebStorm MCP 연결 후 `lint_files`·`get_file_problems`·`analyze_calls`로 변경 파일과 리뷰 경로를 재검토해 누락된 프로덕션 연결을 보완했습니다. 실제 Windows 설치본 EXE/MSI 업그레이드와 실제 외부 AI 키 라이브 호출은 이번 변경에서 실행하지 않았습니다.
+
 ## [0.1.31] - 2026-12-15
 
 - 릴리스: `0.1.31`로 앱/인스톨러 버전을 올리고 PR #125(`0.1.30` 실사용 UX·MedDRA 표기·KAERS 8탭·복합 규칙 스코프 개선 및 CodeRabbit 후속 보완)를 반영한 `personal-v0.1.31` Windows 배포를 준비했습니다.

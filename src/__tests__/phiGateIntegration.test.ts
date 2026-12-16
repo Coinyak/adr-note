@@ -403,6 +403,33 @@ describe('actual PHI recipient gate integration', () => {
     await expect(request).resolves.toMatchObject({ live: { ok: false, phiCancelled: true }, parsed: null });
   });
 
+  test('forwards the case id to the backend so multi-pass PHI tokens stay consistent', async () => {
+    (window as any).__TAURI_INTERNALS__ = {};
+    mockInvoke.mockImplementation(async (cmd) => {
+      if (cmd === 'send_llm_chat_cmd') return okReply;
+      return undefined;
+    });
+    const { result } = renderHook(() => usePhiGate({
+      llmConfig: baseConfig,
+      providerStatuses: [local],
+    }));
+
+    await act(async () => {
+      const sent = await result.current.sendChatRequest({
+        actionLabel: '채팅 요청',
+        caseId: 'case_token_session',
+        systemPrompt: '합성 시스템',
+        userPrompt: '합성 요청',
+        patientNames: [],
+        injectStreamReviewBrief: false,
+      });
+      expect(sent?.ok).toBe(true);
+    });
+
+    expect(sends()).toHaveLength(1);
+    expect(sends()[0].caseId).toBe('case_token_session');
+  });
+
   test('does not fall back after a local 401', async () => {
     (window as any).__TAURI_INTERNALS__ = {};
     mockInvoke.mockImplementation(async (cmd, args) => {

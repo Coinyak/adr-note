@@ -31,7 +31,7 @@ import {
   classifyChatIntent,
   reasoningEffortNote,
 } from '../../utils/chatPrompt';
-import { verifyAnswerCitations, type MedicalSource } from '../../utils/medicalSources';
+import { verifyAnswerCitations } from '../../utils/medicalSources';
 import { collectPatientNames, collectStructuredPhiTerms } from '../../utils/phiMask';
 import { stageReasoningEffort, type AiStage } from '../../utils/stageEffort';
 import type { MascotActivity } from '../../components/Mascot';
@@ -48,7 +48,6 @@ import {
 import { verifyChatMeddraReply } from '../meddraVerification';
 import type { ChatThreadCommitMeta } from '../useChatThreads';
 import type { AdrJsonRetryOptions, AdrJsonRetryResult, SendChatRequestOptions } from '../usePhiGate';
-import { generateWritingDraft } from '../writingDraft';
 import { prepareChatRequestContext } from './chatRequestContext';
 import { buildChatWindow, formatRecentHistory } from './chatHistoryWindow';
 import { resolveChatMeddraFollowUp, assembleChatPrompt } from './chatPipeline';
@@ -59,9 +58,15 @@ import { buildStructuredContextPrompts } from './chatContextPrompt';
 import { shouldRetryEmptyDetail } from './chatResult';
 import type { MascotWork } from './useMascotWorkState';
 import type { EditProofreadResult } from './useProofreadingWorkflow';
+import type { EmrSpanSearchHit } from '../../types/emrIndex';
+import type { PendingChatWriteNotice } from './chatWriteNotice';
+import { resolveChatEmrSource, withPreservedChatEmr } from './chatEmrPreserve';
+import { stampForRawEmr } from '../emrIndexSync';
+import { withRepullHits } from './chatRepullUi';
 import type { ReviewRunResult, ReviewScopeControl } from './useReviewWorkflow';
 import { formatModelNotFoundHint, isModelNotFoundError } from '../../utils/llmModels';
 import { isLatestScopedRequest } from './workCancellation';
+import { runA4WritingDraft } from './a4WritingDraftRunner';
 export interface PendingStepConfirm {
   targetStep: WorkflowStep;
   label: string;
@@ -168,22 +173,6 @@ export function useChatSendWorkflow({
   lastAppliedChange,
 }: UseChatSendWorkflowOptions) {
   const chatWriteSeqRef = useRef(0);
-  interface PendingChatWriteNotice {
-    id: string;
-    targetCaseId: string;
-    baseline: Pick<AdrCase, 'title' | 'detail'>;
-    parsed: Extract<ReturnType<typeof parseAdrUpdateResponse>, { ok: true }>;
-    fallbackApplied: string[];
-    fallbackConflicted: string[];
-    cleanReply: string;
-    live: Extract<Awaited<ReturnType<typeof sendLlmChatSafe>>, { ok: true }>;
-    medicalSources?: MedicalSource[];
-    threadId: string;
-    writeRequestId: number;
-    controller: AbortController;
-    fallbackMessages: ChatMessage[];
-    contextSnapshot?: string;
-  }
   const [pendingWriteNotices, setPendingWriteNotices] = useState<PendingChatWriteNotice[]>([]);
   const processedWriteNoticeIdsRef = useRef(new Set<string>());
   const latestWriteDepsRef = useRef({
@@ -252,6 +241,7 @@ export function useChatSendWorkflow({
         sender: 'ai',
         text: outcome.text,
         ...(pending.medicalSources ? { medicalSources: pending.medicalSources } : {}),
+        ...(pending.emrRepullHits?.length ? { emrRepullHits: pending.emrRepullHits } : {}),
         ...(pending.contextSnapshot ? { contextSnapshot: pending.contextSnapshot } : {}),
         meta: outcome.meta,
       };
@@ -293,6 +283,7 @@ export function useChatSendWorkflow({
     controller,
     fallbackMessages,
     messages,
+    emrRepullHits,
   }: {
     systemPrompt: string;
     fullUserPrompt: string;
@@ -309,6 +300,7 @@ export function useChatSendWorkflow({
     writeRequestId: number;
     controller: AbortController;
     fallbackMessages: ChatMessage[];
+    emrRepullHits?: EmrSpanSearchHit[];
   }): Promise<{
     handled: boolean;
     live: Awaited<ReturnType<typeof sendLlmChatSafe>>;
@@ -332,6 +324,7 @@ export function useChatSendWorkflow({
     const invokeJson = (prompt: string, actionLabel: string) =>
       callAiWithAdrJsonRetry({
         actionLabel,
+        caseId: targetCaseId,
         systemPrompt,
         userPrompt: prompt,
         messages,
@@ -359,12 +352,12 @@ export function useChatSendWorkflow({
     }
 
     if (!parsed || !parsed.ok) {
-      appendReplyToThread(threadId, fallbackMessages, {
+      appendReplyToThread(threadId, fallbackMessages, withRepullHits({
         id: `a_${crypto.randomUUID()}`,
         sender: 'ai',
         text: 'AI가 문서에 반영할 변경을 만들지 못했습니다(형식 오류). 아래 내용을 확인하거나 다시 시도해 주세요.',
         meta: `${live.data.providerUsed} · 형식 오류`,
-      });
+      }, emrRepullHits));
       showToast('AI 응답 형식 오류로 문서에 반영되지 않았습니다.');
       return { handled: true, live, cleanReply: '', appliedFields: [], conflictedFields: [] };
     }
@@ -415,12 +408,12 @@ export function useChatSendWorkflow({
         detail: workingCase.detail,
       })
     ) {
-      appendReplyToThread(threadId, fallbackMessages, {
+      appendReplyToThread(threadId, fallbackMessages, withRepullHits({
         id: `a_${crypto.randomUUID()}`,
         sender: 'ai',
         text: 'AI가 채팅 답변만 만들고 보고서 본문(상세내용)에는 반영하지 않았습니다. 같은 요청을 다시 보내거나 본문을 직접 붙여넣어 주세요. 문제가 계속되면 [모델 관리…]에서 AI 연결을 확인하세요.',
         meta: `${live.data.providerUsed} · 본문 미반영`,
-      });
+      }, emrRepullHits));
       showToast('AI 응답에 보고서 본문이 없어 문서에 반영되지 않았습니다.');
       return { handled: true, live, cleanReply, appliedFields: [], conflictedFields: [] };
     }
@@ -625,6 +618,7 @@ export function useChatSendWorkflow({
             const structuredMaskTerms = collectStructuredPhiTerms(targetCaseSnap);
             const sent = await sendChatRequest({
               actionLabel: 'MedDRA 용어 해석',
+              caseId: targetCaseId,
               systemPrompt,
               userPrompt,
               patientNames: meddraPatientNames,
@@ -710,6 +704,11 @@ export function useChatSendWorkflow({
           : readOnlyRequest
             ? 'report'
             : classifyChatIntent(requestText, attachments, { hasHistory: currentMessages.length > 0 });
+    // 빈 A4에 채팅 write·.txt 첨부·adopt_emr_write로 보낸 EMR 원문 후보를 보존한다.
+    const chatEmrSource = resolveChatEmrSource({
+      targetCaseId, targetCaseSnap, requestText, attachedTexts, options,
+      intent, effectiveScope, readOnlyRequest, updateCaseById,
+    });
     // 선택 카드 제시나 동시 편집 보호로 즉시 종료할 때는 AI 작업 배너(완료 포함)를 띄우지 않는다.
     if (guardConcurrentEmrAdoptWrite({ options, targetCaseId, targetCaseSnap, threadId, afterUser, getCaseById, appendReplyToThread, showToast })) return;
     const emptyA4 = intent === 'report' && effectiveScope === 'edit' && !readOnlyRequest
@@ -807,11 +806,12 @@ export function useChatSendWorkflow({
         contextPrompt,
         historyBlock: chatWindow.summary,
         passiveRagBlocks,
+        writingSettings: latestSettingsRef.current.writingSettings ?? writingSettings,
         shouldContinue: () => intent !== 'report' || readOnlyRequest || isLatestScopedRequest({ signal: controller.signal, caseId: targetCaseId, curCaseIdRef }),
       });
       const prompt = pendingPrompt instanceof Promise ? await pendingPrompt : pendingPrompt;
       if (!prompt) return;
-      const { systemPrompt, ruleContextSnapshot, sourceResult, clinicalRequest } = prompt;
+      const { systemPrompt, ruleContextSnapshot, sourceResult, clinicalRequest, repullHits } = prompt;
       const chatPatientNames = collectPatientNames(targetCaseSnap, fullUserPrompt);
       const structuredMaskTerms = collectStructuredPhiTerms(targetCaseSnap);
       let live: Awaited<ReturnType<typeof sendLlmChatSafe>>;
@@ -839,6 +839,7 @@ export function useChatSendWorkflow({
           controller,
           fallbackMessages: afterUser,
           messages: chatWindow.messages,
+          emrRepullHits: repullHits,
         });
         if (controller.signal.aborted) {
           showToast('작업을 중단했습니다.');
@@ -852,6 +853,12 @@ export function useChatSendWorkflow({
         if (writeRes.workingCase && writeRes.parsed) {
           const finalParsed = writeRes.parsed;
           parsedForCommit = finalParsed;
+          const emrStamp = chatEmrSource
+            ? stampForRawEmr(targetCaseId, chatEmrSource, {
+                primaryDept: targetCaseSnap.dept,
+                referenceDate: targetCaseSnap.dateSort,
+              })
+            : null;
           updateCaseById(targetCaseId, (current) => {
             if (
               !isLatestScopedRequest({
@@ -866,8 +873,9 @@ export function useChatSendWorkflow({
             ) {
               return current;
             }
-            const guarded = applyChatReportWithConflictGuard(current, targetCaseSnap, finalParsed);
-            return guarded.appliedFields.length > 0 ? guarded.working : current;
+            const withRaw = withPreservedChatEmr(current, chatEmrSource, emrStamp);
+            const guarded = applyChatReportWithConflictGuard(withRaw, targetCaseSnap, finalParsed);
+            return guarded.appliedFields.length > 0 ? guarded.working : withRaw;
           }, true);
         } else if (conflictedFields.length > 0) {
           const conflictOutcome = formatChatWriteOutcome({
@@ -883,6 +891,7 @@ export function useChatSendWorkflow({
       } else {
         const sent = await sendChatRequest({
           actionLabel: '채팅 요청',
+          caseId: targetCaseId,
           systemPrompt,
           userPrompt: fullUserPrompt,
           messages: chatWindow.messages,
@@ -939,14 +948,14 @@ export function useChatSendWorkflow({
           : undefined;
         if (readOnlyRequest || caseContextQuestion) {
           const readOnlyReply = await verifyChatMeddraReply(parseAdrUpdateResponse(live.data.reply).cleanReply || '응답을 확인했습니다.', controller.signal);
-          appendReplyToThread(threadId, afterUser, {
+          appendReplyToThread(threadId, afterUser, withRepullHits({
             id: `a_${crypto.randomUUID()}`,
             sender: 'ai',
             text: readOnlyReply,
             ...(medicalSources ? { medicalSources } : {}),
             ...(ruleContextSnapshot ? { contextSnapshot: ruleContextSnapshot } : {}),
             meta: `${live.data.providerUsed}${live.data.modelUsed ? ` (${live.data.modelUsed})` : ''} · ${isAskScope ? '질문 · 채팅에만 표시' : '채팅에만 표시'}`,
-          });
+          }, repullHits));
           return;
         }
         if (!clinicalRequest) cleanReply = await verifyChatMeddraReply(live.data.reply, controller.signal);
@@ -965,6 +974,7 @@ export function useChatSendWorkflow({
               cleanReply,
               live,
               medicalSources,
+              ...(repullHits.length ? { emrRepullHits: repullHits } : {}),
               threadId,
               writeRequestId,
               controller,
@@ -982,14 +992,14 @@ export function useChatSendWorkflow({
           modelUsed: live.data.modelUsed,
           phiMasked: live.data.phiMasked,
         });
-        appendReplyToThread(threadId, afterUser, {
+        appendReplyToThread(threadId, afterUser, withRepullHits({
           id: `a_${crypto.randomUUID()}`,
           sender: 'ai',
           text: immediateOutcome.text,
           ...(medicalSources ? { medicalSources } : {}),
           ...(ruleContextSnapshot ? { contextSnapshot: ruleContextSnapshot } : {}),
           meta: immediateOutcome.meta,
-        });
+        }, repullHits));
         return;
       }
 
@@ -1089,43 +1099,25 @@ export function useChatSendWorkflow({
     );
   };
 
-  const generateA4WritingDraft = async (
-    body: string,
-    memo: string,
-    signal: AbortSignal,
-  ): Promise<WritingDraftResult> => {
-    const currentSettings = latestSettingsRef.current.writingSettings ?? writingSettings;
-    const requestedCaseId = curCaseIdRef.current;
-    const workController = new AbortController();
-    const onExternalAbort = () => workController.abort();
-    signal.addEventListener('abort', onExternalAbort, { once: true });
-    if (signal.aborted) workController.abort();
-    const stopWork = startMascotWork({ caseId: requestedCaseId, activity: 'draft', controller: workController });
-    try {
-      const res = await trackBackgroundWork(() =>
-        generateWritingDraft(body, memo, currentSettings, curCase, workController.signal, (request) =>
-          callAiWithAdrJsonRetry({
-            ...request,
-            structuredMaskTerms: collectStructuredPhiTerms(curCase),
-            reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'write'),
-            injectStreamReviewBrief: true,
-            onAttempt: (attempt) => updateMascotWorkBanner(workController, attempt),
-            onProgress: (message) => showReviewProgress(workController, message),
-          }),
-        ),
-      );
-      if (workController.signal.aborted && !signal.aborted) {
-        return { ok: false, message: '작업을 중단했습니다.' };
-      }
-      if (curCaseIdRef.current !== requestedCaseId) {
-        return { ok: false, message: '다른 문서로 전환되어 초안 생성을 반영하지 않았습니다.' };
-      }
-      return res;
-    } finally {
-      signal.removeEventListener('abort', onExternalAbort);
-      stopWork();
-    }
-  };
+  const generateA4WritingDraft = (body: string, memo: string, signal: AbortSignal): Promise<WritingDraftResult> =>
+    runA4WritingDraft({
+      body,
+      memo,
+      signal,
+      snapshot: curCase,
+      requestedCaseId: curCaseIdRef.current,
+      currentCaseId: () => curCaseIdRef.current,
+      writingSettings,
+      latestSettingsRef,
+      reportConfig,
+      caseRules: reportScopedRulesRef.current[curCase.id] ?? [],
+      llmConfig,
+      callAiWithAdrJsonRetry,
+      trackBackgroundWork,
+      startMascotWork,
+      updateMascotWorkBanner,
+      showReviewProgress,
+    });
 
   return {
     generateA4WritingDraft,

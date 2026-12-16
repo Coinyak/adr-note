@@ -1,8 +1,20 @@
 import type { CausalityChecklistItem, ExistingLockedItems, PolicyMode } from '../../types/adr';
 import { isTauriEnv, tauriInvoke } from './core';
 
+export type TemporalEvidenceState =
+  | 'plausible_dated'
+  | 'plausible_narrative'
+  | 'plausible_window_only'
+  | 'contradictory'
+  | 'missing_supplementable'
+  | 'missing_unverifiable';
+
+export type DataSufficiency = 'sufficient' | 'partial_temporal_gap' | 'insufficient';
+
 export interface ClinicalFactsPayload {
   temporalOk: boolean | null;
+  /** Optional for backward compatibility; resolves from temporalOk when omitted. */
+  temporalState?: TemporalEvidenceState;
   dechallengeImproved: boolean | null;
   priorExposureAdr: boolean | null;
   concomCanExplain: boolean | null;
@@ -32,6 +44,8 @@ export interface CausalityEvaluationResult {
   naranjoItems?: CausalityChecklistItem[];
   ctcaeSummary: string;
   emrLabelAdvice: string;
+  temporalState?: string;
+  dataSufficiency?: DataSufficiency;
 }
 
 export async function evaluateCausalitySafe(

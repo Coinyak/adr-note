@@ -1,12 +1,11 @@
 import { reviewOpenQuestions } from '../workspace/reviewSnapshot';
-import { useElapsedSeconds } from '../workspace/useElapsedSeconds';
 import { EditQuestionsCard } from './EditQuestionsCard';
 import type { EditQuestionOption } from '../types/adr';
-import { appliedClarificationQuestionIds, clarificationQueue, normalizeClarificationQuestions, reconcileClarificationsForDocumentChange } from '../workspace/clarification';
+import { appliedClarificationQuestionIds, clarificationQueue, normalizeClarificationQuestions } from '../workspace/clarification';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { AdrCase, DocFont, DocStyle, FixSuggestion, ReportConfig, StyleRuleScope, UiSettings, WorkflowStep, WritingNote, WritingSettings } from '../types/adr';
-import { computeReviewHash, rebaseFixesForDetailEdit } from '../domain/adrUpdate';
+import { computeReviewHash } from '../domain/adrUpdate';
 import type { OpinionStylePreviewResult, StyleInvarianceCheck } from '../utils/opinionStyle';
 import type { RuleSuggestionCandidate, SuggestedRuleKind } from '../utils/ruleSuggestion';
 import { updatePatientInfoValue } from '../utils/patientInfo';
@@ -21,6 +20,11 @@ import { A4AdrTable } from './a4/A4AdrTable';
 import { A4OpinionStyleEditor, useOpinionStyleDrawer } from './a4/A4OpinionStyleEditor';
 import { A4SuspectTable } from './a4/A4SuspectTable';
 import { A4ConcomTable } from './a4/A4ConcomTable';
+import { A4WorkStatus, type A4WorkStatusValue } from './a4/A4WorkStatus';
+import { EmrOriginBackFace } from './emr/EmrOriginBackFace';
+import { A4FlipFrame } from './a4/A4FlipFrame';
+import { useA4DetailCommit } from '../workspace/useA4DetailCommit';
+import { useA4Flip } from '../workspace/useA4Flip';
 
 export const DOC_FONT_STACKS: Record<DocFont, { label: string; stack: string }> = {
   gothic: { label: '고딕', stack: "'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" },
@@ -85,51 +89,15 @@ interface A4WorkspaceProps {
   onParsePatientInfo: () => void;
   onFetchLiveLiterature: () => void;
   onCopyText: (txt: string, msg: string) => void;
+  /** 원문 스팬 칩에서 원문 풀 드로어의 해당 스팬으로 점프한다. */
+  onOpenSpan?: (spanId: string) => void;
+  focusSpanId?: string | null;
+  focusSpanNonce?: number;
+  emrDocVersion?: number;
   /** 오른쪽 분석 패널에 같은 확인 질문이 보이면 본문 위 플로팅 카드를 낮게 줄인다. */
   /** 첨삭·리뷰·AI 작성이 진행 중일 때 A4 문서 위에 단계·시간·모델을 보여 준다. */
-  workStatus?: {
-    activity: 'answer' | 'draft' | 'edit' | 'review';
-    startedAt?: number;
-    message?: string;
-    model?: string;
-    effort?: string;
-  };
+  workStatus?: A4WorkStatusValue;
   uiSettings?: UiSettings;
-}
-
-const WORK_STATUS_LABELS = {
-  answer: 'AI 확인 질문 처리',
-  draft: 'AI 초안 작성',
-  edit: 'AI 첨삭',
-  review: 'AI 리뷰',
-} as const;
-
-function formatElapsed(totalSeconds: number): string {
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return minutes > 0 ? `${minutes}분 ${String(seconds).padStart(2, '0')}초` : `${seconds}초`;
-}
-
-function A4WorkStatus({
-  status,
-  auraActive,
-}: {
-  status: NonNullable<A4WorkspaceProps['workStatus']>;
-  auraActive: boolean;
-}) {
-  const elapsed = useElapsedSeconds(status.startedAt);
-  const effort = status.effort && status.effort !== 'auto' ? `추론 ${status.effort}` : '';
-  return (
-    <div className={`a4-work-status${auraActive ? ' is-aura-active' : ''}`} role="status" aria-live="polite">
-      <span className="a4-work-dot" aria-hidden="true" />
-      <strong>{WORK_STATUS_LABELS[status.activity]}</strong>
-      <span className="a4-work-elapsed">{formatElapsed(elapsed)}</span>
-      {(status.model || effort) && (
-        <span className="a4-work-model">{[status.model?.trim(), effort].filter(Boolean).join(' · ')}</span>
-      )}
-      {status.message && <span className="a4-work-message">{status.message}</span>}
-    </div>
-  );
 }
 
 export const A4Workspace: React.FC<A4WorkspaceProps> = ({
@@ -174,6 +142,10 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   onParsePatientInfo,
   onFetchLiveLiterature,
   onCopyText,
+  onOpenSpan,
+  focusSpanId = null,
+  focusSpanNonce,
+  emrDocVersion,
   workStatus,
   uiSettings = DEFAULT_UI_SETTINGS,
 }) => {
@@ -194,6 +166,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const rubyContainerRef = useRef<HTMLDivElement | null>(null);
   const pendingCaretOffsetRef = useRef<number | null>(null);
   const editingDetailModeRef = useRef<'write' | 'proofread'>('write');
+  const { commitDisplayedDetail } = useA4DetailCommit({ curCase, curStep, editingDetailModeRef, onUpdateCase });
+  const { flipped: a4Flipped, flipToFront, flipToBack, openOriginSpan } = useA4Flip({ caseId: curCase.id, rawEmr: curCase.rawEmr, focusSpanId, focusSpanNonce, onOpenSpan });
 
   useEffect(() => {
     const sheet = sheetRef.current;
@@ -346,35 +320,6 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
     setEditingDetailRaw(true);
   };
 
-  const commitDisplayedDetail = (text: string, pushUndo = false) => {
-    const isWriteEdit = editingDetailModeRef.current === 'write';
-    onUpdateCase((p) => {
-      if (isWriteEdit && p.originalDetail !== undefined) {
-        return {
-          ...p,
-          originalDetail: text,
-          detail: text,
-          customDetailEdited: true,
-          fixes: [],
-          editQuestionItems: reconcileClarificationsForDocumentChange(normalizeClarificationQuestions(p.editQuestionItems, p.editQuestions), p.originalDetail ?? p.detail, text).questions,
-          clarificationCoverage: undefined,
-          clarificationEnding: undefined,
-          pendingProposals: [],
-                reviewedHash: undefined,
-          aiCausalityNote: undefined,
-        };
-      }
-      return {
-        ...p,
-        detail: text,
-        customDetailEdited: true,
-        fixes: rebaseFixesForDetailEdit(p.detail, text, p.fixes),
-        editQuestionItems: reconcileClarificationsForDocumentChange(normalizeClarificationQuestions(p.editQuestionItems, p.editQuestions), p.detail, text).questions,
-        clarificationCoverage: undefined,
-        clarificationEnding: undefined,
-      };
-    }, pushUndo);
-  };
   const rubyMode = curStep >= 2 && showRuby && visibleFixes.length > 0 && !editingDetailRaw;
 
   useLayoutEffect(() => {
@@ -745,6 +690,12 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         onApplyAnswer={id => { const applied = onApplyAnswer(id); if (applied) setPriorityAnswerId(null); return applied; }}
       />}
       </div>
+      <A4FlipFrame
+        rawEmr={curCase.rawEmr}
+        flipped={a4Flipped}
+        onFlipToBack={flipToBack}
+        back={<EmrOriginBackFace caseId={curCase.id} rawText={curCase.rawEmr} primaryDept={curCase.dept} referenceDate={curCase.dateSort} focusSpanId={focusSpanId} focusSpanNonce={focusSpanNonce} refreshKey={emrDocVersion} onBack={flipToFront} />}
+      >
       <article
         ref={sheetRef}
         className={sheetClasses}
@@ -860,7 +811,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
 
         {/* 2. 이상반응 */}
         {reportConfig.sections.adr && (
-          <A4AdrTable curCase={curCase} onUpdateCase={onUpdateCase} pairEvals={pairEvals || []} expandedAdrEval={expandedAdrEval} setExpandedAdrEval={setExpandedAdrEval} />
+          <A4AdrTable curCase={curCase} onUpdateCase={onUpdateCase} pairEvals={pairEvals || []} expandedAdrEval={expandedAdrEval} setExpandedAdrEval={setExpandedAdrEval} onOpenSpan={openOriginSpan} />
         )}
 
         {/* 3. 상세내용 */}
@@ -1106,11 +1057,11 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
 
         {/* 5. 의심의약품 */}
         {reportConfig.sections.suspect && (
-          <A4SuspectTable curCase={curCase} onUpdateCase={onUpdateCase} />
+          <A4SuspectTable curCase={curCase} onUpdateCase={onUpdateCase} onOpenSpan={openOriginSpan} />
         )}
 
         {reportConfig.sections.concom && (
-          <A4ConcomTable curCase={curCase} onUpdateCase={onUpdateCase} />
+          <A4ConcomTable curCase={curCase} onUpdateCase={onUpdateCase} onOpenSpan={openOriginSpan} />
         )}
 
         {/* 7. 참고 문헌 */}
@@ -1154,6 +1105,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
           </div>
         )}
       </article>
+      </A4FlipFrame>
       {writingBodyVisible && (
         <A4WritingNotes
           key={curCase.id}

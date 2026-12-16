@@ -1,9 +1,17 @@
 use serde::{Deserialize, Serialize};
 
+use super::causality_temporal::{
+    ctcae_summary, data_sufficiency, effective_temporal_ok, emr_label_advice, kor_grade,
+    naranjo_grade, resolve_temporal_state, who_grade, TemporalEvidenceState,
+};
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ClinicalFacts {
     pub temporal_ok: Option<bool>,
+    /// 시간적 근거의 세부 상태. 생략된 구버전 요청은 `temporal_ok`로 복원한다.
+    #[serde(default)]
+    pub temporal_state: Option<TemporalEvidenceState>,
     pub dechallenge_improved: Option<bool>,
     pub prior_exposure_adr: Option<bool>,
     pub concom_can_explain: Option<bool>,
@@ -45,6 +53,10 @@ pub struct CausalityEvaluation {
     pub naranjo_items: Vec<CausalityItem>,
     pub ctcae_summary: String,
     pub emr_label_advice: String,
+    #[serde(default)]
+    pub temporal_state: String,
+    #[serde(default)]
+    pub data_sufficiency: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -96,7 +108,8 @@ pub fn evaluate_causality(
     policy: &str,
     existing_locked: Option<&ExistingLockedItems>,
 ) -> CausalityEvaluation {
-    let (t_s, t_st, t_n) = match facts.temporal_ok {
+    let temporal_ok = effective_temporal_ok(facts);
+    let (t_s, t_st, t_n) = match temporal_ok {
         Some(true) => (3, "ok", "투약 후 시간적 선후관계 타당 (+3)"),
         Some(false) => (-3, "no", "투약 전 발현 등 선후관계 모순 (-3)"),
         None => (0, "na", "선후관계 정보 없음 (0)"),
@@ -147,30 +160,17 @@ pub fn evaluate_causality(
         build_item("7. 재투약", r_st, r_s, r_n),
         build_item("8. 특이적인 검사", sp_st, sp_s, sp_n),
     ];
-    // 시간적 선후관계가 없으면 WHO-UMC는 Unassessable이므로 한국형·Naranjo 수치 점수도 남기지 않는다.
-    // 중단 후 호전만 확인된 경우에도 세 척도를 같은 정책(평가불가)으로 맞춘다.
-    let insufficient_info = facts.temporal_ok.is_none();
+    // 시간 정보가 없어도 모름(0점) 합산 점수와 등급을 보존하고 자료 충분도는 별도 필드로 분리한다.
     let kor_items = merge_locked(kor_generated, existing_locked.map(|e| &e.kor_items));
     let kor_score: i32 = kor_items.iter().map(|i| i.score).sum();
-    let kor_grade = if insufficient_info {
-        "Unassessable"
-    } else if kor_score >= 12 {
-        "Certain"
-    } else if kor_score >= 6 {
-        "Probable"
-    } else if kor_score >= 2 {
-        "Possible"
-    } else {
-        "Unlikely"
-    }
-    .to_string();
+    let kor_grade = kor_grade(kor_score).to_string();
 
     let (nq1, nq1s, nq1n) = if facts.label_status == "labeled" || facts.label_status == "case_report" {
         (1, "ok", "기존 보고 존재 (+1)")
     } else {
         (0, "na", "모름/없음 (0)")
     };
-    let (nq2, nq2s, nq2n) = match facts.temporal_ok {
+    let (nq2, nq2s, nq2n) = match temporal_ok {
         Some(true) => (2, "ok", "투여 후 이상사례 발생 (+2)"),
         Some(false) => (-1, "no", "투여 전 발생 (-1)"),
         None => (0, "na", "모름 (0)"),
@@ -226,74 +226,21 @@ pub fn evaluate_causality(
     ];
     let naranjo_items = merge_locked(naranjo_generated, existing_locked.map(|e| &e.naranjo_items));
     let naranjo_score: i32 = naranjo_items.iter().map(|i| i.score).sum();
-    let naranjo_grade = if insufficient_info {
-        "Unassessable"
-    } else if naranjo_score >= 9 {
-        "Definite"
-    } else if naranjo_score >= 5 {
-        "Probable"
-    } else if naranjo_score >= 1 {
-        "Possible"
-    } else {
-        "Doubtful"
-    }
-    .to_string();
-
-    let is_strict = policy == "strict";
-    let who_grade = if facts.temporal_ok == Some(false) {
-        "Unlikely (가능성 적음)"
-    } else if facts.temporal_ok == Some(true)
-        && facts.dechallenge_improved == Some(true)
-        && facts.concom_can_explain == Some(false)
-        && facts.non_drug_explain == Some(false)
-        && facts.rechallenge_recurred == Some(true)
-    {
-        "Certain (확실함)"
-    } else if facts.temporal_ok == Some(true)
-        && facts.dechallenge_improved == Some(true)
-        && !(is_strict && facts.delayed_after_stop)
-        && facts.concom_can_explain == Some(false)
-        && facts.non_drug_explain == Some(false)
-    {
-        "Probable (상당히 확실함)"
-    } else if facts.temporal_ok == Some(true) {
-        "Possible (가능함)"
-    } else {
-        "Unassessable (평가불가)"
-    }
-    .to_string();
-
-    let sae_label = if facts.sae_hospitalization || facts.sae_medically_important {
-        "중대성(SAE) 검토"
-    } else {
-        "비중대"
-    };
-    let grade = if (1..=5).contains(&facts.ctcae_grade) {
-        format!("G{}", facts.ctcae_grade)
-    } else {
-        "미평가".to_string()
-    };
-    let ctcae_summary = format!("CTCAE {grade} · {sae_label}");
-
-    let emr_label_advice = if is_strict || (!facts.first_dose_irr && facts.rechallenge_recurred == Some(true)) {
-        "주의 경고 라벨 등록 검토 (보수적 규제 기준)".to_string()
-    } else if facts.first_dose_irr && facts.rechallenge_recurred != Some(true) {
-        "영구 금기 등록 지양 → \"1차 주입 특이 IRR (전처치 하 재투여 가능)\" 기록".to_string()
-    } else {
-        "임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단".to_string()
-    };
+    let naranjo_grade = naranjo_grade(naranjo_score).to_string();
 
     CausalityEvaluation {
         policy: policy.to_string(),
-        who_grade,
+        who_grade: who_grade(facts).to_string(),
         kor_score,
         kor_grade,
         kor_items,
         naranjo_score,
         naranjo_grade,
         naranjo_items,
-        ctcae_summary,
-        emr_label_advice,
+        ctcae_summary: ctcae_summary(facts),
+        emr_label_advice: emr_label_advice(facts, policy),
+        temporal_state: resolve_temporal_state(facts).as_str().to_string(),
+        data_sufficiency: data_sufficiency(facts).to_string(),
     }
 }
 
@@ -304,6 +251,7 @@ mod tests {
     fn sample_irr_facts() -> ClinicalFacts {
         ClinicalFacts {
             temporal_ok: Some(true),
+            temporal_state: Some(TemporalEvidenceState::PlausibleDated),
             dechallenge_improved: Some(true),
             prior_exposure_adr: Some(false),
             concom_can_explain: Some(false),
@@ -441,14 +389,12 @@ mod tests {
     }
 
     #[test]
-    fn strict_policy_downgrades_delayed_stop_even_when_alternatives_excluded() {
+    fn strict_policy_does_not_uniformly_downgrade_delayed_after_stop() {
         let facts = sample_irr_facts();
-        assert_eq!(
-            evaluate_causality(&facts, "clinical", None).who_grade,
-            "Probable (상당히 확실함)"
-        );
+        let clinical = evaluate_causality(&facts, "clinical", None);
         let strict_eval = evaluate_causality(&facts, "strict", None);
-        assert_eq!(strict_eval.who_grade, "Possible (가능함)");
+        assert_eq!(clinical.who_grade, "Probable (상당히 확실함)");
+        assert_eq!(strict_eval.who_grade, "Probable (상당히 확실함)");
         assert!(strict_eval.emr_label_advice.contains("주의"));
     }
 
@@ -463,28 +409,42 @@ mod tests {
     }
 
     #[test]
-    fn missing_temporal_relation_is_unassessable_for_all_scales_even_with_dechallenge() {
+    fn missing_temporal_relation_keeps_numeric_scale_grades_and_reports_data_sufficiency() {
         let mut facts = sample_irr_facts();
         facts.temporal_ok = None;
+        facts.temporal_state = Some(TemporalEvidenceState::MissingUnverifiable);
         facts.dechallenge_improved = Some(true);
         let eval = evaluate_causality(&facts, "clinical", None);
         assert_eq!(eval.who_grade, "Unassessable (평가불가)");
-        assert_eq!(eval.kor_grade, "Unassessable");
-        assert_eq!(eval.naranjo_grade, "Unassessable");
-        // 문항 점수 합은 유지하지만 등급은 수치 등급으로 남기지 않는다.
+        assert_eq!(eval.temporal_state, "missing_unverifiable");
+        assert_eq!(eval.data_sufficiency, "insufficient");
         assert_eq!(eval.kor_score, eval.kor_items.iter().map(|i| i.score).sum::<i32>());
         assert_eq!(eval.naranjo_score, eval.naranjo_items.iter().map(|i| i.score).sum::<i32>());
+        assert_eq!(eval.kor_grade, kor_grade(eval.kor_score));
+        assert_eq!(eval.naranjo_grade, naranjo_grade(eval.naranjo_score));
     }
 
     #[test]
-    fn insufficient_info_returns_unassessable_instead_of_numeric_grade() {
+    fn supplementable_temporal_gap_restores_conditional_category() {
         let mut facts = sample_irr_facts();
         facts.temporal_ok = None;
+        facts.temporal_state = Some(TemporalEvidenceState::MissingSupplementable);
+        let eval = evaluate_causality(&facts, "clinical", None);
+        assert_eq!(eval.who_grade, "Conditional (평가곤란)");
+        assert_eq!(eval.data_sufficiency, "partial_temporal_gap");
+    }
+
+    #[test]
+    fn insufficient_info_keeps_official_zero_point_sum_and_false_temporal_is_unlikely() {
+        let mut facts = sample_irr_facts();
+        facts.temporal_ok = None;
+        facts.temporal_state = None;
         facts.dechallenge_improved = None;
         let eval = evaluate_causality(&facts, "clinical", None);
         assert_eq!(eval.who_grade, "Unassessable (평가불가)");
-        assert_eq!(eval.kor_grade, "Unassessable");
-        assert_eq!(eval.naranjo_grade, "Unassessable");
+        assert_eq!(eval.data_sufficiency, "insufficient");
+        assert!(eval.kor_grade != "Unassessable");
+        assert!(eval.naranjo_grade != "Unassessable");
 
         facts.temporal_ok = Some(false);
         facts.dechallenge_improved = Some(false);
@@ -498,6 +458,7 @@ mod tests {
     fn locked_unrelated_item_keeps_unassessable_when_temporal_missing() {
         let mut facts = sample_irr_facts();
         facts.temporal_ok = None;
+        facts.temporal_state = None;
         facts.dechallenge_improved = Some(true);
         let baseline = evaluate_causality(&facts, "clinical", None);
         let mut kor_locked = baseline.kor_items.clone();
@@ -508,6 +469,7 @@ mod tests {
         if let Some(first) = nar_locked.first_mut() {
             first.locked = true;
         }
+        let locked_state = nar_locked[0].clone();
         let eval = evaluate_causality(
             &facts,
             "clinical",
@@ -517,7 +479,12 @@ mod tests {
             }),
         );
         assert_eq!(eval.who_grade, "Unassessable (평가불가)");
-        assert_eq!(eval.kor_grade, "Unassessable");
-        assert_eq!(eval.naranjo_grade, "Unassessable");
+        assert!(eval.kor_grade != "Unassessable");
+        assert!(eval.naranjo_grade != "Unassessable");
+        assert!(eval.kor_items.iter().any(|i| i.locked));
+        let locked_naranjo = eval.naranjo_items.iter().find(|i| i.locked).expect("locked naranjo item");
+        assert_eq!(locked_naranjo.state, locked_state.state);
+        assert_eq!(locked_naranjo.score, locked_state.score);
+        assert_eq!(locked_naranjo.note, locked_state.note);
     }
 }

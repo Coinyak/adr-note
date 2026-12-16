@@ -9,6 +9,7 @@ import type {
   ProviderStatus,
   ReportConfig,
   UserRefItem,
+  WritingSettings,
 } from '../../types/adr';
 import { getTodayIsoLocal } from '../../domain/adrUpdate';
 import { buildReportSystemPrompt, reasoningEffortNote } from '../../utils/chatPrompt';
@@ -52,6 +53,7 @@ interface UseProofreadingWorkflowOptions {
     pushUndo?: boolean,
   ) => void;
   reportConfig: ReportConfig;
+  writingSettings?: WritingSettings;
   userRefs: UserRefItem[];
   pathBCases: PathBCase[];
   customDict: string[];
@@ -75,6 +77,7 @@ export function useProofreadingWorkflow({
   getCaseById,
   updateCaseById,
   reportConfig,
+  writingSettings,
   userRefs,
   pathBCases,
   customDict,
@@ -128,6 +131,7 @@ export function useProofreadingWorkflow({
         curCase: snap,
         reportRules: reportScopedRulesRef.current[snap.id] ?? [],
         confirmedAnswers: normalizeClarificationQuestions(snap.editQuestionItems, snap.editQuestions),
+        writingSettings,
       });
       const effortNote = reasoningEffortHint(llmConfig, providerStatuses);
       const result = await runProofreading(
@@ -143,6 +147,7 @@ export function useProofreadingWorkflow({
           callAiWithAdrJsonRetry({
             ...request,
             actionLabel: 'AI 첨삭',
+            caseId: snap.id,
             structuredMaskTerms: collectStructuredPhiTerms(snap),
             reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'edit'),
             injectStreamReviewBrief: true,

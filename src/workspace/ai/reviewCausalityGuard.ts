@@ -1,15 +1,21 @@
 import type { AdrCase } from '../../types/adr';
 import { reconcileOpinionCausality, shortNaranjoScore, shortWhoLabel } from '../../domain/evalChecklist';
+import type { OpinionCausalityConflict } from '../../domain/evalChecklistOpinion';
 import { drugNameMatches } from '../pairEvaluation';
 
 type PairEval = NonNullable<AdrCase['evalSummary']['pairEvals']>[number];
+
+export interface ReviewCausalityGuardResult {
+  working: AdrCase;
+  conflicts: OpinionCausalityConflict[];
+}
 
 /** Adds AI-vs-final grade warnings and reconciles opinion causality against final pair grades. */
 export function applyReviewCausalityGuardrails(
   working: AdrCase,
   aiPairsBeforeRules: PairEval[],
   guardrailWarnings: Set<string>,
-): AdrCase {
+): ReviewCausalityGuardResult {
       for (const pair of working.evalSummary.pairEvals || []) {
         // AI가 등록명의 일부만 돌려주거나 반대로 더 긴 표기를 돌려줘도 같은 쌍으로 본다.
         const candidates = aiPairsBeforeRules.filter(
@@ -38,18 +44,18 @@ export function applyReviewCausalityGuardrails(
         }
       }
 
+      let conflicts: OpinionCausalityConflict[] = [];
       if (working.opinion.trim()) {
-        const pairList = working.evalSummary.pairEvals || [];
-        const hasUniformWho =
-          pairList.length <= 1 ||
-          new Set(pairList.map((pair) => shortWhoLabel(pair.who))).size === 1;
-        if (hasUniformWho || working.evalSummary.who.includes('Unassessable')) {
-          const reconciled = reconcileOpinionCausality(working.opinion, working.evalSummary);
-          if (reconciled.warnings.length > 0) {
+        // 혼합 다중 쌍은 자동 덮어쓰지 않고 문장별 충돌을 UI 선택 적용 카드로 전달한다.
+        const reconciled = reconcileOpinionCausality(working.opinion, working.evalSummary);
+        if (reconciled.warnings.length > 0) {
+          if (reconciled.conflicts.length > 0) {
+            conflicts = reconciled.conflicts;
+          } else if (reconciled.opinion !== working.opinion) {
             working = { ...working, opinion: reconciled.opinion };
-            reconciled.warnings.forEach((warning) => guardrailWarnings.add(warning));
           }
+          reconciled.warnings.forEach((warning) => guardrailWarnings.add(warning));
         }
       }
-  return working;
+  return { working, conflicts };
 }

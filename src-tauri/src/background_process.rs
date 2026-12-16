@@ -8,6 +8,7 @@ pub(crate) fn command(program: impl AsRef<OsStr>) -> Command {
     #[cfg(windows)]
     {
         let mut command = command;
+        command.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
         command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
         command
             .stdin(std::process::Stdio::null())
@@ -163,6 +164,20 @@ mod tests {
             i += ch.len_utf8();
         }
         out
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn disables_antigravity_auto_update_for_child_processes() {
+        use super::{command, output};
+        let mut child = command("cmd.exe");
+        child.args(["/D", "/C", "echo %AGY_CLI_DISABLE_AUTO_UPDATE%"]);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        let result = runtime.block_on(output(child)).expect("run echo");
+        assert_eq!(String::from_utf8_lossy(&result.stdout).trim(), "true");
     }
 
     #[test]

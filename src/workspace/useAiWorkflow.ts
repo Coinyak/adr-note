@@ -22,6 +22,7 @@ import type {
   AdrJsonRetryResult,
   PhiConfirmationRequest,
   PhiDecision,
+  PreparedChatSession,
   SendChatRequestOptions,
 } from './usePhiGate';
 import { useChatProposalActions } from './ai/useChatProposalActions';
@@ -72,6 +73,9 @@ export interface UseAiWorkflowOptions {
   setReportScopedRules: (caseId: string, rules: string[]) => void;
   callAiWithAdrJsonRetry: (opts: AdrJsonRetryOptions) => Promise<AdrJsonRetryResult>;
   sendChatRequest: (opts: SendChatRequestOptions) => Promise<Awaited<ReturnType<typeof sendLlmChatSafe>> | null>;
+  prepareChatSession?: (
+    opts: SendChatRequestOptions,
+  ) => Promise<PreparedChatSession | null> | PreparedChatSession | null;
   requestPhiConfirmationIfNeeded: (opts: PhiConfirmationRequest) => Promise<PhiDecision>;
   evaluationWorkSeq: { current: number };
   trackBackgroundWork: <T>(work: () => Promise<T>) => Promise<T>;
@@ -120,6 +124,7 @@ export function useAiWorkflow({
   setReportScopedRules,
   callAiWithAdrJsonRetry,
   sendChatRequest,
+  prepareChatSession,
   evaluationWorkSeq,
   trackBackgroundWork,
   applyCaseCausalityFromFacts,
@@ -151,6 +156,7 @@ export function useAiWorkflow({
     getCaseById,
     updateCaseById,
     reportConfig,
+    writingSettings,
     userRefs,
     pathBCases,
     customDict,
@@ -171,6 +177,8 @@ export function useAiWorkflow({
     cancelReviewGate,
     resolveReviewGate,
     activeReviewScopeControlRef,
+    reviewVerification,
+    applyReviewCausalityFix,
     runReview,
   } = useReviewWorkflow({
     curCase,
@@ -180,6 +188,7 @@ export function useAiWorkflow({
     createCheckpoint,
     policy,
     reportConfig,
+    writingSettings,
     userRefs,
     pathBCases,
     llmConfig,
@@ -191,6 +200,8 @@ export function useAiWorkflow({
     commitMessagesToThread,
     reportScopedRulesRef,
     callAiWithAdrJsonRetry,
+    sendChatRequest,
+    prepareChatSession,
     evaluationWorkSeq,
     applyCaseCausalityFromFacts,
     changeStep,
@@ -280,6 +291,8 @@ export function useAiWorkflow({
     cancelReviewGate,
     cancelAllWork,
     resolveReviewGate,
+    reviewVerification,
+    applyReviewCausalityFix,
     pendingMascotWork,
     completedMascotLines,
     startMascotWork,

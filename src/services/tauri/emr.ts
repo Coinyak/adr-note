@@ -1,0 +1,109 @@
+import type { EmrIndexDocument, EmrSpanPool, EmrSpanSearchHit } from '../../types/emrIndex';
+import {
+  indexEmrLocal,
+  loadEmrIndexLocal,
+  saveEmrIndexLocal,
+  searchEmrSpansLocal,
+  updateEmrSpanPoolLocal,
+  type IndexEmrOptions,
+} from '../../domain/emrIndex/index';
+import { isTauriEnv, tauriInvoke } from './core';
+
+/** Tauri SQLite 원문 인덱서를 우선 사용하고, 웹 미리보기·실패 시 로컬 폴백을 쓴다. */
+export async function indexEmrSafe(
+  caseId: string,
+  rawText: string,
+  options: IndexEmrOptions = {},
+): Promise<EmrIndexDocument> {
+  if (isTauriEnv()) {
+    try {
+      const doc = await tauriInvoke<EmrIndexDocument>('index_emr_cmd', {
+        caseId,
+        rawText,
+        sourceId: options.sourceId ?? null,
+        primaryDept: options.primaryDept ?? null,
+        referenceDate: options.referenceDate ?? null,
+      });
+      saveEmrIndexLocal(doc);
+      return doc;
+    } catch {
+      // 폴백 인덱스는 동일한 무손실·ConText 규칙을 로컬에서 수행한다.
+    }
+  }
+  return saveEmrIndexLocal(indexEmrLocal(rawText, caseId, options));
+}
+
+export async function loadEmrIndexSafe(caseId: string): Promise<EmrIndexDocument | null> {
+  if (isTauriEnv()) {
+    try {
+      const doc = await tauriInvoke<EmrIndexDocument | null>('get_emr_index_cmd', { caseId });
+      if (doc) {
+        saveEmrIndexLocal(doc);
+        return doc;
+      }
+      return loadEmrIndexLocal(caseId);
+    } catch {
+      return loadEmrIndexLocal(caseId);
+    }
+  }
+  return loadEmrIndexLocal(caseId);
+}
+
+export async function searchEmrSpansSafe(
+  caseId: string,
+  query: string,
+  pool?: EmrSpanPool | 'all',
+  limit = 30,
+): Promise<EmrSpanSearchHit[]> {
+  if (isTauriEnv()) {
+    try {
+      return await tauriInvoke<EmrSpanSearchHit[]>('search_emr_spans_cmd', {
+        caseId,
+        query,
+        pool: pool ?? null,
+        limit,
+      });
+    } catch {
+      // FTS5 오류·웹 모드에서는 인메모리 폴백 검색을 사용한다.
+    }
+  }
+  return searchEmrSpansLocal(caseId, query, pool, limit);
+}
+
+/** 케이스를 떠날 때 메모리 전용 PHI 토큰 세션을 버린다. 웹 모드에서는 no-op이다. */
+export async function clearPhiSessionSafe(caseId: string): Promise<void> {
+  const trimmed = caseId.trim();
+  if (!trimmed || !isTauriEnv()) return;
+  try {
+    await tauriInvoke('clear_phi_session_cmd', { caseId: trimmed });
+  } catch {
+    // 세션 정리는 보조 동작이므로 실패해도 화면 흐름을 막지 않는다.
+  }
+}
+
+export async function updateEmrSpanPoolSafe(
+  caseId: string,
+  sourceId: string,
+  spanId: string,
+  pool: EmrSpanPool,
+  reasonCode: string,
+  reasonLabel: string,
+  promotedBy: 'auto' | 'user' | 'repull' = 'user',
+): Promise<void> {
+  if (isTauriEnv()) {
+    try {
+      await tauriInvoke('update_emr_span_pool_cmd', {
+        caseId,
+        sourceId,
+        spanId,
+        pool,
+        reasonCode,
+        reasonLabel,
+        promotedBy,
+      });
+    } catch {
+      // 로컬 폴백 상태도 함께 갱신한다.
+    }
+  }
+  updateEmrSpanPoolLocal(caseId, sourceId, spanId, pool, reasonCode, reasonLabel, promotedBy);
+}

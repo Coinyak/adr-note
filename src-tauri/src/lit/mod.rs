@@ -3,7 +3,12 @@ use serde::{Deserialize, Serialize};
 
 pub mod audit;
 pub mod drug_dict;
+mod mfds_match;
 mod lookup; mod progress;
+pub use mfds_match::{
+    decode_html_entities, parse_data_go_kr_adverse, parse_data_go_kr_adverse_for,
+    slice_adverse_reactions_from_doc,
+};
 pub use lookup::{check_mfds_apis, fetch_live_literature, MfdsApiCheckItem};
 pub use audit::{audit_citations, CitationAuditItem};
 
@@ -58,28 +63,6 @@ pub fn strip_korean_salts(name: &str) -> String {
     stripped.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-pub fn slice_adverse_reactions_from_doc(xml_or_html: &str, max_chars: usize) -> Option<String> {
-    let re_article = Regex::new(r"(?is)<ARTICLE[^>]*title=['\x22][^'\x22]*이상반응[^'\x22]*['\x22][^>]*>(.*?)</ARTICLE>").unwrap();
-    let raw_section = if let Some(caps) = re_article.captures(xml_or_html) {
-        caps[1].to_string()
-    } else {
-        let pos = xml_or_html.find("이상반응")?;
-        let mut end = (pos + 4000).min(xml_or_html.len());
-        while !xml_or_html.is_char_boundary(end) && end < xml_or_html.len() {
-            end += 1;
-        }
-        xml_or_html[pos..end].to_string()
-    };
-
-    let re_tags = Regex::new(r"<[^>]+>").unwrap();
-    let plain = re_tags.replace_all(&raw_section, " ");
-    let normalized = plain.split_whitespace().collect::<Vec<_>>().join(" ");
-    if normalized.is_empty() {
-        return None;
-    }
-    Some(normalized.chars().take(max_chars).collect())
-}
-
 pub fn build_kpic_item_from_body(drug_name: &str, url: &str, body: &str) -> LiteratureItem {
     let is_search_fallback = url.contains("nedrug.mfds.go.kr/searchDrug");
     if !is_search_fallback {
@@ -102,211 +85,6 @@ pub fn build_kpic_item_from_body(drug_name: &str, url: &str, body: &str) -> Lite
         source_label: format!("{drug_name} 상세 ↗"),
         url: url.to_string(),
     }
-}
-
-fn normalize_ko_units_and_space(raw: &str) -> String {
-    let replaced = raw
-        .replace("밀리그램", "mg")
-        .replace("밀리그람", "mg")
-        .replace("마이크로그램", "mcg")
-        .replace("마이크로그람", "mcg")
-        .replace("밀리리터", "ml")
-        .replace("미리리터", "ml")
-        .replace("그램", "g")
-        .replace("그람", "g");
-    replaced.to_lowercase()
-}
-
-fn extract_strength_token(text: &str) -> Option<String> {
-    let norm = normalize_ko_units_and_space(text);
-    let re = Regex::new(r"(\d+(?:\.\d+)?)\s*(mg|mcg|g|ml|iu)(?:\s*/\s*(\d+(?:\.\d+)?)\s*(ml|l))?").ok()?;
-    let caps = re.captures(&norm)?;
-    let num = caps.get(1)?.as_str();
-    let unit = caps.get(2)?.as_str();
-    if let (Some(d_num), Some(d_unit)) = (caps.get(3), caps.get(4)) {
-        Some(format!("{num}{unit}/{}{}", d_num.as_str(), d_unit.as_str()))
-    } else {
-        Some(format!("{num}{unit}"))
-    }
-}
-
-fn extract_dosage_form_tag(text: &str) -> Option<&'static str> {
-    let low = text.to_lowercase();
-    if low.contains("서방") || low.contains("이알") || Regex::new(r"\b(?:er|sr|xr|cr)\b").ok()?.is_match(&low) {
-        return Some("er_tab");
-    }
-    if low.contains("정") || low.contains("tab") {
-        return Some("tab");
-    }
-    if low.contains("캡슐") || low.contains("캅셀") || low.contains("cap") {
-        return Some("cap");
-    }
-    if low.contains("주사") || low.contains("inj") || low.ends_with('주') || low.contains("주 ") {
-        return Some("inj");
-    }
-    if low.contains("시럽") || low.contains("현탁액") || low.contains("액") || low.contains("sol") {
-        return Some("sol");
-    }
-    if low.contains("패치") || low.contains("패취") || low.contains("patch") {
-        return Some("patch");
-    }
-    if low.contains("연고") || low.contains("크림") {
-        return Some("oint");
-    }
-    None
-}
-
-fn extract_variant_tag(text: &str) -> Option<&'static str> {
-    let low = text.to_lowercase();
-    if low.contains("세미") || Regex::new(r"\bsemi\b").ok()?.is_match(&low) {
-        return Some("semi");
-    }
-    if low.contains("주니어") || Regex::new(r"\bjr\b").ok()?.is_match(&low) {
-        return Some("jr");
-    }
-    if low.contains("포르테") || Regex::new(r"\bforte\b").ok()?.is_match(&low) {
-        return Some("forte");
-    }
-    if Regex::new(r"\bds\b").ok()?.is_match(&low) {
-        return Some("ds");
-    }
-    None
-}
-
-fn extract_company_stem(text: &str) -> Option<String> {
-    let prefixes = [
-        "유한", "명문", "종근당", "한미", "대웅", "삼아", "녹십자", "보령", "일동", "동아",
-        "제일", "화이자", "얀센", "노바티스", "사노피", "아스트라제네카", "로슈",
-        "중외", "광동", "대원", "삼진", "동화", "부광", "환인", "명인", "현대",
-    ];
-    let clean = text.trim();
-    for p in prefixes {
-        if clean.contains(p) {
-            return Some(p.to_string());
-        }
-    }
-    let re = Regex::new(r"([가-힣A-Za-z]{2,8})(?:제약|약품|양행|바이오)").ok()?;
-    re.captures(clean)
-        .and_then(|c| c.get(1))
-        .map(|m| m.as_str().to_lowercase())
-}
-
-fn extract_mfds_item_snippet(item: &serde_json::Value, re_tags: &Regex) -> Option<String> {
-    if let Some(nb) = item["NB_DOC_DATA"].as_str() {
-        if let Some(snippet) = slice_adverse_reactions_from_doc(nb, 500) {
-            return Some(snippet);
-        }
-    }
-    if let Some(se) = item["seQesitm"].as_str() {
-        let plain = re_tags.replace_all(se, " ");
-        let normalized = plain.split_whitespace().collect::<Vec<_>>().join(" ");
-        if !normalized.is_empty() {
-            return Some(normalized.chars().take(500).collect());
-        }
-    }
-    None
-}
-
-/// 식약처 API 후보(최대 10건) 중 요청 제품명·함량·제형·제조사와 가장 일치하는 항목의 이상반응 문구와 제품 라벨을 선택한다.
-pub fn parse_data_go_kr_adverse_for(
-    json: &serde_json::Value,
-    query_drug: &str,
-) -> Option<(String, Option<String>)> {
-    let items = json["body"]["items"].as_array()?;
-    let re_tags = Regex::new(r"<[^>]+>").unwrap();
-    let q_clean = strip_korean_salts(query_drug).to_lowercase();
-    let q_first = q_clean
-        .split(|c: char| c.is_whitespace() || c == '(')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_string();
-    let q_strength = extract_strength_token(query_drug);
-    let q_form = extract_dosage_form_tag(query_drug);
-    let q_variant = extract_variant_tag(query_drug);
-    let q_company = extract_company_stem(query_drug);
-
-    let mut best: Option<(i32, usize, String, Option<String>)> = None;
-
-    for (idx, item) in items.iter().enumerate() {
-        let Some(snippet) = extract_mfds_item_snippet(item, &re_tags) else {
-            continue;
-        };
-        let item_name = item["ITEM_NAME"]
-            .as_str()
-            .or_else(|| item["itemName"].as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let entp_name = item["ENTP_NAME"]
-            .as_str()
-            .or_else(|| item["entpName"].as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-
-        let mut score: i32 = 0;
-        if let Some(name) = item_name {
-            let low_name = name.to_lowercase();
-            if !q_first.is_empty() {
-                if low_name == q_first {
-                    score += 50;
-                } else if low_name.contains(&q_first) {
-                    score += 35;
-                }
-            }
-            if let Some(ref qs) = q_strength {
-                match extract_strength_token(name) {
-                    Some(ref cs) if cs == qs => score += 30,
-                    Some(_) => score -= 15,
-                    None => {}
-                }
-            }
-            if let Some(qf) = q_form {
-                match extract_dosage_form_tag(name) {
-                    Some(cf) if cf == qf => score += 20,
-                    Some(_) => score -= 10,
-                    None => {}
-                }
-            }
-            let c_variant = extract_variant_tag(name);
-            match (q_variant, c_variant) {
-                (Some(qv), Some(cv)) if qv == cv => score += 25,
-                (Some(_), Some(_)) | (Some(_), None) | (None, Some(_)) => score -= 15,
-                (None, None) => {}
-            }
-        }
-        if let Some(ref qc) = q_company {
-            let cand_corp_source = [entp_name, item_name]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(" ");
-            match extract_company_stem(&cand_corp_source) {
-                Some(ref cc) if cc == qc => score += 25,
-                Some(_) => score -= 15,
-                None => {}
-            }
-        }
-
-        let label = match (item_name, entp_name) {
-            (Some(name), Some(entp)) => Some(format!("{name} ({entp})")),
-            (Some(name), None) => Some(name.to_string()),
-            _ => None,
-        };
-
-        let replace = match best {
-            None => true,
-            Some((best_score, best_idx, _, _)) => score > best_score || (score == best_score && idx < best_idx),
-        };
-        if replace {
-            best = Some((score, idx, snippet, label));
-        }
-    }
-
-    best.map(|(_, _, snippet, label)| (snippet, label))
-}
-
-pub fn parse_data_go_kr_adverse(json: &serde_json::Value) -> Option<String> {
-    parse_data_go_kr_adverse_for(json, "").map(|(snippet, _)| snippet)
 }
 
 /// OpenFDA 라벨 문단들 가운데 반응 힌트(이상반응명)와 가장 관련 높은 문단을 고른다.
@@ -760,24 +538,30 @@ pub fn parse_mfds_dur_items(
             }
         }
 
-        let item_name = item["ITEM_NAME"]
-            .as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(drug_name);
-        let content = item["PROHBT_CONTENT"]
-            .as_str()
-            .or_else(|| item["REMARK"].as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("식약처 DUR 주의 항목 확인됨");
-        let quote = if kind_label == "병용금기" {
-            let mix_name = item["MIXTURE_INGR_KOR_NAME"]
+        let item_name = decode_html_entities(
+            item["ITEM_NAME"]
                 .as_str()
-                .or_else(|| item["MIXTURE_ITEM_NAME"].as_str())
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .unwrap_or(partner.unwrap_or("병용약"));
+                .unwrap_or(drug_name),
+        );
+        let content = decode_html_entities(
+            item["PROHBT_CONTENT"]
+                .as_str()
+                .or_else(|| item["REMARK"].as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("식약처 DUR 주의 항목 확인됨"),
+        );
+        let quote = if kind_label == "병용금기" {
+            let mix_name = decode_html_entities(
+                item["MIXTURE_INGR_KOR_NAME"]
+                    .as_str()
+                    .or_else(|| item["MIXTURE_ITEM_NAME"].as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(partner.unwrap_or("병용약")),
+            );
             format!("[{kind_label}] {item_name} + {mix_name}: {content}")
         } else {
             format!("[{kind_label}] {item_name}: {content}")

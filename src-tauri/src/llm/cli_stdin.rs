@@ -8,18 +8,22 @@ pub(super) fn prepare_cli_stdin(kind: &ProviderKind, args: &mut Vec<String>, win
             *args.last_mut().expect("Codex prompt argument") = "-".into();
             true
         }
-        // Claude and Gemini keep the native argument path on Windows unless the
-        // binary is a batch shim. Elsewhere, pipe the prompt for the same reason.
-        ProviderKind::ClaudeCli if !windows || batch => {
+        // Claude and Gemini receive the prompt through stdin on every OS, including
+        // Windows native executables, so long EMR prompts cannot hit the Windows
+        // command-line length limit. `windows`/`batch` remain for call-site compatibility.
+        ProviderKind::ClaudeCli => {
             args.truncate(args.len() - 2);
             true
         }
-        ProviderKind::GeminiCli if !windows || batch => {
+        ProviderKind::GeminiCli => {
             *args.last_mut().expect("Gemini prompt argument") =
                 "Follow the request supplied on standard input.".into();
             true
         }
-        _ => false,
+        _ => {
+            let _ = (windows, batch);
+            false
+        }
     }
 }
 

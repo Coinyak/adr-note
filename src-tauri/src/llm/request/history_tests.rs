@@ -85,6 +85,7 @@ use crate::llm::LlmChatMessage;
             &["박민수"],
             &[],
             &[],
+            None,
         );
         assert!(!system.contains("박민수"));
         assert_eq!(masked_history.len(), 2);
@@ -115,6 +116,7 @@ use crate::llm::LlmChatMessage;
             &[],
             &["ADR"],
             &[],
+            None,
         );
         assert!(!system.contains("ADR"));
         assert_eq!(masked_history.len(), 2);
