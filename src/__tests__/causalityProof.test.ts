@@ -223,7 +223,9 @@ describe('K1 — V5 Tier 1 불변식 보강', () => {
       ruleWho: 'Conditional (평가곤란)',
       aiWho: 'Possible (가능함)',
     });
-    expect(possibleAudit.violations.some((item) => item.severity === 'error' && item.message.includes('Conditional'))).toBe(true);
+    expect(possibleAudit.violations.some((item) => item.severity === 'error')).toBe(false);
+    expect(possibleAudit.cards).toHaveLength(1);
+    expect(possibleAudit.warnings.some((item) => item.includes('다릅니다'))).toBe(true);
     expect(verifyTier1GuidelineAudit({
       facts: conditional,
       ruleWho: 'Conditional (평가곤란)',

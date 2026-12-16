@@ -66,8 +66,8 @@ describe('간결한 검증 요약 카드와 규칙 우선순위 연결', () => {
     render(<VerificationSummaryCard summary={summary} onApplyCausalityFix={onApplyCausalityFix} onOpenSpan={onOpenSpan} />);
     const card = screen.getByRole('region', { name: '검증 요약' });
     expect(card).toHaveTextContent('AI 판단과 공식 규칙 차이');
-    expect(card).toHaveTextContent('공식 기준(규칙 확정) Conditional (평가곤란)');
-    expect(card).toHaveTextContent('임상 판단 필요(AI 추정) Probable (상당히 확실함)');
+    expect(card).toHaveTextContent('보수적 규칙 계산 Conditional (평가곤란)');
+    expect(card).toHaveTextContent('AI 임상 판단 Probable (상당히 확실함)');
     expect(card).toHaveTextContent('원문 문맥 확인 필요 1건');
     expect(card).toHaveTextContent('검토의견 등급 표기 확인 1건');
     expect(card).toHaveTextContent('추가 확인 질문 1건');
@@ -87,6 +87,24 @@ describe('간결한 검증 요약 카드와 규칙 우선순위 연결', () => {
     expect(onApplyCausalityFix).toHaveBeenCalledWith('case_ui');
     fireEvent.click(within(card).getByRole('button', { name: '원문에서 추가로 확인한 내용 1건' }));
     expect(onOpenSpan).toHaveBeenCalledWith('S0007');
+  });
+
+  test('error가 없고 비교 카드만 있으면 조용한 참고 문구와 초록 점으로 표시한다', () => {
+    const summary: ReviewVerificationSummary = {
+      ...baseSummary(),
+      comparisonCards: [{
+        kind: 'llm_vs_rule', scope: 'causality', llmGrade: 'Probable (상당히 확실함)',
+        ruleGrade: 'Conditional (평가곤란)', llmSpans: [], missingCriteria: ['시간적 선후관계'],
+        whatIf: [], actionable: 'choose',
+      }],
+    };
+    const { container } = render(<VerificationSummaryCard summary={summary} />);
+    const card = screen.getByRole('region', { name: '검증 요약' });
+    expect(card).toHaveTextContent(
+      '평가 관점 참고 · 보수적 규칙 계산 Conditional (평가곤란) · AI 임상 판단 Probable (상당히 확실함)',
+    );
+    expect(card).not.toHaveTextContent('AI 판단과 공식 규칙 차이');
+    expect(container.querySelector('.dot-ind')).toHaveClass('green');
   });
 
   test('RuleApplicationSection과 RulePriorityBox는 쓰기 설정과 이번 보고서 규칙을 우선순위에 포함한다', () => {

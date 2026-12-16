@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+- 추가·수정(인과성 평가 전환 — LLM 문항별 체크리스트 + 결정론 배점·안전 울타리 + 조용한 UX):
+  - PR #129의 단일 병용약 단독설명 축과 `interactionContribution` 3상태 축은 PD 상가 상호작용(한국형 4번 +2 vs Naranjo Q5 -1)을 표현하지 못하고 정규식·매직 스트링 부채를 늘리므로 닫고, LLM이 원문·문헌 문맥으로 한국형 v2.0 8문항·Naranjo 10문항(`korItems`·`naranjoItems`)과 문항별 1줄 사유를 채우며 결정론 코드(`src/domain/causalityScoring.ts`)는 공식 배점 화이트리스트 스냅·공식 척도 재합산·`locked` 문항 단위 병합으로 경량 모델의 비공식 점수·산술 오류·누락 문항을 보정합니다.
+  - V1·V3·V6와 Rust 오프라인 규칙 SSOT(`causality.rs`·`causality_temporal.rs`)는 그대로 두고, AI 등급 가드는 객관적 모순 5종(재투여/특이검사 없는 `Certain`, 시간 역전, 기록 부재, 중단 후 호전 없음·단독 대체원인, AI 자기모순)만 하드 차단합니다. V5는 규칙 자기검증을 유지하고 AI 판정은 `missing_supplementable`/`plausible_window_only`의 `Possible`과 대체원인 미상을 error 대신 비교 카드·경고로 전달합니다.
+  - `temporalFacts.ts`의 병용약·비약물 유발 정규식에서 `기여`·`감별 필요` 오탐 단어를 제거하고, 프롬프트에 평가 도구 표시 설정과 무관한 `korItems`·`naranjoItems` 작성, 한국형 v2.0 8문항·Naranjo 10문항 공식 라벨, 공식 척도 기준(한국형 4번 +2/-3/0 vs Naranjo Q5 +2/-1/0), 비약물요인 5번 기준, 질문 최대 2건 억제 지침을 추가했습니다.
+  - 쌍별 평가에 접힌 `KorItemList`를 추가하고 `AI 추정 · 근거 확인 필요` 반복 경고 셀을 제거했으며, 검증 요약 카드는 `보수적 규칙 계산`·`AI 임상 판단`·`평가 관점 참고`의 중립 문구와 오류가 없을 때의 초록 점을 사용합니다.
+  - `evalChecklist.ts`의 요약 포맷 함수 4개를 `causalityRules.ts`로 옮겨 재수출하고, 신규 합성 회귀 테스트 `aiCausalityScoring.test.ts`(8개 시나리오)를 추가했습니다.
+- 검증(Windows 11 Enterprise x64 · Node.js 22.23.5):
+  - `node scripts/file-size-guard.mjs` 통과(432개 파일, `evalChecklist.ts` 651→629줄, `RightPanel.tsx` 1027→1024줄, `temporalFacts.ts` 548줄 유지; 신규 `causalityScoring.ts` 152줄), `node scripts/check-docs.mjs` 통과, `VITEST_MAX_WORKERS=1 npm run verify -- frontend`(109개 파일 1,169건, 타입·린트·경계·파일 크기·빌드), `npm run verify -- rust`(Rust 175건 통과·기존 무시 6건, `causality_state_space` 5건 포함, Clippy `-D warnings`), `npm run verify -- ui`(Playwright 21건), `node --test scripts/quality-check.mjs`(40건), JetBrains MCP `lint_files`·`get_file_problems` 오류 0건, `git diff --check`를 통과했습니다.
+  - 로컬 빌드 앱(`src-tauri/target/release/adr-note.exe`, Ollama Cloud `deepseek-v4.1-flash:1214`)에서 공개 강의·합성 상호작용 사례와 이전 로컬 케이스로 2트랙 블랙박스 검증을 수행했습니다(원문·식별자·약물명·수치는 PR 본문에 익명 지표로만 기록). 테스트 문서 17건과 연결 EMR 행을 트랜잭션 삭제해 기존 사용자 문서 63건 무변경, `PRAGMA integrity_check=ok`, `settings.json`·`style_rules.md` 해시 원복을 확인했습니다.
+
 ## [0.1.32] - 2026-12-17
 
 - 릴리스: `0.1.32`로 앱/인스톨러 버전을 올리고 PR #127(중립 가이드라인·초장문 EMR 파이프라인, A4 3D 원문 보기 UI, KrLaw 결정론 검증)을 반영한 `personal-v0.1.32` Windows 배포를 준비했습니다.

@@ -28,7 +28,7 @@ import {
 import { detectForbiddenAbbrsLocal, formatMeddraKoCode } from '../utils/ruleEngine';
 import { isConfirmOnlyProposal } from '../domain/adrUpdate';
 import { Mascot } from './Mascot';
-import { NaranjoItemList, PairEvalGrid } from './PairEvalDetail';
+import { PairChecklistLists, PairEvalGrid } from './PairEvalDetail';
 import { TimelineSection } from './rightpanel/TimelineSection';
 import { LiteratureSection } from './rightpanel/LiteratureSection';
 import { auditKaersCompleteness, KAERS_AUDIT_STATUS_LABELS } from '../utils/kaersAudit';
@@ -720,10 +720,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                                 {isOpen && (
                                   <div className="pair-eval-body">
                                     <PairEvalGrid pe={pe} />
-                                    <NaranjoItemList
-                                      items={pe.naranjoItems}
-                                      unassessable={pe.naranjo.includes('평가불가') || pe.naranjo === '미평가'}
-                                    />
+                                    <PairChecklistLists pe={pe} />
                                   </div>
                                 )}
                               </div>

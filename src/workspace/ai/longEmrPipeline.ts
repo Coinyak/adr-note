@@ -23,6 +23,7 @@ import {
   type VerificationViolation,
 } from '../../domain/verification/crossVerify';
 import { compileRules, type CompiledRuleSet } from '../../domain/governance/ruleCompiler';
+import { hasExplicitRecoveryEvidence } from '../../domain/temporalFacts';
 import {
   buildChunkMapPrompt,
   buildStepAPrompt,
@@ -254,6 +255,8 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   // Step B: 공식 문헌 선조회와 로컬 공식 규칙 계산을 병렬 실행한다(0 LLM 호출).
   const fallbackRule = buildFactsFromRows(rawEmr, rows, input.reportConfig, input.policy);
   const facts = input.facts ?? fallbackRule.facts;
+  const hasRecoveryEvidence = hasExplicitRecoveryEvidence(rawEmr)
+    || rows.adrRows.some((row) => /(?:회복됨|회복중|호전)/.test(String(row.outcome ?? '')));
   const [evidence, ruleEval] = await Promise.all([
     (async (): Promise<LiteratureItem[]> => {
       if (input.evidence?.length) return [...input.evidence];
@@ -315,7 +318,12 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
       dataSufficiency: ruleEval.dataSufficiency,
     },
   });
-  const preCards = verifyTier1GuidelineAudit({ facts, ruleWho: ruleEval.who, opinion: '' });
+  const preCards = verifyTier1GuidelineAudit({
+    facts,
+    ruleWho: ruleEval.who,
+    opinion: '',
+    hasRecoveryEvidence,
+  });
   const stepCPrompt = buildStepCPrompt({
     rows: { adrRows: rows.adrRows, suspectRows: rows.suspectRows, concomRows: rows.concomRows },
     officialContext,
@@ -371,6 +379,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
       aiWho: candidateAiWho || undefined,
       opinion: candidateOpinion,
       policy: input.policy,
+      hasRecoveryEvidence,
     });
     const v6 = verifyLiteratureCitationAudit({
       opinion: candidateOpinion,

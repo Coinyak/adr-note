@@ -86,6 +86,8 @@ export interface Tier1AuditInput {
   aiEval?: { who: string };
   opinion?: string;
   policy?: 'clinical' | 'strict';
+  /** 원문·표에 회복/호전 단서가 있는지(중단 후 호전 미상이어도 AI Probable을 허용). */
+  hasRecoveryEvidence?: boolean;
 }
 
 export interface Tier1AuditResult extends VerificationResult {
@@ -162,6 +164,7 @@ export interface CrossVerificationInput {
   ruleEval?: { who: string };
   aiEval?: { who: string };
   policy?: 'clinical' | 'strict';
+  hasRecoveryEvidence?: boolean;
   parsedRows?: {
     adrRows?: readonly RowWithSpans[];
     suspectRows?: readonly RowWithSpans[];

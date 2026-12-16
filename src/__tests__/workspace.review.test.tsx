@@ -1837,7 +1837,7 @@ test('review proposes splitting distinct-diagnosis events only on acceptance and
           { term: '세로토닌 증후군', startDate: '2026-11-08', outcome: '회복됨', sae: '중대 (생명위협)', action: '약물 중단' },
         ],
         suspectRows: [
-          { drug: '합성의심약A 500mg PO', startDate: '2026-11-01', endDate: '2026-11-02', action: '투여중지', rechallenge: '재투여하지 않음' },
+          { drug: '합성의심약A 500mg PO', startDate: '2026-11-01', endDate: '2026-11-02', action: '투여중지', rechallenge: '재투여함 - 이상사례 재발' },
           { drug: '합성의심약B 20mg PO', startDate: '2026-11-01', endDate: '2026-11-08', action: '투여중지', rechallenge: '재투여하지 않음' },
         ],
         concomRows: [{ drug: '합성병용약 5mg PO', startDate: '2026-11-01', action: '용량변경없음', note: '기저 복용약' }],
@@ -1987,7 +1987,7 @@ test('rejecting the split keeps multiple events in one report as a normal flow w
           { term: '횡문근융해', startDate: '2026-11-05', outcome: '회복중', sae: '비중대' },
         ],
         suspectRows: [
-          { drug: '합성의심약C 10mg PO', startDate: '2026-11-01', endDate: '2026-11-02', action: '투여중지', rechallenge: '재투여하지 않음' },
+          { drug: '합성의심약C 10mg PO', startDate: '2026-11-01', endDate: '2026-11-02', action: '투여중지', rechallenge: '재투여함 - 이상사례 재발' },
           { drug: '합성의심약D 40mg PO', startDate: '2026-11-01', endDate: '2026-11-05', action: '투여중지', rechallenge: '재투여하지 않음' },
         ],
         reportSplit: {

@@ -49,29 +49,53 @@ export function verifyTier1GuidelineAudit(input: Tier1AuditInput): Tier1AuditRes
     const key = gradeKey(grade);
     if (!grade || !key) continue;
     const rank = GRADE_RANK[key];
+    if (source === '규칙') {
+      if (state === 'contradictory' && key !== 'unlikely') {
+        officialViolations.push(`${source} 판정 ${grade}: 투약 전 발현(시간 역전)인데 Unlikely로 평가하지 않았습니다.`);
+      }
+      if (state === 'missing_unverifiable' && key !== 'unassessable') {
+        officialViolations.push(`${source} 판정 ${grade}: 보완 불가한 정보 부족은 Unassessable이어야 합니다.`);
+      }
+      if (state === 'missing_supplementable' || state === 'plausible_window_only') {
+        if (rank >= 4) {
+          officialViolations.push(`${source} 판정 ${grade}: 시간적 선후관계가 확정되지 않았는데 Probable 이상입니다.`);
+        } else if (rank === 3) {
+          officialViolations.push(`${source} 판정 ${grade}: 시간적 선후관계가 확정되지 않았는데 Possible로 평가했습니다(공식 기준은 Conditional).`);
+        }
+      } else if (state !== 'contradictory' && state !== 'missing_unverifiable' && temporalOk !== true && rank >= 4) {
+        officialViolations.push(`${source} 판정 ${grade}: 시간적 선후관계가 확정되지 않았는데 Probable 이상입니다.`);
+      }
+      if (input.facts.dechallengeImproved !== true && rank >= 4) {
+        officialViolations.push(`${source} 판정 ${grade}: 중단·감량 후 호전이 확인되지 않았는데 Probable 이상입니다.`);
+      }
+      if ((input.facts.concomCanExplain !== false || input.facts.nonDrugExplain !== false) && rank >= 4) {
+        officialViolations.push(`${source} 판정 ${grade}: 대체 원인이 배제되지 않았는데 Probable 이상입니다.`);
+      }
+      if (key === 'certain' && input.facts.rechallengeRecurred !== true) {
+        officialViolations.push(`${source} 판정 ${grade}: 재투여 시 재발이 확인되지 않았는데 Certain입니다.`);
+      }
+      continue;
+    }
+    // AI 판정은 객관적 모순만 차단하고, 보완 가능하거나 주관 해석 차이는 비교 카드로 전달한다.
     if (state === 'contradictory' && key !== 'unlikely') {
       officialViolations.push(`${source} 판정 ${grade}: 투약 전 발현(시간 역전)인데 Unlikely로 평가하지 않았습니다.`);
     }
     if (state === 'missing_unverifiable' && key !== 'unassessable') {
       officialViolations.push(`${source} 판정 ${grade}: 보완 불가한 정보 부족은 Unassessable이어야 합니다.`);
     }
-    if (state === 'missing_supplementable' || state === 'plausible_window_only') {
-      if (rank >= 4) {
-        officialViolations.push(`${source} 판정 ${grade}: 시간적 선후관계가 확정되지 않았는데 Probable 이상입니다.`);
-      } else if (rank === 3) {
-        officialViolations.push(`${source} 판정 ${grade}: 시간적 선후관계가 확정되지 않았는데 Possible로 평가했습니다(공식 기준은 Conditional).`);
-      }
-    } else if (state !== 'contradictory' && state !== 'missing_unverifiable' && temporalOk !== true && rank >= 4) {
+    if (temporalOk !== true && rank >= 4) {
       officialViolations.push(`${source} 판정 ${grade}: 시간적 선후관계가 확정되지 않았는데 Probable 이상입니다.`);
     }
-    if (input.facts.dechallengeImproved !== true && rank >= 4) {
+    const noRecovery = input.facts.dechallengeImproved === false
+      || (input.facts.dechallengeImproved !== true && !input.hasRecoveryEvidence);
+    if (noRecovery && rank >= 4) {
       officialViolations.push(`${source} 판정 ${grade}: 중단·감량 후 호전이 확인되지 않았는데 Probable 이상입니다.`);
     }
-    if ((input.facts.concomCanExplain !== false || input.facts.nonDrugExplain !== false) && rank >= 4) {
-      officialViolations.push(`${source} 판정 ${grade}: 대체 원인이 배제되지 않았는데 Probable 이상입니다.`);
+    if (key === 'certain' && input.facts.rechallengeRecurred !== true && input.facts.specificTestPositive !== true) {
+      officialViolations.push(`${source} 판정 ${grade}: 재투여 시 재발 또는 결정적 특이검사가 확인되지 않았는데 Certain입니다.`);
     }
-    if (key === 'certain' && input.facts.rechallengeRecurred !== true) {
-      officialViolations.push(`${source} 판정 ${grade}: 재투여 시 재발이 확인되지 않았는데 Certain입니다.`);
+    if ((input.facts.concomCanExplain === true || input.facts.nonDrugExplain === true) && rank >= 4) {
+      officialViolations.push(`${source} 판정 ${grade}: 단독으로 설명 가능한 대체 원인이 있는데 Probable 이상입니다.`);
     }
   }
   for (const message of Array.from(new Set(officialViolations))) {

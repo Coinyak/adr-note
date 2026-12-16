@@ -79,6 +79,7 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
     && blockedRowKeys.length === 0;
   if (nothingToShow) return null;
   const errorCount = violations.filter((item) => item.severity === 'error').length;
+  const perspectiveOnly = errorCount === 0;
   const pendingConflicts = causalityConflicts.filter((item) => !item.applied);
   const firstCard = comparisonCards[0];
   return (
@@ -89,7 +90,7 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
       <ul className="verify-summary-list">
         {firstCard && (
           <li>
-            AI 판단과 공식 규칙 차이 · 공식 기준(규칙 확정) {firstCard.ruleGrade} · 임상 판단 필요(AI 추정) {firstCard.llmGrade}
+            {perspectiveOnly ? '평가 관점 참고' : 'AI 판단과 공식 규칙 차이'} · 보수적 규칙 계산 {firstCard.ruleGrade} · AI 임상 판단 {firstCard.llmGrade}
             {comparisonCards.length > 1 ? ` 외 ${comparisonCards.length - 1}건` : ''}
           </li>
         )}
@@ -120,11 +121,11 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
           {comparisonCards.map((card, index) => (
             <div key={`${card.kind}-${index}`} className="verify-compare-card">
               <div className="verify-compare-line">
-                <span>공식 기준(규칙 확정)</span>
+                <span>보수적 규칙 계산</span>
                 <strong>{card.ruleGrade}</strong>
               </div>
               <div className="verify-compare-line">
-                <span>임상 판단 필요(AI 추정)</span>
+                <span>AI 임상 판단</span>
                 <strong>{card.llmGrade}</strong>
               </div>
               {card.missingCriteria.length > 0 && (

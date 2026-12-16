@@ -119,7 +119,7 @@ export function buildStepAPrompt(params: {
     '- negated(부정)·historical(과거력)·scheduled_future(예정)·not_administered(미투약) 스팬은 활성 이상반응·실제 투약으로 승격하지 않는다.',
     '- 의심약이나 이상반응이 여러 건이면 각 이상반응과 짝지어진 의심약을 pairEvals: [{"term":"","drug":""}]에 연결한다(단, 무관하거나 미확인인 경우는 생략).',
     '- 의심약·병용약·이상반응 표 행마다 evidenceSpans: [{"spanId":"S0001","quote":"원문 인용"}]을 반드시 붙인다.',
-    '- 불확실한 내용은 clinicalReasoning과 questions에 남기고 임의로 확정하지 않는다.',
+    '- 불확실한 내용은 clinicalReasoning과 questions에 남기고 임의로 확정하지 않는다. 다만 EMR·처방·문헌에서 추론 가능한 사항과 평가자 주관 해석 차이는 questions로 묻지 말고, 원문에 객관적 사실이 완전히 빠져 안전성(SAE) 또는 인과성 등급이 결정적으로 달라질 때만 최대 2건으로 남긴다.',
     '반드시 아래 JSON 객체 하나만 반환한다:',
     '{"patient":{"name":"","regNo":"","sexAge":"","dept":"","dx":""},"adrRows":[{"term":"","startDate":"","endDate":"","outcome":"","sae":"","action":"","evidenceSpans":[{"spanId":"S0001","quote":""}]}],"suspectRows":[{"drug":"","dose":"","doseNote":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"","rechallenge":"","evidenceSpans":[{"spanId":"S0001","quote":""}]}],"concomRows":[{"drug":"","dose":"","doseNote":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"","note":"","evidenceSpans":[{"spanId":"S0001","quote":""}]}],"pairEvals":[{"term":"","drug":""}],"clinicalReasoning":{"onset":"","dechallenge":"","rechallenge":"","alternatives":"","mar":"","limitations":""},"questions":[]}',
   ].filter(Boolean).join('\n\n');
@@ -196,6 +196,7 @@ export function buildStepCPrompt(params: {
     '- 부정·과거력·예정·미투약을 활성 사실로 서술하지 않는다.',
     '- 검토의견 본문에는 (S0001), [S0001] 같은 내부 원문 스팬 ID를 절대 적지 않는다.',
     '- 규칙 엔진의 계산을 그대로 베끼지 말고 검증 표와 공식 문헌에 근거해 WHO-UMC 등급을 독립적으로 판단해 causality.who에 적는다.',
+    '- 한국형 v2.0 4번은 병용약물 단독 설명 불가 또는 상호작용(+2)/병용약 단독 설명(-3)/정보 부족(0), Naranjo Q5는 단독 대체원인 없음(+2)/단독 유발 가능 상대약·질환(-1)/불명확(0)으로 구분한다. 한국형 총점이 12점 이상이어도 재투여 양성 등 결정적 근거가 없으면 WHO-UMC는 Probable을 유지한다.',
     '반환 형식: {"opinion":"검토의견","causality":{"who":"WHO-UMC 등급(예: Possible (가능함))"}}',
   ].filter(Boolean).join('\n\n');
 }

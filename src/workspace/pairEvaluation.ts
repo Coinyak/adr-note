@@ -1,9 +1,10 @@
 import { applyScopedAnswers } from './clarificationApply';
 
 import { evaluateCausalitySafe } from '../services/tauri/clinical';
-import type { AdrCase, PairEval, PolicyMode } from '../types/adr';
+import type { AdrCase, CausalityChecklistItem, PairEval, PolicyMode } from '../types/adr';
 import { isPlaceholderText } from '../utils/casePlaceholder';
 import { assessAiCausalityUpgrade } from '../utils/clinicalInvariants';
+import { sanitizeAndScoreAiChecklist } from '../domain/causalityScoring';
 import {
   buildDefaultKorItems,
   buildDefaultNaranjoItems,
@@ -12,6 +13,7 @@ import {
   evaluateFactsLocalFallback,
   extractWhoKey,
   formatCausalityScaleSummary,
+  hasExplicitRecoveryEvidence,
   mergeLockedChecklistItems,
 } from '../domain/evalChecklist';
 
@@ -91,6 +93,27 @@ export function dedupePairEvals(pairs: PairEval[]): PairEval[] {
   return out;
 }
 
+function mergeIncomingChecklist(
+  incoming?: CausalityChecklistItem[],
+  previous?: CausalityChecklistItem[],
+): CausalityChecklistItem[] | undefined {
+  const locked = previous?.filter((item) => item.locked) ?? [];
+  if (!incoming?.length) return locked.length ? locked : incoming;
+  if (!locked.length) return incoming;
+  const merged = mergeLockedChecklistItems(incoming, locked);
+  const coveredSlots = new Set(
+    merged
+      .filter((item) => item.locked)
+      .map((item) => item.label.split('.')[0]?.trim())
+      .filter(Boolean),
+  );
+  const missing = locked.filter((item) => {
+    const prefix = item.label.split('.')[0]?.trim();
+    return !prefix || !coveredSlots.has(prefix);
+  });
+  return missing.length ? [...merged, ...missing] : merged;
+}
+
 export function replaceAiPairEvals(
   incomingPairs: Omit<PairEval, 'id'>[],
   previousPairs?: PairEval[],
@@ -98,13 +121,11 @@ export function replaceAiPairEvals(
   const previous = new Map(previousPairs?.map((pair) => [pairKey(pair.term, pair.drug), pair]));
   const pairs = incomingPairs.map((pair, index) => {
     const old = previous.get(pairKey(pair.term, pair.drug));
-    const lockedKor = old?.korItems?.filter((item) => item.locked);
-    const lockedNaranjo = old?.naranjoItems?.filter((item) => item.locked);
     return {
       ...pair,
       id: `ai_pair_${index}_${pair.term}`,
-      korItems: lockedKor?.length ? lockedKor : pair.korItems,
-      naranjoItems: lockedNaranjo?.length ? lockedNaranjo : pair.naranjoItems,
+      korItems: mergeIncomingChecklist(pair.korItems, old?.korItems),
+      naranjoItems: mergeIncomingChecklist(pair.naranjoItems, old?.naranjoItems),
     };
   });
   return dedupePairEvals(pairs);
@@ -224,9 +245,27 @@ export async function buildPairEvalsForCase(
       // 등급을 채택하지 않더라도 상향 불일치(gradeConflict)는 표시해야 한다.
       const unassessablePair = extractWhoKey(computed.who) === 'Unassessable';
       const rawAiWho = aiPair?.who && aiPair.who !== '미평가' ? aiPair.who : '';
-      // 로컬 규칙이 Possible 이하로 본 근거가 명확한데 AI가 Probable/Certain으로 올리면
-      // 조용히 확정하지 않고 규칙 등급을 유지하며 근거 불일치를 표시한다.
-      const upgradeGuard = rawAiWho ? assessAiCausalityUpgrade(computed.who, rawAiWho, facts) : null;
+      const sanitizedKor = aiPair?.korItems?.length
+        ? sanitizeAndScoreAiChecklist(aiPair.korItems, 'kor', existingLocked.korItems, computed.korItems)
+        : null;
+      const sanitizedNaranjo = aiPair?.naranjoItems?.length
+        ? sanitizeAndScoreAiChecklist(
+            aiPair.naranjoItems,
+            'naranjo',
+            existingLocked.naranjoItems,
+            computed.naranjoItems,
+          )
+        : null;
+      const hasRecoveryEvidence = hasExplicitRecoveryEvidence(c.detail)
+        || /(?:회복됨|회복중|호전)/.test(adr.outcome || '');
+      // AI가 제시한 등급·체크리스트가 객관적 모순·자기모순에 해당하면 확정하지 않고 규칙 등급을 유지한다.
+      const upgradeGuard = rawAiWho
+        ? assessAiCausalityUpgrade(computed.who, rawAiWho, {
+            ...facts,
+            hasRecoveryEvidence,
+            aiKorItems: sanitizedKor?.items ?? aiPair?.korItems,
+          })
+        : null;
       const blockedUpgrade = Boolean(upgradeGuard?.blocked);
       const aiWho = !unassessablePair && !blockedUpgrade ? rawAiWho : '';
       const aiKor = !unassessablePair && !blockedUpgrade && aiPair?.kor && aiPair.kor !== '미평가' ? aiPair.kor : '';
@@ -235,20 +274,33 @@ export async function buildPairEvalsForCase(
       const acceptedAiWho = blockedUpgrade ? '' : aiWho;
       const acceptedAiKor = blockedUpgrade || existingLocked.korItems?.some((item) => item.locked) ? '' : aiKor;
       const acceptedAiNaranjo = blockedUpgrade || existingLocked.naranjoItems?.some((item) => item.locked) ? '' : aiNaranjo;
+      const useAiKorItems = Boolean(suspect && !unassessablePair && !blockedUpgrade && sanitizedKor);
+      const useAiNaranjoItems = Boolean(suspect && !unassessablePair && !blockedUpgrade && sanitizedNaranjo);
+      const hasAiKorContent = Boolean(aiPair?.korItems?.some((item) => !item.locked));
+      const hasAiNaranjoContent = Boolean(aiPair?.naranjoItems?.some((item) => !item.locked));
+      const aiKorAccepted = (useAiKorItems && hasAiKorContent) || Boolean(acceptedAiKor);
+      const aiNaranjoAccepted = (useAiNaranjoItems && hasAiNaranjoContent) || Boolean(acceptedAiNaranjo);
       out.push({
         id: `pair_${i}_${out.length}_${adr.term}`,
         term: adr.term,
         drug: suspect?.drug.trim() || '',
         who: suspect ? (acceptedAiWho || computed.who) : '미평가',
-        kor: suspect ? (acceptedAiKor || computed.kor) : '미평가',
-        naranjo: suspect ? (acceptedAiNaranjo || computed.naranjo) : '미평가',
+        kor: suspect ? (useAiKorItems ? sanitizedKor!.summary : acceptedAiKor || computed.kor) : '미평가',
+        naranjo: suspect
+          ? (useAiNaranjoItems ? sanitizedNaranjo!.summary : acceptedAiNaranjo || computed.naranjo)
+          : '미평가',
         ctcae: aiCtcae || computed.ctcae,
         sae: adr.sae,
         outcome: adr.outcome,
-        source: acceptedAiWho || acceptedAiKor || acceptedAiNaranjo || (!unassessablePair && !blockedUpgrade && aiCtcae) ? 'ai' : 'rule',
+        source: acceptedAiWho || aiKorAccepted || aiNaranjoAccepted
+          || (!unassessablePair && !blockedUpgrade && aiCtcae) ? 'ai' : 'rule',
         ...(blockedUpgrade && upgradeGuard?.message ? { gradeConflict: upgradeGuard.message } : {}),
-        korItems: acceptedAiKor ? (aiPair?.korItems?.length ? aiPair.korItems : undefined) : (!suspect ? undefined : computed.korItems),
-        naranjoItems: acceptedAiNaranjo ? (aiPair?.naranjoItems?.length ? aiPair.naranjoItems : undefined) : (!suspect ? undefined : computed.naranjoItems),
+        korItems: suspect
+          ? (useAiKorItems ? sanitizedKor!.items : !acceptedAiKor ? computed.korItems : undefined)
+          : undefined,
+        naranjoItems: suspect
+          ? (useAiNaranjoItems ? sanitizedNaranjo!.items : !acceptedAiNaranjo ? computed.naranjoItems : undefined)
+          : undefined,
       });
     }
   }
