@@ -29,9 +29,23 @@ impl TemporalEvidenceState {
 }
 
 /// 구버전 요청(temporalState 없음)과 새 요청 모두에서 시간 상태를 해석한다.
-pub fn resolve_temporal_state(facts: &ClinicalFacts) -> TemporalEvidenceState {
-    // 명시적 temporal_ok가 상태 힌트보다 우선한다(구버전·부분 패치 호환).
+/// 명시적 temporal_ok가 우선하며, temporal_ok가 없을 때는 상태 힌트에서
+/// 시간적 선후관계의 참/거짓을 같은 기준으로 정규화한다.
+pub fn effective_temporal_ok(facts: &ClinicalFacts) -> Option<bool> {
     match facts.temporal_ok {
+        Some(value) => Some(value),
+        None => match facts.temporal_state {
+            Some(TemporalEvidenceState::PlausibleDated)
+            | Some(TemporalEvidenceState::PlausibleNarrative) => Some(true),
+            Some(TemporalEvidenceState::Contradictory) => Some(false),
+            _ => None,
+        },
+    }
+}
+
+/// 구버전 요청(temporalState 없음)과 새 요청 모두에서 시간 상태를 해석한다.
+pub fn resolve_temporal_state(facts: &ClinicalFacts) -> TemporalEvidenceState {
+    match effective_temporal_ok(facts) {
         Some(false) => TemporalEvidenceState::Contradictory,
         Some(true) => {
             if facts.temporal_state == Some(TemporalEvidenceState::PlausibleNarrative) {
@@ -50,15 +64,12 @@ pub fn resolve_temporal_state(facts: &ClinicalFacts) -> TemporalEvidenceState {
 pub fn data_sufficiency(facts: &ClinicalFacts) -> &'static str {
     let state = resolve_temporal_state(facts);
     match state {
-        TemporalEvidenceState::PlausibleDated | TemporalEvidenceState::PlausibleNarrative => {
-            "sufficient"
-        }
-        TemporalEvidenceState::Contradictory => "sufficient",
+        TemporalEvidenceState::PlausibleDated
+        | TemporalEvidenceState::PlausibleNarrative
+        | TemporalEvidenceState::Contradictory => "sufficient",
         TemporalEvidenceState::PlausibleWindowOnly
         | TemporalEvidenceState::MissingSupplementable => "partial_temporal_gap",
-        TemporalEvidenceState::MissingUnverifiable => {
-            if facts.temporal_ok.is_none() { "insufficient" } else { "sufficient" }
-        }
+        TemporalEvidenceState::MissingUnverifiable => "insufficient",
     }
 }
 
@@ -73,25 +84,19 @@ pub fn who_grade(facts: &ClinicalFacts) -> &'static str {
             "Conditional (평가곤란)"
         }
         TemporalEvidenceState::PlausibleDated | TemporalEvidenceState::PlausibleNarrative => {
-            if facts.temporal_ok == Some(false) {
-                "Unlikely (가능성 적음)"
-            } else if facts.temporal_ok == Some(true)
-                && facts.dechallenge_improved == Some(true)
+            if facts.dechallenge_improved == Some(true)
                 && facts.concom_can_explain == Some(false)
                 && facts.non_drug_explain == Some(false)
                 && facts.rechallenge_recurred == Some(true)
             {
                 "Certain (확실함)"
-            } else if facts.temporal_ok == Some(true)
-                && facts.dechallenge_improved == Some(true)
+            } else if facts.dechallenge_improved == Some(true)
                 && facts.concom_can_explain == Some(false)
                 && facts.non_drug_explain == Some(false)
             {
                 "Probable (상당히 확실함)"
-            } else if facts.temporal_ok == Some(true) {
-                "Possible (가능함)"
             } else {
-                "Conditional (평가곤란)"
+                "Possible (가능함)"
             }
         }
     }

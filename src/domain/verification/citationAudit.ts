@@ -5,13 +5,86 @@ import type {
   VerificationViolation,
 } from './types';
 
-/** V6. Literature & Citation Audit: 선조회 근거에 없는 PMID/DOI/허가사항 인용 창작을 차단한다. */
+const LICENSE_MENTION_RE = /(?:허가사항|첨부문서|식약처\s*허가)/;
+const LEGACY_LICENSE_RE = /(?:허가사항|라벨)/;
+const LLT_CODE_RE = /^\d{8}$/;
+const DRUG_STOPWORDS = new Set(['tab', 'cap', 'inj', 'syr', 'mg', 'ml', 'mcg', 'iu', 'er', 'sr']);
+
+function normalizeText(value: string): string {
+  return value.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+function compactText(value: string): string {
+  return normalizeText(value).replace(/[\s()[\]{}·,.;:/_\-]+/g, '');
+}
+
+function collectTargetTerms(input: LiteratureAuditInput): string[] {
+  const terms: string[] = [];
+  for (const row of input.adrRows ?? []) {
+    const term = (row.term ?? '').trim();
+    if (term.length >= 2) terms.push(term);
+  }
+  for (const row of input.suspectRows ?? []) {
+    const drug = (row.drug ?? '').trim();
+    if (!drug) continue;
+    for (const token of drug.split(/[\s()[\]{}+/,]+/)) {
+      const clean = token.replace(/[^0-9A-Za-z가-힣-]/g, '').toLowerCase();
+      if (clean.length >= 3 && !/^\d+$/.test(clean) && !DRUG_STOPWORDS.has(clean)) terms.push(clean);
+    }
+    const base = drug.replace(/\([^)]*\)/g, '').trim();
+    if (base.length >= 3) terms.push(base);
+  }
+  return Array.from(new Set(terms));
+}
+
+function hasRelevantLicenseEvidence(input: LiteratureAuditInput): boolean {
+  const evidence = input.evidence ?? [];
+  if (evidence.length === 0) return false;
+  const terms = collectTargetTerms(input);
+  if (terms.length === 0) {
+    return evidence.some((item) => (item.quote ?? '').trim().length > 0);
+  }
+  return evidence.some((item) => {
+    const quote = (item.quote ?? '').trim();
+    if (!quote) return false;
+    const haystack = normalizeText(quote);
+    const compactHaystack = compactText(quote);
+    return terms.some((term) => {
+      const normalized = normalizeText(term);
+      if (normalized.length >= 2 && haystack.includes(normalized)) return true;
+      const compact = compactText(term);
+      return compact.length >= 2 && compactHaystack.includes(compact);
+    });
+  });
+}
+
+function collectMeddraRowCodes(input: LiteratureAuditInput): Array<{ label: string; code: string }> {
+  const rows: Array<{ label: string; code: string }> = [];
+  for (const row of input.adrRows ?? []) {
+    const code = (row.meddra ?? '').trim();
+    if (LLT_CODE_RE.test(code)) rows.push({ label: (row.term ?? '').trim() || '이상반응', code });
+  }
+  for (const [kind, list] of [
+    ['의심약', input.suspectRows ?? []],
+    ['병용약', input.concomRows ?? []],
+  ] as const) {
+    for (const row of list) {
+      const code = (row.meddraCode ?? '').trim();
+      if (LLT_CODE_RE.test(code)) rows.push({ label: (row.drug ?? '').trim() || kind, code });
+    }
+  }
+  return rows;
+}
+
+/** V6. Literature & Citation Audit: 선조회 근거·허가사항 문구·MedDRA 코드 실존을 검증한다. */
 export function verifyLiteratureCitationAudit(input: LiteratureAuditInput): LiteratureAuditResult {
   const violations: VerificationViolation[] = [];
   const warnings: string[] = [];
   const badges: CitationBadge[] = [];
   const text = [input.opinion ?? '', input.detail ?? ''].join('\n');
-  const evidenceText = (input.evidence ?? [])
+  const opinion = input.opinion ?? '';
+  const evidenceItems = input.evidence ?? [];
+  const evidenceText = evidenceItems
     .map((item) => [item.quote, item.url, item.sourceLabel ?? item.source_label ?? '', item.drug].join(' '))
     .join('\n');
   const audits = new Map((input.citationAudits ?? []).map((audit) => [audit.raw.trim(), audit]));
@@ -22,7 +95,22 @@ export function verifyLiteratureCitationAudit(input: LiteratureAuditInput): Lite
   for (const match of text.matchAll(/\b(10\.\d{4,9}\/[^\s\])}>,;]+)/g)) {
     citations.push({ kind: 'doi', id: match[1].replace(/[.,;]+$/, ''), raw: match[0] });
   }
-  if (/\b(?:허가사항|라벨)\b/.test(text) && (input.evidence ?? []).length === 0) {
+  const licenseMentioned = LICENSE_MENTION_RE.test(opinion);
+  if (licenseMentioned) {
+    if (evidenceItems.length === 0) {
+      violations.push({
+        code: 'V6',
+        severity: 'warning',
+        message: '선조회된 공식 문헌·허가사항 근거 없이 허가사항을 인용했습니다.',
+      });
+    } else if (!hasRelevantLicenseEvidence(input)) {
+      violations.push({
+        code: 'V6',
+        severity: 'warning',
+        message: '검토의견이 허가사항·첨부문서 등 공식 근거를 언급하지만 선조회된 문헌에서 대상 이상반응·약물과 연결되는 내용을 확인하지 못했습니다.',
+      });
+    }
+  } else if (LEGACY_LICENSE_RE.test(text) && evidenceItems.length === 0) {
     violations.push({
       code: 'V6',
       severity: 'warning',
@@ -56,6 +144,31 @@ export function verifyLiteratureCitationAudit(input: LiteratureAuditInput): Lite
       });
     }
     badges.push({ id: citation.id, kind: citation.kind, status, label });
+  }
+  if (input.meddraDictionary?.loaded) {
+    const entries = new Map(input.meddraDictionary.entries.map((entry) => [entry.code.trim(), entry]));
+    const seenCodes = new Set<string>();
+    for (const { label, code } of collectMeddraRowCodes(input)) {
+      const rowKey = `${label}:${code}`;
+      if (seenCodes.has(rowKey)) continue;
+      seenCodes.add(rowKey);
+      const entry = entries.get(code);
+      if (!entry) {
+        violations.push({
+          code: 'V6',
+          severity: 'warning',
+          message: `‘${label}’의 MedDRA 코드 ${code}를 로컬 사전에서 확인하지 못했습니다.`,
+          details: { code },
+        });
+      } else if ((entry.currency ?? '').toUpperCase() !== 'Y') {
+        violations.push({
+          code: 'V6',
+          severity: 'warning',
+          message: `‘${label}’의 MedDRA 코드 ${code}는 현재 사용하지 않는 코드입니다.`,
+          details: { code, currency: entry.currency },
+        });
+      }
+    }
   }
   return { code: 'V6', ok: violations.length === 0, violations, warnings, badges };
 }

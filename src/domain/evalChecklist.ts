@@ -21,6 +21,7 @@ import {
   computeKorGrade,
   computeNaranjoGrade,
   computeWhoGrade,
+  effectiveTemporalOk,
   resolveTemporalState,
 } from './causalityRules';
 export { extractWhoKey, formatCausalityScaleSummary, isInsufficientCausalityFacts, reconcileOpinionCausality, shortWhoLabel } from './evalChecklistOpinion';
@@ -167,10 +168,11 @@ export function buildDefaultKorItems(
     noScore: KOR_SCORE_SPEC[idx].noScore,
   });
 
+  const temporalOk = effectiveTemporalOk(facts);
   const t =
-    facts.temporalOk === true
+    temporalOk === true
       ? make(0, 'ok', 3, `${ctx.suspectNames} 투약 후 ${ctx.adrNames} 발현으로 시간적 선후관계 타당 (+3)`)
-      : facts.temporalOk === false
+      : temporalOk === false
         ? make(0, 'no', -3, '투약 전 발현 등 선후관계 모순 (-3)')
         : make(0, 'na', 0, '선후관계 정보 없음 (0)');
   const d =
@@ -261,10 +263,11 @@ export function buildDefaultNaranjoItems(
     facts.labelStatus === 'labeled' || facts.labelStatus === 'case_report'
       ? make(0, 'ok', 1, `${ctx.evidenceSources || '허가사항·문헌'}에 기존 보고 존재 (+1)`)
       : make(0, 'na', 0, '모름/문헌 확인 전 (0)');
+  const temporalOk = effectiveTemporalOk(facts);
   const q2 =
-    facts.temporalOk === true
+    temporalOk === true
       ? make(1, 'ok', 2, `${ctx.suspectNames} 투여 후 ${ctx.adrNames} 발생 (+2)`)
-      : facts.temporalOk === false
+      : temporalOk === false
         ? make(1, 'no', -1, '투여 전 발생 (-1)')
         : make(1, 'na', 0, '모름 (0)');
   const q3 =

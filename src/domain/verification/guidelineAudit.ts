@@ -1,6 +1,7 @@
 import {
   buildTemporalWhatIfMatrix,
   computeWhoGrade,
+  effectiveTemporalOk,
   resolveTemporalState,
 } from '../causalityRules';
 import type {
@@ -10,50 +11,69 @@ import type {
   VerificationViolation,
 } from './types';
 
-/** V5. Tier 1 Guideline Audit: 공식 기준 위반을 차단하고 LLM·규칙 차이는 비교 카드로 제출한다. */
+type GradeKey = 'certain' | 'probable' | 'possible' | 'unlikely' | 'conditional' | 'unassessable';
+
+const GRADE_RANK: Record<GradeKey, number> = {
+  certain: 5,
+  probable: 4,
+  possible: 3,
+  conditional: 2,
+  unlikely: 1,
+  unassessable: 0,
+};
+
+function gradeKey(grade?: string): GradeKey | null {
+  const key = (grade ?? '').match(/(Certain|Probable|Possible|Unlikely|Conditional|Unassessable)/i)?.[1]?.toLowerCase();
+  return key && key in GRADE_RANK ? key as GradeKey : null;
+}
+
+/** V5. Tier 1 Guideline Audit: 공식 기준 불변식을 차단하고 LLM·규칙 차이는 비교 카드로 제출한다. */
 export function verifyTier1GuidelineAudit(input: Tier1AuditInput): Tier1AuditResult {
   const violations: VerificationViolation[] = [];
   const warnings: string[] = [];
   const cards: ComparisonCard[] = [];
   const state = resolveTemporalState(input.facts);
+  const temporalOk = effectiveTemporalOk(input.facts);
   const ruleGrade = input.ruleWho ?? input.ruleEval?.who ?? computeWhoGrade(input.facts);
   const llmGrade = input.aiWho ?? input.aiEval?.who;
-  const rank = (grade?: string) => {
-    const key = (grade ?? '').match(/(Certain|Probable|Possible|Unlikely|Conditional|Unassessable)/i)?.[1]?.toLowerCase();
-    return key === 'certain' ? 5 : key === 'probable' ? 4 : key === 'possible' ? 3 : key === 'unlikely' ? 1 : key === 'conditional' ? 2 : 0;
-  };
   const officialViolations: string[] = [];
-  const temporalMissing =
-    state === 'contradictory' || state === 'missing_supplementable'
-    || state === 'plausible_window_only' || state === 'missing_unverifiable'
-    || input.facts.temporalOk !== true;
   for (const [source, grade] of [['규칙', ruleGrade], ['AI', llmGrade]] as const) {
-    if (!grade) continue;
-    const r = rank(grade);
-    if ((state === 'contradictory' || input.facts.temporalOk === false) && r >= 3) {
-      officialViolations.push(`${source} 판정 ${grade}: 투약 전 발현(시간 역전)인데 Possible 이상입니다.`);
+    const key = gradeKey(grade);
+    if (!grade || !key) continue;
+    const rank = GRADE_RANK[key];
+    if (state === 'contradictory' && rank >= 2) {
+      officialViolations.push(`${source} 판정 ${grade}: 투약 전 발현(시간 역전)인데 Unlikely로 평가하지 않았습니다.`);
     }
-    if (temporalMissing && state !== 'contradictory' && r >= 4) {
+    if (state === 'missing_unverifiable' && key !== 'unassessable') {
+      officialViolations.push(`${source} 판정 ${grade}: 보완 불가한 정보 부족은 Unassessable이어야 합니다.`);
+    }
+    if (state === 'missing_supplementable' || state === 'plausible_window_only') {
+      if (rank >= 4) {
+        officialViolations.push(`${source} 판정 ${grade}: 시간적 선후관계가 확정되지 않았는데 Probable 이상입니다.`);
+      } else if (rank === 3) {
+        officialViolations.push(`${source} 판정 ${grade}: 시간적 선후관계가 확정되지 않았는데 Possible로 평가했습니다(공식 기준은 Conditional).`);
+      }
+    } else if (state !== 'contradictory' && state !== 'missing_unverifiable' && temporalOk !== true && rank >= 4) {
       officialViolations.push(`${source} 판정 ${grade}: 시간적 선후관계가 확정되지 않았는데 Probable 이상입니다.`);
     }
-    if (input.facts.dechallengeImproved !== true && r >= 4) {
+    if (input.facts.dechallengeImproved !== true && rank >= 4) {
       officialViolations.push(`${source} 판정 ${grade}: 중단·감량 후 호전이 확인되지 않았는데 Probable 이상입니다.`);
     }
-    if ((input.facts.concomCanExplain === true || input.facts.nonDrugExplain === true) && r >= 4) {
+    if ((input.facts.concomCanExplain === true || input.facts.nonDrugExplain === true) && rank >= 4) {
       officialViolations.push(`${source} 판정 ${grade}: 대체 원인이 배제되지 않았는데 Probable 이상입니다.`);
     }
-    if (state === 'missing_unverifiable' && r >= 2) {
-      officialViolations.push(`${source} 판정 ${grade}: 보완 불가한 정보 부족은 Unassessable이어야 합니다.`);
+    if (key === 'certain' && input.facts.rechallengeRecurred !== true) {
+      officialViolations.push(`${source} 판정 ${grade}: 재투여 시 재발이 확인되지 않았는데 Certain입니다.`);
     }
   }
   for (const message of Array.from(new Set(officialViolations))) {
     violations.push({ code: 'V5', severity: 'error', message });
   }
-  if (llmGrade && ruleGrade && rank(llmGrade) !== rank(ruleGrade)) {
+  if (llmGrade && ruleGrade && gradeKey(llmGrade) !== gradeKey(ruleGrade)) {
     const current = computeWhoGrade(input.facts);
     const whatIf = buildTemporalWhatIfMatrix(input.facts, current);
     const missingCriteria: string[] = [];
-    if (input.facts.temporalOk !== true) missingCriteria.push('시간적 선후관계');
+    if (temporalOk !== true) missingCriteria.push('시간적 선후관계');
     if (input.facts.dechallengeImproved !== true) missingCriteria.push('중단 후 호전');
     if (input.facts.concomCanExplain !== false) missingCriteria.push('병용약 설명 배제');
     if (input.facts.nonDrugExplain !== false) missingCriteria.push('비약물 대체원인 배제');

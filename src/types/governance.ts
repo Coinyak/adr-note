@@ -120,11 +120,27 @@ export interface NotAppliedCompiledRule {
   reason: string;
 }
 
+export interface ShadowedCompiledRule {
+  id: string;
+  text: string;
+  scope: GovernanceScope;
+  shadowedBy: GovernanceScope;
+  slots: GovernanceSlot[];
+}
+
+export interface UnmeetableRuleCombination {
+  ruleId: string;
+  ruleText: string;
+  reason: string;
+}
+
 export interface CompiledRuleSet {
   priority: readonly GovernanceScope[];
   applied: CompiledRule[];
   notApplied: NotAppliedCompiledRule[];
   conflicts: CompiledRuleConflict[];
+  shadowedRules: ShadowedCompiledRule[];
+  unmeetable: UnmeetableRuleCombination[];
   slots: CompiledSlot[];
   promptBlock: string;
   signature: string;

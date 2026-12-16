@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::causality_temporal::{
-    ctcae_summary, data_sufficiency, emr_label_advice, kor_grade, naranjo_grade,
-    resolve_temporal_state, who_grade, TemporalEvidenceState,
+    ctcae_summary, data_sufficiency, effective_temporal_ok, emr_label_advice, kor_grade,
+    naranjo_grade, resolve_temporal_state, who_grade, TemporalEvidenceState,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -108,7 +108,8 @@ pub fn evaluate_causality(
     policy: &str,
     existing_locked: Option<&ExistingLockedItems>,
 ) -> CausalityEvaluation {
-    let (t_s, t_st, t_n) = match facts.temporal_ok {
+    let temporal_ok = effective_temporal_ok(facts);
+    let (t_s, t_st, t_n) = match temporal_ok {
         Some(true) => (3, "ok", "투약 후 시간적 선후관계 타당 (+3)"),
         Some(false) => (-3, "no", "투약 전 발현 등 선후관계 모순 (-3)"),
         None => (0, "na", "선후관계 정보 없음 (0)"),
@@ -169,7 +170,7 @@ pub fn evaluate_causality(
     } else {
         (0, "na", "모름/없음 (0)")
     };
-    let (nq2, nq2s, nq2n) = match facts.temporal_ok {
+    let (nq2, nq2s, nq2n) = match temporal_ok {
         Some(true) => (2, "ok", "투여 후 이상사례 발생 (+2)"),
         Some(false) => (-1, "no", "투여 전 발생 (-1)"),
         None => (0, "na", "모름 (0)"),

@@ -21,6 +21,8 @@ export type {
   CrossVerificationOutput,
   LiteratureAuditInput,
   LiteratureAuditResult,
+  MeddraDictionaryEntryLike,
+  MeddraDictionarySnapshot,
   ParityConflict,
   ParityInput,
   ParityResult,
@@ -95,6 +97,10 @@ export function runCrossVerification(input: CrossVerificationInput): CrossVerifi
     detail,
     evidence: input.evidence ?? input.caseData?.evidence,
     citationAudits: input.caseData?.citationAudits,
+    adrRows,
+    suspectRows,
+    concomRows,
+    meddraDictionary: input.meddraDictionary,
   });
   const results: VerificationResult[] = [v1, v2, v3, v4, v5, v6];
   const violations: VerificationViolation[] = results.flatMap((result) => result.violations);

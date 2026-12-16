@@ -5,6 +5,8 @@ import {
   type CompiledSlot,
   type GovernanceConflictAxis,
   type GovernanceScope,
+  type ShadowedCompiledRule,
+  type UnmeetableRuleCombination,
 } from '../types/governance';
 import { compileRules } from '../domain/governance/ruleCompiler';
 
@@ -42,6 +44,8 @@ export interface RuleApplicationPlan {
   applied: AppliedRuleStatus[];
   notApplied: NotAppliedRuleStatus[];
   conflicts: RuleConflictStatus[];
+  shadowedRules: ShadowedCompiledRule[];
+  unmeetable: UnmeetableRuleCombination[];
   slots: CompiledSlot[];
   modelContextLines: string[];
   promptBlock: string;
@@ -75,6 +79,8 @@ export function analyzeRuleApplicationPlan(params: {
     applied,
     notApplied,
     conflicts,
+    shadowedRules: compiled.shadowedRules,
+    unmeetable: compiled.unmeetable,
     slots: compiled.slots,
     modelContextLines: compiled.promptBlock.split('\n'),
     promptBlock: compiled.promptBlock,

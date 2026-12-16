@@ -8,10 +8,20 @@ import type {
  * TS와 Rust(causality.rs / causality_temporal.rs)가 공유하는 단일 판정 기준(SSOT).
  * 공식 척도 점수·WHO-UMC 6범주·CTCAE 요약·라벨 안내를 같은 규칙으로 계산한다.
  */
+export function effectiveTemporalOk(facts: ClinicalFactsPayload): boolean | null {
+  if (facts.temporalOk === true) return true;
+  if (facts.temporalOk === false) return false;
+  if (facts.temporalState === 'plausible_dated' || facts.temporalState === 'plausible_narrative') {
+    return true;
+  }
+  if (facts.temporalState === 'contradictory') return false;
+  return null;
+}
+
 export function resolveTemporalState(facts: ClinicalFactsPayload): TemporalEvidenceState {
-  // 명시적 temporal_ok가 상태 힌트보다 우선한다(구버전·부분 패치 호환).
-  if (facts.temporalOk === false) return 'contradictory';
-  if (facts.temporalOk === true) {
+  const temporalOk = effectiveTemporalOk(facts);
+  if (temporalOk === false) return 'contradictory';
+  if (temporalOk === true) {
     return facts.temporalState === 'plausible_narrative' ? 'plausible_narrative' : 'plausible_dated';
   }
   return facts.temporalState ?? 'missing_unverifiable';
@@ -25,7 +35,7 @@ export function computeDataSufficiency(facts: ClinicalFactsPayload): DataSuffici
   if (state === 'plausible_window_only' || state === 'missing_supplementable') {
     return 'partial_temporal_gap';
   }
-  return facts.temporalOk === null ? 'insufficient' : 'sufficient';
+  return 'insufficient';
 }
 
 export function computeWhoGrade(facts: ClinicalFactsPayload): string {
@@ -35,9 +45,7 @@ export function computeWhoGrade(facts: ClinicalFactsPayload): string {
   if (state === 'missing_supplementable' || state === 'plausible_window_only') {
     return 'Conditional (평가곤란)';
   }
-  if (facts.temporalOk === false) return 'Unlikely (가능성 적음)';
   if (
-    facts.temporalOk === true &&
     facts.dechallengeImproved === true &&
     facts.concomCanExplain === false &&
     facts.nonDrugExplain === false &&
@@ -46,15 +54,13 @@ export function computeWhoGrade(facts: ClinicalFactsPayload): string {
     return 'Certain (확실함)';
   }
   if (
-    facts.temporalOk === true &&
     facts.dechallengeImproved === true &&
     facts.concomCanExplain === false &&
     facts.nonDrugExplain === false
   ) {
     return 'Probable (상당히 확실함)';
   }
-  if (facts.temporalOk === true) return 'Possible (가능함)';
-  return 'Conditional (평가곤란)';
+  return 'Possible (가능함)';
 }
 
 export function computeKorGrade(score: number): string {
@@ -95,8 +101,9 @@ export interface WhatIfCondition {
 /** 경계 사례에서 등급이 바뀌는 조건(민감도 What-If)을 결정론적으로 계산한다. */
 export function buildTemporalWhatIfMatrix(facts: ClinicalFactsPayload, currentWho: string): WhatIfCondition[] {
   const state = resolveTemporalState(facts);
+  const temporalOk = effectiveTemporalOk(facts);
   const missing: string[] = [];
-  if (facts.temporalOk !== true) missing.push('발현일과 투약 시작일의 명시적 선후관계');
+  if (temporalOk !== true) missing.push('발현일과 투약 시작일의 명시적 선후관계');
   if (facts.dechallengeImproved !== true) missing.push('중단·감량 후 호전 확인');
   if (facts.concomCanExplain !== false) missing.push('병용약 단독 설명 배제');
   if (facts.nonDrugExplain !== false) missing.push('비약물 대체원인 배제');
@@ -110,7 +117,7 @@ export function buildTemporalWhatIfMatrix(facts: ClinicalFactsPayload, currentWh
       missingCriteria: missing,
     });
   }
-  if (facts.temporalOk === true && currentWho.startsWith('Possible')) {
+  if (temporalOk === true && currentWho.startsWith('Possible')) {
     rows.push({
       condition: '중단 후 호전과 대체원인 배제가 모두 명시됨',
       current: currentWho,

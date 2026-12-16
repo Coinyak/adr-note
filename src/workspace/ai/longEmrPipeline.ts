@@ -35,6 +35,7 @@ import {
 } from '../../utils/promptStages';
 import { buildTargetedRepairPrompt, runTargetedRepair } from './targetedRepair';
 import { repullEmrSpans } from './emrRepull';
+import { collectMeddraDictionaryForRows } from './meddraVerificationSnapshot';
 import {
   buildFactsFromRows,
   extractJsonFromReply,
@@ -299,6 +300,9 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   } catch {
     opinion = '';
   }
+  const meddraDictionary = await collectMeddraDictionaryForRows([
+    ...rows.adrRows, ...rows.suspectRows, ...rows.concomRows,
+  ]);
   const verifyOpinionStage = (candidateOpinion: string, candidateAiWho: string) => {
     const v4 = verifyParity({
       adrRows: rows.adrRows as unknown as Parameters<typeof verifyParity>[0]['adrRows'],
@@ -313,7 +317,14 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
       opinion: candidateOpinion,
       policy: input.policy,
     });
-    const v6 = verifyLiteratureCitationAudit({ opinion: candidateOpinion, evidence });
+    const v6 = verifyLiteratureCitationAudit({
+      opinion: candidateOpinion,
+      evidence,
+      adrRows: rows.adrRows,
+      suspectRows: rows.suspectRows,
+      concomRows: rows.concomRows,
+      meddraDictionary,
+    });
     const results: VerificationResult[] = [v4, v5, v6];
     return { v4, v5, v6, results, violations: results.flatMap((result) => result.violations) };
   };

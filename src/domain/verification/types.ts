@@ -53,6 +53,8 @@ export interface AnnotationLike {
 export interface RowWithSpans {
   drug?: string;
   term?: string;
+  meddra?: string;
+  meddraCode?: string;
   evidenceSpans?: SpanRefLike[];
   spanIds?: string[];
   spanId?: string;
@@ -125,10 +127,25 @@ export interface LiteratureAuditInput {
   detail?: string;
   evidence?: ReadonlyArray<{ quote?: string; url?: string; sourceLabel?: string; source_label?: string; drug?: string }>;
   citationAudits?: ReadonlyArray<{ raw: string; status: string; reason?: string }>;
+  adrRows?: ReadonlyArray<{ term?: string; meddra?: string }>;
+  suspectRows?: ReadonlyArray<{ drug?: string; meddraCode?: string }>;
+  concomRows?: ReadonlyArray<{ drug?: string; meddraCode?: string }>;
+  meddraDictionary?: MeddraDictionarySnapshot;
 }
 
 export interface LiteratureAuditResult extends VerificationResult {
   badges: CitationBadge[];
+}
+
+export interface MeddraDictionaryEntryLike {
+  code: string;
+  term?: string;
+  currency?: string;
+}
+
+export interface MeddraDictionarySnapshot {
+  loaded: boolean;
+  entries: readonly MeddraDictionaryEntryLike[];
 }
 
 export interface CrossVerificationInput {
@@ -138,7 +155,8 @@ export interface CrossVerificationInput {
   annotations?: readonly AnnotationLike[];
   opinion?: string;
   detail?: string;
-  evidence?: AdrCase['evidence'];
+  evidence?: LiteratureAuditInput['evidence'];
+  meddraDictionary?: MeddraDictionarySnapshot;
   ruleEval?: { who: string };
   aiEval?: { who: string };
   policy?: 'clinical' | 'strict';

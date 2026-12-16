@@ -12,13 +12,17 @@ import {
   type GovernanceSlot,
   type NotAppliedCompiledRule,
   type RuleCompilerInput,
+  type ShadowedCompiledRule,
+  type UnmeetableRuleCombination,
 } from '../../types/governance';
 import { getActiveEvaluationProfile } from '../../utils/reportConfig';
 export type { CompiledRuleSet } from '../../types/governance';
 import {
   classifySlotValues,
   detectRuleConflicts,
+  detectRuleConflictsWithin,
   getTier1SafetyReason,
+  isExtremeLengthRestriction,
   lengthDirection,
 } from './ruleConflicts';
 
@@ -183,6 +187,8 @@ export function compileRules(input: RuleCompilerInput): CompiledRuleSet {
   const applied: CompiledRule[] = [];
   const notApplied: NotAppliedCompiledRule[] = [];
   const conflicts: CompiledRuleConflict[] = [];
+  const shadowedRules: ShadowedCompiledRule[] = [];
+  const unmeetable: UnmeetableRuleCombination[] = [];
 
   // P0 / P1 — Tier 1 불변 계층
   applied.push({
@@ -367,7 +373,116 @@ export function compileRules(input: RuleCompilerInput): CompiledRuleSet {
       }
     }
   }
-  const activeRules = applied.filter((item) => !conflictingLower.has(item.id));
+
+  // 같은 계층 내부 모순: 같은 목록의 두 규칙이 반대 값을 요구하면 둘 다 적용하지 않는다.
+  for (const scope of GOVERNANCE_PRIORITY) {
+    if (scope === 'tier1_safety' || scope === 'tier1_guideline' || scope === 'fallback') continue;
+    const candidates = scopeRules(scope).filter((rule) => !conflictingLower.has(rule.id));
+    if (candidates.length < 2) continue;
+    const detected = detectRuleConflictsWithin(candidates, GOVERNANCE_SCOPE_LABELS[scope]);
+    for (const conflict of detected) {
+      conflicts.push({
+        id: `same-${scope}:${conflict.higherId}:${conflict.lowerId}`,
+        axis: conflict.axis as GovernanceConflictAxis,
+        higherScope: scope,
+        lowerScope: scope,
+        ruleIds: conflict.higherId <= conflict.lowerId
+          ? [conflict.higherId, conflict.lowerId]
+          : [conflict.lowerId, conflict.higherId],
+        reason: conflict.reason,
+      });
+      for (const id of [conflict.higherId, conflict.lowerId]) {
+        conflictingLower.add(id);
+        const rule = candidates.find((item) => item.id === id);
+        if (rule && !notApplied.some((item) => item.id === id)) {
+          notApplied.push({
+            id,
+            text: rule.text,
+            scope,
+            reason: '같은 목록의 다른 규칙과 상충함',
+          });
+        }
+      }
+    }
+  }
+  const conflictFreeRules = applied.filter((item) => !conflictingLower.has(item.id));
+
+  // 죽은 규칙 탐지: 모든 슬롯이 상위 계층에 의해 가려져 실제로 적용될 슬롯이 없는 하위 규칙을 찾는다.
+  const EXPLICIT_LENGTH_CUE_RE = /(?:분량|문장|글자|줄\s*(?:수|이내|이하)|(?:간결|짧게|핵심만)\s*(?:요약|정리)|간결하게\s*요약|짧게\s*작성|상세(?:하게|히)|자세(?:하게|히)|길게\s*(?:쓰|서술|작성)|한\s*문단)/;
+  const slotsForShadowing = (text: string): GovernanceSlot[] => {
+    const classified = classifySlotValues(text);
+    return SLOT_ORDER.filter((slot) => {
+      if (classified[slot] === undefined) return false;
+      if (slot === 'length') return EXPLICIT_LENGTH_CUE_RE.test(text);
+      return true;
+    });
+  };
+  const ruleSlots = new Map<string, GovernanceSlot[]>();
+  for (const rule of conflictFreeRules) {
+    if (rule.source === 'system' || rule.scope === 'fallback') continue;
+    const slotsForRule = slotsForShadowing(rule.text);
+    if (slotsForRule.length > 0) ruleSlots.set(rule.id, slotsForRule);
+  }
+  const slotOwners = new Map<GovernanceSlot, GovernanceScope>();
+  for (const slot of SLOT_ORDER) {
+    for (const scope of GOVERNANCE_PRIORITY) {
+      if (scope === 'tier1_safety' || scope === 'tier1_guideline' || scope === 'fallback') continue;
+      if (conflictFreeRules.some((rule) => rule.scope === scope && ruleSlots.get(rule.id)?.includes(slot))) {
+        slotOwners.set(slot, scope);
+        break;
+      }
+    }
+  }
+  const shadowedIds = new Set<string>();
+  for (const rule of conflictFreeRules) {
+    if (rule.source === 'system' || rule.scope === 'fallback') continue;
+    const slotsForRule = ruleSlots.get(rule.id);
+    if (!slotsForRule?.length) continue;
+    const rulePriority = GOVERNANCE_PRIORITY.indexOf(rule.scope);
+    let shadowedBy: GovernanceScope | null = null;
+    let fullyShadowed = true;
+    for (const slot of slotsForRule) {
+      const owner = slotOwners.get(slot);
+      if (!owner || GOVERNANCE_PRIORITY.indexOf(owner) >= rulePriority) {
+        fullyShadowed = false;
+        break;
+      }
+      if (!shadowedBy || GOVERNANCE_PRIORITY.indexOf(owner) < GOVERNANCE_PRIORITY.indexOf(shadowedBy)) {
+        shadowedBy = owner;
+      }
+    }
+    if (!fullyShadowed || !shadowedBy) continue;
+    shadowedIds.add(rule.id);
+    shadowedRules.push({
+      id: rule.id,
+      text: rule.text,
+      scope: rule.scope,
+      shadowedBy,
+      slots: [...slotsForRule],
+    });
+    if (!notApplied.some((item) => item.id === rule.id)) {
+      notApplied.push({
+        id: rule.id,
+        text: rule.text,
+        scope: rule.scope,
+        reason: `상위 '${GOVERNANCE_SCOPE_LABELS[shadowedBy]}'에 가려 미적용됨`,
+      });
+    }
+  }
+  const activeRules = conflictFreeRules.filter((item) => !shadowedIds.has(item.id));
+
+  // 이행 불가 조합: 극단적 분량 제한과 다수의 검토의견 필수 구성이 동시에 요구되는 경우를 찾는다.
+  const mandatoryPartsCount = OPINION_PART_DEFS.filter(([key]) => reportConfig.opinionParts[key]).length;
+  if (mandatoryPartsCount >= 5) {
+    for (const rule of activeRules) {
+      if (rule.source === 'system' || !isExtremeLengthRestriction(rule.text)) continue;
+      unmeetable.push({
+        ruleId: rule.id,
+        ruleText: rule.text,
+        reason: `분량 제한과 검토의견 필수 구성 ${mandatoryPartsCount}개가 함께 적용되어 이행하기 어려울 수 있습니다.`,
+      });
+    }
+  }
 
   // 슬롯 컴파일: P2~P5 사용자 값이 있는 슬롯은 앱 기본 문구를 전혀 방출하지 않는다.
   const defaults = defaultSlots(input);
@@ -428,6 +543,8 @@ export function compileRules(input: RuleCompilerInput): CompiledRuleSet {
     applied: activeRules,
     notApplied,
     conflicts,
+    shadowedRules,
+    unmeetable,
     slots,
     promptBlock,
     signature: promptBlock,

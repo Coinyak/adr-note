@@ -172,7 +172,10 @@ describe('C3/C4/C5 — review pipeline wiring, single PHI approval, V1~V6', () =
       llmGrade: 'Possible (가능함)', ruleGrade: 'Conditional (평가곤란)', actionable: 'choose',
     });
     expect(output.comparisonCards[0].missingCriteria).toContain('시간적 선후관계');
-    expect(output.repairCalls).toBe(0);
+    expect(output.violations.some((item) =>
+      item.code === 'V5' && item.severity === 'error' && item.message.includes('Conditional'),
+    )).toBe(true);
+    expect(output.repairCalls).toBe(1);
   });
 
   test('Step C runs at most one targeted repair for fatal V4~V6 violations', async () => {

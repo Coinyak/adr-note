@@ -174,3 +174,37 @@ export function detectRuleConflicts(
 }
 
 export { TONE_POLITE_VALUE, TONE_CONCISE_VALUE };
+
+/** 같은 계층 안의 두 규칙이 7개 축에서 서로 모순되는지 판별한다. */
+export function detectRuleConflictsWithin(
+  rules: readonly ConflictCandidate[],
+  scopeLabel: string,
+): DetectedConflict[] {
+  const conflicts: DetectedConflict[] = [];
+  for (let i = 0; i < rules.length; i += 1) {
+    for (let j = i + 1; j < rules.length; j += 1) {
+      const first = rules[i];
+      const second = rules[j];
+      const axis = conflictAxes(first.text, second.text);
+      if (!axis) continue;
+      conflicts.push({
+        axis,
+        higherId: first.id,
+        lowerId: second.id,
+        higherScope: first.scope,
+        lowerScope: second.scope,
+        reason: `${scopeLabel}의 같은 목록 규칙끼리 충돌(${axis})하여 두 규칙 모두 적용하지 않습니다.`,
+      });
+    }
+  }
+  return conflicts;
+}
+
+const EXTREME_LENGTH_RE =
+  /(?:(?:[1-3]\s*[~-]\s*[1-3]|[1-3])\s*(?:문장|줄)\s*(?:이내|이하|내외)|(?:간결|짧게|핵심만)\s*(?:요약|정리)|간결하게\s*요약|짧게\s*작성)/;
+
+/** 극단적 분량 제한(2~3문장 이내·간결 요약 등)이 적용 중인지 판별한다. */
+export function isExtremeLengthRestriction(text: string): boolean {
+  if (lengthDirection(text) !== 'max') return false;
+  return EXTREME_LENGTH_RE.test(text.replace(/\s+/g, ' ').trim());
+}
