@@ -55,7 +55,8 @@ export function indexEmrLocal(
   for (const mar of nonAdmin) {
     for (const order of ordered) {
       const overlap = mar.tokens.some((token) => order.tokens.some((other) => token === other || token.includes(other) || other.includes(token)));
-      if (overlap || (mar.tokens.length === 0 && order.tokens.length > 0)) {
+      // 약물 토큰이 비어 있는 미투약 줄은 무관한 오더와 자동으로 짝지어 mar_conflict로 표시하지 않는다.
+      if (overlap) {
         conflictIdx.add(mar.idx);
         conflictIdx.add(order.idx);
       }

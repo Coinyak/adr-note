@@ -20,6 +20,7 @@ export interface PhiDecision {
 
 export interface PendingPhiConfirm {
   requestId?: number;
+  caseId?: string;
   actionLabel: string;
   providerLabel: string;
   text: string;
@@ -30,6 +31,7 @@ export interface PendingPhiConfirm {
 }
 
 export interface PhiConfirmationRequest {
+  caseId?: string;
   actionLabel: string;
   previewText: string;
   patientNames: string[];
@@ -157,6 +159,7 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
       opts.signal?.addEventListener('abort', onAbort, { once: true });
       setPendingPhiConfirm({
         requestId: ++confirmSeqRef.current,
+        caseId: opts.caseId,
         actionLabel: opts.actionLabel,
         providerLabel,
         text: opts.previewText,
@@ -239,6 +242,7 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
       return buildPreparedChatSend(opts, false, { proceed: true, extraMaskTerms: [] });
     }
     return requestPhiConfirmationIfNeeded({
+      caseId: opts.caseId,
       actionLabel: opts.actionLabel || '보고서 AI 요청',
       previewText: [
         ...(opts.messages || []).map((turn) => `${turn.role === 'user' ? '사용자' : 'AI'}: ${turn.content}`),

@@ -68,6 +68,8 @@ import {
 import { buildTimelineFromCase } from './domain/timeline';
 import { applyPatientInfoSet } from './utils/patientInfo';
 import { buildCasePhiPreviewText, collectPatientNames, collectStructuredPhiTerms } from './utils/phiMask';
+import { useCasePhiSessionCleanup } from './workspace/useCasePhiSessionCleanup';
+import { buildRerunEditWithAnswersPrompt } from './workspace/editAnswerPrompt';
 import {
   applySafeAbbrText,
   parsePatientMetaFromText,
@@ -278,6 +280,7 @@ export const App: React.FC = () => {
       });
     }
   };
+  useCasePhiSessionCleanup(curCase.id, view);
   const handleCreateNewDoc = () => {
     cancelReviewGate();
     invalidateEvidenceRequests();
@@ -631,15 +634,7 @@ export const App: React.FC = () => {
     const snap = getCaseById(curCase.id) || curCase;
     const sourceText = snap.detail.trim() || snap.rawEmr.trim();
     if (!sourceText) return;
-    const resolved = (snap.editQuestionItems || []).filter((q) => q.resolved && q.selectedOption?.trim());
-    const confirmedBlock = resolved.length ? JSON.stringify(resolved.map(q => ({ question: q.question, answer: q.selectedOption, selectedOptions: q.selectedOptions, answerSource: q.answerSource, supplementalQuote: q.supplementalQuote }))) : '';
-    const promptText = [
-      '다음 내용과 사용자 답변을 바탕으로 첨삭과 구조화 제안을 작성하세요. 답변의 사실, 추측, 사용자의 후속 지시를 구분하고 지시는 따르되 추측이나 지시를 근거로 확정 사실을 만들지 마세요. 원문 근거와 답변 출처도 구분하세요.',
-      confirmedBlock ? `[사용자 확인 완료]\n${confirmedBlock}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n\n');
-    void runEditProofread(promptText);
+    void runEditProofread(buildRerunEditWithAnswersPrompt(snap));
   };
 
   const completeOnboarding = (skipped: boolean) => {
@@ -1394,6 +1389,7 @@ export const App: React.FC = () => {
         <PhiConfirmModal
           key={pendingPhiConfirm.requestId ?? 'confirm'}
           mode="confirm"
+          caseId={pendingPhiConfirm.caseId}
           actionLabel={pendingPhiConfirm.actionLabel}
           providerLabel={pendingPhiConfirm.providerLabel}
           text={pendingPhiConfirm.text}
@@ -1416,6 +1412,7 @@ export const App: React.FC = () => {
       {!pendingPhiConfirm && phiPreviewOpen && (
         <PhiConfirmModal
           mode="preview"
+          caseId={curCase.id}
           text={buildCasePhiPreviewText(curCase)}
           patientNames={collectPatientNames(curCase, '')}
           structuredMaskTerms={collectStructuredPhiTerms(curCase)}

@@ -22,6 +22,27 @@ pub fn clear_phi_session_cmd(state: State<AppState>, case_id: String) -> Result<
     Ok(())
 }
 
+/// 기존 케이스 PHI 세션 토큰을 읽기 전용으로 반영해 마스킹 미리보기와 실제 전송 토큰을 일치시킨다.
+#[tauri::command]
+pub fn preview_phi_mask_cmd(
+    state: State<AppState>,
+    case_id: Option<String>,
+    text: String,
+    patient_names: Vec<String>,
+    extra_terms: Vec<String>,
+    structured_terms: Vec<crate::clinical::phi::StructuredPhiTerm>,
+) -> crate::clinical::phi::PhiMaskResult {
+    let names_ref: Vec<&str> = patient_names.iter().map(String::as_str).collect();
+    let extra_ref: Vec<&str> = extra_terms.iter().map(String::as_str).collect();
+    let trimmed_case = case_id.as_deref().map(str::trim).filter(|id| !id.is_empty());
+    if let Some(case_id) = trimmed_case {
+        if let Ok(store) = state.phi_sessions.lock() {
+            return store.preview(case_id, &text, &names_ref, &extra_ref, &structured_terms);
+        }
+    }
+    crate::clinical::phi::mask_phi_with_terms(&text, &names_ref, &extra_ref, &structured_terms)
+}
+
 #[tauri::command]
 pub fn index_emr_cmd(
     state: State<AppState>,

@@ -33,6 +33,9 @@ pub struct EmrSpan {
     pub line_start: usize,
     pub line_end: usize,
     pub raw_excerpt: String,
+    /// 이 스팬이 새 문서(머리글)로 시작하는지 여부. DB 재로딩 후 PageIndex 복원에 쓴다.
+    #[serde(default)]
+    pub starts_doc: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -167,7 +170,8 @@ pub fn segment_emr(
 
     for (idx, raw_line) in raw_text.split_inclusive('\n').enumerate() {
         let line_no = idx + 1;
-        let line_chars = raw_line.chars().count();
+        // TS/JS의 UTF-16 `.length` 오프셋과 호환되도록 UTF-16 코드 단위로 누적한다.
+        let line_chars = raw_line.encode_utf16().count();
         let start_char = char_pos;
         let end_char = char_pos + line_chars;
         char_pos = end_char;
@@ -215,11 +219,11 @@ pub fn segment_emr(
         });
     }
 
-    let chars: Vec<char> = raw_text.chars().collect();
+    let utf16: Vec<u16> = raw_text.encode_utf16().collect();
     let make_excerpt = |start: usize, end: usize| -> String {
-        chars
+        utf16
             .get(start..end)
-            .map(|slice| slice.iter().collect::<String>())
+            .map(String::from_utf16_lossy)
             .unwrap_or_default()
     };
 
@@ -252,6 +256,7 @@ pub fn segment_emr(
             line_start: first.line_no,
             line_end: last.line_no,
             raw_excerpt: make_excerpt(first.start_char, last.end_char),
+            starts_doc: first.starts_doc,
         });
     };
 
@@ -352,46 +357,59 @@ pub fn build_page_index(spans: &[EmrSpan]) -> Vec<EmrPageIndexNode> {
     if spans.is_empty() {
         return roots;
     }
-    let mut index = 0usize;
-    while index < spans.len() {
-        let start = index;
-        let doc_type = spans[start].doc_type.clone();
-        let mut section_children = Vec::new();
-        while index < spans.len() && spans[index].doc_type == doc_type {
-            let section = spans[index].section_kind.clone();
-            let section_start = index;
-            let mut leaves = Vec::new();
-            while index < spans.len() && spans[index].doc_type == doc_type && spans[index].section_kind == section {
-                let span = &spans[index];
-                leaves.push(EmrPageIndexNode {
+    let mut doc_start = 0usize;
+    while doc_start < spans.len() {
+        let doc_type = spans[doc_start].doc_type.clone();
+        // 같은 유형의 외래기록이 연속되어도 `starts_doc`가 표시된 머리글 스팬부터 새 문서로 나눈다.
+        let mut doc_end = doc_start + 1;
+        while doc_end < spans.len()
+            && spans[doc_end].doc_type == doc_type
+            && !spans[doc_end].starts_doc
+        {
+            doc_end += 1;
+        }
+        let doc_spans = &spans[doc_start..doc_end];
+        let mut section_children: Vec<EmrPageIndexNode> = Vec::new();
+        let mut section_start = 0usize;
+        while section_start < doc_spans.len() {
+            let kind = doc_spans[section_start].section_kind.clone();
+            let mut section_end = section_start + 1;
+            while section_end < doc_spans.len() && doc_spans[section_end].section_kind == kind {
+                section_end += 1;
+            }
+            let section_slice = &doc_spans[section_start..section_end];
+            let leaves = section_slice
+                .iter()
+                .map(|span| EmrPageIndexNode {
                     span_id: span.span_id.clone(),
                     title: title_of(&span.raw_excerpt, &span.section_kind),
                     kind: span.section_kind.clone(),
                     char_start: span.char_start,
                     char_end: span.char_end,
                     children: Vec::new(),
-                });
-                index += 1;
-            }
-            let first = &spans[section_start];
+                })
+                .collect::<Vec<_>>();
+            let first = &section_slice[0];
             section_children.push(EmrPageIndexNode {
                 span_id: first.span_id.clone(),
-                title: title_of(&first.raw_excerpt, &section),
-                kind: section,
+                title: title_of(&first.raw_excerpt, &kind),
+                kind,
                 char_start: first.char_start,
-                char_end: spans[index - 1].char_end,
+                char_end: section_slice.last().map(|s| s.char_end).unwrap_or(first.char_end),
                 children: leaves,
             });
+            section_start = section_end;
         }
-        let first = &spans[start];
+        let first = &doc_spans[0];
         roots.push(EmrPageIndexNode {
             span_id: first.span_id.clone(),
             title: title_of(&first.raw_excerpt, &doc_type),
             kind: doc_type,
             char_start: first.char_start,
-            char_end: spans[index - 1].char_end,
+            char_end: doc_spans.last().map(|s| s.char_end).unwrap_or(first.char_end),
             children: section_children,
         });
+        doc_start = doc_end;
     }
     roots
 }
@@ -417,13 +435,37 @@ mod tests {
         assert_eq!(concat_spans(&spans), raw);
         assert_eq!(docs, 1);
         assert_eq!(spans[0].char_start, 0);
-        assert_eq!(spans.last().unwrap().char_end, raw.chars().count());
+        assert_eq!(spans.last().unwrap().char_end, raw.encode_utf16().count());
         for pair in spans.windows(2) {
             assert_eq!(pair[0].char_end, pair[1].char_start);
         }
         assert!(spans.iter().any(|s| s.raw_excerpt.contains("Assessment(A])") || s.raw_excerpt.contains("고지혈증")));
         assert!(!index.is_empty());
         assert!(index[0].children.iter().any(|node| node.kind == "assessment"));
+    }
+
+    #[test]
+    fn utf16_offsets_match_js_length_with_emoji_and_multiple_same_type_docs() {
+        let raw = "외래경과 작성과: 심장내과 (2026-12-01)\n소견\n😀 발진 발생\n\n외래경과 작성과: 심장내과 (2026-12-08)\n소견\n😀😀 호전\n";
+        let (spans, page_index, docs) = segment_emr(raw, "src", "case");
+        assert_eq!(docs, 2);
+        assert_eq!(concat_spans(&spans), raw);
+        assert_eq!(spans[0].char_start, 0);
+        assert_eq!(spans.last().unwrap().char_end, raw.encode_utf16().count());
+        assert_ne!(spans.last().unwrap().char_end, raw.chars().count());
+        for pair in spans.windows(2) {
+            assert_eq!(pair[0].char_end, pair[1].char_start);
+        }
+        for span in &spans {
+            let start = span.char_start;
+            let end = span.char_end;
+            let utf16: Vec<u16> = raw.encode_utf16().collect();
+            assert_eq!(span.raw_excerpt, String::from_utf16_lossy(&utf16[start..end]));
+        }
+        let rebuilt = build_page_index(&spans);
+        assert_eq!(rebuilt.len(), 2);
+        assert_eq!(page_index.len(), 2);
+        assert!(spans.iter().filter(|span| span.starts_doc).count() >= 2);
     }
 
     #[test]

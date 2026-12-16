@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS emr_spans (
     line_start    INTEGER NOT NULL,
     line_end      INTEGER NOT NULL,
     raw_excerpt   TEXT NOT NULL,
+    starts_doc    INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (source_id, span_id)
 );
 CREATE INDEX IF NOT EXISTS idx_emr_spans_case_date ON emr_spans(case_id, event_date, seq);
@@ -75,9 +76,32 @@ CREATE TABLE IF NOT EXISTS emr_curation_state (
 );
 ";
 
+fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool, String> {
+    let mut stmt = conn
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|e| e.to_string())?;
+    for name in rows {
+        if name.map_err(|e| e.to_string())? == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// 기존 cases/meddra 스키마에 EMR 원문 5개 테이블을 추가한다.
 pub fn ensure_schema(conn: &Connection) -> Result<(), String> {
-    conn.execute_batch(EMR_SCHEMA_SQL).map_err(|e| e.to_string())
+    conn.execute_batch(EMR_SCHEMA_SQL).map_err(|e| e.to_string())?;
+    if !has_column(conn, "emr_spans", "starts_doc")? {
+        conn.execute(
+            "ALTER TABLE emr_spans ADD COLUMN starts_doc INTEGER NOT NULL DEFAULT 0",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 pub fn persist_emr_index(conn: &Connection, doc: &EmrIndexDocument) -> Result<(), String> {
@@ -127,25 +151,58 @@ pub fn persist_emr_index(conn: &Connection, doc: &EmrIndexDocument) -> Result<()
         ],
     )
     .map_err(|e| e.to_string())?;
-    tx.execute("DELETE FROM emr_spans WHERE source_id = ?1", params![doc.source.source_id])
+    // 같은 케이스의 구버전 source_id 데이터는 남기지 않는다.
+    let case_id = doc.source.case_id.as_str();
+    let source_id = doc.source.source_id.as_str();
+    let old_sources: Vec<String> = {
+        let mut stmt = tx
+            .prepare("SELECT source_id FROM emr_sources WHERE case_id = ?1 AND source_id <> ?2")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![case_id, source_id], |row| row.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?
+    };
+    for old_source in &old_sources {
+        for table in ["emr_spans", "emr_span_annotations", "emr_spans_fts", "emr_curation_state"] {
+            tx.execute(
+                &format!("DELETE FROM {table} WHERE source_id = ?1"),
+                params![old_source],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+    }
+    for table in ["emr_spans", "emr_spans_fts", "emr_curation_state"] {
+        tx.execute(
+            &format!("DELETE FROM {table} WHERE case_id = ?1 AND source_id <> ?2"),
+            params![case_id, source_id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    tx.execute(
+        "DELETE FROM emr_sources WHERE case_id = ?1 AND source_id <> ?2",
+        params![case_id, source_id],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute("DELETE FROM emr_spans WHERE source_id = ?1", params![source_id])
         .map_err(|e| e.to_string())?;
     tx.execute(
         "DELETE FROM emr_span_annotations WHERE source_id = ?1",
-        params![doc.source.source_id],
+        params![source_id],
     )
     .map_err(|e| e.to_string())?;
-    tx.execute("DELETE FROM emr_spans_fts WHERE source_id = ?1", params![doc.source.source_id])
+    tx.execute("DELETE FROM emr_spans_fts WHERE source_id = ?1", params![source_id])
         .map_err(|e| e.to_string())?;
     tx.execute(
         "DELETE FROM emr_curation_state WHERE source_id = ?1",
-        params![doc.source.source_id],
+        params![source_id],
     )
     .map_err(|e| e.to_string())?;
     for span in &doc.spans {
         tx.execute(
             "INSERT INTO emr_spans (span_id, source_id, case_id, seq, parent_id, node_level, doc_type,
-                event_date, event_time, dept, section_kind, char_start, char_end, line_start, line_end, raw_excerpt)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                event_date, event_time, dept, section_kind, char_start, char_end, line_start, line_end, raw_excerpt, starts_doc)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
             params![
                 span.span_id,
                 span.source_id,
@@ -163,6 +220,7 @@ pub fn persist_emr_index(conn: &Connection, doc: &EmrIndexDocument) -> Result<()
                 span.line_start as i64,
                 span.line_end as i64,
                 span.raw_excerpt,
+                i64::from(span.starts_doc),
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -234,7 +292,7 @@ fn load_spans(conn: &Connection, source_id: &str) -> Result<Vec<EmrSpan>, String
     let mut stmt = conn
         .prepare(
             "SELECT span_id, source_id, case_id, seq, parent_id, node_level, doc_type, event_date,
-                    event_time, dept, section_kind, char_start, char_end, line_start, line_end, raw_excerpt
+                    event_time, dept, section_kind, char_start, char_end, line_start, line_end, raw_excerpt, starts_doc
              FROM emr_spans WHERE source_id = ?1 ORDER BY seq ASC",
         )
         .map_err(|e| e.to_string())?;
@@ -257,6 +315,7 @@ fn load_spans(conn: &Connection, source_id: &str) -> Result<Vec<EmrSpan>, String
                 line_start: row.get::<_, i64>(13)? as usize,
                 line_end: row.get::<_, i64>(14)? as usize,
                 raw_excerpt: row.get(15)?,
+                starts_doc: row.get::<_, i64>(16)? != 0,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -329,7 +388,7 @@ pub fn load_emr_index(conn: &Connection, case_id: &str) -> Result<Option<EmrInde
     let source: Option<EmrSourceRecord> = conn
         .query_row(
             "SELECT source_id, case_id, raw_text, char_len, doc_count, span_count, indexed_at, parser_ver
-             FROM emr_sources WHERE case_id = ?1 ORDER BY indexed_at DESC LIMIT 1",
+             FROM emr_sources WHERE case_id = ?1 ORDER BY indexed_at DESC, rowid DESC LIMIT 1",
             params![case_id],
             |row| {
                 Ok(EmrSourceRecord {
@@ -478,5 +537,38 @@ mod tests {
             .expect("promote");
         let hits2 = search_emr_spans(&conn, "case_store", "합성약A", Some("active"), 20).expect("search active");
         assert!(hits2.iter().any(|item| item.span.span_id == hit.span.span_id));
+    }
+
+    #[test]
+    fn reload_preserves_multiple_same_type_docs_and_drops_old_source_versions() {
+        let conn = Connection::open_in_memory().expect("in-memory db");
+        let raw = "외래경과 작성과: 심장내과 (2026-12-01)\n소견\n발진 발생\n\n외래경과 작성과: 심장내과 (2026-12-08)\n소견\nOLD_VERSION_TOKEN 호전\n";
+        let old_doc = index_emr(raw, "case_reload", Some("src_old"), None, Some("2026-12-16"));
+        persist_emr_index(&conn, &old_doc).expect("persist old");
+        let loaded_old = load_emr_index(&conn, "case_reload").expect("load old").expect("doc");
+        assert_eq!(loaded_old.page_index.len(), 2);
+        assert_eq!(loaded_old.stats.doc_count, 2);
+
+        let new_raw = "외래경과 작성과: 심장내과 (2026-12-15)\n소견\nNEW_VERSION_TOKEN 발진\n";
+        let new_doc = index_emr(new_raw, "case_reload", Some("src_new"), None, Some("2026-12-16"));
+        persist_emr_index(&conn, &new_doc).expect("persist new");
+        let loaded = load_emr_index(&conn, "case_reload").expect("load new").expect("doc");
+        assert_eq!(loaded.source.source_id, "src_new");
+        assert!(concat_for(&loaded.spans).contains("NEW_VERSION_TOKEN"));
+        assert!(search_emr_spans(&conn, "case_reload", "OLD_VERSION_TOKEN", None, 20).unwrap().is_empty());
+        let hits = search_emr_spans(&conn, "case_reload", "NEW_VERSION_TOKEN", None, 20).unwrap();
+        assert_eq!(hits.len(), 1);
+        let old_rows: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM emr_sources WHERE case_id = ?1 AND source_id = 'src_old'",
+                params!["case_reload"],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(old_rows, 0);
+    }
+
+    fn concat_for(spans: &[EmrSpan]) -> String {
+        crate::clinical::emr_index::concat_spans(spans)
     }
 }

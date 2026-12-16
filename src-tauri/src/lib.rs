@@ -50,7 +50,7 @@ pub fn run() {
             commands::get_meddra_status_cmd,
             commands::fetch_literature_cmd,
             commands::audit_citations_cmd,
-            commands::preview_phi_mask_cmd,
+            emr_commands::preview_phi_mask_cmd,
             commands::detect_providers_cmd,
             commands::login_codex_cmd,
             commands::save_secret_cmd,

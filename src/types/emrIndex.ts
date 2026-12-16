@@ -50,6 +50,8 @@ export interface EmrSpan {
   lineStart: number;
   lineEnd: number;
   rawExcerpt: string;
+  /** 새 문서 머리글로 시작하는 스팬인지 여부. 재로딩 후 PageIndex 복원에 쓴다. */
+  startsDoc?: boolean;
 }
 
 export interface EmrSpanAnnotation {

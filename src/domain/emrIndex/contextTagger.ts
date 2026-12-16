@@ -9,8 +9,10 @@ function hasAny(text: string, needles: readonly string[]): boolean {
 function classifyPolarity(text: string): EmrPolarity {
   if (/\br\/o\b|rule out/i.test(text) || text.includes('의심')) return 'conditional';
   if (hasAny(text, ['가능성', '미상', '불명', '확인 필요', 'unknown']) || text.includes('?')) return 'uncertain';
-  if (hasAny(text, ['부인', '배제', '없음', '없다', '없었', 'denies', 'denied', 'negative', 'no '])
-    || /^\s*-\s+/.test(text)) return 'negated';
+  // 일반 불릿 줄("- 전신 발진 발생")은 부정이 아니다. 실제 음성 소견 표현만 negated로 본다.
+  if (hasAny(text, ['(-)', '부인', '배제', '없음', '없다', '없었', 'denies', 'denied', 'negative', 'no '])) {
+    return 'negated';
+  }
   return 'affirmed';
 }
 
@@ -27,7 +29,8 @@ function classifyTemporality(text: string, span: EmrSpan, referenceDate?: string
       }
     }
   }
-  if (hasAny(text, ['phx', 's/p', '과거력', 'past history', 'history of', 'prior ', '이전'])
+  // "이전 방문 대비 악화" 같은 현재 경과는 과거력이 아니다. 과거력 맥락일 때만 historical로 본다.
+  if (hasAny(text, ['과거력', '기왕력', '이전 복용력', '과거에', 'phx', 's/p', 'past history', 'history of', 'prior history'])
     || span.sectionKind === 'past_history') return 'historical';
   return text.trim() ? 'current' : 'unknown';
 }
@@ -178,6 +181,14 @@ export const POOL_LABELS: Record<EmrSpanPool, string> = {
   folded: '접힘',
 };
 
+/** 서명·작성자 메타 전용의 짧은 줄인지 판정한다. 임상 본문이 섞인 경과기록은 접지 않는다. */
+function isSignatureMetaOnly(text: string): boolean {
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (lines.length === 0 || lines.length > 3) return false;
+  const hasSignature = lines.some((line) => hasAny(line, ['작성자', '서명', 'signature']));
+  return hasSignature && lines.every((line) => line.length <= 60);
+}
+
 export function initialSpanPool(
   span: EmrSpan,
   annotation: EmrSpanAnnotation,
@@ -198,7 +209,7 @@ export function initialSpanPool(
     && (span.sectionKind === 'ros' || hasAny(lower, ['ros', '부인', 'denies', 'negative']))) {
     return { pool: 'folded', reasonCode: 'NEGATIVE_ROS', reasonLabel: '음성 ROS·부정 소견' };
   }
-  if (hasAny(lower, ['작성자', '서명', 'signature'])) {
+  if (isSignatureMetaOnly(span.rawExcerpt)) {
     return { pool: 'folded', reasonCode: 'SIGNATURE', reasonLabel: '서명·작성자 줄' };
   }
   if (annotation.entities.some((entity) => entity.kind === 'vital')

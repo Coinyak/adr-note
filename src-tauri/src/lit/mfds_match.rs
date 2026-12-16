@@ -9,12 +9,13 @@ pub fn decode_html_entities(input: &str) -> String {
     static NAMED_RE: OnceLock<Regex> = OnceLock::new();
     static NUMERIC_RE: OnceLock<Regex> = OnceLock::new();
     let named = NAMED_RE.get_or_init(|| {
-        Regex::new(r"&(nbsp|amp|lt|gt|quot|apos|middot|times|plusmn|deg|ndash|mdash|lsquo|rsquo|ldquo|rdquo|hellip|frasl);").unwrap()
+        Regex::new(r"(?i)&(nbsp|amp|lt|gt|quot|apos|middot|times|plusmn|deg|ndash|mdash|lsquo|rsquo|ldquo|rdquo|hellip|frasl);").unwrap()
     });
     let numeric = NUMERIC_RE
-        .get_or_init(|| Regex::new(r"&#(x[0-9a-fA-F]+|\d+);").unwrap());
+        .get_or_init(|| Regex::new(r"&#([xX][0-9a-fA-F]+|\d+);").unwrap());
     let after_named = named.replace_all(input, |caps: &regex::Captures| {
-        match caps[1].as_ref() {
+        let raw = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+        match raw.to_lowercase().as_str() {
             "nbsp" => " ".to_string(),
             "amp" => "&".into(),
             "lt" => "<".into(),
@@ -33,13 +34,13 @@ pub fn decode_html_entities(input: &str) -> String {
             "rdquo" => "”".into(),
             "hellip" => "…".into(),
             "frasl" => "/".into(),
-            other => format!("&{other};"),
+            _ => format!("&{raw};"),
         }
     });
     numeric
         .replace_all(&after_named, |caps: &regex::Captures<'_>| {
             let raw = caps.get(1).map(|m| m.as_str()).unwrap_or("");
-            let code = if let Some(hex) = raw.strip_prefix('x') {
+            let code = if let Some(hex) = raw.strip_prefix(['x', 'X']) {
                 u32::from_str_radix(hex, 16).ok()
             } else {
                 raw.parse::<u32>().ok()
@@ -218,38 +219,58 @@ fn item_ingredient_names(item: &serde_json::Value) -> Vec<String> {
         .collect()
 }
 
+/// `100mg/5ml`처럼 농도·용량-부피로 표기된 단일 성분 함량 조각인지 판정한다.
+fn is_strength_or_volume_part(part: &str) -> bool {
+    static STRENGTH_PART_RE: OnceLock<Regex> = OnceLock::new();
+    let re = STRENGTH_PART_RE.get_or_init(|| {
+        Regex::new(r"^\s*\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|l|iu|%)\s*$").unwrap()
+    });
+    re.is_match(part)
+}
+
+fn is_ingredient_name_part(part: &str) -> bool {
+    let trimmed = part.trim();
+    if trimmed.is_empty() || is_strength_or_volume_part(trimmed) {
+        return false;
+    }
+    if trimmed.contains("mg") || trimmed.contains("ml") {
+        return false;
+    }
+    trimmed.chars().filter(|ch| ch.is_alphabetic()).count() >= 2
+}
+
 fn looks_like_combination(item: &serde_json::Value, decoded_name: &str) -> bool {
     if item_ingredient_names(item).len() >= 2 {
         return true;
     }
-    let name = decoded_name.to_lowercase();
+    // 한국어 단위(밀리그램·밀리리터 등)를 먼저 정규화해야 단일 주사제의
+    // "100밀리그램/5밀리리터" 농도 표기를 복합제로 오분류하지 않는다.
+    let name = normalize_ko_units_and_space(decoded_name);
     if name.contains("복합") {
         return true;
     }
-    // 제품명에 성분 구분자가 있거나, 서로 다른 함량 표기가 두 개 이상이면 복합제로 본다.
-    // (예: "합성A/합성B정 325mg/37.5mg")
     let separators = ['/', '+', '·'];
     let has_ingredient_separator = separators.iter().any(|sep| {
-        name.split(*sep).filter(|part| {
-            part.chars().filter(|ch| ch.is_alphabetic()).count() >= 2
-                && !part.contains("mg")
-                && !part.contains("ml")
-                && !part.trim().is_empty()
-        }).count() >= 2
+        name.split(*sep)
+            .filter(|part| is_ingredient_name_part(part))
+            .count()
+            >= 2
     });
     has_ingredient_separator || extract_strength_tokens(decoded_name).len() >= 2
 }
 
 fn query_is_combination(query: &str) -> bool {
-    let low = query.to_lowercase();
-    low.contains("복합")
-        || ['/', '+', '·'].iter().any(|sep| {
-            low.split(*sep).filter(|part| {
-                part.chars().filter(|ch| ch.is_alphabetic()).count() >= 2
-                    && !part.contains("mg")
-                    && !part.contains("ml")
-            }).count() >= 2
-        })
+    let low = normalize_ko_units_and_space(query);
+    if low.contains("복합") {
+        return true;
+    }
+    let has_ingredient_separator = ['/', '+', '·'].iter().any(|sep| {
+        low.split(*sep)
+            .filter(|part| is_ingredient_name_part(part))
+            .count()
+            >= 2
+    });
+    has_ingredient_separator || extract_strength_tokens(query).len() >= 2
 }
 
 fn extract_mfds_item_snippet(item: &serde_json::Value, re_tags: &Regex) -> Option<String> {
@@ -389,6 +410,7 @@ mod tests {
     fn decodes_html_entities_in_mfds_snippets_and_labels() {
         assert_eq!(decode_html_entities("발진&nbsp;및&nbsp;가려움 &amp; 홍조"), "발진 및 가려움 & 홍조");
         assert_eq!(decode_html_entities("&#54620;&#xAE00;"), "한글");
+        assert_eq!(decode_html_entities("합성&NBSP;약정 &#XAE00;"), "합성 약정 글");
         let json = serde_json::json!({
             "body": { "items": [{
                 "ITEM_NAME": "합성약정&nbsp;500mg",
@@ -423,5 +445,38 @@ mod tests {
             parse_data_go_kr_adverse_for(&json, "합성아세트아미노펜 500mg").unwrap();
         assert!(snippet.contains("단일제"));
         assert_eq!(label.as_deref(), Some("합성아세트아미노펜정 500mg (합성제약)"));
+    }
+
+    #[test]
+    fn single_injection_concentration_is_not_misclassified_as_combination() {
+        let json = serde_json::json!({
+            "body": { "items": [
+                {
+                    "ITEM_NAME": "합성A/합성B정 325mg/37.5mg",
+                    "ITEM_INGR_NAME": "합성A, 합성B",
+                    "ENTP_NAME": "합성제약",
+                    "seQesitm": "복합제 이상반응"
+                },
+                {
+                    "ITEM_NAME": "합성주사제 100밀리그램/5밀리리터",
+                    "ITEM_INGR_NAME": "합성성분",
+                    "ENTP_NAME": "합성제약",
+                    "seQesitm": "단일제 주사 이상반응"
+                }
+            ]}
+        });
+        for query in ["합성주사제 100mg/5mL", "합성주사제 100밀리그램/5밀리리터", "100mg/5mL"] {
+            let (snippet, label) = parse_data_go_kr_adverse_for(&json, query).unwrap();
+            assert!(snippet.contains("단일제 주사"), "query={query}");
+            assert_eq!(
+                label.as_deref(),
+                Some("합성주사제 100밀리그램/5밀리리터 (합성제약)"),
+                "query={query}"
+            );
+        }
+        let (combo_snippet, combo_label) =
+            parse_data_go_kr_adverse_for(&json, "합성A/합성B정 325mg/37.5mg").unwrap();
+        assert!(combo_snippet.contains("복합제"));
+        assert_eq!(combo_label.as_deref(), Some("합성A/합성B정 325mg/37.5mg (합성제약)"));
     }
 }

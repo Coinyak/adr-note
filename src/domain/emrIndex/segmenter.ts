@@ -145,6 +145,7 @@ export function segmentEmr(
       lineStart: first.lineNo,
       lineEnd: last.lineNo,
       rawExcerpt: rawText.slice(first.startChar, last.endChar),
+      startsDoc: first.startsDoc,
     });
   };
   for (let i = 0; i < lines.length; i += 1) {

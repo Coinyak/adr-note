@@ -49,6 +49,12 @@ static RE_DATE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\d{4}[-/.]\d{1,2}[-/.]\d{1,2}").unwrap());
 static RE_TIME_LINE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?:^|\s)((?:[01]?\d|2[0-3]):[0-5]\d)\b").unwrap());
+static RE_TRAILING_X: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:^|\s)(?:[A-Za-z가-힣0-9() .-]{2,})?\s+[xX]\s*(?:$|[,;/])").unwrap()
+});
+static RE_SAE_NEGATED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:사망|입원|중대|장애|기형|icu|중환자실)[^.\n]{0,8}(?:없음|없다|부인|아님)").unwrap()
+});
 
 fn has_any(text: &str, needles: &[&str]) -> bool {
     let lower = text.to_lowercase();
@@ -67,11 +73,11 @@ fn classify_polarity(text: &str) -> &'static str {
     {
         return "uncertain";
     }
+    // 일반 불릿 줄("- 전신 발진 발생")은 부정이 아니다. 실제 음성 소견 표현만 negated로 본다.
     if has_any(
         &lower,
-        &["부인", "배제", "없음", "없다", "없었", "denies", "denied", "negative", "no "],
-    ) || lower.trim_start().starts_with("- ")
-    {
+        &["(-)", "부인", "배제", "없음", "없다", "없었", "denies", "denied", "negative", "no "],
+    ) {
         return "negated";
     }
     "affirmed"
@@ -113,8 +119,21 @@ fn classify_temporality(
             }
         }
     }
-    if has_any(&lower, &["phx", "s/p", "과거력", "past history", "history of", "prior ", "이전"])
-        || span.section_kind == "past_history"
+    // "이전 방문 대비 악화" 같은 현재 경과는 과거력이 아니다. 과거력 맥락일 때만 historical로 본다.
+    if has_any(
+        &lower,
+        &[
+            "과거력",
+            "기왕력",
+            "이전 복용력",
+            "과거에",
+            "phx",
+            "s/p",
+            "past history",
+            "history of",
+            "prior history",
+        ],
+    ) || span.section_kind == "past_history"
     {
         return "historical";
     }
@@ -136,9 +155,9 @@ fn classify_admin_status(text: &str, span: &EmrSpan) -> &'static str {
     if has_any(&lower, &["dc", "중단", "discontinued"]) && !has_any(&lower, &["중단 후", "after stop"]) {
         return "discontinued";
     }
-    let trailing_x = Regex::new(r"(?:^|\s)(?:[A-Za-z가-힣0-9() .-]{2,})?\s+[xX]\s*(?:$|[,;/])")
-        .map(|re| text.lines().any(|line| re.is_match(line.trim())))
-        .unwrap_or(false);
+    let trailing_x = text
+        .lines()
+        .any(|line| RE_TRAILING_X.is_match(line.trim()));
     if has_any(
         &lower,
         &["미투약", "복용 거부", "투약 거부", "누락", "not administered", "missed dose", "refused"],
@@ -313,9 +332,7 @@ fn risk_signals(text: &str, span: &EmrSpan, primary_dept: Option<&str>, entities
     if has_any(
         &sae_text,
         &["사망", "생명 위협", "생명위협", "입원", "재입원", "중환자실", "icu", "영구적 장애", "선천성 기형", "중대한 이상사례", "fatal", "death", "life-threatening"],
-    ) && !Regex::new(r"(?:사망|입원|중대|장애|기형|icu|중환자실)[^.\n]{0,8}(?:없음|없다|부인|아님)")
-        .map(|re| re.is_match(&sae_text))
-        .unwrap_or(false)
+    ) && !RE_SAE_NEGATED.is_match(&sae_text)
     {
         push("sae_cue");
     }
@@ -358,6 +375,22 @@ fn has_vital_entity(annotation: &EmrSpanAnnotation) -> bool {
     annotation.entities.iter().any(|entity| entity.kind == "vital")
 }
 
+/// 서명·작성자 메타 전용의 짧은 줄인지 판정한다. 임상 본문이 섞인 경과기록은 접지 않는다.
+fn is_signature_meta_only(text: &str) -> bool {
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    if lines.is_empty() || lines.len() > 3 {
+        return false;
+    }
+    let has_signature = lines
+        .iter()
+        .any(|line| has_any(line, &["작성자", "서명", "signature"]));
+    has_signature && lines.iter().all(|line| line.chars().count() <= 60)
+}
+
 /// 초기 비파괴 풀 분류. 위험 신호는 항상 Flagged로 보존하고, 자동 폐기는 Folded 뷰 전환만 한다.
 pub fn initial_pool(
     span: &EmrSpan,
@@ -384,7 +417,7 @@ pub fn initial_pool(
     {
         return ("folded", "NEGATIVE_ROS", "음성 ROS·부정 소견");
     }
-    if has_any(&text, &["작성자", "서명", "signature"]) {
+    if is_signature_meta_only(&span.raw_excerpt) {
         return ("folded", "SIGNATURE", "서명·작성자 줄");
     }
     if has_vital_entity(annotation)
@@ -461,5 +494,53 @@ mod tests {
         let other = span_of("외래경과 작성과: 호흡기내과 (2026-12-01)\n합성약B 5mg", 0);
         let ann = tag_span(&other, Some("심장내과"), Some("2026-12-16"));
         assert!(ann.risk_signals.iter().any(|s| s == "other_dept_rx"));
+    }
+
+    #[test]
+    fn bullet_adverse_reaction_is_not_negated_and_prior_visit_worsening_stays_current() {
+        let bullet = span_of("- 전신 발진 발생", 0);
+        let ann = tag_span(&bullet, None, Some("2026-12-16"));
+        assert_eq!(ann.polarity, "affirmed");
+        assert_eq!(initial_pool(&bullet, &ann).0, "active");
+
+        let negative = span_of("- 발진 없음", 0);
+        let ann = tag_span(&negative, None, Some("2026-12-16"));
+        assert_eq!(ann.polarity, "negated");
+
+        let worsening = span_of("이전 방문 대비 악화", 0);
+        let ann = tag_span(&worsening, None, Some("2026-12-16"));
+        assert_eq!(ann.temporality, "current");
+
+        let history = span_of("과거력: 2024년 고혈압 진단", 0);
+        let ann = tag_span(&history, None, Some("2026-12-16"));
+        assert_eq!(ann.temporality, "historical");
+    }
+
+    #[test]
+    fn mar_line_without_drug_tokens_does_not_pair_with_unrelated_order() {
+        let raw = "08:00 미투약\n\n정규 오더 >\n  (1) 합성약B 5mg tab\n";
+        let (spans, _, _) = segment_emr(raw, "s", "c");
+        let doc = crate::clinical::emr_index::index_emr(raw, "c", Some("s"), None, Some("2026-12-16"));
+        assert_eq!(spans.len(), doc.spans.len());
+        let mar = doc.spans.iter().position(|span| span.raw_excerpt.contains("미투약")).unwrap();
+        let order = doc.spans.iter().position(|span| span.raw_excerpt.contains("정규 오더")).unwrap();
+        assert_eq!(doc.annotations[mar].admin_status, "not_administered");
+        assert_eq!(doc.annotations[order].admin_status, "ordered_only");
+        assert!(!doc.annotations[mar].risk_signals.iter().any(|s| s == "mar_conflict"));
+        assert!(!doc.annotations[order].risk_signals.iter().any(|s| s == "mar_conflict"));
+    }
+
+    #[test]
+    fn signature_meta_short_line_folds_but_progress_note_with_author_stays_active() {
+        let signature = span_of("작성자: 합성의사\n서명: 합성", 0);
+        let ann = tag_span(&signature, None, Some("2026-12-16"));
+        assert_eq!(initial_pool(&signature, &ann).0, "folded");
+
+        let note = span_of(
+            "외래경과 작성과: 심장내과 (2026-12-01)\n소견\n흉통으로 내원하여 검사 후 경과 관찰 중이며 다음 외래 재평가 예정\r\n작성자: 합성의사",
+            0,
+        );
+        let ann = tag_span(&note, None, Some("2026-12-16"));
+        assert_eq!(initial_pool(&note, &ann).0, "active");
     }
 }

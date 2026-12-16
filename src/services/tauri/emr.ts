@@ -70,6 +70,17 @@ export async function searchEmrSpansSafe(
   return searchEmrSpansLocal(caseId, query, pool, limit);
 }
 
+/** 케이스를 떠날 때 메모리 전용 PHI 토큰 세션을 버린다. 웹 모드에서는 no-op이다. */
+export async function clearPhiSessionSafe(caseId: string): Promise<void> {
+  const trimmed = caseId.trim();
+  if (!trimmed || !isTauriEnv()) return;
+  try {
+    await tauriInvoke('clear_phi_session_cmd', { caseId: trimmed });
+  } catch {
+    // 세션 정리는 보조 동작이므로 실패해도 화면 흐름을 막지 않는다.
+  }
+}
+
 export async function updateEmrSpanPoolSafe(
   caseId: string,
   sourceId: string,

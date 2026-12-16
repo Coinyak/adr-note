@@ -165,6 +165,7 @@ export interface PhiConfirmModalProps {
   structuredMaskTerms?: StructuredPhiTerm[];
   initialExtraTerms?: string[];
   imagesBase64?: string[];
+  caseId?: string;
   onCancel: () => void;
   onConfirm?: (extraMaskTerms: string[], imagesBase64?: string[]) => void;
 }
@@ -181,6 +182,7 @@ export const PhiConfirmModal: React.FC<PhiConfirmModalProps> = ({
   structuredMaskTerms = EMPTY_TERMS,
   initialExtraTerms = EMPTY_STRINGS,
   imagesBase64 = EMPTY_STRINGS,
+  caseId,
   onCancel,
   onConfirm,
 }) => {
@@ -211,13 +213,13 @@ export const PhiConfirmModal: React.FC<PhiConfirmModalProps> = ({
     let active = true;
     const seq = ++seqRef.current;
     setPreview(previewPhiMaskLocal(text, patientNames, extraTerms, structuredMaskTerms));
-    void previewPhiMaskSafe({ text, patientNames, extraTerms, structuredTerms: structuredMaskTerms }).then((res) => {
+    void previewPhiMaskSafe({ text, patientNames, extraTerms, structuredTerms: structuredMaskTerms, caseId }).then((res) => {
       if (active && seq === seqRef.current) setPreview(res);
     });
     return () => {
       active = false;
     };
-  }, [text, patientNames, extraTerms, structuredMaskTerms]);
+  }, [text, patientNames, extraTerms, structuredMaskTerms, caseId]);
 
   const addExtraTerm = () => {
     const trimmed = termInput.trim();

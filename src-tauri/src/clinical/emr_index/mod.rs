@@ -126,7 +126,8 @@ fn apply_mar_conflicts(spans: &[EmrSpan], annotations: &mut [EmrSpanAnnotation])
                     token == other || token.contains(other) || other.contains(token)
                 })
             });
-            if overlap || (mar_tokens.is_empty() && !order_tokens.is_empty()) {
+            // 약물 토큰이 비어 있는 미투약 줄은 무관한 오더와 자동으로 짝지어 mar_conflict로 표시하지 않는다.
+            if overlap {
                 changed[*mar_idx] = true;
                 changed[*order_idx] = true;
             }
@@ -182,7 +183,7 @@ pub fn index_emr(
             updated_at: now.clone(),
         });
     }
-    let char_len = raw_text.chars().count();
+    let char_len = raw_text.encode_utf16().count();
     let source = EmrSourceRecord {
         source_id: source_id.clone(),
         case_id: case_id.to_string(),
