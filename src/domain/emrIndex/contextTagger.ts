@@ -223,4 +223,3 @@ export function drugTokens(span: EmrSpan, annotation: EmrSpanAnnotation): string
   }
   return [...tokens].sort();
 }
-

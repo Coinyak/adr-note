@@ -221,4 +221,3 @@ export function verifyLosslessSpans(rawText: string, spans: readonly EmrSpan[]):
   }
   return cursor === rawText.length;
 }
-

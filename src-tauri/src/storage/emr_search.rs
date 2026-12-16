@@ -143,4 +143,3 @@ pub fn search_emr_spans(
     }
     Ok(out)
 }
-
