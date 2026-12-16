@@ -5,6 +5,7 @@ import { createBlankCase } from '../data/seedCases';
 
 import type { AdrCase, CaseCheckpoint, CheckpointReason } from '../types/adr';
 import { getDerivedDrug, getDerivedSeverityRank, isPlaceholderText } from '../domain/adrUpdate';
+import { buildCheckpointSnapshot, restoreCheckpointWithRaw } from './emrSourceBridge';
 
 interface CaseWorkspaceOptions {
   autosaveOn: boolean;
@@ -320,10 +321,7 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
       reason,
       // A checkpoint must not contain earlier checkpoints. Otherwise every new
       // snapshot duplicates the full history and autosave grows exponentially.
-      snapshot: (() => {
-        const { checkpoints: _previousCheckpoints, evaluationHistory: _evaluationHistory, ...caseSnapshot } = target;
-        return caseSnapshot as AdrCase;
-      })(),
+      snapshot: buildCheckpointSnapshot(target),
     };
     updateCaseById(targetId, (current) => ({
       ...current,
@@ -341,7 +339,7 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
       return false;
     }
     updateCaseById(targetId, (current) => ({
-      ...checkpoint.snapshot,
+      ...restoreCheckpointWithRaw(current, checkpoint.snapshot),
       id: current.id,
       checkpoints: (current.checkpoints || []).map((item) =>
         item.id === checkpointId ? { ...item, restoredAt: new Date().toISOString() } : item,

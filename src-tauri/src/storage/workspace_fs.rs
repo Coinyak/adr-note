@@ -127,7 +127,10 @@ pub(crate) fn schema_is_ready(conn: &Connection) -> Result<bool, String> {
     let mut stmt = conn
         .prepare(
             "SELECT
-                 COALESCE(SUM(CASE WHEN name IN ('cases', 'causality_pairs', 'literature_cache', 'meddra_llt') THEN 1 ELSE 0 END), 0),
+                 COALESCE(SUM(CASE WHEN name IN (
+                     'cases', 'causality_pairs', 'literature_cache', 'meddra_llt',
+                     'emr_sources', 'emr_spans', 'emr_span_annotations', 'emr_spans_fts', 'emr_curation_state'
+                 ) THEN 1 ELSE 0 END), 0),
                  COALESCE(SUM(CASE WHEN name = 'meddra_fts' THEN 1 ELSE 0 END), 0)
              FROM sqlite_master
              WHERE type = 'table'",
@@ -136,7 +139,7 @@ pub(crate) fn schema_is_ready(conn: &Connection) -> Result<bool, String> {
     let (required_count, legacy_fts_count): (i64, i64) = stmt
         .query_row([], |r| Ok((r.get(0)?, r.get(1)?)))
         .map_err(|e| e.to_string())?;
-    Ok(required_count == 4 && legacy_fts_count == 0)
+    Ok(required_count == 9 && legacy_fts_count == 0)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

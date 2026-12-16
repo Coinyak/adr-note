@@ -1,5 +1,4 @@
 import { reviewOpenQuestions } from '../workspace/reviewSnapshot';
-import { useElapsedSeconds } from '../workspace/useElapsedSeconds';
 import { EditQuestionsCard } from './EditQuestionsCard';
 import type { EditQuestionOption } from '../types/adr';
 import { appliedClarificationQuestionIds, clarificationQueue, normalizeClarificationQuestions, reconcileClarificationsForDocumentChange } from '../workspace/clarification';
@@ -21,6 +20,10 @@ import { A4AdrTable } from './a4/A4AdrTable';
 import { A4OpinionStyleEditor, useOpinionStyleDrawer } from './a4/A4OpinionStyleEditor';
 import { A4SuspectTable } from './a4/A4SuspectTable';
 import { A4ConcomTable } from './a4/A4ConcomTable';
+import { A4WorkStatus, type A4WorkStatusValue } from './a4/A4WorkStatus';
+import { EmrSourceDrawer } from './emr/EmrSourceDrawer';
+import { indexEmrLocal, saveEmrIndexLocal } from '../domain/emrIndex/index';
+import { indexEmrSafe } from '../services/tauri/emr';
 
 export const DOC_FONT_STACKS: Record<DocFont, { label: string; stack: string }> = {
   gothic: { label: '고딕', stack: "'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" },
@@ -87,49 +90,8 @@ interface A4WorkspaceProps {
   onCopyText: (txt: string, msg: string) => void;
   /** 오른쪽 분석 패널에 같은 확인 질문이 보이면 본문 위 플로팅 카드를 낮게 줄인다. */
   /** 첨삭·리뷰·AI 작성이 진행 중일 때 A4 문서 위에 단계·시간·모델을 보여 준다. */
-  workStatus?: {
-    activity: 'answer' | 'draft' | 'edit' | 'review';
-    startedAt?: number;
-    message?: string;
-    model?: string;
-    effort?: string;
-  };
+  workStatus?: A4WorkStatusValue;
   uiSettings?: UiSettings;
-}
-
-const WORK_STATUS_LABELS = {
-  answer: 'AI 확인 질문 처리',
-  draft: 'AI 초안 작성',
-  edit: 'AI 첨삭',
-  review: 'AI 리뷰',
-} as const;
-
-function formatElapsed(totalSeconds: number): string {
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return minutes > 0 ? `${minutes}분 ${String(seconds).padStart(2, '0')}초` : `${seconds}초`;
-}
-
-function A4WorkStatus({
-  status,
-  auraActive,
-}: {
-  status: NonNullable<A4WorkspaceProps['workStatus']>;
-  auraActive: boolean;
-}) {
-  const elapsed = useElapsedSeconds(status.startedAt);
-  const effort = status.effort && status.effort !== 'auto' ? `추론 ${status.effort}` : '';
-  return (
-    <div className={`a4-work-status${auraActive ? ' is-aura-active' : ''}`} role="status" aria-live="polite">
-      <span className="a4-work-dot" aria-hidden="true" />
-      <strong>{WORK_STATUS_LABELS[status.activity]}</strong>
-      <span className="a4-work-elapsed">{formatElapsed(elapsed)}</span>
-      {(status.model || effort) && (
-        <span className="a4-work-model">{[status.model?.trim(), effort].filter(Boolean).join(' · ')}</span>
-      )}
-      {status.message && <span className="a4-work-message">{status.message}</span>}
-    </div>
-  );
 }
 
 export const A4Workspace: React.FC<A4WorkspaceProps> = ({
@@ -348,10 +310,25 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
 
   const commitDisplayedDetail = (text: string, pushUndo = false) => {
     const isWriteEdit = editingDetailModeRef.current === 'write';
+    const existingRaw = curCase.rawEmr.trim();
+    const nextRaw = existingRaw ? curCase.rawEmr : curCase.detail.trim() ? curCase.detail : text;
+    const indexedDoc = !existingRaw && nextRaw.trim()
+      ? indexEmrLocal(nextRaw, curCase.id, { primaryDept: curCase.dept, referenceDate: curCase.dateSort })
+      : null;
+    if (indexedDoc) {
+      saveEmrIndexLocal(indexedDoc);
+      void indexEmrSafe(curCase.id, nextRaw, {
+        sourceId: indexedDoc.source.sourceId,
+        primaryDept: curCase.dept,
+        referenceDate: curCase.dateSort,
+      });
+    }
     onUpdateCase((p) => {
       if (isWriteEdit && p.originalDetail !== undefined) {
         return {
           ...p,
+          rawEmr: p.rawEmr.trim() ? p.rawEmr : p.detail.trim() ? p.detail : text,
+          ...(indexedDoc ? { emrSourceId: indexedDoc.source.sourceId, emrStats: indexedDoc.stats } : {}),
           originalDetail: text,
           detail: text,
           customDetailEdited: true,
@@ -366,6 +343,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
       }
       return {
         ...p,
+        rawEmr: p.rawEmr.trim() ? p.rawEmr : p.detail.trim() ? p.detail : text,
+        ...(indexedDoc ? { emrSourceId: indexedDoc.source.sourceId, emrStats: indexedDoc.stats } : {}),
         detail: text,
         customDetailEdited: true,
         fixes: rebaseFixesForDetailEdit(p.detail, text, p.fixes),
@@ -745,6 +724,17 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         onApplyAnswer={id => { const applied = onApplyAnswer(id); if (applied) setPriorityAnswerId(null); return applied; }}
       />}
       </div>
+      <EmrSourceDrawer
+        caseId={curCase.id}
+        rawText={curCase.rawEmr}
+        primaryDept={curCase.dept}
+        referenceDate={curCase.dateSort}
+        initialOpen={false}
+        onJumpToSpan={(span) => {
+          detailRef.current?.focus({ preventScroll: true });
+          focusDetailAtOffset(span.charStart);
+        }}
+      />
       <article
         ref={sheetRef}
         className={sheetClasses}

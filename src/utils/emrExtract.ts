@@ -46,7 +46,6 @@ export interface EmrExtractResult {
 
 const VISIT_HEADER_RE = /외래경과\s+작성과\s*[:：]\s*([^\n(]+?)\s*\(\s*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})\s*\)/g;
 const ORDER_LINE_RE = /^\s*\((\d+)\)\s*(.+)$/;
-const PLAN_LINE_RE = /^\s*-\s*\d{4}[-/.]\s*\d{1,2}[-/.]\s*\d{1,2}\b/;
 const LAB_HEADER_RE = /^\s*검사명\s/;
 const LAB_REF_RE = /^\s*참고치\s/;
 const LAB_VALUE_RE = /^\s*\d{4}[-/.]\d{1,2}[-/.]\d{1,2}\s+\S+/;
@@ -55,6 +54,11 @@ const BP_VALUE_RE = /^\s*\d+\)\s*[\d/]*\s*\d*\s*bpm\s*$/i;
 const EMPTY_HABIT_RE = /^\s*(음주|흡연)\s*\(\s*\)\s*$/;
 const AUTHOR_RE = /^\s*작성자\b/;
 const WRITTEN_AT_RE = /^\s*작성일자\b/;
+// "Assessment & Plan"뿐 아니라 Assessment(A])·Assessment(A])·A] 헤더 변형을 모두 인식한다.
+const ASSESSMENT_HEADER_RE = /^\s*(?:Assessment\b[^\n]*|A\]\)?)\s*$/i;
+const PLAN_HEADER_RE = /^\s*(?:P\]|Plan\b[^\n]*|치료\s*계획)\s*$/i;
+const PLAN_STOP_RE = /^\s*(?:정규\s*오더|추가\s*오더|작성자|작성일자|\[?정규\s*오더|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}\s+외래경과)/;
+const SCHEDULED_ORDER_RE = /(?:검사희망일|희망일|예약일|시행\s*예정|예정\s*오더|scheduled|future\s*order)/i;
 
 function normalizeWhitespace(line: string): string {
   return line.replace(/\s+/g, ' ').trim();
@@ -98,29 +102,65 @@ function sectionAfter(block: string, heading: RegExp): string {
   return index < 0 ? '' : lines.slice(index + 1).join('\n');
 }
 
-function sectionBefore(block: string, heading: RegExp): string {
-  const lines = block.split('\n');
-  const index = lines.findIndex((line) => heading.test(line));
-  return (index < 0 ? lines : lines.slice(0, index)).join('\n');
+function abnormalBpLine(line: string): boolean {
+  const match = line.match(/(\d{2,3})\s*\/\s*(\d{2,3})/);
+  if (!match) return false;
+  const sys = Number(match[1]);
+  const dia = Number(match[2]);
+  return sys < 90 || sys > 180 || dia < 60 || dia > 120;
 }
 
-/** 소견 영역에서 반복 혈압, 빈 음주/흡연, 작성자 줄과 확인된 검사 시계열 표를 분리한다. */
+function assessmentSectionLines(block: string): string[] {
+  const lines = block.split('\n');
+  const start = lines.findIndex((line) => ASSESSMENT_HEADER_RE.test(line.trim()));
+  if (start < 0) return [];
+  const out: string[] = [];
+  for (let i = start; i < lines.length; i += 1) {
+    const trimmed = lines[i].trim();
+    if (i > start && (PLAN_HEADER_RE.test(trimmed) || PLAN_STOP_RE.test(trimmed))) break;
+    if (!trimmed) {
+      if (out.length > 0 && out[out.length - 1] !== '') out.push('');
+      continue;
+    }
+    out.push(lines[i].replace(/\s+$/, ''));
+  }
+  while (out.length > 0 && out[0].trim() === '') out.shift();
+  while (out.length > 0 && out[out.length - 1].trim() === '') out.pop();
+  return out;
+}
+
+/** 소견 영역에서 반복 정상 혈압만 접고, 이상 혈압·음주/흡연·작성자·검사 표를 분리한다. */
 function cleanNoteLines(block: string, removeNoise: boolean): string[] {
-  const note = sectionBefore(block, /^\s*Assessment\s*&\s*Plan\b/i);
+  const assessmentStart = block.split('\n').findIndex((line) =>
+    ASSESSMENT_HEADER_RE.test(line.trim()) || PLAN_HEADER_RE.test(line.trim()));
+  const note = assessmentStart >= 0 ? block.split('\n').slice(0, assessmentStart).join('\n') : block;
   const lines = note.split('\n');
   const out: string[] = [];
-  let skippingBp = false;
+  let bpBuffer: string[] | null = null;
+  let bpAbnormal = false;
+  const flushBp = () => {
+    if (!bpBuffer) return;
+    if (!removeNoise || bpAbnormal) out.push(...bpBuffer);
+    bpBuffer = null;
+    bpAbnormal = false;
+  };
   let inLabTable = false;
   for (const line of lines) {
     const trimmed = line.trim();
     if (removeNoise && BP_TITLE_RE.test(trimmed)) {
-      skippingBp = true;
+      flushBp();
+      bpBuffer = [line.replace(/\s+$/, '')];
+      bpAbnormal = false;
       inLabTable = false;
       continue;
     }
-    if (skippingBp) {
-      if (!trimmed || BP_VALUE_RE.test(trimmed)) continue;
-      skippingBp = false;
+    if (bpBuffer) {
+      if (trimmed && BP_VALUE_RE.test(trimmed)) {
+        if (abnormalBpLine(trimmed)) bpAbnormal = true;
+        bpBuffer.push(line.replace(/\s+$/, ''));
+        continue;
+      }
+      flushBp();
     }
     if (removeNoise && (EMPTY_HABIT_RE.test(trimmed) || AUTHOR_RE.test(trimmed) || WRITTEN_AT_RE.test(trimmed))) {
       inLabTable = false;
@@ -141,19 +181,33 @@ function cleanNoteLines(block: string, removeNoise: boolean): string[] {
     if (!trimmed && out[out.length - 1] === '') continue;
     out.push(line.replace(/\s+$/, ''));
   }
+  flushBp();
+  // Assessment(A]) 섹션도 소견과 함께 보존한다.
+  for (const line of assessmentSectionLines(block)) {
+    if (out.length > 0 && line === '' && out[out.length - 1] === '') continue;
+    out.push(line);
+  }
   while (out.length > 0 && out[0].trim() === '') out.shift();
   while (out.length > 0 && out[out.length - 1].trim() === '') out.pop();
   return out;
 }
 
-/** P] 목록에서 날짜가 붙은 항목을 순서대로 추출한다. */
+/** P] 목록에서 날짜가 붙은 항목과 비날짜 Plan 줄을 모두 순서대로 보존한다. */
 function planLines(block: string): string[] {
   const plan = sectionAfter(block, /^\s*P\s*\]/i);
-  return plan
-    .split('\n')
-    .map((line) => line.replace(/\s+$/, ''))
-    .filter((line) => PLAN_LINE_RE.test(line))
-    .map((line) => line.trim());
+  const out: string[] = [];
+  for (const rawLine of plan.split('\n')) {
+    const line = rawLine.replace(/\s+$/, '');
+    const trimmed = line.trim();
+    if (!trimmed) {
+      if (out.length > 0) break;
+      continue;
+    }
+    if (PLAN_STOP_RE.test(trimmed)) break;
+    if (/^\s*\(\d+\)\s*/.test(trimmed)) continue;
+    out.push(trimmed);
+  }
+  return out;
 }
 
 /** 검사명/참고치/날짜-값 형태의 시계열 표를 원문 줄 형태로 추출한다. */
@@ -194,7 +248,7 @@ function orderProduct(orderLine: string): string {
 }
 
 function orderLines(block: string, visitDate: string): OrderLine[] {
-  const orderSection = sectionAfter(block, /^\s*정규\s*오더\s*>/);
+  const orderSection = sectionAfter(block, /^\s*(?:정규|추가)\s*오더\s*>?/);
   const normalizedDate = normalizeDateKey(visitDate);
   return orderSection
     .split('\n')
@@ -203,7 +257,11 @@ function orderLines(block: string, visitDate: string): OrderLine[] {
       const match = line.match(ORDER_LINE_RE);
       if (!match) return [];
       const raw = line.trim();
-      return [{ date: normalizedDate, raw, product: orderProduct(line) }];
+      // 검사희망일·예약일·시행 예정 등 미래 예정 오더는 실제 처방 오더에서 제외한다.
+      if (SCHEDULED_ORDER_RE.test(raw)) return [];
+      const product = orderProduct(line);
+      if (!product) return [];
+      return [{ date: normalizedDate, raw, product }];
     });
 }
 
@@ -279,7 +337,7 @@ function buildPlanBlock(
   const out: string[] = [];
   for (const line of allPlanLines) {
     out.push(line);
-    const rawDate = line.match(/^-\s*(\d{4}[-/.]\s*\d{1,2}[-/.]\s*\d{1,2})/)?.[1];
+    const rawDate = line.match(/^[-*]\s*(\d{4}[-/.]\s*\d{1,2}[-/.]\s*\d{1,2})/)?.[1];
     if (!rawDate) continue;
     const dateKey = normalizeDateKey(rawDate);
     for (const order of byDate.get(dateKey) ?? []) {
@@ -317,7 +375,7 @@ export function buildEmrExtract(raw: string, options?: Partial<EmrExtractOptions
       for (const line of cleanNoteLines(visit.raw, opts.removeNoise)) {
         const key = normalizeWhitespace(line);
         if (!key || seenNote.has(key)) continue;
-        if (noteLines.some((existing) => normalizeWhitespace(existing).startsWith(key.split(':')[0]))) continue;
+        // 접두사만 같은 다른 과거 소견을 조용히 버리지 않고 정확한 중복만 제거한다.
         seenNote.add(key);
         noteLines.push(line);
       }
