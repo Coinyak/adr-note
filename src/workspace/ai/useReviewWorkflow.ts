@@ -22,7 +22,7 @@ import type {
 import { getDerivedDrug, getTodayIsoLocal } from '../../domain/adrUpdate';
 import { formatModelNotFoundHint, isModelNotFoundError } from '../../utils/llmModels';
 import { shortNaranjoScore, shortWhoLabel } from '../../domain/evalChecklist';
-import { buildReportSystemPrompt, getPromptTruncationNotice, reasoningEffortNote } from '../../utils/chatPrompt';
+import { getPromptTruncationNotice } from '../../utils/chatPrompt';
 import { finalizeEvaluationMetadata } from '../evaluationHistory';
 import { fetchReviewEvidence } from './reviewLiterature';
 import { applyReviewCausalityGuardrails } from './reviewCausalityGuard';
@@ -31,9 +31,7 @@ import {
   buildLiteratureTargetKey,
   collectCaseLiteratureTargets,
 } from '../../utils/drugQuery';
-import { collectPatientNames, collectStructuredPhiTerms } from '../../utils/phiMask';
 import { buildLocalProseOpinion } from '../../utils/ruleEngine';
-import { stageReasoningEffort } from '../../utils/stageEffort';
 import { normalizeClarificationQuestions } from '../clarification';
 import { enrichCaseMeddra, lookupMeddraForTerms } from '../meddraLookup';
 import { applyParsedReview, buildReviewReplyMessage, createReviewRunResults, prepareReviewedCase } from '../reviewResult';
@@ -49,8 +47,8 @@ import {
 import { createTimingRecorder, finalizeReviewHash, formatMeddraMappingProgress, resolveReviewModel, runCitationAudit } from './reviewProgress';
 import type { EvidenceFetchResult } from '../useCaseEvidence';
 import type { ChatThreadCommitMeta } from '../useChatThreads';
-import type { AdrJsonRetryOptions, AdrJsonRetryResult } from '../usePhiGate';
-import { reasoningEffortHint } from './effortHint';
+import type { AdrJsonRetryOptions, AdrJsonRetryResult, LiveChatResult, SendChatRequestOptions } from '../usePhiGate';
+import { callReviewAi } from './reviewAiCall';
 import type { MascotWork } from './useMascotWorkState';
 import { isLatestScopedRequest } from './workCancellation';
 import type { ReviewGate, ReviewRunResult, ReviewScopeControl } from './reviewWorkflowTypes';
@@ -87,6 +85,7 @@ interface UseReviewWorkflowOptions {
   commitMessagesToThread: (threadId: string, nextMessages: ChatMessage[], meta?: ChatThreadCommitMeta) => void;
   reportScopedRulesRef: { current: Record<string, string[]> };
   callAiWithAdrJsonRetry: (opts: AdrJsonRetryOptions) => Promise<AdrJsonRetryResult>;
+  sendChatRequest?: (opts: SendChatRequestOptions) => Promise<LiveChatResult | null>;
   evaluationWorkSeq: { current: number };
   applyCaseCausalityFromFacts: (
     targetCase: AdrCase,
@@ -126,6 +125,7 @@ export function useReviewWorkflow({
   commitMessagesToThread,
   reportScopedRulesRef,
   callAiWithAdrJsonRetry,
+  sendChatRequest,
   evaluationWorkSeq,
   applyCaseCausalityFromFacts,
   changeStep,
@@ -305,32 +305,25 @@ export function useReviewWorkflow({
         const promptText =
           opts?.userPrompt ||
           '현재 보고서 내용을 바탕으로 의심약/이상반응 표, 인과성 평가, 검토의견을 최종 리뷰해 주세요.';
-        const sys = buildReportSystemPrompt({
-          history: opts?.history?.trim() || '',
-          scope: 'review',
+        const { live, parsed } = await callReviewAi({
+          working,
+          userPrompt: promptText,
+          history: opts?.history,
           reportConfig: reviewConfigSnapshot,
+          writingSettings,
+          caseRules: reviewCaseRulesSnapshot,
+          policy: reviewPolicy,
           userRefs,
           pathBCases,
-          curCase: working,
-          reportRules: reviewCaseRulesSnapshot,
           evidence: preFetchedItems,
           confirmedAnswers: normalizeClarificationQuestions(working.editQuestionItems, working.editQuestions),
-          policy: reviewPolicy,
-          writingSettings,
-        });
-        const effortNote = reasoningEffortHint(llmConfig, providerStatuses);
-        const { live, parsed } = await callAiWithAdrJsonRetry({
-          actionLabel: 'AI 리뷰',
-          systemPrompt: effortNote ? `${sys}\n\n${effortNote}` : sys,
-          userPrompt: promptText,
-          patientNames: collectPatientNames(snap, `${promptText}\n${snap.detail || snap.rawEmr}`),
-          structuredMaskTerms: collectStructuredPhiTerms(working),
+          llmConfig,
+          providerStatuses,
           signal,
-          onProgress: reportProgress,
-          reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'review'),
-          injectStreamReviewBrief: true,
-          effortHint: reasoningEffortNote(llmConfig.reasoningEffort),
+          reportProgress,
           onAttempt: (attempt) => updateMascotWorkBanner(controller, attempt),
+          callAiWithAdrJsonRetry,
+          sendChatRequest,
         });
         if (live.ok || !live.offlinePreview) recordTime('AI', aiStarted);
         if (signal.aborted) return abortedResult();

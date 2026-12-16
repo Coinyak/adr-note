@@ -193,6 +193,7 @@ export function useAiWorkflow({
     commitMessagesToThread,
     reportScopedRulesRef,
     callAiWithAdrJsonRetry,
+    sendChatRequest,
     evaluationWorkSeq,
     applyCaseCausalityFromFacts,
     changeStep,

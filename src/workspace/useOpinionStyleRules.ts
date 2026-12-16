@@ -9,7 +9,6 @@ import type {
   PolicyMode,
   ProviderStatus,
   ReportConfig,
-  StructuredPhiTerm,
   StyleRuleScope,
 } from '../types/adr';
 import { parseAdrUpdateResponse } from '../domain/adrUpdate';
@@ -39,7 +38,7 @@ import {
 import { rebuildCaseTexts } from '../utils/ruleEngine';
 import { evaluationSnapshot, evaluationSnapshotMatches, rebuildCaseWithRuleHistory } from './evaluationHistory';
 import { stageReasoningEffort } from '../utils/stageEffort';
-import type { PhiConfirmationRequest, PhiDecision } from './usePhiGate';
+import type { AdrJsonRetryOptions, PhiConfirmationRequest, PhiDecision } from './usePhiGate';
 
 type LiveChatResult = Awaited<ReturnType<typeof sendLlmChatSafe>>;
 type ParsedAdrUpdate = ReturnType<typeof parseAdrUpdateResponse>;
@@ -91,18 +90,7 @@ export interface UseOpinionStyleRulesOptions {
     extraPatch?: Partial<AdrCase>,
     opts?: { recomputePairs?: boolean; onProgress?: (message: string) => void },
   ) => Promise<AdrCase>;
-  callAiWithAdrJsonRetry: (opts: {
-    actionLabel?: string;
-    systemPrompt: string;
-    userPrompt: string;
-    patientNames: string[];
-    imagesBase64?: string[];
-    structuredMaskTerms?: StructuredPhiTerm[];
-    proofread?: boolean;
-    signal?: AbortSignal;
-    onProgress?: (message: string) => void;
-    injectStreamReviewBrief: boolean;
-  }) => Promise<AdrJsonRetryResult>;
+  callAiWithAdrJsonRetry: (opts: AdrJsonRetryOptions) => Promise<AdrJsonRetryResult>;
   requestPhiConfirmationIfNeeded: (opts: PhiConfirmationRequest) => Promise<PhiDecision>;
   llmConfig: LlmConfig;
   providerStatuses: ProviderStatus[];
@@ -298,6 +286,7 @@ export function useOpinionStyleRules({
       const userPrompt = `원본 검토의견의 사실·약물별 등급·미상 표현을 유지한 채 다음 표현 규칙만 적용해 주세요.\n- ${ruleText.trim()}`;
       const { live, parsed } = await callAiWithAdrJsonRetry({
         actionLabel: '표현 다듬기',
+        caseId: snap.id,
         systemPrompt: sys,
         userPrompt,
         patientNames: collectPatientNames(snap, `${cleanBase}\n${ruleText}`),

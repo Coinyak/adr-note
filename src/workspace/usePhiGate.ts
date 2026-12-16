@@ -52,6 +52,7 @@ export interface SendChatRequestOptions {
   patientNames: string[];
   imagesBase64?: string[];
   structuredMaskTerms?: StructuredPhiTerm[];
+  caseId?: string;
   proofread?: boolean;
   signal?: AbortSignal;
   onProgress?: (message: string) => void;
@@ -78,6 +79,7 @@ interface PreparedChatSend {
   structuredMaskTerms?: StructuredPhiTerm[];
   imagesBase64: string[];
   allowCloudImages: boolean;
+  caseId?: string;
   authorizeAttempt: ReturnType<typeof createPhiAttemptGate>;
   proofread?: boolean;
   injectStreamReviewBrief: boolean;
@@ -199,6 +201,7 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
       structuredMaskTerms: opts.structuredMaskTerms,
       imagesBase64: finalImages,
       allowCloudImages,
+      caseId: opts.caseId,
       authorizeAttempt: createPhiAttemptGate({
         llmConfig,
         requestPhiConfirmation: requestPhiConfirmationIfNeeded,
@@ -260,6 +263,7 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
       structuredMaskTerms: prepared.structuredMaskTerms,
       imagesBase64: prepared.imagesBase64,
       allowCloudImages: prepared.allowCloudImages,
+      caseId: prepared.caseId,
       authorizeAttempt: prepared.authorizeAttempt,
       proofread: prepared.proofread,
       injectStreamReviewBrief: prepared.injectStreamReviewBrief,

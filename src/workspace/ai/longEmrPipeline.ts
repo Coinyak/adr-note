@@ -217,13 +217,20 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     (async (): Promise<PipelineRuleEval> => {
       if (input.ruleEval) return input.ruleEval;
       if (!input.evaluateRules) return fallbackRule.ruleEval;
-      return await input.evaluateRules(rows);
+      return input.evaluateRules(rows);
     })(),
   ]);
 
-  // Step B-2: 접힌 원문 스팬 온디맨드 재조회(채팅·리뷰 요청이 있을 때).
+  // Step B-2: 접힌 원문 스팬 온디맨드 재조회(리뷰 요청 또는 추출 표의 핵심 용어 기준).
+  const repullQueries = input.repullQueries?.length
+    ? [...input.repullQueries]
+    : [
+        ...rows.adrRows.map((row) => String(row.term ?? '').trim()),
+        ...rows.suspectRows.map((row) => String(row.drug ?? '').trim()),
+        ...rows.concomRows.map((row) => String(row.drug ?? '').trim()),
+      ];
   const repullBlocks: string[] = [];
-  for (const query of input.repullQueries ?? []) {
+  for (const query of Array.from(new Set(repullQueries.filter((item) => item.length >= 2))).slice(0, 6)) {
     if (!query.trim()) continue;
     const repull = await repullEmrSpans({
       caseId,
@@ -260,7 +267,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     comparisonCards: buildStepCComparisonContext([], preCards.cards),
     repullContext,
   });
-  let opinion = '';
+  let opinion: string;
   try {
     opinionCalls += 1;
     const reply = await input.callAi(stepCPrompt, { stage: 'opinion' });

@@ -45,6 +45,7 @@ export async function runA4WritingDraft(options: A4WritingDraftRunnerOptions): P
       generateWritingDraft(body, memo, currentSettings, snapshot, workController.signal, (request) =>
         options.callAiWithAdrJsonRetry({
           ...request,
+          caseId: requestedCaseId,
           structuredMaskTerms: collectStructuredPhiTerms(snapshot),
           reasoningEffort: stageReasoningEffort(options.llmConfig.reasoningEffort, 'write'),
           injectStreamReviewBrief: true,

@@ -332,6 +332,7 @@ export function useChatSendWorkflow({
     const invokeJson = (prompt: string, actionLabel: string) =>
       callAiWithAdrJsonRetry({
         actionLabel,
+        caseId: targetCaseId,
         systemPrompt,
         userPrompt: prompt,
         messages,
@@ -625,6 +626,7 @@ export function useChatSendWorkflow({
             const structuredMaskTerms = collectStructuredPhiTerms(targetCaseSnap);
             const sent = await sendChatRequest({
               actionLabel: 'MedDRA 용어 해석',
+              caseId: targetCaseId,
               systemPrompt,
               userPrompt,
               patientNames: meddraPatientNames,
@@ -884,6 +886,7 @@ export function useChatSendWorkflow({
       } else {
         const sent = await sendChatRequest({
           actionLabel: '채팅 요청',
+          caseId: targetCaseId,
           systemPrompt,
           userPrompt: fullUserPrompt,
           messages: chatWindow.messages,

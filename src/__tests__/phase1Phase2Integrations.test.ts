@@ -6,6 +6,7 @@ import { buildCheckpointSnapshot, restoreCheckpointWithRaw } from '../workspace/
 import { runProofreading } from '../workspace/proofreadingRun';
 import { reconcileOpinionCausality } from '../domain/evalChecklistOpinion';
 import { assembleChatPrompt } from '../workspace/ai/chatPromptAssembly';
+import { callReviewAi } from '../workspace/ai/reviewAiCall';
 import { indexEmrLocal, saveEmrIndexLocal } from '../domain/emrIndex/index';
 
 describe('Phase 0A/1 integration guards', () => {
@@ -120,5 +121,116 @@ describe('Phase 0A/1 integration guards', () => {
     expect(result!.systemPrompt).toContain('[온디맨드 원문 재조회');
     expect(result!.systemPrompt).toContain('CHAT_REPULL_FOLDED_MARKER');
     expect(result!.systemPrompt).toContain('접힘');
+  });
+});
+
+
+describe('Phase 2 production review wiring', () => {
+  test('long review EMR runs decomposed pipeline stages with caseId and preserves span evidence', async () => {
+    const caseId = 'case_decomposed_review';
+    let raw = '';
+    while (raw.length < 13_000) raw += '2026-12-01 외래경과: 합성약 A 10mg 투여 후 발진 호전. 활력징후 안정.\n';
+    const doc = indexEmrLocal(raw, caseId, { primaryDept: '내과', referenceDate: '2026-12-16' });
+    const annotationBySpan = new Map(doc.annotations.map((item) => [item.spanId, item]));
+    const safeSpan = doc.spans.find((span) => {
+      const tag = annotationBySpan.get(span.spanId);
+      return tag?.polarity === 'affirmed' && tag.temporality === 'current';
+    }) ?? doc.spans[0];
+    const calls: Array<{ stage: string; caseId?: string }> = [];
+    const sendChatRequest = vi.fn(async (opts: { caseId?: string; userPrompt: string }) => {
+      const stage = opts.userPrompt.includes('청크 분류기')
+        ? 'map'
+        : opts.userPrompt.includes('임상약물감시 추출기')
+          ? 'extract'
+          : opts.userPrompt.includes('검토의견 합성기')
+            ? 'opinion'
+            : 'other';
+      calls.push({ stage, caseId: opts.caseId });
+      const reply = stage === 'map'
+        ? JSON.stringify({ summary: '합성약 A 투여 후 발진 경과', suspectedSignals: ['발진'] })
+        : stage === 'extract'
+          ? JSON.stringify({
+              adrRows: [{ term: '발진', startDate: '', endDate: '', outcome: '', sae: '비중대', action: '', evidenceSpans: [{ spanId: safeSpan.spanId }] }],
+              suspectRows: [{ drug: '합성약 A', dose: '10mg', startDate: '', endDate: '', action: '알 수 없음', rechallenge: '모름', evidenceSpans: [{ spanId: safeSpan.spanId }] }],
+              concomRows: [],
+              clinicalReasoning: { onset: '', dechallenge: '', alternatives: '', limitations: '' },
+              questions: [],
+            })
+          : JSON.stringify({ opinion: '발진은 합성약 A와 관련 가능하며 원문 근거를 확인했습니다.' });
+      return { ok: true as const, data: { reply, providerUsed: 'test-provider', modelUsed: 'test-model', phiMasked: true } };
+    });
+    const legacy = vi.fn(async () => ({
+      live: { ok: false as const, offlinePreview: false as const, error: 'legacy should not run' },
+      parsed: null,
+    }));
+    const working: AdrCase = { ...createBlankCase(), id: caseId, isBlank: false, rawEmr: raw, detail: '합성 본문' };
+    const result = await callReviewAi({
+      working,
+      userPrompt: '현재 보고서를 리뷰해 주세요.',
+      reportConfig: DEFAULT_REPORT_CONFIG,
+      caseRules: [],
+      policy: 'clinical',
+      userRefs: [],
+      pathBCases: [],
+      evidence: [],
+      confirmedAnswers: [],
+      llmConfig: {
+        provider: 'openAiApi', model: 'test-model', ollamaLocalUrl: '', ollamaCloudUrl: '',
+        customBaseUrl: '', maskPhiForCloud: true,
+      },
+      providerStatuses: [],
+      signal: new AbortController().signal,
+      reportProgress: vi.fn(),
+      onAttempt: vi.fn(),
+      callAiWithAdrJsonRetry: legacy,
+      sendChatRequest,
+    });
+    expect(legacy).not.toHaveBeenCalled();
+    expect(calls.some((item) => item.stage === 'map')).toBe(true);
+    expect(calls.some((item) => item.stage === 'extract')).toBe(true);
+    expect(calls.some((item) => item.stage === 'opinion')).toBe(true);
+    expect(calls.every((item) => item.caseId === caseId)).toBe(true);
+    expect(result.live.ok).toBe(true);
+    expect(result.parsed?.ok).toBe(true);
+    if (result.parsed?.ok) {
+      expect(result.parsed.data.opinion).toContain('합성약 A');
+      expect(result.parsed.data.adrRows?.[0]?.term).toBe('발진');
+      expect(result.parsed.data.adrRows?.[0]?.evidenceSpans?.[0]?.spanId).toBe(safeSpan.spanId);
+    }
+  });
+
+  test('decomposed review falls back to legacy single call when pipeline transport is offline', async () => {
+    const working: AdrCase = {
+      ...createBlankCase(),
+      id: 'case_review_fallback',
+      rawEmr: '2026-12-01 합성약 A 투여 후 발진.\n'.repeat(400),
+      detail: '합성 본문',
+    };
+    const legacy = vi.fn(async () => ({
+      live: { ok: true as const, data: { reply: 'ok', providerUsed: 'legacy', phiMasked: false } },
+      parsed: { ok: true as const, data: { opinion: '기존 단일 경로 검토의견' }, warnings: [], cleanReply: '' },
+    }));
+    const sendChatRequest = vi.fn(async () => ({ ok: false as const, offlinePreview: true as const }));
+    const result = await callReviewAi({
+      working,
+      userPrompt: '리뷰해 주세요.',
+      reportConfig: DEFAULT_REPORT_CONFIG,
+      caseRules: [],
+      policy: 'clinical',
+      userRefs: [],
+      pathBCases: [],
+      evidence: [],
+      confirmedAnswers: [],
+      llmConfig: { provider: 'openAiApi', model: 'test-model', ollamaLocalUrl: '', ollamaCloudUrl: '', customBaseUrl: '', maskPhiForCloud: true },
+      providerStatuses: [],
+      signal: new AbortController().signal,
+      reportProgress: vi.fn(),
+      onAttempt: vi.fn(),
+      callAiWithAdrJsonRetry: legacy,
+      sendChatRequest,
+    });
+    expect(sendChatRequest).toHaveBeenCalled();
+    expect(legacy).toHaveBeenCalledTimes(1);
+    expect(result.parsed?.ok).toBe(true);
   });
 });
