@@ -7,7 +7,7 @@ import {
   hasObjectiveSevereEvidenceForTerm,
   inferObjectiveCtcaeFromCase,
 } from './severityInference';
-import { comparePartialDates, isDatePlaceholderValue } from '../utils/dateValidation';
+import { comparePartialDates, isDatePlaceholderValue, parseKoreanDateValue } from '../utils/dateValidation';
 
 function isExplicitNonStopAction(action?: string): boolean {
   const clean = (action || '').trim();
@@ -82,7 +82,7 @@ export function deriveDechallengeImproved(
     return null;
   }
   if (
-    /(?:중단|중지|감량)\s*후(?:에도)?[^.\n]{0,24}(?:호전\s*없|회복\s*없|회복되지\s*않|변화\s*없|지속|악화)/.test(
+    /(?:중단|중지|감량)\s*후(?:에도)?[^.\n]{0,24}(?:호전\s*없|호전\s*되지\s*않|호전되지\s*않|회복\s*없|회복\s*되지\s*않|회복되지\s*않|변화\s*없|지속|악화)/.test(
       detailText,
     )
   ) {
@@ -95,7 +95,50 @@ export function deriveDechallengeImproved(
 }
 
 const TEMPORAL_NARRATIVE_RE =
-  /(?:투여|투약|복용|주입|주사|사용|접종)\s*(?:직후|후|뒤|중|이내|개시(?:\s*\d+[^.\n]{0,16})?후|종료(?:\s*\d+[^.\n]{0,16})?후|다음\s*날|이튿날|당일|\d+(?:\.\d+)?\s*(?:초|분|시간|일|주|개월)\s*(?:후|뒤|만에|경|이내))|(?:after\s+(?:taking|infusion|dose|administration|starting))/i;
+  /(?:투여|투약|복용|주입|주사|사용|접종|처방|추가|개시|시작|변경|전환)(?:받은|한|된)?\s*(?:직후|후|뒤|중|이내|이후|개시(?:\s*\d+[^.\n]{0,16})?후|종료(?:\s*\d+[^.\n]{0,16})?후|다음\s*날|이튿날|당일|\d+(?:\.\d+)?\s*(?:초|분|시간|일|주|개월)\s*(?:후|뒤|만에|경|이내)|수일\s*(?:후|뒤|내|이내))|(?:after\s+(?:taking|infusion|dose|administration|starting))/i;
+
+const TEMPORAL_UNCERTAIN_CLAUSE_RE =
+  /(?:선후\s*관계|시간(?:적)?\s*(?:선후)?\s*관계)[^.\n]{0,16}(?:불명|미상|미확인|확인되지\s*않|확정되지\s*않|불일치|모름)|(?:투여|투약|복용|발현)\s*시점[^.\n]{0,16}(?:불명|미상|미확인|불일치)/;
+
+const TIME_NOTE_IGNORE_RE = /(?:예정|희망일|이전|계획|scheduled|planned)/i;
+const TIME_NOTE_DATE_RE =
+  /\b(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}(?:[ T]\d{2}:\d{2})?)\b|(\d{4}\s*년\s*\d{1,2}\s*월(?:\s*\d{1,2}\s*일)?)/g;
+
+/** `adr.timeNote`에서 미래 예정·과거 기준 문구가 아닌 관찰/발현 날짜를 추출한다. */
+export function extractTimeNoteDates(timeNote?: string): string[] {
+  const text = (timeNote || '').trim();
+  if (!text) return [];
+  const out: string[] = [];
+  for (const clause of text.split(CLAUSE_SPLIT_RE)) {
+    const clean = clause.trim();
+    if (!clean || TIME_NOTE_IGNORE_RE.test(clean)) continue;
+    for (const match of clean.matchAll(TIME_NOTE_DATE_RE)) {
+      const raw = (match[1] || match[2] || '').trim();
+      if (!raw) continue;
+      if (match[1]) {
+        const [datePart, timePart] = raw.split(/[ T]/);
+        const parts = datePart.split(/[-/.]/);
+        if (parts.length === 3) {
+          const iso = `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
+          out.push(timePart ? `${iso} ${timePart}` : iso);
+        }
+      } else {
+        out.push(raw);
+      }
+    }
+  }
+  return out;
+}
+
+function hasPlausibleTemporalNarrative(detail: string): boolean {
+  const text = (detail || '').trim();
+  if (!text) return false;
+  return text
+    .split(CLAUSE_SPLIT_RE)
+    .map((clause) => clause.trim())
+    .filter(Boolean)
+    .some((clause) => !TEMPORAL_UNCERTAIN_CLAUSE_RE.test(clause) && TEMPORAL_NARRATIVE_RE.test(clause));
+}
 
 const EXCLUSION_NOT_RULED_OUT_RE =
   /배제\s*(?:어려|불가|못)|배제할\s*수\s*없|배제되지\s*않|감별\s*필요/;
@@ -108,13 +151,24 @@ function cleanDateValue(value?: string): string {
   return !trimmed || isDatePlaceholderValue(trimmed) ? '' : trimmed;
 }
 
+function detailIndicatesStop(detail: string): boolean {
+  return (detail || '')
+    .split(CLAUSE_SPLIT_RE)
+    .map((clause) => clause.trim())
+    .filter(Boolean)
+    .some((clause) =>
+      /(?:중단|중지|감량)/.test(clause) &&
+      !/(?:중단|중지|감량)[^.\n]{0,12}(?:하지\s*않|하지\s*못|않고|않았|않음|없이|안\s*(?:함|하고|했|함)|불가|하지\s*마)/.test(clause),
+    );
+}
+
 function deriveHasStopped(action: string | undefined, detail: string): boolean {
   return (
     action === '투여중지' ||
     action === '용량감소' ||
     (!isExplicitNonStopAction(action) &&
       !isExplicitUnknownAction(action) &&
-      /중단|중지|감량/.test(detail))
+      detailIndicatesStop(detail))
   );
 }
 
@@ -134,18 +188,41 @@ export interface TemporalEvidenceResult {
  * `missing_supplementable`은 추가 차트·질의로 보완 가능한 공백(Conditional),
  * `missing_unverifiable`은 타원 전언·기록 부재로 보완 불가(Unassessable)다.
  */
+function fullIsoDateValue(raw: string): string | null {
+  const text = (raw || '').normalize('NFKC').trim();
+  if (!text) return null;
+  const match = text.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/);
+  if (match) {
+    return `${match[1]}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')}${match[4] ? ` ${match[4]}:${match[5]}${match[6] ? `:${match[6]}` : ''}` : ''}`;
+  }
+  const korean = parseKoreanDateValue(text);
+  if (korean?.year && korean.day !== undefined) {
+    return `${korean.year}-${String(korean.month).padStart(2, '0')}-${String(korean.day).padStart(2, '0')}`;
+  }
+  return null;
+}
+
+function compareTemporalDates(a: string, b: string): number | null {
+  const cmp = comparePartialDates(a, b);
+  if (cmp === null || cmp !== 0) return cmp;
+  const fa = fullIsoDateValue(a);
+  const fb = fullIsoDateValue(b);
+  return fa && fb && fa === fb ? 0 : null;
+}
+
 export function deriveTemporalEvidence(
   suspectDates: string[],
   adrDates: string[],
   detail: string,
   hearsayOnly: boolean,
+  observationDates: string[] = [],
 ): TemporalEvidenceResult {
   if (hearsayOnly) return { temporalOk: null, temporalState: 'missing_unverifiable' };
   let hasValidAfterOrSame = false;
   let hasInvalidBefore = false;
   for (const sDate of suspectDates) {
     for (const aDate of adrDates) {
-      const cmp = comparePartialDates(sDate, aDate);
+      const cmp = compareTemporalDates(sDate, aDate);
       if (cmp === null) continue;
       if (cmp <= 0) hasValidAfterOrSame = true;
       else hasInvalidBefore = true;
@@ -153,7 +230,21 @@ export function deriveTemporalEvidence(
   }
   if (hasValidAfterOrSame) return { temporalOk: true, temporalState: 'plausible_dated' };
   if (hasInvalidBefore) return { temporalOk: false, temporalState: 'contradictory' };
-  if (TEMPORAL_NARRATIVE_RE.test(detail)) {
+  if (suspectDates.length > 0 && adrDates.length === 0 && observationDates.length > 0) {
+    let obsAfterOrSame = false;
+    let obsBefore = false;
+    for (const sDate of suspectDates) {
+      for (const oDate of observationDates) {
+        const cmp = compareTemporalDates(sDate, oDate);
+        if (cmp === null) continue;
+        if (cmp <= 0) obsAfterOrSame = true;
+        else obsBefore = true;
+      }
+    }
+    if (obsAfterOrSame) return { temporalOk: true, temporalState: 'plausible_narrative' };
+    if (obsBefore) return { temporalOk: false, temporalState: 'contradictory' };
+  }
+  if (hasPlausibleTemporalNarrative(detail)) {
     return { temporalOk: true, temporalState: 'plausible_narrative' };
   }
   const text = (detail || '').trim();
@@ -310,6 +401,24 @@ function hasObjectiveClinicalEvidence(c: AdrCase, hearsayOnly: boolean): boolean
   });
 }
 
+function normalizeDrugLabel(value?: string): string {
+  return (value || '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\b\d+(?:\.\d+)?\s*(?:mg|mcg|ug|g|ml|l|iu|units?|%)\b/gi, ' ')
+    .replace(/\b(?:tab|tabs|cap|caps|inj|syr|iv|po|sc|im|er|sr|xr|cr|dr|la|forte|semi|jr)\b/gi, ' ')
+    .replace(/(?:정|주사|주|캡슐|시럽|연고|패치|서방정?)(?=\s|$)/g, ' ')
+    .replace(/[^0-9a-z가-힣]+/g, ' ')
+    .trim();
+}
+
+function drugLabelMatches(a?: string, b?: string): boolean {
+  const left = normalizeDrugLabel(a);
+  const right = normalizeDrugLabel(b);
+  return Boolean(left && right && left === right);
+}
+
 function hasDelayedAfterStop(detail: string): boolean {
   const clauses = (detail || '')
     .split(CLAUSE_SPLIT_RE)
@@ -356,9 +465,9 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
     hasObjectiveSevereEvidence(c.detail);
   const suspectDates = realSuspects.map((s) => cleanDateValue(s.startDate)).filter(Boolean);
   const adrDates = realAdrs.map((a) => cleanDateValue(a.startDate)).filter(Boolean);
-  const hasTemporalAnchor = suspectDates.length > 0 || adrDates.length > 0;
-  const hearsayOnly = hasNoLocalTreatmentRecord(c.detail) && !hasTemporalAnchor;
-  const temporal = deriveTemporalEvidence(suspectDates, adrDates, c.detail, hearsayOnly);
+  const observationDates = realAdrs.flatMap((a) => extractTimeNoteDates(a.timeNote));
+  const hearsayOnly = hasNoLocalTreatmentRecord(c.detail);
+  const temporal = deriveTemporalEvidence(suspectDates, adrDates, c.detail, hearsayOnly, observationDates);
   return {
     temporalOk: temporal.temporalOk,
     temporalState: temporal.temporalState,
@@ -366,7 +475,7 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
     priorExposureAdr: null,
     concomCanExplain: deriveConcomCanExplain(c, hearsayOnly),
     nonDrugExplain: deriveNonDrugExplain(c, hearsayOnly),
-    labelStatus: c.evidence.length > 0 ? 'labeled' : 'unknown',
+    labelStatus: c.evidence.some((e) => realSuspects.some((s) => drugLabelMatches(e.drug, s.drug))) ? 'labeled' : 'unknown',
     rechallengeRecurred,
     specificTestPositive: null,
     placeboRecurred: null,
@@ -384,39 +493,45 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
 /** 이상반응 행 1건과 그에 짝지은 의심약 1건에 대한 인과성 팩트를 뽑는다. */
 export function deriveClinicalFactsForPair(
   c: AdrCase,
-  adr: { term: string; startDate: string; sae: string; outcome: string },
+  adr: { term: string; startDate: string; timeNote?: string; sae: string; outcome: string },
   suspect?: { drug: string; startDate: string; action: string; rechallenge: string } | null,
 ): ClinicalFactsPayload {
-  const hasStopped = deriveHasStopped(suspect?.action, c.detail);
-  const dechallengeImproved = deriveDechallengeImproved(hasStopped, adr.outcome, c.detail);
+  const pairDetail = selectPairScopedDetail(c, adr.term, suspect?.drug);
+  const pairAdrRows = c.adrRows.filter((row) => !isPlaceholderText(row.term) && row.term.trim() === adr.term.trim());
+  const scopedCase: AdrCase = {
+    ...c,
+    detail: pairDetail,
+    adrRows: pairAdrRows.length > 0 ? pairAdrRows : c.adrRows.filter((row) => !isPlaceholderText(row.term)),
+  };
+  const hasStopped = deriveHasStopped(suspect?.action, pairDetail);
+  const dechallengeImproved = deriveDechallengeImproved(hasStopped, adr.outcome, pairDetail);
   const rechallengeRecurred = deriveRechallengeRecurred(suspect?.rechallenge);
   const startS = cleanDateValue(suspect?.startDate);
   const startA = cleanDateValue(adr.startDate);
-  const hearsayOnly = hasNoLocalTreatmentRecord(c.detail) && !startS && !startA;
+  const observationDates = extractTimeNoteDates(adr.timeNote);
+  const hearsayOnly = hasNoLocalTreatmentRecord(pairDetail);
   const temporal = deriveTemporalEvidence(
     startS ? [startS] : [],
     startA ? [startA] : [],
-    c.detail,
+    pairDetail,
     hearsayOnly,
+    observationDates,
   );
-  const objectiveEvidence = hasObjectiveClinicalEvidence(c, hearsayOnly);
-  const drugBase = (suspect?.drug || '').split(/[+(,\s]/)[0].trim().toLowerCase();
-  const labelHit = drugBase
-    ? c.evidence.some((e) => `${e.drug} ${e.role}`.toLowerCase().includes(drugBase))
-    : false;
+  const objectiveEvidence = hasObjectiveClinicalEvidence(scopedCase, hearsayOnly);
+  const labelHit = Boolean(suspect?.drug) && c.evidence.some((e) => drugLabelMatches(e.drug, suspect?.drug));
   const sae = adr.sae || '';
   const saeHosp = /입원/.test(sae);
   const activeAdrCount = c.adrRows.filter((r) => !isPlaceholderText(r.term)).length || c.adrRows.length;
   const saeMedImp =
     (!/비중대/.test(sae) && /중대|사망|생명|장애|기형|입원/.test(sae)) ||
-    hasObjectiveSevereEvidenceForTerm(c.detail, adr.term, activeAdrCount);
+    hasObjectiveSevereEvidenceForTerm(pairDetail, adr.term, activeAdrCount);
   return {
     temporalOk: temporal.temporalOk,
     temporalState: temporal.temporalState,
     dechallengeImproved,
     priorExposureAdr: null,
-    concomCanExplain: deriveConcomCanExplain(c, hearsayOnly, adr.term, suspect?.drug),
-    nonDrugExplain: deriveNonDrugExplain(c, hearsayOnly, adr.term, suspect?.drug),
+    concomCanExplain: deriveConcomCanExplain(scopedCase, hearsayOnly, adr.term, suspect?.drug),
+    nonDrugExplain: deriveNonDrugExplain(scopedCase, hearsayOnly, adr.term, suspect?.drug),
     labelStatus: labelHit ? 'labeled' : 'unknown',
     rechallengeRecurred,
     specificTestPositive: null,
@@ -424,8 +539,8 @@ export function deriveClinicalFactsForPair(
     toxicLevelDetected: null,
     doseDependent: null,
     objectiveEvidence,
-    delayedAfterStop: hasDelayedAfterStop(c.detail),
-    firstDoseIrr: /주입관련반응|infusion[- ]related|주입\s*반응/i.test(`${adr.term} ${c.title} ${c.detail}`),
+    delayedAfterStop: hasDelayedAfterStop(pairDetail),
+    firstDoseIrr: /주입관련반응|infusion[- ]related|주입\s*반응/i.test(`${adr.term} ${pairDetail}`),
     ctcaeGrade: 0,
     saeHospitalization: saeHosp,
     saeMedicallyImportant: saeMedImp,

@@ -17,6 +17,11 @@ const TOKEN_SPLIT_RE = /[\s,;/()[\]{}+·]+/;
 const KOREAN_PARTICLE_RE = /(?:에서|에게|으로|로|의|에|을|를|이|가|은|는|과|와|도|만)$/;
 const NON_DISTINCTIVE_TOKEN_RE = /^(?:\d+(?:\.\d+)?(?:mg|mcg|g|ml|l|iu|%|정|주|캡슐)?|tab|cap|inj|syr|mg|mcg|ml|iu|er|sr|xr|정|주|주사|캡슐|시럽|연고|패치)$/i;
 const STOP_TOKENS = new Set(['이상반응', '증상', '반응', '환자', '보고서', '정리']);
+const ASCII_TOKEN_RE = /^[a-z0-9-]+$/;
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 function compact(value: string): string {
   return value.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
@@ -32,17 +37,33 @@ function distinctiveTokens(text: string): string[] {
   return Array.from(new Set(out));
 }
 
-function usableSpan(annotation: EmrSpanAnnotation | undefined, kind: RowKind): boolean {
+const LINE_NEGATION_RE = /(?:없음|없다|없었|부인|배제|denies|denied|negative|\bno\b|r\/o)/i;
+
+function usableSpan(
+  annotation: EmrSpanAnnotation | undefined,
+  kind: RowKind,
+  rawExcerpt: string,
+): boolean {
   if (!annotation) return false;
   if (kind === 'adr') {
     return annotation.polarity !== 'negated'
       && annotation.temporality !== 'historical'
       && annotation.temporality !== 'scheduled_future';
   }
-  return annotation.adminStatus !== 'not_administered'
+  const active = annotation.adminStatus !== 'not_administered'
     && annotation.adminStatus !== 'held'
     && annotation.adminStatus !== 'ordered_only'
     && annotation.temporality !== 'scheduled_future';
+  if (!active) return false;
+  if (annotation.polarity !== 'negated') return true;
+  // 한 스팬에 음성 ROS와 실제 약물 오더가 함께 묶인 경우 실제 약물 줄을 근거로 허용한다.
+  return rawExcerpt.split(/\r?\n/).some((line) => line.trim().length > 0 && !LINE_NEGATION_RE.test(line));
+}
+
+function tokenMatches(excerpt: string, compactExcerpt: string, token: string): boolean {
+  if (!ASCII_TOKEN_RE.test(token)) return compactExcerpt.includes(token);
+  const pattern = new RegExp(`(?<![a-z0-9])${escapeRegex(token)}(?![a-z0-9])`);
+  return pattern.test(excerpt);
 }
 
 function pickSpans(
@@ -57,9 +78,10 @@ function pickSpans(
   const scored: Array<{ span: EmrSpan; score: number; poolRank: number }> = [];
   for (const span of spans) {
     if (!span.rawExcerpt.trim()) continue;
-    if (!usableSpan(annotations.get(span.spanId), kind)) continue;
+    if (!usableSpan(annotations.get(span.spanId), kind, span.rawExcerpt)) continue;
+    const excerpt = span.rawExcerpt.normalize('NFKC').toLowerCase();
     const haystack = compact(span.rawExcerpt);
-    const matched = tokens.filter((token) => haystack.includes(token)).length;
+    const matched = tokens.filter((token) => tokenMatches(excerpt, haystack, token)).length;
     if (matched === 0) continue;
     const pool = curation.get(span.spanId) ?? 'active';
     const poolRank = pool === 'active' ? 0 : pool === 'flagged' ? 1 : 2;

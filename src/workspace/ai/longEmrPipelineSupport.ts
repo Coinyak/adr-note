@@ -22,11 +22,21 @@ export interface StepAClinicalReasoning {
   [key: string]: unknown;
 }
 
+export interface StepAPairLink {
+  term: string;
+  drug: string;
+  who?: string;
+  kor?: string;
+  naranjo?: string;
+  ctcae?: string;
+}
+
 export interface StepAExtraction {
   patient?: Record<string, string>;
   adrRows: AdrRow[];
   suspectRows: SuspectRow[];
   concomRows: ConcomRow[];
+  pairEvals?: StepAPairLink[];
   clinicalReasoning?: StepAClinicalReasoning;
   questions?: unknown[];
 }
@@ -84,7 +94,30 @@ export function extractJsonFromReply<T = Record<string, unknown>>(reply: string)
 }
 
 function asRows<T>(value: unknown): T[] {
-  return Array.isArray(value) ? value as T[] : [];
+  return Array.isArray(value)
+    ? value.filter((item): item is T => Boolean(item) && typeof item === 'object' && !Array.isArray(item))
+    : [];
+}
+
+/** V1 치명 오류가 확인된 표 행을 같은 키·근거 스팬 기준으로 제거한다. */
+export function dropV1BlockedRows(
+  rows: StepAExtraction,
+  violations: readonly VerificationViolation[],
+): StepAExtraction {
+  const errors = violations.filter((item) => item.code === 'V1' && item.severity === 'error');
+  if (errors.length === 0) return rows;
+  type EvidenceRow = { evidenceSpans?: Array<{ spanId?: string; span_id?: string }>; term?: string; drug?: string };
+  const blocks = (row: EvidenceRow, key: string) => errors.some((item) => item.rowKey === key && (
+    !item.spanId
+    || !row.evidenceSpans?.length
+    || row.evidenceSpans.some((ref) => (ref.spanId ?? ref.span_id) === item.spanId)
+  ));
+  return {
+    ...rows,
+    adrRows: rows.adrRows.filter((row) => !blocks(row as EvidenceRow, String(row.term ?? '').trim())),
+    suspectRows: rows.suspectRows.filter((row) => !blocks(row as EvidenceRow, String(row.drug ?? '').trim())),
+    concomRows: rows.concomRows.filter((row) => !blocks(row as EvidenceRow, String(row.drug ?? '').trim())),
+  };
 }
 
 export function normalizeStepAExtraction(parsed: Record<string, unknown> | null): StepAExtraction {
@@ -94,6 +127,7 @@ export function normalizeStepAExtraction(parsed: Record<string, unknown> | null)
     adrRows: asRows<AdrRow>(source.adrRows),
     suspectRows: asRows<SuspectRow>(source.suspectRows),
     concomRows: asRows<ConcomRow>(source.concomRows),
+    pairEvals: asRows<StepAPairLink>(source.pairEvals),
     clinicalReasoning: source.clinicalReasoning && typeof source.clinicalReasoning === 'object'
       ? source.clinicalReasoning as StepAClinicalReasoning
       : undefined,

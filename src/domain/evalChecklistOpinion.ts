@@ -108,16 +108,30 @@ function nameTokens(name: string): string[] {
     .filter((token) => token.length >= 2);
 }
 
-function pairMatchesSentence(sentence: string, pair: PairEval): boolean {
+function matchPairForSentence(sentence: string, pairs: readonly PairEval[]): PairEval | null {
   const sentenceNorm = normalizeName(sentence);
-  const termTokens = nameTokens(pair.term);
-  const drugTokens = nameTokens(pair.drug);
-  return termTokens.some((token) => sentenceNorm.includes(token))
-    || drugTokens.some((token) => sentenceNorm.includes(token));
+  const matches = pairs.map((pair) => {
+    const termMatch = nameTokens(pair.term).some((token) => sentenceNorm.includes(token));
+    const drugMatch = nameTokens(pair.drug).some((token) => sentenceNorm.includes(token));
+    return { pair, termMatch, drugMatch };
+  });
+  const both = matches.filter((item) => item.termMatch && item.drugMatch);
+  if (both.length === 1) return both[0].pair;
+  if (both.length > 1) return null;
+  const partial = matches.filter((item) => item.termMatch || item.drugMatch);
+  return partial.length === 1 ? partial[0].pair : null;
 }
 
-function splitSentences(text: string): string[] {
-  return text.split(/(?<=[.!?。])\s+|(?<=[^\n])\n+/).filter((part) => part.trim());
+function splitSentencesKeepingSeparators(text: string): Array<{ sentence: string; separator: string }> {
+  const parts: Array<{ sentence: string; separator: string }> = [];
+  let last = 0;
+  for (const match of text.matchAll(/(?<=[.!?。])\s+|(?<=[^\n])\n+/g)) {
+    const start = match.index ?? 0;
+    if (start > last) parts.push({ sentence: text.slice(last, start), separator: match[0] });
+    last = start + match[0].length;
+  }
+  if (last < text.length) parts.push({ sentence: text.slice(last), separator: '' });
+  return parts;
 }
 
 function syncSentenceScale(
@@ -128,23 +142,44 @@ function syncSentenceScale(
   if (field === 'who') {
     const targetWho = whoGradeKey(expected);
     if (!targetWho) return { text: sentence };
-    const re = /\b(WHO[-\s]?UMC)\s*(?:기준상?|등급|판정|:|은|는)?\s*['"‘“]?(Certain|Probable|Possible|Unlikely|Conditional|Unassessable)(\s*\([^)'"’”]+\))?['"’”]?/gi;
+    const targetKo = WHO_KO_LABEL[targetWho];
+    const prefixedRe = /\b(WHO[-\s]?UMC)\s*(?:기준상?|등급|판정|:|은|는)?\s*['"‘“]?(Certain|Probable|Possible|Unlikely|Conditional|Unassessable)(\s*\([^)'"’”]+\))?['"’”]?/gi;
+    const bareRe = /(?<![A-Za-z])(Certain|Probable|Possible|Unlikely|Conditional|Unassessable)(\s*\([^)'"’”]+\))?['"’”]?(?=\s*(?:로|으로|등급|평가|판정|소견|입니다|이다|이며|이고|[.,;!?]|$))/gi;
     let found: string | undefined;
     let reason: string | undefined;
-    const text = sentence.replace(re, (full, _prefix: string, grade: string, paren?: string) => {
+    const applyOne = (
+      input: string,
+      grade: string,
+      paren: string | undefined,
+      replaceGrade: (value: string) => string,
+      replaceParen: (value: string, nextParen: string) => string,
+    ): string => {
       if (grade.toLowerCase() === targetWho.toLowerCase()) {
-        if (!paren) return full;
-        const targetKo = WHO_KO_LABEL[targetWho];
-        if (!targetKo) return full;
-        return full.replace(paren, ` (${targetKo})`);
+        if (!paren || !targetKo) return input;
+        if (paren.trim() === `(${targetKo})`) return input;
+        found = `${grade}${paren}`;
+        reason = `검토의견의 WHO-UMC(${grade}${paren}) 한국어 표기가 최종 평가표(${targetWho})와 다릅니다.`;
+        return replaceParen(input, ` (${targetKo})`);
       }
-      found = grade;
+      found = `${grade}${paren ?? ''}`;
       reason = `검토의견의 WHO-UMC(${grade})가 최종 평가표(${targetWho})와 다릅니다.`;
-      const targetKo = WHO_KO_LABEL[targetWho];
-      return paren && targetKo
-        ? full.replace(new RegExp(grade, 'i'), targetWho).replace(paren, ` (${targetKo})`)
-        : full.replace(new RegExp(grade, 'i'), targetWho);
-    });
+      const replaced = replaceGrade(input);
+      return paren && targetKo ? replaceParen(replaced, ` (${targetKo})`) : replaced;
+    };
+    let text = sentence.replace(prefixedRe, (full, _prefix: string, grade: string, paren?: string) => applyOne(
+      full,
+      grade,
+      paren,
+      (value) => value.replace(new RegExp(grade, 'i'), targetWho),
+      (value, nextParen) => value.replace(new RegExp(escapeRegex(paren ?? ''), 'i'), nextParen),
+    ));
+    text = text.replace(bareRe, (full, grade: string, paren?: string) => applyOne(
+      full,
+      grade,
+      paren,
+      (value) => value.replace(new RegExp(grade, 'i'), targetWho),
+      (value, nextParen) => value.replace(new RegExp(escapeRegex(paren ?? ''), 'i'), nextParen),
+    ));
     return found ? { text, found, warning: reason, reason } : { text: sentence };
   }
   if (field === 'kor') {
@@ -199,6 +234,10 @@ function syncSentenceScale(
  * 문장별 충돌 카드로 제시하고, `apply: true`로 평가자가 선택할 때만 문장을 바꾼다.
  * 단일 쌍이거나 모든 쌍의 등급이 같으면 기존처럼 안전하게 동기화한다.
  */
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 export function reconcileOpinionCausality(
   opinion: string,
   evalSummary: AdrCase['evalSummary'],
@@ -221,11 +260,10 @@ export function reconcileOpinionCausality(
     if (mixedWho || mixedKor || mixedNaranjo) {
       const apply = options.apply === true;
       let changed = false;
-      const sentences = splitSentences(opinion).map((sentence) => {
-        const matched = pairs
-          .filter((pair) => pairMatchesSentence(sentence, pair))
-          .sort((a, b) => `${b.drug}${b.term}`.length - `${a.drug}${a.term}`.length)[0];
-        if (!matched) return sentence;
+      const sentences = splitSentencesKeepingSeparators(opinion).map(({ sentence, separator }) => {
+        if (!sentence.trim()) return sentence + separator;
+        const matched = matchPairForSentence(sentence, pairs);
+        if (!matched) return sentence + separator;
         let next = sentence;
         for (const field of ['who', 'kor', 'naranjo'] as const) {
           const expected = field === 'who' ? matched.who : field === 'kor' ? matched.kor : matched.naranjo;
@@ -250,13 +288,13 @@ export function reconcileOpinionCausality(
             }
           }
         }
-        return next;
+        return next + separator;
       });
       if (conflicts.length === 0) {
         warnings.push('쌍별 인과성 등급이 서로 달라 검토의견의 등급 표기를 자동 동기화하지 않았습니다.');
       }
       return {
-        opinion: apply && changed ? sentences.join(' ') : opinion,
+        opinion: apply && changed ? sentences.join('') : opinion,
         warnings: Array.from(new Set(warnings)),
         conflicts,
       };

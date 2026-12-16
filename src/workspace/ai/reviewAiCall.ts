@@ -21,6 +21,7 @@ import { choosePipelineMode } from '../../utils/promptStages';
 import { loadEmrIndexSafe, indexEmrSafe } from '../../services/tauri/emr';
 import { evaluateCausalitySafe, type ClinicalFactsPayload } from '../../services/tauri/clinical';
 import { evaluateFactsLocalFallback } from '../../domain/evalChecklist';
+import { deriveClinicalFacts } from '../../domain/temporalFacts';
 import { formatCausalityScaleSummary } from '../../domain/evalChecklistOpinion';
 import {
   runCrossVerification,
@@ -31,12 +32,13 @@ import { reasoningEffortHint } from './effortHint';
 import { runLongEmrPipeline, type LongEmrPipelineOutput } from './longEmrPipeline';
 import {
   buildFactsFromRows,
+  dropV1BlockedRows,
   type PipelineRuleEval,
   type StepAExtraction,
 } from './longEmrPipelineSupport';
 import {
-  attachEvidenceSpans,
   attachReplyEvidenceSpans,
+  buildParsedReview,
   type ParsedReview,
 } from './reviewReplySpans';
 import { repullEmrSpans } from './emrRepull';
@@ -62,6 +64,7 @@ export interface ReviewAiCallOptions {
   writingSettings?: WritingSettings;
   caseRules: readonly string[];
   policy: PolicyMode;
+  skipLiterature?: boolean;
   userRefs: UserRefItem[];
   pathBCases: PathBCase[];
   evidence: LiteratureItem[];
@@ -87,56 +90,6 @@ export type ReviewAiCallResult = AdrJsonRetryResult & {
   verification?: ReviewVerificationSummary;
 };
 
-function blockInvalidSpanRows(output: LongEmrPipelineOutput): {
-  adrRows: LongEmrPipelineOutput['rows']['adrRows'];
-  suspectRows: LongEmrPipelineOutput['rows']['suspectRows'];
-  concomRows: LongEmrPipelineOutput['rows']['concomRows'];
-} {
-  const errors = output.violations.filter((item) => item.code === 'V1' && item.severity === 'error');
-  if (errors.length === 0) {
-    return {
-      adrRows: output.rows.adrRows,
-      suspectRows: output.rows.suspectRows,
-      concomRows: output.rows.concomRows,
-    };
-  }
-  const blocks = (row: { evidenceSpans?: Array<{ spanId?: string }> }, key: string) =>
-    errors.some((item) => item.rowKey === key && (
-      !item.spanId || !row.evidenceSpans?.length || row.evidenceSpans.some((ref) => ref.spanId === item.spanId)
-    ));
-  return {
-    adrRows: output.rows.adrRows.filter((row) => !blocks(row, String(row.term ?? '').trim())),
-    suspectRows: output.rows.suspectRows.filter((row) => !blocks(row, String(row.drug ?? '').trim())),
-    concomRows: output.rows.concomRows.filter((row) => !blocks(row, String(row.drug ?? '').trim())),
-  };
-}
-
-function buildParsedReview(output: LongEmrPipelineOutput): ParsedReview | null {
-  const rows = blockInvalidSpanRows(output);
-  const payload = {
-    ...(output.rows.patient ? { patient: output.rows.patient } : {}),
-    adrRows: rows.adrRows,
-    suspectRows: rows.suspectRows,
-    concomRows: rows.concomRows,
-    ...(output.opinion ? { opinion: output.opinion } : {}),
-    ...(output.ruleEval ? {
-      causality: {
-        who: output.ruleEval.who,
-        kor: output.ruleEval.kor,
-        naranjo: output.ruleEval.naranjo,
-        ctcae: output.ruleEval.ctcae,
-        emrBox: output.ruleEval.emrBox,
-      },
-    } : {}),
-  };
-  const parsed = parseAdrUpdateResponse(`\`\`\`adr-update\n${JSON.stringify(payload)}\n\`\`\``);
-  if (!parsed.ok) return null;
-  attachEvidenceSpans(parsed.data.adrRows, rows.adrRows);
-  attachEvidenceSpans(parsed.data.suspectRows, rows.suspectRows);
-  attachEvidenceSpans(parsed.data.concomRows, rows.concomRows);
-  return parsed;
-}
-
 async function evaluateRowsForReview(
   opts: ReviewAiCallOptions,
   rows: StepAExtraction,
@@ -151,19 +104,21 @@ async function evaluateRowsForReview(
     adrRows: rows.adrRows,
     suspectRows: rows.suspectRows,
     concomRows: rows.concomRows,
+    evidence: opts.evidence.length ? opts.evidence : opts.working.evidence,
   };
-  const fallback = buildFactsFromRows(rawText, rows, opts.reportConfig, opts.policy);
+  const fallback = buildFactsFromRows(provisional.detail, rows, opts.reportConfig, opts.policy);
+  const facts = deriveClinicalFacts(provisional) ?? fallback.facts;
   const existingLocked = {
     korItems: opts.working.evalSummary.korItems,
     naranjoItems: opts.working.evalSummary.naranjoItems,
   };
   const remote = allowRemote
-    ? await evaluateCausalitySafe(fallback.facts, opts.policy, existingLocked).catch(() => null)
+    ? await evaluateCausalitySafe(facts, opts.policy, existingLocked).catch(() => null)
     : null;
   if (!remote) {
-    const local = evaluateFactsLocalFallback(fallback.facts, opts.policy, provisional, existingLocked);
+    const local = evaluateFactsLocalFallback(facts, opts.policy, provisional, existingLocked);
     return {
-      facts: fallback.facts,
+      facts,
       ruleEval: {
         who: local.who,
         kor: local.kor,
@@ -175,7 +130,7 @@ async function evaluateRowsForReview(
     };
   }
   return {
-    facts: fallback.facts,
+    facts,
     ruleEval: {
       who: remote.whoGrade,
       kor: formatCausalityScaleSummary(remote.korScore, remote.korGrade),
@@ -188,27 +143,20 @@ async function evaluateRowsForReview(
 }
 
 function pruneV1BlockedRows(parsed: ParsedReview, violations: readonly VerificationViolation[]): ParsedReview {
-  const v1Errors = violations.filter((item) => item.code === 'V1' && item.severity === 'error');
-  if (v1Errors.length === 0) return parsed;
-  const prune = <T extends { evidenceSpans?: Array<{ spanId?: string }> }>(
-    list: T[] | undefined,
-    keyOf: (row: T) => string,
-  ): T[] | undefined => {
-    if (!list?.length) return list;
-    return list.filter((row) => {
-      const key = keyOf(row).trim();
-      return !v1Errors.some((item) => item.rowKey === key && (
-        !item.spanId || !row.evidenceSpans?.length || row.evidenceSpans.some((ref) => ref.spanId === item.spanId)
-      ));
-    });
-  };
+  const source = parsed.data;
+  const cleaned = dropV1BlockedRows({
+    adrRows: (source.adrRows ?? []) as StepAExtraction['adrRows'],
+    suspectRows: (source.suspectRows ?? []) as StepAExtraction['suspectRows'],
+    concomRows: (source.concomRows ?? []) as StepAExtraction['concomRows'],
+  }, violations);
+  if (!source.adrRows && !source.suspectRows && !source.concomRows) return parsed;
   return {
     ...parsed,
     data: {
-      ...parsed.data,
-      adrRows: prune(parsed.data.adrRows, (row) => String(row.term ?? '')),
-      suspectRows: prune(parsed.data.suspectRows, (row) => String(row.drug ?? '')),
-      concomRows: prune(parsed.data.concomRows, (row) => String(row.drug ?? '')),
+      ...source,
+      ...(source.adrRows ? { adrRows: cleaned.adrRows as NonNullable<typeof source.adrRows> } : {}),
+      ...(source.suspectRows ? { suspectRows: cleaned.suspectRows as NonNullable<typeof source.suspectRows> } : {}),
+      ...(source.concomRows ? { concomRows: cleaned.concomRows as NonNullable<typeof source.concomRows> } : {}),
     },
   };
 }
@@ -288,6 +236,17 @@ async function verifySingleReview(
     opinion: parsed.data.opinion ?? opts.working.opinion,
     detail: opts.working.detail,
     evidence: opts.evidence.length ? opts.evidence : opts.working.evidence,
+    pairEvals: parsed.data.causality?.pairs?.map((pair, index) => ({
+      id: `parsed-${index}`,
+      term: pair.term,
+      drug: pair.drug,
+      who: pair.who,
+      kor: pair.kor,
+      naranjo: pair.naranjo,
+      ctcae: pair.ctcae,
+      sae: pair.sae,
+      outcome: pair.outcome,
+    })),
     meddraDictionary,
     facts,
     ruleEval: { who: ruleEval.who },
@@ -472,6 +431,8 @@ async function decomposedReviewCall(
       confirmedAnswers: opts.confirmedAnswers
         .map((item) => [item.question, item.selectedOption ?? item.selectedOptions?.join(', ')].filter(Boolean).join(': '))
         .join('\n') || undefined,
+      reviewInstruction: opts.userPrompt,
+      skipLiterature: opts.skipLiterature,
       evidence: opts.evidence,
       fetchEvidence,
       evaluateRules: async (rows) => (await evaluateRowsForReview(opts, rows)).ruleEval,

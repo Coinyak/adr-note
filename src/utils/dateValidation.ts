@@ -86,6 +86,16 @@ export function isValidIsoDate(val: string): boolean {
   );
 }
 
+export function isValidIsoDateTime(val: string): boolean {
+  const m = val.trim().match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/);
+  if (!m) return false;
+  if (!isValidIsoDate(`${m[1]}-${m[2]}-${m[3]}`)) return false;
+  const hour = Number(m[4]);
+  const minute = Number(m[5]);
+  const second = m[6] ? Number(m[6]) : 0;
+  return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59 && second >= 0 && second <= 59;
+}
+
 export function isValidDrugDate(val: string): boolean {
   const trimmed = val.trim();
   const yearOnly = trimmed.match(/^(\d{4})$/);
@@ -96,7 +106,7 @@ export function isValidDrugDate(val: string): boolean {
     const parsed = parseKoreanDateValue(trimmed);
     return Boolean(parsed && parsed.year !== undefined);
   }
-  return isValidIsoDate(trimmed);
+  return isValidIsoDate(trimmed) || isValidIsoDateTime(trimmed);
 }
 
 /**
@@ -124,7 +134,7 @@ export function isYearlessPartialDate(val: string): boolean {
 
 interface ComparableDate {
   iso: string;
-  precision: 4 | 7 | 10;
+  precision: 4 | 7 | 10 | 16;
   yearless: boolean;
 }
 
@@ -147,6 +157,10 @@ function toComparableDate(raw: string): ComparableDate | null {
   if (/^\d{4}$/.test(value)) return { iso: value, precision: 4, yearless: false };
   if (/^\d{4}-\d{2}$/.test(value)) return { iso: value, precision: 7, yearless: false };
   if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return { iso: value, precision: 10, yearless: false };
+  const dateTimeMatch = value.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(?::\d{2})?$/);
+  if (dateTimeMatch) {
+    return { iso: `${dateTimeMatch[1]} ${dateTimeMatch[2]}`, precision: 16, yearless: false };
+  }
   return null;
 }
 

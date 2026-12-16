@@ -162,7 +162,7 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
               <ul className="verify-detail-list">
                 {causalityConflicts.map((conflict, index) => (
                   <li key={`${conflict.pairKey}-${conflict.field}-${index}`}>
-                    <strong>{conflict.drug || conflict.term}</strong>
+                    <strong>{[conflict.drug, conflict.term].filter(Boolean).join(' — ') || conflict.pairKey}</strong>
                     {' · '}{FIELD_LABELS[conflict.field] ?? '등급'}: {conflict.found} → {conflict.expected}
                     {conflict.applied ? ' (적용됨)' : ''}
                     {conflict.reason ? <em> · {conflict.reason}</em> : null}

@@ -171,7 +171,7 @@ mod tests {
     fn disables_antigravity_auto_update_for_child_processes() {
         use super::{command, output};
         let mut child = command("cmd.exe");
-        child.args(["/C", "echo %AGY_CLI_DISABLE_AUTO_UPDATE%"]);
+        child.args(["/D", "/C", "echo %AGY_CLI_DISABLE_AUTO_UPDATE%"]);
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

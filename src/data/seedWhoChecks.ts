@@ -8,7 +8,7 @@ export function getSeedWhoChecks(
   caseId: string,
   overrideWhoKey?: string | null,
 ): Record<string, WhoCheckItem[]> | null {
-  if (caseId !== 'c1' || (overrideWhoKey && overrideWhoKey !== 'Probable')) return null;
+  if (caseId !== 'c1' || overrideWhoKey !== 'Probable') return null;
   return {
     Certain: [
       { state: 'ok', note: '16:20 주입 시작 → 18:25 발열·오한 발현으로 시간적 선후성 성립' },

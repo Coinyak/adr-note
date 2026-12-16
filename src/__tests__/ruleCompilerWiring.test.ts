@@ -79,7 +79,7 @@ describe('C2/M8 — RuleCompiler safety single path and WritingSettings/caseRule
       caseRules: ['검토의견에서 문헌 근거를 제외한다.'],
     });
     expect(prompt).toContain('사용할 평가 도구: WHO-UMC 6범주, NCI CTCAE v6.0');
-    expect(prompt).toContain('평가 도구 이름(WHO-UMC·한국형·Naranjo·CTCAE)');
+    expect(prompt).toContain('평가 도구 이름(WHO-UMC·CTCAE)');
     expect(prompt).not.toContain('판정 도구 약어 없이 등급과 근거를');
     expect(prompt).not.toContain('검토의견에서 서술하지 않을 구성:');
     expect(prompt).toContain('"causality":{"who"');

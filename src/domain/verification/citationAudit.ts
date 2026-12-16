@@ -18,6 +18,17 @@ function compactText(value: string): string {
   return normalizeText(value).replace(/[\s()[\]{}·,.;:/_\-]+/g, '');
 }
 
+function citationKeysFromRaw(raw: string): string[] {
+  const text = raw.trim();
+  const keys: string[] = [];
+  for (const match of text.matchAll(/\bPMID\s*[:#]?\s*(\d{7,9})\b/gi)) keys.push(`pmid:${match[1]}`);
+  for (const match of text.matchAll(/\b(10\.\d{4,9}\/[^\s\])}>,;]+)/g)) {
+    keys.push(`doi:${match[1].replace(/[.,;]+$/, '').toLowerCase()}`);
+  }
+  if (keys.length === 0) keys.push(text.toLowerCase());
+  return Array.from(new Set(keys));
+}
+
 function collectTargetTerms(input: LiteratureAuditInput): string[] {
   const terms: string[] = [];
   for (const row of input.adrRows ?? []) {
@@ -87,7 +98,12 @@ export function verifyLiteratureCitationAudit(input: LiteratureAuditInput): Lite
   const evidenceText = evidenceItems
     .map((item) => [item.quote, item.url, item.sourceLabel ?? item.source_label ?? '', item.drug].join(' '))
     .join('\n');
-  const audits = new Map((input.citationAudits ?? []).map((audit) => [audit.raw.trim(), audit]));
+  const audits = new Map<string, NonNullable<LiteratureAuditInput['citationAudits']>[number]>();
+  for (const audit of input.citationAudits ?? []) {
+    for (const key of citationKeysFromRaw(audit.raw)) {
+      if (!audits.has(key)) audits.set(key, audit);
+    }
+  }
   const citations: Array<{ kind: 'pmid' | 'doi'; id: string; raw: string }> = [];
   for (const match of text.matchAll(/\bPMID\s*[:#]?\s*(\d{7,9})\b/gi)) {
     citations.push({ kind: 'pmid', id: match[1], raw: match[0] });
@@ -122,7 +138,7 @@ export function verifyLiteratureCitationAudit(input: LiteratureAuditInput): Lite
     const key = `${citation.kind}:${citation.id.toLowerCase()}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const audit = audits.get(citation.raw.trim());
+    const audit = audits.get(key);
     let status: CitationBadge['status'];
     let label: string;
     if (audit) {
@@ -130,6 +146,16 @@ export function verifyLiteratureCitationAudit(input: LiteratureAuditInput): Lite
         : audit.status === 'mismatch' ? '불일치'
           : audit.status === 'fabricated' ? '미존재' : '확인 불가';
       label = `${status}${audit.reason ? ` — ${audit.reason}` : ''}`;
+      if (audit.status === 'mismatch' || audit.status === 'fabricated') {
+        violations.push({
+          code: 'V6',
+          severity: 'error',
+          message: audit.status === 'fabricated'
+            ? `인용한 ${citation.kind.toUpperCase()} ${citation.id}은(는) 공식 서지 DB에서 찾을 수 없습니다.`
+            : `인용한 ${citation.kind.toUpperCase()} ${citation.id}은(는) 문헌 제목·문맥과 일치하지 않습니다.`,
+          details: { citation: citation.id, kind: citation.kind, status: audit.status },
+        });
+      }
     } else if (evidenceText.toLowerCase().includes(citation.id.toLowerCase())) {
       status = '확인됨';
       label = '확인됨 (선조회 근거에 존재)';
@@ -147,12 +173,14 @@ export function verifyLiteratureCitationAudit(input: LiteratureAuditInput): Lite
   }
   if (input.meddraDictionary?.loaded) {
     const entries = new Map(input.meddraDictionary.entries.map((entry) => [entry.code.trim(), entry]));
+    const failedCodes = new Set((input.meddraDictionary.failedCodes ?? []).map((code) => code.trim()));
     const seenCodes = new Set<string>();
     for (const { label, code } of collectMeddraRowCodes(input)) {
       const rowKey = `${label}:${code}`;
       if (seenCodes.has(rowKey)) continue;
       seenCodes.add(rowKey);
       const entry = entries.get(code);
+      if (!entry && failedCodes.has(code)) continue;
       if (!entry) {
         violations.push({
           code: 'V6',

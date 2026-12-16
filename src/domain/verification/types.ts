@@ -146,6 +146,7 @@ export interface MeddraDictionaryEntryLike {
 export interface MeddraDictionarySnapshot {
   loaded: boolean;
   entries: readonly MeddraDictionaryEntryLike[];
+  failedCodes?: readonly string[];
 }
 
 export interface CrossVerificationInput {
@@ -156,6 +157,7 @@ export interface CrossVerificationInput {
   opinion?: string;
   detail?: string;
   evidence?: LiteratureAuditInput['evidence'];
+  pairEvals?: readonly import('../../types/adr').PairEval[];
   meddraDictionary?: MeddraDictionarySnapshot;
   ruleEval?: { who: string };
   aiEval?: { who: string };

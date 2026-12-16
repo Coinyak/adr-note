@@ -2,6 +2,7 @@ import type { LiteratureItem, PolicyMode, ReportConfig, WritingSettings } from '
 import type { EmrSpan, EmrSpanAnnotation, EmrSpanEvidenceRef } from '../types/emrIndex';
 import type { ComparisonCard, VerificationViolation } from '../domain/verification/types';
 import { compileRules, buildEvaluationPromptBlock } from '../domain/governance/ruleCompiler';
+import { isLinkOnlyLiteratureItem } from './drugQuery';
 
 export const FAST_PATH_MAX_CHARS = 8_000;
 export const CHUNK_MAP_THRESHOLD = 12_000;
@@ -24,11 +25,11 @@ export function splitEmrIntoChunks(rawText: string, targetChars = CHUNK_TARGET_C
   while (pos < rawText.length) {
     let end = Math.min(rawText.length, pos + targetChars);
     if (end < rawText.length) {
-      const newline = rawText.lastIndexOf('\n', end);
+      const newline = rawText.lastIndexOf('\n', end - 1);
       if (newline > pos + Math.floor(targetChars * 0.5)) end = newline + 1;
       else {
-        const period = Math.max(rawText.lastIndexOf('. ', end), rawText.lastIndexOf('다. ', end));
-        if (period > pos + Math.floor(targetChars * 0.5)) end = period + 2;
+        const period = Math.max(rawText.lastIndexOf('. ', end - 2), rawText.lastIndexOf('다. ', end - 2));
+        if (period > pos + Math.floor(targetChars * 0.5) && period + 2 <= end) end = period + 2;
       }
     }
     chunks.push({
@@ -93,16 +94,18 @@ export function buildStepAPrompt(params: {
   spans: readonly EmrSpan[];
   annotations: readonly EmrSpanAnnotation[];
   extractionScope?: 'core_adr_focused' | 'balanced' | 'comprehensive_raw';
+  extractionScopeText?: string;
   chunkSummaries?: string[];
   pageIndexPaths?: string[];
   confirmedAnswers?: string;
+  reviewInstruction?: string;
 }): string {
-  const scope = params.extractionScope ?? 'balanced';
+  const scope = params.extractionScopeText?.trim() || params.extractionScope || 'balanced';
   return [
     '당신은 임상약물감시 추출기다. 원문과 태그만 근거로 자유롭게 임상 추론을 수행한다.',
     `추출 범위: ${scope}. 원문에 없는 사실·날짜·수치·용량·약물 역할을 창작하지 않는다.`,
     '[원문 스팬 — 대괄호는 스팬 ID]',
-    formatSpanBlock(params.spans, params.annotations),
+    formatSpanBlock(params.spans, params.annotations, Infinity),
     ...(params.chunkSummaries?.length
       ? ['[청크 Map 요약 — 참고용, 원문 스팬 대조 필수]', ...params.chunkSummaries.map((line) => `- ${line}`)]
       : []),
@@ -110,13 +113,15 @@ export function buildStepAPrompt(params: {
       ? ['[PageIndex 목차 경로]', ...params.pageIndexPaths.map((line) => `- ${line}`)]
       : []),
     params.confirmedAnswers ? `[사용자 확인 완료]\n${params.confirmedAnswers}` : '',
+    params.reviewInstruction?.trim() ? `[사용자 리뷰 지시]\n${params.reviewInstruction.trim()}` : '',
     '[추론 원칙]',
     '- 시간적 선후관계, 중단 후 호전, 재투여, 병용약·비약물 대체원인을 원문 문맥에서 독립적으로 판단한다.',
     '- negated(부정)·historical(과거력)·scheduled_future(예정)·not_administered(미투약) 스팬은 활성 이상반응·실제 투약으로 승격하지 않는다.',
+    '- 의심약이나 이상반응이 여러 건이면 각 이상반응과 짝지어진 의심약을 pairEvals: [{"term":"","drug":""}]에 연결한다(단, 무관하거나 미확인인 경우는 생략).',
     '- 의심약·병용약·이상반응 표 행마다 evidenceSpans: [{"spanId":"S0001","quote":"원문 인용"}]을 반드시 붙인다.',
     '- 불확실한 내용은 clinicalReasoning과 questions에 남기고 임의로 확정하지 않는다.',
     '반드시 아래 JSON 객체 하나만 반환한다:',
-    '{"patient":{"name":"","regNo":"","sexAge":"","dept":"","dx":""},"adrRows":[{"term":"","startDate":"","endDate":"","outcome":"","sae":"","action":"","evidenceSpans":[{"spanId":"S0001","quote":""}]}],"suspectRows":[{"drug":"","dose":"","doseNote":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"","rechallenge":"","evidenceSpans":[{"spanId":"S0001","quote":""}]}],"concomRows":[{"drug":"","dose":"","doseNote":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"","note":"","evidenceSpans":[{"spanId":"S0001","quote":""}]}],"clinicalReasoning":{"onset":"","dechallenge":"","rechallenge":"","alternatives":"","mar":"","limitations":""},"questions":[]}',
+    '{"patient":{"name":"","regNo":"","sexAge":"","dept":"","dx":""},"adrRows":[{"term":"","startDate":"","endDate":"","outcome":"","sae":"","action":"","evidenceSpans":[{"spanId":"S0001","quote":""}]}],"suspectRows":[{"drug":"","dose":"","doseNote":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"","rechallenge":"","evidenceSpans":[{"spanId":"S0001","quote":""}]}],"concomRows":[{"drug":"","dose":"","doseNote":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"","note":"","evidenceSpans":[{"spanId":"S0001","quote":""}]}],"pairEvals":[{"term":"","drug":""}],"clinicalReasoning":{"onset":"","dechallenge":"","rechallenge":"","alternatives":"","mar":"","limitations":""},"questions":[]}',
   ].filter(Boolean).join('\n\n');
 }
 
@@ -129,7 +134,11 @@ export function buildStepBContext(params: {
   if (params.evidence?.length) {
     lines.push('[공식 문헌 근거]');
     for (const item of params.evidence) {
-      lines.push(`- [${item.role}] ${item.drug} (${item.sourceLabel}): ${item.quote}${item.url ? ` [${item.url}]` : ''}`);
+      if (isLinkOnlyLiteratureItem(item)) {
+        lines.push(`- [${item.role}] ${item.drug}: 공식 페이지 링크만 연결됨(허가사항 본문 미추출 — 인용 문구를 추정하지 말 것)${item.url ? ` [${item.url}]` : ''}`);
+      } else {
+        lines.push(`- [${item.role}] ${item.drug} (${item.sourceLabel}): ${item.quote}${item.url ? ` [${item.url}]` : ''}`);
+      }
     }
   } else {
     lines.push('- 선조회된 공식 문헌 근거 없음. PMID/DOI/라벨 문구를 창작하지 않는다.');
@@ -159,6 +168,7 @@ export function buildStepCPrompt(params: {
   comparisonCards?: string;
   repullContext?: string;
   opinionPartsOverride?: string;
+  reviewInstruction?: string;
 }): string {
   const compiled = compileRules({
     reportConfig: params.reportConfig,
@@ -179,10 +189,12 @@ export function buildStepCPrompt(params: {
     compiled.promptBlock,
     buildEvaluationPromptBlock(params.reportConfig, { skipOpinionParts }),
     params.opinionPartsOverride ? `[검토의견 구성 사용자 지정]\n${params.opinionPartsOverride}` : '',
+    params.reviewInstruction?.trim() ? `[사용자 리뷰 지시]\n${params.reviewInstruction.trim()}` : '',
     '[작성 규칙]',
     '- 원문 전체를 다시 받지 않고 제공된 검증 표·공식 문헌·스팬 근거만 사용한다.',
     '- 표와 어긋나는 등급·중대성·결과를 쓰지 않는다. 규칙 엔진과 견해가 다르면 차이와 미충족 기준을 명시한다.',
     '- 부정·과거력·예정·미투약을 활성 사실로 서술하지 않는다.',
+    '- 검토의견 본문에는 (S0001), [S0001] 같은 내부 원문 스팬 ID를 절대 적지 않는다.',
     '- 규칙 엔진의 계산을 그대로 베끼지 말고 검증 표와 공식 문헌에 근거해 WHO-UMC 등급을 독립적으로 판단해 causality.who에 적는다.',
     '반환 형식: {"opinion":"검토의견","causality":{"who":"WHO-UMC 등급(예: Possible (가능함))"}}',
   ].filter(Boolean).join('\n\n');

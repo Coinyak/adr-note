@@ -27,6 +27,14 @@ function gradeKey(grade?: string): GradeKey | null {
   return key && key in GRADE_RANK ? key as GradeKey : null;
 }
 
+function explicitOpinionWho(opinion?: string): string | undefined {
+  const text = opinion ?? '';
+  const match = text.match(
+    /(?:WHO[-\s]?UMC(?:\s*기준)?(?:\s*(?:으로는|로는|에서는|에서|상|은|는|이|가|[:：]))?|인과성\s*등급\s*(?:은|는|이|가|[:：])?)\s*(Certain|Probable|Possible|Unlikely|Conditional|Unassessable)\b/i,
+  );
+  return match?.[1];
+}
+
 /** V5. Tier 1 Guideline Audit: 공식 기준 불변식을 차단하고 LLM·규칙 차이는 비교 카드로 제출한다. */
 export function verifyTier1GuidelineAudit(input: Tier1AuditInput): Tier1AuditResult {
   const violations: VerificationViolation[] = [];
@@ -35,13 +43,13 @@ export function verifyTier1GuidelineAudit(input: Tier1AuditInput): Tier1AuditRes
   const state = resolveTemporalState(input.facts);
   const temporalOk = effectiveTemporalOk(input.facts);
   const ruleGrade = input.ruleWho ?? input.ruleEval?.who ?? computeWhoGrade(input.facts);
-  const llmGrade = input.aiWho ?? input.aiEval?.who;
+  const llmGrade = input.aiWho ?? input.aiEval?.who ?? explicitOpinionWho(input.opinion);
   const officialViolations: string[] = [];
   for (const [source, grade] of [['규칙', ruleGrade], ['AI', llmGrade]] as const) {
     const key = gradeKey(grade);
     if (!grade || !key) continue;
     const rank = GRADE_RANK[key];
-    if (state === 'contradictory' && rank >= 2) {
+    if (state === 'contradictory' && key !== 'unlikely') {
       officialViolations.push(`${source} 판정 ${grade}: 투약 전 발현(시간 역전)인데 Unlikely로 평가하지 않았습니다.`);
     }
     if (state === 'missing_unverifiable' && key !== 'unassessable') {
@@ -59,7 +67,7 @@ export function verifyTier1GuidelineAudit(input: Tier1AuditInput): Tier1AuditRes
     if (input.facts.dechallengeImproved !== true && rank >= 4) {
       officialViolations.push(`${source} 판정 ${grade}: 중단·감량 후 호전이 확인되지 않았는데 Probable 이상입니다.`);
     }
-    if ((input.facts.concomCanExplain === true || input.facts.nonDrugExplain === true) && rank >= 4) {
+    if ((input.facts.concomCanExplain !== false || input.facts.nonDrugExplain !== false) && rank >= 4) {
       officialViolations.push(`${source} 판정 ${grade}: 대체 원인이 배제되지 않았는데 Probable 이상입니다.`);
     }
     if (key === 'certain' && input.facts.rechallengeRecurred !== true) {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { EmrSpanSearchHit } from '../types/emrIndex';
 import { promoteRepulledSpan as promoteSpan } from './ai/emrRepull';
@@ -10,8 +10,13 @@ export function useEmrRepullUi(params: {
 }) {
   const [focusRequest, setFocusRequest] = useState<{ spanId: string; nonce: number } | null>(null);
   const [docVersion, setDocVersion] = useState(0);
+  const caseIdRef = useRef(params.caseId);
+  const showToastRef = useRef(params.showToast);
+  caseIdRef.current = params.caseId;
+  showToastRef.current = params.showToast;
 
   useEffect(() => {
+    caseIdRef.current = params.caseId;
     setFocusRequest(null);
   }, [params.caseId]);
 
@@ -21,13 +26,15 @@ export function useEmrRepullUi(params: {
   };
 
   const promoteRepulledSpan = async (hit: EmrSpanSearchHit) => {
-    const updated = await promoteSpan(params.caseId, hit, 'user');
+    const requestedCaseId = params.caseId;
+    const updated = await promoteSpan(requestedCaseId, hit, 'user');
+    if (caseIdRef.current !== requestedCaseId) return;
     if (!updated) {
-      params.showToast(`${hit.span.spanId} 원문 스팬을 편입하지 못했습니다.`);
+      showToastRef.current(`${hit.span.spanId} 원문 스팬을 편입하지 못했습니다.`);
       return;
     }
     setDocVersion((version) => version + 1);
-    params.showToast(`${hit.span.spanId} 원문을 보고서에 편입했습니다.`);
+    showToastRef.current(`${hit.span.spanId} 원문을 보고서에 편입했습니다.`);
   };
 
   return { focusRequest, docVersion, openEmrSpan, promoteRepulledSpan };

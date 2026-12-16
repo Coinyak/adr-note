@@ -25,6 +25,52 @@ export function normalizePairPart(value: string): string {
   return (value || '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
+export function stripParentheticalModifiers(value: string): string {
+  return (value || '')
+    .normalize('NFKC')
+    .replace(/[\(（][^)）]*[\)）]/g, ' ')
+    .replace(/\*/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function extractStrengthSet(value: string): string[] {
+  const normalized = (value || '').normalize('NFKC').toLowerCase();
+  const matches = normalized.match(/\d+(?:\.\d+)?\s*(?:mg|mcg|ug|g|ml|l|iu|%)\b/g);
+  return matches ? Array.from(new Set(matches.map((m) => m.replace(/\s+/g, '')))) : [];
+}
+
+function strengthsCompatible(a: string, b: string): boolean {
+  const sA = extractStrengthSet(a);
+  const sB = extractStrengthSet(b);
+  if (sA.length === 0 || sB.length === 0) return true;
+  return sA.some((item) => sB.includes(item));
+}
+
+function matchDrugForPair<T extends { drug: string }>(drugs: T[], pairDrug: string): T | undefined {
+  if (!pairDrug) return undefined;
+  const exact = drugs.filter((s) => normalizePairPart(s.drug) === pairDrug);
+  if (exact.length > 0) return exact.length === 1 ? exact[0] : undefined;
+  const byName = drugs.filter((s) => drugNameMatches(s.drug, pairDrug));
+  if (byName.length > 0) return byName.length === 1 ? byName[0] : undefined;
+  const strippedPair = stripParentheticalModifiers(pairDrug);
+  const byFallback = drugs.filter((s) => {
+    if (!strengthsCompatible(s.drug, pairDrug)) return false;
+    const strippedDrug = stripParentheticalModifiers(s.drug);
+    return (
+      drugNameMatches(pairDrug, s.drug) ||
+      (Boolean(strippedPair) && drugNameMatches(s.drug, strippedPair)) ||
+      (Boolean(strippedDrug) && drugNameMatches(pairDrug, strippedDrug)) ||
+      (Boolean(strippedDrug) && Boolean(strippedPair) && (
+        drugNameMatches(strippedDrug, strippedPair) ||
+        drugNameMatches(strippedPair, strippedDrug)
+      ))
+    );
+  });
+  return byFallback.length === 1 ? byFallback[0] : undefined;
+}
+
 export function pairKey(term: string, drug: string): string {
   return `${normalizePairPart(term)}::${normalizePairPart(drug)}`;
 }
@@ -141,9 +187,7 @@ export async function buildPairEvalsForCase(
     for (const candidate of termPairs.length ? termPairs : [undefined]) {
       const pairDrug = candidate?.drug ? normalizePairPart(candidate.drug) : '';
       const drugs = [...suspects, ...c.concomRows.map((row) => ({ ...row, meddraCode: '', rechallenge: '', lot: '' }))];
-      const exact = pairDrug ? drugs.filter((s) => normalizePairPart(s.drug) === pairDrug) : [];
-      const matches = pairDrug && exact.length === 0 ? drugs.filter((s) => drugNameMatches(s.drug, pairDrug)) : exact;
-      const matchedSuspect = matches.length === 1 ? matches[0] : undefined;
+      const matchedSuspect = matchDrugForPair(drugs, pairDrug);
       const suspect = matchedSuspect ?? (!pairDrug && suspects.length === 1 ? suspects[0] : null);
       const scopedQuestions = (c.editQuestionItems || []).filter(q => normalizePairPart(q.targetDrug || '') === normalizePairPart(suspect?.drug || '') && normalizePairPart(q.targetAdr || '') === adrKey);
       const aiPair = (pairDrug && !matchedSuspect) || scopedQuestions.length ? undefined : candidate;

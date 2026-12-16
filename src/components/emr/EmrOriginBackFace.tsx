@@ -54,7 +54,7 @@ const SHORT_FOLD_REASON: Record<string, string> = {
   signature: '서명 줄',
 };
 
-function hitsFromSpans(doc: EmrIndexDocument, filter: PoolFilter, limit = 400): EmrSpanSearchHit[] {
+function hitsFromSpans(doc: EmrIndexDocument, filter: PoolFilter, limit = Number.MAX_SAFE_INTEGER): EmrSpanSearchHit[] {
   const annotations = new Map(doc.annotations.map((item) => [item.spanId, item]));
   const curation = new Map(doc.curation.map((item) => [item.spanId, item]));
   return doc.spans
@@ -100,11 +100,16 @@ export const EmrOriginBackFace: React.FC<EmrOriginBackFaceProps> = ({
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<PoolFilter>('all');
   const [hits, setHits] = useState<EmrSpanSearchHit[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [visibleLimit, setVisibleLimit] = useState(400);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [selectedSpanId, setSelectedSpanId] = useState<string | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
   const lastFocusTokenRef = useRef('');
+  const docRef = useRef(doc);
+  const poolSeqRef = useRef(0);
+  docRef.current = doc;
 
   useEffect(() => {
     let cancelled = false;
@@ -146,6 +151,15 @@ export const EmrOriginBackFace: React.FC<EmrOriginBackFaceProps> = ({
   }, [caseId]);
 
   useEffect(() => {
+    poolSeqRef.current += 1;
+    setBusy(false);
+  }, [caseId, rawText, doc?.source.sourceId, doc?.source.rawText]);
+
+  useEffect(() => {
+    setVisibleLimit(400);
+  }, [doc, query, filter, caseId]);
+
+  useEffect(() => {
     if (!focusSpanId) return;
     const token = `${focusSpanId}:${focusSpanNonce ?? 0}`;
     if (lastFocusTokenRef.current === token) return;
@@ -162,29 +176,37 @@ export const EmrOriginBackFace: React.FC<EmrOriginBackFaceProps> = ({
   useEffect(() => {
     if (!doc) {
       setHits([]);
+      setHasMore(false);
       return;
     }
     let cancelled = false;
     const run = async () => {
       const q = query.trim();
+      const all = hitsFromSpans(doc, filter);
       if (!q) {
-        if (!cancelled) setHits(hitsFromSpans(doc, filter));
+        if (cancelled) return;
+        setHits(all.slice(0, visibleLimit));
+        setHasMore(all.length > visibleLimit);
         return;
       }
-      const found = await searchEmrSpansSafe(caseId, q, filter, 200);
+      const fetchLimit = Math.max(visibleLimit, 200);
+      const found = await searchEmrSpansSafe(caseId, q, filter, fetchLimit);
       if (cancelled) return;
       if (found.length > 0) {
-        setHits(found);
+        setHits(found.slice(0, visibleLimit));
+        setHasMore(found.length > visibleLimit || found.length >= fetchLimit);
         return;
       }
       const needle = q.toLowerCase();
-      setHits(hitsFromSpans(doc, filter).filter(
+      const filtered = all.filter(
         (hit) => hit.span.rawExcerpt.toLowerCase().includes(needle),
-      ));
+      );
+      setHits(filtered.slice(0, visibleLimit));
+      setHasMore(filtered.length > visibleLimit);
     };
     void run();
     return () => { cancelled = true; };
-  }, [doc, query, filter, caseId]);
+  }, [doc, query, filter, caseId, visibleLimit]);
 
   const counts = useMemo(
     () => (doc ? spanPoolCounts(doc) : { active: 0, flagged: 0, folded: 0 }),
@@ -212,7 +234,10 @@ export const EmrOriginBackFace: React.FC<EmrOriginBackFaceProps> = ({
   }, [selectedSpanId, displayedHits]);
 
   const updatePool = async (hit: EmrSpanSearchHit, nextPool: EmrSpanPool) => {
-    if (!doc) return;
+    const currentDoc = docRef.current;
+    if (!currentDoc) return;
+    const requestSeq = ++poolSeqRef.current;
+    const sourceId = currentDoc.source.sourceId;
     setBusy(true);
     setMessage('');
     try {
@@ -220,22 +245,25 @@ export const EmrOriginBackFace: React.FC<EmrOriginBackFaceProps> = ({
       const reasonLabel = nextPool === 'active' ? '사용자 보고서 편입' : '사용자 접기';
       await updateEmrSpanPoolSafe(
         caseId,
-        doc.source.sourceId,
+        sourceId,
         hit.span.spanId,
         nextPool,
         reasonCode,
         reasonLabel,
         'user',
       );
-      const curation = doc.curation.map((item) => item.spanId === hit.span.spanId
+      if (poolSeqRef.current !== requestSeq) return;
+      const latest = docRef.current;
+      if (!latest || latest.source.caseId !== caseId || latest.source.sourceId !== sourceId) return;
+      const curation = latest.curation.map((item) => item.spanId === hit.span.spanId
         ? { ...item, pool: nextPool, reasonCode, reasonLabel, promotedBy: 'user' as const, updatedAt: new Date().toISOString() }
         : item);
       const nextCounts = spanPoolCounts({ curation });
       const nextDoc: EmrIndexDocument = {
-        ...doc,
+        ...latest,
         curation,
         stats: {
-          ...doc.stats,
+          ...latest.stats,
           activeCount: nextCounts.active,
           flaggedCount: nextCounts.flagged,
           foldedCount: nextCounts.folded,
@@ -247,7 +275,7 @@ export const EmrOriginBackFace: React.FC<EmrOriginBackFaceProps> = ({
         ? '원문을 보고서에 포함했습니다.'
         : '원문을 제외 목록으로 옮겼습니다.');
     } finally {
-      setBusy(false);
+      if (poolSeqRef.current === requestSeq) setBusy(false);
     }
   };
 
@@ -337,6 +365,16 @@ export const EmrOriginBackFace: React.FC<EmrOriginBackFaceProps> = ({
             <li className="emr-origin-empty">표시할 원문 항목이 없습니다. 검색어나 필터를 바꿔 보세요.</li>
           )}
         </ul>
+      )}
+      {doc && hasMore && (
+        <button
+          type="button"
+          className="btn-xs emr-origin-more"
+          disabled={busy}
+          onClick={() => setVisibleLimit((limit) => limit + 400)}
+        >
+          원문 항목 더 보기
+        </button>
       )}
     </section>
   );

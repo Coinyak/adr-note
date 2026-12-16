@@ -16,6 +16,7 @@ import { indexEmrSafe } from '../../services/tauri/emr';
 import {
   verifyLiteratureCitationAudit,
   verifyParity,
+  verifySpanConTextGuard,
   verifyTier1GuidelineAudit,
   type ComparisonCard,
   type VerificationResult,
@@ -39,6 +40,7 @@ import { collectMeddraDictionaryForRows } from './meddraVerificationSnapshot';
 import { attachFallbackEvidenceSpans } from './evidenceSpanFallback';
 import {
   buildFactsFromRows,
+  dropV1BlockedRows,
   extractJsonFromReply,
   normalizeStepAExtraction,
   pageIndexPaths,
@@ -62,6 +64,8 @@ export interface LongEmrPipelineInput {
   primaryDept?: string;
   referenceDate?: string;
   confirmedAnswers?: string;
+  reviewInstruction?: string;
+  skipLiterature?: boolean;
   evidence?: readonly LiteratureItem[];
   facts?: ClinicalFactsPayload;
   ruleEval?: PipelineRuleEval;
@@ -153,13 +157,19 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   await runMapIfNeeded();
 
   const confirmedAnswers = input.confirmedAnswers?.trim() || undefined;
+  const extractionSlot = compiledRules.slots.find((slot) => slot.slot === 'extractionScope');
+  const extractionScopeText = extractionSlot?.overridden
+    ? extractionSlot.value.replace(/^추출 범위:\s*/, '').trim()
+    : undefined;
   const buildExtractionPrompt = () => buildStepAPrompt({
     spans,
     annotations,
     extractionScope: input.writingSettings?.extractionScope,
+    extractionScopeText,
     chunkSummaries,
     pageIndexPaths: pageIndexPaths(doc.pageIndex),
     confirmedAnswers,
+    reviewInstruction: input.reviewInstruction,
   });
 
   const askStepA = async (prompt: string): Promise<StepAExtraction | null> => {
@@ -172,10 +182,14 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   try {
     rows = await askStepA(buildExtractionPrompt());
   } catch (error) {
-    return emptyFailure(error instanceof Error ? error.message : String(error), mode, compiledRules, allSpans, allAnnotations, doc);
+    return emptyFailure(error instanceof Error ? error.message : String(error), mode, compiledRules, allSpans, allAnnotations, doc, {
+      chunkSummaries, mapCalls, extractCalls, repairCalls, opinionCalls,
+    });
   }
   if (!rows) {
-    return emptyFailure('Step A 추출 응답을 JSON으로 해석하지 못했습니다.', mode, compiledRules, allSpans, allAnnotations, doc);
+    return emptyFailure('Step A 추출 응답을 JSON으로 해석하지 못했습니다.', mode, compiledRules, allSpans, allAnnotations, doc, {
+      chunkSummaries, mapCalls, extractCalls, repairCalls, opinionCalls,
+    });
   }
 
   let stage = verifyExtractionStage(rows, spans, annotations, rawEmr);
@@ -205,11 +219,37 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     rows = repaired.result;
     stage = verifyExtractionStage(rows, spans, annotations, rawEmr);
   }
+  rows = dropV1BlockedRows(rows, stage.violations);
   attachFallbackEvidenceSpans(doc, {
     adrRows: rows.adrRows,
     suspectRows: rows.suspectRows,
     concomRows: rows.concomRows,
   });
+  const finalV1 = verifySpanConTextGuard({
+    adrRows: rows.adrRows as unknown as Parameters<typeof verifySpanConTextGuard>[0]['adrRows'],
+    suspectRows: rows.suspectRows as unknown as Parameters<typeof verifySpanConTextGuard>[0]['suspectRows'],
+    concomRows: rows.concomRows as unknown as Parameters<typeof verifySpanConTextGuard>[0]['concomRows'],
+    spans,
+    annotations,
+  });
+  if (finalV1.violations.length > 0 || stage.violations.some((item) => item.code === 'V1' && item.severity === 'warning')) {
+    const violationKey = (item: VerificationViolation) =>
+      `${item.code}|${item.severity}|${item.rowKey ?? ''}|${item.spanId ?? ''}|${item.message}`;
+    const droppedErrors = stage.violations.filter((item) => item.code === 'V1' && item.severity === 'error');
+    const finalV1Violations = Array.from(
+      new Map([...finalV1.violations, ...droppedErrors].map((item) => [violationKey(item), item])).values(),
+    );
+    const nonV1 = stage.violations.filter((item) => item.code !== 'V1');
+    stage = {
+      ...stage,
+      violations: [...nonV1, ...finalV1Violations],
+      results: stage.results.map((result) => (
+        result.code === 'V1'
+          ? { ...finalV1, violations: finalV1Violations, ok: finalV1Violations.every((item) => item.severity !== 'error') }
+          : result
+      )),
+    };
+  }
 
   // Step B: 공식 문헌 선조회와 로컬 공식 규칙 계산을 병렬 실행한다(0 LLM 호출).
   const fallbackRule = buildFactsFromRows(rawEmr, rows, input.reportConfig, input.policy);
@@ -217,7 +257,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   const [evidence, ruleEval] = await Promise.all([
     (async (): Promise<LiteratureItem[]> => {
       if (input.evidence?.length) return [...input.evidence];
-      if (!input.fetchEvidence) return input.evidence ? [...input.evidence] : [];
+      if (input.skipLiterature || !input.fetchEvidence) return input.evidence ? [...input.evidence] : [];
       try {
         const fetched = await input.fetchEvidence(rows);
         return fetched.length > 0 ? [...fetched] : input.evidence ? [...input.evidence] : [];
@@ -285,7 +325,14 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     policy: input.policy,
     comparisonCards: buildStepCComparisonContext([], preCards.cards),
     repullContext,
+    reviewInstruction: input.reviewInstruction,
   });
+  const stripInternalSpanMarkers = (text: string): string => text
+    .replace(/\s*[\(\[]\s*S\d{3,6}(?:\s*[,·/]\s*S\d{3,6})*\s*[\)\]]/g, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/[ \t]+([.,;:!?])/g, '$1')
+    .trim();
+
   const parseStepCReply = (reply: string): { opinion: string; aiWho: string } => {
     const parsed = extractJsonFromReply<Record<string, unknown>>(reply);
     const parsedOpinion = parsed && typeof parsed.opinion === 'string' ? parsed.opinion.trim() : '';
@@ -293,7 +340,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     const aiWho = causality && typeof causality === 'object'
       ? String((causality as Record<string, unknown>).who ?? '').trim()
       : '';
-    return { opinion: parsedOpinion || reply.trim(), aiWho };
+    return { opinion: stripInternalSpanMarkers(parsedOpinion || reply.trim()), aiWho };
   };
   let opinion: string;
   let aiWho = '';
@@ -303,8 +350,10 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     const parsed = parseStepCReply(reply);
     opinion = parsed.opinion;
     aiWho = parsed.aiWho;
-  } catch {
-    opinion = '';
+  } catch (error) {
+    return emptyFailure(error instanceof Error ? error.message : String(error), mode, compiledRules, allSpans, allAnnotations, doc, {
+      chunkSummaries, mapCalls, extractCalls, repairCalls, opinionCalls,
+    });
   }
   const meddraDictionary = await collectMeddraDictionaryForRows([
     ...rows.adrRows, ...rows.suspectRows, ...rows.concomRows,
@@ -389,6 +438,14 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   };
 }
 
+interface PipelineCallCounts {
+  chunkSummaries?: string[];
+  mapCalls?: number;
+  extractCalls?: number;
+  repairCalls?: number;
+  opinionCalls?: number;
+}
+
 function emptyFailure(
   error: string,
   mode: 'fast' | 'decomposed',
@@ -396,20 +453,25 @@ function emptyFailure(
   spans: EmrSpan[],
   annotations: EmrSpanAnnotation[],
   doc: EmrIndexDocument,
+  counts: PipelineCallCounts = {},
 ): LongEmrPipelineOutput {
   const empty: StepAExtraction = { adrRows: [], suspectRows: [], concomRows: [], questions: [] };
+  const mapCalls = counts.mapCalls ?? 0;
+  const extractCalls = counts.extractCalls ?? 0;
+  const repairCalls = counts.repairCalls ?? 0;
+  const opinionCalls = counts.opinionCalls ?? 0;
   return {
     ok: false,
     mode,
     error,
     rows: empty,
     opinion: '',
-    chunkSummaries: [],
-    mapCalls: 0,
-    extractCalls: 0,
-    repairCalls: 0,
-    opinionCalls: 0,
-    llmCalls: 0,
+    chunkSummaries: counts.chunkSummaries ?? [],
+    mapCalls,
+    extractCalls,
+    repairCalls,
+    opinionCalls,
+    llmCalls: mapCalls + extractCalls + repairCalls + opinionCalls,
     spans,
     annotations,
     pageIndex: doc.pageIndex,

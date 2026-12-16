@@ -1,4 +1,4 @@
-import type { PolicyMode, ReportConfig } from '../../types/adr';
+import type { PolicyMode } from '../../types/adr';
 import {
   GOVERNANCE_PRIORITY,
   GOVERNANCE_SCOPE_LABELS,
@@ -6,7 +6,6 @@ import {
   type CompiledRuleConflict,
   type CompiledRuleSet,
   type CompiledSlot,
-  type EvaluationPromptSettings,
   type GovernanceConflictAxis,
   type GovernanceScope,
   type GovernanceSlot,
@@ -16,7 +15,22 @@ import {
   type UnmeetableRuleCombination,
 } from '../../types/governance';
 import { getActiveEvaluationProfile } from '../../utils/reportConfig';
+import {
+  EXTRACTION_SCOPE_TEXT,
+  OPINION_PART_DEFS,
+  SLOT_ORDER,
+  WRITING_FORMAT_TEXT,
+  WRITING_LENGTH_TEXT,
+  defaultSlots,
+} from './ruleDefaults';
 export type { CompiledRuleSet } from '../../types/governance';
+export {
+  EVAL_TOOL_DEFS,
+  OPINION_PART_DEFS,
+  SLOT_ORDER,
+  buildEvaluationPromptBlock,
+  resolveEvaluationPromptSettings,
+} from './ruleDefaults';
 import {
   classifySlotValues,
   detectRuleConflicts,
@@ -25,32 +39,6 @@ import {
   isExtremeLengthRestriction,
   lengthDirection,
 } from './ruleConflicts';
-
-const WRITING_FORMAT_TEXT: Record<string, string> = {
-  emr_extract: 'EMR 발췌·정리',
-  timeline: '시간순',
-  prose: '문단형',
-  custom: '사용자 지정 서식',
-};
-const WRITING_LENGTH_TEXT: Record<string, string> = {
-  short: '짧게',
-  standard: '기본',
-  detailed: '자세히',
-};
-const EXTRACTION_SCOPE_TEXT: Record<string, string> = {
-  core_adr_focused: '핵심 ADR 중심',
-  balanced: '균형',
-  comprehensive_raw: '원문 포괄 보존',
-};
-const SLOT_ORDER: readonly GovernanceSlot[] = [
-  'structure',
-  'toneEnding',
-  'length',
-  'toolMention',
-  'opinionSections',
-  'extractionScope',
-  'languageStyle',
-];
 
 function clean(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
@@ -79,106 +67,6 @@ function sourceForScope(scope: GovernanceScope): CompiledRule['source'] {
   if (scope === 'global') return 'global';
   if (scope === 'fallback') return 'fallback';
   return 'system';
-}
-
-function defaultSlots(input: RuleCompilerInput): Record<GovernanceSlot, string> {
-  const { reportConfig, writingSettings } = input;
-  const format = writingSettings?.format ?? 'timeline';
-  const detailStyle = reportConfig.detailStyle;
-  const structure = format === 'prose' || (detailStyle === 'prose' && format !== 'emr_extract')
-    ? '자연스러운 한국어 서술형 줄글 문단'
-    : format === 'emr_extract'
-      ? 'EMR 발췌·정리 형식'
-      : format === 'custom'
-        ? '사용자 지정 서식'
-        : '시각·날짜가 드러나는 시간순 임상 경과 정리(핵심 경과 요약 + 투약·이상반응 타임라인)';
-  const ending = writingSettings?.toneEnding ?? reportConfig.ending;
-  const toneEnding = ending === 'polite'
-    ? '검토의견 문체는 자연스럽고 정중한 임상 서술문(예: ~보입니다, ~판단됩니다, ~권고합니다)으로 통일한다.'
-    : '검토의견 문체는 지나치게 끊어지는 개조식/보고체 단편을 피하고, 자연스럽게 이어지는 임상 서술문(예: ~하였다, ~보인다, ~판단된다)으로 작성한다.';
-  const length = writingSettings?.length === 'short'
-    ? '핵심 사실을 빠뜨리지 않는 간결한 초안을 작성합니다.'
-    : writingSettings?.length === 'detailed'
-      ? '입력에서 확인된 경과와 세부 사실을 충실하게 정리합니다.'
-      : '중복을 줄이고 확인된 사실을 읽기 쉽게 정리합니다.';
-  const evalSettings = resolveEvaluationPromptSettings(reportConfig);
-  const enabledParts = OPINION_PART_DEFS
-    .filter(([key]) => evalSettings.opinionParts[key])
-    .map(([, label]) => label);
-  const opinionSections = enabledParts.length > 0
-    ? `검토의견 구성: ${enabledParts.join(', ')} 항목을 포함하고 비활성 항목은 서술하지 않는다.`
-    : '검토의견에 별도 구성 항목을 강제하지 않는다.';
-  const hasEvalTools = Object.values(evalSettings.evalTools).some(Boolean);
-  return {
-    structure,
-    toneEnding,
-    length,
-    // 활성 평가 도구가 있으면 약어 생략 폴백 대신 도구 이름을 자연스럽게 연결한다.
-    toolMention: hasEvalTools
-      ? '평가 도구 이름(WHO-UMC·한국형·Naranjo·CTCAE)을 필요한 곳에 자연스럽게 연결한다. JSON의 causality.who 형식은 유지한다.'
-      : '판정 도구 약어 없이 등급과 근거를 자연스럽게 연결한다. JSON의 causality.who 형식은 유지한다.',
-    opinionSections,
-    extractionScope: `추출 범위: ${EXTRACTION_SCOPE_TEXT[writingSettings?.extractionScope ?? 'balanced']}`,
-    languageStyle: writingSettings?.languageStyle === 'concise_report'
-      ? '한국어 보고체로 핵심 위주로 서술한다.'
-      : '한국어로 자연스럽게 이어지는 임상 서술문으로 작성한다.',
-  };
-}
-
-export const OPINION_PART_DEFS: ReadonlyArray<readonly [keyof ReportConfig['opinionParts'], string]> = [
-  ['clinical', '임상 경과·인과성 서술'],
-  ['concomDiff', '병용약·대체원인 감별'],
-  ['literature', '문헌·허가사항 근거'],
-  ['causality', '공식 인과성 평가 결과'],
-  ['severity', '중대성·CTCAE 중증도'],
-  ['rechallenge', '재투여·중단 후 경과'],
-];
-
-export const EVAL_TOOL_DEFS: ReadonlyArray<readonly [keyof ReportConfig['evalTools'], string]> = [
-  ['who', 'WHO-UMC 6범주'],
-  ['kor', '한국형 v2.0'],
-  ['naranjo', 'Naranjo'],
-  ['ctcae', 'NCI CTCAE v6.0'],
-];
-
-export function resolveEvaluationPromptSettings(reportConfig: ReportConfig): EvaluationPromptSettings {
-  // 평가 방식 적용·편집 시 App이 프로필 값을 reportConfig에 동기화하므로
-  // 현재 reportConfig의 평가 도구·검토의견 구성 6종을 그대로 신뢰한다.
-  return {
-    evalTools: { ...reportConfig.evalTools },
-    opinionParts: { ...reportConfig.opinionParts },
-  };
-}
-
-/** 평가 도구·검토의견 구성 6종을 리뷰 AI 프롬프트에 빠짐없이 반영한다. */
-export function buildEvaluationPromptBlock(
-  reportConfig: ReportConfig,
-  opts?: { skipOpinionParts?: boolean },
-): string {
-  const { evalTools, opinionParts } = resolveEvaluationPromptSettings(reportConfig);
-  const enabledTools = EVAL_TOOL_DEFS.filter(([key]) => evalTools[key]).map(([, label]) => label);
-  const disabledTools = EVAL_TOOL_DEFS.filter(([key]) => !evalTools[key]).map(([, label]) => label);
-  const enabledParts = OPINION_PART_DEFS.filter(([key]) => opinionParts[key]).map(([, label]) => label);
-  const disabledParts = OPINION_PART_DEFS.filter(([key]) => !opinionParts[key]).map(([, label]) => label);
-  return [
-    '[평가 도구 · 검토의견 구성 — 현재 사용자 설정]',
-    enabledTools.length > 0
-      ? `- 사용할 평가 도구: ${enabledTools.join(', ')}. 각 도구를 실제 근거로 평가해 해당 필드와 검토의견에 반영한다.`
-      : '- 사용할 평가 도구가 지정되지 않았다. 도구를 강제하지 말고 원문 근거 중심으로 서술한다.',
-    disabledTools.length > 0
-      ? `- 사용하지 않는 평가 도구: ${disabledTools.join(', ')}. 해당 척도 평가를 강제하거나 미평가 사유를 임의로 지어내지 않는다.`
-      : '',
-    ...(opts?.skipOpinionParts
-      ? []
-      : [
-          enabledParts.length > 0
-            ? `- 검토의견에 포함할 구성: ${enabledParts.join(', ')}.`
-            : '- 검토의견에 별도 구성 항목을 강제하지 않는다.',
-          disabledParts.length > 0
-            ? `- 검토의견에서 서술하지 않을 구성: ${disabledParts.join(', ')}.`
-            : '',
-        ]),
-  ].filter(Boolean).join('\n');
 }
 
 /** 사용자 규칙·프로필·쓰기 설정을 단일 우선순위로 컴파일한다. */
@@ -327,30 +215,64 @@ export function compileRules(input: RuleCompilerInput): CompiledRuleSet {
     addUserRule('global', text, index, rule.id || ruleId('global', index));
   });
 
-  // 7축 충돌 탐지: 상위 Tier가 하위 Tier의 반대 규칙을 제거한다.
+  // 7축 충돌 탐지: 상위 Tier가 먼저 같은 목록 내부 모순을 정리한 뒤 하위 Tier의 반대 규칙을 제거한다.
   const conflictingLower = new Set<string>();
-  const scopeRules = (scope: GovernanceScope) =>
+  const allScopeRules = (scope: GovernanceScope) =>
     applied
       .filter((item) => item.scope === scope)
       .map((item) => ({ id: item.id, text: item.text, scope: item.scope, priority: item.priority }));
+  const activeScopeRules = (scope: GovernanceScope) =>
+    allScopeRules(scope).filter((item) => !conflictingLower.has(item.id));
   for (let hi = 0; hi < GOVERNANCE_PRIORITY.length; hi += 1) {
+    const highScope = GOVERNANCE_PRIORITY[hi];
+    if (highScope === 'tier1_safety' || highScope === 'tier1_guideline' || highScope === 'fallback') continue;
+    const highAll = allScopeRules(highScope);
+    const highRules = activeScopeRules(highScope);
+    if (highRules.length >= 2) {
+      const detected = detectRuleConflictsWithin(highRules, GOVERNANCE_SCOPE_LABELS[highScope]);
+      for (const conflict of detected) {
+        conflicts.push({
+          id: `same-${highScope}:${conflict.higherId}:${conflict.lowerId}`,
+          axis: conflict.axis as GovernanceConflictAxis,
+          higherScope: highScope,
+          lowerScope: highScope,
+          ruleIds: conflict.higherId <= conflict.lowerId
+            ? [conflict.higherId, conflict.lowerId]
+            : [conflict.lowerId, conflict.higherId],
+          reason: conflict.reason,
+        });
+        for (const id of [conflict.higherId, conflict.lowerId]) {
+          conflictingLower.add(id);
+          const rule = highRules.find((item) => item.id === id);
+          if (rule && !notApplied.some((item) => item.id === id)) {
+            notApplied.push({
+              id,
+              text: rule.text,
+              scope: highScope,
+              reason: '같은 목록의 다른 규칙과 상충함',
+            });
+          }
+        }
+      }
+    }
+    const survivingHigh = activeScopeRules(highScope);
+    if (survivingHigh.length === 0) continue;
     for (let li = hi + 1; li < GOVERNANCE_PRIORITY.length; li += 1) {
-      const highScope = GOVERNANCE_PRIORITY[hi];
       const lowScope = GOVERNANCE_PRIORITY[li];
-      if (highScope === 'fallback' || lowScope === 'fallback') continue;
-      const highRules = scopeRules(highScope);
-      const lowRules = scopeRules(lowScope);
-      if (highRules.length === 0 || lowRules.length === 0) continue;
+      if (lowScope === 'fallback') continue;
+      const lowAll = allScopeRules(lowScope);
+      const lowRules = activeScopeRules(lowScope);
+      if (lowRules.length === 0) continue;
       const detected = detectRuleConflicts(
-        highRules,
+        survivingHigh,
         lowRules,
         GOVERNANCE_SCOPE_LABELS[highScope],
         GOVERNANCE_SCOPE_LABELS[lowScope],
       );
       for (const conflict of detected) {
-        const highIndex = highRules.findIndex((rule) => rule.id === conflict.higherId);
-        const lowIndex = lowRules.findIndex((rule) => rule.id === conflict.lowerId);
-        const lowRule = lowRules[lowIndex];
+        const highIndex = highAll.findIndex((rule) => rule.id === conflict.higherId);
+        const lowIndex = lowAll.findIndex((rule) => rule.id === conflict.lowerId);
+        const lowRule = lowAll[lowIndex];
         conflicts.push({
           id: `${highScope}-vs-${lowScope}:${highIndex}:${lowIndex}`,
           axis: conflict.axis as GovernanceConflictAxis,
@@ -368,38 +290,6 @@ export function compileRules(input: RuleCompilerInput): CompiledRuleSet {
             text: lowRule.text,
             scope: lowScope,
             reason: `상위 ${GOVERNANCE_SCOPE_LABELS[highScope]} 규칙과 충돌 · ${GOVERNANCE_SCOPE_LABELS[highScope]} 규칙을 우선함`,
-          });
-        }
-      }
-    }
-  }
-
-  // 같은 계층 내부 모순: 같은 목록의 두 규칙이 반대 값을 요구하면 둘 다 적용하지 않는다.
-  for (const scope of GOVERNANCE_PRIORITY) {
-    if (scope === 'tier1_safety' || scope === 'tier1_guideline' || scope === 'fallback') continue;
-    const candidates = scopeRules(scope).filter((rule) => !conflictingLower.has(rule.id));
-    if (candidates.length < 2) continue;
-    const detected = detectRuleConflictsWithin(candidates, GOVERNANCE_SCOPE_LABELS[scope]);
-    for (const conflict of detected) {
-      conflicts.push({
-        id: `same-${scope}:${conflict.higherId}:${conflict.lowerId}`,
-        axis: conflict.axis as GovernanceConflictAxis,
-        higherScope: scope,
-        lowerScope: scope,
-        ruleIds: conflict.higherId <= conflict.lowerId
-          ? [conflict.higherId, conflict.lowerId]
-          : [conflict.lowerId, conflict.higherId],
-        reason: conflict.reason,
-      });
-      for (const id of [conflict.higherId, conflict.lowerId]) {
-        conflictingLower.add(id);
-        const rule = candidates.find((item) => item.id === id);
-        if (rule && !notApplied.some((item) => item.id === id)) {
-          notApplied.push({
-            id,
-            text: rule.text,
-            scope,
-            reason: '같은 목록의 다른 규칙과 상충함',
           });
         }
       }
@@ -433,11 +323,20 @@ export function compileRules(input: RuleCompilerInput): CompiledRuleSet {
       }
     }
   }
+  const hasExtraInstruction = (text: string, slots: GovernanceSlot[]): boolean => {
+    if (slots.length === 0) return false;
+    const clauses = text
+      .split(/(?:\r?\n|[.;]+|\s+(?:쓰고|작성하고|하고|쓰며|작성하며|하며|이며|이고|되고|두고|유지하고|포함하고|제외하고|빼고|넣고)\s+)/)
+      .map(clean)
+      .filter(Boolean);
+    if (clauses.length <= 1) return false;
+    return clauses.some((clause) => Object.keys(classifySlotValues(clause)).length === 0);
+  };
   const shadowedIds = new Set<string>();
   for (const rule of conflictFreeRules) {
     if (rule.source === 'system' || rule.scope === 'fallback') continue;
     const slotsForRule = ruleSlots.get(rule.id);
-    if (!slotsForRule?.length) continue;
+    if (!slotsForRule?.length || hasExtraInstruction(rule.text, slotsForRule)) continue;
     const rulePriority = GOVERNANCE_PRIORITY.indexOf(rule.scope);
     let shadowedBy: GovernanceScope | null = null;
     let fullyShadowed = true;
@@ -486,6 +385,8 @@ export function compileRules(input: RuleCompilerInput): CompiledRuleSet {
 
   // 슬롯 컴파일: P2~P5 사용자 값이 있는 슬롯은 앱 기본 문구를 전혀 방출하지 않는다.
   const defaults = defaultSlots(input);
+  const writingRuleActive = (text: string) =>
+    activeRules.some((rule) => rule.scope === 'writing_settings' && rule.text === clean(text));
   const slots: CompiledSlot[] = SLOT_ORDER.map((slot) => {
     for (const scope of GOVERNANCE_PRIORITY) {
       if (scope === 'tier1_safety' || scope === 'tier1_guideline' || scope === 'fallback') continue;
@@ -502,24 +403,30 @@ export function compileRules(input: RuleCompilerInput): CompiledRuleSet {
         };
       }
     }
-    // 쓰기 설정의 추출 범위·문체처럼 명시 필드는 규칙 문구 분류와 무관하게 슬롯 값으로 반영한다.
+    // 쓰기 설정의 추출 범위·문체처럼 명시 필드는 충돌로 제외되지 않은 경우에만 슬롯 값으로 반영한다.
     if (slot === 'extractionScope' && writingSettings?.extractionScope) {
-      return {
-        slot,
-        value: `추출 범위: ${EXTRACTION_SCOPE_TEXT[writingSettings.extractionScope]}`,
-        source: 'writing_settings',
-        priority: GOVERNANCE_PRIORITY.indexOf('writing_settings'),
-        overridden: true,
-      };
+      const ruleText = `추출 범위: ${EXTRACTION_SCOPE_TEXT[writingSettings.extractionScope]}`;
+      if (writingRuleActive(ruleText)) {
+        return {
+          slot,
+          value: ruleText,
+          source: 'writing_settings',
+          priority: GOVERNANCE_PRIORITY.indexOf('writing_settings'),
+          overridden: true,
+        };
+      }
     }
     if (slot === 'toneEnding' && writingSettings?.toneEnding) {
-      return {
-        slot,
-        value: writingSettings.toneEnding === 'polite' ? '존댓말로 작성한다.' : '간결 보고체로 작성한다.',
-        source: 'writing_settings',
-        priority: GOVERNANCE_PRIORITY.indexOf('writing_settings'),
-        overridden: true,
-      };
+      const ruleText = writingSettings.toneEnding === 'polite' ? '문체 존댓말' : '문체 간결 보고체';
+      if (writingRuleActive(ruleText)) {
+        return {
+          slot,
+          value: writingSettings.toneEnding === 'polite' ? '존댓말로 작성한다.' : '간결 보고체로 작성한다.',
+          source: 'writing_settings',
+          priority: GOVERNANCE_PRIORITY.indexOf('writing_settings'),
+          overridden: true,
+        };
+      }
     }
     return {
       slot,

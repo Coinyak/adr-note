@@ -73,7 +73,6 @@ export function runCrossVerification(input: CrossVerificationInput): CrossVerifi
     adrRows,
     suspectRows,
     concomRows,
-    outputText: [opinion, detail].filter(Boolean).join('\n'),
   });
   const v4 = verifyParity({
     adrRows,
@@ -81,7 +80,7 @@ export function runCrossVerification(input: CrossVerificationInput): CrossVerifi
     concomRows,
     opinion,
     detail,
-    pairEvals: input.caseData?.evalSummary.pairEvals,
+    pairEvals: input.pairEvals ?? input.caseData?.evalSummary.pairEvals,
   });
   const v5 = input.facts
     ? verifyTier1GuidelineAudit({

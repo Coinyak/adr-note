@@ -469,6 +469,7 @@ mod tests {
         if let Some(first) = nar_locked.first_mut() {
             first.locked = true;
         }
+        let locked_state = nar_locked[0].clone();
         let eval = evaluate_causality(
             &facts,
             "clinical",
@@ -481,5 +482,9 @@ mod tests {
         assert!(eval.kor_grade != "Unassessable");
         assert!(eval.naranjo_grade != "Unassessable");
         assert!(eval.kor_items.iter().any(|i| i.locked));
+        let locked_naranjo = eval.naranjo_items.iter().find(|i| i.locked).expect("locked naranjo item");
+        assert_eq!(locked_naranjo.state, locked_state.state);
+        assert_eq!(locked_naranjo.score, locked_state.score);
+        assert_eq!(locked_naranjo.note, locked_state.note);
     }
 }

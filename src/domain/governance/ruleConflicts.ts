@@ -16,8 +16,18 @@ const EXTRACTION_FULL_RE = /(?:원문\s*(?:그대로|전체|모두)|전체\s*(?:
 const TOOL_ABBR_SUPPRESS_RE = /(?:(?:도구|약어|WHO|한국형|Naranjo|CTCAE)[^.\n]{0,24}(?:약어|표기|언급)[^.\n]{0,16}(?:없이|생략|쓰지|표시하지|노출하지|제외)|판정\s*도구\s*약어\s*없이)/i;
 const TOOL_ABBR_MENTION_RE = /(?:(?:WHO[-\s]?UMC|한국형|Naranjo|CTCAE|약어)[^.\n]{0,24}(?:표기|명시|쓰|노출|포함|유지)|약어[^.\n]{0,12}(?:표기|표시|사용))/i;
 
-const SECTION_EXCLUDE_RE = /(?:검토의견|타과\s*경과|음성\s*ROS|병용약\s*감별|문헌|중대성|재투여|인과성)[^.\n]{0,20}(?:쓰지|빼|제외|생략|삭제|언급하지|넣지)/i;
-const SECTION_INCLUDE_RE = /(?:검토의견|타과\s*경과|음성\s*ROS|병용약\s*감별|문헌|중대성|재투여|인과성)[^.\n]{0,20}(?:포함|반드시|유지|기재|서술|작성|넣)/i;
+const SECTION_TARGETS: ReadonlyArray<readonly [string, string]> = [
+  ['opinion', '검토의견'],
+  ['otherDept', '타과\\s*경과'],
+  ['negativeRos', '음성\\s*ROS'],
+  ['concom', '병용약\\s*감별'],
+  ['literature', '문헌'],
+  ['severity', '중대성'],
+  ['rechallenge', '재투여'],
+  ['causality', '인과성'],
+];
+const SECTION_EXCLUDE_VERBS = '쓰지|빼|제외|생략|삭제|언급하지|넣지';
+const SECTION_INCLUDE_VERBS = '포함|반드시|유지|기재|서술|작성|넣';
 const ENGLISH_LANGUAGE_RE = /(?:영어로|영문으로|in\s+english)/i;
 const KOREAN_LANGUAGE_RE = /(?:한국어로|국문으로|한글로|in\s+korean)/i;
 
@@ -31,13 +41,67 @@ const PHI_RULE_RE = /(?:환자\s*(?:이름|실명|성명)|주민\s*등록|주민
 
 export type SlotRuleMatch = Partial<Record<GovernanceSlot, string>>;
 
+export interface LengthBounds {
+  min?: number;
+  max?: number;
+}
+
+function lengthBounds(text: string): LengthBounds | null {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  let min: number | undefined;
+  let max: number | undefined;
+  for (const match of clean.matchAll(/(?<!\d)(\d+)\s*[~-]\s*(\d+)\s*(?:문장|자|줄)(?:\s*(이내|이하|내외|이상|넘게|초과))?/g)) {
+    const low = Number(match[1]);
+    const high = Number(match[2]);
+    const qualifier = match[3] ?? '';
+    if (qualifier === '이내' || qualifier === '이하' || qualifier === '내외') {
+      max = max === undefined ? high : Math.min(max, high);
+    } else if (qualifier === '이상' || qualifier === '넘게' || qualifier === '초과') {
+      min = min === undefined ? low : Math.max(min, low);
+    } else {
+      min = min === undefined ? low : Math.max(min, low);
+      max = max === undefined ? high : Math.min(max, high);
+    }
+  }
+  for (const match of clean.matchAll(/(?:최소\s*)?(?<!\d)(\d+)\s*(?:문장|자|줄)\s*(이상|넘게|초과)/g)) {
+    const value = Number(match[1]) + (match[2] === '이상' ? 0 : 0.5);
+    min = min === undefined ? value : Math.max(min, value);
+  }
+  for (const match of clean.matchAll(/(?:최대\s*)?(?<!\d)(\d+)\s*(?:문장|자|줄)\s*(이내|이하|내외)/g)) {
+    const value = Number(match[1]);
+    max = max === undefined ? value : Math.min(max, value);
+  }
+  if (min === undefined && max === undefined) return null;
+  return { ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}) };
+}
+
+function rangesDisjoint(a: LengthBounds, b: LengthBounds): boolean {
+  const aMin = a.min ?? -Infinity;
+  const aMax = a.max ?? Infinity;
+  const bMin = b.min ?? -Infinity;
+  const bMax = b.max ?? Infinity;
+  return aMax < bMin || bMax < aMin;
+}
+
+function sectionDirectives(text: string): Partial<Record<string, 'include' | 'exclude'>> {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  const out: Partial<Record<string, 'include' | 'exclude'>> = {};
+  for (const [key, pattern] of SECTION_TARGETS) {
+    const exclude = new RegExp(`(?:${pattern})[^.\\n]{0,20}(?:${SECTION_EXCLUDE_VERBS})`, 'i');
+    const include = new RegExp(`(?:${pattern})[^.\\n]{0,20}(?:${SECTION_INCLUDE_VERBS})`, 'i');
+    if (exclude.test(clean)) out[key] = 'exclude';
+    else if (include.test(clean)) out[key] = 'include';
+  }
+  return out;
+}
+
 export function lengthDirection(text: string): 'max' | 'min' | 'mixed' | null {
-  const explicitMax = /(?:\d+\s*(?:문장|자)\s*(?:이내|이하|내외|로\s*(?:줄|제한))|한\s*문단|간결|짧게|분량(?:을|은|를)?\s*(?:줄|축소)|길이(?:를|는)?\s*(?:줄|축소))/;
-  const explicitMin = /(?:\d+\s*(?:문장|자)\s*(?:이상|넘게|초과)|상세(?:하게|히|한|도)|자세(?:하게|히|한|도)|길게|풍부(?:하게|히)?|늘려|줄\s*바꿔|충분(?:한|히)?\s*(?:설명|분량|서술|길이|문장))/;
+  const explicitMax = /(?:\d+\s*(?:문장|자|줄)\s*(?:이내|이하|내외|로\s*(?:줄|제한))|한\s*문단|간결|짧게|분량(?:을|은|를)?\s*(?:줄|축소)|길이(?:를|는)?\s*(?:줄|축소))/;
+  const explicitMin = /(?:\d+\s*(?:문장|자|줄)\s*(?:이상|넘게|초과)|상세(?:하게|히|한|도)|자세(?:하게|히|한|도)|길게|풍부(?:하게|히)?|늘려|줄\s*바꿔|충분(?:한|히)?\s*(?:설명|분량|서술|길이|문장))/;
   const max = explicitMax.test(text);
   const min = explicitMin.test(text);
-  const minCount = text.match(/(?:최소\s*)?(\d+)\s*(?:문장|자)\s*(?:이상|넘게|초과)/);
-  const maxCount = text.match(/(?:최대\s*)?(\d+)\s*(?:문장|자)\s*(?:이내|이하|내외)/);
+  const minCount = text.match(/(?:최소\s*)?(?<!\d)(\d+)\s*(?:문장|자|줄)\s*(?:이상|넘게|초과)/);
+  const maxCount = text.match(/(?:최대\s*)?(?<!\d)(\d+)\s*(?:문장|자|줄)\s*(?:이내|이하|내외)/);
   if (minCount && maxCount) {
     return Number(minCount[1]) > Number(maxCount[1]) ? 'mixed' : 'min';
   }
@@ -56,16 +120,21 @@ export function classifySlotValues(text: string): SlotRuleMatch {
   const polite = TONE_POLITE_RE.test(clean);
   const concise = TONE_CONCISE_RE.test(clean);
   if (polite || concise) out.toneEnding = concise && !/존댓말|정중|높임|습니다체|합니다체/.test(clean) ? 'concise' : 'polite';
-  if (LAYOUT_PROSE_RE.test(clean) || LAYOUT_LIST_RE.test(clean)) {
-    out.structure = LAYOUT_PROSE_RE.test(clean) && !LAYOUT_LIST_RE.test(clean) ? 'prose' : 'list';
+  const hasProse = LAYOUT_PROSE_RE.test(clean);
+  const hasList = LAYOUT_LIST_RE.test(clean);
+  if (hasProse || hasList) {
+    const listProhibited = LAYOUT_PROHIBIT_RE.test(clean);
+    out.structure = listProhibited || (hasProse && !hasList) ? 'prose' : 'list';
   }
   if (EXTRACTION_CORE_RE.test(clean) || EXTRACTION_FULL_RE.test(clean)) {
     out.extractionScope = EXTRACTION_FULL_RE.test(clean) && !EXTRACTION_CORE_RE.test(clean) ? 'comprehensive_raw' : 'core_adr_focused';
   }
   if (TOOL_ABBR_SUPPRESS_RE.test(clean)) out.toolMention = 'suppress';
   else if (TOOL_ABBR_MENTION_RE.test(clean)) out.toolMention = 'mention';
-  if (SECTION_EXCLUDE_RE.test(clean)) out.opinionSections = 'exclude';
-  else if (SECTION_INCLUDE_RE.test(clean)) out.opinionSections = 'include';
+  const sections = Object.values(sectionDirectives(clean));
+  if (sections.length > 0) {
+    out.opinionSections = sections.includes('exclude') ? 'exclude' : 'include';
+  }
   if (ENGLISH_LANGUAGE_RE.test(clean) || KOREAN_LANGUAGE_RE.test(clean)) {
     out.languageStyle = ENGLISH_LANGUAGE_RE.test(clean) ? 'en' : 'ko';
   }
@@ -89,11 +158,13 @@ export function getTier1SafetyReason(rule: string, patientNames: readonly string
 function conflictAxes(a: string, b: string): GovernanceConflictAxis | null {
   const aLen = lengthDirection(a);
   const bLen = lengthDirection(b);
-  const lengthConflict =
-    (aLen === 'max' && bLen === 'min') ||
-    (aLen === 'min' && bLen === 'max') ||
-    (aLen === 'mixed' && bLen !== null) ||
-    (bLen === 'mixed' && aLen !== null);
+  const aBounds = lengthBounds(a);
+  const bBounds = lengthBounds(b);
+  const lengthConflict = aLen === 'mixed' || bLen === 'mixed'
+    ? (aLen !== null && bLen !== null && (aLen === 'mixed' || bLen === 'mixed'))
+    : aBounds && bBounds
+      ? rangesDisjoint(aBounds, bBounds)
+      : (aLen === 'max' && bLen === 'min') || (aLen === 'min' && bLen === 'max');
   if (lengthConflict) return 'length_bound';
   const toneConflict =
     (TONE_POLITE_RE.test(a) && TONE_CONCISE_RE.test(b)) ||
@@ -119,14 +190,12 @@ function conflictAxes(a: string, b: string): GovernanceConflictAxis | null {
   if (aSlots.languageStyle && bSlots.languageStyle && aSlots.languageStyle !== bSlots.languageStyle) {
     return 'terminology_lang';
   }
-  if (aSlots.opinionSections && bSlots.opinionSections && aSlots.opinionSections !== bSlots.opinionSections) {
-    return 'section_inclusion';
-  }
-  if (
-    (SECTION_EXCLUDE_RE.test(a) && SECTION_INCLUDE_RE.test(b)) ||
-    (SECTION_EXCLUDE_RE.test(b) && SECTION_INCLUDE_RE.test(a))
-  ) {
-    return 'section_inclusion';
+  const aSections = sectionDirectives(a);
+  const bSections = sectionDirectives(b);
+  for (const key of Object.keys(aSections)) {
+    if (aSections[key] && bSections[key] && aSections[key] !== bSections[key]) {
+      return 'section_inclusion';
+    }
   }
   return null;
 }
@@ -201,10 +270,13 @@ export function detectRuleConflictsWithin(
 }
 
 const EXTREME_LENGTH_RE =
-  /(?:(?:[1-3]\s*[~-]\s*[1-3]|[1-3])\s*(?:문장|줄)\s*(?:이내|이하|내외)|(?:간결|짧게|핵심만)\s*(?:요약|정리)|간결하게\s*요약|짧게\s*작성)/;
+  /(?:(?<!\d)(?:[1-3]\s*[~-]\s*[1-3]|[1-3])\s*(?:문장|줄)\s*(?:이내|이하|내외)|(?:간결|짧게|핵심만)\s*(?:하게\s*)?(?:요약|정리)|간결하게\s*(?:요약|정리)|짧게\s*작성)/;
 
-/** 극단적 분량 제한(2~3문장 이내·간결 요약 등)이 적용 중인지 판별한다. */
+/** 극단적 분량 제한(2~3문장 이내·2줄 이내·간결 요약 등)이 적용 중인지 판별한다. */
 export function isExtremeLengthRestriction(text: string): boolean {
-  if (lengthDirection(text) !== 'max') return false;
-  return EXTREME_LENGTH_RE.test(text.replace(/\s+/g, ' ').trim());
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (lengthDirection(clean) !== 'max') return false;
+  const bounds = lengthBounds(clean);
+  if (bounds?.max !== undefined && bounds.max <= 3) return true;
+  return EXTREME_LENGTH_RE.test(clean);
 }

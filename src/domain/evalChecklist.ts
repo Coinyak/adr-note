@@ -334,9 +334,9 @@ export function buildDefaultWhoChecks(
   curCase: AdrCase,
   overrideWhoKey?: string | null
 ): Record<string, WhoCheckItem[]> {
-  const seed = getSeedWhoChecks(curCase.id, overrideWhoKey);
-  if (seed) return seed;
   const key = overrideWhoKey !== undefined ? overrideWhoKey : extractWhoKey(curCase.evalSummary.who);
+  const seed = getSeedWhoChecks(curCase.id, key);
+  if (seed) return seed;
   const blankLike = !key || curCase.isBlank;
 
   const ctx = extractCaseContext(curCase);

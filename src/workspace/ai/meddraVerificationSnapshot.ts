@@ -18,16 +18,27 @@ export async function collectMeddraDictionaryForRows(
     const status = await getMeddraStatusSafe();
     if (!status || status.totalCount === 0) return undefined;
     const entries: Array<{ code: string; term?: string; currency?: string }> = [];
+    const failedCodes: string[] = [];
     let queried = false;
     for (const code of codes) {
-      const hits = await searchMeddraSafe(code);
-      if (hits === null) continue;
-      queried = true;
-      for (const hit of hits) {
-        if (hit.code === code) entries.push({ code: hit.code, term: hit.term, currency: hit.currency });
+      try {
+        const hits = await searchMeddraSafe(code);
+        if (hits === null) {
+          failedCodes.push(code);
+          continue;
+        }
+        queried = true;
+        for (const hit of hits) {
+          if (hit.code === code) entries.push({ code: hit.code, term: hit.term, currency: hit.currency });
+        }
+      } catch {
+        failedCodes.push(code);
       }
     }
-    return queried ? { loaded: true, entries } : undefined;
+    if (!queried) return undefined;
+    return failedCodes.length > 0
+      ? { loaded: true, entries, failedCodes }
+      : { loaded: true, entries };
   } catch {
     return undefined;
   }

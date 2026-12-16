@@ -53,6 +53,20 @@ export function extractCaseContext(c?: AdrCase): CaseSummaryContext {
     rechallengeText: realSuspects[0]?.rechallenge || '',
     outcomeText: realAdrs.map((a) => a.outcome).filter(Boolean).join(', '),
     adrActionText: realAdrs.map((a) => a.action).filter(Boolean).join(', '),
-    evidenceSources: c.evidence.map((e) => e.sourceLabel.replace(/\s*↗$/, '')).join(' · '),
+    evidenceSources: (() => {
+      const norm = (value: string) => (value || '')
+        .normalize('NFKC')
+        .toLowerCase()
+        .replace(/\([^)]*\)/g, ' ')
+        .replace(/\b\d+(?:\.\d+)?\s*(?:mg|mcg|ug|g|ml|l|iu|units?|%)\b/gi, ' ')
+        .replace(/\b(?:tab|tabs|cap|caps|inj|syr|iv|po|sc|im|er|sr|xr|cr|dr|la|forte|semi|jr)\b/gi, ' ')
+        .replace(/[^0-9a-z가-힣]+/g, '');
+      const suspectKeys = realSuspects.map((s) => norm(s.drug)).filter(Boolean);
+      const matching = c.evidence.filter((e) => {
+        const key = norm(e.drug);
+        return Boolean(key) && suspectKeys.some((suspect) => suspect.includes(key) || key.includes(suspect));
+      });
+      return matching.map((e) => e.sourceLabel.replace(/\s*↗$/, '')).join(' · ');
+    })(),
   };
 }

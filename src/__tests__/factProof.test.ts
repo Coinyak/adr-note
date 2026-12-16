@@ -117,6 +117,44 @@ describe('V6 경량 팩트 증명 커널 — words_ok / refs_ok', () => {
     expect(v6.every((item) => item.severity === 'warning')).toBe(true);
   });
 
+  test('인용 감사는 정규화된 식별자로 대조하고 불일치·미존재 감사 결과를 V6 위반으로 남긴다', () => {
+    const normalized = verifyLiteratureCitationAudit({
+      opinion: '근거 문헌 PMID:12345678을 참고했습니다.',
+      citationAudits: [{ raw: 'PMID: 12345678', status: 'ok', reason: '확인' }],
+    });
+    expect(normalized.violations).toEqual([]);
+    const mismatch = verifyLiteratureCitationAudit({
+      opinion: '근거 문헌 PMID: 12345678을 참고했습니다.',
+      citationAudits: [{ raw: 'PMID: 12345678', status: 'mismatch', reason: '다른 문헌' }],
+    });
+    expect(mismatch.violations.some((item) => item.code === 'V6' && item.severity === 'error' && item.message.includes('12345678'))).toBe(true);
+    const fabricated = verifyLiteratureCitationAudit({
+      opinion: '근거 문헌 10.1056/synthetic.2024를 참고했습니다.',
+      citationAudits: [{ raw: '10.1056/synthetic.2024', status: 'fabricated', reason: '미존재' }],
+    });
+    expect(fabricated.violations.some((item) => item.code === 'V6' && item.message.includes('synthetic.2024'))).toBe(true);
+  });
+
+  test('MedDRA 조회 실패 코드는 미등록 경고로 바꾸지 않고 성공한 코드는 보존한다', async () => {
+    const skipped = verifyLiteratureCitationAudit({
+      opinion: '평가 요약입니다.',
+      adrRows: [{ term: '구역', meddra: '10028813' }, { term: '두통', meddra: '10011111' }],
+      meddraDictionary: { loaded: true, entries: [{ code: '10028813', currency: 'Y' }], failedCodes: ['10011111'] },
+    });
+    expect(skipped.violations).toEqual([]);
+    meddraMocks.getMeddraStatusSafe.mockResolvedValueOnce({ koCount: 2, enCount: 0, totalCount: 2 });
+    meddraMocks.searchMeddraSafe
+      .mockResolvedValueOnce([{ code: '10028813', term: '구역', ptCode: '10028813', currency: 'N', lang: 'ko' }])
+      .mockRejectedValueOnce(new Error('lookup failed'));
+    expect(await collectMeddraDictionaryForRows([
+      { meddra: '10028813' }, { meddra: '10011111' },
+    ])).toEqual({
+      loaded: true,
+      entries: [{ code: '10028813', term: '구역', currency: 'N' }],
+      failedCodes: ['10011111'],
+    });
+  });
+
   test('MedDRA 사전 스냅샷 도우미는 사전이 미탑재거나 조회 불가면 undefined를 돌려준다', async () => {
     expect(await collectMeddraDictionaryForRows([{ meddra: '' }])).toBeUndefined();
     meddraMocks.getMeddraStatusSafe.mockResolvedValueOnce(null);

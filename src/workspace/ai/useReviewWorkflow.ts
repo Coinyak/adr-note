@@ -325,7 +325,7 @@ export function useReviewWorkflow({
           reportConfig: reviewConfigSnapshot,
           writingSettings,
           caseRules: reviewCaseRulesSnapshot,
-          policy: reviewPolicy,
+          policy: reviewPolicy, skipLiterature: scopeControl.skipLiterature || litAbortController.signal.aborted,
           userRefs,
           pathBCases,
           evidence: preFetchedItems,
