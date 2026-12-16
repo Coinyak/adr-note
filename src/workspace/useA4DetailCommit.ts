@@ -2,10 +2,7 @@ import { useEffect, useRef } from 'react';
 
 import type { AdrCase } from '../types/adr';
 import { rebaseFixesForDetailEdit } from '../domain/adrUpdate';
-import {
-  normalizeClarificationQuestions,
-  reconcileClarificationsForDocumentChange,
-} from './clarification';
+import { normalizeClarificationQuestions, reconcileClarificationsForDocumentChange } from './clarification';
 import { applyEmrIndexStamp, syncRawEmrIndex } from './emrIndexSync';
 
 export const RAW_EMR_INDEX_DEBOUNCE_MS = 400;
@@ -37,48 +34,26 @@ export function useA4DetailCommit(options: {
   const { curCase, curStep, editingDetailModeRef, onUpdateCase } = options;
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingRef = useRef<PendingRawIndex | null>(null);
+  const mountedRef = useRef(true);
   const latestUpdateRef = useRef(onUpdateCase);
   latestUpdateRef.current = onUpdateCase;
-  const latestCaseIdRef = useRef(curCase.id);
-  latestCaseIdRef.current = curCase.id;
-
-  const flushPending = () => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    const pending = pendingRef.current;
-    pendingRef.current = null;
-    if (!pending) return;
-    void syncRawEmrIndex(pending.caseId, pending.rawText, {
-      primaryDept: pending.dept,
-      referenceDate: pending.referenceDate,
-    });
-  };
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (timerRef.current) {
         clearTimeout(timerRef.current);
         timerRef.current = null;
       }
       const pending = pendingRef.current;
       pendingRef.current = null;
-      if (!pending) return;
-      const stampPromise = syncRawEmrIndex(pending.caseId, pending.rawText, {
-        primaryDept: pending.dept,
-        referenceDate: pending.referenceDate,
-      });
-      if (latestCaseIdRef.current !== pending.caseId) {
-        void stampPromise;
-        return;
+      if (pending) {
+        void syncRawEmrIndex(pending.caseId, pending.rawText, {
+          primaryDept: pending.dept,
+          referenceDate: pending.referenceDate,
+        });
       }
-      void stampPromise.then((stamp) => {
-        if (!stamp) return;
-        latestUpdateRef.current((p) => (
-          p.id === pending.caseId && p.rawEmr === pending.rawText ? applyEmrIndexStamp(p, stamp) : p
-        ));
-      });
     };
   }, [curCase.id]);
 
@@ -94,7 +69,7 @@ export function useA4DetailCommit(options: {
         primaryDept: pending.dept,
         referenceDate: pending.referenceDate,
       }).then((stamp) => {
-        if (!stamp) return;
+        if (!stamp || !mountedRef.current) return;
         latestUpdateRef.current((p) => (
           p.id === pending.caseId && p.rawEmr === pending.rawText ? applyEmrIndexStamp(p, stamp) : p
         ));
@@ -155,5 +130,5 @@ export function useA4DetailCommit(options: {
     }, pushUndo);
   };
 
-  return { commitDisplayedDetail, flushPending };
+  return { commitDisplayedDetail };
 }

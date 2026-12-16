@@ -210,6 +210,6 @@ mod tests {
         let text = "İİİ 합성 발진 발생 병력";
         let snippet = make_snippet(text, "발진", 180);
         assert!(snippet.contains("발진"));
-        assert_eq!(snippet.chars().count() <= 180, true);
+        assert!(snippet.chars().count() <= 180);
     }
 }

@@ -205,6 +205,8 @@ const timerAllowlist = new Set([
   'src/workspace/useTransientValue.ts',
   'src/workspace/useElapsedSeconds.ts',
   'src/workspace/useAnimationFrame.ts',
+  // 쓰기 원문 디바운스 EMR 인덱싱 전용 훅(입력마다 전체 인덱싱을 막기 위해 단일 타이머 사용).
+  'src/workspace/useA4DetailCommit.ts',
 ]);
 const timerRatchet = new Map([
   ['src/components/A4WritingNotes.tsx', 2],

@@ -222,6 +222,7 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
         llmConfig,
         requestPhiConfirmation: requestPhiConfirmationIfNeeded,
         actionLabel,
+        caseId: opts.caseId,
         patientNames: opts.patientNames,
         structuredMaskTerms: opts.structuredMaskTerms,
         signal: opts.signal,

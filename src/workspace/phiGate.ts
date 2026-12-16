@@ -16,6 +16,8 @@ export interface PhiAttemptGateOptions {
   llmConfig: LlmConfig;
   requestPhiConfirmation: (opts: PhiConfirmationRequest) => Promise<PhiDecision>;
   actionLabel: string;
+  /** 미리보기와 실제 전송이 같은 케이스 PHI 세션 토큰을 쓰도록 전달한다. */
+  caseId?: string;
   patientNames: string[];
   structuredMaskTerms?: StructuredPhiTerm[];
   signal?: AbortSignal;
@@ -137,6 +139,7 @@ export function createPhiAttemptGate(options: PhiAttemptGateOptions): LlmAttempt
     if (options.signal?.aborted) return { proceed: false };
 
     const decision = await options.requestPhiConfirmation({
+      caseId: options.caseId,
       actionLabel: options.actionLabel,
       previewText: [
         ...(attempt.messages || []).map(

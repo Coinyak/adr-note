@@ -1,18 +1,6 @@
 import type { PersistedSettings } from '../services/tauri/settings';
-import type {
-  AdrCase,
-  LlmConfig,
-  PolicyMode,
-  ProviderStatus,
-  ReportConfig,
-  WritingSettings,
-} from '../types/adr';
-import type {
-  AdrJsonRetryOptions,
-  AdrJsonRetryResult,
-  PhiConfirmationRequest,
-  PhiDecision,
-} from './usePhiGate';
+import type { AdrCase, LlmConfig, PolicyMode, ProviderStatus, ReportConfig, WritingSettings } from '../types/adr';
+import type { AdrJsonRetryOptions, AdrJsonRetryResult, PhiConfirmationRequest, PhiDecision } from './usePhiGate';
 
 export interface UseOpinionStyleRulesOptions {
   reportConfig: ReportConfig;

@@ -5,6 +5,14 @@
 
 ## [Unreleased]
 
+- 수정(독립 코드 감사 후속 — PHI 세션 · EMR 인덱스 · 중립 리뷰 파이프라인 · 원문 복원 UI):
+  - `CasePhiSession::mask_text`를 단일 패스 토큰 치환으로 고쳐 패스 간 등장 순서 역전과 신규 엔티티에서도 가명 토큰이 충돌하지 않게 했고, 케이스 PHI 세션을 LRU 20개 상한 `PhiSessionStore`로 분리했습니다. `preview_phi_mask_cmd`는 기존 세션 토큰을 읽기 전용으로 반영하며, 프론트는 케이스 전환·새 문서·홈 복귀 시 `clearPhiSessionSafe`로 이전 세션을 정리합니다.
+  - EMR 태거의 불릿 부정·`이전` 시제·빈 MAR 토큰·`작성자` 서명 오탐을 Rust/TS에서 함께 수정하고, SQLite `emr_search`는 최신 `source_id`와 풀 필터를 SQL에 적용하며 Unicode 스니펫 경계를 클램핑합니다. `emr_spans.starts_doc` 마이그레이션과 UTF-16 오프셋으로 재로딩 후에도 PageIndex·오프셋을 보존하고, 식약처 매칭은 밀리그램/밀리리터 농도 표기를 복합제로 오분류하지 않습니다.
+  - `RuleCompiler`를 거치지 않던 평가 기준 프롬프트 주입을 제거하고 Step C의 `opinionParts`/`toolMention` 모순, 첨삭 `WritingSettings.format`, 의견 스타일 미리보기, 규칙 우선순위 UI·평가 이력을 일관되게 연결했습니다. 분해 리뷰는 `prepareChatSession`으로 PHI 승인을 1회만 받아 모든 단계·폴백이 공유하고, Step B는 기존 인덱스 큐레이션을 보존하며 `fetchEvidence`·`evaluateRules`를 실제로 호출합니다. Step C JSON의 `causality.who`로 V5 비교 카드를 생성하고 V4~V6 치명 오류 시 1회 Targeted Repair를 실행합니다. 단문 리뷰도 V1~V6를 실행하며, 장문·단문 모두 우측 `교차검증 결과` 카드에 위반(V1 차단 행 포함)·비교 카드·What-If·질문·Re-pull 스팬을 표시합니다.
+  - 혼합 다중 쌍에서도 검토의견 등급 불일치를 경고와 선택 적용(`평가표 등급으로 검토의견 동기화`)으로 노출하고 `Conditional (평가곤란)` 표기를 통일했습니다. A4 `① 쓰기`의 `rawEmr`는 AI 요약·정리본 적용 전까지 최신 입력을 추적하고 디바운스 인덱싱한 뒤 적용 시점부터 잠그며, 채팅 write·`.txt` 첨부·`adopt_emr_write`·보고서 분리 문서도 `rawEmr`와 인덱스를 연동합니다. 원문 풀 드로어는 `rawText` 변경 시 재인덱싱하고 표·채팅·리뷰 `[S....]` 스팬 칩에서 해당 스팬으로 열어 스크롤·하이라이트하며, Re-pull 스팬의 `[보고서에 편입]`은 SQLite·드로어 상태를 갱신합니다.
+- 검증(감사 후속, Windows 11 Enterprise x64 · Node.js 22.23.5):
+  - `node scripts/file-size-guard.mjs` 통과, `node scripts/check-docs.mjs` 통과, `VITEST_MAX_WORKERS=1 npm run verify -- frontend`(100개 파일 1,104건, 타입·린트·경계·품질 검사·파일 크기·빌드), `npm run verify -- rust`(Rust 169건 통과·기존 무시 2건, `llm_wait_validation` 4건 ignored, Clippy `-D warnings`), `npm run verify -- ui`(Playwright 21건), `VITEST_MAX_WORKERS=1 npm run test:coverage`(100개 파일 1,104건, 문장 89.92%·분기 81.58%·함수 91.36%·줄 93.93%), `node --test scripts/quality-check.mjs`(40건), `git diff --check b0db40b..HEAD`를 통과했습니다.
+  - JetBrains MCP `lint_files`·`get_file_problems` 오류 0건, `analyze_calls`로 프로덕션 호출 연결을 확인했습니다(WebStorm 호출 계층은 Rust 심볼을 지원하지 않아 `clear_phi_session_cmd`는 검색·테스트로 확인). 실제 Windows 설치본 EXE/MSI 스모크와 실제 외부 AI·CLI 라이브 호출은 실행하지 않았습니다.
 - 추가·수정(Phase 0A — 안정성 · 10× 기반 · 실사용 핫픽스):
   - Windows 네이티브 Claude·Gemini CLI도 표준 입력(stdin)으로 프롬프트를 전달해 32KB `argv` 제한을 피하고, Antigravity CLI(`agy`)는 `background_process`의 `CREATE_NO_WINDOW` 경로로 실행합니다. 로컬 Ollama `num_ctx`는 32,768에서 안전하게 상한을 두며, `--effort`를 지원하지 않는 Antigravity 모델에는 플래그를 보내지 않습니다.
   - 식약처 제품 매칭을 `mfds_match.rs`로 분리해 `&nbsp;` 등 HTML 엔티티를 디코딩하고 단일제·함량 일치 후보를 복합제보다 우선합니다.

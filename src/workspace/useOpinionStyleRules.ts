@@ -357,6 +357,7 @@ export function useOpinionStyleRules({
         llmConfig,
         requestPhiConfirmation: requestPhiConfirmationIfNeeded,
         actionLabel: '규칙 후보 AI 제안',
+        caseId: snap.id,
         patientNames,
         structuredMaskTerms,
         seed: approvedRecipient.provider
@@ -444,6 +445,7 @@ export function useOpinionStyleRules({
         llmConfig,
         requestPhiConfirmation: requestPhiConfirmationIfNeeded,
         actionLabel: '긴 글 규칙 후보 추출',
+        caseId: snap.id,
         patientNames,
         structuredMaskTerms,
         signal: params.signal,
