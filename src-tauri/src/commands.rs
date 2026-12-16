@@ -8,8 +8,8 @@ use crate::lit::{
     MfdsApiCheckItem,
 };
 use crate::llm::{
-    detect_providers_with_options, load_secret, send_llm_chat, store_secret, LlmChatRequest, LlmChatResponse,
-    LlmConfig, ProviderStatus,
+    detect_providers_with_options, load_secret, send_llm_chat_with_session,
+    store_secret, LlmChatRequest, LlmChatResponse, LlmConfig, ProviderStatus,
 };
 use crate::mcp::{register_client_mcp, McpRegisterResult};
 use crate::storage::{AdrStorage, MeddraStatus};
@@ -21,6 +21,7 @@ use tauri::{ipc::JavaScriptChannelId, State, Webview};
 pub struct AppState {
     pub workspace_root: Mutex<PathBuf>,
     pub llm_cancellations: Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
+    pub phi_sessions: Mutex<HashMap<String, std::sync::Arc<std::sync::Mutex<crate::clinical::phi_session::CasePhiSession>>>>,
 }
 
 const ALLOWED_SECRETS: &[&str] = &[
@@ -74,6 +75,7 @@ impl Default for AppState {
         Self {
             workspace_root: Mutex::new(workspace),
             llm_cancellations: Mutex::new(HashMap::new()),
+            phi_sessions: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -121,7 +123,9 @@ pub fn save_case_cmd(
 pub fn delete_case_cmd(state: State<AppState>, id: String) -> Result<(), String> {
     let root = lock_workspace(&state)?;
     let store = AdrStorage::open(&root)?;
-    store.delete_case(&id)
+    store.delete_case(&id)?;
+    state.phi_sessions.lock().map(|mut map| { map.remove(&id); }).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -387,14 +391,20 @@ pub async fn send_llm_chat_cmd(
     progress: Option<JavaScriptChannelId>,
 ) -> Result<LlmChatResponse, String> {
     let progress = progress.map(|id| id.channel_on(webview));
-    let Some(id) = work_id else { return send_llm_chat(request, progress).await; };
+    let phi_session = request.case_id.as_deref().filter(|id| !id.trim().is_empty()).map(|case_id| {
+        let mut sessions = state.phi_sessions.lock().unwrap_or_else(|e| e.into_inner());
+        std::sync::Arc::clone(sessions.entry(case_id.to_string()).or_insert_with(|| {
+            std::sync::Arc::new(std::sync::Mutex::new(crate::clinical::phi_session::CasePhiSession::new(case_id)))
+        }))
+    });
+    let Some(id) = work_id else { return send_llm_chat_with_session(request, progress, phi_session).await; };
     let mut cancelled = state.llm_cancellations.lock().map_err(|e| e.to_string())?
         .get(&id).ok_or("작업이 종료되었습니다.")?.subscribe();
     if *cancelled.borrow() { return Err("사용자가 작업을 중단했습니다.".into()); }
     tokio::select! {
         biased;
         _ = cancelled.changed() => Err("사용자가 작업을 중단했습니다.".into()),
-        result = send_llm_chat(request, progress) => result,
+        result = send_llm_chat_with_session(request, progress, phi_session) => result,
     }
 }
 

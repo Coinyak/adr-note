@@ -1,4 +1,4 @@
-import type { AdrCase, ChatMessage, ChatScope, LlmConfig, PathBCase, PolicyMode, ProviderStatus, ReportConfig, UserRefItem } from '../../types/adr';
+import type { AdrCase, ChatMessage, ChatScope, LlmConfig, PathBCase, PolicyMode, ProviderStatus, ReportConfig, UserRefItem, WritingSettings } from '../../types/adr';
 import {
   buildCasualSystemPrompt,
   buildQuestionSystemPrompt,
@@ -9,6 +9,7 @@ import { getMeddraPromptContext } from './meddraPromptContext';
 import { decideMeddraSource } from '../../domain/meddraChatBoundary';
 import { analyzeRuleApplicationPlan, buildRuleApplicationPrompt } from '../../utils/ruleApplication';
 import { reasoningEffortHint } from './effortHint';
+import { repullEmrContextForChat } from './emrRepull';
 
 interface ChatMedicalTerms {
   drug?: string;
@@ -46,6 +47,7 @@ export function assembleChatPrompt(args: {
   contextPrompt: string;
   historyBlock?: string;
   passiveRagBlocks?: string[];
+  writingSettings?: WritingSettings;
   shouldContinue: () => boolean;
 }): ChatPromptResult | null | Promise<ChatPromptResult | null> {
   const historyBlock = args.historyBlock ?? args.currentMessages
@@ -68,27 +70,53 @@ export function assembleChatPrompt(args: {
             readOnly: args.readOnlyRequest || args.caseContextQuestion,
             reportRules: args.caseReportRules,
             policy: args.policy,
+            writingSettings: args.writingSettings,
           });
   const rulePlan = analyzeRuleApplicationPlan({
     reportConfig: args.reportConfig,
     caseRules: args.caseReportRules,
     policy: args.policy,
+    writingSettings: args.writingSettings,
   });
   const ruleBlock = buildRuleApplicationPrompt(rulePlan);
   const ruleContext = [args.contextPrompt, ruleBlock].filter(Boolean).join('\n\n');
   const finish = (
     sourceResult: ChatPromptResult['sourceResult'],
     meddraContext: string,
+    repullContext = '',
   ): ChatPromptResult => ({
     sourceResult,
     clinicalRequest: args.intent === 'report' && !args.readOnlyRequest,
-    systemPrompt: [basePrompt, args.contextPrompt, sourceResult?.prompt, meddraContext, ...(args.passiveRagBlocks ?? []), reasoningEffortHint(args.llmConfig, args.providerStatuses, args.hasImages)].filter(Boolean).join('\n\n'),
+    systemPrompt: [basePrompt, args.contextPrompt, sourceResult?.prompt, meddraContext, repullContext, ...(args.passiveRagBlocks ?? []), reasoningEffortHint(args.llmConfig, args.providerStatuses, args.hasImages)].filter(Boolean).join('\n\n'),
     ruleContextSnapshot: ruleContext,
   });
   const { meddraTopic, refersToEarlierLookup } = decideMeddraSource(args.text, args.currentMessages);
   const sourceRequest = (args.intent === 'question' || args.readOnlyRequest) && args.medicalTerms.medical;
   const needsMeddraContext = meddraTopic;
-  if (!sourceRequest && !needsMeddraContext) return finish(null, '');
+  const shouldRepull = args.intent !== 'casual' && args.targetCaseSnap.rawEmr.length > 8_000;
+  const loadRepull = async (): Promise<string> => {
+    if (!shouldRepull) return '';
+    try {
+      const repull = await repullEmrContextForChat({
+        caseId: args.targetCaseSnap.id,
+        text: args.text,
+        rawText: args.targetCaseSnap.rawEmr,
+        primaryDept: args.targetCaseSnap.dept,
+        referenceDate: args.targetCaseSnap.dateSort,
+      });
+      return repull?.contextBlock ?? '';
+    } catch {
+      return '';
+    }
+  };
+  if (!sourceRequest && !needsMeddraContext && !shouldRepull) return finish(null, '');
+  if (!sourceRequest && !needsMeddraContext) {
+    return (async () => {
+      const repullContext = await loadRepull();
+      if (args.signal.aborted || !args.shouldContinue()) return null;
+      return finish(null, '', repullContext);
+    })();
+  }
   return (async () => {
     const sourceResult = sourceRequest
       ? await prepareMedicalSources(args.medicalTerms, args.fetchLiteratureSafe, args.signal)
@@ -103,7 +131,8 @@ export function assembleChatPrompt(args: {
           signal: args.signal,
         })
       : '';
+    const repullContext = await loadRepull();
     if (args.signal.aborted || !args.shouldContinue()) return null;
-    return finish(sourceResult, meddraContext);
+    return finish(sourceResult, meddraContext, repullContext);
   })();
 }

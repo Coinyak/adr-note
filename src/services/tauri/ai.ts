@@ -129,6 +129,7 @@ export async function sendLlmChatSafe(params: {
   imagesBase64: string[];
   allowCloudImages?: boolean;
   proofread?: boolean;
+  caseId?: string;
   injectStreamReviewBrief: boolean;
   effortHint?: string;
   signal?: AbortSignal;
