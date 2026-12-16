@@ -6,8 +6,10 @@ import type {
   ChatMessage,
   ChatProposalCardItem,
 } from '../../types/adr';
+import type { EmrSpanSearchHit } from '../../types/emrIndex';
 import { safeMedicalSourceUrl } from '../../utils/medicalSources';
 import { ChatMarkdown } from '../ChatMarkdown';
+import { EmrRepullHitList } from '../emr/EmrRepullHitList';
 import { editableMessageContent } from './editableMessage';
 
 interface ChatChoiceCardProps {
@@ -121,6 +123,8 @@ interface ChatMessageListProps {
   onApplyProposalCard?: (messageId: string, card: ChatProposalCardItem) => void;
   onUndoChatAction?: (messageId: string) => void;
   onCopyText?: (text: string) => void;
+  onOpenSpan?: (spanId: string) => void;
+  onPromoteRepullSpan?: (messageId: string, hit: EmrSpanSearchHit) => void | Promise<void>;
   onOpenRules: () => void;
   beginEditing: (message: ChatMessage) => void;
 }
@@ -128,7 +132,7 @@ interface ChatMessageListProps {
 export const ChatMessageList: React.FC<ChatMessageListProps> = ({
   messages, messagesRef, expandedMessages, setExpandedMessages, editingMessageId,
   onResolveChoice, onJumpToField, onRetryLiterature, onApplyProposalCard, onUndoChatAction,
-  onCopyText, onOpenRules, beginEditing,
+  onCopyText, onOpenSpan, onPromoteRepullSpan, onOpenRules, beginEditing,
 }) => (
       <div className="chat-messages" ref={messagesRef}>
         {messages.map((m) => {
@@ -191,6 +195,13 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
                     )}
                     <pre>{m.contextSnapshot}</pre>
                   </details>
+                )}
+                {m.sender === 'ai' && m.emrRepullHits && m.emrRepullHits.length > 0 && (
+                  <EmrRepullHitList
+                    hits={m.emrRepullHits}
+                    onOpenSpan={onOpenSpan}
+                    onPromoteSpan={onPromoteRepullSpan ? (hit) => onPromoteRepullSpan(m.id, hit) : undefined}
+                  />
                 )}
                 {m.choicePrompt && (
                   <ChatChoiceCard messageId={m.id} prompt={m.choicePrompt} onResolve={onResolveChoice} />

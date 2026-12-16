@@ -26,7 +26,7 @@ import { PhiConfirmModal } from './components/PhiConfirmModal';
 import { PrismIntro, shouldPlayPrismIntro } from './components/PrismIntro';
 import { RightPanel } from './components/RightPanel';
 import { TopHeader } from './components/TopHeader';
-import { createBlankCase, DEFAULT_REPORT_CONFIG, SAMPLE_CASES } from './data/seedCases';
+import { createBlankCase, DEFAULT_REPORT_CONFIG } from './data/seedCases';
 
 import { appendChatQuote } from './utils/chatComposer';
 import { findJumpTargetElement } from './utils/jumpConnector';
@@ -71,12 +71,15 @@ import { buildCasePhiPreviewText, collectPatientNames, collectStructuredPhiTerms
 import { useCasePhiSessionCleanup } from './workspace/useCasePhiSessionCleanup';
 import { buildRerunEditWithAnswersPrompt } from './workspace/editAnswerPrompt';
 import { isDiscardedBlankCase } from './workspace/caseBlank';
+import { useEmrRepullUi } from './workspace/useEmrRepullUi';
+import { applyEmrIndexStamp, stampForRawEmr } from './workspace/emrIndexSync';
+import { loadSampleCasesIntoCases } from './workspace/sampleCases';
+import { applyUndoDetailProposal } from './workspace/undoDetailProposal';
 import {
   applySafeAbbrText,
   parsePatientMetaFromText,
   rebuildCaseTexts,
 } from './utils/ruleEngine';
-
 export const App: React.FC = () => {
   const [view, setView] = useState<'home' | 'editor'>('home');
   const viewRef = useRef(view);
@@ -238,6 +241,7 @@ export const App: React.FC = () => {
     sendChatRequest,
     resolvePhiConfirmation,
   } = usePhiGate({ llmConfig, providerStatuses });
+  const { focusRequest, docVersion, openEmrSpan, promoteRepulledSpan } = useEmrRepullUi({ caseId: curCase.id, showToast });
 
   const openUnifiedModal = (m: string, sub?: string) => {
     if (m === 'settings') {
@@ -398,11 +402,15 @@ export const App: React.FC = () => {
         pendingProposals: [],
         lastStep: 3,
       };
-      return {
+      const stampedSplit = {
         ...splitCase,
         severityRank: getDerivedSeverityRank(splitCase),
         timeline: buildTimelineFromCase(splitCase),
       };
+      return applyEmrIndexStamp(stampedSplit, stampForRawEmr(stampedSplit.id, stampedSplit.rawEmr, {
+        primaryDept: stampedSplit.dept,
+        referenceDate: stampedSplit.dateSort,
+      }));
     });
 
     prependCases(newCases, true);
@@ -425,18 +433,9 @@ export const App: React.FC = () => {
   };
 
   const loadSampleCases = () => {
-    const existing = new Set(cases.map((c) => c.id));
-    const samples = SAMPLE_CASES.filter((s) => !existing.has(s.id)).map((s) => rebuildCaseTexts(s, reportConfig, true));
-    const nextCases = [
-      ...samples,
-      ...cases.filter((c) => !(c.isBlank && !c.detail.trim() && !c.title.trim() && !c.writingNotes?.length)),
-    ];
-    replaceCasesLocal(nextCases.length ? nextCases : cases);
-    if (view === 'editor') {
-      const first = samples[0] || SAMPLE_CASES.find((s) => existing.has(s.id));
-      if (first) setCurCaseId(first.id);
-      setCurStep(3);
-    }
+    const { nextCases, openedId } = loadSampleCasesIntoCases({ cases, reportConfig });
+    replaceCasesLocal(nextCases);
+    if (view === 'editor') { if (openedId) setCurCaseId(openedId); setCurStep(3); }
     showToast('예시 사례 3건을 불러왔습니다.');
   };
 
@@ -553,17 +552,7 @@ export const App: React.FC = () => {
   const { visibleWork: visibleMascotWork, activityLines, completedWork } = selectVisibleMascotWork(pendingMascotWork, completedMascotLines, activeThreadId, curCase.id);
 
   const handleUndoDetailProposal = (proposalId: string) => {
-    updateCurCase((p) => {
-      const target = (p.pendingProposals || []).find((x) => x.id === proposalId && x.kind === 'detail');
-      if (!target || !target.applied) return p;
-      return {
-        ...p,
-        detail: p.originalDetail !== undefined ? p.originalDetail : p.detail,
-        pendingProposals: (p.pendingProposals || []).map((x) =>
-          x.id === proposalId ? { ...x, applied: false } : x
-        ),
-      };
-    }, true);
+    updateCurCase((p) => applyUndoDetailProposal(p, proposalId) ?? p, true);
     showToast('본문 정리 제안을 원문으로 되돌렸습니다.');
   };
 
@@ -884,6 +873,8 @@ export const App: React.FC = () => {
           onRetryLiterature={handleRetryFailedLiterature}
           onApplyProposalCard={handleApplyProposalCard}
           onUndoChatAction={handleUndoChatProposal}
+          onOpenSpan={openEmrSpan}
+          onPromoteRepullSpan={(_messageId, hit) => promoteRepulledSpan(hit)}
           onCopyText={(copyText) => {
             void navigator.clipboard?.writeText(copyText).then(
               () => showToast('응답을 복사했습니다.'),
@@ -930,8 +921,12 @@ export const App: React.FC = () => {
             const current = getCaseById(curCase.id);
             if (!current || curCaseIdRef.current !== current.id || (current.originalDetail ?? current.detail) !== body) return false;
             createCheckpoint(current.id, 'ai_large_write', 'AI 본문 초안 적용 전');
+            const preservedRaw = current.rawEmr.trim() ? current.rawEmr : current.detail.trim() ? current.detail : current.originalDetail ?? '';
+            const stamp = stampForRawEmr(current.id, preservedRaw, { primaryDept: current.dept, referenceDate: current.dateSort });
             updateCaseById(current.id, (item) => (
-              (item.originalDetail ?? item.detail) === body ? applyWritingDraftWithClarifications(item, draft) : item
+              (item.originalDetail ?? item.detail) === body
+                ? applyEmrIndexStamp(applyWritingDraftWithClarifications(item, draft), stamp)
+                : item
             ), true);
             return true;
           }}
@@ -985,6 +980,10 @@ export const App: React.FC = () => {
           }}
           litBusy={litBusy}
           onFetchLiveLiterature={() => { void handleFetchLiveLiterature(curCase); }}
+          onOpenSpan={openEmrSpan}
+          focusSpanId={focusRequest?.spanId ?? null}
+          focusSpanNonce={focusRequest?.nonce}
+          emrDocVersion={docVersion}
           onCopyText={(txt, msg) => {
             navigator.clipboard?.writeText(txt).catch(() => {});
             showToast(msg);
@@ -1015,6 +1014,8 @@ export const App: React.FC = () => {
           writingSettings={writingSettings}
           reviewVerification={reviewVerification}
           onApplyReviewCausalityFix={applyReviewCausalityFix}
+          onOpenSpan={openEmrSpan}
+          onPromoteRepulledSpan={(hit) => promoteRepulledSpan(hit)}
           evaluationProfiles={reportConfig.evaluationProfiles}
           activeEvaluationProfileId={reportConfig.activeEvaluationProfileId}
           onSelectEvaluationProfile={(profileId) => { void handleSelectEvaluationProfile(profileId); }}

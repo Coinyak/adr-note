@@ -1,5 +1,5 @@
 import type { ExtractionPolicySettings } from './governance';
-import type { EmrIndexStats, EmrSpanEvidenceRef } from './emrIndex';
+import type { EmrIndexStats, EmrSpanEvidenceRef, EmrSpanSearchHit } from './emrIndex';
 
 export type WorkflowStep = 1 | 2 | 3;
 export type DeskTheme = 'clean' | 'warm' | 'sage';
@@ -124,6 +124,8 @@ export interface ChatMessage {
   proposalCards?: ChatProposalCardItem[];
   undoAction?: ChatUndoAction;
   meddraLookup?: MeddraChatRecord;
+  /** 채팅·리뷰 중 접힌 원문을 온디맨드로 재조회한 스팬 목록. */
+  emrRepullHits?: EmrSpanSearchHit[];
   /** Exact rule/context block sent to the model for this answer. */
   contextSnapshot?: string;
 }
@@ -657,6 +659,8 @@ export interface AdrCase {
   severityRank: number;
   title: string;
   rawEmr: string;
+  /** AI 요약·정리본이 적용된 뒤 원문 입력으로 rawEmr가 덮어써지지 않도록 잠근다. */
+  rawEmrLocked?: boolean;
   emrSourceId?: string;
   emrStats?: EmrIndexStats;
   adrRows: AdrRow[];

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   EmrIndexDocument,
   EmrSpan,
@@ -25,6 +25,11 @@ export interface EmrSourceDrawerProps {
   primaryDept?: string;
   referenceDate?: string;
   initialOpen?: boolean;
+  /** 외부(표 스팬 칩·채팅·리뷰 카드)에서 지정한 스팬으로 열고 스크롤·하이라이트한다. */
+  focusSpanId?: string | null;
+  focusSpanNonce?: number;
+  /** 원문 풀 편입 등 외부 갱신을 문서에 다시 반영한다. */
+  refreshKey?: number;
   onPromoteSpan?: (span: EmrSpan, hit?: EmrSpanSearchHit) => void;
   onFoldSpan?: (span: EmrSpan, hit?: EmrSpanSearchHit) => void;
   onJumpToSpan?: (span: EmrSpan, offset?: number) => void;
@@ -61,6 +66,9 @@ export const EmrSourceDrawer: React.FC<EmrSourceDrawerProps> = ({
   primaryDept,
   referenceDate,
   initialOpen = true,
+  focusSpanId = null,
+  focusSpanNonce,
+  refreshKey,
   onPromoteSpan,
   onFoldSpan,
   onJumpToSpan,
@@ -73,18 +81,20 @@ export const EmrSourceDrawer: React.FC<EmrSourceDrawerProps> = ({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [selectedSpan, setSelectedSpan] = useState<EmrSpan | null>(null);
+  const spanListRef = useRef<HTMLUListElement | null>(null);
+  const lastFocusTokenRef = useRef('');
 
   const refreshDoc = useCallback(async (next?: EmrIndexDocument | null) => {
-    const loaded = next ?? await loadEmrIndexSafe(caseId);
+    const raw = rawText ?? '';
+    let loaded = next ?? await loadEmrIndexSafe(caseId);
+    if (loaded && rawText !== undefined && loaded.source.rawText !== raw) loaded = null;
+    if (!loaded && raw.trim()) {
+      loaded = await indexEmrSafe(caseId, raw, { primaryDept, referenceDate });
+    }
     if (loaded) {
       saveEmrIndexLocal(loaded);
       setDoc(loaded);
       return loaded;
-    }
-    if (rawText && rawText.trim()) {
-      const indexed = await indexEmrSafe(caseId, rawText, { primaryDept, referenceDate });
-      setDoc(indexed);
-      return indexed;
     }
     setDoc(null);
     return null;
@@ -92,14 +102,48 @@ export const EmrSourceDrawer: React.FC<EmrSourceDrawerProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    if (docProp) {
+    const raw = rawText ?? '';
+    if (docProp && (rawText === undefined || docProp.source.rawText === raw)) {
       saveEmrIndexLocal(docProp);
       setDoc(docProp);
       return;
     }
-    if (doc && doc.source.caseId === caseId) return;
+    if (doc && doc.source.caseId === caseId && (rawText === undefined || doc.source.rawText === raw)) return;
     void refreshDoc(null);
-  }, [open, caseId, docProp, doc, refreshDoc]);
+  }, [open, caseId, rawText, docProp, doc, refreshDoc]);
+
+  useEffect(() => {
+    if (!refreshKey) return;
+    void refreshDoc(null);
+  }, [refreshKey, refreshDoc]);
+
+  useEffect(() => {
+    setSelectedSpan(null);
+    lastFocusTokenRef.current = '';
+  }, [caseId]);
+
+  const selectSpan = (sourceDoc: EmrIndexDocument | null, spanId: string) => {
+    if (!sourceDoc) return;
+    const span = sourceDoc.spans.find((item) => item.spanId === spanId) ?? null;
+    setSelectedSpan(span);
+    setMessage(span ? '' : `원문 스팬 ${spanId}을(를) 찾지 못했습니다.`);
+  };
+
+  useEffect(() => {
+    if (!focusSpanId) return;
+    const token = `${focusSpanId}:${focusSpanNonce ?? 0}`;
+    if (lastFocusTokenRef.current === token) return;
+    lastFocusTokenRef.current = token;
+    setOpen(true);
+    setQuery('');
+    setPool('all');
+    const raw = rawText ?? '';
+    if (!doc || doc.source.caseId !== caseId || (rawText !== undefined && doc.source.rawText !== raw)) {
+      void refreshDoc(null).then((loaded) => selectSpan(loaded, focusSpanId));
+      return;
+    }
+    selectSpan(doc, focusSpanId);
+  }, [focusSpanId, focusSpanNonce, caseId, rawText, doc, refreshDoc]);
 
   useEffect(() => {
     if (!open || !doc) return;
@@ -119,6 +163,21 @@ export const EmrSourceDrawer: React.FC<EmrSourceDrawerProps> = ({
   }, [open, doc, query, pool, caseId]);
 
   const counts = useMemo(() => (doc ? spanPoolCounts(doc) : { active: 0, flagged: 0, folded: 0 }), [doc]);
+
+  const displayedHits = useMemo(() => {
+    if (!doc || !selectedSpan) return hits;
+    if (hits.some((hit) => hit.span.spanId === selectedSpan.spanId)) return hits;
+    const annotation = doc.annotations.find((item) => item.spanId === selectedSpan.spanId);
+    if (!annotation) return hits;
+    const spanPool = doc.curation.find((item) => item.spanId === selectedSpan.spanId)?.pool ?? 'active';
+    return [{ span: selectedSpan, annotation, pool: spanPool, snippet: selectedSpan.rawExcerpt.trim().slice(0, 180) }, ...hits];
+  }, [doc, hits, selectedSpan]);
+
+  useEffect(() => {
+    if (!open || !selectedSpan) return;
+    const target = spanListRef.current?.querySelector(`[data-span-id="${selectedSpan.spanId}"]`) as HTMLElement | null;
+    target?.scrollIntoView?.({ block: 'nearest' });
+  }, [open, selectedSpan, displayedHits]);
 
   const updatePool = async (hit: EmrSpanSearchHit, nextPool: EmrSpanPool, reasonCode: string, reasonLabel: string) => {
     if (!doc) return;
@@ -235,11 +294,18 @@ export const EmrSourceDrawer: React.FC<EmrSourceDrawerProps> = ({
           )}
           {doc && (
             <>
-              <ul className="emr-span-list" aria-label="원문 스팬 목록">
-                {hits.map((hit) => {
+              <ul className="emr-span-list" aria-label="원문 스팬 목록" ref={spanListRef}>
+                {displayedHits.map((hit) => {
                   const signals = hit.annotation.riskSignals;
+                  const focused = selectedSpan?.spanId === hit.span.spanId;
                   return (
-                    <li key={hit.span.spanId} className={`emr-span-item pool-${hit.pool}`}>
+                    <li
+                      key={hit.span.spanId}
+                      className={`emr-span-item pool-${hit.pool}${focused ? ' is-selected' : ''}`}
+                      data-span-id={hit.span.spanId}
+                      aria-current={focused ? 'true' : undefined}
+                      style={focused ? { outline: '2px solid var(--accent, #2563eb)', background: 'var(--accent-soft, #eff6ff)' } : undefined}
+                    >
                       <div className="emr-span-top">
                         <button
                           type="button"
@@ -296,7 +362,7 @@ export const EmrSourceDrawer: React.FC<EmrSourceDrawerProps> = ({
                     </li>
                   );
                 })}
-                {hits.length === 0 && (
+                {displayedHits.length === 0 && (
                   <li className="emr-span-empty">검색 결과가 없습니다. 다른 용어로 검색하거나 전체 풀을 확인하세요.</li>
                 )}
               </ul>

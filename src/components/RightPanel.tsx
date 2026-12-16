@@ -112,6 +112,8 @@ interface RightPanelProps {
   writingSettings?: import('../types/adr').WritingSettings;
   reviewVerification?: ReviewVerificationSummary | null;
   onApplyReviewCausalityFix?: (caseId: string) => void;
+  onOpenSpan?: (spanId: string) => void;
+  onPromoteRepulledSpan?: (hit: import('../types/emrIndex').EmrSpanSearchHit) => void | Promise<void>;
   onRestoreCheckpoint?: (checkpointId: string) => void;
 }
 
@@ -170,6 +172,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   writingSettings,
   reviewVerification = null,
   onApplyReviewCausalityFix,
+  onOpenSpan,
+  onPromoteRepulledSpan,
   onRestoreCheckpoint,
 }) => {
   const fullText = `${curCase.detail} ${curCase.opinion}`;
@@ -478,8 +482,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                   )}
                   {!sp.applied && (
                     <div className="fix-btns">
-                      <button type="button" className="fix-sugg" onClick={() => onApplyProposal(sp.id)}>적용</button>
-                      <button type="button" className="btn-xs" onClick={() => onRejectProposal(sp.id)}>거부</button>
+                      <button type="button" className="fix-sugg" onMouseDown={(event) => event.preventDefault()} onClick={() => onApplyProposal(sp.id)}>적용</button>
+                      <button type="button" className="btn-xs" onMouseDown={(event) => event.preventDefault()} onClick={() => onRejectProposal(sp.id)}>거부</button>
                     </div>
                   )}
                 </div>
@@ -1007,6 +1011,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             <VerificationSummaryCard
               summary={reviewVerification && reviewVerification.caseId === curCase.id ? reviewVerification : null}
               onApplyCausalityFix={onApplyReviewCausalityFix}
+              onOpenSpan={onOpenSpan}
+              onPromoteSpan={onPromoteRepulledSpan}
             />
             <ReviewAuxDetails curCase={curCase} reportConfig={reportConfig} reportScopedRules={reportScopedRules} policy={policy} writingSettings={writingSettings} onRestoreCheckpoint={onRestoreCheckpoint} />
           </>

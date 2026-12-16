@@ -1,4 +1,5 @@
 import type { AdrCase, ChatMessage, ChatScope, LlmConfig, PathBCase, PolicyMode, ProviderStatus, ReportConfig, UserRefItem, WritingSettings } from '../../types/adr';
+import type { EmrSpanSearchHit } from '../../types/emrIndex';
 import {
   buildCasualSystemPrompt,
   buildQuestionSystemPrompt,
@@ -22,6 +23,7 @@ export interface ChatPromptResult {
   systemPrompt: string;
   ruleContextSnapshot: string;
   sourceResult: { sources: MedicalSource[]; prompt: string } | null;
+  repullHits: EmrSpanSearchHit[];
 }
 
 /** Builds the chat system prompt with rule context, literature sources, and MedDRA context. */
@@ -83,19 +85,20 @@ export function assembleChatPrompt(args: {
   const finish = (
     sourceResult: ChatPromptResult['sourceResult'],
     meddraContext: string,
-    repullContext = '',
+    repull: { block: string; hits: EmrSpanSearchHit[] } = { block: '', hits: [] },
   ): ChatPromptResult => ({
     sourceResult,
     clinicalRequest: args.intent === 'report' && !args.readOnlyRequest,
-    systemPrompt: [basePrompt, args.contextPrompt, sourceResult?.prompt, meddraContext, repullContext, ...(args.passiveRagBlocks ?? []), reasoningEffortHint(args.llmConfig, args.providerStatuses, args.hasImages)].filter(Boolean).join('\n\n'),
+    systemPrompt: [basePrompt, args.contextPrompt, sourceResult?.prompt, meddraContext, repull.block, ...(args.passiveRagBlocks ?? []), reasoningEffortHint(args.llmConfig, args.providerStatuses, args.hasImages)].filter(Boolean).join('\n\n'),
     ruleContextSnapshot: ruleContext,
+    repullHits: repull.hits,
   });
   const { meddraTopic, refersToEarlierLookup } = decideMeddraSource(args.text, args.currentMessages);
   const sourceRequest = (args.intent === 'question' || args.readOnlyRequest) && args.medicalTerms.medical;
   const needsMeddraContext = meddraTopic;
   const shouldRepull = args.intent !== 'casual' && args.targetCaseSnap.rawEmr.length > 8_000;
-  const loadRepull = async (): Promise<string> => {
-    if (!shouldRepull) return '';
+  const loadRepull = async (): Promise<{ block: string; hits: EmrSpanSearchHit[] }> => {
+    if (!shouldRepull) return { block: '', hits: [] };
     try {
       const repull = await repullEmrContextForChat({
         caseId: args.targetCaseSnap.id,
@@ -104,17 +107,17 @@ export function assembleChatPrompt(args: {
         primaryDept: args.targetCaseSnap.dept,
         referenceDate: args.targetCaseSnap.dateSort,
       });
-      return repull?.contextBlock ?? '';
+      return { block: repull?.contextBlock ?? '', hits: repull?.hits ?? [] };
     } catch {
-      return '';
+      return { block: '', hits: [] };
     }
   };
   if (!sourceRequest && !needsMeddraContext && !shouldRepull) return finish(null, '');
   if (!sourceRequest && !needsMeddraContext) {
     return (async () => {
-      const repullContext = await loadRepull();
+      const repull = await loadRepull();
       if (args.signal.aborted || !args.shouldContinue()) return null;
-      return finish(null, '', repullContext);
+      return finish(null, '', repull);
     })();
   }
   return (async () => {
@@ -131,8 +134,8 @@ export function assembleChatPrompt(args: {
           signal: args.signal,
         })
       : '';
-    const repullContext = await loadRepull();
+    const repull = await loadRepull();
     if (args.signal.aborted || !args.shouldContinue()) return null;
-    return finish(sourceResult, meddraContext, repullContext);
+    return finish(sourceResult, meddraContext, repull);
   })();
 }

@@ -57,7 +57,8 @@ describe('Review verification summary card and rule priority wiring', () => {
     expect(card).toHaveTextContent('공식 규칙: Conditional (평가곤란)');
     expect(card).toHaveTextContent('미충족 기준: 시간적 선후관계');
     expect(card).toHaveTextContent('발진 발현일을 확인했나요?');
-    expect(card).toHaveTextContent('[S0007] · 접힘');
+    expect(card).toHaveTextContent('[S0007]');
+    expect(card).toHaveTextContent('접힘');
 
     fireEvent.click(within(card).getByRole('button', { name: '평가표 등급으로 검토의견 동기화' }));
     expect(onApplyCausalityFix).toHaveBeenCalledWith('case_ui');

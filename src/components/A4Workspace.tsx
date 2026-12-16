@@ -1,11 +1,11 @@
 import { reviewOpenQuestions } from '../workspace/reviewSnapshot';
 import { EditQuestionsCard } from './EditQuestionsCard';
 import type { EditQuestionOption } from '../types/adr';
-import { appliedClarificationQuestionIds, clarificationQueue, normalizeClarificationQuestions, reconcileClarificationsForDocumentChange } from '../workspace/clarification';
+import { appliedClarificationQuestionIds, clarificationQueue, normalizeClarificationQuestions } from '../workspace/clarification';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { AdrCase, DocFont, DocStyle, FixSuggestion, ReportConfig, StyleRuleScope, UiSettings, WorkflowStep, WritingNote, WritingSettings } from '../types/adr';
-import { computeReviewHash, rebaseFixesForDetailEdit } from '../domain/adrUpdate';
+import { computeReviewHash } from '../domain/adrUpdate';
 import type { OpinionStylePreviewResult, StyleInvarianceCheck } from '../utils/opinionStyle';
 import type { RuleSuggestionCandidate, SuggestedRuleKind } from '../utils/ruleSuggestion';
 import { updatePatientInfoValue } from '../utils/patientInfo';
@@ -22,8 +22,7 @@ import { A4SuspectTable } from './a4/A4SuspectTable';
 import { A4ConcomTable } from './a4/A4ConcomTable';
 import { A4WorkStatus, type A4WorkStatusValue } from './a4/A4WorkStatus';
 import { EmrSourceDrawer } from './emr/EmrSourceDrawer';
-import { indexEmrLocal, saveEmrIndexLocal } from '../domain/emrIndex/index';
-import { indexEmrSafe } from '../services/tauri/emr';
+import { useA4DetailCommit } from '../workspace/useA4DetailCommit';
 
 export const DOC_FONT_STACKS: Record<DocFont, { label: string; stack: string }> = {
   gothic: { label: '고딕', stack: "'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" },
@@ -88,6 +87,11 @@ interface A4WorkspaceProps {
   onParsePatientInfo: () => void;
   onFetchLiveLiterature: () => void;
   onCopyText: (txt: string, msg: string) => void;
+  /** 원문 스팬 칩에서 원문 풀 드로어의 해당 스팬으로 점프한다. */
+  onOpenSpan?: (spanId: string) => void;
+  focusSpanId?: string | null;
+  focusSpanNonce?: number;
+  emrDocVersion?: number;
   /** 오른쪽 분석 패널에 같은 확인 질문이 보이면 본문 위 플로팅 카드를 낮게 줄인다. */
   /** 첨삭·리뷰·AI 작성이 진행 중일 때 A4 문서 위에 단계·시간·모델을 보여 준다. */
   workStatus?: A4WorkStatusValue;
@@ -136,6 +140,10 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   onParsePatientInfo,
   onFetchLiveLiterature,
   onCopyText,
+  onOpenSpan,
+  focusSpanId = null,
+  focusSpanNonce,
+  emrDocVersion,
   workStatus,
   uiSettings = DEFAULT_UI_SETTINGS,
 }) => {
@@ -156,6 +164,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const rubyContainerRef = useRef<HTMLDivElement | null>(null);
   const pendingCaretOffsetRef = useRef<number | null>(null);
   const editingDetailModeRef = useRef<'write' | 'proofread'>('write');
+  const { commitDisplayedDetail } = useA4DetailCommit({ curCase, curStep, editingDetailModeRef, onUpdateCase });
 
   useEffect(() => {
     const sheet = sheetRef.current;
@@ -308,52 +317,6 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
     setEditingDetailRaw(true);
   };
 
-  const commitDisplayedDetail = (text: string, pushUndo = false) => {
-    const isWriteEdit = editingDetailModeRef.current === 'write';
-    const existingRaw = curCase.rawEmr.trim();
-    const nextRaw = existingRaw ? curCase.rawEmr : curCase.detail.trim() ? curCase.detail : text;
-    const indexedDoc = !existingRaw && nextRaw.trim()
-      ? indexEmrLocal(nextRaw, curCase.id, { primaryDept: curCase.dept, referenceDate: curCase.dateSort })
-      : null;
-    if (indexedDoc) {
-      saveEmrIndexLocal(indexedDoc);
-      void indexEmrSafe(curCase.id, nextRaw, {
-        sourceId: indexedDoc.source.sourceId,
-        primaryDept: curCase.dept,
-        referenceDate: curCase.dateSort,
-      });
-    }
-    onUpdateCase((p) => {
-      if (isWriteEdit && p.originalDetail !== undefined) {
-        return {
-          ...p,
-          rawEmr: p.rawEmr.trim() ? p.rawEmr : p.detail.trim() ? p.detail : text,
-          ...(indexedDoc ? { emrSourceId: indexedDoc.source.sourceId, emrStats: indexedDoc.stats } : {}),
-          originalDetail: text,
-          detail: text,
-          customDetailEdited: true,
-          fixes: [],
-          editQuestionItems: reconcileClarificationsForDocumentChange(normalizeClarificationQuestions(p.editQuestionItems, p.editQuestions), p.originalDetail ?? p.detail, text).questions,
-          clarificationCoverage: undefined,
-          clarificationEnding: undefined,
-          pendingProposals: [],
-                reviewedHash: undefined,
-          aiCausalityNote: undefined,
-        };
-      }
-      return {
-        ...p,
-        rawEmr: p.rawEmr.trim() ? p.rawEmr : p.detail.trim() ? p.detail : text,
-        ...(indexedDoc ? { emrSourceId: indexedDoc.source.sourceId, emrStats: indexedDoc.stats } : {}),
-        detail: text,
-        customDetailEdited: true,
-        fixes: rebaseFixesForDetailEdit(p.detail, text, p.fixes),
-        editQuestionItems: reconcileClarificationsForDocumentChange(normalizeClarificationQuestions(p.editQuestionItems, p.editQuestions), p.detail, text).questions,
-        clarificationCoverage: undefined,
-        clarificationEnding: undefined,
-      };
-    }, pushUndo);
-  };
   const rubyMode = curStep >= 2 && showRuby && visibleFixes.length > 0 && !editingDetailRaw;
 
   useLayoutEffect(() => {
@@ -730,7 +693,11 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         primaryDept={curCase.dept}
         referenceDate={curCase.dateSort}
         initialOpen={false}
+        focusSpanId={focusSpanId}
+        focusSpanNonce={focusSpanNonce}
+        refreshKey={emrDocVersion}
         onJumpToSpan={(span) => {
+          if (rubyMode || !curCase.rawEmr.trim() || curCase.rawEmr !== displayedDetail) return;
           detailRef.current?.focus({ preventScroll: true });
           focusDetailAtOffset(span.charStart);
         }}
@@ -850,7 +817,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
 
         {/* 2. 이상반응 */}
         {reportConfig.sections.adr && (
-          <A4AdrTable curCase={curCase} onUpdateCase={onUpdateCase} pairEvals={pairEvals || []} expandedAdrEval={expandedAdrEval} setExpandedAdrEval={setExpandedAdrEval} />
+          <A4AdrTable curCase={curCase} onUpdateCase={onUpdateCase} pairEvals={pairEvals || []} expandedAdrEval={expandedAdrEval} setExpandedAdrEval={setExpandedAdrEval} onOpenSpan={onOpenSpan} />
         )}
 
         {/* 3. 상세내용 */}
@@ -1096,11 +1063,11 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
 
         {/* 5. 의심의약품 */}
         {reportConfig.sections.suspect && (
-          <A4SuspectTable curCase={curCase} onUpdateCase={onUpdateCase} />
+          <A4SuspectTable curCase={curCase} onUpdateCase={onUpdateCase} onOpenSpan={onOpenSpan} />
         )}
 
         {reportConfig.sections.concom && (
-          <A4ConcomTable curCase={curCase} onUpdateCase={onUpdateCase} />
+          <A4ConcomTable curCase={curCase} onUpdateCase={onUpdateCase} onOpenSpan={onOpenSpan} />
         )}
 
         {/* 7. 참고 문헌 */}

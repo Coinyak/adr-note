@@ -6,15 +6,17 @@ import { isEndBeforeStart, isPlaceholderText, isValidDrugDate, isYearlessPartial
 import { shortNaranjoScore, shortWhoLabel } from '../../domain/evalChecklist';
 import { NaranjoItemList, PairEvalGrid } from '../PairEvalDetail';
 import { WrappedCellInput, WrappedCellSelect } from './A4Inputs';
+import { SpanEvidenceChip } from '../emr/SpanEvidenceChip';
 interface A4AdrTableProps {
   curCase: AdrCase;
   onUpdateCase: (updater: (prev: AdrCase) => AdrCase, pushUndo?: boolean) => void;
   pairEvals: NonNullable<AdrCase['evalSummary']['pairEvals']>;
   expandedAdrEval: number | null;
   setExpandedAdrEval: (id: number | null) => void;
+  onOpenSpan?: (spanId: string) => void;
 }
 
-export const A4AdrTable: React.FC<A4AdrTableProps> = ({ curCase, onUpdateCase, pairEvals, expandedAdrEval, setExpandedAdrEval }) => (
+export const A4AdrTable: React.FC<A4AdrTableProps> = ({ curCase, onUpdateCase, pairEvals, expandedAdrEval, setExpandedAdrEval, onOpenSpan }) => (
           <div className="a4-sec a4-sec-kaers" data-asec="adr">
             <div className="a4-sec-head">
               <div className="a4-sec-title">2. 이상반응</div>
@@ -93,6 +95,13 @@ export const A4AdrTable: React.FC<A4AdrTableProps> = ({ curCase, onUpdateCase, p
                         )}
                         {r.timeNote && (
                           <div style={{ fontSize: 10, color: 'var(--ink-muted)' }}>{r.timeNote}</div>
+                        )}
+                        {r.evidenceSpans && r.evidenceSpans.length > 0 && (
+                          <div className="span-evidence-list" style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 3 }}>
+                            {r.evidenceSpans.map((ref, refIdx) => (
+                              <SpanEvidenceChip key={`${ref.spanId}-${refIdx}`} spanId={ref.spanId} quote={ref.quote} onClick={onOpenSpan} />
+                            ))}
+                          </div>
                         )}
                         {rowPairEval && (
                           <button

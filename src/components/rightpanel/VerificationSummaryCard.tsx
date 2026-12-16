@@ -1,15 +1,17 @@
 import React from 'react';
 
 import type { EmrSpanSearchHit } from '../../types/emrIndex';
-import { POOL_LABELS, formatSpanId } from '../../domain/emrIndex/index';
+import { formatSpanId } from '../../domain/emrIndex/index';
 import type { ReviewVerificationSummary } from '../../workspace/ai/reviewVerification';
+import { EmrRepullHitList } from '../emr/EmrRepullHitList';
 
 const POOL_ORDER: Record<string, number> = { flagged: 0, folded: 1, active: 2 };
 
 export interface VerificationSummaryCardProps {
   summary: ReviewVerificationSummary | null;
   onApplyCausalityFix?: (caseId: string) => void;
-  onPromoteSpan?: (hit: EmrSpanSearchHit) => void;
+  onPromoteSpan?: (hit: EmrSpanSearchHit) => void | Promise<void>;
+  onOpenSpan?: (spanId: string) => void;
 }
 
 /** 장문·단문 리뷰 모두의 V1~V6 검증 결과·비교 카드·확인 질문·Re-pull 스팬을 보여 준다. */
@@ -17,6 +19,7 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
   summary,
   onApplyCausalityFix,
   onPromoteSpan,
+  onOpenSpan,
 }) => {
   if (!summary) return null;
   const { violations, comparisonCards, questions, repullHits, blockedRowKeys, causalityConflicts } = summary;
@@ -121,24 +124,7 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
       {sortedHits.length > 0 && (
         <details className="rule-status-details" open={sortedHits.some((hit) => hit.pool !== 'active')}>
           <summary>온디맨드 원문 재조회 {sortedHits.length}건</summary>
-          <ul>
-            {sortedHits.map((hit) => (
-              <li key={`${hit.span.sourceId}-${hit.span.spanId}`}>
-                <span>{formatSpanId(hit.span.spanId)} · {POOL_LABELS[hit.pool]}</span>
-                {' '}{hit.snippet}
-                {hit.pool !== 'active' && onPromoteSpan && (
-                  <button
-                    type="button"
-                    className="btn-xs"
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => onPromoteSpan(hit)}
-                  >
-                    보고서에 편입
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
+          <EmrRepullHitList hits={sortedHits} onOpenSpan={onOpenSpan} onPromoteSpan={onPromoteSpan} />
         </details>
       )}
     </section>
