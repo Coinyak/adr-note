@@ -110,9 +110,25 @@ function whoGradeKey(value: string): string | null {
 
 export interface CausalityGuardFacts {
   temporalOk?: boolean | null;
+  temporalState?: import('../services/tauri/clinical').TemporalEvidenceState;
   dechallengeImproved?: boolean | null;
   concomCanExplain?: boolean | null;
   nonDrugExplain?: boolean | null;
+}
+
+function temporalGuardReason(facts: CausalityGuardFacts): string {
+  switch (facts.temporalState) {
+    case 'plausible_window_only':
+      return '시간적 선후관계 미확인(발현일 미기재·투약 후 경과 창만 확인)';
+    case 'missing_supplementable':
+      return '시간적 선후관계 미확인(발현일·투약일 보완 가능)';
+    case 'missing_unverifiable':
+      return '시간적 선후관계 미확인(기록 부족)';
+    case 'contradictory':
+      return '시간적 선후관계 모순';
+    default:
+      return '시간적 선후관계 미확인';
+  }
 }
 
 export interface AiCausalityUpgradeDecision {
@@ -139,20 +155,23 @@ export function assessAiCausalityUpgrade(
   const localRank = WHO_GRADE_RANK[localGrade];
   const aiRank = WHO_GRADE_RANK[aiGrade];
   if (localRank >= WHO_GRADE_RANK.Probable) return { blocked: false };
-  if (localGrade === 'Unassessable' && facts.temporalOk !== true) {
-    if (aiRank < WHO_GRADE_RANK.Possible) return { blocked: false };
+  // 시간 근거가 Conditional/Unassessable인데 AI가 더 높은 등급을 제시하면
+  // 공식 규칙의 미충족 기준을 사유로 남기고 규칙 등급을 유지한다.
+  if ((localGrade === 'Unassessable' || localGrade === 'Conditional') && facts.temporalOk !== true) {
+    if (aiRank <= localRank) return { blocked: false };
+    const reason = temporalGuardReason(facts);
     return {
       blocked: true,
       localGrade,
       aiGrade,
-      reason: '시간적 선후관계 미확인',
-      message: `AI가 제시한 ${aiGrade} 등급은 로컬 규칙의 ${localGrade} 판정과 근거가 맞지 않습니다(시간적 선후관계 미확인). 규칙 등급을 유지했습니다.`,
+      reason,
+      message: `AI가 제시한 ${aiGrade} 등급은 로컬 규칙의 ${localGrade} 판정과 근거가 맞지 않습니다(${reason}). 규칙 등급을 유지했습니다.`,
     };
   }
   if (aiRank < WHO_GRADE_RANK.Probable) return { blocked: false };
 
   const reasons: string[] = [];
-  if (facts.temporalOk !== true) reasons.push('시간적 선후관계 미확인');
+  if (facts.temporalOk !== true) reasons.push(temporalGuardReason(facts));
   if (facts.dechallengeImproved === false) reasons.push('중단 후 호전 없음');
   else if (facts.dechallengeImproved !== true) reasons.push('중단 후 호전 여부 미상');
   if (facts.concomCanExplain === true) reasons.push('병용약으로 설명 가능');

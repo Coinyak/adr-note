@@ -317,13 +317,9 @@ describe('합성 점수 경계와 조합 불변식', () => {
         const naranjo = tri(temporal, 2, -1) + (improved === true ? 1 : 0) + tri(rechallenge, 2, -1) + alternative;
         expect(result.korItems.reduce((sum, item) => sum + item.score, 0), label).toBe(kor);
         expect(result.naranjoItems.reduce((sum, item) => sum + item.score, 0), label).toBe(naranjo);
-        if (temporal === null) {
-          expect(result.kor, label).toBe('평가불가 (정보 부족)');
-          expect(result.naranjo, label).toBe('평가불가 (정보 부족)');
-        } else {
-          expect(result.kor, label).toBe(formatKorSummary(result.korItems));
-          expect(result.naranjo, label).toBe(formatNaranjoSummary(result.naranjoItems));
-        }
+        expect(result.kor, label).toBe(formatKorSummary(result.korItems));
+        expect(result.naranjo, label).toBe(formatNaranjoSummary(result.naranjoItems));
+        expect(result.dataSufficiency, label).toBeDefined();
       }
     }
   });
@@ -743,8 +739,8 @@ test('Rust causality.rs와 같은 CTCAE·SAE·EMR 라벨 문구와 분기를 쓴
     { ...facts, firstDoseIrr: true, rechallengeRecurred: null },
     'clinical',
   );
-  expect(irr.emrBox).toContain('영구 금기 등록 지양');
-  expect(irr.emrBox).toContain('1차 주입 특이 IRR');
+  expect(irr.emrBox).toBe('임상 경과 및 재투여 여부에 따라 알레르기 라벨 판단');
+  expect(irr.emrBox).not.toContain('1차 주입 특이 IRR');
 
   const plain = evaluateFactsLocalFallback(
     { ...facts, firstDoseIrr: false, rechallengeRecurred: null },

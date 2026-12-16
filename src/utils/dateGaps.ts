@@ -116,7 +116,7 @@ type DateIssue =
   | { kind: 'gap'; rowKind: DateRowKind; index: number; field: DateField; rowKey: string; value: string }
   | { kind: 'partial_year'; rowKind: DateRowKind; index: number; field: DateField; rowKey: string; value: string }
   | { kind: 'future'; rowKind: DateRowKind; index: number; field: DateField; rowKey: string; value: string }
-  | { kind: 'order'; suspectIndex: number; adrIndex: number; suspectStart: string; adrStart: string }
+  | { kind: 'order'; drugKind: 'suspect' | 'concom'; suspectIndex: number; adrIndex: number; suspectStart: string; adrStart: string }
   | { kind: 'death_sae'; adrIndex: number; term: string; sae: string };
 
 function validSuspectRows(c: AdrCase): Array<{ row: SuspectRow; index: number }> {
@@ -168,19 +168,25 @@ function collectDateIssues(c: AdrCase, todayIso: string): DateIssue[] {
   for (const { row, index } of suspects) inspect('suspect', row, index);
   for (const { row, index } of adrs) inspect('adr', row, index);
 
-  if (suspects.length === 1 && adrs.length === 1) {
-    const suspect = suspects[0];
-    const adr = adrs[0];
-    const suspectStart = suspect.row.startDate.trim();
-    const adrStart = adr.row.startDate.trim();
-    if (
-      !isDateValueEmpty(suspectStart) &&
-      !isDateValueEmpty(adrStart) &&
-      isValidDrugDate(suspectStart) &&
-      isValidDrugDate(adrStart) &&
-      isEndBeforeStart(suspectStart, adrStart)
-    ) {
-      issues.push({ kind: 'order', suspectIndex: suspect.index, adrIndex: adr.index, suspectStart, adrStart });
+  // 단일 쌍뿐 아니라 모든 의심약·병용약 × 이상반응 조합의 시간 역전을 검사한다.
+  const concoms = (c.concomRows ?? [])
+    .map((row, index) => ({ row, index }))
+    .filter(({ row }) => !isPlaceholderText(row.drug) && !!row.drug.trim());
+  for (const adr of adrs) {
+    const adrStart = String(adr.row.startDate ?? '').trim();
+    if (isDateValueEmpty(adrStart) || !isValidDrugDate(adrStart)) continue;
+    for (const drug of [...suspects.map((item) => ({ ...item, drugKind: 'suspect' as const })), ...concoms.map((item) => ({ ...item, drugKind: 'concom' as const }))]) {
+      const suspectStart = String(drug.row.startDate ?? '').trim();
+      if (isDateValueEmpty(suspectStart) || !isValidDrugDate(suspectStart)) continue;
+      if (!isEndBeforeStart(suspectStart, adrStart)) continue;
+      issues.push({
+        kind: 'order',
+        drugKind: drug.drugKind,
+        suspectIndex: drug.index,
+        adrIndex: adr.index,
+        suspectStart,
+        adrStart,
+      });
     }
   }
 
@@ -294,17 +300,20 @@ export function deriveDateGapQuestions(c: AdrCase, todayIso: string = getTodayIs
     }
 
     if (issue.kind === 'order') {
-      const suspect = c.suspectRows[issue.suspectIndex];
+      const isConcom = issue.drugKind === 'concom';
+      const drugRow = isConcom ? c.concomRows[issue.suspectIndex] : c.suspectRows[issue.suspectIndex];
       const adr = c.adrRows[issue.adrIndex];
-      const suspectName = suspect.drug.trim();
+      const suspectName = drugRow.drug.trim();
       const adrName = adr.term.trim();
+      const drugLabel = isConcom ? '병용약' : '의심약';
+      const drugKey = rowKey(isConcom ? 'suspect' : 'suspect', issue.suspectIndex, suspectName);
       return {
         id: '',
-        question: `의심약 ${suspectName}의 투여 시작일(${issue.suspectStart})이 이상반응 ${adrName}의 발현일(${issue.adrStart})보다 늦습니다. 원문 기록을 확인해 주세요.`,
-        reason: '의심약 투여 시작일이 이상반응 발현일보다 뒤로 기록되어 있습니다.',
+        question: `${drugLabel} ${suspectName}의 ${isConcom ? '투여' : '투여'} 시작일(${issue.suspectStart})이 이상반응 ${adrName}의 발현일(${issue.adrStart})보다 늦습니다. 원문 기록을 확인해 주세요.`,
+        reason: `${drugLabel} 투여 시작일이 이상반응 발현일보다 뒤로 기록되어 있습니다.`,
         whyItMatters: '인과성 판단의 시간적 선후관계에 영향을 줍니다.',
         options: [
-          { label: '의심약 시작일 수정', value: '의심약 시작일 수정', focusTargetAriaLabel: `의심약 시작일 ${issue.suspectIndex + 1}` },
+          { label: `${drugLabel} 시작일 수정`, value: `${drugLabel} 시작일 수정`, focusTargetAriaLabel: `${drugLabel} 시작일 ${issue.suspectIndex + 1}` },
           { label: '이상반응 발현일 수정', value: '이상반응 발현일 수정', focusTargetAriaLabel: `이상반응 발현일 ${issue.adrIndex + 1}` },
           { label: '원문 기록 그대로', value: '원문 기록 그대로' },
         ],
@@ -315,9 +324,9 @@ export function deriveDateGapQuestions(c: AdrCase, todayIso: string = getTodayIs
         impact: 'safety',
         targetDrug: suspectName,
         targetAdr: adrName,
-        targetRowKind: 'suspect',
-        targetRowKey: rowKey('suspect', issue.suspectIndex, suspectName),
-        key: `date-order:${rowKey('suspect', issue.suspectIndex, suspectName)}:${rowKey('adr', issue.adrIndex, adrName)}:${issue.suspectStart}:${issue.adrStart}`,
+        targetRowKind: isConcom ? 'concom' : 'suspect',
+        targetRowKey: drugKey,
+        key: `date-order:${drugKey}:${rowKey('adr', issue.adrIndex, adrName)}:${issue.suspectStart}:${issue.adrStart}`,
         derived: true,
       };
     }
@@ -374,9 +383,9 @@ export function collectDateGapWarnings(c: AdrCase, todayIso: string = getTodayIs
       return `${label} ${fieldLabel(issue.rowKind, issue.field)}(${issue.value})가 기준일(${todayIso})보다 뒤입니다.`;
     }
     if (issue.kind === 'order') {
-      const suspect = c.suspectRows[issue.suspectIndex];
+      const drugRow = issue.drugKind === 'concom' ? c.concomRows[issue.suspectIndex] : c.suspectRows[issue.suspectIndex];
       const adr = c.adrRows[issue.adrIndex];
-      return `의심약 ${suspect.drug.trim()}의 투여 시작일이 이상반응 ${adr.term.trim()}의 발현일보다 늦습니다.`;
+      return `${issue.drugKind === 'concom' ? '병용약' : '의심약'} ${drugRow.drug.trim()}의 투여 시작일이 이상반응 ${adr.term.trim()}의 발현일보다 늦습니다.`;
     }
     return `${issue.term}의 결과가 치명적(사망)이지만 중대성이 사망으로 표시되지 않았습니다.`;
   });
