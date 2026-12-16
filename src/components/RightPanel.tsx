@@ -81,7 +81,7 @@ const ConfirmProposalCard: React.FC<{
         <div className="fix-btns">
           {!applied ? (
             <>
-              <button type="button" className="fix-sugg" onClick={() => onApplyProposal(proposal.id)}>정리본 적용</button>
+              <button type="button" className="fix-sugg" onMouseDown={(event) => event.preventDefault()} onClick={() => onApplyProposal(proposal.id)}>정리본 적용</button>
               <button type="button" className="btn-xs" onClick={() => onRejectProposal(proposal.id)}>거부</button>
             </>
           ) : (

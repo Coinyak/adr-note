@@ -2,6 +2,9 @@ use super::super::{
     is_ollama_cloud_tag, is_ollama_embedding_model, is_ollama_vision_model, LlmChatMessage,
     LlmConfig, ProviderKind, ProviderStatus,
 };
+#[path = "context_budget.rs"]
+mod context_budget;
+pub(super) use context_budget::ollama_local_options;
 
 const MAX_HISTORY_MESSAGES: usize = 40;
 
@@ -141,36 +144,6 @@ pub(super) fn gemini_thinking_config(model: &str, effort: &str) -> Option<serde_
         return Some(serde_json::json!({ "thinkingBudget": budget, "includeThoughts": false }));
     }
     None
-}
-
-/// 로컬 Ollama(로컬 가중치) 요청에 적용할 `options`를 만든다.
-///
-/// Ollama 기본 컨텍스트(4K)는 한국어 첨삭·리뷰 프롬프트를 잘라낼 수 있으므로
-/// 앱 자체 상한 없이 입력 길이에 맞춰 4K 단위로 키우며, 최소 16K를 지정한다.
-/// 서버 측 대형 컨텍스트를 쓰는 Ollama Cloud와 `*:cloud`·`*-cloud` 모델에는
-/// 아무 값도 보내지 않는다.
-pub(super) fn ollama_local_options(
-    provider: &ProviderKind,
-    model: &str,
-    prompt_chars: usize,
-) -> Option<serde_json::Value> {
-    if *provider != ProviderKind::OllamaLocal {
-        return None;
-    }
-    let normalized = model.trim().to_ascii_lowercase();
-    if normalized.ends_with(":cloud") || normalized.ends_with("-cloud") {
-        return None;
-    }
-    const MIN_CTX: usize = 16_384;
-    const CTX_STEP: usize = 4_096;
-    const OUTPUT_RESERVE_TOKENS: usize = 4_096;
-    // Gemma·Qwen 계열 토크나이저에서 한국어·영문 혼합 임상 문장은 대략 1.5~2자당
-    // 1토큰이다. 잘림을 막기 위해 0.625토큰/자(5/8)로 보수적으로 추정한다.
-    let estimated_tokens = prompt_chars.saturating_mul(5) / 8;
-    let required = estimated_tokens.saturating_add(OUTPUT_RESERVE_TOKENS);
-    let rounded = required.max(MIN_CTX).div_ceil(CTX_STEP) * CTX_STEP;
-    let num_ctx = rounded;
-    Some(serde_json::json!({ "num_ctx": num_ctx }))
 }
 
 /// `output_config.effort`를 지원하는 Claude 모델 접두사.

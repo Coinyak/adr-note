@@ -11,6 +11,8 @@ export type MascotWork = {
   lines?: string[];
   stage?: AiStage;
   hasImages?: boolean;
+  /** A4 문서의 `AI 작성` 요청임을 표시해 이전 채팅 실패 배지를 물려받지 않게 한다. */
+  origin?: 'a4_writing';
 } & ({ threadId: string; caseId?: string } | { caseId: string });
 
 export type PendingMascotWork = MascotWork & {
@@ -32,6 +34,7 @@ export interface CompletedMascotWork {
   status: MascotWorkStatus;
   threadId?: string;
   caseId?: string;
+  origin?: 'a4_writing';
 }
 
 interface UseMascotWorkStateOptions {
@@ -104,6 +107,7 @@ export function useMascotWorkState({
         status,
         ...('threadId' in work && work.threadId ? { threadId: work.threadId } : {}),
         ...(work.caseId ? { caseId: work.caseId } : {}),
+        ...(work.origin ? { origin: work.origin } : {}),
       },
     }));
   };

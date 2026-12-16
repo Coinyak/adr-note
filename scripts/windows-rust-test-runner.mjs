@@ -46,7 +46,21 @@ try {
           !path.basename(directory).startsWith('adr-rust-test-') || fs.realpathSync(directory) !== directory) {
         throw new Error('Temporary directory is outside the expected location');
       }
-      fs.rmSync(directory, { recursive: true, force: true });
+      // Windows 백신·인덱서가 방금 종료한 테스트 실행 파일을 잠시 잠글 수 있으므로
+      // 정리 실패는 짧게 재시도하고, 그래도 남으면 경로를 출력한다.
+      const sleepBuffer = new Int32Array(new SharedArrayBuffer(4));
+      let removed = false;
+      let lastError;
+      for (let attempt = 0; attempt < 20 && !removed; attempt += 1) {
+        try {
+          fs.rmSync(directory, { recursive: true, force: true });
+          removed = true;
+        } catch (error) {
+          lastError = error;
+          Atomics.wait(sleepBuffer, 0, 0, 100);
+        }
+      }
+      if (!removed) throw lastError;
     }
     catch (error) { console.error(`Could not remove Rust test directory ${directory}: ${error.message}`); process.exitCode = 1; }
   } else if (directory) {

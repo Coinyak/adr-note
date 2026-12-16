@@ -9,7 +9,7 @@ mod request;
 mod stream_progress;
 
 pub use discovery::{detect_providers, detect_providers_with_options, login_codex};
-pub use request::send_llm_chat;
+pub use request::{send_llm_chat, send_llm_chat_with_session};
 #[cfg(test)]
 use discovery::filter_openai_models;
 #[cfg(test)]
@@ -175,6 +175,9 @@ pub struct LlmChatRequest {
     pub allow_cloud_images: bool,
     #[serde(default)]
     pub inject_stream_review_brief: Option<bool>,
+    /// 케이스 단위 메모리 가명 토큰 세션 키(다중 패스·채팅 토큰 일관성).
+    #[serde(default)]
+    pub case_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -253,106 +256,11 @@ pub fn build_cli_args_with_options(
     }
 }
 
-pub(super) fn build_antigravity_args(
-    model: &str,
-    reasoning_effort: &str,
-    allow_workspace_image_read: bool,
-) -> Vec<String> {
-    build_antigravity_args_with_available(model, reasoning_effort, allow_workspace_image_read, &[])
-}
-
-pub(super) fn build_antigravity_args_with_available(
-    model: &str,
-    reasoning_effort: &str,
-    allow_workspace_image_read: bool,
-    available_models: &[String],
-) -> Vec<String> {
-    let raw_model = model.trim();
-    let effort = reasoning_effort.trim();
-    // 모델 ID에 추론 티어 접미사가 있으면 `--effort` 대신 접미사를 단계별 강도로 바꾼다.
-    // 그래야 사용자가 고른 모델과 무관하게 쓰기·첨삭의 빠른 추론 설정이 실제로 적용된다.
-    let m = antigravity_tier_model(raw_model, effort, available_models);
-    let settings = if allow_workspace_image_read {
-        ANTIGRAVITY_IMAGE_LOCKDOWN_SETTINGS
-    } else {
-        ANTIGRAVITY_LOCKDOWN_SETTINGS
-    };
-    let mut args = vec![
-        "--input-format".into(),
-        "stream-json".into(),
-        "--output-format".into(),
-        "stream-json".into(),
-        "--disable-slash-commands".into(),
-        "--sandbox".into(),
-    ];
-    if allow_workspace_image_read {
-        args.push("--mode".into());
-        args.push("accept-edits".into());
-    }
-    args.push("--settings".into());
-    args.push(settings.into());
-    if !m.is_empty() {
-        args.push("--model".into());
-        args.push(m.clone());
-    }
-    if !antigravity_model_has_effort_suffix(raw_model)
-        && matches!(effort, "low" | "medium" | "high")
-    {
-        args.push("--effort".into());
-        args.push(effort.into());
-    }
-    args
-}
-
-/// 접미사가 있는 Antigravity 모델 ID를 요청된 추론 강도에 맞춰 바꾼다.
-/// `available_models`에 대상 티어 모델이 없으면 원본 모델을 유지한다.
-/// 모든 모델 패밀리에 `-medium` 같은 티어가 있는 것은 아니므로,
-/// 존재하지 않는 모델명으로 CLI를 호출해 실패하는 일을 막는다.
-pub(super) fn antigravity_tier_model(
-    model: &str,
-    effort: &str,
-    available_models: &[String],
-) -> String {
-    let m = model.trim();
-    let Some(suffix) = antigravity_effort_suffix(m) else {
-        return m.to_string();
-    };
-    let requested = match effort.trim() {
-        effort @ ("low" | "medium" | "high") => effort,
-        _ => return m.to_string(),
-    };
-    if suffix.trim_start_matches('-') == requested {
-        return m.to_string();
-    }
-    let candidate = format!("{}-{requested}", &m[..m.len() - suffix.len()]);
-    let candidate_available = !available_models.is_empty()
-        && available_models
-            .iter()
-            .any(|item| item.trim().eq_ignore_ascii_case(&candidate));
-    if candidate_available {
-        candidate
-    } else {
-        m.to_string()
-    }
-}
-
-pub(super) fn antigravity_effort_suffix(model: &str) -> Option<&'static str> {
-    let lower = model.trim().to_ascii_lowercase();
-    ["-low", "-medium", "-high", "-xhigh", "-max"]
-        .into_iter()
-        .find(|suffix| lower.ends_with(suffix))
-}
-
-const ANTIGRAVITY_LOCKDOWN_SETTINGS: &str = r#"{"toolPermission":"request-review","enableTerminalSandbox":true,"permissions":{"deny":["read_file(*)","write_file(*)","view_file(*)","list_dir(*)","find_by_name(*)","grep_search(*)","write_to_file(*)","replace_file_content(*)","multi_replace_file_content(*)","sed_file(*)","notebook_edit(*)","notebook_execution(*)","command(*)","run_command(*)","send_command_input(*)","mcp(*)","call_mcp_tool(*)","list_resources(*)","read_resource(*)","read_url(*)","execute_url(*)","read_url_content(*)","open_browser_url(*)","read_browser_page(*)","search_web(*)","web_search(*)","google_search(*)","web_fetch(*)","fetch_url(*)","browser(*)","invoke_subagent(*)","define_subagent(*)","run_workflow(*)","schedule(*)","generate_image(*)"]}}"#;
-
-pub(super) const ANTIGRAVITY_IMAGE_LOCKDOWN_SETTINGS: &str = r#"{"toolPermission":"request-review","enableTerminalSandbox":true,"allowNonWorkspaceAccess":false,"permissions":{"deny":["write_file(*)","view_file(*)","list_dir(*)","find_by_name(*)","grep_search(*)","write_to_file(*)","replace_file_content(*)","multi_replace_file_content(*)","sed_file(*)","notebook_edit(*)","notebook_execution(*)","command(*)","run_command(*)","send_command_input(*)","mcp(*)","call_mcp_tool(*)","list_resources(*)","read_resource(*)","read_url(*)","execute_url(*)","read_url_content(*)","open_browser_url(*)","read_browser_page(*)","search_web(*)","web_search(*)","google_search(*)","web_fetch(*)","fetch_url(*)","browser(*)","invoke_subagent(*)","define_subagent(*)","run_workflow(*)","schedule(*)","generate_image(*)"]}}"#;
-
-fn antigravity_model_has_effort_suffix(model: &str) -> bool {
-    let lower = model.trim().to_ascii_lowercase();
-    ["-low", "-medium", "-high", "-xhigh", "-max"]
-        .iter()
-        .any(|suffix| lower.ends_with(suffix))
-}
+mod antigravity_args;
+pub(crate) use antigravity_args::{
+    antigravity_effort_suffix, antigravity_tier_model, build_antigravity_args,
+    build_antigravity_args_with_available,
+};
 
 fn is_loopback_url(parsed: &url::Url) -> bool {
     match parsed.host() {
@@ -676,8 +584,12 @@ mod tests {
         assert_eq!(args.last().map(String::as_str), Some("-"));
         assert!(!args.iter().any(|arg| arg == &prompt));
         let (_, mut native_args) = build_cli_args(&ProviderKind::ClaudeCli, &prompt).unwrap();
-        assert!(!prepare_cli_stdin(&ProviderKind::ClaudeCli, &mut native_args, true, false));
-        assert_eq!(native_args.last(), Some(&prompt));
+        assert!(prepare_cli_stdin(&ProviderKind::ClaudeCli, &mut native_args, true, false));
+        assert!(!native_args.iter().any(|arg| arg == &prompt));
+        assert!(!native_args.iter().any(|arg| arg == "--"));
+        let (_, mut gemini_args) = build_cli_args(&ProviderKind::GeminiCli, &prompt).unwrap();
+        assert!(prepare_cli_stdin(&ProviderKind::GeminiCli, &mut gemini_args, true, false));
+        assert!(!gemini_args.iter().any(|arg| arg == &prompt));
     }
 
     #[test]
@@ -925,6 +837,7 @@ mod tests {
             proofread: false,
             allow_cloud_images: false,
             inject_stream_review_brief: None,
+            case_id: None,
         };
         let err = rt.block_on(send_llm_chat(req, None)).unwrap_err();
         assert!(err.contains("이미지"));
@@ -957,6 +870,7 @@ mod tests {
             proofread: false,
             allow_cloud_images: false,
             inject_stream_review_brief: None,
+            case_id: None,
         };
         let agy_err = rt.block_on(send_llm_chat(agy_blocked, None)).unwrap_err();
         assert!(agy_err.contains("확인 창"));
@@ -965,7 +879,7 @@ mod tests {
     #[test]
     fn antigravity_image_lockdown_settings_and_temp_images_stay_isolated() {
         let parsed: serde_json::Value =
-            serde_json::from_str(ANTIGRAVITY_IMAGE_LOCKDOWN_SETTINGS).expect("valid JSON settings");
+            serde_json::from_str(antigravity_args::ANTIGRAVITY_IMAGE_LOCKDOWN_SETTINGS).expect("valid JSON settings");
         assert_eq!(parsed["toolPermission"], "request-review");
         assert_eq!(parsed["enableTerminalSandbox"], true);
         assert_eq!(parsed["allowNonWorkspaceAccess"], false);

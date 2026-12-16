@@ -111,6 +111,7 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
   const startCancellationSerialRef = useRef(cancellationSerial);
   const previousContextRef = useRef(contextKey);
   const lastActivityRef = useRef<MascotActivity | undefined>(activity);
+  const activityOriginRef = useRef<CompletedMascotWork['origin']>(undefined);
   const startLabelRef = useRef<string>('');
   const lastTerminalStageRef = useRef<'취소' | '실패' | null>(null);
   const hydratedWorkIdRef = useRef<string | null>(null);
@@ -134,6 +135,7 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
     const restored = buildRestoredFlow(work, latestMessage, () => nextIdRef.current++);
     hydratedWorkIdRef.current = work.workId;
     lastActivityRef.current = work.activity;
+    activityOriginRef.current = work.origin;
     lastTerminalStageRef.current = restored.terminalStage;
     setEntries(restored.entries);
     setCompletion(restored.completion);
@@ -195,8 +197,10 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
       const cancelled =
         completedCancelled ||
         (cancelledActivity === previous && cancellationSerial > startCancellationSerialRef.current);
+      const isA4Writing = completedWork?.origin === 'a4_writing' || activityOriginRef.current === 'a4_writing';
       const failed =
-        (previous === 'review' && Boolean(errorMessage?.trim())) || isFailedMessage(latestMessage);
+        (previous === 'review' && Boolean(errorMessage?.trim())) ||
+        (!isA4Writing && isFailedMessage(latestMessage));
       const trailingFresh = newMessagesSince(previousLinesRef.current, activityLines || []);
       previousLinesRef.current = activityLines || [];
       setEntries((current) => {
@@ -290,9 +294,11 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
 
   useEffect(() => {
     const reviewFailed = lastActivityRef.current === 'review' && Boolean(errorMessage?.trim());
+    const isA4Writing = completedWork?.origin === 'a4_writing' || activityOriginRef.current === 'a4_writing';
+    const chatRequestFailed = !isA4Writing && isFailedMessage(latestMessage);
     if (
       activity ||
-      (!reviewFailed && !isFailedMessage(latestMessage)) ||
+      (!reviewFailed && !chatRequestFailed) ||
       lastTerminalStageRef.current === '실패'
     ) return;
     lastTerminalStageRef.current = '실패';
@@ -312,7 +318,7 @@ export const LiveReviewFlow: React.FC<LiveReviewFlowProps> = ({
       return [...settled, entry].slice(-MAX_LOG_ENTRIES);
     });
     setExpanded(true);
-  }, [activity, errorMessage, latestMessage]);
+  }, [activity, completedWork, errorMessage, latestMessage]);
 
   useEffect(() => {
     if (!expanded) return;

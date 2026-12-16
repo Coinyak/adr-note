@@ -140,9 +140,15 @@ export function reconcileClarificationsForDocumentChange(items: EditQuestionItem
   const old = sentences(before), current = sentences(after);
   // Compare only sentence-ending punctuation as cosmetic; retain clinical punctuation inside sentences.
   const cosmetic = (s: string) => clean(s).replace(/[.!?。]+$/g, '').trim();
-  const changed = [...old.filter(s => !current.some(t => cosmetic(s) === cosmetic(t))), ...current.filter(s => !old.some(t => cosmetic(s) === cosmetic(t)))];
+  const oldKeys = new Set(old.map(cosmetic));
+  const currentKeys = new Set(current.map(cosmetic));
+  const changed = [
+    ...old.filter((s) => !currentKeys.has(cosmetic(s))),
+    ...current.filter((s) => !oldKeys.has(cosmetic(s))),
+  ];
   if (!changed.length) return { questions: items, staleFacts: false, staleEvaluation: false, needsReview: false };
-  const added = current.filter(s => !old.some(t => cosmetic(s) === cosmetic(t)));
+  const changedKeys = new Set(changed);
+  const added = current.filter((s) => !oldKeys.has(cosmetic(s)));
   const datePattern = /\d{1,4}\s*[-./년월일]|\d+\s*(?:일|주|개월|년)\s*(?:전|뒤|후|째)/;
   let needsReview = false, affected = false;
   const questions = items.map(q => {
@@ -152,7 +158,7 @@ export function reconcileClarificationsForDocumentChange(items: EditQuestionItem
     const markers: Record<string, RegExp> = { withdrawal: /중단|중지|끊|재개|stop|withdraw|discontinu/i, dechallenge: /중단|중지|끊|호전|회복|악화|stop|withdraw|improv|worsen/i, rechallenge: /재투여|재복용|재시작|재발|rechallenge|re-expos/i, exposure: /투여|복용|처방|expos|administ|prescri/i, onset: /발현|발생|시작|onset/i, record_gap: /기록|누락|미상|불명|확인|종료|회복/i, sae: /중대|사망|치명|sae/i, alternative_cause: /원인|기저|병용|감별|cause|disease|concomit/i };
     const marker = markers[slot];
     const adjacent = [old, current].some(sequence => sequence.some((s, index) => {
-      if (!changed.includes(s) || !marker?.test(s) || index === 0) return false;
+      if (!changedKeys.has(s) || !marker?.test(s) || index === 0) return false;
       const preceding = sequence[index - 1];
       const matching = items.filter(item => {
         const itemDrug = clean(drug(item)), itemAdr = clean(adr(item)), itemQuote = clean(evidence(item));

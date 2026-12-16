@@ -1,7 +1,22 @@
-use crate::clinical::phi::{mask_phi_with_terms, StructuredPhiTerm};
+use crate::clinical::phi::{mask_phi_with_terms, PhiMaskResult, StructuredPhiTerm};
+use crate::clinical::phi_session::CasePhiSession;
 use crate::llm::LlmChatMessage;
 use std::collections::HashMap;
 
+fn mask_with_session(
+    text: &str,
+    names: &[&str],
+    extra: &[&str],
+    structured: &[StructuredPhiTerm],
+    session: &mut Option<&mut CasePhiSession>,
+) -> PhiMaskResult {
+    match session {
+        Some(active) => active.mask_text(text, names, extra, structured),
+        None => mask_phi_with_terms(text, names, extra, structured),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn prepare_masked_history(
     system: &str,
     user: &str,
@@ -10,6 +25,7 @@ pub(super) fn prepare_masked_history(
     extra: &[&str],
     structured: &[StructuredPhiTerm],
     phi_active: bool,
+    session: Option<&mut CasePhiSession>,
 ) -> (String, Vec<LlmChatMessage>, String, HashMap<String, String>) {
     let history_input: Vec<LlmChatMessage> = messages
         .iter()
@@ -21,7 +37,7 @@ pub(super) fn prepare_masked_history(
         .cloned()
         .collect();
     if phi_active {
-        mask_chat_parts(system, &history_input, user, names, extra, structured)
+        mask_chat_parts(system, &history_input, user, names, extra, structured, session)
     } else {
         (system.to_string(), history_input, user.to_string(), Default::default())
     }
@@ -37,6 +53,7 @@ pub(super) fn mask_chat_parts(
     names: &[&str],
     extra: &[&str],
     structured: &[StructuredPhiTerm],
+    mut session: Option<&mut CasePhiSession>,
 ) -> (String, Vec<LlmChatMessage>, String, HashMap<String, String>) {
     // ASCII 영문자·숫자를 포함하지 않는 제어문자 구분자를 사용해 추가 마스킹어("ADR" 등)와 충돌하지 않게 한다.
     let mut separator = "\n\u{1e}\u{1f}\u{1d}\n".to_string();
@@ -50,7 +67,7 @@ pub(super) fn mask_chat_parts(
     parts.push(system.to_string());
     parts.extend(history.iter().map(|message| message.content.clone()));
     parts.push(user.to_string());
-    let masked = mask_phi_with_terms(&parts.join(&separator), names, extra, structured);
+    let masked = mask_with_session(&parts.join(&separator), names, extra, structured, &mut session);
     let split: Vec<&str> = masked.masked_text.split(&separator).collect();
     if split.len() == parts.len() {
         let masked_system = split.first().copied().unwrap_or_default().to_string();
@@ -72,7 +89,7 @@ pub(super) fn mask_chat_parts(
         fallback_sep.push('\u{1d}');
     }
     let combined = format!("{system}{fallback_sep}{user}");
-    let masked = mask_phi_with_terms(&combined, names, extra, structured);
+    let masked = mask_with_session(&combined, names, extra, structured, &mut session);
     let (sys_part, usr_part) = masked
         .masked_text
         .split_once(&fallback_sep)

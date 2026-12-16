@@ -43,7 +43,9 @@ export interface ProofreadingResult {
 export async function runProofreading(input: ProofreadingInput, call: ProofreadingCall): Promise<ProofreadingResult> {
   const { snapshot, dictionary, signal } = input;
   const source = snapshot.detail.trim() || snapshot.rawEmr.trim();
-  const prompt = input.userPrompt || `다음 내용 전체(처방·투약·간호기록 포함)를 끝까지 대조해 ① 오타·정확한 제품명/제형·임상 표현 첨삭(edits), ② 날것의 EMR이라면 보고서용 상세내용 정리본(revisedDetail), ③ 애매하거나 확인이 필요한 선택지 질문(questions), ④ 표 구조화 제안(제목·환자·이상반응·의심약·병용약)을 만들어 주세요.\n\n${source}`;
+  // 본문·EMR 원문은 buildReportSystemPrompt의 [현재 보고서]에 이미 포함되어 있으므로
+  // 사용자 프롬프트에 다시 붙이지 않아 초장문 EMR이 2~3중으로 전송되지 않게 한다.
+  const prompt = input.userPrompt || '다음 내용 전체(처방·투약·간호기록 포함)를 끝까지 대조해 ① 오타·정확한 제품명/제형·임상 표현 첨삭(edits), ② 날것의 EMR이라면 보고서용 상세내용 정리본(revisedDetail), ③ 애매하거나 확인이 필요한 선택지 질문(questions), ④ 표 구조화 제안(제목·환자·이상반응·의심약·병용약)을 만들어 주세요.';
   const { live, parsed } = await call({ actionLabel: '첨삭 요청', systemPrompt: input.systemPrompt, userPrompt: prompt, patientNames: collectPatientNames(snapshot, prompt), proofread: true, signal });
   if (signal.aborted) {
     const message = '작업을 중단했습니다.';

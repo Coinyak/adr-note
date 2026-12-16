@@ -81,7 +81,11 @@ export function buildRestoredFlow(
   terminalStage: '취소' | '실패' | null;
 } {
   const cancelled = work.status === 'cancelled';
-  const failed = work.status === 'failed' || isFailedMessage(latestMessage);
+  // A4 `AI 작성` 완료는 직전 채팅 실패 메시지를 실패 배지로 물려받지 않는다.
+  // 채팅에서 시작한 쓰기·첨삭·리뷰 요청의 실패는 최신 채팅 메시지로 계속 판별한다.
+  const failed =
+    work.status === 'failed' ||
+    (work.origin !== 'a4_writing' && isFailedMessage(latestMessage));
   const tone: Exclude<FlowTone, 'running'> = cancelled || failed ? 'error' : 'success';
   const entries = work.lines.map((summary) => ({
     id: nextId(),
