@@ -113,6 +113,7 @@ export interface CausalityGuardFacts {
   temporalState?: import('../services/tauri/clinical').TemporalEvidenceState;
   dechallengeImproved?: boolean | null;
   concomCanExplain?: boolean | null;
+  interactionContribution?: import('../services/tauri/clinical').InteractionContribution;
   nonDrugExplain?: boolean | null;
 }
 
@@ -174,7 +175,13 @@ export function assessAiCausalityUpgrade(
   if (facts.temporalOk !== true) reasons.push(temporalGuardReason(facts));
   if (facts.dechallengeImproved === false) reasons.push('중단 후 호전 없음');
   else if (facts.dechallengeImproved !== true) reasons.push('중단 후 호전 여부 미상');
-  if (facts.concomCanExplain === true) reasons.push('병용약으로 설명 가능');
+  if (
+    facts.concomCanExplain === true &&
+    facts.interactionContribution !== 'known' &&
+    facts.interactionContribution !== 'suspected'
+  ) {
+    reasons.push('병용약 단독으로 설명 가능');
+  }
   if (facts.nonDrugExplain === true) reasons.push('비약물 대체 원인 존재');
   if (reasons.length === 0) return { blocked: false };
 

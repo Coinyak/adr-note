@@ -282,7 +282,7 @@ function extractBalancedFencedJson(
 export function parseClarificationValue(raw: unknown): ClarificationValue | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const v = raw as Record<string, unknown>;
-  const allowed: Record<string, string[]> = { drug_action: ['continued', 'stopped', 'reduced'], dechallenge: ['yes', 'no'], rechallenge: ['yes', 'no'], alternative_cause: ['disease', 'other_drug', 'procedure', 'other', 'none'] };
+  const allowed: Record<string, string[]> = { drug_action: ['continued', 'stopped', 'reduced'], dechallenge: ['yes', 'no'], rechallenge: ['yes', 'no'], alternative_cause: ['disease', 'other_drug', 'interaction', 'procedure', 'other', 'none'] };
   if (typeof v.kind !== 'string' || typeof v.value !== 'string' || !allowed[v.kind]?.includes(v.value)) return undefined;
   return { kind: v.kind, value: v.value } as ClarificationValue;
 }

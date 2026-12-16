@@ -404,7 +404,7 @@ describe('clinicalInvariants P0 guardrails', () => {
       { temporalOk: true, dechallengeImproved: true, concomCanExplain: true, nonDrugExplain: false },
     );
     expect(concomitantCause.blocked).toBe(true);
-    expect(concomitantCause.message).toContain('병용약으로 설명 가능');
+    expect(concomitantCause.message).toContain('병용약 단독으로 설명 가능');
 
     const clearProbable = assessAiCausalityUpgrade(
       'Probable (상당히 확실함)',

@@ -115,7 +115,7 @@ export function buildStepAPrompt(params: {
     params.confirmedAnswers ? `[사용자 확인 완료]\n${params.confirmedAnswers}` : '',
     params.reviewInstruction?.trim() ? `[사용자 리뷰 지시]\n${params.reviewInstruction.trim()}` : '',
     '[추론 원칙]',
-    '- 시간적 선후관계, 중단 후 호전, 재투여, 병용약·비약물 대체원인을 원문 문맥에서 독립적으로 판단한다.',
+    '- 시간적 선후관계, 중단 후 호전, 재투여, 병용약·비약물 대체원인을 원문 문맥에서 독립적으로 판단한다. 원문에 상호작용 기여 서술이 있으면 상대약을 concomRows에 담고 note에 「상호작용 상대약 — (기여 방식)」 형태로 적되, 단순 병용·주의 수준이면 상호작용으로 단정하지 않는다.',
     '- negated(부정)·historical(과거력)·scheduled_future(예정)·not_administered(미투약) 스팬은 활성 이상반응·실제 투약으로 승격하지 않는다.',
     '- 의심약이나 이상반응이 여러 건이면 각 이상반응과 짝지어진 의심약을 pairEvals: [{"term":"","drug":""}]에 연결한다(단, 무관하거나 미확인인 경우는 생략).',
     '- 의심약·병용약·이상반응 표 행마다 evidenceSpans: [{"spanId":"S0001","quote":"원문 인용"}]을 반드시 붙인다.',

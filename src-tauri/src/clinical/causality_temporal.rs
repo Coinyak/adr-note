@@ -15,6 +15,35 @@ pub enum TemporalEvidenceState {
     MissingUnverifiable,
 }
 
+/// 약물상호작용 기여 축. 병용약이 단독 원인이 아니라 의심약 반응의
+/// 조건을 만든 경우를 `concom_can_explain`(단독 설명 가능)과 구분한다.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum InteractionContribution {
+    #[default]
+    None,
+    /// 원문·비고에 상호작용 기여 서술만 있음. 감점만 중립화하고 가점은 없음.
+    Suspected,
+    /// 허가사항·문헌 근거로 확인된 상호작용. 단독 설명 불가와 동일 취급.
+    Known,
+}
+
+/// 병용약 단독 설명 가능 여부를 상호작용 축과 합성한 유효값.
+/// 공식 척도의 병용약 항목은 "단독으로 설명" 기준(Naranjo Q5, 한국형 4번)이고
+/// ICH E2B(R3)는 interacting 약을 전부 suspect로 취급하므로,
+/// 확인된 상호작용은 단독 설명 불가와, 의심 상호작용은 미상과 동일하게 취급한다.
+/// 상호작용 축이 배제 케이스보다 등급을 올리는 경우는 없다.
+pub fn effective_concom_can_explain(facts: &ClinicalFacts) -> Option<bool> {
+    match facts.interaction_contribution {
+        InteractionContribution::Known => Some(false),
+        InteractionContribution::Suspected => match facts.concom_can_explain {
+            Some(false) => Some(false),
+            _ => None,
+        },
+        InteractionContribution::None => facts.concom_can_explain,
+    }
+}
+
 impl TemporalEvidenceState {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -85,13 +114,13 @@ pub fn who_grade(facts: &ClinicalFacts) -> &'static str {
         }
         TemporalEvidenceState::PlausibleDated | TemporalEvidenceState::PlausibleNarrative => {
             if facts.dechallenge_improved == Some(true)
-                && facts.concom_can_explain == Some(false)
+                && effective_concom_can_explain(facts) == Some(false)
                 && facts.non_drug_explain == Some(false)
                 && facts.rechallenge_recurred == Some(true)
             {
                 "Certain (확실함)"
             } else if facts.dechallenge_improved == Some(true)
-                && facts.concom_can_explain == Some(false)
+                && effective_concom_can_explain(facts) == Some(false)
                 && facts.non_drug_explain == Some(false)
             {
                 "Probable (상당히 확실함)"
@@ -175,6 +204,7 @@ mod tests {
             sae_hospitalization: false,
             sae_medically_important: false,
             temporal_state: None,
+            interaction_contribution: InteractionContribution::None,
         }
     }
 

@@ -98,13 +98,13 @@ function alternativeCauseAnswerKind(
     if (presence) return 'present_cause';
     if (/(?:없|미복용)/.test(text)) return 'absent';
     if (structured === 'none') return 'absent';
-    if (structured === 'other_drug') return 'present_cause';
+    if (structured === 'other_drug' || structured === 'interaction') return 'present_cause';
     if (structured) return null;
     if (/(?:병용|다른\s*약|약물)/.test(text)) return 'present_cause';
     return null;
   }
   if (structured === 'none') return 'absent';
-  if (structured === 'other_drug') return 'present_cause';
+  if (structured === 'other_drug' || structured === 'interaction') return 'present_cause';
   return null;
 }
 

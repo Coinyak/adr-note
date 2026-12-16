@@ -1,5 +1,9 @@
 import type { AdrCase } from '../types/adr';
-import type { ClinicalFactsPayload, TemporalEvidenceState } from '../services/tauri/clinical';
+import type {
+  ClinicalFactsPayload,
+  InteractionContribution,
+  TemporalEvidenceState,
+} from '../services/tauri/clinical';
 import { isPlaceholderText } from './adrUpdate';
 import { CLAUSE_SPLIT_RE } from './evalContext';
 import {
@@ -437,6 +441,48 @@ function hasDelayedAfterStop(detail: string): boolean {
   });
 }
 
+// 상호작용 기여 서술. "상호작용 주의/감별 필요" 같은 주의 수준 문구는 켜지 않는다.
+const INTERACTION_CONTRIBUTION_RE =
+  /상호작용\s*(?:상대약|기여|으로|때문|인해|유발|에\s*의해)|(?:병용|동시\s*투여)[^.\n]{0,24}상호작용[^.\n]{0,24}(?:기여|유발|발생|나타|조건|위험\s*(?:증가|상승))|drug[- ]drug\s+interaction[^.\n]{0,24}(?:contribut|caus|increas)/i;
+const INTERACTION_NEGATED_RE =
+  /상호작용[^.\n]{0,20}(?:아님|아니|없음|없다|배제|무관|설명\s*불가|가능성\s*(?:낮|적|없))|(?:주의|감별|검토|확인)\s*(?:필요|요함)?\s*$|상호작용[·\s]*(?:감별\s*)?주의/;
+
+/**
+ * 약물상호작용 기여 축을 결정론적으로 도출한다.
+ * - suspected: 병용약 비고의 상호작용 상대약 역할 기록 또는 본문의 기여 서술.
+ * - known: suspected 신호에 더해 허가사항·문헌 근거 인용문에 상호작용이 확인됨.
+ * LLM의 근거 없는 상호작용 주장만으로는 known이 되지 않는다.
+ */
+export function deriveInteractionContribution(
+  c: AdrCase,
+  scopedDetail: string,
+  hearsayOnly: boolean,
+): InteractionContribution {
+  if (hearsayOnly) return 'none';
+  const noteSignal = c.concomRows.some((row) => {
+    const note = (row.note || '').trim();
+    return Boolean(note) && INTERACTION_CONTRIBUTION_RE.test(note) && !INTERACTION_NEGATED_RE.test(note);
+  });
+  const detailSignal = (scopedDetail || '')
+    .split(CLAUSE_SPLIT_RE)
+    .some(
+      (clause) =>
+        INTERACTION_CONTRIBUTION_RE.test(clause) && !INTERACTION_NEGATED_RE.test(clause),
+    );
+  if (!noteSignal && !detailSignal) return 'none';
+  const pairDrugs = [
+    ...c.suspectRows.map((row) => row.drug),
+    ...c.concomRows.map((row) => row.drug),
+  ].filter((drug) => !isPlaceholderText(drug));
+  const evidenceSignal = c.evidence.some(
+    (item) =>
+      pairDrugs.some((drug) => drugLabelMatches(item.drug, drug)) &&
+      /상호작용|drug[- ]drug\s+interaction/i.test(item.quote || '') &&
+      !INTERACTION_NEGATED_RE.test(item.quote || ''),
+  );
+  return evidenceSignal ? 'known' : 'suspected';
+}
+
 /** Derives ClinicalFactsPayload from an AdrCase for quantitative causality evaluation. */
 export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
   const realSuspects = c.suspectRows.filter((s) => !isPlaceholderText(s.drug));
@@ -474,6 +520,7 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
     dechallengeImproved,
     priorExposureAdr: null,
     concomCanExplain: deriveConcomCanExplain(c, hearsayOnly),
+    interactionContribution: deriveInteractionContribution(c, c.detail, hearsayOnly),
     nonDrugExplain: deriveNonDrugExplain(c, hearsayOnly),
     labelStatus: c.evidence.some((e) => realSuspects.some((s) => drugLabelMatches(e.drug, s.drug))) ? 'labeled' : 'unknown',
     rechallengeRecurred,
@@ -531,6 +578,7 @@ export function deriveClinicalFactsForPair(
     dechallengeImproved,
     priorExposureAdr: null,
     concomCanExplain: deriveConcomCanExplain(scopedCase, hearsayOnly, adr.term, suspect?.drug),
+    interactionContribution: deriveInteractionContribution(scopedCase, pairDetail, hearsayOnly),
     nonDrugExplain: deriveNonDrugExplain(scopedCase, hearsayOnly, adr.term, suspect?.drug),
     labelStatus: labelHit ? 'labeled' : 'unknown',
     rechallengeRecurred,

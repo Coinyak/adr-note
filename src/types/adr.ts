@@ -369,7 +369,7 @@ export type QuestionsStatus = 'omitted' | 'explicit_empty' | 'present' | 'partia
 export type ClarificationValue =
   | { kind: 'drug_action'; value: 'continued' | 'stopped' | 'reduced' }
   | { kind: 'dechallenge' | 'rechallenge'; value: 'yes' | 'no' }
-  | { kind: 'alternative_cause'; value: 'disease' | 'other_drug' | 'procedure' | 'other' | 'none' };
+  | { kind: 'alternative_cause'; value: 'disease' | 'other_drug' | 'interaction' | 'procedure' | 'other' | 'none' };
 export interface ClarificationPreview {
   target: 'detail' | 'opinion' | 'suspect' | 'concom' | 'adr' | 'patient';
   field: string;

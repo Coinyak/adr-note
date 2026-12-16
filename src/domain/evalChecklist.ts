@@ -18,12 +18,15 @@ import {
   computeCtcaeSummary,
   computeDataSufficiency,
   computeEmrLabelAdvice,
-  computeKorGrade,
-  computeNaranjoGrade,
   computeWhoGrade,
+  concomItemNote,
+  formatKorSummary,
+  formatNaranjoSummary,
+  effectiveConcomCanExplain,
   effectiveTemporalOk,
   resolveTemporalState,
 } from './causalityRules';
+export { formatKorSummary, formatNaranjoSummary, shortCtcaeLabel, shortNaranjoScore } from './causalityRules';
 export { extractWhoKey, formatCausalityScaleSummary, isInsufficientCausalityFacts, reconcileOpinionCausality, shortWhoLabel } from './evalChecklistOpinion';
 export { deriveClinicalFacts, deriveClinicalFactsForPair, deriveDechallengeImproved, deriveTemporalEvidence, hasExplicitRecoveryEvidence, hasNoLocalTreatmentRecord } from './temporalFacts';
 export { extractClauseAncReading, hasObjectiveSevereEvidence, hasObjectiveSevereEvidenceForTerm, hasNarrativeSeriousOutcome, inferObjectiveCtcaeFromCase, buildDefaultCtcaeGrades, buildDefaultSaeItems, reconcileAdrSeverity, reconcileOpinionSeverity } from './severityInference';
@@ -187,19 +190,19 @@ export function buildDefaultKorItems(
       : facts.priorExposureAdr === false
         ? make(2, 'no', -1, '동일/유사 약물 과거 이상사례 없음 (-1)')
         : make(2, 'na', 0, '과거 동일/유사 약물 이상사례 정보 없음 (0)');
-  const c =
-    facts.concomCanExplain === false
-      ? make(3, 'ok', 2, '병용약물 단독으로 설명 불가 (+2)')
-      : facts.concomCanExplain === true
-        ? make(3, 'no', -3, '병용약물 단독으로 설명 가능 (-3)')
-        : make(
-            3,
-            'na',
-            0,
-            ctx.concomNames
-              ? `병용약(${ctx.concomNames}) 가능성 감별 필요${ctx.concomNote ? ` (${ctx.concomNote})` : ''} (0)`
-              : '병용약 설명 정보 부족/불명확 (0)'
-          );
+  const concomEffective = effectiveConcomCanExplain(facts);
+  const c = make(
+    3,
+    concomEffective === false ? 'ok' : concomEffective === true ? 'no' : 'na',
+    concomEffective === false ? 2 : concomEffective === true ? -3 : 0,
+    concomItemNote(
+      facts,
+      'kor',
+      ctx.concomNames
+        ? `병용약(${ctx.concomNames}) 가능성 감별 필요${ctx.concomNote ? ` (${ctx.concomNote})` : ''} (0)`
+        : '병용약 설명 정보 부족/불명확 (0)',
+    ),
+  );
   const nd =
     facts.nonDrugExplain === false
       ? make(4, 'ok', 1, `비약물요인(기저질환 등)만으로 ${ctx.adrNames} 설명 어려움 (+1)`)
@@ -280,17 +283,25 @@ export function buildDefaultNaranjoItems(
       : facts.rechallengeRecurred === false
         ? make(3, 'no', -1, '재투여 시 재발하지 않음 (-1)')
         : make(3, 'na', 0, '재투여 미시행/정보 없음 (0)');
-  const q5 =
-    facts.concomCanExplain === false && facts.nonDrugExplain === false
-      ? make(4, 'ok', 2, '대체 원인(병용약·기저질환) 없음 (+2)')
-      : facts.concomCanExplain === true || facts.nonDrugExplain === true
-        ? make(4, 'no', -1, '대체 원인 존재 (-1)')
-        : make(
-            4,
-            'na',
-            0,
-            ctx.concomNames ? `병용약(${ctx.concomNames}) 등 대체 원인 배제 불완전 (0)` : '대체 원인 배제 불완전 (0)'
-          );
+  const concomEffective = effectiveConcomCanExplain(facts);
+  const q5 = make(
+    4,
+    concomEffective === false && facts.nonDrugExplain === false
+      ? 'ok'
+      : concomEffective === true || facts.nonDrugExplain === true
+        ? 'no'
+        : 'na',
+    concomEffective === false && facts.nonDrugExplain === false
+      ? 2
+      : concomEffective === true || facts.nonDrugExplain === true
+        ? -1
+        : 0,
+    concomItemNote(
+      facts,
+      'naranjo',
+      ctx.concomNames ? `병용약(${ctx.concomNames}) 등 대체 원인 배제 불완전 (0)` : '대체 원인 배제 불완전 (0)',
+    ),
+  );
   const q6 =
     facts.placeboRecurred === true
       ? make(5, 'no', -1, '위약 재발 (-1)')
@@ -598,29 +609,6 @@ export function buildDynamicConditions(
     });
   }
   return out;
-}
-
-export function formatKorSummary(items: CausalityChecklistItem[]): string {
-  const total = items.reduce((sum, item) => sum + (item.score || 0), 0);
-  return `${total}점 (${computeKorGrade(total)})`;
-}
-
-export function formatNaranjoSummary(items: CausalityChecklistItem[]): string {
-  const total = items.reduce((sum, item) => sum + (item.score || 0), 0);
-  return `${total}점 (${computeNaranjoGrade(total)})`;
-}
-
-/** "CTCAE G3 · 중대성(SAE) 검토" → "G3" */
-export function shortCtcaeLabel(ctcaeText: string): string {
-  const m = (ctcaeText || '').match(/G([1-5])/i);
-  return m ? `G${m[1]}` : (ctcaeText || '').trim() || '미평가';
-}
-
-/** "4점 (Possible)" → "4점", "평가불가 (정보 부족)" → "평가불가" */
-export function shortNaranjoScore(naranjoText: string): string {
-  if ((naranjoText || '').includes('평가불가')) return '평가불가';
-  const m = (naranjoText || '').match(/(-?\d+)\s*점/);
-  return m ? `${m[1]}점` : (naranjoText || '미평가').trim();
 }
 
 /**

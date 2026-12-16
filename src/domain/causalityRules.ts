@@ -1,3 +1,4 @@
+import type { CausalityChecklistItem } from '../types/adr';
 import type {
   ClinicalFactsPayload,
   DataSufficiency,
@@ -38,6 +39,48 @@ export function computeDataSufficiency(facts: ClinicalFactsPayload): DataSuffici
   return 'insufficient';
 }
 
+/**
+ * 병용약 단독 설명 가능 여부를 상호작용 축과 합성한 유효값.
+ * 공식 척도의 병용약 항목은 "단독으로 설명" 기준(Naranjo Q5, 한국형 4번)이고
+ * ICH E2B(R3)는 interacting 약을 전부 suspect로 취급하므로,
+ * 확인된 상호작용(known)은 단독 설명 불가(false)와 동일하게,
+ * 의심 상호작용(suspected)은 감점 없는 미상(null)으로 취급한다.
+ * 상호작용 축이 배제 케이스보다 등급을 올리는 경우는 없다.
+ */
+export function effectiveConcomCanExplain(facts: ClinicalFactsPayload): boolean | null {
+  if (facts.interactionContribution === 'known') return false;
+  if (facts.interactionContribution === 'suspected') {
+    return facts.concomCanExplain === false ? false : null;
+  }
+  return facts.concomCanExplain;
+}
+
+/** 병용약 항목 메모. 상호작용 축이 점수에 반영된 이유를 자연어로 남긴다. */
+export function concomItemNote(
+  facts: ClinicalFactsPayload,
+  scale: 'kor' | 'naranjo',
+  fallback: string,
+): string {
+  const effective = effectiveConcomCanExplain(facts);
+  if (effective === false) {
+    if (facts.interactionContribution === 'known') {
+      return scale === 'kor'
+        ? '확인된 약물상호작용 기여 — 병용약물 단독으로 설명 불가 (+2)'
+        : '확인된 상호작용 기여 — 단독 대체 원인 없음 (+2)';
+    }
+    return scale === 'kor' ? '병용약물 단독으로 설명 불가 (+2)' : '대체 원인(병용약·기저질환) 없음 (+2)';
+  }
+  if (effective === true) {
+    return scale === 'kor' ? '병용약물 단독으로 설명 가능 (-3)' : '대체 원인 존재 (-1)';
+  }
+  if (facts.interactionContribution === 'suspected') {
+    return scale === 'kor'
+      ? '상호작용 기여 의심 — 병용약 단독 설명으로 감점하지 않음 (0)'
+      : '상호작용 기여 의심 — 단독 대체 원인으로 감점하지 않음 (0)';
+  }
+  return fallback;
+}
+
 export function computeWhoGrade(facts: ClinicalFactsPayload): string {
   const state = resolveTemporalState(facts);
   if (state === 'contradictory') return 'Unlikely (가능성 적음)';
@@ -47,7 +90,7 @@ export function computeWhoGrade(facts: ClinicalFactsPayload): string {
   }
   if (
     facts.dechallengeImproved === true &&
-    facts.concomCanExplain === false &&
+    effectiveConcomCanExplain(facts) === false &&
     facts.nonDrugExplain === false &&
     facts.rechallengeRecurred === true
   ) {
@@ -55,7 +98,7 @@ export function computeWhoGrade(facts: ClinicalFactsPayload): string {
   }
   if (
     facts.dechallengeImproved === true &&
-    facts.concomCanExplain === false &&
+    effectiveConcomCanExplain(facts) === false &&
     facts.nonDrugExplain === false
   ) {
     return 'Probable (상당히 확실함)';
@@ -105,7 +148,7 @@ export function buildTemporalWhatIfMatrix(facts: ClinicalFactsPayload, currentWh
   const missing: string[] = [];
   if (temporalOk !== true) missing.push('발현일과 투약 시작일의 명시적 선후관계');
   if (facts.dechallengeImproved !== true) missing.push('중단·감량 후 호전 확인');
-  if (facts.concomCanExplain !== false) missing.push('병용약 단독 설명 배제');
+  if (effectiveConcomCanExplain(facts) !== false) missing.push('병용약 단독 설명 배제');
   if (facts.nonDrugExplain !== false) missing.push('비약물 대체원인 배제');
   if (facts.rechallengeRecurred !== true) missing.push('재투여 시 재발 확인');
   const rows: WhatIfCondition[] = [];
@@ -134,4 +177,27 @@ export function buildTemporalWhatIfMatrix(facts: ClinicalFactsPayload, currentWh
     });
   }
   return rows;
+}
+
+export function formatKorSummary(items: CausalityChecklistItem[]): string {
+  const total = items.reduce((sum, item) => sum + (item.score || 0), 0);
+  return `${total}점 (${computeKorGrade(total)})`;
+}
+
+export function formatNaranjoSummary(items: CausalityChecklistItem[]): string {
+  const total = items.reduce((sum, item) => sum + (item.score || 0), 0);
+  return `${total}점 (${computeNaranjoGrade(total)})`;
+}
+
+/** "CTCAE G3 · 중대성(SAE) 검토" → "G3" */
+export function shortCtcaeLabel(ctcaeText: string): string {
+  const m = (ctcaeText || '').match(/G([1-5])/i);
+  return m ? `G${m[1]}` : (ctcaeText || '').trim() || '미평가';
+}
+
+/** "4점 (Possible)" → "4점", "평가불가 (정보 부족)" → "평가불가" */
+export function shortNaranjoScore(naranjoText: string): string {
+  if ((naranjoText || '').includes('평가불가')) return '평가불가';
+  const m = (naranjoText || '').match(/(-?\d+)\s*점/);
+  return m ? `${m[1]}점` : (naranjoText || '미평가').trim();
 }

@@ -1,6 +1,7 @@
 import {
   buildTemporalWhatIfMatrix,
   computeWhoGrade,
+  effectiveConcomCanExplain,
   effectiveTemporalOk,
   resolveTemporalState,
 } from '../causalityRules';
@@ -67,7 +68,7 @@ export function verifyTier1GuidelineAudit(input: Tier1AuditInput): Tier1AuditRes
     if (input.facts.dechallengeImproved !== true && rank >= 4) {
       officialViolations.push(`${source} 판정 ${grade}: 중단·감량 후 호전이 확인되지 않았는데 Probable 이상입니다.`);
     }
-    if ((input.facts.concomCanExplain !== false || input.facts.nonDrugExplain !== false) && rank >= 4) {
+    if ((effectiveConcomCanExplain(input.facts) !== false || input.facts.nonDrugExplain !== false) && rank >= 4) {
       officialViolations.push(`${source} 판정 ${grade}: 대체 원인이 배제되지 않았는데 Probable 이상입니다.`);
     }
     if (key === 'certain' && input.facts.rechallengeRecurred !== true) {
@@ -83,7 +84,7 @@ export function verifyTier1GuidelineAudit(input: Tier1AuditInput): Tier1AuditRes
     const missingCriteria: string[] = [];
     if (temporalOk !== true) missingCriteria.push('시간적 선후관계');
     if (input.facts.dechallengeImproved !== true) missingCriteria.push('중단 후 호전');
-    if (input.facts.concomCanExplain !== false) missingCriteria.push('병용약 설명 배제');
+    if (effectiveConcomCanExplain(input.facts) !== false) missingCriteria.push('병용약 단독 설명 배제');
     if (input.facts.nonDrugExplain !== false) missingCriteria.push('비약물 대체원인 배제');
     if (input.facts.rechallengeRecurred !== true) missingCriteria.push('재투여 재발');
     cards.push({

@@ -1,7 +1,8 @@
 use adr_note_lib::clinical::causality::{evaluate_causality, ClinicalFacts};
 use adr_note_lib::clinical::causality_temporal::{
-    data_sufficiency, effective_temporal_ok, kor_grade, naranjo_grade, resolve_temporal_state,
-    who_grade, TemporalEvidenceState,
+    data_sufficiency, effective_concom_can_explain, effective_temporal_ok, kor_grade,
+    naranjo_grade, resolve_temporal_state, who_grade, InteractionContribution,
+    TemporalEvidenceState,
 };
 use serde::Deserialize;
 
@@ -12,6 +13,7 @@ fn base_facts() -> ClinicalFacts {
         dechallenge_improved: None,
         prior_exposure_adr: None,
         concom_can_explain: None,
+        interaction_contribution: InteractionContribution::None,
         non_drug_explain: None,
         label_status: "unknown".into(),
         rechallenge_recurred: None,
@@ -121,7 +123,7 @@ fn tri_state(value: usize) -> Option<bool> {
 }
 
 #[test]
-fn who_umc_state_space_exhaustive_1701() {
+fn who_umc_state_space_exhaustive_5103() {
     let temporal_ok_options = [None, Some(true), Some(false)];
     let temporal_state_options = [
         None,
@@ -140,11 +142,17 @@ fn who_umc_state_space_exhaustive_1701() {
                 for &concom in &tri {
                     for &non_drug in &tri {
                         for &rechallenge in &tri {
+                            for interaction in [
+                                InteractionContribution::None,
+                                InteractionContribution::Suspected,
+                                InteractionContribution::Known,
+                            ] {
                             let mut facts = base_facts();
                             facts.temporal_ok = temporal_ok;
                             facts.temporal_state = temporal_state;
                             facts.dechallenge_improved = dechallenge;
                             facts.concom_can_explain = concom;
+                            facts.interaction_contribution = interaction;
                             facts.non_drug_explain = non_drug;
                             facts.rechallenge_recurred = rechallenge;
                             let expected_state = expected_state(&facts);
@@ -153,7 +161,7 @@ fn who_umc_state_space_exhaustive_1701() {
                             let grade = who_grade(&facts);
                             assert_eq!(
                                 grade,
-                                expected_who(state, dechallenge, concom, non_drug, rechallenge),
+                                expected_who(state, dechallenge, effective_concom_can_explain(&facts), non_drug, rechallenge),
                                 "{facts:?}"
                             );
                             assert_eq!(data_sufficiency(&facts), expected_sufficiency(state));
@@ -184,18 +192,31 @@ fn who_umc_state_space_exhaustive_1701() {
                             assert_eq!(eval.who_grade, grade);
                             assert_eq!(eval.kor_score, eval.kor_items.iter().map(|item| item.score).sum::<i32>());
                             assert_eq!(eval.naranjo_score, eval.naranjo_items.iter().map(|item| item.score).sum::<i32>());
+                            // 상호작용 축 불변식: known은 배제와 동일, suspected는 감점만 중립화.
+                            match interaction {
+                                InteractionContribution::Known => {
+                                    assert_eq!(effective_concom_can_explain(&facts), Some(false));
+                                }
+                                InteractionContribution::Suspected => {
+                                    assert_ne!(effective_concom_can_explain(&facts), Some(true));
+                                }
+                                InteractionContribution::None => {
+                                    assert_eq!(effective_concom_can_explain(&facts), concom);
+                                }
+                            }
                             checked += 1;
+                            }
                         }
                     }
                 }
             }
         }
     }
-    assert_eq!(checked, 1_701);
+    assert_eq!(checked, 5_103);
 }
 
 #[test]
-fn korean_v2_state_space_exhaustive_6561() {
+fn korean_v2_state_space_exhaustive_19683() {
     let labels = ["labeled", "case_report", "unknown"];
     let mut checked = 0usize;
     for temporal in 0..3 {
@@ -206,7 +227,13 @@ fn korean_v2_state_space_exhaustive_6561() {
                         for label in labels {
                             for rechallenge in 0..3 {
                                 for specific in 0..3 {
+                                    for interaction in [
+                                        InteractionContribution::None,
+                                        InteractionContribution::Suspected,
+                                        InteractionContribution::Known,
+                                    ] {
                                     let mut facts = base_facts();
+                                    facts.interaction_contribution = interaction;
                                     apply_temporal(&mut facts, temporal);
                                     facts.dechallenge_improved = tri_state(dechallenge);
                                     facts.prior_exposure_adr = tri_state(prior);
@@ -244,7 +271,14 @@ fn korean_v2_state_space_exhaustive_6561() {
                                     if eval.who_grade.starts_with("Certain") {
                                         assert_eq!(facts.rechallenge_recurred, Some(true), "{facts:?}");
                                     }
+                                    let expected_kor4 = match effective_concom_can_explain(&facts) {
+                                        Some(false) => 2,
+                                        Some(true) => -3,
+                                        None => 0,
+                                    };
+                                    assert_eq!(eval.kor_items[3].score, expected_kor4, "{facts:?}");
                                     checked += 1;
+                                    }
                                 }
                             }
                         }
@@ -253,11 +287,11 @@ fn korean_v2_state_space_exhaustive_6561() {
             }
         }
     }
-    assert_eq!(checked, 6_561);
+    assert_eq!(checked, 19_683);
 }
 
 #[test]
-fn naranjo_state_space_exhaustive_13122() {
+fn naranjo_state_space_exhaustive_39366() {
     let labels = ["labeled", "case_report", "unknown"];
     let mut checked = 0usize;
     for temporal in 0..3 {
@@ -269,7 +303,13 @@ fn naranjo_state_space_exhaustive_13122() {
                             for dose in 0..3 {
                                 for prior in 0..3 {
                                     for objective in [false, true] {
+                                      for interaction in [
+                                        InteractionContribution::None,
+                                        InteractionContribution::Suspected,
+                                        InteractionContribution::Known,
+                                      ] {
                                         let mut facts = base_facts();
+                                        facts.interaction_contribution = interaction;
                                         apply_temporal(&mut facts, temporal);
                                         facts.dechallenge_improved = tri_state(dechallenge);
                                         facts.rechallenge_recurred = tri_state(rechallenge);
@@ -298,9 +338,12 @@ fn naranjo_state_space_exhaustive_13122() {
                                             Some(false) => (-1, "no"),
                                             None => (0, "na"),
                                         };
-                                        let expected_q5 = match alternative {
-                                            0 => (2, "ok"),
-                                            1 => (-1, "no"),
+                                        let expected_q5 = match (
+                                            effective_concom_can_explain(&facts),
+                                            facts.non_drug_explain,
+                                        ) {
+                                            (Some(false), Some(false)) => (2, "ok"),
+                                            (Some(true), _) | (_, Some(true)) => (-1, "no"),
                                             _ => (0, "na"),
                                         };
                                         for label in labels {
@@ -324,6 +367,7 @@ fn naranjo_state_space_exhaustive_13122() {
                                             }
                                         }
                                         checked += 1;
+                                      }
                                     }
                                 }
                             }
@@ -333,7 +377,7 @@ fn naranjo_state_space_exhaustive_13122() {
             }
         }
     }
-    assert_eq!(checked, 13_122);
+    assert_eq!(checked, 39_366);
 }
 
 #[test]

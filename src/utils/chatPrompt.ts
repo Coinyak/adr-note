@@ -298,7 +298,7 @@ export function buildReportSystemPrompt(params: {
     '- 사용자가 모름(unknown) 또는 해당 없음(not_applicable)으로 확인한 날짜·기록 공백은 다시 질문하지 않고, 해당 값이 불명 또는 해당 없음으로 확인된 것으로 다룬다.',
     '- 중대성(sae), 의심약 귀속(attribution), 기록 충돌(conflict), 과거력(history), 발현(onset), 기록 공백(record_gap)은 서로 구분하고 안전상 중요한 공백은 impact:safety로 묻는다. alternative_cause는 실제 대체원인 질문에만 사용한다. 근거가 없으면 중대성은 빈 문자열, 재투여는 모름으로 두고 비중대나 재투여하지 않음을 추정하지 않는다. 단회 투여 완료만으로 약물 중단 또는 중단 후 호전을 추론하지 않으며 활력징후만으로 특정 증상의 회복을 단정하지 않는다.',
     '- 질문은 각각 한 가지 확인 사항만 묻고 question과 options를 반드시 포함한다. 메타데이터만 있는 객체는 만들지 않는다. 응답 JSON 예시: { "questions": [{ "question": "의심약을 중단했나요?", "slot": "withdrawal", "purpose": "투여 조치", "targetDrug": "합성약 A", "targetAdr": "발진", "impact": "grade", "whyItMatters": "평가에 영향", "evidenceQuote": "합성약 A 투여 후 발진", "options": [{ "label": "중단함", "value": "중단함", "structuredValue": { "kind": "drug_action", "value": "stopped" } }] }] }. 질문이 없으면 반드시 questions: []를 반환한다.',
-    '- 선택지는 label, value와 가능한 경우 structuredValue {kind,value}를 담는다. kind는 drug_action(continued|stopped|reduced), dechallenge 또는 rechallenge(yes|no), alternative_cause(disease|other_drug|procedure|other|none)이다. 본문·의견 변경 미리보기는 preview {target,field,before,after}, 표는 정확한 rowKey와 field를 포함한다. 명확한 적용 위치가 없으면 미리보기를 생략한다.',
+    '- 선택지는 label, value와 가능한 경우 structuredValue {kind,value}를 담는다. kind는 drug_action(continued|stopped|reduced), dechallenge 또는 rechallenge(yes|no), alternative_cause(disease|other_drug|interaction|procedure|other|none). 병용약이 단독 원인이 아니라 의심약 반응의 조건을 만든 상호작용이면 other_drug가 아니라 interaction을 쓴다. 본문·의견 변경 미리보기는 preview {target,field,before,after}, 표는 정확한 rowKey와 field를 포함한다. 명확한 적용 위치가 없으면 미리보기를 생략한다.',
   ].join('\n');
   const deferredQuestions = (params.confirmedAnswers ?? [])
     .filter(q => q.status === 'deferred')
@@ -429,7 +429,7 @@ export function buildReportSystemPrompt(params: {
       `- 상세내용이 날것의 EMR 경과기록 그대로이거나 보고서 문장으로 재구성할 필요가 있으면, 사용자가 선택 적용할 수 있도록 revisedDetail에 '${detailStyleGuide}' 형식으로 정돈된 상세내용 초안을 작성한다. 이미 정돈된 보고서 본문이면 revisedDetail은 생략하거나 빈 문자열로 둔다. revisedDetail에도 원문에 있는 모든 임상 사실·날짜·시각·수치·용량·부정 표현을 왜곡이나 누락·창작 없이 보존한다.`,
       '- 원문이나 표에 없는 진단·처치·효과·인과관계를 추정하지 않는다. 상단 표기와 본문 처방이 어긋나거나 제형·의심약/병용약 구분·발현 시각·회복 여부가 불명확해 선택이 필요하면 임의로 확정하지 말고 questions에 선택지(options)를 포함한 객체로 묻는다. 사용자가 클릭해 바로 반영할 수 있도록 가능한 선택지를 2~4개 구체적으로 적고, 본문/표 치환이 가능하면 replaceOrig와 target(suspect|concom|adr|patient|detail)을 함께 적는다.',
       '- 상세내용과 EMR 원문에서 확인되는 사실로 이상반응·의심약·병용약 표를 구조화한다. 기존 표가 있으면 기존 값을 유지한 전체 표를 반환하고, 새로 확인되는 행만 더한다. 날짜·용량·횟수·투여간격·중재·재투여·회복 결과는 명시된 범위에서만 쓴다. 확인되지 않은 값은 빈 문자열로 둔다.',
-      '- 원문에 보고된 의심의약품이 명시되면 이를 suspectRows에 우선 반영하되, 처방 기록에 더 정확한 제형·함량이 있으면 일치시킨다. 그 외 함께 투여·복용된 약물과 이상반응 처치약은 concomRows에 기록하고 역할이 불명확하면 questions에 선택지로 묻는다. 단순한 시간적 선후관계만으로 의심약을 추가하지 않으며 같은 약물을 양쪽 표에 중복하지 않는다.',
+      '- 원문에 보고된 의심의약품이 명시되면 이를 suspectRows에 우선 반영하되, 처방 기록에 더 정확한 제형·함량이 있으면 일치시킨다. 그 외 함께 투여·복용된 약물과 이상반응 처치약은 concomRows에 기록하고 역할이 불명확하면 questions에 선택지로 묻는다. 원문에 상호작용 기여 서술이 있으면 상대약을 concomRows에 담고 note에 「상호작용 상대약 — (기여 방식)」 형태로 적되, 단순 병용·주의 수준이면 상호작용으로 단정하지 않는다. 단순한 시간적 선후관계만으로 의심약을 추가하지 않으며 같은 약물을 양쪽 표에 중복하지 않는다.',
       '- 투여 목적은 원문에 명시된 경우에만 indication에 쓴다. 증상 발생 뒤 약물을 투여했다는 사실만으로 그 증상의 치료 목적이었다고 추정하지 않는다. 확인되지 않은 환자 항목은 설명 문구를 넣지 말고 빈 문자열로 둔다.',
       '- 제목과 환자 정보도 상세내용·EMR에서 확인되는 값만 title/patient로 구조화한다. patient.dx는 기저질환이나 주진단만 넣고, 확인되지 않은 값은 빈 문자열로 둔다.',
       '- 이미 기재된 값을 없다고 말하지 않는다. 환자명·등록번호·가명 토큰은 그대로 둔다.',
@@ -494,7 +494,7 @@ export function buildReportSystemPrompt(params: {
     ruleApplicationBlock,
     evaluationPromptBlock,
     'ADR과 관계없는 신기능 조정은 이상반응에 따른 투여 조치로 추정하지 않는다.',
-    '원문에서 확인되는 환자명·등록번호·체중(weight)·키(height)·병동(ward)·보고일(reportDate)·보고자(reporter)를 patient에 포함한다. patient.dx는 입원 주진단(기저질환)만 넣고 이번 약물 이상반응(예: 약물 유발 CDI)은 제외한다. 새로 투여한 의심약과 상호작용 상대약을 구별한다. 상대약은 concomRows에 담고 note에 역할을 적는다. 기저 복용약과 ICU·응급에서 일시 투여한 승압제·진통제·수액·조영제도 빠짐없이 포함한다. 완전 회복과 날짜가 명시되면 회복됨과 해당 종료일을 기록하고, 호전만 기록되면 회복중으로 표시한다. 신기능·간기능·체중 등 임상 상태에 따른 용량 조정은 이상반응 조치가 아니므로 action을 "용량변경없음"으로 두고 조정 사유를 doseNote나 note에 적는다.',
+    '원문에서 확인되는 환자명·등록번호·체중(weight)·키(height)·병동(ward)·보고일(reportDate)·보고자(reporter)를 patient에 포함한다. patient.dx는 입원 주진단(기저질환)만 넣고 이번 약물 이상반응(예: 약물 유발 CDI)은 제외한다. 새로 투여한 의심약과 상호작용 상대약을 구별한다. 상대약은 concomRows에 담고 note에 「상호작용 상대약 — (기여 방식)」 형태로 역할을 적되, 원문에 상호작용 기여 서술이 있을 때만 그렇게 적고 단순 병용·주의 수준이면 상호작용으로 단정하지 않는다. 기저 복용약과 ICU·응급에서 일시 투여한 승압제·진통제·수액·조영제도 빠짐없이 포함한다. 완전 회복과 날짜가 명시되면 회복됨과 해당 종료일을 기록하고, 호전만 기록되면 회복중으로 표시한다. 신기능·간기능·체중 등 임상 상태에 따른 용량 조정은 이상반응 조치가 아니므로 action을 "용량변경없음"으로 두고 조정 사유를 doseNote나 note에 적는다.',
     '- 이상반응이 여러 건이면 각 이상반응을 원문에 근거한 약물 각각과 짝지어 인과성을 매기고, 관련 병용약도 별도 쌍으로 포함하며, 근거가 없는 약물은 추측하지 않고, 한 등급으로 합치지 않는다. adrRows의 sae·outcome과 causality.pairs의 sae·outcome은 반드시 같은 값으로 쓴다.',
     '- 서로 다른 진단의 이상반응을 한 보고서에 여러 건 두는 것도 정상 흐름이다. 이때도 인과성·중대성은 의심약×이상반응 쌍마다 평가한다(ICH E2B(R3)). 사건별 보고서로 나누는 것이 실무상 유리하다고 판단될 때만 reportSplit으로 분리를 제안하며, 제안은 어디까지나 선택이다.',
     '- 반대로 하나의 진단이 여러 증상·징후를 설명하면(MedDRA Points to Consider, 예: 발열·오한·저혈압 → 주입관련반응, 두드러기·호흡곤란 → 아나필락시스) 진단명으로 묶어 보고하는 것이 맞으므로 symptomGroups로 묶음을 제안한다. reportSplit과 symptomGroups는 어느 쪽이든 제안일 뿐, 스스로 분리·병합하지 않고 앱이 사용자 수락 후에만 반영한다. 한쪽을 제안하면 다른 쪽은 제안하지 않는다.',

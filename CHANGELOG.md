@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+- 개선(약물상호작용 인과성 축): 병용약이 단독 원인이 아니라 의심약 반응의 조건을 만든 상호작용 사례를 `interactionContribution`(none/suspected/known) 축으로 구분합니다. 허가사항·문헌 근거로 확인된 상호작용(known)은 병용약 단독 설명 불가와 동일하게 취급해 WHO-UMC Probable 게이트와 한국형 병용약 항목(+2)·Naranjo Q5(+2)에서 감점하지 않고, 원문·비고 서술만 있는 의심 상호작용(suspected)은 감점만 중립화(0점)하며 가점과 Probable 게이트는 주지 않습니다. 상호작용 축이 병용약 배제 케이스보다 등급을 올리는 경우는 없습니다. Rust·TS 판정 기준을 `effective_concom_can_explain`/`effectiveConcomCanExplain`으로 통일하고 전수검사(WHO 5,103·한국형 19,683·Naranjo 39,366조합)와 골든 벡터 3종을 확장했습니다.
+
 ## [0.1.32] - 2026-12-17
 
 - 릴리스: `0.1.32`로 앱/인스톨러 버전을 올리고 PR #127(중립 가이드라인·초장문 EMR 파이프라인, A4 3D 원문 보기 UI, KrLaw 결정론 검증)을 반영한 `personal-v0.1.32` Windows 배포를 준비했습니다.

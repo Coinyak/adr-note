@@ -25,7 +25,7 @@ import { continuedActionState } from '../utils/continuedAction';
 export { continuedActionState } from '../utils/continuedAction';
 
 /** Apply only explicit user answers whose target and typed option are unambiguous. */
-export function applyScopedAnswers<T extends { dechallengeImproved?: boolean | null; rechallengeRecurred?: boolean | null; nonDrugExplain?: boolean | null; concomCanExplain?: boolean | null }>(c: AdrCase, drug: string, adr: string, facts: T): T {
+export function applyScopedAnswers<T extends { dechallengeImproved?: boolean | null; rechallengeRecurred?: boolean | null; nonDrugExplain?: boolean | null; concomCanExplain?: boolean | null; interactionContribution?: import('../services/tauri/clinical').InteractionContribution }>(c: AdrCase, drug: string, adr: string, facts: T): T {
   const clean = (value: string) => value.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
   if (!drug || !adr || c.suspectRows.filter(r => clean(r.drug) === clean(drug)).length !== 1 || c.adrRows.filter(r => clean(r.term) === clean(adr)).length !== 1) return facts;
   const scoped = (c.editQuestionItems || []).filter(q => clean(q.targetDrug || '') === clean(drug) && clean(q.targetAdr || '') === clean(adr));
@@ -42,7 +42,14 @@ export function applyScopedAnswers<T extends { dechallengeImproved?: boolean | n
     const value = matches[0].answerValue!;
     if (slot === 'dechallenge' && !action.continued) next.dechallengeImproved = value.value === 'yes';
     if (slot === 'rechallenge') next.rechallengeRecurred = value.value === 'yes';
-    if (slot === 'alternative_cause') { next.nonDrugExplain = value.value === 'disease' || value.value === 'procedure' || value.value === 'other'; next.concomCanExplain = value.value === 'other_drug'; }
+    if (slot === 'alternative_cause') {
+      next.nonDrugExplain = value.value === 'disease' || value.value === 'procedure' || value.value === 'other';
+      next.concomCanExplain = value.value === 'other_drug';
+      // 사용자 답변으로 확인된 상호작용은 suspected까지만 올린다. known은 허가사항·문헌 근거가 필요하다.
+      if (value.value === 'interaction' && next.interactionContribution !== 'known') {
+        next.interactionContribution = 'suspected';
+      }
+    }
   }
   return next;
 }

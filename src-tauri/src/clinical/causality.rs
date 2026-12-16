@@ -1,8 +1,9 @@
 use serde::{Deserialize, Serialize};
 
 use super::causality_temporal::{
-    ctcae_summary, data_sufficiency, effective_temporal_ok, emr_label_advice, kor_grade,
-    naranjo_grade, resolve_temporal_state, who_grade, TemporalEvidenceState,
+    ctcae_summary, data_sufficiency, effective_concom_can_explain, effective_temporal_ok,
+    emr_label_advice, kor_grade, naranjo_grade, resolve_temporal_state, who_grade,
+    InteractionContribution, TemporalEvidenceState,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -15,6 +16,9 @@ pub struct ClinicalFacts {
     pub dechallenge_improved: Option<bool>,
     pub prior_exposure_adr: Option<bool>,
     pub concom_can_explain: Option<bool>,
+    /// 약물상호작용 기여 축. 생략된 구버전 요청은 `none`으로 복원한다.
+    #[serde(default)]
+    pub interaction_contribution: InteractionContribution,
     pub non_drug_explain: Option<bool>,
     pub label_status: String,
     pub rechallenge_recurred: Option<bool>,
@@ -124,10 +128,26 @@ pub fn evaluate_causality(
         Some(false) => (-1, "no", "동일/유사 약물 과거 이상사례 없음 (-1)"),
         None => (0, "na", "과거력 정보 없음 (0)"),
     };
-    let (c_s, c_st, c_n) = match facts.concom_can_explain {
-        Some(false) => (2, "ok", "병용약물 단독으로 설명 불가 (+2)"),
+    let (c_s, c_st, c_n) = match effective_concom_can_explain(facts) {
+        Some(false) => (
+            2,
+            "ok",
+            if facts.interaction_contribution == InteractionContribution::Known {
+                "확인된 약물상호작용 기여 — 병용약물 단독으로 설명 불가 (+2)"
+            } else {
+                "병용약물 단독으로 설명 불가 (+2)"
+            },
+        ),
         Some(true) => (-3, "no", "병용약물 단독으로 설명 가능 (-3)"),
-        None => (0, "na", "병용약 설명 정보 부족/불명확 (0)"),
+        None => (
+            0,
+            "na",
+            if facts.interaction_contribution == InteractionContribution::Suspected {
+                "상호작용 기여 의심 — 병용약 단독 설명으로 감점하지 않음 (0)"
+            } else {
+                "병용약 설명 정보 부족/불명확 (0)"
+            },
+        ),
     };
     let (nd_s, nd_st, nd_n) = match facts.non_drug_explain {
         Some(false) => (1, "ok", "비약물요인(기저질환 등)으로 설명 불가 (+1)"),
@@ -184,10 +204,26 @@ pub fn evaluate_causality(
         Some(false) => (-1, "no", "재투여 시 비재발 (-1)"),
         None => (0, "na", "재투여 정보 없음 (0)"),
     };
-    let (nq5, nq5s, nq5n) = match (facts.concom_can_explain, facts.non_drug_explain) {
-        (Some(false), Some(false)) => (2, "ok", "대체 원인 없음 (+2)"),
+    let (nq5, nq5s, nq5n) = match (effective_concom_can_explain(facts), facts.non_drug_explain) {
+        (Some(false), Some(false)) => (
+            2,
+            "ok",
+            if facts.interaction_contribution == InteractionContribution::Known {
+                "확인된 상호작용 기여 — 단독 대체 원인 없음 (+2)"
+            } else {
+                "대체 원인 없음 (+2)"
+            },
+        ),
         (Some(true), _) | (_, Some(true)) => (-1, "no", "대체 원인 존재 (-1)"),
-        _ => (0, "na", "대체 원인 배제 불완전 (0)"),
+        _ => (
+            0,
+            "na",
+            if facts.interaction_contribution == InteractionContribution::Suspected {
+                "상호작용 기여 의심 — 단독 대체 원인으로 감점하지 않음 (0)"
+            } else {
+                "대체 원인 배제 불완전 (0)"
+            },
+        ),
     };
     let (nq6, nq6s, nq6n) = match facts.placebo_recurred {
         Some(true) => (-1, "no", "위약 재발 (-1)"),
@@ -255,6 +291,7 @@ mod tests {
             dechallenge_improved: Some(true),
             prior_exposure_adr: Some(false),
             concom_can_explain: Some(false),
+            interaction_contribution: InteractionContribution::None,
             non_drug_explain: Some(false),
             label_status: "labeled".into(),
             rechallenge_recurred: None,
