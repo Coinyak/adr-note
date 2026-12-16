@@ -48,7 +48,6 @@ import {
 import { verifyChatMeddraReply } from '../meddraVerification';
 import type { ChatThreadCommitMeta } from '../useChatThreads';
 import type { AdrJsonRetryOptions, AdrJsonRetryResult, SendChatRequestOptions } from '../usePhiGate';
-import { generateWritingDraft } from '../writingDraft';
 import { prepareChatRequestContext } from './chatRequestContext';
 import { buildChatWindow, formatRecentHistory } from './chatHistoryWindow';
 import { resolveChatMeddraFollowUp, assembleChatPrompt } from './chatPipeline';
@@ -62,6 +61,7 @@ import type { EditProofreadResult } from './useProofreadingWorkflow';
 import type { ReviewRunResult, ReviewScopeControl } from './useReviewWorkflow';
 import { formatModelNotFoundHint, isModelNotFoundError } from '../../utils/llmModels';
 import { isLatestScopedRequest } from './workCancellation';
+import { runA4WritingDraft } from './a4WritingDraftRunner';
 export interface PendingStepConfirm {
   targetStep: WorkflowStep;
   label: string;
@@ -807,6 +807,7 @@ export function useChatSendWorkflow({
         contextPrompt,
         historyBlock: chatWindow.summary,
         passiveRagBlocks,
+        writingSettings: latestSettingsRef.current.writingSettings ?? writingSettings,
         shouldContinue: () => intent !== 'report' || readOnlyRequest || isLatestScopedRequest({ signal: controller.signal, caseId: targetCaseId, curCaseIdRef }),
       });
       const prompt = pendingPrompt instanceof Promise ? await pendingPrompt : pendingPrompt;
@@ -1089,43 +1090,25 @@ export function useChatSendWorkflow({
     );
   };
 
-  const generateA4WritingDraft = async (
-    body: string,
-    memo: string,
-    signal: AbortSignal,
-  ): Promise<WritingDraftResult> => {
-    const currentSettings = latestSettingsRef.current.writingSettings ?? writingSettings;
-    const requestedCaseId = curCaseIdRef.current;
-    const workController = new AbortController();
-    const onExternalAbort = () => workController.abort();
-    signal.addEventListener('abort', onExternalAbort, { once: true });
-    if (signal.aborted) workController.abort();
-    const stopWork = startMascotWork({ caseId: requestedCaseId, activity: 'draft', controller: workController });
-    try {
-      const res = await trackBackgroundWork(() =>
-        generateWritingDraft(body, memo, currentSettings, curCase, workController.signal, (request) =>
-          callAiWithAdrJsonRetry({
-            ...request,
-            structuredMaskTerms: collectStructuredPhiTerms(curCase),
-            reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'write'),
-            injectStreamReviewBrief: true,
-            onAttempt: (attempt) => updateMascotWorkBanner(workController, attempt),
-            onProgress: (message) => showReviewProgress(workController, message),
-          }),
-        ),
-      );
-      if (workController.signal.aborted && !signal.aborted) {
-        return { ok: false, message: '작업을 중단했습니다.' };
-      }
-      if (curCaseIdRef.current !== requestedCaseId) {
-        return { ok: false, message: '다른 문서로 전환되어 초안 생성을 반영하지 않았습니다.' };
-      }
-      return res;
-    } finally {
-      signal.removeEventListener('abort', onExternalAbort);
-      stopWork();
-    }
-  };
+  const generateA4WritingDraft = (body: string, memo: string, signal: AbortSignal): Promise<WritingDraftResult> =>
+    runA4WritingDraft({
+      body,
+      memo,
+      signal,
+      snapshot: curCase,
+      requestedCaseId: curCaseIdRef.current,
+      currentCaseId: () => curCaseIdRef.current,
+      writingSettings,
+      latestSettingsRef,
+      reportConfig,
+      caseRules: reportScopedRulesRef.current[curCase.id] ?? [],
+      llmConfig,
+      callAiWithAdrJsonRetry,
+      trackBackgroundWork,
+      startMascotWork,
+      updateMascotWorkBanner,
+      showReviewProgress,
+    });
 
   return {
     generateA4WritingDraft,

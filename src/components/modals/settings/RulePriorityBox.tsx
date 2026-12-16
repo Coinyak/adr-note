@@ -9,7 +9,7 @@ export function RulePriorityBox({ reportConfig, policy }: { reportConfig: Report
         <div className="cfg-box" role="region" aria-label="규칙 적용 우선순위">
           <h4>규칙 적용 순서</h4>
           <p style={DESCRIPTION_STYLE}>
-            임상 사실 보존 &gt; 안전성/규칙 엔진 &gt; 문서별 규칙 &gt; 공통 스타일 규칙
+            {plan.priority.map((scope) => RULE_SCOPE_LABELS[scope]).join(' > ')}
           </p>
           <p style={DESCRIPTION_STYLE}>
             스타일 규칙은 표현만 바꿀 수 있으며 약물·용량·날짜·검사값·인과성 등급·불확실성·안전성 판정을 변경할 수 없습니다.

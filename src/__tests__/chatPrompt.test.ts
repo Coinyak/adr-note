@@ -179,7 +179,7 @@ describe('chatPrompt evidence injection', () => {
       curCase: syntheticCase,
     });
     expect(prompt).toContain('의심약마다 보고된 반응별 판정(pairs[].who와 일치)');
-    expect(prompt).toContain('대체원인과 한계를 줄글로 쓴다');
+    expect(prompt).toContain('대체원인과 한계를 서술한다');
   });
 
   test('buildReportSystemPrompt in edit scope preserves long EMR context, asks for exact formulation matching, revisedDetail, and choice questions', () => {
@@ -215,7 +215,8 @@ test('rule hierarchy reaches report prompts and excludes disabled rules', () => 
     reportRules: ['이번 문서 규칙'],
     policy: 'strict',
   });
-  expect(edit).toContain('임상 사실 보존 > 안전성/규칙 엔진 > 문서별 규칙 > 공통 스타일 규칙');
+  expect(edit).toContain('[규칙 적용 우선순위]');
+  expect(edit).toContain('case — 이번 보고서 규칙');
   expect(edit).not.toContain('[적용하지 않는 규칙]');
   expect(edit).not.toContain('해제한 공통 규칙');
   expect(edit).toContain('이번 문서 규칙');
@@ -334,7 +335,8 @@ test('question prompts receive the same rule application hierarchy as report pro
     },
     'clinical',
   );
-  expect(prompt).toContain('임상 사실 보존 > 안전성/규칙 엔진 > 문서별 규칙 > 공통 스타일 규칙');
+  expect(prompt).toContain('[규칙 적용 우선순위]');
+  expect(prompt).toContain('profile — 평가 방식');
   expect(prompt).toContain('활성 공통 규칙');
   expect(prompt).toContain('이번 문서 규칙');
 });

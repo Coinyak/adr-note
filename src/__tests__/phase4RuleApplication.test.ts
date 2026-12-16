@@ -20,12 +20,12 @@ describe('rule application transparency', () => {
       policy: 'clinical',
     });
 
-    expect(plan.priority).toEqual(['clinical_facts', 'safety_engine', 'profile', 'global']);
+    expect(plan.priority).toEqual(['tier1_safety', 'tier1_guideline', 'case', 'profile', 'writing_settings', 'global', 'fallback']);
     expect(plan.conflicts).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'profile-vs-global:0:0', ruleIds: expect.any(Array) }),
     ]));
-    expect(plan.applied.some((item) => item.scope === 'clinical_facts')).toBe(true);
-    expect(plan.applied.some((item) => item.scope === 'safety_engine')).toBe(true);
+    expect(plan.applied.some((item) => item.scope === 'tier1_safety')).toBe(true);
+    expect(plan.applied.some((item) => item.scope === 'tier1_guideline')).toBe(true);
     expect(plan.applied.some((item) => item.scope === 'profile')).toBe(true);
     // The outranked global rule must not remain active as well.
     expect(plan.applied.some((item) => item.text === '검토의견은 간결체로 쓴다.')).toBe(false);

@@ -1,3 +1,6 @@
+import type { ExtractionPolicySettings } from './governance';
+import type { EmrIndexStats, EmrSpanEvidenceRef } from './emrIndex';
+
 export type WorkflowStep = 1 | 2 | 3;
 export type DeskTheme = 'clean' | 'warm' | 'sage';
 export type AiAuraStyle = 'mist' | 'shards' | 'wave' | 'off';
@@ -310,6 +313,7 @@ export interface AdrRow {
   outcome: string;
   sae: string;
   action: string;
+  evidenceSpans?: EmrSpanEvidenceRef[];
 }
 
 export interface SuspectRow {
@@ -326,6 +330,7 @@ export interface SuspectRow {
   action: string;
   rechallenge: string;
   lot: string;
+  evidenceSpans?: EmrSpanEvidenceRef[];
 }
 
 export interface ConcomRow {
@@ -341,6 +346,7 @@ export interface ConcomRow {
   meddraCode: string;
   action: string;
   note: string;
+  evidenceSpans?: EmrSpanEvidenceRef[];
 }
 
 export interface FixSuggestion {
@@ -413,7 +419,7 @@ export interface EditQuestionItem {
   clinicalTags?: string[];
   key?: string;
   derived?: boolean;
-  targetRowKind?: 'suspect' | 'adr';
+  targetRowKind?: 'suspect' | 'adr' | 'concom';
   targetRowKey?: string;
   dateField?: 'startDate' | 'endDate';
 }
@@ -650,6 +656,8 @@ export interface AdrCase {
   severityRank: number;
   title: string;
   rawEmr: string;
+  emrSourceId?: string;
+  emrStats?: EmrIndexStats;
   adrRows: AdrRow[];
   suspectRows: SuspectRow[];
   concomRows: ConcomRow[];
@@ -706,9 +714,9 @@ export interface EvaluationProfile {
   ending: ReportConfig['ending'];
 }
 
-export type WritingFormat = 'timeline' | 'prose' | 'emr_extract';
+export type WritingFormat = 'timeline' | 'prose' | 'emr_extract' | 'custom';
 
-export interface WritingSettings {
+export interface WritingSettings extends ExtractionPolicySettings {
   format: WritingFormat;
   length: 'short' | 'standard' | 'detailed';
   instructions: string;

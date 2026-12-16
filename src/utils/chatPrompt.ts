@@ -1,10 +1,8 @@
-import type { AdrCase, ChatScope, PathBCase, ReasoningEffort, ReportConfig, UserRefItem } from '../types/adr';
-import { deriveSaeStatus } from '../constants/ctcaeGuideline';
+import type { AdrCase, ChatScope, PathBCase, ReasoningEffort, ReportConfig, UserRefItem, WritingSettings } from '../types/adr';
 import { hasExplicitEdgeQuestion, isMeddraLookupRequest, looksLikeLongClinicalPaste } from '../domain/chatActions';
-import { buildDeterministicTemporalFacts } from './clinicalInvariants';
-import { deriveClinicalFacts, evaluateFactsLocalFallback, hasExplicitRecoveryEvidence } from '../domain/evalChecklist';
 import { getActiveEvaluationProfile } from './reportConfig';
 import { analyzeRuleApplicationPlan, buildRuleApplicationPrompt } from './ruleApplication';
+import { buildEvaluationPromptBlock, resolveEvaluationPromptSettings } from '../domain/governance/ruleCompiler';
 
 export function formatBoundedReportText(
   label: string,
@@ -274,8 +272,9 @@ export function buildReportSystemPrompt(params: {
   evidence?: AdrCase['evidence'];
   confirmedAnswers?: import('../types/adr').EditQuestionItem[];
   policy?: import('../types/adr').PolicyMode;
+  writingSettings?: WritingSettings;
 }): string {
-  const { history, scope, reportConfig, userRefs, pathBCases, curCase, readOnly = false, reportRules = [], evidence = [], policy = 'clinical' } = params;
+  const { history, scope, reportConfig, userRefs, pathBCases, curCase, readOnly = false, reportRules = [], evidence = [], policy = 'clinical', writingSettings } = params;
   const confirmed = (params.confirmedAnswers ?? [])
     .filter(q => (q.status === 'answered' && q.selectedOption) || q.status === 'unknown' || q.status === 'not_applicable')
     .map(q => ({
@@ -327,6 +326,7 @@ export function buildReportSystemPrompt(params: {
     reportConfig,
     caseRules: reportRules,
     policy,
+    writingSettings,
   });
   const ruleApplicationBlock = buildRuleApplicationPrompt(ruleApplicationPlan);
   const activeRuleLines = ruleApplicationPlan.applied
@@ -351,17 +351,9 @@ export function buildReportSystemPrompt(params: {
   const appliedProfileName = activeProfile
     ? reportConfig.activeEvaluationProfileName?.trim() || activeProfile.name
     : '';
-  const appliedStyleRules = ruleApplicationPlan.applied
-    .filter((item) => item.source === 'profile' && item.id !== 'profile-criteria')
-    .map((item) => item.text);
-  const customEvaluationBlock = [
-    appliedCriteria ? `[선택한 평가 방식: ${appliedProfileName}]\n${appliedCriteria}` : '',
-    appliedStyleRules.length > 0
-      ? `[선택한 평가 방식 표현 규칙]\n${appliedStyleRules.map((r) => `- ${r}`).join('\n')}`
-      : '',
-  ]
-    .filter(Boolean)
-    .join('\n\n');
+  const customEvaluationBlock = appliedCriteria
+    ? `[선택한 평가 방식: ${appliedProfileName}]\n${appliedCriteria}`
+    : '';
   const refs = userRefs
     .filter((r) => r.summary.trim())
     .map((r) => `- [${r.role}] ${r.name}: ${r.summary}`)
@@ -382,8 +374,7 @@ export function buildReportSystemPrompt(params: {
         curCase.suspectRows.length ? `의심약 표: ${JSON.stringify(curCase.suspectRows)}` : '',
         curCase.concomRows.length ? `병용약 표: ${JSON.stringify(curCase.concomRows)}` : '',
         curCase.adrRows.length ? `이상반응 표: ${JSON.stringify(curCase.adrRows)}` : '',
-        ((scope === 'edit' && curCase.rawEmr.trim() && curCase.rawEmr.trim() !== curCase.detail.trim()) ||
-          (scope === 'review' && !curCase.detail.trim() && curCase.rawEmr.trim()))
+        !readOnly && curCase.rawEmr.trim() && curCase.rawEmr.trim() !== curCase.detail.trim()
           ? formatBoundedReportText('EMR 원문', curCase.rawEmr).block
           : '',
         curCase.detail.trim()
@@ -457,37 +448,14 @@ export function buildReportSystemPrompt(params: {
     ].filter(Boolean).join('\n\n');
   }
   const officialEvidence = scope === 'review' && evidence.length > 0 ? formatOfficialEvidenceBlock(evidence) : '';
-  const temporalFacts = scope === 'review' && !readOnly ? buildDeterministicTemporalFacts(curCase) : [];
-  const temporalFactsBlock =
-    temporalFacts.length > 0 ? `[사전 계산된 시간관계 — 임의 역전 금지]\n${temporalFacts.join('\n')}` : '';
-  const derivedFacts = scope === 'review' && !readOnly ? deriveClinicalFacts(curCase) : null;
-  const deterministicEval = derivedFacts
-    ? evaluateFactsLocalFallback(derivedFacts, policy ?? 'clinical', curCase)
-    : null;
-  const describeDerived = (value: boolean | null) => (value === null ? '미상' : value ? '있음/확인됨' : '없음/확인 안 됨');
-  const explicitNonSerious = deriveSaeStatus(curCase.adrRows) === 'non-serious';
-  const saeFactText = derivedFacts
-    ? derivedFacts.saeHospitalization || derivedFacts.saeMedicallyImportant
-      ? '중대 이상사례 근거 있음'
-      : explicitNonSerious
-        ? '비중대'
-        : '미상 (근거 확인 필요)'
-    : '';
-  const derivedFactsBlock = derivedFacts
-    ? [
-        '[규칙 엔진 사전 확인 — 이 값과 반대로 서술하지 말 것]',
-        `- 중단·감량 후 호전: ${describeDerived(derivedFacts.dechallengeImproved)}`,
-        `- 본문·표의 회복 단서: ${hasExplicitRecoveryEvidence(curCase.detail) || curCase.adrRows.some((row) => row.outcome.trim() === '회복됨' || row.outcome.trim() === '회복중') ? '있음' : '없음'}`,
-        `- 중대성 근거: ${saeFactText}`,
-        ...(deterministicEval
-          ? [
-              curCase.evalSummary.pairEvals && curCase.evalSummary.pairEvals.length > 1
-                ? `- 규칙 엔진 사례 요약(각 쌍은 개별 시간관계·근거를 따름): WHO-UMC ${deterministicEval.who} · 한국형 v2.0 ${deterministicEval.kor} · Naranjo ${deterministicEval.naranjo}`
-                : `- 규칙 엔진 기준 인과성 요약(검토의견·표 일치 필수): WHO-UMC ${deterministicEval.who} · 한국형 v2.0 ${deterministicEval.kor} · Naranjo ${deterministicEval.naranjo}`,
-            ]
-          : []),
-      ].join('\n')
-    : '';
+  // 사전 규칙 앵커링을 제거한다. LLM은 원문과 공식 문헌으로 자유롭게 추론하고,
+  // 로컬 규칙 엔진의 독립 계산은 응답 후 비교 카드(crossVerify)에서 대조한다.
+  const evaluationPromptBlock = buildEvaluationPromptBlock(reportConfig, {
+    skipOpinionParts: Boolean(
+      ruleApplicationPlan.slots.find((slot) => slot.slot === 'opinionSections')?.overridden,
+    ),
+  });
+  const evalSettings = resolveEvaluationPromptSettings(reportConfig);
   const hasDetailText = Boolean(curCase.detail.trim());
   const reportStateBlock = isEmpty
     ? '[현재 보고서 상태]\n상세내용이 아직 비어 있습니다.'
@@ -503,14 +471,12 @@ export function buildReportSystemPrompt(params: {
       ? ['- 보고서에 들어갈 문장은 그대로 붙여넣을 수 있는 완성된 문장으로 쓴다. 쓰기 단계에서는 제목과 상세내용만 작성하고 환자 정보·표·검토의견을 만들거나 변경하지 않는다.']
       : [
           '- 보고서에 들어갈 문장은 그대로 붙여넣을 수 있는 완성된 문장으로 쓰고, 인과성 근거(시간적 선후관계, 탈중단/재투여, 대체원인, 문헌)를 명확히 정리한다.',
-          '- 중증도(CTCAE)는 NCI CTCAE v6.0(2025-07-22 발표, MedDRA v28.0 연계) 기준으로 평가한다. Grade 1(경증·관찰만 필요), Grade 2(최소·국소/비침습 중재 필요, 수단적 ADL 제한), Grade 3(중증·의학적으로 중요, 입원/입원연장, 자기관리 ADL 제한), Grade 4(생명 위협·긴급 중재), Grade 5(사망) 기준과 해당 항목의 객관적 근거(체온·검사 수치·BSA·ADL 제한·중재 강도 등)를 대조해 causality.ctcae(예: "CTCAE G2")와 causality.ctcaeReason(항목명과 객관적 판정 근거) 및 pairs[].ctcae에 채운다. 이상반응별 기준을 적용하고 근거 부족 시 해당 반응의 등급을 미평가로 두며 무엇이 부족한지 설명한다. SAE는 독립적으로 평가하고 미기재를 비중대 근거로 삼지 않는다.',
+          ...(evalSettings.evalTools.ctcae
+            ? ['- 중증도(CTCAE)는 NCI CTCAE v6.0(2025-07-22 발표, MedDRA v28.0 연계) 기준으로 평가한다. Grade 1(경증·관찰만 필요), Grade 2(최소·국소/비침습 중재 필요, 수단적 ADL 제한), Grade 3(중증·의학적으로 중요, 입원/입원연장, 자기관리 ADL 제한), Grade 4(생명 위협·긴급 중재), Grade 5(사망) 기준과 해당 항목의 객관적 근거(체온·검사 수치·BSA·ADL 제한·중재 강도 등)를 대조해 causality.ctcae(예: "CTCAE G2")와 causality.ctcaeReason(항목명과 객관적 판정 근거) 및 pairs[].ctcae에 채운다. 이상반응별 기준을 적용하고 근거 부족 시 해당 반응의 등급을 미평가로 두며 무엇이 부족한지 설명한다. SAE는 독립적으로 평가하고 미기재를 비중대 근거로 삼지 않는다.']
+            : []),
           SHARED_PRESCRIPTION_FACT_RULES,
           '- 상단 약식 표기와 본문 품목명·제형·함량의 불일치가 확인 질문 후에도 남으면 검토의견에서 함께 짚는다.',
-          '- 검토의견(opinion)은 의심약마다 보고된 반응별 판정(pairs[].who와 일치), 시간관계, 중단 후 경과, 대체원인과 한계를 줄글로 쓴다. 유지 성분, 중단 약명 미상과 반응별 회복 차이를 보존한다. 문헌은 관련 근거만 인용하고 새 처방은 제안하지 않는다.',
-          '- 검토의견은 판정 도구 약어 없이 등급과 근거를 자연스럽게 연결한다. JSON의 causality.who 형식은 유지한다.',
-          reportConfig.ending === 'polite'
-            ? '- 검토의견 문체는 자연스럽고 정중한 임상 서술문(예: ~보입니다, ~판단됩니다, ~권고합니다)으로 통일한다.'
-            : '- 검토의견 문체는 지나치게 끊어지는 개조식/보고체 단편을 피하고, 자연스럽게 이어지는 임상 서술문(예: ~하였다, ~보인다, ~판단된다)으로 작성한다.',
+          '- 검토의견(opinion)은 의심약마다 보고된 반응별 판정(pairs[].who와 일치), 시간관계, 중단 후 경과, 대체원인과 한계를 서술한다. 유지 성분, 중단 약명 미상과 반응별 회복 차이를 보존한다. 문헌은 관련 근거만 인용하고 새 처방은 제안하지 않는다.',
           officialEvidence
             ? '- 검토의견에 문헌·허가사항·PMID·DOI를 인용할 때는 [조회된 공식 문헌 근거] 또는 [참고자료]에 실제 제공된 출처만 인용하고, 제공되지 않은 PMID·DOI·라벨 문구를 임의로 생성하지 않는다.'
             : '- 검토의견에 문헌·허가사항·PMID·DOI를 인용할 때는 [참고자료]에 실제 제공된 출처만 인용하고, 제공되지 않은 PMID·DOI·라벨 문구를 임의로 생성하지 않는다.',
@@ -524,6 +490,7 @@ export function buildReportSystemPrompt(params: {
     ...scopeRule,
     sharedDateFactRules,
     ruleApplicationBlock,
+    evaluationPromptBlock,
     'ADR과 관계없는 신기능 조정은 이상반응에 따른 투여 조치로 추정하지 않는다.',
     '원문에서 확인되는 환자명·등록번호·체중(weight)·키(height)·병동(ward)·보고일(reportDate)·보고자(reporter)를 patient에 포함한다. patient.dx는 입원 주진단(기저질환)만 넣고 이번 약물 이상반응(예: 약물 유발 CDI)은 제외한다. 새로 투여한 의심약과 상호작용 상대약을 구별한다. 상대약은 concomRows에 담고 note에 역할을 적는다. 기저 복용약과 ICU·응급에서 일시 투여한 승압제·진통제·수액·조영제도 빠짐없이 포함한다. 완전 회복과 날짜가 명시되면 회복됨과 해당 종료일을 기록하고, 호전만 기록되면 회복중으로 표시한다. 신기능·간기능·체중 등 임상 상태에 따른 용량 조정은 이상반응 조치가 아니므로 action을 "용량변경없음"으로 두고 조정 사유를 doseNote나 note에 적는다.',
     '- 이상반응이 여러 건이면 각 이상반응을 원문에 근거한 약물 각각과 짝지어 인과성을 매기고, 관련 병용약도 별도 쌍으로 포함하며, 근거가 없는 약물은 추측하지 않고, 한 등급으로 합치지 않는다. adrRows의 sae·outcome과 causality.pairs의 sae·outcome은 반드시 같은 값으로 쓴다.',
@@ -540,8 +507,6 @@ export function buildReportSystemPrompt(params: {
     refs ? `[참고자료]\n${refs}` : '',
     examples ? `[사용자의 과거 작성 예시 — 문체와 정리 방식만 참고]\n${examples}` : '',
     officialEvidence ? `[조회된 공식 문헌 근거]\n${officialEvidence}` : '',
-    temporalFactsBlock,
-    derivedFactsBlock,
     reportStateBlock,
     lightEvalSummary,
     `[현재 보고서]\n${caseBlock}`,

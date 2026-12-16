@@ -6,7 +6,6 @@ import type {
   ChatLiteratureRetry,
   ChatMessage,
   ChatThread,
-  EditQuestionItem,
   FailedLiteratureTarget,
   LiteratureItem,
   LlmConfig,
@@ -18,6 +17,7 @@ import type {
   StructuredProposal,
   UserRefItem,
   WorkflowStep,
+  WritingSettings,
 } from '../../types/adr';
 import { getDerivedDrug, getTodayIsoLocal } from '../../domain/adrUpdate';
 import { formatModelNotFoundHint, isModelNotFoundError } from '../../utils/llmModels';
@@ -53,29 +53,8 @@ import type { AdrJsonRetryOptions, AdrJsonRetryResult } from '../usePhiGate';
 import { reasoningEffortHint } from './effortHint';
 import type { MascotWork } from './useMascotWorkState';
 import { isLatestScopedRequest } from './workCancellation';
-
-export interface ReviewGate {
-  caseId: string;
-  questions: EditQuestionItem[];
-}
-
-export interface ReviewScopeControl {
-  caseId: string;
-  threadId: string;
-  skipLiterature: boolean;
-  abortLiterature: () => void;
-}
-
-export interface ReviewRunResult {
-  ok: boolean;
-  summary: string;
-  meta: string;
-  failedTargets?: FailedLiteratureTarget[];
-  formatError?: boolean;
-  error?: string;
-  offlinePreview?: boolean;
-  superseded?: boolean;
-}
+import type { ReviewGate, ReviewRunResult, ReviewScopeControl } from './reviewWorkflowTypes';
+export type { ReviewGate, ReviewRunResult, ReviewScopeControl } from './reviewWorkflowTypes';
 
 interface UseReviewWorkflowOptions {
   curCase: AdrCase;
@@ -90,6 +69,7 @@ interface UseReviewWorkflowOptions {
   createCheckpoint?: (targetId: string, reason: 'ai_full_review', label: string) => string | undefined;
   policy: PolicyMode;
   reportConfig: ReportConfig;
+  writingSettings?: WritingSettings;
   userRefs: UserRefItem[];
   pathBCases: PathBCase[];
   llmConfig: LlmConfig;
@@ -134,6 +114,7 @@ export function useReviewWorkflow({
   createCheckpoint,
   policy,
   reportConfig,
+  writingSettings,
   userRefs,
   pathBCases,
   llmConfig,
@@ -335,6 +316,7 @@ export function useReviewWorkflow({
           evidence: preFetchedItems,
           confirmedAnswers: normalizeClarificationQuestions(working.editQuestionItems, working.editQuestions),
           policy: reviewPolicy,
+          writingSettings,
         });
         const effortNote = reasoningEffortHint(llmConfig, providerStatuses);
         const { live, parsed } = await callAiWithAdrJsonRetry({
