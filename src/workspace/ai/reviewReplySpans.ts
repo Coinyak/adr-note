@@ -1,6 +1,6 @@
 import { parseAdrUpdateResponse } from '../../domain/adrUpdate';
 import type { CausalityChecklistItem } from '../../types/adr';
-import { drugNameMatches, normalizePairPart, stripParentheticalModifiers } from '../pairEvaluation';
+import { drugNameMatches, normalizePairPart, strengthsCompatible, stripParentheticalModifiers } from '../pairEvaluation';
 import type { LongEmrPipelineOutput } from './longEmrPipeline';
 import { dropV1BlockedRows, extractJsonFromReply, type StepCAiPair } from './longEmrPipelineSupport';
 
@@ -34,16 +34,24 @@ function reviewPairKey(term: string, drug: string): string {
   return `${normalizePairPart(term)}::${normalizePairPart(drug)}`;
 }
 
-function findAiPair(base: ReviewPair, aiPairs: readonly StepCAiPair[]): StepCAiPair | undefined {
+function findAiPair(
+  base: ReviewPair,
+  aiPairs: readonly StepCAiPair[],
+  basePairs: readonly ReviewPair[],
+): StepCAiPair | undefined {
   const key = reviewPairKey(base.term, base.drug);
   const exact = aiPairs.find((pair) => reviewPairKey(pair.term, pair.drug) === key);
   if (exact) return exact;
-  const sameTerm = aiPairs.filter((pair) => normalizePairPart(pair.term) === normalizePairPart(base.term));
+  const termKey = normalizePairPart(base.term);
+  const sameTerm = aiPairs.filter((pair) => normalizePairPart(pair.term) === termKey);
   if (sameTerm.length !== 1) return undefined;
   const candidate = sameTerm[0];
-  return drugNameMatches(base.drug, candidate.drug) || drugNameMatches(candidate.drug, base.drug)
-    ? candidate
-    : undefined;
+  const matchingBase = basePairs.filter((pair) =>
+    normalizePairPart(pair.term) === termKey
+    && (drugNameMatches(pair.drug, candidate.drug) || drugNameMatches(candidate.drug, pair.drug)));
+  if (matchingBase.length !== 1) return undefined;
+  if (!strengthsCompatible(base.drug, candidate.drug)) return undefined;
+  return candidate;
 }
 
 function mergeAiCausality(base: ReviewPair, ai: StepCAiPair | undefined): ReviewPair {
@@ -93,12 +101,20 @@ function buildReviewPairs(
     }
   }
   const aiPairs = output.aiPairs ?? [];
-  const merged = basePairs.map((pair) => mergeAiCausality(pair, findAiPair(pair, aiPairs)));
+  const merged = basePairs.map((pair) => mergeAiCausality(pair, findAiPair(pair, aiPairs, basePairs)));
+  const matchesBasePair = (ai: StepCAiPair): number => {
+    const termKey = normalizePairPart(ai.term);
+    return basePairs.filter((pair) =>
+      normalizePairPart(pair.term) === termKey
+      && (drugNameMatches(pair.drug, ai.drug) || drugNameMatches(ai.drug, pair.drug))).length;
+  };
   const seen = new Set(merged.map((pair) => reviewPairKey(pair.term, pair.drug)));
   for (const ai of aiPairs) {
     const term = ai.term.trim();
     const drug = ai.drug.trim();
     if (!term || !drug || !survivingTerms.has(term)) continue;
+    // 기존 쌍에 이미 대응하거나 여러 쌍에 모호하게 대응하는 AI 쌍은 별도 쌍으로 중복 추가하지 않는다.
+    if (matchesBasePair(ai) > 0) continue;
     const drugMatches = survivingDrugs.length === 0
       || survivingDrugs.some((item) => item === drug || drugNameMatches(item, drug) || drugNameMatches(drug, item));
     if (!drugMatches) continue;

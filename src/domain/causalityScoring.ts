@@ -1,4 +1,5 @@
 import type { CausalityChecklistItem, EvalCheckState } from '../types/adr';
+import { isPlaceholderText } from '../utils/casePlaceholder';
 import {
   computeKorGrade,
   computeNaranjoGrade,
@@ -67,6 +68,30 @@ export function isPositiveRecoveryOutcome(outcome?: string): boolean {
 export function hasLockedKorSpecificTestPositive(items?: readonly CausalityChecklistItem[]): boolean {
   return Boolean(items?.some((item) =>
     item.locked === true && item.score === 3 && resolveSlot(item.label, KOR_SCORE_SPEC) === 8));
+}
+
+function normalizeCasePairPart(value: unknown): string {
+  return String(value ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/**
+ * 활성 이상반응 1건·후보 쌍 1건·활성 의심약 1건 이하일 때만 단일 쌍 사례로 본다.
+ * 소유 쌍 정보가 없는 사례 요약 잠금을 무관한 다른 쌍에 전파하지 않기 위한 기준이다.
+ */
+export function isSinglePairCase(input: {
+  adrRows: readonly { term?: string }[];
+  suspectRows: readonly { drug?: string }[];
+  pairEvals?: readonly { term?: string; drug?: string }[];
+}): boolean {
+  const adrs = input.adrRows.filter((row) => !isPlaceholderText(String(row.term ?? '').trim()));
+  if (adrs.length !== 1) return false;
+  const suspects = input.suspectRows.filter((row) => !isPlaceholderText(String(row.drug ?? '').trim()));
+  if (suspects.length > 1) return false;
+  const termKey = normalizeCasePairPart(adrs[0].term);
+  const termPairs = (input.pairEvals ?? []).filter((pair) => normalizeCasePairPart(pair.term) === termKey);
+  if (termPairs.length === 0) return true;
+  const keys = new Set(termPairs.map((pair) => `${termKey}::${normalizeCasePairPart(pair.drug)}`));
+  return keys.size === 1;
 }
 
 export interface SanitizedCausalityChecklist {
@@ -184,8 +209,11 @@ export function hasChecklistSelfContradiction(
   const grade = (aiWho || '').match(/(Certain|Probable)/i)?.[1];
   if (!grade || !korItems?.length) return null;
   const scoreOfSlot = (slot: number): number | null => {
-    const byPrefix = korItems.find((item) => resolveSlot(item.label, KOR_SCORE_SPEC) === slot);
-    const item = byPrefix ?? korItems[slot - 1];
+    let item = korItems.find((candidate) => resolveSlot(candidate.label, KOR_SCORE_SPEC) === slot);
+    if (!item && korItems.length === KOR_SCORE_SPEC.length) {
+      const positional = korItems[slot - 1];
+      if (positional && resolveSlot(positional.label, KOR_SCORE_SPEC) === null) item = positional;
+    }
     return typeof item?.score === 'number' ? item.score : null;
   };
   const conflicts: string[] = [];

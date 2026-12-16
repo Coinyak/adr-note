@@ -32,7 +32,7 @@ import { reasoningEffortHint } from './effortHint';
 import { runLongEmrPipeline, type LongEmrPipelineOutput } from './longEmrPipeline';
 import {
   buildFactsFromRows,
-  dropV1BlockedRows, hasRowOrSpanRecoveryEvidence,
+  dropV1BlockedRows, hasRowOrSpanRecoveryEvidence, applySinglePairSpecificTestLock,
   type PipelineRuleEval,
   type StepAExtraction,
 } from './longEmrPipelineSupport';
@@ -55,7 +55,6 @@ import type {
   PreparedChatSession,
   SendChatRequestOptions,
 } from '../usePhiGate';
-
 export interface ReviewAiCallOptions {
   working: AdrCase;
   userPrompt: string;
@@ -107,7 +106,7 @@ async function evaluateRowsForReview(
     evidence: opts.evidence.length ? opts.evidence : opts.working.evidence,
   };
   const fallback = buildFactsFromRows(provisional.detail, rows, opts.reportConfig, opts.policy);
-  const facts = deriveClinicalFacts(provisional) ?? fallback.facts;
+  const facts = applySinglePairSpecificTestLock(deriveClinicalFacts(provisional) ?? fallback.facts, opts.working.evalSummary.korItems, rows);
   const existingLocked = {
     korItems: opts.working.evalSummary.korItems,
     naranjoItems: opts.working.evalSummary.naranjoItems,
@@ -221,6 +220,7 @@ async function verifySingleReview(
     adrRows: (parsed.data.adrRows ?? []) as StepAExtraction['adrRows'],
     suspectRows: (parsed.data.suspectRows ?? []) as StepAExtraction['suspectRows'],
     concomRows: (parsed.data.concomRows ?? []) as StepAExtraction['concomRows'],
+    pairEvals: parsed.data.causality?.pairs?.map(({ term, drug }) => ({ term, drug })),
     questions: parsed.data.questionItems ?? [],
   };
   // 단문 검증은 곧 이어지는 규칙 평가 호출을 가로채지 않도록 로컬 공식 규칙으로 계산한다.

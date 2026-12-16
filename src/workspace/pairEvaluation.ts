@@ -7,6 +7,7 @@ import { assessAiCausalityUpgrade } from '../utils/clinicalInvariants';
 import {
   hasLockedKorSpecificTestPositive,
   isPositiveRecoveryOutcome,
+  isSinglePairCase,
   sanitizeAndScoreAiChecklist,
 } from '../domain/causalityScoring';
 import {
@@ -48,7 +49,7 @@ function extractStrengthSet(value: string): string[] {
   return matches ? Array.from(new Set(matches.map((m) => m.replace(/\s+/g, '')))) : [];
 }
 
-function strengthsCompatible(a: string, b: string): boolean {
+export function strengthsCompatible(a: string, b: string): boolean {
   const sA = extractStrengthSet(a);
   const sB = extractStrengthSet(b);
   if (sA.length === 0 || sB.length === 0) return true;
@@ -205,6 +206,7 @@ export async function buildPairEvalsForCase(
   if (rows.length === 0) return [];
   const suspects = c.suspectRows.filter((s) => !isPlaceholderText(s.drug));
   const prevList = prevPairs || [];
+  const singlePairCase = isSinglePairCase({ adrRows: c.adrRows, suspectRows: c.suspectRows, pairEvals: prevList });
   const out: PairEval[] = [];
   for (let i = 0; i < rows.length; i += 1) {
     const adr = rows[i];
@@ -265,9 +267,10 @@ export async function buildPairEvalsForCase(
         selectPairScopedDetail(c, adr.term, suspect?.drug),
       ) || isPositiveRecoveryOutcome(adr.outcome);
       // 평가 모달의 수동 잠금은 사례 요약(evalSummary.korItems)에도 저장되므로 두 위치의 잠금을 모두 확인한다.
+      // 사례 요약 잠금은 소유 쌍을 알 수 없으므로 단일 쌍 사례에서만 이 쌍의 근거로 인정한다.
       const specificTestPositive = facts.specificTestPositive === true
         || hasLockedKorSpecificTestPositive(existingLocked.korItems)
-        || hasLockedKorSpecificTestPositive(c.evalSummary.korItems);
+        || (singlePairCase && hasLockedKorSpecificTestPositive(c.evalSummary.korItems));
       // AI가 제시한 등급·체크리스트가 객관적 모순·자기모순에 해당하면 확정하지 않고 규칙 등급을 유지한다.
       const upgradeGuard = rawAiWho
         ? assessAiCausalityUpgrade(computed.who, rawAiWho, {

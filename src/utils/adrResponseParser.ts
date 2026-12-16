@@ -152,7 +152,7 @@ function normalizeOutcome(raw: unknown, warnings: string[], label: string): stri
   const s = typeof raw === 'string' ? raw.trim() : '';
   if (!s) return '';
   if ((KAERS_OUTCOMES as readonly string[]).includes(s)) return s;
-  if (/회복되지|미회복/.test(s)) return '회복되지 않음';
+  if (/회복되지|미회복|호전\s*없|호전되지|미호전/.test(s)) return '회복되지 않음';
   if (/회복\s*중|호전/.test(s)) return '회복중';
   if (/후유/.test(s)) return '회복되었으나 후유증 남음';
   if (/사망/.test(s) || (/치명적/.test(s) && !/비\s*치명|치명적이지\s*않/.test(s))) return '치명적(사망)';
