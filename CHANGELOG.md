@@ -5,6 +5,26 @@
 
 ## [Unreleased]
 
+- 추가·수정(Phase 0A — 안정성 · 10× 기반 · 실사용 핫픽스):
+  - Windows 네이티브 Claude·Gemini CLI도 표준 입력(stdin)으로 프롬프트를 전달해 32KB `argv` 제한을 피하고, Antigravity CLI(`agy`)는 `background_process`의 `CREATE_NO_WINDOW` 경로로 실행합니다. 로컬 Ollama `num_ctx`는 32,768에서 안전하게 상한을 두며, `--effort`를 지원하지 않는 Antigravity 모델에는 플래그를 보내지 않습니다.
+  - 식약처 제품 매칭을 `mfds_match.rs`로 분리해 `&nbsp;` 등 HTML 엔티티를 디코딩하고 단일제·함량 일치 후보를 복합제보다 우선합니다.
+  - 첨삭 기본 프롬프트의 본문 중복 전송을 제거하고, A4에 직접 붙여넣은 원문을 `rawEmr`로 자동 보존하며, `② 첨삭 > 정리본 적용` 버튼 반응성을 보강하고 `clarification` 문장 비교를 `O(N)` 집합 비교로 경량화했습니다. A4 `AI 작성` 완료가 이전 채팅 실패 배지를 물려받지 않도록 작업 출처를 구분했습니다.
+- 추가·수정(Phase 0B — Tier 3 중립 거버넌스 `RuleCompiler`):
+  - `src/types/governance.ts`, `src/domain/governance/ruleCompiler.ts`·`ruleConflicts.ts`를 신설해 `Tier 1 안전 > Tier 1 가이드라인 > caseRules > EvaluationProfile > WritingSettings > customRules > Fallback` 우선순위, 7축 충돌 탐지, 슬롯 컴파일(사용자 지정 슬롯의 앱 기본 문구 미방출), `profile.criteria` 등급 고정 안전 필터를 구현했습니다.
+  - `reportConfig.evalTools`·`opinionParts` 6종을 AI 리뷰 프롬프트에 반영하고, `WritingSettings`를 A4 AI 작성·채팅 쓰기·첨삭 프롬프트에 일관 적용했습니다. 코어의 `줄글`·`도구 약어 생략`·CTCAE 강제 문구는 폴백 슬롯으로 내렸습니다.
+- 추가·수정(Phase 0C — Tier 1 공식 가이드라인 · Exoskeleton 검증 · V2~V4):
+  - `evalChecklist.ts`를 `temporalFacts.ts`·`severityInference.ts`·`evalContext.ts`로 분리하고 `c1` 데모 분기를 시드 데이터(`seedWhoChecks.ts`)로 옮겼습니다. `unknownOnsetOutcome` 억지 결합을 제거해 시간 선후관계와 회복 결과를 분리하고, `missing_supplementable`/`missing_window_only`의 `Conditional (평가곤란)`을 복원했습니다.
+  - 시간 정보가 없어도 한국형·Naranjo 공식 0점 합산 점수와 등급을 보존하며 `temporalState`·`dataSufficiency`를 분리 표시하고, 수동 잠금(`locked: true`) 문항을 최우선으로 존중합니다. `strict`의 `delayed_after_stop` 일괄 감점과 `first_dose_irr` 편향을 제거하고 Rust `causality_temporal.rs`와 TS `causalityRules.ts`·`assessAiCausalityUpgrade` 기준을 통일했습니다.
+  - 리뷰 프롬프트의 사전 `"이 값과 반대로 서술하지 말 것"` 앵커링을 제거하고 `crossVerify.ts`의 V1~V6(동일 스팬 수치 대조, 다중 쌍·병용약 시간 역전, 표↔의견 정합성, Tier 1 위반 차단과 비교 카드·What-If 민감도, 인용 감사)를 구현했습니다. `reconcileOpinionCausality`는 다중 쌍 문장 매핑 불일치를 경고·선택 적용으로 전환하고, `dateGaps.ts`는 모든 의심약·병용약 × 이상반응 시간 역전을 검사합니다.
+- 추가·수정(Phase 1 — 비파괴 원문 DB · ConText/MAR 태깅 · 복구 UI · V1):
+  - SQLite에 `emr_sources`·`emr_spans`·`emr_span_annotations`·`emr_spans_fts`(trigram)·`emr_curation_state`를 추가하고(`storage/emr_store.rs`·`emr_search.rs`), `AdrCase.emrSourceId`·`emrStats`와 체크포인트 `rawEmr` 경량 스냅샷을 연동했습니다.
+  - Rust `clinical/emr_index`와 TS 폴백이 `concat(spans) === raw_text` 무손실 분절, PageIndex 목차 트리, ConText/NegEx/MAR/시제 태깅을 수행하고 타과 신규약·알레르기력·이상 검사/활력징후·SAE 단서·MAR 상충을 자동 `Flagged`로 보존합니다. `원문 풀` 드로어(`EmrSourceDrawer.tsx`)와 `SpanEvidenceChip.tsx`를 추가해 FTS5 검색·필터·1클릭 편입/접기·원문 오프셋 점프를 제공합니다.
+  - `emrExtract.ts`가 `Assessment(A])` 섹션과 비날짜 Plan 줄을 보존하고, 반복 정상 혈압만 접으며 이상 혈압·접두사가 같은 다른 과거 소견을 보존하고, 검사희망일·예약일 등 미래 예정 오더를 제외합니다.
+- 추가·수정(Phase 2 — 10× 초장문 다중 패스 · 추론/표현 분해 · Re-pull):
+  - `CasePhiSession`(`clinical/phi_session.rs`)을 `AppState`에 연결해 케이스 단위 메모리 전용 가명 토큰을 다중 패스·채팅 간 유지하고, `longEmrPipeline.ts`·`promptStages.ts`·`targetedRepair.ts`로 12K 초과 EMR의 청크 Map → Step A → V1~V3/1회 Targeted Repair → Step B → Step C → V4~V6 분해 파이프라인과 8K 이하 패스트패스를 구현했습니다.
+  - `emrRepull.ts`가 채팅·리뷰에서 FTS5/PageIndex로 접힌 원문 스팬을 동적으로 재조회하고 출처 스팬과 1클릭 편입을 제공하며, 100K+ 합성 다중 문서 EMR 회귀 테스트(`neutralGuidelineLongEmr.test.ts`, `phase1Phase2Integrations.test.ts`)를 추가했습니다.
+- 검증: Windows 11 Enterprise x64, Node.js 22.23.5에서 `npm run verify -- frontend`(94개 파일 1,068건, 타입·린트·경계·파일 크기 가드레일·빌드), `npm run verify -- rust`(160건 통과, 기존 무시 6건, Clippy `-D warnings`), `npm run verify -- ui`(Playwright 21건), `VITEST_MAX_WORKERS=1 npm run test:coverage`(문장 88.55%·분기 80.08%·함수 89.67%·줄 92.53%), `node --test scripts/quality-check.mjs`(40건), `node scripts/check-docs.mjs`를 통과했습니다. JetBrains MCP 서버는 세션 중 연결에 실패(ECONNREFUSED)해 정적 검증 스크립트로 대체했습니다. 실제 Windows 설치본 EXE/MSI 업그레이드와 실제 외부 AI 키 라이브 호출은 이번 변경에서 실행하지 않았습니다.
+
 ## [0.1.31] - 2026-12-15
 
 - 릴리스: `0.1.31`로 앱/인스톨러 버전을 올리고 PR #125(`0.1.30` 실사용 UX·MedDRA 표기·KAERS 8탭·복합 규칙 스코프 개선 및 CodeRabbit 후속 보완)를 반영한 `personal-v0.1.31` Windows 배포를 준비했습니다.
