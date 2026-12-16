@@ -38,17 +38,50 @@ export const NARANJO_ALLOWED_SCORES: Record<number, readonly number[]> = {
   10: [1, 0],
 };
 
+/** 한국형 v2.0·Naranjo 공식 문항 라벨(점수표와 프롬프트가 같은 목록을 쓴다). */
+export const KOR_CHECKLIST_LABELS = KOR_SCORE_SPEC.map((spec) => spec.label);
+export const NARANJO_CHECKLIST_LABELS = NARANJO_SCORE_SPEC.map((spec) => spec.label);
+
+/** 채팅·리뷰·장문 분해 Step C가 공유하는 문항별 체크리스트 작성 규칙. */
+export const CAUSALITY_CHECKLIST_RULE =
+  `- 평가 도구 표시 설정과 무관하게, 쌍별 인과성은 causality.pairs[]마다 korItems(한국형 v2.0 8문항)와 naranjoItems(Naranjo 10문항)를 빠짐없이 채운다: [{ "label": "1. 시간적 선후관계", "state": "ok|no|na", "score": 3, "note": "한 줄 근거" }]. 번호와 라벨은 공식 항목을 그대로 쓰고, 각 note에는 원문·처방·문헌에 근거한 판단 사유를 1줄로 적으며 근거가 없는 문항은 state "na", score 0으로 둔다. 한국형 v2.0: ${KOR_CHECKLIST_LABELS.join(' / ')}. Naranjo: ${NARANJO_CHECKLIST_LABELS.join(' / ')}.`;
+export const CAUSALITY_SCALE_GUIDANCE_RULE = [
+  '- 한국형 v2.0 4번(병용약물)은 병용약물 단독으로 설명 불가 또는 의심약물과 병용약물의 상호작용으로 설명되는 경우(+2), 병용약물 단독 설명 가능(-3), 정보 부족(0)이다. Naranjo Q5(대체 원인)는 단독으로(on their own) 이상반응을 설명할 수 있는 대체원인이 없으면(+2), 단독 유발 가능한 상대약(예: 약력학적 상가작용)·질환이 있으면(-1), 불명확하면(0)이다. PK와 PD 상호작용에서 두 척도가 다르게 채점될 수 있다.',
+  '- 비약물요인(5번)은 투여 전 정상이던 임상상태·검사수치가 약물 시작 후 악화되고 기저질환이 기존 치료로 조절 중이면 비약물요인만으로 설명 어려움(+1)으로 두고, 기저질환 자체가 급성 이상반응의 직접 원인이면(-1)으로 둔다.',
+  '- 첫 투여 과거력(0/-1), 단회 투여 회복(+3/0) 등 평가자 주관 분기 항목은 질문하지 말고 합리적 점수를 선택한 뒤 note에 괄호로 짧게 병기한다. 한국형 총점이 12점 이상이어도 재투여 양성 등 결정적 근거가 없으면 WHO-UMC는 Probable을 유지한다.',
+].join('\n');
+
+const RECOVERY_NEGATIVE_OUTCOME_RE =
+  /회복되지\s*않|미회복|호전\s*없|호전되지\s*않|미호전|지속|악화|미상|불명|모름|알\s*수\s*없/;
+const RECOVERY_POSITIVE_OUTCOME_RE =
+  /회복됨|회복중|호전|회복|해소|소실|완화|정상화|resolved|improved/i;
+
+/** 이상반응 outcome 문자열이 회복·호전을 양성으로 나타내는지 판정한다(부정·미상 우선). */
+export function isPositiveRecoveryOutcome(outcome?: string): boolean {
+  const text = (outcome || '').trim();
+  if (!text || RECOVERY_NEGATIVE_OUTCOME_RE.test(text)) return false;
+  return RECOVERY_POSITIVE_OUTCOME_RE.test(text);
+}
+
+/** 사용자가 한국형 8번(특이적인 검사)을 +3으로 직접 잠근 경우에만 특이검사 양성으로 본다. */
+export function hasLockedKorSpecificTestPositive(items?: readonly CausalityChecklistItem[]): boolean {
+  return Boolean(items?.some((item) =>
+    item.locked === true && item.score === 3 && resolveSlot(item.label, KOR_SCORE_SPEC) === 8));
+}
+
 export interface SanitizedCausalityChecklist {
   items: CausalityChecklistItem[];
   total: number;
   grade: string;
   summary: string;
+  /** 잠금·폴백 병합 전, AI가 실제 제출한 비잠금 슬롯만 공식 점수로 스냅한 배열. */
+  aiAuthoredItems: CausalityChecklistItem[];
 }
 
 function resolveSlot(label: string, specs: readonly ScoreItemSpec[]): number | null {
   const text = (label || '').trim();
   if (!text) return null;
-  const prefix = text.match(/^(\d+)\s*[.)\]]?\s*/);
+  const prefix = text.match(/^(?:Q\s*)?(\d+)\s*[.)\]:-]?\s*/i);
   if (prefix) {
     const slot = Number(prefix[1]);
     return slot >= 1 && slot <= specs.length ? slot : null;
@@ -117,16 +150,30 @@ export function sanitizeAndScoreAiChecklist(
   const allowedMap = kind === 'kor' ? KOR_ALLOWED_SCORES : NARANJO_ALLOWED_SCORES;
   const rawBySlot = itemsBySlot(rawItems, specs);
   const fallbackBySlot = itemsBySlot(fallbackItems, specs);
+  const lockedSlots = new Set<number>();
+  for (const item of existingLocked ?? []) {
+    if (!item.locked) continue;
+    const slot = resolveSlot(item.label, specs);
+    if (slot) lockedSlots.add(slot);
+  }
+  const allowedFor = (slot: number, spec: ScoreItemSpec) =>
+    allowedMap[slot] ?? [spec.okScore, 0, spec.noScore];
   const generated = specs.map((spec, index) => {
     const slot = index + 1;
     const raw = rawBySlot.get(slot) ?? fallbackBySlot.get(slot);
-    return normalizeChecklistItem(spec, raw, allowedMap[slot] ?? [spec.okScore, 0, spec.noScore]);
+    return normalizeChecklistItem(spec, raw, allowedFor(slot, spec));
+  });
+  const aiAuthoredItems = specs.flatMap((spec, index) => {
+    const slot = index + 1;
+    const raw = rawBySlot.get(slot);
+    if (!raw || raw.locked || lockedSlots.has(slot)) return [];
+    return [normalizeChecklistItem(spec, raw, allowedFor(slot, spec))];
   });
   const items = mergeLockedChecklistItems(generated, existingLocked);
   const total = items.reduce((sum, item) => sum + (item.score || 0), 0);
   const grade = kind === 'kor' ? computeKorGrade(total) : computeNaranjoGrade(total);
   const summary = kind === 'kor' ? formatKorSummary(items) : formatNaranjoSummary(items);
-  return { items, total, grade, summary };
+  return { items, total, grade, summary, aiAuthoredItems };
 }
 
 /** AI가 WHO-UMC Probable 이상으로 평가하면서 스스로 단독 대체원인 항목을 부여한 자기모순을 찾는다. */
@@ -137,10 +184,7 @@ export function hasChecklistSelfContradiction(
   const grade = (aiWho || '').match(/(Certain|Probable)/i)?.[1];
   if (!grade || !korItems?.length) return null;
   const scoreOfSlot = (slot: number): number | null => {
-    const byPrefix = korItems.find((item) => {
-      const prefix = (item.label || '').trim().match(/^(\d+)\s*[.)\]]?/);
-      return prefix ? Number(prefix[1]) === slot : false;
-    });
+    const byPrefix = korItems.find((item) => resolveSlot(item.label, KOR_SCORE_SPEC) === slot);
     const item = byPrefix ?? korItems[slot - 1];
     return typeof item?.score === 'number' ? item.score : null;
   };

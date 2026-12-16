@@ -1,8 +1,10 @@
-import type { AdrCase, AdrRow, ConcomRow, PolicyMode, ReportConfig, SuspectRow } from '../../types/adr';
+import type { AdrCase, AdrRow, CausalityChecklistItem, ConcomRow, PolicyMode, ReportConfig, SuspectRow } from '../../types/adr';
 import type { ClinicalFactsPayload } from '../../services/tauri/clinical';
-import type { EmrIndexDocument, EmrPageIndexNode, EmrSpan, EmrSpanAnnotation, EmrSpanPool } from '../../types/emrIndex';
+import type { EmrCurationState, EmrIndexDocument, EmrPageIndexNode, EmrSpan, EmrSpanAnnotation, EmrSpanPool } from '../../types/emrIndex';
 import { createBlankCase } from '../../data/seedCases';
-import { deriveClinicalFacts } from '../../domain/temporalFacts';
+import { isPositiveRecoveryOutcome } from '../../domain/causalityScoring';
+import { deriveClinicalFacts, hasExplicitRecoveryEvidence } from '../../domain/temporalFacts';
+import { parseChecklistItems } from '../../utils/adrResponseParser';
 import { evaluateFactsLocalFallback } from '../../domain/evalChecklist';
 import {
   verifyFullTemporalGuard,
@@ -48,6 +50,24 @@ export interface PipelineRuleEval {
   ctcae?: string;
   emrBox?: string;
   dataSufficiency?: string;
+}
+
+/** Step C가 검토의견과 함께 반환하는 쌍별 AI 인과성·체크리스트. */
+export interface StepCAiPair {
+  term: string;
+  drug: string;
+  who?: string;
+  kor?: string;
+  naranjo?: string;
+  ctcae?: string;
+  korItems?: CausalityChecklistItem[];
+  naranjoItems?: CausalityChecklistItem[];
+}
+
+export interface StepCReply {
+  opinion: string;
+  aiWho: string;
+  aiPairs: StepCAiPair[];
 }
 
 
@@ -246,6 +266,103 @@ export function buildFactsFromRows(
       dataSufficiency: evaluated.dataSufficiency,
     },
   };
+}
+
+function trimmedText(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function parseStepCPairs(raw: unknown): StepCAiPair[] {
+  if (!Array.isArray(raw)) return [];
+  const pairs: StepCAiPair[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const item = entry as Record<string, unknown>;
+    const term = trimmedText(item.term) || trimmedText(item.reaction) || trimmedText(item.adr);
+    const drug = trimmedText(item.drug) || trimmedText(item.suspect);
+    if (!term || !drug) continue;
+    const pair: StepCAiPair = { term, drug };
+    const who = trimmedText(item.who);
+    const kor = trimmedText(item.kor);
+    const naranjo = trimmedText(item.naranjo);
+    const ctcae = trimmedText(item.ctcae);
+    const korItems = parseChecklistItems(item.korItems);
+    const naranjoItems = parseChecklistItems(item.naranjoItems);
+    if (who) pair.who = who;
+    if (kor) pair.kor = kor;
+    if (naranjo) pair.naranjo = naranjo;
+    if (ctcae) pair.ctcae = ctcae;
+    if (korItems) pair.korItems = korItems;
+    if (naranjoItems) pair.naranjoItems = naranjoItems;
+    pairs.push(pair);
+  }
+  return pairs;
+}
+
+export function stripInternalSpanMarkers(text: string): string {
+  return text
+    .replace(/\s*[\(\[]\s*S\d{3,6}(?:\s*[,·/]\s*S\d{3,6})*\s*[\)\]]/g, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/[ \t]+([.,;:!?])/g, '$1')
+    .trim();
+}
+
+/** Step C 응답에서 검토의견·AI WHO 등급·쌍별 체크리스트를 파싱한다. pairs 생략 시 이전 쌍을 유지한다. */
+export function parseStepCReply(
+  reply: string,
+  previousPairs: readonly StepCAiPair[] = [],
+): StepCReply {
+  const parsed = extractJsonFromReply<Record<string, unknown>>(reply);
+  const parsedOpinion = parsed && typeof parsed.opinion === 'string' ? parsed.opinion.trim() : '';
+  const causality = parsed?.causality;
+  const record = causality && typeof causality === 'object' && !Array.isArray(causality)
+    ? causality as Record<string, unknown>
+    : null;
+  const aiWho = record ? trimmedText(record.who) : '';
+  const aiPairs = record ? parseStepCPairs(record.pairs) : [];
+  return {
+    opinion: stripInternalSpanMarkers(parsedOpinion || reply.trim()),
+    aiWho,
+    aiPairs: aiPairs.length > 0 ? aiPairs : [...previousPairs],
+  };
+}
+
+/** 현재 이상반응 outcome과 연결/활성 스팬에서만 회복 근거를 계산한다(과거력·부정·예정·미투약 제외). */
+export function hasRowOrSpanRecoveryEvidence(input: {
+  adrRows: readonly AdrRow[];
+  spans?: readonly EmrSpan[];
+  annotations?: readonly EmrSpanAnnotation[];
+  curation?: readonly EmrCurationState[];
+  fallbackText?: string;
+}): boolean {
+  if (input.adrRows.some((row) => isPositiveRecoveryOutcome(String(row.outcome ?? '')))) return true;
+  if (input.spans?.length) {
+    const annotationBySpan = new Map((input.annotations ?? []).map((item) => [item.spanId, item]));
+    const poolBySpan = new Map((input.curation ?? []).map((item) => [item.spanId, item.pool]));
+    const linkedIds = new Set<string>();
+    for (const row of input.adrRows) {
+      for (const ref of row.evidenceSpans ?? []) {
+        const spanId = ref.spanId || (ref as { span_id?: string }).span_id;
+        if (spanId) linkedIds.add(spanId);
+      }
+    }
+    const candidates = linkedIds.size > 0
+      ? input.spans.filter((span) => linkedIds.has(span.spanId))
+      : input.spans.filter((span) => {
+          const pool = poolBySpan.get(span.spanId);
+          return !pool || pool === 'active' || pool === 'flagged';
+        });
+    return candidates.some((span) => {
+      const annotation = annotationBySpan.get(span.spanId);
+      if (annotation) {
+        if (annotation.polarity === 'negated') return false;
+        if (annotation.temporality === 'historical' || annotation.temporality === 'scheduled_future') return false;
+        if (annotation.adminStatus === 'not_administered') return false;
+      }
+      return hasExplicitRecoveryEvidence(span.rawExcerpt);
+    });
+  }
+  return input.fallbackText ? hasExplicitRecoveryEvidence(input.fallbackText) : false;
 }
 
 /**

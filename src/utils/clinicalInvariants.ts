@@ -162,7 +162,9 @@ export function assessAiCausalityUpgrade(
     localGrade,
     aiGrade,
     reason,
-    message: `AI가 제시한 ${aiGrade} 등급은 로컬 규칙의 ${localGrade} 판정과 근거가 맞지 않습니다(${reason}). 규칙 등급을 유지했습니다.`,
+    message: localGrade === aiGrade
+      ? `AI가 제시한 ${aiGrade} 등급은 체크리스트 근거와 모순됩니다(${reason}). 규칙 평가표로 대체했습니다.`
+      : `AI가 제시한 ${aiGrade} 등급은 로컬 규칙의 ${localGrade} 판정과 근거가 맞지 않습니다(${reason}). 규칙 등급을 유지했습니다.`,
   });
 
   if (aiGrade === 'Certain' && facts.rechallengeRecurred !== true && facts.specificTestPositive !== true) {

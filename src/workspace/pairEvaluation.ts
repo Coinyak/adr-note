@@ -4,7 +4,11 @@ import { evaluateCausalitySafe } from '../services/tauri/clinical';
 import type { AdrCase, CausalityChecklistItem, PairEval, PolicyMode } from '../types/adr';
 import { isPlaceholderText } from '../utils/casePlaceholder';
 import { assessAiCausalityUpgrade } from '../utils/clinicalInvariants';
-import { sanitizeAndScoreAiChecklist } from '../domain/causalityScoring';
+import {
+  hasLockedKorSpecificTestPositive,
+  isPositiveRecoveryOutcome,
+  sanitizeAndScoreAiChecklist,
+} from '../domain/causalityScoring';
 import {
   buildDefaultKorItems,
   buildDefaultNaranjoItems,
@@ -15,6 +19,7 @@ import {
   formatCausalityScaleSummary,
   hasExplicitRecoveryEvidence,
   mergeLockedChecklistItems,
+  selectPairScopedDetail,
 } from '../domain/evalChecklist';
 
 /**
@@ -256,14 +261,20 @@ export async function buildPairEvalsForCase(
             computed.naranjoItems,
           )
         : null;
-      const hasRecoveryEvidence = hasExplicitRecoveryEvidence(c.detail)
-        || /(?:회복됨|회복중|호전)/.test(adr.outcome || '');
+      const hasRecoveryEvidence = hasExplicitRecoveryEvidence(
+        selectPairScopedDetail(c, adr.term, suspect?.drug),
+      ) || isPositiveRecoveryOutcome(adr.outcome);
+      // 평가 모달의 수동 잠금은 사례 요약(evalSummary.korItems)에도 저장되므로 두 위치의 잠금을 모두 확인한다.
+      const specificTestPositive = facts.specificTestPositive === true
+        || hasLockedKorSpecificTestPositive(existingLocked.korItems)
+        || hasLockedKorSpecificTestPositive(c.evalSummary.korItems);
       // AI가 제시한 등급·체크리스트가 객관적 모순·자기모순에 해당하면 확정하지 않고 규칙 등급을 유지한다.
       const upgradeGuard = rawAiWho
         ? assessAiCausalityUpgrade(computed.who, rawAiWho, {
             ...facts,
+            specificTestPositive,
             hasRecoveryEvidence,
-            aiKorItems: sanitizedKor?.items ?? aiPair?.korItems,
+            aiKorItems: sanitizedKor?.aiAuthoredItems ?? aiPair?.korItems?.filter((item) => !item.locked),
           })
         : null;
       const blockedUpgrade = Boolean(upgradeGuard?.blocked);

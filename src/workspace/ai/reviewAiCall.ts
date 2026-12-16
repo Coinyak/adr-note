@@ -21,7 +21,7 @@ import { choosePipelineMode } from '../../utils/promptStages';
 import { loadEmrIndexSafe, indexEmrSafe } from '../../services/tauri/emr';
 import { evaluateCausalitySafe, type ClinicalFactsPayload } from '../../services/tauri/clinical';
 import { evaluateFactsLocalFallback } from '../../domain/evalChecklist';
-import { deriveClinicalFacts, hasExplicitRecoveryEvidence } from '../../domain/temporalFacts';
+import { deriveClinicalFacts } from '../../domain/temporalFacts';
 import { formatCausalityScaleSummary } from '../../domain/evalChecklistOpinion';
 import {
   runCrossVerification,
@@ -32,7 +32,7 @@ import { reasoningEffortHint } from './effortHint';
 import { runLongEmrPipeline, type LongEmrPipelineOutput } from './longEmrPipeline';
 import {
   buildFactsFromRows,
-  dropV1BlockedRows,
+  dropV1BlockedRows, hasRowOrSpanRecoveryEvidence,
   type PipelineRuleEval,
   type StepAExtraction,
 } from './longEmrPipelineSupport';
@@ -252,8 +252,8 @@ async function verifySingleReview(
     ruleEval: { who: ruleEval.who },
     aiEval: parsed.data.causality?.who ? { who: parsed.data.causality.who } : undefined,
     policy: opts.policy,
-    hasRecoveryEvidence: opts.working.adrRows.some((row) => /(?:회복됨|회복중|호전)/.test(row.outcome || ''))
-      || hasExplicitRecoveryEvidence(rawText),
+    hasRecoveryEvidence: hasRowOrSpanRecoveryEvidence({
+      adrRows: rows.adrRows, spans: doc?.spans, annotations: doc?.annotations, curation: doc?.curation, fallbackText: rawText }),
   });
   const pruned = pruneV1BlockedRows(parsed, verification.violations);
   const repullHits = await collectRepullHits(opts, doc, rawText, rows);

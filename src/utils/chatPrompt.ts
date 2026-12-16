@@ -3,6 +3,7 @@ import { hasExplicitEdgeQuestion, isMeddraLookupRequest, looksLikeLongClinicalPa
 import { getActiveEvaluationProfile } from './reportConfig';
 import { analyzeRuleApplicationPlan, buildRuleApplicationPrompt } from './ruleApplication';
 import { buildEvaluationPromptBlock, resolveEvaluationPromptSettings } from '../domain/governance/ruleCompiler';
+import { CAUSALITY_CHECKLIST_RULE, CAUSALITY_SCALE_GUIDANCE_RULE } from '../domain/causalityScoring';
 
 export function formatBoundedReportText(
   label: string,
@@ -221,14 +222,6 @@ const SHARED_PRESCRIPTION_FACT_RULES = [
   SHARED_SWITCH_DRUG_RULE,
   SHARED_PAST_HISTORY_RULE,
   SHARED_TIMING_RULE,
-].join('\n');
-
-const CAUSALITY_CHECKLIST_RULE =
-  '- 평가 도구 표시 설정과 무관하게, 쌍별 인과성은 causality.pairs[]마다 korItems(한국형 v2.0 8문항)와 naranjoItems(Naranjo 10문항)를 빠짐없이 채운다: [{ "label": "1. 시간적 선후관계", "state": "ok|no|na", "score": 3, "note": "한 줄 근거" }]. 번호와 라벨은 공식 항목을 그대로 쓰고, 각 note에는 원문·처방·문헌에 근거한 판단 사유를 1줄로 적으며 근거가 없는 문항은 state "na", score 0으로 둔다. 한국형 v2.0: 1. 시간적 선후관계 / 2. 감량 또는 중단 / 3. 이상사례 과거력 / 4. 병용약물 / 5. 비약물요인 / 6. 약물에 대해 알려진 정보 / 7. 재투약 / 8. 특이적인 검사. Naranjo: 1. 기존 보고 여부 / 2. 의심약 투여 후 발생 / 3. 중단/길항제 후 호전 / 4. 재투여 시 재발 / 5. 대체 원인 존재 여부 / 6. 위약 투여 시 재발 / 7. 혈중 독성 농도 / 8. 용량/속도 반응 / 9. 과거 유사 반응 / 10. 객관적 증거.';
-const CAUSALITY_SCALE_GUIDANCE_RULE = [
-  '- 한국형 v2.0 4번(병용약물)은 병용약물 단독으로 설명 불가 또는 의심약물과 병용약물의 상호작용으로 설명되는 경우(+2), 병용약물 단독 설명 가능(-3), 정보 부족(0)이다. Naranjo Q5(대체 원인)는 단독으로(on their own) 이상반응을 설명할 수 있는 대체원인이 없으면(+2), 단독 유발 가능한 상대약(예: 약력학적 상가작용)·질환이 있으면(-1), 불명확하면(0)이다. PK와 PD 상호작용에서 두 척도가 다르게 채점될 수 있다.',
-  '- 비약물요인(5번)은 투여 전 정상이던 임상상태·검사수치가 약물 시작 후 악화되고 기저질환이 기존 치료로 조절 중이면 비약물요인만으로 설명 어려움(+1)으로 두고, 기저질환 자체가 급성 이상반응의 직접 원인이면(-1)으로 둔다.',
-  '- 첫 투여 과거력(0/-1), 단회 투여 회복(+3/0) 등 평가자 주관 분기 항목은 질문하지 말고 합리적 점수를 선택한 뒤 note에 괄호로 짧게 병기한다. 한국형 총점이 12점 이상이어도 재투여 양성 등 결정적 근거가 없으면 WHO-UMC는 Probable을 유지한다.',
 ].join('\n');
 
 /** 문서에 저장된 최종 평가를 짧게 요약해 채팅·첨삭·리뷰가 같은 값을 참조하게 한다. */

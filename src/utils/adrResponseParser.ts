@@ -209,7 +209,7 @@ function asTrimmedString(val: unknown): string {
 }
 
 /** AI가 반환한 한국형/Naranjo 문항 배열({label,state,score,note})을 느슨하게 파싱한다. */
-function parseChecklistItems(raw: unknown): CausalityChecklistItem[] | undefined {
+export function parseChecklistItems(raw: unknown): CausalityChecklistItem[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const items: CausalityChecklistItem[] = [];
   for (const entry of raw) {

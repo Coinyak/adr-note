@@ -26,7 +26,7 @@ import {
 } from './causalityRules';
 export { formatKorSummary, formatNaranjoSummary, shortCtcaeLabel, shortNaranjoScore } from './causalityRules';
 export { extractWhoKey, formatCausalityScaleSummary, isInsufficientCausalityFacts, reconcileOpinionCausality, shortWhoLabel } from './evalChecklistOpinion';
-export { deriveClinicalFacts, deriveClinicalFactsForPair, deriveDechallengeImproved, deriveTemporalEvidence, hasExplicitRecoveryEvidence, hasNoLocalTreatmentRecord } from './temporalFacts';
+export { deriveClinicalFacts, deriveClinicalFactsForPair, deriveDechallengeImproved, deriveTemporalEvidence, hasExplicitRecoveryEvidence, hasNoLocalTreatmentRecord, selectPairScopedDetail } from './temporalFacts';
 export { extractClauseAncReading, hasObjectiveSevereEvidence, hasObjectiveSevereEvidenceForTerm, hasNarrativeSeriousOutcome, inferObjectiveCtcaeFromCase, buildDefaultCtcaeGrades, buildDefaultSaeItems, reconcileAdrSeverity, reconcileOpinionSeverity } from './severityInference';
 export type { AncBoundKind, AncReading } from './severityInference';
 

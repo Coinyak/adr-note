@@ -23,7 +23,6 @@ import {
   type VerificationViolation,
 } from '../../domain/verification/crossVerify';
 import { compileRules, type CompiledRuleSet } from '../../domain/governance/ruleCompiler';
-import { hasExplicitRecoveryEvidence } from '../../domain/temporalFacts';
 import {
   buildChunkMapPrompt,
   buildStepAPrompt,
@@ -43,12 +42,14 @@ import {
   buildFactsFromRows,
   dropV1BlockedRows,
   extractJsonFromReply,
+  hasRowOrSpanRecoveryEvidence,
   normalizeStepAExtraction,
   pageIndexPaths,
+  parseStepCReply,
   spansForExtraction,
   verifyExtractionStage,
 } from './longEmrPipelineSupport';
-import type { PipelineRuleEval, StepAExtraction } from './longEmrPipelineSupport';
+import type { PipelineRuleEval, StepAExtraction, StepCAiPair } from './longEmrPipelineSupport';
 export { extractJsonFromReply } from './longEmrPipelineSupport';
 export type { PipelineRuleEval, StepAClinicalReasoning, StepAExtraction } from './longEmrPipelineSupport';
 
@@ -86,6 +87,8 @@ export interface LongEmrPipelineOutput {
   error?: string;
   rows: StepAExtraction;
   opinion: string;
+  aiWho?: string;
+  aiPairs?: StepCAiPair[];
   chunkSummaries: string[];
   mapCalls: number;
   extractCalls: number;
@@ -255,8 +258,9 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   // Step B: 공식 문헌 선조회와 로컬 공식 규칙 계산을 병렬 실행한다(0 LLM 호출).
   const fallbackRule = buildFactsFromRows(rawEmr, rows, input.reportConfig, input.policy);
   const facts = input.facts ?? fallbackRule.facts;
-  const hasRecoveryEvidence = hasExplicitRecoveryEvidence(rawEmr)
-    || rows.adrRows.some((row) => /(?:회복됨|회복중|호전)/.test(String(row.outcome ?? '')));
+  const hasRecoveryEvidence = hasRowOrSpanRecoveryEvidence({
+    adrRows: rows.adrRows, spans, annotations, curation: doc.curation,
+  });
   const [evidence, ruleEval] = await Promise.all([
     (async (): Promise<LiteratureItem[]> => {
       if (input.evidence?.length) return [...input.evidence];
@@ -326,7 +330,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   });
   const stepCPrompt = buildStepCPrompt({
     rows: { adrRows: rows.adrRows, suspectRows: rows.suspectRows, concomRows: rows.concomRows },
-    officialContext,
+    pairEvals: rows.pairEvals, officialContext,
     reportConfig: input.reportConfig,
     writingSettings: input.writingSettings,
     caseRules: input.caseRules,
@@ -335,29 +339,16 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     repullContext,
     reviewInstruction: input.reviewInstruction,
   });
-  const stripInternalSpanMarkers = (text: string): string => text
-    .replace(/\s*[\(\[]\s*S\d{3,6}(?:\s*[,·/]\s*S\d{3,6})*\s*[\)\]]/g, '')
-    .replace(/[ \t]{2,}/g, ' ')
-    .replace(/[ \t]+([.,;:!?])/g, '$1')
-    .trim();
-
-  const parseStepCReply = (reply: string): { opinion: string; aiWho: string } => {
-    const parsed = extractJsonFromReply<Record<string, unknown>>(reply);
-    const parsedOpinion = parsed && typeof parsed.opinion === 'string' ? parsed.opinion.trim() : '';
-    const causality = parsed?.causality;
-    const aiWho = causality && typeof causality === 'object'
-      ? String((causality as Record<string, unknown>).who ?? '').trim()
-      : '';
-    return { opinion: stripInternalSpanMarkers(parsedOpinion || reply.trim()), aiWho };
-  };
   let opinion: string;
   let aiWho = '';
+  let aiPairs: StepCAiPair[] = [];
   try {
     opinionCalls += 1;
     const reply = await input.callAi(stepCPrompt, { stage: 'opinion' });
     const parsed = parseStepCReply(reply);
     opinion = parsed.opinion;
     aiWho = parsed.aiWho;
+    aiPairs = parsed.aiPairs;
   } catch (error) {
     return emptyFailure(error instanceof Error ? error.message : String(error), mode, compiledRules, allSpans, allAnnotations, doc, {
       chunkSummaries, mapCalls, extractCalls, repairCalls, opinionCalls,
@@ -396,7 +387,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   const fatalC = opinionStage.violations.filter((item) => item.severity === 'error');
   if (fatalC.length > 0) {
     // V4~V6 치명 위반은 같은 승인 게이트로 최대 1회 국소 수리한다.
-    const repaired = await runTargetedRepair<{ opinion: string; aiWho: string }>({
+    const repaired = await runTargetedRepair<{ opinion: string; aiWho: string; aiPairs: StepCAiPair[] }>({
       input: {
         stage: 'C',
         violations: fatalC,
@@ -406,17 +397,18 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
         opinion,
         reasoning: rows.clinicalReasoning,
       },
-      initial: { opinion, aiWho },
+      initial: { opinion, aiWho, aiPairs },
       repair: async (prompt) => {
         repairCalls += 1;
         const reply = await input.callAi(prompt, { stage: 'repair' });
-        return parseStepCReply(reply);
+        return parseStepCReply(reply, aiPairs);
       },
       verify: (candidate) => verifyOpinionStage(candidate.opinion, candidate.aiWho).violations,
     });
     if (repaired.attempted) {
       opinion = repaired.result.opinion;
       aiWho = repaired.result.aiWho;
+      aiPairs = repaired.result.aiPairs;
       opinionStage = verifyOpinionStage(opinion, aiWho);
     }
   }
@@ -427,6 +419,8 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     mode,
     rows,
     opinion,
+    aiWho,
+    aiPairs,
     chunkSummaries,
     mapCalls,
     extractCalls,
@@ -475,6 +469,8 @@ function emptyFailure(
     error,
     rows: empty,
     opinion: '',
+    aiWho: '',
+    aiPairs: [],
     chunkSummaries: counts.chunkSummaries ?? [],
     mapCalls,
     extractCalls,

@@ -83,7 +83,7 @@ export function verifyTier1GuidelineAudit(input: Tier1AuditInput): Tier1AuditRes
     if (state === 'missing_unverifiable' && key !== 'unassessable') {
       officialViolations.push(`${source} 판정 ${grade}: 보완 불가한 정보 부족은 Unassessable이어야 합니다.`);
     }
-    if (temporalOk !== true && rank >= 4) {
+    if (state !== 'contradictory' && state !== 'missing_unverifiable' && temporalOk !== true && rank >= 4) {
       officialViolations.push(`${source} 판정 ${grade}: 시간적 선후관계가 확정되지 않았는데 Probable 이상입니다.`);
     }
     const noRecovery = input.facts.dechallengeImproved === false
