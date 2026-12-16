@@ -5,6 +5,9 @@
 
 ## [Unreleased]
 
+## [0.1.32] - 2026-12-17
+
+- 릴리스: `0.1.32`로 앱/인스톨러 버전을 올리고 PR #127(중립 가이드라인·초장문 EMR 파이프라인, A4 3D 원문 보기 UI, KrLaw 결정론 검증)을 반영한 `personal-v0.1.32` Windows 배포를 준비했습니다.
 - 수정(실사용 결과 점검 후속 — 시간 선후관계 추출 · 쌍별 약물 매칭 · 일시 검증 · CTCAE 오탐 방어):
   - `temporalFacts.ts`가 `처방받은 뒤`/`추가 후` 등 한국어 처방-발현 경과와 `adr.timeNote` 관찰 일자를 반영하되 시간 불명 부정 절을 제외해 `Conditional` 오판을 막고, 분해 리뷰 Step B 판정이 최종 평가와 같은 본문·문헌(`provisional`)을 사용하도록 통일했습니다.
   - `pairEvaluation.ts`가 괄호 성분·제형 수식어가 포함된 약물명(`약물A (generic)` ↔ `약물A 10mg`)을 부분 문자열·용량 충돌 가드를 유지한 채 정확히 짝짓고, `buildStepAPrompt`/`buildParsedReview`가 다제 의심약·이상반응 쌍 연결(`causality.pairs`)을 전달해 행별 `미평가` 누락을 방지합니다.
