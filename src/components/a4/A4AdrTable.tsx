@@ -97,7 +97,7 @@ export const A4AdrTable: React.FC<A4AdrTableProps> = ({ curCase, onUpdateCase, p
                           <div style={{ fontSize: 10, color: 'var(--ink-muted)' }}>{r.timeNote}</div>
                         )}
                         {r.evidenceSpans && r.evidenceSpans.length > 0 && (
-                          <div className="span-evidence-list" style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 3 }}>
+                          <div className="span-evidence-list">
                             {r.evidenceSpans.map((ref, refIdx) => (
                               <SpanEvidenceChip key={`${ref.spanId}-${refIdx}`} spanId={ref.spanId} quote={ref.quote} onClick={onOpenSpan} />
                             ))}

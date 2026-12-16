@@ -4,7 +4,7 @@ import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import type { AdrCase, ChatMessage } from '../types/adr';
 import type { EmrSpanSearchHit } from '../types/emrIndex';
 import { indexEmrLocal, loadEmrIndexLocal, saveEmrIndexLocal } from '../domain/emrIndex/index';
-import { EmrSourceDrawer } from '../components/emr/EmrSourceDrawer';
+import { EmrOriginBackFace } from '../components/emr/EmrOriginBackFace';
 import { EmrRepullHitList } from '../components/emr/EmrRepullHitList';
 import { ChatMessageList } from '../components/chat/ChatMessageList';
 import { A4AdrTable } from '../components/a4/A4AdrTable';
@@ -26,22 +26,22 @@ function hitFor(caseId: string, raw: string, marker: string): EmrSpanSearchHit {
   return { span, annotation, pool: 'folded', snippet: span.rawExcerpt.trim().slice(0, 120) };
 }
 
-describe('M5/M7 — drawer reindex, focus jump, evidence chips, and re-pull promote UI', () => {
-  test('drawer re-indexes when rawText changes for the same caseId', async () => {
+describe('원문 · AI 반영 현황 뒷면과 절제된 원문 링크', () => {
+  test('뒷면은 rawText가 바뀌면 다시 인덱싱해 새 원문을 보여 준다', async () => {
     const caseId = 'case_drawer_raw_change';
     const firstRaw = '원문 첫 내용 합성 기록\n';
     saveEmrIndexLocal(indexEmrLocal(firstRaw, caseId));
     const { rerender } = render(
-      <EmrSourceDrawer caseId={caseId} rawText={firstRaw} initialOpen />,
+      <EmrOriginBackFace caseId={caseId} rawText={firstRaw} />,
     );
     await screen.findByText(/원문 첫 내용/);
     const secondRaw = 'ROS: 새 원문 발진 없음\n';
-    rerender(<EmrSourceDrawer caseId={caseId} rawText={secondRaw} initialOpen />);
+    rerender(<EmrOriginBackFace caseId={caseId} rawText={secondRaw} />);
     await waitFor(() => expect(loadEmrIndexLocal(caseId)?.source.rawText).toBe(secondRaw));
-    await waitFor(() => expect(screen.getByRole('region', { name: '원문 풀 드로어' })).toHaveTextContent('새 원문'));
+    await waitFor(() => expect(screen.getByRole('region', { name: '원문 · AI 반영 현황' })).toHaveTextContent('새 원문'));
   });
 
-  test('external focusSpanId opens the drawer, selects and scrolls the span', async () => {
+  test('외부 focusSpanId는 해당 원문 항목을 선택하고 스크롤한다', async () => {
     const caseId = 'case_drawer_focus';
     const raw = '첫 번째 스팬 내용\n\nROS: FOCUS_SECOND_SPAN 발진 없음\n';
     saveEmrIndexLocal(indexEmrLocal(raw, caseId, { referenceDate: '2026-12-16' }));
@@ -50,20 +50,20 @@ describe('M5/M7 — drawer reindex, focus jump, evidence chips, and re-pull prom
     HTMLElement.prototype.scrollIntoView = scrollSpy;
     try {
       render(
-        <EmrSourceDrawer caseId={caseId} rawText={raw} initialOpen={false} focusSpanId="S0002" focusSpanNonce={1} />,
+        <EmrOriginBackFace caseId={caseId} rawText={raw} focusSpanId="S0002" focusSpanNonce={1} />,
       );
-      const drawer = screen.getByRole('region', { name: '원문 풀 드로어' });
-      await waitFor(() => expect(within(drawer).getByRole('button', { name: /원문 풀/ })).toHaveAttribute('aria-expanded', 'true'));
-      await waitFor(() => expect(drawer.querySelector('[data-span-id="S0002"]')).toHaveClass('is-selected'));
-      expect(drawer.querySelector('[data-span-id="S0002"]')).toHaveAttribute('aria-current', 'true');
-      expect(within(drawer).getByRole('region', { name: /원문 스팬 \[S0002\]/ })).toHaveTextContent('FOCUS_SECOND_SPAN');
+      const back = screen.getByRole('region', { name: '원문 · AI 반영 현황' });
+      await waitFor(() => expect(back.querySelector('[data-span-id="S0002"]')).toHaveClass('is-selected'));
+      expect(back.querySelector('[data-span-id="S0002"]')).toHaveAttribute('aria-current', 'true');
+      expect(back).toHaveTextContent('FOCUS_SECOND_SPAN');
+      expect(back.textContent).not.toContain('S0002');
       expect(scrollSpy).toHaveBeenCalled();
     } finally {
       HTMLElement.prototype.scrollIntoView = originalScroll;
     }
   });
 
-  test('table rows render SpanEvidenceChip and jump to the drawer span', () => {
+  test('표 행은 [S....] 코드 대신 절제된 원문 링크만 표시하고 클릭 시 스팬을 연다', () => {
     const curCase: AdrCase = {
       ...createBlankCase(),
       adrRows: [{
@@ -72,7 +72,7 @@ describe('M5/M7 — drawer reindex, focus jump, evidence chips, and re-pull prom
       }],
     };
     const onOpenSpan = vi.fn();
-    render(
+    const { container } = render(
       <A4AdrTable
         curCase={curCase}
         onUpdateCase={vi.fn()}
@@ -82,11 +82,14 @@ describe('M5/M7 — drawer reindex, focus jump, evidence chips, and re-pull prom
         onOpenSpan={onOpenSpan}
       />,
     );
-    fireEvent.click(screen.getByRole('button', { name: /원문 근거 \[S0003\]/ }));
+    const link = screen.getByRole('button', { name: '원문 보기: 발진 발생' });
+    expect(link).toHaveTextContent('원문');
+    expect(container.textContent).not.toContain('S0003');
+    fireEvent.click(link);
     expect(onOpenSpan).toHaveBeenCalledWith('S0003');
   });
 
-  test('suspect and concomitant rows also render evidence chips', () => {
+  test('의심약·병용약 행도 같은 원문 링크로 스팬을 연다', () => {
     const curCase: AdrCase = {
       ...createBlankCase(),
       suspectRows: [{
@@ -107,13 +110,46 @@ describe('M5/M7 — drawer reindex, focus jump, evidence chips, and re-pull prom
         <A4ConcomTable curCase={curCase} onUpdateCase={vi.fn()} onOpenSpan={onOpenSpan} />
       </>,
     );
-    fireEvent.click(screen.getByRole('button', { name: /원문 근거 \[S0004\]/ }));
-    fireEvent.click(screen.getByRole('button', { name: /원문 근거 \[S0005\]/ }));
+    fireEvent.click(screen.getByRole('button', { name: '원문 보기: 합성약 A 투여' }));
+    fireEvent.click(screen.getByRole('button', { name: '원문 보기: 합성약 B 복용' }));
     expect(onOpenSpan).toHaveBeenNthCalledWith(1, 'S0004');
     expect(onOpenSpan).toHaveBeenNthCalledWith(2, 'S0005');
   });
 
-  test('useEmrRepullUi promotes a folded hit and queues a drawer focus request', async () => {
+  test('뒷면은 영문 내부 코드를 노출하지 않고 선택한 항목에만 단일 보조 토글을 보여 준다', async () => {
+    const caseId = 'case_origin_back';
+    const raw = [
+      '외래경과 작성과: 내과 (2026-12-01)',
+      'AST 412',
+      '',
+      'ROS: 발진 없음',
+      '',
+      '안정적인 경과 기록.',
+      '',
+    ].join('\n');
+    saveEmrIndexLocal(indexEmrLocal(raw, caseId, { primaryDept: '내과', referenceDate: '2026-12-16' }));
+    const { container } = render(<EmrOriginBackFace caseId={caseId} rawText={raw} />);
+    const back = screen.getByRole('region', { name: '원문 · AI 반영 현황' });
+    await waitFor(() => expect(back.querySelector('[data-pool="flagged"]')).not.toBeNull());
+    expect(back.textContent).not.toMatch(/\b(?:outpatient|soap_o|affirmed|historical|ordered_only|not_administered)\b/);
+    expect(back.textContent).not.toMatch(/\[S\d{4}\]/);
+    expect(within(back).queryByRole('button', { name: '보고서에 편입' })).toBeNull();
+    expect(within(back).queryByRole('button', { name: '접기' })).toBeNull();
+    const flagged = back.querySelector('[data-pool="flagged"]') as HTMLElement;
+    expect(within(flagged).queryByRole('button', { name: /보고서에서 제외/ })).toBeNull();
+    fireEvent.click(within(flagged).getByRole('button', { name: /원문 항목/ }));
+    fireEvent.click(within(flagged).getByRole('button', { name: '보고서에서 제외' }));
+    await waitFor(() => expect(loadEmrIndexLocal(caseId)?.curation.find((item) => item.spanId === flagged.dataset.spanId)?.pool).toBe('folded'));
+    expect(within(back).getByRole('status')).toHaveTextContent('제외 목록으로 옮겼습니다');
+
+    const folded = back.querySelector('[data-pool="folded"]') as HTMLElement;
+    fireEvent.click(within(folded).getByRole('button', { name: /원문 항목/ }));
+    fireEvent.click(within(folded).getByRole('button', { name: '보고서에 포함' }));
+    await waitFor(() => expect(loadEmrIndexLocal(caseId)?.curation.find((item) => item.spanId === folded.dataset.spanId)?.pool).toBe('active'));
+    expect(container.querySelectorAll('.emr-origin-toggle').length).toBe(1);
+  });
+
+  test('useEmrRepullUi는 스팬 점프 요청과 재조회 편입 상태를 갱신한다', async () => {
     const caseId = 'case_repull_hook';
     const hit = hitFor(caseId, 'ROS: HOOK_PROMOTE_MARKER 없음\n', 'HOOK_PROMOTE_MARKER');
     const showToast = vi.fn();
@@ -127,17 +163,16 @@ describe('M5/M7 — drawer reindex, focus jump, evidence chips, and re-pull prom
     expect(showToast).toHaveBeenCalledWith('S0001 원문을 보고서에 편입했습니다.');
   });
 
-  test('EmrRepullHitList exposes span chip and one-click promote, and chat message list renders it', async () => {
+  test('Re-pull 목록은 요약 문구와 원문 이동 링크만 보여 주고 채팅 메시지에 표시된다', async () => {
     const caseId = 'case_repull_ui';
     const raw = 'ROS: REPULL_UI_MARKER 발진 없음\n';
     const hit = hitFor(caseId, raw, 'REPULL_UI_MARKER');
     const onOpenSpan = vi.fn();
-    const onPromote = vi.fn(async () => {});
     const message: ChatMessage = {
       id: 'm_repull', sender: 'ai', text: '재조회 결과입니다.', meta: 'AI',
       emrRepullHits: [hit],
     };
-    render(
+    const { container } = render(
       <ChatMessageList
         messages={[message]}
         messagesRef={{ current: null }}
@@ -146,19 +181,21 @@ describe('M5/M7 — drawer reindex, focus jump, evidence chips, and re-pull prom
         editingMessageId={null}
         onResolveChoice={vi.fn()}
         onOpenSpan={onOpenSpan}
-        onPromoteRepullSpan={onPromote}
         onOpenRules={vi.fn()}
         beginEditing={vi.fn()}
       />,
     );
-    fireEvent.click(screen.getByRole('button', { name: /원문 근거 \[S0001\]/ }));
+    expect(screen.getByText('원문에서 추가로 확인한 내용 1건')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '보고서에 편입' })).toBeNull();
+    expect(container.textContent).not.toContain('[S0001]');
+    fireEvent.click(screen.getByRole('button', { name: '원문에서 추가로 확인한 내용 1건' }));
     expect(onOpenSpan).toHaveBeenCalledWith('S0001');
-    fireEvent.click(screen.getByRole('button', { name: '보고서에 편입' }));
-    await waitFor(() => expect(onPromote).toHaveBeenCalledWith('m_repull', hit));
-    await waitFor(() => expect(screen.getByText('편입됨')).toBeInTheDocument());
+    const item = container.querySelector('.emr-repull-item') as HTMLButtonElement;
+    fireEvent.click(item);
+    expect(onOpenSpan).toHaveBeenCalledTimes(2);
   });
 
-  test('assembleChatPrompt returns repulled hits for long EMR chat', async () => {
+  test('assembleChatPrompt는 장문 EMR 채팅에서 Re-pull 히트를 돌려준다', async () => {
     let raw = '';
     while (raw.length < 9_500) raw += '외래경과 작성과: 내과 (2026-12-01)\nBP 120/80\n\n';
     raw += 'ROS: CHAT_REPULL_UI_MARKER 발진 없음\n';
@@ -190,12 +227,12 @@ describe('M5/M7 — drawer reindex, focus jump, evidence chips, and re-pull prom
     expect(result?.repullHits.some((hit) => hit.span.rawExcerpt.includes('CHAT_REPULL_UI_MARKER'))).toBe(true);
   });
 
-  test('standalone hit list marks promoted span', async () => {
+  test('단독 Re-pull 목록도 원문 항목 클릭으로 스팬 이동을 요청한다', () => {
     const hit = hitFor('case_repull_ui_2', 'ROS: STANDALONE_MARKER 없음\n', 'STANDALONE_MARKER');
-    const onPromote = vi.fn(async () => {});
-    render(<EmrRepullHitList hits={[hit]} onPromoteSpan={onPromote} />);
-    fireEvent.click(screen.getByRole('button', { name: '보고서에 편입' }));
-    await waitFor(() => expect(onPromote).toHaveBeenCalledWith(hit));
-    expect(screen.getByText('편입됨')).toBeInTheDocument();
+    const onOpenSpan = vi.fn();
+    render(<EmrRepullHitList hits={[hit]} onOpenSpan={onOpenSpan} />);
+    expect(screen.getByText('원문에서 추가로 확인한 내용 1건')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /원문 위치로 이동/ }));
+    expect(onOpenSpan).toHaveBeenCalledWith('S0001');
   });
 });

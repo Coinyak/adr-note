@@ -55,7 +55,6 @@ interface ChatPaneProps {
   onUndoChatAction?: (messageId: string) => void;
   onCopyText?: (text: string) => void;
   onOpenSpan?: (spanId: string) => void;
-  onPromoteRepullSpan?: (messageId: string, hit: import('../types/emrIndex').EmrSpanSearchHit) => void | Promise<void>;
   onNewThread: () => void;
   onSelectThread: (id: string) => void;
   onDeleteThread: (id: string) => void;
@@ -105,7 +104,6 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   onUndoChatAction,
   onCopyText,
   onOpenSpan,
-  onPromoteRepullSpan,
   onNewThread,
   onSelectThread,
   onDeleteThread,
@@ -320,7 +318,6 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         onUndoChatAction={onUndoChatAction}
         onCopyText={onCopyText}
         onOpenSpan={onOpenSpan}
-        onPromoteRepullSpan={onPromoteRepullSpan}
         onOpenRules={onOpenRules}
         beginEditing={beginEditing}
       />

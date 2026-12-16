@@ -37,6 +37,7 @@ import { useAppEffects } from './workspace/useAppEffects';
 import './styles/app.css';
 import './styles/chat.css';
 import './styles/a4.css';
+import './styles/emrFlip.css';
 import './styles/modals.css';
 import './styles/settings.css';
 import './styles/library.css';
@@ -241,7 +242,7 @@ export const App: React.FC = () => {
     sendChatRequest,
     resolvePhiConfirmation,
   } = usePhiGate({ llmConfig, providerStatuses });
-  const { focusRequest, docVersion, openEmrSpan, promoteRepulledSpan } = useEmrRepullUi({ caseId: curCase.id, showToast });
+  const { focusRequest, docVersion, openEmrSpan } = useEmrRepullUi({ caseId: curCase.id, showToast });
 
   const openUnifiedModal = (m: string, sub?: string) => {
     if (m === 'settings') {
@@ -874,7 +875,6 @@ export const App: React.FC = () => {
           onApplyProposalCard={handleApplyProposalCard}
           onUndoChatAction={handleUndoChatProposal}
           onOpenSpan={openEmrSpan}
-          onPromoteRepullSpan={(_messageId, hit) => promoteRepulledSpan(hit)}
           onCopyText={(copyText) => {
             void navigator.clipboard?.writeText(copyText).then(
               () => showToast('응답을 복사했습니다.'),
@@ -1015,7 +1015,6 @@ export const App: React.FC = () => {
           reviewVerification={reviewVerification}
           onApplyReviewCausalityFix={applyReviewCausalityFix}
           onOpenSpan={openEmrSpan}
-          onPromoteRepulledSpan={(hit) => promoteRepulledSpan(hit)}
           evaluationProfiles={reportConfig.evaluationProfiles}
           activeEvaluationProfileId={reportConfig.activeEvaluationProfileId}
           onSelectEvaluationProfile={(profileId) => { void handleSelectEvaluationProfile(profileId); }}

@@ -113,7 +113,6 @@ interface RightPanelProps {
   reviewVerification?: ReviewVerificationSummary | null;
   onApplyReviewCausalityFix?: (caseId: string) => void;
   onOpenSpan?: (spanId: string) => void;
-  onPromoteRepulledSpan?: (hit: import('../types/emrIndex').EmrSpanSearchHit) => void | Promise<void>;
   onRestoreCheckpoint?: (checkpointId: string) => void;
 }
 
@@ -173,7 +172,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   reviewVerification = null,
   onApplyReviewCausalityFix,
   onOpenSpan,
-  onPromoteRepulledSpan,
   onRestoreCheckpoint,
 }) => {
   const fullText = `${curCase.detail} ${curCase.opinion}`;
@@ -1012,7 +1010,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               summary={reviewVerification && reviewVerification.caseId === curCase.id ? reviewVerification : null}
               onApplyCausalityFix={onApplyReviewCausalityFix}
               onOpenSpan={onOpenSpan}
-              onPromoteSpan={onPromoteRepulledSpan}
             />
             <ReviewAuxDetails curCase={curCase} reportConfig={reportConfig} reportScopedRules={reportScopedRules} policy={policy} writingSettings={writingSettings} onRestoreCheckpoint={onRestoreCheckpoint} />
           </>

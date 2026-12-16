@@ -21,8 +21,10 @@ import { A4OpinionStyleEditor, useOpinionStyleDrawer } from './a4/A4OpinionStyle
 import { A4SuspectTable } from './a4/A4SuspectTable';
 import { A4ConcomTable } from './a4/A4ConcomTable';
 import { A4WorkStatus, type A4WorkStatusValue } from './a4/A4WorkStatus';
-import { EmrSourceDrawer } from './emr/EmrSourceDrawer';
+import { EmrOriginBackFace } from './emr/EmrOriginBackFace';
+import { A4FlipFrame } from './a4/A4FlipFrame';
 import { useA4DetailCommit } from '../workspace/useA4DetailCommit';
+import { useA4Flip } from '../workspace/useA4Flip';
 
 export const DOC_FONT_STACKS: Record<DocFont, { label: string; stack: string }> = {
   gothic: { label: '고딕', stack: "'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" },
@@ -165,6 +167,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const pendingCaretOffsetRef = useRef<number | null>(null);
   const editingDetailModeRef = useRef<'write' | 'proofread'>('write');
   const { commitDisplayedDetail } = useA4DetailCommit({ curCase, curStep, editingDetailModeRef, onUpdateCase });
+  const { flipped: a4Flipped, flipToFront, flipToBack, openOriginSpan } = useA4Flip({ caseId: curCase.id, rawEmr: curCase.rawEmr, focusSpanId, focusSpanNonce, onOpenSpan });
 
   useEffect(() => {
     const sheet = sheetRef.current;
@@ -687,21 +690,12 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         onApplyAnswer={id => { const applied = onApplyAnswer(id); if (applied) setPriorityAnswerId(null); return applied; }}
       />}
       </div>
-      <EmrSourceDrawer
-        caseId={curCase.id}
-        rawText={curCase.rawEmr}
-        primaryDept={curCase.dept}
-        referenceDate={curCase.dateSort}
-        initialOpen={false}
-        focusSpanId={focusSpanId}
-        focusSpanNonce={focusSpanNonce}
-        refreshKey={emrDocVersion}
-        onJumpToSpan={(span) => {
-          if (rubyMode || !curCase.rawEmr.trim() || curCase.rawEmr !== displayedDetail) return;
-          detailRef.current?.focus({ preventScroll: true });
-          focusDetailAtOffset(span.charStart);
-        }}
-      />
+      <A4FlipFrame
+        rawEmr={curCase.rawEmr}
+        flipped={a4Flipped}
+        onFlipToBack={flipToBack}
+        back={<EmrOriginBackFace caseId={curCase.id} rawText={curCase.rawEmr} primaryDept={curCase.dept} referenceDate={curCase.dateSort} focusSpanId={focusSpanId} focusSpanNonce={focusSpanNonce} refreshKey={emrDocVersion} onBack={flipToFront} />}
+      >
       <article
         ref={sheetRef}
         className={sheetClasses}
@@ -817,7 +811,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
 
         {/* 2. 이상반응 */}
         {reportConfig.sections.adr && (
-          <A4AdrTable curCase={curCase} onUpdateCase={onUpdateCase} pairEvals={pairEvals || []} expandedAdrEval={expandedAdrEval} setExpandedAdrEval={setExpandedAdrEval} onOpenSpan={onOpenSpan} />
+          <A4AdrTable curCase={curCase} onUpdateCase={onUpdateCase} pairEvals={pairEvals || []} expandedAdrEval={expandedAdrEval} setExpandedAdrEval={setExpandedAdrEval} onOpenSpan={openOriginSpan} />
         )}
 
         {/* 3. 상세내용 */}
@@ -1063,11 +1057,11 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
 
         {/* 5. 의심의약품 */}
         {reportConfig.sections.suspect && (
-          <A4SuspectTable curCase={curCase} onUpdateCase={onUpdateCase} onOpenSpan={onOpenSpan} />
+          <A4SuspectTable curCase={curCase} onUpdateCase={onUpdateCase} onOpenSpan={openOriginSpan} />
         )}
 
         {reportConfig.sections.concom && (
-          <A4ConcomTable curCase={curCase} onUpdateCase={onUpdateCase} onOpenSpan={onOpenSpan} />
+          <A4ConcomTable curCase={curCase} onUpdateCase={onUpdateCase} onOpenSpan={openOriginSpan} />
         )}
 
         {/* 7. 참고 문헌 */}
@@ -1111,6 +1105,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
           </div>
         )}
       </article>
+      </A4FlipFrame>
       {writingBodyVisible && (
         <A4WritingNotes
           key={curCase.id}

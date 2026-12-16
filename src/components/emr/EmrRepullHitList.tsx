@@ -1,60 +1,53 @@
-import React, { useState } from 'react';
+import React from 'react';
 
 import type { EmrSpanSearchHit } from '../../types/emrIndex';
-import { POOL_LABELS } from '../../domain/emrIndex/index';
-import { SpanEvidenceChip } from './SpanEvidenceChip';
 
 export interface EmrRepullHitListProps {
   hits: readonly EmrSpanSearchHit[];
   onOpenSpan?: (spanId: string) => void;
-  onPromoteSpan?: (hit: EmrSpanSearchHit) => void | Promise<void>;
+  showSummary?: boolean;
 }
 
-/** 채팅·리뷰에서 온디맨드 재조회한 원문 스팬을 칩과 1클릭 편입 버튼으로 보여 준다. */
+/** 채팅·리뷰에서 온디맨드 재조회한 원문을 간결한 요약과 이동 링크로 보여 준다. */
 export const EmrRepullHitList: React.FC<EmrRepullHitListProps> = ({
   hits,
   onOpenSpan,
-  onPromoteSpan,
+  showSummary = true,
 }) => {
-  const [promotedIds, setPromotedIds] = useState<Set<string>>(new Set());
-  const [busyId, setBusyId] = useState<string | null>(null);
   if (!hits.length) return null;
   return (
-    <div className="emr-repull-hits" role="group" aria-label="온디맨드 원문 재조회 스팬">
-      {hits.map((hit) => {
-        const spanId = hit.span.spanId;
-        const isActive = hit.pool === 'active' || promotedIds.has(spanId);
-        return (
-          <div key={`${hit.span.sourceId}-${spanId}`} className="emr-repull-hit">
-            <SpanEvidenceChip
-              spanId={spanId}
-              quote={hit.snippet}
-              pool={isActive ? 'active' : hit.pool}
-              onClick={onOpenSpan}
-            />
-            <span className="emr-repull-pool">{promotedIds.has(spanId) ? '편입됨' : POOL_LABELS[hit.pool]}</span>
-            {!isActive && onPromoteSpan && (
+    <div className="emr-repull-hits" role="group" aria-label="원문에서 추가로 확인한 내용">
+      {showSummary && (
+        <button
+          type="button"
+          className="emr-repull-summary-btn"
+          onClick={() => onOpenSpan?.(hits[0].span.spanId)}
+        >
+          원문에서 추가로 확인한 내용 {hits.length}건
+        </button>
+      )}
+      <ul className="emr-repull-list">
+        {hits.map((hit) => {
+          const spanId = hit.span.spanId;
+          const snippet = (hit.snippet || hit.span.rawExcerpt).trim().slice(0, 160);
+          return (
+            <li key={`${hit.span.sourceId}-${spanId}`}>
               <button
                 type="button"
-                className="btn-xs primary"
-                disabled={busyId === spanId}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={async () => {
-                  setBusyId(spanId);
-                  try {
-                    await onPromoteSpan(hit);
-                    setPromotedIds((prev) => new Set(prev).add(spanId));
-                  } finally {
-                    setBusyId(null);
-                  }
-                }}
+                className="emr-repull-item"
+                data-span-id={spanId}
+                aria-label={`원문 위치로 이동: ${snippet.slice(0, 40)}`}
+                onClick={() => onOpenSpan?.(spanId)}
               >
-                보고서에 편입
+                <span className="emr-repull-snippet">{snippet}</span>
+                <span className="emr-repull-go" aria-hidden="true">원문 보기</span>
               </button>
-            )}
-          </div>
-        );
-      })}
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 };
+
+export default EmrRepullHitList;

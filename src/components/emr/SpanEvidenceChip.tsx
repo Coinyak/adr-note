@@ -9,7 +9,7 @@ export interface SpanEvidenceChipProps {
   onClick?: (spanId: string) => void;
 }
 
-/** 표 행·문장 옆에 표시하는 원문 스팬 근거 칩. 클릭하면 원문 오프셋으로 점프한다. */
+/** 표 행 옆에 두는 절제된 '원문' 링크. 클릭하면 A4 뒷면의 해당 원문 위치로 이동한다. */
 export const SpanEvidenceChip: React.FC<SpanEvidenceChipProps> = ({
   spanId,
   quote,
@@ -17,38 +17,20 @@ export const SpanEvidenceChip: React.FC<SpanEvidenceChipProps> = ({
   title,
   onClick,
 }) => {
-  const refLabel = `[${spanId}]`;
-  const poolLabel = pool === 'flagged' ? '검토 후보' : pool === 'folded' ? '접힘' : pool === 'active' ? '활성' : '';
+  const poolLabel = pool === 'flagged' ? '확인 필요' : pool === 'folded' ? '제외됨' : pool === 'active' ? '반영됨' : '';
+  const accessibleName = quote
+    ? `원문 보기: ${quote.slice(0, 40)}`
+    : poolLabel ? `원문 보기 (${poolLabel})` : '원문 보기';
   return (
     <button
       type="button"
-      className={`span-evidence-chip${pool ? ` is-${pool}` : ''}`}
+      className={`span-evidence-chip no-print${pool ? ` is-${pool}` : ''}`}
       data-span-id={spanId}
-      title={title || quote || `원문 스팬 ${refLabel}`}
-      aria-label={`원문 근거 ${refLabel}${poolLabel ? ` (${poolLabel})` : ''}`}
+      title={title || quote || '원문에서 확인'}
+      aria-label={accessibleName}
       onClick={() => onClick?.(spanId)}
-      style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: 4,
-        maxWidth: '100%',
-        padding: '1px 6px',
-        border: '1px solid var(--border, #d0d7de)',
-        borderRadius: 999,
-        background: 'var(--surface-sub, #f6f8fa)',
-        fontSize: 11,
-        cursor: onClick ? 'pointer' : 'default',
-      }}
     >
-      <span className="span-evidence-ref" style={{ fontFamily: 'monospace' }}>{refLabel}</span>
-      {quote && (
-        <span
-          className="span-evidence-quote"
-          style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 180 }}
-        >
-          {quote}
-        </span>
-      )}
+      원문
     </button>
   );
 };
