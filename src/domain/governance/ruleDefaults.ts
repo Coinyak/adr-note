@@ -135,4 +135,3 @@ export function buildEvaluationPromptBlock(
         ]),
   ].filter(Boolean).join('\n');
 }
-
