@@ -10,8 +10,9 @@ import type {
   EmrPageIndexNode,
   EmrSpan,
   EmrSpanAnnotation,
+  EmrSpanSearchHit,
 } from '../../types/emrIndex';
-import { indexEmrLocal, saveEmrIndexLocal } from '../../domain/emrIndex/index';
+import { indexEmrSafe } from '../../services/tauri/emr';
 import {
   verifyLiteratureCitationAudit,
   verifyParity,
@@ -68,7 +69,7 @@ export interface LongEmrPipelineInput {
     prompt: string,
     meta: { stage: 'map' | 'extract' | 'repair' | 'opinion'; systemPrompt?: string },
   ) => Promise<string>;
-  fetchEvidence?: () => Promise<LiteratureItem[]>;
+  fetchEvidence?: (rows: StepAExtraction) => Promise<LiteratureItem[]> | LiteratureItem[];
   evaluateRules?: (rows: StepAExtraction) => Promise<PipelineRuleEval> | PipelineRuleEval;
 }
 
@@ -94,6 +95,7 @@ export interface LongEmrPipelineOutput {
   violations: VerificationViolation[];
   verification: VerificationResult[];
   repullContext: string;
+  repullHits: EmrSpanSearchHit[];
 }
 
 export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<LongEmrPipelineOutput> {
@@ -112,24 +114,24 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   let opinionCalls = 0;
   const chunkSummaries: string[] = [];
 
-  const ensureDoc = (): EmrIndexDocument => {
-    if (input.doc) return input.doc;
-    if (input.spans?.length) {
-      const generated = indexEmrLocal(rawEmr, caseId, {
-        primaryDept: input.primaryDept,
-        referenceDate: input.referenceDate,
-      });
-      const annotations = input.annotations?.length ? [...input.annotations] : generated.annotations;
-      return { ...generated, spans: [...input.spans], annotations };
-    }
-    const doc = indexEmrLocal(rawEmr, caseId, {
+  const ensureDoc = async (): Promise<EmrIndexDocument> => {
+    // 기존 인덱스가 현재 원문과 같으면 사용자 편입·접기 큐레이션을 그대로 보존한다.
+    if (input.doc && input.doc.source.rawText === rawEmr) return input.doc;
+    const indexed = await indexEmrSafe(caseId, rawEmr, {
+      sourceId: input.doc?.source.sourceId,
       primaryDept: input.primaryDept,
       referenceDate: input.referenceDate,
     });
-    saveEmrIndexLocal(doc);
-    return doc;
+    if (input.spans?.length || input.annotations?.length) {
+      return {
+        ...indexed,
+        spans: input.spans?.length ? [...input.spans] : indexed.spans,
+        annotations: input.annotations?.length ? [...input.annotations] : indexed.annotations,
+      };
+    }
+    return indexed;
   };
-  const doc = ensureDoc();
+  const doc = await ensureDoc();
   const allSpans = input.spans?.length ? [...input.spans] : doc.spans;
   const allAnnotations = input.annotations?.length ? [...input.annotations] : doc.annotations;
   const { spans, annotations } = spansForExtraction(doc, allSpans, allAnnotations);
@@ -187,6 +189,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     };
     const repaired = await runTargetedRepair<StepAExtraction>({
       input: repairInput,
+      initial: rows,
       repair: async (prompt) => {
         repairCalls += 1;
         const reply = await input.callAi(prompt, { stage: 'repair' });
@@ -202,16 +205,17 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   }
 
   // Step B: 공식 문헌 선조회와 로컬 공식 규칙 계산을 병렬 실행한다(0 LLM 호출).
-  const fallbackRule = buildFactsFromRows(rawEmr, rows, input.reportConfig);
+  const fallbackRule = buildFactsFromRows(rawEmr, rows, input.reportConfig, input.policy);
   const facts = input.facts ?? fallbackRule.facts;
   const [evidence, ruleEval] = await Promise.all([
     (async (): Promise<LiteratureItem[]> => {
-      if (input.evidence) return [...input.evidence];
-      if (!input.fetchEvidence) return [];
+      if (input.evidence?.length) return [...input.evidence];
+      if (!input.fetchEvidence) return input.evidence ? [...input.evidence] : [];
       try {
-        return await input.fetchEvidence();
+        const fetched = await input.fetchEvidence(rows);
+        return fetched.length > 0 ? [...fetched] : input.evidence ? [...input.evidence] : [];
       } catch {
-        return [];
+        return input.evidence ? [...input.evidence] : [];
       }
     })(),
     (async (): Promise<PipelineRuleEval> => {
@@ -230,6 +234,8 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
         ...rows.concomRows.map((row) => String(row.drug ?? '').trim()),
       ];
   const repullBlocks: string[] = [];
+  const repullHits: EmrSpanSearchHit[] = [];
+  const repullSeen = new Set<string>();
   for (const query of Array.from(new Set(repullQueries.filter((item) => item.length >= 2))).slice(0, 6)) {
     if (!query.trim()) continue;
     const repull = await repullEmrSpans({
@@ -242,6 +248,12 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
       referenceDate: input.referenceDate,
     });
     if (repull.contextBlock) repullBlocks.push(repull.contextBlock);
+    for (const hit of repull.hits) {
+      const key = `${hit.span.sourceId}:${hit.span.spanId}`;
+      if (repullSeen.has(key)) continue;
+      repullSeen.add(key);
+      repullHits.push(hit);
+    }
   }
   const repullContext = repullBlocks.join('\n\n');
 
@@ -267,35 +279,73 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     comparisonCards: buildStepCComparisonContext([], preCards.cards),
     repullContext,
   });
+  const parseStepCReply = (reply: string): { opinion: string; aiWho: string } => {
+    const parsed = extractJsonFromReply<Record<string, unknown>>(reply);
+    const parsedOpinion = parsed && typeof parsed.opinion === 'string' ? parsed.opinion.trim() : '';
+    const causality = parsed?.causality;
+    const aiWho = causality && typeof causality === 'object'
+      ? String((causality as Record<string, unknown>).who ?? '').trim()
+      : '';
+    return { opinion: parsedOpinion || reply.trim(), aiWho };
+  };
   let opinion: string;
+  let aiWho = '';
   try {
     opinionCalls += 1;
     const reply = await input.callAi(stepCPrompt, { stage: 'opinion' });
-    const parsed = extractJsonFromReply<Record<string, unknown>>(reply);
-    if (parsed && typeof parsed.opinion === 'string') opinion = parsed.opinion.trim();
-    else opinion = reply.trim();
+    const parsed = parseStepCReply(reply);
+    opinion = parsed.opinion;
+    aiWho = parsed.aiWho;
   } catch {
     opinion = '';
   }
-  const aiParsed = extractJsonFromReply<Record<string, unknown>>(opinion);
-  const aiWho = aiParsed?.causality && typeof aiParsed.causality === 'object'
-    ? String((aiParsed.causality as Record<string, unknown>).who ?? '')
-    : '';
-  const v4 = verifyParity({
-    adrRows: rows.adrRows as unknown as Parameters<typeof verifyParity>[0]['adrRows'],
-    suspectRows: rows.suspectRows as unknown as Parameters<typeof verifyParity>[0]['suspectRows'],
-    concomRows: rows.concomRows as unknown as Parameters<typeof verifyParity>[0]['concomRows'],
-    opinion,
-  });
-  const v5 = verifyTier1GuidelineAudit({
-    facts,
-    ruleWho: ruleEval.who,
-    aiWho: aiWho || undefined,
-    opinion,
-    policy: input.policy,
-  });
-  const v6 = verifyLiteratureCitationAudit({ opinion, evidence });
-  const results: VerificationResult[] = [...stage.results, v4, v5, v6];
+  const verifyOpinionStage = (candidateOpinion: string, candidateAiWho: string) => {
+    const v4 = verifyParity({
+      adrRows: rows.adrRows as unknown as Parameters<typeof verifyParity>[0]['adrRows'],
+      suspectRows: rows.suspectRows as unknown as Parameters<typeof verifyParity>[0]['suspectRows'],
+      concomRows: rows.concomRows as unknown as Parameters<typeof verifyParity>[0]['concomRows'],
+      opinion: candidateOpinion,
+    });
+    const v5 = verifyTier1GuidelineAudit({
+      facts,
+      ruleWho: ruleEval.who,
+      aiWho: candidateAiWho || undefined,
+      opinion: candidateOpinion,
+      policy: input.policy,
+    });
+    const v6 = verifyLiteratureCitationAudit({ opinion: candidateOpinion, evidence });
+    const results: VerificationResult[] = [v4, v5, v6];
+    return { v4, v5, v6, results, violations: results.flatMap((result) => result.violations) };
+  };
+  let opinionStage = verifyOpinionStage(opinion, aiWho);
+  const fatalC = opinionStage.violations.filter((item) => item.severity === 'error');
+  if (fatalC.length > 0) {
+    // V4~V6 치명 위반은 같은 승인 게이트로 최대 1회 국소 수리한다.
+    const repaired = await runTargetedRepair<{ opinion: string; aiWho: string }>({
+      input: {
+        stage: 'C',
+        violations: fatalC,
+        rows: { adrRows: rows.adrRows, suspectRows: rows.suspectRows, concomRows: rows.concomRows },
+        spans,
+        annotations,
+        opinion,
+        reasoning: rows.clinicalReasoning,
+      },
+      initial: { opinion, aiWho },
+      repair: async (prompt) => {
+        repairCalls += 1;
+        const reply = await input.callAi(prompt, { stage: 'repair' });
+        return parseStepCReply(reply);
+      },
+      verify: (candidate) => verifyOpinionStage(candidate.opinion, candidate.aiWho).violations,
+    });
+    if (repaired.attempted) {
+      opinion = repaired.result.opinion;
+      aiWho = repaired.result.aiWho;
+      opinionStage = verifyOpinionStage(opinion, aiWho);
+    }
+  }
+  const results: VerificationResult[] = [...stage.results, ...opinionStage.results];
   const violations = results.flatMap((result) => result.violations);
   return {
     ok: violations.every((item) => item.severity !== 'error'),
@@ -314,10 +364,11 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     compiledRules,
     evidence,
     ruleEval,
-    comparisonCards: v5.cards,
+    comparisonCards: opinionStage.v5.cards,
     violations,
     verification: results,
     repullContext,
+    repullHits,
   };
 }
 
@@ -352,6 +403,7 @@ function emptyFailure(
     violations: [],
     verification: [],
     repullContext: '',
+    repullHits: [],
   };
 }
 

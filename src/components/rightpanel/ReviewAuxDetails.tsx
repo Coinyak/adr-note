@@ -1,4 +1,4 @@
-import type { AdrCase, PolicyMode, ReportConfig } from '../../types/adr';
+import type { AdrCase, PolicyMode, ReportConfig, WritingSettings } from '../../types/adr';
 import { analyzeRuleApplicationPlan } from '../../utils/ruleApplication';
 import { CheckpointSection } from './CheckpointSection';
 import { EvaluationHistoryCompare } from './EvaluationHistoryCompare';
@@ -9,12 +9,14 @@ export function ReviewAuxDetails({
   reportConfig,
   reportScopedRules,
   policy,
+  writingSettings,
   onRestoreCheckpoint,
 }: {
   curCase: AdrCase;
   reportConfig?: ReportConfig;
   reportScopedRules: readonly string[];
   policy: PolicyMode;
+  writingSettings?: WritingSettings;
   onRestoreCheckpoint?: (checkpointId: string) => void;
 }) {
   const checkpoints = curCase.checkpoints ?? [];
@@ -23,6 +25,7 @@ export function ReviewAuxDetails({
         reportConfig,
         caseRules: reportScopedRules,
         policy,
+        writingSettings,
       })
     : null;
   return (
@@ -42,6 +45,7 @@ export function ReviewAuxDetails({
                 reportConfig={reportConfig}
                 reportScopedRules={reportScopedRules}
                 policy={policy}
+                writingSettings={writingSettings}
               />
             </div>
             </details>

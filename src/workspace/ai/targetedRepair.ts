@@ -56,15 +56,18 @@ export interface TargetedRepairResult<T> {
  */
 export async function runTargetedRepair<T>(params: {
   input: TargetedRepairInput;
+  /** 수리 호출이 없거나 실패했을 때 유지할 원본 결과. */
+  initial?: T;
   repair: (prompt: string, input: TargetedRepairInput) => Promise<T | null>;
   verify: (result: T) => Promise<readonly VerificationViolation[]> | readonly VerificationViolation[];
   parseResult?: (value: T, fallback: T) => T;
 }): Promise<TargetedRepairResult<T>> {
   const current = params.input as TargetedRepairInput & { result?: T };
+  const fallback = current.result ?? params.initial ?? (params.input.rows as unknown as T);
   const fatal = params.input.violations.filter((item) => item.severity === 'error');
   if (fatal.length === 0 || !params.input.rows) {
     return {
-      result: (current.result ?? (params.input.rows as unknown as T)),
+      result: fallback,
       calls: 0,
       attempted: false,
       violations: params.input.violations,
@@ -79,14 +82,14 @@ export async function runTargetedRepair<T>(params: {
   }
   if (repaired === null) {
     return {
-      result: (current.result ?? (params.input.rows as unknown as T)),
+      result: fallback,
       calls: 1,
       attempted: true,
       violations: params.input.violations,
     };
   }
   const value = params.parseResult
-    ? params.parseResult(repaired, (current.result ?? (params.input.rows as unknown as T)))
+    ? params.parseResult(repaired, fallback)
     : repaired;
   const remaining = await params.verify(value);
   const originalErrors = fatal.length;
@@ -94,7 +97,7 @@ export async function runTargetedRepair<T>(params: {
   // 수리 결과가 더 악화되면 원본을 유지한다.
   if (remainingErrors > originalErrors) {
     return {
-      result: (current.result ?? (params.input.rows as unknown as T)),
+      result: fallback,
       calls: 1,
       attempted: true,
       violations: params.input.violations,

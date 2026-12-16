@@ -1,20 +1,23 @@
-import type { PolicyMode, ReportConfig } from '../../types/adr';
+import type { PolicyMode, ReportConfig, WritingSettings } from '../../types/adr';
 import { analyzeRuleApplicationPlan, RULE_SCOPE_LABELS } from '../../utils/ruleApplication';
 
 export function RuleApplicationSection({
   reportConfig,
   reportScopedRules,
   policy,
+  writingSettings,
 }: {
   reportConfig?: ReportConfig;
   reportScopedRules: readonly string[];
   policy: PolicyMode;
+  writingSettings?: WritingSettings;
 }) {
   if (!reportConfig) return null;
   const rulePlan = analyzeRuleApplicationPlan({
     reportConfig,
     caseRules: reportScopedRules,
     policy,
+    writingSettings,
   });
   return (
               <section className="card rule-application-card phase4-review-card" role="region" aria-label="사용자 규칙 적용 결과">

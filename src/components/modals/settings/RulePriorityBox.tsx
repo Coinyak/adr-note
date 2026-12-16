@@ -1,10 +1,15 @@
-import type { PolicyMode, ReportConfig } from '../../../types/adr';
+import type { PolicyMode, ReportConfig, WritingSettings } from '../../../types/adr';
 import { analyzeRuleApplicationPlan, RULE_SCOPE_LABELS } from '../../../utils/ruleApplication';
 
 const DESCRIPTION_STYLE = { fontSize: 11, color: 'var(--ink-soft)', margin: '0 0 6px' } as const;
 
-export function RulePriorityBox({ reportConfig, policy }: { reportConfig: ReportConfig; policy: PolicyMode }) {
-  const plan = analyzeRuleApplicationPlan({ reportConfig, policy });
+export function RulePriorityBox({ reportConfig, policy, writingSettings, caseRules }: {
+  reportConfig: ReportConfig;
+  policy: PolicyMode;
+  writingSettings?: WritingSettings;
+  caseRules?: readonly string[];
+}) {
+  const plan = analyzeRuleApplicationPlan({ reportConfig, policy, writingSettings, caseRules });
   return (
         <div className="cfg-box" role="region" aria-label="규칙 적용 우선순위">
           <h4>규칙 적용 순서</h4>

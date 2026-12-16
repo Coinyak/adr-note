@@ -49,6 +49,8 @@ export const SettingsModal: React.FC<ModalsProps> = ({
   onExtractRulesFromLongText,
   reportConfig,
   setReportConfig,
+  writingSettings,
+  caseRules,
   llmConfig,
   setLlmConfig,
   onToggleEnabledProvider,
@@ -181,6 +183,8 @@ export const SettingsModal: React.FC<ModalsProps> = ({
       onApplyEvaluationConfig={onApplyEvaluationConfig}
       reportConfig={reportConfig}
       setReportConfig={setReportConfig}
+      writingSettings={writingSettings}
+      caseRules={caseRules}
       onToast={onToast}
     />
   );

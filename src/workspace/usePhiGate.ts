@@ -99,6 +99,19 @@ export interface AdrJsonRetryResult {
   parsed: ParsedAdrUpdate | null;
 }
 
+export interface PreparedChatSessionSendOptions {
+  systemPrompt: string;
+  userPrompt: string;
+  reasoningEffort?: LlmConfig['reasoningEffort'];
+  injectStreamReviewBrief: boolean;
+  effortHint?: string;
+}
+
+/** 한 번의 PHI 전송 승인과 동일한 시도 게이트를 여러 단계 호출에서 재사용한다. */
+export interface PreparedChatSession {
+  send: (stage: PreparedChatSessionSendOptions) => Promise<LiveChatResult>;
+}
+
 export interface UsePhiGateOptions {
   llmConfig: LlmConfig;
   providerStatuses: ProviderStatus[];
@@ -285,6 +298,41 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
     return dispatchChatSend(prepared, opts.systemPrompt);
   };
 
+  /**
+   * 다중 단계(청크 Map·Step A/B/C·수리·폴백) 요청을 하나의 PHI 승인·시도 게이트로 묶는다.
+   * 다른 외부 프로바이더로 전환될 때만 기존 게이트가 다시 확인한다.
+   */
+  const prepareChatSession = async (
+    opts: SendChatRequestOptions,
+  ): Promise<PreparedChatSession | null> => {
+    const pending = prepareChatSend(opts);
+    const prepared = pending instanceof Promise ? await pending : pending;
+    if (!prepared) return null;
+    return {
+      send: (stage) => sendLlmChatSafe({
+        config: stage.reasoningEffort
+          ? { ...prepared.requestConfig, reasoningEffort: stage.reasoningEffort }
+          : prepared.requestConfig,
+        systemPrompt: stage.systemPrompt,
+        userPrompt: stage.userPrompt,
+        messages: prepared.messages,
+        patientNames: prepared.patientNames,
+        extraMaskTerms: prepared.extraMaskTerms,
+        structuredMaskTerms: prepared.structuredMaskTerms,
+        imagesBase64: prepared.imagesBase64,
+        allowCloudImages: prepared.allowCloudImages,
+        caseId: prepared.caseId,
+        authorizeAttempt: prepared.authorizeAttempt,
+        proofread: prepared.proofread,
+        injectStreamReviewBrief: stage.injectStreamReviewBrief,
+        effortHint: stage.effortHint ?? prepared.effortHint,
+        signal: prepared.signal,
+        onProgress: prepared.onProgress,
+        onAttempt: prepared.onAttempt,
+      }),
+    };
+  };
+
   const callAiWithAdrJsonRetry = async (opts: AdrJsonRetryOptions): Promise<AdrJsonRetryResult> => {
     const pending = prepareChatSend(opts);
     const prepared = pending instanceof Promise ? await pending : pending;
@@ -326,6 +374,7 @@ export function usePhiGate({ llmConfig, providerStatuses }: UsePhiGateOptions) {
   return {
     pendingPhiConfirm,
     requestPhiConfirmationIfNeeded,
+    prepareChatSession,
     callAiWithAdrJsonRetry,
     sendChatRequest,
     resolvePhiConfirmation,

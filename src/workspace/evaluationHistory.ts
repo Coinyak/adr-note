@@ -5,6 +5,7 @@ import type {
   EvaluationRuleSetSnapshot,
   PolicyMode,
   ReportConfig,
+  WritingSettings,
 } from '../types/adr';
 import { shortWhoLabel } from '../domain/evalChecklist';
 import { computeReviewHash } from '../domain/adrUpdate';
@@ -25,12 +26,13 @@ export function buildEvaluationHistoryEntry(params: {
   reportConfig: ReportConfig;
   caseRules: readonly string[];
   policy?: PolicyMode;
+  writingSettings?: WritingSettings;
   provider: string;
   model: string;
   reviewedAt?: string;
   reviewedHash?: string;
 }): EvaluationHistoryEntry {
-  const { curCase, reportConfig, caseRules, policy, provider, model, reviewedAt, reviewedHash } = params;
+  const { curCase, reportConfig, caseRules, policy, writingSettings, provider, model, reviewedAt, reviewedHash } = params;
   const profileId = reportConfig.activeEvaluationProfileId ?? null;
   const profile = getActiveEvaluationProfile(reportConfig.evaluationProfiles, reportConfig.activeEvaluationProfileId);
   const criteria = (
@@ -51,6 +53,7 @@ export function buildEvaluationHistoryEntry(params: {
       .filter((rule) => rule.enabled)
       .map((rule) => ({ id: rule.id, text: rule.text.trim() }))
       .filter((rule) => rule.text),
+    ...(writingSettings?.format ? { writingFormat: writingSettings.format } : {}),
   };
   const pairs: EvaluationPairSnapshot[] = (curCase.evalSummary.pairEvals || []).map((pair) => ({
     key: pairKey(pair.drug, pair.term),
@@ -89,6 +92,7 @@ export function finalizeEvaluationMetadata(
     reportConfig: ReportConfig;
     caseRules: readonly string[];
     policy?: PolicyMode;
+    writingSettings?: WritingSettings;
     provider: string;
     model: string;
   },
@@ -98,6 +102,7 @@ export function finalizeEvaluationMetadata(
     reportConfig: params.reportConfig,
     caseRules: params.caseRules,
     policy: params.policy,
+    writingSettings: params.writingSettings,
     provider: params.provider,
     model: params.model,
     reviewedAt: curCase.reviewedAt,
@@ -107,6 +112,7 @@ export function finalizeEvaluationMetadata(
     reportConfig: params.reportConfig,
     caseRules: params.caseRules,
     policy: params.policy,
+    writingSettings: params.writingSettings,
   });
   return {
     ...curCase,
@@ -127,6 +133,7 @@ export function rebuildCaseWithRuleHistory(params: {
   reportConfig: ReportConfig;
   caseRules: readonly string[];
   policy?: PolicyMode;
+  writingSettings?: WritingSettings;
 }): AdrCase {
   const rebuilt = rebuildCaseTexts(
     {
@@ -143,6 +150,7 @@ export function rebuildCaseWithRuleHistory(params: {
     reportConfig: params.reportConfig,
     caseRules: params.caseRules,
     policy: params.policy,
+    writingSettings: params.writingSettings,
     provider: 'rules',
     model: 'local',
   });

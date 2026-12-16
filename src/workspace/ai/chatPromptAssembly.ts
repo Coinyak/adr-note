@@ -59,7 +59,7 @@ export function assembleChatPrompt(args: {
     args.intent === 'casual'
       ? buildCasualSystemPrompt(historyBlock)
       : args.intent === 'question' && !args.caseContextQuestion
-        ? buildQuestionSystemPrompt(historyBlock, activeRules, activeReportRules, args.reportConfig, args.policy)
+        ? buildQuestionSystemPrompt(historyBlock, activeRules, activeReportRules, args.reportConfig, args.policy, args.writingSettings)
         : buildReportSystemPrompt({
             history: historyBlock,
             scope: args.effectiveScope === 'ask' ? 'write' : args.effectiveScope,

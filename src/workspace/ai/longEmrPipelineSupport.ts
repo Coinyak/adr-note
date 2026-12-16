@@ -1,4 +1,4 @@
-import type { AdrCase, AdrRow, ConcomRow, ReportConfig, SuspectRow } from '../../types/adr';
+import type { AdrCase, AdrRow, ConcomRow, PolicyMode, ReportConfig, SuspectRow } from '../../types/adr';
 import type { ClinicalFactsPayload } from '../../services/tauri/clinical';
 import type { EmrIndexDocument, EmrPageIndexNode, EmrSpan, EmrSpanAnnotation, EmrSpanPool } from '../../types/emrIndex';
 import { createBlankCase } from '../../data/seedCases';
@@ -158,7 +158,12 @@ export function verifyExtractionStage(
   return { results, violations };
 }
 
-export function buildFactsFromRows(rawEmr: string, rows: StepAExtraction, reportConfig: ReportConfig): {
+export function buildFactsFromRows(
+  rawEmr: string,
+  rows: StepAExtraction,
+  reportConfig: ReportConfig,
+  policy: PolicyMode = 'clinical',
+): {
   caseLike: AdrCase;
   facts: ClinicalFactsPayload;
   ruleEval: PipelineRuleEval;
@@ -193,7 +198,7 @@ export function buildFactsFromRows(rawEmr: string, rows: StepAExtraction, report
     saeHospitalization: false,
     saeMedicallyImportant: false,
   };
-  const evaluated = evaluateFactsLocalFallback(facts, 'clinical', merged);
+  const evaluated = evaluateFactsLocalFallback(facts, policy, merged);
   void reportConfig;
   return {
     caseLike: merged,

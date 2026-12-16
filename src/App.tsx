@@ -70,6 +70,7 @@ import { applyPatientInfoSet } from './utils/patientInfo';
 import { buildCasePhiPreviewText, collectPatientNames, collectStructuredPhiTerms } from './utils/phiMask';
 import { useCasePhiSessionCleanup } from './workspace/useCasePhiSessionCleanup';
 import { buildRerunEditWithAnswersPrompt } from './workspace/editAnswerPrompt';
+import { isDiscardedBlankCase } from './workspace/caseBlank';
 import {
   applySafeAbbrText,
   parsePatientMetaFromText,
@@ -232,6 +233,7 @@ export const App: React.FC = () => {
   const {
     pendingPhiConfirm,
     requestPhiConfirmationIfNeeded,
+    prepareChatSession,
     callAiWithAdrJsonRetry,
     sendChatRequest,
     resolvePhiConfirmation,
@@ -418,16 +420,7 @@ export const App: React.FC = () => {
   const handleGoHome = () => {
     cancelReviewGate();
     invalidateEvidenceRequests();
-    const isDiscardedBlank = (c: AdrCase) =>
-      c.isBlank &&
-      !c.title.trim() &&
-      !c.detail.trim() &&
-      !c.opinion.trim() &&
-      !c.writingNotes?.length &&
-      c.meta.length === 0 &&
-      c.adrRows.length === 0 &&
-      c.suspectRows.length === 0;
-    discardCases(isDiscardedBlank);
+    discardCases(isDiscardedBlankCase);
     setView('home');
   };
 
@@ -481,6 +474,8 @@ export const App: React.FC = () => {
     updateCaseById,
     rewriteCasesLocal,
     evaluationWorkSeq,
+    policy,
+    writingSettings,
     trackBackgroundWork,
     applyCaseCausalityFromFacts,
     callAiWithAdrJsonRetry,
@@ -499,6 +494,8 @@ export const App: React.FC = () => {
     cancelReviewGate,
     cancelAllWork,
     resolveReviewGate,
+    reviewVerification,
+    applyReviewCausalityFix,
     pendingMascotWork,
     completedMascotLines,
     startMascotWork,
@@ -540,6 +537,7 @@ export const App: React.FC = () => {
     setReportScopedRules,
     callAiWithAdrJsonRetry,
     sendChatRequest,
+    prepareChatSession,
     requestPhiConfirmationIfNeeded,
     evaluationWorkSeq,
     trackBackgroundWork,
@@ -1014,6 +1012,9 @@ export const App: React.FC = () => {
           )}
           policy={policy}
           onChangePolicy={(p) => { void handleChangePolicy(p); }}
+          writingSettings={writingSettings}
+          reviewVerification={reviewVerification}
+          onApplyReviewCausalityFix={applyReviewCausalityFix}
           evaluationProfiles={reportConfig.evaluationProfiles}
           activeEvaluationProfileId={reportConfig.activeEvaluationProfileId}
           onSelectEvaluationProfile={(profileId) => { void handleSelectEvaluationProfile(profileId); }}
@@ -1340,6 +1341,8 @@ export const App: React.FC = () => {
         onExtractRulesFromLongText={handleExtractRulesFromLongText}
         reportConfig={reportConfig}
         setReportConfig={updateReportConfig}
+        writingSettings={writingSettings}
+        caseRules={reportScopedRulesByCase[curCase.id] ?? []}
         llmConfig={llmConfig}
         setLlmConfig={updateLlmConfig}
         onToggleEnabledProvider={toggleEnabledProvider}

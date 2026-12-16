@@ -136,12 +136,14 @@ export function buildQuestionSystemPrompt(
   reportRules = '',
   reportConfig?: ReportConfig,
   policy: import('../types/adr').PolicyMode = 'clinical',
+  writingSettings?: WritingSettings,
 ): string {
   const ruleApplicationPlan = reportConfig
     ? analyzeRuleApplicationPlan({
         reportConfig,
         caseRules: reportRules.split('\n').map((rule) => rule.replace(/^-\s*/, '').trim()).filter(Boolean),
         policy,
+        writingSettings,
       })
     : null;
   const ruleApplicationBlock = ruleApplicationPlan
@@ -341,18 +343,13 @@ export function buildReportSystemPrompt(params: {
     reportConfig.evaluationProfiles,
     reportConfig.activeEvaluationProfileId,
   );
-  const appliedCriteria = activeProfile
-    ? (
-        reportConfig.activeEvaluationCriteria !== undefined
-          ? reportConfig.activeEvaluationCriteria
-          : (activeProfile.criteria || '')
-      ).trim()
-    : '';
   const appliedProfileName = activeProfile
     ? reportConfig.activeEvaluationProfileName?.trim() || activeProfile.name
     : '';
-  const customEvaluationBlock = appliedCriteria
-    ? `[선택한 평가 방식: ${appliedProfileName}]\n${appliedCriteria}`
+  // 평가 기준은 반드시 RuleCompiler의 Tier 1 안전 필터를 통과한 profile-criteria만 주입한다.
+  const appliedCriteriaRule = ruleApplicationPlan.applied.find((item) => item.id === 'profile-criteria');
+  const customEvaluationBlock = appliedCriteriaRule && appliedProfileName
+    ? `[선택한 평가 방식: ${appliedProfileName}]\n${appliedCriteriaRule.text}`
     : '';
   const refs = userRefs
     .filter((r) => r.summary.trim())
@@ -409,10 +406,15 @@ export function buildReportSystemPrompt(params: {
   }
 
   if (scope === 'edit') {
+    const writingFormat = writingSettings?.format ?? 'timeline';
     const detailStyleGuide =
-      reportConfig.detailStyle === 'prose'
+      writingFormat === 'prose' || (reportConfig.detailStyle === 'prose' && writingFormat !== 'emr_extract')
         ? '자연스러운 한국어 서술형 줄글 문단'
-        : '시각·날짜가 드러나는 시간순 임상 경과 정리(핵심 경과 요약 + 투약·이상반응 타임라인)';
+        : writingFormat === 'emr_extract'
+          ? 'EMR 발췌·정리 형식'
+          : writingFormat === 'custom'
+            ? '사용자 지정 서식'
+            : '시각·날짜가 드러나는 시간순 임상 경과 정리(핵심 경과 요약 + 투약·이상반응 타임라인)';
     return [
       '너는 약물이상반응(ADR) 보고서의 한국어 임상 첨삭기다.',
       clarificationInstructions,

@@ -610,6 +610,7 @@ export interface EvaluationRuleSetSnapshot {
   policy?: 'clinical' | 'strict';
   /** Common rule texts are snapshotted because ids can be edited or reused later. */
   commonRules?: { id: string; text: string }[];
+  writingFormat?: WritingFormat;
 }
 
 export interface EvaluationPairSnapshot {

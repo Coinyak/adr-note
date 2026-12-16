@@ -47,7 +47,10 @@ import {
 import { createTimingRecorder, finalizeReviewHash, formatMeddraMappingProgress, resolveReviewModel, runCitationAudit } from './reviewProgress';
 import type { EvidenceFetchResult } from '../useCaseEvidence';
 import type { ChatThreadCommitMeta } from '../useChatThreads';
-import type { AdrJsonRetryOptions, AdrJsonRetryResult, LiveChatResult, SendChatRequestOptions } from '../usePhiGate';
+import type { AdrJsonRetryOptions, AdrJsonRetryResult, LiveChatResult, PreparedChatSession, SendChatRequestOptions } from '../usePhiGate';
+import type { OpinionCausalityConflict } from '../../domain/evalChecklistOpinion';
+import { useReviewVerification } from './useReviewVerification';
+import { withReviewCausalityConflicts, type ReviewVerificationSummary } from './reviewVerification';
 import { callReviewAi } from './reviewAiCall';
 import type { MascotWork } from './useMascotWorkState';
 import { isLatestScopedRequest } from './workCancellation';
@@ -86,6 +89,9 @@ interface UseReviewWorkflowOptions {
   reportScopedRulesRef: { current: Record<string, string[]> };
   callAiWithAdrJsonRetry: (opts: AdrJsonRetryOptions) => Promise<AdrJsonRetryResult>;
   sendChatRequest?: (opts: SendChatRequestOptions) => Promise<LiveChatResult | null>;
+  prepareChatSession?: (
+    opts: SendChatRequestOptions,
+  ) => Promise<PreparedChatSession | null> | PreparedChatSession | null;
   evaluationWorkSeq: { current: number };
   applyCaseCausalityFromFacts: (
     targetCase: AdrCase,
@@ -126,6 +132,7 @@ export function useReviewWorkflow({
   reportScopedRulesRef,
   callAiWithAdrJsonRetry,
   sendChatRequest,
+  prepareChatSession,
   evaluationWorkSeq,
   applyCaseCausalityFromFacts,
   changeStep,
@@ -140,6 +147,9 @@ export function useReviewWorkflow({
   const [reviewGate, setReviewGate] = useState<ReviewGate | null>(null);
   const reviewGateResolve = useRef<((proceed: boolean) => void) | null>(null);
   const activeReviewScopeControlRef = useRef<ReviewScopeControl | null>(null);
+  const { reviewVerification, setReviewVerification, applyReviewCausalityFix } = useReviewVerification({
+    getCaseById, updateCaseById, showToast,
+  });
 
   const cancelReviewGate = () => {
     reviewGateResolve.current?.(false);
@@ -243,6 +253,7 @@ export function useReviewWorkflow({
 
     setReviewBusy(true);
     setReviewError('');
+    setReviewVerification(null);
     try {
       let working = snap;
       let aiMeta = '규칙 엔진';
@@ -257,6 +268,8 @@ export function useReviewWorkflow({
       let reviewQuestionsStatus: QuestionsStatus | 'offline' | 'failed' = opts?.skipAi ? 'offline' : 'failed';
       let changedCount = 0;
       let hasNewAiPairs = false;
+      let reviewCausalityConflicts: OpinionCausalityConflict[] = [];
+      let verificationSummary: ReviewVerificationSummary | undefined;
       const guardrailWarnings = new Set<string>();
       // 분리·증상 묶기 제안은 사용자가 카드에서 수락할 때까지 반영하지 않는다.
       let confirmProposals: StructuredProposal[] = [];
@@ -305,7 +318,7 @@ export function useReviewWorkflow({
         const promptText =
           opts?.userPrompt ||
           '현재 보고서 내용을 바탕으로 의심약/이상반응 표, 인과성 평가, 검토의견을 최종 리뷰해 주세요.';
-        const { live, parsed } = await callReviewAi({
+        const reviewAiResult = await callReviewAi({
           working,
           userPrompt: promptText,
           history: opts?.history,
@@ -324,7 +337,11 @@ export function useReviewWorkflow({
           onAttempt: (attempt) => updateMascotWorkBanner(controller, attempt),
           callAiWithAdrJsonRetry,
           sendChatRequest,
+          prepareChatSession,
+          fetchEvidenceForCase,
         });
+        const { live, parsed, verification } = reviewAiResult;
+        verificationSummary = verification;
         if (live.ok || !live.offlinePreview) recordTime('AI', aiStarted);
         if (signal.aborted) return abortedResult();
         if (!isLatestReviewRequest()) return supersededResult();
@@ -425,7 +442,9 @@ export function useReviewWorkflow({
       if (working.evalSummary.who !== prevWho && working.evalSummary.who !== '미평가') {
         changedCount += 1;
       }
-      working = applyReviewCausalityGuardrails(working, aiPairsBeforeRules, guardrailWarnings);
+      ({ working, conflicts: reviewCausalityConflicts } = applyReviewCausalityGuardrails(
+        working, aiPairsBeforeRules, guardrailWarnings,
+      ));
       if (!working.opinion.trim() && !working.customOpinionEdited && working.evalSummary.who !== '미평가') {
         const localOpinion = buildLocalProseOpinion(working, reportConfig);
         if (localOpinion) {
@@ -451,6 +470,7 @@ export function useReviewWorkflow({
           reportConfig: reviewConfigSnapshot,
           caseRules: reviewCaseRulesSnapshot,
           policy: reviewPolicy,
+          writingSettings,
           provider: actualModel.provider,
           model: actualModel.model,
         },
@@ -491,6 +511,8 @@ export function useReviewWorkflow({
         false,
         appliedClarificationAnswerIds,
       );
+      const finalVerification = withReviewCausalityConflicts(verificationSummary, snap.id, reviewCausalityConflicts);
+      if (finalVerification) setReviewVerification(finalVerification);
 
       const pairEvals = finalCase.evalSummary.pairEvals || [];
       const pairLines = pairEvals.map(
@@ -559,6 +581,7 @@ export function useReviewWorkflow({
         formatError: aiFormatError,
         error: aiConnError || undefined,
         offlinePreview: aiOfflinePreview,
+        verification: finalVerification ?? verificationSummary,
       };
     } finally {
       if (activeReviewScopeControlRef.current === scopeControl) {
@@ -577,6 +600,8 @@ export function useReviewWorkflow({
     cancelReviewGate,
     resolveReviewGate,
     activeReviewScopeControlRef,
+    reviewVerification,
+    applyReviewCausalityFix,
     runReview,
   };
 }

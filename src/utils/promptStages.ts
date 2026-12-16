@@ -166,6 +166,10 @@ export function buildStepCPrompt(params: {
     policy: params.policy,
     writingSettings: params.writingSettings,
   });
+  const skipOpinionParts = Boolean(
+    compiled.slots.find((slot) => slot.slot === 'opinionSections')?.overridden
+    || params.opinionPartsOverride,
+  );
   return [
     '당신은 ADR 보고서 검토의견 합성기다. 아래 검증된 자료만으로 검토의견을 작성한다.',
     `[검증된 표]\n${JSON.stringify(params.rows)}`,
@@ -173,13 +177,14 @@ export function buildStepCPrompt(params: {
     params.comparisonCards ? `[LLM 추론 vs 공식 규칙 비교 카드 — 불일치를 숨기지 말고 한계로 서술]\n${params.comparisonCards}` : '',
     params.repullContext ? `[온디맨드 원문 재조회]\n${params.repullContext}` : '',
     compiled.promptBlock,
-    buildEvaluationPromptBlock(params.reportConfig),
+    buildEvaluationPromptBlock(params.reportConfig, { skipOpinionParts }),
     params.opinionPartsOverride ? `[검토의견 구성 사용자 지정]\n${params.opinionPartsOverride}` : '',
     '[작성 규칙]',
     '- 원문 전체를 다시 받지 않고 제공된 검증 표·공식 문헌·스팬 근거만 사용한다.',
     '- 표와 어긋나는 등급·중대성·결과를 쓰지 않는다. 규칙 엔진과 견해가 다르면 차이와 미충족 기준을 명시한다.',
     '- 부정·과거력·예정·미투약을 활성 사실로 서술하지 않는다.',
-    '반환 형식: {"opinion":"검토의견"}',
+    '- 규칙 엔진의 계산을 그대로 베끼지 말고 검증 표와 공식 문헌에 근거해 WHO-UMC 등급을 독립적으로 판단해 causality.who에 적는다.',
+    '반환 형식: {"opinion":"검토의견","causality":{"who":"WHO-UMC 등급(예: Possible (가능함))"}}',
   ].filter(Boolean).join('\n\n');
 }
 

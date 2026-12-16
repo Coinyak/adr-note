@@ -1,4 +1,5 @@
 import type { EditQuestionItem, FailedLiteratureTarget } from '../../types/adr';
+import type { ReviewVerificationSummary } from './reviewVerification';
 
 export interface ReviewGate {
   caseId: string;
@@ -21,4 +22,5 @@ export interface ReviewRunResult {
   error?: string;
   offlinePreview?: boolean;
   superseded?: boolean;
+  verification?: ReviewVerificationSummary;
 }

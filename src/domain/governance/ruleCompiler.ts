@@ -104,11 +104,15 @@ function defaultSlots(input: RuleCompilerInput): Record<GovernanceSlot, string> 
   const opinionSections = enabledParts.length > 0
     ? `검토의견 구성: ${enabledParts.join(', ')} 항목을 포함하고 비활성 항목은 서술하지 않는다.`
     : '검토의견에 별도 구성 항목을 강제하지 않는다.';
+  const hasEvalTools = Object.values(evalSettings.evalTools).some(Boolean);
   return {
     structure,
     toneEnding,
     length,
-    toolMention: '판정 도구 약어 없이 등급과 근거를 자연스럽게 연결한다. JSON의 causality.who 형식은 유지한다.',
+    // 활성 평가 도구가 있으면 약어 생략 폴백 대신 도구 이름을 자연스럽게 연결한다.
+    toolMention: hasEvalTools
+      ? '평가 도구 이름(WHO-UMC·한국형·Naranjo·CTCAE)을 필요한 곳에 자연스럽게 연결한다. JSON의 causality.who 형식은 유지한다.'
+      : '판정 도구 약어 없이 등급과 근거를 자연스럽게 연결한다. JSON의 causality.who 형식은 유지한다.',
     opinionSections,
     extractionScope: `추출 범위: ${EXTRACTION_SCOPE_TEXT[writingSettings?.extractionScope ?? 'balanced']}`,
     languageStyle: writingSettings?.languageStyle === 'concise_report'

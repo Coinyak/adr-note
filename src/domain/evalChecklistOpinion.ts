@@ -32,7 +32,7 @@ const WHO_KO_LABEL: Record<string, string> = {
   Probable: '상당히 확실함',
   Possible: '가능함',
   Unlikely: '가능성 적음',
-  Conditional: '조건부',
+  Conditional: '평가곤란',
   Unassessable: '평가불가',
 };
 
