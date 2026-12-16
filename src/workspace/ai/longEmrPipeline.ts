@@ -36,6 +36,7 @@ import {
 import { buildTargetedRepairPrompt, runTargetedRepair } from './targetedRepair';
 import { repullEmrSpans } from './emrRepull';
 import { collectMeddraDictionaryForRows } from './meddraVerificationSnapshot';
+import { attachFallbackEvidenceSpans } from './evidenceSpanFallback';
 import {
   buildFactsFromRows,
   extractJsonFromReply,
@@ -204,6 +205,11 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     rows = repaired.result;
     stage = verifyExtractionStage(rows, spans, annotations, rawEmr);
   }
+  attachFallbackEvidenceSpans(doc, {
+    adrRows: rows.adrRows,
+    suspectRows: rows.suspectRows,
+    concomRows: rows.concomRows,
+  });
 
   // Step B: 공식 문헌 선조회와 로컬 공식 규칙 계산을 병렬 실행한다(0 LLM 호출).
   const fallbackRule = buildFactsFromRows(rawEmr, rows, input.reportConfig, input.policy);

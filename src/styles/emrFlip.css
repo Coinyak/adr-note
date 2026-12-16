@@ -53,9 +53,11 @@
     text-align: left; font-family: inherit;
   }
   .emr-origin-top {
+    position: sticky; top: 0; z-index: 3;
     display: flex; align-items: center; justify-content: space-between;
     gap: 8px 12px; flex-wrap: wrap;
-    padding-bottom: 10px; border-bottom: 1.5px solid var(--ink);
+    padding-top: 2px; padding-bottom: 10px;
+    background: var(--surface); border-bottom: 1.5px solid var(--ink);
   }
   .emr-origin-back-btn {
     display: inline-flex; align-items: center; gap: 5px;

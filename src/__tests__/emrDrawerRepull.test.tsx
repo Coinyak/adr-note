@@ -163,6 +163,18 @@ describe('원문 · AI 반영 현황 뒷면과 절제된 원문 링크', () => {
     expect(showToast).toHaveBeenCalledWith('S0001 원문을 보고서에 편입했습니다.');
   });
 
+  test('문서가 바뀌면 이전 문서의 스팬 점프 요청을 초기화한다', () => {
+    const showToast = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ caseId }: { caseId: string }) => useEmrRepullUi({ caseId, showToast }),
+      { initialProps: { caseId: 'case_focus_a' } },
+    );
+    act(() => result.current.openEmrSpan('S0001'));
+    expect(result.current.focusRequest).toEqual({ spanId: 'S0001', nonce: 1 });
+    rerender({ caseId: 'case_focus_b' });
+    expect(result.current.focusRequest).toBeNull();
+  });
+
   test('Re-pull 목록은 요약 문구와 원문 이동 링크만 보여 주고 채팅 메시지에 표시된다', async () => {
     const caseId = 'case_repull_ui';
     const raw = 'ROS: REPULL_UI_MARKER 발진 없음\n';

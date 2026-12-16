@@ -41,6 +41,7 @@ import {
 } from './reviewReplySpans';
 import { repullEmrSpans } from './emrRepull';
 import { collectMeddraDictionaryForRows } from './meddraVerificationSnapshot';
+import { attachFallbackEvidenceSpans } from './evidenceSpanFallback';
 import {
   buildReviewVerificationSummary,
   type ReviewVerificationSummary,
@@ -263,6 +264,11 @@ async function verifySingleReview(
 ): Promise<{ parsed: ParsedReview; verification: ReviewVerificationSummary }> {
   const rawText = opts.working.rawEmr.trim() ? opts.working.rawEmr : opts.working.detail;
   const doc = await loadVerificationDoc(opts, rawText);
+  attachFallbackEvidenceSpans(doc, {
+    adrRows: parsed.data.adrRows,
+    suspectRows: parsed.data.suspectRows,
+    concomRows: parsed.data.concomRows,
+  });
   const rows: StepAExtraction = {
     adrRows: (parsed.data.adrRows ?? []) as StepAExtraction['adrRows'],
     suspectRows: (parsed.data.suspectRows ?? []) as StepAExtraction['suspectRows'],

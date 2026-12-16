@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import type { EmrSpanSearchHit } from '../types/emrIndex';
 import { promoteRepulledSpan as promoteSpan } from './ai/emrRepull';
@@ -10,6 +10,10 @@ export function useEmrRepullUi(params: {
 }) {
   const [focusRequest, setFocusRequest] = useState<{ spanId: string; nonce: number } | null>(null);
   const [docVersion, setDocVersion] = useState(0);
+
+  useEffect(() => {
+    setFocusRequest(null);
+  }, [params.caseId]);
 
   const openEmrSpan = (spanId: string) => {
     if (!spanId.trim()) return;
