@@ -1,7 +1,7 @@
 import { reviewOpenQuestions } from '../workspace/reviewSnapshot';
 import { EditQuestionsCard } from './EditQuestionsCard';
 import type { EditQuestionOption } from '../types/adr';
-import { appliedClarificationQuestionIds, clarificationQueue, normalizeClarificationQuestions } from '../workspace/clarification';
+import { appliedClarificationQuestionIds, normalizeClarificationQuestions } from '../workspace/clarification';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { AdrCase, DocFont, DocStyle, FixSuggestion, ReportConfig, StyleRuleScope, UiSettings, WorkflowStep, WritingNote, WritingSettings } from '../types/adr';
@@ -25,6 +25,9 @@ import { EmrOriginBackFace } from './emr/EmrOriginBackFace';
 import { A4FlipFrame } from './a4/A4FlipFrame';
 import { useA4DetailCommit } from '../workspace/useA4DetailCommit';
 import { useA4Flip } from '../workspace/useA4Flip';
+import { useQuestionDock } from '../workspace/useQuestionDock';
+import { questionHighlightTermsFromCase } from '../utils/questionHighlight';
+import { resolveOriginText } from '../utils/a4Origin';
 
 export const DOC_FONT_STACKS: Record<DocFont, { label: string; stack: string }> = {
   gothic: { label: '고딕', stack: "'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif" },
@@ -167,7 +170,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   const pendingCaretOffsetRef = useRef<number | null>(null);
   const editingDetailModeRef = useRef<'write' | 'proofread'>('write');
   const { commitDisplayedDetail } = useA4DetailCommit({ curCase, curStep, editingDetailModeRef, onUpdateCase });
-  const { flipped: a4Flipped, flipToFront, flipToBack, openOriginSpan } = useA4Flip({ caseId: curCase.id, rawEmr: curCase.rawEmr, focusSpanId, focusSpanNonce, onOpenSpan });
+  const originText = resolveOriginText(curCase, curStep);
+  const { flipped: a4Flipped, flipToFront, flipToBack, openOriginSpan } = useA4Flip({ caseId: curCase.id, rawEmr: originText, focusSpanId, focusSpanNonce, onOpenSpan });
 
   useEffect(() => {
     const sheet = sheetRef.current;
@@ -302,18 +306,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   }, [editingDetailRaw]);
 
   const a4PointerStartRef = React.useRef<{ x: number; y: number; dragged: boolean } | null>(null);
-  const [priorityAnswerId, setPriorityAnswerId] = React.useState<string | null>(null);
-  const [questionQueue, setQuestionQueue] = React.useState<{ caseId: string; ids: string[] }>({ caseId: '', ids: [] });
-  const orderedQuestions = normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions);
-  const { ids: queueIds, active: activeQuestion, progress: questionProgress } = clarificationQueue(orderedQuestions, questionQueue.caseId === curCase.id ? questionQueue.ids : [], questionQueue.caseId === curCase.id ? priorityAnswerId : null);
-  const hasNextQuestion = Boolean(activeQuestion && orderedQuestions.some(q => (q.status === 'open' || q.status === 'reopened') && q.id !== activeQuestion.id));
-  const activeQuestionIndex = activeQuestion ? queueIds.indexOf(activeQuestion.id) : -1;
-  const previousQuestion = activeQuestionIndex > 0 ? orderedQuestions.find(q => q.id === queueIds[activeQuestionIndex - 1]) : undefined;
-  const canGoPrevious = Boolean(previousQuestion && (previousQuestion.status === 'answered' || previousQuestion.status === 'unknown' || previousQuestion.status === 'not_applicable'));
-  const queueKey = JSON.stringify(queueIds);
-  React.useEffect(() => {
-    setQuestionQueue(previous => previous.caseId === curCase.id && JSON.stringify(previous.ids) === queueKey ? previous : { caseId: curCase.id, ids: JSON.parse(queueKey) as string[] });
-  }, [curCase.id, queueKey]);
+  const { setPriorityAnswerId, activeQuestion, progress: questionProgress, hasNextOpenQuestion, questionNav } = useQuestionDock(curCase);
   const beginDetailEdit = (offset?: number) => {
     editingDetailModeRef.current = curStep === 1 ? 'write' : 'proofread';
     pendingCaretOffsetRef.current = typeof offset === 'number' ? offset : null;
@@ -667,14 +660,14 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         forceCollapsed={editingDetailRaw || detailFocused}
         evidence={curCase.evidence} appliedQuestionIds={appliedClarificationQuestionIds(curCase)}
         showChoicesOnAnswer
+        highlightTerms={questionHighlightTermsFromCase(curCase)} questionNav={questionNav}
         progress={questionProgress}
-        onNext={hasNextQuestion ? () => setPriorityAnswerId(null) : undefined}
-        onPrevious={canGoPrevious && previousQuestion ? () => setPriorityAnswerId(previousQuestion.id) : undefined}
-        onComplete={!hasNextQuestion ? () => setPriorityAnswerId(null) : undefined}
+        onNext={hasNextOpenQuestion ? () => setPriorityAnswerId(null) : undefined}
+        onComplete={!hasNextOpenQuestion ? () => setPriorityAnswerId(null) : undefined}
         onSubmitAnswers={
-          !hasNextQuestion && curStep === 2 && onRerunEditWithAnswers
+          !hasNextOpenQuestion && curStep === 2 && onRerunEditWithAnswers
             ? () => { setPriorityAnswerId(null); onRerunEditWithAnswers(); }
-            : !hasNextQuestion && curStep === 3
+            : !hasNextOpenQuestion && curStep === 3
               ? () => { setPriorityAnswerId(null); onRunReview(); }
               : undefined
         }
@@ -691,10 +684,12 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
       />}
       </div>
       <A4FlipFrame
-        rawEmr={curCase.rawEmr}
+        rawEmr={originText}
         flipped={a4Flipped}
+        transition={uiSettings.originTransition}
         onFlipToBack={flipToBack}
-        back={<EmrOriginBackFace caseId={curCase.id} rawText={curCase.rawEmr} primaryDept={curCase.dept} referenceDate={curCase.dateSort} focusSpanId={focusSpanId} focusSpanNonce={focusSpanNonce} refreshKey={emrDocVersion} onBack={flipToFront} />}
+        onFlipToFront={flipToFront}
+        back={<EmrOriginBackFace caseId={curCase.id} rawText={originText} primaryDept={curCase.dept} referenceDate={curCase.dateSort} focusSpanId={focusSpanId} focusSpanNonce={focusSpanNonce} refreshKey={emrDocVersion} onBack={flipToFront} />}
       >
       <article
         ref={sheetRef}

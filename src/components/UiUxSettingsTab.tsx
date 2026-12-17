@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { DeskTheme, UiSettings } from '../types/adr';
+import type { DeskTheme, OriginTransitionStyle, UiSettings } from '../types/adr';
 import {
   AI_AURA_INTENSITY_OPTIONS,
   AI_AURA_STYLE_OPTIONS,
+  ORIGIN_TRANSITION_OPTIONS,
   createAuraPools,
   getCanvas2dContext,
   renderAuraFrame,
@@ -64,6 +65,20 @@ export const UiUxSettingsTab: React.FC<UiUxSettingsTabProps> = ({
   const previewActive = uiSettings.aiAuraStyle !== 'off';
   const styleIds = useMemo(() => AI_AURA_STYLE_OPTIONS.map((item) => item.id), []);
   const intensityIds = useMemo(() => AI_AURA_INTENSITY_OPTIONS.map((item) => item.id), []);
+  const transitionIds = useMemo(() => ORIGIN_TRANSITION_OPTIONS.map((item) => item.id), []);
+  const [transitionPreviewFlipped, setTransitionPreviewFlipped] = useState(false);
+  const [transitionPreviewMotion, setTransitionPreviewMotion] = useState<'idle' | 'to-back' | 'to-front'>('idle');
+
+  const toggleTransitionPreview = () => {
+    const next = !transitionPreviewFlipped;
+    setTransitionPreviewFlipped(next);
+    setTransitionPreviewMotion(next ? 'to-back' : 'to-front');
+  };
+
+  const selectOriginTransition = (id: OriginTransitionStyle) => {
+    onChangeUiSettings({ ...uiSettings, originTransition: id });
+    toggleTransitionPreview();
+  };
 
   useEffect(() => {
     if (previewActive) return;
@@ -219,6 +234,70 @@ export const UiUxSettingsTab: React.FC<UiUxSettingsTabProps> = ({
             <div className="uiux-preview-line" />
           </div>
           <canvas ref={frontCanvasRef} className="uiux-preview-canvas uiux-preview-canvas--front" />
+        </div>
+      </section>
+
+      <section className="uiux-card" aria-label="원문 전환 모션">
+        <div className="uiux-card-head">
+          <h3>원문 전환 모션</h3>
+          <p className="uiux-card-desc">
+            ‘원문 보기’와 ‘보고서로 돌아가기’ 전환 동작을 선택합니다. 선택하면 바로 미리 보여 줍니다.
+          </p>
+        </div>
+
+        <div className="uiux-option-grid uiux-transition-grid" role="radiogroup" aria-label="원문 전환 모션">
+          {ORIGIN_TRANSITION_OPTIONS.map((option, index) => {
+            const selected = uiSettings.originTransition === option.id;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                tabIndex={selected ? 0 : -1}
+                className={`uiux-style-card ${selected ? 'active' : ''}`}
+                onClick={() => selectOriginTransition(option.id)}
+                onKeyDown={(event) =>
+                  handleRadioKeyDown(event, transitionIds, index, selectOriginTransition)
+                }
+              >
+                <span className="uiux-style-card-title">
+                  <span>{option.label}</span>
+                  {option.badge && <span className="uiux-style-badge">{option.badge}</span>}
+                </span>
+                <span className="uiux-style-card-desc">{option.description}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="uiux-transition-preview" data-testid="uiux-origin-transition-preview">
+          <div
+            className={`a4-flip-stage uiux-transition-stage${transitionPreviewFlipped ? ' is-flipped' : ''}`}
+            data-transition={uiSettings.originTransition}
+            data-motion={transitionPreviewMotion}
+            data-testid="uiux-transition-stage"
+          >
+            <div className="a4-flip-inner">
+              <div className="a4-flip-face a4-flip-face--front">
+                <div className="uiux-transition-paper">
+                  <span className="uiux-transition-kicker">보고서</span>
+                  <div className="uiux-preview-line" />
+                  <div className="uiux-preview-line short" />
+                </div>
+              </div>
+              <div className="a4-flip-face a4-flip-face--back">
+                <div className="uiux-transition-paper is-origin">
+                  <span className="uiux-transition-kicker">원문 · AI 반영 현황</span>
+                  <div className="uiux-preview-line" />
+                  <div className="uiux-preview-line short" />
+                </div>
+              </div>
+            </div>
+          </div>
+          <button type="button" className="btn-xs uiux-transition-toggle" onClick={toggleTransitionPreview}>
+            <span aria-hidden="true">⇄</span> {transitionPreviewFlipped ? '보고서로 돌아가기' : '원문 보기'}
+          </button>
         </div>
       </section>
 

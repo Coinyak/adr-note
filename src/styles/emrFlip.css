@@ -1,32 +1,23 @@
-/* A4 3D 원문 보기 뒤집기 + 간결한 원문/검증 표시 스타일 */
+/* A4 원문 보기 전환 + 간결한 원문/검증 표시 스타일 */
   .a4-flip-stage {
-    width: 100%; max-width: 760px; flex-shrink: 0;
-    perspective: 1800px; position: relative;
+    width: 100%; max-width: 760px; flex-shrink: 0; position: relative;
   }
   .doc-pane.a4-with-writing-notes > .a4-flip-stage {
     flex: 1 1 min(100%, 360px); min-width: 0; max-width: 760px;
   }
-  .a4-flip-inner {
-    position: relative; width: 100%;
-    transform-style: preserve-3d;
-    transition: transform .58s cubic-bezier(.22, .61, .36, 1);
-  }
-  .a4-flip-stage.is-flipped .a4-flip-inner { transform: rotateY(180deg); }
-  .a4-flip-face {
-    width: 100%;
-    -webkit-backface-visibility: hidden;
-    backface-visibility: hidden;
-  }
+  .a4-flip-inner { position: relative; width: 100%; }
+  .a4-flip-face { width: 100%; }
   .a4-flip-face--front { position: relative; z-index: 2; }
   .a4-flip-face--back {
     position: absolute; inset: 0; z-index: 1;
-    transform: rotateY(180deg);
+    visibility: hidden; opacity: 0; pointer-events: none;
   }
   .a4-flip-stage.is-flipped .a4-flip-face--front {
-    position: absolute; inset: 0; pointer-events: none;
+    position: absolute; inset: 0; z-index: 1; pointer-events: none; opacity: 0;
   }
   .a4-flip-stage.is-flipped .a4-flip-face--back {
-    position: relative; inset: auto; pointer-events: auto;
+    position: relative; inset: auto; z-index: 2;
+    visibility: visible; opacity: 1; pointer-events: auto;
   }
   .a4-flip-topbar {
     display: flex; justify-content: center; margin-bottom: 8px;
@@ -37,12 +28,121 @@
     border: 1px solid var(--border); background: var(--surface);
     color: var(--ink-soft); font-size: 11.5px; font-weight: 700;
     box-shadow: 0 1px 2px rgba(15, 23, 42, .05);
-    transition: border-color .15s ease, color .15s ease, background .15s ease;
+    transition: border-color .15s ease, color .15s ease, background .15s ease, box-shadow .15s ease;
   }
   .a4-flip-btn:hover {
     border-color: var(--accent); color: var(--accent); background: var(--accent-soft);
   }
+  .a4-flip-btn.is-back {
+    border-color: var(--accent); background: var(--accent); color: #ffffff;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, .24),
+      0 5px 14px -6px rgba(60, 57, 142, .55);
+  }
+  .a4-flip-btn.is-back:hover {
+    border-color: var(--accent-hover); background: var(--accent-hover); color: #ffffff;
+  }
   .a4-flip-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  @keyframes originDeckOutFront {
+    0% { opacity: 1; transform: translateX(0) scale(1); }
+    100% { opacity: 0; transform: translateX(-16%) scale(.97); }
+  }
+  @keyframes originSheetSettleIn {
+    0% { opacity: 0; transform: translateY(-18px) scale(.985); }
+    100% { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes originPeelIn {
+    0% {
+      opacity: .08; clip-path: inset(0 0 0 100%);
+      transform: translateX(18px);
+      box-shadow: -18px 0 24px -18px rgba(15, 23, 42, .28);
+      filter: drop-shadow(-12px 0 12px rgba(15, 23, 42, .2));
+    }
+    12% { opacity: 1; }
+    100% {
+      opacity: 1; clip-path: inset(0 0 0 0);
+      transform: translateX(0);
+      box-shadow: none;
+      filter: drop-shadow(0 0 0 rgba(15, 23, 42, 0));
+    }
+  }
+  @keyframes originPeelUnder {
+    0% { opacity: 1; transform: translateX(0); filter: brightness(1); }
+    70% { opacity: 1; transform: translateX(-7px); filter: brightness(.95); }
+    100% { opacity: 0; transform: translateX(-10px); filter: brightness(.94); }
+  }
+  @keyframes originSlideOutLeft {
+    0% { opacity: 1; transform: translateX(0); }
+    100% { opacity: 0; transform: translateX(-10%); }
+  }
+  @keyframes originSlideInRight {
+    0% { opacity: 0; transform: translateX(10%); }
+    100% { opacity: 1; transform: translateX(0); }
+  }
+  @keyframes originSlideInLeft {
+    0% { opacity: 0; transform: translateX(-10%); }
+    100% { opacity: 1; transform: translateX(0); }
+  }
+  @keyframes originLiftOut {
+    0% { opacity: 1; transform: translateY(0) scale(1); }
+    100% { opacity: 0; transform: translateY(14px) scale(.98); }
+  }
+  @keyframes originLiftIn {
+    0% { opacity: 0; transform: translateY(-22px) scale(.985); }
+    100% { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes originHingeOut {
+    0% { opacity: 1; transform: perspective(1200px) rotateY(0deg); transform-origin: left center; }
+    100% { opacity: 0; transform: perspective(1200px) rotateY(18deg); transform-origin: left center; }
+  }
+  @keyframes originHingeIn {
+    0% { opacity: 0; transform: perspective(1200px) rotateY(-18deg); transform-origin: left center; }
+    100% { opacity: 1; transform: perspective(1200px) rotateY(0deg); transform-origin: left center; }
+  }
+
+  .a4-flip-stage[data-transition="deck"].is-flipped[data-motion="to-back"] .a4-flip-face--front {
+    animation: originDeckOutFront .44s cubic-bezier(.4, 0, .3, 1) both;
+  }
+  .a4-flip-stage[data-transition="deck"].is-flipped[data-motion="to-back"] .a4-flip-face--back,
+  .a4-flip-stage[data-transition="deck"]:not(.is-flipped)[data-motion="to-front"] .a4-flip-face--front {
+    animation: originSheetSettleIn .46s cubic-bezier(.22, .74, .28, 1) both;
+  }
+
+  .a4-flip-stage[data-transition="peel"].is-flipped[data-motion="to-back"] .a4-flip-face--back,
+  .a4-flip-stage[data-transition="peel"]:not(.is-flipped)[data-motion="to-front"] .a4-flip-face--front {
+    animation: originPeelIn .52s cubic-bezier(.22, .7, .25, 1) both;
+  }
+  .a4-flip-stage[data-transition="peel"].is-flipped[data-motion="to-back"] .a4-flip-face--front {
+    animation: originPeelUnder .52s cubic-bezier(.22, .7, .25, 1) both;
+  }
+
+  .a4-flip-stage[data-transition="slide"].is-flipped[data-motion="to-back"] .a4-flip-face--front {
+    animation: originSlideOutLeft .44s cubic-bezier(.22, .7, .25, 1) both;
+  }
+  .a4-flip-stage[data-transition="slide"].is-flipped[data-motion="to-back"] .a4-flip-face--back {
+    animation: originSlideInRight .44s cubic-bezier(.22, .7, .25, 1) both;
+  }
+  .a4-flip-stage[data-transition="slide"]:not(.is-flipped)[data-motion="to-front"] .a4-flip-face--front {
+    animation: originSlideInLeft .44s cubic-bezier(.22, .7, .25, 1) both;
+  }
+
+  .a4-flip-stage[data-transition="lift"].is-flipped[data-motion="to-back"] .a4-flip-face--front {
+    animation: originLiftOut .42s cubic-bezier(.4, 0, .3, 1) both;
+  }
+  .a4-flip-stage[data-transition="lift"].is-flipped[data-motion="to-back"] .a4-flip-face--back,
+  .a4-flip-stage[data-transition="lift"]:not(.is-flipped)[data-motion="to-front"] .a4-flip-face--front {
+    animation: originLiftIn .46s cubic-bezier(.22, .74, .28, 1) both;
+  }
+
+  .a4-flip-stage[data-transition="hinge"] .a4-flip-face { transform-origin: left center; }
+  .a4-flip-stage[data-transition="hinge"].is-flipped[data-motion="to-back"] .a4-flip-face--front {
+    animation: originHingeOut .46s cubic-bezier(.4, 0, .3, 1) both;
+  }
+  .a4-flip-stage[data-transition="hinge"].is-flipped[data-motion="to-back"] .a4-flip-face--back,
+  .a4-flip-stage[data-transition="hinge"]:not(.is-flipped)[data-motion="to-front"] .a4-flip-face--front {
+    animation: originHingeIn .46s cubic-bezier(.22, .74, .28, 1) both;
+  }
 
   /* 뒷면: 원문 · AI 반영 현황 */
   .emr-origin-back {
@@ -83,40 +183,68 @@
   .emr-origin-tab[aria-selected="true"] {
     border-color: var(--accent); color: var(--accent); background: var(--accent-soft);
   }
+  .emr-origin-tab.is-flagged {
+    color: var(--amber);
+    border-color: color-mix(in srgb, var(--amber) 26%, var(--border));
+  }
+  .emr-origin-tab.is-flagged[aria-selected="true"] {
+    border-color: var(--amber);
+    color: var(--amber);
+    background: color-mix(in srgb, var(--amber-bg) 82%, var(--surface));
+  }
+  .emr-origin-tab.is-folded {
+    color: #9f4d5f;
+    border-color: color-mix(in srgb, #d43f5e 26%, var(--border));
+  }
+  .emr-origin-tab.is-folded[aria-selected="true"] {
+    border-color: #d43f5e;
+    color: #be123c;
+    background: #fff5f7;
+  }
   .emr-origin-note { margin: 0; font-size: 11.5px; color: var(--ink-muted); }
-  .emr-origin-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .emr-origin-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
   .emr-origin-item {
     display: flex; align-items: flex-start; gap: 8px;
-    border-radius: 6px; border-left: 2px solid color-mix(in srgb, var(--accent) 32%, transparent);
-    padding: 5px 8px 5px 10px; background: transparent;
+    border-radius: 0; border-left: 2px solid color-mix(in srgb, var(--accent) 52%, transparent);
+    padding: 5px 9px;
+    background: color-mix(in srgb, var(--accent-soft) 46%, transparent);
+    line-height: 1.32;
+  }
+  .emr-origin-item.is-active {
+    border-left-color: color-mix(in srgb, var(--accent) 68%, transparent);
+    background: color-mix(in srgb, var(--accent-soft) 54%, transparent);
   }
   .emr-origin-item.is-flagged {
     border-left-color: var(--amber); background: color-mix(in srgb, var(--amber-bg) 78%, var(--surface));
   }
   .emr-origin-item.is-folded {
-    border-left-color: var(--border-strong); background: var(--surface-sub);
+    border-left-color: #d43f5e; background: #fff5f7;
   }
   .emr-origin-item.is-selected {
     outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 1px;
   }
+  .emr-origin-item.is-folded.is-selected {
+    outline-color: color-mix(in srgb, #d43f5e 48%, transparent);
+  }
   .emr-origin-row {
-    flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px;
+    flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px;
     text-align: left; font: inherit; color: inherit; cursor: pointer;
   }
   .emr-origin-reason {
-    font-size: 10.5px; font-weight: 700; color: var(--amber); line-height: 1.3;
+    font-size: 10.5px; font-weight: 700; color: var(--amber); line-height: 1.25;
   }
-  .emr-origin-item.is-folded .emr-origin-reason { color: var(--ink-muted); }
+  .emr-origin-item.is-folded .emr-origin-reason { color: #be123c; }
   .emr-origin-text {
-    font-size: 12.5px; line-height: 1.55; color: var(--ink);
+    font-size: 12.5px; line-height: 1.42; color: var(--ink);
     white-space: pre-wrap; overflow-wrap: anywhere; word-break: keep-all;
   }
   .emr-origin-item.is-folded .emr-origin-text {
-    color: var(--ink-muted);
+    color: #734954;
     display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden;
   }
   .emr-origin-item.is-folded.is-selected .emr-origin-text { display: block; -webkit-line-clamp: unset; overflow: visible; }
-  .emr-origin-meta { font-size: 10.5px; color: var(--ink-muted); }
+  .emr-origin-meta { font-size: 10.5px; color: var(--ink-muted); line-height: 1.25; }
+  .emr-origin-item.is-folded .emr-origin-meta { color: #9a6b75; }
   .emr-origin-toggle {
     flex-shrink: 0; align-self: center;
     padding: 2px 8px; border-radius: 6px; border: 1px solid var(--border);
@@ -176,17 +304,24 @@
   .verify-detail-actions { margin-top: 4px; }
 
   @media (prefers-reduced-motion: reduce) {
-    .a4-flip-inner { transition: opacity .18s ease; }
-    .a4-flip-stage.is-flipped .a4-flip-inner { transform: none; }
-    .a4-flip-face--back { transform: none; opacity: 0; visibility: hidden; transition: opacity .18s ease; }
-    .a4-flip-face--front { transition: opacity .18s ease; }
+    .a4-flip-face, .a4-flip-inner {
+      animation: none !important;
+      transform: none !important;
+      clip-path: none !important;
+      filter: none !important;
+      transition: opacity .18s ease;
+    }
+    .a4-flip-face--back { opacity: 0; visibility: hidden; }
     .a4-flip-stage.is-flipped .a4-flip-face--front { opacity: 0; visibility: hidden; }
     .a4-flip-stage.is-flipped .a4-flip-face--back { opacity: 1; visibility: visible; }
   }
 
   @media print {
-    .a4-flip-stage { perspective: none; }
     .a4-flip-inner { transform: none !important; }
+    .a4-flip-face, .a4-flip-face--back {
+      animation: none !important; clip-path: none !important; filter: none !important;
+      transform: none !important; opacity: 1 !important; visibility: visible !important;
+    }
     .a4-flip-topbar, .a4-flip-face--back, .no-print { display: none !important; }
     .a4-flip-face--front {
       position: relative !important; inset: auto !important;

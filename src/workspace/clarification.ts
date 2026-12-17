@@ -128,10 +128,14 @@ export function orderClarificationQuestions(items: EditQuestionItem[]): EditQues
 }
 export function clarificationQueue(items: EditQuestionItem[], previousIds: string[], pinnedId: string | null) {
   const ordered = orderClarificationQuestions(items);
-  const present = new Set(ordered.map(q => q.id));
-  const ids = previousIds.filter(id => present.has(id));
-  for (const q of ordered) if ((q.status === 'open' || q.status === 'reopened') && !ids.includes(q.id)) ids.push(q.id);
-  const active = ordered.find(q => q.id === pinnedId && ids.includes(q.id) && (q.status === 'answered' || q.status === 'unknown' || q.status === 'not_applicable')) || ordered.find(q => q.status === 'open' || q.status === 'reopened');
+  const present = new Map(ordered.map(q => [q.id, q]));
+  const isOpenQuestion = (q: EditQuestionItem) => q.status === 'open' || q.status === 'reopened' || (!q.status && !q.resolved);
+  const ids = previousIds.filter(id => {
+    const question = present.get(id);
+    return question !== undefined && question.status !== 'deferred';
+  });
+  for (const q of ordered) if (isOpenQuestion(q) && !ids.includes(q.id)) ids.push(q.id);
+  const active = ordered.find(q => q.id === pinnedId && ids.includes(q.id)) || ordered.find(isOpenQuestion);
   return { ids, active, progress: active ? { current: ids.indexOf(active.id) + 1, total: ids.length } : undefined };
 }
 const sentences = (text: string) => text.normalize('NFKC').toLowerCase().split(/(?<=[.!?。])\s+|[\r\n]+/).map(clean).filter(Boolean);

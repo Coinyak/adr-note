@@ -5,10 +5,12 @@ export type WorkflowStep = 1 | 2 | 3;
 export type DeskTheme = 'clean' | 'warm' | 'sage';
 export type AiAuraStyle = 'mist' | 'shards' | 'wave' | 'off';
 export type AiAuraIntensity = 'subtle' | 'vivid';
+export type OriginTransitionStyle = 'deck' | 'peel' | 'slide' | 'lift' | 'hinge';
 
 export interface UiSettings {
   aiAuraStyle: AiAuraStyle;
   aiAuraIntensity: AiAuraIntensity;
+  originTransition: OriginTransitionStyle;
 }
 export type PolicyMode = 'clinical' | 'strict';
 export type StoredPolicyMode = PolicyMode | 'academic';

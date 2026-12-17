@@ -26,6 +26,8 @@ export interface EmrOriginBackFaceProps {
   focusSpanNonce?: number;
   refreshKey?: number;
   onBack?: () => void;
+  /** A4 상단 공용 토글과 함께 쓸 때는 내부 좌상단 돌아가기 버튼을 숨긴다. */
+  showInlineBack?: boolean;
 }
 
 type PoolFilter = 'all' | EmrSpanPool;
@@ -94,6 +96,7 @@ export const EmrOriginBackFace: React.FC<EmrOriginBackFaceProps> = ({
   focusSpanNonce,
   refreshKey,
   onBack,
+  showInlineBack = false,
 }) => {
   const [doc, setDoc] = useState<EmrIndexDocument | null>(docProp ?? null);
   const [loading, setLoading] = useState(!docProp);
@@ -282,9 +285,11 @@ export const EmrOriginBackFace: React.FC<EmrOriginBackFaceProps> = ({
   return (
     <section className="emr-origin-back" aria-label="원문 · AI 반영 현황" data-case-id={caseId}>
       <div className="emr-origin-top">
-        <button type="button" className="emr-origin-back-btn" onClick={onBack}>
-          <span aria-hidden="true">⇄</span> 보고서로 돌아가기
-        </button>
+        {showInlineBack && onBack && (
+          <button type="button" className="emr-origin-back-btn" onClick={onBack}>
+            <span aria-hidden="true">⇄</span> 보고서로 돌아가기
+          </button>
+        )}
         <p className="emr-origin-summary">
           {doc
             ? `AI가 원문에서 핵심 내용을 정리했습니다 · 반영 ${counts.active} · 확인 필요 ${counts.flagged} · 제외 ${counts.folded}`
@@ -307,7 +312,7 @@ export const EmrOriginBackFace: React.FC<EmrOriginBackFaceProps> = ({
               type="button"
               role="tab"
               aria-selected={filter === tab.key}
-              className="emr-origin-tab"
+              className={`emr-origin-tab is-${tab.key}`}
               onClick={() => setFilter(tab.key)}
             >
               {tab.label} {tab.key === 'all' ? counts.active + counts.flagged + counts.folded : counts[tab.key]}

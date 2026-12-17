@@ -41,7 +41,7 @@ describe('CodeRabbit UI fixes (synthetic)', () => {
     const back = <button type="button">뒤 내용</button>;
     const front = <button type="button">앞 내용</button>;
     const { container, rerender } = render(
-      <A4FlipFrame rawEmr="합성 원문" flipped={false} onFlipToBack={vi.fn()} back={back}>
+      <A4FlipFrame rawEmr="합성 원문" flipped={false} onFlipToBack={vi.fn()} onFlipToFront={vi.fn()} back={back}>
         {front}
       </A4FlipFrame>,
     );
@@ -51,7 +51,7 @@ describe('CodeRabbit UI fixes (synthetic)', () => {
     expect(backFace.hasAttribute('inert')).toBe(true);
 
     rerender(
-      <A4FlipFrame rawEmr="합성 원문" flipped onFlipToBack={vi.fn()} back={back}>
+      <A4FlipFrame rawEmr="합성 원문" flipped onFlipToBack={vi.fn()} onFlipToFront={vi.fn()} back={back}>
         {front}
       </A4FlipFrame>,
     );
@@ -60,12 +60,19 @@ describe('CodeRabbit UI fixes (synthetic)', () => {
     expect(screen.getByRole('button', { name: '뒤 내용' })).toHaveFocus();
 
     rerender(
-      <A4FlipFrame rawEmr="합성 원문" flipped={false} onFlipToBack={vi.fn()} back={back}>
+      <A4FlipFrame rawEmr="합성 원문" flipped={false} onFlipToBack={vi.fn()} onFlipToFront={vi.fn()} back={back}>
         {front}
       </A4FlipFrame>,
     );
     expect(frontFace.hasAttribute('inert')).toBe(false);
     expect(screen.getByRole('button', { name: '원문 보기' })).toHaveFocus();
+  });
+
+  test('원문 뒷면은 showInlineBack을 켠 단독 사용에서만 내부 돌아가기 버튼을 표시한다', () => {
+    const onBack = vi.fn();
+    render(<EmrOriginBackFace caseId="case_back_solo" rawText="합성 원문" showInlineBack onBack={onBack} />);
+    fireEvent.click(screen.getByRole('button', { name: '보고서로 돌아가기' }));
+    expect(onBack).toHaveBeenCalledOnce();
   });
 
   test('검증 요약의 등급 충돌 항목은 약물과 이상반응을 함께 표시한다', () => {
@@ -93,6 +100,7 @@ describe('CodeRabbit UI fixes (synthetic)', () => {
     const { rerender } = render(
       <EmrOriginBackFace caseId="case_back_a" rawText={rawA} doc={docA} />,
     );
+    expect(screen.queryByRole('button', { name: /보고서로 돌아가기/ })).toBeNull();
     const row = await screen.findByRole('button', { name: /원문 항목:/ });
     fireEvent.click(row);
     fireEvent.click(screen.getByRole('button', { name: '보고서에 포함' }));

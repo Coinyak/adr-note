@@ -1,5 +1,6 @@
 import React from 'react';
 import type { AdrCase, EditQuestionItem, EditQuestionOption } from '../types/adr';
+import { highlightQuestionText, type QuestionHighlightTerms } from '../utils/questionHighlight';
 import { QuestionSourceLinks } from './QuestionSourceLinks';
 
 const previewFor = (option?: EditQuestionOption) =>
@@ -15,8 +16,14 @@ export const EditQuestionsCard: React.FC<{
   progress?: { current: number; total: number };
   bare?: boolean;
   dock?: boolean;
+  highlightTerms?: QuestionHighlightTerms;
+  questionNav?: {
+    canPrevious: boolean;
+    canNext: boolean;
+    onPrevious: () => void;
+    onNext: () => void;
+  };
   onNext?: () => void;
-  onPrevious?: () => void;
   onComplete?: () => void;
   onSubmitAnswers?: () => void;
   submitLabel?: string;
@@ -28,7 +35,7 @@ export const EditQuestionsCard: React.FC<{
   /** 같은 질문이 오른쪽 패널에 보이거나 본문을 편집할 때 카드를 접어 문서를 가리지 않는다. */
   forceCollapsed?: boolean;
   evidence?: AdrCase['evidence'];
-}> = ({ items, editBusy, onAnswerEditQuestion, onRerunEditWithAnswers, onApplyAnswer, appliedQuestionIds, progress, bare = false, dock = false, onNext, onPrevious, onComplete, onSubmitAnswers, submitLabel, submitBusy = false, showChoicesOnAnswer = false, collapsible = false, defaultCollapsed = false, resetCollapseKey, forceCollapsed = false, evidence }) => {
+}> = ({ items, editBusy, onAnswerEditQuestion, onRerunEditWithAnswers, onApplyAnswer, appliedQuestionIds, progress, bare = false, dock = false, highlightTerms, questionNav, onNext, onComplete, onSubmitAnswers, submitLabel, submitBusy = false, showChoicesOnAnswer = false, collapsible = false, defaultCollapsed = false, resetCollapseKey, forceCollapsed = false, evidence }) => {
   const [customDrafts, setCustomDrafts] = React.useState<Record<string, string>>({});
   const [multiDrafts, setMultiDrafts] = React.useState<Record<string, string[]>>({});
   // forceCollapsed는 기본 접힘 상태를 정하되, 사용자가 펼치면 그 선택을 존중한다.
@@ -50,6 +57,19 @@ export const EditQuestionsCard: React.FC<{
   const contentId = React.useId();
   const [customOpen, setCustomOpen] = React.useState<Record<string, boolean>>({});
   const [editing, setEditing] = React.useState<Record<string, boolean>>({});
+  const renderHighlighted = (text: string) =>
+    highlightQuestionText(text, highlightTerms).map((segment, index) =>
+      segment.kind
+        ? (
+          <span
+            key={index}
+            className={segment.kind === 'drug' ? 'eq-term-drug' : 'eq-term-adr'}
+          >
+            {segment.text}
+          </span>
+        )
+        : <React.Fragment key={index}>{segment.text}</React.Fragment>,
+    );
   if (items.length === 0) return null;
   const deferredCount = items.filter(q => q.status === 'deferred').length;
   const unresolvedCount = items.filter(q => q.status !== 'answered' && q.status !== 'unknown' && q.status !== 'not_applicable' && !(q.status === undefined && q.resolved)).length;
@@ -94,7 +114,7 @@ export const EditQuestionsCard: React.FC<{
           : '미확인';
     const head = (
       <div className="eq-q-head">
-        <span className="eq-q">{item.question}</span>
+        <span className="eq-q">{renderHighlighted(item.question)}</span>
         {!dock && (
           <span className={`eq-status-pill is-${answered ? 'done' : item.status || 'open'}`}>
             {statusBadge}
@@ -107,11 +127,11 @@ export const EditQuestionsCard: React.FC<{
       <>
         {rationale && <div className="eq-reason">{rationale}</div>}
         <QuestionSourceLinks item={item} evidence={evidence} />
-        {answered && !choosing && <div className="eq-answer"><span>답변</span><button type="button" className="eq-opt-btn selected" aria-label={answerLabel} aria-pressed="true" onClick={() => setEditing(prev => ({ ...prev, [item.id]: true }))}>{selected && <span className="eq-number">{item.options.indexOf(selected) + 1}</span>}<span>{answerLabel}</span></button><button type="button" className="eq-text-btn" onClick={() => setEditing(prev => ({ ...prev, [item.id]: true }))}>변경</button></div>}
+        {answered && !choosing && <div className="eq-answer"><span>답변</span><button type="button" className="eq-opt-btn selected" aria-label={answerLabel} aria-pressed="true" onClick={() => setEditing(prev => ({ ...prev, [item.id]: true }))}>{selected && <span className="eq-number">{item.options.indexOf(selected) + 1}</span>}<span>{renderHighlighted(answerLabel ?? '')}</span></button><button type="button" className="eq-text-btn" onClick={() => setEditing(prev => ({ ...prev, [item.id]: true }))}>변경</button></div>}
         {showChoicesOnAnswer && customAnswer && <div className="eq-answer"><span>직접 입력한 답변</span><strong>{customAnswer}</strong></div>}
         {choosing && onAnswerEditQuestion && <>
           <div className="eq-opts">
-            {item.options.map((opt, idx) => { const isSelected = multi ? chosen.includes(opt.value) : Boolean(answered && (item.selectedOption === opt.value || (resolvedStatus && opt.resolution === item.status))); return <button key={`${item.id}_opt_${idx}`} type="button" className={`eq-opt-btn ${isSelected ? 'selected' : ''}`} aria-label={opt.label} aria-pressed={isSelected} onClick={() => multi ? setMultiDrafts(prev => ({ ...prev, [item.id]: isSelected ? chosen.filter(value => value !== opt.value) : [...chosen, opt.value] })) : saveSingle(opt)}><span className="eq-number">{idx + 1}</span><span>{opt.label}</span></button>; })}
+            {item.options.map((opt, idx) => { const isSelected = multi ? chosen.includes(opt.value) : Boolean(answered && (item.selectedOption === opt.value || (resolvedStatus && opt.resolution === item.status))); return <button key={`${item.id}_opt_${idx}`} type="button" className={`eq-opt-btn ${isSelected ? 'selected' : ''}`} aria-label={opt.label} aria-pressed={isSelected} onClick={() => multi ? setMultiDrafts(prev => ({ ...prev, [item.id]: isSelected ? chosen.filter(value => value !== opt.value) : [...chosen, opt.value] })) : saveSingle(opt)}><span className="eq-number">{idx + 1}</span><span>{renderHighlighted(opt.label)}</span></button>; })}
             {item.options.length > 0 && !customOpen[item.id] && <button type="button" className={`eq-opt-btn ${customAnswer ? 'selected' : ''}`} aria-label="직접 입력" aria-pressed={Boolean(customAnswer)} onClick={() => setCustomOpen(prev => ({ ...prev, [item.id]: true }))}><span className="eq-number">{item.options.length + 1}</span><span>직접 입력</span></button>}
           </div>
           {multi && !customOpen[item.id] && <button type="button" className="btn-xs" disabled={chosen.length === 0} onClick={() => save(chosen.join(', '), undefined, chosen)}>선택 저장</button>}
@@ -143,8 +163,27 @@ export const EditQuestionsCard: React.FC<{
     if (!entry) return null;
     const { item, answered, preview } = entry;
     const buttons: React.ReactNode[] = [];
-    if (onPrevious) {
-      buttons.push(<button key="previous" type="button" className="btn-xs eq-previous" onClick={onPrevious}>이전</button>);
+    if (questionNav && progress && progress.total >= 2) {
+      buttons.push(
+        <div key="question-nav" className="eq-question-nav" role="group" aria-label="질문 이동">
+          <button
+            type="button"
+            className="btn-xs eq-nav-previous"
+            disabled={!questionNav.canPrevious}
+            onClick={questionNav.onPrevious}
+          >
+            ‹ 이전
+          </button>
+          <button
+            type="button"
+            className="btn-xs eq-nav-next"
+            disabled={!questionNav.canNext}
+            onClick={questionNav.onNext}
+          >
+            다음 ›
+          </button>
+        </div>,
+      );
     }
     if (answered && preview && onApplyAnswer) {
       buttons.push(

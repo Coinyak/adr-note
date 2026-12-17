@@ -1,4 +1,8 @@
 import type { AiAuraIntensity, AiAuraStyle, DeskTheme, UiSettings } from '../types/adr';
+import { DEFAULT_ORIGIN_TRANSITION, normalizeOriginTransition } from './originTransition';
+import { applyAuraEdgeFeather } from './auraFeather';
+
+export { ORIGIN_TRANSITION_OPTIONS } from './originTransition';
 
 export type AuraActivity = 'answer' | 'draft' | 'edit' | 'review';
 
@@ -24,6 +28,7 @@ export interface AuraStyleOption {
 export const DEFAULT_UI_SETTINGS: UiSettings = {
   aiAuraStyle: 'mist',
   aiAuraIntensity: 'subtle',
+  originTransition: DEFAULT_ORIGIN_TRANSITION,
 };
 
 export const AI_AURA_STYLE_OPTIONS: readonly AuraStyleOption[] = [
@@ -70,7 +75,8 @@ export function normalizeUiSettings(saved?: Partial<UiSettings> | null): UiSetti
       : DEFAULT_UI_SETTINGS.aiAuraStyle;
   const aiAuraIntensity: AiAuraIntensity =
     saved?.aiAuraIntensity === 'vivid' ? 'vivid' : DEFAULT_UI_SETTINGS.aiAuraIntensity;
-  return { aiAuraStyle, aiAuraIntensity };
+  const originTransition = normalizeOriginTransition(saved?.originTransition);
+  return { aiAuraStyle, aiAuraIntensity, originTransition };
 }
 
 /** 저장된 배경 테마 값을 단일 글래스 테마(`clean`)로 안전하게 정규화한다. */
@@ -511,4 +517,6 @@ export function renderAuraFrame({
   } else {
     drawWaveFrame(backCtx, frontCtx, rect, time, activity, vivid, pools);
   }
+  applyAuraEdgeFeather(backCtx, width, height);
+  applyAuraEdgeFeather(frontCtx, width, height);
 }

@@ -5,6 +5,23 @@
 
 ## [Unreleased]
 
+- 개선(A4 작업 공간 UI/UX 6종 — 원문 전환 통일·질문 카드·대기 표시):
+  - `원문 보기`/`보고서로 돌아가기`를 A4 바깥 상단 정중앙의 단일 공용 토글 알약 버튼으로 통일하고(뒷면 활성 시 인디고 강조), `EmrOriginBackFace` 내부 좌상단 돌아가기 버튼은 기본 숨김(`showInlineBack = false`)으로 바꿨습니다. 작성·첨삭·리뷰 어느 단계에서도 `rawEmr` 또는 첨삭·리뷰 단계에 보존된 `originalDetail`이 있으면 같은 위치에 표시합니다.
+  - 원문 뒷면 항목 카드를 완전 직각(`border-radius: 0`)과 타이트한 간격(`gap: 3px`, `padding: 5px 9px`, 줄간 1.42)으로 조정하고, 제외됨을 차분한 로즈 계열(좌측선 `#d43f5e`, 배경 `#fff5f7`, 사유 `#be123c`, 본문 `#734954`)로 표현하며 필터 탭도 같은 톤으로 맞췄습니다.
+  - 세로축 180° 3D 뒤집기를 제거하고 `UiSettings.originTransition`(`deck` 기본, `peel`, `slide`, `lift`, `hinge`)을 추가했습니다. `설정 → 자세한 설정 → 화면 · UI/UX`에서 전환 모션을 선택하고 즉시 미리 보며 저장할 수 있고, 예전 저장 설정은 `deck`으로 안전하게 정규화됩니다. `prefers-reduced-motion`과 인쇄 보호 규칙을 유지합니다.
+  - A4 아우라 캔버스 여백을 128px로 넓히고 캔버스 외곽 52px `destination-in` 소프트 페더 마스크를 적용해 `mist`·`shards`·`wave` 모두 사각 캔버스 경계 잘림을 없앴습니다.
+  - 응답 대기 상태(`A4WorkStatus`)를 테두리 없는 글래스 다이나믹 아일랜드로 바꾸고 인디고 레이더 펄스 점, 진한 인디고 `응답 대기 중...` 배지, 경과 시간 칩, 하단 프리즘 글로우 쉬머 바를 적용했습니다.
+  - 확인 질문 도크 카드에 다층 그림자와 또렷한 보더를 적용하고, 질문·선택지 문장에서 사례 약물명(`suspectRows`·`concomRows`)은 파란색(`#2563eb`), 이상반응명(`adrRows`)은 붉은색(`#dc2626`) 굵은 글자로만 강조하는 `highlightQuestionText` 유틸을 추가했습니다(범례·경과·조치 강조 없음). 질문이 2건 이상이면 답변 여부와 무관하게 `‹ 이전`/`다음 ›` 버튼으로 이동하며 첫·마지막 질문에서 경계를 비활성화합니다.
+
+- 수정(A4 화면 버그 2건·대기 배지 대비·보류 질문 큐 정리):
+  - `peel` 전환의 `originPeelUnder` 마지막 프레임을 `opacity: 0`으로 정리하고 `A4FlipFrame`이 전환 애니메이션 종료(`animationend`) 뒤 모션 상태를 `idle`로 되돌려 어두워진 앞면 보고서가 뒷면 뒤에 남지 않게 했습니다. `prefers-reduced-motion`에서는 애니메이션 없이 즉시 `idle`로 전환합니다.
+  - A4 아우라 `measureAuraBox`의 오른쪽 여백을 `pane.clientWidth`와 현재 보이는 오른쪽 경계 안으로 클램프하고 `.doc-pane`에 `overflow-x: hidden`을 적용해 좁은 창에서 AI 작동 중 가로 스크롤바가 생기지 않게 했습니다.
+  - 응답 대기 배지 `.a4-work-waiting`을 연한 라벤더 대신 진한 인디고 배경(`#3c398e`)과 흰 글씨(`#ffffff`) 알약 배지로 강화했습니다.
+  - 확인 질문 큐가 보류(`deferred`) 질문을 도크 총 건수(`1/N`)와 `‹ 이전`/`다음 ›` 탐색에서 제외하고, 보류되지 않은 open/reopened와 현재 세션에서 탐색·응답한 질문만 유지하도록 정리했습니다.
+
+- 검증(Windows 11 Enterprise x64 · Node.js 22.23.5):
+  - `npm run verify -- frontend`(114개 파일 1,218건, 타입·린트·경계·파일 크기·빌드), `npm test`(114개 파일 1,218건), `npm run build`, `node scripts/check-docs.mjs`, `node scripts/file-size-guard.mjs`, `npm run verify -- ui`(Playwright 21건)를 통과했습니다. Chromium에서 합성 사례로 `peel` 전환 종료 뒤 앞면 투명 정리, 좁은 문서 영역의 아우라 가로 넘침 없음, 인디고 대기 배지, 질문 `‹ 이전`/`다음 ›` 이동을 확인했고, 설치된 WebView2·데스크톱 앱에서의 확인은 실행하지 않았습니다.
+
 ## [0.1.33] - 2026-12-17
 
 - 릴리스: `0.1.33`로 앱/인스톨러 버전을 올리고 PR #130(LLM 문항별 체크리스트 인과성 평가·결정론 배점·안전 울타리·조용한 UX)을 반영한 `personal-v0.1.33` Windows 배포를 준비했습니다.
