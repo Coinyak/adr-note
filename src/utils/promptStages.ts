@@ -7,6 +7,7 @@ import {
   CAUSALITY_SCALE_GUIDANCE_RULE,
 } from '../domain/causalityScoring';
 import { isLinkOnlyLiteratureItem } from './drugQuery';
+import { DETAIL_H1_RULES } from './detailDistill';
 
 export const FAST_PATH_MAX_CHARS = 8_000;
 export const CHUNK_MAP_THRESHOLD = 12_000;
@@ -174,6 +175,7 @@ export function buildStepCPrompt(params: {
   repullContext?: string;
   opinionPartsOverride?: string;
   reviewInstruction?: string;
+  detailDistill?: boolean;
 }): string {
   const compiled = compileRules({
     reportConfig: params.reportConfig,
@@ -198,6 +200,7 @@ export function buildStepCPrompt(params: {
     buildEvaluationPromptBlock(params.reportConfig, { skipOpinionParts }),
     params.opinionPartsOverride ? `[검토의견 구성 사용자 지정]\n${params.opinionPartsOverride}` : '',
     params.reviewInstruction?.trim() ? `[사용자 리뷰 지시]\n${params.reviewInstruction.trim()}` : '',
+    params.detailDistill ? DETAIL_H1_RULES : '',
     '[작성 규칙]',
     '- 원문 전체를 다시 받지 않고 제공된 검증 표·공식 문헌·스팬 근거만 사용한다.',
     '- 표와 어긋나는 등급·중대성·결과를 쓰지 않는다. 규칙 엔진과 견해가 다르면 차이와 미충족 기준을 명시한다.',
@@ -208,7 +211,7 @@ export function buildStepCPrompt(params: {
     CAUSALITY_CHECKLIST_RULE,
     CAUSALITY_SCALE_GUIDANCE_RULE,
     '- [Step A 쌍 연결]과 검증된 표의 모든 (이상반응, 의심약) 쌍마다 causality.pairs[]를 빠짐없이 작성한다. 쌍 연결이 비어 있으면 표의 이상반응과 의심약 관계를 근거로 연결한다.',
-    '반환 형식: {"opinion":"검토의견","causality":{"who":"WHO-UMC 등급(예: Possible (가능함))","pairs":[{"term":"이상반응","drug":"의심약","who":"WHO-UMC 등급","korItems":[{"label":"1. 시간적 선후관계","state":"ok|no|na","score":3,"note":"한 줄 근거"}],"naranjoItems":[{"label":"1. 기존 보고 여부","state":"ok|no|na","score":1,"note":"한 줄 근거"}]}]}}',
+    `반환 형식: {"opinion":"검토의견",${params.detailDistill ? '"detail":"H.1 6요소로 정리한 상세내용",' : ''}"causality":{"who":"WHO-UMC 등급(예: Possible (가능함))","pairs":[{"term":"이상반응","drug":"의심약","who":"WHO-UMC 등급","korItems":[{"label":"1. 시간적 선후관계","state":"ok|no|na","score":3,"note":"한 줄 근거"}],"naranjoItems":[{"label":"1. 기존 보고 여부","state":"ok|no|na","score":1,"note":"한 줄 근거"}]}]}}`,
   ].filter(Boolean).join('\n\n');
 }
 

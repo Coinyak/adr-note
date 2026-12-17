@@ -38,6 +38,7 @@ import { buildTargetedRepairPrompt, runTargetedRepair } from './targetedRepair';
 import { repullEmrSpans } from './emrRepull';
 import { collectMeddraDictionaryForRows } from './meddraVerificationSnapshot';
 import { attachFallbackEvidenceSpans } from './evidenceSpanFallback';
+import { emptyFailure } from './longEmrPipelineFailure';
 import {
   applySinglePairSpecificTestLock, buildFactsFromRows,
   dropV1BlockedRows,
@@ -73,6 +74,7 @@ export interface LongEmrPipelineInput {
   ruleEval?: PipelineRuleEval;
   repullQueries?: readonly string[];
   enableChunkMap?: boolean;
+  detailDistill?: boolean;
   callAi: (
     prompt: string,
     meta: { stage: 'map' | 'extract' | 'repair' | 'opinion'; systemPrompt?: string },
@@ -87,6 +89,7 @@ export interface LongEmrPipelineOutput {
   error?: string;
   rows: StepAExtraction;
   opinion: string;
+  detail?: string;
   aiWho?: string;
   aiPairs?: StepCAiPair[];
   chunkSummaries: string[];
@@ -338,8 +341,10 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     comparisonCards: buildStepCComparisonContext([], preCards.cards),
     repullContext,
     reviewInstruction: input.reviewInstruction,
+    detailDistill: input.detailDistill,
   });
   let opinion: string;
+  let aiDetail = '';
   let aiWho = '';
   let aiPairs: StepCAiPair[] = [];
   try {
@@ -347,6 +352,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     const reply = await input.callAi(stepCPrompt, { stage: 'opinion' });
     const parsed = parseStepCReply(reply);
     opinion = parsed.opinion;
+    aiDetail = parsed.detail;
     aiWho = parsed.aiWho;
     aiPairs = parsed.aiPairs;
   } catch (error) {
@@ -387,7 +393,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   const fatalC = opinionStage.violations.filter((item) => item.severity === 'error');
   if (fatalC.length > 0) {
     // V4~V6 치명 위반은 같은 승인 게이트로 최대 1회 국소 수리한다.
-    const repaired = await runTargetedRepair<{ opinion: string; aiWho: string; aiPairs: StepCAiPair[] }>({
+    const repaired = await runTargetedRepair<{ opinion: string; detail: string; aiWho: string; aiPairs: StepCAiPair[] }>({
       input: {
         stage: 'C',
         violations: fatalC,
@@ -397,16 +403,17 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
         opinion,
         reasoning: rows.clinicalReasoning,
       },
-      initial: { opinion, aiWho, aiPairs },
+      initial: { opinion, detail: aiDetail, aiWho, aiPairs },
       repair: async (prompt) => {
         repairCalls += 1;
         const reply = await input.callAi(prompt, { stage: 'repair' });
-        return parseStepCReply(reply, aiPairs);
+        return parseStepCReply(reply, aiPairs, aiDetail);
       },
       verify: (candidate) => verifyOpinionStage(candidate.opinion, candidate.aiWho).violations,
     });
     if (repaired.attempted) {
       opinion = repaired.result.opinion;
+      aiDetail = repaired.result.detail;
       aiWho = repaired.result.aiWho;
       aiPairs = repaired.result.aiPairs;
       opinionStage = verifyOpinionStage(opinion, aiWho);
@@ -419,6 +426,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     mode,
     rows,
     opinion,
+    detail: aiDetail,
     aiWho,
     aiPairs,
     chunkSummaries,
@@ -438,56 +446,6 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     verification: results,
     repullContext,
     repullHits,
-  };
-}
-
-interface PipelineCallCounts {
-  chunkSummaries?: string[];
-  mapCalls?: number;
-  extractCalls?: number;
-  repairCalls?: number;
-  opinionCalls?: number;
-}
-
-function emptyFailure(
-  error: string,
-  mode: 'fast' | 'decomposed',
-  compiledRules: CompiledRuleSet,
-  spans: EmrSpan[],
-  annotations: EmrSpanAnnotation[],
-  doc: EmrIndexDocument,
-  counts: PipelineCallCounts = {},
-): LongEmrPipelineOutput {
-  const empty: StepAExtraction = { adrRows: [], suspectRows: [], concomRows: [], questions: [] };
-  const mapCalls = counts.mapCalls ?? 0;
-  const extractCalls = counts.extractCalls ?? 0;
-  const repairCalls = counts.repairCalls ?? 0;
-  const opinionCalls = counts.opinionCalls ?? 0;
-  return {
-    ok: false,
-    mode,
-    error,
-    rows: empty,
-    opinion: '',
-    aiWho: '',
-    aiPairs: [],
-    chunkSummaries: counts.chunkSummaries ?? [],
-    mapCalls,
-    extractCalls,
-    repairCalls,
-    opinionCalls,
-    llmCalls: mapCalls + extractCalls + repairCalls + opinionCalls,
-    spans,
-    annotations,
-    pageIndex: doc.pageIndex,
-    compiledRules,
-    evidence: [],
-    ruleEval: null,
-    comparisonCards: [],
-    violations: [],
-    verification: [],
-    repullContext: '',
-    repullHits: [],
   };
 }
 

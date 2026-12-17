@@ -12,7 +12,7 @@ export interface A4WorkStatusValue {
 const WORK_STATUS_LABELS = {
   answer: 'AI 확인 질문 처리',
   draft: 'AI 초안 작성',
-  edit: 'AI 첨삭',
+  edit: 'AI 교정',
   review: 'AI 리뷰',
 } as const;
 

@@ -26,14 +26,14 @@ describe('workspace chat regression flows', { timeout: 15000 }, () => {
       openNewBlankInEditor();
 
       fireEvent.click(screen.getByRole('button', { name: '실행' }));
-      fireEvent.click(screen.getByRole('button', { name: '첨삭까지' }));
+      fireEvent.click(screen.getByRole('button', { name: '교정' }));
 
       const composer = container.querySelector('#chatInput') as HTMLDivElement;
       composer.textContent = '본문 첨삭해줘';
       fireEvent.click(screen.getByRole('button', { name: '보내기' }));
       const chatPane = document.getElementById('chatPane') as HTMLElement;
       await waitFor(() =>
-        expect(within(chatPane).getByText('첨삭할 본문이나 EMR 내용이 없습니다.')).toBeInTheDocument(),
+        expect(within(chatPane).getByText('교정할 본문이나 EMR 내용이 없습니다.')).toBeInTheDocument(),
       );
       expect(send).not.toHaveBeenCalled();
 
@@ -42,7 +42,7 @@ describe('workspace chat regression flows', { timeout: 15000 }, () => {
       fireEvent.click(screen.getByRole('button', { name: '보내기' }));
 
       const choiceCard = await screen.findByTestId('chat-choice-card');
-      expect(within(choiceCard).getByText('채팅 내용을 A4 초안으로 반영하고 첨삭')).toBeInTheDocument();
+      expect(within(choiceCard).getByText('채팅 내용을 A4 초안으로 반영하고 교정')).toBeInTheDocument();
       expect(send).not.toHaveBeenCalled();
 
       fireEvent.click(within(choiceCard).getByRole('button', { name: '선택한 요청 보내기' }));
@@ -121,7 +121,7 @@ describe('workspace chat regression flows', { timeout: 15000 }, () => {
     await waitFor(() => expect(screen.getByTestId('home-library')).toBeInTheDocument());
     loadSamplesAndOpenFirstFromHome();
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
     });
     const rightPanel = screen.getByRole('complementary', { name: 'AI 도우미' }).parentElement!
       .querySelector('.right-panel') as HTMLElement | null;

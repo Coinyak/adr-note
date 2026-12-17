@@ -684,6 +684,8 @@ export interface AdrCase {
   originalDetail?: string;
   writingNotes?: WritingNote[];
   lastStep?: WorkflowStep;
+  /** 최초 리뷰에서 원시 EMR 상세내용 자동 정리를 한 번만 허용하기 위한 표식. */
+  detailDistilledOnce?: boolean;
   reviewedAt?: string;
   reviewedHash?: string;
   lastReviewModel?: {

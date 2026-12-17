@@ -1,7 +1,10 @@
 import React from 'react';
 
+import type { AdrCase } from '../../types/adr';
 import type { ReviewVerificationSummary } from '../../workspace/ai/reviewVerification';
 import type { VerificationViolation } from '../../domain/verification/types';
+import { deriveDateGapQuestions, normalizeClarificationQuestions } from '../../workspace/clarification';
+import { auditDetailH1Coverage } from '../../utils/detailDistill';
 import { EmrRepullHitList } from '../emr/EmrRepullHitList';
 
 const POOL_ORDER: Record<string, number> = { flagged: 0, folded: 1, active: 2 };
@@ -15,8 +18,11 @@ const FIELD_LABELS: Record<string, string> = {
 
 export interface VerificationSummaryCardProps {
   summary: ReviewVerificationSummary | null;
+  curCase?: AdrCase;
   onApplyCausalityFix?: (caseId: string) => void;
   onOpenSpan?: (spanId: string) => void;
+  onRerunReview?: () => void;
+  reviewBusy?: boolean;
 }
 
 function sanitizeMessage(message: string): string {
@@ -63,30 +69,146 @@ function violationHeadline(violations: readonly VerificationViolation[], blocked
   return labels.join(' · ');
 }
 
+interface AssumptionChip {
+  id: string;
+  label: string;
+  title?: string;
+  onClick?: () => void;
+}
+
+function scrollToQuestionCard(): void {
+  const target = document.querySelector('.right-pane-body .edit-questions, .a4-clarification-dock .edit-questions') as HTMLElement | null;
+  if (!target) return;
+  const expand = target.querySelector<HTMLButtonElement>('.eq-collapse[aria-expanded="false"]');
+  expand?.click();
+  target.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+}
+
 /** 장문·단문 리뷰의 검증 결과를 자연어 요약과 1단계 상세로만 보여 준다. */
 export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = ({
   summary,
+  curCase,
   onApplyCausalityFix,
   onOpenSpan,
+  onRerunReview,
+  reviewBusy = false,
 }) => {
-  if (!summary) return null;
-  const { violations, comparisonCards, questions, repullHits, blockedRowKeys, causalityConflicts } = summary;
+  const [detailsOpen, setDetailsOpen] = React.useState(false);
+  const violations = summary?.violations ?? [];
+  const comparisonCards = summary?.comparisonCards ?? [];
+  const questions = summary?.questions ?? [];
+  const repullHits = summary?.repullHits ?? [];
+  const blockedRowKeys = summary?.blockedRowKeys ?? [];
+  const causalityConflicts = summary?.causalityConflicts ?? [];
   const sortedHits = [...repullHits].sort(
     (a, b) => (POOL_ORDER[a.pool] ?? 9) - (POOL_ORDER[b.pool] ?? 9) || a.span.seq - b.span.seq,
   );
+
+  const normalizedQuestions = React.useMemo(
+    () => (curCase ? normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions) : []),
+    [curCase],
+  );
+  const openQuestions = normalizedQuestions.filter(
+    (q) => q.status === 'open' || q.status === 'reopened' || (!q.status && !q.resolved),
+  );
+  const answeredQuestions = normalizedQuestions.filter(
+    (q) => q.status === 'answered' || q.status === 'unknown' || q.status === 'not_applicable' || (!q.status && q.resolved),
+  );
+  const dateGaps = React.useMemo(() => (curCase ? deriveDateGapQuestions(curCase) : []), [curCase]);
+  const openQuestionTexts = new Set(openQuestions.map((q) => q.question.trim()));
+  const dateGapQuestions = dateGaps.filter((gap) => !openQuestionTexts.has(gap.question.trim()));
+  const h1Missing = React.useMemo(
+    () => (curCase?.detail.trim() && (curCase.reviewedAt || summary)
+      ? auditDetailH1Coverage(curCase.detail, curCase).filter((item) => !item.present)
+      : []),
+    [curCase, summary],
+  );
+  const hasNonH1Chips = openQuestions.length > 0 || dateGapQuestions.length > 0 || comparisonCards.length > 0;
+  const hasAnsweredAction = answeredQuestions.length > 0 && Boolean(onRerunReview);
+  const fallbackSpanId = sortedHits[0]?.span.spanId
+    ?? (curCase
+      ? [...curCase.adrRows, ...curCase.suspectRows, ...curCase.concomRows]
+        .flatMap((row) => row.evidenceSpans ?? [])
+        .map((ref) => ref.spanId)[0]
+      : undefined);
+
+  const openSourceSpan = () => {
+    if (fallbackSpanId && onOpenSpan) onOpenSpan(fallbackSpanId);
+    else setDetailsOpen(true);
+  };
+  const chips: AssumptionChip[] = [
+    ...openQuestions.map((question, index) => ({
+      id: `q_${question.id || 'question'}_${index}`,
+      label: `미확인 질문 · ${question.question}`,
+      title: '질문 카드로 이동',
+      onClick: scrollToQuestionCard,
+    })),
+    ...dateGapQuestions.map((gap, index) => ({
+      id: `d_${gap.id || 'gap'}_${index}`,
+      label: `날짜 공백 · ${gap.question}`,
+      title: '질문 카드로 이동',
+      onClick: scrollToQuestionCard,
+    })),
+    ...comparisonCards.map((card, index) => ({
+      id: `c_${card.kind}_${index}`,
+      label: `평가 관점 · 보수적 ${card.ruleGrade} / AI ${card.llmGrade}`,
+      title: card.whatIf.length > 0 ? `변동 조건 ${card.whatIf.length}건` : '비교 카드 보기',
+      onClick: openSourceSpan,
+    })),
+    ...h1Missing.map((item) => ({
+      id: `h1_${item.id}`,
+      label: `상세내용 누락 · ${item.label}`,
+      title: item.hint,
+      onClick: openSourceSpan,
+    })),
+  ];
+
+  if (!summary && !hasNonH1Chips && !hasAnsweredAction) return null;
   const nothingToShow = violations.length === 0 && comparisonCards.length === 0
     && questions.length === 0 && sortedHits.length === 0 && causalityConflicts.length === 0
-    && blockedRowKeys.length === 0;
+    && blockedRowKeys.length === 0 && !hasNonH1Chips && !hasAnsweredAction;
   if (nothingToShow) return null;
   const errorCount = violations.filter((item) => item.severity === 'error').length;
   const perspectiveOnly = errorCount === 0;
-  const pendingConflicts = causalityConflicts.filter((item) => !item.applied);
   const firstCard = comparisonCards[0];
+  const hasSummaryContent = Boolean(summary) && (
+    violations.length > 0 || comparisonCards.length > 0 || questions.length > 0
+    || sortedHits.length > 0 || causalityConflicts.length > 0 || blockedRowKeys.length > 0
+  );
   return (
     <section className="card verification-summary-card" role="region" aria-label="검증 요약">
       <div className="card-head">
         <div className="card-title"><span className={`dot-ind ${errorCount > 0 ? 'amber' : 'green'}`} />확인할 내용</div>
       </div>
+      {(chips.length > 0 || hasAnsweredAction) && (
+        <div className="verify-assumption-box" aria-label="가정 · 예외">
+          <div className="verify-assumption-title">가정 · 예외</div>
+          <div className="verify-assumption-chips">
+            {chips.map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                className="verify-assumption-chip"
+                title={chip.title}
+                onClick={chip.onClick}
+              >
+                {chip.label}
+              </button>
+            ))}
+            {hasAnsweredAction && (
+              <button
+                type="button"
+                className="verify-assumption-action"
+                disabled={reviewBusy}
+                onClick={onRerunReview}
+              >
+                {reviewBusy ? '리뷰 중…' : '답변 반영 · 다시 리뷰'}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {hasSummaryContent && (
       <ul className="verify-summary-list">
         {firstCard && (
           <li>
@@ -115,7 +237,13 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
           </li>
         )}
       </ul>
-      <details className="verify-details">
+      )}
+      {hasSummaryContent && (
+      <details
+        className="verify-details"
+        open={detailsOpen}
+        onToggle={(event) => setDetailsOpen(event.currentTarget.open)}
+      >
         <summary>상세 내용 보기</summary>
         <div className="verify-detail-body">
           {comparisonCards.map((card, index) => (
@@ -170,13 +298,13 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
                   </li>
                 ))}
               </ul>
-              {pendingConflicts.length > 0 && onApplyCausalityFix && (
+              {causalityConflicts.filter((item) => !item.applied).length > 0 && onApplyCausalityFix && (
                 <div className="verify-detail-actions">
                   <button
                     type="button"
                     className="btn-xs"
                     onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => onApplyCausalityFix(summary.caseId)}
+                    onClick={() => onApplyCausalityFix(summary!.caseId)}
                   >
                     평가표 등급으로 검토의견 동기화
                   </button>
@@ -196,6 +324,7 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
           )}
         </div>
       </details>
+      )}
     </section>
   );
 };

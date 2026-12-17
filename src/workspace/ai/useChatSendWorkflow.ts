@@ -755,7 +755,7 @@ export function useChatSendWorkflow({
           meta: res.meta,
           ...(res.proposalCards?.length ? { proposalCards: res.proposalCards } : {}),
         });
-        if (res.ok && curStep !== 2) setPendingStepConfirm({ targetStep: 2, label: '첨삭' });
+        if (res.ok && curStep !== 3) setPendingStepConfirm({ targetStep: 3, label: '리뷰' });
         return;
       }
 

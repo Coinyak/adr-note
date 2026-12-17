@@ -23,6 +23,7 @@ import { getDerivedDrug, getTodayIsoLocal } from '../../domain/adrUpdate';
 import { formatModelNotFoundHint, isModelNotFoundError } from '../../utils/llmModels';
 import { shortNaranjoScore, shortWhoLabel } from '../../domain/evalChecklist';
 import { getPromptTruncationNotice } from '../../utils/chatPrompt';
+import { resolveAutoDistilledDetail, withDistilledDetail } from '../../utils/detailDistill';
 import { finalizeEvaluationMetadata } from '../evaluationHistory';
 import { fetchReviewEvidence } from './reviewLiterature';
 import { applyReviewCausalityGuardrails } from './reviewCausalityGuard';
@@ -42,7 +43,6 @@ import {
   cloneReviewConfig,
   createReviewBaseline,
   createReviewCheckpointGuard,
-  reviewOpenQuestions,
 } from '../reviewSnapshot';
 import { createTimingRecorder, finalizeReviewHash, formatMeddraMappingProgress, resolveReviewModel, runCitationAudit } from './reviewProgress';
 import type { EvidenceFetchResult } from '../useCaseEvidence';
@@ -54,8 +54,8 @@ import { withReviewCausalityConflicts, type ReviewVerificationSummary } from './
 import { callReviewAi } from './reviewAiCall';
 import type { MascotWork } from './useMascotWorkState';
 import { isLatestScopedRequest } from './workCancellation';
-import type { ReviewGate, ReviewRunResult, ReviewScopeControl } from './reviewWorkflowTypes';
-export type { ReviewGate, ReviewRunResult, ReviewScopeControl } from './reviewWorkflowTypes';
+import type { ReviewRunResult, ReviewScopeControl } from './reviewWorkflowTypes';
+export type { ReviewRunResult, ReviewScopeControl } from './reviewWorkflowTypes';
 
 interface UseReviewWorkflowOptions {
   curCase: AdrCase;
@@ -67,7 +67,7 @@ interface UseReviewWorkflowOptions {
     pushUndo?: boolean,
     appliedQuestionId?: string | readonly string[] | ((previous: AdrCase, next: AdrCase) => readonly string[]),
   ) => void;
-  createCheckpoint?: (targetId: string, reason: 'ai_full_review', label: string) => string | undefined;
+  createCheckpoint?: (targetId: string, reason: 'ai_detail_apply' | 'ai_full_review', label: string) => string | undefined;
   policy: PolicyMode;
   reportConfig: ReportConfig;
   writingSettings?: WritingSettings;
@@ -144,24 +144,10 @@ export function useReviewWorkflow({
   const reviewRequestSeq = useRef(0);
   const [reviewBusy, setReviewBusy] = useState(false);
   const [reviewError, setReviewError] = useState<string>('');
-  const [reviewGate, setReviewGate] = useState<ReviewGate | null>(null);
-  const reviewGateResolve = useRef<((proceed: boolean) => void) | null>(null);
   const activeReviewScopeControlRef = useRef<ReviewScopeControl | null>(null);
   const { reviewVerification, setReviewVerification, applyReviewCausalityFix } = useReviewVerification({
     getCaseById, updateCaseById, showToast,
   });
-
-  const cancelReviewGate = () => {
-    reviewGateResolve.current?.(false);
-    reviewGateResolve.current = null;
-    setReviewGate(null);
-  };
-
-  const resolveReviewGate = (proceed: boolean) => {
-    reviewGateResolve.current?.(proceed);
-    reviewGateResolve.current = null;
-    setReviewGate(null);
-  };
 
   const runReview = async (opts?: {
     userPrompt?: string;
@@ -172,38 +158,7 @@ export function useReviewWorkflow({
     reportConfigOverride?: ReportConfig;
   }): Promise<ReviewRunResult> => {
     const requestedCaseId = curCase.id;
-    const initial = getCaseById(requestedCaseId) || curCase;
     const todayIso = getTodayIsoLocal();
-    const openQuestions = reviewOpenQuestions(
-      normalizeClarificationQuestions(initial.editQuestionItems, initial.editQuestions),
-    );
-    if (openQuestions.length) {
-      cancelReviewGate();
-      const proceed = await new Promise<boolean>((resolve) => {
-        const signal = opts?.controller?.signal;
-        const finish = (value: boolean) => {
-          signal?.removeEventListener('abort', onAbort);
-          resolve(value);
-        };
-        const onAbort = () => cancelReviewGate();
-        reviewGateResolve.current = finish;
-        if (signal?.aborted) {
-          cancelReviewGate();
-          return;
-        }
-        signal?.addEventListener('abort', onAbort, { once: true });
-        setReviewGate({ caseId: requestedCaseId, questions: openQuestions });
-      });
-      if (
-        !proceed ||
-        curCaseIdRef.current !== requestedCaseId ||
-        (opts?.expectedThreadId && activeThreadIdRef.current !== opts.expectedThreadId) ||
-        opts?.controller?.signal.aborted
-      ) {
-        return { ok: false, summary: '리뷰 요청을 중단했습니다.', meta: '중단됨', superseded: true };
-      }
-    }
-
     const snap = getCaseById(requestedCaseId) || curCase;
     // Freeze the request-time settings. A style preview or settings change during
     // the AI call must not be recorded as if it were sent with this evaluation.
@@ -268,6 +223,7 @@ export function useReviewWorkflow({
       let reviewQuestionsStatus: QuestionsStatus | 'offline' | 'failed' = opts?.skipAi ? 'offline' : 'failed';
       let changedCount = 0;
       let hasNewAiPairs = false;
+      let reviewDetailCandidate = '';
       let reviewCausalityConflicts: OpinionCausalityConflict[] = [];
       let verificationSummary: ReviewVerificationSummary | undefined;
       const guardrailWarnings = new Set<string>();
@@ -359,6 +315,7 @@ export function useReviewWorkflow({
             reviewQuestionsStatus = applied.questionsStatus;
             applied.guardrailWarnings.forEach((warning) => guardrailWarnings.add(warning));
             changedCount += applied.changedCount;
+            reviewDetailCandidate = applied.detailCandidate;
             confirmProposals = applied.confirmProposals;
             hasNewAiPairs = applied.hasNewAiPairs;
           } else {
@@ -463,7 +420,14 @@ export function useReviewWorkflow({
       }
 
       if (signal.aborted) return abortedResult();
-      const preparedReview = finalizeReviewHash(prepareReviewedCase(working, confirmProposals, new Date().toISOString(), todayIso));
+      const autoDetail = resolveAutoDistilledDetail(snap, reviewDetailCandidate);
+      const willDistillDetail = Boolean(autoDetail) && autoDetail !== working.detail.trim();
+      const checkpointReady = !willDistillDetail || !createCheckpoint
+        || Boolean(createCheckpoint(snap.id, 'ai_detail_apply', '상세내용 자동 정리 전'));
+      const preparedWorking = willDistillDetail && checkpointReady
+        ? withDistilledDetail(working, snap, autoDetail)
+        : working;
+      const preparedReview = finalizeReviewHash(prepareReviewedCase(preparedWorking, confirmProposals, new Date().toISOString(), todayIso));
       const finalCase = finalizeEvaluationMetadata(
         preparedReview,
         {
@@ -508,7 +472,7 @@ export function useReviewWorkflow({
                 checkpoints: current.checkpoints,
               }
             : current,
-        false,
+        willDistillDetail && checkpointReady,
         appliedClarificationAnswerIds,
       );
       const finalVerification = withReviewCausalityConflicts(verificationSummary, snap.id, reviewCausalityConflicts);
@@ -596,9 +560,6 @@ export function useReviewWorkflow({
     reviewBusy,
     reviewError,
     setReviewError,
-    reviewGate,
-    cancelReviewGate,
-    resolveReviewGate,
     activeReviewScopeControlRef,
     reviewVerification,
     applyReviewCausalityFix,

@@ -136,7 +136,7 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({
               value={llmConfig.reasoningEffort || 'auto'}
               onChange={(e) => setLlmConfig({ ...llmConfig, reasoningEffort: e.target.value as ReasoningEffort })}
             >
-              <option value="auto">추론 강도: 자동 (쓰기·첨삭 낮음, 리뷰 보통)</option>
+              <option value="auto">추론 강도: 자동 (쓰기·교정 낮음, 리뷰 보통)</option>
               <option value="low">추론 강도: 낮음 (가장 빠름)</option>
               <option value="medium">추론 강도: 보통</option>
               <option value="high">추론 강도: 높음 (가장 느림)</option>
@@ -144,7 +144,7 @@ export const AiSettingsPanel: React.FC<AiSettingsPanelProps> = ({
           </div>
         </div>
         <p style={{ margin: '0 0 6px', fontSize: 11, color: 'var(--ink-soft)' }}>
-          Gemini·Antigravity 모델은 추론 강도가 높을수록 첫 응답까지 오래 걸립니다. 쓰기·첨삭은 자동(낮음)을,
+          Gemini·Antigravity 모델은 추론 강도가 높을수록 첫 응답까지 오래 걸립니다. 쓰기·교정은 자동(낮음)을,
           인과성·문헌 검토는 보통 이상을 권장합니다.
         </p>
         <div style={{ marginBottom: 6 }}>

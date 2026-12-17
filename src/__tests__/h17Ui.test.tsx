@@ -159,14 +159,14 @@ describe('H17 Glass UI enhancements', () => {
     );
 
     expect(screen.getByRole('button', { name: '실행' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: '리뷰까지 한 번에' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: '리뷰' })).toHaveAttribute('aria-pressed', 'true');
 
     fireEvent.click(screen.getByRole('button', { name: '질문' }));
     expect(setChatScope).toHaveBeenCalledWith('ask');
 
     rerender(<ChatComposer {...baseProps} chatScope={currentScope} setChatScope={setChatScope} />);
     expect(screen.getByRole('button', { name: '질문' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.queryByRole('button', { name: '쓰기만' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '쓰기' })).not.toBeInTheDocument();
     expect(screen.getByText('문서 수정 없이 답변만')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '실행' }));

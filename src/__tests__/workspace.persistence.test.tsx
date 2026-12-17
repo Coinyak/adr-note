@@ -90,7 +90,7 @@ test('keeps a written draft compact and reopens a text-only draft saved before l
       expect(screen.queryByRole('button', { name: '+ 검토의견' })).not.toBeInTheDocument();
 
       await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+        fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
       });
       fireEvent.click(screen.getByRole('button', { name: '+ 검토의견' }));
       expect(sheet).not.toHaveClass('hide-opinion');
@@ -112,7 +112,7 @@ test('inserts editable patient information sets and preserves values when switch
     try {
       render(<App />);
       openNewBlankInEditor();
-      fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+      fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
 
       fireEvent.click(screen.getByRole('button', { name: '분석 패널' }));
       const workspace = document.getElementById('workspaceGrid')!;
@@ -160,7 +160,7 @@ test('saves, edits and reloads custom patient information sets without storing p
     const { unmount } = render(<App />);
     await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
     openNewBlankInEditor();
-    fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+    fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
     fireEvent.click(screen.getByRole('button', { name: '+ 환자 정보' }));
     const setsPanel = screen.getByRole('region', { name: '환자 정보 세트' });
     fireEvent.click(within(setsPanel).getByRole('button', { name: '새 세트' }));
@@ -190,7 +190,7 @@ test('saves, edits and reloads custom patient information sets without storing p
     unmount();
     render(<App />);
     openNewBlankInEditor();
-    fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+    fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
     fireEvent.click(screen.getByRole('button', { name: '+ 환자 정보' }));
     const reopened = screen.getByRole('region', { name: '환자 정보 세트' });
     expect(await within(reopened).findByRole('option', { name: '내 보고 세트' })).toBeInTheDocument();

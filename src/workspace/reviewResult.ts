@@ -17,6 +17,7 @@ import { deriveClinicalFacts, reconcileOpinionSeverity } from '../domain/evalChe
 import { preserveProposedSymptoms } from './chatProposals';
 import { replaceAiPairEvals } from './pairEvaluation';
 import { deriveDateGapQuestions, mergeDerivedClarifications, normalizeClarificationQuestions } from './clarification';
+import { resolveAutoDistilledDetail, sanitizeClinicalDetail } from '../utils/detailDistill';
 
 export function applyReviewResponse(source: AdrCase, parsed: Extract<ParseAdrUpdateResult, { ok: true }>) {
   let working = source;
@@ -151,13 +152,27 @@ export function applyParsedReview(args: {
     ),
   };
   const review = applyReviewResponse(working, args.parsed);
+  const detailCandidate = sanitizeClinicalDetail(args.parsed.data.detail || args.parsed.data.revisedDetail || '');
+  const autoDetail = resolveAutoDistilledDetail(working, detailCandidate);
+  const confirmProposals = [...review.confirmProposals];
+  if (detailCandidate && !autoDetail && detailCandidate !== working.detail.trim()) {
+    confirmProposals.push({
+      id: `sp_detail_${Date.now()}`,
+      kind: 'detail',
+      label: '본문 정리 제안 (EMR → ADR 보고서)',
+      summary: detailCandidate,
+      payload: { revisedDetail: detailCandidate },
+      applied: false,
+    });
+  }
   return {
     working: review.working,
     questionsStatus: args.parsed.data.questionsStatus || 'omitted',
     guardrailWarnings: review.guardrailWarnings,
     changedCount: review.changedCount,
-    confirmProposals: review.confirmProposals,
+    confirmProposals,
     hasNewAiPairs: review.hasNewAiPairs,
+    detailCandidate,
   };
 }
 

@@ -4,6 +4,9 @@ import { getActiveEvaluationProfile } from './reportConfig';
 import { analyzeRuleApplicationPlan, buildRuleApplicationPrompt } from './ruleApplication';
 import { buildEvaluationPromptBlock, resolveEvaluationPromptSettings } from '../domain/governance/ruleCompiler';
 import { CAUSALITY_CHECKLIST_RULE, CAUSALITY_SCALE_GUIDANCE_RULE } from '../domain/causalityScoring';
+import { CHAT_STYLE_RULES } from './chatPromptHelpers';
+import { buildDetailDistillFieldExample, buildDetailDistillPromptBlock, needsDetailDistill } from './detailDistill';
+export { CHAT_STYLE_RULES, buildCasualSystemPrompt, buildQuestionSystemPrompt } from './chatPromptHelpers';
 
 export function formatBoundedReportText(
   label: string,
@@ -100,78 +103,6 @@ export function classifyChatIntent(
     return 'casual';
   }
   return 'question';
-}
-
-/**
- * House style for chat replies. Adapted from the publicly documented formatting guidance in
- * Anthropic's Claude system prompts (prose over bullets in conversation, no lists unless asked)
- * and the OpenAI Model Spec (no filler preambles, match length to the request).
- */
-export const CHAT_STYLE_RULES = [
-  '[답변 방식]',
-  '- 한국어로, 옆자리 동료 약사에게 말하듯 담백하고 정중하게 쓴다.',
-  '- 첫 문장부터 바로 본론을 말한다. "물론입니다", "좋은 질문입니다" 같은 서두, 끝맺음 요약, "더 필요하시면 말씀해 주세요" 같은 마무리는 쓰지 않는다.',
-  '- 길이는 질문 크기에 맞춘다. 짧은 질문에는 짧게 답한다.',
-  '- 기본은 2~3문장짜리 짧은 문단이다. 목록은 순서가 중요하거나 비교할 항목이 3개 이상일 때만 쓴다.',
-  '- 굵게(**)는 꼭 필요한 한두 곳에만 쓴다. 제목(#), 표, 이모지는 쓰지 않는다.',
-  '- 확실하지 않은 임상 정보는 추측하지 말고 확인이 필요하다고 말한다.',
-].join('\n');
-
-export function buildCasualSystemPrompt(history: string): string {
-  return [
-    '너는 약물이상반응(ADR) 보고서 작성 도구 "ADR Note"에 들어 있는 AI 도우미다.',
-    CHAT_STYLE_RULES,
-    '[이번 메시지]',
-    '- 인사나 가벼운 대화다. 1~2문장으로 자연스럽게 답한다.',
-    '- 할 수 있는 기능을 나열하거나 사례를 달라고 요구하지 않는다.',
-    '- 화면에 열린 보고서나 참고자료는 언급하지 않는다.',
-    history ? `[최근 대화]\n${history}` : '',
-  ]
-    .filter(Boolean)
-    .join('\n\n');
-}
-
-export function buildQuestionSystemPrompt(
-  history: string,
-  rules: string,
-  reportRules = '',
-  reportConfig?: ReportConfig,
-  policy: import('../types/adr').PolicyMode = 'clinical',
-  writingSettings?: WritingSettings,
-): string {
-  const ruleApplicationPlan = reportConfig
-    ? analyzeRuleApplicationPlan({
-        reportConfig,
-        caseRules: reportRules.split('\n').map((rule) => rule.replace(/^-\s*/, '').trim()).filter(Boolean),
-        policy,
-        writingSettings,
-      })
-    : null;
-  const ruleApplicationBlock = ruleApplicationPlan
-    ? buildRuleApplicationPrompt(ruleApplicationPlan)
-    : '';
-  // Only rules the plan left active may appear as instructions. Disabled,
-  // unsafe, or outranked rules stay in the plan's not-applied section.
-  const activeRules = ruleApplicationPlan
-    ? ruleApplicationPlan.applied.filter((item) => item.source === 'global').map((item) => `- ${item.text}`).join('\n')
-    : rules;
-  const activeReportRules = ruleApplicationPlan
-    ? ruleApplicationPlan.applied.filter((item) => item.source === 'case').map((item) => `- ${item.text}`).join('\n')
-    : reportRules;
-  return [
-    '너는 약물이상반응(ADR) 보고서 작성 도구 "ADR Note"에 들어 있는 임상약학 AI 도우미다.',
-    CHAT_STYLE_RULES,
-    '[이번 메시지]',
-    '- 약물·이상반응에 관한 일반 질문이다. 핵심 답을 먼저 쓰고, 필요한 근거만 짧게 덧붙인다.',
-    '- 근거로 삼은 허가사항이나 문헌이 있으면 출처 이름만 괄호로 짧게 적는다.',
-    '- 사용자가 요청하지 않았다면 화면의 보고서를 분석하거나 수정하지 않는다.',
-    ruleApplicationBlock,
-    activeRules ? `[사용자 작성 규칙]\n${activeRules}` : '',
-    activeReportRules ? `[이번 보고서 임시 규칙]\n${activeReportRules}` : '',
-    history ? `[최근 대화]\n${history}` : '',
-  ]
-    .filter(Boolean)
-    .join('\n\n');
 }
 
 /**
@@ -324,8 +255,12 @@ export function buildReportSystemPrompt(params: {
       : scope === 'write'
         ? '쓰기 (초안 작성)'
         : scope === 'edit'
-          ? '첨삭 (맞춤법·임상 표현)'
+          ? '교정 (맞춤법·임상 표현)'
           : '리뷰 (인과성·문헌 검토)';
+  const detailDistillBlock =
+    scope === 'review' && !readOnly && needsDetailDistill(curCase)
+      ? buildDetailDistillPromptBlock()
+      : '';
   const ruleApplicationPlan = analyzeRuleApplicationPlan({
     reportConfig,
     caseRules: reportRules,
@@ -418,11 +353,11 @@ export function buildReportSystemPrompt(params: {
             ? '사용자 지정 서식'
             : '시각·날짜가 드러나는 시간순 임상 경과 정리(핵심 경과 요약 + 투약·이상반응 타임라인)';
     return [
-      '너는 약물이상반응(ADR) 보고서의 한국어 임상 첨삭기다.',
+      '너는 약물이상반응(ADR) 보고서의 한국어 임상 교정기다.',
       clarificationInstructions,
       answerBlock,
       opinionBlock,
-      '[이번 메시지] 문서 전체 맥락을 끝까지 검토해 ① 구절 첨삭(edits), ② 필요 시 EMR → ADR 보고서 본문 정리본(revisedDetail), ③ 모호한 항목의 선택지 질문(questions), ④ 표 구조화 제안을 작성한다.',
+      '[이번 메시지] 문서 전체 맥락을 끝까지 검토해 ① 구절 교정(edits), ② 필요 시 EMR → ADR 보고서 본문 정리본(revisedDetail), ③ 모호한 항목의 선택지 질문(questions), ④ 표 구조화 제안을 작성한다.',
       '- 외부 검색, 파일 열기, 명령 실행, 도구 호출 없이 제공된 본문과 표만 사용한다.',
       '- 상단 요약·제목·메모의 약어/오타를 아래쪽 처방·투약·간호기록 전체와 대조한다. 본문 처방에 정확한 제품명·제형·함량(예: 서방정·세미·주사 함량 등)이 명시되어 있으면 일반 대표 제품명으로 임의 축약하지 말고 본문 처방의 정확한 전체 제품명을 우선 제안한다.',
       SHARED_PRESCRIPTION_FACT_RULES,
@@ -495,6 +430,7 @@ export function buildReportSystemPrompt(params: {
     sharedDateFactRules,
     ruleApplicationBlock,
     evaluationPromptBlock,
+    detailDistillBlock,
     ...(scope !== 'write' ? [CAUSALITY_CHECKLIST_RULE, CAUSALITY_SCALE_GUIDANCE_RULE] : []),
     'ADR과 관계없는 신기능 조정은 이상반응에 따른 투여 조치로 추정하지 않는다.',
     '원문에서 확인되는 환자명·등록번호·체중(weight)·키(height)·병동(ward)·보고일(reportDate)·보고자(reporter)를 patient에 포함한다. patient.dx는 입원 주진단(기저질환)만 넣고 이번 약물 이상반응(예: 약물 유발 CDI)은 제외한다. 새로 투여한 의심약과 상호작용 상대약을 구별한다. 상대약은 concomRows에 담고 note에 역할을 적는다. 기저 복용약과 ICU·응급에서 일시 투여한 승압제·진통제·수액·조영제도 빠짐없이 포함한다. 완전 회복과 날짜가 명시되면 회복됨과 해당 종료일을 기록하고, 호전만 기록되면 회복중으로 표시한다. 신기능·간기능·체중 등 임상 상태에 따른 용량 조정은 이상반응 조치가 아니므로 action을 "용량변경없음"으로 두고 조정 사유를 doseNote나 note에 적는다.',
@@ -505,7 +441,7 @@ export function buildReportSystemPrompt(params: {
     '- 채팅 답변에는 무엇을 바꿨는지 1~3문장으로만 설명하고, 본문 전체를 채팅에 반복하지 않는다.',
     readOnly
       ? '- 응답은 사용자가 바로 읽을 수 있는 요약 또는 초안만 쓴다. 수정용 JSON 코드 블록이나 적용 안내를 붙이지 않는다.'
-      : '- 보고서 본문·표·평가를 바꿔야 하면 답변 맨 끝에 아래 형식으로 근거가 확인된 필드만 JSON으로 붙인다. reportSplit과 symptomGroups는 제안할 사항이 있을 때만 포함하고, 둘 다 해당하지 않으면 생략한다.\n```adr-update\n{\n  "title": "...",\n  "detail": "...",\n  "revisedDetail": "...",\n  "edits": [{ "orig": "원문 구절", "sugg": "수정 제안", "type": "spell|clinical", "desc": "사유" }],\n  "opinion": "...",\n  "patient": { "name": "...", "regNo": "...", "sexAge": "여/68세", "dept": "...", "dx": "주진단", "height": "154cm", "reporter": "박소연·김태훈" },\n  "adrRows": [{ "term": "이상반응명", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "outcome": "회복됨|회복중|회복되지 않음|회복되었으나 후유증 남음|치명적(사망)|알 수 없음", "sae": "비중대|중대 (입원/연장)|중대 (의학적으로 중요)|중대 (생명위협)|중대 (사망)|중대 (장애/기능저하)|중대 (선천적 기형)", "action": "..." }],\n  "suspectRows": [{ "drug": "성분/제품명 (함량·경로)", "dose": "1", "freq": "1", "interval": "1", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "indication": "...", "action": "투여중지|용량감소|용량증가|용량변경없음|알 수 없음|해당사항 없음", "rechallenge": "재투여함 - 이상사례 재발|재투여함 - 재발 안됨|재투여함 - 결과 모름|재투여하지 않음|모름" }],\n  "concomRows": [{ "drug": "...", "dose": "1", "freq": "1", "interval": "1", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "indication": "...", "action": "용량변경없음", "note": "감별 사유" }],\n  "reportSplit": { "reason": "서로 다른 진단의 이상반응이라 사건별 보고서가 필요함", "events": [{ "term": "저혈당", "drug": "해당 의심약" }, { "term": "횡문근융해", "drug": "해당 의심약" }] },\n  "symptomGroups": [{ "symptoms": ["발열", "오한", "저혈압"], "diagnosis": "주입관련반응", "reason": "하나의 진단이 증상들을 설명함" }],\n  "causality": { "who": "Probable (상당히 확실함)", "kor": "9점 (Probable)", "naranjo": "6점 (Probable)", "ctcae": "CTCAE G2", "ctcaeReason": "CTCAE v6.0 발열(Fever) 기준 체온 39.4°C(>39.0–40.0°C) 확인(Grade 2)", "kaersBox": "...", "emrBox": "...", "pairs": [{ "term": "adrRows의 이상반응명과 동일한 문자열", "drug": "대응 의심약", "who": "Possible (가능함)", "kor": "5점 (Possible)", "naranjo": "4점 (Possible)", "ctcae": "CTCAE G2", "sae": "adrRows의 sae와 같은 값", "outcome": "adrRows의 outcome과 같은 값", "korItems": [{ "label": "1. 시간적 선후관계", "state": "ok|no|na", "score": 3, "note": "근거" }], "naranjoItems": [{ "label": "1. 기존 보고 여부", "state": "ok|no|na", "score": 1, "note": "근거" }] }] }\n}\n```',
+      : '- 보고서 본문·표·평가를 바꿔야 하면 답변 맨 끝에 아래 형식으로 근거가 확인된 필드만 JSON으로 붙인다. reportSplit과 symptomGroups는 제안할 사항이 있을 때만 포함하고, 둘 다 해당하지 않으면 생략한다.\n```adr-update\n{\n  "title": "...",\n' + buildDetailDistillFieldExample(scope === 'write' || Boolean(detailDistillBlock)) + '  "revisedDetail": "...",\n  "edits": [{ "orig": "원문 구절", "sugg": "수정 제안", "type": "spell|clinical", "desc": "사유" }],\n  "opinion": "...",\n  "patient": { "name": "...", "regNo": "...", "sexAge": "여/68세", "dept": "...", "dx": "주진단", "height": "154cm", "reporter": "박소연·김태훈" },\n  "adrRows": [{ "term": "이상반응명", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "outcome": "회복됨|회복중|회복되지 않음|회복되었으나 후유증 남음|치명적(사망)|알 수 없음", "sae": "비중대|중대 (입원/연장)|중대 (의학적으로 중요)|중대 (생명위협)|중대 (사망)|중대 (장애/기능저하)|중대 (선천적 기형)", "action": "..." }],\n  "suspectRows": [{ "drug": "성분/제품명 (함량·경로)", "dose": "1", "freq": "1", "interval": "1", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "indication": "...", "action": "투여중지|용량감소|용량증가|용량변경없음|알 수 없음|해당사항 없음", "rechallenge": "재투여함 - 이상사례 재발|재투여함 - 재발 안됨|재투여함 - 결과 모름|재투여하지 않음|모름" }],\n  "concomRows": [{ "drug": "...", "dose": "1", "freq": "1", "interval": "1", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "indication": "...", "action": "용량변경없음", "note": "감별 사유" }],\n  "reportSplit": { "reason": "서로 다른 진단의 이상반응이라 사건별 보고서가 필요함", "events": [{ "term": "저혈당", "drug": "해당 의심약" }, { "term": "횡문근융해", "drug": "해당 의심약" }] },\n  "symptomGroups": [{ "symptoms": ["발열", "오한", "저혈압"], "diagnosis": "주입관련반응", "reason": "하나의 진단이 증상들을 설명함" }],\n  "causality": { "who": "Probable (상당히 확실함)", "kor": "9점 (Probable)", "naranjo": "6점 (Probable)", "ctcae": "CTCAE G2", "ctcaeReason": "CTCAE v6.0 발열(Fever) 기준 체온 39.4°C(>39.0–40.0°C) 확인(Grade 2)", "kaersBox": "...", "emrBox": "...", "pairs": [{ "term": "adrRows의 이상반응명과 동일한 문자열", "drug": "대응 의심약", "who": "Possible (가능함)", "kor": "5점 (Possible)", "naranjo": "4점 (Possible)", "ctcae": "CTCAE G2", "sae": "adrRows의 sae와 같은 값", "outcome": "adrRows의 outcome과 같은 값", "korItems": [{ "label": "1. 시간적 선후관계", "state": "ok|no|na", "score": 3, "note": "근거" }], "naranjoItems": [{ "label": "1. 기존 보고 여부", "state": "ok|no|na", "score": 1, "note": "근거" }] }] }\n}\n```',
     customEvaluationBlock,
     activeRuleLines ? `[사용자 작성 규칙]\n${activeRuleLines}` : '',
     activeTempRuleLines ? `[이번 보고서 임시 규칙]\n${activeTempRuleLines}` : '',

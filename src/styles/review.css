@@ -507,3 +507,21 @@
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .composer-context-summary details { margin-top: 3px; }
+
+/* QUIET ASSUMPTION / EXCEPTION CHIPS */
+.verify-assumption-box { display: flex; flex-direction: column; gap: 4px; margin: 2px 0 8px; }
+.verify-assumption-title { font-size: 10.5px; font-weight: 700; color: var(--ink-muted); letter-spacing: .01em; }
+.verify-assumption-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.verify-assumption-chip {
+  max-width: 100%; padding: 2px 8px; border-radius: 99px;
+  border: 1px solid var(--border); background: var(--surface-sub);
+  font-size: 10.5px; font-weight: 600; color: var(--ink-soft); text-align: left;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.verify-assumption-chip:hover { border-color: var(--border-strong); color: var(--ink); background: var(--surface); }
+.verify-assumption-action {
+  padding: 2px 9px; border-radius: 99px; border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border));
+  background: var(--accent-soft); color: var(--accent); font-size: 10.5px; font-weight: 700;
+}
+.verify-assumption-action:hover:not(:disabled) { background: var(--accent); color: #fff; }
+.verify-assumption-action:disabled { opacity: .55; cursor: default; }

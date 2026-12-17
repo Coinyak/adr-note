@@ -13,7 +13,7 @@ import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import { Modals } from '../components/Modals';
 import { buildDefaultKorItems } from '../domain/evalChecklist';
 import { deriveClinicalFacts } from '../domain/evalChecklist';
-import { getMascotStatus, getTopPolicySelect, openNewBlankInEditor, loadSamplesAndOpenFirstFromHome, openReportSettingsFromHeader, openDetailedReportSettings, syntheticProfile, seedEvaluationProfileSettings, installWorkspaceTestHooks, waitForChatPaneTextGone } from './support/workspaceTestHarness';
+import { getMascotStatus, getTopPolicySelect, openNewBlankInEditor, loadSamplesAndOpenFirstFromHome, openReportSettingsFromHeader, openDetailedReportSettings, syntheticProfile, seedEvaluationProfileSettings, installWorkspaceTestHooks, waitForChatPaneTextGone, startReviewFromWrite, startProofreadInReview } from './support/workspaceTestHarness';
 import type { AdrCase, EvaluationProfile, LiteratureItem, LlmConfig } from '../types/adr';
 
 const modalTestLlmConfig: LlmConfig = {
@@ -120,10 +120,10 @@ describe('ADR Note workspace & home library integration', { timeout: 15000 }, ()
     expect(screen.queryByRole('button', { name: 'KAERS 8탭 도우미' })).not.toBeInTheDocument();
   });
 
-test('리뷰 단계 상단 도구줄에서 글 위 제안과 다시 리뷰 사이에 KAERS 8탭 도우미 버튼이 놓이고 모달을 연다', async () => {
+test('리뷰 단계 상단 도구줄은 교정 제안이 없으면 글 위 제안을 숨기고 KAERS 8탭 도우미를 유지한다', async () => {
     const { container } = render(<App />);
     openNewBlankInEditor();
-    fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+    fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
 
     const rightPane = document.getElementById('rightPane') as HTMLElement;
     expect(within(rightPane).queryByRole('button', { name: 'KAERS 8탭 도우미' })).not.toBeInTheDocument();
@@ -131,9 +131,8 @@ test('리뷰 단계 상단 도구줄에서 글 위 제안과 다시 리뷰 사�
     const ctaGroup = container.querySelector('.step-cta-group') as HTMLElement;
     const openKaers = await within(ctaGroup).findByRole('button', { name: 'KAERS 8탭 도우미' });
     expect(openKaers).toHaveClass('btn-kaers-crimson');
-    const inlineToggle = within(ctaGroup).getByRole('button', { name: /글 위 제안/ });
+    expect(within(ctaGroup).queryByRole('button', { name: /글 위 제안/ })).not.toBeInTheDocument();
     const rerunReview = within(ctaGroup).getByRole('button', { name: /다시 리뷰|리뷰 중/ });
-    expect(inlineToggle.compareDocumentPosition(openKaers) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(openKaers.compareDocumentPosition(rerunReview) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getAllByRole('button', { name: 'KAERS 8탭 도우미' })).toHaveLength(1);
     fireEvent.click(openKaers);
@@ -150,7 +149,7 @@ test('현재 설정, 새 방식 만들기, 저장된 기존 방식을 고정된 
       ['strict', '평가 방식: 엄격 규제'],
     ]);
 
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '② 리뷰' })); });
     const rightPane = document.getElementById('rightPane') as HTMLElement;
     const rightSelect = within(rightPane).getByRole('combobox', { name: '평가 방식' }) as HTMLSelectElement;
     expect(Array.from(rightSelect.options).map((option) => [option.value, option.textContent])).toEqual([
@@ -418,7 +417,7 @@ test('explains provider rate limits when an AI review receives HTTP 429', async 
       editor.textContent = '합성 사례입니다.';
       fireEvent.input(editor);
       fireEvent.blur(editor);
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      startReviewFromWrite();
       expect(await screen.findByText(/제공자의 사용량 또는 요청 빈도 제한을 확인해 주세요/)).toBeInTheDocument();
       expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
       await waitFor(() =>
@@ -474,7 +473,7 @@ test('does not assign Probable score to blank case on policy change and preserve
 
     fireEvent.click(screen.getByRole('button', { name: /새 보고서/ }));
     fireEvent.change(getTopPolicySelect(), { target: { value: 'strict' } });
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '② 리뷰' })); });
     const rightPane = document.getElementById('rightPane')!;
     expect(within(rightPane).getAllByText('미평가').length).toBeGreaterThanOrEqual(4);
   });
@@ -597,7 +596,7 @@ test('새로 만든 평가 방식을 상단과 리뷰 패널 평가 방식 드�
       const customOption = Array.from(topSelect.options).find((option) => option.textContent === '평가 방식: 외래 신속 검토');
       expect(customOption).toBeDefined();
 
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
       const rightPane = document.getElementById('rightPane') as HTMLElement;
       const rightSelect = within(rightPane).getByRole('combobox', { name: '평가 방식' }) as HTMLSelectElement;
       expect(Array.from(rightSelect.options).some((option) => option.textContent === '외래 신속 검토')).toBe(true);
@@ -878,7 +877,7 @@ test('기존 방식 수정 영역의 저장 후 적용은 프로필 연결을 �
       });
 
       fireEvent.click(screen.getByRole('button', { name: '설정 닫기' }));
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
       fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
       await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
       expect(send.mock.calls[0][0].systemPrompt).toContain('[선택한 평가 방식: 엄격 합성]\n편집창에서 바로 적용한 기준');
@@ -936,7 +935,7 @@ test('분석 패널 평가 방식의 사용자 정의 기준은 기본 접힘 �
     await waitFor(() => expect(getTopPolicySelect()).toHaveValue('profile:profile_a'));
     fireEvent.click(screen.getByRole('button', { name: '설정 닫기' }));
 
-    fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+    fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
     const details = document.querySelector('details.eval-custom-criteria') as HTMLDetailsElement | null;
     expect(details).not.toBeNull();
     expect(details).not.toHaveAttribute('open');
@@ -1005,7 +1004,7 @@ test('활성 평가 방식에서 저장만 누르면 기존 기준과 어미를 
 
       // 저장만 상태에서는 기존 기준 A와 기존 어미(concise)가 함께 유지되어야 한다.
       fireEvent.click(screen.getByRole('button', { name: '설정 닫기' }));
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
       fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
       await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
       await waitFor(() => expect(screen.queryByRole('button', { name: '작업 중단' })).not.toBeInTheDocument());
@@ -1052,7 +1051,7 @@ test('버튼 리뷰와 채팅 리뷰가 긴 본문을 중복 없이 끝까지 �
       fireEvent.input(editor);
       fireEvent.blur(editor);
 
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      startReviewFromWrite();
       await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
       await screen.findByRole('button', { name: '다시 리뷰' });
       await waitFor(() => expect(screen.queryByRole('button', { name: '작업 중단' })).not.toBeInTheDocument());
@@ -1169,7 +1168,7 @@ test('평가 방식 재계산 중 evidence만 바뀌어도 늦은 결과를 버�
       render(<App />);
       await act(async () => { await Promise.resolve(); });
       loadSamplesAndOpenFirstFromHome();
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
       fireEvent.change(getTopPolicySelect(), { target: { value: 'strict' } });
       const rightPane = document.getElementById('rightPane') as HTMLElement;
       fireEvent.click(within(rightPane).getByRole('button', { name: '문헌 조회' }));
@@ -1349,9 +1348,8 @@ test('오래된 리뷰 요청이 최신 리뷰 결과를 덮어쓰지 않는다'
       fireEvent.input(detail);
       fireEvent.blur(detail);
 
-      const reviewStep = screen.getByRole('button', { name: '③ 리뷰' });
-      fireEvent.click(reviewStep);
-      fireEvent.click(reviewStep);
+      const reviewCta = within(document.querySelector('.workspace-toolbar') as HTMLElement).getByRole('button', { name: '리뷰 →' });
+      act(() => { reviewCta.dispatchEvent(new MouseEvent('click', { bubbles: true })); reviewCta.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
       await waitFor(() => expect(chat).toHaveBeenCalledTimes(2));
 
       await act(async () => {
@@ -1546,7 +1544,7 @@ test('평가 방식 요청이 역순으로 완료되면 최신 요청 결과만 
       render(<App />);
       await act(async () => { await Promise.resolve(); });
       loadSamplesAndOpenFirstFromHome();
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
       fireEvent.change(getTopPolicySelect(), { target: { value: 'strict' } });
       await waitFor(() => expect(evaluate.mock.calls.length).toBe(1));
       fireEvent.change(getTopPolicySelect(), { target: { value: 'clinical' } });
@@ -1597,7 +1595,7 @@ test('supports full pharmacist workflow: editable KAERS tables, date validation,
     detailEditor.textContent = 'vancomycin 1g 투여 후 발진 발생해 중단햇고 숨 안참, BP 괜찮, 입술혀 붓기 x.';
     fireEvent.blur(detailEditor);
 
-    fireEvent.click(screen.getByRole('button', { name: '첨삭으로 →' }));
+    startProofreadInReview();
     const rightPane = document.getElementById('rightPane')!;
     await waitFor(() => {
       expect(within(rightPane).getByRole('button', { name: '중단하였고' })).toBeInTheDocument();
@@ -1628,8 +1626,9 @@ test('supports full pharmacist workflow: editable KAERS tables, date validation,
     expect(detailEditor.textContent).toContain('중단햇고');
 
     const workspaceToolbar = screen.getByRole('toolbar', { name: '문서 서식' }).parentElement!;
-    const rerunEdit = within(workspaceToolbar).getByRole('button', { name: '다시 첨삭' });
-    expect(within(rightPane).queryByRole('button', { name: '다시 첨삭' })).not.toBeInTheDocument();
+    const rerunEdit = within(rightPane).getByRole('button', { name: '다시 교정' });
+    expect(within(workspaceToolbar).queryByRole('button', { name: '다시 첨삭' })).not.toBeInTheDocument();
+    expect(within(workspaceToolbar).getByRole('button', { name: '다시 리뷰' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /분석 패널/ }));
     expect(document.getElementById('workspaceGrid')).toHaveClass('right-hidden');
     const revisedBody = 'vancomycin 1g 투여 후 발진 발생해 중단햇음. 숨 안참.';
@@ -1654,15 +1653,15 @@ test('supports full pharmacist workflow: editable KAERS tables, date validation,
     detailEditor.textContent = revisedBody;
     fireEvent.input(detailEditor);
     fireEvent.blur(detailEditor);
+    fireEvent.click(screen.getByRole('button', { name: /분석 패널/ }));
     fireEvent.click(rerunEdit);
     await waitFor(() => {
       expect(within(screen.getByTestId('ruby-inline-editor')).getByText('중단하였음')).toHaveClass('hl-rt');
     });
     expect(detailEditor.textContent).toBe(revisedBody);
-    fireEvent.click(screen.getByRole('button', { name: /분석 패널/ }));
 
     // 2. Editable KAERS tables with clean empty defaults & invalid date warning
-    fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+    fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
     await screen.findByRole('button', { name: '자동 판정' });
     await waitFor(() => expect(within(workspaceToolbar).getByRole('button', { name: '다시 리뷰' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: '+ 이상반응 행 추가' }));
@@ -1868,7 +1867,7 @@ test('review proposes splitting distinct-diagnosis events only on acceptance and
       detailEditor.textContent = '합성의심약 투여 후 저혈당, 횡문근융해, 세로토닌 증후군이 각각 발생하였다. 합성의심약A와 합성의심약B 투여를 중단하였다.';
       fireEvent.blur(detailEditor);
 
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
       fireEvent.click(await screen.findByRole('button', { name: '자동 판정' }));
 
       const rightPane = document.getElementById('rightPane')!;
@@ -1949,7 +1948,7 @@ test('symptom grouping stays a from→to card and only merges ADR rows on apply'
       detailEditor.textContent = '주입 시작 1시간 뒤 발열 오한 저혈압이 함께 나타나 수액 부하 후 회복되었다.';
       fireEvent.blur(detailEditor);
 
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
       fireEvent.click(await screen.findByRole('button', { name: '자동 판정' }));
 
       const rightPane = document.getElementById('rightPane')!;
@@ -2015,8 +2014,7 @@ test('rejecting the split keeps multiple events in one report as a normal flow w
       detailEditor.textContent = '합성의심약 투여 후 저혈당과 횡문근융해가 각각 발생하였다. 합성의심약C와 합성의심약D 투여를 중단하였다.';
       fireEvent.blur(detailEditor);
 
-      // ③ 리뷰 탭을 누르면 미평가 문서는 리뷰가 자동으로 시작된다
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      startReviewFromWrite();
       fireEvent.click(await screen.findByRole('button', { name: '자동 판정' }));
 
       const rightPane = document.getElementById('rightPane')!;
@@ -2045,7 +2043,6 @@ test('rejecting the split keeps multiple events in one report as a normal flow w
       // 재리뷰를 돌려도 거부한 제안은 같은 요약으로 다시 쌓이지 않는다
       const callsBeforeReReview = chat.mock.calls.length;
       fireEvent.click(within(rightPane).getByRole('button', { name: '자동 판정' }));
-      fireEvent.click(await screen.findByRole('button', { name: '미확인 상태로 리뷰' }));
       await waitFor(() => {
         expect(chat.mock.calls.length).toBe(callsBeforeReReview + 1);
       });
@@ -2094,13 +2091,12 @@ test('리뷰 중 거부한 확인 제안을 늦은 리뷰 결과가 되살리지
       detailEditor.textContent = '합성의심약 투여 후 저혈당과 횡문근융해가 각각 발생하였다. 합성의심약C와 합성의심약D 투여를 중단하였다.';
       fireEvent.blur(detailEditor);
 
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      startReviewFromWrite();
       const rightPane = document.getElementById('rightPane')!;
       await waitFor(() => expect(within(rightPane).getByText('보고서 분리 제안')).toBeInTheDocument());
       await waitFor(() => expect(chat).toHaveBeenCalledOnce());
 
       fireEvent.click(within(rightPane).getByRole('button', { name: '자동 판정' }));
-      fireEvent.click(await screen.findByRole('button', { name: '미확인 상태로 리뷰' }));
       await waitFor(() => expect(chat).toHaveBeenCalledTimes(2));
 
       fireEvent.click(within(rightPane).getAllByRole('button', { name: '거부' })[0]);
@@ -2138,7 +2134,7 @@ test('문헌 조회 시 괄호 안 영문 성분명과 kpicQuery를 보존해 �
       render(<App />);
       await act(async () => { await Promise.resolve(); });
       loadSamplesAndOpenFirstFromHome();
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
       const rightPane = document.getElementById('rightPane') as HTMLElement;
       fireEvent.click(within(rightPane).getByRole('button', { name: '문헌 조회' }));
       await waitFor(() => expect(lookup).toHaveBeenCalledTimes(1));
@@ -2244,7 +2240,7 @@ test('리뷰 경로 B: 표가 비어 있는 새 보고서는 AI가 의심약을 
       const detail = document.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
       detail.textContent = '아세트아미노펜 복용 후 발진 발생';
       fireEvent.blur(detail);
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      startReviewFromWrite();
       const rightPane = document.getElementById('rightPane') as HTMLElement;
 
       await waitFor(() => expect(lookup).toHaveBeenCalledTimes(1));
@@ -2417,7 +2413,7 @@ test('빈 문서 리뷰에서 KAERS 필수 누락을 표시하고 항목 이동�
       render(<App />);
       await act(async () => { await Promise.resolve(); });
       openNewBlankInEditor();
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
 
       const auditSection = await screen.findByRole('region', { name: 'KAERS / ICH E2B(R3) 보고 완성도 감사' });
       expect(within(auditSection).getByText('필수 누락 4건')).toBeInTheDocument();
@@ -2500,7 +2496,7 @@ test('문헌 일부 조회 실패 시 실패한 조회만 재시도 버튼으로
       fireEvent.click(screen.getByRole('button', { name: '+ 의심약 추가' }));
       fireEvent.change(screen.getByLabelText('의심약명 2'), { target: { value: '베타가상약' } });
 
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      startReviewFromWrite();
 
       await waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
       const chatPane = document.getElementById('chatPane') as HTMLElement;
@@ -2542,7 +2538,7 @@ test('리뷰 진행 중 문헌 제외를 지시하면 규칙 저장 없이 남�
       fireEvent.click(screen.getByRole('button', { name: '+ 의심약 추가' }));
       fireEvent.change(screen.getByLabelText('의심약명 1'), { target: { value: '가상약 알파' } });
 
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      startReviewFromWrite();
       await waitFor(() => expect(lookup).toHaveBeenCalledTimes(1));
 
       const composer = container.querySelector('#chatInput')!;
@@ -2598,7 +2594,7 @@ test('리뷰 패널은 인과성·중증도 판정 카드를 최상단에 두고
       fireEvent.change(screen.getByLabelText('병용약명 1'), { target: { value: '합성 병용약' } });
       fireEvent.change(screen.getByLabelText('병용약 비고 1'), { target: { value: '상호작용·감별 주의' } });
 
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      startReviewFromWrite();
 
       const rightPane = document.getElementById('rightPane') as HTMLElement;
       await waitFor(() => {
@@ -2672,7 +2668,7 @@ test('참고 문헌 근거 카드는 약품당 한 카드로 묶이고 기본 �
       fireEvent.click(screen.getByRole('button', { name: '+ 의심약 추가' }));
       fireEvent.change(screen.getByLabelText('의심약명 2'), { target: { value: '베타가상약' } });
 
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      startReviewFromWrite();
 
       const rightPane = document.getElementById('rightPane') as HTMLElement;
       await waitFor(() => {
@@ -2730,7 +2726,7 @@ test('문헌 조회 버튼은 처리 중 비활성화(조회 중…)되고 완�
       fireEvent.change(screen.getByLabelText('이상반응명 1'), { target: { value: '합성 오심' } });
       fireEvent.click(screen.getByRole('button', { name: '+ 의심약 추가' }));
       fireEvent.change(screen.getByLabelText('의심약명 1'), { target: { value: '합성트라마돌주 50mg/1ml (Tramadol)' } });
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      startReviewFromWrite();
 
       await waitFor(() => expect(lookup).toHaveBeenCalledTimes(1));
       lookup.mockClear();
@@ -2848,7 +2844,7 @@ test('renders KAERS highlights, time-grouped suspect timeline, clean link-only l
     // 합성 c1 리뷰 화면에서 KAERS 강조·타임라인 그룹·문헌 링크 필터 확인
     loadSamplesAndOpenFirstFromHome();
     const rightPane = document.getElementById('rightPane') as HTMLElement;
-    const step3Btn = within(rightPane).queryByRole('button', { name: '③ 리뷰' });
+    const step3Btn = within(rightPane).queryByRole('button', { name: '② 리뷰' });
     if (step3Btn) fireEvent.click(step3Btn);
 
     const kaersBox = await within(rightPane).findByTestId('kaers-summary-box');
@@ -3395,7 +3391,7 @@ test('리뷰의 CTCAE v6.0 판정 결과와 근거를 유지하고 설정에서 
       fireEvent.input(editor);
       fireEvent.blur(editor);
 
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      startReviewFromWrite();
       const rightPane = document.getElementById('rightPane') as HTMLElement;
       await waitFor(() =>
         expect(within(rightPane).getByRole('button', { name: /CTCAE \/ 법정 SAE/ })).toHaveTextContent('CTCAE G2')
@@ -3463,7 +3459,7 @@ test('자동 추론된 CTCAE 등급은 본문 객관 근거가 바뀌면 다시 
       const card = await screen.findByTestId('doc-card-blank_ctcae_recalc');
       fireEvent.click(card.querySelector('.doc-card-open') as HTMLButtonElement);
 
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      startReviewFromWrite();
       const rightPane = document.getElementById('rightPane') as HTMLElement;
       await waitFor(() =>
         expect(within(rightPane).getByRole('button', { name: /CTCAE \/ 법정 SAE/ })).toHaveTextContent('CTCAE G2')
@@ -3475,7 +3471,7 @@ test('자동 추론된 CTCAE 등급은 본문 객관 근거가 바뀌면 다시 
       fireEvent.input(writeEditor);
       fireEvent.blur(writeEditor);
 
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
       fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
       await waitFor(() =>
         expect(within(rightPane).getByRole('button', { name: /CTCAE \/ 법정 SAE/ })).toHaveTextContent('CTCAE G4')
@@ -3488,7 +3484,7 @@ test('자동 추론된 CTCAE 등급은 본문 객관 근거가 바뀌면 다시 
       fireEvent.input(clearedEditor);
       fireEvent.blur(clearedEditor);
 
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
       fireEvent.click(screen.getByRole('button', { name: '다시 리뷰' }));
       await waitFor(() =>
         expect(within(rightPane).getByRole('button', { name: /CTCAE \/ 법정 SAE/ })).toHaveTextContent('CTCAE 미평가')
@@ -3559,7 +3555,7 @@ test('KAERS 감사 누락 항목과 임상 확인 항목이 모두 없으면 두
       render(<App />);
       const card = await screen.findByTestId('doc-card-kaers_all_clear_synth');
       fireEvent.click(card.querySelector('.doc-card-open') as HTMLButtonElement);
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
       const rightPane = document.getElementById('rightPane') as HTMLElement;
       await waitFor(() =>
         expect(within(rightPane).getByText('KAERS / E2B(R3) 보고 항목이 모두 충족되었습니다.')).toBeInTheDocument()

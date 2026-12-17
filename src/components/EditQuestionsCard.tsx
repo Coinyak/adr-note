@@ -11,6 +11,8 @@ export const EditQuestionsCard: React.FC<{
   editBusy: boolean;
   onAnswerEditQuestion?: (questionId: string, answerValue: string, option?: EditQuestionOption, source?: EditQuestionItem['answerSource'], quote?: string, selectedOptions?: string[]) => void;
   onRerunEditWithAnswers?: () => void;
+  rerunLabel?: string;
+  rerunBusyLabel?: string;
   onApplyAnswer?: (id: string) => boolean | void;
   appliedQuestionIds?: Set<string>;
   progress?: { current: number; total: number };
@@ -35,7 +37,7 @@ export const EditQuestionsCard: React.FC<{
   /** 같은 질문이 오른쪽 패널에 보이거나 본문을 편집할 때 카드를 접어 문서를 가리지 않는다. */
   forceCollapsed?: boolean;
   evidence?: AdrCase['evidence'];
-}> = ({ items, editBusy, onAnswerEditQuestion, onRerunEditWithAnswers, onApplyAnswer, appliedQuestionIds, progress, bare = false, dock = false, highlightTerms, questionNav, onNext, onComplete, onSubmitAnswers, submitLabel, submitBusy = false, showChoicesOnAnswer = false, collapsible = false, defaultCollapsed = false, resetCollapseKey, forceCollapsed = false, evidence }) => {
+}> = ({ items, editBusy, onAnswerEditQuestion, onRerunEditWithAnswers, rerunLabel = '답변 반영 · 다시 교정', rerunBusyLabel = '교정 중…', onApplyAnswer, appliedQuestionIds, progress, bare = false, dock = false, highlightTerms, questionNav, onNext, onComplete, onSubmitAnswers, submitLabel, submitBusy = false, showChoicesOnAnswer = false, collapsible = false, defaultCollapsed = false, resetCollapseKey, forceCollapsed = false, evidence }) => {
   const [customDrafts, setCustomDrafts] = React.useState<Record<string, string>>({});
   const [multiDrafts, setMultiDrafts] = React.useState<Record<string, string[]>>({});
   // forceCollapsed는 기본 접힘 상태를 정하되, 사용자가 펼치면 그 선택을 존중한다.
@@ -256,7 +258,7 @@ export const EditQuestionsCard: React.FC<{
             {rendered.map(entry => <div key={entry.item.id} className="eq-item">{entry.head}{entry.body}</div>)}
           </div>
           {onNext && <div className="eq-footer"><button type="button" className="btn-xs" onClick={onNext}>다음 확인 항목</button></div>}
-          {resolvedCount > 0 && onRerunEditWithAnswers && <div className="eq-footer"><button type="button" className="btn-xs" disabled={editBusy} onClick={onRerunEditWithAnswers}>{editBusy ? '다시 첨삭 중…' : '확인한 내용 반영해 다시 첨삭'}</button></div>}
+          {resolvedCount > 0 && onRerunEditWithAnswers && <div className="eq-footer"><button type="button" className="btn-xs" disabled={editBusy} onClick={onRerunEditWithAnswers}>{editBusy ? rerunBusyLabel : rerunLabel}</button></div>}
         </>}
       </div>
     </div>

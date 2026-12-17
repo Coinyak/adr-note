@@ -68,7 +68,7 @@ interface ChatPaneProps {
 const MASCOT_ACTIVITIES = {
   answer: { pose: 'thinking', label: '답변 준비 중…' },
   draft: { pose: 'writing', label: '보고서 작업 중…' },
-  edit: { pose: 'writing', label: '첨삭 중…' },
+  edit: { pose: 'writing', label: '교정 중…' },
   review: { pose: 'thinking', label: '리뷰 중…' },
 } as const satisfies Record<MascotActivity, { pose: 'thinking' | 'writing'; label: string }>;
 

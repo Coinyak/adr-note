@@ -1,10 +1,5 @@
-import type { EditQuestionItem, FailedLiteratureTarget } from '../../types/adr';
+import type { FailedLiteratureTarget } from '../../types/adr';
 import type { ReviewVerificationSummary } from './reviewVerification';
-
-export interface ReviewGate {
-  caseId: string;
-  questions: EditQuestionItem[];
-}
 
 export interface ReviewScopeControl {
   caseId: string;

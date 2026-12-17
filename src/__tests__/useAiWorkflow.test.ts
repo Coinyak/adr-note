@@ -219,7 +219,7 @@ describe('useAiWorkflow', () => {
       await firstRun;
     });
     expect(result.current.editBusy).toBe(true);
-    expect(result.current.editStatusMsg).toBe('맞춤법·임상 표현 첨삭 제안을 생성하는 중입니다…');
+    expect(result.current.editStatusMsg).toBe('맞춤법·임상 표현 교정 제안을 생성하는 중입니다…');
 
     await act(async () => {
       second.resolve({
@@ -250,7 +250,7 @@ describe('useAiWorkflow', () => {
       await run;
     });
 
-    expect(result.current.editStatusMsg).toBe('맞춤법·임상 표현 첨삭 제안을 생성하는 중입니다…');
+    expect(result.current.editStatusMsg).toBe('맞춤법·임상 표현 교정 제안을 생성하는 중입니다…');
     expect(result.current.editBusy).toBe(false);
   });
 
@@ -2812,7 +2812,7 @@ describe('useAiWorkflow H18 regression invariants', () => {
 
     expect(updateCaseById).not.toHaveBeenCalled();
     expect(editResult.proposalCards).toBeUndefined();
-    expect(editResult.cleanReply).toContain('다시 첨삭');
+    expect(editResult.cleanReply).toContain('다시 교정');
   });
 
   test('does not exclude pre-evidence target keys when the pre-evidence response was superseded', async () => {

@@ -7,7 +7,8 @@ import { expect, test, vi } from 'vitest';
 import { App } from '../App';
 import { createBlankCase } from '../data/seedCases';
 
-import { getTopPolicySelect, openNewBlankInEditor, loadSamplesAndOpenFirstFromHome, syntheticProfile, seedEvaluationProfileSettings, installWorkspaceTestHooks } from './support/workspaceTestHarness';
+import { getTopPolicySelect, openNewBlankInEditor, loadSamplesAndOpenFirstFromHome, syntheticProfile, seedEvaluationProfileSettings, installWorkspaceTestHooks, openReviewStep, startProofreadFromWrite, startReviewFromWrite } from './support/workspaceTestHarness';
+
 
 describe('ADR Note workspace & home library integration', { timeout: 15000 }, () => {
   installWorkspaceTestHooks();
@@ -51,7 +52,7 @@ test('문서 배율이 바뀌면 글 위 제안 레이아웃을 다시 계산한
     editor.textContent = '가상약 A 투여 후 중단햇고 추적보고 확인.';
     fireEvent.input(editor);
     fireEvent.blur(editor);
-    fireEvent.click(screen.getByRole('button', { name: '첨삭으로 →' }));
+    startProofreadFromWrite();
 
     const container = await screen.findByTestId('ruby-inline-editor');
     const base = container.querySelector('.hl-base') as HTMLElement;
@@ -97,7 +98,7 @@ test('쓰기 본문과 AI 초안을 갱신해도 선택하지 않은 표가 생�
       fireEvent.click(screen.getByRole('button', { name: '보내기' }));
       await waitFor(() => expect(editor).toHaveTextContent('합성 기록을 정리한 초안'));
       expect(sheet).toHaveClass('blank-mode', 'hide-meta', 'hide-opinion');
-      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '② 첨삭' })); });
+      await act(async () => { openReviewStep(); });
       expect(screen.queryByDisplayValue('합성 환자')).not.toBeInTheDocument();
       expect(screen.queryByDisplayValue('어지러움')).not.toBeInTheDocument();
       expect(screen.queryByDisplayValue('가상약 A')).not.toBeInTheDocument();
@@ -172,7 +173,7 @@ test('A4 쓰기 설정은 AI 작성에만 쓰이며 초안을 확인한 뒤 본�
       expect(sheet).not.toHaveTextContent('적용하지 않을 평가');
       expect(sheet).toHaveClass('blank-mode', 'hide-meta', 'hide-opinion');
 
-      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '② 첨삭' })); });
+      await act(async () => { openReviewStep(); });
       expect(within(sheet).queryByRole('button', { name: 'AI 작성' })).not.toBeInTheDocument();
       expect(screen.queryByDisplayValue('합성 평가 행')).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: '① 쓰기' }));
@@ -265,7 +266,7 @@ test('A4 쓰기에서만 메모를 추가하고 드래그한 구절에 연결한
           && doc.writingNotes[1].anchor?.text === '연결할 합성 구절')).toBe(true);
       }, { timeout: 2500 });
 
-      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '② 첨삭' })); });
+      await act(async () => { openReviewStep(); });
       expect(within(pane).queryByRole('complementary', { name: '본문 메모' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: '+메모' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: '메모에 추가' })).not.toBeInTheDocument();
@@ -321,7 +322,7 @@ test('첨삭에서 띄어쓰기와 근거가 있는 임상 표현을 선택 가�
       editor.textContent = original;
       fireEvent.input(editor);
       fireEvent.blur(editor);
-      fireEvent.click(screen.getByRole('button', { name: '첨삭으로 →' }));
+      startProofreadFromWrite();
       const rightPane = document.getElementById('rightPane')!;
       await waitFor(() => expect(within(rightPane).getByRole('button', { name: '추적 보고' })).toBeInTheDocument());
       expect(within(rightPane).getByRole('button', { name: '"추적보고" 의학사전 추가' })).toBeInTheDocument();
@@ -332,7 +333,7 @@ test('첨삭에서 띄어쓰기와 근거가 있는 임상 표현을 선택 가�
       expect(send.mock.calls[0][0].proofread).toBe(true);
       expect(send.mock.calls[0][0].systemPrompt).toContain('원문이나 표에 없는 진단');
       const inline = screen.getByTestId('ruby-inline-editor');
-      expect(screen.getByText('현재 첨삭본')).toBeInTheDocument();
+      expect(screen.getByText('본문')).toBeInTheDocument();
       // 강조된 원문 단어 자체를 눌러도 제안을 유지한 채 즉시 적용된다.
       fireEvent.click(within(inline).getByText('추적보고'));
       expect(editor.textContent).toContain('추적 보고');
@@ -360,10 +361,10 @@ test('첨삭에서 띄어쓰기와 근거가 있는 임상 표현을 선택 가�
       // 첨삭본을 고친 뒤 쓰기로 돌아가면 첨삭 전 원문을, 다시 첨삭으로 오면 수정본을 본다.
       fireEvent.click(screen.getByRole('button', { name: '① 쓰기' }));
       await waitFor(() => expect(editor.textContent).toBe(original));
-      expect(screen.getByText('쓰기 원문')).toBeInTheDocument();
-      fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+      expect(screen.getByText('원문')).toBeInTheDocument();
+      openReviewStep();
       await waitFor(() => expect(editor.textContent).toBe(manuallyEdited));
-      expect(screen.getByText('현재 첨삭본')).toBeInTheDocument();
+      expect(screen.getByText('본문')).toBeInTheDocument();
       expect(editor.textContent).toBe(manuallyEdited);
     } finally { send.mockRestore(); }
   });
@@ -394,7 +395,7 @@ test('첨삭 구조화 제안을 모두 적용하면 이상반응·의심약·�
       editor.textContent = '2026-11-25 합성 사례: 가상약 A 10mg IV 투여 후 전신 발진. 가상약 B 5mg PO는 기저 복용 중.';
       fireEvent.input(editor);
       fireEvent.blur(editor);
-      fireEvent.click(screen.getByRole('button', { name: '첨삭으로 →' }));
+      startProofreadFromWrite();
 
       expect(send.mock.calls[0][0].systemPrompt).toContain('"title"');
       expect(send.mock.calls[0][0].systemPrompt).toContain('"patient"');
@@ -431,7 +432,7 @@ test('명시된 의심약과 동시 투여약·처치약을 각각 제안하고 
       editor.textContent = original;
       fireEvent.input(editor);
       fireEvent.blur(editor);
-      fireEvent.click(screen.getByRole('button', { name: '첨삭으로 →' }));
+      startProofreadFromWrite();
       expect(send.mock.calls[0][0].systemPrompt).toContain('보고된 의심의약품이 명시되면');
       expect(await screen.findByText('6. 병용의약품 표 (3건)')).toBeInTheDocument();
       expect(screen.queryByDisplayValue('가상진정제 A')).not.toBeInTheDocument();
@@ -466,12 +467,12 @@ test('AI가 쓰기 단계에서 만든 초안도 첨삭 뒤 쓰기 원문으로 
       const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
       await waitFor(() => expect(editor.textContent).toBe(draft));
 
-      fireEvent.click(screen.getByRole('button', { name: '첨삭으로 →' }));
+      startProofreadFromWrite();
       const inline = await screen.findByTestId('ruby-inline-editor');
       fireEvent.click(within(inline).getByRole('button', { name: '추적 보고 적용' }));
       fireEvent.click(screen.getByRole('button', { name: '① 쓰기' }));
       await waitFor(() => expect(editor.textContent).toBe(draft));
-      expect(screen.getByText('쓰기 원문')).toBeInTheDocument();
+      expect(screen.getByText('원문')).toBeInTheDocument();
     } finally { send.mockRestore(); }
   });
 
@@ -494,7 +495,7 @@ test('리뷰 응답이 상세내용을 다시 작성해도 쓰기 원문은 바�
       fireEvent.input(editor);
       fireEvent.blur(editor);
 
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      startReviewFromWrite();
       await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
       const toolbar = screen.getByRole('toolbar', { name: '문서 서식' }).parentElement!;
       await waitFor(() => expect(within(toolbar).getByRole('button', { name: '다시 리뷰' })).toBeEnabled());
@@ -502,7 +503,7 @@ test('리뷰 응답이 상세내용을 다시 작성해도 쓰기 원문은 바�
 
       fireEvent.click(screen.getByRole('button', { name: '① 쓰기' }));
       await waitFor(() => expect(editor.textContent).toBe(original));
-      expect(screen.getByText('쓰기 원문')).toBeInTheDocument();
+      expect(screen.getByText('원문')).toBeInTheDocument();
       expect(document.getElementById('a4Sheet')).toHaveClass('hide-meta', 'hide-opinion');
     } finally { send.mockRestore(); }
   });
@@ -533,7 +534,7 @@ test('가벼운 채팅(hi)에서는 A4 아우라가 켜지지 않고, 첨삭 실
       });
       await waitFor(() => expect(container.querySelector('.a4-work-status')).not.toBeInTheDocument());
 
-      fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+      startProofreadFromWrite();
       const editAura = await waitFor(() => {
         const element = container.querySelector('[data-testid="a4-ai-aura"]');
         expect(element).toBeInTheDocument();
@@ -578,7 +579,7 @@ test('strict 로컬 폴백도 backend와 같은 EMR 주의 경고 안내를 표�
       render(<App />);
       await act(async () => { await Promise.resolve(); });
       loadSamplesAndOpenFirstFromHome();
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
       fireEvent.change(getTopPolicySelect(), { target: { value: 'strict' } });
 
       const rightPane = document.getElementById('rightPane') as HTMLElement;
@@ -663,7 +664,7 @@ test('첨삭 단계는 선택지 질문으로 모호한 제품명을 반영해 �
       fireEvent.input(editor);
       fireEvent.blur(editor);
 
-      fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+      startProofreadFromWrite();
 
       const rightPane = document.getElementById('rightPane') as HTMLElement;
       const rightExpand = await within(rightPane).findByRole('button', { name: '확인 질문 1건 (선택·응답 0/1) 펼치기' });
@@ -694,16 +695,11 @@ test('첨삭 단계는 선택지 질문으로 모호한 제품명을 반영해 �
       const a4Sheet = container.querySelector('.a4-sheet') as HTMLElement;
       expect(within(a4Sheet).getByText(/5\. 의심의약품/)).toBeInTheDocument();
 
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
-      const reviewGate = screen.getByRole('dialog', { name: '리뷰 전 확인' });
-      expect(reviewGate).toBeInTheDocument();
       expect(chat).toHaveBeenCalledTimes(1);
       const beforeAnswer = container.querySelector('[data-asec="detail"] .a4-editor')?.textContent;
-      fireEvent.click(within(reviewGate).getByRole('button', { name: '합성진통서방정 세미' }));
-      expect(within(reviewGate).getByRole('button', { name: '확인 후 리뷰' })).toBeInTheDocument();
-      fireEvent.click(screen.getByRole('button', { name: '확인 창 닫기' }));
 
-      // 선택지 클릭 시 확정 표시 + 재첨삭 버튼 활성화
+      // 선택지 클릭 시 확정 표시 + 재교정 버튼 활성화 (질문 팝업 없이 바로 답변 저장)
+      fireEvent.click(within(rightQuestions).getByRole('button', { name: '합성진통서방정 세미' }));
       expect(within(rightPane).getByRole('button', { name: '합성진통서방정 세미', pressed: true })).toBeInTheDocument();
       expect(container.querySelector('[data-asec="detail"] .a4-editor')?.textContent).toBe(beforeAnswer);
 
@@ -714,8 +710,8 @@ test('첨삭 단계는 선택지 질문으로 모호한 제품명을 반영해 �
       fireEvent.click(within(rightPane).getByRole('button', { name: '↶ 원문으로 되돌리기' }));
       expect(container.querySelector('[data-asec="detail"] .a4-editor')?.textContent).toContain(originalEmr);
 
-      // 확인한 내용 반영해 다시 첨삭 -> 사용자 확인 완료 컨텍스트 포함 재호출
-      fireEvent.click(within(rightPane).getByRole('button', { name: '확인한 내용 반영해 다시 첨삭' }));
+      // 답변 반영 · 다시 교정 -> 사용자 확인 완료 컨텍스트 포함 재호출
+      fireEvent.click(within(rightPane).getByRole('button', { name: '답변 반영 · 다시 교정' }));
       await waitFor(() => expect(chat).toHaveBeenCalledTimes(2));
       expect(chat.mock.calls[1][0].userPrompt).toContain('[사용자 확인 완료]');
       expect(chat.mock.calls[1][0].userPrompt).toContain('합성진통서방정 세미');
@@ -746,7 +742,7 @@ test('의심약 후보를 여러 개 선택해 저장하고 다음 질문으로 
       editor.textContent = reply.questions[0].evidenceQuote!;
       fireEvent.input(editor);
       fireEvent.blur(editor);
-      fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+      startProofreadFromWrite();
       const getDock = () => container.querySelector('.a4-clarification-dock') as HTMLElement;
       await waitFor(() => expect(getDock()).not.toBeNull());
       const expandDock = within(getDock()).queryByRole('button', { name: '질문 펼치기' });
@@ -778,7 +774,7 @@ test('의심약 후보를 여러 개 선택해 저장하고 다음 질문으로 
     }
   });
 
-test('마지막 확인 질문에 답하면 플로팅 카드에 답변 제출 버튼이 나타나고 제출 시 확인 내용을 반영해 다시 첨삭한다', async () => {
+test('마지막 확인 질문에 답하면 플로팅 카드에 답변 반영 버튼이 나타나고 제출 시 확인 내용을 반영해 다시 리뷰한다', async () => {
     const reply1 = {
       questions: [
         { slot: 'dechallenge', question: '합성약 투약을 중단한 뒤 증상이 호전됐나요?', options: ['호전됨', '호전 안 됨'] },
@@ -803,7 +799,7 @@ test('마지막 확인 질문에 답하면 플로팅 카드에 답변 제출 버
       fireEvent.input(editor);
       fireEvent.blur(editor);
 
-      fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+      startProofreadFromWrite();
       const getDock = () => container.querySelector('.a4-clarification-dock') as HTMLElement;
       await waitFor(() => expect(getDock()).not.toBeNull());
       const expandDock = within(getDock()).queryByRole('button', { name: '질문 펼치기' });
@@ -814,16 +810,14 @@ test('마지막 확인 질문에 답하면 플로팅 카드에 답변 제출 버
       await waitFor(() => expect(within(getDock()).getByText('2/2')).toBeInTheDocument());
 
       fireEvent.click(within(getDock()).getByRole('button', { name: '재투여하지 않음' }));
-      const submitBtn = await within(getDock()).findByRole('button', { name: '답변 제출 · 다시 첨삭' });
+      const submitBtn = await within(getDock()).findByRole('button', { name: '답변 반영 · 다시 리뷰' });
       expect(within(getDock()).getByRole('button', { name: '닫기' })).toBeInTheDocument();
 
       fireEvent.click(submitBtn);
       await waitFor(() => expect(chat).toHaveBeenCalledTimes(2));
-      expect(chat.mock.calls[1][0].userPrompt).toContain('[사용자 확인 완료]');
-      expect(chat.mock.calls[1][0].userPrompt).toContain('재투여하지 않음');
-      const pane = within(document.getElementById('rightPane') as HTMLElement);
-      fireEvent.click(await pane.findByRole('button', { name: '표·문장 모두 적용 (2)' }));
-      expect(pane.getByRole('button', { name: /확인 질문 2건 \(선택·응답 2\/2\)/ })).toBeVisible();
+      expect(chat.mock.calls[1][0].systemPrompt).toContain('[현재 확인된 답변]');
+      expect(chat.mock.calls[1][0].systemPrompt).toContain('재투여하지 않음');
+      await waitFor(() => expect(screen.getByLabelText('이상반응명 1')).toHaveValue('발진'));
     } finally {
       chat.mockRestore();
     }
@@ -1013,6 +1007,7 @@ test('적용된 제안을 본문에서 직접 지운 뒤 되돌리기를 눌러�
       const { container } = render(<App />);
       const card = await screen.findByTestId('doc-card-undo_missing_target_synth');
       fireEvent.click(card.querySelector('.doc-card-open') as HTMLButtonElement);
+      fireEvent.click(screen.getByRole('tab', { name: /교정/ }));
       fireEvent.click(screen.getByRole('button', { name: '본문 수정' }));
       const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
       editor.textContent = '완전히 새로 작성된 본문 내용.';
@@ -1054,6 +1049,7 @@ test('한글 IME 조합 중에는 외부 리렌더가 상세내용 편집 DOM을
       const { container } = render(<App />);
       const card = await screen.findByTestId('doc-card-ime_guard_synth');
       fireEvent.click(card.querySelector('.doc-card-open') as HTMLButtonElement);
+      fireEvent.click(screen.getByRole('tab', { name: /교정/ }));
       const editor = container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
 
       // 조합 중 외부 제안 적용으로 displayedDetail이 바뀌어도 조합 중인 DOM 텍스트는 덮어쓰지 않는다.
@@ -1070,7 +1066,7 @@ test('한글 IME 조합 중에는 외부 리렌더가 상세내용 편집 DOM을
       fireEvent.input(editor);
 
       // 단계 이동 후 돌아와도 DOM이 아닌 저장 상태('복구 후 저장된 본문')가 유지되는지 검증한다.
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
       await waitFor(() =>
         expect((container.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement).textContent).toBe('복구 후 저장된 본문')
       );

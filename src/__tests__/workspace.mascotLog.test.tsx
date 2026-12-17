@@ -85,7 +85,7 @@ test('shows chatbot activity only in the conversation whose request is pending',
 test('채팅에서 첨삭을 요청하면 부모 작업 진행 로그와 제안 건수가 상태 카드에 기록된다', async () => {
     let finishEdit!: (reply: tauriAi.LlmChatSafeResult) => void;
     const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockImplementation(({ onProgress }) => {
-      onProgress?.('AI 첨삭 원문 대조 중');
+      onProgress?.('AI 교정 원문 대조 중');
       return new Promise((resolve) => { finishEdit = resolve; });
     });
     try {
@@ -99,7 +99,7 @@ test('채팅에서 첨삭을 요청하면 부모 작업 진행 로그와 제안 
       fireEvent.blur(editor);
 
       fireEvent.click(screen.getByRole('button', { name: '실행' }));
-      fireEvent.click(screen.getByRole('button', { name: '첨삭까지' }));
+      fireEvent.click(screen.getByRole('button', { name: '교정' }));
 
       const composer = container.querySelector('#chatInput') as HTMLDivElement;
       composer.textContent = '본문 첨삭해줘';
@@ -107,7 +107,7 @@ test('채팅에서 첨삭을 요청하면 부모 작업 진행 로그와 제안 
 
       await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
       const status = getMascotStatus();
-      expect(status).toHaveTextContent('AI 첨삭 원문 대조 중');
+      expect(status).toHaveTextContent('AI 교정 원문 대조 중');
 
       await act(async () => {
         finishEdit({
@@ -121,12 +121,12 @@ test('채팅에서 첨삭을 요청하면 부모 작업 진행 로그와 제안 
       });
 
       const recentFlow = await screen.findByRole('region', { name: '최근 리뷰 흐름' });
-      expect(recentFlow).toHaveTextContent('AI 첨삭 완료');
-      expect(recentFlow).toHaveTextContent('첨삭 제안 1건 정리');
+      expect(recentFlow).toHaveTextContent('AI 교정 완료');
+      expect(recentFlow).toHaveTextContent('교정 제안 1건 정리');
       fireEvent.click(within(recentFlow).getByRole('button', { expanded: false }));
       const drawer = screen.getByRole('region', { name: '작업 상세 로그' });
-      expect(drawer).toHaveTextContent('AI 첨삭 원문 대조 중');
-      expect(drawer).toHaveTextContent('첨삭 제안 1건 정리');
+      expect(drawer).toHaveTextContent('AI 교정 원문 대조 중');
+      expect(drawer).toHaveTextContent('교정 제안 1건 정리');
     } finally {
       send.mockRestore();
     }

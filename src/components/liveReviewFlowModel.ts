@@ -24,14 +24,14 @@ export const MAX_LOG_ENTRIES = 40;
 export const ACTIVITY_LABELS: Record<MascotActivity, string> = {
   answer: 'AI 요청',
   draft: 'AI 작성',
-  edit: 'AI 첨삭',
+  edit: 'AI 교정',
   review: 'AI 요청',
 };
 
 export const COMPLETION_DETAILS: Record<MascotActivity, string> = {
   answer: '답변을 정리했어요',
   draft: '초안을 정리했어요',
-  edit: '첨삭 제안을 정리했어요',
+  edit: '교정 제안을 정리했어요',
   review: '검토 결과를 정리했어요',
 };
 

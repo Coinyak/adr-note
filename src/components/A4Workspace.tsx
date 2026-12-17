@@ -1,7 +1,6 @@
-import { reviewOpenQuestions } from '../workspace/reviewSnapshot';
 import { EditQuestionsCard } from './EditQuestionsCard';
 import type { EditQuestionOption } from '../types/adr';
-import { appliedClarificationQuestionIds, normalizeClarificationQuestions } from '../workspace/clarification';
+import { appliedClarificationQuestionIds } from '../workspace/clarification';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { AdrCase, DocFont, DocStyle, FixSuggestion, ReportConfig, StyleRuleScope, UiSettings, WorkflowStep, WritingNote, WritingSettings } from '../types/adr';
@@ -21,6 +20,7 @@ import { A4OpinionStyleEditor, useOpinionStyleDrawer } from './a4/A4OpinionStyle
 import { A4SuspectTable } from './a4/A4SuspectTable';
 import { A4ConcomTable } from './a4/A4ConcomTable';
 import { A4WorkStatus, type A4WorkStatusValue } from './a4/A4WorkStatus';
+import { A4StepHeader } from './a4/A4StepHeader';
 import { EmrOriginBackFace } from './emr/EmrOriginBackFace';
 import { A4FlipFrame } from './a4/A4FlipFrame';
 import { useA4DetailCommit } from '../workspace/useA4DetailCommit';
@@ -121,10 +121,8 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   onGenerateWritingDraft,
   onApplyWritingDraft,
   onUpdateCase,
-  onRunEdit,
   onRunReview,
   onAnswerEditQuestion,
-  onRerunEditWithAnswers,
   onApplyAnswer,
   reviewBusy = false,
   editBusy = false,
@@ -267,6 +265,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
     curCase.reviewedHash && computeReviewHash(curCase) !== curCase.reviewedHash
   );
   const visibleFixes = curCase.fixes.filter((fx) => !fx.dictAdded);
+  const restoreTarget = curCase.originalDetail !== undefined && curCase.originalDetail !== curCase.detail ? curCase.originalDetail : curCase.rawEmr && curCase.rawEmr !== curCase.detail ? curCase.rawEmr : null;
   const fixEditOffset = (fx: FixSuggestion) => {
     const needle = fx.applied ? fx.appliedTo || fx.sugg : fx.orig;
     const currentOffset = needle ? displayedDetail.indexOf(needle) : -1;
@@ -479,81 +478,20 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
   return (
     <section ref={paneRef} className={`doc-pane${writingBodyVisible && writingNotes.length > 0 ? ' a4-with-writing-notes' : ''}`} id="docPane">
       {toolbarHost && createPortal(<>
-      <div className="step-bar-card">
-        <div className="step-pills">
-          {([1, 2, 3] as WorkflowStep[]).map((st, i) => (
-            <React.Fragment key={st}>
-              {i > 0 && <span className="step-arrow">→</span>}
-              <button
-                type="button"
-                className={`step-pill ${curStep === st ? 'active' : curStep > st ? 'done' : ''}`}
-                onClick={() => {
-                  if (st !== 3 || (curCase.evalSummary.who !== '미평가' && reviewOpenQuestions(normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions)).length === 0)) setStep(st);
-                  if (st === 2 && curCase.detail.trim() && curCase.fixes.length === 0) {
-                    onRunEdit();
-                  } else if (st === 3 && (curCase.evalSummary.who === '미평가' || reviewOpenQuestions(normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions)).length > 0)) {
-                    onRunReview();
-                  }
-                }}
-              >
-                {st === 1 ? '① 쓰기' : st === 2 ? '② 첨삭' : '③ 리뷰'}
-              </button>
-            </React.Fragment>
-          ))}
-        </div>
-
-        <div className="step-cta-group">
-          {writingBodyVisible && (
-            <button type="button" className="btn-ghost-sm" onClick={() => onAddWritingNote()}>+메모</button>
-          )}
-          {reviewStale && (
-            <span className="review-stale-badge">리뷰 이후 변경됨</span>
-          )}
-          {curStep >= 2 && (
-            <button
-              type="button"
-              className={`ruby-switch ${showRuby ? 'on' : ''}`}
-              onClick={() => { setEditingDetailRaw(false); setShowRuby(!showRuby); }}
-            >
-              <span className="sw-track"><span className="sw-knob" /></span>
-              <span>글 위 제안 {inlineFixCount}건</span>
-            </button>
-          )}
-          {curStep === 2 && (
-            <button type="button" className="btn-ghost-sm" disabled={editBusy} onClick={onRunEdit}>
-              {editBusy ? '첨삭 중…' : '다시 첨삭'}
-            </button>
-          )}
-          {curStep === 3 && onOpenKaers && (
-            <button type="button" className="btn-kaers-crimson" onClick={onOpenKaers}>
-              KAERS 8탭 도우미
-            </button>
-          )}
-          <button
-            type="button"
-            className="btn-primary-sm"
-            disabled={(curStep === 3 && reviewBusy) || (curStep === 2 && editBusy)}
-            onClick={() => {
-              if (curStep === 1) {
-                setStep(2);
-                if (curCase.detail.trim() && curCase.fixes.length === 0) onRunEdit();
-              } else if (curStep === 2) {
-                onRunReview();
-              } else {
-                onRunReview();
-              }
-            }}
-          >
-            {curStep === 1
-              ? '첨삭으로 →'
-              : curStep === 2
-                ? '리뷰로 →'
-                : reviewBusy
-                  ? '리뷰 중…'
-                  : '다시 리뷰'}
-          </button>
-        </div>
-      </div>
+      <A4StepHeader
+        curStep={curStep}
+        setStep={setStep}
+        writingBodyVisible={writingBodyVisible}
+        onAddWritingNote={onAddWritingNote}
+        reviewStale={reviewStale}
+        showRuby={showRuby}
+        onToggleRuby={() => { setEditingDetailRaw(false); setShowRuby(!showRuby); }}
+        inlineFixCount={inlineFixCount}
+        visibleFixCount={visibleFixes.length}
+        reviewBusy={reviewBusy}
+        onRunReview={onRunReview}
+        onOpenKaers={onOpenKaers}
+      />
 
       <div className="doc-toolbar" role="toolbar" aria-label="문서 서식">
         <select
@@ -664,19 +602,9 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
         progress={questionProgress}
         onNext={hasNextOpenQuestion ? () => setPriorityAnswerId(null) : undefined}
         onComplete={!hasNextOpenQuestion ? () => setPriorityAnswerId(null) : undefined}
-        onSubmitAnswers={
-          !hasNextOpenQuestion && curStep === 2 && onRerunEditWithAnswers
-            ? () => { setPriorityAnswerId(null); onRerunEditWithAnswers(); }
-            : !hasNextOpenQuestion && curStep === 3
-              ? () => { setPriorityAnswerId(null); onRunReview(); }
-              : undefined
-        }
-        submitLabel={
-          curStep === 3
-            ? (reviewBusy ? '다시 리뷰 중…' : '답변 제출 · 다시 리뷰')
-            : (editBusy ? '다시 첨삭 중…' : '답변 제출 · 다시 첨삭')
-        }
-        submitBusy={curStep === 3 ? reviewBusy : editBusy}
+        onSubmitAnswers={!hasNextOpenQuestion ? () => { setPriorityAnswerId(null); onRunReview(); } : undefined}
+        submitLabel={reviewBusy ? '리뷰 중…' : '답변 반영 · 다시 리뷰'}
+        submitBusy={reviewBusy}
         items={[activeQuestion]}
         editBusy={editBusy}
         onAnswerEditQuestion={(id, answer, option, source, quote, selectedOptions) => { setPriorityAnswerId(id); onAnswerEditQuestion(id, answer, option, source, quote, selectedOptions); }}
@@ -817,11 +745,20 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
                 <div className="a4-sec-title">3. 상세내용</div>
                 {curCase.originalDetail !== undefined && (
                   <span className={`detail-version-badge ${curStep === 1 ? 'original' : 'current'}`}>
-                    {curStep === 1 ? '쓰기 원문' : '현재 첨삭본'}
+                    {curStep === 1 ? '원문' : '본문'}
                   </span>
                 )}
               </div>
               <div className="a4-sec-tools">
+                {curStep >= 2 && restoreTarget !== null && (
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    onClick={() => onUpdateCase((p) => ({ ...p, detail: p.originalDetail !== undefined && p.originalDetail !== p.detail ? p.originalDetail : p.rawEmr }), true)}
+                  >
+                    원문 복원
+                  </button>
+                )}
                 {curStep >= 2 && visibleFixes.length > 0 && (
                   <button
                     type="button"
