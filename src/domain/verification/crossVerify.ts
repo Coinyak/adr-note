@@ -89,6 +89,7 @@ export function runCrossVerification(input: CrossVerificationInput): CrossVerifi
         aiWho: input.aiEval?.who,
         opinion,
         policy: input.policy,
+        hasRecoveryEvidence: input.hasRecoveryEvidence,
       })
     : { code: 'V5' as const, ok: true, violations: [], warnings: [], cards: [] };
   const v6 = verifyLiteratureCitationAudit({

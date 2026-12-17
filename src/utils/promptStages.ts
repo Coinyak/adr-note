@@ -2,6 +2,10 @@ import type { LiteratureItem, PolicyMode, ReportConfig, WritingSettings } from '
 import type { EmrSpan, EmrSpanAnnotation, EmrSpanEvidenceRef } from '../types/emrIndex';
 import type { ComparisonCard, VerificationViolation } from '../domain/verification/types';
 import { compileRules, buildEvaluationPromptBlock } from '../domain/governance/ruleCompiler';
+import {
+  CAUSALITY_CHECKLIST_RULE,
+  CAUSALITY_SCALE_GUIDANCE_RULE,
+} from '../domain/causalityScoring';
 import { isLinkOnlyLiteratureItem } from './drugQuery';
 
 export const FAST_PATH_MAX_CHARS = 8_000;
@@ -119,7 +123,7 @@ export function buildStepAPrompt(params: {
     '- negated(부정)·historical(과거력)·scheduled_future(예정)·not_administered(미투약) 스팬은 활성 이상반응·실제 투약으로 승격하지 않는다.',
     '- 의심약이나 이상반응이 여러 건이면 각 이상반응과 짝지어진 의심약을 pairEvals: [{"term":"","drug":""}]에 연결한다(단, 무관하거나 미확인인 경우는 생략).',
     '- 의심약·병용약·이상반응 표 행마다 evidenceSpans: [{"spanId":"S0001","quote":"원문 인용"}]을 반드시 붙인다.',
-    '- 불확실한 내용은 clinicalReasoning과 questions에 남기고 임의로 확정하지 않는다.',
+    '- 불확실한 내용은 clinicalReasoning과 questions에 남기고 임의로 확정하지 않는다. 다만 EMR·처방·문헌에서 추론 가능한 사항과 평가자 주관 해석 차이는 questions로 묻지 말고, 원문에 객관적 사실이 완전히 빠져 안전성(SAE) 또는 인과성 등급이 결정적으로 달라질 때만 최대 2건으로 남긴다.',
     '반드시 아래 JSON 객체 하나만 반환한다:',
     '{"patient":{"name":"","regNo":"","sexAge":"","dept":"","dx":""},"adrRows":[{"term":"","startDate":"","endDate":"","outcome":"","sae":"","action":"","evidenceSpans":[{"spanId":"S0001","quote":""}]}],"suspectRows":[{"drug":"","dose":"","doseNote":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"","rechallenge":"","evidenceSpans":[{"spanId":"S0001","quote":""}]}],"concomRows":[{"drug":"","dose":"","doseNote":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"","note":"","evidenceSpans":[{"spanId":"S0001","quote":""}]}],"pairEvals":[{"term":"","drug":""}],"clinicalReasoning":{"onset":"","dechallenge":"","rechallenge":"","alternatives":"","mar":"","limitations":""},"questions":[]}',
   ].filter(Boolean).join('\n\n');
@@ -160,6 +164,7 @@ export function buildStepBContext(params: {
 /** Step C: 검증 완료 표·공식 문헌·RuleCompiler 출력으로 검토의견만 합성한다. 원문 전체 재전송 금지. */
 export function buildStepCPrompt(params: {
   rows: { adrRows?: unknown[]; suspectRows?: unknown[]; concomRows?: unknown[] };
+  pairEvals?: readonly { term?: string; drug?: string }[];
   officialContext: string;
   reportConfig: ReportConfig;
   writingSettings?: WritingSettings;
@@ -183,6 +188,9 @@ export function buildStepCPrompt(params: {
   return [
     '당신은 ADR 보고서 검토의견 합성기다. 아래 검증된 자료만으로 검토의견을 작성한다.',
     `[검증된 표]\n${JSON.stringify(params.rows)}`,
+    params.pairEvals?.length
+      ? `[Step A 쌍 연결]\n${params.pairEvals.map((pair) => `- ${String(pair.term ?? '').trim()} ↔ ${String(pair.drug ?? '').trim()}`).join('\n')}`
+      : '',
     params.officialContext,
     params.comparisonCards ? `[LLM 추론 vs 공식 규칙 비교 카드 — 불일치를 숨기지 말고 한계로 서술]\n${params.comparisonCards}` : '',
     params.repullContext ? `[온디맨드 원문 재조회]\n${params.repullContext}` : '',
@@ -196,7 +204,11 @@ export function buildStepCPrompt(params: {
     '- 부정·과거력·예정·미투약을 활성 사실로 서술하지 않는다.',
     '- 검토의견 본문에는 (S0001), [S0001] 같은 내부 원문 스팬 ID를 절대 적지 않는다.',
     '- 규칙 엔진의 계산을 그대로 베끼지 말고 검증 표와 공식 문헌에 근거해 WHO-UMC 등급을 독립적으로 판단해 causality.who에 적는다.',
-    '반환 형식: {"opinion":"검토의견","causality":{"who":"WHO-UMC 등급(예: Possible (가능함))"}}',
+    '- 한국형 v2.0 4번은 병용약물 단독 설명 불가 또는 상호작용(+2)/병용약 단독 설명(-3)/정보 부족(0), Naranjo Q5는 단독 대체원인 없음(+2)/단독 유발 가능 상대약·질환(-1)/불명확(0)으로 구분한다. 한국형 총점이 12점 이상이어도 재투여 양성 등 결정적 근거가 없으면 WHO-UMC는 Probable을 유지한다.',
+    CAUSALITY_CHECKLIST_RULE,
+    CAUSALITY_SCALE_GUIDANCE_RULE,
+    '- [Step A 쌍 연결]과 검증된 표의 모든 (이상반응, 의심약) 쌍마다 causality.pairs[]를 빠짐없이 작성한다. 쌍 연결이 비어 있으면 표의 이상반응과 의심약 관계를 근거로 연결한다.',
+    '반환 형식: {"opinion":"검토의견","causality":{"who":"WHO-UMC 등급(예: Possible (가능함))","pairs":[{"term":"이상반응","drug":"의심약","who":"WHO-UMC 등급","korItems":[{"label":"1. 시간적 선후관계","state":"ok|no|na","score":3,"note":"한 줄 근거"}],"naranjoItems":[{"label":"1. 기존 보고 여부","state":"ok|no|na","score":1,"note":"한 줄 근거"}]}]}}',
   ].filter(Boolean).join('\n\n');
 }
 

@@ -41,10 +41,10 @@ export function hasExplicitRecoveryEvidence(detail: string): boolean {
   if (!text) return false;
   const recoveryKeyword = /호전|회복|해소|소실|완화|정상화|subsided|resolved|improved|normalized/i;
   const negativeContext =
-    /미회복|미호전|회복되지|호전되지|해소되지|소실되지|완화되지|정상화되지|호전\s*없|회복\s*없|해소\s*없|(?:호전|회복|해소|소실|완화|정상화)\s*(?:안\s*됨|안됨|못\s*함|못함|없음|않음|되지\s*않)|여부|미상|불명|부족|미확인|확인되지|not\s+resolved|no\s+improvement|unresolved/i;
+    /미회복|미호전|회복되지|호전되지|해소되지|소실되지|완화되지|정상화되지|호전\s*없|회복\s*없|해소\s*없|(?:호전|회복|해소|소실|완화|정상화)\s*(?:안\s*됨|안됨|못\s*함|못함|없음|않음|되지\s*않)|여부|미상|불명|부족|미확인|확인되지|\d+\s*년\s*전|과거력|기왕력|오래전|not\s+resolved|not\s+improved|no\s+improvement|no\s+recovery|unresolved/i;
   return text
     .split(/[\n\r,;，。；]+|\.(?!\d)/)
-    .map((clause) => clause.trim())
+    .map((clause) => clause.replace(/회복실/g, '').trim())
     .filter(Boolean)
     .some((clause) => recoveryKeyword.test(clause) && !negativeContext.test(clause));
 }
@@ -264,12 +264,12 @@ export function deriveTemporalEvidence(
 const CONCOM_EXCLUDE_RE =
   /단독\s*(?:투여|복용)|(?:병용\s*약물?|병용\s*의약품|타\s*약물?|다른\s*약물?)[^.\n]{0,28}(?:없음|없다|없었|배제|제외|아님|가능성\s*(?:낮|적|없)|설명\s*(?:불가|어려|되지\s*않)|무관)|(?:대체\s*원인|다른\s*원인|타\s*원인)[^.\n]{0,24}(?:없음|없다|없었|배제|제외)/;
 const CONCOM_IMPLY_RE =
-  /(?:병용\s*약물?|타\s*약물?|동시\s*투여\s*약물?)[^.\n]{0,24}(?:원인(?:으로|임|이다|일\s*수|가능)|기여|가능성\s*(?:있|높|공존|배제\s*어려)|유발|설명\s*가능|감별\s*필요)/;
+  /(?:병용\s*약물?|타\s*약물?|동시\s*투여\s*약물?)[^.\n]{0,24}(?:원인(?:으로|임|이다|일\s*수|가능)|가능성\s*(?:있|높|공존|배제\s*어려)|유발|설명\s*가능)/;
 
 const NON_DRUG_EXCLUDE_RE =
   /(?:기저\s*질환|비약물\s*요인|수반\s*질환|감염|질병|대체\s*원인|다른\s*원인|타\s*원인)[^.\n]{0,28}(?:없음|없다|없었|배제|제외|아님|가능성\s*(?:낮|적|없)|설명\s*(?:불가|어려|되지\s*않)|무관|음성)/;
 const NON_DRUG_IMPLY_RE =
-  /(?:기저\s*질환|비약물\s*요인|수반\s*질환|동반\s*감염|패혈증|감염\s*증)[^.\n]{0,24}(?:악화|진행|원인(?:으로|임|이다|일\s*수|가능)|기여|가능성\s*(?:있|높|배제\s*어려)|설명\s*가능)/;
+  /(?:기저\s*질환|비약물\s*요인|수반\s*질환|동반\s*감염|패혈증|감염\s*증)[^.\n]{0,24}(?:악화|진행|원인(?:으로|임|이다|일\s*수|가능)|가능성\s*(?:있|높|배제\s*어려)|설명\s*가능)/;
 
 const CONTRAST_SPLIT_RE = /(?:,\s*|으나|지만|는데|반면|\b(?:while|but|although|however)\b)/i;
 
@@ -288,7 +288,7 @@ function extractDistinctiveTokens(label?: string): string[] {
     );
 }
 
-function selectPairScopedDetail(
+export function selectPairScopedDetail(
   c: AdrCase,
   adrTerm?: string,
   suspectDrug?: string,

@@ -4,7 +4,7 @@ import { KAERS_OUTCOMES, KAERS_SAE_OPTS } from '../../constants/kaers';
 import { formatDateInputValue, formatMeddraKoCode } from '../../utils/ruleEngine';
 import { isEndBeforeStart, isPlaceholderText, isValidDrugDate, isYearlessPartialDate } from '../../domain/adrUpdate';
 import { shortNaranjoScore, shortWhoLabel } from '../../domain/evalChecklist';
-import { NaranjoItemList, PairEvalGrid } from '../PairEvalDetail';
+import { PairChecklistLists, PairEvalGrid } from '../PairEvalDetail';
 import { WrappedCellInput, WrappedCellSelect } from './A4Inputs';
 import { SpanEvidenceChip } from '../emr/SpanEvidenceChip';
 interface A4AdrTableProps {
@@ -212,10 +212,7 @@ export const A4AdrTable: React.FC<A4AdrTableProps> = ({ curCase, onUpdateCase, p
                         <td colSpan={7}>
                           <div className="adr-pair-eval-body">
                             <PairEvalGrid pe={rowPairEval} />
-                            <NaranjoItemList
-                              items={rowPairEval.naranjoItems}
-                              unassessable={rowPairEval.naranjo.includes('평가불가') || rowPairEval.naranjo === '미평가'}
-                            />
+                            <PairChecklistLists pe={rowPairEval} />
                           </div>
                         </td>
                       </tr>

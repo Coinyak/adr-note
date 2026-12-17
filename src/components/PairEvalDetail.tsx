@@ -4,7 +4,6 @@ import type { CausalityChecklistItem, PairEval } from '../types/adr';
 /** 쌍(의심약-이상반응)의 4개 척도 + 중대성 + 결과를 나란히 보여 준다. */
 export const PairEvalGrid: React.FC<{ pe: PairEval }> = ({ pe }) => (
   <div className="pair-eval-grid">
-    {pe.source === 'ai' && <div className="pair-eval-cell">AI 추정 · 근거 확인 필요</div>}
     {pe.gradeConflict && <div className="pair-eval-cell pair-eval-warn">{pe.gradeConflict}</div>}
     <div className="pair-eval-cell"><span className="pair-eval-lbl">WHO-UMC</span><b>{pe.who}</b></div>
     <div className="pair-eval-cell"><span className="pair-eval-lbl">한국형 v2.0</span><b>{pe.kor}</b></div>
@@ -15,17 +14,17 @@ export const PairEvalGrid: React.FC<{ pe: PairEval }> = ({ pe }) => (
   </div>
 );
 
-/** Naranjo 문항별 점수를 펼쳐 보는 목록. */
-export const NaranjoItemList: React.FC<{ items?: CausalityChecklistItem[]; unassessable?: boolean }> = ({ items, unassessable }) => {
+const ChecklistItems: React.FC<{
+  detailsClassName: string;
+  listClassName: string;
+  items?: CausalityChecklistItem[];
+  summaryText: string;
+}> = ({ detailsClassName, listClassName, items, summaryText }) => {
   if (!items?.length) return null;
-  const total = items.reduce((sum, it) => sum + (it.score || 0), 0);
-  const summaryText = unassessable
-    ? 'Naranjo 문항별 참고 항목 (정보 부족 · 평가불가)'
-    : `Naranjo 문항별 점수 (총 ${total}점)`;
   return (
-    <details className="pair-naranjo">
+    <details className={detailsClassName}>
       <summary>{summaryText}</summary>
-      <ul className="naranjo-item-list">
+      <ul className={listClassName}>
         {items.map((it) => (
           <li key={it.label}>
             <span className={`chk-badge ${it.state}`} aria-hidden="true">
@@ -42,3 +41,43 @@ export const NaranjoItemList: React.FC<{ items?: CausalityChecklistItem[]; unass
     </details>
   );
 };
+
+/** 한국형 v2.0 문항별 점수를 접어서 보여 주는 목록. */
+export const KorItemList: React.FC<{ items?: CausalityChecklistItem[]; unassessable?: boolean }> = ({ items, unassessable }) => {
+  const total = (items ?? []).reduce((sum, it) => sum + (it.score || 0), 0);
+  const summaryText = unassessable
+    ? '한국형 v2.0 문항별 참고 항목 (정보 부족 · 평가불가)'
+    : `한국형 v2.0 문항별 점수 (총 ${total}점)`;
+  return (
+    <ChecklistItems
+      detailsClassName="pair-kor"
+      listClassName="kor-item-list"
+      items={items}
+      summaryText={summaryText}
+    />
+  );
+};
+
+/** Naranjo 문항별 점수를 접어서 보여 주는 목록. */
+export const NaranjoItemList: React.FC<{ items?: CausalityChecklistItem[]; unassessable?: boolean }> = ({ items, unassessable }) => {
+  const total = (items ?? []).reduce((sum, it) => sum + (it.score || 0), 0);
+  const summaryText = unassessable
+    ? 'Naranjo 문항별 참고 항목 (정보 부족 · 평가불가)'
+    : `Naranjo 문항별 점수 (총 ${total}점)`;
+  return (
+    <ChecklistItems
+      detailsClassName="pair-naranjo"
+      listClassName="naranjo-item-list"
+      items={items}
+      summaryText={summaryText}
+    />
+  );
+};
+
+/** 쌍별 한국형·Naranjo 문항 목록을 함께 접어서 보여 준다. */
+export const PairChecklistLists: React.FC<{ pe: PairEval }> = ({ pe }) => (
+  <>
+    <KorItemList items={pe.korItems} unassessable={pe.kor.includes('평가불가') || pe.kor === '미평가'} />
+    <NaranjoItemList items={pe.naranjoItems} unassessable={pe.naranjo.includes('평가불가') || pe.naranjo === '미평가'} />
+  </>
+);

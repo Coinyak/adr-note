@@ -401,7 +401,13 @@ describe('clinicalInvariants P0 guardrails', () => {
     const concomitantCause = assessAiCausalityUpgrade(
       'Possible (가능함)',
       'Certain (확실함)',
-      { temporalOk: true, dechallengeImproved: true, concomCanExplain: true, nonDrugExplain: false },
+      {
+        temporalOk: true,
+        dechallengeImproved: true,
+        concomCanExplain: true,
+        nonDrugExplain: false,
+        rechallengeRecurred: true,
+      },
     );
     expect(concomitantCause.blocked).toBe(true);
     expect(concomitantCause.message).toContain('병용약으로 설명 가능');
@@ -416,9 +422,25 @@ describe('clinicalInvariants P0 guardrails', () => {
     const clearCertain = assessAiCausalityUpgrade(
       'Probable (상당히 확실함)',
       'Certain (확실함)',
-      { temporalOk: true, dechallengeImproved: true, concomCanExplain: false, nonDrugExplain: false },
+      {
+        temporalOk: true,
+        dechallengeImproved: true,
+        concomCanExplain: false,
+        nonDrugExplain: false,
+        rechallengeRecurred: true,
+      },
     );
     expect(clearCertain.blocked).toBe(false);
+
+    for (const rechallenge of [null, false, undefined] as const) {
+      const unconfirmedCertain = assessAiCausalityUpgrade(
+        'Probable (상당히 확실함)',
+        'Certain (확실함)',
+        { temporalOk: true, dechallengeImproved: true, concomCanExplain: false, nonDrugExplain: false, rechallengeRecurred: rechallenge },
+      );
+      expect(unconfirmedCertain.blocked).toBe(true);
+      expect(unconfirmedCertain.message).toContain('재투여 양성 또는 결정적 특이검사 미확인');
+    }
   });
 
   it('flags recovery and lab claims that the source does not support', () => {

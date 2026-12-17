@@ -18,14 +18,15 @@ import {
   computeCtcaeSummary,
   computeDataSufficiency,
   computeEmrLabelAdvice,
-  computeKorGrade,
-  computeNaranjoGrade,
   computeWhoGrade,
   effectiveTemporalOk,
+  formatKorSummary,
+  formatNaranjoSummary,
   resolveTemporalState,
 } from './causalityRules';
+export { formatKorSummary, formatNaranjoSummary, shortCtcaeLabel, shortNaranjoScore } from './causalityRules';
 export { extractWhoKey, formatCausalityScaleSummary, isInsufficientCausalityFacts, reconcileOpinionCausality, shortWhoLabel } from './evalChecklistOpinion';
-export { deriveClinicalFacts, deriveClinicalFactsForPair, deriveDechallengeImproved, deriveTemporalEvidence, hasExplicitRecoveryEvidence, hasNoLocalTreatmentRecord } from './temporalFacts';
+export { deriveClinicalFacts, deriveClinicalFactsForPair, deriveDechallengeImproved, deriveTemporalEvidence, hasExplicitRecoveryEvidence, hasNoLocalTreatmentRecord, selectPairScopedDetail } from './temporalFacts';
 export { extractClauseAncReading, hasObjectiveSevereEvidence, hasObjectiveSevereEvidenceForTerm, hasNarrativeSeriousOutcome, inferObjectiveCtcaeFromCase, buildDefaultCtcaeGrades, buildDefaultSaeItems, reconcileAdrSeverity, reconcileOpinionSeverity } from './severityInference';
 export type { AncBoundKind, AncReading } from './severityInference';
 
@@ -598,29 +599,6 @@ export function buildDynamicConditions(
     });
   }
   return out;
-}
-
-export function formatKorSummary(items: CausalityChecklistItem[]): string {
-  const total = items.reduce((sum, item) => sum + (item.score || 0), 0);
-  return `${total}점 (${computeKorGrade(total)})`;
-}
-
-export function formatNaranjoSummary(items: CausalityChecklistItem[]): string {
-  const total = items.reduce((sum, item) => sum + (item.score || 0), 0);
-  return `${total}점 (${computeNaranjoGrade(total)})`;
-}
-
-/** "CTCAE G3 · 중대성(SAE) 검토" → "G3" */
-export function shortCtcaeLabel(ctcaeText: string): string {
-  const m = (ctcaeText || '').match(/G([1-5])/i);
-  return m ? `G${m[1]}` : (ctcaeText || '').trim() || '미평가';
-}
-
-/** "4점 (Possible)" → "4점", "평가불가 (정보 부족)" → "평가불가" */
-export function shortNaranjoScore(naranjoText: string): string {
-  if ((naranjoText || '').includes('평가불가')) return '평가불가';
-  const m = (naranjoText || '').match(/(-?\d+)\s*점/);
-  return m ? `${m[1]}점` : (naranjoText || '미평가').trim();
 }
 
 /**

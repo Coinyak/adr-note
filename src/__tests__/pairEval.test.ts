@@ -152,14 +152,14 @@ describe('쌍별(의심약 × 이상반응) 인과성 계산', () => {
       id: drug, term, drug, who, kor: '', naranjo, ctcae, sae: '중대', outcome: '회복됨',
     });
     const results = await buildPairEvalsForCase(c, 'clinical', [
-      makePair('저혈당', 'insulin', 'Certain', '9점', 'G4'),
+      makePair('저혈당', 'insulin', 'Probable', '9점', 'G4'),
       makePair('횡문근융해', 'daptomycin', 'Probable', '5점', 'G3'),
       makePair('횡문근융해', 'atorvastatin', 'Probable', '5점', 'G3'),
       makePair('세로토닌 증후군', 'linezolid', 'Probable', '5점', 'G3'),
       makePair('세로토닌 증후군', 'escitalopram', 'Probable', '5점', 'G3'),
     ]);
     expect(results.map(({ term, drug, who, naranjo, ctcae }) => [term, drug, who, naranjo, ctcae])).toEqual([
-      ['저혈당', 'insulin', 'Certain', '9점', 'G4'],
+      ['저혈당', 'insulin', 'Probable', '9점', 'G4'],
       ['횡문근융해', 'daptomycin', 'Probable', '5점', 'G3'],
       ['횡문근융해', 'atorvastatin', 'Probable', '5점', 'G3'],
       ['세로토닌 증후군', 'linezolid', 'Probable', '5점', 'G3'],
@@ -205,9 +205,9 @@ describe('쌍별(의심약 × 이상반응) 인과성 계산', () => {
         id: 'ai_pair_0',
         term: 'ceftriaxone 과민반응',
         drug: 'ceftriaxone',
-        who: 'Certain (확실함)',
-        kor: '13점 (Certain)',
-        naranjo: '9점 (Definite)',
+        who: 'Probable (상당히 확실함)',
+        kor: '9점 (Probable)',
+        naranjo: '6점 (Probable)',
         ctcae: 'CTCAE G3 · 중대성(SAE) 검토',
         sae: '중대 (의학적으로 중요)',
         outcome: '회복됨',
@@ -226,11 +226,11 @@ describe('쌍별(의심약 × 이상반응) 인과성 계산', () => {
     ];
 
     const pairs = await buildPairEvalsForCase(c, 'clinical', prev);
-    expect(pairs[0].who).toBe('Certain (확실함)');
+    expect(pairs[0].who).toBe('Probable (상당히 확실함)');
     expect(pairs[1].who).toBe('Possible (가능함)');
-    expect(pairs[0].kor).toBe('13점 (Certain)');
+    expect(pairs[0].kor).toBe('9점 (Probable)');
     expect(pairs[1].kor).toBe('3점 (Possible)');
-    expect(pairs[0].naranjo).toBe('9점 (Definite)');
+    expect(pairs[0].naranjo).toBe('6점 (Probable)');
     expect(pairs[1].naranjo).toBe('2점 (Possible)');
   });
 
@@ -261,7 +261,7 @@ describe('쌍별(의심약 × 이상반응) 인과성 계산', () => {
     expect(result[0].gradeConflict).toContain('중단 후 호전 없음');
   });
 
-  test('중단 후 호전 여부가 미상이면 AI의 Certain 상향을 확정하지 않는다', async () => {
+  test('중단 후 호전 여부가 미상이면 AI의 Probable 상향을 확정하지 않는다', async () => {
     const c = {
       ...createBlankCase(),
       id: 'guard_unknown_recovery',
@@ -271,12 +271,12 @@ describe('쌍별(의심약 × 이상반응) 인과성 계산', () => {
     };
     const result = await buildPairEvalsForCase(c, 'clinical', [
       {
-        id: 'ai_certain',
+        id: 'ai_probable',
         term: '발진',
         drug: '합성약 A',
-        who: 'Certain (확실함)',
-        kor: '12점 (Certain)',
-        naranjo: '8점 (Definite)',
+        who: 'Probable (상당히 확실함)',
+        kor: '7점 (Probable)',
+        naranjo: '5점 (Probable)',
         ctcae: 'CTCAE G2 · 비중대',
         sae: '비중대',
         outcome: '모름',
@@ -324,8 +324,28 @@ describe('쌍별(의심약 × 이상반응) 인과성 계산', () => {
         outcome: '회복됨',
       },
     ]);
-    expect(certain[0].who).toBe('Certain (확실함)');
-    expect(certain[0].gradeConflict).toBeUndefined();
+    expect(certain[0].who).toContain('Possible');
+    expect(certain[0].gradeConflict).toContain('재투여 양성 또는 결정적 특이검사 미확인');
+
+    const rechallengeCase = {
+      ...c,
+      suspectRows: [{ ...c.suspectRows[0], rechallenge: '재투여함 - 이상사례 재발' }],
+    };
+    const confirmedCertain = await buildPairEvalsForCase(rechallengeCase, 'clinical', [
+      {
+        id: 'ai_certain_confirmed',
+        term: '발진',
+        drug: '합성약 A',
+        who: 'Certain (확실함)',
+        kor: '12점 (Certain)',
+        naranjo: '8점 (Definite)',
+        ctcae: 'CTCAE G2 · 비중대',
+        sae: '비중대',
+        outcome: '회복됨',
+      },
+    ]);
+    expect(confirmedCertain[0].who).toBe('Certain (확실함)');
+    expect(confirmedCertain[0].gradeConflict).toBeUndefined();
   });
 
   test('AI 쌍의 약물명이 등록된 의심약과 맞지 않으면 그 쌍은 규칙 계산값을 쓴다', async () => {
@@ -350,7 +370,7 @@ describe('쌍별(의심약 × 이상반응) 인과성 계산', () => {
     expect(pairs[0].naranjo).toBe(computed[0].naranjo);
   });
 
-  test('추가 확인 가능한 시간 공백(Conditional)이면 AI의 Possible 상향을 차단하고 점수는 보존한다', async () => {
+  test('추가 확인 가능한 시간 공백(Conditional)에서 AI Possible은 객관적 모순이 아니므로 점수와 함께 보존한다', async () => {
     const c = {
       ...createBlankCase(),
       id: 'guard_unassessable_obj',
@@ -371,9 +391,11 @@ describe('쌍별(의심약 × 이상반응) 인과성 계산', () => {
         outcome: '모름',
       },
     ]);
-    expect(result[0].who).toBe('Conditional (평가곤란)');
-    expect(result[0].naranjo).toBe('1점 (Possible)');
-    expect(result[0].source).toBe('rule');
+    expect(result[0].who).toBe('Possible (가능함)');
+    expect(result[0].kor).toBe('3점 (Possible)');
+    expect(result[0].naranjo).toBe('4점 (Possible)');
+    expect(result[0].source).toBe('ai');
+    expect(result[0].gradeConflict).toBeUndefined();
   });
 });
 

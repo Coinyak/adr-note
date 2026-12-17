@@ -1,4 +1,5 @@
 import type { AdrCase } from '../../types/adr';
+import { sanitizeAndScoreAiChecklist } from '../../domain/causalityScoring';
 import { reconcileOpinionCausality, shortNaranjoScore, shortWhoLabel } from '../../domain/evalChecklist';
 import type { OpinionCausalityConflict } from '../../domain/evalChecklistOpinion';
 import { drugNameMatches } from '../pairEvaluation';
@@ -37,9 +38,18 @@ export function applyReviewCausalityGuardrails(
             (drugNameMatches(pair.drug, item.drug) || drugNameMatches(item.drug, pair.drug)),
         );
         const aiPair = candidates.length === 1 ? candidates[0] : undefined;
-        if (aiPair?.naranjo && aiPair.naranjo !== '미평가' && shortNaranjoScore(aiPair.naranjo) !== shortNaranjoScore(pair.naranjo)) {
+        const sanitizedAiNaranjo = aiPair?.naranjoItems?.length
+          ? sanitizeAndScoreAiChecklist(
+              aiPair.naranjoItems,
+              'naranjo',
+              pair.naranjoItems?.filter((item) => item.locked),
+              pair.naranjoItems,
+            )?.summary
+          : undefined;
+        const aiNaranjo = sanitizedAiNaranjo || (aiPair?.naranjo !== '미평가' ? aiPair?.naranjo : '');
+        if (aiNaranjo && shortNaranjoScore(aiNaranjo) !== shortNaranjoScore(pair.naranjo)) {
           guardrailWarnings.add(
-            `${pair.drug} — ${pair.term}의 AI Naranjo(${shortNaranjoScore(aiPair.naranjo)})와 최종 평가표(${shortNaranjoScore(pair.naranjo)})가 다릅니다.`,
+            `${pair.drug} — ${pair.term}의 AI Naranjo(${shortNaranjoScore(aiNaranjo)})와 최종 평가표(${shortNaranjoScore(pair.naranjo)})가 다릅니다.`,
           );
         }
       }

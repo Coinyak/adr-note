@@ -72,18 +72,18 @@
 }
 .pair-eval-lbl { font-size: 10px; font-weight: 800; color: var(--ink-muted); }
 .pair-eval-cell b { font-size: 11.5px; color: var(--ink); overflow-wrap: anywhere; }
-.pair-naranjo { margin-top: 7px; }
-.pair-naranjo summary {
+.pair-naranjo, .pair-kor { margin-top: 7px; }
+.pair-naranjo summary, .pair-kor summary {
   cursor: pointer; font-size: 11px; font-weight: 700; color: var(--accent);
   padding: 3px 2px;
 }
-.naranjo-item-list { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; }
-.naranjo-item-list li {
+.naranjo-item-list, .kor-item-list { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; }
+.naranjo-item-list li, .kor-item-list li {
   display: grid; grid-template-columns: 20px minmax(0, 42%) 1fr 34px;
   align-items: start; gap: 5px; padding: 3px 0; border-bottom: 1px dashed var(--border);
   font-size: 11px;
 }
-.naranjo-item-list li:last-child { border-bottom: none; }
+.naranjo-item-list li:last-child, .kor-item-list li:last-child { border-bottom: none; }
 .naranjo-item-label { font-weight: 700; color: var(--ink); }
 .naranjo-item-note { color: var(--ink-muted); overflow-wrap: anywhere; }
 .naranjo-item-score { text-align: right; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
