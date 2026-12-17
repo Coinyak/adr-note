@@ -41,10 +41,10 @@ export function hasExplicitRecoveryEvidence(detail: string): boolean {
   if (!text) return false;
   const recoveryKeyword = /호전|회복|해소|소실|완화|정상화|subsided|resolved|improved|normalized/i;
   const negativeContext =
-    /미회복|미호전|회복되지|호전되지|해소되지|소실되지|완화되지|정상화되지|호전\s*없|회복\s*없|해소\s*없|회복실|(?:호전|회복|해소|소실|완화|정상화)\s*(?:안\s*됨|안됨|못\s*함|못함|없음|않음|되지\s*않)|여부|미상|불명|부족|미확인|확인되지|\d+\s*년\s*전|과거력|기왕력|오래전|not\s+resolved|not\s+improved|no\s+improvement|no\s+recovery|unresolved/i;
+    /미회복|미호전|회복되지|호전되지|해소되지|소실되지|완화되지|정상화되지|호전\s*없|회복\s*없|해소\s*없|(?:호전|회복|해소|소실|완화|정상화)\s*(?:안\s*됨|안됨|못\s*함|못함|없음|않음|되지\s*않)|여부|미상|불명|부족|미확인|확인되지|\d+\s*년\s*전|과거력|기왕력|오래전|not\s+resolved|not\s+improved|no\s+improvement|no\s+recovery|unresolved/i;
   return text
     .split(/[\n\r,;，。；]+|\.(?!\d)/)
-    .map((clause) => clause.trim())
+    .map((clause) => clause.replace(/회복실/g, '').trim())
     .filter(Boolean)
     .some((clause) => recoveryKeyword.test(clause) && !negativeContext.test(clause));
 }

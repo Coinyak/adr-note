@@ -1,5 +1,5 @@
 import type {
-  LiteratureItem,
+  CausalityChecklistItem, LiteratureItem,
   PolicyMode,
   ReportConfig,
   WritingSettings,
@@ -39,7 +39,7 @@ import { repullEmrSpans } from './emrRepull';
 import { collectMeddraDictionaryForRows } from './meddraVerificationSnapshot';
 import { attachFallbackEvidenceSpans } from './evidenceSpanFallback';
 import {
-  buildFactsFromRows,
+  applySinglePairSpecificTestLock, buildFactsFromRows,
   dropV1BlockedRows,
   extractJsonFromReply,
   hasRowOrSpanRecoveryEvidence,
@@ -69,7 +69,7 @@ export interface LongEmrPipelineInput {
   reviewInstruction?: string;
   skipLiterature?: boolean;
   evidence?: readonly LiteratureItem[];
-  facts?: ClinicalFactsPayload;
+  facts?: ClinicalFactsPayload; lockedKorItems?: readonly CausalityChecklistItem[];
   ruleEval?: PipelineRuleEval;
   repullQueries?: readonly string[];
   enableChunkMap?: boolean;
@@ -257,7 +257,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
 
   // Step B: 공식 문헌 선조회와 로컬 공식 규칙 계산을 병렬 실행한다(0 LLM 호출).
   const fallbackRule = buildFactsFromRows(rawEmr, rows, input.reportConfig, input.policy);
-  const facts = input.facts ?? fallbackRule.facts;
+  const facts = applySinglePairSpecificTestLock(input.facts ?? fallbackRule.facts, input.lockedKorItems, rows);
   const hasRecoveryEvidence = hasRowOrSpanRecoveryEvidence({
     adrRows: rows.adrRows, spans, annotations, curation: doc.curation,
   });

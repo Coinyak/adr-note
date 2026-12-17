@@ -426,7 +426,7 @@ async function decomposedReviewCall(
       reportConfig: opts.reportConfig,
       writingSettings: opts.writingSettings,
       caseRules: opts.caseRules,
-      policy: opts.policy,
+      policy: opts.policy, lockedKorItems: opts.working.evalSummary.korItems,
       doc: existingDoc,
       primaryDept: opts.working.dept,
       referenceDate: opts.working.dateSort,

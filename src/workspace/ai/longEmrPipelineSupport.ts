@@ -7,7 +7,7 @@ import {
   isPositiveRecoveryOutcome,
   isSinglePairCase,
 } from '../../domain/causalityScoring';
-import { normalizePairPart } from '../pairEvaluation';
+import { drugNameMatches, normalizePairPart, strengthsCompatible } from '../pairEvaluation';
 import { deriveClinicalFacts, hasExplicitRecoveryEvidence } from '../../domain/temporalFacts';
 import { parseChecklistItems } from '../../utils/adrResponseParser';
 import { evaluateFactsLocalFallback } from '../../domain/evalChecklist';
@@ -327,7 +327,24 @@ function mergeStepCPairs(
   for (const pair of aiPairs) {
     const key = stepCPairKey(pair);
     const previous = merged.get(key);
-    merged.set(key, previous ? { ...previous, ...pair } : { ...pair });
+    if (previous) {
+      merged.set(key, { ...previous, ...pair });
+      continue;
+    }
+    const termKey = normalizePairPart(pair.term);
+    const matches = previousPairs.filter((prev) =>
+      normalizePairPart(prev.term) === termKey
+      && strengthsCompatible(prev.drug, pair.drug)
+      && (drugNameMatches(prev.drug, pair.drug) || drugNameMatches(pair.drug, prev.drug)));
+    if (matches.length === 1) {
+      const targetKey = stepCPairKey(matches[0]);
+      const existing = merged.get(targetKey);
+      if (existing) {
+        merged.set(targetKey, { ...existing, ...pair, term: existing.term, drug: existing.drug });
+        continue;
+      }
+    }
+    merged.set(key, { ...pair });
   }
   return Array.from(merged.values());
 }
@@ -391,19 +408,29 @@ export function hasRowOrSpanRecoveryEvidence(input: {
       const lowered = text.toLowerCase();
       return terms.some((term) => lowered.includes(term.toLowerCase()));
     };
-    // 단일 이상반응의 주어 없는 경과 문장은 허용하되 다른 주어(예: 타 증상)가 명시된 절은 제외한다.
-    const hasOtherTopicSubject = (text: string): boolean => {
-      const match = text.match(
-        /(?:^|[\s,;])([가-힣A-Za-z][가-힣A-Za-z0-9]{0,12})\s*[은는]\s*[^.;\n]{0,30}(?:호전|회복|해소|소실|완화|정상화|subsided|resolved|improved|normalized)/i,
+    const genericSubject = /^(?:환자|보호자|증상|상태|경과|이상반응|투약|복용|약물|중단|감량|이후|현재|patient|symptom|symptoms|condition|reaction)$/i;
+    // 단일 이상반응의 주어 없는 경과 문장은 허용하되 다른 증상 주어(한·영문)가 붙은 절은 제외한다.
+    const hasOtherTopicSubject = (clause: string): boolean => {
+      const match = clause.match(
+        /(?:^|[\s,;])([가-힣A-Za-z][가-힣A-Za-z0-9]{0,12})\s*[은는이가]\s*[^.;\n]{0,30}(?:호전|회복|해소|소실|완화|정상화|subsided|resolved|improved|normalized)/i,
+      ) || clause.match(
+        /^([A-Za-z][A-Za-z0-9-]{1,20})\s+(?:was\s+|has\s+)?(?:subsided|resolved|improved|normalized)\b/i,
       );
-      if (!match) return false;
-      if (/^(?:환자|보호자|증상|상태|경과|이상반응|발현|발생|투약|복용|약물|중단|감량|이후|현재)$/.test(match[1])) {
-        return false;
-      }
-      return !mentionsTerm(match[1]);
+      if (!match || genericSubject.test(match[1]) || mentionsTerm(match[1])) return false;
+      return true;
     };
-    const hasRecoverySpan = (span: EmrSpan): boolean =>
-      !excludedByAnnotation(span) && hasExplicitRecoveryEvidence(span.rawExcerpt);
+    const showsTermRecovery = (span: EmrSpan): boolean => {
+      if (excludedByAnnotation(span)) return false;
+      return span.rawExcerpt
+        .split(/[\n\r,;，。；]+|\.(?!\d)/)
+        .map((clause) => clause.trim())
+        .filter(Boolean)
+        .some((clause) => {
+          if (!hasExplicitRecoveryEvidence(clause)) return false;
+          if (terms.length === 0 || mentionsTerm(clause)) return true;
+          return terms.length === 1 && !hasOtherTopicSubject(clause);
+        });
+    };
     const linkedIds = new Set<string>();
     for (const row of input.adrRows) {
       for (const ref of row.evidenceSpans ?? []) {
@@ -411,18 +438,14 @@ export function hasRowOrSpanRecoveryEvidence(input: {
         if (spanId) linkedIds.add(spanId);
       }
     }
-    if (linkedIds.size > 0 && input.spans.some((span) => linkedIds.has(span.spanId) && hasRecoverySpan(span))) {
+    if (linkedIds.size > 0 && input.spans.some((span) => linkedIds.has(span.spanId) && showsTermRecovery(span))) {
       return true;
     }
     const activeSpans = input.spans.filter((span) => {
       const pool = poolBySpan.get(span.spanId);
       return !pool || pool === 'active' || pool === 'flagged';
     });
-    return activeSpans.some((span) => {
-      if (!hasRecoverySpan(span)) return false;
-      if (terms.length === 0 || mentionsTerm(span.rawExcerpt)) return true;
-      return terms.length === 1 && !hasOtherTopicSubject(span.rawExcerpt);
-    });
+    return activeSpans.some(showsTermRecovery);
   }
   return input.fallbackText ? hasExplicitRecoveryEvidence(input.fallbackText) : false;
 }

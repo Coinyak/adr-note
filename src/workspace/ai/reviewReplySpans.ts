@@ -50,6 +50,7 @@ function findAiPair(
     normalizePairPart(pair.term) === termKey
     && (drugNameMatches(pair.drug, candidate.drug) || drugNameMatches(candidate.drug, pair.drug)));
   if (matchingBase.length !== 1) return undefined;
+  if (reviewPairKey(matchingBase[0].term, matchingBase[0].drug) !== key) return undefined;
   if (!strengthsCompatible(base.drug, candidate.drug)) return undefined;
   return candidate;
 }
@@ -101,11 +102,17 @@ function buildReviewPairs(
     }
   }
   const aiPairs = output.aiPairs ?? [];
-  const merged = basePairs.map((pair) => mergeAiCausality(pair, findAiPair(pair, aiPairs, basePairs)));
+  const usedAi = new Set<StepCAiPair>();
+  const merged = basePairs.map((pair) => {
+    const ai = findAiPair(pair, aiPairs, basePairs);
+    if (ai) usedAi.add(ai);
+    return mergeAiCausality(pair, ai);
+  });
   const matchesBasePair = (ai: StepCAiPair): number => {
     const termKey = normalizePairPart(ai.term);
     return basePairs.filter((pair) =>
       normalizePairPart(pair.term) === termKey
+      && strengthsCompatible(pair.drug, ai.drug)
       && (drugNameMatches(pair.drug, ai.drug) || drugNameMatches(ai.drug, pair.drug))).length;
   };
   const seen = new Set(merged.map((pair) => reviewPairKey(pair.term, pair.drug)));
@@ -113,8 +120,8 @@ function buildReviewPairs(
     const term = ai.term.trim();
     const drug = ai.drug.trim();
     if (!term || !drug || !survivingTerms.has(term)) continue;
-    // 기존 쌍에 이미 대응하거나 여러 쌍에 모호하게 대응하는 AI 쌍은 별도 쌍으로 중복 추가하지 않는다.
-    if (matchesBasePair(ai) > 0) continue;
+    // 이미 병합됐거나 여러 기존 쌍에 모호하게 대응하는 AI 쌍만 중복 추가에서 제외한다.
+    if (usedAi.has(ai) || matchesBasePair(ai) > 1) continue;
     const drugMatches = survivingDrugs.length === 0
       || survivingDrugs.some((item) => item === drug || drugNameMatches(item, drug) || drugNameMatches(drug, item));
     if (!drugMatches) continue;

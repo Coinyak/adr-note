@@ -3,8 +3,10 @@ import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import { parseAdrUpdateResponse } from '../domain/adrUpdate';
 import { hasChecklistSelfContradiction, isPositiveRecoveryOutcome, sanitizeAndScoreAiChecklist } from '../domain/causalityScoring';
 import { hasExplicitRecoveryEvidence } from '../domain/evalChecklist';
+import { indexEmrLocal } from '../domain/emrIndex/index';
 import type { AdrCase, AdrRow, CausalityChecklistItem, LlmConfig, PairEval, SuspectRow } from '../types/adr';
 import type { EmrCurationState, EmrSpan, EmrSpanAnnotation } from '../types/emrIndex';
+import { runLongEmrPipeline } from '../workspace/ai/longEmrPipeline';
 import { hasRowOrSpanRecoveryEvidence, parseStepCReply } from '../workspace/ai/longEmrPipelineSupport';
 import { callReviewAi } from '../workspace/ai/reviewAiCall';
 import { buildParsedReview } from '../workspace/ai/reviewReplySpans';
@@ -284,6 +286,40 @@ describe('PR #130 신규 소견 — 4. 축약 약명 AI 쌍 1:1 매칭', () => {
     expect(strengthsCompatible('합성약 A 50mg', '합성약 A 100mg')).toBe(false);
     expect(strengthsCompatible('합성약 A 50mg', '합성약 A')).toBe(true);
   });
+
+  test('유일 매칭 쌍이 현재 base와 다르면 축약 AI 쌍을 다른 약물 쌍으로 복사하지 않는다', () => {
+    const parsed = buildParsedReview(outputWith(
+      ['합성약 A', '합성약 B'],
+      [{ term: '발진', drug: '합성약 A', korItems: [item] }],
+    ));
+    expect(parsed?.ok).toBe(true);
+    if (!parsed?.ok) return;
+    const pairs = parsed.data.causality?.pairs ?? [];
+    const a = pairs.find((pair) => pair.drug === '합성약 A');
+    const b = pairs.find((pair) => pair.drug === '합성약 B');
+    expect(a?.korItems).toHaveLength(1);
+    expect(a?.who).toBe('Probable (상당히 확실함)');
+    expect(b?.korItems).toBeUndefined();
+    expect(b?.who).not.toBe('Probable (상당히 확실함)');
+  });
+
+  test('병합되지 않은 유효 AI 쌍은 별도 쌍으로 보존하고 모호한 축약 쌍은 추가하지 않는다', () => {
+    const parsed = buildParsedReview(outputWith(
+      ['합성약 A', '합성약 B'],
+      [
+        { term: '발진', drug: '합성약 A (성분명)', korItems: [item] },
+        { term: '발진', drug: '합성약 B', korItems: [item] },
+      ],
+    ));
+    expect(parsed?.ok).toBe(true);
+    if (!parsed?.ok) return;
+    const pairs = parsed.data.causality?.pairs ?? [];
+    expect(pairs).toHaveLength(3);
+    const preserved = pairs.find((pair) => pair.drug === '합성약 A (성분명)');
+    expect(preserved?.who).toBe('Probable (상당히 확실함)');
+    expect(preserved?.korItems).toHaveLength(1);
+    expect(pairs.find((pair) => pair.drug === '합성약 B')?.korItems).toHaveLength(1);
+  });
 });
 
 describe('PR #130 신규 소견 — 5. 상대 날짜 회복 기록 보존', () => {
@@ -334,6 +370,28 @@ describe('PR #130 신규 소견 — 6. Step C 부분 수리 응답 병합', () =
     expect(merged.aiPairs[1].korItems).toHaveLength(8);
     expect(merged.aiPairs[2]).toMatchObject({ term: '두통', drug: '합성약 C', who: 'Possible (가능함)' });
     expect(parseStepCReply(reply).aiPairs).toHaveLength(2);
+  });
+
+  test('부분 수리 응답의 축약 약명은 이전의 유일 일치 쌍에 병합한다', () => {
+    const previousPairs = [{
+      term: '발진', drug: '합성약 A 10mg', who: 'Probable (상당히 확실함)',
+      kor: '9점 (Probable)', korItems: korChecklist(),
+    }];
+    const reply = JSON.stringify({
+      opinion: '수리 의견',
+      causality: { who: 'Possible (가능함)', pairs: [{ term: '발진', drug: '합성약 A', who: 'Possible (가능함)' }] },
+    });
+    const merged = parseStepCReply(reply, previousPairs);
+    expect(merged.aiPairs).toHaveLength(1);
+    expect(merged.aiPairs[0]).toMatchObject({
+      term: '발진', drug: '합성약 A 10mg', who: 'Possible (가능함)', kor: '9점 (Probable)',
+    });
+    expect(merged.aiPairs[0].korItems).toHaveLength(8);
+    const ambiguous = parseStepCReply(reply, [
+      previousPairs[0],
+      { ...previousPairs[0], drug: '합성약 A 100mg' },
+    ]);
+    expect(ambiguous.aiPairs).toHaveLength(3);
   });
 });
 
@@ -397,5 +455,55 @@ describe('PR #130 신규 소견 — 7. 별도 활성/플래그 회복 스팬 확
       curation: [curation('S1', 'active'), curation('S2', 'active')],
     });
     expect(matchedOther).toBe(true);
+  });
+
+  test('절 단위 회복 주어를 대조해 타 증상·영문 주어를 차단하고 회복실 내 소실은 허용한다', () => {
+    const evidence = (text: string) => hasRowOrSpanRecoveryEvidence({
+      adrRows: [linkedRow()],
+      spans: [onset, span('S2', text)],
+      annotations: [annotation('S1'), annotation('S2')],
+      curation: [curation('S1', 'active'), curation('S2', 'active')],
+    });
+    expect(evidence('발진 지속, 구역은 회복됨')).toBe(false);
+    expect(evidence('구역이 호전됨')).toBe(false);
+    expect(evidence('Nausea resolved')).toBe(false);
+    expect(evidence('발진 호전됨')).toBe(true);
+    expect(evidence('중단 후 호전됨')).toBe(true);
+    expect(hasExplicitRecoveryEvidence('회복실에서 발진이 소실됨')).toBe(true);
+    expect(hasExplicitRecoveryEvidence('수술 후 회복실 경유')).toBe(false);
+  });
+});
+
+describe('PR #130 마감 소견 — 장문 V5 특이검사 잠금 전달', () => {
+  test('장문 파이프라인 V5에도 단일 쌍 사례 8번 잠금을 전달한다', async () => {
+    const raw = '2026-07-01 합성약 A 10mg 투여 시작. 2026-07-02 발진이 발생하였고 투여 중단 후 호전되었다.';
+    const doc = indexEmrLocal(raw, 'synth_long_v5_lock', { referenceDate: '2026-12-16' });
+    const evidenceSpan = doc.spans[0];
+    const quote = evidenceSpan.rawExcerpt.trim().slice(0, 8);
+    const rows = {
+      adrRows: [adrRow({ term: '발진', startDate: '2026-07-02', outcome: '회복중', sae: '비중대', evidenceSpans: [{ spanId: evidenceSpan.spanId, quote }] })],
+      suspectRows: [suspectRow({ drug: '합성약 A 10mg', startDate: '2026-07-01', action: '투여중지', rechallenge: '재투여하지 않음', evidenceSpans: [{ spanId: evidenceSpan.spanId, quote }] })],
+      concomRows: [],
+    };
+    const run = (lockedKorItems?: CausalityChecklistItem[]) => runLongEmrPipeline({
+      rawEmr: raw, caseId: 'synth_long_v5_lock', reportConfig: DEFAULT_REPORT_CONFIG, doc,
+      facts: {
+        temporalOk: true, temporalState: 'plausible_dated', dechallengeImproved: true,
+        priorExposureAdr: null, concomCanExplain: null, nonDrugExplain: null, labelStatus: 'unknown',
+        rechallengeRecurred: null, specificTestPositive: null, placeboRecurred: null,
+        toxicLevelDetected: null, doseDependent: null, objectiveEvidence: false, delayedAfterStop: false,
+        firstDoseIrr: false, ctcaeGrade: 0, saeHospitalization: false, saeMedicallyImportant: false,
+      },
+      ruleEval: { who: 'Conditional (평가곤란)' },
+      lockedKorItems,
+      callAi: async (_prompt, meta) => meta.stage === 'extract'
+        ? JSON.stringify(rows)
+        : JSON.stringify({ opinion: '발진은 투여 중단 후 호전되었으며 Certain으로 판단합니다.', causality: { who: 'Certain (확실함)' } }),
+    });
+    const certainMissing = (output: Awaited<ReturnType<typeof runLongEmrPipeline>>) =>
+      output.violations.filter((item) => item.code === 'V5' && item.message.includes('특이검사가 확인되지 않았는데 Certain입니다'));
+    const lock = korChecklist({ 8: { state: 'ok', score: 3, note: '사례 요약 잠금', locked: true } });
+    expect(certainMissing(await run(lock))).toHaveLength(0);
+    expect(certainMissing(await run()).length).toBeGreaterThan(0);
   });
 });
