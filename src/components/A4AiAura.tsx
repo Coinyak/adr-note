@@ -27,12 +27,12 @@ interface AuraBox {
   rect: AuraRect;
 }
 
-const AURA_PAD = 44;
+const AURA_PAD = 128;
 const FALLBACK_BOX: AuraBox = {
   left: 0,
   top: 0,
-  width: 688,
-  height: 408,
+  width: 856,
+  height: 576,
   rect: { x: AURA_PAD, y: AURA_PAD, w: 600, h: 320 },
 };
 
@@ -52,7 +52,9 @@ function measureAuraBox(pane: HTMLElement | null, sheet: HTMLElement | null): Au
 
   const boxLeft = Math.max(0, sheetLeft - AURA_PAD);
   const boxTop = Math.max(0, clampedTop - AURA_PAD);
-  const rightPad = AURA_PAD;
+  const sheetRight = sheetLeft + sheetRect.width;
+  const availableRight = Math.max(0, pane.clientWidth + pane.scrollLeft - sheetRight);
+  const rightPad = Math.min(AURA_PAD, Math.max(0, pane.clientWidth), availableRight);
   const bottomPad = AURA_PAD;
   const boxWidth = Math.max(120, sheetLeft - boxLeft + sheetRect.width + rightPad);
   const boxHeight = Math.max(220, clampedTop - boxTop + visHeight + bottomPad);

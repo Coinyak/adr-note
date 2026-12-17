@@ -32,11 +32,13 @@ export const A4WorkStatus: React.FC<{ status: A4WorkStatusValue; auraActive: boo
     <div className={`a4-work-status${auraActive ? ' is-aura-active' : ''}`} role="status" aria-live="polite">
       <span className="a4-work-dot" aria-hidden="true" />
       <strong>{WORK_STATUS_LABELS[status.activity]}</strong>
+      <span className="a4-work-waiting">응답 대기 중...</span>
       <span className="a4-work-elapsed">{formatElapsed(elapsed)}</span>
       {(status.model || effort) && (
         <span className="a4-work-model">{[status.model?.trim(), effort].filter(Boolean).join(' · ')}</span>
       )}
       {status.message && <span className="a4-work-message">{status.message}</span>}
+      <span className="a4-work-shimmer" aria-hidden="true" />
     </div>
   );
 };

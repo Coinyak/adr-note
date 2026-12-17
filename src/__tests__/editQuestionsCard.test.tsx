@@ -269,16 +269,95 @@ test('dock waits for a multi selection to be saved and then offers the next acti
 
 test('dock can return to the previous question', () => {
   const previous = vi.fn();
-  render(<EditQuestionsCard dock items={[question]} editBusy={false} onAnswerEditQuestion={vi.fn()} onPrevious={previous} />);
-  fireEvent.click(screen.getByRole('button', { name: '이전' }));
+  render(
+    <EditQuestionsCard
+      dock
+      items={[question]}
+      progress={{ current: 2, total: 2 }}
+      questionNav={{ canPrevious: true, canNext: false, onPrevious: previous, onNext: vi.fn() }}
+      editBusy={false}
+      onAnswerEditQuestion={vi.fn()}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: '‹ 이전' }));
   expect(previous).toHaveBeenCalledOnce();
 });
 
 test('dock keeps the previous action beside the preview actions', () => {
   const item = { ...question, status: 'answered' as const, resolved: true, selectedOption: '선택' };
-  render(<EditQuestionsCard dock items={[item]} editBusy={false} onAnswerEditQuestion={vi.fn()} onPrevious={vi.fn()} onApplyAnswer={vi.fn(() => true)} onNext={vi.fn()} />);
-  expect(screen.getByRole('button', { name: '이전' })).toBeInTheDocument();
+  render(
+    <EditQuestionsCard
+      dock
+      items={[item]}
+      progress={{ current: 2, total: 2 }}
+      questionNav={{ canPrevious: true, canNext: false, onPrevious: vi.fn(), onNext: vi.fn() }}
+      editBusy={false}
+      onAnswerEditQuestion={vi.fn()}
+      onApplyAnswer={vi.fn(() => true)}
+      onNext={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole('button', { name: '‹ 이전' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: '적용 후 다음' })).toBeInTheDocument();
+});
+
+test('dock shows previous and next question buttons before answering and disables boundaries', () => {
+  const nav = { canPrevious: false, canNext: true, onPrevious: vi.fn(), onNext: vi.fn() };
+  const { rerender } = render(
+    <EditQuestionsCard
+      dock
+      items={[question]}
+      progress={{ current: 1, total: 2 }}
+      questionNav={nav}
+      editBusy={false}
+      onAnswerEditQuestion={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole('button', { name: '‹ 이전' })).toBeDisabled();
+  const nextButton = screen.getByRole('button', { name: '다음 ›' });
+  expect(nextButton).toBeEnabled();
+  fireEvent.click(nextButton);
+  expect(nav.onNext).toHaveBeenCalledOnce();
+  expect(nav.onPrevious).not.toHaveBeenCalled();
+
+  const answered = { ...question, status: 'answered' as const, resolved: true, selectedOption: '선택' };
+  rerender(
+    <EditQuestionsCard
+      dock
+      items={[answered]}
+      progress={{ current: 2, total: 2 }}
+      questionNav={{ ...nav, canPrevious: true, canNext: false }}
+      editBusy={false}
+      onAnswerEditQuestion={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole('button', { name: '‹ 이전' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: '다음 ›' })).toBeDisabled();
+});
+
+test('question and option text highlight drug names blue and adverse events red without legends', () => {
+  const item: EditQuestionItem = {
+    id: 'q-hl',
+    question: '합성약 A 투여 후 발진이 발생했나요?',
+    options: [{ label: '합성약 A와 발진 모두', value: 'both' }],
+  };
+  const { container } = render(
+    <EditQuestionsCard
+      items={[item]}
+      editBusy={false}
+      onAnswerEditQuestion={vi.fn()}
+      highlightTerms={{ drugs: ['합성약 A'], adrs: ['발진'] }}
+    />,
+  );
+  const questionDrug = container.querySelector('.eq-q .eq-term-drug');
+  const questionAdr = container.querySelector('.eq-q .eq-term-adr');
+  expect(questionDrug).toHaveTextContent('합성약 A');
+  expect(questionAdr).toHaveTextContent('발진');
+  const optionDrug = container.querySelector('.eq-opt-btn .eq-term-drug');
+  const optionAdr = container.querySelector('.eq-opt-btn .eq-term-adr');
+  expect(optionDrug).toHaveTextContent('합성약 A');
+  expect(optionAdr).toHaveTextContent('발진');
+  expect(container.textContent).not.toMatch(/●\s*(약물|이상반응|경과·조치)/);
 });
 
 test('non-dock cards keep the full list and the inline apply button', () => {

@@ -1458,7 +1458,7 @@ test('화면 · UI/UX 설정 탭에서 AI 작동 효과와 강도를 선택하�
 
     await waitFor(() => {
       const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
-      expect(saved.uiSettings).toEqual({ aiAuraStyle: 'shards', aiAuraIntensity: 'vivid' });
+      expect(saved.uiSettings).toEqual({ aiAuraStyle: 'shards', aiAuraIntensity: 'vivid', originTransition: 'deck' });
       expect(saved.theme).toBe('clean');
     });
   });

@@ -42,8 +42,8 @@
 .a4-work-status.is-aura-active .a4-work-dot {
   width: 8px;
   height: 8px;
-  background: rgba(22, 24, 31, 0.5);
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.72);
+  background: #4f46e5;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.92), 0 0 0 4px rgba(99, 102, 241, 0.18);
   animation: a4-work-pulse 1.4s ease-in-out infinite;
 }
 
@@ -52,7 +52,8 @@
     transition: none;
   }
 
-  .a4-work-status.is-aura-active .a4-work-dot {
+  .a4-work-status.is-aura-active .a4-work-dot,
+  .a4-work-status.is-aura-active .a4-work-dot::after {
     animation: none;
   }
 }

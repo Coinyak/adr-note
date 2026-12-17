@@ -685,16 +685,24 @@ describe('useAppSettings', () => {
     });
     const { result, unmount } = rendered;
 
-    expect(result.current.uiSettings).toEqual({ aiAuraStyle: 'mist', aiAuraIntensity: 'subtle' });
+    expect(result.current.uiSettings).toEqual({
+      aiAuraStyle: 'mist',
+      aiAuraIntensity: 'subtle',
+      originTransition: 'deck',
+    });
     expect(result.current.theme).toBe('clean');
 
     act(() => {
-      result.current.updateUiSettings({ aiAuraStyle: 'shards', aiAuraIntensity: 'vivid' });
+      result.current.updateUiSettings({
+        aiAuraStyle: 'shards',
+        aiAuraIntensity: 'vivid',
+        originTransition: 'peel',
+      });
       result.current.setTheme('sage');
     });
 
     expect(saveSettings).toHaveBeenLastCalledWith(expect.objectContaining({
-      uiSettings: { aiAuraStyle: 'shards', aiAuraIntensity: 'vivid' },
+      uiSettings: { aiAuraStyle: 'shards', aiAuraIntensity: 'vivid', originTransition: 'peel' },
       theme: 'clean',
     }));
     unmount();
@@ -720,7 +728,7 @@ describe('useAppSettings', () => {
           savedSettings: syntheticSettings({
             onboardingDone: true,
             policy: 'clinical',
-            uiSettings: { aiAuraStyle: 'wave', aiAuraIntensity: 'vivid' },
+            uiSettings: { aiAuraStyle: 'wave', aiAuraIntensity: 'vivid' } as unknown as PersistedSettings['uiSettings'],
             theme: 'warm',
           }),
         },
@@ -737,6 +745,7 @@ describe('useAppSettings', () => {
     expect(reloaded.result.current.uiSettings).toEqual({
       aiAuraStyle: 'wave',
       aiAuraIntensity: 'vivid',
+      originTransition: 'deck',
     });
     expect(reloaded.result.current.theme).toBe('clean');
     expect(document.documentElement.getAttribute('data-theme')).toBe('clean');

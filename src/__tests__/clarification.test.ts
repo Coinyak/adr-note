@@ -21,6 +21,29 @@ it('keeps resolved unknown and not-applicable questions pinned for review', () =
  expect(clarificationQueue(resolved, first.ids, 'a').active?.id).toBe('a');
  expect(clarificationQueue(resolved, first.ids, 'b').active?.id).toBe('b');
 });
+it('pins queued unanswered questions so previous and next navigation does not wait for answers', () => {
+ const items: EditQuestionItem[] = ['a', 'b', 'c'].map(id => ({ id, question: id, options: [], status: 'open' }));
+ const first = clarificationQueue(items, [], null);
+ const third = clarificationQueue(items, first.ids, 'c');
+ expect(third.active?.id).toBe('c');
+ expect(third.progress).toEqual({ current: 3, total: 3 });
+ expect(clarificationQueue(items, first.ids, 'b').active?.id).toBe('b');
+});
+it('excludes deferred questions from dock totals and previous/next navigation', () => {
+ const items: EditQuestionItem[] = ['a', 'b', 'c'].map(id => ({ id, question: id, options: [], status: 'open' }));
+ const first = clarificationQueue(items, [], null);
+ expect(first.ids).toEqual(['a', 'b', 'c']);
+ const deferred = [{ ...items[0], status: 'deferred' as const, resolved: false }, ...items.slice(1)];
+ const next = clarificationQueue(deferred, first.ids, 'a');
+ expect(next.ids).toEqual(['b', 'c']);
+ expect(next.active?.id).toBe('b');
+ expect(next.progress).toEqual({ current: 1, total: 2 });
+ expect(clarificationQueue(deferred, [], null).ids).toEqual(['b', 'c']);
+ expect(clarificationQueue([{ ...items[0], status: 'reopened' as const }, ...items.slice(1)], [], null).ids).toEqual(['a', 'b', 'c']);
+ const answered = clarificationQueue([{ ...items[0], status: 'answered' as const, resolved: true }, ...items.slice(1)], ['a'], null);
+ expect(answered.ids).toEqual(['a', 'b', 'c']);
+ expect(answered.progress).toEqual({ current: 2, total: 3 });
+});
 describe('clarification domain', () => {
  it('distinguishes absent, empty, invalid and partial questions while retaining the report', () => {
   for (const [value, status] of [[{}, 'omitted'], [{ questions: [] }, 'explicit_empty'], [{ questions: null }, 'invalid'], [{ questions: ['질문', null], title: '보고서' }, 'partial']] as const) {
