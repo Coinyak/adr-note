@@ -5,6 +5,9 @@
 
 ## [Unreleased]
 
+## [0.1.33] - 2026-12-17
+
+- 릴리스: `0.1.33`로 앱/인스톨러 버전을 올리고 PR #130(LLM 문항별 체크리스트 인과성 평가·결정론 배점·안전 울타리·조용한 UX)을 반영한 `personal-v0.1.33` Windows 배포를 준비했습니다.
 - 추가·수정(인과성 평가 전환 — LLM 문항별 체크리스트 + 결정론 배점·안전 울타리 + 조용한 UX):
   - PR #129의 단일 병용약 단독설명 축과 `interactionContribution` 3상태 축은 PD 상가 상호작용(한국형 4번 +2 vs Naranjo Q5 -1)을 표현하지 못하고 정규식·매직 스트링 부채를 늘리므로 닫고, LLM이 원문·문헌 문맥으로 한국형 v2.0 8문항·Naranjo 10문항(`korItems`·`naranjoItems`)과 문항별 1줄 사유를 채우며 결정론 코드(`src/domain/causalityScoring.ts`)는 공식 배점 화이트리스트 스냅·공식 척도 재합산·`locked` 문항 단위 병합으로 경량 모델의 비공식 점수·산술 오류·누락 문항을 보정합니다.
   - V1·V3·V6와 Rust 오프라인 규칙 SSOT(`causality.rs`·`causality_temporal.rs`)는 그대로 두고, AI 등급 가드는 객관적 모순 5종(재투여/특이검사 없는 `Certain`, 시간 역전, 기록 부재, 중단 후 호전 없음·단독 대체원인, AI 자기모순)만 하드 차단합니다. V5는 규칙 자기검증을 유지하고 AI 판정은 `missing_supplementable`/`plausible_window_only`의 `Possible`과 대체원인 미상을 error 대신 비교 카드·경고로 전달합니다.
