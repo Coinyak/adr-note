@@ -35,7 +35,7 @@ export const ApplySummaryCard: React.FC<{
                 <div className="review-aux-body">
                   <div style={{ display: 'grid', gap: 4, color: 'var(--ink-soft)' }}>
                     {applyStatusSummary.sentenceFixes.total > 0 && (
-                      <div>문장 첨삭: 반영 {applyStatusSummary.sentenceFixes.applied}/{applyStatusSummary.sentenceFixes.total} · 대기 {applyStatusSummary.sentenceFixes.pending}</div>
+                      <div>문장 교정: 반영 {applyStatusSummary.sentenceFixes.applied}/{applyStatusSummary.sentenceFixes.total} · 대기 {applyStatusSummary.sentenceFixes.pending}</div>
                     )}
                     {applyStatusSummary.tableProposals.total > 0 && (
                       <div>표 구조화: 반영 {applyStatusSummary.tableProposals.applied}/{applyStatusSummary.tableProposals.total} · 대기 {applyStatusSummary.tableProposals.pending}</div>
@@ -63,7 +63,7 @@ export const ApplySummaryCard: React.FC<{
                             className="btn-xs"
                             disabled={!onRestoreCheckpoint}
                             onClick={() => onRestoreCheckpoint?.(checkpoint.id)}
-                            aria-label={`첨삭 복원 지점 ${checkpoint.label}로 되돌리기`}
+                            aria-label={`교정 복원 지점 ${checkpoint.label}로 되돌리기`}
                           >
                             되돌리기
                           </button>

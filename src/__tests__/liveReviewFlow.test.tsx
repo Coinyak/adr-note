@@ -62,7 +62,7 @@ test('취소 또는 실패 시 상세 로그가 자동으로 펼쳐지고 사용
 test('기본 카드는 스크롤 없이 최신 활동만 2줄로 보여주고 클릭하면 상세 로그와 링크를 펼친다', () => {
   const baseProps = {
     activityStartedAt: Date.now(),
-    label: '첨삭 중…',
+    label: '교정 중…',
     latestMessage: undefined,
     errorMessage: undefined,
     contextKey: 'thread_latest_only',
@@ -112,7 +112,7 @@ test('기본 카드는 스크롤 없이 최신 활동만 2줄로 보여주고 �
   );
 
   const region = screen.getByRole('region', { name: '최근 리뷰 흐름' });
-  expect(region).toHaveTextContent('AI 첨삭 완료');
+  expect(region).toHaveTextContent('AI 교정 완료');
   expect(region).toHaveTextContent('표현을 점검하는 중');
   expect(region).not.toHaveTextContent('작업을 완료했습니다.');
   expect(region.querySelectorAll('ol, li')).toHaveLength(0);

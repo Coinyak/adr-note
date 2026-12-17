@@ -7,7 +7,9 @@ test('write, preview and apply one suggestion; review preserves both versions', 
   await page.getByTestId('home-new-doc').click();
   const editor = page.locator('[data-asec="detail"] .a4-editor[contenteditable="true"]');
   await editor.fill(original);
-  await page.getByRole('button', { name: '첨삭으로 →', exact: true }).click();
+  await page.getByRole('button', { name: '② 리뷰', exact: true }).click();
+  await page.getByRole('tab', { name: /교정/ }).click();
+  await page.getByRole('button', { name: '교정 실행', exact: true }).click();
   const inline = page.getByTestId('ruby-inline-editor');
   await expect(inline.getByRole('button', { name: '추적 보고 적용' })).toBeVisible();
   await expect(editor).toHaveText(original);
@@ -21,9 +23,9 @@ test('write, preview and apply one suggestion; review preserves both versions', 
   await expect(editor).toHaveText(corrected);
   await page.getByRole('button', { name: '① 쓰기', exact: true }).click();
   await expect(editor).toHaveText(original);
-  await page.getByRole('button', { name: '② 첨삭', exact: true }).click();
+  await page.getByRole('button', { name: '② 리뷰', exact: true }).click();
   await expect(editor).toHaveText(corrected);
-  await page.getByRole('button', { name: '③ 리뷰', exact: true }).click();
+  await page.getByRole('button', { name: '다시 리뷰', exact: true }).click();
   await expect(page.getByRole('button', { name: '다시 리뷰', exact: true })).toBeEnabled();
   await expect(editor).toHaveText(corrected);
   await page.getByRole('button', { name: '① 쓰기', exact: true }).click();
@@ -82,14 +84,13 @@ test('920×680 keeps the review CTA and chat column inside the viewport', async 
   await page.setViewportSize({ width: 920, height: 680 });
   const unexpected = await prepare(page);
   await page.getByTestId('home-new-doc').click();
-  await page.getByRole('button', { name: '② 첨삭', exact: true }).click();
-  const reviewCta = page.getByRole('button', { name: '리뷰로 →', exact: true });
+  const reviewCta = page.locator('.workspace-toolbar .step-cta-group').getByRole('button', { name: '리뷰 →', exact: true });
   await expect(reviewCta).toBeVisible();
   await insideViewport(reviewCta);
   await insideViewport(page.locator('#chatPane'));
   const scope = page.getByRole('group', { name: '채팅 실행 모드' });
   expect(await scope.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-  await insideViewport(scope.getByRole('button', { name: '리뷰까지 한 번에' }));
+  await insideViewport(scope.getByRole('button', { name: '리뷰', exact: true }));
   await insideViewport(page.locator('#rightPane'));
   await page.screenshot({ path: info.outputPath('workspace-920x680.png') });
   expect(unexpected).toEqual([]);
@@ -150,7 +151,7 @@ test('chat proposal cards keep their target and undo the applied edit', async ({
   const original = '합성 기록: 추적보고 및 확인후 평가안됨.';
   const afterFirst = '합성 기록: 추적 보고 및 확인후 평가안됨.';
   await editor.fill(original);
-  await page.getByRole('button', { name: '첨삭까지', exact: true }).click();
+  await page.getByRole('button', { name: '교정', exact: true }).click();
   await page.locator('#chatInput').fill('합성 첨삭 제안 만들어줘.');
   await page.getByRole('button', { name: '보내기' }).click();
   const cards = page.getByRole('region', { name: '생성된 제안 카드' });
@@ -159,7 +160,7 @@ test('chat proposal cards keep their target and undo the applied edit', async ({
   await page.screenshot({ path: info.outputPath('chat-proposal-preview.png') });
   await applyFirst.click();
   await expect(applyFirst).toBeDisabled();
-  await page.getByRole('button', { name: '② 첨삭', exact: true }).click();
+  await page.getByRole('button', { name: '② 리뷰', exact: true }).click();
   await expect(editor).toHaveText(afterFirst);
   await page.screenshot({ path: info.outputPath('chat-proposal-applied.png') });
   await page.locator('#chatInput').fill('두 번째 것만 적용해줘.');
@@ -267,7 +268,7 @@ test('linked writing note stays usable in a narrow workspace and survives step c
   await expect(mention).toHaveAttribute('aria-current', 'location');
   await expect(editor).toHaveText(source);
   await page.screenshot({ path: info.outputPath('linked-note-narrow.png') });
-  await page.getByRole('button', { name: '② 첨삭', exact: true }).click();
+  await page.getByRole('button', { name: '② 리뷰', exact: true }).click();
   await expect(notes).toHaveCount(0);
   await page.getByRole('button', { name: '① 쓰기', exact: true }).click();
   await expect(page.getByRole('textbox', { name: '메모 1' })).toHaveValue('좁은 화면에서도 보이는 긴 합성 메모입니다. 연결된 구절과 내용을 확인합니다.');
@@ -307,61 +308,45 @@ test('review confirmation keeps judgment requests open and runs one read-only ev
     return saved?.editQuestionItems?.find((q: { question: string }) => q.question.includes(text))?.status ?? null;
   }, needle);
 
-  const reviewButton = page.getByRole('button', { name: '다시 리뷰', exact: true });
-  await expect(reviewButton).toBeEnabled();
-  await reviewButton.click();
-  let dialog = page.getByRole('dialog', { name: '리뷰 전 확인' });
-  await expect(dialog).toBeVisible();
+  // 질문 팝업 없이 리뷰 탭의 질문 카드에서 바로 답한다.
+  const rightPane = page.locator('#rightPane');
+  await rightPane.getByRole('button', { name: /확인 질문 2건.*펼치기/ }).click();
+  const questionCard = rightPane.locator('.edit-questions');
+  const dateField = questionCard.getByLabel('발진의 발현일은 언제인가요? 직접 입력');
+  const guideField = questionCard.getByLabel('사용한 평가 지침은 무엇인가요? 직접 입력');
 
   // 날짜 질문에 판단을 부탁해도 날짜 조회로 흡수하지 않고 읽기 전용 AI 평가를 한 번 실행한다.
-  await dialog.getByLabel('발진의 발현일은 언제인가요? 직접 입력').fill('판단 좀 해줘');
-  await dialog.getByLabel('발진의 발현일은 언제인가요? 직접 입력').press('Enter');
+  await dateField.fill('판단 좀 해줘');
+  await dateField.press('Enter');
   await expect.poll(calls).toBe(1);
-  await expect(dialog).toBeHidden();
   await expect.poll(() => savedStatus('발현일')).toBe('open');
 
   // 답변 방법을 묻는 표현도 답변으로 저장하지 않고 읽기 전용 평가로 보낸다.
-  await reviewButton.click();
-  dialog = page.getByRole('dialog', { name: '리뷰 전 확인' });
-  await expect(dialog).toBeVisible();
-  await dialog.getByLabel('발진의 발현일은 언제인가요? 직접 입력').fill('이 질문 어떻게 답해야 해?');
-  await dialog.getByLabel('발진의 발현일은 언제인가요? 직접 입력').press('Enter');
+  await dateField.fill('이 질문 어떻게 답해야 해?');
+  await dateField.press('Enter');
   await expect.poll(calls).toBe(2);
-  await expect(dialog).toBeHidden();
   await expect.poll(() => savedStatus('발현일')).toBe('open');
 
-  // 다시 열어 날짜를 정상 답변으로 저장하면 다음 질문이 나타난다.
-  await reviewButton.click();
-  dialog = page.getByRole('dialog', { name: '리뷰 전 확인' });
-  await expect(dialog).toBeVisible();
-  await dialog.getByLabel('발진의 발현일은 언제인가요? 직접 입력').fill('2026-12-01');
-  await dialog.getByLabel('발진의 발현일은 언제인가요? 직접 입력').press('Enter');
-  await expect(dialog.getByText('사용한 평가 지침은 무엇인가요?')).toBeVisible();
+  // 날짜를 정상 답변으로 저장한다.
+  await dateField.fill('2026-12-01');
+  await dateField.press('Enter');
   await expect.poll(() => savedStatus('발현일')).toBe('answered');
 
   // 평가 지침 질문의 판단 요청도 답변으로 저장하지 않는다.
-  await dialog.getByLabel('사용한 평가 지침은 무엇인가요? 직접 입력').fill('이 질문은 네가 판단해줘');
-  await dialog.getByLabel('사용한 평가 지침은 무엇인가요? 직접 입력').press('Enter');
+  await guideField.fill('이 질문은 네가 판단해줘');
+  await guideField.press('Enter');
   await expect.poll(calls).toBe(3);
-  await expect(dialog).toBeHidden();
   await expect.poll(() => savedStatus('평가 지침')).toBe('open');
 
   // 지침을 근거로 판단해 달라는 요청도 읽기 전용 평가로 보낸다.
-  await reviewButton.click();
-  dialog = page.getByRole('dialog', { name: '리뷰 전 확인' });
-  await expect(dialog).toBeVisible();
-  await dialog.getByLabel('사용한 평가 지침은 무엇인가요? 직접 입력').fill('지침을 보고 판단해줘');
-  await dialog.getByLabel('사용한 평가 지침은 무엇인가요? 직접 입력').press('Enter');
+  await guideField.fill('지침을 보고 판단해줘');
+  await guideField.press('Enter');
   await expect.poll(calls).toBe(4);
-  await expect(dialog).toBeHidden();
   await expect.poll(() => savedStatus('평가 지침')).toBe('open');
 
   // 담당자의 진술은 AI 요청이 아니라 사용자 답변으로 저장한다.
-  await reviewButton.click();
-  dialog = page.getByRole('dialog', { name: '리뷰 전 확인' });
-  await expect(dialog).toBeVisible();
-  await dialog.getByLabel('사용한 평가 지침은 무엇인가요? 직접 입력').fill('담당의가 평가함');
-  await dialog.getByLabel('사용한 평가 지침은 무엇인가요? 직접 입력').press('Enter');
+  await guideField.fill('담당의가 평가함');
+  await guideField.press('Enter');
   await expect.poll(() => savedStatus('평가 지침')).toBe('answered');
   await expect.poll(calls).toBe(4);
 
@@ -770,7 +755,7 @@ test('H17 glass UI, swapped home preview, anchored picker, toggle, dock capsule,
   await page.screenshot({ path: info.outputPath('h17-proofreading-ask-920.png') });
 
   await execBtn.click();
-  await expect(page.getByRole('button', { name: '쓰기만', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '쓰기', exact: true })).toBeVisible();
   await page.evaluate(() => {
     (window as unknown as { __browserTestWriting?: boolean }).__browserTestWriting = true;
   });
@@ -825,7 +810,7 @@ test('H17 glass UI, swapped home preview, anchored picker, toggle, dock capsule,
   if (await page.locator('#workspaceGrid').evaluate((el) => el.classList.contains('chat-hidden'))) {
     await page.getByRole('button', { name: 'AI 도우미' }).click();
   }
-  await page.getByRole('button', { name: '③ 리뷰', exact: true }).click();
+  await page.getByRole('button', { name: '② 리뷰', exact: true }).click();
   await expect(page.getByRole('button', { name: '다시 리뷰', exact: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath('h17-review-920.png') });
 

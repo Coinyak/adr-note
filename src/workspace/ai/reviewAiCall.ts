@@ -15,6 +15,7 @@ import type { EvidenceFetchResult } from '../useCaseEvidence';
 import type { LlmAttemptInfo } from '../../services/tauri/ai';
 import { parseAdrUpdateResponse } from '../../domain/adrUpdate';
 import { buildReportSystemPrompt, reasoningEffortNote } from '../../utils/chatPrompt';
+import { needsDetailDistill } from '../../utils/detailDistill';
 import { collectPatientNames, collectStructuredPhiTerms } from '../../utils/phiMask';
 import { stageReasoningEffort } from '../../utils/stageEffort';
 import { choosePipelineMode } from '../../utils/promptStages';
@@ -427,6 +428,7 @@ async function decomposedReviewCall(
       writingSettings: opts.writingSettings,
       caseRules: opts.caseRules,
       policy: opts.policy, lockedKorItems: opts.working.evalSummary.korItems,
+      detailDistill: needsDetailDistill(opts.working),
       doc: existingDoc,
       primaryDept: opts.working.dept,
       referenceDate: opts.working.dateSort,

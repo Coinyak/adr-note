@@ -99,16 +99,16 @@ export function useProofreadingWorkflow({
     opts?: { expectedThreadId?: string; controller?: AbortController; snapshotOverride?: AdrCase; history?: string; reportConfigOverride?: ReportConfig },
   ): Promise<EditProofreadResult> => {
     if (!parentSignal && editBusy) {
-      const msg = '맞춤법·임상 표현 첨삭을 이미 진행하고 있습니다.';
-      return { ok: false, fixCount: 0, proposalCount: 0, cleanReply: msg, meta: '첨삭 진행 중', error: msg };
+      const msg = '맞춤법·임상 표현 교정을 이미 진행하고 있습니다.';
+      return { ok: false, fixCount: 0, proposalCount: 0, cleanReply: msg, meta: '교정 진행 중', error: msg };
     }
     const snap = opts?.snapshotOverride || getCaseById(curCase.id) || curCase;
     const todayIso = getTodayIsoLocal();
     const sourceText = snap.detail.trim() || snap.rawEmr.trim();
     if (!sourceText) {
-      const msg = '첨삭할 본문이나 EMR 내용이 없습니다.';
+      const msg = '교정할 본문이나 EMR 내용이 없습니다.';
       setEditStatusMsg(msg);
-      return { ok: false, fixCount: 0, proposalCount: 0, cleanReply: msg, meta: '첨삭 안내', error: msg };
+      return { ok: false, fixCount: 0, proposalCount: 0, cleanReply: msg, meta: '교정 안내', error: msg };
     }
     const editId = ++editRequestSeq.current;
     const changed = captureReviewSnapshot(snap);
@@ -120,7 +120,7 @@ export function useProofreadingWorkflow({
       ? startMascotWork({ caseId: snap.id, activity: 'edit', controller })
       : undefined;
     setEditBusy(true);
-    setEditStatusMsg('맞춤법·임상 표현 첨삭 제안을 생성하는 중입니다…');
+    setEditStatusMsg('맞춤법·임상 표현 교정 제안을 생성하는 중입니다…');
     try {
       const sys = buildReportSystemPrompt({
         history: opts?.history?.trim() || '',
@@ -146,7 +146,7 @@ export function useProofreadingWorkflow({
         (request) =>
           callAiWithAdrJsonRetry({
             ...request,
-            actionLabel: 'AI 첨삭',
+            actionLabel: 'AI 교정',
             caseId: snap.id,
             structuredMaskTerms: collectStructuredPhiTerms(snap),
             reasoningEffort: stageReasoningEffort(llmConfig.reasoningEffort, 'edit'),
@@ -170,7 +170,7 @@ export function useProofreadingWorkflow({
 
       const patch = result.patch;
       if (patch) {
-        showReviewProgress?.(controller, `첨삭 제안 ${patch.fixes?.length ?? 0}건 정리`);
+        showReviewProgress?.(controller, `교정 제안 ${patch.fixes?.length ?? 0}건 정리`);
       }
       let isLatestEdit = checkLatest();
       // 로컬 MedDRA 인덱스가 로드되어 있으면 첨삭 결과의 이상반응 용어를 자동 조회한다.
@@ -195,7 +195,7 @@ export function useProofreadingWorkflow({
           JSON.stringify(latestBeforeCommit.fixes) !== fixesSnapshot
         ) {
           const conflictMsg =
-            '첨삭 중 문서 또는 제안이 변경되어 새 제안을 반영하지 않았습니다. 최신 본문으로 다시 첨삭해 주세요.';
+            '교정 중 문서 또는 제안이 변경되어 새 제안을 반영하지 않았습니다. 최신 본문으로 다시 교정해 주세요.';
           setEditStatusMsg(conflictMsg);
           return {
             ok: false,
@@ -242,7 +242,7 @@ export function useProofreadingWorkflow({
                 },
               },
               pendingProposals: proposals,
-              lastStep: 2,
+              lastStep: 3,
             },
             meddraMap,
           );

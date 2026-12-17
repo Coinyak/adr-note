@@ -83,7 +83,9 @@ test('A4 zoom keeps inline proposal geometry and writing-note connector coordina
   const editor = page.locator('[data-asec="detail"] .a4-editor[contenteditable="true"]');
   const source = '합성 기록: 추적보고 및 확인후 평가안됨.';
   await editor.fill(source);
-  await page.getByRole('button', { name: '첨삭으로 →', exact: true }).click();
+  await page.getByRole('button', { name: '② 리뷰', exact: true }).click();
+  await page.getByRole('tab', { name: /교정/ }).click();
+  await page.getByRole('button', { name: '교정 실행', exact: true }).click();
   const inline = page.getByTestId('ruby-inline-editor');
   await expect(inline.getByRole('button', { name: '추적 보고 적용' })).toBeVisible();
   for (let index = 0; index < 3; index += 1) await page.getByRole('button', { name: '문서 축소' }).click();

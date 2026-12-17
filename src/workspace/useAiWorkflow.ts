@@ -29,9 +29,9 @@ import { useChatProposalActions } from './ai/useChatProposalActions';
 import { useChatSendWorkflow, type PendingStepConfirm } from './ai/useChatSendWorkflow';
 import { useMascotWorkState, type PendingMascotWork } from './ai/useMascotWorkState';
 import { useProofreadingWorkflow } from './ai/useProofreadingWorkflow';
-import { useReviewWorkflow, type ReviewGate } from './ai/useReviewWorkflow';
+import { useReviewWorkflow } from './ai/useReviewWorkflow';
 
-export type { PendingMascotWork, PendingStepConfirm, ReviewGate };
+export type { PendingMascotWork, PendingStepConfirm };
 
 export interface UseAiWorkflowOptions {
   curCase: AdrCase;
@@ -173,9 +173,6 @@ export function useAiWorkflow({
     reviewBusy,
     reviewError,
     setReviewError,
-    reviewGate,
-    cancelReviewGate,
-    resolveReviewGate,
     activeReviewScopeControlRef,
     reviewVerification,
     applyReviewCausalityFix,
@@ -277,7 +274,6 @@ export function useAiWorkflow({
    */
   const cancelAllWork = () => {
     cancelScopedWork(activeThreadIdRef.current, curCaseIdRef.current);
-    cancelReviewGate();
   };
 
   return {
@@ -287,10 +283,7 @@ export function useAiWorkflow({
     reviewBusy,
     reviewError,
     setReviewError,
-    reviewGate,
-    cancelReviewGate,
     cancelAllWork,
-    resolveReviewGate,
     reviewVerification,
     applyReviewCausalityFix,
     pendingMascotWork,

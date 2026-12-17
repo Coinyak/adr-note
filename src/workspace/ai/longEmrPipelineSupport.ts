@@ -71,6 +71,7 @@ export interface StepCAiPair {
 
 export interface StepCReply {
   opinion: string;
+  detail: string;
   aiWho: string;
   aiPairs: StepCAiPair[];
 }
@@ -349,13 +350,15 @@ function mergeStepCPairs(
   return Array.from(merged.values());
 }
 
-/** Step C 응답에서 검토의견·AI WHO 등급·쌍별 체크리스트를 파싱한다. pairs 생략 시 이전 쌍을 유지한다. */
+/** Step C 응답에서 검토의견·상세내용·AI WHO 등급·쌍별 체크리스트를 파싱한다. 생략 시 이전 값을 유지한다. */
 export function parseStepCReply(
   reply: string,
   previousPairs: readonly StepCAiPair[] = [],
+  previousDetail = '',
 ): StepCReply {
   const parsed = extractJsonFromReply<Record<string, unknown>>(reply);
   const parsedOpinion = parsed && typeof parsed.opinion === 'string' ? parsed.opinion.trim() : '';
+  const parsedDetail = trimmedText(parsed?.detail);
   const causality = parsed?.causality;
   const record = causality && typeof causality === 'object' && !Array.isArray(causality)
     ? causality as Record<string, unknown>
@@ -364,6 +367,7 @@ export function parseStepCReply(
   const aiPairs = record ? parseStepCPairs(record.pairs) : [];
   return {
     opinion: stripInternalSpanMarkers(parsedOpinion || reply.trim()),
+    detail: parsedDetail || previousDetail,
     aiWho,
     aiPairs: mergeStepCPairs(previousPairs, aiPairs),
   };

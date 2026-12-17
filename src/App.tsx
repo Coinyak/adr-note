@@ -1,16 +1,15 @@
 import { isClarificationJudgmentRequest } from './domain/chatActions';
-import { EditQuestionsCard } from './components/EditQuestionsCard';
 import { applyClarificationPreview } from './workspace/clarificationApply';
 import { markClarificationNotApplicable, markClarificationUnknown, normalizeClarificationQuestions, setClarificationAnswer } from './workspace/clarification';
 import { applyWritingDraftWithClarifications } from './workspace/writingDraft';
-import { reviewOpenQuestions, appliedClarificationAnswerIds, clarificationBasis, reviewClarificationGaps } from './workspace/reviewSnapshot';
+import { appliedClarificationAnswerIds, clarificationBasis, reviewClarificationGaps } from './workspace/reviewSnapshot';
 import { useChatThreads } from './workspace/useChatThreads';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useCaseWorkspace } from './workspace/useCaseWorkspace';
 import { useCaseEvidence } from './workspace/useCaseEvidence';
 import { useAppSettings } from './workspace/useAppSettings';
 import { useWorkspaceBootstrap } from './workspace/useWorkspaceBootstrap';
-import { getSavedWorkflowStep } from './workspace/workspaceBootstrap';
+import { getSavedWorkflowStep, hasUnappliedCorrections } from './workspace/workspaceBootstrap';
 import { useOpinionStyleRules } from './workspace/useOpinionStyleRules';
 import { useAiWorkflow } from './workspace/useAiWorkflow';
 import { usePhiGate } from './workspace/usePhiGate';
@@ -131,6 +130,7 @@ export const App: React.FC = () => {
   const [chatWidth, setChatWidth] = useState<number>();
   const [rightOpen, setRightOpen] = useState(true);
   const [curStep, setCurStep] = useState<WorkflowStep>(1);
+  const [rightTab, setRightTab] = useState<'review' | 'proofread'>('review');
   const [showRuby, setShowRuby] = useState(true);
   const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
   const evaluationWorkSeq = useRef(0);
@@ -273,29 +273,39 @@ export const App: React.FC = () => {
   };
 
   const changeStep = (nextStep: WorkflowStep) => {
-    if (nextStep < curStep) cancelReviewGate();
-    setCurStep(nextStep);
-    setChatScope(nextStep === 1 ? 'write' : nextStep === 2 ? 'edit' : 'review');
+    const normalized = nextStep === 2 ? 3 : nextStep;
+    setCurStep(normalized);
+    setRightTab('review');
+    setChatScope(normalized === 1 ? 'write' : 'review');
     setPendingStepConfirm(null);
     if (Boolean(getCaseById(curCase.id))) {
       updateCaseById(curCase.id, (p) => {
         return {
           ...p,
-          originalDetail: nextStep >= 2 ? p.originalDetail ?? p.detail : p.originalDetail,
-          lastStep: nextStep,
+          originalDetail: normalized >= 2 ? p.originalDetail ?? p.detail : p.originalDetail,
+          lastStep: normalized,
         };
       });
     }
   };
+  const handleSelectRightTab = (tab: 'review' | 'proofread') => {
+    setRightTab(tab);
+    if (curStep >= 2) setChatScope(tab === 'proofread' ? 'edit' : 'review');
+  };
+  const handleChatScopeChange = (scope: ChatScope) => {
+    setChatScope(scope);
+    if (curStep >= 2 && scope === 'edit') setRightTab('proofread');
+    else if (curStep >= 2 && scope === 'review') setRightTab('review');
+  };
   useCasePhiSessionCleanup(curCase.id, view);
   const handleCreateNewDoc = () => {
-    cancelReviewGate();
     invalidateEvidenceRequests();
     const blank = createBlankCase();
     handleNewThread();
     prependCases([blank]);
     setCurCaseId(blank.id);
     setCurStep(1);
+    setRightTab('review');
     setChatScope('write');
     setEditStatusMsg('');
     setReviewError('');
@@ -303,18 +313,20 @@ export const App: React.FC = () => {
   };
 
   const handleOpenDoc = (id: string) => {
-    cancelReviewGate();
     invalidateEvidenceRequests();
     const target = cases.find((c) => c.id === id);
     if (!target) return;
     handleNewThread();
+    const wasLegacyProofreadStep = target.lastStep === 2;
     const restoredStep = getSavedWorkflowStep(target);
     if (restoredStep >= 2 && target.originalDetail === undefined) {
       updateCaseById(target.id, (p) => ({ ...p, originalDetail: p.detail }));
     }
+    const openTab: 'review' | 'proofread' = restoredStep >= 2 && wasLegacyProofreadStep && hasUnappliedCorrections(target) ? 'proofread' : 'review';
     setCurCaseId(target.id);
     setCurStep(restoredStep);
-    setChatScope(restoredStep === 1 ? 'write' : restoredStep === 2 ? 'edit' : 'review');
+    setRightTab(openTab);
+    setChatScope(restoredStep === 1 ? 'write' : openTab === 'proofread' ? 'edit' : 'review');
     setEditStatusMsg('');
     setReviewError('');
     setView('editor');
@@ -427,7 +439,6 @@ export const App: React.FC = () => {
   };
 
   const handleGoHome = () => {
-    cancelReviewGate();
     invalidateEvidenceRequests();
     discardCases(isDiscardedBlankCase);
     setView('home');
@@ -436,7 +447,12 @@ export const App: React.FC = () => {
   const loadSampleCases = () => {
     const { nextCases, openedId } = loadSampleCasesIntoCases({ cases, reportConfig });
     replaceCasesLocal(nextCases);
-    if (view === 'editor') { if (openedId) setCurCaseId(openedId); setCurStep(3); }
+    if (view === 'editor') {
+      if (openedId) setCurCaseId(openedId);
+      setCurStep(3);
+      setRightTab('review');
+      setChatScope('review');
+    }
     showToast('예시 사례 3건을 불러왔습니다.');
   };
 
@@ -490,10 +506,7 @@ export const App: React.FC = () => {
     editStatusMsg,
     reviewBusy,
     reviewError,
-    reviewGate,
-    cancelReviewGate,
     cancelAllWork,
-    resolveReviewGate,
     reviewVerification,
     applyReviewCausalityFix,
     pendingMascotWork,
@@ -576,7 +589,6 @@ export const App: React.FC = () => {
       const question = normalizeClarificationQuestions(current.editQuestionItems, current.editQuestions)
         .find(item => item.id === questionId);
       if (!question) return;
-      if (reviewGate) cancelReviewGate();
       setChatOpen(true); setChatScope('ask');
       void handleSendChat(
         `현재 보고서의 확인 질문에 대해 채팅에만 평가해 주세요. 질문: ${question.question}\n기록이 뒷받침하는 판단과 부족한 근거를 설명해 주세요.`,
@@ -725,7 +737,7 @@ export const App: React.FC = () => {
       showToast(`원문에서 "${curFx.orig}" 부분을 찾지 못해 반영할 수 없습니다.`);
       return;
     }
-    createCheckpoint(curCase.id, 'ai_detail_apply', 'AI 첨삭 적용 전');
+    createCheckpoint(curCase.id, 'ai_detail_apply', 'AI 교정 적용 전');
     updateCurCase((p) => {
       const fx = p.fixes.find((x) => x.id === id);
       if (!fx || fx.applied) return p;
@@ -855,7 +867,7 @@ export const App: React.FC = () => {
           threads={chatThreads}
           activeThreadId={activeThreadId}
           chatScope={chatScope}
-          setChatScope={setChatScope}
+          setChatScope={handleChatScopeChange}
           llmConfig={llmConfig}
           providerStatuses={providerStatuses}
           onSelectLlm={(provider, model) => updateLlmConfig({ ...llmConfig, provider, model })}
@@ -1070,7 +1082,7 @@ export const App: React.FC = () => {
               };
               return applyAllStructuredProposals(withFixes);
             }, true, appliedClarificationAnswerIds);
-            showToast('표·문장 첨삭 제안을 모두 적용했습니다. 본문 정리본은 [정리본 적용]으로 따로 반영됩니다.');
+            showToast('표·문장 교정 제안을 모두 적용했습니다. 본문 정리본은 [정리본 적용]으로 따로 반영됩니다.');
           }}
           onUndoAllFixes={() => {
             updateCurCase((p) => ({
@@ -1079,7 +1091,7 @@ export const App: React.FC = () => {
               fixes: p.fixes.map((x) => ({ ...x, applied: false, dictAdded: false, appliedTo: null })),
               pendingProposals: (p.pendingProposals || []).map((sp) => ({ ...sp, applied: false })),
             }), true);
-            showToast('적용한 첨삭 제안을 모두 되돌렸습니다.');
+            showToast('적용한 교정 제안을 모두 되돌렸습니다.');
           }}
           onApplyProposal={(id) => {
             const targetProposal = (curCase.pendingProposals || []).find((x) => x.id === id);
@@ -1094,7 +1106,7 @@ export const App: React.FC = () => {
               return applyStructuredProposal(p, target);
             }, true, appliedClarificationAnswerIds);
             if (targetProposal?.kind === 'detail') {
-              showToast('정리된 상세내용을 보고서에 반영했습니다. (원문은 ① 쓰기에 보존)');
+              showToast('정리된 상세내용을 보고서에 반영했습니다. (원문은 보존됩니다)');
             }
           }}
           onUndoDetailProposal={handleUndoDetailProposal}
@@ -1189,6 +1201,8 @@ export const App: React.FC = () => {
           reportConfig={reportConfig}
           reportScopedRules={reportScopedRulesByCase[curCase.id] ?? []}
           onRestoreCheckpoint={(checkpointId) => { restoreCheckpoint(checkpointId); }}
+          rightTab={rightTab}
+          onSelectRightTab={handleSelectRightTab}
         />
       </main>
 
@@ -1246,67 +1260,6 @@ export const App: React.FC = () => {
         />
       )}
 
-      {reviewGate && reviewGate.caseId === curCase.id && (() => {
-        const allNormalized = normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions);
-        const openQs = reviewOpenQuestions(allNormalized);
-        const deferredCount = allNormalized.filter((q) => q.status === 'deferred').length;
-        const hasUnresolved = allNormalized.some(
-          (q) => q.status === 'open' || q.status === 'reopened' || q.status === 'deferred',
-        );
-        return (
-          <div className="modal-backdrop open" role="presentation">
-            <div className="modal review-gate-modal" role="dialog" aria-modal="true" aria-label="리뷰 전 확인">
-              <div className="modal-head">
-                <h3>리뷰 전 확인</h3>
-                <button type="button" className="icon-xs" aria-label="확인 창 닫기" onClick={cancelReviewGate}>×</button>
-              </div>
-              <div className="modal-body">
-                {openQs.length > 0 ? (
-                  <EditQuestionsCard
-                    bare
-                    evidence={curCase.evidence}
-                    progress={{
-                      current: Math.max(1, reviewGate.questions.findIndex((q) => q.id === openQs[0].id) + 1),
-                      total: reviewGate.questions.length,
-                    }}
-                    items={openQs.slice(0, 1)}
-                    editBusy={editBusy}
-                    onAnswerEditQuestion={handleAnswerEditQuestion}
-                    onApplyAnswer={handleApplyAnswer}
-                  />
-                ) : (
-                  <div className="review-gate-summary">
-                    <strong>
-                      {deferredCount > 0 ? `보류한 질문 ${deferredCount}건이 있습니다.` : '남은 질문이 없습니다.'}
-                    </strong>
-                    <p>
-                      {deferredCount > 0
-                        ? '보류한 질문을 확인하거나 미확인 상태로 리뷰를 진행할 수 있습니다.'
-                        : '현재 근거를 바탕으로 리뷰를 시작할 수 있습니다.'}
-                    </p>
-                  </div>
-                )}
-              </div>
-              <div className="review-gate-foot">
-                <button
-                  type="button"
-                  className="btn-ghost-sm"
-                  onClick={() => { cancelReviewGate(); setRightOpen(true); }}
-                >
-                  질문 확인하기
-                </button>
-                <button
-                  type="button"
-                  className="btn-primary-sm"
-                  onClick={() => { resolveReviewGate(true); }}
-                >
-                  {hasUnresolved ? '미확인 상태로 리뷰' : '확인 후 리뷰'}
-                </button>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
       {availableUpdate && <UpdatePrompt update={availableUpdate} ready={workspaceReady} loadError={workspaceLoadError} workInProgress={pendingMascotWork.length > 0 || backgroundWork > 0}
         onClose={() => setAvailableUpdate(null)} onRetry={() => { void retryWorkspaceLoad(); }} retrying={retryingWorkspaceLoad} beforeInstall={async () => {
           if (!workspaceReadyRef.current) {
@@ -1386,6 +1339,7 @@ export const App: React.FC = () => {
         onUpdateUiSettings={updateUiSettings}
         theme={theme}
         onUpdateTheme={setTheme}
+        reviewVerification={reviewVerification}
       />
 
       {pendingPhiConfirm && (

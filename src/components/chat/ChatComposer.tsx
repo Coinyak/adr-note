@@ -429,7 +429,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                   type="button"
                   className={`mode-seg mode-seg-run ${chatScope !== 'ask' ? 'active' : ''}`}
                   aria-pressed={chatScope !== 'ask'}
-                  title="문서 작성·첨삭·리뷰를 실행합니다"
+                  title="문서 작성·교정·리뷰를 실행합니다"
                   onClick={() => { if (chatScope === 'ask') setChatScope(lastExecRef.current); }}
                 >
                   실행
@@ -447,7 +447,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                     aria-pressed={chatScope === sc}
                     onClick={() => setChatScope(sc)}
                   >
-                    {sc === 'write' ? '쓰기만' : sc === 'edit' ? '첨삭까지' : '리뷰까지 한 번에'}
+                    {sc === 'write' ? '쓰기' : sc === 'edit' ? '교정' : '리뷰'}
                   </button>
                 ))}
               </div>
@@ -542,7 +542,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                 className="send-btn"
                 onClick={handleSubmit}
                 aria-label="보내기"
-                title={chatScope === 'ask' ? '질문 보내기' : chatScope === 'write' ? '초안 작성' : chatScope === 'edit' ? '첨삭까지 실행' : '리뷰까지 실행'}
+                title={chatScope === 'ask' ? '질문 보내기' : chatScope === 'write' ? '초안 작성' : chatScope === 'edit' ? '교정 실행' : '리뷰 실행'}
               >
                 ↑
               </button>

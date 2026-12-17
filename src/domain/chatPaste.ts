@@ -41,8 +41,8 @@ export function buildEmptyA4ProofreadChoice(
     options: [
       {
         id: 'adopt_emr_edit',
-        label: '채팅 내용을 A4 초안으로 반영하고 첨삭',
-        request: '채팅에 입력한 내용을 A4 초안으로 반영하고 첨삭해줘.',
+        label: '채팅 내용을 A4 초안으로 반영하고 교정',
+        request: '채팅에 입력한 내용을 A4 초안으로 반영하고 교정해줘.',
       },
       {
         id: 'adopt_emr_write',

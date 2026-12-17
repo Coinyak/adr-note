@@ -34,7 +34,9 @@ describe('workspace clarification dock', { timeout: 15000 }, () => {
       editor.textContent = '합성약 알파 투여 후 발진이 발생했다.';
       fireEvent.input(editor);
       fireEvent.blur(editor);
-      fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+      fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
+      fireEvent.click(screen.getByRole('tab', { name: /교정/ }));
+      fireEvent.click(screen.getByRole('button', { name: '교정 실행' }));
       const getDock = () => container.querySelector('.a4-clarification-dock') as HTMLElement;
       await waitFor(() => expect(getDock()).not.toBeNull());
       const expandDock = within(getDock()).queryByRole('button', { name: '질문 펼치기' });

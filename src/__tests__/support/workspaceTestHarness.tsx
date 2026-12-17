@@ -83,3 +83,28 @@ export function installWorkspaceTestHooks() {
     expect(actWarnings).toEqual([]);
   });
 }
+
+export function openReviewStep() {
+  fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
+}
+
+export function openProofreadTab() {
+  openReviewStep();
+  fireEvent.click(screen.getByRole('tab', { name: /교정/ }));
+}
+
+export function startProofreadFromWrite() {
+  openProofreadTab();
+  fireEvent.click(screen.getByRole('button', { name: '교정 실행' }));
+}
+
+export function startProofreadInReview() {
+  openReviewStep();
+  fireEvent.click(screen.getByRole('tab', { name: /교정/ }));
+  fireEvent.click(screen.getByRole('button', { name: '교정 실행' }));
+}
+
+export function startReviewFromWrite() {
+  const toolbar = document.querySelector('.workspace-toolbar') as HTMLElement;
+  fireEvent.click(within(toolbar).getByRole('button', { name: '리뷰 →' }));
+}

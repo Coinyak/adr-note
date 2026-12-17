@@ -31,7 +31,9 @@ describe('A4 확인 질문 이동과 강조', { timeout: 15000 }, () => {
       editor.textContent = '합성약 A 복용 후 발진이 발생하여 투약을 중단했다.';
       fireEvent.input(editor);
       fireEvent.blur(editor);
-      fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+      fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
+      fireEvent.click(screen.getByRole('tab', { name: /교정/ }));
+      fireEvent.click(screen.getByRole('button', { name: '교정 실행' }));
 
       const getDock = () => container.querySelector('.a4-clarification-dock') as HTMLElement;
       await waitFor(() => expect(within(getDock()).getByText('1/2')).toBeInTheDocument());
@@ -59,7 +61,7 @@ describe('A4 확인 질문 이동과 강조', { timeout: 15000 }, () => {
       fireEvent.click(within(dock).getByRole('button', { name: '호전됨' }));
       await waitFor(() => expect(within(getDock()).getByText('2/2')).toBeInTheDocument());
       fireEvent.click(within(getDock()).getByRole('button', { name: '재투여하지 않음' }));
-      expect(await within(getDock()).findByRole('button', { name: '답변 제출 · 다시 첨삭' })).toBeInTheDocument();
+      expect(await within(getDock()).findByRole('button', { name: '답변 반영 · 다시 리뷰' })).toBeInTheDocument();
     } finally {
       chat.mockRestore();
     }
@@ -90,7 +92,9 @@ describe('A4 확인 질문 이동과 강조', { timeout: 15000 }, () => {
       editor.textContent = '합성약 A 복용 후 발진이 발생하여 투약을 중단했다.';
       fireEvent.input(editor);
       fireEvent.blur(editor);
-      fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+      fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
+      fireEvent.click(screen.getByRole('tab', { name: /교정/ }));
+      fireEvent.click(screen.getByRole('button', { name: '교정 실행' }));
 
       const getDock = () => container.querySelector('.a4-clarification-dock') as HTMLElement;
       await waitFor(() => expect(within(getDock()).getByText('1/3')).toBeInTheDocument());

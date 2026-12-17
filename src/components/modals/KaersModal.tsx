@@ -1,5 +1,7 @@
 import React from 'react';
 import type { AdrCase } from '../../types/adr';
+import type { ReviewVerificationSummary } from '../../workspace/ai/reviewVerification';
+import { normalizeClarificationQuestions } from '../../workspace/clarification';
 import { isPlaceholderText } from '../../domain/adrUpdate';
 import { formatMeddraKoCode } from '../../utils/ruleEngine';
 
@@ -7,11 +9,30 @@ const normPairKey = (s: string) => s.normalize('NFKC').replace(/\s+/g, ' ').trim
 
 interface KaersModalProps {
   curCase: AdrCase;
+  reviewVerification?: ReviewVerificationSummary | null;
   onCopyText: (txt: string, msg: string) => void;
   onClose: () => void;
 }
 
-export const KaersModal: React.FC<KaersModalProps> = ({ curCase, onCopyText, onClose }) => {
+export const KaersModal: React.FC<KaersModalProps> = ({ curCase, reviewVerification, onCopyText, onClose }) => {
+        const questions = normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions);
+        const hasOpenAttribution = questions.some((q) =>
+          q.slot === 'attribution'
+          && q.status !== 'answered'
+          && q.status !== 'unknown'
+          && q.status !== 'not_applicable'
+          && !q.resolved);
+        const hasUnknownSae = curCase.adrRows.some((row) => !row.sae.trim() || /미상|모름|확인\s*필요/.test(row.sae));
+        const hasV5Fatal = Boolean(
+          reviewVerification
+          && reviewVerification.caseId === curCase.id
+          && reviewVerification.violations.some((item) => item.code === 'V5' && item.severity === 'error'),
+        );
+        const safetyWarnings = [
+          hasOpenAttribution ? '의심약 역할 미확인 질문이 남아 있습니다' : '',
+          hasUnknownSae ? 'SAE(중대성) 미확인 이상반응이 있습니다' : '',
+          hasV5Fatal ? 'V5 치명 검증 오류가 남아 있습니다' : '',
+        ].filter(Boolean);
         const metaTxt = curCase.meta.filter((m) => m.v.trim()).map((m) => `${m.k}: ${m.v}`).join(' / ');
         const patientTxt = metaTxt || `${curCase.patientName || '-'} / ${curCase.sexAge || '-'}`;
         const drugTxt =
@@ -65,6 +86,11 @@ export const KaersModal: React.FC<KaersModalProps> = ({ curCase, onCopyText, onC
               </div>
             </div>
             <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {safetyWarnings.length > 0 && (
+                <div className="kaers-safety-banner" role="status">
+                  <strong>복사 전 확인:</strong> {safetyWarnings.join(' · ')}
+                </div>
+              )}
               <div className="card">
                 <div className="card-head"><strong>탭 1 · 기본 · 보고 정보</strong><button type="button" className="btn-xs" onClick={() => onCopyText(`제목: ${curCase.title}\n보고일: ${curCase.dateSort}`, '탭 1 복사됨')}>복사</button></div>
                 <div style={{ fontSize: 12 }}>제목: {curCase.title || '-'} · 기준일: {curCase.dateSort}</div>

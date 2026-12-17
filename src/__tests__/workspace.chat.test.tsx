@@ -6,7 +6,7 @@ import { expect, test, vi } from 'vitest';
 import { App } from '../App';
 import { ChatMarkdown } from '../components/ChatMarkdown';
 
-import { flushChatSend, getMascotStatus, getTopPolicySelect, openNewBlankInEditor, loadSamplesAndOpenFirstFromHome, openReportSettingsFromHeader, installWorkspaceTestHooks } from './support/workspaceTestHarness';
+import { flushChatSend, getMascotStatus, getTopPolicySelect, openNewBlankInEditor, loadSamplesAndOpenFirstFromHome, openReportSettingsFromHeader, installWorkspaceTestHooks, startReviewFromWrite, startProofreadInReview } from './support/workspaceTestHarness';
 
 describe('ADR Note workspace & home library integration', { timeout: 15000 }, () => {
   installWorkspaceTestHooks();
@@ -48,7 +48,7 @@ test('상단과 검토의견의 평가 방식 · 규칙 버튼이 같은 설정 
     fireEvent.click(within(modal).getByRole('button', { name: '설정 닫기' }));
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
     });
     const opinionSection = container.querySelector('.a4-sec-opinion') as HTMLElement;
     fireEvent.click(within(opinionSection).getByRole('button', { name: '평가 방식 · 규칙' }));
@@ -259,18 +259,18 @@ test('animates the chatbot for document reviews and proofreading begun outside t
 
       const mascot = container.querySelector('.chat-mascot-dock img')!;
       const status = within(screen.getByRole('complementary', { name: 'AI 도우미' })).getByRole('status');
-      fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' }));
+      startReviewFromWrite();
       expect(status).toHaveTextContent('보고서를 준비하고 AI에 검토 요청 중');
       expect(mascot).toHaveAttribute('src', '/mascot/thinking.svg');
 
-      fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
-      expect(status).toHaveTextContent('첨삭 중…');
+      fireEvent.click(screen.getByRole('tab', { name: /교정/ })); fireEvent.click(screen.getByRole('button', { name: '교정 실행' }));
+      expect(status).toHaveTextContent('교정 중…');
       expect(mascot).toHaveAttribute('src', '/mascot/writing.svg');
       await flushChatSend();
       expect(finishReplies.length).toBeGreaterThan(0);
 
       await act(async () => { finishReplies[0]({ ok: false, offlinePreview: false, error: '합성 연결 오류' }); });
-      expect(status).toHaveTextContent('첨삭 중…');
+      expect(status).toHaveTextContent('교정 중…');
       await act(async () => { finishReplies[1]({ ok: false, offlinePreview: true }); });
       expect(status).toBeEmptyDOMElement();
       expect(mascot).toHaveAttribute('src', '/mascot/idle.svg');
@@ -516,7 +516,7 @@ test('대화형 후속 조작은 두 번째 글 위 제안만 적용하고 같�
       editor.textContent = original;
       fireEvent.input(editor);
       fireEvent.blur(editor);
-      fireEvent.click(screen.getByRole('button', { name: '첨삭으로 →' }));
+      startProofreadInReview();
       await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
       await screen.findByRole('button', { name: '확인 후 적용' });
 
@@ -567,7 +567,7 @@ test('대화형 후속 조작은 두 번째 표 제안만 적용하고 해당 �
       editor.textContent = '합성 사례: 가상약 A 투여 후 발진.';
       fireEvent.input(editor);
       fireEvent.blur(editor);
-      fireEvent.click(screen.getByRole('button', { name: '첨삭으로 →' }));
+      startProofreadInReview();
       await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
       await screen.findByText('5. 의심의약품 표 (1건)');
 
@@ -854,7 +854,7 @@ test('auto-opens single-card deck onboarding on first launch without noisy uncon
     expect(JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}').onboardingDone).toBe(true);
 
     openNewBlankInEditor();
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '③ 리뷰' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '② 리뷰' })); });
     const rightPane = document.getElementById('rightPane')!;
     expect(within(rightPane).getByText(/WHO-UMC 등급/)).toBeInTheDocument();
     expect(within(rightPane).getByText(/한국형 v2\.0 체크/)).toBeInTheDocument();
@@ -1412,7 +1412,7 @@ test('제안 카드는 생성 시점의 제안 ID에 고정되어 앞 제안이 
       fireEvent.input(editor);
       fireEvent.blur(editor);
 
-      fireEvent.click(screen.getByRole('button', { name: '첨삭까지' }));
+      fireEvent.click(screen.getByRole('button', { name: '교정' }));
       const composer = container.querySelector('#chatInput')!;
       composer.textContent = '첨삭 제안 만들어줘.';
       fireEvent.click(screen.getByRole('button', { name: '보내기' }));
@@ -1421,7 +1421,7 @@ test('제안 카드는 생성 시점의 제안 ID에 고정되어 앞 제안이 
       expect(screen.getByRole('button', { name: '제안 2 적용: 확인후 → 확인 후' })).toBeInTheDocument();
       fireEvent.click(applyCard1);
       await waitFor(() => expect(applyCard1).toBeDisabled());
-      fireEvent.click(screen.getByRole('button', { name: '② 첨삭' }));
+      fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
       await waitFor(() => expect(editor.textContent).toContain('추적 보고'));
 
       composer.textContent = '두 번째 것만 적용해줘.';

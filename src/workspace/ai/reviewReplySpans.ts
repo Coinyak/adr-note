@@ -158,6 +158,7 @@ export function buildParsedReview(output: LongEmrPipelineOutput): ParsedReview |
     suspectRows: rows.suspectRows,
     concomRows: rows.concomRows,
     ...(output.opinion ? { opinion: output.opinion } : {}),
+    ...(output.detail ? { detail: output.detail } : {}),
     ...(Object.keys(causality).length > 0 ? { causality } : {}),
   };
   const parsed = parseAdrUpdateResponse(`\`\`\`adr-update\n${JSON.stringify(payload)}\n\`\`\``);

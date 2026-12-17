@@ -1,0 +1,232 @@
+import type { AdrCase } from '../types/adr';
+import { parseOutpatientVisits } from './emrExtract';
+import { isPlaceholderText } from './casePlaceholder';
+
+export type DetailSource = 'raw_emr' | 'user_prose';
+
+export type DetailH1ElementId =
+  | 'background'
+  | 'exposure'
+  | 'onset'
+  | 'action'
+  | 'outcome'
+  | 'alternative';
+
+export interface DetailH1CoverageItem {
+  id: DetailH1ElementId;
+  label: string;
+  present: boolean;
+  hint: string;
+}
+
+export const DETAIL_H1_ELEMENTS: ReadonlyArray<{ id: DetailH1ElementId; label: string; hint: string }> = [
+  { id: 'background', label: '핵심 배경', hint: '연령·성별·기저질환·기저치' },
+  { id: 'exposure', label: '의심약 투여력', hint: '약물명·용량·용법·투여 기간' },
+  { id: 'onset', label: '발현 시점·증상·객관 수치', hint: '발현일·증상·검사 수치 추이' },
+  { id: 'action', label: '약물 조치·대증치료', hint: '투여 중단·감량·대증 처치' },
+  { id: 'outcome', label: '중단 후 경과·회복·재투여', hint: '경과·회복 여부·재투여 결과' },
+  { id: 'alternative', label: '감별 요인', hint: '병용약·비약물 요인' },
+];
+
+/** ICH E2B(R3) H.1 6요소 상세내용 정리 지시. 메타 주석·해설·헤딩·스팬 ID를 금지한다. */
+export const DETAIL_H1_RULES = [
+  '[상세내용 H.1 정리 규칙 — ICH E2B(R3) H.1 6요소]',
+  '- 상세내용은 다음 6요소만 순수 임상 한국어 서술로 간결하게 정리한다.',
+  '  ① 핵심 배경: 연령·성별·기저질환·관련 기저치',
+  '  ② 의심약 투여력: 약물명·용량·용법·투여 기간',
+  '  ③ 발현 시점·증상·객관 수치 추이: 발현일·증상·검사 수치 변화',
+  '  ④ 약물 조치·대증치료: 투여 중단·감량·대증 처치',
+  '  ⑤ 중단 후 경과·회복·재투여: 경과·회복 여부·재투여 결과',
+  '  ⑥ 감별 병용약·비약물 요인: 병용약·기저질환·비약물 원인',
+  '- AI 해설, 괄호 메타 주석(예: (S0001), (원문 미기재), (확인 필요)), 마크다운 헤딩, 내부 스팬 ID, "미기재" 고지는 절대 쓰지 않는다.',
+  '- 원문에 없는 사실·날짜·수치·용량을 창작하지 않는다. [PATIENT_1], [REG_1] 같은 가명 토큰은 그대로 보존한다.',
+  '- 번호나 소제목 없이 자연스러운 임상 문단으로 쓴다.',
+].join('\n');
+
+export function buildDetailDistillPromptBlock(): string {
+  return [
+    DETAIL_H1_RULES,
+    '- 이번 응답의 `adr-update` JSON에 `detail` 필드를 포함해 상세내용을 위 H.1 6요소로 정리한다.',
+  ].join('\n');
+}
+
+export function buildDetailDistillFieldExample(detailDistill: boolean): string {
+  return detailDistill ? '  "detail": "정리된 상세내용",\n' : '';
+}
+
+const STRONG_EMR_LINE_PATTERNS: RegExp[] = [
+  /^(?:외래\s*경과|응급실\s*진료기록|입원기록|퇴원요약|경과기록|진료기록)\b/,
+  /^(?:S|O|A|P)\]\s*/,
+  /(?:작성과|작성자|작성일자|담당과|주진단)\s*[:：]/,
+  /^\[?\d{4}[-/.]\d{1,2}[-/.]\d{1,2}\s+\d{1,2}:\d{2}/,
+  /^\[\d{4}[-/.]\d{1,2}[-/.]\d{1,2}[^\]]*\]/,
+];
+
+const MEDIUM_EMR_LINE_PATTERNS: RegExp[] = [
+  /\b(?:BP|BT|HR|RR|SpO2|V\/S|Vitals?)\s*[:：]?\s*\d/i,
+  /^(?:검사명|참고치)\b/,
+  /^\s*\(\d+\)\s*.+?(?:mg|mcg|mL|정|캡슐|PO|IV|IM|SC)\b/i,
+  /\b(?:q\d+h|qd|bid|tid|qid|PRN)\b/i,
+  /^(?:정규\s*오더|추가\s*오더)\b/,
+  /^(?:작성자|작성일자)\b/,
+  /^(?:음주|흡연)\s*\(\s*\)\s*$/,
+  /^[A-Za-z가-힣]{1,12}\s*[:：]\s*[\d.]+\s*(?:mg\/dL|U\/L|mmHg|°C|℃|\/\s*µ?L)?/i,
+];
+
+function hasStrongEmrSignal(line: string): boolean {
+  return STRONG_EMR_LINE_PATTERNS.some((pattern) => pattern.test(line));
+}
+
+function hasMediumEmrSignal(line: string): boolean {
+  return MEDIUM_EMR_LINE_PATTERNS.some((pattern) => pattern.test(line));
+}
+
+/** 원시 EMR/경과기록과 사용자가 직접 쓴 서술문을 0-LLM 결정론적으로 구분한다. */
+export function classifyDetailSource(curCase: Pick<AdrCase, 'detail' | 'rawEmr'>): DetailSource {
+  const detail = (curCase.detail || '').replace(/\r\n?/g, '\n');
+  const trimmed = detail.trim();
+  if (!trimmed) return 'user_prose';
+  if (parseOutpatientVisits(trimmed).length > 0) return 'raw_emr';
+
+  const lines = trimmed.split('\n').map((line) => line.trim()).filter(Boolean);
+  if (lines.length === 0) return 'user_prose';
+
+  let strong = 0;
+  let medium = 0;
+  let noisyLines = 0;
+  for (const line of lines) {
+    if (hasStrongEmrSignal(line)) {
+      strong += 1;
+      noisyLines += 1;
+    } else if (hasMediumEmrSignal(line)) {
+      medium += 1;
+      noisyLines += 1;
+    }
+  }
+  if (strong >= 1) return 'raw_emr';
+
+  const noiseRatio = noisyLines / lines.length;
+  if (medium >= 3) return 'raw_emr';
+  if (medium >= 2 && noiseRatio >= 0.3) return 'raw_emr';
+  if (medium >= 1 && lines.length >= 2 && noiseRatio >= 0.5) return 'raw_emr';
+
+  // 날짜·시각이 찍힌 짧은 차트 줄이 여러 개면 원문으로 본다.
+  const timestampLines = lines.filter((line) => /\d{1,2}:\d{2}/.test(line) && /\d{1,2}[-/.]\d{1,2}/.test(line)).length;
+  if (timestampLines >= 2 && timestampLines / lines.length >= 0.4) return 'raw_emr';
+  return 'user_prose';
+}
+
+const META_HEADING_LINE_PATTERN = /^\s*#+\s*(?:H\.1\s*)?(?:요약|상세내용|임상\s*경과|경과\s*요약|배경|결론)\s*$/;
+const META_PAREN_PATTERNS: RegExp[] = [
+  /\(\s*(?:원문\s*미기재|미기재|확인\s*필요|추정(?:\s*불가)?|기록\s*없음|정보\s*부족|EMR\s*(?:원문|경과)?\s*기준|참고\s*:[^)]*)\s*\)/gi,
+];
+const META_BRACKET_PATTERN = /\[\s*(?:negated|historical|ordered_only|uncertain|추정|확인\s*필요)\s*\]/gi;
+const SPAN_MARKER_PATTERN = /[(\[]\s*S\d{3,6}(?:\s*[,·/]\s*S\d{3,6})*\s*[)\]]/g;
+
+/**
+ * 상세내용에서 명시적 메타 주석만 제거한다. 일반 괄호(`(정상치 0-40)` 등)와
+ * `[PATIENT_1]`·`[REG_1]` 가명 토큰은 절대 지우지 않는다.
+ */
+export function sanitizeClinicalDetail(text: string): string {
+  if (!text) return '';
+  const cleanedLines: string[] = [];
+  for (const rawLine of text.replace(/\r\n?/g, '\n').split('\n')) {
+    if (/^\s*※/.test(rawLine)) continue;
+    if (META_HEADING_LINE_PATTERN.test(rawLine)) continue;
+    let line = rawLine.replace(/^\s*#+\s+/, '');
+    line = line.replace(SPAN_MARKER_PATTERN, '');
+    for (const pattern of META_PAREN_PATTERNS) line = line.replace(pattern, '');
+    line = line.replace(META_BRACKET_PATTERN, '');
+    line = line.replace(/\bH\.1\s*[:.]?\s*/g, '');
+    line = line.replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+([,.;:!?])/g, '$1').trim();
+    if (line) cleanedLines.push(line);
+  }
+  return cleanedLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+type CoverageRows = Partial<Pick<AdrCase, 'adrRows' | 'suspectRows' | 'concomRows'>>;
+
+function baseDrugName(drug: string): string {
+  return drug.split(/[(\s]/)[0]?.trim() || drug.trim();
+}
+
+function rowNames(rows: CoverageRows, key: 'adrRows' | 'suspectRows' | 'concomRows', field: 'term' | 'drug'): string[] {
+  const list = (rows[key] ?? []) as unknown as Array<Record<string, unknown>>;
+  return list
+    .map((row) => String(row[field] ?? '').trim())
+    .filter((name) => name && !isPlaceholderText(name));
+}
+
+/** 상세내용이 ICH E2B(R3) H.1 6요소를 담고 있는지 0-LLM으로 점검한다. */
+export function auditDetailH1Coverage(detail: string, rows?: CoverageRows): DetailH1CoverageItem[] {
+  const text = (detail || '').trim();
+  const suspectNames = rowNames(rows ?? {}, 'suspectRows', 'drug');
+  const adrNames = rowNames(rows ?? {}, 'adrRows', 'term');
+  const concomNames = rowNames(rows ?? {}, 'concomRows', 'drug');
+
+  const hasBackground = /\d{1,3}\s*세|남성|여성|남자|여자|기저\s*질환|고혈압|당뇨|병력|기저치|과거력/.test(text);
+  const hasExposure =
+    suspectNames.some((name) => text.includes(baseDrugName(name)) || text.includes(name))
+    || /(?:복용|투여|처방)(?:력|을|를|한|한\s*후| 중| 시작|력은)?[^.\n]{0,30}(?:\d|mg|정|캡슐|mL|일)/i.test(text)
+    || /(?:\d+(?:\.\d+)?\s*(?:mg|mcg|g|mL|정|캡슐))[^.\n]{0,30}(?:복용|투여|처방)/i.test(text);
+  const hasNumericOrLab = /\d+(?:\.\d+)?\s*(?:mg\/dL|mg\/L|U\/L|IU\/L|mmHg|°C|℃|%|\/\s*µ?L|\/\s*uL|mL\/min|bpm|회\/분)/i.test(text);
+  const hasSymptom = adrNames.some((name) => text.includes(name))
+    || /발진|발열|오심|구토|설사|어지|두통|통증|호흡|부종|두드러기|가려움|간수치|AST|ALT|Cr|eGFR|WBC|ANC|Hb|PLT|체온|혈압/.test(text);
+  const hasDate = /\d{4}[-./]\d{1,2}[-./]\d{1,2}|\d{1,2}월\s*\d{1,2}일|\d{1,2}\/\d{1,2}/.test(text);
+  const hasOnset =
+    (hasSymptom && hasNumericOrLab)
+    || (hasDate && hasSymptom && /발현|발생|시작|호소|내원|투여\s*후|복용\s*후/.test(text))
+    || (hasDate && /발현|발생/.test(text) && hasSymptom);
+  const hasAction = /중단|중지|감량|감소|증량|대증|처치|치료|수액|항히스타민|스테로이드|해열제|진통제|약물\s*조치/.test(text);
+  const hasOutcome = /호전|회복|완화|소실|정상화|지속|악화|재투여|재발|경과/.test(text);
+  const hasAlternative = /병용|동시\s*투여|대체\s*원인|감별|다른\s*원인|비약물|기저질환|감염|수술|음주|함께\s*복용/.test(text)
+    || concomNames.some((name) => text.includes(baseDrugName(name)) || text.includes(name));
+
+  const presence: Record<DetailH1ElementId, boolean> = {
+    background: hasBackground,
+    exposure: hasExposure,
+    onset: hasOnset,
+    action: hasAction,
+    outcome: hasOutcome,
+    alternative: hasAlternative,
+  };
+  return DETAIL_H1_ELEMENTS.map((element) => ({
+    id: element.id,
+    label: element.label,
+    hint: element.hint,
+    present: presence[element.id],
+  }));
+}
+
+/**
+ * 최초 리뷰에서만, 아직 정리하지 않은 원시 EMR에 대해 상세내용 자동 정리를 시도한다.
+ * 다시 리뷰(reviewedAt 존재)와 사용자 서술문은 절대 덮어쓰지 않는다.
+ */
+export function needsDetailDistill(curCase: Pick<AdrCase, 'detail' | 'rawEmr' | 'reviewedAt' | 'detailDistilledOnce'>): boolean {
+  if (curCase.reviewedAt || curCase.detailDistilledOnce) return false;
+  if (!curCase.detail.trim()) return false;
+  return classifyDetailSource(curCase) === 'raw_emr';
+}
+
+/** 자동 반영 가능한 정리본을 반환한다. 조건을 하나라도 벗어나면 빈 문자열. */
+export function resolveAutoDistilledDetail(curCase: AdrCase, aiDetail: string): string {
+  if (!needsDetailDistill(curCase)) return '';
+  const sanitized = sanitizeClinicalDetail(aiDetail);
+  if (!sanitized || sanitized === curCase.detail.trim()) return '';
+  return sanitized;
+}
+
+/** 원문 잠금과 최초 1회 표식을 함께 남기며 정리된 상세내용을 반영한다. */
+export function withDistilledDetail(next: AdrCase, previous: AdrCase, sanitizedDetail: string): AdrCase {
+  if (!sanitizedDetail) return next;
+  return {
+    ...next,
+    rawEmr: previous.rawEmr || previous.detail,
+    rawEmrLocked: true,
+    originalDetail: previous.originalDetail ?? previous.detail,
+    detail: sanitizedDetail,
+    detailDistilledOnce: true,
+    customDetailEdited: true,
+    fixes: next.fixes.filter((fx) => fx.applied || fx.dictAdded || Boolean(fx.orig && sanitizedDetail.includes(fx.orig))),
+  };
+}

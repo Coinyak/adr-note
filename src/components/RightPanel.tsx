@@ -1,17 +1,14 @@
 import { clarificationBasis, reviewClarificationGaps } from '../workspace/reviewSnapshot';
 import { appliedClarificationQuestionIds, normalizeClarificationQuestions, orderClarificationQuestions } from '../workspace/clarification';
 import { EditQuestionsCard } from './EditQuestionsCard';
-import { diffFixText } from '../utils/fixDiff';
 import {
   computeSingleBendConnector,
   findJumpTargetElement,
   type JumpConnectorGeometry,
 } from '../utils/jumpConnector';
 import React from 'react';
-import { BUILTIN_MEDICAL_TERMS } from '../constants/kaers';
 import type {
   AdrCase,
-  AdrRow,
   ChatFieldJump,
   EditQuestionOption,
   EvaluationProfile,
@@ -26,7 +23,7 @@ import {
   PROFILE_SELECT_PREFIX,
 } from '../utils/reportConfig';
 import { detectForbiddenAbbrsLocal, formatMeddraKoCode } from '../utils/ruleEngine';
-import { isConfirmOnlyProposal } from '../domain/adrUpdate';
+import { unresolvedCorrectionCount } from '../workspace/workspaceBootstrap';
 import { Mascot } from './Mascot';
 import { PairChecklistLists, PairEvalGrid } from './PairEvalDetail';
 import { TimelineSection } from './rightpanel/TimelineSection';
@@ -34,12 +31,12 @@ import { LiteratureSection } from './rightpanel/LiteratureSection';
 import { auditKaersCompleteness, KAERS_AUDIT_STATUS_LABELS } from '../utils/kaersAudit';
 import { tokenizeKaersSummary } from '../utils/kaersHighlight';
 import { ForbiddenAbbrWarnings } from './rightpanel/ForbiddenAbbrWarnings';
-import { ApplySummaryCard } from './rightpanel/ApplySummaryCard';
 import { ReviewAuxDetails } from './rightpanel/ReviewAuxDetails';
 import { ConfirmProposalCard } from './rightpanel/ConfirmProposalCard';
 import { VerificationSummaryCard } from './rightpanel/VerificationSummaryCard';
 import type { ReviewVerificationSummary } from '../workspace/ai/reviewVerification';
 import { DeferQuestionsNotice } from './rightpanel/DeferQuestionsNotice';
+import { ProofreadTabPanel, MeddraStandardTermsCard, collectEditMeddraTags } from './rightpanel/ProofreadTabPanel';
 
 function formatShortSae(sae: string): string {
   const trimmed = (sae || '').trim();
@@ -114,6 +111,8 @@ interface RightPanelProps {
   onApplyReviewCausalityFix?: (caseId: string) => void;
   onOpenSpan?: (spanId: string) => void;
   onRestoreCheckpoint?: (checkpointId: string) => void;
+  rightTab?: 'review' | 'proofread';
+  onSelectRightTab?: (tab: 'review' | 'proofread') => void;
 }
 
 export const RightPanel: React.FC<RightPanelProps> = ({
@@ -173,50 +172,26 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   onApplyReviewCausalityFix,
   onOpenSpan,
   onRestoreCheckpoint,
+  rightTab,
+  onSelectRightTab,
 }) => {
-  const fullText = `${curCase.detail} ${curCase.opinion}`;
-  const kopsWarns = detectForbiddenAbbrsLocal(fullText);
-  const stdTerms = BUILTIN_MEDICAL_TERMS.filter((t) => fullText.includes(t.term));
-  // ② 첨삭에서도 이상반응 표·제안에 매핑된 MedDRA 코드를 보여 준다.
-  // `표준 의학용어(약어 사전)`와 혼동하지 않도록 별도 `MedDRA 표준 용어` 카드로 표시한다.
-  const editMeddraTags = React.useMemo(() => {
-    const tags = new Map<string, { ko: string; code: string; rowIdx?: number }>();
-    const add = (term: string | undefined, code: string | undefined, rowIdx?: number) => {
-      const cleanCode = (code ?? '').trim();
-      if (!cleanCode) return;
-      const existing = tags.get(cleanCode);
-      if (existing) {
-        if (existing.rowIdx === undefined && rowIdx !== undefined) {
-          tags.set(cleanCode, { ...existing, rowIdx });
-        }
-        return;
-      }
-      tags.set(cleanCode, { ko: (term ?? '').trim() || cleanCode, code: cleanCode, rowIdx });
-    };
-    for (const tag of curCase.meddra) add(tag.ko, tag.code);
-    curCase.adrRows.forEach((row, idx) => add(row.meddraLabel || row.term, row.meddra, idx));
-    for (const proposal of curCase.pendingProposals ?? []) {
-      if (proposal.kind !== 'adr' || proposal.rejected) continue;
-      const rows = Array.isArray(proposal.payload.adrRows) ? (proposal.payload.adrRows as AdrRow[]) : [];
-      for (const row of rows) add(row.meddraLabel || row.term, row.meddra);
-    }
-    return [...tags.values()];
-  }, [curCase]);
-  const proposals = (curCase.pendingProposals || []).filter((p) => !p.rejected);
-  // 본문 정리·분리·증상 묶기 제안은 개별 카드에서만 수락할 수 있다 (모두 적용에 포함하지 않음).
-  const bulkProposals = proposals.filter((p) => !isConfirmOnlyProposal(p.kind));
-  const confirmPendingProposals = proposals.filter((p) => isConfirmOnlyProposal(p.kind));
-  const detailProposals = confirmPendingProposals.filter((p) => p.kind === 'detail');
-  const reviewConfirmProposals = confirmPendingProposals.filter((p) => p.kind === 'split' || p.kind === 'symptomGroup');
+  const [internalRightTab, setInternalRightTab] = React.useState<'review' | 'proofread'>('review');
+  const activeRightTab = rightTab ?? internalRightTab;
+  const selectRightTab = (tab: 'review' | 'proofread') => {
+    if (onSelectRightTab) onSelectRightTab(tab);
+    else setInternalRightTab(tab);
+  };
+  const correctionCount = unresolvedCorrectionCount(curCase);
+  const reviewConfirmProposals = (curCase.pendingProposals || []).filter(
+    (proposal) => !proposal.rejected && (proposal.kind === 'split' || proposal.kind === 'symptomGroup'),
+  );
   const normalizedEditQuestions = orderClarificationQuestions(normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions));
   const openQuestionCount = normalizedEditQuestions.filter((q) => q.status === 'open' || q.status === 'reopened').length;
   const deferredQuestionCount = normalizedEditQuestions.filter((q) => q.status === 'deferred').length;
   const appliedQuestionIds = React.useMemo(() => appliedClarificationQuestionIds(curCase), [curCase]);
-  const unresolvedFixCount = curCase.fixes.filter((f) => !f.applied && !f.dictAdded).length;
-  const unresolvedPropCount = bulkProposals.filter((p) => !p.applied).length;
-  const totalUnresolved = unresolvedFixCount + unresolvedPropCount + kopsWarns.length + confirmPendingProposals.filter((p) => !p.applied).length;
-  const hasAnyApplied =
-    curCase.fixes.some((f) => f.applied) || proposals.some((p) => p.applied);
+  const reviewFullText = `${curCase.detail} ${curCase.opinion}`;
+  const reviewKopsWarns = detectForbiddenAbbrsLocal(reviewFullText);
+  const reviewMeddraTags = React.useMemo(() => collectEditMeddraTags(curCase), [curCase]);
   const pairEvals = curCase.evalSummary.pairEvals || [];
   const [expandedPair, setExpandedPair] = React.useState<number | null>(null);
   const [kaersAuditFilter, setKaersAuditFilter] = React.useState<'gaps' | 'all'>('gaps');
@@ -254,13 +229,36 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
   const activeProfile = getActiveEvaluationProfile(evaluationProfiles, activeEvaluationProfileId);
 
-  const titleLabel =
-    curStep === 1 ? '① 작성 가이드' : curStep === 2 ? '② 첨삭 · 표준 용어' : '③ 인과성 · 문헌 리뷰';
-
   return (
     <aside className="right-pane" id="rightPane">
       <div className="chat-head">
-        <div className="chat-head-title">{titleLabel}</div>
+        {curStep === 1 ? (
+          <div className="chat-head-title">쓰기</div>
+        ) : (
+          <div className="right-head-tabs" role="tablist" aria-label="우측 패널 탭">
+            <button
+              type="button"
+              role="tab"
+              id="rightTabReview"
+              aria-selected={activeRightTab === 'review'}
+              className={`right-head-tab ${activeRightTab === 'review' ? 'active' : ''}`}
+              onClick={() => selectRightTab('review')}
+            >
+              리뷰
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="rightTabProofread"
+              aria-selected={activeRightTab === 'proofread'}
+              className={`right-head-tab ${activeRightTab === 'proofread' ? 'active' : ''}`}
+              onClick={() => selectRightTab('proofread')}
+            >
+              교정
+              {correctionCount > 0 && <span className="right-head-tab-count"> {correctionCount}</span>}
+            </button>
+          </div>
+        )}
         <div className="chat-head-btns">
           <button type="button" className="icon-xs" title="오른쪽 분석 패널 접기" onClick={onClose}>✕</button>
         </div>
@@ -287,7 +285,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
         {curStep === 1 && (
           <div className="card">
             <div className="card-head">
-              <div className="card-title"><span className="dot-ind blue" />① 쓰기 단계 가이드</div>
+              <div className="card-title"><span className="dot-ind blue" />쓰기 가이드</div>
               <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>자유 작성 중</span>
             </div>
             <p style={{ fontSize: 12, color: 'var(--ink-soft)', lineHeight: 1.55, marginBottom: 10 }}>
@@ -297,7 +295,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               <div className="cond-title" style={{ color: 'var(--accent)' }}>작성 확인 체크리스트</div>
               <div className="cond-list">
                 <div className="cond-item">• EMR 원문·경과 내용을 본문에 붙여넣거나 자유 작성</div>
-                <div className="cond-item">• ② 첨삭에서 환자 정보·약물·이상반응 표 구조화 및 확인</div>
+                <div className="cond-item">• ② 리뷰에서 환자 정보·약물·이상반응 표 구조화 및 교정</div>
                 <div className="cond-item">• 증상 발현 시점, 대증 처치, 회복(중단) 경과 정리</div>
               </div>
             </div>
@@ -306,262 +304,42 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               className="btn-primary-sm"
               style={{ width: '100%', justifyContent: 'center' }}
               onClick={() => {
-                setStep(2);
-                if (curCase.detail.trim() && curCase.fixes.length === 0) onRunEdit();
+                setStep(3);
+                onRunReview();
               }}
             >
-              ② 첨삭으로 →
+              리뷰 →
             </button>
           </div>
         )}
 
-        {curStep === 2 && (
-          <>
-            <div className="card edit-card">
-              <div className="edit-card-sticky">
-                <div className="card-head" style={{ marginBottom: 0 }}>
-                  <div className="card-title">
-                    <span className="dot-ind blue" />
-                    ② 첨삭 (첨삭 {curCase.fixes.length}건 · 구조화 {bulkProposals.length}건{confirmPendingProposals.length ? ` · 제안 검토 ${confirmPendingProposals.length}건` : ''})
-                  </div>
-                  <div style={{ display: 'flex', gap: 4 }}>
-                    <button type="button" className="btn-xs" onClick={() => onOpenRefModal('dict')}>
-                      예외 단어 ({customDict.length})
-                    </button>
-                  </div>
-                </div>
-
-                {(curCase.fixes.length > 0 || proposals.length > 0) && (
-                  <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
-                    <button
-                      type="button"
-                      className="btn-xs primary"
-                      disabled={unresolvedFixCount + unresolvedPropCount === 0}
-                      onClick={onApplyAllFixes}
-                      title="표·문장 제안만 적용합니다. 본문 정리본은 아래 [정리본 적용]으로 따로 반영합니다."
-                    >
-                      표·문장 모두 적용 ({unresolvedFixCount + unresolvedPropCount})
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-xs"
-                      disabled={!hasAnyApplied}
-                      onClick={onUndoAllFixes}
-                    >
-                      모두 되돌리기
-                    </button>
-                  </div>
-                )}
-                {detailProposals.some((proposal) => !proposal.applied) && (
-                  <div style={{ fontSize: 10.5, color: 'var(--ink-muted)', marginTop: 4 }}>
-                    본문 정리본 {detailProposals.filter((proposal) => !proposal.applied).length}건은 위 버튼에 포함되지 않습니다. 아래 [정리본 적용]으로 따로 반영하세요.
-                  </div>
-                )}
-              </div>
-
-              {editStatusMsg ? (
-                <div style={{ fontSize: 11.5, color: 'var(--ink-soft)', lineHeight: 1.45 }}>
-                  {editStatusMsg}
-                </div>
-              ) : (
-                kopsWarns.length === 0 &&
-                curCase.fixes.length === 0 &&
-                proposals.length === 0 && (
-                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                    검토할 첨삭 제안이 없습니다. 상단 [다시 첨삭]으로 본문을 검사하세요.
-                  </div>
-                )
-              )}
-            </div>
-
-            <DeferQuestionsNotice openQuestionCount={openQuestionCount} deferredQuestionCount={deferredQuestionCount} onDeferOpenQuestions={onDeferOpenQuestions} />
-            <EditQuestionsCard
-              evidence={curCase.evidence}
-              items={normalizedEditQuestions}
-              appliedQuestionIds={appliedQuestionIds}
-              collapsible
-              defaultCollapsed
-              resetCollapseKey={curCase.id}
-              editBusy={editBusy}
-              onAnswerEditQuestion={onAnswerEditQuestion}
-              onRerunEditWithAnswers={onRerunEditWithAnswers}
-              onApplyAnswer={onApplyAnswer}
-            />
-            <ApplySummaryCard curCase={curCase} onRestoreCheckpoint={onRestoreCheckpoint} />
-
-            {detailProposals.map((sp) => (
-              <ConfirmProposalCard
-                key={sp.id}
-                proposal={sp}
-                onApplyProposal={onApplyProposal}
-                onRejectProposal={onRejectProposal}
-                onUndoDetailProposal={onUndoDetailProposal}
-              />
-            ))}
-
-            <ForbiddenAbbrWarnings warnings={kopsWarns} onApplySafeAbbr={onApplySafeAbbr} />
-            {curCase.fixes.map((fx) => {
-              const done = fx.applied || fx.dictAdded;
-              const { origParts, suggParts } = diffFixText(fx.orig, fx.sugg);
-              const dictTerm = fx.orig.trim();
-              return (
-                <div key={fx.id} className={`fix-card ${done ? 'done' : ''}`}>
-                  <div className="fix-head">
-                    <div className="fix-title"><span className={`dot-ind ${fx.type === 'spell' ? 'blue' : 'amber'}`} /><span>{fx.typeLabel}</span></div>
-                    <span className="fix-state">{fx.applied ? '반영됨 ✓' : fx.dictAdded ? '사전 제외 ✓' : '검토 필요'}</span>
-                  </div>
-                  {fx.dictAdded ? (
-                    <div className="fix-orig">
-                      <span className="fix-label">예외 단어</span>
-                      <span className="fix-diff-text">&ldquo;{fx.orig}&rdquo;</span>
-                    </div>
-                  ) : (
-                    <div className={`fix-orig ${fx.applied ? 'is-applied' : ''}`}>
-                      <span className="fix-label">원문</span>
-                      <span className="fix-diff-text">
-                        {origParts.map((part, idx) =>
-                          part.changed ? <mark key={idx} className="fix-diff-del">{part.text}</mark> : <React.Fragment key={idx}>{part.text}</React.Fragment>
-                        )}
-                      </span>
-                    </div>
-                  )}
-                  {fx.applied && (
-                    <div className="fix-applied-result">
-                      <span className="fix-label is-applied">적용됨</span>
-                      <span className="fix-diff-text">
-                        {suggParts.map((part, idx) =>
-                          part.changed ? <mark key={idx} className="fix-diff-applied">{part.text}</mark> : <React.Fragment key={idx}>{part.text}</React.Fragment>
-                        )}
-                      </span>
-                    </div>
-                  )}
-                  <div className="fix-btns">
-                    {!done ? (
-                      <>
-                        <button type="button" className="fix-sugg" title="클릭하여 본문에 적용" onClick={() => onApplyFix(fx.id)}>
-                          {suggParts.map((part, idx) =>
-                            part.changed ? <mark key={idx} className="fix-diff-ins">{part.text}</mark> : <React.Fragment key={idx}>{part.text}</React.Fragment>
-                          )}
-                        </button>
-                        {fx.type === 'spell' && dictTerm && (
-                          <button
-                            type="button"
-                            className="btn-xs fix-dict-btn"
-                            title={`원문 "${dictTerm}"을(를) 의학사전 예외 단어로 등록해 다음 첨삭에서 제외합니다`}
-                            aria-label={`"${dictTerm}" 의학사전 추가`}
-                            onClick={() => onAddDictWord(fx.id)}
-                          >
-                            &ldquo;{dictTerm}&rdquo; 의학사전 추가
-                          </button>
-                        )}
-                      </>
-                    ) : (
-                      <button type="button" className="btn-xs" onClick={() => onUndoFix(fx.id)}>↶ 되돌리기</button>
-                    )}
-                  </div>
-                  <div style={{ fontSize: 11, color: 'var(--ink-soft)' }}>{fx.desc}</div>
-                </div>
-              );
-            })}
-
-            {proposals.filter((sp) => sp.kind !== 'detail').map((sp) => {
-              if (isConfirmOnlyProposal(sp.kind)) {
-                return <ConfirmProposalCard key={sp.id} proposal={sp} onApplyProposal={onApplyProposal} onRejectProposal={onRejectProposal} />;
-              }
-              return (
-                <div key={sp.id} className={`fix-card ${sp.applied ? 'done' : ''}`}>
-                  <div className="fix-head">
-                    <div className="fix-title"><span className="dot-ind green" /><span>{sp.label}</span></div>
-                    <span className="fix-state">{sp.applied ? '표 반영됨 ✓' : '구조화 제안'}</span>
-                  </div>
-                  <div style={{ fontSize: 11.5, color: 'var(--ink)' }}>{sp.summary}</div>
-                  {sp.warning && (
-                    <div style={{ fontSize: 11, color: 'var(--red)', fontWeight: 600 }}>확인 필요: {sp.warning}</div>
-                  )}
-                  {!sp.applied && (
-                    <div className="fix-btns">
-                      <button type="button" className="fix-sugg" onMouseDown={(event) => event.preventDefault()} onClick={() => onApplyProposal(sp.id)}>적용</button>
-                      <button type="button" className="btn-xs" onMouseDown={(event) => event.preventDefault()} onClick={() => onRejectProposal(sp.id)}>거부</button>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-
-            <div className="card">
-              <div className="card-head">
-                <div>
-                  <div className="card-title"><span className="dot-ind green" />표준 의학용어 ({stdTerms.length})</div>
-                  <div style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>본문에서 감지된 표준 용어 (클릭 시 사전 열기)</div>
-                </div>
-                <button type="button" className="btn-xs" onClick={() => onOpenRefModal('builtin')}>사전</button>
-              </div>
-              {stdTerms.length > 0 ? (
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                  {stdTerms.map((t) => (
-                    <button
-                      key={t.term}
-                      type="button"
-                      className="att-chip"
-                      style={{ fontSize: 11, cursor: 'pointer' }}
-                      onClick={() => onOpenRefModal('builtin')}
-                      title={`${t.full} — ${t.ko} (${t.source})`}
-                    >
-                      {t.term}
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>감지된 용어 없음</div>
-              )}
-            </div>
-
-            {editMeddraTags.length > 0 && (
-              <div className="card">
-                <div className="card-head">
-                  <div>
-                    <div className="card-title"><span className="dot-ind green" />MedDRA 표준 용어 ({editMeddraTags.length})</div>
-                    <div style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>이상반응 표·제안에 자동 매핑된 공식 LLT</div>
-                  </div>
-                  <button type="button" className="btn-xs" onClick={() => onOpenRefModal('meddra')}>사전</button>
-                </div>
-                <div className="meddra-item-list">
-                  {editMeddraTags.map((tag) => (
-                    <div key={tag.code} className="meddra-item">
-                      <span><b>{formatMeddraKoCode(tag.ko, tag.code)}</b></span>
-                      <button
-                        type="button"
-                        className="btn-xs"
-                        onClick={() => onApplyMeddraTerm(tag.ko, tag.code, tag.rowIdx)}
-                        title="2. 이상반응 표에 적용"
-                      >
-                        표에 적용
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {totalUnresolved > 0 && (
-              <div style={{ fontSize: 11.5, color: 'var(--amber)', fontWeight: 600, textAlign: 'center' }}>
-                남은 제안 {totalUnresolved}건 (적용하지 않아도 리뷰로 이동할 수 있습니다)
-              </div>
-            )}
-            <button
-              type="button"
-              className="btn-primary-sm"
-              style={{ width: '100%', justifyContent: 'center' }}
-              onClick={() => {
-                onRunReview();
-              }}
-            >
-              ③ 리뷰로 →
-            </button>
-          </>
+        {curStep >= 2 && activeRightTab === 'proofread' && (
+          <ProofreadTabPanel
+            curCase={curCase}
+            customDict={customDict}
+            editStatusMsg={editStatusMsg}
+            editBusy={editBusy}
+            onRunEdit={onRunEdit}
+            onOpenRefModal={onOpenRefModal}
+            onApplyFix={onApplyFix}
+            onUndoFix={onUndoFix}
+            onApplyAllFixes={onApplyAllFixes}
+            onUndoAllFixes={onUndoAllFixes}
+            onApplyProposal={onApplyProposal}
+            onRejectProposal={onRejectProposal}
+            onUndoDetailProposal={onUndoDetailProposal}
+            onAnswerEditQuestion={onAnswerEditQuestion}
+            onRerunEditWithAnswers={onRerunEditWithAnswers}
+            onApplyAnswer={onApplyAnswer}
+            onDeferOpenQuestions={onDeferOpenQuestions}
+            onAddDictWord={onAddDictWord}
+            onApplySafeAbbr={onApplySafeAbbr}
+            onApplyMeddraTerm={onApplyMeddraTerm}
+            onRestoreCheckpoint={onRestoreCheckpoint}
+          />
         )}
 
-        {curStep === 3 && (
+        {curStep >= 2 && activeRightTab === 'review' && (
           <>
             <div className="card review-causality-card">
               <div className="card-head">
@@ -911,6 +689,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               ) : null}
             </section>
 
+            <ForbiddenAbbrWarnings warnings={reviewKopsWarns} onApplySafeAbbr={onApplySafeAbbr} />
+
             <DeferQuestionsNotice openQuestionCount={openQuestionCount} deferredQuestionCount={deferredQuestionCount} onDeferOpenQuestions={onDeferOpenQuestions} />
             <EditQuestionsCard
               evidence={curCase.evidence}
@@ -919,8 +699,11 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               collapsible
               defaultCollapsed
               resetCollapseKey={curCase.id}
-              editBusy={editBusy}
+              editBusy={reviewBusy}
+              rerunBusyLabel="리뷰 중…"
+              rerunLabel="답변 반영 · 다시 리뷰"
               onAnswerEditQuestion={onAnswerEditQuestion}
+              onRerunEditWithAnswers={onRunReview}
               onApplyAnswer={onApplyAnswer}
             />
             {(() => {
@@ -969,6 +752,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               onCopyText={onCopyText}
             />
 
+            <MeddraStandardTermsCard tags={reviewMeddraTags} onApplyMeddraTerm={onApplyMeddraTerm} onOpenRefModal={onOpenRefModal} />
+
             <div className="card">
               <div className="card-head">
                 <div className="card-title"><span className="dot-ind green" />MedDRA LLT</div>
@@ -1005,8 +790,11 @@ export const RightPanel: React.FC<RightPanelProps> = ({
 
             <VerificationSummaryCard
               summary={reviewVerification && reviewVerification.caseId === curCase.id ? reviewVerification : null}
+              curCase={curCase}
               onApplyCausalityFix={onApplyReviewCausalityFix}
               onOpenSpan={onOpenSpan}
+              onRerunReview={onRunReview}
+              reviewBusy={reviewBusy}
             />
             <ReviewAuxDetails curCase={curCase} reportConfig={reportConfig} reportScopedRules={reportScopedRules} policy={policy} writingSettings={writingSettings} onRestoreCheckpoint={onRestoreCheckpoint} />
           </>

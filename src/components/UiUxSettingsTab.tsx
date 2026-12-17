@@ -21,7 +21,7 @@ interface UiUxSettingsTabProps {
 
 const PREVIEW_ACTIVITY_LABELS: Record<Exclude<AuraActivity, 'answer'>, string> = {
   review: '리뷰',
-  edit: '첨삭',
+  edit: '교정',
   draft: 'AI 작성',
 };
 
@@ -142,7 +142,7 @@ export const UiUxSettingsTab: React.FC<UiUxSettingsTabProps> = ({
         <div className="uiux-card-head">
           <h3>AI 작동 시각 효과</h3>
           <p className="uiux-card-desc">
-            리뷰·첨삭·AI 작성·채팅이 실행되는 동안 A4 용지 주변에 표시되는 3D 효과를 선택합니다.
+            리뷰·교정·AI 작성·채팅이 실행되는 동안 A4 용지 주변에 표시되는 3D 효과를 선택합니다.
           </p>
         </div>
 

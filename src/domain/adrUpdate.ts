@@ -85,8 +85,7 @@ export function getDerivedSeverityRank(c: AdrCase): number {
 }
 
 export function getCaseStepLabel(c: AdrCase): string {
-  if (c.evalSummary.who !== '미평가' || c.lastStep === 3) return '리뷰 완료';
-  if (c.lastStep === 2) return '첨삭 중';
+  if (c.evalSummary.who !== '미평가' || c.reviewedAt || c.lastStep === 3 || c.lastStep === 2) return '리뷰 완료';
   return '쓰기 중';
 }
 
@@ -418,7 +417,7 @@ export function buildFixSuggestionsFromDiff(
       typeLabel: e.type === 'spell' ? '맞춤법 교정' : '임상 표현',
       orig: e.orig,
       sugg: e.sugg,
-      desc: e.desc || 'AI 첨삭 제안',
+      desc: e.desc || 'AI 교정 제안',
       applied: false,
       dictAdded: false,
       appliedTo: null,
