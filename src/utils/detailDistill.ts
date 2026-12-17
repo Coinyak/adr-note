@@ -119,11 +119,22 @@ export function classifyDetailSource(curCase: Pick<AdrCase, 'detail' | 'rawEmr'>
 const META_HEADING_LINE_PATTERN = /^\s*#+\s*(?:H\.1\s*)?(?:요약|상세내용|임상\s*경과(?:\s*요약)?|경과\s*요약|배경|결론)\s*$/;
 const LINE_META_PREFIX_PATTERN = /^\s*(?:\*\*(?:요약|상세내용|임상\s*경과(?:\s*요약)?|근거|추정)\s*[:：]?\*\*\s*[:：]?|(?:요약|상세내용|임상\s*경과(?:\s*요약)?|근거|추정)\s*[:：])\s*/;
 const META_PAREN_PATTERNS: RegExp[] = [
-  /\(\s*(?:원문\s*미기재|미기재|원문\s*근거\s*없음|기록\s*(?:없음|불명확)|정보\s*부족|문헌상\s*보고됨|EMR\s*(?:원문|경과)?\s*기준|(?:확인\s*필요|참고)\s*[:：][^)]*|확인\s*필요|추정(?:\s*불가)?)\s*\)/gi,
+  /\(\s*(?:원문\s*미기재|미기재|원문\s*근거\s*없음|기록\s*(?:없음|불명확)|정보\s*부족|문헌상\s*보고됨|EMR\s*(?:원문|경과)?\s*기준|확인\s*필요|추정(?:\s*불가)?)\s*\)/gi,
 ];
-const META_LABEL_UNWRAP_PATTERN = /[(\[]\s*(?:근거|추정)\s*[:：]\s*([^)\]]+?)\s*[)\]]/gi;
+const ADMIN_META_NOTE_PATTERN =
+  /^(?:정확한\s*(?:시각|시간|날짜|발현일|투여일)|발현(?:일|시각|시간)|투여(?:일|시각|시간)|차트\s*확인|추가\s*(?:차트\s*)?확인(?:\s*필요)?|기록\s*확인|원문\s*확인|재확인(?:\s*필요)?)$/;
+const PAREN_META_LABEL_PATTERN = /\(\s*(근거|추정|확인\s*필요|참고)\s*[:：]\s*([^)]+?)\s*\)/gi;
+const BRACKET_META_LABEL_PATTERN = /\[\s*(근거|추정|확인\s*필요|참고)\s*[:：]\s*((?:\[[^\]]+\]|[^[\]])+?)\s*\]/gi;
 const META_BRACKET_PATTERN = /\[\s*(?:negated|historical|ordered_only|uncertain|추정|확인\s*필요)\s*\]/gi;
 const SPAN_MARKER_PATTERN = /[(\[]\s*S\d{3,6}(?:\s*[,·/]\s*S\d{3,6})*\s*[)\]]/g;
+
+function cleanLabeledMetaWrapper(_match: string, label: string, inner: string): string {
+  const trimmed = inner.trim();
+  if (/^(?:확인\s*필요|참고)$/.test(label.replace(/\s+/g, ' ').trim()) && ADMIN_META_NOTE_PATTERN.test(trimmed)) {
+    return '';
+  }
+  return `(${trimmed})`;
+}
 
 /**
  * 상세내용에서 명시적 메타 주석만 제거한다. 일반 괄호(`(정상치 0-40)` 등)와
@@ -138,7 +149,8 @@ export function sanitizeClinicalDetail(text: string): string {
     let line = rawLine.replace(/^\s*#+\s+/, '').replace(LINE_META_PREFIX_PATTERN, '');
     line = line.replace(SPAN_MARKER_PATTERN, '');
     for (const pattern of META_PAREN_PATTERNS) line = line.replace(pattern, '');
-    line = line.replace(META_LABEL_UNWRAP_PATTERN, '($1)');
+    line = line.replace(PAREN_META_LABEL_PATTERN, cleanLabeledMetaWrapper);
+    line = line.replace(BRACKET_META_LABEL_PATTERN, cleanLabeledMetaWrapper);
     line = line.replace(META_BRACKET_PATTERN, '');
     line = line.replace(/\bH\.1\s*[:.]?\s*/g, '');
     line = line.replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+([,.;:!?])/g, '$1').trim();

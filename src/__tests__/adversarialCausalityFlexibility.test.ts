@@ -337,4 +337,19 @@ describe('모순·모호 적대적 사례와 결정론·LLM 유도리 경계', (
     expect(CAUSALITY_SCALE_GUIDANCE_RULE).toContain('대증처치가 중단과 동시에 시행돼');
     expect(CAUSALITY_SCALE_GUIDANCE_RULE).toContain('강력한 비약물 대체원인이 공존');
   });
+
+  test('11. 라벨 괄호 안의 임상 수치(확인 필요 뒤 혈압 등)와 가명 토큰([PATIENT_1]/[REG_1])을 손상 없이 보존한다', () => {
+    const input = [
+      '저혈압 발생(확인 필요: 투여 직전 혈압 80/50 mmHg).',
+      '합성약A 시작(확인 필요: 정확한 시각).',
+      '(근거: [PATIENT_1] 발진) 및 [근거: [REG_1] 검사 결과] 확인.',
+    ].join('\n');
+
+    const cleaned = sanitizeClinicalDetail(input);
+    expect(cleaned).toContain('저혈압 발생(투여 직전 혈압 80/50 mmHg).');
+    expect(cleaned).toContain('합성약A 시작.');
+    expect(cleaned).not.toContain('정확한 시각');
+    expect(cleaned).toContain('([PATIENT_1] 발진)');
+    expect(cleaned).toContain('([REG_1] 검사 결과)');
+  });
 });
