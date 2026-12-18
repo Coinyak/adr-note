@@ -115,8 +115,11 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
     (q) => q.status === 'answered' || q.status === 'unknown' || q.status === 'not_applicable' || (!q.status && q.resolved),
   );
   const dateGaps = React.useMemo(() => (curCase ? deriveDateGapQuestions(curCase) : []), [curCase]);
-  const openQuestionTexts = new Set(openQuestions.map((q) => q.question.trim()));
-  const dateGapQuestions = dateGaps.filter((gap) => !openQuestionTexts.has(gap.question.trim()));
+  const knownQuestionKeys = new Set(normalizedQuestions.map((q) => q.key).filter((key): key is string => Boolean(key)));
+  const knownQuestionTexts = new Set(normalizedQuestions.map((q) => q.question.trim()));
+  const dateGapQuestions = dateGaps.filter(
+    (gap) => !knownQuestionTexts.has(gap.question.trim()) && !(gap.key && knownQuestionKeys.has(gap.key)),
+  );
   const h1Missing = React.useMemo(
     () => (curCase?.detail.trim() && (curCase.reviewedAt || summary)
       ? auditDetailH1Coverage(curCase.detail, curCase).filter((item) => !item.present)

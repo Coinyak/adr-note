@@ -8,6 +8,9 @@ import {
   inferObjectiveCtcaeFromCase,
 } from './severityInference';
 import { comparePartialDates, isDatePlaceholderValue, parseKoreanDateValue } from '../utils/dateValidation';
+import { classifyTreatmentEvidence, type TreatmentEvidenceSource } from './treatmentEvidence';
+import { adjustDechallengeByTiming } from './dechallengeTiming';
+export { hasNoLocalTreatmentRecord } from './treatmentEvidence';
 
 function isExplicitNonStopAction(action?: string): boolean {
   const clean = (action || '').trim();
@@ -17,22 +20,6 @@ function isExplicitNonStopAction(action?: string): boolean {
 function isExplicitUnknownAction(action?: string): boolean {
   const clean = (action || '').trim();
   return clean === '알 수 없음' || clean === '모름';
-}
-
-/** 본원 처방·투약 기록 없이 환자 진술만 있는 사례인지 확인한다. */
-export function hasNoLocalTreatmentRecord(detail: string): boolean {
-  const text = (detail || '').trim();
-  if (!text) return false;
-  if (/(?:본원|병원|원내)[^.\n]{0,24}(?:처방|투약|기록|이력)[^.\n]{0,12}(?:없|미확인|확인되지|확인할\s*수\s*없)/.test(text)) {
-    return true;
-  }
-  const hasLocalRecord =
-    /(?:본원|병원|원내)[^.\n]{0,24}(?:처방|투약|투여|기록|이력)[^.\n]{0,16}(?:확인|시행|투약됨|투여됨|처방됨|있음|내역)/.test(text);
-  if (hasLocalRecord) return false;
-  return (
-    /(?:환자|보호자)[^.\n]{0,12}(?:진술|말씀|구두)[^.\n]{0,20}(?:과거력|복용|발생)/.test(text) ||
-    /과거\s*타병원[^.\n]{0,30}(?:복용|투여)[^.\n]{0,20}진술/.test(text)
-  );
 }
 
 /** 회복·해소가 본문에 명시되어 있는지 확인한다(중단 여부와 무관). */
@@ -138,6 +125,36 @@ function hasPlausibleTemporalNarrative(detail: string): boolean {
     .map((clause) => clause.trim())
     .filter(Boolean)
     .some((clause) => !TEMPORAL_UNCERTAIN_CLAUSE_RE.test(clause) && TEMPORAL_NARRATIVE_RE.test(clause));
+}
+
+function isHearsayOnly(source: TreatmentEvidenceSource): boolean {
+  return !source.localRecord && (source.negatedLocal || source.statementOnly);
+}
+
+/** 진술만 있는 경우에는 명시적 선후 서술을 인정하되, 시기 미상·기록 부재는 평가 불가로 남긴다. */
+function temporalWithSource(
+  detail: string,
+  suspectDates: string[],
+  adrDates: string[],
+  observationDates: string[],
+  source: TreatmentEvidenceSource,
+): TemporalEvidenceResult {
+  if (
+    !source.localRecord
+    && source.statementOnly
+    && !source.unknownTiming
+    && (suspectDates.length > 0 || adrDates.length > 0)
+    && hasPlausibleTemporalNarrative(detail)
+  ) {
+    return { temporalOk: true, temporalState: 'plausible_narrative' };
+  }
+  return deriveTemporalEvidence(
+    suspectDates,
+    adrDates,
+    detail,
+    isHearsayOnly(source),
+    observationDates,
+  );
 }
 
 const EXCLUSION_NOT_RULED_OUT_RE =
@@ -446,8 +463,18 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
   }
   const firstSuspect = realSuspects[0] || c.suspectRows[0];
   const hasStopped = deriveHasStopped(firstSuspect?.action, c.detail);
+  const evidenceSource = classifyTreatmentEvidence(c.detail, firstSuspect?.drug);
   const dechallengeStates = realAdrs.map((a) =>
-    deriveDechallengeImproved(hasStopped, a.outcome, c.detail),
+    adjustDechallengeByTiming({
+      baseline: deriveDechallengeImproved(hasStopped, a.outcome, c.detail),
+      suspectEndDate: firstSuspect?.endDate,
+      suspectStartDate: firstSuspect?.startDate,
+      adrEndDate: a.endDate,
+      adrStartDate: a.startDate,
+      detail: c.detail,
+      suspectDrug: firstSuspect?.drug,
+      adrTerm: a.term,
+    }),
   );
   const dechallengeImproved =
     realAdrs.length === 0
@@ -466,8 +493,8 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
   const suspectDates = realSuspects.map((s) => cleanDateValue(s.startDate)).filter(Boolean);
   const adrDates = realAdrs.map((a) => cleanDateValue(a.startDate)).filter(Boolean);
   const observationDates = realAdrs.flatMap((a) => extractTimeNoteDates(a.timeNote));
-  const hearsayOnly = hasNoLocalTreatmentRecord(c.detail);
-  const temporal = deriveTemporalEvidence(suspectDates, adrDates, c.detail, hearsayOnly, observationDates);
+  const hearsayOnly = isHearsayOnly(evidenceSource);
+  const temporal = temporalWithSource(c.detail, suspectDates, adrDates, observationDates, evidenceSource);
   return {
     temporalOk: temporal.temporalOk,
     temporalState: temporal.temporalState,
@@ -493,8 +520,8 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
 /** 이상반응 행 1건과 그에 짝지은 의심약 1건에 대한 인과성 팩트를 뽑는다. */
 export function deriveClinicalFactsForPair(
   c: AdrCase,
-  adr: { term: string; startDate: string; timeNote?: string; sae: string; outcome: string },
-  suspect?: { drug: string; startDate: string; action: string; rechallenge: string } | null,
+  adr: { term: string; startDate: string; endDate?: string; timeNote?: string; sae: string; outcome: string },
+  suspect?: { drug: string; startDate: string; endDate?: string; action: string; rechallenge: string } | null,
 ): ClinicalFactsPayload {
   const pairDetail = selectPairScopedDetail(c, adr.term, suspect?.drug);
   const pairAdrRows = c.adrRows.filter((row) => !isPlaceholderText(row.term) && row.term.trim() === adr.term.trim());
@@ -504,18 +531,28 @@ export function deriveClinicalFactsForPair(
     adrRows: pairAdrRows.length > 0 ? pairAdrRows : c.adrRows.filter((row) => !isPlaceholderText(row.term)),
   };
   const hasStopped = deriveHasStopped(suspect?.action, pairDetail);
-  const dechallengeImproved = deriveDechallengeImproved(hasStopped, adr.outcome, pairDetail);
+  const evidenceSource = classifyTreatmentEvidence(pairDetail, suspect?.drug);
+  const dechallengeImproved = adjustDechallengeByTiming({
+    baseline: deriveDechallengeImproved(hasStopped, adr.outcome, pairDetail),
+    suspectEndDate: suspect?.endDate,
+    suspectStartDate: suspect?.startDate,
+    adrEndDate: adr.endDate,
+    adrStartDate: adr.startDate,
+    detail: pairDetail,
+    suspectDrug: suspect?.drug,
+    adrTerm: adr.term,
+  });
   const rechallengeRecurred = deriveRechallengeRecurred(suspect?.rechallenge);
   const startS = cleanDateValue(suspect?.startDate);
   const startA = cleanDateValue(adr.startDate);
   const observationDates = extractTimeNoteDates(adr.timeNote);
-  const hearsayOnly = hasNoLocalTreatmentRecord(pairDetail);
-  const temporal = deriveTemporalEvidence(
+  const hearsayOnly = isHearsayOnly(evidenceSource);
+  const temporal = temporalWithSource(
+    pairDetail,
     startS ? [startS] : [],
     startA ? [startA] : [],
-    pairDetail,
-    hearsayOnly,
     observationDates,
+    evidenceSource,
   );
   const objectiveEvidence = hasObjectiveClinicalEvidence(scopedCase, hearsayOnly);
   const labelHit = Boolean(suspect?.drug) && c.evidence.some((e) => drugLabelMatches(e.drug, suspect?.drug));

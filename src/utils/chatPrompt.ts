@@ -145,6 +145,12 @@ const SHARED_PAST_HISTORY_RULE =
   '- 과거력(P])의 이전 동일 계열 중단·휴지기 이력은 현재 suspectRows에 섞지 말고 검토의견의 감별 맥락으로만 쓴다.';
 const SHARED_TIMING_RULE =
   '- 투약·발현 시각(HH:MM)이 있으면 발현 전 동시 투여약과 발현 후 처치·투여약을 구분한다.';
+const SHARED_EVIDENCE_INTERPRETATION_RULES = [
+  '- 진술·호소·처방 오더·실제 투약(시행)·중단·호전·재투여·대체원인을 약물·증상·회차별로 구분하고, 관찰된 사실과 평가·추정을 섞지 않는다.',
+  '- 이전 기록을 복사한 반복 문단은 독립 근거로 세지 않고 최신 한 줄 정정을 우선한다. 새 날짜·투여·재발이 명시되면 별개 회차로 보고, 뒤늦게 입력된 과거력은 현재 사건과 구분한다.',
+  '- 상충하는 진술은 임의로 확정하지 않되 중요한 모순을 숨기지 않는다. 해결 가능한 결정적 사실만 질문하고 해결할 수 없는 한계는 검토의견에 적는다.',
+  '- 복제·오타·비표준 약어·한영 혼용·깨진 표·역순 기록은 원문 표기와 출처를 보존하고 근거 없이 약어를 확장하지 않는다.',
+].join('\n');
 
 const SHARED_PRESCRIPTION_FACT_RULES = [
   SHARED_FORMULATION_RULE,
@@ -153,6 +159,7 @@ const SHARED_PRESCRIPTION_FACT_RULES = [
   SHARED_SWITCH_DRUG_RULE,
   SHARED_PAST_HISTORY_RULE,
   SHARED_TIMING_RULE,
+  SHARED_EVIDENCE_INTERPRETATION_RULES,
 ].join('\n');
 
 /** 문서에 저장된 최종 평가를 짧게 요약해 채팅·첨삭·리뷰가 같은 값을 참조하게 한다. */
@@ -416,6 +423,7 @@ export function buildReportSystemPrompt(params: {
           SHARED_PRESCRIPTION_FACT_RULES,
           '- 상단 약식 표기와 본문 품목명·제형·함량의 불일치가 확인 질문 후에도 남으면 검토의견에서 함께 짚는다.',
           '- 검토의견(opinion)은 의심약마다 보고된 반응별 판정(pairs[].who와 일치), 시간관계, 중단 후 경과, 대체원인과 한계를 서술한다. 유지 성분, 중단 약명 미상과 반응별 회복 차이를 보존한다. 문헌은 관련 근거만 인용하고 새 처방은 제안하지 않는다.',
+          '- 검토의견은 근거 있는 핵심만 짧게 쓰고, 복사·반복 문단을 별도 근거로 세지 않으며 사실과 평가를 구분한다.',
           officialEvidence
             ? '- 검토의견에 문헌·허가사항·PMID·DOI를 인용할 때는 [조회된 공식 문헌 근거] 또는 [참고자료]에 실제 제공된 출처만 인용하고, 제공되지 않은 PMID·DOI·라벨 문구를 임의로 생성하지 않는다.'
             : '- 검토의견에 문헌·허가사항·PMID·DOI를 인용할 때는 [참고자료]에 실제 제공된 출처만 인용하고, 제공되지 않은 PMID·DOI·라벨 문구를 임의로 생성하지 않는다.',

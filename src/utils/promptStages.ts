@@ -35,6 +35,10 @@ export function splitEmrIntoChunks(rawText: string, targetChars = CHUNK_TARGET_C
       else {
         const period = Math.max(rawText.lastIndexOf('. ', end - 2), rawText.lastIndexOf('다. ', end - 2));
         if (period > pos + Math.floor(targetChars * 0.5) && period + 2 <= end) end = period + 2;
+        else {
+          const space = rawText.lastIndexOf(' ', end - 1);
+          if (space > pos + Math.floor(targetChars * 0.5)) end = space + 1;
+        }
       }
     }
     chunks.push({
@@ -88,6 +92,7 @@ export function buildChunkMapPrompt(chunk: EmrChunk, totalChunks: number): strin
     `청크 ${chunk.chunkId} (${chunk.index + 1}/${totalChunks}, offset ${chunk.charStart}-${chunk.charEnd})`,
     '- 다음 JSON만 반환: {"summary":"2문장 이내","activeFacts":["..."],"suspectedSignals":["..."],"evidenceSpans":[{"spanId":"S0001","quote":"..."}]}',
     '- 부정·과거력·예정 오더·MAR 미투약은 활성 이상반응/실제 투약 후보로 승격하지 말고 suspectedSignals에만 표시한다.',
+    '- 청크 경계에서 잘린 문장은 앞뒤 청크와 이어질 수 있으므로 날짜·약물·부정어를 단정하지 말고 suspectedSignals에 남긴다.',
     '- 가명 토큰([PATIENT_n], [MASK_n] 등)은 그대로 유지한다.',
     '--- 청크 원문 ---',
     chunk.text,
@@ -120,7 +125,11 @@ export function buildStepAPrompt(params: {
     params.confirmedAnswers ? `[사용자 확인 완료]\n${params.confirmedAnswers}` : '',
     params.reviewInstruction?.trim() ? `[사용자 리뷰 지시]\n${params.reviewInstruction.trim()}` : '',
     '[추론 원칙]',
-    '- 시간적 선후관계, 중단 후 호전, 재투여, 병용약·비약물 대체원인을 원문 문맥에서 독립적으로 판단한다.',
+    '- 진술·호소, 처방 오더, 실제 투약(시행 기록·MAR), 중단, 호전, 재투여, 대체원인을 약물·증상·회차별로 구분해 해석하고, 원문에서 확인한 사실과 추정·평가를 clinicalReasoning에서 분리한다.',
+    '- 과거 문단을 복사한 반복 기록은 독립 근거로 세지 않고 최신 한 줄 정정을 우선한다. 복사된 과거 중단·알레르기 문구가 최근 기록에 남아 있어도 새 회차로 보지 않으며, 반대로 새 날짜·투여·재발이 명시되면 별개 사건으로 본다. 뒤늦게 입력된 과거력도 현재 사건과 구분한다.',
+    '- 상충하는 진술은 임의로 해결하지 말고 clinicalReasoning.limitations에 남긴다. 판단을 바꾸는 결정적 사실을 확인할 수 있을 때만 questions에 묻고(최대 2건), 해결할 수 없는 모순이나 근거 부족을 숨기지 않는다.',
+    '- 약어·오타·한영 혼용·깨진 표·역순 기록은 원문 표기와 출처를 보존하고 근거 없이 약어를 확장하지 않는다.',
+    '- 시간적 선후관계, 중단 후 호전, 재투여, 병용약·비약물 대체원인을 원문 문맥에서 독립적으로 판단한다. 같은 약·회차·증상의 기록만 연결한다.',
     '- negated(부정)·historical(과거력)·scheduled_future(예정)·not_administered(미투약) 스팬은 활성 이상반응·실제 투약으로 승격하지 않는다.',
     '- 의심약이나 이상반응이 여러 건이면 각 이상반응과 짝지어진 의심약을 pairEvals: [{"term":"","drug":""}]에 연결한다(단, 무관하거나 미확인인 경우는 생략).',
     '- 의심약·병용약·이상반응 표 행마다 evidenceSpans: [{"spanId":"S0001","quote":"원문 인용"}]을 반드시 붙인다.',
@@ -204,6 +213,7 @@ export function buildStepCPrompt(params: {
     '[작성 규칙]',
     '- 원문 전체를 다시 받지 않고 제공된 검증 표·공식 문헌·스팬 근거만 사용한다.',
     '- 표와 어긋나는 등급·중대성·결과를 쓰지 않는다. 규칙 엔진과 견해가 다르면 차이와 미충족 기준을 명시한다.',
+    '- 검토의견은 근거 있는 핵심만 짧게 쓰고, 복사·반복 문단을 별도 근거로 세지 않으며 관찰 사실과 평가·한계를 구분한다.',
     '- 부정·과거력·예정·미투약을 활성 사실로 서술하지 않는다.',
     '- 검토의견 본문에는 (S0001), [S0001] 같은 내부 원문 스팬 ID를 절대 적지 않는다.',
     '- 규칙 엔진의 계산을 그대로 베끼지 말고 검증 표와 공식 문헌에 근거해 WHO-UMC 등급을 독립적으로 판단해 causality.who에 적는다.',

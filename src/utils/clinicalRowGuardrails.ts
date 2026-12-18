@@ -21,10 +21,20 @@ const ACTIVE_DRUG_ACTIONS = ['투여중지', '용량감소', '용량증가'] as 
 type ActiveDrugAction = (typeof ACTIVE_DRUG_ACTIONS)[number];
 
 const ACTION_EVIDENCE_RE: Record<ActiveDrugAction, RegExp> = {
-  투여중지: /(?:투여|복용|약물)?\s*(?:중단|중지|보류)|교체|(?:약제|약물|처방|약)(?:을|를|로|으로)?\s*(?:변경|교체|전환)(?!\s*(?:없|하지|않))|\b(?:discontinu\w*|stop(?:ped)?|withdraw\w*|hold|d\/c)\b/i,
+  투여중지: /(?:투여|복용|약물)?\s*(?:중단|중지|보류|멈추[가-힣]*|멈췄[가-힣]*|멈춤)|교체|(?:약제|약물|처방|약)(?:을|를|로|으로)?\s*(?:변경|교체|전환)(?!\s*(?:없|하지|않))|\b(?:discontinu\w*|stop(?:ped)?|withdraw\w*|hold|d\/c)\b/i,
   용량감소: /(?:감량|용량\s*감소|용량\s*줄임|dose\s*reduc|dose\s*decreas|down[\s-]?titrat|줄여|줄임)/i,
   용량증가: /(?:증량|용량\s*증가|용량\s*늘림|dose\s*increas|up[\s-]?titrat|늘려|늘림)/i,
 };
+
+/** 일시적 중지·보류는 영구 중단으로 추정하지 않는다. */
+function isTransientStopWindow(window: string, matchIndex: number, matchLength: number): boolean {
+  const around = window.slice(Math.max(0, matchIndex - 22), matchIndex + matchLength + 26);
+  if (/(?:일시적|잠시|일시|잠깐|temporar|hold)[^.\n]{0,14}(?:중단|중지|멈추|멈췄|보류|hold)/i.test(around)) {
+    return !/(?:영구|완전|최종|결국|permanent)/i.test(around);
+  }
+  return /(?:중단|중지|멈추|멈췄|보류)[^.\n]{0,14}(?:재개|다시\s*(?:시작|투여|복용)|재시작|resum)/i.test(around)
+    && /(?:일시적|잠시|일시|잠깐|temporar)/i.test(around);
+}
 
 const DRUG_FORM_SUFFIX_RE = /(?:서방정|연질캡슐|경질캡슐|정|주|캡슐|시럽|산|액|주사|tab|inj|cap)$/i;
 
@@ -44,9 +54,54 @@ function rowHasSourceEvidence(source: string, drug: string, action: ActiveDrugAc
   for (const match of flat.matchAll(evidenceRe)) {
     const start = match.index ?? 0;
     const window = flat.slice(Math.max(0, start - 80), start + match[0].length + 80);
-    if (compact(window).includes(key)) return true;
+    if (!compact(window).includes(key)) continue;
+    if (action === '투여중지' && isTransientStopWindow(window, start - Math.max(0, start - 80), match[0].length)) continue;
+    if (!nearestDrugBinding(flat, start, window, start - Math.max(0, start - 80), drug)) continue;
+    return true;
   }
   return false;
+}
+
+/** 문장 부근에서 다른 약물보다 대상 약물이 조치 표현에 더 가까운지 확인한다. */
+function nearestDrugBinding(
+  source: string,
+  absoluteAnchor: number,
+  window: string,
+  windowStart: number,
+  drug: string,
+): boolean {
+  const target = drugIdentityToken(drug);
+  if (!target) return false;
+  const targetTokens = Array.from(new Set([
+    target,
+    ...drug
+      .replace(/\([^)]*\)/g, ' ')
+      .split(/[\s,]+/)
+      .map((token) => compact(token))
+      .filter((token) => token.length >= 2 && !/^\d+$/.test(token)),
+  ]));
+  const lowered = source.toLowerCase();
+  let targetDist: number | null = null;
+  for (const token of targetTokens) {
+    let index = lowered.indexOf(token, Math.max(0, absoluteAnchor - 120));
+    while (index >= 0 && index <= absoluteAnchor + 120) {
+      const distance = Math.abs(index + token.length / 2 - absoluteAnchor);
+      if (targetDist === null || distance < targetDist) targetDist = distance;
+      index = lowered.indexOf(token, index + 1);
+    }
+  }
+  if (targetDist === null || targetDist > 80) return false;
+  const otherRe = /(?:[가-힣]{2,}(?:정|주|캡슐|시럽|연고|패치|산|액)|[A-Za-z][A-Za-z0-9-]{2,}\s*(?:\d+(?:\.\d+)?\s*)?(?:mg|mcg|g|ml|iu|tab|inj|cap))/gi;
+  for (const match of source.slice(Math.max(0, absoluteAnchor - 120), absoluteAnchor + 120).matchAll(otherRe)) {
+    const token = compact(match[0]);
+    if (!token || targetTokens.some((candidate) => token.includes(candidate) || candidate.includes(token))) continue;
+    const absoluteIndex = Math.max(0, absoluteAnchor - 120) + (match.index ?? 0);
+    const distance = Math.abs(absoluteIndex + match[0].length / 2 - absoluteAnchor);
+    if (distance < targetDist) return false;
+  }
+  void window;
+  void windowStart;
+  return true;
 }
 
 function priorRowRecordedAction<T extends DrugRowLike>(
@@ -138,40 +193,108 @@ export function isOutpatientRecord(source: string): boolean {
   return parseOutpatientVisits(source).length > 0 || /외래\s*경과/.test(source);
 }
 
-const STOP_PHRASE_RE = /(투여\s*중단|복용\s*중단|약물\s*중단|중단|중지|discontinu|stopped|withdraw)/i;
+const STOP_PHRASE_RE = /(투여\s*중단|복용\s*중단|약물\s*중단|중단|중지|멈추[가-힣]*|멈췄[가-힣]*|멈춤|discontinu\w*|stop(?:ped)?|withdraw\w*)/i;
 const LAST_DOSE_RE = /(마지막|최종|last)\s*(복용|투여|dose)?/i;
 const UNTIL_DOSE_RE = /까지.*?(?:복용|투여|사용)/;
-const CONDITIONAL_STOP_RE = /(발생하면|발생\s*시|나타나면|주의\s*:)/;
+const CONDITIONAL_STOP_RE = /(발생하면|발생\s*시|나타나면|주의\s*:|필요\s*시|예정|계획|prn|조건부)/i;
+const NEGATED_STOP_RE = /(?:중단|중지|멈추|멈췄|끊)[^.\n]{0,8}(?:하지\s*않|않았|않음|않고|않는다|없이)/;
 
-function buildExplicitDatePattern(date: string): RegExp | null {
+interface TargetDate {
+  year: string;
+  month: number;
+  day?: number;
+}
+
+function parseTargetDate(date: string): TargetDate | null {
   const cleaned = date.trim().replace(/[-/.]/g, '-');
   const ymd = cleaned.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-  if (ymd) {
-    const [, year, month, rawDay] = ymd;
-    return new RegExp(`(?<!\\d)(?:${year}[-/.]?)?0?${Number(month)}[-/.]0?${Number(rawDay)}(?!\\d)`);
-  }
+  if (ymd) return { year: ymd[1], month: Number(ymd[2]), day: Number(ymd[3]) };
   const ym = cleaned.match(/^(\d{4})-(\d{1,2})$/);
-  if (ym) {
-    const [, year, month] = ym;
-    return new RegExp(`(?<!\\d)${year}[-/.]0?${Number(month)}(?!\\d)`);
-  }
+  if (ym) return { year: ym[1], month: Number(ym[2]) };
   return null;
 }
 
-/** 원문에 해당 약물의 마지막 복용·중단 날짜(연-월 또는 연-월-일)가 함께 명시되어 있는지 확인한다. */
+function dateMatches(flat: string, target: TargetDate): Array<{ index: number; length: number }> {
+  const raw: Array<{ index: number; length: number }> = [];
+  const add = (index: number, length: number) => raw.push({ index, length });
+  for (const m of flat.matchAll(/(?<!\d)(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?!\d)/g)) {
+    if (m[1] === target.year && Number(m[2]) === target.month && target.day !== undefined && Number(m[3]) === target.day) {
+      add(m.index ?? 0, m[0].length);
+    }
+  }
+  for (const m of flat.matchAll(/(?<!\d)(\d{4})\s*년\s*(\d{1,2})\s*월(?:\s*(\d{1,2})\s*일)?/g)) {
+    const sameYearMonth = m[1] === target.year && Number(m[2]) === target.month;
+    if (!sameYearMonth) continue;
+    if (target.day !== undefined && (!m[3] || Number(m[3]) !== target.day)) continue;
+    add(m.index ?? 0, m[0].length);
+  }
+  if (target.day !== undefined) {
+    for (const m of flat.matchAll(/(?<!\d)(\d{1,2})\s*월\s*(\d{1,2})\s*일/g)) {
+      if (Number(m[1]) !== target.month || Number(m[2]) !== target.day) continue;
+      const prefix = flat.slice(Math.max(0, (m.index ?? 0) - 10), m.index ?? 0);
+      if (/\d{4}\s*년\s*$/.test(prefix) || /\d{4}[-/.]\s*$/.test(prefix)) continue;
+      add(m.index ?? 0, m[0].length);
+    }
+    for (const m of flat.matchAll(/(?<![\d./-])(\d{1,2})[-/.](\d{1,2})(?![\d./-])/g)) {
+      if (Number(m[1]) !== target.month || Number(m[2]) !== target.day) continue;
+      const prefix = flat.slice(Math.max(0, (m.index ?? 0) - 10), m.index ?? 0);
+      if (/\d{4}[-/.]\s*$/.test(prefix)) continue;
+      add(m.index ?? 0, m[0].length);
+    }
+  } else {
+    for (const m of flat.matchAll(/(?<!\d)(\d{4})[-/.](\d{1,2})(?!\d)/g)) {
+      if (m[1] === target.year && Number(m[2]) === target.month) add(m.index ?? 0, m[0].length);
+    }
+  }
+  const sorted = raw.sort((a, b) => a.index - b.index || b.length - a.length);
+  const accepted: Array<{ index: number; length: number }> = [];
+  for (const item of sorted) {
+    if (accepted.some((prev) => item.index < prev.index + prev.length && item.index + item.length > prev.index)) continue;
+    accepted.push(item);
+  }
+  return accepted;
+}
+
+function matchIndexInWindow(window: string, re: RegExp): number {
+  return window.search(re);
+}
+
+/** 원문에 해당 약물의 마지막 복용·중단 날짜가 명시되어 있는지 확인한다. 줄바꿈·한글 날짜·다른 연도 반례를 구분한다. */
 export function hasExplicitLastDoseDate(source: string, drug: string, date: string): boolean {
-  const dateRe = buildExplicitDatePattern(date);
-  if (!dateRe) return false;
+  const target = parseTargetDate(date);
   const drugKey = drugIdentityToken(drug);
-  for (const line of source.split('\n')) {
-    const collapsed = line.replace(/\s+/g, ' ');
-    if (!dateRe.test(collapsed)) continue;
-    if (CONDITIONAL_STOP_RE.test(collapsed)) continue;
-    const hasStop = LAST_DOSE_RE.test(collapsed) || STOP_PHRASE_RE.test(collapsed);
-    const hasUntilDose = UNTIL_DOSE_RE.test(collapsed) && new RegExp(`${dateRe.source}\\s*까지`).test(collapsed);
-    if (!hasStop && !hasUntilDose) continue;
-    if (drugKey && !compact(collapsed).includes(drugKey)) continue;
-    return true;
+  if (!target || !drugKey) return false;
+  const blocks = (source || '')
+    .normalize('NFKC')
+    .replace(/\r\n?/g, '\n')
+    .split(/\n\s*\n|\n(?=\s*(?:외래경과|입원경과|퇴원\s*요약|작성과|간호일지|투약기록|MAR|Lab|LAB|검사결과))/i);
+  for (const block of blocks) {
+    const flat = block.replace(/\n+/g, ' ');
+    for (const match of dateMatches(flat, target)) {
+      const windowStart = Math.max(0, match.index - 100);
+      const windowEnd = Math.min(flat.length, match.index + match.length + 120);
+      const window = flat.slice(windowStart, windowEnd);
+      if (CONDITIONAL_STOP_RE.test(window) || NEGATED_STOP_RE.test(window)) continue;
+      if (!compact(window).includes(drugKey)) continue;
+      const stopIndex = matchIndexInWindow(window, STOP_PHRASE_RE);
+      const lastIndex = matchIndexInWindow(window, LAST_DOSE_RE);
+      const untilIndex = matchIndexInWindow(window, UNTIL_DOSE_RE);
+      const untilAttached = /^까지/.test(flat.slice(match.index + match.length, match.index + match.length + 6));
+      const beforeDateIndex = match.index - windowStart;
+      let anchor: number | null = null;
+      if (stopIndex >= 0) {
+        if (isTransientStopWindow(window, stopIndex, window.match(STOP_PHRASE_RE)?.[0].length ?? 1)) continue;
+        anchor = windowStart + stopIndex;
+      } else if (untilAttached && untilIndex >= 0) {
+        anchor = match.index;
+      } else if (lastIndex >= 0) {
+        anchor = windowStart + lastIndex;
+      }
+      if (anchor === null) continue;
+      if (!nearestDrugBinding(flat, anchor, window, windowStart, drug)) continue;
+      void beforeDateIndex;
+      return true;
+    }
   }
   return false;
 }
