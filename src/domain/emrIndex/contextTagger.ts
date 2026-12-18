@@ -166,6 +166,74 @@ export function tagEmrSpan(
   };
 }
 
+export interface ClauseContextInput {
+  rawExcerpt: string;
+  sectionKind?: string;
+  docType?: string;
+}
+
+interface TextClause {
+  start: number;
+  end: number;
+  text: string;
+}
+
+function textClauses(text: string): TextClause[] {
+  const out: TextClause[] = [];
+  let start = 0;
+  for (const match of text.matchAll(/[\n\r,;，。；]+|\.(?!\d)/g)) {
+    const end = match.index ?? 0;
+    if (end > start) out.push({ start, end, text: text.slice(start, end) });
+    start = (match.index ?? 0) + match[0].length;
+  }
+  if (start < text.length) out.push({ start, end: text.length, text: text.slice(start) });
+  return out;
+}
+
+const POSITIVE_ASSERTION_RE =
+  /(?:발생|발현|있었|있음|호소|지속|악화|시작|확인|동반|나타|관찰|보고|양성|증가|상승|투여|복용|투약|시행)/;
+const EXCLUDED_ADMIN = new Set(['not_administered', 'held', 'ordered_only', 'scheduled_future']);
+
+/** 인용 구절이 속한 절(clause) 범위로 문맥 판정을 좁힌다. 같은 스팬의 다른 절 부정어가 인용을 오염시키지 않게 한다. */
+export function tagClauseContext(
+  span: ClauseContextInput,
+  excerpt: string,
+): Pick<EmrSpanAnnotation, 'polarity' | 'temporality' | 'adminStatus'> {
+  const fullText = span.rawExcerpt || '';
+  const lightSpan = {
+    rawExcerpt: fullText,
+    sectionKind: span.sectionKind ?? '',
+    docType: span.docType ?? '',
+  } as EmrSpan;
+  const quote = (excerpt || '').trim();
+  const index = quote ? fullText.indexOf(quote) : -1;
+  let scopedText = quote || fullText;
+  if (index >= 0) {
+    const clauses = textClauses(fullText);
+    const overlapping = clauses.filter((clause) => clause.start < index + quote.length && clause.end > index);
+    scopedText = overlapping.length > 0
+      ? overlapping.map((clause) => clause.text.trim()).join(', ')
+      : quote;
+  }
+  const fullPolarity = classifyPolarity(fullText);
+  const fullTemporality = classifyTemporality(fullText, lightSpan);
+  const fullAdmin = classifyAdminStatus(fullText, lightSpan);
+  const scopedPolarity = classifyPolarity(scopedText);
+  const scopedTemporality = classifyTemporality(scopedText, lightSpan);
+  const scopedAdmin = classifyAdminStatus(scopedText, lightSpan);
+  // 전체 스팬이 부정/과거력/예정/미투약으로 분류되면 인용 절이 이를 뒤집을 만큼 명시적일 때만 완화한다.
+  const polarity = fullPolarity === 'negated' && scopedPolarity !== 'negated' && !POSITIVE_ASSERTION_RE.test(scopedText)
+    ? fullPolarity
+    : scopedPolarity;
+  const temporality = fullTemporality === 'historical' || fullTemporality === 'scheduled_future'
+    ? fullTemporality
+    : scopedTemporality;
+  const adminStatus = EXCLUDED_ADMIN.has(fullAdmin) && !EXCLUDED_ADMIN.has(scopedAdmin) && scopedAdmin !== 'administered'
+    ? fullAdmin
+    : scopedAdmin;
+  return { polarity, temporality, adminStatus };
+}
+
 export const RISK_SIGNAL_LABELS: Record<EmrRiskSignal, string> = {
   other_dept_rx: '타과 신규·변경 처방약',
   allergy_hx: '과거 알레르기·아나필락시스력',

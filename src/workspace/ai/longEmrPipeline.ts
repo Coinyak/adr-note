@@ -35,6 +35,7 @@ import {
   splitEmrIntoChunks,
 } from '../../utils/promptStages';
 import { buildTargetedRepairPrompt, runTargetedRepair } from './targetedRepair';
+import { mergeStepARepair } from './repairMerge';
 import { repullEmrSpans } from './emrRepull';
 import { collectMeddraDictionaryForRows } from './meddraVerificationSnapshot';
 import { attachFallbackEvidenceSpans } from './evidenceSpanFallback';
@@ -210,16 +211,17 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
       annotations,
       reasoning: rows.clinicalReasoning,
     };
+    const initialRows = rows;
     const repaired = await runTargetedRepair<StepAExtraction>({
       input: repairInput,
-      initial: rows,
+      initial: initialRows,
       repair: async (prompt) => {
         repairCalls += 1;
         const reply = await input.callAi(prompt, { stage: 'repair' });
         const parsed = extractJsonFromReply<Record<string, unknown>>(reply);
         if (!parsed) return null;
         const next = normalizeStepAExtraction(parsed);
-        return { ...rows, ...next };
+        return mergeStepARepair(initialRows, next, parsed, fatal);
       },
       verify: (candidate) => verifyExtractionStage(candidate, spans, annotations, rawEmr).violations,
     });
@@ -238,6 +240,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     concomRows: rows.concomRows as unknown as Parameters<typeof verifySpanConTextGuard>[0]['concomRows'],
     spans,
     annotations,
+    sourceText: rawEmr,
   });
   if (finalV1.violations.length > 0 || stage.violations.some((item) => item.code === 'V1' && item.severity === 'warning')) {
     const violationKey = (item: VerificationViolation) =>
@@ -407,7 +410,8 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
       repair: async (prompt) => {
         repairCalls += 1;
         const reply = await input.callAi(prompt, { stage: 'repair' });
-        return parseStepCReply(reply, aiPairs, aiDetail);
+        if (!extractJsonFromReply<Record<string, unknown>>(reply)) return null;
+        return parseStepCReply(reply, aiPairs, aiDetail, aiWho, opinion);
       },
       verify: (candidate) => verifyOpinionStage(candidate.opinion, candidate.aiWho).violations,
     });

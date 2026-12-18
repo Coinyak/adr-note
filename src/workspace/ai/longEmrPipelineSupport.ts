@@ -125,19 +125,40 @@ function asRows<T>(value: unknown): T[] {
     : [];
 }
 
-/** V1 치명 오류가 확인된 표 행을 같은 키·근거 스팬 기준으로 제거한다. */
+/** V1 치명 오류가 확인된 표 행을 행별 인용 근거 기준으로 제거한다(같은 이름의 정상 행·다른 약 행 보존). */
 export function dropV1BlockedRows(
   rows: StepAExtraction,
   violations: readonly VerificationViolation[],
 ): StepAExtraction {
   const errors = violations.filter((item) => item.code === 'V1' && item.severity === 'error');
   if (errors.length === 0) return rows;
-  type EvidenceRow = { evidenceSpans?: Array<{ spanId?: string; span_id?: string }>; term?: string; drug?: string };
-  const blocks = (row: EvidenceRow, key: string) => errors.some((item) => item.rowKey === key && (
-    !item.spanId
-    || !row.evidenceSpans?.length
-    || row.evidenceSpans.some((ref) => (ref.spanId ?? ref.span_id) === item.spanId)
-  ));
+  type EvidenceRef = { spanId?: string; span_id?: string; quote?: string };
+  type EvidenceRow = { evidenceSpans?: EvidenceRef[]; spanRefs?: EvidenceRef[]; spanIds?: string[]; spanId?: string; term?: string; drug?: string };
+  const refsOf = (row: EvidenceRow): EvidenceRef[] => {
+    const refs: EvidenceRef[] = [];
+    if (Array.isArray(row.evidenceSpans)) refs.push(...row.evidenceSpans);
+    if (Array.isArray(row.spanRefs)) refs.push(...row.spanRefs);
+    if (Array.isArray(row.spanIds)) refs.push(...row.spanIds.map((spanId) => ({ spanId })));
+    if (typeof row.spanId === 'string') refs.push({ spanId: row.spanId });
+    return refs.filter((ref) => typeof ref.spanId === 'string' || typeof ref.span_id === 'string' || typeof ref.quote === 'string');
+  };
+  const blocks = (row: EvidenceRow, key: string) => {
+    const refs = refsOf(row);
+    if (refs.length === 0) return false;
+    const rowErrors = errors.filter((item) => item.rowKey === key);
+    if (rowErrors.length === 0) return false;
+    return refs.every((ref) => {
+      const id = String(ref.spanId ?? ref.span_id ?? '');
+      const quote = String(ref.quote ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim();
+      return rowErrors.some((item) => {
+        if ((item.spanId ?? '') !== id) return false;
+        const errorQuote = typeof item.details?.quote === 'string'
+          ? item.details.quote.normalize('NFKC').replace(/\s+/g, ' ').trim()
+          : '';
+        return errorQuote ? errorQuote === quote : true;
+      });
+    });
+  };
   return {
     ...rows,
     adrRows: rows.adrRows.filter((row) => !blocks(row as EvidenceRow, String(row.term ?? '').trim())),
@@ -203,7 +224,7 @@ export function verifyExtractionStage(
   const adrRows = rows.adrRows as unknown as Parameters<typeof verifySpanConTextGuard>[0]['adrRows'];
   const suspectRows = rows.suspectRows as unknown as Parameters<typeof verifySpanConTextGuard>[0]['suspectRows'];
   const concomRows = rows.concomRows as unknown as Parameters<typeof verifySpanConTextGuard>[0]['concomRows'];
-  const v1 = verifySpanConTextGuard({ adrRows, suspectRows, concomRows, spans, annotations });
+  const v1 = verifySpanConTextGuard({ adrRows, suspectRows, concomRows, spans, annotations, sourceText: rawText });
   const v2 = verifyFullTemporalGuard({ adrRows, suspectRows, concomRows, rawText });
   const v3 = verifyNumericFormulationGuard({
     rawText,
@@ -317,6 +338,40 @@ function stepCPairKey(pair: Pick<StepCAiPair, 'term' | 'drug'>): string {
   return `${normalizePairPart(pair.term)}::${normalizePairPart(pair.drug)}`;
 }
 
+function checklistSlotKey(item: CausalityChecklistItem): string {
+  const match = (item.label || '').trim().match(/^(?:Q\s*)?(\d+)/i);
+  return match ? match[1] : (item.label || '').trim().toLowerCase();
+}
+
+/** 부분 수리 응답의 체크리스트가 일부 문항만 담아도 기존 문항을 보존한다. */
+function mergeChecklistItems(
+  previous?: readonly CausalityChecklistItem[],
+  next?: readonly CausalityChecklistItem[],
+): CausalityChecklistItem[] | undefined {
+  if (!next?.length) return previous ? [...previous] : undefined;
+  if (!previous?.length) return [...next];
+  const bySlot = new Map(previous.map((item) => [checklistSlotKey(item), item]));
+  for (const item of next) {
+    const slot = checklistSlotKey(item);
+    const old = bySlot.get(slot);
+    bySlot.set(slot, old ? { ...old, ...item } : item);
+  }
+  return Array.from(bySlot.values());
+}
+
+function mergePair(previous: StepCAiPair, pair: StepCAiPair, keepIdentity = false): StepCAiPair {
+  const merged: StepCAiPair = {
+    ...previous,
+    ...pair,
+    ...(keepIdentity ? { term: previous.term, drug: previous.drug } : {}),
+  };
+  const korItems = mergeChecklistItems(previous.korItems, pair.korItems);
+  const naranjoItems = mergeChecklistItems(previous.naranjoItems, pair.naranjoItems);
+  if (korItems) merged.korItems = korItems;
+  if (naranjoItems) merged.naranjoItems = naranjoItems;
+  return merged;
+}
+
 /** 부분 수리 응답도 정규화된 (term, drug) 키로 기존 쌍·생략 필드를 보존하며 병합한다. */
 function mergeStepCPairs(
   previousPairs: readonly StepCAiPair[],
@@ -329,7 +384,7 @@ function mergeStepCPairs(
     const key = stepCPairKey(pair);
     const previous = merged.get(key);
     if (previous) {
-      merged.set(key, { ...previous, ...pair });
+      merged.set(key, mergePair(previous, pair));
       continue;
     }
     const termKey = normalizePairPart(pair.term);
@@ -341,7 +396,7 @@ function mergeStepCPairs(
       const targetKey = stepCPairKey(matches[0]);
       const existing = merged.get(targetKey);
       if (existing) {
-        merged.set(targetKey, { ...existing, ...pair, term: existing.term, drug: existing.drug });
+        merged.set(targetKey, mergePair(existing, pair, true));
         continue;
       }
     }
@@ -355,6 +410,8 @@ export function parseStepCReply(
   reply: string,
   previousPairs: readonly StepCAiPair[] = [],
   previousDetail = '',
+  previousWho = '',
+  previousOpinion = '',
 ): StepCReply {
   const parsed = extractJsonFromReply<Record<string, unknown>>(reply);
   const parsedOpinion = parsed && typeof parsed.opinion === 'string' ? parsed.opinion.trim() : '';
@@ -363,10 +420,10 @@ export function parseStepCReply(
   const record = causality && typeof causality === 'object' && !Array.isArray(causality)
     ? causality as Record<string, unknown>
     : null;
-  const aiWho = record ? trimmedText(record.who) : '';
+  const aiWho = (record ? trimmedText(record.who) : '') || previousWho;
   const aiPairs = record ? parseStepCPairs(record.pairs) : [];
   return {
-    opinion: stripInternalSpanMarkers(parsedOpinion || reply.trim()),
+    opinion: stripInternalSpanMarkers(parsedOpinion || previousOpinion || reply.trim()),
     detail: parsedDetail || previousDetail,
     aiWho,
     aiPairs: mergeStepCPairs(previousPairs, aiPairs),
