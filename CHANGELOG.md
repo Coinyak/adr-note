@@ -15,6 +15,13 @@
   - V1 `verifySpanConTextGuard`는 인용 구절이 속한 절 문맥으로 부정·과거력·미투약을 판정하되 전체 스팬이 부정·과거·예정·미투약이면 명시적 양성 근거 없이는 완화하지 않고, 유효 근거가 대상 행에 결속될 때만 경고로 행을 유지합니다. `dropV1BlockedRows`는 모든 인용 근거가 제외 문맥인 행만 행별로 삭제해 같은 이름의 정상 행을 보존합니다(`src/domain/emrIndex/contextTagger.ts`, `src/domain/verification/spanGuard.ts`, `src/workspace/ai/longEmrPipelineSupport.ts`).
   - Step A/C 국소 수리 응답이 일부만 반환해도 위반 식별 대상 밖 행·중복 키 행·보조 필드·기존 쌍·등급·문항을 보존합니다(`src/workspace/ai/repairMerge.ts`, `src/workspace/ai/longEmrPipeline.ts`, `src/utils/adrChecklistParser.ts`).
   - 조치·종료일 및 미상 인과성 사실의 LLM 위임 후보는 정적 안전 검토와 블라인드 비교까지 수행했으나, 비교에서 누락·재입력·무수정 수용률이 악화되어 사전 결정 규칙에 따라 채택하지 않고 현행 규칙을 유지합니다.
+- 수정(복합 EMR 근거·평가 보존 후속):
+  - V1 근거 검증은 인용 구절을 원문 문장·절 문맥에서 해석해 다른 줄의 부정어가 정상 양성 문장을 지우지 않게 하고, 스팬 ID 없는 부분 인용(`가람정`, `전신 발진`)에도 원문의 보류·부정 문맥을 적용합니다. 다른 약물만 가리키는 인용은 오귀속으로 차단하며, 존재하지 않는 스팬·원문 불일치 인용(환각)은 다른 유효 근거가 있어도 오류로 남깁니다. 같은 스팬 ID의 다른 인용 행을 수리 대상으로 오인하거나 수리 응답에서 빠진 행을 삭제하던 문제를 고쳐 정상 행과 근거를 보존합니다(`src/domain/emrIndex/contextTagger.ts`, `src/domain/verification/spanGuard.ts`, `src/workspace/ai/repairMerge.ts`).
+  - 중대성 자동 상향은 이상사례와 연결된 입원/입원 연장은 `중대 (입원/연장)`으로, ANC<500·무과립구증·역격리·G-CSF 같은 객관적 근거는 `중대 (의학적으로 중요)`로 구분합니다. 계획·예정·무관한 입원, 가족력, 의심·추정 표현, 과거력 문맥의 ANC·발열·입원은 중대성·CTCAE 자동 추론에서 제외하며, `비중대 (…)` 변형 문자열을 중대로 오인하지 않습니다(`src/domain/severityInference.ts`, `src/domain/temporalFacts.ts`, `src/constants/ctcaeGuideline.ts`, `src/domain/verification/parityGuard.ts`).
+  - 검토의견 등급 동기화는 원보고자·초기·변경 이력 문장과 부정·조건 문맥의 등급 표기를 덮어쓰지 않고, 괄호 안 등급명만 동기화하며 근거 서술 괄호(`(원보고자 평가는 Possible)`, `(재투여 후 같은 증상이 반복됨)`)를 보존합니다. `WHO-UMC`가 미평가여도 한국형·Naranjo 불일치는 별도로 동기화합니다(`src/domain/evalChecklistOpinion.ts`).
+  - 리뷰·장문 프롬프트에 원문 사실·출처·시각·약물·증상·회차 보존, 진술·관찰·원보고자 평가·최종 의견 구분, 대체 원인·반증·불확실성·판단 근거 서술, 병원 필수 항목·보고자 문체 반영, 확인 가능하고 결론을 바꿀 사실만 한 번 질문, 참고자료를 고정 답안으로 삼지 않는 원칙을 추가했습니다. 장문 Step C는 Step A의 임상 추론과 반증·원보고자 평가를 함께 받습니다(`src/utils/chatPrompt.ts`, `src/utils/promptStages.ts`, `src/domain/causalityScoring.ts`, `src/workspace/ai/longEmrPipeline.ts`).
+  - V3 수치 검증은 단위 공백(`10mg`/`10 mg`)과 한국어 날짜의 ISO 표기를 표기 정규화로 인정하고, 원문에 없는 검사 수치·날짜 창작은 차단합니다. 장문 V4는 쌍별 등급을 대조하며, 단문 규칙 평가는 `rawEmr`를 우선합니다. 증상 묶기 적용 시 사용자 잠금 문항을 보존하고, Step C 부분 체크리스트의 빈 자리표시가 기존 문항을 덮지 않게 했습니다(`src/domain/verification/numericGuard.ts`, `src/workspace/ai/longEmrPipeline.ts`, `src/workspace/ai/reviewAiCall.ts`, `src/domain/adrUpdate.ts`, `src/workspace/ai/longEmrPipelineSupport.ts`).
+  - 독립 블루·레드팀 50개 규칙 재검토와 합성 재현은 `docs/development-wiki/clinical-hardcode-audit.md` 10절에 기록했습니다. 새 비공개 합성 EMR 18입력에 대한 순수 LLM·현행·후보 비교는 코드·기준 동결 뒤 별도 실행 역할로 수행합니다.
 
 ## [0.1.36] - 2026-12-18
 

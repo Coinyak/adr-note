@@ -14,6 +14,23 @@ const HISTORICAL_OR_RULEOUT_RE =
   /(?:과거\s*병?력|기왕력|과거\s*이력|과거\s*알레르기|과거에|이전\s*(?:이력|병력|에|발생|투여|복용)|phx\b|past\s*history|history\s*of|\bs\/p\b|\br\/o\b|rule\s*out|의심\s*(?:이력|병력))/i;
 const ANC_NEGATION_RE =
   /(?:ANC|절대\s*호중구|호중구\s*수)[^.\n,;]{0,20}(?:정상|없음|없다|없었|아님|아니|배제|제외)/i;
+const UNRELATED_EVENT_CAUSE_RE =
+  /(?:무관|관련\s*없|별개(?:로|의|인|이며)?|독립적(?:으로|인)?|다른\s*(?:원인|질환|수술|목적|문제)|unrelated|not\s+related)/i;
+const UNRELATED_NEGATED_RE = /(?:무관하지\s*않|무관할\s*수\s*없|관련\s*없지\s*않)/i;
+const PLANNED_OR_CONDITIONAL_HOSPITALIZATION_RE =
+  /(?:(?:재입원|입원|입원\s*(?:치료|관찰))[^.\n]{0,20}(?:예정|계획|예약|고려|가능성|검토|필요\s*시|발생\s*시)|(?:예정|계획|예약|고려|scheduled|planned)[^.\n]{0,20}(?:재입원|입원))/i;
+const HOSPITALIZATION_TRIGGER_RE =
+  /(?:입원[^.\n]{0,12}(?:연장|지연)|재입원|입원\s*(?:치료|관찰)\s*(?:필요|시행|권고)|입원(?:하여|해|함|했다|하였다|됨|중))/;
+const GENERIC_ADVERSE_EVENT_RE =
+  /(?:이상반응|이상사례|부작용|약물\s*이상|약제\s*이상|의심약|adverse\s+(?:event|reaction|drug\s+reaction))/i;
+const FAMILY_HISTORY_RE =
+  /(?:어머니|아버지|부모|형제|자매|자녀|가족|배우자|mother|father|family)[^.\n]{0,16}(?:입원|복용|투여|병력|력|앓)/i;
+const UNCERTAIN_OR_PLANNED_SEVERE_RE =
+  /(?:의심|추정|가능성|우려|예정|계획|예약|고려|필요\s*시|발생\s*시)/;
+
+function hasUnrelatedEventCause(clause: string): boolean {
+  return UNRELATED_EVENT_CAUSE_RE.test(clause) && !UNRELATED_NEGATED_RE.test(clause);
+}
 
 export type AncBoundKind = 'measured' | 'upper-inclusive' | 'upper-exclusive';
 
@@ -67,24 +84,35 @@ function parseLowAncInClause(clause: string): boolean {
 }
 
 function clauseHasObjectiveSevereEvidence(clause: string): boolean {
-  if (!clause.trim()) return false;
-  if (HISTORICAL_OR_RULEOUT_RE.test(clause)) return false;
-  if (parseLowAncInClause(clause)) return true;
+  return clauseSevereEvidenceKind(clause) !== null;
+}
+
+type SevereEvidenceKind = 'hospitalization' | 'objective';
+
+function clauseSevereEvidenceKind(clause: string): SevereEvidenceKind | null {
+  if (!clause.trim()) return null;
+  if (HISTORICAL_OR_RULEOUT_RE.test(clause)) return null;
+  if (FAMILY_HISTORY_RE.test(clause)) return null;
+  if (hasUnrelatedEventCause(clause)) return null;
+  const uncertainOrPlanned = UNCERTAIN_OR_PLANNED_SEVERE_RE.test(clause);
+  if (parseLowAncInClause(clause) && !uncertainOrPlanned) return 'objective';
   const negatedTarget =
     /(?:무과립구증|agranulocytosis|역격리|reverse\s*isolation|재입원|입원[^.\n]{0,12}(?:연장|지연))[^.\n]{0,16}(?:없|아님|불필요|배제|제외|미시행)/i;
-  if (negatedTarget.test(clause) || SEVERE_CLAUSE_NEGATION_RE.test(clause)) return false;
+  if (negatedTarget.test(clause) || SEVERE_CLAUSE_NEGATION_RE.test(clause)) return null;
   const gcsfMention = /(?:G-?CSF|과립구\s*집락\s*자극)/i.test(clause) && /호중구|neutropenia|ANC/i.test(clause);
   const gcsfPlanned = /(?:예정|고려|계획|미시행|보류|예상|필요\s*시|발생\s*시|권고)/.test(clause);
   const gcsfActual = gcsfMention && (
     /(?:투여|시행|적용|사용|치료|투약)(?:를|을)?\s*(?:하였다|했다|함|됨|하였음|시작|중|진행|받)|(?:started|given|administered|received)/i.test(clause)
     || (!gcsfPlanned && /(?:투여|시행|적용|사용|치료)/.test(clause))
   );
-  return (
-    /무과립구증|agranulocytosis/i.test(clause) ||
-    /역격리|reverse\s*isolation/i.test(clause) ||
-    /(?:입원[^.\n]{0,12}(?:연장|지연)|재입원|입원\s*(?:치료|관찰)\s*(?:필요|시행|권고))/.test(clause) ||
+  const hospitalization = HOSPITALIZATION_TRIGGER_RE.test(clause)
+    && !PLANNED_OR_CONDITIONAL_HOSPITALIZATION_RE.test(clause);
+  if (
+    (!uncertainOrPlanned && /무과립구증|agranulocytosis/i.test(clause)) ||
+    (!uncertainOrPlanned && /역격리|reverse\s*isolation/i.test(clause)) ||
     gcsfActual
-  );
+  ) return 'objective';
+  return hospitalization ? 'hospitalization' : null;
 }
 
 /** ANC<500·무과립구증·역격리·G-CSF·입원 연장처럼 객관적 중대성 근거가 본문에 있는지 확인한다. */
@@ -98,27 +126,37 @@ export function hasObjectiveSevereEvidence(detail: string): boolean {
     .some((clause) => clauseHasObjectiveSevereEvidence(clause));
 }
 
-export function hasObjectiveSevereEvidenceForTerm(detail: string, term: string, totalAdrCount: number): boolean {
-  if (totalAdrCount <= 1) return hasObjectiveSevereEvidence(detail);
+function severeEvidenceKindsForTerm(detail: string, term: string, totalAdrCount: number): Set<SevereEvidenceKind> {
+  const kinds = new Set<SevereEvidenceKind>();
   const text = (detail || '').trim();
-  if (!text) return false;
+  if (!text) return kinds;
   const isNeutropeniaRow = /호중구|중성구|무과립구|백혈구|혈구|neutrop|agranulocyt|anc/i.test(term);
   const termTokens = term
     .split(/[\s,;/·()]+/)
     .map((t) => t.trim().toLowerCase())
     .filter((t) => t.length >= 2);
-  return text
-    .split(CLAUSE_SPLIT_RE)
-    .map((clause) => clause.trim())
-    .filter(Boolean)
-    .some((clause) => {
-      if (!clauseHasObjectiveSevereEvidence(clause)) return false;
-      const lowerClause = clause.toLowerCase();
-      if (isNeutropeniaRow && (/ANC|무과립구|agranulocyt|역격리|G-?CSF|호중구/i.test(clause))) {
-        return true;
-      }
-      return termTokens.some((tok) => lowerClause.includes(tok));
-    });
+  for (const rawClause of text.split(CLAUSE_SPLIT_RE)) {
+    const clause = rawClause.trim();
+    if (!clause) continue;
+    const kind = clauseSevereEvidenceKind(clause);
+    if (!kind) continue;
+    const lowerClause = clause.toLowerCase();
+    if (isNeutropeniaRow && (/ANC|무과립구|agranulocyt|역격리|G-?CSF|호중구/i.test(clause))) {
+      kinds.add(kind);
+      continue;
+    }
+    if (termTokens.some((tok) => lowerClause.includes(tok))) {
+      kinds.add(kind);
+      continue;
+    }
+    // 단일 이상반응 사례에서 원문이 특정 증상명 대신 '이상반응'으로 지칭한 경우만 허용한다.
+    if (totalAdrCount <= 1 && GENERIC_ADVERSE_EVENT_RE.test(clause)) kinds.add(kind);
+  }
+  return kinds;
+}
+
+export function hasObjectiveSevereEvidenceForTerm(detail: string, term: string, totalAdrCount: number): boolean {
+  return severeEvidenceKindsForTerm(detail, term, totalAdrCount).size > 0;
 }
 
 export function hasNarrativeSeriousOutcome(detail: string): boolean {
@@ -132,7 +170,8 @@ export function hasNarrativeSeriousOutcome(detail: string): boolean {
       (clause) =>
         !SEVERE_CLAUSE_NEGATION_RE.test(clause) &&
         !HISTORICAL_OR_RULEOUT_RE.test(clause) &&
-        /(?:사망|생명\s*위협|생명을\s*위협|영구적\s*장애|선천성\s*기형|fatal|death|life[- ]threatening)/i.test(clause),
+        !FAMILY_HISTORY_RE.test(clause) &&
+        /(?:사망|생명\s*위협|생명을\s*위협|영구적\s*장애|지속적\s*장애|중환자실|\bICU\b|입원\s*(?:치료|관찰)|입원(?:하여|해|함|했다|하였다)|fatal|death|life[- ]threatening)/i.test(clause),
     );
 }
 
@@ -209,7 +248,12 @@ export function inferObjectiveCtcaeFromCase(curCase: AdrCase): { grade: number; 
   }
 
   const detail = (curCase.detail || '').trim();
-  const clauses = detail ? detail.split(CLAUSE_SPLIT_RE).map((c) => c.trim()).filter(Boolean) : [];
+  const clauses = detail
+    ? detail
+        .split(CLAUSE_SPLIT_RE)
+        .map((c) => c.trim())
+        .filter((c) => Boolean(c) && !HISTORICAL_OR_RULEOUT_RE.test(c) && !hasUnrelatedEventCause(c))
+    : [];
   const minAnc = clauses.reduce<AncReading | null>((lowest, clause) => {
     const reading = extractClauseAncReading(clause);
     return isAncBelow(reading, lowest?.value ?? Infinity) ? reading : lowest;
@@ -228,11 +272,11 @@ export function inferObjectiveCtcaeFromCase(curCase: AdrCase): { grade: number; 
 
   let maxFeverTemp = 0;
   const mentionsFever =
-    curCase.adrRows.some((row) => /발열|고열|fever/i.test(row.term)) || /발열|고열|fever/i.test(detail);
+    curCase.adrRows.some((row) => /발열|고열|fever/i.test(row.term)) || clauses.some((clause) => /발열|고열|fever/i.test(clause));
   if (mentionsFever && clauses.length > 0) {
     for (const clause of clauses) {
       if (SEVERE_CLAUSE_NEGATION_RE.test(clause)) continue;
-      for (const match of clause.matchAll(/(?:체온|\bBT\b|발열|열)?\s*[:=]?\s*(3[7-9](?:\.\d+)?|4[0-2](?:\.\d+)?)\s*(?:℃|°C|도(?:\s|$|[,.]))/gi)) {
+      for (const match of clause.matchAll(/(?:체온|\bBT\b|발열|열)?\s*[:=]?\s*(3[7-9](?:\.\d+)?|4[0-2](?:\.\d+)?)\s*(?:℃|°C|도(?=\s|$|[,.]))/gi)) {
         const temp = Number(match[1]);
         if (Number.isFinite(temp) && temp > maxFeverTemp) maxFeverTemp = temp;
       }
@@ -249,6 +293,8 @@ export function inferObjectiveCtcaeFromCase(curCase: AdrCase): { grade: number; 
   const hasHospitalization = clauses.some(
     (clause) =>
       !SEVERE_CLAUSE_NEGATION_RE.test(clause) &&
+      !hasUnrelatedEventCause(clause) &&
+      !PLANNED_OR_CONDITIONAL_HOSPITALIZATION_RE.test(clause) &&
       !/(?:입원[^.\n]{0,12}(?:연장|지연)|재입원)[^.\n]{0,16}(?:없|아님|불필요|배제|제외|미시행)/.test(clause) &&
       /(?:입원[^.\n]{0,12}(?:연장|지연)|재입원|입원\s*치료|역격리|reverse\s*isolation)/i.test(clause),
   );
@@ -292,11 +338,11 @@ export function buildDefaultSaeItems(curCase: AdrCase): SaeCriterionCheck[] {
   const hasSerious =
     curCase.adrRows.some((row) => {
       const sae = row.sae.trim();
-      return Boolean(sae) && /중대/.test(sae) && !/^비중대$/.test(sae);
+      return Boolean(sae) && /중대/.test(sae) && !/^비중대/.test(sae);
     }) ||
     (/중대/.test(ctcaeText) && !/비중대/.test(ctcaeText));
   const death = /사망|생명/.test(saeRowsText);
-  const hosp = /입원/.test(saeRowsText);
+  const hosp = /입원/.test(saeRowsText) && !/비중대[^·\n]*입원|입원[^·\n]*아님/.test(saeRowsText);
   const disability = /장애/.test(saeRowsText);
   const congenital = /선천/.test(saeRowsText);
   const medImportant = /의학적으로\s*중요/.test(saeRowsText) || (hasSerious && !death && !hosp && !disability && !congenital);
@@ -311,17 +357,21 @@ export function buildDefaultSaeItems(curCase: AdrCase): SaeCriterionCheck[] {
   }));
 }
 
-/** 본문에 ANC<500·무과립구증·역격리·G-CSF 같은 객관적 근거가 있으면 비중대 행을 중대로 올린다. */
+/** 본문에 ANC<500·무과립구증·역격리·G-CSF·연결된 입원 같은 객관적 근거가 있으면 비중대 행을 중대로 올린다. */
 export function reconcileAdrSeverity(c: AdrCase): AdrCase {
   if (!hasObjectiveSevereEvidence(c.detail)) return c;
   const activeCount = c.adrRows.filter((row) => !isPlaceholderText(row.term)).length || c.adrRows.length;
   let changed = false;
   const adrRows = c.adrRows.map((row) => {
     const sae = row.sae.trim();
-    if (sae && sae !== '비중대') return row;
-    if (!hasObjectiveSevereEvidenceForTerm(c.detail, row.term, activeCount)) return row;
+    if (sae && !/^비중대/.test(sae)) return row;
+    const kinds = severeEvidenceKindsForTerm(c.detail, row.term, activeCount);
+    if (kinds.size === 0) return row;
     changed = true;
-    return { ...row, sae: '중대 (의학적으로 중요)' };
+    return {
+      ...row,
+      sae: kinds.has('objective') ? '중대 (의학적으로 중요)' : '중대 (입원/연장)',
+    };
   });
   return changed ? { ...c, adrRows } : c;
 }
@@ -330,12 +380,13 @@ export function reconcileAdrSeverity(c: AdrCase): AdrCase {
 export function reconcileOpinionSeverity(opinion: string, c: AdrCase): string {
   const text = opinion || '';
   if (!text || !/\[\s*중대한\s*이상사례\s*\]/.test(text)) return text;
+  const activeAdrCount = c.adrRows.filter((row) => !isPlaceholderText(row.term)).length || c.adrRows.length;
   const anySerious =
     c.adrRows.some((row) => {
       const sae = row.sae.trim();
-      return Boolean(sae) && sae !== '비중대';
+      return Boolean(sae) && !/^비중대/.test(sae);
     }) ||
-    hasObjectiveSevereEvidence(c.detail) ||
+    c.adrRows.some((row) => hasObjectiveSevereEvidenceForTerm(c.detail, row.term, activeAdrCount)) ||
     hasNarrativeSeriousOutcome(c.detail);
   if (anySerious) return text;
   return text.replace(/\[\s*중대한\s*이상사례\s*\][ \t]*/g, (match, offset: number, source: string) => {

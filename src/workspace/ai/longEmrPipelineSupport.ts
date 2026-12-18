@@ -24,6 +24,8 @@ export interface StepAClinicalReasoning {
   dechallenge?: string;
   rechallenge?: string;
   alternatives?: string;
+  counterEvidence?: string;
+  reporterAssessment?: string;
   mar?: string;
   limitations?: string;
   [key: string]: unknown;
@@ -145,7 +147,8 @@ export function dropV1BlockedRows(
   const blocks = (row: EvidenceRow, key: string) => {
     const refs = refsOf(row);
     if (refs.length === 0) return false;
-    const rowErrors = errors.filter((item) => item.rowKey === key);
+    const normalizedKey = key.trim();
+    const rowErrors = errors.filter((item) => String(item.rowKey ?? '').trim() === normalizedKey);
     if (rowErrors.length === 0) return false;
     return refs.every((ref) => {
       const id = String(ref.spanId ?? ref.span_id ?? '');
@@ -354,7 +357,20 @@ function mergeChecklistItems(
   for (const item of next) {
     const slot = checklistSlotKey(item);
     const old = bySlot.get(slot);
-    bySlot.set(slot, old ? { ...old, ...item } : item);
+    if (old) {
+      // 수리 응답의 빈 자리표시(na/0/빈 note)는 기존 문항을 지우지 않는다.
+      const hasNewValue = item.state !== 'na'
+        || (typeof item.score === 'number' && item.score !== 0)
+        || Boolean(item.note?.trim());
+      if (!hasNewValue) continue;
+      bySlot.set(slot, {
+        ...old,
+        ...item,
+        note: item.note?.trim() ? item.note : old.note,
+      });
+    } else {
+      bySlot.set(slot, item);
+    }
   }
   return Array.from(bySlot.values());
 }

@@ -158,7 +158,7 @@ function temporalWithSource(
 }
 
 const EXCLUSION_NOT_RULED_OUT_RE =
-  /배제\s*(?:어려|불가|못)|배제할\s*수\s*없|배제되지\s*않|감별\s*필요/;
+  /배제\s*(?:어려|불가|못)|배제할\s*수\s*없|배제되지\s*않|배제하지\s*못|배제하기\s*어렵|감별\s*필요/;
 
 const BENIGN_DISCHARGE_CLAUSE_RE =
   /(?:호전|회복|완화|정상화|소실|안정)\s*(?:되어|되고|후)?\s*퇴원|무사히\s*퇴원|정상\s*퇴원|퇴원\s*(?:함|했다|하였다|됨|예정)$/;
@@ -486,10 +486,12 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
           : null;
   const rechallengeRecurred = deriveRechallengeRecurred(firstSuspect?.rechallenge);
   const saeFlags = c.adrRows.map((a) => a.sae.trim()).filter(Boolean);
-  const saeHosp = saeFlags.some((s) => /입원/.test(s));
+  const saeHosp = saeFlags.some((s) => !/비중대/.test(s) && /입원/.test(s));
+  const activeAdrCount = realAdrs.length || c.adrRows.length;
   const saeMedImp =
     saeFlags.some((s) => !/비중대/.test(s) && /중대|사망|생명|장애|기형|입원/.test(s)) ||
-    hasObjectiveSevereEvidence(c.detail);
+    realAdrs.some((a) => hasObjectiveSevereEvidenceForTerm(c.detail, a.term, activeAdrCount)) ||
+    (realAdrs.length === 0 && hasObjectiveSevereEvidence(c.detail));
   const suspectDates = realSuspects.map((s) => cleanDateValue(s.startDate)).filter(Boolean);
   const adrDates = realAdrs.map((a) => cleanDateValue(a.startDate)).filter(Boolean);
   const observationDates = realAdrs.flatMap((a) => extractTimeNoteDates(a.timeNote));

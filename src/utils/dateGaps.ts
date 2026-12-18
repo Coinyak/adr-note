@@ -40,7 +40,7 @@ function rowName(row: SuspectRow | AdrRow): string {
   return (('drug' in row ? row.drug : row.term) ?? '').trim();
 }
 
-function rowKey(kind: DateRowKind, index: number, name: string): string {
+function rowKey(kind: DateRowKind | 'concom', index: number, name: string): string {
   return `${kind}:${index}:${normalized(name)}`;
 }
 
@@ -356,7 +356,7 @@ export function deriveDateGapQuestions(c: AdrCase, todayIso: string = getTodayIs
       const suspectName = drugRow.drug.trim();
       const adrName = adr.term.trim();
       const drugLabel = isConcom ? '병용약' : '의심약';
-      const drugKey = rowKey(isConcom ? 'suspect' : 'suspect', issue.suspectIndex, suspectName);
+      const drugKey = rowKey(isConcom ? 'concom' : 'suspect', issue.suspectIndex, suspectName);
       return {
         id: '',
         question: `${drugLabel} ${suspectName}의 ${isConcom ? '투여' : '투여'} 시작일(${issue.suspectStart})이 이상반응 ${adrName}의 발현일(${issue.adrStart})보다 늦습니다. 원문 기록을 확인해 주세요.`,

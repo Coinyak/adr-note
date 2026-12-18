@@ -39,10 +39,26 @@ function rowMatchesViolation(row: EvidenceRow, violation: VerificationViolation)
   const quote = normalizeQuote(violation.details?.quote);
   if (!spanId && !quote) return false;
   return refsOf(row).some((ref) => {
-    if (spanId && String(ref.spanId ?? ref.span_id ?? '') === spanId) return true;
-    if (quote && normalizeQuote(ref.quote) === quote) return true;
+    const refSpan = String(ref.spanId ?? ref.span_id ?? '');
+    const refQuote = normalizeQuote(ref.quote);
+    // 같은 스팬에 여러 회차·인용이 있으면 구절까지 일치해야 그 위반의 대상 행이다.
+    if (spanId && refSpan === spanId) {
+      return !quote || !refQuote || refQuote === quote;
+    }
+    if (quote && refQuote === quote) {
+      return !spanId || !refSpan || refSpan === spanId;
+    }
     return false;
   });
+}
+
+function sameRowIdentity(a: EvidenceRow, b: EvidenceRow): boolean {
+  const keyA = String(a.drug ?? a.term ?? '').trim();
+  const keyB = String(b.drug ?? b.term ?? '').trim();
+  if (!keyA || keyA !== keyB) return false;
+  const refsA = refsOf(a).map((ref) => `${String(ref.spanId ?? ref.span_id ?? '')}|${normalizeQuote(ref.quote)}`).sort();
+  const refsB = refsOf(b).map((ref) => `${String(ref.spanId ?? ref.span_id ?? '')}|${normalizeQuote(ref.quote)}`).sort();
+  return refsA.length === refsB.length && refsA.every((item, index) => item === refsB[index]);
 }
 
 function countRowsWithKey(rows: readonly EvidenceRow[], key: string, keyOf: (row: EvidenceRow) => string): number {
@@ -81,25 +97,46 @@ function mergeRows<T extends object>(
   const used = new Set<number>();
   const out: T[] = [];
   const initialAsEvidence = initial as unknown as readonly EvidenceRow[];
-  for (const row of initial) {
+  const targetedFlags = initial.map((row) =>
+    rowIsTargeted<T>(kind, row as unknown as EvidenceRow, keyOf, initialAsEvidence, violations));
+  const retainedRows = initial.filter((_, index) => !targetedFlags[index]) as unknown as EvidenceRow[];
+  for (const [rowIndex, row] of initial.entries()) {
     const evidenceRow = row as unknown as EvidenceRow;
-    const targeted = rowIsTargeted<T>(kind, evidenceRow, keyOf, initialAsEvidence, violations);
-    if (!targeted) {
+    if (!targetedFlags[rowIndex]) {
       out.push(row);
       continue;
     }
     const key = keyOf(row).trim();
     const identified = violations.some((violation) => rowMatchesViolation(evidenceRow, violation));
+    const isUnrelatedRetainedCandidate = (candidate: T): boolean => {
+      const evidenceCandidate = candidate as unknown as EvidenceRow;
+      return retainedRows.some((retained) => sameRowIdentity(retained, evidenceCandidate));
+    };
     let index = -1;
     if (identified) {
-      index = repaired.findIndex((candidate, idx) => !used.has(idx) && keyOf(candidate).trim() === key
+      index = repaired.findIndex((candidate, idx) => !used.has(idx)
+        && keyOf(candidate).trim() === key
+        && !isUnrelatedRetainedCandidate(candidate)
         && violations.some((violation) => rowMatchesViolation(candidate as unknown as EvidenceRow, violation)));
     }
-    if (index < 0) index = repaired.findIndex((candidate, idx) => !used.has(idx) && keyOf(candidate).trim() === key);
+    if (index < 0) {
+      index = repaired.findIndex((candidate, idx) => !used.has(idx)
+        && keyOf(candidate).trim() === key
+        && !isUnrelatedRetainedCandidate(candidate));
+    }
     if (index >= 0) {
       used.add(index);
-      // 수리 응답에 없는 필드는 원본 값을 유지한다(수리 범위 밖 정보 보존).
-      out.push({ ...row, ...repaired[index] });
+      const repairedRow = repaired[index] as EvidenceRow;
+      const repairedRefs = refsOf(repairedRow);
+      // 수리 응답에 없는 필드·비어 있는 근거 목록은 원본 값을 유지한다(수리 범위 밖 정보 보존).
+      const merged = { ...row, ...repaired[index] } as T;
+      if (repairedRefs.length === 0 && refsOf(evidenceRow).length > 0) {
+        (merged as unknown as EvidenceRow).evidenceSpans = evidenceRow.evidenceSpans;
+      }
+      out.push(merged);
+    } else {
+      // 수리 응답이 해당 위반 행을 대응시키지 못해도 원본 행을 조용히 삭제하지 않는다.
+      out.push(row);
     }
   }
   const newRowTargeted = (row: EvidenceRow): boolean => {

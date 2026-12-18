@@ -76,7 +76,7 @@ function isNegativeLocalRecord(clause: string): boolean {
 }
 
 function isPatientStatement(clause: string): boolean {
-  return /(?:환자|보호자|가족)[^.\n]{0,14}(?:진술|말씀|구두|호소)|과거\s*타병원[^.\n]{0,30}진술|(?:복용|투여|투약)[^.\n]{0,16}(?:했다고|하였다고|했다는)\s*(?:진술|말)/.test(
+  return /(?:환자|보호자|가족)[^.\n]{0,14}(?:진술|말씀|구두)|과거\s*타병원[^.\n]{0,30}진술|(?:복용|투여|투약)[^.\n]{0,16}(?:했다고|하였다고|했다는)\s*(?:진술|말)/.test(
     clause,
   );
 }
@@ -100,12 +100,12 @@ export function classifyTreatmentEvidence(detail: string, suspectDrug?: string):
   const positiveLocal = relevant.some(isPositiveLocalRecord);
   const negatedLocal = relevant.some(isNegativeLocalRecord);
   const localRecord = positiveLocal && !negatedLocal;
-  const statementOnly = !localRecord && clauses.some(isPatientStatement);
+  const statementOnly = !localRecord && relevant.some(isPatientStatement);
   return {
     localRecord,
     statementOnly,
     negatedLocal,
-    unknownTiming: clauses.some(hasUnknownTiming),
+    unknownTiming: relevant.some(hasUnknownTiming),
   };
 }
 

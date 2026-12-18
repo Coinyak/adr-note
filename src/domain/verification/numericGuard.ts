@@ -82,11 +82,37 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
   }
 
   if (spanPairs.size > 0) {
+    const sourcePairs = extractAnalytePairs(source);
     for (const { label, text } of outputTexts) {
       const outputPairs = extractAnalytePairs(text);
       for (const [analyte, values] of outputPairs) {
         const matchingSpans = [...spanPairs.entries()].filter(([, pairs]) => pairs.has(analyte));
-        if (matchingSpans.length === 0) continue;
+        if (matchingSpans.length === 0) {
+          const sourceValues = sourcePairs.get(analyte);
+          if (!sourceValues?.size) {
+            for (const value of values) {
+              violations.push({
+                code: 'V3',
+                severity: 'error',
+                message: `${label}의 ${analyte} 수치(${value})가 원문에 존재하지 않습니다.`,
+                rowKey: label,
+                details: { analyte, value, expected: [] },
+              });
+            }
+          } else {
+            for (const value of values) {
+              if (sourceValues.has(value)) continue;
+              violations.push({
+                code: 'V3',
+                severity: 'error',
+                message: `${label}의 ${analyte} 수치(${value})가 원문(${[...sourceValues].join(', ')})과 일치하지 않습니다.`,
+                rowKey: label,
+                details: { analyte, value, expected: [...sourceValues] },
+              });
+            }
+          }
+          continue;
+        }
         const allowed = new Set<string>();
         matchingSpans.forEach(([, pairs]) => pairs.get(analyte)?.forEach((value) => allowed.add(value)));
         for (const value of values) {
@@ -112,35 +138,52 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
     });
     dosage.warnings.forEach((message) => warnings.push(message));
     const suffixRe = /\b(\d+(?:\.\d+)?\s*(?:mg|mcg|ml|g))\b|(ER|SR|XR|CR|SEMI|JR|FORTE)\b|(서방|세미|주니어)/gi;
-    const sourceSuffixes = new Set(Array.from(source.matchAll(suffixRe), (m) => (m[0] || '').toLowerCase()));
+    const normalizeSuffix = (value: string) => value.toLowerCase().replace(/\s+/g, '');
+    const sourceSuffixes = new Set(Array.from(source.matchAll(suffixRe), (m) => normalizeSuffix(m[0] || '')));
     for (const { label, text } of outputTexts) {
       for (const match of text.matchAll(suffixRe)) {
-        const token = (match[0] || '').toLowerCase();
-        if (!token || sourceSuffixes.size === 0 || sourceSuffixes.has(token)) continue;
-        const near = source.match(new RegExp(`.{0,30}${token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i'));
-        if (!near) {
-          tamperedTokens.push(token);
-          violations.push({
-            code: 'V3',
-            severity: 'error',
-            message: `${label}의 함량·제형 표기('${token}')가 원문에 존재하지 않습니다.`,
-            rowKey: label,
-          });
-        }
+        const token = normalizeSuffix(match[0] || '');
+        if (!token || sourceSuffixes.has(token)) continue;
+        tamperedTokens.push(token);
+        violations.push({
+          code: 'V3',
+          severity: 'error',
+          message: `${label}의 함량·제형 표기('${match[0].trim()}')가 원문에 존재하지 않습니다.`,
+          rowKey: label,
+        });
       }
     }
     const dateRe = /\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b/g;
     const normalizeDate = (y: string, m: string, d: string) => `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
     const sourceDates = new Set(Array.from(source.matchAll(dateRe), (m) => normalizeDate(m[1], m[2], m[3])));
+    for (const m of source.matchAll(/(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일/g)) {
+      sourceDates.add(normalizeDate(m[1], m[2], m[3]));
+    }
+    const referenceYear = source.match(/\b((?:19|20)\d{2})\b/)?.[1];
+    if (referenceYear) {
+      for (const m of source.matchAll(/(?<!\d)(\d{1,2})\s*월\s*(\d{1,2})\s*일/g)) {
+        sourceDates.add(normalizeDate(referenceYear, m[1], m[2]));
+      }
+      for (const m of source.matchAll(/(?<![\d./-])(\d{1,2})\/(\d{1,2})(?![\d./])/g)) {
+        sourceDates.add(normalizeDate(referenceYear, m[1], m[2]));
+      }
+    }
     for (const span of spanList) {
       for (const m of spanText(span).matchAll(dateRe)) {
+        sourceDates.add(normalizeDate(m[1], m[2], m[3]));
+      }
+      for (const m of spanText(span).matchAll(/(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일/g)) {
         sourceDates.add(normalizeDate(m[1], m[2], m[3]));
       }
     }
     const reported = new Set<string>();
     for (const { label, text } of outputTexts) {
-      for (const m of text.matchAll(dateRe)) {
-        const normalized = normalizeDate(m[1], m[2], m[3]);
+      const outputNormalizedDates: string[] = [];
+      for (const m of text.matchAll(dateRe)) outputNormalizedDates.push(normalizeDate(m[1], m[2], m[3]));
+      for (const m of text.matchAll(/(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일/g)) {
+        outputNormalizedDates.push(normalizeDate(m[1], m[2], m[3]));
+      }
+      for (const normalized of outputNormalizedDates) {
         if (reported.has(normalized) || sourceDates.has(normalized)) continue;
         reported.add(normalized);
         violations.push({

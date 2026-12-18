@@ -343,6 +343,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     policy: input.policy,
     comparisonCards: buildStepCComparisonContext([], preCards.cards),
     repullContext,
+    clinicalReasoning: rows.clinicalReasoning as Record<string, unknown> | undefined,
     reviewInstruction: input.reviewInstruction,
     detailDistill: input.detailDistill,
   });
@@ -372,6 +373,17 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
       suspectRows: rows.suspectRows as unknown as Parameters<typeof verifyParity>[0]['suspectRows'],
       concomRows: rows.concomRows as unknown as Parameters<typeof verifyParity>[0]['concomRows'],
       opinion: candidateOpinion,
+      pairEvals: aiPairs.map((pair, index) => ({
+        id: `ai-${index}`,
+        term: pair.term,
+        drug: pair.drug,
+        who: pair.who || '',
+        kor: pair.kor || '',
+        naranjo: pair.naranjo || '',
+        ctcae: pair.ctcae || '',
+        sae: '',
+        outcome: '',
+      })),
     });
     const v5 = verifyTier1GuidelineAudit({
       facts,

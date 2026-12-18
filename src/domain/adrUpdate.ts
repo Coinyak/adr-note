@@ -23,6 +23,7 @@ import {
 } from '../utils/dateValidation';
 import { buildTimelineFromCase } from './timeline';
 import { collectDateGapWarnings } from '../utils/dateGaps';
+import { applySymptomGroupProposal } from './symptomGroupMerge';
 export { getTodayIsoLocal, isEndBeforeStart, isValidDrugDate, isValidIsoDate, isYearlessPartialDate } from '../utils/dateValidation';
 export { buildTimelineFromCase, groupTimelineEvents, parseTimelineTime, timelineForDisplay } from './timeline';
 
@@ -843,67 +844,9 @@ export function applyStructuredProposal(prev: AdrCase, proposal: StructuredPropo
     next.isBlank = false;
   } else if (proposal.kind === 'symptomGroup') {
     // 사용자가 적용을 눌렀을 때만 증상 행을 하나의 진단명 행으로 묶는다.
-    const symptoms = Array.from(new Set((Array.isArray(proposal.payload.symptoms) ? proposal.payload.symptoms : [])
-      .map((s) => String(s || '').trim())
-      .filter(Boolean)));
-    const diagnosis = String(proposal.payload.diagnosis || '').trim();
-    const matchedIdx: number[] = [];
-    next.adrRows.forEach((r, idx) => {
-      if (symptoms.includes(r.term.trim())) matchedIdx.push(idx);
-    });
-    if (diagnosis && symptoms.length >= 2 && symptoms.every((symptom) => next.adrRows.some((row) => row.term.trim() === symptom))) {
-      const matched = matchedIdx.map((i) => next.adrRows[i]);
-      const differs = (pick: (r: AdrRow) => string) => new Set(matched.map((row) => pick(row).trim()).filter(Boolean)).size > 1;
-      if (differs((r) => r.startDate) || differs((r) => r.endDate) || differs((r) => r.outcome)) {
-        next.pendingProposals = (next.pendingProposals || []).map((p) => p.id === proposal.id
-          ? { ...p, warning: '증상별 날짜 또는 회복 결과가 다릅니다. 표에서 확인한 뒤 다시 적용해 주세요.' } : p);
-        return next;
-      }
-      const firstNonEmpty = (pick: (r: AdrRow) => string) =>
-        matched.map((r) => pick(r).trim()).find(Boolean) || '';
-      if (isEndBeforeStart(firstNonEmpty((r) => r.startDate), firstNonEmpty((r) => r.endDate))) {
-        next.pendingProposals = (next.pendingProposals || []).map((p) => p.id === proposal.id ? { ...p, warning: '묶은 날짜의 종료일이 발현일보다 빠릅니다. 표를 확인해 주세요.' } : p);
-        return next;
-      }
-      // 묶은 진단의 중대성은 증상들 중 가장 무거운 값을 따른다.
-      const saeRank = (sae: string) => {
-        const s = sae.trim();
-        if (!s) return 0;
-        if (/사망/.test(s)) return 5;
-        if (/생명위협/.test(s)) return 4;
-        if (/장애|기형/.test(s)) return 3;
-        if (/중대/.test(s) && !/비중대/.test(s)) return 2;
-        return 1;
-      };
-      const merged: AdrRow = {
-        ...matched[0],
-        term: diagnosis,
-        meddra: '',
-        startDate: firstNonEmpty((r) => r.startDate),
-        endDate: firstNonEmpty((r) => r.endDate),
-        timeNote: Array.from(new Set(matched.map((r) => r.timeNote.trim()).filter(Boolean))).join(' · '),
-        outcome: firstNonEmpty((r) => r.outcome),
-        sae: matched.map((r) => r.sae).reduce((worst, cur) => (saeRank(cur) > saeRank(worst) ? cur : worst), ''),
-        action: Array.from(new Set(matched.map((r) => r.action.trim()).filter(Boolean))).join(' · '),
-      };
-      const drop = new Set(matchedIdx);
-      next.adrRows = next.adrRows
-        .map((r, idx) => (idx === matchedIdx[0] ? merged : r))
-        .filter((_, idx) => idx === matchedIdx[0] || !drop.has(idx));
-      next.isBlank = false;
-      // 묶인 증상의 쌍별 평가 항목은 더 이상 대응 행이 없으므로 정리한다.
-      const keptTerms = new Set(next.adrRows.map((r) => r.term.trim()));
-      const keptPairs = (next.evalSummary.pairEvals || []).filter((p) => keptTerms.has(p.term.trim()));
-      next.evalSummary = { ...next.evalSummary, who: '미평가', kor: '미평가', naranjo: '미평가', ctcae: '미평가', kaersBox: '', emrBox: '', conditions: [], doubts: [], pairEvals: keptPairs, whoChecks: undefined, korItems: undefined, naranjoItems: undefined, ctcaeGrades: undefined, saeItems: undefined };
-    } else {
-      // 표에 묶을 증상 행이 없으면 반영하지 않고 이유만 카드에 표시한다.
-      next.pendingProposals = (next.pendingProposals || []).map((p) =>
-        p.id === proposal.id
-          ? { ...p, warning: '이상반응 표에서 해당 증상 행을 찾지 못했습니다. 표 제안을 먼저 적용했는지 확인해 주세요.' }
-          : p
-      );
-      return next;
-    }
+    const grouped = applySymptomGroupProposal(prev, next, proposal);
+    next = grouped.next;
+    if (!grouped.applied) return next;
   } else if (proposal.kind === 'opinion' && typeof proposal.payload.opinion === 'string') {
     next.opinion = proposal.payload.opinion;
     next.showOpinion = true;

@@ -13,6 +13,12 @@ function classifyPolarity(text: string): EmrPolarity {
   if (hasAny(text, ['(-)', '부인', '배제', '없음', '없다', '없었', 'denies', 'denied', 'negative', 'no '])) {
     return 'negated';
   }
+  if (
+    /(?:발생|발현|나타나|관찰|확인|보이|지속|동반|호소|있)[^.\n]{0,10}(?:하지|되지|지)\s*않/.test(text)
+    || /없이\s*(?:발생|발현|나타|지속|관찰|동반)/.test(text)
+  ) {
+    return 'negated';
+  }
   return 'affirmed';
 }
 
@@ -172,16 +178,32 @@ export interface ClauseContextInput {
   docType?: string;
 }
 
-interface TextClause {
+interface TextRange {
   start: number;
   end: number;
   text: string;
 }
 
-function textClauses(text: string): TextClause[] {
-  const out: TextClause[] = [];
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function findQuoteMatch(text: string, quote: string): { index: number; length: number } | null {
+  const clean = (quote || '').trim();
+  if (!clean) return null;
+  const direct = text.indexOf(clean);
+  if (direct >= 0) return { index: direct, length: clean.length };
+  const tokens = clean.split(/\s+/).filter(Boolean).map(escapeRegex);
+  if (tokens.length === 0) return null;
+  const match = new RegExp(tokens.join('\\s+'), 'i').exec(text);
+  return match ? { index: match.index ?? 0, length: match[0].length } : null;
+}
+
+/** 줄바꿈과 문장 종결 부호(소수점 제외)를 경계로 삼는다. */
+function textSentences(text: string): TextRange[] {
+  const out: TextRange[] = [];
   let start = 0;
-  for (const match of text.matchAll(/[\n\r,;，。；]+|\.(?!\d)/g)) {
+  for (const match of text.matchAll(/[\r\n]+|[.!?。](?!\d)/g)) {
     const end = match.index ?? 0;
     if (end > start) out.push({ start, end, text: text.slice(start, end) });
     start = (match.index ?? 0) + match[0].length;
@@ -190,15 +212,39 @@ function textClauses(text: string): TextClause[] {
   return out;
 }
 
+function clauseRanges(sentence: string, base: number): TextRange[] {
+  const out: TextRange[] = [];
+  let start = 0;
+  for (const match of sentence.matchAll(/[，,;；]+/g)) {
+    const end = match.index ?? 0;
+    if (end > start) out.push({ start: base + start, end: base + end, text: sentence.slice(start, end) });
+    start = (match.index ?? 0) + match[0].length;
+  }
+  if (start < sentence.length) out.push({ start: base + start, end: base + sentence.length, text: sentence.slice(start) });
+  return out;
+}
+
 const POSITIVE_ASSERTION_RE =
-  /(?:발생|발현|있었|있음|호소|지속|악화|시작|확인|동반|나타|관찰|보고|양성|증가|상승|투여|복용|투약|시행)/;
+  /(?:발생|발현|있었|있음|호소|지속|악화|시작|확인|동반|나타|관찰|보고|양성|증가|상승|투여|복용|투약|시행|뚜렷|경미|심함|약함|호전|회복|소실|완화|정상화|없음|없다|없었|부인|배제|보류|보류됨|중단|중지|감량|예정|계획|오더|discontinu\w*|stop(?:ped)?|held|administered|given|improved|resolved|negative|denied)/i;
+const PREDICATE_ENDING_RE =
+  /(?:[가-힣](?:다|함|음|됨|임|였다|었다|한다|된다|있다|없다|아니다|니다)|(?:ing|ed))(?=\s*(?:[.,;!?。]|$))/i;
 const EXCLUDED_ADMIN = new Set(['not_administered', 'held', 'ordered_only', 'scheduled_future']);
 
-/** 인용 구절이 속한 절(clause) 범위로 문맥 판정을 좁힌다. 같은 스팬의 다른 절 부정어가 인용을 오염시키지 않게 한다. */
+function isBareListClause(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return true;
+  return !POSITIVE_ASSERTION_RE.test(trimmed) && !PREDICATE_ENDING_RE.test(trimmed);
+}
+
+/**
+ * 인용 구절이 속한 문장 안의 절(clause) 범위로 문맥을 판정한다.
+ * 같은 문장의 쉼표 나열 끝에 공유된 부정·보류 서술은 나열 항목에 적용하지만,
+ * 다른 문장·줄의 부정어는 인용 구절을 오염시키지 않는다.
+ */
 export function tagClauseContext(
   span: ClauseContextInput,
   excerpt: string,
-): Pick<EmrSpanAnnotation, 'polarity' | 'temporality' | 'adminStatus'> {
+): Pick<EmrSpanAnnotation, 'polarity' | 'temporality' | 'adminStatus'> & { scopeText?: string } {
   const fullText = span.rawExcerpt || '';
   const lightSpan = {
     rawExcerpt: fullText,
@@ -206,32 +252,42 @@ export function tagClauseContext(
     docType: span.docType ?? '',
   } as EmrSpan;
   const quote = (excerpt || '').trim();
-  const index = quote ? fullText.indexOf(quote) : -1;
   let scopedText = quote || fullText;
-  if (index >= 0) {
-    const clauses = textClauses(fullText);
-    const overlapping = clauses.filter((clause) => clause.start < index + quote.length && clause.end > index);
-    scopedText = overlapping.length > 0
-      ? overlapping.map((clause) => clause.text.trim()).join(', ')
-      : quote;
+  const match = quote ? findQuoteMatch(fullText, quote) : null;
+  if (match) {
+    const qStart = match.index;
+    const qEnd = match.index + match.length;
+    const sentences = textSentences(fullText);
+    const overlappingSentences = sentences.filter((item) => item.start < qEnd && item.end > qStart);
+    // 인용 자체가 여러 문장에 걸치면 인용 전체를 문맥으로 삼는다(부분 인용과 구분).
+    if (overlappingSentences.length > 1) {
+      scopedText = fullText.slice(qStart, qEnd).trim() || quote;
+    } else if (overlappingSentences.length === 1) {
+      const sentence = overlappingSentences[0];
+      const clauses = clauseRanges(sentence.text, sentence.start);
+      const overlapping = clauses.filter((clause) => clause.start < qEnd && clause.end > qStart);
+      const overlappingText = overlapping.length > 0
+        ? overlapping.map((clause) => clause.text.trim()).join(', ')
+        : quote;
+      const laterClauses = clauses.filter((clause) => clause.start >= qEnd);
+      const trailingPredicate = laterClauses.some((clause) => !isBareListClause(clause.text));
+      const bareList = overlapping.length > 0 && overlapping.every((clause) => isBareListClause(clause.text));
+      scopedText = bareList && trailingPredicate ? sentence.text.trim() : overlappingText;
+    }
   }
-  const fullPolarity = classifyPolarity(fullText);
-  const fullTemporality = classifyTemporality(fullText, lightSpan);
-  const fullAdmin = classifyAdminStatus(fullText, lightSpan);
   const scopedPolarity = classifyPolarity(scopedText);
   const scopedTemporality = classifyTemporality(scopedText, lightSpan);
   const scopedAdmin = classifyAdminStatus(scopedText, lightSpan);
-  // 전체 스팬이 부정/과거력/예정/미투약으로 분류되면 인용 절이 이를 뒤집을 만큼 명시적일 때만 완화한다.
-  const polarity = fullPolarity === 'negated' && scopedPolarity !== 'negated' && !POSITIVE_ASSERTION_RE.test(scopedText)
-    ? fullPolarity
-    : scopedPolarity;
-  const temporality = fullTemporality === 'historical' || fullTemporality === 'scheduled_future'
-    ? fullTemporality
-    : scopedTemporality;
-  const adminStatus = EXCLUDED_ADMIN.has(fullAdmin) && !EXCLUDED_ADMIN.has(scopedAdmin) && scopedAdmin !== 'administered'
+  const fullAdmin = classifyAdminStatus(fullText, lightSpan);
+  // 오더 섹션·오더 헤더는 인용한 줄에 실제 시행 표현이 없으면 오더 전용으로 유지한다.
+  const spanLevelOrder = EXCLUDED_ADMIN.has(fullAdmin)
+    && (lightSpan.sectionKind === 'order' || lightSpan.docType === 'order'
+      || /^(?:정규|추가)\s*오더/.test(fullText.trim())
+      || (/(?:정규|추가)\s*오더/.test(fullText.slice(0, 80)) && !scopedTemporality.includes('scheduled')));
+  const adminStatus = spanLevelOrder && !EXCLUDED_ADMIN.has(scopedAdmin) && scopedAdmin !== 'administered'
     ? fullAdmin
     : scopedAdmin;
-  return { polarity, temporality, adminStatus };
+  return { polarity: scopedPolarity, temporality: scopedTemporality, adminStatus, scopeText: scopedText };
 }
 
 export const RISK_SIGNAL_LABELS: Record<EmrRiskSignal, string> = {
@@ -270,11 +326,15 @@ export function initialSpanPool(
     };
   }
   const lower = span.rawExcerpt.toLowerCase();
+  const lines = span.rawExcerpt.split(/[\r\n]+/).map((line) => line.trim()).filter(Boolean);
+  const vitalLineRe = /(?:^|\b)(?:BP|혈압|HR|PR|맥박|심박수|RR|호흡수|BT|체온|SpO2|산소포화도|vital)\s*[:=]?\s*\d/i;
   if (annotation.temporality === 'scheduled_future') {
     return { pool: 'folded', reasonCode: 'SCHEDULED_ORDER', reasonLabel: '미래 예정 오더' };
   }
   if (annotation.polarity === 'negated'
-    && (span.sectionKind === 'ros' || hasAny(lower, ['ros', '부인', 'denies', 'negative']))) {
+    && (span.sectionKind === 'ros' || hasAny(lower, ['ros', '부인', 'denies', 'negative']))
+    && lines.length > 0
+    && lines.every((line) => classifyPolarity(line) === 'negated' || hasAny(line.toLowerCase(), ['ros', '부인', 'denies', 'negative']))) {
     return { pool: 'folded', reasonCode: 'NEGATIVE_ROS', reasonLabel: '음성 ROS·부정 소견' };
   }
   if (isSignatureMetaOnly(span.rawExcerpt)) {
@@ -282,7 +342,9 @@ export function initialSpanPool(
   }
   if (annotation.entities.some((entity) => entity.kind === 'vital')
     && !annotation.riskSignals.includes('abnormal_vital')
-    && (hasAny(lower, ['bp', '혈압', 'vital', '맥박', '체온', 'spo2']) || span.sectionKind === 'vital')) {
+    && (hasAny(lower, ['bp', '혈압', 'vital', '맥박', '체온', 'spo2']) || span.sectionKind === 'vital')
+    && lines.length > 0
+    && lines.every((line) => vitalLineRe.test(line))) {
     return { pool: 'folded', reasonCode: 'NORMAL_VITAL', reasonLabel: '정상 반복 활력징후' };
   }
   return { pool: 'active', reasonCode: 'ACTIVE', reasonLabel: '핵심 임상 기록' };

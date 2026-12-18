@@ -100,7 +100,7 @@ async function evaluateRowsForReview(
     ...opts.working,
     isBlank: false,
     rawEmr: rawText,
-    detail: opts.working.detail || rawText,
+    detail: rawText,
     adrRows: rows.adrRows,
     suspectRows: rows.suspectRows,
     concomRows: rows.concomRows,
