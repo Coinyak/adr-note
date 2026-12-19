@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="450" viewBox="0 0 760 450"
+     role="img" aria-labelledby="title desc" lang="en">
+  <title id="title">How ADR Note reviews a report with AI</title>
+  <desc id="desc">AI extracts facts and drafts an opinion together for records up to 8,000 characters. Longer records use separate steps, starting with section summaries above 12,000 characters. The app checks evidence and evaluates causality for each drug–reaction pair. The pharmacist reviews the results and can repeat the review.</desc>
+  <style>
+    text { font-family: "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif; font-size: 18px; fill: #28273d }
+    .heading { font-size: 21px; font-weight: 700 }
+    .branch { font-size: 20px; font-weight: 700; fill: #5532a2 }
+    .detail { font-size: 17px; fill: #4d536b }
+    .check { fill: #09645d }
+    .lines { fill: none; stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round }
+  </style>
+
+  <rect width="760" height="450" rx="18" fill="#f7f8fc"/>
+  <g class="lines" stroke="#797f98">
+    <path d="M380 61V76M194 95V86Q194 76 204 76H556Q566 76 566 86V95"/>
+    <path d="M188 90L194 96L200 90M560 90L566 96L572 90"/>
+    <path d="M194 212V222Q194 232 204 232H556Q566 232 566 222V212M380 232V249"/>
+    <path d="M374 243L380 249L386 243M380 337V359M374 353L380 359L386 353"/>
+  </g>
+
+  <rect x="154" y="12" width="452" height="49" rx="24.5" fill="#292744"/>
+  <g class="lines" stroke="#fff" transform="translate(199 24)">
+    <path d="M3 1H15L22 8V25H3ZM15 1V8H22M8 13H17M8 18H15"/>
+  </g>
+  <text x="395" y="44" class="heading" style="fill:#fff" text-anchor="middle">Original EMR and draft report</text>
+
+  <g text-anchor="middle">
+    <rect x="16" y="100" width="356" height="112" rx="13" fill="#f0ebff" stroke="#c9b9f4"/>
+    <text x="194" y="132" class="branch">Up to 8,000 characters</text>
+    <text x="194" y="164">AI extracts suspect drugs and</text>
+    <text x="194" y="190">reactions as it drafts the opinion</text>
+
+    <rect x="388" y="100" width="356" height="112" rx="13" fill="#f0ebff" stroke="#c9b9f4"/>
+    <text x="566" y="132" class="branch">Over 8,000 characters</text>
+    <text x="566" y="164">AI extraction → evidence check → draft</text>
+    <text x="566" y="190" class="detail">Section summaries first above 12,000</text>
+  </g>
+
+  <rect x="16" y="254" width="728" height="83" rx="13" fill="#e4f6f2" stroke="#9dd9cd"/>
+  <g class="lines" stroke="#09645d" transform="translate(36 280)">
+    <path d="M16 1L29 6V14Q29 25 16 31Q3 25 3 14V6ZM10 15L14 19L22 11"/>
+  </g>
+  <text x="79" y="303" class="heading check">ADR Note</text>
+  <path d="M206 272V319" stroke="#9dd9cd"/>
+  <text x="228" y="289">Checks evidence and assesses each drug–reaction pair</text>
+  <text x="228" y="316" class="detail">WHO-UMC · Korean causality algorithm · Naranjo</text>
+
+  <rect x="16" y="364" width="728" height="74" rx="13" fill="#fff" stroke="#cdd0e0"/>
+  <g class="lines" stroke="#37344e" transform="translate(36 385)">
+    <circle cx="13" cy="9" r="6"/>
+    <path d="M2 28V26Q2 19 13 19Q17 19 19 20M21 26L25 30L32 21"/>
+  </g>
+  <text x="79" y="408" class="heading">Pharmacist</text>
+  <path d="M206 379V423" stroke="#cdd0e0"/>
+  <text x="228" y="395">Weighs the AI opinion and scores against the record</text>
+  <text x="228" y="421" class="detail">Can add answers and repeat the review if needed</text>
+</svg>
