@@ -24,6 +24,12 @@ Before updating, back up your entire `.adr-note/` folder. The default location i
 >
 > ADR Note is neither a medical device nor a clinical decision support system. The pharmacist or clinician is responsible for clinical judgment and KAERS submission.
 
+## How AI review works
+
+![AI extracts facts and drafts an opinion together for records up to 8,000 characters and in separate steps for longer records. The app assesses causality for each drug–reaction pair. The pharmacist checks the record and makes the final judgment.](docs/guides/review-flow.en.svg)
+
+You can skip the literature search during review. If you import a MedDRA file, the app also checks reactions against its standard terms.
+
 ## Useful links
 
 - [AI connections and updates](docs/guides/adr-note.en.md#setup) · [Korean drug API setup (Korean)](docs/guides/data-go-kr-api-guide.md)
