@@ -22,6 +22,12 @@
   - 리뷰·장문 프롬프트에 원문 사실·출처·시각·약물·증상·회차 보존, 진술·관찰·원보고자 평가·최종 의견 구분, 대체 원인·반증·불확실성·판단 근거 서술, 병원 필수 항목·보고자 문체 반영, 확인 가능하고 결론을 바꿀 사실만 한 번 질문, 참고자료를 고정 답안으로 삼지 않는 원칙을 추가했습니다. 장문 Step C는 Step A의 임상 추론과 반증·원보고자 평가를 함께 받습니다(`src/utils/chatPrompt.ts`, `src/utils/promptStages.ts`, `src/domain/causalityScoring.ts`, `src/workspace/ai/longEmrPipeline.ts`).
   - V3 수치 검증은 단위 공백(`10mg`/`10 mg`)과 한국어 날짜의 ISO 표기를 표기 정규화로 인정하고, 원문에 없는 검사 수치·날짜 창작은 차단합니다. 장문 V4는 쌍별 등급을 대조하며, 단문 규칙 평가는 `rawEmr`를 우선합니다. 증상 묶기 적용 시 사용자 잠금 문항을 보존하고, Step C 부분 체크리스트의 빈 자리표시가 기존 문항을 덮지 않게 했습니다(`src/domain/verification/numericGuard.ts`, `src/workspace/ai/longEmrPipeline.ts`, `src/workspace/ai/reviewAiCall.ts`, `src/domain/adrUpdate.ts`, `src/workspace/ai/longEmrPipelineSupport.ts`).
   - 독립 블루·레드팀 50개 규칙 재검토와 합성 재현은 `docs/development-wiki/clinical-hardcode-audit.md` 10절에 기록했습니다. 새 비공개 합성 EMR 18입력 비교(순수 LLM·현행 `0318336`·후보 `9a8bbe5`, 독립 실행·익명 채점)에서 후보는 누락 22→11·불필요 질문 49→21로 줄었으나 무수정 임상 수용 3/18→1/18·잘못된 귀속 3→8·재입력 29→40이 악화되어 사전 등록 채택 기준을 충족하지 못했습니다. 후보 전체 채택은 보류하고, 결정론 회귀 테스트로 확인된 개별 결함 수정만 PR에 유지합니다. 합성 표본·모델 채점·UI 자동 측정의 한계는 감사 문서 10.3절과 PR 본문에 기록했습니다.
+- 수정(반복 회차·중대성·의견·검사값·허가사항 추출 경계 보강):
+  - 같은 약·증상이 다른 날짜·결과로 반복된 회차를 쌍별 평가·표·저장·재열기에서 잃지 않도록 회차별 평가를 분리하고 정확히 같은 회차의 중복만 합칩니다. 새 AI 쌍과 이전 잠금·회차 날짜가 다른 회차로 넘어가지 않게 하고, AI가 여러 회차를 한 쌍으로 합쳐 보내도 이전 회차별 날짜·잠금을 보존합니다(`src/workspace/pairEvaluation.ts`, `src/types/adr.ts`, `src/components/a4/A4AdrTable.tsx`).
+  - 중대성 자동 상향은 입원 사유(다른 질환·선행 입원)·계획 입원·영문 부정/다른 원인 입원·G-CSF 미투여/논의/중단을 제외하고, 실제 입원·입원 연장·역격리·무과립구증은 인정합니다. CTCAE 보조 추론의 역격리·단일 행 교차 문장 입원·여러 행의 `이상반응` 입원 근거를 복구했습니다(`src/domain/severityInference.ts`).
+  - 검토의견 동기화는 원보고자·타인 의료진·초기/과거 보고서·조건·양보 문맥을 보존하면서 현재 최종 판정만 맞추고, `고` 연결절·숫자 쉼표(`1,200`)·`며칠` 같은 단어 경계에서 문맥을 잃지 않습니다(`src/domain/evalChecklistOpinion.ts`).
+  - V3는 쉼표로 나열된 검사 패널, 줄 단위 날짜-검사 표, 월/일·연도 경계 날짜와 ISO 시각 표기에서 날짜-검사값 오결속과 원문에 없는 월·일 날짜 창작을 차단합니다(`src/domain/verification/numericGuard.ts`). 같은 날 서로 다른 시각·접수일과 다른 발생일을 구분하고 접수일을 발현일로 자동 입력하지 않는 원칙을 리뷰·장문 프롬프트에 추가했습니다(`src/utils/chatPrompt.ts`, `src/utils/promptStages.ts`).
+  - 식약처 의약품 제품 허가정보 API의 허가사항 XML이 `<![CDATA[...]]>`로 감싸진 실제 응답에서 이상반응 원문이 비어 링크 폴백으로 떨어지던 문제를 고치고 CDATA 회귀 테스트를 추가했습니다(`src-tauri/src/lit/mfds_match.rs`).
 
 ## [0.1.36] - 2026-12-18
 
