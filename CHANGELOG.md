@@ -21,7 +21,7 @@
   - 검토의견 등급 동기화는 원보고자·초기·변경 이력 문장과 부정·조건 문맥의 등급 표기를 덮어쓰지 않고, 괄호 안 등급명만 동기화하며 근거 서술 괄호(`(원보고자 평가는 Possible)`, `(재투여 후 같은 증상이 반복됨)`)를 보존합니다. `WHO-UMC`가 미평가여도 한국형·Naranjo 불일치는 별도로 동기화합니다(`src/domain/evalChecklistOpinion.ts`).
   - 리뷰·장문 프롬프트에 원문 사실·출처·시각·약물·증상·회차 보존, 진술·관찰·원보고자 평가·최종 의견 구분, 대체 원인·반증·불확실성·판단 근거 서술, 병원 필수 항목·보고자 문체 반영, 확인 가능하고 결론을 바꿀 사실만 한 번 질문, 참고자료를 고정 답안으로 삼지 않는 원칙을 추가했습니다. 장문 Step C는 Step A의 임상 추론과 반증·원보고자 평가를 함께 받습니다(`src/utils/chatPrompt.ts`, `src/utils/promptStages.ts`, `src/domain/causalityScoring.ts`, `src/workspace/ai/longEmrPipeline.ts`).
   - V3 수치 검증은 단위 공백(`10mg`/`10 mg`)과 한국어 날짜의 ISO 표기를 표기 정규화로 인정하고, 원문에 없는 검사 수치·날짜 창작은 차단합니다. 장문 V4는 쌍별 등급을 대조하며, 단문 규칙 평가는 `rawEmr`를 우선합니다. 증상 묶기 적용 시 사용자 잠금 문항을 보존하고, Step C 부분 체크리스트의 빈 자리표시가 기존 문항을 덮지 않게 했습니다(`src/domain/verification/numericGuard.ts`, `src/workspace/ai/longEmrPipeline.ts`, `src/workspace/ai/reviewAiCall.ts`, `src/domain/adrUpdate.ts`, `src/workspace/ai/longEmrPipelineSupport.ts`).
-  - 독립 블루·레드팀 50개 규칙 재검토와 합성 재현은 `docs/development-wiki/clinical-hardcode-audit.md` 10절에 기록했습니다. 새 비공개 합성 EMR 18입력에 대한 순수 LLM·현행·후보 비교는 코드·기준 동결 뒤 별도 실행 역할로 수행합니다.
+  - 독립 블루·레드팀 50개 규칙 재검토와 합성 재현은 `docs/development-wiki/clinical-hardcode-audit.md` 10절에 기록했습니다. 새 비공개 합성 EMR 18입력 비교(순수 LLM·현행 `0318336`·후보 `9a8bbe5`, 독립 실행·익명 채점)에서 후보는 누락 22→11·불필요 질문 49→21로 줄었으나 무수정 임상 수용 3/18→1/18·잘못된 귀속 3→8·재입력 29→40이 악화되어 사전 등록 채택 기준을 충족하지 못했습니다. 후보 전체 채택은 보류하고, 결정론 회귀 테스트로 확인된 개별 결함 수정만 PR에 유지합니다. 합성 표본·모델 채점·UI 자동 측정의 한계는 감사 문서 10.3절과 PR 본문에 기록했습니다.
 
 ## [0.1.36] - 2026-12-18
 
