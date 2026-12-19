@@ -183,12 +183,13 @@ function normalizeEvidenceSpans(value: unknown): Array<Record<string, unknown>> 
       : typeof item.span_id === 'string' && item.span_id.trim()
         ? item.span_id.trim()
         : '';
-    if (!spanId) continue;
-    const ref: Record<string, unknown> = { spanId };
-    if (typeof item.quote === 'string') ref.quote = item.quote;
-    if (typeof item.pool === 'string') ref.pool = item.pool;
-    if (typeof item.start === 'number') ref.start = item.start;
-    if (typeof item.end === 'number') ref.end = item.end;
+    const quote = typeof item.quote === 'string' ? item.quote.trim() : '';
+    if (!spanId && !quote) continue;
+    const ref: Record<string, unknown> = spanId ? { spanId } : {};
+    if (quote) ref.quote = quote;
+    if (spanId && typeof item.pool === 'string') ref.pool = item.pool;
+    if (spanId && typeof item.start === 'number') ref.start = item.start;
+    if (spanId && typeof item.end === 'number') ref.end = item.end;
     out.push(ref);
   }
   return out.length > 0 ? out : null;

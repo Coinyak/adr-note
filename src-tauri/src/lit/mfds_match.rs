@@ -56,6 +56,15 @@ fn collapse_whitespace(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// 식약처 허가사항 XML은 본문을 `<![CDATA[...]]>`로 감싼다. CDATA 안의 글자를
+/// 태그 제거 과정이 함께 지우지 않도록 먼저 껍데기만 벗겨 낸다.
+fn strip_markup(input: &str, re_tags: &Regex) -> String {
+    static CDATA_RE: OnceLock<Regex> = OnceLock::new();
+    let cdata = CDATA_RE.get_or_init(|| Regex::new(r"(?s)<!\[CDATA\[(.*?)\]\]>").unwrap());
+    let unwrapped = cdata.replace_all(input, "$1");
+    re_tags.replace_all(&unwrapped, " ").into_owned()
+}
+
 pub fn slice_adverse_reactions_from_doc(xml_or_html: &str, max_chars: usize) -> Option<String> {
     let re_article = Regex::new(r"(?is)<ARTICLE[^>]*title=['\x22][^'\x22]*이상반응[^'\x22]*['\x22][^>]*>(.*?)</ARTICLE>").unwrap();
     let raw_section = if let Some(caps) = re_article.captures(xml_or_html) {
@@ -70,7 +79,7 @@ pub fn slice_adverse_reactions_from_doc(xml_or_html: &str, max_chars: usize) -> 
     };
 
     let re_tags = Regex::new(r"<[^>]+>").unwrap();
-    let plain = re_tags.replace_all(&raw_section, " ");
+    let plain = strip_markup(&raw_section, &re_tags);
     let decoded = decode_html_entities(&plain);
     let normalized = collapse_whitespace(&decoded);
     if normalized.is_empty() {
@@ -280,7 +289,7 @@ fn extract_mfds_item_snippet(item: &serde_json::Value, re_tags: &Regex) -> Optio
         }
     }
     if let Some(se) = item["seQesitm"].as_str().or_else(|| item["SE_QESITM"].as_str()) {
-        let plain = re_tags.replace_all(se, " ");
+        let plain = strip_markup(se, re_tags);
         let normalized = collapse_whitespace(&decode_html_entities(&plain));
         if !normalized.is_empty() {
             return Some(normalized.chars().take(500).collect());
@@ -421,6 +430,21 @@ mod tests {
         let (snippet, label) = parse_data_go_kr_adverse_for(&json, "합성약정 500mg").unwrap();
         assert_eq!(snippet, "발진 및 두드러기 <경고>");
         assert_eq!(label.as_deref(), Some("합성약정 500mg (합성제약)"));
+    }
+
+    #[test]
+    fn extracts_adverse_reactions_from_cdata_xml_sections() {
+        let json = serde_json::json!({
+            "body": { "items": [{
+                "ITEM_NAME": "합성약정&nbsp;5밀리그램(합성성분)",
+                "ENTP_NAME": "합성제약",
+                "NB_DOC_DATA": "<DOC title=\"사용상의주의사항\"><ARTICLE title=\"이상반응\"><PARAGRAPH><![CDATA[발진, 가려움이 나타날 수 있다.]]></PARAGRAPH><PARAGRAPH><![CDATA[드물게 과민반응]]></PARAGRAPH></ARTICLE></DOC>"
+            }]}
+        });
+        let (snippet, label) = parse_data_go_kr_adverse_for(&json, "합성약정5밀리그램").unwrap();
+        assert!(snippet.contains("발진, 가려움이 나타날 수 있다."));
+        assert!(snippet.contains("드물게 과민반응"));
+        assert_eq!(label.as_deref(), Some("합성약정 5밀리그램(합성성분) (합성제약)"));
     }
 
     #[test]

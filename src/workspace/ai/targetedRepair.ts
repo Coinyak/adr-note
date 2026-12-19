@@ -27,7 +27,7 @@ export function buildTargetedRepairPrompt(input: TargetedRepairInput): string {
     `[위반 항목 — ${input.stage} 단계]`,
     ...violations,
     ...(input.spans?.length
-      ? ['[원문 스팬 — 인용은 반드시 이 스팬에서만]', formatSpanBlock(input.spans, input.annotations ?? [])]
+      ? ['[원문 스팬 — 인용은 반드시 이 스팬에서만]', formatSpanBlock(input.spans, input.annotations ?? [], Infinity)]
       : []),
     `[수리 대상 JSON]\n${JSON.stringify({
       adrRows: input.rows.adrRows,

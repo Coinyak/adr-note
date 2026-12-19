@@ -1,7 +1,7 @@
 import { applyScopedAnswers } from './clarificationApply';
 
 import { evaluateCausalitySafe } from '../services/tauri/clinical';
-import type { AdrCase, CausalityChecklistItem, PairEval, PolicyMode } from '../types/adr';
+import type { AdrCase, AdrRow, CausalityChecklistItem, PairEval, PolicyMode } from '../types/adr';
 import { isPlaceholderText } from '../utils/casePlaceholder';
 import { assessAiCausalityUpgrade } from '../utils/clinicalInvariants';
 import {
@@ -83,20 +83,148 @@ export function pairKey(term: string, drug: string): string {
   return `${normalizePairPart(term)}::${normalizePairPart(drug)}`;
 }
 
+type PairEpisodeLike = Pick<
+  PairEval,
+  'term' | 'drug' | 'outcome' | 'sae' | 'adrStartDate' | 'adrEndDate' | 'adrTimeNote'
+>;
+
+function pairEpisodeKey(pair: PairEpisodeLike): string {
+  return [
+    pairKey(pair.term, pair.drug),
+    normalizePairPart(pair.outcome || ''),
+    normalizePairPart(pair.sae || ''),
+    normalizePairPart(pair.adrStartDate || ''),
+    normalizePairPart(pair.adrEndDate || ''),
+    normalizePairPart(pair.adrTimeNote || ''),
+  ].join('|');
+}
+
+function episodeFieldsOfRow(row: Pick<AdrRow, 'startDate' | 'endDate' | 'timeNote'>): Pick<PairEval, 'adrStartDate' | 'adrEndDate' | 'adrTimeNote'> {
+  return {
+    ...(row.startDate?.trim() ? { adrStartDate: row.startDate.trim() } : {}),
+    ...(row.endDate?.trim() ? { adrEndDate: row.endDate.trim() } : {}),
+    ...(row.timeNote?.trim() ? { adrTimeNote: row.timeNote.trim() } : {}),
+  };
+}
+
 /**
  * 같은 (의심약, 이상반응) 쌍이 교차곱이나 중복 AI 응답으로 여러 번 생기면
  * 표·검토의견이 같은 사건을 여러 건으로 오인하므로 하나만 남긴다.
+ * 다만 같은 약·증상이 다른 날짜·결과로 반복된 회차는 서로 다른 평가이므로 보존한다.
  */
 export function dedupePairEvals(pairs: PairEval[]): PairEval[] {
   const seen = new Set<string>();
   const out: PairEval[] = [];
   for (const pair of pairs) {
-    const key = pairKey(pair.term, pair.drug);
+    const key = pairEpisodeKey(pair);
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(pair);
   }
   return out;
+}
+
+/** 표의 이상반응 행 하나에 대응하는 쌍별 평가를 고른다. 같은 용어의 다른 회차는 날짜·결과로 구분한다. */
+export function findPairEvalForAdrRow(
+  row: Pick<AdrRow, 'term' | 'startDate' | 'endDate' | 'timeNote' | 'outcome' | 'sae'>,
+  pairEvals: readonly PairEval[],
+): PairEval | undefined {
+  const termKey = normalizePairPart(row.term);
+  if (!termKey) return undefined;
+  const candidates = pairEvals.filter((pair) => normalizePairPart(pair.term) === termKey);
+  if (candidates.length <= 1) return candidates[0];
+  const outcomeKey = normalizePairPart(row.outcome);
+  const saeKey = normalizePairPart(row.sae);
+  const dateMatches = candidates.filter((pair) => {
+    const hasEpisode = Boolean(pair.adrStartDate || pair.adrEndDate || pair.adrTimeNote);
+    if (!hasEpisode) return false;
+    return (!pair.adrStartDate || normalizePairPart(pair.adrStartDate) === normalizePairPart(row.startDate))
+      && (!pair.adrEndDate || normalizePairPart(pair.adrEndDate) === normalizePairPart(row.endDate))
+      && (!pair.adrTimeNote || normalizePairPart(pair.adrTimeNote) === normalizePairPart(row.timeNote));
+  });
+  if (dateMatches.length > 0) {
+    const exact = dateMatches.find((pair) =>
+      (!normalizePairPart(pair.outcome) || normalizePairPart(pair.outcome) === outcomeKey)
+      && (!normalizePairPart(pair.sae) || normalizePairPart(pair.sae) === saeKey));
+    if (exact) return exact;
+    if (dateMatches.length === 1) {
+      const only = dateMatches[0];
+      if (!normalizePairPart(only.outcome) || !outcomeKey || normalizePairPart(only.outcome) === outcomeKey) return only;
+    }
+  }
+  const byOutcomeSae = candidates.find((pair) =>
+    normalizePairPart(pair.outcome) === outcomeKey && normalizePairPart(pair.sae) === saeKey);
+  if (byOutcomeSae) return byOutcomeSae;
+  const byOutcome = candidates.find((pair) => normalizePairPart(pair.outcome) === outcomeKey);
+  return byOutcome ?? candidates[0];
+}
+
+/**
+ * 이전 쌍을 이상반응 행에 배정한다. 같은 용어가 여러 회차로 반복되면
+ * 회차 날짜·결과·중대성으로 먼저 구분하고, 구분 정보가 없는 명시 연결은
+ * 순서로 추측하지 않는다.
+ */
+function assignPrevPairsToRows(rows: AdrRow[], prevList: PairEval[]): PairEval[][] {
+  const assignments: PairEval[][] = rows.map(() => []);
+  const rowsByTerm = new Map<string, number[]>();
+  rows.forEach((row, index) => {
+    const key = normalizePairPart(row.term);
+    const list = rowsByTerm.get(key) ?? [];
+    list.push(index);
+    rowsByTerm.set(key, list);
+  });
+  const prevByTerm = new Map<string, PairEval[]>();
+  for (const prev of prevList) {
+    const key = normalizePairPart(prev.term);
+    const list = prevByTerm.get(key) ?? [];
+    list.push(prev);
+    prevByTerm.set(key, list);
+  }
+  for (const [termKey, rowIdxs] of rowsByTerm) {
+    const prevs = prevByTerm.get(termKey) ?? [];
+    if (prevs.length === 0) continue;
+    if (rowIdxs.length === 1) {
+      assignments[rowIdxs[0]].push(...prevs);
+      continue;
+    }
+    const remaining = new Set(prevs);
+    for (const prev of Array.from(remaining)) {
+      if (!prev.adrStartDate && !prev.adrEndDate && !prev.adrTimeNote) continue;
+      const matches = rowIdxs.filter((idx) => {
+        const row = rows[idx];
+        return (!prev.adrStartDate || normalizePairPart(row.startDate) === normalizePairPart(prev.adrStartDate))
+          && (!prev.adrEndDate || normalizePairPart(row.endDate) === normalizePairPart(prev.adrEndDate))
+          && (!prev.adrTimeNote || normalizePairPart(row.timeNote) === normalizePairPart(prev.adrTimeNote));
+      });
+      if (matches.length === 1) {
+        assignments[matches[0]].push(prev);
+        remaining.delete(prev);
+      }
+    }
+    for (const prev of Array.from(remaining)) {
+      const outcomeKey = normalizePairPart(prev.outcome || '');
+      const saeKey = normalizePairPart(prev.sae || '');
+      if (!outcomeKey && !saeKey) continue;
+      const matches = rowIdxs.filter((idx) => {
+        const row = rows[idx];
+        return (!outcomeKey || normalizePairPart(row.outcome) === outcomeKey)
+          && (!saeKey || normalizePairPart(row.sae) === saeKey);
+      });
+      if (matches.length > 0) {
+        // 같은 결과·중대성을 가진 회차가 여럿이면 어느 한쪽으로 추측하지 않고
+        // 해당하는 회차 모두에 명시 연결을 보존한다(중복 제거는 회차별).
+        for (const idx of matches) assignments[idx].push(prev);
+        remaining.delete(prev);
+      }
+    }
+    if (remaining.size > 0) {
+      const unmatchedRows = rowIdxs.filter((idx) => assignments[idx].length === 0);
+      const undiscriminated = Array.from(remaining).every((prev) => !prev.outcome && !prev.sae);
+      const targets = unmatchedRows.length > 0 ? unmatchedRows : (undiscriminated ? rowIdxs : []);
+      for (const idx of targets) assignments[idx].push(...Array.from(remaining));
+    }
+  }
+  return assignments;
 }
 
 function mergeIncomingChecklist(
@@ -124,16 +252,61 @@ export function replaceAiPairEvals(
   incomingPairs: Omit<PairEval, 'id'>[],
   previousPairs?: PairEval[],
 ): PairEval[] {
-  const previous = new Map(previousPairs?.map((pair) => [pairKey(pair.term, pair.drug), pair]));
-  const pairs = incomingPairs.map((pair, index) => {
-    const old = previous.get(pairKey(pair.term, pair.drug));
-    return {
-      ...pair,
-      id: `ai_pair_${index}_${pair.term}`,
-      korItems: mergeIncomingChecklist(pair.korItems, old?.korItems),
-      naranjoItems: mergeIncomingChecklist(pair.naranjoItems, old?.naranjoItems),
-    };
-  });
+  const previousByBase = new Map<string, PairEval[]>();
+  for (const pair of previousPairs ?? []) {
+    const key = pairKey(pair.term, pair.drug);
+    const list = previousByBase.get(key) ?? [];
+    list.push(pair);
+    previousByBase.set(key, list);
+  }
+  const usedOld = new Set<PairEval>();
+  const compatibleEpisode = (old: PairEval, pair: Omit<PairEval, 'id'>): boolean => {
+    const oldOutcome = normalizePairPart(old.outcome || '');
+    const newOutcome = normalizePairPart(pair.outcome || '');
+    if (oldOutcome && newOutcome && oldOutcome !== newOutcome) return false;
+    const oldSae = normalizePairPart(old.sae || '');
+    const newSae = normalizePairPart(pair.sae || '');
+    if (oldSae && newSae && oldSae !== newSae) return false;
+    if (pair.adrStartDate && old.adrStartDate && normalizePairPart(pair.adrStartDate) !== normalizePairPart(old.adrStartDate)) {
+      return false;
+    }
+    return true;
+  };
+  const findOldCandidates = (pair: Omit<PairEval, 'id'>): Array<PairEval | undefined> => {
+    const candidates = (previousByBase.get(pairKey(pair.term, pair.drug)) ?? [])
+      .filter((old) => !usedOld.has(old));
+    if (candidates.length === 0) return [undefined];
+    const exact = candidates.find((old) => pairEpisodeKey(old) === pairEpisodeKey(pair));
+    if (exact) return [exact];
+    const compatible = candidates.filter((old) => compatibleEpisode(old, pair));
+    if (compatible.length === 0) return [undefined];
+    if (compatible.length === 1) return [compatible[0]];
+    const episodeKeys = new Set(compatible.map((old) => [
+      old.adrStartDate || '', old.adrEndDate || '', old.adrTimeNote || '', old.outcome || '',
+    ].join('|')));
+    if (!pair.adrStartDate && episodeKeys.size > 1) {
+      // AI가 같은 약·증상의 여러 회차를 한 쌍으로 합쳐 보내도 이전 회차별 날짜·잠금을 잃지 않는다.
+      return compatible;
+    }
+    return [compatible[0]];
+  };
+  const pairs: PairEval[] = [];
+  let pairIndex = 0;
+  for (const pair of incomingPairs) {
+    for (const old of findOldCandidates(pair)) {
+      if (old) usedOld.add(old);
+      pairs.push({
+        ...pair,
+        ...(old?.adrStartDate && !pair.adrStartDate ? { adrStartDate: old.adrStartDate } : {}),
+        ...(old?.adrEndDate && !pair.adrEndDate ? { adrEndDate: old.adrEndDate } : {}),
+        ...(old?.adrTimeNote && !pair.adrTimeNote ? { adrTimeNote: old.adrTimeNote } : {}),
+        id: `ai_pair_${pairIndex}_${pair.term}`,
+        korItems: mergeIncomingChecklist(pair.korItems, old?.korItems),
+        naranjoItems: mergeIncomingChecklist(pair.naranjoItems, old?.naranjoItems),
+      });
+      pairIndex += 1;
+    }
+  }
   return dedupePairEvals(pairs);
 }
 
@@ -207,11 +380,12 @@ export async function buildPairEvalsForCase(
   const suspects = c.suspectRows.filter((s) => !isPlaceholderText(s.drug));
   const prevList = prevPairs || [];
   const singlePairCase = isSinglePairCase({ adrRows: c.adrRows, suspectRows: c.suspectRows, pairEvals: prevList });
+  const assignedPrev = assignPrevPairsToRows(rows, prevList);
   const out: PairEval[] = [];
   for (let i = 0; i < rows.length; i += 1) {
     const adr = rows[i];
     const adrKey = normalizePairPart(adr.term);
-    const termPairs = prevList.filter((p) => normalizePairPart(p.term) === adrKey);
+    const termPairs = assignedPrev[i];
     for (const candidate of termPairs.length ? termPairs : [undefined]) {
       const pairDrug = candidate?.drug ? normalizePairPart(candidate.drug) : '';
       const drugs = [...suspects, ...c.concomRows.map((row) => ({ ...row, meddraCode: '', rechallenge: '', lot: '' }))];
@@ -306,6 +480,7 @@ export async function buildPairEvalsForCase(
         ctcae: aiCtcae || computed.ctcae,
         sae: adr.sae,
         outcome: adr.outcome,
+        ...episodeFieldsOfRow(adr),
         source: acceptedAiWho || aiKorAccepted || aiNaranjoAccepted
           || (!unassessablePair && !blockedUpgrade && aiCtcae) ? 'ai' : 'rule',
         ...(blockedUpgrade && upgradeGuard?.message ? { gradeConflict: upgradeGuard.message } : {}),

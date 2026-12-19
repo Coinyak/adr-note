@@ -40,7 +40,7 @@ function rowName(row: SuspectRow | AdrRow): string {
   return (('drug' in row ? row.drug : row.term) ?? '').trim();
 }
 
-function rowKey(kind: DateRowKind, index: number, name: string): string {
+function rowKey(kind: DateRowKind | 'concom', index: number, name: string): string {
   return `${kind}:${index}:${normalized(name)}`;
 }
 
@@ -219,8 +219,58 @@ function questionTextForGap(kind: DateRowKind, field: DateField, name: string): 
   return `${name}의 ${field === 'startDate' ? '발현일' : '종료일(회복일)'}을 확인해 주세요.`;
 }
 
+function evidenceClauses(c: AdrCase): string[] {
+  const text = `${c.rawEmr || ''}\n${c.detail || ''}`.replace(/\r\n?/g, '\n').normalize('NFKC');
+  return text
+    .split(/[.!?。\n]+/)
+    .map((clause) => clause.trim())
+    .filter(Boolean);
+}
+
+const UNKNOWN_DATE_EXPRESSION_RE =
+  /기억(?:하지\s*못|나지\s*않|못\s*함|못한다|하지\s*못한다|불가)|모르(?:겠|며|고|는)?|미상|불명|확인(?:되지\s*않|할\s*수\s*없|불가|되지\s*않|이\s*필요)|알\s*수\s*없|파악(?:되지\s*않|할\s*수\s*없)|특정\s*불가|(?:기록|자료)\s*(?:이|가)?\s*(?:없|없음|없다)|(?:does\s*not|doesn't|can't|cannot)\s+remember|unknown|unclear|not\s+(?:known|documented|recorded)/i;
+
+function fieldUnknownTopicRe(kind: DateRowKind, field: DateField): RegExp {
+  if (kind === 'suspect') {
+    return field === 'endDate'
+      ? /(?:마지막|최종)\s*(?:복용|투여|투약)|(?:복용|투여|투약|중단|중지)\s*(?:일|날짜|시기|시점)|중단일|종료일|마지막\s*복용일/
+      : /(?:투여|복용|투약|처방)\s*(?:시작|개시)|시작일|처방일/;
+  }
+  return field === 'endDate'
+    ? /(?:회복|호전|소실|종료|지속)\s*(?:일|날짜|시기|시점)|종료일|회복일/
+    : /(?:발현|발생)\s*(?:일|날짜|시기|시점)|발현일/;
+}
+
+/**
+ * 원문이 해당 날짜를 알 수 없거나 기억하지 못한다고 명시하면 사용자 질문을 만들지 않는다.
+ * 공란 감사(warnings/KAERS)와 사용자 확인 상태는 그대로 둔다.
+ */
+function recordDateUnavailable(c: AdrCase, kind: DateRowKind, field: DateField, name: string): boolean {
+  const target = name.normalize('NFKC').trim().toLowerCase();
+  if (!target) return false;
+  const otherNames = [...c.suspectRows.map((row) => row.drug), ...c.adrRows.map((row) => row.term)]
+    .map((value) => value.normalize('NFKC').trim().toLowerCase())
+    .filter((value) => value && value !== target);
+  const topicRe = fieldUnknownTopicRe(kind, field);
+  return evidenceClauses(c).some((clause) => {
+    const lower = clause.toLowerCase();
+    if (!UNKNOWN_DATE_EXPRESSION_RE.test(clause)) return false;
+    const mentionsTarget = lower.includes(target);
+    const mentionsOther = otherNames.some((other) => lower.includes(other));
+    if (mentionsOther && !mentionsTarget) return false;
+    if (!topicRe.test(clause)) return false;
+    if (mentionsTarget) return true;
+    // 대상 약물명이 없는 일반 서술("마지막 복용일은 기억하지 못한다")은 모든 미상 행에 적용한다.
+    return !mentionsOther;
+  });
+}
+
 export function deriveDateGapQuestions(c: AdrCase, todayIso: string = getTodayIsoLocal()): EditQuestionItem[] {
-  return collectDateIssues(c, todayIso).map((issue): EditQuestionItem => {
+  return collectDateIssues(c, todayIso).filter((issue) => {
+    if (issue.kind !== 'gap') return true;
+    const row = issue.rowKind === 'suspect' ? c.suspectRows[issue.index] : c.adrRows[issue.index];
+    return !recordDateUnavailable(c, issue.rowKind, issue.field, rowName(row));
+  }).map((issue): EditQuestionItem => {
     if (issue.kind === 'gap') {
       const row = issue.rowKind === 'suspect' ? c.suspectRows[issue.index] : c.adrRows[issue.index];
       const name = rowName(row);
@@ -306,7 +356,7 @@ export function deriveDateGapQuestions(c: AdrCase, todayIso: string = getTodayIs
       const suspectName = drugRow.drug.trim();
       const adrName = adr.term.trim();
       const drugLabel = isConcom ? '병용약' : '의심약';
-      const drugKey = rowKey(isConcom ? 'suspect' : 'suspect', issue.suspectIndex, suspectName);
+      const drugKey = rowKey(isConcom ? 'concom' : 'suspect', issue.suspectIndex, suspectName);
       return {
         id: '',
         question: `${drugLabel} ${suspectName}의 ${isConcom ? '투여' : '투여'} 시작일(${issue.suspectStart})이 이상반응 ${adrName}의 발현일(${issue.adrStart})보다 늦습니다. 원문 기록을 확인해 주세요.`,

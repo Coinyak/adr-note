@@ -501,6 +501,8 @@ export interface PairEval {
   ctcae: string;
   sae: string;
   outcome: string;
+  /** 같은 이상반응명 반복 회차 구분 */
+  adrStartDate?: string; adrEndDate?: string; adrTimeNote?: string;
   source?: 'ai' | 'rule';
   /** AI 상향 등급을 규칙 근거와 맞지 않아 보수적으로 유지했을 때의 안내. */
   gradeConflict?: string;

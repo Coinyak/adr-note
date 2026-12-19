@@ -4,6 +4,7 @@ import { KAERS_OUTCOMES, KAERS_SAE_OPTS } from '../../constants/kaers';
 import { formatDateInputValue, formatMeddraKoCode } from '../../utils/ruleEngine';
 import { isEndBeforeStart, isPlaceholderText, isValidDrugDate, isYearlessPartialDate } from '../../domain/adrUpdate';
 import { shortNaranjoScore, shortWhoLabel } from '../../domain/evalChecklist';
+import { findPairEvalForAdrRow } from '../../workspace/pairEvaluation';
 import { PairChecklistLists, PairEvalGrid } from '../PairEvalDetail';
 import { WrappedCellInput, WrappedCellSelect } from './A4Inputs';
 import { SpanEvidenceChip } from '../emr/SpanEvidenceChip';
@@ -62,7 +63,7 @@ export const A4AdrTable: React.FC<A4AdrTableProps> = ({ curCase, onUpdateCase, p
                     const endInvalid = r.endDate.trim().length > 0 && !isValidDrugDate(r.endDate) && !endPartial;
                     const rangeInvalid = isEndBeforeStart(r.startDate, r.endDate);
                     const rowPairEval = !isPlaceholderText(r.term)
-                      ? pairEvals.find((pe) => pe.term.trim() === r.term.trim())
+                      ? findPairEvalForAdrRow(r, pairEvals)
                       : undefined;
                     const rowEvalOpen = expandedAdrEval === i && rowPairEval;
                     return (

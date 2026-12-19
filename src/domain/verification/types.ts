@@ -37,6 +37,10 @@ export interface SpanLike {
   charEnd?: number;
   char_start?: number;
   char_end?: number;
+  sectionKind?: string;
+  section_kind?: string;
+  docType?: string;
+  doc_type?: string;
 }
 
 export interface AnnotationLike {

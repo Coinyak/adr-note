@@ -33,7 +33,7 @@ export function verifyParity(input: ParityInput): ParityResult {
   if (opinion.trim()) {
     const anySerious = adrs.some((row) => {
       const sae = String(row.sae ?? '').trim();
-      return Boolean(sae) && sae !== '비중대';
+      return Boolean(sae) && !/^비중대/.test(sae);
     });
     if (!anySerious && /\[\s*중대한\s*이상사례\s*\]/.test(opinion)) {
       violations.push({

@@ -166,8 +166,8 @@ export function deriveSaeStatus(
   if (seriousEvidence) return 'serious';
   if (rows.length === 0) return 'unconfirmed';
   const values = rows.map(row => (row.sae ?? '').trim());
-  if (values.some(value => value && value !== '비중대' && /중대|사망|생명|장애|기형|입원/.test(value))) return 'serious';
-  if (values.every(value => value === '비중대')) return 'non-serious';
+  if (values.some(value => value && !/^비중대/.test(value) && /중대|사망|생명|장애|기형|입원/.test(value))) return 'serious';
+  if (values.every(value => /^비중대/.test(value))) return 'non-serious';
   return 'unconfirmed';
 }
 

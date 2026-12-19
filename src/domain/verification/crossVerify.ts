@@ -63,6 +63,7 @@ export function runCrossVerification(input: CrossVerificationInput): CrossVerifi
     concomRows,
     spans: input.spans,
     annotations: input.annotations,
+    sourceText: rawText,
   });
   const v2 = verifyFullTemporalGuard({ adrRows, suspectRows, concomRows, rawText });
   const v3 = verifyNumericFormulationGuard({
