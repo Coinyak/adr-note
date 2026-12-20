@@ -141,11 +141,6 @@ export function buildWritingExtractWithSource(
   return null;
 }
 
-/** `emr_extract` 설정이면 원문에서 결정론적 발췌본을 만든다. 해당 없으면 null. */
-export function buildWritingExtract(body: string, snapshot: AdrCase, settings: WritingSettings): string | null {
-  return buildWritingExtractWithSource(body, snapshot, settings)?.text ?? null;
-}
-
 export function applyA4WritingDraft(current: AdrCase, text: string): AdrCase {
   // 직접 붙여넣은 본문에 AI 초안을 적용할 때 이전 본문을 불변 원문(rawEmr)으로
   // 보존하지 않으면 요약본이 원문을 덮어써 되돌릴 수 없게 된다.

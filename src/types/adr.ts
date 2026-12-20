@@ -1,5 +1,16 @@
-import type { ExtractionPolicySettings } from './governance';
 import type { EmrIndexStats, EmrSpanEvidenceRef, EmrSpanSearchHit } from './emrIndex';
+import type {
+  ClarificationFact,
+  EditQuestionItem,
+  EvalSummary,
+  QuestionsStatus,
+  StructuredProposal,
+} from './evaluation';
+import type { WritingFormat } from './settings';
+
+export * from './llm';
+export * from './evaluation';
+export * from './settings';
 
 export type WorkflowStep = 1 | 2 | 3;
 export type DeskTheme = 'clean' | 'warm' | 'sage';
@@ -12,12 +23,9 @@ export interface UiSettings {
   aiAuraIntensity: AiAuraIntensity;
   originTransition: OriginTransitionStyle;
 }
-export type PolicyMode = 'clinical' | 'strict';
-export type StoredPolicyMode = PolicyMode | 'academic';
 export type ChatScope = 'ask' | 'write' | 'edit' | 'review';
 
 export type DocFont = 'gothic' | 'myeongjo' | 'nanum' | 'mono';
-export type ReasoningEffort = 'auto' | 'low' | 'medium' | 'high';
 
 export type ChatChoiceId = 'summary' | 'draft' | 'adopt_emr_edit' | 'adopt_emr_write' | 'custom';
 
@@ -214,87 +222,6 @@ export interface DocStyle {
   align: 'left' | 'justify';
 }
 
-export type ProviderKind =
-  | 'auto'
-  | 'codexCli'
-  | 'claudeCli'
-  | 'antigravityCli'
-  | 'geminiCli'
-  | 'ollamaLocal'
-  | 'ollamaCloud'
-  | 'openAiApi'
-  | 'anthropicApi'
-  | 'geminiApi'
-  | 'openRouterApi'
-  | 'customOpenAi';
-
-/** Native multi-turn history sent to API/Ollama providers and serialized for CLIs. */
-export interface LlmChatTurn {
-  role: 'user' | 'assistant';
-  content: string;
-}
-
-export interface LlmConfig {
-  provider: ProviderKind;
-  model: string;
-  ollamaLocalUrl: string;
-  ollamaCloudUrl: string;
-  customBaseUrl: string;
-  maskPhiForCloud: boolean;
-  confirmPhiBeforeSend?: boolean;
-  enabledProviders?: string[];
-  visibleModels?: Record<string, string[]>;
-  /** 사용자가 직접 입력해 추가한 모델. 서버 목록이 오래됐거나 비공개 배포여도 유지한다. */
-  customModels?: Record<string, string[]>;
-  visibleModelModes?: Record<string, 'auto' | 'manual'>;
-  fallbackOrder?: string[];
-  reasoningEffort?: ReasoningEffort;
-}
-
-export type PhiMaskCategory =
-  | 'patient'
-  | 'reporter'
-  | 'rrn'
-  | 'reg'
-  | 'dob'
-  | 'phone'
-  | 'email'
-  | 'address'
-  | 'custom';
-
-/** A value the case already knows is an identifier, as opposed to a manual extra word. */
-export type StructuredPhiCategory = 'reg' | 'dob' | 'phone' | 'address' | 'reporter';
-
-export interface StructuredPhiTerm {
-  category: StructuredPhiCategory;
-  value: string;
-}
-
-export interface PhiMaskItem {
-  token: string;
-  category: PhiMaskCategory | string;
-  label: string;
-  original: string;
-  count: number;
-}
-
-export interface PhiMaskResult {
-  maskedText: string;
-  tokens: Record<string, string>;
-  items: PhiMaskItem[];
-}
-
-export interface ProviderStatus {
-  id: string;
-  label: string;
-  category: string;
-  installed?: boolean;
-  authenticated?: boolean;
-  available: boolean;
-  detail: string;
-  models: string[];
-}
-
 export interface MetaField {
   k: string;
   v: string;
@@ -364,168 +291,6 @@ export interface FixSuggestion {
   dictAdded: boolean;
   appliedTo: string | null;
   offset?: number;
-}
-
-export type ClarificationStatus = 'open' | 'answered' | 'unknown' | 'deferred' | 'not_applicable' | 'reopened';
-export type QuestionsStatus = 'omitted' | 'explicit_empty' | 'present' | 'partial' | 'invalid' | 'local_only';
-export type ClarificationValue =
-  | { kind: 'drug_action'; value: 'continued' | 'stopped' | 'reduced' }
-  | { kind: 'dechallenge' | 'rechallenge'; value: 'yes' | 'no' }
-  | { kind: 'alternative_cause'; value: 'disease' | 'other_drug' | 'procedure' | 'other' | 'none' };
-export interface ClarificationPreview {
-  target: 'detail' | 'opinion' | 'suspect' | 'concom' | 'adr' | 'patient';
-  field: string;
-  before: string;
-  after: string;
-  rowKey?: string;
-}
-export interface ClarificationFact {
-  slot: string;
-  value: string;
-  source: 'recorded' | 'inferred' | 'user';
-  evidence?: string;
-  drug?: string;
-  adr?: string;
-  tags?: string[];
-}
-export interface EditQuestionOption {
-  label: string;
-  value: string;
-  replaceOrig?: string;
-  structuredValue?: ClarificationValue;
-  preview?: ClarificationPreview;
-  target?: 'suspect' | 'concom' | 'adr' | 'patient' | 'detail';
-  resolution?: 'unknown' | 'not_applicable';
-  focusTargetAriaLabel?: string;
-}
-
-export interface EditQuestionItem {
-  id: string;
-  question: string;
-  reason?: string;
-  options: EditQuestionOption[];
-  selectedOption?: string;
-  selectedOptions?: string[];
-  allowMultiple?: boolean;
-  resolved?: boolean;
-  status?: ClarificationStatus;
-  slot?: string;
-  purpose?: string;
-  impact?: string;
-  supplemental?: boolean;
-  answerValue?: ClarificationValue;
-  targetDrug?: string;
-  targetAdr?: string;
-  evidenceQuote?: string;
-  whyItMatters?: string;
-  answerSource?: 'chart' | 'patient' | 'clinician' | 'evaluator' | 'user';
-  supplementalQuote?: string;
-  clinicalTags?: string[];
-  key?: string;
-  derived?: boolean;
-  targetRowKind?: 'suspect' | 'adr' | 'concom';
-  targetRowKey?: string;
-  dateField?: 'startDate' | 'endDate';
-}
-
-export interface StructuredProposal {
-  id: string;
-  kind: 'title' | 'detail' | 'patient' | 'adr' | 'suspect' | 'concom' | 'causality' | 'opinion' | 'split' | 'symptomGroup';
-  label: string;
-  summary: string;
-  payload: Record<string, unknown>;
-  applied: boolean;
-  rejected?: boolean;
-  warning?: string;
-}
-
-export interface ConditionShift {
-  term: string;
-  tip: string;
-  result: string;
-}
-
-export interface DoubtItem {
-  id: string;
-  text: string;
-  resolved: boolean;
-}
-
-export type EvalCheckState = 'ok' | 'no' | 'na';
-
-export type EvalTab = 'who' | 'kor' | 'naranjo' | 'ctcae';
-
-export interface WhoCheckItem {
-  state: EvalCheckState;
-  note: string;
-}
-
-export interface CausalityChecklistItem {
-  label: string;
-  state: EvalCheckState;
-  score: number;
-  note: string;
-  locked?: boolean;
-  okScore?: number;
-  noScore?: number;
-}
-
-/** 재평가에서 다시 계산하지 않고 보존할 수동 수정(잠금) 문항. */
-export interface ExistingLockedItems {
-  korItems?: CausalityChecklistItem[];
-  naranjoItems?: CausalityChecklistItem[];
-}
-
-export interface CtcaeGradeCheck {
-  grade: number;
-  label: string;
-  definition: string;
-  state: EvalCheckState;
-  note: string;
-}
-
-export interface SaeCriterionCheck {
-  label: string;
-  state: EvalCheckState;
-  note: string;
-}
-
-export interface PairEval {
-  id: string;
-  /** adrRows의 이상반응명과 같은 문자열로 연결된다. */
-  term: string;
-  drug: string;
-  who: string;
-  kor: string;
-  naranjo: string;
-  ctcae: string;
-  sae: string;
-  outcome: string;
-  source?: 'ai' | 'rule';
-  /** AI 상향 등급을 규칙 근거와 맞지 않아 보수적으로 유지했을 때의 안내. */
-  gradeConflict?: string;
-  korItems?: CausalityChecklistItem[];
-  naranjoItems?: CausalityChecklistItem[];
-}
-
-export interface EvalSummary {
-  who: string;
-  kor: string;
-  naranjo: string;
-  ctcae: string;
-  ctcaeReason?: string;
-  ctcaeSource?: 'ai' | 'auto' | 'manual';
-  conditions: ConditionShift[];
-  kaersBox: string;
-  emrBox: string;
-  doubts: DoubtItem[];
-  /** 이상반응 행(또는 의심약-이상반응 쌍)별 등급. 여러 건을 한 값으로 덮지 않기 위해 쓴다. */
-  pairEvals?: PairEval[];
-  whoChecks?: Record<string, WhoCheckItem[]>;
-  korItems?: CausalityChecklistItem[];
-  naranjoItems?: CausalityChecklistItem[];
-  ctcaeGrades?: CtcaeGradeCheck[];
-  saeItems?: SaeCriterionCheck[];
 }
 
 export interface LiteratureItem {
@@ -702,94 +467,4 @@ export interface AdrCase {
   aiCausalityNote?: string;
   checkpoints?: CaseCheckpoint[];
   evaluationHistory?: EvaluationHistoryEntry[];
-}
-
-export interface CustomRule {
-  id: string;
-  text: string;
-  enabled: boolean;
-}
-
-export type StyleRuleScope = 'case' | 'profile' | 'global';
-
-export interface EvaluationProfile {
-  id: string;
-  name: string;
-  criteria?: string;
-  styleRules?: string[];
-  policy: PolicyMode;
-  evalTools: ReportConfig['evalTools'];
-  opinionParts: ReportConfig['opinionParts'];
-  ending: ReportConfig['ending'];
-}
-
-export type WritingFormat = 'timeline' | 'prose' | 'emr_extract' | 'custom';
-
-export interface WritingSettings extends ExtractionPolicySettings {
-  format: WritingFormat;
-  length: 'short' | 'standard' | 'detailed';
-  instructions: string;
-  /** `emr_extract`에서 여러 외래 기록을 합칠지, 노이즈를 지울지, 검사 표와 정규 오더를 붙일지 정한다. */
-  emrExtract?: {
-    mergeVisits: boolean;
-    removeNoise: boolean;
-    preserveLabTables: boolean;
-    attachOrders: boolean;
-  };
-}
-
-export interface ReportConfig {
-  sections: {
-    patient: boolean;
-    adr: boolean;
-    detail: boolean;
-    opinion: boolean;
-    suspect: boolean;
-    concom: boolean;
-    refs: boolean;
-  };
-  showRegNo: boolean;
-  detailStyle: 'timeline' | 'prose';
-  evalTools: {
-    who: boolean;
-    kor: boolean;
-    naranjo: boolean;
-    ctcae: boolean;
-  };
-  opinionParts: {
-    clinical: boolean;
-    concomDiff: boolean;
-    literature: boolean;
-    causality: boolean;
-    severity: boolean;
-    rechallenge: boolean;
-  };
-  ending: 'concise' | 'polite';
-  customRules: CustomRule[];
-  evaluationProfiles: EvaluationProfile[];
-  activeEvaluationProfileId?: string | null;
-  activeEvaluationCriteria?: string;
-  activeEvaluationProfileName?: string;
-  activeEvaluationStyleRules?: string[];
-}
-
-export interface KopsWarning {
-  orig: string;
-  safe: string;
-  reason: string;
-}
-
-export interface PathBCase {
-  id: string;
-  title: string;
-  emr: string;
-  detail: string;
-  evalText: string;
-}
-
-export interface UserRefItem {
-  id: string;
-  name: string;
-  role: string;
-  summary: string;
 }
