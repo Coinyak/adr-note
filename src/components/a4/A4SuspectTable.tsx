@@ -179,7 +179,7 @@ export const A4SuspectTable: React.FC<A4SuspectTableProps> = ({ curCase, onUpdat
                           value={isPlaceholderText(r.indication) ? '' : r.indication}
                           onChange={(e) => {
                             const v = e.target.value;
-                            onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.map((x, idx) => (idx === i ? { ...x, indication: v } : x)) }));
+                            onUpdateCase((p) => ({ ...p, suspectRows: p.suspectRows.map((x, idx) => (idx === i ? { ...x, indication: v, ...(v.trim() !== x.indication.trim() ? { meddraCode: '' } : {}) } : x)) }));
                           }}
                         />
                         {r.meddraCode && (

@@ -8,6 +8,7 @@ import type {
 } from '../../types/adr';
 import { safeMedicalSourceUrl } from '../../utils/medicalSources';
 import { ChatMarkdown } from '../ChatMarkdown';
+import { MeddraChatResult } from '../meddra/MeddraChatResult';
 import { EmrRepullHitList } from '../emr/EmrRepullHitList';
 import { editableMessageContent } from './editableMessage';
 
@@ -151,7 +152,7 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
                   </div>
                 )}
                 {m.sender === 'ai' ? (
-                  <ChatMarkdown text={m.text} />
+                  m.meddraTable ? <MeddraChatResult table={m.meddraTable} /> : <ChatMarkdown text={m.text} />
                 ) : (
                   <>
                     <div className="msg-user-text">{shownUserText}</div>

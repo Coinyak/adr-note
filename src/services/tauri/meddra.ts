@@ -1,5 +1,9 @@
 import { isTauriEnv, tauriInvoke } from './core';
 
+export function isMeddraBackendAvailable(): boolean {
+  return isTauriEnv();
+}
+
 export interface MeddraSearchHit {
   code: string;
   term: string;

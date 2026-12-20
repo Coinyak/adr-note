@@ -825,7 +825,7 @@ export function applyStructuredProposal(prev: AdrCase, proposal: StructuredPropo
       const term = (row.term || '').trim();
       const label = (row.meddraLabel || '').trim() || term;
       if (!code || !label || tags.some((tag) => tag.code === code)) continue;
-      tags.unshift({ ko: label, en: label, code });
+      tags.unshift({ ko: label, en: label, code, source: 'auto' });
       tagsChanged = true;
     }
     next.adrRows = rawRows.map(({ meddraLabel: _meddraLabel, ...row }) => row);
