@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="description" content="ADR Note v0.1.36 약물이상반응(ADR) 임상 알고리즘·가드레일·검증기·개인정보 보호 반응형 아키텍처 모식도" />
+  <meta name="description" content="ADR Note v0.1.36의 약물이상반응 보고서 작성과 검증 절차를 설명합니다. 개발 중인 사건별 근거 검증, 확인 질문, MedDRA 개선은 별도로 표시합니다." />
   <title>ADR Note 알고리즘 구조 · v0.1.36</title>
   <link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
   <style>
@@ -339,6 +339,55 @@
     .swatch-claude { background: var(--claude-soft); border-color: var(--claude); }
     .swatch-crimson { background: var(--crimson-soft); border-color: var(--crimson); }
     .swatch-neutral { background: var(--well); border-color: var(--border-strong); }
+
+    .source-link {
+      color: var(--teal);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      text-decoration-color: var(--teal-border);
+    }
+
+    .source-link:hover, .source-link:focus-visible { text-decoration-color: currentColor; }
+    .doc-meta a[href="#development"] { color: var(--claude); font-weight: 600; }
+
+    .dev-path {
+      list-style: none;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 24px;
+      margin: 0;
+      padding: 0;
+    }
+
+    .dev-path li {
+      position: relative;
+      border-top: 3px solid var(--teal);
+      word-break: keep-all;
+      overflow-wrap: anywhere;
+    }
+
+    .dev-path .ai-step { border-color: var(--claude); }
+    .dev-path .human-step { border-color: var(--border-strong); }
+    .dev-path li + li::before {
+      content: "";
+      position: absolute;
+      top: calc(50% - 4px);
+      left: -17px;
+      width: 8px;
+      height: 8px;
+      border: solid var(--muted);
+      border-width: 1.5px 1.5px 0 0;
+      transform: rotate(45deg);
+    }
+
+    @media screen and (max-width: 839px) {
+      .dev-path { grid-template-columns: 1fr; }
+      .dev-path li + li::before {
+        top: -20px;
+        left: calc(50% - 4px);
+        transform: rotate(135deg);
+      }
+    }
 
     /* Sections */
     .section {
@@ -892,7 +941,8 @@
       .figure-card svg.fig-mobile { display: none !important; }
       body { font-size: 12px; }
       .container { max-width: 100%; padding: 0; gap: 22px; }
-      .figure-card, .inspector, .v-card, .sub-card { break-inside: avoid; }
+      .figure-card, .inspector, .v-card, .sub-card, .section-head, #development { break-inside: avoid; }
+      .section-head { break-after: avoid; }
     }
   </style>
 </head>
@@ -918,6 +968,7 @@
         <a class="nav-link" href="#sec3">03 검증기 V1–V6</a>
         <a class="nav-link" href="#sec4">04 문헌 · 인과성</a>
         <a class="nav-link" href="#sec5">05 보안 · 격리</a>
+        <a class="nav-link" href="#development">개발 중인 변경</a>
       </nav>
     </div>
   </header>
@@ -926,11 +977,12 @@
     <section class="doc-header">
       <h1>약물이상반응(ADR) 보고 지원 시스템<br />추론 · 검증 분리 아키텍처</h1>
       <p class="doc-lead">
-        ADR Note는 AI의 임상 문맥 추론과 <strong>0-LLM 결정론 규칙·검증 엔진</strong>을 분리해 동작합니다.
-        데스크톱에서는 전체 병렬·분기 구조를 와이드 모식도로, 모바일에서는 화면 잘림 없는 세로 모식도로 자동 전환됩니다.
+        AI가 진료 기록에서 의심약과 이상반응을 찾아 보고서 초안을 작성합니다.
+        앱은 원문과 평가 규칙을 대조하고, 의료진은 근거와 확인 질문을 검토해 최종 보고 내용을 결정합니다.
       </p>
       <div class="doc-meta">
-        <span><strong>기준 버전</strong> v0.1.36 (<code>7aba071</code>)</span>
+        <span><strong>본문 기준</strong> v0.1.36 · <a class="source-link" href="https://github.com/Coinyak/adr-note/tree/fd9bb6a5abe76273a27e2e55df76394589f4a7d2">main <code>fd9bb6a</code></a></span>
+        <a class="source-link" href="#development">개발 중인 변경 보기 ↓</a>
         <span><strong>구성</strong> 로컬 Rust + TypeScript</span>
         <span><strong>대상</strong> 의료진 · 약물감시 담당자</span>
         <span><strong>예시</strong> 합성·비식별 데이터 전용</span>
@@ -1039,11 +1091,11 @@
 
           <line x1="218" y1="284" x2="244" y2="284" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#d1-ink)" />
 
-          <g class="svg-node" data-node="n5" tabindex="0" role="button" aria-label="05 AI 추론 및 쌍별 이중 인과성 판정">
+          <g class="svg-node" data-node="n5" tabindex="0" role="button" aria-label="05 AI 추론과 약물·이상반응 쌍별 인과성 평가">
             <rect class="node-shape" x="248" y="240" width="210" height="88" rx="9" fill="var(--claude-soft)" stroke="var(--claude)" stroke-width="1.5" />
             <text x="262" y="263" fill="var(--claude)" font-size="12" font-weight="700">05 · AI 추론 + 결정론 배점</text>
             <text x="262" y="286" fill="var(--ink)" font-size="13.5" font-weight="700">쌍별 인과성 · CTCAE v6.0</text>
-            <text x="262" y="307" fill="var(--ink-2)" font-size="12">locked 보존 · 3계층 교정</text>
+            <text x="262" y="307" fill="var(--ink-2)" font-size="12">규칙값 대조 · 잠금 보존</text>
           </g>
 
           <line x1="458" y1="284" x2="482" y2="284" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#d1-ink)" />
@@ -1176,7 +1228,7 @@
             <rect class="node-shape" x="88" y="600" width="304" height="68" rx="8" fill="var(--claude-soft)" stroke="var(--claude)" stroke-width="1.5" />
             <text x="102" y="622" fill="var(--claude)" font-size="12" font-weight="700">05 · AI 추론 + 결정론 배점</text>
             <text x="102" y="642" fill="var(--ink)" font-size="14" font-weight="700">쌍별 인과성 · CTCAE v6.0</text>
-            <text x="102" y="659" fill="var(--ink-2)" font-size="12">locked 보존 · 3계층 교정</text>
+            <text x="102" y="659" fill="var(--ink-2)" font-size="12">규칙값 대조 · 잠금 보존</text>
           </g>
           <line x1="240" y1="668" x2="240" y2="690" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#m1-ink)" />
 
@@ -1204,7 +1256,7 @@
         </svg>
 
         <div class="figure-caption">
-          그림 1. ADR Note v0.1.36 전체 임상 알고리즘 모식도(데스크톱 와이드 / 모바일 세로 자동 전환). 각 노드를 누르면 아래 상세 해설이 갱신됩니다.
+          그림 1. ADR Note v0.1.36의 처리 순서입니다. 단계별 역할은 아래에서 확인하고, <a class="source-link" href="#development">개발 중인 리뷰 흐름</a>과 비교할 수 있습니다.
         </div>
       </div>
 
@@ -1517,11 +1569,11 @@
         <article class="v-card" data-vc="hard">
           <div class="v-head">
             <div class="v-title-group"><span class="v-code">V5</span><span class="v-name">Tier 1 Guideline Audit</span></div>
-            <span class="v-tag crimson">공식 기준 모순 차단</span>
+            <span class="v-tag crimson">앱의 인과성 규칙 검사</span>
           </div>
           <div class="module-ref">src/domain/verification/guidelineAudit.ts</div>
-          <p><strong>규칙 7개 검사 조건</strong>(시간 역전, 보완불가 부재, 시간 미확정 <code>Probable+</code>·<code>Possible→Conditional</code>, 기타 시간 미확정 <code>Probable+</code>, 중단호전 부재, 대체원인 미배제, 재투여 없는 Certain)과 AI 객관 모순을 차단합니다.</p>
-          <div class="example-line">합성 예: 한국형 12점·재투여 없음 → AI Probable 유지</div>
+          <p>앱이 투약과 발현의 순서, 중단 후 경과, 대체 원인 등을 등급과 대조합니다. 규칙 평가와 AI 제안에 적용하는 조건이 다릅니다.</p>
+          <div class="example-line">v0.1.36에서는 AI가 <code>Certain</code>을 제안하면 재투여 후 재발이나 결정적 특이검사 근거가 있는지 확인합니다.</div>
         </article>
 
         <article class="v-card" data-vc="audit">
@@ -1561,8 +1613,8 @@
     <!-- ==================== 04. PAIRED 3A & 3B ==================== -->
     <section id="sec4" class="section">
       <div class="section-head">
-        <h2 class="section-title">04. 문헌 선조회 · 표준 용어 · 이중 인과성 판정 (그림 3A · 3B)</h2>
-        <p class="section-desc">데스크톱에서는 두 병렬 하위 아키텍처를 나란히, 모바일에서는 위아래로 배치해 글자 축소 없이 읽을 수 있습니다.</p>
+        <h2 class="section-title">04. 문헌 선조회 · 표준 용어 · 쌍별 인과성 평가 (그림 3A · 3B)</h2>
+        <p class="section-desc">그림 3A는 약물 정보를 확인하는 과정입니다. 그림 3B는 의심약과 이상반응의 각 조합에 대해 앱의 계산과 AI의 제안을 비교하는 과정입니다.</p>
       </div>
 
       <div class="grid paired-figs">
@@ -1617,7 +1669,7 @@
 
         <!-- Figure 3B -->
         <div class="figure-card">
-          <svg viewBox="0 0 490 388" role="img" aria-label="그림 3B 쌍별 이중 인과성 판정 합류도">
+          <svg viewBox="0 0 490 388" role="img" aria-label="그림 3B 약물·이상반응 쌍별 규칙 평가와 AI 제안 비교">
             <defs>
               <marker id="d3b-ink" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                 <path d="M1 1.5 L8.5 5 L1 8.5 z" fill="var(--muted)" />
@@ -1626,7 +1678,7 @@
                 <path d="M1 1.5 L8.5 5 L1 8.5 z" fill="var(--teal)" />
               </marker>
             </defs>
-            <text x="16" y="24" fill="var(--ink)" font-size="13" font-weight="700">그림 3B · 쌍별 이중 인과성 · 중증도 판정</text>
+            <text x="16" y="24" fill="var(--ink)" font-size="13" font-weight="700">그림 3B · 쌍별 인과성 평가와 중증도 판정</text>
 
             <rect x="94" y="42" width="302" height="42" rx="8" fill="var(--well)" stroke="var(--border-strong)" />
             <text x="245" y="68" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="700">의심약 × 이상반응 (쌍별 독립 평가)</text>
@@ -1645,34 +1697,34 @@
             <text x="367" y="135" text-anchor="middle" fill="var(--claude)" font-size="13" font-weight="700">AI 임상 판단 (LLM)</text>
             <line x1="274" y1="145" x2="460" y2="145" stroke="var(--claude-border)" />
             <text x="274" y="166" fill="var(--ink)" font-size="12">• 문항 점수·1줄 사유 제안</text>
-            <text x="274" y="186" fill="var(--ink)" font-size="12">• 배점 화이트리스트 스냅</text>
-            <text x="274" y="206" fill="var(--ink)" font-size="12">• merge_locked 잠금 보호</text>
-            <text x="274" y="226" fill="var(--ink-2)" font-size="12">• 강제 Certain 승격 금지</text>
+            <text x="274" y="186" fill="var(--ink)" font-size="12">• WHO-UMC 등급 제안</text>
+            <text x="274" y="206" fill="var(--ink)" font-size="12">• 사건 경과와 대체 원인 검토</text>
+            <text x="274" y="226" fill="var(--ink-2)" font-size="12">• 검토의견 초안 작성</text>
 
             <path d="M 123 238 L 123 276 L 178 276" fill="none" stroke="var(--teal)" stroke-width="1.4" marker-end="url(#d3b-teal)" />
             <path d="M 367 238 L 367 276 L 312 276" fill="none" stroke="var(--claude)" stroke-width="1.4" marker-end="url(#d3b-ink)" />
 
             <polygon points="245,248 308,276 245,304 182,276" fill="var(--well)" stroke="var(--border-strong)" stroke-width="1.4" />
-            <text x="245" y="280" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="700">등급 차이?</text>
+            <text x="245" y="280" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="700">근거 대조</text>
 
             <line x1="245" y1="304" x2="245" y2="322" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#d3b-ink)" />
 
             <rect x="34" y="326" width="422" height="46" rx="8" fill="var(--surface)" stroke="var(--border-strong)" />
             <text x="245" y="346" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="700">비교 카드 · What-If 매트릭스 · 불일치 경고</text>
-            <text x="245" y="363" text-anchor="middle" fill="var(--muted)" font-size="12">시간 미기재 시 WHO만 Conditional/Unassessable</text>
+            <text x="245" y="363" text-anchor="middle" fill="var(--muted)" font-size="12">허용 배점 확인 · 사용자 잠금 보호</text>
           </svg>
+          <div class="figure-caption">v0.1.36에서는 앱이 AI의 WHO 등급을 차단하면 같은 쌍의 한국형·Naranjo 문항도 규칙 계산값으로 돌아갈 수 있습니다. <a class="source-link" href="#development">척도별 검증 개선안 보기</a></div>
         </div>
       </div>
 
       <div class="grid cols-2">
         <div class="sub-card">
-          <span class="module-ref">meddra.rs · meddraEvidence.ts · meddraTable.ts</span>
-          <h3>MedDRA 표준 용어 &amp; 오확정 차단</h3>
+          <span class="module-ref">meddra.rs · meddraLookup.ts · meddraFormat.ts</span>
+          <h3>MedDRA 표준 용어 조회</h3>
           <ul class="bullets">
             <li><strong>Current 전용(<code>currency=Y</code>) 8자리 LLT</strong>만 적재, 검색은 <strong>3단계 SQL <code>LIKE</code></strong>(EMR FTS5와 분리).</li>
-            <li>부정(<code>no/없음</code>), 의증(<code>R/O/의심</code>), 가족력, 검사음성 구절은 <code>lookup → defer</code> 강등.</li>
-            <li><strong>부분 인용 함정:</strong> 좌측 부정·측성 또는 우측 중증도·검사결과 누락 시 원문 문장으로 자동 확장.</li>
-            <li>AI 8자리 코드 환각 제거 · 병원 복사용 <code>한글명 (8자리 코드)</code> 게이트.</li>
+            <li>한글·영문 사전을 모두 불러오면 같은 코드로 두 언어의 용어를 연결합니다. 한쪽 이름만 있으면 확인 가능한 이름을 표시합니다.</li>
+            <li>원문과 한영 LLT를 나란히 보는 <a class="source-link" href="#development">리뷰 대조표는 개발 중</a>입니다.</li>
           </ul>
         </div>
         <div class="sub-card">
@@ -1693,7 +1745,7 @@
     <section id="sec5" class="section">
       <div class="section-head">
         <h2 class="section-title">05. 개인정보 보호 · 실행 격리 · 의료진 검토 (그림 4)</h2>
-        <p class="section-desc">실제 식별자는 로컬 보안 경계 밖으로 나가지 않으며, 12모드(<code>Auto</code> + 11개 구체 공급자) 모두 읽기 전용 샌드박스로 격리 실행됩니다.</p>
+        <p class="section-desc">앱은 감지한 식별자를 로컬에서 가명으로 바꿉니다. 외부 AI 전송 전에는 가명 처리 범위와 전송할 내용을 확인하세요. 과거 작성 예시는 아래 주의 사항을 참고하세요.</p>
       </div>
 
       <div class="figure-card">
@@ -1854,8 +1906,55 @@
       </div>
     </section>
 
+    <section id="development" class="section" aria-labelledby="dev-heading">
+      <div class="section-head">
+        <h2 class="section-title" id="dev-heading">개발 중인 변경</h2>
+        <p class="section-desc">다음은 v0.1.36에 포함되지 않은 개선안입니다. 각 기능은 별도로 개발하고 있어 최종 동작이 달라질 수 있습니다.</p>
+      </div>
+      <ol class="dev-path" aria-label="개발 중인 임상 리뷰 흐름">
+        <li class="sub-card ai-step">
+          <h3>01 · AI가 사건 구분</h3>
+          <p>약물과 증상을 회차별로 연결합니다. 실제 시행과 계획을 구분하고 시점, 진술 출처와 원문 인용을 함께 제안합니다.</p>
+        </li>
+        <li class="sub-card">
+          <h3>02 · 앱이 근거 대조</h3>
+          <p>인용이 원문에 있는지, 참조한 행과 회차가 맞는지 검사합니다. 확정할 수 없는 날짜와 상충하는 값은 후보로 보존합니다.</p>
+        </li>
+        <li class="sub-card">
+          <h3>03 · 척도별로 검증</h3>
+          <p>WHO-UMC 등급과 한국형·Naranjo 문항을 각각 검토합니다. 한 척도에서 문제가 생겨도 다른 척도의 유효한 근거를 보존합니다.</p>
+        </li>
+        <li class="sub-card human-step">
+          <h3>04 · 의료진이 확인</h3>
+          <p>AI가 보고 내용에 영향을 줄 질문을 제안합니다. 의료진은 근거를 확인하고 답변을 적용하거나 판단을 보류합니다.</p>
+        </li>
+      </ol>
+
+      <div class="grid cols-2">
+        <article class="sub-card">
+          <h3>긴 기록에서도 사건별 근거 유지</h3>
+          <p>단문과 장문에 같은 사건 양식을 사용합니다. 장문에서 잘못 추출된 항목을 교정할 때 다른 회차의 행과 사용자 확정값을 유지하도록 합니다.</p>
+        </article>
+        <article class="sub-card">
+          <h3>확인 질문과 이전 답변의 적용 범위</h3>
+          <p>AI가 질문이 없다고 명시하면 날짜 공란만으로 질문을 추가하지 않습니다. 질문 단계를 건너뛰거나 처리에 실패하면 앱의 날짜 확인 규칙을 사용합니다.</p>
+          <p>AI가 함께 보여줄 질문을 제안해도 답변은 해당 약물·증상·회차에만 적용하도록 개선 중입니다.</p>
+        </article>
+        <article class="sub-card">
+          <h3>MedDRA 원문 대조표</h3>
+          <p>채팅과 리뷰에서 진단명·과거력·투여 목적·이상반응의 원문을 한글명, 영문명, 8자리 LLT 코드와 대조합니다. 동명 후보를 구별하고 확정한 <code>한글명 (코드)</code>를 복사하는 기능입니다.</p>
+          <p><a class="source-link" href="https://github.com/Coinyak/adr-note/pull/143">대조표와 문맥 검토 #143</a> · <a class="source-link" href="https://github.com/Coinyak/adr-note/pull/146">8자리 코드 직접 조회 #146</a></p>
+        </article>
+        <article class="sub-card">
+          <h3>금지 약어와 이름 가명 처리</h3>
+          <p>앱 화면과 데스크톱 처리 과정에서 같은 입력을 일관되게 처리하도록 TypeScript와 Rust의 약어 탐지 및 이름 가명 처리 규칙을 맞춥니다.</p>
+          <p><a class="source-link" href="https://github.com/Coinyak/adr-note/pull/145">두 구현의 처리 기준 통일 #145</a></p>
+        </article>
+      </div>
+    </section>
+
     <footer class="footer">
-      <div><strong>기준 버전:</strong> ADR Note v0.1.36 (HEAD <code>7aba071</code>)</div>
+      <div>본문 기준 · ADR Note v0.1.36 · <a class="source-link" href="https://github.com/Coinyak/adr-note/tree/fd9bb6a5abe76273a27e2e55df76394589f4a7d2">main <code>fd9bb6a</code></a> · <a class="source-link" href="#sec1">전체 구조로 돌아가기 ↑</a></div>
       <div>모든 임상 예시는 합성·비식별 개념 표현입니다. 최종 약물감시 평가와 보고 제출 책임은 담당 의료진에게 있습니다.</div>
     </footer>
   </main>
@@ -1961,11 +2060,11 @@
         n5: {
           step: '05',
           role: 'AI 추론 + 결정론 배점',
-          title: '쌍별 이중 인과성 · CTCAE v6.0 · 3계층 교정',
-          module: 'longEmrPipeline.ts · causality.rs · adrUpdate.ts',
-          summary: '의심약×이상반응 각 쌍을 독립 평가하고, 쓰기·교정 제안을 안전하게 생성합니다.',
-          how: '화이트리스트 스냅 + merge_locked 잠금 보호. WHO-UMC는 data_sufficiency 분리, 한국형·Naranjo는 0점 합산 유지. 3계층 교정 제안.',
-          guard: '한국형 ≥12점이어도 AI Probable 강제 승격 금지. Confirm-Only(detail·split·symptomGroup) 일괄 적용 제외, 빈 본문 1회 재요청.',
+          title: '쌍별 인과성 평가와 중증도 검토',
+          module: 'pairEvaluation.ts · clinicalInvariants.ts · adrUpdate.ts',
+          summary: '의심약과 이상반응의 각 조합에서 AI의 제안을 앱의 규칙 평가와 대조합니다.',
+          how: 'WHO-UMC 등급을 검토하고 한국형·Naranjo 문항의 허용 배점과 사용자 잠금을 확인합니다.',
+          guard: 'v0.1.36에서는 WHO 등급 제안이 차단되면 두 체크리스트에도 규칙값이 적용될 수 있습니다.',
           example: '합성 예: ANC 420 + 역격리 → CTCAE v6.0 G3 · 중대'
         },
         n6: {
@@ -1974,8 +2073,8 @@
           title: 'V1–V6 결정론 교차검증기 & PMID/DOI 감사',
           module: 'crossVerify.ts · lit/audit.rs',
           summary: 'AI 결과를 원문 스팬·시간·수치·정합성·공식 기준·문헌 인용과 0-LLM으로 독립 대조합니다.',
-          how: 'V1(스팬/부정) → V2(시간/시각) → V3(19종 지표·40자 용량·30자 제형·날짜 창작) → V4(정합) → V5(규칙 7체크+AI 모순) → V6(인용 4상태).',
-          guard: '원문에 없는 수치·날짜와 객관 모순을 차단하며, 규칙 vs AI 차이는 비교 카드·What-If 매트릭스로 중립 제시합니다.',
+          how: 'V1 원문과 문맥 → V2 시간 → V3 수치·제형 → V4 표와 서술의 일치 → V5 인과성 규칙 → V6 문헌 인용과 사전 대조.',
+          guard: '검사 종류에 따라 교정을 요청하거나 확인 질문과 충돌 카드를 표시합니다. 적용된 등급과 근거를 함께 확인하세요.',
           example: '합성 예: 원문 "ANC 420" vs "ANC 240" → V3 오류'
         },
         d3: {
@@ -1994,7 +2093,7 @@
           title: '확인 질문 · H.1 6요소 · 복원망 · KAERS 8탭',
           module: 'clarification.ts · detailDistill.ts · KaersModal.tsx',
           summary: '불명확한 임상 사실을 의료진과 확정하고, 비파괴 복원망과 제출 전 점검을 거쳐 완성합니다.',
-          how: '미정리 원시 EMR 첫 리뷰 1회에만 H.1 정리(rawEmrLocked·복원 지점·Undo). 답변 저장과 명시 적용 분리.',
+          how: '미정리 원문은 첫 리뷰에서 한 번만 H.1 형식으로 정리합니다. v0.1.36에서는 AI의 질문에 앱이 찾은 날짜 공란 질문을 합칩니다. 답변 저장과 보고서 적용은 별도 단계입니다.',
           guard: '존재 부정 vs 인과 배제 구분, 근거 없는 AI 사실 폐기, 동시 편집 경합 차단, KAERS 8탭 경고 배너.',
           example: '합성 예: "복용했으나 원인 아님" → 무관 약물 추가 시 유지'
         }
