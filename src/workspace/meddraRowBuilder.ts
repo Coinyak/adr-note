@@ -155,8 +155,9 @@ function baseRowFromHit(
 function applyDecisionStatus(
   base: Exclude<MeddraRowStatus, 'unmatched'>,
   decision: MeddraDecision | undefined,
+  contextNote?: string,
 ): { status: MeddraRowStatus; note?: string } {
-  if (decision === 'defer') return { status: 'needs-check', note: '확인 필요' };
+  if (decision === 'defer') return { status: 'needs-check', note: contextNote || '확인 필요' };
   return { status: base };
 }
 
@@ -175,7 +176,7 @@ function rowsFromSingleResult(
   const rows: MeddraLltRow[] = [];
   let index = startIndex;
   if (result.corrected) {
-    const mapped = applyDecisionStatus('candidate', context.decision);
+    const mapped = applyDecisionStatus('candidate', context.decision, context.note);
     rows.push(baseRowFromHit(exact, context, mapped.status, `${context.idPrefix}:${index++}`, mapped.note ?? '철자 보정 후보'));
     return rows;
   }
@@ -183,7 +184,7 @@ function rowsFromSingleResult(
     !hasHangulQuery &&
     compactMeddraKey(context.original).includes(compactMeddraKey(result.query));
   if (result.literalExact && originalDisambiguatesQuery) {
-    const mapped = applyDecisionStatus('confirmed', context.decision);
+    const mapped = applyDecisionStatus('confirmed', context.decision, context.note);
     rows.push(baseRowFromHit(exact, context, mapped.status, `${context.idPrefix}:${index++}`, mapped.note));
     return rows;
   }
@@ -191,7 +192,7 @@ function rowsFromSingleResult(
   if (ambiguousSameName) {
     const combined = sortByCode([exact, ...result.sameNameCandidates]);
     for (const hit of combined) {
-      const mapped = applyDecisionStatus('candidate', context.decision);
+      const mapped = applyDecisionStatus('candidate', context.decision, context.note);
       rows.push(
         baseRowFromHit(
           hit,
@@ -205,14 +206,14 @@ function rowsFromSingleResult(
     return rows;
   }
   if (result.preferred && result.sameNameCandidates.length > 0) {
-    const mapped = applyDecisionStatus('confirmed', context.decision);
+    const mapped = applyDecisionStatus('confirmed', context.decision, context.note);
     rows.push(baseRowFromHit(exact, context, mapped.status, `${context.idPrefix}:${index++}`, mapped.note));
     for (const candidate of sortByCode(result.sameNameCandidates)) {
       rows.push(baseRowFromHit(candidate, context, 'candidate', `${context.idPrefix}:${index++}`));
     }
     return rows;
   }
-  const mapped = applyDecisionStatus('confirmed', context.decision);
+  const mapped = applyDecisionStatus('confirmed', context.decision, context.note);
   rows.push(baseRowFromHit(exact, context, mapped.status, `${context.idPrefix}:${index++}`, mapped.note));
   return rows;
 }
@@ -229,7 +230,7 @@ function rowsFromCandidates(
   }
   const list = sortByCode(Array.from(unique.values())).slice(0, 5);
   return list.map((hit, offset) => {
-    const mapped = applyDecisionStatus('candidate', context.decision);
+    const mapped = applyDecisionStatus('candidate', context.decision, context.note);
     return baseRowFromHit(
       hit,
       context,
@@ -385,7 +386,7 @@ export async function buildRowsForExplicitCode(
     ...(en ? { enTerm: en.term } : {}),
     primaryTerm: ko?.term || en?.term || sameCode[0].term,
   };
-  const mapped = applyDecisionStatus('confirmed', context.decision);
+  const mapped = applyDecisionStatus('confirmed', context.decision, context.note);
   return [
     baseRowFromHit(
       hit,

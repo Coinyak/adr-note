@@ -160,6 +160,19 @@ export async function resolveDescriptorRows(
         ];
       }
     } else {
+      const lookupError = built.find((row) => row.status === 'needs-check' && row.note?.includes('조회 실패'));
+      if (lookupError) {
+        return [
+          rowFromDescriptor(
+            descriptor,
+            'needs-check',
+            descriptor.codeHint,
+            undefined,
+            undefined,
+            lookupError.note,
+          ),
+        ];
+      }
       return [
         rowFromDescriptor(
           descriptor,

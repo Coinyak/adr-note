@@ -76,6 +76,12 @@ function explicitCodesForPureLine(quote: string): string[] {
   return !cleaned || isMeddraInstructionOnly(cleaned) ? codes : [];
 }
 
+function strippedMixedLineText(quote: string): string {
+  return stripMeddraBoilerplate(
+    stripMeddraCodeTokens(quote).replace(/\(\s*\)|（\s*）/g, ' '),
+  ).replace(/\s+/g, ' ').trim();
+}
+
 async function buildMixedCodeRows(
   segment: { id: string; quote: string; sourceLabel: string },
   codes: readonly string[],
@@ -83,11 +89,9 @@ async function buildMixedCodeRows(
   signal: AbortSignal | undefined,
   idPrefix: string,
 ): Promise<MeddraLltRow[]> {
-  const accompanyingText = stripMeddraBoilerplate(
-    stripMeddraCodeTokens(segment.quote).replace(/\(\s*\)|（\s*）/g, ' '),
-  ).replace(/\s+/g, ' ').trim();
+  const accompanyingText = strippedMixedLineText(segment.quote);
   const accompanyingBases = accompanyingText ? meddraConfirmationBases(accompanyingText) : [];
-  const blockedReason = meddraConfirmationBlockReason(segment.quote);
+  const blockedReason = meddraConfirmationBlockReason(accompanyingText || segment.quote);
   const rows: MeddraLltRow[] = [];
   for (const [codeIdx, code] of codes.entries()) {
     if (signal?.aborted) break;
@@ -331,9 +335,18 @@ export async function resolveContextualMeddraChat(
     rows.push(...(await buildMixedCodeRows(segment, codes, search, deps.signal, `mixed:${explicitIndex++}`)));
   }
   const conceptsOrder: ValidatedMeddraConcept[] = validated.concepts;
+  const segmentById = new Map(segments.map((segment) => [segment.id, segment]));
   for (const [index, concept] of conceptsOrder.entries()) {
     if (deps.signal?.aborted) break;
-    if (explicitCodeSegments.has(concept.spanId) || mixedCodeSegments.has(concept.spanId)) continue;
+    if (explicitCodeSegments.has(concept.spanId)) continue;
+    if (mixedCodeSegments.has(concept.spanId)) {
+      const seg = segmentById.get(concept.spanId);
+      const conceptNorm = normalizeMeddraEvidenceText(concept.quote);
+      const strippedNorm = seg ? normalizeMeddraEvidenceText(strippedMixedLineText(seg.quote)) : '';
+      if (extractMeddraCodes(concept.quote).length > 0 || (strippedNorm && conceptNorm === strippedNorm)) {
+        continue;
+      }
+    }
     if (concept.decision === 'context' || concept.decision === 'exclude') continue;
     const role = concept.role === 'indication' ? 'general' : concept.role;
     const context: MeddraRowBuildContext = {

@@ -299,4 +299,48 @@ describe('MedDRA review extraction, ambiguity, and search error handling', () =>
     });
     expect(nullResult[0]).toMatchObject({ status: 'needs-check' });
   });
+
+  test('preserves extra concept on mixed term+code line, keeps defer block reason, and preserves codeHint lookup error note', async () => {
+    const multiLine = 'Reflux esophagitis, minimal; 가려움 (10023084)\n메드라 코드좀';
+    const multi = await resolveContextualMeddraChat(multiLine, caseWith(), {
+      getStatus: async () => STATUS,
+      search: likeSearcher(DB),
+      interpretContextWithAi: async () => ({
+        items: [{
+          spanId: 'S0001',
+          quote: 'Reflux esophagitis, minimal',
+          role: 'diagnosis',
+          decision: 'lookup',
+          queries: ['Reflux esophagitis'],
+        }],
+        notes: [],
+        explicitEmpty: true,
+      }),
+    });
+    const multiRows = multi.meddraTable?.rows ?? [];
+    expect(multiRows.some((row) => row.original === 'Reflux esophagitis, minimal' && row.code === '10038262')).toBe(true);
+    expect(multiRows.some((row) => row.code === '10023084')).toBe(true);
+
+    const negatedMixed = await resolveContextualMeddraChat('가려움 없음 (10023084)\n메드라 코드좀', caseWith(), {
+      getStatus: async () => STATUS,
+      search: likeSearcher(DB),
+      interpretContextWithAi: async () => ({ items: [], notes: [], explicitEmpty: true }),
+    });
+    expect(negatedMixed.meddraTable?.rows[0]?.note).toContain('부정');
+
+    const failCase = caseWith({
+      adrRows: [{
+        term: '가려움', meddra: '10023084', startDate: '', endDate: '',
+        timeNote: '', outcome: '', sae: '', action: '',
+      }],
+    });
+    const failResolved = await buildReviewMeddraRows({
+      curCase: failCase,
+      descriptors: collectReviewMeddraDescriptors(failCase),
+      search: vi.fn(async () => { throw new Error('sqlite busy'); }),
+      status: STATUS,
+    });
+    expect(failResolved.rows[0]).toMatchObject({ code: '10023084', status: 'needs-check' });
+    expect(failResolved.rows[0].note).toContain('조회 실패');
+  });
 });
