@@ -432,3 +432,73 @@ fn failed_db_initialization_retries_cleanly_after_blocker_is_removed() {
     let recovered = AdrStorage::open(dir.path()).unwrap();
     assert!(recovered.list_cases_json().unwrap().is_empty());
 }
+
+#[test]
+fn search_meddra_uses_exact_code_fast_path_and_falls_back_on_partial_or_missing() {
+    let dir = tempdir().unwrap();
+    let mut store = AdrStorage::open(dir.path()).unwrap();
+    let entries = vec![
+        MeddraLltEntry {
+            code: "10037087".into(),
+            term: "발진".into(),
+            pt_code: "10037844".into(),
+            currency: "Y".into(),
+            lang: "ko".into(),
+        },
+        MeddraLltEntry {
+            code: "10037087".into(),
+            term: "Pruritus".into(),
+            pt_code: "10037087".into(),
+            currency: "Y".into(),
+            lang: "en".into(),
+        },
+        MeddraLltEntry {
+            code: "10012345".into(),
+            term: "Code 10099999 ref".into(),
+            pt_code: "10012345".into(),
+            currency: "Y".into(),
+            lang: "en".into(),
+        },
+    ];
+    store.import_meddra_entries(&entries).unwrap();
+
+    let exact = store.search_meddra("10037087", 20).unwrap();
+    assert_eq!(exact.len(), 2);
+    assert_eq!(exact[0].lang, "en");
+    assert_eq!(exact[1].lang, "ko");
+
+    let fallback = store.search_meddra("10099999", 20).unwrap();
+    assert_eq!(fallback.len(), 1);
+    assert_eq!(fallback[0].code, "10012345");
+
+    let partial = store.search_meddra("10037", 20).unwrap();
+    assert_eq!(partial.len(), 2);
+}
+
+#[test]
+fn legacy_db_with_causality_pairs_still_opens_and_fast_cached_reopen_keeps_emr_tables() {
+    let dir = tempdir().unwrap();
+    let store = AdrStorage::open(dir.path()).unwrap();
+    store
+        .conn
+        .execute_batch(
+            "CREATE TABLE IF NOT EXISTS causality_pairs (
+                case_id TEXT NOT NULL,
+                drug_name TEXT NOT NULL,
+                adr_term TEXT NOT NULL,
+                who_grade TEXT NOT NULL,
+                kor_score INTEGER NOT NULL,
+                naranjo_score INTEGER NOT NULL,
+                PRIMARY KEY (case_id, drug_name, adr_term)
+            );",
+        )
+        .unwrap();
+    store.save_case_json("legacy_cp", "구형 케이스", "2026-12-01", "{\"id\":\"legacy_cp\"}").unwrap();
+    drop(store);
+
+    let reopened = AdrStorage::open(dir.path()).unwrap();
+    assert!(schema_is_ready(&reopened.conn).unwrap());
+    assert!(reopened.load_emr_index("legacy_cp").unwrap().is_none());
+    reopened.delete_case("legacy_cp").unwrap();
+    assert!(reopened.list_cases_json().unwrap().is_empty());
+}

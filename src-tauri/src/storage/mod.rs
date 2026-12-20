@@ -41,7 +41,6 @@ impl AdrStorage {
             conn.busy_timeout(std::time::Duration::from_secs(5))
                 .map_err(|e| e.to_string())?;
             if matches!(schema_is_ready(&conn), Ok(true)) {
-                emr_store::ensure_schema(&conn)?;
                 return Ok(Self { paths, conn });
             }
             drop(conn);
@@ -74,15 +73,6 @@ impl AdrStorage {
                     title TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
                     payload_json TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS causality_pairs (
-                    case_id TEXT NOT NULL,
-                    drug_name TEXT NOT NULL,
-                    adr_term TEXT NOT NULL,
-                    who_grade TEXT NOT NULL,
-                    kor_score INTEGER NOT NULL,
-                    naranjo_score INTEGER NOT NULL,
-                    PRIMARY KEY (case_id, drug_name, adr_term)
                 );
                 CREATE TABLE IF NOT EXISTS literature_cache (
                     cache_key TEXT PRIMARY KEY,
@@ -139,8 +129,6 @@ impl AdrStorage {
 
     pub fn delete_case(&self, id: &str) -> Result<(), String> {
         let tx = self.conn.unchecked_transaction().map_err(|e| e.to_string())?;
-        tx.execute("DELETE FROM causality_pairs WHERE case_id = ?1", params![id])
-            .map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM cases WHERE id = ?1", params![id])
             .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
@@ -266,6 +254,27 @@ impl AdrStorage {
                 lang: r.get(3)?,
             })
         };
+        if q.len() == 8 && q.bytes().all(|b| b.is_ascii_digit()) {
+            let mut code_stmt = self
+                .conn
+                .prepare(
+                    "SELECT code, term, pt_code, lang FROM meddra_llt
+                     WHERE code = ?1
+                     ORDER BY lang ASC
+                     LIMIT ?2",
+                )
+                .map_err(|e| e.to_string())?;
+            let code_rows = code_stmt
+                .query_map(params![q, limit as i64], map_row)
+                .map_err(|e| e.to_string())?;
+            let mut exact_hits = Vec::new();
+            for row in code_rows {
+                exact_hits.push(row.map_err(|e| e.to_string())?);
+            }
+            if !exact_hits.is_empty() {
+                return Ok(exact_hits);
+            }
+        }
         let escaped = escape_like(q);
         let like_pattern = format!("%{escaped}%");
         let prefix_pattern = format!("{escaped}%");
@@ -403,25 +412,6 @@ impl AdrStorage {
         } else {
             Ok(None)
         }
-    }
-
-    pub fn save_causality_pair(
-        &self,
-        case_id: &str,
-        drug_name: &str,
-        adr_term: &str,
-        who: &str,
-        kor_score: i32,
-        naranjo_score: i32,
-    ) -> Result<(), String> {
-        self.conn
-            .execute(
-                "INSERT OR REPLACE INTO causality_pairs (case_id, drug_name, adr_term, who_grade, kor_score, naranjo_score)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![case_id, drug_name, adr_term, who, kor_score, naranjo_score],
-            )
-            .map_err(|e| e.to_string())?;
-        Ok(())
     }
 }
 
