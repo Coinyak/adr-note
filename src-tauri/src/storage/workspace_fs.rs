@@ -139,7 +139,21 @@ pub(crate) fn schema_is_ready(conn: &Connection) -> Result<bool, String> {
     let (required_count, legacy_fts_count): (i64, i64) = stmt
         .query_row([], |r| Ok((r.get(0)?, r.get(1)?)))
         .map_err(|e| e.to_string())?;
-    Ok(required_count == 8 && legacy_fts_count == 0)
+    if required_count != 8 || legacy_fts_count != 0 {
+        return Ok(false);
+    }
+    let mut col_stmt = conn
+        .prepare("PRAGMA table_info(emr_spans)")
+        .map_err(|e| e.to_string())?;
+    let cols = col_stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|e| e.to_string())?;
+    for name in cols {
+        if name.map_err(|e| e.to_string())? == "starts_doc" {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

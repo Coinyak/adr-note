@@ -502,3 +502,39 @@ fn legacy_db_with_causality_pairs_still_opens_and_fast_cached_reopen_keeps_emr_t
     reopened.delete_case("legacy_cp").unwrap();
     assert!(reopened.list_cases_json().unwrap().is_empty());
 }
+
+#[test]
+fn fast_cached_reopen_migrates_when_emr_spans_starts_doc_column_is_missing() {
+    let dir = tempdir().unwrap();
+    let store = AdrStorage::open(dir.path()).unwrap();
+    store
+        .conn
+        .execute_batch(
+            "DROP TABLE emr_spans;
+             CREATE TABLE emr_spans (
+                 span_id       TEXT NOT NULL,
+                 source_id     TEXT NOT NULL,
+                 case_id       TEXT NOT NULL,
+                 seq           INTEGER NOT NULL,
+                 parent_id     TEXT,
+                 node_level    INTEGER NOT NULL,
+                 doc_type      TEXT NOT NULL,
+                 event_date    TEXT,
+                 event_time    TEXT,
+                 dept          TEXT,
+                 section_kind  TEXT NOT NULL,
+                 char_start    INTEGER NOT NULL,
+                 char_end      INTEGER NOT NULL,
+                 line_start    INTEGER NOT NULL,
+                 line_end      INTEGER NOT NULL,
+                 raw_excerpt   TEXT NOT NULL,
+                 PRIMARY KEY (source_id, span_id)
+             );",
+        )
+        .unwrap();
+    assert!(!schema_is_ready(&store.conn).unwrap());
+    drop(store);
+
+    let reopened = AdrStorage::open(dir.path()).unwrap();
+    assert!(schema_is_ready(&reopened.conn).unwrap());
+}
