@@ -59,10 +59,33 @@ pub fn detect_forbidden_abbrs(text: &str) -> Vec<KopsWarning> {
         }
     }
 
+    let boundary_rules = [
+        (r"(?i)q\.?d\.?", "1일 1회(매일)", "KOPS·ISMP 금지약어 \"QD\" → QOD(격일)와 혼동 위험"),
+        (r"(?i)q\.?o\.?d\.?", "격일(2일 1회)", "KOPS·ISMP 금지약어 \"QOD\" → QD(매일)와 혼동 위험"),
+    ];
+    for (pat, safe, reason) in boundary_rules {
+        let re = Regex::new(pat).unwrap();
+        for m in re.find_iter(text) {
+            let before_ok = m.start() == 0
+                || !text[..m.start()]
+                    .chars()
+                    .next_back()
+                    .map(|c| c.is_ascii_alphanumeric())
+                    .unwrap_or(false);
+            let mut after_chars = text[m.end()..].chars();
+            let after_ok = match (after_chars.next(), after_chars.next()) {
+                (None, _) => true,
+                (Some('.'), Some(next)) => !next.is_ascii_alphanumeric(),
+                (Some(c), _) => !c.is_ascii_alphanumeric(),
+            };
+            if before_ok && after_ok {
+                push_unique(&mut warns, &mut seen, m.as_str().to_string(), safe.to_string(), reason);
+            }
+        }
+    }
+
     let simple_rules = [
         (r"\bIU\b", "IU", "International Unit", "KOPS·ISMP 주의약어 \"IU\" → \"IV\" 또는 \"10\"으로 오인 위험"),
-        (r"(?i)\bq\.?d\.?\b", "QD", "1일 1회(매일)", "KOPS·ISMP 금지약어 \"QD\" → QOD(격일)와 혼동 위험"),
-        (r"(?i)\bq\.?o\.?d\.?\b", "QOD", "격일(2일 1회)", "KOPS·ISMP 금지약어 \"QOD\" → QD(매일)와 혼동 위험"),
         (r"\bMSO4\b", "MSO4", "Morphine sulfate", "KOPS·ISMP 혼동약어 \"MSO4\" → MgSO4와 오인 위험"),
         (r"\bMgSO4\b", "MgSO4", "Magnesium sulfate", "KOPS·ISMP 혼동약어 \"MgSO4\" → MSO4와 오인 위험"),
     ];
@@ -132,8 +155,21 @@ mod tests {
 
     #[test]
     fn ignores_safe_standard_units() {
-        let text = "Amlodipine 5mg 1일 1회, 0.25mg 경구 복용, IV 10 Unit";
+        let text = "Amlodipine 5mg 1일 1회, 0.25mg 경구 복용, IV 10 Unit, 10u/L, 50ug, 50mcg, eqd, squad, q.d.s";
         let warns = detect_forbidden_abbrs(text);
-        assert!(warns.is_empty());
+        assert!(warns.is_empty(), "unexpected warnings: {warns:?}");
+    }
+
+    #[test]
+    fn matches_compact_unit_and_dotted_frequency_preserving_exact_orig() {
+        let text = "Insulin 10U, 10 u, .5U SC q.d. 및 Q.D. 또는 q.o.d. qod 투여";
+        let warns = detect_forbidden_abbrs(text);
+        let origs: Vec<&str> = warns.iter().map(|w| w.orig.as_str()).collect();
+        for expected in ["10U", "10 u", ".5U", "q.d.", "Q.D.", "q.o.d.", "qod"] {
+            assert!(origs.contains(&expected), "missing {expected} in {origs:?}");
+        }
+        assert_eq!(warns.iter().find(|w| w.orig == ".5U").unwrap().safe, "0.5 Unit");
+        assert_eq!(warns.iter().find(|w| w.orig == "q.d.").unwrap().safe, "1일 1회(매일)");
+        assert_eq!(warns.iter().find(|w| w.orig == "q.o.d.").unwrap().safe, "격일(2일 1회)");
     }
 }
