@@ -1,0 +1,2063 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="description" content="ADR Note v0.1.36 약물이상반응(ADR) 임상 알고리즘·가드레일·검증기·개인정보 보호 반응형 아키텍처 모식도" />
+  <title>ADR Note 알고리즘 구조 · v0.1.36</title>
+  <link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
+  <style>
+    :root {
+      --bg: #FAF9F5;
+      --surface: #FFFFFF;
+      --well: #F3F0E8;
+      --border: #E5E0D5;
+      --border-strong: #CFC9BC;
+      --ink: #1A1918;
+      --ink-2: #4A4740;
+      --muted: #646058;
+
+      --claude: #AE4E2E;
+      --claude-soft: #F7EEEA;
+      --claude-border: #DFBFA9;
+
+      --teal: #235961;
+      --teal-soft: #EDF4F5;
+      --teal-border: #BED3D6;
+
+      --crimson: #9E3434;
+      --crimson-soft: #F9EFEF;
+      --crimson-border: #DFBCBC;
+
+      --radius-lg: 12px;
+      --radius-md: 9px;
+      --radius-sm: 6px;
+      --font-sans: "Pretendard Variable", "Pretendard", "SUIT", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Segoe UI", "Malgun Gothic", "Noto Sans KR", sans-serif;
+      --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+      --topbar-h: 100px;
+    }
+
+    html[data-theme="dark"] {
+      --bg: #1B1A18;
+      --surface: #23221F;
+      --well: #2B2A26;
+      --border: #3B3933;
+      --border-strong: #504D44;
+      --ink: #ECEAE2;
+      --ink-2: #C9C4B8;
+      --muted: #A49F94;
+
+      --claude: #E08767;
+      --claude-soft: #312520;
+      --claude-border: #5E3F33;
+
+      --teal: #7AB6BF;
+      --teal-soft: #1E2D30;
+      --teal-border: #375358;
+
+      --crimson: #E08282;
+      --crimson-soft: #302121;
+      --crimson-border: #5A3939;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      -webkit-text-size-adjust: 100%;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 14.5px;
+      line-height: 1.66;
+      word-break: keep-all;
+      overflow-wrap: anywhere;
+      overflow-x: clip;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    code, .mono {
+      font-family: var(--font-mono);
+      font-size: max(12px, 0.87em);
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+
+    code {
+      background: var(--well);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 1px 4px;
+      color: var(--ink);
+    }
+
+    .skip-link {
+      position: absolute;
+      left: -9999px;
+      top: 0;
+      z-index: 60;
+      background: var(--ink);
+      color: var(--bg);
+      padding: 8px 12px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .skip-link:focus {
+      left: 8px;
+      top: 8px;
+    }
+
+    /* Sticky Topbar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: var(--bg);
+      background: color-mix(in srgb, var(--bg) 94%, transparent);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar-inner {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 10px 14px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .topbar-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .brand {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+
+    .brand-title {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+
+    .brand-sep {
+      width: 1px;
+      height: 13px;
+      background: var(--border-strong);
+      flex-shrink: 0;
+    }
+
+    .brand-sub {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--muted);
+    }
+
+    .topbar-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .btn {
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 1.2;
+      padding: 5px 9px;
+      border-radius: 6px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--ink-2);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+
+    .btn:hover {
+      background: var(--well);
+      color: var(--ink);
+    }
+
+    .btn[aria-pressed="true"] {
+      border-color: var(--claude);
+      color: var(--claude);
+      background: var(--claude-soft);
+    }
+
+    .btn:focus-visible,
+    .filter-btn:focus-visible,
+    .nav-link:focus-visible,
+    .svg-node:focus-visible,
+    .node-chip:focus-visible {
+      outline: 2px solid var(--claude);
+      outline-offset: 2px;
+    }
+
+    .nav-links {
+      display: flex;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      white-space: nowrap;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
+      gap: 14px;
+      min-width: 0;
+      padding-bottom: 2px;
+    }
+
+    .nav-links::-webkit-scrollbar {
+      display: none;
+    }
+
+    .nav-link {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--muted);
+      padding: 2px 0;
+      border-bottom: 1.5px solid transparent;
+      flex-shrink: 0;
+      transition: color 0.14s ease, border-color 0.14s ease;
+    }
+
+    .nav-link:hover,
+    .nav-link.is-active {
+      color: var(--ink);
+      border-bottom-color: var(--claude);
+    }
+
+    /* Main Container */
+    .container {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 20px 14px 64px;
+      display: flex;
+      flex-direction: column;
+      gap: 50px;
+    }
+
+    @media (min-width: 640px) {
+      .topbar-inner {
+        padding: 12px 28px 10px;
+      }
+      .container {
+        padding: 36px 28px 80px;
+        gap: 60px;
+      }
+    }
+
+    /* Header */
+    .doc-header {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding-bottom: 22px;
+      border-bottom: 1px solid var(--border-strong);
+    }
+
+    .doc-header h1 {
+      margin: 0;
+      font-size: clamp(22px, 4vw, 32px);
+      font-weight: 700;
+      line-height: 1.3;
+      letter-spacing: -0.028em;
+      color: var(--ink);
+    }
+
+    .doc-lead {
+      margin: 0;
+      font-size: 14.5px;
+      color: var(--ink-2);
+      line-height: 1.72;
+      max-width: 78ch;
+    }
+
+    .doc-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 18px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    .doc-meta strong {
+      color: var(--ink-2);
+      font-weight: 600;
+    }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 18px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--ink-2);
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .swatch {
+      width: 11px;
+      height: 11px;
+      border-radius: 3px;
+      border: 1px solid transparent;
+      flex-shrink: 0;
+    }
+
+    .swatch-teal { background: var(--teal-soft); border-color: var(--teal); }
+    .swatch-claude { background: var(--claude-soft); border-color: var(--claude); }
+    .swatch-crimson { background: var(--crimson-soft); border-color: var(--crimson); }
+    .swatch-neutral { background: var(--well); border-color: var(--border-strong); }
+
+    /* Sections */
+    .section {
+      scroll-margin-top: calc(var(--topbar-h, 100px) + 14px);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      min-width: 0;
+    }
+
+    .section-head {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .section-title {
+      margin: 0;
+      font-size: clamp(18px, 2.8vw, 22px);
+      font-weight: 700;
+      line-height: 1.32;
+      letter-spacing: -0.022em;
+      color: var(--ink);
+    }
+
+    .section-desc {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+
+    /* Adaptive Desktop/Mobile Figure Switching */
+    .fig-desktop { display: none; }
+    .fig-mobile { display: block; }
+
+    @media (min-width: 720px) {
+      .fig-desktop { display: block; }
+      .fig-mobile { display: none; }
+    }
+
+    .figure-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 10px;
+      min-width: 0;
+    }
+
+    @media (min-width: 640px) {
+      .figure-card {
+        padding: 14px;
+      }
+    }
+
+    .figure-card svg {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    .figure-caption {
+      font-size: 12px;
+      color: var(--muted);
+      padding: 8px 4px 2px;
+      border-top: 1px solid var(--border);
+      margin-top: 8px;
+      line-height: 1.5;
+    }
+
+    /* Interactive SVG Nodes */
+    .svg-node {
+      cursor: pointer;
+    }
+
+    .svg-node .node-shape {
+      transition: stroke-width 0.14s ease, stroke 0.14s ease;
+    }
+
+    .svg-node:hover .node-shape {
+      stroke-width: 2.1;
+      stroke: var(--claude);
+    }
+
+    .svg-node.is-active .node-shape {
+      stroke-width: 2.6;
+      stroke: var(--claude);
+    }
+
+    /* Full-width Inspector below Figure 1 */
+    .inspector {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .insp-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 16px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .insp-head-left {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .insp-step {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--ink);
+      background: var(--well);
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      padding: 1px 6px;
+    }
+
+    .insp-role {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    .insp-title {
+      margin: 0;
+      font-size: 16.5px;
+      font-weight: 700;
+      line-height: 1.35;
+      letter-spacing: -0.018em;
+      color: var(--ink);
+    }
+
+    .insp-module {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--muted);
+      overflow-wrap: anywhere;
+    }
+
+    .insp-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    @media (min-width: 720px) {
+      .insp-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+      }
+    }
+
+    @media (min-width: 960px) {
+      .insp-grid {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+    }
+
+    .insp-block {
+      background: var(--well);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 11px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .insp-label {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .insp-label.teal { color: var(--teal); }
+    .insp-label.claude { color: var(--claude); }
+    .insp-label.crimson { color: var(--crimson); }
+
+    .insp-text {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--ink-2);
+      line-height: 1.58;
+    }
+
+    .example-line {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.55;
+      background: var(--well);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 8px 10px;
+      color: var(--ink);
+      overflow-wrap: anywhere;
+    }
+
+    .insp-block .example-line {
+      background: var(--surface);
+      padding: 6px 8px;
+    }
+
+    .node-jump {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      padding-top: 4px;
+    }
+
+    .node-chip {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--well);
+      color: var(--ink-2);
+      cursor: pointer;
+    }
+
+    .node-chip.is-active {
+      background: var(--claude);
+      border-color: var(--claude);
+      color: #FFFFFF;
+    }
+
+    html[data-theme="dark"] .node-chip.is-active {
+      color: #1A1918;
+    }
+
+    /* Grids & Cards */
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    @media (min-width: 720px) {
+      .grid.cols-2 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    @media (min-width: 780px) {
+      .grid.paired-figs {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        align-items: start;
+      }
+    }
+
+    .sub-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 14px 15px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .sub-card h3 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--ink);
+      letter-spacing: -0.015em;
+    }
+
+    .sub-card p {
+      margin: 0;
+      font-size: 13px;
+      color: var(--ink-2);
+      line-height: 1.62;
+    }
+
+    .bullets {
+      margin: 0;
+      padding-left: 17px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 12.5px;
+      color: var(--ink-2);
+    }
+
+    .bullets strong {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .module-ref {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--muted);
+      overflow-wrap: anywhere;
+    }
+
+    /* Filter Row */
+    .filter-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .filter-btn {
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 5px 11px;
+      border-radius: 6px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--ink-2);
+      cursor: pointer;
+    }
+
+    .filter-btn[aria-pressed="true"] {
+      background: var(--ink);
+      color: var(--bg);
+      border-color: var(--ink);
+    }
+
+    /* V1-V6 Grid (2-col on desktop, 1-col on mobile) */
+    .v-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    @media (min-width: 720px) {
+      .v-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    .v-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      min-width: 0;
+    }
+
+    .v-card.is-hidden {
+      display: none;
+    }
+
+    .v-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px 10px;
+    }
+
+    .v-title-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+
+    .v-code {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--ink);
+      background: var(--well);
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      padding: 1px 6px;
+    }
+
+    .v-name {
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--ink);
+      letter-spacing: -0.015em;
+    }
+
+    .v-tag {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-2);
+    }
+
+    .v-tag.crimson { color: var(--crimson); }
+    .v-tag.teal { color: var(--teal); }
+
+    .v-card p {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--ink-2);
+      line-height: 1.62;
+    }
+
+    /* Priority Stack */
+    .priority-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .pri-row {
+      padding: 7px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--well);
+      font-size: 12.5px;
+      color: var(--ink);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 6px;
+    }
+
+    .pri-row.p0 {
+      background: var(--crimson-soft);
+      border-color: var(--crimson-border);
+    }
+
+    .pri-tag {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      min-width: 24px;
+    }
+
+    .pri-row.p0 .pri-tag {
+      color: var(--crimson);
+    }
+
+    /* Key-Value List */
+    .kv-list {
+      display: flex;
+      flex-direction: column;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      background: var(--surface);
+    }
+
+    .kv-row {
+      padding: 7px 10px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-size: 12.5px;
+    }
+
+    .kv-row:last-child {
+      border-bottom: none;
+    }
+
+    @media (min-width: 640px) {
+      .kv-row {
+        display: grid;
+        grid-template-columns: 150px minmax(0, 1fr);
+        gap: 10px;
+        align-items: start;
+      }
+    }
+
+    .kv-key { font-weight: 600; color: var(--ink); min-width: 0; }
+    .kv-val { color: var(--ink-2); min-width: 0; }
+
+    .note-box {
+      font-size: 12.5px;
+      line-height: 1.62;
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--well);
+      color: var(--ink-2);
+    }
+
+    .note-box.crimson {
+      background: var(--crimson-soft);
+      border-color: var(--crimson-border);
+      color: var(--ink);
+    }
+
+    .note-box strong { color: var(--ink); font-weight: 600; }
+
+    .footer {
+      border-top: 1px solid var(--border);
+      padding-top: 16px;
+      font-size: 12.5px;
+      color: var(--muted);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { transition: none !important; }
+    }
+
+    @media print {
+      html, html[data-theme="dark"] {
+        --bg: #FFFFFF;
+        --surface: #FFFFFF;
+        --well: #F3F0E8;
+        --border: #D9D4C9;
+        --border-strong: #B8B2A5;
+        --ink: #1A1918;
+        --ink-2: #3F3C36;
+        --muted: #5C5850;
+        --claude: #AE4E2E;
+        --claude-soft: #F7EEEA;
+        --claude-border: #DFBFA9;
+        --teal: #235961;
+        --teal-soft: #EDF4F5;
+        --teal-border: #BED3D6;
+        --crimson: #9E3434;
+        --crimson-soft: #F9EFEF;
+        --crimson-border: #DFBCBC;
+      }
+      .topbar, .no-print, .node-jump { display: none !important; }
+      .fig-desktop { display: block !important; }
+      .fig-mobile { display: none !important; }
+      body { font-size: 12px; }
+      .container { max-width: 100%; padding: 0; gap: 22px; }
+      .figure-card, .inspector, .v-card, .sub-card { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <a href="#main-content" class="skip-link">본문으로 건너뛰기</a>
+
+  <header class="topbar" id="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-row">
+        <div class="brand">
+          <span class="brand-title">ADR Note</span>
+          <span class="brand-sep" aria-hidden="true"></span>
+          <span class="brand-sub">알고리즘 아키텍처</span>
+        </div>
+        <div class="topbar-actions no-print">
+          <button type="button" class="btn" id="theme-btn" aria-pressed="false">다크</button>
+          <button type="button" class="btn" onclick="window.print()">인쇄 / PDF</button>
+        </div>
+      </div>
+      <nav class="nav-links no-print" aria-label="목차">
+        <a class="nav-link" href="#sec1">01 전체 구조</a>
+        <a class="nav-link" href="#sec2">02 장문 분해</a>
+        <a class="nav-link" href="#sec3">03 검증기 V1–V6</a>
+        <a class="nav-link" href="#sec4">04 문헌 · 인과성</a>
+        <a class="nav-link" href="#sec5">05 보안 · 격리</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container" id="main-content">
+    <section class="doc-header">
+      <h1>약물이상반응(ADR) 보고 지원 시스템<br />추론 · 검증 분리 아키텍처</h1>
+      <p class="doc-lead">
+        ADR Note는 AI의 임상 문맥 추론과 <strong>0-LLM 결정론 규칙·검증 엔진</strong>을 분리해 동작합니다.
+        데스크톱에서는 전체 병렬·분기 구조를 와이드 모식도로, 모바일에서는 화면 잘림 없는 세로 모식도로 자동 전환됩니다.
+      </p>
+      <div class="doc-meta">
+        <span><strong>기준 버전</strong> v0.1.36 (<code>7aba071</code>)</span>
+        <span><strong>구성</strong> 로컬 Rust + TypeScript</span>
+        <span><strong>대상</strong> 의료진 · 약물감시 담당자</span>
+        <span><strong>예시</strong> 합성·비식별 데이터 전용</span>
+      </div>
+      <div class="legend" aria-label="모식도 색상 범례">
+        <span class="legend-item"><span class="swatch swatch-teal"></span>로컬 결정론 (0-LLM)</span>
+        <span class="legend-item"><span class="swatch swatch-claude"></span>AI 추론 · 자가교정</span>
+        <span class="legend-item"><span class="swatch swatch-crimson"></span>차단 게이트 · 보안 경계</span>
+        <span class="legend-item"><span class="swatch swatch-neutral"></span>공식 DB · 분기 · HITL</span>
+      </div>
+    </section>
+
+    <!-- ==================== 01. MASTER ARCHITECTURE ==================== -->
+    <section id="sec1" class="section">
+      <div class="section-head">
+        <h2 class="section-title">01. 전체 처리 구조 (그림 1)</h2>
+        <p class="section-desc">모식도의 각 단계나 분기 다이아몬드(◇)를 선택하면 아래 해설 패널에 상세 기준과 합성 예시가 표시됩니다.</p>
+      </div>
+
+      <div class="figure-card">
+        <!-- DESKTOP PANORAMIC 2-ROW ARCHITECTURE -->
+        <svg class="fig-desktop" viewBox="0 0 1040 492" role="img" aria-label="ADR Note 전체 임상 알고리즘 와이드 모식도">
+          <defs>
+            <marker id="d1-ink" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M1 1.5 L8.5 5 L1 8.5 z" fill="var(--muted)" />
+            </marker>
+            <marker id="d1-claude" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M1 1.5 L8.5 5 L1 8.5 z" fill="var(--claude)" />
+            </marker>
+            <marker id="d1-crimson" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M1 1.5 L8.5 5 L1 8.5 z" fill="var(--crimson)" />
+            </marker>
+            <marker id="d1-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M1 1.5 L8.5 5 L1 8.5 z" fill="var(--teal)" />
+            </marker>
+          </defs>
+
+          <!-- Outer Local Execution Boundary -->
+          <rect x="8" y="8" width="1024" height="476" rx="14" fill="var(--bg)" stroke="var(--border-strong)" stroke-dasharray="6 4" stroke-width="1.2" />
+          <text x="24" y="30" fill="var(--muted)" font-size="12" font-weight="600">로컬 실행 경계 (On-Device Rust + TS · 외부 전송은 승인 통과 가명 데이터만 허용)</text>
+
+          <!-- Top Row: 01 -> 02 -> ◇ 승인? -> 03 -> ◇ 길이? -->
+          <g class="svg-node is-active" data-node="n1" tabindex="0" role="button" aria-label="01 원문 무손실 인덱싱">
+            <rect class="node-shape" x="24" y="64" width="194" height="84" rx="9" fill="var(--teal-soft)" stroke="var(--teal)" stroke-width="1.4" />
+            <text x="38" y="87" fill="var(--teal)" font-size="12" font-weight="700">01 · 0-LLM · emr_index</text>
+            <text x="38" y="110" fill="var(--ink)" font-size="13.5" font-weight="700">무손실 인덱싱 · ConText</text>
+            <text x="38" y="131" fill="var(--ink-2)" font-size="12">14종 검사·MAR → 3-Pool</text>
+          </g>
+
+          <line x1="218" y1="106" x2="244" y2="106" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#d1-ink)" />
+
+          <g class="svg-node" data-node="n2" tabindex="0" role="button" aria-label="02 PHI 비식별화 및 세션">
+            <rect class="node-shape" x="248" y="64" width="194" height="84" rx="9" fill="var(--crimson-soft)" stroke="var(--crimson)" stroke-width="1.4" />
+            <text x="262" y="87" fill="var(--crimson)" font-size="12" font-weight="700">02 · 0-LLM · phi.rs</text>
+            <text x="262" y="110" fill="var(--ink)" font-size="13.5" font-weight="700">10단계 PHI 비식별화</text>
+            <text x="262" y="131" fill="var(--ink-2)" font-size="12">LRU 20 · 최대 40턴 토큰</text>
+          </g>
+
+          <line x1="442" y1="106" x2="466" y2="106" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#d1-ink)" />
+
+          <g class="svg-node" data-node="d1" tabindex="0" role="button" aria-label="전송 승인 게이트">
+            <polygon class="node-shape" points="528,62 586,106 528,150 470,106" fill="var(--crimson-soft)" stroke="var(--crimson)" stroke-width="1.4" />
+            <text x="528" y="102" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="700">승인?</text>
+            <text x="528" y="119" text-anchor="middle" fill="var(--crimson)" font-size="12" font-weight="600">1회 게이트</text>
+          </g>
+
+          <!-- Cancel branch above d1 -->
+          <line x1="528" y1="62" x2="528" y2="48" stroke="var(--crimson)" stroke-width="1.3" />
+          <rect x="466" y="20" width="124" height="26" rx="5" fill="var(--surface)" stroke="var(--crimson-border)" />
+          <text x="528" y="37" text-anchor="middle" fill="var(--crimson)" font-size="12" font-weight="600">거절 → 즉시 중단</text>
+
+          <line x1="586" y1="106" x2="616" y2="106" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#d1-ink)" />
+
+          <g class="svg-node" data-node="n3" tabindex="0" role="button" aria-label="03 거버넌스 컴파일 및 채팅 라우터">
+            <rect class="node-shape" x="620" y="64" width="214" height="84" rx="9" fill="var(--teal-soft)" stroke="var(--teal)" stroke-width="1.4" />
+            <text x="634" y="87" fill="var(--teal)" font-size="12" font-weight="700">03 · 0-LLM · ruleCompiler</text>
+            <text x="634" y="110" fill="var(--ink)" font-size="13.5" font-weight="700">6계층 규칙 · 7축 충돌 차단</text>
+            <text x="634" y="131" fill="var(--ink-2)" font-size="12">스레드 격리 · 판단 우회</text>
+          </g>
+
+          <line x1="834" y1="106" x2="862" y2="106" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#d1-ink)" />
+
+          <g class="svg-node" data-node="d2" tabindex="0" role="button" aria-label="원문 길이 분기">
+            <polygon class="node-shape" points="934,62 1002,106 934,150 866,106" fill="var(--well)" stroke="var(--border-strong)" stroke-width="1.4" />
+            <text x="934" y="102" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="700">원문 길이?</text>
+            <text x="934" y="119" text-anchor="middle" fill="var(--muted)" font-size="12">8K · 12K</text>
+          </g>
+
+          <!-- Orthogonal transition from Row 1 (d2) to Row 2 (n4) -->
+          <path d="M 934 150 L 934 186 L 121 186 L 121 236" fill="none" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#d1-ink)" />
+          <rect x="406" y="173" width="228" height="24" rx="12" fill="var(--surface)" stroke="var(--border)" />
+          <text x="520" y="189" text-anchor="middle" fill="var(--ink-2)" font-size="12" font-weight="600">≤8K Fast · 8–12K 분해 · &gt;12K Map</text>
+
+          <!-- Repair Feedback Rail above Row 2 -->
+          <path d="M 730 236 L 730 212 L 368 212 L 368 236" fill="none" stroke="var(--crimson)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#d1-crimson)" />
+          <rect x="454" y="200" width="194" height="22" rx="5" fill="var(--crimson-soft)" stroke="var(--crimson-border)" />
+          <text x="551" y="215" text-anchor="middle" fill="var(--crimson)" font-size="12" font-weight="600">Targeted Repair (최대 1회)</text>
+
+          <!-- Row 2: 04 -> 05 -> 06 -> ◇ 오류? -> 07 -->
+          <g class="svg-node" data-node="n4" tabindex="0" role="button" aria-label="04 공식 문헌 선조회 및 MedDRA KOPS">
+            <rect class="node-shape" x="24" y="240" width="194" height="88" rx="9" fill="var(--well)" stroke="var(--border-strong)" stroke-width="1.4" />
+            <text x="38" y="263" fill="var(--muted)" font-size="12" font-weight="700">04 · 공식 DB · 사전</text>
+            <text x="38" y="286" fill="var(--ink)" font-size="13.5" font-weight="700">문헌 선조회 · MedDRA</text>
+            <text x="38" y="307" fill="var(--ink-2)" font-size="12">식약처 3종·FDA·PubMed</text>
+          </g>
+
+          <line x1="218" y1="284" x2="244" y2="284" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#d1-ink)" />
+
+          <g class="svg-node" data-node="n5" tabindex="0" role="button" aria-label="05 AI 추론 및 쌍별 이중 인과성 판정">
+            <rect class="node-shape" x="248" y="240" width="210" height="88" rx="9" fill="var(--claude-soft)" stroke="var(--claude)" stroke-width="1.5" />
+            <text x="262" y="263" fill="var(--claude)" font-size="12" font-weight="700">05 · AI 추론 + 결정론 배점</text>
+            <text x="262" y="286" fill="var(--ink)" font-size="13.5" font-weight="700">쌍별 인과성 · CTCAE v6.0</text>
+            <text x="262" y="307" fill="var(--ink-2)" font-size="12">locked 보존 · 3계층 교정</text>
+          </g>
+
+          <line x1="458" y1="284" x2="482" y2="284" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#d1-ink)" />
+
+          <g class="svg-node" data-node="n6" tabindex="0" role="button" aria-label="06 V1-V6 결정론 교차검증기">
+            <rect class="node-shape" x="486" y="240" width="166" height="88" rx="9" fill="var(--crimson-soft)" stroke="var(--crimson)" stroke-width="1.4" />
+            <text x="500" y="263" fill="var(--crimson)" font-size="12" font-weight="700">06 · 0-LLM 검증</text>
+            <text x="500" y="286" fill="var(--ink)" font-size="13.5" font-weight="700">V1–V6 · 인용 감사</text>
+            <text x="500" y="307" fill="var(--ink-2)" font-size="12">스팬·시간·19종·인용</text>
+          </g>
+
+          <line x1="652" y1="284" x2="672" y2="284" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#d1-ink)" />
+
+          <g class="svg-node" data-node="d3" tabindex="0" role="button" aria-label="오류 검출 및 Repair 분기">
+            <polygon class="node-shape" points="730,240 784,284 730,328 676,284" fill="var(--crimson-soft)" stroke="var(--crimson)" stroke-width="1.4" />
+            <text x="730" y="280" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="700">오류?</text>
+            <text x="730" y="297" text-anchor="middle" fill="var(--crimson)" font-size="12" font-weight="600">악화 롤백</text>
+          </g>
+
+          <line x1="784" y1="284" x2="812" y2="284" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#d1-ink)" />
+
+          <g class="svg-node" data-node="n7" tabindex="0" role="button" aria-label="07 의료진 검토 및 KAERS 8탭">
+            <rect class="node-shape" x="816" y="240" width="200" height="88" rx="9" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.6" />
+            <text x="830" y="263" fill="var(--muted)" font-size="12" font-weight="700">07 · HITL 최종 결정</text>
+            <text x="830" y="286" fill="var(--ink)" font-size="13.5" font-weight="700">H.1 · 질문 · KAERS 8탭</text>
+            <text x="830" y="307" fill="var(--ink-2)" font-size="12">원문잠금·복원·경고배너</text>
+          </g>
+
+          <!-- Re-evaluation loop under Row 2 -->
+          <path d="M 916 328 L 916 364 L 121 364 L 121 332" fill="none" stroke="var(--teal)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#d1-teal)" />
+          <rect x="372" y="352" width="296" height="24" rx="12" fill="var(--teal-soft)" stroke="var(--teal-border)" />
+          <text x="520" y="368" text-anchor="middle" fill="var(--teal)" font-size="12" font-weight="600">답변 반영 · 다시 리뷰 (최신 스냅샷 일치 시 커밋)</text>
+
+          <!-- Bottom Cross-Cutting Local Rails -->
+          <rect x="24" y="394" width="992" height="74" rx="10" fill="var(--well)" stroke="var(--border-strong)" stroke-width="1.1" />
+          <text x="38" y="415" fill="var(--teal)" font-size="12" font-weight="700">상시 작동 로컬 기반 레일 (Cross-Cutting Local Rails)</text>
+
+          <rect x="38" y="424" width="232" height="32" rx="6" fill="var(--surface)" stroke="var(--border)" />
+          <text x="154" y="445" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="600">SQLite 무손실 · FTS5 trigram</text>
+
+          <rect x="282" y="424" width="232" height="32" rx="6" fill="var(--surface)" stroke="var(--border)" />
+          <text x="398" y="445" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="600">CasePhiSession (LRU 20 · 파기)</text>
+
+          <rect x="526" y="424" width="232" height="32" rx="6" fill="var(--surface)" stroke="var(--border)" />
+          <text x="642" y="445" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="600">RuleCompiler 6계층 · 7축 충돌</text>
+
+          <rect x="770" y="424" width="232" height="32" rx="6" fill="var(--surface)" stroke="var(--border)" />
+          <text x="886" y="445" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="600">Checkpoint · Undo · 평가 이력</text>
+        </svg>
+
+        <!-- MOBILE PORTRAIT VERTICAL ARCHITECTURE -->
+        <svg class="fig-mobile" viewBox="0 0 480 996" role="img" aria-label="ADR Note 전체 임상 알고리즘 모바일 세로 모식도">
+          <defs>
+            <marker id="m1-ink" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M1 1.5 L8.5 5 L1 8.5 z" fill="var(--muted)" />
+            </marker>
+            <marker id="m1-crimson" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M1 1.5 L8.5 5 L1 8.5 z" fill="var(--crimson)" />
+            </marker>
+            <marker id="m1-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M1 1.5 L8.5 5 L1 8.5 z" fill="var(--teal)" />
+            </marker>
+          </defs>
+
+          <rect x="6" y="8" width="468" height="980" rx="12" fill="var(--bg)" stroke="var(--border-strong)" stroke-dasharray="5 4" stroke-width="1.2" />
+          <text x="20" y="29" fill="var(--muted)" font-size="12" font-weight="600">로컬 실행 경계 (Rust + TS)</text>
+
+          <!-- Feedback rails -->
+          <path d="M 92 936 L 26 936 L 26 552 L 84 552" fill="none" stroke="var(--teal)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#m1-teal)" />
+          <rect x="13" y="714" width="26" height="106" rx="4" fill="var(--teal-soft)" stroke="var(--teal-border)" />
+          <text x="26" y="767" text-anchor="middle" fill="var(--teal)" font-size="12" font-weight="600" transform="rotate(-90 26 767)">답변 · 재리뷰</text>
+
+          <path d="M 326 832 L 454 832 L 454 628 L 396 628" fill="none" stroke="var(--crimson)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#m1-crimson)" />
+          <rect x="441" y="676" width="26" height="106" rx="4" fill="var(--crimson-soft)" stroke="var(--crimson-border)" />
+          <text x="454" y="729" text-anchor="middle" fill="var(--crimson)" font-size="12" font-weight="600" transform="rotate(90 454 729)">Repair 1회</text>
+
+          <!-- Nodes -->
+          <g class="svg-node is-active" data-node="n1" tabindex="0" role="button" aria-label="01 원문 무손실 인덱싱">
+            <rect class="node-shape" x="88" y="42" width="304" height="68" rx="8" fill="var(--teal-soft)" stroke="var(--teal)" stroke-width="1.4" />
+            <text x="102" y="64" fill="var(--teal)" font-size="12" font-weight="700">01 · 0-LLM · emr_index</text>
+            <text x="102" y="84" fill="var(--ink)" font-size="14" font-weight="700">무손실 인덱싱 · ConText 3-Pool</text>
+            <text x="102" y="101" fill="var(--ink-2)" font-size="12">14종 검사·MAR 충돌 · FTS5</text>
+          </g>
+          <line x1="240" y1="110" x2="240" y2="132" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#m1-ink)" />
+
+          <g class="svg-node" data-node="n2" tabindex="0" role="button" aria-label="02 PHI 비식별화">
+            <rect class="node-shape" x="88" y="136" width="304" height="68" rx="8" fill="var(--crimson-soft)" stroke="var(--crimson)" stroke-width="1.4" />
+            <text x="102" y="158" fill="var(--crimson)" font-size="12" font-weight="700">02 · 0-LLM · phi.rs</text>
+            <text x="102" y="178" fill="var(--ink)" font-size="14" font-weight="700">10단계 PHI 비식별화 · 세션</text>
+            <text x="102" y="195" fill="var(--ink-2)" font-size="12">LRU 20 · 최대 40턴 일관 토큰</text>
+          </g>
+          <line x1="240" y1="204" x2="240" y2="224" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#m1-ink)" />
+
+          <g class="svg-node" data-node="d1" tabindex="0" role="button" aria-label="전송 승인 게이트">
+            <polygon class="node-shape" points="240,228 332,266 240,304 148,266" fill="var(--crimson-soft)" stroke="var(--crimson)" stroke-width="1.4" />
+            <text x="240" y="262" text-anchor="middle" fill="var(--ink)" font-size="13" font-weight="700">전송 승인?</text>
+            <text x="240" y="279" text-anchor="middle" fill="var(--crimson)" font-size="12">1회 게이트</text>
+          </g>
+          <line x1="148" y1="266" x2="108" y2="266" stroke="var(--crimson)" stroke-width="1.3" marker-end="url(#m1-crimson)" />
+          <rect x="20" y="246" width="84" height="40" rx="6" fill="var(--surface)" stroke="var(--crimson-border)" />
+          <text x="62" y="264" text-anchor="middle" fill="var(--crimson)" font-size="12" font-weight="700">거절 중단</text>
+          <text x="62" y="280" text-anchor="middle" fill="var(--muted)" font-size="12">취소</text>
+          <line x1="240" y1="304" x2="240" y2="328" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#m1-ink)" />
+
+          <g class="svg-node" data-node="n3" tabindex="0" role="button" aria-label="03 규칙 컴파일 및 라우터">
+            <rect class="node-shape" x="88" y="332" width="304" height="66" rx="8" fill="var(--teal-soft)" stroke="var(--teal)" stroke-width="1.4" />
+            <text x="102" y="354" fill="var(--teal)" font-size="12" font-weight="700">03 · 0-LLM · ruleCompiler</text>
+            <text x="102" y="374" fill="var(--ink)" font-size="14" font-weight="700">6계층 규칙 · 7축 충돌 차단</text>
+            <text x="102" y="390" fill="var(--ink-2)" font-size="12">스레드 격리 · 판단 요청 우회</text>
+          </g>
+          <line x1="240" y1="398" x2="240" y2="416" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#m1-ink)" />
+
+          <g class="svg-node" data-node="d2" tabindex="0" role="button" aria-label="원문 길이 분기">
+            <polygon class="node-shape" points="240,420 332,452 240,484 148,452" fill="var(--well)" stroke="var(--border-strong)" stroke-width="1.4" />
+            <text x="240" y="449" text-anchor="middle" fill="var(--ink)" font-size="13" font-weight="700">원문 길이?</text>
+            <text x="240" y="465" text-anchor="middle" fill="var(--muted)" font-size="12">8K · 12K</text>
+          </g>
+          <line x1="240" y1="484" x2="240" y2="518" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#m1-ink)" />
+          <rect x="116" y="490" width="248" height="22" rx="4" fill="var(--surface)" stroke="var(--border)" />
+          <text x="240" y="505" text-anchor="middle" fill="var(--ink-2)" font-size="12" font-weight="600">≤8K Fast · 8–12K 분해 · &gt;12K Map</text>
+
+          <g class="svg-node" data-node="n4" tabindex="0" role="button" aria-label="04 공식 문헌 선조회 및 MedDRA">
+            <rect class="node-shape" x="88" y="522" width="304" height="58" rx="8" fill="var(--well)" stroke="var(--border-strong)" stroke-width="1.4" />
+            <text x="102" y="546" fill="var(--ink)" font-size="13.5" font-weight="700">04 · 문헌 선조회 · MedDRA · KOPS</text>
+            <text x="102" y="566" fill="var(--ink-2)" font-size="12">식약처 3종·FDA·PubMed · 3단계 LIKE</text>
+          </g>
+          <line x1="240" y1="580" x2="240" y2="596" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#m1-ink)" />
+
+          <g class="svg-node" data-node="n5" tabindex="0" role="button" aria-label="05 AI 추론 및 쌍별 인과성">
+            <rect class="node-shape" x="88" y="600" width="304" height="68" rx="8" fill="var(--claude-soft)" stroke="var(--claude)" stroke-width="1.5" />
+            <text x="102" y="622" fill="var(--claude)" font-size="12" font-weight="700">05 · AI 추론 + 결정론 배점</text>
+            <text x="102" y="642" fill="var(--ink)" font-size="14" font-weight="700">쌍별 인과성 · CTCAE v6.0</text>
+            <text x="102" y="659" fill="var(--ink-2)" font-size="12">locked 보존 · 3계층 교정</text>
+          </g>
+          <line x1="240" y1="668" x2="240" y2="690" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#m1-ink)" />
+
+          <g class="svg-node" data-node="n6" tabindex="0" role="button" aria-label="06 V1-V6 교차검증기">
+            <rect class="node-shape" x="88" y="694" width="304" height="68" rx="8" fill="var(--crimson-soft)" stroke="var(--crimson)" stroke-width="1.4" />
+            <text x="102" y="716" fill="var(--crimson)" font-size="12" font-weight="700">06 · 0-LLM 검증 · lit/audit</text>
+            <text x="102" y="736" fill="var(--ink)" font-size="14" font-weight="700">V1–V6 교차검증기 · 인용 감사</text>
+            <text x="102" y="753" fill="var(--ink-2)" font-size="12">스팬·시간·19종·정합·기준·인용</text>
+          </g>
+          <line x1="240" y1="762" x2="240" y2="790" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#m1-ink)" />
+
+          <g class="svg-node" data-node="d3" tabindex="0" role="button" aria-label="오류 검출 및 Repair 분기">
+            <polygon class="node-shape" points="240,794 326,832 240,870 154,832" fill="var(--crimson-soft)" stroke="var(--crimson)" stroke-width="1.4" />
+            <text x="240" y="828" text-anchor="middle" fill="var(--ink)" font-size="13" font-weight="700">오류 검출?</text>
+            <text x="240" y="845" text-anchor="middle" fill="var(--crimson)" font-size="12">악화 시 롤백</text>
+          </g>
+          <line x1="240" y1="870" x2="240" y2="896" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#m1-ink)" />
+
+          <g class="svg-node" data-node="n7" tabindex="0" role="button" aria-label="07 의료진 검토 및 KAERS 8탭">
+            <rect class="node-shape" x="88" y="900" width="304" height="72" rx="8" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.6" />
+            <text x="102" y="922" fill="var(--muted)" font-size="12" font-weight="700">07 · HITL · 의료진 최종 결정</text>
+            <text x="102" y="942" fill="var(--ink)" font-size="14" font-weight="700">H.1 · 확인 질문 · KAERS 8탭</text>
+            <text x="102" y="960" fill="var(--ink-2)" font-size="12">rawEmrLocked · Checkpoint · 배너</text>
+          </g>
+        </svg>
+
+        <div class="figure-caption">
+          그림 1. ADR Note v0.1.36 전체 임상 알고리즘 모식도(데스크톱 와이드 / 모바일 세로 자동 전환). 각 노드를 누르면 아래 상세 해설이 갱신됩니다.
+        </div>
+      </div>
+
+      <!-- Full-Width Node Inspector -->
+      <aside class="inspector" id="node-inspector" aria-live="polite">
+        <div class="insp-head">
+          <div class="insp-head-left">
+            <span class="insp-step" id="insp-step">01</span>
+            <span class="insp-role" id="insp-role">로컬 결정론 · 0-LLM</span>
+            <h3 class="insp-title" id="insp-title"></h3>
+          </div>
+          <div class="insp-module" id="insp-module"></div>
+        </div>
+        <div class="insp-grid">
+          <div class="insp-block">
+            <span class="insp-label">역할</span>
+            <p class="insp-text" id="insp-summary"></p>
+          </div>
+          <div class="insp-block">
+            <span class="insp-label teal">동작 원리</span>
+            <p class="insp-text" id="insp-how"></p>
+          </div>
+          <div class="insp-block">
+            <span class="insp-label crimson">핵심 가드레일</span>
+            <p class="insp-text" id="insp-guard"></p>
+          </div>
+          <div class="insp-block">
+            <span class="insp-label">합성 예시</span>
+            <div class="example-line" id="insp-example"></div>
+          </div>
+        </div>
+        <div class="node-jump no-print" aria-label="단계 바로 선택">
+          <button type="button" class="node-chip is-active" data-jump="n1">01</button>
+          <button type="button" class="node-chip" data-jump="n2">02</button>
+          <button type="button" class="node-chip" data-jump="d1">승인◇</button>
+          <button type="button" class="node-chip" data-jump="n3">03</button>
+          <button type="button" class="node-chip" data-jump="d2">길이◇</button>
+          <button type="button" class="node-chip" data-jump="n4">04</button>
+          <button type="button" class="node-chip" data-jump="n5">05</button>
+          <button type="button" class="node-chip" data-jump="n6">06</button>
+          <button type="button" class="node-chip" data-jump="d3">오류◇</button>
+          <button type="button" class="node-chip" data-jump="n7">07</button>
+        </div>
+      </aside>
+    </section>
+
+    <!-- ==================== 02. LONG-EMR PIPELINE ==================== -->
+    <section id="sec2" class="section">
+      <div class="section-head">
+        <h2 class="section-title">02. 장문 EMR 분해 · Re-pull · 자가교정 (그림 2)</h2>
+        <p class="section-desc">원문 길이에 따라 Fast Path와 분해 파이프라인(Step A → B → C)으로 분기하며, 오류 악화 시 즉시 롤백하는 1회 지정 교정 루프를 포함합니다.</p>
+      </div>
+
+      <div class="figure-card">
+        <!-- DESKTOP WIDE PIPELINE -->
+        <svg class="fig-desktop" viewBox="0 0 1040 340" role="img" aria-label="장문 EMR 분해 파이프라인 와이드 모식도">
+          <defs>
+            <marker id="d2-ink" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M1 1.5 L8.5 5 L1 8.5 z" fill="var(--muted)" />
+            </marker>
+            <marker id="d2-crimson" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M1 1.5 L8.5 5 L1 8.5 z" fill="var(--crimson)" />
+            </marker>
+            <marker id="d2-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M1 1.5 L8.5 5 L1 8.5 z" fill="var(--teal)" />
+            </marker>
+          </defs>
+
+          <!-- Top Fast Path Bypass Lane -->
+          <rect x="164" y="16" width="712" height="58" rx="9" fill="var(--teal-soft)" stroke="var(--teal-border)" stroke-dasharray="5 3" />
+          <text x="180" y="38" fill="var(--teal)" font-size="12" font-weight="700">≤ 8,000자 · Fast Path (단문 외래·경과기록)</text>
+          <text x="180" y="58" fill="var(--ink-2)" font-size="12">선조회 근거 + 원문 단일 주입 → 단일 LLM 추론 (+ 최초 H.1 정리)</text>
+
+          <!-- Length Router Diamond -->
+          <polygon points="84,126 150,168 84,210 18,168" fill="var(--well)" stroke="var(--border-strong)" stroke-width="1.4" />
+          <text x="84" y="164" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="700">원문 길이</text>
+          <text x="84" y="181" text-anchor="middle" fill="var(--muted)" font-size="12">분기</text>
+
+          <!-- Branch to Fast Path -->
+          <path d="M 84 126 L 84 45 L 160 45" fill="none" stroke="var(--teal)" stroke-width="1.4" marker-end="url(#d2-teal)" />
+          <path d="M 876 45 L 896 45 L 896 122" fill="none" stroke="var(--teal)" stroke-width="1.4" marker-end="url(#d2-teal)" />
+
+          <!-- Branch to Main Decomposed Lane -->
+          <line x1="150" y1="168" x2="174" y2="168" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#d2-ink)" />
+
+          <!-- Chunk Map (>12K) -->
+          <rect x="178" y="102" width="114" height="44" rx="7" fill="var(--claude-soft)" stroke="var(--claude)" stroke-width="1.2" />
+          <text x="235" y="121" text-anchor="middle" fill="var(--claude)" font-size="12" font-weight="700">&gt;12K Map</text>
+          <text x="235" y="137" text-anchor="middle" fill="var(--ink-2)" font-size="12">12K 무손실</text>
+          <path d="M 292 124 L 306 124 L 306 168" fill="none" stroke="var(--claude)" stroke-width="1.2" />
+
+          <!-- 8-12K Direct -->
+          <rect x="178" y="176" width="114" height="36" rx="7" fill="var(--surface)" stroke="var(--border-strong)" />
+          <text x="235" y="199" text-anchor="middle" fill="var(--ink-2)" font-size="12" font-weight="600">8K–12K 직행</text>
+          <line x1="292" y1="194" x2="314" y2="194" stroke="var(--muted)" stroke-width="1.3" marker-end="url(#d2-ink)" />
+
+          <!-- Step A -->
+          <rect x="318" y="126" width="112" height="86" rx="8" fill="var(--claude-soft)" stroke="var(--claude)" stroke-width="1.4" />
+          <text x="374" y="150" text-anchor="middle" fill="var(--claude)" font-size="12" font-weight="700">Step A</text>
+          <text x="374" y="171" text-anchor="middle" fill="var(--ink)" font-size="13" font-weight="700">구조화 추출</text>
+          <text x="374" y="192" text-anchor="middle" fill="var(--ink-2)" font-size="12">[S0001] 바인딩</text>
+
+          <line x1="430" y1="168" x2="452" y2="168" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#d2-ink)" />
+
+          <!-- V1-V3 -->
+          <rect x="456" y="126" width="108" height="86" rx="8" fill="var(--crimson-soft)" stroke="var(--crimson)" stroke-width="1.4" />
+          <text x="510" y="150" text-anchor="middle" fill="var(--crimson)" font-size="12" font-weight="700">선검증</text>
+          <text x="510" y="172" text-anchor="middle" fill="var(--ink)" font-size="13" font-weight="700">V1·V2·V3</text>
+          <text x="510" y="192" text-anchor="middle" fill="var(--ink-2)" font-size="12">스팬·시간·수치</text>
+
+          <!-- Repair A below V1-V3 -->
+          <path d="M 510 212 L 510 238" fill="none" stroke="var(--crimson)" stroke-width="1.3" marker-end="url(#d2-crimson)" />
+          <rect x="424" y="242" width="172" height="62" rx="7" fill="var(--surface)" stroke="var(--crimson)" stroke-dasharray="4 3" />
+          <text x="510" y="263" text-anchor="middle" fill="var(--crimson)" font-size="12" font-weight="700">Repair A (최대 1회)</text>
+          <text x="510" y="280" text-anchor="middle" fill="var(--ink-2)" font-size="12">악화 시 원본 롤백</text>
+          <text x="510" y="295" text-anchor="middle" fill="var(--muted)" font-size="12">+ 스팬 보강(최대 2)</text>
+
+          <line x1="564" y1="168" x2="586" y2="168" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#d2-ink)" />
+
+          <!-- Step B -->
+          <rect x="590" y="126" width="124" height="86" rx="8" fill="var(--teal-soft)" stroke="var(--teal)" stroke-width="1.4" />
+          <text x="652" y="150" text-anchor="middle" fill="var(--teal)" font-size="12" font-weight="700">Step B (병렬)</text>
+          <text x="652" y="171" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="700">문헌 + 규칙 계산</text>
+          <text x="652" y="192" text-anchor="middle" fill="var(--ink-2)" font-size="12">FTS5 Re-pull 6×6</text>
+
+          <!-- Re-pull below Step B -->
+          <path d="M 652 238 L 652 216" fill="none" stroke="var(--teal)" stroke-width="1.3" marker-end="url(#d2-teal)" />
+          <rect x="606" y="242" width="132" height="62" rx="7" fill="var(--teal-soft)" stroke="var(--teal-border)" />
+          <text x="672" y="264" text-anchor="middle" fill="var(--teal)" font-size="12" font-weight="700">Folded ↔ FTS5</text>
+          <text x="672" y="281" text-anchor="middle" fill="var(--ink-2)" font-size="12">trigram 재검색</text>
+          <text x="672" y="296" text-anchor="middle" fill="var(--teal)" font-size="12">→ Promote</text>
+
+          <line x1="714" y1="168" x2="736" y2="168" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#d2-ink)" />
+
+          <!-- Step C -->
+          <rect x="740" y="126" width="110" height="86" rx="8" fill="var(--claude-soft)" stroke="var(--claude)" stroke-width="1.4" />
+          <text x="795" y="150" text-anchor="middle" fill="var(--claude)" font-size="12" font-weight="700">Step C</text>
+          <text x="795" y="171" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="700">추론·의견·H.1</text>
+          <text x="795" y="192" text-anchor="middle" fill="var(--ink-2)" font-size="12">추가 호출 0회</text>
+
+          <line x1="850" y1="168" x2="862" y2="168" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#d2-ink)" />
+
+          <!-- V4-V6 Final Gate -->
+          <rect x="866" y="126" width="108" height="86" rx="8" fill="var(--crimson-soft)" stroke="var(--crimson)" stroke-width="1.4" />
+          <text x="920" y="150" text-anchor="middle" fill="var(--crimson)" font-size="12" font-weight="700">최종 게이트</text>
+          <text x="920" y="172" text-anchor="middle" fill="var(--ink)" font-size="13" font-weight="700">V4·V5·V6</text>
+          <text x="920" y="192" text-anchor="middle" fill="var(--ink-2)" font-size="12">정합·기준·인용</text>
+
+          <!-- Repair C below V4-V6 -->
+          <path d="M 920 212 L 920 238" fill="none" stroke="var(--crimson)" stroke-width="1.3" marker-end="url(#d2-crimson)" />
+          <rect x="838" y="242" width="164" height="62" rx="7" fill="var(--surface)" stroke="var(--crimson)" stroke-dasharray="4 3" />
+          <text x="920" y="264" text-anchor="middle" fill="var(--crimson)" font-size="12" font-weight="700">Repair C (최대 1회)</text>
+          <text x="920" y="281" text-anchor="middle" fill="var(--ink-2)" font-size="12">악화 시 원본 롤백</text>
+          <text x="920" y="296" text-anchor="middle" fill="var(--muted)" font-size="12">상위 12건 오류 대상</text>
+
+          <!-- Output -->
+          <line x1="974" y1="168" x2="994" y2="168" stroke="var(--teal)" stroke-width="1.5" marker-end="url(#d2-teal)" />
+          <rect x="998" y="138" width="28" height="60" rx="14" fill="var(--teal)" />
+          <text x="1012" y="168" text-anchor="middle" fill="#FFFFFF" font-size="12" font-weight="700" transform="rotate(-90 1012 168)">확정</text>
+        </svg>
+
+        <!-- MOBILE VERTICAL PIPELINE -->
+        <svg class="fig-mobile" viewBox="0 0 480 718" role="img" aria-label="장문 EMR 분해 파이프라인 모바일 세로 모식도">
+          <defs>
+            <marker id="m2-ink" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M1 1.5 L8.5 5 L1 8.5 z" fill="var(--muted)" />
+            </marker>
+            <marker id="m2-crimson" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M1 1.5 L8.5 5 L1 8.5 z" fill="var(--crimson)" />
+            </marker>
+            <marker id="m2-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M1 1.5 L8.5 5 L1 8.5 z" fill="var(--teal)" />
+            </marker>
+          </defs>
+
+          <polygon points="260,12 356,46 260,80 164,46" fill="var(--well)" stroke="var(--border-strong)" stroke-width="1.4" />
+          <text x="260" y="43" text-anchor="middle" fill="var(--ink)" font-size="13" font-weight="700">원문 길이 분기</text>
+          <text x="260" y="59" text-anchor="middle" fill="var(--muted)" font-size="12">promptStages.ts</text>
+
+          <path d="M 164 46 L 62 46 L 62 206" fill="none" stroke="var(--teal)" stroke-width="1.4" marker-end="url(#m2-teal)" />
+          <rect x="14" y="210" width="96" height="68" rx="8" fill="var(--teal-soft)" stroke="var(--teal)" />
+          <text x="62" y="232" text-anchor="middle" fill="var(--teal)" font-size="12" font-weight="700">≤8K Fast</text>
+          <text x="62" y="250" text-anchor="middle" fill="var(--ink-2)" font-size="12">단일 추론</text>
+          <text x="62" y="266" text-anchor="middle" fill="var(--muted)" font-size="12">+ 최초 H.1</text>
+          <path d="M 62 278 L 62 590 L 146 590" fill="none" stroke="var(--teal)" stroke-width="1.4" marker-end="url(#m2-teal)" />
+
+          <line x1="260" y1="80" x2="260" y2="152" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#m2-ink)" />
+          <path d="M 356 46 L 418 46 L 418 92" fill="none" stroke="var(--claude)" stroke-width="1.3" marker-end="url(#m2-ink)" />
+          <rect x="358" y="96" width="110" height="46" rx="7" fill="var(--claude-soft)" stroke="var(--claude)" />
+          <text x="413" y="116" text-anchor="middle" fill="var(--claude)" font-size="12" font-weight="700">&gt;12K Map</text>
+          <text x="413" y="133" text-anchor="middle" fill="var(--ink-2)" font-size="12">12K 무손실</text>
+          <path d="M 413 142 L 413 184 L 368 184" fill="none" stroke="var(--claude)" stroke-width="1.2" marker-end="url(#m2-ink)" />
+
+          <rect x="150" y="156" width="214" height="58" rx="8" fill="var(--claude-soft)" stroke="var(--claude)" stroke-width="1.4" />
+          <text x="257" y="180" text-anchor="middle" fill="var(--ink)" font-size="13" font-weight="700">Step A · 구조화 추출</text>
+          <text x="257" y="200" text-anchor="middle" fill="var(--ink-2)" font-size="12">[S0001] 스팬 바인딩</text>
+          <line x1="257" y1="214" x2="257" y2="238" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#m2-ink)" />
+
+          <rect x="150" y="242" width="214" height="50" rx="8" fill="var(--crimson-soft)" stroke="var(--crimson)" stroke-width="1.4" />
+          <text x="257" y="264" text-anchor="middle" fill="var(--crimson)" font-size="13" font-weight="700">선검증 · V1 · V2 · V3</text>
+          <text x="257" y="282" text-anchor="middle" fill="var(--ink-2)" font-size="12">스팬·시간·19종 수치</text>
+          <path d="M 364 267 L 382 267" fill="none" stroke="var(--crimson)" stroke-width="1.2" marker-end="url(#m2-crimson)" />
+          <rect x="386" y="240" width="84" height="54" rx="6" fill="var(--surface)" stroke="var(--crimson)" stroke-dasharray="4 3" />
+          <text x="428" y="262" text-anchor="middle" fill="var(--crimson)" font-size="12" font-weight="700">Repair A</text>
+          <text x="428" y="280" text-anchor="middle" fill="var(--muted)" font-size="12">악화 롤백</text>
+          <line x1="257" y1="292" x2="257" y2="322" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#m2-ink)" />
+
+          <rect x="150" y="326" width="214" height="44" rx="7" fill="var(--well)" stroke="var(--border-strong)" />
+          <text x="257" y="346" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="600">차단행 제거 · 스팬 보강(≤2)</text>
+          <text x="257" y="362" text-anchor="middle" fill="var(--muted)" font-size="12">evidenceSpanFallback</text>
+          <line x1="257" y1="370" x2="257" y2="394" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#m2-ink)" />
+
+          <rect x="150" y="398" width="214" height="58" rx="8" fill="var(--teal-soft)" stroke="var(--teal)" stroke-width="1.4" />
+          <text x="257" y="422" text-anchor="middle" fill="var(--teal)" font-size="13" font-weight="700">Step B · 문헌 + 규칙 계산</text>
+          <text x="257" y="442" text-anchor="middle" fill="var(--ink-2)" font-size="12">FTS5 Re-pull (6×6)</text>
+          <line x1="257" y1="456" x2="257" y2="480" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#m2-ink)" />
+
+          <rect x="150" y="484" width="214" height="58" rx="8" fill="var(--claude-soft)" stroke="var(--claude)" stroke-width="1.4" />
+          <text x="257" y="508" text-anchor="middle" fill="var(--ink)" font-size="13" font-weight="700">Step C · 추론 · 의견 · H.1</text>
+          <text x="257" y="528" text-anchor="middle" fill="var(--ink-2)" font-size="12">추가 LLM 호출 0회</text>
+          <line x1="257" y1="542" x2="257" y2="562" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#m2-ink)" />
+
+          <rect x="150" y="566" width="214" height="50" rx="8" fill="var(--crimson-soft)" stroke="var(--crimson)" stroke-width="1.4" />
+          <text x="257" y="588" text-anchor="middle" fill="var(--crimson)" font-size="13" font-weight="700">최종 게이트 · V4 · V5 · V6</text>
+          <text x="257" y="606" text-anchor="middle" fill="var(--ink-2)" font-size="12">정합·공식기준·인용·MedDRA</text>
+          <path d="M 364 591 L 382 591" fill="none" stroke="var(--crimson)" stroke-width="1.2" marker-end="url(#m2-crimson)" />
+          <rect x="386" y="564" width="84" height="54" rx="6" fill="var(--surface)" stroke="var(--crimson)" stroke-dasharray="4 3" />
+          <text x="428" y="586" text-anchor="middle" fill="var(--crimson)" font-size="12" font-weight="700">Repair C</text>
+          <text x="428" y="604" text-anchor="middle" fill="var(--muted)" font-size="12">악화 롤백</text>
+
+          <line x1="257" y1="616" x2="257" y2="652" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#m2-ink)" />
+          <rect x="166" y="656" width="182" height="44" rx="22" fill="var(--teal)" />
+          <text x="257" y="683" text-anchor="middle" fill="#FFFFFF" font-size="13" font-weight="700">검토 결과 확정 · 커밋</text>
+        </svg>
+
+        <div class="figure-caption">
+          그림 2. Targeted Repair는 <code>remainingErrors &gt; originalErrors</code>(오류 수가 원본보다 늘어남)일 때만 즉시 원본으로 롤백하며, 동일 오류 수이면 교정 결과를 유지합니다(<code>targetedRepair.ts</code>).
+        </div>
+      </div>
+
+      <div class="grid cols-2">
+        <div class="sub-card">
+          <span class="module-ref">emrRepull.ts · emr_search.rs</span>
+          <h3>Folded → FTS5 trigram Re-pull → Promote</h3>
+          <p>1차 추출에서 접힌 원문(<code>folded</code>)은 삭제되지 않습니다. 질의 시 <strong>SQLite FTS5 trigram</strong>(3자 미만/오류 시 <code>LIKE</code> 폴백)으로 재검색해 보강하고 1클릭으로 <code>active</code> 풀에 복귀시킵니다.</p>
+        </div>
+        <div class="sub-card">
+          <span class="module-ref">detailDistill.ts · ICH E2B(R3)</span>
+          <h3>H.1 6요소 자동 정리 및 0-LLM 감사</h3>
+          <p><code>!reviewedAt &amp;&amp; !detailDistilledOnce &amp;&amp; raw_emr</code> 첫 1회에만 직반영합니다. <code>(S0001)</code>·<code>[historical]</code>·<code>※</code> 메타 주석만 제거하고 임상 괄호(<code>(eGFR 38 mL/min)</code>)와 가명 토큰은 보존합니다.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 03. V1-V6 & GOVERNANCE ==================== -->
+    <section id="sec3" class="section">
+      <div class="section-head">
+        <h2 class="section-title">03. 결정론 검증기(V1–V6)와 규칙 우선순위</h2>
+        <p class="section-desc"><code>runCrossVerification()</code>이 V1~V6를 순차 실행해 AI 출력을 원문·시간·수치·공식 기준·문헌과 독립 대조합니다.</p>
+      </div>
+
+      <div class="filter-row no-print" role="group" aria-label="검증기 필터">
+        <button type="button" class="filter-btn" aria-pressed="true" data-vf="all">전체 6종</button>
+        <button type="button" class="filter-btn" aria-pressed="false" data-vf="hard">하드 차단 · Repair</button>
+        <button type="button" class="filter-btn" aria-pressed="false" data-vf="temporal">시간 · 정합성</button>
+        <button type="button" class="filter-btn" aria-pressed="false" data-vf="audit">인용 · 사전 감사</button>
+      </div>
+
+      <div class="v-grid" id="v-list">
+        <article class="v-card" data-vc="hard">
+          <div class="v-head">
+            <div class="v-title-group"><span class="v-code">V1</span><span class="v-name">Span &amp; ConText Guard</span></div>
+            <span class="v-tag crimson">하드 차단 · Repair</span>
+          </div>
+          <div class="module-ref">src/domain/verification/spanGuard.ts</div>
+          <p>각 행의 <code>spanId</code> 실존 및 <code>quote</code> 원문 포함 여부를 검사합니다. ADR은 <code>negated</code>/<code>historical</code>, 약물은 <code>not_administered</code>/<code>held</code>/<code>ordered_only</code>/<code>scheduled_future</code> 승격을 차단합니다.</p>
+          <div class="example-line">합성 예: "피부 발진 없음(negated)" → V1 error</div>
+        </article>
+
+        <article class="v-card" data-vc="temporal">
+          <div class="v-head">
+            <div class="v-title-group"><span class="v-code">V2</span><span class="v-name">Full Temporal Guard</span></div>
+            <span class="v-tag">역전 격리 · 확인 질문</span>
+          </div>
+          <div class="module-ref">src/domain/verification/temporalGuard.ts</div>
+          <p>모든 <code>(의심·병용약 × 이상반응)</code> 쌍의 부분 날짜와 동일일 <code>HH:MM</code> 시각을 전수 대조합니다. 역전 시 <code>isolatedRowKeys</code> 격리 + 3선택지 확인 질문을 생성하고, 외래 <code>endDate</code> 추정을 차단합니다.</p>
+          <div class="example-line">합성 예: 투약 14:00 vs 발현 09:00 → 동일일 역전</div>
+        </article>
+
+        <article class="v-card" data-vc="hard">
+          <div class="v-head">
+            <div class="v-title-group"><span class="v-code">V3</span><span class="v-name">Numeric &amp; Formulation Guard</span></div>
+            <span class="v-tag crimson">하드 차단 · Repair</span>
+          </div>
+          <div class="module-ref">numericGuard.ts · clinicalInvariants.ts</div>
+          <p><strong>19종 임상 지표</strong>(BP~INR), 복합제 용량 스왑/누락/중복(40자 창), 제형 접미어(<code>ER/SR/XR/SEMI/JR/FORTE</code>, 30자 근접 창), 원문 미존재 날짜(<code>YYYY-MM-DD</code>) 창작을 차단합니다.</p>
+          <div class="example-line">합성 예: 원문 "ANC 420" → "ANC 240" 변조 차단</div>
+        </article>
+
+        <article class="v-card" data-vc="temporal">
+          <div class="v-head">
+            <div class="v-title-group"><span class="v-code">V4</span><span class="v-name">Table ↔ Detail ↔ Opinion Parity</span></div>
+            <span class="v-tag">정합성 · 충돌 카드</span>
+          </div>
+          <div class="module-ref">src/domain/verification/parityGuard.ts</div>
+          <p>표·본문·검토의견 간 중대성(비중대 표 ↔ <code>[중대한 이상사례]</code>), 결과, 쌍별 WHO-UMC 등급을 대조합니다. 혼합 다중 쌍은 자동 덮어쓰기 대신 <code>ParityConflict</code> 선택 카드로 제시합니다.</p>
+          <div class="example-line">합성 예: 비중대 표 + [중대한 이상사례] → V4 error</div>
+        </article>
+
+        <article class="v-card" data-vc="hard">
+          <div class="v-head">
+            <div class="v-title-group"><span class="v-code">V5</span><span class="v-name">Tier 1 Guideline Audit</span></div>
+            <span class="v-tag crimson">공식 기준 모순 차단</span>
+          </div>
+          <div class="module-ref">src/domain/verification/guidelineAudit.ts</div>
+          <p><strong>규칙 7개 검사 조건</strong>(시간 역전, 보완불가 부재, 시간 미확정 <code>Probable+</code>·<code>Possible→Conditional</code>, 기타 시간 미확정 <code>Probable+</code>, 중단호전 부재, 대체원인 미배제, 재투여 없는 Certain)과 AI 객관 모순을 차단합니다.</p>
+          <div class="example-line">합성 예: 한국형 12점·재투여 없음 → AI Probable 유지</div>
+        </article>
+
+        <article class="v-card" data-vc="audit">
+          <div class="v-head">
+            <div class="v-title-group"><span class="v-code">V6</span><span class="v-name">Literature &amp; Citation Audit</span></div>
+            <span class="v-tag teal">인용 · 사전 감사</span>
+          </div>
+          <div class="module-ref">citationAudit.ts · lit/audit.rs</div>
+          <p><code>허가사항/첨부문서</code> 언급 시 선조회 Quote 근거 실존을 확인합니다. PMID/DOI 인용(최대 10건)은 4상태(<code>ok/mismatch/fabricated/unverified</code>)로 감사하고 로컬 MedDRA 8자리 LLT(<code>currency=Y</code>)를 검사합니다.</p>
+          <div class="example-line">합성 예: 선조회 없는 PMID 인용 → 미존재 배지</div>
+        </article>
+      </div>
+
+      <div class="grid cols-2">
+        <div class="sub-card">
+          <h3>RuleCompiler 6계층 우선순위</h3>
+          <div class="priority-stack">
+            <div class="pri-row p0"><span class="pri-tag">P0</span><span>Tier 1 안전 (PHI 강요 · 사실 변조 · 등급 고정 차단)</span></div>
+            <div class="pri-row"><span class="pri-tag">P1</span><span>Tier 1 공식 임상 기준 (WHO-UMC · 보수 안전)</span></div>
+            <div class="pri-row"><span class="pri-tag">P2</span><span>문서별 규칙 (<code>caseRules</code>)</span></div>
+            <div class="pri-row"><span class="pri-tag">P3</span><span>평가방식 프로필 (표준 / 엄격 / 사용자 정의)</span></div>
+            <div class="pri-row"><span class="pri-tag">P4</span><span>쓰기 설정 (구성 · 분량 · 어미 · 추가 지시)</span></div>
+            <div class="pri-row"><span class="pri-tag">P5</span><span>공통 작성 규칙 → 앱 기본 폴백</span></div>
+          </div>
+        </div>
+        <div class="sub-card">
+          <h3>7축 규칙 충돌 &amp; 전처리 약물 가드레일</h3>
+          <ul class="bullets">
+            <li><strong>7축:</strong> <code>tier1_safety</code> · <code>length_bound</code> · <code>tone_ending</code> · <code>format_layout</code> · <code>extraction_scope</code> · <code>terminology_lang</code> · <code>section_inclusion</code> (동계층 충돌 시 양쪽 제외).</li>
+            <li><strong>건전성 탐지:</strong> <code>shadowedRules</code>와 이행 불가 조합(필수 섹션 ≥5개 + 1~3문장 극단 제한).</li>
+            <li><strong>약물 행 가드레일 3종:</strong> ① 80자 창 근거 없는 투여조치 제거, ② 외래 <code>endDate</code> 임의 추정 제거, ③ 발현 후 교체·대체약 <code>concom</code> 제외.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 04. PAIRED 3A & 3B ==================== -->
+    <section id="sec4" class="section">
+      <div class="section-head">
+        <h2 class="section-title">04. 문헌 선조회 · 표준 용어 · 이중 인과성 판정 (그림 3A · 3B)</h2>
+        <p class="section-desc">데스크톱에서는 두 병렬 하위 아키텍처를 나란히, 모바일에서는 위아래로 배치해 글자 축소 없이 읽을 수 있습니다.</p>
+      </div>
+
+      <div class="grid paired-figs">
+        <!-- Figure 3A -->
+        <div class="figure-card">
+          <svg viewBox="0 0 490 388" role="img" aria-label="그림 3A 근거 선조회 파이프라인">
+            <defs>
+              <marker id="d3a-ink" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M1 1.5 L8.5 5 L1 8.5 z" fill="var(--muted)" />
+              </marker>
+            </defs>
+            <text x="16" y="24" fill="var(--ink)" font-size="13" font-weight="700">그림 3A · 근거 선조회 (tokio::join! 병렬)</text>
+
+            <rect x="64" y="42" width="362" height="54" rx="8" fill="var(--teal-soft)" stroke="var(--teal)" stroke-width="1.4" />
+            <text x="245" y="65" text-anchor="middle" fill="var(--teal)" font-size="13" font-weight="700">약물명 전처리 · 성분 정규화</text>
+            <text x="245" y="84" text-anchor="middle" fill="var(--ink-2)" font-size="12">염기·단위 정규화 → drug_dict → RxNorm</text>
+
+            <path d="M 245 96 L 245 112 M 66 112 L 424 112 M 66 112 L 66 126 M 185 112 L 185 126 M 305 112 L 305 126 M 424 112 L 424 126" fill="none" stroke="var(--muted)" stroke-width="1.3" />
+
+            <rect x="14" y="128" width="104" height="72" rx="7" fill="var(--surface)" stroke="var(--border-strong)" />
+            <text x="66" y="153" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="700">식약처 허가</text>
+            <text x="66" y="172" text-anchor="middle" fill="var(--ink-2)" font-size="12">v08 → v06</text>
+            <text x="66" y="189" text-anchor="middle" fill="var(--muted)" font-size="12">→ e약은요</text>
+
+            <rect x="133" y="128" width="104" height="72" rx="7" fill="var(--surface)" stroke="var(--border-strong)" />
+            <text x="185" y="153" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="700">KPIC·안전나라</text>
+            <text x="185" y="172" text-anchor="middle" fill="var(--ink-2)" font-size="12">이상반응 절</text>
+            <text x="185" y="189" text-anchor="middle" fill="var(--muted)" font-size="12">실제 추출 시</text>
+
+            <rect x="253" y="128" width="104" height="72" rx="7" fill="var(--surface)" stroke="var(--border-strong)" />
+            <text x="305" y="153" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="700">식약처 DUR</text>
+            <text x="305" y="172" text-anchor="middle" fill="var(--ink-2)" font-size="12">노인 · 용량</text>
+            <text x="305" y="189" text-anchor="middle" fill="var(--muted)" font-size="12">병용금기</text>
+
+            <rect x="372" y="128" width="104" height="72" rx="7" fill="var(--surface)" stroke="var(--border-strong)" />
+            <text x="424" y="153" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="700">국외 공식 DB</text>
+            <text x="424" y="172" text-anchor="middle" fill="var(--ink-2)" font-size="12">OpenFDA(3)</text>
+            <text x="424" y="189" text-anchor="middle" fill="var(--muted)" font-size="12">DailyMed·PM</text>
+
+            <path d="M 66 200 L 66 218 M 185 200 L 185 218 M 305 200 L 305 218 M 424 200 L 424 218 M 66 218 L 424 218 M 245 218 L 245 236" fill="none" stroke="var(--muted)" stroke-width="1.3" marker-end="url(#d3a-ink)" />
+
+            <rect x="34" y="240" width="422" height="58" rx="8" fill="var(--well)" stroke="var(--border-strong)" />
+            <text x="245" y="264" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="700">30일 캐시 (label-v4) · Post-AI Diff (Path B)</text>
+            <text x="245" y="284" text-anchor="middle" fill="var(--muted)" font-size="12">단제/복합제 오감점 방지 · 빈 표 신규 약물 2차 조회</text>
+
+            <line x1="245" y1="298" x2="245" y2="322" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#d3a-ink)" />
+
+            <rect x="92" y="326" width="306" height="44" rx="22" fill="var(--crimson-soft)" stroke="var(--crimson-border)" />
+            <text x="245" y="353" text-anchor="middle" fill="var(--crimson)" font-size="12.5" font-weight="700">V6 인용 · Quote 실존 감사 (최대 10건)</text>
+          </svg>
+        </div>
+
+        <!-- Figure 3B -->
+        <div class="figure-card">
+          <svg viewBox="0 0 490 388" role="img" aria-label="그림 3B 쌍별 이중 인과성 판정 합류도">
+            <defs>
+              <marker id="d3b-ink" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M1 1.5 L8.5 5 L1 8.5 z" fill="var(--muted)" />
+              </marker>
+              <marker id="d3b-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M1 1.5 L8.5 5 L1 8.5 z" fill="var(--teal)" />
+              </marker>
+            </defs>
+            <text x="16" y="24" fill="var(--ink)" font-size="13" font-weight="700">그림 3B · 쌍별 이중 인과성 · 중증도 판정</text>
+
+            <rect x="94" y="42" width="302" height="42" rx="8" fill="var(--well)" stroke="var(--border-strong)" />
+            <text x="245" y="68" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="700">의심약 × 이상반응 (쌍별 독립 평가)</text>
+
+            <path d="M 176 84 L 122 108 M 314 84 L 368 108" fill="none" stroke="var(--muted)" stroke-width="1.3" marker-end="url(#d3b-ink)" />
+
+            <rect x="16" y="112" width="214" height="126" rx="9" fill="var(--teal-soft)" stroke="var(--teal)" stroke-width="1.4" />
+            <text x="123" y="135" text-anchor="middle" fill="var(--teal)" font-size="13" font-weight="700">보수적 규칙 계산</text>
+            <line x1="30" y1="145" x2="216" y2="145" stroke="var(--teal-border)" />
+            <text x="30" y="166" fill="var(--ink)" font-size="12">• WHO-UMC (6범주·6상태)</text>
+            <text x="30" y="186" fill="var(--ink)" font-size="12">• 한국형 v2.0 (8문항 합산)</text>
+            <text x="30" y="206" fill="var(--ink)" font-size="12">• Naranjo (10문항 합산)</text>
+            <text x="30" y="226" fill="var(--ink-2)" font-size="12">• CTCAE v6.0 · 법정 SAE</text>
+
+            <rect x="260" y="112" width="214" height="126" rx="9" fill="var(--claude-soft)" stroke="var(--claude)" stroke-width="1.4" />
+            <text x="367" y="135" text-anchor="middle" fill="var(--claude)" font-size="13" font-weight="700">AI 임상 판단 (LLM)</text>
+            <line x1="274" y1="145" x2="460" y2="145" stroke="var(--claude-border)" />
+            <text x="274" y="166" fill="var(--ink)" font-size="12">• 문항 점수·1줄 사유 제안</text>
+            <text x="274" y="186" fill="var(--ink)" font-size="12">• 배점 화이트리스트 스냅</text>
+            <text x="274" y="206" fill="var(--ink)" font-size="12">• merge_locked 잠금 보호</text>
+            <text x="274" y="226" fill="var(--ink-2)" font-size="12">• 강제 Certain 승격 금지</text>
+
+            <path d="M 123 238 L 123 276 L 178 276" fill="none" stroke="var(--teal)" stroke-width="1.4" marker-end="url(#d3b-teal)" />
+            <path d="M 367 238 L 367 276 L 312 276" fill="none" stroke="var(--claude)" stroke-width="1.4" marker-end="url(#d3b-ink)" />
+
+            <polygon points="245,248 308,276 245,304 182,276" fill="var(--well)" stroke="var(--border-strong)" stroke-width="1.4" />
+            <text x="245" y="280" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="700">등급 차이?</text>
+
+            <line x1="245" y1="304" x2="245" y2="322" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#d3b-ink)" />
+
+            <rect x="34" y="326" width="422" height="46" rx="8" fill="var(--surface)" stroke="var(--border-strong)" />
+            <text x="245" y="346" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="700">비교 카드 · What-If 매트릭스 · 불일치 경고</text>
+            <text x="245" y="363" text-anchor="middle" fill="var(--muted)" font-size="12">시간 미기재 시 WHO만 Conditional/Unassessable</text>
+          </svg>
+        </div>
+      </div>
+
+      <div class="grid cols-2">
+        <div class="sub-card">
+          <span class="module-ref">meddra.rs · meddraEvidence.ts · meddraTable.ts</span>
+          <h3>MedDRA 표준 용어 &amp; 오확정 차단</h3>
+          <ul class="bullets">
+            <li><strong>Current 전용(<code>currency=Y</code>) 8자리 LLT</strong>만 적재, 검색은 <strong>3단계 SQL <code>LIKE</code></strong>(EMR FTS5와 분리).</li>
+            <li>부정(<code>no/없음</code>), 의증(<code>R/O/의심</code>), 가족력, 검사음성 구절은 <code>lookup → defer</code> 강등.</li>
+            <li><strong>부분 인용 함정:</strong> 좌측 부정·측성 또는 우측 중증도·검사결과 누락 시 원문 문장으로 자동 확장.</li>
+            <li>AI 8자리 코드 환각 제거 · 병원 복사용 <code>한글명 (8자리 코드)</code> 게이트.</li>
+          </ul>
+        </div>
+        <div class="sub-card">
+          <span class="module-ref">kops.rs · mcp/mod.rs</span>
+          <h3>KOPS / ISMP 고위험 금지 약어 &amp; MCP</h3>
+          <div class="kv-list">
+            <div class="kv-row"><span class="kv-key"><code>5u</code> / <code>IU</code></span><span class="kv-val"><code>5 Unit</code> / <code>International Unit</code></span></div>
+            <div class="kv-row"><span class="kv-key"><code>QD</code> / <code>QOD</code></span><span class="kv-val"><code>1일 1회(매일)</code> / <code>격일(2일 1회)</code></span></div>
+            <div class="kv-row"><span class="kv-key"><code>MSO4</code> ↔ <code>MgSO4</code></span><span class="kv-val">유사 철자 혼동 경고</span></div>
+            <div class="kv-row"><span class="kv-key"><code>5.0mg</code> / <code>.25mg</code></span><span class="kv-val"><code>5mg</code> / <code>0.25mg</code> (10배 과투여 방지)</span></div>
+          </div>
+          <p style="font-size:12.5px;">로컬 MCP 서버(<code>--mcp-stdio</code>): <code>detect_kops</code> · <code>kpic_direct_url</code> · <code>search_meddra</code>.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 05. PRIVACY, SANDBOX & HITL ==================== -->
+    <section id="sec5" class="section">
+      <div class="section-head">
+        <h2 class="section-title">05. 개인정보 보호 · 실행 격리 · 의료진 검토 (그림 4)</h2>
+        <p class="section-desc">실제 식별자는 로컬 보안 경계 밖으로 나가지 않으며, 12모드(<code>Auto</code> + 11개 구체 공급자) 모두 읽기 전용 샌드박스로 격리 실행됩니다.</p>
+      </div>
+
+      <div class="figure-card">
+        <!-- DESKTOP WIDE BOUNDARY ARCHITECTURE -->
+        <svg class="fig-desktop" viewBox="0 0 1040 318" role="img" aria-label="PHI 보안 경계 및 11개 공급자 샌드박스 와이드 모식도">
+          <defs>
+            <marker id="d4-crimson" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M1 1.5 L8.5 5 L1 8.5 z" fill="var(--crimson)" />
+            </marker>
+            <marker id="d4-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M1 1.5 L8.5 5 L1 8.5 z" fill="var(--teal)" />
+            </marker>
+          </defs>
+
+          <!-- Left Local Zone -->
+          <rect x="10" y="10" width="468" height="196" rx="12" fill="var(--teal-soft)" stroke="var(--teal)" stroke-dasharray="6 4" stroke-width="1.3" />
+          <text x="26" y="33" fill="var(--teal)" font-size="12" font-weight="700">로컬 Rust 보안 경계 (On-Device · 식별자 외부 미노출)</text>
+
+          <rect x="24" y="50" width="98" height="68" rx="7" fill="var(--surface)" stroke="var(--teal-border)" />
+          <text x="73" y="79" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="700">EMR 원문</text>
+          <text x="73" y="99" text-anchor="middle" fill="var(--muted)" font-size="12">주민·MRN</text>
+          <line x1="122" y1="84" x2="136" y2="84" stroke="var(--teal)" stroke-width="1.3" marker-end="url(#d4-teal)" />
+
+          <rect x="140" y="50" width="106" height="68" rx="7" fill="var(--surface)" stroke="var(--teal-border)" />
+          <text x="193" y="79" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="700">10단계 마스킹</text>
+          <text x="193" y="99" text-anchor="middle" fill="var(--muted)" font-size="12">phi.rs</text>
+          <line x1="246" y1="84" x2="260" y2="84" stroke="var(--teal)" stroke-width="1.3" marker-end="url(#d4-teal)" />
+
+          <rect x="264" y="50" width="104" height="68" rx="7" fill="var(--surface)" stroke="var(--teal-border)" />
+          <text x="316" y="79" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="700">PHI 세션</text>
+          <text x="316" y="99" text-anchor="middle" fill="var(--muted)" font-size="12">LRU 20·40턴</text>
+          <line x1="368" y1="84" x2="380" y2="84" stroke="var(--teal)" stroke-width="1.3" marker-end="url(#d4-teal)" />
+
+          <rect x="384" y="50" width="80" height="68" rx="7" fill="var(--crimson-soft)" stroke="var(--crimson)" />
+          <text x="424" y="79" text-anchor="middle" fill="var(--crimson)" font-size="12" font-weight="700">1회 승인</text>
+          <text x="424" y="99" text-anchor="middle" fill="var(--ink-2)" font-size="12">거절 중단</text>
+
+          <rect x="24" y="134" width="440" height="54" rx="7" fill="var(--surface)" stroke="var(--border)" />
+          <text x="244" y="157" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="600">이미지 검증: 최대 10장 · 15MB · PNG zlib 64MB 상한(zip-bomb)</text>
+          <text x="244" y="175" text-anchor="middle" fill="var(--muted)" font-size="12">UUID 임시폴더 자동 삭제 · 비밀키 DPAPI / Keychain / 0600</text>
+
+          <!-- Center Firewall Bar -->
+          <line x1="478" y1="84" x2="544" y2="84" stroke="var(--crimson)" stroke-width="1.8" marker-end="url(#d4-crimson)" />
+          <rect x="498" y="14" width="28" height="190" rx="6" fill="var(--crimson-soft)" stroke="var(--crimson)" stroke-dasharray="4 3" />
+          <text x="512" y="109" text-anchor="middle" fill="var(--crimson)" font-size="12" font-weight="700" transform="rotate(-90 512 109)">가명 토큰만 통과</text>
+
+          <!-- Right External AI Zone -->
+          <rect x="548" y="10" width="482" height="196" rx="12" fill="var(--claude-soft)" stroke="var(--claude)" stroke-dasharray="6 4" stroke-width="1.3" />
+          <text x="564" y="33" fill="var(--claude)" font-size="12" font-weight="700">외부 AI 샌드박스 · 12모드 (Auto + 11종 · 읽기 전용)</text>
+
+          <rect x="562" y="50" width="144" height="82" rx="7" fill="var(--surface)" stroke="var(--claude-border)" />
+          <text x="634" y="75" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="700">구독형 CLI (4종)</text>
+          <text x="634" y="96" text-anchor="middle" fill="var(--ink-2)" font-size="12">전 OS stdin 전달</text>
+          <text x="634" y="115" text-anchor="middle" fill="var(--muted)" font-size="12">도구 차단 · SHA-512</text>
+
+          <rect x="717" y="50" width="144" height="82" rx="7" fill="var(--surface)" stroke="var(--claude-border)" />
+          <text x="789" y="75" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="700">Ollama (2종)</text>
+          <text x="789" y="96" text-anchor="middle" fill="var(--ink-2)" font-size="12">로컬 루프백 전용</text>
+          <text x="789" y="115" text-anchor="middle" fill="var(--muted)" font-size="12">num_ctx 16K–32K</text>
+
+          <rect x="872" y="50" width="144" height="82" rx="7" fill="var(--surface)" stroke="var(--claude-border)" />
+          <text x="944" y="75" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="700">Cloud API (5종)</text>
+          <text x="944" y="96" text-anchor="middle" fill="var(--ink-2)" font-size="12">connect 10s</text>
+          <text x="944" y="115" text-anchor="middle" fill="var(--muted)" font-size="12">watch 즉시 취소</text>
+
+          <rect x="562" y="144" width="454" height="44" rx="7" fill="var(--surface)" stroke="var(--border)" />
+          <text x="789" y="170" text-anchor="middle" fill="var(--ink-2)" font-size="12">사고 토큰 은닉(Thought Redaction) · Windows CREATE_NO_WINDOW + JobObject</text>
+
+          <!-- Return flow to HITL Bar -->
+          <path d="M 789 206 L 789 224 L 244 224 L 244 236" fill="none" stroke="var(--teal)" stroke-width="1.5" marker-end="url(#d4-teal)" />
+          <rect x="378" y="212" width="284" height="22" rx="11" fill="var(--teal-soft)" stroke="var(--teal-border)" />
+          <text x="520" y="227" text-anchor="middle" fill="var(--teal)" font-size="12" font-weight="700">로컬 재식별 복원 → 세션 종료 시 파기</text>
+
+          <!-- Bottom HITL 4 Controls -->
+          <rect x="10" y="240" width="1020" height="66" rx="10" fill="var(--surface)" stroke="var(--border-strong)" />
+          <rect x="24" y="253" width="236" height="40" rx="6" fill="var(--well)" stroke="var(--border)" />
+          <text x="142" y="278" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="600">① rawEmrLocked · 양면 대조</text>
+
+          <rect x="276" y="253" width="236" height="40" rx="6" fill="var(--well)" stroke="var(--border)" />
+          <text x="394" y="278" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="600">② Checkpoint · 평가 이력</text>
+
+          <rect x="528" y="253" width="236" height="40" rx="6" fill="var(--well)" stroke="var(--border)" />
+          <text x="646" y="278" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="600">③ 답변 저장 ↔ 명시 적용 분리</text>
+
+          <rect x="780" y="253" width="236" height="40" rx="6" fill="var(--crimson-soft)" stroke="var(--crimson-border)" />
+          <text x="898" y="278" text-anchor="middle" fill="var(--crimson)" font-size="12" font-weight="600">④ KAERS 8탭 제출 경고 배너</text>
+        </svg>
+
+        <!-- MOBILE VERTICAL BOUNDARY ARCHITECTURE -->
+        <svg class="fig-mobile" viewBox="0 0 480 546" role="img" aria-label="PHI 보안 경계 및 샌드박스 모바일 세로 모식도">
+          <defs>
+            <marker id="m4-crimson" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M1 1.5 L8.5 5 L1 8.5 z" fill="var(--crimson)" />
+            </marker>
+            <marker id="m4-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M1 1.5 L8.5 5 L1 8.5 z" fill="var(--teal)" />
+            </marker>
+          </defs>
+
+          <rect x="8" y="8" width="464" height="154" rx="12" fill="var(--teal-soft)" stroke="var(--teal)" stroke-dasharray="5 4" stroke-width="1.3" />
+          <text x="22" y="29" fill="var(--teal)" font-size="12" font-weight="700">로컬 Rust 보안 경계 (On-Device)</text>
+          <rect x="22" y="42" width="136" height="58" rx="7" fill="var(--surface)" stroke="var(--teal-border)" />
+          <text x="90" y="67" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="700">EMR 원문</text>
+          <text x="90" y="85" text-anchor="middle" fill="var(--muted)" font-size="12">10단계 마스킹</text>
+          <line x1="158" y1="71" x2="174" y2="71" stroke="var(--teal)" stroke-width="1.3" marker-end="url(#m4-teal)" />
+          <rect x="178" y="42" width="134" height="58" rx="7" fill="var(--surface)" stroke="var(--teal-border)" />
+          <text x="245" y="67" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="700">PHI 세션</text>
+          <text x="245" y="85" text-anchor="middle" fill="var(--muted)" font-size="12">LRU 20·40턴</text>
+          <line x1="312" y1="71" x2="328" y2="71" stroke="var(--teal)" stroke-width="1.3" marker-end="url(#m4-teal)" />
+          <rect x="332" y="42" width="126" height="58" rx="7" fill="var(--crimson-soft)" stroke="var(--crimson)" />
+          <text x="395" y="67" text-anchor="middle" fill="var(--crimson)" font-size="12" font-weight="700">1회 승인</text>
+          <text x="395" y="85" text-anchor="middle" fill="var(--ink-2)" font-size="12">거절 중단</text>
+          <rect x="22" y="112" width="436" height="36" rx="7" fill="var(--surface)" stroke="var(--border)" />
+          <text x="240" y="135" text-anchor="middle" fill="var(--ink-2)" font-size="12">이미지 10장·15MB · PNG 64MB 상한 · DPAPI/Keychain</text>
+
+          <line x1="240" y1="162" x2="240" y2="204" stroke="var(--crimson)" stroke-width="1.6" marker-end="url(#m4-crimson)" />
+          <rect x="96" y="172" width="288" height="24" rx="12" fill="var(--crimson-soft)" stroke="var(--crimson-border)" />
+          <text x="240" y="188" text-anchor="middle" fill="var(--crimson)" font-size="12" font-weight="700">가명 토큰([PATIENT_1]·[REG_1])만 통과</text>
+
+          <rect x="8" y="208" width="464" height="156" rx="12" fill="var(--claude-soft)" stroke="var(--claude)" stroke-dasharray="5 4" stroke-width="1.3" />
+          <text x="22" y="229" fill="var(--claude)" font-size="12" font-weight="700">외부 AI · 12모드 (Auto + 11종 · 읽기 전용)</text>
+          <rect x="22" y="242" width="136" height="66" rx="7" fill="var(--surface)" stroke="var(--claude-border)" />
+          <text x="90" y="266" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="700">CLI (4종)</text>
+          <text x="90" y="284" text-anchor="middle" fill="var(--muted)" font-size="12">stdin·SHA-512</text>
+          <rect x="172" y="242" width="136" height="66" rx="7" fill="var(--surface)" stroke="var(--claude-border)" />
+          <text x="240" y="266" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="700">Ollama (2종)</text>
+          <text x="240" y="284" text-anchor="middle" fill="var(--muted)" font-size="12">루프백·16–32K</text>
+          <rect x="322" y="242" width="136" height="66" rx="7" fill="var(--surface)" stroke="var(--claude-border)" />
+          <text x="390" y="266" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="700">API (5종)</text>
+          <text x="390" y="284" text-anchor="middle" fill="var(--muted)" font-size="12">10s·watch취소</text>
+          <rect x="22" y="318" width="436" height="32" rx="7" fill="var(--surface)" stroke="var(--border)" />
+          <text x="240" y="338" text-anchor="middle" fill="var(--ink-2)" font-size="12">사고 토큰 은닉 · Windows CREATE_NO_WINDOW</text>
+
+          <line x1="240" y1="364" x2="240" y2="404" stroke="var(--teal)" stroke-width="1.6" marker-end="url(#m4-teal)" />
+          <rect x="102" y="372" width="276" height="24" rx="12" fill="var(--teal-soft)" stroke="var(--teal-border)" />
+          <text x="240" y="388" text-anchor="middle" fill="var(--teal)" font-size="12" font-weight="700">로컬 재식별 복원 → 세션 파기</text>
+
+          <rect x="8" y="408" width="464" height="128" rx="12" fill="var(--surface)" stroke="var(--border-strong)" />
+          <text x="22" y="431" fill="var(--ink)" font-size="12.5" font-weight="700">의료진 최종 통제권 (HITL 4대 안전장치)</text>
+          <rect x="22" y="444" width="210" height="36" rx="6" fill="var(--well)" stroke="var(--border)" />
+          <text x="127" y="467" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="600">① rawEmrLocked 대조</text>
+          <rect x="248" y="444" width="210" height="36" rx="6" fill="var(--well)" stroke="var(--border)" />
+          <text x="353" y="467" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="600">② Checkpoint · 이력</text>
+          <rect x="22" y="488" width="210" height="36" rx="6" fill="var(--well)" stroke="var(--border)" />
+          <text x="127" y="511" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="600">③ 답변 저장/적용 분리</text>
+          <rect x="248" y="488" width="210" height="36" rx="6" fill="var(--crimson-soft)" stroke="var(--crimson-border)" />
+          <text x="353" y="511" text-anchor="middle" fill="var(--crimson)" font-size="12" font-weight="600">④ KAERS 경고 배너</text>
+        </svg>
+
+        <div class="figure-caption">
+          그림 4. 로컬/외부 보안 경계, 12모드(Auto + 11개 구체 공급자) 샌드박스, 재식별 복원 및 의료진 4대 통제권.
+        </div>
+      </div>
+
+      <div class="note-box crimson">
+        <strong>보안 범위 투명성 안내:</strong> 생성 시간에는 강제 타임아웃 없이 명시 중단(<code>tokio::sync::watch</code>)과 Windows <code>JobObject</code> 종료만 사용합니다.
+        별도 저장된 <strong>과거 작성 예시</strong>는 현재 케이스의 구조화 식별자 마스킹 대상에 자동 포함되지 않으므로 반드시 비식별화된 예시만 보관해야 합니다.
+      </div>
+    </section>
+
+    <footer class="footer">
+      <div><strong>기준 버전:</strong> ADR Note v0.1.36 (HEAD <code>7aba071</code>)</div>
+      <div>모든 임상 예시는 합성·비식별 개념 표현입니다. 최종 약물감시 평가와 보고 제출 책임은 담당 의료진에게 있습니다.</div>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      var html = document.documentElement;
+      var topbar = document.getElementById('topbar');
+      var themeBtn = document.getElementById('theme-btn');
+
+      function syncTopbarHeight() {
+        if (!topbar) return;
+        var h = Math.ceil(topbar.getBoundingClientRect().height);
+        if (h > 0) html.style.setProperty('--topbar-h', h + 'px');
+      }
+      syncTopbarHeight();
+      if ('ResizeObserver' in window && topbar) {
+        new ResizeObserver(syncTopbarHeight).observe(topbar);
+      } else {
+        window.addEventListener('resize', syncTopbarHeight);
+      }
+
+      try {
+        var saved = localStorage.getItem('adr-schematic-theme');
+        if (saved === 'dark' || saved === 'light') html.setAttribute('data-theme', saved);
+      } catch (e) {}
+
+      function syncThemeBtn() {
+        var isDark = html.getAttribute('data-theme') === 'dark';
+        themeBtn.textContent = isDark ? '라이트' : '다크';
+        themeBtn.setAttribute('aria-pressed', isDark ? 'true' : 'false');
+      }
+      syncThemeBtn();
+
+      themeBtn.addEventListener('click', function () {
+        var next = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        html.setAttribute('data-theme', next);
+        try { localStorage.setItem('adr-schematic-theme', next); } catch (e) {}
+        syncThemeBtn();
+      });
+
+      var NODES = {
+        n1: {
+          step: '01',
+          role: '로컬 결정론 · 0-LLM',
+          title: '원문 무손실 인덱싱 · ConText 3-Pool 분류',
+          module: 'src-tauri/src/clinical/emr_index/ · storage/emr_store.rs',
+          summary: '입력된 EMR 원문을 1자도 손실 없이 추적 가능한 스팬(S0001…)으로 분할하고 SQLite + FTS5 trigram에 저장합니다.',
+          how: 'concat(spans) === raw_text 불변식과 UTF-16 오프셋(MAX_SPAN_CHARS=2,000), 문서→섹션→스팬 3단계 PageIndex, ConText 4속성(극성·시점·투여상태·주체)을 태깅합니다.',
+          guard: '6대 위험신호(타과처방·알레르기력·14종 이상검사치·이상활력징후·sae_cue·MAR 충돌)는 flagged로 보호하고, 부정·예정·반복 정상 소견만 비파괴 folded로 접습니다.',
+          example: '합성 예: [S0014] (negated) "발진 없음" → folded 보존'
+        },
+        n2: {
+          step: '02',
+          role: '보안 게이트 · 0-LLM',
+          title: '10단계 PHI 비식별화 · CasePhiSession',
+          module: 'src-tauri/src/clinical/phi.rs · phi_session.rs',
+          summary: '외부 AI 전송 전에 환자·보고자 식별자를 탐지해 가명 토큰([PATIENT_1] 등)으로 일관 치환합니다.',
+          how: '전각 숫자 정규화 후 10단계 마스킹을 수행하며, LRU 20건 메모리 세션이 청크·Re-pull·최대 40턴 채팅에서 동일 토큰을 유지합니다.',
+          guard: 'PMID/ISSN/DOI/Lot/mg 등 임상·문헌 문맥은 보호하고 스트리밍 진행 문자열도 마스킹합니다. 과거 작성 예시는 자동 포함되지 않습니다.',
+          example: '합성 예: "1234-5678 / 홍길동" → "[REG_1] / [PATIENT_1]"'
+        },
+        d1: {
+          step: '◇',
+          role: '보안 분기 게이트',
+          title: '외부 전송 1회 승인 게이트 (PhiConfirmModal)',
+          module: 'src/workspace/usePhiGate.ts · PhiConfirmModal.tsx',
+          summary: '가명 처리된 프롬프트가 외부 AI 공급자로 나가기 전 의료진의 명시적 승인을 1회 받습니다.',
+          how: '진입 시 1회 승인을 받으면 분해 파이프라인의 모든 단계와 폴백 호출이 같은 승인 게이트를 재사용합니다.',
+          guard: '거절(phiCancelled)하면 외부 전송·문서 변경·추가 자동 재시도를 즉시 중단합니다.',
+          example: '합성 예: 재요청 중 거절 → "외부 전송 취소" 안내 종료'
+        },
+        n3: {
+          step: '03',
+          role: '로컬 결정론 · 라우터',
+          title: 'RuleCompiler 6계층 · 7축 충돌 차단 & 채팅 라우터',
+          module: 'ruleCompiler.ts · chatActions.ts',
+          summary: '작성 규칙·평가방식·쓰기 설정을 단일 우선순위로 병합하고 채팅 요청의 안전한 경로를 결정합니다.',
+          how: 'P0 안전 > P1 공식기준 > P2 문서규칙 > P3 프로필 > P4 쓰기설정 > P5 공통규칙 → 폴백 순으로 컴파일합니다.',
+          guard: '7축 충돌(동계층 양쪽 제외)·shadowedRules·이행 불가 조합 탐지, 스레드 격리, "문헌 빼줘" 부분 중단, 판단 요청 읽기 전용 우회.',
+          example: '합성 예: "이번 환자만 짧게" → 공통 규칙 승격 차단'
+        },
+        d2: {
+          step: '◇',
+          role: '적응형 라우터',
+          title: '원문 길이 기반 3단 분기 (Fast / Decomposed / Map)',
+          module: 'src/utils/promptStages.ts',
+          summary: '원문 문자 수에 따라 단일 빠른 경로와 무손실 분해 파이프라인을 자동 선택합니다.',
+          how: '≤8,000자 Fast Path · 8,001~12,000자 Decomposed(Step A 직행) · >12,000자 12K 무손실 Chunk Map 선행.',
+          guard: 'splitEmrIntoChunks는 concat(chunks) === rawText를 보장해 100K+ 다중 문서에서도 손실을 막습니다.',
+          example: '합성 예: 45,000자 EMR → 12K 청크 4개 Map → Step A/B/C'
+        },
+        n4: {
+          step: '04',
+          role: '공식 DB · 사전 · KOPS',
+          title: '공식 문헌 4갈래 선조회 · MedDRA · KOPS 금지 약어',
+          module: 'src-tauri/src/lit/ · clinical/meddra.rs · kops.rs',
+          summary: 'AI 추론 전에 국내외 공식 의약품 DB를 병렬 조회하고, 로컬 MedDRA와 고위험 약어를 확인합니다.',
+          how: '식약처(v08→v06→e약은요)·KPIC·DUR 3종·OpenFDA(limit=3)/DailyMed/PubMed 병렬 조회 + 30일 캐시(label-v4).',
+          guard: '단위 선행 정규화로 단제/복합제 -80점 오감점 방지, MedDRA 3단계 SQL LIKE(Current Y 전용), KOPS 10배 과투여 방지.',
+          example: '합성 예: 빈 표 신규 약물 → Path B 2차 Diff 문헌 조회'
+        },
+        n5: {
+          step: '05',
+          role: 'AI 추론 + 결정론 배점',
+          title: '쌍별 이중 인과성 · CTCAE v6.0 · 3계층 교정',
+          module: 'longEmrPipeline.ts · causality.rs · adrUpdate.ts',
+          summary: '의심약×이상반응 각 쌍을 독립 평가하고, 쓰기·교정 제안을 안전하게 생성합니다.',
+          how: '화이트리스트 스냅 + merge_locked 잠금 보호. WHO-UMC는 data_sufficiency 분리, 한국형·Naranjo는 0점 합산 유지. 3계층 교정 제안.',
+          guard: '한국형 ≥12점이어도 AI Probable 강제 승격 금지. Confirm-Only(detail·split·symptomGroup) 일괄 적용 제외, 빈 본문 1회 재요청.',
+          example: '합성 예: ANC 420 + 역격리 → CTCAE v6.0 G3 · 중대'
+        },
+        n6: {
+          step: '06',
+          role: '하드 가드레일 · 0-LLM',
+          title: 'V1–V6 결정론 교차검증기 & PMID/DOI 감사',
+          module: 'crossVerify.ts · lit/audit.rs',
+          summary: 'AI 결과를 원문 스팬·시간·수치·정합성·공식 기준·문헌 인용과 0-LLM으로 독립 대조합니다.',
+          how: 'V1(스팬/부정) → V2(시간/시각) → V3(19종 지표·40자 용량·30자 제형·날짜 창작) → V4(정합) → V5(규칙 7체크+AI 모순) → V6(인용 4상태).',
+          guard: '원문에 없는 수치·날짜와 객관 모순을 차단하며, 규칙 vs AI 차이는 비교 카드·What-If 매트릭스로 중립 제시합니다.',
+          example: '합성 예: 원문 "ANC 420" vs "ANC 240" → V3 오류'
+        },
+        d3: {
+          step: '◇',
+          role: '자가교정 분기',
+          title: '검증 오류 검출 & Targeted Repair (최대 1회)',
+          module: 'src/workspace/ai/targetedRepair.ts',
+          summary: 'Stage A(V1~V3) 또는 Stage C(V4~V6) 오류 시 문제 스팬(상위 12건)만 1회 지정 교정합니다.',
+          how: '지정 교정 결과를 같은 검증기로 재검증해 오류 감소 여부를 확인합니다.',
+          guard: '호출 실패 또는 remainingErrors > originalErrors(오류 수가 원본보다 늘어남)일 때 즉시 원본으로 롤백합니다.',
+          example: '합성 예: 오류 2건 → 3건(악화) → 즉시 원본 롤백'
+        },
+        n7: {
+          step: '07',
+          role: 'HITL · 의료진 최종 결정',
+          title: '확인 질문 · H.1 6요소 · 복원망 · KAERS 8탭',
+          module: 'clarification.ts · detailDistill.ts · KaersModal.tsx',
+          summary: '불명확한 임상 사실을 의료진과 확정하고, 비파괴 복원망과 제출 전 점검을 거쳐 완성합니다.',
+          how: '미정리 원시 EMR 첫 리뷰 1회에만 H.1 정리(rawEmrLocked·복원 지점·Undo). 답변 저장과 명시 적용 분리.',
+          guard: '존재 부정 vs 인과 배제 구분, 근거 없는 AI 사실 폐기, 동시 편집 경합 차단, KAERS 8탭 경고 배너.',
+          example: '합성 예: "복용했으나 원인 아님" → 무관 약물 추가 시 유지'
+        }
+      };
+
+      var svgNodes = Array.prototype.slice.call(document.querySelectorAll('.svg-node[data-node]'));
+      var jumpChips = Array.prototype.slice.call(document.querySelectorAll('.node-chip[data-jump]'));
+
+      function selectNode(id) {
+        var d = NODES[id];
+        if (!d) return;
+        svgNodes.forEach(function (n) { n.classList.toggle('is-active', n.getAttribute('data-node') === id); });
+        jumpChips.forEach(function (c) { c.classList.toggle('is-active', c.getAttribute('data-jump') === id); });
+        document.getElementById('insp-step').textContent = d.step;
+        document.getElementById('insp-role').textContent = d.role;
+        document.getElementById('insp-title').textContent = d.title;
+        document.getElementById('insp-module').textContent = d.module;
+        document.getElementById('insp-summary').textContent = d.summary;
+        document.getElementById('insp-how').textContent = d.how;
+        document.getElementById('insp-guard').textContent = d.guard;
+        document.getElementById('insp-example').textContent = d.example;
+      }
+
+      svgNodes.forEach(function (node) {
+        var id = node.getAttribute('data-node');
+        node.addEventListener('click', function () { selectNode(id); });
+        node.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            selectNode(id);
+          }
+        });
+      });
+
+      jumpChips.forEach(function (chip) {
+        chip.addEventListener('click', function () { selectNode(chip.getAttribute('data-jump')); });
+      });
+
+      selectNode('n1');
+
+      var filterBtns = Array.prototype.slice.call(document.querySelectorAll('.filter-btn[data-vf]'));
+      var vCards = Array.prototype.slice.call(document.querySelectorAll('.v-card[data-vc]'));
+      filterBtns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var key = btn.getAttribute('data-vf');
+          filterBtns.forEach(function (b) { b.setAttribute('aria-pressed', b === btn ? 'true' : 'false'); });
+          vCards.forEach(function (card) {
+            card.classList.toggle('is-hidden', key !== 'all' && card.getAttribute('data-vc') !== key);
+          });
+        });
+      });
+
+      var navLinks = Array.prototype.slice.call(document.querySelectorAll('.nav-link'));
+      var sections = navLinks.map(function (link) { return document.querySelector(link.getAttribute('href')); }).filter(Boolean);
+      if ('IntersectionObserver' in window && sections.length > 0) {
+        var observer = new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            if (entry.isIntersecting) {
+              var id = '#' + entry.target.id;
+              navLinks.forEach(function (link) { link.classList.toggle('is-active', link.getAttribute('href') === id); });
+            }
+          });
+        }, { rootMargin: '-25% 0px -60% 0px', threshold: 0 });
+        sections.forEach(function (s) { observer.observe(s); });
+      }
+    })();
+  </script>
+</body>
+</html>
