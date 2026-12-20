@@ -225,13 +225,14 @@ export function validateMeddraInterpretation(
     let decision = mapDecision(item.decision);
     const role = mapInterpretRole(item.role);
     const queries = normalizeInterpretQueries(item.queries);
-    const targetDrug = stripMeddraCodeTokens(item.targetDrug ?? '') || undefined;
+    let targetDrug = stripMeddraCodeTokens(item.targetDrug ?? '') || undefined;
     let note = sanitizeMeddraModelNote(item.note) || undefined;
     if (partialIssue) {
       if (decision === 'lookup') decision = 'defer';
       if (decision === 'defer') note = appendUniqueNote(note, partialIssue.reason);
     }
     if (role === 'indication' && targetDrug && !meddraTextMentionsDrug(segment.quote, targetDrug, options.drugNames ?? [])) {
+      targetDrug = undefined;
       if (decision === 'lookup') decision = 'defer';
       if (decision === 'defer') note = appendUniqueNote(note, '대상 약물 근거 확인 필요');
     }

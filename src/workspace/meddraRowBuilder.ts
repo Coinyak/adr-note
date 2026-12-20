@@ -5,7 +5,7 @@ import { compactMeddraKey, foldMeddraSpelling } from './meddraLexical';
 import { CHAT_MEDDRA_PREFERRED_OVER_LITERAL } from './meddraSynonyms';
 import { expandChatMeddraQueries, lookupMeddraItemForChat } from './meddraQueryLookup';
 import { groupKeyForRow, stripMeddraCodeTokens } from '../domain/meddraTable';
-import { meddraConfirmationBases } from '../domain/meddraEvidence';
+import { meddraConfirmationBases, meddraConfirmationBlockReason, meddraInterpretationBlockReason } from '../domain/meddraEvidence';
 
 export interface MeddraRowBuildContext {
   original: string;
@@ -256,23 +256,27 @@ export async function buildRowsForQueries(
         .filter((query) => query.length >= 2),
     ),
   ).slice(0, 6);
+  const blockedReason = meddraInterpretationBlockReason(context.original, cleanQueries);
+  const effectiveContext: MeddraRowBuildContext = blockedReason && context.decision !== 'defer'
+    ? { ...context, decision: 'defer', note: [context.note, blockedReason].filter(Boolean).join(' / ') }
+    : context;
   if (cleanQueries.length === 0) {
-    if (context.decision === 'defer') {
-      return [needsCheckRow(context, context.note ?? '확인 필요')];
+    if (effectiveContext.decision === 'defer') {
+      return [needsCheckRow(effectiveContext, effectiveContext.note ?? '확인 필요')];
     }
-    return [unmatchedRow(context, context.note ?? '검색어 없음')];
+    return [unmatchedRow(effectiveContext, effectiveContext.note ?? '검색어 없음')];
   }
   const results: ResolvedQueryResult[] = [];
   for (const query of cleanQueries) {
-    if (context.signal?.aborted) break;
-    results.push(await resolveQueryResult(query, context.search, context.signal));
+    if (effectiveContext.signal?.aborted) break;
+    results.push(await resolveQueryResult(query, effectiveContext.search, effectiveContext.signal));
   }
   const exactResults = results.filter((result) => result.exact);
   if (exactResults.length > 0) {
     const distinctExactCodes = new Set(exactResults.map((result) => result.exact!.code));
     if (distinctExactCodes.size > 1) {
       const hits = exactResults.flatMap((result) => [result.exact!, ...result.sameNameCandidates]);
-      return rowsFromCandidates(hits, context, 0);
+      return rowsFromCandidates(hits, effectiveContext, 0);
     }
     const primary = exactResults[0];
     const sameName = dedupeHits(exactResults.flatMap((result) => result.sameNameCandidates));
@@ -280,7 +284,7 @@ export async function buildRowsForQueries(
       ...primary,
       sameNameCandidates: dedupeHits([...primary.sameNameCandidates, ...sameName]),
     };
-    const originalCompact = compactMeddraKey(context.original);
+    const originalCompact = compactMeddraKey(effectiveContext.original);
     const primaryQueryCompact = compactMeddraKey(merged.query);
     if (
       merged.sameNameCandidates.length === 0 &&
@@ -288,9 +292,9 @@ export async function buildRowsForQueries(
       !/[가-힣]/.test(merged.query) &&
       !originalCompact.includes(primaryQueryCompact) &&
       !cleanQueries.some((q) => compactMeddraKey(q) === compactMeddraKey(merged.exact!.koTerm!)) &&
-      !context.signal?.aborted
+      !effectiveContext.signal?.aborted
     ) {
-      const koCheck = await resolveQueryResult(merged.exact.koTerm, context.search, context.signal);
+      const koCheck = await resolveQueryResult(merged.exact.koTerm, effectiveContext.search, effectiveContext.signal);
       const koAlternatives = [
         ...(koCheck.exact ? [koCheck.exact] : []),
         ...koCheck.sameNameCandidates,
@@ -299,16 +303,16 @@ export async function buildRowsForQueries(
         merged.sameNameCandidates = dedupeHits([...merged.sameNameCandidates, ...koAlternatives]);
       }
     }
-    return rowsFromSingleResult(merged, context, 0);
+    return rowsFromSingleResult(merged, effectiveContext, 0);
   }
   const allCandidates = dedupeHits(results.flatMap((result) => result.otherCandidates));
   if (allCandidates.length > 0) {
-    return rowsFromCandidates(allCandidates, context, 0, '유사 후보');
+    return rowsFromCandidates(allCandidates, effectiveContext, 0, '유사 후보');
   }
-  if (context.decision === 'defer') {
-    return [needsCheckRow(context, context.note ?? '확인 필요')];
+  if (effectiveContext.decision === 'defer') {
+    return [needsCheckRow(effectiveContext, effectiveContext.note ?? '확인 필요')];
   }
-  return [unmatchedRow(context, context.note ?? '로컬 DB 일치 항목 없음')];
+  return [unmatchedRow(effectiveContext, effectiveContext.note ?? '로컬 DB 일치 항목 없음')];
 }
 
 function dedupeHits(hits: BilingualMeddraHit[]): BilingualMeddraHit[] {
@@ -386,13 +390,21 @@ export async function buildRowsForExplicitCode(
     ...(en ? { enTerm: en.term } : {}),
     primaryTerm: ko?.term || en?.term || sameCode[0].term,
   };
-  const mapped = applyDecisionStatus('confirmed', context.decision, context.note);
+  const strippedOriginal = stripMeddraCodeTokens(original)
+    .replace(/\(\s*\)|（\s*）/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const blockedReason = strippedOriginal ? meddraConfirmationBlockReason(strippedOriginal) : null;
+  const effectiveContext: MeddraRowBuildContext = blockedReason && context.decision !== 'defer'
+    ? { ...context, decision: 'defer', note: [context.note, blockedReason].filter(Boolean).join(' / ') }
+    : context;
+  const mapped = applyDecisionStatus('confirmed', effectiveContext.decision, effectiveContext.note);
   return [
     baseRowFromHit(
       hit,
-      { ...context, original },
+      { ...effectiveContext, original },
       mapped.status,
-      `${context.idPrefix}:0`,
+      `${effectiveContext.idPrefix}:0`,
       mapped.note,
     ),
   ];

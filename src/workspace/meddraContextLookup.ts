@@ -88,18 +88,21 @@ async function buildMixedCodeRows(
   search: NonNullable<LocalMeddraChatDeps['search']>,
   signal: AbortSignal | undefined,
   idPrefix: string,
+  overrideDecision?: { decision: 'defer'; note?: string },
 ): Promise<MeddraLltRow[]> {
   const accompanyingText = strippedMixedLineText(segment.quote);
   const accompanyingBases = accompanyingText ? meddraConfirmationBases(accompanyingText) : [];
   const blockedReason = meddraConfirmationBlockReason(accompanyingText || segment.quote);
+  const mergedNote = [overrideDecision?.note, blockedReason].filter(Boolean).join(' / ') || undefined;
+  const isDeferred = Boolean(overrideDecision || blockedReason);
   const rows: MeddraLltRow[] = [];
   for (const [codeIdx, code] of codes.entries()) {
     if (signal?.aborted) break;
     const context: MeddraRowBuildContext = {
       original: segment.quote,
       role: 'general',
-      decision: blockedReason ? 'defer' : 'lookup',
-      note: blockedReason ?? undefined,
+      decision: isDeferred ? 'defer' : 'lookup',
+      note: mergedNote,
       idPrefix: `${idPrefix}:${codeIdx}`,
       search,
       signal,
@@ -332,7 +335,24 @@ export async function resolveContextualMeddraChat(
     const codes = mixedCodeSegments.get(segment.id);
     if (!codes) continue;
     addressedSegmentIds.add(segment.id);
-    rows.push(...(await buildMixedCodeRows(segment, codes, search, deps.signal, `mixed:${explicitIndex++}`)));
+    const strippedNorm = normalizeMeddraEvidenceText(strippedMixedLineText(segment.quote));
+    const targetedConcepts = validated.concepts.filter(
+      (concept) =>
+        concept.spanId === segment.id &&
+        (extractMeddraCodes(concept.quote).length > 0
+          || (strippedNorm && normalizeMeddraEvidenceText(concept.quote) === strippedNorm)),
+    );
+    if (
+      targetedConcepts.length > 0 &&
+      targetedConcepts.every((concept) => concept.decision === 'exclude' || concept.decision === 'context')
+    ) {
+      continue;
+    }
+    const deferConcept = targetedConcepts.find((concept) => concept.decision === 'defer');
+    const overrideDecision = deferConcept
+      ? { decision: 'defer' as const, note: deferConcept.note || '모델 보류 — 확인 필요' }
+      : undefined;
+    rows.push(...(await buildMixedCodeRows(segment, codes, search, deps.signal, `mixed:${explicitIndex++}`, overrideDecision)));
   }
   const conceptsOrder: ValidatedMeddraConcept[] = validated.concepts;
   const segmentById = new Map(segments.map((segment) => [segment.id, segment]));

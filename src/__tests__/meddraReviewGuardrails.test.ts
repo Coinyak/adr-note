@@ -343,4 +343,100 @@ describe('MedDRA review extraction, ambiguity, and search error handling', () =>
     expect(failResolved.rows[0]).toMatchObject({ code: '10023084', status: 'needs-check' });
     expect(failResolved.rows[0].note).toContain('조회 실패');
   });
+
+  test('clears ungrounded targetDrug, keeps rejected segment beside exclude, guards row builders directly, and honors exclude/defer on mixed lines', async () => {
+    const ungroundedChat = await resolveContextualMeddraChat('위염 치료 목적.\n메드라 코드좀', caseWith(), {
+      getStatus: async () => STATUS,
+      search: likeSearcher(DB),
+      interpretContextWithAi: async () => ({
+        items: [{
+          spanId: 'S0001',
+          quote: '위염 치료 목적.',
+          role: 'indication',
+          targetDrug: '가상약 A',
+          decision: 'lookup',
+          queries: ['위염'],
+        }],
+        notes: [],
+        explicitEmpty: true,
+      }),
+    });
+    expect(ungroundedChat.meddraTable?.rows[0]).toMatchObject({ status: 'needs-check' });
+    expect(ungroundedChat.meddraTable?.rows[0]?.targetDrug).toBeUndefined();
+
+    const sameSpan = await resolveReviewMeddraExtraction({
+      curCase: caseWith({ detail: '과거력: 천식.' }),
+      rawTerms: [
+        { spanId: 'S0001', quote: '과거력: 천식.', role: 'context', decision: 'exclude', queries: [] },
+        { spanId: 'S0001', quote: '존재하지 않는 인용', role: 'history', decision: 'lookup', queries: ['천식'] },
+      ],
+      search: likeSearcher(DB),
+    });
+    expect(sameSpan.terms.some((term) => term.original === '과거력: 천식.' && term.status === 'needs-check')).toBe(true);
+
+    const directNegated = await buildRowsForQueries(['Fever'], {
+      original: 'No fever',
+      role: 'diagnosis',
+      decision: 'lookup',
+      idPrefix: 'neg',
+      search: async (query) => query.toLowerCase() === 'fever'
+        ? [{ code: '10016558', ptCode: '10016558', term: 'Fever', lang: 'en', currency: 'Y' }]
+        : [],
+    });
+    expect(directNegated[0]?.status).toBe('needs-check');
+
+    const directDiagTest = await buildRowsForQueries(['Chronic superficial gastritis'], {
+      original: 'Chronic superficial gastritis CLO Negative',
+      role: 'diagnosis',
+      decision: 'lookup',
+      idPrefix: 'dt',
+      search: likeSearcher(DB),
+    });
+    expect(directDiagTest[0]).toMatchObject({ code: '10008882', status: 'confirmed' });
+
+    const directExplicitNegated = await buildRowsForExplicitCode('가려움 없음 (10023084)', '10023084', {
+      original: '가려움 없음 (10023084)',
+      role: 'general',
+      decision: 'lookup',
+      idPrefix: 'eneg',
+      search: likeSearcher(DB),
+    });
+    expect(directExplicitNegated[0]?.status).toBe('needs-check');
+
+    const mixedExcluded = await resolveContextualMeddraChat('가려움 (10023084)\n메드라 코드좀', caseWith(), {
+      getStatus: async () => STATUS,
+      search: likeSearcher(DB),
+      interpretContextWithAi: async () => ({
+        items: [{
+          spanId: 'S0001',
+          quote: '가려움 (10023084)',
+          role: 'context',
+          decision: 'exclude',
+          queries: [],
+        }],
+        notes: [],
+        explicitEmpty: true,
+      }),
+    });
+    expect(mixedExcluded.meddraTable?.rows ?? []).toHaveLength(0);
+
+    const mixedDeferred = await resolveContextualMeddraChat('가려움 (10023084)\n메드라 코드좀', caseWith(), {
+      getStatus: async () => STATUS,
+      search: likeSearcher(DB),
+      interpretContextWithAi: async () => ({
+        items: [{
+          spanId: 'S0001',
+          quote: '가려움 (10023084)',
+          role: 'diagnosis',
+          decision: 'defer',
+          queries: ['가려움'],
+          note: '과거 증상 가능성',
+        }],
+        notes: [],
+        explicitEmpty: true,
+      }),
+    });
+    expect(mixedDeferred.meddraTable?.rows[0]).toMatchObject({ code: '10023084', status: 'needs-check' });
+    expect(mixedDeferred.meddraTable?.rows[0]?.note).toContain('과거 증상 가능성');
+  });
 });

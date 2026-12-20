@@ -137,11 +137,12 @@ export async function resolveReviewMeddraExtraction(args: {
   ].filter((name) => name.trim());
   const validated = validateMeddraInterpretation(response, segments, { drugNames });
   const segmentById = new Map(segments.map((segment) => [segment.id, segment]));
-  const coveredSpanIds = new Set(validated.concepts.map((concept) => concept.spanId));
+  const keptConcepts = validated.concepts.filter(
+    (concept) => concept.decision !== 'context' && concept.decision !== 'exclude' && concept.role !== 'general',
+  );
+  const coveredSpanIds = new Set(keptConcepts.map((concept) => concept.spanId));
   const rejectedTerms = buildRejectedTerms(validated.rejectedSegments, coveredSpanIds, response.items);
-  const prepared = validated.concepts
-    .filter((concept) => concept.decision !== 'context' && concept.decision !== 'exclude' && concept.role !== 'general')
-    .map((concept) => {
+  const prepared = keptConcepts.map((concept) => {
       const segmentText = segmentById.get(concept.spanId)?.quote ?? concept.quote;
       let decision = concept.decision;
       const notes = [concept.note].filter(Boolean) as string[];
@@ -153,7 +154,9 @@ export async function resolveReviewMeddraExtraction(args: {
       if (concept.role === 'indication') {
         if (!concept.targetDrug) {
           if (decision === 'lookup') decision = 'defer';
-          notes.push('대상 약물 확인 필요');
+          if (!notes.some((entry) => entry.includes('대상 약물'))) {
+            notes.push('대상 약물 확인 필요');
+          }
         } else if (!meddraTextMentionsDrug(segmentText, concept.targetDrug, drugNames)
           && !meddraTextMentionsDrug(concept.quote, concept.targetDrug, drugNames)) {
           if (decision === 'lookup') decision = 'defer';
