@@ -373,12 +373,21 @@
     }
 
     /* Adaptive Desktop/Mobile Figure Switching */
-    .fig-desktop { display: none; }
-    .fig-mobile { display: block; }
+    .figure-card svg {
+      width: 100%;
+      height: auto;
+    }
+
+    .figure-card > svg:not(.fig-desktop):not(.fig-mobile) {
+      display: block;
+    }
+
+    .figure-card svg.fig-desktop { display: none; }
+    .figure-card svg.fig-mobile { display: block; }
 
     @media (min-width: 720px) {
-      .fig-desktop { display: block; }
-      .fig-mobile { display: none; }
+      .figure-card svg.fig-desktop { display: block; }
+      .figure-card svg.fig-mobile { display: none; }
     }
 
     .figure-card {
@@ -393,12 +402,6 @@
       .figure-card {
         padding: 14px;
       }
-    }
-
-    .figure-card svg {
-      width: 100%;
-      height: auto;
-      display: block;
     }
 
     .figure-caption {
@@ -885,8 +888,8 @@
         --crimson-border: #DFBCBC;
       }
       .topbar, .no-print, .node-jump { display: none !important; }
-      .fig-desktop { display: block !important; }
-      .fig-mobile { display: none !important; }
+      .figure-card svg.fig-desktop { display: block !important; }
+      .figure-card svg.fig-mobile { display: none !important; }
       body { font-size: 12px; }
       .container { max-width: 100%; padding: 0; gap: 22px; }
       .figure-card, .inspector, .v-card, .sub-card { break-inside: avoid; }
