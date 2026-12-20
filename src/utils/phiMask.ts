@@ -126,7 +126,7 @@ export function collectPatientNames(c: AdrCase, extraText: string): string[] {
   for (const match of combined.matchAll(reLabelGeneric)) {
     if (match[1] && !isAutoExtractedNonName(match[1])) addIfValid(match[1]);
   }
-  const reMask = /([가-힣][Oㅇ○*]{2})/g;
+  const reMask = /(?<![가-힣A-Za-z0-9])([가-힣][Oㅇ○*]{2})(?![A-Za-z0-9Oㅇ○*])/g;
   for (const match of combined.matchAll(reMask)) {
     if (match[1]) addIfValid(match[1]);
   }

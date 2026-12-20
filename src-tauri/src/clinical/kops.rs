@@ -4,16 +4,16 @@ use std::collections::HashSet;
 use std::sync::LazyLock;
 
 static RE_UNIT_U: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)(?:\d+(?:\.\d+)?|\.\d+)\s*u").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)\s*u").unwrap());
 static RE_QD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)q\.?d\.?").unwrap());
 static RE_QOD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)q\.?o\.?d\.?").unwrap());
 static RE_IU: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bIU\b").unwrap());
 static RE_MSO4: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bMSO4\b").unwrap());
 static RE_MGSO4: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bMgSO4\b").unwrap());
 static RE_TRAILING_ZERO: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\b(\d+)\.0\s*(mg|g|ml|mcg|µg)\b").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)\b([0-9]+)\.0\s*(mg|g|ml|mcg|µg)\b").unwrap());
 static RE_LEADING_DOT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\.(\d+\s*(?:mg|g|ml|mcg|µg))\b").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)\.([0-9]+\s*(?:mg|g|ml|mcg|µg))\b").unwrap());
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -84,10 +84,14 @@ pub fn detect_forbidden_abbrs(text: &str) -> Vec<KopsWarning> {
                     .map(|c| c.is_ascii_alphanumeric() || c == '.')
                     .unwrap_or(false);
             let mut after_chars = text[m.end()..].chars();
-            let after_ok = match (after_chars.next(), after_chars.next()) {
-                (None, _) => true,
-                (Some('.'), Some(next)) => !next.is_ascii_alphanumeric(),
-                (Some(c), _) => !c.is_ascii_alphanumeric(),
+            let after_ok = if m.as_str().ends_with('.') {
+                !matches!(after_chars.next(), Some(c) if c.is_ascii_alphanumeric())
+            } else {
+                match (after_chars.next(), after_chars.next()) {
+                    (None, _) => true,
+                    (Some('.'), Some(next)) => !next.is_ascii_alphanumeric(),
+                    (Some(c), _) => !c.is_ascii_alphanumeric(),
+                }
             };
             if before_ok && after_ok {
                 push_unique(&mut warns, &mut seen, m.as_str().to_string(), safe.to_string(), reason);
@@ -163,21 +167,25 @@ mod tests {
 
     #[test]
     fn ignores_safe_standard_units() {
-        let text = "Amlodipine 5mg 1일 1회, 0.25mg 경구 복용, IV 10 Unit, 10u/L, 50ug, 50mcg, eqd, squad, q.d.s, e.q.d.";
+        let text = "Amlodipine 5mg 1일 1회, 0.25mg 경구 복용, IV 10 Unit, 10u/L, 50ug, 50mcg, eqd, squad, q.d.s, e.q.d., ２U";
         let warns = detect_forbidden_abbrs(text);
         assert!(warns.is_empty(), "unexpected warnings: {warns:?}");
     }
 
     #[test]
     fn matches_compact_unit_and_dotted_frequency_preserving_exact_orig() {
-        let text = "Insulin 10U, 10 u, .5U SC q.d. 및 Q.D. 또는 q.o.d. qod 투여";
+        let text = "Insulin 10U, 10 u, .5U SC q.d. 및 Q.D. 또는 q.o.d. qod 투여 q.d..SC q.o.d..SC q.d/PRN";
         let warns = detect_forbidden_abbrs(text);
         let origs: Vec<&str> = warns.iter().map(|w| w.orig.as_str()).collect();
-        for expected in ["10U", "10 u", ".5U", "q.d.", "Q.D.", "q.o.d.", "qod"] {
+        for expected in ["10U", "10 u", ".5U", "q.d.", "Q.D.", "q.o.d.", "qod", "q.d"] {
             assert!(origs.contains(&expected), "missing {expected} in {origs:?}");
         }
         assert_eq!(warns.iter().find(|w| w.orig == ".5U").unwrap().safe, "0.5 Unit");
         assert_eq!(warns.iter().find(|w| w.orig == "q.d.").unwrap().safe, "1일 1회(매일)");
         assert_eq!(warns.iter().find(|w| w.orig == "q.o.d.").unwrap().safe, "격일(2일 1회)");
+
+        let double_dot = detect_forbidden_abbrs("q.d..SC q.o.d..SC q.d/PRN");
+        let dd_origs: Vec<&str> = double_dot.iter().map(|w| w.orig.as_str()).collect();
+        assert_eq!(dd_origs, vec!["q.d.", "q.d", "q.o.d."]);
     }
 }

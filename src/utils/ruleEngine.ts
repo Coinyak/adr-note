@@ -291,12 +291,21 @@ export function applySafeAbbrText(text: string, orig: string, safe: string): str
   if (!text || !orig) return text;
   const escaped = orig.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   if (orig.startsWith('.')) {
+    if (/[Uu]$/.test(orig)) {
+      const re = new RegExp(`(?<![A-Za-z0-9.])${escaped}(?![/A-Za-z0-9])`, 'g');
+      return text.replace(re, safe);
+    }
     const re = new RegExp(`(^|[^\\d.])${escaped}(?![/A-Za-z0-9])`, 'g');
     return text.replace(re, `$1${safe}`);
   }
+  if (/^q\.?(?:o\.?)?d\.?$/i.test(orig)) {
+    const suffix = orig.endsWith('.') ? '(?![A-Za-z0-9])' : '(?![A-Za-z0-9.])';
+    const re = new RegExp(`(?<![A-Za-z0-9.])${escaped}${suffix}`, 'g');
+    return text.replace(re, safe);
+  }
   const startsWord = /^[A-Za-z0-9]/.test(orig);
   const endsWord = /[A-Za-z0-9]$/.test(orig);
-  const prefix = startsWord || orig.startsWith('.') ? '(?<![A-Za-z0-9.])' : '';
+  const prefix = startsWord ? '(?<![A-Za-z0-9.])' : '';
   const suffix = endsWord ? '(?![/A-Za-z0-9])' : orig.endsWith('.') ? '(?![A-Za-z0-9])' : '';
   const re = new RegExp(`${prefix}${escaped}${suffix}`, 'g');
   return text.replace(re, safe);
