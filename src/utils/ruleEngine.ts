@@ -296,7 +296,7 @@ export function applySafeAbbrText(text: string, orig: string, safe: string): str
   }
   const startsWord = /^[A-Za-z0-9]/.test(orig);
   const endsWord = /[A-Za-z0-9]$/.test(orig);
-  const prefix = startsWord ? '(?<![A-Za-z0-9.])' : '';
+  const prefix = startsWord || orig.startsWith('.') ? '(?<![A-Za-z0-9.])' : '';
   const suffix = endsWord ? '(?![/A-Za-z0-9])' : orig.endsWith('.') ? '(?![A-Za-z0-9])' : '';
   const re = new RegExp(`${prefix}${escaped}${suffix}`, 'g');
   return text.replace(re, safe);
@@ -319,11 +319,11 @@ export function detectForbiddenAbbrsLocal(text: string): KopsWarning[] {
     },
     { re: /\bIU\b/g, fn: () => addWarn('IU', 'International Unit', 'KOPS·ISMP 주의약어 "IU" → "IV" 또는 "10"으로 오인 위험') },
     {
-      re: /(?<![A-Za-z0-9])q\.?d(?:\.(?![A-Za-z0-9])|(?![A-Za-z0-9.]))/gi,
+      re: /(?<![A-Za-z0-9.])q\.?d(?:\.(?![A-Za-z0-9])|(?![A-Za-z0-9.]))/gi,
       fn: (m) => addWarn(m[0], '1일 1회(매일)', 'KOPS·ISMP 금지약어 "QD" → QOD(격일)와 혼동 위험'),
     },
     {
-      re: /(?<![A-Za-z0-9])q\.?o\.?d(?:\.(?![A-Za-z0-9])|(?![A-Za-z0-9.]))/gi,
+      re: /(?<![A-Za-z0-9.])q\.?o\.?d(?:\.(?![A-Za-z0-9])|(?![A-Za-z0-9.]))/gi,
       fn: (m) => addWarn(m[0], '격일(2일 1회)', 'KOPS·ISMP 금지약어 "QOD" → QD(매일)와 혼동 위험'),
     },
     { re: /\bMSO4\b/g, fn: () => addWarn('MSO4', 'Morphine sulfate', 'KOPS·ISMP 혼동약어 "MSO4" → MgSO4와 오인 위험') },
