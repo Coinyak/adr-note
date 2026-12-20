@@ -1,9 +1,59 @@
 use crate::clinical::meddra::MeddraLltEntry;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
+
+#[derive(Default)]
+struct MeddraImportSlot {
+    next_seq: u64,
+    last_committed_seq: u64,
+    commit_lock: Arc<Mutex<()>>,
+}
+
+static MEDDRA_IMPORT_SLOTS: LazyLock<Mutex<HashMap<(PathBuf, String), MeddraImportSlot>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Assigns a monotonic ticket per workspace and language before async parsing starts.
+pub fn next_meddra_import_ticket(root: &Path, lang: &str) -> (u64, Arc<Mutex<()>>) {
+    let key = (root.to_path_buf(), lang.trim().to_ascii_lowercase());
+    let mut slots = MEDDRA_IMPORT_SLOTS.lock().unwrap_or_else(|e| e.into_inner());
+    let slot = slots.entry(key).or_default();
+    slot.next_seq += 1;
+    (slot.next_seq, Arc::clone(&slot.commit_lock))
+}
+
+/// Runs `commit` only if no newer ticket for the same workspace and language already committed.
+pub fn commit_meddra_import_ordered<F>(
+    root: &Path,
+    lang: &str,
+    seq: u64,
+    commit_lock: &Mutex<()>,
+    commit: F,
+) -> Result<usize, String>
+where
+    F: FnOnce() -> Result<usize, String>,
+{
+    let _commit_guard = commit_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let key = (root.to_path_buf(), lang.trim().to_ascii_lowercase());
+    {
+        let slots = MEDDRA_IMPORT_SLOTS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(slot) = slots.get(&key) {
+            if seq < slot.last_committed_seq {
+                return Err("더 최신 MedDRA 임포트가 이미 반영되어 이전 작업을 건너뛰었습니다.".into());
+            }
+        }
+    }
+    let count = commit()?;
+    let mut slots = MEDDRA_IMPORT_SLOTS.lock().unwrap_or_else(|e| e.into_inner());
+    let slot = slots.entry(key).or_default();
+    if seq > slot.last_committed_seq {
+        slot.last_committed_seq = seq;
+    }
+    Ok(count)
+}
 
 mod workspace_fs;
 pub mod emr_store;
@@ -129,6 +179,17 @@ impl AdrStorage {
 
     pub fn delete_case(&self, id: &str) -> Result<(), String> {
         let tx = self.conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        let has_legacy_causality_pairs: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'causality_pairs')",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if has_legacy_causality_pairs {
+            tx.execute("DELETE FROM causality_pairs WHERE case_id = ?1", params![id])
+                .map_err(|e| e.to_string())?;
+        }
         tx.execute("DELETE FROM cases WHERE id = ?1", params![id])
             .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;

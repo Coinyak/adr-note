@@ -130,13 +130,16 @@ pub async fn import_meddra_text_cmd(
     lang: String,
 ) -> Result<usize, String> {
     let root = lock_workspace(&state)?;
+    let (seq, commit_lock) = crate::storage::next_meddra_import_ticket(&root, &lang);
     tauri::async_runtime::spawn_blocking(move || {
         let entries = parse_meddra_llt_asc(&content, &lang);
         if entries.is_empty() {
             return Err("유효한 MedDRA Current(Y) 행을 찾지 못했습니다. 파일을 확인하세요.".into());
         }
-        let mut store = AdrStorage::open(&root)?;
-        store.replace_meddra_for_lang(&lang, &entries)
+        crate::storage::commit_meddra_import_ordered(&root, &lang, seq, &commit_lock, || {
+            let mut store = AdrStorage::open(&root)?;
+            store.replace_meddra_for_lang(&lang, &entries)
+        })
     })
     .await
     .map_err(|e| e.to_string())?

@@ -493,6 +493,14 @@ fn legacy_db_with_causality_pairs_still_opens_and_fast_cached_reopen_keeps_emr_t
             );",
         )
         .unwrap();
+    store
+        .conn
+        .execute(
+            "INSERT INTO causality_pairs (case_id, drug_name, adr_term, who_grade, kor_score, naranjo_score)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params!["legacy_cp", "가상약 A", "발진", "Possible", 3, 4],
+        )
+        .unwrap();
     store.save_case_json("legacy_cp", "구형 케이스", "2026-12-01", "{\"id\":\"legacy_cp\"}").unwrap();
     drop(store);
 
@@ -500,6 +508,11 @@ fn legacy_db_with_causality_pairs_still_opens_and_fast_cached_reopen_keeps_emr_t
     assert!(schema_is_ready(&reopened.conn).unwrap());
     assert!(reopened.load_emr_index("legacy_cp").unwrap().is_none());
     reopened.delete_case("legacy_cp").unwrap();
+    let remaining_pairs: i64 = reopened
+        .conn
+        .query_row("SELECT COUNT(*) FROM causality_pairs WHERE case_id = 'legacy_cp'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(remaining_pairs, 0);
     assert!(reopened.list_cases_json().unwrap().is_empty());
 }
 
@@ -537,4 +550,26 @@ fn fast_cached_reopen_migrates_when_emr_spans_starts_doc_column_is_missing() {
 
     let reopened = AdrStorage::open(dir.path()).unwrap();
     assert!(schema_is_ready(&reopened.conn).unwrap());
+}
+
+#[test]
+fn meddra_import_ordering_rejects_stale_commit_and_isolates_languages() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let (seq1, lock_ko1) = next_meddra_import_ticket(root, "ko");
+    let (seq2, lock_ko2) = next_meddra_import_ticket(root, "ko");
+    let (seq_en, lock_en) = next_meddra_import_ticket(root, "en");
+
+    assert_eq!(commit_meddra_import_ordered(root, "ko", seq2, &lock_ko2, || Ok(2)).unwrap(), 2);
+    let mut ran_stale = false;
+    let stale = commit_meddra_import_ordered(root, "ko", seq1, &lock_ko1, || {
+        ran_stale = true;
+        Ok(1)
+    });
+    assert!(stale.is_err());
+    assert!(!ran_stale);
+    assert_eq!(commit_meddra_import_ordered(root, "en", seq_en, &lock_en, || Ok(3)).unwrap(), 3);
+
+    let (seq3, lock_ko3) = next_meddra_import_ticket(root, "ko");
+    assert_eq!(commit_meddra_import_ordered(root, "ko", seq3, &lock_ko3, || Ok(4)).unwrap(), 4);
 }
