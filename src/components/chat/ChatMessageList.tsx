@@ -279,7 +279,7 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
               </div>
               <div className="msg-meta-row">
                 <div className="msg-meta">{m.meta === '규칙' ? <button type="button" className="btn-xs" onClick={onOpenRules}>규칙</button> : m.meta}</div>
-                {m.sender === 'ai' && m.text.trim() && onCopyText && (
+                {m.sender === 'ai' && !m.meddraTable && m.text.trim() && onCopyText && (
                   <button
                     type="button"
                     className="msg-copy-btn"

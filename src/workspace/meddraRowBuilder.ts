@@ -179,7 +179,10 @@ function rowsFromSingleResult(
     rows.push(baseRowFromHit(exact, context, mapped.status, `${context.idPrefix}:${index++}`, mapped.note ?? '철자 보정 후보'));
     return rows;
   }
-  if (result.literalExact && !hasHangulQuery) {
+  const originalDisambiguatesQuery =
+    !hasHangulQuery &&
+    compactMeddraKey(context.original).includes(compactMeddraKey(result.query));
+  if (result.literalExact && originalDisambiguatesQuery) {
     const mapped = applyDecisionStatus('confirmed', context.decision);
     rows.push(baseRowFromHit(exact, context, mapped.status, `${context.idPrefix}:${index++}`, mapped.note));
     return rows;
@@ -276,6 +279,25 @@ export async function buildRowsForQueries(
       ...primary,
       sameNameCandidates: dedupeHits([...primary.sameNameCandidates, ...sameName]),
     };
+    const originalCompact = compactMeddraKey(context.original);
+    const primaryQueryCompact = compactMeddraKey(merged.query);
+    if (
+      merged.sameNameCandidates.length === 0 &&
+      merged.exact?.koTerm &&
+      !/[가-힣]/.test(merged.query) &&
+      !originalCompact.includes(primaryQueryCompact) &&
+      !cleanQueries.some((q) => compactMeddraKey(q) === compactMeddraKey(merged.exact!.koTerm!)) &&
+      !context.signal?.aborted
+    ) {
+      const koCheck = await resolveQueryResult(merged.exact.koTerm, context.search, context.signal);
+      const koAlternatives = [
+        ...(koCheck.exact ? [koCheck.exact] : []),
+        ...koCheck.sameNameCandidates,
+      ].filter((candidate) => candidate.code !== merged.exact!.code && sameOfficialName(merged.exact!, candidate));
+      if (koAlternatives.length > 0) {
+        merged.sameNameCandidates = dedupeHits([...merged.sameNameCandidates, ...koAlternatives]);
+      }
+    }
     return rowsFromSingleResult(merged, context, 0);
   }
   const allCandidates = dedupeHits(results.flatMap((result) => result.otherCandidates));
@@ -341,10 +363,18 @@ export async function buildRowsForExplicitCode(
   code: string,
   context: MeddraRowBuildContext,
 ): Promise<MeddraLltRow[]> {
-  const hits = (await context.search(code).catch(() => null)) ?? [];
+  let hits: Awaited<ReturnType<MeddraSearcher>>;
+  try {
+    hits = await context.search(code);
+  } catch {
+    return [needsCheckRow({ ...context, original }, '로컬 MedDRA 조회 실패 — 확인 필요')];
+  }
+  if (hits === null) {
+    return [needsCheckRow({ ...context, original }, '로컬 MedDRA 조회 실패 — 확인 필요')];
+  }
   const sameCode = hits.filter((row) => row.code === code);
   if (sameCode.length === 0) {
-    return [unmatchedRow(context, '로컬 DB 일치 항목 없음')];
+    return [unmatchedRow({ ...context, original }, '로컬 DB 일치 항목 없음')];
   }
   const ko = sameCode.find((row) => row.lang.toLowerCase() === 'ko' || /[가-힣]/.test(row.term));
   const en = sameCode.find((row) => row !== ko && (row.lang.toLowerCase() === 'en' || !/[가-힣]/.test(row.term)));

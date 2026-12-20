@@ -298,4 +298,61 @@ describe('MeddraLltTable display, copy and accessibility', () => {
     expect(table.textContent).toContain('역류성 식도염 (10038262)');
     expect(within(table).getByText('Reflux esophagitis')).toBeInTheDocument();
   });
+
+  test('hides generic raw-text copy button for meddraTable messages while keeping it for legacy messages', () => {
+    const onCopyText = vi.fn();
+    const messages: ChatMessage[] = [
+      { id: 'legacy', sender: 'ai', text: '이전 마크다운 응답', meta: '로컬 MedDRA 조회' },
+      {
+        id: 'table-msg',
+        sender: 'ai',
+        text: '원문 | 한글명 (코드) | 영문명',
+        meta: '로컬 MedDRA 조회',
+        meddraTable: {
+          title: '로컬 MedDRA DB 조회 결과',
+          rows: [{
+            id: 't1', original: 'Reflux esophagitis, minimal', code: '10038262', koName: '역류성 식도염',
+            enName: 'Reflux esophagitis', status: 'confirmed', role: 'diagnosis',
+          }],
+        },
+      },
+    ];
+    render(
+      <ChatMessageList
+        messages={messages}
+        messagesRef={{ current: null }}
+        expandedMessages={{}}
+        setExpandedMessages={() => {}}
+        editingMessageId={null}
+        onResolveChoice={() => {}}
+        onOpenRules={() => {}}
+        beginEditing={() => {}}
+        onCopyText={onCopyText}
+      />,
+    );
+    const copyButtons = screen.getAllByRole('button', { name: '응답 복사' });
+    expect(copyButtons).toHaveLength(1);
+    fireEvent.click(copyButtons[0]);
+    expect(onCopyText).toHaveBeenCalledWith('이전 마크다운 응답');
+  });
+
+  test('needs-check and originalMissing rows never render candidate selection radios', () => {
+    mockClipboard();
+    const rows: MeddraLltRow[] = [
+      {
+        id: 'nc1', original: 'R/O 위염', code: '10003050', koName: '위염', enName: 'Gastritis',
+        status: 'needs-check', role: 'diagnosis', groupKey: 'g-nc',
+      },
+      {
+        id: 'om1', original: '원문 확인 필요', originalMissing: true, code: '10020772', koName: '고혈압',
+        enName: 'Hypertension', status: 'candidate', role: 'diagnosis', groupKey: 'g-om',
+      },
+      {
+        id: 'um1', original: '미일치', status: 'unmatched', role: 'diagnosis', groupKey: 'g-um',
+      },
+    ];
+    render(<MeddraLltTable rows={rows} ariaLabel="선택 제한 확인" />);
+    expect(screen.queryAllByRole('radio')).toHaveLength(0);
+    expect(screen.getByRole('button', { name: '확정한 한글 LLT명 (코드) 목록 복사' })).toBeDisabled();
+  });
 });

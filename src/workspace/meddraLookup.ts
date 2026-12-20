@@ -161,7 +161,7 @@ export async function resolveLocalMeddraChat(
             };
             aiRows.push(...(await buildRowsForQueries(concept.queries, context)));
           }
-          if (aiRows.length > 0) {
+          if (aiRows.some((row) => Boolean(row.code))) {
             rowsByTerm.set(item.input, aiRows);
             aiHandledInputs.add(item.input);
             if (aiRows.some((row) => row.code && row.note !== '유사 후보' && row.note !== '철자 보정 후보')) {

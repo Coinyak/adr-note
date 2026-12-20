@@ -39,6 +39,25 @@ export async function applyReviewMeddraExtraction(args: {
       meddraReviewTerms: result.terms.length > 0 ? result.terms : undefined,
     };
   } catch {
-    return { ...working, meddraReviewTerms: undefined };
+    if (signal?.aborted) return working;
+    try {
+      const segments = extraction.segments ?? buildMeddraReviewSources(working).segments;
+      const fallback = await resolveReviewMeddraExtraction({
+        curCase: working,
+        rawTerms: extraction.rawTerms,
+        search: async () => {
+          throw new Error('MedDRA lookup unavailable');
+        },
+        signal,
+        segments,
+        status: null,
+      });
+      return {
+        ...working,
+        meddraReviewTerms: fallback.terms.length > 0 ? fallback.terms : undefined,
+      };
+    } catch {
+      return { ...working, meddraReviewTerms: undefined };
+    }
   }
 }

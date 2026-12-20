@@ -80,6 +80,42 @@ export interface ReviewMeddraExtractionResult {
   rejectedCount: number;
 }
 
+function inferRejectedRole(
+  segment: MeddraSourceSegment,
+  rawItems: readonly MeddraInterpretationResponse['items'][number][],
+): MeddraReviewExtractionTerm['role'] {
+  const matching = rawItems.find((item) => (item.spanId ?? '').trim() === segment.id);
+  const rawRole = (matching?.role ?? '').trim().toLowerCase();
+  if (rawRole === 'history') return 'history';
+  if (rawRole === 'adverse_reaction') return 'adverse_reaction';
+  if (rawRole === 'diagnosis') return 'diagnosis';
+  if (/과거력|기왕력|past\s+history|pmh/i.test(segment.quote)) return 'history';
+  return 'diagnosis';
+}
+
+function buildRejectedTerms(
+  rejectedSegments: readonly MeddraSourceSegment[],
+  coveredSpanIds: ReadonlySet<string>,
+  rawItems: readonly MeddraInterpretationResponse['items'][number][],
+): MeddraReviewExtractionTerm[] {
+  const rejected: MeddraReviewExtractionTerm[] = [];
+  for (const segment of rejectedSegments) {
+    if (coveredSpanIds.has(segment.id)) continue;
+    rejected.push({
+      original: segment.quote,
+      role: inferRejectedRole(segment, rawItems),
+      decision: 'defer',
+      sourceLabel: segment.sourceLabel,
+      sourceId: segment.id,
+      sourceContext: segment.quote,
+      queries: [],
+      note: '원문 인용 검증 실패 — 확인 필요',
+      status: 'needs-check',
+    });
+  }
+  return rejected;
+}
+
 /**
  * Validates review AI `meddraTerms` against exact evidence segments and resolves their LLT
  * suggestions against the local dictionary. Model-provided numbers are never used as codes.
@@ -95,12 +131,14 @@ export async function resolveReviewMeddraExtraction(args: {
   const { curCase, rawTerms, search, signal } = args;
   const segments = args.segments ?? buildMeddraReviewSources(curCase).segments;
   const response = normalizeRawReviewTerms(rawTerms);
-  const validated = validateMeddraInterpretation(response, segments);
-  const segmentById = new Map(segments.map((segment) => [segment.id, segment]));
   const drugNames = [
     ...curCase.suspectRows.map((row) => row.drug),
     ...curCase.concomRows.map((row) => row.drug),
   ].filter((name) => name.trim());
+  const validated = validateMeddraInterpretation(response, segments, { drugNames });
+  const segmentById = new Map(segments.map((segment) => [segment.id, segment]));
+  const coveredSpanIds = new Set(validated.concepts.map((concept) => concept.spanId));
+  const rejectedTerms = buildRejectedTerms(validated.rejectedSegments, coveredSpanIds, response.items);
   const prepared = validated.concepts
     .filter((concept) => concept.decision !== 'context' && concept.decision !== 'exclude' && concept.role !== 'general')
     .map((concept) => {
@@ -152,6 +190,12 @@ export async function resolveReviewMeddraExtraction(args: {
         status: 'needs-check',
       });
     }
+    for (const term of rejectedTerms) {
+      const key = [term.original, term.role, '', ''].join('\u241f');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      terms.push(term);
+    }
     return { terms, rejectedCount: validated.rejectedCount };
   }
   const terms: MeddraReviewExtractionTerm[] = [];
@@ -176,7 +220,13 @@ export async function resolveReviewMeddraExtraction(args: {
     } else if (decision === 'lookup' && concept.queries.length === 0) {
       rows = [unmatchedRow(context, '검색어 없음')];
     } else {
-      rows = await buildRowsForQueries(concept.queries, context);
+      try {
+        rows = await buildRowsForQueries(concept.queries, context);
+      } catch {
+        if (signal?.aborted) break;
+        const failNote = [note, '로컬 MedDRA 조회 실패 — 확인 필요'].filter(Boolean).join(' / ');
+        rows = [needsCheckRow(context, failNote)];
+      }
     }
     for (const row of rows) {
       builtRows.push(row);
@@ -184,7 +234,12 @@ export async function resolveReviewMeddraExtraction(args: {
     }
   }
   const dedupedRows = dedupeMeddraRows(builtRows);
-  const enrichedRows = await attachMeddraPtTerms(dedupedRows, search, signal);
+  let enrichedRows = dedupedRows;
+  try {
+    enrichedRows = await attachMeddraPtTerms(dedupedRows, search, signal);
+  } catch {
+    enrichedRows = dedupedRows;
+  }
   const seen = new Set<string>();
   for (const row of enrichedRows) {
     const meta = metaByRowId.get(row.id);
@@ -210,6 +265,12 @@ export async function resolveReviewMeddraExtraction(args: {
       ...(row.ptTerm ? { ptTerm: row.ptTerm } : {}),
       status: row.status,
     });
+  }
+  for (const term of rejectedTerms) {
+    const key = [term.original, term.role, '', ''].join('\u241f');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    terms.push(term);
   }
   return { terms, rejectedCount: validated.rejectedCount };
 }

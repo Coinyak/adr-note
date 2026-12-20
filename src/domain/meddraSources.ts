@@ -12,15 +12,11 @@ export interface MeddraSourceInput {
 export function buildMeddraSourceSegments(sources: readonly MeddraSourceInput[]): MeddraSourceSegment[] {
   const segments: MeddraSourceSegment[] = [];
   let counter = 0;
-  const seen = new Set<string>();
   for (const source of sources) {
     const lines = source.text.replace(/\r\n?/g, '\n').split('\n');
     for (const rawLine of lines) {
       const line = rawLine.trim();
       if (!line) continue;
-      const key = `${source.label}\u241f${line}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
       counter += 1;
       segments.push({
         id: `S${String(counter).padStart(4, '0')}`,

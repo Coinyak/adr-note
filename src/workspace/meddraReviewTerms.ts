@@ -131,6 +131,20 @@ export async function resolveDescriptorRows(
         ];
       }
       if (codeOfficialNameMatchesOriginal(descriptor.original, hit)) {
+        if (!signal?.aborted) {
+          const lookupItem = await lookupMeddraItemForChat(descriptor.original, search, signal);
+          const byOriginal = buildRowsForLookupItem(lookupItem, context);
+          if (byOriginal.length > 1 && byOriginal.every((row) => row.status === 'candidate')) {
+            const candidateRows = byOriginal.map((row, index) => ({
+              ...row,
+              id: `${descriptor.id}:${index}`,
+              ...(descriptor.note ? { note: descriptor.note } : {}),
+            }));
+            return blockedReason
+              ? candidateRows.map((row) => blockedRowStatus(row, blockedReason))
+              : candidateRows;
+          }
+        }
         const statusValue: MeddraLltRow['status'] = blockedReason ? 'needs-check' : 'confirmed';
         return [
           rowFromDescriptor(
@@ -338,7 +352,7 @@ export async function buildReviewMeddraRows(args: {
     for (const row of rows) {
       structuredRows.push(row);
       if (descriptor.applyTarget && row.code) {
-        const code = descriptor.applyTarget.code;
+        const code = row.code;
         applyTargets.set(row.id, {
           term: row.koName || descriptor.applyTarget.term,
           code,
@@ -380,7 +394,7 @@ export function buildReviewMeddraRowsWithoutDictionary(curCase: AdrCase): Review
       if (descriptor.applyTarget && row.code) {
         applyTargets.set(row.id, {
           term: row.koName || descriptor.applyTarget.term,
-          code: descriptor.applyTarget.code,
+          code: row.code,
           ...(descriptor.applyTarget.rowIdx !== undefined ? { rowIdx: descriptor.applyTarget.rowIdx } : {}),
         });
       }

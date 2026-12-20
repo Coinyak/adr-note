@@ -3,8 +3,13 @@ import type { MeddraChatTable, MeddraInterpretationResponse, MeddraLltRow } from
 import type { LocalChatAction } from '../domain/chatActions';
 import { getMeddraStatusSafe, searchMeddraSafe, type MeddraStatus } from '../services/tauri/meddra';
 import { extractMeddraCodes, isMeddraInstructionOnly, stripMeddraBoilerplate } from '../domain/meddraChatBoundary';
-import { looksLikeMeddraHeaderSegment } from '../domain/meddraEvidence';
-import { dedupeMeddraRows, MEDDRA_REVIEW_ROLE_ORDER } from '../domain/meddraTable';
+import {
+  looksLikeMeddraHeaderSegment,
+  meddraConfirmationBases,
+  meddraConfirmationBlockReason,
+  normalizeMeddraEvidenceText,
+} from '../domain/meddraEvidence';
+import { dedupeMeddraRows, MEDDRA_REVIEW_ROLE_ORDER, stripMeddraCodeTokens } from '../domain/meddraTable';
 import type { LocalMeddraChatDeps } from './meddraLookup';
 import {
   buildMeddraInterpretationPrompt,
@@ -71,6 +76,51 @@ function explicitCodesForPureLine(quote: string): string[] {
   return !cleaned || isMeddraInstructionOnly(cleaned) ? codes : [];
 }
 
+async function buildMixedCodeRows(
+  segment: { id: string; quote: string; sourceLabel: string },
+  codes: readonly string[],
+  search: NonNullable<LocalMeddraChatDeps['search']>,
+  signal: AbortSignal | undefined,
+  idPrefix: string,
+): Promise<MeddraLltRow[]> {
+  const accompanyingText = stripMeddraBoilerplate(
+    stripMeddraCodeTokens(segment.quote).replace(/\(\s*\)|（\s*）/g, ' '),
+  ).replace(/\s+/g, ' ').trim();
+  const accompanyingBases = accompanyingText ? meddraConfirmationBases(accompanyingText) : [];
+  const blockedReason = meddraConfirmationBlockReason(segment.quote);
+  const rows: MeddraLltRow[] = [];
+  for (const [codeIdx, code] of codes.entries()) {
+    if (signal?.aborted) break;
+    const context: MeddraRowBuildContext = {
+      original: segment.quote,
+      role: 'general',
+      decision: blockedReason ? 'defer' : 'lookup',
+      note: blockedReason ?? undefined,
+      idPrefix: `${idPrefix}:${codeIdx}`,
+      search,
+      signal,
+    };
+    const built = await buildRowsForExplicitCode(segment.quote, code, context);
+    for (const row of built) {
+      if (row.code === code && row.status === 'confirmed' && accompanyingBases.length > 0) {
+        const officialNames = [row.koName, row.enName]
+          .filter((name): name is string => Boolean(name?.trim()))
+          .map((name) => normalizeMeddraEvidenceText(name));
+        if (!officialNames.some((name) => accompanyingBases.includes(name))) {
+          rows.push({
+            ...row,
+            status: 'needs-check',
+            note: '입력 용어와 코드 공식명 불일치 — 확인 필요',
+          });
+          continue;
+        }
+      }
+      rows.push(row);
+    }
+  }
+  return rows;
+}
+
 async function buildFallbackRows(
   text: string,
   search: NonNullable<LocalMeddraChatDeps['search']>,
@@ -95,6 +145,11 @@ async function buildFallbackRows(
         };
         rows.push(...(await buildRowsForExplicitCode(code, code, context)));
       }
+      continue;
+    }
+    const mixedCodes = extractMeddraCodes(segment.quote);
+    if (mixedCodes.length > 0) {
+      rows.push(...(await buildMixedCodeRows(segment, mixedCodes, search, signal, `fallback-mixed:${explicitIndex++}`)));
       continue;
     }
     const context: MeddraRowBuildContext = {
@@ -219,7 +274,11 @@ export async function resolveContextualMeddraChat(
     });
   }
 
-  const validated = validateMeddraInterpretation(response, segments);
+  const drugNames = [
+    ..._curCase.suspectRows.map((row) => row.drug),
+    ..._curCase.concomRows.map((row) => row.drug),
+  ].filter((name) => name.trim());
+  const validated = validateMeddraInterpretation(response, segments, { drugNames });
   if (response.items.length > 0 && validated.concepts.length === 0 && validated.rejectedCount > 0) {
     const fallback = await buildFallbackRows(text, search, deps.signal);
     return actionFromRows({
@@ -238,9 +297,15 @@ export async function resolveContextualMeddraChat(
   for (const concept of validated.concepts) addressedSegmentIds.add(concept.spanId);
   for (const segment of validated.rejectedSegments) addressedSegmentIds.add(segment.id);
   const explicitCodeSegments = new Map<string, string[]>();
+  const mixedCodeSegments = new Map<string, string[]>();
   for (const segment of segments) {
-    const codes = explicitCodesForPureLine(segment.quote);
-    if (codes.length > 0) explicitCodeSegments.set(segment.id, codes);
+    const pureCodes = explicitCodesForPureLine(segment.quote);
+    if (pureCodes.length > 0) {
+      explicitCodeSegments.set(segment.id, pureCodes);
+      continue;
+    }
+    const mixedCodes = extractMeddraCodes(segment.quote);
+    if (mixedCodes.length > 0) mixedCodeSegments.set(segment.id, mixedCodes);
   }
   let explicitIndex = 0;
   for (const segment of segments) {
@@ -259,10 +324,16 @@ export async function resolveContextualMeddraChat(
       rows.push(...(await buildRowsForExplicitCode(code, code, context)));
     }
   }
+  for (const segment of segments) {
+    const codes = mixedCodeSegments.get(segment.id);
+    if (!codes) continue;
+    addressedSegmentIds.add(segment.id);
+    rows.push(...(await buildMixedCodeRows(segment, codes, search, deps.signal, `mixed:${explicitIndex++}`)));
+  }
   const conceptsOrder: ValidatedMeddraConcept[] = validated.concepts;
   for (const [index, concept] of conceptsOrder.entries()) {
     if (deps.signal?.aborted) break;
-    if (explicitCodeSegments.has(concept.spanId)) continue;
+    if (explicitCodeSegments.has(concept.spanId) || mixedCodeSegments.has(concept.spanId)) continue;
     if (concept.decision === 'context' || concept.decision === 'exclude') continue;
     const role = concept.role === 'indication' ? 'general' : concept.role;
     const context: MeddraRowBuildContext = {
@@ -299,25 +370,22 @@ export async function resolveContextualMeddraChat(
     };
     rows.push(needsCheckRow(context, '원문 인용 검증 실패 — 확인 필요'));
   }
-  const skipOmissionCheck = validated.notes.length > 0 && validated.concepts.length === 0;
-  if (!skipOmissionCheck) {
-    for (const [index, segment] of segments.entries()) {
-      if (addressedSegmentIds.has(segment.id)) continue;
-      const cleaned = stripMeddraBoilerplate(segment.quote).replace(/\s+/g, ' ').trim();
-      if (!cleaned || isMeddraInstructionOnly(cleaned)) continue;
-      if (looksLikeMeddraHeaderSegment(cleaned)) continue;
-      if (/[?？]\s*$/.test(cleaned) || /(?:무슨|뭐|어떤|알려|설명|뜻|의미)/.test(cleaned)) continue;
-      const context: MeddraRowBuildContext = {
-        original: segment.quote,
-        role: 'general',
-        decision: 'defer',
-        idPrefix: `omitted:${index}`,
-        search,
-        signal: deps.signal,
-        note: '모델 응답에서 다루지 않음 — 확인 필요',
-      };
-      rows.push(needsCheckRow(context, '모델 응답에서 다루지 않음 — 확인 필요'));
-    }
+  for (const [index, segment] of segments.entries()) {
+    if (addressedSegmentIds.has(segment.id)) continue;
+    const cleaned = stripMeddraBoilerplate(segment.quote).replace(/\s+/g, ' ').trim();
+    if (!cleaned || isMeddraInstructionOnly(cleaned)) continue;
+    if (looksLikeMeddraHeaderSegment(cleaned)) continue;
+    if (/[?？]\s*$/.test(cleaned) || /(?:무슨|뭐|어떤|알려|설명|뜻|의미)/.test(cleaned)) continue;
+    const context: MeddraRowBuildContext = {
+      original: segment.quote,
+      role: 'general',
+      decision: 'defer',
+      idPrefix: `omitted:${index}`,
+      search,
+      signal: deps.signal,
+      note: '모델 응답에서 다루지 않음 — 확인 필요',
+    };
+    rows.push(needsCheckRow(context, '모델 응답에서 다루지 않음 — 확인 필요'));
   }
   const enriched = await attachMeddraPtTerms(dedupeMeddraRows(rows), search, deps.signal);
   const matchedTerms = Array.from(new Set(enriched.map((row) => row.original)));

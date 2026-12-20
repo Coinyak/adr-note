@@ -59,6 +59,10 @@ function rowDisabledReason(row: MeddraLltRow): string {
   return '공식 한글명과 LLT 코드가 없어 병원 입력용 값을 복사할 수 없습니다.';
 }
 
+function isSelectableCandidateRow(row: MeddraLltRow): boolean {
+  return Boolean(row.code) && !row.originalMissing && (row.status === 'candidate' || row.status === 'confirmed');
+}
+
 export interface MeddraLltTableProps {
   rows: MeddraLltRow[];
   /** Chat tables have no group heading; review tables show target drug details per row. */
@@ -76,7 +80,7 @@ export const MeddraLltTable: React.FC<MeddraLltTableProps> = ({ rows, variant = 
   const { copiedKey, errorMessage, statusMessage, copy } = useCopyFeedback();
 
   useEffect(() => {
-    setSelectedIds(new Set(rows.filter((row) => row.status === 'confirmed').map((row) => row.id)));
+    setSelectedIds(new Set(rows.filter((row) => row.status === 'confirmed' && !row.originalMissing).map((row) => row.id)));
     // Reset only when the displayed row set or statuses actually change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rowSignature]);
@@ -84,7 +88,7 @@ export const MeddraLltTable: React.FC<MeddraLltTableProps> = ({ rows, variant = 
   const groupSizes = useMemo(() => {
     const counts = new Map<string, number>();
     for (const row of rows) {
-      if (!row.code) continue;
+      if (!isSelectableCandidateRow(row)) continue;
       const key = row.groupKey ?? `${row.original}\u241f${row.role}\u241f${row.targetDrug ?? ''}`;
       counts.set(key, (counts.get(key) ?? 0) + 1);
     }
@@ -95,10 +99,10 @@ export const MeddraLltTable: React.FC<MeddraLltTableProps> = ({ rows, variant = 
     const groupKeyFor = (row: MeddraLltRow) =>
       row.groupKey ?? `${row.original}\u241f${row.role}\u241f${row.targetDrug ?? ''}`;
     const selectedGroupKeys = new Set(
-      rows.filter((row) => row.code && selectedIds.has(row.id)).map(groupKeyFor),
+      rows.filter((row) => isSelectableCandidateRow(row) && selectedIds.has(row.id)).map(groupKeyFor),
     );
     return rows.map((row) => {
-      if (!row.code) return row;
+      if (!isSelectableCandidateRow(row)) return row;
       const groupKey = groupKeyFor(row);
       if (!selectedGroupKeys.has(groupKey)) return row;
       if (selectedIds.has(row.id)) return { ...row, status: 'confirmed' as const };
@@ -120,6 +124,7 @@ export const MeddraLltTable: React.FC<MeddraLltTableProps> = ({ rows, variant = 
     row.groupKey ?? `${row.original}\u241f${row.role}\u241f${row.targetDrug ?? ''}`;
 
   const selectRow = (row: MeddraLltRow) => {
+    if (!isSelectableCandidateRow(row)) return;
     const groupKey = groupKeyOf(row);
     setSelectedIds((prev) => {
       const next = new Set<string>();
@@ -197,8 +202,8 @@ export const MeddraLltTable: React.FC<MeddraLltTableProps> = ({ rows, variant = 
               const hospital = rowActionValue(row);
               const copyReady = isMeddraRowCopyReady(row) && Boolean(hospital);
               const statusLabel = meddraRowStatusLabel(row);
-              const selectable = Boolean(row.code) && (
-                groupSizes.get(groupKeyOf(row))! > 1 || row.status !== 'confirmed'
+              const selectable = isSelectableCandidateRow(row) && (
+                row.status === 'candidate' || (groupSizes.get(groupKeyOf(row)) ?? 0) > 1
               );
               const selected = selectedIds.has(row.id);
               const targetValue = row.koName?.trim()

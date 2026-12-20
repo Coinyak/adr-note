@@ -18,9 +18,30 @@ export interface MeddraStatus {
   totalCount: number;
 }
 
+let meddraRevision = 0;
+const meddraRevisionListeners = new Set<() => void>();
+
+export function getMeddraDictionaryRevision(): number {
+  return meddraRevision;
+}
+
+export function notifyMeddraDictionaryChanged(): void {
+  meddraRevision += 1;
+  for (const listener of meddraRevisionListeners) listener();
+}
+
+export function subscribeMeddraDictionaryChange(listener: () => void): () => void {
+  meddraRevisionListeners.add(listener);
+  return () => {
+    meddraRevisionListeners.delete(listener);
+  };
+}
+
 export async function importMeddraTextSafe(content: string, lang: string): Promise<number | null> {
   if (!isTauriEnv()) return null;
-  return tauriInvoke<number>('import_meddra_text_cmd', { content, lang });
+  const count = await tauriInvoke<number>('import_meddra_text_cmd', { content, lang });
+  if (count !== null && count > 0) notifyMeddraDictionaryChanged();
+  return count;
 }
 
 export async function searchMeddraSafe(query: string): Promise<MeddraSearchHit[] | null> {

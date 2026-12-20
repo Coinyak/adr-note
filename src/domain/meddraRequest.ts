@@ -93,12 +93,6 @@ export function classifyMeddraChatInput(
   if (naive.fromCurrentCase) return 'simple';
   const terms = naive.terms;
   if (terms.some((term) => !isSimpleTerm(term))) return 'contextual';
-  const numberedCount = contentLines.filter((line) => line.numbered).length;
-  if (numberedCount >= 2) return 'simple';
-  if (contentLines.length >= 2) {
-    if (terms.length < contentLines.length) return 'simple';
-    return 'contextual';
-  }
   if (terms.length >= 2) return 'simple';
   return 'simple';
 }

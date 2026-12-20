@@ -2,9 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import type { AdrCase } from '../../types/adr';
 import type { MeddraLltRow } from '../../types/meddra';
 import {
+  getMeddraDictionaryRevision,
   getMeddraStatusSafe,
   isMeddraBackendAvailable,
   searchMeddraSafe,
+  subscribeMeddraDictionaryChange,
   type MeddraStatus,
 } from '../../services/tauri/meddra';
 import {
@@ -53,6 +55,15 @@ function caseSignature(curCase: AdrCase): string {
  */
 export function useReviewMeddraTerms(curCase: AdrCase): ReviewMeddraRowsState {
   const signature = useMemo(() => caseSignature(curCase), [curCase]);
+  const [dictRevision, setDictRevision] = useState(() => (
+    typeof getMeddraDictionaryRevision === 'function' ? getMeddraDictionaryRevision() : 0
+  ));
+  useEffect(() => (
+    typeof subscribeMeddraDictionaryChange === 'function'
+      ? subscribeMeddraDictionaryChange(() => setDictRevision(getMeddraDictionaryRevision()))
+      : undefined
+  ), []);
+  const effectiveSignature = `${signature}::rev=${dictRevision}`;
   const backendAvailable = useMemo(() => {
     try {
       return isMeddraBackendAvailable();
@@ -75,7 +86,7 @@ export function useReviewMeddraTerms(curCase: AdrCase): ReviewMeddraRowsState {
     let cancelled = false;
     const controller = new AbortController();
     const descriptors = collectReviewMeddraDescriptors(curCase);
-    setState({ rows: [], applyTargets: new Map(), loading: true, signature });
+    setState({ rows: [], applyTargets: new Map(), loading: true, signature: effectiveSignature });
     const run = async () => {
       let status: MeddraStatus | null = null;
       try {
@@ -92,14 +103,14 @@ export function useReviewMeddraTerms(curCase: AdrCase): ReviewMeddraRowsState {
           status,
           signal: controller.signal,
         });
-        if (!cancelled) setState({ ...result, signature });
+        if (!cancelled) setState({ ...result, signature: effectiveSignature });
       } catch {
         if (!cancelled) {
           setState({
             rows: [],
             applyTargets: new Map(),
             loading: false,
-            signature,
+            signature: effectiveSignature,
           });
         }
       }
@@ -111,9 +122,9 @@ export function useReviewMeddraTerms(curCase: AdrCase): ReviewMeddraRowsState {
     };
     // The signature captures every field that can change descriptors or stored evidence.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [backendAvailable, signature]);
+  }, [backendAvailable, effectiveSignature]);
 
   if (!backendAvailable) return syncFallback ?? EMPTY_STATE;
-  if (state.signature !== signature) return EMPTY_STATE;
+  if (state.signature !== effectiveSignature) return EMPTY_STATE;
   return state;
 }

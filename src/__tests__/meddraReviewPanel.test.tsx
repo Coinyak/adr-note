@@ -275,4 +275,34 @@ describe('review MedDRA standard terms panel', () => {
     });
     await waitFor(() => expect(screen.getByRole('button', { name: '당뇨병 (10012601) 복사' })).toBeInTheDocument());
   });
+
+  test('revalidates rows when dictionary revision changes even if curCase and record count stay identical', async () => {
+    let activeRows: MeddraSearchHit[] = [
+      { code: '10020772', term: '고혈압', ptCode: '10020772', currency: 'Y', lang: 'ko' },
+    ];
+    vi.spyOn(tauriMeddra, 'isMeddraBackendAvailable').mockReturnValue(true);
+    vi.spyOn(tauriMeddra, 'getMeddraStatusSafe').mockResolvedValue({ koCount: 1, enCount: 0, totalCount: 1 });
+    vi.spyOn(tauriMeddra, 'searchMeddraSafe').mockImplementation(async (query) => {
+      const q = query.trim().toLowerCase();
+      return activeRows.filter((row) => row.term.toLowerCase().includes(q) || row.code === q);
+    });
+    const cur = reviewCase({
+      meddraReviewTerms: undefined,
+      dx: '고혈압',
+      detail: '',
+      suspectRows: [],
+      concomRows: [],
+      adrRows: [],
+    });
+    render(<MeddraStandardTermsPanel curCase={cur} onApplyMeddraTerm={vi.fn()} onOpenRefModal={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole('button', { name: '고혈압 (10020772) 복사' })).toBeInTheDocument());
+
+    activeRows = [
+      { code: '10020772', term: 'Hypertension', ptCode: '10020772', currency: 'Y', lang: 'en' },
+    ];
+    await act(async () => {
+      tauriMeddra.notifyMeddraDictionaryChanged();
+    });
+    await waitFor(() => expect(screen.getByRole('button', { name: '10020772 복사 불가 — 공식 한글명 미등록' })).toBeDisabled());
+  });
 });

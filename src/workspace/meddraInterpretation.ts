@@ -7,7 +7,11 @@ import type {
   MeddraTermRole,
 } from '../types/meddra';
 import { meddraQuoteInSource, stripMeddraCodeTokens } from '../domain/meddraTable';
-import { meddraPartialQuoteIssue } from '../domain/meddraEvidence';
+import {
+  meddraInterpretationBlockReason,
+  meddraPartialQuoteIssue,
+  meddraTextMentionsDrug,
+} from '../domain/meddraEvidence';
 import {
   buildMeddraSourceSegments,
   type MeddraSourceInput,
@@ -186,6 +190,11 @@ export interface ValidatedMeddraInterpretation {
   rejectedCount: number;
 }
 
+function appendUniqueNote(current: string | undefined, addition: string | undefined): string | undefined {
+  const parts = [current, addition].flatMap((entry) => (entry ? entry.split(' / ') : [])).map((part) => part.trim()).filter(Boolean);
+  return parts.length > 0 ? Array.from(new Set(parts)).join(' / ') : undefined;
+}
+
 /**
  * Validates every model item against the exact segment ID and its literal text. Items are
  * never re-attached by array position or guesswork.
@@ -193,6 +202,7 @@ export interface ValidatedMeddraInterpretation {
 export function validateMeddraInterpretation(
   response: MeddraInterpretationResponse,
   segments: readonly MeddraSourceSegment[],
+  options: { drugNames?: readonly string[] } = {},
 ): ValidatedMeddraInterpretation {
   const segmentById = new Map(segments.map((segment) => [segment.id, segment]));
   const concepts: ValidatedMeddraConcept[] = [];
@@ -219,7 +229,16 @@ export function validateMeddraInterpretation(
     let note = sanitizeMeddraModelNote(item.note) || undefined;
     if (partialIssue) {
       if (decision === 'lookup') decision = 'defer';
-      if (decision === 'defer') note = [note, partialIssue.reason].filter(Boolean).join(' / ') || undefined;
+      if (decision === 'defer') note = appendUniqueNote(note, partialIssue.reason);
+    }
+    if (role === 'indication' && targetDrug && !meddraTextMentionsDrug(segment.quote, targetDrug, options.drugNames ?? [])) {
+      if (decision === 'lookup') decision = 'defer';
+      if (decision === 'defer') note = appendUniqueNote(note, '대상 약물 근거 확인 필요');
+    }
+    const blockedReason = meddraInterpretationBlockReason(originalQuote, queries);
+    if (blockedReason && decision === 'lookup') {
+      decision = 'defer';
+      note = appendUniqueNote(note, blockedReason);
     }
     const key = [spanId, originalQuote, decision, role, targetDrug ?? '', queries.join('|')].join('\u241f');
     if (seenConcepts.has(key)) continue;
