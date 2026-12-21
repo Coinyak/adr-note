@@ -5,7 +5,20 @@
 
 ## [Unreleased]
 
+## [0.1.37] - 2026-12-21
+
+- 릴리스: `0.1.37`으로 올리고 PR #143(MedDRA LLT 원문 대조 표·문맥 해석·리뷰 표준 용어), #146(MedDRA SQLite 조회 성능·정리), #145(KOPS·PHI TS↔Rust 패리티·수동 저장 피드백), #144(미사용 코드·타입 분리 정리), #141·#142·#147(개발 지침), #148(정식 `personal-v` Latest 게시·시험판 분리), #140(README·한영 사용 가이드·리뷰 흐름도)을 반영한 `personal-v0.1.37` Windows 정식 배포를 준비했습니다.
+
 - Windows 정식 업데이트는 설치·업그레이드와 서명 검증 후 GitHub Latest에 표시됩니다. 새 시험판은 `preview-v` 태그로 구분해 자동 업데이트에서 제외합니다.
+
+- 개선(MedDRA SQLite 조회 성능·응답성 · #146):
+  - 8자리 MedDRA 코드는 `(code, lang)` 기본키 직접 조회를 먼저 수행하고 결과가 없을 때만 기존 `LIKE` 부분 검색으로 폴백합니다. MedDRA 검색과 텍스트 임포트는 `spawn_blocking`으로 옮겨 UI 스레드 차단을 줄이고, 같은 작업공간·언어의 비동기 임포트는 티켓 순서로 직렬화해 늦게 끝난 이전 작업이 최신 결과를 덮지 않게 했습니다.
+  - 캐시된 DB 재열기에서 중복 EMR DDL을 생략하고 `emr_spans.starts_doc` 열을 확인합니다. 사용하지 않는 `causality_pairs` 생성·저장과 미호출 Tauri IPC 3건을 정리하되, 레거시 `causality_pairs`가 있는 기존 DB의 케이스 삭제 정리는 유지합니다.
+
+- 정리(미사용 코드·타입 분리 · #144):
+  - 참조되지 않던 고아 파일 `src/domain/meddraRecords.ts`, 미사용 export 2건(`buildWritingExtract`, `deferClarificationQuestion`), named import만 쓰는 컴포넌트 4곳의 중복 default export를 제거했습니다. `src/types/adr.ts`를 `llm.ts`·`evaluation.ts`·`settings.ts`로 분리하고 `adr.ts`에서 재수출해 기존 import 경로를 유지합니다.
+- 문서(README 간소화·한영 가이드 · #140):
+  - README를 설치와 첫 보고서 중심으로 줄이고 상세 사용 가이드 `docs/guides/adr-note.md`·`adr-note.en.md`와 한영 AI 리뷰 흐름도 `review-flow.svg`·`review-flow.en.svg`를 추가했습니다. MedDRA LLT 대조 표·문맥 해석·복사·리뷰 표준 용어와 정식·시험판 배포 안내를 한·영 문서에 반영했습니다.
 
 - 개선(MedDRA LLT 원문 대조 표 · 병원 입력용 복사 · #138 문맥 해석 · 리뷰 표준 용어):
   - 채팅·리뷰의 모든 MedDRA 결과를 결과 수와 무관하게 **원문 · 한글 LLT명 (8자리 코드) · 영문 LLT명** 표로 표시합니다. 원문은 입력한 용어·구절·직접 조회한 코드 또는 리뷰 근거 구절을 그대로 인용해 정도·약어·부정·의증 표현을 보존하고, 같은 LLT 코드의 한·영 레코드를 로컬 사전에서 짝지으며 한 언어만 설치된 DB는 `한글명 미등록`/`영문명 미등록`으로 표시합니다. 한글명만으로 구별되지 않는 복수 코드는 병합·자동 확정하지 않고 비교·선택하게 하며 상위 PT·부가 정보는 접힌 `상세`로 둡니다.
