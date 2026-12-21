@@ -118,15 +118,15 @@ export function collectPatientNames(c: AdrCase, extraText: string): string[] {
     }
   }
   const combined = `${c.title}\n${c.rawEmr}\n${c.detail}\n${extraText}`;
-  const reLabelExplicit = /(?:Patient\s*Name|성명|보호자\s*(?:명|성명|이름)?|Guardian(?:\s*Name)?|환자\s*(?:성명|명|이름))\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})/gi;
-  const reLabelGeneric = /(?:Patient|환자(?:성명|명|이름)?)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})/g;
+  const reLabelExplicit = /(?:Patient\s*Name|성명|보호자\s*(?:명|성명|이름)?|Guardian(?:\s*Name)?|환자\s*(?:성명|명|이름))\s*[:：=]\s*([가-힣]{2,5}|[가-힣][Oㅇ○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})/gi;
+  const reLabelGeneric = /(?:Patient|환자(?:성명|명|이름)?)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][Oㅇ○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})/g;
   for (const match of combined.matchAll(reLabelExplicit)) {
     if (match[1] && !isAutoExtractedNonName(match[1])) addIfValid(match[1]);
   }
   for (const match of combined.matchAll(reLabelGeneric)) {
     if (match[1] && !isAutoExtractedNonName(match[1])) addIfValid(match[1]);
   }
-  const reMask = /([가-힣][OO○*]{2})/g;
+  const reMask = /(?<![가-힣A-Za-z0-9])([가-힣][Oㅇ○*]{2})(?![A-Za-z0-9Oㅇ○*])/g;
   for (const match of combined.matchAll(reMask)) {
     if (match[1]) addIfValid(match[1]);
   }
@@ -706,7 +706,7 @@ export function previewPhiMaskLocal(
 
   // 9a. Explicit name labels may use lowercase English names.
   maskCaptureMatches(
-    /(?:Patient\s*Name|성명|보호자\s*(?:명|성명|이름)?|Guardian(?:\s*Name)?|환자\s*(?:성명|명|이름))\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})/gi,
+    /(?:Patient\s*Name|성명|보호자\s*(?:명|성명|이름)?|Guardian(?:\s*Name)?|환자\s*(?:성명|명|이름))\s*[:：=]\s*([가-힣]{2,5}|[가-힣][Oㅇ○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})/gi,
     'PATIENT',
     'patient',
     '환자 성명',
@@ -718,7 +718,7 @@ export function previewPhiMaskLocal(
   // 9b. A bare Patient/환자 label needs a capitalized English name so a clinical
   // phrase such as "Patient: fever and rash" is not treated as a name.
   maskCaptureMatches(
-    /(?:[Pp]atient|환자\s*(?:성명|명|이름)?)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})/g,
+    /(?:[Pp]atient|환자\s*(?:성명|명|이름)?)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][Oㅇ○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})/g,
     'PATIENT',
     'patient',
     '환자 성명',
@@ -729,7 +729,7 @@ export function previewPhiMaskLocal(
 
   // 10a. Explicit reporter name labels may use lowercase English names.
   maskCaptureMatches(
-    /(?:Reporter\s*Name|Author\s*Name|성명|보호자\s*(?:명|성명|이름)?|Guardian(?:\s*Name)?)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})/gi,
+    /(?:Reporter\s*Name|Author\s*Name|성명|보호자\s*(?:명|성명|이름)?|Guardian(?:\s*Name)?)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][Oㅇ○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})/gi,
     'REPORTER',
     'reporter',
     '보고자·의료진 성명',
@@ -740,7 +740,7 @@ export function previewPhiMaskLocal(
 
   // 10b. Generic reporter labels keep the capitalized-name rule.
   maskCaptureMatches(
-    /(?:[Rr]eporter|[Aa]uthor|[Pp]harmacist|[Pp]hysician|보고자|작성자|평가자|담당자|담당의|주치의|처방의|진료의|담당약사|평가약사|보고약사|간호사|보호자|Guardian)(?:[ \t]*(?:[Nn]ame|성명|이름))?\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})/g,
+    /(?:[Rr]eporter|[Aa]uthor|[Pp]harmacist|[Pp]hysician|보고자|작성자|평가자|담당자|담당의|주치의|처방의|진료의|담당약사|평가약사|보고약사|간호사|보호자|Guardian)(?:[ \t]*(?:[Nn]ame|성명|이름))?\s*[:：=]\s*([가-힣]{2,5}|[가-힣][Oㅇ○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})/g,
     'REPORTER',
     'reporter',
     '보고자·의료진 성명',
@@ -801,15 +801,6 @@ export function isCloudRecipientNeedingConfirmation(
   if (!config.confirmPhiBeforeSend && !hasImages) return false;
   if (provider === 'ollamaLocal' && !isOllamaCloudTag(model)) return false;
   return true;
-}
-
-/** The provider a pre-send approval applies to; undefined when auto is still unresolved. */
-export function resolvePhiApprovalProvider(
-  config: LlmConfig,
-  statuses: ProviderStatus[],
-  hasImages = false,
-): ProviderKind | undefined {
-  return resolvePhiApprovalRecipient(config, statuses, hasImages).provider;
 }
 
 /**

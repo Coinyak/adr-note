@@ -1,7 +1,6 @@
 use crate::clinical::causality::{
     evaluate_causality, CausalityEvaluation, ClinicalFacts, ExistingLockedItems,
 };
-use crate::clinical::kops::{detect_forbidden_abbrs, KopsWarning};
 use crate::clinical::meddra::{parse_meddra_llt_asc, MeddraLltEntry};
 use crate::lit::{
     audit_citations, check_mfds_apis, fetch_live_literature, CitationAuditItem, LiteratureItem,
@@ -86,19 +85,6 @@ pub fn get_workspace_path(state: State<AppState>) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn set_workspace_path(state: State<AppState>, path: String) -> Result<String, String> {
-    let pb = PathBuf::from(path);
-    AdrStorage::open(&pb)?;
-    let mut guard = state
-        .workspace_root
-        .lock()
-        .map_err(|_| "워크스페이스 경로 잠금에 실패했습니다.".to_string())?;
-    *guard = pb.clone();
-    crate::lit::drug_dict::set_workspace_root(&pb);
-    Ok(pb.display().to_string())
-}
-
-#[tauri::command]
 pub async fn load_cases_cmd(state: State<'_, AppState>) -> Result<Vec<String>, String> {
     let root = lock_workspace(&state)?;
     tauri::async_runtime::spawn_blocking(move || AdrStorage::open(&root)?.list_cases_json())
@@ -138,46 +124,39 @@ pub fn evaluate_causality_cmd(
 }
 
 #[tauri::command]
-pub fn detect_kops_cmd(text: String) -> Vec<KopsWarning> {
-    detect_forbidden_abbrs(&text)
-}
-
-#[tauri::command]
-pub fn import_meddra_file_cmd(
-    state: State<AppState>,
-    file_path: String,
-    lang: String,
-) -> Result<usize, String> {
-    let raw = std::fs::read_to_string(&file_path).map_err(|e| e.to_string())?;
-    let entries = parse_meddra_llt_asc(&raw, &lang);
-    if entries.is_empty() {
-        return Err("유효한 MedDRA Current(Y) 행을 찾지 못했습니다. 파일을 확인하세요.".into());
-    }
-    let root = lock_workspace(&state)?;
-    let mut store = AdrStorage::open(&root)?;
-    store.replace_meddra_for_lang(&lang, &entries)
-}
-
-#[tauri::command]
-pub fn import_meddra_text_cmd(
-    state: State<AppState>,
+pub async fn import_meddra_text_cmd(
+    state: State<'_, AppState>,
     content: String,
     lang: String,
 ) -> Result<usize, String> {
-    let entries = parse_meddra_llt_asc(&content, &lang);
-    if entries.is_empty() {
-        return Err("유효한 MedDRA Current(Y) 행을 찾지 못했습니다. 파일을 확인하세요.".into());
-    }
     let root = lock_workspace(&state)?;
-    let mut store = AdrStorage::open(&root)?;
-    store.replace_meddra_for_lang(&lang, &entries)
+    let (seq, commit_lock) = crate::storage::next_meddra_import_ticket(&root, &lang);
+    tauri::async_runtime::spawn_blocking(move || {
+        let entries = parse_meddra_llt_asc(&content, &lang);
+        if entries.is_empty() {
+            return Err("유효한 MedDRA Current(Y) 행을 찾지 못했습니다. 파일을 확인하세요.".into());
+        }
+        crate::storage::commit_meddra_import_ordered(&root, &lang, seq, &commit_lock, || {
+            let mut store = AdrStorage::open(&root)?;
+            store.replace_meddra_for_lang(&lang, &entries)
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn search_meddra_cmd(state: State<AppState>, query: String) -> Result<Vec<MeddraLltEntry>, String> {
+pub async fn search_meddra_cmd(
+    state: State<'_, AppState>,
+    query: String,
+) -> Result<Vec<MeddraLltEntry>, String> {
     let root = lock_workspace(&state)?;
-    let store = AdrStorage::open(&root)?;
-    store.search_meddra(&query, 20)
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = AdrStorage::open(&root)?;
+        store.search_meddra(&query, 20)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
