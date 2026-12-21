@@ -20,6 +20,12 @@
   - 우측 패널 스크롤 안에서 `MedDRA 표준 용어` 카드가 flex 축소로 잘리지 않도록 `flex-shrink:0`을 적용하고, 브라우저 테스트에서 카드 높이와 자동 매핑 표·영문 전용·미등록 코드 화면 캡처를 확인합니다.
   - 구현·테스트: [공용 확정 증거 규칙](src/domain/meddraEvidence.ts), [확정 회귀 테스트](src/__tests__/meddraConfirmationRegression.test.ts), [브라우저 자동 매핑·선택·복사·수정·삭제·재열기](tests/browser/meddra.spec.ts).
 
+- 수정(KOPS 금지약어·PHI 가명 이름 TS↔Rust 패리티 · 수동 저장 피드백):
+  - `10U`·`10 u`·`.5U` 같은 인슐린 단위와 `qd`·`Q.D.`·`q.d.`·`q.o.d.`·`qod` 표기를 TS와 Rust가 같은 경계 규칙으로 감지하고, 실제 원문 표기를 보존해 안전 문구로 치환합니다. `10 Unit`·`10u/L`·`50mcg`·`eqd`·`squad`·`q.d.s` 같은 안전 표기는 오탐하지 않습니다.
+  - 환자·보고자·보호자 이름의 한글 자모 마스킹(`김ㅇㅇ`, `박ㅇㅇ`)을 TS와 Rust 미리보기·마스킹·복원이 동일하게 처리하고, 한글 단어 안의 자모 조각은 이름으로 수집하지 않습니다. 참조 0건 미사용 export `resolvePhiApprovalProvider`를 제거했습니다.
+  - 자동 저장이 켜진 상태에서 편집 직후 수동 `저장 (Ctrl+S)`을 눌러도 대기 중인 자동 저장과 같은 내용을 중복 저장하지 않고 `저장했습니다.`를 표시합니다. 저장 중 다시 편집해 새 자동 저장이 시작되면 조용히 끝내지 않고 `저장 중 변경된 내용이 있습니다. 최신 내용을 확인해 주세요.`를 표시합니다.
+  - 구현·테스트: [금지약어 규칙](src/utils/ruleEngine.ts), [Rust 금지약어](src-tauri/src/clinical/kops.rs), [PHI 마스킹](src/utils/phiMask.ts)·[Rust PHI](src-tauri/src/clinical/phi.rs), [저장 작업공간](src/workspace/useCaseWorkspace.ts), [저장 회귀 테스트](src/__tests__/caseWorkspacePersistence.test.tsx), [공유 PHI 사례](src-tauri/tests/fixtures/phi-cases.json).
+
 ## [0.1.36] - 2026-12-18
 
 - 릴리스: `0.1.36`으로 올리고 PR #136(인과성 유연 추론 지침, 상세내용 메타 라벨 정리, 적대적 회귀 테스트)을 반영한 `personal-v0.1.36` Windows 배포를 준비했습니다.
