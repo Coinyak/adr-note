@@ -217,8 +217,9 @@ export async function buildPairEvalsForCase(
       const drugs = [...suspects, ...c.concomRows.map((row) => ({ ...row, meddraCode: '', rechallenge: '', lot: '' }))];
       const matchedSuspect = matchDrugForPair(drugs, pairDrug);
       const suspect = matchedSuspect ?? (!pairDrug && suspects.length === 1 ? suspects[0] : null);
-      const scopedQuestions = (c.editQuestionItems || []).filter(q => normalizePairPart(q.targetDrug || '') === normalizePairPart(suspect?.drug || '') && normalizePairPart(q.targetAdr || '') === adrKey);
-      const aiPair = (pairDrug && !matchedSuspect) || scopedQuestions.length ? undefined : candidate;
+      // 확인 질문이 있다는 이유만으로 후보 쌍을 버리지 않는다. 답변은 아래 applyScopedAnswers가
+      // 사실에 반영하고, 근거 없는 WHO 상향만 상향 가드에서 차단한다.
+      const aiPair = pairDrug && !matchedSuspect ? undefined : candidate;
       const facts = applyScopedAnswers(c, suspect?.drug || '', adr.term, deriveClinicalFactsForPair(c, adr, suspect));
       const sliceCase: AdrCase = {
         ...c,
@@ -282,14 +283,18 @@ export async function buildPairEvalsForCase(
         : null;
       const blockedUpgrade = Boolean(upgradeGuard?.blocked);
       const aiWho = !unassessablePair && !blockedUpgrade ? rawAiWho : '';
-      const aiKor = !unassessablePair && !blockedUpgrade && aiPair?.kor && aiPair.kor !== '미평가' ? aiPair.kor : '';
-      const aiNaranjo = !unassessablePair && !blockedUpgrade && aiPair?.naranjo && aiPair.naranjo !== '미평가' ? aiPair.naranjo : '';
+      // WHO 상향 차단은 WHO 등급에만 적용한다. AI가 유효한 한국형·Naranjo 문항을 주었으면
+      // 그 문항과 요약은 지우지 않고 보존한다.
+      const useAiKorItems = Boolean(suspect && !unassessablePair && sanitizedKor);
+      const useAiNaranjoItems = Boolean(suspect && !unassessablePair && sanitizedNaranjo);
+      const aiKor = !unassessablePair && aiPair?.kor && aiPair.kor !== '미평가' ? aiPair.kor : '';
+      const aiNaranjo = !unassessablePair && aiPair?.naranjo && aiPair.naranjo !== '미평가' ? aiPair.naranjo : '';
       const aiCtcae = aiPair?.ctcae && aiPair.ctcae !== '미평가' ? aiPair.ctcae : '';
-      const acceptedAiWho = blockedUpgrade ? '' : aiWho;
-      const acceptedAiKor = blockedUpgrade || existingLocked.korItems?.some((item) => item.locked) ? '' : aiKor;
-      const acceptedAiNaranjo = blockedUpgrade || existingLocked.naranjoItems?.some((item) => item.locked) ? '' : aiNaranjo;
-      const useAiKorItems = Boolean(suspect && !unassessablePair && !blockedUpgrade && sanitizedKor);
-      const useAiNaranjoItems = Boolean(suspect && !unassessablePair && !blockedUpgrade && sanitizedNaranjo);
+      const acceptedAiWho = aiWho;
+      const acceptedAiKor = existingLocked.korItems?.some((item) => item.locked)
+        || (blockedUpgrade && !useAiKorItems) ? '' : aiKor;
+      const acceptedAiNaranjo = existingLocked.naranjoItems?.some((item) => item.locked)
+        || (blockedUpgrade && !useAiNaranjoItems) ? '' : aiNaranjo;
       const hasAiKorContent = Boolean(aiPair?.korItems?.some((item) => !item.locked));
       const hasAiNaranjoContent = Boolean(aiPair?.naranjoItems?.some((item) => !item.locked));
       const aiKorAccepted = (useAiKorItems && hasAiKorContent) || Boolean(acceptedAiKor);

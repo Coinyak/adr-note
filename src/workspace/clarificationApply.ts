@@ -29,20 +29,56 @@ export function applyScopedAnswers<T extends { dechallengeImproved?: boolean | n
   const clean = (value: string) => value.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
   if (!drug || !adr || c.suspectRows.filter(r => clean(r.drug) === clean(drug)).length !== 1 || c.adrRows.filter(r => clean(r.term) === clean(adr)).length !== 1) return facts;
   const scoped = (c.editQuestionItems || []).filter(q => clean(q.targetDrug || '') === clean(drug) && clean(q.targetAdr || '') === clean(adr));
-  const candidates = scoped.filter(q => q.status === 'answered' && q.answerValue && q.options.some(o => o.value === q.selectedOption && JSON.stringify(o.structuredValue) === JSON.stringify(q.answerValue)));
+  if (scoped.length === 0) return facts;
   const next = { ...facts };
   const action = continuedActionState(c, drug, adr);
   if (action.continued) next.dechallengeImproved = null;
-  if (scoped.some(q => (q.slot === 'dechallenge' || q.slot === 'dechallenge_result') && q.status !== 'answered')) next.dechallengeImproved = null;
-  if (scoped.some(q => q.slot === 'rechallenge' && q.status !== 'answered')) next.rechallengeRecurred = null;
-  if (scoped.some(q => q.slot === 'alternative_cause' && q.status !== 'answered')) { next.nonDrugExplain = null; next.concomCanExplain = null; }
+  const slotQuestions = (slot: 'dechallenge' | 'rechallenge' | 'alternative_cause') => scoped.filter(q =>
+    q.slot === slot || (slot === 'dechallenge' && q.slot === 'dechallenge_result'));
+  const verifiedAnswer = (q: (typeof scoped)[number]) =>
+    q.status === 'answered'
+    && Boolean(q.answerValue)
+    && q.options.some(o => o.value === q.selectedOption && JSON.stringify(o.structuredValue) === JSON.stringify(q.answerValue));
+  const clearSlot = (slot: 'dechallenge' | 'rechallenge' | 'alternative_cause') => {
+    if (slot === 'dechallenge') {
+      if (!action.continued) next.dechallengeImproved = null;
+    } else if (slot === 'rechallenge') {
+      next.rechallengeRecurred = null;
+    } else {
+      next.nonDrugExplain = null;
+      next.concomCanExplain = null;
+    }
+  };
   for (const slot of ['dechallenge', 'rechallenge', 'alternative_cause'] as const) {
-    const matches = candidates.filter(q => (q.slot === slot || (slot === 'dechallenge' && q.slot === 'dechallenge_result')) && q.answerValue?.kind === slot);
-    if (matches.length !== 1 || scoped.some(q => q.slot === slot && q.status !== 'answered')) continue;
-    const value = matches[0].answerValue!;
-    if (slot === 'dechallenge' && !action.continued) next.dechallengeImproved = value.value === 'yes';
-    if (slot === 'rechallenge') next.rechallengeRecurred = value.value === 'yes';
-    if (slot === 'alternative_cause') { next.nonDrugExplain = value.value === 'disease' || value.value === 'procedure' || value.value === 'other'; next.concomCanExplain = value.value === 'other_drug'; }
+    const questions = slotQuestions(slot);
+    if (questions.length === 0) continue;
+    // 미답변·미상·보류·재개방 상태는 이전 판단을 복원하지 않고 미상으로 둔다.
+    if (questions.some(q => q.status === 'open' || q.status === 'reopened' || q.status === 'deferred'
+      || q.status === 'unknown' || q.status === 'not_applicable')) {
+      clearSlot(slot);
+      continue;
+    }
+    const candidates = questions.filter(q => verifiedAnswer(q) && q.answerValue?.kind === slot);
+    if (candidates.length === 0) {
+      clearSlot(slot);
+      continue;
+    }
+    const distinctValues = new Set(candidates.map(q => JSON.stringify(q.answerValue!.value)));
+    if (distinctValues.size !== 1) {
+      // 같은 대상·회차에 서로 다른 확정 답변이 있으면 공통 사실 모순으로 차단한다.
+      clearSlot(slot);
+      continue;
+    }
+    const value = candidates[0].answerValue!;
+    if (slot === 'dechallenge') {
+      if (action.continued) continue;
+      next.dechallengeImproved = value.value === 'yes';
+    } else if (slot === 'rechallenge') {
+      next.rechallengeRecurred = value.value === 'yes';
+    } else {
+      next.nonDrugExplain = value.value === 'disease' || value.value === 'procedure' || value.value === 'other';
+      next.concomCanExplain = value.value === 'other_drug';
+    }
   }
   return next;
 }

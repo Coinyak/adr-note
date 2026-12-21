@@ -1,4 +1,11 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
+import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
+import type { AdrCase, AdrRow, EditQuestionItem, PairEval, SuspectRow } from '../types/adr';
+import { buildDefaultKorItems, buildDefaultNaranjoItems, deriveClinicalFacts } from '../domain/evalChecklist';
+import { buildPairEvalsForCase } from '../workspace/pairEvaluation';
+import { applyScopedAnswers } from '../workspace/clarificationApply';
+import { applyCaseCausalityFromFacts } from '../workspace/caseCausality';
+import * as tauriClinical from '../services/tauri/clinical';
 import { verifySpanConTextGuard } from '../domain/verification/spanGuard';
 import type { RowWithSpans } from '../domain/verification/types';
 import type { AnnotationLike, SpanLike } from '../domain/verification/types';
@@ -118,5 +125,186 @@ describe('C1 — V1 현재 사건 인용과 과거력·부정 보조 인용 분�
     expect(result.ok).toBe(false);
     expect(result.violations.some((item) => item.message.includes('S9999'))).toBe(true);
     expect(result.violations.some((item) => item.message.includes('일치하지 않습니다'))).toBe(true);
+  });
+
+});
+
+function adrData(over: Partial<AdrRow> = {}): AdrRow {
+  return { term: '', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '', sae: '', action: '', ...over };
+}
+
+function suspectData(over: Partial<SuspectRow> = {}): SuspectRow {
+  return {
+    drug: '', kpicQuery: '', dose: '', doseNote: '', freq: '', interval: '', startDate: '',
+    endDate: '', indication: '', meddraCode: '', action: '', rechallenge: '', lot: '', ...over,
+  };
+}
+
+function notImprovedCase(over: Partial<AdrCase> = {}): AdrCase {
+  return {
+    ...createBlankCase(),
+    id: 'evidence_not_improved',
+    isBlank: false,
+    detail: '합성약 A 투여 후 발진이 발생했고 중단 후에도 발진이 지속되었다.',
+    adrRows: [adrData({ term: '발진', startDate: '2026-01-02', outcome: '회복되지 않음' })],
+    suspectRows: [suspectData({ drug: '합성약 A', startDate: '2026-01-01', action: '투여중지' })],
+    ...over,
+  };
+}
+
+function aiChecklist(c: AdrCase) {
+  const facts = deriveClinicalFacts(c)!;
+  const korItems = buildDefaultKorItems(facts, c).map((item, index) =>
+    index === 0 ? { ...item, note: 'AI 문항 보존' } : item);
+  const naranjoItems = buildDefaultNaranjoItems(facts, c).map((item, index) =>
+    index === 0 ? { ...item, note: 'AI 나란조 보존' } : item);
+  return { korItems, naranjoItems };
+}
+
+function question(over: Partial<EditQuestionItem> = {}): EditQuestionItem {
+  return {
+    id: 'q1', question: '확인 질문', options: [], status: 'deferred',
+    targetDrug: '합성약 A', targetAdr: '발진', ...over,
+  } as EditQuestionItem;
+}
+
+describe('C2 — WHO 상향 차단과 한국형·Naranjo·확인 답변 보존', () => {
+  test('WHO 상향이 차단되어도 AI가 준 유효한 한국형·Naranjo 문항은 지우지 않는다', async () => {
+    const c = notImprovedCase();
+    const { korItems, naranjoItems } = aiChecklist(c);
+    const result = await buildPairEvalsForCase(c, 'clinical', [{
+      id: 'ai_probable',
+      term: '발진',
+      drug: '합성약 A',
+      who: 'Probable (상당히 확실함)',
+      kor: '7점 (Probable)',
+      naranjo: '5점 (Probable)',
+      korItems,
+      naranjoItems,
+      ctcae: 'CTCAE G2 · 비중대',
+      sae: '비중대',
+      outcome: '회복되지 않음',
+    }]);
+    const pair = result[0];
+    expect(pair.who).toContain('Possible');
+    expect(pair.who).not.toMatch(/Probable|Certain/);
+    expect(pair.gradeConflict).toContain('중단 후 호전 없음');
+    expect(pair.korItems?.some((item) => item.note === 'AI 문항 보존')).toBe(true);
+    expect(pair.naranjoItems?.some((item) => item.note === 'AI 나란조 보존')).toBe(true);
+    expect(pair.kor).not.toBe('미평가');
+    expect(pair.naranjo).not.toBe('미평가');
+    expect(pair.source).toBe('ai');
+  });
+
+  test('확인 질문 상태(미상·보류·재개방·열림)가 쌍을 버리거나 근거 없는 상향을 되살리지 않는다', async () => {
+    for (const status of ['deferred', 'open', 'reopened', 'unknown'] as const) {
+      const c = notImprovedCase({
+        editQuestionItems: [question({ status, slot: 'dechallenge' })],
+      });
+      const { korItems, naranjoItems } = aiChecklist(c);
+      const result = await buildPairEvalsForCase(c, 'clinical', [{
+        id: 'ai_probable',
+        term: '발진', drug: '합성약 A', who: 'Probable (상당히 확실함)',
+        kor: '7점 (Probable)', naranjo: '5점 (Probable)', korItems, naranjoItems,
+        ctcae: 'CTCAE G2', sae: '비중대', outcome: '회복되지 않음',
+      }]);
+      expect(result).toHaveLength(1);
+      expect(result[0].who, status).not.toMatch(/Probable|Certain/);
+      expect(result[0].korItems?.some((item) => item.note === 'AI 문항 보존'), status).toBe(true);
+      expect(result[0].naranjoItems?.some((item) => item.note === 'AI 나란조 보존'), status).toBe(true);
+    }
+  });
+
+  test('관련 없는 슬롯의 확인 질문이 있어도 기존 AI 쌍과 문항을 버리지 않는다', async () => {
+    const c = notImprovedCase({
+      detail: '합성약 A 투여 후 발진. 중단 후 경과 기록 없음.',
+      adrRows: [adrData({ term: '발진', startDate: '2026-01-02', outcome: '모름' })],
+      editQuestionItems: [question({ status: 'deferred', slot: 'onset' })],
+    });
+    const { korItems, naranjoItems } = aiChecklist(c);
+    const facts = deriveClinicalFacts(c)!;
+    const baseline = await buildPairEvalsForCase({ ...c, editQuestionItems: [] }, 'clinical', []);
+    expect(baseline).toHaveLength(1);
+    const result = await buildPairEvalsForCase(c, 'clinical', [{
+      id: 'ai_same', term: '발진', drug: '합성약 A',
+      who: baseline[0].who, kor: baseline[0].kor, naranjo: baseline[0].naranjo,
+      korItems, naranjoItems, ctcae: 'CTCAE G2', sae: '비중대', outcome: '모름',
+    }]);
+    expect(result).toHaveLength(1);
+    expect(result[0].korItems?.some((item) => item.note === 'AI 문항 보존')).toBe(true);
+    expect(result[0].naranjoItems?.some((item) => item.note === 'AI 나란조 보존')).toBe(true);
+    expect(facts.temporalOk).not.toBe(false);
+  });
+
+  test('답변·미상·보류·재개방·모순 답변을 보존하고 충돌은 사실에서 차단한다', () => {
+    const base = notImprovedCase();
+    const withQuestions = (items: EditQuestionItem[]) => ({ ...base, editQuestionItems: items });
+    const answer = (id: string, value: 'yes' | 'no'): EditQuestionItem => question({
+      id, slot: 'dechallenge', status: 'answered', selectedOption: value === 'yes' ? '예' : '아니오',
+      answerValue: { kind: 'dechallenge', value },
+      options: [{ label: value === 'yes' ? '예' : '아니오', value: value === 'yes' ? '예' : '아니오', structuredValue: { kind: 'dechallenge', value } }],
+    });
+
+    expect(applyScopedAnswers(withQuestions([answer('yes', 'yes')]), '합성약 A', '발진', { dechallengeImproved: false }).dechallengeImproved).toBe(true);
+    expect(applyScopedAnswers(withQuestions([answer('no', 'no')]), '합성약 A', '발진', { dechallengeImproved: true }).dechallengeImproved).toBe(false);
+
+    for (const status of ['open', 'reopened', 'deferred', 'unknown', 'not_applicable'] as const) {
+      const answers = applyScopedAnswers(
+        withQuestions([question({ id: status, slot: 'dechallenge', status })]),
+        '합성약 A', '발진', { dechallengeImproved: true },
+      );
+      expect(answers.dechallengeImproved, status).toBeNull();
+    }
+
+    const conflicting = applyScopedAnswers(
+      withQuestions([answer('yes', 'yes'), answer('no', 'no')]),
+      '합성약 A', '발진', { dechallengeImproved: true },
+    );
+    expect(conflicting.dechallengeImproved).toBeNull();
+
+    const alternative = (id: string, value: 'disease' | 'other_drug'): EditQuestionItem => question({
+      id, slot: 'alternative_cause', status: 'answered', selectedOption: value,
+      answerValue: { kind: 'alternative_cause', value },
+      options: [{ label: value, value, structuredValue: { kind: 'alternative_cause', value } }],
+    });
+    const conflictAlternative = applyScopedAnswers(
+      withQuestions([alternative('a', 'disease'), alternative('b', 'other_drug')]),
+      '합성약 A', '발진', { nonDrugExplain: true, concomCanExplain: true },
+    );
+    expect(conflictAlternative.nonDrugExplain).toBeNull();
+    expect(conflictAlternative.concomCanExplain).toBeNull();
+  });
+
+  test('재계산 뒤에도 등급·문항·의견 요약이 같은 판정을 가리키고 최초 차단 사유를 유지한다', async () => {
+    vi.spyOn(tauriClinical, 'evaluateCausalitySafe').mockResolvedValue(null);
+    const c = notImprovedCase();
+    const { korItems, naranjoItems } = aiChecklist(c);
+    const prevPair: PairEval = {
+      id: 'ai_replay', term: '발진', drug: '합성약 A',
+      who: 'Probable (상당히 확실함)', kor: '7점 (Probable)', naranjo: '5점 (Probable)',
+      korItems, naranjoItems, ctcae: 'CTCAE G2', sae: '비중대', outcome: '회복되지 않음',
+    };
+    const before = await buildPairEvalsForCase(c, 'clinical', [prevPair]);
+    expect(before[0].gradeConflict).toContain('중단 후 호전 없음');
+
+    const recomputed = await applyCaseCausalityFromFacts(
+      {
+        ...c,
+        opinionPartsText: { clinical: '합성약 A 투여 후 발진.', concomDiff: '', literature: '', severity: '', rechallenge: '' },
+        evalSummary: { ...c.evalSummary, pairEvals: [prevPair] },
+      },
+      'clinical',
+      DEFAULT_REPORT_CONFIG,
+    );
+    const pair = recomputed.evalSummary.pairEvals![0];
+    expect(pair.who).toBe(before[0].who);
+    expect(pair.gradeConflict).toContain('중단 후 호전 없음');
+    expect(pair.korItems?.some((item) => item.note === 'AI 문항 보존')).toBe(true);
+    expect(pair.naranjoItems?.some((item) => item.note === 'AI 나란조 보존')).toBe(true);
+    expect(recomputed.evalSummary.who).toBe(pair.who);
+    expect(recomputed.evalSummary.kor).toBe(pair.kor);
+    expect(recomputed.evalSummary.naranjo).toBe(pair.naranjo);
+    // 재계산 뒤 검토의견도 최종 등급과 같은 값을 가리킨다.
+    expect(recomputed.opinion).toContain('Possible');
   });
 });
