@@ -196,6 +196,12 @@ describe('R03 · U04 — 영문·한국어 투여 빈도와 1일 총량 근거',
     const twice = sourceCase('합성약 A 50mg 1일 2회 복용 후 발진.');
     expect(guardReviewOutputFacts(twice, { opinion: '합성약 A 1회 100mg 투여.' } as never).data.opinion).toBeUndefined();
     expect(guardReviewOutputFacts(twice, { opinion: '합성약 A 50mg 1회 투여.' } as never).warnings).toEqual([]);
+
+    const decimal = sourceCase('약물A 2.5mg BID 복용 후 발진.');
+    expect(guardReviewOutputFacts(decimal, { opinion: '약물A 1일 총용량 5mg으로 요약한다.' } as never).warnings).toEqual([]);
+    const shared = sourceCase('약물A 10mg 및 약물B 20mg BID 복용 후 발진.');
+    expect(guardReviewOutputFacts(shared, { opinion: '약물A 1일 총용량 20mg으로 요약한다.' } as never).data.opinion).toBeUndefined();
+    expect(guardReviewOutputFacts(shared, { opinion: '약물B 1일 총용량 40mg으로 요약한다.' } as never).warnings).toEqual([]);
   });
 
   test('일시 변경·필요 시 투여·중지·모호한 간격은 임의로 총량을 계산하지 않는다', () => {

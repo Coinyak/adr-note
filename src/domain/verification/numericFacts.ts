@@ -340,7 +340,7 @@ export function extractDrugKeyNear(text: string, start: number, knownDrugs: read
     prefix = prefix.replace(TOTAL_PHRASE_BEFORE_END_RE, '').replace(/\s*(?:은|는|이|가|을|를|의)?\s*$/, '');
   }
   const tail = prefix
-    .split(/[,;]|(?:[가-힣A-Za-z](?:및|과|와|그리고|또는)(?=\s))/)
+    .split(/[,;]|(?:[가-힣A-Za-z](?:및|과|와)(?=\s))|(?:\s+(?:및|과|와|그리고|또는)\s+)/)
     .pop() ?? prefix;
   const words = tail.trim().split(/\s+/).filter(Boolean);
   while (words.length > 0 && DRUG_STOPWORDS.test(words[0])) words.shift();
@@ -434,15 +434,22 @@ export function buildNumericGrounding(source: string, knownDrugs: readonly strin
   }
   const frequencies = frequencyHitsIn(source);
   if (frequencies.length > 0) {
+    const isBoundary = (index: number) => {
+      const ch = source[index];
+      if (ch === ',' || ch === ';' || ch === '!' || ch === '?' || ch === '。' || ch === '\n') return true;
+      if (ch !== '.') return false;
+      const prev = source[index - 1] ?? '';
+      const next = source[index + 1] ?? '';
+      return !(/\d/.test(prev) && /\d/.test(next));
+    };
     const segmentBounds = (start: number, end: number) => {
-      const boundaries = ',;.!?。\n';
       let segStart = 0;
       for (let index = start - 1; index >= 0; index -= 1) {
-        if (boundaries.includes(source[index])) { segStart = index + 1; break; }
+        if (isBoundary(index)) { segStart = index + 1; break; }
       }
       let segEnd = source.length;
       for (let index = end; index < source.length; index += 1) {
-        if (boundaries.includes(source[index])) { segEnd = index; break; }
+        if (isBoundary(index)) { segEnd = index; break; }
       }
       return { segStart, segEnd };
     };
@@ -460,7 +467,8 @@ export function buildNumericGrounding(source: string, knownDrugs: readonly strin
       const following = candidates
         .filter(({ fact }) => fact.start >= hit.end && fact.start - hit.end <= 20)
         .sort((a, b) => a.fact.start - b.fact.start);
-      const chosen = preceding.length > 0 ? preceding : following.slice(0, 1);
+      // 빈도는 같은 절에서 가장 가까운 앞선 용량 하나에만 연결한다(다른 약의 용량으로 차용하지 않는다).
+      const chosen = preceding.length > 0 ? [preceding[preceding.length - 1]] : following.slice(0, 1);
       for (const { index } of chosen) {
         if (!bindings.has(index)) bindings.set(index, []);
         bindings.get(index)!.push(hit);
