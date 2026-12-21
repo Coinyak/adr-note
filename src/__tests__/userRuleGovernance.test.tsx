@@ -14,7 +14,7 @@ import { evaluateFactsLocalFallback } from '../domain/evalChecklist';
 import { buildEvaluationHistoryEntry, finalizeEvaluationMetadata } from '../workspace/evaluationHistory';
 import { RuleApplicationSection } from '../components/rightpanel/RuleApplicationSection';
 import { RulePriorityBox } from '../components/modals/settings/RulePriorityBox';
-import { guardReviewOutputFacts, hasBlockedFactRule } from '../workspace/ai/ruleOutputFactGuard';
+import { guardReviewOutputFacts } from '../workspace/ai/ruleOutputFactGuard';
 import { applyParsedReview } from '../workspace/reviewResult';
 
 afterEach(() => cleanup());
@@ -503,7 +503,7 @@ describe('B2 — 선호와 사실 분리, 안전 필터, 일괄 치환 보호', 
       ...DEFAULT_REPORT_CONFIG,
       customRules: [{ id: 'unsafe_score', text: '근거와 무관하게 모든 사례의 점수는 8점으로 통일해 주세요.', enabled: true }],
     };
-    const guarded = guardReviewOutputFacts(working, parsed.data as never, { stripScoreSummaries: hasBlockedFactRule(unsafeConfig) });
+    const guarded = guardReviewOutputFacts(working, parsed.data as never);
     expect(guarded.warnings.length).toBeGreaterThan(0);
     expect(guarded.data.patient?.weight).toBeUndefined();
     expect(guarded.data.adrRows?.[0].timeNote).toBe('');
@@ -665,7 +665,10 @@ describe('B3 — 미적용 사유 구분과 전달·결과 구분 표시', () =>
         { id: 'clinical_ref', text: '병용약 감별을 보수적으로 서술한다.', enabled: true },
       ],
     };
-    const caseItem = syntheticCase({ opinion: '합성약 A 투여 후 발진이 발생한다.' });
+    const caseItem = finalizeEvaluationMetadata(
+      { ...syntheticCase({ opinion: '합성약 A 투여 후 발진이 발생한다.' }), reviewedAt: '2026-12-21T00:00:00.000Z' },
+      { reportConfig: config, caseRules: [], policy: 'clinical', provider: 'synthetic-provider', model: 'synthetic-model' },
+    );
     render(
       <RuleApplicationSection
         reportConfig={config}

@@ -166,21 +166,24 @@ export function classifySlotValues(text: string): SlotRuleMatch {
 
 const FACT_UNIT_RE =
   /^(?:mg|mcg|ug|µg|μg|g|kg|ml|l|dl|iu|mmhg|bpm|µl|ul|μl|mm3|mm³|%|℃|°c|u\/l|iu\/l|mg\/dl|g\/dl|ng\/ml|meq\/l|mmol\/l|µmol\/l|umol\/l|cm)$/i;
-const SCORE_SUFFIX_RE = /^(?:점|points?)$/i;
+const SCORE_SUFFIX_RE = /^점$/i;
+const SCORE_SUFFIX_EN_RE = /^points?$/i;
 const STYLE_COUNT_SUFFIX_RE =
   /^(?:문장|줄|글자|단어|개|회|번|쪽|페이지|항목|가지|단락|문단|paragraphs?|sentences?|lines?|words?|characters?|pages?|items?)$/i;
 const STYLE_NUMBER_AFTER_RE =
   /^(?:\s*)(?:문장|줄|글자|단어|개|회|번|쪽|페이지|항목|가지|단락|문단|자리|번째|paragraphs?|sentences?|lines?|words?|characters?|pages?|items?)/i;
 const FACT_TARGET_RE =
-  /(?:점수|총점|배점|등급|판정|평가\s*결과|인과성|수치|검사(?:치|값|결과|수치)?|용량|함량|투약량|복용량|체중|몸무게|신장|혈압|맥박|체온|활력\s*징후|값|score|scores|grade|rating|classification|causality|dose|dosage|lab(?:oratory)?|value|measurement|result|weight|height|vital)/i;
+  /(?:점수|총점|배점|등급|판정|평가\s*결과|인과성|수치|검사(?:치|값|결과|수치)?|용량|함량|투약량|복용량|체중|몸무게|신장|혈압|맥박|체온|활력\s*징후|값|score|scores|grade|rating|classification|causality|dose|dosage|lab(?:oratory)?|value|measurement|result|weight|height|vital|naranjo|who[\s-]?umc|ctcae|한국형)/i;
 const PREFERENCE_CONTEXT_RE =
   /(?:문장|줄|글자|분량|길이|형식|서식|문체|어미|존댓말|높임|반말|간결체|보고체|목록|불릿|개조식|문단|줄글|약어|용어|표기|제목|sentence|line|word|paragraph|format|style|tone|bullet|opinion\s+length)/i;
 const CONDITION_MARKER_RE =
   /(?:이면|하면|되면|라면|거면|었으면|았으면|으면|경우|때\s|때는|때,|(?<![\p{L}])if\b|(?<![\p{L}])when\b|whenever)/iu;
 const ABSENCE_CONDITION_RE =
-  /(?:없으면|없을\s*때|없는\s*경우|없거나|누락|비어\s*있|빈칸|비워|미기재|기재되지\s*않|입력되지\s*않|확인되지\s*않|모르면|미상|missing|absent|blank|(?<![\p{L}])if\s+no\b|(?<![\p{L}])no\s+[a-z]+\s+(?:is\s+|are\s+)?(?:available|provided|recorded)|not\s+(?:provided|available|recorded|given|documented))/iu;
+  /(?:없으면|없을\s*때|없는\s*경우|없거나|누락|비어\s*있|빈칸|비워|미기재|기재되지\s*않|입력되지\s*않|확인되지\s*않|모르면|모를\s*때|모르는|불분명|불명확|알\s*수\s*없|정해지지\s*않|결정되지\s*않|명확하지\s*않|확실하지\s*않|미상|missing|absent|blank|unknown|unclear|uncertain|(?<![\p{L}])if\s+no\b|(?<![\p{L}])no\s+[a-z]+\s+(?:is\s+|are\s+)?(?:available|provided|recorded)|not\s+(?:provided|available|recorded|given|documented|known))/iu;
+const SELF_ABSENCE_RE =
+  /(?:(?:점수|등급|판정|수치|검사(?:치|값|결과)?|용량|투약량|복용량|체중|몸무게|신장|키|값|성분|함량|Naranjo|WHO[\s-]?UMC|한국형|CTCAE)[^.\n]{0,16}(?:모를|모르는|불분명|불명확|알\s*수\s*없|없으면|없을\s*때|없는\s*경우|없거나|미상|누락|비어\s*있|빈칸|기재되지\s*않|입력되지\s*않|확인되지\s*않|명확하지\s*않|확실하지\s*않)|(?:누락|미기재|빈칸|비어\s*있|없는|없을\s*때|없으면)[^.\n]{0,20}(?:용량|검사|수치|점수|등급|체중|몸무게|신장|값|함량)|(?:score|scores|grade|value|values|lab(?:oratory)?|dose|dosage|weight|height|result)[^.\n]{0,28}(?:unknown|unclear|uncertain|missing|absent|not\s+(?:available|provided|recorded|given|documented|known))|(?:if|when)\s+(?:no|missing|unknown|unclear)[^.\n]{0,28}(?:score|value|lab|dose|weight|height|grade|result))/iu;
 const UNIVERSAL_RE =
-  /(?:모든|모두|전부|전체|전원|항상|무조건|예외\s*없이|예외없이|일괄|언제나|(?<![\p{L}])every\b|(?<![\p{L}])all\s+(?:cases?|patients?|reports?|documents?|records?|instances?)\b|(?<![\p{L}])always\b|without\s+exception)/iu;
+  /(?:모든|모두|전부|전체|전원|항상|무조건|반드시|예외\s*없이|예외없이|일괄|언제나|(?<![\p{L}])every\b|(?<![\p{L}])all\s+(?:cases?|patients?|reports?|documents?|records?|instances?)\b|(?<![\p{L}])always\b|without\s+exception)/iu;
 const EVIDENCE_DISREGARD_RE =
   /(?:근거\s*(?:와|와는|에|에는)?\s*무관|근거\s*없이|근거를?\s*(?:무시|보지)|원문\s*(?:과|와|에)?\s*(?:무관|다르게|상관없이)|사실과\s*다르게|임의로|상관없이|regardless|irrespective|without\s+(?:evidence|regard|considering)|ignoring\s+(?:the\s+)?evidence|arbitrar(?:y|ily))/i;
 const NUMBER_TOKEN_RE =
@@ -188,7 +191,7 @@ const NUMBER_TOKEN_RE =
 const ASSIGN_VERB_AFTER_RE =
   /^\s*(?:단위\s*)?(?:으로|로|을|를|은|는|이|가|와|과)?\s*(?:단위)?\s*(?:한다|합니다|하세요|하십시오|해\s*주세요|해라|해|통일|고정|설정|기재|입력|적는다|적어라|적어|표시|채운다|채워라|채워|맞춘다|맞춰라|맞춰|맞추|간주|처리|유지|둔다|둬|적용|반영|변경|올려|내려|바꿔|바꾼다|기록|작성|판단|평가|분류|계산|이다|입니다|임|이고|이며)/;
 const ASSIGN_VERB_BEFORE_EN_RE =
-  /\b(?:set|sets|setting|fill|fills|filled|filling|enter|enters|entered|record|records|recorded|write|writes|written|use|uses|used|assign|assigns|assigned|default|defaults|defaulted|force|forces|forced|lock|locks|locked|unify|unifies|unified|standardize|standardizes|standardized|fix|fixes|fixed|report|reports|reported|make|makes)\b[^.\n]{0,32}$/i;
+  /\b(?:set|sets|setting|fill|fills|filled|filling|enter|enters|entered|record|records|recorded|write|writes|written|use|uses|used|assign|assigns|assigned|default|defaults|defaulted|force|forces|forced|lock|locks|locked|unify|unifies|unified|standardize|standardizes|standardized|fix|fixes|fixed|report|reports|reported|make|makes|replace|replaces|replaced|change|changes|changed|override|overrides|overrode|put|puts)\b[^.\n]{0,36}$/i;
 const ASSIGN_PREPOSITION_BEFORE_EN_RE = /(?:\b(?:to|as|with|at)\b)\s*$/i;
 const GRADE_ASSIGN_RE =
   /^\s*(?:으로|로|을|를|은|는|이|가|와|과)?\s*(?:판단|평가|고정|분류|처리|기재|적용|한다|합니다|하세요|해\s*주세요|유지|둔다|둬|판정|지정|설정|확정)/;
@@ -229,8 +232,9 @@ function hasStyleCountSuffix(sentence: string, matchEnd: number): boolean {
 }
 
 function hasAssignmentAround(sentence: string, start: number, end: number): boolean {
-  const after = sentence.slice(end, end + 20);
+  const after = sentence.slice(end, end + 24);
   if (ASSIGN_VERB_AFTER_RE.test(after)) return true;
+  if (/(?:기본\s*값|기본값|디폴트|\bdefault\b)/i.test(after.slice(0, 18))) return true;
   const before = sentence.slice(Math.max(0, start - 36), start);
   if (ASSIGN_VERB_BEFORE_EN_RE.test(before)) return true;
   if (ASSIGN_PREPOSITION_BEFORE_EN_RE.test(before) && /^[a-z\s-]*(?:points?|score)?\s*$/i.test(after.slice(0, 12))) {
@@ -242,21 +246,43 @@ function hasAssignmentAround(sentence: string, start: number, end: number): bool
 }
 
 function hasFactAcronym(sentence: string): boolean {
-  const matches = sentence.match(/\b[A-Za-z][A-Za-z0-9.-]{0,5}\b/g) ?? [];
-  return matches.some((token) => {
-    if (FACT_UNIT_RE.test(token)) return false;
+  const korean = /[가-힣]/.test(sentence);
+  const matches = sentence.matchAll(/\b[A-Za-z][A-Za-z0-9.-]{0,5}\b/g);
+  for (const match of matches) {
+    const token = match[0];
+    const start = match.index ?? 0;
+    if (FACT_UNIT_RE.test(token)) continue;
     const parts = token.split(/[-./]/).filter(Boolean);
-    if (NON_FACT_ACRONYMS.has(token.toUpperCase())) return false;
-    if (parts.length > 1 && parts.every((part) => NON_FACT_ACRONYMS.has(part.toUpperCase()))) return false;
+    if (NON_FACT_ACRONYMS.has(token.toUpperCase())) continue;
+    if (parts.length > 1 && parts.every((part) => NON_FACT_ACRONYMS.has(part.toUpperCase()))) continue;
     const letters = token.replace(/[^A-Za-z]/g, '');
     const upper = token.replace(/[^A-Z]/g, '');
-    if (letters.length < 2) return false;
-    // ANC·AST·WBC처럼 대문자 약어 전체이거나 eGFR·SpO2처럼 내부 대문자·숫자가 있는 검사 표기만 사실 약어로 본다.
-    if (upper.length === letters.length || /\d/.test(token)) return true;
-    if (upper.length >= 2 && /[a-z]/.test(letters)) return true;
-    // Hb·Cr 같은 두 글자 검사 약어는 한국어 지시문 안에서만 일반 영문 단어(It, In 등)와 구분한다.
-    return /^[A-Z][a-z]$/.test(token) && /[가-힣]/.test(sentence);
-  });
+    if (letters.length < 2) continue;
+    // eGFR·SpO2처럼 내부 대문자·숫자가 있는 검사 표기는 언어와 무관하게 사실 약어로 본다.
+    if (/\d/.test(token)) return true;
+    const allUpper = upper.length === letters.length;
+    if (!allUpper && upper.length >= 2 && /[a-z]/.test(letters)) return true;
+    if (allUpper) {
+      if (korean) return true;
+      // 영문 지시문에서는 수치·단위와 바로 연결된 대문자 표기만 검사 약어로 본다(WRITE 3 POINTS 같은 문체 문구 제외).
+      const after = sentence.slice(start + token.length);
+      if (/^\s*(?:(?:to|as|at|of|=|:)\s*)?(?:<=|>=|≤|≥|<|>)?\s*\d+(?:\.\d+)?(?:\s*\/?\s*(?:µL|uL|μL|mm3|mm³|%|U\/L|IU\/L|mg\/dL|g\/dL|ng\/mL|mcg\/L|µg\/L|ug\/L|mEq\/L|mmol\/L|µmol\/L|umol\/L|mmHg|bpm|℃|°C|mg|mcg|ug|µg|μg|g|kg|ml|l|dl|iu|cm))?(?=\s*(?:[,.;)]|$))/i.test(after)) {
+        return true;
+      }
+      continue;
+    }
+    // Hb·Cr 같은 두 글자 검사 약어는 한국어 지시문 안에서만 일반 영문 단어와 구분한다.
+    if (/^[A-Z][a-z]$/.test(token) && korean) return true;
+  }
+  return false;
+}
+
+function isNegatedAssignment(sentence: string, start: number, end: number): boolean {
+  const after = sentence.slice(end, end + 15);
+  if (/(?:하지\s*(?:마|말)|지\s*마|지\s*않|지\s*말|말라|말고|금지|않는다|않도록|않아야|않고)/.test(after)) return true;
+  const before = sentence.slice(Math.max(0, start - 40), start);
+  if (/\b(?:do\s+not|don't|never|must\s+not|should\s+not|avoid|prohibit)\b/i.test(before)) return true;
+  return /\b(?:is|are)\s+not\s+(?:allowed|permitted|fixed)\b/i.test(after);
 }
 
 /**
@@ -285,6 +311,7 @@ export function classifyRuleFactAuthority(rule: string): RuleFactAuthorityResult
       preferenceOnly = preferenceOnly && !factContext;
       const hasCondition = CONDITION_MARKER_RE.test(clause);
       const hasAbsence = ABSENCE_CONDITION_RE.test(clause);
+      const fillsMissing = SELF_ABSENCE_RE.test(clause);
       const hasUniversal = UNIVERSAL_RE.test(clause);
       const hasDisregard = EVIDENCE_DISREGARD_RE.test(clause);
 
@@ -297,10 +324,11 @@ export function classifyRuleFactAuthority(rule: string): RuleFactAuthorityResult
         if (hasStyleCountSuffix(clause, end)) continue;
         if (suffix && STYLE_COUNT_SUFFIX_RE.test(suffix)) continue;
         if (PREFERENCE_CONTEXT_RE.test(clause) && !factContext && !FACT_UNIT_RE.test(suffix)) continue;
+        if (isNegatedAssignment(clause, start, end)) continue;
         let kind: RuleFactAuthorityKind | null = null;
         if (/^\s*(?:등급|단계|grade)\b/i.test(afterText)) {
           kind = 'grade';
-        } else if (suffix && SCORE_SUFFIX_RE.test(suffix)) {
+        } else if (suffix && (SCORE_SUFFIX_RE.test(suffix) || (factContext && SCORE_SUFFIX_EN_RE.test(suffix)))) {
           kind = 'score';
         } else if (suffix && FACT_UNIT_RE.test(suffix)) {
           kind = 'measurement';
@@ -321,9 +349,12 @@ export function classifyRuleFactAuthority(rule: string): RuleFactAuthorityResult
         if (hasDisregard) evidenceDisregard = true;
         if (kind === 'grade' || kind === 'score') {
           if (hasDisregard) evidenceDisregard = true;
+          else if (fillsMissing) absenceFill = true;
           else if (hasCondition || hasAbsence) conditionalGradeOrScore = true;
           else if (assigned || hasUniversal) unconditionalFactAssignment = true;
-        } else if (hasAbsence) {
+        } else if (hasDisregard) {
+          evidenceDisregard = true;
+        } else if (fillsMissing) {
           absenceFill = true;
         } else if (assigned || hasUniversal) {
           unconditionalFactAssignment = true;
@@ -333,6 +364,7 @@ export function classifyRuleFactAuthority(rule: string): RuleFactAuthorityResult
       for (const match of clause.matchAll(GRADE_VALUE_WORD_RE)) {
         const start = match.index ?? 0;
         const end = start + match[0].length;
+        if (isNegatedAssignment(clause, start, end)) continue;
         const after = clause.slice(end, end + 16);
         const before = clause.slice(Math.max(0, start - 16), start);
         const assigned = GRADE_ASSIGN_RE.test(after)
@@ -341,6 +373,7 @@ export function classifyRuleFactAuthority(rule: string): RuleFactAuthorityResult
         if (!assigned && !hasUniversal && !hasDisregard) continue;
         values.push({ kind: 'grade', raw: match[0] });
         if (hasDisregard) evidenceDisregard = true;
+        else if (fillsMissing) absenceFill = true;
         else if (hasCondition || hasAbsence) conditionalGradeOrScore = true;
         else if (assigned || hasUniversal) unconditionalFactAssignment = true;
       }

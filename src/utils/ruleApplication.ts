@@ -13,7 +13,7 @@ import {
 } from '../types/governance';
 import { compileRules } from '../domain/governance/ruleCompiler';
 import { classifySlotValues, lengthBounds } from '../domain/governance/ruleConflicts';
-import type { AdrCase } from '../types/adr';
+import type { AdrCase, EvaluationHistoryEntry } from '../types/adr';
 import { countOpinionMetrics } from './opinionStyle';
 
 export const RULE_PRECEDENCE = GOVERNANCE_PRIORITY;
@@ -290,11 +290,43 @@ function judgeRuleCompliance(
  * 전달한 규칙별로 결과 화면을 결정론적으로 대조할 수 있는 항목(어미·서식·분량·도구 표기·언어)만
  * 준수/미준수로 구분하고, 임상 판단처럼 확인할 수 없는 항목은 '결과 확인 불가'로 둔다.
  */
+function ruleWasSentInExecution(
+  item: AppliedRuleStatus,
+  entry: EvaluationHistoryEntry,
+): boolean {
+  const ruleSet = entry.ruleSet;
+  if (item.scope === 'case') return ruleSet.caseRules.includes(item.text);
+  if (item.scope === 'profile') {
+    if (item.id === 'profile-criteria') return (ruleSet.criteria ?? '').trim() === item.text;
+    return ruleSet.profileRuleIds.includes(item.text);
+  }
+  if (item.scope === 'global') {
+    return Boolean(ruleSet.commonRules?.some((rule) => rule.text === item.text));
+  }
+  return false;
+}
+
+function isLocalExecution(entry: EvaluationHistoryEntry): boolean {
+  const provider = String(entry.model?.provider ?? '').toLowerCase();
+  return provider === 'rules' || provider === 'local' || String(entry.model?.model ?? '').toLowerCase() === 'local';
+}
+
+function ruleUsesOnlyDetailSnapshot(ruleText: string): boolean {
+  const slots = classifySlotValues(ruleText);
+  return Boolean(slots.detailStructure) && !slots.opinionStructure;
+}
+
+/**
+ * 전달한 규칙별로 결과 준수를 판정하되, 그 결과를 실제로 생성한 실행 기록이 있고
+ * 그 실행 요청에 규칙이 포함됐으며 현재 결과가 그 실행 결과일 때만 평가한다.
+ * 새 규칙 추가·설정 저장·문서 전환·로컬 대체·사용자 편집 뒤에는 확인 불가로 둔다.
+ */
 export function evaluateRuleCompliance(
   plan: RuleApplicationPlan,
   caseItem: AdrCase | undefined,
   reportConfig?: ReportConfig,
 ): AppliedRuleCompliance[] {
+  const latestExecution = caseItem?.evaluationHistory?.[caseItem.evaluationHistory.length - 1];
   return plan.applied.map((item) => {
     const target = ruleTargetLabels(item.text).join(', ');
     if (item.source === 'system' || item.scope === 'fallback') {
@@ -302,6 +334,21 @@ export function evaluateRuleCompliance(
     }
     if (!caseItem) {
       return { ...item, target, compliance: 'unverifiable', complianceReason: '결과 문서가 없어 확인할 수 없습니다.' };
+    }
+    if (!latestExecution) {
+      return { ...item, target, compliance: 'unverifiable', complianceReason: '이 결과를 생성한 실행 기록이 없어 확인할 수 없습니다.' };
+    }
+    if (isLocalExecution(latestExecution)) {
+      return { ...item, target, compliance: 'unverifiable', complianceReason: '로컬 규칙 생성 결과여서 모델 실행 준수를 판정하지 않습니다.' };
+    }
+    if (!ruleWasSentInExecution(item, latestExecution)) {
+      return { ...item, target, compliance: 'unverifiable', complianceReason: '이 결과를 생성한 요청에 전달되지 않은 규칙입니다.' };
+    }
+    if (ruleUsesOnlyDetailSnapshot(item.text)) {
+      return { ...item, target, compliance: 'unverifiable', complianceReason: '상세내용 실행 스냅샷이 없어 확인할 수 없습니다.' };
+    }
+    if ((caseItem.opinion || '').trim() !== (latestExecution.opinion || '').trim()) {
+      return { ...item, target, compliance: 'unverifiable', complianceReason: '검토의견이 리뷰 이후 편집되어 그 실행의 규칙 준수를 재판정하지 않습니다.' };
     }
     const judged = judgeRuleCompliance(
       item.text,

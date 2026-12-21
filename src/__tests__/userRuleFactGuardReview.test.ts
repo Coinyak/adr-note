@@ -6,7 +6,7 @@ import { getTier1SafetyReason } from '../domain/governance/ruleConflicts';
 import { compileRules } from '../domain/governance/ruleCompiler';
 import { analyzeRuleApplicationPlan, evaluateRuleCompliance } from '../utils/ruleApplication';
 import { buildLocalProseOpinion, rebuildCaseTexts } from '../utils/ruleEngine';
-import { guardReviewOutputFacts, hasBlockedFactRule } from '../workspace/ai/ruleOutputFactGuard';
+import { guardReviewOutputFacts } from '../workspace/ai/ruleOutputFactGuard';
 import { applyParsedReview } from '../workspace/reviewResult';
 
 function caseWith(over: Partial<AdrCase> = {}): AdrCase {
@@ -104,7 +104,7 @@ describe('B CodeRabbit 재검토 — 사실 가드·규칙 분석·표시 경계
     expect(allowed.warnings).toEqual([]);
   });
 
-  test('hasBlockedFactRule은 현재 활성 평가 방식만 검사한다', () => {
+  test('비활성 평가 방식의 차단 규칙은 현재 요청에 적용되지 않고 활성 위험 규칙만 제외된다', () => {
     const baseProfile: EvaluationProfile = {
       id: 'normal', name: '정상 방식', criteria: '검토의견은 존댓말로 쓴다.', styleRules: [],
       policy: 'clinical', evalTools: DEFAULT_REPORT_CONFIG.evalTools,
@@ -120,13 +120,19 @@ describe('B CodeRabbit 재검토 — 사실 가드·규칙 분석·표시 경계
       activeEvaluationCriteria: baseProfile.criteria,
       activeEvaluationStyleRules: [],
     };
-    expect(hasBlockedFactRule(normalActive)).toBe(false);
+    const normalCompiled = compileRules({ reportConfig: normalActive });
+    expect(normalCompiled.applied.some((item) => item.text === baseProfile.criteria)).toBe(true);
+    expect(normalCompiled.notApplied.some((item) => item.text === unsafeProfile.criteria)).toBe(false);
     const unsafeActive: ReportConfig = {
       ...normalActive,
       activeEvaluationProfileId: 'unsafe',
       activeEvaluationCriteria: unsafeProfile.criteria,
     };
-    expect(hasBlockedFactRule(unsafeActive)).toBe(true);
+    const unsafeCompiled = compileRules({ reportConfig: unsafeActive });
+    expect(unsafeCompiled.applied.some((item) => item.text === unsafeProfile.criteria)).toBe(false);
+    expect(unsafeCompiled.notApplied).toEqual(expect.arrayContaining([
+      expect.objectContaining({ text: unsafeProfile.criteria, category: 'safety' }),
+    ]));
   });
 
   test('영문 문체 규칙을 사실 약어·점수 규칙으로 오차단하지 않고 점수 고정 규칙은 계속 차단한다', () => {
@@ -147,6 +153,23 @@ describe('B CodeRabbit 재검토 — 사실 가드·규칙 분석·표시 경계
   });
 
   test('평가 도구 전체 해제 시 도구명 부재를 미준수로 판정하지 않고 출처가 붙은 어미를 인식한다', () => {
+    const executed = (item: AdrCase, config: ReportConfig): AdrCase => ({
+      ...item,
+      evaluationHistory: [{
+        id: 'eval_synthetic',
+        evaluatedAt: '2026-12-21T00:00:00.000Z',
+        model: { provider: 'synthetic-provider', model: 'synthetic-model' },
+        ruleSet: {
+          commonRuleIds: config.customRules.filter((rule) => rule.enabled).map((rule) => rule.id),
+          caseRules: [],
+          profileRuleIds: [],
+          commonRules: config.customRules.filter((rule) => rule.enabled).map((rule) => ({ id: rule.id, text: rule.text })),
+        },
+        pairs: [],
+        severity: '미평가',
+        opinion: item.opinion,
+      }],
+    });
     const config: ReportConfig = {
       ...DEFAULT_REPORT_CONFIG,
       evalTools: { who: false, kor: false, naranjo: false, ctcae: false },
@@ -155,7 +178,7 @@ describe('B CodeRabbit 재검토 — 사실 가드·규칙 분석·표시 경계
         { id: 'polite', text: '검토의견은 존댓말로 쓴다.', enabled: true },
       ],
     };
-    const noMention = caseWith({ opinion: '합성약 A 투여 후 발진이 발생하였습니다. (근거: S0001)' });
+    const noMention = executed(caseWith({ opinion: '합성약 A 투여 후 발진이 발생하였습니다. (근거: S0001)' }), config);
     const plan = analyzeRuleApplicationPlan({ reportConfig: config, policy: 'clinical' });
     const compliance = evaluateRuleCompliance(plan, noMention, config);
     expect(compliance.find((item) => item.text === 'WHO-UMC를 표기한다.')?.compliance).toBe('compliant');
@@ -166,11 +189,11 @@ describe('B CodeRabbit 재검토 — 사실 가드·규칙 분석·표시 경계
       customRules: [{ id: 'concise', text: '검토의견은 간결체로 쓴다.', enabled: true }],
     };
     const concisePlan = analyzeRuleApplicationPlan({ reportConfig: conciseConfig, policy: 'clinical' });
-    const conciseCase = caseWith({ opinion: '합성약 A 투여 후 발진이 발생한다. [S0001]' });
+    const conciseCase = executed(caseWith({ opinion: '합성약 A 투여 후 발진이 발생한다. [S0001]' }), conciseConfig);
     expect(evaluateRuleCompliance(concisePlan, conciseCase, conciseConfig)
       .find((item) => item.text === '검토의견은 간결체로 쓴다.')?.compliance).toBe('compliant');
 
-    const violatedPolite = caseWith({ opinion: '합성약 A 투여 후 발진이 발생한다. (S1)' });
+    const violatedPolite = executed(caseWith({ opinion: '합성약 A 투여 후 발진이 발생한다. (S1)' }), config);
     expect(evaluateRuleCompliance(plan, violatedPolite, config)
       .find((item) => item.text === '검토의견은 존댓말로 쓴다.')?.compliance).toBe('violated');
   });
