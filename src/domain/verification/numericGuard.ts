@@ -8,16 +8,15 @@ import {
 import { rowLabel, spanIdOf, spanText } from './spanGuard';
 import { canonicalRelativeDate, datePairSupportsRelative, deriveAnchoredDates, normalizeDate, normalizedDatesIn, normalizedRelativeDates, relativeDateEntries, sourceRelativeSupportsEvent } from './numericDates';
 import {
-  buildDoseGrounding,
+  analyteEntriesMatch,
   deriveKnownDrugs,
   drugKeyForRow,
-  analyteEntriesMatch,
   extractAnalyteEntries,
   formatAnalyteEntry,
   isReferenceNumericContext,
-  validateDoseText,
   type AnalyteEntry,
 } from './numericEvidence';
+import { buildDoseGrounding, validateDoseText } from './numericDosing';
 import type { RowWithSpans, SpanLike, VerificationResult, VerificationViolation } from './types';
 
 export interface NumericFormulationInput {
