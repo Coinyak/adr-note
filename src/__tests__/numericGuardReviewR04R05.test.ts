@@ -82,6 +82,7 @@ describe('R04 — targetedRepair 부분 교정·행 식별 안정성', () => {
       repair: async () => ({
         adrRows: [],
         suspectRows: [
+          suspiciousRow({ drug: '합성약 B', doseNote: '777mg', indication: '정리된 표시' }),
           suspiciousRow({ drug: '합성약 A', doseNote: '50mg', indication: '정리된 표시' }),
         ],
         concomRows: [],
@@ -93,7 +94,10 @@ describe('R04 — targetedRepair 부분 교정·행 식별 안정성', () => {
       }).violations.filter((item) => item.severity === 'error'),
     });
     // 남아 있는 B 오류는 원래 있던 오류 수를 넘지 않으면 순서·문구 변경만으로 거절하지 않는다.
-    expect(reordered.rejectedReason).not.toBe('new_error_introduced');
+    expect(reordered.rejectedReason).toBeUndefined();
+    expect(reordered.result.suspectRows.map((row) => (row as Record<string, unknown>).drug)).toEqual(['합성약 B', '합성약 A']);
+    expect(reordered.violations).toHaveLength(1);
+    expect(reordered.violations[0].details).toMatchObject({ kind: 'suspect', rowKey: '합성약 B', field: 'doseNote', value: '777mg' });
   });
 
   test('오류를 다른 잘못된 날짜 값으로 바꾸면 총수가 줄어도 거절한다', async () => {
@@ -164,6 +168,22 @@ describe('R04 — targetedRepair 부분 교정·행 식별 안정성', () => {
     });
     expect(unstable.rejectedReason).toBeTruthy();
     expect((unstable.result.suspectRows[0] as Record<string, unknown>).doseNote).toBe('999mg');
+
+    const sameSpanRows = [
+      { ...suspiciousRow({ doseNote: '999mg', startDate: '2026-09-01' }), evidenceSpans: [{ spanId: 'S1' }] },
+      { ...suspiciousRow({ doseNote: '50mg', startDate: '2026-09-02' }), evidenceSpans: [{ spanId: 'S1' }] },
+    ];
+    const sameSpanOriginal: VerificationViolation = {
+      ...ambiguous,
+      details: { ...ambiguous.details, citedSpanIds: ['S1'] },
+    };
+    const sameSpan = await runTargetedRepair<StepARows>({
+      input: { stage: 'A', violations: [sameSpanOriginal], rows: { suspectRows: sameSpanRows } },
+      initial: { adrRows: [], suspectRows: [sameSpanRows[0]], concomRows: [] },
+      repair: async () => ({ adrRows: [], suspectRows: [sameSpanRows[0]], concomRows: [] }),
+      verify: () => [],
+    });
+    expect(sameSpan.rejectedReason).toBe('unstable_row_identity');
   });
 });
 
@@ -218,5 +238,27 @@ describe('R05 — 상대 기간의 사건 문맥과 기준일', () => {
       rawText: '합성약 A 투약 후 발진이 발생했다.',
       opinion: '투약 3일 후 발진이 발생했다.',
     }).violations.some((item) => item.details?.reason === 'relative_date')).toBe(true);
+
+    expect(verifyNumericFormulationGuard({
+      rawText: '2026-03-01 발진, 2026-03-04 투여.',
+      opinion: '투여 3일 후 발진이 발생했다.',
+    }).violations.some((item) => item.details?.reason === 'relative_date')).toBe(true);
+  });
+
+  test('이내·경은 확정 날짜로 파생하지 않고 째 상대 날짜도 사건 문맥과 함께 검증한다', () => {
+    for (const source of ['2026-03-01 투여 시작. 3일 이내 발진.', '2026-03-01 투여 시작. 3일경 발진.']) {
+      const derived = verifyNumericFormulationGuard({ rawText: source, opinion: '2026-03-04 발진이 발생했다.' });
+      expect(derived.violations.some((item) => item.details?.reason === 'date' && item.message.includes('2026-03-04')), source).toBe(true);
+    }
+    const ordinal = verifyNumericFormulationGuard({
+      rawText: '2026-03-01 투여 후 3일째 발진 발생.',
+      opinion: '투여 3일째 발진이 발생했다.',
+    });
+    expect(ordinal.violations.filter((item) => item.details?.reason === 'relative_date')).toEqual([]);
+    const ordinalChanged = verifyNumericFormulationGuard({
+      rawText: '2026-03-01 투여 후 3일째 발진 발생.',
+      opinion: '투여 99일째 발진이 발생했다.',
+    });
+    expect(ordinalChanged.violations.some((item) => item.details?.reason === 'relative_date' && item.message.includes('99일후'))).toBe(true);
   });
 });

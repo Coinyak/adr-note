@@ -108,6 +108,7 @@ test('held numeric proposals stay confirm-only, reject/confirm explicitly, and b
   await detailApply.click();
   await expect(page.locator('.toast.show')).toContainText('반영했습니다');
   await expect(detailEditor).toContainText('ANC 420/µL');
+  await expect(detailEditor).toContainText('확인되었다');
   await expect(detailEditor).not.toContainText('ANC 240');
   await expect(adrSection).not.toContainText('ANC 240');
 

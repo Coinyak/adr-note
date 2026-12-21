@@ -126,6 +126,13 @@ describe('U04 — A 수치 가드의 관측값·참고 수치·총량·빈도·�
     expect(violationsOf({ rawText: twoDrugs, opinion: '합성약 A 1일 총용량 20mg으로 요약한다.' }).some((item) => item.details?.reason === 'dosage')).toBe(true);
     expect(violationsOf({ rawText: twoDrugs, opinion: '합성약 B 1일 총용량 20mg으로 요약한다.' })).toEqual([]);
     expect(violationsOf({ rawText: twoDrugs, opinion: '합성약 A 1일 총용량 50mg으로 요약한다.' })).toEqual([]);
+
+    const decimal = '약물A 2.5mg bid 복용 후 발진.';
+    expect(violationsOf({ rawText: decimal, opinion: '약물A 1일 총용량 5mg으로 요약한다.' })).toEqual([]);
+
+    const sharedFrequency = '약물A 10mg 및 약물B 20mg bid 복용 후 발진.';
+    expect(violationsOf({ rawText: sharedFrequency, opinion: '약물A 1일 총용량 20mg으로 요약한다.' }).some((item) => item.details?.reason === 'dosage')).toBe(true);
+    expect(violationsOf({ rawText: sharedFrequency, opinion: '약물B 1일 총용량 40mg으로 요약한다.' })).toEqual([]);
   });
 
   test('숫자만 일치하는 체중·신장은 차단하고 실제 체중·신장 근거가 있으면 유지한다', () => {
@@ -152,6 +159,11 @@ describe('U04 — A 수치 가드의 관측값·참고 수치·총량·빈도·�
     expect(grounded.working.meta.some((field) => field.k === '체중' && field.v.trim() === '70')).toBe(true);
     expect(grounded.working.meta.some((field) => field.v.trim() === '165')).toBe(true);
     expect(grounded.guardrailWarnings).toEqual([]);
+
+    const bounded = parsedFor('합성약 A 70mg 투여 후 발진. 체중 60kg 미만, 신장 165cm 이상.', { weight: '60', height: '165' });
+    expect(bounded.working.meta.some((field) => field.k === '체중' && field.v.trim() === '60')).toBe(false);
+    expect(bounded.working.meta.some((field) => field.v.trim() === '165')).toBe(false);
+    expect(bounded.guardrailWarnings.length).toBeGreaterThanOrEqual(2);
   });
 });
 
@@ -190,6 +202,39 @@ describe('U05 — 보류 이후 정상 본문·후보 보존과 단위·차원·
     expect(violationsOf({ rawText: source, detail: '합성약 A 500mL 투여 후 발진.' }).some((item) => item.details?.reason === 'dosage')).toBe(true);
     expect(violationsOf({ rawText: source, detail: 'ANC 500/uL 확인.' }).some((item) => item.details?.reason === 'contradiction')).toBe(true);
     expect(violationsOf({ rawText: '합성약 A 10mg 정제.', detail: '합성약 A 10mg ER.' }).some((item) => item.details?.reason === 'formulation')).toBe(true);
+  });
+
+  test('현재 본문의 과거 수치 오류가 정상 AI 상세내용 후보를 삭제하지 않는다', async () => {
+    const raw = 'ANC 420/µL 확인. 합성약 A 10mg 투여 후 발진.';
+    const working = workingCase(raw, { detail: 'ANC 240/µL 확인. 합성약 A 10mg 투여 후 발진.' });
+    const reply = '```adr-update\n' + JSON.stringify({
+      detail: 'ANC 420/µL 확인. 합성약 A 10mg 투여 후 발진.',
+      opinion: 'ANC 420/µL 확인.',
+      causality: { who: 'Possible (가능함)' },
+    }) + '\n```';
+    const result = await callReviewAi({
+      working,
+      userPrompt: '리뷰해 주세요.',
+      reportConfig: DEFAULT_REPORT_CONFIG,
+      caseRules: [],
+      policy: 'clinical',
+      userRefs: [],
+      pathBCases: [],
+      evidence: [],
+      confirmedAnswers: [],
+      llmConfig: {
+        provider: 'openAiApi', model: 'fixed', ollamaLocalUrl: '', ollamaCloudUrl: '', customBaseUrl: '',
+        maskPhiForCloud: true, confirmPhiBeforeSend: false, enabledProviders: [], visibleModels: {}, reasoningEffort: 'auto',
+      },
+      providerStatuses: [],
+      signal: new AbortController().signal,
+      reportProgress: () => undefined,
+      onAttempt: () => undefined,
+      callAiWithAdrJsonRetry: legacyMock(reply) as never,
+    });
+    expect(result.parsed?.ok).toBe(true);
+    if (!result.parsed?.ok) return;
+    expect(result.parsed.data.detail).toBe('ANC 420/µL 확인. 합성약 A 10mg 투여 후 발진.');
   });
 
   test('사용자 확정·결과 수정·행 추가·순서 변경 후 확인·거절·모두 적용·재열기에서 편집이 유지된다', async () => {

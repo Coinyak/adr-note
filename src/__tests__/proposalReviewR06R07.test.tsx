@@ -223,6 +223,13 @@ describe('R06 — 보류 카드·미리보기·정정·알림·일괄 집계', (
     const toast = proposalApplyToast(preview);
     expect(toast).toContain('보류');
     expect(toast).not.toContain('반영했습니다');
+    const whitespaceOnly = previewStructuredProposal(
+      workingCase(rawAnc, { pendingProposals: [blockedOpinion] }),
+      blockedOpinion.id,
+      { opinion: '발진은 ANC 240/µL로 확인되었습니다. ' },
+    );
+    expect(whitespaceOnly.applied).toBe(false);
+    expect(whitespaceOnly.blocked).toBe(true);
 
     const tableHold: StructuredProposal = {
       id: 'sp_numeric_adr_2',

@@ -85,18 +85,53 @@ function citedSpanIdsOfViolation(violation: VerificationViolation): string[] {
   return Array.isArray(ids) ? ids.map(String).filter(Boolean) : [];
 }
 
-function inputRowKeyCounts(rows: TargetedRepairInput['rows']): Map<string, number> {
-  const counts = new Map<string, number>();
-  const add = (kind: string, key: unknown) => {
-    const value = String(key ?? '').trim();
-    if (!value) return;
-    const id = `${kind}|${value}`;
-    counts.set(id, (counts.get(id) ?? 0) + 1);
+function rowCitedSpanIds(row: unknown): string[] {
+  const record = row && typeof row === 'object' ? (row as Record<string, unknown>) : {};
+  const ids = new Set<string>();
+  for (const field of ['evidenceSpans', 'spanRefs'] as const) {
+    const refs = record[field];
+    if (!Array.isArray(refs)) continue;
+    for (const ref of refs) {
+      const id = String((ref as Record<string, unknown>)?.spanId ?? (ref as Record<string, unknown>)?.span_id ?? '');
+      if (id) ids.add(id);
+    }
+  }
+  if (Array.isArray(record.spanIds)) record.spanIds.forEach((id) => ids.add(String(id)));
+  if (typeof record.spanId === 'string' && record.spanId) ids.add(record.spanId);
+  return Array.from(ids).sort();
+}
+
+function sameStringSet(left: readonly string[], right: readonly string[]): boolean {
+  const a = Array.from(new Set(left)).sort();
+  const b = Array.from(new Set(right)).sort();
+  return a.length === b.length && a.every((value, index) => value === b[index]);
+}
+
+function rowsByIdentity(rows: TargetedRepairInput['rows']): Map<string, unknown[]> {
+  const map = new Map<string, unknown[]>();
+  const add = (kind: string, row: unknown, key: unknown) => {
+    const id = `${kind}|${String(key ?? '').trim()}`;
+    const list = map.get(id) ?? [];
+    list.push(row);
+    map.set(id, list);
   };
-  for (const row of rows.adrRows ?? []) add('adr', (row as Record<string, unknown>)?.term);
-  for (const row of rows.suspectRows ?? []) add('suspect', (row as Record<string, unknown>)?.drug);
-  for (const row of rows.concomRows ?? []) add('concom', (row as Record<string, unknown>)?.drug);
-  return counts;
+  for (const row of rows.adrRows ?? []) add('adr', row, (row as Record<string, unknown>)?.term);
+  for (const row of rows.suspectRows ?? []) add('suspect', row, (row as Record<string, unknown>)?.drug);
+  for (const row of rows.concomRows ?? []) add('concom', row, (row as Record<string, unknown>)?.drug);
+  return map;
+}
+
+function resultRowsOf(value: unknown, fallback: TargetedRepairInput['rows']): TargetedRepairInput['rows'] {
+  if (!value || typeof value !== 'object') return fallback;
+  const record = value as Record<string, unknown>;
+  if (Array.isArray(record.adrRows) || Array.isArray(record.suspectRows) || Array.isArray(record.concomRows)) {
+    return {
+      adrRows: Array.isArray(record.adrRows) ? record.adrRows : [],
+      suspectRows: Array.isArray(record.suspectRows) ? record.suspectRows : [],
+      concomRows: Array.isArray(record.concomRows) ? record.concomRows : [],
+    };
+  }
+  return fallback;
 }
 
 /** 같은 이름의 행이 여럿인데 인용 스팬으로 구분되지 않으면 자동 수리 결과를 확정하지 않는다. */
@@ -104,13 +139,17 @@ function hasUnstableRowIdentity(
   violations: readonly VerificationViolation[],
   rows: TargetedRepairInput['rows'],
 ): boolean {
-  const counts = inputRowKeyCounts(rows);
+  const byIdentity = rowsByIdentity(rows);
   return violations.some((violation) => {
     if (!isRowViolation(violation)) return false;
-    if (citedSpanIdsOfViolation(violation).length > 0) return false;
     const kind = String(violation.details?.kind ?? '');
     const key = String(violation.details?.rowKey ?? violation.rowKey ?? '').trim();
-    return (counts.get(`${kind}|${key}`) ?? 0) > 1;
+    const sameKeyRows = byIdentity.get(`${kind}|${key}`) ?? [];
+    if (sameKeyRows.length <= 1) return false;
+    const cited = citedSpanIdsOfViolation(violation);
+    if (cited.length === 0) return true;
+    const matches = sameKeyRows.filter((row) => sameStringSet(rowCitedSpanIds(row), cited));
+    return matches.length !== 1;
   });
 }
 
@@ -137,15 +176,6 @@ export async function runTargetedRepair<T>(params: {
       violations: params.input.violations,
     };
   }
-  if (hasUnstableRowIdentity(fatal, params.input.rows)) {
-    return {
-      result: fallback,
-      calls: 0,
-      attempted: false,
-      violations: params.input.violations,
-      rejectedReason: 'unstable_row_identity',
-    };
-  }
   const prompt = buildTargetedRepairPrompt(params.input);
   let repaired: T | null = null;
   try {
@@ -168,15 +198,6 @@ export async function runTargetedRepair<T>(params: {
   const remaining = await params.verify(value);
   const originalErrors = fatal.length;
   const remainingErrorItems = remaining.filter((item) => item.severity === 'error');
-  if (hasUnstableRowIdentity(remainingErrorItems, params.input.rows)) {
-    return {
-      result: fallback,
-      calls: 1,
-      attempted: true,
-      violations: params.input.violations,
-      rejectedReason: 'unstable_row_identity',
-    };
-  }
   // 위반 총수만 보지 않고 단계·대상·필드·값이 같은 위반인지 대조한다.
   // 수리로 기존 오류가 줄어도 새로운 사실 오류가 생기면 채택하지 않는다.
   const originalErrorKeys = new Set(fatal.map(violationIdentity));
@@ -197,6 +218,16 @@ export async function runTargetedRepair<T>(params: {
       attempted: true,
       violations: params.input.violations,
       rejectedReason: 'error_count_increased',
+    };
+  }
+  if (hasUnstableRowIdentity(fatal, params.input.rows)
+    || hasUnstableRowIdentity(remainingErrorItems, resultRowsOf(value, params.input.rows))) {
+    return {
+      result: fallback,
+      calls: 1,
+      attempted: true,
+      violations: params.input.violations,
+      rejectedReason: 'unstable_row_identity',
     };
   }
   return { result: value, calls: 1, attempted: true, violations: remaining };

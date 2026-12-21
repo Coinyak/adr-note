@@ -141,7 +141,7 @@ export function extractDrugKeyNear(text: string, start: number, knownDrugs: read
     prefix = prefix.replace(TOTAL_PHRASE_BEFORE_END_RE, '').replace(/\s*(?:은|는|이|가|을|를|의)?\s*$/, '');
   }
   const tail = prefix
-    .split(/[,;]|(?:[가-힣A-Za-z](?:및|과|와|그리고|또는)(?=\s))/)
+    .split(/[,;]|(?:[가-힣A-Za-z](?:및|과|와)(?=\s))|(?:\s+(?:및|과|와|그리고|또는)\s+)/)
     .pop() ?? prefix;
   const words = tail.trim().split(/\s+/).filter(Boolean);
   while (words.length > 0 && DRUG_STOPWORDS.test(words[0])) words.shift();
@@ -272,15 +272,22 @@ export function buildDoseGrounding(text: string, knownDrugs: readonly string[] =
   }
   const frequencies = frequencyHitsIn(text);
   if (frequencies.length > 0) {
-    const boundaries = ',;.!?。\n';
+    const isBoundary = (index: number) => {
+      const ch = text[index];
+      if (ch === ',' || ch === ';' || ch === '!' || ch === '?' || ch === '。' || ch === '\n') return true;
+      if (ch !== '.') return false;
+      const prev = text[index - 1] ?? '';
+      const next = text[index + 1] ?? '';
+      return !(/\d/.test(prev) && /\d/.test(next));
+    };
     const segmentBounds = (start: number, end: number) => {
       let segStart = 0;
       for (let index = start - 1; index >= 0; index -= 1) {
-        if (boundaries.includes(text[index])) { segStart = index + 1; break; }
+        if (isBoundary(index)) { segStart = index + 1; break; }
       }
       let segEnd = text.length;
       for (let index = end; index < text.length; index += 1) {
-        if (boundaries.includes(text[index])) { segEnd = index; break; }
+        if (isBoundary(index)) { segEnd = index; break; }
       }
       return { segStart, segEnd };
     };
@@ -297,7 +304,8 @@ export function buildDoseGrounding(text: string, knownDrugs: readonly string[] =
       const following = candidates
         .filter(({ fact }) => fact.start >= hit.end && fact.start - hit.end <= 20)
         .sort((a, b) => a.fact.start - b.fact.start);
-      const chosen = preceding.length > 0 ? preceding : following.slice(0, 1);
+      // 빈도는 같은 절에서 가장 가까운 앞선 용량 하나에만 연결한다(다른 약의 용량으로 차용하지 않는다).
+      const chosen = preceding.length > 0 ? [preceding[preceding.length - 1]] : following.slice(0, 1);
       for (const { index } of chosen) {
         if (!bindings.has(index)) bindings.set(index, []);
         bindings.get(index)!.push(hit);
@@ -398,8 +406,19 @@ export function buildPatientMeasureGrounding(text: string, meta: ReadonlyArray<{
     const unit = match[2].toLowerCase();
     keys.add(`measure:${normalizeNumberToken(match[1])}:${unit}`);
   }
-  for (const match of text.matchAll(WEIGHT_TEXT_RE)) keys.add(`measure:${normalizeNumberToken(match[1])}:kg`);
-  for (const match of text.matchAll(HEIGHT_TEXT_RE)) keys.add(`measure:${normalizeNumberToken(match[1])}:cm`);
+  const addKeywordMeasure = (pattern: RegExp, unit: 'kg' | 'cm') => {
+    for (const match of text.matchAll(pattern)) {
+      const numberText = match[1] ?? '';
+      const numberEnd = (match.index ?? 0) + match[0].length;
+      const numberStart = numberEnd - numberText.length;
+      const before = text.slice(Math.max(0, numberStart - 4), numberStart);
+      const after = text.slice(numberEnd, numberEnd + 12);
+      if (/[<>≤≥]$/.test(before) || /^(?:\s*(?:kg|cm))?\s*(?:미만|이하|이상|초과|[<>≤≥]|or\s+(?:less|more|above|below))/i.test(after)) continue;
+      keys.add(`measure:${normalizeNumberToken(numberText)}:${unit}`);
+    }
+  };
+  addKeywordMeasure(WEIGHT_TEXT_RE, 'kg');
+  addKeywordMeasure(HEIGHT_TEXT_RE, 'cm');
   for (const field of meta) {
     const value = String(field.v ?? '').trim();
     if (!value) continue;

@@ -1058,10 +1058,10 @@ export const App: React.FC = () => {
           onApplyFix={handleApplyFix}
           onUndoFix={handleUndoFix}
           onApplyAllFixes={() => {
-            const outcome = runBulkApply(getCaseById(curCase.id) || curCase);
+            const summary = runBulkApply(getCaseById(curCase.id) || curCase).summary;
             createCheckpoint(curCase.id, 'ai_detail_apply', '표·문장 일괄 적용 전');
-            updateCurCase(() => outcome.case, true, appliedClarificationAnswerIds);
-            showToast(outcome.summary.message);
+            updateCurCase((p) => runBulkApply(p).case, true, appliedClarificationAnswerIds);
+            showToast(summary.message);
           }}
           onUndoAllFixes={() => {
             updateCurCase((p) => ({

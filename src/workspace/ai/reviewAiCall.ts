@@ -280,8 +280,10 @@ async function verifySingleReview(
       adrRows: rows.adrRows, spans: doc?.spans, annotations: doc?.annotations, curation: doc?.curation, fallbackText: rawText }),
   });
   // 보류된 필드의 위반은 행을 정리한 뒤에도 검증 요약에 남겨 사용자가 확인할 수 있게 한다.
+  const verificationViolations = verification.violations.filter((item) =>
+    !(item.code === 'V3' && item.details?.kind === 'detail'));
   const mergedViolations = Array.from(new Map(
-    [...preliminaryNumeric.violations, ...verification.violations].map((item) => [
+    [...preliminaryNumeric.violations, ...verificationViolations].map((item) => [
       `${item.code}|${item.severity}|${item.rowKey ?? ''}|${JSON.stringify(item.details ?? {})}|${item.message}`,
       item,
     ]),

@@ -1,4 +1,4 @@
-const RELATIVE_DATE_RE = /(\d+)\s*(초|분|시간|일|주|개월|년)\s*(후|뒤|만에|전|이내|경)/g;
+const RELATIVE_DATE_RE = /(\d+)\s*(초|분|시간|일|주|개월|년)\s*(후|뒤|만에|전|이내|경|째)/g;
 const SOURCE_RELATIVE_DATE_RE = /(\d+)\s*(초|분|시간|일|주|개월|년)\s*(후|뒤|만에|전|이내|경|째)/g;
 const RELATIVE_UNIT_CANONICAL: Record<string, { unit: string; factor: number }> = {
   초: { unit: '시간', factor: 1 / 3600 },
@@ -85,12 +85,20 @@ interface DatedEvent {
 }
 
 function datedEventsIn(sentence: string): DatedEvent[] {
-  const tokens = meaningfulTokens(sentence);
-  return Array.from(sentence.matchAll(ISO_DATE_RE), (match) => ({
-    time: Date.parse(`${normalizeDate(match[1], match[2], match[3])}T00:00:00Z`),
-    tokens,
-    hasDate: true,
-  })).filter((event) => Number.isFinite(event.time));
+  const clauses = Array.from(sentence.matchAll(/[^,;]+/g), (match) => ({
+    start: match.index ?? 0,
+    end: (match.index ?? 0) + match[0].length,
+    tokens: meaningfulTokens(match[0]),
+  }));
+  return Array.from(sentence.matchAll(ISO_DATE_RE), (match) => {
+    const index = match.index ?? 0;
+    const clause = clauses.find((item) => index >= item.start && index < item.end);
+    return {
+      time: Date.parse(`${normalizeDate(match[1], match[2], match[3])}T00:00:00Z`),
+      tokens: clause ? clause.tokens : meaningfulTokens(sentence),
+      hasDate: true,
+    };
+  }).filter((event) => Number.isFinite(event.time));
 }
 
 interface DatePairEvidence {
@@ -144,6 +152,28 @@ export interface RelativeOutputContext {
   rowKey?: string;
 }
 
+interface RelativeTokens {
+  anchor: string;
+  anchorlessBefore: string[];
+  eventTokens: string[];
+  extraTokens: string[];
+}
+
+function relativeTokens(output: RelativeOutputContext): RelativeTokens {
+  const beforeTokens = meaningfulTokens(output.beforeText);
+  const anchor = beforeTokens.length > 0 && ANCHOR_TOKENS.has(beforeTokens[beforeTokens.length - 1])
+    ? beforeTokens[beforeTokens.length - 1]
+    : '';
+  const anchorlessBefore = anchor ? beforeTokens.slice(0, -1) : beforeTokens;
+  const afterTokens = meaningfulTokens(output.afterText);
+  const rowTokens = meaningfulTokens(output.rowKey || '');
+  const eventTokens = afterTokens.length > 0
+    ? afterTokens
+    : (anchorlessBefore.length > 0 ? anchorlessBefore : rowTokens);
+  const extraTokens = anchorlessBefore.filter((token) => !eventTokens.some((event) => tokenMatches(token, event)));
+  return { anchor, anchorlessBefore, eventTokens, extraTokens };
+}
+
 /**
  * 절대 날짜 쌍의 기간은 '후' 방향이면서 사건 문맥(상대 표현 앞뒤 절·행 대상)과
  * 앞뒤 날짜 문장의 사건·약물·기준 행위가 실제로 대응할 때만 근거로 인정한다.
@@ -157,18 +187,8 @@ export function datePairSupportsRelative(
   const durationKey = relative.slice(0, -1);
   const candidates = datePairEvidence(sourceText).filter((item) => item.durationKey === durationKey);
   if (candidates.length === 0) return false;
-  const beforeTokens = meaningfulTokens(output.beforeText);
-  const anchor = beforeTokens.length > 0 && ANCHOR_TOKENS.has(beforeTokens[beforeTokens.length - 1])
-    ? beforeTokens[beforeTokens.length - 1]
-    : '';
-  const anchorlessBefore = anchor ? beforeTokens.slice(0, -1) : beforeTokens;
-  const afterTokens = meaningfulTokens(output.afterText);
-  const rowTokens = meaningfulTokens(output.rowKey || '');
-  const eventTokens = afterTokens.length > 0
-    ? afterTokens
-    : (anchorlessBefore.length > 0 ? anchorlessBefore : rowTokens);
+  const { anchor, eventTokens, extraTokens } = relativeTokens(output);
   if (eventTokens.length === 0) return false;
-  const extraTokens = anchorlessBefore.filter((token) => !eventTokens.some((event) => tokenMatches(token, event)));
   return candidates.some((item) => {
     const eventMatches = eventTokens.some((token) =>
       item.laterTokens.some((sourceToken) => tokenMatches(token, sourceToken)));
@@ -176,6 +196,27 @@ export function datePairSupportsRelative(
     if (anchor && !item.earlierTokens.some((sourceToken) => tokenMatches(anchor, sourceToken))) return false;
     return extraTokens.every((token) =>
       item.earlierTokens.some((sourceToken) => tokenMatches(token, sourceToken)));
+  });
+}
+
+/** 원문에 명시된 상대 기간도 같은 사건 문맥을 가리킬 때만 후보 요약의 근거로 인정한다. */
+export function sourceRelativeSupportsEvent(
+  sourceText: string,
+  relative: string,
+  output: RelativeOutputContext,
+): boolean {
+  const outputTokens = relativeTokens(output);
+  if (outputTokens.eventTokens.length === 0) return false;
+  const entries = relativeDateEntries(sourceText, true).filter((entry) => entry.value === relative);
+  if (entries.length === 0) return false;
+  return entries.some((entry) => {
+    const sourceContext = relativeTokens({
+      beforeText: sourceText.slice(Math.max(0, entry.index - 48), entry.index),
+      afterText: sourceText.slice(entry.end, entry.end + 40),
+    });
+    if (sourceContext.eventTokens.length === 0) return true;
+    return outputTokens.eventTokens.some((token) =>
+      sourceContext.eventTokens.some((sourceToken) => tokenMatches(token, sourceToken)));
   });
 }
 
@@ -211,6 +252,7 @@ export function deriveAnchoredDates(sourceText: string): Set<string> {
     }));
     if (anchors.length === 0) continue;
     for (const match of block.matchAll(SOURCE_RELATIVE_DATE_RE)) {
+      if (!['후', '뒤', '만에', '전'].includes(match[3])) continue;
       const amount = Number(match[1]);
       const unit = match[2];
       const direction = match[3] === '전' ? 'before' : 'after';

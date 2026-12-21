@@ -6,7 +6,7 @@ import {
   normalizeDosageToken,
 } from '../../utils/clinicalInvariantRules.mjs';
 import { rowLabel, spanIdOf, spanText } from './spanGuard';
-import { canonicalRelativeDate, datePairSupportsRelative, deriveAnchoredDates, normalizeDate, normalizedDatesIn, normalizedRelativeDates, relativeDateEntries } from './numericDates';
+import { canonicalRelativeDate, datePairSupportsRelative, deriveAnchoredDates, normalizeDate, normalizedDatesIn, normalizedRelativeDates, relativeDateEntries, sourceRelativeSupportsEvent } from './numericDates';
 import {
   buildDoseGrounding,
   deriveKnownDrugs,
@@ -21,7 +21,7 @@ import type { RowWithSpans, SpanLike, VerificationResult, VerificationViolation 
 
 const CMP_BEFORE = String.raw`(?:(<=|>=|≤|≥|<|>|이하|미만)\s*)?`;
 const CMP_AFTER = String.raw`\s*(이하|미만|이상|초과)?`;
-const NUM = String.raw`(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)`;
+const NUM = String.raw`((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)`;
 const UNIT = String.raw`(?:\s*(\/µL|\/uL|\/μL|\/mm3|\/mm³|%|U\/L|IU\/L|mg\/dL|g\/dL|ng\/mL|µg\/L|ug\/L|mEq\/L|mmol\/L|µmol\/L|umol\/L|mmHg|bpm|℃|°C))?`;
 const CMP_UNIT_AFTER = String.raw`\s*(이하|미만|이상|초과)?`;
 
@@ -507,12 +507,13 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
         const relative = relativeEntry.value;
         const beforeText = item.text.slice(Math.max(0, relativeEntry.index - 48), relativeEntry.index);
         const afterText = item.text.slice(relativeEntry.end, relativeEntry.end + 40);
-        if (sourceRelativeDates.has(relative)
-          || datePairSupportsRelative(dateCorpus, relative, {
-            beforeText,
-            afterText,
-            ...(item.kind === 'adr' && item.rowKey ? { rowKey: item.rowKey } : {}),
-          })) continue;
+        const relativeContext = {
+          beforeText,
+          afterText,
+          ...(item.kind === 'adr' && item.rowKey ? { rowKey: item.rowKey } : {}),
+        };
+        if ((sourceRelativeDates.has(relative) && sourceRelativeSupportsEvent(dateCorpus, relative, relativeContext))
+          || datePairSupportsRelative(dateCorpus, relative, relativeContext)) continue;
         const message = `${item.label}${item.field ? `.${item.field}` : ''}의 상대 날짜 표현('${relative}')이 원문 근거와 일치하지 않습니다.`;
         pushViolation(
           `relative-date|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${relative}`,

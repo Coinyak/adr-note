@@ -474,8 +474,14 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
         },
       }
     : undefined;
-  const results: VerificationResult[] = [...stage.results, ...opinionStage.results];
-  const violations = [...results.flatMap((result) => result.violations), ...opinionStage.v3.violations];
+  const results: VerificationResult[] = stage.results.map((result) => {
+    if (result.code !== 'V3' || opinionStage.v3.violations.length === 0) return result;
+    const violations = [...result.violations, ...opinionStage.v3.violations];
+    return { ...result, violations, ok: violations.every((item) => item.severity !== 'error') };
+  });
+  if (!results.some((result) => result.code === 'V3')) results.push(opinionStage.v3);
+  results.push(...opinionStage.results);
+  const violations = results.flatMap((result) => result.violations);
   return {
     ok: violations.every((item) => item.severity !== 'error'),
     mode,
