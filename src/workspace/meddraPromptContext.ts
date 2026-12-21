@@ -1,5 +1,6 @@
 import type { AdrCase } from '../types/adr';
 import { extractMeddraCodes, extractMeddraLookupTerms } from '../domain/chatActions';
+import { filterMeddraLookupContextTerms } from '../domain/meddraRequest';
 import { getMeddraStatusSafe, searchMeddraSafe } from '../services/tauri/meddra';
 import { lookupMeddraItemForChat, type LocalMeddraChatDeps } from './meddraLookup';
 import { findStemMeddraCandidates } from './meddraStem';
@@ -62,8 +63,8 @@ export async function buildMeddraPromptContext(
 
   const explicitCodes = extractMeddraCodes(text);
   const extracted = extractMeddraLookupTerms(text, curCase);
-  const filteredExtractedTerms = extracted.terms.filter(
-    (term) => !/(?:비슷한|유사한|없어|추천|다른\s*거)/.test(term),
+  const filteredExtractedTerms = filterMeddraLookupContextTerms(
+    extracted.terms.filter((term) => !/(?:비슷한|유사한|없어|추천|다른\s*거)/.test(term)),
   );
   let queryTerms: string[];
   if (explicitCodes.length > 0) {

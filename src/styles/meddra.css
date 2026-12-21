@@ -1,0 +1,379 @@
+/* ================= MEDDRA LLT TABLE & COPY ================= */
+.meddra-table-block {
+  margin: 6px 0 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.meddra-table-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.meddra-bulk-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.meddra-bulk-note {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+  line-height: 1.35;
+}
+
+.meddra-table-caption {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+  min-width: 0;
+}
+
+.meddra-table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  container-type: inline-size;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+table.meddra-llt-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+table.meddra-llt-table th,
+table.meddra-llt-table td {
+  padding: 6px 7px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+table.meddra-llt-table th:last-child,
+table.meddra-llt-table td:last-child {
+  border-right: none;
+}
+
+table.meddra-llt-table tr:last-child td {
+  border-bottom: none;
+}
+
+table.meddra-llt-table th {
+  background: var(--surface-sub);
+  font-weight: 700;
+  color: var(--ink);
+  font-size: 10.5px;
+}
+
+table.meddra-llt-table .meddra-col-original { width: 32%; }
+table.meddra-llt-table .meddra-col-ko { width: 28%; }
+table.meddra-llt-table .meddra-col-en { width: 27%; }
+table.meddra-llt-table .meddra-col-action { width: 36px; text-align: right; padding-left: 4px; padding-right: 4px; }
+
+.meddra-original-text {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.meddra-original-text.is-missing {
+  color: var(--amber);
+  font-weight: 600;
+}
+
+.meddra-target-drug {
+  display: block;
+  margin-top: 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--blue);
+}
+
+.meddra-col-ko {
+  position: relative;
+}
+
+.meddra-select-radio {
+  margin: 0 4px 0 0;
+  vertical-align: -1px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.meddra-ko-value {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.meddra-missing-label {
+  color: var(--ink-muted);
+  font-weight: 600;
+}
+
+.meddra-status-badge {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--amber);
+  background: var(--amber-bg);
+  border: 1px solid color-mix(in srgb, var(--amber) 25%, var(--border));
+  white-space: nowrap;
+}
+
+.meddra-row[data-status='unmatched'] .meddra-status-badge {
+  color: var(--red);
+  background: var(--red-bg);
+  border-color: color-mix(in srgb, var(--red) 25%, var(--border));
+}
+
+.meddra-row[data-status='candidate'] .meddra-status-badge {
+  color: var(--blue);
+  background: var(--blue-bg);
+  border-color: color-mix(in srgb, var(--blue) 25%, var(--border));
+}
+
+.meddra-row-details {
+  margin-top: 3px;
+  font-size: 10.5px;
+  color: var(--ink-muted);
+}
+
+.meddra-row-details summary {
+  cursor: pointer;
+  user-select: none;
+  color: var(--ink-soft);
+}
+
+.meddra-row-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 2px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  background: var(--surface-sub);
+  overflow-wrap: anywhere;
+}
+
+.meddra-row-copy,
+.meddra-bulk-btn {
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  padding: 0;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-soft);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  cursor: pointer;
+  transition: color .12s, border-color .12s, background .12s;
+}
+
+.meddra-row-copy:hover:not(:disabled),
+.meddra-bulk-btn:hover:not(:disabled) {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.meddra-row-copy:focus-visible,
+.meddra-bulk-btn:focus-visible,
+.meddra-select-radio:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.meddra-row-copy:disabled,
+.meddra-bulk-btn:disabled {
+  opacity: .42;
+  cursor: not-allowed;
+}
+
+.meddra-row-copy .ico,
+.meddra-bulk-btn .ico {
+  width: 14px;
+  height: 14px;
+  vertical-align: 0;
+}
+
+.meddra-copy-feedback {
+  min-height: 15px;
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--ink-muted);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.meddra-copy-error {
+  color: var(--red);
+  font-weight: 600;
+}
+
+.meddra-chat-title {
+  font-weight: 700;
+  font-size: 12px;
+  color: var(--ink);
+  margin-bottom: 2px;
+}
+
+.meddra-chat-notes {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+
+.meddra-chat-footer {
+  margin-top: 4px;
+  font-size: 10.5px;
+  color: var(--ink-muted);
+  line-height: 1.4;
+}
+
+@container (max-width: 460px) {
+  table.meddra-llt-table,
+  table.meddra-llt-table tbody,
+  table.meddra-llt-table tr,
+  table.meddra-llt-table td {
+    display: block;
+    width: auto;
+  }
+
+  table.meddra-llt-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  table.meddra-llt-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 6px;
+    padding: 7px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  table.meddra-llt-table tbody tr:last-child {
+    border-bottom: none;
+  }
+
+  table.meddra-llt-table td,
+  table.meddra-llt-table td.meddra-col-original,
+  table.meddra-llt-table td.meddra-col-ko,
+  table.meddra-llt-table td.meddra-col-en {
+    width: auto;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+
+  table.meddra-llt-table td.meddra-col-original { grid-column: 1; grid-row: 1; }
+  table.meddra-llt-table td.meddra-col-ko { grid-column: 1; grid-row: 2; }
+  table.meddra-llt-table td.meddra-col-en { grid-column: 1; grid-row: 3; }
+  table.meddra-llt-table td.meddra-col-action {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+    align-self: start;
+    justify-self: end;
+    width: auto;
+    padding: 0;
+  }
+
+  table.meddra-llt-table td.meddra-col-original::before,
+  table.meddra-llt-table td.meddra-col-ko::before,
+  table.meddra-llt-table td.meddra-col-en::before {
+    display: block;
+    font-size: 9.5px;
+    font-weight: 700;
+    color: var(--ink-muted);
+    letter-spacing: .01em;
+  }
+
+  table.meddra-llt-table td.meddra-col-original::before { content: '원문'; }
+  table.meddra-llt-table td.meddra-col-ko::before { content: '한글 LLT명 (코드)'; }
+  table.meddra-llt-table td.meddra-col-en::before { content: '영문 LLT명'; }
+}
+
+.meddra-review-card {
+  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.workspace.right-hidden .meddra-review-card {
+  display: none;
+}
+
+.meddra-review-card .card-head {
+  flex-wrap: wrap;
+}
+
+.meddra-review-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.meddra-review-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 2px;
+}
+
+.meddra-review-group-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.meddra-review-group-count {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+}
+
+.meddra-review-adr-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.meddra-review-empty {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  line-height: 1.45;
+}
+
+.meddra-review-loading {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+}

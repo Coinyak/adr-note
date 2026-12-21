@@ -1225,6 +1225,27 @@
         " / 투약량: 50mg"
       ],
       "restore": true
+    },
+    {
+      "name": "Korean jamo masked names under patient and guardian labels",
+      "text": "성명: 김ㅇㅇ\n보호자: 박ㅇㅇ\n박ㅇㅇ 환자는 호전됨",
+      "patientNames": [
+        "김ㅇㅇ",
+        "박ㅇㅇ"
+      ],
+      "extraTerms": [],
+      "structuredTerms": [],
+      "expectedShape": "성명: [PATIENT]\n보호자: [PATIENT]\n[PATIENT] 환자는 호전됨",
+      "mustNotContain": [
+        "김ㅇㅇ",
+        "박ㅇㅇ"
+      ],
+      "mustContain": [
+        "성명: ",
+        "보호자: ",
+        " 환자는 호전됨"
+      ],
+      "restore": true
     }
   ]
 }

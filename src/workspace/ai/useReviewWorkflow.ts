@@ -52,6 +52,7 @@ import type { OpinionCausalityConflict } from '../../domain/evalChecklistOpinion
 import { useReviewVerification } from './useReviewVerification';
 import { withReviewCausalityConflicts, type ReviewVerificationSummary } from './reviewVerification';
 import { callReviewAi } from './reviewAiCall';
+import { applyReviewMeddraExtraction, type ReviewMeddraExtractionPayload } from './reviewMeddraApply';
 import type { MascotWork } from './useMascotWorkState';
 import { isLatestScopedRequest } from './workCancellation';
 import type { ReviewRunResult, ReviewScopeControl } from './reviewWorkflowTypes';
@@ -222,6 +223,7 @@ export function useReviewWorkflow({
       let aiConnError = '';
       let reviewQuestionsStatus: QuestionsStatus | 'offline' | 'failed' = opts?.skipAi ? 'offline' : 'failed';
       let changedCount = 0;
+      let reviewMeddraExtraction: ReviewMeddraExtractionPayload | undefined;
       let hasNewAiPairs = false;
       let reviewDetailCandidate = '';
       let reviewCausalityConflicts: OpinionCausalityConflict[] = [];
@@ -296,8 +298,9 @@ export function useReviewWorkflow({
           prepareChatSession,
           fetchEvidenceForCase,
         });
-        const { live, parsed, verification } = reviewAiResult;
+        const { live, parsed, verification, meddraExtraction } = reviewAiResult;
         verificationSummary = verification;
+        reviewMeddraExtraction = meddraExtraction;
         if (live.ok || !live.offlinePreview) recordTime('AI', aiStarted);
         if (signal.aborted) return abortedResult();
         if (!isLatestReviewRequest()) return supersededResult();
@@ -420,6 +423,9 @@ export function useReviewWorkflow({
       }
 
       if (signal.aborted) return abortedResult();
+      working = await applyReviewMeddraExtraction({ working, extraction: reviewMeddraExtraction, signal });
+      if (signal.aborted) return abortedResult();
+      if (!isLatestReviewRequest()) return supersededResult();
       const autoDetail = resolveAutoDistilledDetail(snap, reviewDetailCandidate);
       const willDistillDetail = Boolean(autoDetail) && autoDetail !== working.detail.trim();
       const checkpointReady = !willDistillDetail || !createCheckpoint

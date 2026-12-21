@@ -338,3 +338,41 @@ test('native close attempts an autosave queued before the next render', async ()
   await act(async () => { finish(); await closing; });
   expect(event.preventDefault).not.toHaveBeenCalled();
 });
+
+test('manual save during a pending autosave writes once and reports saved', async () => {
+  let finish!: () => void;
+  const save = vi.spyOn(tauriSave, 'saveCaseSafe')
+    .mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }))
+    .mockResolvedValue(undefined);
+  const toast = vi.fn();
+  const { result, rerender } = renderHook(
+    ({ autosaveOn }: { autosaveOn: boolean }) => useCaseWorkspace({ autosaveOn, view: 'editor', showToast: toast }),
+    { initialProps: { autosaveOn: false } },
+  );
+  const item = { ...createBlankCase(), title: '합성 문서' };
+  act(() => { result.current.replaceCasesLocal([item]); result.current.setCurCaseId(item.id); });
+  act(() => result.current.updateCurCase((c) => ({ ...c, detail: '저장 직전 편집' })));
+  let manual!: Promise<void>;
+  act(() => { manual = result.current.saveCurrentCase(); });
+  act(() => { rerender({ autosaveOn: true }); });
+  await act(async () => { finish(); await manual; });
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(save.mock.calls[0][3]).detail).toBe('저장 직전 편집');
+  expect(toast).toHaveBeenCalledWith('저장했습니다.');
+});
+
+test('manual save reports changed content when autosave starts a newer write', async () => {
+  let finish!: () => void;
+  vi.spyOn(tauriSave, 'saveCaseSafe')
+    .mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }))
+    .mockResolvedValue(undefined);
+  const toast = vi.fn();
+  const { result } = renderHook(() => useCaseWorkspace({ autosaveOn: true, view: 'editor', showToast: toast }));
+  const item = { ...createBlankCase(), title: '합성 문서' };
+  act(() => { result.current.replaceCasesLocal([item]); result.current.setCurCaseId(item.id); });
+  let manual!: Promise<void>;
+  act(() => { manual = result.current.saveCurrentCase(); });
+  act(() => result.current.updateCurCase((c) => ({ ...c, detail: '저장 중 편집' })));
+  await act(async () => { finish(); await manual; });
+  expect(toast).toHaveBeenCalledWith('저장 중 변경된 내용이 있습니다. 최신 내용을 확인해 주세요.');
+});

@@ -124,9 +124,12 @@ export function buildStepAPrompt(params: {
     '- negated(부정)·historical(과거력)·scheduled_future(예정)·not_administered(미투약) 스팬은 활성 이상반응·실제 투약으로 승격하지 않는다.',
     '- 의심약이나 이상반응이 여러 건이면 각 이상반응과 짝지어진 의심약을 pairEvals: [{"term":"","drug":""}]에 연결한다(단, 무관하거나 미확인인 경우는 생략).',
     '- 의심약·병용약·이상반응 표 행마다 evidenceSpans: [{"spanId":"S0001","quote":"원문 인용"}]을 반드시 붙인다.',
+    '- MedDRA 표준 용어 후보를 meddraTerms: [{"spanId":"S0001","quote":"원문 스팬 안의 실제 인용","role":"diagnosis|history|indication|adverse_reaction|context","decision":"lookup|defer|context|exclude","queries":["공식 MedDRA LLT 검색어"],"targetDrug":"","note":""}]에 담아라.',
+    '- 구조화되지 않은 확정 진단·과거력·투여목적·이상반응도 원문에서 찾아라. 부정·가족력·의증·검사 결과는 확정 진단이나 현재 이상반응으로 승격하지 말고 defer/context/exclude로 표시하라. 투여목적은 원문에 해당 약물의 목적으로 명시된 경우에만 targetDrug로 적고 약물 이름만 보고 추정하지 마라.',
+    '- meddraTerms의 quote는 해당 spanId 스팬 원문에 실제로 있는 문자열을 그대로 복사하고 8자리 숫자 코드는 쓰지 마라.',
     '- 불확실한 내용은 clinicalReasoning과 questions에 남기고 임의로 확정하지 않는다. 다만 EMR·처방·문헌에서 추론 가능한 사항과 평가자 주관 해석 차이는 questions로 묻지 말고, 원문에 객관적 사실이 완전히 빠져 안전성(SAE) 또는 인과성 등급이 결정적으로 달라질 때만 최대 2건으로 남긴다.',
     '반드시 아래 JSON 객체 하나만 반환한다:',
-    '{"patient":{"name":"","regNo":"","sexAge":"","dept":"","dx":""},"adrRows":[{"term":"","startDate":"","endDate":"","outcome":"","sae":"","action":"","evidenceSpans":[{"spanId":"S0001","quote":""}]}],"suspectRows":[{"drug":"","dose":"","doseNote":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"","rechallenge":"","evidenceSpans":[{"spanId":"S0001","quote":""}]}],"concomRows":[{"drug":"","dose":"","doseNote":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"","note":"","evidenceSpans":[{"spanId":"S0001","quote":""}]}],"pairEvals":[{"term":"","drug":""}],"clinicalReasoning":{"onset":"","dechallenge":"","rechallenge":"","alternatives":"","mar":"","limitations":""},"questions":[]}',
+    '{"patient":{"name":"","regNo":"","sexAge":"","dept":"","dx":""},"adrRows":[{"term":"","startDate":"","endDate":"","outcome":"","sae":"","action":"","evidenceSpans":[{"spanId":"S0001","quote":""}]}],"suspectRows":[{"drug":"","dose":"","doseNote":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"","rechallenge":"","evidenceSpans":[{"spanId":"S0001","quote":""}]}],"concomRows":[{"drug":"","dose":"","doseNote":"","freq":"","interval":"","startDate":"","endDate":"","indication":"","action":"","note":"","evidenceSpans":[{"spanId":"S0001","quote":""}]}],"pairEvals":[{"term":"","drug":""}],"meddraTerms":[],"clinicalReasoning":{"onset":"","dechallenge":"","rechallenge":"","alternatives":"","mar":"","limitations":""},"questions":[]}',
   ].filter(Boolean).join('\n\n');
 }
 
