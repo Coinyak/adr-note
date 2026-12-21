@@ -1,3 +1,4 @@
+import { drugNameMatches } from '../utils/drugNameMatch';
 import { applyScopedAnswers } from './clarificationApply';
 
 import { evaluateCausalitySafe } from '../services/tauri/clinical';
@@ -184,19 +185,7 @@ export function representativePairForPanel(pairs: PairEval[]): PairEval | null {
   return uniformWho && uniformKor && uniformNaranjo ? representativePairEval(pairs) : null;
 }
 
-export function drugNameMatches(name: string, query: string): boolean {
-  const value = name.toLowerCase();
-  const needle = query.trim().toLowerCase();
-  if (!needle) return false;
-  let index = value.indexOf(needle);
-  while (index >= 0) {
-    const before = value[index - 1] || '';
-    const after = value[index + needle.length] || '';
-    if (!/[\p{L}\p{N}]/u.test(before) && !/[\p{L}\p{N}]/u.test(after)) return true;
-    index = value.indexOf(needle, index + 1);
-  }
-  return false;
-}
+export { drugNameMatches } from '../utils/drugNameMatch';
 
 export async function buildPairEvalsForCase(
   c: AdrCase,

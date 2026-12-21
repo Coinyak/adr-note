@@ -674,3 +674,84 @@ describe('CodeRabbit 재검토 — 인용 뒷받침과 AI 출처 경계', () => 
     expect(result[0].source).toBe('rule');
   });
 });
+
+describe('C CodeRabbit 추가 — 부분 문자열 약물명 경계', () => {
+  test('합성약 A 행은 합성약 AB 현재 스팬을 뒷받침 근거로 인정하지 않고 실제 A 스팬은 인정한다', () => {
+    const spans: SpanLike[] = [
+      { spanId: 'S50', rawExcerpt: '합성약 A 10mg 예정 오더.' },
+      { spanId: 'S51', rawExcerpt: '합성약 AB 20mg 투여 시작.' },
+      { spanId: 'S52', rawExcerpt: '합성약 A 10mg 투여 시작.' },
+    ];
+    const annotations: AnnotationLike[] = [
+      { spanId: 'S50', polarity: 'affirmed', temporality: 'scheduled_future', adminStatus: 'scheduled_future' },
+      { spanId: 'S51', polarity: 'affirmed', temporality: 'current', adminStatus: 'administered' },
+      { spanId: 'S52', polarity: 'affirmed', temporality: 'current', adminStatus: 'administered' },
+    ];
+    const blocked = verifySpanConTextGuard({
+      suspectRows: [{ drug: '합성약 A', evidenceSpans: [{ spanId: 'S50' }, { spanId: 'S51' }] }],
+      spans,
+      annotations,
+    });
+    expect(blocked.ok).toBe(false);
+    expect(blocked.violations[0].details).toMatchObject({ reason: 'mixed_without_support', unrelatedSpanIds: ['S51'] });
+
+    const blockedAb = verifySpanConTextGuard({
+      suspectRows: [{ drug: '합성약 AB', evidenceSpans: [{ spanId: 'S50' }, { spanId: 'S52' }] }],
+      spans,
+      annotations,
+    });
+    expect(blockedAb.ok).toBe(false);
+    expect(blockedAb.violations[0].details).toMatchObject({ reason: 'mixed_without_support', unrelatedSpanIds: ['S52'] });
+
+    const valid = verifySpanConTextGuard({
+      suspectRows: [{ drug: '합성약 A', evidenceSpans: [{ spanId: 'S50' }, { spanId: 'S52' }] }],
+      spans,
+      annotations,
+    });
+    expect(valid.ok).toBe(true);
+    expect(valid.warnings.some((line) => line.includes('보조 인용'))).toBe(true);
+  });
+});
+
+describe('C CodeRabbit CLI 추가 — 조사 경계와 단독 현재 인용', () => {
+  test('한국어 조사가 붙은 대상 약물명은 허용하고 조사까지 붙은 다른 약물명은 거부한다', () => {
+    const spans: SpanLike[] = [
+      { spanId: 'S60', rawExcerpt: '합성약 A 10mg 예정 오더.' },
+      { spanId: 'S61', rawExcerpt: '합성약 A를 투여하였다.' },
+      { spanId: 'S62', rawExcerpt: '합성약 AB를 투여하였다.' },
+    ];
+    const annotations: AnnotationLike[] = [
+      { spanId: 'S60', polarity: 'affirmed', temporality: 'scheduled_future', adminStatus: 'scheduled_future' },
+      { spanId: 'S61', polarity: 'affirmed', temporality: 'current', adminStatus: 'administered' },
+      { spanId: 'S62', polarity: 'affirmed', temporality: 'current', adminStatus: 'administered' },
+    ];
+    const allowedSuspect = verifySpanConTextGuard({
+      suspectRows: [{ drug: '합성약 A', evidenceSpans: [{ spanId: 'S60' }, { spanId: 'S61' }] }],
+      spans,
+      annotations,
+    });
+    expect(allowedSuspect.ok).toBe(true);
+    const blockedSuspect = verifySpanConTextGuard({
+      suspectRows: [{ drug: '합성약 A', evidenceSpans: [{ spanId: 'S60' }, { spanId: 'S62' }] }],
+      spans,
+      annotations,
+    });
+    expect(blockedSuspect.ok).toBe(false);
+    expect(blockedSuspect.violations[0].details).toMatchObject({ reason: 'mixed_without_support', unrelatedSpanIds: ['S62'] });
+
+    const allowedConcom = verifySpanConTextGuard({
+      concomRows: [{ drug: '합성약 A', evidenceSpans: [{ spanId: 'S60' }, { spanId: 'S61' }] }],
+      spans,
+      annotations,
+    });
+    expect(allowedConcom.ok).toBe(true);
+    const blockedConcom = verifySpanConTextGuard({
+      concomRows: [{ drug: '합성약 A', evidenceSpans: [{ spanId: 'S60' }, { spanId: 'S62' }] }],
+      spans,
+      annotations,
+    });
+    expect(blockedConcom.ok).toBe(false);
+    expect(blockedConcom.violations[0].details).toMatchObject({ reason: 'mixed_without_support', unrelatedSpanIds: ['S62'] });
+  });
+
+});

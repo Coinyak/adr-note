@@ -1,3 +1,4 @@
+import { drugNameMatches } from '../../utils/drugNameMatch';
 import type {
   AnnotationLike,
   RowWithSpans,
@@ -71,21 +72,28 @@ function refSupportsAdrTerm(term: string, ref: SpanRefLike, spanTextValue: strin
   return tokens.length > 0 && tokens.every((token) => haystack.includes(token));
 }
 
-/** 약물 행의 현재 인용이 대상 약물명을 실제로 뒷받침하는지 확인한다. */
-function refSupportsDrugTerm(drug: string, ref: SpanRefLike, spanTextValue: string): boolean {
-  const normalized = normalizeSupportText(drug);
-  if (!normalized) return true;
-  const haystack = normalizeSupportText(`${ref.quote ?? ''} ${spanTextValue}`);
-  if (haystack.includes(normalized)) return true;
-  const core = normalizeSupportText(
-    drug
+function stripDrugSupportNoise(value: string): string {
+  return normalizeSupportText(
+    value
       .replace(/[(（][^)）]*[)）]/g, ' ')
       .replace(/\d+(?:\.\d+)?\s*(?:mg|mcg|ug|µg|μg|g|ml|l|iu|%|units?)/gi, ' ')
       .replace(/\b(?:tab|tabs|cap|caps|inj|iv|po|sc|im|er|sr|xr|cr|dr|la|forte|semi)\b/gi, ' ')
       .replace(/(?:정|주사|주|캡슐|시럽|연고|패치|서방정?)(?=\s|$)/g, ' '),
   );
-  if (!core) return false;
-  return haystack.includes(core);
+}
+
+/** 약물 행의 현재 인용이 대상 약물명을 실제로 뒷받침하는지 확인한다. */
+function refSupportsDrugTerm(drug: string, ref: SpanRefLike, spanTextValue: string): boolean {
+  const normalized = normalizeSupportText(drug);
+  if (!normalized) return true;
+  const rawHaystack = normalizeSupportText(`${ref.quote ?? ''} ${spanTextValue}`);
+  // 기존 약물명 매칭(drugNameMatches)을 재사용해 '합성약 A'가 '합성약 AB'를 근거로 삼지 않게 한다.
+  if (drugNameMatches(rawHaystack, normalized)) return true;
+  const bareHaystack = stripDrugSupportNoise(rawHaystack);
+  const core = stripDrugSupportNoise(drug);
+  if (!bareHaystack) return false;
+  if (core && drugNameMatches(bareHaystack, core)) return true;
+  return false;
 }
 
 interface RefClassification {
@@ -171,7 +179,7 @@ export function verifySpanConTextGuard(input: SpanContextInput): VerificationRes
     }
     if (active.length === 0 && inactive.length === 0) return;
 
-    // 과거력·부정 스팬이 섞이면 현재 사건을 뒷받침하는 현재 스팬만 근거로 인정한다.
+    // 과거력·부정·미투약/예정 스팬이 섞였을 때만 현재 사건·약물명을 뒷받침하는 현재 스팬만 근거로 인정한다.
     const supporting = inactive.length > 0
       ? active.filter((item) => (kind === 'adr'
         ? refSupportsAdrTerm(rowKey, item.ref, item.spanTextValue)
