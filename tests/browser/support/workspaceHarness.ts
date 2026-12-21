@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { createBlankCase } from '../../src/data/seedCases';
 
 export const original = '합성 사례: 가상약 A 투여 후 약물 보류. 추적보고 확인.';
@@ -25,6 +25,42 @@ export async function prepare(page: Page) {
       unexpected.push(url.href);
       return route.abort();
     }
+    if (url.pathname.includes('/src/services/tauri/meddra.ts')) {
+      const response = await route.fetch();
+      let body = await response.text();
+      const required = [
+        'export function isMeddraBackendAvailable()',
+        'search_meddra_cmd',
+        'get_meddra_status_cmd',
+      ];
+      if (required.some((marker) => !body.includes(marker))) {
+        throw new Error('Tauri MedDRA bridge fallback changed; update the synthetic boundary fixture');
+      }
+      body = body
+        .replace(
+          /export function isMeddraBackendAvailable\(\) \{\s*return isTauriEnv\(\);\s*\}/,
+          `export function isMeddraBackendAvailable() { return true; }`,
+        )
+        .replace(
+          /export async function searchMeddraSafe\(query\) \{[\s\S]*?\n\}/,
+          `export async function searchMeddraSafe(query) {
+      const rows = window.__browserMeddraRows || [];
+      window.__browserMeddraSearches = [...(window.__browserMeddraSearches || []), query];
+      const q = String(query || '').trim().toLowerCase();
+      return rows.filter((row) => row.term.toLowerCase().includes(q) || row.code === q);
+    }`,
+        )
+        .replace(
+          /export async function getMeddraStatusSafe\(\) \{[\s\S]*?\n\}/,
+          `export async function getMeddraStatusSafe() {
+      const rows = window.__browserMeddraRows || [];
+      const koCount = rows.filter((row) => row.lang === 'ko').length;
+      const enCount = rows.filter((row) => row.lang === 'en').length;
+      return { koCount, enCount, totalCount: rows.length };
+    }`,
+        );
+      return route.fulfill({ response, body });
+    }
     if (url.pathname.includes('/src/services/tauri/ai.ts') || url.pathname.includes('/src/services/tauri/save.ts')) {
       const response = await route.fetch();
       let body = await response.text();
@@ -39,6 +75,10 @@ export async function prepare(page: Page) {
         throw new Error('Tauri save fallback changed; update the synthetic boundary fixture');
       }
       const replacement = `if (!isTauriEnv()) {
+        if (/MedDRA DB 검색 대상을 해석|임상 문맥 도우미/.test(params.systemPrompt || '')) {
+          window.__browserTestCalls = [...(window.__browserTestCalls || []), 'meddra-interpret'];
+          return { ok: true, data: { reply: window.__browserMeddraAiReply || '{"items":[]}', providerUsed: 'synthetic', phiMasked: false } };
+        }
         const longTextRule = /adr-rule-extraction|긴 글/.test(params.systemPrompt || '');
         window.__browserTestCalls = [...(window.__browserTestCalls || []), longTextRule ? 'rule-extract' : window.__browserTestWriting ? 'writing' : params.proofread ? 'proofread' : 'review'];
         if (longTextRule) {

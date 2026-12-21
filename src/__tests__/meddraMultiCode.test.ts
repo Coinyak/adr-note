@@ -29,8 +29,10 @@ test('validates each code in a multi-code request independently, including diffe
   expect(search).toHaveBeenCalledWith('10012401');
   expect(twoCodes.reply).toContain('가려움 (10023084)');
   expect(twoCodes.reply).toContain('두드러기 (10012401)');
-  // 10023084의 상위 PT 소양감은 다른 코드이므로 후보로 남는다.
-  expect(twoCodes.reply).toContain('소양감 (10037087)');
+  // 상위 PT 소양감은 별도 행이 아니라 펼침 상세 정보로 유지한다.
+  expect(twoCodes.meddraTable?.rows.map((row) => row.code)).toEqual(['10023084', '10012401']);
+  expect(twoCodes.meddraTable?.rows.find((row) => row.code === '10023084')?.ptCode).toBe('10037087');
+  expect(twoCodes.meddraTable?.rows.find((row) => row.code === '10023084')?.ptTerm).toBe('소양감');
   expect(twoCodes.meddra?.outcome).toBe('matched');
   expect(expand).not.toHaveBeenCalled();
 
