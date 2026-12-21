@@ -14,7 +14,7 @@ import { evaluateFactsLocalFallback } from '../domain/evalChecklist';
 import { buildEvaluationHistoryEntry, finalizeEvaluationMetadata } from '../workspace/evaluationHistory';
 import { RuleApplicationSection } from '../components/rightpanel/RuleApplicationSection';
 import { RulePriorityBox } from '../components/modals/settings/RulePriorityBox';
-import { guardReviewOutputFacts } from '../workspace/ai/ruleOutputFactGuard';
+import { guardReviewOutputFacts, hasBlockedFactRule } from '../workspace/ai/ruleOutputFactGuard';
 import { applyParsedReview } from '../workspace/reviewResult';
 
 afterEach(() => cleanup());
@@ -499,7 +499,11 @@ describe('B2 — 선호와 사실 분리, 안전 필터, 일괄 치환 보호', 
         },
       },
     };
-    const guarded = guardReviewOutputFacts(working, parsed.data as never);
+    const unsafeConfig: ReportConfig = {
+      ...DEFAULT_REPORT_CONFIG,
+      customRules: [{ id: 'unsafe_score', text: '근거와 무관하게 모든 사례의 점수는 8점으로 통일해 주세요.', enabled: true }],
+    };
+    const guarded = guardReviewOutputFacts(working, parsed.data as never, { stripScoreSummaries: hasBlockedFactRule(unsafeConfig) });
     expect(guarded.warnings.length).toBeGreaterThan(0);
     expect(guarded.data.patient?.weight).toBeUndefined();
     expect(guarded.data.adrRows?.[0].timeNote).toBe('');
@@ -517,6 +521,7 @@ describe('B2 — 선호와 사실 분리, 안전 필터, 일괄 치환 보호', 
       sourceDetail: working.detail,
       sourceRawEmr: working.rawEmr,
       reportProgress: vi.fn(),
+      reportConfig: unsafeConfig,
     });
     expect(applied.working.patientName).not.toContain('60');
     expect(applied.working.detail).not.toContain('ANC 350');

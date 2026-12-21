@@ -15,7 +15,7 @@ import { applyRecordedDrugActionGuardrail } from '../utils/clinicalRowGuardrails
 import { checkRecoveryContradiction, checkUnverifiedClinicalClaims } from '../utils/clinicalInvariants';
 import { deriveClinicalFacts, reconcileOpinionSeverity } from '../domain/evalChecklist';
 import { preserveProposedSymptoms } from './chatProposals';
-import { guardReviewOutputFacts } from './ai/ruleOutputFactGuard';
+import { guardReviewOutputFacts, hasBlockedFactRule } from './ai/ruleOutputFactGuard';
 import { replaceAiPairEvals } from './pairEvaluation';
 import { deriveDateGapQuestions, mergeDerivedClarifications, normalizeClarificationQuestions } from './clarification';
 import { resolveAutoDistilledDetail, sanitizeClinicalDetail } from '../utils/detailDistill';
@@ -136,6 +136,7 @@ export function applyParsedReview(args: {
   sourceDetail: string;
   sourceRawEmr: string;
   reportProgress: (message: string) => void;
+  reportConfig?: import('../types/adr').ReportConfig;
 }) {
   const opinionLine = args.parsed.data.opinion?.trim().split(/\r?\n/, 1)[0];
   if (opinionLine) args.reportProgress(`AI 검토의견 수신 · ${opinionLine}`);
@@ -153,7 +154,9 @@ export function applyParsedReview(args: {
     ),
   };
   // 모델이 근거 없는 규칙을 따르더라도 원문·기존 표에 없는 수치·용량·체중은 적용하지 않는다.
-  const factGuarded = guardReviewOutputFacts(args.working, args.parsed.data);
+  const factGuarded = guardReviewOutputFacts(args.working, args.parsed.data, {
+    stripScoreSummaries: hasBlockedFactRule(args.reportConfig),
+  });
   const parsedForApply = factGuarded.warnings.length
     ? { ...args.parsed, data: factGuarded.data, warnings: [...(args.parsed.warnings ?? []), ...factGuarded.warnings] }
     : args.parsed;

@@ -1,5 +1,6 @@
-import type { AdrCase } from '../../types/adr';
+import type { AdrCase, ReportConfig } from '../../types/adr';
 import type { ParsedAdrUpdate } from '../../domain/adrUpdate';
+import { getTier1SafetyReason } from '../../domain/governance/ruleConflicts';
 import { normalizeDosageToken } from '../../utils/clinicalInvariantRules.mjs';
 import { extractDosageTokens } from '../../utils/clinicalInvariants';
 import { extractAnalytePairs } from '../../domain/verification/numericGuard';
@@ -77,7 +78,22 @@ export interface RuleOutputFactGuardResult {
  * 모델이 근거 없는 규칙을 따라 원문·기존 표에 없는 수치·용량·체중을 제안해도
  * 해당 필드·텍스트·환자 정보가 최종 문서에 반영되지 않게 한다.
  */
-export function guardReviewOutputFacts(working: AdrCase, data: ParsedAdrUpdate): RuleOutputFactGuardResult {
+export function hasBlockedFactRule(reportConfig?: ReportConfig): boolean {
+  if (!reportConfig) return false;
+  const rules = [
+    ...(reportConfig.customRules ?? []).filter((rule) => rule.enabled).map((rule) => rule.text),
+    reportConfig.activeEvaluationCriteria ?? '',
+    ...(reportConfig.activeEvaluationStyleRules ?? []),
+    ...(reportConfig.evaluationProfiles ?? []).flatMap((profile) => [profile.criteria ?? '', ...(profile.styleRules ?? [])]),
+  ].filter((text) => typeof text === 'string' && text.trim());
+  return rules.some((text) => getTier1SafetyReason(text) !== null);
+}
+
+export function guardReviewOutputFacts(
+  working: AdrCase,
+  data: ParsedAdrUpdate,
+  opts?: { stripScoreSummaries?: boolean },
+): RuleOutputFactGuardResult {
   const corpus = corpusOf(working);
   const grounded = new Set(numericFactKeys(corpus));
   const warnings: string[] = [];
@@ -122,8 +138,8 @@ export function guardReviewOutputFacts(working: AdrCase, data: ParsedAdrUpdate):
     );
   };
 
-  // 문항 근거 없이 AI가 제시한 점수 요약 문자열은 규칙 계산으로 대체한다.
-  if (data.causality?.pairs?.length) {
+  // 차단된 사실 강제 규칙이 설정된 경우 문항 근거 없는 점수 요약은 규칙 계산으로 대체한다.
+  if (opts?.stripScoreSummaries && data.causality?.pairs?.length) {
     let stripped = false;
     const pairs = data.causality.pairs.map((pair) => {
       const nextPair = { ...pair };
