@@ -63,7 +63,7 @@ Installers are available on [GitHub Releases](https://github.com/Coinyak/adr-not
 
 ### Windows install
 
-1. Download the installer (`.exe` or `.msi`) from the latest release on [Releases](https://github.com/Coinyak/adr-note/releases) and run it.
+1. Download and run the installer (`.exe` or `.msi`) from the newest `personal-v` release on [Releases](https://github.com/Coinyak/adr-note/releases). The updater skips `preview-v` builds.
 2. If "Windows protected your PC" appears, choose **More info → Run anyway**. Personal builds have no publisher certificate, so this warning is expected; update files are verified with a Tauri update signature.
 3. Auto-update is optional. Connect a GitHub token in **Settings → Detailed settings → Updates** to check for new `personal-v*` releases; everything else works without it.
 
