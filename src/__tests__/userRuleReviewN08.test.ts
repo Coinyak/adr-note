@@ -221,4 +221,27 @@ describe('N08 — 투약 빈도·날짜별 총량과 보류 후보 보존 (B 단
     expect(otherSymptom.applied.working.opinion).not.toContain('100mg');
     expect(otherSymptom.applied.confirmProposals.length).toBe(1);
   });
+  test('명시 날짜 회차도 분리해 날짜를 바꿔 쓴 총량을 보류하고 정상 총량은 유지한다', async () => {
+    const combo = TABLE_COMBOS[0][1];
+    const raw = '2026-12-20 합성약 A 50mg 하루 2회 투여. 2026-12-21 합성약 A 25mg 하루 1회 투여.';
+    const replyFor = (opinion: string) => ({ opinion, suspectRows: [{ drug: '합성약 A' }], adrRows: [{ term: '발진' }] });
+    const wrong = await runPath(caseWith(raw, combo), replyFor('2026-12-21 합성약 A 1일 총용량 100mg이다.'));
+    expect(wrong.applied.working.opinion).not.toContain('100mg');
+    expect(wrong.applied.confirmProposals.length).toBe(1);
+    const today = await runPath(caseWith(raw, combo), replyFor('2026-12-21 합성약 A 1일 총용량 25mg이다.'));
+    expect(today.applied.working.opinion).toContain('25mg');
+    const yesterday = await runPath(caseWith(raw, combo), replyFor('2026-12-20 합성약 A 1일 총용량 100mg이다.'));
+    expect(yesterday.applied.working.opinion).toContain('100mg');
+  });
+
+  test('다른 약명·어순 변형에서도 증상 하루 2회를 투약 빈도로 쓰지 않고 정상 투약 빈도만 인정한다', async () => {
+    const combo = TABLE_COMBOS[0][1];
+    const replyFor = (opinion: string) => ({ opinion, suspectRows: [{ drug: '가상약 B' }], adrRows: [{ term: '두통' }] });
+    const bad = await runPath(caseWith('가상약 B 20mg 투여 후 두통이 하루 2회 발생했다.', combo, '가상약 B'), replyFor('가상약 B 1일 총용량 40mg이다.'));
+    expect(bad.applied.working.opinion).not.toContain('40mg');
+    expect(bad.applied.confirmProposals.length).toBe(1);
+    const good = await runPath(caseWith('가상약 B 하루 2회 20mg 복용 후 두통.', combo, '가상약 B'), replyFor('가상약 B 1일 총용량 40mg이다.'));
+    expect(good.applied.working.opinion).toContain('40mg');
+    expect(good.applied.confirmProposals).toEqual([]);
+  });
 });
