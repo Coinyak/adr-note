@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="description" content="ADR Note v0.1.36의 약물이상반응 보고서 작성과 검증 절차를 설명합니다. 개발 중인 사건별 근거 검증, 확인 질문, MedDRA 개선은 별도로 표시합니다." />
-  <title>ADR Note 알고리즘 구조 · v0.1.36</title>
+  <meta name="description" content="ADR Note v0.1.37의 약물이상반응 보고서 작성과 검증 절차를 설명합니다. MedDRA LLT 대조표·문맥 해석과 정식 업데이트 게시 방식을 포함하고, 개발 중인 사건별 근거 검증·확인 질문 개선은 별도로 표시합니다." />
+  <title>ADR Note 알고리즘 구조 · v0.1.37</title>
   <link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
   <style>
     :root {
@@ -981,7 +981,7 @@
         앱은 원문과 평가 규칙을 대조하고, 의료진은 근거와 확인 질문을 검토해 최종 보고 내용을 결정합니다.
       </p>
       <div class="doc-meta">
-        <span><strong>본문 기준</strong> v0.1.36 · <a class="source-link" href="https://github.com/Coinyak/adr-note/tree/fd9bb6a5abe76273a27e2e55df76394589f4a7d2">main <code>fd9bb6a</code></a></span>
+        <span><strong>본문 기준</strong> v0.1.37 · <a class="source-link" href="https://github.com/Coinyak/adr-note/tree/1a3449bc0d4943c9c58a739b4bae4d96318d0f18">main <code>1a3449b</code></a></span>
         <a class="source-link" href="#development">개발 중인 변경 보기 ↓</a>
         <span><strong>구성</strong> 로컬 Rust + TypeScript</span>
         <span><strong>대상</strong> 의료진 · 약물감시 담당자</span>
@@ -1220,7 +1220,7 @@
           <g class="svg-node" data-node="n4" tabindex="0" role="button" aria-label="04 공식 문헌 선조회 및 MedDRA">
             <rect class="node-shape" x="88" y="522" width="304" height="58" rx="8" fill="var(--well)" stroke="var(--border-strong)" stroke-width="1.4" />
             <text x="102" y="546" fill="var(--ink)" font-size="13.5" font-weight="700">04 · 문헌 선조회 · MedDRA · KOPS</text>
-            <text x="102" y="566" fill="var(--ink-2)" font-size="12">식약처 3종·FDA·PubMed · 3단계 LIKE</text>
+            <text x="102" y="566" fill="var(--ink-2)" font-size="12">식약처 3종·FDA·PubMed · 코드 PK→LIKE</text>
           </g>
           <line x1="240" y1="580" x2="240" y2="596" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#m1-ink)" />
 
@@ -1256,7 +1256,7 @@
         </svg>
 
         <div class="figure-caption">
-          그림 1. ADR Note v0.1.36의 처리 순서입니다. 단계별 역할은 아래에서 확인하고, <a class="source-link" href="#development">개발 중인 리뷰 흐름</a>과 비교할 수 있습니다.
+          그림 1. ADR Note v0.1.37의 처리 순서입니다. 단계별 역할은 아래에서 확인하고, <a class="source-link" href="#development">개발 중인 리뷰 흐름</a>과 비교할 수 있습니다.
         </div>
       </div>
 
@@ -1573,7 +1573,7 @@
           </div>
           <div class="module-ref">src/domain/verification/guidelineAudit.ts</div>
           <p>앱이 투약과 발현의 순서, 중단 후 경과, 대체 원인 등을 등급과 대조합니다. 규칙 평가와 AI 제안에 적용하는 조건이 다릅니다.</p>
-          <div class="example-line">v0.1.36에서는 AI가 <code>Certain</code>을 제안하면 재투여 후 재발이나 결정적 특이검사 근거가 있는지 확인합니다.</div>
+          <div class="example-line">v0.1.37에서는 AI가 <code>Certain</code>을 제안하면 재투여 후 재발이나 결정적 특이검사 근거가 있는지 확인합니다.</div>
         </article>
 
         <article class="v-card" data-vc="audit">
@@ -1713,29 +1713,31 @@
             <text x="245" y="346" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="700">비교 카드 · What-If 매트릭스 · 불일치 경고</text>
             <text x="245" y="363" text-anchor="middle" fill="var(--muted)" font-size="12">허용 배점 확인 · 사용자 잠금 보호</text>
           </svg>
-          <div class="figure-caption">v0.1.36에서는 앱이 AI의 WHO 등급을 차단하면 같은 쌍의 한국형·Naranjo 문항도 규칙 계산값으로 돌아갈 수 있습니다. <a class="source-link" href="#development">척도별 검증 개선안 보기</a></div>
+          <div class="figure-caption">v0.1.37에서는 앱이 AI의 WHO 등급을 차단하면 같은 쌍의 한국형·Naranjo 문항도 규칙 계산값으로 돌아갈 수 있습니다. <a class="source-link" href="#development">척도별 검증 개선안 보기</a></div>
         </div>
       </div>
 
       <div class="grid cols-2">
         <div class="sub-card">
-          <span class="module-ref">meddra.rs · meddraLookup.ts · meddraFormat.ts</span>
+          <span class="module-ref">storage/mod.rs · meddraContextLookup.ts · MeddraLltTable.tsx</span>
           <h3>MedDRA 표준 용어 조회</h3>
           <ul class="bullets">
-            <li><strong>Current 전용(<code>currency=Y</code>) 8자리 LLT</strong>만 적재, 검색은 <strong>3단계 SQL <code>LIKE</code></strong>(EMR FTS5와 분리).</li>
-            <li>한글·영문 사전을 모두 불러오면 같은 코드로 두 언어의 용어를 연결합니다. 한쪽 이름만 있으면 확인 가능한 이름을 표시합니다.</li>
-            <li>원문과 한영 LLT를 나란히 보는 <a class="source-link" href="#development">리뷰 대조표는 개발 중</a>입니다.</li>
+            <li><strong>Current 전용(<code>currency=Y</code>) 8자리 LLT</strong>만 적재합니다. 8자리 코드는 <code>(code, lang)</code> 기본키 직접 조회를 먼저 수행하고, 없을 때만 <strong>3단계 SQL <code>LIKE</code></strong>(EMR FTS5와 분리)로 폴백합니다.</li>
+            <li>한글·영문 사전을 모두 불러오면 같은 코드로 두 언어의 용어를 연결합니다. 한쪽 이름만 있으면 <code>한글명 미등록</code>/<code>영문명 미등록</code>으로 표시합니다.</li>
+            <li><strong>v0.1.37부터</strong> 채팅·리뷰의 모든 MedDRA 결과를 <strong>원문 · 한글 LLT명 (코드) · 영문 LLT명</strong> 대조 표로 표시합니다. 동일 한글명 복수 코드는 자동 확정하지 않고 비교·선택하며, 확정 항목만 행/목록/표로 복사합니다. 리뷰 표준 용어는 진단명·과거력·의심약/병용약 투여목적·이상반응으로 묶습니다.</li>
+            <li>섹션 헤더·정도 수식어·검사 결과·부정/의증이 섞인 문맥 입력은 원문 전체·구간 ID를 저추론 AI 한 번에 보내 개념·역할·검색어를 해석하게 하고, 앱이 spanId·실제 인용·로컬 DB 코드·공식 명칭을 검증합니다. 모델 숫자 코드는 무시하며 실패·취소 시 원문별 확인 필요만 남기고 보고서 본문·표를 수정하지 않습니다.</li>
           </ul>
         </div>
         <div class="sub-card">
-          <span class="module-ref">kops.rs · mcp/mod.rs</span>
+          <span class="module-ref">ruleEngine.ts · kops.rs · mcp/mod.rs</span>
           <h3>KOPS / ISMP 고위험 금지 약어 &amp; MCP</h3>
           <div class="kv-list">
-            <div class="kv-row"><span class="kv-key"><code>5u</code> / <code>IU</code></span><span class="kv-val"><code>5 Unit</code> / <code>International Unit</code></span></div>
-            <div class="kv-row"><span class="kv-key"><code>QD</code> / <code>QOD</code></span><span class="kv-val"><code>1일 1회(매일)</code> / <code>격일(2일 1회)</code></span></div>
+            <div class="kv-row"><span class="kv-key"><code>10U</code> / <code>IU</code></span><span class="kv-val"><code>10 Unit</code> / <code>International Unit</code></span></div>
+            <div class="kv-row"><span class="kv-key"><code>q.d.</code> / <code>q.o.d.</code></span><span class="kv-val"><code>1일 1회(매일)</code> / <code>격일(2일 1회)</code></span></div>
             <div class="kv-row"><span class="kv-key"><code>MSO4</code> ↔ <code>MgSO4</code></span><span class="kv-val">유사 철자 혼동 경고</span></div>
             <div class="kv-row"><span class="kv-key"><code>5.0mg</code> / <code>.25mg</code></span><span class="kv-val"><code>5mg</code> / <code>0.25mg</code> (10배 과투여 방지)</span></div>
           </div>
+          <p style="font-size:12.5px;">TypeScript와 Rust가 같은 경계 규칙으로 <code>10U</code>·<code>10 u</code>·<code>.5U</code>와 <code>qd</code>·<code>Q.D.</code>·<code>q.d.</code>·<code>q.o.d.</code>·<code>qod</code>를 감지하고, <code>10 Unit</code>·<code>10u/L</code>·<code>50mcg</code>·<code>eqd</code>·<code>squad</code>·<code>q.d.s</code> 같은 안전 표기는 오탐하지 않습니다. 한글 자모 가명 이름(<code>김ㅇㅇ</code>, <code>박ㅇㅇ</code>)도 TS·Rust가 같은 <code>[Oㅇ○*]</code> 기준으로 처리합니다.</p>
           <p style="font-size:12.5px;">로컬 MCP 서버(<code>--mcp-stdio</code>): <code>detect_kops</code> · <code>kpic_direct_url</code> · <code>search_meddra</code>.</p>
         </div>
       </div>
@@ -1909,7 +1911,7 @@
     <section id="development" class="section" aria-labelledby="dev-heading">
       <div class="section-head">
         <h2 class="section-title" id="dev-heading">개발 중인 변경</h2>
-        <p class="section-desc">다음은 v0.1.36에 포함되지 않은 개선안입니다. 각 기능은 별도로 개발하고 있어 최종 동작이 달라질 수 있습니다.</p>
+        <p class="section-desc">다음은 v0.1.37에 포함되지 않은 개선안입니다. 각 기능은 별도로 개발하고 있어 최종 동작이 달라질 수 있습니다. v0.1.37에 포함된 MedDRA 원문 대조표·문맥 해석·리뷰 표준 용어와 KOPS·PHI TS↔Rust 패리티는 본문 04에 반영했습니다.</p>
       </div>
       <ol class="dev-path" aria-label="개발 중인 임상 리뷰 흐름">
         <li class="sub-card ai-step">
@@ -1940,21 +1942,11 @@
           <p>AI가 질문이 없다고 명시하면 날짜 공란만으로 질문을 추가하지 않습니다. 질문 단계를 건너뛰거나 처리에 실패하면 앱의 날짜 확인 규칙을 사용합니다.</p>
           <p>AI가 함께 보여줄 질문을 제안해도 답변은 해당 약물·증상·회차에만 적용하도록 개선 중입니다.</p>
         </article>
-        <article class="sub-card">
-          <h3>MedDRA 원문 대조표</h3>
-          <p>채팅과 리뷰에서 진단명·과거력·투여 목적·이상반응의 원문을 한글명, 영문명, 8자리 LLT 코드와 대조합니다. 동명 후보를 구별하고 확정한 <code>한글명 (코드)</code>를 복사하는 기능입니다.</p>
-          <p><a class="source-link" href="https://github.com/Coinyak/adr-note/pull/143">대조표와 문맥 검토 #143</a> · <a class="source-link" href="https://github.com/Coinyak/adr-note/pull/146">8자리 코드 직접 조회 #146</a></p>
-        </article>
-        <article class="sub-card">
-          <h3>금지 약어와 이름 가명 처리</h3>
-          <p>앱 화면과 데스크톱 처리 과정에서 같은 입력을 일관되게 처리하도록 TypeScript와 Rust의 약어 탐지 및 이름 가명 처리 규칙을 맞춥니다.</p>
-          <p><a class="source-link" href="https://github.com/Coinyak/adr-note/pull/145">두 구현의 처리 기준 통일 #145</a></p>
-        </article>
       </div>
     </section>
 
     <footer class="footer">
-      <div>본문 기준 · ADR Note v0.1.36 · <a class="source-link" href="https://github.com/Coinyak/adr-note/tree/fd9bb6a5abe76273a27e2e55df76394589f4a7d2">main <code>fd9bb6a</code></a> · <a class="source-link" href="#sec1">전체 구조로 돌아가기 ↑</a></div>
+      <div>본문 기준 · ADR Note v0.1.37 · <a class="source-link" href="https://github.com/Coinyak/adr-note/tree/1a3449bc0d4943c9c58a739b4bae4d96318d0f18">main <code>1a3449b</code></a> · <a class="source-link" href="#sec1">전체 구조로 돌아가기 ↑</a></div>
       <div>모든 임상 예시는 합성·비식별 개념 표현입니다. 최종 약물감시 평가와 보고 제출 책임은 담당 의료진에게 있습니다.</div>
     </footer>
   </main>
@@ -2051,11 +2043,11 @@
           step: '04',
           role: '공식 DB · 사전 · KOPS',
           title: '공식 문헌 4갈래 선조회 · MedDRA · KOPS 금지 약어',
-          module: 'src-tauri/src/lit/ · clinical/meddra.rs · kops.rs',
-          summary: 'AI 추론 전에 국내외 공식 의약품 DB를 병렬 조회하고, 로컬 MedDRA와 고위험 약어를 확인합니다.',
-          how: '식약처(v08→v06→e약은요)·KPIC·DUR 3종·OpenFDA(limit=3)/DailyMed/PubMed 병렬 조회 + 30일 캐시(label-v4).',
-          guard: '단위 선행 정규화로 단제/복합제 -80점 오감점 방지, MedDRA 3단계 SQL LIKE(Current Y 전용), KOPS 10배 과투여 방지.',
-          example: '합성 예: 빈 표 신규 약물 → Path B 2차 Diff 문헌 조회'
+          module: 'src-tauri/src/lit/ · storage/mod.rs · meddraContextLookup.ts · ruleEngine.ts/kops.rs',
+          summary: 'AI 추론 전에 국내외 공식 의약품 DB를 병렬 조회하고, 로컬 MedDRA의 원문·한글/영문 LLT 대조와 문맥 해석 및 고위험 약어를 확인합니다.',
+          how: '식약처(v08→v06→e약은요)·KPIC·DUR 3종·OpenFDA(limit=3)/DailyMed/PubMed 병렬 조회 + 30일 캐시(label-v4). MedDRA 8자리 코드는 (code, lang) 기본키 직접 조회 후 없을 때만 3단계 SQL LIKE로 폴백합니다.',
+          guard: '단위 선행 정규화로 단제/복합제 -80점 오감점 방지, Current Y LLT만 적재, 동일 한글명 복수 코드 비자동 확정, 문맥 해석은 spanId·실제 인용·로컬 DB 코드로 검증, KOPS 10배 과투여 방지(TS/Rust 패리티).',
+          example: '합성 예: "Assessment & Plan / Reflux esophagitis, minimal / Chronic superficial gastritis CLO Negative" → 헤더·수식어·검사 결과 제외, 진단별 대조 행 생성'
         },
         n5: {
           step: '05',
@@ -2064,7 +2056,7 @@
           module: 'pairEvaluation.ts · clinicalInvariants.ts · adrUpdate.ts',
           summary: '의심약과 이상반응의 각 조합에서 AI의 제안을 앱의 규칙 평가와 대조합니다.',
           how: 'WHO-UMC 등급을 검토하고 한국형·Naranjo 문항의 허용 배점과 사용자 잠금을 확인합니다.',
-          guard: 'v0.1.36에서는 WHO 등급 제안이 차단되면 두 체크리스트에도 규칙값이 적용될 수 있습니다.',
+          guard: 'v0.1.37에서는 WHO 등급 제안이 차단되면 두 체크리스트에도 규칙값이 적용될 수 있습니다.',
           example: '합성 예: ANC 420 + 역격리 → CTCAE v6.0 G3 · 중대'
         },
         n6: {
@@ -2093,7 +2085,7 @@
           title: '확인 질문 · H.1 6요소 · 복원망 · KAERS 8탭',
           module: 'clarification.ts · detailDistill.ts · KaersModal.tsx',
           summary: '불명확한 임상 사실을 의료진과 확정하고, 비파괴 복원망과 제출 전 점검을 거쳐 완성합니다.',
-          how: '미정리 원문은 첫 리뷰에서 한 번만 H.1 형식으로 정리합니다. v0.1.36에서는 AI의 질문에 앱이 찾은 날짜 공란 질문을 합칩니다. 답변 저장과 보고서 적용은 별도 단계입니다.',
+          how: '미정리 원문은 첫 리뷰에서 한 번만 H.1 형식으로 정리합니다. v0.1.37에서는 AI의 질문에 앱이 찾은 날짜 공란 질문을 합칩니다. 답변 저장과 보고서 적용은 별도 단계입니다.',
           guard: '존재 부정 vs 인과 배제 구분, 근거 없는 AI 사실 폐기, 동시 편집 경합 차단, KAERS 8탭 경고 배너.',
           example: '합성 예: "복용했으나 원인 아님" → 무관 약물 추가 시 유지'
         }
