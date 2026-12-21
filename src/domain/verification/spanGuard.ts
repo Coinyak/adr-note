@@ -54,18 +54,22 @@ function normalizeSupportText(value: string): string {
   return (value || '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
-const SUPPORT_STOPWORDS = new Set(['및', '후', '전', '발생', '확인', '기록', '투여', '증상', '사례']);
-
-/** 인용 스팬이 현재 이상반응 행의 대상 증상을 실제로 언급하는지 확인한다. */
+/**
+ * 인용 스팬이 현재 이상반응 행의 대상 증상을 실제로 언급하는지 확인한다.
+ * 수식어 하나만 공통으로 겹치는 것으로는 근거가 되지 않도록 전체 표현 또는
+ * 괄호 수식어를 뺀 핵심 명사(마지막 토큰)가 스팬에 있어야 한다.
+ */
 function refSupportsAdrTerm(term: string, ref: SpanRefLike, spanTextValue: string): boolean {
   const normalized = normalizeSupportText(term);
   if (!normalized) return true;
   const haystack = normalizeSupportText(`${ref.quote ?? ''} ${spanTextValue}`);
   if (haystack.includes(normalized)) return true;
-  const tokens = normalized
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter((token) => token.length >= 2 && !SUPPORT_STOPWORDS.has(token));
-  return tokens.some((token) => haystack.includes(token));
+  const core = normalizeSupportText(term.replace(/[(（][^)）]*[)）]/g, ' '));
+  if (!core) return false;
+  if (haystack.includes(core)) return true;
+  const tokens = core.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const head = tokens[tokens.length - 1];
+  return Boolean(head) && haystack.includes(head);
 }
 
 interface RefClassification {
@@ -152,12 +156,10 @@ export function verifySpanConTextGuard(input: SpanContextInput): VerificationRes
     if (active.length === 0 && inactive.length === 0) return;
 
     // 과거력·부정 스팬이 섞이면 현재 사건을 뒷받침하는 현재 스팬만 근거로 인정한다.
-    let supporting = active;
-    let unrelated: RefClassification[] = [];
-    if (kind === 'adr' && inactive.length > 0) {
-      supporting = active.filter((item) => refSupportsAdrTerm(rowKey, item.ref, item.spanTextValue));
-      unrelated = active.filter((item) => !supporting.includes(item));
-    }
+    const supporting = kind === 'adr' && inactive.length > 0
+      ? active.filter((item) => refSupportsAdrTerm(rowKey, item.ref, item.spanTextValue))
+      : active;
+    const unrelated = active.filter((item) => !supporting.includes(item));
     if (supporting.length > 0) {
       if (inactive.length > 0) {
         const auxIds = Array.from(new Set(inactive.map((item) => item.spanId)));
@@ -189,23 +191,12 @@ export function verifySpanConTextGuard(input: SpanContextInput): VerificationRes
           reason: unrelatedIds.length > 0 ? 'mixed_without_support' : 'inactive_only',
           polarity: inactive[0].polarity,
           temporality: inactive[0].temporality,
-          adminStatus: inactive[0].adminStatus,
+          adminStatus: hasDrugInactive ? (inactive[0].adminStatus || inactive[0].temporality) : inactive[0].adminStatus,
           inactiveSpanIds: inactiveIds,
           unrelatedSpanIds: unrelatedIds,
-          ...(hasDrugInactive ? { adminStatus: inactive[0].adminStatus || inactive[0].temporality } : {}),
         },
       });
       return;
-    }
-    if (unrelated.length > 0) {
-      violations.push({
-        code: 'V1',
-        severity: 'error',
-        message: `이상반응 '${rowKey}'의 인용 스팬 ${unrelatedIds.join(', ')}이(가) 대상 증상·회차를 뒷받침하지 않습니다.`,
-        rowKey,
-        spanId: unrelatedIds[0],
-        details: { reason: 'unrelated_current_span', unrelatedSpanIds: unrelatedIds },
-      });
     }
   };
 

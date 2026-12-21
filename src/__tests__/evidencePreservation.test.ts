@@ -113,6 +113,90 @@ describe('C1 — V1 현재 사건 인용과 과거력·부정 보조 인용 분�
     expect(mixed.warnings.some((line) => line.includes('보조 인용'))).toBe(true);
   });
 
+  test('과거력과 현재의 다른 증상이 수식어 하나만 겹치면 현재 발진 행을 살리지 않는다', () => {
+    const caseSpans: SpanLike[] = [
+      { spanId: 'S20', rawExcerpt: '과거력: 전신 발진 병력이 있었다.' },
+      { spanId: 'S21', rawExcerpt: '현재 전신 쇠약이 확인되었다.' },
+      { spanId: 'S22', rawExcerpt: '현재 전신에 발진이 발생하였다.' },
+      { spanId: 'S23', rawExcerpt: '발진 및 가려움 없음.' },
+      { spanId: 'S24', rawExcerpt: '과거력: 피부 가려움 병력.' },
+      { spanId: 'S25', rawExcerpt: '현재 피부 건조가 관찰되었다.' },
+    ];
+    const caseAnnotations: AnnotationLike[] = [
+      { spanId: 'S20', polarity: 'affirmed', temporality: 'historical', adminStatus: 'unknown' },
+      { spanId: 'S21', polarity: 'affirmed', temporality: 'current', adminStatus: 'administered' },
+      { spanId: 'S22', polarity: 'affirmed', temporality: 'current', adminStatus: 'administered' },
+      { spanId: 'S23', polarity: 'negated', temporality: 'current', adminStatus: 'unknown' },
+      { spanId: 'S24', polarity: 'affirmed', temporality: 'historical', adminStatus: 'unknown' },
+      { spanId: 'S25', polarity: 'affirmed', temporality: 'current', adminStatus: 'administered' },
+    ];
+    const rowOf = (term: string, refs: string[]) => ({ term, evidenceSpans: refs.map((spanId) => ({ spanId })) });
+
+    for (const term of ['전신 발진', '발진(전신)']) {
+      const blocked = verifySpanConTextGuard({
+        adrRows: [rowOf(term, ['S20', 'S21'])],
+        spans: caseSpans,
+        annotations: caseAnnotations,
+      });
+      expect(blocked.ok, term).toBe(false);
+      expect(blocked.violations[0].details, term).toMatchObject({
+        reason: 'mixed_without_support',
+        inactiveSpanIds: ['S20'],
+        unrelatedSpanIds: ['S21'],
+      });
+    }
+
+    const sharedModifierOnly = verifySpanConTextGuard({
+      adrRows: [rowOf('피부 가려움', ['S24', 'S25'])],
+      spans: caseSpans,
+      annotations: caseAnnotations,
+    });
+    expect(sharedModifierOnly.ok).toBe(false);
+    expect(sharedModifierOnly.violations[0].details).toMatchObject({ reason: 'mixed_without_support' });
+
+    const negatedOnlyMixed = verifySpanConTextGuard({
+      adrRows: [rowOf('전신 발진', ['S23', 'S21'])],
+      spans: [
+        ...caseSpans,
+        { spanId: 'S26', rawExcerpt: '전신 발진은 없었다.' },
+      ],
+      annotations: [
+        ...caseAnnotations,
+        { spanId: 'S26', polarity: 'negated', temporality: 'current', adminStatus: 'unknown' },
+      ],
+    });
+    expect(negatedOnlyMixed.ok).toBe(false);
+  });
+
+  test('수식어가 달라도 핵심 증상이 맞는 현재 인용과 보조 과거력·부정 인용은 보존한다', () => {
+    const caseSpans: SpanLike[] = [
+      { spanId: 'S20', rawExcerpt: '과거력: 전신 발진 병력이 있었다.' },
+      { spanId: 'S22', rawExcerpt: '현재 전신에 발진이 발생하였다.' },
+      { spanId: 'S23', rawExcerpt: '발진 없음.' },
+      { spanId: 'S27', rawExcerpt: '현재 피부 발진이 관찰되었다.' },
+    ];
+    const caseAnnotations: AnnotationLike[] = [
+      { spanId: 'S20', polarity: 'affirmed', temporality: 'historical', adminStatus: 'unknown' },
+      { spanId: 'S22', polarity: 'affirmed', temporality: 'current', adminStatus: 'administered' },
+      { spanId: 'S23', polarity: 'negated', temporality: 'current', adminStatus: 'unknown' },
+      { spanId: 'S27', polarity: 'affirmed', temporality: 'current', adminStatus: 'administered' },
+    ];
+    const result = verifySpanConTextGuard({
+      adrRows: [
+        { term: '전신 발진', evidenceSpans: [{ spanId: 'S22' }, { spanId: 'S20' }] },
+        { term: '발진', evidenceSpans: [{ spanId: 'S27' }, { spanId: 'S23' }] },
+      ],
+      spans: caseSpans,
+      annotations: caseAnnotations,
+    });
+    expect(result.ok).toBe(true);
+    expect(result.violations).toEqual([]);
+    const auxWarnings = result.warnings.filter((line) => line.includes('보조 인용'));
+    expect(auxWarnings).toHaveLength(2);
+    expect(auxWarnings.some((line) => line.includes('S20') && line.includes('과거력'))).toBe(true);
+    expect(auxWarnings.some((line) => line.includes('S23') && line.includes('부정'))).toBe(true);
+  });
+
   test('존재하지 않는 스팬과 인용 불일치는 그대로 오류로 차단한다', () => {
     const result = verifySpanConTextGuard({
       adrRows: [{
