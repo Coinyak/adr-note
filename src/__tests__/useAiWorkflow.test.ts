@@ -685,7 +685,7 @@ describe('useAiWorkflow', () => {
     expect(aiReply?.text).toContain('10047661');
   });
 
-  test('unmatched EMR shorthand triggers Stage-2 low-effort AI expansion and verifies every code against local MedDRA DB', async () => {
+  test('contextual EMR shorthand sends the full original to low-effort AI interpretation and verifies every code against local MedDRA DB', async () => {
     const blank = makeCase({ detail: '', title: '', isBlank: true });
     vi.spyOn(tauriMeddra, 'getMeddraStatusSafe').mockResolvedValue({
       koCount: 90099,
@@ -711,13 +711,10 @@ describe('useAiWorkflow', () => {
           '```json',
           JSON.stringify({
             items: [
-              {
-                input: 'LDDD, R/O Lt L5 radiculopathy (23년 본원 OS. f/u loss)',
-                concepts: [
-                  { label: '요추 추간판 변성', queries: ['요추 추간판 변성'] },
-                  { label: '신경근병증', queries: ['신경근병증'] },
-                ],
-              },
+              { spanId: 'S0001', quote: 'Encephalitis', role: 'diagnosis', decision: 'lookup', queries: ['뇌염'] },
+              { spanId: 'S0002', quote: 'LDDD, R/O Lt L5 radiculopathy', role: 'diagnosis', decision: 'lookup', queries: ['요추 추간판 변성'] },
+              { spanId: 'S0002', quote: 'LDDD, R/O Lt L5 radiculopathy', role: 'diagnosis', decision: 'lookup', queries: ['신경근병증'] },
+              { spanId: 'S0003', quote: 'HTN', role: 'diagnosis', decision: 'lookup', queries: ['고혈압'] },
             ],
           }),
           '```',
@@ -746,6 +743,8 @@ describe('useAiWorkflow', () => {
 
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0]?.[0]?.config?.reasoningEffort).toBe('low');
+    expect(send.mock.calls[0]?.[0]?.userPrompt).toContain('#3. HTN');
+    expect(send.mock.calls[0]?.[0]?.userPrompt).toContain('#2. . LDDD, R/O Lt L5 radiculopathy (23년 본원 OS. f/u loss)');
     expect(callAi).not.toHaveBeenCalled();
     expect(fetchLit).not.toHaveBeenCalled();
     expect(updateCaseById).not.toHaveBeenCalled();
@@ -1608,8 +1607,8 @@ describe('MedDRA follow-up chat routing', () => {
     await act(async () => {
       await result.current.handleSendChat('Past History\n당뇨\n메드라 코드 알려줘', []);
     });
-    expect(lastMsg()?.text).toContain('당뇨병 (10012601) | Diabetes mellitus');
-    expect(lastMsg()?.text).toContain('당뇨 (10018473) | Glycosuria');
+    expect(lastMsg()?.text).toContain('| 당뇨 | 당뇨병 (10012601) | Diabetes mellitus |');
+    expect(lastMsg()?.text).toContain('| 당뇨 | 당뇨 (10018473) | Glycosuria |');
     expect(lastMsg()?.text).not.toContain('Past History');
 
     await act(async () => {
@@ -1622,12 +1621,12 @@ describe('MedDRA follow-up chat routing', () => {
     await act(async () => {
       await result.current.handleSendChat('가려움 (10023084) 이거는?', []);
     });
-    expect(lastMsg()?.text).toContain('가려움 (10023084) | Itching');
+    expect(lastMsg()?.text).toContain('| 가려움 (10023084) | 가려움 (10023084) | Itching |');
 
     await act(async () => {
       await result.current.handleSendChat('확인해보라고', []);
     });
-    expect(lastMsg()?.text).toContain('가려움 (10023084) | Itching');
+    expect(lastMsg()?.text).toContain('| 가려움 (10023084) | 가려움 (10023084) | Itching |');
     expect(send).not.toHaveBeenCalled();
 
     await act(async () => {

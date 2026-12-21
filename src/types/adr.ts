@@ -126,6 +126,7 @@ export interface ChatMessage {
   proposalCards?: ChatProposalCardItem[];
   undoAction?: ChatUndoAction;
   meddraLookup?: MeddraChatRecord;
+  meddraTable?: import('./meddra').MeddraChatTable;
   /** 채팅·리뷰 중 접힌 원문을 온디맨드로 재조회한 스팬 목록. */
   emrRepullHits?: EmrSpanSearchHit[];
   /** Exact rule/context block sent to the model for this answer. */
@@ -555,6 +556,7 @@ export interface MeddraTag {
   ko: string;
   en: string;
   code: string;
+  source?: 'auto';
 }
 
 export interface TimelineEvent {
@@ -681,6 +683,7 @@ export interface AdrCase {
   evidence: LiteratureItem[];
   citationAudits?: CitationAuditItem[];
   meddra: MeddraTag[];
+  meddraReviewTerms?: import('./meddra').MeddraReviewExtractionTerm[];
   originalDetail?: string;
   writingNotes?: WritingNote[];
   lastStep?: WorkflowStep;

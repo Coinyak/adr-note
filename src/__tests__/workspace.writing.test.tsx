@@ -562,7 +562,7 @@ test('renders 7-section KAERS A4 workspace with 한글(숫자) MedDRA and offici
     expect(screen.getByText('5. 의심의약품')).toBeInTheDocument();
     expect(screen.getByText('6. 병용의약품')).toBeInTheDocument();
 
-    expect(screen.getAllByText('주입관련반응(10051792)').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText('주입관련반응(10051792)').length).toBeGreaterThanOrEqual(1); expect(document.getElementById('rightPane')?.textContent).toContain('한글명 미등록 (10051792)'); expect(document.getElementById('rightPane')?.textContent).toContain('MedDRA 사전 미연결');
     expect(screen.getAllByText('다발성골수종(10028228)').length).toBeGreaterThanOrEqual(2);
     expect(screen.queryByText(/MedDRA 10051792/i)).not.toBeInTheDocument();
 
