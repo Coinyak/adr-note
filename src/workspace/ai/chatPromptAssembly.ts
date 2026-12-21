@@ -79,6 +79,7 @@ export function assembleChatPrompt(args: {
     caseRules: args.caseReportRules,
     policy: args.policy,
     writingSettings: args.writingSettings,
+    requestScope: args.effectiveScope === 'ask' ? 'question' : args.effectiveScope === 'write' || args.effectiveScope === 'edit' || args.effectiveScope === 'review' ? args.effectiveScope : 'chat',
   });
   const ruleBlock = buildRuleApplicationPrompt(rulePlan);
   const ruleContext = [args.contextPrompt, ruleBlock].filter(Boolean).join('\n\n');

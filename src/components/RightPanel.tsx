@@ -192,7 +192,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const appliedQuestionIds = React.useMemo(() => appliedClarificationQuestionIds(curCase), [curCase]);
   const reviewFullText = `${curCase.detail} ${curCase.opinion}`;
   const reviewKopsWarns = detectForbiddenAbbrsLocal(reviewFullText);
-  const pairEvals = curCase.evalSummary.pairEvals || [];
+  const pairEvals = curCase.evalSummary.pairEvals || []; const evalToolSelection = reportConfig?.evalTools ?? { who: true, kor: true, naranjo: true, ctcae: true };
   const [expandedPair, setExpandedPair] = React.useState<number | null>(null);
   const [kaersAuditFilter, setKaersAuditFilter] = React.useState<'gaps' | 'all'>('gaps');
   const [activeJump, setActiveJump] = React.useState<{ jump: ChatFieldJump; sourceEl: HTMLElement } | null>(null);
@@ -484,8 +484,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                                       {pe.term?.trim() || '이상반응'}
                                     </span>
                                     <span className="pair-eval-grades">
-                                      <span className="pair-grade-chip">{shortWhoLabel(pe.who)}</span>
-                                      <span className="pair-grade-chip">Naranjo {shortNaranjoScore(pe.naranjo)}</span>
+                                      {evalToolSelection.who && <span className="pair-grade-chip">{shortWhoLabel(pe.who)}</span>}
+                                      {evalToolSelection.naranjo && <span className="pair-grade-chip">Naranjo {shortNaranjoScore(pe.naranjo)}</span>}{evalToolSelection.kor && <span className="pair-grade-chip">한국형 {shortNaranjoScore(pe.kor)}</span>}
                                       <span className={`pair-grade-chip ${isSerious ? 'serious' : ''}`}>{formatShortSae(pe.sae)}</span>
                                       {pe.source === 'ai' && <span className="pair-grade-chip ai">AI 추정</span>}
                                       {pe.gradeConflict && (
@@ -497,8 +497,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                                 </button>
                                 {isOpen && (
                                   <div className="pair-eval-body">
-                                    <PairEvalGrid pe={pe} />
-                                    <PairChecklistLists pe={pe} />
+                                    <PairEvalGrid pe={pe} tools={evalToolSelection} />
+                                    <PairChecklistLists pe={pe} tools={evalToolSelection} />
                                   </div>
                                 )}
                               </div>

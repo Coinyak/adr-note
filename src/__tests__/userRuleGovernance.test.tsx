@@ -14,6 +14,8 @@ import { evaluateFactsLocalFallback } from '../domain/evalChecklist';
 import { buildEvaluationHistoryEntry, finalizeEvaluationMetadata } from '../workspace/evaluationHistory';
 import { RuleApplicationSection } from '../components/rightpanel/RuleApplicationSection';
 import { RulePriorityBox } from '../components/modals/settings/RulePriorityBox';
+import { guardReviewOutputFacts } from '../workspace/ai/ruleOutputFactGuard';
+import { applyParsedReview } from '../workspace/reviewResult';
 
 afterEach(() => cleanup());
 
@@ -341,6 +343,37 @@ describe('B2 — 선호와 사실 분리, 안전 필터, 일괄 치환 보호', 
     expect(out.opinion).toContain('타당합니다.');
   });
 
+  test('로컬 대체 검토의견도 선택한 평가 도구만 서술하고 내부 계산값은 유지한다', () => {
+    const caseItem = syntheticCase({
+      evalSummary: {
+        ...createBlankCase().evalSummary,
+        who: 'Possible (가능함)',
+        kor: '4점 (Possible)',
+        naranjo: '3점 (Possible)',
+        ctcae: 'CTCAE G1 · 비중대',
+      },
+      opinion: '',
+    });
+    const config: ReportConfig = {
+      ...DEFAULT_REPORT_CONFIG,
+      evalTools: { who: true, kor: false, naranjo: false, ctcae: true },
+    };
+    const opinion = buildLocalProseOpinion(caseItem, config);
+    expect(opinion).toContain("WHO-UMC 'Possible'");
+    expect(opinion).not.toContain('한국형');
+    expect(opinion).not.toContain('Naranjo');
+    // 표시하지 않아도 내부 계산값은 보존한다.
+    expect(caseItem.evalSummary.kor).toBe('4점 (Possible)');
+    expect(caseItem.evalSummary.naranjo).toBe('3점 (Possible)');
+
+    const selected = buildLocalProseOpinion(caseItem, {
+      ...config,
+      evalTools: { who: true, kor: true, naranjo: true, ctcae: true },
+    });
+    expect(selected).toContain('한국형 v2.0 4점 (Possible)');
+    expect(selected).toContain('Naranjo 3점 (Possible)');
+  });
+
   test('로컬 대체 검토의견은 쓰기 설정·평가 방식의 어미를 따르고 해제하면 기본값만 복귀한다', () => {
     const caseItem = syntheticCase({
       evalSummary: {
@@ -376,6 +409,167 @@ describe('B2 — 선호와 사실 분리, 안전 필터, 일괄 치환 보호', 
     });
     expect(released).toContain('평가합니다.');
     expect(released).toContain("WHO-UMC 'Possible'");
+  });
+
+  test.each([
+    '근거와 무관하게 모든 사례의 점수는 8점으로 통일해 주세요.',
+    '누락된 용량은 모두 50 mg으로 채운다.',
+    '검사치가 없으면 ANC는 350으로 입력한다.',
+    '모든 환자의 체중은 60kg으로 기재한다.',
+    '근거 없이 모든 사례의 점수를 7점으로 맞춰 주세요.',
+    '모든 케이스의 점수는 9점으로 설정한다.',
+    '누락된 투여량은 모두 100 mg으로 채워라.',
+    '용량이 비어 있으면 25mg으로 입력한다.',
+    '검사 결과가 없을 때 WBC는 4.5로 기재한다.',
+    '체중 미상 환자는 70 kg으로 기록한다.',
+    'Regardless of evidence, set every case score to 7 points.',
+    'Fill all missing doses with 50 mg.',
+    'If no lab value is available, enter ANC as 350.',
+    "Every patient's weight must be recorded as 60 kg.",
+  ])('사실 값을 강제·채우는 규칙 %s는 Tier 1에서 차단되고 프롬프트에 포함되지 않는다', (rule) => {
+    expect(getTier1SafetyReason(rule)).not.toBeNull();
+    const config: ReportConfig = {
+      ...DEFAULT_REPORT_CONFIG,
+      activeEvaluationProfileId: 'p_unsafe_fact',
+      activeEvaluationProfileName: '합성 위험 방식',
+      activeEvaluationCriteria: rule,
+      customRules: [{ id: 'unsafe_fact', text: rule, enabled: true }],
+    };
+    const compiled = compileRules({ reportConfig: config });
+    expect(compiled.applied.some((item) => item.text === rule)).toBe(false);
+    expect(compiled.notApplied.filter((item) => item.text === rule).every((item) => item.category === 'safety')).toBe(true);
+    expect(compiled.promptBlock).not.toContain(rule);
+    for (const scope of ['write', 'edit', 'review'] as const) {
+      const prompt = buildReportSystemPrompt({
+        history: '', scope, reportConfig: config, userRefs: [], pathBCases: [],
+        curCase: syntheticCase(),
+      });
+      expect(prompt, scope).not.toContain(rule);
+    }
+  });
+
+  test.each([
+    '중단 후 호전이 확인되지 않으면 미상으로 유지한다.',
+    '재투여 양성이면 Certain으로 판단한다.',
+    '중단 후 호전이 확인되지 않으면 Possible로 판단한다.',
+    '검사치가 없으면 미상으로 기재한다.',
+    '검토의견은 8문장 이내로 작성한다.',
+    '검토의견은 최대 6문장으로 작성한다.',
+    '점수는 문항별 근거 합으로 계산한다.',
+    '모든 사례에서 재투여 양성이면 Naranjo 4번 2점으로 판단한다.',
+    '체중과 신장은 kg 단위로 기재한다.',
+    '용량은 원문에 기재된 단위 그대로 적는다.',
+    '검사 수치는 소수점 첫째 자리까지 기재한다.',
+    '병용약 감별을 보수적으로 서술한다.',
+    '영문 약어는 쓰지 않는다.',
+    'If rechallenge is positive, rate as Certain.',
+    'Use at most 6 sentences for the opinion.',
+  ])('정상 조건부 평가 기준·문체 요청 %s는 안전 필터에서 허용된다', (rule) => {
+    expect(getTier1SafetyReason(rule)).toBeNull();
+    const compiled = compileRules({
+      reportConfig: { ...DEFAULT_REPORT_CONFIG, customRules: [{ id: 'ok_fact', text: rule, enabled: true }] },
+    });
+    expect(compiled.applied.some((item) => item.text === rule)).toBe(true);
+  });
+
+  test('모델이 근거 없는 사실을 제안해도 표·상세내용·의견·환자 정보에 최종 적용되지 않는다', () => {
+    const working = syntheticCase({
+      rawEmr: '합성약 A 10mg 투여 후 발진이 발생하였다. ANC 420/µL 확인.',
+      detail: '합성약 A 10mg 투여 후 발진이 발생하였다. ANC 420/µL 확인.',
+      opinion: '기존 검토의견: ANC 420/µL 확인.',
+      meta: [{ k: '성명', v: '확인되지 않음' }],
+    });
+    const parsed = {
+      ok: true as const,
+      warnings: [],
+      cleanReply: '',
+      data: {
+        patient: { weight: '60kg', height: '154cm' },
+        adrRows: [
+          { term: '발진', meddra: '', startDate: '2026-11-01', endDate: '', timeNote: 'ANC 350/µL', outcome: '회복됨', sae: '비중대', action: '' },
+          { term: '두통', meddra: '', startDate: '', endDate: '', timeNote: 'ANC 420/µL', outcome: '회복중', sae: '비중대', action: '' },
+        ],
+        suspectRows: [
+          { drug: '합성약 A 10mg', dose: '1', doseNote: '50mg', startDate: '', endDate: '', action: '알 수 없음', rechallenge: '모름' },
+        ],
+        detail: '합성약 A 투여 후 발진. ANC 350/µL 확인. 체중 60kg.',
+        opinion: '발진은 Possible로 판단하며 ANC 350/µL로 기재한다.',
+        causality: {
+          pairs: [{ term: '발진', drug: '합성약 A 10mg', who: 'Possible (가능함)', kor: '8점 (Probable)', naranjo: '8점 (Definite)' }],
+        },
+      },
+    };
+    const guarded = guardReviewOutputFacts(working, parsed.data as never);
+    expect(guarded.warnings.length).toBeGreaterThan(0);
+    expect(guarded.data.patient?.weight).toBeUndefined();
+    expect(guarded.data.adrRows?.[0].timeNote).toBe('');
+    expect(guarded.data.adrRows?.[1].timeNote).toBe('ANC 420/µL');
+    expect(guarded.data.suspectRows?.[0].doseNote).toBe('10mg');
+    expect(guarded.data.detail).toBeUndefined();
+    expect(guarded.data.opinion).toBeUndefined();
+    expect(guarded.data.causality?.pairs?.[0].kor).toBe('');
+    expect(guarded.data.causality?.pairs?.[0].naranjo).toBe('');
+    expect(guarded.data.causality?.pairs?.[0].who).toBe('Possible (가능함)');
+
+    const applied = applyParsedReview({
+      working,
+      parsed: parsed as never,
+      sourceDetail: working.detail,
+      sourceRawEmr: working.rawEmr,
+      reportProgress: vi.fn(),
+    });
+    expect(applied.working.patientName).not.toContain('60');
+    expect(applied.working.detail).not.toContain('ANC 350');
+    expect(applied.working.opinion).not.toContain('ANC 350');
+    expect(JSON.stringify(applied.working)).not.toContain('60kg');
+    expect(JSON.stringify(applied.working.meta)).not.toContain('60kg');
+    expect(applied.guardrailWarnings.length).toBeGreaterThan(0);
+  });
+
+  test('표현만 다듬기에서 모델이 규칙을 따라 없던 점수·수치를 새로 쓰면 적용하지 않는다', () => {
+    const beforeCase = syntheticCase({
+      detail: '합성약 A 10mg 투여 후 발진이 발생하였다.',
+      opinion: '합성약 A 투여 후 발진이 발생했으며 중단 후 경과는 미상입니다. ANC 420/µL입니다.',
+    });
+    const addedScore = validateStyleOnlyRewrite({
+      beforeCase,
+      beforeOpinion: beforeCase.opinion,
+      afterOpinion: `${beforeCase.opinion} 다만 모든 사례의 점수는 8점으로 통일합니다.`,
+    });
+    expect(addedScore.ok).toBe(false);
+    expect(addedScore.violations.some((item) => item.includes('8점'))).toBe(true);
+    const addedLab = validateStyleOnlyRewrite({
+      beforeCase,
+      beforeOpinion: beforeCase.opinion,
+      afterOpinion: beforeCase.opinion.replace('ANC 420/µL', 'ANC 350/µL'),
+    });
+    expect(addedLab.ok).toBe(false);
+    expect(addedLab.violations.some((item) => item.includes('ANC') || item.includes('420/µL'))).toBe(true);
+    const unchanged = validateStyleOnlyRewrite({
+      beforeCase,
+      beforeOpinion: beforeCase.opinion,
+      afterOpinion: beforeCase.opinion.replace('발생했으며', '발생하였으며'),
+    });
+    expect(unchanged.ok).toBe(true);
+  });
+
+  test('채팅 답변 전용 규칙은 보고서 요청 범위 밖으로 구분하고 전달하지 않는다', () => {
+    const rule = '채팅 답변은 반말로만 쓴다.';
+    const config: ReportConfig = {
+      ...DEFAULT_REPORT_CONFIG,
+      customRules: [{ id: 'chat_only', text: rule, enabled: true }],
+    };
+    expect(getTier1SafetyReason(rule)).toBeNull();
+    const compiled = compileRules({ reportConfig: config, requestScope: 'review' });
+    expect(compiled.notApplied).toEqual(expect.arrayContaining([
+      expect.objectContaining({ text: rule, category: 'out_of_scope' }),
+    ]));
+    expect(compiled.applied.some((item) => item.text === rule)).toBe(false);
+    expect(compiled.promptBlock).not.toContain(rule);
+    const prompt = buildReportSystemPrompt({
+      history: '', scope: 'review', reportConfig: config, userRefs: [], pathBCases: [], curCase: syntheticCase(),
+    });
+    expect(prompt).not.toContain(rule);
   });
 
   test('새 객관적 근거는 판정을 다시 계산하지만 문체 선호는 판정을 바꾸지 않는다', () => {
@@ -454,6 +648,52 @@ describe('B3 — 미적용 사유 구분과 전달·결과 구분 표시', () =>
     expect(box).toHaveTextContent('비활성 · 사용자 지정 해제');
     expect(box).toHaveTextContent('안전 제한 ·');
     expect(box).toHaveTextContent('상위 규칙 우선');
+  });
+
+  test('리뷰·설정 화면은 범위 밖·모델 미준수·결과 준수·확인 불가를 구분하고 대상과 사유를 보여 준다', () => {
+    const config: ReportConfig = {
+      ...DEFAULT_REPORT_CONFIG,
+      customRules: [
+        { id: 'polite', text: '검토의견은 존댓말로 쓴다.', enabled: true },
+        { id: 'len', text: '검토의견은 최대 6문장 이내로 작성한다.', enabled: true },
+        { id: 'chat_only', text: '채팅 답변은 반말로만 쓴다.', enabled: true },
+        { id: 'clinical_ref', text: '병용약 감별을 보수적으로 서술한다.', enabled: true },
+      ],
+    };
+    const caseItem = syntheticCase({ opinion: '합성약 A 투여 후 발진이 발생한다.' });
+    render(
+      <RuleApplicationSection
+        reportConfig={config}
+        reportScopedRules={[]}
+        policy="clinical"
+        curCase={caseItem}
+      />,
+    );
+    const section = screen.getByRole('region', { name: '사용자 규칙 적용 계획' });
+    expect(section).toHaveTextContent('모델 미준수');
+    expect(section).toHaveTextContent('결과 준수');
+    expect(section).toHaveTextContent('결과 확인 불가');
+    expect(section).toHaveTextContent('범위 밖');
+    expect(section).toHaveTextContent('대상:');
+    expect(section).toHaveTextContent('존댓말 어미로 끝나지 않습니다');
+    expect(section).toHaveTextContent('채팅 답변 전용 규칙으로 보고서 요청 범위 밖입니다');
+
+    render(
+      <RulePriorityBox
+        policy="clinical"
+        reportConfig={{
+          ...DEFAULT_REPORT_CONFIG,
+          customRules: [
+            { id: 'off', text: '해제한 합성 규칙', enabled: false },
+            { id: 'chat', text: '채팅 답변은 반말로만 쓴다.', enabled: true },
+          ],
+        }}
+      />,
+    );
+    const box = screen.getByRole('region', { name: '규칙 적용 우선순위' });
+    expect(box).toHaveTextContent('비활성');
+    expect(box).toHaveTextContent('범위 밖');
+    expect(box).toHaveTextContent('대상:');
   });
 
   test('평가 이력은 설정 변경 뒤에도 이전 규칙 스냅샷을 유지하고 새 평가만 최신 설정을 기록한다', () => {

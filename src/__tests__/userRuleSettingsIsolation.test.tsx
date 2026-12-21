@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { App } from '../App';
 import * as tauriAi from '../services/tauri/ai';
@@ -105,6 +105,51 @@ describe('B4 — 격리된 합성 설정의 저장·전환·재시작 보존', (
     expect(count(prompt2.systemPrompt, '저장된 쓰기 지침을 유지한다.')).toBe(1);
     second.unmount();
   });
+
+  test('선택한 평가 도구만 완료 메시지·쌍별 표·로컬 대체 의견에 표시하고 내부 계산은 유지한다', async () => {
+    const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({
+      ok: true,
+      data: {
+        reply: '검토 완료\n```adr-update\n{"opinion":"합성 검토 결과입니다."}\n```',
+        providerUsed: 'synthetic', modelUsed: 'fixed', phiMasked: false,
+      },
+    });
+    window.localStorage.setItem('adr_note_settings_v1', JSON.stringify({
+      onboardingDone: true,
+      policy: 'clinical',
+      reportConfig: {
+        evalTools: { who: true, kor: false, naranjo: true, ctcae: false },
+        ending: 'polite',
+      },
+    }));
+    render(<App />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    openNewBlankInEditor();
+    fireEvent.click(screen.getByRole('button', { name: '+ 이상반응 행 추가' }));
+    fireEvent.change(screen.getByLabelText('이상반응명 1'), { target: { value: '합성 두통' } });
+    fireEvent.click(screen.getByRole('button', { name: '+ 의심약 추가' }));
+    fireEvent.change(screen.getByLabelText('의심약명 1'), { target: { value: '합성약 A' } });
+    fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
+    fireEvent.click(await screen.findByRole('button', { name: '자동 판정' }));
+    await waitFor(() => expect(send).toHaveBeenCalled(), { timeout: 5000 });
+    const chatPane = document.getElementById('chatPane') as HTMLElement;
+    await waitFor(() => expect(within(chatPane).getByText(/리뷰 완료/)).toBeInTheDocument(), { timeout: 5000 });
+    const messageBubble = chatPane.querySelector('.msg.ai .msg-bubble') as HTMLElement;
+    const bubbleClone = messageBubble.cloneNode(true) as HTMLElement;
+    bubbleClone.querySelectorAll('.msg-context-snapshot').forEach((node) => node.remove());
+    const chatText = bubbleClone.textContent || '';
+    expect(chatText).toContain('WHO-UMC');
+    expect(chatText).toContain('Naranjo');
+    expect(chatText).not.toContain('한국형');
+    const rightPane = document.getElementById('rightPane') as HTMLElement;
+    const pairList = rightPane.querySelector('.pair-eval-list') as HTMLElement;
+    expect(pairList.textContent).toContain('Naranjo');
+    expect(pairList.textContent).not.toContain('한국형 v2.0');
+    expect(pairList.textContent).not.toContain('CTCAE');
+    // 선택하지 않은 도구도 내부 계산값은 보존한다.
+    const saved = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}');
+    expect(saved.reportConfig.evalTools).toEqual({ who: true, kor: false, naranjo: true, ctcae: false });
+  }, 20000);
 
   test('활성 기준 선택을 유지하고 문서별 임시 규칙은 다른 문서로 번지지 않는다', async () => {
     const send = vi.spyOn(tauriAi, 'sendLlmChatSafe').mockResolvedValue({

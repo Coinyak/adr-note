@@ -94,6 +94,7 @@ export function buildA4WritingSystemPrompt(settings: WritingSettings, context?: 
     policy: context?.policy ?? 'clinical',
     writingSettings: settings,
     patientNames: context?.patientNames ?? [],
+    requestScope: 'write',
   });
   const extractRules = settings.format === 'emr_extract'
     ? [

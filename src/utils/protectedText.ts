@@ -1,3 +1,5 @@
+import { extractAnalytePairs } from '../domain/verification/numericGuard';
+
 /**
  * 문체 변환·일괄 치환에서 인용문·수치·단위·날짜·의약품명 같은 사실 토큰을 보호하는 공용 도우미.
  * 로컬 검토의견 후처리(`ruleEngine`)와 표현만 다듬기(`opinionStyle`)가 같은 기준을 쓴다.
@@ -74,4 +76,55 @@ export function extractProtectedFactTokens(text: string): ProtectedFactTokens {
     quotes: Array.from(new Set(quotes)),
     dates: Array.from(new Set(dates)),
   };
+}
+
+/**
+ * 문체만 바꾼 전후에서 수치·단위·날짜·인용문·검사 수치가 바뀌거나 새로 생기지 않았는지 검사한다.
+ */
+export function styleFactViolationMessages(before: string, after: string): string[] {
+  const violations: string[] = [];
+  const beforeFacts = extractProtectedFactTokens(before);
+  const afterFacts = extractProtectedFactTokens(after);
+  const afterCompact = after.replace(/\s+/g, '');
+  for (const measure of beforeFacts.measures) {
+    if (!afterCompact.includes(measure)) {
+      violations.push(`기존 수치·단위 표현(${measure})이 변경되었습니다.`);
+    }
+  }
+  for (const measure of afterFacts.measures) {
+    if (!beforeFacts.measures.includes(measure)) {
+      violations.push(`기존 의견에 없던 수치·단위 표현(${measure})이 새로 생겼습니다.`);
+    }
+  }
+  for (const date of beforeFacts.dates) {
+    if (!afterCompact.includes(date)) {
+      violations.push(`기존 날짜 표현(${date})이 변경되었습니다.`);
+    }
+  }
+  for (const date of afterFacts.dates) {
+    if (!beforeFacts.dates.includes(date)) {
+      violations.push(`기존 의견에 없던 날짜 표현(${date})이 새로 생겼습니다.`);
+    }
+  }
+  const afterSpaces = after.replace(/\s+/g, ' ');
+  for (const quote of beforeFacts.quotes) {
+    if (!afterSpaces.includes(quote)) {
+      violations.push(`기존 인용문("${quote.slice(0, 24)}${quote.length > 24 ? '…' : ''}")이 변경되었습니다.`);
+    }
+  }
+  for (const quote of afterFacts.quotes) {
+    if (!beforeFacts.quotes.includes(quote)) {
+      violations.push(`기존 의견에 없던 인용문("${quote.slice(0, 24)}${quote.length > 24 ? '…' : ''}")이 새로 생겼습니다.`);
+    }
+  }
+  const beforeAnalytes = extractAnalytePairs(before);
+  for (const [analyte, values] of extractAnalytePairs(after)) {
+    const allowed = beforeAnalytes.get(analyte) ?? new Set<string>();
+    for (const value of values) {
+      if (!allowed.has(value)) {
+        violations.push(`기존 의견에 없던 검사 수치(${analyte} ${value})가 새로 생겼거나 바뀌었습니다.`);
+      }
+    }
+  }
+  return violations;
 }

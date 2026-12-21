@@ -15,6 +15,7 @@ import { applyRecordedDrugActionGuardrail } from '../utils/clinicalRowGuardrails
 import { checkRecoveryContradiction, checkUnverifiedClinicalClaims } from '../utils/clinicalInvariants';
 import { deriveClinicalFacts, reconcileOpinionSeverity } from '../domain/evalChecklist';
 import { preserveProposedSymptoms } from './chatProposals';
+import { guardReviewOutputFacts } from './ai/ruleOutputFactGuard';
 import { replaceAiPairEvals } from './pairEvaluation';
 import { deriveDateGapQuestions, mergeDerivedClarifications, normalizeClarificationQuestions } from './clarification';
 import { resolveAutoDistilledDetail, sanitizeClinicalDetail } from '../utils/detailDistill';
@@ -151,8 +152,13 @@ export function applyParsedReview(args: {
       (fact) => !!fact.evidence && boundedSource.includes(fact.evidence),
     ),
   };
-  const review = applyReviewResponse(working, args.parsed);
-  const detailCandidate = sanitizeClinicalDetail(args.parsed.data.detail || args.parsed.data.revisedDetail || '');
+  // 모델이 근거 없는 규칙을 따르더라도 원문·기존 표에 없는 수치·용량·체중은 적용하지 않는다.
+  const factGuarded = guardReviewOutputFacts(args.working, args.parsed.data);
+  const parsedForApply = factGuarded.warnings.length
+    ? { ...args.parsed, data: factGuarded.data, warnings: [...(args.parsed.warnings ?? []), ...factGuarded.warnings] }
+    : args.parsed;
+  const review = applyReviewResponse(working, parsedForApply);
+  const detailCandidate = sanitizeClinicalDetail(parsedForApply.data.detail || parsedForApply.data.revisedDetail || '');
   const autoDetail = resolveAutoDistilledDetail(working, detailCandidate);
   const confirmProposals = [...review.confirmProposals];
   if (detailCandidate && !autoDetail && detailCandidate !== working.detail.trim()) {
@@ -167,8 +173,8 @@ export function applyParsedReview(args: {
   }
   return {
     working: review.working,
-    questionsStatus: args.parsed.data.questionsStatus || 'omitted',
-    guardrailWarnings: review.guardrailWarnings,
+    questionsStatus: parsedForApply.data.questionsStatus || 'omitted',
+    guardrailWarnings: Array.from(new Set([...review.guardrailWarnings, ...factGuarded.warnings])),
     changedCount: review.changedCount,
     confirmProposals,
     hasNewAiPairs: review.hasNewAiPairs,

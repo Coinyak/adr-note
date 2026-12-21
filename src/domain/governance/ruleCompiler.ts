@@ -15,6 +15,7 @@ import {
   type UnmeetableRuleCombination,
 } from '../../types/governance';
 import { getActiveEvaluationProfile } from '../../utils/reportConfig';
+import { outOfScopeReason } from './ruleScope';
 import {
   EXTRACTION_SCOPE_TEXT,
   OPINION_PART_DEFS,
@@ -132,7 +133,7 @@ function summarizeSlotValue(
 
 /** 사용자 규칙·프로필·쓰기 설정을 단일 우선순위로 컴파일한다. */
 export function compileRules(input: RuleCompilerInput): CompiledRuleSet {
-  const { reportConfig, caseRules = [], policy = 'clinical', writingSettings, patientNames = [] } = input;
+  const { reportConfig, caseRules = [], policy = 'clinical', writingSettings, patientNames = [], requestScope } = input;
   const applied: CompiledRule[] = [];
   const notApplied: NotAppliedCompiledRule[] = [];
   const conflicts: CompiledRuleConflict[] = [];
@@ -164,6 +165,17 @@ export function compileRules(input: RuleCompilerInput): CompiledRuleSet {
     idPrefix: string = scope,
   ) => {
     const value = clean(text);
+    const outOfScope = outOfScopeReason(value, requestScope);
+    if (outOfScope) {
+      notApplied.push({
+        id: `${idPrefix}-${index}`,
+        text: value,
+        scope,
+        reason: outOfScope,
+        category: 'out_of_scope',
+      });
+      return;
+    }
     const unsafe = getTier1SafetyReason(value, patientNames);
     if (unsafe) {
       const unsafeId = `${idPrefix}-${index}`;
@@ -211,31 +223,42 @@ export function compileRules(input: RuleCompilerInput): CompiledRuleSet {
       : profile?.criteria ?? ''
   ).trim();
   if (profileCriteria) {
-    const unsafe = getTier1SafetyReason(profileCriteria, patientNames);
-    if (unsafe) {
+    const outOfScope = outOfScopeReason(profileCriteria, requestScope);
+    if (outOfScope) {
       notApplied.push({
         id: 'profile-criteria',
         text: profileCriteria,
         scope: 'profile',
-        reason: `안전성 규칙이 우선함 · ${unsafe}`,
-        category: 'safety',
-      });
-      conflicts.push({
-        id: 'tier1_safety-vs-profile:criteria',
-        axis: 'tier1_safety',
-        higherScope: 'tier1_safety',
-        lowerScope: 'profile',
-        ruleIds: ['tier1-safety', 'profile-criteria'],
-        reason: `Tier 1 안전 규칙을 우선하고 평가 방식 기준은 적용하지 않습니다(${unsafe}).`,
+        reason: outOfScope,
+        category: 'out_of_scope',
       });
     } else {
-      applied.push({
-        id: 'profile-criteria',
-        text: profileCriteria,
-        scope: 'profile',
-        source: 'profile',
-        priority: GOVERNANCE_PRIORITY.indexOf('profile'),
-      });
+      const unsafe = getTier1SafetyReason(profileCriteria, patientNames);
+      if (unsafe) {
+        notApplied.push({
+          id: 'profile-criteria',
+          text: profileCriteria,
+          scope: 'profile',
+          reason: `안전성 규칙이 우선함 · ${unsafe}`,
+          category: 'safety',
+        });
+        conflicts.push({
+          id: 'tier1_safety-vs-profile:criteria',
+          axis: 'tier1_safety',
+          higherScope: 'tier1_safety',
+          lowerScope: 'profile',
+          ruleIds: ['tier1-safety', 'profile-criteria'],
+          reason: `Tier 1 안전 규칙을 우선하고 평가 방식 기준은 적용하지 않습니다(${unsafe}).`,
+        });
+      } else {
+        applied.push({
+          id: 'profile-criteria',
+          text: profileCriteria,
+          scope: 'profile',
+          source: 'profile',
+          priority: GOVERNANCE_PRIORITY.indexOf('profile'),
+        });
+      }
     }
   }
 

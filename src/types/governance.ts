@@ -76,6 +76,8 @@ export interface ExtractionPolicySettings {
   languageStyle?: 'clinical_prose' | 'concise_report';
 }
 
+export type GovernanceRequestScope = 'write' | 'edit' | 'review' | 'question' | 'stepC' | 'chat' | 'settings';
+
 export interface RuleCompilerInput {
   reportConfig: ReportConfig;
   caseRules?: readonly string[];
@@ -86,6 +88,8 @@ export interface RuleCompilerInput {
     instructions?: string;
   };
   patientNames?: readonly string[];
+  /** 규칙을 사용할 요청 단계. 다른 단계 전용 규칙은 범위 밖으로 표시한다. */
+  requestScope?: GovernanceRequestScope;
 }
 
 export interface CompiledSlot {
@@ -116,6 +120,7 @@ export interface CompiledRuleConflict {
 
 export type NotAppliedRuleCategory =
   | 'disabled'
+  | 'out_of_scope'
   | 'safety'
   | 'same_scope_conflict'
   | 'priority_conflict'
@@ -124,6 +129,7 @@ export type NotAppliedRuleCategory =
 
 export const NOT_APPLIED_CATEGORY_LABELS: Record<NotAppliedRuleCategory, string> = {
   disabled: '비활성',
+  out_of_scope: '범위 밖',
   safety: '안전 제한',
   same_scope_conflict: '같은 목록 충돌',
   priority_conflict: '상위 규칙 우선',

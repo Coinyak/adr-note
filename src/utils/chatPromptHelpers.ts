@@ -57,6 +57,7 @@ export function buildQuestionSystemPrompt(
         caseRules: reportRules.split('\n').map((rule) => rule.replace(/^-\s*/, '').trim()).filter(Boolean),
         policy,
         writingSettings,
+        requestScope: 'question',
       })
     : null;
   const ruleApplicationBlock = ruleApplicationPlan

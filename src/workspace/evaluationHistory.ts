@@ -113,6 +113,7 @@ export function finalizeEvaluationMetadata(
     caseRules: params.caseRules,
     policy: params.policy,
     writingSettings: params.writingSettings,
+    requestScope: 'review',
   });
   return {
     ...curCase,

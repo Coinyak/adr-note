@@ -5,12 +5,16 @@ import {
   NOT_APPLIED_CATEGORY_LABELS,
   type CompiledSlot,
   type GovernanceConflictAxis,
+  type GovernanceRequestScope,
   type GovernanceScope,
   type NotAppliedRuleCategory,
   type ShadowedCompiledRule,
   type UnmeetableRuleCombination,
 } from '../types/governance';
 import { compileRules } from '../domain/governance/ruleCompiler';
+import { classifySlotValues, lengthBounds } from '../domain/governance/ruleConflicts';
+import type { AdrCase } from '../types/adr';
+import { countOpinionMetrics } from './opinionStyle';
 
 export const RULE_PRECEDENCE = GOVERNANCE_PRIORITY;
 export type RuleApplicationScope = GovernanceScope;
@@ -72,6 +76,7 @@ export function analyzeRuleApplicationPlan(params: {
   policy?: PolicyMode;
   writingSettings?: WritingSettings;
   patientNames?: readonly string[];
+  requestScope?: GovernanceRequestScope;
 }): RuleApplicationPlan {
   const compiled = compileRules({
     reportConfig: params.reportConfig,
@@ -79,6 +84,7 @@ export function analyzeRuleApplicationPlan(params: {
     policy: params.policy,
     writingSettings: params.writingSettings,
     patientNames: params.patientNames,
+    requestScope: params.requestScope,
   });
   const applied = compiled.applied as AppliedRuleStatus[];
   const notApplied = compiled.notApplied as NotAppliedRuleStatus[];
@@ -104,4 +110,186 @@ export function sameRuleApplicationForModels(plans: readonly RuleApplicationPlan
 
 export function buildRuleApplicationPrompt(plan: RuleApplicationPlan): string {
   return plan.promptBlock || plan.modelContextLines.join('\n');
+}
+
+export type RuleComplianceStatus = 'compliant' | 'violated' | 'unverifiable';
+
+export const RULE_COMPLIANCE_LABELS: Record<RuleComplianceStatus, string> = {
+  compliant: '결과 준수',
+  violated: '모델 미준수',
+  unverifiable: '결과 확인 불가',
+};
+
+const SLOT_TARGET_LABELS: Record<string, string> = {
+  detailStructure: '상세내용 서식',
+  opinionStructure: '검토의견 서식',
+  structure: '서식',
+  toneEnding: '문체·어미',
+  length: '분량',
+  toolMention: '평가 도구 표기',
+  opinionSections: '검토의견 구성',
+  extractionScope: '추출 범위',
+  languageStyle: '언어',
+};
+
+/** 규칙이 통제하는 대상(서식·어미·분량 등)을 사용자에게 표시할 라벨로 반환한다. */
+export function ruleTargetLabels(text: string): string[] {
+  const slots = Object.keys(classifySlotValues(text));
+  const labels = slots.map((slot) => SLOT_TARGET_LABELS[slot]).filter(Boolean);
+  return Array.from(new Set(labels.length > 0 ? labels : ['임상 기준·표현']));
+}
+
+export interface AppliedRuleCompliance extends AppliedRuleStatus {
+  target: string;
+  compliance: RuleComplianceStatus;
+  complianceReason: string;
+}
+
+const POLITE_ENDING_RE = /(?:습니다|보입니다|판단됩니다|권고합니다|합니다|입니다|됩니다|아닙니다|드립니다|해요|예요|이에요)[.!?。]?\s*$/;
+const CONCISE_ENDING_RE = /(?:한다|된다|이다|있다|없다|함|임|됨|음|기재|판단함|평가함)[.!?。]?\s*$/;
+
+function judgeRuleCompliance(
+  ruleText: string,
+  opinion: string,
+  detail: string,
+  reportConfig?: ReportConfig,
+): { status: RuleComplianceStatus; reason: string } {
+  const slots = classifySlotValues(ruleText);
+  const hasPreferenceSlot = Object.keys(slots).length > 0;
+  if (!hasPreferenceSlot) {
+    return { status: 'unverifiable', reason: '임상 판단 문장은 자동으로 판정하지 않습니다.' };
+  }
+  const preferDetail = Boolean(slots.detailStructure && !slots.opinionStructure);
+  const text = (preferDetail ? detail : opinion || detail).trim();
+  if (!text) {
+    return { status: 'unverifiable', reason: '검토의견·본문이 비어 결과를 확인할 수 없습니다.' };
+  }
+  const results: Array<{ status: RuleComplianceStatus; reason: string }> = [];
+
+  if (slots.toneEnding) {
+    const polite = POLITE_ENDING_RE.test(text);
+    const concise = CONCISE_ENDING_RE.test(text) && !polite;
+    if (slots.toneEnding === 'polite') {
+      results.push(polite
+        ? { status: 'compliant', reason: '존댓말 어미로 끝납니다.' }
+        : concise
+          ? { status: 'violated', reason: '검토의견이 존댓말 어미로 끝나지 않습니다.' }
+          : { status: 'unverifiable', reason: '어미를 판정할 수 없습니다.' });
+    } else {
+      results.push(concise
+        ? { status: 'compliant', reason: '간결 보고체 어미로 끝납니다.' }
+        : polite
+          ? { status: 'violated', reason: '검토의견이 간결 보고체가 아닌 존댓말로 끝납니다.' }
+          : { status: 'unverifiable', reason: '어미를 판정할 수 없습니다.' });
+    }
+  }
+  if (slots.detailStructure || slots.opinionStructure) {
+    const wantsList = (slots.opinionStructure ?? slots.detailStructure) === 'list';
+    const hasListMarker = /^\s*(?:[-•*]|\d+[.)])\s+/m.test(text);
+    if (wantsList) {
+      results.push(hasListMarker
+        ? { status: 'compliant', reason: '목록·개조식 표시가 확인되었습니다.' }
+        : { status: 'violated', reason: '목록·개조식 서식으로 작성되지 않았습니다.' });
+    } else {
+      results.push(hasListMarker
+        ? { status: 'violated', reason: '문단형 요청과 달리 목록·개조식 표시가 있습니다.' }
+        : { status: 'compliant', reason: '목록 표시 없는 문단형 서식입니다.' });
+    }
+  }
+  if (slots.length) {
+    const normalized = ruleText.replace(/\s+/g, ' ');
+    const bounds = lengthBounds(normalized);
+    const unit = /문장/.test(normalized) ? 'sentence' : /(?:자|글자)/.test(normalized) ? 'char' : null;
+    if (bounds && unit) {
+      const metrics = countOpinionMetrics(text);
+      const actual = unit === 'sentence' ? metrics.sentences : metrics.chars;
+      if (bounds.max !== undefined && actual > bounds.max) {
+        results.push({ status: 'violated', reason: `분량 상한(${bounds.max})을 초과했습니다(현재 ${actual}).` });
+      } else if (bounds.min !== undefined && actual < bounds.min) {
+        results.push({ status: 'violated', reason: `분량 하한(${bounds.min})에 미달했습니다(현재 ${actual}).` });
+      } else {
+        results.push({ status: 'compliant', reason: `분량 범위 안입니다(현재 ${actual}).` });
+      }
+    } else {
+      results.push({ status: 'unverifiable', reason: '분량 단위를 자동으로 판정할 수 없습니다.' });
+    }
+  }
+  if (slots.toolMention) {
+    const mentioned = /(?:WHO-UMC|한국형|Naranjo|CTCAE)/i.test(text);
+    if (slots.toolMention === 'suppress') {
+      results.push(mentioned
+        ? { status: 'violated', reason: '검토의견에 평가 도구 약어가 표시되었습니다.' }
+        : { status: 'compliant', reason: '평가 도구 약어가 표시되지 않았습니다.' });
+    } else if (!reportConfig) {
+      results.push({ status: 'unverifiable', reason: '평가 도구 설정이 없어 확인할 수 없습니다.' });
+    } else {
+      const enabled = [
+        reportConfig.evalTools?.who ? 'WHO-UMC' : '',
+        reportConfig.evalTools?.kor ? '한국형' : '',
+        reportConfig.evalTools?.naranjo ? 'Naranjo' : '',
+        reportConfig.evalTools?.ctcae ? 'CTCAE' : '',
+      ].filter(Boolean);
+      const missing = enabled.filter((label) => !new RegExp(label, 'i').test(text));
+      results.push(mentioned && missing.length === 0
+        ? { status: 'compliant', reason: '선택한 평가 도구 이름이 표시되었습니다.' }
+        : mentioned
+          ? { status: 'unverifiable', reason: `일부 평가 도구 이름(${missing.join(', ')})이 검토의견에 보이지 않습니다.` }
+          : { status: 'violated', reason: '평가 도구 이름이 검토의견에 표시되지 않았습니다.' });
+    }
+  }
+  if (slots.languageStyle) {
+    const korean = (text.match(/[가-힣]/g) ?? []).length;
+    const latin = (text.match(/[A-Za-z]/g) ?? []).length;
+    if (slots.languageStyle === 'en') {
+      results.push(korean > 10
+        ? { status: 'violated', reason: '영어 작성 요청과 달리 한국어가 포함되어 있습니다.' }
+        : { status: 'compliant', reason: '영어 작성이 확인되었습니다.' });
+    } else {
+      results.push(korean === 0 && latin > 0
+        ? { status: 'violated', reason: '한국어 작성 요청과 달리 영문만 있습니다.' }
+        : { status: 'compliant', reason: '한국어 작성이 확인되었습니다.' });
+    }
+  }
+  if (slots.opinionSections) {
+    results.push({ status: 'unverifiable', reason: '검토의견 구성 포함 여부는 문장별로 자동 확인하지 않습니다.' });
+  }
+  if (slots.extractionScope) {
+    results.push({ status: 'unverifiable', reason: '추출 범위는 결과 문장만으로 확인할 수 없습니다.' });
+  }
+  if (results.some((item) => item.status === 'violated')) {
+    const violated = results.filter((item) => item.status === 'violated');
+    return { status: 'violated', reason: violated.map((item) => item.reason).join(' ') };
+  }
+  if (results.some((item) => item.status === 'unverifiable')) {
+    const unverifiable = results.filter((item) => item.status === 'unverifiable');
+    return { status: 'unverifiable', reason: unverifiable.map((item) => item.reason).join(' ') };
+  }
+  return { status: 'compliant', reason: results.map((item) => item.reason).join(' ') };
+}
+
+/**
+ * 전달한 규칙별로 결과 화면을 결정론적으로 대조할 수 있는 항목(어미·서식·분량·도구 표기·언어)만
+ * 준수/미준수로 구분하고, 임상 판단처럼 확인할 수 없는 항목은 '결과 확인 불가'로 둔다.
+ */
+export function evaluateRuleCompliance(
+  plan: RuleApplicationPlan,
+  caseItem: AdrCase | undefined,
+  reportConfig?: ReportConfig,
+): AppliedRuleCompliance[] {
+  return plan.applied.map((item) => {
+    const target = ruleTargetLabels(item.text).join(', ');
+    if (item.source === 'system' || item.scope === 'fallback') {
+      return { ...item, target, compliance: 'unverifiable', complianceReason: '시스템 안전 기준은 자동 확인 범위 밖입니다.' };
+    }
+    if (!caseItem) {
+      return { ...item, target, compliance: 'unverifiable', complianceReason: '결과 문서가 없어 확인할 수 없습니다.' };
+    }
+    const judged = judgeRuleCompliance(
+      item.text,
+      caseItem.opinion || '',
+      caseItem.detail || '',
+      reportConfig,
+    );
+    return { ...item, target, compliance: judged.status, complianceReason: judged.reason };
+  });
 }

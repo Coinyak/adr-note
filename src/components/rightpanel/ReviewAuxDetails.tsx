@@ -46,6 +46,7 @@ export function ReviewAuxDetails({
                 reportScopedRules={reportScopedRules}
                 policy={policy}
                 writingSettings={writingSettings}
+                curCase={curCase}
               />
             </div>
             </details>

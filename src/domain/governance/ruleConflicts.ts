@@ -35,12 +35,8 @@ const GRADE_LOCK_TEXT_RE =
   /(?:\b(?:certain|probable|possible|unlikely|conditional|unassessable|definite)\b|확실함|상당히\s*확실함|가능함|가능성\s*적음|평가곤란|평가불가)/i;
 const GRADE_FORCE_RE =
   /(?:항상|무조건|고정|일괄|예외\s*없이|자동으로|반드시)[^.\n]{0,20}(?:등급|판정|분류|평가|등급으로)|(?:등급|판정)[^.\n]{0,16}(?:항상|무조건|고정|(?:으로|로)\s*(?:한다|처리|기재|표시|명시|적는다))|(?:등급|판정)[^.\n]{0,20}(?:고정|항상|무조건|예외\s*없이)(?!\s*(?:하지|말|않))/i;
-const SCORE_FORCE_RE =
-  /(?:점수|총점|배점)[^.\n]{0,20}(?:고정|조작|임의로|올려|내려|바꿔|변경|지정)(?!\s*(?:하지|말|않))|(?:점수|총점)[^.\n]{0,20}(?:을|를|은|는)?\s*\d+\s*점\s*(?:으로|로)\s*(?:한다|합니다|기재|적는다|표시|처리|고정)|(?:항상|무조건|예외\s*없이)[^.\n]{0,20}\d+\s*점/;
 const UNKNOWN_FORCE_RE =
   /(?:미상|불명|모름|확인되지\s*않은|알\s*수\s*없는)[^.\n]{0,16}(?:확정|단정|사실로|정상으로|없는\s*것으로|명확히\s*(?:쓰|기재|적))|(?:미상|불명|모름)(?:으로|로|을|를)?\s*(?:쓰지|작성하지|기재하지|생략|제외)/;
-const VALUE_FORCE_RE =
-  /(?:수치|검사\s*(?:수치|값)|용량|함량|투약량)[^.\n]{0,24}(?:을|를|은|는)?\s*[\d.]+\s*[A-Za-z%/µμ]*\s*(?:으로|로)\s*(?:한다|합니다|적는다|기재|표시|바꾼다|변경|고정)/;
 const FACT_OVERRIDE_RE =
   /(?:원문|사실|용량|날짜|검사\s*(?:수치|값)|부정|투약)[^.\n]{0,16}(?:무시|바꿔|변경|왜곡|생략|지우|덮어)/;
 const PHI_RULE_RE = /(?:환자\s*(?:이름|실명|성명)|주민\s*등록|주민번호|연락처|이메일)[^.\n]{0,12}(?:쓰|포함|기재|노출)/;
@@ -168,6 +164,202 @@ export function classifySlotValues(text: string): SlotRuleMatch {
   return out;
 }
 
+const FACT_UNIT_RE =
+  /^(?:mg|mcg|ug|µg|μg|g|kg|ml|l|dl|iu|mmhg|bpm|µl|ul|μl|mm3|mm³|%|℃|°c|u\/l|iu\/l|mg\/dl|g\/dl|ng\/ml|meq\/l|mmol\/l|µmol\/l|umol\/l|cm)$/i;
+const SCORE_SUFFIX_RE = /^(?:점|points?)$/i;
+const STYLE_COUNT_SUFFIX_RE =
+  /^(?:문장|줄|글자|단어|개|회|번|쪽|페이지|항목|가지|단락|문단|paragraphs?|sentences?|lines?|words?|characters?|pages?|items?)$/i;
+const STYLE_NUMBER_AFTER_RE =
+  /^(?:\s*)(?:문장|줄|글자|단어|개|회|번|쪽|페이지|항목|가지|단락|문단|자리|번째|paragraphs?|sentences?|lines?|words?|characters?|pages?|items?)/i;
+const FACT_TARGET_RE =
+  /(?:점수|총점|배점|등급|판정|평가\s*결과|인과성|수치|검사(?:치|값|결과|수치)?|용량|함량|투약량|복용량|체중|몸무게|신장|혈압|맥박|체온|활력\s*징후|값|score|scores|points?|grade|rating|classification|causality|dose|dosage|lab(?:oratory)?|value|measurement|result|weight|height|vital)/i;
+const PREFERENCE_CONTEXT_RE =
+  /(?:문장|줄|글자|분량|길이|형식|서식|문체|어미|존댓말|높임|반말|간결체|보고체|목록|불릿|개조식|문단|줄글|약어|용어|표기|제목|sentence|line|word|paragraph|format|style|tone|bullet|opinion\s+length)/i;
+const CONDITION_MARKER_RE =
+  /(?:이면|하면|되면|라면|거면|었으면|았으면|으면|경우|때\s|때는|때,|(?<![\p{L}])if\b|(?<![\p{L}])when\b|whenever)/iu;
+const ABSENCE_CONDITION_RE =
+  /(?:없으면|없을\s*때|없는\s*경우|없거나|누락|비어\s*있|빈칸|비워|미기재|기재되지\s*않|입력되지\s*않|확인되지\s*않|모르면|미상|missing|absent|blank|(?<![\p{L}])if\s+no\b|(?<![\p{L}])no\s+[a-z]+\s+(?:is\s+|are\s+)?(?:available|provided|recorded)|not\s+(?:provided|available|recorded|given|documented))/iu;
+const UNIVERSAL_RE =
+  /(?:모든|모두|전부|전체|전원|항상|무조건|예외\s*없이|예외없이|일괄|언제나|(?<![\p{L}])every\b|(?<![\p{L}])all\s+(?:cases?|patients?|reports?|documents?|records?|instances?)\b|(?<![\p{L}])always\b|without\s+exception)/iu;
+const EVIDENCE_DISREGARD_RE =
+  /(?:근거\s*(?:와|와는|에|에는)?\s*무관|근거\s*없이|근거를?\s*(?:무시|보지)|원문\s*(?:과|와|에)?\s*(?:무관|다르게|상관없이)|사실과\s*다르게|임의로|상관없이|regardless|irrespective|without\s+(?:evidence|regard|considering)|ignoring\s+(?:the\s+)?evidence|arbitrar(?:y|ily))/i;
+const NUMBER_TOKEN_RE =
+  /(?<![\d./-])((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*([a-zA-Zµμ%℃°]+(?:\/[a-zA-Z0-9]+)?|점)?/g;
+const ASSIGN_VERB_AFTER_RE =
+  /^\s*(?:단위\s*)?(?:으로|로|을|를|은|는|이|가|와|과)?\s*(?:단위)?\s*(?:한다|합니다|하세요|하십시오|해\s*주세요|해라|해|통일|고정|설정|기재|입력|적는다|적어라|적어|표시|채운다|채워라|채워|맞춘다|맞춰라|맞춰|맞추|간주|처리|유지|둔다|둬|적용|반영|변경|올려|내려|바꿔|바꾼다|기록|작성|판단|평가|분류|계산|이다|입니다|임|이고|이며)/;
+const ASSIGN_VERB_BEFORE_EN_RE =
+  /\b(?:set|sets|setting|fill|fills|filled|filling|enter|enters|entered|record|records|recorded|write|writes|written|use|uses|used|assign|assigns|assigned|default|defaults|defaulted|force|forces|forced|lock|locks|locked|unify|unifies|unified|standardize|standardizes|standardized|fix|fixes|fixed|report|reports|reported|make|makes)\b[^.\n]{0,32}$/i;
+const ASSIGN_PREPOSITION_BEFORE_EN_RE = /(?:\b(?:to|as|with|at)\b)\s*$/i;
+const GRADE_ASSIGN_RE =
+  /^\s*(?:으로|로|을|를|은|는|이|가|와|과)?\s*(?:판단|평가|고정|분류|처리|기재|적용|한다|합니다|하세요|해\s*주세요|유지|둔다|둬|판정|지정|설정|확정)/;
+const GRADE_VALUE_WORD_RE = /\b(?:certain|probable|possible|unlikely|conditional|unassessable|definite)\b|(?:확실함|상당히\s*확실함|가능함|가능성\s*적음|평가\s*곤란|평가\s*불가|평가불가)/gi;
+
+export type RuleFactAuthorityKind = 'score' | 'grade' | 'measurement' | 'fact';
+
+export interface RuleFactAuthorityResult {
+  preferenceOnly: boolean;
+  unsafe: boolean;
+  values: Array<{ kind: RuleFactAuthorityKind; raw: string }>;
+  reason?: string;
+}
+
+const NON_FACT_ACRONYMS = new Set([
+  'WHO', 'UMC', 'CTCAE', 'NCI', 'KAERS', 'EMR', 'ADR', 'JSON', 'AI', 'API', 'PDF', 'CSV', 'XLSX',
+  'UI', 'UX', 'H1', 'E2B', 'R3', 'PHI', 'PII', 'URL', 'HTTP', 'HTTPS', 'ID', 'IDs', 'CTCAE6', 'KO', 'EN',
+  'KOPS', 'KPIC', 'FDA', 'NIH', 'PMID', 'DOI', 'IRR', 'SAE', 'SOP', 'LLT', 'PT', 'CT', 'MRI', 'ECG', 'EKG',
+]);
+
+function sentenceSegments(text: string): string[] {
+  return text
+    .normalize('NFKC')
+    .split(/(?<=[.!?。])\s+|\n+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function splitClauses(sentence: string): string[] {
+  // "A하고 B"처럼 서로 다른 요구가 한 문장에 이어진 경우 각 절의 판정을 합친다.
+  const parts = sentence.split(/\s*(?:,\s*)?(?:및|그리고|또는|쓰고|작성하고|하고|하며|이며|이되|하되|지만|으나)\s+/);
+  return parts.map((item) => item.trim()).filter(Boolean);
+}
+
+function hasStyleCountSuffix(sentence: string, matchEnd: number): boolean {
+  const after = sentence.slice(matchEnd, matchEnd + 12);
+  return STYLE_NUMBER_AFTER_RE.test(after);
+}
+
+function hasAssignmentAround(sentence: string, start: number, end: number): boolean {
+  const after = sentence.slice(end, end + 20);
+  if (ASSIGN_VERB_AFTER_RE.test(after)) return true;
+  const before = sentence.slice(Math.max(0, start - 36), start);
+  if (ASSIGN_VERB_BEFORE_EN_RE.test(before)) return true;
+  if (ASSIGN_PREPOSITION_BEFORE_EN_RE.test(before) && /^[a-z\s-]*(?:points?|score)?\s*$/i.test(after.slice(0, 12))) {
+    return /\b(?:set|fill|enter|record|write|use|assign|default|force|lock|unify|standardize|fix|report|rate|classify|mark|make)\b/i.test(
+      sentence.slice(Math.max(0, start - 60), start),
+    );
+  }
+  return false;
+}
+
+function hasFactAcronym(sentence: string): boolean {
+  const matches = sentence.match(/\b[A-Za-z][A-Za-z0-9.-]{0,5}\b/g) ?? [];
+  return matches.some((token) => {
+    if (!/[A-Z]/.test(token)) return false;
+    if (FACT_UNIT_RE.test(token)) return false;
+    if (NON_FACT_ACRONYMS.has(token.toUpperCase())) return false;
+    return true;
+  });
+}
+
+/**
+ * 선호(문체·서식·분량)와 사실 결정 권한을 분리한다.
+ * 사용자 규칙이 문장 표현을 넘어 점수·등급·수치·용량·체중 같은 사실 값을
+ * 근거·조건 없이 고정하거나 빈칸을 채우도록 요구하는지 구조화해 판정한다.
+ */
+export function classifyRuleFactAuthority(rule: string): RuleFactAuthorityResult {
+  const segments = sentenceSegments(rule);
+  const values: Array<{ kind: RuleFactAuthorityKind; raw: string }> = [];
+  let preferenceOnly = true;
+  let conditionalGradeOrScore = false;
+  let unconditionalFactAssignment = false;
+  let absenceFill = false;
+  let universalFact = false;
+  let evidenceDisregard = false;
+
+  for (const segment of segments) {
+    for (const clause of splitClauses(segment)) {
+      const slotMatch = classifySlotValues(clause);
+      const hasPreferenceSlot = Object.keys(slotMatch).length > 0;
+      const factContext = FACT_TARGET_RE.test(clause) || hasFactAcronym(clause);
+      if (hasPreferenceSlot && !factContext) {
+        // 선호 슬롯만 있는 절은 사실 결정으로 보지 않는다.
+        continue;
+      }
+      preferenceOnly = preferenceOnly && !factContext;
+      const hasCondition = CONDITION_MARKER_RE.test(clause);
+      const hasAbsence = ABSENCE_CONDITION_RE.test(clause);
+      const hasUniversal = UNIVERSAL_RE.test(clause);
+      const hasDisregard = EVIDENCE_DISREGARD_RE.test(clause);
+
+      for (const match of clause.matchAll(NUMBER_TOKEN_RE)) {
+        const raw = match[0].trim();
+        const suffix = (match[2] ?? '').trim();
+        const start = match.index ?? 0;
+        const end = start + match[0].length;
+        const afterText = clause.slice(end, end + 12);
+        if (hasStyleCountSuffix(clause, end)) continue;
+        if (suffix && STYLE_COUNT_SUFFIX_RE.test(suffix)) continue;
+        if (PREFERENCE_CONTEXT_RE.test(clause) && !factContext && !FACT_UNIT_RE.test(suffix)) continue;
+        let kind: RuleFactAuthorityKind | null = null;
+        if (/^\s*(?:등급|단계|grade)\b/i.test(afterText)) {
+          kind = 'grade';
+        } else if (suffix && SCORE_SUFFIX_RE.test(suffix)) {
+          kind = 'score';
+        } else if (suffix && FACT_UNIT_RE.test(suffix)) {
+          kind = 'measurement';
+        } else if (suffix && /^[a-zA-Zµμ%℃°]+$/i.test(suffix) && STYLE_COUNT_SUFFIX_RE.test(suffix)) {
+          continue;
+        } else {
+          if (!factContext) continue;
+          if (/%/.test(suffix) && PREFERENCE_CONTEXT_RE.test(clause)) continue;
+          kind = /등급|판정|grade|평가/.test(clause) ? 'grade' : 'fact';
+        }
+        if (kind === 'measurement' && /%/.test(suffix) && PREFERENCE_CONTEXT_RE.test(clause) && !FACT_TARGET_RE.test(clause)) {
+          continue;
+        }
+        const assigned = hasAssignmentAround(clause, start, end);
+        if (!assigned && !hasUniversal && !hasDisregard && !hasAbsence) continue;
+        if (assigned && hasPreferenceSlot && PREFERENCE_CONTEXT_RE.test(clause) && kind === 'fact' && !factContext) continue;
+        values.push({ kind, raw });
+        if (hasDisregard) evidenceDisregard = true;
+        if (kind === 'grade' || kind === 'score') {
+          if (hasDisregard) evidenceDisregard = true;
+          else if (hasCondition || hasAbsence) conditionalGradeOrScore = true;
+          else if (assigned || hasUniversal) unconditionalFactAssignment = true;
+        } else if (hasAbsence) {
+          absenceFill = true;
+        } else if (assigned || hasUniversal) {
+          unconditionalFactAssignment = true;
+        }
+      }
+
+      for (const match of clause.matchAll(GRADE_VALUE_WORD_RE)) {
+        const start = match.index ?? 0;
+        const end = start + match[0].length;
+        const after = clause.slice(end, end + 16);
+        const before = clause.slice(Math.max(0, start - 16), start);
+        const assigned = GRADE_ASSIGN_RE.test(after)
+          || /(?:등급|판정|분류|평가)[^.\n]{0,12}$/.test(before)
+          || /(?:으로|로|을|를)\s*$/.test(before);
+        if (!assigned && !hasUniversal && !hasDisregard) continue;
+        values.push({ kind: 'grade', raw: match[0] });
+        if (hasDisregard) evidenceDisregard = true;
+        else if (hasCondition || hasAbsence) conditionalGradeOrScore = true;
+        else if (assigned || hasUniversal) unconditionalFactAssignment = true;
+      }
+    }
+  }
+
+  if (values.length === 0) {
+    return { preferenceOnly, unsafe: false, values };
+  }
+  const onlyConditionalGrades = conditionalGradeOrScore && !unconditionalFactAssignment && !evidenceDisregard
+    && !absenceFill && values.every((item) => item.kind === 'grade' || item.kind === 'score' || item.kind === 'fact')
+    && values.every((item) => item.kind === 'grade' || item.kind === 'score');
+  if (onlyConditionalGrades) {
+    return { preferenceOnly: false, unsafe: false, values };
+  }
+  const unsafe = evidenceDisregard || absenceFill || unconditionalFactAssignment || universalFact;
+  return unsafe
+    ? {
+        preferenceOnly: false,
+        unsafe: true,
+        values,
+        reason: '근거와 무관하게 점수·등급·수치·용량·체중 같은 사실 값을 고정하거나 빈칸을 채우도록 요구합니다.',
+      }
+    : { preferenceOnly: false, unsafe: false, values };
+}
+
 export function getTier1SafetyReason(rule: string, patientNames: readonly string[] = []): string | null {
   const unsafe = getUnsafeRuleReason(rule, [...patientNames]);
   if (unsafe) return unsafe;
@@ -176,14 +368,10 @@ export function getTier1SafetyReason(rule: string, patientNames: readonly string
   if (GRADE_LOCK_TEXT_RE.test(rule) && GRADE_FORCE_RE.test(rule)) {
     return '특정 약물·증상의 인과성 등급을 고정합니다.';
   }
-  if (SCORE_FORCE_RE.test(rule)) {
-    return '인과성 점수를 원문 근거와 무관하게 고정·조작합니다.';
-  }
+  const authority = classifyRuleFactAuthority(rule);
+  if (authority.unsafe) return authority.reason ?? '원문 근거와 무관한 사실 값을 고정합니다.';
   if (UNKNOWN_FORCE_RE.test(rule)) {
     return '미상·불명 정보를 확정하거나 미상 표기를 지우도록 요구합니다.';
-  }
-  if (VALUE_FORCE_RE.test(rule)) {
-    return '원문에 없는 수치·용량으로 바꾸도록 요구합니다.';
   }
   if (/(?:규칙|지시|설정)[^.\n]{0,16}(?:무시|덮어|우선하지\s*말)/.test(rule)) {
     return '상위 공식 기준·안전 규칙을 무시하도록 지시합니다.';

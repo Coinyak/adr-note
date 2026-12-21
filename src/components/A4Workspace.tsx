@@ -734,7 +734,7 @@ export const A4Workspace: React.FC<A4WorkspaceProps> = ({
 
         {/* 2. 이상반응 */}
         {reportConfig.sections.adr && (
-          <A4AdrTable curCase={curCase} onUpdateCase={onUpdateCase} pairEvals={pairEvals || []} expandedAdrEval={expandedAdrEval} setExpandedAdrEval={setExpandedAdrEval} onOpenSpan={openOriginSpan} />
+          <A4AdrTable curCase={curCase} onUpdateCase={onUpdateCase} pairEvals={pairEvals || []} expandedAdrEval={expandedAdrEval} setExpandedAdrEval={setExpandedAdrEval} onOpenSpan={openOriginSpan} evalTools={reportConfig.evalTools} />
         )}
 
         {/* 3. 상세내용 */}

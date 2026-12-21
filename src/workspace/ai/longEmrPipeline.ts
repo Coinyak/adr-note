@@ -123,6 +123,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     caseRules: input.caseRules,
     policy: input.policy,
     writingSettings: input.writingSettings,
+    requestScope: 'review',
   });
   let mapCalls = 0;
   let extractCalls = 0;

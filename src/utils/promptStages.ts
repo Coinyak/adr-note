@@ -187,6 +187,7 @@ export function buildStepCPrompt(params: {
     caseRules: params.caseRules,
     policy: params.policy,
     writingSettings: params.writingSettings,
+    requestScope: 'review',
   });
   const skipOpinionParts = Boolean(
     compiled.slots.find((slot) => slot.slot === 'opinionSections')?.overridden
