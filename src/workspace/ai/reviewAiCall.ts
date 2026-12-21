@@ -447,6 +447,7 @@ async function decomposedReviewCall(
       reviewInstruction: opts.userPrompt,
       skipLiterature: opts.skipLiterature,
       evidence: opts.evidence,
+      userRefs: opts.userRefs,
       fetchEvidence,
       evaluateRules: async (rows) => (await evaluateRowsForReview(opts, rows)).ruleEval,
       callAi,
@@ -499,7 +500,14 @@ async function decomposedReviewCall(
  * 초장문 EMR은 청크 Map → Step A/B/C → V1~V6 분해 파이프라인을 실제 리뷰에 연결한다.
  * 분해 경로는 한 번의 PHI 승인 세션을 모든 단계와 폴백에서 재사용한다.
  */
-export async function callReviewAi(opts: ReviewAiCallOptions): Promise<ReviewAiCallResult> {
+export async function callReviewAi(requestOpts: ReviewAiCallOptions): Promise<ReviewAiCallResult> {
+  // 요청 시점 사본을 고정해 단문·분해·분해 실패 대체 경로가 같은 참고자료·문헌·규칙을 쓰게 한다.
+  const opts: ReviewAiCallOptions = {
+    ...requestOpts,
+    caseRules: [...requestOpts.caseRules],
+    userRefs: requestOpts.userRefs.map((item) => ({ ...item })),
+    evidence: [...requestOpts.evidence],
+  };
   if (choosePipelineMode(opts.working.rawEmr) === 'decomposed') {
     let session: PreparedChatSession | null = null;
     if (opts.prepareChatSession) {

@@ -128,7 +128,7 @@ describe('간결한 검증 요약 카드와 규칙 우선순위 연결', () => {
         />
       </>,
     );
-    const section = screen.getByRole('region', { name: '사용자 규칙 적용 결과' });
+    const section = screen.getByRole('region', { name: '사용자 규칙 적용 계획' });
     expect(section).toHaveTextContent('이번 보고서 규칙');
     expect(section).toHaveTextContent('쓰기 설정');
     expect(section).toHaveTextContent('합성 임시 규칙');

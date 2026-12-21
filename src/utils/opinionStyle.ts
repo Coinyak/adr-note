@@ -6,6 +6,7 @@ import {
 } from './clinicalInvariants';
 import { deriveClinicalFacts } from '../domain/evalChecklist';
 import { compileRules } from '../domain/governance/ruleCompiler';
+import { extractProtectedFactTokens, maskProtectedText } from './protectedText';
 
 export interface OpinionMetrics {
   chars: number;
@@ -245,7 +246,8 @@ export function applyDeterministicOpinionStyle(
   if (!rule) return { text: trimmed, changed: false, needsAi: false };
 
   const constraints = parseStyleRuleConstraints(rule);
-  let next = trimmed;
+  const { masked, restore } = maskProtectedText(trimmed);
+  let next = masked;
 
   if (constraints.noBullets) {
     next = next.replace(/^\s*(?:[-•*]|\d+\.)\s+/gm, '');
@@ -261,6 +263,7 @@ export function applyDeterministicOpinionStyle(
   if (constraints.endingSuffix) {
     next = replaceFinalEnding(next, constraints.endingSuffix);
   }
+  next = restore(next);
 
   const metrics = countOpinionMetrics(next);
   const needsCompression =
@@ -415,6 +418,37 @@ export function validateStyleOnlyRewrite(params: {
     for (const cat of UNCERTAINTY_CATEGORIES) {
       if (cat.re.test(before) && !cat.re.test(after)) {
         violations.push(`기존의 불확실성 표현(${cat.label})이 삭제되었습니다.`);
+      }
+    }
+    // 문체만 바꿀 때 수치·단위·날짜·인용문은 그대로 남아야 한다.
+    const beforeFacts = extractProtectedFactTokens(before);
+    const afterCompact = after.replace(/\s+/g, '');
+    for (const measure of beforeFacts.measures) {
+      if (!afterCompact.includes(measure)) {
+        violations.push(`기존 수치·단위 표현(${measure})이 변경되었습니다.`);
+      }
+    }
+    for (const date of beforeFacts.dates) {
+      if (!afterCompact.includes(date)) {
+        violations.push(`기존 날짜 표현(${date})이 변경되었습니다.`);
+      }
+    }
+    const afterSpaces = after.replace(/\s+/g, ' ');
+    for (const quote of beforeFacts.quotes) {
+      if (!afterSpaces.includes(quote)) {
+        violations.push(`기존 인용문("${quote.slice(0, 24)}${quote.length > 24 ? '…' : ''}")이 변경되었습니다.`);
+      }
+    }
+    // 원문에 있던 약물명은 문체 변환 뒤에도 유지되어야 한다.
+    const drugs = [
+      ...(params.beforeCase.suspectRows || []).map((row) => row.drug),
+      ...(params.beforeCase.concomRows || []).map((row) => row.drug),
+    ]
+      .map((drug) => drug.split(/[(\s+/,]/)[0].trim())
+      .filter((drug) => drug.length >= 2);
+    for (const drug of Array.from(new Set(drugs))) {
+      if (before.toLowerCase().includes(drug.toLowerCase()) && !after.toLowerCase().includes(drug.toLowerCase())) {
+        violations.push(`의약품명(${drug})이 누락되었습니다.`);
       }
     }
   }

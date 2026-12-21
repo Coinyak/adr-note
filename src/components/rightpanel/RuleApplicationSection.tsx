@@ -1,5 +1,5 @@
 import type { PolicyMode, ReportConfig, WritingSettings } from '../../types/adr';
-import { analyzeRuleApplicationPlan, RULE_SCOPE_LABELS } from '../../utils/ruleApplication';
+import { analyzeRuleApplicationPlan, notAppliedCategoryLabel, RULE_SCOPE_LABELS } from '../../utils/ruleApplication';
 
 export function RuleApplicationSection({
   reportConfig,
@@ -19,39 +19,48 @@ export function RuleApplicationSection({
     policy,
     writingSettings,
   });
+  // 규칙 개수나 배열 위치가 아니라 실제 적용·제외 항목으로 사용자 규칙 존재를 판단한다.
+  const hasUserRules = rulePlan.applied.some((item) => item.source !== 'system')
+    || rulePlan.notApplied.length > 0;
   return (
-              <section className="card rule-application-card phase4-review-card" role="region" aria-label="사용자 규칙 적용 결과">
-                <div className="card-head">
-                  <div className="card-title"><span className="dot-ind green" />규칙 적용 결과</div>
-                  <span className="rule-badge-pill">적용 {rulePlan.applied.length} · 미적용 {rulePlan.notApplied.length}</span>
-                </div>
-                <p className="rule-priority-line">
-                  {rulePlan.priority.map((scope) => RULE_SCOPE_LABELS[scope]).join(' > ')}
-                </p>
-                <details className="rule-status-details" open={rulePlan.conflicts.length > 0}>
-                  <summary>적용한 규칙</summary>
-                  <ul>
-                    {rulePlan.applied.map((item) => <li key={item.id}><span>{RULE_SCOPE_LABELS[item.scope]}</span>{item.text}</li>)}
-                  </ul>
-                </details>
-                {rulePlan.applied.length === 2 && (
-                  <p className="rule-priority-line">현재 별도 사용자 규칙은 없고 임상 사실·안전성 기준만 적용 중입니다.</p>
-                )}
-                {rulePlan.notApplied.length > 0 && (
-                  <details className="rule-status-details">
-                    <summary>적용하지 못한 규칙</summary>
-                    <ul>
-                      {rulePlan.notApplied.map((item) => (
-                        <li key={item.id}><span>{RULE_SCOPE_LABELS[item.scope]}</span>{item.text}<em>{item.reason}</em></li>
-                      ))}
-                    </ul>
-                  </details>
-                )}
-                {rulePlan.conflicts.length > 0 && (
-                  <div role="status" className="rule-conflict-note">
-                    충돌 {rulePlan.conflicts.length}건 · {rulePlan.conflicts[0].reason}
-                  </div>
-                )}
-              </section>
+    <section className="card rule-application-card phase4-review-card" role="region" aria-label="사용자 규칙 적용 계획">
+      <div className="card-head">
+        <div className="card-title"><span className="dot-ind green" />다음 요청에 전달할 규칙</div>
+        <span className="rule-badge-pill">전달 {rulePlan.applied.length} · 제외 {rulePlan.notApplied.length}</span>
+      </div>
+      <p className="rule-priority-line">
+        {rulePlan.priority.map((scope) => RULE_SCOPE_LABELS[scope]).join(' > ')}
+      </p>
+      <p className="rule-priority-line">
+        현재 설정 기준으로 다음 요청에 전달할 계획입니다. 전달된 규칙을 모델이 최종 결과에서 지켰는지는 자동으로 판정하지 않습니다(확인 불가).
+      </p>
+      <details className="rule-status-details" open={rulePlan.notApplied.length > 0 || rulePlan.conflicts.length > 0}>
+        <summary>요청에 전달할 규칙</summary>
+        <ul>
+          {rulePlan.applied.map((item) => <li key={item.id}><span>{RULE_SCOPE_LABELS[item.scope]}</span>{item.text}</li>)}
+        </ul>
+      </details>
+      {!hasUserRules && (
+        <p className="rule-priority-line">현재 별도 사용자 규칙은 없고 임상 사실·안전성 기준만 전달합니다.</p>
+      )}
+      {rulePlan.notApplied.length > 0 && (
+        <details className="rule-status-details" open>
+          <summary>요청에 전달하지 않는 규칙과 사유</summary>
+          <ul>
+            {rulePlan.notApplied.map((item) => (
+              <li key={item.id}>
+                <span>{RULE_SCOPE_LABELS[item.scope]}</span>{item.text}
+                <em>{notAppliedCategoryLabel(item)} · {item.reason}</em>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {rulePlan.conflicts.length > 0 && (
+        <div role="status" className="rule-conflict-note">
+          충돌 {rulePlan.conflicts.length}건 · {rulePlan.conflicts[0].reason}
+        </div>
+      )}
+    </section>
   );
 }

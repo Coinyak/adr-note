@@ -205,7 +205,11 @@ describe('KAERS constants & rule engine', () => {
     };
     const out1 = rebuildCaseTexts({ ...sampleCase }, cfg, true);
     expect(out1.opinion).not.toContain('WHO-UMC');
-    expect(out1.opinion).not.toMatch(/[A-Za-z]{2,}/);
+    // 의약품명·고유명사는 영문 제외 설정에서도 보존하고, 일반 영문 약어만 한글로 바꾼다.
+    expect(out1.opinion).toContain('Daratumumab');
+    expect(out1.opinion).toContain('Bortezomib');
+    expect(out1.opinion).not.toContain('IRR');
+    expect(out1.opinion).not.toContain('CTCAE');
     expect(out1.opinion).not.toContain('약학정보원(약학정보원)');
     expect(out1.opinion).toContain('타당합니다.');
 

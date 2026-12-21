@@ -81,6 +81,7 @@ export async function prepare(page: Page) {
         }
         const longTextRule = /adr-rule-extraction|긴 글/.test(params.systemPrompt || '');
         window.__browserTestCalls = [...(window.__browserTestCalls || []), longTextRule ? 'rule-extract' : window.__browserTestWriting ? 'writing' : params.proofread ? 'proofread' : 'review'];
+        window.__browserTestPrompts = [...(window.__browserTestPrompts || []), params.systemPrompt || ''];
         if (longTextRule) {
           const ruleReply = '\`\`\`adr-rule-extraction\\n' + JSON.stringify({
             criteria: [

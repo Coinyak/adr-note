@@ -140,7 +140,7 @@ describe('사용자 규칙 건전성 — Consistent / Live / Meetable', () => {
         }}
       />,
     );
-    const section = screen.getByRole('region', { name: '사용자 규칙 적용 결과' });
+    const section = screen.getByRole('region', { name: '사용자 규칙 적용 계획' });
     expect(section).toHaveTextContent('충돌 1건');
     expect(section).toHaveTextContent('검토의견은 간결체로 쓴다.');
     expect(within(section).queryAllByRole('button')).toHaveLength(0);

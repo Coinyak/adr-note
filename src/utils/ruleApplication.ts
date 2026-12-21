@@ -2,9 +2,11 @@ import type { PolicyMode, ReportConfig, WritingSettings } from '../types/adr';
 import {
   GOVERNANCE_PRIORITY,
   GOVERNANCE_SCOPE_LABELS,
+  NOT_APPLIED_CATEGORY_LABELS,
   type CompiledSlot,
   type GovernanceConflictAxis,
   type GovernanceScope,
+  type NotAppliedRuleCategory,
   type ShadowedCompiledRule,
   type UnmeetableRuleCombination,
 } from '../types/governance';
@@ -14,6 +16,8 @@ export const RULE_PRECEDENCE = GOVERNANCE_PRIORITY;
 export type RuleApplicationScope = GovernanceScope;
 /** User-facing names; internal enum values stay in stored data and prompts. */
 export const RULE_SCOPE_LABELS: Record<GovernanceScope, string> = GOVERNANCE_SCOPE_LABELS;
+export { NOT_APPLIED_CATEGORY_LABELS };
+export type { NotAppliedRuleCategory };
 
 export interface AppliedRuleStatus {
   id: string;
@@ -28,6 +32,11 @@ export interface NotAppliedRuleStatus {
   text: string;
   scope: GovernanceScope;
   reason: string;
+  category?: NotAppliedRuleCategory;
+}
+
+export function notAppliedCategoryLabel(item: NotAppliedRuleStatus): string {
+  return (item.category ? NOT_APPLIED_CATEGORY_LABELS[item.category] : '') || '제외';
 }
 
 export interface RuleConflictStatus {

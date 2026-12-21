@@ -22,7 +22,8 @@ export const EXTRACTION_SCOPE_TEXT: Record<string, string> = {
   comprehensive_raw: '원문 포괄 보존',
 };
 export const SLOT_ORDER: readonly GovernanceSlot[] = [
-  'structure',
+  'detailStructure',
+  'opinionStructure',
   'toneEnding',
   'length',
   'toolMention',
@@ -35,13 +36,14 @@ export function defaultSlots(input: RuleCompilerInput): Record<GovernanceSlot, s
   const { reportConfig, writingSettings } = input;
   const format = writingSettings?.format ?? 'timeline';
   const detailStyle = reportConfig.detailStyle;
-  const structure = format === 'prose' || (detailStyle === 'prose' && format !== 'emr_extract' && format !== 'custom')
+  const detailStructure = format === 'prose' || (detailStyle === 'prose' && format !== 'emr_extract' && format !== 'custom')
     ? '자연스러운 한국어 서술형 줄글 문단'
     : format === 'emr_extract'
       ? 'EMR 발췌·정리 형식'
       : format === 'custom'
         ? '사용자 지정 서식'
         : '시각·날짜가 드러나는 시간순 임상 경과 정리(핵심 경과 요약 + 투약·이상반응 타임라인)';
+  const opinionStructure = '검토의견은 문단형 줄글 서술문으로 작성하고 개조식 목록 나열을 지양한다.';
   const ending = writingSettings?.toneEnding ?? reportConfig.ending;
   const toneEnding = ending === 'polite'
     ? '검토의견 문체는 자연스럽고 정중한 임상 서술문(예: ~보입니다, ~판단됩니다, ~권고합니다)으로 통일한다.'
@@ -52,12 +54,6 @@ export function defaultSlots(input: RuleCompilerInput): Record<GovernanceSlot, s
       ? '입력에서 확인된 경과와 세부 사실을 충실하게 정리합니다.'
       : '중복을 줄이고 확인된 사실을 읽기 쉽게 정리합니다.';
   const evalSettings = resolveEvaluationPromptSettings(reportConfig);
-  const enabledParts = OPINION_PART_DEFS
-    .filter(([key]) => evalSettings.opinionParts[key])
-    .map(([, label]) => label);
-  const opinionSections = enabledParts.length > 0
-    ? `검토의견 구성: ${enabledParts.join(', ')} 항목을 포함하고 비활성 항목은 서술하지 않는다.`
-    : '검토의견에 별도 구성 항목을 강제하지 않는다.';
   const activeToolNames = [
     evalSettings.evalTools.who ? 'WHO-UMC' : '',
     evalSettings.evalTools.kor ? '한국형' : '',
@@ -65,14 +61,16 @@ export function defaultSlots(input: RuleCompilerInput): Record<GovernanceSlot, s
     evalSettings.evalTools.ctcae ? 'CTCAE' : '',
   ].filter(Boolean);
   return {
-    structure,
+    detailStructure,
+    opinionStructure,
     toneEnding,
     length,
     // 활성 평가 도구가 있으면 약어 생략 폴백 대신 도구 이름을 자연스럽게 연결한다.
     toolMention: activeToolNames.length > 0
       ? `평가 도구 이름(${activeToolNames.join('·')})을 필요한 곳에 자연스럽게 연결한다. JSON의 causality.who 형식은 유지한다.`
       : '판정 도구 약어 없이 등급과 근거를 자연스럽게 연결한다. JSON의 causality.who 형식은 유지한다.',
-    opinionSections,
+    // 상세 구성은 buildEvaluationPromptBlock이 한 번만 출력한다. 슬롯은 사용자 지정 여부만 표시한다.
+    opinionSections: '검토의견 구성은 현재 평가 도구·검토의견 구성 설정을 따른다.',
     extractionScope: `추출 범위: ${EXTRACTION_SCOPE_TEXT[writingSettings?.extractionScope ?? 'balanced']}`,
     languageStyle: writingSettings?.languageStyle === 'concise_report'
       ? '한국어 보고체로 핵심 위주로 서술한다.'

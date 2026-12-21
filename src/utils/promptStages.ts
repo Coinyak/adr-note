@@ -1,4 +1,4 @@
-import type { LiteratureItem, PolicyMode, ReportConfig, WritingSettings } from '../types/adr';
+import type { LiteratureItem, PolicyMode, ReportConfig, UserRefItem, WritingSettings } from '../types/adr';
 import type { EmrSpan, EmrSpanAnnotation, EmrSpanEvidenceRef } from '../types/emrIndex';
 import type { ComparisonCard, VerificationViolation } from '../domain/verification/types';
 import { compileRules, buildEvaluationPromptBlock } from '../domain/governance/ruleCompiler';
@@ -179,6 +179,8 @@ export function buildStepCPrompt(params: {
   opinionPartsOverride?: string;
   reviewInstruction?: string;
   detailDistill?: boolean;
+  /** 요청 시점에 선택된 사용자 참고자료 사본. 단문·분해·대체 경로가 같은 값을 쓴다. */
+  userRefs?: readonly UserRefItem[];
 }): string {
   const compiled = compileRules({
     reportConfig: params.reportConfig,
@@ -190,6 +192,10 @@ export function buildStepCPrompt(params: {
     compiled.slots.find((slot) => slot.slot === 'opinionSections')?.overridden
     || params.opinionPartsOverride,
   );
+  const refs = (params.userRefs ?? [])
+    .filter((item) => item.summary.trim())
+    .map((item) => `- [${item.role}] ${item.name}: ${item.summary}`)
+    .join('\n');
   return [
     '당신은 ADR 보고서 검토의견 합성기다. 아래 검증된 자료만으로 검토의견을 작성한다.',
     `[검증된 표]\n${JSON.stringify(params.rows)}`,
@@ -203,6 +209,7 @@ export function buildStepCPrompt(params: {
     buildEvaluationPromptBlock(params.reportConfig, { skipOpinionParts }),
     params.opinionPartsOverride ? `[검토의견 구성 사용자 지정]\n${params.opinionPartsOverride}` : '',
     params.reviewInstruction?.trim() ? `[사용자 리뷰 지시]\n${params.reviewInstruction.trim()}` : '',
+    refs ? `[참고자료]\n${refs}` : '',
     params.detailDistill ? DETAIL_H1_RULES : '',
     '[작성 규칙]',
     '- 원문 전체를 다시 받지 않고 제공된 검증 표·공식 문헌·스팬 근거만 사용한다.',

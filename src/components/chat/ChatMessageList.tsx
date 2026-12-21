@@ -182,7 +182,7 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
                 )}
                 {m.sender === 'ai' && m.contextSnapshot && (
                   <details className="msg-context-snapshot">
-                    <summary>적용한 규칙·맥락 보기</summary>
+                    <summary>요청에 전달한 규칙·맥락 보기</summary>
                     {onCopyText && (
                       <button
                         type="button"

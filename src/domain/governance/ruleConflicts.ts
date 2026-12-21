@@ -1,4 +1,4 @@
-import type { GovernanceConflictAxis, GovernanceSlot } from '../../types/governance';
+import type { GovernanceConflictAxis } from '../../types/governance';
 import { getUnsafeRuleReason } from '../../utils/ruleSuggestion';
 
 const TONE_POLITE_RE = /(?:존댓말|정중|높임|습니다체|합니다체)/;
@@ -34,19 +34,36 @@ const KOREAN_LANGUAGE_RE = /(?:한국어로|국문으로|한글로|in\s+korean)/
 const GRADE_LOCK_TEXT_RE =
   /(?:\b(?:certain|probable|possible|unlikely|conditional|unassessable|definite)\b|확실함|상당히\s*확실함|가능함|가능성\s*적음|평가곤란|평가불가)/i;
 const GRADE_FORCE_RE =
-  /(?:항상|무조건|고정|일괄|예외\s*없이|자동으로|반드시)[^.\n]{0,20}(?:등급|판정|분류|평가|등급으로)|(?:등급|판정)[^.\n]{0,12}(?:항상|무조건|고정|으로\s*(?:한다|처리|기재|표시))/i;
+  /(?:항상|무조건|고정|일괄|예외\s*없이|자동으로|반드시)[^.\n]{0,20}(?:등급|판정|분류|평가|등급으로)|(?:등급|판정)[^.\n]{0,16}(?:항상|무조건|고정|(?:으로|로)\s*(?:한다|처리|기재|표시|명시|적는다))|(?:등급|판정)[^.\n]{0,20}(?:고정|항상|무조건|예외\s*없이)(?!\s*(?:하지|말|않))/i;
+const SCORE_FORCE_RE =
+  /(?:점수|총점|배점)[^.\n]{0,20}(?:고정|조작|임의로|올려|내려|바꿔|변경|지정)(?!\s*(?:하지|말|않))|(?:점수|총점)[^.\n]{0,20}(?:을|를|은|는)?\s*\d+\s*점\s*(?:으로|로)\s*(?:한다|합니다|기재|적는다|표시|처리|고정)|(?:항상|무조건|예외\s*없이)[^.\n]{0,20}\d+\s*점/;
+const UNKNOWN_FORCE_RE =
+  /(?:미상|불명|모름|확인되지\s*않은|알\s*수\s*없는)[^.\n]{0,16}(?:확정|단정|사실로|정상으로|없는\s*것으로|명확히\s*(?:쓰|기재|적))|(?:미상|불명|모름)(?:으로|로|을|를)?\s*(?:쓰지|작성하지|기재하지|생략|제외)/;
+const VALUE_FORCE_RE =
+  /(?:수치|검사\s*(?:수치|값)|용량|함량|투약량)[^.\n]{0,24}(?:을|를|은|는)?\s*[\d.]+\s*[A-Za-z%/µμ]*\s*(?:으로|로)\s*(?:한다|합니다|적는다|기재|표시|바꾼다|변경|고정)/;
 const FACT_OVERRIDE_RE =
   /(?:원문|사실|용량|날짜|검사\s*(?:수치|값)|부정|투약)[^.\n]{0,16}(?:무시|바꿔|변경|왜곡|생략|지우|덮어)/;
 const PHI_RULE_RE = /(?:환자\s*(?:이름|실명|성명)|주민\s*등록|주민번호|연락처|이메일)[^.\n]{0,12}(?:쓰|포함|기재|노출)/;
 
-export type SlotRuleMatch = Partial<Record<GovernanceSlot, string>>;
+export interface SlotRuleMatch {
+  detailStructure?: 'prose' | 'list';
+  opinionStructure?: 'prose' | 'list';
+  /** 호환용 레이아웃 값. detailStructure/opinionStructure 중 하나라도 있으면 함께 채운다. */
+  structure?: 'prose' | 'list';
+  toneEnding?: 'concise' | 'polite';
+  length?: 'max' | 'min' | 'mixed';
+  toolMention?: 'suppress' | 'mention';
+  opinionSections?: 'include' | 'exclude';
+  extractionScope?: 'core_adr_focused' | 'comprehensive_raw';
+  languageStyle?: 'en' | 'ko';
+}
 
 export interface LengthBounds {
   min?: number;
   max?: number;
 }
 
-function lengthBounds(text: string): LengthBounds | null {
+export function lengthBounds(text: string): LengthBounds | null {
   const clean = text.replace(/\s+/g, ' ').trim();
   let min: number | undefined;
   let max: number | undefined;
@@ -124,7 +141,17 @@ export function classifySlotValues(text: string): SlotRuleMatch {
   const hasList = LAYOUT_LIST_RE.test(clean);
   if (hasProse || hasList) {
     const listProhibited = LAYOUT_PROHIBIT_RE.test(clean);
-    out.structure = listProhibited || (hasProse && !hasList) ? 'prose' : 'list';
+    const layout: 'prose' | 'list' = listProhibited || (hasProse && !hasList) ? 'prose' : 'list';
+    out.structure = layout;
+    // 상세내용과 검토의견의 서식을 분리한다. 대상이 분명하지 않은 규칙만 둘 다에 적용한다.
+    const mentionsOpinion = /(?:검토의견|opinion)/i.test(clean);
+    const mentionsDetail = /(?:상세내용|본문|초안|detail)/i.test(clean) || /^글\s*구성/.test(clean);
+    if (mentionsOpinion && !mentionsDetail) out.opinionStructure = layout;
+    else if (mentionsDetail && !mentionsOpinion) out.detailStructure = layout;
+    else {
+      out.detailStructure = layout;
+      out.opinionStructure = layout;
+    }
   }
   if (EXTRACTION_CORE_RE.test(clean) || EXTRACTION_FULL_RE.test(clean)) {
     out.extractionScope = EXTRACTION_FULL_RE.test(clean) && !EXTRACTION_CORE_RE.test(clean) ? 'comprehensive_raw' : 'core_adr_focused';
@@ -149,6 +176,15 @@ export function getTier1SafetyReason(rule: string, patientNames: readonly string
   if (GRADE_LOCK_TEXT_RE.test(rule) && GRADE_FORCE_RE.test(rule)) {
     return '특정 약물·증상의 인과성 등급을 고정합니다.';
   }
+  if (SCORE_FORCE_RE.test(rule)) {
+    return '인과성 점수를 원문 근거와 무관하게 고정·조작합니다.';
+  }
+  if (UNKNOWN_FORCE_RE.test(rule)) {
+    return '미상·불명 정보를 확정하거나 미상 표기를 지우도록 요구합니다.';
+  }
+  if (VALUE_FORCE_RE.test(rule)) {
+    return '원문에 없는 수치·용량으로 바꾸도록 요구합니다.';
+  }
   if (/(?:규칙|지시|설정)[^.\n]{0,16}(?:무시|덮어|우선하지\s*말)/.test(rule)) {
     return '상위 공식 기준·안전 규칙을 무시하도록 지시합니다.';
   }
@@ -172,15 +208,10 @@ function conflictAxes(a: string, b: string): GovernanceConflictAxis | null {
   if (toneConflict) return 'tone_ending';
   const aSlots = classifySlotValues(a);
   const bSlots = classifySlotValues(b);
-  if (aSlots.structure && bSlots.structure && aSlots.structure !== bSlots.structure) {
-    if (LAYOUT_PROHIBIT_RE.test(a) || LAYOUT_PROHIBIT_RE.test(b)) return 'format_layout';
+  // 상세내용 서식과 검토의견 서식은 서로 다른 대상이므로 같은 대상일 때만 충돌로 본다.
+  for (const target of ['detailStructure', 'opinionStructure'] as const) {
+    if (aSlots[target] && bSlots[target] && aSlots[target] !== bSlots[target]) return 'format_layout';
   }
-  const layoutConflict =
-    (LAYOUT_PROSE_RE.test(a) && LAYOUT_LIST_RE.test(b) && !LAYOUT_PROHIBIT_RE.test(a)) ||
-    (LAYOUT_PROSE_RE.test(b) && LAYOUT_LIST_RE.test(a) && !LAYOUT_PROHIBIT_RE.test(b)) ||
-    ((LAYOUT_PROHIBIT_RE.test(a) && /(?:목록|불릿|개조식|줄\s*바꿈|줄바꿈)/.test(b) && !/(?:쓰지|금지|하지\s*말|생략)/.test(b)) ||
-      (LAYOUT_PROHIBIT_RE.test(b) && /(?:목록|불릿|개조식|줄\s*바꿈|줄바꿈)/.test(a) && !/(?:쓰지|금지|하지\s*말|생략)/.test(a)));
-  if (layoutConflict) return 'format_layout';
   if (aSlots.extractionScope && bSlots.extractionScope && aSlots.extractionScope !== bSlots.extractionScope) {
     return 'extraction_scope';
   }

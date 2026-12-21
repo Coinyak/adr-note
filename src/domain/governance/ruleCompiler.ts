@@ -37,7 +37,9 @@ import {
   detectRuleConflictsWithin,
   getTier1SafetyReason,
   isExtremeLengthRestriction,
+  lengthBounds,
   lengthDirection,
+  type SlotRuleMatch,
 } from './ruleConflicts';
 
 function clean(text: string): string {
@@ -67,6 +69,65 @@ function sourceForScope(scope: GovernanceScope): CompiledRule['source'] {
   if (scope === 'global') return 'global';
   if (scope === 'fallback') return 'fallback';
   return 'system';
+}
+
+function describeLengthSlot(texts: readonly string[]): string {
+  const joined = texts.join(' ');
+  const bounds = lengthBounds(joined);
+  const parts: string[] = [];
+  if (bounds?.max !== undefined) parts.push(`상한 ${bounds.max}`);
+  if (bounds?.min !== undefined) parts.push(`하한 ${bounds.min}`);
+  if (parts.length > 0) return parts.join(', ');
+  const direction = lengthDirection(joined);
+  if (direction === 'max') return '상한 있음';
+  if (direction === 'min') return '하한 있음';
+  if (direction === 'mixed') return '상·하한 지정';
+  return '사용자 지정';
+}
+
+/**
+ * 슬롯에는 사용자 규칙 원문을 통째로 반복하지 않고 판정된 짧은 값만 담는다.
+ * 원문은 `[적용할 규칙]`에 한 번만 전달되므로 긴 평가 기준이 슬롯마다 복제되지 않는다.
+ */
+function summarizeSlotValue(
+  slot: GovernanceSlot,
+  matched: ReadonlyArray<{ text: string; classified: SlotRuleMatch }>,
+): string {
+  const values: string[] = Array.from(new Set(matched.flatMap((item) => {
+    const value = item.classified[slot];
+    return value === undefined ? [] : [String(value)];
+  })));
+  switch (slot) {
+    case 'detailStructure':
+    case 'opinionStructure':
+      return values
+        .map((value) => (value === 'prose' ? '문단형 줄글' : '개조식·목록형 시간순'))
+        .join(', ');
+    case 'toneEnding':
+      return values
+        .map((value) => (value === 'polite' ? '존댓말로 작성한다.' : '간결 보고체로 작성한다.'))
+        .join(' ');
+    case 'length':
+      return describeLengthSlot(matched.map((item) => item.text));
+    case 'toolMention':
+      return values.includes('suppress')
+        ? '판정 도구 약어 없이 등급과 근거를 연결한다. JSON의 causality.who 형식은 유지한다.'
+        : '평가 도구 약어를 필요한 곳에 표기한다. JSON의 causality.who 형식은 유지한다.';
+    case 'opinionSections':
+      return values.includes('exclude')
+        ? '사용자 지정대로 검토의견의 해당 구성을 제외한다([적용할 규칙] 참조).'
+        : '사용자 지정 검토의견 구성을 포함한다([적용할 규칙] 참조).';
+    case 'extractionScope':
+      return values
+        .map((value) => `추출 범위: ${EXTRACTION_SCOPE_TEXT[value as keyof typeof EXTRACTION_SCOPE_TEXT] ?? value}`)
+        .join(', ');
+    case 'languageStyle':
+      return values
+        .map((value) => (value === 'en' ? '영어로 작성한다.' : '한국어로 작성한다.'))
+        .join(' ');
+    default:
+      return values.join(' ');
+  }
 }
 
 /** 사용자 규칙·프로필·쓰기 설정을 단일 우선순위로 컴파일한다. */
@@ -111,6 +172,7 @@ export function compileRules(input: RuleCompilerInput): CompiledRuleSet {
         text: value,
         scope,
         reason: `안전성 규칙이 우선함 · ${unsafe}`,
+        category: 'safety',
       });
       conflicts.push({
         id: `tier1_safety-vs-${scope}:${index}`,
@@ -156,6 +218,7 @@ export function compileRules(input: RuleCompilerInput): CompiledRuleSet {
         text: profileCriteria,
         scope: 'profile',
         reason: `안전성 규칙이 우선함 · ${unsafe}`,
+        category: 'safety',
       });
       conflicts.push({
         id: 'tier1_safety-vs-profile:criteria',
@@ -209,6 +272,7 @@ export function compileRules(input: RuleCompilerInput): CompiledRuleSet {
         text,
         scope: 'global',
         reason: '사용자 지정 해제',
+        category: 'disabled',
       });
       return;
     }
@@ -250,6 +314,7 @@ export function compileRules(input: RuleCompilerInput): CompiledRuleSet {
               text: rule.text,
               scope: highScope,
               reason: '같은 목록의 다른 규칙과 상충함',
+              category: 'same_scope_conflict',
             });
           }
         }
@@ -290,6 +355,7 @@ export function compileRules(input: RuleCompilerInput): CompiledRuleSet {
             text: lowRule.text,
             scope: lowScope,
             reason: `상위 ${GOVERNANCE_SCOPE_LABELS[highScope]} 규칙과 충돌 · ${GOVERNANCE_SCOPE_LABELS[highScope]} 규칙을 우선함`,
+            category: 'priority_conflict',
           });
         }
       }
@@ -365,6 +431,7 @@ export function compileRules(input: RuleCompilerInput): CompiledRuleSet {
         text: rule.text,
         scope: rule.scope,
         reason: `상위 '${GOVERNANCE_SCOPE_LABELS[shadowedBy]}'에 가려 미적용됨`,
+        category: 'shadowed',
       });
     }
   }
@@ -390,13 +457,14 @@ export function compileRules(input: RuleCompilerInput): CompiledRuleSet {
   const slots: CompiledSlot[] = SLOT_ORDER.map((slot) => {
     for (const scope of GOVERNANCE_PRIORITY) {
       if (scope === 'tier1_safety' || scope === 'tier1_guideline' || scope === 'fallback') continue;
-      const matching = activeRules.filter(
-        (item) => item.scope === scope && classifySlotValues(item.text)[slot] !== undefined,
-      );
+      const matching = activeRules
+        .filter((item) => item.scope === scope)
+        .map((item) => ({ text: item.text, classified: classifySlotValues(item.text) }))
+        .filter((item) => item.classified[slot] !== undefined);
       if (matching.length > 0) {
         return {
           slot,
-          value: matching.map((item) => item.text).join(' '),
+          value: summarizeSlotValue(slot, matching),
           source: scope,
           priority: GOVERNANCE_PRIORITY.indexOf(scope),
           overridden: true,
@@ -437,12 +505,20 @@ export function compileRules(input: RuleCompilerInput): CompiledRuleSet {
     };
   });
 
+  const activeProfile = getActiveEvaluationProfile(
+    reportConfig.evaluationProfiles,
+    reportConfig.activeEvaluationProfileId,
+  );
+  const profileName = activeProfile
+    ? reportConfig.activeEvaluationProfileName?.trim() || activeProfile.name
+    : '';
   const promptBlock = buildCompiledRulePrompt({
     priority: GOVERNANCE_PRIORITY,
     applied: activeRules,
     notApplied,
     conflicts,
     slots,
+    ...(profileName ? { profileName } : {}),
   });
 
   return {
@@ -453,22 +529,33 @@ export function compileRules(input: RuleCompilerInput): CompiledRuleSet {
     shadowedRules,
     unmeetable,
     slots,
+    ...(profileName ? { profileName } : {}),
     promptBlock,
     signature: promptBlock,
   };
 }
 
 export function buildCompiledRulePrompt(
-  compiled: Pick<CompiledRuleSet, 'priority' | 'applied' | 'notApplied' | 'conflicts' | 'slots'>,
+  compiled: Pick<CompiledRuleSet, 'priority' | 'applied' | 'notApplied' | 'conflicts' | 'slots' | 'profileName'>,
 ): string {
   const slotLines = compiled.slots.map((slot) =>
     `- ${slot.slot} [${slot.source}${slot.overridden ? ' · 사용자 지정' : ' · 앱 폴백'}]: ${slot.value}`,
   );
+  // 활성 평가 방식 기준은 Tier 1 안전 필터를 통과한 경우에만 한 번 출력한다.
+  // `[적용할 규칙]` 목록에서는 같은 문장을 반복하지 않는다.
+  const profileRule = compiled.applied.find((item) => item.id === 'profile-criteria');
+  const showProfileBlock = Boolean(profileRule && compiled.profileName?.trim());
+  const appliedLines = compiled.applied
+    .filter((item) => !(showProfileBlock && item.id === 'profile-criteria'))
+    .map((item) => `- [${item.scope}] ${item.text}`);
   return [
     '[규칙 적용 우선순위]',
     ...compiled.priority.map((scope, index) => `${index}. ${scope} — ${GOVERNANCE_SCOPE_LABELS[scope]}`),
     '[적용할 규칙]',
-    ...compiled.applied.map((item) => `- [${item.scope}] ${item.text}`),
+    ...appliedLines,
+    ...(showProfileBlock && profileRule
+      ? [`[선택한 평가 방식: ${compiled.profileName}]\n${profileRule.text}`]
+      : []),
     ...(compiled.conflicts.length > 0
       ? ['[규칙 충돌]', ...compiled.conflicts.map((item) => `- ${item.reason}`)]
       : []),

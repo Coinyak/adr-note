@@ -122,7 +122,7 @@ Database migrations are not rolled back, so rolling back without a backup may be
 selected A4 text, the last AI change and undo target, drugs and conditions mentioned in the conversation, and current document/table state are supplied as structured context.
 Recent turns use a sliding window with a deterministic summary, are sent as native multi-turn messages where the provider supports them (or serialized at the CLI boundary), and cloud PHI masking applies to every turn when cloud auto-masking is enabled (default). The composer keeps only a one-line context summary without manual local-lookup chips; when a clinical analysis question also touches blanks, dates, or MedDRA, local lookup results are attached automatically as context, and every 8-digit MedDRA code in a response is post-verified against local SQLite.
 Short follow-up messages in a thread with prior conversation are not classified as small talk.
-The review panel lists applied rules and rules that could not be applied, with reasons.
+Settings and the review panel list the rules to deliver with the next request and the rules that will not be delivered, with structured reasons (disabled, outranked, conflicting, safety restriction, or unmeetable combination). Delivery is distinct from final compliance; whether the model followed a delivered rule is not judged automatically. Each evaluation criterion or rule is delivered once per request, and detail layout (timeline, etc.) and opinion layout (prose paragraphs) are compiled as separate slots so they do not conflict.
 Clinical-fact preservation and safety rules always take precedence over style rules.
 
 ### Review · correction flow

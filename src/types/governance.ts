@@ -5,7 +5,8 @@ export type ExtractionScope = 'core_adr_focused' | 'balanced' | 'comprehensive_r
 
 /** 표현·구성 슬롯. 사용자가 값을 지정하면 해당 슬롯의 앱 기본 문구는 방출하지 않는다. */
 export type GovernanceSlot =
-  | 'structure'
+  | 'detailStructure'
+  | 'opinionStructure'
   | 'toneEnding'
   | 'length'
   | 'toolMention'
@@ -113,11 +114,29 @@ export interface CompiledRuleConflict {
   reason: string;
 }
 
+export type NotAppliedRuleCategory =
+  | 'disabled'
+  | 'safety'
+  | 'same_scope_conflict'
+  | 'priority_conflict'
+  | 'shadowed'
+  | 'unmeetable';
+
+export const NOT_APPLIED_CATEGORY_LABELS: Record<NotAppliedRuleCategory, string> = {
+  disabled: '비활성',
+  safety: '안전 제한',
+  same_scope_conflict: '같은 목록 충돌',
+  priority_conflict: '상위 규칙 우선',
+  shadowed: '상위 슬롯에 가려짐',
+  unmeetable: '동시 이행 불가',
+};
+
 export interface NotAppliedCompiledRule {
   id: string;
   text: string;
   scope: GovernanceScope;
   reason: string;
+  category?: NotAppliedRuleCategory;
 }
 
 export interface ShadowedCompiledRule {
@@ -142,6 +161,8 @@ export interface CompiledRuleSet {
   shadowedRules: ShadowedCompiledRule[];
   unmeetable: UnmeetableRuleCombination[];
   slots: CompiledSlot[];
+  /** 이름이 있는 활성 평가 방식만 프롬프트에 한 번 표시한다. */
+  profileName?: string;
   promptBlock: string;
   signature: string;
 }

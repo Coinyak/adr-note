@@ -406,7 +406,11 @@ export function useReviewWorkflow({
         working, aiPairsBeforeRules, guardrailWarnings,
       ));
       if (!working.opinion.trim() && !working.customOpinionEdited && working.evalSummary.who !== '미평가') {
-        const localOpinion = buildLocalProseOpinion(working, reportConfig);
+        const localOpinion = buildLocalProseOpinion(working, reportConfig, {
+          caseRules: reviewCaseRulesSnapshot,
+          writingSettings,
+          policy: reviewPolicy,
+        });
         if (localOpinion) {
           working = { ...working, opinion: localOpinion, showOpinion: true };
           changedCount += 1;

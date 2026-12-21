@@ -404,15 +404,14 @@ test('이번 문서만 규칙은 공통 규칙을 바꾸지 않고 현재 보고
       composer.textContent = '합성 경과를 보고서 초안으로 작성해줘.';
       fireEvent.click(screen.getByRole('button', { name: '보내기' }));
       await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
-      expect(send.mock.calls[0][0].systemPrompt).toContain('[이번 보고서 임시 규칙]');
-      expect(send.mock.calls[0][0].systemPrompt).toContain('- 존댓말로 써줘.');
+      expect(send.mock.calls[0][0].systemPrompt).toContain('- [case] 존댓말로 써줘.');
 
       // 새 보고서(문서 B)에는 문서 A의 임시 규칙이 섞이지 않는다.
       fireEvent.click(screen.getByRole('button', { name: '+ 새 보고서' }));
       composer.textContent = '다른 합성 경과를 보고서 초안으로 작성해줘.';
       fireEvent.click(screen.getByRole('button', { name: '보내기' }));
       await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
-      expect(send.mock.calls[1][0].systemPrompt).not.toContain('[이번 보고서 임시 규칙]');
+      expect(send.mock.calls[1][0].systemPrompt).not.toContain('- [case] 존댓말로 써줘.');
       expect(send.mock.calls[1][0].systemPrompt).not.toContain('존댓말로 써줘.');
 
       // 문서 B에 임시 규칙을 두고 공통 규칙으로 승격하면 정확히 1건 저장되고 중복되지 않는다.
@@ -443,8 +442,7 @@ test('이번 문서만 규칙은 공통 규칙을 바꾸지 않고 현재 보고
       composer.textContent = '세 번째 합성 경과를 보고서 초안으로 작성해줘.';
       fireEvent.click(screen.getByRole('button', { name: '보내기' }));
       await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
-      expect(send.mock.calls[2][0].systemPrompt).toContain('[사용자 작성 규칙]');
-      expect(send.mock.calls[2][0].systemPrompt).toContain('- 짧게 써줘.');
+      expect(send.mock.calls[2][0].systemPrompt).toContain('- [global] 짧게 써줘.');
     } finally {
       send.mockRestore();
     }
