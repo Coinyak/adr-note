@@ -1,0 +1,164 @@
+export type ClarificationStatus = 'open' | 'answered' | 'unknown' | 'deferred' | 'not_applicable' | 'reopened';
+export type QuestionsStatus = 'omitted' | 'explicit_empty' | 'present' | 'partial' | 'invalid' | 'local_only';
+export type ClarificationValue =
+  | { kind: 'drug_action'; value: 'continued' | 'stopped' | 'reduced' }
+  | { kind: 'dechallenge' | 'rechallenge'; value: 'yes' | 'no' }
+  | { kind: 'alternative_cause'; value: 'disease' | 'other_drug' | 'procedure' | 'other' | 'none' };
+
+export interface ClarificationPreview {
+  target: 'detail' | 'opinion' | 'suspect' | 'concom' | 'adr' | 'patient';
+  field: string;
+  before: string;
+  after: string;
+  rowKey?: string;
+}
+
+export interface ClarificationFact {
+  slot: string;
+  value: string;
+  source: 'recorded' | 'inferred' | 'user';
+  evidence?: string;
+  drug?: string;
+  adr?: string;
+  tags?: string[];
+}
+
+export interface EditQuestionOption {
+  label: string;
+  value: string;
+  replaceOrig?: string;
+  structuredValue?: ClarificationValue;
+  preview?: ClarificationPreview;
+  target?: 'suspect' | 'concom' | 'adr' | 'patient' | 'detail';
+  resolution?: 'unknown' | 'not_applicable';
+  focusTargetAriaLabel?: string;
+}
+
+export interface EditQuestionItem {
+  id: string;
+  question: string;
+  reason?: string;
+  options: EditQuestionOption[];
+  selectedOption?: string;
+  selectedOptions?: string[];
+  allowMultiple?: boolean;
+  resolved?: boolean;
+  status?: ClarificationStatus;
+  slot?: string;
+  purpose?: string;
+  impact?: string;
+  supplemental?: boolean;
+  answerValue?: ClarificationValue;
+  targetDrug?: string;
+  targetAdr?: string;
+  evidenceQuote?: string;
+  whyItMatters?: string;
+  answerSource?: 'chart' | 'patient' | 'clinician' | 'evaluator' | 'user';
+  supplementalQuote?: string;
+  clinicalTags?: string[];
+  key?: string;
+  derived?: boolean;
+  targetRowKind?: 'suspect' | 'adr' | 'concom';
+  targetRowKey?: string;
+  dateField?: 'startDate' | 'endDate';
+}
+
+export interface StructuredProposal {
+  id: string;
+  kind: 'title' | 'detail' | 'patient' | 'adr' | 'suspect' | 'concom' | 'causality' | 'opinion' | 'split' | 'symptomGroup';
+  label: string;
+  summary: string;
+  payload: Record<string, unknown>;
+  applied: boolean;
+  rejected?: boolean;
+  warning?: string;
+}
+
+export interface ConditionShift {
+  term: string;
+  tip: string;
+  result: string;
+}
+
+export interface DoubtItem {
+  id: string;
+  text: string;
+  resolved: boolean;
+}
+
+export type EvalCheckState = 'ok' | 'no' | 'na';
+
+export type EvalTab = 'who' | 'kor' | 'naranjo' | 'ctcae';
+
+export interface WhoCheckItem {
+  state: EvalCheckState;
+  note: string;
+}
+
+export interface CausalityChecklistItem {
+  label: string;
+  state: EvalCheckState;
+  score: number;
+  note: string;
+  locked?: boolean;
+  okScore?: number;
+  noScore?: number;
+}
+
+/** 재평가에서 다시 계산하지 않고 보존할 수동 수정(잠금) 문항. */
+export interface ExistingLockedItems {
+  korItems?: CausalityChecklistItem[];
+  naranjoItems?: CausalityChecklistItem[];
+}
+
+export interface CtcaeGradeCheck {
+  grade: number;
+  label: string;
+  definition: string;
+  state: EvalCheckState;
+  note: string;
+}
+
+export interface SaeCriterionCheck {
+  label: string;
+  state: EvalCheckState;
+  note: string;
+}
+
+export interface PairEval {
+  id: string;
+  /** adrRows의 이상반응명과 같은 문자열로 연결된다. */
+  term: string;
+  drug: string;
+  who: string;
+  kor: string;
+  naranjo: string;
+  ctcae: string;
+  sae: string;
+  outcome: string;
+  source?: 'ai' | 'rule';
+  /** AI 상향 등급을 규칙 근거와 맞지 않아 보수적으로 유지했을 때의 안내. */
+  gradeConflict?: string;
+  korItems?: CausalityChecklistItem[];
+  naranjoItems?: CausalityChecklistItem[];
+}
+
+export interface EvalSummary {
+  who: string;
+  kor: string;
+  naranjo: string;
+  ctcae: string;
+  ctcaeReason?: string;
+  ctcaeSource?: 'ai' | 'auto' | 'manual';
+  conditions: ConditionShift[];
+  kaersBox: string;
+  emrBox: string;
+  doubts: DoubtItem[];
+  /** 이상반응 행(또는 의심약-이상반응 쌍)별 등급. 여러 건을 한 값으로 덮지 않기 위해 쓴다. */
+  pairEvals?: PairEval[];
+  whoChecks?: Record<string, WhoCheckItem[]>;
+  korItems?: CausalityChecklistItem[];
+  naranjoItems?: CausalityChecklistItem[];
+  ctcaeGrades?: CtcaeGradeCheck[];
+  saeItems?: SaeCriterionCheck[];
+}

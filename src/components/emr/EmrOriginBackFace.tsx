@@ -384,5 +384,3 @@ export const EmrOriginBackFace: React.FC<EmrOriginBackFaceProps> = ({
     </section>
   );
 };
-
-export default EmrOriginBackFace;
