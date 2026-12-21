@@ -2,14 +2,12 @@ import { checkDosageInvariants } from '../../utils/clinicalInvariants';
 import { rowLabel, spanIdOf, spanText } from './spanGuard';
 import {
   analyteEntriesMatch,
-  buildNumericGrounding,
-  deriveKnownDrugs,
   extractAnalyteEntries,
   formatAnalyteEntry,
-  isReferenceContext,
-  validateNumericFacts,
+  isReferenceNumericContext,
   type AnalyteEntry,
-} from './numericFacts';
+} from './numericEvidence';
+import { buildNumericGrounding, deriveKnownDrugs, validateNumericFacts } from './numericFacts';
 import type { RowWithSpans, SpanLike, VerificationResult, VerificationViolation } from './types';
 
 export interface NumericFormulationInput {
@@ -60,7 +58,7 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
     spanTexts.set(id, text);
     const entries = new Map<string, AnalyteEntry[]>();
     for (const [analyte, list] of extractAnalyteEntries(text)) {
-      const usable = list.filter((entry) => !isReferenceContext(text, entry.start, entry.end));
+      const usable = list.filter((entry) => !isReferenceNumericContext(text, entry.start, entry.end));
       if (usable.length > 0) entries.set(analyte, usable);
     }
     spanEntries.set(id, entries);
@@ -85,7 +83,7 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
     for (const { label, text, skipReference } of outputTexts) {
       for (const [analyte, entries] of extractAnalyteEntries(text)) {
         const outputEntries = skipReference
-          ? entries.filter((entry) => !isReferenceContext(text, entry.start, entry.end))
+          ? entries.filter((entry) => !isReferenceNumericContext(text, entry.start, entry.end))
           : entries;
         if (outputEntries.length === 0) continue;
         const matchingSpans = [...spanEntries.entries()].filter(([, map]) => map.has(analyte));
