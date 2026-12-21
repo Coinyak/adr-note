@@ -1,7 +1,9 @@
 import type { AdrCase, StructuredProposal } from '../types/adr';
 import { applyStructuredProposal, isConfirmOnlyProposal } from '../domain/adrUpdate';
+import { indexEmrLocal } from '../domain/emrIndex';
 import { verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
 import { quarantineStructuredRows, quarantinedTextKinds } from '../domain/verification/numericQuarantine';
+import type { SpanLike } from '../domain/verification/types';
 
 export interface GuardedProposalResult {
   proposal: StructuredProposal;
@@ -13,6 +15,18 @@ function sourceTextOf(prev: AdrCase): string {
   return prev.rawEmr.trim() ? prev.rawEmr : prev.detail;
 }
 
+/** 제안 행의 인용 스팬 ID가 원문의 어느 부분을 가리키는지 재적용 경로에서도 복원한다. */
+function sourceSpansOf(prev: AdrCase, source: string): SpanLike[] | undefined {
+  try {
+    return indexEmrLocal(source, prev.id || 'case', {
+      primaryDept: prev.dept,
+      referenceDate: prev.dateSort,
+    }).spans;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * 적용 직전 후보를 현재 원문과 대조해 수치·함량·날짜가 어긋난 필드만 보류한다.
  * 오래된 확인 카드·일괄 적용·재시도로 잘못된 값이 다시 들어오지 않게 한다.
@@ -20,6 +34,7 @@ function sourceTextOf(prev: AdrCase): string {
 export function guardProposalNumeric(prev: AdrCase, proposal: StructuredProposal): GuardedProposalResult {
   const source = sourceTextOf(prev);
   if (!source.trim()) return { proposal, blocked: false };
+  const spans = sourceSpansOf(prev, source);
   if (proposal.kind === 'adr' || proposal.kind === 'suspect' || proposal.kind === 'concom') {
     const payload = proposal.payload as {
       adrRows?: unknown[];
@@ -33,6 +48,7 @@ export function guardProposalNumeric(prev: AdrCase, proposal: StructuredProposal
     };
     const guard = verifyNumericFormulationGuard({
       rawText: source,
+      spans,
       adrRows: candidate.adrRows as never,
       suspectRows: candidate.suspectRows as never,
       concomRows: candidate.concomRows as never,
@@ -62,7 +78,7 @@ export function guardProposalNumeric(prev: AdrCase, proposal: StructuredProposal
   if (proposal.kind === 'opinion' || proposal.kind === 'detail') {
     const opinion = typeof proposal.payload.opinion === 'string' ? proposal.payload.opinion : undefined;
     const detail = typeof proposal.payload.revisedDetail === 'string' ? proposal.payload.revisedDetail : undefined;
-    const guard = verifyNumericFormulationGuard({ rawText: source, opinion, detail });
+    const guard = verifyNumericFormulationGuard({ rawText: source, spans, opinion, detail });
     const textKinds = quarantinedTextKinds(guard.violations);
     if ((proposal.kind === 'opinion' && textKinds.has('opinion'))
       || (proposal.kind === 'detail' && textKinds.has('detail'))) {
@@ -98,7 +114,7 @@ export function applyStructuredProposalGuarded(prev: AdrCase, proposal: Structur
 export function applyAllStructuredProposalsGuarded(prev: AdrCase): AdrCase {
   let next = prev;
   for (const proposal of prev.pendingProposals || []) {
-    if (isConfirmOnlyProposal(proposal.kind)) continue;
+    if (isConfirmOnlyProposal(proposal)) continue;
     if (!proposal.applied && !proposal.rejected) {
       next = applyStructuredProposalGuarded(next, proposal);
     }

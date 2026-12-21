@@ -99,3 +99,20 @@ describe('workspace/applySummary', () => {
     expect(summary.restoredCheckpointCount).toBe(1);
   });
 });
+
+describe('workspace/applySummary 확인 전용 수치 보류 제안', () => {
+  test('일괄 적용에서 제외된 확인 전용 표·의견 제안도 반영 현황 대기 건수에 포함한다', () => {
+    const base = createBlankCase();
+    const summary = summarizeCaseApplyStatus({
+      ...base,
+      pendingProposals: [
+        { id: 'sp_numeric_suspect_1_0', kind: 'suspect', label: '수치 보류', summary: '의심약', payload: {}, applied: false, confirmOnly: true },
+        { id: 'sp_numeric_opinion_1', kind: 'opinion', label: '수치 보류', summary: '의견', payload: {}, applied: false, confirmOnly: true },
+        { id: 'sp_detail_1', kind: 'detail', label: '정리본', summary: '본문', payload: {}, applied: false },
+      ],
+    });
+    expect(summary.tableProposals).toEqual({ total: 2, applied: 0, pending: 2, rejected: 0 });
+    expect(summary.revisedDetail).toEqual({ total: 1, applied: 0, pending: 1, rejected: 0 });
+    expect(summary.suspectSelection.pendingProposalCount).toBe(1);
+  });
+});

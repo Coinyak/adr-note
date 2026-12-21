@@ -14,7 +14,7 @@ export function getSavedWorkflowStep(c: AdrCase): WorkflowStep {
 export function unresolvedCorrectionCount(c: AdrCase): number {
   const fixes = c.fixes.filter((fx) => !fx.applied && !fx.dictAdded).length;
   const proposals = (c.pendingProposals || []).filter(
-    (proposal) => !proposal.rejected && !proposal.applied && !isConfirmOnlyProposal(proposal.kind),
+    (proposal) => !proposal.rejected && !proposal.applied && !isConfirmOnlyProposal(proposal),
   ).length;
   return fixes + proposals;
 }

@@ -72,6 +72,8 @@ export interface StructuredProposal {
   applied: boolean;
   rejected?: boolean;
   warning?: string;
+  /** 일괄 적용에서 제외하고 사용자가 카드에서 직접 확인할 때만 처리한다. */
+  confirmOnly?: boolean;
 }
 
 export interface ConditionShift {

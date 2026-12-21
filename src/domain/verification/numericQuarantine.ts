@@ -147,70 +147,96 @@ export function quarantineStructuredRows<T extends RowBuckets>(
   for (const { kind, collection } of collections) {
     const targetRows = rows[collection];
     if (!Array.isArray(targetRows)) continue;
-    const list: RowRecord[] = targetRows.map((row) => ({ ...(row as RowRecord) }));
+    const originals: RowRecord[] = targetRows.map((row) => ({ ...(row as RowRecord) }));
+    const list: RowRecord[] = originals.map((row) => ({ ...row }));
     const prevList = previous?.[collection];
-    for (const entry of entries) {
-      if (entry.rowKind !== kind) continue;
-      const matchesKey = (candidate: RowRecord) => !entry.rowKey || rowKeyOf(candidate, kind) === entry.rowKey;
+    const sameSpans = (left: string[], right: string[]) =>
+      left.length === right.length && left.every((id, index) => id === right[index]);
+    const hasViolatingValue = (candidate: RowRecord, entry: NumericQuarantineEntry): boolean => {
+      const value = candidate[entry.field];
+      if (typeof value !== 'string' || !value.trim()) return false;
       const expectedSpans = Array.isArray(entry.details.citedSpanIds)
         ? entry.details.citedSpanIds.map(String).sort()
         : null;
-      const hasViolatingValue = (candidate: RowRecord) => {
-        const value = candidate[entry.field];
-        if (typeof value !== 'string' || !value.trim()) return false;
-        if (expectedSpans && expectedSpans.length > 0) {
-          const actual = rowCitedSpanIds(candidate);
-          if (actual.length !== expectedSpans.length || actual.some((id, index) => id !== expectedSpans[index])) {
-            return false;
-          }
-        }
-        return fieldContainsNumericViolation(value, entry.details);
-      };
-      // 같은 이름의 중복 행이나 행 순서가 바뀐 경우에도 위반 값이 실제로 있는 행을 고른다.
-      let index = -1;
-      if (entry.rowIndex !== undefined && entry.rowIndex >= 0 && entry.rowIndex < list.length
-        && matchesKey(list[entry.rowIndex]) && hasViolatingValue(list[entry.rowIndex])) {
-        index = entry.rowIndex;
-      } else {
-        const candidates = list
-          .map((row, candidateIndex) => (matchesKey(row) && hasViolatingValue(row) ? candidateIndex : -1))
-          .filter((candidateIndex) => candidateIndex >= 0);
-        if (candidates.length === 1) {
-          index = candidates[0];
-        } else if (entry.rowIndex !== undefined && entry.rowIndex >= 0 && entry.rowIndex < list.length
-          && matchesKey(list[entry.rowIndex])) {
-          index = entry.rowIndex;
-        } else if (candidates.length > 0) {
-          index = candidates[0];
-        }
+      if (expectedSpans && expectedSpans.length > 0) {
+        const actual = rowCitedSpanIds(candidate);
+        if (!sameSpans(actual, expectedSpans)) return false;
       }
-      if (index < 0 || index >= list.length) continue;
+      return fieldContainsNumericViolation(value, entry.details);
+    };
+    const targetIndexFor = (entry: NumericQuarantineEntry): number => {
+      const matchesKey = (candidate: RowRecord) => !entry.rowKey || rowKeyOf(candidate, kind) === entry.rowKey;
+      // 같은 이름의 중복 행이나 행 순서가 바뀐 경우에도 원래 행에서 위반 값이 있는 행을 고른다.
+      if (entry.rowIndex !== undefined && entry.rowIndex >= 0 && entry.rowIndex < originals.length
+        && matchesKey(originals[entry.rowIndex]) && hasViolatingValue(originals[entry.rowIndex], entry)) {
+        return entry.rowIndex;
+      }
+      const candidates = originals
+        .map((row, candidateIndex) => (matchesKey(row) && hasViolatingValue(row, entry) ? candidateIndex : -1))
+        .filter((candidateIndex) => candidateIndex >= 0);
+      if (candidates.length === 1) return candidates[0];
+      if (entry.rowIndex !== undefined && entry.rowIndex >= 0 && entry.rowIndex < originals.length
+        && matchesKey(originals[entry.rowIndex])) {
+        return entry.rowIndex;
+      }
+      return candidates[0] ?? -1;
+    };
+    // 필드를 하나씩 비우면 같은 행의 다른 필드·같은 필드의 다른 값 위반이 서로를 가리므로
+    // 모든 위반의 대상 행을 원래 행 식별자로 먼저 확정하고, 같은 필드 위반은 함께 검증한다.
+    const resolved = entries
+      .filter((entry) => entry.rowKind === kind)
+      .map((entry) => ({ entry, index: targetIndexFor(entry) }))
+      .filter((item) => item.index >= 0 && item.index < list.length
+        && hasViolatingValue(originals[item.index], item.entry));
+    const groups = new Map<string, { index: number; field: string; entries: NumericQuarantineEntry[] }>();
+    for (const { entry, index } of resolved) {
+      const key = `${index}|${entry.field}`;
+      const group = groups.get(key) ?? { index, field: entry.field, entries: [] };
+      group.entries.push(entry);
+      groups.set(key, group);
+    }
+    for (const group of groups.values()) {
+      const { index, field, entries: fieldEntries } = group;
       const row = list[index];
-      const currentValue = row[entry.field];
-      if (typeof currentValue !== 'string' || !hasViolatingValue(row)) continue;
-      const previousCandidates = Array.isArray(prevList)
-        ? (prevList.filter((item) => {
-            const record = item as RowRecord;
-            return rowKeyOf(record, kind) === rowKeyOf(row, kind);
-          }) as RowRecord[])
-        : [];
-      const previousRow = previousCandidates.find((record) => !hasViolatingValue(record)) ?? previousCandidates[0];
-      const previousValue = typeof previousRow?.[entry.field] === 'string'
-        ? String(previousRow[entry.field]).trim()
+      const original = originals[index];
+      const currentValue = original[field];
+      if (typeof currentValue !== 'string') continue;
+      const originalKey = rowKeyOf(original, kind);
+      const originalSpans = rowCitedSpanIds(original);
+      const previousRows = Array.isArray(prevList) ? prevList.map((item) => item as RowRecord) : [];
+      const sameKeyRows = previousRows.filter((record) => rowKeyOf(record, kind) === originalKey);
+      const previousCandidates = sameKeyRows.filter((record) =>
+        sameSpans(rowCitedSpanIds(record), originalSpans));
+      let previousRow: RowRecord | undefined;
+      if (previousCandidates.length === 1) {
+        previousRow = previousCandidates[0];
+      } else if (previousCandidates.length > 1) {
+        // 같은 이름·인용의 이전 행이 여러 개면 값이 모두 같을 때만 구분 없이 복원한다.
+        const values = new Set(previousCandidates.map((record) => String(record[field] ?? '').trim()));
+        if (values.size === 1) previousRow = previousCandidates[0];
+      } else if (sameKeyRows.length === 1 && rowCitedSpanIds(sameKeyRows[0]).length === 0) {
+        // 이전 문서에 인용 스팬이 아직 없고 같은 이름의 행이 하나뿐이면 그 행의 확정값으로 복원한다.
+        previousRow = sameKeyRows[0];
+      }
+      const previousValue = typeof previousRow?.[field] === 'string'
+        ? String(previousRow[field]).trim()
         : '';
+      // 같은 필드에 위반이 여러 개면 모든 위반에 대해 안전한 이전 값만 통째로 복원한다.
       const canRestore = Boolean(previousValue)
-        && !fieldContainsNumericViolation(previousValue, entry.details);
-      row[entry.field] = canRestore ? previousValue : '';
-      quarantined.push({
-        rowKind: kind,
-        rowIndex: index,
-        rowKey: rowKeyOf(row, kind),
-        field: entry.field,
-        removedValue: currentValue,
-        restoredFromPrevious: canRestore,
-        reason: entry.reason,
-        message: entry.message,
-      });
+        && fieldEntries.every((entry) => !fieldContainsNumericViolation(previousValue, entry.details));
+      row[field] = canRestore ? previousValue : '';
+      for (const entry of fieldEntries) {
+        quarantined.push({
+          rowKind: kind,
+          rowIndex: index,
+          rowKey: originalKey,
+          field,
+          removedValue: currentValue,
+          restoredFromPrevious: canRestore,
+          reason: entry.reason,
+          message: entry.message,
+        });
+      }
     }
     next[collection] = list;
   }

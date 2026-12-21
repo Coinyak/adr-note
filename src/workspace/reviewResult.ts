@@ -31,7 +31,7 @@ export function applyReviewResponse(source: AdrCase, parsed: Extract<ParseAdrUpd
     source.suspectRows,
   );
   const proposals = buildStructuredProposals(parsed.data, working, parsed.warnings);
-  for (const item of proposals.filter(proposal => !isConfirmOnlyProposal(proposal.kind))) {
+  for (const item of proposals.filter(proposal => !isConfirmOnlyProposal(proposal))) {
     working = applyStructuredProposal(working, preserveProposedSymptoms(item, proposals, working));
     changedCount += 1;
   }
@@ -91,7 +91,7 @@ export function applyReviewResponse(source: AdrCase, parsed: Extract<ParseAdrUpd
   return {
     working,
     changedCount,
-    confirmProposals: proposals.filter(proposal => isConfirmOnlyProposal(proposal.kind)),
+    confirmProposals: proposals.filter(proposal => isConfirmOnlyProposal(proposal)),
     hasNewAiPairs: Boolean(causality?.pairs?.length),
     guardrailWarnings,
   };
@@ -189,6 +189,7 @@ export function applyParsedReview(args: {
         summary: rows.map((row) => `${row.rowKey}${row.rowKey && row.field ? ' · ' : ''}${row.field}`).filter(Boolean).join(' / ') || tableLabel,
         payload: sanitizedRows !== undefined ? { [collection]: sanitizedRows } : {},
         applied: false,
+        confirmOnly: true,
         warning: '원문과 다른 수치·함량·날짜가 있어 해당 필드를 비우거나 기존 값으로 되돌렸습니다. 후보를 확인한 뒤 적용하거나 거절해 주세요.',
       });
     }
@@ -200,6 +201,7 @@ export function applyParsedReview(args: {
         summary: '원문과 다른 수치·날짜가 포함된 검토의견 제안을 보류했습니다.',
         payload: { opinion: numericHold.opinion },
         applied: false,
+        confirmOnly: true,
         warning: '원문과 다른 수치·날짜가 있어 검토의견 제안을 보류했습니다. 적용 전에 다시 확인해 주세요.',
       });
     }
@@ -211,6 +213,7 @@ export function applyParsedReview(args: {
         summary: '원문과 다른 수치·날짜가 포함된 상세내용 제안을 보류했습니다.',
         payload: { revisedDetail: numericHold.detail },
         applied: false,
+        confirmOnly: true,
         warning: '원문과 다른 수치·날짜가 있어 상세내용 제안을 보류했습니다. 적용 전에 다시 확인해 주세요.',
       });
     }

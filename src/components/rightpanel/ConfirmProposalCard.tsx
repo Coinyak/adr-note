@@ -13,6 +13,26 @@ export const ConfirmProposalCard: React.FC<{
   onUndoDetailProposal?: (id: string) => void;
 }> = ({ proposal, onApplyProposal, onRejectProposal, onUndoDetailProposal }) => {
   const applied = proposal.applied;
+  if (proposal.id.startsWith('sp_numeric_') && proposal.kind !== 'detail') {
+    return (
+      <div className={`fix-card ${applied ? 'done' : ''}`}>
+        <div className="fix-head">
+          <div className="fix-title"><span className="dot-ind amber" /><span>{proposal.label}</span></div>
+          <span className="fix-state">{applied ? '확인됨 ✓' : '확인 필요'}</span>
+        </div>
+        <div style={{ fontSize: 11.5, color: 'var(--ink)' }}>{proposal.summary}</div>
+        {proposal.warning && (
+          <div style={{ fontSize: 11, color: 'var(--red)', fontWeight: 600 }}>확인 필요: {proposal.warning}</div>
+        )}
+        {!applied && (
+          <div className="fix-btns">
+            <button type="button" className="fix-sugg" title="현재 표는 유지하고 확인 처리합니다" onMouseDown={(event) => event.preventDefault()} onClick={() => onApplyProposal(proposal.id)}>확인</button>
+            <button type="button" className="btn-xs" onMouseDown={(event) => event.preventDefault()} onClick={() => onRejectProposal(proposal.id)}>거부</button>
+          </div>
+        )}
+      </div>
+    );
+  }
   if (proposal.kind === 'detail') {
     const revisedDetail = String(proposal.payload.revisedDetail || '');
     return (
@@ -25,6 +45,9 @@ export const ConfirmProposalCard: React.FC<{
           <summary>정리된 상세내용 미리보기</summary>
           <div className="detail-proposal-text">{revisedDetail}</div>
         </details>
+        {proposal.warning && (
+          <div style={{ fontSize: 11, color: 'var(--red)', fontWeight: 600 }}>확인 필요: {proposal.warning}</div>
+        )}
         <div className="fix-btns">
           {!applied ? (
             <>

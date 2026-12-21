@@ -65,6 +65,7 @@ import {
 } from './domain/adrUpdate';
 import { buildTimelineFromCase } from './domain/timeline';
 import { applyAllStructuredProposalsGuarded as applyAllStructuredProposals, applyStructuredProposalGuarded as applyStructuredProposal } from './workspace/proposalNumericGuard';
+import { previewStructuredProposal, proposalApplyToast } from './workspace/proposalApplyPreview';
 import { applyPatientInfoSet } from './utils/patientInfo';
 import { buildCasePhiPreviewText, collectPatientNames, collectStructuredPhiTerms } from './utils/phiMask';
 import { useCasePhiSessionCleanup } from './workspace/useCasePhiSessionCleanup';
@@ -1093,20 +1094,18 @@ export const App: React.FC = () => {
             showToast('적용한 교정 제안을 모두 되돌렸습니다.');
           }}
           onApplyProposal={(id) => {
-            const targetProposal = (curCase.pendingProposals || []).find((x) => x.id === id);
-            if (targetProposal?.kind === 'split') {
+            const preview = previewStructuredProposal(getCaseById(curCase.id) || curCase, id);
+            if (preview.target?.kind === 'split') {
               handleApplyReportSplit(id);
               return;
             }
-            createCheckpoint(curCase.id, 'ai_detail_apply', `AI 제안 적용 전 · ${targetProposal?.label || id}`);
+            if (preview.applied) createCheckpoint(curCase.id, 'ai_detail_apply', `AI 제안 적용 전 · ${preview.target?.label || id}`);
             updateCurCase((p) => {
               const target = (p.pendingProposals || []).find((x) => x.id === id);
-              if (!target) return p;
-              return applyStructuredProposal(p, target);
+              return target ? applyStructuredProposal(p, target) : p;
             }, true, appliedClarificationAnswerIds);
-            if (targetProposal?.kind === 'detail') {
-              showToast('정리된 상세내용을 보고서에 반영했습니다. (원문은 보존됩니다)');
-            }
+            const toast = proposalApplyToast(preview);
+            if (toast) showToast(toast);
           }}
           onUndoDetailProposal={handleUndoDetailProposal}
           onAnswerEditQuestion={handleAnswerEditQuestion}

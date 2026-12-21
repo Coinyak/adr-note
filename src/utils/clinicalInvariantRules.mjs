@@ -92,7 +92,7 @@ export function normalizeDosageToken(raw) {
   return String(raw)
     .replace(/\s+/g, '')
     .replace(/(?<=\d),(?=\d{3}(?:\D|$))/g, '')
-    .replace(/[µμ]g/gi, 'mcg')
+    .replace(/(?<=\d)(?:ug|[µμ]g)/gi, 'mcg')
     .toLowerCase();
 }
 

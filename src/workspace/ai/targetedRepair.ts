@@ -56,11 +56,16 @@ export interface TargetedRepairResult<T> {
 export function violationIdentity(violation: VerificationViolation): string {
   const details = violation.details ?? {};
   if (details.reason !== undefined || details.field !== undefined || details.analyte !== undefined) {
+    // 행 순서가 바뀌어도 같은 오류인지 비교할 수 있게 rowIndex 대신 대상 이름과 인용 스팬을 쓴다.
+    const citedSpanIds = Array.isArray(details.citedSpanIds)
+      ? details.citedSpanIds.map(String).sort().join(',')
+      : '';
     return [
       violation.code,
       String(details.kind ?? ''),
-      String(details.rowIndex ?? ''),
       String(details.rowKey ?? violation.rowKey ?? ''),
+      citedSpanIds,
+      String(details.rowSignature ?? ''),
       String(details.field ?? ''),
       String(details.analyte ?? ''),
       String(details.value ?? details.date ?? ''),

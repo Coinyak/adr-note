@@ -7,15 +7,17 @@ import {
   normalizeDosageToken,
 } from '../../utils/clinicalInvariantRules.mjs';
 import { rowLabel, spanIdOf, spanText } from './spanGuard';
+import { canonicalRelativeDate, datePairSupportsRelative, deriveAnchoredDates, normalizeDate, normalizedDatesIn, normalizedRelativeDates, relativeDateEntries } from './numericDates';
 import type { RowWithSpans, SpanLike, VerificationResult, VerificationViolation } from './types';
 
 const CMP_BEFORE = String.raw`(?:(<=|>=|≤|≥|<|>|이하|미만)\s*)?`;
 const CMP_AFTER = String.raw`\s*(이하|미만|이상|초과)?`;
 const NUM = String.raw`(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)`;
 const UNIT = String.raw`(?:\s*(\/µL|\/uL|\/μL|\/mm3|\/mm³|%|U\/L|IU\/L|mg\/dL|g\/dL|ng\/mL|µg\/L|ug\/L|mEq\/L|mmol\/L|µmol\/L|umol\/L|mmHg|bpm|℃|°C))?`;
+const CMP_UNIT_AFTER = String.raw`\s*(이하|미만|이상|초과)?`;
 
 function analyteRegex(prefix: string): RegExp {
-  return new RegExp(`${prefix}\\s*[:=]?\\s*${CMP_BEFORE}${NUM}${CMP_AFTER}${UNIT}`, 'gi');
+  return new RegExp(`${prefix}\\s*[:=]?\\s*${CMP_BEFORE}${NUM}${CMP_AFTER}${UNIT}${CMP_UNIT_AFTER}`, 'gi');
 }
 
 const ANALYTE_PATTERNS: Array<{ analyte: string; re: RegExp; compound?: boolean }> = [
@@ -46,12 +48,11 @@ export interface NumericFormulationInput {
   outputText?: string;
   opinion?: string;
   detail?: string;
+  revisedDetail?: string;
   spans?: readonly SpanLike[];
   adrRows?: readonly RowWithSpans[];
   suspectRows?: readonly RowWithSpans[];
   concomRows?: readonly RowWithSpans[];
-  /** 상대 날짜 계산의 기준일이 확인된 경우에만 전달한다. */
-  referenceDate?: string;
 }
 
 export interface NumericFormulationResult extends VerificationResult {
@@ -84,7 +85,9 @@ function normalizeComparator(raw: string): string {
 
 function normalizeAnalyteUnit(raw: string): string {
   const unit = raw.trim().toLowerCase().replace(/[µμ]/g, 'u').replace(/³/g, '3');
-  if (unit === 'u/l') return 'u/l';
+  // 1 µL = 1 mm³, 1 IU/L = 1 U/L처럼 임상에서 동등한 단위 표기를 맞춘다.
+  if (unit === '/mm3') return '/ul';
+  if (unit === 'iu/l') return 'u/l';
   if (unit === 'ug/l') return 'mcg/l';
   return unit;
 }
@@ -98,7 +101,9 @@ function extractAnalyteEntries(text: string): Map<string, AnalyteEntry[]> {
       if (compound) {
         entry = { raw: match[0], value: `${normalizeNumberToken(match[1])}/${normalizeNumberToken(match[2])}`, comparator: '', unit: '' };
       } else {
-        const comparator = normalizeComparator(match[1] ?? '') || normalizeComparator(match[3] ?? '');
+        const comparator = normalizeComparator(match[1] ?? '')
+          || normalizeComparator(match[3] ?? '')
+          || normalizeComparator(match[5] ?? '');
         entry = {
           raw: match[0].trim(),
           value: normalizeNumberToken(match[2]),
@@ -140,6 +145,7 @@ interface OutputSource {
   kind: 'output' | 'opinion' | 'detail' | RowKind;
   rowIndex?: number;
   rowKey?: string;
+  rowSignature?: string;
   field?: string;
   citedSpanIds: string[];
 }
@@ -165,12 +171,22 @@ function citedSpanIdsOf(row: RowWithSpans): string[] {
   return Array.from(new Set(ids));
 }
 
+function rowSignatureOf(row: RowWithSpans): string {
+  const record = row as unknown as Record<string, unknown>;
+  return Object.keys(record)
+    .filter((field) => !ROW_SKIP_FIELDS.has(field))
+    .sort()
+    .map((field) => `${field}:${typeof record[field] === 'string' ? record[field] : JSON.stringify(record[field] ?? '')}`)
+    .join('|');
+}
+
 function rowSources(rows: readonly RowWithSpans[] | undefined, kind: RowKind): OutputSource[] {
   if (!rows?.length) return [];
   const out: OutputSource[] = [];
   rows.forEach((row, rowIndex) => {
     const label = `${kind === 'adr' ? '이상반응' : kind === 'suspect' ? '의심약' : '병용약'} ${rowLabel(row)}`;
     const record = row as unknown as Record<string, unknown>;
+    const rowSignature = rowSignatureOf(row);
     for (const [field, value] of Object.entries(record)) {
       if (ROW_SKIP_FIELDS.has(field) || typeof value !== 'string' || !value.trim()) continue;
       out.push({
@@ -179,6 +195,7 @@ function rowSources(rows: readonly RowWithSpans[] | undefined, kind: RowKind): O
         kind,
         rowIndex,
         rowKey: rowLabel(row),
+        rowSignature,
         field,
         citedSpanIds: citedSpanIdsOf(row),
       });
@@ -187,61 +204,7 @@ function rowSources(rows: readonly RowWithSpans[] | undefined, kind: RowKind): O
   return out;
 }
 
-const RELATIVE_DATE_RE = /(\d+)\s*(초|분|시간|일|주|개월|년)\s*(후|뒤|만에|전|이내|경)/g;
-
-function normalizedRelativeDates(text: string): string[] {
-  return Array.from(text.matchAll(RELATIVE_DATE_RE), (match) => `${match[1]}${match[2]}${match[3]}`.replace(/\s+/g, ''));
-}
-
-function addRelativeDays(iso: string, amount: number, unit: string, direction: 'after' | 'before'): string | null {
-  const [y, m, d] = iso.split('-').map(Number);
-  if (!y || !m || !d) return null;
-  const date = new Date(Date.UTC(y, m - 1, d));
-  if (Number.isNaN(date.getTime())) return null;
-  const sign = direction === 'after' ? 1 : -1;
-  if (unit === '초' || unit === '분' || unit === '시간') {
-    date.setUTCHours(date.getUTCHours() + sign * amount * (unit === '초' ? 1 : unit === '분' ? 60 : 3600) / 3600);
-  } else if (unit === '일') {
-    date.setUTCDate(date.getUTCDate() + sign * amount);
-  } else if (unit === '주') {
-    date.setUTCDate(date.getUTCDate() + sign * amount * 7);
-  } else if (unit === '개월') {
-    date.setUTCMonth(date.getUTCMonth() + sign * amount);
-  } else {
-    date.setUTCFullYear(date.getUTCFullYear() + sign * amount);
-  }
-  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
-}
-
-/** 원문에 명시된 절대 날짜와 상대 간격이 모두 있을 때만 파생 날짜를 허용한다. */
-function deriveAnchoredDates(sourceText: string): Set<string> {
-  const out = new Set<string>();
-  const dateRe = /\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b/g;
-  const anchors = Array.from(sourceText.matchAll(dateRe), (m) => `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`);
-  if (anchors.length === 0) return out;
-  for (const match of sourceText.matchAll(RELATIVE_DATE_RE)) {
-    const amount = Number(match[1]);
-    const unit = match[2];
-    const direction = match[3] === '전' ? 'before' : 'after';
-    if (!Number.isFinite(amount)) continue;
-    for (const anchor of anchors) {
-      const derived = addRelativeDays(anchor, amount, unit, direction);
-      if (derived) out.add(derived);
-    }
-  }
-  return out;
-}
-
-function normalizeDate(y: string, m: string, d: string): string {
-  return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
-}
-
-const ISO_DATE_RE = /\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b/g;
-const FORMULATION_RE = /\b(ER|SR|XR|CR|SEMI|JR|FORTE)\b|(서방|세미|주니어)/gi;
-
-function normalizedDatesIn(text: string): string[] {
-  return Array.from(text.matchAll(ISO_DATE_RE), (m) => normalizeDate(m[1], m[2], m[3]));
-}
+const FORMULATION_RE = /\b(?:ER|SR|XR|CR|SEMI|JR|FORTE)\b|(?:서방|세미|주니어)/g;
 
 /** 단일 용량과 복합제 함량을 같은 정규화 토큰으로 모은다. */
 function dosageTokensOf(text: string): string[] {
@@ -276,8 +239,10 @@ export function fieldContainsNumericViolation(
   const reason = String(details.reason ?? '');
   if (reason === 'contradiction' || reason === 'missing_evidence' || (!reason && details.analyte)) {
     const analyte = String(details.analyte ?? '');
-    const expected = String(details.value ?? '');
-    if (!analyte || !expected) return false;
+    const rawExpected = String(details.value ?? '');
+    if (!analyte || !rawExpected) return false;
+    // 이전 저장분의 /mm3·IU/L 표기도 정규화된 동등 단위와 같은 값으로 본다.
+    const expected = rawExpected.replace(/\/mm3$/i, '/ul').replace(/iu\/l$/i, 'u/l');
     const entries = extractAnalyteEntries(text).get(analyte) ?? [];
     return entries.some((entry) => formatEntry(entry) === expected);
   }
@@ -295,7 +260,11 @@ export function fieldContainsNumericViolation(
     return Boolean(expected) && normalizedDatesIn(text).includes(expected);
   }
   if (reason === 'relative_date') {
-    const expected = String(details.value ?? '');
+    const rawExpected = String(details.value ?? '');
+    const legacy = rawExpected.match(/^([\d.]+)(초|분|시간|일|주|개월|년)(후|뒤|만에|전|이내|경|째)$/);
+    const expected = legacy
+      ? canonicalRelativeDate(Number(legacy[1]), legacy[2], legacy[3])
+      : rawExpected;
     return Boolean(expected) && normalizedRelativeDates(text).includes(expected);
   }
   if (reason === 'dosage_pairing') {
@@ -339,6 +308,7 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
       : []),
     ...(input.opinion ? [{ label: '검토의견', text: input.opinion, kind: 'opinion' as const, field: 'opinion', citedSpanIds: [] }] : []),
     ...(input.detail ? [{ label: '상세내용', text: input.detail, kind: 'detail' as const, field: 'detail', citedSpanIds: [] }] : []),
+    ...(input.revisedDetail ? [{ label: '정리본', text: input.revisedDetail, kind: 'detail' as const, field: 'revisedDetail', citedSpanIds: [] }] : []),
     ...rowSources(input.adrRows, 'adr'),
     ...rowSources(input.suspectRows, 'suspect'),
     ...rowSources(input.concomRows, 'concom'),
@@ -374,6 +344,7 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
             kind: item.kind,
             ...(item.rowIndex !== undefined ? { rowIndex: item.rowIndex } : {}),
             ...(item.rowKey ? { rowKey: item.rowKey } : {}),
+            ...(item.rowSignature ? { rowSignature: item.rowSignature } : {}),
             ...(item.field ? { field: item.field } : {}),
             citedSpanIds: item.citedSpanIds,
             analyte,
@@ -418,7 +389,6 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
     const allOutputText = sources.map((item) => item.text).join('\n');
     const dosage = checkDosageInvariants(source, allOutputText);
     dosage.warnings.forEach((message) => warnings.push(message));
-    const sourceFormulations = new Set(Array.from(sourceCorpus.matchAll(FORMULATION_RE), (m) => (m[0] || '').toLowerCase()));
     const reportedDosageValues = new Set<string>();
     for (const item of sources) {
       const scoped = item.citedSpanIds.length > 0 && Boolean(input.spans?.length);
@@ -432,6 +402,7 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
         kind: item.kind,
         ...(item.rowIndex !== undefined ? { rowIndex: item.rowIndex } : {}),
         ...(item.rowKey ? { rowKey: item.rowKey } : {}),
+        ...(item.rowSignature ? { rowSignature: item.rowSignature } : {}),
         ...(item.field ? { field: item.field } : {}),
         citedSpanIds: item.citedSpanIds,
       };
@@ -467,7 +438,6 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
           single.token,
         );
       }
-      if (sourceFormulations.size === 0) continue;
       const allowedFormulations = new Set(Array.from(allowedText.matchAll(FORMULATION_RE), (m) => (m[0] || '').toLowerCase()));
       for (const match of item.text.matchAll(FORMULATION_RE)) {
         const token = (match[0] || '').toLowerCase();
@@ -507,9 +477,13 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
   // 3) 날짜: 원문·인용 스팬·명시적 기준일+상대 간격으로 확인되는 날짜만 허용한다.
   if (sourceCorpus.trim()) {
     const dateRe = /\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b/g;
-    const sourceDates = new Set<string>(Array.from(sourceCorpus.matchAll(dateRe), (m) => normalizeDate(m[1], m[2], m[3])));
-    for (const derived of deriveAnchoredDates(sourceCorpus)) sourceDates.add(derived);
-    const sourceRelativeDates = new Set(normalizedRelativeDates(sourceCorpus));
+    // 날짜·상대 기간 근거는 중복 없이 문서 원문 하나만 사용한다(스팬을 이어 붙여 만든 가짜 인접 관계 금지).
+    const dateCorpus = source.trim()
+      ? source
+      : Array.from(new Set(spanList.map(spanText).filter(Boolean))).join('\n');
+    const sourceDates = new Set<string>(Array.from(dateCorpus.matchAll(dateRe), (m) => normalizeDate(m[1], m[2], m[3])));
+    for (const derived of deriveAnchoredDates(dateCorpus)) sourceDates.add(derived);
+    const sourceRelativeDates = new Set(normalizedRelativeDates(dateCorpus, true));
     for (const item of sources) {
       for (const match of item.text.matchAll(dateRe)) {
         const normalized = normalizeDate(match[1], match[2], match[3]);
@@ -525,6 +499,7 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
               kind: item.kind,
               ...(item.rowIndex !== undefined ? { rowIndex: item.rowIndex } : {}),
               ...(item.rowKey ? { rowKey: item.rowKey } : {}),
+              ...(item.rowSignature ? { rowSignature: item.rowSignature } : {}),
               ...(item.field ? { field: item.field } : {}),
               citedSpanIds: item.citedSpanIds,
               date: normalized,
@@ -534,19 +509,24 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
           normalized,
         );
       }
-      for (const relative of normalizedRelativeDates(item.text)) {
-        if (sourceRelativeDates.has(relative)) continue;
+      for (const relativeEntry of relativeDateEntries(item.text)) {
+        const relative = relativeEntry.value;
+        const followingText = item.text.slice(relativeEntry.end, relativeEntry.end + 24);
+        if (sourceRelativeDates.has(relative)
+          || datePairSupportsRelative(dateCorpus, relative, followingText)) continue;
+        const message = `${item.label}${item.field ? `.${item.field}` : ''}의 상대 날짜 표현('${relative}')이 원문 근거와 일치하지 않습니다.`;
         pushViolation(
           `relative-date|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${relative}`,
           {
             code: 'V3',
             severity: 'error',
-            message: `${item.label}${item.field ? `.${item.field}` : ''}의 상대 날짜 표현('${relative}')이 원문 근거와 일치하지 않습니다.`,
+            message,
             rowKey: item.rowKey ?? item.label,
             details: {
               kind: item.kind,
               ...(item.rowIndex !== undefined ? { rowIndex: item.rowIndex } : {}),
               ...(item.rowKey ? { rowKey: item.rowKey } : {}),
+              ...(item.rowSignature ? { rowSignature: item.rowSignature } : {}),
               ...(item.field ? { field: item.field } : {}),
               citedSpanIds: item.citedSpanIds,
               value: relative,

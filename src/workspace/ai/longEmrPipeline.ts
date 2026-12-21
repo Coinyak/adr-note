@@ -332,6 +332,10 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     }
   }
   const repullContext = repullBlocks.join('\n\n');
+  // 의견 단계 V3는 추출 스팬과 재조회한 접힌 스팬을 모두 근거로 인정한다.
+  const opinionSpans = Array.from(new Map(
+    [...spans, ...repullHits.map((hit) => hit.span)].map((span) => [span.spanId, span]),
+  ).values());
 
   const officialContext = buildStepBContext({
     evidence,
@@ -385,7 +389,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   const verifyOpinionStage = (candidateOpinion: string, candidateAiWho: string, candidateDetail = aiDetail) => {
     const v3 = verifyNumericFormulationGuard({
       rawText: rawEmr,
-      spans,
+      spans: opinionSpans,
       opinion: candidateOpinion,
       detail: candidateDetail || undefined,
     });
