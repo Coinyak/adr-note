@@ -262,7 +262,7 @@ async function verifySingleReview(
   });
   const pruned = pruneV1BlockedRows(parsed, verification.violations);
   const factGuarded = guardReviewOutputFacts(opts.working, pruned.data, {
-    stripScoreSummaries: hasBlockedFactRule(opts.reportConfig),
+    stripScoreSummaries: hasBlockedFactRule(opts.reportConfig, opts.caseRules),
   });
   const sanitized = factGuarded.warnings.length
     ? { ...pruned, data: factGuarded.data, warnings: [...(pruned.warnings ?? []), ...factGuarded.warnings] }
@@ -480,7 +480,7 @@ async function decomposedReviewCall(
   const parsed = buildParsedReview(output);
   if (!parsed) return null;
   const factGuarded = guardReviewOutputFacts(opts.working, parsed.data, {
-    stripScoreSummaries: hasBlockedFactRule(opts.reportConfig),
+    stripScoreSummaries: hasBlockedFactRule(opts.reportConfig, opts.caseRules),
   });
   if (factGuarded.warnings.length) {
     parsed.data = factGuarded.data;

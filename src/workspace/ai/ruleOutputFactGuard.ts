@@ -78,13 +78,13 @@ export interface RuleOutputFactGuardResult {
  * 모델이 근거 없는 규칙을 따라 원문·기존 표에 없는 수치·용량·체중을 제안해도
  * 해당 필드·텍스트·환자 정보가 최종 문서에 반영되지 않게 한다.
  */
-export function hasBlockedFactRule(reportConfig?: ReportConfig): boolean {
-  if (!reportConfig) return false;
+export function hasBlockedFactRule(reportConfig?: ReportConfig, extraRules: readonly string[] = []): boolean {
   const rules = [
-    ...(reportConfig.customRules ?? []).filter((rule) => rule.enabled).map((rule) => rule.text),
-    reportConfig.activeEvaluationCriteria ?? '',
-    ...(reportConfig.activeEvaluationStyleRules ?? []),
-    ...(reportConfig.evaluationProfiles ?? []).flatMap((profile) => [profile.criteria ?? '', ...(profile.styleRules ?? [])]),
+    ...extraRules,
+    ...(reportConfig?.customRules ?? []).filter((rule) => rule.enabled).map((rule) => rule.text),
+    reportConfig?.activeEvaluationCriteria ?? '',
+    ...(reportConfig?.activeEvaluationStyleRules ?? []),
+    ...(reportConfig?.evaluationProfiles ?? []).flatMap((profile) => [profile.criteria ?? '', ...(profile.styleRules ?? [])]),
   ].filter((text) => typeof text === 'string' && text.trim());
   return rules.some((text) => getTier1SafetyReason(text) !== null);
 }
