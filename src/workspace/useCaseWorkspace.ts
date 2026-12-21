@@ -354,10 +354,15 @@ export function useCaseWorkspace({ autosaveOn, view, showToast }: CaseWorkspaceO
   const saveCurrentCase = useCallback(async () => {
     if (view !== 'editor' || casesRef.current.length === 0) return;
     const snapshot = getCaseById(curCase.id) || curCase;
+    // 수동 저장이 대기 중인 자동 저장을 대신하므로 같은 스냅샷을 두 번 쓰지 않는다.
+    pendingSaveIdsRef.current.delete(snapshot.id);
     const save = persistCase(snapshot);
     const version = saveVersions.current.get(snapshot.id);
     const saved = await save;
-    if (saveVersions.current.get(snapshot.id) !== version) return;
+    if (saveVersions.current.get(snapshot.id) !== version) {
+      showToast('저장 중 변경된 내용이 있습니다. 최신 내용을 확인해 주세요.');
+      return;
+    }
     if (saved) {
       if (JSON.stringify(getCaseById(snapshot.id)) === JSON.stringify(snapshot) && !pendingSaveIdsRef.current.has(snapshot.id)) {
         showToast('저장했습니다.');

@@ -179,7 +179,7 @@ export const A4ConcomTable: React.FC<A4ConcomTableProps> = ({ curCase, onUpdateC
                             value={isPlaceholderText(r.indication) ? '' : r.indication}
                             onChange={(e) => {
                               const v = e.target.value;
-                              onUpdateCase((p) => ({ ...p, concomRows: p.concomRows.map((x, idx) => (idx === i ? { ...x, indication: v } : x)) }));
+                              onUpdateCase((p) => ({ ...p, concomRows: p.concomRows.map((x, idx) => (idx === i ? { ...x, indication: v, ...(v.trim() !== x.indication.trim() ? { meddraCode: '' } : {}) } : x)) }));
                             }}
                           />
                           {r.meddraCode && (

@@ -1,6 +1,19 @@
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use std::sync::LazyLock;
+
+static RE_UNIT_U: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)\s*u").unwrap());
+static RE_QD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)q\.?d\.?").unwrap());
+static RE_QOD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)q\.?o\.?d\.?").unwrap());
+static RE_IU: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bIU\b").unwrap());
+static RE_MSO4: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bMSO4\b").unwrap());
+static RE_MGSO4: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bMgSO4\b").unwrap());
+static RE_TRAILING_ZERO: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\b([0-9]+)\.0\s*(mg|g|ml|mcg|µg)\b").unwrap());
+static RE_LEADING_DOT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\.([0-9]+\s*(?:mg|g|ml|mcg|µg))\b").unwrap());
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -27,8 +40,7 @@ pub fn detect_forbidden_abbrs(text: &str) -> Vec<KopsWarning> {
     let mut warns = Vec::new();
     let mut seen = HashSet::new();
 
-    let re_u = Regex::new(r"(?i)(?:\d+(?:\.\d+)?|\.\d+)\s*u").unwrap();
-    for m in re_u.find_iter(text) {
+    for m in RE_UNIT_U.find_iter(text) {
         let before_ok = m.start() == 0
             || !text[..m.start()]
                 .chars()
@@ -59,22 +71,46 @@ pub fn detect_forbidden_abbrs(text: &str) -> Vec<KopsWarning> {
         }
     }
 
-    let simple_rules = [
-        (r"\bIU\b", "IU", "International Unit", "KOPS·ISMP 주의약어 \"IU\" → \"IV\" 또는 \"10\"으로 오인 위험"),
-        (r"(?i)\bq\.?d\.?\b", "QD", "1일 1회(매일)", "KOPS·ISMP 금지약어 \"QD\" → QOD(격일)와 혼동 위험"),
-        (r"(?i)\bq\.?o\.?d\.?\b", "QOD", "격일(2일 1회)", "KOPS·ISMP 금지약어 \"QOD\" → QD(매일)와 혼동 위험"),
-        (r"\bMSO4\b", "MSO4", "Morphine sulfate", "KOPS·ISMP 혼동약어 \"MSO4\" → MgSO4와 오인 위험"),
-        (r"\bMgSO4\b", "MgSO4", "Magnesium sulfate", "KOPS·ISMP 혼동약어 \"MgSO4\" → MSO4와 오인 위험"),
+    let boundary_rules: [(&Regex, &str, &str); 2] = [
+        (&RE_QD, "1일 1회(매일)", "KOPS·ISMP 금지약어 \"QD\" → QOD(격일)와 혼동 위험"),
+        (&RE_QOD, "격일(2일 1회)", "KOPS·ISMP 금지약어 \"QOD\" → QD(매일)와 혼동 위험"),
     ];
-    for (pat, orig, safe, reason) in simple_rules {
-        let re = Regex::new(pat).unwrap();
+    for (re, safe, reason) in boundary_rules {
+        for m in re.find_iter(text) {
+            let before_ok = m.start() == 0
+                || !text[..m.start()]
+                    .chars()
+                    .next_back()
+                    .map(|c| c.is_ascii_alphanumeric() || c == '.')
+                    .unwrap_or(false);
+            let mut after_chars = text[m.end()..].chars();
+            let after_ok = if m.as_str().ends_with('.') {
+                !matches!(after_chars.next(), Some(c) if c.is_ascii_alphanumeric())
+            } else {
+                match (after_chars.next(), after_chars.next()) {
+                    (None, _) => true,
+                    (Some('.'), Some(next)) => !next.is_ascii_alphanumeric(),
+                    (Some(c), _) => !c.is_ascii_alphanumeric(),
+                }
+            };
+            if before_ok && after_ok {
+                push_unique(&mut warns, &mut seen, m.as_str().to_string(), safe.to_string(), reason);
+            }
+        }
+    }
+
+    let simple_rules: [(&Regex, &str, &str, &str); 3] = [
+        (&RE_IU, "IU", "International Unit", "KOPS·ISMP 주의약어 \"IU\" → \"IV\" 또는 \"10\"으로 오인 위험"),
+        (&RE_MSO4, "MSO4", "Morphine sulfate", "KOPS·ISMP 혼동약어 \"MSO4\" → MgSO4와 오인 위험"),
+        (&RE_MGSO4, "MgSO4", "Magnesium sulfate", "KOPS·ISMP 혼동약어 \"MgSO4\" → MSO4와 오인 위험"),
+    ];
+    for (re, orig, safe, reason) in simple_rules {
         if re.is_match(text) {
             push_unique(&mut warns, &mut seen, orig.to_string(), safe.to_string(), reason);
         }
     }
 
-    let re_tz = Regex::new(r"(?i)\b(\d+)\.0\s*(mg|g|ml|mcg|µg)\b").unwrap();
-    for caps in re_tz.captures_iter(text) {
+    for caps in RE_TRAILING_ZERO.captures_iter(text) {
         let full = caps[0].to_string();
         let safe = format!("{}{}", &caps[1], &caps[2]);
         push_unique(
@@ -86,8 +122,7 @@ pub fn detect_forbidden_abbrs(text: &str) -> Vec<KopsWarning> {
         );
     }
 
-    let re_lz = Regex::new(r"(?i)\.(\d+\s*(?:mg|g|ml|mcg|µg))\b").unwrap();
-    for m in re_lz.find_iter(text) {
+    for m in RE_LEADING_DOT.find_iter(text) {
         let before_ok = m.start() == 0
             || !text[..m.start()]
                 .chars()
@@ -132,8 +167,25 @@ mod tests {
 
     #[test]
     fn ignores_safe_standard_units() {
-        let text = "Amlodipine 5mg 1일 1회, 0.25mg 경구 복용, IV 10 Unit";
+        let text = "Amlodipine 5mg 1일 1회, 0.25mg 경구 복용, IV 10 Unit, 10u/L, 50ug, 50mcg, eqd, squad, q.d.s, e.q.d., ２U";
         let warns = detect_forbidden_abbrs(text);
-        assert!(warns.is_empty());
+        assert!(warns.is_empty(), "unexpected warnings: {warns:?}");
+    }
+
+    #[test]
+    fn matches_compact_unit_and_dotted_frequency_preserving_exact_orig() {
+        let text = "Insulin 10U, 10 u, .5U SC q.d. 및 Q.D. 또는 q.o.d. qod 투여 q.d..SC q.o.d..SC q.d/PRN";
+        let warns = detect_forbidden_abbrs(text);
+        let origs: Vec<&str> = warns.iter().map(|w| w.orig.as_str()).collect();
+        for expected in ["10U", "10 u", ".5U", "q.d.", "Q.D.", "q.o.d.", "qod", "q.d"] {
+            assert!(origs.contains(&expected), "missing {expected} in {origs:?}");
+        }
+        assert_eq!(warns.iter().find(|w| w.orig == ".5U").unwrap().safe, "0.5 Unit");
+        assert_eq!(warns.iter().find(|w| w.orig == "q.d.").unwrap().safe, "1일 1회(매일)");
+        assert_eq!(warns.iter().find(|w| w.orig == "q.o.d.").unwrap().safe, "격일(2일 1회)");
+
+        let double_dot = detect_forbidden_abbrs("q.d..SC q.o.d..SC q.d/PRN");
+        let dd_origs: Vec<&str> = double_dot.iter().map(|w| w.orig.as_str()).collect();
+        assert_eq!(dd_origs, vec!["q.d.", "q.d", "q.o.d."]);
     }
 }

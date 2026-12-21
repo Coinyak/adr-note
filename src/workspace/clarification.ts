@@ -118,7 +118,6 @@ export function setClarificationAnswer(items: EditQuestionItem[], id: string, se
     return { ...q, status: 'answered', resolved: true, selectedOption, selectedOptions: choices?.length ? choices : undefined, answerValue: validated, answerSource: 'user' };
   });
 }
-export function deferClarificationQuestion(items: EditQuestionItem[], id: string): EditQuestionItem[] { return update(items, id, { status: 'deferred', resolved: false }); }
 export function markClarificationUnknown(items: EditQuestionItem[], id: string, label = '미상'): EditQuestionItem[] { return update(items, id, { status: 'unknown', resolved: true, selectedOption: label, selectedOptions: undefined, answerValue: undefined, answerSource: 'user' }); }
 export function markClarificationNotApplicable(items: EditQuestionItem[], id: string, label = '해당 없음'): EditQuestionItem[] { return update(items, id, { status: 'not_applicable', resolved: true, selectedOption: label, selectedOptions: undefined, answerValue: undefined, answerSource: 'user' }); }
 export function orderClarificationQuestions(items: EditQuestionItem[]): EditQuestionItem[] {
