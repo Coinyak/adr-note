@@ -40,12 +40,9 @@ import {
   formatChatWriteOutcome,
   reconcileCommittedChatWrite,
 } from '../chatReport';
-import {
-  buildMeddraAiExpansionPrompt,
-  parseMeddraAiExpansion,
-  resolveLocalMeddraChat,
-} from '../meddraLookup';
 import { verifyChatMeddraReply } from '../meddraVerification';
+import { runChatMeddraBranch } from './chatMeddraBranch';
+import { hasRemainingAnalysisRequest } from '../../domain/meddraRequest';
 import type { ChatThreadCommitMeta } from '../useChatThreads';
 import type { AdrJsonRetryOptions, AdrJsonRetryResult, SendChatRequestOptions } from '../usePhiGate';
 import { prepareChatRequestContext } from './chatRequestContext';
@@ -576,11 +573,20 @@ export function useChatSendWorkflow({
     let activeCaseReportRules = reportScopedRulesRef.current[targetCaseSnap.id] ?? [];
     // Questions about app-owned data are answered before rule-save or AI
     // routing. They must not change settings or send the report to a model.
+    const meddraLookupActive =
+      attachments.length === 0 &&
+      imagesBase64.length === 0 &&
+      (isMeddraLookupRequest(text) || meddraFollowUp?.kind === 'lookup');
     const localAction =
       !options?.clarificationJudgment && attachments.length === 0 && imagesBase64.length === 0
         ? resolveLocalChatAction(text, activeReportConfig.customRules, targetCaseSnap, activeCaseReportRules)
         : null;
-    if (localAction) {
+    const localActionIsDateOrBlank =
+      Boolean(localAction) &&
+      ['날짜 확인', '빈칸 확인', '빈칸 · 날짜 확인'].some((label) => localAction!.meta.includes(label));
+    const deferLocalAction =
+      Boolean(localAction) && localActionIsDateOrBlank && hasRemainingAnalysisRequest(text);
+    if (localAction && !deferLocalAction && !meddraLookupActive) {
       appendReplyToThread(threadId, afterUser, {
         id: `read_${crypto.randomUUID()}`,
         sender: 'ai',
@@ -591,73 +597,22 @@ export function useChatSendWorkflow({
       return;
     }
 
-    if (
-      attachments.length === 0 &&
-      imagesBase64.length === 0 &&
-      (isMeddraLookupRequest(text) || meddraFollowUp?.kind === 'lookup')
-    ) {
-      const controller = new AbortController();
-      const stopMascotWork = startMascotWork({
+    if (meddraLookupActive) {
+      await runChatMeddraBranch({
+        text,
+        targetCaseSnap,
+        targetCaseId,
         threadId,
-        caseId: targetCaseId,
-        activity: 'answer',
-        stage: 'write',
-        controller,
+        afterUser,
+        meddraFollowUp,
+        localAction: localActionIsDateOrBlank ? localAction : null,
+        appendReplyToThread,
+        showToast,
+        startMascotWork,
+        updateMascotWorkBanner,
+        showReviewProgress,
+        sendChatRequest,
       });
-      try {
-        const meddraPatientNames = collectPatientNames(targetCaseSnap, text);
-        let phiCancelled = false;
-        const meddraAction = await resolveLocalMeddraChat(text, targetCaseSnap, {
-          signal: controller.signal,
-          ...(meddraFollowUp?.kind === 'lookup'
-            ? { terms: meddraFollowUp.terms, fromCurrentCase: false }
-            : {}),
-          expandUnmatchedWithAi: async (items, status, signal) => {
-            const { systemPrompt, userPrompt } = buildMeddraAiExpansionPrompt(items, status);
-            const attemptSignal = signal ?? controller.signal;
-            const structuredMaskTerms = collectStructuredPhiTerms(targetCaseSnap);
-            const sent = await sendChatRequest({
-              actionLabel: 'MedDRA 용어 해석',
-              caseId: targetCaseId,
-              systemPrompt,
-              userPrompt,
-              patientNames: meddraPatientNames,
-              imagesBase64: [],
-              structuredMaskTerms,
-              signal: attemptSignal,
-              reasoningEffort: 'low',
-              injectStreamReviewBrief: false,
-              onAttempt: (attempt) => updateMascotWorkBanner(controller, attempt),
-              onProgress: (message) => showReviewProgress(controller, message),
-            });
-            if (!sent) {
-              phiCancelled = true;
-              return null;
-            }
-            if (!sent.ok) {
-              if (!sent.offlinePreview && sent.phiCancelled) phiCancelled = true;
-              return null;
-            }
-            return parseMeddraAiExpansion(sent.data.reply);
-          },
-        });
-        if (controller.signal.aborted) {
-          showToast('작업을 중단했습니다.');
-          return;
-        }
-        if (phiCancelled) {
-          showToast('외부 AI 전송을 취소했습니다.');
-        }
-        appendReplyToThread(threadId, afterUser, {
-          id: `meddra_${crypto.randomUUID()}`,
-          sender: 'ai',
-          text: meddraAction.reply,
-          meta: meddraAction.meta,
-          ...(meddraAction.meddra ? { meddraLookup: meddraAction.meddra } : {}),
-        });
-      } finally {
-        stopMascotWork();
-      }
       return;
     }
 

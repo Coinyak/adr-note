@@ -1,14 +1,14 @@
 import React from 'react';
 import type {
   AdrCase,
-  AdrRow,
   EditQuestionItem,
   EditQuestionOption,
 } from '../../types/adr';
 import { BUILTIN_MEDICAL_TERMS } from '../../constants/kaers';
 import { isConfirmOnlyProposal } from '../../domain/adrUpdate';
 import { diffFixText } from '../../utils/fixDiff';
-import { detectForbiddenAbbrsLocal, formatMeddraKoCode } from '../../utils/ruleEngine';
+import { detectForbiddenAbbrsLocal } from '../../utils/ruleEngine';
+import { MeddraStandardTermsPanel } from '../meddra/MeddraStandardTermsPanel';
 import {
   appliedClarificationQuestionIds,
   normalizeClarificationQuestions,
@@ -19,71 +19,6 @@ import { EditQuestionsCard } from '../EditQuestionsCard';
 import { ApplySummaryCard } from './ApplySummaryCard';
 import { ForbiddenAbbrWarnings } from './ForbiddenAbbrWarnings';
 import { ConfirmProposalCard } from './ConfirmProposalCard';
-
-export interface EditMeddraTag {
-  ko: string;
-  code: string;
-  rowIdx?: number;
-}
-
-/** 이상반응 표·제안에 매핑된 MedDRA 코드를 공식 표시명으로 모은다. */
-export function collectEditMeddraTags(curCase: AdrCase): EditMeddraTag[] {
-  const tags = new Map<string, EditMeddraTag>();
-  const add = (term: string | undefined, code: string | undefined, rowIdx?: number) => {
-    const cleanCode = (code ?? '').trim();
-    if (!cleanCode) return;
-    const existing = tags.get(cleanCode);
-    if (existing) {
-      if (existing.rowIdx === undefined && rowIdx !== undefined) {
-        tags.set(cleanCode, { ...existing, rowIdx });
-      }
-      return;
-    }
-    tags.set(cleanCode, { ko: (term ?? '').trim() || cleanCode, code: cleanCode, rowIdx });
-  };
-  for (const tag of curCase.meddra) add(tag.ko, tag.code);
-  curCase.adrRows.forEach((row, idx) => add(row.meddraLabel || row.term, row.meddra, idx));
-  for (const proposal of curCase.pendingProposals ?? []) {
-    if (proposal.kind !== 'adr' || proposal.rejected) continue;
-    const rows = Array.isArray(proposal.payload.adrRows) ? (proposal.payload.adrRows as AdrRow[]) : [];
-    for (const row of rows) add(row.meddraLabel || row.term, row.meddra);
-  }
-  return [...tags.values()];
-}
-
-export const MeddraStandardTermsCard: React.FC<{
-  tags: EditMeddraTag[];
-  onApplyMeddraTerm: (term: string, code: string, targetRowIdx?: number) => void;
-  onOpenRefModal: (tab: string) => void;
-}> = ({ tags, onApplyMeddraTerm, onOpenRefModal }) => {
-  if (tags.length === 0) return null;
-  return (
-    <div className="card">
-      <div className="card-head">
-        <div>
-          <div className="card-title"><span className="dot-ind green" />MedDRA 표준 용어 ({tags.length})</div>
-          <div style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>이상반응 표·제안에 자동 매핑된 공식 LLT</div>
-        </div>
-        <button type="button" className="btn-xs" onClick={() => onOpenRefModal('meddra')}>사전</button>
-      </div>
-      <div className="meddra-item-list">
-        {tags.map((tag) => (
-          <div key={tag.code} className="meddra-item">
-            <span><b>{formatMeddraKoCode(tag.ko, tag.code)}</b></span>
-            <button
-              type="button"
-              className="btn-xs"
-              onClick={() => onApplyMeddraTerm(tag.ko, tag.code, tag.rowIdx)}
-              title="2. 이상반응 표에 적용"
-            >
-              표에 적용
-            </button>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-};
 
 export interface ProofreadTabPanelProps {
   curCase: AdrCase;
@@ -136,7 +71,6 @@ export const ProofreadTabPanel: React.FC<ProofreadTabPanelProps> = ({
   const fullText = `${curCase.detail} ${curCase.opinion}`;
   const kopsWarns = detectForbiddenAbbrsLocal(fullText);
   const stdTerms = BUILTIN_MEDICAL_TERMS.filter((term) => fullText.includes(term.term));
-  const editMeddraTags = React.useMemo(() => collectEditMeddraTags(curCase), [curCase]);
   const proposals = (curCase.pendingProposals || []).filter((proposal) => !proposal.rejected);
   const bulkProposals = proposals.filter((proposal) => !isConfirmOnlyProposal(proposal.kind));
   const confirmPendingProposals = proposals.filter((proposal) => isConfirmOnlyProposal(proposal.kind));
@@ -248,7 +182,7 @@ export const ProofreadTabPanel: React.FC<ProofreadTabPanelProps> = ({
         )}
       </div>
 
-      <MeddraStandardTermsCard tags={editMeddraTags} onApplyMeddraTerm={onApplyMeddraTerm} onOpenRefModal={onOpenRefModal} />
+      <MeddraStandardTermsPanel curCase={curCase} onApplyMeddraTerm={onApplyMeddraTerm} onOpenRefModal={onOpenRefModal} />
 
       {detailProposals.map((proposal) => (
         <ConfirmProposalCard

@@ -328,5 +328,3 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
     </section>
   );
 };
-
-export default VerificationSummaryCard;

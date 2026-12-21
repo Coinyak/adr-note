@@ -49,5 +49,3 @@ export const EmrRepullHitList: React.FC<EmrRepullHitListProps> = ({
     </div>
   );
 };
-
-export default EmrRepullHitList;

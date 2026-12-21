@@ -22,7 +22,7 @@ import {
   POLICY_MODE_LABELS,
   PROFILE_SELECT_PREFIX,
 } from '../utils/reportConfig';
-import { detectForbiddenAbbrsLocal, formatMeddraKoCode } from '../utils/ruleEngine';
+import { detectForbiddenAbbrsLocal } from '../utils/ruleEngine';
 import { unresolvedCorrectionCount } from '../workspace/workspaceBootstrap';
 import { Mascot } from './Mascot';
 import { PairChecklistLists, PairEvalGrid } from './PairEvalDetail';
@@ -36,7 +36,8 @@ import { ConfirmProposalCard } from './rightpanel/ConfirmProposalCard';
 import { VerificationSummaryCard } from './rightpanel/VerificationSummaryCard';
 import type { ReviewVerificationSummary } from '../workspace/ai/reviewVerification';
 import { DeferQuestionsNotice } from './rightpanel/DeferQuestionsNotice';
-import { ProofreadTabPanel, MeddraStandardTermsCard, collectEditMeddraTags } from './rightpanel/ProofreadTabPanel';
+import { ProofreadTabPanel } from './rightpanel/ProofreadTabPanel';
+import { MeddraStandardTermsPanel } from './meddra/MeddraStandardTermsPanel';
 
 function formatShortSae(sae: string): string {
   const trimmed = (sae || '').trim();
@@ -191,7 +192,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   const appliedQuestionIds = React.useMemo(() => appliedClarificationQuestionIds(curCase), [curCase]);
   const reviewFullText = `${curCase.detail} ${curCase.opinion}`;
   const reviewKopsWarns = detectForbiddenAbbrsLocal(reviewFullText);
-  const reviewMeddraTags = React.useMemo(() => collectEditMeddraTags(curCase), [curCase]);
   const pairEvals = curCase.evalSummary.pairEvals || [];
   const [expandedPair, setExpandedPair] = React.useState<number | null>(null);
   const [kaersAuditFilter, setKaersAuditFilter] = React.useState<'gaps' | 'all'>('gaps');
@@ -752,41 +752,11 @@ export const RightPanel: React.FC<RightPanelProps> = ({
               onCopyText={onCopyText}
             />
 
-            <MeddraStandardTermsCard tags={reviewMeddraTags} onApplyMeddraTerm={onApplyMeddraTerm} onOpenRefModal={onOpenRefModal} />
-
-            <div className="card">
-              <div className="card-head">
-                <div className="card-title"><span className="dot-ind green" />MedDRA LLT</div>
-                <button type="button" className="btn-xs" onClick={() => onOpenRefModal('meddra')}>사전 임포트</button>
-              </div>
-              {curCase.meddra.length > 0 ? (
-                curCase.meddra.map((m) => (
-                  <div key={m.code} className="meddra-item">
-                    <span><b>{formatMeddraKoCode(m.ko, m.code)}</b></span>
-                    <div style={{ display: 'flex', gap: 4 }}>
-                      <button
-                        type="button"
-                        className="btn-xs"
-                        onClick={() => onApplyMeddraTerm(m.ko, m.code)}
-                        title="2. 이상반응 표에 적용"
-                      >
-                        표에 적용
-                      </button>
-                      <button
-                        type="button"
-                        className="ico-btn"
-                        onClick={() => onCopyText(formatMeddraKoCode(m.ko, m.code), 'MedDRA 용어를 복사했습니다.')}
-                        title="복사"
-                      >
-                        <svg className="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
-                      </button>
-                    </div>
-                  </div>
-                ))
-              ) : (
-                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>감지된 용어 없음</div>
-              )}
-            </div>
+            <MeddraStandardTermsPanel
+              curCase={curCase}
+              onApplyMeddraTerm={onApplyMeddraTerm}
+              onOpenRefModal={onOpenRefModal}
+            />
 
             <VerificationSummaryCard
               summary={reviewVerification && reviewVerification.caseId === curCase.id ? reviewVerification : null}
