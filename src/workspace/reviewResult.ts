@@ -17,6 +17,7 @@ import { deriveClinicalFacts, reconcileOpinionSeverity } from '../domain/evalChe
 import { preserveProposedSymptoms } from './chatProposals';
 import { numericHoldCollection, numericHoldOf } from './ai/reviewReplySpans';
 import { buildPatientMeasureGrounding, validatePatientNumericFields } from '../domain/verification/numericEvidence';
+import { preserveHeldRowEdits } from './heldReviewPreservation';
 import type { NumericRowKind } from '../domain/verification/numericQuarantine';
 import { replaceAiPairEvals } from './pairEvaluation';
 import { deriveDateGapQuestions, mergeDerivedClarifications, normalizeClarificationQuestions } from './clarification';
@@ -178,8 +179,12 @@ export function applyParsedReview(args: {
       };
     }
   }
-  const review = applyReviewResponse(working, parsedForApply);
-  const detailCandidate = sanitizeClinicalDetail(args.parsed.data.detail || args.parsed.data.revisedDetail || '');
+  const preservedParsed = {
+    ...parsedForApply,
+    data: preserveHeldRowEdits(working, parsedForApply.data),
+  };
+  const review = applyReviewResponse(working, preservedParsed);
+  const detailCandidate = sanitizeClinicalDetail(preservedParsed.data.detail || preservedParsed.data.revisedDetail || '');
   const autoDetail = resolveAutoDistilledDetail(working, detailCandidate);
   const confirmProposals = [...review.confirmProposals];
   if (detailCandidate && !autoDetail && detailCandidate !== working.detail.trim()) {

@@ -268,5 +268,46 @@ describe('U05 — 보류 이후 정상 본문·후보 보존과 단위·차원·
     const reopened = JSON.parse(JSON.stringify(bulkConfirm)) as AdrCase;
     expect(reopened.adrRows[1].timeNote).toBe('ANC 1,200/µL 사용자 확정');
     expect(reopened.adrRows[0].term).toBe('두통');
+
+    // 사용자 편집 뒤 재리뷰가 이전 후보를 다시 제시해도 사용자가 고친 필드·추가한 행·순서를 유지한다.
+    const reReply = '```adr-update\n' + JSON.stringify({
+      adrRows: [{ term: '발진', startDate: '2026-12-01', endDate: '', timeNote: 'ANC 1,700/µL', outcome: '회복됨', sae: '비중대', action: '' }],
+      opinion: '발진은 ANC 1,700/µL로 확인되었다.',
+      causality: { who: 'Possible (가능함)' },
+    }) + '\n```';
+    const rereview = await callReviewAi({
+      working: reopened,
+      userPrompt: '리뷰해 주세요.',
+      reportConfig: DEFAULT_REPORT_CONFIG,
+      caseRules: [],
+      policy: 'clinical',
+      userRefs: [],
+      pathBCases: [],
+      evidence: [],
+      confirmedAnswers: [],
+      llmConfig: {
+        provider: 'openAiApi', model: 'fixed', ollamaLocalUrl: '', ollamaCloudUrl: '', customBaseUrl: '',
+        maskPhiForCloud: true, confirmPhiBeforeSend: false, enabledProviders: [], visibleModels: {}, reasoningEffort: 'auto',
+      },
+      providerStatuses: [],
+      signal: new AbortController().signal,
+      reportProgress: () => undefined,
+      onAttempt: () => undefined,
+      callAiWithAdrJsonRetry: legacyMock(reReply) as never,
+    });
+    expect(rereview.parsed?.ok).toBe(true);
+    if (!rereview.parsed?.ok) return;
+    const reapplied = applyParsedReview({
+      working: reopened,
+      parsed: rereview.parsed,
+      sourceDetail: reopened.detail,
+      sourceRawEmr: reopened.rawEmr,
+      reportProgress: () => undefined,
+    });
+    const rePrepared = prepareReviewedCase(reapplied.working, reapplied.confirmProposals, '2026-12-21T00:01:00.000Z');
+    const keptRow = rePrepared.adrRows.find((row) => row.term === '발진');
+    expect(keptRow?.timeNote).toBe('ANC 1,200/µL 사용자 확정');
+    expect(keptRow?.outcome).toBe('회복중');
+    expect(rePrepared.adrRows.map((row) => row.term)).toEqual(['두통', '발진']);
   });
 });
