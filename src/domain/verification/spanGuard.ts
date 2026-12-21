@@ -101,8 +101,12 @@ function adrTermSupportDetail(
   const haystack = normalizeSupportText(`${ref.quote ?? ''} ${spanTextValue}`);
   const gradeSpec = extractAdrGradeSpec(term);
   if (gradeSpec) {
-    if (!baseTermSupported(gradeSpec.base, haystack)) return { supported: false, gradeUnconfirmed: false };
-    if (!spanMentionsGrade(haystack, gradeSpec.number)) {
+    const clauses = haystack.split(/[.!?。\n;]+/).map((item) => item.trim()).filter(Boolean);
+    const symptomSupported = clauses.some((clause) => baseTermSupported(gradeSpec.base, clause));
+    if (!symptomSupported) return { supported: false, gradeUnconfirmed: false };
+    const gradeSupported = clauses.some((clause) =>
+      baseTermSupported(gradeSpec.base, clause) && spanMentionsGrade(clause, gradeSpec.number));
+    if (!gradeSupported) {
       return { supported: false, gradeUnconfirmed: true, gradeText: gradeSpec.text };
     }
     return { supported: true, gradeUnconfirmed: false };
@@ -151,27 +155,33 @@ function extractFormulationMarkers(value: string): Set<string> {
   return out;
 }
 
-/** 약물 행의 현재 인용이 대상 약물명·함량·제형을 실제로 뒷받침하는지 확인한다. */
+/** 약물 행의 현재 인용이 대상 약물명·함량·제형을 같은 약물 언급 안에서 뒷받침하는지 확인한다. */
 function refSupportsDrugTerm(drug: string, ref: SpanRefLike, spanTextValue: string): boolean {
   const normalized = normalizeSupportText(drug);
   if (!normalized) return true;
   const rawHaystack = normalizeSupportText(`${ref.quote ?? ''} ${spanTextValue}`);
   const strengths = extractStrengthValues(normalized);
-  if (strengths.length > 0) {
-    const spanStrengths = extractStrengthValues(rawHaystack);
-    if (spanStrengths.length === 0 || !strengths.some((item) => spanStrengths.includes(item))) return false;
-  }
   const formulations = extractFormulationMarkers(normalized);
-  if (formulations.size > 0) {
-    const spanFormulations = extractFormulationMarkers(rawHaystack);
-    if (!Array.from(formulations).some((item) => spanFormulations.has(item))) return false;
-  }
-  // 기존 약물명 매칭(drugNameMatches)을 재사용해 '합성약 A'가 '합성약 AB'를 근거로 삼지 않게 한다.
-  if (drugNameMatches(rawHaystack, normalized)) return true;
-  const bareHaystack = stripDrugSupportNoise(rawHaystack);
   const core = stripDrugSupportNoise(drug);
-  if (!bareHaystack) return false;
-  if (core && drugNameMatches(bareHaystack, core)) return true;
+  const clauses = rawHaystack
+    .split(/[,;.!?。\n]|\s+(?:및|과|와|그리고|또는)\s+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  for (const clause of clauses) {
+    const bareClause = stripDrugSupportNoise(clause);
+    const nameMatches = drugNameMatches(clause, normalized)
+      || (core ? drugNameMatches(bareClause, core) || drugNameMatches(clause, core) : false);
+    if (!nameMatches) continue;
+    if (strengths.length > 0) {
+      const clauseStrengths = extractStrengthValues(clause);
+      if (!strengths.every((item) => clauseStrengths.includes(item))) continue;
+    }
+    if (formulations.size > 0) {
+      const clauseFormulations = extractFormulationMarkers(clause);
+      if (!Array.from(formulations).every((item) => clauseFormulations.has(item))) continue;
+    }
+    return true;
+  }
   return false;
 }
 

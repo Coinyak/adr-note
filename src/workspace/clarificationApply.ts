@@ -27,7 +27,9 @@ export { continuedActionState } from '../utils/continuedAction';
 /** Apply only explicit user answers whose target and typed option are unambiguous. */
 export function applyScopedAnswers<T extends { dechallengeImproved?: boolean | null; rechallengeRecurred?: boolean | null; nonDrugExplain?: boolean | null; concomCanExplain?: boolean | null }>(c: AdrCase, drug: string, adr: string, facts: T): T {
   const clean = (value: string) => value.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
-  if (!drug || !adr || c.suspectRows.filter(r => clean(r.drug) === clean(drug)).length !== 1 || c.adrRows.filter(r => clean(r.term) === clean(adr)).length !== 1) return facts;
+  const drugRowCount = c.suspectRows.filter(r => clean(r.drug) === clean(drug)).length
+    + c.concomRows.filter(r => clean(r.drug) === clean(drug)).length;
+  if (!drug || !adr || drugRowCount !== 1 || c.adrRows.filter(r => clean(r.term) === clean(adr)).length !== 1) return facts;
   const scoped = (c.editQuestionItems || []).filter(q => clean(q.targetDrug || '') === clean(drug) && clean(q.targetAdr || '') === clean(adr));
   if (scoped.length === 0) return facts;
   const next = { ...facts };
