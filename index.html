@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="description" content="ADR Note v0.1.37의 약물이상반응 보고서 작성과 검증 절차를 설명합니다. MedDRA LLT 대조표·문맥 해석과 정식 업데이트 게시 방식을 포함하고, 개발 중인 사건별 근거 검증·확인 질문 개선은 별도로 표시합니다." />
+  <meta name="description" content="ADR Note v0.1.37의 약물이상반응 보고서 작성과 검증 절차를 설명합니다. MedDRA LLT 대조표·문맥 해석과 정식 업데이트 게시 방식을 포함하고, 개발 중인 규칙 전달 정리·수치 필드 보류·근거 보존 개선은 별도로 표시합니다." />
   <title>ADR Note 알고리즘 구조 · v0.1.37</title>
   <link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
   <style>
@@ -1532,7 +1532,7 @@
             <span class="v-tag crimson">하드 차단 · Repair</span>
           </div>
           <div class="module-ref">src/domain/verification/spanGuard.ts</div>
-          <p>각 행의 <code>spanId</code> 실존 및 <code>quote</code> 원문 포함 여부를 검사합니다. ADR은 <code>negated</code>/<code>historical</code>, 약물은 <code>not_administered</code>/<code>held</code>/<code>ordered_only</code>/<code>scheduled_future</code> 승격을 차단합니다.</p>
+          <p>각 행의 <code>spanId</code> 실존 및 <code>quote</code> 원문 포함 여부를 검사합니다. ADR은 <code>negated</code>/<code>historical</code>, 약물은 <code>not_administered</code>/<code>held</code>/<code>ordered_only</code>/<code>scheduled_future</code> 승격을 차단합니다. <strong>개발 중(#151):</strong> 과거력·부정 인용이 현재 인용과 함께 있으면 보조 인용으로 분리해 현재 행을 유지하고, 과거력만 있거나 무관한 현재 스팬만 붙인 경우는 승격하지 않습니다.</p>
           <div class="example-line">합성 예: "피부 발진 없음(negated)" → V1 error</div>
         </article>
 
@@ -1552,7 +1552,7 @@
             <span class="v-tag crimson">하드 차단 · Repair</span>
           </div>
           <div class="module-ref">numericGuard.ts · clinicalInvariants.ts</div>
-          <p><strong>19종 임상 지표</strong>(BP~INR), 복합제 용량 스왑/누락/중복(40자 창), 제형 접미어(<code>ER/SR/XR/SEMI/JR/FORTE</code>, 30자 근접 창), 원문 미존재 날짜(<code>YYYY-MM-DD</code>) 창작을 차단합니다.</p>
+          <p><strong>19종 임상 지표</strong>(BP~INR), 복합제 용량 스왑/누락/중복(40자 창), 제형 접미어(<code>ER/SR/XR/SEMI/JR/FORTE</code>, 30자 근접 창), 원문 미존재 날짜(<code>YYYY-MM-DD</code>) 창작을 차단합니다. <strong>개발 중(#152):</strong> 위반을 행 필드 단위로 보류하고, <code>500 mg</code>/<code>500mg</code>·<code>1,200</code>/<code>1200</code>·<code>µL</code>/<code>uL</code>은 동등하게 보며, 비교기호·단위·제형 변경과 인용 스팬·약물·회차가 다른 값은 차단합니다. 상대 날짜는 원문의 절대 기준일과 상대 간격이 모두 확인될 때만 파생 날짜를 인정합니다.</p>
           <div class="example-line">합성 예: 원문 "ANC 420" → "ANC 240" 변조 차단</div>
         </article>
 
@@ -1911,7 +1911,7 @@
     <section id="development" class="section" aria-labelledby="dev-heading">
       <div class="section-head">
         <h2 class="section-title" id="dev-heading">개발 중인 변경</h2>
-        <p class="section-desc">다음은 v0.1.37에 포함되지 않은 개선안입니다. 각 기능은 별도로 개발하고 있어 최종 동작이 달라질 수 있습니다. v0.1.37에 포함된 MedDRA 원문 대조표·문맥 해석·리뷰 표준 용어와 KOPS·PHI TS↔Rust 패리티는 본문 04에 반영했습니다.</p>
+        <p class="section-desc">다음은 v0.1.37에 포함되지 않은 개선안입니다. 각 기능은 별도로 개발하고 있어 최종 동작이 달라질 수 있습니다. v0.1.37에 포함된 MedDRA 원문 대조표·문맥 해석·리뷰 표준 용어와 KOPS·PHI TS↔Rust 패리티는 본문 04에 반영했습니다. 아래 규칙·설정 정리(#150), 근거 보존(#151), 수치 필드 보류(#152)는 main 미병합 Draft PR 기준의 개발 중 동작이며 배포 전까지 현재 앱(v0.1.37)에는 포함되지 않습니다.</p>
       </div>
       <ol class="dev-path" aria-label="개발 중인 임상 리뷰 흐름">
         <li class="sub-card ai-step">
@@ -1933,6 +1933,18 @@
       </ol>
 
       <div class="grid cols-2">
+        <article class="sub-card">
+          <h3>개발 중 · 사용자 규칙과 표현 보존 (#150)</h3>
+          <p>평가 기준·공통 규칙·문서 규칙을 프롬프트에 한 번만 전달하고 슬롯에는 짧은 판정값만 담습니다. 시간순 상세내용과 문단형 검토의견을 별도 슬롯으로 분리하며, 설정·리뷰 화면은 ‘다음 요청에 전달할 규칙’과 ‘전달하지 않는 규칙·사유’를 구조화해 표시합니다. 전달 여부와 최종 결과 준수는 구분하며 모델 준수를 자동 판정하지 않습니다.</p>
+        </article>
+        <article class="sub-card">
+          <h3>개발 중 · 근거와 임상 판단 보존 (#151)</h3>
+          <p>과거력·부정 인용이 현재 인용과 섞이면 보조 인용으로 분리하고 현재 행을 유지합니다. WHO-UMC 상향이 차단되어도 유효한 한국형·Naranjo 문항은 지우지 않으며, 확인 질문의 미답변·미상·보류·재개방·모순 답변은 해당 사실을 미상으로 처리합니다.</p>
+        </article>
+        <article class="sub-card">
+          <h3>개발 중 · 수치·함량·날짜 필드 보류 (#152)</h3>
+          <p>원문과 다른 수치·함량·날짜는 파생 계산·의견·저장 전에 해당 필드만 보류하고 정상 행과 사용자 확정값은 유지합니다. 수리 결과는 오류 수가 줄어도 새 사실 오류가 생기면 채택하지 않으며, 낡은 제안·일괄 적용을 통한 재유입도 막습니다.</p>
+        </article>
         <article class="sub-card">
           <h3>긴 기록에서도 사건별 근거 유지</h3>
           <p>단문과 장문에 같은 사건 양식을 사용합니다. 장문에서 잘못 추출된 항목을 교정할 때 다른 회차의 행과 사용자 확정값을 유지하도록 합니다.</p>
@@ -2025,8 +2037,8 @@
           title: 'RuleCompiler 6계층 · 7축 충돌 차단 & 채팅 라우터',
           module: 'ruleCompiler.ts · chatActions.ts',
           summary: '작성 규칙·평가방식·쓰기 설정을 단일 우선순위로 병합하고 채팅 요청의 안전한 경로를 결정합니다.',
-          how: 'P0 안전 > P1 공식기준 > P2 문서규칙 > P3 프로필 > P4 쓰기설정 > P5 공통규칙 → 폴백 순으로 컴파일합니다.',
-          guard: '7축 충돌(동계층 양쪽 제외)·shadowedRules·이행 불가 조합 탐지, 스레드 격리, "문헌 빼줘" 부분 중단, 판단 요청 읽기 전용 우회.',
+          how: 'P0 안전 > P1 공식기준 > P2 문서규칙 > P3 프로필 > P4 쓰기설정 > P5 공통규칙 → 폴백 순으로 컴파일합니다. 개발 중(#150): 평가 기준·규칙은 요청당 한 번만 출력하고 detailStructure/opinionStructure 슬롯을 분리합니다.',
+          guard: '7축 충돌(동계층 양쪽 제외)·shadowedRules·이행 불가 조합 탐지, 스레드 격리, "문헌 빼줘" 부분 중단, 판단 요청 읽기 전용 우회. 개발 중(#150): 미적용 사유를 비활성·안전 제한·충돌·상위 규칙 우선으로 구분하고 전달과 결과 준수를 분리합니다.',
           example: '합성 예: "이번 환자만 짧게" → 공통 규칙 승격 차단'
         },
         d2: {
@@ -2056,7 +2068,7 @@
           module: 'pairEvaluation.ts · clinicalInvariants.ts · adrUpdate.ts',
           summary: '의심약과 이상반응의 각 조합에서 AI의 제안을 앱의 규칙 평가와 대조합니다.',
           how: 'WHO-UMC 등급을 검토하고 한국형·Naranjo 문항의 허용 배점과 사용자 잠금을 확인합니다.',
-          guard: 'v0.1.37에서는 WHO 등급 제안이 차단되면 두 체크리스트에도 규칙값이 적용될 수 있습니다.',
+          guard: 'v0.1.37에서는 WHO 등급 제안이 차단되면 두 체크리스트에도 규칙값이 적용될 수 있습니다. 개발 중(#151): WHO 상향은 차단하되 AI가 제시한 유효한 한국형·Naranjo 문항은 보존합니다.',
           example: '합성 예: ANC 420 + 역격리 → CTCAE v6.0 G3 · 중대'
         },
         n6: {
@@ -2066,7 +2078,7 @@
           module: 'crossVerify.ts · lit/audit.rs',
           summary: 'AI 결과를 원문 스팬·시간·수치·정합성·공식 기준·문헌 인용과 0-LLM으로 독립 대조합니다.',
           how: 'V1 원문과 문맥 → V2 시간 → V3 수치·제형 → V4 표와 서술의 일치 → V5 인과성 규칙 → V6 문헌 인용과 사전 대조.',
-          guard: '검사 종류에 따라 교정을 요청하거나 확인 질문과 충돌 카드를 표시합니다. 적용된 등급과 근거를 함께 확인하세요.',
+          guard: '검사 종류에 따라 교정을 요청하거나 확인 질문과 충돌 카드를 표시합니다. 적용된 등급과 근거를 함께 확인하세요. 개발 중(#152): V3 수치·함량·날짜 위반은 전체 폐기 대신 해당 필드만 보류하고, 중복 위반을 합쳐 집계하며, 근거 부재와 모순을 구분합니다.',
           example: '합성 예: 원문 "ANC 420" vs "ANC 240" → V3 오류'
         },
         d3: {
@@ -2076,7 +2088,7 @@
           module: 'src/workspace/ai/targetedRepair.ts',
           summary: 'Stage A(V1~V3) 또는 Stage C(V4~V6) 오류 시 문제 스팬(상위 12건)만 1회 지정 교정합니다.',
           how: '지정 교정 결과를 같은 검증기로 재검증해 오류 감소 여부를 확인합니다.',
-          guard: '호출 실패 또는 remainingErrors > originalErrors(오류 수가 원본보다 늘어남)일 때 즉시 원본으로 롤백합니다.',
+          guard: '호출 실패 또는 remainingErrors > originalErrors(오류 수가 원본보다 늘어남)일 때 즉시 원본으로 롤백합니다. 개발 중(#152): 오류 수가 같거나 줄어도 단계·대상·필드·값 기준으로 새 사실 오류가 생기면 수리 결과를 채택하지 않습니다.',
           example: '합성 예: 오류 2건 → 3건(악화) → 즉시 원본 롤백'
         },
         n7: {
