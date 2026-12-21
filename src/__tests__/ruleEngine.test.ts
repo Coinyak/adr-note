@@ -172,6 +172,28 @@ describe('KAERS constants & rule engine', () => {
     expect(applySafeAbbrText(text, '10 U', '10 Unit')).toBe('CALCIUM 500mg IU 및 10 Unit 10 Unit');
   });
 
+  test('matches compact U and dotted q.d./q.o.d. with Rust parity and avoids false positives', () => {
+    const text = 'Insulin 10U, 10 u, .5U, 2.5 U SC q.d. 및 Q.D. 또는 qd q.o.d. qod 투여';
+    const warns = detectForbiddenAbbrsLocal(text);
+    const origs = warns.map((w) => w.orig);
+    expect(origs).toEqual(expect.arrayContaining(['10U', '10 u', '.5U', '2.5 U', 'q.d.', 'Q.D.', 'qd', 'q.o.d.', 'qod']));
+    expect(warns.find((w) => w.orig === '.5U')?.safe).toBe('0.5 Unit');
+    expect(applySafeAbbrText('Insulin 10U q.d. 투여', '10U', '10 Unit')).toBe('Insulin 10 Unit q.d. 투여');
+    expect(applySafeAbbrText('Insulin 10U q.d. 투여', 'q.d.', '1일 1회(매일)')).toBe('Insulin 10U 1일 1회(매일) 투여');
+    expect(applySafeAbbrText('Insulin q.o.d. 투여', 'q.o.d.', '격일(2일 1회)')).toBe('Insulin 격일(2일 1회) 투여');
+    expect(applySafeAbbrText('Insulin 2.5U and .5U', '.5U', '0.5 Unit')).toBe('Insulin 2.5U and 0.5 Unit');
+    expect(applySafeAbbrText('Insulin .5U; 2.5U; 코드 A.5U', '.5U', '0.5 Unit')).toBe('Insulin 0.5 Unit; 2.5U; 코드 A.5U');
+    expect(applySafeAbbrText('약 A q.d, 약 B q.d.s', 'q.d', '1일 1회(매일)')).toBe('약 A 1일 1회(매일), 약 B q.d.s');
+    expect(applySafeAbbrText('약 A q.d/PRN', 'q.d', '1일 1회(매일)')).toBe('약 A 1일 1회(매일)/PRN');
+    expect(detectForbiddenAbbrsLocal('q.d..SC q.o.d..SC q.d/PRN').map((w) => w.orig)).toEqual(
+      expect.arrayContaining(['q.d.', 'q.o.d.', 'q.d']),
+    );
+    expect(detectForbiddenAbbrsLocal('２U')).toEqual([]);
+
+    const safe = 'Amlodipine 5mg 1일 1회, 0.25mg 경구 복용, IV 10 Unit, 10u/L, 50ug, 50mcg, eqd, squad, q.d.s, e.q.d.';
+    expect(detectForbiddenAbbrsLocal(safe)).toEqual([]);
+  });
+
   test('applies WHO-UMC hiding, polite style, and English removal idempotently', () => {
     const cfg: ReportConfig = {
       ...baseConfig,

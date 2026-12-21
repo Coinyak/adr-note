@@ -76,17 +76,17 @@ static RE_ADDRESS_LABEL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)(?:주소|거주지|Address)").unwrap());
 const CONFIRMED_COMPOUND_ADDRESS_LABELS: &[&str] = &["배송주소", "도로명주소"];
 static RE_LABELED_PATIENT_EXPLICIT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(?:Patient\s*Name|환자\s*이름|환자\s*(?:성명|명)|성명|보호자\s*(?:명|성명|이름)?|Guardian(?:\s*Name)?)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})").unwrap()
+    Regex::new(r"(?i)(?:Patient\s*Name|환자\s*이름|환자\s*(?:성명|명)|성명|보호자\s*(?:명|성명|이름)?|Guardian(?:\s*Name)?)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][Oㅇ○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})").unwrap()
 });
 static RE_LABELED_PATIENT_GENERIC: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:[Pp]atient|환자(?:성명|명|이름)?)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})").unwrap()
+    Regex::new(r"(?:[Pp]atient|환자(?:성명|명|이름)?)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][Oㅇ○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})").unwrap()
 });
 static RE_LABELED_REPORTER_EXPLICIT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(?:Reporter\s*Name|Author\s*Name|성명|보호자\s*(?:명|성명|이름)?|Guardian(?:\s*Name)?)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})").unwrap()
+    Regex::new(r"(?i)(?:Reporter\s*Name|Author\s*Name|성명|보호자\s*(?:명|성명|이름)?|Guardian(?:\s*Name)?)\s*[:：=]\s*([가-힣]{2,5}|[가-힣][Oㅇ○*]{1,3}|[A-Za-z][A-Za-z*]{1,19}(?:[ \t]+[A-Za-z][A-Za-z*]{1,19}){0,2})").unwrap()
 });
 static RE_LABELED_REPORTER_GENERIC: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?:[Rr]eporter|[Aa]uthor|[Pp]harmacist|[Pp]hysician|보고자|작성자|평가자|담당자|담당의|주치의|처방의|진료의|담당약사|평가약사|보고약사|간호사|보호자|Guardian)(?:[ \t]*(?:[Nn]ame|성명|이름))?\s*[:：=]\s*([가-힣]{2,5}|[가-힣][OO○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})",
+        r"(?:[Rr]eporter|[Aa]uthor|[Pp]harmacist|[Pp]hysician|보고자|작성자|평가자|담당자|담당의|주치의|처방의|진료의|담당약사|평가약사|보고약사|간호사|보호자|Guardian)(?:[ \t]*(?:[Nn]ame|성명|이름))?\s*[:：=]\s*([가-힣]{2,5}|[가-힣][Oㅇ○*]{1,3}|[A-Z][A-Za-z*]{1,19}(?:[ \t]+[A-Z][A-Za-z*]{1,19}){0,2})",
     )
     .unwrap()
 });
