@@ -166,6 +166,37 @@ export function tagEmrSpan(
   };
 }
 
+export interface DrugActionClaimContext {
+  polarity: EmrPolarity;
+  temporality: EmrTemporality;
+}
+
+const ACTION_PREDICATE_BREAK_RE = /[.!?。\n,;]|(?<=고|고도|며|면서|지만|으나|는데|서|후|뒤|다음|이후)\s+/;
+const ACTION_NEGATION_RE =
+  /(?:않(?:다|음|고|는|는다|았|았던|을|아|으면|아도|아서|는지|았는지|았다|겠|도록)?|아니(?:다|라|었|면|고|지|함)|아님|없(?:다|음|었|는|이|던|고|으면|어도|어)?|안\s*(?:함|됨|했|한다|하다|하기|한|할|되)|못\s*(?:하|했|함|한다|하게)|불가|불능|금지|\bnot\b|\bno\b|without|never)/i;
+const ACTION_FUTURE_RE =
+  /(?:계획|예정|예상|고려|가능성|가능|권고|권유|상담|논의|검토|희망|필요\s*시|발생\s*시|증상\s*시|나타나면|발생하면|하면|경우|될\s*수|할\s*수|수\s*있|수도\s*있|여부|미상|불명|확인\s*(?:중|필요)|planned|\bplan\b|consider|\bwill\b|\bcould\b|\bmay\b|\bif\b|\bprn\b)/i;
+const ACTION_CONDITIONAL_BEFORE_RE =
+  /(?:[가-힣]\s*(?:면|시)|경우|때|\bif\b|\bwhen\b)(?=\s|,|$)/i;
+
+/** 약물 조치 문장에서 조치 동사/명사 뒤의 부정·계획·조건 문맥을 기존 ConText 축으로 판독한다. */
+export function classifyDrugActionClaim(
+  clause: string,
+  actionStart: number,
+  actionEnd: number,
+): DrugActionClaimContext {
+  const before = clause.slice(0, actionStart);
+  const rest = clause.slice(actionEnd);
+  const predicate = rest.split(ACTION_PREDICATE_BREAK_RE)[0] ?? rest;
+  if (ACTION_NEGATION_RE.test(predicate)) {
+    return { polarity: 'negated', temporality: 'current' };
+  }
+  if (ACTION_FUTURE_RE.test(predicate) || ACTION_CONDITIONAL_BEFORE_RE.test(before)) {
+    return { polarity: 'affirmed', temporality: 'scheduled_future' };
+  }
+  return { polarity: 'affirmed', temporality: 'current' };
+}
+
 export const RISK_SIGNAL_LABELS: Record<EmrRiskSignal, string> = {
   other_dept_rx: '타과 신규·변경 처방약',
   allergy_hx: '과거 알레르기·아나필락시스력',

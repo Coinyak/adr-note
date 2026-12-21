@@ -4,6 +4,7 @@ import type {
   ParityResult,
   VerificationViolation,
 } from './types';
+import { finalWhoConclusion } from '../opinionGradeContext';
 
 function nameMatches(text: string, name: string): boolean {
   const norm = (value: string) => value.toLowerCase().replace(/\s+/g, '');
@@ -81,7 +82,7 @@ export function verifyParity(input: ParityInput): ParityResult {
       (item) => nameMatches(item, pair.drug) || nameMatches(item, pair.term),
     );
     if (!sentence) continue;
-    const whoFound = sentence.match(/(Certain|Probable|Possible|Unlikely|Conditional|Unassessable)/i)?.[1];
+    const whoFound = finalWhoConclusion(sentence);
     const expectedWho = pair.who.match(/(Certain|Probable|Possible|Unlikely|Conditional|Unassessable)/i)?.[1];
     if (whoFound && expectedWho && whoFound.toLowerCase() !== expectedWho.toLowerCase()) {
       conflicts.push({

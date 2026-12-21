@@ -8,12 +8,85 @@ import {
   extractCaseContext,
 } from './evalContext';
 
-const SEVERE_CLAUSE_NEGATION_RE =
-  /(?:없음|없다|없었|아님|아니|배제|제외|안\s*함|안됨|미시행|불필요|negative|ruled\s*out|\bno\s+(?:agranulocytosis|reverse\s+isolation|readmission|hospitalization|death|fatal))/i;
+const NEGATION_FORMS =
+  '(?:않(?:다|음|고|는|는다|았|았던|을|아|으면|아도|아서|는지|았는지|았다|겠|도록)?|아니(?:다|라|었|면|고|지|함|냐|야)?|아님|없(?:다|음|었|는|이|던|고|으면|어도|어)?|안\\s*(?:함|됨|했|한다|하다|하기|한|할|되|된|되고)|못\\s*(?:하|했|함|한다|하게)|불가|불능|불필요|배제|제외|부인|거부|음성|\\bnot\\b|\\bno\\b|without|denies|denied|negative|ruled\\s*out|absent)';
+const CLAUSE_NEGATION_RE = new RegExp(NEGATION_FORMS, 'i');
+const SEVERE_CLAUSE_NEGATION_RE = new RegExp(
+  `(?:${NEGATION_FORMS}|미시행|\\bno\\s+(?:agranulocytosis|reverse\\s+isolation|readmission|hospitalization|death|fatal))`,
+  'i',
+);
 const HISTORICAL_OR_RULEOUT_RE =
-  /(?:과거\s*병?력|기왕력|과거\s*이력|과거\s*알레르기|과거에|이전\s*(?:이력|병력|에|발생|투여|복용)|phx\b|past\s*history|history\s*of|\bs\/p\b|\br\/o\b|rule\s*out|의심\s*(?:이력|병력))/i;
-const ANC_NEGATION_RE =
-  /(?:ANC|절대\s*호중구|호중구\s*수)[^.\n,;]{0,20}(?:정상|없음|없다|없었|아님|아니|배제|제외)/i;
+  /(?:과거\s*병?력|기왕력|과거\s*이력|과거\s*알레르기|과거에|이전\s*(?:이력|병력|에|발생|투여|복용)|phx\b|past\s*history|history\s*of|\bs\/p\b|\br\/o\b|rule\s*out|의심\s*(?:이력|병력)|(?:재입원|입원|무과립구증|역격리)[^.\n,;]{0,12}(?:병력|과거력|기왕력)|과거\s*(?:[가-힣A-Za-z0-9]+\s*)?(?:재입원|입원|무과립구증|역격리))/i;
+const ANC_NEGATION_RE = new RegExp(
+  `(?:ANC|절대\\s*호중구|호중구\\s*수)[^.\\n,;]{0,20}(?:정상|없(?:음|다|었|는)|아니|배제|제외|${NEGATION_FORMS})`,
+  'i',
+);
+const PREDICATE_BREAK_RE = /[.!?。\n,;]|(?<=고|고도|며|면서|지만|으나|는데|서|후|뒤|다음|이후)\s+/;
+const NON_ACTUAL_EVENT_RE =
+  /(?:고려|계획|예정|예상|가능성|가능(?:하|성)|권고|권유|상담|논의|검토|희망|원하|요청|주장|제안|우려|필요\s*(?:시|하|한|할)|발생\s*시|증상\s*시|나타나면|발생하면|하면|경우|될\s*수|할\s*수|수\s*있|여부|미상|불명|확인\s*(?:중|필요)|planned|consider|planning|\bplan\b|possible|\bcould\b|\bmay\b|\bwould\b|\bif\b|\bwhen\b|unknown|unclear)/i;
+const CONDITIONAL_BEFORE_RE =
+  /(?:발생\s*시|증상\s*시|필요\s*시|나타나면|발생하면|하면|경우|때|\bif\b|\bwhen\b|[가-힣A-Za-z)\]]\s*시)\s*$/i;
+const REFERENCE_FOLLOW_RE =
+  /^\s*(?:은|는|이|가|을|를|의|에\s*대한)?\s*(?:기준|정의|조건|참고치|criteria|definition|guideline)/i;
+const REFERENCE_PREFIX_RE =
+  /(?:참고\s*기준(?:상|으로|에\s*따르면)?|기준상?|정의|criteria|definition)\s*[:：]?\s*$/i;
+const REFERENCE_CLAUSE_RE =
+  /(?:재입원|입원)\s*(?:기준|정의|조건|참고치)|(?:참고\s*기준|기준상|기준|정의|criteria|definition)\s*(?:[:：]|상|에\s*따르면|은|는)\s*[^.\n,;]{0,20}(?:재입원|입원)/i;
+const ACTUAL_EVENT_PREDICATE_RE =
+  /(?:하였|했다|함|됨|받았|받음|시행|치료|관찰|입원\s*(?:하|함)|admitted|hospitalized)/i;
+const FAMILY_MENTION_RE =
+  /(?:가족|보호자|부인|남편|아들|딸|어머니|아버지|형제|자매|배우자|친지|지인|guardian|family|caregiver|mother|father|spouse)/i;
+const FAMILY_ACCOMPANY_RE =
+  /(?:보호자|가족|배우자|부인|남편|부모|자녀)(?:와|과)\s*(?:함께|동반)|(?:함께|동반)[^.\n,;]{0,12}(?:보호자|가족)/i;
+const HOSPITALIZATION_EVENT_RE = /(?:입원[^.\n]{0,12}(?:연장|지연)|재입원|입원\s*(?:치료|관찰)|readmi(?:tted|ssion)|rehospitali[sz](?:ed|ation)|hospitali[sz](?:ed|ation))/i;
+
+function localPredicate(rest: string): string {
+  return rest.split(PREDICATE_BREAK_RE)[0] ?? rest;
+}
+
+interface TargetMentionCheck {
+  clause: string;
+  before: string;
+  rest: string;
+  predicate: string;
+}
+
+/** 대상 단어의 같은 절 안에서 부정·조건·보호자·참고 기준 문맥을 확인한다. */
+function firstActualTargetMention(
+  clause: string,
+  target: RegExp,
+  extraCheck?: (mention: TargetMentionCheck) => boolean,
+): boolean {
+  const flags = target.flags.includes('g') ? target.flags : `${target.flags}g`;
+  for (const match of clause.matchAll(new RegExp(target.source, flags))) {
+    const start = match.index ?? 0;
+    const end = start + match[0].length;
+    const before = clause.slice(0, start);
+    const rest = clause.slice(end);
+    const predicate = localPredicate(rest);
+    if (CLAUSE_NEGATION_RE.test(predicate)) continue;
+    if (/(?:\bno\b|\bnot\b|\bwithout\b|denies|denied|negative|ruled\s*out|absent)\s*$/i.test(before)) continue;
+    if (extraCheck && !extraCheck({ clause, before, rest, predicate })) continue;
+    return true;
+  }
+  return false;
+}
+
+function isConfirmedPatientEventMention(mention: TargetMentionCheck): boolean {
+  const { clause, before, rest, predicate } = mention;
+  if (NON_ACTUAL_EVENT_RE.test(predicate)) return false;
+  if (CONDITIONAL_BEFORE_RE.test(before)) return false;
+  if (REFERENCE_FOLLOW_RE.test(rest)) return false;
+  if (REFERENCE_PREFIX_RE.test(before)) return false;
+  if (REFERENCE_CLAUSE_RE.test(clause) && !ACTUAL_EVENT_PREDICATE_RE.test(predicate)) return false;
+  if (FAMILY_MENTION_RE.test(clause) && !FAMILY_ACCOMPANY_RE.test(clause)) return false;
+  return true;
+}
+
+function clauseHasActualHospitalization(clause: string): boolean {
+  if (HISTORICAL_OR_RULEOUT_RE.test(clause)) return false;
+  return firstActualTargetMention(clause, HOSPITALIZATION_EVENT_RE, isConfirmedPatientEventMention);
+}
 
 export type AncBoundKind = 'measured' | 'upper-inclusive' | 'upper-exclusive';
 
@@ -28,7 +101,7 @@ const ANC_DIRECT_UNIT_RE =
   /^(?:cells?\s*)?\/\s*(?:u?l|[µμ]l|mcl|mm[3³])(?![a-z\d/])/i;
 const ANC_LABEL_RE = /\bANC\b|절대\s*호중구(?:\s*수치?)?|호중구\s*수치?/gi;
 const ANC_VALUE_RE =
-  /^\s*(?:[:=]\s*)?(<=|<|≤)?\s*(\d+(?:,\d{3})*(?:\.\d+)?)(?!\d|,\d)([^\n.;,)]{0,20})?/i;
+  /^\s*(?:[:=]\s*)?(<=|<|≤)?\s*(\d+(?:,\d{3})*(?:\.\d+)?)(?!\d|,\d)([^\n.;,()[\]{]{0,20})?/i;
 const ANC_SUFFIX_RE = /^(?:미만|이하|까지|로|으로|에서)(?=\s|$)/;
 
 /** ANC 표기에서 측정값과 상한(이하·미만) 표기를 구분해 읽는다. */
@@ -36,6 +109,8 @@ export function extractClauseAncReading(clause: string): AncReading | null {
   if (ANC_NEGATION_RE.test(clause)) return null;
   let best: AncReading | null = null;
   for (const match of clause.matchAll(ANC_LABEL_RE)) {
+    const before = clause.slice(0, match.index ?? 0);
+    if (/(?:참고\s*기준(?:상|으로|에\s*따르면)?|기준상?|기준치|참고치|정의|criteria|definition)\s*[:：]?\s*$/i.test(before)) continue;
     const rest = clause.slice((match.index ?? 0) + match[0].length);
     const valueMatch = ANC_VALUE_RE.exec(rest);
     if (!valueMatch) continue;
@@ -70,21 +145,22 @@ function clauseHasObjectiveSevereEvidence(clause: string): boolean {
   if (!clause.trim()) return false;
   if (HISTORICAL_OR_RULEOUT_RE.test(clause)) return false;
   if (parseLowAncInClause(clause)) return true;
-  const negatedTarget =
-    /(?:무과립구증|agranulocytosis|역격리|reverse\s*isolation|재입원|입원[^.\n]{0,12}(?:연장|지연))[^.\n]{0,16}(?:없|아님|불필요|배제|제외|미시행)/i;
-  if (negatedTarget.test(clause) || SEVERE_CLAUSE_NEGATION_RE.test(clause)) return false;
+  if (firstActualTargetMention(clause, /(?:무과립구증|agranulocytosis)/i)) return true;
+  if (firstActualTargetMention(clause, /(?:역격리|reverse\s*isolation)/i)) return true;
+  if (clauseHasActualHospitalization(clause)) return true;
   const gcsfMention = /(?:G-?CSF|과립구\s*집락\s*자극)/i.test(clause) && /호중구|neutropenia|ANC/i.test(clause);
-  const gcsfPlanned = /(?:예정|고려|계획|미시행|보류|예상|필요\s*시|발생\s*시|권고)/.test(clause);
-  const gcsfActual = gcsfMention && (
-    /(?:투여|시행|적용|사용|치료|투약)(?:를|을)?\s*(?:하였다|했다|함|됨|하였음|시작|중|진행|받)|(?:started|given|administered|received)/i.test(clause)
-    || (!gcsfPlanned && /(?:투여|시행|적용|사용|치료)/.test(clause))
-  );
-  return (
-    /무과립구증|agranulocytosis/i.test(clause) ||
-    /역격리|reverse\s*isolation/i.test(clause) ||
-    /(?:입원[^.\n]{0,12}(?:연장|지연)|재입원|입원\s*(?:치료|관찰)\s*(?:필요|시행|권고))/.test(clause) ||
-    gcsfActual
-  );
+  if (!gcsfMention) return false;
+  const gcsfPlanned = NON_ACTUAL_EVENT_RE.test(clause);
+  if (gcsfPlanned) return false;
+  const actionRegex = /(?:투여|시행|적용|사용|치료|투약)/gi;
+  for (const action of clause.matchAll(actionRegex)) {
+    const actionEnd = (action.index ?? 0) + action[0].length;
+    const predicate = localPredicate(clause.slice(actionEnd));
+    if (CLAUSE_NEGATION_RE.test(predicate)) continue;
+    if (/(?:하였다|했다|함|됨|하였음|시작|중|진행|받|started|given|administered|received)/i.test(predicate)) return true;
+    return true;
+  }
+  return false;
 }
 
 /** ANC<500·무과립구증·역격리·G-CSF·입원 연장처럼 객관적 중대성 근거가 본문에 있는지 확인한다. */
@@ -248,9 +324,8 @@ export function inferObjectiveCtcaeFromCase(curCase: AdrCase): { grade: number; 
 
   const hasHospitalization = clauses.some(
     (clause) =>
-      !SEVERE_CLAUSE_NEGATION_RE.test(clause) &&
-      !/(?:입원[^.\n]{0,12}(?:연장|지연)|재입원)[^.\n]{0,16}(?:없|아님|불필요|배제|제외|미시행)/.test(clause) &&
-      /(?:입원[^.\n]{0,12}(?:연장|지연)|재입원|입원\s*치료|역격리|reverse\s*isolation)/i.test(clause),
+      clauseHasActualHospitalization(clause)
+      || firstActualTargetMention(clause, /(?:역격리|reverse\s*isolation)/i),
   );
 
   if ((isAncBelow(minAnc, 500)) || hasHospitalization || maxFeverTemp > 40.0) {

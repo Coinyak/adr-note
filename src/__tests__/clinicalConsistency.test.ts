@@ -224,10 +224,14 @@ describe('임상 판정 일관성 가드', () => {
     expect(reconcileOpinionSeverity('[중대한 이상사례] 합성약 A 투여 후 사망하였다.', fatalCase)).toContain('[중대한 이상사례]');
   });
 
-  test('표의 최종 인과성(Unassessable · Naranjo 1점 등)과 검토의견의 상충 등급·점수를 일치시킨다', async () => {
+  test('표의 최종 인과성(Unassessable · Naranjo 1점 등)과 검토의견의 상충 등급·점수를 선택 적용 시에만 일치시킨다', async () => {
     const mod = await import('../domain/evalChecklist');
     const reconcile = (mod as Record<string, unknown>).reconcileOpinionCausality as
-      | ((opinion: string, evalSummary: AdrCase['evalSummary']) => { opinion: string; warnings: string[] })
+      | ((opinion: string, evalSummary: AdrCase['evalSummary'], options?: { apply?: boolean }) => {
+          opinion: string;
+          warnings: string[];
+          conflicts?: Array<{ field: string }>;
+        })
       | undefined;
     expect(typeof reconcile).toBe('function');
 
@@ -239,10 +243,11 @@ describe('임상 판정 일관성 가드', () => {
         naranjo: '평가불가 (정보 부족)',
       },
     });
-    const r1 = reconcile!(
-      '시간적 관계가 불명확하나 WHO-UMC Possible로 판단되며 Naranjo 4점으로 평가됨.',
-      conflictCase.evalSummary,
-    );
+    const whoOpinion = '시간적 관계가 불명확하나 WHO-UMC Possible로 판단되며 Naranjo 4점으로 평가됨.';
+    const r1Warn = reconcile!(whoOpinion, conflictCase.evalSummary);
+    expect(r1Warn.opinion).toBe(whoOpinion);
+    expect(r1Warn.conflicts?.length).toBeGreaterThan(0);
+    const r1 = reconcile!(whoOpinion, conflictCase.evalSummary, { apply: true });
     expect(r1.opinion).toContain('Unassessable');
     expect(r1.opinion).not.toMatch(/WHO-UMC\s*Possible/i);
     expect(r1.opinion).toContain('평가불가');
@@ -257,9 +262,15 @@ describe('임상 판정 일관성 가드', () => {
         naranjo: '1점 (Possible)',
       },
     });
+    const r2Warn = reconcile!(
+      'WHO-UMC Possible이며 Naranjo 4점(Possible)으로 평가하였다.',
+      scoreCase.evalSummary,
+    );
+    expect(r2Warn.opinion).toBe('WHO-UMC Possible이며 Naranjo 4점(Possible)으로 평가하였다.');
     const r2 = reconcile!(
       'WHO-UMC Possible이며 Naranjo 4점(Possible)으로 평가하였다.',
       scoreCase.evalSummary,
+      { apply: true },
     );
     expect(r2.opinion).toContain('Naranjo 1점');
     expect(r2.opinion).not.toContain('4점');
@@ -276,6 +287,7 @@ describe('임상 판정 일관성 가드', () => {
     const synced = reconcileOpinionCausality(
       'WHO-UMC Possible (가능함)로 판단되며 Naranjo 4점(Possible)이다.',
       unassessable,
+      { apply: true },
     );
     expect(synced.opinion).toContain('Unassessable (평가불가)');
     expect(synced.opinion).not.toContain('(가능함)');

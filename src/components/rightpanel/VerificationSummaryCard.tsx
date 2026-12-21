@@ -293,6 +293,7 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
                   <li key={`${conflict.pairKey}-${conflict.field}-${index}`}>
                     <strong>{[conflict.drug, conflict.term].filter(Boolean).join(' — ') || conflict.pairKey}</strong>
                     {' · '}{FIELD_LABELS[conflict.field] ?? '등급'}: {conflict.found} → {conflict.expected}
+                    {conflict.sentence ? <span> · 원문: “{conflict.sentence}”</span> : null}
                     {conflict.applied ? ' (적용됨)' : ''}
                     {conflict.reason ? <em> · {conflict.reason}</em> : null}
                   </li>

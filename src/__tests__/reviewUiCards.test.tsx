@@ -83,6 +83,7 @@ describe('간결한 검증 요약 카드와 규칙 우선순위 연결', () => {
     expect(card).toHaveTextContent('발진 발현일을 확인했나요?');
     expect(card).toHaveTextContent('원문에서 추가로 확인한 내용 1건');
 
+    expect(card).toHaveTextContent('원문: “합성약 A는 Certain이다.”');
     fireEvent.click(within(card).getByRole('button', { name: '평가표 등급으로 검토의견 동기화' }));
     expect(onApplyCausalityFix).toHaveBeenCalledWith('case_ui');
     fireEvent.click(within(card).getByRole('button', { name: '원문에서 추가로 확인한 내용 1건' }));
