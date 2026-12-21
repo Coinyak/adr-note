@@ -244,4 +244,3 @@ export function analyteEntriesMatch(
   if (output.comparator !== source.comparator) return false;
   return !output.unit || output.unit === source.unit;
 }
-
