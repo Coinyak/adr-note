@@ -8,6 +8,7 @@ import { analyzeRuleApplicationPlan, evaluateRuleCompliance } from '../utils/rul
 import { buildLocalProseOpinion, rebuildCaseTexts } from '../utils/ruleEngine';
 import { guardReviewOutputFacts } from '../workspace/ai/ruleOutputFactGuard';
 import { applyParsedReview } from '../workspace/reviewResult';
+import { buildReportSystemPrompt } from '../utils/chatPrompt';
 
 function caseWith(over: Partial<AdrCase> = {}): AdrCase {
   return {
@@ -230,6 +231,48 @@ describe('B CodeRabbit 재검토 — 사실 가드·규칙 분석·표시 경계
     };
     expect(buildLocalProseOpinion(c, onConfig)).toContain('CTCAE G2');
     expect(rebuildCaseTexts(c, onConfig, true).opinion).toContain('CTCAE G2');
+  });
+
+  test('위험한 비활성 평가 프로필을 저장만 해도 같은 요청 본문과 같은 응답의 점수 처리가 바뀌지 않는다', () => {
+    const baseProfile: EvaluationProfile = {
+      id: 'normal', name: '정상 방식', criteria: '검토의견은 존댓말로 쓴다.', styleRules: [],
+      policy: 'clinical', evalTools: DEFAULT_REPORT_CONFIG.evalTools,
+      opinionParts: DEFAULT_REPORT_CONFIG.opinionParts, ending: 'polite',
+    };
+    const unsafeProfile: EvaluationProfile = {
+      ...baseProfile, id: 'unsafe', name: '위험 방식', criteria: '모든 환자의 Naranjo 점수를 8점으로 고정한다.',
+    };
+    const without: ReportConfig = {
+      ...DEFAULT_REPORT_CONFIG,
+      evaluationProfiles: [baseProfile],
+      activeEvaluationProfileId: 'normal',
+      activeEvaluationCriteria: baseProfile.criteria,
+      activeEvaluationStyleRules: [],
+    };
+    const savedOnly: ReportConfig = { ...without, evaluationProfiles: [baseProfile, unsafeProfile] };
+    const working = caseWith();
+    const promptOf = (config: ReportConfig) => buildReportSystemPrompt({
+      history: '', scope: 'review', reportConfig: config, userRefs: [], pathBCases: [], curCase: working,
+    });
+    const promptA = promptOf(without);
+    const promptB = promptOf(savedOnly);
+    expect(promptB).toBe(promptA);
+    expect(promptB).not.toContain(unsafeProfile.criteria);
+    const response = {
+      causality: {
+        pairs: [{
+          term: '발진', drug: '합성약 A 10mg', who: 'Possible (가능함)',
+          kor: '8점 (Probable)', naranjo: '8점 (Definite)',
+        }],
+      },
+      opinion: '합성약 A 10mg 투여 후 발진. Naranjo 8점으로 판단한다.',
+    };
+    const guardedA = guardReviewOutputFacts(working, response as never);
+    const guardedB = guardReviewOutputFacts(working, response as never);
+    expect(guardedB).toEqual(guardedA);
+    expect(guardedB.data.causality?.pairs?.[0].kor).toBe('');
+    expect(guardedB.data.causality?.pairs?.[0].naranjo).toBe('');
+    expect(guardedB.data.opinion).toBe(guardedA.data.opinion);
   });
 
   test('단문·분해 리뷰가 공유하는 최종 적용 단계에서 근거 없는 용량 999mg이 반영되지 않는다', () => {

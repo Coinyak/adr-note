@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { dismissIntro, prepare } from './support/workspaceHarness';
+import { createBlankCase } from '../../src/data/seedCases';
+import { dismissIntro, prepare, seedSyntheticCase } from './support/workspaceHarness';
 
 const longCriteria = (() => {
   let text = [
@@ -114,5 +115,44 @@ test('user rules: active criteria sent once, unsafe/disabled excluded, save-only
   expect(savedAfterRestart.reportConfig?.customRules).toEqual(expect.arrayContaining([
     expect.objectContaining({ text: '해제한 합성 규칙', enabled: false }),
   ]));
+  expect(unexpected).toEqual([]);
+});
+
+test('user rules: new rule without execution shows no model non-compliance or confirmed compliance', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const unexpected = await prepare(page);
+  await page.evaluate(() => {
+    const saved = JSON.parse(localStorage.getItem('adr_note_settings_v1') || '{}');
+    localStorage.setItem('adr_note_settings_v1', JSON.stringify({
+      ...saved,
+      reportConfig: {
+        ...(saved.reportConfig || {}),
+        customRules: [{ id: 'polite_new', text: '검토의견은 존댓말로 쓴다.', enabled: true }],
+      },
+    }));
+  });
+  const synthetic = {
+    ...createBlankCase(),
+    id: 'synthetic_rule_unexecuted',
+    isBlank: false,
+    title: '합성 규칙 미실행 사례',
+    rawEmr: '합성약 A 10mg 투여 후 발진이 발생하였다.',
+    detail: '합성약 A 10mg 투여 후 발진이 발생하였다.',
+    opinion: '합성약 A 투여 후 발진이 발생한다.',
+    lastStep: 3,
+  };
+  await seedSyntheticCase(page, synthetic);
+  await page.getByRole('button', { name: '② 리뷰', exact: true }).click();
+  await page.locator('.review-aux-summary').click();
+  const plan = page.getByRole('region', { name: '사용자 규칙 적용 계획' });
+  await plan.scrollIntoViewIfNeeded();
+  await expect(plan).toContainText('검토의견은 존댓말로 쓴다.');
+  await expect(plan).toContainText('결과 확인 불가');
+  await expect(plan).toContainText('실행 기록');
+  await expect(plan).not.toContainText('모델 미준수');
+  await expect(plan).not.toContainText(/· 결과 준수/);
+  const calls = await page.evaluate(() => (window as any).__browserTestCalls || []);
+  expect(calls).not.toContain('review');
+  await page.screenshot({ path: info.outputPath('user-rules-unexecuted-1440.png') });
   expect(unexpected).toEqual([]);
 });
