@@ -286,7 +286,9 @@ export async function buildPairEvalsForCase(
             ...facts,
             specificTestPositive,
             hasRecoveryEvidence,
-            aiKorItems: sanitizedKor?.aiAuthoredItems ?? aiPair?.korItems?.filter((item) => !item.locked),
+            aiKorItems: aiPair?.korItems?.length
+              ? (sanitizedKor?.aiAuthoredItems ?? [])
+              : aiPair?.korItems?.filter((item) => !item.locked),
           })
         : null;
       const blockedUpgrade = Boolean(upgradeGuard?.blocked);
@@ -306,10 +308,12 @@ export async function buildPairEvalsForCase(
         || (blockedUpgrade && !useAiKorItems) ? '' : aiKor;
       const acceptedAiNaranjo = existingLocked.naranjoItems?.some((item) => item.locked)
         || (blockedUpgrade && !useAiNaranjoItems) ? '' : aiNaranjo;
-      const hasAiKorContent = Boolean(aiPair?.korItems?.some((item) => !item.locked));
-      const hasAiNaranjoContent = Boolean(aiPair?.naranjoItems?.some((item) => !item.locked));
-      const aiKorAccepted = (useAiKorItems && hasAiKorContent) || Boolean(acceptedAiKor);
-      const aiNaranjoAccepted = (useAiNaranjoItems && hasAiNaranjoContent) || Boolean(acceptedAiNaranjo);
+      const hasAiKorContent = Boolean(sanitizedKor && sanitizedKor.aiAuthoredItems.length > 0);
+      const hasAiNaranjoContent = Boolean(sanitizedNaranjo && sanitizedNaranjo.aiAuthoredItems.length > 0);
+      const aiKorAccepted = (useAiKorItems && hasAiKorContent)
+        || (Boolean(acceptedAiKor) && !aiPair?.korItems?.length);
+      const aiNaranjoAccepted = (useAiNaranjoItems && hasAiNaranjoContent)
+        || (Boolean(acceptedAiNaranjo) && !aiPair?.naranjoItems?.length);
       out.push({
         id: `pair_${i}_${out.length}_${adr.term}`,
         term: adr.term,

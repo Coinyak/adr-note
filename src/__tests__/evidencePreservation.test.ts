@@ -290,7 +290,7 @@ describe('C2 — WHO 상향 차단과 한국형·Naranjo·확인 답변 보존',
         id: 'ai_probable',
         term: '발진', drug: '합성약 A', who: 'Probable (상당히 확실함)',
         kor: '7점 (Probable)', naranjo: '5점 (Probable)', korItems, naranjoItems,
-        ctcae: 'CTCAE G2', sae: '비중대', outcome: '회복되지 않음',
+        ctcae: '', sae: '비중대', outcome: '회복되지 않음',
       }]);
       expect(result).toHaveLength(1);
       expect(result[0].who, status).not.toMatch(/Probable|Certain/);
@@ -564,7 +564,7 @@ describe('C2 — WHO 상향 차단과 한국형·Naranjo·확인 답변 보존',
       {
         id: 'ai_a', term: '발진', drug: '합성약 A', who: 'Probable (상당히 확실함)',
         kor: '6점 (Probable)', naranjo: '3점 (Possible)', ...aItems,
-        ctcae: 'CTCAE G2', sae: '비중대', outcome: '회복되지 않음',
+        ctcae: '', sae: '비중대', outcome: '회복되지 않음',
       },
       {
         id: 'ai_b', term: '두통', drug: '합성약 B', who: 'Probable (상당히 확실함)',
@@ -582,5 +582,95 @@ describe('C2 — WHO 상향 차단과 한국형·Naranjo·확인 답변 보존',
     expect(pairB?.naranjoItems?.some((item) => item.note === 'B 정상 중단 호전')).toBe(true);
     expect(pairB?.kor).toBe('6점 (Probable)');
     expect(pairB?.naranjo).toBe('3점 (Possible)');
+  });
+});
+
+describe('CodeRabbit 재검토 — 인용 뒷받침과 AI 출처 경계', () => {
+  test('일반 서술어나 등급 숫자만 겹치는 현재 스팬으로 과거력 행을 승격하지 않는다', () => {
+    const caseSpans: SpanLike[] = [
+      { spanId: 'S30', rawExcerpt: '과거 2020년 간수치 상승 병력이 있었다.' },
+      { spanId: 'S31', rawExcerpt: '현재 혈압 상승이 관찰되었다.' },
+      { spanId: 'S32', rawExcerpt: '현재 간수치 상승이 확인되었다.' },
+      { spanId: 'S33', rawExcerpt: '과거 호중구감소증 grade 3 병력.' },
+      { spanId: 'S34', rawExcerpt: '현재 3일째 두통이 있다.' },
+      { spanId: 'S35', rawExcerpt: '현재 AST 수치 상승이 확인되었다.' },
+      { spanId: 'S36', rawExcerpt: '과거 ALT elevation 병력.' },
+    ];
+    const caseAnnotations: AnnotationLike[] = [
+      { spanId: 'S30', polarity: 'affirmed', temporality: 'historical', adminStatus: 'unknown' },
+      { spanId: 'S31', polarity: 'affirmed', temporality: 'current', adminStatus: 'administered' },
+      { spanId: 'S32', polarity: 'affirmed', temporality: 'current', adminStatus: 'administered' },
+      { spanId: 'S33', polarity: 'affirmed', temporality: 'historical', adminStatus: 'unknown' },
+      { spanId: 'S34', polarity: 'affirmed', temporality: 'current', adminStatus: 'administered' },
+      { spanId: 'S35', polarity: 'affirmed', temporality: 'current', adminStatus: 'administered' },
+      { spanId: 'S36', polarity: 'affirmed', temporality: 'historical', adminStatus: 'unknown' },
+    ];
+    const rowOf = (term: string, refs: string[]) => ({ term, evidenceSpans: refs.map((spanId) => ({ spanId })) });
+    for (const [term, inactive, unrelated] of [
+      ['간수치 상승', 'S30', 'S31'],
+      ['호중구감소증 grade 3', 'S33', 'S34'],
+      ['ALT elevation', 'S36', 'S35'],
+    ] as const) {
+      const blocked = verifySpanConTextGuard({
+        adrRows: [rowOf(term, [inactive, unrelated])],
+        spans: caseSpans,
+        annotations: caseAnnotations,
+      });
+      expect(blocked.ok, term).toBe(false);
+      expect(blocked.violations[0].details, term).toMatchObject({ reason: 'mixed_without_support' });
+    }
+    const valid = verifySpanConTextGuard({
+      adrRows: [rowOf('간수치 상승', ['S32', 'S30'])],
+      spans: caseSpans,
+      annotations: caseAnnotations,
+    });
+    expect(valid.ok).toBe(true);
+    expect(valid.warnings.some((line) => line.includes('보조 인용'))).toBe(true);
+  });
+
+  test('미투약 약물 행에 무관한 현재 스팬을 섞어도 승격하지 않는다', () => {
+    const drugSpans: SpanLike[] = [
+      { spanId: 'S40', rawExcerpt: '합성약 A 10mg 예정 오더.' },
+      { spanId: 'S41', rawExcerpt: '현재 두통이 관찰되었다.' },
+      { spanId: 'S42', rawExcerpt: '합성약 A 10mg 투여 시작.' },
+    ];
+    const drugAnnotations: AnnotationLike[] = [
+      { spanId: 'S40', polarity: 'affirmed', temporality: 'scheduled_future', adminStatus: 'scheduled_future' },
+      { spanId: 'S41', polarity: 'affirmed', temporality: 'current', adminStatus: 'administered' },
+      { spanId: 'S42', polarity: 'affirmed', temporality: 'current', adminStatus: 'administered' },
+    ];
+    const blocked = verifySpanConTextGuard({
+      suspectRows: [{ drug: '합성약 A', evidenceSpans: [{ spanId: 'S40' }, { spanId: 'S41' }] }],
+      spans: drugSpans,
+      annotations: drugAnnotations,
+    });
+    expect(blocked.ok).toBe(false);
+    expect(blocked.violations[0].details).toMatchObject({ reason: 'mixed_without_support', unrelatedSpanIds: ['S41'] });
+    const valid = verifySpanConTextGuard({
+      suspectRows: [{ drug: '합성약 A', evidenceSpans: [{ spanId: 'S40' }, { spanId: 'S42' }] }],
+      spans: drugSpans,
+      annotations: drugAnnotations,
+    });
+    expect(valid.ok).toBe(true);
+    expect(valid.warnings.some((line) => line.includes('보조 인용'))).toBe(true);
+  });
+
+  test('AI 작성 문항이 모두 제외되고 잠금 문항만 남으면 source를 ai로 표시하지 않는다', async () => {
+    const answerNo = question({
+      id: 'q_dechallenge_no', slot: 'dechallenge', status: 'answered', selectedOption: '아니오',
+      answerValue: { kind: 'dechallenge', value: 'no' },
+      options: [{ label: '아니오', value: '아니오', structuredValue: { kind: 'dechallenge', value: 'no' } }],
+    });
+    const c = notImprovedCase({ editQuestionItems: [answerNo] });
+    const lockedOnly = [{
+      label: '2. 감량 또는 중단', state: 'ok' as const, score: 3, note: '사용자 잠금', locked: true,
+    }];
+    const result = await buildPairEvalsForCase(c, 'clinical', [{
+      id: 'ai_locked_only', term: '발진', drug: '합성약 A',
+      who: '', kor: '6점 (Probable)', naranjo: '', korItems: lockedOnly, naranjoItems: [],
+      ctcae: '', sae: '비중대', outcome: '회복되지 않음',
+    }]);
+    expect(result[0].korItems?.find((item) => item.label.startsWith('2.'))).toMatchObject({ locked: true });
+    expect(result[0].source).toBe('rule');
   });
 });

@@ -56,8 +56,8 @@ function normalizeSupportText(value: string): string {
 
 /**
  * 인용 스팬이 현재 이상반응 행의 대상 증상을 실제로 언급하는지 확인한다.
- * 수식어 하나만 공통으로 겹치는 것으로는 근거가 되지 않도록 전체 표현 또는
- * 괄호 수식어를 뺀 핵심 명사(마지막 토큰)가 스팬에 있어야 한다.
+ * 일부 공통 단어(수식어·일반 서술어·등급 숫자)만으로는 근거가 되지 않도록
+ * 전체 표현 또는 괄호 수식어를 뺀 모든 내용 토큰이 스팬에 있어야 한다.
  */
 function refSupportsAdrTerm(term: string, ref: SpanRefLike, spanTextValue: string): boolean {
   const normalized = normalizeSupportText(term);
@@ -68,8 +68,24 @@ function refSupportsAdrTerm(term: string, ref: SpanRefLike, spanTextValue: strin
   if (!core) return false;
   if (haystack.includes(core)) return true;
   const tokens = core.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  const head = tokens[tokens.length - 1];
-  return Boolean(head) && haystack.includes(head);
+  return tokens.length > 0 && tokens.every((token) => haystack.includes(token));
+}
+
+/** 약물 행의 현재 인용이 대상 약물명을 실제로 뒷받침하는지 확인한다. */
+function refSupportsDrugTerm(drug: string, ref: SpanRefLike, spanTextValue: string): boolean {
+  const normalized = normalizeSupportText(drug);
+  if (!normalized) return true;
+  const haystack = normalizeSupportText(`${ref.quote ?? ''} ${spanTextValue}`);
+  if (haystack.includes(normalized)) return true;
+  const core = normalizeSupportText(
+    drug
+      .replace(/[(（][^)）]*[)）]/g, ' ')
+      .replace(/\d+(?:\.\d+)?\s*(?:mg|mcg|ug|µg|μg|g|ml|l|iu|%|units?)/gi, ' ')
+      .replace(/\b(?:tab|tabs|cap|caps|inj|iv|po|sc|im|er|sr|xr|cr|dr|la|forte|semi)\b/gi, ' ')
+      .replace(/(?:정|주사|주|캡슐|시럽|연고|패치|서방정?)(?=\s|$)/g, ' '),
+  );
+  if (!core) return false;
+  return haystack.includes(core);
 }
 
 interface RefClassification {
@@ -156,8 +172,10 @@ export function verifySpanConTextGuard(input: SpanContextInput): VerificationRes
     if (active.length === 0 && inactive.length === 0) return;
 
     // 과거력·부정 스팬이 섞이면 현재 사건을 뒷받침하는 현재 스팬만 근거로 인정한다.
-    const supporting = kind === 'adr' && inactive.length > 0
-      ? active.filter((item) => refSupportsAdrTerm(rowKey, item.ref, item.spanTextValue))
+    const supporting = inactive.length > 0
+      ? active.filter((item) => (kind === 'adr'
+        ? refSupportsAdrTerm(rowKey, item.ref, item.spanTextValue)
+        : refSupportsDrugTerm(rowKey, item.ref, item.spanTextValue)))
       : active;
     const unrelated = active.filter((item) => !supporting.includes(item));
     if (supporting.length > 0) {
