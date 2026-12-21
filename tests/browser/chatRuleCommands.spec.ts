@@ -23,7 +23,7 @@ test('current-patient instruction stays local while an all-report style request 
   // 명시적인 모든 보고서 범위의 문체 변경은 한 번만 실제 설정에 저장된다.
   await page.locator('#chatInput').fill('앞으로 모든 보고서는 존댓말로 해줘');
   await page.getByRole('button', { name: '보내기' }).click();
-  await page.getByRole('button', { name: '공통 규칙 저장' }).click();
+  await page.getByRole('button', { name: '공통 규칙 저장', exact: true }).click();
   await expect.poll(rules).toHaveLength(1);
   expect(await rules()).toEqual([
     expect.objectContaining({ text: '앞으로 모든 보고서는 존댓말로 해줘', enabled: true }),
@@ -87,7 +87,7 @@ test('negated all-report scope keeps a report-only rule local and a positive sco
   // 같은 초기 상태에서 전역 범위를 긍정하면 그 규칙을 정확히 한 번 승격한다.
   await page.locator('#chatInput').fill('앞으로 모든 보고서에도 그렇게 해줘');
   await page.getByRole('button', { name: '보내기' }).click();
-  await page.getByRole('button', { name: '공통 규칙 저장' }).click();
+  await page.getByRole('button', { name: '공통 규칙 저장', exact: true }).click();
   await expect.poll(rules).toHaveLength(1);
   expect(await rules()).toEqual([
     expect.objectContaining({ text: '짧게 써줘', enabled: true }),
@@ -123,7 +123,7 @@ test('negated all-report request stays local while a patient-name exclusion is s
   // 모든 보고서에 적용할 제외 규칙은 기존 한정 규칙과 별개로 새 전역 규칙 1건이 된다.
   await page.locator('#chatInput').fill('앞으로 모든 보고서에서 환자 이름은 제외해줘');
   await page.getByRole('button', { name: '보내기' }).click();
-  await page.getByRole('button', { name: '공통 규칙 저장' }).click();
+  await page.getByRole('button', { name: '공통 규칙 저장', exact: true }).click();
   await expect.poll(rules).toHaveLength(1);
   expect(await rules()).toEqual([
     expect.objectContaining({ text: '앞으로 모든 보고서에서 환자 이름은 제외해줘', enabled: true }),
@@ -150,7 +150,7 @@ test('a duplicate-sentence exclusion is saved as a new global rule beside a repo
 
   await page.locator('#chatInput').fill('앞으로 모든 보고서에서 중복 문장은 제외해줘');
   await page.getByRole('button', { name: '보내기' }).click();
-  await page.getByRole('button', { name: '공통 규칙 저장' }).click();
+  await page.getByRole('button', { name: '공통 규칙 저장', exact: true }).click();
   await expect.poll(rules).toHaveLength(1);
   expect(await rules()).toEqual([
     expect.objectContaining({ text: '앞으로 모든 보고서에서 중복 문장은 제외해줘', enabled: true }),
@@ -211,7 +211,7 @@ test('new global rules keep same-scope clauses and drop current-patient clauses'
 
     await page.locator('#chatInput').fill(testCase.phrase);
     await page.getByRole('button', { name: '보내기' }).click();
-    await page.getByRole('button', { name: '공통 규칙 저장' }).click();
+    await page.getByRole('button', { name: '공통 규칙 저장', exact: true }).click();
     await expect.poll(rules).toHaveLength(1);
     expect(await rules()).toEqual([
       expect.objectContaining({ text: testCase.expected, enabled: true }),
@@ -245,7 +245,7 @@ test('one-time style requests leave common rules unchanged', async ({ page }, in
 
   await page.locator('#chatInput').fill('앞으로 모든 보고서는 존댓말로 작성해줘.');
   await page.getByRole('button', { name: '보내기' }).click();
-  await page.getByRole('button', { name: '공통 규칙 저장' }).click();
+  await page.getByRole('button', { name: '공통 규칙 저장', exact: true }).click();
   await expect.poll(rules).toHaveLength(1);
   expect(await rules()).toEqual([
     expect.objectContaining({ text: '앞으로 모든 보고서는 존댓말로 작성해줘.', enabled: true }),
