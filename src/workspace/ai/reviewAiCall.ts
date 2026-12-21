@@ -11,6 +11,7 @@ import type {
   WritingSettings,
 } from '../../types/adr';
 import type { EmrIndexDocument, EmrSpanSearchHit } from '../../types/emrIndex';
+import type { MeddraSourceSegment } from '../../types/meddra';
 import type { EvidenceFetchResult } from '../useCaseEvidence';
 import type { LlmAttemptInfo } from '../../services/tauri/ai';
 import { parseAdrUpdateResponse } from '../../domain/adrUpdate';
@@ -44,6 +45,7 @@ import {
 } from './reviewReplySpans';
 import { repullEmrSpans } from './emrRepull';
 import { collectMeddraDictionaryForRows } from './meddraVerificationSnapshot';
+import { parseReviewMeddraTermsFromReply } from '../meddraReviewExtraction';
 import { attachFallbackEvidenceSpans } from './evidenceSpanFallback';
 import {
   buildReviewVerificationSummary,
@@ -88,6 +90,7 @@ export interface ReviewAiCallOptions {
 
 export type ReviewAiCallResult = AdrJsonRetryResult & {
   verification?: ReviewVerificationSummary;
+  meddraExtraction?: { rawTerms: unknown[]; segments?: MeddraSourceSegment[] };
 };
 
 async function evaluateRowsForReview(
@@ -340,7 +343,13 @@ async function legacyReviewCall(
   if (!result.live.ok || !result.parsed?.ok) return result;
   attachReplyEvidenceSpans(result.parsed, result.live.data.reply);
   const checked = await verifySingleReview(opts, result.parsed);
-  return { ...result, parsed: checked.parsed, verification: checked.verification };
+  const rawMeddraTerms = parseReviewMeddraTermsFromReply(result.live.data.reply);
+  return {
+    ...result,
+    parsed: checked.parsed,
+    verification: checked.verification,
+    ...(rawMeddraTerms ? { meddraExtraction: { rawTerms: rawMeddraTerms } } : {}),
+  };
 }
 
 async function decomposedReviewCall(
@@ -474,7 +483,15 @@ async function decomposedReviewCall(
     verificationQuestions: v2?.questions,
     repullHits: output.repullHits,
   });
-  return { live: lastOk, parsed, verification };
+  const meddraExtraction = {
+    rawTerms: output.rows.meddraTerms ?? [],
+    segments: output.spans.map((span) => ({
+      id: span.spanId,
+      quote: span.rawExcerpt,
+      sourceLabel: '원시 EMR',
+    })),
+  };
+  return { live: lastOk, parsed, verification, meddraExtraction };
 }
 
 /**

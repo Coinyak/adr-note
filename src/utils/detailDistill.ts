@@ -1,6 +1,7 @@
 import type { AdrCase } from '../types/adr';
 import { parseOutpatientVisits } from './emrExtract';
 import { isPlaceholderText } from './casePlaceholder';
+import { meddraEvidenceContextCurrent } from '../domain/meddraEvidence';
 
 export type DetailSource = 'raw_emr' | 'user_prose';
 
@@ -234,14 +235,29 @@ export function resolveAutoDistilledDetail(curCase: AdrCase, aiDetail: string): 
 /** 원문 잠금과 최초 1회 표식을 함께 남기며 정리된 상세내용을 반영한다. */
 export function withDistilledDetail(next: AdrCase, previous: AdrCase, sanitizedDetail: string): AdrCase {
   if (!sanitizedDetail) return next;
+  const nextRawEmr = previous.rawEmr || previous.detail;
+  const nextOriginalDetail = previous.originalDetail ?? previous.detail;
+  const meddraReviewTerms = next.meddraReviewTerms?.map((term) => {
+    if (term.sourceLabel !== '상세내용') return term;
+    const evidence = term.sourceContext || term.original;
+    if (!evidence || meddraEvidenceContextCurrent([sanitizedDetail], evidence)) return term;
+    if (nextRawEmr && meddraEvidenceContextCurrent([nextRawEmr], evidence)) {
+      return { ...term, sourceLabel: '원시 EMR' };
+    }
+    if (nextOriginalDetail && meddraEvidenceContextCurrent([nextOriginalDetail], evidence)) {
+      return { ...term, sourceLabel: '원본 본문' };
+    }
+    return term;
+  });
   return {
     ...next,
-    rawEmr: previous.rawEmr || previous.detail,
+    rawEmr: nextRawEmr,
     rawEmrLocked: true,
-    originalDetail: previous.originalDetail ?? previous.detail,
+    originalDetail: nextOriginalDetail,
     detail: sanitizedDetail,
     detailDistilledOnce: true,
     customDetailEdited: true,
     fixes: next.fixes.filter((fx) => fx.applied || fx.dictAdded || Boolean(fx.orig && sanitizedDetail.includes(fx.orig))),
+    ...(meddraReviewTerms ? { meddraReviewTerms } : {}),
   };
 }

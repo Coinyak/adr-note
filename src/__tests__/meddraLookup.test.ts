@@ -56,7 +56,7 @@ describe('로컬 MedDRA 자동 매핑', () => {
     const enriched = enrichCaseMeddra(c, map);
     expect(enriched.adrRows[0].meddra).toBe('10012401');
     expect(enriched.adrRows[1].meddra).toBe('99999999');
-    expect(enriched.meddra).toEqual([{ ko: '두드러기', en: '두드러기', code: '10012401' }]);
+    expect(enriched.meddra).toEqual([{ ko: '두드러기', en: '두드러기', code: '10012401', source: 'auto' }]);
   });
 
   test('웹 미리보기(Tauri 아님)에서는 조회가 안전하게 no-op 된다', async () => {
@@ -96,11 +96,11 @@ describe('로컬 MedDRA 자동 매핑', () => {
     };
     const applied = applyStructuredProposal(c, proposal);
     expect(applied.adrRows[0].meddra).toBe('10012401');
-    expect(applied.meddra).toEqual([{ ko: '두드러기', en: '두드러기', code: '10012401' }]);
+    expect(applied.meddra).toEqual([{ ko: '두드러기', en: '두드러기', code: '10012401', source: 'auto' }]);
 
     const alreadyTagged = caseWith({
       adrRows: [],
-      meddra: [{ ko: '두드러기', en: '두드러기', code: '10012401' }],
+      meddra: [{ ko: '두드러기', en: '두드러기', code: '10012401', source: 'auto' }],
     });
     expect(applyStructuredProposal(alreadyTagged, proposal).meddra).toHaveLength(1);
   });
@@ -318,7 +318,7 @@ describe('채팅 로컬 MedDRA 조회', () => {
 
     expect(expandCalls).toHaveLength(1);
     expect(action.meta).toBe('로컬 MedDRA 조회 · AI 용어 해석');
-    expect(action.reply).toContain('**Encephalitis**');
+    expect(action.reply).toContain('| Encephalitis | 뇌염 (10014625) | 영문명 미등록 |');
     expect(action.reply).not.toContain('**#1.');
     expect(action.reply).not.toContain('**#4.');
     expect(action.reply).toContain('10014625');
@@ -330,7 +330,7 @@ describe('채팅 로컬 MedDRA 조회', () => {
     expect(action.reply).toContain('10025008');
     expect(action.reply).toContain('10037779');
     expect(action.reply).toContain('10033661');
-    expect(action.reply).toContain('**pancytopenia** (해석: 범혈구감소증)');
+    expect(action.reply).toContain('| pancytopenia | 범혈구 감소증 (10033661) | 영문명 미등록 |');
   });
 
   test('typo ties present every distinct code in a stable order without AI expansion', async () => {
@@ -511,9 +511,9 @@ describe('MedDRA follow-up lookup arguments', () => {
       getStatus: async () => dbStatus,
       search: searchDb,
     });
-    expect(dm.reply).toContain('1. **당뇨** → 당뇨병 (10012601) | Diabetes mellitus');
-    expect(dm.reply).toContain('다른 후보:');
-    expect(dm.reply).toContain('당뇨 (10018473) | Glycosuria');
+    expect(dm.reply).toContain('| 당뇨 | 당뇨병 (10012601) | Diabetes mellitus |');
+    expect(dm.reply).toContain('| 당뇨 | 당뇨 (10018473) | Glycosuria |');
+    expect(dm.meddraTable?.rows.find((row) => row.code === '10012601')?.status).toBe('confirmed');
 
     // 2. "가려움증"도 대표 일치 외에 다른 후보(가려움 10023084, 소양감 10037087)를 함께 추천한다.
     const itch = await resolveLocalMeddraChat('가려움증', caseWith({}), {
@@ -524,7 +524,7 @@ describe('MedDRA follow-up lookup arguments', () => {
     });
     expect(itch.reply).toContain('10023084');
     expect(itch.reply).toContain('10037087');
-    expect(itch.reply).toContain('다른 후보:');
+    expect(itch.meddraTable?.rows.every((row) => row.status === 'candidate')).toBe(true);
 
     // 3. 8자리 코드 직접 조회 시 정확히 해당 코드를 확인하고 상위 PT LLT도 후보로 포함한다.
     const codeHit = await lookupMeddraItemForChat('가려움 (10023084)', searchDb);
@@ -572,7 +572,7 @@ describe('MedDRA follow-up lookup arguments', () => {
       search: searchDb,
     });
     expect(firstLookup.meddra?.outcome).toBe('no-match');
-    expect(firstLookup.reply).toContain('유사 후보');
+    expect(firstLookup.meddraTable?.rows.every((row) => row.note === '유사 후보')).toBe(true);
     expect(firstLookup.reply).toContain('10017944');
 
     const followUpCtx = await buildMeddraPromptContext('비슷한거는 없어?', caseWith({}), undefined, {

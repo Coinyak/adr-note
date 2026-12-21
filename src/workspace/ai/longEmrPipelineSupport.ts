@@ -44,6 +44,7 @@ export interface StepAExtraction {
   suspectRows: SuspectRow[];
   concomRows: ConcomRow[];
   pairEvals?: StepAPairLink[];
+  meddraTerms?: unknown[];
   clinicalReasoning?: StepAClinicalReasoning;
   questions?: unknown[];
 }
@@ -148,7 +149,7 @@ export function dropV1BlockedRows(
 
 export function normalizeStepAExtraction(parsed: Record<string, unknown> | null): StepAExtraction {
   const source = parsed ?? {};
-  return {
+  const extraction: StepAExtraction = {
     patient: source.patient && typeof source.patient === 'object' ? source.patient as Record<string, string> : undefined,
     adrRows: asRows<AdrRow>(source.adrRows),
     suspectRows: asRows<SuspectRow>(source.suspectRows),
@@ -159,6 +160,8 @@ export function normalizeStepAExtraction(parsed: Record<string, unknown> | null)
       : undefined,
     questions: Array.isArray(source.questions) ? source.questions : [],
   };
+  if (Array.isArray(source.meddraTerms)) extraction.meddraTerms = source.meddraTerms;
+  return extraction;
 }
 
 export function pageIndexPaths(nodes: readonly EmrPageIndexNode[]): string[] {
