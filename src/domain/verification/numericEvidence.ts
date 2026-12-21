@@ -182,9 +182,9 @@ function dayMarkersIn(text: string): DayMarker[] {
   for (const match of text.matchAll(DAY_MARKER_RE)) {
     const start = match.index ?? 0;
     const end = start + match[0].length;
-    const key = match[1]
-      ? DAY_MARKER_KEYS[match[1]] ?? ''
-      : `date:${match[2]}-${String(match[3]).padStart(2, '0')}-${String(match[4]).padStart(2, '0')}`;
+    const key: DayKey = match[1]
+      ? (DAY_MARKER_KEYS[match[1]] ?? '')
+      : (`date:${match[2]}-${String(match[3]).padStart(2, '0')}-${String(match[4]).padStart(2, '0')}` as DayKey);
     if (key) markers.push({ start, end, key });
   }
   return markers;

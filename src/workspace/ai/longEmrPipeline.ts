@@ -394,8 +394,8 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
       opinion: candidateOpinion,
       detail: candidateDetail || undefined,
       knownDrugs: deriveKnownDrugs([
-        ...rows.suspectRows.map((row) => ({ drug: String((row as Record<string, unknown>).drug ?? '') })),
-        ...rows.concomRows.map((row) => ({ drug: String((row as Record<string, unknown>).drug ?? '') })),
+        ...rows.suspectRows.map((row) => ({ drug: String((row as unknown as Record<string, unknown>).drug ?? '') })),
+        ...rows.concomRows.map((row) => ({ drug: String((row as unknown as Record<string, unknown>).drug ?? '') })),
       ]),
     });
     const v4 = verifyParity({
