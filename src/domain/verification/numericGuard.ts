@@ -11,45 +11,14 @@ import {
   buildDoseGrounding,
   deriveKnownDrugs,
   drugKeyForRow,
+  analyteEntriesMatch,
+  extractAnalyteEntries,
+  formatAnalyteEntry,
   isReferenceNumericContext,
-  normalizeAnalyteUnit,
-  normalizeComparator,
-  normalizeNumberToken,
   validateDoseText,
+  type AnalyteEntry,
 } from './numericEvidence';
 import type { RowWithSpans, SpanLike, VerificationResult, VerificationViolation } from './types';
-
-const CMP_BEFORE = String.raw`(?:(<=|>=|≤|≥|<|>|이하|미만)\s*)?`;
-const CMP_AFTER = String.raw`\s*(이하|미만|이상|초과)?`;
-const NUM = String.raw`((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)`;
-const UNIT = String.raw`(?:\s*(\/µL|\/uL|\/μL|\/mm3|\/mm³|%|U\/L|IU\/L|mg\/dL|g\/dL|ng\/mL|µg\/L|ug\/L|mEq\/L|mmol\/L|µmol\/L|umol\/L|mmHg|bpm|℃|°C))?`;
-const CMP_UNIT_AFTER = String.raw`\s*(이하|미만|이상|초과)?`;
-
-function analyteRegex(prefix: string): RegExp {
-  return new RegExp(`${prefix}\\s*[:=]?\\s*${CMP_BEFORE}${NUM}${CMP_AFTER}${UNIT}${CMP_UNIT_AFTER}`, 'gi');
-}
-
-const ANALYTE_PATTERNS: Array<{ analyte: string; re: RegExp; compound?: boolean }> = [
-  { analyte: 'BP', re: /(?:\bBP\b|혈압)\s*[:=]?\s*(\d{2,3})\s*\/\s*(\d{2,3})/gi, compound: true },
-  { analyte: 'HR', re: analyteRegex(String.raw`(?:\bHR\b|\bPR\b|맥박|심박수)`) },
-  { analyte: 'RR', re: analyteRegex(String.raw`(?:\bRR\b|호흡수)`) },
-  { analyte: 'BT', re: analyteRegex(String.raw`(?:\bBT\b|체온)`) },
-  { analyte: 'SpO2', re: analyteRegex(String.raw`(?:\bSpO2\b|산소포화도)`) },
-  { analyte: 'AST', re: analyteRegex(String.raw`\b(?:AST|GOT)\b`) },
-  { analyte: 'ALT', re: analyteRegex(String.raw`\b(?:ALT|GPT)\b`) },
-  { analyte: 'ALP', re: analyteRegex(String.raw`\bALP\b`) },
-  { analyte: 'GGT', re: analyteRegex(String.raw`\bGGT\b`) },
-  { analyte: 'CK', re: analyteRegex(String.raw`\b(?:CK|CPK)\b`) },
-  { analyte: 'ANC', re: analyteRegex(String.raw`(?:\bANC\b|절대\s*호중구|호중구\s*수)`) },
-  { analyte: 'WBC', re: analyteRegex(String.raw`\bWBC\b`) },
-  { analyte: 'PLT', re: analyteRegex(String.raw`\bPLT\b`) },
-  { analyte: 'Hb', re: analyteRegex(String.raw`\b(?:Hb|Hgb)\b`) },
-  { analyte: 'Cr', re: analyteRegex(String.raw`(?:\b(?:SCr|Cr)\b|크레아티닌|creatinine)`) },
-  { analyte: 'T.Bil', re: analyteRegex(String.raw`(?:\bT\.?Bil\b|빌리루빈|bilirubin)`) },
-  { analyte: 'CRP', re: analyteRegex(String.raw`\b(?:CRP|hs-CRP)\b`) },
-  { analyte: 'LDL', re: analyteRegex(String.raw`\bLDL(?:[-\s]?C)?\b`) },
-  { analyte: 'INR', re: analyteRegex(String.raw`\bINR\b`) },
-];
 
 export interface NumericFormulationInput {
   sourceText?: string;
@@ -69,61 +38,12 @@ export interface NumericFormulationResult extends VerificationResult {
   tamperedTokens: string[];
 }
 
-export interface AnalyteEntry {
-  raw: string;
-  value: string;
-  comparator: string;
-  unit: string;
-  start: number;
-  end: number;
-}
-
-function extractAnalyteEntries(text: string): Map<string, AnalyteEntry[]> {
-  const out = new Map<string, AnalyteEntry[]>();
-  for (const { analyte, re, compound } of ANALYTE_PATTERNS) {
-    const regex = new RegExp(re.source, re.flags);
-    for (const match of text.matchAll(regex)) {
-      const start = match.index ?? 0;
-      const end = start + match[0].trimEnd().length;
-      let entry: AnalyteEntry;
-      if (compound) {
-        entry = { raw: match[0], value: `${normalizeNumberToken(match[1])}/${normalizeNumberToken(match[2])}`, comparator: '', unit: '', start, end };
-      } else {
-        const comparator = normalizeComparator(match[1] ?? '')
-          || normalizeComparator(match[3] ?? '')
-          || normalizeComparator(match[5] ?? '');
-        entry = {
-          raw: match[0].trim(),
-          value: normalizeNumberToken(match[2]),
-          comparator,
-          unit: match[4] ? normalizeAnalyteUnit(match[4]) : '',
-          start,
-          end,
-        };
-      }
-      if (!out.has(analyte)) out.set(analyte, []);
-      out.get(analyte)!.push(entry);
-    }
-  }
-  return out;
-}
-
 export function extractAnalytePairs(text: string): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
   for (const [analyte, entries] of extractAnalyteEntries(text)) {
     out.set(analyte, new Set(entries.map((entry) => `${entry.comparator}${entry.value}${entry.unit}`)));
   }
   return out;
-}
-
-function analyteMatches(output: AnalyteEntry, source: AnalyteEntry): boolean {
-  if (output.value !== source.value) return false;
-  if (output.comparator !== source.comparator) return false;
-  return !output.unit || output.unit === source.unit;
-}
-
-function formatEntry(entry: AnalyteEntry): string {
-  return `${entry.comparator}${entry.value}${entry.unit}`;
 }
 
 type RowKind = 'adr' | 'suspect' | 'concom';
@@ -233,7 +153,7 @@ export function fieldContainsNumericViolation(
     // 이전 저장분의 /mm3·IU/L 표기도 정규화된 동등 단위와 같은 값으로 본다.
     const expected = rawExpected.replace(/\/mm3$/i, '/ul').replace(/iu\/l$/i, 'u/l');
     const entries = extractAnalyteEntries(text).get(analyte) ?? [];
-    return entries.some((entry) => formatEntry(entry) === expected);
+    return entries.some((entry) => formatAnalyteEntry(entry) === expected);
   }
   if (reason === 'dosage') {
     const expected = String(details.value ?? '');
@@ -349,35 +269,35 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
             ...(item.field ? { field: item.field } : {}),
             citedSpanIds: item.citedSpanIds,
             analyte,
-            value: formatEntry(entry),
+            value: formatAnalyteEntry(entry),
           };
           if (usableSpans.length === 0) {
             pushViolation(
-              `missing|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${analyte}|${formatEntry(entry)}`,
+              `missing|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${analyte}|${formatAnalyteEntry(entry)}`,
               {
                 code: 'V3',
                 severity: 'error',
-                message: `${item.label}${item.field ? `.${item.field}` : ''}의 ${analyte} 수치(${formatEntry(entry)})에 대한 원문 근거가 없습니다.`,
+                message: `${item.label}${item.field ? `.${item.field}` : ''}의 ${analyte} 수치(${formatAnalyteEntry(entry)})에 대한 원문 근거가 없습니다.`,
                 rowKey: item.rowKey ?? item.label,
                 details: { ...base, expected: [], reason: 'missing_evidence' },
               },
-              formatEntry(entry),
+              formatAnalyteEntry(entry),
             );
             continue;
           }
           const allowedEntries = usableSpans.flatMap(([, map]) => map.get(analyte) ?? []);
-          if (allowedEntries.some((allowed) => analyteMatches(entry, allowed))) continue;
-          const allowedLabels = Array.from(new Set(allowedEntries.map(formatEntry)));
+          if (allowedEntries.some((allowed) => analyteEntriesMatch(entry, allowed))) continue;
+          const allowedLabels = Array.from(new Set(allowedEntries.map(formatAnalyteEntry)));
           pushViolation(
-            `contradiction|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${analyte}|${formatEntry(entry)}`,
+            `contradiction|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${analyte}|${formatAnalyteEntry(entry)}`,
             {
               code: 'V3',
               severity: 'error',
-              message: `${item.label}${item.field ? `.${item.field}` : ''}의 ${analyte} 수치(${formatEntry(entry)})가 같은 스팬 원문(${allowedLabels.join(', ')})과 일치하지 않습니다.`,
+              message: `${item.label}${item.field ? `.${item.field}` : ''}의 ${analyte} 수치(${formatAnalyteEntry(entry)})가 같은 스팬 원문(${allowedLabels.join(', ')})과 일치하지 않습니다.`,
               rowKey: item.rowKey ?? item.label,
               details: { ...base, expected: allowedLabels, reason: 'contradiction' },
             },
-            formatEntry(entry),
+            formatAnalyteEntry(entry),
           );
         }
       }

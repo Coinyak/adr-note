@@ -30,6 +30,7 @@ export function normalizeAnalyteUnit(raw: string): string {
   if (unit === '/mm3' || unit === 'mm3') return '/ul';
   if (unit === 'iu/l') return 'u/l';
   if (unit === 'ug/l') return 'mcg/l';
+  if (unit === '℃' || unit === '°c') return '°c';
   return unit;
 }
 
@@ -458,4 +459,88 @@ export function validatePatientNumericFields(
     warnings.push(`환자 ${label}에 원문 근거가 없는 수치가 있어 반영하지 않았습니다.`);
   }
   return { cleared, warnings };
+}
+
+const CMP_BEFORE = String.raw`(?:(<=|>=|≤|≥|<|>|이하|미만|이상|초과|less\s+than|lower\s+than|below|under|greater\s+than|higher\s+than|above|over|at\s+least|at\s+most|no\s+more\s+than|no\s+less\s+than)\s*)?`;
+const CMP_AFTER = String.raw`\s*(이하|미만|이상|초과)?`;
+const NUM = String.raw`((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)`;
+const UNIT = String.raw`(?:\s*(\/µL|\/uL|\/μL|\/mm3|\/mm³|%|U\/L|IU\/L|mg\/dL|g\/dL|ng\/mL|µg\/L|ug\/L|mEq\/L|mmol\/L|µmol\/L|umol\/L|mmHg|bpm|℃|°C))?`;
+const CMP_UNIT_AFTER = String.raw`\s*(이하|미만|이상|초과|or\s+(?:less|lower|more|greater|higher|above|below))?`;
+
+function analyteRegex(prefix: string): RegExp {
+  return new RegExp(`${prefix}\\s*[:=]?\\s*${CMP_BEFORE}${NUM}${CMP_AFTER}${UNIT}${CMP_UNIT_AFTER}`, 'gi');
+}
+
+const ANALYTE_PATTERNS: Array<{ analyte: string; re: RegExp; compound?: boolean }> = [
+  { analyte: 'BP', re: /(?:\bBP\b|혈압)\s*[:=]?\s*(\d{2,3})\s*\/\s*(\d{2,3})/gi, compound: true },
+  { analyte: 'HR', re: analyteRegex(String.raw`(?:\bHR\b|\bPR\b|맥박|심박수)`) },
+  { analyte: 'RR', re: analyteRegex(String.raw`(?:\bRR\b|호흡수)`) },
+  { analyte: 'BT', re: analyteRegex(String.raw`(?:\bBT\b|체온)`) },
+  { analyte: 'SpO2', re: analyteRegex(String.raw`(?:\bSpO2\b|산소포화도)`) },
+  { analyte: 'AST', re: analyteRegex(String.raw`\b(?:AST|GOT)\b`) },
+  { analyte: 'ALT', re: analyteRegex(String.raw`\b(?:ALT|GPT)\b`) },
+  { analyte: 'ALP', re: analyteRegex(String.raw`\bALP\b`) },
+  { analyte: 'GGT', re: analyteRegex(String.raw`\bGGT\b`) },
+  { analyte: 'CK', re: analyteRegex(String.raw`\b(?:CK|CPK)\b`) },
+  { analyte: 'ANC', re: analyteRegex(String.raw`(?:\bANC\b|절대\s*호중구|호중구\s*수)`) },
+  { analyte: 'WBC', re: analyteRegex(String.raw`\bWBC\b`) },
+  { analyte: 'PLT', re: analyteRegex(String.raw`\bPLT\b`) },
+  { analyte: 'Hb', re: analyteRegex(String.raw`\b(?:Hb|Hgb)\b`) },
+  { analyte: 'Cr', re: analyteRegex(String.raw`(?:\b(?:SCr|Cr)\b|크레아티닌|creatinine)`) },
+  { analyte: 'T.Bil', re: analyteRegex(String.raw`(?:\bT\.?Bil\b|빌리루빈|bilirubin)`) },
+  { analyte: 'CRP', re: analyteRegex(String.raw`\b(?:CRP|hs-CRP)\b`) },
+  { analyte: 'LDL', re: analyteRegex(String.raw`\bLDL(?:[-\s]?C)?\b`) },
+  { analyte: 'INR', re: analyteRegex(String.raw`\bINR\b`) },
+];
+
+export interface AnalyteEntry {
+  raw: string;
+  value: string;
+  comparator: EvidenceComparator;
+  unit: string;
+  start: number;
+  end: number;
+}
+
+export function extractAnalyteEntries(text: string): Map<string, AnalyteEntry[]> {
+  const out = new Map<string, AnalyteEntry[]>();
+  for (const { analyte, re, compound } of ANALYTE_PATTERNS) {
+    const regex = new RegExp(re.source, re.flags);
+    for (const match of text.matchAll(regex)) {
+      const start = match.index ?? 0;
+      const end = start + match[0].trimEnd().length;
+      let entry: AnalyteEntry;
+      if (compound) {
+        entry = { raw: match[0], value: `${normalizeNumberToken(match[1])}/${normalizeNumberToken(match[2])}`, comparator: '', unit: '', start, end };
+      } else {
+        const comparator = normalizeComparator(match[1] ?? '')
+          || normalizeComparator(match[3] ?? '')
+          || normalizeComparator(match[5] ?? '');
+        entry = {
+          raw: match[0].trim(),
+          value: normalizeNumberToken(match[2]),
+          comparator,
+          unit: match[4] ? normalizeAnalyteUnit(match[4]) : '',
+          start,
+          end,
+        };
+      }
+      if (!out.has(analyte)) out.set(analyte, []);
+      out.get(analyte)!.push(entry);
+    }
+  }
+  return out;
+}
+
+export function formatAnalyteEntry(entry: Pick<AnalyteEntry, 'comparator' | 'value' | 'unit'>): string {
+  return `${entry.comparator}${entry.value}${entry.unit}`;
+}
+
+export function analyteEntriesMatch(
+  output: Pick<AnalyteEntry, 'comparator' | 'value' | 'unit'>,
+  source: Pick<AnalyteEntry, 'comparator' | 'value' | 'unit'>,
+): boolean {
+  if (output.value !== source.value) return false;
+  if (output.comparator !== source.comparator) return false;
+  return !output.unit || output.unit === source.unit;
 }
