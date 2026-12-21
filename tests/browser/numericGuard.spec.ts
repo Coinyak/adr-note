@@ -92,14 +92,21 @@ test('held numeric proposals stay confirm-only, reject/confirm explicitly, and b
   await expect(tableCard).toBeVisible();
   await expect(detailCard).toBeVisible();
   await expect(opinionCard).toBeVisible();
+  await expect(opinionCard).not.toContainText('현재 표는 유지');
+  await expect(opinionCard.getByRole('button', { name: '의견 적용' })).toBeDisabled();
   await expect(page.getByRole('button', { name: /표·문장 모두 적용 \(0\)/ })).toBeDisabled();
 
-  // 가드가 거절한 상세내용 제안은 성공 알림 대신 보류 이유를 보이고 원문을 유지한다.
-  await detailCard.getByRole('button', { name: '정리본 적용' }).click();
-  await expect(page.locator('.toast.show')).toContainText('보류');
-  await expect(page.locator('.toast.show')).not.toContainText('반영했습니다');
+  // 가드가 거절한 상세내용 후보는 적용 불가 사유와 다음 조작을 보이고, 수정 후 재검증해 적용한다.
+  const detailApply = detailCard.getByRole('button', { name: '정리본 적용' });
+  await expect(detailApply).toBeDisabled();
+  await expect(detailCard).toContainText('보류');
+  await expect(detailCard).toContainText('수정하거나 거부');
   const detailEditor = page.locator('[data-asec="detail"] .a4-editor');
   const adrSection = page.locator('.a4-sec').filter({ has: page.getByLabel('이상반응명 1') });
+  await detailCard.getByLabel('상세내용 후보').fill('합성약 A 투여 후 발진. ANC 420/µL로 확인되었다.');
+  await expect(detailApply).toBeEnabled();
+  await detailApply.click();
+  await expect(page.locator('.toast.show')).toContainText('반영했습니다');
   await expect(detailEditor).toContainText('ANC 420/µL');
   await expect(detailEditor).not.toContainText('ANC 240');
   await expect(adrSection).not.toContainText('ANC 240');

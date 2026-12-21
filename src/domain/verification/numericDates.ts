@@ -62,15 +62,17 @@ function splitSentenceSpans(text: string): string[] {
   return out;
 }
 
-const DATE_CONTEXT_STOP_PREFIX_RE =
-  /^(?:발생|발현|확인|시작|시행|관찰|기재|진행|투여|투약|복용|중단|환자|합성|약물|정도|이후|이전|관련|가능|경과|상태|당시|현재|예정)/;
+const DATE_CONTEXT_VERB_RE =
+  /^(?:발생|발현|확인|시행|관찰|기재|진행|정도|이후|이전|관련|가능|경과|상태|당시|현재|예정|되었다|한다|했다|함|됨|이다|었다|한다는)/;
+const ANCHOR_TOKENS = new Set(['투약', '투여', '복용', '처방', '시작', '점적', '주사']);
 
 function meaningfulTokens(text: string): string[] {
   const tokens = text.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
   const out = new Set<string>();
   for (const token of tokens) {
-    if (token.length < 2 || /^\d+$/.test(token)) continue;
-    if (DATE_CONTEXT_STOP_PREFIX_RE.test(token)) continue;
+    if (/^\d+$/.test(token)) continue;
+    if (token.length < 2 && !/^[a-z]$/.test(token)) continue;
+    if (DATE_CONTEXT_VERB_RE.test(token)) continue;
     out.add(token);
   }
   return Array.from(out);
@@ -79,6 +81,7 @@ function meaningfulTokens(text: string): string[] {
 interface DatedEvent {
   time: number;
   tokens: string[];
+  hasDate: boolean;
 }
 
 function datedEventsIn(sentence: string): DatedEvent[] {
@@ -86,54 +89,94 @@ function datedEventsIn(sentence: string): DatedEvent[] {
   return Array.from(sentence.matchAll(ISO_DATE_RE), (match) => ({
     time: Date.parse(`${normalizeDate(match[1], match[2], match[3])}T00:00:00Z`),
     tokens,
+    hasDate: true,
   })).filter((event) => Number.isFinite(event.time));
 }
 
 interface DatePairEvidence {
   durationKey: string;
+  earlierTokens: string[];
   laterTokens: string[];
+}
+
+function tokenMatches(left: string, right: string): boolean {
+  if (left === right) return true;
+  if (left.includes(right) || right.includes(left)) return true;
+  if (ANCHOR_TOKENS.has(left) && ANCHOR_TOKENS.has(right)) return true;
+  return false;
 }
 
 function datePairEvidence(sourceText: string): DatePairEvidence[] {
   const out: DatePairEvidence[] = [];
   const sentences = splitSentenceSpans(sourceText);
-  const datesBySentence = sentences.map(datedEventsIn);
+  const datedSentences = sentences
+    .map((sentence) => ({ sentence, events: datedEventsIn(sentence) }))
+    .filter((item) => item.events.length > 0);
   const addPairs = (left: DatedEvent[], right: DatedEvent[]) => {
     for (const first of left) {
       for (const second of right) {
         if (first === second || first.time === second.time) continue;
         const days = Math.round(Math.abs(second.time - first.time) / 86_400_000);
         if (days <= 0) continue;
+        const earlier = first.time < second.time ? first : second;
         const later = first.time < second.time ? second : first;
         out.push({
           durationKey: canonicalRelativeDate(days, '일', '후').slice(0, -1),
+          earlierTokens: earlier.tokens,
           laterTokens: later.tokens,
         });
       }
     }
   };
-  for (let i = 0; i < datesBySentence.length; i += 1) {
-    const current = datesBySentence[i];
-    if (current.length > 1) addPairs(current, current);
-    if (i + 1 < datesBySentence.length) addPairs(current, datesBySentence[i + 1]);
+  for (const dated of datedSentences) {
+    if (dated.events.length > 1) addPairs(dated.events, dated.events);
+  }
+  // 날짜가 없는 무관한 경과 문장은 건너뛰되, 날짜가 있는 인접 문장끼리만 연결한다.
+  for (let i = 0; i + 1 < datedSentences.length; i += 1) {
+    addPairs(datedSentences[i].events, datedSentences[i + 1].events);
   }
   return out;
 }
 
+export interface RelativeOutputContext {
+  beforeText: string;
+  afterText: string;
+  rowKey?: string;
+}
+
 /**
- * 절대 날짜 쌍의 기간은 '후' 방향이면서 상대 표현 뒤의 사건 표현이
- * 뒤 날짜 문맥과 실제로 겹칠 때만 근거로 인정한다.
+ * 절대 날짜 쌍의 기간은 '후' 방향이면서 사건 문맥(상대 표현 앞뒤 절·행 대상)과
+ * 앞뒤 날짜 문장의 사건·약물·기준 행위가 실제로 대응할 때만 근거로 인정한다.
  */
-export function datePairSupportsRelative(sourceText: string, relative: string, followingText: string): boolean {
+export function datePairSupportsRelative(
+  sourceText: string,
+  relative: string,
+  output: RelativeOutputContext,
+): boolean {
   if (!relative.endsWith('후')) return false;
   const durationKey = relative.slice(0, -1);
   const candidates = datePairEvidence(sourceText).filter((item) => item.durationKey === durationKey);
   if (candidates.length === 0) return false;
-  const outputTokens = meaningfulTokens(followingText);
-  if (outputTokens.length === 0) return false;
-  return candidates.some((item) =>
-    outputTokens.some((token) =>
-      item.laterTokens.some((sourceToken) => token === sourceToken || token.includes(sourceToken) || sourceToken.includes(token))));
+  const beforeTokens = meaningfulTokens(output.beforeText);
+  const anchor = beforeTokens.length > 0 && ANCHOR_TOKENS.has(beforeTokens[beforeTokens.length - 1])
+    ? beforeTokens[beforeTokens.length - 1]
+    : '';
+  const anchorlessBefore = anchor ? beforeTokens.slice(0, -1) : beforeTokens;
+  const afterTokens = meaningfulTokens(output.afterText);
+  const rowTokens = meaningfulTokens(output.rowKey || '');
+  const eventTokens = afterTokens.length > 0
+    ? afterTokens
+    : (anchorlessBefore.length > 0 ? anchorlessBefore : rowTokens);
+  if (eventTokens.length === 0) return false;
+  const extraTokens = anchorlessBefore.filter((token) => !eventTokens.some((event) => tokenMatches(token, event)));
+  return candidates.some((item) => {
+    const eventMatches = eventTokens.some((token) =>
+      item.laterTokens.some((sourceToken) => tokenMatches(token, sourceToken)));
+    if (!eventMatches) return false;
+    if (anchor && !item.earlierTokens.some((sourceToken) => tokenMatches(anchor, sourceToken))) return false;
+    return extraTokens.every((token) =>
+      item.earlierTokens.some((sourceToken) => tokenMatches(token, sourceToken)));
+  });
 }
 
 function addRelativeDays(iso: string, amount: number, unit: string, direction: 'after' | 'before'): string | null {

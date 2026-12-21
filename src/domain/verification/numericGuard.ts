@@ -1,6 +1,5 @@
 import { checkDosageInvariants } from '../../utils/clinicalInvariants';
 import {
-  compoundStrengthMatches,
   findCompoundPairingMismatches,
   findCompoundStrengths,
   findSingleDosages,
@@ -8,6 +7,16 @@ import {
 } from '../../utils/clinicalInvariantRules.mjs';
 import { rowLabel, spanIdOf, spanText } from './spanGuard';
 import { canonicalRelativeDate, datePairSupportsRelative, deriveAnchoredDates, normalizeDate, normalizedDatesIn, normalizedRelativeDates, relativeDateEntries } from './numericDates';
+import {
+  buildDoseGrounding,
+  deriveKnownDrugs,
+  drugKeyForRow,
+  isReferenceNumericContext,
+  normalizeAnalyteUnit,
+  normalizeComparator,
+  normalizeNumberToken,
+  validateDoseText,
+} from './numericEvidence';
 import type { RowWithSpans, SpanLike, VerificationResult, VerificationViolation } from './types';
 
 const CMP_BEFORE = String.raw`(?:(<=|>=|≤|≥|<|>|이하|미만)\s*)?`;
@@ -65,31 +74,8 @@ export interface AnalyteEntry {
   value: string;
   comparator: string;
   unit: string;
-}
-
-function normalizeNumberToken(raw: string): string {
-  const cleaned = raw.replace(/,/g, '');
-  const num = Number(cleaned);
-  return Number.isFinite(num) ? String(num) : cleaned;
-}
-
-function normalizeComparator(raw: string): string {
-  const value = raw.trim();
-  if (value === '이하' || value === '≤') return '<=';
-  if (value === '미만') return '<';
-  if (value === '이상' || value === '≥') return '>=';
-  if (value === '초과') return '>';
-  if (value === '<=' || value === '>=' || value === '<' || value === '>') return value;
-  return '';
-}
-
-function normalizeAnalyteUnit(raw: string): string {
-  const unit = raw.trim().toLowerCase().replace(/[µμ]/g, 'u').replace(/³/g, '3');
-  // 1 µL = 1 mm³, 1 IU/L = 1 U/L처럼 임상에서 동등한 단위 표기를 맞춘다.
-  if (unit === '/mm3') return '/ul';
-  if (unit === 'iu/l') return 'u/l';
-  if (unit === 'ug/l') return 'mcg/l';
-  return unit;
+  start: number;
+  end: number;
 }
 
 function extractAnalyteEntries(text: string): Map<string, AnalyteEntry[]> {
@@ -97,9 +83,11 @@ function extractAnalyteEntries(text: string): Map<string, AnalyteEntry[]> {
   for (const { analyte, re, compound } of ANALYTE_PATTERNS) {
     const regex = new RegExp(re.source, re.flags);
     for (const match of text.matchAll(regex)) {
+      const start = match.index ?? 0;
+      const end = start + match[0].trimEnd().length;
       let entry: AnalyteEntry;
       if (compound) {
-        entry = { raw: match[0], value: `${normalizeNumberToken(match[1])}/${normalizeNumberToken(match[2])}`, comparator: '', unit: '' };
+        entry = { raw: match[0], value: `${normalizeNumberToken(match[1])}/${normalizeNumberToken(match[2])}`, comparator: '', unit: '', start, end };
       } else {
         const comparator = normalizeComparator(match[1] ?? '')
           || normalizeComparator(match[3] ?? '')
@@ -109,6 +97,8 @@ function extractAnalyteEntries(text: string): Map<string, AnalyteEntry[]> {
           value: normalizeNumberToken(match[2]),
           comparator,
           unit: match[4] ? normalizeAnalyteUnit(match[4]) : '',
+          start,
+          end,
         };
       }
       if (!out.has(analyte)) out.set(analyte, []);
@@ -129,8 +119,7 @@ export function extractAnalytePairs(text: string): Map<string, Set<string>> {
 function analyteMatches(output: AnalyteEntry, source: AnalyteEntry): boolean {
   if (output.value !== source.value) return false;
   if (output.comparator !== source.comparator) return false;
-  if (output.unit && source.unit && output.unit !== source.unit) return false;
-  return true;
+  return !output.unit || output.unit === source.unit;
 }
 
 function formatEntry(entry: AnalyteEntry): string {
@@ -297,7 +286,12 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
     const text = spanText(span);
     if (!text.trim()) continue;
     const id = spanIdOf(span) || String(spanEntries.size);
-    spanEntries.set(id, extractAnalyteEntries(text));
+    const usable = new Map<string, AnalyteEntry[]>();
+    for (const [analyte, list] of extractAnalyteEntries(text)) {
+      const filtered = list.filter((entry) => !isReferenceNumericContext(text, entry.start, entry.end));
+      if (filtered.length > 0) usable.set(analyte, filtered);
+    }
+    spanEntries.set(id, usable);
     spanTexts.set(id, text);
   }
   const hasStructuredRows = Boolean(input.adrRows?.length || input.suspectRows?.length || input.concomRows?.length);
@@ -328,7 +322,14 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
   // 1) 분석물 수치: 같은 스팬을 근거로 삼은 값만 허용하고 부재와 모순을 구분한다.
   if (spanEntries.size > 0) {
     for (const item of sources) {
-      const outputEntries = extractAnalyteEntries(item.text);
+      const skipReference = item.kind === 'opinion' || item.kind === 'detail' || item.kind === 'output';
+      const outputEntries = new Map<string, AnalyteEntry[]>();
+      for (const [analyte, list] of extractAnalyteEntries(item.text)) {
+        const filtered = skipReference
+          ? list.filter((entry) => !isReferenceNumericContext(item.text, entry.start, entry.end))
+          : list;
+        if (filtered.length > 0) outputEntries.set(analyte, filtered);
+      }
       if (outputEntries.size === 0) continue;
       const cited = item.citedSpanIds.filter((id) => spanEntries.has(id));
       const scopedToCitations = item.citedSpanIds.length > 0 && Boolean(input.spans?.length);
@@ -383,20 +384,22 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
     }
   }
 
-  // 2) 용량·함량·제형: 인용 스팬(없으면 문서 전체)의 같은 표기만 허용하고 표기 차이는 동등하게 본다.
+  // 2) 용량·함량·제형: 인용 스팬(없으면 문서 전체)의 같은 약물·회차 표기만 허용한다.
   const sourceCorpus = [source, ...spanList.map((span) => spanText(span))].filter(Boolean).join('\n');
   if (sourceCorpus.trim()) {
     const allOutputText = sources.map((item) => item.text).join('\n');
     const dosage = checkDosageInvariants(source, allOutputText);
     dosage.warnings.forEach((message) => warnings.push(message));
     const reportedDosageValues = new Set<string>();
+    const knownDrugs = deriveKnownDrugs([
+      ...(input.suspectRows ?? []).map((row) => ({ drug: String(row.drug ?? '') })),
+      ...(input.concomRows ?? []).map((row) => ({ drug: String(row.drug ?? '') })),
+    ]);
     for (const item of sources) {
       const scoped = item.citedSpanIds.length > 0 && Boolean(input.spans?.length);
       const allowedText = scoped
         ? item.citedSpanIds.map((id) => spanTexts.get(id) ?? '').filter(Boolean).join('\n')
         : sourceCorpus;
-      const allowedSingles = new Set(findSingleDosages(allowedText).map((single) => single.token));
-      const allowedCompounds = findCompoundStrengths(allowedText);
       const fieldLabel = `${item.label}${item.field ? `.${item.field}` : ''}`;
       const detailsBase = {
         kind: item.kind,
@@ -406,36 +409,27 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
         ...(item.field ? { field: item.field } : {}),
         citedSpanIds: item.citedSpanIds,
       };
-      for (const compound of findCompoundStrengths(item.text)) {
-        if (allowedCompounds.some((allowed) => compoundStrengthMatches(allowed, compound))) continue;
-        const value = normalizeDosageToken(compound.raw);
-        if (!value) continue;
+      const rowDrug = item.kind === 'suspect' || item.kind === 'concom'
+        ? drugKeyForRow(item.rowKey ?? '')
+        : undefined;
+      const skipReference = item.kind === 'opinion' || item.kind === 'detail' || item.kind === 'output';
+      const grounding = buildDoseGrounding(allowedText, knownDrugs);
+      for (const doseViolation of validateDoseText(item.text, grounding, {
+        skipReference,
+        ...(rowDrug ? { rowDrug } : {}),
+      })) {
+        const value = doseViolation.fact.normalized;
         reportedDosageValues.add(value);
         pushViolation(
-          `dosage|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${value}`,
+          `dosage|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${doseViolation.fact.key}`,
           {
             code: 'V3',
             severity: 'error',
-            message: `${fieldLabel}의 복합제 함량('${compound.raw}', ${value})이 원문 인용에 없거나 다릅니다.`,
+            message: `${fieldLabel}의 용량·함량 표기('${doseViolation.fact.raw}', ${value})가 원문 인용에 없거나 다릅니다.`,
             rowKey: item.rowKey ?? item.label,
             details: { ...detailsBase, value, reason: 'dosage' },
           },
           value,
-        );
-      }
-      for (const single of findSingleDosages(item.text)) {
-        if (!single.token || allowedSingles.has(single.token)) continue;
-        reportedDosageValues.add(single.token);
-        pushViolation(
-          `dosage|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${single.token}`,
-          {
-            code: 'V3',
-            severity: 'error',
-            message: `${fieldLabel}의 용량·함량 표기('${single.raw || single.token}', ${single.token})가 원문 인용에 없거나 다릅니다.`,
-            rowKey: item.rowKey ?? item.label,
-            details: { ...detailsBase, value: single.token, reason: 'dosage' },
-          },
-          single.token,
         );
       }
       const allowedFormulations = new Set(Array.from(allowedText.matchAll(FORMULATION_RE), (m) => (m[0] || '').toLowerCase()));
@@ -511,9 +505,14 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
       }
       for (const relativeEntry of relativeDateEntries(item.text)) {
         const relative = relativeEntry.value;
-        const followingText = item.text.slice(relativeEntry.end, relativeEntry.end + 24);
+        const beforeText = item.text.slice(Math.max(0, relativeEntry.index - 48), relativeEntry.index);
+        const afterText = item.text.slice(relativeEntry.end, relativeEntry.end + 40);
         if (sourceRelativeDates.has(relative)
-          || datePairSupportsRelative(dateCorpus, relative, followingText)) continue;
+          || datePairSupportsRelative(dateCorpus, relative, {
+            beforeText,
+            afterText,
+            ...(item.kind === 'adr' && item.rowKey ? { rowKey: item.rowKey } : {}),
+          })) continue;
         const message = `${item.label}${item.field ? `.${item.field}` : ''}의 상대 날짜 표현('${relative}')이 원문 근거와 일치하지 않습니다.`;
         pushViolation(
           `relative-date|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${relative}`,

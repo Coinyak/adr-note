@@ -38,3 +38,35 @@ export function acknowledgeNumericHoldProposal(prev: AdrCase, proposal: Structur
       item.id === proposal.id ? { ...item, applied: true, rejected: false } : item),
   };
 }
+
+function stableSerialize(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableSerialize).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${stableSerialize(record[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+function sortedRowsOfPayload(payload: Record<string, unknown>): string {
+  const rows = [
+    ...(Array.isArray(payload.adrRows) ? payload.adrRows : []),
+    ...(Array.isArray(payload.suspectRows) ? payload.suspectRows : []),
+    ...(Array.isArray(payload.concomRows) ? payload.concomRows : []),
+  ];
+  return stableSerialize(rows.map(stableSerialize).sort());
+}
+
+/** 같은 후보인지 종류·고정 요약만이 아니라 대상·내용·근거를 함께 비교하기 위한 정규 키. */
+export function proposalCandidateKey(
+  proposal: Pick<StructuredProposal, 'kind' | 'label' | 'summary' | 'payload'>,
+): string {
+  const payload = proposal.payload ?? {};
+  let content: string;
+  if (proposal.kind === 'opinion') content = String(payload.opinion ?? '');
+  else if (proposal.kind === 'detail') content = String(payload.revisedDetail ?? payload.detail ?? '');
+  else if (Array.isArray(payload.holdRows)) {
+    content = `${stableSerialize(payload.holdRows)}|${sortedRowsOfPayload(payload)}`;
+  } else content = stableSerialize(payload);
+  return `${proposal.kind}|${proposal.label}|${proposal.summary}|${content}`;
+}

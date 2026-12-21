@@ -64,7 +64,8 @@ import {
   undoFixAtOffsetResult,
 } from './domain/adrUpdate';
 import { buildTimelineFromCase } from './domain/timeline';
-import { applyAllStructuredProposalsGuarded as applyAllStructuredProposals, applyStructuredProposalGuarded as applyStructuredProposal } from './workspace/proposalNumericGuard';
+import { applyStructuredProposalWithOverride } from './workspace/proposalNumericGuard';
+import { runBulkApply } from './workspace/proposalApplyActions';
 import { previewStructuredProposal, proposalApplyToast } from './workspace/proposalApplyPreview';
 import { applyPatientInfoSet } from './utils/patientInfo';
 import { buildCasePhiPreviewText, collectPatientNames, collectStructuredPhiTerms } from './utils/phiMask';
@@ -1057,32 +1058,10 @@ export const App: React.FC = () => {
           onApplyFix={handleApplyFix}
           onUndoFix={handleUndoFix}
           onApplyAllFixes={() => {
+            const outcome = runBulkApply(getCaseById(curCase.id) || curCase);
             createCheckpoint(curCase.id, 'ai_detail_apply', '표·문장 일괄 적용 전');
-            updateCurCase((p) => {
-              let nextDetail = p.detail;
-              const sorted = [...p.fixes].sort((a, b) => (b.offset ?? 0) - (a.offset ?? 0));
-              const appliedIds = new Set<string>();
-              for (const fx of sorted) {
-                if (fx.applied || fx.dictAdded) continue;
-                const res = applyFixAtOffset(nextDetail, fx);
-                if (res.applied) {
-                  nextDetail = res.nextDetail;
-                  appliedIds.add(fx.id);
-                }
-              }
-              const nextFixes = p.fixes.map((fx) =>
-                appliedIds.has(fx.id) ? { ...fx, applied: true, appliedTo: fx.sugg } : fx
-              );
-              const withFixes: AdrCase = {
-                ...p,
-                originalDetail: p.originalDetail ?? p.detail,
-                detail: nextDetail,
-                customDetailEdited: true,
-                fixes: nextFixes,
-              };
-              return applyAllStructuredProposals(withFixes);
-            }, true, appliedClarificationAnswerIds);
-            showToast('표·문장 교정 제안을 모두 적용했습니다. 본문 정리본은 [정리본 적용]으로 따로 반영됩니다.');
+            updateCurCase(() => outcome.case, true, appliedClarificationAnswerIds);
+            showToast(outcome.summary.message);
           }}
           onUndoAllFixes={() => {
             updateCurCase((p) => ({
@@ -1093,17 +1072,14 @@ export const App: React.FC = () => {
             }), true);
             showToast('적용한 교정 제안을 모두 되돌렸습니다.');
           }}
-          onApplyProposal={(id) => {
-            const preview = previewStructuredProposal(getCaseById(curCase.id) || curCase, id);
+          onApplyProposal={(id, payloadOverride) => {
+            const preview = previewStructuredProposal(getCaseById(curCase.id) || curCase, id, payloadOverride);
             if (preview.target?.kind === 'split') {
               handleApplyReportSplit(id);
               return;
             }
             if (preview.applied) createCheckpoint(curCase.id, 'ai_detail_apply', `AI 제안 적용 전 · ${preview.target?.label || id}`);
-            updateCurCase((p) => {
-              const target = (p.pendingProposals || []).find((x) => x.id === id);
-              return target ? applyStructuredProposal(p, target) : p;
-            }, true, appliedClarificationAnswerIds);
+            updateCurCase((p) => applyStructuredProposalWithOverride(p, id, payloadOverride), true, appliedClarificationAnswerIds);
             const toast = proposalApplyToast(preview);
             if (toast) showToast(toast);
           }}

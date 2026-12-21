@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 
 import type { StructuredProposal } from '../../types/adr';
+import { isNumericTableHoldAck } from '../../domain/proposalConfirmation';
 
 /**
  * 사용자 수락 전에는 아무 것도 바꾸지 않는 확인 제안 영역 (보고서 분리 · 증상 묶기).
@@ -8,12 +9,23 @@ import type { StructuredProposal } from '../../types/adr';
  */
 export const ConfirmProposalCard: React.FC<{
   proposal: StructuredProposal;
-  onApplyProposal: (id: string) => void;
+  currentText?: string;
+  onApplyProposal: (id: string, payloadOverride?: Record<string, unknown>) => void;
   onRejectProposal: (id: string) => void;
   onUndoDetailProposal?: (id: string) => void;
-}> = ({ proposal, onApplyProposal, onRejectProposal, onUndoDetailProposal }) => {
+}> = ({ proposal, currentText, onApplyProposal, onRejectProposal, onUndoDetailProposal }) => {
   const applied = proposal.applied;
-  if (proposal.id.startsWith('sp_numeric_') && proposal.kind !== 'detail') {
+  const payloadText = proposal.kind === 'detail'
+    ? String(proposal.payload.revisedDetail || '')
+    : String(proposal.payload.opinion || '');
+  const [draft, setDraft] = useState(payloadText);
+  useEffect(() => {
+    setDraft(payloadText);
+  }, [proposal.id, payloadText]);
+  const candidateBlocked = Boolean(proposal.blocked) && draft === payloadText;
+  const blockedReason = proposal.blocked ? proposal.warning : undefined;
+
+  if (isNumericTableHoldAck(proposal)) {
     return (
       <div className={`fix-card ${applied ? 'done' : ''}`}>
         <div className="fix-head">
@@ -33,36 +45,71 @@ export const ConfirmProposalCard: React.FC<{
       </div>
     );
   }
-  if (proposal.kind === 'detail') {
-    const revisedDetail = String(proposal.payload.revisedDetail || '');
+  if (proposal.kind === 'detail' || proposal.kind === 'opinion') {
+    const isDetail = proposal.kind === 'detail';
+    const applyLabel = isDetail ? '정리본 적용' : '의견 적용';
+    const fieldLabel = isDetail ? '상세내용 후보' : '검토의견 후보';
+    const stateText = applied
+      ? (isDetail ? '본문 반영됨 ✓' : '의견 반영됨 ✓')
+      : '선택 적용';
     return (
-      <div className={`fix-card detail-proposal-card ${applied ? 'done' : ''}`}>
+      <div className={`fix-card proposal-candidate-card ${isDetail ? 'detail-proposal-card ' : 'opinion-proposal-card '}${applied ? 'done' : ''}`}>
         <div className="fix-head">
-          <div className="fix-title"><span className="dot-ind green" /><span>{proposal.label}</span></div>
-          <span className="fix-state">{applied ? '본문 반영됨 ✓' : '선택 적용'}</span>
+          <div className="fix-title"><span className={`dot-ind ${isDetail ? 'green' : 'amber'}`} /><span>{proposal.label}</span></div>
+          <span className="fix-state">{stateText}</span>
         </div>
-        <details className="detail-proposal-preview" open>
-          <summary>정리된 상세내용 미리보기</summary>
-          <div className="detail-proposal-text">{revisedDetail}</div>
-        </details>
-        {proposal.warning && (
-          <div style={{ fontSize: 11, color: 'var(--red)', fontWeight: 600 }}>확인 필요: {proposal.warning}</div>
+        {currentText !== undefined && (
+          <div className="proposal-current-text" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+            <strong>현재 {isDetail ? '본문' : '검토의견'}:</strong> {currentText || '(비어 있음)'}
+          </div>
+        )}
+        <div className={`${isDetail ? 'detail-proposal-preview' : 'opinion-proposal-preview'}`}>
+          <div className="fix-label">{isDetail ? '정리된 상세내용 후보' : '검토의견 후보'}</div>
+          <textarea
+            aria-label={fieldLabel}
+            className={isDetail ? 'detail-proposal-text' : 'opinion-proposal-text'}
+            style={{ width: '100%', minHeight: isDetail ? 96 : 72, fontSize: 11.5, color: 'var(--ink)' }}
+            value={draft}
+            disabled={applied}
+            onChange={(event) => setDraft(event.target.value)}
+          />
+        </div>
+        {(proposal.warning || blockedReason) && (
+          <div style={{ fontSize: 11, color: 'var(--red)', fontWeight: 600 }}>
+            {candidateBlocked ? `적용 보류: ${blockedReason || proposal.warning}` : `확인 필요: ${proposal.warning}`}
+          </div>
+        )}
+        {candidateBlocked && (
+          <div style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
+            근거와 다른 값을 수정하면 다시 검증합니다. 수정하거나 거부해 주세요.
+          </div>
         )}
         <div className="fix-btns">
           {!applied ? (
             <>
-              <button type="button" className="fix-sugg" onMouseDown={(event) => event.preventDefault()} onClick={() => onApplyProposal(proposal.id)}>정리본 적용</button>
+              <button
+                type="button"
+                className="fix-sugg"
+                disabled={candidateBlocked}
+                title={candidateBlocked ? '근거와 다른 후보는 수정하거나 거부해 주세요' : '현재 원문·인용으로 다시 검증한 뒤 적용합니다'}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => onApplyProposal(proposal.id, isDetail ? { revisedDetail: draft } : { opinion: draft })}
+              >
+                {applyLabel}
+              </button>
               <button type="button" className="btn-xs" onMouseDown={(event) => event.preventDefault()} onClick={() => onRejectProposal(proposal.id)}>거부</button>
             </>
           ) : (
-            onUndoDetailProposal && (
+            isDetail && onUndoDetailProposal && (
               <button type="button" className="btn-xs" onMouseDown={(event) => event.preventDefault()} onClick={() => onUndoDetailProposal(proposal.id)}>↶ 원문으로 되돌리기</button>
             )
           )}
         </div>
-        <div style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
-          원문은 ① 쓰기 탭에 그대로 보존되며 적용 후에도 되돌릴 수 있습니다.
-        </div>
+        {isDetail && (
+          <div style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
+            원문은 ① 쓰기 탭에 그대로 보존되며 적용 후에도 되돌릴 수 있습니다.
+          </div>
+        )}
       </div>
     );
   }

@@ -1,0 +1,442 @@
+import {
+  findCompoundStrengths,
+  findSingleDosages,
+  normalizeDosageToken,
+} from '../../utils/clinicalInvariantRules.mjs';
+
+export type EvidenceComparator = '' | '<' | '<=' | '>' | '>=';
+
+export function normalizeNumberToken(raw: string): string {
+  const cleaned = String(raw).replace(/,/g, '');
+  const value = Number(cleaned);
+  return Number.isFinite(value) ? String(value) : cleaned;
+}
+
+export function normalizeComparator(raw: string): EvidenceComparator {
+  const value = String(raw || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!value) return '';
+  if (value === '<=' || value === '≤' || value === '이하' || value === 'at most' || value === 'up to'
+    || value === 'no more than' || value === 'or less' || value === 'or lower' || value === 'or below') return '<=';
+  if (value === '<' || value === '미만' || value === 'less than' || value === 'lower than' || value === 'below' || value === 'under') return '<';
+  if (value === '>=' || value === '≥' || value === '이상' || value === 'at least' || value === 'no less than'
+    || value === 'or more' || value === 'or greater' || value === 'or higher' || value === 'or above') return '>=';
+  if (value === '>' || value === '초과' || value === 'greater than' || value === 'higher than' || value === 'above' || value === 'over' || value === 'more than') return '>';
+  return '';
+}
+
+export function normalizeAnalyteUnit(raw: string): string {
+  const unit = String(raw || '').trim().toLowerCase().replace(/[µμ]/g, 'u').replace(/³/g, '3');
+  // 1 µL = 1 mm³, 1 IU/L = 1 U/L처럼 임상에서 동등한 단위 표기를 맞춘다.
+  if (unit === '/mm3' || unit === 'mm3') return '/ul';
+  if (unit === 'iu/l') return 'u/l';
+  if (unit === 'ug/l') return 'mcg/l';
+  return unit;
+}
+
+const REF_BEFORE_RE = /(?:참고|기준|정상|상한|CTCAE|ULN|cutoff|threshold|criteria|범위)\s*$/i;
+const REF_AFTER_RE =
+  /^(?:은|는|이|가|로|으로|의|이란|라는)?\s*(?:참고|기준|상한|CTCAE|ULN|cutoff|threshold|criteria|정상\s*(?:범위|치|상한))/i;
+const REF_COORD_RE =
+  /^\s*(?:및|과|와)\s*(?:(?!\.\s)[^!?。(\n]){1,32}?(?:CTCAE|ULN|참고\s*기준|cutoff|threshold|criteria)/i;
+
+/** 기준치·참고범위 문맥의 수치인지 판별한다. 관측값의 비교 방향은 별도로 보존한다. */
+export function isReferenceNumericContext(text: string, start: number, end: number): boolean {
+  const before = text.slice(Math.max(0, start - 16), start);
+  if (REF_BEFORE_RE.test(before)) return true;
+  const after = text.slice(end, end + 40);
+  return REF_AFTER_RE.test(after) || REF_COORD_RE.test(after);
+}
+
+function comparatorBefore(text: string, start: number): EvidenceComparator {
+  const before = text.slice(Math.max(0, start - 30), start).trimEnd();
+  const symbol = before.match(/(<=|>=|≤|≥|<|>)$/);
+  if (symbol) return normalizeComparator(symbol[1]);
+  const korean = before.match(/(이하|미만|이상|초과)$/);
+  if (korean) return normalizeComparator(korean[1]);
+  const english = before.match(/\b(less\s+than|lower\s+than|below|under|no\s+more\s+than|at\s+most|up\s+to|greater\s+than|higher\s+than|above|over|more\s+than|at\s+least|no\s+less\s+than)$/i);
+  return english ? normalizeComparator(english[1]) : '';
+}
+
+function comparatorAfter(text: string, end: number): EvidenceComparator {
+  const after = text.slice(end, end + 32);
+  const symbol = after.match(/^\s*(<=|>=|≤|≥|<|>)/);
+  if (symbol) return normalizeComparator(symbol[1]);
+  const korean = after.match(/^\s*(이하|미만|이상|초과)(?=\s|로|은|는|이|가|을|를|과|와|및|도|,|\.|$|이며|이고)/);
+  if (korean) return normalizeComparator(korean[1]);
+  const english = after.match(/^\s*(or\s+(?:less|lower|more|greater|higher|above|below)|at\s+least|at\s+most|no\s+more\s+than|no\s+less\s+than)\b/i);
+  return english ? normalizeComparator(english[1]) : '';
+}
+
+export function comparatorAround(text: string, start: number, end: number): EvidenceComparator {
+  return comparatorBefore(text, start) || comparatorAfter(text, end);
+}
+
+export function normalizeDrugName(raw: string): string {
+  return String(raw || '').toLowerCase().replace(/\s+/g, '').trim();
+}
+
+function stripStrengthFromDrug(raw: string): string {
+  return String(raw || '')
+    .replace(/\d+(?:[.,]\d+)?\s*(?:mg|mcg|ug|µg|μg|g|ml|iu)(?:\/[A-Za-z]+)?/gi, ' ')
+    .replace(/\b(?:ER|SR|XR|CR|SEMI|JR|FORTE)\b|(?:서방|세미|주니어)/gi, ' ')
+    .replace(/\b(?:PO|IV|IM|SC|SQ|PR|oral)\b/gi, ' ')
+    .replace(/(?:경구|정맥|피하|근육)\s*(?:투여|주사)?/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function drugKeyForRow(raw: string): string {
+  return normalizeDrugName(stripStrengthFromDrug(raw) || raw);
+}
+
+export function deriveKnownDrugs(rows: ReadonlyArray<{ drug?: string }> | undefined): string[] {
+  const names = new Set<string>();
+  for (const row of rows ?? []) {
+    if (typeof row?.drug !== 'string' || !row.drug.trim()) continue;
+    const base = stripStrengthFromDrug(row.drug);
+    if (base) names.add(base);
+  }
+  return Array.from(names).sort((a, b) => b.length - a.length);
+}
+
+const TOTAL_PHRASE_BEFORE_END_RE =
+  /(?:(?:1일|하루|일일)\s*총\s*(?:용량|량)|총\s*(?:용량|량)|daily\s+total(?:\s+dose)?|total\s+daily\s+dose)\s*(?:은|는|이|가|을|를|의|:)?\s*$/i;
+const DRUG_STOPWORDS = /^(?:복용|투여|주사|경구|정맥|환자|당시|후|전|및|과|와|또는|그리고|총|용량|시작|중지|중단|변경|위해|으로|에서|에는|의|가|이|은|는|을|를|로|1일|하루|일일|daily|total|dose|of|for)$/i;
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function drugRegexFor(name: string): RegExp {
+  return new RegExp(escapeRegex(name).replace(/\s+/g, '\\s*'), 'gi');
+}
+
+export function totalContextAt(text: string, start: number): boolean {
+  const before = text.slice(Math.max(0, start - 24), start).trimEnd();
+  return TOTAL_PHRASE_BEFORE_END_RE.test(before);
+}
+
+export function extractDrugKeyNear(text: string, start: number, knownDrugs: readonly string[]): string {
+  const boundary = Math.max(
+    text.lastIndexOf('.', start - 1),
+    text.lastIndexOf('!', start - 1),
+    text.lastIndexOf('?', start - 1),
+    text.lastIndexOf('\n', start - 1),
+    text.lastIndexOf('。', start - 1),
+  );
+  const windowStart = Math.max(boundary + 1, start - 48);
+  let best: { key: string; distance: number } | null = null;
+  for (const name of knownDrugs) {
+    const regex = drugRegexFor(name);
+    for (const match of text.slice(windowStart, start).matchAll(regex)) {
+      const matchStart = windowStart + (match.index ?? 0);
+      const matchEnd = matchStart + match[0].length;
+      const distance = start - matchEnd;
+      if (distance < 0 || distance > 36) continue;
+      if (!best || distance < best.distance) best = { key: normalizeDrugName(name), distance };
+    }
+  }
+  let prefix = text.slice(windowStart, start);
+  if (totalContextAt(text, start)) {
+    prefix = prefix.replace(TOTAL_PHRASE_BEFORE_END_RE, '').replace(/\s*(?:은|는|이|가|을|를|의)?\s*$/, '');
+  }
+  const tail = prefix
+    .split(/[,;]|(?:[가-힣A-Za-z](?:및|과|와|그리고|또는)(?=\s))/)
+    .pop() ?? prefix;
+  const words = tail.trim().split(/\s+/).filter(Boolean);
+  while (words.length > 0 && DRUG_STOPWORDS.test(words[0])) words.shift();
+  if (words.length === 0) return best?.key ?? '';
+  const phrase = words.slice(-3).join(' ');
+  const match = phrase.match(/([가-힣A-Za-z][가-힣A-Za-z0-9-]*(?:\s+[A-Za-z0-9가-힣][가-힣A-Za-z0-9-]*){0,2})$/);
+  if (!match) return best?.key ?? '';
+  const generic = normalizeDrugName(match[1]);
+  if (!best) return generic;
+  return generic === best.key || best.distance <= 12 ? best.key : generic;
+}
+
+export interface DoseFact {
+  kind: 'single' | 'compound';
+  normalized: string;
+  raw: string;
+  start: number;
+  end: number;
+  comparator: EvidenceComparator;
+  key: string;
+  reference: boolean;
+}
+
+export function extractDoseFacts(text: string): DoseFact[] {
+  const facts: DoseFact[] = [];
+  const seen = new Set<string>();
+  const push = (start: number, end: number, raw: string, token: string, kind: DoseFact['kind']) => {
+    const normalized = normalizeDosageToken(token);
+    if (!normalized) return;
+    const comparator = comparatorAround(text, start, end);
+    const key = `${comparator}${normalized}`;
+    if (seen.has(`${start}:${kind}:${key}`)) return;
+    seen.add(`${start}:${kind}:${key}`);
+    facts.push({
+      kind,
+      normalized,
+      raw: raw.trim(),
+      start,
+      end,
+      comparator,
+      key,
+      reference: isReferenceNumericContext(text, start, end),
+    });
+  };
+  for (const compound of findCompoundStrengths(text)) {
+    push(compound.index, compound.end, compound.raw, compound.raw, 'compound');
+  }
+  for (const single of findSingleDosages(text)) {
+    push(single.index, single.end, single.raw || text.slice(single.index, single.end), single.token, 'single');
+  }
+  return facts.sort((a, b) => a.start - b.start);
+}
+
+export interface DoseGrounding {
+  knownDrugs: string[];
+  doseUnion: Set<string>;
+  doseByDrug: Map<string, Set<string>>;
+  totalUnion: Set<string>;
+  totalByDrug: Map<string, Set<string>>;
+  hasExplicitFrequency: boolean;
+}
+
+const PRN_OR_STOP_RE =
+  /(?:필요\s*시|필요할\s*때|\bprn\b|as\s+needed|중지|중단|보류|일시(?:적|로)?|temporar|간헐|격일|매주|주\s*\d*\s*회|weekly|once\s+a\s+week|q\d+\s*[-~]\s*\d+h)/i;
+
+function frequencyHitsIn(text: string): Array<{ start: number; end: number; count: number }> {
+  const hits: Array<{ start: number; end: number; count: number }> = [];
+  const push = (start: number, end: number, count: number) => {
+    if (!Number.isFinite(count) || count < 1 || count > 12) return;
+    hits.push({ start, end, count });
+  };
+  const korean = /(\d+)\s*(?:회|번)\s*(?:\/|per\s*)?\s*(?:일|day)|(?:1일|하루|일)\s*(\d+)\s*(?:회|번)/gi;
+  for (const match of text.matchAll(korean)) {
+    const start = match.index ?? 0;
+    push(start, start + match[0].length, Number(match[1] ?? match[2]));
+  }
+  const english = /(\d+)\s*times?\s*(?:a|per)\s*day|\b(qd|od|bid|tid|qid)\b|\b(once|twice|three\s+times|four\s+times)\s*(?:a|per)?\s*(?:day|daily)\b|\bq(\d{1,2})h\b|\bevery\s+(\d{1,2})\s*hours?\b/gi;
+  for (const match of text.matchAll(english)) {
+    const start = match.index ?? 0;
+    let count = 0;
+    if (match[1]) count = Number(match[1]);
+    else if (match[2]) count = { qd: 1, od: 1, bid: 2, tid: 3, qid: 4 }[match[2].toLowerCase()] ?? 0;
+    else if (match[3]) count = { once: 1, twice: 2, 'three times': 3, 'four times': 4 }[match[3].toLowerCase().replace(/\s+/g, ' ')] ?? 0;
+    else {
+      const hours = Number(match[4] ?? match[5]);
+      if (hours > 0 && hours <= 24 && 24 % hours === 0) count = 24 / hours;
+    }
+    push(start, start + match[0].length, count);
+  }
+  return hits.sort((a, b) => a.start - b.start);
+}
+
+function computedTotalToken(doseToken: string, count: number): string {
+  const match = doseToken.match(/^([\d.]+)([a-z]+)$/);
+  if (!match) return '';
+  const amount = Number(match[1]);
+  if (!Number.isFinite(amount)) return '';
+  return normalizeDosageToken(`${Number((amount * count).toFixed(4))}${match[2]}`);
+}
+
+export function buildDoseGrounding(text: string, knownDrugs: readonly string[] = []): DoseGrounding {
+  const grounding: DoseGrounding = {
+    knownDrugs: [...knownDrugs],
+    doseUnion: new Set<string>(),
+    doseByDrug: new Map<string, Set<string>>(),
+    totalUnion: new Set<string>(),
+    totalByDrug: new Map<string, Set<string>>(),
+    hasExplicitFrequency: false,
+  };
+  const facts = extractDoseFacts(text);
+  for (const fact of facts) {
+    if (fact.reference) continue;
+    if (totalContextAt(text, fact.start)) {
+      const drug = extractDrugKeyNear(text, fact.start, knownDrugs);
+      grounding.totalUnion.add(fact.key);
+      if (drug) {
+        if (!grounding.totalByDrug.has(drug)) grounding.totalByDrug.set(drug, new Set());
+        grounding.totalByDrug.get(drug)!.add(fact.key);
+      }
+      continue;
+    }
+    grounding.doseUnion.add(fact.key);
+    const drug = extractDrugKeyNear(text, fact.start, knownDrugs);
+    if (drug) {
+      if (!grounding.doseByDrug.has(drug)) grounding.doseByDrug.set(drug, new Set());
+      grounding.doseByDrug.get(drug)!.add(fact.key);
+    }
+  }
+  const frequencies = frequencyHitsIn(text);
+  if (frequencies.length > 0) {
+    const boundaries = ',;.!?。\n';
+    const segmentBounds = (start: number, end: number) => {
+      let segStart = 0;
+      for (let index = start - 1; index >= 0; index -= 1) {
+        if (boundaries.includes(text[index])) { segStart = index + 1; break; }
+      }
+      let segEnd = text.length;
+      for (let index = end; index < text.length; index += 1) {
+        if (boundaries.includes(text[index])) { segEnd = index; break; }
+      }
+      return { segStart, segEnd };
+    };
+    const bindings = new Map<number, Array<{ start: number; end: number; count: number }>>();
+    for (const hit of frequencies) {
+      const { segStart, segEnd } = segmentBounds(hit.start, hit.end);
+      const candidates = facts
+        .map((fact, index) => ({ fact, index }))
+        .filter(({ fact }) => !fact.reference && !fact.comparator && !totalContextAt(text, fact.start)
+          && fact.start >= segStart && fact.end <= segEnd
+          && (hit.start >= fact.end ? hit.start - fact.end : fact.start - hit.end) <= 40);
+      if (candidates.length === 0) continue;
+      const preceding = candidates.filter(({ fact }) => fact.end <= hit.start);
+      const following = candidates
+        .filter(({ fact }) => fact.start >= hit.end && fact.start - hit.end <= 20)
+        .sort((a, b) => a.fact.start - b.fact.start);
+      const chosen = preceding.length > 0 ? preceding : following.slice(0, 1);
+      for (const { index } of chosen) {
+        if (!bindings.has(index)) bindings.set(index, []);
+        bindings.get(index)!.push(hit);
+      }
+    }
+    for (const [index, hits] of bindings) {
+      if (hits.length !== 1) continue;
+      const fact = facts[index];
+      const hit = hits[0];
+      const { segStart, segEnd } = segmentBounds(Math.min(fact.start, hit.start), Math.max(fact.end, hit.end));
+      const localStart = Math.max(segStart, Math.min(fact.start, hit.start) - 14);
+      const localEnd = Math.min(segEnd, Math.max(fact.end, hit.end) + 14);
+      if (PRN_OR_STOP_RE.test(text.slice(localStart, localEnd))) continue;
+      const totalToken = computedTotalToken(fact.normalized, hit.count);
+      if (!totalToken) continue;
+      const drug = extractDrugKeyNear(text, fact.start, knownDrugs);
+      grounding.hasExplicitFrequency = true;
+      grounding.totalUnion.add(totalToken);
+      if (drug) {
+        if (!grounding.totalByDrug.has(drug)) grounding.totalByDrug.set(drug, new Set());
+        grounding.totalByDrug.get(drug)!.add(totalToken);
+      }
+    }
+  }
+  return grounding;
+}
+
+export interface DoseViolation {
+  fact: DoseFact;
+  reason: 'dosage' | 'dosage_pairing';
+  message: string;
+}
+
+function doseAllowed(fact: DoseFact, grounding: DoseGrounding, drug: string): boolean {
+  if (drug) {
+    if (grounding.doseByDrug.size > 0) return Boolean(grounding.doseByDrug.get(drug)?.has(fact.key));
+    return grounding.doseUnion.has(fact.key);
+  }
+  return grounding.doseUnion.has(fact.key);
+}
+
+export function validateDoseText(
+  text: string,
+  grounding: DoseGrounding,
+  opts?: { skipReference?: boolean; rowDrug?: string },
+): DoseViolation[] {
+  const violations: DoseViolation[] = [];
+  const seen = new Set<string>();
+  for (const fact of extractDoseFacts(text)) {
+    if (opts?.skipReference && fact.reference) continue;
+    if (totalContextAt(text, fact.start)) {
+      const drug = opts?.rowDrug
+        ? normalizeDrugName(opts.rowDrug)
+        : extractDrugKeyNear(text, fact.start, grounding.knownDrugs);
+      if (drug) {
+        if (grounding.totalByDrug.get(drug)?.has(fact.key)) continue;
+        if (grounding.totalUnion.size === 0 && grounding.doseByDrug.get(drug)?.has(fact.key)) continue;
+      } else {
+        if (grounding.totalUnion.has(fact.key)) continue;
+        if (grounding.totalUnion.size === 0 && grounding.doseUnion.has(fact.key)) continue;
+      }
+      const id = `total|${fact.key}|${drug}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      violations.push({
+        fact,
+        reason: 'dosage',
+        message: `1일 총용량 표기('${fact.raw}')가 같은 약물·회차의 용량과 투여 빈도 근거와 일치하지 않습니다.`,
+      });
+      continue;
+    }
+    const drug = opts?.rowDrug
+      ? normalizeDrugName(opts.rowDrug)
+      : extractDrugKeyNear(text, fact.start, grounding.knownDrugs);
+    if (doseAllowed(fact, grounding, drug)) continue;
+    const id = `dose|${fact.key}|${drug}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    violations.push({
+      fact,
+      reason: 'dosage',
+      message: `용량·함량 표기('${fact.raw}')가 같은 약물·회차의 원문 인용에 없거나 다릅니다.`,
+    });
+  }
+  return violations;
+}
+
+const MEASURE_KG_CM_RE = /(?<![\d.])((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(kg|cm)(?![A-Za-z])/gi;
+const WEIGHT_TEXT_RE = /(?:체중|몸무게|weight)[^\d\n]{0,12}((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)/gi;
+const HEIGHT_TEXT_RE = /(?:신장|키|height)[^\d\n]{0,12}((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)/gi;
+
+export function buildPatientMeasureGrounding(text: string, meta: ReadonlyArray<{ k: string; v: string }> = []): Set<string> {
+  const keys = new Set<string>();
+  for (const match of text.matchAll(MEASURE_KG_CM_RE)) {
+    const start = match.index ?? 0;
+    const end = start + match[0].length;
+    if (comparatorAround(text, start, end)) continue;
+    const unit = match[2].toLowerCase();
+    keys.add(`measure:${normalizeNumberToken(match[1])}:${unit}`);
+  }
+  for (const match of text.matchAll(WEIGHT_TEXT_RE)) keys.add(`measure:${normalizeNumberToken(match[1])}:kg`);
+  for (const match of text.matchAll(HEIGHT_TEXT_RE)) keys.add(`measure:${normalizeNumberToken(match[1])}:cm`);
+  for (const field of meta) {
+    const value = String(field.v ?? '').trim();
+    if (!value) continue;
+    const isWeight = /체중|몸무게|weight/i.test(field.k);
+    const isHeight = /신장|키|height/i.test(field.k);
+    if (!isWeight && !isHeight) continue;
+    const unit = isWeight ? 'kg' : 'cm';
+    const bare = value.match(/^(\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/);
+    if (bare) {
+      keys.add(`measure:${normalizeNumberToken(bare[0])}:${unit}`);
+      continue;
+    }
+    for (const match of value.matchAll(MEASURE_KG_CM_RE)) {
+      if (comparatorAround(value, match.index ?? 0, (match.index ?? 0) + match[0].length)) continue;
+      if (match[2].toLowerCase() === unit) keys.add(`measure:${normalizeNumberToken(match[1])}:${unit}`);
+    }
+  }
+  return keys;
+}
+
+export function validatePatientNumericFields(
+  patient: Record<string, unknown> | undefined,
+  grounding: ReadonlySet<string>,
+): { cleared: boolean; warnings: string[] } {
+  if (!patient || typeof patient !== 'object') return { cleared: false, warnings: [] };
+  const warnings: string[] = [];
+  let cleared = false;
+  for (const [field, label] of [['weight', '체중'], ['height', '신장']] as const) {
+    const value = patient[field];
+    if (typeof value !== 'string' || !value.trim()) continue;
+    const rawNumber = value.replace(/,/g, '').match(/\d+(?:\.\d+)?/)?.[0];
+    if (!rawNumber) continue;
+    const unit = field === 'weight' ? 'kg' : 'cm';
+    if (grounding.has(`measure:${normalizeNumberToken(rawNumber)}:${unit}`)) continue;
+    delete patient[field];
+    cleared = true;
+    warnings.push(`환자 ${label}에 원문 근거가 없는 수치가 있어 반영하지 않았습니다.`);
+  }
+  return { cleared, warnings };
+}

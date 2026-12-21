@@ -49,7 +49,7 @@ export interface TargetedRepairResult<T> {
   attempted: boolean;
   violations: readonly VerificationViolation[];
   /** 수리 거절 사유(새 오류 도입 등). 없으면 undefined. */
-  rejectedReason?: 'new_error_introduced' | 'error_count_increased' | 'repair_unavailable';
+  rejectedReason?: 'new_error_introduced' | 'error_count_increased' | 'repair_unavailable' | 'unstable_row_identity';
 }
 
 /** 같은 위반인지 단계·대상·필드·값 기준으로 비교하기 위한 정규 키. */
@@ -65,7 +65,6 @@ export function violationIdentity(violation: VerificationViolation): string {
       String(details.kind ?? ''),
       String(details.rowKey ?? violation.rowKey ?? ''),
       citedSpanIds,
-      String(details.rowSignature ?? ''),
       String(details.field ?? ''),
       String(details.analyte ?? ''),
       String(details.value ?? details.date ?? ''),
@@ -73,6 +72,46 @@ export function violationIdentity(violation: VerificationViolation): string {
     ].join('|');
   }
   return [violation.code, violation.severity, violation.rowKey ?? '', violation.spanId ?? '', violation.message].join('|');
+}
+
+const ROW_KINDS = new Set(['adr', 'suspect', 'concom']);
+
+function isRowViolation(violation: VerificationViolation): boolean {
+  return ROW_KINDS.has(String(violation.details?.kind ?? ''));
+}
+
+function citedSpanIdsOfViolation(violation: VerificationViolation): string[] {
+  const ids = violation.details?.citedSpanIds;
+  return Array.isArray(ids) ? ids.map(String).filter(Boolean) : [];
+}
+
+function inputRowKeyCounts(rows: TargetedRepairInput['rows']): Map<string, number> {
+  const counts = new Map<string, number>();
+  const add = (kind: string, key: unknown) => {
+    const value = String(key ?? '').trim();
+    if (!value) return;
+    const id = `${kind}|${value}`;
+    counts.set(id, (counts.get(id) ?? 0) + 1);
+  };
+  for (const row of rows.adrRows ?? []) add('adr', (row as Record<string, unknown>)?.term);
+  for (const row of rows.suspectRows ?? []) add('suspect', (row as Record<string, unknown>)?.drug);
+  for (const row of rows.concomRows ?? []) add('concom', (row as Record<string, unknown>)?.drug);
+  return counts;
+}
+
+/** 같은 이름의 행이 여럿인데 인용 스팬으로 구분되지 않으면 자동 수리 결과를 확정하지 않는다. */
+function hasUnstableRowIdentity(
+  violations: readonly VerificationViolation[],
+  rows: TargetedRepairInput['rows'],
+): boolean {
+  const counts = inputRowKeyCounts(rows);
+  return violations.some((violation) => {
+    if (!isRowViolation(violation)) return false;
+    if (citedSpanIdsOfViolation(violation).length > 0) return false;
+    const kind = String(violation.details?.kind ?? '');
+    const key = String(violation.details?.rowKey ?? violation.rowKey ?? '').trim();
+    return (counts.get(`${kind}|${key}`) ?? 0) > 1;
+  });
 }
 
 /**
@@ -98,6 +137,15 @@ export async function runTargetedRepair<T>(params: {
       violations: params.input.violations,
     };
   }
+  if (hasUnstableRowIdentity(fatal, params.input.rows)) {
+    return {
+      result: fallback,
+      calls: 0,
+      attempted: false,
+      violations: params.input.violations,
+      rejectedReason: 'unstable_row_identity',
+    };
+  }
   const prompt = buildTargetedRepairPrompt(params.input);
   let repaired: T | null = null;
   try {
@@ -120,6 +168,15 @@ export async function runTargetedRepair<T>(params: {
   const remaining = await params.verify(value);
   const originalErrors = fatal.length;
   const remainingErrorItems = remaining.filter((item) => item.severity === 'error');
+  if (hasUnstableRowIdentity(remainingErrorItems, params.input.rows)) {
+    return {
+      result: fallback,
+      calls: 1,
+      attempted: true,
+      violations: params.input.violations,
+      rejectedReason: 'unstable_row_identity',
+    };
+  }
   // 위반 총수만 보지 않고 단계·대상·필드·값이 같은 위반인지 대조한다.
   // 수리로 기존 오류가 줄어도 새로운 사실 오류가 생기면 채택하지 않는다.
   const originalErrorKeys = new Set(fatal.map(violationIdentity));

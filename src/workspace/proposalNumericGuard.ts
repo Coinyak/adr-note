@@ -1,5 +1,6 @@
 import type { AdrCase, StructuredProposal } from '../types/adr';
 import { applyStructuredProposal, isConfirmOnlyProposal } from '../domain/adrUpdate';
+import { isNumericTableHoldAck } from '../domain/proposalConfirmation';
 import { indexEmrLocal } from '../domain/emrIndex';
 import { verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
 import { quarantineStructuredRows, quarantinedTextKinds } from '../domain/verification/numericQuarantine';
@@ -93,21 +94,54 @@ export function guardProposalNumeric(prev: AdrCase, proposal: StructuredProposal
 
 /** 개별 확인 카드·채팅 적용: 보류된 필드는 빈 값/기존 확정값으로 적용하고 경고를 남긴다. */
 export function applyStructuredProposalGuarded(prev: AdrCase, proposal: StructuredProposal): AdrCase {
+  if (isNumericTableHoldAck(proposal)) {
+    const next = applyStructuredProposal(prev, proposal);
+    return {
+      ...next,
+      pendingProposals: (next.pendingProposals || []).map((item) =>
+        item.id === proposal.id ? { ...item, applied: true, rejected: false, blocked: false } : item),
+    };
+  }
   const checked = guardProposalNumeric(prev, proposal);
   if (checked.blocked) {
     return {
       ...prev,
       pendingProposals: (prev.pendingProposals || []).map((item) =>
-        item.id === proposal.id ? { ...item, applied: false, warning: checked.warning } : item),
+        item.id === proposal.id
+          ? { ...item, payload: proposal.payload, applied: false, blocked: true, warning: checked.warning }
+          : item),
     };
   }
   const next = applyStructuredProposal(prev, checked.proposal);
-  if (!checked.warning) return next;
+  const warning = checked.warning ?? (proposal.blocked ? undefined : proposal.warning);
   return {
     ...next,
     pendingProposals: (next.pendingProposals || []).map((item) =>
-      item.id === proposal.id ? { ...item, warning: checked.warning } : item),
+      item.id === proposal.id
+        ? { ...item, payload: proposal.payload, applied: true, rejected: false, blocked: false, warning }
+        : item),
   };
+}
+
+/** 후보 본문을 사용자가 수정해 다시 검증·적용할 때 같은 보류 경로를 재사용한다. */
+export function applyStructuredProposalWithOverride(
+  prev: AdrCase,
+  proposalId: string,
+  payloadOverride?: Record<string, unknown>,
+): AdrCase {
+  const pending = prev.pendingProposals || [];
+  const target = pending.find((item) => item.id === proposalId);
+  if (!target) return prev;
+  if (!payloadOverride) return applyStructuredProposalGuarded(prev, target);
+  const merged: StructuredProposal = {
+    ...target,
+    payload: { ...target.payload, ...payloadOverride },
+  };
+  const base: AdrCase = {
+    ...prev,
+    pendingProposals: pending.map((item) => (item.id === proposalId ? merged : item)),
+  };
+  return applyStructuredProposalGuarded(base, merged);
 }
 
 /** 일괄 적용: 확인 전용 제안은 건너뛰고 나머지도 같은 V3 보류를 거친다. */

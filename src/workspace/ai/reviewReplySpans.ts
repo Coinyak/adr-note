@@ -297,14 +297,19 @@ export function sanitizeNumericParsedReview(
     ...(data.concomRows ? { concomRows: quarantined.concomRows } : {}),
   };
   const heldOpinion = textKinds.has('opinion') && typeof data.opinion === 'string' ? data.opinion : undefined;
-  const heldDetail = textKinds.has('detail')
-    ? (typeof data.detail === 'string' && data.detail ? data.detail : data.revisedDetail)
-    : undefined;
-  if (textKinds.has('opinion')) delete nextData.opinion;
-  if (textKinds.has('detail')) {
-    delete nextData.detail;
-    delete nextData.revisedDetail;
+  const detailViolations = violations.filter((item) =>
+    item.code === 'V3' && item.severity === 'error' && item.details?.kind === 'detail');
+  const detailFieldViolated = detailViolations.some((item) =>
+    !item.details?.field || item.details?.field === 'detail');
+  const revisedFieldViolated = detailViolations.some((item) => item.details?.field === 'revisedDetail');
+  let heldDetail: string | undefined;
+  if (detailFieldViolated && typeof data.detail === 'string' && data.detail) heldDetail = data.detail;
+  if (revisedFieldViolated && typeof data.revisedDetail === 'string' && data.revisedDetail && !heldDetail) {
+    heldDetail = data.revisedDetail;
   }
+  if (textKinds.has('opinion')) delete nextData.opinion;
+  if (detailFieldViolated) delete nextData.detail;
+  if (revisedFieldViolated) delete nextData.revisedDetail;
   const newRows: NumericHoldRow[] = cleaned.quarantined.map((record) => ({
     rowKind: record.rowKind,
     rowKey: record.rowKey,

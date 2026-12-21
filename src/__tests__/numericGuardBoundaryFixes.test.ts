@@ -239,8 +239,9 @@ describe('A CodeRabbit 재검토 — 상대 날짜·동등 단위·보류 제안
     });
     expect(result.parsed?.ok).toBe(true);
     if (!result.parsed?.ok) return;
-    expect(result.parsed.data.detail).toBeUndefined();
+    expect(result.parsed.data.detail).toBe('합성약 A 10mg 투여 후 발진이 발생하였다.');
     expect(result.parsed.data.revisedDetail).toBeUndefined();
+    expect((result.parsed as { numericHold?: { detail?: string } }).numericHold?.detail).toContain('240');
     expect(result.verification?.violations.some((item) =>
       item.code === 'V3' && item.details?.kind === 'detail' && item.details?.field === 'revisedDetail')).toBe(true);
   });
@@ -332,7 +333,7 @@ describe('A CodeRabbit 재검토 — 상대 날짜·동등 단위·보류 제안
     const movedToB = {
       ...originalA,
       message: 'B ANC 240',
-      details: { ...originalA.details, rowIndex: 1, rowSignature: 'rowB' },
+      details: { ...originalA.details, rowIndex: 1, rowSignature: 'rowB', citedSpanIds: ['S2'] },
     };
     const moved = await runTargetedRepair({
       input: { stage: 'A', violations: [originalA], rows: { adrRows: [{ term: '발진', timeNote: 'ANC 240/µL', startDate: '2026-12-01' }, { term: '발진', timeNote: 'ANC 420/µL', startDate: '2026-12-02' }] } },
