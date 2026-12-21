@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
+import { DEFAULT_WRITING_SETTINGS } from '../utils/a4Writing';
 import type { AdrCase, LlmConfig, UserRefItem } from '../types/adr';
 import { indexEmrLocal } from '../domain/emrIndex/index';
 import { callReviewAi } from '../workspace/ai/reviewAiCall';
@@ -7,6 +8,19 @@ import { callReviewAi } from '../workspace/ai/reviewAiCall';
 const llmConfig: LlmConfig = {
   provider: 'openAiApi', model: 'test-model', ollamaLocalUrl: '', ollamaCloudUrl: '',
   customBaseUrl: '', maskPhiForCloud: true,
+};
+
+const complexConfig = {
+  ...DEFAULT_REPORT_CONFIG,
+  activeEvaluationProfileId: 'profile_ref_boundary',
+  activeEvaluationProfileName: '경계 합성 방식',
+  activeEvaluationCriteria: '검토의견은 존댓말로 작성하고 최대 6문장 이내로 쓰며 문헌 근거를 포함한다.',
+  customRules: [{ id: 'g_ref', text: '추적 관찰 항목을 빠뜨리지 않는다.', enabled: true }],
+};
+const complexWritingSettings = {
+  ...DEFAULT_WRITING_SETTINGS,
+  format: 'timeline' as const,
+  instructions: '합성 경계 지침을 반영한다.',
 };
 
 const synRefs: UserRefItem[] = [
@@ -43,9 +57,10 @@ function baseOptions(
   return {
     working,
     userPrompt: '현재 보고서를 리뷰해 주세요.',
-    reportConfig: DEFAULT_REPORT_CONFIG,
-    caseRules: [],
+    reportConfig: complexConfig,
+    caseRules: ['이번 문서 임시 규칙'],
     policy: 'clinical' as const,
+    writingSettings: complexWritingSettings,
     userRefs: synRefs,
     pathBCases: [],
     evidence: [],
@@ -101,6 +116,13 @@ function legacyMock(prompts: Array<{ systemPrompt: string; userPrompt: string }>
 
 const REF_MARK = '합성 원내 지침 v2';
 
+function expectCompositeRulesOnce(prompt: string, label: string) {
+  expect(count(prompt, complexConfig.activeEvaluationCriteria), label).toBe(1);
+  expect(count(prompt, '- [case] 이번 문서 임시 규칙'), label).toBe(1);
+  expect(count(prompt, '- [writing_settings] 합성 경계 지침을 반영한다.'), label).toBe(1);
+  expect(count(prompt, '- [global] 추적 관찰 항목을 빠뜨리지 않는다.'), label).toBe(1);
+}
+
 describe('B — 경계 길이·분해 경로에서 선택한 참고자료를 한 번만 일관되게 전달한다', () => {
   test('8,000자 단문 경로는 선택한 참고자료를 한 번 전달하고 빈 요약 자료는 보내지 않는다', async () => {
     const raw = syntheticEmrOfLength(8000);
@@ -115,6 +137,7 @@ describe('B — 경계 길이·분해 경로에서 선택한 참고자료를 한
     expect(count(systemPrompt, '발진 보고 시 중단 후 경과를 반드시 확인한다.')).toBe(1);
     expect(systemPrompt).not.toContain('승인되지 않은 빈 자료');
     expect(systemPrompt).toContain('[참고자료]');
+    expectCompositeRulesOnce(systemPrompt, '8000');
   });
 
   test.each([
@@ -155,6 +178,7 @@ describe('B — 경계 길이·분해 경로에서 선택한 참고자료를 한
     // 공식 문헌과 사용자 참고자료는 서로 다른 블록으로 구분된다.
     expect(opinionPrompt).toContain('[공식 문헌 근거]');
     expect(opinionPrompt).toContain('Synthetic label excerpt.');
+    expectCompositeRulesOnce(opinionPrompt, String(length));
     const extractPrompt = prompts.find((item) => item.stage === 'extract')!.prompt;
     expect(extractPrompt).not.toContain(REF_MARK);
     const mapPrompt = prompts.find((item) => item.stage === 'map')?.prompt ?? '';
@@ -175,6 +199,7 @@ describe('B — 경계 길이·분해 경로에서 선택한 참고자료를 한
     const systemPrompt = legacyPrompts[0].systemPrompt;
     expect(count(systemPrompt, REF_MARK)).toBe(1);
     expect(systemPrompt).not.toContain('승인되지 않은 빈 자료');
+    expectCompositeRulesOnce(systemPrompt, 'fallback');
   });
 
   test('참고자료 사본은 호출 뒤 원본 배열이 바뀌어도 전달 내용이 달라지지 않는다', async () => {
