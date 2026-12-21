@@ -57,15 +57,14 @@ import type {
   WritingNoteAnchor,
 } from './types/adr';
 import {
-  applyAllStructuredProposals,
   applyFixAtOffset,
-  applyStructuredProposal,
   getDerivedSeverityRank,
   isPlaceholderText,
   rebaseFixesForDetailEdit,
   undoFixAtOffsetResult,
 } from './domain/adrUpdate';
 import { buildTimelineFromCase } from './domain/timeline';
+import { applyAllStructuredProposalsGuarded as applyAllStructuredProposals, applyStructuredProposalGuarded as applyStructuredProposal } from './workspace/proposalNumericGuard';
 import { applyPatientInfoSet } from './utils/patientInfo';
 import { buildCasePhiPreviewText, collectPatientNames, collectStructuredPhiTerms } from './utils/phiMask';
 import { useCasePhiSessionCleanup } from './workspace/useCasePhiSessionCleanup';

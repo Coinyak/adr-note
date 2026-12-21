@@ -48,6 +48,26 @@ export interface TargetedRepairResult<T> {
   calls: number;
   attempted: boolean;
   violations: readonly VerificationViolation[];
+  /** 수리 거절 사유(새 오류 도입 등). 없으면 undefined. */
+  rejectedReason?: 'new_error_introduced' | 'error_count_increased' | 'repair_unavailable';
+}
+
+/** 같은 위반인지 단계·대상·필드·값 기준으로 비교하기 위한 정규 키. */
+export function violationIdentity(violation: VerificationViolation): string {
+  const details = violation.details ?? {};
+  if (details.reason !== undefined || details.field !== undefined || details.analyte !== undefined) {
+    return [
+      violation.code,
+      String(details.kind ?? ''),
+      String(details.rowIndex ?? ''),
+      String(details.rowKey ?? violation.rowKey ?? ''),
+      String(details.field ?? ''),
+      String(details.analyte ?? ''),
+      String(details.value ?? details.date ?? ''),
+      String(details.reason ?? ''),
+    ].join('|');
+  }
+  return [violation.code, violation.severity, violation.rowKey ?? '', violation.spanId ?? '', violation.message].join('|');
 }
 
 /**
@@ -86,6 +106,7 @@ export async function runTargetedRepair<T>(params: {
       calls: 1,
       attempted: true,
       violations: params.input.violations,
+      rejectedReason: 'repair_unavailable',
     };
   }
   const value = params.parseResult
@@ -93,14 +114,27 @@ export async function runTargetedRepair<T>(params: {
     : repaired;
   const remaining = await params.verify(value);
   const originalErrors = fatal.length;
-  const remainingErrors = remaining.filter((item) => item.severity === 'error').length;
-  // 수리 결과가 더 악화되면 원본을 유지한다.
-  if (remainingErrors > originalErrors) {
+  const remainingErrorItems = remaining.filter((item) => item.severity === 'error');
+  // 위반 총수만 보지 않고 단계·대상·필드·값이 같은 위반인지 대조한다.
+  // 수리로 기존 오류가 줄어도 새로운 사실 오류가 생기면 채택하지 않는다.
+  const originalErrorKeys = new Set(fatal.map(violationIdentity));
+  const introducedNewErrors = remainingErrorItems.filter((item) => !originalErrorKeys.has(violationIdentity(item)));
+  if (introducedNewErrors.length > 0) {
     return {
       result: fallback,
       calls: 1,
       attempted: true,
       violations: params.input.violations,
+      rejectedReason: 'new_error_introduced',
+    };
+  }
+  if (remainingErrorItems.length > originalErrors) {
+    return {
+      result: fallback,
+      calls: 1,
+      attempted: true,
+      violations: params.input.violations,
+      rejectedReason: 'error_count_increased',
     };
   }
   return { result: value, calls: 1, attempted: true, violations: remaining };

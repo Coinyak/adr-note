@@ -23,6 +23,8 @@ import {
   type VerificationViolation,
 } from '../../domain/verification/crossVerify';
 import { compileRules, type CompiledRuleSet } from '../../domain/governance/ruleCompiler';
+import { verifyNumericFormulationGuard } from '../../domain/verification/numericGuard';
+import { quarantineStructuredRows, quarantinedTextKinds } from '../../domain/verification/numericQuarantine';
 import {
   buildChunkMapPrompt,
   buildStepAPrompt,
@@ -70,6 +72,12 @@ export interface LongEmrPipelineInput {
   reviewInstruction?: string;
   skipLiterature?: boolean;
   evidence?: readonly LiteratureItem[];
+  /** 같은 문서의 기존 행. V3로 보류된 필드는 사용자가 확정한 기존 값을 우선 복원한다. */
+  previousRows?: {
+    adrRows?: readonly unknown[];
+    suspectRows?: readonly unknown[];
+    concomRows?: readonly unknown[];
+  };
   facts?: ClinicalFactsPayload; lockedKorItems?: readonly CausalityChecklistItem[];
   ruleEval?: PipelineRuleEval;
   repullQueries?: readonly string[];
@@ -232,6 +240,9 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     suspectRows: rows.suspectRows,
     concomRows: rows.concomRows,
   });
+  // V3로 확인된 필드는 파생 계산·의견·저장에 쓰기 전에 그 필드만 보류한다.
+  rows = quarantineStructuredRows(rows, stage.violations, input.previousRows).rows;
+  // 보류 후 남은 행·스팬 기준으로 V1을 다시 확인해 정상 행은 유지한다.
   const finalV1 = verifySpanConTextGuard({
     adrRows: rows.adrRows as unknown as Parameters<typeof verifySpanConTextGuard>[0]['adrRows'],
     suspectRows: rows.suspectRows as unknown as Parameters<typeof verifySpanConTextGuard>[0]['suspectRows'],
@@ -363,7 +374,13 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   const meddraDictionary = await collectMeddraDictionaryForRows([
     ...rows.adrRows, ...rows.suspectRows, ...rows.concomRows,
   ]);
-  const verifyOpinionStage = (candidateOpinion: string, candidateAiWho: string) => {
+  const verifyOpinionStage = (candidateOpinion: string, candidateAiWho: string, candidateDetail = aiDetail) => {
+    const v3 = verifyNumericFormulationGuard({
+      rawText: rawEmr,
+      spans,
+      opinion: candidateOpinion,
+      detail: candidateDetail || undefined,
+    });
     const v4 = verifyParity({
       adrRows: rows.adrRows as unknown as Parameters<typeof verifyParity>[0]['adrRows'],
       suspectRows: rows.suspectRows as unknown as Parameters<typeof verifyParity>[0]['suspectRows'],
@@ -386,8 +403,9 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
       concomRows: rows.concomRows,
       meddraDictionary,
     });
+    // 기존 V1~V6 결과 목록 길이를 유지하고, 의견 단계 V3 위반은 violations에 합산한다.
     const results: VerificationResult[] = [v4, v5, v6];
-    return { v4, v5, v6, results, violations: results.flatMap((result) => result.violations) };
+    return { v3, v4, v5, v6, results, violations: [...v3.violations, ...results.flatMap((result) => result.violations)] };
   };
   let opinionStage = verifyOpinionStage(opinion, aiWho);
   const fatalC = opinionStage.violations.filter((item) => item.severity === 'error');
@@ -409,18 +427,22 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
         const reply = await input.callAi(prompt, { stage: 'repair' });
         return parseStepCReply(reply, aiPairs, aiDetail);
       },
-      verify: (candidate) => verifyOpinionStage(candidate.opinion, candidate.aiWho).violations,
+      verify: (candidate) => verifyOpinionStage(candidate.opinion, candidate.aiWho, candidate.detail).violations,
     });
     if (repaired.attempted) {
       opinion = repaired.result.opinion;
       aiDetail = repaired.result.detail;
       aiWho = repaired.result.aiWho;
       aiPairs = repaired.result.aiPairs;
-      opinionStage = verifyOpinionStage(opinion, aiWho);
+      opinionStage = verifyOpinionStage(opinion, aiWho, aiDetail);
     }
   }
+  // 의견·상세내용에 치명 V3 수치 오류가 남으면 해당 텍스트만 보류하고 표·검증 결과는 유지한다.
+  const textQuarantine = quarantinedTextKinds(opinionStage.violations);
+  if (textQuarantine.has('opinion')) opinion = '';
+  if (textQuarantine.has('detail')) aiDetail = '';
   const results: VerificationResult[] = [...stage.results, ...opinionStage.results];
-  const violations = results.flatMap((result) => result.violations);
+  const violations = [...results.flatMap((result) => result.violations), ...opinionStage.v3.violations];
   return {
     ok: violations.every((item) => item.severity !== 'error'),
     mode,

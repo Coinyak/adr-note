@@ -94,7 +94,9 @@ export async function prepare(page: Page) {
           }) + '\\n\`\`\`';
           return { ok: true, data: { reply: ruleReply, providerUsed: 'synthetic', phiMasked: true } };
         }
-        const update = window.__browserTestEdits
+        const update = window.__browserTestReviewUpdate
+          ? window.__browserTestReviewUpdate
+          : window.__browserTestEdits
           ? { edits: [
               { orig: '추적보고', sugg: '추적 보고', type: 'spell', desc: '띄어쓰기 1' },
               { orig: '확인후', sugg: '확인 후', type: 'spell', desc: '띄어쓰기 2' },

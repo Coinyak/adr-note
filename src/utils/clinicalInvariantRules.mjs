@@ -1,7 +1,8 @@
+// 천 단위 쉼표(1,200mg)와 공백 표기(500 mg)를 같은 함량으로 정규화한다.
 const COMPOUND_CANDIDATE_RE =
-  /\b\d+(?:\.\d+)?(?:\s*\/\s*\d+(?:\.\d+)?)+(?:\s*(?:mg|mcg|ug|µg|μg|g|ml|iu|u|%))?\b/gi;
+  /\b(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s*\/\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)+(?:\s*(?:mg|mcg|ug|µg|μg|g|ml|iu|u|%))?\b/gi;
 const SINGLE_DOSAGE_RE =
-  /\b(\d+(?:\.\d+)?)\s*(mg|mcg|ug|µg|μg|g|ml|iu)(?:\s*\/\s*(?:ml|l|mg|g))?\b/gi;
+  /\b((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(mg|mcg|ug|µg|μg|g|ml|iu)(?:\s*\/\s*(?:ml|l|mg|g))?\b/gi;
 const DOSAGE_UNIT_SUFFIX_RE = /(?:mg|mcg|ug|µg|μg|g|ml|iu|u|%)$/i;
 const VITAL_PREFIX_RE = /(?:BP|VAS|SpO2|혈압|맥박|체온|blood\s*pressure)\s*$/i;
 const FOUR_DIGIT_YEAR_RE = /^(?:19|20)\d{2}$/;
@@ -88,7 +89,11 @@ export const SYMPTOM_SYNONYM_GROUPS = Object.freeze([
 ]);
 
 export function normalizeDosageToken(raw) {
-  return String(raw).replace(/\s+/g, '').toLowerCase();
+  return String(raw)
+    .replace(/\s+/g, '')
+    .replace(/(?<=\d),(?=\d{3}(?:\D|$))/g, '')
+    .replace(/[µμ]g/gi, 'mcg')
+    .toLowerCase();
 }
 
 export function stripTrailingDosageUnit(token) {

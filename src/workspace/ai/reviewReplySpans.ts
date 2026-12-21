@@ -3,6 +3,8 @@ import type { CausalityChecklistItem } from '../../types/adr';
 import { drugNameMatches, normalizePairPart, strengthsCompatible, stripParentheticalModifiers } from '../pairEvaluation';
 import type { LongEmrPipelineOutput } from './longEmrPipeline';
 import { dropV1BlockedRows, extractJsonFromReply, type StepCAiPair } from './longEmrPipelineSupport';
+import type { VerificationViolation } from '../../domain/verification/types';
+import { quarantineStructuredRows, quarantinedTextKinds } from '../../domain/verification/numericQuarantine';
 
 export type ParsedReview = Extract<ReturnType<typeof parseAdrUpdateResponse>, { ok: true }>;
 
@@ -247,4 +249,38 @@ export function attachReplyEvidenceSpans(parsed: ParsedReview, reply: string): v
   attachEvidenceSpans(parsed.data.adrRows, rawRows('adrRows'));
   attachEvidenceSpans(parsed.data.suspectRows, rawRows('suspectRows'));
   attachEvidenceSpans(parsed.data.concomRows, rawRows('concomRows'));
+}
+
+/**
+ * V3 수치·함량·날짜 위반이 있는 행 필드만 보류하고, 위반된 검토의견·상세내용 제안은 비운다.
+ * 같은 행의 정상 필드와 정상 행, 기존 문서의 확정 필드 값은 보존한다.
+ */
+export function sanitizeNumericParsedReview(
+  parsed: ParsedReview,
+  violations: readonly VerificationViolation[],
+  previous?: { adrRows?: readonly unknown[]; suspectRows?: readonly unknown[]; concomRows?: readonly unknown[] },
+): ParsedReview {
+  const data = parsed.data;
+  const quarantined = quarantineStructuredRows(
+    {
+      adrRows: data.adrRows ?? [],
+      suspectRows: data.suspectRows ?? [],
+      concomRows: data.concomRows ?? [],
+    },
+    violations,
+    previous,
+  ).rows;
+  const textKinds = quarantinedTextKinds(violations);
+  const nextData: typeof data = {
+    ...data,
+    ...(data.adrRows ? { adrRows: quarantined.adrRows } : {}),
+    ...(data.suspectRows ? { suspectRows: quarantined.suspectRows } : {}),
+    ...(data.concomRows ? { concomRows: quarantined.concomRows } : {}),
+  };
+  if (textKinds.has('opinion')) delete nextData.opinion;
+  if (textKinds.has('detail')) {
+    delete nextData.detail;
+    delete nextData.revisedDetail;
+  }
+  return { ...parsed, data: nextData };
 }

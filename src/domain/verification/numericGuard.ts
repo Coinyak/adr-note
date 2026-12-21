@@ -1,27 +1,37 @@
 import { checkDosageInvariants } from '../../utils/clinicalInvariants';
+import { findSingleDosages, normalizeDosageToken } from '../../utils/clinicalInvariantRules.mjs';
 import { rowLabel, spanIdOf, spanText } from './spanGuard';
 import type { RowWithSpans, SpanLike, VerificationResult, VerificationViolation } from './types';
 
+const CMP_BEFORE = String.raw`(?:(<=|>=|≤|≥|<|>|이하|미만)\s*)?`;
+const CMP_AFTER = String.raw`\s*(이하|미만|이상|초과)?`;
+const NUM = String.raw`(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)`;
+const UNIT = String.raw`(?:\s*(\/µL|\/uL|\/μL|\/mm3|\/mm³|%|U\/L|IU\/L|mg\/dL|g\/dL|ng\/mL|µg\/L|ug\/L|mEq\/L|mmol\/L|µmol\/L|umol\/L|mmHg|bpm|℃|°C))?`;
+
+function analyteRegex(prefix: string): RegExp {
+  return new RegExp(`${prefix}\\s*[:=]?\\s*${CMP_BEFORE}${NUM}${CMP_AFTER}${UNIT}`, 'gi');
+}
+
 const ANALYTE_PATTERNS: Array<{ analyte: string; re: RegExp; compound?: boolean }> = [
   { analyte: 'BP', re: /(?:\bBP\b|혈압)\s*[:=]?\s*(\d{2,3})\s*\/\s*(\d{2,3})/gi, compound: true },
-  { analyte: 'HR', re: /(?:\bHR\b|\bPR\b|맥박|심박수)\s*[:=]?\s*(\d{2,3})/gi },
-  { analyte: 'RR', re: /(?:\bRR\b|호흡수)\s*[:=]?\s*(\d{1,2})/gi },
-  { analyte: 'BT', re: /(?:\bBT\b|체온)\s*[:=]?\s*(3\d(?:\.\d)?|4[0-2](?:\.\d)?)/gi },
-  { analyte: 'SpO2', re: /(?:\bSpO2\b|산소포화도)\s*[:=]?\s*(\d{2,3})/gi },
-  { analyte: 'AST', re: /\b(?:AST|GOT)\b\s*[:=]?\s*(\d+(?:\.\d+)?)/gi },
-  { analyte: 'ALT', re: /\b(?:ALT|GPT)\b\s*[:=]?\s*(\d+(?:\.\d+)?)/gi },
-  { analyte: 'ALP', re: /\bALP\b\s*[:=]?\s*(\d+(?:\.\d+)?)/gi },
-  { analyte: 'GGT', re: /\bGGT\b\s*[:=]?\s*(\d+(?:\.\d+)?)/gi },
-  { analyte: 'CK', re: /\b(?:CK|CPK)\b\s*[:=]?\s*(\d+(?:\.\d+)?)/gi },
-  { analyte: 'ANC', re: /(?:\bANC\b|절대\s*호중구|호중구\s*수)\s*[:=]?\s*(?:[<≤>≥]\s*)?(\d+(?:\.\d+)?)/gi },
-  { analyte: 'WBC', re: /\bWBC\b\s*[:=]?\s*(\d+(?:\.\d+)?)/gi },
-  { analyte: 'PLT', re: /\bPLT\b\s*[:=]?\s*(\d+(?:\.\d+)?)/gi },
-  { analyte: 'Hb', re: /\b(?:Hb|Hgb)\b\s*[:=]?\s*(\d+(?:\.\d+)?)/gi },
-  { analyte: 'Cr', re: /(?:\b(?:SCr|Cr)\b|크레아티닌|creatinine)\s*[:=]?\s*(\d+(?:\.\d+)?)/gi },
-  { analyte: 'T.Bil', re: /(?:\bT\.?Bil\b|빌리루빈|bilirubin)\s*[:=]?\s*(\d+(?:\.\d+)?)/gi },
-  { analyte: 'CRP', re: /\b(?:CRP|hs-CRP)\b\s*[:=]?\s*(\d+(?:\.\d+)?)/gi },
-  { analyte: 'LDL', re: /\bLDL(?:[-\s]?C)?\b\s*[:=]?\s*(\d+(?:\.\d+)?)/gi },
-  { analyte: 'INR', re: /\bINR\b\s*[:=]?\s*(\d+(?:\.\d+)?)/gi },
+  { analyte: 'HR', re: analyteRegex(String.raw`(?:\bHR\b|\bPR\b|맥박|심박수)`) },
+  { analyte: 'RR', re: analyteRegex(String.raw`(?:\bRR\b|호흡수)`) },
+  { analyte: 'BT', re: analyteRegex(String.raw`(?:\bBT\b|체온)`) },
+  { analyte: 'SpO2', re: analyteRegex(String.raw`(?:\bSpO2\b|산소포화도)`) },
+  { analyte: 'AST', re: analyteRegex(String.raw`\b(?:AST|GOT)\b`) },
+  { analyte: 'ALT', re: analyteRegex(String.raw`\b(?:ALT|GPT)\b`) },
+  { analyte: 'ALP', re: analyteRegex(String.raw`\bALP\b`) },
+  { analyte: 'GGT', re: analyteRegex(String.raw`\bGGT\b`) },
+  { analyte: 'CK', re: analyteRegex(String.raw`\b(?:CK|CPK)\b`) },
+  { analyte: 'ANC', re: analyteRegex(String.raw`(?:\bANC\b|절대\s*호중구|호중구\s*수)`) },
+  { analyte: 'WBC', re: analyteRegex(String.raw`\bWBC\b`) },
+  { analyte: 'PLT', re: analyteRegex(String.raw`\bPLT\b`) },
+  { analyte: 'Hb', re: analyteRegex(String.raw`\b(?:Hb|Hgb)\b`) },
+  { analyte: 'Cr', re: analyteRegex(String.raw`(?:\b(?:SCr|Cr)\b|크레아티닌|creatinine)`) },
+  { analyte: 'T.Bil', re: analyteRegex(String.raw`(?:\bT\.?Bil\b|빌리루빈|bilirubin)`) },
+  { analyte: 'CRP', re: analyteRegex(String.raw`\b(?:CRP|hs-CRP)\b`) },
+  { analyte: 'LDL', re: analyteRegex(String.raw`\bLDL(?:[-\s]?C)?\b`) },
+  { analyte: 'INR', re: analyteRegex(String.raw`\bINR\b`) },
 ];
 
 export interface NumericFormulationInput {
@@ -34,6 +44,8 @@ export interface NumericFormulationInput {
   adrRows?: readonly RowWithSpans[];
   suspectRows?: readonly RowWithSpans[];
   concomRows?: readonly RowWithSpans[];
+  /** 상대 날짜 계산의 기준일이 확인된 경우에만 전달한다. */
+  referenceDate?: string;
 }
 
 export interface NumericFormulationResult extends VerificationResult {
@@ -41,125 +53,402 @@ export interface NumericFormulationResult extends VerificationResult {
   tamperedTokens: string[];
 }
 
-export function extractAnalytePairs(text: string): Map<string, Set<string>> {
-  const out = new Map<string, Set<string>>();
+export interface AnalyteEntry {
+  raw: string;
+  value: string;
+  comparator: string;
+  unit: string;
+}
+
+function normalizeNumberToken(raw: string): string {
+  const cleaned = raw.replace(/,/g, '');
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? String(num) : cleaned;
+}
+
+function normalizeComparator(raw: string): string {
+  const value = raw.trim();
+  if (value === '이하' || value === '≤') return '<=';
+  if (value === '미만') return '<';
+  if (value === '이상' || value === '≥') return '>=';
+  if (value === '초과') return '>';
+  if (value === '<=' || value === '>=' || value === '<' || value === '>') return value;
+  return '';
+}
+
+function normalizeAnalyteUnit(raw: string): string {
+  const unit = raw.trim().toLowerCase().replace(/[µμ]/g, 'u').replace(/³/g, '3');
+  if (unit === 'u/l') return 'u/l';
+  if (unit === 'ug/l') return 'mcg/l';
+  return unit;
+}
+
+function extractAnalyteEntries(text: string): Map<string, AnalyteEntry[]> {
+  const out = new Map<string, AnalyteEntry[]>();
   for (const { analyte, re, compound } of ANALYTE_PATTERNS) {
     const regex = new RegExp(re.source, re.flags);
     for (const match of text.matchAll(regex)) {
-      const value = compound ? `${match[1]}/${match[2]}` : match[1];
-      if (!out.has(analyte)) out.set(analyte, new Set());
-      out.get(analyte)!.add(value);
+      let entry: AnalyteEntry;
+      if (compound) {
+        entry = { raw: match[0], value: `${normalizeNumberToken(match[1])}/${normalizeNumberToken(match[2])}`, comparator: '', unit: '' };
+      } else {
+        const comparator = normalizeComparator(match[1] ?? '') || normalizeComparator(match[3] ?? '');
+        entry = {
+          raw: match[0].trim(),
+          value: normalizeNumberToken(match[2]),
+          comparator,
+          unit: match[4] ? normalizeAnalyteUnit(match[4]) : '',
+        };
+      }
+      if (!out.has(analyte)) out.set(analyte, []);
+      out.get(analyte)!.push(entry);
     }
   }
   return out;
 }
 
-/** V3. Numeric & Formulation Guard: 동일 스팬 분석물+수치 쌍, 함량·제형 변조, 날짜 창작을 차단한다. */
+export function extractAnalytePairs(text: string): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  for (const [analyte, entries] of extractAnalyteEntries(text)) {
+    out.set(analyte, new Set(entries.map((entry) => `${entry.comparator}${entry.value}${entry.unit}`)));
+  }
+  return out;
+}
+
+function analyteMatches(output: AnalyteEntry, source: AnalyteEntry): boolean {
+  if (output.value !== source.value) return false;
+  if (output.comparator !== source.comparator) return false;
+  if (output.unit && source.unit && output.unit !== source.unit) return false;
+  return true;
+}
+
+function formatEntry(entry: AnalyteEntry): string {
+  return `${entry.comparator}${entry.value}${entry.unit}`;
+}
+
+type RowKind = 'adr' | 'suspect' | 'concom';
+
+interface OutputSource {
+  label: string;
+  text: string;
+  kind: 'output' | 'opinion' | 'detail' | RowKind;
+  rowIndex?: number;
+  rowKey?: string;
+  field?: string;
+  citedSpanIds: string[];
+}
+
+const ROW_SKIP_FIELDS = new Set(['evidenceSpans', 'spanRefs', 'spanIds', 'spanId', 'meddraLabel']);
+
+function citedSpanIdsOf(row: RowWithSpans): string[] {
+  const ids: string[] = [];
+  if (Array.isArray(row.evidenceSpans)) {
+    for (const ref of row.evidenceSpans) {
+      const id = String(ref?.spanId ?? ref?.span_id ?? '');
+      if (id) ids.push(id);
+    }
+  }
+  if (Array.isArray(row.spanRefs)) {
+    for (const ref of row.spanRefs) {
+      const id = String(ref?.spanId ?? ref?.span_id ?? '');
+      if (id) ids.push(id);
+    }
+  }
+  if (Array.isArray(row.spanIds)) ids.push(...row.spanIds.map(String));
+  if (typeof row.spanId === 'string') ids.push(row.spanId);
+  return Array.from(new Set(ids));
+}
+
+function rowSources(rows: readonly RowWithSpans[] | undefined, kind: RowKind): OutputSource[] {
+  if (!rows?.length) return [];
+  const out: OutputSource[] = [];
+  rows.forEach((row, rowIndex) => {
+    const label = `${kind === 'adr' ? '이상반응' : kind === 'suspect' ? '의심약' : '병용약'} ${rowLabel(row)}`;
+    const record = row as unknown as Record<string, unknown>;
+    for (const [field, value] of Object.entries(record)) {
+      if (ROW_SKIP_FIELDS.has(field) || typeof value !== 'string' || !value.trim()) continue;
+      out.push({
+        label,
+        text: value,
+        kind,
+        rowIndex,
+        rowKey: rowLabel(row),
+        field,
+        citedSpanIds: citedSpanIdsOf(row),
+      });
+    }
+  });
+  return out;
+}
+
+const RELATIVE_DATE_RE = /(\d+)\s*(초|분|시간|일|주|개월|년)\s*(후|뒤|만에|전|이내|경)/g;
+
+function normalizedRelativeDates(text: string): string[] {
+  return Array.from(text.matchAll(RELATIVE_DATE_RE), (match) => `${match[1]}${match[2]}${match[3]}`.replace(/\s+/g, ''));
+}
+
+function addRelativeDays(iso: string, amount: number, unit: string, direction: 'after' | 'before'): string | null {
+  const [y, m, d] = iso.split('-').map(Number);
+  if (!y || !m || !d) return null;
+  const date = new Date(Date.UTC(y, m - 1, d));
+  if (Number.isNaN(date.getTime())) return null;
+  const sign = direction === 'after' ? 1 : -1;
+  if (unit === '초' || unit === '분' || unit === '시간') {
+    date.setUTCHours(date.getUTCHours() + sign * amount * (unit === '초' ? 1 : unit === '분' ? 60 : 3600) / 3600);
+  } else if (unit === '일') {
+    date.setUTCDate(date.getUTCDate() + sign * amount);
+  } else if (unit === '주') {
+    date.setUTCDate(date.getUTCDate() + sign * amount * 7);
+  } else if (unit === '개월') {
+    date.setUTCMonth(date.getUTCMonth() + sign * amount);
+  } else {
+    date.setUTCFullYear(date.getUTCFullYear() + sign * amount);
+  }
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
+}
+
+/** 원문에 명시된 절대 날짜와 상대 간격이 모두 있을 때만 파생 날짜를 허용한다. */
+function deriveAnchoredDates(sourceText: string): Set<string> {
+  const out = new Set<string>();
+  const dateRe = /\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b/g;
+  const anchors = Array.from(sourceText.matchAll(dateRe), (m) => `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`);
+  if (anchors.length === 0) return out;
+  for (const match of sourceText.matchAll(RELATIVE_DATE_RE)) {
+    const amount = Number(match[1]);
+    const unit = match[2];
+    const direction = match[3] === '전' ? 'before' : 'after';
+    if (!Number.isFinite(amount)) continue;
+    for (const anchor of anchors) {
+      const derived = addRelativeDays(anchor, amount, unit, direction);
+      if (derived) out.add(derived);
+    }
+  }
+  return out;
+}
+
+function normalizeDate(y: string, m: string, d: string): string {
+  return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+}
+
+function dosageTokensOf(text: string): string[] {
+  return Array.from(new Set(findSingleDosages(text).map((item) => normalizeDosageToken(item.token)).filter(Boolean)));
+}
+
+/** V3. Numeric & Formulation Guard: 같은 스팬·행의 분석물 수치, 용량·함량, 인용 가능한 날짜를 차단한다. */
 export function verifyNumericFormulationGuard(input: NumericFormulationInput): NumericFormulationResult {
   const violations: VerificationViolation[] = [];
   const warnings: string[] = [];
   const tamperedTokens: string[] = [];
+  const seenViolations = new Set<string>();
   const source = String(input.rawText ?? input.sourceText ?? '');
-  const outputTexts: Array<{ label: string; text: string }> = [
-    ...(input.outputText ? [{ label: '출력', text: input.outputText }] : []),
-    ...(input.opinion ? [{ label: '검토의견', text: input.opinion }] : []),
-    ...(input.detail ? [{ label: '상세내용', text: input.detail }] : []),
-    ...(input.adrRows ?? []).map((row) => ({ label: `이상반응 ${rowLabel(row)}`, text: JSON.stringify(row) })),
-    ...(input.suspectRows ?? []).map((row) => ({ label: `의심약 ${rowLabel(row)}`, text: JSON.stringify(row) })),
-    ...(input.concomRows ?? []).map((row) => ({ label: `병용약 ${rowLabel(row)}`, text: JSON.stringify(row) })),
-  ].filter((item) => item.text.trim());
-
-  const spanPairs = new Map<string, Map<string, Set<string>>>();
   const spanList = input.spans?.length
     ? input.spans
     : source.trim()
       ? [{ spanId: 'source', rawExcerpt: source }]
       : [];
+
+  const spanEntries = new Map<string, Map<string, AnalyteEntry[]>>();
   for (const span of spanList) {
     const text = spanText(span);
     if (!text.trim()) continue;
-    spanPairs.set(spanIdOf(span) || String(spanPairs.size), extractAnalytePairs(text));
+    spanEntries.set(spanIdOf(span) || String(spanEntries.size), extractAnalyteEntries(text));
   }
+  const hasStructuredRows = Boolean(input.adrRows?.length || input.suspectRows?.length || input.concomRows?.length);
+  const skipJsonOutput = hasStructuredRows && Boolean(input.outputText && /^\s*\{/.test(input.outputText));
+  const sources: OutputSource[] = [
+    ...(!skipJsonOutput && input.outputText
+      ? [{ label: '출력', text: input.outputText, kind: 'output' as const, citedSpanIds: [] }]
+      : []),
+    ...(input.opinion ? [{ label: '검토의견', text: input.opinion, kind: 'opinion' as const, field: 'opinion', citedSpanIds: [] }] : []),
+    ...(input.detail ? [{ label: '상세내용', text: input.detail, kind: 'detail' as const, field: 'detail', citedSpanIds: [] }] : []),
+    ...rowSources(input.adrRows, 'adr'),
+    ...rowSources(input.suspectRows, 'suspect'),
+    ...rowSources(input.concomRows, 'concom'),
+  ].filter((item) => item.text.trim());
 
-  if (spanPairs.size > 0) {
-    for (const { label, text } of outputTexts) {
-      const outputPairs = extractAnalytePairs(text);
-      for (const [analyte, values] of outputPairs) {
-        const matchingSpans = [...spanPairs.entries()].filter(([, pairs]) => pairs.has(analyte));
-        if (matchingSpans.length === 0) continue;
-        const allowed = new Set<string>();
-        matchingSpans.forEach(([, pairs]) => pairs.get(analyte)?.forEach((value) => allowed.add(value)));
-        for (const value of values) {
-          if (!allowed.has(value)) {
-            violations.push({
+  const pushViolation = (
+    key: string,
+    violation: VerificationViolation,
+    token?: string,
+  ) => {
+    if (seenViolations.has(key)) return;
+    seenViolations.add(key);
+    if (token) tamperedTokens.push(token);
+    violations.push(violation);
+  };
+
+  // 1) 분석물 수치: 같은 스팬을 근거로 삼은 값만 허용하고 부재와 모순을 구분한다.
+  if (spanEntries.size > 0) {
+    for (const item of sources) {
+      const outputEntries = extractAnalyteEntries(item.text);
+      if (outputEntries.size === 0) continue;
+      const cited = item.citedSpanIds.filter((id) => spanEntries.has(id));
+      for (const [analyte, entries] of outputEntries) {
+        const allSpansWithAnalyte = [...spanEntries.entries()].filter(([, map]) => map.has(analyte));
+        const citedWithAnalyte = allSpansWithAnalyte.filter(([spanId]) => cited.includes(spanId));
+        const usableSpans = citedWithAnalyte.length > 0 ? citedWithAnalyte : allSpansWithAnalyte;
+        for (const entry of entries) {
+          const base = {
+            kind: item.kind,
+            ...(item.rowIndex !== undefined ? { rowIndex: item.rowIndex } : {}),
+            ...(item.rowKey ? { rowKey: item.rowKey } : {}),
+            ...(item.field ? { field: item.field } : {}),
+            analyte,
+            value: formatEntry(entry),
+          };
+          if (usableSpans.length === 0) {
+            pushViolation(
+              `missing|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${analyte}|${formatEntry(entry)}`,
+              {
+                code: 'V3',
+                severity: 'error',
+                message: `${item.label}${item.field ? `.${item.field}` : ''}의 ${analyte} 수치(${formatEntry(entry)})에 대한 원문 근거가 없습니다.`,
+                rowKey: item.rowKey ?? item.label,
+                details: { ...base, expected: [], reason: 'missing_evidence' },
+              },
+              formatEntry(entry),
+            );
+            continue;
+          }
+          const allowedEntries = usableSpans.flatMap(([, map]) => map.get(analyte) ?? []);
+          if (allowedEntries.some((allowed) => analyteMatches(entry, allowed))) continue;
+          const allowedLabels = Array.from(new Set(allowedEntries.map(formatEntry)));
+          pushViolation(
+            `contradiction|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${analyte}|${formatEntry(entry)}`,
+            {
               code: 'V3',
               severity: 'error',
-              message: `${label}의 ${analyte} 수치(${value})가 같은 스팬 원문(${[...allowed].join(', ')})과 일치하지 않습니다.`,
-              rowKey: label,
-              details: { analyte, value, expected: [...allowed] },
-            });
-          }
+              message: `${item.label}${item.field ? `.${item.field}` : ''}의 ${analyte} 수치(${formatEntry(entry)})가 같은 스팬 원문(${allowedLabels.join(', ')})과 일치하지 않습니다.`,
+              rowKey: item.rowKey ?? item.label,
+              details: { ...base, expected: allowedLabels, reason: 'contradiction' },
+            },
+            formatEntry(entry),
+          );
         }
       }
     }
   }
 
-  if (source.trim()) {
-    const dosage = checkDosageInvariants(source, outputTexts.map((item) => item.text).join('\n'));
-    dosage.violations.forEach((message) => {
-      tamperedTokens.push(message);
-      violations.push({ code: 'V3', severity: 'error', message });
-    });
+  // 2) 용량·함량·제형: 쉼표·공백·µg 표기는 동등하게 보고 실제 변경만 차단한다.
+  const sourceCorpus = [source, ...spanList.map((span) => spanText(span))].filter(Boolean).join('\n');
+  if (sourceCorpus.trim()) {
+    const sourceDosages = new Set(dosageTokensOf(sourceCorpus));
+    const dosage = checkDosageInvariants(source, sources.map((item) => item.text).join('\n'));
+    for (const message of dosage.violations) {
+      // 같은 함량 변경이 일반 문구와 약물명 문구로 두 번 보고되는 경우 한 번만 집계한다.
+      const changedStrength = message.match(/다른 함량\(([^)]+)\)/)?.[1] ?? message;
+      pushViolation(`dosage-message|${changedStrength}`, { code: 'V3', severity: 'error', message }, message);
+    }
     dosage.warnings.forEach((message) => warnings.push(message));
-    const suffixRe = /\b(\d+(?:\.\d+)?\s*(?:mg|mcg|ml|g))\b|(ER|SR|XR|CR|SEMI|JR|FORTE)\b|(서방|세미|주니어)/gi;
-    const sourceSuffixes = new Set(Array.from(source.matchAll(suffixRe), (m) => (m[0] || '').toLowerCase()));
-    for (const { label, text } of outputTexts) {
-      for (const match of text.matchAll(suffixRe)) {
-        const token = (match[0] || '').toLowerCase();
-        if (!token || sourceSuffixes.size === 0 || sourceSuffixes.has(token)) continue;
-        const near = source.match(new RegExp(`.{0,30}${token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i'));
-        if (!near) {
-          tamperedTokens.push(token);
-          violations.push({
+    const formulationRe = /\b(ER|SR|XR|CR|SEMI|JR|FORTE)\b|(서방|세미|주니어)/gi;
+    const sourceFormulations = new Set(Array.from(sourceCorpus.matchAll(formulationRe), (m) => (m[0] || '').toLowerCase()));
+    for (const item of sources) {
+      for (const token of dosageTokensOf(item.text)) {
+        if (sourceDosages.has(token)) continue;
+        const details = {
+          kind: item.kind,
+          ...(item.rowIndex !== undefined ? { rowIndex: item.rowIndex } : {}),
+          ...(item.rowKey ? { rowKey: item.rowKey } : {}),
+          ...(item.field ? { field: item.field } : {}),
+          value: token,
+          reason: 'dosage',
+        };
+        pushViolation(
+          `dosage|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${token}`,
+          {
             code: 'V3',
             severity: 'error',
-            message: `${label}의 함량·제형 표기('${token}')가 원문에 존재하지 않습니다.`,
-            rowKey: label,
-          });
-        }
+            message: `${item.label}${item.field ? `.${item.field}` : ''}의 용량·함량 표기('${token}')가 원문에 없거나 다릅니다.`,
+            rowKey: item.rowKey ?? item.label,
+            details,
+          },
+          token,
+        );
       }
-    }
-    const dateRe = /\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b/g;
-    const normalizeDate = (y: string, m: string, d: string) => `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
-    const sourceDates = new Set(Array.from(source.matchAll(dateRe), (m) => normalizeDate(m[1], m[2], m[3])));
-    for (const span of spanList) {
-      for (const m of spanText(span).matchAll(dateRe)) {
-        sourceDates.add(normalizeDate(m[1], m[2], m[3]));
-      }
-    }
-    const reported = new Set<string>();
-    for (const { label, text } of outputTexts) {
-      for (const m of text.matchAll(dateRe)) {
-        const normalized = normalizeDate(m[1], m[2], m[3]);
-        if (reported.has(normalized) || sourceDates.has(normalized)) continue;
-        reported.add(normalized);
-        violations.push({
-          code: 'V3',
-          severity: 'error',
-          message: `${label}에 원문·인용 스팬에 없는 날짜(${normalized})가 생성되었습니다.`,
-          rowKey: label,
-          details: { date: normalized },
-        });
+      if (sourceFormulations.size === 0) continue;
+      for (const match of item.text.matchAll(formulationRe)) {
+        const token = (match[0] || '').toLowerCase();
+        if (!token || sourceFormulations.has(token)) continue;
+        if (sourceCorpus.toLowerCase().includes(token)) continue;
+        pushViolation(
+          `formulation|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${token}`,
+          {
+            code: 'V3',
+            severity: 'error',
+            message: `${item.label}${item.field ? `.${item.field}` : ''}의 함량·제형 표기('${token}')가 원문에 존재하지 않습니다.`,
+            rowKey: item.rowKey ?? item.label,
+            details: {
+              kind: item.kind,
+              ...(item.rowIndex !== undefined ? { rowIndex: item.rowIndex } : {}),
+              ...(item.field ? { field: item.field } : {}),
+              value: token,
+              reason: 'formulation',
+            },
+          },
+          token,
+        );
       }
     }
   }
+
+  // 3) 날짜: 원문·인용 스팬·명시적 기준일+상대 간격으로 확인되는 날짜만 허용한다.
+  if (sourceCorpus.trim()) {
+    const dateRe = /\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b/g;
+    const sourceDates = new Set<string>(Array.from(sourceCorpus.matchAll(dateRe), (m) => normalizeDate(m[1], m[2], m[3])));
+    for (const derived of deriveAnchoredDates(sourceCorpus)) sourceDates.add(derived);
+    const sourceRelativeDates = new Set(normalizedRelativeDates(sourceCorpus));
+    for (const item of sources) {
+      for (const match of item.text.matchAll(dateRe)) {
+        const normalized = normalizeDate(match[1], match[2], match[3]);
+        if (sourceDates.has(normalized)) continue;
+        pushViolation(
+          `date|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${normalized}`,
+          {
+            code: 'V3',
+            severity: 'error',
+            message: `${item.label}${item.field ? `.${item.field}` : ''}에 원문·인용 스팬에 없는 날짜(${normalized})가 생성되었습니다.`,
+            rowKey: item.rowKey ?? item.label,
+            details: {
+              kind: item.kind,
+              ...(item.rowIndex !== undefined ? { rowIndex: item.rowIndex } : {}),
+              ...(item.field ? { field: item.field } : {}),
+              date: normalized,
+              reason: 'date',
+            },
+          },
+          normalized,
+        );
+      }
+      for (const relative of normalizedRelativeDates(item.text)) {
+        if (sourceRelativeDates.has(relative)) continue;
+        pushViolation(
+          `relative-date|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${relative}`,
+          {
+            code: 'V3',
+            severity: 'error',
+            message: `${item.label}${item.field ? `.${item.field}` : ''}의 상대 날짜 표현('${relative}')이 원문 근거와 일치하지 않습니다.`,
+            rowKey: item.rowKey ?? item.label,
+            details: {
+              kind: item.kind,
+              ...(item.rowIndex !== undefined ? { rowIndex: item.rowIndex } : {}),
+              ...(item.field ? { field: item.field } : {}),
+              value: relative,
+              reason: 'relative_date',
+            },
+          },
+          relative,
+        );
+      }
+    }
+  }
+
   return {
     code: 'V3',
     ok: violations.length === 0,
     violations,
     warnings,
     needsTargetedRepair: violations.length > 0,
-    tamperedTokens,
+    tamperedTokens: Array.from(new Set(tamperedTokens)),
   };
 }
 

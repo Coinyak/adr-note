@@ -214,7 +214,6 @@ export function verifyExtractionStage(
     adrRows,
     suspectRows,
     concomRows,
-    outputText: JSON.stringify({ adrRows: rows.adrRows, suspectRows: rows.suspectRows, concomRows: rows.concomRows }),
   });
   const results: VerificationResult[] = [v1, v2, v3];
   const violations = results.flatMap((result) => result.violations);
