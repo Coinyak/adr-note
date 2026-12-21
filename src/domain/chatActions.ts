@@ -830,7 +830,7 @@ export function isMeddraLookupRequest(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed || !isMeddraTopic(trimmed)) return false;
   // 임상 판단·분석이 함께 들어온 요청은 로컬 단답으로 끝내지 않고 문맥으로 전달한다.
-  if (!looksLikeLongClinicalPaste(trimmed) && hasClinicalAnalysisIntent(trimmed)) return false;
+  if (hasClinicalAnalysisIntent(trimmed)) return false;
   if (MEDDRA_DOC_MUTATION_RE.test(trimmed)) return false;
   if (MEDDRA_META_QUESTION_RE.test(trimmed)) return false;
   if (MEDDRA_COMPARATIVE_RE.test(trimmed)) return false;

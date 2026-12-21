@@ -34,5 +34,3 @@ export const SpanEvidenceChip: React.FC<SpanEvidenceChipProps> = ({
     </button>
   );
 };
-
-export default SpanEvidenceChip;

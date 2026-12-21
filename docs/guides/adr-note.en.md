@@ -6,7 +6,7 @@
 
 ## Installation and connections
 
-Installers are available on [GitHub Releases](https://github.com/Coinyak/adr-note/releases). File names vary by release, so this document does not list them — check the Assets of the latest release there.
+Installers are available on [GitHub Releases](https://github.com/Coinyak/adr-note/releases). File names vary by release, so this document does not list them — check the Assets of the latest `personal-v` release there. `preview-v` pre-releases are excluded from automatic updates.
 
 | OS | Installer | Requirements |
 | --- | --- | --- |
@@ -15,7 +15,7 @@ Installers are available on [GitHub Releases](https://github.com/Coinyak/adr-not
 
 ### Windows install
 
-1. Download the installer (`.exe` or `.msi`) from the latest release on [Releases](https://github.com/Coinyak/adr-note/releases) and run it.
+1. Download the installer (`.exe` or `.msi`) from the latest `personal-v` release on [Releases](https://github.com/Coinyak/adr-note/releases) and run it. `preview-v` pre-releases are excluded from automatic updates.
 2. If "Windows protected your PC" appears, choose **More info → Run anyway**. Personal builds have no publisher certificate, so this warning is expected; update files are verified with a Tauri update signature.
 3. Auto-update is optional.
 Connect a GitHub token in **Settings → Detailed settings → Updates** to check for new `personal-v*` releases; everything else works without it.
@@ -61,9 +61,15 @@ If you answer `병용약 B 없음` and B is later added to the table, the altern
 
 ### MedDRA
 
-Local MedDRA lookups format LLT entries as `한글 (코드번호) | 영문` (or `term (code)` when only one language is loaded) and also recommend alternative candidates such as sibling LLT terms under the same PT. EMR section headers such as `Past History` or `과거력` are filtered out of term extraction, and `당뇨` prioritizes `Diabetes mellitus` while still offering `Glycosuria` as an alternative candidate.
-After a MedDRA lookup, follow-ups in the same conversation—including bare terms (`가려움증`), particle questions (`오심은?`), lookup directives (`구역 찾아봐`), 8-digit code checks (`가려움 (10023084) 이거는?`, `우리 자료에 10023084 있지 않아?`), and bare re-check requests (`확인해봐`)—are verified directly against the local database, while comparative or hierarchy questions inject verified local DB results and parent PT codes into the LLM prompt. `고마워`, `네`, `본문 요약해줘`, `앞으로 모든 보고서는 존댓말로 해줘`, and `이전 답변 다시 보여줘` stay on their normal chat or rule paths without a MedDRA search, while an explicit request such as `구역 메드라 코드, 오심 메드라 코드 알려줘` searches both terms regardless of the prior conversation.
-A new conversation, another report, an edited previous message, or a topic change does not inherit the prior lookup. `왜 조회가 안 되지?` distinguishes no search term, a searched zero-result query, a missing local index, and a result based on the actual execution record.
+In chat and review, every MedDRA result is shown as an **Original · Korean LLT name (8-digit code) · English LLT name** comparison table regardless of result count. The original keeps the entered term, phrase, explicit code, or review evidence verbatim; Korean and English records for the same LLT code are paired from the local dictionary, and a single-language database shows `한글명 미등록`/`영문명 미등록` (Korean/English name not loaded). Multiple codes with the same Korean name are never merged or auto-confirmed; compare and select them, with the parent PT and extra notes inside the collapsed `상세` (Details) row.
+
+A row's copy icon copies only `Korean LLT name (code)` (disabled when no official Korean name exists). The list and table icons at the top copy confirmed rows as one-per-line values or as a tab/newline table of `구분 · 대상 약물(해당 시) · 한글명 (코드) · 영문 LLT명` (category, target drug when present, Korean name (code), English LLT), and report the number of excluded unconfirmed or Korean-name-missing rows. The original column is never included in any copied value.
+
+Simple terms, clear lists, and explicit 8-digit codes are resolved directly from the local dictionary. Clinical context input containing section headers such as `Assessment & Plan`, qualifiers such as `Reflux esophagitis, minimal`, or test results such as `Chronic superficial gastritis CLO Negative` sends the full original, request, and segment IDs through one low-effort AI interpretation call; the app then validates the spanId, literal quote, local DB code, and official name. Numeric codes written by the model are ignored, and omitted items, quote mismatches, failures, or cancellations leave only `확인 필요` (needs check) rows per original. Lookups never modify the report body or tables.
+
+The review panel's `MedDRA 표준 용어` (MedDRA standard terms) card groups **diagnosis · history · suspect-drug indication · concomitant-drug indication · adverse reaction** with the same table and copy UI. Tab switches and copy actions never call AI, and editing the original, diagnosis, or indication, deleting or reordering drug rows, re-reviewing, or reopening after save does not retain stale codes.
+
+EMR section headers such as `Past History` or `과거력` are filtered from search terms, and `당뇨` prioritizes `Diabetes mellitus` while still offering `Glycosuria` as a candidate. After a lookup, follow-up terms (`가려움증`), particle questions (`오심은?`), directives (`구역 찾아봐`), 8-digit code checks (`가려움 (10023084) 이거는?`, `우리 자료에 10023084 있지 않아?`), and re-check requests (`확인해봐`) in the same conversation are verified directly against the local DB; comparative or hierarchy questions inject verified DB results and parent PT codes into the prompt. `고마워`, `네`, `본문 요약해줘`, `앞으로 모든 보고서는 존댓말로 해줘`, and `이전 답변 다시 보여줘` stay on their normal chat/rule paths without a MedDRA search, while an explicit request such as `구역 메드라 코드, 오심 메드라 코드 알려줘` searches both terms regardless of the prior conversation. A new conversation, another report, an edited previous message, or a topic change does not inherit the prior lookup. `왜 조회가 안 되지?` distinguishes no search term, a searched zero-result query, a missing local index, and a result from the actual execution record.
 
 ### Chat and reference lookups
 
@@ -136,7 +142,7 @@ per-candidate confirmation questions for ambiguous suspect drugs and a review st
 
 ### KAERS / ICH E2B(R3) official forms
 
-7 core tables, split date entry, numeric `dose | frequency | interval`, official option values, local SQLite MedDRA index search · synonym mapping · two-step `MedDRA standard term` cards (`Korean(number)` notation) and user `llt.asc` import
+7 core tables, split date entry, numeric `dose | frequency | interval`, official option values, local SQLite MedDRA index search (including exact 8-digit code lookup) · synonym mapping · review standard-terms panel (diagnosis, history, indications, adverse reactions) with original/Korean/English LLT tables and copy actions, and user `llt.asc` import
 
 ### Deterministic Rust clinical & safety core
 

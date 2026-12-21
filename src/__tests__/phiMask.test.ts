@@ -584,4 +584,11 @@ describe('phiMask offline de-identification', () => {
     expect(masked.maskedText).toContain('Patient: fever and rash');
     expect(unmaskPhiLocal(masked.maskedText, masked.tokens)).toBe(sample);
   });
+
+  test('does not collect mid-word jamo suffixes as masked names while keeping standalone names', () => {
+    const collected = collectPatientNames(createBlankCase(), '투약 완료ㅇㅇ\n김ㅇㅇ님 내원\n박ㅇㅇ 확인');
+    expect(collected).not.toContain('료ㅇㅇ');
+    expect(collected).toContain('김ㅇㅇ');
+    expect(collected).toContain('박ㅇㅇ');
+  });
 });

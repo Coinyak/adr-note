@@ -5,7 +5,7 @@
 
 ## Install
 
-Choose one installer from [Releases](https://github.com/Coinyak/adr-note/releases).
+Choose one installer from the latest `personal-v` release on [Releases](https://github.com/Coinyak/adr-note/releases). `preview-v` pre-releases are excluded from automatic updates.
 
 | System | Installer |
 | --- | --- |
@@ -28,7 +28,7 @@ Before updating, back up your entire `.adr-note/` folder. The default location i
 
 ![AI extracts facts and drafts an opinion together for records up to 8,000 characters and in separate steps for longer records. The app assesses causality for each drug–reaction pair. The pharmacist checks the record and makes the final judgment.](docs/guides/review-flow.en.svg)
 
-You can skip the literature search during review. If you import a MedDRA file, the app also checks reactions against its standard terms.
+You can skip the literature search during review. If you import a MedDRA file, the app also checks reactions against its standard terms and shows original / Korean LLT name (code) / English LLT name tables with hospital-entry copy actions in chat and review.
 
 ## Useful links
 
