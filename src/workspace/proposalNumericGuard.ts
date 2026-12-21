@@ -3,6 +3,7 @@ import { applyStructuredProposal, isConfirmOnlyProposal } from '../domain/adrUpd
 import { isNumericTableHoldAck } from '../domain/proposalConfirmation';
 import { indexEmrLocal } from '../domain/emrIndex';
 import { verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
+import { deriveKnownDrugs } from '../domain/verification/numericEvidence';
 import { quarantineStructuredRows, quarantinedTextKinds } from '../domain/verification/numericQuarantine';
 import type { SpanLike } from '../domain/verification/types';
 
@@ -53,6 +54,10 @@ export function guardProposalNumeric(prev: AdrCase, proposal: StructuredProposal
       adrRows: candidate.adrRows as never,
       suspectRows: candidate.suspectRows as never,
       concomRows: candidate.concomRows as never,
+      knownDrugs: deriveKnownDrugs([
+        ...prev.suspectRows.map((row) => ({ drug: String(row.drug ?? '') })),
+        ...prev.concomRows.map((row) => ({ drug: String(row.drug ?? '') })),
+      ]),
     });
     const cleaned = quarantineStructuredRows(candidate, guard.violations, {
       adrRows: prev.adrRows,

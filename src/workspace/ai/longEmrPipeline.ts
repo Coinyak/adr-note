@@ -24,6 +24,7 @@ import {
 } from '../../domain/verification/crossVerify';
 import { compileRules, type CompiledRuleSet } from '../../domain/governance/ruleCompiler';
 import { verifyNumericFormulationGuard } from '../../domain/verification/numericGuard';
+import { deriveKnownDrugs } from '../../domain/verification/numericEvidence';
 import {
   quarantineStructuredRows,
   quarantinedTextKinds,
@@ -392,6 +393,10 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
       spans: opinionSpans,
       opinion: candidateOpinion,
       detail: candidateDetail || undefined,
+      knownDrugs: deriveKnownDrugs([
+        ...rows.suspectRows.map((row) => ({ drug: String((row as Record<string, unknown>).drug ?? '') })),
+        ...rows.concomRows.map((row) => ({ drug: String((row as Record<string, unknown>).drug ?? '') })),
+      ]),
     });
     const v4 = verifyParity({
       adrRows: rows.adrRows as unknown as Parameters<typeof verifyParity>[0]['adrRows'],

@@ -49,6 +49,7 @@ import { collectMeddraDictionaryForRows } from './meddraVerificationSnapshot';
 import { parseReviewMeddraTermsFromReply } from '../meddraReviewExtraction';
 import { attachFallbackEvidenceSpans } from './evidenceSpanFallback';
 import { verifyNumericFormulationGuard } from '../../domain/verification/numericGuard';
+import { deriveKnownDrugs } from '../../domain/verification/numericEvidence';
 import {
   buildReviewVerificationSummary,
   type ReviewVerificationSummary,
@@ -238,6 +239,10 @@ async function verifySingleReview(
     adrRows: parsed.data.adrRows as unknown as Parameters<typeof verifyNumericFormulationGuard>[0]['adrRows'],
     suspectRows: parsed.data.suspectRows as unknown as Parameters<typeof verifyNumericFormulationGuard>[0]['suspectRows'],
     concomRows: parsed.data.concomRows as unknown as Parameters<typeof verifyNumericFormulationGuard>[0]['concomRows'],
+    knownDrugs: deriveKnownDrugs([
+      ...opts.working.suspectRows.map((row) => ({ drug: String(row.drug ?? '') })),
+      ...opts.working.concomRows.map((row) => ({ drug: String(row.drug ?? '') })),
+    ]),
   });
   const preSanitized = sanitizeNumericParsedReview(parsed, preliminaryNumeric.violations, previousRows);
   const rows: StepAExtraction = {

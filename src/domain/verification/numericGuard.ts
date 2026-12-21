@@ -31,6 +31,8 @@ export interface NumericFormulationInput {
   adrRows?: readonly RowWithSpans[];
   suspectRows?: readonly RowWithSpans[];
   concomRows?: readonly RowWithSpans[];
+  /** 후보 행에 약명이 없어도 기존 표·사례의 약물 사전을 함께 사용한다. */
+  knownDrugs?: readonly string[];
 }
 
 export interface NumericFormulationResult extends VerificationResult {
@@ -312,6 +314,7 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
     dosage.warnings.forEach((message) => warnings.push(message));
     const reportedDosageValues = new Set<string>();
     const knownDrugs = deriveKnownDrugs([
+      ...(input.knownDrugs ?? []).map((drug) => ({ drug })),
       ...(input.suspectRows ?? []).map((row) => ({ drug: String(row.drug ?? '') })),
       ...(input.concomRows ?? []).map((row) => ({ drug: String(row.drug ?? '') })),
     ]);
