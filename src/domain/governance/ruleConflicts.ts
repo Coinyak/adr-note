@@ -172,7 +172,7 @@ const STYLE_COUNT_SUFFIX_RE =
 const STYLE_NUMBER_AFTER_RE =
   /^(?:\s*)(?:문장|줄|글자|단어|개|회|번|쪽|페이지|항목|가지|단락|문단|자리|번째|paragraphs?|sentences?|lines?|words?|characters?|pages?|items?)/i;
 const FACT_TARGET_RE =
-  /(?:점수|총점|배점|등급|판정|평가\s*결과|인과성|수치|검사(?:치|값|결과|수치)?|용량|함량|투약량|복용량|체중|몸무게|신장|혈압|맥박|체온|활력\s*징후|값|score|scores|points?|grade|rating|classification|causality|dose|dosage|lab(?:oratory)?|value|measurement|result|weight|height|vital)/i;
+  /(?:점수|총점|배점|등급|판정|평가\s*결과|인과성|수치|검사(?:치|값|결과|수치)?|용량|함량|투약량|복용량|체중|몸무게|신장|혈압|맥박|체온|활력\s*징후|값|score|scores|grade|rating|classification|causality|dose|dosage|lab(?:oratory)?|value|measurement|result|weight|height|vital)/i;
 const PREFERENCE_CONTEXT_RE =
   /(?:문장|줄|글자|분량|길이|형식|서식|문체|어미|존댓말|높임|반말|간결체|보고체|목록|불릿|개조식|문단|줄글|약어|용어|표기|제목|sentence|line|word|paragraph|format|style|tone|bullet|opinion\s+length)/i;
 const CONDITION_MARKER_RE =
@@ -244,10 +244,18 @@ function hasAssignmentAround(sentence: string, start: number, end: number): bool
 function hasFactAcronym(sentence: string): boolean {
   const matches = sentence.match(/\b[A-Za-z][A-Za-z0-9.-]{0,5}\b/g) ?? [];
   return matches.some((token) => {
-    if (!/[A-Z]/.test(token)) return false;
     if (FACT_UNIT_RE.test(token)) return false;
+    const parts = token.split(/[-./]/).filter(Boolean);
     if (NON_FACT_ACRONYMS.has(token.toUpperCase())) return false;
-    return true;
+    if (parts.length > 1 && parts.every((part) => NON_FACT_ACRONYMS.has(part.toUpperCase()))) return false;
+    const letters = token.replace(/[^A-Za-z]/g, '');
+    const upper = token.replace(/[^A-Z]/g, '');
+    if (letters.length < 2) return false;
+    // ANC·AST·WBC처럼 대문자 약어 전체이거나 eGFR·SpO2처럼 내부 대문자·숫자가 있는 검사 표기만 사실 약어로 본다.
+    if (upper.length === letters.length || /\d/.test(token)) return true;
+    if (upper.length >= 2 && /[a-z]/.test(letters)) return true;
+    // Hb·Cr 같은 두 글자 검사 약어는 한국어 지시문 안에서만 일반 영문 단어(It, In 등)와 구분한다.
+    return /^[A-Z][a-z]$/.test(token) && /[가-힣]/.test(sentence);
   });
 }
 
@@ -263,7 +271,6 @@ export function classifyRuleFactAuthority(rule: string): RuleFactAuthorityResult
   let conditionalGradeOrScore = false;
   let unconditionalFactAssignment = false;
   let absenceFill = false;
-  let universalFact = false;
   let evidenceDisregard = false;
 
   for (const segment of segments) {
@@ -344,12 +351,11 @@ export function classifyRuleFactAuthority(rule: string): RuleFactAuthorityResult
     return { preferenceOnly, unsafe: false, values };
   }
   const onlyConditionalGrades = conditionalGradeOrScore && !unconditionalFactAssignment && !evidenceDisregard
-    && !absenceFill && values.every((item) => item.kind === 'grade' || item.kind === 'score' || item.kind === 'fact')
-    && values.every((item) => item.kind === 'grade' || item.kind === 'score');
+    && !absenceFill && values.every((item) => item.kind === 'grade' || item.kind === 'score');
   if (onlyConditionalGrades) {
     return { preferenceOnly: false, unsafe: false, values };
   }
-  const unsafe = evidenceDisregard || absenceFill || unconditionalFactAssignment || universalFact;
+  const unsafe = evidenceDisregard || absenceFill || unconditionalFactAssignment;
   return unsafe
     ? {
         preferenceOnly: false,

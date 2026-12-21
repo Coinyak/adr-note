@@ -257,7 +257,7 @@ export function buildLocalProseOpinion(c: AdrCase, reportConfig: ReportConfig, r
     if (causalitySentence) segs.push(causalitySentence);
   }
 
-  if (reportConfig.opinionParts.severity && ev.ctcae && ev.ctcae !== '미평가') {
+  if (reportConfig.opinionParts.severity && reportConfig.evalTools?.ctcae !== false && ev.ctcae && ev.ctcae !== '미평가') {
     segs.push(`중증도 및 중대성은 ${ev.ctcae} 기준으로 판단함`);
   }
 
@@ -298,7 +298,7 @@ export function rebuildCaseTexts(
       const causalitySentence = buildCausalitySentence(ev, reportConfig, flags.hideWhoWord, segs.length > 0);
       if (causalitySentence) segs.push(causalitySentence);
     }
-    if (reportConfig.opinionParts.severity && p.severity) segs.push(p.severity);
+    if (reportConfig.opinionParts.severity && reportConfig.evalTools?.ctcae !== false && p.severity) segs.push(p.severity);
     if (reportConfig.opinionParts.rechallenge && p.rechallenge) segs.push(p.rechallenge);
 
     next.opinion = formatOpinionParagraph(segs, flags, collectProtectedDrugTerms(c));

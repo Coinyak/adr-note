@@ -4,7 +4,7 @@ import ts from 'typescript';
 
 const wikiPath = 'docs/development-wiki/workspace.md';
 
-const tsxTests = new Set(['caseWorkspacePersistence', 'editQuestionsCard', 'questionSourceLinks', 'settingsModal', 'workspace.selectionContext', 'appUpdate', 'appUpdateGate', 'chatMarkdown', 'workspace.mascotLog', 'workspace.chatRegressions', 'workspace.writingDock', 'kaersAndAdrMeddra', 'meddraLltTable', 'meddraReviewPanel']);
+const tsxTests = new Set(['caseWorkspacePersistence', 'editQuestionsCard', 'questionSourceLinks', 'settingsModal', 'workspace.selectionContext', 'appUpdate', 'appUpdateGate', 'chatMarkdown', 'workspace.mascotLog', 'workspace.chatRegressions', 'workspace.writingDock', 'kaersAndAdrMeddra', 'meddraLltTable', 'meddraReviewPanel', 'userRuleGovernance', 'userRuleSettingsIsolation']);
 const workspaceTests = {
   'workspace.persistence': 'src/__tests__/workspace.persistence.test.tsx',
   'workspace.writing': 'src/__tests__/workspace.writing.test.tsx',
@@ -28,7 +28,7 @@ export const areas = Object.fromEntries(Object.entries({
   review: ['평가 방식과 근거', ['workspace.review', 'evalChecklist', 'pairEval', 'caseCausality', 'workflowBoundaries', 'clinicalRowGuardrails', 'clinicalInvariants', 'evalHarness', 'workspace.mascotLog', 'meddraReviewTerms', 'meddraReviewPanel', 'meddraReviewWorkflow', 'meddraLltTable', 'meddraConfirmationRegression']],
   chat: ['채팅 입력', ['workspace.chat', 'workspace.chatRegressions', 'chatActions', 'chatPrompt', 'workflowBoundaries', 'useAiWorkflow', 'useAiWorkflow.regressions', 'chatResult', 'medicalSources', 'meddraLookup', 'meddraChatBoundary', 'meddraChatSources', 'meddraTable', 'meddraContextLookup', 'meddraChatFlow', 'meddraLltTable', 'meddraConfirmationRegression', 'chatMarkdown', 'workspace.selectionContext', 'workspace.mascotLog']],
   privacy: ['오프라인 PHI 비식별화 · 전송 전 확인', ['phiMask', 'workspace.chat', 'usePhiGate', 'phiGate', 'phiGateIntegration', 'llmFallback']],
-  settings: ['간편 설정', ['reportConfig', 'workspace.chat', 'useAppSettings', 'useOpinionStyleRules', 'settingsModal', 'appUpdate', 'appUpdateGate']],
+  settings: ['간편 설정', ['reportConfig', 'workspace.chat', 'useAppSettings', 'useOpinionStyleRules', 'settingsModal', 'appUpdate', 'appUpdateGate', 'userRuleGovernance', 'userRuleFactGuardReview', 'userRuleSettingsIsolation']],
   persistence: ['저장과 업데이트', ['workspace.persistence', 'reportConfig', 'persistence', 'caseWorkspacePersistence', 'caseSearch']],
 
   clinical: ['평가 방식과 근거', ['evalChecklist', 'pairEval', 'caseCausality', 'ruleEngine', 'clinicalRowGuardrails', 'clinicalInvariants', 'evalHarness', 'kaersAndAdrMeddra']],

@@ -147,6 +147,18 @@ export interface AppliedRuleCompliance extends AppliedRuleStatus {
 
 const POLITE_ENDING_RE = /(?:습니다|보입니다|판단됩니다|권고합니다|합니다|입니다|됩니다|아닙니다|드립니다|해요|예요|이에요)[.!?。]?\s*$/;
 const CONCISE_ENDING_RE = /(?:한다|된다|이다|있다|없다|함|임|됨|음|기재|판단함|평가함)[.!?。]?\s*$/;
+const TRAILING_NOTE_RE = /\s*(?:\([^()]*\)|\[[^\[\]]*\]|（[^（）]*）)\s*[.!?。]?\s*$/;
+
+/** 문장 끝에 붙은 (근거: S1)·[S0001] 같은 참고·출처 표기를 떼고 어미를 판정한다. */
+function stripTrailingNotes(text: string): string {
+  let out = text.trim();
+  while (TRAILING_NOTE_RE.test(out)) {
+    const next = out.replace(TRAILING_NOTE_RE, '').trim();
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
 
 function judgeRuleCompliance(
   ruleText: string,
@@ -167,8 +179,9 @@ function judgeRuleCompliance(
   const results: Array<{ status: RuleComplianceStatus; reason: string }> = [];
 
   if (slots.toneEnding) {
-    const polite = POLITE_ENDING_RE.test(text);
-    const concise = CONCISE_ENDING_RE.test(text) && !polite;
+    const endingText = stripTrailingNotes(text);
+    const polite = POLITE_ENDING_RE.test(endingText);
+    const concise = CONCISE_ENDING_RE.test(endingText) && !polite;
     if (slots.toneEnding === 'polite') {
       results.push(polite
         ? { status: 'compliant', reason: '존댓말 어미로 끝납니다.' }
@@ -210,7 +223,7 @@ function judgeRuleCompliance(
       } else {
         results.push({ status: 'compliant', reason: `분량 범위 안입니다(현재 ${actual}).` });
       }
-    } else {
+    } else if (!slots.toneEnding && !slots.languageStyle) {
       results.push({ status: 'unverifiable', reason: '분량 단위를 자동으로 판정할 수 없습니다.' });
     }
   }
@@ -229,12 +242,18 @@ function judgeRuleCompliance(
         reportConfig.evalTools?.naranjo ? 'Naranjo' : '',
         reportConfig.evalTools?.ctcae ? 'CTCAE' : '',
       ].filter(Boolean);
-      const missing = enabled.filter((label) => !new RegExp(label, 'i').test(text));
-      results.push(mentioned && missing.length === 0
-        ? { status: 'compliant', reason: '선택한 평가 도구 이름이 표시되었습니다.' }
-        : mentioned
-          ? { status: 'unverifiable', reason: `일부 평가 도구 이름(${missing.join(', ')})이 검토의견에 보이지 않습니다.` }
-          : { status: 'violated', reason: '평가 도구 이름이 검토의견에 표시되지 않았습니다.' });
+      if (enabled.length === 0) {
+        results.push(mentioned
+          ? { status: 'violated', reason: '평가 도구가 모두 해제되어 검토의견에 도구명을 표시하지 않아야 합니다.' }
+          : { status: 'compliant', reason: '평가 도구가 모두 해제되어 도구명 표기가 필요하지 않습니다.' });
+      } else {
+        const missing = enabled.filter((label) => !new RegExp(label, 'i').test(text));
+        results.push(mentioned && missing.length === 0
+          ? { status: 'compliant', reason: '선택한 평가 도구 이름이 표시되었습니다.' }
+          : mentioned
+            ? { status: 'unverifiable', reason: `일부 평가 도구 이름(${missing.join(', ')})이 검토의견에 보이지 않습니다.` }
+            : { status: 'violated', reason: '평가 도구 이름이 검토의견에 표시되지 않았습니다.' });
+      }
     }
   }
   if (slots.languageStyle) {

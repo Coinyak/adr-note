@@ -19,22 +19,98 @@ function normalizeNumber(raw: string): string {
 }
 
 function normalizeMeasureUnit(raw: string): string {
-  const unit = String(raw || '').toLowerCase().replace(/[µμ]/g, 'u');
+  const unit = String(raw || '').toLowerCase().replace(/[µμ]/g, 'u').replace(/³/g, '3');
   if (unit === 'ug') return 'mcg';
+  if (unit === 'mm3') return 'ul';
+  if (unit === 'iu/l') return 'u/l';
   if (unit === '°c' || unit === '℃') return '°c';
   return unit;
 }
 
+function normalizeAnalyteFactValue(raw: string): string {
+  const value = String(raw || '').toLowerCase().replace(/[µμ]/g, 'u').replace(/³/g, '3');
+  const match = value.match(/^(?:<=|>=|≤|≥|<|>)?\s*([\d,]+(?:\.\d+)?)(?:\/(.+))?$/);
+  if (!match) return value;
+  const number = normalizeNumber(match[1]);
+  const unit = match[2] ? normalizeMeasureUnit(match[2]) : '';
+  return unit ? `${number}/${unit}` : number;
+}
+
+function maskDigitsInMatch(value: string): string {
+  return value.replace(/\d[\d,]*(?:\.\d+)?/g, (digits) => ' '.repeat(digits.length));
+}
+
+/**
+ * 비교 기준치·정상상한(ULN)·참고범위처럼 환자 관측값이 아닌 참고 수치만 지운다.
+ * 비교기호만 있다는 이유로 환자 관측값까지 지우지 않도록 기준치 문맥을 함께 확인한다.
+ */
+function maskReferenceFacts(text: string): string {
+  let masked = text;
+  const units = MEASURE_UNIT_PATTERN;
+  const integerPattern = '(?:\\d{1,3}(?:,\\d{3})+|\\d+)';
+  const numeric = `${integerPattern}(?:\\.\\d+)?`;
+  const dosePattern = `${numeric}(?:\\s*\\/?\\s*(?:${units}))?`;
+  const referenceContextRe = /(?:CTCAE|Grade|등급|기준|정상|참고|ULN|상한|cutoff|threshold|criteria|이면|하면|경우|해당|분류|이하|미만|이상|초과)/i;
+  masked = masked.replace(
+    new RegExp(`(?:<=|>=|≤|≥|<|>)\\s*${dosePattern}`, 'gi'),
+    (match, offset: number, whole: string) => {
+      const before = whole.slice(Math.max(0, offset - 30), offset);
+      const after = whole.slice(offset + match.length, offset + match.length + 30);
+      return referenceContextRe.test(`${before} ${match} ${after}`) ? maskDigitsInMatch(match) : match;
+    },
+  );
+  masked = masked.replace(
+    new RegExp(`${dosePattern}\\s*(?:이하|미만|이상|초과|or\\s+(?:less|more|greater|lower|higher|below|above))`, 'gi'),
+    maskDigitsInMatch,
+  );
+  const referenceKeyword = '(?:ULN|정상\\s*상한|정상\\s*범위|정상\\s*치|참고\\s*(?:범위|치|값)|기준\\s*(?:치|값)|cutoff|threshold)';
+  const numberRange = `${numeric}(?:\\s*[-~]\\s*${numeric})?`;
+  masked = masked.replace(
+    new RegExp(`${referenceKeyword}\\s*(?:의|은|는|이|가|:|：|=|대비|대한)?\\s*${numberRange}(?:\\s*(?:배|%))?`, 'gi'),
+    maskDigitsInMatch,
+  );
+  masked = masked.replace(
+    new RegExp(`${numberRange}\\s*(?:배|%)\\s*${referenceKeyword}`, 'gi'),
+    maskDigitsInMatch,
+  );
+  return masked;
+}
+
+const DOSE_UNIT_SOURCE = 'mg|mcg|ug|µg|μg|g|ml|l|iu|units?';
+
+/** 원문에 기록된 용량과 1일 투여 횟수에서 계산 가능한 총용량 키를 근거 집합에 추가한다. */
+function addDailyTotalGrounding(corpus: string, grounded: Set<string>): void {
+  const masked = maskReferenceFacts(corpus);
+  const numeric = '(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?';
+  const doseRe = new RegExp(`(${numeric})\\s*(${DOSE_UNIT_SOURCE})(?![A-Za-z/])`, 'gi');
+  for (const match of masked.matchAll(doseRe)) {
+    const amount = Number(normalizeNumber(match[1]));
+    if (!Number.isFinite(amount)) continue;
+    const index = match.index ?? 0;
+    const window = masked.slice(Math.max(0, index - 40), Math.min(masked.length, index + match[0].length + 40));
+    const counts = Array.from(window.matchAll(/(\d+)\s*(?:회|번|times?)(?![A-Za-z])/gi))
+      .map((item) => Number(item[1]))
+      .filter((count) => Number.isFinite(count) && count > 1 && count <= 10);
+    const unit = normalizeMeasureUnit(match[2]);
+    for (const count of new Set(counts)) {
+      const total = Number((amount * count).toFixed(4));
+      grounded.add(`dose:${normalizeDosageToken(`${total}${match[2]}`)}`);
+      grounded.add(`measure:${normalizeNumber(String(total))}:${unit}`);
+    }
+  }
+}
+
 /** 문자열에 담긴 구조화 수치 사실(분석물 값·용량·단위 수치)을 정규 키로 추출한다. */
-export function numericFactKeys(text: string): string[] {
+export function numericFactKeys(text: string, opts?: { raw?: boolean }): string[] {
+  const source = opts?.raw ? text : maskReferenceFacts(text);
   const keys = new Set<string>();
-  for (const token of extractDosageTokens(text)) {
+  for (const token of extractDosageTokens(source)) {
     if (token) keys.add(`dose:${normalizeDosageToken(token)}`);
   }
-  for (const [analyte, values] of extractAnalytePairs(text)) {
-    for (const value of values) keys.add(`analyte:${analyte}:${normalizeNumber(value)}`);
+  for (const [analyte, values] of extractAnalytePairs(source)) {
+    for (const value of values) keys.add(`analyte:${analyte}:${normalizeAnalyteFactValue(value)}`);
   }
-  for (const match of text.matchAll(MEASURE_TOKEN_RE)) {
+  for (const match of source.matchAll(MEASURE_TOKEN_RE)) {
     const number = normalizeNumber(match[1]);
     const unit = normalizeMeasureUnit(match[2]);
     if (number && unit) keys.add(`measure:${number}:${unit}`);
@@ -65,8 +141,8 @@ function corpusOf(working: AdrCase): string {
   return parts.filter((value) => typeof value === 'string' && value.trim()).join('\n');
 }
 
-function ungroundedFacts(text: string, grounded: Set<string>): string[] {
-  return numericFactKeys(text).filter((key) => !grounded.has(key));
+function ungroundedFacts(text: string, grounded: Set<string>, opts?: { raw?: boolean }): string[] {
+  return numericFactKeys(text, opts).filter((key) => !grounded.has(key));
 }
 
 export interface RuleOutputFactGuardResult {
@@ -84,7 +160,6 @@ export function hasBlockedFactRule(reportConfig?: ReportConfig, extraRules: read
     ...(reportConfig?.customRules ?? []).filter((rule) => rule.enabled).map((rule) => rule.text),
     reportConfig?.activeEvaluationCriteria ?? '',
     ...(reportConfig?.activeEvaluationStyleRules ?? []),
-    ...(reportConfig?.evaluationProfiles ?? []).flatMap((profile) => [profile.criteria ?? '', ...(profile.styleRules ?? [])]),
   ].filter((text) => typeof text === 'string' && text.trim());
   return rules.some((text) => getTier1SafetyReason(text) !== null);
 }
@@ -96,6 +171,16 @@ export function guardReviewOutputFacts(
 ): RuleOutputFactGuardResult {
   const corpus = corpusOf(working);
   const grounded = new Set(numericFactKeys(corpus));
+  for (const field of working.meta) {
+    const numbers = field.v.match(/\d+(?:\.\d+)?/g) ?? [];
+    if (/체중|몸무게|weight/i.test(field.k)) {
+      for (const number of numbers) grounded.add(`measure:${normalizeNumber(number)}:kg`);
+    }
+    if (/신장|키|height/i.test(field.k)) {
+      for (const number of numbers) grounded.add(`measure:${normalizeNumber(number)}:cm`);
+    }
+  }
+  addDailyTotalGrounding(corpus, grounded);
   const warnings: string[] = [];
   const next: ParsedAdrUpdate = { ...data };
 
@@ -115,10 +200,12 @@ export function guardReviewOutputFacts(
       const held: Record<string, unknown> = { ...row };
       for (const [field, value] of Object.entries(row)) {
         if (SKIP_ROW_FIELDS.has(field) || typeof value !== 'string' || !value.trim()) continue;
-        const missing = ungroundedFacts(value, grounded);
-        if (missing.length === 0) continue;
         const prev = previousRow?.[field];
-        held[field] = typeof prev === 'string' && !ungroundedFacts(prev, grounded).length ? prev : '';
+        // 이미 있던 같은 필드 값은 변경이 아니므로 유지한다.
+        if (typeof prev === 'string' && prev.trim() === value.trim()) continue;
+        const missing = ungroundedFacts(value, grounded, { raw: true });
+        if (missing.length === 0) continue;
+        held[field] = typeof prev === 'string' && !ungroundedFacts(prev, grounded, { raw: true }).length ? prev : '';
         changed = true;
         warnings.push(`${label} ${rowKey || `#${index + 1}`}.${field}에 원문 근거가 없는 수치가 있어 반영하지 않았습니다.`);
       }
@@ -172,10 +259,13 @@ export function guardReviewOutputFacts(
     for (const field of ['weight', 'height'] as const) {
       const value = patient[field];
       if (typeof value !== 'string' || !value.trim()) continue;
-      const keys = numericFactKeys(value);
+      const keys = numericFactKeys(value, { raw: true });
       const rawNumber = value.match(/\d+(?:\.\d+)?/)?.[0];
-      const numberGrounded = rawNumber ? grounded.size >= 0 && Array.from(grounded).some((key) => key.split(':').includes(rawNumber)) : true;
-      if (keys.length === 0 ? !numberGrounded : keys.some((key) => !grounded.has(key))) {
+      const expectedUnit = field === 'weight' ? 'kg' : 'cm';
+      const ungrounded = keys.length === 0
+        ? Boolean(rawNumber) && !grounded.has(`measure:${normalizeNumber(rawNumber!)}:${expectedUnit}`)
+        : keys.some((key) => !grounded.has(key));
+      if (ungrounded) {
         delete patient[field];
         changed = true;
         warnings.push(`환자 ${field === 'weight' ? '체중' : '신장'}에 원문 근거가 없는 수치가 있어 반영하지 않았습니다.`);

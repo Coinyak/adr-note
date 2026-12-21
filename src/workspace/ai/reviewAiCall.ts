@@ -47,7 +47,6 @@ import { repullEmrSpans } from './emrRepull';
 import { collectMeddraDictionaryForRows } from './meddraVerificationSnapshot';
 import { parseReviewMeddraTermsFromReply } from '../meddraReviewExtraction';
 import { attachFallbackEvidenceSpans } from './evidenceSpanFallback';
-import { guardReviewOutputFacts, hasBlockedFactRule } from './ruleOutputFactGuard';
 import {
   buildReviewVerificationSummary,
   type ReviewVerificationSummary,
@@ -261,12 +260,7 @@ async function verifySingleReview(
       adrRows: rows.adrRows, spans: doc?.spans, annotations: doc?.annotations, curation: doc?.curation, fallbackText: rawText }),
   });
   const pruned = pruneV1BlockedRows(parsed, verification.violations);
-  const factGuarded = guardReviewOutputFacts(opts.working, pruned.data, {
-    stripScoreSummaries: hasBlockedFactRule(opts.reportConfig, opts.caseRules),
-  });
-  const sanitized = factGuarded.warnings.length
-    ? { ...pruned, data: factGuarded.data, warnings: [...(pruned.warnings ?? []), ...factGuarded.warnings] }
-    : pruned;
+  const sanitized = pruned;
   const repullHits = await collectRepullHits(opts, doc, rawText, rows);
   const summary = buildReviewVerificationSummary({
     caseId: opts.working.id,
@@ -479,13 +473,6 @@ async function decomposedReviewCall(
   if (offline || output.error || !lastOk) return null;
   const parsed = buildParsedReview(output);
   if (!parsed) return null;
-  const factGuarded = guardReviewOutputFacts(opts.working, parsed.data, {
-    stripScoreSummaries: hasBlockedFactRule(opts.reportConfig, opts.caseRules),
-  });
-  if (factGuarded.warnings.length) {
-    parsed.data = factGuarded.data;
-    parsed.warnings = [...(parsed.warnings ?? []), ...factGuarded.warnings];
-  }
   const v2 = output.verification.find((item) => item.code === 'V2') as
     | (VerificationResult & { questions?: EditQuestionItem[] })
     | undefined;
