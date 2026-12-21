@@ -1,14 +1,16 @@
 import {
-  buildDoseGrounding,
   comparatorAround,
   extractAnalyteEntries,
-  extractDoseFacts,
   isReferenceNumericContext,
   normalizeNumberToken,
-  validateDoseText,
-  type DoseGrounding,
   type EvidenceComparator,
 } from './numericEvidence';
+import {
+  buildDoseGrounding,
+  extractDoseFacts,
+  validateDoseText,
+  type DoseGrounding,
+} from './numericDosing';
 
 export { deriveKnownDrugs, drugKeyForRow, normalizeNumberToken } from './numericEvidence';
 
