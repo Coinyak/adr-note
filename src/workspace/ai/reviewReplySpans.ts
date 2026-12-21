@@ -4,9 +4,23 @@ import { drugNameMatches, normalizePairPart, strengthsCompatible, stripParenthet
 import type { LongEmrPipelineOutput } from './longEmrPipeline';
 import { dropV1BlockedRows, extractJsonFromReply, type StepCAiPair } from './longEmrPipelineSupport';
 import type { VerificationViolation } from '../../domain/verification/types';
-import { quarantineStructuredRows, quarantinedTextKinds } from '../../domain/verification/numericQuarantine';
+import {
+  NUMERIC_ROW_COLLECTION_BY_KIND,
+  quarantineStructuredRows,
+  quarantinedTextKinds,
+  type NumericHoldInfo,
+  type NumericHoldRow,
+  type NumericRowKind,
+} from '../../domain/verification/numericQuarantine';
 
 export type ParsedReview = Extract<ReturnType<typeof parseAdrUpdateResponse>, { ok: true }>;
+export type { NumericHoldInfo, NumericHoldRow } from '../../domain/verification/numericQuarantine';
+
+export type ParsedReviewWithNumericHold = ParsedReview & { numericHold?: NumericHoldInfo };
+
+export function numericHoldOf(parsed: ParsedReview): NumericHoldInfo | undefined {
+  return (parsed as ParsedReviewWithNumericHold).numericHold;
+}
 
 interface ReviewPair {
   term: string;
@@ -168,6 +182,9 @@ export function buildParsedReview(output: LongEmrPipelineOutput): ParsedReview |
   attachEvidenceSpans(parsed.data.adrRows, rows.adrRows);
   attachEvidenceSpans(parsed.data.suspectRows, rows.suspectRows);
   attachEvidenceSpans(parsed.data.concomRows, rows.concomRows);
+  if (output.numericHold) {
+    (parsed as ParsedReviewWithNumericHold).numericHold = output.numericHold;
+  }
   return parsed;
 }
 
@@ -259,9 +276,10 @@ export function sanitizeNumericParsedReview(
   parsed: ParsedReview,
   violations: readonly VerificationViolation[],
   previous?: { adrRows?: readonly unknown[]; suspectRows?: readonly unknown[]; concomRows?: readonly unknown[] },
-): ParsedReview {
+): ParsedReviewWithNumericHold {
   const data = parsed.data;
-  const quarantined = quarantineStructuredRows(
+  const priorHold = numericHoldOf(parsed);
+  const cleaned = quarantineStructuredRows(
     {
       adrRows: data.adrRows ?? [],
       suspectRows: data.suspectRows ?? [],
@@ -269,7 +287,8 @@ export function sanitizeNumericParsedReview(
     },
     violations,
     previous,
-  ).rows;
+  );
+  const quarantined = cleaned.rows;
   const textKinds = quarantinedTextKinds(violations);
   const nextData: typeof data = {
     ...data,
@@ -277,10 +296,51 @@ export function sanitizeNumericParsedReview(
     ...(data.suspectRows ? { suspectRows: quarantined.suspectRows } : {}),
     ...(data.concomRows ? { concomRows: quarantined.concomRows } : {}),
   };
+  const heldOpinion = textKinds.has('opinion') && typeof data.opinion === 'string' ? data.opinion : undefined;
+  const heldDetail = textKinds.has('detail')
+    ? (typeof data.detail === 'string' && data.detail ? data.detail : data.revisedDetail)
+    : undefined;
   if (textKinds.has('opinion')) delete nextData.opinion;
   if (textKinds.has('detail')) {
     delete nextData.detail;
     delete nextData.revisedDetail;
   }
-  return { ...parsed, data: nextData };
+  const newRows: NumericHoldRow[] = cleaned.quarantined.map((record) => ({
+    rowKind: record.rowKind,
+    rowKey: record.rowKey,
+    field: record.field,
+    reason: record.reason ?? 'numeric',
+    message: record.message ?? '',
+  }));
+  const rows = [...(priorHold?.rows ?? []), ...newRows].filter((row, index, list) =>
+    list.findIndex((candidate) =>
+      candidate.rowKind === row.rowKind
+      && candidate.rowKey === row.rowKey
+      && candidate.field === row.field
+      && candidate.reason === row.reason) === index);
+  const opinion = heldOpinion ?? priorHold?.opinion;
+  const detail = heldDetail ?? priorHold?.detail;
+  const sanitized = {
+    ...(priorHold?.sanitized ?? {}),
+    ...(data.adrRows ? { adrRows: quarantined.adrRows as unknown[] } : {}),
+    ...(data.suspectRows ? { suspectRows: quarantined.suspectRows as unknown[] } : {}),
+    ...(data.concomRows ? { concomRows: quarantined.concomRows as unknown[] } : {}),
+  };
+  const hasHold = rows.length > 0 || Boolean(opinion) || Boolean(detail);
+  if (!hasHold) return { ...parsed, data: nextData };
+  return {
+    ...parsed,
+    data: nextData,
+    numericHold: {
+      rows,
+      ...(opinion ? { opinion } : {}),
+      ...(detail ? { detail } : {}),
+      sanitized,
+    },
+  };
+}
+
+/** 보류된 행 필드의 확인 제안 payload가 참조하는 컬렉션 이름. */
+export function numericHoldCollection(kind: NumericRowKind): 'adrRows' | 'suspectRows' | 'concomRows' {
+  return NUMERIC_ROW_COLLECTION_BY_KIND[kind];
 }

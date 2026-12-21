@@ -14,8 +14,17 @@ export interface RecoveryCue {
 
 export interface SingleDosageMatch {
   token: string;
+  raw: string;
   index: number;
   end: number;
+}
+
+export interface CompoundPairingMismatch {
+  drugKey: string;
+  drugLabel: string;
+  expected: string;
+  actual: string;
+  items: CompoundStrengthMatch[];
 }
 
 export interface DuplicateDosageMatch {
@@ -34,6 +43,10 @@ export function compoundStrengthMatches(
   a: CompoundStrengthMatch,
   b: CompoundStrengthMatch,
 ): boolean;
+export function findCompoundPairingMismatches(
+  sourceText: string,
+  outputText: string,
+): CompoundPairingMismatch[];
 export function findCompoundPairingViolations(sourceText: string, outputText: string): string[];
 export function maskCompoundStrengths(text: string): string;
 export function findSingleDosages(text: string): SingleDosageMatch[];

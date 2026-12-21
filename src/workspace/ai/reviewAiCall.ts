@@ -228,9 +228,12 @@ async function verifySingleReview(
     concomRows: opts.working.concomRows,
   };
   // 파생 계산과 규칙 평가 전에 V3로 확인된 필드만 먼저 보류한다.
+  // 적용 전 AI 후보(표·검토의견·상세내용/정리본)를 모두 기존 원문과 대조한다.
   const preliminaryNumeric = verifyNumericFormulationGuard({
     rawText,
     spans: doc?.spans,
+    opinion: parsed.data.opinion,
+    detail: parsed.data.detail || parsed.data.revisedDetail || undefined,
     adrRows: parsed.data.adrRows as unknown as Parameters<typeof verifyNumericFormulationGuard>[0]['adrRows'],
     suspectRows: parsed.data.suspectRows as unknown as Parameters<typeof verifyNumericFormulationGuard>[0]['suspectRows'],
     concomRows: parsed.data.concomRows as unknown as Parameters<typeof verifyNumericFormulationGuard>[0]['concomRows'],

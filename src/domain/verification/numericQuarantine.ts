@@ -1,4 +1,5 @@
 import type { VerificationViolation } from './types';
+import { fieldContainsNumericViolation } from './numericGuard';
 
 export type NumericRowKind = 'adr' | 'suspect' | 'concom';
 
@@ -10,6 +11,7 @@ export interface NumericQuarantineEntry {
   value: string;
   reason: string;
   message: string;
+  details: Record<string, unknown>;
 }
 
 export interface NumericQuarantineRecord {
@@ -19,6 +21,28 @@ export interface NumericQuarantineRecord {
   field: string;
   removedValue: string;
   restoredFromPrevious: boolean;
+  reason?: string;
+  message?: string;
+}
+
+export interface NumericHoldRow {
+  rowKind: NumericRowKind;
+  rowKey: string;
+  field: string;
+  reason: string;
+  message: string;
+}
+
+/** V3 보류로 필드·텍스트가 비워졌을 때 사용자가 개별 확인·거절할 수 있도록 남기는 구조화 정보. */
+export interface NumericHoldInfo {
+  rows: NumericHoldRow[];
+  opinion?: string;
+  detail?: string;
+  sanitized: {
+    adrRows?: unknown[];
+    suspectRows?: unknown[];
+    concomRows?: unknown[];
+  };
 }
 
 type RowRecord = Record<string, unknown>;
@@ -55,7 +79,8 @@ export function extractNumericQuarantines(violations: readonly VerificationViola
     const rowIndex = typeof details.rowIndex === 'number' ? details.rowIndex : undefined;
     const rowKey = typeof details.rowKey === 'string' ? details.rowKey : undefined;
     const value = String(details.value ?? details.date ?? '');
-    const key = `${kind}|${rowIndex ?? ''}|${rowKey ?? ''}|${field}|${value}|${violation.message}`;
+    // 같은 대상·필드·정규화 값·사유의 위반은 메시지 문구와 무관하게 한 번만 보류한다.
+    const key = `${kind}|${rowIndex ?? ''}|${rowKey ?? ''}|${field}|${value}|${String(details.reason ?? 'numeric')}`;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push({
@@ -66,6 +91,7 @@ export function extractNumericQuarantines(violations: readonly VerificationViola
       value,
       reason: String(details.reason ?? 'numeric'),
       message: violation.message,
+      details: { ...details },
     });
   }
   return out;
@@ -84,6 +110,20 @@ export function quarantinedTextKinds(violations: readonly VerificationViolation[
 
 function rowKeyOf(row: RowRecord, kind: NumericRowKind): string {
   return String(row[KEY_FIELD_BY_KIND[kind]] ?? '').trim();
+}
+
+function rowCitedSpanIds(row: RowRecord): string[] {
+  const ids: string[] = [];
+  const refs = Array.isArray(row.evidenceSpans) ? row.evidenceSpans
+    : Array.isArray(row.spanRefs) ? row.spanRefs
+      : [];
+  for (const ref of refs) {
+    const id = String((ref as RowRecord)?.spanId ?? (ref as RowRecord)?.span_id ?? '');
+    if (id) ids.push(id);
+  }
+  if (Array.isArray(row.spanIds)) ids.push(...row.spanIds.map(String));
+  if (typeof row.spanId === 'string') ids.push(row.spanId);
+  return Array.from(new Set(ids)).sort();
 }
 
 /**
@@ -111,32 +151,55 @@ export function quarantineStructuredRows<T extends RowBuckets>(
     const prevList = previous?.[collection];
     for (const entry of entries) {
       if (entry.rowKind !== kind) continue;
-      let index = entry.rowIndex;
-      if (index === undefined || index < 0 || index >= list.length
-        || (entry.rowKey && rowKeyOf(list[index], kind) !== entry.rowKey)) {
-        index = entry.rowKey
-          ? list.findIndex((row) => rowKeyOf(row, kind) === entry.rowKey)
-          : -1;
+      const matchesKey = (candidate: RowRecord) => !entry.rowKey || rowKeyOf(candidate, kind) === entry.rowKey;
+      const expectedSpans = Array.isArray(entry.details.citedSpanIds)
+        ? entry.details.citedSpanIds.map(String).sort()
+        : null;
+      const hasViolatingValue = (candidate: RowRecord) => {
+        const value = candidate[entry.field];
+        if (typeof value !== 'string' || !value.trim()) return false;
+        if (expectedSpans && expectedSpans.length > 0) {
+          const actual = rowCitedSpanIds(candidate);
+          if (actual.length !== expectedSpans.length || actual.some((id, index) => id !== expectedSpans[index])) {
+            return false;
+          }
+        }
+        return fieldContainsNumericViolation(value, entry.details);
+      };
+      // 같은 이름의 중복 행이나 행 순서가 바뀐 경우에도 위반 값이 실제로 있는 행을 고른다.
+      let index = -1;
+      if (entry.rowIndex !== undefined && entry.rowIndex >= 0 && entry.rowIndex < list.length
+        && matchesKey(list[entry.rowIndex]) && hasViolatingValue(list[entry.rowIndex])) {
+        index = entry.rowIndex;
+      } else {
+        const candidates = list
+          .map((row, candidateIndex) => (matchesKey(row) && hasViolatingValue(row) ? candidateIndex : -1))
+          .filter((candidateIndex) => candidateIndex >= 0);
+        if (candidates.length === 1) {
+          index = candidates[0];
+        } else if (entry.rowIndex !== undefined && entry.rowIndex >= 0 && entry.rowIndex < list.length
+          && matchesKey(list[entry.rowIndex])) {
+          index = entry.rowIndex;
+        } else if (candidates.length > 0) {
+          index = candidates[0];
+        }
       }
       if (index < 0 || index >= list.length) continue;
       const row = list[index];
       const currentValue = row[entry.field];
-      if (typeof currentValue !== 'string' || !currentValue.trim()) continue;
-      // 위반된 값이 실제로 이 필드에 있을 때만 건드린다. µ/μ 와 대소문자 표기 차이는 같은 값으로 본다.
-      const normalize = (value: string) => value.replace(/\s+/g, '').replace(/[µμ]/g, 'u').toLowerCase();
-      const badValue = entry.value.trim();
-      if (badValue && !normalize(currentValue).includes(normalize(badValue))) continue;
-      const previousRow = Array.isArray(prevList)
-        ? (prevList.find((item) => {
+      if (typeof currentValue !== 'string' || !hasViolatingValue(row)) continue;
+      const previousCandidates = Array.isArray(prevList)
+        ? (prevList.filter((item) => {
             const record = item as RowRecord;
             return rowKeyOf(record, kind) === rowKeyOf(row, kind);
-          }) as RowRecord | undefined)
-        : undefined;
+          }) as RowRecord[])
+        : [];
+      const previousRow = previousCandidates.find((record) => !hasViolatingValue(record)) ?? previousCandidates[0];
       const previousValue = typeof previousRow?.[entry.field] === 'string'
         ? String(previousRow[entry.field]).trim()
         : '';
       const canRestore = Boolean(previousValue)
-        && !normalize(previousValue).includes(normalize(badValue));
+        && !fieldContainsNumericViolation(previousValue, entry.details);
       row[entry.field] = canRestore ? previousValue : '';
       quarantined.push({
         rowKind: kind,
@@ -145,6 +208,8 @@ export function quarantineStructuredRows<T extends RowBuckets>(
         field: entry.field,
         removedValue: currentValue,
         restoredFromPrevious: canRestore,
+        reason: entry.reason,
+        message: entry.message,
       });
     }
     next[collection] = list;

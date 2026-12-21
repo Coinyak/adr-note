@@ -15,6 +15,8 @@ import { applyRecordedDrugActionGuardrail } from '../utils/clinicalRowGuardrails
 import { checkRecoveryContradiction, checkUnverifiedClinicalClaims } from '../utils/clinicalInvariants';
 import { deriveClinicalFacts, reconcileOpinionSeverity } from '../domain/evalChecklist';
 import { preserveProposedSymptoms } from './chatProposals';
+import { numericHoldCollection, numericHoldOf } from './ai/reviewReplySpans';
+import type { NumericRowKind } from '../domain/verification/numericQuarantine';
 import { replaceAiPairEvals } from './pairEvaluation';
 import { deriveDateGapQuestions, mergeDerivedClarifications, normalizeClarificationQuestions } from './clarification';
 import { resolveAutoDistilledDetail, sanitizeClinicalDetail } from '../utils/detailDistill';
@@ -164,6 +166,54 @@ export function applyParsedReview(args: {
       payload: { revisedDetail: detailCandidate },
       applied: false,
     });
+  }
+  // 수치·함량·날짜 보류로 필드·텍스트가 비워진 경우에도 사용자가 개별 확인·거절할 수 있게 제안을 남긴다.
+  const numericHold = numericHoldOf(args.parsed);
+  if (numericHold) {
+    const stamp = Date.now();
+    const byKind = new Map<NumericRowKind, typeof numericHold.rows>();
+    for (const row of numericHold.rows) {
+      const list = byKind.get(row.rowKind) ?? [];
+      list.push(row);
+      byKind.set(row.rowKind, list);
+    }
+    let ordinal = 0;
+    for (const [rowKind, rows] of byKind) {
+      const collection = numericHoldCollection(rowKind);
+      const tableLabel = rowKind === 'adr' ? '이상반응 표' : rowKind === 'suspect' ? '의심약 표' : '병용약 표';
+      const sanitizedRows = numericHold.sanitized[collection];
+      confirmProposals.push({
+        id: `sp_numeric_${rowKind}_${stamp}_${ordinal++}`,
+        kind: rowKind,
+        label: `수치·함량 보류 확인 (${tableLabel})`,
+        summary: rows.map((row) => `${row.rowKey}${row.rowKey && row.field ? ' · ' : ''}${row.field}`).filter(Boolean).join(' / ') || tableLabel,
+        payload: sanitizedRows !== undefined ? { [collection]: sanitizedRows } : {},
+        applied: false,
+        warning: '원문과 다른 수치·함량·날짜가 있어 해당 필드를 비우거나 기존 값으로 되돌렸습니다. 후보를 확인한 뒤 적용하거나 거절해 주세요.',
+      });
+    }
+    if (numericHold.opinion) {
+      confirmProposals.push({
+        id: `sp_numeric_opinion_${stamp}`,
+        kind: 'opinion',
+        label: '수치·날짜 보류 확인 (검토의견 제안)',
+        summary: '원문과 다른 수치·날짜가 포함된 검토의견 제안을 보류했습니다.',
+        payload: { opinion: numericHold.opinion },
+        applied: false,
+        warning: '원문과 다른 수치·날짜가 있어 검토의견 제안을 보류했습니다. 적용 전에 다시 확인해 주세요.',
+      });
+    }
+    if (numericHold.detail) {
+      confirmProposals.push({
+        id: `sp_numeric_detail_${stamp}`,
+        kind: 'detail',
+        label: '수치·날짜 보류 확인 (상세내용 제안)',
+        summary: '원문과 다른 수치·날짜가 포함된 상세내용 제안을 보류했습니다.',
+        payload: { revisedDetail: numericHold.detail },
+        applied: false,
+        warning: '원문과 다른 수치·날짜가 있어 상세내용 제안을 보류했습니다. 적용 전에 다시 확인해 주세요.',
+      });
+    }
   }
   return {
     working: review.working,

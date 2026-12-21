@@ -1,5 +1,11 @@
 import { checkDosageInvariants } from '../../utils/clinicalInvariants';
-import { findSingleDosages, normalizeDosageToken } from '../../utils/clinicalInvariantRules.mjs';
+import {
+  compoundStrengthMatches,
+  findCompoundPairingMismatches,
+  findCompoundStrengths,
+  findSingleDosages,
+  normalizeDosageToken,
+} from '../../utils/clinicalInvariantRules.mjs';
 import { rowLabel, spanIdOf, spanText } from './spanGuard';
 import type { RowWithSpans, SpanLike, VerificationResult, VerificationViolation } from './types';
 
@@ -230,8 +236,77 @@ function normalizeDate(y: string, m: string, d: string): string {
   return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
 }
 
+const ISO_DATE_RE = /\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b/g;
+const FORMULATION_RE = /\b(ER|SR|XR|CR|SEMI|JR|FORTE)\b|(서방|세미|주니어)/gi;
+
+function normalizedDatesIn(text: string): string[] {
+  return Array.from(text.matchAll(ISO_DATE_RE), (m) => normalizeDate(m[1], m[2], m[3]));
+}
+
+/** 단일 용량과 복합제 함량을 같은 정규화 토큰으로 모은다. */
 function dosageTokensOf(text: string): string[] {
-  return Array.from(new Set(findSingleDosages(text).map((item) => normalizeDosageToken(item.token)).filter(Boolean)));
+  const tokens = new Set<string>();
+  for (const compound of findCompoundStrengths(text)) {
+    const token = normalizeDosageToken(compound.raw);
+    if (token) tokens.add(token);
+  }
+  for (const single of findSingleDosages(text)) {
+    if (single.token) tokens.add(single.token);
+  }
+  return Array.from(tokens);
+}
+
+export interface NumericFieldViolationDetails {
+  reason?: unknown;
+  analyte?: unknown;
+  value?: unknown;
+  date?: unknown;
+}
+
+/**
+ * V3 위반이 가리키는 구조화된 값과 대상이 필드 문자열에 실제로 남아 있는지
+ * numericGuard와 같은 파서·정규화로 확인한다. 보류·복원·재검증에서 공용한다.
+ */
+export function fieldContainsNumericViolation(
+  fieldValue: string,
+  details: NumericFieldViolationDetails | undefined,
+): boolean {
+  const text = String(fieldValue ?? '');
+  if (!text.trim() || !details) return false;
+  const reason = String(details.reason ?? '');
+  if (reason === 'contradiction' || reason === 'missing_evidence' || (!reason && details.analyte)) {
+    const analyte = String(details.analyte ?? '');
+    const expected = String(details.value ?? '');
+    if (!analyte || !expected) return false;
+    const entries = extractAnalyteEntries(text).get(analyte) ?? [];
+    return entries.some((entry) => formatEntry(entry) === expected);
+  }
+  if (reason === 'dosage') {
+    const expected = String(details.value ?? '');
+    return Boolean(expected) && dosageTokensOf(text).includes(expected);
+  }
+  if (reason === 'formulation') {
+    const expected = String(details.value ?? '').toLowerCase();
+    if (!expected) return false;
+    return Array.from(text.matchAll(FORMULATION_RE)).some((match) => (match[0] || '').toLowerCase() === expected);
+  }
+  if (reason === 'date') {
+    const expected = String(details.date ?? '');
+    return Boolean(expected) && normalizedDatesIn(text).includes(expected);
+  }
+  if (reason === 'relative_date') {
+    const expected = String(details.value ?? '');
+    return Boolean(expected) && normalizedRelativeDates(text).includes(expected);
+  }
+  if (reason === 'dosage_pairing') {
+    const expected = String(details.value ?? '');
+    return Boolean(expected) && dosageTokensOf(text).includes(expected);
+  }
+  // 구조화된 reason이 없는 구형·수동 위반은 정규화된 값 포함 여부로 보수적으로 판정한다.
+  const bad = String(details.value ?? details.date ?? '').trim();
+  if (!bad) return false;
+  const normalize = (value: string) => value.replace(/\s+/g, '').replace(/[µμ]/g, 'u').toLowerCase();
+  return normalize(text).includes(normalize(bad));
 }
 
 /** V3. Numeric & Formulation Guard: 같은 스팬·행의 분석물 수치, 용량·함량, 인용 가능한 날짜를 차단한다. */
@@ -248,10 +323,13 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
       : [];
 
   const spanEntries = new Map<string, Map<string, AnalyteEntry[]>>();
+  const spanTexts = new Map<string, string>();
   for (const span of spanList) {
     const text = spanText(span);
     if (!text.trim()) continue;
-    spanEntries.set(spanIdOf(span) || String(spanEntries.size), extractAnalyteEntries(text));
+    const id = spanIdOf(span) || String(spanEntries.size);
+    spanEntries.set(id, extractAnalyteEntries(text));
+    spanTexts.set(id, text);
   }
   const hasStructuredRows = Boolean(input.adrRows?.length || input.suspectRows?.length || input.concomRows?.length);
   const skipJsonOutput = hasStructuredRows && Boolean(input.outputText && /^\s*\{/.test(input.outputText));
@@ -283,16 +361,21 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
       const outputEntries = extractAnalyteEntries(item.text);
       if (outputEntries.size === 0) continue;
       const cited = item.citedSpanIds.filter((id) => spanEntries.has(id));
+      const scopedToCitations = item.citedSpanIds.length > 0 && Boolean(input.spans?.length);
       for (const [analyte, entries] of outputEntries) {
         const allSpansWithAnalyte = [...spanEntries.entries()].filter(([, map]) => map.has(analyte));
         const citedWithAnalyte = allSpansWithAnalyte.filter(([spanId]) => cited.includes(spanId));
-        const usableSpans = citedWithAnalyte.length > 0 ? citedWithAnalyte : allSpansWithAnalyte;
+        // 인용 스팬을 지정한 행은 그 인용 안에 있는 값만 허용한다(다른 인용의 값으로 대체하지 않는다).
+        const usableSpans = scopedToCitations
+          ? citedWithAnalyte
+          : citedWithAnalyte.length > 0 ? citedWithAnalyte : allSpansWithAnalyte;
         for (const entry of entries) {
           const base = {
             kind: item.kind,
             ...(item.rowIndex !== undefined ? { rowIndex: item.rowIndex } : {}),
             ...(item.rowKey ? { rowKey: item.rowKey } : {}),
             ...(item.field ? { field: item.field } : {}),
+            citedSpanIds: item.citedSpanIds,
             analyte,
             value: formatEntry(entry),
           };
@@ -329,65 +412,95 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
     }
   }
 
-  // 2) 용량·함량·제형: 쉼표·공백·µg 표기는 동등하게 보고 실제 변경만 차단한다.
+  // 2) 용량·함량·제형: 인용 스팬(없으면 문서 전체)의 같은 표기만 허용하고 표기 차이는 동등하게 본다.
   const sourceCorpus = [source, ...spanList.map((span) => spanText(span))].filter(Boolean).join('\n');
   if (sourceCorpus.trim()) {
-    const sourceDosages = new Set(dosageTokensOf(sourceCorpus));
-    const dosage = checkDosageInvariants(source, sources.map((item) => item.text).join('\n'));
-    for (const message of dosage.violations) {
-      // 같은 함량 변경이 일반 문구와 약물명 문구로 두 번 보고되는 경우 한 번만 집계한다.
-      const changedStrength = message.match(/다른 함량\(([^)]+)\)/)?.[1] ?? message;
-      pushViolation(`dosage-message|${changedStrength}`, { code: 'V3', severity: 'error', message }, message);
-    }
+    const allOutputText = sources.map((item) => item.text).join('\n');
+    const dosage = checkDosageInvariants(source, allOutputText);
     dosage.warnings.forEach((message) => warnings.push(message));
-    const formulationRe = /\b(ER|SR|XR|CR|SEMI|JR|FORTE)\b|(서방|세미|주니어)/gi;
-    const sourceFormulations = new Set(Array.from(sourceCorpus.matchAll(formulationRe), (m) => (m[0] || '').toLowerCase()));
+    const sourceFormulations = new Set(Array.from(sourceCorpus.matchAll(FORMULATION_RE), (m) => (m[0] || '').toLowerCase()));
+    const reportedDosageValues = new Set<string>();
     for (const item of sources) {
-      for (const token of dosageTokensOf(item.text)) {
-        if (sourceDosages.has(token)) continue;
-        const details = {
-          kind: item.kind,
-          ...(item.rowIndex !== undefined ? { rowIndex: item.rowIndex } : {}),
-          ...(item.rowKey ? { rowKey: item.rowKey } : {}),
-          ...(item.field ? { field: item.field } : {}),
-          value: token,
-          reason: 'dosage',
-        };
+      const scoped = item.citedSpanIds.length > 0 && Boolean(input.spans?.length);
+      const allowedText = scoped
+        ? item.citedSpanIds.map((id) => spanTexts.get(id) ?? '').filter(Boolean).join('\n')
+        : sourceCorpus;
+      const allowedSingles = new Set(findSingleDosages(allowedText).map((single) => single.token));
+      const allowedCompounds = findCompoundStrengths(allowedText);
+      const fieldLabel = `${item.label}${item.field ? `.${item.field}` : ''}`;
+      const detailsBase = {
+        kind: item.kind,
+        ...(item.rowIndex !== undefined ? { rowIndex: item.rowIndex } : {}),
+        ...(item.rowKey ? { rowKey: item.rowKey } : {}),
+        ...(item.field ? { field: item.field } : {}),
+        citedSpanIds: item.citedSpanIds,
+      };
+      for (const compound of findCompoundStrengths(item.text)) {
+        if (allowedCompounds.some((allowed) => compoundStrengthMatches(allowed, compound))) continue;
+        const value = normalizeDosageToken(compound.raw);
+        if (!value) continue;
+        reportedDosageValues.add(value);
         pushViolation(
-          `dosage|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${token}`,
+          `dosage|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${value}`,
           {
             code: 'V3',
             severity: 'error',
-            message: `${item.label}${item.field ? `.${item.field}` : ''}의 용량·함량 표기('${token}')가 원문에 없거나 다릅니다.`,
+            message: `${fieldLabel}의 복합제 함량('${compound.raw}', ${value})이 원문 인용에 없거나 다릅니다.`,
             rowKey: item.rowKey ?? item.label,
-            details,
+            details: { ...detailsBase, value, reason: 'dosage' },
           },
-          token,
+          value,
+        );
+      }
+      for (const single of findSingleDosages(item.text)) {
+        if (!single.token || allowedSingles.has(single.token)) continue;
+        reportedDosageValues.add(single.token);
+        pushViolation(
+          `dosage|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${single.token}`,
+          {
+            code: 'V3',
+            severity: 'error',
+            message: `${fieldLabel}의 용량·함량 표기('${single.raw || single.token}', ${single.token})가 원문 인용에 없거나 다릅니다.`,
+            rowKey: item.rowKey ?? item.label,
+            details: { ...detailsBase, value: single.token, reason: 'dosage' },
+          },
+          single.token,
         );
       }
       if (sourceFormulations.size === 0) continue;
-      for (const match of item.text.matchAll(formulationRe)) {
+      const allowedFormulations = new Set(Array.from(allowedText.matchAll(FORMULATION_RE), (m) => (m[0] || '').toLowerCase()));
+      for (const match of item.text.matchAll(FORMULATION_RE)) {
         const token = (match[0] || '').toLowerCase();
-        if (!token || sourceFormulations.has(token)) continue;
-        if (sourceCorpus.toLowerCase().includes(token)) continue;
+        if (!token || allowedFormulations.has(token)) continue;
         pushViolation(
           `formulation|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${token}`,
           {
             code: 'V3',
             severity: 'error',
-            message: `${item.label}${item.field ? `.${item.field}` : ''}의 함량·제형 표기('${token}')가 원문에 존재하지 않습니다.`,
+            message: `${fieldLabel}의 함량·제형 표기('${token}')가 원문 인용에 존재하지 않습니다.`,
             rowKey: item.rowKey ?? item.label,
-            details: {
-              kind: item.kind,
-              ...(item.rowIndex !== undefined ? { rowIndex: item.rowIndex } : {}),
-              ...(item.field ? { field: item.field } : {}),
-              value: token,
-              reason: 'formulation',
-            },
+            details: { ...detailsBase, value: token, reason: 'formulation' },
           },
           token,
         );
       }
+    }
+    // 약물별 복합제 함량 대응이 뒤바뀐 경우는 개별 필드 위반으로 이미 잡히지 않았을 때만 보고한다.
+    for (const mismatch of findCompoundPairingMismatches(source, allOutputText)) {
+      const values = mismatch.items.map((entry) => normalizeDosageToken(entry.raw)).filter(Boolean);
+      if (values.length > 0 && values.every((value) => reportedDosageValues.has(value))) continue;
+      const value = values[0] ?? normalizeDosageToken(mismatch.actual);
+      pushViolation(
+        `dosage-pairing|${mismatch.drugKey}|${values.join(',')}`,
+        {
+          code: 'V3',
+          severity: 'error',
+          message: `원문의 ${mismatch.drugLabel} 함량(${mismatch.expected})과 다른 함량(${mismatch.actual})이 출력되었습니다.`,
+          rowKey: mismatch.drugLabel,
+          details: { kind: 'output', reason: 'dosage_pairing', value, expected: mismatch.expected },
+        },
+        value,
+      );
     }
   }
 
@@ -411,7 +524,9 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
             details: {
               kind: item.kind,
               ...(item.rowIndex !== undefined ? { rowIndex: item.rowIndex } : {}),
+              ...(item.rowKey ? { rowKey: item.rowKey } : {}),
               ...(item.field ? { field: item.field } : {}),
+              citedSpanIds: item.citedSpanIds,
               date: normalized,
               reason: 'date',
             },
@@ -431,7 +546,9 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
             details: {
               kind: item.kind,
               ...(item.rowIndex !== undefined ? { rowIndex: item.rowIndex } : {}),
+              ...(item.rowKey ? { rowKey: item.rowKey } : {}),
               ...(item.field ? { field: item.field } : {}),
+              citedSpanIds: item.citedSpanIds,
               value: relative,
               reason: 'relative_date',
             },

@@ -24,7 +24,12 @@ import {
 } from '../../domain/verification/crossVerify';
 import { compileRules, type CompiledRuleSet } from '../../domain/governance/ruleCompiler';
 import { verifyNumericFormulationGuard } from '../../domain/verification/numericGuard';
-import { quarantineStructuredRows, quarantinedTextKinds } from '../../domain/verification/numericQuarantine';
+import {
+  quarantineStructuredRows,
+  quarantinedTextKinds,
+  type NumericHoldInfo,
+  type NumericHoldRow,
+} from '../../domain/verification/numericQuarantine';
 import {
   buildChunkMapPrompt,
   buildStepAPrompt,
@@ -117,6 +122,8 @@ export interface LongEmrPipelineOutput {
   verification: VerificationResult[];
   repullContext: string;
   repullHits: EmrSpanSearchHit[];
+  /** V3 보류로 비워진 행 필드·텍스트와 사유(사용자 확인·거절용). */
+  numericHold?: NumericHoldInfo;
 }
 
 export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<LongEmrPipelineOutput> {
@@ -241,7 +248,8 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     concomRows: rows.concomRows,
   });
   // V3로 확인된 필드는 파생 계산·의견·저장에 쓰기 전에 그 필드만 보류한다.
-  rows = quarantineStructuredRows(rows, stage.violations, input.previousRows).rows;
+  const rowQuarantine = quarantineStructuredRows(rows, stage.violations, input.previousRows);
+  rows = rowQuarantine.rows;
   // 보류 후 남은 행·스팬 기준으로 V1을 다시 확인해 정상 행은 유지한다.
   const finalV1 = verifySpanConTextGuard({
     adrRows: rows.adrRows as unknown as Parameters<typeof verifySpanConTextGuard>[0]['adrRows'],
@@ -439,8 +447,29 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   }
   // 의견·상세내용에 치명 V3 수치 오류가 남으면 해당 텍스트만 보류하고 표·검증 결과는 유지한다.
   const textQuarantine = quarantinedTextKinds(opinionStage.violations);
+  const heldOpinion = textQuarantine.has('opinion') && opinion ? opinion : undefined;
+  const heldDetail = textQuarantine.has('detail') && aiDetail ? aiDetail : undefined;
   if (textQuarantine.has('opinion')) opinion = '';
   if (textQuarantine.has('detail')) aiDetail = '';
+  const holdRows: NumericHoldRow[] = rowQuarantine.quarantined.map((record) => ({
+    rowKind: record.rowKind,
+    rowKey: record.rowKey,
+    field: record.field,
+    reason: record.reason ?? 'numeric',
+    message: record.message ?? '',
+  }));
+  const numericHold: NumericHoldInfo | undefined = holdRows.length > 0 || heldOpinion || heldDetail
+    ? {
+        rows: holdRows,
+        ...(heldOpinion ? { opinion: heldOpinion } : {}),
+        ...(heldDetail ? { detail: heldDetail } : {}),
+        sanitized: {
+          adrRows: rows.adrRows,
+          suspectRows: rows.suspectRows,
+          concomRows: rows.concomRows,
+        },
+      }
+    : undefined;
   const results: VerificationResult[] = [...stage.results, ...opinionStage.results];
   const violations = [...results.flatMap((result) => result.violations), ...opinionStage.v3.violations];
   return {
@@ -468,6 +497,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     verification: results,
     repullContext,
     repullHits,
+    ...(numericHold ? { numericHold } : {}),
   };
 }
 

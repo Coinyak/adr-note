@@ -452,9 +452,11 @@ P]
         && ann.temporality !== 'scheduled_future';
     })!;
     const quote = safeSpan.rawExcerpt.trim().slice(0, 12);
+    const doseSpan = doc.spans.find((span) => span.rawExcerpt.includes('합성약 A 10mg')) ?? safeSpan;
+    const doseQuote = doseSpan.rawExcerpt.trim().slice(0, 12);
     const validRows = {
       adrRows: [{ term: '발진', startDate: '', endDate: '', outcome: '', sae: '비중대', action: '', evidenceSpans: [{ spanId: safeSpan.spanId, quote }] }],
-      suspectRows: [{ drug: '합성약 A 10mg', dose: '1', doseNote: '10mg', freq: '1', interval: '1', startDate: '', endDate: '', indication: '', action: '투여중지', rechallenge: '모름', evidenceSpans: [{ spanId: safeSpan.spanId, quote }] }],
+      suspectRows: [{ drug: '합성약 A 10mg', dose: '1', doseNote: '10mg', freq: '1', interval: '1', startDate: '', endDate: '', indication: '', action: '투여중지', rechallenge: '모름', evidenceSpans: [{ spanId: doseSpan.spanId, quote: doseQuote }] }],
       concomRows: [],
       clinicalReasoning: { onset: '원문 스팬 기준', limitations: '발현일 미상' },
       questions: [],

@@ -182,11 +182,11 @@ function groupCompoundsByDrug(text) {
   return groups;
 }
 
-/** 약물별로 원문과 출력의 복합제 함량 대응이 바뀌었는지 찾는다. */
-export function findCompoundPairingViolations(sourceText, outputText) {
+/** 약물별로 원문과 출력의 복합제 함량 대응이 바뀐 항목을 구조화해 찾는다. */
+export function findCompoundPairingMismatches(sourceText, outputText) {
   const sourceGroups = groupCompoundsByDrug(String(sourceText || ''));
   const outputGroups = groupCompoundsByDrug(String(outputText || ''));
-  const violations = [];
+  const mismatches = [];
   for (const [drug, sourceGroup] of sourceGroups) {
     const outputGroup = outputGroups.get(drug);
     if (!outputGroup || outputGroup.items.length === 0) continue;
@@ -194,13 +194,22 @@ export function findCompoundPairingViolations(sourceText, outputText) {
       (out) => !sourceGroup.items.some((src) => compoundStrengthMatches(src, out)),
     );
     if (mismatched.length === 0) continue;
-    const expected = sourceGroup.items.map((item) => item.raw).join(', ');
-    const actual = mismatched.map((item) => item.raw).join(', ');
-    violations.push(
-      `원문의 ${sourceGroup.label} 함량(${expected})과 다른 함량(${actual})이 출력되었습니다.`,
-    );
+    mismatches.push({
+      drugKey: drug,
+      drugLabel: sourceGroup.label,
+      expected: sourceGroup.items.map((item) => item.raw).join(', '),
+      actual: mismatched.map((item) => item.raw).join(', '),
+      items: mismatched,
+    });
   }
-  return violations;
+  return mismatches;
+}
+
+/** 약물별로 원문과 출력의 복합제 함량 대응이 바뀌었는지 찾는다. */
+export function findCompoundPairingViolations(sourceText, outputText) {
+  return findCompoundPairingMismatches(sourceText, outputText).map(
+    (mismatch) => `원문의 ${mismatch.drugLabel} 함량(${mismatch.expected})과 다른 함량(${mismatch.actual})이 출력되었습니다.`,
+  );
 }
 
 export function maskCompoundStrengths(text) {
@@ -218,6 +227,7 @@ export function findSingleDosages(text) {
   const masked = maskCompoundStrengths(text);
   return Array.from(masked.matchAll(SINGLE_DOSAGE_RE)).map((match) => ({
     token: normalizeDosageToken(match[0]),
+    raw: match[0].trim(),
     index: match.index ?? 0,
     end: (match.index ?? 0) + match[0].length,
   }));
