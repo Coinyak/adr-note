@@ -38,7 +38,7 @@ function caseWith(rawEmr: string, combo: TableCombo, drug = '합성약 A'): AdrC
   };
 }
 
-async function runPath(working: AdrCase, replyData: Record<string, unknown>, combo: TableCombo) {
+async function runPath(working: AdrCase, replyData: Record<string, unknown>) {
   const reply = '```adr-update\n' + JSON.stringify(replyData) + '\n```';
   const parsed = parseAdrUpdateResponse(reply);
   expect(parsed.ok).toBe(true);
@@ -92,7 +92,7 @@ describe('N08 — 투약 빈도·날짜별 총량과 보류 후보 보존 (B 단
         reply.suspectRows = [{ drug: '합성약 A' }];
         reply.adrRows = [{ term: '발진' }];
       }
-      const { applied, prepared } = await runPath(caseWith(raw, combo), reply, combo);
+      const { applied, prepared } = await runPath(caseWith(raw, combo), reply);
       expect(applied.working.opinion).not.toContain('100mg');
       expect(applied.confirmProposals.length).toBe(1);
       expect(applied.confirmProposals[0].payload.opinion).toBe(opinion);
@@ -113,14 +113,14 @@ describe('N08 — 투약 빈도·날짜별 총량과 보류 후보 보존 (B 단
         reply.suspectRows = [{ drug: '합성약 A' }];
         reply.adrRows = [{ term: '발진' }];
       }
-      const good = await runPath(caseWith(raw, combo), reply, combo);
+      const good = await runPath(caseWith(raw, combo), reply);
       expect(good.applied.working.opinion).toContain('100mg');
       expect(good.applied.confirmProposals).toEqual([]);
 
       const single = await runPath(caseWith(raw, combo), {
         ...(combo.responseTable ? { suspectRows: [{ drug: '합성약 A' }] } : {}),
         opinion: '합성약 A 1회 100mg 투여.',
-      }, combo);
+      });
       expect(single.applied.working.opinion).not.toContain('100mg');
       expect(single.applied.confirmProposals.length).toBe(1);
     }
@@ -138,33 +138,33 @@ describe('N08 — 투약 빈도·날짜별 총량과 보류 후보 보존 (B 단
     };
     const working = () => caseWith(twoDay, combo);
 
-    const wrong = await runPath(working(), replyFor('오늘 합성약 A 1일 총용량 100mg이다.'), combo);
+    const wrong = await runPath(working(), replyFor('오늘 합성약 A 1일 총용량 100mg이다.'));
     expect(wrong.applied.working.opinion).not.toContain('100mg');
     expect(wrong.applied.confirmProposals.length).toBe(1);
     expect(wrong.prepared.pendingProposals?.some((proposal) => String(proposal.payload.opinion).includes('100mg'))).toBe(true);
 
-    const todayOk = await runPath(working(), replyFor('오늘 합성약 A 1일 총용량 25mg이다.'), combo);
+    const todayOk = await runPath(working(), replyFor('오늘 합성약 A 1일 총용량 25mg이다.'));
     expect(todayOk.applied.working.opinion).toContain('25mg');
     expect(todayOk.applied.confirmProposals).toEqual([]);
 
-    const yesterdayOk = await runPath(working(), replyFor('어제 합성약 A 1일 총용량 100mg이다.'), combo);
+    const yesterdayOk = await runPath(working(), replyFor('어제 합성약 A 1일 총용량 100mg이다.'));
     expect(yesterdayOk.applied.working.opinion).toContain('100mg');
     expect(yesterdayOk.applied.confirmProposals).toEqual([]);
 
-    const todayWrongDose = await runPath(working(), replyFor('오늘 합성약 A 50mg 투여.'), combo);
+    const todayWrongDose = await runPath(working(), replyFor('오늘 합성약 A 50mg 투여.'));
     expect(todayWrongDose.applied.working.opinion).not.toContain('50mg');
     expect(todayWrongDose.applied.confirmProposals.length).toBe(1);
 
     const once = '어제 합성약 A 50mg 하루 2회 투여. 오늘 합성약 A 50mg 하루 1회 투여.';
     const onceWorking = () => caseWith(once, combo);
-    const wrongTotal = await runPath(onceWorking(), replyFor('오늘 합성약 A 1일 총용량 100mg이다.'), combo);
+    const wrongTotal = await runPath(onceWorking(), replyFor('오늘 합성약 A 1일 총용량 100mg이다.'));
     expect(wrongTotal.applied.working.opinion).not.toContain('100mg');
     expect(wrongTotal.applied.confirmProposals.length).toBe(1);
-    const todayFifty = await runPath(onceWorking(), replyFor('오늘 합성약 A 1일 총용량 50mg이다.'), combo);
+    const todayFifty = await runPath(onceWorking(), replyFor('오늘 합성약 A 1일 총용량 50mg이다.'));
     expect(todayFifty.applied.working.opinion).toContain('50mg');
-    const ydayTotal = await runPath(onceWorking(), replyFor('어제 합성약 A 1일 총용량 100mg이다.'), combo);
+    const ydayTotal = await runPath(onceWorking(), replyFor('어제 합성약 A 1일 총용량 100mg이다.'));
     expect(ydayTotal.applied.working.opinion).toContain('100mg');
-    const singleHundred = await runPath(onceWorking(), replyFor('오늘 합성약 A 1회 100mg 투여.'), combo);
+    const singleHundred = await runPath(onceWorking(), replyFor('오늘 합성약 A 1회 100mg 투여.'));
     expect(singleHundred.applied.working.opinion).not.toContain('100mg');
     expect(singleHundred.applied.confirmProposals.length).toBe(1);
   });
@@ -179,12 +179,12 @@ describe('N08 — 투약 빈도·날짜별 총량과 보류 후보 보존 (B 단
       }
       return reply;
     };
-    const wrong = await runPath(caseWith(raw, combo), replyFor('오늘 합성약 A 1일 총용량 100mg이다.'), combo);
+    const wrong = await runPath(caseWith(raw, combo), replyFor('오늘 합성약 A 1일 총용량 100mg이다.'));
     expect(wrong.applied.working.opinion).not.toContain('100mg');
     expect(wrong.applied.confirmProposals.length).toBe(1);
-    const yday = await runPath(caseWith(raw, combo), replyFor('어제 합성약 A 1일 총용량 100mg이다.'), combo);
+    const yday = await runPath(caseWith(raw, combo), replyFor('어제 합성약 A 1일 총용량 100mg이다.'));
     expect(yday.applied.working.opinion).toContain('100mg');
-    const today = await runPath(caseWith(raw, combo), replyFor('오늘 합성약 A 1일 총용량 25mg이다.'), combo);
+    const today = await runPath(caseWith(raw, combo), replyFor('오늘 합성약 A 1일 총용량 25mg이다.'));
     expect(today.applied.working.opinion).toContain('25mg');
   });
 
@@ -199,7 +199,7 @@ describe('N08 — 투약 빈도·날짜별 총량과 보류 후보 보존 (B 단
         reply.suspectRows = [{ drug: '합성약 A' }];
         reply.adrRows = [{ term: '발진' }];
       }
-      const { applied } = await runPath(caseWith(raw, combo), reply, combo);
+      const { applied } = await runPath(caseWith(raw, combo), reply);
       expect(applied.working.opinion).toContain('25mg');
       expect(applied.confirmProposals).toEqual([]);
     }
@@ -211,14 +211,12 @@ describe('N08 — 투약 빈도·날짜별 총량과 보류 후보 보존 (B 단
     const otherDrug = await runPath(
       caseWith('합성약 A 50mg 1일 1회, 합성약 B 10mg 하루 2회 복용 후 발진.', combo),
       replyFor('합성약 A 1일 총용량 100mg이다.'),
-      combo,
     );
     expect(otherDrug.applied.working.opinion).not.toContain('100mg');
     expect(otherDrug.applied.confirmProposals.length).toBe(1);
     const otherSymptom = await runPath(
       caseWith('합성약 A 50mg 투여 후 발진. 구토가 하루 2회 발생.', combo),
       replyFor('합성약 A 1일 총용량 100mg이다.'),
-      combo,
     );
     expect(otherSymptom.applied.working.opinion).not.toContain('100mg');
     expect(otherSymptom.applied.confirmProposals.length).toBe(1);
