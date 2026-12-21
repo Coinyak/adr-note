@@ -17,13 +17,13 @@ Windows에서만 문제가 생기면 **설치 → 첫 창 → 문제 기능 → 
 | --- | --- |
 | [호스팅 CI](../../.github/workflows/ci-release.yml) | `test-and-lint`는 Linux의 프런트엔드·Rust 검사다. `build-installers`는 기본으로 Windows 설치 파일(EXE·MSI)만 빌드해 macOS 러너 비용을 쓰지 않는다. macOS(arm64·Keychain) 빌드는 `workflow_dispatch`에서 `build_macos=true`를 켠 경우에만 `build-macos-installer`로 실행한다. `windows-installed-app`은 만들어진 **동일 파일**로 EXE·MSI 각각 신규 설치와 0.1.0 업그레이드를 실행한다. 업그레이드에서는 표식 파일과 0.1.0 UI에서 저장한 합성 문서·설정의 보존을 확인한다. 후보 버전에서 그 문서를 고쳐 저장한 뒤 앱을 다시 열어 수정본을 확인한다. |
 | [Windows 설치 앱 스크립트](../../.github/adr-windows-smoke.mjs) | WebView2에서 앱의 첫 화면, 설정, 모의 제공자 응답과 CLI 입력·취소를 확인한다. 실행 전후로 [콘솔 창 감시기](../../.github/windows-console-watcher.mjs)를 함께 띄워 표시 이벤트(`EVENT_OBJECT_SHOW`)와 창 열거(`EnumWindows`)로 `ConsoleWindowClass`·`CASCADIA_HOSTING_WINDOW_CLASS`·`VirtualConsoleClass` 창이 한 번이라도 감지되면 실패한다(이벤트 콜백 전 소멸하는 극초단명 창은 OS 특성상 후크 콜백에서만 포착 가능한 경우가 있음). 신규 설치 검사는 합성 문서·설정의 재실행 보존도 확인한다. 신규 EXE 경로는 [공식 CLI 검사](../../.github/adr-windows-official-runtime.mjs)로 실제 Codex 다운로드와 버전 실행도 확인한다. 계정으로 첨삭해 표를 적용하는 흐름에는 해당 설치본에서의 별도 결과가 필요하다. |
-| [self-hosted 개인 배포](../../.github/workflows/personal-release-selfhosted.yml) | EXE·MSI를 빌드하고 업데이터 서명과 버전을 확인해 게시한다. 설치와 첫 실행은 이 워크플로에 없다. 이 경로를 썼다면 배포 파일로 직접 확인한 항목과 남은 항목을 기록한다. |
+| [자체 러너 시험 배포](../../.github/workflows/personal-release-selfhosted.yml) | EXE·MSI를 빌드하고 업데이터 서명과 버전을 확인해 `preview-v*` 시험판으로 게시한다. 설치와 첫 실행은 이 워크플로에 없다. 이 경로를 썼다면 배포 파일로 직접 확인한 항목과 남은 항목을 기록한다. |
 
 CI가 러너 한도 등으로 시작하지 못했으면 실행 링크와 건너뛴 검사를 적는다. 설치 확인이 필요한 작업은 같은 파일로 위 절차를 수행하거나 ‘Windows 설치본 미검증’으로 인계한다. PR에는 환자 정보나 키가 없는 합성 결과와 오류 코드만 남긴다.
 
 호스팅 개인 업데이트는 별도 게시 러너를 기다리는 대신 신규 EXE 검사 작업의 마지막 단계에서 게시한다. 같은 실행·시도의 Linux, 브라우저, 빌드와 나머지 세 Windows 설치 검사가 모두 성공하고 `main`이 빌드 커밋을 유지할 때만 동일 빌드 아티팩트의 두 업데이터 서명과 버전을 검증해 게시한다. 다른 검사가 아직 실행 중이면 최대 15분 기다린다. 실패·취소·누락·중복이나 시간 초과는 게시 실패로 처리한다. 실패 작업만 재실행해 같은 시도에 필요한 결과가 없으면 전체 작업을 새로 실행해야 한다. 이 방식은 마지막 게시 작업의 추가 러너 할당을 없애지만 최초 빌드·검사용 GitHub 호스팅 러너가 청구 또는 할당 문제로 시작되지 않는 상황은 해결하지 못한다.
 
-게시 없이 서명된 설치 파일과 게시 직전 검사를 확인하려면 `main`에서 `verify_personal_release_only=true`로 실행한다.
+게시 없이 서명된 설치 파일과 게시 직전 검사를 확인하려면 `main`에서 `verify_personal_release_only=true`로 실행한다. [정식과 시험 배포의 차이](release.md)를 확인한다.
 
 다음 자동화 개선 후보는 self-hosted 빌드와 게시 사이에 격리된 Windows 설치 검사를 두는 것이다. 빌드한 파일을 그대로 전달해 첫 창과 합성 문서 재열기를 확인하고, 통과한 파일만 게시하면 개인 배포에서도 이 검사가 빠지는 일을 막을 수 있다.
 

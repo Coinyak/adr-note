@@ -63,7 +63,7 @@
 
 ### Windows 설치
 
-1. [Releases](https://github.com/Coinyak/adr-note/releases)에서 최신 릴리스의 설치 파일(`.exe` 또는 `.msi`)을 내려받아 실행합니다.
+1. [Releases](https://github.com/Coinyak/adr-note/releases)에서 최신 `personal-v` 릴리스의 설치 파일(`.exe` 또는 `.msi`)을 내려받아 실행합니다. `preview-v` 시험판은 자동 업데이트에서 제외됩니다.
 2. "Windows의 PC 보호" 경고가 표시되면 **추가 정보 → 실행**을 선택합니다. 개인용 빌드는 게시자 인증서가 없어 이 경고가 정상이며, 업데이트 파일은 Tauri 업데이트 서명으로 검증합니다.
 3. 자동 업데이트는 선택 사항입니다. 앱의 **설정 → 자세한 설정 → 업데이트**에서 GitHub 토큰을 연결하면 새 `personal-v*` 릴리스를 확인할 수 있고, 연결하지 않아도 나머지 기능은 동작합니다.
 

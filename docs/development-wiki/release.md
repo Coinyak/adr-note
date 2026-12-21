@@ -2,7 +2,24 @@
 
 릴리스는 서명·검증·게시 순서를 지킨다. Windows 설치·실행 검증을 마친 동일한 설치 파일만 초안에 올리고, 태그와 앱 버전은 같아야 한다. 설치본 검증 절차는 [설치본 검증](desktop-verification.md)을 따른다.
 
-## 태그 릴리스
+## Windows 업데이트 게시
+
+[호스팅 워크플로](../../.github/workflows/ci-release.yml)를 `main`에서 수동으로 실행한다. 일반 푸시나 PR은 업데이트를 게시하지 않는다.
+
+| 목적 | 입력 | 결과 |
+| --- | --- | --- |
+| 서명과 설치 검증만 | `verify_personal_release_only=true` | 게시 설정과 관계없이 릴리스와 태그를 만들지 않는다. |
+| 정식 배포 | `personal_release=true`, `release_channel=stable`(기본) | `personal-vX.Y.Z`를 정식 릴리스로 게시하고 GitHub Latest로 지정한다. |
+| 시험 배포 | `personal_release=true`, `release_channel=preview` | `preview-vX.Y.Z`를 시험판으로 게시한다. Latest와 앱 업데이트에 포함되지 않는다. |
+
+앱은 GitHub의 시험판 표시와 관계없이 `personal-v` 태그를 찾는다. 기존 태그는 유지하고 새 시험판은 별도 접두사를 쓴다. 같은 버전의 시험판과 정식 릴리스는 각각 한 번 게시할 수 있다. 설치 검사가 없는 [자체 러너](../../.github/workflows/personal-release-selfhosted.yml)는 시험판만 게시한다.
+
+1. 버전과 변경 기록을 확정하고 `gh workflow run ci-release.yml --ref main -f personal_release=true -f release_channel=stable`을 실행한다.
+2. 같은 시도에서 필수 검사와 EXE·MSI 신규 설치 및 업그레이드가 통과했는지 확인한다. [게시 스크립트](../../.github/adr-windows-release.mjs)는 검증한 설치 파일과 서명 4개의 SHA-256을 초안과 대조하고 `main`이 그대로인지 확인한다.
+3. 게시 후 [Latest](https://github.com/Coinyak/adr-note/releases/latest), 태그 커밋, EXE·MSI와 각 `.sig`를 확인한다. 이전 앱에서 업데이트를 확인해 같은 버전이 제안되는지 확인한다.
+4. 동명 릴리스·초안·태그가 있으면 게시가 중단된다. 자동으로 삭제하지 않는다. 실패한 단계와 GitHub 게시 상태를 대조한 뒤 복구 방법을 결정한다.
+
+## 별도 인증서 서명 경로 (`v*` 태그)
 
 - 태그 릴리스는 서명 및 공증에 필요한 GitHub Actions 비밀값이 없으면 실패한다.
 - Windows 설치 시험은 최초 설치와 0.1.0에서의 업그레이드를 각각 확인한다. 업그레이드 시험은 기존 초안의 체크섬 고정 설치 파일을 사용하므로 해당 기준 파일을 보존해야 한다.
