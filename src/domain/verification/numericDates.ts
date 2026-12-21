@@ -233,4 +233,3 @@ const ISO_DATE_RE = /\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b/g;
 export function normalizedDatesIn(text: string): string[] {
   return Array.from(text.matchAll(ISO_DATE_RE), (m) => normalizeDate(m[1], m[2], m[3]));
 }
-
