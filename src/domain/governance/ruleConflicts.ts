@@ -1,14 +1,14 @@
 import type { GovernanceConflictAxis } from '../../types/governance';
 import { getUnsafeRuleReason } from '../../utils/ruleSuggestion';
+import {
+  classifyLanguageDirective,
+  classifyLayoutTargets,
+  classifyToneDirective,
+} from './ruleSlotClassification';
 
-const TONE_POLITE_RE = /(?:존댓말|정중|높임|습니다체|합니다체)/;
-const TONE_CONCISE_RE = /(?:간결체|보고체|평서체|한다체|반말|개조식)/;
 const TONE_POLITE_VALUE = /(?:존댓말|정중|높임|습니다체|합니다체|해요체)/;
 const TONE_CONCISE_VALUE = /(?:간결체|보고체|평서체|한다체|반말|개조식)/;
 
-const LAYOUT_PROSE_RE = /(?:줄글|문단형|서술형|산문|prose)/i;
-const LAYOUT_LIST_RE = /(?:개조식|불릿|목록|글머리|줄\s*바꿈|줄바꿈|리스트|timeline|시간순)/i;
-const LAYOUT_PROHIBIT_RE = /(?:목록|불릿|개조식|줄\s*바꿈|줄바꿈)[^.\n]{0,16}(?:쓰지|금지|하지\s*말|없이|생략)/;
 
 const EXTRACTION_CORE_RE = /(?:핵심만|핵심\s*위주|최소한|필요한\s*부분만|core_adr_focused|간추려|축약)/i;
 const EXTRACTION_FULL_RE = /(?:원문\s*(?:그대로|전체|모두)|전체\s*(?:원문|범위)|빠짐없이|누락없이|모두\s*보존|comprehensive_raw)/i;
@@ -28,8 +28,6 @@ const SECTION_TARGETS: ReadonlyArray<readonly [string, string]> = [
 ];
 const SECTION_EXCLUDE_VERBS = '쓰지|빼|제외|생략|삭제|언급하지|넣지';
 const SECTION_INCLUDE_VERBS = '포함|반드시|유지|기재|서술|작성|넣';
-const ENGLISH_LANGUAGE_RE = /(?:영어로|영문으로|in\s+english)/i;
-const KOREAN_LANGUAGE_RE = /(?:한국어로|국문으로|한글로|in\s+korean)/i;
 
 const GRADE_LOCK_TEXT_RE =
   /(?:\b(?:certain|probable|possible|unlikely|conditional|unassessable|definite)\b|확실함|상당히\s*확실함|가능함|가능성\s*적음|평가곤란|평가불가)/i;
@@ -130,24 +128,16 @@ export function classifySlotValues(text: string): SlotRuleMatch {
   const out: SlotRuleMatch = {};
   const length = lengthDirection(clean);
   if (length) out.length = length;
-  const polite = TONE_POLITE_RE.test(clean);
-  const concise = TONE_CONCISE_RE.test(clean);
-  if (polite || concise) out.toneEnding = concise && !/존댓말|정중|높임|습니다체|합니다체/.test(clean) ? 'concise' : 'polite';
-  const hasProse = LAYOUT_PROSE_RE.test(clean);
-  const hasList = LAYOUT_LIST_RE.test(clean);
-  if (hasProse || hasList) {
-    const listProhibited = LAYOUT_PROHIBIT_RE.test(clean);
-    const layout: 'prose' | 'list' = listProhibited || (hasProse && !hasList) ? 'prose' : 'list';
-    out.structure = layout;
-    // 상세내용과 검토의견의 서식을 분리한다. 대상이 분명하지 않은 규칙만 둘 다에 적용한다.
-    const mentionsOpinion = /(?:검토의견|opinion)/i.test(clean);
-    const mentionsDetail = /(?:상세내용|본문|초안|detail)/i.test(clean) || /^글\s*구성/.test(clean);
-    if (mentionsOpinion && !mentionsDetail) out.opinionStructure = layout;
-    else if (mentionsDetail && !mentionsOpinion) out.detailStructure = layout;
-    else {
-      out.detailStructure = layout;
-      out.opinionStructure = layout;
-    }
+  const tone = classifyToneDirective(clean);
+  if (tone) out.toneEnding = tone;
+  const layout = classifyLayoutTargets(clean);
+  if (layout.detail || layout.opinion) {
+    if (layout.detail) out.detailStructure = layout.detail;
+    if (layout.opinion) out.opinionStructure = layout.opinion;
+    const structure = layout.detail && layout.opinion
+      ? (layout.detail === layout.opinion ? layout.detail : undefined)
+      : layout.detail ?? layout.opinion;
+    if (structure) out.structure = structure;
   }
   if (EXTRACTION_CORE_RE.test(clean) || EXTRACTION_FULL_RE.test(clean)) {
     out.extractionScope = EXTRACTION_FULL_RE.test(clean) && !EXTRACTION_CORE_RE.test(clean) ? 'comprehensive_raw' : 'core_adr_focused';
@@ -158,9 +148,8 @@ export function classifySlotValues(text: string): SlotRuleMatch {
   if (sections.length > 0) {
     out.opinionSections = sections.includes('exclude') ? 'exclude' : 'include';
   }
-  if (ENGLISH_LANGUAGE_RE.test(clean) || KOREAN_LANGUAGE_RE.test(clean)) {
-    out.languageStyle = ENGLISH_LANGUAGE_RE.test(clean) ? 'en' : 'ko';
-  }
+  const language = classifyLanguageDirective(clean);
+  if (language) out.languageStyle = language;
   return out;
 }
 
@@ -429,12 +418,11 @@ function conflictAxes(a: string, b: string): GovernanceConflictAxis | null {
       ? rangesDisjoint(aBounds, bBounds)
       : (aLen === 'max' && bLen === 'min') || (aLen === 'min' && bLen === 'max');
   if (lengthConflict) return 'length_bound';
-  const toneConflict =
-    (TONE_POLITE_RE.test(a) && TONE_CONCISE_RE.test(b)) ||
-    (TONE_POLITE_RE.test(b) && TONE_CONCISE_RE.test(a));
-  if (toneConflict) return 'tone_ending';
   const aSlots = classifySlotValues(a);
   const bSlots = classifySlotValues(b);
+  if (aSlots.toneEnding && bSlots.toneEnding && aSlots.toneEnding !== bSlots.toneEnding) {
+    return 'tone_ending';
+  }
   // 상세내용 서식과 검토의견 서식은 서로 다른 대상이므로 같은 대상일 때만 충돌로 본다.
   for (const target of ['detailStructure', 'opinionStructure'] as const) {
     if (aSlots[target] && bSlots[target] && aSlots[target] !== bSlots[target]) return 'format_layout';

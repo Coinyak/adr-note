@@ -1,10 +1,10 @@
-import { act, cleanup } from '@testing-library/react';
+import { act, cleanup, waitFor } from '@testing-library/react';
 import * as tauriAi from '../services/tauri/ai';
 import * as tauriMeddra from '../services/tauri/meddra';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { ChatThread, ReportConfig } from '../types/adr';
 import type { AdrJsonRetryResult } from '../workspace/usePhiGate';
-import { makeCase, setup } from './support/useAiWorkflowHarness';
+import { makeCase, setup, setupWithStatefulChat } from './support/useAiWorkflowHarness';
 
 afterEach(() => {
   cleanup();
@@ -116,13 +116,13 @@ describe('useAiWorkflow regressions', () => {
     expect(updateCaseById).toHaveBeenCalledTimes(1);
   });
 
-  test('공통 규칙과 초안 요청이 함께 들어오면 같은 턴의 시스템 프롬프트에 저장 규칙을 즉시 반영한다', async () => {
+  test('공통 규칙과 초안 요청이 함께 들어오면 승인 전에는 저장하지 않고 승인 뒤 후속 요청에 규칙을 반영한다', async () => {
     const callAi = vi.fn().mockResolvedValue({
       live: { ok: true, data: { reply: '초안 완료', providerUsed: 'stub', phiMasked: false } },
       parsed: { ok: true, cleanReply: '초안 완료', data: { title: '합성 제목', detail: '합성 초안 본문' }, warnings: [] },
     } as unknown as AdrJsonRetryResult);
     const updateReportConfig = vi.fn();
-    const { result } = setup({
+    const { result, chatThreadsRef } = setupWithStatefulChat({
       callAiWithAdrJsonRetry: callAi,
       updateReportConfig,
     });
@@ -130,13 +130,20 @@ describe('useAiWorkflow regressions', () => {
     await act(async () => {
       await result.current.handleSendChat('앞으로 모든 보고서는 존댓말로 작성하고 초안 만들어줘', []);
     });
+    expect(updateReportConfig).not.toHaveBeenCalled();
+    expect(callAi).not.toHaveBeenCalled();
+    const confirm = chatThreadsRef.current[0].messages.find((message) => message.ruleConfirm?.status === 'pending');
+    expect(confirm?.ruleConfirm?.remainingRequest).toBe('초안 만들어줘');
 
+    act(() => {
+      result.current.handleResolveChatChoice(confirm!.id, 'rule_save', '공통 규칙 저장');
+    });
     expect(updateReportConfig).toHaveBeenCalledTimes(1);
     const nextConfig = updateReportConfig.mock.calls[0][0] as ReportConfig;
     expect(nextConfig.customRules).toEqual(expect.arrayContaining([
       expect.objectContaining({ text: expect.stringContaining('존댓말로'), enabled: true }),
     ]));
-    expect(callAi).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(callAi).toHaveBeenCalledTimes(1));
     expect(callAi.mock.calls[0][0].systemPrompt).toContain('존댓말로');
     expect(callAi.mock.calls[0][0].userPrompt).toContain('초안 만들어줘');
     expect(callAi.mock.calls[0][0].userPrompt).not.toContain('앞으로 모든 보고서는');

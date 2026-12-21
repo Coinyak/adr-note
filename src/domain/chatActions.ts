@@ -24,6 +24,13 @@ import { looksLikeLongClinicalPaste } from './chatPaste';
 export { buildAmbiguousChatChoice, isClarificationJudgmentRequest } from './chatClarificationCards';
 export { buildEmptyA4ProofreadChoice, extractChatEmrCandidate, looksLikeLongClinicalPaste } from './chatPaste';
 export { parseProposalFollowup, type ProposalFollowupAction } from './chatProposalFollowup';
+import {
+  hasQuotedChatRuleDirective,
+  isChatRuleQuestionOrConsultation,
+  isChatRuleSaveNegation,
+  parseInProgressScopeNarrow,
+} from './chatRuleIntentGuards';
+export { parseInProgressScopeNarrow, type InProgressScopeNarrow } from './chatRuleIntentGuards';
 export { hasClinicalAnalysisIntent } from './chatClinicalIntent';
 
 export interface LocalChatAction {
@@ -505,28 +512,6 @@ export function resolveLocalChatAction(
   return null;
 }
 
-export type InProgressScopeNarrow = {
-  action: 'skip_literature';
-  label: string;
-};
-
-const SCOPE_NARROW_TARGET_RE = /(?:문헌|논문|pubmed|europe\s*pmc|근거\s*조회|문헌\s*조회|문헌\s*검색|레퍼런스)/i;
-const SCOPE_NARROW_EXCLUDE_RE = /(?:빼|제외|건너뛰|스킵|skip|중단|그만|없이|안\s*해도|생략|하지\s*마|하지마|말고)/i;
-const SCOPE_NARROW_QUESTION_RE = /(?:뭐야|찾아\s*줘|조회해\s*줘|검색해\s*줘|포함해)/;
-
-/**
- * Recognizes a short mid-flight instruction that narrows active work scope (e.g., skipping literature).
- */
-export function parseInProgressScopeNarrow(text: string): InProgressScopeNarrow | null {
-  const normalized = text.replace(/\s+/g, ' ').trim();
-  if (!normalized || normalized.length > 120) return null;
-  if (SCOPE_NARROW_QUESTION_RE.test(normalized)) return null;
-  if (SCOPE_NARROW_TARGET_RE.test(normalized) && SCOPE_NARROW_EXCLUDE_RE.test(normalized)) {
-    return { action: 'skip_literature', label: '문헌 조회 제외' };
-  }
-  return null;
-}
-
 export type ChatRuleCommand =
   | { scope: 'report'; text: string; remainingRequest?: string }
   | {
@@ -712,6 +697,13 @@ export function parseChatRuleCommand(
     return null;
   }
   if (CLINICAL_PASTE_CUE_RE.test(normalized) && !EXPLICIT_RULE_META_RE.test(normalized)) {
+    return null;
+  }
+  if (
+    isChatRuleSaveNegation(normalized) ||
+    isChatRuleQuestionOrConsultation(normalized) ||
+    hasQuotedChatRuleDirective(normalized)
+  ) {
     return null;
   }
 

@@ -389,6 +389,75 @@ describe('useOpinionStyleRules', () => {
     expect(updateCaseById).not.toHaveBeenCalled();
   });
 
+  test('unsafe ending suffix is flagged in preview and blocks applying drifted AI rewrite', async () => {
+    const base = '합성약 A 투여 후 발진이 관찰되었다. 투약 중단으로 추정됩니다.';
+    const drifted = '합성약 A 투여 후 발진이 관찰되었습니다. 투약 중단으로 확인되었습니다.';
+    const rule = "검토의견의 마지막 문장을 '확인되었습니다'로 끝냅니다.";
+    const curCase = makeCase({ opinion: base });
+    const callAi = vi.fn().mockResolvedValue({
+      live: {
+        ok: true,
+        data: { reply: `\`\`\`adr-update\n{"opinion":"${drifted}"}\n\`\`\``, providerUsed: 'synthetic', phiMasked: false },
+      },
+      parsed: { ok: true, cleanReply: '', warnings: [], data: { opinion: drifted } },
+    } as unknown as AdrJsonRetryResult);
+    const showToast = vi.fn();
+    const { result, updateCaseById, persistSettings } = setup({
+      curCase,
+      getCaseById: (id) => (id === curCase.id ? curCase : undefined),
+      callAiWithAdrJsonRetry: callAi,
+      showToast,
+    });
+
+    let preview!: OpinionStylePreviewResult;
+    await act(async () => {
+      preview = await result.current.handlePreviewOpinionStyle(rule, base);
+    });
+    expect(preview.source).toBe('ai');
+    expect(preview.afterOpinion).toBe(drifted);
+    expect(preview.check.ok).toBe(false);
+    expect(preview.check.violations.some((v) => v.includes('추정'))).toBe(true);
+
+    let applied = true;
+    act(() => {
+      applied = result.current.handleApplyOpinionStyle({
+        nextOpinion: preview.afterOpinion,
+        prevOpinion: base,
+        ruleText: rule,
+        scope: 'case',
+        check: preview.check,
+      });
+    });
+    expect(applied).toBe(false);
+    expect(updateCaseById).not.toHaveBeenCalled();
+    expect(persistSettings).not.toHaveBeenCalled();
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('추정'));
+  });
+
+  test('offline local preview keeps the original sentence when ending suffix would change meaning', async () => {
+    const base = '합성약 A 투여 후 발진이 관찰되었다. 재투여는 없었다.';
+    const rule = "검토의견의 마지막 문장을 '확인되었습니다'로 끝냅니다.";
+    const curCase = makeCase({ opinion: base });
+    const callAi = vi.fn().mockResolvedValue({
+      live: { ok: false, offlinePreview: true, error: '오프라인' },
+      parsed: null,
+    } as unknown as AdrJsonRetryResult);
+    const { result } = setup({
+      curCase,
+      getCaseById: (id) => (id === curCase.id ? curCase : undefined),
+      callAiWithAdrJsonRetry: callAi,
+    });
+
+    let preview!: OpinionStylePreviewResult;
+    await act(async () => {
+      preview = await result.current.handlePreviewOpinionStyle(rule, base);
+    });
+    expect(preview.source).toBe('local');
+    expect(preview.afterOpinion).toBe(base);
+    expect(preview.check.ok).toBe(true);
+    expect(preview.check.warnings.some((w) => w.includes('확인되었습니다'))).toBe(true);
+  });
+
   test('blocks applying stale preview and rule when opinion changed after previewing', () => {
     const showToast = vi.fn();
     let cur = makeCase({ id: 'case_stale_opinion', opinion: '최신 직접 수정 의견입니다.' });

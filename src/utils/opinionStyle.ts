@@ -7,6 +7,11 @@ import {
 import { deriveClinicalFacts } from '../domain/evalChecklist';
 import { compileRules } from '../domain/governance/ruleCompiler';
 import { maskProtectedText, styleFactViolationMessages } from './protectedText';
+import {
+  canRewriteFinalEndingWithSuffix,
+  countProtectedSemanticMarkers,
+  PROTECTED_SEMANTIC_MARKERS,
+} from './opinionStyleSemantics';
 
 export interface OpinionMetrics {
   chars: number;
@@ -212,24 +217,26 @@ function splitPreservingTerminal(sentence: string, map: Array<[RegExp, string]>)
 
 function transformSentenceEndings(text: string, map: Array<[RegExp, string]>): string {
   const masked = text.replace(/\d+(?:\.\d+)+/g, (m) => m.replace(/\./g, '\uE002'));
-  const parts = masked.split(/(?<=[.!?])\s+/);
+  // 문장 사이 공백·줄바꿈(문단 구분 포함)은 구분자로 보존하고 문장 끝만 바꾼다.
+  const parts = masked.split(/(?<=[.!?])(\s+)/);
   const converted = parts
-    .map((part) => splitPreservingTerminal(part, map))
-    .join(' ');
+    .map((part, index) => (index % 2 === 1 ? part : splitPreservingTerminal(part, map)))
+    .join('');
   return converted.replace(/\uE002/g, '.');
 }
 
-function replaceFinalEnding(text: string, endingSuffix: string): string {
+type FinalEndingResult = { text: string; status: 'satisfied' | 'applied' | 'blocked' };
+
+function replaceFinalEnding(text: string, endingSuffix: string): FinalEndingResult {
   const trimmed = text.trim();
-  if (!trimmed) return '';
-  if (trimmed.endsWith(endingSuffix)) return trimmed;
-  const suffixCore = endingSuffix.replace(/[.!?]+$/, '');
-  const replaced = trimmed.replace(
-    /(?:판단|평가|보인|보이|사료|권고|추정|해석|확인|고려)(?:됩니다|된다|합니다|한다|입니다|다|함|됨)[.!?]?$/,
-    ensureSentencePeriod(suffixCore),
-  );
-  if (replaced !== trimmed) return replaced;
-  return trimmed.replace(/[가-힣]{2,12}[.!?]?$/, ensureSentencePeriod(suffixCore));
+  if (!trimmed) return { text: '', status: 'satisfied' };
+  if (trimmed.endsWith(endingSuffix)) return { text: trimmed, status: 'satisfied' };
+  if (!canRewriteFinalEndingWithSuffix(trimmed, endingSuffix)) {
+    return { text: trimmed, status: 'blocked' };
+  }
+  const replaced = trimmed.replace(/[가-힣]+([.!?]?)$/u, `${ensureSentencePeriod(endingSuffix)}`);
+  if (replaced === trimmed) return { text: trimmed, status: 'blocked' };
+  return { text: replaced, status: 'applied' };
 }
 
 /**
@@ -261,7 +268,12 @@ export function applyDeterministicOpinionStyle(
     next = transformSentenceEndings(next, CONCISE_ENDINGS);
   }
   if (constraints.endingSuffix) {
-    next = replaceFinalEnding(next, constraints.endingSuffix);
+    const ending = replaceFinalEnding(next, constraints.endingSuffix);
+    if (ending.status === 'blocked') {
+      // 의미가 바뀌는 어미 변경은 적용하지 않고 원문을 그대로 두어 AI 검토·확인으로 넘긴다.
+      return { text: trimmed, changed: false, needsAi: true };
+    }
+    next = ending.text;
   }
   next = restore(next);
 
@@ -415,6 +427,11 @@ export function validateStyleOnlyRewrite(params: {
   }
 
   if (before && after) {
+    for (const marker of PROTECTED_SEMANTIC_MARKERS) {
+      if (countProtectedSemanticMarkers(before, marker.kind) > countProtectedSemanticMarkers(after, marker.kind)) {
+        violations.push(`기존의 ${marker.label} 표현이 유지되지 않았습니다.`);
+      }
+    }
     for (const cat of UNCERTAINTY_CATEGORIES) {
       if (cat.re.test(before) && !cat.re.test(after)) {
         violations.push(`기존의 불확실성 표현(${cat.label})이 삭제되었습니다.`);

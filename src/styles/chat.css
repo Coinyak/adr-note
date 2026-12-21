@@ -495,3 +495,6 @@
   font-size: 10.5px;
   background: var(--surface);
 }
+.chat-rule-confirm-title { font-size: 11.5px; font-weight: 600; color: var(--ink); }
+.chat-rule-confirm-details { white-space: pre-line; font-size: 11px; line-height: 1.5; color: var(--ink-soft); margin: 6px 0 8px; }
+.chat-rule-confirm-actions { display: flex; flex-wrap: wrap; gap: 6px; }

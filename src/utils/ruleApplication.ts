@@ -146,18 +146,97 @@ export interface AppliedRuleCompliance extends AppliedRuleStatus {
 }
 
 const POLITE_ENDING_RE = /(?:습니다|보입니다|판단됩니다|권고합니다|합니다|입니다|됩니다|아닙니다|드립니다|해요|예요|이에요)[.!?。]?\s*$/;
-const CONCISE_ENDING_RE = /(?:한다|된다|이다|있다|없다|함|임|됨|음|기재|판단함|평가함)[.!?。]?\s*$/;
-const TRAILING_NOTE_RE = /\s*(?:\([^()]*\)|\[[^\[\]]*\]|（[^（）]*）)\s*[.!?。]?\s*$/;
+const CONCISE_ENDING_RE =
+  /(?:한다|된다|이다|있다|없다|였다|았다|었다|났다|인다|난다|함|임|됨|음|기재|판단함|평가함)[.!?。]?\s*$/;
+const TRAILING_WRAPPER_RE = /\s*(?:\([^()]*\)|\[[^\[\]]*\]|（[^（）]*）|["”’'」』\]])?\s*[.!?。]?\s*$/;
 
-/** 문장 끝에 붙은 (근거: S1)·[S0001] 같은 참고·출처 표기를 떼고 어미를 판정한다. */
+/** 문장 끝에 붙은 (근거: S1)·[S0001] 같은 참고·출처 표기와 닫는 인용부호를 떼고 어미를 판정한다. */
 function stripTrailingNotes(text: string): string {
   let out = text.trim();
-  while (TRAILING_NOTE_RE.test(out)) {
-    const next = out.replace(TRAILING_NOTE_RE, '').trim();
-    if (next === out) break;
-    out = next;
+  for (let i = 0; i < 6; i += 1) {
+    const stripped = out
+      .replace(TRAILING_WRAPPER_RE, '')
+      .replace(/[.!?。]+$/u, '')
+      .trim();
+    if (stripped === out) break;
+    out = stripped;
   }
-  return out;
+  return out.trim();
+}
+
+function splitComplianceSentences(text: string): string[] {
+  const masked = text.replace(/\d+(?:\.\d+)+/g, (match) => match.replace(/\./g, '\uE002'));
+  const parts = masked
+    .split(/(?<=[.!?。])\s+|\r?\n+/)
+    .map((part) => part.replace(/\uE002/g, '.').trim())
+    .filter(Boolean);
+  const merged: string[] = [];
+  for (const part of parts) {
+    const noteOnly = /^(?:\([^()]*\)|\[[^\[\]]*\]|（[^（）]*）|["“”'‘’「」『』\s.,;:!?。\-])+$/u.test(part);
+    if (merged.length > 0 && noteOnly) merged[merged.length - 1] = `${merged[merged.length - 1]} ${part}`;
+    else merged.push(part);
+  }
+  return merged;
+}
+
+function classifySentenceTone(sentence: string): 'polite' | 'concise' | 'unknown' {
+  const ending = stripTrailingNotes(sentence);
+  if (!ending) return 'unknown';
+  if (POLITE_ENDING_RE.test(ending)) return 'polite';
+  if (CONCISE_ENDING_RE.test(ending)) return 'concise';
+  return 'unknown';
+}
+
+function judgeToneCompliance(
+  ruleText: string,
+  wantsPolite: boolean,
+  text: string,
+): { status: RuleComplianceStatus; reason: string } {
+  const sentences = splitComplianceSentences(text);
+  if (sentences.length === 0) {
+    return { status: 'unverifiable', reason: '검토의견·본문이 비어 결과를 확인할 수 없습니다.' };
+  }
+  const scoped = /(?:마지막|끝|최종)\s*(?:문장|어미)/.test(ruleText)
+    ? sentences.slice(-1)
+    : /(?:첫|처음|첫째)\s*(?:문장|어미)/.test(ruleText)
+      ? sentences.slice(0, 1)
+      : sentences;
+  const tones = scoped.map((sentence) => classifySentenceTone(sentence));
+  const opposite = wantsPolite ? 'concise' : 'polite';
+  const oppositeCount = tones.filter((tone) => tone === opposite).length;
+  const unknownCount = tones.filter((tone) => tone === 'unknown').length;
+  if (oppositeCount > 0) {
+    if (wantsPolite) {
+      return {
+        status: 'violated',
+        reason: scoped.length === 1
+          ? '검토의견이 존댓말 어미로 끝나지 않습니다.'
+          : `검토의견 ${scoped.length}문장 중 ${oppositeCount}문장이 존댓말 어미로 끝나지 않습니다.`,
+      };
+    }
+    return {
+      status: 'violated',
+      reason: scoped.length === 1
+        ? '검토의견이 간결 보고체가 아닌 존댓말로 끝납니다.'
+        : `검토의견 ${scoped.length}문장 중 ${oppositeCount}문장이 간결 보고체가 아닌 존댓말로 끝납니다.`,
+    };
+  }
+  if (unknownCount > 0) {
+    return {
+      status: 'unverifiable',
+      reason: unknownCount === scoped.length ? '어미를 판정할 수 없습니다.' : '일부 문장의 어미를 판정할 수 없습니다.',
+    };
+  }
+  if (wantsPolite) {
+    return {
+      status: 'compliant',
+      reason: scoped.length === 1 ? '존댓말 어미로 끝납니다.' : '모든 문장이 존댓말 어미로 끝납니다.',
+    };
+  }
+  return {
+    status: 'compliant',
+    reason: scoped.length === 1 ? '간결 보고체 어미로 끝납니다.' : '모든 문장이 간결 보고체 어미로 끝납니다.',
+  };
 }
 
 function judgeRuleCompliance(
@@ -179,34 +258,30 @@ function judgeRuleCompliance(
   const results: Array<{ status: RuleComplianceStatus; reason: string }> = [];
 
   if (slots.toneEnding) {
-    const endingText = stripTrailingNotes(text);
-    const polite = POLITE_ENDING_RE.test(endingText);
-    const concise = CONCISE_ENDING_RE.test(endingText) && !polite;
-    if (slots.toneEnding === 'polite') {
-      results.push(polite
-        ? { status: 'compliant', reason: '존댓말 어미로 끝납니다.' }
-        : concise
-          ? { status: 'violated', reason: '검토의견이 존댓말 어미로 끝나지 않습니다.' }
-          : { status: 'unverifiable', reason: '어미를 판정할 수 없습니다.' });
-    } else {
-      results.push(concise
-        ? { status: 'compliant', reason: '간결 보고체 어미로 끝납니다.' }
-        : polite
-          ? { status: 'violated', reason: '검토의견이 간결 보고체가 아닌 존댓말로 끝납니다.' }
-          : { status: 'unverifiable', reason: '어미를 판정할 수 없습니다.' });
-    }
+    results.push(judgeToneCompliance(ruleText, slots.toneEnding === 'polite', text));
   }
-  if (slots.detailStructure || slots.opinionStructure) {
-    const wantsList = (slots.opinionStructure ?? slots.detailStructure) === 'list';
-    const hasListMarker = /^\s*(?:[-•*]|\d+[.)])\s+/m.test(text);
-    if (wantsList) {
+  const layoutChecks: Array<{ wanted: 'prose' | 'list'; text: string; label: string }> = [];
+  if (slots.detailStructure) {
+    layoutChecks.push({ wanted: slots.detailStructure, text: detail.trim(), label: '상세내용' });
+  }
+  if (slots.opinionStructure) {
+    layoutChecks.push({ wanted: slots.opinionStructure, text: opinion.trim(), label: '검토의견' });
+  }
+  for (const check of layoutChecks) {
+    if (!check.text) {
+      results.push({ status: 'unverifiable', reason: `${check.label}이 비어 서식을 확인할 수 없습니다.` });
+      continue;
+    }
+    const hasListMarker = /^\s*(?:[-•*]|\d+[.)])\s+/m.test(check.text);
+    const prefix = layoutChecks.length > 1 ? `${check.label}: ` : '';
+    if (check.wanted === 'list') {
       results.push(hasListMarker
-        ? { status: 'compliant', reason: '목록·개조식 표시가 확인되었습니다.' }
-        : { status: 'violated', reason: '목록·개조식 서식으로 작성되지 않았습니다.' });
+        ? { status: 'compliant', reason: `${prefix}목록·개조식 표시가 확인되었습니다.` }
+        : { status: 'violated', reason: `${prefix}목록·개조식 서식으로 작성되지 않았습니다.` });
     } else {
       results.push(hasListMarker
-        ? { status: 'violated', reason: '문단형 요청과 달리 목록·개조식 표시가 있습니다.' }
-        : { status: 'compliant', reason: '목록 표시 없는 문단형 서식입니다.' });
+        ? { status: 'violated', reason: `${prefix}문단형 요청과 달리 목록·개조식 표시가 있습니다.` }
+        : { status: 'compliant', reason: `${prefix}목록 표시 없는 문단형 서식입니다.` });
     }
   }
   if (slots.length) {
@@ -286,10 +361,6 @@ function judgeRuleCompliance(
   return { status: 'compliant', reason: results.map((item) => item.reason).join(' ') };
 }
 
-/**
- * 전달한 규칙별로 결과 화면을 결정론적으로 대조할 수 있는 항목(어미·서식·분량·도구 표기·언어)만
- * 준수/미준수로 구분하고, 임상 판단처럼 확인할 수 없는 항목은 '결과 확인 불가'로 둔다.
- */
 function ruleWasSentInExecution(
   item: AppliedRuleStatus,
   entry: EvaluationHistoryEntry,
@@ -311,9 +382,8 @@ function isLocalExecution(entry: EvaluationHistoryEntry): boolean {
   return provider === 'rules' || provider === 'local' || String(entry.model?.model ?? '').toLowerCase() === 'local';
 }
 
-function ruleUsesOnlyDetailSnapshot(ruleText: string): boolean {
-  const slots = classifySlotValues(ruleText);
-  return Boolean(slots.detailStructure) && !slots.opinionStructure;
+function ruleNeedsDetailSnapshot(ruleText: string): boolean {
+  return Boolean(classifySlotValues(ruleText).detailStructure);
 }
 
 /**
@@ -344,7 +414,7 @@ export function evaluateRuleCompliance(
     if (!ruleWasSentInExecution(item, latestExecution)) {
       return { ...item, target, compliance: 'unverifiable', complianceReason: '이 결과를 생성한 요청에 전달되지 않은 규칙입니다.' };
     }
-    if (ruleUsesOnlyDetailSnapshot(item.text)) {
+    if (ruleNeedsDetailSnapshot(item.text)) {
       return { ...item, target, compliance: 'unverifiable', complianceReason: '상세내용 실행 스냅샷이 없어 확인할 수 없습니다.' };
     }
     if ((caseItem.opinion || '').trim() !== (latestExecution.opinion || '').trim()) {

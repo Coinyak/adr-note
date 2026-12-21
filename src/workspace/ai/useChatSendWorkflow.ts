@@ -22,7 +22,6 @@ import {
   buildAmbiguousChatChoice,
   isMeddraLookupRequest,
   looksLikeLongClinicalPaste,
-  parseChatRuleCommand,
   parseInProgressScopeNarrow,
   resolveLocalChatAction,
 } from '../../domain/chatActions';
@@ -49,7 +48,8 @@ import { prepareChatRequestContext } from './chatRequestContext';
 import { buildChatWindow, formatRecentHistory } from './chatHistoryWindow';
 import { resolveChatMeddraFollowUp, assembleChatPrompt } from './chatPipeline';
 import { guardConcurrentEmrAdoptWrite, prepareEmptyA4EditProofread, validateEmrAdoptChoice, type PendingChoicePayload } from './chatEmptyA4';
-import { applyChatRuleCommand, resolveRuleRemainingScope } from './chatRuleCommand';
+import { createThreadReplyAppender } from './chatThreadReply';
+import { handleRuleConfirmChoice, routeChatRuleCommand } from './chatRuleConfirm';
 import { buildPassiveRagBlocks } from './chatPassiveRag';
 import { buildStructuredContextPrompts } from './chatContextPrompt';
 import { shouldRetryEmptyDetail } from './chatResult';
@@ -170,6 +170,8 @@ export function useChatSendWorkflow({
   lastAppliedChange,
 }: UseChatSendWorkflowOptions) {
   const chatWriteSeqRef = useRef(0);
+  const pendingRuleConfigRef = useRef<ReportConfig | null>(null);
+  const resolvedRuleConfirmIdsRef = useRef(new Set<string>());
   const [pendingWriteNotices, setPendingWriteNotices] = useState<PendingChatWriteNotice[]>([]);
   const processedWriteNoticeIdsRef = useRef(new Set<string>());
   const latestWriteDepsRef = useRef({
@@ -253,16 +255,7 @@ export function useChatSendWorkflow({
     }
   }, [pendingWriteNotices]);
 
-  const appendReplyToThread = (
-    targetThreadId: string,
-    fallbackBase: ChatMessage[],
-    replyMessage: ChatMessage,
-  ) => {
-    const latest = chatThreadsRef.current.find((t) => t.id === targetThreadId)?.messages ?? fallbackBase;
-    commitMessagesToThread(targetThreadId, [...latest, replyMessage], {
-      appendedMessages: [replyMessage],
-    });
-  };
+  const appendReplyToThread = createThreadReplyAppender({ chatThreadsRef, commitMessagesToThread });
 
   const sendClinicalChatWithRetry = async ({
     systemPrompt,
@@ -569,7 +562,8 @@ export function useChatSendWorkflow({
     }
 
     // 복합 규칙 명령은 같은 호출 안에서 저장한 규칙을 남은 요청에도 즉시 적용한다.
-    let activeReportConfig = reportConfig;
+    let activeReportConfig = pendingRuleConfigRef.current ?? reportConfig;
+    pendingRuleConfigRef.current = null;
     let activeCaseReportRules = reportScopedRulesRef.current[targetCaseSnap.id] ?? [];
     // Questions about app-owned data are answered before rule-save or AI
     // routing. They must not change settings or send the report to a model.
@@ -617,25 +611,21 @@ export function useChatSendWorkflow({
     }
 
     // EMR 원문 붙여넣기처럼 긴 문서와 확인 질문의 판단 요청은 규칙으로 오인하지 않는다.
-    const ruleCommand =
-      !isAskScope &&
-      !readOnlyRequest &&
-      !options?.clarificationJudgment &&
-      !options?.choiceMessageId &&
-      attachments.length === 0 &&
-      imagesBase64.length === 0
-        ? parseChatRuleCommand(text, activeCaseReportRules[activeCaseReportRules.length - 1])
-        : null;
-    if (ruleCommand) {
-      const nextRules = applyChatRuleCommand({
-        ruleCommand, targetCaseSnap, activeReportConfig, activeCaseReportRules, reportScopedRulesRef,
-        setReportScopedRules, updateReportConfig, threadId, afterUser, appendReplyToThread, showToast,
-      });
-      activeReportConfig = nextRules.activeReportConfig;
-      activeCaseReportRules = nextRules.activeCaseReportRules;
-      if (!nextRules.remainingRequest) return;
-      requestText = nextRules.remainingRequest;
-      effectiveScope = resolveRuleRemainingScope(nextRules.remainingRequest, effectiveScope);
+    const ruleRoute = routeChatRuleCommand({
+      text,
+      allowParse: !isAskScope && !readOnlyRequest && !options?.clarificationJudgment &&
+        !options?.choiceMessageId && attachments.length === 0 && imagesBase64.length === 0,
+      lastReportRule: activeCaseReportRules[activeCaseReportRules.length - 1],
+      targetCaseSnap, targetCaseId, activeReportConfig, activeCaseReportRules, reportScopedRulesRef,
+      setReportScopedRules, updateReportConfig, threadId, afterUser, appendReplyToThread,
+      chatThreadsRef, commitMessagesToThread, showToast, currentScope: effectiveScope,
+    });
+    if (ruleRoute.handled) return;
+    activeReportConfig = ruleRoute.activeReportConfig;
+    activeCaseReportRules = ruleRoute.activeCaseReportRules;
+    if (ruleRoute.remainingRequest) {
+      requestText = ruleRoute.remainingRequest;
+      effectiveScope = ruleRoute.effectiveScope;
     }
 
     const attachedBlock = attachedTexts.length ? `\n\n${attachedTexts.join('\n\n')}` : '';
@@ -1027,6 +1017,14 @@ export function useChatSendWorkflow({
     );
     const choiceMessage = owner?.messages.find((message) => message.id === messageId);
     if (!owner || !choiceMessage?.choicePrompt || choiceMessage.choicePrompt.resolvedOptionId) return;
+    if (handleRuleConfirmChoice({
+      owner, choiceMessage, optionId, request, resolvedIds: resolvedRuleConfirmIdsRef.current,
+      curCaseId: curCaseIdRef.current, getCaseById, curCase,
+      getLatestReportConfig: () => latestSettingsRef.current.reportConfig ?? reportConfig,
+      reportScopedRulesRef, setReportScopedRules, updateReportConfig, commitMessagesToThread,
+      appendReplyToThread, showToast,
+      continueChat: (nextRequest, config) => { pendingRuleConfigRef.current = config; void handleSendChat(nextRequest, []); },
+    })) return;
 
     const payload = pendingChoicePayloadsRef.current.get(messageId);
     if (!validateEmrAdoptChoice({ optionId, owner, activeCaseId: curCaseIdRef.current, payload, appendReplyToThread, showToast })) return;

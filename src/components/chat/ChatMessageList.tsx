@@ -44,6 +44,39 @@ const ChatChoiceCard: React.FC<ChatChoiceCardProps> = ({ messageId, prompt, onRe
     onResolve(messageId, selectedId, request);
   };
 
+  if (prompt.options.some((option) => option.id === 'rule_save')) {
+    return (
+      <fieldset
+        className={`chat-choice-card chat-rule-confirm ${resolved ? 'resolved' : ''}`}
+        aria-label={prompt.question}
+        data-testid="chat-rule-confirm-card"
+        disabled={resolved}
+      >
+        <div className="chat-rule-confirm-title">{prompt.question}</div>
+        <div className="chat-rule-confirm-details">{prompt.originalRequest}</div>
+        {resolved ? (
+          <div className="chat-choice-resolved">
+            선택됨 · {prompt.options.find((item) => item.id === prompt.resolvedOptionId)?.label}
+          </div>
+        ) : (
+          <div className="chat-rule-confirm-actions">
+            {prompt.options.map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                className={`btn-xs ${option.id === 'rule_save' ? 'primary' : ''}`}
+                aria-label={option.label}
+                onClick={() => onResolve(messageId, option.id, option.label)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </fieldset>
+    );
+  }
+
   return (
     <fieldset
       className={`chat-choice-card ${resolved ? 'resolved' : ''}`}

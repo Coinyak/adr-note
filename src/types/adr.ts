@@ -27,7 +27,14 @@ export type ChatScope = 'ask' | 'write' | 'edit' | 'review';
 
 export type DocFont = 'gothic' | 'myeongjo' | 'nanum' | 'mono';
 
-export type ChatChoiceId = 'summary' | 'draft' | 'adopt_emr_edit' | 'adopt_emr_write' | 'custom';
+export type ChatChoiceId =
+  | 'summary'
+  | 'draft'
+  | 'adopt_emr_edit'
+  | 'adopt_emr_write'
+  | 'rule_save'
+  | 'rule_cancel'
+  | 'custom';
 
 export interface ChatChoiceOption {
   id: ChatChoiceId;
@@ -42,6 +49,15 @@ export interface ChatChoicePrompt {
   options: ChatChoiceOption[];
   resolvedOptionId?: ChatChoiceId;
   resolvedRequest?: string;
+}
+
+export interface ChatRuleConfirmPrompt {
+  caseId: string;
+  text: string;
+  reportText?: string;
+  promotedFromReport?: boolean;
+  remainingRequest?: string;
+  status: 'pending' | 'applied' | 'cancelled';
 }
 
 export interface ChatFieldJump {
@@ -128,6 +144,7 @@ export interface ChatMessage {
   meta: string;
   attachmentLabels?: string[];
   choicePrompt?: ChatChoicePrompt;
+  ruleConfirm?: ChatRuleConfirmPrompt;
   fieldJumps?: ChatFieldJump[];
   literatureRetry?: ChatLiteratureRetry;
   medicalSources?: Array<{ label: string; url?: string }>;

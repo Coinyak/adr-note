@@ -352,6 +352,7 @@ test('작성 규칙 조회는 저장 없이 활성 규칙을 답하고 AI를 호
       const composer = container.querySelector('#chatInput')!;
       composer.textContent = '앞으로 모든 보고서에서 검토의견은 존댓말로 작성해줘.';
       fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      fireEvent.click(await screen.findByRole('button', { name: '공통 규칙 저장' }));
       await screen.findByText(/작성 규칙에 추가했습니다\. 저장된 규칙은 총 1건/);
       const countBeforeQuery = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}')
         .reportConfig.customRules.length;
@@ -421,6 +422,7 @@ test('이번 문서만 규칙은 공통 규칙을 바꾸지 않고 현재 보고
 
       composer.textContent = '앞으로 모든 보고서에도 그렇게 해줘.';
       fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+      fireEvent.click(await screen.findByRole('button', { name: '공통 규칙 저장' }));
       expect(await screen.findByText(/작성 규칙에 추가했습니다\. 저장된 규칙은 총 1건/)).toBeInTheDocument();
       await waitFor(() => {
         const globalRules = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}')
@@ -431,11 +433,8 @@ test('이번 문서만 규칙은 공통 규칙을 바꾸지 않고 현재 보고
 
       composer.textContent = '앞으로 모든 보고서에 이 규칙을 추가해.';
       fireEvent.click(screen.getByRole('button', { name: '보내기' }));
-      await waitFor(() => {
-        const globalRules = JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}')
-          .reportConfig.customRules;
-        expect(globalRules).toHaveLength(1);
-      });
+      fireEvent.click(await screen.findByRole('button', { name: '공통 규칙 저장' }));
+      await waitFor(() => expect(JSON.parse(window.localStorage.getItem('adr_note_settings_v1') || '{}').reportConfig.customRules).toHaveLength(1));
 
       // 승격된 공통 규칙은 새 보고서(문서 C) 프롬프트에도 포함된다.
       fireEvent.click(screen.getByRole('button', { name: '+ 새 보고서' }));
