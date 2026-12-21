@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="450" viewBox="0 0 760 450"
+     role="img" aria-labelledby="title desc" lang="ko">
+  <title id="title">ADR Note의 AI 리뷰 흐름</title>
+  <desc id="desc">EMR 원문이 8,000자 이하면 AI가 추출과 검토의견 작성을 함께 처리합니다. 8,000자를 넘으면 두 단계를 나누고, 12,000자를 넘으면 구간별 요약부터 시작합니다. 앱이 원문 근거를 확인하고 약물과 이상반응 쌍별로 인과성을 평가합니다. 약사가 결과를 검토하고 필요하면 다시 리뷰합니다.</desc>
+  <style>
+    text { font-family: "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif; font-size: 18px; fill: #28273d }
+    .heading { font-size: 21px; font-weight: 700 }
+    .branch { font-size: 20px; font-weight: 700; fill: #5532a2 }
+    .detail { font-size: 17px; fill: #4d536b }
+    .check { fill: #09645d }
+    .lines { fill: none; stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round }
+  </style>
+
+  <rect width="760" height="450" rx="18" fill="#f7f8fc"/>
+  <g class="lines" stroke="#797f98">
+    <path d="M380 61V76M194 95V86Q194 76 204 76H556Q566 76 566 86V95"/>
+    <path d="M188 90L194 96L200 90M560 90L566 96L572 90"/>
+    <path d="M194 212V222Q194 232 204 232H556Q566 232 566 222V212M380 232V249"/>
+    <path d="M374 243L380 249L386 243M380 337V359M374 353L380 359L386 353"/>
+  </g>
+
+  <rect x="154" y="12" width="452" height="49" rx="24.5" fill="#292744"/>
+  <g class="lines" stroke="#fff" transform="translate(199 24)">
+    <path d="M3 1H15L22 8V25H3ZM15 1V8H22M8 13H17M8 18H15"/>
+  </g>
+  <text x="395" y="44" class="heading" style="fill:#fff" text-anchor="middle">EMR 원문과 작성 중인 보고서</text>
+
+  <g text-anchor="middle">
+    <rect x="16" y="100" width="356" height="112" rx="13" fill="#f0ebff" stroke="#c9b9f4"/>
+    <text x="194" y="132" class="branch">8,000자 이하 · AI 통합 검토</text>
+    <text x="194" y="164">AI가 의심약과 이상반응을 추출하고</text>
+    <text x="194" y="190">검토의견을 함께 작성</text>
+
+    <rect x="388" y="100" width="356" height="112" rx="13" fill="#f0ebff" stroke="#c9b9f4"/>
+    <text x="566" y="132" class="branch">8,000자 초과 · AI 단계별 검토</text>
+    <text x="566" y="164">사실 추출 → 근거 대조 → 의견 작성</text>
+    <text x="566" y="190" class="detail">12,000자 초과 시 구간별 요약부터</text>
+  </g>
+
+  <rect x="16" y="254" width="728" height="83" rx="13" fill="#e4f6f2" stroke="#9dd9cd"/>
+  <g class="lines" stroke="#09645d" transform="translate(36 280)">
+    <path d="M16 1L29 6V14Q29 25 16 31Q3 25 3 14V6ZM10 15L14 19L22 11"/>
+  </g>
+  <text x="79" y="303" class="heading check">앱 검증</text>
+  <path d="M206 272V319" stroke="#9dd9cd"/>
+  <text x="228" y="289">원문 근거를 확인하고 약물–이상반응 쌍별로 인과성 평가</text>
+  <text x="228" y="316" class="detail">WHO-UMC · 한국형 알고리즘 · Naranjo</text>
+
+  <rect x="16" y="364" width="728" height="74" rx="13" fill="#fff" stroke="#cdd0e0"/>
+  <g class="lines" stroke="#37344e" transform="translate(36 385)">
+    <circle cx="13" cy="9" r="6"/>
+    <path d="M2 28V26Q2 19 13 19Q17 19 19 20M21 26L25 30L32 21"/>
+  </g>
+  <text x="79" y="408" class="heading">약사 검토</text>
+  <path d="M206 379V423" stroke="#cdd0e0"/>
+  <text x="228" y="395">원문을 토대로 AI 의견과 규칙 평가를 검토해 최종 판단</text>
+  <text x="228" y="421" class="detail">필요하면 답변을 반영해 다시 리뷰</text>
+</svg>
