@@ -5,6 +5,7 @@ import type { AdrCase, CausalityChecklistItem, PairEval, PolicyMode } from '../t
 import { isPlaceholderText } from '../utils/casePlaceholder';
 import { assessAiCausalityUpgrade } from '../utils/clinicalInvariants';
 import {
+  filterAiChecklistAgainstFacts,
   hasLockedKorSpecificTestPositive,
   isPositiveRecoveryOutcome,
   isSinglePairCase,
@@ -253,12 +254,19 @@ export async function buildPairEvalsForCase(
       // 등급을 채택하지 않더라도 상향 불일치(gradeConflict)는 표시해야 한다.
       const unassessablePair = extractWhoKey(computed.who) === 'Unassessable';
       const rawAiWho = aiPair?.who && aiPair.who !== '미평가' ? aiPair.who : '';
-      const sanitizedKor = aiPair?.korItems?.length
-        ? sanitizeAndScoreAiChecklist(aiPair.korItems, 'kor', existingLocked.korItems, computed.korItems)
+      // 확정된 공통 사실과 모순되는 AI 문항만 제외하고 나머지 AI 문항은 보존한다.
+      const validKorItems = aiPair?.korItems?.length
+        ? filterAiChecklistAgainstFacts(aiPair.korItems, 'kor', facts, existingLocked.korItems)
+        : [];
+      const validNaranjoItems = aiPair?.naranjoItems?.length
+        ? filterAiChecklistAgainstFacts(aiPair.naranjoItems, 'naranjo', facts, existingLocked.naranjoItems)
+        : [];
+      const sanitizedKor = validKorItems.length
+        ? sanitizeAndScoreAiChecklist(validKorItems, 'kor', existingLocked.korItems, computed.korItems)
         : null;
-      const sanitizedNaranjo = aiPair?.naranjoItems?.length
+      const sanitizedNaranjo = validNaranjoItems.length
         ? sanitizeAndScoreAiChecklist(
-            aiPair.naranjoItems,
+            validNaranjoItems,
             'naranjo',
             existingLocked.naranjoItems,
             computed.naranjoItems,
@@ -287,8 +295,11 @@ export async function buildPairEvalsForCase(
       // 그 문항과 요약은 지우지 않고 보존한다.
       const useAiKorItems = Boolean(suspect && !unassessablePair && sanitizedKor);
       const useAiNaranjoItems = Boolean(suspect && !unassessablePair && sanitizedNaranjo);
-      const aiKor = !unassessablePair && aiPair?.kor && aiPair.kor !== '미평가' ? aiPair.kor : '';
-      const aiNaranjo = !unassessablePair && aiPair?.naranjo && aiPair.naranjo !== '미평가' ? aiPair.naranjo : '';
+      // AI 문항이 모두 사실 모순으로 제외되면 AI 요약 문자열도 쓰지 않고 규칙 계산을 따른다.
+      const aiKorItemsRejected = Boolean(aiPair?.korItems?.length) && !sanitizedKor;
+      const aiNaranjoItemsRejected = Boolean(aiPair?.naranjoItems?.length) && !sanitizedNaranjo;
+      const aiKor = !unassessablePair && !aiKorItemsRejected && aiPair?.kor && aiPair.kor !== '미평가' ? aiPair.kor : '';
+      const aiNaranjo = !unassessablePair && !aiNaranjoItemsRejected && aiPair?.naranjo && aiPair.naranjo !== '미평가' ? aiPair.naranjo : '';
       const aiCtcae = aiPair?.ctcae && aiPair.ctcae !== '미평가' ? aiPair.ctcae : '';
       const acceptedAiWho = aiWho;
       const acceptedAiKor = existingLocked.korItems?.some((item) => item.locked)
