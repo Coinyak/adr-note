@@ -59,9 +59,27 @@ function addMetaGrounding(working: AdrCase, grounding: NumericGrounding): void {
   }
 }
 
+export interface RuleOutputFactGuardHeldText {
+  field: 'opinion' | 'detail' | 'revisedDetail';
+  value: string;
+  warning: string;
+}
+
+export interface RuleOutputFactGuardHeldRow {
+  kind: 'adr' | 'suspect' | 'concom';
+  rowKey: string;
+  field: string;
+  value: string;
+  warning: string;
+}
+
 export interface RuleOutputFactGuardResult {
   data: ParsedAdrUpdate;
   warnings: string[];
+  /** 자동 반영하지 않은 검토의견·상세내용 후보. 확인 카드에서 사유와 함께 보존한다. */
+  heldTexts: RuleOutputFactGuardHeldText[];
+  /** 자동 반영하지 않고 비운 행 필드 후보. */
+  heldRows: RuleOutputFactGuardHeldRow[];
 }
 
 /**
@@ -77,6 +95,8 @@ export function guardReviewOutputFacts(
   const grounding = buildNumericGrounding(corpus, knownDrugs);
   addMetaGrounding(working, grounding);
   const warnings: string[] = [];
+  const heldTexts: RuleOutputFactGuardHeldText[] = [];
+  const heldRows: RuleOutputFactGuardHeldRow[] = [];
   const next: ParsedAdrUpdate = { ...data };
 
   const guardRows = (
@@ -106,7 +126,9 @@ export function guardReviewOutputFacts(
           && validateNumericFacts(prev, grounding, { skipReference: false, rowDrug }).length === 0;
         held[field] = prevSafe ? prev : '';
         changed = true;
-        warnings.push(`${label} ${rowKey || `#${index + 1}`}.${field}에 원문 근거가 없는 수치가 있어 반영하지 않았습니다.`);
+        const warning = `${label} ${rowKey || `#${index + 1}`}.${field}에 원문 근거가 없는 수치가 있어 반영하지 않았습니다.`;
+        warnings.push(warning);
+        heldRows.push({ kind, rowKey: rowKey || `#${index + 1}`, field, value, warning });
       }
       return changed ? held : rawRow;
     });
@@ -117,11 +139,11 @@ export function guardReviewOutputFacts(
     if (typeof value !== 'string' || !value.trim()) return;
     if (validateNumericFacts(value, grounding, { skipReference: true }).length === 0) return;
     delete next[key];
-    warnings.push(
-      key === 'opinion'
-        ? '검토의견에 원문 근거가 없는 수치가 있어 반영하지 않았습니다.'
-        : '상세내용에 원문 근거가 없는 수치가 있어 반영하지 않았습니다.',
-    );
+    const warning = key === 'opinion'
+      ? '검토의견에 원문 근거가 없는 수치가 있어 반영하지 않았습니다.'
+      : '상세내용에 원문 근거가 없는 수치가 있어 반영하지 않았습니다.';
+    warnings.push(warning);
+    heldTexts.push({ field: key, value, warning });
   };
 
   // 문항 근거 없이 제시된 점수 요약은 규칙 설정과 무관하게 자동 확정하지 않는다.
@@ -173,5 +195,5 @@ export function guardReviewOutputFacts(
     }
   }
 
-  return { data: next, warnings };
+  return { data: next, warnings, heldTexts, heldRows };
 }

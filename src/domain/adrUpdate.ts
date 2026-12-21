@@ -749,8 +749,14 @@ export function buildStructuredProposals(
  * 본문 정리는 작성 본문을 바꾸고, 보고서 분리는 문서를 새로 만들며,
  * 증상 묶기는 이상반응 표를 바꾸므로 "모두 적용" 같은 일괄 반영 경로도 타지 않게 한다.
  */
-export function isConfirmOnlyProposal(kind: StructuredProposal['kind']): boolean {
-  return kind === 'detail' || kind === 'split' || kind === 'symptomGroup';
+export function isConfirmOnlyProposal(
+  kindOrProposal: StructuredProposal['kind'] | Pick<StructuredProposal, 'kind' | 'confirmOnly'>,
+): boolean {
+  if (typeof kindOrProposal !== 'string') {
+    if (kindOrProposal.confirmOnly) return true;
+    return isConfirmOnlyProposal(kindOrProposal.kind);
+  }
+  return kindOrProposal === 'detail' || kindOrProposal === 'split' || kindOrProposal === 'symptomGroup';
 }
 
 function upsertMetaList(existing: MetaField[], patch: ParsedPatientPatch): MetaField[] {
@@ -931,7 +937,7 @@ export function applyAllStructuredProposals(prev: AdrCase): AdrCase {
   let next = prev;
   for (const prop of prev.pendingProposals || []) {
     // 분리·증상 묶기는 사용자가 카드에서 직접 수락할 때만 반영한다.
-    if (isConfirmOnlyProposal(prop.kind)) continue;
+    if (isConfirmOnlyProposal(prop)) continue;
     if (!prop.applied && !prop.rejected) {
       next = applyStructuredProposal(next, prop);
     }

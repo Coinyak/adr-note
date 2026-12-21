@@ -72,6 +72,10 @@ export interface StructuredProposal {
   applied: boolean;
   rejected?: boolean;
   warning?: string;
+  /** 일괄 적용에서 제외하고 사용자가 카드에서 직접 확인할 때만 처리한다. */
+  confirmOnly?: boolean;
+  /** 적용 직전 재검증에서 원문·인용과 달라 보류된 후보. 후보를 수정하면 해제된다. */
+  blocked?: boolean;
 }
 
 export interface ConditionShift {

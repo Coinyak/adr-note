@@ -30,7 +30,7 @@ export function applyReviewResponse(source: AdrCase, parsed: Extract<ParseAdrUpd
     source.suspectRows,
   );
   const proposals = buildStructuredProposals(parsed.data, working, parsed.warnings);
-  for (const item of proposals.filter(proposal => !isConfirmOnlyProposal(proposal.kind))) {
+  for (const item of proposals.filter(proposal => !isConfirmOnlyProposal(proposal))) {
     working = applyStructuredProposal(working, preserveProposedSymptoms(item, proposals, working));
     changedCount += 1;
   }
@@ -90,7 +90,7 @@ export function applyReviewResponse(source: AdrCase, parsed: Extract<ParseAdrUpd
   return {
     working,
     changedCount,
-    confirmProposals: proposals.filter(proposal => isConfirmOnlyProposal(proposal.kind)),
+    confirmProposals: proposals.filter(proposal => isConfirmOnlyProposal(proposal)),
     hasNewAiPairs: Boolean(causality?.pairs?.length),
     guardrailWarnings,
   };
@@ -172,6 +172,49 @@ export function applyParsedReview(args: {
       payload: { revisedDetail: detailCandidate },
       applied: false,
     });
+  }
+  // 사실 근거 가드가 자동 반영을 멈춘 후보도 사유와 함께 확인 카드에 남긴다.
+  const heldStamp = Date.now();
+  for (const held of factGuarded.heldTexts) {
+    const isDetail = held.field !== 'opinion';
+    const existing = (working.pendingProposals || []).find(
+      (proposal) => proposal.kind === (isDetail ? 'detail' : 'opinion')
+        && String(proposal.payload.revisedDetail ?? proposal.payload.opinion ?? '') === held.value,
+    );
+    if (existing) continue;
+    confirmProposals.push({
+      id: `sp_fact_${held.field}_${heldStamp}`,
+      kind: isDetail ? 'detail' : 'opinion',
+      label: isDetail ? '사실 근거 보류 확인 (상세내용 제안)' : '사실 근거 보류 확인 (검토의견 제안)',
+      summary: held.value,
+      payload: isDetail ? { revisedDetail: held.value } : { opinion: held.value },
+      applied: false,
+      confirmOnly: true,
+      blocked: true,
+      warning: held.warning,
+    });
+  }
+  if (factGuarded.heldRows.length > 0) {
+    const tableLabel: Record<string, string> = { adr: '이상반응', suspect: '의심약', concom: '병용약' };
+    const grouped = new Map<string, typeof factGuarded.heldRows>();
+    for (const row of factGuarded.heldRows) {
+      const list = grouped.get(row.kind) ?? [];
+      list.push(row);
+      grouped.set(row.kind, list);
+    }
+    for (const [kind, rows] of grouped) {
+      confirmProposals.push({
+        id: `sp_numeric_fact_row_${kind}_${heldStamp}`,
+        kind: kind as 'adr' | 'suspect' | 'concom',
+        label: `사실 근거 보류 확인 (${tableLabel[kind] ?? kind} 표)`,
+        summary: rows.map((row) => `${row.rowKey}.${row.field}`).join(' / '),
+        payload: { holdRows: rows.map((row) => ({ rowKind: row.kind, rowKey: row.rowKey, field: row.field, value: row.value, reason: 'ungrounded', message: row.warning })) },
+        applied: false,
+        confirmOnly: true,
+        blocked: true,
+        warning: rows[0]?.warning || '원문 근거가 없는 수치가 있어 반영하지 않았습니다.',
+      });
+    }
   }
   return {
     working: review.working,

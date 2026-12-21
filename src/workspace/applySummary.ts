@@ -41,7 +41,7 @@ export { appliedClarificationQuestionIds } from './clarification';
 export function summarizeCaseApplyStatus(curCase: AdrCase): CaseApplyStatusSummary {
   const fixes = curCase.fixes || [];
   const proposals = curCase.pendingProposals || [];
-  const tableProps = proposals.filter((p) => !isConfirmOnlyProposal(p.kind));
+  const tableProps = proposals.filter((p) => !isConfirmOnlyProposal(p));
   const detailProps = proposals.filter((p) => p.kind === 'detail');
   const questions = normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions);
   const appliedIds = appliedClarificationQuestionIds(curCase);

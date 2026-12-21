@@ -13,33 +13,62 @@ export const ConfirmProposalCard: React.FC<{
   onUndoDetailProposal?: (id: string) => void;
 }> = ({ proposal, onApplyProposal, onRejectProposal, onUndoDetailProposal }) => {
   const applied = proposal.applied;
-  if (proposal.kind === 'detail') {
-    const revisedDetail = String(proposal.payload.revisedDetail || '');
+  if (proposal.id.startsWith('sp_numeric_')
+    && (proposal.kind === 'adr' || proposal.kind === 'suspect' || proposal.kind === 'concom')) {
     return (
-      <div className={`fix-card detail-proposal-card ${applied ? 'done' : ''}`}>
+      <div className={`fix-card ${applied ? 'done' : ''}`}>
         <div className="fix-head">
-          <div className="fix-title"><span className="dot-ind green" /><span>{proposal.label}</span></div>
-          <span className="fix-state">{applied ? '본문 반영됨 ✓' : '선택 적용'}</span>
+          <div className="fix-title"><span className="dot-ind amber" /><span>{proposal.label}</span></div>
+          <span className="fix-state">{applied ? '확인됨 ✓' : '확인 필요'}</span>
+        </div>
+        <div style={{ fontSize: 11.5, color: 'var(--ink)' }}>{proposal.summary}</div>
+        {proposal.warning && (
+          <div style={{ fontSize: 11, color: 'var(--red)', fontWeight: 600 }}>확인 필요: {proposal.warning}</div>
+        )}
+        {!applied && (
+          <div className="fix-btns">
+            <button type="button" className="fix-sugg" title="현재 표는 유지하고 확인 처리합니다" onMouseDown={(event) => event.preventDefault()} onClick={() => onApplyProposal(proposal.id)}>확인</button>
+            <button type="button" className="btn-xs" onMouseDown={(event) => event.preventDefault()} onClick={() => onRejectProposal(proposal.id)}>거부</button>
+          </div>
+        )}
+      </div>
+    );
+  }
+  if (proposal.kind === 'detail' || proposal.kind === 'opinion') {
+    const isDetail = proposal.kind === 'detail';
+    const candidateText = String(isDetail ? (proposal.payload.revisedDetail || '') : (proposal.payload.opinion || ''));
+    return (
+      <div className={`fix-card proposal-candidate-card ${isDetail ? 'detail-proposal-card' : 'opinion-proposal-card'} ${applied ? 'done' : ''}`}>
+        <div className="fix-head">
+          <div className="fix-title"><span className={`dot-ind ${isDetail ? 'green' : 'amber'}`} /><span>{proposal.label}</span></div>
+          <span className="fix-state">{applied ? (isDetail ? '본문 반영됨 ✓' : '의견 반영됨 ✓') : '선택 적용'}</span>
         </div>
         <details className="detail-proposal-preview" open>
-          <summary>정리된 상세내용 미리보기</summary>
-          <div className="detail-proposal-text">{revisedDetail}</div>
+          <summary>{isDetail ? '정리된 상세내용 미리보기' : '검토의견 후보'}</summary>
+          <div className="detail-proposal-text">{candidateText}</div>
         </details>
+        {proposal.warning && (
+          <div style={{ fontSize: 11, color: 'var(--red)', fontWeight: 600 }}>
+            {proposal.blocked ? `적용 보류: ${proposal.warning}` : `확인 필요: ${proposal.warning}`}
+          </div>
+        )}
         <div className="fix-btns">
           {!applied ? (
             <>
-              <button type="button" className="fix-sugg" onMouseDown={(event) => event.preventDefault()} onClick={() => onApplyProposal(proposal.id)}>정리본 적용</button>
+              <button type="button" className="fix-sugg" onMouseDown={(event) => event.preventDefault()} onClick={() => onApplyProposal(proposal.id)}>{isDetail ? '정리본 적용' : '의견 적용'}</button>
               <button type="button" className="btn-xs" onMouseDown={(event) => event.preventDefault()} onClick={() => onRejectProposal(proposal.id)}>거부</button>
             </>
           ) : (
-            onUndoDetailProposal && (
+            isDetail && onUndoDetailProposal && (
               <button type="button" className="btn-xs" onMouseDown={(event) => event.preventDefault()} onClick={() => onUndoDetailProposal(proposal.id)}>↶ 원문으로 되돌리기</button>
             )
           )}
         </div>
-        <div style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
-          원문은 ① 쓰기 탭에 그대로 보존되며 적용 후에도 되돌릴 수 있습니다.
-        </div>
+        {isDetail && (
+          <div style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
+            원문은 ① 쓰기 탭에 그대로 보존되며 적용 후에도 되돌릴 수 있습니다.
+          </div>
+        )}
       </div>
     );
   }

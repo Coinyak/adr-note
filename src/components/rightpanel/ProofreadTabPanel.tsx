@@ -72,8 +72,8 @@ export const ProofreadTabPanel: React.FC<ProofreadTabPanelProps> = ({
   const kopsWarns = detectForbiddenAbbrsLocal(fullText);
   const stdTerms = BUILTIN_MEDICAL_TERMS.filter((term) => fullText.includes(term.term));
   const proposals = (curCase.pendingProposals || []).filter((proposal) => !proposal.rejected);
-  const bulkProposals = proposals.filter((proposal) => !isConfirmOnlyProposal(proposal.kind));
-  const confirmPendingProposals = proposals.filter((proposal) => isConfirmOnlyProposal(proposal.kind));
+  const bulkProposals = proposals.filter((proposal) => !isConfirmOnlyProposal(proposal));
+  const confirmPendingProposals = proposals.filter((proposal) => isConfirmOnlyProposal(proposal));
   const detailProposals = confirmPendingProposals.filter((proposal) => proposal.kind === 'detail');
   const normalizedEditQuestions = orderClarificationQuestions(
     normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions),
@@ -259,7 +259,7 @@ export const ProofreadTabPanel: React.FC<ProofreadTabPanelProps> = ({
       })}
 
       {proposals.filter((proposal) => proposal.kind !== 'detail').map((proposal) => {
-        if (isConfirmOnlyProposal(proposal.kind)) {
+        if (isConfirmOnlyProposal(proposal)) {
           return (
             <ConfirmProposalCard
               key={proposal.id}

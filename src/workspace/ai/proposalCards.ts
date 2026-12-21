@@ -18,7 +18,7 @@ export function buildProposalCardItems(
       });
     });
   proposals
-    .filter((proposal) => !proposal.applied && !proposal.rejected && !isConfirmOnlyProposal(proposal.kind))
+    .filter((proposal) => !proposal.applied && !proposal.rejected && !isConfirmOnlyProposal(proposal))
     .forEach((proposal) => {
       items.push({
         targetId: proposal.id,
