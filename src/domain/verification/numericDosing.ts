@@ -109,7 +109,7 @@ function dayMarkersIn(text: string): DayMarker[] {
 function sentenceStartBefore(text: string, position: number): number {
   for (let index = position - 1; index >= 0; index -= 1) {
     const ch = text[index];
-    if (ch === '\n' || ch === '!' || ch === '?' || ch === '。') return index + 1;
+    if (ch === '\n' || ch === '!' || ch === '?' || ch === '。' || ch === '{' || ch === '}') return index + 1;
     if (ch === '.') {
       const prev = text[index - 1] ?? '';
       const next = text[index + 1] ?? '';
@@ -168,7 +168,8 @@ export function extractDoseFacts(text: string): DoseFact[] {
     push(compound.index, compound.end, compound.raw, compound.raw, 'compound');
   }
   for (const single of findSingleDosages(text)) {
-    push(single.index, single.end, single.raw || text.slice(single.index, single.end), single.token, 'single');
+    const raw = (single as { raw?: string }).raw || text.slice(single.index, single.end);
+    push(single.index, single.end, raw, single.token, 'single');
   }
   return facts.sort((a, b) => a.start - b.start);
 }
