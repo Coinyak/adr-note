@@ -12,7 +12,7 @@ import {
 
 const TOTAL_PHRASE_BEFORE_END_RE =
   /(?:(?:1일|하루|일일)\s*총\s*(?:용량|량)|총\s*(?:용량|량)|daily\s+total(?:\s+dose)?|total\s+daily\s+dose)\s*(?:은|는|이|가|을|를|의|:)?\s*$/i;
-const DRUG_STOPWORDS = /^(?:복용|투여|주사|경구|정맥|환자|당시|후|전|및|과|와|또는|그리고|총|총량|용량|시작|중지|중단|변경|위해|으로|에서|에는|의|가|이|은|는|을|를|로|1일|하루|일일|오늘|금일|당일|어제|전일|작일|내일|명일|daily|total|dose|of|for)$/i;
+const DRUG_STOPWORDS = /^(?:복용|투여|주사|경구|정맥|환자|당시|후|전|및|과|와|또는|그리고|총|총량|용량|시작|중지|중단|변경|위해|으로|에서|에는|에|부터|까지|의|가|이|은|는|을|를|로|1일|하루|일일|오늘|금일|당일|어제|전일|작일|내일|명일|daily|total|dose|of|for)$/i;
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -51,8 +51,14 @@ export function extractDrugKeyNear(text: string, start: number, knownDrugs: read
   if (totalContextAt(text, start)) {
     prefix = prefix.replace(TOTAL_PHRASE_BEFORE_END_RE, '').replace(/\s*(?:은|는|이|가|을|를|의)?\s*$/, '');
   }
-  // '합성약 A 1일 2회 50mg'처럼 빈도가 용량 앞에 와도 빈도 표현을 약명에서 제거한다.
-  const withoutFrequency = removeFrequencyPhrases(prefix);
+  // '합성약 A 1일 2회 50mg'·'2026-12-20 합성약 A 50mg'처럼 빈도·날짜가 용량 앞에 와도 약명에서 제거한다.
+  let withoutFrequency = removeFrequencyPhrases(prefix);
+  const prefixMarkers = dayMarkersIn(withoutFrequency);
+  for (const marker of [...prefixMarkers].sort((a, b) => b.start - a.start)) {
+    withoutFrequency = withoutFrequency.slice(0, marker.start)
+      + ' '.repeat(marker.end - marker.start)
+      + withoutFrequency.slice(marker.end);
+  }
   const tail = withoutFrequency
     .split(/[,;]|(?:[가-힣A-Za-z](?:및|과|와)(?=\s))|(?:\s+(?:및|과|와|그리고|또는)\s+)/)
     .pop() ?? withoutFrequency;
