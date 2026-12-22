@@ -212,53 +212,21 @@ describe('R05 — 상대 기간의 사건 문맥과 기준일', () => {
     expect(result.violations.filter((item) => item.details?.reason === 'relative_date')).toEqual([]);
   });
 
-  test('무관한 날짜쌍·다른 약 회차·반대 방향·불명확한 기준일은 보류한다', () => {
-    const unrelatedDatePair = verifyNumericFormulationGuard({
-      rawText: '2026-03-01 검사 시행. 2026-03-04 발진 발생.',
-      opinion: '투약 3일 후 발진이 발생했다.',
-    });
-    expect(unrelatedDatePair.violations.some((item) => item.details?.reason === 'relative_date')).toBe(true);
-
-    const otherDrug = '2026-03-01 합성약 A 투약. 2026-03-04 합성약 B 투약. 2026-03-07 발진 발생.';
-    expect(verifyNumericFormulationGuard({
-      rawText: otherDrug,
-      opinion: '합성약 A 투약 3일 후 발진이 발생했다.',
-    }).violations.some((item) => item.details?.reason === 'relative_date')).toBe(true);
-    expect(verifyNumericFormulationGuard({
-      rawText: otherDrug,
-      opinion: '합성약 B 투약 3일 후 발진이 발생했다.',
-    }).violations.filter((item) => item.details?.reason === 'relative_date')).toEqual([]);
-
-    expect(verifyNumericFormulationGuard({
-      rawText: source,
-      opinion: '발진 3일 후 투약이 시작되었다.',
-    }).violations.some((item) => item.details?.reason === 'relative_date')).toBe(true);
-
-    expect(verifyNumericFormulationGuard({
-      rawText: '합성약 A 투약 후 발진이 발생했다.',
-      opinion: '투약 3일 후 발진이 발생했다.',
-    }).violations.some((item) => item.details?.reason === 'relative_date')).toBe(true);
-
-    expect(verifyNumericFormulationGuard({
-      rawText: '2026-03-01 발진, 2026-03-04 투여.',
-      opinion: '투여 3일 후 발진이 발생했다.',
-    }).violations.some((item) => item.details?.reason === 'relative_date')).toBe(true);
+  test('어느 약·사건의 기간인지는 추측하지 않고, 원문의 날짜로 나오지 않는 기간만 안내한다', () => {
+    const reasons = (rawText: string, opinion: string) => verifyNumericFormulationGuard({ rawText, opinion })
+      .violations.map((item) => `${item.details?.reason}:${item.severity}`);
+    const twoDrugs = '2026-03-01 합성약 A 투약. 2026-03-04 합성약 B 투약. 2026-03-07 발진 발생.';
+    expect(reasons(twoDrugs, '합성약 B 투약 3일 후 발진이 발생했다.')).toEqual([]);
+    expect(reasons(twoDrugs, '합성약 A 투약 6일 후 발진이 발생했다.')).toEqual([]);
+    expect(reasons(twoDrugs, '합성약 A 투약 20일 후 발진이 발생했다.')).toEqual(['interval:warning']);
+    expect(reasons('합성약 A 투약 후 발진이 발생했다.', '투약 3일 후 발진이 발생했다.')).toEqual(['interval:warning']);
   });
 
-  test('이내·경은 확정 날짜로 파생하지 않고 째 상대 날짜도 사건 문맥과 함께 검증한다', () => {
-    for (const source of ['2026-03-01 투여 시작. 3일 이내 발진.', '2026-03-01 투여 시작. 3일경 발진.']) {
-      const derived = verifyNumericFormulationGuard({ rawText: source, opinion: '2026-03-04 발진이 발생했다.' });
-      expect(derived.violations.some((item) => item.details?.reason === 'date' && item.message.includes('2026-03-04')), source).toBe(true);
+  test('째·이내·경으로 적은 간격으로도 날짜를 계산하고, 동떨어진 기간은 안내한다', () => {
+    for (const rawText of ['2026-03-01 투여 시작. 3일째 발진.', '2026-03-01 투여 시작. 3일 이내 발진.', '2026-03-01 투여 시작. 3일경 발진.']) {
+      expect(verifyNumericFormulationGuard({ rawText, opinion: '2026-03-04 발진이 발생했다.' }).violations, rawText).toEqual([]);
+      expect(verifyNumericFormulationGuard({ rawText, opinion: '투여 99일째 발진이 발생했다.' }).violations[0], rawText)
+        .toMatchObject({ severity: 'warning', details: { reason: 'interval' } });
     }
-    const ordinal = verifyNumericFormulationGuard({
-      rawText: '2026-03-01 투여 후 3일째 발진 발생.',
-      opinion: '투여 3일째 발진이 발생했다.',
-    });
-    expect(ordinal.violations.filter((item) => item.details?.reason === 'relative_date')).toEqual([]);
-    const ordinalChanged = verifyNumericFormulationGuard({
-      rawText: '2026-03-01 투여 후 3일째 발진 발생.',
-      opinion: '투여 99일째 발진이 발생했다.',
-    });
-    expect(ordinalChanged.violations.some((item) => item.details?.reason === 'relative_date' && item.message.includes('99일후'))).toBe(true);
   });
 });
