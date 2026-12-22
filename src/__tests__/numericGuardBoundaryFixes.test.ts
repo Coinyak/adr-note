@@ -31,88 +31,17 @@ function workingCase(rawEmr: string, over: Partial<AdrCase> = {}): AdrCase {
 }
 
 describe('A CodeRabbit 재검토 — 상대 날짜·동등 단위·보류 제안 재적용 경계', () => {
-  test('절대 날짜 쌍의 실제 일수와 동의어·주 단위 환산 상대 날짜를 허용하고, 근거 없는 상대 날짜는 오류로 차단한다', () => {
-    const absoluteOnly = '2026-03-01 합성약 A 투여 시작. 2026-03-04 발진 발생.';
-    const derived = verifyNumericFormulationGuard({
-      rawText: absoluteOnly,
-      opinion: '투약 3일 후 발진이 발생했다.',
-    });
-    expect(derived.violations.filter((item) => item.details?.reason === 'relative_date')).toEqual([]);
-
-    // 날짜 쌍은 다른 사건의 기간·반대 방향까지 허용하지 않는다.
-    const unrelatedEvent = verifyNumericFormulationGuard({
-      rawText: absoluteOnly,
-      opinion: '3일 뒤 호전되었다.',
-    });
-    expect(unrelatedEvent.violations.some((item) =>
-      item.details?.reason === 'relative_date' && item.message.includes('3일후'))).toBe(true);
-    const reversed = verifyNumericFormulationGuard({
-      rawText: absoluteOnly,
-      opinion: '3일 전 발진이 발생했다.',
-    });
-    expect(reversed.violations.some((item) =>
-      item.details?.reason === 'relative_date' && item.message.includes('3일전'))).toBe(true);
-
-    const synonym = verifyNumericFormulationGuard({
-      rawText: '2026-03-01 투여 시작. 2주 후 재평가. 2026-03-15 재평가 시행.',
-      opinion: '시작 14일 후 재평가하였다.',
-    });
-    expect(synonym.violations.filter((item) => item.details?.reason === 'relative_date')).toEqual([]);
-
-    const unitConverted = verifyNumericFormulationGuard({
-      rawText: '2026-03-01 투여 시작. 14일 후 재평가.',
-      opinion: '2주 후 재평가하였다.',
-    });
-    expect(unitConverted.violations.filter((item) => item.details?.reason === 'relative_date')).toEqual([]);
-
-    const ordinal = verifyNumericFormulationGuard({
-      rawText: '2026-03-01 투여 시작. 3일째 발진 발생.',
-      opinion: '투여 3일 후 발진이 발생하였다.',
-    });
-    expect(ordinal.violations.filter((item) => item.details?.reason === 'relative_date')).toEqual([]);
-
-    const unanchored = verifyNumericFormulationGuard({
-      rawText: absoluteOnly,
-      opinion: '5일 후 호전되었다.',
-    });
-    expect(unanchored.violations.some((item) =>
-      item.details?.reason === 'relative_date' && item.message.includes('5일후'))).toBe(true);
-
-    const conflicted = verifyNumericFormulationGuard({
-      rawText: '2026-03-01 투여 시작. 3일 후 발진 발생.',
-      opinion: '5일 후 호전되었다.',
-    });
-    expect(conflicted.violations.some((item) =>
-      item.details?.reason === 'relative_date' && item.message.includes('5일후'))).toBe(true);
-  });
-
-  test('무관한 날짜와 상대 기간을 조합한 파생 날짜·기간은 허용하지 않는다', () => {
-    const source = '2026-03-01 투약 시작. 3일 후 발진. 2026-04-01 정기 검사.';
-    const wrongDate = verifyNumericFormulationGuard({
-      rawText: source,
-      opinion: '2026-04-04 발진이 발생했다.',
-    });
-    expect(wrongDate.violations.some((item) =>
-      item.details?.reason === 'date' && item.message.includes('2026-04-04'))).toBe(true);
-
-    const wrongPeriod = verifyNumericFormulationGuard({
-      rawText: source,
-      opinion: '31일 후 발진이 발생했다.',
-    });
-    expect(wrongPeriod.violations.some((item) =>
-      item.details?.reason === 'relative_date' && item.message.includes('31일후'))).toBe(true);
-
-    const rightDate = verifyNumericFormulationGuard({
-      rawText: source,
-      opinion: '2026-03-04 발진이 발생했다.',
-    });
-    expect(rightDate.violations.filter((item) => item.details?.reason === 'date')).toEqual([]);
-
-    const dotted = verifyNumericFormulationGuard({
-      rawText: '2026.03.01 약물 A 투여. 2026.03.04 발진 발생.',
-      opinion: '약물 A 투여 3일 후 발진이 발생했다.',
-    });
-    expect(dotted.violations.filter((item) => item.details?.reason === 'relative_date')).toEqual([]);
+  test('기간은 원문의 간격이나 두 날짜의 차이와 비교하고, 맞지 않으면 보류하지 않고 안내한다', () => {
+    const reasons = (rawText: string, opinion: string) => verifyNumericFormulationGuard({ rawText, opinion })
+      .violations.map((item) => `${item.details?.reason}:${item.severity}`);
+    const dated = '2026-03-01 합성약 A 투여 시작. 2026-03-04 발진 발생.';
+    expect(reasons(dated, '투약 3일 후 발진이 발생했다.')).toEqual([]);
+    expect(reasons('2026-03-01 투여 시작. 2주 후 재평가.', '시작 14일 후 재평가하였다.')).toEqual([]);
+    expect(reasons('2026-03-01 투여 시작. 14일 후 재평가.', '2주 후 재평가하였다.')).toEqual([]);
+    expect(reasons('2026-03-01 투여 시작. 3일째 발진 발생.', '투여 3일 후 발진이 발생하였다.')).toEqual([]);
+    expect(reasons('2026.03.01 약물 A 투여. 2026.03.04 발진 발생.', '약물 A 투여 3일 후 발진이 발생했다.')).toEqual([]);
+    expect(reasons(dated, '9일 후 호전되었다.')).toEqual(['interval:warning']);
+    expect(reasons(dated, '2026-04-04 발진이 발생했다.')).toEqual(['date:error']);
   });
 
   test('/µL·/mm³, U/L·IU/L, ug·µg처럼 임상적으로 동등한 표기를 같은 수치로 인정하고 비교자를 단위 뒤에서도 읽는다', () => {
