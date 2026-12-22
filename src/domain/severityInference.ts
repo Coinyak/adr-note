@@ -1,6 +1,7 @@
 import { extractCtcaeGradeNumber } from '../constants/ctcaeGuideline';
 import type { AdrCase, CtcaeGradeCheck, SaeCriterionCheck } from '../types/adr';
 import { getDerivedSeverityRank, isPlaceholderText } from './adrUpdate';
+import { judgeMention } from './emrIndex/contextTagger';
 import {
   CLAUSE_SPLIT_RE,
   CTCAE_GRADE_DEFS,
@@ -28,7 +29,7 @@ const ANC_DIRECT_UNIT_RE =
   /^(?:cells?\s*)?\/\s*(?:u?l|[µμ]l|mcl|mm[3³])(?![a-z\d/])/i;
 const ANC_LABEL_RE = /\bANC\b|절대\s*호중구(?:\s*수치?)?|호중구\s*수치?/gi;
 const ANC_VALUE_RE =
-  /^\s*(?:[:=]\s*)?(<=|<|≤)?\s*(\d+(?:,\d{3})*(?:\.\d+)?)(?!\d|,\d)([^\n.;,)]{0,20})?/i;
+  /^\s*(?:[:=]\s*)?(<=|<|≤)?\s*(\d+(?:,\d{3})*(?:\.\d+)?)(?!\d|,\d)([^\n.;,()[\]{]{0,20})?/i;
 const ANC_SUFFIX_RE = /^(?:미만|이하|까지|로|으로|에서)(?=\s|$)/;
 
 /** ANC 표기에서 측정값과 상한(이하·미만) 표기를 구분해 읽는다. */
@@ -66,74 +67,54 @@ function parseLowAncInClause(clause: string): boolean {
   return isAncBelow(extractClauseAncReading(clause), 500);
 }
 
+const HOSPITAL_RECORD_RE = /역격리|reverse\s*isolation|입원[^.\n]{0,12}(?:연장|지연)|재입원/gi;
+const SERIOUS_RECORD_RE = /무과립구증|agranulocytosis|입원\s*(?:치료|관찰)\s*(?:필요|시행|권고)/gi;
+const GCSF_ACTION_RE =
+  /(?<=(?:G-?CSF|과립구\s*집락\s*자극)[^\n]{0,20})(?<!미)(?:투여|투약|시행|적용|사용|치료|started|given|administered|received)/gi;
+const SERIOUS_OUTCOME_RE = /사망|생명\s*위협|생명을\s*위협|영구적\s*장애|선천성\s*기형|fatal|death|life[- ]threatening/gi;
+
+/** 같은 절에 있는 다른 부정('이상 없었으나 재입원함')에 걸리지 않도록 언급마다 직접 붙은 표현만 본다. */
+function recordsEvent(clause: string, event: RegExp): boolean {
+  return !HISTORICAL_OR_RULEOUT_RE.test(clause) && [...clause.matchAll(event)].some((match) => (
+    judgeMention(clause, match.index, match.index + match[0].length) === 'confirmed'
+  ));
+}
+
 function clauseHasObjectiveSevereEvidence(clause: string): boolean {
-  if (!clause.trim()) return false;
-  if (HISTORICAL_OR_RULEOUT_RE.test(clause)) return false;
-  if (parseLowAncInClause(clause)) return true;
-  const negatedTarget =
-    /(?:무과립구증|agranulocytosis|역격리|reverse\s*isolation|재입원|입원[^.\n]{0,12}(?:연장|지연))[^.\n]{0,16}(?:없|아님|불필요|배제|제외|미시행)/i;
-  if (negatedTarget.test(clause) || SEVERE_CLAUSE_NEGATION_RE.test(clause)) return false;
-  const gcsfMention = /(?:G-?CSF|과립구\s*집락\s*자극)/i.test(clause) && /호중구|neutropenia|ANC/i.test(clause);
-  const gcsfPlanned = /(?:예정|고려|계획|미시행|보류|예상|필요\s*시|발생\s*시|권고)/.test(clause);
-  const gcsfActual = gcsfMention && (
-    /(?:투여|시행|적용|사용|치료|투약)(?:를|을)?\s*(?:하였다|했다|함|됨|하였음|시작|중|진행|받)|(?:started|given|administered|received)/i.test(clause)
-    || (!gcsfPlanned && /(?:투여|시행|적용|사용|치료)/.test(clause))
-  );
-  return (
-    /무과립구증|agranulocytosis/i.test(clause) ||
-    /역격리|reverse\s*isolation/i.test(clause) ||
-    /(?:입원[^.\n]{0,12}(?:연장|지연)|재입원|입원\s*(?:치료|관찰)\s*(?:필요|시행|권고))/.test(clause) ||
-    gcsfActual
-  );
+  return (parseLowAncInClause(clause) && !HISTORICAL_OR_RULEOUT_RE.test(clause))
+    || recordsEvent(clause, HOSPITAL_RECORD_RE)
+    || recordsEvent(clause, SERIOUS_RECORD_RE)
+    || (/호중구|neutropenia|ANC/i.test(clause) && recordsEvent(clause, GCSF_ACTION_RE));
 }
 
 /** ANC<500·무과립구증·역격리·G-CSF·입원 연장처럼 객관적 중대성 근거가 본문에 있는지 확인한다. */
 export function hasObjectiveSevereEvidence(detail: string): boolean {
-  const text = (detail || '').trim();
-  if (!text) return false;
-  return text
-    .split(CLAUSE_SPLIT_RE)
-    .map((clause) => clause.trim())
-    .filter(Boolean)
-    .some((clause) => clauseHasObjectiveSevereEvidence(clause));
+  return clausesOf(detail).some(clauseHasObjectiveSevereEvidence);
 }
 
-export function hasObjectiveSevereEvidenceForTerm(detail: string, term: string, totalAdrCount: number): boolean {
-  if (totalAdrCount <= 1) return hasObjectiveSevereEvidence(detail);
-  const text = (detail || '').trim();
-  if (!text) return false;
+function clausesOf(detail: string): string[] {
+  return (detail || '').split(CLAUSE_SPLIT_RE).map((clause) => clause.trim()).filter(Boolean);
+}
+
+/** 이 이상반응에 해당하는 원문 문장을 찾는다. 행이 하나면 그 행의 기록으로 본다. */
+function clauseForTerm(detail: string, term: string, totalAdrCount: number, isSevere: (clause: string) => boolean): string | null {
   const isNeutropeniaRow = /호중구|중성구|무과립구|백혈구|혈구|neutrop|agranulocyt|anc/i.test(term);
-  const termTokens = term
-    .split(/[\s,;/·()]+/)
-    .map((t) => t.trim().toLowerCase())
-    .filter((t) => t.length >= 2);
-  return text
-    .split(CLAUSE_SPLIT_RE)
-    .map((clause) => clause.trim())
-    .filter(Boolean)
-    .some((clause) => {
-      if (!clauseHasObjectiveSevereEvidence(clause)) return false;
-      const lowerClause = clause.toLowerCase();
-      if (isNeutropeniaRow && (/ANC|무과립구|agranulocyt|역격리|G-?CSF|호중구/i.test(clause))) {
-        return true;
-      }
-      return termTokens.some((tok) => lowerClause.includes(tok));
-    });
+  const termTokens = term.toLowerCase().split(/[\s,;/·()]+/).filter((token) => token.length >= 2);
+  return clausesOf(detail).find((clause) => {
+    if (!isSevere(clause)) return false;
+    if (totalAdrCount <= 1) return true;
+    if (isNeutropeniaRow && /ANC|무과립구|agranulocyt|역격리|G-?CSF|호중구/i.test(clause)) return true;
+    return termTokens.some((token) => clause.toLowerCase().includes(token));
+  }) ?? null;
+}
+
+/** 측정된 ANC가 500 미만인지처럼 숫자로 확인되는 중대 근거. 값을 바꾸는 근거는 이것뿐이다. */
+export function hasSevereLabForTerm(detail: string, term: string, totalAdrCount: number): boolean {
+  return clauseForTerm(detail, term, totalAdrCount, parseLowAncInClause) !== null;
 }
 
 export function hasNarrativeSeriousOutcome(detail: string): boolean {
-  const text = (detail || '').trim();
-  if (!text) return false;
-  return text
-    .split(CLAUSE_SPLIT_RE)
-    .map((clause) => clause.trim())
-    .filter(Boolean)
-    .some(
-      (clause) =>
-        !SEVERE_CLAUSE_NEGATION_RE.test(clause) &&
-        !HISTORICAL_OR_RULEOUT_RE.test(clause) &&
-        /(?:사망|생명\s*위협|생명을\s*위협|영구적\s*장애|선천성\s*기형|fatal|death|life[- ]threatening)/i.test(clause),
-    );
+  return clausesOf(detail).some((clause) => recordsEvent(clause, SERIOUS_OUTCOME_RE));
 }
 
 export function buildDefaultCtcaeGrades(curCase: AdrCase): CtcaeGradeCheck[] {
@@ -246,12 +227,7 @@ export function inferObjectiveCtcaeFromCase(curCase: AdrCase): { grade: number; 
     };
   }
 
-  const hasHospitalization = clauses.some(
-    (clause) =>
-      !SEVERE_CLAUSE_NEGATION_RE.test(clause) &&
-      !/(?:입원[^.\n]{0,12}(?:연장|지연)|재입원)[^.\n]{0,16}(?:없|아님|불필요|배제|제외|미시행)/.test(clause) &&
-      /(?:입원[^.\n]{0,12}(?:연장|지연)|재입원|입원\s*치료|역격리|reverse\s*isolation)/i.test(clause),
-  );
+  const hasHospitalization = clauses.some((clause) => recordsEvent(clause, HOSPITAL_RECORD_RE));
 
   if ((isAncBelow(minAnc, 500)) || hasHospitalization || maxFeverTemp > 40.0) {
     return {
@@ -311,19 +287,30 @@ export function buildDefaultSaeItems(curCase: AdrCase): SaeCriterionCheck[] {
   }));
 }
 
-/** 본문에 ANC<500·무과립구증·역격리·G-CSF 같은 객관적 근거가 있으면 비중대 행을 중대로 올린다. */
+function rowsToCheck(c: AdrCase): { rows: Set<AdrCase['adrRows'][number]>; count: number } {
+  const active = c.adrRows.filter((row) => !isPlaceholderText(row.term));
+  const rows = active.filter((row) => !row.sae.trim() || row.sae.trim() === '비중대');
+  return { rows: new Set(rows), count: active.length || c.adrRows.length };
+}
+
+/** 측정된 ANC가 500 미만이면 비중대 행을 중대로 올린다. '재입원' 같은 서술은 뜻을 추측해 값을 바꾸지 않는다. */
 export function reconcileAdrSeverity(c: AdrCase): AdrCase {
-  if (!hasObjectiveSevereEvidence(c.detail)) return c;
-  const activeCount = c.adrRows.filter((row) => !isPlaceholderText(row.term)).length || c.adrRows.length;
-  let changed = false;
-  const adrRows = c.adrRows.map((row) => {
-    const sae = row.sae.trim();
-    if (sae && sae !== '비중대') return row;
-    if (!hasObjectiveSevereEvidenceForTerm(c.detail, row.term, activeCount)) return row;
-    changed = true;
-    return { ...row, sae: '중대 (의학적으로 중요)' };
+  const { rows, count } = rowsToCheck(c);
+  const adrRows = c.adrRows.map((row) => (rows.has(row) && hasSevereLabForTerm(c.detail, row.term, count)
+    ? { ...row, sae: '중대 (의학적으로 중요)' }
+    : row));
+  return adrRows.some((row, index) => row !== c.adrRows[index]) ? { ...c, adrRows } : c;
+}
+
+/** AI가 비중대로 둔 행에 중대성 관련 서술이 있으면 원문을 그대로 보여 주는 참고 안내. 답변을 요구하지 않는다. */
+export function severityRecordNotices(c: AdrCase): string[] {
+  const { rows, count } = rowsToCheck(c);
+  return [...rows].flatMap((row) => {
+    const record = clauseForTerm(c.detail, row.term, count, (clause) => (
+      clauseHasObjectiveSevereEvidence(clause) || hasNarrativeSeriousOutcome(clause)
+    ));
+    return record ? [`${row.term.trim()}: 원문에 "${record}"라는 기록이 있습니다. 표의 중대성(${row.sae.trim() || '미입력'})을 볼 때 참고하세요.`] : [];
   });
-  return changed ? { ...c, adrRows } : c;
 }
 
 /** 표·본문에 중대 근거가 없는데 검토의견에 `[중대한 이상사례]`가 붙으면 해당 표기만 제거한다. */

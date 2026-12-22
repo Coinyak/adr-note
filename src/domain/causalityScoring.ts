@@ -1,14 +1,18 @@
 import type { CausalityChecklistItem, EvalCheckState } from '../types/adr';
+import type { ClinicalFactsPayload } from '../services/tauri/clinical';
 import { isPlaceholderText } from '../utils/casePlaceholder';
 import {
   computeKorGrade,
   computeNaranjoGrade,
+  effectiveTemporalOk,
   formatKorSummary,
   formatNaranjoSummary,
 } from './causalityRules';
 import {
   KOR_SCORE_SPEC,
   NARANJO_SCORE_SPEC,
+  buildDefaultKorItems,
+  buildDefaultNaranjoItems,
   mergeLockedChecklistItems,
   type ScoreItemSpec,
 } from './evalChecklist';
@@ -161,6 +165,77 @@ function itemsBySlot(
     if (slot && !mapped.has(slot)) mapped.set(slot, item);
   }
   return mapped;
+}
+
+/** 구조화된 공통 사실로 공식 배점이 확정된 문항 슬롯만 고른다. 미상(null/unknown) 슬롯은 AI 판단에 맡긴다. */
+function confirmedFactSlots(facts: ClinicalFactsPayload, kind: 'kor' | 'naranjo'): Set<number> {
+  const known = (value: boolean | null | undefined) => value === true || value === false;
+  const temporalKnown = effectiveTemporalOk(facts) !== null;
+  const labelKnown = facts.labelStatus === 'labeled' || facts.labelStatus === 'case_report';
+  const slots = new Set<number>();
+  if (kind === 'kor') {
+    if (temporalKnown) slots.add(1);
+    if (known(facts.dechallengeImproved)) slots.add(2);
+    if (known(facts.priorExposureAdr)) slots.add(3);
+    if (known(facts.concomCanExplain)) slots.add(4);
+    if (known(facts.nonDrugExplain)) slots.add(5);
+    if (labelKnown) slots.add(6);
+    if (known(facts.rechallengeRecurred)) slots.add(7);
+    if (known(facts.specificTestPositive)) slots.add(8);
+  } else {
+    if (labelKnown) slots.add(1);
+    if (temporalKnown) slots.add(2);
+    if (known(facts.dechallengeImproved)) slots.add(3);
+    if (known(facts.rechallengeRecurred)) slots.add(4);
+    if (facts.concomCanExplain === true || facts.nonDrugExplain === true
+      || (facts.concomCanExplain === false && facts.nonDrugExplain === false)) slots.add(5);
+    if (known(facts.placeboRecurred)) slots.add(6);
+    if (known(facts.toxicLevelDetected)) slots.add(7);
+    if (known(facts.doseDependent)) slots.add(8);
+    if (known(facts.priorExposureAdr)) slots.add(9);
+    // 객관적 증거는 양성이 확인된 경우만 확정 사실로 본다(근거 미검출은 AI 판단 여지).
+    if (facts.objectiveEvidence === true) slots.add(10);
+  }
+  return slots;
+}
+
+/**
+ * 확인된 공통 사실과 배점이 모순되는 AI 문항만 제외한다.
+ * 남은 문항은 기존 sanitizeAndScoreAiChecklist가 누락 슬롯을 규칙 문항으로 채워 재계산한다.
+ */
+export function filterAiChecklistAgainstFacts(
+  rawItems: CausalityChecklistItem[],
+  kind: 'kor' | 'naranjo',
+  facts: ClinicalFactsPayload,
+  existingLocked?: CausalityChecklistItem[],
+): CausalityChecklistItem[] {
+  if (!rawItems.length) return [];
+  const specs = kind === 'kor' ? KOR_SCORE_SPEC : NARANJO_SCORE_SPEC;
+  const allowedMap = kind === 'kor' ? KOR_ALLOWED_SCORES : NARANJO_ALLOWED_SCORES;
+  const expectedBySlot = itemsBySlot(
+    kind === 'kor' ? buildDefaultKorItems(facts) : buildDefaultNaranjoItems(facts),
+    specs,
+  );
+  const confirmed = confirmedFactSlots(facts, kind);
+  const lockedSlots = new Set<number>();
+  for (const item of existingLocked ?? []) {
+    if (!item.locked) continue;
+    const slot = resolveSlot(item.label, specs);
+    if (slot) lockedSlots.add(slot);
+  }
+  return rawItems.filter((item) => {
+    const slot = resolveSlot(item.label, specs);
+    if (!slot || item.locked || lockedSlots.has(slot) || !confirmed.has(slot)) return true;
+    const expected = expectedBySlot.get(slot);
+    if (!expected) return true;
+    const spec = specs[slot - 1];
+    const normalized = normalizeChecklistItem(
+      spec,
+      item,
+      allowedMap[slot] ?? [spec.okScore, 0, spec.noScore],
+    );
+    return normalized.score === expected.score;
+  });
 }
 
 /**

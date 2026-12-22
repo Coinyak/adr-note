@@ -301,7 +301,7 @@ describe('모순·모호 적대적 사례와 결정론·LLM 유도리 경계', (
     expect(v5Certain.ok).toBe(false);
   });
 
-  test('9. 적대적 sanitizeClinicalDetail은 행정·메타 주석·제목·라벨(근거:/추정:)을 벗겨 알맹이 사실만 남기고 임상 괄호와 가명 토큰은 보존한다', () => {
+  test('9. 적대적 sanitizeClinicalDetail은 서식·식별자만 벗기고 불확실·부정·과거 의미와 임상 괄호·가명 토큰을 보존한다', () => {
     const adversarial = [
       '## 임상 경과 요약',
       '**요약:** 68세 남성(추정 사구체여과율 eGFR 38 mL/min, 확인된 알레르기 없음)이 2026-09-01 합성약A 시작(확인 필요: 정확한 시각).',
@@ -314,16 +314,16 @@ describe('모순·모호 적대적 사례와 결정론·LLM 유도리 경계', (
     expect(cleaned).not.toContain('임상 경과 요약');
     expect(cleaned).not.toContain('**요약:**');
     expect(cleaned).not.toContain('확인 필요: 정확한 시각');
-    expect(cleaned).not.toContain('원문 근거 없음');
-    expect(cleaned).not.toContain('기록 불명확');
-    expect(cleaned).not.toContain('문헌상 보고됨');
     expect(cleaned).not.toContain('참고: 차트 확인');
     expect(cleaned).not.toContain('※');
-    expect(cleaned).not.toContain('근거:');
-    expect(cleaned).not.toContain('추정:');
+    expect(cleaned).not.toContain('\n근거:');
+    expect(cleaned).toContain('원문 근거 없음');
+    expect(cleaned).toContain('기록 불명확');
+    expect(cleaned).toContain('문헌상 보고됨');
+    expect(cleaned).toContain('추정: 9/4경 시작');
+    expect(cleaned).toContain('추가 차트 확인 권고');
     expect(cleaned).toContain('\n2026-09-05 ALT 210 U/L');
     expect(cleaned).toContain('(CK 4820 U/L)');
-    expect(cleaned).toContain('(9/4경 시작)');
     expect(cleaned).toContain('(추정 사구체여과율 eGFR 38 mL/min, 확인된 알레르기 없음)');
     expect(cleaned).toContain('(정상치 0-40, 기준치 대비 6배)');
     expect(cleaned).toContain('(중단 후 3일째 호전)');
@@ -346,7 +346,7 @@ describe('모순·모호 적대적 사례와 결정론·LLM 유도리 경계', (
     ].join('\n');
 
     const cleaned = sanitizeClinicalDetail(input);
-    expect(cleaned).toContain('저혈압 발생(투여 직전 혈압 80/50 mmHg).');
+    expect(cleaned).toContain('저혈압 발생(확인 필요: 투여 직전 혈압 80/50 mmHg).');
     expect(cleaned).toContain('합성약A 시작.');
     expect(cleaned).not.toContain('정확한 시각');
     expect(cleaned).toContain('([PATIENT_1] 발진)');
