@@ -24,12 +24,7 @@ import { looksLikeLongClinicalPaste } from './chatPaste';
 export { buildAmbiguousChatChoice, isClarificationJudgmentRequest } from './chatClarificationCards';
 export { buildEmptyA4ProofreadChoice, extractChatEmrCandidate, looksLikeLongClinicalPaste } from './chatPaste';
 export { parseProposalFollowup, type ProposalFollowupAction } from './chatProposalFollowup';
-import {
-  hasQuotedChatRuleDirective,
-  isChatRuleQuestionOrConsultation,
-  isChatRuleSaveNegation,
-  parseInProgressScopeNarrow,
-} from './chatRuleIntentGuards';
+import { isRuleQuestion, isRuleSaveRefusal, parseInProgressScopeNarrow } from './chatRuleIntentGuards';
 export { parseInProgressScopeNarrow, type InProgressScopeNarrow } from './chatRuleIntentGuards';
 export { hasClinicalAnalysisIntent } from './chatClinicalIntent';
 
@@ -538,8 +533,9 @@ const PROMOTE_REF_RE =
   /(?:그렇게|똑같이|동일하게|방금\s*(?:규칙|것|거|내용|설정)|이\s*(?:규칙|기준|방식)|그\s*(?:규칙|방식)|위\s*(?:규칙|내용))/;
 const PROMOTE_VERB_RE =
   /(?:해\s*줘|해줘|해주세요|적용|반영|추가|저장|등록|써\s*줘|써줘|작성)/;
+// '앞으로 모든 보고서…'는 앱이 직접 안내하는 저장 문구라서 뒤의 표현을 가리지 않는다.
 const GLOBAL_RULE_INTENT_RE =
-  /(?:규칙|지침|스타일|가이드)|(?:앞으로|이제\s*부터|다음\s*부터|이후로는|앞으론|항상|무조건|절대)[^\n]{0,80}(?:하지\s*마|하지마|쓰지|말고|말라|금지|제외|빼|생략|언급|사용|표기|작성|간결|요약|존댓|문체|반영|적용|추가|넣어|고쳐|바꿔|해줘|해주세요)|(?:존댓말|하지\s*마|하지마|빼고\s*작성|생략해|언급하지)/;
+  /앞으로\s*모든\s*(?:보고서|문서|사례)|(?:규칙|지침|스타일|가이드)|(?:앞으로|이제\s*부터|다음\s*부터|이후로는|앞으론|항상|무조건|절대)[^\n]{0,80}(?:하지\s*마|하지마|쓰지|말고|말라|금지|제외|빼|생략|언급|사용|표기|작성|간결|요약|존댓|문체|반영|적용|추가|넣어|고쳐|바꿔|해줘|해주세요)|(?:존댓말|하지\s*마|하지마|빼고\s*작성|생략해|언급하지)/;
 const CLINICAL_PASTE_CUE_RE =
   /(?:BP\s*\d|HR\s*\d|BT\s*\d|VAS\s*\d|POD\s*#?\d|HD\s*#?\d|\b(?:S|O|A|P)\)|#?\d{2,4}[-./]\d{1,2}[-./]\d{1,2}|복용하지\s*말|금기|투여\s*중단|(?:복용|투여|처방|교육|안내)[^.\n]{0,16}(?:하라고|말라고|하도록|하지\s*말|말라|금지)|(?:복용|투여|처방|투약)[^.\n]{0,20}(?:기록|시간|용량|횟수|교육|안내|중단|금지))/i;
 // '앞으로'와 '모든 보고서'는 범위 표현일 뿐 규칙 의도가 아니다. 이 둘을 규칙 메타로 인정하면
@@ -699,13 +695,7 @@ export function parseChatRuleCommand(
   if (CLINICAL_PASTE_CUE_RE.test(normalized) && !EXPLICIT_RULE_META_RE.test(normalized)) {
     return null;
   }
-  if (
-    isChatRuleSaveNegation(normalized) ||
-    isChatRuleQuestionOrConsultation(normalized) ||
-    hasQuotedChatRuleDirective(normalized)
-  ) {
-    return null;
-  }
+  if (isRuleQuestion(normalized) || isRuleSaveRefusal(normalized)) return null;
 
   const globalRuleCandidate = extractExplicitGlobalRuleText(normalized);
   if (REPORT_ONLY_SCOPE_RE.test(normalized)) {

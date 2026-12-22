@@ -253,3 +253,31 @@ test('one-time style requests leave common rules unchanged', async ({ page }, in
   expect(unexpected).toEqual([]);
   await page.screenshot({ path: info.outputPath('one-time-style-rules-chat.png') });
 });
+
+test('a question read as a rule is answered in one click without saving anything', async ({ page }, info) => {
+  const unexpected = await prepare(page);
+  await page.getByTestId('home-new-doc').click();
+  await page.locator('[data-asec="detail"] .a4-editor[contenteditable="true"]').fill('합성 기록: 발진 발생.');
+  const calls = () => page.evaluate(() => (window as any).__browserTestCalls?.length ?? 0);
+  const ask = async (text: string) => {
+    await page.locator('#chatInput').fill(text);
+    await page.getByRole('button', { name: '보내기' }).click();
+  };
+
+  await ask('왜 존댓말 규칙이 안 지켜졌는지 설명해줘');
+  await expect(page.getByTestId('chat-rule-confirm-card')).toBeVisible();
+  await page.screenshot({ path: info.outputPath('rule-card.png') });
+  const beforeGlobal = await calls();
+  await page.getByRole('button', { name: '저장하지 않고 답변받기', exact: true }).click();
+  await expect.poll(calls).toBeGreaterThan(beforeGlobal);
+
+  await ask('이 보고서에서만 약어를 금지하면 뭐가 달라지는지 설명해줘');
+  await expect(page.getByTestId('chat-rule-applied-card')).toBeVisible();
+  await page.screenshot({ path: info.outputPath('rule-applied.png') });
+  const beforeReport = await calls();
+  await page.getByRole('button', { name: '규칙 취소하고 답변받기', exact: true }).click();
+  await expect.poll(calls).toBeGreaterThan(beforeReport);
+
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('adr_note_settings_v1') ?? '{}').reportConfig?.customRules ?? [])).toHaveLength(0);
+  expect(unexpected).toEqual([]);
+});

@@ -34,6 +34,7 @@ export type ChatChoiceId =
   | 'adopt_emr_write'
   | 'rule_save'
   | 'rule_cancel'
+  | 'rule_answer'
   | 'custom';
 
 export interface ChatChoiceOption {
@@ -54,6 +55,8 @@ export interface ChatChoicePrompt {
 export interface ChatRuleConfirmPrompt {
   caseId: string;
   text: string;
+  /** 규칙으로 읽은 원래 말. 오인이면 이 말을 AI에 보내 답을 받는다. */
+  sourceText: string;
   reportText?: string;
   promotedFromReport?: boolean;
   remainingRequest?: string;

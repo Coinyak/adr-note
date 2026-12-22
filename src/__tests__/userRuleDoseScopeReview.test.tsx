@@ -3,7 +3,6 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { ConfirmProposalCard } from '../components/rightpanel/ConfirmProposalCard';
 import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import { parseChatRuleCommand } from '../domain/chatActions';
-import { isChatRuleQuestionOrConsultation } from '../domain/chatRuleIntentGuards';
 import { compileRules } from '../domain/governance/ruleCompiler';
 import { detectRuleConflicts, lengthDirection } from '../domain/governance/ruleConflicts';
 import { verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
@@ -60,7 +59,6 @@ describe('상세내용 이력이 없어도 검토의견의 규칙 준수는 판�
 
 test('규칙을 넣었을 때의 영향을 묻는 말은 저장 명령이 아니다', () => {
   for (const question of [
-    '앞으로 모든 보고서 간결체 규칙 넣으면 왜 충돌나는지 알려주세요',
     '앞으로 모든 보고서에 존댓말 규칙 추가할까요? 조언해 주세요',
     '앞으로 모든 보고서 간결체로 바꾸면 어떤 영향이 있는지 설명해 주세요?',
   ]) expect(parseChatRuleCommand(question), question).toBeNull();
@@ -68,7 +66,6 @@ test('규칙을 넣었을 때의 영향을 묻는 말은 저장 명령이 아니
     '앞으로 모든 보고서의 검토의견은 존댓말로 작성해 주세요',
     '앞으로 모든 보고서 존댓말로 해줄래?',
   ]) expect(parseChatRuleCommand(command)?.scope, command).toBe('global');
-  expect(isChatRuleQuestionOrConsultation('앞으로 모든 보고서에서 이상반응 경과를 자세히 설명해 주세요')).toBe(false);
 });
 
 test('문장 수와 글자 수는 서로 비교하지 않는다', () => {

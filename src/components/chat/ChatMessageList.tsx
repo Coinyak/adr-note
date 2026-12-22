@@ -44,16 +44,16 @@ const ChatChoiceCard: React.FC<ChatChoiceCardProps> = ({ messageId, prompt, onRe
     onResolve(messageId, selectedId, request);
   };
 
-  if (prompt.options.some((option) => option.id === 'rule_save')) {
+  if (prompt.options.some((option) => option.id === 'rule_answer')) {
     return (
       <fieldset
         className={`chat-choice-card chat-rule-confirm ${resolved ? 'resolved' : ''}`}
         aria-label={prompt.question}
-        data-testid="chat-rule-confirm-card"
+        data-testid={prompt.options.length > 1 ? 'chat-rule-confirm-card' : 'chat-rule-applied-card'}
         disabled={resolved}
       >
         <div className="chat-rule-confirm-title">{prompt.question}</div>
-        <div className="chat-rule-confirm-details">{prompt.originalRequest}</div>
+        {prompt.originalRequest && <div className="chat-rule-confirm-details">{prompt.originalRequest}</div>}
         {resolved ? (
           <div className="chat-choice-resolved">
             선택됨 · {prompt.options.find((item) => item.id === prompt.resolvedOptionId)?.label}

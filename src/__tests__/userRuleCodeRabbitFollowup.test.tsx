@@ -167,7 +167,7 @@ describe('채팅 규칙 의도', () => {
       expect(parseChatRuleCommand(rule)?.scope, rule).toBe('global');
       expect(isRuleConfirmCancelCommand(rule), rule).toBe(false);
     }
-    for (const refusal of ['공통 규칙에 추가하지 마', '아직 저장하지 마', '모든 보고서에 존댓말을 적용하지 마', '모든 보고서에 이 내용을 적용하지 마']) {
+    for (const refusal of ['공통 규칙에 추가하지 마', '아직 저장하지 마', '규칙 등록은 하지 마']) {
       expect(parseChatRuleCommand(refusal), refusal).toBeNull();
       expect(isRuleConfirmCancelCommand(refusal), refusal).toBe(true);
     }

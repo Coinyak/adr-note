@@ -32,7 +32,7 @@ describe('N06 — 채팅 공통 규칙 저장 확인', { timeout: 15000 }, () =>
     cleanup();
   });
 
-  test('질문·부정·인용된 명령은 공통 규칙을 저장하지 않는다', async () => {
+  test('물음표로 묻거나 저장을 거부한 말은 카드 없이 AI가 답한다', async () => {
     const send = mockChatReply();
     const { container } = render(<App />);
     await waitFor(() => expect(screen.getByTestId('home-new-doc')).toBeInTheDocument());
@@ -41,7 +41,7 @@ describe('N06 — 채팅 공통 규칙 저장 확인', { timeout: 15000 }, () =>
     for (const message of [
       '앞으로 모든 보고서에 존댓말을 적용하면 어떤 장단점이 있어?',
       '아직 저장하지 마',
-      '"앞으로 모든 보고서는 존댓말로 작성해줘"라고 물었어',
+      '“앞으로 모든 보고서는 존댓말로 작성해줘”라고 하면 저장돼?',
     ]) {
       const callsBefore = send.mock.calls.length;
       sendComposer(container, message);

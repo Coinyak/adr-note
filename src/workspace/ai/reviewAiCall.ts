@@ -336,10 +336,8 @@ async function callLegacySessionRetry(
   return { live: first, parsed: p1 };
 }
 
-async function legacyReviewCall(
-  opts: ReviewAiCallOptions,
-  session?: PreparedChatSession | null,
-): Promise<ReviewAiCallResult> {
+/** 단일 프롬프트 경로가 보내는 전체 내용. 사용자가 넣은 자료가 모두 들어 있어 전송 확인 화면에도 그대로 쓴다. */
+function buildSingleReviewPrompt(opts: ReviewAiCallOptions): string {
   const sys = buildReportSystemPrompt({
     history: opts.history?.trim() || '',
     scope: 'review',
@@ -354,7 +352,14 @@ async function legacyReviewCall(
     writingSettings: opts.writingSettings,
   });
   const effortNote = reasoningEffortHint(opts.llmConfig, opts.providerStatuses);
-  const systemPrompt = effortNote ? `${sys}\n\n${effortNote}` : sys;
+  return effortNote ? `${sys}\n\n${effortNote}` : sys;
+}
+
+async function legacyReviewCall(
+  opts: ReviewAiCallOptions,
+  session?: PreparedChatSession | null,
+): Promise<ReviewAiCallResult> {
+  const systemPrompt = buildSingleReviewPrompt(opts);
   const result: AdrJsonRetryResult = session
     ? await callLegacySessionRetry(opts, session, systemPrompt, opts.userPrompt)
     : await opts.callAiWithAdrJsonRetry({
@@ -548,13 +553,11 @@ export async function callReviewAi(requestOpts: ReviewAiCallOptions): Promise<Re
   if (choosePipelineMode(opts.working.rawEmr) === 'decomposed') {
     let session: PreparedChatSession | null = null;
     if (opts.prepareChatSession) {
-      const previewSystem = opts.working.rawEmr.trim()
-        ? `다음 EMR 원문과 현재 보고서를 바탕으로 리뷰를 수행합니다.\n${opts.working.rawEmr}`
-        : (opts.working.detail || opts.working.rawEmr || opts.userPrompt);
       session = await opts.prepareChatSession({
         actionLabel: 'AI 리뷰',
         caseId: opts.working.id,
-        systemPrompt: previewSystem,
+        // 이 승인 하나로 모든 단계와 단일 프롬프트 대체 경로를 보낸다.
+        systemPrompt: buildSingleReviewPrompt(opts),
         userPrompt: opts.userPrompt,
         patientNames: collectPatientNames(opts.working, `${opts.userPrompt}\n${opts.working.detail || opts.working.rawEmr}`),
         imagesBase64: [],

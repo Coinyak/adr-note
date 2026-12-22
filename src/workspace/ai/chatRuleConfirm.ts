@@ -1,4 +1,4 @@
-import type { AdrCase, ChatChoiceId, ChatMessage, ChatScope, ChatThread, ReportConfig } from '../../types/adr';
+import type { AdrCase, ChatChoiceId, ChatMessage, ChatRuleConfirmPrompt, ChatScope, ChatSendOptions, ChatThread, ReportConfig } from '../../types/adr';
 import { parseChatRuleCommand, type ChatRuleCommand } from '../../domain/chatActions';
 import { isExplicitRuleConfirmCancel, isRuleConfirmCancelCommand } from '../../domain/chatRuleIntentGuards';
 import { applyChatRuleCommand, resolveRuleRemainingScope } from './chatRuleCommand';
@@ -7,8 +7,21 @@ type GlobalRuleCommand = Extract<ChatRuleCommand, { scope: 'global' }>;
 
 const CANCEL_REPLY_TEXT = '공통 규칙을 저장하지 않고 취소했어요.';
 
+/** 카드 하나의 처리 결과만 바꾼 메시지 목록. */
+function settleRuleCard(
+  messages: ChatMessage[], id: string, status: ChatRuleConfirmPrompt['status'], optionId: ChatChoiceId, request: string,
+): ChatMessage[] {
+  return messages.map((message) => (message.id === id && message.ruleConfirm && message.choicePrompt
+    ? {
+        ...message,
+        ruleConfirm: { ...message.ruleConfirm, status },
+        choicePrompt: { ...message.choicePrompt, resolvedOptionId: optionId, resolvedRequest: request },
+      }
+    : message));
+}
+
 /** 영구 공통 규칙 변경은 대상·범위·내용을 먼저 보여 주고 명시적 승인 뒤에만 저장한다. */
-export function buildRuleConfirmMessage(ruleCommand: GlobalRuleCommand, caseId: string): ChatMessage {
+export function buildRuleConfirmMessage(ruleCommand: GlobalRuleCommand, caseId: string, sourceText: string): ChatMessage {
   const details = [
     '변경 대상: 공통 작성 규칙 (설정의 공통 작성 규칙)',
     '적용 범위: 모든 보고서',
@@ -27,12 +40,14 @@ export function buildRuleConfirmMessage(ruleCommand: GlobalRuleCommand, caseId: 
       attachmentLabels: [],
       options: [
         { id: 'rule_save', label: '공통 규칙 저장', request: '공통 규칙 저장' },
+        { id: 'rule_answer', label: '저장하지 않고 답변받기' },
         { id: 'rule_cancel', label: '공통 규칙 저장 취소', request: '공통 규칙 저장 취소' },
       ],
     },
     ruleConfirm: {
       caseId,
       text: ruleCommand.text,
+      sourceText,
       ...(ruleCommand.reportText ? { reportText: ruleCommand.reportText } : {}),
       ...(ruleCommand.promotedFromReport ? { promotedFromReport: true } : {}),
       ...(ruleCommand.remainingRequest ? { remainingRequest: ruleCommand.remainingRequest } : {}),
@@ -93,12 +108,12 @@ export function routeChatRuleCommand(args: RuleCommandRouteArgs): RuleCommandRou
   const ruleCommand = parseChatRuleCommand(args.text, args.lastReportRule);
   if (!ruleCommand) return { handled: false, ...keep };
   if (ruleCommand.scope === 'global') {
-    appendReplyToThread(args.threadId, args.afterUser, buildRuleConfirmMessage(ruleCommand, args.targetCaseId));
+    appendReplyToThread(args.threadId, args.afterUser, buildRuleConfirmMessage(ruleCommand, args.targetCaseId, args.text));
     args.showToast('공통 규칙은 변경 내용을 확인한 뒤 저장됩니다.');
     return { handled: true, ...keep };
   }
   const result = applyChatRuleCommand({
-    ruleCommand, targetCaseSnap, activeReportConfig, activeCaseReportRules,
+    ruleCommand, sourceText: args.text, targetCaseSnap, activeReportConfig, activeCaseReportRules,
     reportScopedRulesRef: args.reportScopedRulesRef, setReportScopedRules: args.setReportScopedRules,
     updateReportConfig: args.updateReportConfig, threadId: args.threadId, afterUser: args.afterUser,
     appendReplyToThread, showToast: args.showToast,
@@ -132,17 +147,7 @@ export function cancelPendingRuleConfirmFromText(args: {
   const owner = args.chatThreadsRef.current.find((thread) => thread.id === args.threadId);
   const pending = [...(owner?.messages ?? [])].reverse().find((message) => message.ruleConfirm?.status === 'pending');
   if (!owner || !pending?.ruleConfirm) return false;
-  const nextMessages = owner.messages.map((message) =>
-    message.id === pending.id
-      ? {
-          ...message,
-          ruleConfirm: { ...message.ruleConfirm!, status: 'cancelled' as const },
-          choicePrompt: message.choicePrompt
-            ? { ...message.choicePrompt, resolvedOptionId: 'rule_cancel' as ChatChoiceId, resolvedRequest: '공통 규칙 저장 취소' }
-            : message.choicePrompt,
-        }
-      : message,
-  );
+  const nextMessages = settleRuleCard(owner.messages, pending.id, 'cancelled', 'rule_cancel', '공통 규칙 저장 취소');
   args.commitMessagesToThread(owner.id, nextMessages);
   args.appendReplyToThread(owner.id, nextMessages, {
     id: `a_${crypto.randomUUID()}`,
@@ -194,16 +199,8 @@ export function resolveRuleConfirmChoice(args: {
     return null;
   }
   args.resolvedIds.add(args.choiceMessage.id);
-  const nextMessages = args.owner.messages.map((message) =>
-    message.id === args.choiceMessage.id
-      ? {
-          ...message,
-          ruleConfirm: { ...prompt, status: approve ? ('applied' as const) : ('cancelled' as const) },
-          choicePrompt: message.choicePrompt
-            ? { ...message.choicePrompt, resolvedOptionId: args.optionId, resolvedRequest: args.request }
-            : message.choicePrompt,
-        }
-      : message,
+  const nextMessages = settleRuleCard(
+    args.owner.messages, args.choiceMessage.id, approve ? 'applied' : 'cancelled', args.optionId, args.request,
   );
   args.commitMessagesToThread(args.owner.id, nextMessages);
   if (!approve) {
@@ -226,6 +223,7 @@ export function resolveRuleConfirmChoice(args: {
   };
   const result = applyChatRuleCommand({
     ruleCommand,
+    sourceText: prompt.sourceText,
     targetCaseSnap: targetCase,
     activeReportConfig: args.getLatestReportConfig(),
     activeCaseReportRules: args.reportScopedRulesRef.current[targetCase.id] ?? [],
@@ -243,16 +241,39 @@ export function resolveRuleConfirmChoice(args: {
   };
 }
 
+type RuleConfirmChoiceArgs = Parameters<typeof resolveRuleConfirmChoice>[0] & {
+  continueChat: (request: string, options?: ChatSendOptions) => void;
+};
+
+/** 규칙으로 오인한 말이면 규칙을 남기지 않고 원래 말을 AI에 보낸다. */
+function answerInsteadOfRule(args: RuleConfirmChoiceArgs, prompt: ChatRuleConfirmPrompt): void {
+  const { id } = args.choiceMessage;
+  if (args.resolvedIds.has(id)) return;
+  if (args.curCaseId !== prompt.caseId) {
+    args.showToast('보고서가 전환되었습니다. 원래 보고서에서 다시 선택해 주세요.');
+    return;
+  }
+  args.resolvedIds.add(id);
+  if (prompt.status === 'applied') {
+    const rules = args.reportScopedRulesRef.current[prompt.caseId] ?? [];
+    args.setReportScopedRules(prompt.caseId, rules.filter((rule) => rule !== prompt.text));
+  }
+  args.commitMessagesToThread(args.owner.id, settleRuleCard(args.owner.messages, id, 'cancelled', args.optionId, args.request));
+  args.continueChat(prompt.sourceText, { choiceMessageId: id });
+}
+
 /** 확인 카드 메시지의 선택을 처리하고, 함께 요청된 후속 작업이 있으면 한 번만 이어서 실행한다. */
-export function handleRuleConfirmChoice(
-  args: Parameters<typeof resolveRuleConfirmChoice>[0] & {
-    continueChat: (request: string, reportConfig: ReportConfig | null) => void;
-  },
-): boolean {
-  if (!args.choiceMessage.ruleConfirm) return false;
+export function handleRuleConfirmChoice(args: RuleConfirmChoiceArgs): boolean {
+  const prompt = args.choiceMessage.ruleConfirm;
+  if (!prompt) return false;
+  if (args.optionId === 'rule_answer') {
+    answerInsteadOfRule(args, prompt);
+    return true;
+  }
   const resolved = resolveRuleConfirmChoice(args);
   if (resolved?.continuationRequest) {
-    args.continueChat(resolved.continuationRequest, resolved.reportConfigForContinuation ?? null);
+    const config = resolved.reportConfigForContinuation;
+    args.continueChat(resolved.continuationRequest, config ? { approvedRuleConfig: config } : undefined);
   }
   return true;
 }

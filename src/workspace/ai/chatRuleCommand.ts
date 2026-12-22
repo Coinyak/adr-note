@@ -26,6 +26,7 @@ export function resolveRuleRemainingScope(remainingRequest: string | undefined, 
 /** Applies report-scoped or global rule commands and returns the live same-turn rule state. */
 export function applyChatRuleCommand(args: {
   ruleCommand: ChatRuleCommand;
+  sourceText: string;
   targetCaseSnap: AdrCase;
   activeReportConfig: ReportConfig;
   activeCaseReportRules: string[];
@@ -58,6 +59,15 @@ export function applyChatRuleCommand(args: {
         sender: 'ai',
         text: `이 보고서에 한해 다음 작성부터 적용할게요. 공통 작성 규칙은 그대로 두었어요.\n> ${ruleCommand.text}`,
         meta: '이번 보고서 규칙',
+        ...(ruleCommand.remainingRequest ? {} : {
+          choicePrompt: {
+            question: '규칙으로 쓰려던 말이 아니라면 취소할 수 있어요.',
+            originalRequest: '',
+            attachmentLabels: [],
+            options: [{ id: 'rule_answer' as const, label: '규칙 취소하고 답변받기' }],
+          },
+          ruleConfirm: { caseId: targetCaseSnap.id, text: ruleCommand.text, sourceText: args.sourceText, status: 'applied' as const },
+        }),
       });
       showToast('이 보고서에만 임시 규칙을 적용했습니다.');
       return { activeReportConfig, activeCaseReportRules, ...(ruleCommand.remainingRequest ? { remainingRequest: ruleCommand.remainingRequest } : {}) };

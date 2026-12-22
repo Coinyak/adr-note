@@ -1023,7 +1023,7 @@ export function useChatSendWorkflow({
       getLatestReportConfig: () => latestSettingsRef.current.reportConfig ?? reportConfig,
       reportScopedRulesRef, setReportScopedRules, updateReportConfig, commitMessagesToThread,
       appendReplyToThread, showToast,
-      continueChat: (nextRequest, config) => { void handleSendChat(nextRequest, [], [], [], config ? { approvedRuleConfig: config } : undefined); },
+      continueChat: (nextRequest, nextOptions) => { void handleSendChat(nextRequest, [], [], [], nextOptions); },
     })) return;
 
     const payload = pendingChoicePayloadsRef.current.get(messageId);
