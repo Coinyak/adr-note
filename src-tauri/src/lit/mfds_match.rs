@@ -1,7 +1,10 @@
 use regex::Regex;
 use std::sync::OnceLock;
 
+mod markup;
+
 use super::strip_korean_salts;
+use markup::strip_markup;
 
 /// 식약처 API·허가사항 HTML에서 자주 나오는 엔티티를 일반 텍스트로 되돌린다.
 /// `&nbsp;`가 그대로 남아 약물명 매칭과 화면 인용을 깨뜨리지 않게 한다.
@@ -69,9 +72,7 @@ pub fn slice_adverse_reactions_from_doc(xml_or_html: &str, max_chars: usize) -> 
         xml_or_html[pos..end].to_string()
     };
 
-    let re_tags = Regex::new(r"<[^>]+>").unwrap();
-    let plain = re_tags.replace_all(&raw_section, " ");
-    let decoded = decode_html_entities(&plain);
+    let decoded = decode_html_entities(&strip_markup(&raw_section));
     let normalized = collapse_whitespace(&decoded);
     if normalized.is_empty() {
         return None;
@@ -273,15 +274,14 @@ fn query_is_combination(query: &str) -> bool {
     has_ingredient_separator || extract_strength_tokens(query).len() >= 2
 }
 
-fn extract_mfds_item_snippet(item: &serde_json::Value, re_tags: &Regex) -> Option<String> {
+fn extract_mfds_item_snippet(item: &serde_json::Value) -> Option<String> {
     if let Some(nb) = item["NB_DOC_DATA"].as_str().or_else(|| item["nbDocData"].as_str()) {
         if let Some(snippet) = slice_adverse_reactions_from_doc(nb, 500) {
             return Some(snippet);
         }
     }
     if let Some(se) = item["seQesitm"].as_str().or_else(|| item["SE_QESITM"].as_str()) {
-        let plain = re_tags.replace_all(se, " ");
-        let normalized = collapse_whitespace(&decode_html_entities(&plain));
+        let normalized = collapse_whitespace(&decode_html_entities(&strip_markup(se)));
         if !normalized.is_empty() {
             return Some(normalized.chars().take(500).collect());
         }
@@ -296,7 +296,6 @@ pub fn parse_data_go_kr_adverse_for(
     query_drug: &str,
 ) -> Option<(String, Option<String>)> {
     let items = json["body"]["items"].as_array()?;
-    let re_tags = Regex::new(r"<[^>]+>").unwrap();
     let decoded_query = decode_html_entities(query_drug);
     let q_clean = strip_korean_salts(&decoded_query).to_lowercase();
     let q_first = q_clean
@@ -315,7 +314,7 @@ pub fn parse_data_go_kr_adverse_for(
     let mut best: Option<(i32, usize, String, Option<String>)> = None;
 
     for (idx, item) in items.iter().enumerate() {
-        let Some(snippet) = extract_mfds_item_snippet(item, &re_tags) else {
+        let Some(snippet) = extract_mfds_item_snippet(item) else {
             continue;
         };
         let item_name = item_field(item, &["ITEM_NAME", "itemName"]).map(decode_html_entities);
@@ -421,6 +420,17 @@ mod tests {
         let (snippet, label) = parse_data_go_kr_adverse_for(&json, "합성약정 500mg").unwrap();
         assert_eq!(snippet, "발진 및 두드러기 <경고>");
         assert_eq!(label.as_deref(), Some("합성약정 500mg (합성제약)"));
+    }
+
+    #[test]
+    fn keeps_cdata_text_and_inequality_signs_in_adverse_reactions() {
+        let snippet_of = |field: &str, body: &str| {
+            let json = serde_json::json!({ "body": { "items": [{ "ITEM_NAME": "합성약정", field: body }] } });
+            parse_data_go_kr_adverse_for(&json, "합성약정").map(|(snippet, _)| snippet)
+        };
+        let doc = "<DOC><ARTICLE title=\"4. 이상반응\"><PARAGRAPH tagName=\"p\"><![CDATA[드물게(<0.1%) 과민반응, ANC < 500 보고]]></PARAGRAPH><PARAGRAPH><![CDATA[<b>두통</b>&nbsp;발생]]></PARAGRAPH></ARTICLE></DOC>";
+        assert_eq!(snippet_of("NB_DOC_DATA", doc).as_deref(), Some("드물게(<0.1%) 과민반응, ANC < 500 보고 두통 발생"));
+        assert_eq!(snippet_of("seQesitm", "<p><![CDATA[발진(<1%)]]></p>").as_deref(), Some("발진(<1%)"));
     }
 
     #[test]
