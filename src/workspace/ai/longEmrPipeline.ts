@@ -24,7 +24,7 @@ import {
 } from '../../domain/verification/crossVerify';
 import { compileRules, type CompiledRuleSet } from '../../domain/governance/ruleCompiler';
 import { verifyNumericFormulationGuard } from '../../domain/verification/numericGuard';
-import { confirmedCaseText, deriveKnownDrugs } from '../../domain/verification/numericEvidence';
+import { deriveKnownDrugs } from '../../domain/verification/numericEvidence';
 import {
   quarantineStructuredRows,
   quarantinedTextKinds,
@@ -216,7 +216,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
     });
   }
 
-  let stage = verifyExtractionStage(rows, spans, annotations, rawEmr);
+  let stage = verifyExtractionStage(rows, spans, annotations, rawEmr, input.previousRows);
   const fatal = stage.violations.filter((item) => item.severity === 'error');
   if (fatal.length > 0) {
     const repairInput = {
@@ -238,10 +238,10 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
         const next = normalizeStepAExtraction(parsed);
         return { ...rows, ...next };
       },
-      verify: (candidate) => verifyExtractionStage(candidate, spans, annotations, rawEmr).violations,
+      verify: (candidate) => verifyExtractionStage(candidate, spans, annotations, rawEmr, input.previousRows).violations,
     });
     rows = repaired.result;
-    stage = verifyExtractionStage(rows, spans, annotations, rawEmr);
+    stage = verifyExtractionStage(rows, spans, annotations, rawEmr, input.previousRows);
   }
   rows = dropV1BlockedRows(rows, stage.violations);
   attachFallbackEvidenceSpans(doc, {
@@ -391,7 +391,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   const verifyOpinionStage = (candidateOpinion: string, candidateAiWho: string, candidateDetail = aiDetail) => {
     const v3 = verifyNumericFormulationGuard({
       rawText: rawEmr,
-      confirmedText: confirmedCaseText(input.previousRows ?? {}),
+      confirmed: input.previousRows,
       spans: opinionSpans,
       opinion: candidateOpinion,
       detail: candidateDetail || undefined,

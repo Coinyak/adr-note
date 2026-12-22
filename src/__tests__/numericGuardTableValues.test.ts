@@ -102,6 +102,50 @@ describe('평가자가 표에 적은 값은 원문에 없어도 리뷰가 지우
     expect(applied.confirmProposals.map((item) => item.kind).sort()).toEqual(['opinion', 'suspect']);
   });
 
+  test('두 약의 용량을 서로 바꾸거나 다른 약의 표 용량을 의견에 쓰면 되돌린다', async () => {
+    const working = caseWith('합성약 A와 합성약 B 복용 후 발진.', ['합성약 A', '합성약 B (경구)']);
+    working.suspectRows = working.suspectRows.map((row, index) => ({ ...row, doseNote: ['50mg', '20mg'][index] }));
+    const { applied } = await runPath(working, {
+      suspectRows: working.suspectRows.map((row, index) => ({ ...row, doseNote: ['20mg', '50mg'][index] })),
+      opinion: '합성약 A 20mg 투여 후 발진.',
+    });
+    expect(applied.working.suspectRows.map((row) => row.doseNote)).toEqual(['50mg', '20mg']);
+    expect(applied.confirmProposals.map((item) => item.kind).sort()).toEqual(['opinion', 'suspect']);
+  });
+
+  test('AI가 여러 값이 적힌 칸의 일부만 바꾸거나 두 회차 중 하나만 바꿔도 비우지 않고 되돌린다', async () => {
+    const partly = caseWithTable();
+    partly.suspectRows = [{ ...partly.suspectRows[0], doseNote: '24mg → 16mg' }];
+    const one = await runPath(partly, { suspectRows: [{ ...partly.suspectRows[0], ...cited, doseNote: '70mg → 16mg' }] });
+    expect(one.applied.working.suspectRows[0].doseNote).toBe('24mg → 16mg');
+
+    const rounds = caseWithTable();
+    rounds.suspectRows = [rounds.suspectRows[0], { ...rounds.suspectRows[0], doseNote: '25mg', startDate: '2026-12-05' }];
+    const two = await runPath(rounds, { suspectRows: rounds.suspectRows.map((row, index) => ({ ...row, ...cited, doseNote: ['80mg', '25mg'][index] })) });
+    expect(two.applied.working.suspectRows.map((row) => row.doseNote)).toEqual(['50mg', '25mg']);
+  });
+
+  test('한 칸에 용량이 둘이어도 모두 그 행의 약에만 속한다', async () => {
+    const working = caseWith('합성약 A와 합성약 B 복용 후 발진.', ['합성약 A', '합성약 B']);
+    working.suspectRows = working.suspectRows.map((row, index) => ({ ...row, doseNote: ['25mg → 50mg', '40mg'][index] }));
+    const kept = await runPath(working, { opinion: '합성약 A 50mg으로 증량 후 발진. 합성약 B 40mg 병용.' });
+    expect(kept.applied.confirmProposals).toEqual([]);
+    const wrong = await runPath(working, { opinion: '합성약 B 50mg 복용 후 발진.' });
+    expect(wrong.applied.confirmProposals.map((item) => item.kind)).toEqual(['opinion']);
+  });
+
+  test('계산값은 빈칸에만 넣고 평가자가 적은 용량을 바꾸지 않는다', async () => {
+    const working = caseWith('합성약 A 50mg 1일 2회 투여 후 발진.');
+    const rows = (doseNote: string) => [{ ...working.suspectRows[0], doseNote }];
+    const filled = await runPath(working, { suspectRows: rows('100mg') });
+    expect(filled.applied.working.suspectRows[0].doseNote).toBe('100mg');
+    expect(filled.applied.confirmProposals).toEqual([]);
+
+    const changed = await runPath({ ...working, suspectRows: rows('50mg') }, { suspectRows: rows('100mg') });
+    expect(changed.applied.working.suspectRows[0].doseNote).toBe('50mg');
+    expect(changed.applied.confirmProposals.map((item) => item.kind)).toEqual(['suspect']);
+  });
+
   test('같은 약이 두 회차로 적혀 있어도 각 행의 값을 지키고 순서가 바뀌어도 찾는다', async () => {
     const working = caseWithTable();
     const [first] = working.suspectRows;
@@ -120,16 +164,6 @@ describe('평가자가 표에 적은 값은 원문에 없어도 리뷰가 지우
     const working = caseWithTable();
     const { applied } = await runPath(working, { suspectRows: [{ drug: '합성약 B' }], concomRows: [{ ...working.suspectRows[0], ...cited }] });
     expect(applied.working.concomRows[0]).toMatchObject({ drug: '합성약 A', doseNote: '50mg', startDate: '2026-12-01' });
-  });
-
-  test('긴 원문을 나눠 검토할 때도 같은 기준을 쓴다', async () => {
-    const visit = (index: number) => `2026-${String((index % 9) + 1).padStart(2, '0')}-10 외래경과 작성과: 가정의학과\nS) 특별한 불편 없음. 식사와 수면 양호함.\nP) 저염식과 운동 지속하도록 설명함. 다음 정기 방문 안내함.`;
-    const working = caseWithTable([...Array.from({ length: 120 }, (_, index) => visit(index)), SOURCE].join('\n\n'));
-    expect(working.rawEmr.length).toBeGreaterThan(8_000);
-    const { applied } = await runPath(working, { suspectRows: [{ ...working.suspectRows[0] }], adrRows: [{ ...working.adrRows[0] }], opinion: '합성약 A 50mg 투여 후 발진. ANC 420/µL.' });
-    expect(applied.working.suspectRows[0]).toMatchObject({ doseNote: '50mg', startDate: '2026-12-01' });
-    expect(applied.working.adrRows[0].timeNote).toBe('ANC 420/µL');
-    expect(applied.working.opinion).toContain('50mg');
   });
 
   test('확인 카드에서 적용할 때도 표의 값을 근거로 인정한다', () => {

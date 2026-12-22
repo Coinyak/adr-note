@@ -1,5 +1,5 @@
 import type { VerificationViolation } from './types';
-import { drugKeyForRow } from './numericEvidence';
+import { citedSpanIdsOf, previousRowsFor, previousTable, type RowRecord } from './previousRows';
 import { fieldContainsNumericViolation } from './numericGuard';
 
 export type NumericRowKind = 'adr' | 'suspect' | 'concom';
@@ -13,6 +13,8 @@ export interface NumericQuarantineEntry {
   reason: string;
   message: string;
   details: Record<string, unknown>;
+  /** 원문 용량의 배수로 계산되는 값. 평가자가 적은 값을 바꿀 때만 되돌린다. */
+  calculated?: boolean;
 }
 
 export interface NumericQuarantineRecord {
@@ -46,7 +48,6 @@ export interface NumericHoldInfo {
   };
 }
 
-type RowRecord = Record<string, unknown>;
 interface RowBuckets {
   adrRows?: readonly unknown[];
   suspectRows?: readonly unknown[];
@@ -70,9 +71,9 @@ export function extractNumericQuarantines(violations: readonly VerificationViola
   const out: NumericQuarantineEntry[] = [];
   const seen = new Set<string>();
   for (const violation of violations) {
-    if (violation.code !== 'V3' || violation.severity !== 'error') continue;
     const details = violation.details;
-    if (!details) continue;
+    const calculated = violation.severity === 'warning' && details?.reason === 'dosage';
+    if (violation.code !== 'V3' || !details || (violation.severity !== 'error' && !calculated)) continue;
     const kind = details.kind;
     if (kind !== 'adr' && kind !== 'suspect' && kind !== 'concom') continue;
     const field = typeof details.field === 'string' ? details.field : '';
@@ -93,6 +94,7 @@ export function extractNumericQuarantines(violations: readonly VerificationViola
       reason: String(details.reason ?? 'numeric'),
       message: violation.message,
       details: { ...details },
+      ...(calculated ? { calculated } : {}),
     });
   }
   return out;
@@ -111,36 +113,6 @@ export function quarantinedTextKinds(violations: readonly VerificationViolation[
 
 function rowKeyOf(row: RowRecord, kind: NumericRowKind): string {
   return String(row[KEY_FIELD_BY_KIND[kind]] ?? '').trim();
-}
-
-function rowCitedSpanIds(row: RowRecord): string[] {
-  const ids: string[] = [];
-  const refs = Array.isArray(row.evidenceSpans) ? row.evidenceSpans
-    : Array.isArray(row.spanRefs) ? row.spanRefs
-      : [];
-  for (const ref of refs) {
-    const id = String((ref as RowRecord)?.spanId ?? (ref as RowRecord)?.span_id ?? '');
-    if (id) ids.push(id);
-  }
-  if (Array.isArray(row.spanIds)) ids.push(...row.spanIds.map(String));
-  if (typeof row.spanId === 'string') ids.push(row.spanId);
-  return Array.from(new Set(ids)).sort();
-}
-
-/** 이름이 같은 이전 행. 없으면 함량·제형 표기를 뺀 이름으로 찾는다. */
-function previousRowsOf(rows: readonly RowRecord[], row: RowRecord, kind: NumericRowKind): RowRecord[] {
-  const exact = rows.filter((item) => rowKeyOf(item, kind) === rowKeyOf(row, kind));
-  if (exact.length > 0 || kind === 'adr') return exact;
-  const key = drugKeyForRow(rowKeyOf(row, kind));
-  return key ? rows.filter((item) => drugKeyForRow(rowKeyOf(item, kind)) === key) : [];
-}
-
-/** AI가 바꾸지 않은 필드인지 본다. 같은 이름의 행이 여럿이면 다른 값까지 가장 많이 같은 행과 비교한다. */
-function unchangedFromPrevious(rows: readonly RowRecord[], row: RowRecord, field: string): boolean {
-  const textOf = (record: RowRecord, name: string) => (typeof record[name] === 'string' ? String(record[name]).trim() : '');
-  const overlap = (record: RowRecord) => Object.keys(row).filter((name) => textOf(row, name) && textOf(row, name) === textOf(record, name)).length;
-  const best = Math.max(0, ...rows.map(overlap));
-  return best > 0 && rows.filter((record) => overlap(record) === best).every((record) => textOf(record, field) === textOf(row, field));
 }
 
 /**
@@ -166,7 +138,6 @@ export function quarantineStructuredRows<T extends RowBuckets>(
     if (!Array.isArray(targetRows)) continue;
     const originals: RowRecord[] = targetRows.map((row) => ({ ...(row as RowRecord) }));
     const list: RowRecord[] = originals.map((row) => ({ ...row }));
-    const prevList = previous?.[collection];
     const sameSpans = (left: string[], right: string[]) =>
       left.length === right.length && left.every((id, index) => id === right[index]);
     const hasViolatingValue = (candidate: RowRecord, entry: NumericQuarantineEntry): boolean => {
@@ -176,7 +147,7 @@ export function quarantineStructuredRows<T extends RowBuckets>(
         ? entry.details.citedSpanIds.map(String).sort()
         : null;
       if (expectedSpans && expectedSpans.length > 0) {
-        const actual = rowCitedSpanIds(candidate);
+        const actual = citedSpanIdsOf(candidate).sort();
         if (!sameSpans(actual, expectedSpans)) return false;
       }
       return fieldContainsNumericViolation(value, entry.details);
@@ -218,34 +189,13 @@ export function quarantineStructuredRows<T extends RowBuckets>(
       const original = originals[index];
       const currentValue = original[field];
       if (typeof currentValue !== 'string') continue;
-      const ownRows = previousRowsOf((prevList ?? []) as RowRecord[], original, kind);
-      // AI가 약을 의심약·병용약 표 사이에서 옮겼으면 다른 표의 같은 약과 비교한다.
-      const otherTable = kind === 'adr' ? undefined : previous?.[kind === 'suspect' ? 'concomRows' : 'suspectRows'];
-      const sameKeyRows = ownRows.length > 0 ? ownRows : previousRowsOf((otherTable ?? []) as RowRecord[], original, kind);
-      // AI가 바꾸지 않은 기존 값은 평가자가 확정한 값이다. 원문에 없어도 지우지 않고 검증 안내로만 남긴다.
-      if (unchangedFromPrevious(sameKeyRows, original, field)) continue;
+      // 평가자가 적은 값은 원문에 없어도 지우지 않고 되돌린다. 어느 행의 값인지 갈리면 고르지 않는다.
+      const values = new Set(previousRowsFor(originals, index, field, previousTable(previous, kind, original)).map((item) => String(item[field] ?? '').trim()));
+      const previousValue = values.size === 1 ? [...values][0] : '';
+      // 계산값은 빈칸이나 새 행에만 받는다.
+      if (!previousValue && values.size < 2 && fieldEntries.every((entry) => entry.calculated)) continue;
       const originalKey = rowKeyOf(original, kind);
-      const originalSpans = rowCitedSpanIds(original);
-      const previousCandidates = sameKeyRows.filter((record) =>
-        sameSpans(rowCitedSpanIds(record), originalSpans));
-      let previousRow: RowRecord | undefined;
-      if (previousCandidates.length === 1) {
-        previousRow = previousCandidates[0];
-      } else if (previousCandidates.length > 1) {
-        // 같은 이름·인용의 이전 행이 여러 개면 값이 모두 같을 때만 구분 없이 복원한다.
-        const values = new Set(previousCandidates.map((record) => String(record[field] ?? '').trim()));
-        if (values.size === 1) previousRow = previousCandidates[0];
-      } else if (sameKeyRows.length === 1 && rowCitedSpanIds(sameKeyRows[0]).length === 0) {
-        // 이전 문서에 인용 스팬이 아직 없고 같은 이름의 행이 하나뿐이면 그 행의 확정값으로 복원한다.
-        previousRow = sameKeyRows[0];
-      }
-      const previousValue = typeof previousRow?.[field] === 'string'
-        ? String(previousRow[field]).trim()
-        : '';
-      // 같은 필드에 위반이 여러 개면 모든 위반에 대해 안전한 이전 값만 통째로 복원한다.
-      const canRestore = Boolean(previousValue)
-        && fieldEntries.every((entry) => !fieldContainsNumericViolation(previousValue, entry.details));
-      row[field] = canRestore ? previousValue : '';
+      row[field] = previousValue;
       for (const entry of fieldEntries) {
         quarantined.push({
           rowKind: kind,
@@ -253,7 +203,7 @@ export function quarantineStructuredRows<T extends RowBuckets>(
           rowKey: originalKey,
           field,
           removedValue: currentValue,
-          restoredFromPrevious: canRestore,
+          restoredFromPrevious: Boolean(previousValue),
           reason: entry.reason,
           message: entry.message,
         });

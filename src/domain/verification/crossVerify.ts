@@ -7,7 +7,6 @@ import type {
 import type { EditQuestionItem } from '../../types/adr';
 import { verifySpanConTextGuard } from './spanGuard';
 import { verifyFullTemporalGuard } from './temporalGuard';
-import { confirmedCaseText } from './numericEvidence';
 import { verifyNumericFormulationGuard } from './numericGuard';
 import { verifyParity } from './parityGuard';
 import { verifyTier1GuidelineAudit } from './guidelineAudit';
@@ -68,7 +67,7 @@ export function runCrossVerification(input: CrossVerificationInput): CrossVerifi
   const v2 = verifyFullTemporalGuard({ adrRows, suspectRows, concomRows, rawText });
   const v3 = verifyNumericFormulationGuard({
     rawText,
-    confirmedText: confirmedCaseText(input.caseData ?? {}),
+    confirmed: input.caseData,
     spans: input.spans,
     opinion,
     detail,
