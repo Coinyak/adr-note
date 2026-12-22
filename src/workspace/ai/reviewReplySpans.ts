@@ -3,8 +3,24 @@ import type { CausalityChecklistItem } from '../../types/adr';
 import { drugNameMatches, normalizePairPart, strengthsCompatible, stripParentheticalModifiers } from '../pairEvaluation';
 import type { LongEmrPipelineOutput } from './longEmrPipeline';
 import { dropV1BlockedRows, extractJsonFromReply, type StepCAiPair } from './longEmrPipelineSupport';
+import type { VerificationViolation } from '../../domain/verification/types';
+import {
+  NUMERIC_ROW_COLLECTION_BY_KIND,
+  quarantineStructuredRows,
+  quarantinedTextKinds,
+  type NumericHoldInfo,
+  type NumericHoldRow,
+  type NumericRowKind,
+} from '../../domain/verification/numericQuarantine';
 
 export type ParsedReview = Extract<ReturnType<typeof parseAdrUpdateResponse>, { ok: true }>;
+export type { NumericHoldInfo, NumericHoldRow } from '../../domain/verification/numericQuarantine';
+
+export type ParsedReviewWithNumericHold = ParsedReview & { numericHold?: NumericHoldInfo };
+
+export function numericHoldOf(parsed: ParsedReview): NumericHoldInfo | undefined {
+  return (parsed as ParsedReviewWithNumericHold).numericHold;
+}
 
 interface ReviewPair {
   term: string;
@@ -166,6 +182,9 @@ export function buildParsedReview(output: LongEmrPipelineOutput): ParsedReview |
   attachEvidenceSpans(parsed.data.adrRows, rows.adrRows);
   attachEvidenceSpans(parsed.data.suspectRows, rows.suspectRows);
   attachEvidenceSpans(parsed.data.concomRows, rows.concomRows);
+  if (output.numericHold) {
+    (parsed as ParsedReviewWithNumericHold).numericHold = output.numericHold;
+  }
   return parsed;
 }
 
@@ -247,4 +266,86 @@ export function attachReplyEvidenceSpans(parsed: ParsedReview, reply: string): v
   attachEvidenceSpans(parsed.data.adrRows, rawRows('adrRows'));
   attachEvidenceSpans(parsed.data.suspectRows, rawRows('suspectRows'));
   attachEvidenceSpans(parsed.data.concomRows, rawRows('concomRows'));
+}
+
+/**
+ * V3 수치·함량·날짜 위반이 있는 행 필드만 보류하고, 위반된 검토의견·상세내용 제안은 비운다.
+ * 같은 행의 정상 필드와 정상 행, 기존 문서의 확정 필드 값은 보존한다.
+ */
+export function sanitizeNumericParsedReview(
+  parsed: ParsedReview,
+  violations: readonly VerificationViolation[],
+  previous?: { adrRows?: readonly unknown[]; suspectRows?: readonly unknown[]; concomRows?: readonly unknown[] },
+): ParsedReviewWithNumericHold {
+  const data = parsed.data;
+  const priorHold = numericHoldOf(parsed);
+  const cleaned = quarantineStructuredRows(
+    {
+      adrRows: data.adrRows ?? [],
+      suspectRows: data.suspectRows ?? [],
+      concomRows: data.concomRows ?? [],
+    },
+    violations,
+    previous,
+  );
+  const quarantined = cleaned.rows;
+  const textKinds = quarantinedTextKinds(violations);
+  const nextData: typeof data = {
+    ...data,
+    ...(data.adrRows ? { adrRows: quarantined.adrRows } : {}),
+    ...(data.suspectRows ? { suspectRows: quarantined.suspectRows } : {}),
+    ...(data.concomRows ? { concomRows: quarantined.concomRows } : {}),
+  };
+  const heldOpinion = textKinds.has('opinion') && typeof data.opinion === 'string' ? data.opinion : undefined;
+  const detailViolations = violations.filter((item) =>
+    item.code === 'V3' && item.severity === 'error' && item.details?.kind === 'detail');
+  const detailFieldViolated = detailViolations.some((item) =>
+    !item.details?.field || item.details?.field === 'detail');
+  const revisedFieldViolated = detailViolations.some((item) => item.details?.field === 'revisedDetail');
+  let heldDetail: string | undefined;
+  if (detailFieldViolated && typeof data.detail === 'string' && data.detail) heldDetail = data.detail;
+  if (revisedFieldViolated && typeof data.revisedDetail === 'string' && data.revisedDetail && !heldDetail) {
+    heldDetail = data.revisedDetail;
+  }
+  if (textKinds.has('opinion')) delete nextData.opinion;
+  if (detailFieldViolated) delete nextData.detail;
+  if (revisedFieldViolated) delete nextData.revisedDetail;
+  const newRows: NumericHoldRow[] = cleaned.quarantined.map((record) => ({
+    rowKind: record.rowKind,
+    rowKey: record.rowKey,
+    field: record.field,
+    reason: record.reason ?? 'numeric',
+    message: record.message ?? '',
+  }));
+  const rows = [...(priorHold?.rows ?? []), ...newRows].filter((row, index, list) =>
+    list.findIndex((candidate) =>
+      candidate.rowKind === row.rowKind
+      && candidate.rowKey === row.rowKey
+      && candidate.field === row.field
+      && candidate.reason === row.reason) === index);
+  const opinion = heldOpinion ?? priorHold?.opinion;
+  const detail = heldDetail ?? priorHold?.detail;
+  const sanitized = {
+    ...(priorHold?.sanitized ?? {}),
+    ...(data.adrRows ? { adrRows: quarantined.adrRows as unknown[] } : {}),
+    ...(data.suspectRows ? { suspectRows: quarantined.suspectRows as unknown[] } : {}),
+    ...(data.concomRows ? { concomRows: quarantined.concomRows as unknown[] } : {}),
+  };
+  const hasHold = rows.length > 0 || Boolean(opinion) || Boolean(detail);
+  if (!hasHold) return { ...parsed, data: nextData };
+  return {
+    ...parsed,
+    data: nextData,
+    numericHold: {
+      rows,
+      ...(opinion ? { opinion } : {}),
+      ...(detail ? { detail } : {}),
+      sanitized,
+    },
+  };
+}
+
+/** 보류된 행 필드의 확인 제안 payload가 참조하는 컬렉션 이름. */
+export function numericHoldCollection(kind: NumericRowKind): 'adrRows' | 'suspectRows' | 'concomRows' {
+  return NUMERIC_ROW_COLLECTION_BY_KIND[kind];
 }

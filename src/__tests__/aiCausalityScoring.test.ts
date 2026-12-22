@@ -405,7 +405,8 @@ describe('AI 문항별 체크리스트 배점·안전망', () => {
     ]);
     expect(contradiction[0].who).not.toBe('Probable (상당히 확실함)');
     expect(contradiction[0].gradeConflict).toContain('AI 자기모순');
-    expect(contradiction[0].source).toBe('rule');
+    // WHO 상향은 차단하되 유효한 AI 한국어·Naranjo 문항은 남으므로 출처는 ai다.
+    expect(contradiction[0].source).toBe('ai');
 
     const lockedItem: CausalityChecklistItem = {
       label: '2. 감량 또는 중단', state: 'no', score: -2, note: '수동 잠금', locked: true,

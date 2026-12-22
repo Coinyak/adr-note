@@ -1,5 +1,6 @@
+import { applyStructuredProposalGuarded } from './proposalNumericGuard';
 import type { AdrCase, AdrRow, ChatMessage, StructuredProposal } from '../types/adr';
-import { applyFixAtOffset, applyStructuredProposal, isConfirmOnlyProposal, isPlaceholderText } from '../domain/adrUpdate';
+import { applyFixAtOffset, isConfirmOnlyProposal, isPlaceholderText } from '../domain/adrUpdate';
 
 export type ChatProposalUndo = {
   caseId: string;
@@ -219,13 +220,13 @@ export const applyProposalTarget = (
       message: `‘${proposal.label}’ 제안은 이미 처리되어 있어요.`,
     };
   }
-  if (isConfirmOnlyProposal(proposal.kind)) {
+  if (isConfirmOnlyProposal(proposal)) {
     return {
       ok: false,
       message: `‘${proposal.label}’은 문서 구조를 바꾸는 확인 제안이라 오른쪽 카드에서 직접 적용해 주세요.`,
     };
   }
-  const next = applyStructuredProposal(targetCase, proposal);
+  const next = applyStructuredProposalGuarded(targetCase, proposal);
   const appliedProposal = (next.pendingProposals || []).find((item) => item.id === proposal.id);
   if (!appliedProposal?.applied) {
     return {

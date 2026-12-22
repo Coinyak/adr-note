@@ -1,6 +1,7 @@
 import { judgeMention } from '../domain/emrIndex/contextTagger';
 import type { ContextVerdict } from '../types/emrIndex';
 import { detectSwitchPairs, normalizeDateKey, parseOutpatientVisits } from './emrExtract';
+import { drugNameMatches } from './drugNameMatch';
 
 /**
  * 외래경과에서 확인되지 않은 의심약 종료일과, 발현 후 교체 처방된 약물의 병용약 오분류를
@@ -23,12 +24,19 @@ const ACTIVE_DRUG_ACTIONS = ['투여중지', '용량감소', '용량증가'] as 
 type ActiveDrugAction = (typeof ACTIVE_DRUG_ACTIONS)[number];
 
 const ACTION_EVIDENCE_RE: Record<ActiveDrugAction, RegExp> = {
-  투여중지: /(?:투여|복용|약물)?\s*(?:중단|중지|보류)|교체|(?:약제|약물|처방|약)(?:을|를|로|으로)?\s*(?:변경|교체|전환)(?!\s*(?:없|하지|않))|\b(?:discontinu\w*|stop(?:ped)?|withdraw\w*|hold|d\/c)\b/i,
+  투여중지: /(?:투여|복용|약물|약제)?\s*(?:중단|중지|보류|정지|종료|중절|끊|멈(?:추|췄|춰|춤|추었|추지|출)|그만(?:두|뒀|둬|두었|두지|둠)|끝(?:냈|내|냄))|교체|(?:약제|약물|처방|약)(?:을|를|로|으로)?\s*(?:변경|교체|전환)(?!\s*(?:없|하지|않))|\b(?:discontinu\w*|stop(?:ped|s|ping)?|ceas\w*|withdraw\w*|hold|held|d\/c)\b/i,
   용량감소: /(?:감량|용량\s*감소|용량\s*줄임|dose\s*reduc|dose\s*decreas|down[\s-]?titrat|줄여|줄임)/i,
   용량증가: /(?:증량|용량\s*증가|용량\s*늘림|dose\s*increas|up[\s-]?titrat|늘려|늘림)/i,
 };
 
 const DRUG_FORM_SUFFIX_RE = /(?:서방정|연질캡슐|경질캡슐|정|주|캡슐|시럽|산|액|주사|tab|inj|cap)$/i;
+
+const SENTENCE_BOUND_RE = /[!?。\n;]|\.(?!\d)/;
+const CLAUSE_BOUND_RE = /[!?。\n;]|[.,](?!\d)/;
+
+function textAround(source: string, start: number, end: number, bound: RegExp): string {
+  return `${source.slice(0, start).split(bound).pop()}${source.slice(start, end)}${source.slice(end).split(bound)[0]}`;
+}
 
 /** 약물명에서 함량·제형을 뺀, 원문 문장 안에서 찾을 핵심 토큰을 만든다. */
 function actionDrugKey(drug: string): string {
@@ -38,20 +46,65 @@ function actionDrugKey(drug: string): string {
   return stripped.length >= 2 ? stripped : base;
 }
 
-/** 원문의 조치 언급을 모아 판정한다. 실제 시행이 하나라도 있으면 confirmed, 언급이 없으면 null이다. */
-function sourceActionVerdict(source: string, drug: string, action: ActiveDrugAction): ContextVerdict | null {
+function mentionsDrug(text: string, drug: string): boolean {
+  const normalizedText = text.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ');
+  const queries = new Set<string>();
+  const raw = drug.normalize('NFKC').toLowerCase().trim();
+  if (raw) queries.add(raw);
+  const identity = drugIdentityToken(drug);
+  if (identity) queries.add(identity);
+  const withoutStrength = drug
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\d+(?:\.\d+)?\s*(?:mg|g|ml|mcg|iu)\b/gi, ' ')
+    .trim()
+    .normalize('NFKC')
+    .toLowerCase();
+  if (withoutStrength) queries.add(withoutStrength);
+  if (Array.from(queries).some((query) => drugNameMatches(normalizedText, query))) return true;
+  // 한글 약명이 조사 없이 다음 단어와 붙어 있어도 영문 부분 문자열 약물 경계는 지킨다.
   const key = actionDrugKey(drug);
-  if (!key || !compact(source).includes(key)) return null;
+  if (!key || !/[가-힣]/.test(key)) return false;
+  const compactText = compact(text);
+  let index = compactText.indexOf(key);
+  while (index >= 0) {
+    const before = compactText[index - 1] ?? '';
+    const after = compactText[index + key.length] ?? '';
+    if (!/[a-z0-9]/.test(before) && !/[a-z0-9]/.test(after)) return true;
+    index = compactText.indexOf(key, index + 1);
+  }
+  return false;
+}
+
+/**
+ * 원문의 조치 언급을 모아 판정한다. 조치 기록이 없거나 모두 부정·다른 문장의 다른 약 것이면 근거가 없는 것이고,
+ * 가까이에 대상 약만 있으면 시행으로 본다. 한 문장에 표의 약이 둘 이상이면('A, B 모두 중단', 'A를 B로 교체')
+ * 어느 약의 조치인지 추측하지 않고 ambiguous로 두어 사용자가 확인하게 한다.
+ */
+function sourceActionVerdict(
+  source: string,
+  drug: string,
+  action: ActiveDrugAction,
+  otherDrugs: readonly string[],
+): ContextVerdict | null {
+  if (!mentionsDrug(source, drug)) return null;
   let verdict: ContextVerdict | null = null;
-  const flat = source.replace(/\s+/g, ' ');
-  const evidenceRe = new RegExp(ACTION_EVIDENCE_RE[action].source, 'gi');
-  for (const match of flat.matchAll(evidenceRe)) {
-    const start = match.index ?? 0;
-    const window = flat.slice(Math.max(0, start - 80), start + match[0].length + 80);
-    if (!compact(window).includes(key)) continue;
-    const mention = judgeMention(flat, start, start + match[0].length);
-    if (mention === 'confirmed') return mention;
-    if (mention === 'ambiguous' || verdict === null) verdict = mention;
+  let previousEnd = -1;
+  for (const match of source.matchAll(new RegExp(ACTION_EVIDENCE_RE[action].source, 'gi'))) {
+    const end = match.index + match[0].length;
+    // '중단을 보류'는 조치 두 건이 아니라 앞의 중단 한 건이다.
+    const attached = previousEnd >= 0 && /^(?:을|를)?\s*$/.test(source.slice(previousEnd, match.index));
+    previousEnd = end;
+    if (attached) continue;
+    const clause = textAround(source, match.index, end, CLAUSE_BOUND_RE);
+    const shared = otherDrugs.some((other) => mentionsDrug(clause, other));
+    if (shared && !mentionsDrug(textAround(source, match.index, end, SENTENCE_BOUND_RE), drug)) continue;
+    const mention = judgeMention(source, match.index, end);
+    if (mention === 'negated') {
+      verdict ??= mention;
+      continue;
+    }
+    if (mention === 'confirmed' && !shared && mentionsDrug(source.slice(Math.max(0, match.index - 80), end + 80), drug)) return mention;
+    verdict = 'ambiguous';
   }
   return verdict;
 }
@@ -96,6 +149,7 @@ export function applyRecordedDrugActionGuardrail<T extends DrugRowLike>(
   priorRows: T[] = [],
 ): RecordedActionGuardrailResult<T> {
   const warnings: string[] = [];
+  const unclear = new Map<ActiveDrugAction, string[]>();
   const switchPairs = rows.some((row) => (row.action ?? '').trim() === '투여중지')
     ? detectSwitchPairs(source)
     : [];
@@ -104,7 +158,9 @@ export function applyRecordedDrugActionGuardrail<T extends DrugRowLike>(
     const action = (row.action ?? '').trim() as ActiveDrugAction;
     if (!ACTIVE_DRUG_ACTIONS.includes(action)) return row;
     if (!row.drug.trim()) return row;
-    const verdict = sourceActionVerdict(source, row.drug, action);
+    const verdict = sourceActionVerdict(
+      source, row.drug, action, rows.map((other) => other.drug).filter((other) => other.trim() && !sameDrugToken(other, row.drug)),
+    );
     if (verdict === 'confirmed') return row;
     if (action === '투여중지' && switchPairs.some((pair) => (
       sameDrugToken(pair.from, row.drug) ||
@@ -112,7 +168,7 @@ export function applyRecordedDrugActionGuardrail<T extends DrugRowLike>(
     ))) return row;
     if (priorRowRecordedAction(priorRows, row, action)) return row;
     if (verdict === 'ambiguous') {
-      warnings.push(`약물 "${row.drug.trim()}"의 투여 조치("${action}")는 원문에 계획·권유·조건으로만 적혀 있어 값을 유지했습니다. 실제로 시행했는지 확인하세요.`);
+      unclear.set(action, [...(unclear.get(action) ?? []), `"${row.drug.trim()}"`]);
       return row;
     }
     changed = true;
@@ -121,6 +177,9 @@ export function applyRecordedDrugActionGuardrail<T extends DrugRowLike>(
     );
     return { ...row, action: '' };
   });
+  for (const [action, drugs] of unclear) {
+    warnings.push(`약물 ${drugs.join(', ')}의 투여 조치("${action}")는 원문만으로 시행 여부나 대상 약이 분명하지 않아 값을 유지했습니다. 실제로 시행했는지 확인하세요.`);
+  }
   return { rows: changed ? next : rows, warnings };
 }
 

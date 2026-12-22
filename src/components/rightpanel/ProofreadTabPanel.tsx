@@ -31,7 +31,7 @@ export interface ProofreadTabPanelProps {
   onUndoFix: (id: string) => void;
   onApplyAllFixes: () => void;
   onUndoAllFixes: () => void;
-  onApplyProposal: (id: string) => void;
+  onApplyProposal: (id: string, payloadOverride?: Record<string, unknown>) => void;
   onRejectProposal: (id: string) => void;
   onUndoDetailProposal?: (id: string) => void;
   onAnswerEditQuestion?: (questionId: string, answerValue: string, option?: EditQuestionOption, source?: EditQuestionItem['answerSource'], quote?: string, selectedOptions?: string[]) => void;
@@ -72,8 +72,8 @@ export const ProofreadTabPanel: React.FC<ProofreadTabPanelProps> = ({
   const kopsWarns = detectForbiddenAbbrsLocal(fullText);
   const stdTerms = BUILTIN_MEDICAL_TERMS.filter((term) => fullText.includes(term.term));
   const proposals = (curCase.pendingProposals || []).filter((proposal) => !proposal.rejected);
-  const bulkProposals = proposals.filter((proposal) => !isConfirmOnlyProposal(proposal.kind));
-  const confirmPendingProposals = proposals.filter((proposal) => isConfirmOnlyProposal(proposal.kind));
+  const bulkProposals = proposals.filter((proposal) => !isConfirmOnlyProposal(proposal));
+  const confirmPendingProposals = proposals.filter((proposal) => isConfirmOnlyProposal(proposal));
   const detailProposals = confirmPendingProposals.filter((proposal) => proposal.kind === 'detail');
   const normalizedEditQuestions = orderClarificationQuestions(
     normalizeClarificationQuestions(curCase.editQuestionItems, curCase.editQuestions),
@@ -188,6 +188,7 @@ export const ProofreadTabPanel: React.FC<ProofreadTabPanelProps> = ({
         <ConfirmProposalCard
           key={proposal.id}
           proposal={proposal}
+          currentText={curCase.detail}
           onApplyProposal={onApplyProposal}
           onRejectProposal={onRejectProposal}
           onUndoDetailProposal={onUndoDetailProposal}
@@ -259,11 +260,12 @@ export const ProofreadTabPanel: React.FC<ProofreadTabPanelProps> = ({
       })}
 
       {proposals.filter((proposal) => proposal.kind !== 'detail').map((proposal) => {
-        if (isConfirmOnlyProposal(proposal.kind)) {
+        if (isConfirmOnlyProposal(proposal)) {
           return (
             <ConfirmProposalCard
               key={proposal.id}
               proposal={proposal}
+              currentText={proposal.kind === 'opinion' ? curCase.opinion : curCase.detail}
               onApplyProposal={onApplyProposal}
               onRejectProposal={onRejectProposal}
             />

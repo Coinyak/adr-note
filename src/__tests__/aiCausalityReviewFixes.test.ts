@@ -344,7 +344,8 @@ describe('PR #130 후속 수정 — 2. 회복 근거 오탐·범위·이전 표 
     ]);
     expect(firstResult[0].who).not.toMatch(/Probable|Certain/);
     expect(firstResult[0].gradeConflict).toContain('중단 후 호전 여부 미상');
-    expect(firstResult[0].source).toBe('rule');
+    // WHO 상향은 차단하되 유효한 AI 한국형·Naranjo 문항은 보존하므로 출처는 ai다.
+    expect(firstResult[0].source).toBe('ai');
 
     const second: AdrCase = {
       ...createBlankCase(),

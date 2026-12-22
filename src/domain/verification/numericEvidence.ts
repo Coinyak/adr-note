@@ -1,0 +1,293 @@
+export type EvidenceComparator = '' | '<' | '<=' | '>' | '>=';
+
+export function normalizeNumberToken(raw: string): string {
+  const cleaned = String(raw).replace(/,/g, '');
+  const value = Number(cleaned);
+  return Number.isFinite(value) ? String(value) : cleaned;
+}
+
+export function normalizeComparator(raw: string): EvidenceComparator {
+  const value = String(raw || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!value) return '';
+  if (value === '<=' || value === '≤' || value === '이하' || value === 'at most' || value === 'up to'
+    || value === 'no more than' || value === 'or less' || value === 'or lower' || value === 'or below') return '<=';
+  if (value === '<' || value === '미만' || value === 'less than' || value === 'lower than' || value === 'below' || value === 'under') return '<';
+  if (value === '>=' || value === '≥' || value === '이상' || value === 'at least' || value === 'no less than'
+    || value === 'or more' || value === 'or greater' || value === 'or higher' || value === 'or above') return '>=';
+  if (value === '>' || value === '초과' || value === 'greater than' || value === 'higher than' || value === 'above' || value === 'over' || value === 'more than') return '>';
+  return '';
+}
+
+export function normalizeAnalyteUnit(raw: string): string {
+  const unit = String(raw || '').trim().toLowerCase().replace(/[µμ]/g, 'u').replace(/³/g, '3');
+  // 1 µL = 1 mm³, 1 IU/L = 1 U/L처럼 임상에서 동등한 단위 표기를 맞춘다.
+  if (unit === '/mm3' || unit === 'mm3') return '/ul';
+  if (unit === 'iu/l') return 'u/l';
+  if (unit === 'ug/l') return 'mcg/l';
+  if (unit === '℃' || unit === '°c') return '°c';
+  return unit;
+}
+
+const REF_BEFORE_RE = /(?:참고|기준|정상|상한|CTCAE|ULN|cutoff|threshold|criteria|범위)\s*$/i;
+const REF_AFTER_RE =
+  /^(?:은|는|이|가|로|으로|의|이란|라는)?\s*(?:참고|기준|상한|CTCAE|ULN|cutoff|threshold|criteria|정상\s*(?:범위|치|상한))/i;
+const REF_COORD_RE =
+  /^\s*(?:및|과|와)\s*(?:(?!\.\s)[^!?。(\n]){1,32}?(?:CTCAE|ULN|참고\s*기준|cutoff|threshold|criteria)/i;
+
+/** 기준치·참고범위 문맥의 수치인지 판별한다. 관측값의 비교 방향은 별도로 보존한다. */
+export function isReferenceNumericContext(text: string, start: number, end: number): boolean {
+  const before = text.slice(Math.max(0, start - 16), start);
+  if (REF_BEFORE_RE.test(before)) return true;
+  const after = text.slice(end, end + 40);
+  return REF_AFTER_RE.test(after) || REF_COORD_RE.test(after);
+}
+
+function comparatorBefore(text: string, start: number): EvidenceComparator {
+  const before = text.slice(Math.max(0, start - 30), start).trimEnd();
+  const symbol = before.match(/(<=|>=|≤|≥|<|>)$/);
+  if (symbol) return normalizeComparator(symbol[1]);
+  const korean = before.match(/(이하|미만|이상|초과)$/);
+  if (korean) return normalizeComparator(korean[1]);
+  const english = before.match(/\b(less\s+than|lower\s+than|below|under|no\s+more\s+than|at\s+most|up\s+to|greater\s+than|higher\s+than|above|over|more\s+than|at\s+least|no\s+less\s+than)$/i);
+  return english ? normalizeComparator(english[1]) : '';
+}
+
+function comparatorAfter(text: string, end: number): EvidenceComparator {
+  const after = text.slice(end, end + 32);
+  const symbol = after.match(/^\s*(<=|>=|≤|≥|<|>)/);
+  if (symbol) return normalizeComparator(symbol[1]);
+  const korean = after.match(/^\s*(이하|미만|이상|초과)(?=\s|로|은|는|이|가|을|를|과|와|및|도|,|\.|$|이며|이고)/);
+  if (korean) return normalizeComparator(korean[1]);
+  const english = after.match(/^\s*(or\s+(?:less|lower|more|greater|higher|above|below)|at\s+least|at\s+most|no\s+more\s+than|no\s+less\s+than)\b/i);
+  return english ? normalizeComparator(english[1]) : '';
+}
+
+export function comparatorAround(text: string, start: number, end: number): EvidenceComparator {
+  return comparatorBefore(text, start) || comparatorAfter(text, end);
+}
+
+export function normalizeDrugName(raw: string): string {
+  return String(raw || '').toLowerCase().replace(/\s+/g, '').trim();
+}
+
+function stripStrengthFromDrug(raw: string): string {
+  return String(raw || '')
+    .replace(/\d+(?:[.,]\d+)?\s*(?:mg|mcg|ug|µg|μg|g|ml|iu)(?:\/[A-Za-z]+)?/gi, ' ')
+    .replace(/\b(?:ER|SR|XR|CR|SEMI|JR|FORTE)\b|(?:서방|세미|주니어)/gi, ' ')
+    .replace(/\b(?:PO|IV|IM|SC|SQ|PR|oral)\b/gi, ' ')
+    .replace(/(?:경구|정맥|피하|근육)\s*(?:투여|주사)?/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function drugKeyForRow(raw: string): string {
+  return normalizeDrugName(stripStrengthFromDrug(raw) || raw);
+}
+
+export function deriveKnownDrugs(rows: ReadonlyArray<{ drug?: string }> | undefined): string[] {
+  const names = new Set<string>();
+  for (const row of rows ?? []) {
+    if (typeof row?.drug !== 'string' || !row.drug.trim()) continue;
+    const base = stripStrengthFromDrug(row.drug);
+    if (base) names.add(base);
+  }
+  return Array.from(names).sort((a, b) => b.length - a.length);
+}
+
+const FORMULATION_RE = /\b(?:ER|SR|XR|CR|SEMI|JR|FORTE)\b|(?:서방|세미|주니어)/gi;
+
+/** 원문·출력에 적힌 제형 표기. 'Cr 1.8'·'ER 내원'도 들어 있으므로 원문에 있는지 확인할 때만 쓴다. */
+export function formulationMentionsIn(text: string): Set<string> {
+  return new Set(Array.from(text.matchAll(FORMULATION_RE), (match) => match[0].toLowerCase()));
+}
+
+/** 'Cr 1.8'(크레아티닌)·'ER 내원'(응급실)과 구분하려고, 영문 약어는 함량이나 약 이름 옆에 있을 때만 제형으로 본다. */
+export function formulationClaimsIn(text: string, drugs: readonly string[]): string[] {
+  return [...text.matchAll(FORMULATION_RE)].filter((match) => {
+    if (/[가-힣]/.test(match[0])) return true;
+    const before = text.slice(0, match.index).trimEnd().toLowerCase();
+    return /^\s*\d+(?:\.\d+)?\s*(?:mg|mcg|g)(?![a-z]|\s*\/)/i.test(text.slice(match.index + match[0].length))
+      || /\d\s*(?:mg|mcg|g)$/.test(before)
+      || drugs.some((drug) => before.endsWith(drug.toLowerCase()));
+  }).map((match) => match[0].toLowerCase());
+}
+
+const MEASURE_KG_CM_RE = /(?<![\d.])((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(kg|cm)(?![A-Za-z])/gi;
+const WEIGHT_TEXT_RE = /(?:체중|몸무게|weight)[^\d\n]{0,12}((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)/gi;
+const HEIGHT_TEXT_RE = /(?:신장|키|height)[^\d\n]{0,12}((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)/gi;
+
+const TABLE_SKIP_FIELDS = new Set(['evidenceSpans', 'spanRefs', 'spanIds', 'spanId', 'meddraLabel', 'startDate', 'drug']);
+
+/** 평가자가 이미 확정한 표와 환자 정보. 원문에 없어도 검토의견·상세내용의 근거로 인정한다. */
+export function confirmedCaseText(c: {
+  adrRows?: readonly unknown[]; suspectRows?: readonly unknown[]; concomRows?: readonly unknown[];
+  meta?: ReadonlyArray<{ k: string; v: string }>;
+}): string {
+  const rows = [...(c.adrRows ?? []), ...(c.suspectRows ?? []), ...(c.concomRows ?? [])].map((row) => {
+    const record = (row ?? {}) as Record<string, unknown>;
+    // 날짜와 약 이름을 앞에 두어 그 날짜·약의 용량으로 읽히게 한다.
+    return [record.startDate, record.drug, ...Object.entries(record).filter(([field]) => !TABLE_SKIP_FIELDS.has(field)).map(([, value]) => value)]
+      .filter((value) => typeof value === 'string' && value.trim()).join(' ');
+  });
+  return [...rows, ...(c.meta ?? []).filter((field) => field.v.trim()).map((field) => `${field.k} ${field.v}`)].filter(Boolean).join('\n');
+}
+
+export function buildPatientMeasureGrounding(text: string, meta: ReadonlyArray<{ k: string; v: string }> = []): Set<string> {
+  const keys = new Set<string>();
+  for (const match of text.matchAll(MEASURE_KG_CM_RE)) {
+    const start = match.index ?? 0;
+    const end = start + match[0].length;
+    if (comparatorAround(text, start, end)) continue;
+    const unit = match[2].toLowerCase();
+    keys.add(`measure:${normalizeNumberToken(match[1])}:${unit}`);
+  }
+  const addKeywordMeasure = (pattern: RegExp, unit: 'kg' | 'cm') => {
+    for (const match of text.matchAll(pattern)) {
+      const numberText = match[1] ?? '';
+      const numberEnd = (match.index ?? 0) + match[0].length;
+      const numberStart = numberEnd - numberText.length;
+      const before = text.slice(Math.max(0, numberStart - 4), numberStart);
+      const after = text.slice(numberEnd, numberEnd + 12);
+      if (/[<>≤≥]$/.test(before) || /^(?:\s*(?:kg|cm))?\s*(?:미만|이하|이상|초과|[<>≤≥]|or\s+(?:less|more|above|below))/i.test(after)) continue;
+      keys.add(`measure:${normalizeNumberToken(numberText)}:${unit}`);
+    }
+  };
+  addKeywordMeasure(WEIGHT_TEXT_RE, 'kg');
+  addKeywordMeasure(HEIGHT_TEXT_RE, 'cm');
+  for (const field of meta) {
+    const value = String(field.v ?? '').trim();
+    if (!value) continue;
+    const isWeight = /체중|몸무게|weight/i.test(field.k);
+    const isHeight = /신장|키|height/i.test(field.k);
+    if (!isWeight && !isHeight) continue;
+    const unit = isWeight ? 'kg' : 'cm';
+    const bare = value.match(/^(\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/);
+    if (bare) {
+      keys.add(`measure:${normalizeNumberToken(bare[0])}:${unit}`);
+      continue;
+    }
+    for (const match of value.matchAll(MEASURE_KG_CM_RE)) {
+      if (comparatorAround(value, match.index ?? 0, (match.index ?? 0) + match[0].length)) continue;
+      if (match[2].toLowerCase() === unit) keys.add(`measure:${normalizeNumberToken(match[1])}:${unit}`);
+    }
+  }
+  return keys;
+}
+
+export function validatePatientNumericFields(
+  patient: Record<string, unknown> | undefined,
+  grounding: ReadonlySet<string>,
+): { cleared: boolean; warnings: string[] } {
+  if (!patient || typeof patient !== 'object') return { cleared: false, warnings: [] };
+  const warnings: string[] = [];
+  let cleared = false;
+  for (const [field, label] of [['weight', '체중'], ['height', '신장']] as const) {
+    const value = patient[field];
+    if (typeof value !== 'string' || !value.trim()) continue;
+    const rawNumber = value.replace(/,/g, '').match(/\d+(?:\.\d+)?/)?.[0];
+    if (!rawNumber) continue;
+    const unit = field === 'weight' ? 'kg' : 'cm';
+    if (grounding.has(`measure:${normalizeNumberToken(rawNumber)}:${unit}`)) continue;
+    delete patient[field];
+    cleared = true;
+    warnings.push(`환자 ${label}에 원문 근거가 없는 수치가 있어 반영하지 않았습니다.`);
+  }
+  return { cleared, warnings };
+}
+
+const CMP_BEFORE = String.raw`(?:(<=|>=|≤|≥|<|>|이하|미만|이상|초과|less\s+than|lower\s+than|below|under|greater\s+than|higher\s+than|above|over|at\s+least|at\s+most|no\s+more\s+than|no\s+less\s+than)\s*)?`;
+const CMP_AFTER = String.raw`\s*(이하|미만|이상|초과)?`;
+const NUM = String.raw`((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)`;
+const UNIT = String.raw`(?:\s*(\/µL|\/uL|\/μL|\/mm3|\/mm³|%|U\/L|IU\/L|mg\/dL|g\/dL|ng\/mL|µg\/L|ug\/L|mEq\/L|mmol\/L|µmol\/L|umol\/L|mmHg|bpm|℃|°C))?`;
+const CMP_UNIT_AFTER = String.raw`\s*(이하|미만|이상|초과|or\s+(?:less|lower|more|greater|higher|above|below))?`;
+
+function analyteRegex(prefix: string): RegExp {
+  return new RegExp(`${prefix}\\s*[:=]?\\s*${CMP_BEFORE}${NUM}${CMP_AFTER}${UNIT}${CMP_UNIT_AFTER}`, 'gi');
+}
+
+const ANALYTE_PATTERNS: Array<{ analyte: string; re: RegExp; compound?: boolean }> = [
+  { analyte: 'BP', re: /(?:\bBP\b|혈압)\s*[:=]?\s*(\d{2,3})\s*\/\s*(\d{2,3})/gi, compound: true },
+  { analyte: 'HR', re: analyteRegex(String.raw`(?:\bHR\b|\bPR\b|맥박|심박수)`) },
+  { analyte: 'RR', re: analyteRegex(String.raw`(?:\bRR\b|호흡수)`) },
+  { analyte: 'BT', re: analyteRegex(String.raw`(?:\bBT\b|체온)`) },
+  { analyte: 'SpO2', re: analyteRegex(String.raw`(?:\bSpO2\b|산소포화도)`) },
+  { analyte: 'AST', re: analyteRegex(String.raw`\b(?:AST|GOT)\b`) },
+  { analyte: 'ALT', re: analyteRegex(String.raw`\b(?:ALT|GPT)\b`) },
+  { analyte: 'ALP', re: analyteRegex(String.raw`\bALP\b`) },
+  { analyte: 'GGT', re: analyteRegex(String.raw`\bGGT\b`) },
+  { analyte: 'CK', re: analyteRegex(String.raw`\b(?:CK|CPK)\b`) },
+  { analyte: 'ANC', re: analyteRegex(String.raw`(?:\bANC\b|절대\s*호중구|호중구\s*수)`) },
+  { analyte: 'WBC', re: analyteRegex(String.raw`\bWBC\b`) },
+  { analyte: 'PLT', re: analyteRegex(String.raw`\bPLT\b`) },
+  { analyte: 'Hb', re: analyteRegex(String.raw`\b(?:Hb|Hgb)\b`) },
+  { analyte: 'Cr', re: analyteRegex(String.raw`(?:\b(?:SCr|Cr)\b|크레아티닌|creatinine)`) },
+  { analyte: 'T.Bil', re: analyteRegex(String.raw`(?:\bT\.?Bil\b|빌리루빈|bilirubin)`) },
+  { analyte: 'CRP', re: analyteRegex(String.raw`\b(?:CRP|hs-CRP)\b`) },
+  { analyte: 'LDL', re: analyteRegex(String.raw`\bLDL(?:[-\s]?C)?\b`) },
+  { analyte: 'INR', re: analyteRegex(String.raw`\bINR\b`) },
+];
+
+export interface AnalyteEntry {
+  raw: string;
+  value: string;
+  comparator: EvidenceComparator;
+  unit: string;
+  start: number;
+  end: number;
+}
+
+export function extractAnalyteEntries(text: string): Map<string, AnalyteEntry[]> {
+  const out = new Map<string, AnalyteEntry[]>();
+  for (const { analyte, re, compound } of ANALYTE_PATTERNS) {
+    const regex = new RegExp(re.source, re.flags);
+    for (const match of text.matchAll(regex)) {
+      const start = match.index ?? 0;
+      const end = start + match[0].trimEnd().length;
+      let entry: AnalyteEntry;
+      if (compound) {
+        entry = { raw: match[0], value: `${normalizeNumberToken(match[1])}/${normalizeNumberToken(match[2])}`, comparator: '', unit: '', start, end };
+      } else {
+        const comparator = normalizeComparator(match[1] ?? '')
+          || normalizeComparator(match[3] ?? '')
+          || normalizeComparator(match[5] ?? '');
+        entry = {
+          raw: match[0].trim(),
+          value: normalizeNumberToken(match[2]),
+          comparator,
+          unit: match[4] ? normalizeAnalyteUnit(match[4]) : '',
+          start,
+          end,
+        };
+      }
+      if (!out.has(analyte)) out.set(analyte, []);
+      out.get(analyte)!.push(entry);
+    }
+  }
+  return out;
+}
+
+export function formatAnalyteEntry(entry: Pick<AnalyteEntry, 'comparator' | 'value' | 'unit'>): string {
+  return `${entry.comparator}${entry.value}${entry.unit}`;
+}
+
+export function analyteEntriesMatch(
+  output: Pick<AnalyteEntry, 'comparator' | 'value' | 'unit'>,
+  source: Pick<AnalyteEntry, 'comparator' | 'value' | 'unit'>,
+): boolean {
+  if (output.value !== source.value) return false;
+  if (output.comparator !== source.comparator) return false;
+  // 한쪽에만 단위가 있으면 어긋났다고 확인할 수 없다. 서로 다른 단위가 적혔을 때만 불일치로 본다.
+  return !output.unit || !source.unit || output.unit === source.unit;
+}
+
+/** 원문에 단위가 없던 검사값에 단위가 붙었을 때의 확인 안내. 값은 그대로 유지한다. */
+export function addedUnitNotice(
+  label: string,
+  analyte: string,
+  output: Pick<AnalyteEntry, 'unit'>,
+  matched: ReadonlyArray<Pick<AnalyteEntry, 'unit'>>,
+): string | null {
+  return output.unit && matched.length > 0 && matched.every((source) => !source.unit)
+    ? `${label}의 ${analyte} 단위(${output.unit})가 원문에는 적혀 있지 않습니다. 확인하세요.`
+    : null;
+}
