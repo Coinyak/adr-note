@@ -34,64 +34,63 @@ test('맞는 답변을 보류하거나 이상반응 행을 잃지 않는다', as
   expect(problems).toEqual([]);
 }, 60_000);
 
-/** 의심약·병용약 행이 둘 이상이고 용량이 서로 다른 답변. 용량을 평가자가 표에만 적은 문서로 바꿔 쓴다. */
+const nameOf = (row: { drug: string }) => deriveKnownDrugs([row])[0] ?? '';
+const doseIn = (row: { dose: string }) => row.dose.match(DOSE_RE) ?? [];
+
+/** 서로 다른 약 둘 이상에 용량이 적힌 답변. 용량을 평가자가 표에만 적은 문서로 바꿔 쓴다. */
 const TABLE_CASES = ANSWERS.flatMap(({ id, source, answer }) => {
-  const doses = [...(answer.suspectRows ?? []), ...(answer.concomRows ?? [])].map((row) => [...(row.dose ?? '').matchAll(DOSE_RE)].map((match) => match[0]));
-  const both = (answer.suspectRows ?? []).length > 0 && doses.filter((list) => list.length > 0).length >= 2;
-  if (!both) return [];
-  const blank = createBlankCase();
   const fill = (rows: Row[] = []) => rows.map((row) => ({ kpicQuery: '', doseNote: '', meddraCode: '', lot: '', note: '', ...row }));
   const table = { suspectRows: fill(answer.suspectRows), concomRows: fill(answer.concomRows) } as unknown as Pick<AdrCase, 'suspectRows' | 'concomRows'>;
-  return [{ id, answer, working: { ...blank, ...caseOf(doses.flat().reduce((text, dose) => text.replaceAll(dose, ''), source), table) }, table }];
+  const rows = [...table.suspectRows, ...table.concomRows].filter((row) => doseIn(row).length > 0);
+  const other = rows.find((row) => nameOf(row) !== nameOf(rows[0]));
+  if (!other || !table.suspectRows.includes(rows[0] as never)) return [];
+  const withoutDoses = rows.flatMap(doseIn).reduce((text, dose) => text.replaceAll(dose, ''), source);
+  return [{ id, answer, table, working: caseOf(withoutDoses, table), first: rows[0], otherDose: String(doseIn(other)[0]) }];
 });
 
 describe('평가자가 표에 적은 용량을 지킨다', () => {
   const dosesOf = (rows: ReadonlyArray<{ dose: string }>) => rows.map((row) => row.dose);
 
-  test.each(TABLE_CASES)('$id: 같은 용량을 쓴 답변은 그대로 두고, 바꾼 답변은 되돌린다', async ({ answer, working, table }) => {
+  test.each(TABLE_CASES)('$id: 같은 용량을 쓴 답변은 그대로 두고, 바꾼 답변은 되돌린다', async ({ answer, working, table, first, otherDose }) => {
+    const change = (doseOf: (dose: string) => string) => answer.suspectRows!.map((row) => (row.drug === first.drug ? { ...row, dose: doseOf(row.dose) } : row));
     const same = await replay(working, answer);
     expect(same.heldKinds).toEqual([]);
     expect(dosesOf(same.final.suspectRows)).toEqual(dosesOf(table.suspectRows));
 
-    const rows = [...table.suspectRows, ...table.concomRows].filter((row) => row.dose.match(DOSE_RE));
-    const [first, other] = [rows[0], rows.find((row) => row.dose !== rows[0].dose)!];
-    const swapped = await replay(working, {
-      ...answer,
-      suspectRows: answer.suspectRows!.map((row) => (row.drug === first.drug ? { ...row, dose: other.dose.match(DOSE_RE)![0] } : row)),
-      opinion: `${deriveKnownDrugs([first])[0]} ${other.dose.match(DOSE_RE)![0]} 투여 후 발생하였다.`,
-    });
+    const swapped = await replay(working, { ...answer, suspectRows: change(() => otherDose), opinion: `${nameOf(first)} ${otherDose} 투여 후 발생하였다.` });
     expect(swapped.heldKinds).toEqual(['opinion', 'suspect']);
     expect(dosesOf(swapped.final.suspectRows)).toEqual(dosesOf(table.suspectRows));
 
-    const doubled = await replay(working, {
-      suspectRows: answer.suspectRows!.map((row) => (row.drug === first.drug ? { ...row, dose: row.dose.replace(/\d+/, (value) => String(Number(value) * 2)) } : row)),
-    });
+    const doubled = await replay(working, { suspectRows: change((dose) => dose.replace(/\d+/, (value) => String(Number(value) * 2))) });
     expect(dosesOf(doubled.final.suspectRows)).toEqual(dosesOf(table.suspectRows));
   });
 });
 
-test('일부러 넣은 틀린 값을 잡는 수가 줄지 않는다', () => {
+describe('일부러 넣은 틀린 값을 잡는 수가 줄지 않는다', () => {
   const later = (iso: string) => new Date(Date.parse(`${iso}T00:00:00Z`) + 40 * 86_400_000).toISOString().slice(0, 10);
   const times = (raw: string, factor: number, extra = 0) => raw.replace(/\d[\d,.]*/, (value) => String(Number(value.replaceAll(',', '')) * factor + extra));
-  const PLANTS: Record<string, { find: RegExp; wrong: (raw: string) => string }> = {
-    날짜: { find: /\d{4}-\d{2}-\d{2}/g, wrong: later },
-    '없는 용량': { find: DOSE_RE, wrong: (raw) => times(raw, 3, 1) },
-    '10배 용량': { find: DOSE_RE, wrong: (raw) => times(raw, 10) },
-    '용량 단위': { find: DOSE_RE, wrong: (raw) => raw.replace(/mg$/, 'g') },
-  };
-  const caught = Object.fromEntries(Object.entries(PLANTS).map(([name, { find, wrong }]) => {
-    let hits = 0;
-    let total = 0;
-    for (const { source, answer } of ANSWERS) {
+
+  // 더 잡게 되면 기준을 올린다. 낮추려면 어떤 오류를 놓치는지 PR에 적는다.
+  test.each([
+    { name: '날짜', floor: 125, find: /\d{4}-\d{2}-\d{2}/g, wrong: later },
+    { name: '검사값', floor: 16, find: /(?<=(?:ANC|AST|ALT|Cr|CK)\s?)\d+(?:\.\d+)?/g, wrong: (raw: string) => times(raw, 3, 7) },
+    { name: '없는 용량', floor: 59, find: DOSE_RE, wrong: (raw: string) => times(raw, 3, 1) },
+    { name: '10배 용량', floor: 58, find: DOSE_RE, wrong: (raw: string) => times(raw, 10) },
+    { name: '용량 단위', floor: 52, find: DOSE_RE, wrong: (raw: string) => raw.replace(/mg$/, 'g') },
+  ])('$name', ({ floor, find, wrong }) => {
+    const missed: string[] = [];
+    let caught = 0;
+    for (const { id, source, answer } of ANSWERS) {
       const opinion = answer.opinion ?? '';
       for (const match of opinion.matchAll(find)) {
-        if (wrong(match[0]) === match[0]) continue;
-        const text = opinion.slice(0, match.index) + wrong(match[0]) + opinion.slice(match.index + match[0].length);
-        total += 1;
-        if (!verifyNumericFormulationGuard({ rawText: source, opinion: text, suspectRows: answer.suspectRows, concomRows: answer.concomRows }).ok) hits += 1;
+        const changed = wrong(match[0]);
+        if (changed === match[0]) continue;
+        const text = opinion.slice(0, match.index) + changed + opinion.slice(match.index + match[0].length);
+        const { ok } = verifyNumericFormulationGuard({ rawText: source, opinion: text, suspectRows: answer.suspectRows, concomRows: answer.concomRows });
+        if (ok) missed.push(`${id} ${match[0]}→${changed}`);
+        else caught += 1;
       }
     }
-    return [name, `${hits}/${total}`];
-  }));
-  expect(caught).toEqual({});
+    expect(caught, `놓친 값: ${missed.join(', ')}`).toBeGreaterThanOrEqual(floor);
+  });
 });
