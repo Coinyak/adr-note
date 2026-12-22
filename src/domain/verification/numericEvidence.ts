@@ -116,6 +116,22 @@ const MEASURE_KG_CM_RE = /(?<![\d.])((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(kg
 const WEIGHT_TEXT_RE = /(?:체중|몸무게|weight)[^\d\n]{0,12}((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)/gi;
 const HEIGHT_TEXT_RE = /(?:신장|키|height)[^\d\n]{0,12}((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)/gi;
 
+const TABLE_SKIP_FIELDS = new Set(['evidenceSpans', 'spanRefs', 'spanIds', 'spanId', 'meddraLabel', 'startDate', 'drug']);
+
+/** 평가자가 이미 확정한 표와 환자 정보. 원문에 없어도 검토의견·상세내용의 근거로 인정한다. */
+export function confirmedCaseText(c: {
+  adrRows?: readonly unknown[]; suspectRows?: readonly unknown[]; concomRows?: readonly unknown[];
+  meta?: ReadonlyArray<{ k: string; v: string }>;
+}): string {
+  const rows = [...(c.adrRows ?? []), ...(c.suspectRows ?? []), ...(c.concomRows ?? [])].map((row) => {
+    const record = (row ?? {}) as Record<string, unknown>;
+    // 날짜와 약 이름을 앞에 두어 그 날짜·약의 용량으로 읽히게 한다.
+    return [record.startDate, record.drug, ...Object.entries(record).filter(([field]) => !TABLE_SKIP_FIELDS.has(field)).map(([, value]) => value)]
+      .filter((value) => typeof value === 'string' && value.trim()).join(' ');
+  });
+  return [...rows, ...(c.meta ?? []).filter((field) => field.v.trim()).map((field) => `${field.k} ${field.v}`)].filter(Boolean).join('\n');
+}
+
 export function buildPatientMeasureGrounding(text: string, meta: ReadonlyArray<{ k: string; v: string }> = []): Set<string> {
   const keys = new Set<string>();
   for (const match of text.matchAll(MEASURE_KG_CM_RE)) {

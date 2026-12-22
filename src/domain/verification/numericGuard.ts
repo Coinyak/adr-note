@@ -33,6 +33,8 @@ export interface NumericFormulationInput {
   adrRows?: readonly RowWithSpans[];
   suspectRows?: readonly RowWithSpans[];
   concomRows?: readonly RowWithSpans[];
+  /** 원문에 없어도 근거로 인정할, 평가자가 확정한 표·환자 정보(confirmedCaseText). */
+  confirmedText?: string;
   /** 후보 행에 약명이 없어도 기존 표·사례의 약물 사전을 함께 사용한다. */
   knownDrugs?: readonly string[];
 }
@@ -195,12 +197,13 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
   const warnings: string[] = [];
   const tamperedTokens: string[] = [];
   const seenViolations = new Set<string>();
-  const source = String(input.rawText ?? input.sourceText ?? '');
-  const spanList = input.spans?.length
-    ? input.spans
-    : source.trim()
-      ? [{ spanId: 'source', rawExcerpt: source }]
-      : [];
+  const original = String(input.rawText ?? input.sourceText ?? '');
+  const confirmed = original.trim() ? input.confirmedText?.trim() ?? '' : '';
+  const source = [original, confirmed].filter((text) => text.trim()).join('\n');
+  const spanList: readonly SpanLike[] = [
+    ...(input.spans?.length ? input.spans : original.trim() ? [{ spanId: 'source', rawExcerpt: original }] : []),
+    ...(confirmed ? [{ spanId: 'confirmed', rawExcerpt: confirmed }] : []),
+  ];
 
   const spanEntries = new Map<string, Map<string, AnalyteEntry[]>>();
   const spanTexts = new Map<string, string>();

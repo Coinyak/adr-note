@@ -3,7 +3,7 @@ import { applyStructuredProposal, isConfirmOnlyProposal } from '../domain/adrUpd
 import { isNumericTableHoldAck } from '../domain/proposalConfirmation';
 import { indexEmrLocal } from '../domain/emrIndex';
 import { verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
-import { deriveKnownDrugs } from '../domain/verification/numericEvidence';
+import { confirmedCaseText, deriveKnownDrugs } from '../domain/verification/numericEvidence';
 import { quarantineStructuredRows, quarantinedTextKinds } from '../domain/verification/numericQuarantine';
 import type { SpanLike } from '../domain/verification/types';
 
@@ -50,6 +50,7 @@ export function guardProposalNumeric(prev: AdrCase, proposal: StructuredProposal
     };
     const guard = verifyNumericFormulationGuard({
       rawText: source,
+      confirmedText: confirmedCaseText(prev),
       spans,
       adrRows: candidate.adrRows as never,
       suspectRows: candidate.suspectRows as never,
@@ -84,7 +85,7 @@ export function guardProposalNumeric(prev: AdrCase, proposal: StructuredProposal
   if (proposal.kind === 'opinion' || proposal.kind === 'detail') {
     const opinion = typeof proposal.payload.opinion === 'string' ? proposal.payload.opinion : undefined;
     const detail = typeof proposal.payload.revisedDetail === 'string' ? proposal.payload.revisedDetail : undefined;
-    const guard = verifyNumericFormulationGuard({ rawText: source, spans, opinion, detail });
+    const guard = verifyNumericFormulationGuard({ rawText: source, confirmedText: confirmedCaseText(prev), spans, opinion, detail });
     const textKinds = quarantinedTextKinds(guard.violations);
     if ((proposal.kind === 'opinion' && textKinds.has('opinion'))
       || (proposal.kind === 'detail' && textKinds.has('detail'))) {
