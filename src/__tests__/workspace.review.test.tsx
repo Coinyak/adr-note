@@ -1864,7 +1864,7 @@ test('review proposes splitting distinct-diagnosis events only on acceptance and
       render(<App />);
       openNewBlankInEditor();
       const detailEditor = document.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
-      detailEditor.textContent = '합성의심약 투여 후 저혈당, 횡문근융해, 세로토닌 증후군이 각각 발생하였다. 합성의심약A와 합성의심약B 투여를 중단하였다.';
+      detailEditor.textContent = '2026-11-01 합성의심약A 500mg PO, 합성의심약B 20mg PO, 합성병용약 5mg PO 투여를 시작하였다. 2026-11-02 저혈당이 발생해 합성의심약A 투여를 중단했고, 2026-11-05 횡문근융해, 2026-11-08 세로토닌 증후군이 발생해 합성의심약B 투여를 중단하였다.';
       fireEvent.blur(detailEditor);
 
       fireEvent.click(screen.getByRole('button', { name: '② 리뷰' }));
@@ -2011,7 +2011,7 @@ test('rejecting the split keeps multiple events in one report as a normal flow w
       render(<App />);
       openNewBlankInEditor();
       const detailEditor = document.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
-      detailEditor.textContent = '합성의심약 투여 후 저혈당과 횡문근융해가 각각 발생하였다. 합성의심약C와 합성의심약D 투여를 중단하였다.';
+      detailEditor.textContent = '2026-11-01 합성의심약C 10mg PO와 합성의심약D 40mg PO 투여를 시작하였다. 2026-11-02 저혈당이 발생해 합성의심약C 투여를 중단했고, 2026-11-05 횡문근융해가 발생해 합성의심약D 투여를 중단하였다.';
       fireEvent.blur(detailEditor);
 
       startReviewFromWrite();
@@ -2088,7 +2088,7 @@ test('리뷰 중 거부한 확인 제안을 늦은 리뷰 결과가 되살리지
       render(<App />);
       openNewBlankInEditor();
       const detailEditor = document.querySelector('[data-asec="detail"] .a4-editor') as HTMLDivElement;
-      detailEditor.textContent = '합성의심약 투여 후 저혈당과 횡문근융해가 각각 발생하였다. 합성의심약C와 합성의심약D 투여를 중단하였다.';
+      detailEditor.textContent = '2026-11-01 합성의심약C 10mg PO와 합성의심약D 40mg PO 투여를 시작하였다. 2026-11-02 저혈당이 발생해 합성의심약C 투여를 중단했고, 2026-11-05 횡문근융해가 발생해 합성의심약D 투여를 중단하였다.';
       fireEvent.blur(detailEditor);
 
       startReviewFromWrite();

@@ -3,6 +3,8 @@ import { applyOutpatientEndDateGuardrail, applyRecordedDrugActionGuardrail, appl
 import type { ParsedAdrEdit, ParsedAdrUpdate, ParsedPatientPatch } from '../utils/adrResponseParser';
 export { isPlaceholderText } from '../utils/casePlaceholder';
 export { parseAdrUpdateResponse } from '../utils/adrResponseParser';
+import { acknowledgeNumericHoldProposal, isConfirmOnlyProposal, isNumericTableHoldAck } from './proposalConfirmation';
+export { isConfirmOnlyProposal, isNumericHoldProposal } from './proposalConfirmation';
 export type { ParsedAdrEdit, ParsedPatientPatch, ParsedPairCausality, ParsedReportSplit, ParsedSymptomGroup, ParsedAdrUpdate, ParseAdrUpdateResult } from '../utils/adrResponseParser';
 import type {
   AdrCase,
@@ -744,15 +746,6 @@ export function buildStructuredProposals(
   return proposals;
 }
 
-/**
- * 수락(적용) 클릭 없이는 절대 반영되지 않는 제안 종류.
- * 본문 정리는 작성 본문을 바꾸고, 보고서 분리는 문서를 새로 만들며,
- * 증상 묶기는 이상반응 표를 바꾸므로 "모두 적용" 같은 일괄 반영 경로도 타지 않게 한다.
- */
-export function isConfirmOnlyProposal(kind: StructuredProposal['kind']): boolean {
-  return kind === 'detail' || kind === 'split' || kind === 'symptomGroup';
-}
-
 function upsertMetaList(existing: MetaField[], patch: ParsedPatientPatch): MetaField[] {
   const next = existing.map((m) => ({ ...m }));
   const upsert = (k: string, v?: string) => {
@@ -791,6 +784,7 @@ export function applyStructuredProposal(prev: AdrCase, proposal: StructuredPropo
     }
   }
   let next: AdrCase = { ...prev };
+  if (isNumericTableHoldAck(proposal)) return acknowledgeNumericHoldProposal(prev, proposal);
   if (proposal.kind === 'detail' && typeof proposal.payload.revisedDetail === 'string') {
     const nextDetail = proposal.payload.revisedDetail;
     next.originalDetail = prev.originalDetail ?? prev.detail;
@@ -931,7 +925,7 @@ export function applyAllStructuredProposals(prev: AdrCase): AdrCase {
   let next = prev;
   for (const prop of prev.pendingProposals || []) {
     // 분리·증상 묶기는 사용자가 카드에서 직접 수락할 때만 반영한다.
-    if (isConfirmOnlyProposal(prop.kind)) continue;
+    if (isConfirmOnlyProposal(prop)) continue;
     if (!prop.applied && !prop.rejected) {
       next = applyStructuredProposal(next, prop);
     }

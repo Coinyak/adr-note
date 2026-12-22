@@ -15,10 +15,11 @@ import { installWorkspaceTestHooks } from './support/workspaceTestHarness';
 
 const RAW_EMR = [
   '외래경과 작성과: 내과 (2026-03-12)',
-  'S] 주호소: 전신 발진',
+  'S] 주호소: 2026-03-05 전신 발진',
   'O] BP 120/80, BT 38.2',
   'A] 약물성 발진',
   'P] 합성약 A 100mg PO 중단',
+  'S] 투여 중단 후 3일째 호전',
   '작성자: 합성 기록자',
 ].join('\n');
 
