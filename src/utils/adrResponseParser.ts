@@ -17,7 +17,7 @@ import type {
   EditQuestionOption,
   SuspectRow,
 } from '../types/adr';
-import { isPlaceholderText } from './casePlaceholder';
+import { isPlaceholderText, isUnknownText } from './casePlaceholder';
 
 export interface ParsedAdrEdit {
   orig: string;
@@ -482,11 +482,7 @@ export function parseAdrUpdateResponse(rawReply: string): ParseAdrUpdateResult {
 
 function cleanOptionalField(v: unknown): string {
   const s = asTrimmedString(v);
-  if (!s) return '';
-  if (/^(확인되지\s*않음|확인\s*불가|알\s*수\s*없음?|미상|모름|불명|없음|unknown|n\/a|-+)$/i.test(s)) {
-    return '';
-  }
-  return s;
+  return s === '없음' || isUnknownText(s) ? '' : s;
 }
 
   if (Array.isArray(obj.suspectRows)) {
@@ -501,8 +497,8 @@ function cleanOptionalField(v: unknown): string {
         kpicQuery: asTrimmedString(r.kpicQuery) || drug.split(/[(\s]/)[0],
         dose: cleanOptionalField(r.dose),
         doseNote: cleanOptionalField(r.doseNote),
-        freq: asTrimmedString(r.freq),
-        interval: asTrimmedString(r.interval),
+        freq: cleanOptionalField(r.freq),
+        interval: cleanOptionalField(r.interval),
         startDate: asTrimmedString(r.startDate),
         endDate: asTrimmedString(r.endDate),
         indication: cleanOptionalField(r.indication),
@@ -527,8 +523,8 @@ function cleanOptionalField(v: unknown): string {
         kpicQuery: asTrimmedString(r.kpicQuery) || drug.split(/[(\s]/)[0],
         dose: cleanOptionalField(r.dose),
         doseNote: cleanOptionalField(r.doseNote),
-        freq: asTrimmedString(r.freq),
-        interval: asTrimmedString(r.interval),
+        freq: cleanOptionalField(r.freq),
+        interval: cleanOptionalField(r.interval),
         startDate: asTrimmedString(r.startDate),
         endDate: asTrimmedString(r.endDate),
         indication: cleanOptionalField(r.indication),

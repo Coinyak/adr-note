@@ -49,6 +49,7 @@ import { collectMeddraDictionaryForRows } from './meddraVerificationSnapshot';
 import { parseReviewMeddraTermsFromReply } from '../meddraReviewExtraction';
 import { attachFallbackEvidenceSpans } from './evidenceSpanFallback';
 import { verifyNumericFormulationGuard } from '../../domain/verification/numericGuard';
+import { keepTableValues } from '../../domain/verification/previousRows';
 import {
   buildReviewVerificationSummary,
   type ReviewVerificationSummary,
@@ -240,7 +241,9 @@ async function verifySingleReview(
     suspectRows: parsed.data.suspectRows as unknown as Parameters<typeof verifyNumericFormulationGuard>[0]['suspectRows'],
     concomRows: parsed.data.concomRows as unknown as Parameters<typeof verifyNumericFormulationGuard>[0]['concomRows'],
   });
-  const preSanitized = sanitizeNumericParsedReview(parsed, preliminaryNumeric.violations, previousRows);
+  const numericChecked = sanitizeNumericParsedReview(parsed, preliminaryNumeric.violations, previousRows);
+  // 규칙 평가와 검증이 보고서에 남을 표와 같은 표를 보게 한다.
+  const preSanitized = { ...numericChecked, data: keepTableValues(numericChecked.data, previousRows) };
   const rows: StepAExtraction = {
     adrRows: (preSanitized.data.adrRows ?? []) as StepAExtraction['adrRows'],
     suspectRows: (preSanitized.data.suspectRows ?? []) as StepAExtraction['suspectRows'],

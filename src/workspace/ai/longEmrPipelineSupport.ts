@@ -209,7 +209,7 @@ export function verifyExtractionStage(
   const suspectRows = rows.suspectRows as unknown as Parameters<typeof verifySpanConTextGuard>[0]['suspectRows'];
   const concomRows = rows.concomRows as unknown as Parameters<typeof verifySpanConTextGuard>[0]['concomRows'];
   const v1 = verifySpanConTextGuard({ adrRows, suspectRows, concomRows, spans, annotations });
-  const v2 = verifyFullTemporalGuard({ adrRows, suspectRows, concomRows, rawText });
+  const v2 = verifyFullTemporalGuard({ adrRows, suspectRows, concomRows, rawText, confirmed });
   const v3 = verifyNumericFormulationGuard({
     rawText,
     confirmed,

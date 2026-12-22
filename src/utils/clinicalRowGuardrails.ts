@@ -173,7 +173,7 @@ export function applyRecordedDrugActionGuardrail<T extends DrugRowLike>(
     }
     changed = true;
     warnings.push(
-      `약물 "${row.drug.trim()}"의 투여 조치("${action}")는 원문·입력 표에서 근거를 확인하지 못해 비웠습니다.`,
+      `약물 "${row.drug.trim()}"의 투여 조치("${action}")는 원문·입력 표에서 근거를 확인하지 못해 반영하지 않았습니다.`,
     );
     return { ...row, action: '' };
   });

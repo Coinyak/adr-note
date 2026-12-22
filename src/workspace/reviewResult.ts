@@ -16,6 +16,7 @@ import { checkRecoveryContradiction, checkUnverifiedClinicalClaims } from '../ut
 import { deriveClinicalFacts, reconcileOpinionSeverity } from '../domain/evalChecklist';
 import { preserveProposedSymptoms } from './chatProposals';
 import { numericHoldCollection, numericHoldOf } from './ai/reviewReplySpans';
+import { keepTableValues } from '../domain/verification/previousRows';
 import { buildPatientMeasureGrounding, validatePatientNumericFields } from '../domain/verification/numericEvidence';
 import { preserveHeldRowEdits } from './heldReviewPreservation';
 import type { NumericRowKind } from '../domain/verification/numericQuarantine';
@@ -33,7 +34,8 @@ export function applyReviewResponse(source: AdrCase, parsed: Extract<ParseAdrUpd
     sourceText,
     source.suspectRows,
   );
-  const proposals = buildStructuredProposals(parsed.data, working, parsed.warnings);
+  const proposals = buildStructuredProposals(parsed.data, working, parsed.warnings)
+    .map((item) => ({ ...item, payload: keepTableValues(item.payload, source) }));
   for (const item of proposals.filter(proposal => !isConfirmOnlyProposal(proposal))) {
     working = applyStructuredProposal(working, preserveProposedSymptoms(item, proposals, working));
     changedCount += 1;

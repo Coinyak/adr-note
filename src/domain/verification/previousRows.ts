@@ -1,3 +1,4 @@
+import { isUnknownText } from '../../utils/casePlaceholder';
 import { drugKeyForRow } from './numericEvidence';
 
 export type RowRecord = Record<string, unknown>;
@@ -36,11 +37,42 @@ export function previousRowsFor(rows: readonly RowRecord[], index: number, field
   return mine.length < theirs.length ? theirs.filter((other) => scoreOf(rows[index], other) === best) : [found];
 }
 
-type DrugTables = { adrRows?: readonly unknown[]; suspectRows?: readonly unknown[]; concomRows?: readonly unknown[] };
+export type DrugTables = { adrRows?: readonly unknown[]; suspectRows?: readonly unknown[]; concomRows?: readonly unknown[] };
 
 /** 이 행과 비교할 평가자의 표. AI가 약을 의심약·병용약 표 사이에서 옮겼으면 원래 있던 표를 본다. */
 export function previousTable(tables: DrugTables | undefined, kind: 'adr' | 'suspect' | 'concom', row: RowRecord): RowRecord[] {
   if (kind === 'adr') return (tables?.adrRows ?? []) as RowRecord[];
   const [own, other] = kind === 'suspect' ? [tables?.suspectRows, tables?.concomRows] : [tables?.concomRows, tables?.suspectRows];
   return ((own as RowRecord[] | undefined)?.some((item) => keyOf(item) === keyOf(row)) ? own : other ?? []) as RowRecord[];
+}
+
+const TABLES = [['adrRows', 'adr'], ['suspectRows', 'suspect'], ['concomRows', 'concom']] as const;
+
+/**
+ * AI가 비우거나 모른다고 한 칸에는 평가자가 적어 둔 값을 남긴다. 표는 AI의 행으로 통째로 바뀌므로 그대로 두면 값이 사라진다.
+ * AI가 다른 값을 낸 칸, 새로 더한 행, 뺀 행은 건드리지 않고, 어느 행의 값인지 갈리면 고르지 않는다.
+ */
+export function keepTableValues<T extends DrugTables>(tables: T, previous: DrugTables | undefined): T {
+  const next: DrugTables = {};
+  for (const [name, kind] of TABLES) {
+    const rows = tables[name] as RowRecord[] | undefined;
+    if (!Array.isArray(rows)) continue;
+    next[name] = rows.map((row, index) => {
+      const table = previousTable(previous, kind, row);
+      const mates = previousRowsFor(rows, index, '', table);
+      // 다른 표에서 옮겨 온 약은 이 표에 있는 칸만 채운다.
+      const fields = Object.keys(table === previous?.[name] ? { ...mates[0], ...row } : row);
+      // MedDRA 코드는 투여 목적에 딸린 값이라 AI가 목적을 바꾸면 남기지 않는다.
+      const indication = textOf(row, 'indication');
+      const newIndication = !isUnknownText(indication) && mates.some((mate) => textOf(mate, 'indication') !== indication);
+      const kept: RowRecord = { ...row };
+      for (const field of fields) {
+        if (!isUnknownText(textOf(row, field)) || (field === 'meddraCode' && newIndication)) continue;
+        const [value, ...others] = new Set(mates.map((mate) => textOf(mate, field)));
+        if (value && others.length === 0) kept[field] = value;
+      }
+      return kept;
+    });
+  }
+  return { ...tables, ...next };
 }

@@ -4,6 +4,7 @@ import { isNumericTableHoldAck } from '../domain/proposalConfirmation';
 import { indexEmrLocal } from '../domain/emrIndex';
 import { verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
 import { quarantineStructuredRows, quarantinedTextKinds } from '../domain/verification/numericQuarantine';
+import { keepTableValues } from '../domain/verification/previousRows';
 import type { SpanLike } from '../domain/verification/types';
 
 export interface GuardedProposalResult {
@@ -31,8 +32,9 @@ function sourceSpansOf(prev: AdrCase, source: string): SpanLike[] | undefined {
 /**
  * 적용 직전 후보를 현재 원문과 대조해 수치·함량·날짜가 어긋난 필드만 보류한다.
  * 오래된 확인 카드·일괄 적용·재시도로 잘못된 값이 다시 들어오지 않게 한다.
+ * tables는 평가자가 적어 둔 표다. 여러 제안을 이어서 적용할 때는 첫 제안을 적용하기 전의 표를 넘긴다.
  */
-export function guardProposalNumeric(prev: AdrCase, proposal: StructuredProposal): GuardedProposalResult {
+export function guardProposalNumeric(prev: AdrCase, proposal: StructuredProposal, tables: AdrCase = prev): GuardedProposalResult {
   const source = sourceTextOf(prev);
   if (!source.trim()) return { proposal, blocked: false };
   const spans = sourceSpansOf(prev, source);
@@ -49,16 +51,16 @@ export function guardProposalNumeric(prev: AdrCase, proposal: StructuredProposal
     };
     const guard = verifyNumericFormulationGuard({
       rawText: source,
-      confirmed: prev,
+      confirmed: tables,
       spans,
       adrRows: candidate.adrRows as never,
       suspectRows: candidate.suspectRows as never,
       concomRows: candidate.concomRows as never,
     });
     const cleaned = quarantineStructuredRows(candidate, guard.violations, {
-      adrRows: prev.adrRows,
-      suspectRows: prev.suspectRows,
-      concomRows: prev.concomRows,
+      adrRows: tables.adrRows,
+      suspectRows: tables.suspectRows,
+      concomRows: tables.concomRows,
     });
     if (cleaned.quarantined.length === 0) return { proposal, blocked: false };
     const warning = '수치·함량·날짜 근거가 원문과 달라 해당 필드를 보류했습니다.';
@@ -94,7 +96,7 @@ export function guardProposalNumeric(prev: AdrCase, proposal: StructuredProposal
 }
 
 /** 개별 확인 카드·채팅 적용: 보류된 필드는 빈 값/기존 확정값으로 적용하고 경고를 남긴다. */
-export function applyStructuredProposalGuarded(prev: AdrCase, proposal: StructuredProposal): AdrCase {
+export function applyStructuredProposalGuarded(prev: AdrCase, proposal: StructuredProposal, tables: AdrCase = prev): AdrCase {
   if (isNumericTableHoldAck(proposal)) {
     const next = applyStructuredProposal(prev, proposal);
     return {
@@ -103,7 +105,7 @@ export function applyStructuredProposalGuarded(prev: AdrCase, proposal: Structur
         item.id === proposal.id ? { ...item, applied: true, rejected: false, blocked: false } : item),
     };
   }
-  const checked = guardProposalNumeric(prev, proposal);
+  const checked = guardProposalNumeric(prev, { ...proposal, payload: keepTableValues(proposal.payload, tables) }, tables);
   if (checked.blocked) {
     return {
       ...prev,
@@ -151,7 +153,7 @@ export function applyAllStructuredProposalsGuarded(prev: AdrCase): AdrCase {
   for (const proposal of prev.pendingProposals || []) {
     if (isConfirmOnlyProposal(proposal)) continue;
     if (!proposal.applied && !proposal.rejected) {
-      next = applyStructuredProposalGuarded(next, proposal);
+      next = applyStructuredProposalGuarded(next, proposal, prev);
     }
   }
   return next;

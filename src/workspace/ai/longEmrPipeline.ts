@@ -25,6 +25,7 @@ import {
 import { compileRules, type CompiledRuleSet } from '../../domain/governance/ruleCompiler';
 import { verifyNumericFormulationGuard } from '../../domain/verification/numericGuard';
 import { deriveKnownDrugs } from '../../domain/verification/numericEvidence';
+import { keepTableValues } from '../../domain/verification/previousRows';
 import {
   quarantineStructuredRows,
   quarantinedTextKinds,
@@ -251,7 +252,7 @@ export async function runLongEmrPipeline(input: LongEmrPipelineInput): Promise<L
   });
   // V3로 확인된 필드는 파생 계산·의견·저장에 쓰기 전에 그 필드만 보류한다.
   const rowQuarantine = quarantineStructuredRows(rows, stage.violations, input.previousRows);
-  rows = rowQuarantine.rows;
+  rows = keepTableValues(rowQuarantine.rows, input.previousRows);
   // 보류 후 남은 행·스팬 기준으로 V1을 다시 확인해 정상 행은 유지한다.
   const finalV1 = verifySpanConTextGuard({
     adrRows: rows.adrRows as unknown as Parameters<typeof verifySpanConTextGuard>[0]['adrRows'],
