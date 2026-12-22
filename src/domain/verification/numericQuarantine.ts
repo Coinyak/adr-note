@@ -221,6 +221,8 @@ export function quarantineStructuredRows<T extends RowBuckets>(
       const previousValue = typeof previousRow?.[field] === 'string'
         ? String(previousRow[field]).trim()
         : '';
+      // AI가 바꾸지 않은 기존 값은 평가자가 확정한 값이다. 원문에 없어도 지우지 않고 검증 안내로만 남긴다.
+      if (previousValue && previousValue === currentValue.trim()) continue;
       // 같은 필드에 위반이 여러 개면 모든 위반에 대해 안전한 이전 값만 통째로 복원한다.
       const canRestore = Boolean(previousValue)
         && fieldEntries.every((entry) => !fieldContainsNumericViolation(previousValue, entry.details));

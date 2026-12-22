@@ -60,6 +60,23 @@ describe('U04 — B 단독 리뷰 전체 경로의 사실 가드·V3 판정 일�
     expect(singleDose.applied.working.opinion).not.toContain('100mg');
   });
 
+  test('평가자가 표에 적은 값은 원문에 없고 AI가 근거로 다른 문장을 인용해도 지우지 않는다', async () => {
+    const working = caseWith('합성약 A 투여 후 발진.');
+    working.suspectRows[0] = { ...working.suspectRows[0], doseNote: '50mg', startDate: '2026-12-01' };
+    working.adrRows[0] = { ...working.adrRows[0], timeNote: 'ANC 420/µL' };
+    const cited = { evidenceSpans: [{ spanId: 'S0001', quote: '합성약 A 투여 후 발진' }] };
+    const echo = { suspectRows: [{ ...working.suspectRows[0], ...cited }], adrRows: [{ ...working.adrRows[0], ...cited }] };
+    const kept = await runReviewPath(working, { ...echo, opinion: '합성약 A 50mg 투여 후 발진. ANC 420/µL.' });
+    expect(kept.applied.working.suspectRows[0]).toMatchObject({ doseNote: '50mg', startDate: '2026-12-01' });
+    expect(kept.applied.working.adrRows[0].timeNote).toBe('ANC 420/µL');
+    expect(kept.applied.working.opinion).toContain('50mg');
+    expect(kept.applied.confirmProposals).toEqual([]);
+
+    const changed = await runReviewPath(working, { ...echo, suspectRows: [{ ...echo.suspectRows[0], doseNote: '80mg' }] });
+    expect(changed.applied.working.suspectRows[0].doseNote).toBe('50mg');
+    expect(changed.applied.confirmProposals).toHaveLength(1);
+  });
+
   test('숫자만 일치하는 체중·신장은 차단하고 실제 체중·신장 근거가 있으면 유지한다', async () => {
     const coincidental = await runReviewPath(caseWith('합성약 A 70mg 투여 후 발진. ANC 165 확인.'), {
       patient: { weight: '70', height: '165' },
