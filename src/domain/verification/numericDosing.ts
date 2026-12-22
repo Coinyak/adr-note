@@ -59,12 +59,16 @@ export function buildDoseGrounding(text: string, knownDrugs: readonly string[] =
   const compact = normalizeDrugName(text);
   const rows = tableRows.map((row) => {
     const values = Object.values((row ?? {}) as Record<string, unknown>).filter((value) => typeof value === 'string');
-    return { key: drugKeyForRow(String((row as { drug?: unknown })?.drug ?? '')), text: values.join('\n') };
+    return { key: drugKeyForRow(String((row as { drug?: unknown })?.drug ?? '')), values };
   });
   // '합성약 AB'를 '합성약 A'로 읽지 않도록 긴 이름부터 찾는다.
   const drugs = knownDrugs.filter((name) => compact.includes(normalizeDrugName(name)) || rows.some((row) => row.key === normalizeDrugName(name))).sort((a, b) => b.length - a.length);
   const factsOf = (source: string, owner = '') => doseFactsIn(source, true).map((fact) => ({ ...fact, drug: drugAt(source, fact, drugs) || owner }));
-  return { drugs, facts: [...factsOf(text), ...rows.flatMap((row) => factsOf(row.text, drugs.find((name) => normalizeDrugName(name) === row.key)))] };
+  return { drugs, facts: [...factsOf(text), ...rows.flatMap(({ key, values }) => {
+    // 칸마다 따로 읽어, 옆 칸에 적힌 다른 약 이름을 이 칸 용량의 주인으로 보지 않는다.
+    const owner = drugs.find((name) => normalizeDrugName(name) === key);
+    return values.flatMap((value) => factsOf(value, owner));
+  })] };
 }
 
 /** 같은 양이 적혀 있는지 본다. 복합제는 성분 하나의 양이나 합계로도 적는다(500/125mg = 625mg). */

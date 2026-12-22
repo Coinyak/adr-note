@@ -20,6 +20,7 @@ import {
   type ConfirmedCase,
 } from './numericEvidence';
 import { buildDoseGrounding, validateDoseText } from './numericDosing';
+import { citedSpanIdsOf, previousRowsFor, previousTable, type RowRecord } from './previousRows';
 import type { RowWithSpans, SpanLike, VerificationResult, VerificationViolation } from './types';
 
 export interface NumericFormulationInput {
@@ -62,28 +63,11 @@ interface OutputSource {
   rowSignature?: string;
   field?: string;
   citedSpanIds: string[];
+  /** 평가자가 적어 둔 같은 행. 그 행의 값은 원문에 없어도 이 행의 근거다. */
+  previous?: RowRecord;
 }
 
 const ROW_SKIP_FIELDS = new Set(['evidenceSpans', 'spanRefs', 'spanIds', 'spanId', 'meddraLabel']);
-
-function citedSpanIdsOf(row: RowWithSpans): string[] {
-  const ids: string[] = [];
-  if (Array.isArray(row.evidenceSpans)) {
-    for (const ref of row.evidenceSpans) {
-      const id = String(ref?.spanId ?? ref?.span_id ?? '');
-      if (id) ids.push(id);
-    }
-  }
-  if (Array.isArray(row.spanRefs)) {
-    for (const ref of row.spanRefs) {
-      const id = String(ref?.spanId ?? ref?.span_id ?? '');
-      if (id) ids.push(id);
-    }
-  }
-  if (Array.isArray(row.spanIds)) ids.push(...row.spanIds.map(String));
-  if (typeof row.spanId === 'string') ids.push(row.spanId);
-  return Array.from(new Set(ids));
-}
 
 function rowSignatureOf(row: RowWithSpans): string {
   const record = row as unknown as Record<string, unknown>;
@@ -94,7 +78,7 @@ function rowSignatureOf(row: RowWithSpans): string {
     .join('|');
 }
 
-function rowSources(rows: readonly RowWithSpans[] | undefined, kind: RowKind): OutputSource[] {
+function rowSources(rows: readonly RowWithSpans[] | undefined, kind: RowKind, table: ConfirmedCase): OutputSource[] {
   if (!rows?.length) return [];
   const out: OutputSource[] = [];
   rows.forEach((row, rowIndex) => {
@@ -103,7 +87,9 @@ function rowSources(rows: readonly RowWithSpans[] | undefined, kind: RowKind): O
     const rowSignature = rowSignatureOf(row);
     for (const [field, value] of Object.entries(record)) {
       if (ROW_SKIP_FIELDS.has(field) || typeof value !== 'string' || !value.trim()) continue;
+      const [previous, ...others] = previousRowsFor(rows as unknown as RowRecord[], rowIndex, field, previousTable(table, kind, record));
       out.push({
+        ...(previous && others.length === 0 ? { previous } : {}),
         label,
         text: value,
         kind,
@@ -111,12 +97,14 @@ function rowSources(rows: readonly RowWithSpans[] | undefined, kind: RowKind): O
         rowKey: rowLabel(row),
         rowSignature,
         field,
-        citedSpanIds: citedSpanIdsOf(row),
+        citedSpanIds: citedSpanIdsOf(record),
       });
     }
   });
   return out;
 }
+
+const rowText = (row: RowRecord | undefined) => Object.values(row ?? {}).filter((value) => typeof value === 'string').join('\n');
 
 /** 단일 용량과 복합제 함량을 같은 정규화 토큰으로 모은다. */
 function dosageTokensOf(text: string): string[] {
@@ -215,9 +203,9 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
     ...(input.opinion ? [{ label: '검토의견', text: input.opinion, kind: 'opinion' as const, field: 'opinion', citedSpanIds: [] }] : []),
     ...(input.detail ? [{ label: '상세내용', text: input.detail, kind: 'detail' as const, field: 'detail', citedSpanIds: [] }] : []),
     ...(input.revisedDetail ? [{ label: '정리본', text: input.revisedDetail, kind: 'detail' as const, field: 'revisedDetail', citedSpanIds: [] }] : []),
-    ...rowSources(input.adrRows, 'adr'),
-    ...rowSources(input.suspectRows, 'suspect'),
-    ...rowSources(input.concomRows, 'concom'),
+    ...rowSources(input.adrRows, 'adr', table),
+    ...rowSources(input.suspectRows, 'suspect', table),
+    ...rowSources(input.concomRows, 'concom', table),
   ].filter((item) => item.text.trim());
 
   const pushViolation = (
@@ -243,6 +231,7 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
         if (filtered.length > 0) outputEntries.set(analyte, filtered);
       }
       if (outputEntries.size === 0) continue;
+      const own = extractAnalyteEntries(rowText(item.previous));
       const cited = item.citedSpanIds.filter((id) => spanEntries.has(id));
       const scopedToCitations = item.citedSpanIds.length > 0 && Boolean(input.spans?.length);
       for (const [analyte, entries] of outputEntries) {
@@ -253,6 +242,7 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
           ? citedWithAnalyte
           : citedWithAnalyte.length > 0 ? citedWithAnalyte : allSpansWithAnalyte;
         for (const entry of entries) {
+          const evaluators = (own.get(analyte) ?? []).some((allowed) => analyteEntriesMatch(entry, allowed));
           const base = {
             kind: item.kind,
             ...(item.rowIndex !== undefined ? { rowIndex: item.rowIndex } : {}),
@@ -264,6 +254,7 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
             value: formatAnalyteEntry(entry),
           };
           if (usableSpans.length === 0) {
+            if (evaluators) continue;
             pushViolation(
               `missing|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${analyte}|${formatAnalyteEntry(entry)}`,
               {
@@ -285,8 +276,10 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
             `contradiction|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${analyte}|${formatAnalyteEntry(entry)}`,
             {
               code: 'V3',
-              severity: 'error',
-              message: `${item.label}${item.field ? `.${item.field}` : ''}의 ${analyte} 수치(${formatAnalyteEntry(entry)})가 같은 스팬 원문(${allowedLabels.join(', ')})과 일치하지 않습니다.`,
+              severity: evaluators ? 'warning' : 'error',
+              message: evaluators
+                ? `${item.label}에 평가자가 적은 ${analyte} 수치(${formatAnalyteEntry(entry)})가 원문(${allowedLabels.join(', ')})과 다릅니다. 확인하세요.`
+                : `${item.label}${item.field ? `.${item.field}` : ''}의 ${analyte} 수치(${formatAnalyteEntry(entry)})가 같은 스팬 원문(${allowedLabels.join(', ')})과 일치하지 않습니다.`,
               rowKey: item.rowKey ?? item.label,
               details: { ...base, expected: allowedLabels, reason: 'contradiction' },
             },
@@ -340,7 +333,11 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
         ? drugKeyForRow(item.rowKey ?? '')
         : undefined;
       const skipReference = item.kind === 'opinion' || item.kind === 'detail' || item.kind === 'output';
-      for (const { fact, calculation } of validateDoseText(item.text, scoped ? buildDoseGrounding(allowedText, knownDrugs) : wholeGrounding, wholeGrounding, {
+      // 행은 원문과 평가자가 적은 그 행만 근거로 삼는다. 다른 회차나 다른 약의 행은 근거가 아니다.
+      const allowed = scoped || item.previous
+        ? buildDoseGrounding(scoped ? allowedText : doseText, knownDrugs, item.previous ? [item.previous] : [])
+        : wholeGrounding;
+      for (const { fact, calculation } of validateDoseText(item.text, allowed, wholeGrounding, {
         skipReference,
         ...(rowDrug ? { rowDrug } : {}),
       })) {
@@ -358,7 +355,7 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
           calculation ? undefined : fact.normalized,
         );
       }
-      const allowedFormulations = formulationMentionsIn(allowedText);
+      const allowedFormulations = formulationMentionsIn(`${allowedText}\n${rowText(item.previous)}`);
       for (const token of formulationClaimsIn(item.text, knownDrugs)) {
         if (allowedFormulations.has(token)) continue;
         pushViolation(
