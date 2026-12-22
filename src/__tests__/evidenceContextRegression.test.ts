@@ -35,6 +35,15 @@ describe('약물 조치 — 실제 중단은 지우지 않고 중단하지 않�
   });
 
   test.each([
+    '합성약 A는 유지하고 합성약 B를 중단함.',
+    '합성약 A 복용 후 발진. 합성약 B는 중단함.',
+    '합성약 B를 합성약 A로 교체함.',
+    '합성약 A was not discontinued.',
+  ])('중단하지 않았거나 다른 약의 조치가 분명하면 비운다: %s', (source) => {
+    expect(stopActionOf(source)).toBe('');
+  });
+
+  test.each([
     '합성약 A 중단 시 반동 위험이 있어 유지함.',
     '합성약 A 중단을 권하였으나 환자가 원치 않아 계속 복용.',
     '합성약 A 중단을 권하였으나, 환자가 계속 복용함.',
@@ -46,16 +55,14 @@ describe('약물 조치 — 실제 중단은 지우지 않고 중단하지 않�
     '합성약 A 중단 필요성 설명함.',
     '보호자가 합성약 A 중단 원함.',
     '합성약 A 유지, 합성약 B 중단.',
-    '합성약 A는 유지하고 합성약 B를 중단함.',
     '합성약 A 복용 중 식사 중단.',
     '합성약 A 복용 후 발진. 스테로이드 연고 중단.',
-    '합성약 A 복용 후 발진. 합성약 B는 중단함.',
     '합성약 A 복용 후 발진. 비교약물 중단함.',
-    '합성약 B를 합성약 A로 교체함.',
     '합성약 A 복용 후 발진. 수액세트 교체함.',
-    '합성약 A was not discontinued.',
-  ])('중단하지 않았거나 다른 대상이면 비운다: %s', (source) => {
-    expect(stopActionOf(source)).toBe('');
+  ])('시행 여부나 대상이 애매하면 값을 남기고 확인 안내를 단다: %s', (source) => {
+    const result = applyRecordedDrugActionGuardrail([{ drug: '합성약 A', action: '투여중지' }], source);
+    expect(result.rows[0].action).toBe('투여중지');
+    expect(result.warnings.join()).toContain('확인하세요');
   });
 });
 

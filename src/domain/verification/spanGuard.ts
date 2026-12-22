@@ -69,7 +69,7 @@ interface AdrGradeSpec {
 /** 증상명에 붙은 등급 표기(Grade 3·G3·괄호형)를 증상 자체와 분리한다. */
 function extractAdrGradeSpec(term: string): AdrGradeSpec | null {
   const normalized = normalizeSupportText(term);
-  const match = normalized.match(/(^|[^a-z])((?:grade|g)\s*(\d+))(?![0-9])/i);
+  const match = normalized.match(/(^|[^a-z0-9])((?:grade|g)\s*([1-5])(?![0-9a-z])|([1-5])\s*등급)/i);
   if (!match) return null;
   const gradeText = match[2].trim();
   const gradeStart = (match.index ?? 0) + match[1].length;
@@ -77,7 +77,7 @@ function extractAdrGradeSpec(term: string): AdrGradeSpec | null {
     .replace(/[(（]\s*[)）]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  return { text: gradeText, number: match[3], base };
+  return { text: gradeText, number: match[3] ?? match[4], base };
 }
 
 function baseTermSupported(base: string, haystack: string): boolean {
@@ -88,7 +88,7 @@ function baseTermSupported(base: string, haystack: string): boolean {
 }
 
 function spanMentionsGrade(haystack: string, number: string): boolean {
-  return new RegExp(`(?:^|[^a-z])(?:grade|g)\\s*${number}(?![0-9])`, 'i').test(haystack);
+  return new RegExp(`(?:^|[^a-z])(?:grade|g)\\s*${number}(?![0-9a-z])|(?<![0-9])${number}\\s*등급`, 'i').test(haystack);
 }
 
 function adrTermSupportDetail(
@@ -145,10 +145,10 @@ function extractStrengthValues(value: string): string[] {
 
 function extractFormulationMarkers(value: string): Set<string> {
   const out = new Set<string>();
-  const pattern = /서방정?|세미정?|주니어|정제|필름코팅정|캡슐|시럽|연고|패치|주사|\b(?:er|sr|xr|cr|dr|la|forte)\b|정(?=(?:은|는|이|가|을|를|로|으로|에|\s|$|[.,;:!?()/]))/gi;
+  const pattern = /서방정?|세미정?|주니어|정제|필름코팅정|캡슐|시럽|연고|패치|주사|\b(?:er|sr|xr|cr|dr|la|forte)\b|정(?=(?:은|는|이|가|을|를|로|으로|에|\s|\d|$|[.,;:!?()/]))/gi;
   for (const match of value.matchAll(pattern)) {
     const token = match[0].toLowerCase();
-    if (token.startsWith('서방')) out.add('서방');
+    if (token.startsWith('서방') || /^(?:er|sr|xr|cr)$/.test(token)) out.add('서방');
     else if (token.startsWith('세미')) out.add('세미');
     else out.add(token);
   }

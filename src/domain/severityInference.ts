@@ -12,16 +12,13 @@ import { isFamilyExperiencer } from './experiencerContext';
 const NEGATION_FORMS =
   '(?:않(?:다|음|고|는|는다|았|았던|을|아|으면|아도|아서|는지|았는지|았다|겠|도록)?|아니(?:다|라|었|면|고|지|함|냐|야)?|아님|없(?:다|음|었|는|이|던|고|으면|어도|어)?|안\\s*(?:함|됨|했|한다|하다|하기|한|할|되|된|되고)|못\\s*(?:하|했|함|한다|하게)|불가(?!피)|불능|불필요|배제|제외|부인|거부|음성|\\bnot\\b|\\bno\\b|without|denies|denied|negative|ruled\\s*out|absent)';
 const CLAUSE_NEGATION_RE = new RegExp(NEGATION_FORMS, 'i');
-const SEVERE_CLAUSE_NEGATION_RE = new RegExp(
-  `(?:${NEGATION_FORMS}|미시행|\\bno\\s+(?:agranulocytosis|reverse\\s+isolation|readmission|hospitalization|death|fatal))`,
-  'i',
-);
+const SEVERE_CLAUSE_NEGATION_RE =
+  /(?:없음|없다|없었|아님|아니|배제|제외|안\s*함|안됨|미시행|불필요|negative|ruled\s*out|\bno\s+(?:agranulocytosis|reverse\s+isolation|readmission|hospitalization|death|fatal))/i;
 const HISTORICAL_OR_RULEOUT_RE =
-  /(?:과거\s*병?력|기왕력|과거\s*이력|과거\s*알레르기|과거에|이전\s*(?:이력|병력|에|발생|투여|복용)|phx\b|past\s*history|history\s*of|\bs\/p\b|\br\/o\b|rule\s*out|의심\s*(?:이력|병력)|(?:재입원|입원|무과립구증|역격리)[^.\n,;]{0,12}(?:병력|과거력|기왕력)|과거\s*(?:[가-힣A-Za-z0-9]+\s*)?(?:재입원|입원|무과립구증|역격리))/i;
-const ANC_NEGATION_RE = new RegExp(
-  `(?:ANC|절대\\s*호중구|호중구\\s*수)[^.\\n,;]{0,20}(?:정상|없(?:음|다|었|는)|아니|배제|제외|${NEGATION_FORMS})`,
-  'i',
-);
+  /(?:과거\s*병?력|기왕력|과거\s*이력|과거\s*알레르기|과거에|이전\s*(?:이력|병력|에|발생|투여|복용)|phx\b|past\s*history|history\s*of|\bs\/p\b|\br\/o\b|rule\s*out|의심\s*(?:이력|병력)|(?:재입원|입원|무과립구증|역격리)(?:한|의)?\s*(?:병력|과거력|기왕력)|과거\s*(?:[가-힣A-Za-z0-9]+\s*)?(?:재입원|입원|무과립구증|역격리))/i;
+/** 수치 자체를 부정하는 말만 본다. 'ANC 320으로 항암 불가'의 불가는 다른 치료에 걸린다. */
+const ANC_NEGATION_RE =
+  /(?:ANC|절대\s*호중구|호중구\s*수)[^.\n,;]{0,20}(?:정상|없음|없다|없었|아님|아니|배제|제외)/i;
 // 원인·양보·시점 표현이나 다른 서술어로 넘어간 뒤의 부정·계획은 이 사건에 걸리지 않는다.
 const PREDICATE_BREAK_RE =
   /[.!?。\n,;]|(?<=고|고도|며|면서|지만|으나|는데|서|후|뒤|다음|이후|하여|되어|당시|에도|에도\s불구하고)\s+|^(?:으로|로)(?:\s*인(?:해|한|하여))?\s+(?!\s*(?:진단|의심|추정|판단|보|볼|확인|생각|평가|이어|발전|진행))/;
@@ -147,6 +144,8 @@ function parseLowAncInClause(clause: string): boolean {
   return isAncBelow(extractClauseAncReading(clause), 500);
 }
 
+const GCSF_DONE_RE = /(?:투여|시행|적용|사용|치료|투약)(?:를|을)?\s*(?:하였|했|함|됨|시작|중|진행|받)/;
+
 function clauseHasObjectiveSevereEvidence(clause: string): boolean {
   if (!clause.trim()) return false;
   if (HISTORICAL_OR_RULEOUT_RE.test(clause)) return false;
@@ -156,17 +155,8 @@ function clauseHasObjectiveSevereEvidence(clause: string): boolean {
   if (clauseHasActualHospitalization(clause)) return true;
   const gcsfMention = /(?:G-?CSF|과립구\s*집락\s*자극)/i.test(clause) && /호중구|neutropenia|ANC/i.test(clause);
   if (!gcsfMention) return false;
-  const gcsfPlanned = NON_ACTUAL_EVENT_RE.test(clause);
-  if (gcsfPlanned) return false;
-  const actionRegex = /(?:투여|시행|적용|사용|치료|투약)/gi;
-  for (const action of clause.matchAll(actionRegex)) {
-    const actionEnd = (action.index ?? 0) + action[0].length;
-    const predicate = localPredicate(clause.slice(actionEnd));
-    if (CLAUSE_NEGATION_RE.test(predicate)) continue;
-    if (/(?:하였다|했다|함|됨|하였음|시작|중|진행|받|started|given|administered|received)/i.test(predicate)) return true;
-    return true;
-  }
-  return false;
+  if (NON_ACTUAL_EVENT_RE.test(clause) && !GCSF_DONE_RE.test(clause)) return false;
+  return firstActualTargetMention(clause, /투여|시행|적용|사용|치료|투약|\b(?:administered|given|started|received)\b/i);
 }
 
 /** ANC<500·무과립구증·역격리·G-CSF·입원 연장처럼 객관적 중대성 근거가 본문에 있는지 확인한다. */
@@ -203,19 +193,14 @@ export function hasObjectiveSevereEvidenceForTerm(detail: string, term: string, 
     });
 }
 
+const SERIOUS_OUTCOME_RE = /사망|생명\s*위협|생명을\s*위협|영구적\s*장애|선천성\s*기형|fatal|death|life[- ]threatening/i;
+
 export function hasNarrativeSeriousOutcome(detail: string): boolean {
-  const text = (detail || '').trim();
-  if (!text) return false;
-  return text
+  return (detail || '')
     .split(CLAUSE_SPLIT_RE)
     .map((clause) => clause.trim())
     .filter(Boolean)
-    .some(
-      (clause) =>
-        !SEVERE_CLAUSE_NEGATION_RE.test(clause) &&
-        !HISTORICAL_OR_RULEOUT_RE.test(clause) &&
-        /(?:사망|생명\s*위협|생명을\s*위협|영구적\s*장애|선천성\s*기형|fatal|death|life[- ]threatening)/i.test(clause),
-    );
+    .some((clause) => !HISTORICAL_OR_RULEOUT_RE.test(clause) && firstActualTargetMention(clause, SERIOUS_OUTCOME_RE));
 }
 
 export function buildDefaultCtcaeGrades(curCase: AdrCase): CtcaeGradeCheck[] {

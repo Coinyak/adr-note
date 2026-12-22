@@ -18,10 +18,6 @@ const DOSE_TOKEN_RE =
   /^(?:\d+(?:\.\d+)?\s*(?:mg|mcg|ug|g|ml|l|iu|%|units?|정|캡슐|tab|tabs|cap|caps|inj|iv|po|sc|im|er|sr|xr|cr|dr|la))$/i;
 const TIME_TOKEN_RE = /^\d+(?:[.,]\d+)?(?:일|시간|주|개월|년|월|째|회|번)?(?:째)?$/;
 const LIST_STATE_RE = /(?:유지|계속|지속|복용|투여|투약|호전|회복|발생|발진|중단|중지|[다음함됨고며])$/;
-const CONTINUED_USE_RE =
-  /(?:계속|지속)(?:적으로|해서|하여)?\s*(?:복용|투여|투약|사용)|(?:복용|투여|투약|사용)(?:을|를)?\s*(?:계속|지속|유지)|유지(?=\s*(?:$|함|했|하|중|됨|되))/g;
-const COMPLETED_ACTION_RE =
-  /^(?:을|를)?\s*(?:하였|했|함|됨|되었|됐|시행|한\s*(?:후|뒤|이후)|하고|후|뒤|이후)/;
 
 function tokensOf(text: string): string[] {
   return text.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
@@ -72,33 +68,35 @@ export function actionScopeBefore(text: string): string {
   return text.slice(lastBreak);
 }
 
-/** 조치 절의 문법적 목적어가 대상 약이 아닌 다른 약·대상이면 true. 부사어·행위자는 목적어로 보지 않는다. */
-export function hasCompetingActionObject(scopeBefore: string, mentionsTarget: MentionsTarget): boolean {
+/** target: 대상 약의 조치로 볼 수 있음, other: 다른 대상의 조치, unclear: 어느 대상인지 확실하지 않음. */
+export type ActionObject = 'target' | 'other' | 'unclear';
+
+/** 조치 바로 앞의 목적어가 누구인지 본다. 조사로 분명히 표시된 다른 목적어만 other로 두고 나머지는 추측하지 않는다. */
+export function actionObjectOf(scopeBefore: string, mentionsTarget: MentionsTarget, mentionsOtherRow: MentionsTarget): ActionObject {
   const text = scopeBefore.replace(/\s+/g, ' ').trim();
-  if (!text) return false;
+  if (!text) return 'target';
   const exclusion = /(?:이외|외|빼고|제외하고?|대신|말고)(?:에|는)?\s+/.exec(text);
   if (exclusion) {
-    if (mentionsTarget(text.slice(0, exclusion.index))) return true;
-    if (mentionsTarget(text.slice(exclusion.index + exclusion[0].length))) return false;
+    if (mentionsTarget(text.slice(0, exclusion.index))) return 'other';
+    if (mentionsTarget(text.slice(exclusion.index + exclusion[0].length))) return 'target';
   }
-  if (mentionsTarget(text)) return false;
+  if (mentionsTarget(text)) return 'target';
+  if (mentionsOtherRow(text)) return 'other';
   const tokens = tokensOf(text);
   while (tokens.length > 0) {
     const last = tokens[tokens.length - 1];
-    if (CONNECTIVE_PREDICATE_RE.test(last)) return false;
-    if (DOSE_TOKEN_RE.test(last) || TIME_TOKEN_RE.test(last) || ADJUNCT_TOKEN_RE.test(last)) {
-      tokens.pop();
-      continue;
-    }
+    if (CONNECTIVE_PREDICATE_RE.test(last)) return 'target';
     const word = last.replace(/[()[\]]/g, '');
     const noun = word.replace(TOPIC_OR_OBJECT_PARTICLE_RE, '');
-    if (!noun || ACTOR_NOUN_RE.test(word) || ACTOR_NOUN_RE.test(noun)) {
+    if (!noun || DOSE_TOKEN_RE.test(last) || TIME_TOKEN_RE.test(last) || ADJUNCT_TOKEN_RE.test(last) || ADJUNCT_TOKEN_RE.test(noun)
+      || ACTOR_NOUN_RE.test(word) || ACTOR_NOUN_RE.test(noun)) {
       tokens.pop();
       continue;
     }
-    return !GENERIC_DRUG_NOUN_RE.test(noun);
+    if (GENERIC_DRUG_NOUN_RE.test(noun)) return 'target';
+    return /(?:만|을|를|은|는)$/.test(word) && noun !== word ? 'other' : 'unclear';
   }
-  return false;
+  return 'target';
 }
 
 /** 'A를 B로 교체'에서 대상 약이 새로 쓰기 시작한 B인지 확인한다. */
@@ -126,21 +124,6 @@ export function isListedActionObject(
     const phrase = tokens.join(' ');
     if (endsWithTarget(phrase)) return true;
     if (tokens.length > 3 || LIST_STATE_RE.test(phrase)) return false;
-  }
-  return false;
-}
-
-/** 조치를 권유·지시만 하고 대상 약을 계속 쓴 문장인지 확인한다. 이미 끝낸 조치는 뒤의 재투여와 구분한다. */
-export function targetUseContinued(
-  source: string,
-  actionEnd: number,
-  mentionsTarget: MentionsTarget,
-): boolean {
-  const sentence = source.slice(actionEnd).split(/[.!?。\n;]/)[0] ?? '';
-  if (COMPLETED_ACTION_RE.test(sentence)) return false;
-  for (const match of sentence.matchAll(CONTINUED_USE_RE)) {
-    const scope = actionScopeBefore(sentence.slice(0, match.index ?? 0));
-    if (!hasCompetingActionObject(scope, mentionsTarget)) return true;
   }
   return false;
 }

@@ -202,6 +202,7 @@ interface ScaleMention {
   end: number;
   label: string;
   score: string;
+  scoreStart: number;
   grade?: string;
 }
 
@@ -220,6 +221,7 @@ function extractScaleMentions(text: string, field: 'kor' | 'naranjo'): ScaleMent
       end: start + match[0].length,
       label: match[1],
       score: match[2],
+      scoreStart: start + match[0].indexOf(match[2], match[1].length),
       ...(match[3] ? { grade: match[3] } : {}),
     });
   }
@@ -239,13 +241,10 @@ function reconcileScaleText(text: string, field: 'kor' | 'naranjo', expectedRaw:
   const gradeIsLabel = Boolean(finalMention.grade && SCALE_GRADE_LABEL_RE.test(finalMention.grade.trim()));
   const targetScore = expected.match(/(-?\d+)\s*점/)?.[1];
   const targetGrade = expected.match(/\(([^)]+)\)/)?.[1]?.trim();
-  const replacement = finalMention.grade && !gradeIsLabel && targetScore !== undefined
-    ? text.slice(finalMention.start, finalMention.end).replace(
-        new RegExp(`(${finalMention.label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*(?:체크(?:리스트)?|기준|점수|:)?\\s*)-?\\d+`),
-        `$1${targetScore}`,
-      )
-    : `${finalMention.label} ${expected}`;
-  const appliedText = applyEdits(text, [{ start: finalMention.start, end: finalMention.end, value: replacement }]);
+  // 괄호 안이 등급이 아니라 근거 설명이면 점수 자리만 바꾸고 나머지 본문은 그대로 둔다.
+  const appliedText = applyEdits(text, [finalMention.grade && !gradeIsLabel && targetScore !== undefined
+    ? { start: finalMention.scoreStart, end: finalMention.scoreStart + finalMention.score.length, value: targetScore }
+    : { start: finalMention.start, end: finalMention.end, value: `${finalMention.label} ${expected}` }]);
   if (expected.includes('평가불가')) {
     return {
       normalizedText: text,

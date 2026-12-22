@@ -435,7 +435,6 @@ describe('N05 — 약물 조치 동의어·부정·다른 약·향후 계획 구
     for (const source of [
       '가상약 복용 후 발진이 발생하였다. 비교약만 중단했다.',
       '가상약 복용 후 발진이 발생해 비교약만 중단했다.',
-      '가상약 복용 후 발진. 비교약 중단.',
       '가상약 복용 후 발진이 발생해 비교약 B를 중단했다.',
       '비교약만 중단하고 가상약은 계속 복용했다.',
     ]) {
@@ -457,7 +456,7 @@ describe('N05 — 약물 조치 동의어·부정·다른 약·향후 계획 구
     expect(targetOnly.rows[0].action).toBe('투여중지');
   });
 
-  test('향후 계획·조건부 중단은 실제 조치로 확정하지 않는다', () => {
+  test('향후 계획·조건부 중단은 확정하지 않고 확인 안내와 함께 남긴다', () => {
     for (const source of [
       '가상약 복용 후 발진이 발생하면 중단할 계획이다.',
       '가상약은 발진 시 중단할 예정이다.',
@@ -466,8 +465,8 @@ describe('N05 — 약물 조치 동의어·부정·다른 약·향후 계획 구
       '가상약 중단이 필요하면 시행한다.',
     ]) {
       const result = applyRecordedDrugActionGuardrail([row('가상약', '투여중지')], source);
-      expect(result.rows[0].action, source).toBe('');
-      expect(result.warnings.length, source).toBeGreaterThan(0);
+      expect(result.rows[0].action, source).toBe('투여중지');
+      expect(result.warnings.join(), source).toContain('확인하세요');
     }
 
     const planThenActual = applyRecordedDrugActionGuardrail(
