@@ -218,8 +218,10 @@ export function quarantineStructuredRows<T extends RowBuckets>(
       const original = originals[index];
       const currentValue = original[field];
       if (typeof currentValue !== 'string') continue;
-      const previousRows = Array.isArray(prevList) ? prevList.map((item) => item as RowRecord) : [];
-      const sameKeyRows = previousRowsOf(previousRows, original, kind);
+      const ownRows = previousRowsOf((prevList ?? []) as RowRecord[], original, kind);
+      // AI가 약을 의심약·병용약 표 사이에서 옮겼으면 다른 표의 같은 약과 비교한다.
+      const otherTable = kind === 'adr' ? undefined : previous?.[kind === 'suspect' ? 'concomRows' : 'suspectRows'];
+      const sameKeyRows = ownRows.length > 0 ? ownRows : previousRowsOf((otherTable ?? []) as RowRecord[], original, kind);
       // AI가 바꾸지 않은 기존 값은 평가자가 확정한 값이다. 원문에 없어도 지우지 않고 검증 안내로만 남긴다.
       if (unchangedFromPrevious(sameKeyRows, original, field)) continue;
       const originalKey = rowKeyOf(original, kind);
