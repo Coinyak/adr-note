@@ -215,8 +215,8 @@ describe('N04 — 최종 인과성 결론만 대조하고 과거·비교·괄호
         kor: '6점 (Probable)', naranjo: '5점 (Probable)', ctcae: 'G2', sae: '비중대', outcome: '회복됨',
       }],
     });
-    // 어느 쪽이 결론인지 추측하지 않고, 다른 등급이 함께 적힌 사실을 알린다.
-    expect(mismatch.warnings.join()).toContain('다른 등급(Possible)도');
+    // 어느 쪽이 결론인지 추측하지 않는다. 다른 등급이 함께 적힌 안내는 reconcileOpinionCausality가 남긴다.
+    expect(mismatch.conflicts).toEqual([]);
   });
 
   test('단일 쌍 불일치는 검토 가드에서 자동 동기화하지 않고 충돌 카드로 남긴다', () => {

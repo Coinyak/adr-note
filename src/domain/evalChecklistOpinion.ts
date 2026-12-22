@@ -1,7 +1,7 @@
 import type { ClinicalFactsPayload } from '../services/tauri/clinical';
 import type { AdrCase, PairEval } from '../types/adr';
 import { computeDataSufficiency } from './causalityRules';
-import { comparedMention, extractWhoMentions, koreanWhoKey, sentenceAround } from './opinionGradeContext';
+import { comparedMention, extractWhoMentions, koreanWhoKey, otherValuesNotice, sentenceAround } from './opinionGradeContext';
 
 /** Extracts canonical WHO-UMC key from English/Korean label strings. */
 export function extractWhoKey(whoText: string): string | null {
@@ -267,12 +267,21 @@ function reconcileScaleText(text: string, field: 'kor' | 'naranjo', expectedRaw:
 
 type ScaleField = 'who' | 'kor' | 'naranjo';
 
+function otherValuesIn(text: string, field: ScaleField, expected: string): string | null {
+  if (field === 'who') {
+    return otherValuesNotice('WHO-UMC', extractWhoMentions(text).map((mention) => mention.grade), extractWhoKey(expected) ?? '');
+  }
+  const scores = extractScaleMentions(text, field).map((mention) => `${mention.score}점`);
+  return otherValuesNotice(field === 'kor' ? '한국형' : 'Naranjo', scores, `${expected.match(/(-?\d+)\s*점/)?.[1]}점`);
+}
+
 function reconcileFields(
   text: string,
   fields: ReadonlyArray<{ field: ScaleField; expected: string }>,
   apply: boolean,
-): { text: string; conflicts: Array<FieldConflict & { field: ScaleField }> } {
+): { text: string; conflicts: Array<FieldConflict & { field: ScaleField }>; notices: string[] } {
   let working = text;
+  const notices: string[] = [];
   const conflicts: Array<FieldConflict & { field: ScaleField }> = [];
   for (const { field, expected } of fields) {
     if (!expected || expected === '미평가') continue;
@@ -283,10 +292,12 @@ function reconcileFields(
       conflicts.push({ field, ...outcome.conflict });
       if (apply) working = outcome.appliedText;
     } else {
+      const notice = otherValuesIn(working, field, expected);
+      if (notice) notices.push(notice);
       working = apply ? outcome.appliedText : outcome.normalizedText;
     }
   }
-  return { text: working, conflicts };
+  return { text: working, conflicts, notices };
 }
 
 export function reconcileOpinionCausality(
@@ -332,6 +343,7 @@ export function reconcileOpinionCausality(
           });
           warnings.push(`${matched.drug} — ${matched.term}: ${conflict.reason}`);
         }
+        warnings.push(...detected.notices.map((notice) => `${matched.drug} — ${matched.term}: ${notice}`));
         const nextSentence = apply && detected.conflicts.length > 0
           ? reconcileFields(sentence, fields, true).text
           : detected.conflicts.length === 0
@@ -376,6 +388,7 @@ export function reconcileOpinionCausality(
     });
     warnings.push(conflict.reason);
   }
+  warnings.push(...detected.notices);
   return { opinion: finalOpinion, warnings: Array.from(new Set(warnings)), conflicts };
 }
 

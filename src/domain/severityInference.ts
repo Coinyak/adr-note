@@ -67,23 +67,24 @@ function parseLowAncInClause(clause: string): boolean {
   return isAncBelow(extractClauseAncReading(clause), 500);
 }
 
-function clauseHasObjectiveSevereEvidence(clause: string): boolean {
-  if (!clause.trim()) return false;
-  if (HISTORICAL_OR_RULEOUT_RE.test(clause)) return false;
-  if (parseLowAncInClause(clause)) return true;
-  const negatedTarget =
-    /(?:무과립구증|agranulocytosis|역격리|reverse\s*isolation|재입원|입원[^.\n]{0,12}(?:연장|지연))[^.\n]{0,16}(?:없|아님|불필요|배제|제외|미시행)/i;
-  if (negatedTarget.test(clause) || SEVERE_CLAUSE_NEGATION_RE.test(clause)) return false;
-  const gcsfMention = /(?:G-?CSF|과립구\s*집락\s*자극)/i.test(clause) && /호중구|neutropenia|ANC/i.test(clause);
-  const gcsfPlanned = /(?:예정|고려|계획|미시행|보류|예상|필요\s*시|발생\s*시|권고)/.test(clause);
-  const gcsfActual = gcsfMention && (
-    /(?:투여|시행|적용|사용|치료|투약)(?:를|을)?\s*(?:하였다|했다|함|됨|하였음|시작|중|진행|받)|(?:started|given|administered|received)/i.test(clause)
-    || (!gcsfPlanned && /(?:투여|시행|적용|사용|치료)/.test(clause))
-  );
-  const recorded = /무과립구증|agranulocytosis|역격리|reverse\s*isolation|입원[^.\n]{0,12}(?:연장|지연)|재입원|입원\s*(?:치료|관찰)\s*(?:필요|시행|권고)/gi;
-  return gcsfActual || [...clause.matchAll(recorded)].some((match) => (
+const HOSPITAL_RECORD_RE = /역격리|reverse\s*isolation|입원[^.\n]{0,12}(?:연장|지연)|재입원/gi;
+const SERIOUS_RECORD_RE = /무과립구증|agranulocytosis|입원\s*(?:치료|관찰)\s*(?:필요|시행|권고)/gi;
+const GCSF_ACTION_RE =
+  /(?<=(?:G-?CSF|과립구\s*집락\s*자극)[^\n]{0,20})(?<!미)(?:투여|투약|시행|적용|사용|치료|started|given|administered|received)/gi;
+const SERIOUS_OUTCOME_RE = /사망|생명\s*위협|생명을\s*위협|영구적\s*장애|선천성\s*기형|fatal|death|life[- ]threatening/gi;
+
+/** 같은 절에 있는 다른 부정('이상 없었으나 재입원함')에 걸리지 않도록 언급마다 직접 붙은 표현만 본다. */
+function recordsEvent(clause: string, event: RegExp): boolean {
+  return !HISTORICAL_OR_RULEOUT_RE.test(clause) && [...clause.matchAll(event)].some((match) => (
     judgeMention(clause, match.index, match.index + match[0].length) === 'confirmed'
   ));
+}
+
+function clauseHasObjectiveSevereEvidence(clause: string): boolean {
+  return (parseLowAncInClause(clause) && !HISTORICAL_OR_RULEOUT_RE.test(clause))
+    || recordsEvent(clause, HOSPITAL_RECORD_RE)
+    || recordsEvent(clause, SERIOUS_RECORD_RE)
+    || (/호중구|neutropenia|ANC/i.test(clause) && recordsEvent(clause, GCSF_ACTION_RE));
 }
 
 /** ANC<500·무과립구증·역격리·G-CSF·입원 연장처럼 객관적 중대성 근거가 본문에 있는지 확인한다. */
@@ -113,11 +114,7 @@ export function hasSevereLabForTerm(detail: string, term: string, totalAdrCount:
 }
 
 export function hasNarrativeSeriousOutcome(detail: string): boolean {
-  return clausesOf(detail).some((clause) => (
-    !SEVERE_CLAUSE_NEGATION_RE.test(clause) &&
-    !HISTORICAL_OR_RULEOUT_RE.test(clause) &&
-    /(?:사망|생명\s*위협|생명을\s*위협|영구적\s*장애|선천성\s*기형|fatal|death|life[- ]threatening)/i.test(clause)
-  ));
+  return clausesOf(detail).some((clause) => recordsEvent(clause, SERIOUS_OUTCOME_RE));
 }
 
 export function buildDefaultCtcaeGrades(curCase: AdrCase): CtcaeGradeCheck[] {
@@ -230,9 +227,7 @@ export function inferObjectiveCtcaeFromCase(curCase: AdrCase): { grade: number; 
     };
   }
 
-  const hasHospitalization = clauses.some((clause) => (
-    /재입원|입원[^.\n]{0,12}(?:연장|지연)|역격리|reverse\s*isolation/i.test(clause) && clauseHasObjectiveSevereEvidence(clause)
-  ));
+  const hasHospitalization = clauses.some((clause) => recordsEvent(clause, HOSPITAL_RECORD_RE));
 
   if ((isAncBelow(minAnc, 500)) || hasHospitalization || maxFeverTemp > 40.0) {
     return {

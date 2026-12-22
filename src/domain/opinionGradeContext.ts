@@ -79,18 +79,17 @@ export function extractWhoMentions(text: string): WhoMention[] {
 
 /**
  * 평가표와 대조할 언급을 고른다. 평가표와 같은 값이 한 번이라도 적혀 있으면 그것을 쓰고, 없으면 마지막 언급을 쓴다.
- * 과거·비교·가정인지 문장 뜻을 추측하지 않는다. 다른 값도 함께 적혀 있으면 호출부가 확인 안내를 남긴다.
+ * 과거·비교·가정인지 문장 뜻을 추측하지 않는다. 다른 값도 함께 적혀 있으면 otherValuesNotice로 확인 안내를 남긴다.
  */
 export function comparedMention<T>(mentions: readonly T[], matches: (mention: T) => boolean): T | undefined {
   return mentions.find(matches) ?? mentions[mentions.length - 1];
 }
 
-/** 평가표와 같은 등급 외에 다른 등급도 적혀 있을 때의 참고 안내. 어느 쪽이 결론인지는 판단하지 않는다. */
-export function otherGradesNotice(text: string, expected: string): string | null {
-  const grades = [...new Set(extractWhoMentions(text).map((mention) => mention.grade))];
-  const others = grades.filter((grade) => grade.toLowerCase() !== expected.toLowerCase());
-  return others.length > 0 && others.length < grades.length
-    ? `검토의견에 평가표(${expected})와 다른 등급(${others.join(', ')})도 적혀 있습니다. 결론이 맞는지 참고하세요.`
+/** 평가표와 같은 값 외에 다른 등급·점수도 적혀 있을 때의 참고 안내. 어느 쪽이 결론인지는 판단하지 않는다. */
+export function otherValuesNotice(label: string, values: readonly string[], expected: string): string | null {
+  const others = values.filter((value) => value.toLowerCase() !== expected.toLowerCase());
+  return others.length > 0 && others.length < values.length
+    ? `검토의견에 평가표(${label} ${expected})와 다른 값(${[...new Set(others)].join(', ')})도 적혀 있습니다. 결론이 맞는지 참고하세요.`
     : null;
 }
 

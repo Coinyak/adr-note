@@ -39,7 +39,7 @@ describe('약물 조치 — 실제 중단은 지우지 않고 중단하지 않�
       expect(stopActionOf(source), source).toBe('');
     }
     const rows = ['합성약 A', '합성약 B'].map((drug) => ({ drug, action: '투여중지' }));
-    expect(applyRecordedDrugActionGuardrail(rows, '합성약 A 유지, 합성약 B 중단.').rows.map((row) => row.action)).toEqual(['', '투여중지']);
+    expect(applyRecordedDrugActionGuardrail(rows, '합성약 A 유지. 합성약 B 중단.').rows.map((row) => row.action)).toEqual(['', '투여중지']);
   });
 
   test.each([
@@ -120,6 +120,18 @@ describe('인과성 등급 — 시점 표현이 평가가 아니라 증상을 �
     '합성약 A의 발진은 Possible로 평가한다. 초기 평가에서는 Probable였다.',
   ])('과거 평가를 뒤에 적어도 최종 결론으로 바꾸지 않는다: %s', (opinion) => {
     expect(reconcileOpinionCausality(opinion, evalSummary).conflicts).toEqual([]);
+  });
+
+  test('등급·점수가 평가표와 다른 값도 함께 적혀 있으면 안내하고, 같은 값만 있으면 안내하지 않는다', () => {
+    const grades = reconcileOpinionCausality('WHO-UMC Possible로 보았으나 재평가하여 Unlikely로 판정함.', evalSummary);
+    expect(grades.conflicts).toEqual([]);
+    expect(grades.warnings.join()).toContain('WHO-UMC Possible)와 다른 값(Unlikely)도');
+    const scored = { ...evalSummary, kor: '3점 (Possible)', naranjo: '3점 (Possible)' };
+    const both = reconcileOpinionCausality('한국형 3점이었으나 한국형 6점으로 평가함. Naranjo 3점, 재투여 후 Naranjo 5점.', scored);
+    expect(both.conflicts).toEqual([]);
+    expect(both.warnings).toHaveLength(2);
+    expect(both.warnings.join()).toContain('한국형 3점)와 다른 값(6점)도');
+    expect(reconcileOpinionCausality('한국형 3점, Naranjo 3점으로 WHO-UMC Possible로 평가함.', scored).warnings).toEqual([]);
   });
 });
 
