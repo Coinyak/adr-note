@@ -138,12 +138,16 @@ function previousRowsOf(rows: readonly RowRecord[], row: RowRecord, kind: Numeri
   return key ? rows.filter((item) => drugKeyForRow(rowKeyOf(item, kind)) === key) : [];
 }
 
-/** AI가 바꾸지 않은 필드인지 본다. 같은 이름의 행이 여럿이면 다른 값까지 가장 많이 같은 행과 비교한다. */
-function unchangedFromPrevious(rows: readonly RowRecord[], row: RowRecord, field: string): boolean {
-  const textOf = (record: RowRecord, name: string) => (typeof record[name] === 'string' ? String(record[name]).trim() : '');
-  const overlap = (record: RowRecord) => Object.keys(row).filter((name) => textOf(row, name) && textOf(row, name) === textOf(record, name)).length;
+const textOf = (record: RowRecord, name: string) => (typeof record[name] === 'string' ? String(record[name]).trim() : '');
+
+/** AI 제안 전에 평가자가 적어 둔 값. 같은 이름의 행이 여럿이면 다른 값과 인용까지 가장 많이 같은 행을 보고, 값이 갈리면 고르지 않는다. */
+function previousValueOf(rows: readonly RowRecord[], row: RowRecord, field: string): string {
+  const spans = rowCitedSpanIds(row).join();
+  const overlap = (record: RowRecord) => Object.keys(row).filter((name) => textOf(row, name) && textOf(row, name) === textOf(record, name)).length
+    + (spans && rowCitedSpanIds(record).join() === spans ? 1 : 0);
   const best = Math.max(0, ...rows.map(overlap));
-  return best > 0 && rows.filter((record) => overlap(record) === best).every((record) => textOf(record, field) === textOf(row, field));
+  const values = new Set(rows.filter((record) => overlap(record) === best).map((record) => textOf(record, field)));
+  return values.size === 1 ? [...values][0] : '';
 }
 
 /**
@@ -225,31 +229,12 @@ export function quarantineStructuredRows<T extends RowBuckets>(
       // AI가 약을 의심약·병용약 표 사이에서 옮겼으면 다른 표의 같은 약과 비교한다.
       const otherTable = kind === 'adr' ? undefined : previous?.[kind === 'suspect' ? 'concomRows' : 'suspectRows'];
       const sameKeyRows = ownRows.length > 0 ? ownRows : previousRowsOf((otherTable ?? []) as RowRecord[], original, kind);
-      // AI가 바꾸지 않은 기존 값은 평가자가 확정한 값이다. 원문에 없어도 지우지 않고 검증 안내로만 남긴다.
-      if (unchangedFromPrevious(sameKeyRows, original, field)) continue;
+      const previousValue = previousValueOf(sameKeyRows, original, field);
+      // 평가자가 적은 값은 원문에 없어도 지우지 않는다. AI가 그대로 두었으면 남기고, 바꾸었으면 되돌린다.
+      if (previousValue && previousValue === currentValue.trim()) continue;
+      if (!previousValue && fieldEntries.every((entry) => entry.calculated)) continue;
       const originalKey = rowKeyOf(original, kind);
-      const originalSpans = rowCitedSpanIds(original);
-      const previousCandidates = sameKeyRows.filter((record) =>
-        sameSpans(rowCitedSpanIds(record), originalSpans));
-      let previousRow: RowRecord | undefined;
-      if (previousCandidates.length === 1) {
-        previousRow = previousCandidates[0];
-      } else if (previousCandidates.length > 1) {
-        // 같은 이름·인용의 이전 행이 여러 개면 값이 모두 같을 때만 구분 없이 복원한다.
-        const values = new Set(previousCandidates.map((record) => String(record[field] ?? '').trim()));
-        if (values.size === 1) previousRow = previousCandidates[0];
-      } else if (sameKeyRows.length === 1 && rowCitedSpanIds(sameKeyRows[0]).length === 0) {
-        // 이전 문서에 인용 스팬이 아직 없고 같은 이름의 행이 하나뿐이면 그 행의 확정값으로 복원한다.
-        previousRow = sameKeyRows[0];
-      }
-      const previousValue = typeof previousRow?.[field] === 'string'
-        ? String(previousRow[field]).trim()
-        : '';
-      // 같은 필드에 위반이 여러 개면 모든 위반에 대해 안전한 이전 값만 통째로 복원한다.
-      const canRestore = Boolean(previousValue)
-        && fieldEntries.every((entry) => !fieldContainsNumericViolation(previousValue, entry.details));
-      if (!canRestore && fieldEntries.every((entry) => entry.calculated)) continue;
-      row[field] = canRestore ? previousValue : '';
+      row[field] = previousValue;
       for (const entry of fieldEntries) {
         quarantined.push({
           rowKind: kind,
@@ -257,7 +242,7 @@ export function quarantineStructuredRows<T extends RowBuckets>(
           rowKey: originalKey,
           field,
           removedValue: currentValue,
-          restoredFromPrevious: canRestore,
+          restoredFromPrevious: Boolean(previousValue),
           reason: entry.reason,
           message: entry.message,
         });

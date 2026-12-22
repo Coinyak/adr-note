@@ -113,6 +113,18 @@ describe('평가자가 표에 적은 값은 원문에 없어도 리뷰가 지우
     expect(applied.confirmProposals.map((item) => item.kind).sort()).toEqual(['opinion', 'suspect']);
   });
 
+  test('AI가 여러 값이 적힌 칸의 일부만 바꾸거나 두 회차 중 하나만 바꿔도 비우지 않고 되돌린다', async () => {
+    const partly = caseWithTable();
+    partly.suspectRows = [{ ...partly.suspectRows[0], doseNote: '24mg → 16mg' }];
+    const one = await runPath(partly, { suspectRows: [{ ...partly.suspectRows[0], ...cited, doseNote: '70mg → 16mg' }] });
+    expect(one.applied.working.suspectRows[0].doseNote).toBe('24mg → 16mg');
+
+    const rounds = caseWithTable();
+    rounds.suspectRows = [rounds.suspectRows[0], { ...rounds.suspectRows[0], doseNote: '25mg', startDate: '2026-12-05' }];
+    const two = await runPath(rounds, { suspectRows: rounds.suspectRows.map((row, index) => ({ ...row, ...cited, doseNote: ['80mg', '25mg'][index] })) });
+    expect(two.applied.working.suspectRows.map((row) => row.doseNote)).toEqual(['50mg', '25mg']);
+  });
+
   test('한 칸에 용량이 둘이어도 모두 그 행의 약에만 속한다', async () => {
     const working = caseWith('합성약 A와 합성약 B 복용 후 발진.', ['합성약 A', '합성약 B']);
     working.suspectRows = working.suspectRows.map((row, index) => ({ ...row, doseNote: ['25mg → 50mg', '40mg'][index] }));
