@@ -1,0 +1,95 @@
+import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../../src/data/seedCases';
+import { parseAdrUpdateResponse } from '../../src/domain/adrUpdate';
+import type { AdrCase } from '../../src/types/adr';
+import { callReviewAi, type ReviewAiCallOptions } from '../../src/workspace/ai/reviewAiCall';
+import { applyCaseCausalityFromFacts } from '../../src/workspace/caseCausality';
+import { applyParsedReview } from '../../src/workspace/reviewResult';
+import fixture from './cases.json';
+import { rowVerdict, type RowResult } from './score';
+
+export interface SeriousnessCase {
+  id: string;
+  category: string;
+  source: string;
+  rows: Array<{ match: string[]; expected: 'serious' | 'non-serious' }>;
+  basis: string;
+}
+
+export const SERIOUSNESS_CASES = fixture.cases as SeriousnessCase[];
+
+export type Variant = 'short' | 'long';
+export type AskModel = (request: { systemPrompt: string; userPrompt: string }) => Promise<string>;
+
+/** 앱의 리뷰 버튼이 보내는 기본 요청과 같은 문장. */
+export const REVIEW_REQUEST = '현재 보고서 내용을 바탕으로 의심약/이상반응 표, 인과성 평가, 검토의견을 최종 리뷰해 주세요.';
+
+const VISITS_EACH_SIDE = 24;
+
+/** 중대성과 무관한 외래 기록. 앱이 긴 원문 경로(8,000자 초과)를 타게 하고 핵심 기록을 가운데에 묻는다. */
+function routineVisit(index: number, year: number): string {
+  const month = String((index % 12) + 1).padStart(2, '0');
+  const day = String((index * 7) % 27 + 1).padStart(2, '0');
+  return [
+    `${year}-${month}-${day} 외래경과 작성과: 가정의학과`,
+    'S) 특별한 불편 없음. 식사와 수면 양호함. 규칙적으로 걷기 운동 중.',
+    `O) BP ${118 + (index % 5)}/${72 + (index % 4)} HR ${70 + (index % 8)} BT 36.${4 + (index % 4)} 체중 변화 없음.`,
+    'A) 고혈압 조절 양호.',
+    'P) 합성약 K 5mg 1일 1회 유지. 저염식과 운동 지속하도록 설명함. 다음 정기 방문 안내함.',
+  ].join('\n');
+}
+
+export function sourceOf(item: SeriousnessCase, variant: Variant): string {
+  if (variant === 'short') return item.source;
+  const visits = (year: number) => Array.from({ length: VISITS_EACH_SIDE }, (_, index) => (
+    routineVisit(index, year + Math.floor(index / 12))));
+  return [...visits(2024), item.source, '이전 병원 기록 사본', ...visits(2022)].join('\n\n');
+}
+
+function caseOf(item: SeriousnessCase, variant: Variant): AdrCase {
+  const source = sourceOf(item, variant);
+  return {
+    ...createBlankCase(), id: `eval_${item.id}_${variant}`, isBlank: false, detail: source,
+    rawEmr: variant === 'long' ? source : '',
+  };
+}
+
+/** 앱의 실제 프롬프트·파서·표 반영·규칙 계산을 그대로 거쳐 표에 남는 중대성을 채점한다. AI 호출만 바꿔 끼운다. */
+export async function runSeriousnessCase(item: SeriousnessCase, variant: Variant, ask: AskModel): Promise<RowResult[]> {
+  const working = caseOf(item, variant);
+  const live = async (request: { systemPrompt: string; userPrompt: string }) => ({
+    ok: true as const,
+    data: { reply: await ask(request), providerUsed: 'eval', modelUsed: 'eval', phiMasked: false },
+  });
+  const options = {
+    working, userPrompt: REVIEW_REQUEST, reportConfig: DEFAULT_REPORT_CONFIG, caseRules: [], policy: 'clinical',
+    skipLiterature: true, userRefs: [], pathBCases: [], evidence: [], confirmedAnswers: [],
+    llmConfig: { provider: 'openAiApi', model: 'eval', reasoningEffort: 'auto' }, providerStatuses: [],
+    signal: new AbortController().signal, reportProgress: () => undefined, onAttempt: () => undefined,
+    prepareChatSession: async () => ({ send: live }),
+    callAiWithAdrJsonRetry: async (request: { systemPrompt: string; userPrompt: string }) => {
+      const first = await live(request);
+      const parsed = parseAdrUpdateResponse(first.data.reply);
+      if (parsed.ok) return { live: first, parsed };
+      const retry = await live(request);
+      return { live: retry, parsed: parseAdrUpdateResponse(retry.data.reply) };
+    },
+  } as unknown as ReviewAiCallOptions;
+  const { parsed } = await callReviewAi(options);
+  const base = (expected: SeriousnessCase['rows'][number]) => ({ caseId: item.id, variant, expected: expected.expected });
+  if (!parsed?.ok) return item.rows.map((row) => ({ ...base(row), ai: 'failed-reply' as const, final: 'failed-reply' as const }));
+  const aiRows = structuredClone(parsed.data.adrRows ?? []);
+  const applied = applyParsedReview({
+    working, parsed, sourceDetail: working.detail, sourceRawEmr: working.rawEmr, reportProgress: () => undefined,
+  });
+  const final = await applyCaseCausalityFromFacts(
+    applied.working, 'clinical', DEFAULT_REPORT_CONFIG, undefined, { recomputePairs: !applied.hasNewAiPairs },
+  );
+  return item.rows.map((row) => ({ ...base(row), ai: rowVerdict(aiRows, row), final: rowVerdict(final.adrRows, row) }));
+}
+
+/** 정해 둔 중대성으로 답하는 가상의 AI. 앱의 후처리가 결과를 구하거나 망치는지 따로 볼 때 쓴다. */
+export function scriptedModel(item: SeriousnessCase, saeOf: (expected: 'serious' | 'non-serious') => string): AskModel {
+  const adrRows = item.rows.map((row) => ({ term: row.match[0], startDate: '', endDate: '', outcome: '회복됨', sae: saeOf(row.expected), action: '' }));
+  const data = { adrRows, suspectRows: [{ drug: '합성약 A' }], concomRows: [], opinion: '합성약 A 투여 후 발생한 이상반응으로 평가하였다.' };
+  return async () => `\`\`\`adr-update\n${JSON.stringify(data)}\n\`\`\``;
+}

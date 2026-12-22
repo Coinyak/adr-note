@@ -39,3 +39,22 @@ $env:OPENAI_API_KEY="sk-..."
 # 선택: $env:ADR_EVAL_PROVIDER="openai:gpt-4o-mini"
 npx promptfoo@latest eval -c evals/promptfoo.yaml
 ```
+
+## 중대성 누락·과잉 평가 (`evals/seriousness/`)
+AI가 중대한 사건을 놓치는 비율과 중대하지 않은 사건을 올리는 비율을 **따로** 잽니다. 앱의 실제 리뷰 프롬프트·파서·표 반영·규칙 계산을 그대로 거치고 AI 호출만 바꿔 끼웁니다.
+
+- `cases.json`: 합성 사례 26건과 정답 28행(중대 14, 비중대 14). 정답 근거는 ICH E2A 기준이며 `reviewedBy`가 비어 있으면 임상 검토 전 초안입니다.
+- `harness.ts`·`score.ts`: 실행과 채점. `src/__tests__/seriousnessEval.test.ts`가 AI 호출 없이 검증합니다.
+- `live.eval.ts`: 실제 모델 측정. CI와 `npm test`에서는 실행하지 않습니다.
+
+모델 명령은 표준 입력으로 프롬프트를 받아 답변만 출력해야 합니다. `ADR_EVAL_MAX_CALLS`를 넘기면 멈추고, 받은 답변은 `.artifacts/evals/seriousness/replies/`에 저장해 프롬프트가 같으면 다시 부르지 않습니다. 프롬프트가 같은 다른 커밋을 비교할 때는 같은 `ADR_EVAL_STORE`를 지정합니다.
+
+```powershell
+$env:ADR_EVAL_COMMAND='["node","my-model-wrapper.mjs"]'
+$env:ADR_EVAL_MODEL="model-name"
+$env:ADR_EVAL_VARIANTS="short,long"
+$env:ADR_EVAL_MAX_CALLS="78"
+npx vitest run --config evals/vitest.config.ts
+```
+
+결과를 읽을 때는 95% 구간을 함께 봅니다. 14행에서 한 번도 놓치지 않아도 실제 누락률은 20%를 넘을 수 있습니다. 이 평가는 안전성 증명이 아니라 두 버전을 비교하고 나빠진 것을 찾는 용도입니다.
