@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { createBlankCase } from '../../src/data/seedCases';
+import { fetchDevServerModule } from './devServerModule';
 
 export const original = '합성 사례: 가상약 A 투여 후 약물 보류. 추적보고 확인.';
 export const corrected = original.replace('추적보고', '추적 보고');
@@ -26,8 +27,8 @@ export async function prepare(page: Page) {
       return route.abort();
     }
     if (url.pathname.includes('/src/services/tauri/meddra.ts')) {
-      const response = await route.fetch();
-      let body = await response.text();
+      const { response, body: source } = await fetchDevServerModule(route);
+      let body = source;
       const required = [
         'export function isMeddraBackendAvailable()',
         'search_meddra_cmd',
@@ -62,8 +63,8 @@ export async function prepare(page: Page) {
       return route.fulfill({ response, body });
     }
     if (url.pathname.includes('/src/services/tauri/ai.ts') || url.pathname.includes('/src/services/tauri/save.ts')) {
-      const response = await route.fetch();
-      let body = await response.text();
+      const { response, body: source } = await fetchDevServerModule(route);
+      let body = source;
       const marker = 'if (!isTauriEnv()) return { ok: false, offlinePreview: true };';
       const isAi = url.pathname.includes('/src/services/tauri/ai.ts');
       const loadMarker = /if \(!isTauriEnv\(\)\) return null;\s*\n\s*return tauriInvoke(?:<[^>]*>)?\(['"]load_cases_cmd['"]\);/;
