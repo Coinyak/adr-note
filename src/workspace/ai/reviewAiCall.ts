@@ -49,7 +49,7 @@ import { collectMeddraDictionaryForRows } from './meddraVerificationSnapshot';
 import { parseReviewMeddraTermsFromReply } from '../meddraReviewExtraction';
 import { attachFallbackEvidenceSpans } from './evidenceSpanFallback';
 import { verifyNumericFormulationGuard } from '../../domain/verification/numericGuard';
-import { deriveKnownDrugs } from '../../domain/verification/numericEvidence';
+import { confirmedCaseText, deriveKnownDrugs } from '../../domain/verification/numericEvidence';
 import {
   buildReviewVerificationSummary,
   type ReviewVerificationSummary,
@@ -232,6 +232,7 @@ async function verifySingleReview(
   // 적용 전 AI 후보(표·검토의견·상세내용/정리본)를 모두 기존 원문과 대조한다.
   const preliminaryNumeric = verifyNumericFormulationGuard({
     rawText,
+    confirmedText: confirmedCaseText(opts.working),
     spans: doc?.spans,
     opinion: parsed.data.opinion,
     detail: parsed.data.detail,
@@ -486,6 +487,7 @@ async function decomposedReviewCall(
         adrRows: opts.working.adrRows,
         suspectRows: opts.working.suspectRows,
         concomRows: opts.working.concomRows,
+        meta: opts.working.meta,
       },
       fetchEvidence,
       evaluateRules: async (rows) => (await evaluateRowsForReview(opts, rows)).ruleEval,
