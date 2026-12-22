@@ -258,4 +258,31 @@ describe('N08 — 투약 빈도·날짜별 총량과 보류 후보 보존 (B 단
     expect(applied.confirmProposals[0].warning).toMatch(/근거가 없는 수치/);
     expect(prepared.pendingProposals?.some((proposal) => proposal.payload.opinion === opinion)).toBe(true);
   });
+
+  test.each([
+    ['12/20 합성약 A 50mg 1일 2회 투여. 12/21 합성약 A 25mg 1일 1회 투여.', '12/21'],
+    ['12월 20일 합성약 A 50mg 1일 2회 투여. 12월 21일 합성약 A 25mg 1일 1회 투여.', '12월 21일'],
+    ['2026년 12월 20일 합성약 A 50mg 1일 2회 투여. 2026년 12월 21일 합성약 A 25mg 1일 1회 투여.', '12/21'],
+  ])('연도 없는 날짜·한글 날짜에서도 다른 날의 총량을 자동 반영하지 않는다: %s', async (raw, day) => {
+    const combo = TABLE_COMBOS[0][1];
+    const replyFor = (opinion: string) => ({ opinion, suspectRows: [{ drug: '합성약 A' }], adrRows: [{ term: '발진' }] });
+    const wrong = await runPath(caseWith(raw, combo), replyFor(`${day} 합성약 A 1일 총용량 100mg이다.`));
+    expect(wrong.applied.working.opinion).not.toContain('100mg');
+    expect(wrong.applied.confirmProposals.length).toBe(1);
+    const right = await runPath(caseWith(raw, combo), replyFor(`${day} 합성약 A 1일 총용량 25mg이다.`));
+    expect(right.applied.working.opinion).toContain('25mg');
+    expect(right.applied.confirmProposals).toEqual([]);
+  });
+
+  test('경로·쉼표가 낀 투약 빈도는 유지하고 빈도 뒤에 증상이 오면 보류한다', async () => {
+    const combo = TABLE_COMBOS[0][1];
+    const reply = { opinion: '합성약 A 1일 총용량 100mg이다.', suspectRows: [{ drug: '합성약 A' }], adrRows: [{ term: '발진' }] };
+    for (const raw of ['합성약 A 50mg PO BID 투여.', '합성약 A 50mg, 1일 2회 투여.']) {
+      const good = await runPath(caseWith(raw, combo), reply);
+      expect(good.applied.working.opinion, raw).toContain('100mg');
+    }
+    const symptom = await runPath(caseWith('합성약 A 50mg 1일 2회 구토 발생.', combo), reply);
+    expect(symptom.applied.working.opinion).not.toContain('100mg');
+    expect(symptom.applied.confirmProposals.length).toBe(1);
+  });
 });

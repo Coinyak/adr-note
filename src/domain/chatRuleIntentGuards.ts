@@ -23,16 +23,29 @@ export function parseInProgressScopeNarrow(text: string): InProgressScopeNarrow 
 const REQUEST_ENDING_RE =
   /(?:줘|주세요|주십시오|주실래요|줄래요|줄래|주라|하라|해라|하세요|하십시오|바랍니다|바래요|부탁해요|부탁합니다)\s*[.!?]?\s*$/;
 const INTERROGATIVE_CUE_RE =
-  /(?:어떤|무슨|뭐가|뭐야|뭔가|무엇|왜|어째서|어떻게|어떻(?:게|다|지|면|나|습니까|죠|까)|장단점|문제점|좋을까|나을까|괜찮을까|될까|할까|있을까|없을까|인가요|인가|인지|하는지|한지|됐는지|되는지|필요한지|가능한지|차이|비교|의견|생각|추천|효과|영향|주의할\s*점|궁금|고민|상담|조언|어때|어떨까|좋을\s*것\s*같|나을\s*것\s*같|괜찮을\s*것\s*같)/;
+  /(?:뭐가|뭐야|뭔가|왜|어째서|어떻게|어떻(?:게|다|지|면|나|습니까|죠|까)|좋을까|나을까|괜찮을까|될까|할까|있을까|없을까|인가요|궁금|고민|상담|조언|어때|어떨까|좋을\s*것\s*같|나을\s*것\s*같|괜찮을\s*것\s*같)/;
+/** 질문에도 규칙 내용에도 쓰는 말. 문장이 작성 지시로 끝나지 않을 때만 질문 단서로 본다. */
+const AMBIGUOUS_CUE_RE =
+  /(?:어떤|무슨|무엇|장단점|문제점|인가|인지|하는지|한지|됐는지|되는지|필요한지|가능한지|차이|비교|의견|생각|추천|효과|영향|주의할\s*점)/;
+const SECTION_NAME_RE = /(?:검토|종합|평가|전문가)\s*의견(?:란|서)?/g;
+const DIRECTIVE_ENDING_RE =
+  /(?:(?<!생각|추천|비교|설명|필요)해|하라|할\s*것|쓸\s*것|말\s*것|한다|쓴다|않는다|하기|쓰기|써|작성|적용|추가|저장|등록|사용|유지|금지|통일|생략|제외|표기|기재|정리|요약|[가-힣]게|이내로?|이하로?|[문체말식]로)\s*[.!]?\s*$/;
+/** 규칙 자체가 적절한지 묻는 말. '알려줘'로 끝나도 저장 명령이 아니다. */
+const RULE_EVALUATION_REQUEST_RE =
+  /(?:어떨지|어떤지|나은지|나을지|좋은지|좋을지|괜찮은지|괜찮을지|(?:장단점|문제점?|단점|장점)(?:을|를|이|가|은|는)?\s*(?:있는지|뭔지|무엇인지)?|(?:추가|등록|저장|적용|변경|설정)(?:하는|할)?\s*방법(?:을|이)?)\s*(?:좀\s*)?(?:알려|설명|말해|가르쳐|조언|봐|검토)/;
 const INTERROGATIVE_ENDING_RE = /(?:까|나요|는가|은가|나|니|는지|은지|을지|ㄹ지|죠|어때|어떨까|있을까|없을까)\s*[?？.!]?\s*$/;
 
 /** 질문·상담·가상 검토 요청은 규칙 저장 명령이 아니다. */
 export function isChatRuleQuestionOrConsultation(text: string): boolean {
   const normalized = text.replace(/\s+/g, ' ').trim();
   if (!normalized) return false;
+  if (RULE_EVALUATION_REQUEST_RE.test(normalized)) return true;
   if (REQUEST_ENDING_RE.test(normalized)) return false;
   if (/[?？]/.test(normalized)) return true;
-  if (INTERROGATIVE_CUE_RE.test(normalized)) return true;
+  const withoutSectionNames = normalized.replace(SECTION_NAME_RE, '');
+  if (INTERROGATIVE_CUE_RE.test(withoutSectionNames)) return true;
+  if (DIRECTIVE_ENDING_RE.test(normalized)) return false;
+  if (AMBIGUOUS_CUE_RE.test(withoutSectionNames)) return true;
   return INTERROGATIVE_ENDING_RE.test(normalized);
 }
 

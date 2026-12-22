@@ -9,6 +9,7 @@ import {
   normalizeDrugName,
   type EvidenceComparator,
 } from './numericEvidence';
+import { dayKeysAt, dayMarkersIn, resolveDayKey, type DayKey } from './numericDayContext';
 
 const TOTAL_PHRASE_BEFORE_END_RE =
   /(?:(?:1일|하루|일일)\s*총\s*(?:용량|량)|총\s*(?:용량|량)|daily\s+total(?:\s+dose)?|total\s+daily\s+dose)\s*(?:은|는|이|가|을|를|의|:)?\s*$/i;
@@ -78,60 +79,6 @@ export function extractDrugKeyNear(text: string, start: number, knownDrugs: read
   return generic === best.key || best.distance <= 12 ? best.key : generic;
 }
 
-export type DayKey = 'today' | 'yesterday' | 'tomorrow' | `date:${string}` | '';
-
-export interface DayMarker {
-  start: number;
-  end: number;
-  key: DayKey;
-}
-
-const DAY_MARKER_RE = /(오늘|금일|당일|어제|전일|작일|내일|명일)|(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/g;
-const DAY_MARKER_KEYS: Record<string, DayKey> = {
-  오늘: 'today', 금일: 'today', 당일: 'today',
-  어제: 'yesterday', 전일: 'yesterday', 작일: 'yesterday',
-  내일: 'tomorrow', 명일: 'tomorrow',
-};
-
-function dayMarkersIn(text: string): DayMarker[] {
-  const markers: DayMarker[] = [];
-  for (const match of text.matchAll(DAY_MARKER_RE)) {
-    const start = match.index ?? 0;
-    const end = start + match[0].length;
-    const key: DayKey = match[1]
-      ? (DAY_MARKER_KEYS[match[1]] ?? '')
-      : (`date:${match[2]}-${String(match[3]).padStart(2, '0')}-${String(match[4]).padStart(2, '0')}` as DayKey);
-    if (key) markers.push({ start, end, key });
-  }
-  return markers;
-}
-
-function sentenceStartBefore(text: string, position: number): number {
-  for (let index = position - 1; index >= 0; index -= 1) {
-    const ch = text[index];
-    if (ch === '\n' || ch === '!' || ch === '?' || ch === '。' || ch === '{' || ch === '}') return index + 1;
-    if (ch === '.') {
-      const prev = text[index - 1] ?? '';
-      const next = text[index + 1] ?? '';
-      if (!(/\d/.test(prev) && /\d/.test(next))) return index + 1;
-    }
-  }
-  return 0;
-}
-
-/** 같은 문장에서 수치·용량 앞에 명시된 날짜 표현(오늘/어제/명시 날짜)을 기준일 키로 돌려준다. */
-export function dayKeyAt(text: string, position: number, markers?: readonly DayMarker[]): DayKey {
-  const list = markers ?? dayMarkersIn(text);
-  const boundary = sentenceStartBefore(text, position);
-  let key: DayKey = '';
-  for (const marker of list) {
-    if (marker.end > position) break;
-    if (marker.start < boundary) continue;
-    key = marker.key;
-  }
-  return key;
-}
-
 export interface DoseFact {
   kind: 'single' | 'compound';
   normalized: string;
@@ -185,6 +132,8 @@ export interface DoseGrounding {
   doseByDrugDay: Map<string, Map<string, Set<string>>>;
   totalUnionDay: Map<string, Set<string>>;
   totalByDrugDay: Map<string, Map<string, Set<string>>>;
+  /** 용량·총량 근거가 있는 기준일. 연도 없는 표기를 맞출 때 쓴다. */
+  sourceDays: Set<DayKey>;
   hasExplicitFrequency: boolean;
 }
 
@@ -206,6 +155,20 @@ function addDayToken(
 // 용량 바로 뒤(또는 앞)에 붙은 빈도만 같은 투약 지시로 본다. 다른 명사·서술어가 끼면
 // 증상 횟수·다른 약 빈도일 수 있으므로 총량을 파생하지 않는다.
 const FREQ_GAP_RE = /^\s*(?:을|를|씩|으로|로)?\s*$/;
+// 용량 뒤에는 투여 경로·'1정씩'·쉼표·여는 괄호까지 같은 지시로 본다. 2정 이상은 1회량이 달라지므로 연결하지 않는다.
+const DOSE_TO_FREQ_GAP_RE =
+  /^\s*(?:을|를|씩|으로|로)?\s*[,(]?\s*(?:\[?(?:p\.?o\.?|i\.?v\.?|s\.?c\.?|i\.?m\.?)\]?|경구(?:로)?|정맥(?:으로)?|피하(?:로)?|근육(?:으로)?)?\s*(?:1\s*(?:정|캡슐|포|t|c|tabs?|caps?)(?:씩)?)?\s*[,(]?\s*$/i;
+const ADMINISTRATION_RE =
+  /투여|복용|투약|처방|사용|주사|경구|정맥|유지|시작|증량|감량|중단|\b(?:po|iv|sc|im)\b/i;
+const EVENT_AFTER_FREQ_RE = /발생|호소|나타[나났]|있었|관찰|보였|보임|겪/;
+
+/** '50mg 1일 2회 구토 발생'처럼 빈도 뒤에 투약 서술 없이 사건이 오면 증상 횟수일 수 있다. */
+function frequencyDescribesEvent(text: string, frequencyEnd: number): boolean {
+  const rest = text.slice(frequencyEnd).split(/[,;!?。\n]|\.(?!\d)/)[0] ?? '';
+  if (/^\s*(?:로|씩|\))?\s*(?:후|이후|뒤)/.test(rest)) return false;
+  const event = EVENT_AFTER_FREQ_RE.exec(rest);
+  return Boolean(event) && !ADMINISTRATION_RE.test(rest.slice(0, event?.index ?? 0));
+}
 
 const PRN_OR_STOP_RE =
   /(?:필요\s*시|필요할\s*때|\bprn\b|as\s+needed|중지|중단|보류|일시(?:적|로)?|temporar|간헐|격일|매주|주\s*\d*\s*회|weekly|once\s+a\s+week|q\d+\s*[-~]\s*\d+h)/i;
@@ -221,7 +184,7 @@ function frequencyHitsIn(text: string): Array<{ start: number; end: number; coun
     const start = match.index ?? 0;
     push(start, start + match[0].length, Number(match[1] ?? match[2]));
   }
-  const english = /(\d+)\s*times?\s*(?:a|per)\s*day|\b(qd|od|bid|tid|qid)\b|\b(once|twice|three\s+times|four\s+times)\s*(?:a|per)?\s*(?:day|daily)\b|\bq(\d{1,2})h\b|\bevery\s+(\d{1,2})\s*hours?\b/gi;
+  const english = /(\d+)\s*times?\s*(?:a|per)\s*day|\b(qd|od|bid|tid|qid)\b|\b(once|twice|three\s+times|four\s+times)\s*(?:a|per)?\s*(?:day|daily)\b|\bq(\d{1,2})h\b|\bevery\s+(\d{1,2})\s*hours?\b|(\d{1,2})\s*시간\s*(?:마다|간격)/gi;
   for (const match of text.matchAll(english)) {
     const start = match.index ?? 0;
     let count = 0;
@@ -229,7 +192,7 @@ function frequencyHitsIn(text: string): Array<{ start: number; end: number; coun
     else if (match[2]) count = { qd: 1, od: 1, bid: 2, tid: 3, qid: 4 }[match[2].toLowerCase()] ?? 0;
     else if (match[3]) count = { once: 1, twice: 2, 'three times': 3, 'four times': 4 }[match[3].toLowerCase().replace(/\s+/g, ' ')] ?? 0;
     else {
-      const hours = Number(match[4] ?? match[5]);
+      const hours = Number(match[4] ?? match[5] ?? match[6]);
       if (hours > 0 && hours <= 24 && 24 % hours === 0) count = 24 / hours;
     }
     push(start, start + match[0].length, count);
@@ -266,28 +229,30 @@ export function buildDoseGrounding(text: string, knownDrugs: readonly string[] =
     doseByDrugDay: new Map<string, Map<string, Set<string>>>(),
     totalUnionDay: new Map<string, Set<string>>(),
     totalByDrugDay: new Map<string, Map<string, Set<string>>>(),
+    sourceDays: new Set<DayKey>(),
     hasExplicitFrequency: false,
   };
   const markers = dayMarkersIn(text);
   const facts = extractDoseFacts(text);
   for (const fact of facts) {
     if (fact.reference) continue;
-    const day = dayKeyAt(text, fact.start, markers);
+    const days = dayKeysAt(text, fact.start, markers);
+    days.forEach((day) => grounding.sourceDays.add(day));
     const drug = extractDrugKeyNear(text, fact.start, knownDrugs);
     if (totalContextAt(text, fact.start)) {
       grounding.totalUnion.add(fact.key);
-      addToken(grounding.totalUnionDay, day, fact.key);
+      days.forEach((day) => addToken(grounding.totalUnionDay, day, fact.key));
       if (drug) {
         addToken(grounding.totalByDrug, drug, fact.key);
-        addDayToken(grounding.totalByDrugDay, drug, day, fact.key);
+        days.forEach((day) => addDayToken(grounding.totalByDrugDay, drug, day, fact.key));
       }
       continue;
     }
     grounding.doseUnion.add(fact.key);
-    addToken(grounding.doseUnionDay, day, fact.key);
+    days.forEach((day) => addToken(grounding.doseUnionDay, day, fact.key));
     if (drug) {
       addToken(grounding.doseByDrug, drug, fact.key);
-      addDayToken(grounding.doseByDrugDay, drug, day, fact.key);
+      days.forEach((day) => addDayToken(grounding.doseByDrugDay, drug, day, fact.key));
     }
   }
   const frequencies = frequencyHitsIn(text);
@@ -311,27 +276,27 @@ export function buildDoseGrounding(text: string, knownDrugs: readonly string[] =
       }
       return { segStart, segEnd };
     };
-    const bindings = new Map<number, Array<{ start: number; end: number; count: number; day: DayKey }>>();
+    const bindings = new Map<number, Array<{ start: number; end: number; count: number }>>();
     for (const hit of frequencies) {
-      const hitDay = dayKeyAt(text, hit.start, markers);
+      if (frequencyDescribesEvent(text, hit.end)) continue;
+      const hitDay = dayKeysAt(text, hit.start, markers).join('|');
       const adjacent: number[] = [];
       facts.forEach((fact, index) => {
         if (fact.reference || fact.comparator || totalContextAt(text, fact.start)) return;
         const beforeGap = fact.end <= hit.start ? text.slice(fact.end, hit.start) : null;
         const afterGap = hit.end <= fact.start ? text.slice(hit.end, fact.start) : null;
-        const adjacentBefore = beforeGap !== null && FREQ_GAP_RE.test(beforeGap);
+        const adjacentBefore = beforeGap !== null && DOSE_TO_FREQ_GAP_RE.test(beforeGap);
         const adjacentAfter = afterGap !== null && FREQ_GAP_RE.test(afterGap);
         if (!adjacentBefore && !adjacentAfter) return;
-        const factDay = dayKeyAt(text, fact.start, markers);
+        const factDay = dayKeysAt(text, fact.start, markers).join('|');
         if (hitDay && factDay && hitDay !== factDay) return;
         adjacent.push(index);
       });
       // 빈도에 바로 인접한 용량이 정확히 하나일 때만 연결한다(다른 약의 용량으로 차용하지 않는다).
       if (adjacent.length !== 1) continue;
       const index = adjacent[0];
-      const day = dayKeyAt(text, facts[index].start, markers);
       if (!bindings.has(index)) bindings.set(index, []);
-      bindings.get(index)!.push({ ...hit, day });
+      bindings.get(index)!.push(hit);
     }
     for (const [index, hits] of bindings) {
       if (hits.length !== 1) continue;
@@ -345,11 +310,12 @@ export function buildDoseGrounding(text: string, knownDrugs: readonly string[] =
       if (!totalToken) continue;
       const drug = extractDrugKeyNear(text, fact.start, knownDrugs);
       grounding.hasExplicitFrequency = true;
+      const days = dayKeysAt(text, fact.start, markers);
       grounding.totalUnion.add(totalToken);
-      addToken(grounding.totalUnionDay, hit.day, totalToken);
+      days.forEach((day) => addToken(grounding.totalUnionDay, day, totalToken));
       if (drug) {
         addToken(grounding.totalByDrug, drug, totalToken);
-        addDayToken(grounding.totalByDrugDay, drug, hit.day, totalToken);
+        days.forEach((day) => addDayToken(grounding.totalByDrugDay, drug, day, totalToken));
       }
     }
   }
@@ -392,12 +358,21 @@ function doseDayAllows(
 ): boolean | null {
   // null이면 날짜별 근거가 없으므로 기존 전체 판정으로 돌아간다.
   if (!day) return null;
-  if (drug) {
-    if (grounding.doseByDrugDay.get(drug)?.get(day)?.has(fact.key)) return true;
-    return (grounding.doseByDrugDay.get(drug)?.size ?? 0) > 0 ? false : null;
-  }
-  if (grounding.doseUnionDay.get(day)?.has(fact.key)) return true;
-  return grounding.doseUnionDay.size > 0 ? false : null;
+  const byDay = drug ? grounding.doseByDrugDay.get(drug) : grounding.doseUnionDay;
+  if (!byDay || byDay.size === 0) return null;
+  if (byDay.has(day)) return Boolean(byDay.get(day)?.has(fact.key));
+  // 그날의 용량 기록이 따로 없으면 날짜를 적지 않은 처방 용량만 근거로 인정한다.
+  return byDay.get('')?.has(fact.key) ? null : false;
+}
+
+/** 그날의 용량·총량 기록이 따로 없을 때만 날짜를 적지 않은 처방의 총량을 근거로 인정한다. */
+function undatedTotalAllows(
+  totals: Map<string, Set<string>> | undefined,
+  doses: Map<string, Set<string>> | undefined,
+  token: string,
+  day: DayKey,
+): boolean {
+  return !totals?.has(day) && !doses?.has(day) && Boolean(totals?.get('')?.has(token));
 }
 
 export function validateDoseText(
@@ -409,7 +384,8 @@ export function validateDoseText(
   const seen = new Set<string>();
   for (const fact of extractDoseFacts(text)) {
     if (opts?.skipReference && fact.reference) continue;
-    const day = dayKeyAt(text, fact.start);
+    const claimedDays = dayKeysAt(text, fact.start);
+    const day = resolveDayKey(claimedDays[claimedDays.length - 1], grounding.sourceDays);
     if (totalContextAt(text, fact.start)) {
       const drug = opts?.rowDrug
         ? normalizeDrugName(opts.rowDrug)
@@ -417,7 +393,10 @@ export function validateDoseText(
       let allowed = false;
       if (drug) {
         if (day) {
-          if (grounding.totalByDrugDay.get(drug)?.get(day)?.has(fact.key)) {
+          if (
+            grounding.totalByDrugDay.get(drug)?.get(day)?.has(fact.key)
+            || undatedTotalAllows(grounding.totalByDrugDay.get(drug), grounding.doseByDrugDay.get(drug), fact.key, day)
+          ) {
             allowed = true;
           } else if ((grounding.totalByDrugDay.get(drug)?.size ?? 0) === 0) {
             allowed = doseDayAllows(fact, grounding, drug, day) === true;
@@ -429,7 +408,10 @@ export function validateDoseText(
           allowed = true;
         }
       } else if (day) {
-        if (grounding.totalUnionDay.get(day)?.has(fact.key)) {
+        if (
+          grounding.totalUnionDay.get(day)?.has(fact.key)
+          || undatedTotalAllows(grounding.totalUnionDay, grounding.doseUnionDay, fact.key, day)
+        ) {
           allowed = true;
         } else if (grounding.totalUnionDay.size === 0
           && grounding.doseUnionDay.get(day)?.has(fact.key)) {
