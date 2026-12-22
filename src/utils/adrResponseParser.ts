@@ -3,8 +3,8 @@ import {
   KAERS_DRUG_ACTIONS,
   KAERS_OUTCOMES,
   KAERS_RECHALLENGE_OPTS,
-  KAERS_SAE_OPTS,
 } from '../constants/kaers';
+import { normalizeSae } from './saeValue';
 import type {
   AdrRow,
   ClarificationFact,
@@ -159,21 +159,6 @@ function normalizeOutcome(raw: unknown, warnings: string[], label: string): stri
   if (/회복|소실|완치/.test(s)) return '회복됨';
   if (/모름|미상|알\s*수\s*없/.test(s)) return '알 수 없음';
   warnings.push(`이상반응 "${label}" 회복여부("${s}") 확인 필요`);
-  return '';
-}
-
-function normalizeSae(raw: unknown, warnings: string[], label: string): string {
-  const s = typeof raw === 'string' ? raw.trim() : '';
-  if (!s || /미상|모름|알\s*수\s*없|확인\s*(?:안|불가|필요)|unknown/i.test(s)) return '';
-  if ((KAERS_SAE_OPTS as readonly string[]).includes(s)) return s;
-  if (/비중대|경미/.test(s)) return '비중대';
-  if (/사망/.test(s)) return '중대 (사망)';
-  if (/생명/.test(s)) return '중대 (생명위협)';
-  if (/입원/.test(s)) return '중대 (입원/연장)';
-  if (/장애/.test(s)) return '중대 (장애/기능저하)';
-  if (/기형/.test(s)) return '중대 (선천적 기형)';
-  if (/중대|의학적/.test(s)) return '중대 (의학적으로 중요)';
-  warnings.push(`이상반응 "${label}" 중대성("${s}") 확인 필요`);
   return '';
 }
 

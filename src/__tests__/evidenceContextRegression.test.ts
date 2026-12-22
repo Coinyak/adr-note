@@ -79,10 +79,14 @@ describe('중대성 — 코드는 숫자만 판정하고 서술은 원문 그대
   });
 
   test('측정된 ANC가 500 미만이면 뒤에 다른 치료의 부정이 와도 중대로 올린다', () => {
+    const saeOf = (detail: string, term: string) => reconcileAdrSeverity({ ...caseOf(detail), adrRows: [{ ...caseOf(detail).adrRows[0], term }] }).adrRows[0].sae;
     for (const detail of ['ANC 320으로 항암 불가.', 'ANC 318(감소) 확인.']) {
-      expect(reconcileAdrSeverity(caseOf(detail)).adrRows[0].sae, detail).toBe('중대 (의학적으로 중요)');
+      expect(saeOf(detail, '호중구감소증'), detail).toBe('중대 (의학적으로 중요)');
     }
-    expect(reconcileAdrSeverity(caseOf('ANC 1200 확인.')).adrRows[0].sae).toBe('비중대');
+    expect(saeOf('ANC 1200 확인.', '호중구감소증')).toBe('비중대');
+    // 호중구와 무관한 행에는 다른 약 때문에 측정된 수치를 옮겨 붙이지 않는다.
+    expect(saeOf('합성약 B 항암치료 중 ANC 320/µL. 합성약 A 투여 후 가벼운 오심.', '오심')).toBe('비중대');
+    expect(saeOf('합성약 A 투여 후 췌장염. ANC 320/µL.', 'pancreatitis')).toBe('비중대');
   });
 });
 

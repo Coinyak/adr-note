@@ -67,8 +67,7 @@ function parseLowAncInClause(clause: string): boolean {
   return isAncBelow(extractClauseAncReading(clause), 500);
 }
 
-const HOSPITAL_RECORD_RE = /역격리|reverse\s*isolation|입원[^.\n]{0,12}(?:연장|지연)|재입원/gi;
-const SERIOUS_RECORD_RE = /무과립구증|agranulocytosis|입원\s*(?:치료|관찰)\s*(?:필요|시행|권고)/gi;
+const SERIOUS_RECORD_RE = /무과립구증|agranulocytosis|역격리|reverse\s*isolation|재입원|입원[^.\n]{0,12}(?:연장|지연)|입원\s*(?:치료|관찰)\s*(?:필요|시행|권고)/gi;
 const GCSF_ACTION_RE =
   /(?<=(?:G-?CSF|과립구\s*집락\s*자극)[^\n]{0,20})(?<!미)(?:투여|투약|시행|적용|사용|치료|started|given|administered|received)/gi;
 const SERIOUS_OUTCOME_RE = /사망|생명\s*위협|생명을\s*위협|영구적\s*장애|선천성\s*기형|fatal|death|life[- ]threatening/gi;
@@ -82,7 +81,6 @@ function recordsEvent(clause: string, event: RegExp): boolean {
 
 function clauseHasObjectiveSevereEvidence(clause: string): boolean {
   return (parseLowAncInClause(clause) && !HISTORICAL_OR_RULEOUT_RE.test(clause))
-    || recordsEvent(clause, HOSPITAL_RECORD_RE)
     || recordsEvent(clause, SERIOUS_RECORD_RE)
     || (/호중구|neutropenia|ANC/i.test(clause) && recordsEvent(clause, GCSF_ACTION_RE));
 }
@@ -96,21 +94,12 @@ function clausesOf(detail: string): string[] {
   return (detail || '').split(CLAUSE_SPLIT_RE).map((clause) => clause.trim()).filter(Boolean);
 }
 
-/** 이 이상반응에 해당하는 원문 문장을 찾는다. 행이 하나면 그 행의 기록으로 본다. */
-function clauseForTerm(detail: string, term: string, totalAdrCount: number, isSevere: (clause: string) => boolean): string | null {
-  const isNeutropeniaRow = /호중구|중성구|무과립구|백혈구|혈구|neutrop|agranulocyt|anc/i.test(term);
-  const termTokens = term.toLowerCase().split(/[\s,;/·()]+/).filter((token) => token.length >= 2);
-  return clausesOf(detail).find((clause) => {
-    if (!isSevere(clause)) return false;
-    if (totalAdrCount <= 1) return true;
-    if (isNeutropeniaRow && /ANC|무과립구|agranulocyt|역격리|G-?CSF|호중구/i.test(clause)) return true;
-    return termTokens.some((token) => clause.toLowerCase().includes(token));
-  }) ?? null;
-}
+const NEUTROPENIA_TERM_RE = /호중구|중성구|무과립구|(?<!적)혈구|neutrop|agranulocyt|\banc\b/i;
 
-/** 측정된 ANC가 500 미만인지처럼 숫자로 확인되는 중대 근거. 값을 바꾸는 근거는 이것뿐이다. */
-export function hasSevereLabForTerm(detail: string, term: string, totalAdrCount: number): boolean {
-  return clauseForTerm(detail, term, totalAdrCount, parseLowAncInClause) !== null;
+/** 측정된 ANC가 500 미만이고 이 행이 호중구에 관한 것일 때만 인정한다. 다른 이상반응에는 수치를 옮겨 붙이지 않는다. */
+export function hasSevereLabForTerm(detail: string, term: string): boolean {
+  return NEUTROPENIA_TERM_RE.test(term)
+    && clausesOf(detail).some((clause) => parseLowAncInClause(clause) && !HISTORICAL_OR_RULEOUT_RE.test(clause));
 }
 
 export function hasNarrativeSeriousOutcome(detail: string): boolean {
@@ -144,24 +133,6 @@ export function buildDefaultCtcaeGrades(curCase: AdrCase): CtcaeGradeCheck[] {
   });
 }
 
-const INTERVENTION_NON_ACTUAL_RE =
-  /(?:하지\s*않|안\s*함|안\s*했|미시행|불필요|제외|없음|없다|없었|교육|안내|설명|발생\s*시|필요\s*시|증상\s*시|예방|지참|소지|권고|예정|고려|\bPRN\b|\bif\b|not\s+(?:given|administered|performed|indicated))/i;
-
-function clauseHasActualUrgentLifeThreat(clause: string): boolean {
-  if (
-    SEVERE_CLAUSE_NEGATION_RE.test(clause) ||
-    INTERVENTION_NON_ACTUAL_RE.test(clause) ||
-    HISTORICAL_OR_RULEOUT_RE.test(clause)
-  ) return false;
-  if (/아나필락시스\s*쇼크|anaphylactic\s*shock/i.test(clause)) return true;
-  const target = /(?:승압제|에피네프린|epinephrine|기관삽관|intubation|중환자실|\bICU\b|심폐소생|\bCPR\b)/i;
-  if (!target.test(clause)) return false;
-  return (
-    /(?:승압제|에피네프린|epinephrine|기관삽관|intubation|중환자실|\bICU\b|심폐소생|\bCPR\b)[^.\n]{0,20}(?:투여|투약|주사|시행|적용|입실|전실|실시|수행|진행|처치|치료|사용|started|administered|given|admitted|performed)/i.test(clause) ||
-    /(?:투여|시행|입실|전실|긴급)[^.\n]{0,16}(?:승압제|에피네프린|epinephrine|기관삽관|intubation|중환자실|\bICU\b|심폐소생|\bCPR\b)/i.test(clause)
-  );
-}
-
 const FEVER_DURATION_CONTEXT_RE = /(?:발열|고열|체온|\bBT\b|°C|℃|fever|temperature)/i;
 
 function feverDurationExceeds24Hours(clauses: string[]): boolean {
@@ -179,7 +150,10 @@ function feverDurationExceeds24Hours(clauses: string[]): boolean {
   return false;
 }
 
-/** AI 응답이나 수동 입력이 없을 때 본문·표의 명시적 객관 근거만으로 CTCAE v6.0 등급을 보조 추론한다. */
+/**
+ * AI 응답이나 수동 입력이 없을 때 표의 사망 결과와 측정값(호중구 행의 ANC, 발열 행의 체온)으로만 CTCAE v6.0 등급을 계산한다.
+ * '재입원'·'에피네프린' 같은 서술로 누구의 어떤 사건인지 추측해 등급을 만들지 않는다.
+ */
 export function inferObjectiveCtcaeFromCase(curCase: AdrCase): { grade: number; reason: string } | null {
   if (
     curCase.adrRows.some(
@@ -191,26 +165,18 @@ export function inferObjectiveCtcaeFromCase(curCase: AdrCase): { grade: number; 
 
   const detail = (curCase.detail || '').trim();
   const clauses = detail ? detail.split(CLAUSE_SPLIT_RE).map((c) => c.trim()).filter(Boolean) : [];
-  const minAnc = clauses.reduce<AncReading | null>((lowest, clause) => {
+  const hasRow = (term: RegExp) => curCase.adrRows.some((row) => term.test(row.term));
+  const minAnc = (hasRow(NEUTROPENIA_TERM_RE) ? clauses : []).reduce<AncReading | null>((lowest, clause) => {
     const reading = extractClauseAncReading(clause);
     return isAncBelow(reading, lowest?.value ?? Infinity) ? reading : lowest;
   }, null);
 
-  const hasUrgentLifeThreat = clauses.some((clause) => clauseHasActualUrgentLifeThreat(clause));
-  if (hasUrgentLifeThreat || (isAncBelow(minAnc, 100))) {
-    return {
-      grade: 4,
-      reason:
-        isAncBelow(minAnc, 100)
-          ? 'CTCAE v6.0 호중구수 감소 Grade 4 (<100/mm³)'
-          : 'CTCAE v6.0 Grade 4: 생명 위협 및 실제 긴급 중재 근거',
-    };
+  if (isAncBelow(minAnc, 100)) {
+    return { grade: 4, reason: 'CTCAE v6.0 호중구수 감소 Grade 4 (<100/mm³)' };
   }
 
   let maxFeverTemp = 0;
-  const mentionsFever =
-    curCase.adrRows.some((row) => /발열|고열|fever/i.test(row.term)) || /발열|고열|fever/i.test(detail);
-  if (mentionsFever && clauses.length > 0) {
+  if (hasRow(/발열|고열|fever/i)) {
     for (const clause of clauses) {
       if (SEVERE_CLAUSE_NEGATION_RE.test(clause)) continue;
       for (const match of clause.matchAll(/(?:체온|\bBT\b|발열|열)?\s*[:=]?\s*(3[7-9](?:\.\d+)?|4[0-2](?:\.\d+)?)\s*(?:℃|°C|도(?:\s|$|[,.]))/gi)) {
@@ -227,17 +193,13 @@ export function inferObjectiveCtcaeFromCase(curCase: AdrCase): { grade: number; 
     };
   }
 
-  const hasHospitalization = clauses.some((clause) => recordsEvent(clause, HOSPITAL_RECORD_RE));
-
-  if ((isAncBelow(minAnc, 500)) || hasHospitalization || maxFeverTemp > 40.0) {
+  if (isAncBelow(minAnc, 500) || maxFeverTemp > 40.0) {
     return {
       grade: 3,
       reason:
         isAncBelow(minAnc, 500)
           ? 'CTCAE v6.0 호중구수 감소 Grade 3 (<500–100/mm³)'
-          : maxFeverTemp > 40.0
-            ? `CTCAE v6.0 발열 Grade 3 (>40.0°C · 24시간 이하, ${maxFeverTemp}°C)`
-            : 'CTCAE v6.0 Grade 3: 입원·입원기간 연장 또는 격리 치료 근거',
+          : `CTCAE v6.0 발열 Grade 3 (>40.0°C · 24시간 이하, ${maxFeverTemp}°C)`,
     };
   }
   if ((isAncBelow(minAnc, 1000)) || maxFeverTemp > 39.0) {
@@ -287,16 +249,13 @@ export function buildDefaultSaeItems(curCase: AdrCase): SaeCriterionCheck[] {
   }));
 }
 
-function rowsToCheck(c: AdrCase): { rows: Set<AdrCase['adrRows'][number]>; count: number } {
-  const active = c.adrRows.filter((row) => !isPlaceholderText(row.term));
-  const rows = active.filter((row) => !row.sae.trim() || row.sae.trim() === '비중대');
-  return { rows: new Set(rows), count: active.length || c.adrRows.length };
+function isUnratedRow(row: AdrCase['adrRows'][number]): boolean {
+  return !isPlaceholderText(row.term) && (!row.sae.trim() || row.sae.trim() === '비중대');
 }
 
-/** 측정된 ANC가 500 미만이면 비중대 행을 중대로 올린다. '재입원' 같은 서술은 뜻을 추측해 값을 바꾸지 않는다. */
+/** 측정된 ANC가 500 미만인 호중구 행만 중대로 올린다. '재입원' 같은 서술은 뜻을 추측해 값을 바꾸지 않는다. */
 export function reconcileAdrSeverity(c: AdrCase): AdrCase {
-  const { rows, count } = rowsToCheck(c);
-  const adrRows = c.adrRows.map((row) => (rows.has(row) && hasSevereLabForTerm(c.detail, row.term, count)
+  const adrRows = c.adrRows.map((row) => (isUnratedRow(row) && hasSevereLabForTerm(c.detail, row.term)
     ? { ...row, sae: '중대 (의학적으로 중요)' }
     : row));
   return adrRows.some((row, index) => row !== c.adrRows[index]) ? { ...c, adrRows } : c;
@@ -304,27 +263,24 @@ export function reconcileAdrSeverity(c: AdrCase): AdrCase {
 
 /** AI가 비중대로 둔 행에 중대성 관련 서술이 있으면 원문을 그대로 보여 주는 참고 안내. 답변을 요구하지 않는다. */
 export function severityRecordNotices(c: AdrCase): string[] {
-  const { rows, count } = rowsToCheck(c);
-  return [...rows].flatMap((row) => {
-    const record = clauseForTerm(c.detail, row.term, count, (clause) => (
-      clauseHasObjectiveSevereEvidence(clause) || hasNarrativeSeriousOutcome(clause)
+  const active = c.adrRows.filter((row) => !isPlaceholderText(row.term));
+  return active.filter(isUnratedRow).flatMap((row) => {
+    const tokens = row.term.toLowerCase().split(/[\s,;/·()]+/).filter((token) => token.length >= 2);
+    const record = clausesOf(c.detail).find((clause) => (
+      (clauseHasObjectiveSevereEvidence(clause) || hasNarrativeSeriousOutcome(clause))
+      && (active.length <= 1 || tokens.some((token) => clause.toLowerCase().includes(token))
+        || (NEUTROPENIA_TERM_RE.test(row.term) && /ANC|무과립구|agranulocyt|역격리|G-?CSF|호중구/i.test(clause)))
     ));
     return record ? [`${row.term.trim()}: 원문에 "${record}"라는 기록이 있습니다. 표의 중대성(${row.sae.trim() || '미입력'})을 볼 때 참고하세요.`] : [];
   });
 }
 
-/** 표·본문에 중대 근거가 없는데 검토의견에 `[중대한 이상사례]`가 붙으면 해당 표기만 제거한다. */
+/** 표의 이상반응이 모두 비중대인데 검토의견에 `[중대한 이상사례]`가 붙으면 해당 표기만 제거한다. 미입력 행이 있으면 두고 V4가 안내한다. */
 export function reconcileOpinionSeverity(opinion: string, c: AdrCase): string {
   const text = opinion || '';
   if (!text || !/\[\s*중대한\s*이상사례\s*\]/.test(text)) return text;
-  const anySerious =
-    c.adrRows.some((row) => {
-      const sae = row.sae.trim();
-      return Boolean(sae) && sae !== '비중대';
-    }) ||
-    hasObjectiveSevereEvidence(c.detail) ||
-    hasNarrativeSeriousOutcome(c.detail);
-  if (anySerious) return text;
+  const active = c.adrRows.filter((row) => !isPlaceholderText(row.term));
+  if (active.length === 0 || active.some((row) => row.sae.trim() !== '비중대')) return text;
   return text.replace(/\[\s*중대한\s*이상사례\s*\][ \t]*/g, (match, offset: number, source: string) => {
     const before = source.slice(0, offset);
     const after = source.slice(offset + match.length);
