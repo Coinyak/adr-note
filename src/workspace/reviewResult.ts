@@ -15,8 +15,13 @@ import { applyRecordedDrugActionGuardrail } from '../utils/clinicalRowGuardrails
 import { checkRecoveryContradiction, checkUnverifiedClinicalClaims } from '../utils/clinicalInvariants';
 import { deriveClinicalFacts, reconcileOpinionSeverity } from '../domain/evalChecklist';
 import { preserveProposedSymptoms } from './chatProposals';
+import { numericHoldCollection, numericHoldOf } from './ai/reviewReplySpans';
+import { buildPatientMeasureGrounding, validatePatientNumericFields } from '../domain/verification/numericEvidence';
+import { preserveHeldRowEdits } from './heldReviewPreservation';
+import type { NumericRowKind } from '../domain/verification/numericQuarantine';
 import { replaceAiPairEvals } from './pairEvaluation';
 import { deriveDateGapQuestions, mergeDerivedClarifications, normalizeClarificationQuestions } from './clarification';
+import { proposalCandidateKey } from '../domain/proposalConfirmation';
 import { resolveAutoDistilledDetail, sanitizeClinicalDetail } from '../utils/detailDistill';
 
 export function applyReviewResponse(source: AdrCase, parsed: Extract<ParseAdrUpdateResult, { ok: true }>) {
@@ -29,7 +34,7 @@ export function applyReviewResponse(source: AdrCase, parsed: Extract<ParseAdrUpd
     source.suspectRows,
   );
   const proposals = buildStructuredProposals(parsed.data, working, parsed.warnings);
-  for (const item of proposals.filter(proposal => !isConfirmOnlyProposal(proposal.kind))) {
+  for (const item of proposals.filter(proposal => !isConfirmOnlyProposal(proposal))) {
     working = applyStructuredProposal(working, preserveProposedSymptoms(item, proposals, working));
     changedCount += 1;
   }
@@ -89,7 +94,7 @@ export function applyReviewResponse(source: AdrCase, parsed: Extract<ParseAdrUpd
   return {
     working,
     changedCount,
-    confirmProposals: proposals.filter(proposal => isConfirmOnlyProposal(proposal.kind)),
+    confirmProposals: proposals.filter(proposal => isConfirmOnlyProposal(proposal)),
     hasNewAiPairs: Boolean(causality?.pairs?.length),
     guardrailWarnings,
   };
@@ -101,9 +106,14 @@ export function prepareReviewedCase(working: AdrCase, confirmProposals: Structur
   const validationDoubts = collectCaseDateAndFieldWarnings(working, todayIso)
     .map((message, index) => ({ id: `val_${index}`, text: message, resolved: false }));
   const existing = working.pendingProposals || [];
-  const added = confirmProposals.filter(proposal =>
-    !existing.some(previous => previous.kind === proposal.kind && previous.summary === proposal.summary)
-  );
+  const seenCandidateKeys = new Set(existing.map(proposalCandidateKey));
+  const added: StructuredProposal[] = [];
+  for (const proposal of confirmProposals) {
+    const key = proposalCandidateKey(proposal);
+    if (seenCandidateKeys.has(key)) continue;
+    seenCandidateKeys.add(key);
+    added.push(proposal);
+  }
   const derived = deriveDateGapQuestions(working, todayIso);
   const questions = mergeDerivedClarifications(
     normalizeClarificationQuestions(working.editQuestionItems, working.editQuestions),
@@ -151,8 +161,27 @@ export function applyParsedReview(args: {
       (fact) => !!fact.evidence && boundedSource.includes(fact.evidence),
     ),
   };
-  const review = applyReviewResponse(working, args.parsed);
-  const detailCandidate = sanitizeClinicalDetail(args.parsed.data.detail || args.parsed.data.revisedDetail || '');
+  const patientWarnings: string[] = [];
+  let parsedForApply = args.parsed;
+  if (args.parsed.data.patient && typeof args.parsed.data.patient === 'object') {
+    const patient = { ...(args.parsed.data.patient as Record<string, unknown>) };
+    const measureGrounding = buildPatientMeasureGrounding(
+      [args.sourceRawEmr, args.sourceDetail, args.working.rawEmr, args.working.detail].join('\n'),
+      working.meta,
+    );
+    const checked = validatePatientNumericFields(patient, measureGrounding);
+    if (checked.cleared) {
+      patientWarnings.push(...checked.warnings);
+      const kept = Object.keys(patient).length > 0 ? patient as typeof parsedForApply.data.patient : undefined;
+      parsedForApply = { ...parsedForApply, data: { ...parsedForApply.data, patient: kept } };
+    }
+  }
+  const preservedParsed = {
+    ...parsedForApply,
+    data: preserveHeldRowEdits(working, parsedForApply.data),
+  };
+  const review = applyReviewResponse(working, preservedParsed);
+  const detailCandidate = sanitizeClinicalDetail(preservedParsed.data.detail || preservedParsed.data.revisedDetail || '');
   const autoDetail = resolveAutoDistilledDetail(working, detailCandidate);
   const confirmProposals = [...review.confirmProposals];
   if (detailCandidate && !autoDetail && detailCandidate !== working.detail.trim()) {
@@ -165,10 +194,66 @@ export function applyParsedReview(args: {
       applied: false,
     });
   }
+  // 수치·함량·날짜 보류로 필드·텍스트가 비워진 경우에도 사용자가 개별 확인·거절할 수 있게 제안을 남긴다.
+  const numericHold = numericHoldOf(args.parsed);
+  if (numericHold) {
+    const stamp = Date.now();
+    const byKind = new Map<NumericRowKind, typeof numericHold.rows>();
+    for (const row of numericHold.rows) {
+      const list = byKind.get(row.rowKind) ?? [];
+      list.push(row);
+      byKind.set(row.rowKind, list);
+    }
+    let ordinal = 0;
+    for (const [rowKind, rows] of byKind) {
+      const collection = numericHoldCollection(rowKind);
+      const tableLabel = rowKind === 'adr' ? '이상반응 표' : rowKind === 'suspect' ? '의심약 표' : '병용약 표';
+      const sanitizedRows = numericHold.sanitized[collection];
+      confirmProposals.push({
+        id: `sp_numeric_${rowKind}_${stamp}_${ordinal++}`,
+        kind: rowKind,
+        label: `수치·함량 보류 확인 (${tableLabel})`,
+        summary: rows.map((row) => `${row.rowKey}${row.rowKey && row.field ? ' · ' : ''}${row.field}`).filter(Boolean).join(' / ') || tableLabel,
+        payload: {
+          ...(sanitizedRows !== undefined ? { [collection]: sanitizedRows } : {}),
+          holdRows: rows,
+        },
+        applied: false,
+        confirmOnly: true,
+        warning: '원문과 다른 수치·함량·날짜가 있어 해당 필드를 비우거나 기존 값으로 되돌렸습니다. 후보를 확인한 뒤 적용하거나 거절해 주세요.',
+      });
+    }
+    if (numericHold.opinion) {
+      confirmProposals.push({
+        id: `sp_numeric_opinion_${stamp}`,
+        kind: 'opinion',
+        label: '수치·날짜 보류 확인 (검토의견 제안)',
+        summary: '원문과 다른 수치·날짜가 포함된 검토의견 제안을 보류했습니다.',
+        payload: { opinion: numericHold.opinion },
+        applied: false,
+        confirmOnly: true,
+        blocked: true,
+        warning: '원문과 다른 수치·날짜가 있어 검토의견 제안을 보류했습니다. 적용 전에 다시 확인해 주세요.',
+      });
+    }
+    if (numericHold.detail) {
+      confirmProposals.push({
+        id: `sp_numeric_detail_${stamp}`,
+        kind: 'detail',
+        label: '수치·날짜 보류 확인 (상세내용 제안)',
+        summary: '원문과 다른 수치·날짜가 포함된 상세내용 제안을 보류했습니다.',
+        payload: { revisedDetail: numericHold.detail },
+        applied: false,
+        confirmOnly: true,
+        blocked: true,
+        warning: '원문과 다른 수치·날짜가 있어 상세내용 제안을 보류했습니다. 적용 전에 다시 확인해 주세요.',
+      });
+    }
+  }
   return {
     working: review.working,
     questionsStatus: args.parsed.data.questionsStatus || 'omitted',
-    guardrailWarnings: review.guardrailWarnings,
+    guardrailWarnings: Array.from(new Set([...review.guardrailWarnings, ...patientWarnings])),
     changedCount: review.changedCount,
     confirmProposals,
     hasNewAiPairs: review.hasNewAiPairs,

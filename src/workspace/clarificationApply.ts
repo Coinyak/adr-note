@@ -13,7 +13,7 @@ export function applyClarificationPreview(c: AdrCase, p: ClarificationPreview): 
   const keys = { suspect: ['suspectRows', 'drug'], concom: ['concomRows', 'drug'], adr: ['adrRows', 'term'] } as const;
   if (!(p.target in keys) || !p.rowKey) return c;
   const [collection, key] = keys[p.target as keyof typeof keys];
-  const allowed = collection === 'adrRows' ? ['term', 'startDate', 'endDate', 'outcome', 'sae', 'action'] : ['drug', 'dose', 'freq', 'interval', 'startDate', 'endDate', 'indication', 'action', ...(collection === 'suspectRows' ? ['rechallenge'] : ['note'])];
+  const allowed = collection === 'adrRows' ? ['term', 'startDate', 'endDate', 'timeNote', 'outcome', 'sae', 'action'] : ['drug', 'dose', 'freq', 'interval', 'startDate', 'endDate', 'indication', 'action', ...(collection === 'suspectRows' ? ['rechallenge'] : ['note'])];
   if (!allowed.includes(p.field)) return c;
   const rows = c[collection] as unknown as Record<string, string>[];
   const matches = rows.filter(row => row[key] === p.rowKey);
