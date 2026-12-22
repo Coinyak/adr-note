@@ -1,5 +1,6 @@
 import type { AdrCase } from '../types/adr';
 import type { ParsedAdrUpdate } from '../domain/adrUpdate';
+import { isNumericTableHoldAck } from '../domain/proposalConfirmation';
 
 type RowCollection = 'adrRows' | 'suspectRows' | 'concomRows';
 type RowKind = 'adr' | 'suspect' | 'concom';
@@ -45,7 +46,7 @@ export function preserveHeldRowEdits(working: AdrCase, data: ParsedAdrUpdate): P
     const aiRows = data[collection];
     if (!Array.isArray(aiRows)) continue;
     const snapshots = (working.pendingProposals || [])
-      .filter((proposal) => !proposal.applied && !proposal.rejected && proposal.kind === kind && Array.isArray(proposal.payload?.[collection]))
+      .filter((proposal) => isNumericTableHoldAck(proposal) && !proposal.applied && !proposal.rejected && proposal.kind === kind && Array.isArray(proposal.payload?.[collection]))
       .map((proposal) => proposal.payload[collection] as unknown as RowRecord[]);
     if (snapshots.length === 0) continue;
     const snapshotRows = snapshots[snapshots.length - 1];

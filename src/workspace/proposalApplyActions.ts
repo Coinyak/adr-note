@@ -11,6 +11,19 @@ export interface BulkApplySummary {
   message: string;
 }
 
+/** 일괄 적용을 실행한다. 반영된 것이 없으면 보류 상태만 저장하고 체크포인트와 Undo는 만들지 않는다. */
+export function applyBulkProposals(deps: {
+  current: AdrCase;
+  createCheckpoint: () => void;
+  update: (updater: (prev: AdrCase) => AdrCase, pushUndo: boolean) => void;
+  showToast: (message: string) => void;
+}): void {
+  const { summary } = runBulkApply(deps.current);
+  if (summary.applied > 0) deps.createCheckpoint();
+  deps.update((prev) => runBulkApply(prev).case, summary.applied > 0);
+  deps.showToast(summary.message);
+}
+
 /** 표·문장 교정 제안을 일괄 반영하고 최종 상태의 반영·보류·미반영 건수와 알림 문구를 계산한다. */
 export function runBulkApply(prev: AdrCase): { case: AdrCase; summary: BulkApplySummary } {
   const fixes = prev.fixes || [];

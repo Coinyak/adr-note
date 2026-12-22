@@ -65,7 +65,7 @@ import {
 } from './domain/adrUpdate';
 import { buildTimelineFromCase } from './domain/timeline';
 import { applyStructuredProposalWithOverride } from './workspace/proposalNumericGuard';
-import { runBulkApply } from './workspace/proposalApplyActions';
+import { applyBulkProposals } from './workspace/proposalApplyActions';
 import { previewStructuredProposal, proposalApplyToast } from './workspace/proposalApplyPreview';
 import { applyPatientInfoSet } from './utils/patientInfo';
 import { buildCasePhiPreviewText, collectPatientNames, collectStructuredPhiTerms } from './utils/phiMask';
@@ -1057,12 +1057,12 @@ export const App: React.FC = () => {
           onAuditCitations={() => { void handleAuditCitations(curCase); }}
           onApplyFix={handleApplyFix}
           onUndoFix={handleUndoFix}
-          onApplyAllFixes={() => {
-            const summary = runBulkApply(getCaseById(curCase.id) || curCase).summary;
-            createCheckpoint(curCase.id, 'ai_detail_apply', '표·문장 일괄 적용 전');
-            updateCurCase((p) => runBulkApply(p).case, true, appliedClarificationAnswerIds);
-            showToast(summary.message);
-          }}
+          onApplyAllFixes={() => applyBulkProposals({
+            current: getCaseById(curCase.id) || curCase,
+            createCheckpoint: () => { createCheckpoint(curCase.id, 'ai_detail_apply', '표·문장 일괄 적용 전'); },
+            update: (updater, pushUndo) => updateCurCase(updater, pushUndo, appliedClarificationAnswerIds),
+            showToast,
+          })}
           onUndoAllFixes={() => {
             updateCurCase((p) => ({
               ...p,

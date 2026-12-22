@@ -172,11 +172,8 @@ export function applyParsedReview(args: {
     const checked = validatePatientNumericFields(patient, measureGrounding);
     if (checked.cleared) {
       patientWarnings.push(...checked.warnings);
-      if (Object.keys(patient).length === 0) delete parsedForApply.data.patient;
-      else parsedForApply = {
-        ...parsedForApply,
-        data: { ...parsedForApply.data, patient: patient as typeof parsedForApply.data.patient },
-      };
+      const kept = Object.keys(patient).length > 0 ? patient as typeof parsedForApply.data.patient : undefined;
+      parsedForApply = { ...parsedForApply, data: { ...parsedForApply.data, patient: kept } };
     }
   }
   const preservedParsed = {
