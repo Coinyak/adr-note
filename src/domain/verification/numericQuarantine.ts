@@ -13,6 +13,8 @@ export interface NumericQuarantineEntry {
   reason: string;
   message: string;
   details: Record<string, unknown>;
+  /** 원문 용량의 배수로 계산되는 값. 평가자가 적은 값을 바꿀 때만 되돌린다. */
+  calculated?: boolean;
 }
 
 export interface NumericQuarantineRecord {
@@ -70,9 +72,9 @@ export function extractNumericQuarantines(violations: readonly VerificationViola
   const out: NumericQuarantineEntry[] = [];
   const seen = new Set<string>();
   for (const violation of violations) {
-    if (violation.code !== 'V3' || violation.severity !== 'error') continue;
     const details = violation.details;
-    if (!details) continue;
+    const calculated = violation.severity === 'warning' && details?.reason === 'dosage';
+    if (violation.code !== 'V3' || !details || (violation.severity !== 'error' && !calculated)) continue;
     const kind = details.kind;
     if (kind !== 'adr' && kind !== 'suspect' && kind !== 'concom') continue;
     const field = typeof details.field === 'string' ? details.field : '';
@@ -93,6 +95,7 @@ export function extractNumericQuarantines(violations: readonly VerificationViola
       reason: String(details.reason ?? 'numeric'),
       message: violation.message,
       details: { ...details },
+      ...(calculated ? { calculated } : {}),
     });
   }
   return out;
@@ -245,6 +248,7 @@ export function quarantineStructuredRows<T extends RowBuckets>(
       // 같은 필드에 위반이 여러 개면 모든 위반에 대해 안전한 이전 값만 통째로 복원한다.
       const canRestore = Boolean(previousValue)
         && fieldEntries.every((entry) => !fieldContainsNumericViolation(previousValue, entry.details));
+      if (!canRestore && fieldEntries.every((entry) => entry.calculated)) continue;
       row[field] = canRestore ? previousValue : '';
       for (const entry of fieldEntries) {
         quarantined.push({
