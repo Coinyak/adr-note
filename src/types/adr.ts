@@ -405,10 +405,6 @@ export interface EvaluationRuleSetSnapshot {
   policy?: 'clinical' | 'strict';
   /** Common rule texts are snapshotted because ids can be edited or reused later. */
   commonRules?: { id: string; text: string }[];
-  /** 충돌·범위 밖 규칙을 뺀, 실제 요청에 전달한 규칙. 없으면 이전 버전의 기록이다. */
-  deliveredRules?: { scope: string; text: string }[];
-  /** 실행 당시 선택한 평가 도구. 이후 설정 변경으로 과거 결과를 다시 판정하지 않는다. */
-  evalTools?: ReportConfig['evalTools'];
   writingFormat?: WritingFormat;
 }
 
@@ -432,8 +428,6 @@ export interface EvaluationHistoryEntry {
   pairs: EvaluationPairSnapshot[];
   severity: string;
   opinion: string;
-  /** false면 이 실행에서 AI가 검토의견을 쓰지 않았다(이전 의견 유지·로컬 생성·보류). */
-  aiOpinion?: boolean;
   reviewedHash?: string;
 }
 

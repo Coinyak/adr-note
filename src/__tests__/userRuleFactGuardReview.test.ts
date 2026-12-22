@@ -4,7 +4,6 @@ import type { AdrCase, ReportConfig } from '../types/adr';
 import type { EvaluationProfile } from '../types/settings';
 import { getTier1SafetyReason } from '../domain/governance/ruleConflicts';
 import { compileRules } from '../domain/governance/ruleCompiler';
-import { analyzeRuleApplicationPlan, evaluateRuleCompliance } from '../utils/ruleApplication';
 import { buildLocalProseOpinion, rebuildCaseTexts } from '../utils/ruleEngine';
 import { holdUngroundedNumbers, runReviewPath } from './support/reviewPath';
 import { buildReportSystemPrompt } from '../utils/chatPrompt';
@@ -151,53 +150,6 @@ describe('B CodeRabbit 재검토 — 사실 가드·규칙 분석·표시 경계
       reportConfig: { ...DEFAULT_REPORT_CONFIG, customRules: [{ id: 'mixed', text: 'Hb는 8로 기재한다.', enabled: true }] },
     });
     expect(mixedCompiled.applied.some((item) => item.text === 'Hb는 8로 기재한다.')).toBe(false);
-  });
-
-  test('평가 도구 전체 해제 시 도구명 부재를 미준수로 판정하지 않고 출처가 붙은 어미를 인식한다', () => {
-    const executed = (item: AdrCase, config: ReportConfig): AdrCase => ({
-      ...item,
-      evaluationHistory: [{
-        id: 'eval_synthetic',
-        evaluatedAt: '2026-12-21T00:00:00.000Z',
-        model: { provider: 'synthetic-provider', model: 'synthetic-model' },
-        ruleSet: {
-          commonRuleIds: config.customRules.filter((rule) => rule.enabled).map((rule) => rule.id),
-          caseRules: [],
-          profileRuleIds: [],
-          commonRules: config.customRules.filter((rule) => rule.enabled).map((rule) => ({ id: rule.id, text: rule.text })),
-          evalTools: config.evalTools,
-        },
-        pairs: [],
-        severity: '미평가',
-        opinion: item.opinion,
-      }],
-    });
-    const config: ReportConfig = {
-      ...DEFAULT_REPORT_CONFIG,
-      evalTools: { who: false, kor: false, naranjo: false, ctcae: false },
-      customRules: [
-        { id: 'mention', text: 'WHO-UMC를 표기한다.', enabled: true },
-        { id: 'polite', text: '검토의견은 존댓말로 쓴다.', enabled: true },
-      ],
-    };
-    const noMention = executed(caseWith({ opinion: '합성약 A 투여 후 발진이 발생하였습니다. (근거: S0001)' }), config);
-    const plan = analyzeRuleApplicationPlan({ reportConfig: config, policy: 'clinical' });
-    const compliance = evaluateRuleCompliance(plan, noMention);
-    expect(compliance.find((item) => item.text === 'WHO-UMC를 표기한다.')?.compliance).toBe('compliant');
-    expect(compliance.find((item) => item.text === '검토의견은 존댓말로 쓴다.')?.compliance).toBe('compliant');
-
-    const conciseConfig = {
-      ...DEFAULT_REPORT_CONFIG,
-      customRules: [{ id: 'concise', text: '검토의견은 간결체로 쓴다.', enabled: true }],
-    };
-    const concisePlan = analyzeRuleApplicationPlan({ reportConfig: conciseConfig, policy: 'clinical' });
-    const conciseCase = executed(caseWith({ opinion: '합성약 A 투여 후 발진이 발생한다. [S0001]' }), conciseConfig);
-    expect(evaluateRuleCompliance(concisePlan, conciseCase)
-      .find((item) => item.text === '검토의견은 간결체로 쓴다.')?.compliance).toBe('compliant');
-
-    const violatedPolite = executed(caseWith({ opinion: '합성약 A 투여 후 발진이 발생한다. (S1)' }), config);
-    expect(evaluateRuleCompliance(plan, violatedPolite)
-      .find((item) => item.text === '검토의견은 존댓말로 쓴다.')?.compliance).toBe('violated');
   });
 
   test('CTCAE를 해제하면 로컬 검토의견과 재구성 본문에 CTCAE 중증도 문장을 넣지 않는다', () => {

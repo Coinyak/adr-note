@@ -151,11 +151,11 @@ function ensureSentencePeriod(value: string): string {
 export function countOpinionMetrics(text: string): OpinionMetrics {
   const trimmed = text.trim();
   if (!trimmed) return { chars: 0, sentences: 0 };
-  const maskedNumbers = trimmed.replace(/\d+(?:\.\d+)+/g, '0');
-  const matches = maskedNumbers.match(/[.!?]+(?=\s|$)/g);
+  // 마침표 없는 마지막 문장도 세고, 출처만 적은 괄호는 문장으로 세지 않는다.
+  const sentences = trimmed.replace(/\([^()]*\)|\[[^\[\]]*\]/g, '').split(/[.!?]+(?=\s|$)|\n+/).filter((part) => /[가-힣A-Za-z]/.test(part));
   return {
     chars: trimmed.length,
-    sentences: matches ? matches.length : 1,
+    sentences: Math.max(1, sentences.length),
   };
 }
 

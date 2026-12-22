@@ -1,29 +1,24 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { ConfirmProposalCard } from '../components/rightpanel/ConfirmProposalCard';
-import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
+import { createBlankCase } from '../data/seedCases';
 import { parseChatRuleCommand } from '../domain/chatActions';
 import { isExplicitRuleConfirmCancel, isRuleConfirmCancelCommand } from '../domain/chatRuleIntentGuards';
 import { detectRuleConflicts, getTier1SafetyReason } from '../domain/governance/ruleConflicts';
 import { outOfScopeReason } from '../domain/governance/ruleScope';
 import { verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
-import type { AdrCase, ReportConfig, StructuredProposal } from '../types/adr';
+import type { AdrCase, StructuredProposal } from '../types/adr';
 import { selectedPairGradeParts } from '../utils/evalToolSelection';
 import { applyDeterministicOpinionStyle, validateStyleOnlyRewrite } from '../utils/opinionStyle';
 import { maskProtectedText } from '../utils/protectedText';
-import { analyzeRuleApplicationPlan, evaluateRuleCompliance } from '../utils/ruleApplication';
 import { holdUngroundedNumbers } from './support/reviewPath';
 import { summarizeCaseApplyStatus } from '../workspace/applySummary';
-import { finalizeEvaluationMetadata } from '../workspace/evaluationHistory';
 import { applyStructuredProposalGuarded } from '../workspace/proposalNumericGuard';
 import { unresolvedCorrectionCount } from '../workspace/workspaceBootstrap';
 
 afterEach(() => cleanup());
 
 const caseWith = (over: Partial<AdrCase> = {}): AdrCase => ({ ...createBlankCase(), id: 'c1', isBlank: false, ...over });
-const configWith = (rules: string[], over: Partial<ReportConfig> = {}): ReportConfig => ({
-  ...DEFAULT_REPORT_CONFIG, customRules: rules.map((text, index) => ({ id: `r${index}`, text, enabled: true })), ...over,
-});
 
 describe('규칙 범위·충돌·안전 제한', () => {
   test('여러 단계를 함께 지정한 규칙은 각 단계에 전달하고 다른 단계에서는 제외한다', () => {
@@ -57,44 +52,6 @@ describe('규칙 범위·충돌·안전 제한', () => {
     expect(conflictsOf('검토의견은 목록을 쓰지 않는다.', '검토의견은 목록으로 작성한다.')).toHaveLength(1);
     expect(conflictsOf('검토의견은 목록을 쓰지 않는다.', '상세내용은 목록으로 작성한다.')).toEqual([]);
     expect(conflictsOf('검토의견은 목록을 쓰지 않는다.', '검토의견은 문단형으로 작성한다.')).toEqual([]);
-  });
-});
-
-describe('실행 기록 기준 결과 준수', () => {
-  const judge = (rules: string[], opinion: string, now: ReportConfig = configWith(rules), at: ReportConfig = configWith(rules)) => {
-    const done = finalizeEvaluationMetadata(caseWith({ opinion, detail: '본문', reviewedAt: '2026-12-21T00:00:00.000Z' }), {
-      reportConfig: at, caseRules: [], policy: 'clinical', provider: 'p', model: 'm',
-    });
-    const plan = analyzeRuleApplicationPlan({ reportConfig: now, policy: 'clinical', requestScope: 'review' });
-    return evaluateRuleCompliance(plan, done);
-  };
-
-  test('문장 수와 글자 수 상한을 각각 확인한다', () => {
-    const rule = '3문장 이내, 10자 이하로 쓴다.';
-    expect(judge([rule], '합성약 A 투여 후 발진이 발생하였다.').find((item) => item.text === rule)?.compliance).toBe('violated');
-    expect(judge([rule], '발진 발생함.').find((item) => item.text === rule)?.compliance).toBe('compliant');
-  });
-
-  test('짧은 한국어 결과를 영어 준수로 보지 않는다', () => {
-    const rule = '영어로 작성한다.';
-    const of = (opinion: string) => judge([rule], opinion).find((item) => item.text === rule)?.compliance;
-    expect(of('발진이 발생하였다.')).toBe('violated');
-    expect(of('Rash developed after drug A.')).toBe('compliant');
-    expect(of('50mg')).toBe('unverifiable');
-  });
-
-  test('실행 때 충돌로 빠진 규칙은 이후 설정이 바뀌어도 준수를 판정하지 않는다', () => {
-    const polite = '검토의견은 존댓말로 쓴다.';
-    const result = judge([], '발진이 발생하였습니다.', configWith([polite]), configWith([polite, '검토의견은 간결체로 쓴다.']));
-    expect(result.find((item) => item.text === polite)?.compliance).toBe('unverifiable');
-  });
-
-  test('도구명 표기는 실행 당시 선택한 도구로 판정한다', () => {
-    const rule = 'WHO-UMC를 표기한다.';
-    const off = { who: false, kor: false, naranjo: false, ctcae: false };
-    const only = { ...off, who: true };
-    const result = judge([rule], 'WHO-UMC Possible로 평가한다.', configWith([rule], { evalTools: off }), configWith([rule], { evalTools: only }));
-    expect(result.find((item) => item.text === rule)?.compliance).toBe('compliant');
   });
 });
 

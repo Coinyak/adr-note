@@ -3,7 +3,6 @@ import { classifyChatIntent } from './chatPrompt';
 import { isYearlessPartialDate, parseKoreanDateValue } from './dateValidation';
 import { extractWhoKey, hasExplicitRecoveryEvidence } from '../domain/evalChecklist';
 import { compileRules, type CompiledRuleSet } from '../domain/governance/ruleCompiler';
-import { dropNegatedLength } from '../domain/governance/ruleConflicts';
 import { maskProtectedText } from './protectedText';
 
 export function formatDateDigits(raw: string): string {
@@ -91,7 +90,6 @@ export interface LocalOpinionRuleOptions {
 
 interface RuleFlags {
   hideWhoWord: boolean;
-  shortSummary: boolean;
   hideEnglish: boolean;
   usePolite: boolean;
 }
@@ -121,18 +119,15 @@ function getRuleFlags(reportConfig: ReportConfig, opts?: LocalOpinionRuleOptions
   const toneSlot = compiled.slots.find((slot) => slot.slot === 'toneEnding');
   const usesUserTone = Boolean(toneSlot && toneSlot.source !== 'fallback');
   const hideWhoWord = /who-umc/i.test(rulesText) && /(언급|빼|제외|쓰지|숨겨|생략|말라|마라|마)/.test(rulesText);
-  const shortSummary = /((?<!\d)2문장|짧게|간결하게\s*요약|핵심만)/.test(dropNegatedLength(rulesText));
   const hideEnglish = /영문/.test(rulesText) && /(제외|빼|말고|한글만)/.test(rulesText);
   const usePolite = usesUserTone
     ? toneSlot!.value.includes('존댓말')
     : reportConfig.ending === 'polite';
-  return { hideWhoWord, shortSummary, hideEnglish, usePolite };
+  return { hideWhoWord, hideEnglish, usePolite };
 }
 
 function formatOpinionParagraph(segs: string[], flags: RuleFlags, protectedTerms: readonly string[] = []): string {
-  const usedSegs =
-    flags.shortSummary && segs.length > 2 ? [segs[0], segs[segs.length - 1]] : segs;
-  let result = usedSegs
+  let result = segs
     .map((s) => {
       const clean = s.trim();
       const formatted = flags.usePolite ? toPoliteSentence(clean) : clean.endsWith('.') ? clean : `${clean}.`;

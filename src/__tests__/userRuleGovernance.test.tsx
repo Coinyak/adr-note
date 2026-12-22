@@ -617,7 +617,7 @@ describe('B3 — 미적용 사유 구분과 전달·결과 구분 표시', () =>
     expect(section).toHaveTextContent('비활성');
     expect(section).toHaveTextContent('안전 제한');
     expect(section).toHaveTextContent('상위 규칙 우선');
-    expect(section).toHaveTextContent('최종 결과에서 지켰는지는 자동으로 판정하지 않습니다');
+    expect(section).toHaveTextContent('지켰는지는 자동으로 판정하지 않으니');
     expect(within(section).queryByText(/현재 별도 사용자 규칙은 없고/)).not.toBeInTheDocument();
   });
 
@@ -643,7 +643,7 @@ describe('B3 — 미적용 사유 구분과 전달·결과 구분 표시', () =>
     expect(box).toHaveTextContent('상위 규칙 우선');
   });
 
-  test('리뷰·설정 화면은 범위 밖·모델 미준수·결과 준수·확인 불가를 구분하고 대상과 사유를 보여 준다', () => {
+  test('리뷰·설정 화면은 범위 밖 규칙의 대상과 사유를 보여 주고 준수 여부는 단정하지 않는다', () => {
     const config: ReportConfig = {
       ...DEFAULT_REPORT_CONFIG,
       customRules: [
@@ -666,12 +666,9 @@ describe('B3 — 미적용 사유 구분과 전달·결과 구분 표시', () =>
       />,
     );
     const section = screen.getByRole('region', { name: '사용자 규칙 적용 계획' });
-    expect(section).toHaveTextContent('모델 미준수');
-    expect(section).toHaveTextContent('결과 준수');
-    expect(section).toHaveTextContent('결과 확인 불가');
+    expect(section).not.toHaveTextContent(/준수/);
     expect(section).toHaveTextContent('범위 밖');
     expect(section).toHaveTextContent('대상:');
-    expect(section).toHaveTextContent('존댓말 어미로 끝나지 않습니다');
     expect(section).toHaveTextContent('채팅 답변 전용 규칙으로 보고서 요청 범위 밖입니다');
 
     render(

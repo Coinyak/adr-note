@@ -29,7 +29,6 @@ export function buildEvaluationHistoryEntry(params: {
   writingSettings?: WritingSettings;
   provider: string;
   model: string;
-  aiOpinion?: boolean;
   reviewedAt?: string;
   reviewedHash?: string;
 }): EvaluationHistoryEntry {
@@ -41,8 +40,6 @@ export function buildEvaluationHistoryEntry(params: {
       ? reportConfig.activeEvaluationCriteria
       : profile?.criteria ?? ''
   ).trim();
-  const delivered = analyzeRuleApplicationPlan({ reportConfig, caseRules, policy: policy ?? 'clinical', writingSettings, requestScope: 'review' })
-    .applied.filter((rule) => rule.source !== 'system' && rule.scope !== 'fallback');
   const ruleSet: EvaluationRuleSetSnapshot = {
     profileId,
     profileName: reportConfig.activeEvaluationProfileName || profile?.name || undefined,
@@ -56,8 +53,6 @@ export function buildEvaluationHistoryEntry(params: {
       .filter((rule) => rule.enabled)
       .map((rule) => ({ id: rule.id, text: rule.text.trim() }))
       .filter((rule) => rule.text),
-    deliveredRules: delivered.map(({ scope, text }) => ({ scope, text })),
-    evalTools: { ...reportConfig.evalTools },
     ...(writingSettings?.format ? { writingFormat: writingSettings.format } : {}),
   };
   const pairs: EvaluationPairSnapshot[] = (curCase.evalSummary.pairEvals || []).map((pair) => ({
@@ -76,7 +71,6 @@ export function buildEvaluationHistoryEntry(params: {
     pairs,
     severity: curCase.evalSummary.ctcae || pairs[0]?.ctcae || '미평가',
     opinion: curCase.opinion,
-    ...(params.aiOpinion === false ? { aiOpinion: false } : {}),
     ...(reviewedHash ? { reviewedHash } : {}),
   };
 }
@@ -101,7 +95,6 @@ export function finalizeEvaluationMetadata(
     writingSettings?: WritingSettings;
     provider: string;
     model: string;
-    aiOpinion?: boolean;
   },
 ): AdrCase {
   const entry = buildEvaluationHistoryEntry({
@@ -112,7 +105,6 @@ export function finalizeEvaluationMetadata(
     writingSettings: params.writingSettings,
     provider: params.provider,
     model: params.model,
-    aiOpinion: params.aiOpinion,
     reviewedAt: curCase.reviewedAt,
     reviewedHash: curCase.reviewedHash,
   });
