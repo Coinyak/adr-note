@@ -3,8 +3,7 @@ import type { ClinicalFactsPayload, TemporalEvidenceState } from '../services/ta
 import { isPlaceholderText } from './adrUpdate';
 import { CLAUSE_SPLIT_RE } from './evalContext';
 import {
-  hasObjectiveSevereEvidence,
-  hasObjectiveSevereEvidenceForTerm,
+  hasSevereLabForTerm,
   inferObjectiveCtcaeFromCase,
 } from './severityInference';
 import { comparePartialDates, isDatePlaceholderValue, parseKoreanDateValue } from '../utils/dateValidation';
@@ -462,7 +461,7 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
   const saeHosp = saeFlags.some((s) => /입원/.test(s));
   const saeMedImp =
     saeFlags.some((s) => !/비중대/.test(s) && /중대|사망|생명|장애|기형|입원/.test(s)) ||
-    hasObjectiveSevereEvidence(c.detail);
+    hasSevereLabForTerm(c.detail, '', 1);
   const suspectDates = realSuspects.map((s) => cleanDateValue(s.startDate)).filter(Boolean);
   const adrDates = realAdrs.map((a) => cleanDateValue(a.startDate)).filter(Boolean);
   const observationDates = realAdrs.flatMap((a) => extractTimeNoteDates(a.timeNote));
@@ -524,7 +523,7 @@ export function deriveClinicalFactsForPair(
   const activeAdrCount = c.adrRows.filter((r) => !isPlaceholderText(r.term)).length || c.adrRows.length;
   const saeMedImp =
     (!/비중대/.test(sae) && /중대|사망|생명|장애|기형|입원/.test(sae)) ||
-    hasObjectiveSevereEvidenceForTerm(pairDetail, adr.term, activeAdrCount);
+    hasSevereLabForTerm(pairDetail, adr.term, activeAdrCount);
   return {
     temporalOk: temporal.temporalOk,
     temporalState: temporal.temporalState,

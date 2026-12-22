@@ -1,12 +1,7 @@
 import type { ClinicalFactsPayload } from '../services/tauri/clinical';
 import type { AdrCase, PairEval } from '../types/adr';
 import { computeDataSufficiency } from './causalityRules';
-import {
-  extractWhoMentions,
-  isNonFinalMention,
-  koreanWhoKey,
-  localContext,
-} from './opinionGradeContext';
+import { comparedMention, extractWhoMentions, koreanWhoKey, sentenceAround } from './opinionGradeContext';
 
 /** Extracts canonical WHO-UMC key from English/Korean label strings. */
 export function extractWhoKey(whoText: string): string | null {
@@ -151,9 +146,9 @@ function reconcileWhoText(text: string, expectedRaw: string): FieldOutcome {
   const targetWho = extractWhoKey(expectedRaw) || whoGradeKey(expectedRaw);
   if (!targetWho) return { normalizedText: text, appliedText: text };
   const targetKo = WHO_KO_LABEL[targetWho];
-  const finalMention = [...extractWhoMentions(text)]
-    .reverse()
-    .find((mention) => !isNonFinalMention(text, mention.start, mention.end));
+  const mentions = extractWhoMentions(text);
+  const isTarget = (grade: string) => (whoGradeKey(grade) || grade).toLowerCase() === targetWho.toLowerCase();
+  const finalMention = comparedMention(mentions, (mention) => isTarget(mention.grade));
   if (!finalMention) return { normalizedText: text, appliedText: text };
   const paren = finalMention.paren;
   const parenKey = paren ? koreanWhoKey(paren.content) : null;
@@ -167,7 +162,7 @@ function reconcileWhoText(text: string, expectedRaw: string): FieldOutcome {
       ? [{ start: paren.contentStart, end: paren.contentEnd, value: parenContent }]
       : []),
   ]);
-  const ctx = localContext(text, finalMention.start, finalMention.end);
+  const sentence = sentenceAround(text, finalMention.start, finalMention.end);
   if (mentionKey.toLowerCase() === targetWho.toLowerCase()) {
     if (paren && parenKey && targetKo && parenKey !== targetWho) {
       const found = `${finalMention.grade}${parenDisplay}`;
@@ -177,7 +172,7 @@ function reconcileWhoText(text: string, expectedRaw: string): FieldOutcome {
         conflict: {
           found,
           expected: expectedRaw,
-          sentence: ctx.sentence,
+          sentence,
           reason: `검토의견의 WHO-UMC(${found}) 한국어 표기가 최종 평가표(${targetWho})와 다릅니다.`,
         },
       };
@@ -193,7 +188,7 @@ function reconcileWhoText(text: string, expectedRaw: string): FieldOutcome {
   return {
     normalizedText: text,
     appliedText: replaceMention(targetWho, parenFix),
-    conflict: { found, expected: expectedRaw, sentence: ctx.sentence, reason },
+    conflict: { found, expected: expectedRaw, sentence, reason },
   };
 }
 
@@ -231,19 +226,17 @@ function extractScaleMentions(text: string, field: 'kor' | 'naranjo'): ScaleMent
 function reconcileScaleText(text: string, field: 'kor' | 'naranjo', expectedRaw: string): FieldOutcome {
   const expected = expectedRaw.trim();
   if (!expected || expected === '미평가') return { normalizedText: text, appliedText: text };
-  const finalMention = [...extractScaleMentions(text, field)]
-    .reverse()
-    .find((mention) => !isNonFinalMention(text, mention.start, mention.end));
+  const expectedScore = expected.match(/(-?\d+)\s*점/)?.[1];
+  const finalMention = comparedMention(extractScaleMentions(text, field), (mention) => mention.score === expectedScore);
   if (!finalMention) return { normalizedText: text, appliedText: text };
   const scaleLabel = field === 'kor' ? '한국형' : 'Naranjo';
-  const ctx = localContext(text, finalMention.start, finalMention.end);
+  const sentence = sentenceAround(text, finalMention.start, finalMention.end);
   const found = `${finalMention.score}점${finalMention.grade ? ` ${finalMention.grade.trim()}` : ''}`;
   const gradeIsLabel = Boolean(finalMention.grade && SCALE_GRADE_LABEL_RE.test(finalMention.grade.trim()));
-  const targetScore = expected.match(/(-?\d+)\s*점/)?.[1];
   const targetGrade = expected.match(/\(([^)]+)\)/)?.[1]?.trim();
   // 괄호 안이 등급이 아니라 근거 설명이면 점수 자리만 바꾸고 나머지 본문은 그대로 둔다.
-  const appliedText = applyEdits(text, [finalMention.grade && !gradeIsLabel && targetScore !== undefined
-    ? { start: finalMention.scoreStart, end: finalMention.scoreStart + finalMention.score.length, value: targetScore }
+  const appliedText = applyEdits(text, [finalMention.grade && !gradeIsLabel && expectedScore !== undefined
+    ? { start: finalMention.scoreStart, end: finalMention.scoreStart + finalMention.score.length, value: expectedScore }
     : { start: finalMention.start, end: finalMention.end, value: `${finalMention.label} ${expected}` }]);
   if (expected.includes('평가불가')) {
     return {
@@ -252,12 +245,12 @@ function reconcileScaleText(text: string, field: 'kor' | 'naranjo', expectedRaw:
       conflict: {
         found,
         expected: expectedRaw,
-        sentence: ctx.sentence,
+        sentence,
         reason: `검토의견의 ${scaleLabel} 표기(${found})가 최종 평가표(${expectedRaw})와 다릅니다.`,
       },
     };
   }
-  const mismatch = (targetScore !== undefined && finalMention.score !== targetScore)
+  const mismatch = (expectedScore !== undefined && finalMention.score !== expectedScore)
     || Boolean(gradeIsLabel && finalMention.grade && targetGrade && finalMention.grade.trim().toLowerCase() !== targetGrade.toLowerCase());
   if (!mismatch) return { normalizedText: text, appliedText: text };
   return {
@@ -266,7 +259,7 @@ function reconcileScaleText(text: string, field: 'kor' | 'naranjo', expectedRaw:
     conflict: {
       found,
       expected: expectedRaw,
-      sentence: ctx.sentence,
+      sentence,
       reason: `검토의견의 ${scaleLabel} 표기(${found})가 최종 평가표(${expectedRaw})와 다릅니다.`,
     },
   };

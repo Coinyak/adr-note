@@ -1,13 +1,6 @@
 import { judgeMention } from '../domain/emrIndex/contextTagger';
 import type { ContextVerdict } from '../types/emrIndex';
 import { detectSwitchPairs, normalizeDateKey, parseOutpatientVisits } from './emrExtract';
-import {
-  actionClauseAround,
-  actionScopeBefore,
-  actionObjectOf,
-  isListedActionObject,
-  isSwitchDestination,
-} from './drugActionScope';
 import { drugNameMatches } from './drugNameMatch';
 
 /**
@@ -38,7 +31,7 @@ const ACTION_EVIDENCE_RE: Record<ActiveDrugAction, RegExp> = {
 
 const DRUG_FORM_SUFFIX_RE = /(?:서방정|연질캡슐|경질캡슐|정|주|캡슐|시럽|산|액|주사|tab|inj|cap)$/i;
 
-const ACTION_ON_ACTION_RE = /(?:중단|중지|감량|증량|교체|변경)(?:을|를)?\s*$/;
+const CLAUSE_BOUND_RE = /[.!?。\n,;]/;
 
 /** 약물명에서 함량·제형을 뺀, 원문 문장 안에서 찾을 핵심 토큰을 만든다. */
 function actionDrugKey(drug: string): string {
@@ -77,39 +70,34 @@ function mentionsDrug(text: string, drug: string): boolean {
   return false;
 }
 
-/** 원문의 조치 언급을 모아 판정한다. 실제 시행이 하나라도 있으면 confirmed, 대상 약의 언급이 없으면 null이다. */
+/**
+ * 원문의 조치 언급을 모아 판정한다. 조치 기록이 없거나 모두 부정·다른 약의 것이면 근거가 없는 것이고,
+ * 가까이에 대상 약이 있으면 시행으로 본다. 그 밖에는 추측하지 않고 ambiguous로 두어 사용자가 확인하게 한다.
+ */
 function sourceActionVerdict(
   source: string,
   drug: string,
   action: ActiveDrugAction,
   otherDrugs: readonly string[],
 ): ContextVerdict | null {
-  const key = actionDrugKey(drug);
-  if (!key || !mentionsDrug(source, drug)) return null;
+  if (!mentionsDrug(source, drug)) return null;
   let verdict: ContextVerdict | null = null;
-  const flat = source.replace(/\r\n?/g, '\n');
-  const evidenceRe = new RegExp(ACTION_EVIDENCE_RE[action].source, 'gi');
-  const mentionsTarget = (text: string) => mentionsDrug(text, drug);
-  const mentionsOtherRow = (text: string) => otherDrugs.some((other) => mentionsDrug(text, other));
-  const endsWithTarget = (text: string) => compact(text).endsWith(key) && mentionsTarget(text);
-  for (const match of flat.matchAll(evidenceRe)) {
-    const start = match.index ?? 0;
-    const end = start + match[0].length;
-    // 약 이름이 멀리 떨어져 있으면 지우지 않고, 어느 약의 조치인지 확인하도록 안내한다.
-    const near = mentionsTarget(flat.slice(Math.max(0, start - 80), end + 80));
-    if (!near && !mentionsTarget(flat.slice(0, start))) continue;
-    const bounds = actionClauseAround(flat, start, end);
-    const scopeBefore = actionScopeBefore(bounds.clause.slice(0, bounds.actionStart));
-    // '중단을 보류'의 보류는 약이 아니라 중단에 걸리므로 앞의 중단에서 한 번만 판정한다.
-    if (/^\s*보류/.test(match[0]) && ACTION_ON_ACTION_RE.test(scopeBefore)) continue;
-    if (isSwitchDestination(match[0], scopeBefore, mentionsTarget)) continue;
-    let object = actionObjectOf(scopeBefore, mentionsTarget, mentionsOtherRow);
-    if (object !== 'target' && isListedActionObject(flat, bounds.sourceStart, scopeBefore, endsWithTarget)) object = 'target';
-    if (object === 'other') continue;
-    const judged = judgeMention(flat, start, end);
-    const mention = judged === 'confirmed' && (object === 'unclear' || !near) ? 'ambiguous' : judged;
-    if (mention === 'confirmed') return mention;
-    if (mention === 'ambiguous' || verdict === null) verdict = mention;
+  let previousEnd = -1;
+  for (const match of source.matchAll(new RegExp(ACTION_EVIDENCE_RE[action].source, 'gi'))) {
+    const end = match.index + match[0].length;
+    // '중단을 보류'는 조치 두 건이 아니라 앞의 중단 한 건이다.
+    const attached = previousEnd >= 0 && /^(?:을|를)?\s*$/.test(source.slice(previousEnd, match.index));
+    previousEnd = end;
+    if (attached) continue;
+    const clause = `${source.slice(0, match.index).split(CLAUSE_BOUND_RE).pop()}${match[0]}${source.slice(end).split(CLAUSE_BOUND_RE)[0]}`;
+    if (!mentionsDrug(clause, drug) && otherDrugs.some((other) => mentionsDrug(clause, other))) continue;
+    const mention = judgeMention(source, match.index, end);
+    if (mention === 'negated') {
+      verdict ??= mention;
+      continue;
+    }
+    if (mention === 'confirmed' && mentionsDrug(source.slice(Math.max(0, match.index - 80), end + 80), drug)) return mention;
+    verdict = 'ambiguous';
   }
   return verdict;
 }

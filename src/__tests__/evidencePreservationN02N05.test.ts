@@ -1,23 +1,12 @@
 import { describe, expect, test } from 'vitest';
-import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
-import type { AdrCase, EditQuestionItem } from '../types/adr';
-import {
-  resolveAutoDistilledDetail,
-  sanitizeClinicalDetail,
-  withDistilledDetail,
-} from '../utils/detailDistill';
-import {
-  hasObjectiveSevereEvidence,
-  inferObjectiveCtcaeFromCase,
-  reconcileAdrSeverity,
-} from '../domain/severityInference';
+import { createBlankCase } from '../data/seedCases';
+import type { AdrCase } from '../types/adr';
+import { resolveAutoDistilledDetail, sanitizeClinicalDetail, withDistilledDetail } from '../utils/detailDistill';
 import { reconcileOpinionCausality } from '../domain/evalChecklistOpinion';
 import { applyReviewCausalityGuardrails } from '../workspace/ai/reviewCausalityGuard';
 import { applyRecordedDrugActionGuardrail } from '../utils/clinicalRowGuardrails';
 import { indexEmrLocal } from '../domain/emrIndex/index';
 import { verifySpanConTextGuard } from '../domain/verification/spanGuard';
-import { reconcileCaseClarifications } from '../workspace/reviewSnapshot';
-import { applyCaseCausalityFromFacts } from '../workspace/caseCausality';
 import { verifyParity } from '../domain/verification/parityGuard';
 
 const RAW_EMR = [
@@ -112,110 +101,6 @@ describe('N02 — 상세내용 정리에서 불확실성·부정·과거 의미 
     expect(resolveAutoDistilledDetail(applied, '다른 정리본 (확인 필요)')).toBe('');
     expect(applied.rawEmr).toBe(RAW_EMR);
     expect(applied.originalDetail).toBe(RAW_EMR);
-  });
-});
-
-describe('N03 — 부정·조건·보호자·참고 기준을 실제 재입원으로 오인하지 않는다', () => {
-  test('동등한 한국어 부정 표현은 모두 중대 근거가 아니다', () => {
-    const negatives = [
-      '재입원하지 않았다.',
-      '재입원은 없었다.',
-      '재입원하지 않았음.',
-      '재입원하지 않음.',
-      '재입원 없었음.',
-      '재입원한 적은 없다.',
-      '재입원을 하지 않았다.',
-      '입원하지 않았다.',
-      '입원은 없었다.',
-      '재입원이 필요하지 않았다.',
-    ];
-    for (const detail of negatives) {
-      expect(hasObjectiveSevereEvidence(detail), detail).toBe(false);
-    }
-  });
-
-  test('조건부 고려·보호자 요청·참고 기준은 실제 환자 재입원이 아니다', () => {
-    const nonEvents = [
-      '재입원을 고려하였다.',
-      '재입원이 필요하면 입원 치료 예정이다.',
-      '재입원 가능성을 상담하였다.',
-      '필요 시 재입원 고려.',
-      '재입원 계획 중이다.',
-      '재입원 예정이다.',
-      '보호자가 재입원을 원하였다.',
-      '가족이 재입원을 요청하였다.',
-      '보호자 재입원 희망.',
-      '재입원 기준: 퇴원 후 30일 이내 재입원.',
-      '재입원 기준에 해당하면 중대 이상사례이다.',
-    ];
-    for (const detail of nonEvents) {
-      expect(hasObjectiveSevereEvidence(detail), detail).toBe(false);
-    }
-  });
-
-  test('실제 환자 재입원·입원 연장·측정된 ANC는 기존대로 중대 근거로 인정한다', () => {
-    for (const detail of [
-      '환자가 재입원하였다.',
-      '환자가 발열로 재입원하였다.',
-      '보호자와 함께 재입원하였다.',
-      '재입원 후 호전되지 않았다.',
-      '입원 기준에 따라 입원 치료하였다.',
-      '입원 기간이 3일 연장되었다.',
-      '재입원 치료를 받았다.',
-      'ANC 318/uL로 감소하였다.',
-      'ANC 400 (참고치 1500-8000).',
-    ]) {
-      expect(hasObjectiveSevereEvidence(detail), detail).toBe(true);
-    }
-    for (const detail of [
-      '재입원하지 못하였다.',
-      '재입원하지 않았습니다.',
-      '재입원은 없었습니다.',
-      '과거 재입원 병력이 있었다.',
-      '재입원 병력이 있었다.',
-    ]) {
-      expect(hasObjectiveSevereEvidence(detail), detail).toBe(false);
-    }
-  });
-
-  test('부정·조건부 재입원 문장은 비중대 행과 CTCAE를 바꾸지 않는다', async () => {
-    const c: AdrCase = {
-      ...createBlankCase(),
-      id: 'n03_synthetic',
-      isBlank: false,
-      detail: '가상약 투여 후 발진이 발생하였고 재입원하지 않았다.',
-      adrRows: [{ term: '발진', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '회복됨', sae: '비중대', action: '' }],
-      suspectRows: [{
-        drug: '가상약', kpicQuery: '', dose: '', doseNote: '', freq: '', interval: '',
-        startDate: '', endDate: '', indication: '', meddraCode: '', action: '투여중지', rechallenge: '', lot: '',
-      }],
-    };
-    expect(hasObjectiveSevereEvidence(c.detail)).toBe(false);
-    expect(inferObjectiveCtcaeFromCase(c)).toBeNull();
-    expect(reconcileAdrSeverity(c).adrRows[0].sae).toBe('비중대');
-
-    const next = await applyCaseCausalityFromFacts(c, 'clinical', DEFAULT_REPORT_CONFIG);
-    expect(next.adrRows[0].sae).toBe('비중대');
-  });
-
-  test('확인된 반대 근거와 사용자가 답한 중대성 값의 충돌은 숨기지 않는다', () => {
-    const c: AdrCase = {
-      ...createBlankCase(),
-      id: 'n03_lock_conflict',
-      isBlank: false,
-      detail: '가상약 투여 후 발진이 발생하였고 환자가 재입원하였다.',
-      adrRows: [{ term: '발진', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '회복됨', sae: '비중대', action: '' }],
-      editQuestionItems: [{
-        id: 'q_sae', question: '중대한 이상사례인가요?', slot: 'sae', targetAdr: '발진',
-        status: 'answered', selectedOption: '비중대',
-        options: [{ label: '비중대', value: '비중대' }, { label: '중대', value: '중대' }],
-      } as EditQuestionItem],
-    };
-    const reconciled = reconcileAdrSeverity(c);
-    expect(reconciled.adrRows[0].sae).toBe('중대 (의학적으로 중요)');
-    const after = reconcileCaseClarifications(c, reconciled);
-    const question = (after.editQuestionItems ?? []).find((item) => item.question === '중대한 이상사례인가요?');
-    expect(question?.status).toBe('reopened');
   });
 });
 
@@ -330,8 +215,8 @@ describe('N04 — 최종 인과성 결론만 대조하고 과거·비교·괄호
         kor: '6점 (Probable)', naranjo: '5점 (Probable)', ctcae: 'G2', sae: '비중대', outcome: '회복됨',
       }],
     });
-    expect(mismatch.ok).toBe(false);
-    expect(mismatch.conflicts.some((item) => item.field === 'who' && item.found === 'Possible')).toBe(true);
+    // 어느 쪽이 결론인지 추측하지 않고, 다른 등급이 함께 적힌 사실을 알린다.
+    expect(mismatch.warnings.join()).toContain('다른 등급(Possible)도');
   });
 
   test('단일 쌍 불일치는 검토 가드에서 자동 동기화하지 않고 충돌 카드로 남긴다', () => {
@@ -368,35 +253,6 @@ describe('N05 — 약물 조치 동의어·부정·다른 약·향후 계획 구
     }
   });
 
-  test('부분 문자열 약물명·배타 표현·다른 약 목적어를 대상 약 조치로 오인하지 않는다', () => {
-    const partial = applyRecordedDrugActionGuardrail(
-      [row('합성약 A', '투여중지')],
-      '합성약 AB를 중단했다.',
-    );
-    expect(partial.rows[0].action).toBe('');
-
-    for (const source of [
-      '가상약 외 비교약을 중단했다.',
-      '가상약 외에 비교약을 중단했다.',
-      '가상약 대신 비교약을 중단했다.',
-      '가상약 복용 중 비교약을 중단했다.',
-    ]) {
-      const result = applyRecordedDrugActionGuardrail([row('가상약', '투여중지')], source);
-      expect(result.rows[0].action, source).toBe('');
-    }
-
-    const both = applyRecordedDrugActionGuardrail(
-      [row('가상약', '투여중지')],
-      '가상약과 비교약을 모두 중단했다.',
-    );
-    expect(both.rows[0].action).toBe('투여중지');
-    const delayed = applyRecordedDrugActionGuardrail(
-      [row('가상약', '투여중지')],
-      '가상약 투여 후 3일째 중단했다.',
-    );
-    expect(delayed.rows[0].action).toBe('투여중지');
-  });
-
   test('부정된 중단 문장은 원문을 정확히 인용해도 실제 조치로 확정하지 않는다', () => {
     for (const source of [
       '가상약 복용을 중단하지 않았다.',
@@ -429,31 +285,6 @@ describe('N05 — 약물 조치 동의어·부정·다른 약·향후 계획 구
     expect(v1.ok).toBe(true);
     const guarded = applyRecordedDrugActionGuardrail([row('가상약', '투여중지')], raw);
     expect(guarded.rows[0].action).toBe('');
-  });
-
-  test('다른 약만 중단한 문장은 대상 약의 중단으로 확정하지 않는다', () => {
-    for (const source of [
-      '가상약 복용 후 발진이 발생하였다. 비교약만 중단했다.',
-      '가상약 복용 후 발진이 발생해 비교약만 중단했다.',
-      '가상약 복용 후 발진이 발생해 비교약 B를 중단했다.',
-      '비교약만 중단하고 가상약은 계속 복용했다.',
-    ]) {
-      const result = applyRecordedDrugActionGuardrail([row('가상약', '투여중지')], source);
-      expect(result.rows[0].action, source).toBe('');
-      expect(result.warnings.length, source).toBeGreaterThan(0);
-    }
-
-    const both = applyRecordedDrugActionGuardrail(
-      [row('가상약', '투여중지')],
-      '가상약과 비교약을 모두 중단했다.',
-    );
-    expect(both.rows[0].action).toBe('투여중지');
-
-    const targetOnly = applyRecordedDrugActionGuardrail(
-      [row('가상약', '투여중지')],
-      '가상약을 중단한 후 비교약을 유지했다.',
-    );
-    expect(targetOnly.rows[0].action).toBe('투여중지');
   });
 
   test('향후 계획·조건부 중단은 확정하지 않고 확인 안내와 함께 남긴다', () => {

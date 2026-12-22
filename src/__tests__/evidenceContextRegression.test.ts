@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { createBlankCase } from '../data/seedCases';
 import type { AdrCase } from '../types/adr';
-import { hasObjectiveSevereEvidence, reconcileAdrSeverity } from '../domain/severityInference';
+import { reconcileAdrSeverity, severityRecordNotices } from '../domain/severityInference';
 import { reconcileOpinionCausality } from '../domain/evalChecklistOpinion';
 import { verifyParity } from '../domain/verification/parityGuard';
 import { applyRecordedDrugActionGuardrail } from '../utils/clinicalRowGuardrails';
@@ -34,86 +34,55 @@ describe('약물 조치 — 실제 중단은 지우지 않고 중단하지 않�
     expect(stopActionOf(source)).toBe('투여중지');
   });
 
-  test.each([
-    '합성약 A는 유지하고 합성약 B를 중단함.',
-    '합성약 A 복용 후 발진. 합성약 B는 중단함.',
-    '합성약 B를 합성약 A로 교체함.',
-    '합성약 A was not discontinued.',
-  ])('중단하지 않았거나 다른 약의 조치가 분명하면 비운다: %s', (source) => {
-    expect(stopActionOf(source)).toBe('');
+  test('원문에 조치 기록이 없거나 직접 부정됐거나 표의 다른 약에 적힌 조치만 비운다', () => {
+    for (const source of ['합성약 A was not discontinued.', '합성약 A를 중단하지 않음.', '합성약 AB를 중단함.', '합성약 A 복용 후 발진 발생.']) {
+      expect(stopActionOf(source), source).toBe('');
+    }
+    const rows = ['합성약 A', '합성약 B'].map((drug) => ({ drug, action: '투여중지' }));
+    expect(applyRecordedDrugActionGuardrail(rows, '합성약 A 유지, 합성약 B 중단.').rows.map((row) => row.action)).toEqual(['', '투여중지']);
   });
 
   test.each([
     '합성약 A 중단 시 반동 위험이 있어 유지함.',
     '합성약 A 중단을 권하였으나 환자가 원치 않아 계속 복용.',
-    '합성약 A 중단을 권하였으나, 환자가 계속 복용함.',
-    '합성약 A 중단을 지시하였으나 환자가 계속 복용함.',
     '합성약 A 중단을 거부하고 계속 복용.',
-    '합성약 A 투여 중단을 보류하고 유지함.',
     '합성약 A 투여 중단을 보류함.',
     '합성약 A 과거 중단력 있음, 현재 복용 중.',
     '합성약 A 중단 필요성 설명함.',
-    '보호자가 합성약 A 중단 원함.',
-    '합성약 A 유지, 합성약 B 중단.',
-    '합성약 A 복용 중 식사 중단.',
-    '합성약 A 복용 후 발진. 스테로이드 연고 중단.',
-    '합성약 A 복용 후 발진. 비교약물 중단함.',
-    '합성약 A 복용 후 발진. 수액세트 교체함.',
-  ])('시행 여부나 대상이 애매하면 값을 남기고 확인 안내를 단다: %s', (source) => {
+  ])('시행 여부나 대상이 애매하면 AI 값을 남기고 확인 안내를 단다: %s', (source) => {
     const result = applyRecordedDrugActionGuardrail([{ drug: '합성약 A', action: '투여중지' }], source);
     expect(result.rows[0].action).toBe('투여중지');
     expect(result.warnings.join()).toContain('확인하세요');
   });
 });
 
-describe('중대성 — 부정·경험자는 사건에 직접 걸릴 때만 적용한다', () => {
-  test.each([
-    '무과립구증으로 항암 치료 불가하여 중단함.',
-    '무과립구증이 발생하여 항암제 재투여 불가 판정.',
-    '재입원 치료에도 호전 없음.',
-    '재입원 당시 발열 없음.',
-    '재입원하여 확인 필요한 검사를 시행함.',
-    '보호자 진술에 따르면 환자가 폐렴으로 재입원함.',
-    '보호자에 의하면 호흡곤란으로 재입원함.',
-    '보호자 요청으로 재입원함.',
-    '보호자가 응급실로 데려와 재입원함.',
-    '환자는 흉통은 부인하였으나 호흡곤란으로 재입원함.',
-    '흉통 부인, 호흡곤란으로 재입원함.',
-    '딸꾹질로 재입원함.',
-    '무과립구증 협진 요청함.',
-    '호흡곤란으로 즉시 재입원함.',
-    '재입원이 불가피하였음.',
-    '무과립구증 의심되어 검사 시행.',
-  ])('환자의 실제 중대 사건을 유지한다: %s', (detail) => {
-    expect(hasObjectiveSevereEvidence(detail)).toBe(true);
+describe('중대성 — 코드는 숫자만 판정하고 서술은 원문 그대로 참고로 보여 준다', () => {
+  const caseOf = (detail: string, sae = '비중대'): AdrCase => ({
+    ...createBlankCase(), id: 'severity_notice', isBlank: false, detail,
+    adrRows: [{ term: '발진', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '회복됨', sae, action: '' }],
   });
 
-  test.each([
-    '남편이 재입원함.',
-    '환자의 남편이 폐렴으로 재입원함.',
-    '환자의 부인이 재입원함.',
-    '어머니 재입원함.',
-    '재입원으로 이어지지 않았다.',
-    '무과립구증으로 진단되지 않았다.',
-    '무과립구증으로 볼 수 없음.',
-    '발진 시 재입원하기로 함.',
-    '무과립구증 위험이 있어 모니터링함.',
-    '무과립구증 예방 위해 검사함.',
-    '무과립구증 발생 시 중단 예정.',
-    '무과립구증 가능성 설명함.',
-    '역격리 필요 시 시행 예정.',
-    '악화되면 재입원하기로 함.',
-  ])('환자의 실제 사건이 아니면 중대로 올리지 않는다: %s', (detail) => {
-    expect(hasObjectiveSevereEvidence(detail)).toBe(false);
+  test('재입원·사망 같은 서술은 누구의 일이든 AI가 정한 중대성을 바꾸지 않는다', () => {
+    for (const detail of ['환자가 폐렴으로 재입원함.', '남편이 재입원함.', '악화되면 재입원하기로 함.', '무과립구증 위험이 있어 모니터링함.', '호전되지 않아 사망함.']) {
+      expect(reconcileAdrSeverity(caseOf(detail)).adrRows[0].sae, detail).toBe('비중대');
+    }
   });
 
-  test('보호자 진술로 확인된 재입원은 비중대 행을 중대로 올린다', () => {
-    const c: AdrCase = {
-      ...createBlankCase(), id: 'severity_informant', isBlank: false,
-      detail: '보호자 진술에 따르면 발진으로 환자가 재입원함.',
-      adrRows: [{ term: '발진', meddra: '', startDate: '', endDate: '', timeNote: '', outcome: '회복됨', sae: '비중대', action: '' }],
-    };
-    expect(reconcileAdrSeverity(c).adrRows[0].sae).toBe('중대 (의학적으로 중요)');
+  test('비중대로 둔 행에 관련 기록이 있으면 원문을 인용해 참고 안내를 남긴다', () => {
+    const notice = severityRecordNotices(caseOf('합성약 A 투여함. 발진으로 재입원함.'));
+    expect(notice).toHaveLength(1);
+    expect(notice[0]).toContain('발진으로 재입원함');
+    expect(severityRecordNotices(caseOf('발진으로 재입원함.', '중대 (입원 또는 입원기간 연장)'))).toEqual([]);
+    for (const detail of ['발진 발생 후 호전됨.', '재입원하지 않았다.', '재입원 없음.']) {
+      expect(severityRecordNotices(caseOf(detail)), detail).toEqual([]);
+    }
+  });
+
+  test('측정된 ANC가 500 미만이면 뒤에 다른 치료의 부정이 와도 중대로 올린다', () => {
+    for (const detail of ['ANC 320으로 항암 불가.', 'ANC 318(감소) 확인.']) {
+      expect(reconcileAdrSeverity(caseOf(detail)).adrRows[0].sae, detail).toBe('중대 (의학적으로 중요)');
+    }
+    expect(reconcileAdrSeverity(caseOf('ANC 1200 확인.')).adrRows[0].sae).toBe('비중대');
   });
 });
 
