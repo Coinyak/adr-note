@@ -8,6 +8,7 @@ import { isReachableDate, normalizedDatesIn, readSourceDates, unmatchedIntervals
 import {
   analyteEntriesMatch,
   buildPatientMeasureGrounding,
+  confirmedCaseText,
   deriveKnownDrugs,
   drugKeyForRow,
   extractAnalyteEntries,
@@ -16,6 +17,7 @@ import {
   formulationMentionsIn,
   isReferenceNumericContext,
   type AnalyteEntry,
+  type ConfirmedCase,
 } from './numericEvidence';
 import { buildDoseGrounding, validateDoseText } from './numericDosing';
 import type { RowWithSpans, SpanLike, VerificationResult, VerificationViolation } from './types';
@@ -31,9 +33,8 @@ export interface NumericFormulationInput {
   adrRows?: readonly RowWithSpans[];
   suspectRows?: readonly RowWithSpans[];
   concomRows?: readonly RowWithSpans[];
-  /** 원문에 없어도 근거로 인정할, 평가자가 확정한 표·환자 정보(confirmedCaseText). */
-  confirmedText?: string;
-  /** 후보 행에 약명이 없어도 기존 표·사례의 약물 사전을 함께 사용한다. */
+  confirmed?: ConfirmedCase;
+  /** 출력 행과 확정한 표 밖에서 이름을 아는 약. */
   knownDrugs?: readonly string[];
 }
 
@@ -183,7 +184,8 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
   const tamperedTokens: string[] = [];
   const seenViolations = new Set<string>();
   const original = String(input.rawText ?? input.sourceText ?? '');
-  const confirmed = original.trim() ? input.confirmedText?.trim() ?? '' : '';
+  const table = original.trim() ? input.confirmed ?? {} : {};
+  const confirmed = confirmedCaseText(table).trim();
   const source = [original, confirmed].filter((text) => text.trim()).join('\n');
   const spanList: readonly SpanLike[] = [
     ...(input.spans?.length ? input.spans : original.trim() ? [{ spanId: 'source', rawExcerpt: original }] : []),
@@ -311,12 +313,15 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
   // 2) 용량·함량·제형: 인용 스팬(없으면 문서 전체)의 용량으로 나올 수 없는 값만 보류한다.
   const sourceCorpus = [source, ...spanList.map((span) => spanText(span))].filter(Boolean).join('\n');
   if (sourceCorpus.trim()) {
+    const tableDrugs = [...(table.suspectRows ?? []), ...(table.concomRows ?? [])] as Array<{ drug?: string }>;
     const knownDrugs = deriveKnownDrugs([
       ...(input.knownDrugs ?? []).map((drug) => ({ drug })),
+      ...tableDrugs,
       ...(input.suspectRows ?? []).map((row) => ({ drug: String(row.drug ?? '') })),
       ...(input.concomRows ?? []).map((row) => ({ drug: String(row.drug ?? '') })),
     ]);
-    const wholeGrounding = buildDoseGrounding(sourceCorpus, knownDrugs);
+    const doseText = [original, ...(input.spans ?? []).map(spanText), confirmedCaseText({ adrRows: table.adrRows, meta: table.meta })].join('\n');
+    const wholeGrounding = buildDoseGrounding(doseText, knownDrugs, tableDrugs);
     for (const item of sources) {
       const scoped = item.citedSpanIds.length > 0 && Boolean(input.spans?.length);
       const allowedText = scoped

@@ -1,5 +1,5 @@
 import { findCompoundStrengths, findSingleDosages, normalizeDosageToken } from '../../utils/clinicalInvariantRules.mjs';
-import { isReferenceNumericContext, normalizeDrugName } from './numericEvidence';
+import { drugKeyForRow, isReferenceNumericContext, normalizeDrugName } from './numericEvidence';
 
 /**
  * 용량은 산술로만 확인한다. 어느 회차·날짜의 용량인지는 AI가 해석하고,
@@ -50,15 +50,21 @@ function drugAt(text: string, fact: DoseFact, drugs: readonly string[]): string 
 
 export interface DoseGrounding {
   facts: Array<DoseFact & { drug: string }>;
-  /** 원문에 이름이 나오는 약. */
+  /** 원문이나 표에 이름이 있는 약. */
   drugs: string[];
 }
 
-export function buildDoseGrounding(text: string, knownDrugs: readonly string[] = []): DoseGrounding {
+/** 표의 용량은 약과 짝지어진 행 그대로 받는다. 글로 풀어 다시 읽으면 어느 약의 용량인지 잃는다. */
+export function buildDoseGrounding(text: string, knownDrugs: readonly string[] = [], tableRows: readonly unknown[] = []): DoseGrounding {
   const compact = normalizeDrugName(text);
+  const rows = tableRows.map((row) => {
+    const values = Object.values((row ?? {}) as Record<string, unknown>).filter((value) => typeof value === 'string');
+    return { key: drugKeyForRow(String((row as { drug?: unknown })?.drug ?? '')), text: values.join('\n') };
+  });
   // '합성약 AB'를 '합성약 A'로 읽지 않도록 긴 이름부터 찾는다.
-  const drugs = knownDrugs.filter((name) => compact.includes(normalizeDrugName(name))).sort((a, b) => b.length - a.length);
-  return { drugs, facts: doseFactsIn(text, true).map((fact) => ({ ...fact, drug: drugAt(text, fact, drugs) })) };
+  const drugs = knownDrugs.filter((name) => compact.includes(normalizeDrugName(name)) || rows.some((row) => row.key === normalizeDrugName(name))).sort((a, b) => b.length - a.length);
+  const factsOf = (source: string, owner = '') => doseFactsIn(source, true).map((fact) => ({ ...fact, drug: drugAt(source, fact, drugs) || owner }));
+  return { drugs, facts: [...factsOf(text), ...rows.flatMap((row) => factsOf(row.text, drugs.find((name) => normalizeDrugName(name) === row.key)))] };
 }
 
 /** 같은 양이 적혀 있는지 본다. 복합제는 성분 하나의 양이나 합계로도 적는다(500/125mg = 625mg). */

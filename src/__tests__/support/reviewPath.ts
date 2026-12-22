@@ -2,7 +2,7 @@ import { expect } from 'vitest';
 import { DEFAULT_REPORT_CONFIG } from '../../data/seedCases';
 import type { AdrCase, LlmConfig } from '../../types/adr';
 import { parseAdrUpdateResponse, type ParsedAdrUpdate } from '../../domain/adrUpdate';
-import { buildPatientMeasureGrounding, confirmedCaseText, deriveKnownDrugs, validatePatientNumericFields } from '../../domain/verification/numericEvidence';
+import { buildPatientMeasureGrounding, validatePatientNumericFields } from '../../domain/verification/numericEvidence';
 import { verifyNumericFormulationGuard } from '../../domain/verification/numericGuard';
 import { callReviewAi } from '../../workspace/ai/reviewAiCall';
 import { sanitizeNumericParsedReview, type ParsedReview } from '../../workspace/ai/reviewReplySpans';
@@ -57,9 +57,8 @@ export async function runReviewPath(working: AdrCase, replyData: Record<string, 
 export function holdUngroundedNumbers(working: AdrCase, data: ParsedAdrUpdate): { data: ParsedAdrUpdate; warnings: string[] } {
   const rawText = [working.rawEmr, working.detail].join('\n');
   const { violations } = verifyNumericFormulationGuard({
-    rawText, confirmedText: confirmedCaseText(working), opinion: data.opinion, detail: data.detail, revisedDetail: data.revisedDetail,
+    rawText, confirmed: working, opinion: data.opinion, detail: data.detail, revisedDetail: data.revisedDetail,
     adrRows: data.adrRows as never, suspectRows: data.suspectRows as never, concomRows: data.concomRows as never,
-    knownDrugs: deriveKnownDrugs([...working.suspectRows, ...working.concomRows].map((row) => ({ drug: String(row.drug ?? '') }))),
   });
   const parsed = { ok: true, data: structuredClone(data), warnings: [], cleanReply: '' } as unknown as ParsedReview;
   const held = sanitizeNumericParsedReview(parsed, violations, working).data;

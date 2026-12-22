@@ -418,10 +418,10 @@ describe('A — V3 수치·함량·날짜 가드와 필드 단위 보류', () =>
       adrRows: [{ term: '발진', timeNote: 'ANC 1,200/µL (사용자 확인)' }],
     });
     expect(restored.rows.adrRows[0].timeNote).toBe('ANC 1,200/µL (사용자 확인)');
-    const notRestored = quarantineStructuredRows(rows, violation.violations, {
+    const unproven = quarantineStructuredRows(rows, violation.violations, {
       adrRows: [{ term: '발진', timeNote: 'ANC 1,700/µL (이전)' }],
     });
-    expect(notRestored.rows.adrRows[0].timeNote).toBe('');
+    expect(unproven.rows.adrRows[0].timeNote, '평가자가 적은 값은 원문에 없어도 지우지 않는다').toBe('ANC 1,700/µL (이전)');
   });
 
   test('행이 인용한 스팬 밖의 다른 약물·다른 인용 용량은 허용하지 않는다', () => {

@@ -202,8 +202,8 @@ describe('A CodeRabbit 재검토 — 상대 날짜·동등 단위·보류 제안
       ],
       { adrRows: [{ term: '발진', timeNote: 'AST 100 U/L, ALT 30 U/L', outcome: '회복됨' }] },
     );
-    expect(sameField.rows.adrRows?.[0].timeNote).toBe('');
-    expect(sameField.quarantined.every((item) => !item.restoredFromPrevious)).toBe(true);
+    expect(sameField.rows.adrRows?.[0].timeNote, '일부가 원문에 없어도 평가자가 적은 값으로 되돌린다').toBe('AST 100 U/L, ALT 30 U/L');
+    expect(sameField.quarantined.every((item) => item.restoredFromPrevious)).toBe(true);
   });
 
   test('이전 확정값 복원은 이름이 같아도 인용 스팬이 같은 행을 고르고, 구분할 수 없으면 복원하지 않는다', () => {
