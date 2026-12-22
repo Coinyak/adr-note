@@ -1,6 +1,7 @@
 import type { AdrCase } from '../../types/adr';
 import { sanitizeAndScoreAiChecklist } from '../../domain/causalityScoring';
 import { reconcileOpinionCausality, shortNaranjoScore, shortWhoLabel } from '../../domain/evalChecklist';
+import { severityRecordNotices } from '../../domain/severityInference';
 import type { OpinionCausalityConflict } from '../../domain/evalChecklistOpinion';
 import { drugNameMatches } from '../pairEvaluation';
 
@@ -17,6 +18,7 @@ export function applyReviewCausalityGuardrails(
   aiPairsBeforeRules: PairEval[],
   guardrailWarnings: Set<string>,
 ): ReviewCausalityGuardResult {
+      severityRecordNotices(working).forEach((notice) => guardrailWarnings.add(notice));
       for (const pair of working.evalSummary.pairEvals || []) {
         // AI가 등록명의 일부만 돌려주거나 반대로 더 긴 표기를 돌려줘도 같은 쌍으로 본다.
         const candidates = aiPairsBeforeRules.filter(

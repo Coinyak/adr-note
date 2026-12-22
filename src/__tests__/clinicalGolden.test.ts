@@ -26,6 +26,19 @@ describe('실제로 시행한 약물 조치는 지우지 않는다', () => {
     for (const source of sources) expect(actionKept(source), source).toBe(true);
   });
 
+  test('표의 두 약이 한 문장에 있으면 어느 쪽 조치도 지우지 않고 한 번만 확인을 부탁한다', () => {
+    const rows = ['합성약 A', '합성약 B'].map((drug) => ({ drug, action: '투여중지' }));
+    for (const source of [
+      '합성약 A, 합성약 B 모두 중단.', '발진으로 합성약 A, 합성약 B를 중단함.', '합성약 A 10mg, 합성약 B 0.5mg 중단.',
+      '합성약 A, 합성약 B 투여 후 발진 발생하여 모두 중단함.', '합성약 A와 합성약 B 중단함.', '합성약 A를 합성약 B로 교체하였다.',
+    ]) {
+      const result = applyRecordedDrugActionGuardrail(rows, source);
+      expect(result.rows, source).toEqual(rows);
+      expect(result.warnings, source).toHaveLength(1);
+      expect(result.warnings[0], source).toContain('"합성약 A"');
+    }
+  });
+
   test('감량은 약 이름의 위치와 관계없이 유지한다', () => {
     for (const source of ['합성약 A 50mg에서 25mg으로 감량함.', '감량: 합성약 A 50mg → 25mg']) {
       expect(actionKept(source, '용량감소'), source).toBe(true);
@@ -33,7 +46,7 @@ describe('실제로 시행한 약물 조치는 지우지 않는다', () => {
   });
 
   test('조치에 직접 붙은 부정은 비운다', () => {
-    for (const source of ['합성약 A 중단하지 않고 유지.', '합성약 A를 중단하지는 않음.', '합성약 A 중단 없이 투여함.', '합성약 A was not discontinued.']) {
+    for (const source of ['합성약 A 중단하지 않고 유지.', '합성약 A를 중단하지는 않음.', '합성약 A 중단 없이 투여함.', '합성약 A 중단 불필요.', '합성약 A was not discontinued.']) {
       expect(actionKept(source), source).toBe(false);
     }
   });
@@ -66,6 +79,7 @@ describe('환자의 실제 중대 사건을 버리지 않는다', () => {
     ['재입원·입원 연장', ['발진으로 재입원함.', '이상반응으로 입원기간이 5일 연장됨.']],
     ['보호자가 알린 환자 사건', ['보호자 진술에 따르면 환자가 폐렴으로 재입원함.', '보호자가 보기에 호흡곤란이 심해 재입원함.', '어머니가 걱정하여 재입원함.']],
     ['다른 증상·병력이 함께 적힘', ['환자는 흉통은 부인하였으나 호흡곤란으로 재입원함.', '재입원한 고혈압 병력 환자.']],
+    ['같은 문장에 다른 증상의 부정', ['특별한 이상 없었으나 발진 악화로 재입원함.', '발진 악화로 재입원하였고 발열은 없었음.', '호중구 감소, 발열은 없었고 G-CSF 투여함.']],
     ['다른 치료의 불가', ['무과립구증으로 항암 치료 불가하여 중단함.', 'ANC 320으로 항암 불가.']],
     ['영문 G-CSF', ['G-CSF administered for neutropenia', 'G-CSF was started for neutropenia']],
   ])('%s', (_label, details) => {
@@ -73,13 +87,13 @@ describe('환자의 실제 중대 사건을 버리지 않는다', () => {
   });
 
   test('사망·생명 위협은 같은 문장의 다른 부정과 무관하게 유지한다', () => {
-    for (const detail of ['호전되지 않아 사망함.', '회복되지 않고 사망하였다.', '심폐소생술 거부하여 사망함.', '의식 회복되지 않은 상태로 생명을 위협함.']) {
+    for (const detail of ['호전되지 않아 사망함.', '회복되지 않고 사망하였다.', '심폐소생술 거부하여 사망함.', '의식 회복되지 않은 상태로 생명을 위협함.', '의식 저하는 없었으나 영구적 장애가 남음.']) {
       expect(hasNarrativeSeriousOutcome(detail), detail).toBe(true);
     }
   });
 
   test('환자에게 없는 사건은 중대 근거가 아니다', () => {
-    for (const detail of ['재입원 없음.', '무과립구증 배제.', '역격리 불필요.', '과거 병력: 무과립구증.', 'ANC 정상.']) {
+    for (const detail of ['재입원 없음.', '무과립구증 배제.', '역격리 불필요.', '과거 병력: 무과립구증.', 'ANC 정상.', 'No agranulocytosis.', '호중구 감소로 G-CSF 투여 안 함.', 'ANC 정상으로 G-CSF 미투여.']) {
       expect(hasObjectiveSevereEvidence(detail), detail).toBe(false);
     }
   });

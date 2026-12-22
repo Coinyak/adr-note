@@ -99,7 +99,14 @@ describe('채팅 맥락·이력 윈도우', () => {
       kor: '3점 (Possible)',
       naranjo: '4점 (Possible)',
     };
-    const synced = reconcileOpinionCausality('한국형 3점 (Probable), Naranjo 4점 (Probable)', c.evalSummary);
+    const warnOnly = reconcileOpinionCausality('한국형 3점 (Probable), Naranjo 4점 (Probable)', c.evalSummary);
+    expect(warnOnly.opinion).toBe('한국형 3점 (Probable), Naranjo 4점 (Probable)');
+    expect(warnOnly.warnings.length).toBeGreaterThanOrEqual(2);
+    const synced = reconcileOpinionCausality(
+      '한국형 3점 (Probable), Naranjo 4점 (Probable)',
+      c.evalSummary,
+      { apply: true },
+    );
     expect(synced.opinion).toContain('한국형 3점 (Possible)');
     expect(synced.opinion).toContain('Naranjo 4점 (Possible)');
     expect(synced.warnings.length).toBeGreaterThanOrEqual(2);

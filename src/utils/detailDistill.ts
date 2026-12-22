@@ -39,7 +39,8 @@ export const DETAIL_H1_RULES = [
   '  ④ 약물 조치·대증치료: 투여 중단·감량·대증 처치',
   '  ⑤ 중단 후 경과·회복·재투여: 경과·회복 여부·재투여 결과',
   '  ⑥ 감별 병용약·비약물 요인: 병용약·기저질환·비약물 원인',
-  '- AI 해설, 괄호 메타 주석(예: (S0001), (원문 미기재), (확인 필요)), 마크다운 헤딩, 내부 스팬 ID, "미기재" 고지는 절대 쓰지 않는다.',
+  '- AI 해설, 마크다운 헤딩, 내부 스팬 ID(예: (S0001)), 내부 문맥 표식([negated] 등)은 쓰지 않는다.',
+  '- 불확실·확인 필요·추정·부정·과거·계획·조건은 자연어로 보존하고 확정 사실로 바꾸지 않는다.',
   '- 원문에 없는 사실·날짜·수치·용량을 창작하지 않는다. [PATIENT_1], [REG_1] 같은 가명 토큰은 그대로 보존한다.',
   '- 번호나 소제목 없이 자연스러운 임상 문단으로 쓴다.',
 ].join('\n');
@@ -118,41 +119,73 @@ export function classifyDetailSource(curCase: Pick<AdrCase, 'detail' | 'rawEmr'>
 }
 
 const META_HEADING_LINE_PATTERN = /^\s*#+\s*(?:H\.1\s*)?(?:요약|상세내용|임상\s*경과(?:\s*요약)?|경과\s*요약|배경|결론)\s*$/;
-const LINE_META_PREFIX_PATTERN = /^\s*(?:\*\*(?:요약|상세내용|임상\s*경과(?:\s*요약)?|근거|추정)\s*[:：]?\*\*\s*[:：]?|(?:요약|상세내용|임상\s*경과(?:\s*요약)?|근거|추정)\s*[:：])\s*/;
-const META_PAREN_PATTERNS: RegExp[] = [
-  /\(\s*(?:원문\s*미기재|미기재|원문\s*근거\s*없음|기록\s*(?:없음|불명확)|정보\s*부족|문헌상\s*보고됨|EMR\s*(?:원문|경과)?\s*기준|확인\s*필요|추정(?:\s*불가)?)\s*\)/gi,
-];
+const LINE_META_PREFIX_PATTERN = /^\s*(?:\*\*(?:요약|상세내용|임상\s*경과(?:\s*요약)?|근거)\s*[:：]?\*\*\s*[:：]?|(?:요약|상세내용|임상\s*경과(?:\s*요약)?|근거)\s*[:：])\s*/;
+const ESTIMATE_PREFIX_PATTERN = /^\s*(?:\*\*\s*추정\s*[:：]?\s*\*\*\s*[:：]?|추정\s*[:：])\s*/;
 const ADMIN_META_NOTE_PATTERN =
   /^(?:정확한\s*(?:시각|시간|날짜|발현일|투여일)|발현(?:일|시각|시간)|투여(?:일|시각|시간)|차트\s*확인|추가\s*(?:차트\s*)?확인(?:\s*필요)?|기록\s*확인|원문\s*확인|재확인(?:\s*필요)?)$/;
 const PAREN_META_LABEL_PATTERN = /\(\s*(근거|추정|확인\s*필요|참고)\s*[:：]\s*([^)]+?)\s*\)/gi;
 const BRACKET_META_LABEL_PATTERN = /\[\s*(근거|추정|확인\s*필요|참고)\s*[:：]\s*((?:\[[^\]]+\]|[^[\]])+?)\s*\]/gi;
-const META_BRACKET_PATTERN = /\[\s*(?:negated|historical|ordered_only|uncertain|추정|확인\s*필요)\s*\]/gi;
+const META_BRACKET_PATTERN = /\[\s*(negated|historical|ordered_only|uncertain|추정|확인\s*필요)\s*\]/gi;
 const SPAN_MARKER_PATTERN = /[(\[]\s*S\d{3,6}(?:\s*[,·/]\s*S\d{3,6})*\s*[)\]]/g;
 
+const CONTEXT_QUALIFIER: Record<string, string> = {
+  negated: '부정',
+  historical: '과거력',
+  ordered_only: '처방만 확인됨',
+  uncertain: '불확실',
+  '확인 필요': '확인 필요',
+  추정: '추정',
+};
+
+const NEGATED_ENDING_RE = /(?:없(?:음|다|었음|었다|습니다)|않(?:음|다|았음|았다|습니다)|아님|아니다|부인(?:함|하였음|하였다)?|음성)\s*$/;
+
+/** 내부 문맥 표식은 한국어 상태 표기로 바꿔 부정·과거·불확실 의미가 사라지지 않게 한다. */
+function contextQualifier(_match: string, marker: string, offset: number, source: string): string {
+  const normalized = marker.replace(/\s+/g, ' ').trim();
+  // '오심 없음 (부정)'처럼 이중 부정으로 읽히지 않게, 이미 부정 서술어로 끝난 문장에는 겹쳐 쓰지 않는다.
+  if (normalized.toLowerCase() === 'negated' && NEGATED_ENDING_RE.test(source.slice(0, offset))) return '';
+  const label = CONTEXT_QUALIFIER[normalized] ?? CONTEXT_QUALIFIER[normalized.toLowerCase()] ?? normalized;
+  return `(${label})`;
+}
+
 function cleanLabeledMetaWrapper(_match: string, label: string, inner: string): string {
+  const normalizedLabel = label.replace(/\s+/g, ' ').trim();
   const trimmed = inner.trim();
-  if (/^(?:확인\s*필요|참고)$/.test(label.replace(/\s+/g, ' ').trim()) && ADMIN_META_NOTE_PATTERN.test(trimmed)) {
+  if (/^(?:확인\s*필요|참고)$/.test(normalizedLabel) && ADMIN_META_NOTE_PATTERN.test(trimmed)) {
     return '';
+  }
+  // 추정·확인 필요는 임상적 불확실성을 바꾸므로 라벨을 함께 남기고, 근거·참고는 알맹이만 남긴다.
+  if (/^(?:추정|확인\s*필요)$/.test(normalizedLabel)) {
+    return `(${normalizedLabel}: ${trimmed})`;
   }
   return `(${trimmed})`;
 }
 
 /**
- * 상세내용에서 명시적 메타 주석만 제거한다. 일반 괄호(`(정상치 0-40)` 등)와
- * `[PATIENT_1]`·`[REG_1]` 가명 토큰은 절대 지우지 않는다.
+ * 상세내용에서 내부 식별자·서식 표식만 제거하고, 임상 괄호·가명 토큰과
+ * 불확실성·부정·과거·추정 의미는 자연어나 명시적 상태로 보존한다.
+ * `[negated]`·`[historical]`·`[uncertain]` 표식은 한국어 상태 표기로 바꾼다.
  */
 export function sanitizeClinicalDetail(text: string): string {
   if (!text) return '';
   const cleanedLines: string[] = [];
   for (const rawLine of text.replace(/\r\n?/g, '\n').split('\n')) {
-    if (/^\s*※/.test(rawLine)) continue;
     if (META_HEADING_LINE_PATTERN.test(rawLine)) continue;
-    let line = rawLine.replace(/^\s*#+\s+/, '').replace(LINE_META_PREFIX_PATTERN, '');
+    // ※ 표시는 내부 표식일 뿐 문장의 사실(예: 미복용)은 그대로 남긴다.
+    let line = rawLine.replace(/^\s*※\s*/, '');
+    if (!line.trim()) continue;
+    line = line.replace(/^\s*#+\s+/, '');
+    const estimatePrefix = line.match(ESTIMATE_PREFIX_PATTERN);
+    if (estimatePrefix) {
+      const rest = line.slice(estimatePrefix[0].length).trim();
+      line = rest ? `${rest} (추정)` : '추정';
+    } else {
+      line = line.replace(LINE_META_PREFIX_PATTERN, '');
+    }
     line = line.replace(SPAN_MARKER_PATTERN, '');
-    for (const pattern of META_PAREN_PATTERNS) line = line.replace(pattern, '');
     line = line.replace(PAREN_META_LABEL_PATTERN, cleanLabeledMetaWrapper);
     line = line.replace(BRACKET_META_LABEL_PATTERN, cleanLabeledMetaWrapper);
-    line = line.replace(META_BRACKET_PATTERN, '');
+    line = line.replace(META_BRACKET_PATTERN, contextQualifier);
     line = line.replace(/\bH\.1\s*[:.]?\s*/g, '');
     line = line.replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+([,.;:!?])/g, '$1').trim();
     if (line) cleanedLines.push(line);

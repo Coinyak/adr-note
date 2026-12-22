@@ -93,7 +93,7 @@ describe('detailDistill — 원시 EMR 판별·H.1 정리·비파괴 자동 반�
     expect(prosePrompt).toContain('"detail":');
   });
 
-  test('sanitizeClinicalDetail은 화이트리스트 메타 주석만 지우고 임상 괄호와 가명 토큰을 보존한다', () => {
+  test('sanitizeClinicalDetail은 식별자·서식만 지우고 임상 괄호·가명 토큰과 불확실성 의미를 보존한다', () => {
     const input = [
       '68세 여성 (S0001) 고혈압 기저치 (정상치 0-40), 신기능 (eGFR 38 mL/min) (2026-03-12 시작), (중단 후 3일째 호전).',
       '가명 [PATIENT_1] [REG_1] [S0002] (원문 미기재) (확인 필요) (추정 불가) (기록 없음) (정보 부족) (EMR 원문 기준) (참고: 합성 메모) [negated] [historical] [uncertain]',
@@ -107,7 +107,18 @@ describe('detailDistill — 원시 EMR 판별·H.1 정리·비파괴 자동 반�
     expect(result).toContain('(중단 후 3일째 호전)');
     expect(result).toContain('[PATIENT_1]');
     expect(result).toContain('[REG_1]');
-    expect(result).not.toMatch(/S0001|S0002|원문 미기재|확인 필요|추정|기록 없음|정보 부족|EMR 원문 기준|참고:|negated|historical|uncertain|※|#|H\.1/);
+    expect(result).toContain('원문 미기재');
+    expect(result).toContain('확인 필요');
+    expect(result).toContain('추정 불가');
+    expect(result).toContain('기록 없음');
+    expect(result).toContain('정보 부족');
+    expect(result).toContain('EMR 원문 기준');
+    expect(result).toContain('(합성 메모)');
+    expect(result).toContain('(부정)');
+    expect(result).toContain('(과거력)');
+    expect(result).toContain('(불확실)');
+    expect(result).toContain('내부 작업 메모 줄');
+    expect(result).not.toMatch(/S0001|S0002|참고:|\[negated\]|\[historical\]|\[uncertain\]|negated|historical|uncertain|※|#|H\.1/);
   });
 
   test('sanitizeClinicalDetail은 메타 마크다운 제목 전용 줄을 통째로 제거한다', () => {
@@ -169,7 +180,7 @@ describe('detailDistill — 원시 EMR 판별·H.1 정리·비파괴 자동 반�
 
       openReviewFromToolbar();
       await waitFor(() => expect(screen.getByTestId('opinion-editor')).toHaveTextContent('합성 검토의견'));
-      const expectedDetail = '68세 여성 고혈압 기저치 (정상치 0-40), 합성약 A 100mg 복용 후 2026-03-05 발진 발생, 투여 중단 후 3일째 호전.';
+      const expectedDetail = '68세 여성 고혈압 기저치 (정상치 0-40), 합성약 A 100mg 복용 후 2026-03-05 발진 발생, 투여 중단 후 3일째 호전. (원문 미기재) (과거력)';
       await waitFor(() => expect(getDetailEditor(container).textContent).toBe(expectedDetail));
 
       await waitFor(() => {
@@ -238,7 +249,7 @@ describe('detailDistill — 원시 EMR 판별·H.1 정리·비파괴 자동 반�
       expect(editor.textContent).toBe(firstDetail);
       fireEvent.click(screen.getByRole('tab', { name: /교정/ }));
       expect(within(document.getElementById('rightPane') as HTMLElement).getByText('본문 정리 제안 (EMR → ADR 보고서)')).toBeInTheDocument();
-      expect(within(document.getElementById('rightPane') as HTMLElement).getByText('다시 리뷰가 제안한 다른 정리본.')).toBeInTheDocument();
+      expect(within(document.getElementById('rightPane') as HTMLElement).getByText('다시 리뷰가 제안한 다른 정리본 (확인 필요).')).toBeInTheDocument();
     } finally {
       send.mockRestore();
       lookup.mockRestore();
@@ -278,7 +289,7 @@ describe('detailDistill — 원시 EMR 판별·H.1 정리·비파괴 자동 반�
       fireEvent.click(screen.getByRole('tab', { name: /교정/ }));
       const rightPane = document.getElementById('rightPane') as HTMLElement;
       expect(within(rightPane).getByText('본문 정리 제안 (EMR → ADR 보고서)')).toBeInTheDocument();
-      expect(within(rightPane).getByText('정리된 대체 본문.')).toBeInTheDocument();
+      expect(within(rightPane).getByText('정리된 대체 본문 (확인 필요).')).toBeInTheDocument();
     } finally {
       send.mockRestore();
       lookup.mockRestore();
