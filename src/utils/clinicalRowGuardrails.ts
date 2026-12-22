@@ -1,3 +1,5 @@
+import { judgeMention } from '../domain/emrIndex/contextTagger';
+import type { ContextVerdict } from '../types/emrIndex';
 import { detectSwitchPairs, normalizeDateKey, parseOutpatientVisits } from './emrExtract';
 
 /**
@@ -36,17 +38,22 @@ function actionDrugKey(drug: string): string {
   return stripped.length >= 2 ? stripped : base;
 }
 
-function rowHasSourceEvidence(source: string, drug: string, action: ActiveDrugAction): boolean {
+/** 원문의 조치 언급을 모아 판정한다. 실제 시행이 하나라도 있으면 confirmed, 언급이 없으면 null이다. */
+function sourceActionVerdict(source: string, drug: string, action: ActiveDrugAction): ContextVerdict | null {
   const key = actionDrugKey(drug);
-  if (!key || !compact(source).includes(key)) return false;
+  if (!key || !compact(source).includes(key)) return null;
+  let verdict: ContextVerdict | null = null;
   const flat = source.replace(/\s+/g, ' ');
   const evidenceRe = new RegExp(ACTION_EVIDENCE_RE[action].source, 'gi');
   for (const match of flat.matchAll(evidenceRe)) {
     const start = match.index ?? 0;
     const window = flat.slice(Math.max(0, start - 80), start + match[0].length + 80);
-    if (compact(window).includes(key)) return true;
+    if (!compact(window).includes(key)) continue;
+    const mention = judgeMention(flat, start, start + match[0].length);
+    if (mention === 'confirmed') return mention;
+    if (mention === 'ambiguous' || verdict === null) verdict = mention;
   }
-  return false;
+  return verdict;
 }
 
 function priorRowRecordedAction<T extends DrugRowLike>(
@@ -81,6 +88,7 @@ function switchPairLineMentionsDrug(source: string, pairFrom: string, drug: stri
  * 원문(쓰기 본문·EMR)과 기존 표 입력에 근거가 없는 투여중지/용량증감 조치를 비운다.
  * AI가 기록에 없는 `용량증가`·`투여중지`를 만들어 표·검토의견에 확정하는 것을 막는다.
  * 원문에 조치 표현이 있거나 사용자가 이미 표에 같은 조치를 입력한 경우에는 보존한다.
+ * '중단 예정'처럼 시행 여부가 애매한 표현만 있으면 값을 유지하고 확인 안내를 남긴다.
  */
 export function applyRecordedDrugActionGuardrail<T extends DrugRowLike>(
   rows: T[],
@@ -96,12 +104,17 @@ export function applyRecordedDrugActionGuardrail<T extends DrugRowLike>(
     const action = (row.action ?? '').trim() as ActiveDrugAction;
     if (!ACTIVE_DRUG_ACTIONS.includes(action)) return row;
     if (!row.drug.trim()) return row;
-    if (rowHasSourceEvidence(source, row.drug, action)) return row;
+    const verdict = sourceActionVerdict(source, row.drug, action);
+    if (verdict === 'confirmed') return row;
     if (action === '투여중지' && switchPairs.some((pair) => (
       sameDrugToken(pair.from, row.drug) ||
       (Boolean(pair.date) && switchPairLineMentionsDrug(source, pair.from, row.drug))
     ))) return row;
     if (priorRowRecordedAction(priorRows, row, action)) return row;
+    if (verdict === 'ambiguous') {
+      warnings.push(`약물 "${row.drug.trim()}"의 투여 조치("${action}")는 원문에 계획·권유·조건으로만 적혀 있어 값을 유지했습니다. 실제로 시행했는지 확인하세요.`);
+      return row;
+    }
     changed = true;
     warnings.push(
       `약물 "${row.drug.trim()}"의 투여 조치("${action}")는 원문·입력 표에서 근거를 확인하지 못해 비웠습니다.`,

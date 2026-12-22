@@ -160,7 +160,8 @@ interface RelativeTokens {
 }
 
 function relativeTokens(output: RelativeOutputContext): RelativeTokens {
-  const beforeTokens = meaningfulTokens(output.beforeText);
+  // 앞 문장의 '이전 경과 특이없음' 같은 말은 이 상대 날짜의 문맥이 아니다.
+  const beforeTokens = meaningfulTokens(output.beforeText.split(/[.!?。\n](?!\d)/).pop() ?? '');
   const anchor = beforeTokens.length > 0 && ANCHOR_TOKENS.has(beforeTokens[beforeTokens.length - 1])
     ? beforeTokens[beforeTokens.length - 1]
     : '';
@@ -189,13 +190,17 @@ export function datePairSupportsRelative(
   if (candidates.length === 0) return false;
   const { anchor, eventTokens, extraTokens } = relativeTokens(output);
   if (eventTokens.length === 0) return false;
+  const sourceTokens = meaningfulTokens(sourceText);
+  const foundIn = (tokens: readonly string[], token: string) => tokens.some((item) => tokenMatches(token, item));
   return candidates.some((item) => {
     const eventMatches = eventTokens.some((token) =>
       item.laterTokens.some((sourceToken) => tokenMatches(token, sourceToken)));
     if (!eventMatches) return false;
     if (anchor && !item.earlierTokens.some((sourceToken) => tokenMatches(anchor, sourceToken))) return false;
-    return extraTokens.every((token) =>
-      item.earlierTokens.some((sourceToken) => tokenMatches(token, sourceToken)));
+    // '환자에서'처럼 원문에 없는 말은 어긋난 근거가 아니다. 원문의 다른 사건·약을 가리킬 때만 막는다.
+    return extraTokens.every((token) => (
+      !foundIn(sourceTokens, token) || foundIn(item.earlierTokens, token) || foundIn(item.laterTokens, token)
+    ));
   });
 }
 

@@ -45,7 +45,7 @@ export function preserveHeldRowEdits(working: AdrCase, data: ParsedAdrUpdate): P
     const aiRows = data[collection];
     if (!Array.isArray(aiRows)) continue;
     const snapshots = (working.pendingProposals || [])
-      .filter((proposal) => proposal.kind === kind && Array.isArray(proposal.payload?.[collection]))
+      .filter((proposal) => !proposal.applied && !proposal.rejected && proposal.kind === kind && Array.isArray(proposal.payload?.[collection]))
       .map((proposal) => proposal.payload[collection] as unknown as RowRecord[]);
     if (snapshots.length === 0) continue;
     const snapshotRows = snapshots[snapshots.length - 1];

@@ -8,11 +8,14 @@ import {
 import { rowLabel, spanIdOf, spanText } from './spanGuard';
 import { canonicalRelativeDate, datePairSupportsRelative, deriveAnchoredDates, normalizeDate, normalizedDatesIn, normalizedRelativeDates, relativeDateEntries, sourceRelativeSupportsEvent } from './numericDates';
 import {
+  addedUnitNotice,
   analyteEntriesMatch,
   deriveKnownDrugs,
   drugKeyForRow,
   extractAnalyteEntries,
   formatAnalyteEntry,
+  formulationClaimsIn,
+  formulationMentionsIn,
   isReferenceNumericContext,
   type AnalyteEntry,
 } from './numericEvidence';
@@ -114,8 +117,6 @@ function rowSources(rows: readonly RowWithSpans[] | undefined, kind: RowKind): O
   return out;
 }
 
-const FORMULATION_RE = /\b(?:ER|SR|XR|CR|SEMI|JR|FORTE)\b|(?:서방|세미|주니어)/g;
-
 /** 단일 용량과 복합제 함량을 같은 정규화 토큰으로 모은다. */
 function dosageTokensOf(text: string): string[] {
   const tokens = new Set<string>();
@@ -163,7 +164,7 @@ export function fieldContainsNumericViolation(
   if (reason === 'formulation') {
     const expected = String(details.value ?? '').toLowerCase();
     if (!expected) return false;
-    return Array.from(text.matchAll(FORMULATION_RE)).some((match) => (match[0] || '').toLowerCase() === expected);
+    return formulationMentionsIn(text).has(expected);
   }
   if (reason === 'date') {
     const expected = String(details.date ?? '');
@@ -287,7 +288,12 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
             continue;
           }
           const allowedEntries = usableSpans.flatMap(([, map]) => map.get(analyte) ?? []);
-          if (allowedEntries.some((allowed) => analyteEntriesMatch(entry, allowed))) continue;
+          const matched = allowedEntries.filter((allowed) => analyteEntriesMatch(entry, allowed));
+          if (matched.length > 0) {
+            const notice = addedUnitNotice(item.label, analyte, entry, matched);
+            if (notice && !warnings.includes(notice)) warnings.push(notice);
+            continue;
+          }
           const allowedLabels = Array.from(new Set(allowedEntries.map(formatAnalyteEntry)));
           pushViolation(
             `contradiction|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${analyte}|${formatAnalyteEntry(entry)}`,
@@ -354,10 +360,9 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
           value,
         );
       }
-      const allowedFormulations = new Set(Array.from(allowedText.matchAll(FORMULATION_RE), (m) => (m[0] || '').toLowerCase()));
-      for (const match of item.text.matchAll(FORMULATION_RE)) {
-        const token = (match[0] || '').toLowerCase();
-        if (!token || allowedFormulations.has(token)) continue;
+      const allowedFormulations = formulationMentionsIn(allowedText);
+      for (const token of formulationClaimsIn(item.text, knownDrugs)) {
+        if (allowedFormulations.has(token)) continue;
         pushViolation(
           `formulation|${item.kind}|${item.rowIndex ?? ''}|${item.field ?? ''}|${token}`,
           {

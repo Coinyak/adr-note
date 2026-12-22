@@ -94,6 +94,24 @@ export function deriveKnownDrugs(rows: ReadonlyArray<{ drug?: string }> | undefi
   return Array.from(names).sort((a, b) => b.length - a.length);
 }
 
+const FORMULATION_RE = /\b(?:ER|SR|XR|CR|SEMI|JR|FORTE)\b|(?:서방|세미|주니어)/gi;
+
+/** 원문·출력에 적힌 제형 표기. 'Cr 1.8'·'ER 내원'도 들어 있으므로 원문에 있는지 확인할 때만 쓴다. */
+export function formulationMentionsIn(text: string): Set<string> {
+  return new Set(Array.from(text.matchAll(FORMULATION_RE), (match) => match[0].toLowerCase()));
+}
+
+/** 'Cr 1.8'(크레아티닌)·'ER 내원'(응급실)과 구분하려고, 영문 약어는 함량이나 약 이름 옆에 있을 때만 제형으로 본다. */
+export function formulationClaimsIn(text: string, drugs: readonly string[]): string[] {
+  return [...text.matchAll(FORMULATION_RE)].filter((match) => {
+    if (/[가-힣]/.test(match[0])) return true;
+    const before = text.slice(0, match.index).trimEnd().toLowerCase();
+    return /^\s*\d+(?:\.\d+)?\s*(?:mg|mcg|g)(?![a-z]|\s*\/)/i.test(text.slice(match.index + match[0].length))
+      || /\d\s*(?:mg|mcg|g)$/.test(before)
+      || drugs.some((drug) => before.endsWith(drug.toLowerCase()));
+  }).map((match) => match[0].toLowerCase());
+}
+
 const MEASURE_KG_CM_RE = /(?<![\d.])((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(kg|cm)(?![A-Za-z])/gi;
 const WEIGHT_TEXT_RE = /(?:체중|몸무게|weight)[^\d\n]{0,12}((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)/gi;
 const HEIGHT_TEXT_RE = /(?:신장|키|height)[^\d\n]{0,12}((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)/gi;
@@ -242,5 +260,18 @@ export function analyteEntriesMatch(
 ): boolean {
   if (output.value !== source.value) return false;
   if (output.comparator !== source.comparator) return false;
-  return !output.unit || output.unit === source.unit;
+  // 한쪽에만 단위가 있으면 어긋났다고 확인할 수 없다. 서로 다른 단위가 적혔을 때만 불일치로 본다.
+  return !output.unit || !source.unit || output.unit === source.unit;
+}
+
+/** 원문에 단위가 없던 검사값에 단위가 붙었을 때의 확인 안내. 값은 그대로 유지한다. */
+export function addedUnitNotice(
+  label: string,
+  analyte: string,
+  output: Pick<AnalyteEntry, 'unit'>,
+  matched: ReadonlyArray<Pick<AnalyteEntry, 'unit'>>,
+): string | null {
+  return output.unit && matched.length > 0 && matched.every((source) => !source.unit)
+    ? `${label}의 ${analyte} 단위(${output.unit})가 원문에는 적혀 있지 않습니다. 확인하세요.`
+    : null;
 }
