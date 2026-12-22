@@ -126,9 +126,10 @@ export function confirmedCaseText(c: {
 }): string {
   const rows = [...(c.adrRows ?? []), ...(c.suspectRows ?? []), ...(c.concomRows ?? [])].map((row) => {
     const record = (row ?? {}) as Record<string, unknown>;
-    // 날짜와 약 이름을 앞에 두어 그 날짜·약의 용량으로 읽히게 한다.
+    // 값마다 약 이름을 앞에 붙여 그 약의 용량으로 읽히게 한다.
+    const drug = typeof record.drug === 'string' ? stripStrengthFromDrug(record.drug) : '';
     return [record.startDate, record.drug, ...Object.entries(record).filter(([field]) => !TABLE_SKIP_FIELDS.has(field)).map(([, value]) => value)]
-      .filter((value) => typeof value === 'string' && value.trim()).join(' ');
+      .filter((value) => typeof value === 'string' && value.trim()).join(` ${drug} `);
   });
   return [...rows, ...(c.meta ?? []).filter((field) => field.v.trim()).map((field) => `${field.k} ${field.v}`)].filter(Boolean).join('\n');
 }

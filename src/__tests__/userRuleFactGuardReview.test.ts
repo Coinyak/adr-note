@@ -77,6 +77,7 @@ describe('B CodeRabbit 재검토 — 사실 가드·규칙 분석·표시 경계
     const derivedSource = caseWith({
       rawEmr: '합성약 A 50mg 1일 2회 복용 후 발진. 수치 1000 U/L 확인.',
       detail: '합성약 A 50mg 1일 2회 복용 후 발진. 수치 1000 U/L 확인.',
+      suspectRows: [],
     });
     const derivedSafe = holdUngroundedNumbers(derivedSource, {
       opinion: '1일 총용량 100mg으로 요약한다. 수치 1000 U/L(정상 상한 1000 U/L) 확인.',
