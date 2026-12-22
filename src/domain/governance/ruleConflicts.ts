@@ -119,16 +119,22 @@ function sectionDirectives(text: string): Partial<Record<string, 'include' | 'ex
   return out;
 }
 
+/** '100자 이상'과 '5문장 이내'는 서로 비교할 수 없으므로 단위별로 나눠 읽는다. */
+export function lengthBoundsByUnit(text: string): Array<LengthBounds & { unit: string }> {
+  return ['문장', '자', '줄'].flatMap((unit) => {
+    const bounds = lengthBounds(text, unit === '자' ? '글자|자' : unit);
+    return bounds ? [{ ...bounds, unit }] : [];
+  });
+}
+
 export function lengthDirection(text: string): 'max' | 'min' | 'mixed' | null {
   const explicitMax = /(?:\d+\s*(?:문장|자|줄)\s*(?:이내|이하|내외|로\s*(?:줄|제한))|한\s*문단|간결|짧게|분량(?:을|은|를)?\s*(?:줄|축소)|길이(?:를|는)?\s*(?:줄|축소))/;
   const explicitMin = /(?:\d+\s*(?:문장|자|줄)\s*(?:이상|넘게|초과)|상세(?:하게|히|한|도)|자세(?:하게|히|한|도)|길게|풍부(?:하게|히)?|늘려|줄\s*바꿔|충분(?:한|히)?\s*(?:설명|분량|서술|길이|문장))/;
   const max = explicitMax.test(text);
   const min = explicitMin.test(text);
-  const minCount = text.match(/(?:최소\s*)?(?<!\d)(\d+)\s*(?:문장|자|줄)\s*(?:이상|넘게|초과)/);
-  const maxCount = text.match(/(?:최대\s*)?(?<!\d)(\d+)\s*(?:문장|자|줄)\s*(?:이내|이하|내외)/);
-  if (minCount && maxCount) {
-    return Number(minCount[1]) > Number(maxCount[1]) ? 'mixed' : 'min';
-  }
+  const bounds = lengthBoundsByUnit(text);
+  if (bounds.some(({ min: low, max: high }) => low !== undefined && high !== undefined && low > high)) return 'mixed';
+  if (bounds.some((item) => item.min !== undefined) && bounds.some((item) => item.max !== undefined)) return 'min';
   if (max && min) return 'mixed';
   if (max) return 'max';
   if (min) return 'min';
@@ -433,12 +439,12 @@ function layoutRequestProhibited(prohibiting: string, requested: SlotRuleMatch):
 function conflictAxes(a: string, b: string): GovernanceConflictAxis | null {
   const aLen = lengthDirection(a);
   const bLen = lengthDirection(b);
-  const aBounds = lengthBounds(a);
-  const bBounds = lengthBounds(b);
+  const aBounds = lengthBoundsByUnit(a);
+  const bBounds = lengthBoundsByUnit(b);
   const lengthConflict = aLen === 'mixed' || bLen === 'mixed'
     ? (aLen !== null && bLen !== null && (aLen === 'mixed' || bLen === 'mixed'))
-    : aBounds && bBounds
-      ? rangesDisjoint(aBounds, bBounds)
+    : aBounds.length > 0 && bBounds.length > 0
+      ? aBounds.some((left) => bBounds.some((right) => left.unit === right.unit && rangesDisjoint(left, right)))
       : (aLen === 'max' && bLen === 'min') || (aLen === 'min' && bLen === 'max');
   if (lengthConflict) return 'length_bound';
   const aSlots = classifySlotValues(a);

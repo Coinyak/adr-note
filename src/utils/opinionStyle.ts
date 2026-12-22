@@ -8,7 +8,7 @@ import { deriveClinicalFacts } from '../domain/evalChecklist';
 import { compileRules } from '../domain/governance/ruleCompiler';
 import { maskProtectedText, styleFactViolationMessages } from './protectedText';
 import {
-  canRewriteFinalEndingWithSuffix,
+  canRewriteFinalEndingWithSuffix, endsWithEnding, replaceFinalPredicate,
   countProtectedSemanticMarkers,
   PROTECTED_SEMANTIC_MARKERS,
 } from './opinionStyleSemantics';
@@ -230,11 +230,11 @@ type FinalEndingResult = { text: string; status: 'satisfied' | 'applied' | 'bloc
 function replaceFinalEnding(text: string, endingSuffix: string): FinalEndingResult {
   const trimmed = text.trim();
   if (!trimmed) return { text: '', status: 'satisfied' };
-  if (trimmed.endsWith(endingSuffix)) return { text: trimmed, status: 'satisfied' };
+  if (endsWithEnding(trimmed, endingSuffix)) return { text: trimmed, status: 'satisfied' };
   if (!canRewriteFinalEndingWithSuffix(trimmed, endingSuffix)) {
     return { text: trimmed, status: 'blocked' };
   }
-  const replaced = trimmed.replace(/[가-힣]+([.!?]?)$/u, `${ensureSentencePeriod(endingSuffix)}`);
+  const replaced = replaceFinalPredicate(trimmed, ensureSentencePeriod(endingSuffix));
   if (replaced === trimmed) return { text: trimmed, status: 'blocked' };
   return { text: replaced, status: 'applied' };
 }
@@ -290,7 +290,7 @@ export function applyDeterministicOpinionStyle(
       constraints.noBullets,
   );
   const endingUnsatisfied = Boolean(
-    constraints.endingSuffix && !next.endsWith(constraints.endingSuffix),
+    constraints.endingSuffix && !endsWithEnding(next, constraints.endingSuffix),
   );
 
   return {

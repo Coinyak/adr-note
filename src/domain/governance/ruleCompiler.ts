@@ -38,7 +38,7 @@ import {
   detectRuleConflictsWithin,
   getTier1SafetyReason,
   isExtremeLengthRestriction,
-  lengthBounds,
+  lengthBoundsByUnit,
   lengthDirection,
   type SlotRuleMatch,
 } from './ruleConflicts';
@@ -74,10 +74,10 @@ function sourceForScope(scope: GovernanceScope): CompiledRule['source'] {
 
 function describeLengthSlot(texts: readonly string[]): string {
   const joined = texts.join(' ');
-  const bounds = lengthBounds(joined);
-  const parts: string[] = [];
-  if (bounds?.max !== undefined) parts.push(`상한 ${bounds.max}`);
-  if (bounds?.min !== undefined) parts.push(`하한 ${bounds.min}`);
+  const parts = lengthBoundsByUnit(joined).flatMap(({ min, max, unit }) => [
+    ...(max !== undefined ? [`상한 ${max}${unit}`] : []),
+    ...(min !== undefined ? [`하한 ${min}${unit}`] : []),
+  ]);
   if (parts.length > 0) return parts.join(', ');
   const direction = lengthDirection(joined);
   if (direction === 'max') return '상한 있음';

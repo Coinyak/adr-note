@@ -1,7 +1,7 @@
 import type { AdrCase } from '../../types/adr';
 import type { ParsedAdrUpdate } from '../../domain/adrUpdate';
 import { resolveDayKey } from '../../domain/verification/numericDayContext';
-import { extractDoseFacts } from '../../domain/verification/numericDosing';
+import { drugScopeOf, extractDoseFacts } from '../../domain/verification/numericDosing';
 import {
   buildNumericGrounding,
   deriveKnownDrugs,
@@ -67,7 +67,7 @@ function addMetaGrounding(working: AdrCase, grounding: NumericGrounding): void {
  */
 function doseContradictsStartDate(value: string, startDate: unknown, rowDrug: string, grounding: NumericGrounding): boolean {
   const iso = String(startDate ?? '').trim().match(/^\d{4}-\d{2}-\d{2}$/)?.[0];
-  const byDay = grounding.dose.doseByDrugDay.get(rowDrug);
+  const byDay = drugScopeOf(grounding.dose, rowDrug, true)?.doseDays;
   if (!iso || !byDay) return false;
   const startKey = resolveDayKey(`date:${iso}`, grounding.dose.sourceDays);
   const onStart = byDay.get(startKey);
@@ -80,15 +80,24 @@ function doseContradictsStartDate(value: string, startDate: unknown, rowDrug: st
   });
 }
 
-/** 단위·비교 표현·범위가 붙은 체중·신장은 첫 숫자만 맞아도 통과시키지 않고 원문 표현과 대조한다. */
+const EXPECTED_MEASURE_UNIT_RE = {
+  kg: /^(?:kg|킬로(?:그램)?)(?![a-z])/,
+  cm: /^(?:cm|센티(?:미터)?)(?![a-z])/,
+};
+
+/**
+ * 체중·신장은 첫 숫자만 맞아도 통과시키지 않는다. 숫자 뒤가 기대한 단위(또는 단위 없음)가 아니거나
+ * 비교·범위 표현이 붙으면 원문 표현과 대조한다. 다른 단위를 나열하지 않으므로 처음 보는 단위도 대조된다.
+ */
 function measureExpressionDiffers(value: string, expectedUnit: 'kg' | 'cm', corpus: string): boolean {
-  const units = [...value.matchAll(/\d\s*([a-zA-Z]+|[가-힣]*(?:그램|미터|리터|파운드|온스|인치|피트|근))/g)].map((match) => match[1].toLowerCase());
-  const expected = expectedUnit === 'kg' ? ['kg', '킬로그램'] : ['cm', '센티미터'];
-  const otherUnit = units.some((unit) => !expected.includes(unit));
-  const qualified = /[<>≤≥]|미만|이하|이상|초과/.test(value) || (value.match(/\d+(?:[.,]\d+)?/g)?.length ?? 0) > 1;
-  if (!otherUnit && !qualified) return false;
-  const compact = (text: string) => text.replace(/\s+/g, '').toLowerCase();
-  return !compact(corpus).includes(compact(value));
+  const compact = (text: string) => text.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
+  const text = compact(value);
+  const numbers = [...text.matchAll(/\d+(?:[.,]\d+)*/g)];
+  const afterNumber = numbers.length === 1 ? text.slice((numbers[0].index ?? 0) + numbers[0][0].length) : '';
+  const unitExpected = !afterNumber || /^(?:[()[\],.;]|정도|가량|쯤)/.test(afterNumber)
+    || EXPECTED_MEASURE_UNIT_RE[expectedUnit].test(afterNumber);
+  if (numbers.length === 1 && unitExpected && !/[<>≤≥]|미만|이하|이상|초과/.test(text)) return false;
+  return !compact(corpus).includes(text);
 }
 
 export interface RuleOutputFactGuardHeldText {

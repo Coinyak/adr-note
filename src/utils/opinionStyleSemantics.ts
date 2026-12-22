@@ -68,6 +68,27 @@ function classifyEndingText(text: string): EndingClass | null {
   return ENDING_CLASS_DEFS.find((item) => item.re.test(text))?.cls ?? null;
 }
 
+const TRAILING_CITATION_RE = /(?:\s*(?:\([^()]*\)|\[[^\[\]]*\]))+[.!?]?$/u;
+
+/** 문장 끝의 '(근거: S1).'·'[S0001]' 같은 출처 표기를 서술어와 분리한다. */
+function splitTrailingCitation(text: string): { body: string; citation: string } {
+  const index = text.search(TRAILING_CITATION_RE);
+  return index < 0 ? { body: text, citation: '' } : { body: text.slice(0, index), citation: text.slice(index) };
+}
+
+export function endsWithEnding(text: string, endingSuffix: string): boolean {
+  const { body, citation } = splitTrailingCitation(text.trim());
+  return text.trim().endsWith(endingSuffix)
+    || (Boolean(citation) && `${body.replace(/[.!?]+$/u, '')}.`.endsWith(endingSuffix.replace(/[.!?]*$/u, '.')));
+}
+
+/** 마지막 서술어만 바꾸고 뒤의 출처 표기는 그대로 둔다. */
+export function replaceFinalPredicate(text: string, ending: string): string {
+  const { body, citation } = splitTrailingCitation(text);
+  const next = /[.!?]$/u.test(citation) ? ending.replace(/[.!?]+$/u, '') : ending;
+  return `${body.replace(/[가-힣]+[.!?]?$/u, next)}${citation}`;
+}
+
 /** 문장 끝 마지막 어절(서술어)을 추출한다. 보호 토큰·기호로 끝나면 빈 문자열이다. */
 export function extractFinalPredicateWord(sentence: string): string {
   let core = sentence.trim();

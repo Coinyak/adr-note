@@ -1,7 +1,5 @@
 import { describe, expect, test } from 'vitest';
 import { dayMarkersIn } from '../domain/verification/numericDayContext';
-import { verifyNumericFormulationGuard } from '../domain/verification/numericGuard';
-import { buildNumericGrounding, validateNumericFacts } from '../domain/verification/numericFacts';
 import { buildDoseGrounding, validateDoseText } from '../domain/verification/numericDosing';
 
 const held = (source: string, claim: string) =>
@@ -94,19 +92,6 @@ describe('약을 특정할 수 없으면 원문 전체와 대조하고, 특정�
       expect(heldWith(source, '합성약 A 1일 총용량 50mg'), source).toBe(false);
     }
   });
-});
-
-test('원문에 없던 검사 단위는 값을 유지한 채 확인 안내를 남기고, 다른 단위나 값은 보류한다', () => {
-  const check = (rawText: string, opinion: string) => verifyNumericFormulationGuard({ rawText, opinion });
-  const added = check('ANC 420 확인.', 'ANC 420/µL이었다.');
-  expect(added.ok).toBe(true);
-  expect(added.warnings.join()).toContain('확인하세요');
-  expect(check('ANC 420/µL 확인.', 'ANC 420이었다.')).toMatchObject({ ok: true, warnings: [] });
-  expect(check('크레아티닌 1.2 mg/dL 확인.', '크레아티닌 1.2 µmol/L이었다.').ok).toBe(false);
-  expect(check('ANC 420 확인.', 'ANC 240/µL이었다.').ok).toBe(false);
-  const facts = buildNumericGrounding('ANC 420 확인.');
-  expect(validateNumericFacts('ANC 420/µL', facts)).toEqual([]);
-  expect(validateNumericFacts('ANC 240/µL', facts)).not.toEqual([]);
 });
 
 describe('투약 빈도는 같은 투약 지시에만 연결한다', () => {

@@ -1,9 +1,12 @@
 import { checkDosageInvariants } from '../../utils/clinicalInvariants';
 import { rowLabel, spanIdOf, spanText } from './spanGuard';
 import {
+  addedUnitNotice,
   analyteEntriesMatch,
   extractAnalyteEntries,
   formatAnalyteEntry,
+  formulationClaimsIn,
+  formulationMentionsIn,
   isReferenceNumericContext,
   type AnalyteEntry,
 } from './numericEvidence';
@@ -34,8 +37,6 @@ export function extractAnalytePairs(text: string): Map<string, Set<string>> {
   }
   return out;
 }
-
-const FORMULATION_RE = /\b(?:ER|SR|XR|CR|SEMI|JR|FORTE)\b|(?:서방|세미|주니어)/gi;
 
 /** V3. Numeric & Formulation Guard: 같은 스팬의 분석물 수치, 용량·함량, 인용 가능한 날짜를 차단한다. */
 export function verifyNumericFormulationGuard(input: NumericFormulationInput): NumericFormulationResult {
@@ -93,11 +94,8 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
           const value = formatAnalyteEntry(entry);
           const matched = allowedEntries.filter((allowed) => analyteEntriesMatch(entry, allowed));
           if (matched.length > 0) {
-            // 원문에 단위가 없으면 값은 유지하고, 새로 붙은 단위만 확인하도록 안내한다.
-            if (entry.unit && matched.every((allowed) => !allowed.unit)) {
-              const notice = `${label}의 ${analyte} 단위(${entry.unit})가 원문에는 적혀 있지 않습니다. 확인하세요.`;
-              if (!warnings.includes(notice)) warnings.push(notice);
-            }
+            const notice = addedUnitNotice(label, analyte, entry, matched);
+            if (notice && !warnings.includes(notice)) warnings.push(notice);
             continue;
           }
           const allowedLabels = Array.from(new Set(allowedEntries.map(formatAnalyteEntry)));
@@ -150,13 +148,10 @@ export function verifyNumericFormulationGuard(input: NumericFormulationInput): N
       }
     }
 
-    const allowedFormulations = new Set(
-      Array.from(sourceCorpus.matchAll(FORMULATION_RE), (match) => (match[0] || '').toLowerCase()),
-    );
+    const allowedFormulations = formulationMentionsIn(sourceCorpus);
     for (const { label, text } of outputTexts) {
-      for (const match of text.matchAll(FORMULATION_RE)) {
-        const token = (match[0] || '').toLowerCase();
-        if (!token || allowedFormulations.has(token)) continue;
+      for (const token of formulationClaimsIn(text, knownDrugs)) {
+        if (allowedFormulations.has(token)) continue;
         tamperedTokens.push(token);
         pushViolation(
           `formulation|${label}|${token}`,

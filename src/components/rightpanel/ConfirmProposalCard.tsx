@@ -59,7 +59,7 @@ export const ConfirmProposalCard: React.FC<{
       <div className={`fix-card proposal-candidate-card ${isDetail ? 'detail-proposal-card' : 'opinion-proposal-card'} ${applied ? 'done' : ''}`}>
         <div className="fix-head">
           <div className="fix-title"><span className={`dot-ind ${isDetail ? 'green' : 'amber'}`} /><span>{proposal.label}</span></div>
-          <span className="fix-state">{applied ? (isDetail ? '본문 반영됨 ✓' : '의견 반영됨 ✓') : '선택 적용'}</span>
+          <span className="fix-state">{applied ? (isDetail ? '본문 반영됨 ✓' : '의견 반영됨 ✓') : proposal.blocked ? '적용 보류' : '선택 적용'}</span>
         </div>
         <details className="detail-proposal-preview" open>
           <summary>{isDetail ? '정리된 상세내용 미리보기' : '검토의견 후보'}</summary>

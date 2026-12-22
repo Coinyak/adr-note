@@ -34,6 +34,9 @@ const DIRECTIVE_ENDING_RE =
 /** 규칙 자체가 적절한지 묻는 말. '알려줘'로 끝나도 저장 명령이 아니다. */
 const RULE_EVALUATION_REQUEST_RE =
   /(?:어떨지|어떤지|나은지|나을지|좋은지|좋을지|괜찮은지|괜찮을지|(?:장단점|문제점?|단점|장점)(?:을|를|이|가|은|는)?\s*(?:있는지|뭔지|무엇인지)?|(?:추가|등록|저장|적용|변경|설정)(?:하는|할)?\s*방법(?:을|이)?)\s*(?:좀\s*)?(?:알려|설명|말해|가르쳐|조언|봐|검토)/;
+/** '간결체로 바꾸면 왜 충돌나는지 알려주세요'처럼 규칙을 넣었을 때의 결과를 묻는 말. */
+const RULE_CONSEQUENCE_QUESTION_RE =
+  /(?:넣으|바꾸|(?:추가|적용|변경|저장|등록)하|(?:로|을|를)\s*하)면\s[^.?？]*(?:왜|어떤|무슨|어떻게)[^.?？]*(?:알려|설명|말해|가르쳐|조언)/;
 const INTERROGATIVE_ENDING_RE = /(?:까|나요|는가|은가|나|니|는지|은지|을지|ㄹ지|죠|어때|어떨까|있을까|없을까)\s*[?？.!]?\s*$/;
 
 /** 질문·상담·가상 검토 요청은 규칙 저장 명령이 아니다. */
@@ -41,7 +44,9 @@ export function isChatRuleQuestionOrConsultation(text: string): boolean {
   // 출력할 문구로 인용한 "확인했나요?"의 물음표는 바깥 지시의 의도가 아니다.
   const normalized = text.replace(QUOTED_SPAN_RE, ' ').replace(/\s+/g, ' ').trim();
   if (!normalized) return false;
-  if (RULE_EVALUATION_REQUEST_RE.test(normalized)) return true;
+  if (RULE_EVALUATION_REQUEST_RE.test(normalized) || RULE_CONSEQUENCE_QUESTION_RE.test(normalized)) return true;
+  // '추가할까요? 조언해 주세요'처럼 앞 문장이 질문이면 뒤의 요청은 답을 달라는 말이다.
+  if (/[?？]\s*\S/.test(normalized)) return true;
   if (REQUEST_ENDING_RE.test(normalized)) return false;
   if (/[?？]/.test(normalized)) return true;
   const withoutSectionNames = normalized.replace(SECTION_NAME_RE, '');

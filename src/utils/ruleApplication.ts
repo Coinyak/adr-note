@@ -239,10 +239,11 @@ function judgeToneCompliance(
   };
 }
 
+const DETAIL_UNVERIFIABLE_REASON = '상세내용 실행 스냅샷이 없어 상세내용 서식은 확인할 수 없습니다.';
+
 function judgeRuleCompliance(
   ruleText: string,
   opinion: string,
-  detail: string,
   evalTools?: ReportConfig['evalTools'],
 ): { status: RuleComplianceStatus; reason: string } {
   const slots = classifySlotValues(ruleText);
@@ -250,31 +251,22 @@ function judgeRuleCompliance(
   if (!hasPreferenceSlot) {
     return { status: 'unverifiable', reason: '임상 판단 문장은 자동으로 판정하지 않습니다.' };
   }
-  const preferDetail = Boolean(slots.detailStructure && !slots.opinionStructure);
-  const text = (preferDetail ? detail : opinion || detail).trim();
+  // 실행 이력에는 상세내용이 남지 않으므로 상세내용만 대상으로 한 규칙은 판정하지 않는다.
+  if (slots.detailStructure && !slots.opinionStructure) return { status: 'unverifiable', reason: DETAIL_UNVERIFIABLE_REASON };
+  const text = opinion.trim();
   if (!text) {
-    return { status: 'unverifiable', reason: '검토의견·본문이 비어 결과를 확인할 수 없습니다.' };
+    return { status: 'unverifiable', reason: '검토의견이 비어 결과를 확인할 수 없습니다.' };
   }
   const results: Array<{ status: RuleComplianceStatus; reason: string }> = [];
 
   if (slots.toneEnding) {
     results.push(judgeToneCompliance(ruleText, slots.toneEnding === 'polite', text));
   }
-  const layoutChecks: Array<{ wanted: 'prose' | 'list'; text: string; label: string }> = [];
-  if (slots.detailStructure) {
-    layoutChecks.push({ wanted: slots.detailStructure, text: detail.trim(), label: '상세내용' });
-  }
+  if (slots.detailStructure) results.push({ status: 'unverifiable', reason: DETAIL_UNVERIFIABLE_REASON });
   if (slots.opinionStructure) {
-    layoutChecks.push({ wanted: slots.opinionStructure, text: opinion.trim(), label: '검토의견' });
-  }
-  for (const check of layoutChecks) {
-    if (!check.text) {
-      results.push({ status: 'unverifiable', reason: `${check.label}이 비어 서식을 확인할 수 없습니다.` });
-      continue;
-    }
-    const hasListMarker = /^\s*(?:[-•*]|\d+[.)])\s+/m.test(check.text);
-    const prefix = layoutChecks.length > 1 ? `${check.label}: ` : '';
-    if (check.wanted === 'list') {
+    const hasListMarker = /^\s*(?:[-•*]|\d+[.)])\s+/m.test(text);
+    const prefix = slots.detailStructure ? '검토의견: ' : '';
+    if (slots.opinionStructure === 'list') {
       results.push(hasListMarker
         ? { status: 'compliant', reason: `${prefix}목록·개조식 표시가 확인되었습니다.` }
         : { status: 'violated', reason: `${prefix}목록·개조식 서식으로 작성되지 않았습니다.` });
@@ -346,9 +338,11 @@ function judgeRuleCompliance(
           : { status: 'unverifiable', reason: '작성 언어를 확정할 글이 부족합니다.' });
       }
     } else {
-      results.push(korean === 0 && latin > 0
-        ? { status: 'violated', reason: '한국어 작성 요청과 달리 영문만 있습니다.' }
-        : { status: 'compliant', reason: '한국어 작성이 확인되었습니다.' });
+      results.push(korean > 0
+        ? { status: 'compliant', reason: '한국어 작성이 확인되었습니다.' }
+        : latin > 0
+          ? { status: 'violated', reason: '한국어 작성 요청과 달리 영문만 있습니다.' }
+          : { status: 'unverifiable', reason: '작성 언어를 확정할 글이 부족합니다.' });
     }
   }
   if (slots.opinionSections) {
@@ -392,10 +386,6 @@ function isLocalExecution(entry: EvaluationHistoryEntry): boolean {
   return provider === 'rules' || provider === 'local' || String(entry.model?.model ?? '').toLowerCase() === 'local';
 }
 
-function ruleNeedsDetailSnapshot(ruleText: string): boolean {
-  return Boolean(classifySlotValues(ruleText).detailStructure);
-}
-
 /**
  * 전달한 규칙별로 결과 준수를 판정하되, 그 결과를 실제로 생성한 실행 기록이 있고
  * 그 실행 요청에 규칙이 포함됐으며 현재 결과가 그 실행 결과일 때만 평가한다.
@@ -423,16 +413,12 @@ export function evaluateRuleCompliance(
     if (!ruleWasSentInExecution(item, latestExecution)) {
       return { ...item, target, compliance: 'unverifiable', complianceReason: '이 결과를 생성한 요청에 전달되지 않은 규칙입니다.' };
     }
-    if (ruleNeedsDetailSnapshot(item.text)) {
-      return { ...item, target, compliance: 'unverifiable', complianceReason: '상세내용 실행 스냅샷이 없어 확인할 수 없습니다.' };
-    }
     if ((caseItem.opinion || '').trim() !== (latestExecution.opinion || '').trim()) {
       return { ...item, target, compliance: 'unverifiable', complianceReason: '검토의견이 리뷰 이후 편집되어 그 실행의 규칙 준수를 재판정하지 않습니다.' };
     }
     const judged = judgeRuleCompliance(
       item.text,
       caseItem.opinion || '',
-      caseItem.detail || '',
       latestExecution.ruleSet.evalTools,
     );
     return { ...item, target, compliance: judged.status, complianceReason: judged.reason };
