@@ -382,7 +382,8 @@ describe('CTCAE v6.0 보조 추론 및 등급 카드', () => {
       detail: '아나필락시스 쇼크 발생하여 에피네프린 0.3mg 근육주사 투여함.',
       adrRows: [adrRow({ term: '아나필락시스 쇼크', sae: '중대 (생명위협)' })],
     };
-    expect(inferObjectiveCtcaeFromCase(actualEpinephrine)?.grade).toBe(4);
+    // 처치 이름만으로는 누구에게 왜 했는지 알 수 없어 등급을 만들지 않는다. 등급은 AI나 평가자가 정한다.
+    expect(inferObjectiveCtcaeFromCase(actualEpinephrine)).toBeNull();
 
     const deathOutcome: AdrCase = {
       ...blank,

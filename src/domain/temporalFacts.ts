@@ -461,7 +461,7 @@ export function deriveClinicalFacts(c: AdrCase): ClinicalFactsPayload | null {
   const saeHosp = saeFlags.some((s) => /입원/.test(s));
   const saeMedImp =
     saeFlags.some((s) => !/비중대/.test(s) && /중대|사망|생명|장애|기형|입원/.test(s)) ||
-    hasSevereLabForTerm(c.detail, '', 1);
+    realAdrs.some((row) => hasSevereLabForTerm(c.detail, row.term));
   const suspectDates = realSuspects.map((s) => cleanDateValue(s.startDate)).filter(Boolean);
   const adrDates = realAdrs.map((a) => cleanDateValue(a.startDate)).filter(Boolean);
   const observationDates = realAdrs.flatMap((a) => extractTimeNoteDates(a.timeNote));
@@ -520,10 +520,9 @@ export function deriveClinicalFactsForPair(
   const labelHit = Boolean(suspect?.drug) && c.evidence.some((e) => drugLabelMatches(e.drug, suspect?.drug));
   const sae = adr.sae || '';
   const saeHosp = /입원/.test(sae);
-  const activeAdrCount = c.adrRows.filter((r) => !isPlaceholderText(r.term)).length || c.adrRows.length;
   const saeMedImp =
     (!/비중대/.test(sae) && /중대|사망|생명|장애|기형|입원/.test(sae)) ||
-    hasSevereLabForTerm(pairDetail, adr.term, activeAdrCount);
+    hasSevereLabForTerm(pairDetail, adr.term);
   return {
     temporalOk: temporal.temporalOk,
     temporalState: temporal.temporalState,

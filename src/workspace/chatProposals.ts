@@ -131,7 +131,10 @@ function snapshotCaseFields(target: AdrCase, fields: readonly (keyof AdrCase)[])
 
 export function preserveProposedSymptoms(proposal: StructuredProposal, proposals: StructuredProposal[], current: AdrCase): StructuredProposal {
   if (proposal.kind !== 'adr' || !Array.isArray(proposal.payload.adrRows)) return proposal;
-  const groups = proposals.filter((item) => item.kind === 'symptomGroup');
+  const proposedTerms = [...(proposal.payload.adrRows as AdrRow[]), ...current.adrRows].map((row) => row.term.trim());
+  // 표에 묶을 증상 행이 하나도 없으면 진단명 행은 증상을 대신한 것이 아니므로 그대로 둔다.
+  const groups = proposals.filter((item) => item.kind === 'symptomGroup' && Array.isArray(item.payload.symptoms)
+    && item.payload.symptoms.some((symptom) => proposedTerms.includes(String(symptom).trim())));
   const symptoms = new Set(groups.flatMap((group) => Array.isArray(group.payload.symptoms) ? group.payload.symptoms.map((s) => String(s).trim()) : []));
   const diagnoses = new Set(groups.map((group) => String(group.payload.diagnosis || '').trim()).filter(Boolean));
   const proposed = proposal.payload.adrRows as AdrRow[];
