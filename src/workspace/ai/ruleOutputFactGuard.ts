@@ -81,8 +81,8 @@ function doseContradictsStartDate(value: string, startDate: unknown, rowDrug: st
 }
 
 const EXPECTED_MEASURE_UNIT_RE = {
-  kg: /^(?:kg|킬로(?:그램)?)(?![a-z])/,
-  cm: /^(?:cm|센티(?:미터)?)(?![a-z])/,
+  kg: /^(?:kg|킬로(?:그램)?)(?![^가-힣()[\],.;])/,
+  cm: /^(?:cm|센티(?:미터)?)(?![^가-힣()[\],.;])/,
 };
 
 /**

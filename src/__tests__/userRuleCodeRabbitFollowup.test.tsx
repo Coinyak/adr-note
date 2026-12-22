@@ -179,8 +179,8 @@ describe('사실 근거 가드', () => {
 
   test('체중의 단위·비교·범위가 원문과 다르면 반영하지 않는다', () => {
     const weightOf = (weight: string) => guard('체중 70kg 확인.', { patient: { weight } }).patient?.weight;
-    for (const weight of ['70', '70kg', '70 kg', '약 70kg', '70 KG', '70㎏', '70킬로그램', '70kg (입원 시)']) expect(weightOf(weight), weight).toBe(weight);
-    for (const weight of ['70g', '<70kg', '70~80kg', '70kg 이상', '70 to 80kg', '70oz', '70밀리그램', '70μg', '70µg', '70스톤']) expect(weightOf(weight), weight).toBeUndefined();
+    for (const weight of ['70', '70kg', '70 kg', '약 70kg', '70 KG', '70㎏', '70킬로그램', '70kg (입원 시)', '70kg으로 측정', '70kg.']) expect(weightOf(weight), weight).toBe(weight);
+    for (const weight of ['70g', '<70kg', '70~80kg', '70kg 이상', '70 to 80kg', '70oz', '70밀리그램', '70μg', '70µg', '70스톤', '70kg/m', '70kg/m²', '70kg²']) expect(weightOf(weight), weight).toBeUndefined();
   });
 });
 
