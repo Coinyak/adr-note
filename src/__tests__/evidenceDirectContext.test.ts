@@ -72,10 +72,10 @@ describe('중대성 — 사건에 직접 붙은 부정·이력·가족만 적용
   });
 
   test('보호자의 관찰·다른 질환의 병력·영문 투여 기록이 있어도 환자의 사건을 유지한다', () => {
-    for (const detail of ['어머니가 걱정하여 재입원함.', '보호자가 보기에 호흡곤란이 심해 재입원함.', '재입원한 고혈압 병력 환자.', 'G-CSF administered for neutropenia', 'G-CSF was started when ANC dropped', 'G-CSF administered for possible drug-induced neutropenia', '호중구 감소로 G-CSF 투여함.']) {
+    for (const detail of ['어머니가 걱정하여 재입원함.', '보호자가 보기에 호흡곤란이 심해 재입원함.', '재입원한 고혈압 병력 환자.', '재입원함 (합병증 없음)', '무과립구증 (감염 소견 없음)', '역격리 시행 (발열 없음)', 'G-CSF administered for neutropenia', 'G-CSF was started when ANC dropped', 'G-CSF administered for possible drug-induced neutropenia', '호중구 감소로 G-CSF 투여함.']) {
       expect(hasObjectiveSevereEvidence(detail), detail).toBe(true);
     }
-    for (const detail of ['남편이 폐렴으로 재입원함.', '재입원 병력 있음.', '재입원한 병력이 있음.', 'G-CSF was not administered for neutropenia', 'G-CSF to be given if ANC drops', '호중구 감소 시 G-CSF 투여 예정.', '호중구 감소로 G-CSF 투여하지 않음.']) {
+    for (const detail of ['남편이 폐렴으로 재입원함.', '어머니가 무과립구증 진단받음', '참고 기준: 무과립구증', '무과립구증 (없음)', '무과립구증(-)', '재입원 병력 있음.', '재입원한 병력이 있음.', 'G-CSF was not administered for neutropenia', 'G-CSF to be given if ANC drops', '호중구 감소 시 G-CSF 투여 예정.', '호중구 감소로 G-CSF 투여하지 않음.']) {
       expect(hasObjectiveSevereEvidence(detail), detail).toBe(false);
     }
   });

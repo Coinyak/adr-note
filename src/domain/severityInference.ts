@@ -10,7 +10,7 @@ import {
 import { isFamilyExperiencer } from './experiencerContext';
 
 const NEGATION_FORMS =
-  '(?:않(?:다|음|고|는|는다|았|았던|을|아|으면|아도|아서|는지|았는지|았다|겠|도록)?|아니(?:다|라|었|면|고|지|함|냐|야)?|아님|없(?:다|음|었|는|이|던|고|으면|어도|어)?|안\\s*(?:함|됨|했|한다|하다|하기|한|할|되|된|되고)|못\\s*(?:하|했|함|한다|하게)|불가(?!피)|불능|불필요|배제|제외|부인|거부|음성|\\bnot\\b|\\bno\\b|without|denies|denied|negative|ruled\\s*out|absent)';
+  '(?:\\(-\\)|않(?:다|음|고|는|는다|았|았던|을|아|으면|아도|아서|는지|았는지|았다|겠|도록)?|아니(?:다|라|었|면|고|지|함|냐|야)?|아님|없(?:다|음|었|는|이|던|고|으면|어도|어)?|안\\s*(?:함|됨|했|한다|하다|하기|한|할|되|된|되고)|못\\s*(?:하|했|함|한다|하게)|불가(?!피)|불능|불필요|배제|제외|부인|거부|음성|\\bnot\\b|\\bno\\b|without|denies|denied|negative|ruled\\s*out|absent)';
 const CLAUSE_NEGATION_RE = new RegExp(NEGATION_FORMS, 'i');
 const SEVERE_CLAUSE_NEGATION_RE =
   /(?:없음|없다|없었|아님|아니|배제|제외|안\s*함|안됨|미시행|불필요|negative|ruled\s*out|\bno\s+(?:agranulocytosis|reverse\s+isolation|readmission|hospitalization|death|fatal))/i;
@@ -21,7 +21,7 @@ const ANC_NEGATION_RE =
   /(?:ANC|절대\s*호중구|호중구\s*수)[^.\n,;]{0,20}(?:정상|없음|없다|없었|아님|아니|배제|제외)/i;
 // 원인·양보·시점 표현이나 다른 서술어로 넘어간 뒤의 부정·계획은 이 사건에 걸리지 않는다.
 const PREDICATE_BREAK_RE =
-  /[.!?。\n,;]|(?<=고|고도|며|면서|지만|으나|는데|서|후|뒤|다음|이후|하여|되어|당시|에도|에도\s불구하고)\s+|^(?:으로|로)(?:\s*인(?:해|한|하여))?\s+(?!\s*(?:진단|의심|추정|판단|보|볼|확인|생각|평가|이어|발전|진행))/;
+  /[.!?。\n,;]|\((?!\s*(?:-|없음|아님|음성)\s*\))|(?<=고|고도|며|면서|지만|으나|는데|서|후|뒤|다음|이후|하여|되어|당시|에도|에도\s불구하고)\s+|^(?:으로|로)(?:\s*인(?:해|한|하여))?\s+(?!\s*(?:진단|의심|추정|판단|보|볼|확인|생각|평가|이어|발전|진행))/;
 /** 무과립구증·역격리가 아직 일어나지 않은 위험·예방·조건 표현. */
 const FINDING_NOT_PRESENT_RE =
   /^(?:의|이|가|은|는|을|를)?\s*(?:(?:발생|발현|시행|실시|적용)(?:을|를|의)?\s*)?(?:고?위험(?!\s*(?:상태|수준))|예방|우려|가능성|여부|시\s|필요\s*시|예정|계획|고려|되면|하면|생기면|나타나면)/;
@@ -82,8 +82,8 @@ function isConfirmedPatientEventMention(mention: TargetMentionCheck): boolean {
   return true;
 }
 
-function isPresentFinding({ rest }: TargetMentionCheck): boolean {
-  return !FINDING_NOT_PRESENT_RE.test(rest);
+function isPresentFinding({ before, rest }: TargetMentionCheck): boolean {
+  return !FINDING_NOT_PRESENT_RE.test(rest) && !REFERENCE_PREFIX_RE.test(before) && !isFamilyExperiencer(before);
 }
 
 function clauseHasActualHospitalization(clause: string): boolean {
