@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import { runReview } from '../../evals/seriousness/harness';
-import { createBlankCase } from '../data/seedCases';
+import { createBlankCase, DEFAULT_REPORT_CONFIG } from '../data/seedCases';
 import type { AdrCase, AdrRow, ConcomRow, StructuredProposal, SuspectRow } from '../types/adr';
+import { callReviewAi, type ReviewAiCallOptions } from '../workspace/ai/reviewAiCall';
 import { applyAllStructuredProposalsGuarded } from '../workspace/proposalNumericGuard';
 import { buildAiProofreading } from '../workspace/proofreading';
 import { parseAdrUpdateResponse } from '../domain/adrUpdate';
@@ -109,6 +110,30 @@ test('긴 원문의 검토의견을 쓸 때 AI에게 평가자가 적은 값이 
   const { prompts } = await review(caseOf(LONG + SOURCE), { suspectRows: [{ drug: '합성약 A' }], concomRows: [{ drug: '합성약 B' }], adrRows: [{ term: '발진' }] });
   const table = prompts.find((prompt) => prompt.includes('[검증된 표]'))?.split('[검증된 표]')[1].split('\n\n')[0] ?? '';
   for (const value of [SUSPECT.startDate, SUSPECT.doseNote, CONCOM.note, ADR.sae]) expect(table).toContain(value);
+});
+
+test('긴 원문의 전송 승인 화면에 AI에게 보낼 표를 보여 주고, 표에만 적힌 이름도 가린다', async () => {
+  const note = '보호자: 김합성 통화로 확인';
+  const working = caseOf(LONG + SOURCE, { ...TABLES, concomRows: [{ ...CONCOM, note }] });
+  const answer = { suspectRows: [{ drug: '합성약 A' }], concomRows: [{ drug: '합성약 B' }], adrRows: [{ term: '발진' }] };
+  const approvals: Array<{ systemPrompt: string; patientNames: string[] }> = [];
+  const sent: string[] = [];
+  await callReviewAi({
+    working, userPrompt: '리뷰해 주세요.', reportConfig: DEFAULT_REPORT_CONFIG, caseRules: [], policy: 'clinical', skipLiterature: true,
+    userRefs: [], pathBCases: [], evidence: [], confirmedAnswers: [], providerStatuses: [], llmConfig: { provider: 'openAiApi', model: 'fixed', reasoningEffort: 'auto' },
+    signal: new AbortController().signal, reportProgress: () => undefined, onAttempt: () => undefined,
+    prepareChatSession: async (request: (typeof approvals)[number]) => {
+      approvals.push(request);
+      return { send: async (stage: { userPrompt: string }) => {
+        sent.push(stage.userPrompt);
+        return { ok: true, data: { reply: replyOf({ opinion: OPINION, ...answer }), providerUsed: 'synthetic', modelUsed: 'fixed', phiMasked: true } };
+      } };
+    },
+  } as unknown as ReviewAiCallOptions);
+  expect(sent.some((prompt) => prompt.includes(note))).toBe(true);
+  expect(approvals).toHaveLength(1);
+  for (const cell of [note, ...Object.values(SUSPECT), ...Object.values(ADR)]) expect(approvals[0].systemPrompt).toContain(cell);
+  expect(approvals[0].patientNames).toContain('김합성');
 });
 
 describe('같은 약이 여러 행일 때', () => {

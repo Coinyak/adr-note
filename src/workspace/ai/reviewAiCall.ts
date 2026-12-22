@@ -96,6 +96,11 @@ export type ReviewAiCallResult = AdrJsonRetryResult & {
   meddraExtraction?: { rawTerms: unknown[]; segments?: MeddraSourceSegment[] };
 };
 
+/** AI에게 보내는 평가자의 표. 전송 승인 화면과 환자 이름 검색이 같은 글을 본다. */
+const tableTextOf = (c: AdrCase) => [c.suspectRows, c.concomRows, c.adrRows].flatMap((rows) => (rows.length > 0 ? [JSON.stringify(rows)] : [])).join('\n');
+const reviewPatientNames = (opts: ReviewAiCallOptions) =>
+  collectPatientNames(opts.working, `${opts.userPrompt}\n${opts.working.detail || opts.working.rawEmr}\n${tableTextOf(opts.working)}`);
+
 async function evaluateRowsForReview(
   opts: ReviewAiCallOptions,
   rows: StepAExtraction,
@@ -365,7 +370,7 @@ async function legacyReviewCall(
         caseId: opts.working.id,
         systemPrompt,
         userPrompt: opts.userPrompt,
-        patientNames: collectPatientNames(opts.working, `${opts.userPrompt}\n${opts.working.detail || opts.working.rawEmr}`),
+        patientNames: reviewPatientNames(opts),
         structuredMaskTerms: collectStructuredPhiTerms(opts.working),
         signal: opts.signal,
         onProgress: opts.reportProgress,
@@ -396,7 +401,7 @@ async function decomposedReviewCall(
   let cancelled = false;
   let offline = false;
   let lastError = '';
-  const patientNames = collectPatientNames(opts.working, `${opts.userPrompt}\n${opts.working.detail || opts.working.rawEmr}`);
+  const patientNames = reviewPatientNames(opts);
   const structuredMaskTerms = collectStructuredPhiTerms(opts.working);
   // 각 단계 호출의 승인·추론 설정을 공유하되, 응답은 원문 그대로 파이프라인에 넘긴다.
   const callAi = async (
@@ -543,15 +548,14 @@ export async function callReviewAi(opts: ReviewAiCallOptions): Promise<ReviewAiC
   if (choosePipelineMode(opts.working.rawEmr) === 'decomposed') {
     let session: PreparedChatSession | null = null;
     if (opts.prepareChatSession) {
-      const previewSystem = opts.working.rawEmr.trim()
-        ? `다음 EMR 원문과 현재 보고서를 바탕으로 리뷰를 수행합니다.\n${opts.working.rawEmr}`
-        : (opts.working.detail || opts.working.rawEmr || opts.userPrompt);
+      // 의견 단계는 평가자의 표도 보내므로 승인 화면에 원문과 함께 보여 준다.
+      const previewSystem = `다음 EMR 원문과 현재 보고서를 바탕으로 리뷰를 수행합니다.\n${opts.working.rawEmr}\n\n${tableTextOf(opts.working)}`;
       session = await opts.prepareChatSession({
         actionLabel: 'AI 리뷰',
         caseId: opts.working.id,
         systemPrompt: previewSystem,
         userPrompt: opts.userPrompt,
-        patientNames: collectPatientNames(opts.working, `${opts.userPrompt}\n${opts.working.detail || opts.working.rawEmr}`),
+        patientNames: reviewPatientNames(opts),
         imagesBase64: [],
         structuredMaskTerms: collectStructuredPhiTerms(opts.working),
         signal: opts.signal,
