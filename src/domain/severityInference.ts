@@ -144,7 +144,7 @@ function parseLowAncInClause(clause: string): boolean {
   return isAncBelow(extractClauseAncReading(clause), 500);
 }
 
-const GCSF_DONE_RE = /(?:투여|시행|적용|사용|치료|투약)(?:를|을)?\s*(?:하였|했|함|됨|시작|중|진행|받)/;
+const GCSF_DONE_RE = /(?:투여|시행|적용|사용|치료|투약)(?:를|을)?\s*(?:하였|했|함|됨|시작|중|진행|받)|(?<!\bbe\s)\b(?:administered|given|started|received)\b/i;
 
 function clauseHasObjectiveSevereEvidence(clause: string): boolean {
   if (!clause.trim()) return false;

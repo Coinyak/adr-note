@@ -30,6 +30,31 @@ describe('약물 조치 — 확실히 다른 약의 조치만 비우고 애매�
   });
 });
 
+describe('약물 조치 — 멀리 떨어진 기록과 앞에 온 부정·조건', () => {
+  const course = '2026-03-04 전신에 홍반성 구진 및 소양감이 동반된 약진이 발생하여 외래 내원하였고 활력징후는 안정적이었다.';
+
+  test('약 이름과 조치 사이에 긴 경과가 있어도 실제 중단을 지우지 않는다', () => {
+    const result = guardAction(`2026-03-01 합성약 A 50mg 1일 2회 경구 투여 시작하였다. ${course} 당일 투여 중단하였다.`);
+    expect(result.rows[0].action).toBe('투여중지');
+    expect(result.warnings.join()).toContain('확인하세요');
+    const other = guardAction(`합성약 A 투여 시작. ${course} 당일 합성약 B를 중단하였다.`, ['합성약 A', '합성약 B']);
+    expect(other.rows.map((row) => row.action)).toEqual(['', '투여중지']);
+  });
+
+  test('앞에 온 부정은 비우고, 앞에 온 조건과 과거 이력은 안내와 함께 남긴다', () => {
+    for (const source of ['합성약 A는 안 끊었다.', '합성약 A를 못 끊었다.', '합성약 A was not yet discontinued.']) {
+      expect(guardAction(source).rows[0].action, source).toBe('');
+    }
+    for (const source of ['발진 발생 시 합성약 A 중단.', '발진이 심해지면 합성약 A 투여 중단함.', '합성약 A 과거 중단한 이력 있음.', '합성약 A 중단 이력이 있음.']) {
+      expect(guardAction(source).rows[0].action, source).toBe('투여중지');
+      expect(guardAction(source).warnings.join(), source).toContain('확인하세요');
+    }
+    for (const source of ['발진이 나타났을 때 합성약 A를 중단함.', '발진 발생 즉시 합성약 A 중단함.', '합성약 A 복용하면서 발진 발생하여 중단함.', '발진 발생 시 내원하도록 안내함. 다음 날 합성약 A 중단함.']) {
+      expect(guardAction(source), source).toMatchObject({ rows: [{ action: '투여중지' }], warnings: [] });
+    }
+  });
+});
+
 describe('중대성 — 사건에 직접 붙은 부정·이력·가족만 적용한다', () => {
   test('사망·생명 위협은 같은 문장의 다른 부정으로 지우지 않는다', () => {
     for (const detail of ['호전되지 않아 사망함.', '심폐소생술 거부하여 사망함.', '항암 불가한 상태로 생명 위협 상황이었음.']) {
@@ -47,10 +72,10 @@ describe('중대성 — 사건에 직접 붙은 부정·이력·가족만 적용
   });
 
   test('보호자의 관찰·다른 질환의 병력·영문 투여 기록이 있어도 환자의 사건을 유지한다', () => {
-    for (const detail of ['어머니가 걱정하여 재입원함.', '보호자가 보기에 호흡곤란이 심해 재입원함.', '재입원한 고혈압 병력 환자.', 'G-CSF administered for neutropenia', '호중구 감소로 G-CSF 투여함.']) {
+    for (const detail of ['어머니가 걱정하여 재입원함.', '보호자가 보기에 호흡곤란이 심해 재입원함.', '재입원한 고혈압 병력 환자.', 'G-CSF administered for neutropenia', 'G-CSF was started when ANC dropped', 'G-CSF administered for possible drug-induced neutropenia', '호중구 감소로 G-CSF 투여함.']) {
       expect(hasObjectiveSevereEvidence(detail), detail).toBe(true);
     }
-    for (const detail of ['남편이 폐렴으로 재입원함.', '재입원 병력 있음.', '재입원한 병력이 있음.', 'G-CSF was not administered for neutropenia', '호중구 감소 시 G-CSF 투여 예정.', '호중구 감소로 G-CSF 투여하지 않음.']) {
+    for (const detail of ['남편이 폐렴으로 재입원함.', '재입원 병력 있음.', '재입원한 병력이 있음.', 'G-CSF was not administered for neutropenia', 'G-CSF to be given if ANC drops', '호중구 감소 시 G-CSF 투여 예정.', '호중구 감소로 G-CSF 투여하지 않음.']) {
       expect(hasObjectiveSevereEvidence(detail), detail).toBe(false);
     }
   });
@@ -92,6 +117,7 @@ describe('V1 인용 — 같은 등급·제형의 다른 표기를 인정한다',
     expect(check('adrRows', '호중구감소증 Grade 3', [['3등급 호중구감소증 발생']])).toBe(true);
     expect(check('adrRows', '호중구감소증 3등급', [['호중구감소증 G3 발생']])).toBe(true);
     expect(check('adrRows', '호중구감소증 Grade 3', [['2등급 호중구감소증 발생']])).toBe(false);
+    expect(check('adrRows', '호중구감소증 Grade 3', [['호중구감소증 발생하여 항생제 2g 3회 투여']])).toBe(false);
   });
 
   test('G6PD는 등급이 아니다', () => {

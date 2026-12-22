@@ -88,7 +88,7 @@ function baseTermSupported(base: string, haystack: string): boolean {
 }
 
 function spanMentionsGrade(haystack: string, number: string): boolean {
-  return new RegExp(`(?:^|[^a-z])(?:grade|g)\\s*${number}(?![0-9a-z])|(?<![0-9])${number}\\s*등급`, 'i').test(haystack);
+  return new RegExp(`(?:^|[^a-z0-9])(?:grade|g)\\s*${number}(?![0-9a-z])|(?<![0-9])${number}\\s*등급`, 'i').test(haystack);
 }
 
 function adrTermSupportDetail(

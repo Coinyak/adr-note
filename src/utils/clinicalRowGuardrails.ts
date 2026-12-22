@@ -95,7 +95,9 @@ function sourceActionVerdict(
   for (const match of flat.matchAll(evidenceRe)) {
     const start = match.index ?? 0;
     const end = start + match[0].length;
-    if (!mentionsTarget(flat.slice(Math.max(0, start - 80), end + 80))) continue;
+    // 약 이름이 멀리 떨어져 있으면 지우지 않고, 어느 약의 조치인지 확인하도록 안내한다.
+    const near = mentionsTarget(flat.slice(Math.max(0, start - 80), end + 80));
+    if (!near && !mentionsTarget(flat.slice(0, start))) continue;
     const bounds = actionClauseAround(flat, start, end);
     const scopeBefore = actionScopeBefore(bounds.clause.slice(0, bounds.actionStart));
     // '중단을 보류'의 보류는 약이 아니라 중단에 걸리므로 앞의 중단에서 한 번만 판정한다.
@@ -105,7 +107,7 @@ function sourceActionVerdict(
     if (object !== 'target' && isListedActionObject(flat, bounds.sourceStart, scopeBefore, endsWithTarget)) object = 'target';
     if (object === 'other') continue;
     const judged = judgeMention(flat, start, end);
-    const mention = judged === 'confirmed' && object === 'unclear' ? 'ambiguous' : judged;
+    const mention = judged === 'confirmed' && (object === 'unclear' || !near) ? 'ambiguous' : judged;
     if (mention === 'confirmed') return mention;
     if (mention === 'ambiguous' || verdict === null) verdict = mention;
   }
