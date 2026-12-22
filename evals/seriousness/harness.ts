@@ -59,9 +59,8 @@ function caseOf(item: SeriousnessCase, variant: Variant): AdrCase {
   };
 }
 
-/** 앱의 실제 프롬프트·파서·표 반영·규칙 계산을 그대로 거쳐 표에 남는 중대성을 채점한다. AI 호출만 바꿔 끼운다. */
-export async function runSeriousnessCase(item: SeriousnessCase, variant: Variant, ask: AskModel): Promise<RowResult[]> {
-  const working = caseOf(item, variant);
+/** 앱의 실제 프롬프트·파서·검증·표 반영·규칙 계산을 그대로 거친다. AI 호출만 바꿔 끼운다. */
+export async function runReview(working: AdrCase, ask: AskModel) {
   const live = async (request: ModelRequest) => ({
     ok: true as const,
     data: { reply: await ask(request), providerUsed: 'eval', modelUsed: 'eval', phiMasked: false },
@@ -80,9 +79,8 @@ export async function runSeriousnessCase(item: SeriousnessCase, variant: Variant
       return { live: retry, parsed: parseAdrUpdateResponse(retry.data.reply) };
     },
   } as unknown as ReviewAiCallOptions;
-  const { parsed } = await callReviewAi(options);
-  const base = (expected: SeriousnessCase['rows'][number]) => ({ caseId: item.id, variant, expected: expected.expected });
-  if (!parsed?.ok) return item.rows.map((row) => ({ ...base(row), ai: 'failed-reply' as const, final: 'failed-reply' as const }));
+  const { parsed, verification } = await callReviewAi(options);
+  if (!parsed?.ok) return null;
   const aiRows = structuredClone(parsed.data.adrRows ?? []);
   const applied = applyParsedReview({
     working, parsed, sourceDetail: working.detail, sourceRawEmr: working.rawEmr, reportProgress: () => undefined,
@@ -90,7 +88,17 @@ export async function runSeriousnessCase(item: SeriousnessCase, variant: Variant
   const final = await applyCaseCausalityFromFacts(
     applied.working, 'clinical', DEFAULT_REPORT_CONFIG, undefined, { recomputePairs: !applied.hasNewAiPairs },
   );
-  return item.rows.map((row) => ({ ...base(row), ai: rowVerdict(aiRows, row), final: rowVerdict(final.adrRows, row) }));
+  return { aiRows, final, held: applied.confirmProposals, violations: verification?.violations ?? [] };
+}
+
+/** 표에 남는 중대성을 채점한다. */
+export async function runSeriousnessCase(item: SeriousnessCase, variant: Variant, ask: AskModel): Promise<RowResult[]> {
+  const result = await runReview(caseOf(item, variant), ask);
+  return item.rows.map((row) => ({
+    caseId: item.id, variant, expected: row.expected,
+    ai: result ? rowVerdict(result.aiRows, row) : 'failed-reply',
+    final: result ? rowVerdict(result.final.adrRows, row) : 'failed-reply',
+  }));
 }
 
 /** 정해 둔 중대성으로 답하는 가상의 AI. 앱의 후처리가 결과를 구하거나 망치는지 따로 볼 때 쓴다. */
