@@ -154,7 +154,7 @@ describe('Live-audit deterministic fixes (100% synthetic)', () => {
     expect(warnings).toEqual([]);
   });
 
-  test('historical or rule-out epinephrine/anaphylaxis context does not trigger CTCAE G4 false positive', () => {
+  test('epinephrine or ICU wording never creates a CTCAE grade by itself', () => {
     const historicalCase: AdrCase = {
       ...createBlankCase(),
       detail: '과거력: 2026-07 r/o anaphylaxis (epinephrine 0.5mg IM 투여 후 호전). 금일 경미한 가려움증만 발생.',
@@ -169,7 +169,7 @@ describe('Live-audit deterministic fixes (100% synthetic)', () => {
       adrRows: [makeAdr({ term: '아나필락시스 쇼크', outcome: '회복중' })],
       suspectRows: [makeSuspect({ drug: '합성주사제' })],
     };
-    expect(inferObjectiveCtcaeFromCase(activeCase)?.grade).toBe(4);
+    expect(inferObjectiveCtcaeFromCase(activeCase)).toBeNull();
   });
 
   test('Step C prompt forbids internal span markers and long pipeline strips leaked markers', async () => {

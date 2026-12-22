@@ -148,7 +148,7 @@ per-candidate confirmation questions for ambiguous suspect drugs and a review st
 
 ### Deterministic Rust clinical & safety core
 
-WHO-UMC · Korean algorithm v2.0 · Naranjo · CTCAE v6.0 / SAE calculation (objective severity guards such as ANC `< 500/uL` and prolonged hospitalization, per-event pair-wise causality consistency), KOPS · ISMP banned-abbreviation warnings
+WHO-UMC · Korean algorithm v2.0 · Naranjo · CTCAE v6.0 / SAE calculation (an ANC `< 500/uL` seriousness guard for neutrophil events, per-event pair-wise causality consistency), KOPS · ISMP banned-abbreviation warnings
 
 ### Live literature lookup and citation audit
 
